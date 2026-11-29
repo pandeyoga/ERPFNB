@@ -4,6 +4,7 @@ name: CI
 # - backend: tes tanpa jaringan/DB (mongomock) — Asisten AI, Impor Cerdas, WhatsApp, Menu & Resep, kunci scheduler
 # - audit: aturan design system (ux_audit --strict), target tour, IA/izin route, pengetahuan Pemandu tidak basi
 # - frontend: build produksi (galat kompilasi/impor)
+# - docker: build & jalankan stack produksi (docker-compose.yml: MongoDB + backend + Caddy), uji /api/health & halaman
 # Tes integrasi lain di backend/tests butuh backend berjalan + MongoDB + data demo — belum di CI.
 
 on:
@@ -90,3 +91,32 @@ jobs:
           REACT_APP_BACKEND_URL: ""
           NODE_OPTIONS: --max-old-space-size=4096
         run: yarn build
+
+  docker:
+    name: Deploy (Docker Compose)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: .env uji (nilai acak, bukan secret produksi)
+        run: |
+          cp deploy/env.production.example .env
+          sed -i -e 's|^SITE_ADDRESS=.*|SITE_ADDRESS=:80|' -e 's|^CORS_ORIGINS=.*|CORS_ORIGINS=http://localhost|' \
+                 -e 's|^COOKIE_SECURE=.*|COOKIE_SECURE=false|' \
+                 -e "s|^JWT_SECRET=.*|JWT_SECRET=$(openssl rand -hex 32)|" \
+                 -e "s|^SECRETS_ENCRYPTION_KEY=.*|SECRETS_ENCRYPTION_KEY=$(openssl rand -base64 32 | tr '+/' '-_')|" .env
+      - run: docker compose config --quiet
+      - run: docker compose build
+      - run: docker compose up -d
+      - name: Uji lewat Caddy (MongoDB asli, backend, web)
+        run: |
+          for i in $(seq 1 60); do curl -sf http://localhost/api/health >/dev/null && break; sleep 5; done
+          curl -sf http://localhost/api/health | tee /dev/stderr | grep -q '"db": *"ok"'
+          curl -sf http://localhost/ | grep -q '<div id="root">'
+          if curl -s http://localhost/ | grep -qi 'emergent\|posthog'; then echo "::error::index.html masih memuat skrip pihak ketiga"; exit 1; fi
+      - name: Log bila gagal
+        if: failure()
+        run: docker compose ps; docker compose logs --tail=200
+      - name: Bersihkan
+        if: always()
+        run: docker compose down -v
