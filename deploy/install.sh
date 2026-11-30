@@ -32,7 +32,7 @@
 #   --data M          DATA_MODE       kosong (default) | demo | restore
 #   --restore-file F  RESTORE_FILE    arsip `mongodump --archive --gzip` untuk mode restore
 #   --dir P           INSTALL_DIR     folder instalasi (default: /opt/fnb-erp)
-#   --branch B        BRANCH          branch git (default: main)
+#   --branch B        BRANCH          branch git (default: main; saat update: branch yang sedang terpasang)
 #   --repo URL        REPO_URL        repo git (default: https://github.com/pandeyoga/ERPFNB.git)
 #   --no-backup       NO_BACKUP=1     jangan pasang backup harian
 #   --no-update       SKIP_GIT_UPDATE=1  pakai kode yang ada apa adanya (tanpa git pull)
@@ -48,7 +48,7 @@ set -Eeuo pipefail
 ORIG_ARGS=("$@")
 
 REPO_URL="${REPO_URL:-https://github.com/pandeyoga/ERPFNB.git}"
-BRANCH="${BRANCH:-main}"
+BRANCH="${BRANCH:-}"            # kosong: instal baru = main, update = branch yang sedang terpasang
 INSTALL_DIR="${INSTALL_DIR:-/opt/fnb-erp}"
 DOMAIN="${DOMAIN:-}"
 ADMIN_EMAIL="${ADMIN_EMAIL:-}"
@@ -197,6 +197,8 @@ if [ -d "$APP_DIR/.git" ]; then
   cd "$APP_DIR"
   git config --global --get-all safe.directory 2>/dev/null | grep -qxF "$APP_DIR" \
     || git config --global --add safe.directory "$APP_DIR"      # repo milik user lain, dijalankan via sudo
+  cur_branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
+  [ -n "$BRANCH" ] || { [ -n "$cur_branch" ] && [ "$cur_branch" != HEAD ] && BRANCH="$cur_branch"; } || BRANCH=main
   if [ "$SKIP_GIT_UPDATE" = 1 ]; then
     info "--no-update: memakai kode yang ada"
   elif [ -n "$(git status --porcelain --untracked-files=no)" ]; then
@@ -213,11 +215,12 @@ elif [ -f "$APP_DIR/docker-compose.yml" ]; then
   cd "$APP_DIR"                                    # salinan tanpa git (mis. diunggah manual)
 else
   [ -e "$APP_DIR" ] && [ -n "$(ls -A "$APP_DIR" 2>/dev/null)" ] && die "$APP_DIR sudah ada dan bukan instalasi ERP"
+  BRANCH="${BRANCH:-main}"
   git clone -q --branch "$BRANCH" "$REPO_URL" "$APP_DIR" \
     || die "Gagal clone $REPO_URL. Repo privat? Pakai --repo https://<token>@github.com/... atau deploy key SSH"
   cd "$APP_DIR"
 fi
-ok "Kode di $APP_DIR ($(git rev-parse --short HEAD 2>/dev/null || echo tanpa-git))"
+ok "Kode di $APP_DIR (${BRANCH:-?} @ $(git rev-parse --short HEAD 2>/dev/null || echo tanpa-git))"
 
 ENV_FILE="$APP_DIR/.env"
 set_env() {  # set_env KEY VALUE — ganti baris KEY= (juga "# KEY=") atau tambahkan
