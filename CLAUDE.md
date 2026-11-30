@@ -53,7 +53,8 @@ python3 scripts/audit_ui_ia.py         # OK
 
 Audit ukuran runtime (opsional, butuh app berjalan): `scripts/ui_metrics/README.md`.
 CI (`.github/workflows/ci.yml`) menjalankan audit di atas, tes backend offline (daftar di bagian AI + `test_scheduler_lock.py`)
-dan build frontend tiap push/PR. Tes baru yang tanpa jaringan/DB → tambahkan ke daftar CI.
+dan build frontend tiap push/PR, plus uji `deploy/install.sh` ujung-ke-ujung (`.github/scripts/deploy-e2e.sh`).
+Tes baru yang tanpa jaringan/DB → tambahkan ke daftar CI.
 
 ## AI (Asisten AI — `docs/ai/AGENTIC_AI_PLAN_2026-11-25.md`)
 
@@ -86,7 +87,7 @@ dan build frontend tiap push/PR. Tes baru yang tanpa jaringan/DB → tambahkan k
   tests/test_ai_finance.py tests/test_ai_purchasing_audit.py tests/test_menu_recipe.py tests/test_ai_steward.py
   tests/test_ai_knowledge.py tests/test_ai_automations.py tests/test_ai_quality.py tests/test_ai_action_coverage.py
   tests/test_ai_reconcile.py tests/test_ai_auditor_more.py tests/test_ai_domain.py tests/test_smart_import_records.py
-  tests/test_scheduler_lock.py`
+  tests/test_scheduler_lock.py tests/test_seed_production.py`
   (tanpa jaringan).
 
 ## Backend

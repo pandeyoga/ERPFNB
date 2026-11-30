@@ -43,8 +43,8 @@ async def resolve(logical: str, *, scope_outlet_id: Optional[str] = None) -> str
             return scoped
     # Check direct
     val = m.get(logical)
-    if isinstance(val, dict) and scope_outlet_id:
-        val = val.get(scope_outlet_id) or val.get("default")
+    if isinstance(val, dict):  # peta per toko; tanpa toko / toko belum dipetakan → "default"
+        val = (val.get(scope_outlet_id) if scope_outlet_id else None) or val.get("default")
     if not val:
         raise AuroraException(
             f"GL mapping untuk '{logical}' belum diset",

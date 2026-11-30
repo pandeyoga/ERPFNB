@@ -299,6 +299,82 @@ COA_TREE = [
 ]
 
 
+# Penomoran dokumen & kategori dasar — dipakai juga oleh seed_production.
+NUMBER_SERIES = [
+    ("PR",  "PR",  4, "PR-{YY}{MM}-{0000}"),
+    ("PO",  "PO",  4, "PO-{YY}{MM}-{0000}"),
+    ("GR",  "GR",  4, "GR-{YY}{MM}-{0000}"),
+    ("JAE", "JAE", 5, "JAE-{YY}{MM}-{0000}"),
+    ("JE",  "JE",  5, "JE-{YY}{MM}-{0000}"),   # Manual journal entries
+    ("JER", "JER", 5, "JER-{YY}{MM}-{0000}"),  # Manual journal reversals
+    ("PAY", "PAY", 5, "PAY-{YY}{MM}-{0000}"),
+    ("KB",  "KB",  5, "KB-{YY}{MM}-{0000}"),
+    ("EA",  "EA",  4, "EA-{YY}{MM}-{0000}"),
+    ("ADJ", "ADJ", 4, "ADJ-{YY}{MM}-{0000}"),
+    ("OPN", "OPN", 4, "OPN-{YY}{MM}-{0000}"),
+    ("TRF", "TRF", 4, "TRF-{YY}{MM}-{0000}"),
+    ("VOC", "VOC", 5, "VOC-{0000}"),
+    ("FOC", "FOC", 5, "FOC-{YY}{MM}-{0000}"),
+    ("PRN", "PRN", 4, "PRN-{YY}{MM}-{0000}"),  # Payment Run batch
+]
+
+BASE_CATEGORIES = [
+    ("BAHAN-DAPUR",   "Bahan Baku Dapur",  "item",    "5101"),
+    ("BAHAN-BAR",     "Bahan Baku Bar",    "item",    "5102"),
+    ("CONSUMABLE",    "Bahan Habis Pakai", "item",    "5301"),
+    ("GAS-BBM",       "Gas & BBM",         "expense", "5303"),
+    ("LISTRIK-AIR",   "Listrik & Air",     "expense", "5302"),
+    ("MARKETING",     "Marketing",         "expense", "5401"),
+    ("MAINTENANCE",   "Pemeliharaan",      "expense", "5304"),
+]
+
+
+def build_gl_mapping(coa_by_code: dict[str, str], outlet_ids: list[str]) -> dict:
+    """GL mapping (system_settings.gl_mapping) dari COA_TREE. Akun per toko (kas kecil, persediaan) punya kunci
+    "default" sehingga toko yang dibuat belakangan tetap terpetakan (gl_mapping.resolve). Dipakai juga oleh
+    seed_production (database produksi baru tanpa data demo)."""
+    return {
+        "cash_on_hand": coa_by_code["1101"],
+        "petty_cash": {"default": coa_by_code["1102"], **{oid: coa_by_code["1102"] for oid in outlet_ids}},
+        "bank_default": coa_by_code["1110"],
+        "cards_receivable": coa_by_code["1120"],
+        "accounts_payable": coa_by_code["2101"],
+        "goods_received_not_invoiced": coa_by_code["2102"],
+        "employee_advance_receivable": coa_by_code["1210"],
+        "output_vat": coa_by_code["2110"],
+        "input_vat": coa_by_code["1401"],
+        "vat_payable": coa_by_code["2111"],
+        "service_charge_liability": coa_by_code["2120"],
+        "lb_fund_liability": coa_by_code["2121"],
+        "ld_fund_liability": coa_by_code["2122"],
+        "salary_payable": coa_by_code["2130"],
+        "voucher_liability": coa_by_code["2140"],
+        "accrued_expenses": coa_by_code["2150"],
+        "shu_payable": coa_by_code["2160"],
+        "retained_earnings": coa_by_code["3002"],
+        "income_summary": coa_by_code["3003"],
+        "revenue_food": coa_by_code["4001"],
+        "revenue_beverage": coa_by_code["4002"],
+        "revenue_other": coa_by_code["4003"],
+        "discount_expense": coa_by_code["4010"],
+        "voucher_breakage_income": coa_by_code["4020"],
+        "adjustment_income": coa_by_code["4030"],
+        "cogs": coa_by_code["5001"],
+        "inventory": {"default": coa_by_code["1301"], **{oid: coa_by_code["1301"] for oid in outlet_ids}},
+        "inventory_in_transit": coa_by_code["1310"],
+        "voucher_inventory": coa_by_code["1320"],
+        "loss_breakage": coa_by_code["5420"],
+        "customer_compensation": coa_by_code["5421"],
+        "card_processing_fee": coa_by_code["5430"],
+        "tax_penalty_expense": coa_by_code["5440"],
+        "staff_meal_expense": coa_by_code["5402"],
+        "marketing_expense": coa_by_code["5401"],
+        "salary_expense": coa_by_code["5410"],
+        "incentive_expense": coa_by_code["5411"],
+        "travel_incentive_expense": coa_by_code["5412"],
+    }
+
+
 async def seed():
     await init_db()
     db = get_db()
@@ -425,23 +501,7 @@ async def seed():
 
     # 8. Number series
     print("Creating Number Series…")
-    series = [
-        ("PR",  "PR",  4, "PR-{YY}{MM}-{0000}"),
-        ("PO",  "PO",  4, "PO-{YY}{MM}-{0000}"),
-        ("GR",  "GR",  4, "GR-{YY}{MM}-{0000}"),
-        ("JAE", "JAE", 5, "JAE-{YY}{MM}-{0000}"),
-        ("JE",  "JE",  5, "JE-{YY}{MM}-{0000}"),   # Manual journal entries
-        ("JER", "JER", 5, "JER-{YY}{MM}-{0000}"),  # Manual journal reversals
-        ("PAY", "PAY", 5, "PAY-{YY}{MM}-{0000}"),
-        ("KB",  "KB",  5, "KB-{YY}{MM}-{0000}"),
-        ("EA",  "EA",  4, "EA-{YY}{MM}-{0000}"),
-        ("ADJ", "ADJ", 4, "ADJ-{YY}{MM}-{0000}"),
-        ("OPN", "OPN", 4, "OPN-{YY}{MM}-{0000}"),
-        ("TRF", "TRF", 4, "TRF-{YY}{MM}-{0000}"),
-        ("VOC", "VOC", 5, "VOC-{0000}"),
-        ("FOC", "FOC", 5, "FOC-{YY}{MM}-{0000}"),
-        ("PRN", "PRN", 4, "PRN-{YY}{MM}-{0000}"),  # Payment Run batch
-    ]
+    series = NUMBER_SERIES
     for code, prefix, padding, fmt in series:
         await db.number_series.insert_one(doc({
             "code": code, "prefix": prefix, "padding": padding,
@@ -451,15 +511,7 @@ async def seed():
 
     # 9. Categories (item)
     print("Creating Categories…")
-    cats = [
-        ("BAHAN-DAPUR",   "Bahan Baku Dapur",  "item",    "5101"),
-        ("BAHAN-BAR",     "Bahan Baku Bar",    "item",    "5102"),
-        ("CONSUMABLE",    "Bahan Habis Pakai", "item",    "5301"),
-        ("GAS-BBM",       "Gas & BBM",         "expense", "5303"),
-        ("LISTRIK-AIR",   "Listrik & Air",     "expense", "5302"),
-        ("MARKETING",     "Marketing",         "expense", "5401"),
-        ("MAINTENANCE",   "Pemeliharaan",      "expense", "5304"),
-    ]
+    cats = BASE_CATEGORIES
     for code, name, type_, gl_code in cats:
         await db.categories.insert_one(doc({
             "code": code, "name": name, "type": type_,
@@ -541,46 +593,7 @@ async def seed():
     print("Creating Users…")
     # 12.5 GL Mapping (system_settings) — required for journal_service
     print("Creating GL Mapping…")
-    gl_mapping = {
-        "cash_on_hand": coa_by_code["1101"],
-        "petty_cash": {oid: coa_by_code["1102"] for oid in outlets_map.values()},
-        "bank_default": coa_by_code["1110"],
-        "cards_receivable": coa_by_code["1120"],
-        "accounts_payable": coa_by_code["2101"],
-        "goods_received_not_invoiced": coa_by_code["2102"],
-        "employee_advance_receivable": coa_by_code["1210"],
-        "output_vat": coa_by_code["2110"],
-        "input_vat": coa_by_code["1401"],
-        "vat_payable": coa_by_code["2111"],
-        "service_charge_liability": coa_by_code["2120"],
-        "lb_fund_liability": coa_by_code["2121"],
-        "ld_fund_liability": coa_by_code["2122"],
-        "salary_payable": coa_by_code["2130"],
-        "voucher_liability": coa_by_code["2140"],
-        "accrued_expenses": coa_by_code["2150"],
-        "shu_payable": coa_by_code["2160"],
-        "retained_earnings": coa_by_code["3002"],
-        "income_summary": coa_by_code["3003"],
-        "revenue_food": coa_by_code["4001"],
-        "revenue_beverage": coa_by_code["4002"],
-        "revenue_other": coa_by_code["4003"],
-        "discount_expense": coa_by_code["4010"],
-        "voucher_breakage_income": coa_by_code["4020"],
-        "adjustment_income": coa_by_code["4030"],
-        "cogs": coa_by_code["5001"],
-        "inventory": {oid: coa_by_code["1301"] for oid in outlets_map.values()},
-        "inventory_in_transit": coa_by_code["1310"],
-        "voucher_inventory": coa_by_code["1320"],
-        "loss_breakage": coa_by_code["5420"],
-        "customer_compensation": coa_by_code["5421"],
-        "card_processing_fee": coa_by_code["5430"],
-        "tax_penalty_expense": coa_by_code["5440"],
-        "staff_meal_expense": coa_by_code["5402"],
-        "marketing_expense": coa_by_code["5401"],
-        "salary_expense": coa_by_code["5410"],
-        "incentive_expense": coa_by_code["5411"],
-        "travel_incentive_expense": coa_by_code["5412"],
-    }
+    gl_mapping = build_gl_mapping(coa_by_code, list(outlets_map.values()))
     await db.system_settings.delete_many({"key": "gl_mapping"})
     await db.system_settings.insert_one({
         "id": str(uuid.uuid4()),

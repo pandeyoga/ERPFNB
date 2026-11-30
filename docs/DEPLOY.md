@@ -18,6 +18,29 @@ domain yang sama. Caddy juga mengambil sertifikat HTTPS (Let's Encrypt) secara o
 Berkas yang terlibat: `docker-compose.yml`, `deploy/backend.Dockerfile`, `deploy/web.Dockerfile`,
 `deploy/Caddyfile`, `deploy/env.production.example`.
 
+## Cara cepat: satu perintah di VPS baru
+
+Di VPS Ubuntu 22.04/24.04 atau Debian 12/13 yang masih kosong (arahkan dulu A record domain ke IP VPS):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/pandeyoga/ERPFNB/main/deploy/install.sh -o install.sh
+sudo bash install.sh
+```
+
+Script menanyakan domain, jenis data (kosong + Super Admin / data demo / pulihkan arsip lama), email admin dan
+`ANTHROPIC_API_KEY` (opsional), lalu mengerjakan semua langkah di bawah secara otomatis: swap bila RAM < 4 GB,
+Docker + Compose, kode di `/opt/fnb-erp`, `.env` dengan secret acak, build & jalan, HTTPS otomatis, isi database,
+backup harian ke `/var/backups/fnb-erp` (14 hari). Password Super Admin dibuat acak, ditampilkan sekali dan disimpan
+di `/root/fnb-erp-admin.txt` — ganti setelah login lalu hapus berkas itu.
+
+- **Update:** `sudo bash /opt/fnb-erp/deploy/install.sh` (tarik kode terbaru, build ulang; `.env` & data tetap).
+- **Tanpa pertanyaan:** `sudo DOMAIN=erp.contoh.com ADMIN_EMAIL=owner@contoh.com bash install.sh --yes`
+- **Pindah dari server lama:** `sudo bash install.sh --data restore --restore-file /root/erp.archive.gz`
+  (arsip dari `mongodump --archive --gzip`; isi kunci `.app_secret` lama saat ditanya agar API key integrasi terbaca).
+- Opsi lengkap: `bash install.sh --help`. Script ini diuji ujung-ke-ujung di CI (instal, update, backup → pulihkan, demo).
+
+Bagian berikut menjelaskan langkah manual yang sama, untuk yang ingin memasang sendiri.
+
 ## 1. Prasyarat
 
 | Kebutuhan | Catatan |
@@ -87,15 +110,29 @@ docker compose cp ./uploads-lama/. backend:/data/uploads/
 docker compose exec -u root backend chown -R erp:erp /data/uploads
 ```
 
-### B. Data demo (uji coba)
+### B. Database kosong untuk pemakaian sungguhan
+
+```bash
+docker compose exec backend python -m seed.seed_production --email owner@perusahaan.com --name "Nama" --company "PT …"
+```
+
+Membuat peran bawaan, COA standar F&B, kode pajak, metode bayar, penomoran dokumen, GL mapping dan satu Super Admin
+(password acak dicetak sekali) — tanpa data demo. Brand, toko, item, supplier & saldo awal diisi lewat aplikasi atau
+Impor Cerdas. Aman dijalankan ulang (dilewati bila sudah ada pengguna).
+
+### C. Data demo (uji coba)
 
 ```bash
 docker compose exec backend bash -c "cd /srv/erp && bash scripts/seed_reset.sh"
 ```
 
 Tekan Enter untuk konfirmasi. **Script ini menghapus data di database `DB_NAME`** — jangan jalankan pada data
-asli. Akun demo memakai password publik `Demo@2026` (daftar di `docs/LOCAL_SETUP.md` §8); **ganti semua password**
-(Admin › Users & Roles) sebelum aplikasi dipakai sungguhan.
+asli. Akun demo memakai password publik `Demo@2026` (daftar di `docs/LOCAL_SETUP.md` §8) — di server yang bisa
+diakses publik segera ganti dengan password acak untuk semua akun (dicetak sekali):
+
+```bash
+docker compose exec backend python -m seed.seed_production --reset-all-passwords
+```
 
 ## 4. Update aplikasi
 

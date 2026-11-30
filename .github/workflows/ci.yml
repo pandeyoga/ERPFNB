@@ -4,7 +4,7 @@ name: CI
 # - backend: tes tanpa jaringan/DB (mongomock) — Asisten AI, Impor Cerdas, WhatsApp, Menu & Resep, kunci scheduler
 # - audit: aturan design system (ux_audit --strict), target tour, IA/izin route, pengetahuan Pemandu tidak basi
 # - frontend: build produksi (galat kompilasi/impor)
-# - docker: build & jalankan stack produksi (docker-compose.yml: MongoDB + backend + Caddy), uji /api/health & halaman
+# - docker: deploy/install.sh di runner (Docker & MongoDB asli): instal baru + login, update, backup → pulihkan, data demo
 # Tes integrasi lain di backend/tests butuh backend berjalan + MongoDB + data demo — belum di CI.
 
 on:
@@ -48,7 +48,7 @@ jobs:
           tests/test_ai_finance.py tests/test_ai_purchasing_audit.py tests/test_menu_recipe.py tests/test_ai_steward.py
           tests/test_ai_knowledge.py tests/test_ai_automations.py tests/test_ai_quality.py tests/test_ai_action_coverage.py
           tests/test_ai_reconcile.py tests/test_ai_auditor_more.py tests/test_ai_domain.py tests/test_smart_import_records.py
-          tests/test_scheduler_lock.py
+          tests/test_scheduler_lock.py tests/test_seed_production.py
 
   audit:
     name: Audit UI, tour & navigasi
@@ -93,30 +93,18 @@ jobs:
         run: yarn build
 
   docker:
-    name: Deploy (Docker Compose)
+    name: Deploy VPS (install.sh + Docker Compose)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - name: .env uji (nilai acak, bukan secret produksi)
-        run: |
-          cp deploy/env.production.example .env
-          sed -i -e 's|^SITE_ADDRESS=.*|SITE_ADDRESS=:80|' -e 's|^CORS_ORIGINS=.*|CORS_ORIGINS=http://localhost|' \
-                 -e 's|^COOKIE_SECURE=.*|COOKIE_SECURE=false|' \
-                 -e "s|^JWT_SECRET=.*|JWT_SECRET=$(openssl rand -hex 32)|" \
-                 -e "s|^SECRETS_ENCRYPTION_KEY=.*|SECRETS_ENCRYPTION_KEY=$(openssl rand -base64 32 | tr '+/' '-_')|" .env
-      - run: docker compose config --quiet
-      - run: docker compose build
-      - run: docker compose up -d
-      - name: Uji lewat Caddy (MongoDB asli, backend, web)
-        run: |
-          for i in $(seq 1 60); do curl -sf http://localhost/api/health >/dev/null && break; sleep 5; done
-          curl -sf http://localhost/api/health | tee /dev/stderr | grep -q '"db": *"ok"'
-          curl -sf http://localhost/ | grep -q '<div id="root">'
-          if curl -s http://localhost/ | grep -qi 'emergent\|posthog'; then echo "::error::index.html masih memuat skrip pihak ketiga"; exit 1; fi
+      - name: Shellcheck skrip deploy
+        run: shellcheck -S warning deploy/install.sh .github/scripts/deploy-e2e.sh
+      - name: "Instal baru → login → update → backup → pulihkan → data demo"
+        run: bash .github/scripts/deploy-e2e.sh
       - name: Log bila gagal
         if: failure()
-        run: docker compose ps; docker compose logs --tail=200
+        run: sudo docker compose ps; sudo docker compose logs --tail=200
       - name: Bersihkan
         if: always()
-        run: docker compose down -v
+        run: sudo docker compose down -v || true
