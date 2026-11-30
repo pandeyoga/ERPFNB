@@ -4,6 +4,8 @@
 #   2. jalankan ulang (update): .env/secret tidak berubah, data tetap, login tetap jalan
 #   3. backup harian (fnb-erp-backup) → pulihkan ke instalasi baru dari arsip → login dengan akun lama
 #   4. instal baru dengan data demo → password demo publik (Demo@2026) sudah tidak berlaku
+#   5. VPS bersama: nginx situs lain sudah memegang port 80 → ERP otomatis di belakang nginx (port lokal 127.0.0.1),
+#      situs lain tetap jalan, login lewat nginx, IP pengguna terbaca benar, update tidak mengubah blok nginx
 set -Eeuo pipefail
 cd "$(dirname "$0")/../.."
 CRED=/root/fnb-erp-admin.txt
@@ -72,4 +74,36 @@ DPW="$(cred Password)"; [ -n "$DPW" ]
 [ "$(users)" -gt 5 ]
 if login admin@fnbgroup.id 'Demo@2026' >/dev/null 2>&1; then echo "password demo publik masih berlaku"; exit 1; fi
 pass "data demo: $(users) akun, password publik Demo@2026 diganti password acak"
+echo "::endgroup::"
+
+echo "::group::5. VPS bersama: di belakang nginx yang sudah ada"
+fresh
+sudo apt-get install -y -qq nginx >/dev/null
+printf '%s\n' 'server { listen 80; server_name lain.test; location / { return 200 "situs-lain-ok\n"; } }' \
+  | sudo tee /etc/nginx/sites-enabled/lain >/dev/null
+sudo systemctl restart nginx
+inst ADMIN_EMAIL=ci.owner@contoh.com --data kosong --domain erp.ci.test        # nginx terdeteksi otomatis
+PW="$(cred Password)"; [ -n "$PW" ]
+binds="$(ss -Hltn 'sport = :8090' | awk '{print $4}')"; [ -n "$binds" ]
+if echo "$binds" | grep -qv '^127\.0\.0\.1:8090$'; then echo "port ERP terbuka ke luar: $binds"; exit 1; fi
+sudo nginx -t
+[ "$(curl -fsS -H 'Host: lain.test' http://127.0.0.1/)" = situs-lain-ok ]
+nlogin() {  # login lewat nginx dengan Host & Origin domain ERP
+  local tok
+  tok=$(curl -fsS -X POST http://127.0.0.1/api/auth/login -H 'Host: erp.ci.test' -H 'Origin: https://erp.ci.test' \
+          -H 'X-Forwarded-For: 203.0.113.9' -H 'content-type: application/json' \
+          -d "{\"email\":\"$1\",\"password\":\"$2\"}" | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["access_token"])')
+  curl -fsS http://127.0.0.1/api/auth/me -H 'Host: erp.ci.test' -H "Authorization: Bearer $tok" \
+    | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["email"])'
+}
+[ "$(nlogin ci.owner@contoh.com "$PW")" = ci.owner@contoh.com ]
+# IP pengguna = klien nginx (127.0.0.1), bukan gateway Docker (172.x) dan bukan XFF palsu (203.0.113.9)
+ipline="$(sudo docker compose logs backend 2>/dev/null | grep '/api/auth/me' | tail -1)"
+echo "$ipline" | grep -q '"client_ip": "127.0.0.1"' || { echo "client_ip salah: $ipline"; exit 1; }
+before="$(sudo sha256sum /etc/nginx/sites-available/fnb-erp.conf | cut -d' ' -f1)"
+inst                                                                            # update
+[ "$(sudo sha256sum /etc/nginx/sites-available/fnb-erp.conf | cut -d' ' -f1)" = "$before" ]
+[ "$(nlogin ci.owner@contoh.com "$PW")" = ci.owner@contoh.com ]
+[ "$(curl -fsS -H 'Host: lain.test' http://127.0.0.1/)" = situs-lain-ok ]
+pass "VPS bersama: ERP di belakang nginx (127.0.0.1 saja), situs lain tetap jalan, login & IP pengguna benar, update tidak mengubah nginx"
 echo "::endgroup::"

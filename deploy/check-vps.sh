@@ -37,9 +37,15 @@ done
 has nginx && echo "  $(nginx -v 2>&1)"
 has certbot && echo "  certbot: $(certbot --version 2>&1 | head -1)"
 if [ -d /etc/nginx ]; then
-  echo "  Domain di nginx:"
-  grep -rhoE "^\s*server_name\s+[^;]+" /etc/nginx/sites-enabled /etc/nginx/conf.d 2>/dev/null \
-    | sed -E 's/^\s*server_name\s+//' | tr ' ' '\n' | grep -v '^_$' | sort -u | sed 's/^/    - /'
+  echo "  Situs nginx aktif (berkas: domain → tujuan):"
+  for f in /etc/nginx/sites-enabled/* /etc/nginx/conf.d/*.conf; do   # sites-enabled berisi symlink → baca per berkas
+    [ -f "$f" ] || continue
+    body="$(grep -vE '^[[:space:]]*#' "$f")"
+    names="$(echo "$body" | grep -oE "server_name[[:space:]]+[^;]+" | sed -E 's/^server_name[[:space:]]+//' | tr -s ' \n' ' ')"
+    ups="$(echo "$body" | grep -oE "proxy_pass[[:space:]]+[^;]+" | sed -E 's/^proxy_pass[[:space:]]+//' | sort -u | tr '\n' ' ')"
+    ssl="$(grep -q ssl_certificate "$f" && echo " [HTTPS]")"
+    echo "    $(basename "$f"): ${names:-(tanpa server_name)}→ ${ups:-statis/lainnya}${ssl}"
+  done
 fi
 if [ -d /etc/apache2/sites-enabled ]; then
   echo "  Domain di apache:"; grep -rhoiE "^\s*Server(Name|Alias)\s+.*" /etc/apache2/sites-enabled 2>/dev/null \
@@ -67,7 +73,20 @@ sec "Database di host"
 for s in mongod mongodb postgresql mysql mariadb redis-server; do
   st="$(systemctl is-active "$s" 2>/dev/null || true)"; [ "$st" = active ] && echo "  $s: aktif"
 done
+if has mongosh && systemctl is-active mongod >/dev/null 2>&1; then
+  echo "  Database MongoDB di host (nama · ukuran):"
+  mongosh --quiet --eval 'db.adminCommand({listDatabases:1}).databases.forEach(d=>print("    - "+d.name+" · "+(d.sizeOnDisk/1048576).toFixed(1)+" MB"))' 2>/dev/null \
+    || echo "    (butuh login — dilewati)"
+fi
 true
+
+sec "Aplikasi di host (port → folder kerja)"
+ss -Hltnp 2>/dev/null | grep -vE '"(sshd|nginx|apache2|docker-proxy|systemd-resolve|mongod|containerd|dockerd)"' \
+  | while read -r _ _ _ local _ proc; do
+      pid="$(echo "$proc" | grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2)"; [ -n "$pid" ] || continue
+      name="$(echo "$proc" | grep -o '"[^"]*"' | head -1 | tr -d '"')"
+      echo "  ${local##*:} ${name} → $(readlink "/proc/$pid/cwd" 2>/dev/null || echo '?')"
+    done | sort -n -u
 
 sec "Firewall"
 has ufw && ufw status 2>/dev/null | sed 's/^/  /' | head -15

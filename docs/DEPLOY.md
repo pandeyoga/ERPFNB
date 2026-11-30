@@ -182,8 +182,20 @@ sudo bash check-vps.sh | tee vps-report.txt
 
 - **Port 80 & 443 bebas** → pakai `install.sh` biasa (Caddy mengurus HTTPS). Container ERP berdiri sendiri
   (project `fnb-erp`, volume `fnb-erp_*`, MongoDB tidak dibuka ke luar) sehingga tidak menyentuh project lain.
-- **Port 80/443 dipakai nginx/apache/proxy lain** → `install.sh` berhenti sebelum mengubah apa pun. Pasang ERP di
-  belakang reverse proxy yang sudah ada:
+- **Port 80/443 dipakai nginx di host** (mis. situs/project lain + certbot) → `install.sh` mendeteksinya dan memasang
+  ERP **di belakang nginx itu** secara otomatis (atau paksa dengan `--behind-nginx`):
+  container ERP di port lokal `127.0.0.1:8090` (port bebas pertama), blok server baru
+  `/etc/nginx/sites-available/fnb-erp.conf` khusus domain ERP, HTTPS lewat `certbot --nginx`. Konfigurasi situs lain
+  tidak diubah: `nginx -t` dijalankan sebelum & sesudah — bila konfigurasi yang ada sedang error, atau blok ERP
+  ditolak, script berhenti dan nginx dibiarkan seperti semula; domain yang sudah dipakai situs lain ditolak. Saat
+  update, blok nginx ERP tidak ditimpa. Diuji di CI bersama situs lain di nginx yang sama.
+
+  ```bash
+  sudo bash install.sh --domain erp.perusahaan.com --email owner@perusahaan.com
+  ```
+
+- **Port 80/443 dipakai apache atau proxy dalam Docker** (Traefik, Nginx Proxy Manager, Coolify) → `install.sh`
+  berhenti sebelum mengubah apa pun. Pasang manual di belakang proxy tersebut:
 
 1. `.env` (salin dari `deploy/env.production.example`), selain secret wajib:
 
@@ -198,8 +210,8 @@ sudo bash check-vps.sh | tee vps-report.txt
    ```
 
 2. `docker compose up -d --build`
-3. nginx — `/etc/nginx/sites-available/fnb-erp`, lalu `ln -s` ke `sites-enabled`, `nginx -t && systemctl reload nginx`,
-   dan HTTPS: `certbot --nginx -d erp.contoh.com`:
+3. Arahkan proxy ke `http://127.0.0.1:8080` dengan header berikut (contoh dalam format nginx — sama dengan blok yang
+   dibuat `install.sh` di mode nginx):
 
    ```nginx
    server {
