@@ -14,7 +14,7 @@ Job Applications). Cakupan: arsitektur informasi (menu, sub-menu, tab), seberapa
    halaman — hanya mengalihkan ke modul terakhir.
 2. **IA dibangun per "portal lama", bukan per fungsi kerja.** Konsep yang sama muncul di beberapa modul (budget di 3
    modul, reservasi di 2, laporan di 6 tempat, anomali di 2, persetujuan di 2), hal pribadi tercampur di modul
-   manajemen (HR › Cuti saya), dan hub "Payments" berisi 11 tab yang sebenarnya 3 area berbeda (Hutang, Kas & Bank,
+   manajemen (HR › Cuti saya), dan hub "Payments" berisi 8 tab dari 3 area berbeda (Hutang, Kas & Bank,
    Piutang).
 3. **"Font terlalu bold" punya akar masalah yang jelas:** `public/index.html` hanya memuat Inter **weight 600**
    (`family=Inter:wght@600`), sehingga semua teks — termasuk yang seharusnya normal/medium — tampil semibold. Ditambah
@@ -34,7 +34,7 @@ Job Applications). Cakupan: arsitektur informasi (menu, sub-menu, tab), seberapa
 | Tempat | Isi | Masalah |
 |---|---|---|
 | Menu **Asisten AI** (10 halaman) | Percakapan, Persetujuan AI, Dashboard AI, Dokumen AI, Impor Cerdas, Kualitas Data, Monitor & Otomasi, WhatsApp, Memori & Pengetahuan, Pemakaian & Pengaturan | Boros menu: banyak yang sebenarnya "hasil" chat atau pengaturan. Hasil chat (pin ke dashboard, laporan) memaksa pindah halaman |
-| Executive › AI Insights › **Executive Q&A** | Chat lama `ConversationalQA` → `/api/ai/exec-qa` (juga tertanam di Executive Overview & Sales Analytics) | **Mesin chat kedua** — kemampuan, riwayat & persetujuan berbeda dari Asisten AI |
+| Executive › AI Insights › **Executive Q&A** | Chat lama `ConversationalQA` → `/api/ai/exec-qa` (juga tertanam di Executive Overview) | **Mesin chat kedua** — kemampuan, riwayat & persetujuan berbeda dari Asisten AI |
 | Executive › AI Insights › **Anomaly Detection** | Daftar anomali | Anomali yang sama juga ada di Finance › Period Closing (AnomalyFeed) |
 | Owner › **AI Daily Briefing** | Briefing pagi naratif | Seharusnya isi Beranda |
 | TopNav (ikon robot) | Panel chat samping | Pintu chat ke-3/ke-4 |
@@ -84,15 +84,15 @@ Job Applications). Cakupan: arsitektur informasi (menu, sub-menu, tab), seberapa
 | # | Temuan | Contoh | Dampak |
 |---|---|---|---|
 | IA-1 | Hal pribadi (self-service) di modul manajemen | HR › Leave Requests tab "Cuti saya" + kartu kuota cuti admin | Modul HR mestinya untuk mengelola karyawan; pengajuan pribadi tempatnya di Kerja Saya |
-| IA-2 | Hub "Payments" berisi 11 tab dari 3 area | AP aging, Payments, Payment runs, Run templates, Bank reconciliation, Cash position, AR invoices, Reservation deposits | Label tidak mewakili isi; Kas & Bank dan Piutang "tersembunyi" |
+| IA-2 | Hub "Payments" berisi 8 tab dari 3 area | AP aging, Payments, Payment runs, Run templates, Bank reconciliation, Cash position, AR invoices, Reservation deposits | Label tidak mewakili isi; Kas & Bank dan Piutang "tersembunyi" |
 | IA-3 | Jurnal dipecah dua menu | Journals & Manual Journal (form) | Standar: daftar jurnal + tombol "Buat Jurnal" |
 | IA-4 | Rekonsiliasi di dua tempat | Payments › Bank reconciliation dan Period Closing › Rekonsiliasi (AI) | Bingung mana yang dipakai |
 | IA-5 | Budget di 3 modul | Executive › Outlet Budget (4 halaman), Finance › Budget (3 tab), Outlet › Outlet Budget | Satu konsep, tiga pintu |
-| IA-6 | Laporan di 6 tempat | Executive Sales/Performance Analytics, Finance Reports (11 tab), Report Center, Dashboard AI, Dokumen AI, tab laporan Procurement | Tidak ada "satu tempat laporan" |
+| IA-6 | Laporan di 6 tempat | Executive Sales/Performance Analytics, Finance Reports (8 tab), Report Center, Dashboard AI, Dokumen AI, tab laporan Procurement | Tidak ada "satu tempat laporan" |
 | IA-7 | Reservasi di 2 modul (+ deposit di Finance) | Executive › Reservations, Outlet › CRM & Reservations | Duplikasi |
 | IA-8 | Owner vs Executive tumpang tindih | Overview di keduanya, Cash Position di Owner & Finance | Dua "kokpit" |
 | IA-9 | Data master dikelola jauh dari modulnya | Karyawan, item, supplier, COA, rekening bank di Admin › Master Data; Inventory › Item Catalog menunjuk ke `/admin/master/items`; HR tidak punya menu Karyawan | Pengguna modul harus ke Admin |
-| IA-10 | Hub dengan tab berlebih | Payments 11, Finance Reports 11, HR Compensation 10 (aturan sendiri: maks 6) | Kelompok tab membantu, tetapi isi hub terlalu lebar |
+| IA-10 | Hub dengan tab berlebih | Payments 8, Finance Reports 8, HR Compensation 7 (aturan sendiri: maks 6 per bar; sudah dikelompokkan) | Kelompok tab membantu, tetapi isi hub terlalu lebar |
 | IA-11 | Isi Compensation campur aduk | Payroll, Incentive, Advances (kasbon), Service charge, LB Fund, Voucher, FOC | Voucher/FOC = operasional outlet/marketing; LB Fund = keuangan |
 | IA-12 | Dua pusat persetujuan, dua chat AI, dua feed anomali | lihat §1.1 | — |
 
@@ -108,7 +108,7 @@ OPERASIONAL
   Pembelian     Permintaan (PR) · Pesanan (PO) · Penerimaan (GR) · Supplier · Sourcing
   Persediaan    Saldo stok · Mutasi · Opname · Transfer · Item
   Keuangan      (lihat §3.2)
-  SDM           Karyawan · Absensi & Cuti (kelola) · Penggajian · Insentif & Kasbon · Rekrutmen
+  SDM           Karyawan · Cuti (kelola & setujui) · Penggajian · Insentif & Kasbon · Rekrutmen
 MANAJEMEN
   Eksekutif     Kinerja (gabungan Owner+Executive overview & analytics) · Anggaran (satu tempat) · Temuan
   Laporan       satu pusat laporan: keuangan, penjualan, pembelian, SDM + laporan buatan AI
