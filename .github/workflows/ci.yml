@@ -99,7 +99,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Shellcheck skrip deploy
-        run: shellcheck -S warning deploy/install.sh .github/scripts/deploy-e2e.sh
+        run: shellcheck -S warning deploy/install.sh deploy/check-vps.sh .github/scripts/deploy-e2e.sh
       - name: "Instal baru → login → update → backup → pulihkan → data demo"
         run: bash .github/scripts/deploy-e2e.sh
       - name: Log bila gagal

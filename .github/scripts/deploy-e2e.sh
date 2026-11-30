@@ -25,6 +25,10 @@ fresh() { sudo docker compose down -v --remove-orphans >/dev/null 2>&1 || true; 
 users() { sudo docker compose exec -T mongo mongosh --quiet fnb_erp --eval 'db.users.countDocuments({})' | tr -dc '0-9'; }
 pass()  { echo "::notice::$*"; echo "✓ $*"; }
 
+echo "::group::0. Cek VPS (hanya membaca)"
+sudo bash deploy/check-vps.sh
+echo "::endgroup::"
+
 echo "::group::1. Instal baru (kosong + Super Admin)"
 fresh
 inst ADMIN_EMAIL=CI.Owner@Contoh.com "ADMIN_NAME=Pemilik CI" "COMPANY=PT Uji Rasa" --data kosong

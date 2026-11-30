@@ -1,6 +1,15 @@
 # Web server produksi: menyajikan build React dan meneruskan /api + /uploads ke backend dalam SATU origin.
 # SITE_ADDRESS = nama domain (mis. erp.contoh.com) → HTTPS Let's Encrypt otomatis (port 80 & 443 harus terbuka).
 # SITE_ADDRESS = :80 → HTTP saja (uji lokal, atau bila TLS sudah ditangani proxy/load balancer lain di depan).
+{
+	servers {
+		# Proxy di jaringan privat (nginx/proxy lain di server yang sama — "VPS bersama") dipercaya: IP pengguna asli
+		# di X-Forwarded-For dipertahankan (rate limit login per pengguna). Pengunjung langsung dari internet tidak
+		# dipercaya → X-Forwarded-For diisi ulang dengan IP mereka.
+		trusted_proxies static private_ranges
+	}
+}
+
 {$SITE_ADDRESS::80} {
 	encode zstd gzip
 

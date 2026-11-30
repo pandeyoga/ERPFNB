@@ -20,7 +20,8 @@ Berkas yang terlibat: `docker-compose.yml`, `deploy/backend.Dockerfile`, `deploy
 
 ## Cara cepat: satu perintah di VPS baru
 
-Di VPS Ubuntu 22.04/24.04 atau Debian 12/13 yang masih kosong (arahkan dulu A record domain ke IP VPS):
+Di VPS Ubuntu 22.04/24.04 atau Debian 12/13 (arahkan dulu A record domain ke IP VPS). **VPS sudah dipakai
+project lain?** Jalankan dulu `deploy/check-vps.sh` (hanya membaca) — lihat §6a.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/pandeyoga/ERPFNB/main/deploy/install.sh -o install.sh
@@ -169,6 +170,57 @@ Simpan juga berkas `.env` (berisi `JWT_SECRET` dan `SECRETS_ENCRYPTION_KEY`) di 
   teruskan `/api` + `/uploads` ke `uvicorn server:app --port 8001` di domain yang sama (lihat `deploy/Caddyfile`).
   Jalankan backend **satu proses** (tanpa `--workers`) — scheduler & task AI berjalan di proses backend. Bila tetap
   memakai beberapa proses/server, job terjadwal tidak dijalankan dobel (kunci per tick di `scheduler_locks`).
+
+## 6a. VPS bersama (sudah ada situs/project lain)
+
+Cek dulu VPS-nya — script ini **hanya membaca**, tidak mengubah apa pun:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/pandeyoga/ERPFNB/main/deploy/check-vps.sh -o check-vps.sh
+sudo bash check-vps.sh | tee vps-report.txt
+```
+
+- **Port 80 & 443 bebas** → pakai `install.sh` biasa (Caddy mengurus HTTPS). Container ERP berdiri sendiri
+  (project `fnb-erp`, volume `fnb-erp_*`, MongoDB tidak dibuka ke luar) sehingga tidak menyentuh project lain.
+- **Port 80/443 dipakai nginx/apache/proxy lain** → `install.sh` berhenti sebelum mengubah apa pun. Pasang ERP di
+  belakang reverse proxy yang sudah ada:
+
+1. `.env` (salin dari `deploy/env.production.example`), selain secret wajib:
+
+   ```bash
+   SITE_ADDRESS=:80              # Caddy hanya HTTP; HTTPS ditangani proxy yang ada
+   BIND_ADDR=127.0.0.1           # port ERP hanya bisa diakses dari server ini (Docker melewati ufw!)
+   HTTP_PORT=8080                # port bebas (lihat hasil check-vps.sh)
+   HTTPS_PORT=8443               # tidak dipakai, cukup port bebas
+   CORS_ORIGINS=https://erp.contoh.com
+   COOKIE_SECURE=true
+   TRUSTED_PROXY_HOPS=2          # nginx + Caddy → IP pengguna asli terbaca (rate limit login per pengguna)
+   ```
+
+2. `docker compose up -d --build`
+3. nginx — `/etc/nginx/sites-available/fnb-erp`, lalu `ln -s` ke `sites-enabled`, `nginx -t && systemctl reload nginx`,
+   dan HTTPS: `certbot --nginx -d erp.contoh.com`:
+
+   ```nginx
+   server {
+       listen 80;
+       server_name erp.contoh.com;
+       client_max_body_size 25m;
+       location / {
+           proxy_pass http://127.0.0.1:8080;
+           proxy_set_header Host $host;                                  # wajib: cek CSRF same-origin
+           proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+           proxy_set_header X-Forwarded-Proto $scheme;
+           proxy_read_timeout 300s;                                      # laporan/AI yang lama
+       }
+   }
+   ```
+
+   Proxy dalam Docker (Nginx Proxy Manager, Traefik, Coolify): arahkan ke `http://<IP-host>:8080` (atau
+   `host.docker.internal`) dan kosongkan `BIND_ADDR` bila container proxy tidak bisa menjangkau 127.0.0.1 host —
+   lalu tutup port 8080 dari internet di firewall penyedia VPS.
+4. RAM: build pertama memakai hingga ±3 GB. Di VPS yang sibuk, jalankan saat sepi atau tambah swap agar project lain
+   tidak terkena OOM.
 
 ## 7. Masalah yang sering muncul
 

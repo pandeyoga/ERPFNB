@@ -282,9 +282,15 @@ HTTPS_PORT="$(get_env HTTPS_PORT)"; HTTPS_PORT="${HTTPS_PORT:-443}"
 # ── 4. jaringan: port, firewall, DNS ─────────────────────────────────────────
 step "Memeriksa jaringan"
 for port in "$HTTP_PORT" "$HTTPS_PORT"; do
+  # Container project lain (Traefik, Nginx Proxy Manager, Coolify, …) juga terhitung — hanya container ERP ini yang boleh
+  others="$(docker ps --filter "publish=$port" --format '{{.Names}} {{.Label "com.docker.compose.project"}}' 2>/dev/null \
+            | awk '$2 != "fnb-erp" {print $1}' | paste -sd, - || true)"
+  [ -z "$others" ] || die "Port $port sudah dipakai container lain: $others. VPS ini menjalankan project lain — lihat
+    docs/DEPLOY.md bagian \"VPS bersama\" (pasang di belakang reverse proxy yang ada, port lain)."
   holder="$(ss -Hltnp "sport = :$port" 2>/dev/null | grep -o 'users:(("[^"]*"' | head -1 | cut -d'"' -f2 || true)"
   if [ -n "$holder" ] && [ "$holder" != docker-proxy ]; then
-    die "Port $port sudah dipakai '$holder' (mis. nginx/apache). Hentikan dulu: systemctl disable --now $holder"
+    die "Port $port sudah dipakai '$holder' (mis. nginx/apache untuk situs lain). Jangan dihentikan bila melayani
+    project lain — lihat docs/DEPLOY.md bagian \"VPS bersama\"."
   fi
 done
 ok "Port ${HTTP_PORT} & ${HTTPS_PORT} tersedia"
