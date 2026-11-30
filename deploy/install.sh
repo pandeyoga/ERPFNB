@@ -18,8 +18,9 @@
 # Jalankan ulang script yang sama untuk UPDATE: tarik kode terbaru, build ulang, data & secret tetap.
 #   sudo bash /opt/fnb-erp/deploy/install.sh
 #
-# Tanpa pertanyaan (otomasi) — semua lewat variabel lingkungan atau opsi:
-#   sudo DOMAIN=erp.contoh.com ADMIN_EMAIL=owner@contoh.com bash install.sh --yes
+# Tanpa pertanyaan (otomasi):
+#   sudo bash install.sh --domain erp.contoh.com --email owner@contoh.com --yes
+#   (secret lewat env: sudo env ANTHROPIC_API_KEY=sk-ant-… bash install.sh … — `sudo -E` tidak selalu meneruskan env)
 #
 # Opsi / variabel:
 #   --domain D        DOMAIN          domain (A record → IP server). Kosong = akses via http://IP (uji saja, tanpa HTTPS)
@@ -114,7 +115,15 @@ confirm() {  # confirm "Pertanyaan" → 0 = ya
 
 # ── 0. prasyarat dasar ───────────────────────────────────────────────────────
 if [ "$(id -u)" -ne 0 ]; then
-  [ -f "$0" ] && command -v sudo >/dev/null && exec sudo -E bash "$0" "${ORIG_ARGS[@]}"
+  if [ -f "$0" ] && command -v sudo >/dev/null; then
+    # teruskan variabel yang di-set secara eksplisit (sudo/sudo-rs membuang env biasa)
+    pass_env=()
+    for v in REPO_URL BRANCH INSTALL_DIR DOMAIN ADMIN_EMAIL ADMIN_NAME COMPANY DATA_MODE RESTORE_FILE NO_BACKUP \
+             ASSUME_YES SKIP_GIT_UPDATE ADMIN_PASSWORD ANTHROPIC_API_KEY SECRETS_ENCRYPTION_KEY PUBLIC_IP; do
+      if [ -n "${!v:-}" ]; then pass_env+=("$v=${!v}"); fi
+    done
+    exec sudo env "${pass_env[@]}" bash "$0" "${ORIG_ARGS[@]}"
+  fi
   die "Jalankan sebagai root: sudo bash install.sh"
 fi
 step "Memeriksa server"

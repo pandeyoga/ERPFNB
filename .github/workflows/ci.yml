@@ -104,7 +104,6 @@ jobs:
         run: bash .github/scripts/deploy-e2e.sh
       - name: Log bila gagal
         if: failure()
-        run: sudo docker compose ps; sudo docker compose logs --tail=200
-      - name: Bersihkan
-        if: always()
-        run: sudo docker compose down -v || true
+        run: |
+          sudo docker ps -a
+          for c in $(sudo docker ps -aq); do echo "::group::$(sudo docker inspect -f '{{.Name}}' "$c")"; sudo docker logs --tail=150 "$c" 2>&1; echo "::endgroup::"; done

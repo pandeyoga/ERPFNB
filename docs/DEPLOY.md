@@ -34,7 +34,7 @@ backup harian ke `/var/backups/fnb-erp` (14 hari). Password Super Admin dibuat a
 di `/root/fnb-erp-admin.txt` — ganti setelah login lalu hapus berkas itu.
 
 - **Update:** `sudo bash /opt/fnb-erp/deploy/install.sh` (tarik kode terbaru, build ulang; `.env` & data tetap).
-- **Tanpa pertanyaan:** `sudo DOMAIN=erp.contoh.com ADMIN_EMAIL=owner@contoh.com bash install.sh --yes`
+- **Tanpa pertanyaan:** `sudo bash install.sh --domain erp.contoh.com --email owner@contoh.com --yes`
 - **Pindah dari server lama:** `sudo bash install.sh --data restore --restore-file /root/erp.archive.gz`
   (arsip dari `mongodump --archive --gzip`; isi kunci `.app_secret` lama saat ditanya agar API key integrasi terbaca).
 - Opsi lengkap: `bash install.sh --help`. Script ini diuji ujung-ke-ujung di CI (instal, update, backup → pulihkan, demo).
