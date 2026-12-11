@@ -23,9 +23,45 @@ data nyata dari data demo (20 skrip seed → 74 koleksi, 7.314 dokumen). Metode:
 - Penomoran dokumen terpusat (`number_series`), persetujuan tertanam per dokumen (`approval_chain`).
 - Satu daily sales per outlet+tanggal, satu daily close, satu payroll aktif per outlet+periode dijaga index unik.
 
-**Temuan utama**: 9 bug data yang sudah terkonfirmasi (§4), 7 risiko kinerja/integritas (§5), 10 duplikasi sumber kebenaran
-(§6). Akar masalah sebagian besar sama: **tidak ada daftar koleksi terpusat** — nama koleksi ditulis manual di
-`ensure_indexes`, Data Management, arsip, dataset AI, dan seed, sehingga mudah salah ketik/tertinggal (§8 R0).
+**Temuan utama**: 10 bug data terkonfirmasi (§4), 7 risiko (§5), 10 duplikasi sumber kebenaran (§6). Semuanya adalah
+**gejala** dari 7 akar masalah (§1A). Rencana perbaikan (§8) disusun per akar; bug di §4 menjadi tes penerimaan,
+bukan daftar tambalan.
+
+## 1A. Akar masalah (revisi setelah uji ulang)
+
+Versi pertama dokumen ini mendaftar gejala lalu mengusulkan perbaikan satu per satu. Uji ulang — membaca riwayat
+kode, menjalankan aplikasi, dan mengecek semua field yang dipakai query terhadap data — menunjukkan sebagian usulan itu
+justru tambalan, dan bug B2 sendiri adalah hasil tambalan sebelumnya.
+
+Bukti runtime (user Owner, saat yang sama, data demo): **Beranda & Pusat Persetujuan: 6 dokumen menunggu, 13 anomali
+terbuka. Digest Owner: 0 persetujuan, 0 anomali.**
+
+| Akar | Bukti | Gejala | Perbaikan akar | Tambalan yang dihindari |
+|---|---|---|---|---|
+| **AK1** Tidak ada kepemilikan data per domain | `journal_entries` diakses langsung dari 40 file, `daily_sales` 34, `goods_receipts` 26, `anomaly_events` 12. Logika antrean persetujuan ada di router (`routers/approvals.py::_build_queue_for_user`): Beranda mengimpornya dari router, Briefing/Digest menulis query sendiri ke koleksi yang tidak ada | B2, B3, B4, B7, B8, B10; angka yang sama dihitung beda (persetujuan, posisi kas D6, sisa hutang D9) | tiap domain menyediakan fungsi baca resmi — **satu angka, satu fungsi** (`approvals.pending_for(user)`, `anomaly.open_summary()`, `kdo.list_orders()`, `cash.position()`, `ap.outstanding()`); modul lain wajib memanggilnya. Tes arsitektur: koleksi transaksi hanya boleh diakses modul pemiliknya | mengganti nama koleksi/field di tiap konsumen — logika tetap terduplikasi dan pecah lagi saat penyimpanan berubah |
+| **AK2** Kegagalan diam-diam + tes tidak lewat jalur produsen | MongoDB mengembalikan hasil kosong untuk koleksi/field yang tidak ada. Tes "F4 forensik 2026-06" hanya mengecek "200 + xlsx" laporan KDO, lalu laporan diarahkan ke koleksi seed (komentar kodenya menyebut `kdo_bdo_orders` "canonical"). 25 dari 65 file tes adalah tes HTTP live yang tidak jalan di CI | semua bug "angka 0 / daftar kosong" lolos tanpa error | **tes kontrak**: data dibuat lewat fungsi produsen (mis. simpan anomali, ajukan voucher) lalu konsumen wajib menampilkan angka itu; mode ketat di tes yang menolak nama koleksi tak terdaftar | tes yang menyisipkan dokumen fixture berbentuk sesuai asumsi konsumen |
+| **AK3** Metadata koleksi tersebar | daftar koleksi ditulis tangan di `ensure_indexes`, Data Management, arsip, dataset AI, skrip patch index | B1, B5, B9, R3, R4 | **registri koleksi tunggal** (domain, pemilik, index, retensi, cadangan) dibaca semua pihak + tes "nama koleksi di kode harus terdaftar" | melengkapi `ALL_COLLECTIONS` dengan 105 nama |
+| **AK4** Tidak ada jalur tulis standar | `repositories/base.py` (stempel waktu & soft delete seragam) hanya dipakai 1 file; 56 file membuat `_now()` sendiri | format tanggal campur, `created_by` tidak seragam, `active`/`is_active`, field ganda `fixed_assets` | satu helper tulis (stempel `created_at/updated_at/created_by/deleted_at`) dipakai semua service + cek yang melarang stempel manual; **baru setelah itu** migrasi data lama | migrasi data 7 koleksi saja — penulis lama terus menghasilkan format campur |
+| **AK5** Fitur baru dibangun di samping, bukan menggantikan | `public_*` vs master, `cash_accounts` vs `bank_accounts`, `kdo_bdo_orders` vs `purchase_requests`, tiga mesin aturan rekonsiliasi (termasuk `bank_recon_rules` buatan F3d) | D1–D10 | per konsep bisnis tetapkan satu pemilik (keputusan bisnis), migrasi, hapus yang lama; fitur baru wajib memakai/menggantikan penyimpanan yang ada | job sinkronisasi antar-salinan |
+| **AK6** Retensi tanpa kebijakan tunggal | TTL `log_entries.ts_dt` mati; `archival_service` hanya manual (tidak terjadwal); retensi AI terpisah (terjadwal) | log, audit, notifikasi tumbuh terus | kebijakan retensi per koleksi di registri + satu job terjadwal (arsip dulu, baru hapus) | mengisi `ts_dt` agar TTL aktif — TTL akan menghapus log sebelum diarsipkan |
+| **AK7** Cadangan lewat ekspor JSON | ekspor mengubah datetime jadi teks; impor menyisipkan apa adanya (`routers/data_management.py`) | pemulihan dari UI merusak tipe data, selain tidak lengkap (B1) | cadangan/pulihkan di UI memakai `mongodump`/`mongorestore` (sudah dipakai backup harian VPS); ekspor JSON/Excel hanya untuk analisis | melengkapi daftar ekspor |
+
+**Koreksi atas usulan versi pertama**
+- R1 "index untuk 67 koleksi" adalah tebakan: volume data FnB 7 toko kecil, index tambahan menambah beban tulis tanpa
+  bukti manfaat. Yang tetap benar: index unik `id` dan `doc_no` sebagai **penjaga integritas**. Index kinerja ditetapkan
+  dari pengukuran di VPS (profiler MongoDB / `$indexStats`), termasuk menghapus index yang tak pernah dipakai.
+- B6 "isi `ts_dt`" bertentangan dengan desain arsip → hapus TTL mati, jadwalkan retensi (AK6).
+- B1 "lengkapi daftar ekspor" tetap menghasilkan cadangan yang merusak tipe data (AK7).
+- S2 versi pertama memigrasi data sebelum memperbaiki penulisnya (AK4).
+
+**Celah metode analisis ini**
+- Data yang diprofil adalah **data demo** (snapshot 25 Nov), bukan data produksi di VPS → perlu skrip diagnosa
+  baca-saja yang dijalankan di VPS (jumlah dokumen, tipe field, referensi yatim, pemakaian index) tanpa mengirim isi data.
+- Pemindaian statis berbasis pola teks. Penulisan dengan nama koleksi dinamis sudah dicek manual (tidak ada yang menulis
+  ke koleksi hantu). Pengecekan field query vs field data menemukan B10; 18 kandidat lain adalah field yang hanya muncul
+  pada kondisi tertentu (mis. `payment_status` setelah dibayar) dan belum terbukti salah.
+- Identitas karyawan ↔ pengguna hanya lewat `employees.user_id` **atau** email yang sama, tanpa relasi eksplisit;
+  dampaknya pada data nyata belum dianalisis.
 
 ## 2. Peta domain
 
@@ -85,6 +121,8 @@ erDiagram
 
 ## 4. Bug data (terkonfirmasi di kode)
 
+Daftar ini adalah **gejala**; kolom "Akar" menunjuk ke §1A. Tiap bug menjadi tes penerimaan perbaikan akarnya.
+
 | # | Temuan | Bukti | Dampak |
 |---|---|---|---|
 | B1 | **Ekspor "Semua data" (Data Management) tidak lengkap.** Daftar `ALL_COLLECTIONS` berisi 59 nama: 19 di antaranya hantu, dan 105 koleksi nyata tidak ikut (`ap_ledgers`, `ar_invoices`, `accounting_periods`, `payroll_cycles`, `customers`, `credit_notes`, `cash_vouchers`, `recurring_journals`, dll.). Hapus-per-kategori juga melewatkan koleksi yang sama. | `routers/data_management.py:55-145` | Cadangan dari UI tidak bisa dipakai memulihkan sistem; hapus kategori Finance meninggalkan nota/voucher yatim. Backup harian VPS (`mongodump`) tetap utuh. |
@@ -96,12 +134,15 @@ erDiagram
 | B7 | **Lamaran kerja kehilangan judul lowongan**: mencari `db.jobs`, padahal lowongan ada di `job_listings`. | `job_application_service.py:46` | `job_title` lamaran selalu kosong. |
 | B8 | **Drilldown outlet membaca `incentives`** (tidak ada); data insentif ada di `incentive_runs`. | `_exec_drilldown/outlet_drilldown.py:83` | Insentif per outlet selalu 0. |
 | B9 | **`foc_logs` vs `foc_entries`**: index & Data Management memakai `foc_logs`, modul FOC menulis `foc_entries`. | `core/db.py`, `routers/data_management.py` vs `_hr/foc.py:77` | Index tidak terpakai; FOC tidak ikut ekspor/hapus. |
+| B10 | **Notifikasi permintaan tambahan budget outlet tidak pernah terkirim**: mencari user lewat field `users.permissions`, padahal izin diturunkan dari `role_ids` saat request (`core/security.py:106`) dan tidak pernah disimpan; galat ditelan `try`. | `_outlet_budget/increase.py:53` | Eksekutif tidak tahu ada permintaan. |
+
+Akar per bug: B1 → AK3 + AK7 · B2, B3, B4, B7, B8, B10 → AK1 + AK2 · B5, B9 → AK3 · B6 → AK6.
 
 ## 5. Risiko kinerja & integritas
 
 | # | Temuan | Usulan |
 |---|---|---|
-| R1 | **Koleksi aktif tanpa index** — bahkan lookup `{"id": ...}` men-scan seluruh koleksi. Terbanyak dipakai: `payment_requests` (48 operasi), `ar_invoices` (34), `redemptions`, `wa_links`, `fixed_assets`, `ai_actions`, `leave_requests`, `bank_recon_sessions`, `credit_notes`, `recurring_journals`, `cash_vouchers`, `fund_transfers`, `sales_transactions`/`sales_lines` (volume terbesar dari impor POS). | `id` unik untuk semua koleksi + index sesuai filter dominan (status+tanggal, outlet+tanggal, `next_run_date`) |
+| R1 | **Koleksi aktif tanpa index** — bahkan lookup `{"id": ...}` men-scan seluruh koleksi. Terbanyak dipakai: `payment_requests` (48 operasi), `ar_invoices` (34), `redemptions`, `wa_links`, `fixed_assets`, `ai_actions`, `leave_requests`, `bank_recon_sessions`, `credit_notes`, `recurring_journals`, `cash_vouchers`, `fund_transfers`, `sales_transactions`/`sales_lines` (volume terbesar dari impor POS). | **Dikoreksi (§1A):** index unik `id` untuk semua koleksi sebagai penjaga integritas; index kinerja hanya dari pengukuran di VPS |
 | R2 | **Nomor dokumen tidak unik di level DB** (`doc_no`, `invoice_no`) — hanya bergantung pada `number_series`. | index unik parsial `(doc_no)` per koleksi dokumen, `deleted_at: null` |
 | R3 | **Skrip `seed/patch_indexes_*` tidak dijalankan otomatis** dan menargetkan nama yang salah (`audit_logs`, `reward_redemptions`, `ap_invoices`, `item_price_history`, field `event_type`). | pindahkan index yang valid ke `ensure_indexes`, hapus skripnya |
 | R4 | `categories` dan `regions` tidak punya index unik `code` (master lain punya). | tambahkan bersama R1 |
@@ -132,21 +173,21 @@ transaksi, tapi membuat dashboard demo tampak kosong:
 - `public_menu_items` & `public_news` merujuk brand yang tidak ada di `brands` maupun `public_brands`.
 - `created_by`/`posted_by` berisi `system-seed`/`seed` (lihat konvensi `created_by`).
 
-## 8. Rekomendasi & urutan kerja
+## 8. Rencana perbaikan per akar masalah (revisi)
 
-**R0 — Registri koleksi (akar masalah).** Buat `backend/core/collections.py`: satu daftar setiap koleksi dengan domain,
-modul pemilik, index, retensi, dan kategori cadangan. `ensure_indexes`, Data Management (ekspor/hapus), arsip, dan
-dataset AI membaca daftar ini. Tambah tes yang gagal bila kode memakai nama koleksi yang tidak terdaftar — ini
-mencegah B1, B5, B6, B8, B9 dan R3 terulang.
+Prinsip: **tulis tes yang mereproduksi gejala dulu (harus gagal), perbaiki akarnya, tes lulus** — bukan menambal
+konsumen satu per satu. Urutan:
 
-| Tahap | Isi | Perkiraan |
-|---|---|---|
-| S1 — perbaikan bug | B1–B9; index `id` + filter utama untuk koleksi R1; unik `doc_no` (R2); pindahkan index valid dari skrip patch (R3, R4); registri R0 + tesnya | 1 sesi |
-| S2 — standardisasi | migrasi timestamp datetime → string ISO di 7 koleksi CRM/menu; `active`/`is_active`; `created_by`; field ganda `fixed_assets`; batas riwayat AI (R5); perbaiki seed (§7) | 1 sesi |
-| S3 — konsolidasi | D1–D3 (brand/outlet/menu website ↔ master), D5 (satu mesin aturan), D6/R6 (saldo kas dari GL), D9 (satu sub-ledger AP) | 2–3 sesi, butuh keputusan bisnis |
-| S4 — kebersihan | D7, D8, D10; hapus koleksi hantu dari kode | 1 sesi |
+| Tahap | Akar | Isi | Selesai bila | Perkiraan |
+|---|---|---|---|---|
+| P0 — ukur data nyata | celah metode | `scripts/schema_diagnose.py` baca-saja untuk VPS: jumlah dokumen, tipe field campur, referensi yatim, `$indexStats`, ukuran koleksi — hanya angka, tanpa isi data | laporan diagnosa produksi tersedia; prioritas & index kinerja ditetapkan dari angka ini | < 1 sesi (+ Anda menjalankan 1 perintah di VPS) |
+| P1 — fondasi pencegah | AK3, AK2 | registri koleksi `core/collections.py`; tes "nama koleksi di kode harus terdaftar"; mode ketat di tes; **tes kontrak** produsen→konsumen untuk B2–B4, B7, B8, B10 (gagal dulu) | tes kontrak ada di CI dan mereproduksi bug | 1 sesi (bersama P2) |
+| P2 — kepemilikan domain | AK1 | antrean persetujuan pindah dari router ke `services/_approval/queue.py`; fungsi baca resmi anomali, order KDO/BDO, insentif, approver yang berhak, lowongan; Briefing/Digest/Beranda/laporan/dataset AI memanggilnya; tes arsitektur untuk koleksi transaksi (daftar izin yang menyusut bertahap) | tes kontrak P1 lulus; Beranda = Briefing = Digest = Pusat Persetujuan | |
+| P3 — retensi & cadangan | AK6, AK7, AK3 | satu job retensi terjadwal dari registri (arsip dulu, baru hapus), hapus TTL mati; cadangan/pulihkan UI lewat `mongodump`; ekspor & hapus-per-kategori membaca registri; index dari registri (B5, B9, R3, R4); unik `id` & `doc_no` | B1, B5, B6, B9 tidak bisa terjadi lagi (dicek tes registri) | 1 sesi |
+| P4 — jalur tulis standar | AK4 | helper stempel tulis + cek yang melarang stempel manual; **lalu** migrasi idempoten (`data_migrations.py`): timestamp, `created_by`, `active`, field ganda `fixed_assets`; batas riwayat AI (R5); perbaiki seed (§7) | tidak ada lagi format campur di data baru maupun lama | 1 sesi |
+| P5 — satu pemilik per konsep | AK5 | D1–D10, termasuk menyatukan `recon_rules`/`categorization_rules` ke `bank_recon_rules` (F3d) dan saldo kas dari GL | tiap konsep bisnis punya satu koleksi pemilik | 2–3 sesi, **butuh keputusan bisnis** |
 
-Migrasi data (S2/S3) dijalankan lewat `services/data_migrations.py` agar idempoten dan ikut berjalan saat startup.
+Migrasi data dijalankan lewat `services/data_migrations.py` agar idempoten dan ikut berjalan saat startup.
 
 ## Lampiran A — Inventaris koleksi aktif (148)
 
