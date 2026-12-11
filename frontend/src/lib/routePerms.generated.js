@@ -98,9 +98,6 @@ export const ROUTE_PERMS = {
   "/ai/whatsapp": [
     "ai.wa.use"
   ],
-  "/executive/ai-qa": [
-    "ai.exec_qa.use"
-  ],
   "/executive/budget-approvals": [
     "executive.budget.approve"
   ],
@@ -273,9 +270,6 @@ export const ROUTE_PERMS = {
     "procurement.pr.create"
   ],
   "/owner": [
-    "owner.cockpit.access"
-  ],
-  "/owner/briefing": [
     "owner.cockpit.access"
   ],
   "/owner/cash": [

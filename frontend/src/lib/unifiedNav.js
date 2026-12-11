@@ -22,6 +22,8 @@ export const NAV_ZONES = [
 
 /** Portal yang masuk zona "Alat" (konfigurasi/administrasi diletakkan terakhir). */
 const TOOL_PORTALS = new Set(["admin"]);
+/** Portal tanpa grup sidebar sendiri: Asisten AI ada di Beranda + Admin (audit 30 Nov F1). Route /ai/* tetap. */
+const HIDDEN_PORTALS = new Set(["ai"]);
 
 /** Returns true if `perms` grants access to `reqPerm` (sama dengan Sidebar lama). */
 export function hasPerm(perms, reqPerm) {
@@ -91,7 +93,7 @@ export function itemVisible(perms, item) {
 export function buildUnifiedNav(user) {
   if (!user) return [];
   const perms = user.permissions || [];
-  const portals = visiblePortalsFor(user);
+  const portals = visiblePortalsFor(user).filter((p) => !HIDDEN_PORTALS.has(p.id));
   const out = [];
 
   // ── Zona: Kerja Saya ─────────────────────────────────────────────────────
@@ -163,6 +165,9 @@ export function flattenNavItems(user) {
  */
 export function resolveNavContext(pathname) {
   const under = (p) => pathname === p || pathname.startsWith(p + "/");
+  if (pathname === "/erp" || pathname === "/erp/") {
+    return { portal: null, section: null, item: { name: "Beranda", path: "/erp" }, match: "exact" };
+  }
   const portal = PORTALS.find((p) => under(p.path));
   if (!portal) {
     if (pathname === "/my-approvals" || pathname === "/approvals") {
@@ -170,6 +175,18 @@ export function resolveNavContext(pathname) {
     }
     return { portal: null, section: null, item: null, match: null };
   }
+  const own = matchInPortal(portal, pathname, under);
+  if (own.match === "exact" || own.match === "alias") return own;
+  // Item boleh tinggal di grup portal lain (mis. /ai/settings di Admin › Asisten AI & Data)
+  for (const p of PORTALS) {
+    if (p.id === portal.id) continue;
+    const other = matchInPortal(p, pathname, under);
+    if (other.match === "exact" || other.match === "alias") return other;
+  }
+  return own;
+}
+
+function matchInPortal(portal, pathname, under) {
   const sections = getPortalSections(portal.id);
   let best = null;
   const offer = (section, item, score, match) => {

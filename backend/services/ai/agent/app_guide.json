@@ -81,6 +81,68 @@
    ]
   },
   {
+   "label": "Pengaturan AI",
+   "path": "/ai/settings",
+   "perms": [
+    "ai.agent.admin"
+   ],
+   "portal": "Admin Portal",
+   "section": "Asisten AI & Data",
+   "tours": []
+  },
+  {
+   "label": "Monitor & Otomasi",
+   "path": "/ai/automations",
+   "perms": [
+    "ai.agent.automate"
+   ],
+   "portal": "Admin Portal",
+   "section": "Asisten AI & Data",
+   "tours": []
+  },
+  {
+   "label": "Memori & Pengetahuan",
+   "path": "/ai/knowledge",
+   "perms": [
+    "ai.agent.use"
+   ],
+   "portal": "Admin Portal",
+   "section": "Asisten AI & Data",
+   "tours": []
+  },
+  {
+   "label": "WhatsApp",
+   "path": "/ai/whatsapp",
+   "perms": [
+    "ai.wa.use"
+   ],
+   "portal": "Admin Portal",
+   "section": "Asisten AI & Data",
+   "tours": []
+  },
+  {
+   "label": "Impor Cerdas",
+   "path": "/ai/import",
+   "perms": [
+    "import.smart.use"
+   ],
+   "portal": "Admin Portal",
+   "section": "Asisten AI & Data",
+   "tours": []
+  },
+  {
+   "label": "Kualitas Data",
+   "path": "/ai/data-quality",
+   "perms": [
+    "admin.master_data.manage",
+    "inventory.view",
+    "procurement.vendor.read"
+   ],
+   "portal": "Admin Portal",
+   "section": "Asisten AI & Data",
+   "tours": []
+  },
+  {
    "label": "Loyalty Program",
    "path": "/admin/loyalty",
    "perms": [
@@ -137,110 +199,6 @@
    "tours": [
     "admin-settings"
    ]
-  },
-  {
-   "label": "Percakapan",
-   "path": "/ai",
-   "perms": [
-    "ai.agent.use"
-   ],
-   "portal": "Asisten AI",
-   "section": "Percakapan",
-   "tours": [
-    "ai-assistant"
-   ]
-  },
-  {
-   "label": "Persetujuan AI",
-   "path": "/ai/approvals",
-   "perms": [
-    "ai.agent.use"
-   ],
-   "portal": "Asisten AI",
-   "section": "Percakapan",
-   "tours": []
-  },
-  {
-   "label": "Dashboard AI",
-   "path": "/ai/dashboard",
-   "perms": [
-    "ai.agent.use"
-   ],
-   "portal": "Asisten AI",
-   "section": "Analisis & Laporan",
-   "tours": []
-  },
-  {
-   "label": "Dokumen AI",
-   "path": "/ai/documents",
-   "perms": [
-    "ai.agent.use"
-   ],
-   "portal": "Asisten AI",
-   "section": "Analisis & Laporan",
-   "tours": []
-  },
-  {
-   "label": "Impor Cerdas",
-   "path": "/ai/import",
-   "perms": [
-    "import.smart.use"
-   ],
-   "portal": "Asisten AI",
-   "section": "Data Masuk",
-   "tours": []
-  },
-  {
-   "label": "Kualitas Data",
-   "path": "/ai/data-quality",
-   "perms": [
-    "admin.master_data.manage",
-    "inventory.view",
-    "procurement.vendor.read"
-   ],
-   "portal": "Asisten AI",
-   "section": "Data Masuk",
-   "tours": []
-  },
-  {
-   "label": "Monitor & Otomasi",
-   "path": "/ai/automations",
-   "perms": [
-    "ai.agent.automate"
-   ],
-   "portal": "Asisten AI",
-   "section": "Otomasi",
-   "tours": []
-  },
-  {
-   "label": "WhatsApp",
-   "path": "/ai/whatsapp",
-   "perms": [
-    "ai.wa.use"
-   ],
-   "portal": "Asisten AI",
-   "section": "Otomasi",
-   "tours": []
-  },
-  {
-   "label": "Memori & Pengetahuan",
-   "path": "/ai/knowledge",
-   "perms": [
-    "ai.agent.use"
-   ],
-   "portal": "Asisten AI",
-   "section": "Memori & Pengetahuan",
-   "tours": []
-  },
-  {
-   "label": "Pemakaian & Pengaturan",
-   "path": "/ai/settings",
-   "perms": [
-    "ai.agent.admin"
-   ],
-   "portal": "Asisten AI",
-   "section": "Pemakaian & Pengaturan",
-   "tours": []
   },
   {
    "label": "Overview",
@@ -321,23 +279,11 @@
    ]
   },
   {
-   "label": "Executive Q&A",
-   "path": "/executive/ai-qa",
-   "perms": [
-    "ai.exec_qa.use"
-   ],
-   "portal": "Executive Portal",
-   "section": "AI Insights",
-   "tours": [
-    "executive-ai-qa"
-   ]
-  },
-  {
-   "label": "Anomaly Detection",
+   "label": "Temuan & Anomali",
    "path": "/executive/anomaly",
    "perms": [],
    "portal": "Executive Portal",
-   "section": "AI Insights",
+   "section": "Temuan",
    "tours": [
     "executive-anomaly"
    ]
@@ -817,18 +763,6 @@
    ]
   },
   {
-   "label": "AI Daily Briefing",
-   "path": "/owner/briefing",
-   "perms": [
-    "owner.cockpit.access"
-   ],
-   "portal": "Owner Portal",
-   "section": "Cockpit",
-   "tours": [
-    "owner-briefing"
-   ]
-  },
-  {
    "label": "Cash Position",
    "path": "/owner/cash",
    "perms": [
@@ -1082,9 +1016,6 @@
   "/ai/whatsapp": [
    "ai.wa.use"
   ],
-  "/executive/ai-qa": [
-   "ai.exec_qa.use"
-  ],
   "/executive/budget-approvals": [
    "executive.budget.approve"
   ],
@@ -1257,9 +1188,6 @@
    "procurement.pr.create"
   ],
   "/owner": [
-   "owner.cockpit.access"
-  ],
-  "/owner/briefing": [
    "owner.cockpit.access"
   ],
   "/owner/cash": [
@@ -3563,25 +3491,6 @@
    ]
   },
   {
-   "description": "Satu halaman tanya-jawab AI tentang performa bisnis dalam Bahasa Indonesia.",
-   "id": "executive-ai-qa",
-   "name": "Executive AI Q&A",
-   "steps": [
-    {
-     "content": "Tanya pertanyaan bisnis dalam Bahasa Indonesia — lewat teks atau suara — dan AI menjawab dari data aktual ERP. Panel Asisten AI di Sales Analytics memakai percakapan yang sama.",
-     "title": "AI Business Q&A"
-    },
-    {
-     "content": "• 'Sales The Coffeeshop bulan ini berapa?'\n• 'Vendor mana yang paling sering terlambat?'\n• 'Cash aman gak?'\n• 'Berapa AP yang jatuh tempo minggu ini?'",
-     "title": "Contoh Pertanyaan"
-    },
-    {
-     "content": "AI memilih tool yang tepat (sales, inventory, finance, procurement) dan mengambil data real-time. Pertanyaan lanjutan memakai konteks jawaban sebelumnya.",
-     "title": "AI Tool Calling"
-    }
-   ]
-  },
-  {
    "description": "AI mendeteksi pola anomali di data bisnis dan keuangan.",
    "id": "executive-anomaly",
    "name": "Anomaly Detection",
@@ -3849,25 +3758,6 @@
     {
      "content": "Klik Setujui atau Tolak langsung dari daftar. Bisa tambah catatan jika reject. Owner mendapat notifikasi Telegram otomatis untuk item urgent.",
      "title": "Approve & Reject"
-    }
-   ]
-  },
-  {
-   "description": "Ringkasan bisnis harian otomatis dengan AI analysis.",
-   "id": "owner-briefing",
-   "name": "AI Daily Briefing",
-   "steps": [
-    {
-     "content": "Ringkasan bisnis harian yang di-generate AI setiap pagi. Mencakup: sales kemarin, anomali, pending approvals, dan rekomendasi tindakan.",
-     "title": "Daily Briefing"
-    },
-    {
-     "content": "• Sales Summary — total sales per brand/outlet\n• Key Highlights — performa terbaik dan terburuk\n• Anomali — hal-hal yang perlu perhatian\n• Approvals Pending — yang harus diselesaikan hari ini",
-     "title": "Isi Briefing"
-    },
-    {
-     "content": "Briefing otomatis dikirim ke Telegram setiap jam 07.00 WIB. Konfigurasi di Admin > Integrations > Telegram.",
-     "title": "Delivery via Telegram"
     }
    ]
   },

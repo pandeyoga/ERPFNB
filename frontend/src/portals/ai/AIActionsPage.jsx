@@ -23,7 +23,8 @@ const FILTERS = [
   { value: "all", label: "Semua" },
 ];
 
-export default function AIActionsPage() {
+/** embedded: tab "Usulan AI" di Pusat Persetujuan & panel hasil Beranda (tanpa header halaman). */
+export default function AIActionsPage({ embedded = false, onCount }) {
   const [status, setStatus] = useState("pending");
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -32,12 +33,19 @@ export default function AIActionsPage() {
     setLoading(true);
     try {
       const params = status === "all" ? { limit: 200 } : { status: status === "pending" ? "pending,executing" : status, limit: 200 };
-      setRows(unwrap(await api.get("/ai/agent/actions", { params, scope: false })) || []);
+      const list = unwrap(await api.get("/ai/agent/actions", { params, scope: false })) || [];
+      setRows(list);
+      if (onCount && status === "pending") onCount(list.length);
     } finally {
       setLoading(false);
     }
   }, [status]);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (!embedded) return undefined;
+    window.addEventListener("aurora-ai-results", load);
+    return () => window.removeEventListener("aurora-ai-results", load);
+  }, [embedded, load]);
 
   const decide = async (id, decision, { body } = {}) => {
     try {
@@ -63,9 +71,9 @@ export default function AIActionsPage() {
 
   return (
     <div className="space-y-3 md:space-y-4" data-testid="ai-actions-page">
-      <PageHeader icon={ShieldCheck} title="Persetujuan AI" subtitle="Usulan buat/ubah/hapus data dari Asisten AI — dijalankan atas nama Anda setelah disetujui" />
+      {!embedded && <PageHeader icon={ShieldCheck} title="Persetujuan AI" subtitle="Usulan buat/ubah/hapus data dari Asisten AI — dijalankan atas nama Anda setelah disetujui" />}
       <SegmentedFilter value={status} onChange={setStatus} options={FILTERS} ariaLabel="Status usulan" testId="ai-actions-filter" />
-      <Card className="p-4">
+      <Card className={embedded ? "p-3" : "p-4"}>
         <DataTable
           columns={columns}
           rows={rows}
@@ -76,7 +84,7 @@ export default function AIActionsPage() {
             <div className="space-y-2">
               <ActionCard action={r} onDecide={decide} />
               <Button asChild size="sm" variant="ghost">
-                <Link to={`/ai?session=${r.session_id}`}><MessageSquare className="h-3.5 w-3.5" /> Buka percakapan</Link>
+                <Link to={`/erp?session=${r.session_id}`}><MessageSquare className="h-3.5 w-3.5" /> Buka percakapan</Link>
               </Button>
             </div>
           )}

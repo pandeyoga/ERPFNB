@@ -153,7 +153,7 @@ TOOL_DEFS: list[dict] = [
         "description": (
             "Tampilkan grafik interaktif di percakapan (bar/line/area/pie). data = baris hasil query (≤200 titik, ≤6 seri). "
             "Sertakan source_query (spesifikasi query_data yang menghasilkan data, pakai period relatif) agar pengguna bisa "
-            "menyematkan grafik ke Dashboard AI dan diperbarui otomatis."),
+            "menyematkan grafik ke Dashboard (panel Hasil di Beranda) dan diperbarui otomatis."),
         "input_schema": {**{"type": "object", "properties": {
                 "type": {"type": "string", "enum": ["bar", "line", "area", "pie"]},
                 "title": {"type": "string"},
@@ -446,7 +446,7 @@ async def run_tool(name: str, args: dict, ctx: ToolContext) -> tuple[Any, bool]:
                 spec["source_query"] = args["source_query"]
             ctx.ui.append({"type": "chart", "spec": spec})
             ctx.steps.append({"tool": name, "label": f"Membuat grafik: {spec.get('title') or spec['type']}"})
-            return "Grafik ditampilkan ke pengguna (bisa disematkan ke Dashboard AI).", False
+            return "Grafik ditampilkan ke pengguna (bisa disematkan ke Dashboard di panel Hasil Beranda).", False
         if name == "create_report":
             ctx.steps.append({"tool": name, "label": f"Menyusun laporan {str(args.get('format') or 'xlsx').upper()}: {args.get('title', '')}"})
             data, fname, ct = reports.build(args)

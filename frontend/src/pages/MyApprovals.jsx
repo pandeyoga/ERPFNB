@@ -5,7 +5,9 @@
  * dan Delegasi (sebelumnya hanya ada di ApprovalCenter yang tidak pernah ter-render).
  */
 import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
+import AIActionsPage from "@/portals/ai/AIActionsPage";
+import { canOpenPath } from "@/lib/unifiedNav";
 import {
   Inbox, RefreshCw, ShoppingCart, Package, Sliders, Wallet,
   ClipboardCheck, Sparkles, AlertTriangle, ShoppingBag,
@@ -52,7 +54,17 @@ const FORECAST_GUARD_PERMS = ["executive.dashboard.read", "finance.report.profit
 
 export default function MyApprovals() {
   const { user } = useAuth();
-  const [view, setView] = useState("queue"); // queue | delegation
+  // queue | ai (usulan Asisten AI — dulu menu "Persetujuan AI", audit 30 Nov F1) | delegation
+  const [params, setParams] = useSearchParams();
+  const showAI = canOpenPath(user, "/ai");
+  const [view, setViewState] = useState(() => (params.get("view") === "ai" && showAI ? "ai" : params.get("view") === "delegation" ? "delegation" : "queue"));
+  const setView = (v) => { setViewState(v); setParams(v === "queue" ? {} : { view: v }, { replace: true }); };
+  const [aiCount, setAiCount] = useState(0);
+  useEffect(() => {
+    if (!showAI) return;
+    api.get("/ai/agent/actions", { params: { status: "pending,executing", limit: 200 }, scope: false })
+      .then((r) => setAiCount((unwrap(r) || []).length)).catch(() => {});
+  }, [showAI]);
   const [tab, setTab] = useState("all");      // filter tipe dokumen
   const [items, setItems] = useState([]);
   const [counts, setCounts] = useState({});
@@ -143,6 +155,14 @@ export default function MyApprovals() {
                 <span className="ml-0.5 rounded-full bg-foreground/10 px-1.5 text-xs leading-4 tabular-nums">{totalCount}</span>
               )}
             </TabsTrigger>
+            {showAI && (
+              <TabsTrigger value="ai" data-testid="tab-ai-proposals">
+                Usulan AI
+                {aiCount > 0 && (
+                  <span className="ml-0.5 rounded-full bg-foreground/10 px-1.5 text-xs leading-4 tabular-nums">{aiCount}</span>
+                )}
+              </TabsTrigger>
+            )}
             <TabsTrigger value="delegation" data-testid="tab-delegation">Delegasi</TabsTrigger>
           </TabsList>
 
@@ -191,6 +211,11 @@ export default function MyApprovals() {
 
           </TabsContent>
 
+          {showAI && (
+            <TabsContent value="ai">
+              <AIActionsPage embedded onCount={setAiCount} />
+            </TabsContent>
+          )}
           <TabsContent value="delegation">
             <ApprovalDelegations />
           </TabsContent>

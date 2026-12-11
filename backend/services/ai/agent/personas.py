@@ -38,7 +38,7 @@ PERSONAS: list[dict] = [
                "Cuti yang menunggu persetujuan", "Kasbon karyawan yang belum lunas"]},
     {"id": "analis", "nama": "Analis data", "perms": ["executive.dashboard.read", "finance.report.profit_loss", "outlet.daily_sales.read"],
      "fokus": "Analisis lintas tabel dengan query_data + kamus metrik, grafik (show_chart) & laporan Excel/PDF (create_report). "
-              "Selalu sebut cara menghitung & periode; sematkan grafik penting ke Dashboard AI.",
+              "Selalu sebut cara menghitung & periode; sematkan grafik penting ke Dashboard (panel Hasil di Beranda).",
      "saran": ["Tren penjualan 90 hari per brand + grafik", "Pareto menu penyumbang 80% omzet", "Food cost % per toko 3 bulan terakhir",
                "Buat laporan Excel pembelian per supplier bulan ini"]},
     {"id": "pemandu", "nama": "Pemandu aplikasi", "perms": [],

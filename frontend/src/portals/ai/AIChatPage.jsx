@@ -1,13 +1,15 @@
-/** /ai — Asisten AI layar penuh, gaya chatbot (mirip antarmuka Claude).
+/** Beranda (/erp) — ruang kerja AI-native (audit 30 Nov, F1). /ai dialihkan ke sini.
  *
- * Kiri: riwayat percakapan (cari, dikelompokkan per waktu, hapus) + pintasan Dashboard AI / Persetujuan AI.
- * Tengah: percakapan (AgentChat variant="page"). "Layar penuh" menyembunyikan TopNav & sidebar aplikasi
- * (AppShell mendengarkan event "aurora-ai-focus"; Esc untuk keluar). `?session=<id>` membuka percakapan tertentu
- * — sama dengan panel Asisten AI di TopNav.
+ * Kiri: riwayat percakapan (cari, dikelompokkan per waktu, hapus) + pintasan Otomasi / Pengetahuan / Pengaturan AI.
+ * Tengah: percakapan (AgentChat variant="page"); layar sambutan berisi "Perlu tindakan" & checklist "Siapkan
+ * perusahaan" (GET /api/home/summary) dan saran "Briefing hari ini".
+ * Kanan: panel "Hasil" — Dashboard (grafik tersemat), File (laporan & kotak masuk), Usulan — tanpa pindah halaman;
+ * terbuka otomatis saat grafik disematkan. `?session=<id>` membuka percakapan, `?panel=dashboard|files|usulan` panel.
+ * "Layar penuh" menyembunyikan TopNav & sidebar aplikasi (event "aurora-ai-focus"; Esc untuk keluar).
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { PanelLeft, SquarePen, Search, Trash2, Maximize2, Minimize2, LayoutDashboard, ShieldCheck, Settings2, MessageSquare, FolderOpen, Workflow, BookMarked } from "lucide-react";
+import { PanelLeft, PanelRight, SquarePen, Search, Trash2, Maximize2, Minimize2, Settings2, MessageSquare, Workflow, BookMarked, FileInput, Smartphone } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -20,9 +22,17 @@ import { useNavigation } from "@/contexts/NavigationContext";
 import { canOpenPath } from "@/lib/unifiedNav";
 import { cn } from "@/lib/utils";
 import AgentChat from "@/components/ai/AgentChat";
+import ResultsPanel, { RESULT_TABS } from "@/components/ai/ResultsPanel";
+import HomeWelcome from "@/components/ai/HomeWelcome";
 import { useAgentChat } from "@/components/ai/useAgentChat";
 
 const HISTORY_KEY = "aurora_ai_history_open";
+const RESULTS_KEY = "aurora_ai_results_open";
+const BRIEFING = {
+  label: "Briefing hari ini", icon: "☀️",
+  prompt: "Buat briefing hari ini untuk peran saya: angka penting kemarin & minggu ini dibanding sebelumnya, hal yang "
+    + "perlu perhatian (toko, stok, kas, temuan), dan apa yang menunggu persetujuan saya. Ringkas, poin-poin.",
+};
 
 function groupOf(iso) {
   const d = new Date(iso);
@@ -48,13 +58,14 @@ function History({ sessions, activeId, onOpen, onNew, onDelete, busy, query, set
     });
     return out;
   }, [sessions, query]);
+  // Dashboard, file & usulan ada di panel Hasil (kanan); persetujuan juga di Pusat Persetujuan.
+  // Pintasan pribadi (juga ada di Admin › Asisten AI & Data untuk admin) — tampil sesuai izin route.
   const links = [
-    { path: "/ai/dashboard", label: "Dashboard AI", icon: LayoutDashboard },
-    { path: "/ai/documents", label: "Dokumen AI", icon: FolderOpen },
+    { path: "/ai/import", label: "Impor Cerdas", icon: FileInput },
     { path: "/ai/automations", label: "Monitor & Otomasi", icon: Workflow },
     { path: "/ai/knowledge", label: "Memori & Pengetahuan", icon: BookMarked },
-    { path: "/ai/approvals", label: "Persetujuan AI", icon: ShieldCheck },
-    { path: "/ai/settings", label: "Pemakaian & Pengaturan", icon: Settings2 },
+    { path: "/ai/whatsapp", label: "WhatsApp", icon: Smartphone },
+    { path: "/ai/settings", label: "Pengaturan AI", icon: Settings2 },
   ].filter((l) => canOpenPath(user, l.path));
 
   return (
@@ -116,6 +127,31 @@ export default function AIChatPage() {
     try { return localStorage.getItem(HISTORY_KEY) !== "0"; } catch { return true; }
   });
   const [mobileHistory, setMobileHistory] = useState(false);
+  const [summary, setSummary] = useState(null);
+  const panelParam = params.get("panel");
+  const [resultsOpen, setResultsOpen] = useState(() => {
+    if (panelParam) return true;
+    try { return localStorage.getItem(RESULTS_KEY) === "1"; } catch { return false; }
+  });
+  const [resultsTab, setResultsTab] = useState(RESULT_TABS.some((t) => t.value === panelParam) ? panelParam : "dashboard");
+  const [mobileResults, setMobileResults] = useState(false);
+  useEffect(() => {
+    api.get("/home/summary", { scope: false }).then((r) => setSummary(unwrap(r))).catch(() => setSummary(null));
+  }, [chat.sessionId]);
+  useEffect(() => {
+    try { localStorage.setItem(RESULTS_KEY, resultsOpen ? "1" : "0"); } catch { /* abaikan */ }
+  }, [resultsOpen]);
+  // Grafik disematkan / hasil baru dengan tab tujuan → buka panel Hasil di tab itu
+  useEffect(() => {
+    const on = (e) => {
+      const tab = e?.detail?.tab;
+      if (!tab) return;
+      setResultsTab(tab);
+      if (window.matchMedia("(min-width: 1024px)").matches) setResultsOpen(true);
+    };
+    window.addEventListener("aurora-ai-results", on);
+    return () => window.removeEventListener("aurora-ai-results", on);
+  }, []);
   const [focus, setFocus] = useState(false);
   const { sidebarCollapsed, setSidebarCollapsed } = useNavigation();
   const [practice, setPractice] = useState({ on: false, global: false });
@@ -204,7 +240,7 @@ export default function AIChatPage() {
             <MessageSquare className="h-4 w-4" />
           </Button>
           <h1 className="flex-1 min-w-0 truncate px-1 text-sm font-medium" data-testid="ai-chat-title">
-            {chat.session?.title || "Asisten AI"}
+            {chat.session?.title || "Beranda"}
           </h1>
           <label className="hidden sm:flex items-center gap-2 px-2 text-xs text-muted-foreground" htmlFor="ai-practice" title="Usulan aksi yang disetujui hanya disimulasikan">
             <Switch id="ai-practice" checked={practice.on} disabled={practice.global} onCheckedChange={togglePractice} data-testid="ai-practice-toggle" />
@@ -212,6 +248,13 @@ export default function AIChatPage() {
           </label>
           <Button size="icon-sm" variant="ghost" onClick={() => openSession(null)} disabled={chat.busy} aria-label="Percakapan baru" title="Percakapan baru">
             <SquarePen className="h-4 w-4" />
+          </Button>
+          <Button size="sm" variant={resultsOpen ? "secondary" : "ghost"} className="hidden lg:inline-flex" onClick={() => setResultsOpen((o) => !o)}
+            aria-pressed={resultsOpen} title="Dashboard, file & usulan dari Asisten AI" data-testid="ai-toggle-results">
+            <PanelRight className="h-4 w-4" /> Hasil
+          </Button>
+          <Button size="icon-sm" variant="ghost" className="lg:hidden" onClick={() => setMobileResults(true)} aria-label="Hasil (dashboard, file, usulan)">
+            <PanelRight className="h-4 w-4" />
           </Button>
           <Button size="icon-sm" variant="ghost" onClick={() => setFocus((f) => !f)} aria-pressed={focus}
             aria-label={focus ? "Keluar layar penuh (Esc)" : "Layar penuh"} title={focus ? "Keluar layar penuh (Esc)" : "Layar penuh"} data-testid="ai-fullscreen">
@@ -223,8 +266,20 @@ export default function AIChatPage() {
             Mode latihan aktif{practice.global ? " (diatur admin)" : ""} — usulan yang disetujui hanya disimulasikan, data tidak berubah.
           </div>
         )}
-        <AgentChat chat={chat} variant="page" onNavigated={() => setFocus(false)} />
+        <AgentChat chat={chat} variant="page" onNavigated={() => setFocus(false)}
+          welcome={<HomeWelcome summary={summary} />} extraSuggestions={[BRIEFING]} />
       </section>
+      {resultsOpen && (
+        <aside className="hidden lg:flex w-[400px] xl:w-[440px] shrink-0 flex-col border-l border-border bg-muted/20" aria-label="Hasil Asisten AI">
+          <ResultsPanel tab={resultsTab} onTab={setResultsTab} onClose={() => setResultsOpen(false)} />
+        </aside>
+      )}
+      <Sheet open={mobileResults} onOpenChange={setMobileResults}>
+        <SheetContent side="right" className="p-0 w-[92vw] sm:w-[440px] flex flex-col">
+          <SheetTitle className="sr-only">Hasil Asisten AI</SheetTitle>
+          <ResultsPanel tab={resultsTab} onTab={setResultsTab} onClose={() => setMobileResults(false)} />
+        </SheetContent>
+      </Sheet>
     </div>
   );
 }

@@ -79,7 +79,8 @@ function ChartCard({ spec, sessionId }) {
     try {
       await api.post("/ai/agent/pins", { spec, session_id: sessionId });
       setPinned(true);
-      toast.success("Disematkan ke Dashboard AI");
+      toast.success("Disematkan ke Dashboard (panel Hasil di Beranda)");
+      window.dispatchEvent(new CustomEvent("aurora-ai-results", { detail: { tab: "dashboard" } }));
     } catch (e) {
       toast.error(unwrapError(e));
     }
@@ -293,7 +294,9 @@ function Composer({ onSubmit, busy, page, autoFocus, placeholder, personas }) {
   );
 }
 
-export default function AgentChat({ chat, variant, compact = false, onNavigated }) {
+/** welcome: konten tambahan di layar sambutan halaman (Beranda: perlu tindakan, checklist persiapan);
+ *  extraSuggestions: saran tambahan di depan (mis. "Briefing hari ini"). */
+export default function AgentChat({ chat, variant, compact = false, onNavigated, welcome = null, extraSuggestions = [] }) {
   const page = (variant || (compact ? "panel" : "page")) === "page";
   const navigate = useNavigate();
   const location = useLocation();
@@ -302,8 +305,8 @@ export default function AgentChat({ chat, variant, compact = false, onNavigated 
   const scrollRef = useRef(null);
   const { session, busy, steps, pending, error, send, decide, decideBatch, loading } = chat;
   const personas = usePersonas();
-  const suggestions = personas.current && personas.current.id !== "umum"
-    ? personas.current.saran.map((label) => ({ label, icon: "💡" })) : SUGGESTIONS;
+  const suggestions = [...extraSuggestions, ...(personas.current && personas.current.id !== "umum"
+    ? personas.current.saran.map((label) => ({ label, icon: "💡" })) : SUGGESTIONS)];
   const display = useMemo(() => (session?.display || []).filter((d) => !(d.role === "user" && d.auto)), [session]);
   const empty = !loading && !display.length && !pending;
 
@@ -341,11 +344,12 @@ export default function AgentChat({ chat, variant, compact = false, onNavigated 
           <Composer onSubmit={submit} busy={busy} page={page} autoFocus={page} personas={personas} />
           <div className={cn("flex flex-wrap gap-2", page ? "justify-center" : "")}>
             {suggestions.slice(0, page ? 6 : 4).map((s) => (
-              <Button key={s.label} size="sm" variant="outline" onClick={() => submit(s.label)} disabled={busy} data-testid="ai-suggestion">
+              <Button key={s.label} size="sm" variant="outline" onClick={() => submit(s.prompt || s.label)} disabled={busy} data-testid="ai-suggestion">
                 <span aria-hidden>{s.icon}</span> {s.label}
               </Button>
             ))}
           </div>
+          {page && welcome}
           {page && (
             <p className="text-xs text-muted-foreground text-center max-w-xl mx-auto">
               Membaca data sesuai izin Anda di semua modul, mencari di web, membaca foto struk/PDF/Excel, membuat grafik &amp;

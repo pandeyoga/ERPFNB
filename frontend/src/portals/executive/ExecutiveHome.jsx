@@ -28,7 +28,7 @@ import {
 import CompactStatCard from "@/components/shared/CompactStatCard";
 import PageHeader from "@/components/shared/PageHeader";
 import AIInsightsCard from "@/components/shared/AIInsightsCard";
-import ConversationalQA from "@/components/shared/ConversationalQA";
+import AskAIBar from "@/components/ai/AskAIBar";
 import SalesTrendChart from "@/components/shared/SalesTrendChart";
 import ForecastGuardWidget from "@/components/shared/ForecastGuardWidget";
 import AnomalyOverviewWidget from "@/components/shared/AnomalyOverviewWidget";
@@ -279,6 +279,17 @@ export default function ExecutiveHome() {
         onSelect={setActivePreset}
       />
 
+      {/* Tanya AI — satu baris ringkas, selalu tampil (tidak bergantung KPI); membuka panel Asisten AI terpadu */}
+      {can("ai.agent.use") && (
+        <div data-testid="exec-ai-row">
+          <AskAIBar testId="exec-ask-ai" suggestions={[
+            "Kenapa omzet minggu ini berubah dibanding minggu lalu?",
+            "Toko mana yang paling perlu perhatian bulan ini?",
+            "Bandingkan food cost & labor cost per toko bulan lalu",
+          ]} />
+        </div>
+      )}
+
       {loadingK && <LoadingState rows={4} />}
 
       {!loadingK && kpis && (
@@ -310,13 +321,6 @@ export default function ExecutiveHome() {
               onClick={() => navigate("/finance/profit-loss")} />
           </div>
           </div>
-
-          {/* AI assistant — collapsible (default collapsed) & placed below the KPIs so it doesn't dominate the dashboard */}
-          {(can("ai.chat.use") || can("ai.exec_qa.use")) && (
-            <div data-testid="exec-ai-row">
-              <ConversationalQA collapsible showKpi={false} />
-            </div>
-          )}
 
           {/* Brand Mix donut + AP Aging widget + Cash Position widget (priority above-the-fold) */}
           {(sections.brandMix || sections.cash || sections.apAging) && (

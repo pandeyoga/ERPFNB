@@ -37,12 +37,12 @@ export const executiveNav = {
       ],
     },
     {
+      // Executive Q&A digantikan Asisten AI di Beranda (audit 30 Nov F1); temuan AI Auditor & anomali di sini.
       id: "ai-insights",
-      name: "AI Insights",
+      name: "Temuan",
       icon: Brain,
       items: [
-        { id: "exec-qa", name: "Executive Q&A", path: "/executive/ai-qa" },
-        { id: "anomaly", name: "Anomaly Detection", path: "/executive/anomaly" },
+        { id: "anomaly", name: "Temuan & Anomali", path: "/executive/anomaly" },
       ],
     },
     {

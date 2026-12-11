@@ -113,7 +113,6 @@ import {
   executiveOwnerHomeTour,
   executiveOutletDrilldownTour,
   executiveBrandDrilldownTour,
-  executiveAIQATour,
   executiveAnomalyTour,
   executiveBrandMixTour,
   executiveProfitWalkTour,
@@ -129,7 +128,6 @@ import {
   ownerHomeTour,
   ownerCashPositionTour,
   ownerApprovalsTour,
-  ownerBriefingTour,
   ownerDigestSettingsTour,
 } from './owner';
 import {
@@ -265,7 +263,6 @@ export const tourRegistry = {
   "executive-owner-home": executiveOwnerHomeTour,
   "executive-outlet-drilldown": executiveOutletDrilldownTour,
   "executive-brand-drilldown": executiveBrandDrilldownTour,
-  "executive-ai-qa": executiveAIQATour,
   "executive-anomaly": executiveAnomalyTour,
   "executive-brand-mix": executiveBrandMixTour,
   "executive-profit-walk": executiveProfitWalkTour,
@@ -281,7 +278,6 @@ export const tourRegistry = {
   "owner-home": ownerHomeTour,
   "owner-cash": ownerCashPositionTour,
   "owner-approvals": ownerApprovalsTour,
-  "owner-briefing": ownerBriefingTour,
   "owner-digest-settings": ownerDigestSettingsTour,
 
   // ==== HR ====
@@ -426,7 +422,6 @@ export const TOUR_VERSIONS = {
   "executive-owner-home": 2,
   "executive-outlet-drilldown": 1,
   "executive-brand-drilldown": 1,
-  "executive-ai-qa": 2,
   "executive-anomaly": 1,
   "executive-brand-mix": 1,
   "executive-profit-walk": 1,
@@ -442,7 +437,6 @@ export const TOUR_VERSIONS = {
   "owner-home": 1,
   "owner-cash": 1,
   "owner-approvals": 1,
-  "owner-briefing": 1,
   "owner-digest-settings": 1,
 
   // HR

@@ -106,7 +106,7 @@ def test_agent_automation_and_tick(db, monkeypatch):
         r = await auto.run_now(a["id"], OWNER)
         assert r["status"] == "dikirim" and r["terkirim"] == ["app"]
         n = await db.notifications.find_one({})
-        assert "cabai naik 12%" in n["body"] and n["link"].startswith("/ai?session=")
+        assert "cabai naik 12%" in n["body"] and n["link"].startswith("/erp?session=")
         other = {**OWNER, "id": "u-lain", "permissions": ["ai.agent.automate"]}
         with pytest.raises(Exception):
             await auto.run_now(a["id"], other)                                  # bukan pemilik

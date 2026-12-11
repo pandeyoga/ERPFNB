@@ -368,7 +368,7 @@ async def _decide(link: dict, user: dict, jid: str, approve: bool, which: str, r
             return
         big = [a for a in picks if _amount_of(a) > APPROVE_LIMIT]
         if big:
-            await send_text(link, jid, "Aksi bernilai di atas Rp10 jt harus disetujui lewat aplikasi (Asisten AI → Persetujuan AI): "
+            await send_text(link, jid, "Aksi bernilai di atas Rp10 jt harus disetujui lewat aplikasi (Pusat Persetujuan → tab Usulan AI): "
                                        + ", ".join(a["title"] for a in big))
             picks = [a for a in picks if a not in big]
             if not picks:

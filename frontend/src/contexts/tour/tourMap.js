@@ -162,7 +162,6 @@ const pathToTours = {
   "/executive/brand/:brandId": ["executive-brand-drilldown"],
   "/executive/outlet/:outletId": ["executive-outlet-drilldown"],
   "/executive/analytics": ["executive-home"],
-  "/executive/ai-qa": ["executive-ai-qa"],
   // NOTE: `/executive/ai` doesn't exist as a route (ExecutivePortal has only
   // ai-qa). Removed to eliminate route→tour drift.
   "/executive/anomaly": ["executive-anomaly"],
@@ -178,7 +177,6 @@ const pathToTours = {
   // ==== Owner portal ====
   "/owner": ["owner-home"],
   "/owner/cash": ["owner-cash"],
-  "/owner/briefing": ["owner-briefing"],
   "/owner/digest-settings": ["owner-digest-settings"],
 
   // ==== HR portal ====
@@ -197,6 +195,7 @@ const pathToTours = {
 
   // ==== Top-level (cross-portal) ====
   "/my-approvals": ["my-approvals"],
+  "/erp": ["ai-assistant"],   // Beranda = ruang kerja Asisten AI (audit 30 Nov F1)
   "/ai": ["ai-assistant"],
   "/finance/reports?tab=trial-balance": ["finance-trial-balance"],
   "/finance/reports?tab=balance-sheet": ["finance-balance-sheet"],
@@ -327,7 +326,6 @@ const tourMetadata = {
   "executive-owner-home": { title: "Dashboard Eksekutif", description: "Ringkasan satu layar: KPI hari ini, pintasan, notifikasi" },
   "executive-outlet-drilldown": { title: "Detail Outlet", description: "KPI, P&L, inventory & staff per outlet" },
   "executive-brand-drilldown": { title: "Detail Brand", description: "KPI, cost structure, outlet & trend per brand" },
-  "executive-ai-qa": { title: "Executive Q&A", description: "Satu halaman tanya-jawab AI tentang performa bisnis" },
   "executive-anomaly": { title: "Anomaly Detection", description: "AI mendeteksi pola anomali di data bisnis dan keuangan" },
   "executive-brand-mix": { title: "Brand Mix Overview", description: "Analisis kontribusi dan performa masing-masing brand" },
   "executive-profit-walk": { title: "Profit Walk — Analisis Laba", description: "Waterfall chart kontribusi tiap komponen ke laba bersih" },
@@ -343,7 +341,6 @@ const tourMetadata = {
   "owner-home": { title: "Owner Cockpit", description: "Cash + profit walk + approvals" },
   "owner-cash": { title: "Cash Position", description: "Lihat posisi kas total group dan proyeksi ke depan" },
   "owner-approvals": { title: "My Approvals", description: "Setujui permintaan dari mobile" },
-  "owner-briefing": { title: "AI Daily Briefing", description: "Ringkasan bisnis harian otomatis dengan AI analysis" },
   "owner-digest-settings": { title: "Pengaturan Daily Briefing", description: "Atur pengiriman ringkasan harian via Telegram & langganan" },
 
   // ==== HR ====

@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { Outlet, useNavigate, useLocation, useSearchParams } from "react-router-dom";
 
 import { useAuth } from "@/lib/auth";
+import { canOpenPath } from "@/lib/unifiedNav";
 import { NavigationProvider } from "@/contexts/NavigationContext";
 import { ScopeProvider, useScope } from "@/contexts/ScopeContext";
 import TopNav from "./TopNav";
@@ -18,7 +19,7 @@ export default function AppShell() {
   const [searchParams, setSearchParams] = useSearchParams();
   // Asisten AI (/ai) = halaman chat layar penuh: tanpa padding/max-width, scroll diatur halaman itu sendiri.
   // Mode "Layar penuh" di halaman itu menyembunyikan TopNav & sidebar (event "aurora-ai-focus").
-  const aiImmersive = /^\/ai\/?$/.test(location.pathname);
+  const aiImmersive = /^\/(ai|erp)\/?$/.test(location.pathname) && canOpenPath(user, "/ai");  // Beranda AI (/erp)
   const [aiFocus, setAiFocus] = useState(false);
   useEffect(() => {
     const on = (e) => setAiFocus(!!e.detail);

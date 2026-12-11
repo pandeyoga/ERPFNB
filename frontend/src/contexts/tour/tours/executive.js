@@ -93,35 +93,6 @@ const executiveOwnerHomeTour = {
   ],
 };
 
-// ─── Executive AI Q&A ─────────────────────────────────────────────────
-const executiveAIQATour = {
-  name: "Executive AI Q&A",
-  description: "Satu halaman tanya-jawab AI tentang performa bisnis dalam Bahasa Indonesia.",
-  steps: [
-    {
-      target: "[data-testid='executive-qa-page']",
-      title: "AI Business Q&A",
-      content: "Tanya **pertanyaan bisnis** dalam Bahasa Indonesia — lewat teks atau suara — dan AI menjawab dari data aktual ERP. Panel Asisten AI di Sales Analytics memakai percakapan yang sama.",
-      placement: "top",
-      disableBeacon: true,
-      variant: "hero",
-    },
-    {
-      target: "[data-testid='exec-qa-suggest-0']",
-      title: "Contoh Pertanyaan",
-      content: "\u2022 'Sales The Coffeeshop bulan ini berapa?'\n\u2022 'Vendor mana yang paling sering terlambat?'\n\u2022 'Cash aman gak?'\n\u2022 'Berapa AP yang jatuh tempo minggu ini?'",
-      placement: "bottom",
-    },
-    {
-      target: "[data-testid='exec-qa-input']",
-      title: "AI Tool Calling",
-      content: "AI memilih **tool** yang tepat (sales, inventory, finance, procurement) dan mengambil data real-time. Pertanyaan lanjutan memakai konteks jawaban sebelumnya.",
-      placement: "top",
-      variant: "tip",
-    },
-  ],
-};
-
 // ─── Executive Anomaly Detection ───────────────────────────────────────────────
 const executiveAnomalyTour = {
   name: "Anomaly Detection",
@@ -517,7 +488,6 @@ export {
   executiveOwnerHomeTour,
   executiveOutletDrilldownTour,
   executiveBrandDrilldownTour,
-  executiveAIQATour,
   executiveAnomalyTour,
   executiveBrandMixTour,
   executiveProfitWalkTour,

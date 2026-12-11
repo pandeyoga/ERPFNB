@@ -26,7 +26,7 @@ import PWAInstallBanner from "@/components/shared/PWAInstallBanner";
 // ERP Pages (eagerly loaded — small, critical path)
 import AppShell from "@/components/layout/AppShell";
 import Login from "@/pages/Login";
-import HomeRedirect from "@/pages/HomeRedirect";
+import Home from "@/pages/Home";
 import NoAccess from "@/pages/NoAccess";
 import NotFound from "@/pages/NotFound";
 import MyApprovals from "@/pages/MyApprovals";
@@ -244,7 +244,7 @@ export default function App() {
                       </RequireAuth>
                     }
                   >
-                    <Route path="/erp" element={<HomeRedirect />} />
+                    <Route path="/erp" element={<Home />} />
                     {/* IA v3 (2026-07): halaman "Pilih Portal" dihapus — semua modul ada di
                         sidebar terpadu. Alias dipertahankan untuk bookmark lama. */}
                     <Route path="/portal-select" element={<Navigate to="/erp" replace />} />

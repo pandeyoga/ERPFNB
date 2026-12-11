@@ -26,7 +26,6 @@ import OutletDrilldown from "./OutletDrilldown";
 import ReservationSummary from "./ReservationSummary";
 import BudgetApprovals from "./BudgetApprovals";
 import ExecutiveAnalyticsHub from "./ExecutiveAnalyticsHub";
-import ExecutiveQA from "./ExecutiveQA";
 import AnomalyDetection from "./AnomalyDetection";
 import OutletBudgetAllocation from "./OutletBudgetAllocation";
 import OutletBudgetMonitor from "./OutletBudgetMonitor";
@@ -58,7 +57,8 @@ export default function ExecutivePortal() {
       <Route path="budget-increase-requests" element={g("executive.budget.approve", <BudgetIncreaseRequests />)} />
 
       {/* Real pages: AI Q&A, Anomaly Detection, Brand Mix overview */}
-      <Route path="ai-qa" element={g("ai.exec_qa.use", <ExecutiveQA />)} />
+      {/* Executive Q&A digantikan Asisten AI terpadu di Beranda (audit 30 Nov F1) */}
+      <Route path="ai-qa" element={<Navigate to="/erp" replace />} />
       <Route path="anomaly" element={<AnomalyDetection />} />
       <Route path="brand" element={<LegacyRedirect to="/executive/analytics-hub?tab=brand" />} />
       {/* Phase 2g — unified Performance Analytics hub (Brand Mix + Profit Walk + Period Compare) */}

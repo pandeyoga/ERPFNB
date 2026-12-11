@@ -12,7 +12,6 @@ export const ownerNav = {
       icon: Crown,
       items: [
         { id: "overview", name: "Overview", path: "/owner" },
-        { id: "daily-briefing", name: "AI Daily Briefing", path: "/owner/briefing" },
       ],
     },
     {
