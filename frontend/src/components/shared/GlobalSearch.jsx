@@ -27,7 +27,7 @@ import { logger } from "@/lib/logger";
 import { useAuth } from "@/lib/auth";
 import { visiblePortalsFor } from "@/lib/portals";
 import { getPortalSections } from "@/lib/navigationSchema";
-import { itemVisible } from "@/lib/unifiedNav";
+import { itemVisible, navGroupOf } from "@/lib/unifiedNav";
 
 const SECTIONS = [
   { key: "items",     icon: Package,   label: "Items",     name: "name",        sub: "code" },
@@ -62,14 +62,15 @@ function buildNavIndex(user) {
       for (const item of section.items) {
         // sama dengan sidebar: item yang guard route-nya menolak user tidak ditawarkan (lib/unifiedNav.itemVisible)
         if (!itemVisible(userPerms, item)) continue;
+        const groupName = navGroupOf(portal.id, section.id)?.name || portal.name; // nama grup sidebar (SDM, Eksekutif, …)
         result.push({
           id: `${portal.id}::${section.id}::${item.id}`,
           name: item.name,
           path: item.path,
-          portalName: portal.name,
+          portalName: groupName,
           portalId: portal.id,
           sectionName: section.name,
-          searchKey: `${item.name} ${section.name} ${portal.name}`.toLowerCase(),
+          searchKey: `${item.name} ${section.name} ${groupName} ${portal.name}`.toLowerCase(),
         });
       }
     }

@@ -8,22 +8,50 @@
  * per-portal, dan tourMap TIDAK berubah — semua path yang dirender di sini adalah
  * path yang sama persis dengan sebelumnya, sehingga tour tetap valid.
  */
-import { Home, Inbox, Settings } from "lucide-react";
+import { Home, Inbox, Settings, ClipboardList, LayoutDashboard, Globe } from "lucide-react";
 import { PORTALS, visiblePortalsFor } from "@/lib/portals";
 import { getPortalSections } from "@/lib/navigationSchema";
 import { ROUTE_PERMS } from "@/lib/routePerms.generated";
 
-/** Zona sidebar — urutan tetap. */
+/** Zona sidebar — urutan tetap (audit 30 Nov §2.2: menu per fungsi kerja, bukan per portal). */
 export const NAV_ZONES = [
   { id: "kerja", label: "Kerja Saya" },
-  { id: "modul", label: "Modul" },
-  { id: "alat", label: "Alat" },
+  { id: "operasional", label: "Operasional" },
+  { id: "manajemen", label: "Manajemen" },
+  { id: "pengaturan", label: "Pengaturan" },
 ];
 
-/** Portal yang masuk zona "Alat" (konfigurasi/administrasi diletakkan terakhir). */
-const TOOL_PORTALS = new Set(["admin"]);
-/** Portal tanpa grup sidebar sendiri: Asisten AI ada di Beranda + Admin (audit 30 Nov F1). Route /ai/* tetap. */
-const HIDDEN_PORTALS = new Set(["ai"]);
+/** Seksi Admin yang tampil sebagai grup "Website" (CMS, SEO, Loyalty). */
+const WEBSITE_SECTIONS = new Set(["cms", "seo", "loyalty-admin"]);
+
+/**
+ * Grup sidebar = fungsi kerja. Satu grup memuat seksi dari satu atau beberapa portal (Owner + Executive →
+ * "Eksekutif"; Admin dipecah menjadi Admin & Website). Route, guard & tour TIDAK berubah — hanya penyajian.
+ * `parts`: [{ portal, only?: Set<sectionId>, exclude?: Set<sectionId> }]. Portal "ai" tidak punya grup:
+ * Asisten AI ada di Beranda + Admin › Asisten AI & Data (audit 30 Nov F1).
+ */
+export const NAV_GROUPS = [
+  { id: "outlet", zone: "operasional", name: "Outlet", parts: [{ portal: "outlet" }] },
+  { id: "procurement", zone: "operasional", name: "Pembelian", parts: [{ portal: "procurement" }] },
+  { id: "inventory", zone: "operasional", name: "Persediaan", parts: [{ portal: "inventory" }] },
+  { id: "finance", zone: "operasional", name: "Keuangan", parts: [{ portal: "finance" }] },
+  { id: "hr", zone: "operasional", name: "SDM", parts: [{ portal: "hr" }] },
+  { id: "executive", zone: "manajemen", name: "Eksekutif", icon: LayoutDashboard, parts: [{ portal: "executive" }, { portal: "owner" }] },
+  { id: "reports", zone: "manajemen", name: "Laporan", parts: [{ portal: "reports" }] },
+  { id: "admin", zone: "pengaturan", name: "Admin", icon: Settings, parts: [{ portal: "admin", exclude: WEBSITE_SECTIONS }] },
+  { id: "website", zone: "pengaturan", name: "Website", icon: Globe, path: "/admin/cms/brands", parts: [{ portal: "admin", only: WEBSITE_SECTIONS }] },
+];
+
+/** Halaman awal grup (breadcrumb): `path` eksplisit atau path portal pertama. */
+export function groupPath(g) {
+  return g.path || PORTALS.find((p) => p.id === g.parts[0].portal)?.path || null;
+}
+
+/** Grup sidebar tempat seksi `sectionId` dari portal `portalId` ditampilkan. */
+export function navGroupOf(portalId, sectionId) {
+  return NAV_GROUPS.find((g) => g.parts.some((pt) => pt.portal === portalId
+    && (!pt.only || pt.only.has(sectionId)) && !(pt.exclude && pt.exclude.has(sectionId)))) || null;
+}
 
 /** Returns true if `perms` grants access to `reqPerm` (sama dengan Sidebar lama). */
 export function hasPerm(perms, reqPerm) {
@@ -93,51 +121,44 @@ export function itemVisible(perms, item) {
 export function buildUnifiedNav(user) {
   if (!user) return [];
   const perms = user.permissions || [];
-  const portals = visiblePortalsFor(user).filter((p) => !HIDDEN_PORTALS.has(p.id));
+  const visible = new Set(visiblePortalsFor(user).map((p) => p.id));
   const out = [];
 
   // ── Zona: Kerja Saya ─────────────────────────────────────────────────────
   out.push({ type: "zone", id: "zone-kerja", label: "Kerja Saya" });
   out.push({ type: "link", id: "home", name: "Beranda", icon: Home, path: "/erp", matchPaths: [] });
   out.push({ type: "link", id: "approval-inbox", name: "Pusat Persetujuan", icon: Inbox, path: "/my-approvals" });
+  out.push({ type: "link", id: "my-requests", name: "Pengajuan Saya", icon: ClipboardList, path: "/me" });
 
-  // ── Zona: Modul ──────────────────────────────────────────────────────────
-  const moduleGroups = portals.filter((p) => !TOOL_PORTALS.has(p.id)).map((p) => portalGroup(p, perms)).filter(Boolean);
-  if (moduleGroups.length) {
-    out.push({ type: "zone", id: "zone-modul", label: "Modul" });
-    out.push(...moduleGroups);
-  }
-
-  // ── Zona: Alat ───────────────────────────────────────────────────────────
-  const toolGroups = portals.filter((p) => TOOL_PORTALS.has(p.id)).map((p) => portalGroup(p, perms, { icon: Settings })).filter(Boolean);
-  if (toolGroups.length) {
-    out.push({ type: "zone", id: "zone-alat", label: "Alat" });
-    out.push(...toolGroups);
-  }
+  NAV_ZONES.filter((z) => z.id !== "kerja").forEach((zone) => {
+    const groups = NAV_GROUPS.filter((g) => g.zone === zone.id)
+      .map((g) => navGroup(g, perms, visible))
+      .filter(Boolean);
+    if (!groups.length) return;
+    out.push({ type: "zone", id: `zone-${zone.id}`, label: zone.label });
+    out.push(...groups);
+  });
 
   return out;
 }
 
-function portalGroup(portal, perms, overrides = {}) {
-  const sections = getPortalSections(portal.id)
+function navGroup(group, perms, visible) {
+  const portals = group.parts.filter((pt) => visible.has(pt.portal));
+  if (!portals.length) return null;
+  const sections = portals.flatMap((pt) => getPortalSections(pt.portal)
+    .filter((s) => (!pt.only || pt.only.has(s.id)) && !(pt.exclude && pt.exclude.has(s.id)))
     .filter((s) => hasPerm(perms, s.reqPerm))
     .map((s) => ({ ...s, items: s.items.filter((i) => itemVisible(perms, i)) }))
-    .filter((s) => s.items.length > 0);
+    .filter((s) => s.items.length > 0));
   const items = sections.flatMap((s) => s.items);
   if (!items.length) return null;
-  // Modul dengan satu halaman (mis. Report Center) → link langsung, bukan grup yang
-  // berisi satu item bernama sama.
+  const first = PORTALS.find((p) => p.id === portals[0].portal);
+  const icon = group.icon || first?.icon;
+  // Grup dengan satu halaman (mis. Laporan) → link langsung, bukan grup berisi satu item bernama sama.
   if (items.length === 1) {
-    return { type: "link", id: portal.id, portalId: portal.id, name: portal.name, icon: overrides.icon || portal.icon, path: items[0].path };
+    return { type: "link", id: group.id, portalId: group.id, name: group.name, icon, path: items[0].path };
   }
-  return {
-    type: "group",
-    id: portal.id,
-    name: portal.name,
-    icon: overrides.icon || portal.icon,
-    path: portal.path,
-    sections,
-  };
+  return { type: "group", id: group.id, name: group.name, icon, path: items[0].path, sections };
 }
 
 /** Semua leaf item (untuk favorit & pencarian) → { key, portalId, portalName, ...item } */
@@ -173,17 +194,30 @@ export function resolveNavContext(pathname) {
     if (pathname === "/my-approvals" || pathname === "/approvals") {
       return { portal: null, section: null, item: { name: "Pusat Persetujuan", path: pathname }, match: "exact" };
     }
+    if (pathname === "/me") {
+      return { portal: null, section: null, item: { name: "Pengajuan Saya", path: "/me" }, match: "exact" };
+    }
     return { portal: null, section: null, item: null, match: null };
   }
   const own = matchInPortal(portal, pathname, under);
-  if (own.match === "exact" || own.match === "alias") return own;
-  // Item boleh tinggal di grup portal lain (mis. /ai/settings di Admin › Asisten AI & Data)
-  for (const p of PORTALS) {
-    if (p.id === portal.id) continue;
-    const other = matchInPortal(p, pathname, under);
-    if (other.match === "exact" || other.match === "alias") return other;
+  // Item boleh tinggal di grup portal lain (mis. /ai/settings di Admin › Asisten AI & Data, /admin/master/items di
+  // Persediaan). Urutan: persis di portal sendiri > persis di portal lain > alias sendiri > alias lain > prefix.
+  let best = own;
+  if (own.match !== "exact") {
+    const others = PORTALS.filter((p) => p.id !== portal.id).map((p) => matchInPortal(p, pathname, under));
+    best = others.find((o) => o.match === "exact")
+      || (own.match === "alias" ? own : others.find((o) => o.match === "alias"))
+      || own;
   }
-  return own;
+  return toGroupContext(best);
+}
+
+/** `portal` pada konteks = grup sidebar (Eksekutif, Website, …) — dipakai breadcrumb & sorotan menu. */
+function toGroupContext(ctx) {
+  if (!ctx.portal) return ctx;
+  const g = navGroupOf(ctx.portal.id, ctx.section?.id);
+  const portal = g ? { id: g.id, name: g.name, path: groupPath(g) } : ctx.portal;
+  return { ...ctx, portal, portalId: ctx.portal.id };
 }
 
 function matchInPortal(portal, pathname, under) {

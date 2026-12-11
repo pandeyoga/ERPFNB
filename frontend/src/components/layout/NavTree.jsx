@@ -73,11 +73,11 @@ export default function NavTree({ onNavigate }) {
   const itemIndex = useMemo(() => flattenNavItems(user), [user]);
   const { favs, toggleFav } = useFavorites(user);
 
-  // Grup portal yang memuat route aktif
-  const activeGroupId = useMemo(() => {
-    const g = nav.find((e) => (e.type === "group" || e.portalId) && (pathname === e.path || pathname.startsWith(e.path + "/")));
-    return g?.id || null;
-  }, [nav, pathname]);
+  // Leaf-only active: satu item aktif = hasil resolveNavContext (persis, alias hub, atau
+  // induk halaman detail). `navCtx.portal` = grup sidebar (Eksekutif = Owner + Executive, Website ⊂ Admin).
+  const navCtx = useMemo(() => resolveNavContext(pathname), [pathname]);
+  // Grup yang memuat route aktif
+  const activeGroupId = navCtx.portal?.id || null;
 
   // Accordion: hanya SATU grup modul terbuka — grup yang memuat route aktif.
   // Sebelumnya semua grup yang pernah dibuka tetap terbuka (persist), sehingga
@@ -104,10 +104,6 @@ export default function NavTree({ onNavigate }) {
     });
   };
 
-  // Leaf-only active: satu item aktif = hasil resolveNavContext (persis, alias hub, atau
-  // induk halaman detail). Sebelumnya hanya kecocokan persis → sub-halaman hub dan
-  // halaman detail tidak menyorot apa pun di sidebar.
-  const navCtx = useMemo(() => resolveNavContext(pathname), [pathname]);
   const activeKey = navCtx.portal && navCtx.item ? favKeyOf(navCtx.portal.id, navCtx.item) : null;
   const isActive = (path) => pathname === path;
   const isActiveLeaf = (portalId, item) => (activeKey ? favKeyOf(portalId, item) === activeKey : pathname === item.path);

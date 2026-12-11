@@ -21,7 +21,7 @@ import DashboardPresetSelector from "@/components/shared/DashboardPresetSelector
 import CollapsibleSection from "@/components/shared/CollapsibleSection";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { fmtRp, fmtDate, fmtNumber, fmtRelative } from "@/lib/format";
+import { fmtRp, fmtDate, fmtNumber, fmtRelative, fmtApprovalAmount } from "@/lib/format";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
@@ -112,7 +112,7 @@ function PendingApprovalsWidget() {
             <div className="text-right shrink-0">
               <div className="text-xs text-muted-foreground">{it.amount_label}</div>
               <div className="text-sm font-semibold tabular-nums">
-                {it.amount != null ? fmtRp(it.amount) : it.days_count != null ? `${it.days_count} hari` : "—"}
+                {it.amount != null ? fmtApprovalAmount(it) : it.days_count != null ? `${it.days_count} hari` : "—"}
               </div>
             </div>
             <Button size="sm" disabled={busy === `${it.entity_id}-approve`}

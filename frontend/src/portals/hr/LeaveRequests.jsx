@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { InlineHelp } from "@/components/shared/InlineHelp";
 import PageHeader from "@/components/shared/PageHeader";
+import { CardTitle } from "@/components/ui/card";
 import CompactStatCard from "@/components/shared/CompactStatCard";
 import EmptyState from "@/components/shared/EmptyState";
 import LoadingState from "@/components/shared/LoadingState";
@@ -53,9 +54,14 @@ function LeaveStatusBadge({ status }) {
   return <StatusPill status={status} label={m.label} />;
 }
 
-export default function LeaveRequests() {
-  const [tab, setTab] = useState("my");
+/** mode "manage" (HR › Cuti, /hr/leaves): antrean persetujuan + semua cuti karyawan.
+ *  mode "self" (Pengajuan Saya › Cuti, /me): kuota & cuti saya + Ajukan Cuti — tanpa header halaman sendiri.
+ *  (audit 30 Nov F2: hal pribadi tidak lagi di modul manajemen HR) */
+export default function LeaveRequests({ mode = "manage" }) {
+  const self = mode === "self";
+  const [tab, setTab] = useState(self ? "my" : "approval");
   const [leaves, setLeaves] = useState([]);
+  const [allLeaves, setAllLeaves] = useState([]);
   const [pendingLeaves, setPendingLeaves] = useState([]);
   const [loading, setLoading] = useState(false);
   const [createDialog, setCreateDialog] = useState(false);
@@ -72,7 +78,8 @@ export default function LeaveRequests() {
     setLoading(true);
     try {
       const [lRes, sRes] = await Promise.all([
-        api.get("/hr/leaves"),
+        // employee_id eksplisit: pengguna HR melihat semua cuti bila tanpa parameter
+        api.get("/hr/leaves", { params: { employee_id: currentUserId }, scope: false }),
         api.get(`/hr/leaves/summary/${currentUserId}`),
       ]);
       if (lRes.data.success) setLeaves(lRes.data.data.items || []);
@@ -90,18 +97,29 @@ export default function LeaveRequests() {
     finally { setLoading(false); }
   }, []);
 
+  const loadAll = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await api.get("/hr/leaves?per_page=200");
+      if (res.data.success) setAllLeaves(res.data.data.items || []);
+    } catch { toast.error("Gagal memuat data cuti"); }
+    finally { setLoading(false); }
+  }, []);
+
   // Prefetch antrean persetujuan (diam-diam) supaya badge jumlah di tab
   // "Menunggu persetujuan" sudah tampil sebelum tab dibuka.
   useEffect(() => {
+    if (self) return;
     api.get("/hr/leaves?pending=true&per_page=100")
       .then((res) => { if (res.data.success) setPendingLeaves(res.data.data.items || []); })
       .catch(() => {});
-  }, []);
+  }, [self]);
 
   useEffect(() => {
     if (tab === "my") loadMyLeaves();
     else if (tab === "approval") loadPending();
-  }, [tab, loadMyLeaves, loadPending]);
+    else if (tab === "all") loadAll();
+  }, [tab, loadMyLeaves, loadPending, loadAll]);
 
   const handleSubmit = async (leaveId) => {
     try {
@@ -141,23 +159,18 @@ export default function LeaveRequests() {
   };
 
   return (
-    <div className="space-y-3 lg:space-y-4" data-testid="leave-requests">
-      <PageHeader
-        icon={CalendarDays}
-        title="Leave Requests"
-        subtitle="Pengajuan cuti Anda & antrean persetujuan cuti karyawan"
-        actions={
-          <>
-            <InlineHelp id="hr-leaves-page" size="sm" />
-            <Button onClick={() => setCreateDialog(true)} data-testid="create-leave-btn">
-              <Plus /> Ajukan Cuti
-            </Button>
-          </>
-        }
-      />
+    <div className="space-y-3 lg:space-y-4" data-testid={self ? "my-leave-requests" : "leave-requests"}>
+      {!self && (
+        <PageHeader
+          icon={CalendarDays}
+          title="Cuti Karyawan"
+          subtitle="Antrean persetujuan & riwayat cuti karyawan. Cuti Anda sendiri: Pengajuan Saya."
+          actions={<InlineHelp id="hr-leaves-page" size="sm" />}
+        />
+      )}
 
-      {/* Leave Summary */}
-      {leaveSummary && (
+      {/* Kuota cuti saya (mode pribadi) */}
+      {self && leaveSummary && (
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 lg:gap-4" data-testid="leave-summary">
           {["annual", "sick", "personal", "emergency"].map(lt => (
             <CompactStatCard
@@ -173,28 +186,34 @@ export default function LeaveRequests() {
       )}
 
       <Tabs value={tab} onValueChange={setTab}>
-        <TabsList>
-          <TabsTrigger value="my" data-testid="tab-my-leaves">Cuti saya</TabsTrigger>
-          <TabsTrigger value="approval" data-testid="tab-approval-queue">
-            Menunggu persetujuan
-            {pendingLeaves.length > 0 && (
-              <Badge variant="destructive" className="ml-1 text-xs px-1.5 py-0">{pendingLeaves.length}</Badge>
-            )}
-          </TabsTrigger>
-        </TabsList>
+        {!self && (
+          <TabsList>
+            <TabsTrigger value="approval" data-testid="tab-approval-queue">
+              Menunggu persetujuan
+              {pendingLeaves.length > 0 && (
+                <Badge variant="destructive" className="ml-1 text-xs px-1.5 py-0">{pendingLeaves.length}</Badge>
+              )}
+            </TabsTrigger>
+            <TabsTrigger value="all" data-testid="tab-all-leaves">Semua cuti</TabsTrigger>
+          </TabsList>
+        )}
 
-        {/* ── MY LEAVES ─────────────────────────────────── */}
+        {/* ── MY LEAVES (mode pribadi) ───────────────────── */}
         <TabsContent value="my">
+          {/* Satu kartu: judul + aksi di kanan atas kartu, daftar di dalamnya (sama dengan tab Pengajuan Saya lain). */}
+          <div className="glass-card p-3 md:p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <CardTitle className="text-base">Cuti saya</CardTitle>
+            <Button size="sm" onClick={() => setCreateDialog(true)} data-testid="create-leave-btn">
+              <Plus /> Ajukan Cuti
+            </Button>
+          </div>
           {loading ? (
             <LoadingState rows={5} />
           ) : leaves.length === 0 ? (
-            <div className="glass-card">
               <EmptyState icon={CalendarDays} title="Belum ada pengajuan cuti"
-                description="Ajukan cuti untuk diproses oleh atasan / HR."
-                action={<Button size="sm" variant="outline" onClick={() => setCreateDialog(true)}><Plus /> Ajukan Cuti</Button>} />
-            </div>
+                description="Ajukan cuti untuk diproses oleh atasan / HR." />
           ) : (
-            <div className="glass-card">
             <DataTable
               rows={leaves}
               keyField="doc_no"
@@ -234,6 +253,30 @@ export default function LeaveRequests() {
                 </div>
               )}
             />
+          )}
+          </div>
+        </TabsContent>
+
+        {/* ── SEMUA CUTI (mode kelola) ────────────────────── */}
+        <TabsContent value="all">
+          {loading ? <LoadingState rows={5} /> : (
+            <div className="glass-card">
+              <DataTable
+                rows={allLeaves}
+                keyField="id"
+                rowTestIdPrefix="all-leave"
+                columns={[
+                  { key: "employee_name", label: "Karyawan", primary: true, render: (lr) => (
+                    <div><div className="font-medium">{lr.employee_name || "—"}</div>
+                      <div className="text-xs text-muted-foreground font-mono whitespace-nowrap">{lr.doc_no}</div></div>) },
+                  { key: "leave_type", label: "Jenis", render: (lr) => LEAVE_TYPE_LABELS[lr.leave_type] || lr.leave_type },
+                  { key: "periode", label: "Periode", render: (lr) => (
+                    <span className="whitespace-nowrap">{formatDateID(lr.start_date)} — {formatDateID(lr.end_date)}</span>) },
+                  { key: "days_count", label: "Hari", align: "center" },
+                  { key: "status", label: "Status", render: (lr) => <LeaveStatusBadge status={lr.status} /> },
+                ]}
+                empty={<EmptyState icon={CalendarDays} title="Belum ada data cuti" />}
+              />
             </div>
           )}
         </TabsContent>

@@ -12,6 +12,8 @@ import LeaveRequests from "./hr/LeaveRequests";
 import JobApplications from "./hr/JobApplications";
 import JobListings from "./hr/JobListings";
 import CompensationHub from "./hr/CompensationHub";
+import EmployeeRequests from "./hr/EmployeeRequests";
+import MasterData from "@/portals/admin/MasterData";
 
 export default function HRPortal() {
   const { user } = useAuth();
@@ -31,7 +33,11 @@ export default function HRPortal() {
         <Route path="payroll" element={<LegacyRedirect to="/hr/compensation?tab=payroll" rename={{ tab: "view" }} />} />
         {/* Leaves: any authenticated user may see/manage their OWN leaves; deep
             data access is server-enforced by _assert_can_view_employee_leave. */}
-        <Route path="leaves" element={<LeaveRequests />} />
+        {/* Cuti pribadi pindah ke Pengajuan Saya (/me); di sini kelola cuti karyawan (audit 30 Nov F2). */}
+        <Route path="leaves" element={g(["hr.leave.approve", "hr.leave.read", "hr.employee.read", "hr.read"], <LeaveRequests />)} />
+        {/* Data karyawan dikelola di SDM (dulu hanya Admin › Master Data) — audit 30 Nov F2. */}
+        <Route path="employees" element={g(["hr.employee.read", "hr.write", "hr.payroll.read", "admin.master_data"], <MasterData entity="employees" hideEntityTabs title="Karyawan" subtitle="Data karyawan, jabatan, toko & gaji pokok — dipakai payroll, cuti & Pengajuan Saya." />)} />
+        <Route path="requests" element={g(["hr.reimburse.approve", "hr.overtime.approve", "hr.read"], <EmployeeRequests />)} />
         <Route path="approvals" element={<Navigate to="/my-approvals" replace />} />
         <Route path="job-applications" element={g(["hr.read", "hr.write"], <JobApplications />)} />
         <Route path="job-listings" element={g(["hr.read", "hr.write"], <JobListings />)} />

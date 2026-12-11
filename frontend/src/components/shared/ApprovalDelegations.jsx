@@ -33,6 +33,8 @@ export const APPROVAL_ENTITY_LABELS = {
   leave_request: "Leave Request",
   stock_transfer: "Stock Transfer",
   ar_invoice: "AR Invoice",
+  reimbursement: "Reimburse",
+  overtime: "Lembur",
 };
 
 const EMPTY_FORM = { delegate_id: "", entity_types: [], reason: "", from_date: "", to_date: "" };

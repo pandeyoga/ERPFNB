@@ -174,6 +174,13 @@ Keuangan
 | **F2 — IA ulang** | Struktur menu §2.2, Pengajuan Saya (ESS), pecah hub Payments/Compensation/Reports, data master ke modulnya, redirect route lama + tour diperbarui | 4–6 hari |
 | **F3 — Finance** | Kas & Bank (rekening, pemindahan dana, BKM/BKK/BBM/BBK), refund/credit note/retur & debit note, Pemetaan Akun, COA di Finance, jurnal berulang & auto-reverse, aturan rekonsiliasi | 6–10 hari |
 
+**Status F2 (11 Des 2026):** selesai — Pengajuan Saya `/me` (cuti, kasbon, reimburse `RB-`, lembur `OT-`, slip gaji PDF;
+API `/api/me/*`), SDM › Reimburse & Lembur `/hr/requests` + rekap jam lembur per periode, SDM › Karyawan `/hr/employees`
+(HR `hr.write` boleh menulis entitas karyawan), cuti pribadi keluar dari modul HR, sidebar per fungsi kerja
+(Kerja Saya · Operasional · Manajemen · Pengaturan; nama modul Indonesia; Owner + Executive = **Eksekutif**; **Website**
+dipisah dari Admin) — `lib/unifiedNav.js` `NAV_GROUPS`. Dipindah ke F3: pecah hub Payments (Hutang / Kas & Bank /
+Piutang) & satu daftar Jurnal. Belum: pecah Compensation (Voucher/FOC → Outlet), satu tempat Laporan & Budget (IA-5/6/7).
+
 Tiap fase: tes backend & e2e di CI, audit UI (`ux_audit`, `audit_tours`, `audit_ui_ia`), deploy ke VPS lewat
 `install.sh`.
 

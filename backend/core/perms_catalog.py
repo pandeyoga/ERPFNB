@@ -108,6 +108,8 @@ PERMISSIONS_CATALOG: list[dict] = [
     {"code": "hr.advance.read", "category": "HR", "label": "Read advances"},
     {"code": "hr.advance.create", "category": "HR", "label": "Create advance"},
     {"code": "hr.advance.approve", "category": "HR", "label": "Approve advance"},
+    {"code": "hr.reimburse.approve", "category": "HR", "label": "Setujui reimburse karyawan"},
+    {"code": "hr.overtime.approve", "category": "HR", "label": "Setujui lembur karyawan"},
     {"code": "hr.service_charge.calculate", "category": "HR", "label": "Calculate service"},
     {"code": "hr.service_charge.post", "category": "HR", "label": "Post service"},
     {"code": "hr.incentive.calculate", "category": "HR", "label": "Calculate incentive"},

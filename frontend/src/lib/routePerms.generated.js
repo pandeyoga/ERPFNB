@@ -185,6 +185,12 @@ export const ROUTE_PERMS = {
     "hr.voucher",
     "hr.write"
   ],
+  "/hr/employees": [
+    "admin.master_data",
+    "hr.employee.read",
+    "hr.payroll.read",
+    "hr.write"
+  ],
   "/hr/job-applications": [
     "hr.read",
     "hr.write"
@@ -192,6 +198,17 @@ export const ROUTE_PERMS = {
   "/hr/job-listings": [
     "hr.read",
     "hr.write"
+  ],
+  "/hr/leaves": [
+    "hr.employee.read",
+    "hr.leave.approve",
+    "hr.leave.read",
+    "hr.read"
+  ],
+  "/hr/requests": [
+    "hr.overtime.approve",
+    "hr.read",
+    "hr.reimburse.approve"
   ],
   "/inventory/balance": [
     "inventory.balance.read",

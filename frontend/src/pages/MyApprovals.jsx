@@ -11,7 +11,7 @@ import { canOpenPath } from "@/lib/unifiedNav";
 import {
   Inbox, RefreshCw, ShoppingCart, Package, Sliders, Wallet,
   ClipboardCheck, Sparkles, AlertTriangle, ShoppingBag,
-  Check, X, ChevronRight, CalendarDays, CreditCard, ArrowLeftRight, PiggyBank, FileText,
+  Check, X, ChevronRight, CalendarDays, CreditCard, ArrowLeftRight, PiggyBank, FileText, Receipt, Clock,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import api, { unwrap } from "@/lib/api";
@@ -29,7 +29,7 @@ import ApprovalDelegations, { APPROVAL_ENTITY_LABELS } from "@/components/shared
 import EmptyState from "@/components/shared/EmptyState";
 import LoadingState from "@/components/shared/LoadingState";
 import StatusPill from "@/components/shared/StatusPill";
-import { fmtRp, fmtRelative } from "@/lib/format";
+import { fmtRelative, fmtApprovalAmount } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
@@ -43,6 +43,8 @@ const ENTITY_ICONS = {
   employee_advance:  Wallet,
   urgent_purchase:   ShoppingBag,
   leave_request:     CalendarDays,
+  reimbursement:     Receipt,
+  overtime:          Clock,
   payment_request:   CreditCard,
   stock_transfer:    ArrowLeftRight,
   budget:            PiggyBank,
@@ -229,7 +231,7 @@ export default function MyApprovals() {
             </DialogHeader>
             <div className="space-y-3">
               <p className="text-sm text-muted-foreground">
-                <span className="font-mono">{rejectModal?.item?.describe}</span> — {fmtRp(rejectModal?.item?.amount || 0)}
+                <span className="font-mono">{rejectModal?.item?.describe}</span> — {fmtApprovalAmount(rejectModal?.item)}
               </p>
               <div>
                 <label className="text-xs font-semibold">Alasan</label>
@@ -331,7 +333,7 @@ function SwipeRow({ item, index, guardLog, busy, onApprove, onReject }) {
             {item.amount > 0 && (
               <>
                 <span className="text-muted-foreground/60">·</span>
-                <span className="font-semibold text-foreground tabular-nums">{fmtRp(item.amount)}</span>
+                <span className="font-semibold text-foreground tabular-nums">{fmtApprovalAmount(item)}</span>
               </>
             )}
           </div>

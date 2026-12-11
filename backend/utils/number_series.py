@@ -52,6 +52,8 @@ DEDICATED_SERIES = [
     {"code": "PAYR", "prefix": "PAYR", "format": "PAYR-{YY}{MM}-{0000}", "padding": 4, "reset": "monthly"},
     {"code": "UP", "prefix": "UP", "format": "UP-{YY}{MM}-{0000}", "padding": 4, "reset": "monthly"},
     {"code": "LR", "prefix": "LR", "format": "LR-{YYYY}-{0000}", "padding": 4, "reset": "yearly"},
+    {"code": "RB", "prefix": "RB", "format": "RB-{YY}{MM}-{0000}", "padding": 4, "reset": "monthly"},   # reimburse
+    {"code": "OT", "prefix": "OT", "format": "OT-{YY}{MM}-{0000}", "padding": 4, "reset": "monthly"},   # lembur
 ]
 
 

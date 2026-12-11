@@ -63,6 +63,13 @@ async def summary(user: dict) -> dict:
             items.append({"id": "ai_proposals", "label": f"{n} usulan AI menunggu persetujuan", "count": n,
                           "path": "/my-approvals?view=ai", "tone": "info"})
 
+    for perm, coll, label in (("hr.reimburse.approve", "reimbursements", "reimburse karyawan menunggu persetujuan"),
+                              ("hr.overtime.approve", "overtime_requests", "lembur karyawan menunggu persetujuan")):
+        if _has(perms, perm):
+            n = await db[coll].count_documents({"deleted_at": None, "status": "submitted", "user_id": {"$ne": user["id"]}})
+            if n:
+                items.append({"id": coll, "label": f"{n} {label}", "count": n, "path": "/my-approvals", "tone": "warning"})
+
     if any(_has(perms, p) for p in FINDING_PERMS):
         q = {"deleted_at": None, "status": {"$in": ["open", "acknowledged", "investigating"]}}
         n = await db.anomaly_events.count_documents(q)

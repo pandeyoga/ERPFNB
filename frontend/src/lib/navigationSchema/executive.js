@@ -4,7 +4,7 @@ import { LayoutDashboard, LineChart, PiggyBank, Brain, CalendarCheck } from "luc
 
 export const executiveNav = {
   id: "executive",
-  name: "Executive Portal",
+  name: "Eksekutif",
   sections: [
     {
       id: "dashboard",

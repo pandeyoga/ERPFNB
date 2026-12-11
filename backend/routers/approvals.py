@@ -11,6 +11,8 @@ router = APIRouter(prefix="/api/approvals", tags=["approvals"])
 
 
 # Map entity_type → (collection, status filter, doc-no link key)
+_SELF_SERVICE_TYPES = ("reimbursement", "overtime")
+
 ENTITY_QUERY_PROFILES = {
     "purchase_request": {
         "collection": "purchase_requests",
@@ -65,6 +67,25 @@ ENTITY_QUERY_PROFILES = {
         "describe": lambda d: d.get("name") or (d.get("id", "")[:8]),
         "link": lambda _d: "/finance/budget-hub?tab=manage",
         "secondary": "outlet_id",
+    },
+    # Pengajuan Saya (self-service, audit 30 Nov F2) — satu kotak persetujuan
+    "reimbursement": {
+        "collection": "reimbursements",
+        "statuses": ["submitted"],
+        "status_field": "status",
+        "amount_label": "Nominal",
+        "describe": lambda d: f"{d.get('doc_no')} · Reimburse {d.get('employee_name', '?')}",
+        "link": lambda d: "/hr/requests?tab=reimburse",
+        "secondary": "employee_id",
+    },
+    "overtime": {
+        "collection": "overtime_requests",
+        "statuses": ["submitted"],
+        "status_field": "status",
+        "amount_label": "Jam",
+        "describe": lambda d: f"{d.get('doc_no')} · Lembur {d.get('employee_name', '?')} {d.get('date', '')}",
+        "link": lambda d: "/hr/requests?tab=overtime",
+        "secondary": "employee_id",
     },
     "leave_request": {
         "collection": "leave_requests",
@@ -127,6 +148,8 @@ async def _build_queue_for_user(
         q = {"deleted_at": None, sf: {"$in": profile["statuses"]}}
         async for d in db[col].find(q, {"_id": 0}).sort("created_at", -1).limit(500):
             entity = serialize(d)
+            if et in _SELF_SERVICE_TYPES and entity.get("user_id") == user["id"]:
+                continue                                    # tidak menyetujui pengajuan sendiri
             try:
                 state = await approval_service.evaluate(et, entity)
             except Exception:  # noqa: BLE001
@@ -217,6 +240,8 @@ _ENTITY_LABEL = {
     "payment_request":   "Payment Request",
     "budget":            "Budget",
     "leave_request":     "Leave Request",
+    "reimbursement":     "Reimburse",
+    "overtime":          "Lembur",
     "stock_transfer":    "Stock Transfer",
     "ar_invoice":        "AR Invoice",
 }
@@ -231,6 +256,8 @@ def _default_required_perms(entity_type: str) -> list[str]:
         "payment_request":  ["finance.payment.approve"],
         "budget":           ["finance.budget.update"],
         "leave_request":    ["hr.leave.approve"],
+        "reimbursement":    ["hr.reimburse.approve"],
+        "overtime":         ["hr.overtime.approve"],
         "stock_transfer":   ["inventory.adjustment.approve"],
         "ar_invoice":       ["finance.ar.send"],
     }.get(entity_type, [])
@@ -248,6 +275,10 @@ def _legacy_amount(entity_type: str, entity: dict) -> float:
         return abs(float(entity.get("total_value", 0) or 0))
     if entity_type == "employee_advance":
         return float(entity.get("principal", 0) or 0)
+    if entity_type == "reimbursement":
+        return float(entity.get("amount", 0) or 0)
+    if entity_type == "overtime":
+        return float(entity.get("hours", 0) or 0)
     return 0.0
 
 
@@ -324,6 +355,8 @@ _QUICK_ACTION_PERMS = {
     "payment_request": ("finance.payment.approve", "finance.payment_request.approve"),
     "budget": ("executive.budget.approve",),
     "leave_request": ("hr.leave.approve",),
+    "reimbursement": ("hr.reimburse.approve",),
+    "overtime": ("hr.overtime.approve",),
 }
 
 
@@ -394,6 +427,11 @@ async def quick_action(payload: dict = Body(...),
             res = await approval_service.approve("leave_request", eid, user=user, note=payload.get("note"))
         else:
             res = await approval_service.reject("leave_request", eid, user=user, reason=payload.get("reason", ""))
+    elif et in _SELF_SERVICE_TYPES:
+        from services import self_service
+        decide = self_service.decide_reimbursement if et == "reimbursement" else self_service.decide_overtime
+        res = await decide(eid, user=user, approve=action == "approve",
+                           note=payload.get("note") if action == "approve" else payload.get("reason"))
     elif et in ("stock_transfer", "ar_invoice"):
         if action == "approve":
             res = await approval_service.approve(et, eid, user=user, note=payload.get("note"))

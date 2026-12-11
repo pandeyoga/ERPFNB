@@ -4,7 +4,7 @@ import { LayoutDashboard, Users, Package, Shield, Star, FileText, Sparkles, Acti
 
 export const adminNav = {
   id: "admin",
-  name: "Admin Portal",
+  name: "Admin",
   sections: [
     {
       id: "dashboard",

@@ -20,10 +20,12 @@ GRANTS: dict[str, list[str]] = {
     "FINANCE_MANAGER": ["finance.asset.dispose", "finance.asset.revalue", "finance.asset.delete",
                         "tax.efaktur.read", "tax.efaktur.export", "tax.ebupot.read", "tax.ebupot.export",
                         "report_schedules.manage", "admin.audit_log.read", "outlet.daily_sales.validate",
-                        "procurement.sourcing.read", "ai.agent.use", "ai.agent.automate", "import.smart.use", "menu.item.read", "ai.wa.use"],
+                        "procurement.sourcing.read", "ai.agent.use", "ai.agent.automate", "import.smart.use", "menu.item.read", "ai.wa.use",
+                        "hr.reimburse.approve"],
     "FINANCE_STAFF": ["tax.efaktur.read", "tax.ebupot.read", "ai.agent.use", "import.smart.use", "menu.item.read"],
     "HR_MANAGER": ["hr.read", "hr.write", "hr.payroll.read", "hr.payroll.manage", "hr.payroll.approve",
-                   "hr.employee.read", "ai.agent.use", "ai.agent.automate", "ai.wa.use"],
+                   "hr.employee.read", "ai.agent.use", "ai.agent.automate", "ai.wa.use",
+                   "hr.reimburse.approve", "hr.overtime.approve"],
     "HR_OFFICER": ["hr.read", "hr.payroll.read", "hr.payroll.manage", "hr.employee.read", "ai.agent.use"],
     "INVENTORY_MANAGER": ["inventory.item.read", "inventory.item.update", "procurement.sourcing.read",
                           "ai.agent.use", "ai.agent.automate", "menu.item.read", "ai.wa.use"],
@@ -33,7 +35,8 @@ GRANTS: dict[str, list[str]] = {
     "PROCUREMENT_STAFF": ["inventory.item.read", "procurement.sourcing.read", "procurement.price_list.manage",
                           "ai.agent.use"],
     "OUTLET_MANAGER": ["inventory.item.read", "reservations.reports", "procurement.sourcing.read",
-                       "ai.agent.use", "ai.agent.automate", "import.smart.use", "menu.item.read", "menu.item.manage", "ai.wa.use"],
+                       "ai.agent.use", "ai.agent.automate", "import.smart.use", "menu.item.read", "menu.item.manage", "ai.wa.use",
+                       "hr.overtime.approve"],
 }
 
 _LEDGER_KEY = "rbac_grants_applied"

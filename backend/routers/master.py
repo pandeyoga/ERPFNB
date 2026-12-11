@@ -12,7 +12,7 @@ from pymongo.errors import DuplicateKeyError
 from core.audit import log as audit_log
 from core.db import get_db, serialize
 from core.exceptions import ForbiddenError, ConflictError, NotFoundError, ok_envelope, ValidationError
-from core.security import current_user, require_perm
+from core.security import current_user, require_any_perm, require_perm
 
 router = APIRouter(prefix="/api/master", tags=["master"])
 
@@ -65,6 +65,17 @@ def _mask(entity: str, doc: dict, user: dict) -> dict:
         for k in _EMP_SENSITIVE:
             doc.pop(k, None)
     return doc
+
+
+# Karyawan dikelola di modul SDM (audit 30 Nov F2): HR (hr.write) boleh menulis entitas employees saja.
+_WRITE_DEP = require_any_perm("admin.master_data.manage", "hr.write")
+
+
+def _guard_write(entity: str, user: dict) -> None:
+    if entity == "employees" and _can(user, ("hr.write",)):
+        return
+    if not _can(user, ("admin.master_data.manage",)):
+        raise ForbiddenError(f"Tidak punya akses ubah {entity}", code="INSUFFICIENT_PERMISSION")
 
 
 async def _coa_has_postings(db, coa_id: str) -> bool:
@@ -164,7 +175,8 @@ async def get_entity(entity: str, id_: str,
 
 @router.post("/{entity}")
 async def create_entity(entity: str, payload: dict,
-                         user: dict = Depends(require_perm("admin.master_data.manage"))):
+                         user: dict = Depends(_WRITE_DEP)):
+    _guard_write(entity, user)
     cfg = _get_entity(entity)
     db = get_db()
     if entity == "employees":
@@ -199,7 +211,8 @@ async def create_entity(entity: str, payload: dict,
 
 @router.patch("/{entity}/{id_}")
 async def update_entity(entity: str, id_: str, payload: dict,
-                         user: dict = Depends(require_perm("admin.master_data.manage"))):
+                         user: dict = Depends(_WRITE_DEP)):
+    _guard_write(entity, user)
     cfg = _get_entity(entity)
     db = get_db()
     before = await db[cfg["col"]].find_one({"id": id_, "deleted_at": None})
@@ -244,7 +257,8 @@ async def update_entity(entity: str, id_: str, payload: dict,
 
 @router.delete("/{entity}/{id_}")
 async def delete_entity(entity: str, id_: str,
-                          user: dict = Depends(require_perm("admin.master_data.manage"))):
+                          user: dict = Depends(_WRITE_DEP)):
+    _guard_write(entity, user)
     cfg = _get_entity(entity)
     db = get_db()
     if entity == "number-series":

@@ -208,6 +208,15 @@ DATASETS: dict[str, Dataset] = {d.id: d for d in [
         "employee_id": F("employee_id", "str", "Karyawan", "employees"), "outlet_id": _o(),
         "leave_type": F("leave_type", label="Jenis"), "days_count": F("days_count", "num", "Hari"), "status": F("status"),
     }, "", "start_date", "outlet_id"),
+    Dataset("reimbursements", "Reimburse karyawan (Pengajuan Saya)", "reimbursements", ["hr.reimburse.approve", "hr.read"], {
+        "date": F("date", "date", "Tanggal"), "employee_id": F("employee_id", "str", "Karyawan", "employees"),
+        "outlet_id": _o(), "category": F("category", label="Kategori"), "amount": F("amount", "num", "Nominal"),
+        "status": F("status"), "doc_no": F("doc_no", label="No. dokumen"),
+    }, "", "date", "outlet_id"),
+    Dataset("overtime", "Lembur karyawan (Pengajuan Saya)", "overtime_requests", ["hr.overtime.approve", "hr.read"], {
+        "date": F("date", "date", "Tanggal"), "employee_id": F("employee_id", "str", "Karyawan", "employees"),
+        "outlet_id": _o(), "hours": F("hours", "num", "Jam"), "status": F("status"), "doc_no": F("doc_no", label="No. dokumen"),
+    }, "", "date", "outlet_id"),
     Dataset("payroll", "Payroll per karyawan per periode", "payroll_cycles", ["hr.payroll.read"], {
         "period": F("period", label="Periode"), "payroll_date": F("payroll_date", "date", "Tanggal payroll"),
         "outlet_id": _o(), "status": F("status"), "employee_id": F("employees.employee_id", "str", "Karyawan", "employees"),

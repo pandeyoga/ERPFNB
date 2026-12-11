@@ -30,6 +30,7 @@ import Home from "@/pages/Home";
 import NoAccess from "@/pages/NoAccess";
 import NotFound from "@/pages/NotFound";
 import MyApprovals from "@/pages/MyApprovals";
+import MyRequests from "@/pages/MyRequests";
 import { REPORT_CENTER_PERMS } from "@/lib/portals";
 import { ConfirmDialogHost } from "@/components/shared/confirmDialog";
 import { UnsavedChangesGuard } from "@/components/shared/UnsavedChanges";
@@ -252,6 +253,8 @@ export default function App() {
                         Path lama per portal di-redirect agar tidak ada 8 URL untuk halaman
                         yang sama (bookmark & link lama tetap jalan). */}
                     <Route path="/my-approvals" element={<MyApprovals />} />
+                    {/* Pengajuan Saya: cuti, kasbon, reimburse, lembur, slip gaji (audit 30 Nov F2). */}
+                    <Route path="/me" element={<MyRequests />} />
                     <Route path="/approvals" element={<Navigate to="/my-approvals" replace />} />
                     <Route path="/hr/approvals" element={<Navigate to="/my-approvals" replace />} />
                     <Route path="/finance/approvals" element={<Navigate to="/my-approvals" replace />} />

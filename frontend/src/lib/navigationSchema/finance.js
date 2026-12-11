@@ -4,7 +4,7 @@ import { LayoutDashboard, Receipt, CreditCard, Landmark, FileCheck, Calendar, Fi
 
 export const financeNav = {
   id: "finance",
-  name: "Finance Portal",
+  name: "Keuangan",
   // Operasi harian dulu (validasi → jurnal → pembayaran), analitik (Reports) setelahnya,
   // konfigurasi (CoA) terakhir.
   sections: [

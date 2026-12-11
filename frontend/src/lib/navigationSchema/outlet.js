@@ -4,7 +4,7 @@ import { LayoutDashboard, Receipt, History, PiggyBank, Sparkles, Boxes, ChefHat 
 
 export const outletNav = {
   id: "outlet",
-  name: "Outlet Portal",
+  name: "Outlet",
   // Urutan mengikuti alur kerja harian outlet (design_guidelines → navigation_and_ia):
   // ringkasan → operasi harian → tutup hari → budget → CRM → inventori.
   sections: [

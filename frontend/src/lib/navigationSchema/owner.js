@@ -4,14 +4,14 @@ import { Crown, Wallet, BellRing } from "lucide-react";
 
 export const ownerNav = {
   id: "owner",
-  name: "Owner Portal",
+  name: "Eksekutif (Owner)",
   sections: [
     {
       id: "cockpit",
-      name: "Cockpit",
+      name: "Owner Cockpit",
       icon: Crown,
       items: [
-        { id: "overview", name: "Overview", path: "/owner" },
+        { id: "overview", name: "Owner Cockpit", path: "/owner" },
       ],
     },
     {

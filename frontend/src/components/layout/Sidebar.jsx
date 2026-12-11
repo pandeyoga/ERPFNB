@@ -16,19 +16,19 @@ import { ChevronsLeft, ChevronsRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useNavigation } from "@/contexts/NavigationContext";
 import { useAuth } from "@/lib/auth";
-import { buildUnifiedNav } from "@/lib/unifiedNav";
+import { buildUnifiedNav, resolveNavContext } from "@/lib/unifiedNav";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import NavTree from "./NavTree";
 
 function CollapsedRail({ nav, pathname }) {
   const entries = nav.filter((e) => e.type === "link" || e.type === "group");
+  const activeGroupId = resolveNavContext(pathname).portal?.id || null;
   return (
     <nav className="flex flex-col items-center gap-1" aria-label="Navigasi ringkas">
       {entries.map((e) => {
         const Icon = e.icon;
-        const under = pathname === e.path || pathname.startsWith(e.path + "/");
-        const active = e.type === "link" && !e.portalId ? pathname === e.path : under;
+        const active = e.type === "link" && !e.portalId ? pathname === e.path : activeGroupId === e.id;
         return (
           <Tooltip key={e.id}>
             <TooltipTrigger asChild>
