@@ -282,6 +282,13 @@ const financeBankReconTour = {
       variant: "hero",
     },
     {
+      target: "[data-testid='br-rules']",
+      title: "Aturan rekonsiliasi",
+      content: "Atur kata kunci mutasi (mis. **biaya adm**, **bunga**) → akun. Di sesi, **Jalankan aturan** membuat jurnal & mencocokkan baris itu otomatis.",
+      placement: "bottom",
+      variant: "tip",
+    },
+    {
       target: "[data-testid='br-new-upload']",
       title: "Upload Mutasi",
       content: "Upload file **CSV mutasi rekening** dari internet banking. Sistem auto-parse format standar bank Indonesia.",
@@ -700,6 +707,29 @@ const financePaymentsHubTour = {
 };
 
 // ─── Kas & Bank (audit 30 Nov F3a) ────────────────────────────────────
+// ─── Jurnal Berulang (F3d) ───────────────────────────────────────
+const financeRecurringJournalsTour = {
+  name: "Jurnal Berulang",
+  description: "Template jurnal rutin (sewa, amortisasi, langganan) yang diposting otomatis.",
+  steps: [
+    {
+      target: "[data-testid='recurring-journals-page']",
+      title: "Jurnal Berulang",
+      content: "Jurnal yang sama tiap bulan/kuartal/tahun — **sewa, amortisasi prabayar, langganan, akrual**. Diposting otomatis pukul 00:10 sesuai jadwal atas nama pembuatnya.",
+      placement: "center",
+      disableBeacon: true,
+      variant: "hero",
+    },
+    {
+      target: "[data-testid='rj-card']",
+      title: "Jadwal & kontrol",
+      content: "Lihat **posting berikutnya**, **Posting sekarang** bila perlu lebih awal, **Jeda** sementara, atau atur batas tanggal/jumlah posting. Galat posting (mis. periode terkunci) tampil di baris.",
+      placement: "top",
+      variant: "tip",
+    },
+  ],
+};
+
 // ─── Nota & Refund (F3c) ─────────────────────────────────────────
 const financeRefundsTour = {
   name: "Nota & Refund",
@@ -1012,6 +1042,7 @@ export {
   financeCashBankTour,
   financeGLMappingTour,
   financeRefundsTour,
+  financeRecurringJournalsTour,
   financeReportsHubTour,
   financeTaxHubTour,
   financeBudgetHubTour,

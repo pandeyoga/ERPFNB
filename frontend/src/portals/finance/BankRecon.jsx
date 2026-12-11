@@ -20,12 +20,15 @@ import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
 import AIReconPanel from "@/portals/finance/AIReconPanel";
+import BankReconRules from "@/portals/finance/BankReconRules";
+import { confirmDialog } from "@/components/shared/confirmDialog";
 
 // ── Audit history config ────────────────────────────────────────────────────
 const ACTION_HISTORY_CONFIG = {
   create:         { label: "Upload Statement",        dot: "bg-blue-500",    text: "text-blue-700 dark:text-blue-400" },
   auto_match:     { label: "Auto Match",              dot: "bg-cyan-500",    text: "text-cyan-700 dark:text-cyan-400" },
   bulk_accept:    { label: "Bulk Auto Accept",        dot: "bg-teal-500",    text: "text-teal-700 dark:text-teal-400" },
+  apply_rules:    { label: "Jalankan Aturan",         dot: "bg-indigo-500",  text: "text-indigo-700 dark:text-indigo-400" },
   match:          { label: "Manual Match",            dot: "bg-emerald-500", text: "text-emerald-700 dark:text-emerald-400" },
   unmatch:        { label: "Unmatch",                 dot: "bg-amber-500",   text: "text-amber-800 dark:text-amber-400" },
   exception:      { label: "Tandai Exception",        dot: "bg-orange-500",  text: "text-orange-800 dark:text-orange-400" },
@@ -74,6 +77,7 @@ function BankReconList({ onOpen, embedded = false }) {
   const [bankId, setBankId] = useState("");
   const [dateTol, setDateTol] = useState(3);
   const [amtTol, setAmtTol] = useState(1000);
+  const [showRules, setShowRules] = useState(false);
   const fileRef = useRef(null);
 
   async function load() {
@@ -125,14 +129,20 @@ function BankReconList({ onOpen, embedded = false }) {
 
   const subtitle = "Unggah mutasi bank (CSV/Excel, format bank apa pun) → auto-match ke payment (PAY) & jurnal → commit rekonsiliasi.";
   const actions = (
-    <Button onClick={() => setShowUpload(true)} data-testid="br-new-upload">
-      <PlusCircle className="h-4 w-4" /> Unggah Statement
-    </Button>
+    <>
+      <Button variant="outline" onClick={() => setShowRules(true)} data-testid="br-rules">
+        <ListChecks className="h-4 w-4" /> Aturan
+      </Button>
+      <Button onClick={() => setShowUpload(true)} data-testid="br-new-upload">
+        <PlusCircle className="h-4 w-4" /> Unggah Statement
+      </Button>
+    </>
   );
 
   return (
     <div className="space-y-3 lg:space-y-4" data-testid="bank-recon-page">
       <PageHeader icon={Landmark} title="Bank Reconciliation" subtitle={subtitle} actions={actions} />
+      <BankReconRules open={showRules} onOpenChange={setShowRules} />
 
       <div className="glass-card overflow-hidden" data-testid="br-session-table-card">
         <DataTable
@@ -237,6 +247,24 @@ function BankReconDetail({ sessionId, onBack }) {
       await Promise.all([load(), loadHistory()]);
       toast.success("Auto-match selesai");
     } catch (e) { toast.error("Gagal rerun match"); } finally { setActing(false); }
+  }
+
+  async function applyRules() {
+    setActing(true);
+    try {
+      const pv = unwrap(await api.post(`/finance/bank-recon/sessions/${sessionId}/apply-rules`, { dry_run: true }));
+      const props = pv?.proposals || [];
+      if (!props.length) { toast.info("Tidak ada baris yang cocok dengan aturan — atur di Bank Reconciliation › Aturan"); return; }
+      const sample = props.slice(0, 4).map((p) => `${p.description} → ${p.rule_name}`).join("; ");
+      const ok = await confirmDialog({ title: `Buat ${props.length} jurnal dari aturan?`,
+        description: `${sample}${props.length > 4 ? "; …" : ""}. Baris akan ditandai cocok dengan jurnal tersebut.`,
+        confirmText: "Buat jurnal" });
+      if (!ok) return;
+      const res = unwrap(await api.post(`/finance/bank-recon/sessions/${sessionId}/apply-rules`, {}));
+      toast.success(`${res.applied} baris dicocokkan lewat aturan`);
+      await Promise.all([load(), loadHistory()]);
+    } catch (e) { toast.error(e.response?.data?.errors?.[0]?.message || "Gagal menjalankan aturan"); }
+    finally { setActing(false); }
   }
 
   async function commit() {
@@ -353,7 +381,7 @@ function BankReconDetail({ sessionId, onBack }) {
       r.exception
         ? <span className="inline-flex items-center gap-1 text-xs text-red-700 dark:text-red-400"><AlertCircle className="h-3.5 w-3.5" />Exception{r.exception_note ? `: ${r.exception_note}` : ""}</span>
         : r.matched
-          ? <span className="inline-flex items-center gap-1 text-xs text-emerald-700 dark:text-emerald-400"><CheckCircle2 className="h-3.5 w-3.5" />{r.match_target_doc_no || r.match_target_id?.slice(0, 8)} {r.match_type === "manual" ? "(manual)" : r.match_confidence ? `(${Math.round(r.match_confidence * 100)}%)` : ""}</span>
+          ? <span className="inline-flex items-center gap-1 text-xs text-emerald-700 dark:text-emerald-400"><CheckCircle2 className="h-3.5 w-3.5" />{r.match_target_doc_no || r.match_target_id?.slice(0, 8)} {r.match_type === "manual" ? "(manual)" : r.match_type === "rule" ? "(aturan)" : r.match_confidence ? `(${Math.round(r.match_confidence * 100)}%)` : ""}</span>
           : <span className="text-xs text-amber-700 dark:text-amber-400">Belum match</span>
     ) },
   ];
@@ -402,6 +430,9 @@ function BankReconDetail({ sessionId, onBack }) {
                   <Sparkles className="h-4 w-4" />Analisis AI
                 </Button>
               )}
+              <Button variant="outline" onClick={applyRules} disabled={acting} data-testid="br-apply-rules">
+                <ListChecks className="h-4 w-4" />Jalankan aturan
+              </Button>
               <Button variant="outline" onClick={() => setShowBulkDialog(true)} data-testid="br-bulk-accept">
                 <Zap className="h-4 w-4" />Terima massal
               </Button>

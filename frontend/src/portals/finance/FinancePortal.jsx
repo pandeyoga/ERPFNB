@@ -18,6 +18,7 @@ import ReconciliationPage from "./ReconciliationPage";
 import COABrowser from "./COABrowser";
 import GLMapping from "./GLMapping";
 import { SalesRefunds } from "./CreditNotes";
+import RecurringJournals from "./RecurringJournals";
 import PeriodClosingWizard from "./PeriodClosingWizard";
 import VendorScorecard from "./VendorScorecard";
 import PaymentForm from "./PaymentForm";
@@ -101,6 +102,7 @@ export default function FinancePortal() {
       <Route path="period-closing/:period" element={g("finance.period.lock", <PeriodClosingWizard />)} />
       <Route path="closing-wizard" element={<LegacyRedirect to="/finance/period-closing" />} />
       <Route path="coa" element={g("finance.journal_entry.read", <COABrowser />)} />
+      <Route path="recurring-journals" element={g(["finance.journal_entry.read", "finance.journal_entry.create"], <RecurringJournals />)} />
       <Route path="gl-mapping" element={g(["finance.coa.manage", "finance.journal_entry.read"], <GLMapping />)} />
       <Route path="reservation-deposits" element={<LegacyRedirect to="/finance/ar?tab=deposits" />} />
       <Route path="*" element={<Navigate to="/finance" replace />} />

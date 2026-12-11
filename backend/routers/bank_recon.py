@@ -157,3 +157,50 @@ async def export_csv(
         headers={"Content-Disposition": f"attachment; filename={filename}"},
     )
 
+
+
+# ---------------- Aturan rekonsiliasi (audit 30 Nov F3d) ----------------
+_RECON = require_perm("finance.bank_reconciliation")
+
+
+@router.get("/rules")
+async def list_rules(user: dict = Depends(_RECON)):
+    """Aturan: kata kunci keterangan mutasi → akun lawan (biaya adm, bunga, dll)."""
+    from services._bank_recon import rules
+    return ok_envelope({"rules": await rules.list_rules(), "directions": rules.DIRECTIONS})
+
+
+@router.post("/rules")
+async def create_rule(payload: dict = Body(...), user: dict = Depends(_RECON)):
+    """Tambah aturan: name, keywords ("biaya adm|adm bank"), direction out|in|any, coa_id, opsional bank_account_id,
+    min_amount, max_amount, memo, priority."""
+    from services._bank_recon import rules
+    return ok_envelope(await rules.save_rule(payload, user=user))
+
+
+@router.post("/rules/defaults")
+async def add_default_rules(user: dict = Depends(_RECON)):
+    """Tambah aturan bawaan (biaya administrasi, biaya transfer, bunga) yang belum ada."""
+    from services._bank_recon import rules
+    return ok_envelope(await rules.add_defaults(user=user))
+
+
+@router.patch("/rules/{rule_id}")
+async def update_rule(rule_id: str, payload: dict = Body(...), user: dict = Depends(_RECON)):
+    """Ubah aturan (termasuk menonaktifkan: active=false)."""
+    from services._bank_recon import rules
+    return ok_envelope(await rules.save_rule(payload, user=user, rule_id=rule_id))
+
+
+@router.delete("/rules/{rule_id}")
+async def delete_rule(rule_id: str, user: dict = Depends(_RECON)):
+    """Hapus aturan."""
+    from services._bank_recon import rules
+    return ok_envelope(await rules.delete_rule(rule_id, user=user))
+
+
+@router.post("/sessions/{session_id}/apply-rules")
+async def apply_rules(session_id: str, payload: dict = Body(default={}), user: dict = Depends(_RECON)):
+    """Jalankan aturan pada baris yang belum cocok: buat jurnal & cocokkan. dry_run=true → pratinjau saja."""
+    from services._bank_recon import rules
+    return ok_envelope(await rules.apply_rules(session_id, user=user, dry_run=bool((payload or {}).get("dry_run"))))

@@ -61,7 +61,7 @@ export const financeNav = {
       icon: BookOpen,
       items: [
         // Jurnal + buat jurnal (manual, auto-reverse) dalam satu menu — dulu "Journals" & "Manual Journal" terpisah.
-        { id: "journals", name: "Jurnal", path: "/finance/journals", matchPaths: ["/finance/manual-journal"] },
+        { id: "journals", name: "Jurnal", path: "/finance/journals", matchPaths: ["/finance/manual-journal", "/finance/recurring-journals"] },
         { id: "coa", name: "Chart of Accounts", path: "/finance/coa" },
         { id: "gl-mapping", name: "Pemetaan Akun", path: "/finance/gl-mapping" },
       ],

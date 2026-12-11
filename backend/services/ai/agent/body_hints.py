@@ -96,6 +96,19 @@ BODY_HINTS: dict[str, str] = {
     "POST /api/finance/credit-notes/{nid}/approve": '{"note": "<opsional>"}',
     "POST /api/finance/credit-notes/{nid}/reject": '{"reason": "<wajib>"}',
     "POST /api/finance/credit-notes/{nid}/void": '{"reason": "<wajib>"} — yang terposting dibalik jurnalnya, saldo & stok dikembalikan',
+    # ---- Jurnal berulang & aturan rekonsiliasi (F3d) ----
+    "POST /api/finance/recurring-journals": (
+        '{"name": "Sewa toko", "description": "", "lines": [{"coa_id": "<beban>", "dr": 0, "cr": 0, "memo": ""},'
+        ' {"coa_id": "<kas/hutang/prabayar>", "dr": 0, "cr": 0}], "frequency": "monthly|quarterly|yearly",'
+        ' "day": 1, "start_date": "YYYY-MM-DD", "end_date": null, "max_runs": null, "outlet_id": null,'
+        ' "auto_reverse": false} — day 0 = akhir bulan; diposting otomatis atas nama pembuat'),
+    "PATCH /api/finance/recurring-journals/{tid}": '{"name": "", "lines": [...], "day": 1, "end_date": null} — field yang diubah saja',
+    "POST /api/finance/bank-recon/rules": (
+        '{"name": "Biaya administrasi", "keywords": "biaya adm|adm bank", "direction": "out|in|any",'
+        ' "coa_id": "<akun lawan>", "bank_account_id": null, "min_amount": null, "max_amount": null, "memo": "",'
+        ' "priority": 100}'),
+    "PATCH /api/finance/bank-recon/rules/{rule_id}": '{"active": false} atau field aturan lain yang diubah',
+    "POST /api/finance/bank-recon/sessions/{session_id}/apply-rules": '{"dry_run": true} — false = buat jurnal & cocokkan',
     "POST /api/finance/gl-mapping/autofill": '{"apply": true} — false = pratinjau saja',
     "POST /api/finance/cash-bank/accounts": (
         '{"code": "", "name": "", "type": "bank|cash|petty_cash|ewallet", "bank": "", "account_number": "",'

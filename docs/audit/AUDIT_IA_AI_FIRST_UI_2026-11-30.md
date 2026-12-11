@@ -202,7 +202,15 @@ potong hutang atau **refund dari supplier** ke rekening), **refund penjualan tok
 `/finance/sales-refunds` — tunai/QRIS/kartu/marketplace, membalik pendapatan + PB1/PPN). Akun baru `sales_returns` (4091
 Retur & Refund Penjualan) di Pemetaan Akun; persetujuan memakai ambang voucher (K6) & masuk Pusat Persetujuan; batal =
 jurnal pembalik + saldo invoice/hutang & stok dikembalikan; sisa hutang GR untuk pembayaran ikut berkurang. Deposit
-reservasi sudah punya refund sendiri. Berikutnya: F3d jurnal berulang & aturan rekonsiliasi.
+reservasi sudah punya refund sendiri. **F3d (11 Des 2026):** **Jurnal Berulang** (`/finance/recurring-journals`, tombol
+"Jurnal Berulang" di Jurnal; API `/api/finance/recurring-journals`, `services/recurring_journal_service.py`) — templat
+bulanan/triwulanan/tahunan, tanggal 1–28 atau akhir bulan, batas jumlah posting/tanggal akhir, opsi jurnal pembalik
+otomatis (akrual); job `recurring_journals` tiap 00:10 memposting atas nama pembuat (izin tetap dicek), mengejar jadwal
+yang terlewat, gagal → `last_error` tanpa memajukan jadwal; Posting sekarang / Jeda / Lanjutkan. **Aturan Rekonsiliasi**
+(Kas & Bank › Bank reconciliation › Aturan; `services/_bank_recon/rules.py`, koleksi `bank_recon_rules`) — kata kunci
+keterangan + arah + rentang nominal → akun lawan; "Jalankan aturan" (pratinjau lalu konfirmasi) membuat jurnal
+`bank_rule` untuk biaya admin/bunga dll. dan menandai baris "(aturan)"; Lepas match membalik jurnalnya; auto-match tidak
+menimpa match manual/aturan. Aturan bawaan: biaya administrasi, biaya transfer, bunga/jasa giro.
 
 Tiap fase: tes backend & e2e di CI, audit UI (`ux_audit`, `audit_tours`, `audit_ui_ia`), deploy ke VPS lewat
 `install.sh`.

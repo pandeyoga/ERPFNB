@@ -172,6 +172,10 @@ export const ROUTE_PERMS = {
     "finance.bank_reconciliation",
     "finance.journal_entry.read"
   ],
+  "/finance/recurring-journals": [
+    "finance.journal_entry.create",
+    "finance.journal_entry.read"
+  ],
   "/finance/reports": [
     "finance.report"
   ],

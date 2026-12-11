@@ -1190,6 +1190,10 @@
    "finance.bank_reconciliation",
    "finance.journal_entry.read"
   ],
+  "/finance/recurring-journals": [
+   "finance.journal_entry.create",
+   "finance.journal_entry.read"
+  ],
   "/finance/reports": [
    "finance.report"
   ],
@@ -2813,6 +2817,10 @@
      "title": "Bank Reconciliation"
     },
     {
+     "content": "Atur kata kunci mutasi (mis. biaya adm, bunga) → akun. Di sesi, Jalankan aturan membuat jurnal & mencocokkan baris itu otomatis.",
+     "title": "Aturan rekonsiliasi"
+    },
+    {
      "content": "Upload file CSV mutasi rekening dari internet banking. Sistem auto-parse format standar bank Indonesia.",
      "title": "Upload Mutasi"
     },
@@ -3125,6 +3133,21 @@
     {
      "content": "Potong tagihan mengurangi sisa piutang/hutang; Refund mengeluarkan/menerima uang lewat rekening Kas & Bank. Di atas ambang perlu Finance Manager; disetujui → jurnal otomatis, retur barang mengurangi stok.",
      "title": "Persetujuan"
+    }
+   ]
+  },
+  {
+   "description": "Template jurnal rutin (sewa, amortisasi, langganan) yang diposting otomatis.",
+   "id": "finance-recurring-journals",
+   "name": "Jurnal Berulang",
+   "steps": [
+    {
+     "content": "Jurnal yang sama tiap bulan/kuartal/tahun — sewa, amortisasi prabayar, langganan, akrual. Diposting otomatis pukul 00:10 sesuai jadwal atas nama pembuatnya.",
+     "title": "Jurnal Berulang"
+    },
+    {
+     "content": "Lihat posting berikutnya, Posting sekarang bila perlu lebih awal, Jeda sementara, atau atur batas tanggal/jumlah posting. Galat posting (mis. periode terkunci) tampil di baris.",
+     "title": "Jadwal & kontrol"
     }
    ]
   },

@@ -1,0 +1,254 @@
+"""Jurnal berulang (audit 30 Nov F3d): template jurnal (sewa, amortisasi, penyusutan manual, langganan) yang diposting
+otomatis tiap periode oleh job `recurring_journals` (harian 00:10 WIB) atau manual lewat "Posting sekarang".
+
+- Frekuensi: monthly | quarterly | yearly; `day` = tanggal 1–28, atau 0 = akhir bulan.
+- Diposting lewat post_manual_journal sebagai **pembuat template** (izin & cakupan toko pembuat berlaku), jadi aturan
+  jurnal manual (seimbang, akun postable, periode terkunci) tetap berlaku. Opsi `auto_reverse` membuat jurnal pembalik
+  tanggal 1 bulan berikut (accrual).
+- Idempoten: tanggal jadwal diklaim atomik (`next_run_date` compare-and-set) sebelum posting; gagal posting → klaim
+  dikembalikan dan `last_error` dicatat (dicoba lagi pada run berikutnya).
+- Berakhir otomatis setelah `end_date` atau `max_runs`.
+"""
+from __future__ import annotations
+
+import calendar
+import logging
+import uuid
+from datetime import date, datetime, timezone
+from typing import Optional
+
+from core.audit import log as audit_log
+from core.db import get_db, serialize
+from core.exceptions import NotFoundError, ValidationError
+
+logger = logging.getLogger("aurora.recurring_journal")
+FREQUENCIES = {"monthly": ("Bulanan", 1), "quarterly": ("Kuartalan", 3), "yearly": ("Tahunan", 12)}
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _on(y: int, m: int, day: int) -> date:
+    last = calendar.monthrange(y, m)[1]
+    return date(y, m, last if day == 0 else min(day, last))
+
+
+def first_run(start: str, day: int) -> str:
+    d = date.fromisoformat(start)
+    cand = _on(d.year, d.month, day)
+    if cand < d:
+        y, m = (d.year + (d.month == 12), d.month % 12 + 1)
+        cand = _on(y, m, day)
+    return cand.isoformat()
+
+
+def next_after(run: str, frequency: str, day: int) -> str:
+    d = date.fromisoformat(run)
+    step = FREQUENCIES[frequency][1]
+    idx = d.year * 12 + (d.month - 1) + step
+    return _on(idx // 12, idx % 12 + 1, day).isoformat()
+
+
+async def _validate_lines(lines: list[dict]) -> list[dict]:
+    if not lines or len(lines) < 2:
+        raise ValidationError("Minimal dua baris (debit & kredit)", field="lines")
+    db = get_db()
+    out, dr, cr = [], 0.0, 0.0
+    for i, ln in enumerate(lines):
+        d, c = round(float(ln.get("dr") or 0), 2), round(float(ln.get("cr") or 0), 2)
+        if d < 0 or c < 0 or (d and c) or (not d and not c):
+            raise ValidationError(f"Baris {i + 1}: isi debit ATAU kredit bernilai positif", field="lines")
+        coa = await db.chart_of_accounts.find_one({"id": ln.get("coa_id"), "deleted_at": None})
+        if not coa or coa.get("is_postable") is False or coa.get("active") is False:
+            raise ValidationError(f"Baris {i + 1}: akun tidak ada / akun header / nonaktif", field="lines")
+        out.append({"coa_id": coa["id"], "coa_code": coa.get("code"), "coa_name": coa.get("name"), "dr": d, "cr": c,
+                    "memo": (ln.get("memo") or "").strip()[:200]})
+        dr, cr = dr + d, cr + c
+    if abs(dr - cr) > 0.01:
+        raise ValidationError(f"Jurnal tidak seimbang: debit {dr:,.0f} ≠ kredit {cr:,.0f}".replace(",", "."), field="lines")
+    return out
+
+
+async def save_template(payload: dict, *, user: dict, tid: Optional[str] = None) -> dict:
+    db = get_db()
+    existing = None
+    if tid:
+        existing = await db.recurring_journals.find_one({"id": tid, "deleted_at": None})
+        if not existing:
+            raise NotFoundError("Jurnal berulang")
+    data = {**(existing or {}), **{k: v for k, v in payload.items() if k in (
+        "name", "description", "lines", "frequency", "day", "start_date", "end_date", "max_runs", "outlet_id",
+        "auto_reverse")}}
+    if not str(data.get("name") or "").strip():
+        raise ValidationError("Nama wajib diisi", field="name")
+    data["frequency"] = data.get("frequency") or "monthly"
+    if data["frequency"] not in FREQUENCIES:
+        raise ValidationError("frequency: monthly | quarterly | yearly", field="frequency")
+    try:
+        data["day"] = int(data.get("day") if data.get("day") not in (None, "") else 1)
+    except (TypeError, ValueError):
+        raise ValidationError("Tanggal posting 1–28 atau 0 (akhir bulan)", field="day")
+    if not 0 <= data["day"] <= 28:
+        raise ValidationError("Tanggal posting 1–28 atau 0 (akhir bulan)", field="day")
+    from core.clock import today_str
+    start = data.get("start_date") or today_str()
+    try:
+        date.fromisoformat(start)
+        if data.get("end_date"):
+            date.fromisoformat(data["end_date"])
+    except ValueError:
+        raise ValidationError("Format tanggal YYYY-MM-DD", field="start_date")
+    data["start_date"] = start
+    data["end_date"] = data.get("end_date") or None
+    data["max_runs"] = int(data["max_runs"]) if data.get("max_runs") not in (None, "", 0, "0") else None
+    data["lines"] = await _validate_lines(data.get("lines") or [])
+    data["amount"] = round(sum(ln["dr"] for ln in data["lines"]), 2)
+    data["auto_reverse"] = bool(data.get("auto_reverse"))
+    if data.get("outlet_id"):
+        from core.security import enforce_outlet_scope
+        enforce_outlet_scope(user, data["outlet_id"])
+    schedule_changed = not existing or any(existing.get(k) != data.get(k) for k in ("frequency", "day", "start_date"))
+    if schedule_changed:
+        base = max(start, existing.get("last_run_date") or "") if existing else start
+        nxt = first_run(base, data["day"])
+        if existing and existing.get("last_run_date") and nxt <= existing["last_run_date"]:
+            nxt = next_after(existing["last_run_date"], data["frequency"], data["day"])
+        data["next_run_date"] = nxt
+    data.update({"updated_at": _now(), "updated_by": user["id"]})
+    if existing:
+        data.pop("_id", None)
+        await db.recurring_journals.update_one({"id": tid}, {"$set": data})
+    else:
+        data.update({"id": str(uuid.uuid4()), "status": "active", "run_count": 0, "runs": [], "last_run_date": None,
+                     "last_error": None, "created_by": user["id"],
+                     "created_by_name": user.get("full_name") or user.get("name") or user.get("email"),
+                     "created_at": _now(), "deleted_at": None})
+        await db.recurring_journals.insert_one(data)
+    await audit_log(user_id=user["id"], entity_type="recurring_journal", entity_id=data["id"],
+                    action="update" if existing else "create", after={"name": data["name"], "amount": data["amount"]})
+    return serialize(await db.recurring_journals.find_one({"id": data["id"]}, {"_id": 0}))
+
+
+async def list_templates() -> list[dict]:
+    rows = await get_db().recurring_journals.find({"deleted_at": None}, {"_id": 0, "runs": 0}).sort(
+        [("status", 1), ("next_run_date", 1)]).to_list(500)
+    for r in rows:
+        r["frequency_label"] = FREQUENCIES.get(r.get("frequency"), ("?",))[0]
+    return [serialize(r) for r in rows]
+
+
+async def get_template(tid: str) -> dict:
+    d = await get_db().recurring_journals.find_one({"id": tid, "deleted_at": None}, {"_id": 0})
+    if not d:
+        raise NotFoundError("Jurnal berulang")
+    return serialize(d)
+
+
+async def set_status(tid: str, status: str, *, user: dict) -> dict:
+    if status not in ("active", "paused"):
+        raise ValidationError("status: active | paused")
+    t = await get_template(tid)
+    if t["status"] == "ended":
+        raise ValidationError("Jurnal berulang sudah berakhir — ubah tanggal akhir/maks. posting dulu")
+    await get_db().recurring_journals.update_one({"id": tid}, {"$set": {"status": status, "updated_at": _now()}})
+    await audit_log(user_id=user["id"], entity_type="recurring_journal", entity_id=tid, action=status)
+    return await get_template(tid)
+
+
+async def delete_template(tid: str, *, user: dict) -> dict:
+    res = await get_db().recurring_journals.update_one({"id": tid, "deleted_at": None},
+                                                      {"$set": {"deleted_at": _now(), "status": "ended"}})
+    if not res.matched_count:
+        raise NotFoundError("Jurnal berulang")
+    await audit_log(user_id=user["id"], entity_type="recurring_journal", entity_id=tid, action="delete")
+    return {"id": tid, "deleted": True}
+
+
+async def _actor(t: dict) -> dict:
+    """Pengguna pembuat template beserta izinnya (jurnal diposting atas namanya)."""
+    db = get_db()
+    u = await db.users.find_one({"id": t["created_by"], "deleted_at": None}, {"_id": 0, "password_hash": 0})
+    if not u or u.get("status", "active") != "active":
+        raise ValidationError("Pembuat jurnal berulang sudah nonaktif — minta pengguna lain menyimpan ulang template")
+    from core.security import get_user_permissions
+    u["permissions"] = sorted(await get_user_permissions(u))
+    if "*" not in u["permissions"] and "finance.journal_entry.create" not in u["permissions"]:
+        raise ValidationError("Pembuat jurnal berulang tidak lagi punya izin membuat jurnal")
+    return u
+
+
+async def _run_one(t: dict, *, actor: Optional[dict] = None) -> dict:
+    from services._finance.journals import post_manual_journal
+    db = get_db()
+    run_date = t["next_run_date"]
+    nxt = next_after(run_date, t["frequency"], int(t.get("day") or 0))
+    claimed = await db.recurring_journals.find_one_and_update(
+        {"id": t["id"], "next_run_date": run_date, "status": "active", "deleted_at": None},
+        {"$set": {"next_run_date": nxt, "running_at": _now()}})
+    if not claimed:
+        return {"skipped": True}
+    try:
+        user = actor or await _actor(t)
+        je = await post_manual_journal({
+            "entry_date": run_date, "description": f"{t['name']} (jurnal berulang)" + (
+                f" — {t['description']}" if t.get("description") else ""),
+            "lines": [{k: ln[k] for k in ("coa_id", "dr", "cr", "memo")} for ln in t["lines"]],
+            "outlet_id": t.get("outlet_id"), "auto_reverse": t.get("auto_reverse"),
+        }, user=user)
+    except Exception as e:  # noqa: BLE001 — kembalikan klaim, catat galat, coba lagi nanti
+        await db.recurring_journals.update_one({"id": t["id"], "next_run_date": nxt}, {"$set": {
+            "next_run_date": run_date, "last_error": str(getattr(e, "message", None) or e)[:300],
+            "last_error_at": _now()}})
+        raise
+    await db.journal_entries.update_one({"id": je["id"]}, {"$set": {"recurring_id": t["id"]}})
+    count = int(t.get("run_count") or 0) + 1
+    ended = (t.get("max_runs") and count >= int(t["max_runs"])) or (t.get("end_date") and nxt > t["end_date"])
+    await db.recurring_journals.update_one({"id": t["id"]}, {
+        "$set": {"last_run_date": run_date, "run_count": count, "last_error": None, "last_je_id": je["id"],
+                 "last_je_doc_no": je.get("doc_no"), "status": "ended" if ended else "active", "updated_at": _now()},
+        "$push": {"runs": {"$each": [{"date": run_date, "je_id": je["id"], "doc_no": je.get("doc_no"), "at": _now()}],
+                           "$slice": -60}}})
+    return {"je_id": je["id"], "doc_no": je.get("doc_no"), "date": run_date}
+
+
+async def run_now(tid: str, *, user: dict) -> dict:
+    """Posting jadwal berikutnya sekarang (tanpa menunggu job)."""
+    t = await get_db().recurring_journals.find_one({"id": tid, "deleted_at": None})
+    if not t:
+        raise NotFoundError("Jurnal berulang")
+    if t.get("status") != "active":
+        raise ValidationError(f"Jurnal berulang berstatus {t.get('status')}")
+    res = await _run_one(t)
+    if res.get("skipped"):
+        raise ValidationError("Sedang/baru saja diposting — muat ulang")
+    await audit_log(user_id=user["id"], entity_type="recurring_journal", entity_id=tid, action="run",
+                    after={"journal": res.get("doc_no"), "date": res.get("date")})
+    return {**res, "template": await get_template(tid)}
+
+
+async def run_due(today: Optional[str] = None) -> dict:
+    """Job harian: posting semua jadwal yang jatuh tempo (≤ hari ini), termasuk yang terlewat."""
+    from core.clock import today_str
+    today = today or today_str()
+    db = get_db()
+    posted, failed = 0, 0
+    async for t in db.recurring_journals.find({"status": "active", "deleted_at": None,
+                                                "next_run_date": {"$lte": today}}, {"_id": 0}):
+        for _ in range(24):  # kejar jadwal terlewat, maks. 24 per run
+            if not t.get("next_run_date") or t["next_run_date"] > today or t.get("status") != "active":
+                break
+            if t.get("end_date") and t["next_run_date"] > t["end_date"]:
+                await db.recurring_journals.update_one({"id": t["id"]}, {"$set": {"status": "ended"}})
+                break
+            try:
+                res = await _run_one(t)
+            except Exception as e:  # noqa: BLE001
+                failed += 1
+                logger.warning("recurring journal %s gagal: %s", t.get("name"), e)
+                break
+            if res.get("skipped"):
+                break
+            posted += 1
+            t = await db.recurring_journals.find_one({"id": t["id"]}, {"_id": 0})
+    return {"posted": posted, "failed": failed}
