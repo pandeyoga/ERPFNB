@@ -103,6 +103,12 @@ PERMISSIONS_CATALOG: list[dict] = [
     {"code": "finance.ar.update", "category": "Finance", "label": "Update AR invoice"},
     {"code": "finance.ar.send", "category": "Finance", "label": "Send AR invoice"},
     {"code": "finance.ar.receive", "category": "Finance", "label": "Record AR receipt"},
+    # Kas & Bank (audit 30 Nov F3a)
+    {"code": "finance.cash_bank.read", "category": "Finance", "label": "Lihat rekening, voucher & pemindahan dana"},
+    {"code": "finance.cash_bank.manage", "category": "Finance", "label": "Kelola rekening kas/bank (akun GL)"},
+    {"code": "finance.voucher.create", "category": "Finance", "label": "Buat voucher kas/bank & pemindahan dana"},
+    {"code": "finance.voucher.approve", "category": "Finance", "label": "Setujui voucher kas/bank (s.d. ambang)"},
+    {"code": "finance.voucher.approve_high", "category": "Finance", "label": "Setujui voucher kas/bank di atas ambang"},
 
     # HR
     {"code": "hr.advance.read", "category": "HR", "label": "Read advances"},

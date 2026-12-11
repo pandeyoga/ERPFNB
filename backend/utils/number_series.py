@@ -54,6 +54,12 @@ DEDICATED_SERIES = [
     {"code": "LR", "prefix": "LR", "format": "LR-{YYYY}-{0000}", "padding": 4, "reset": "yearly"},
     {"code": "RB", "prefix": "RB", "format": "RB-{YY}{MM}-{0000}", "padding": 4, "reset": "monthly"},   # reimburse
     {"code": "OT", "prefix": "OT", "format": "OT-{YY}{MM}-{0000}", "padding": 4, "reset": "monthly"},   # lembur
+    # Kas & Bank (audit 30 Nov F3a, K6): voucher kas/bank & pemindahan dana
+    {"code": "BKM", "prefix": "BKM", "format": "BKM-{YY}{MM}-{0000}", "padding": 4, "reset": "monthly"},
+    {"code": "BKK", "prefix": "BKK", "format": "BKK-{YY}{MM}-{0000}", "padding": 4, "reset": "monthly"},
+    {"code": "BBM", "prefix": "BBM", "format": "BBM-{YY}{MM}-{0000}", "padding": 4, "reset": "monthly"},
+    {"code": "BBK", "prefix": "BBK", "format": "BBK-{YY}{MM}-{0000}", "padding": 4, "reset": "monthly"},
+    {"code": "TRF", "prefix": "TRF", "format": "TRF-{YY}{MM}-{0000}", "padding": 4, "reset": "monthly"},
 ]
 
 

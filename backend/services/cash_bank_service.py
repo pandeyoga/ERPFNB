@@ -1,0 +1,464 @@
+"""Kas & Bank (audit 30 Nov F3a): rekening kas/bank/e-wallet bertautan akun GL, pemindahan dana, dan voucher
+BKM/BKK/BBM/BBK bernomor dengan persetujuan berjenjang + jurnal otomatis.
+
+- Rekening = koleksi `bank_accounts` (yang sudah dipakai pembayaran, payment run, penerimaan AR & rekonsiliasi bank),
+  kini dengan `type` (bank | cash | petty_cash | ewallet), `gl_account_id` wajib, toko opsional. Saldo = saldo buku GL.
+- Voucher: BKM/BKK (rekening kas/kas kecil) & BBM/BBK (bank/e-wallet), nomor `BKK-YYMM-0001` (K6).
+  Nominal > ambang (`VOUCHER_APPROVAL_THRESHOLD`, bawaan Rp 5 jt) hanya bisa disetujui pemegang
+  `finance.voucher.approve_high` (Finance Manager); di bawahnya `finance.voucher.approve`. Masuk Pusat Persetujuan.
+- Pemindahan dana (TRF-): Dr rekening tujuan, Dr biaya transfer, Cr rekening asal — aturan persetujuan sama.
+- Voucher dari reimburse yang disetujui (Pengajuan Saya) → saat diposting reimburse menjadi `paid`.
+- Batal (void) dokumen terposting = jurnal pembalik, tidak menghapus.
+"""
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timezone
+from typing import Optional
+
+from core.audit import log as audit_log
+from core.db import get_db, serialize
+from core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
+from utils.number_series import next_doc_no
+
+ACCOUNT_TYPES = {"bank": "Bank", "cash": "Kas", "petty_cash": "Kas kecil", "ewallet": "E-wallet"}
+_CASH_TYPES = ("cash", "petty_cash")
+DEFAULT_THRESHOLD = 5_000_000
+APPROVE = "finance.voucher.approve"
+APPROVE_HIGH = "finance.voucher.approve_high"
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _perms(user: dict) -> set:
+    return set(user.get("permissions") or [])
+
+
+def _has(user: dict, perm: str) -> bool:
+    p = _perms(user)
+    return "*" in p or perm in p
+
+
+async def approval_threshold() -> float:
+    from services._system_settings.crud import get_value
+    raw = await get_value("VOUCHER_APPROVAL_THRESHOLD")
+    try:
+        return float(raw) if raw not in (None, "") else float(DEFAULT_THRESHOLD)
+    except (TypeError, ValueError):
+        return float(DEFAULT_THRESHOLD)
+
+
+async def required_perm(amount: float) -> str:
+    return APPROVE_HIGH if float(amount) > await approval_threshold() else APPROVE
+
+
+async def _assert_can_approve(user: dict, amount: float) -> None:
+    need = await required_perm(amount)
+    if not _has(user, need) and not (need == APPROVE and _has(user, APPROVE_HIGH)):
+        limit = await approval_threshold()
+        msg = (f"Nominal di atas Rp {limit:,.0f} perlu persetujuan Finance Manager" if need == APPROVE_HIGH
+               else "Tidak punya izin menyetujui voucher kas/bank")
+        raise ForbiddenError(msg.replace(",", "."), code="VOUCHER_APPROVAL_REQUIRED")
+
+
+# ---------------- rekening ----------------
+
+async def _coa(coa_id: str, *, field: str = "gl_account_id") -> dict:
+    c = await get_db().chart_of_accounts.find_one({"id": coa_id, "deleted_at": None}) if coa_id else None
+    if not c:
+        raise ValidationError("Akun GL tidak ditemukan", field=field)
+    if c.get("is_postable") is False or c.get("active") is False:
+        raise ValidationError(f"Akun {c.get('code')} adalah akun header/nonaktif", field=field)
+    return c
+
+
+async def gl_balances(coa_ids: list[str]) -> dict[str, float]:
+    """Saldo buku (Dr − Cr) per akun dari jurnal terposting."""
+    if not coa_ids:
+        return {}
+    out = {c: 0.0 for c in coa_ids}
+    async for je in get_db().journal_entries.find(
+            {"status": "posted", "deleted_at": None, "lines.coa_id": {"$in": coa_ids}}, {"_id": 0, "lines": 1}):
+        for ln in je.get("lines") or []:
+            if ln.get("coa_id") in out:
+                out[ln["coa_id"]] += float(ln.get("dr") or 0) - float(ln.get("cr") or 0)
+    return {k: round(v, 2) for k, v in out.items()}
+
+
+async def list_accounts(*, include_inactive: bool = False) -> list[dict]:
+    db = get_db()
+    q: dict = {"deleted_at": None}
+    if not include_inactive:
+        q["active"] = {"$ne": False}
+    rows = [serialize(r) for r in await db.bank_accounts.find(q, {"_id": 0}).sort("code", 1).to_list(500)]
+    gl_ids = [r["gl_account_id"] for r in rows if r.get("gl_account_id")]
+    bal = await gl_balances(gl_ids)
+    coas = {c["id"]: c async for c in db.chart_of_accounts.find({"id": {"$in": gl_ids}}, {"_id": 0, "id": 1, "code": 1, "name": 1})}
+    outlets = {o["id"]: o.get("name") async for o in db.outlets.find({}, {"_id": 0, "id": 1, "name": 1})}
+    for r in rows:
+        r["type"] = r.get("type") or "bank"
+        r["type_label"] = ACCOUNT_TYPES.get(r["type"], r["type"])
+        c = coas.get(r.get("gl_account_id")) or {}
+        r["gl_account_code"], r["gl_account_name"] = c.get("code"), c.get("name")
+        r["balance"] = bal.get(r.get("gl_account_id")) if r.get("gl_account_id") else None
+        r["outlet_name"] = outlets.get(r.get("outlet_id"))
+    return rows
+
+
+async def _account(account_id: str, *, field: str = "account_id") -> dict:
+    a = await get_db().bank_accounts.find_one({"id": account_id, "deleted_at": None}) if account_id else None
+    if not a:
+        raise ValidationError("Rekening tidak ditemukan", field=field)
+    if a.get("active") is False:
+        raise ValidationError(f"Rekening {a.get('name')} nonaktif", field=field)
+    if not a.get("gl_account_id"):
+        raise ValidationError(f"Rekening {a.get('name')} belum ditautkan ke akun GL — atur di Kas & Bank › Rekening",
+                              field=field, code="ACCOUNT_GL_MISSING")
+    return a
+
+
+async def save_account(payload: dict, *, user: dict, account_id: Optional[str] = None) -> dict:
+    db = get_db()
+    existing = None
+    if account_id:
+        existing = await db.bank_accounts.find_one({"id": account_id, "deleted_at": None})
+        if not existing:
+            raise NotFoundError("Rekening")
+    data = {**(existing or {}), **{k: v for k, v in payload.items() if k in (
+        "code", "name", "type", "bank", "account_number", "account_holder", "currency", "gl_account_id",
+        "outlet_id", "active", "notes")}}
+    for f, label in (("code", "Kode"), ("name", "Nama"), ("gl_account_id", "Akun GL")):
+        if not str(data.get(f) or "").strip():
+            raise ValidationError(f"{label} wajib diisi", field=f)
+    data["type"] = data.get("type") or "bank"
+    if data["type"] not in ACCOUNT_TYPES:
+        raise ValidationError(f"Tipe rekening: {', '.join(ACCOUNT_TYPES)}", field="type")
+    if data["type"] in ("bank", "ewallet") and not str(data.get("account_number") or "").strip():
+        raise ValidationError("No. rekening wajib untuk bank/e-wallet", field="account_number")
+    coa = await _coa(data["gl_account_id"])
+    if coa.get("type") not in (None, "asset"):
+        raise ValidationError(f"Akun GL rekening harus akun aset (kas/bank), bukan {coa.get('type')}", field="gl_account_id")
+    dup = await db.bank_accounts.find_one({"code": data["code"], "deleted_at": None, "id": {"$ne": account_id}})
+    if dup:
+        raise ConflictError(f"Kode rekening {data['code']} sudah dipakai")
+    if data.get("outlet_id") and not await db.outlets.find_one({"id": data["outlet_id"]}, {"_id": 1}):
+        raise ValidationError("Toko tidak dikenal", field="outlet_id")
+    data.update({"currency": data.get("currency") or "IDR", "active": data.get("active", True) is not False,
+                 "updated_at": _now(), "updated_by": user["id"]})
+    if existing:
+        data.pop("_id", None)
+        await db.bank_accounts.update_one({"id": account_id}, {"$set": data})
+    else:
+        data.update({"id": str(uuid.uuid4()), "created_at": _now(), "created_by": user["id"], "deleted_at": None})
+        await db.bank_accounts.insert_one(data)
+    await audit_log(user_id=user["id"], entity_type="bank_account", entity_id=data["id"],
+                    action="update" if existing else "create")
+    return serialize(await db.bank_accounts.find_one({"id": data["id"]}, {"_id": 0}))
+
+
+# ---------------- voucher BKM/BKK/BBM/BBK ----------------
+
+def voucher_kind(account_type: str, direction: str) -> str:
+    base = "BK" if account_type in _CASH_TYPES else "BB"
+    return base + ("M" if direction == "in" else "K")
+
+
+KIND_LABEL = {"BKM": "Bukti Kas Masuk", "BKK": "Bukti Kas Keluar", "BBM": "Bukti Bank Masuk", "BBK": "Bukti Bank Keluar"}
+
+
+async def _clean_lines(lines: list[dict]) -> tuple[list[dict], float]:
+    if not lines:
+        raise ValidationError("Minimal satu baris akun", field="lines")
+    out, total = [], 0.0
+    for i, ln in enumerate(lines):
+        amt = round(float(ln.get("amount") or 0), 2)
+        if amt <= 0:
+            raise ValidationError(f"Baris {i + 1}: nominal harus > 0", field="lines")
+        c = await _coa(ln.get("coa_id"), field="lines")
+        out.append({"coa_id": c["id"], "coa_code": c.get("code"), "coa_name": c.get("name"), "amount": amt,
+                    "memo": (ln.get("memo") or "").strip()[:200] or None, "outlet_id": ln.get("outlet_id") or None})
+        total += amt
+    return out, round(total, 2)
+
+
+async def create_voucher(payload: dict, *, user: dict) -> dict:
+    """Buat voucher. `submit=True` (bawaan) langsung masuk persetujuan; `post_now=True` memposting langsung bila
+    pembuat berhak menyetujui nominal itu."""
+    db = get_db()
+    direction = payload.get("direction")
+    if direction not in ("in", "out"):
+        raise ValidationError("direction harus 'in' (masuk) atau 'out' (keluar)", field="direction")
+    acc = await _account(payload.get("account_id"))
+    lines, total = await _clean_lines(payload.get("lines") or [])
+    from services._journal._common import normalize_entry_date
+    date = normalize_entry_date(payload.get("date") or datetime.now(timezone.utc).date().isoformat())
+    source = payload.get("source") or {}
+    if source.get("type") == "reimbursement":
+        rb = await db.reimbursements.find_one({"id": source.get("id"), "deleted_at": None})
+        if not rb or rb.get("status") != "approved":
+            raise ValidationError("Reimburse harus berstatus disetujui (approved) sebelum dibayar", field="source")
+        if direction != "out":
+            raise ValidationError("Pembayaran reimburse adalah voucher keluar", field="direction")
+        if await db.cash_vouchers.find_one({"source.id": rb["id"], "status": {"$nin": ["void", "rejected"]},
+                                            "deleted_at": None}):
+            raise ConflictError(f"Reimburse {rb.get('doc_no')} sudah punya voucher pembayaran")
+        if abs(total - float(rb.get("amount") or 0)) > 0.5:
+            raise ValidationError("Total voucher harus sama dengan nominal reimburse", field="lines")
+    kind = voucher_kind(acc.get("type") or "bank", direction)
+    doc = {
+        "id": str(uuid.uuid4()), "doc_no": await next_doc_no(kind), "kind": kind, "direction": direction,
+        "account_id": acc["id"], "account_name": acc.get("name"), "account_type": acc.get("type") or "bank",
+        "gl_account_id": acc["gl_account_id"], "date": date,
+        "counterparty": (payload.get("counterparty") or "").strip() or None,
+        "description": (payload.get("description") or "").strip() or None,
+        "lines": lines, "total": total, "outlet_id": payload.get("outlet_id") or acc.get("outlet_id"),
+        "attachment_ids": [a for a in (payload.get("attachment_ids") or []) if isinstance(a, str)][:10],
+        "source": {"type": source.get("type"), "id": source.get("id")} if source.get("type") else None,
+        "status": "draft", "required_perms": [await required_perm(total)],
+        "created_by": user["id"], "created_by_name": user.get("full_name") or user.get("name") or user.get("email"),
+        "created_at": _now(), "updated_at": _now(), "deleted_at": None,
+    }
+    await db.cash_vouchers.insert_one(doc)
+    await audit_log(user_id=user["id"], entity_type="cash_voucher", entity_id=doc["id"], action="create",
+                    after={"doc_no": doc["doc_no"], "total": total})
+    if payload.get("post_now"):
+        await _assert_can_approve(user, total)
+        return await _post_voucher(doc["id"], user=user)
+    if payload.get("submit", True):
+        return await submit_voucher(doc["id"], user=user)
+    return serialize(doc)
+
+
+async def _get(col: str, doc_id: str, label: str) -> dict:
+    d = await get_db()[col].find_one({"id": doc_id, "deleted_at": None})
+    if not d:
+        raise NotFoundError(label)
+    return d
+
+
+async def submit_voucher(vid: str, *, user: dict) -> dict:
+    db = get_db()
+    v = await _get("cash_vouchers", vid, "Voucher")
+    if v["status"] != "draft":
+        raise ValidationError(f"Hanya draft yang bisa diajukan (sekarang {v['status']})")
+    await db.cash_vouchers.update_one({"id": vid}, {"$set": {"status": "submitted", "submitted_at": _now(),
+                                                             "updated_at": _now()}})
+    return serialize(await db.cash_vouchers.find_one({"id": vid}, {"_id": 0}))
+
+
+async def _post_voucher(vid: str, *, user: dict) -> dict:
+    from services._journal._common import _post_journal
+    db = get_db()
+    v = await _get("cash_vouchers", vid, "Voucher")
+    acc_line = {"coa_id": v["gl_account_id"], "memo": f"{v['doc_no']} {v.get('counterparty') or ''}".strip()}
+    lines = []
+    for ln in v["lines"]:
+        side = {"cr": ln["amount"]} if v["direction"] == "in" else {"dr": ln["amount"]}
+        lines.append({"coa_id": ln["coa_id"], "memo": ln.get("memo") or v.get("description"),
+                      "dim_outlet": ln.get("outlet_id") or v.get("outlet_id"), **side})
+    lines.append({**acc_line, **({"dr": v["total"]} if v["direction"] == "in" else {"cr": v["total"]}),
+                  "dim_outlet": v.get("outlet_id")})
+    je = await _post_journal(entry_date=v["date"], description=f"{KIND_LABEL[v['kind']]} {v['doc_no']} — "
+                             f"{v.get('description') or v.get('counterparty') or ''}".rstrip(" —"),
+                             source_type="cash_voucher", source_id=v["id"], lines=lines, user_id=user["id"],
+                             dim_outlet=v.get("outlet_id"))
+    await db.cash_vouchers.update_one({"id": vid}, {"$set": {
+        "status": "posted", "journal_entry_id": je.get("id"), "journal_doc_no": je.get("doc_no"),
+        "approved_by": user["id"], "approved_at": _now(), "updated_at": _now()}})
+    if (v.get("source") or {}).get("type") == "reimbursement":
+        await db.reimbursements.update_one({"id": v["source"]["id"]}, {"$set": {
+            "status": "paid", "paid_at": _now(), "voucher_id": v["id"], "voucher_doc_no": v["doc_no"],
+            "updated_at": _now()}})
+    await audit_log(user_id=user["id"], entity_type="cash_voucher", entity_id=vid, action="post",
+                    after={"journal": je.get("doc_no")})
+    return serialize(await db.cash_vouchers.find_one({"id": vid}, {"_id": 0}))
+
+
+async def approve_voucher(vid: str, *, user: dict, note: Optional[str] = None) -> dict:
+    v = await _get("cash_vouchers", vid, "Voucher")
+    if v["status"] not in ("submitted", "draft"):
+        raise ValidationError(f"Voucher berstatus {v['status']} tidak bisa disetujui")
+    await _assert_can_approve(user, v["total"])
+    res = await _post_voucher(vid, user=user)
+    if note:
+        await get_db().cash_vouchers.update_one({"id": vid}, {"$set": {"approval_note": note}})
+    return res
+
+
+async def reject_voucher(vid: str, *, user: dict, reason: Optional[str]) -> dict:
+    db = get_db()
+    v = await _get("cash_vouchers", vid, "Voucher")
+    if v["status"] != "submitted":
+        raise ValidationError(f"Hanya voucher yang menunggu persetujuan bisa ditolak (sekarang {v['status']})")
+    if not (reason or "").strip():
+        raise ValidationError("Alasan penolakan wajib diisi", field="reason")
+    await _assert_can_approve(user, v["total"])
+    await db.cash_vouchers.update_one({"id": vid}, {"$set": {"status": "rejected", "rejected_by": user["id"],
+                                                             "rejection_reason": reason.strip(), "updated_at": _now()}})
+    return serialize(await db.cash_vouchers.find_one({"id": vid}, {"_id": 0}))
+
+
+async def _reverse(je_id: Optional[str], *, user: dict, reason: str) -> Optional[str]:
+    if not je_id:
+        return None
+    from services._finance.journals import reverse_journal
+    rev = await reverse_journal(je_id, user=user, reason=reason, allow_sources=("cash_voucher", "fund_transfer"))
+    return rev.get("id")
+
+
+async def void_voucher(vid: str, *, user: dict, reason: Optional[str]) -> dict:
+    db = get_db()
+    v = await _get("cash_vouchers", vid, "Voucher")
+    if v["status"] in ("void", "rejected"):
+        raise ValidationError(f"Voucher sudah {v['status']}")
+    if not (reason or "").strip():
+        raise ValidationError("Alasan pembatalan wajib diisi", field="reason")
+    rev_id = None
+    if v["status"] == "posted":
+        await _assert_can_approve(user, v["total"])
+        rev_id = await _reverse(v.get("journal_entry_id"), user=user, reason=f"Batal {v['doc_no']}: {reason}")
+        if (v.get("source") or {}).get("type") == "reimbursement":
+            await db.reimbursements.update_one({"id": v["source"]["id"], "voucher_id": vid}, {"$set": {
+                "status": "approved", "paid_at": None, "voucher_id": None, "voucher_doc_no": None, "updated_at": _now()}})
+    elif v["created_by"] != user["id"]:
+        await _assert_can_approve(user, v["total"])
+    await db.cash_vouchers.update_one({"id": vid}, {"$set": {"status": "void", "void_reason": reason.strip(),
+                                                             "voided_by": user["id"], "reversal_je_id": rev_id,
+                                                             "updated_at": _now()}})
+    return serialize(await db.cash_vouchers.find_one({"id": vid}, {"_id": 0}))
+
+
+async def list_vouchers(*, status: Optional[str] = None, kind: Optional[str] = None, account_id: Optional[str] = None,
+                        period: Optional[str] = None, limit: int = 300) -> list[dict]:
+    q: dict = {"deleted_at": None}
+    if status:
+        q["status"] = {"$in": status.split(",")}
+    if kind:
+        q["kind"] = {"$in": kind.split(",")}
+    if account_id:
+        q["account_id"] = account_id
+    if period:
+        q["date"] = {"$regex": f"^{period[:7]}"}
+    rows = await get_db().cash_vouchers.find(q, {"_id": 0}).sort([("date", -1), ("doc_no", -1)]).to_list(limit)
+    return [serialize(r) for r in rows]
+
+
+async def get_voucher(vid: str) -> dict:
+    return serialize(await _get("cash_vouchers", vid, "Voucher"))
+
+
+# ---------------- pemindahan dana ----------------
+
+async def create_transfer(payload: dict, *, user: dict) -> dict:
+    db = get_db()
+    src = await _account(payload.get("from_account_id"), field="from_account_id")
+    dst = await _account(payload.get("to_account_id"), field="to_account_id")
+    if src["id"] == dst["id"]:
+        raise ValidationError("Rekening asal dan tujuan harus berbeda", field="to_account_id")
+    amount = round(float(payload.get("amount") or 0), 2)
+    fee = round(float(payload.get("fee") or 0), 2)
+    if amount <= 0:
+        raise ValidationError("Nominal harus > 0", field="amount")
+    if fee < 0:
+        raise ValidationError("Biaya transfer tidak boleh negatif", field="fee")
+    from services._journal._common import normalize_entry_date
+    date = normalize_entry_date(payload.get("date") or datetime.now(timezone.utc).date().isoformat())
+    doc = {
+        "id": str(uuid.uuid4()), "doc_no": await next_doc_no("TRF"), "date": date,
+        "from_account_id": src["id"], "from_account_name": src.get("name"), "from_gl_account_id": src["gl_account_id"],
+        "to_account_id": dst["id"], "to_account_name": dst.get("name"), "to_gl_account_id": dst["gl_account_id"],
+        "amount": amount, "fee": fee, "description": (payload.get("description") or "").strip() or None,
+        "reference": (payload.get("reference") or "").strip() or None,
+        "status": "submitted", "required_perms": [await required_perm(amount)], "submitted_at": _now(),
+        "created_by": user["id"], "created_by_name": user.get("full_name") or user.get("name") or user.get("email"),
+        "created_at": _now(), "updated_at": _now(), "deleted_at": None,
+    }
+    await db.fund_transfers.insert_one(doc)
+    await audit_log(user_id=user["id"], entity_type="fund_transfer", entity_id=doc["id"], action="create",
+                    after={"doc_no": doc["doc_no"], "amount": amount})
+    if payload.get("post_now"):
+        await _assert_can_approve(user, amount)
+        return await _post_transfer(doc["id"], user=user)
+    return serialize(doc)
+
+
+async def _post_transfer(tid: str, *, user: dict) -> dict:
+    from services import gl_mapping
+    from services._journal._common import _post_journal
+    db = get_db()
+    t = await _get("fund_transfers", tid, "Pemindahan dana")
+    lines = [{"coa_id": t["to_gl_account_id"], "dr": t["amount"], "memo": f"Dari {t['from_account_name']}"},
+             {"coa_id": t["from_gl_account_id"], "cr": round(t["amount"] + t["fee"], 2),
+              "memo": f"Ke {t['to_account_name']}"}]
+    if t["fee"]:
+        lines.append({"coa_id": await gl_mapping.resolve("bank_charges"), "dr": t["fee"], "memo": "Biaya transfer"})
+    je = await _post_journal(entry_date=t["date"], description=f"Pemindahan dana {t['doc_no']}: "
+                             f"{t['from_account_name']} → {t['to_account_name']}", source_type="fund_transfer",
+                             source_id=t["id"], lines=lines, user_id=user["id"])
+    await db.fund_transfers.update_one({"id": tid}, {"$set": {
+        "status": "posted", "journal_entry_id": je.get("id"), "journal_doc_no": je.get("doc_no"),
+        "approved_by": user["id"], "approved_at": _now(), "updated_at": _now()}})
+    return serialize(await db.fund_transfers.find_one({"id": tid}, {"_id": 0}))
+
+
+async def approve_transfer(tid: str, *, user: dict, note: Optional[str] = None) -> dict:
+    t = await _get("fund_transfers", tid, "Pemindahan dana")
+    if t["status"] != "submitted":
+        raise ValidationError(f"Pemindahan dana berstatus {t['status']} tidak bisa disetujui")
+    await _assert_can_approve(user, t["amount"])
+    return await _post_transfer(tid, user=user)
+
+
+async def reject_transfer(tid: str, *, user: dict, reason: Optional[str]) -> dict:
+    db = get_db()
+    t = await _get("fund_transfers", tid, "Pemindahan dana")
+    if t["status"] != "submitted":
+        raise ValidationError(f"Hanya yang menunggu persetujuan bisa ditolak (sekarang {t['status']})")
+    if not (reason or "").strip():
+        raise ValidationError("Alasan penolakan wajib diisi", field="reason")
+    await _assert_can_approve(user, t["amount"])
+    await db.fund_transfers.update_one({"id": tid}, {"$set": {"status": "rejected", "rejected_by": user["id"],
+                                                              "rejection_reason": reason.strip(), "updated_at": _now()}})
+    return serialize(await db.fund_transfers.find_one({"id": tid}, {"_id": 0}))
+
+
+async def void_transfer(tid: str, *, user: dict, reason: Optional[str]) -> dict:
+    db = get_db()
+    t = await _get("fund_transfers", tid, "Pemindahan dana")
+    if t["status"] in ("void", "rejected"):
+        raise ValidationError(f"Pemindahan dana sudah {t['status']}")
+    if not (reason or "").strip():
+        raise ValidationError("Alasan pembatalan wajib diisi", field="reason")
+    rev_id = None
+    if t["status"] == "posted":
+        await _assert_can_approve(user, t["amount"])
+        rev_id = await _reverse(t.get("journal_entry_id"), user=user, reason=f"Batal {t['doc_no']}: {reason}")
+    elif t["created_by"] != user["id"]:
+        await _assert_can_approve(user, t["amount"])
+    await db.fund_transfers.update_one({"id": tid}, {"$set": {"status": "void", "void_reason": reason.strip(),
+                                                              "voided_by": user["id"], "reversal_je_id": rev_id,
+                                                              "updated_at": _now()}})
+    return serialize(await db.fund_transfers.find_one({"id": tid}, {"_id": 0}))
+
+
+async def list_transfers(*, status: Optional[str] = None, period: Optional[str] = None, limit: int = 300) -> list[dict]:
+    q: dict = {"deleted_at": None}
+    if status:
+        q["status"] = {"$in": status.split(",")}
+    if period:
+        q["date"] = {"$regex": f"^{period[:7]}"}
+    rows = await get_db().fund_transfers.find(q, {"_id": 0}).sort([("date", -1), ("doc_no", -1)]).to_list(limit)
+    return [serialize(r) for r in rows]
+
+
+async def payable_reimbursements() -> list[dict]:
+    """Reimburse yang disetujui dan belum dibayar (belum punya voucher aktif)."""
+    db = get_db()
+    busy = {v["source"]["id"] async for v in db.cash_vouchers.find(
+        {"source.type": "reimbursement", "status": {"$nin": ["void", "rejected"]}, "deleted_at": None},
+        {"_id": 0, "source": 1})}
+    rows = await db.reimbursements.find({"status": "approved", "deleted_at": None}, {"_id": 0}) \
+        .sort("date", 1).to_list(300)
+    return [serialize(r) for r in rows if r["id"] not in busy]

@@ -87,6 +87,25 @@ ENTITY_QUERY_PROFILES = {
         "link": lambda d: "/hr/requests?tab=overtime",
         "secondary": "employee_id",
     },
+    # Kas & Bank (audit 30 Nov F3a) — voucher BKM/BKK/BBM/BBK & pemindahan dana
+    "cash_voucher": {
+        "collection": "cash_vouchers",
+        "statuses": ["submitted"],
+        "status_field": "status",
+        "amount_label": "Nominal",
+        "describe": lambda d: f"{d.get('doc_no')} · {d.get('counterparty') or d.get('description') or d.get('account_name') or ''}".rstrip(" ·"),
+        "link": lambda d: "/finance/cash-bank?tab=vouchers",
+        "secondary": "account_id",
+    },
+    "fund_transfer": {
+        "collection": "fund_transfers",
+        "statuses": ["submitted"],
+        "status_field": "status",
+        "amount_label": "Nominal",
+        "describe": lambda d: f"{d.get('doc_no')} · {d.get('from_account_name')} → {d.get('to_account_name')}",
+        "link": lambda d: "/finance/cash-bank?tab=transfers",
+        "secondary": "from_account_id",
+    },
     "leave_request": {
         "collection": "leave_requests",
         "statuses": ["submitted", "awaiting_approval"],
@@ -111,7 +130,7 @@ ENTITY_QUERY_PROFILES = {
         "status_field": "status",
         "amount_label": "Total Invoice",
         "describe": lambda d: d.get("invoice_no") or (d.get("id", "")[:8]),
-        "link": lambda d: "/finance/payments-hub?tab=ar-invoices",
+        "link": lambda d: "/finance/ar?tab=ar-invoices",
         "secondary": "customer_name",
     },
 }
@@ -164,7 +183,7 @@ async def _build_queue_for_user(
             required = step.get("any_of_perms") or []
             # If no workflow at all, fall back to default per-entity perm map
             if not state.get("has_workflow"):
-                required = _default_required_perms(et)
+                required = entity.get("required_perms") or _default_required_perms(et)
             eligible = is_super or any(p in user_perms for p in required) or not required
             if not eligible:
                 continue
@@ -242,6 +261,8 @@ _ENTITY_LABEL = {
     "leave_request":     "Leave Request",
     "reimbursement":     "Reimburse",
     "overtime":          "Lembur",
+    "cash_voucher":      "Voucher Kas/Bank",
+    "fund_transfer":     "Pemindahan Dana",
     "stock_transfer":    "Stock Transfer",
     "ar_invoice":        "AR Invoice",
 }
@@ -258,6 +279,8 @@ def _default_required_perms(entity_type: str) -> list[str]:
         "leave_request":    ["hr.leave.approve"],
         "reimbursement":    ["hr.reimburse.approve"],
         "overtime":         ["hr.overtime.approve"],
+        "cash_voucher":     ["finance.voucher.approve", "finance.voucher.approve_high"],
+        "fund_transfer":    ["finance.voucher.approve", "finance.voucher.approve_high"],
         "stock_transfer":   ["inventory.adjustment.approve"],
         "ar_invoice":       ["finance.ar.send"],
     }.get(entity_type, [])
@@ -279,6 +302,10 @@ def _legacy_amount(entity_type: str, entity: dict) -> float:
         return float(entity.get("amount", 0) or 0)
     if entity_type == "overtime":
         return float(entity.get("hours", 0) or 0)
+    if entity_type == "cash_voucher":
+        return float(entity.get("total", 0) or 0)
+    if entity_type == "fund_transfer":
+        return float(entity.get("amount", 0) or 0)
     return 0.0
 
 
@@ -357,6 +384,8 @@ _QUICK_ACTION_PERMS = {
     "leave_request": ("hr.leave.approve",),
     "reimbursement": ("hr.reimburse.approve",),
     "overtime": ("hr.overtime.approve",),
+    "cash_voucher": ("finance.voucher.approve", "finance.voucher.approve_high"),
+    "fund_transfer": ("finance.voucher.approve", "finance.voucher.approve_high"),
 }
 
 
@@ -432,6 +461,14 @@ async def quick_action(payload: dict = Body(...),
         decide = self_service.decide_reimbursement if et == "reimbursement" else self_service.decide_overtime
         res = await decide(eid, user=user, approve=action == "approve",
                            note=payload.get("note") if action == "approve" else payload.get("reason"))
+    elif et in ("cash_voucher", "fund_transfer"):
+        from services import cash_bank_service as cb
+        if et == "cash_voucher":
+            res = await (cb.approve_voucher(eid, user=user, note=payload.get("note")) if action == "approve"
+                         else cb.reject_voucher(eid, user=user, reason=payload.get("reason")))
+        else:
+            res = await (cb.approve_transfer(eid, user=user, note=payload.get("note")) if action == "approve"
+                         else cb.reject_transfer(eid, user=user, reason=payload.get("reason")))
     elif et in ("stock_transfer", "ar_invoice"):
         if action == "approve":
             res = await approval_service.approve(et, eid, user=user, note=payload.get("note"))

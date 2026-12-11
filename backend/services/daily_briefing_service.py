@@ -322,7 +322,7 @@ async def generate_daily_briefing(user: dict | None = None) -> dict:
             "title": f"{data['ap_due_count']} invoice jatuh tempo 7 hari",
             "description": f"Total {_format_idr(data['ap_due_total'])} — utama: {(data['top_ap_due'][0].get('vendor_name') or '-') if data['top_ap_due'] else '-'}",
             "action_label": "Buat Payment Request",
-            "action_link": "/finance/payments-hub?tab=payments",
+            "action_link": "/finance/ap?tab=payments",
         })
     if data.get("pending_approvals", 0) > 0:
         urgent_actions.append({

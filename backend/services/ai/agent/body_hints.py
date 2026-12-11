@@ -67,6 +67,24 @@ BODY_HINTS: dict[str, str] = {
     "POST /api/inventory/transfers": (
         '{"from_outlet_id": "", "to_outlet_id": "", "transfer_date": "YYYY-MM-DD", "notes": "",'
         ' "lines": [{"item_id": "", "qty": 0}]}'),
+    # ---- Kas & Bank ----
+    "POST /api/finance/cash-bank/vouchers": (
+        '{"direction": "in|out", "account_id": "<id rekening Kas & Bank>", "date": "YYYY-MM-DD", "counterparty": "",'
+        ' "description": "", "lines": [{"coa_id": "<akun lawan>", "amount": 0, "memo": "", "outlet_id": null}],'
+        ' "attachment_ids": [], "source": {"type": "reimbursement", "id": "<opsional>"}} — kas/kas kecil → BKM/BKK,'
+        ' bank/e-wallet → BBM/BBK; nominal > ambang perlu Finance Manager.'),
+    "POST /api/finance/cash-bank/transfers": (
+        '{"from_account_id": "", "to_account_id": "", "amount": 0, "fee": 0, "date": "YYYY-MM-DD",'
+        ' "description": "", "reference": ""}'),
+    "POST /api/finance/cash-bank/vouchers/{vid}/approve": '{"note": "<opsional>"}',
+    "POST /api/finance/cash-bank/vouchers/{vid}/reject": '{"reason": "<wajib>"}',
+    "POST /api/finance/cash-bank/vouchers/{vid}/void": '{"reason": "<wajib>"} — yang sudah terposting dibalik dengan jurnal pembalik',
+    "POST /api/finance/cash-bank/transfers/{tid}/approve": '{"note": "<opsional>"}',
+    "POST /api/finance/cash-bank/transfers/{tid}/reject": '{"reason": "<wajib>"}',
+    "POST /api/finance/cash-bank/transfers/{tid}/void": '{"reason": "<wajib>"} — yang sudah terposting dibalik dengan jurnal pembalik',
+    "POST /api/finance/cash-bank/accounts": (
+        '{"code": "", "name": "", "type": "bank|cash|petty_cash|ewallet", "bank": "", "account_number": "",'
+        ' "account_holder": "", "gl_account_id": "<akun aset>", "outlet_id": null, "currency": "IDR"}'),
     # ---- HR ----
     "POST /api/hr/leaves": (
         '{"employee_id": "", "leave_type": "annual|sick|unpaid|…", "start_date": "YYYY-MM-DD", "end_date":'

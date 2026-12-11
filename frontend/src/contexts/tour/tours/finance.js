@@ -637,13 +637,13 @@ const financePeriodClosingHubTour = {
 
 // ─── Finance Payments Hub (consolidated) ──────────────────────────────
 const financePaymentsHubTour = {
-  name: "Payments Hub",
-  description: "Hutang (AP), Kas & Bank, dan Piutang (AR) dalam satu workspace berkelompok.",
+  name: "Hutang (AP)",
+  description: "AP aging, payments, payment run & template dalam satu tempat.",
   steps: [
     {
       target: "[data-testid='finance-payments-hub']",
-      title: "Payments Hub",
-      content: "Semua alur pembayaran & piutang **digabung jadi tabs** — tidak lagi menu terpisah di sidebar.",
+      title: "Hutang (AP)",
+      content: "Semua alur **hutang & pembayaran keluar** ada di sini. Rekening, voucher & rekonsiliasi ada di **Kas & Bank**; invoice customer di **Piutang (AR)**.",
       placement: "center",
       disableBeacon: true,
       variant: "hero",
@@ -661,9 +661,50 @@ const financePaymentsHubTour = {
       placement: "bottom",
     },
     {
-      target: "[data-testid='payments-group-cash']",
+      target: "[data-testid='payments-tab-payment-runs']",
+      title: "Payment runs",
+      content: "Bayar banyak tagihan sekaligus dalam satu **payment run** (bisa dari template terjadwal).",
+      placement: "bottom",
+      variant: "tip",
+    },
+  ],
+};
+
+// ─── Kas & Bank (audit 30 Nov F3a) ────────────────────────────────────
+const financeCashBankTour = {
+  name: "Kas & Bank",
+  description: "Rekening, voucher BKM/BKK/BBM/BBK, pemindahan dana, rekonsiliasi bank & posisi kas.",
+  steps: [
+    {
+      target: "[data-testid='finance-cash-bank']",
       title: "Kas & Bank",
-      content: "**Cash position** dan **Bank reconciliation** (cocokkan mutasi rekening dengan jurnal). Kelompok **Piutang (AR)** untuk invoice customer & deposit reservasi.",
+      content: "Semua uang perusahaan: **rekening**, kas masuk/keluar bernomor, **pemindahan dana**, dan **rekonsiliasi bank**.",
+      placement: "center",
+      disableBeacon: true,
+      variant: "hero",
+    },
+    {
+      target: "[data-testid='payments-tab-accounts']",
+      title: "Rekening",
+      content: "Daftarkan rekening **kas, kas kecil, bank & e-wallet** dan tautkan ke akun COA — saldo buku diambil dari jurnal.",
+      placement: "bottom",
+    },
+    {
+      target: "[data-testid='payments-tab-vouchers']",
+      title: "Voucher",
+      content: "**BKM/BKK** untuk kas, **BBM/BBK** untuk bank. Nomor otomatis (mis. BKK-2612-0001); di atas ambang perlu **Finance Manager**; disetujui → jurnal otomatis. Reimburse karyawan dibayar dari sini.",
+      placement: "bottom",
+    },
+    {
+      target: "[data-testid='payments-tab-transfers']",
+      title: "Pemindahan dana",
+      content: "Setor kas ke bank, antar-bank, atau isi ulang kas kecil — biaya transfer dibukukan otomatis.",
+      placement: "bottom",
+    },
+    {
+      target: "[data-testid='payments-tab-bank-recon']",
+      title: "Bank reconciliation",
+      content: "Cocokkan **mutasi bank** dengan jurnal (bisa otomatis dengan AI).",
       placement: "bottom",
       variant: "tip",
     },
@@ -916,6 +957,7 @@ export {
   financePeriodsLockingTour,
   financePeriodClosingHubTour,
   financePaymentsHubTour,
+  financeCashBankTour,
   financeReportsHubTour,
   financeTaxHubTour,
   financeBudgetHubTour,

@@ -47,7 +47,7 @@ ENTITY_LINK_BUILDERS = {
     "budget":            lambda eid: "/finance/budget-hub?tab=manage",
     "leave_request":     lambda eid: "/hr/leaves",
     "stock_transfer":    lambda eid: "/inventory/movements-hub?type=transfers",
-    "ar_invoice":        lambda eid: "/finance/payments-hub?tab=ar-invoices",
+    "ar_invoice":        lambda eid: "/finance/ar?tab=ar-invoices",
 }
 
 

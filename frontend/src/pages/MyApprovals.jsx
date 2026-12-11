@@ -45,6 +45,8 @@ const ENTITY_ICONS = {
   leave_request:     CalendarDays,
   reimbursement:     Receipt,
   overtime:          Clock,
+  cash_voucher:      FileText,
+  fund_transfer:     ArrowLeftRight,
   payment_request:   CreditCard,
   stock_transfer:    ArrowLeftRight,
   budget:            PiggyBank,

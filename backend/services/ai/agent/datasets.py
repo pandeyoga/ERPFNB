@@ -217,6 +217,17 @@ DATASETS: dict[str, Dataset] = {d.id: d for d in [
         "date": F("date", "date", "Tanggal"), "employee_id": F("employee_id", "str", "Karyawan", "employees"),
         "outlet_id": _o(), "hours": F("hours", "num", "Jam"), "status": F("status"), "doc_no": F("doc_no", label="No. dokumen"),
     }, "", "date", "outlet_id"),
+    Dataset("cash_vouchers", "Voucher kas/bank (BKM/BKK/BBM/BBK)", "cash_vouchers", ["finance.cash_bank.read", "finance.voucher.create"], {
+        "date": F("date", "date", "Tanggal"), "doc_no": F("doc_no", label="No. voucher"), "kind": F("kind", label="Jenis"),
+        "account_name": F("account_name", label="Rekening"), "counterparty": F("counterparty", label="Pihak"),
+        "description": F("description", label="Keterangan"), "total": F("total", "num", "Nominal"),
+        "outlet_id": _o(), "status": F("status"),
+    }, "", "date", "outlet_id"),
+    Dataset("fund_transfers", "Pemindahan dana antar rekening", "fund_transfers", ["finance.cash_bank.read", "finance.voucher.create"], {
+        "date": F("date", "date", "Tanggal"), "doc_no": F("doc_no", label="No. dokumen"),
+        "from_account_name": F("from_account_name", label="Dari"), "to_account_name": F("to_account_name", label="Ke"),
+        "amount": F("amount", "num", "Nominal"), "fee": F("fee", "num", "Biaya"), "status": F("status"),
+    }, "", "date"),
     Dataset("payroll", "Payroll per karyawan per periode", "payroll_cycles", ["hr.payroll.read"], {
         "period": F("period", label="Periode"), "payroll_date": F("payroll_date", "date", "Tanggal payroll"),
         "outlet_id": _o(), "status": F("status"), "employee_id": F("employees.employee_id", "str", "Karyawan", "employees"),

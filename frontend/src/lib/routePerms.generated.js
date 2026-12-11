@@ -110,6 +110,13 @@ export const ROUTE_PERMS = {
   "/executive/outlet-budgets": [
     "outlet_budget.read"
   ],
+  "/finance/ap": [
+    "finance.ap.read",
+    "finance.payment"
+  ],
+  "/finance/ar": [
+    "finance.ar"
+  ],
   "/finance/assets": [
     "finance.asset"
   ],
@@ -118,6 +125,12 @@ export const ROUTE_PERMS = {
   ],
   "/finance/budget-hub": [
     "finance.budget"
+  ],
+  "/finance/cash-bank": [
+    "finance.bank_reconciliation",
+    "finance.cash.read",
+    "finance.cash_bank.read",
+    "finance.voucher"
   ],
   "/finance/coa": [
     "finance.journal_entry.read"
@@ -135,13 +148,6 @@ export const ROUTE_PERMS = {
     "finance.payment"
   ],
   "/finance/payment-runs/:id": [
-    "finance.payment"
-  ],
-  "/finance/payments-hub": [
-    "finance.ap.read",
-    "finance.ar",
-    "finance.bank_reconciliation",
-    "finance.cash.read",
     "finance.payment"
   ],
   "/finance/payments/:id": [

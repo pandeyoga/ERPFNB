@@ -181,6 +181,18 @@ API `/api/me/*`), SDM › Reimburse & Lembur `/hr/requests` + rekap jam lembur p
 dipisah dari Admin) — `lib/unifiedNav.js` `NAV_GROUPS`. Dipindah ke F3: pecah hub Payments (Hutang / Kas & Bank /
 Piutang) & satu daftar Jurnal. Belum: pecah Compensation (Voucher/FOC → Outlet), satu tempat Laporan & Budget (IA-5/6/7).
 
+**Status F3a (11 Des 2026):** selesai — **Kas & Bank** `/finance/cash-bank` (API `/api/finance/cash-bank/*`,
+`services/cash_bank_service.py`): Rekening (kas, kas kecil, bank, e-wallet; wajib tertaut akun COA aset, saldo buku dari
+jurnal), **Voucher** BKM/BKK (kas) & BBM/BBK (bank) bernomor `BKK-YYMM-0001`, di atas ambang `VOUCHER_APPROVAL_THRESHOLD`
+(bawaan Rp 5 jt) perlu `finance.voucher.approve_high` (Finance Manager/Owner), disetujui → jurnal otomatis, batal setelah
+posting → jurnal pembalik; **Bayar Reimburse** (reimburse disetujui → voucher → status *paid*); **Pemindahan Dana**
+`TRF-` + biaya transfer ke Biaya Administrasi Bank. Voucher & transfer masuk **Pusat Persetujuan**. Hub Payments dipecah:
+**Hutang (AP)** `/finance/ap`, **Kas & Bank**, **Piutang (AR)** `/finance/ar` (`/finance/payments-hub?tab=…` tetap
+diarahkan). Menu Keuangan per §3.2 (Ringkasan · Kas & Bank · Piutang · Hutang · Penjualan · Buku Besar · Aset & Anggaran ·
+Pajak · Tutup Buku · Laporan); **Jurnal** satu menu (Buat Jurnal dari daftar jurnal) + opsi **jurnal pembalik otomatis**
+tanggal 1 bulan berikut. Berikutnya: F3b Pemetaan Akun & COA di Finance, F3c refund/credit note/retur, F3d jurnal
+berulang & aturan rekonsiliasi.
+
 Tiap fase: tes backend & e2e di CI, audit UI (`ux_audit`, `audit_tours`, `audit_ui_ia`), deploy ke VPS lewat
 `install.sh`.
 

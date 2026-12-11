@@ -35,6 +35,8 @@ export const APPROVAL_ENTITY_LABELS = {
   ar_invoice: "AR Invoice",
   reimbursement: "Reimburse",
   overtime: "Lembur",
+  cash_voucher: "Voucher Kas/Bank",
+  fund_transfer: "Pemindahan Dana",
 };
 
 const EMPTY_FORM = { delegate_id: "", entity_types: [], reason: "", from_date: "", to_date: "" };

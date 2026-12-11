@@ -27,7 +27,7 @@ import FixedAssetDetail from "./FixedAssetDetail";
 import BudgetHub from "./BudgetHub";
 import PeriodClosingHub from "./PeriodClosingHub";
 import FinanceReportsHub from "./FinanceReportsHub";
-import FinancePaymentsHub from "./FinancePaymentsHub";
+import FinancePaymentsHub, { PaymentsHubRedirect } from "./FinancePaymentsHub";
 import FinanceTaxHub from "./FinanceTaxHub";
 
 function LegacyPaymentRedirect() {
@@ -45,16 +45,20 @@ export default function FinancePortal() {
         <Route index element={<FinanceHome />} />
       <Route path="validation" element={g("finance.sales.validate", <ValidationQueue />)} />
       {/* Payments Hub — all payment sub-pages in one tabbed workspace */}
-      <Route path="payments-hub" element={g(["finance.payment", "finance.ap.read", "finance.bank_reconciliation", "finance.cash.read", "finance.ar"], <FinancePaymentsHub />)} />
-      <Route path="payments" element={<LegacyRedirect to="/finance/payments-hub?tab=payments" />} />
+      {/* Hub Payments dipecah per area (audit 30 Nov F3a): Hutang · Kas & Bank · Piutang */}
+      <Route path="ap" element={g(["finance.payment", "finance.ap.read"], <FinancePaymentsHub area="ap" />)} />
+      <Route path="cash-bank" element={g(["finance.cash_bank.read", "finance.voucher", "finance.bank_reconciliation", "finance.cash.read"], <FinancePaymentsHub area="cash" />)} />
+      <Route path="ar" element={g("finance.ar", <FinancePaymentsHub area="ar" />)} />
+      <Route path="payments-hub" element={<PaymentsHubRedirect />} />
+      <Route path="payments" element={<LegacyRedirect to="/finance/ap?tab=payments" />} />
       <Route path="payments/new" element={g("finance.payment.create", <PaymentForm />)} />
       <Route path="payments/:id" element={g("finance.payment", <PaymentDetail />)} />
-      <Route path="payment-runs" element={<LegacyRedirect to="/finance/payments-hub?tab=payment-runs" />} />
+      <Route path="payment-runs" element={<LegacyRedirect to="/finance/ap?tab=payment-runs" />} />
       <Route path="payment-runs/:id" element={g("finance.payment", <PaymentRunDetail />)} />
-      <Route path="payment-run-templates" element={<LegacyRedirect to="/finance/payments-hub?tab=run-templates" />} />
+      <Route path="payment-run-templates" element={<LegacyRedirect to="/finance/ap?tab=run-templates" />} />
       <Route path="payment-run-templates/:id" element={g("finance.payment", <PaymentRunTemplateDetail />)} />
       {/* P0-04: legacy Payment Request module retired → single Payments module */}
-      <Route path="payment-requests" element={<Navigate to="/finance/payments-hub?tab=payments" replace />} />
+      <Route path="payment-requests" element={<Navigate to="/finance/ap?tab=payments" replace />} />
       <Route path="payment-requests/new" element={<Navigate to="/finance/payments/new" replace />} />
       <Route path="payment-requests/:id" element={<LegacyPaymentRedirect />} />
       <Route path="journals" element={g("finance.journal_entry", <JournalList />)} />
@@ -70,7 +74,7 @@ export default function FinancePortal() {
       <Route path="comparatives" element={<Navigate to="/finance/reports?tab=comparatives" replace />} />
       <Route path="report-builder" element={<Navigate to="/finance/reports?tab=report-builder" replace />} />
       <Route path="pivot" element={<Navigate to="/finance/reports?tab=pivot" replace />} />
-      <Route path="ap-aging" element={<LegacyRedirect to="/finance/payments-hub?tab=ap-aging" />} />
+      <Route path="ap-aging" element={<LegacyRedirect to="/finance/ap?tab=ap-aging" />} />
       {/* Tax & Compliance Hub — Tax Center + e-Faktur + e-Bupot tabs */}
       <Route path="tax" element={g(["finance.report", "finance.journal_entry"], <FinanceTaxHub />)} />
       <Route path="tax-center" element={<LegacyRedirect to="/finance/tax?tab=tax" />} />
@@ -82,9 +86,9 @@ export default function FinancePortal() {
       <Route path="budget-hub" element={g("finance.budget", <BudgetHub />)} />
       <Route path="budget" element={<LegacyRedirect to="/finance/budget-hub?tab=vs-actual" />} />
       <Route path="budget/manage" element={<LegacyRedirect to="/finance/budget-hub?tab=manage" />} />
-      <Route path="ar-invoices" element={<LegacyRedirect to="/finance/payments-hub?tab=ar-invoices" />} />
-      <Route path="bank-recon" element={<LegacyRedirect to="/finance/payments-hub?tab=bank-recon" />} />
-      <Route path="cash-position" element={<LegacyRedirect to="/finance/payments-hub?tab=cash-position" />} />
+      <Route path="ar-invoices" element={<LegacyRedirect to="/finance/ar?tab=ar-invoices" />} />
+      <Route path="bank-recon" element={<LegacyRedirect to="/finance/cash-bank?tab=bank-recon" />} />
+      <Route path="cash-position" element={<LegacyRedirect to="/finance/cash-bank?tab=cash-position" />} />
       <Route path="forecasting" element={<LegacyRedirect to="/finance/budget-hub?tab=forecasting" />} />
       <Route path="anomalies" element={<LegacyRedirect to="/finance/period-closing?phase=1" />} />
       <Route path="vendor-scorecard" element={g("finance.ap.read", <VendorScorecard />)} />
@@ -94,7 +98,7 @@ export default function FinancePortal() {
       <Route path="period-closing/:period" element={g("finance.period.lock", <PeriodClosingWizard />)} />
       <Route path="closing-wizard" element={<LegacyRedirect to="/finance/period-closing" />} />
       <Route path="coa" element={g("finance.journal_entry.read", <COABrowser />)} />
-      <Route path="reservation-deposits" element={<LegacyRedirect to="/finance/payments-hub?tab=deposits" />} />
+      <Route path="reservation-deposits" element={<LegacyRedirect to="/finance/ar?tab=deposits" />} />
       <Route path="*" element={<Navigate to="/finance" replace />} />
       </Routes>
     </div>

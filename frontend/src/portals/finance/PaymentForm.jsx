@@ -36,7 +36,7 @@ const PPH42_TYPES = [
   { code: "hak_tanah",                 label: "Pengalihan Hak Tanah/Bangunan", rate: 0.025 },
 ];
 
-const BACK_PATH = "/finance/payments-hub?tab=payments";
+const BACK_PATH = "/finance/ap?tab=payments";
 
 export default function PaymentForm() {
   const navigate = useNavigate();

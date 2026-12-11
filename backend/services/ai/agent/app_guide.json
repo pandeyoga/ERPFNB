@@ -329,13 +329,53 @@
    ]
   },
   {
-   "label": "Overview",
+   "label": "Ringkasan",
    "path": "/finance",
    "perms": [],
    "portal": "Keuangan",
-   "section": "Overview",
+   "section": "Ringkasan",
    "tours": [
     "finance-home"
+   ]
+  },
+  {
+   "label": "Kas & Bank",
+   "path": "/finance/cash-bank",
+   "perms": [
+    "finance.bank_reconciliation",
+    "finance.cash.read",
+    "finance.cash_bank.read",
+    "finance.voucher"
+   ],
+   "portal": "Keuangan",
+   "section": "Kas & Bank",
+   "tours": [
+    "finance-cash-bank"
+   ]
+  },
+  {
+   "label": "Piutang (AR)",
+   "path": "/finance/ar",
+   "perms": [
+    "finance.ar"
+   ],
+   "portal": "Keuangan",
+   "section": "Piutang",
+   "tours": [
+    "finance-ar"
+   ]
+  },
+  {
+   "label": "Hutang (AP)",
+   "path": "/finance/ap",
+   "perms": [
+    "finance.ap.read",
+    "finance.payment"
+   ],
+   "portal": "Keuangan",
+   "section": "Hutang",
+   "tours": [
+    "finance-payments-hub"
    ]
   },
   {
@@ -345,49 +385,33 @@
     "finance.sales.validate"
    ],
    "portal": "Keuangan",
-   "section": "Transactions",
+   "section": "Penjualan",
    "tours": [
     "finance-validation"
    ]
   },
   {
-   "label": "Journals",
+   "label": "Jurnal",
    "path": "/finance/journals",
    "perms": [
     "finance.journal_entry"
    ],
    "portal": "Keuangan",
-   "section": "Transactions",
+   "section": "Buku Besar",
    "tours": [
     "finance-journals"
    ]
   },
   {
-   "label": "Manual Journal",
-   "path": "/finance/manual-journal",
+   "label": "Chart of Accounts",
+   "path": "/finance/coa",
    "perms": [
-    "finance.journal_entry.create"
+    "finance.journal_entry.read"
    ],
    "portal": "Keuangan",
-   "section": "Transactions",
+   "section": "Buku Besar",
    "tours": [
-    "finance-manual-journal"
-   ]
-  },
-  {
-   "label": "Payments",
-   "path": "/finance/payments-hub",
-   "perms": [
-    "finance.ap.read",
-    "finance.ar",
-    "finance.bank_reconciliation",
-    "finance.cash.read",
-    "finance.payment"
-   ],
-   "portal": "Keuangan",
-   "section": "Payments",
-   "tours": [
-    "finance-payments-hub"
+    "finance-coa"
    ]
   },
   {
@@ -397,7 +421,7 @@
     "finance.asset"
    ],
    "portal": "Keuangan",
-   "section": "Assets & Budget",
+   "section": "Aset & Anggaran",
    "tours": [
     "finance-assets"
    ]
@@ -409,7 +433,7 @@
     "finance.budget"
    ],
    "portal": "Keuangan",
-   "section": "Assets & Budget",
+   "section": "Aset & Anggaran",
    "tours": [
     "finance-budget-hub"
    ]
@@ -422,7 +446,7 @@
     "finance.report"
    ],
    "portal": "Keuangan",
-   "section": "Tax & Compliance",
+   "section": "Pajak",
    "tours": [
     "finance-tax-hub"
    ]
@@ -435,7 +459,7 @@
     "finance.period.lock"
    ],
    "portal": "Keuangan",
-   "section": "Period Closing",
+   "section": "Tutup Buku",
    "tours": [
     "finance-period-closing"
    ]
@@ -449,31 +473,19 @@
     "finance.journal_entry.read"
    ],
    "portal": "Keuangan",
-   "section": "Period Closing",
+   "section": "Tutup Buku",
    "tours": []
   },
   {
-   "label": "Reports",
+   "label": "Laporan Keuangan",
    "path": "/finance/reports",
    "perms": [
     "finance.report"
    ],
    "portal": "Keuangan",
-   "section": "Reports",
+   "section": "Laporan",
    "tours": [
     "finance-reports-hub"
-   ]
-  },
-  {
-   "label": "Chart of Accounts",
-   "path": "/finance/coa",
-   "perms": [
-    "finance.journal_entry.read"
-   ],
-   "portal": "Keuangan",
-   "section": "Chart of Accounts",
-   "tours": [
-    "finance-coa"
    ]
   },
   {
@@ -1090,6 +1102,13 @@
   "/executive/outlet-budgets": [
    "outlet_budget.read"
   ],
+  "/finance/ap": [
+   "finance.ap.read",
+   "finance.payment"
+  ],
+  "/finance/ar": [
+   "finance.ar"
+  ],
   "/finance/assets": [
    "finance.asset"
   ],
@@ -1098,6 +1117,12 @@
   ],
   "/finance/budget-hub": [
    "finance.budget"
+  ],
+  "/finance/cash-bank": [
+   "finance.bank_reconciliation",
+   "finance.cash.read",
+   "finance.cash_bank.read",
+   "finance.voucher"
   ],
   "/finance/coa": [
    "finance.journal_entry.read"
@@ -1115,13 +1140,6 @@
    "finance.payment"
   ],
   "/finance/payment-runs/:id": [
-   "finance.payment"
-  ],
-  "/finance/payments-hub": [
-   "finance.ap.read",
-   "finance.ar",
-   "finance.bank_reconciliation",
-   "finance.cash.read",
    "finance.payment"
   ],
   "/finance/payments/:id": [
@@ -2993,13 +3011,13 @@
    ]
   },
   {
-   "description": "Hutang (AP), Kas & Bank, dan Piutang (AR) dalam satu workspace berkelompok.",
+   "description": "AP aging, payments, payment run & template dalam satu tempat.",
    "id": "finance-payments-hub",
-   "name": "Payments Hub",
+   "name": "Hutang (AP)",
    "steps": [
     {
-     "content": "Semua alur pembayaran & piutang digabung jadi tabs — tidak lagi menu terpisah di sidebar.",
-     "title": "Payments Hub"
+     "content": "Semua alur hutang & pembayaran keluar ada di sini. Rekening, voucher & rekonsiliasi ada di Kas & Bank; invoice customer di Piutang (AR).",
+     "title": "Hutang (AP)"
     },
     {
      "content": "Mulai dari pengajuan pembayaran → approve → bayar. Titik awal workflow kas keluar.",
@@ -3010,8 +3028,35 @@
      "title": "AP aging"
     },
     {
-     "content": "Cash position dan Bank reconciliation (cocokkan mutasi rekening dengan jurnal). Kelompok Piutang (AR) untuk invoice customer & deposit reservasi.",
+     "content": "Bayar banyak tagihan sekaligus dalam satu payment run (bisa dari template terjadwal).",
+     "title": "Payment runs"
+    }
+   ]
+  },
+  {
+   "description": "Rekening, voucher BKM/BKK/BBM/BBK, pemindahan dana, rekonsiliasi bank & posisi kas.",
+   "id": "finance-cash-bank",
+   "name": "Kas & Bank",
+   "steps": [
+    {
+     "content": "Semua uang perusahaan: rekening, kas masuk/keluar bernomor, pemindahan dana, dan rekonsiliasi bank.",
      "title": "Kas & Bank"
+    },
+    {
+     "content": "Daftarkan rekening kas, kas kecil, bank & e-wallet dan tautkan ke akun COA — saldo buku diambil dari jurnal.",
+     "title": "Rekening"
+    },
+    {
+     "content": "BKM/BKK untuk kas, BBM/BBK untuk bank. Nomor otomatis (mis. BKK-2612-0001); di atas ambang perlu Finance Manager; disetujui → jurnal otomatis. Reimburse karyawan dibayar dari sini.",
+     "title": "Voucher"
+    },
+    {
+     "content": "Setor kas ke bank, antar-bank, atau isi ulang kas kecil — biaya transfer dibukukan otomatis.",
+     "title": "Pemindahan dana"
+    },
+    {
+     "content": "Cocokkan mutasi bank dengan jurnal (bisa otomatis dengan AI).",
+     "title": "Bank reconciliation"
     }
    ]
   },

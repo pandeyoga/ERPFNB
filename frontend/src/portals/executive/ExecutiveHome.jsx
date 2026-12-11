@@ -309,7 +309,7 @@ export default function ExecutiveHome() {
             <div className="contents" data-testid="exec-kpi-strip-secondary">
             <CompactStatCard testIdPrefix="kpi" label="AP Exposure" value={fmtRp(kpis.ap_exposure)}
               sub="Hutang belum dibayar" icon={Wallet} color="aurora-6"
-              onClick={() => navigate("/finance/payments-hub?tab=ap-aging")} />
+              onClick={() => navigate("/finance/ap?tab=ap-aging")} />
             <CompactStatCard testIdPrefix="kpi" label="Menunggu Validasi" value={fmtNumber(kpis.pending_validations)}
               sub="Daily sales menunggu validasi" icon={ClipboardCheck} color="aurora-3"
               onClick={() => navigate("/finance/validation")} />

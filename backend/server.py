@@ -259,9 +259,11 @@ async def duplicate_key_handler(_, exc: DuplicateKeyError):
 from routers import files as files_router  # noqa: E402
 from routers import home as home_router  # noqa: E402
 from routers import me as me_router  # noqa: E402
+from routers import cash_bank as cash_bank_router  # noqa: E402
 app.include_router(files_router.router)
 app.include_router(home_router.router)
 app.include_router(me_router.router)
+app.include_router(cash_bank_router.router)
 app.include_router(auth.router)
 app.include_router(loyalty.router)
 app.include_router(rewards.router)

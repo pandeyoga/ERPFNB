@@ -87,7 +87,8 @@ Tes baru yang tanpa jaringan/DB → tambahkan ke daftar CI.
   tests/test_ai_finance.py tests/test_ai_purchasing_audit.py tests/test_menu_recipe.py tests/test_ai_steward.py
   tests/test_ai_knowledge.py tests/test_ai_automations.py tests/test_ai_quality.py tests/test_ai_action_coverage.py
   tests/test_ai_reconcile.py tests/test_ai_auditor_more.py tests/test_ai_domain.py tests/test_smart_import_records.py
-  tests/test_scheduler_lock.py tests/test_seed_production.py tests/test_home.py tests/test_self_service.py`
+  tests/test_scheduler_lock.py tests/test_seed_production.py tests/test_home.py tests/test_self_service.py
+  tests/test_cash_bank.py`
   (tanpa jaringan).
 
 ## Backend

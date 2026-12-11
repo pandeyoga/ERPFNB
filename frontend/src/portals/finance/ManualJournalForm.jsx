@@ -11,6 +11,7 @@ import SimpleSelect from "@/components/shared/SimpleSelect";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { Checkbox } from "@/components/ui/checkbox";
 import { InlineHelp } from "@/components/shared/InlineHelp";
 import ForecastGuardBanner from "@/components/shared/ForecastGuardBanner";
 import AICategorizeChip from "@/components/shared/AICategorizeChip";
@@ -44,6 +45,7 @@ export default function ManualJournalForm() {
   const [form, setForm] = useState({
     entry_date: todayJakartaISO(),
     description: "",
+    auto_reverse: false,
     lines: [blankLine(), blankLine()],
   });
 
@@ -155,6 +157,7 @@ export default function ManualJournalForm() {
       const payload = {
         entry_date: form.entry_date,
         description: finalDesc,
+        auto_reverse: form.auto_reverse,
         lines: form.lines.map(l => ({
           coa_id: l.coa_id,
           dr: Number(l.dr || 0),
@@ -166,7 +169,7 @@ export default function ManualJournalForm() {
       };
       const res = await api.post("/finance/journals/manual", payload);
       const je = unwrap(res);
-      toast.success(`JE ${je.doc_no} dibuat`);
+      toast.success(je.reversal_doc_no ? `JE ${je.doc_no} dibuat · pembalik ${je.reversal_doc_no} tgl 1 bulan berikut` : `JE ${je.doc_no} dibuat`);
       navigate(`/finance/journals/${je.id}`);
     } catch (e) {
       toast.error(e.response?.data?.errors?.[0]?.message || "Gagal post manual JE");
@@ -191,6 +194,7 @@ export default function ManualJournalForm() {
     setForm({
       entry_date: aiResult.entry_date || todayJakartaISO(),
       description: aiResult.description || "",
+      auto_reverse: false,
       lines: newLines.length > 0 ? newLines : form.lines,
     });
 
@@ -202,8 +206,8 @@ export default function ManualJournalForm() {
       <div data-testid="mje-header">
         <PageHeader
           icon={PenSquare}
-          title="Manual Journal"
-          subtitle="Input journal entry manual (reklasifikasi, koreksi, akrual). Total debit harus sama dengan kredit."
+          title="Buat Jurnal"
+          subtitle="Jurnal manual (reklasifikasi, koreksi, akrual). Total debit harus sama dengan kredit."
           actions={
             <>
               <InlineHelp id="je-dr-cr" placement="bottom-start" />
@@ -260,6 +264,17 @@ export default function ManualJournalForm() {
                 });
               }}
             />
+          </div>
+        </div>
+        <div className="md:col-span-3 flex items-start gap-2">
+          <Checkbox id="mje-auto-reverse" checked={form.auto_reverse}
+            onCheckedChange={(v) => setForm(f => ({ ...f, auto_reverse: v === true }))}
+            data-testid="mje-auto-reverse" />
+          <div className="space-y-0.5">
+            <Label htmlFor="mje-auto-reverse" className="text-sm font-medium">Jurnal pembalik otomatis</Label>
+            <p className="text-xs text-muted-foreground">
+              Untuk akrual/estimasi: jurnal dibalik otomatis pada tanggal 1 bulan berikutnya.
+            </p>
           </div>
         </div>
       </div>

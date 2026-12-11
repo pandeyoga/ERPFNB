@@ -22,7 +22,7 @@ import PageHeader from "@/components/shared/PageHeader";
 import CompactStatCard from "@/components/shared/CompactStatCard";
 import EmptyState from "@/components/shared/EmptyState";
 
-const BACK_PATH = "/finance/payments-hub?tab=run-templates";
+const BACK_PATH = "/finance/ap?tab=run-templates";
 
 export default function PaymentRunTemplateDetail() {
   const { id } = useParams();

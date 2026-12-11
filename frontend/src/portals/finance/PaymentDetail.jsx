@@ -21,7 +21,7 @@ import { fmtRp, fmtDate, fmtDateTime, todayJakartaISO } from "@/lib/format";
 import { toast } from "sonner";
 import KeyFacts from "@/components/shared/KeyFacts";
 
-const BACK_PATH = "/finance/payments-hub?tab=payments";
+const BACK_PATH = "/finance/ap?tab=payments";
 
 export default function PaymentDetail() {
   const { id } = useParams();

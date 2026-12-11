@@ -104,8 +104,8 @@ export default function JournalList() {
         onPosted={() => qc.invalidateQueries({ queryKey: ["/finance/journals"] })} />
       <PageHeader
         icon={BookOpenCheck}
-        title="Journals"
-        subtitle="Semua journal entry — otomatis dari operasional maupun manual. Klik baris untuk melihat baris jurnal."
+        title="Jurnal"
+        subtitle="Semua journal entry — otomatis dari operasional, voucher kas/bank, maupun manual. Klik baris untuk melihat baris jurnal."
         actions={
           <>
             <Button
@@ -121,11 +121,13 @@ export default function JournalList() {
                 <ScanText className="h-4 w-4" /> Dari foto struk
               </Button>
             )}
-            <Button asChild data-testid="je-new">
-              <Link to="/finance/manual-journal">
-                <Plus className="h-4 w-4" /> Buat Manual Journal
-              </Link>
-            </Button>
+            {can("finance.journal_entry.create") && (
+              <Button asChild data-testid="je-new">
+                <Link to="/finance/manual-journal">
+                  <Plus className="h-4 w-4" /> Buat Jurnal
+                </Link>
+              </Button>
+            )}
           </>
         }
       />
