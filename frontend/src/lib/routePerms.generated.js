@@ -135,6 +135,10 @@ export const ROUTE_PERMS = {
   "/finance/coa": [
     "finance.journal_entry.read"
   ],
+  "/finance/gl-mapping": [
+    "finance.coa.manage",
+    "finance.journal_entry.read"
+  ],
   "/finance/journals": [
     "finance.journal_entry"
   ],

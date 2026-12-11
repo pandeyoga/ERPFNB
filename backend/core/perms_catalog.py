@@ -109,6 +109,8 @@ PERMISSIONS_CATALOG: list[dict] = [
     {"code": "finance.voucher.create", "category": "Finance", "label": "Buat voucher kas/bank & pemindahan dana"},
     {"code": "finance.voucher.approve", "category": "Finance", "label": "Setujui voucher kas/bank (s.d. ambang)"},
     {"code": "finance.voucher.approve_high", "category": "Finance", "label": "Setujui voucher kas/bank di atas ambang"},
+    # Buku Besar (audit 30 Nov F3b)
+    {"code": "finance.coa.manage", "category": "Finance", "label": "Kelola Chart of Accounts & pemetaan akun"},
 
     # HR
     {"code": "hr.advance.read", "category": "HR", "label": "Read advances"},

@@ -469,10 +469,39 @@ const financeCOATour = {
       placement: "top",
     },
     {
-      target: "[data-testid='coa-edit-link']",
-      title: "Edit COA",
-      content: "Untuk tambah atau edit akun COA, klik link **Edit di Master Data**. Perubahan COA harus dikonsultasikan dengan Finance Manager — salah COA bisa merusak laporan.",
+      target: "[data-testid='coa-glmap-link']",
+      title: "Kelola akun & pemetaan",
+      content: "Finance Manager bisa **Tambah Akun** / **Ubah** langsung di sini. Akun yang dipakai **jurnal otomatis** (kas, penjualan, PPN, payroll…) diatur di **Pemetaan Akun**.",
       placement: "bottom",
+      variant: "tip",
+    },
+  ],
+};
+
+// ─── Pemetaan Akun (audit 30 Nov F3b) ─────────────────────────────
+const financeGLMappingTour = {
+  name: "Pemetaan Akun",
+  description: "Akun COA yang dipakai jurnal otomatis — status, validasi & isi otomatis.",
+  steps: [
+    {
+      target: "[data-testid='gl-mapping-page']",
+      title: "Pemetaan Akun",
+      content: "Jurnal otomatis dari penjualan, pembelian, payroll, kas & bank, dan pajak memakai akun yang dipetakan di sini.",
+      placement: "center",
+      disableBeacon: true,
+      variant: "hero",
+    },
+    {
+      target: "[data-testid='glmap-kpi']",
+      title: "Status pemetaan",
+      content: "**Wajib belum diisi** atau **Bermasalah** (akun header/nonaktif/jenis salah) membuat jurnal otomatis gagal — perbaiki dulu.",
+      placement: "bottom",
+    },
+    {
+      target: "[data-testid='glmap-group-kas-bank']",
+      title: "Pilih akun",
+      content: "Pilih akun untuk tiap kegunaan — hanya akun dengan **jenis yang cocok** yang ditawarkan. **Isi Otomatis** mengisi yang kosong dari kode COA standar.",
+      placement: "top",
       variant: "tip",
     },
   ],
@@ -958,6 +987,7 @@ export {
   financePeriodClosingHubTour,
   financePaymentsHubTour,
   financeCashBankTour,
+  financeGLMappingTour,
   financeReportsHubTour,
   financeTaxHubTour,
   financeBudgetHubTour,

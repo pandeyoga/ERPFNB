@@ -68,11 +68,14 @@ def _mask(entity: str, doc: dict, user: dict) -> dict:
 
 
 # Karyawan dikelola di modul SDM (audit 30 Nov F2): HR (hr.write) boleh menulis entitas employees saja.
-_WRITE_DEP = require_any_perm("admin.master_data.manage", "hr.write")
+_WRITE_DEP = require_any_perm("admin.master_data.manage", "hr.write", "finance.coa.manage")
 
 
 def _guard_write(entity: str, user: dict) -> None:
+    """Admin data master boleh semua; HR (`hr.write`) hanya karyawan; Finance (`finance.coa.manage`) hanya COA."""
     if entity == "employees" and _can(user, ("hr.write",)):
+        return
+    if entity in ("chart-of-accounts", "coa") and _can(user, ("finance.coa.manage",)):
         return
     if not _can(user, ("admin.master_data.manage",)):
         raise ForbiddenError(f"Tidak punya akses ubah {entity}", code="INSUFFICIENT_PERMISSION")

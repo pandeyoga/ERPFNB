@@ -62,6 +62,7 @@ export const financeNav = {
         // Jurnal + buat jurnal (manual, auto-reverse) dalam satu menu — dulu "Journals" & "Manual Journal" terpisah.
         { id: "journals", name: "Jurnal", path: "/finance/journals", matchPaths: ["/finance/manual-journal"] },
         { id: "coa", name: "Chart of Accounts", path: "/finance/coa" },
+        { id: "gl-mapping", name: "Pemetaan Akun", path: "/finance/gl-mapping" },
       ],
     },
     {

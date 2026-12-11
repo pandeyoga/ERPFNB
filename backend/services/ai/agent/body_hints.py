@@ -82,6 +82,10 @@ BODY_HINTS: dict[str, str] = {
     "POST /api/finance/cash-bank/transfers/{tid}/approve": '{"note": "<opsional>"}',
     "POST /api/finance/cash-bank/transfers/{tid}/reject": '{"reason": "<wajib>"}',
     "POST /api/finance/cash-bank/transfers/{tid}/void": '{"reason": "<wajib>"} — yang sudah terposting dibalik dengan jurnal pembalik',
+    "PUT /api/finance/gl-mapping": (
+        '{"mapping": {"<kunci mis. cash_on_hand / output_vat>": "<coa_id akun postable>"}} — lihat GET /api/finance/gl-mapping'
+        ' untuk daftar kunci & jenis akun yang diterima'),
+    "POST /api/finance/gl-mapping/autofill": '{"apply": true} — false = pratinjau saja',
     "POST /api/finance/cash-bank/accounts": (
         '{"code": "", "name": "", "type": "bank|cash|petty_cash|ewallet", "bank": "", "account_number": "",'
         ' "account_holder": "", "gl_account_id": "<akun aset>", "outlet_id": null, "currency": "IDR"}'),

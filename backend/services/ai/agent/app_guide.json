@@ -415,6 +415,19 @@
    ]
   },
   {
+   "label": "Pemetaan Akun",
+   "path": "/finance/gl-mapping",
+   "perms": [
+    "finance.coa.manage",
+    "finance.journal_entry.read"
+   ],
+   "portal": "Keuangan",
+   "section": "Buku Besar",
+   "tours": [
+    "finance-gl-mapping"
+   ]
+  },
+  {
    "label": "Fixed Assets",
    "path": "/finance/assets",
    "perms": [
@@ -1125,6 +1138,10 @@
    "finance.voucher"
   ],
   "/finance/coa": [
+   "finance.journal_entry.read"
+  ],
+  "/finance/gl-mapping": [
+   "finance.coa.manage",
    "finance.journal_entry.read"
   ],
   "/finance/journals": [
@@ -2902,8 +2919,8 @@
      "title": "Struktur COA"
     },
     {
-     "content": "Untuk tambah atau edit akun COA, klik link Edit di Master Data. Perubahan COA harus dikonsultasikan dengan Finance Manager — salah COA bisa merusak laporan.",
-     "title": "Edit COA"
+     "content": "Finance Manager bisa Tambah Akun / Ubah langsung di sini. Akun yang dipakai jurnal otomatis (kas, penjualan, PPN, payroll…) diatur di Pemetaan Akun.",
+     "title": "Kelola akun & pemetaan"
     }
    ]
   },
@@ -3057,6 +3074,25 @@
     {
      "content": "Cocokkan mutasi bank dengan jurnal (bisa otomatis dengan AI).",
      "title": "Bank reconciliation"
+    }
+   ]
+  },
+  {
+   "description": "Akun COA yang dipakai jurnal otomatis — status, validasi & isi otomatis.",
+   "id": "finance-gl-mapping",
+   "name": "Pemetaan Akun",
+   "steps": [
+    {
+     "content": "Jurnal otomatis dari penjualan, pembelian, payroll, kas & bank, dan pajak memakai akun yang dipetakan di sini.",
+     "title": "Pemetaan Akun"
+    },
+    {
+     "content": "Wajib belum diisi atau Bermasalah (akun header/nonaktif/jenis salah) membuat jurnal otomatis gagal — perbaiki dulu.",
+     "title": "Status pemetaan"
+    },
+    {
+     "content": "Pilih akun untuk tiap kegunaan — hanya akun dengan jenis yang cocok yang ditawarkan. Isi Otomatis mengisi yang kosong dari kode COA standar.",
+     "title": "Pilih akun"
     }
    ]
   },

@@ -190,8 +190,12 @@ posting → jurnal pembalik; **Bayar Reimburse** (reimburse disetujui → vouche
 **Hutang (AP)** `/finance/ap`, **Kas & Bank**, **Piutang (AR)** `/finance/ar` (`/finance/payments-hub?tab=…` tetap
 diarahkan). Menu Keuangan per §3.2 (Ringkasan · Kas & Bank · Piutang · Hutang · Penjualan · Buku Besar · Aset & Anggaran ·
 Pajak · Tutup Buku · Laporan); **Jurnal** satu menu (Buat Jurnal dari daftar jurnal) + opsi **jurnal pembalik otomatis**
-tanggal 1 bulan berikut. Berikutnya: F3b Pemetaan Akun & COA di Finance, F3c refund/credit note/retur, F3d jurnal
-berulang & aturan rekonsiliasi.
+tanggal 1 bulan berikut. **F3b (11 Des 2026):** **Pemetaan Akun** `/finance/gl-mapping` (API `/api/finance/gl-mapping`,
+`services/gl_mapping_admin.py`): 48 kunci jurnal otomatis berlabel per kelompok, status terpetakan/belum diisi/bermasalah,
+validasi (akun ada, bisa diposting, aktif, jenis cocok), simpan mempertahankan akun khusus per toko, **Isi Otomatis** dari
+kode COA standar; **COA dikelola di Keuangan** (Tambah/Ubah Akun, izin `finance.coa.manage` → Finance Manager; server
+mengunci jenis/saldo normal akun yang sudah berjurnal). Berikutnya: F3c refund/credit note/retur, F3d jurnal berulang &
+aturan rekonsiliasi.
 
 Tiap fase: tes backend & e2e di CI, audit UI (`ux_audit`, `audit_tours`, `audit_ui_ia`), deploy ke VPS lewat
 `install.sh`.
