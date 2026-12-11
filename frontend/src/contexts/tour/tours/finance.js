@@ -700,6 +700,29 @@ const financePaymentsHubTour = {
 };
 
 // ─── Kas & Bank (audit 30 Nov F3a) ────────────────────────────────────
+// ─── Nota & Refund (F3c) ─────────────────────────────────────────
+const financeRefundsTour = {
+  name: "Nota & Refund",
+  description: "Credit note pelanggan, retur & debit note supplier, refund penjualan toko.",
+  steps: [
+    {
+      target: "[data-testid='credit-notes-page']",
+      title: "Nota & Refund",
+      content: "Satu alur untuk **credit note pelanggan** (Piutang), **retur & debit note supplier** (Hutang), dan **refund penjualan toko** (Penjualan). Nomor otomatis: CN-, DN-, RFD-.",
+      placement: "center",
+      disableBeacon: true,
+      variant: "hero",
+    },
+    {
+      target: "[data-testid='credit-notes-toolbar']",
+      title: "Persetujuan",
+      content: "**Potong tagihan** mengurangi sisa piutang/hutang; **Refund** mengeluarkan/menerima uang lewat rekening Kas & Bank. Di atas ambang perlu **Finance Manager**; disetujui → jurnal otomatis, retur barang mengurangi stok.",
+      placement: "bottom",
+      variant: "tip",
+    },
+  ],
+};
+
 const financeCashBankTour = {
   name: "Kas & Bank",
   description: "Rekening, voucher BKM/BKK/BBM/BBK, pemindahan dana, rekonsiliasi bank & posisi kas.",
@@ -988,6 +1011,7 @@ export {
   financePaymentsHubTour,
   financeCashBankTour,
   financeGLMappingTour,
+  financeRefundsTour,
   financeReportsHubTour,
   financeTaxHubTour,
   financeBudgetHubTour,

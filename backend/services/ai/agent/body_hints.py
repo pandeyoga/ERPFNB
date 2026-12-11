@@ -85,6 +85,17 @@ BODY_HINTS: dict[str, str] = {
     "PUT /api/finance/gl-mapping": (
         '{"mapping": {"<kunci mis. cash_on_hand / output_vat>": "<coa_id akun postable>"}} — lihat GET /api/finance/gl-mapping'
         ' untuk daftar kunci & jenis akun yang diterima'),
+    # ---- Nota & Refund (F3c) ----
+    "POST /api/finance/credit-notes": (
+        '{"kind": "ar_credit_note|ap_debit_note|sales_refund", "reason": "<wajib>", "date": "YYYY-MM-DD",'
+        ' "settlement": "offset|refund", "amount": 0, "refund_account_id": "<rekening Kas & Bank, wajib bila refund>",'
+        ' "invoice_id": "<ar_credit_note>", "ap_id": "<ap_debit_note>", "lines": [{"line_index": 0, "qty": 0}],'
+        ' "outlet_id": "<sales_refund>", "daily_sales_id": "<opsional>", "tax_amount": 0, "post_now": false}'
+        ' — cari dokumen sumber lewat GET /api/finance/credit-notes/sources?kind=…; debit note dengan lines = retur'
+        ' barang (nominal dihitung dari GR), tanpa lines = koreksi harga (isi amount).'),
+    "POST /api/finance/credit-notes/{nid}/approve": '{"note": "<opsional>"}',
+    "POST /api/finance/credit-notes/{nid}/reject": '{"reason": "<wajib>"}',
+    "POST /api/finance/credit-notes/{nid}/void": '{"reason": "<wajib>"} — yang terposting dibalik jurnalnya, saldo & stok dikembalikan',
     "POST /api/finance/gl-mapping/autofill": '{"apply": true} — false = pratinjau saja',
     "POST /api/finance/cash-bank/accounts": (
         '{"code": "", "name": "", "type": "bank|cash|petty_cash|ewallet", "bank": "", "account_number": "",'

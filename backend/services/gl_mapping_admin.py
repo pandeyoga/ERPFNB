@@ -32,6 +32,7 @@ CATALOG: list[tuple[str, str, str, tuple[str, ...], bool, bool]] = [
     ("revenue_beverage", "Pendapatan minuman", "Penjualan & Piutang", ("revenue",), True, False),
     ("revenue_other", "Pendapatan lain-lain", "Penjualan & Piutang", ("revenue",), True, False),
     ("discount_expense", "Diskon penjualan", "Penjualan & Piutang", ("revenue", "expense"), True, False),
+    ("sales_returns", "Retur & refund penjualan / credit note", "Penjualan & Piutang", ("revenue", "expense"), True, False),
     ("service_charge_liability", "Service charge (kewajiban ke karyawan)", "Penjualan & Piutang", ("liability",), True, False),
     ("voucher_liability", "Kewajiban voucher terjual", "Penjualan & Piutang", ("liability",), True, False),
     ("voucher_breakage_income", "Pendapatan voucher kedaluwarsa", "Penjualan & Piutang", ("revenue",), False, False),

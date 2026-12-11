@@ -72,6 +72,8 @@ _PAYROLL_ACCOUNTS = [
     ("platform_commission", "5431", "Komisi Platform Delivery", "expense", "Dr", "5400"),
     ("bank_charges", "5432", "Biaya Administrasi Bank", "expense", "Dr", "5400"),
     ("interest_income", "4031", "Pendapatan Bunga Bank", "revenue", "Cr", "4000"),
+    # F3c: retur/refund penjualan & credit note pelanggan (kontra-pendapatan, saldo normal debit)
+    ("sales_returns", "4091", "Retur & Refund Penjualan", "revenue", "Dr", "4000"),
 ]
 
 

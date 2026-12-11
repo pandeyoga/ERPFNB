@@ -17,6 +17,7 @@ import ManualJournalForm from "./ManualJournalForm";
 import ReconciliationPage from "./ReconciliationPage";
 import COABrowser from "./COABrowser";
 import GLMapping from "./GLMapping";
+import { SalesRefunds } from "./CreditNotes";
 import PeriodClosingWizard from "./PeriodClosingWizard";
 import VendorScorecard from "./VendorScorecard";
 import PaymentForm from "./PaymentForm";
@@ -45,6 +46,7 @@ export default function FinancePortal() {
       <Routes>
         <Route index element={<FinanceHome />} />
       <Route path="validation" element={g("finance.sales.validate", <ValidationQueue />)} />
+      <Route path="sales-refunds" element={g(["finance.refund.read", "finance.refund.create"], <SalesRefunds />)} />
       {/* Payments Hub — all payment sub-pages in one tabbed workspace */}
       {/* Hub Payments dipecah per area (audit 30 Nov F3a): Hutang · Kas & Bank · Piutang */}
       <Route path="ap" element={g(["finance.payment", "finance.ap.read"], <FinancePaymentsHub area="ap" />)} />

@@ -11,7 +11,7 @@ import { canOpenPath } from "@/lib/unifiedNav";
 import {
   Inbox, RefreshCw, ShoppingCart, Package, Sliders, Wallet,
   ClipboardCheck, Sparkles, AlertTriangle, ShoppingBag,
-  Check, X, ChevronRight, CalendarDays, CreditCard, ArrowLeftRight, PiggyBank, FileText, Receipt, Clock,
+  Check, X, ChevronRight, CalendarDays, CreditCard, ArrowLeftRight, PiggyBank, FileText, Receipt, Clock, Undo2,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import api, { unwrap } from "@/lib/api";
@@ -47,6 +47,7 @@ const ENTITY_ICONS = {
   overtime:          Clock,
   cash_voucher:      FileText,
   fund_transfer:     ArrowLeftRight,
+  credit_note:       Undo2,
   payment_request:   CreditCard,
   stock_transfer:    ArrowLeftRight,
   budget:            PiggyBank,

@@ -4,7 +4,8 @@
  *   - area "ap"   → /finance/ap        Hutang: AP aging, payments, payment runs, run templates
  *   - area "cash" → /finance/cash-bank Kas & Bank: rekening, voucher BKM/BKK/BBM/BBK, pemindahan dana,
  *                                       rekonsiliasi bank, posisi kas
- *   - area "ar"   → /finance/ar        Piutang: AR invoices, deposit reservasi
+ *   - area "ar"   → /finance/ar        Piutang: AR invoices, credit note & refund (F3c), deposit reservasi
+ *   (Hutang juga memuat Retur & debit note — F3c)
  * `/finance/payments-hub?tab=X` tetap berfungsi (redirect ke area pemilik tab, lihat PaymentsHubRedirect).
  *
  * Archetype "hub_with_tabs": PageHeader hub (satu-satunya <h1>) → Tabs → tiap tab merender halaman `embedded`.
@@ -13,7 +14,7 @@ import { useState, useEffect } from "react";
 import { Navigate, useSearchParams } from "react-router-dom";
 import {
   Receipt, Banknote, Layers, ClipboardList, Landmark, FileSpreadsheet, CalendarCheck, Wallet, CreditCard,
-  FileText, ArrowLeftRight, Building2,
+  FileText, ArrowLeftRight, Building2, FileMinus, RotateCcw,
 } from "lucide-react";
 import HubTabs from "@/components/shared/HubTabs";
 import PageHeader, { HubHeaderProvider } from "@/components/shared/PageHeader";
@@ -31,19 +32,22 @@ import CashPosition from "./CashPosition";
 import CashBankAccounts from "./CashBankAccounts";
 import CashVouchers from "./CashVouchers";
 import FundTransfers from "./FundTransfers";
+import { ARCreditNotes, APDebitNotes } from "./CreditNotes";
 
 const CASH_BANK_PERMS = ["finance.cash_bank.read", "finance.voucher"];
+const REFUND_PERMS = ["finance.refund.read", "finance.refund.create"];
 
 // perm = izin route lama tab tersebut; group: true = tab tingkat Group (tidak mengikuti konteks brand/toko).
 export const AREAS = {
   ap: {
     path: "/finance/ap", title: "Hutang (AP)", icon: CreditCard, testId: "finance-payments-hub", defaultTab: "payments",
-    subtitle: "Umur hutang, pembayaran ke vendor & pihak lain, dan payment run terjadwal.",
+    subtitle: "Umur hutang, pembayaran ke vendor & pihak lain, payment run terjadwal, serta retur & debit note.",
     tabs: [
       { id: "ap-aging",      label: "AP aging",      icon: Receipt,       component: APAging,                perm: "finance.ap.read", group: true },
       { id: "payments",      label: "Payments",      icon: Banknote,      component: PaymentList,            perm: "finance.payment", group: true },
       { id: "payment-runs",  label: "Payment runs",  icon: Layers,        component: PaymentRunList,         perm: "finance.payment", group: true },
       { id: "run-templates", label: "Run templates", icon: ClipboardList, component: PaymentRunTemplateList, perm: "finance.payment", group: true },
+      { id: "debit-notes",   label: "Retur & debit note", icon: RotateCcw, component: APDebitNotes,         perm: REFUND_PERMS, group: true },
     ],
   },
   cash: {
@@ -59,9 +63,10 @@ export const AREAS = {
   },
   ar: {
     path: "/finance/ar", title: "Piutang (AR)", icon: FileSpreadsheet, testId: "finance-ar-hub", defaultTab: "ar-invoices",
-    subtitle: "Invoice ke customer, penerimaan, dan deposit reservasi.",
+    subtitle: "Invoice ke customer, penerimaan, credit note & refund, dan deposit reservasi.",
     tabs: [
       { id: "ar-invoices", label: "AR invoices",          icon: FileSpreadsheet, component: ARInvoiceList,       perm: "finance.ar", group: true },
+      { id: "credit-notes", label: "Credit note & refund", icon: FileMinus,      component: ARCreditNotes,       perm: REFUND_PERMS, group: true },
       { id: "deposits",    label: "Reservation deposits", icon: CalendarCheck,   component: ReservationDeposits, perm: "finance.ar" },
     ],
   },

@@ -60,6 +60,10 @@ DEDICATED_SERIES = [
     {"code": "BBM", "prefix": "BBM", "format": "BBM-{YY}{MM}-{0000}", "padding": 4, "reset": "monthly"},
     {"code": "BBK", "prefix": "BBK", "format": "BBK-{YY}{MM}-{0000}", "padding": 4, "reset": "monthly"},
     {"code": "TRF", "prefix": "TRF", "format": "TRF-{YY}{MM}-{0000}", "padding": 4, "reset": "monthly"},
+    # Nota & refund (F3c): credit note AR, debit note/retur AP, refund penjualan toko
+    {"code": "CN", "prefix": "CN", "format": "CN-{YY}{MM}-{0000}", "padding": 4, "reset": "monthly"},
+    {"code": "DN", "prefix": "DN", "format": "DN-{YY}{MM}-{0000}", "padding": 4, "reset": "monthly"},
+    {"code": "RFD", "prefix": "RFD", "format": "RFD-{YY}{MM}-{0000}", "padding": 4, "reset": "monthly"},
 ]
 
 

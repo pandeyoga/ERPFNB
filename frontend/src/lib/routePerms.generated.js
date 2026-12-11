@@ -175,6 +175,10 @@ export const ROUTE_PERMS = {
   "/finance/reports": [
     "finance.report"
   ],
+  "/finance/sales-refunds": [
+    "finance.refund.create",
+    "finance.refund.read"
+  ],
   "/finance/tax": [
     "finance.journal_entry",
     "finance.report"

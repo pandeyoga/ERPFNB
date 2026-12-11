@@ -111,6 +111,9 @@ PERMISSIONS_CATALOG: list[dict] = [
     {"code": "finance.voucher.approve_high", "category": "Finance", "label": "Setujui voucher kas/bank di atas ambang"},
     # Buku Besar (audit 30 Nov F3b)
     {"code": "finance.coa.manage", "category": "Finance", "label": "Kelola Chart of Accounts & pemetaan akun"},
+    # Nota & Refund (audit 30 Nov F3c) — persetujuan memakai izin voucher (ambang yang sama)
+    {"code": "finance.refund.read", "category": "Finance", "label": "Lihat credit note, debit note & refund"},
+    {"code": "finance.refund.create", "category": "Finance", "label": "Buat credit note, retur/debit note & refund"},
 
     # HR
     {"code": "hr.advance.read", "category": "HR", "label": "Read advances"},

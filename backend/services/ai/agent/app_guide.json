@@ -391,6 +391,19 @@
    ]
   },
   {
+   "label": "Refund penjualan",
+   "path": "/finance/sales-refunds",
+   "perms": [
+    "finance.refund.create",
+    "finance.refund.read"
+   ],
+   "portal": "Keuangan",
+   "section": "Penjualan",
+   "tours": [
+    "finance-refunds"
+   ]
+  },
+  {
    "label": "Jurnal",
    "path": "/finance/journals",
    "perms": [
@@ -1179,6 +1192,10 @@
   ],
   "/finance/reports": [
    "finance.report"
+  ],
+  "/finance/sales-refunds": [
+   "finance.refund.create",
+   "finance.refund.read"
   ],
   "/finance/tax": [
    "finance.journal_entry",
@@ -3093,6 +3110,21 @@
     {
      "content": "Pilih akun untuk tiap kegunaan — hanya akun dengan jenis yang cocok yang ditawarkan. Isi Otomatis mengisi yang kosong dari kode COA standar.",
      "title": "Pilih akun"
+    }
+   ]
+  },
+  {
+   "description": "Credit note pelanggan, retur & debit note supplier, refund penjualan toko.",
+   "id": "finance-refunds",
+   "name": "Nota & Refund",
+   "steps": [
+    {
+     "content": "Satu alur untuk credit note pelanggan (Piutang), retur & debit note supplier (Hutang), dan refund penjualan toko (Penjualan). Nomor otomatis: CN-, DN-, RFD-.",
+     "title": "Nota & Refund"
+    },
+    {
+     "content": "Potong tagihan mengurangi sisa piutang/hutang; Refund mengeluarkan/menerima uang lewat rekening Kas & Bank. Di atas ambang perlu Finance Manager; disetujui → jurnal otomatis, retur barang mengurangi stok.",
+     "title": "Persetujuan"
     }
    ]
   },

@@ -37,6 +37,7 @@ export const APPROVAL_ENTITY_LABELS = {
   overtime: "Lembur",
   cash_voucher: "Voucher Kas/Bank",
   fund_transfer: "Pemindahan Dana",
+  credit_note: "Nota & Refund",
 };
 
 const EMPTY_FORM = { delegate_id: "", entity_types: [], reason: "", from_date: "", to_date: "" };

@@ -52,6 +52,7 @@ export const financeNav = {
       icon: ClipboardCheck,
       items: [
         { id: "validation", name: "Sales Validation", path: "/finance/validation" },
+        { id: "sales-refunds", name: "Refund penjualan", path: "/finance/sales-refunds" },
       ],
     },
     {

@@ -194,8 +194,15 @@ tanggal 1 bulan berikut. **F3b (11 Des 2026):** **Pemetaan Akun** `/finance/gl-m
 `services/gl_mapping_admin.py`): 48 kunci jurnal otomatis berlabel per kelompok, status terpetakan/belum diisi/bermasalah,
 validasi (akun ada, bisa diposting, aktif, jenis cocok), simpan mempertahankan akun khusus per toko, **Isi Otomatis** dari
 kode COA standar; **COA dikelola di Keuangan** (Tambah/Ubah Akun, izin `finance.coa.manage` → Finance Manager; server
-mengunci jenis/saldo normal akun yang sudah berjurnal). Berikutnya: F3c refund/credit note/retur, F3d jurnal berulang &
-aturan rekonsiliasi.
+mengunci jenis/saldo normal akun yang sudah berjurnal). **F3c (11 Des 2026):** **Nota & Refund** (API
+`/api/finance/credit-notes`, `services/credit_note_service.py`, koleksi `credit_notes`): **credit note pelanggan** CN-
+(Piutang › Credit note & refund — potong tagihan atau refund uang atas invoice terbayar), **retur & debit note supplier**
+DN- (Hutang › Retur & debit note — retur barang per baris GR dengan stok keluar `return_to_vendor`, atau koreksi harga;
+potong hutang atau **refund dari supplier** ke rekening), **refund penjualan toko** RFD- (Penjualan › Refund penjualan
+`/finance/sales-refunds` — tunai/QRIS/kartu/marketplace, membalik pendapatan + PB1/PPN). Akun baru `sales_returns` (4091
+Retur & Refund Penjualan) di Pemetaan Akun; persetujuan memakai ambang voucher (K6) & masuk Pusat Persetujuan; batal =
+jurnal pembalik + saldo invoice/hutang & stok dikembalikan; sisa hutang GR untuk pembayaran ikut berkurang. Deposit
+reservasi sudah punya refund sendiri. Berikutnya: F3d jurnal berulang & aturan rekonsiliasi.
 
 Tiap fase: tes backend & e2e di CI, audit UI (`ux_audit`, `audit_tours`, `audit_ui_ia`), deploy ke VPS lewat
 `install.sh`.

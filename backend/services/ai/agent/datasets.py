@@ -228,6 +228,12 @@ DATASETS: dict[str, Dataset] = {d.id: d for d in [
         "from_account_name": F("from_account_name", label="Dari"), "to_account_name": F("to_account_name", label="Ke"),
         "amount": F("amount", "num", "Nominal"), "fee": F("fee", "num", "Biaya"), "status": F("status"),
     }, "", "date"),
+    Dataset("credit_notes", "Credit note, retur/debit note & refund penjualan", "credit_notes", ["finance.refund.read", "finance.refund.create"], {
+        "date": F("date", "date", "Tanggal"), "doc_no": F("doc_no", label="No. dokumen"), "kind": F("kind", label="Jenis"),
+        "settlement": F("settlement", label="Penyelesaian"), "counterparty": F("counterparty", label="Pihak"),
+        "reason": F("reason", label="Alasan"), "total": F("total", "num", "Nominal"), "tax_amount": F("tax_amount", "num", "Pajak"),
+        "outlet_id": _o(), "status": F("status"),
+    }, "Retur & refund: kind ar_credit_note (CN), ap_debit_note (DN), sales_refund (RFD).", "date", "outlet_id"),
     Dataset("payroll", "Payroll per karyawan per periode", "payroll_cycles", ["hr.payroll.read"], {
         "period": F("period", label="Periode"), "payroll_date": F("payroll_date", "date", "Tanggal payroll"),
         "outlet_id": _o(), "status": F("status"), "employee_id": F("employees.employee_id", "str", "Karyawan", "employees"),

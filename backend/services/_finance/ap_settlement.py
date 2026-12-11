@@ -42,7 +42,8 @@ async def apply_gr_payment(db, *, gr_id: str, amount: float, payment_ref: str | 
         await db.goods_receipts.update_one({"id": gr_id}, {"$inc": {"paid_amount": amount}, "$set": {"updated_at": now}})
         gr = await db.goods_receipts.find_one({"id": gr_id})
         paid = round(float(gr.get("paid_amount", 0) or 0), 2)
-        status = "paid" if paid >= float(gr.get("grand_total", 0) or 0) - 0.01 else "partial"
+        credited = float(gr.get("credited_amount", 0) or 0)  # F3c: debit note yang memotong hutang
+        status = "paid" if paid + credited >= float(gr.get("grand_total", 0) or 0) - 0.01 else "partial"
         await db.goods_receipts.update_one({"id": gr_id}, {"$set": {
             "paid_amount": paid, "payment_status": status,
             "paid_at": now if status == "paid" else gr.get("paid_at")}})

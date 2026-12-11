@@ -106,6 +106,17 @@ ENTITY_QUERY_PROFILES = {
         "link": lambda d: "/finance/cash-bank?tab=transfers",
         "secondary": "from_account_id",
     },
+    # Nota & Refund (audit 30 Nov F3c) — CN / DN / RFD
+    "credit_note": {
+        "collection": "credit_notes",
+        "statuses": ["submitted"],
+        "status_field": "status",
+        "amount_label": "Nominal",
+        "describe": lambda d: f"{d.get('doc_no')} · {d.get('counterparty') or d.get('reason') or ''}".rstrip(" ·"),
+        "link": lambda d: {"ar_credit_note": "/finance/ar?tab=credit-notes", "ap_debit_note": "/finance/ap?tab=debit-notes"}
+                          .get(d.get("kind"), "/finance/sales-refunds"),
+        "secondary": "outlet_id",
+    },
     "leave_request": {
         "collection": "leave_requests",
         "statuses": ["submitted", "awaiting_approval"],
@@ -263,6 +274,7 @@ _ENTITY_LABEL = {
     "overtime":          "Lembur",
     "cash_voucher":      "Voucher Kas/Bank",
     "fund_transfer":     "Pemindahan Dana",
+    "credit_note":       "Nota & Refund",
     "stock_transfer":    "Stock Transfer",
     "ar_invoice":        "AR Invoice",
 }
@@ -281,6 +293,7 @@ def _default_required_perms(entity_type: str) -> list[str]:
         "overtime":         ["hr.overtime.approve"],
         "cash_voucher":     ["finance.voucher.approve", "finance.voucher.approve_high"],
         "fund_transfer":    ["finance.voucher.approve", "finance.voucher.approve_high"],
+        "credit_note":      ["finance.voucher.approve", "finance.voucher.approve_high"],
         "stock_transfer":   ["inventory.adjustment.approve"],
         "ar_invoice":       ["finance.ar.send"],
     }.get(entity_type, [])
@@ -306,6 +319,8 @@ def _legacy_amount(entity_type: str, entity: dict) -> float:
         return float(entity.get("total", 0) or 0)
     if entity_type == "fund_transfer":
         return float(entity.get("amount", 0) or 0)
+    if entity_type == "credit_note":
+        return float(entity.get("total", 0) or 0)
     return 0.0
 
 
@@ -386,6 +401,7 @@ _QUICK_ACTION_PERMS = {
     "overtime": ("hr.overtime.approve",),
     "cash_voucher": ("finance.voucher.approve", "finance.voucher.approve_high"),
     "fund_transfer": ("finance.voucher.approve", "finance.voucher.approve_high"),
+    "credit_note": ("finance.voucher.approve", "finance.voucher.approve_high"),
 }
 
 
@@ -469,6 +485,10 @@ async def quick_action(payload: dict = Body(...),
         else:
             res = await (cb.approve_transfer(eid, user=user, note=payload.get("note")) if action == "approve"
                          else cb.reject_transfer(eid, user=user, reason=payload.get("reason")))
+    elif et == "credit_note":
+        from services import credit_note_service as cns
+        res = await (cns.approve_note(eid, user=user, note=payload.get("note")) if action == "approve"
+                     else cns.reject_note(eid, user=user, reason=payload.get("reason")))
     elif et in ("stock_transfer", "ar_invoice"):
         if action == "approve":
             res = await approval_service.approve(et, eid, user=user, note=payload.get("note"))
