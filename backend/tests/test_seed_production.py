@@ -69,3 +69,22 @@ def test_reset_all_passwords_for_demo_data(db):
         with pytest.raises(ValueError):
             await sp.reset_all_passwords("pendek")
     run(go())
+
+
+def test_login_page_demo_panel_only_with_public_demo_password(db):
+    """Panel "Akun demo" di halaman login hanya tampil bila akun demo bawaan masih memakai password publik."""
+    from core.security import hash_password
+    from seed import seed_production as sp
+    from services import auth_service
+
+    async def go():
+        auth_service._demo_cache["at"] = 0.0
+        assert await auth_service.demo_accounts_active() is False                       # produksi: tidak ada akun demo
+        await db.users.insert_one({"id": "d1", "email": "admin@fnbgroup.id", "status": "active", "deleted_at": None,
+                                   "password_hash": hash_password("Demo@2026")})
+        auth_service._demo_cache["at"] = 0.0
+        assert await auth_service.demo_accounts_active() is True                        # data demo lokal
+        await sp.reset_all_passwords("Acak#2026xyz")                                    # install.sh mode demo
+        auth_service._demo_cache["at"] = 0.0
+        assert await auth_service.demo_accounts_active() is False
+    run(go())

@@ -13,11 +13,12 @@ const buttonVariants = cva(
           "bg-primary text-primary-foreground shadow hover:bg-primary/90",
         destructive:
           "bg-destructive text-destructive-foreground shadow-sm hover:bg-destructive/90",
+        // Latar kartu: tanpa ini tombol tampak "transparan" di atas kanvas gradien/kaca.
         outline:
-          "border border-input shadow-sm hover:bg-accent hover:text-accent-foreground",
+          "border border-input bg-card shadow-sm hover:bg-muted hover:text-foreground",
         secondary:
           "bg-secondary text-secondary-foreground shadow-sm hover:bg-secondary/80",
-        ghost: "hover:bg-accent hover:text-accent-foreground",
+        ghost: "hover:bg-muted hover:text-foreground",
         link: "text-primary underline-offset-4 hover:underline",
         // Aksi positif (Setujui/Terima). emerald-700 → teks putih 5.5:1 (emerald-600 hanya 3.8:1).
         success: "bg-emerald-700 text-white shadow-sm hover:bg-emerald-800",

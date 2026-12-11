@@ -41,6 +41,10 @@ light + dark. Semua angka di bawah adalah ukuran terhitung (computed) pada lebar
 | KPI value | `text-lg md:text-xl font-semibold tabular-nums tracking-[-0.02em]` | 20px | `CompactStatCard` |
 
 - Angka: `tabular-nums`; kolom uang rata kanan. `font-mono` dipetakan ke Inter tabular (bukan font lain).
+- Bobot: isi **400** (default, tanpa kelas), label/kontrol **500** (`font-medium`), judul & nilai KPI **600**
+  (`font-semibold`); `font-bold` hanya untuk penekanan khusus. Inter dimuat 400/500/600/700 (`public/index.html`) —
+  jangan dikurangi (dulu hanya 600 dimuat → semua teks tampak tebal).
+- Warna teks utama `--foreground` = slate-800 (`217 33% 17%`), bukan hitam pekat.
 - Dilarang: `text-[10px]` atau lebih kecil; `text-[11px]` tanpa `uppercase`; emoji sebagai ikon.
 
 ## 3. Spasi & layout

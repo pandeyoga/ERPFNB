@@ -2,6 +2,10 @@
  * ScopeSwitcher — pemilih konteks kerja di TopNav: Semua brand › Brand › Toko (DESIGN_SYSTEM §10.7).
  * Dibaca bersama breadcrumb: *bisnis mana* › *menu apa*. User dengan 1 toko melihat label statis.
  */
+import { Link } from "react-router-dom";
+import { useAuth } from "@/lib/auth";
+import { canOpenPath } from "@/lib/unifiedNav";
+import { ADD_OUTLET_PATH } from "@/components/shared/NoOutletsState";
 import { useState } from "react";
 import { Check, ChevronsUpDown, Globe2, Store, Building2 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -28,9 +32,21 @@ export default function ScopeSwitcher() {
     loaded, scope, setScope, label, sublabel, tree, isFullAccess, scopedOutlets, canSwitch, groupLabel, brandName,
   } = useScope();
   const [open, setOpen] = useState(false);
+  const { user } = useAuth();
 
   if (!loaded) return <div className="skeleton h-8 w-40 rounded-md shrink-0" aria-hidden />;
   if (scopedOutlets.length === 0) {
+    // Akses penuh tetapi belum ada toko (instalasi baru) ≠ tidak diberi akses toko.
+    if (isFullAccess) {
+      return canOpenPath(user, ADD_OUTLET_PATH) ? (
+        <Link to={ADD_OUTLET_PATH} className="text-xs font-medium text-muted-foreground hover:text-foreground shrink-0"
+              data-testid="scope-switcher">
+          Belum ada toko · <span className="underline underline-offset-2">Tambah toko</span>
+        </Link>
+      ) : (
+        <span className="text-xs text-muted-foreground shrink-0" data-testid="scope-switcher">Belum ada toko</span>
+      );
+    }
     return (
       <span className="text-xs font-medium text-amber-800 dark:text-amber-400 shrink-0" data-testid="scope-switcher">
         Tidak ada akses toko

@@ -30,6 +30,23 @@ async def _user_to_safe_dict(user: dict) -> dict:
     return safe
 
 
+DEMO_EMAIL = "admin@fnbgroup.id"
+DEMO_PASSWORD = "Demo@2026"
+_demo_cache: dict = {"at": 0.0, "value": False}
+
+
+async def demo_accounts_active() -> bool:
+    """True bila akun demo bawaan aktif dan masih memakai password publik. Di-cache 60 dtk (verifikasi bcrypt mahal)."""
+    import time
+    if time.monotonic() - _demo_cache["at"] < 60:
+        return _demo_cache["value"]
+    u = await get_db().users.find_one({"email": DEMO_EMAIL, "deleted_at": None, "status": "active"},
+                                      {"_id": 0, "password_hash": 1})
+    value = bool(u and verify_password(DEMO_PASSWORD, u.get("password_hash", "")))
+    _demo_cache.update(at=time.monotonic(), value=value)
+    return value
+
+
 async def login(email: str, password: str) -> dict:
     db = get_db()
     email_lc = email.lower().strip()

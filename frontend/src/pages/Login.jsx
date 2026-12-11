@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import api, { unwrap } from "@/lib/api";
 import { Navigate, useNavigate, Link } from "react-router-dom";
 import { Eye, EyeOff, Loader2 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
@@ -9,9 +10,9 @@ import { Label } from "@/components/ui/label";
 
 // Palet hangat brand FnB Group (sama dengan situs publik). Tipografi tetap Inter —
 // font display situs publik (Cormorant/Azeret) tidak dimuat di app ERP.
-const INK = "#1C1510";
+const INK = "#2A231D";               // cokelat gelap lembut (dulu #1C1510 hampir hitam)
 const PAPER = "#F8F5EF";
-const inkA = (a) => `rgba(28,21,16,${a})`;
+const inkA = (a) => `rgba(42,35,29,${a})`;
 
 export default function Login() {
   const { user, login, loading } = useAuth();
@@ -20,6 +21,13 @@ export default function Login() {
   const [password, setPassword] = useState("");
   const [show, setShow] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  // Panel akun demo hanya bila akun demo bawaan masih berpassword publik (data demo) — tidak di server produksi
+  const [showDemo, setShowDemo] = useState(false);
+  useEffect(() => {
+    api.get("/auth/login-options", { scope: false })
+      .then((r) => setShowDemo(!!unwrap(r)?.demo_accounts))
+      .catch(() => setShowDemo(false));
+  }, []);
 
   if (!loading && user) {
     return <Navigate to="/erp" replace />;
@@ -142,35 +150,37 @@ export default function Login() {
           </Button>
         </form>
 
-        {/* Demo accounts */}
-        <div className="mt-4 pt-4" style={{ borderTop: `1px solid ${inkA(0.07)}` }}>
-          <p className="text-[11px] font-medium uppercase tracking-[0.08em] mb-2" style={{ color: inkA(0.45) }}>
-            Akun demo — password: Demo@2026
-          </p>
-          <div className="flex flex-wrap gap-1.5">
-            {[
-              { k: "admin", l: "Admin" },
-              { k: "executive", l: "Executive" },
-              { k: "finance", l: "Finance" },
-              { k: "procurement", l: "Procurement" },
-              { k: "the-coffeeshop", l: "Outlet" },
-            ].map((d) => (
-              <Button
-                key={d.k}
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => fillDemo(d.k)}
-                className="hover:bg-black/5"
-                style={{ background: inkA(0.04), color: inkA(0.65) }}
-                aria-label={`Isi akun demo ${d.l}`}
-                data-testid={`demo-${d.k}`}
-              >
-                {d.l}
-              </Button>
-            ))}
+        {/* Demo accounts — hanya bila data demo (lihat showDemo) */}
+        {showDemo && (
+          <div className="mt-4 pt-4" style={{ borderTop: `1px solid ${inkA(0.07)}` }}>
+            <p className="text-[11px] font-medium uppercase tracking-[0.08em] mb-2" style={{ color: inkA(0.45) }}>
+              Akun demo — password: Demo@2026
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { k: "admin", l: "Admin" },
+                { k: "executive", l: "Executive" },
+                { k: "finance", l: "Finance" },
+                { k: "procurement", l: "Procurement" },
+                { k: "the-coffeeshop", l: "Outlet" },
+              ].map((d) => (
+                <Button
+                  key={d.k}
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => fillDemo(d.k)}
+                  className="hover:bg-black/5"
+                  style={{ background: inkA(0.04), color: inkA(0.65) }}
+                  aria-label={`Isi akun demo ${d.l}`}
+                  data-testid={`demo-${d.k}`}
+                >
+                  {d.l}
+                </Button>
+              ))}
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       {/* Customer loyalty link */}

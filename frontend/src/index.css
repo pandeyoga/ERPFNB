@@ -10,15 +10,16 @@
   :root {
     /* shadcn HSL tokens (light) */
     --background: 220 23% 96%;
-    --foreground: 222 47% 9%;
+    /* Teks utama slate-800 (bukan hampir-hitam): lebih lembut dibaca, kontras ke putih ±14:1 (AA ≥ 4.5:1). */
+    --foreground: 217 33% 17%;
     --card: 0 0% 100%;
-    --card-foreground: 222 47% 9%;
+    --card-foreground: 217 33% 17%;
     --popover: 0 0% 100%;
-    --popover-foreground: 222 47% 9%;
-    --primary: 222 47% 9%;             /* black-pill primary */
+    --popover-foreground: 217 33% 17%;
+    --primary: 222 47% 11%;            /* tombol utama gelap (pill) */
     --primary-foreground: 0 0% 100%;
     --secondary: 220 14% 92%;
-    --secondary-foreground: 222 47% 9%;
+    --secondary-foreground: 217 33% 17%;
     --muted: 220 14% 94%;
     --muted-foreground: 215 16% 40%; /* 44% → 40%: teks sekunder ≥ 4.5:1 (WCAG AA) juga di atas kartu kaca */
     --accent: 240 70% 63%;             /* aurora indigo */

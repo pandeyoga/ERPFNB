@@ -28,6 +28,7 @@ import { FormActionBar, useDirtyState, confirmDiscard } from "@/components/share
 import CompactStatCard from "@/components/shared/CompactStatCard";
 import { cn } from "@/lib/utils";
 import { useScope } from "@/contexts/ScopeContext";
+import NoOutletsState from "@/components/shared/NoOutletsState";
 import {
   BUCKETS,
   isoWeekKey, monthKey, isoDate,
@@ -40,7 +41,7 @@ export default function OutletBudgetAllocation() {
   const [periodType, setPeriodType] = useState("monthly");
   const [periodKey, setPeriodKey] = useState(monthKey(new Date()));
   const [outlets, setOutlets] = useState([]);
-  const { contextOutlets } = useScope();
+  const { contextOutlets, loaded: scopeLoaded } = useScope();
   // budgets[outletId] = { id?, outlet_id, brand_id, budget_mode, kdo_budget, fdo_budget, bdo_budget, combined_budget }
   const [budgets, setBudgets] = useState({});
   const [loading, setLoading] = useState(true);
@@ -53,10 +54,10 @@ export default function OutletBudgetAllocation() {
     else if (periodType === "monthly") setPeriodKey(monthKey(new Date()));
   }, [periodType]);
 
-  // Load outlets master once
+  // Baris matriks = toko dalam konteks TopNav (DESIGN_SYSTEM §10.7) — ikut berubah saat konteks termuat/berganti
+  useEffect(() => { setOutlets(contextOutlets); }, [contextOutlets]);
+
   useEffect(() => {
-    // Baris matriks = toko dalam konteks TopNav (DESIGN_SYSTEM §10.7)
-    setOutlets(contextOutlets);
     (async () => {
       try {
         const res = await api.get("/outlet-budget/increase-requests", { params: { status: "pending" } });
@@ -86,8 +87,9 @@ export default function OutletBudgetAllocation() {
 
   useEffect(() => {
     if (outlets.length) load();
+    else if (scopeLoaded) setLoading(false);          // belum ada toko → empty state, bukan kerangka loading terus
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [periodType, periodKey, outlets.length]);
+  }, [periodType, periodKey, outlets.length, scopeLoaded]);
 
   const setRowMode = (outletId, mode) => {
     setBudgets((prev) => ({
@@ -341,6 +343,7 @@ export default function OutletBudgetAllocation() {
               rows={outlets}
               keyField="id"
               loading={loading}
+              empty={<NoOutletsState testId="budget-no-outlets" />}
               rowTestIdPrefix="budget-row"
               columns={[
                 { key: "outlet", label: "Outlet", primary: true, render: (ol) => (
