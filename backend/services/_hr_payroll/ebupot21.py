@@ -11,8 +11,13 @@ Ekspor hanya dibuka untuk siklus yang DIHITUNG mesin TER (`pph21_method == "ter"
 
 Identitas pegawai (NIK/NPWP) dibaca dari Master Karyawan / Salary Master saat ekspor (tidak disalin ke snapshot
 payroll); baris tanpa NIK/NPWP valid → 409 dengan daftar nama, bukan nol-nol seperti dulu. Pemotong: NPWP & NITKU
-dari Profil Pajak (`tax_profile_service.withholder_identity`). PERLU VERIFIKASI KONSULTAN PAJAK (pemetaan komponen
-BPA1, status WNI/WNA, kode objek).
+dari Profil Pajak (`tax_profile_service.withholder_identity`).
+
+Terverifikasi (template BPMP/BPA1 + converter resmi DJP, `docs/tax/VERIFIKASI_PAJAK_2026-12.md`): urutan & nama elemen,
+KOP 21-100-01 pegawai tetap, `CounterpartOpt` Resident/Foreign (pegawai dengan NIK = Resident), `TaxCertificate` N/A,
+`Article21IncomeTax` diisi 0, `StatusOfWithholding` FullYear/PartialYear/Annualized. PERLU VERIFIKASI KONSULTAN PAJAK:
+pemetaan komponen ke kolom BPA1 (lembur + service charge → `OtherBenefit` "Tunjangan Lainnya/Lembur"; insentif →
+`TantiemBonusThr`), pegawai WNA (Foreign/paspor) belum didukung, status HB belum didukung.
 """
 from __future__ import annotations
 
@@ -147,7 +152,8 @@ def _bpmp(rows: list[dict], period: str, wh: dict, ids: dict) -> str:
         det = ln.get("pph21_detail") or {}
         idt = ids[ln["employee_id"]]
         items.append("\t\t<MmPayroll>\n" + "".join(f"\t\t\t{x}\n" for x in (
-            _xml("TaxPeriodMonth", m), _xml("TaxPeriodYear", y), _xml("CounterpartOpt", "Resident"),
+            _xml("TaxPeriodMonth", m), _xml("TaxPeriodYear", y),
+            _xml("CounterpartOpt", rules.CORETAX_COUNTERPART_OPT["resident"]),
             _xml("CounterpartPassport", None), _xml("CounterpartTin", idt["tin"]),
             _xml("StatusTaxExemption", ln.get("ptkp_status")), _xml("Position", idt["position"] or "Pegawai"),
             _xml("TaxCertificate", "N/A"), _xml("TaxObjectCode", rules.KOP_PEGAWAI_TETAP),
@@ -173,7 +179,8 @@ def _bpa1(rows: list[dict], period: str, wh: dict, ids: dict) -> str:
         status = "FullYear" if (start, end) == (1, 12) else "PartialYear"
         items.append("\t\t<A1>\n" + "".join(f"\t\t\t{x}\n" for x in (
             _xml("WorkForSecondEmployer", "No"), _xml("TaxPeriodMonthStart", start), _xml("TaxPeriodMonthEnd", end),
-            _xml("TaxPeriodYear", y), _xml("CounterpartOpt", "Resident"), _xml("CounterpartPassport", None),
+            _xml("TaxPeriodYear", y), _xml("CounterpartOpt", rules.CORETAX_COUNTERPART_OPT["resident"]),
+            _xml("CounterpartPassport", None),
             _xml("CounterpartTin", idt["tin"]), _xml("TaxExemptOpt", ln.get("ptkp_status")),
             _xml("StatusOfWithholding", status), _xml("CounterpartPosition", idt["position"] or "Pegawai"),
             _xml("TaxObjectCode", rules.KOP_PEGAWAI_TETAP), _xml("NumberOfMonths", 0),

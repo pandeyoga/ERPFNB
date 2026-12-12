@@ -69,6 +69,16 @@ async def create_application(data: dict) -> dict:
     
     # S-20 / R3-14: log aplikasi tidak memuat PII pelamar (nama/email) — cukup id
     logger.info("Job application created: %s", application["id"])
+
+    # KP-23: catat dasar pemrosesan di ledger persetujuan — UU 27/2022 Pasal 20 ayat (2) huruf b (permintaan pelamar
+    # sebelum perjanjian kerja; perlu dikonfirmasi konsultan). Gagal mencatat tidak menggagalkan lamaran.
+    try:
+        from services import consent_service
+        await consent_service.record(subject_type="job_applicant", subject_id=application["id"], purpose="recruitment",
+                                     action="grant", channel="form_publik", evidence={"method": "form_lamaran_publik"},
+                                     recorded_by="public")
+    except Exception:  # noqa: BLE001
+        logger.exception("consent ledger write failed for application %s", application["id"])
     
     # Send notification to HR
     await _notify_hr_new_application(application)
@@ -236,3 +246,21 @@ async def get_application_stats() -> dict:
     stats["total"] = sum(stats.values())
     
     return stats
+
+
+# ── Hapus data subjek (UU 27/2022 PDP; KP-23 / S-20) ─────────────────────────────────────────────────────────────
+APPLICANT_PII_FIELDS = ("name", "email", "phone", "message", "cv_url", "address", "notes")
+
+
+async def get_applicant_identity(application_id: str) -> Optional[dict]:
+    return await get_db().job_applications.find_one({"id": application_id}, {"_id": 0, "id": 1, "email": 1,
+                                                                             "phone": 1, "erased_at": 1})
+
+
+async def anonymize_application(application_id: str, *, erased_by: str) -> Optional[dict]:
+    """Anonimkan PII pelamar; status & posisi dilamar tetap (statistik rekrutmen). None bila sudah terhapus/tidak ada."""
+    now = _now()
+    set_fields = {f: None for f in APPLICANT_PII_FIELDS}
+    set_fields.update({"name": "Data dihapus", "erased_at": now, "erased_by": erased_by, "updated_at": now})
+    res = await get_db().job_applications.update_one({"id": application_id, "erased_at": None}, {"$set": set_fields})
+    return {"fields": list(APPLICANT_PII_FIELDS)} if res.modified_count else None

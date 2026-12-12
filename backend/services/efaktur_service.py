@@ -2,7 +2,8 @@
 
 Temuan yang ditutup: E-19 / A1-08 (faktur tanpa identitas pembeli, nomor faktur dibuat ERP & terbakar saat ekspor ulang,
 penjualan toko dijadikan "faktur" ke KONSUMEN AKHIR), A1-22 (CSV memakai tarif 12 % tetap & memotong desimal), H-14 / KP-01
-(format & aturan tidak bersumber). Aturan & format: `services/tax_rules_id.py` (bersumber; PERLU VERIFIKASI KONSULTAN PAJAK).
+(format & aturan tidak bersumber). Aturan & format: `services/tax_rules_id.py` (bersumber; status per butir di
+`docs/tax/VERIFIKASI_PAJAK_2026-12.md` — XML faktur & digunggung dicocokkan dengan template resmi DJP).
 
 Alur:
   1. AR invoice ber-PPN terbit (`_ar.invoice.mark_sent`) saat entitas PKP → identitas pembeli divalidasi (NPWP 16 digit,
@@ -14,7 +15,7 @@ Alur:
      ulang), dan menandai dokumen `exported`. Ekspor ulang memakai dokumen & rujukan yang SAMA.
   3. NSFP dari Coretax dicatat per dokumen (`record_nsfp`) → status `approved` (NSFP unik).
 Penjualan toko ber-PPN (`daily_sales.tax_type == "ppn"`) = faktur digunggung pedagang eceran → rekap tanpa nomor & tanpa
-identitas pembeli (format rekap Coretax belum terverifikasi → CSV kerja). Masukan = daftar rekonsiliasi GR (nomor faktur
+identitas pembeli → XML SPT PPN Lampiran I.A.5 `RetailInvoiceBulk` (template resmi DJP) + CSV kerja. Masukan = daftar rekonsiliasi GR (nomor faktur
 vendor); di Coretax faktur masukan sudah tersedia di akun pembeli. Entitas non-PKP → 409 ENTITY_NOT_PKP, profil belum
 diatur → 409 TAX_PROFILE_MISSING.
 """
@@ -102,7 +103,7 @@ def buyer_block(buyer: dict) -> tuple[dict, list[str]]:
     if not address or address == "-":
         issues.append("Alamat pembeli wajib")
     blk.update(buyer_name=name, buyer_address=address, buyer_email=str(buyer.get("email") or "").strip(),
-               buyer_country="IDN")
+               buyer_country=rules.CORETAX_COUNTRY_INDONESIA)
     return blk, issues
 
 
@@ -281,6 +282,8 @@ async def build_digunggung(period: str) -> list[dict]:
             issues.append(f"PPN tercatat {recorded:,.0f} ≠ PPN aturan {float(calc['ppn']):,.0f} "
                           f"({calc['dpp_method']}, kode {calc['kode_transaksi']})")
         rows.append({"source_type": "daily_sales", "source_id": sale["id"], "tanggal": d,
+                     "serial_no": sale.get("doc_no") or sale["id"],
+                     "goods_service_opt": rules.CORETAX_OPT.get(sale.get("goods_or_service") or "barang", "A"),
                      "outlet_id": sale.get("outlet_id"), "harga_jual": float(harga),
                      "dpp_nilai_lain": float(calc["dpp_nilai_lain"]), "ppn_aturan": float(calc["ppn"]),
                      "ppn_tercatat": recorded, "validation_issues": issues})
@@ -335,7 +338,8 @@ async def preview_dataset(period: str, job_type: str) -> dict:
         "total_ppn": round(sum(r["ppn"] for r in kel + mas), 2),
         "warning_count": len(missing) + sum(len(r.get("validation_issues", [])) for r in kel + dig + mas),
         "notes": ["Nomor seri faktur pajak (NSFP) diberikan Coretax DJP setelah faktur diunggah — catat kembali di sini.",
-                  "Format & kode perlu verifikasi konsultan pajak (services/tax_rules_id.py)."],
+                  "Struktur XML sesuai template resmi DJP; butir yang masih perlu konsultan pajak: "
+                  "docs/tax/VERIFIKASI_PAJAK_2026-12.md."],
     }
 
 
@@ -349,8 +353,9 @@ def _num(x) -> str:
 
 
 def generate_coretax_xml(docs: list[dict], seller: dict) -> str:
-    """XML impor faktur keluaran Coretax (TaxInvoiceBulk). Struktur dari template DJP (lihat SOURCES CORETAX_XML_FAKTUR);
-    nama elemen apa adanya termasuk `BuyerAdress`. PERLU dicocokkan dengan template XML DJP terbaru."""
+    """XML impor faktur keluaran Coretax (TaxInvoiceBulk) — terverifikasi: urutan & nama elemen = Sample Faktur PK
+    Template v1.4 resmi DJP (`rules.CORETAX_FAKTUR_ELEMENTS`, termasuk `CustomDocMonthYear` yang dulu tidak ada dan
+    `BuyerAdress` apa adanya); isi kolom mengikuti sheet Keterangan converter v1.6."""
     root = ET.Element("TaxInvoiceBulk")
     root.set("xmlns:xsi", "http://www.w3.org/2001/XMLSchema-instance")
     root.set("xsi:noNamespaceSchemaLocation", "TaxInvoice.xsd")
@@ -359,25 +364,56 @@ def generate_coretax_xml(docs: list[dict], seller: dict) -> str:
     for doc in docs:
         b = doc.get("buyer") or {}
         ti = ET.SubElement(lst, "TaxInvoice")
-        for tag, val in (("TaxInvoiceDate", doc.get("tanggal_faktur")), ("TaxInvoiceOpt", "Normal"),
-                         ("TrxCode", doc.get("kode_transaksi")), ("AddInfo", ""), ("CustomDoc", ""),
-                         ("RefDesc", doc.get("source_no") or doc.get("doc_no")), ("FacilityStamp", ""),
-                         ("SellerIDTKU", (doc.get("seller") or {}).get("nitku") or seller.get("nitku")),
-                         ("BuyerTin", b.get("buyer_tin")), ("BuyerDocument", b.get("buyer_document")),
-                         ("BuyerCountry", b.get("buyer_country") or "IDN"),
-                         ("BuyerDocumentNumber", b.get("buyer_document_number")), ("BuyerName", b.get("buyer_name")),
-                         ("BuyerAdress", b.get("buyer_address")), ("BuyerEmail", b.get("buyer_email")),
-                         ("BuyerIDTKU", b.get("buyer_idtku"))):
-            ET.SubElement(ti, tag).text = str(val or "")
+        values = {
+            "TaxInvoiceDate": doc.get("tanggal_faktur"), "TaxInvoiceOpt": "Normal", "TrxCode": doc.get("kode_transaksi"),
+            "AddInfo": "", "CustomDoc": "", "CustomDocMonthYear": "",   # dokumen pendukung (SPPB/PPBJ) — tidak dipakai
+            "RefDesc": doc.get("source_no") or doc.get("doc_no"), "FacilityStamp": "",
+            "SellerIDTKU": (doc.get("seller") or {}).get("nitku") or seller.get("nitku"),
+            "BuyerTin": b.get("buyer_tin"), "BuyerDocument": b.get("buyer_document"),
+            "BuyerCountry": b.get("buyer_country") or rules.CORETAX_COUNTRY_INDONESIA,
+            "BuyerDocumentNumber": b.get("buyer_document_number"), "BuyerName": b.get("buyer_name"),
+            "BuyerAdress": b.get("buyer_address"), "BuyerEmail": b.get("buyer_email"), "BuyerIDTKU": b.get("buyer_idtku"),
+        }
+        for tag in rules.CORETAX_FAKTUR_ELEMENTS:
+            if tag != "ListOfGoodService":
+                ET.SubElement(ti, tag).text = str(values[tag] or "")
         gs_list = ET.SubElement(ti, "ListOfGoodService")
         for ln in doc.get("lines") or []:
             gs = ET.SubElement(gs_list, "GoodService")
-            for tag, val in (("Opt", ln["opt"]), ("Code", ln["code"]), ("Name", ln["name"]), ("Unit", ln["unit"]),
-                             ("Price", _num(ln["price"])), ("Qty", _num(ln["qty"])),
-                             ("TotalDiscount", _num(ln["discount"])), ("TaxBase", _num(ln["tax_base"])),
-                             ("OtherTaxBase", _num(ln["other_tax_base"])), ("VATRate", _num(ln["vat_rate_pct"])),
-                             ("VAT", _num(ln["vat"])), ("STLGRate", "0"), ("STLG", "0")):
-                ET.SubElement(gs, tag).text = val
+            vals = {"Opt": ln["opt"], "Code": ln["code"], "Name": ln["name"], "Unit": ln["unit"],
+                    "Price": _num(ln["price"]), "Qty": _num(ln["qty"]), "TotalDiscount": _num(ln["discount"]),
+                    "TaxBase": _num(ln["tax_base"]), "OtherTaxBase": _num(ln["other_tax_base"]),
+                    "VATRate": _num(ln["vat_rate_pct"]), "VAT": _num(ln["vat"]), "STLGRate": "0", "STLG": "0"}
+            for tag in rules.CORETAX_GOOD_SERVICE_ELEMENTS:
+                ET.SubElement(gs, tag).text = vals[tag]
+    ET.indent(root, space="  ")
+    return '<?xml version="1.0" encoding="utf-8"?>\n' + ET.tostring(root, encoding="unicode")
+
+
+def generate_digunggung_xml(rows: list[dict], seller: dict, period: str) -> str:
+    """XML SPT Masa PPN Lampiran I.A.5 — penyerahan dengan faktur digunggung (pedagang eceran, PER-11/PJ/2025 Pasal
+    51-53 & 123). Terverifikasi terhadap template resmi DJP `RetailInvoiceBulk` (contoh XML + Excel v1.2): TrxCode
+    "Normal"; pembeli tanpa identitas → BuyerIdOpt NIK + 0000000000000000 dan BuyerName = keterangan penjualan (seperti
+    contoh DJP "PENJUALAN HARI PERTAMA"); SerialNo teks bebas (= rujukan penjualan harian); DPP lain & PPN dibulatkan per
+    baris (ROUND(.., 0)) — sama dengan `compute_ppn_document` per penjualan harian."""
+    root = ET.Element("RetailInvoiceBulk")
+    root.set("xmlns:xsi", "http://www.w3.org/2001/XMLSchema-instance")
+    root.set("xsi:noNamespaceSchemaLocation", "schema.xsd")
+    ET.SubElement(root, "TIN").text = seller["npwp"]
+    ET.SubElement(root, "TaxPeriodMonth").text = str(int(period[5:7]))
+    ET.SubElement(root, "TaxPeriodYear").text = period[:4]
+    lst = ET.SubElement(root, "ListOfRetailInvoice")
+    for r in rows:
+        ri = ET.SubElement(lst, "RetailInvoice")
+        vals = {"TrxCode": rules.RETAIL_TRX_CODE_NORMAL,
+                "BuyerName": f"PENJUALAN ECERAN {r['tanggal']}" + (f" {r['outlet_name']}" if r.get("outlet_name") else ""),
+                "BuyerIdOpt": "NIK", "BuyerIdNumber": rules.EMPTY_TIN,
+                "GoodServiceOpt": r.get("goods_service_opt") or rules.CORETAX_OPT["barang"],
+                "SerialNo": r.get("serial_no") or r["source_id"], "TransactionDate": r["tanggal"],
+                "TaxBaseSellingPrice": _num(r["harga_jual"]), "OtherTaxBaseSellingPrice": _num(r["dpp_nilai_lain"]),
+                "VAT": _num(r["ppn_aturan"]), "STLG": "0", "Info": ""}
+        for tag in rules.CORETAX_RETAIL_ELEMENTS:
+            ET.SubElement(ri, tag).text = vals[tag]
     ET.indent(root, space="  ")
     return '<?xml version="1.0" encoding="utf-8"?>\n' + ET.tostring(root, encoding="unicode")
 
@@ -478,6 +514,8 @@ async def create_export_job(*, period: str, job_type: str, user_id: str) -> dict
         dig = await build_digunggung(period)
         if dig:
             files["csv_digunggung"] = generate_digunggung_csv(dig)
+            if fmt == "coretax_xml":
+                files["xml_digunggung"] = generate_digunggung_xml(dig, seller, period)
     if jt in ("masukan", "all"):
         mas = await build_masukan_dataset(period)
         if mas:

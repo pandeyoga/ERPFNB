@@ -47,12 +47,12 @@ SOURCES: dict[str, dict] = {
         "url": ["https://jdih.kemenkeu.go.id/api/download/fulltext/2008/36TAHUN2008UU.htm"],
     },
     "PER_11_PJ_2025_PSL129": {
-        "judul": "PER-11/PJ/2025 Pasal 129: DPP & PPh pada bukti potong PPh 21/26 dibulatkan ke rupiah penuh. Batas "
-                 "0,50 diberitakan berbeda antarsumber — dipakai `tax_rules_id.round_rupiah` (setengah ke atas), "
-                 "sama dengan modul pajak keluaran. SUMBER SEKUNDER — perlu konsultan.",
-        "url": ["https://news.ddtc.co.id/berita/nasional/1816758/begini-ketentuan-pembulatan-rupiah-di-bukti-potong-pph-pasal-21",
-                "https://pajakku.com/artikel/ketentuan-pembulatan-dpp-dan-pph-pada-bupot-pph-pasal-21"],
-        "terverifikasi": False,
+        "judul": "PER-11/PJ/2025 (22 Mei 2025) Pasal 129 ayat (1) huruf a & ayat (3): DPP & PPh pada Bukti Pemotongan "
+                 "PPh Pasal 21/26 diisi dengan pembulatan ke rupiah penuh — kurang dari 0,50 ke bawah, sama dengan atau "
+                 "lebih dari 0,50 ke atas (= `tax_rules_id.round_rupiah`, ROUND_HALF_UP). Naskah resmi dibaca "
+                 "2026-12-12; tidak diubah PER-12/PJ/2026.",
+        "url": ["https://www.pajak.go.id/id/peraturan/y3Q2jcvwL1"],
+        "terverifikasi": True,
     },
     "CORETAX_BPMP_BPA1": {
         "judul": "Template XML & converter Excel resmi DJP (Coretax): BPMP (bukti potong bulanan pegawai tetap, root "
@@ -141,8 +141,13 @@ BPJS_BRUTO_KEYS = ("jkk_employer", "jkm_employer", "jkes_employer")
 IURAN_PENSIUN_PEGAWAI_KEYS = ("jht_employee", "jp_employee")
 
 # ── Coretax e-Bupot 21 ───────────────────────────────────────────────────────────────────────────────────────────
+# terverifikasi (CORETAX_BPMP_BPA1): sheet REF converter BPMP/BPA1 — 21-100-01 pegawai tetap; CounterpartOpt Resident /
+# Foreign; status PTKP TK/0-3, K/0-3, HB/0-3 (tidak ada K/I → K/I/n dipotong sebagai K/n, lihat engine).
+# HB/0-3 (status PTKP lain di referensi DJP) belum didukung mesin TER — karyawan berstatus itu ditolak sebagai status
+# tak dikenal sampai kategori TER-nya dipastikan konsultan (PP 58/2023 Pasal 2 ayat (4) hanya menyebut TK & K).
 KOP_PEGAWAI_TETAP = "21-100-01"
 CORETAX_STATUS_PTKP = ("TK/0", "TK/1", "TK/2", "TK/3", "K/0", "K/1", "K/2", "K/3")
+CORETAX_COUNTERPART_OPT = {"resident": "Resident", "foreign": "Foreign"}
 
 RULESETS: tuple[dict, ...] = (
     {"effective_from": "2024-01-01", "version": ENGINE_VERSION,

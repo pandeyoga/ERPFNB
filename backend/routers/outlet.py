@@ -538,6 +538,10 @@ class CashierAddPointsRequest(BaseModel):
     note: Optional[str] = None
     order_ref: Optional[str] = None
     outlet_id: Optional[str] = None  # required when the cashier has access to more than one outlet
+    # KP-23 (UU 27/2022 PDP Pasal 20 ayat (2) huruf a & Pasal 22): pelanggan BARU hanya didaftarkan bila menyetujui
+    # keanggotaan (dikonfirmasi kasir & tercatat di ledger); promosi WA = persetujuan terpisah (opsional).
+    consent_membership: bool = False
+    consent_marketing_whatsapp: bool = False
 
 
 @router.post("/loyalty/cashier/add-points")
@@ -549,7 +553,8 @@ async def cashier_add_loyalty_points(
     """Cashier input nominal transaksi → award poin ke customer.
 
     - Lookup customer by phone.
-    - If not found → auto-create account (phone as username + password).
+    - If not found → create account ONLY with `consent_membership=true` (KP-23 / UU PDP; else 409 CONSENT_REQUIRED and
+      nothing is written). Existing members keep earning points (contract basis, no marketing consent needed).
     - Calculate points: Rp 10,000 = 1 point × tier multiplier.
     - Award points + create transaction record.
     - Send WhatsApp notification (best-effort, skip if not configured).
@@ -590,12 +595,27 @@ async def cashier_add_loyalty_points(
                                                "reference_id": {"$in": [ref_key, order_ref]}}):
         raise HTTPException(status_code=409, detail=f"Poin untuk struk {order_ref} sudah pernah diberikan")
 
-    # 1. Lookup or auto-create customer
+    # 1. Lookup or create customer (new member requires recorded consent — KP-23)
+    from core.exceptions import ConflictError
+    from services import consent_service
     customer = await get_customer_by_phone(db, phone)
     was_created = False
     if not customer:
+        if not payload.consent_membership:
+            raise ConflictError("Pelanggan baru: minta persetujuan keanggotaan loyalty (UU PDP) lalu centang "
+                                "persetujuan sebelum menambah poin", code="CONSENT_REQUIRED", field="consent_membership")
         customer = await create_customer_from_phone(db, phone)
         was_created = True
+    evidence = {"method": "konfirmasi_pelanggan_di_kasir", "reference": ref_key}
+    if was_created:
+        await consent_service.record(subject_type="customer", subject_id=customer.id, purpose="loyalty_membership",
+                                     action="grant", channel="kasir", evidence=evidence, recorded_by=user["id"],
+                                     outlet_id=outlet_id)
+    if payload.consent_marketing_whatsapp and not await consent_service.is_active("marketing_whatsapp",
+                                                                                   customer_id=customer.id):
+        await consent_service.record(subject_type="customer", subject_id=customer.id, purpose="marketing_whatsapp",
+                                     action="grant", channel="kasir", evidence=evidence, recorded_by=user["id"],
+                                     outlet_id=outlet_id)
 
     # 2. Calculate points
     multiplier = TIER_MULTIPLIERS.get(customer.loyalty_tier, 1.0)
@@ -626,7 +646,7 @@ async def cashier_add_loyalty_points(
     # 4. WhatsApp notification (best-effort)
     try:
         from services.whatsapp_service import send_message, is_configured
-        if points_awarded > 0 and is_configured():
+        if points_awarded > 0 and await is_configured():   # dulu tanpa await → coroutine selalu "benar"
             tier_icons = {"bronze": "🥉", "silver": "🥈", "gold": "🥇", "platinum": "👑"}
             tier = updated.loyalty_tier if updated else customer.loyalty_tier
             icon = tier_icons.get(tier, "🏅")

@@ -21,6 +21,7 @@ import { toast } from "sonner";
 import PageHeader from "@/components/shared/PageHeader";
 import CompactStatCard from "@/components/shared/CompactStatCard";
 import EmptyState from "@/components/shared/EmptyState";
+import StatusPill from "@/components/shared/StatusPill";
 
 const TIER_BADGE = {
   bronze: "bg-amber-100 text-amber-900 dark:bg-amber-900/30 dark:text-amber-200",
@@ -296,6 +297,36 @@ export default function LoyaltyAdminCustomerDetail() {
                   {savingProfile ? "Menyimpan…" : "Simpan Perubahan"}
                 </Button>
               </div>
+            </CardContent>
+          </Card>
+
+          {/* Persetujuan UU 27/2022 PDP (ledger persetujuan, KP-23) — hanya baca */}
+          <Card className="mt-3" data-testid="customer-consent-card">
+            <CardHeader>
+              <CardTitle>Persetujuan (UU PDP)</CardTitle>
+            </CardHeader>
+            <CardContent className="divide-y divide-border">
+              {Object.entries(detail.consents || {}).length === 0 ? (
+                <p className="text-sm text-muted-foreground">Belum ada catatan persetujuan.</p>
+              ) : (
+                Object.entries(detail.consents).map(([purpose, st]) => (
+                  <div key={purpose} className="flex items-center justify-between gap-3 py-2" data-testid={`consent-row-${purpose}`}>
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium">{st.label}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {st.recorded_at
+                          ? `${st.last_action === "withdraw" ? "Ditarik" : "Diberikan"} ${new Date(st.recorded_at).toLocaleDateString("id-ID")} · ${st.channel}`
+                          : "Belum pernah diberikan"}
+                      </p>
+                    </div>
+                    {st.active ? (
+                      <StatusPill status="active" />
+                    ) : (
+                      <StatusPill status="inactive" label={st.last_action === "withdraw" ? "Ditarik" : "Belum ada"} />
+                    )}
+                  </div>
+                ))
+              )}
             </CardContent>
           </Card>
         </TabsContent>

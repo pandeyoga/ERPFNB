@@ -4,11 +4,10 @@ Satu tempat untuk tarif PPN berlaku-tanggal, metode DPP (harga jual vs nilai lai
 pembulatan rupiah, format identitas (NPWP 16 digit, NIK, NITKU 22 digit), dan kode objek pajak e-Bupot Unifikasi.
 Kode lain TIDAK boleh menulis angka/format pajak sendiri — baca dari modul ini (De5 / AM-7: aturan pajak tak terparameter).
 
-**PERLU VERIFIKASI KONSULTAN PAJAK (KP-01).** Catatan riset (12 Des 2026): halaman resmi pajak.go.id & jdih.kemenkeu.go.id
-TIDAK bisa diunduh dari lingkungan pengembangan (DNS diblokir); setiap butir di bawah berasal dari hasil penelusuran yang
-mengutip halaman resmi tsb (judul/URL tercantum) dan dicek silang dengan ≥ 1 sumber lain. Butir yang hanya punya sumber
-sekunder ditandai `terverifikasi=False`: dipakai sebagai bawaan tetapi keluaran memberi peringatan sampai dikonfirmasi
-lewat Profil Pajak; butir tanpa sumber sama sekali (mis. sebagian besar kode objek pajak) tidak diisi — tidak ditebak.
+**Verifikasi sumber resmi (12 Des 2026, `docs/tax/VERIFIKASI_PAJAK_2026-12.md`).** Butir yang dicocokkan dengan naskah
+peraturan resmi (pajak.go.id / jdih.kemenkeu.go.id) atau template & converter XML resmi DJP ditandai
+`terverifikasi: <sumber>` (field `terverifikasi=True` + `sumber`). Butir yang tidak dipastikan sumber resmi tetap
+**PERLU VERIFIKASI KONSULTAN PAJAK (KP-01)**: dipakai sebagai bawaan dengan peringatan, atau tidak diisi (tidak ditebak).
 """
 from __future__ import annotations
 
@@ -30,9 +29,10 @@ SOURCES: dict[str, dict] = {
     "PMK_131_2024": {
         "judul": "PMK 131/2024 Pasal 3: BKP selain mewah & JKP — PPN = 12% × DPP nilai lain 11/12 dari harga jual/"
                  "penggantian/nilai impor; berlaku 1 Januari 2025. Barang mewah: 12% × harga jual (Pasal 2).",
-        "url": ["https://www.pajak.go.id/id/node/113453",
-                "https://jdih.kemenkeu.go.id/api/download/ad276b82-94bd-4197-b409-af33e2842cd6/2024pmkeuangan131.pdf",
+        "url": ["https://jdih.kemenkeu.go.id/api/download/ad276b82-94bd-4197-b409-af33e2842cd6/2024pmkeuangan131.pdf",
+                "https://www.pajak.go.id/id/node/113453",
                 "https://pwc.com/id/en/taxflash/assets/english/2025/taxflash-2025-01.pdf"],
+        "terverifikasi": True,   # naskah PMK (JDIH Kemenkeu) Pasal 2-3 dibaca 2026-12-12
     },
     "PMK_11_2025": {
         "judul": "PMK 11/2025 (berlaku 4 Feb 2025) menyatukan aturan DPP nilai lain & besaran tertentu; rumus non-mewah "
@@ -46,61 +46,110 @@ SOURCES: dict[str, dict] = {
                 "https://news.ddtc.co.id/berita/nasional/1808011/ppn-12-dihitung-dengan-dpp-1112-faktur-pajaknya-sudah-via-coretax"],
     },
     "PER_11_PJ_2025_PSL129": {
-        "judul": "PER-11/PJ/2025 Pasal 129 ayat (2)-(3): DPP, PPN, PPnBM di faktur & SPT Masa PPN dibulatkan ke rupiah "
-                 "penuh; pecahan < 0,50 ke bawah, ≥ 0,50 ke atas (contoh 1.500.000,49 → 1.500.000; 1.900.000,50 → "
-                 "1.900.001). SUMBER BERTENTANGAN: Pajakku menyebut 0,50 dibulatkan ke bawah — perlu konsultan.",
-        "url": ["https://ortax.org/pahami-ketentuan-pembulatan-dalam-administrasi-pajak-era-coretax",
-                "https://klikpajak.id/blog/berita-regulasi/cara-pembulatan-ppn-di-e-faktur-yang-benar/",
-                "https://pajakku.com/artikel/ketentuan-pembulatan-dpp-dan-pph-pada-bupot-pph-pasal-21"],
+        "judul": "PER-11/PJ/2025 (22 Mei 2025) Pasal 129 ayat (1)-(3): DPP & PPh pada bukti potong PPh 21/26 & Unifikasi "
+                 "serta SPT Masa PPh, dan DPP/PPN/PPnBM pada Faktur Pajak & SPT Masa PPN diisi dengan pembulatan ke "
+                 "rupiah penuh: kurang dari 0,50 ke bawah; sama dengan atau lebih dari 0,50 ke atas. Diubah PER-12/PJ/"
+                 "2026 (berlaku 1 Okt 2026) tanpa mengubah Pasal 129.",
+        "url": ["https://www.pajak.go.id/id/peraturan/y3Q2jcvwL1",
+                "https://www.pajak.go.id/en/regulations/yNdK4DJlB8-per-12-pj-2026"],
+        "terverifikasi": True,   # naskah resmi dibaca 2026-12-12 — menyelesaikan pertentangan sumber sekunder lama
+    },
+    "PER_11_PJ_2025_ECERAN": {
+        "judul": "PER-11/PJ/2025 Pasal 51-53: Faktur Pajak pedagang eceran boleh tanpa identitas pembeli (nama/alamat/"
+                 "NPWP), boleh berupa bon/struk, kode & nomor seri ditentukan PKP sendiri; Pasal 123: dilaporkan "
+                 "digunggung di SPT Masa PPN.",
+        "url": ["https://www.pajak.go.id/id/peraturan/y3Q2jcvwL1"],
+        "terverifikasi": True,
+    },
+    "PER_11_PJ_2025_PSL37": {
+        "judul": "PER-11/PJ/2025 Pasal 37: Nomor Seri Faktur Pajak 17 digit = 2 digit kode transaksi + 2 digit kode "
+                 "status + 13 digit nomor urut yang diberikan DJP.",
+        "url": ["https://www.pajak.go.id/id/peraturan/y3Q2jcvwL1"],
+        "terverifikasi": True,
+    },
+    "DJP_TEMPLATE_XML": {
+        "judul": "Template XML & converter Excel→XML resmi DJP (halaman Kenali Coretax): Sample Faktur PK Template v1.4 "
+                 "(TaxInvoiceBulk), Converter e-Faktur Coretax v1.6 (22 Jul 2025; sheet REF & Keterangan), SPT PPN "
+                 "digunggung (RetailInvoiceBulk, template v1.2 28 Okt 2025), BPPU (BpuBulk) beserta sheet REF kode "
+                 "objek pajak, BPMP & BPA1.",
+        "url": ["https://www.pajak.go.id/id/kenali-coretax/spt-tahunan/template-xml",
+                "https://www.pajak.go.id/media/sample-faktur-pk-template-v-1-4-xml-9f784a6c",
+                "https://www.pajak.go.id/media/converterefakturcoretax-v1-6-9484abb8",
+                "https://www.pajak.go.id/media/spt-ppn-digunggung-xml-165271a1",
+                "https://www.pajak.go.id/media/retail-xml-induk-ia5-ia9-dan-ib-935faca9",
+                "https://www.pajak.go.id/media/bppu-4a993562",
+                "https://www.pajak.go.id/media/bppu-excel-to-xml-v-3-51841003"],
+        "terverifikasi": True,
     },
     "CORETAX_NSFP": {
         "judul": "Coretax: NSFP 17 digit diberikan OTOMATIS oleh DJP saat faktur ditandatangani & berhasil diunggah "
-                 "(approved); PKP tidak lagi meminta/mengalokasikan nomor sendiri",
-        "url": ["https://pajak.go.id/id/coretaxpedia/nomor-seri-faktur-pajak",
-                "https://news.ddtc.co.id/berita/nasional/1806400/coretax-djp-nsfp-bakal-diberikan-otomatis-setelah-pkp-submit-faktur"],
+                 "(approved); PKP tidak lagi meminta/mengalokasikan nomor sendiri (PER-11/PJ/2025 Pasal 37: 13 digit "
+                 "nomor urut diberikan DJP)",
+        "url": ["https://www.pajak.go.id/id/peraturan/y3Q2jcvwL1",
+                "https://pajak.go.id/id/coretaxpedia/nomor-seri-faktur-pajak"],
+        "terverifikasi": True,
     },
     "CORETAX_XML_FAKTUR": {
-        "judul": "Impor faktur keluaran Coretax memakai XML (template + converter Excel→XML resmi DJP). Struktur elemen "
-                 "(TaxInvoiceBulk/TIN/ListOfTaxInvoice/TaxInvoice/.../ListOfGoodService/GoodService) dicocokkan dari "
-                 "≥ 2 implementasi independen yang mengikuti template DJP v1.4–v1.6 — cocokkan dengan template TERBARU.",
-        "url": ["https://www.pajak.go.id/id/reformdjp/coretax/template-xml-dan-converter-excel-ke-xml",
-                "https://docs.ifs.com/ifsclouddocs/25r1/lang/en/CountrySolutions/CountrySolution_pdf/IndonesiaCountrySolution.pdf",
-                "https://github.com/JoanJuone/coretax-xml",
-                "https://github.com/raw-dani/Coretax-XML-for-Zohobooks-Invoice"],
+        "judul": "Impor faktur keluaran Coretax memakai XML TaxInvoiceBulk. Urutan elemen = Sample Faktur PK Template "
+                 "v1.4 resmi DJP (termasuk CustomDocMonthYear); aturan isi = sheet Keterangan converter v1.6.",
+        "url": ["https://www.pajak.go.id/media/sample-faktur-pk-template-v-1-4-xml-9f784a6c",
+                "https://www.pajak.go.id/media/converterefakturcoretax-v1-6-9484abb8"],
+        "terverifikasi": True,
     },
     "CORETAX_IDENTITAS_PEMBELI": {
-        "judul": "Identitas pembeli faktur: TIN (NPWP 16 digit; NIK yang sudah jadi NPWP tetap TIN), National ID (NIK, "
-                 "BuyerTin diisi 0000000000000000), Passport, Other",
-        "url": ["https://pajak.go.id/id/coretaxpedia/pencantuman-identitas-pembeli",
-                "https://news.ddtc.co.id/berita/nasional/1812741/faktur-pajak-bagi-op-yang-belum-terdaftar-npwp-diisi-0000000000000000"],
+        "judul": "Converter v1.6 sheet REF & Keterangan: Jenis ID Pembeli TIN / National ID / Passport / Other ID; "
+                 "NPWP/NIK Pembeli diisi 0000000000000000 bila jenis ID selain TIN; ID TKU Pembeli 22 digit NITKU untuk "
+                 "TIN, selain TIN diisi 000000; kode negara IDN = Indonesia.",
+        "url": ["https://www.pajak.go.id/media/converterefakturcoretax-v1-6-9484abb8",
+                "https://pajak.go.id/id/coretaxpedia/pencantuman-identitas-pembeli"],
+        "terverifikasi": True,
     },
     "PMK_112_2022": {
-        "judul": "NPWP 16 digit (PMK 112/2022 jo. PMK 136/2023): WP badan lama = '0' + NPWP 15 digit; OP = NIK",
-        "url": ["https://www.pajak.go.id/sites/default/files/2022-07/SP-43%202022%20NPWP%20Format%20Baru%20PMK%20112%202022.pdf",
-                "https://www.pwc.com/id/en/taxflash/assets/english/2022/taxflash-2022-15.pdf"],
+        "judul": "PMK 112/2022 (konsolidasi): Pasal 2 ayat (4) NIK diaktivasi sebagai NPWP; Pasal 7 ayat (2) NPWP 15 "
+                 "digit → 16 digit dengan menambah angka 0 di depan; Pasal 1 angka 6 definisi NITKU.",
+        "url": ["https://jdih.kemenkeu.go.id/download/b0704e44-4871-4180-a453-ad3246d7a8bd/PMK%20112%202022.pdf",
+                "https://www.pajak.go.id/sites/default/files/2022-07/SP-43%202022%20NPWP%20Format%20Baru%20PMK%20112%202022.pdf"],
+        "terverifikasi": True,
     },
     "NITKU": {
-        "judul": "NITKU 22 digit = NPWP pusat 16 digit + 6 digit nomor urut dari sistem DJP (pusat: 000000 — hanya "
-                 "judul berita DDTC, perlu konfirmasi)",
-        "url": ["https://www.pajak.go.id/index.php/system/files/2023-12/FAQ%20Terkait%20NITKU.pdf"],
+        "judul": "NITKU 22 digit = NPWP 16 digit + 6 digit; pusat = NPWP + 000000. Format dipastikan dari template "
+                 "resmi DJP (SellerIDTKU/IDPlaceOfBusinessActivity = TIN + 000000; Keterangan 'Wajib diisi 22 digit "
+                 "NITKU'); definisi NITKU di PMK 112/2022 Pasal 1 angka 6.",
+        "url": ["https://www.pajak.go.id/media/sample-faktur-pk-template-v-1-4-xml-9f784a6c",
+                "https://www.pajak.go.id/media/bppu-4a993562",
+                "https://www.pajak.go.id/index.php/system/files/2023-12/FAQ%20Terkait%20NITKU.pdf"],
+        "terverifikasi": True,
     },
     "PBJT_RESTORAN": {
-        "judul": "Makanan/minuman di restoran bukan objek PPN; dikenai PBJT daerah (UU 1/2022 HKPD Pasal 50-51, tarif "
-                 "maks. 10% per Perda)",
-        "url": ["https://www.pajak.go.id/id/artikel/makan-di-restoran-tidak-kena-ppn",
-                "https://news.ddtc.co.id/berita/nasional/43965/djp-jelaskan-lagi-aturan-pajak-makanan-dan-minuman-di-uu-hkpd"],
+        "judul": "UU 1/2022 (HKPD) Pasal 50-51: makanan/minuman restoran objek PBJT (pajak daerah); Pasal 57 ayat (1) "
+                 "dasar pengenaan = jumlah yang dibayar konsumen; Pasal 58 tarif maks. 10% per Perda; Pasal 59 ayat "
+                 "(3) terutang saat pembayaran, penyerahan, atau konsumsi.",
+        "url": ["https://jdih.kemenkeu.go.id/api/download/770ecf1d-664b-48a1-88f4-8849b8ca7258/1TAHUN2022UU.pdf",
+                "https://www.pajak.go.id/id/artikel/makan-di-restoran-tidak-kena-ppn"],
+        "terverifikasi": True,
     },
     "PEDAGANG_ECERAN": {
-        "judul": "PKP pedagang eceran: faktur pajak digunggung tanpa identitas pembeli, direkap (bukan e-Faktur per "
-                 "transaksi) — PER-11/PJ/2025 Pasal 51-55. Format XML rekap digunggung SPT Masa PPN belum diverifikasi.",
-        "url": ["https://ortax.org/ketentuan-faktur-pajak-bagi-pedagang-eceran",
-                "https://pajakku.com/artikel/panduan-faktur-pajak-pedagang-eceran-digunggung-terbaru"],
+        "judul": "PKP pedagang eceran: faktur digunggung tanpa identitas pembeli (PER-11/PJ/2025 Pasal 51-53, 123); "
+                 "rekap SPT Masa PPN Lampiran I.A.5 = XML RetailInvoiceBulk (template resmi DJP v1.2: DPP nilai lain = "
+                 "ROUND(11/12 × harga jual, 0); PPN = ROUND(DPP nilai lain × 12%, 0) per baris).",
+        "url": ["https://www.pajak.go.id/id/peraturan/y3Q2jcvwL1",
+                "https://www.pajak.go.id/media/spt-ppn-digunggung-xml-165271a1",
+                "https://www.pajak.go.id/media/retail-xml-induk-ia5-ia9-dan-ib-935faca9"],
+        "terverifikasi": True,
     },
-    "KOP_PER_24_PJ_2021": {
-        "judul": "Kode objek pajak e-Bupot Unifikasi: Lampiran PER-24/PJ/2021 (diubah KEP-143/2022). Daftar lengkap "
-                 "TIDAK bisa diunduh saat riset — hanya kode yang ditemukan dengan sumber yang dipakai otomatis.",
-        "url": ["https://www.pajak.go.id/sites/default/files/Lampiran_PER-24_PJ_2021.pdf",
-                "https://ortax.org/perhatikan-ada-perubahan-kode-objek-pajak-pada-aplikasi-e-bupot-unifikasi"],
+    "KOP_BPPU_REF": {
+        "judul": "Kode objek pajak e-Bupot Unifikasi beserta tarif: sheet REF converter BPPU Excel→XML resmi DJP "
+                 "(mis. 24-100-02 Sewa selain tanah/bangunan 2%; 24-104-03 Jasa Konsultan 2%; 28-403-02 Persewaan "
+                 "Tanah dan/atau Bangunan 10%). Lampiran A PER-11/PJ/2025 diganti PER-12/PJ/2026 (1 Okt 2026) — "
+                 "cocokkan bila DJP memperbarui converter.",
+        "url": ["https://www.pajak.go.id/media/bppu-excel-to-xml-v-3-51841003",
+                "https://www.pajak.go.id/en/regulations/yNdK4DJlB8-per-12-pj-2026"],
+        "terverifikasi": True,
+    },
+    "UU_KUP_PSL28_11": {
+        "judul": "UU 28/2007 (KUP) Pasal 28 ayat (11): buku, catatan & dokumen dasar pembukuan wajib disimpan 10 tahun.",
+        "url": ["https://jdih.kemenkeu.go.id/api/download/fulltext/2007/28TAHUN2007UU.htm"],
+        "terverifikasi": True,
     },
 }
 
@@ -133,20 +182,69 @@ WORKED_EXAMPLES: tuple[dict, ...] = (
      "ppn": 1_320_000, "kode_transaksi": "04"},
     {"sumber": "PMK_131_2024", "tanggal": "2025-02-01", "harga_jual": 1_000_000, "dpp_nilai_lain": 916_667,
      "ppn": 110_000, "kode_transaksi": "04"},   # 1 jt → PPN 110.000 (artikel resmi & Bisnis.com); DPP dibulatkan rupiah
+    # Converter e-Faktur Coretax v1.6 resmi DJP, sheet DetailFaktur: harga 12.000.000 × 10 → DPP 120.000.000 →
+    # DPP nilai lain (=11/12*DPP) 110.000.000 → PPN (=DPP lain × 12/100) 13.200.000, kode transaksi 04.
+    {"sumber": "DJP_TEMPLATE_XML", "tanggal": "2025-04-08", "harga_jual": 120_000_000, "dpp_nilai_lain": 110_000_000,
+     "ppn": 13_200_000, "kode_transaksi": "04"},
 )
+
+# Template XML SPT PPN digunggung (RetailInvoiceBulk) resmi DJP v1.2 (28 Okt 2025), sheet DATA: per baris
+# OtherTaxBaseSellingPrice = ROUND(11/12 × TaxBaseSellingPrice, 0); VAT = ROUND(OtherTaxBaseSellingPrice × 12%, 0).
+# (harga jual, DPP nilai lain, PPN) — angka dihitung ulang dari rumus template, dicek dengan compute_ppn_document.
+DIGUNGGUNG_WORKED_EXAMPLES: tuple[tuple[int, int, int], ...] = (
+    (10_120_500, 9_277_125, 1_113_255),
+    (9_030_200, 8_277_683, 993_322),
+    (10_855_100, 9_950_508, 1_194_061),
+    (8_438_400, 7_735_200, 928_224),
+    (8_436_000, 7_733_000, 927_960),
+    (5_952_900, 5_456_825, 654_819),
+    (12_872_000, 11_799_333, 1_415_920),
+)
+
+# Kode transaksi Faktur Pajak (Converter e-Faktur Coretax v1.6 resmi DJP, sheet REF-General) — terverifikasi.
+KODE_TRANSAKSI: dict[str, str] = {
+    "01": "Kepada pihak yang bukan Pemungut PPN",
+    "02": "Kepada Pemungut PPN Instansi Pemerintah",
+    "03": "Kepada Pemungut PPN selain Instansi Pemerintah",
+    "04": "DPP Nilai Lain",
+    "05": "Besaran tertentu",
+    "06": "Kepada orang pribadi pemegang paspor luar negeri (Pasal 16E UU PPN)",
+    "07": "Penyerahan dengan fasilitas PPN tidak dipungut/ditanggung pemerintah",
+    "08": "Penyerahan dengan fasilitas dibebaskan PPN",
+    "09": "Penyerahan aktiva (Pasal 16D UU PPN)",
+    "10": "Penyerahan lainnya",
+}
 
 EFAKTUR_FORMATS = {
     "coretax_xml": "XML impor faktur keluaran Coretax (TaxInvoiceBulk) — bawaan sejak 2025",
     "efaktur_csv_legacy": "CSV e-Faktur Desktop lama (FK/FD) — hanya untuk kebutuhan transisi; nomor faktur dari DJP",
 }
 CORETAX_VAT_RATE_PCT = 12            # VATRate pada XML Coretax (persen) — dari PPN_RATE_TABLE per tanggal
-CORETAX_DEFAULT_UNIT = "UM.0018"      # satuan "Unit" (daftar kode UM.xxxx di sheet Ref template DJP) — perlu verifikasi
+# terverifikasi: Converter e-Faktur Coretax v1.6 sheet REF — UM.0018 = "Unit"; Code 000000 & Opt A (Barang) / B (Jasa)
+# sesuai Sample Faktur PK Template v1.4 dan sheet REF.
+CORETAX_DEFAULT_UNIT = "UM.0018"
 CORETAX_DEFAULT_GOODS_CODE = "000000"  # kode barang/jasa umum
 CORETAX_OPT = {"barang": "A", "jasa": "B"}
+CORETAX_COUNTRY_INDONESIA = "IDN"      # sheet REF negara: IDN = Indonesia (IND = India; contoh XML v1.4 memakai IND)
+
+# Urutan elemen TaxInvoice & GoodService = Sample Faktur PK Template v1.4 resmi DJP (terverifikasi).
+CORETAX_FAKTUR_ELEMENTS: tuple[str, ...] = (
+    "TaxInvoiceDate", "TaxInvoiceOpt", "TrxCode", "AddInfo", "CustomDoc", "CustomDocMonthYear", "RefDesc",
+    "FacilityStamp", "SellerIDTKU", "BuyerTin", "BuyerDocument", "BuyerCountry", "BuyerDocumentNumber", "BuyerName",
+    "BuyerAdress", "BuyerEmail", "BuyerIDTKU", "ListOfGoodService")
+CORETAX_GOOD_SERVICE_ELEMENTS: tuple[str, ...] = (
+    "Opt", "Code", "Name", "Unit", "Price", "Qty", "TotalDiscount", "TaxBase", "OtherTaxBase", "VATRate", "VAT",
+    "STLGRate", "STLG")
+# SPT Masa PPN Lampiran I.A.5 (penyerahan dengan faktur digunggung) — XML RetailInvoiceBulk resmi DJP (terverifikasi).
+CORETAX_RETAIL_ELEMENTS: tuple[str, ...] = (
+    "TrxCode", "BuyerName", "BuyerIdOpt", "BuyerIdNumber", "GoodServiceOpt", "SerialNo", "TransactionDate",
+    "TaxBaseSellingPrice", "OtherTaxBaseSellingPrice", "VAT", "STLG", "Info")
+RETAIL_TRX_CODE_NORMAL = "Normal"     # sheet TrxCode: Normal = Lampiran I.A.5; 07/08 = I.A.9; NoVAT = I.B
 
 # ── Identitas ───────────────────────────────────────────────────────────────────────────────────────────────────────
 EMPTY_TIN = "0000000000000000"
-BUYER_DOC_TYPES = {"TIN": "NPWP", "National ID": "NIK", "Passport": "Paspor", "Other": "Identitas lain"}
+# Jenis ID Pembeli (Converter e-Faktur Coretax v1.6 sheet REF) — terverifikasi; dulu "Other" (bukan nilai resmi).
+BUYER_DOC_TYPES = {"TIN": "NPWP", "National ID": "NIK", "Passport": "Paspor", "Other ID": "Identitas lain"}
 NITKU_PUSAT_SUFFIX = "000000"
 
 _DIGITS = re.compile(r"\D")
@@ -188,7 +286,8 @@ def _dec(x) -> Decimal:
 
 
 def round_rupiah(x) -> Decimal:
-    """Pembulatan rupiah penuh (PER-11/PJ/2025 Pasal 129 ayat (3) — setengah ke atas; perlu konsultan)."""
+    """Pembulatan rupiah penuh — terverifikasi: PER-11/PJ/2025 Pasal 129 ayat (3) (naskah resmi pajak.go.id):
+    pecahan kurang dari 0,50 dibulatkan ke bawah, sama dengan atau lebih dari 0,50 ke atas (= ROUND_HALF_UP)."""
     return _dec(x).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
 
 
@@ -250,7 +349,12 @@ def compute_ppn_document(line_amounts: Iterable, terms: dict) -> dict:
 
     Tingkat dokumen (bukan per baris dalam sen): DPP = Σ harga jual baris dibulatkan rupiah; DPP nilai lain =
     rupiah(DPP × faktor); PPN = rupiah(DPP nilai lain × tarif). Nilai per baris = alokasi sisa terbesar sehingga jumlah
-    baris persis = nilai dokumen (selisih per baris < Rp1 dari 12% × DPP nilai lain baris — perlu konsultan)."""
+    baris persis = nilai dokumen.
+
+    Terverifikasi: rumus 11/12 & 12% (PMK 131/2024 Pasal 3; contoh converter Coretax v1.6 & template digunggung v1.2)
+    dan pembulatan rupiah (PER-11/PJ/2025 Pasal 129). BELUM PASTI (perlu konsultan): template DJP menghitung PER BARIS
+    (DPP lain = 11/12 × DPP baris; PPN = tarif × DPP lain baris, maks. 2 desimal; kolom PPN "Validasi DJP: Tidak"),
+    sedangkan di sini baris = alokasi nilai dokumen (selisih per baris < Rp1)."""
     amounts = [_dec(a) for a in line_amounts]
     if any(a < 0 for a in amounts):
         raise ValueError("Nilai baris ber-PPN tidak boleh negatif")
@@ -269,14 +373,28 @@ def compute_ppn_document(line_amounts: Iterable, terms: dict) -> dict:
 # ── e-Bupot Unifikasi: kode objek pajak (KOP) ───────────────────────────────────────────────────────────────────────
 # kunci "<wh_type>:<wh_subtype>" (subtype dari models/tax.py PPH23/PPH42_SERVICE_TYPES). `kode=None` = belum ada sumber
 # yang bisa dicek → baris e-Bupot ditahan sampai KOP diisi di Profil Pajak (`kop_map`) oleh konsultan. JANGAN menebak.
+_KOP_SRC = "KOP_BPPU_REF"   # sheet REF converter BPPU Excel→XML resmi DJP (kode, nama, tarif) — terverifikasi
+
+
+def _kop(kode: str, label: str, tarif) -> dict:
+    return {"kode": kode, "label": label, "tarif_pct": tarif, "sumber": _KOP_SRC, "terverifikasi": True}
+
+
 KOP_DEFAULTS: dict[str, dict] = {
-    "pph23:sewa": {"kode": "24-100-02", "label": "Sewa & penghasilan lain sehubungan penggunaan harta (selain tanah/"
-                   "bangunan)", "sumber": "https://news.ddtc.co.id/berita/nasional/43462/kode-objek-pajak-untuk-bukti-potong-pph-pasal-23-atas-sewa",
-                   "terverifikasi": False},
-    "pph42:sewa_bangunan": {"kode": "28-403-02", "label": "Persewaan tanah dan/atau bangunan",
-                            "sumber": "https://news.ddtc.co.id/literasi/tips-trik/45850/cara-buat-bukti-potong-sewa-tanahbangunan-melalui-e-bupot-unifikasi",
-                            "terverifikasi": False},
+    "pph23:sewa": _kop("24-100-02", "Sewa dan penghasilan lain sehubungan dengan penggunaan harta kecuali sewa tanah "
+                       "dan/atau bangunan yang telah dikenai PPh Pasal 4 ayat (2)", 2),
+    "pph23:royalti": _kop("24-103-01", "Royalti", 15),
+    "pph23:teknik": _kop("24-104-01", "Jasa Teknik", 2),
+    "pph23:manajemen": _kop("24-104-02", "Jasa Manajemen", 2),
+    "pph23:konsultan": _kop("24-104-03", "Jasa Konsultan", 2),
+    "pph42:sewa_bangunan": _kop("28-403-02", "Persewaan Tanah dan/atau Bangunan", 10),
 }
+# Sengaja TIDAK diisi (baris ditahan sampai konsultan mengisi `kop_map`): pph23:jasa (umum — REF memuat puluhan kode jasa
+# 24-104-xx, mis. 24-104-36 kebersihan, 24-104-39 katering), pph23:bunga (REF: 24-102-01 bunga; models/tax.py memberi
+# label "Bunga/Hadiah" yang bisa juga 24-100-01 hadiah), pph23:dividen (REF: 24-101-01 Dividen 15%, tetapi label
+# models/tax.py "Dividen ke WP Badan" bertentangan dengan UU 7/2021 Pasal 4 ayat (3) huruf f angka 1 b): dividen dalam
+# negeri yang diterima WP badan dalam negeri dikecualikan dari objek PPh — perlu konsultan), pph42:konstruksi_* (kategori PP 51/2008 di models/tax.py tidak
+# sepadan dengan kode PP 9/2022 28-409-xx) dan pph42:hak_tanah (pengalihan hak — bukan bukti potong BPPU biasa).
 BUPOT_TYPES = {"pph23": "PPh Pasal 23", "pph42": "PPh Pasal 4 ayat (2)"}   # PPh 21/26 → e-Bupot 21 (modul payroll)
 
 

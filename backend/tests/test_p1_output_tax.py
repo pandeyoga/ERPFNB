@@ -385,7 +385,8 @@ def test_retail_ppn_sales_are_digunggung_not_fake_fakturs(db):
         assert by["ds-1"]["ppn_aturan"] == 110_000 and by["ds-1"]["validation_issues"] == []
         assert by["ds-2"]["validation_issues"]
         job = await ef.create_export_job(period="2026-12", job_type="keluaran", user_id=FM["id"])
-        assert set(job["files"]) == {"csv_digunggung"} and job["faktur_count"] == 0
+        # XML SPT PPN Lampiran I.A.5 (RetailInvoiceBulk, template resmi DJP) + CSV kerja
+        assert set(job["files"]) == {"csv_digunggung", "xml_digunggung"} and job["faktur_count"] == 0
         assert await db.tax_invoices.count_documents({}) == 0
     run(go())
 
@@ -426,7 +427,9 @@ def test_ebupot_covers_pph23_and_pph42_with_validated_identity_and_persistent_re
         assert rows["sewa"]["kode_objek"] == "24-100-02" and rows["sewa_bangunan"]["kode_objek"] == "28-403-02"
         assert rows["sewa"]["tanggal"] == "2026-12-10" and rows["sewa"]["npwp_terpotong"] == "0011112223444000"
         assert rows["sewa"]["dokumen_dasar"] == p23["doc_no"] and rows["sewa"]["npwp_pemotong"] == NPWP_ENTITAS
-        assert rows["sewa"]["warnings"] and rows["sewa"]["bukti_potong_no"] is None   # KOP sekunder; preview tanpa nomor
+        # KOP & tarif terverifikasi (sheet REF converter BPPU resmi DJP) → tanpa peringatan; preview tanpa nomor
+        assert not rows["sewa"]["warnings"] and not rows["sewa_bangunan"]["warnings"]
+        assert rows["sewa"]["bukti_potong_no"] is None
         assert {i.split(" ")[0] for i in rows["jasa"]["validation_issues"]} >= {"NPWP/NIK", "Kode"}
         assert "000000000000000" not in str(prev) and "23-100" not in str(prev)
 

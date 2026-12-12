@@ -173,7 +173,9 @@ def test_cashier_points_idempotent_per_receipt_and_one_member_per_phone(tokens, 
     db = ctx["db"]
     digits = f"8{random.randint(10**9, 10**10 - 1)}"
     ref = f"AUDIT-{uuid.uuid4().hex[:8]}"
-    body = {"phone": f"0{digits[:3]} {digits[3:7]}-{digits[7:]}", "amount_idr": 250000, "order_ref": ref}
+    # KP-23: member baru hanya dengan persetujuan keanggotaan (UU PDP) yang dikonfirmasi kasir
+    body = {"phone": f"0{digits[:3]} {digits[3:7]}-{digits[7:]}", "amount_idr": 250000, "order_ref": ref,
+            "consent_membership": True}
     res = asyncio.run(_burst(6, "POST", f"{API}/outlet/loyalty/cashier/add-points", json=body,
                              headers=_h(tokens["cfs"])))
     codes = [r.status_code for r in res]

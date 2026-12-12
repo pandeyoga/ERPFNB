@@ -349,3 +349,34 @@ async def change_customer_password(
         },
     )
     return True
+
+
+# ── Hapus data subjek (UU 27/2022 PDP; KP-23 / S-20) ─────────────────────────────────────────────────────────────
+# Field PII pelanggan loyalty yang dikosongkan saat penghapusan. Saldo poin, tier, kode referral & riwayat transaksi poin
+# tetap (bukan identitas; diperlukan untuk kewajiban yang belum selesai & rekonsiliasi), dirujuk lewat `id` acak.
+CUSTOMER_PII_FIELDS = ("full_name", "first_name", "last_name", "email", "phone", "phone_key", "date_of_birth", "gender",
+                       "address", "notes", "hashed_password", "avatar_url")
+ERASED_NAME = "Data dihapus"
+
+
+def erased_email(customer_id: str) -> str:
+    """Email pengganti yang unik & lolos validasi EmailStr (domain placeholder internal yang sama dengan member kasir)."""
+    return f"dihapus-{customer_id}@loyalty.fnbgroup.id"
+
+
+async def get_customer_identity(db: AsyncIOMotorDatabase, customer_id: str) -> Optional[dict]:
+    """Identitas kontak pelanggan (untuk kunci hash ledger persetujuan) — None bila tidak ada."""
+    doc = await db.customers.find_one({"id": customer_id}, {"_id": 0, "id": 1, "phone": 1, "phone_key": 1,
+                                                            "email": 1, "erased_at": 1})
+    return doc
+
+
+async def anonymize_customer(db: AsyncIOMotorDatabase, customer_id: str, *, erased_by: str) -> Optional[dict]:
+    """Anonimkan PII pelanggan (atomik bersyarat `erased_at` kosong — penghapusan ganda tidak menulis ulang).
+    Return {"fields": [...]} bila berhasil, None bila sudah terhapus sebelumnya / tidak ada."""
+    now = datetime.now(timezone.utc)
+    set_fields = {f: None for f in CUSTOMER_PII_FIELDS}
+    set_fields.update({"full_name": ERASED_NAME, "email": erased_email(customer_id), "is_active": False,
+                       "erased_at": now, "erased_by": erased_by, "updated_at": now, "deleted_at": now})
+    res = await db.customers.update_one({"id": customer_id, "erased_at": None}, {"$set": set_fields})
+    return {"fields": list(CUSTOMER_PII_FIELDS)} if res.modified_count else None

@@ -29,6 +29,7 @@ const FILE_LABELS = {
   xml_keluaran: ["XML Coretax (Keluaran)", "xml"],
   csv_keluaran: ["CSV e-Faktur lama (Keluaran)", "csv"],
   csv_digunggung: ["CSV rekap digunggung", "csv"],
+  xml_digunggung: ["XML Coretax (Digunggung)", "xml"],
   csv_masukan: ["CSV rekonsiliasi Masukan", "csv"],
 };
 
