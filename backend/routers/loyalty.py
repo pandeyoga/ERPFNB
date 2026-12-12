@@ -117,15 +117,38 @@ async def get_current_customer(request: Request, credentials: HTTPAuthorizationC
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Customer not found"
         )
-    
+    if not customer.is_active:
+        # akun dinonaktifkan / data dihapus (KP-23 UU PDP) → token lama tidak berlaku lagi
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Akun tidak aktif")
+
     return customer
 
 
+class CustomerRegister(CustomerCreate):
+    """Pendaftaran member mandiri (web). KP-23 / UU 27/2022 Pasal 20 ayat (2) huruf a & Pasal 22: persetujuan keanggotaan
+    WAJIB dicentang; promosi WA/email = persetujuan terpisah & opsional (Pasal 22 ayat (4): dapat dibedakan jelas)."""
+    consent_membership: bool = False
+    consent_marketing_whatsapp: bool = False
+    consent_marketing_email: bool = False
+    consent_text_version: str | None = Field(None, max_length=40)
+
+
+class ConsentChange(BaseModel):
+    purpose: str = Field(..., max_length=40)
+    action: str = Field(..., max_length=10)
+    consent_text_version: str | None = Field(None, max_length=40)
+
+
 @router.post("/register", response_model=LoginResponse, status_code=status.HTTP_201_CREATED)
-async def register_customer(customer_data: CustomerCreate, response: Response):
-    """Register new customer."""
+async def register_customer(customer_data: CustomerRegister, response: Response):
+    """Register new customer — hanya dengan persetujuan keanggotaan (KP-23; dicatat di ledger persetujuan)."""
+    from core.exceptions import ValidationError
+    from services import consent_service
+    if not customer_data.consent_membership:
+        raise ValidationError("Centang persetujuan keanggotaan loyalty untuk mendaftar (UU PDP)",
+                              code="CONSENT_REQUIRED", field="consent_membership")
     db = get_db()
-    
+
     try:
         customer = await create_customer(db, customer_data)
     except ValueError as e:
@@ -133,6 +156,15 @@ async def register_customer(customer_data: CustomerCreate, response: Response):
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(e)
         )
+    evidence = {"method": "centang_form_web",
+                "text_version": customer_data.consent_text_version or consent_service.POLICY_VERSION}
+    for purpose, given in (("loyalty_membership", True),
+                           ("marketing_whatsapp", customer_data.consent_marketing_whatsapp and bool(customer.phone)),
+                           ("marketing_email", customer_data.consent_marketing_email)):
+        if given:
+            await consent_service.record(subject_type="customer", subject_id=customer.id, purpose=purpose,
+                                         action="grant", channel="web", evidence=evidence,
+                                         recorded_by=f"customer:{customer.id}")
     
     # Auto-login after registration
     access_token = create_access_token(customer.id)
@@ -320,6 +352,32 @@ async def update_customer_profile(
         )
     
     return CustomerResponse(**updated_customer.dict())
+
+
+@router.get("/me/consents")
+async def my_consents(customer=Depends(get_current_customer)):
+    """Status persetujuan saya per tujuan + teks persetujuan (UU 27/2022 Pasal 7 & 21)."""
+    from services import consent_service
+    st = await consent_service.subject_status("customer", customer.id, history=False)
+    texts = {k: v["text"] for k, v in consent_service.PURPOSES.items()}
+    return ok_envelope({"policy_version": consent_service.POLICY_VERSION,
+                        "status": {k: {**v, "text": texts.get(k)} for k, v in st["status"].items()}})
+
+
+@router.post("/me/consents")
+async def change_my_consent(payload: ConsentChange, customer=Depends(get_current_customer)):
+    """Beri / tarik persetujuan saya (Pasal 9: penarikan kapan saja; berlaku seketika untuk pengiriman promosi).
+    Menarik persetujuan keanggotaan tidak menghapus data — penghapusan lewat permintaan ke pengelola (Pasal 8)."""
+    from core.exceptions import ValidationError
+    from services import consent_service
+    if payload.purpose not in ("loyalty_membership", "marketing_whatsapp", "marketing_email"):
+        raise ValidationError("purpose tidak dikenal", field="purpose")
+    evidence = {"method": "akun_loyalty_web",
+                "text_version": payload.consent_text_version or consent_service.POLICY_VERSION}
+    ev = await consent_service.record(subject_type="customer", subject_id=customer.id, purpose=payload.purpose,
+                                      action=payload.action, channel="web", evidence=evidence,
+                                      recorded_by=f"customer:{customer.id}")
+    return ok_envelope(ev)
 
 
 @router.post("/me/change-password")

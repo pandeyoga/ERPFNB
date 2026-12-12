@@ -258,6 +258,10 @@ PERMISSIONS_CATALOG: list[dict] = [
     # ── CRM ──
     {"code": "crm.view",          "category": "CRM", "label": "View CRM portal"},
     {"code": "crm.customer.read", "category": "CRM", "label": "Read customer records"},
+    # KP-23 (UU 27/2022 PDP): ledger persetujuan & hapus data subjek
+    {"code": "crm.consent.read",       "category": "CRM", "label": "Read consent ledger (UU PDP)"},
+    {"code": "crm.consent.manage",     "category": "CRM", "label": "Record consent / withdrawal"},
+    {"code": "crm.data_subject.erase", "category": "CRM", "label": "Erase data subject (UU PDP)"},
 
     # ── Loyalty ──
     {"code": "loyalty.read",               "category": "Loyalty", "label": "Read loyalty data & members"},

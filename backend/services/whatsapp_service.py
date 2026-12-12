@@ -99,8 +99,13 @@ async def send_message(
     text: str,
     *,
     media_url: Optional[str] = None,
+    purpose: str = "transactional",
 ) -> dict:
     """Send a WhatsApp message to `to` (phone number).
+
+    `purpose="marketing"` (promosi/penawaran) hanya terkirim bila nomor tujuan punya persetujuan `marketing_whatsapp`
+    yang aktif di ledger persetujuan (KP-23; UU 27/2022 Pasal 20 ayat (2) huruf a & Pasal 40) — tanpa persetujuan:
+    `status="no_consent"`, tidak ada panggilan ke penyedia. Pesan transaksional (poin, reservasi, bot) tidak diblokir.
 
     Returns:
         {sent, status, provider, provider_message_id?, error?, to}
@@ -109,6 +114,10 @@ async def send_message(
     """
     if not to or not text:
         return {"sent": False, "status": "skipped", "error": "missing to or text", "to": to}
+    if purpose == "marketing":
+        from services import consent_service
+        if not await consent_service.allows_marketing("whatsapp", to):
+            return {"sent": False, "status": "no_consent", "error": "tanpa persetujuan marketing_whatsapp", "to": to}
 
     provider = ((await get_setting("WHATSAPP_PROVIDER")) or "").strip().lower()
     if not provider or provider == "disabled":

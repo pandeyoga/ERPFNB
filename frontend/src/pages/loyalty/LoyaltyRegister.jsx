@@ -4,6 +4,10 @@ import { motion } from "framer-motion";
 import { Eye, EyeOff, Loader2, CheckCircle } from "lucide-react";
 import { useLoyaltyAuth } from "@/contexts/LoyaltyAuthContext";
 import { toast } from "sonner";
+import { Checkbox } from "@/components/ui/checkbox";
+
+// Versi teks persetujuan (UU 27/2022 PDP) — teks di bawah = `consent_service.PURPOSES[*].text` versi POLICY_VERSION
+const CONSENT_TEXT_VERSION = "2026-12-12";
 
 const BG_IMAGE = "https://images.unsplash.com/photo-1579708776106-eeb62aa0af7b?w=800&q=85";
 
@@ -22,6 +26,8 @@ export default function LoyaltyRegister() {
     password: "",
     confirmPassword: "",
   });
+  // UU PDP (KP-23): keanggotaan wajib disetujui; promosi WA/email = pilihan terpisah (opsional)
+  const [consent, setConsent] = useState({ membership: false, wa: false, email: false });
 
   useEffect(() => {
     const prev = document.body.style.background;
@@ -39,6 +45,7 @@ export default function LoyaltyRegister() {
     setError("");
     if (form.password !== form.confirmPassword) { setError("Password tidak cocok"); return; }
     if (form.password.length < 8) { setError("Password minimal 8 karakter"); return; }
+    if (!consent.membership) { setError("Centang persetujuan keanggotaan untuk mendaftar"); return; }
     setLoading(true);
     try {
       await register({
@@ -46,6 +53,10 @@ export default function LoyaltyRegister() {
         password: form.password,
         full_name: form.full_name,
         phone: form.phone,
+        consent_membership: consent.membership,
+        consent_marketing_whatsapp: consent.wa,
+        consent_marketing_email: consent.email,
+        consent_text_version: CONSENT_TEXT_VERSION,
       });
       toast.success("Registrasi berhasil! Selamat datang 🎉");
       navigate("/loyalty");
@@ -203,9 +214,32 @@ export default function LoyaltyRegister() {
                 </div>
               </div>
 
+              {/* Persetujuan (UU 27/2022 PDP) */}
+              <div className="space-y-2.5 pt-1" data-testid="register-consent">
+                {[
+                  { key: "membership", testid: "register-consent-membership",
+                    text: "Saya setuju FnB Group memproses nama, nomor HP, email, dan riwayat transaksi saya untuk keanggotaan loyalty (poin, tier, hadiah) selama keanggotaan aktif. Saya dapat melihat, memperbaiki, menarik persetujuan, atau meminta penghapusan data kapan saja (UU 27/2022). *" },
+                  { key: "wa", testid: "register-consent-marketing-wa",
+                    text: "Saya setuju menerima promosi & penawaran FnB Group lewat WhatsApp. Persetujuan dapat ditarik kapan saja; pesan transaksi (poin, reservasi) tetap dikirim. (opsional)" },
+                  { key: "email", testid: "register-consent-marketing-email",
+                    text: "Saya setuju menerima promosi & penawaran FnB Group lewat email. Persetujuan dapat ditarik kapan saja. (opsional)" },
+                ].map((c) => (
+                  <label key={c.key} htmlFor={c.testid} className="flex items-start gap-2.5 text-xs leading-relaxed" style={{ color: "rgba(240,234,224,0.72)" }}>
+                    <Checkbox
+                      id={c.testid}
+                      checked={consent[c.key]}
+                      onCheckedChange={(v) => { setConsent((p) => ({ ...p, [c.key]: !!v })); setError(""); }}
+                      className="mt-0.5"
+                      data-testid={c.testid}
+                    />
+                    <span>{c.text}</span>
+                  </label>
+                ))}
+              </div>
+
               <button
                 type="submit"
-                disabled={loading}
+                disabled={loading || !consent.membership}
                 className="loyalty-btn-gold w-full h-12 text-sm mt-2"
                 data-testid="register-submit"
               >

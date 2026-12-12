@@ -64,8 +64,12 @@ async def send_email(
     cc: list[str] | None = None,
     bcc: list[str] | None = None,
     reply_to: str | None = None,
+    purpose: str = "transactional",
 ) -> dict[str, Any]:
     """Send an email. Returns a structured result.
+
+    `purpose="marketing"`: hanya penerima (to/cc/bcc) yang punya persetujuan `marketing_email` aktif di ledger
+    persetujuan (KP-23; UU 27/2022) yang dikirimi; sisanya dibuang (`blocked_no_consent`). Transaksional tidak diblokir.
 
     Args:
         to: list of recipient email addresses
@@ -91,6 +95,16 @@ async def send_email(
     to = [t for t in (to or []) if t]
     cc = [t for t in (cc or []) if t]
     bcc = [t for t in (bcc or []) if t]
+
+    blocked = 0
+    if purpose == "marketing":
+        from services import consent_service
+        allowed = {a for a in set(to + cc + bcc) if await consent_service.allows_marketing("email", a)}
+        blocked = len(set(to + cc + bcc) - allowed)
+        to, cc, bcc = [t for t in to if t in allowed], [t for t in cc if t in allowed], [t for t in bcc if t in allowed]
+        if not to:
+            return {"status": "skipped", "provider": "mock", "error": "no_consent", "to": to,
+                    "blocked_no_consent": blocked}
 
     if not to:
         return {"status": "skipped", "provider": "mock", "error": "no recipients", "to": to}
