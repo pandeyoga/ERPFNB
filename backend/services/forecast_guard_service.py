@@ -347,7 +347,9 @@ async def list_logs(
     severity: Optional[str] = None,
     outlet_id: Optional[str] = None,
     limit: int = 100,
+    outlet_ids: Optional[list[str]] = None,
 ) -> list[dict[str, Any]]:
+    """`outlet_ids` = lingkup toko pembaca (None = Group; P1-16): log tanpa toko hanya untuk Group."""
     db = get_db()
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
     match: dict[str, Any] = {"deleted_at": None, "created_at": {"$gte": cutoff}}
@@ -355,6 +357,8 @@ async def list_logs(
         match["severity"] = severity
     if outlet_id:
         match["outlet_id"] = outlet_id
+    if outlet_ids is not None:
+        match = {"$and": [match, {"outlet_id": {"$in": list(outlet_ids)}}]}
     items = await db.forecast_guard_logs.find(match).sort([("created_at", -1)]).to_list(limit)
     return [{k: v for k, v in d.items() if k != "_id"} for d in items]
 
@@ -362,8 +366,9 @@ async def list_logs(
 async def activity_summary(
     *,
     days: int = 7,
+    outlet_ids: Optional[list[str]] = None,
 ) -> dict[str, Any]:
-    """Aggregate forecast-guard activity for executive dashboard widget."""
+    """Aggregate forecast-guard activity for executive dashboard widget. `outlet_ids` = lingkup pembaca (P1-16)."""
     db = get_db()
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
 
@@ -378,9 +383,10 @@ async def activity_summary(
     total_amount_at_risk = 0.0
     recent: list[dict[str, Any]] = []
 
-    async for d in db.forecast_guard_logs.find(
-        {"deleted_at": None, "created_at": {"$gte": cutoff}},
-    ).sort([("created_at", -1)]):
+    q: dict[str, Any] = {"deleted_at": None, "created_at": {"$gte": cutoff}}
+    if outlet_ids is not None:
+        q["outlet_id"] = {"$in": list(outlet_ids)}
+    async for d in db.forecast_guard_logs.find(q).sort([("created_at", -1)]):
         sev = d.get("severity")
         if sev == "severe":
             severe_count += 1

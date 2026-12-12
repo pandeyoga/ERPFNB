@@ -47,7 +47,7 @@ async def _employee(employee_id: str, user: dict) -> dict:
 @router.get("/home")
 async def hr_home(user: dict = Depends(require_perm("hr.read"))):
     """HR home dashboard - alias for /dashboard."""
-    return ok_envelope(await hr_service.hr_dashboard())
+    return ok_envelope(await hr_service.hr_dashboard(outlet_ids=scoped_outlet_ids(user)))  # P1-16
 
 
 @router.get("/employees")
@@ -95,7 +95,7 @@ async def hr_dashboard(user: dict = Depends(require_any_perm(
     "hr.advance.read", "hr.lb_fund.read",
     "finance.report.profit_loss", "executive.dashboard.read",
 ))):
-    return ok_envelope(await hr_service.hr_dashboard())
+    return ok_envelope(await hr_service.hr_dashboard(outlet_ids=scoped_outlet_ids(user)))  # P1-16
 
 
 # ============================================================
@@ -287,7 +287,7 @@ async def list_vouchers(
 ):
     items, meta = await hr_service.list_vouchers(
         status=status, batch_id=batch_id, search=search,
-        page=page, per_page=per_page,
+        page=page, per_page=per_page, outlet_ids=scoped_outlet_ids(user),  # P1-16
     )
     return ok_envelope(items, meta)
 
@@ -337,7 +337,7 @@ async def list_lb_fund(
     page: int = Query(1, ge=1), per_page: int = Query(50, ge=1, le=200),
     user: dict = Depends(require_perm("hr.lb_fund.read")),
 ):
-    items, meta = await hr_service.list_lb_fund(page=page, per_page=per_page)
+    items, meta = await hr_service.list_lb_fund(page=page, per_page=per_page, outlet_ids=scoped_outlet_ids(user))
     return ok_envelope(items, meta)
 
 

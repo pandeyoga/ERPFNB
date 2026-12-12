@@ -139,8 +139,9 @@ async def generate_gr_summary_excel(
     date_to: Optional[str] = None,
     vendor_ids: Optional[list[str]] = None,
     po_ids: Optional[list[str]] = None,
+    outlet_ids: Optional[list[str]] = None,
 ):
-    """Generate GR Summary Excel report.
+    """Generate GR Summary Excel report. `outlet_ids` = lingkup toko pemanggil (None = semua) — P1-16.
     
     Columns: GR No, Date, PO No, Vendor, Status, Items Count, Total Amount, Variance
     Features: Variance analysis (PO vs GR amounts)
@@ -171,6 +172,8 @@ async def generate_gr_summary_excel(
         match_filter["vendor_id"] = {"$in": vendor_ids}
     if po_ids:
         match_filter["po_id"] = {"$in": po_ids}
+    if outlet_ids is not None:
+        match_filter["outlet_id"] = {"$in": list(outlet_ids)}
     
     # Load GRs
     grs = []
@@ -257,8 +260,9 @@ async def generate_vendor_performance_excel(
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
     vendor_ids: Optional[list[str]] = None,
+    outlet_ids: Optional[list[str]] = None,
 ):
-    """Generate Vendor Performance Excel report.
+    """Generate Vendor Performance Excel report. `outlet_ids` = lingkup toko pemanggil (None = semua) — P1-16.
     
     Leverage existing vendor_scorecard data + add Excel formatting.
     Columns: Vendor, PO Count, GR Count, Total Purchase Value, On-Time Delivery %, Avg Price Stability
@@ -289,6 +293,8 @@ async def generate_vendor_performance_excel(
             match_filter["order_date"]["$lte"] = date_to
     if vendor_ids:
         match_filter["vendor_id"] = {"$in": vendor_ids}
+    if outlet_ids is not None:
+        match_filter["outlet_id"] = {"$in": list(outlet_ids)}
     
     # Aggregate PO stats per vendor
     pipeline = [
@@ -317,6 +323,8 @@ async def generate_vendor_performance_excel(
             gr_filter["receive_date"]["$lte"] = date_to
     if vendor_ids:
         gr_filter["vendor_id"] = {"$in": vendor_ids}
+    if outlet_ids is not None:
+        gr_filter["outlet_id"] = {"$in": list(outlet_ids)}
     
     gr_pipeline = [
         {"$match": gr_filter},

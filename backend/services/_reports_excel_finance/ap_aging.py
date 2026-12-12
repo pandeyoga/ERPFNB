@@ -16,6 +16,7 @@ async def generate_ap_aging_excel(
     *,
     as_of_date: Optional[str] = None,
     vendor_ids: Optional[list[str]] = None,
+    outlet_ids: Optional[list[str]] = None,
 ):
     """Generate AP Aging Excel report.
     
@@ -36,7 +37,7 @@ async def generate_ap_aging_excel(
     from services import finance_service
     
     # Use existing ap_aging service
-    ap_data = await finance_service.ap_aging(as_of=as_of_date)
+    ap_data = await finance_service.ap_aging(as_of=as_of_date, outlet_ids=outlet_ids)  # P1-16
     
     rows = ap_data.get("rows", [])
     

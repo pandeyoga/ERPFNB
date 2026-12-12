@@ -4,7 +4,7 @@ from typing import Optional
 from fastapi import APIRouter, Body, Depends, Query
 
 from core.exceptions import ok_envelope
-from core.security import current_user, require_perm
+from core.security import require_perm
 from services import approval_service, payment_service
 
 router = APIRouter(prefix="/api/finance/payments", tags=["finance-payments"])
@@ -64,7 +64,7 @@ async def submit_payment(pay_id: str,
 
 @router.post("/{pay_id}/approve")
 async def approve_payment(pay_id: str, payload: dict = Body(default={}),
-                           user: dict = Depends(current_user)):
+                           user: dict = Depends(approval_service.require_approver("payment_request"))):
     return ok_envelope(await approval_service.approve(
         "payment_request", pay_id, user=user, note=payload.get("note"),
     ))
@@ -72,7 +72,7 @@ async def approve_payment(pay_id: str, payload: dict = Body(default={}),
 
 @router.post("/{pay_id}/reject")
 async def reject_payment(pay_id: str, payload: dict = Body(...),
-                          user: dict = Depends(current_user)):
+                          user: dict = Depends(approval_service.require_approver("payment_request"))):
     return ok_envelope(await approval_service.reject(
         "payment_request", pay_id, user=user, reason=payload.get("reason", ""),
     ))

@@ -45,9 +45,11 @@ async def _lb_ledger_add(
     return serialize(doc)
 
 
-async def list_lb_fund(*, page: int = 1, per_page: int = 50):
+async def list_lb_fund(*, page: int = 1, per_page: int = 50, outlet_ids: Optional[list[str]] = None):
     db = get_db()
-    q = {"deleted_at": None}
+    q: dict = {"deleted_at": None}
+    if outlet_ids is not None:  # P1-16: lingkup toko pemanggil (None = Group)
+        q["outlet_id"] = {"$in": list(outlet_ids)}
     skip = (page - 1) * per_page
     items = await db.lb_fund_ledger.find(q).sort([("entry_date", -1), ("created_at", -1)]).skip(skip).limit(per_page).to_list(per_page)
     total = await db.lb_fund_ledger.count_documents(q)

@@ -15,14 +15,19 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Query
 
 from core.exceptions import ok_envelope, require_fields
-from core.security import current_user, require_perm
+from core.security import group_scope_dep, perms_under, require_any_perm, require_perm
 from services import efaktur_service
 
-router = APIRouter(prefix="/api/efaktur", tags=["efaktur"])
+# P1-16: e-Faktur = dokumen tingkat entitas (semua toko, tanpa field toko) → hanya pengguna tingkat Group
+router = APIRouter(prefix="/api/efaktur", tags=["efaktur"],
+                   dependencies=[Depends(group_scope_dep("e-Faktur"))])
+
+# S-33: identitas pajak entitas (NPWP) hanya untuk halaman pajak (TaxCenter/e-Faktur), bukan semua pengguna login
+_TAX_INFO_PERMS = (*perms_under("tax", "finance.tax", "finance.journal_entry", "finance.report"), "system.settings.manage")
 
 
 @router.get("/company-tax-info")
-async def get_company_tax_info(user: dict = Depends(current_user)):
+async def get_company_tax_info(user: dict = Depends(require_any_perm(*_TAX_INFO_PERMS))):
     """Identitas pajak entitas (NPWP, NITKU, nama PKP, alamat, status PKP)."""
     return ok_envelope(await efaktur_service.get_company_tax_info())
 

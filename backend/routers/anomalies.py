@@ -4,7 +4,7 @@ from typing import Optional
 from fastapi import APIRouter, Body, Depends, Query
 
 from core.exceptions import NotFoundError, ok_envelope
-from core.security import current_user, load_scoped, require_any_perm, scoped_outlet_ids
+from core.security import load_scoped, require_any_perm, scoped_outlet_ids
 from services import anomaly_service
 
 router = APIRouter(prefix="/api/anomalies", tags=["anomalies"])
@@ -74,7 +74,7 @@ async def anomaly_summary(
     days: int = Query(7, ge=1, le=90),
     user: dict = Depends(require_any_perm(*READ_PERMS)),
 ):
-    data = await anomaly_service.summary(days=days)
+    data = await anomaly_service.summary(days=days, outlet_ids=scoped_outlet_ids(user))  # P1-16
     return ok_envelope(data)
 
 
@@ -94,7 +94,7 @@ async def last_scan_info(user: dict = Depends(require_any_perm(*READ_PERMS))):
 
 
 @router.get("/types")
-async def list_anomaly_types(user: dict = Depends(current_user)):
+async def list_anomaly_types(user: dict = Depends(require_any_perm(*READ_PERMS))):  # S-33: sama dengan daftarnya
     """Catalog of anomaly types for frontend filter dropdowns."""
     return ok_envelope([
         {"value": t, "label": anomaly_service.ANOMALY_TYPE_LABELS.get(t, t)}

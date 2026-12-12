@@ -25,7 +25,9 @@ from fastapi import APIRouter, Depends, Query
 
 from core.exceptions import ok_envelope
 from core.scope import narrow_to_brand
-from core.security import current_user, enforce_outlet_scope, require_perm, resolve_outlet_filter
+from core.security import (
+    current_user, enforce_outlet_scope, load_scoped, require_perm, resolve_outlet_filter, scoped_outlet_ids,
+)
 from models.outlet_budget import (
     OutletBudgetCreate, OutletBudgetBulkSet,
     BudgetIncreaseRequestCreate, BudgetIncreaseDecision,
@@ -175,8 +177,11 @@ async def list_increase_requests(
             return ok_envelope({"items": []})
         items = await svc.list_increase_requests(status=status, outlet_ids=narrow_to_brand(outlet_ids))
     else:
-        outlet_ids = [outlet_id] if outlet_id else None
-        items = await svc.list_increase_requests(status=status, outlet_ids=narrow_to_brand(outlet_ids))
+        # P1-16: penyetuju berlingkup toko hanya melihat permintaan tokonya (dulu semua toko); Group = semua
+        outlet_ids = resolve_outlet_filter(user, outlet_id)
+        if outlet_ids == []:
+            return ok_envelope({"items": [], "total": 0})
+        items = await svc.list_increase_requests(status=status, outlet_ids=outlet_ids)
     return ok_envelope({"items": items, "total": len(items)})
 
 
@@ -186,6 +191,7 @@ async def approve_increase(
     payload: BudgetIncreaseDecision,
     user: dict = Depends(require_perm("outlet_budget.approve_increase")),
 ):
+    await load_scoped("budget_increase_requests", req_id, user, label="Permintaan tambahan budget")  # P1-16
     doc = await svc.approve_increase_request(
         req_id, user=user,
         approved_amount=payload.approved_amount, note=payload.note,
@@ -199,6 +205,7 @@ async def reject_increase(
     payload: BudgetIncreaseDecision,
     user: dict = Depends(require_perm("outlet_budget.approve_increase")),
 ):
+    await load_scoped("budget_increase_requests", req_id, user, label="Permintaan tambahan budget")  # P1-16
     doc = await svc.reject_increase_request(req_id, user=user, note=payload.note)
     return ok_envelope(doc)
 
@@ -217,6 +224,7 @@ async def monitor_overview(
 ):
     res = await svc.monitor_overview(
         period_type=period_type, period_key=period_key, brand_id=brand_id,
+        outlet_ids=scoped_outlet_ids(user),   # P1-16: penyetuju berlingkup toko hanya tokonya
     )
     return ok_envelope(res)
 
@@ -230,5 +238,8 @@ async def monitor_heatmap(
 ):
     keys = [k.strip() for k in period_keys.split(",") if k.strip()]
     oids = [o.strip() for o in outlet_ids.split(",")] if outlet_ids else None
+    scope = scoped_outlet_ids(user)
+    if scope is not None:  # P1-16: toko di luar lingkup dibuang; tidak ada yang tersisa = kosong (bukan "semua")
+        oids = [o for o in (oids or scope) if o in scope] or ["__none__"]
     res = await svc.heatmap(period_type=period_type, period_keys=keys, outlet_ids=narrow_to_brand(oids))
     return ok_envelope(res)

@@ -167,11 +167,15 @@ async def triage_event(
 
 
 @cache_or_compute("anomaly_summary", ttl_sec=60)
-async def summary(days: int = 7) -> dict:
-    """Executive dashboard overview — counts by type/severity for last N days."""
+async def summary(days: int = 7, outlet_ids: Optional[list[str]] = None) -> dict:
+    """Executive dashboard overview — counts by type/severity for last N days.
+
+    `outlet_ids` = lingkup toko pembaca (None = Group; P1-16): anomali tanpa toko hanya untuk Group."""
     db = get_db()
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
     q = {"deleted_at": None, "created_at": {"$gte": cutoff}}
+    if outlet_ids is not None:
+        q["outlet_id"] = {"$in": list(outlet_ids)}
 
     counts = {"severe": 0, "mild": 0, "open": 0, "total": 0, "resolved": 0}
     by_type: dict[str, dict] = {}

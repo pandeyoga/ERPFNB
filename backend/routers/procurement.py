@@ -7,7 +7,6 @@ from fastapi.responses import Response
 from core.exceptions import ok_envelope
 from core.scope import narrow_to_brand
 from core.security import (
-    current_user,
     enforce_outlet_scope,
     ensure_doc_scope,
     load_scoped,
@@ -16,6 +15,7 @@ from core.security import (
     scoped_outlet_ids,
 )
 from services import (
+    approval_service,
     po_pdf_service,
     procurement_service,
     procurement_workboard_service,
@@ -98,7 +98,7 @@ async def submit_pr(id_: str, user: dict = Depends(require_perm("procurement.pr.
 
 @router.post("/prs/{id_}/approve")
 async def approve_pr(id_: str, payload: dict = Body(default={}),
-                      user: dict = Depends(current_user)):
+                      user: dict = Depends(approval_service.require_approver("purchase_request"))):
     # Permission enforced by approval engine (multi-tier); lingkup toko di sini (S-09)
     await _pr_in_scope(id_, user)
     return ok_envelope(await procurement_service.approve_pr(
@@ -107,7 +107,7 @@ async def approve_pr(id_: str, payload: dict = Body(default={}),
 
 @router.post("/prs/{id_}/reject")
 async def reject_pr(id_: str, payload: dict = Body(...),
-                     user: dict = Depends(current_user)):
+                     user: dict = Depends(approval_service.require_approver("purchase_request"))):
     # Permission enforced by approval engine; lingkup toko di sini (S-09)
     await _pr_in_scope(id_, user)
     return ok_envelope(await procurement_service.reject_pr(
@@ -196,7 +196,7 @@ async def submit_po(id_: str, user: dict = Depends(require_perm("procurement.po.
 
 @router.post("/pos/{id_}/approve")
 async def approve_po(id_: str, payload: dict = Body(default={}),
-                      user: dict = Depends(current_user)):
+                      user: dict = Depends(approval_service.require_approver("purchase_order"))):
     # Permission enforced by approval engine; lingkup toko di sini (S-09)
     await _po_in_scope(id_, user)
     return ok_envelope(await procurement_service.approve_po(
@@ -205,7 +205,7 @@ async def approve_po(id_: str, payload: dict = Body(default={}),
 
 @router.post("/pos/{id_}/reject")
 async def reject_po(id_: str, payload: dict = Body(...),
-                     user: dict = Depends(current_user)):
+                     user: dict = Depends(approval_service.require_approver("purchase_order"))):
     # Permission enforced by approval engine; lingkup toko di sini (S-09)
     await _po_in_scope(id_, user)
     return ok_envelope(await procurement_service.reject_po(
@@ -352,7 +352,7 @@ async def workboard(
 
 
 @router.get("/workboard/transitions")
-async def workboard_transitions(user: dict = Depends(current_user)):
+async def workboard_transitions(user: dict = Depends(require_perm("procurement.pr.read"))):  # S-33: sama dengan /workboard
     """Allowed kanban drag-and-drop transitions (UI uses this to know which moves are valid)."""
     return ok_envelope({"transitions": procurement_workboard_service.ALLOWED_TRANSITIONS})
 

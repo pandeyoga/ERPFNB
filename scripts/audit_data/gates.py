@@ -35,6 +35,25 @@ BASELINE = os.path.join(BACKEND, "tests", "audit_gates_baseline.json")
 
 # Route login-saja yang disengaja (path-param, hanya butuh sesi): "<berkas router>::<fungsi>" + alasan.
 DAFTAR_PUTIH_G3: dict[str, str] = {
+    # P1-16 / S-33 (B2): rute pribadi — pemiliknya diperiksa di service (bukan izin peran)
+    "approvals.py::revoke_delegation": "hanya delegator (delegations.revoke_delegation)",
+    "leave.py::leave_summary": "karyawan sendiri / HR dalam lingkup (_assert_can_view_employee_leave)",
+    "leave.py::get_leave": "karyawan sendiri / HR dalam lingkup (_assert_can_view_employee_leave)",
+    "leave.py::update_leave": "pemilik / HR dalam lingkup (leave_service._assert_can_manage_leave)",
+    "leave.py::delete_leave": "pemilik / HR dalam lingkup (leave_service._assert_can_manage_leave)",
+    "leave.py::submit_leave": "pemilik / HR dalam lingkup (leave_service._assert_can_manage_leave)",
+    "leave.py::cancel_leave": "pemilik / HR dalam lingkup (leave_service._assert_can_manage_leave)",
+    "me.py::me_payslip": "slip gaji milik sendiri (self_service.my_payslip)",
+    "me.py::me_cancel_reimbursement": "pengajuan milik sendiri (self_service.cancel_my)",
+    "me.py::me_cancel_overtime": "pengajuan milik sendiri (self_service.cancel_my)",
+    "notifications.py::mark_read": "notifikasi milik sendiri (filter user_id)",
+    "uploads.py::get_meta": "pengunggah / izin domain entitas sumber (_assert_can_access_attachment)",
+    "uploads.py::link": "pengunggah / izin domain entitas sumber (upload_service.link_attachment)",
+    "uploads.py::delete_file": "pengunggah / super (upload_service.delete_attachment)",
+    "uploads.py::serve_file": "pengunggah / izin domain entitas sumber (_assert_can_access_attachment)",
+    "user_preferences.py::list_presets": "katalog preset dasbor statis (tanpa data)",
+    "master.py::list_entity": "master referensi untuk semua modul; karyawan dilingkup toko + disamarkan",
+    "master.py::get_entity": "master referensi untuk semua modul; karyawan dilingkup toko + disamarkan",
 }
 
 _NON_CAS_KEYS = {"id", "_id", "deleted_at", "doc_no"}

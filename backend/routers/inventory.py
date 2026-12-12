@@ -5,7 +5,6 @@ from fastapi import APIRouter, Body, Depends, Query
 from core.exceptions import ok_envelope, require_fields
 from core.scope import narrow_to_brand
 from core.security import (
-    current_user,
     enforce_outlet_scope,
     ensure_doc_scope,
     load_scoped,
@@ -13,7 +12,7 @@ from core.security import (
     require_perm,
     resolve_outlet_filter,
 )
-from services import inventory_service, inventory_matrix_service
+from services import approval_service, inventory_service, inventory_matrix_service
 
 router = APIRouter(prefix="/api/inventory", tags=["inventory"])
 
@@ -160,7 +159,7 @@ async def create_a(payload: dict = Body(...),
 
 @router.post("/adjustments/{id_}/approve")
 async def approve_a(id_: str, payload: dict = Body(default={}),
-                     user: dict = Depends(current_user)):
+                     user: dict = Depends(approval_service.require_approver("stock_adjustment"))):
     # Permission enforced by approval engine (multi-tier) — fall back to legacy check if no workflow
     await _adjustment(id_, user)
     return ok_envelope(await inventory_service.approve_adjustment(
@@ -169,7 +168,7 @@ async def approve_a(id_: str, payload: dict = Body(default={}),
 
 @router.post("/adjustments/{id_}/reject")
 async def reject_a(id_: str, payload: dict = Body(...),
-                    user: dict = Depends(current_user)):
+                    user: dict = Depends(approval_service.require_approver("stock_adjustment"))):
     await _adjustment(id_, user)
     return ok_envelope(await inventory_service.reject_adjustment(
         id_, user=user, reason=payload.get("reason", "")))
