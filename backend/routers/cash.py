@@ -4,6 +4,7 @@ from fastapi import APIRouter, Body, Depends, File, Query, UploadFile
 
 from core.exceptions import ok_envelope, ValidationError
 from core.security import enforce_outlet_scope, load_scoped, require_group_scope, require_perm, scoped_outlet_ids
+from models.money_in import CashBalanceIn  # P1-10: body bermodel (validasi di batas)
 from services import cash_position_service
 
 router = APIRouter(prefix="/api/finance/cash", tags=["cash"])
@@ -69,11 +70,10 @@ async def delete_account(
 @router.post("/accounts/{account_id}/balance")
 async def update_balance(
     account_id: str,
-    payload: dict = Body(...),
+    body: CashBalanceIn,
     user: dict = Depends(require_perm("finance.cash.update")),
 ):
-    if "balance" not in payload:
-        raise ValidationError("Field 'balance' wajib", field="balance")
+    payload = body.to_payload()
     await _account(account_id, user)
     return ok_envelope(await cash_position_service.update_balance(
         account_id,

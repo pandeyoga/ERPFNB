@@ -6,7 +6,6 @@ import pytest
 from .conftest import run
 
 
-@pytest.mark.xfail(strict=True, reason="L-39 / R4-24 — AR invoice menerima qty negatif/nol (credit note terselubung)")
 @pytest.mark.parametrize("qty", [-1, 0])
 def test_ar_invoice_qty_harus_positif(seeded, qty):
     from core.exceptions import AuroraException

@@ -15,6 +15,7 @@ from core.security import (
     require_perm,
     scoped_outlet_ids,
 )
+from models.money_in import GoodsReceiptIn  # P1-10: body bermodel (validasi di batas)
 from services import (
     po_pdf_service,
     procurement_service,
@@ -295,8 +296,9 @@ async def list_grs(
 
 
 @router.post("/grs")
-async def post_gr(payload: dict = Body(...),
+async def post_gr(body: GoodsReceiptIn,
                    user: dict = Depends(require_perm("procurement.gr.post"))):
+    payload = body.to_payload()  # P1-10: body bermodel (qty, nominal, tanggal, field daftar-putih)
     if payload.get("outlet_id"):  # wajib & divalidasi di servis
         enforce_outlet_scope(user, payload["outlet_id"])
     return ok_envelope(await procurement_service.post_gr(payload, user=user))

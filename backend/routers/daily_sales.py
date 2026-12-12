@@ -10,6 +10,7 @@ from fastapi import APIRouter, Body, Depends, Query, Request
 from core import idempotency
 from core.exceptions import ok_envelope
 from core.security import enforce_outlet_scope, require_any_perm, require_perm, resolve_outlet_filter
+from models.money_in import PettyCashIn, UrgentPurchaseIn  # P1-10: body bermodel (validasi di batas)
 from services import outlet_service
 
 router = APIRouter(prefix="/api/outlet", tags=["outlet-ops"])
@@ -132,11 +133,12 @@ async def petty_cash_balance(
 @router.post("/petty-cash")
 async def add_petty_cash(
     request: Request,
-    payload: dict = Body(...),
+    body: PettyCashIn,
     user: dict = Depends(require_perm("outlet.petty_cash.create")),
 ):
     """Record a petty cash transaction (purchase / replenish / adjustment). Hormati header `Idempotency-Key`."""
-    return ok_envelope(await outlet_service.add_petty_cash(idempotency.with_request_key(payload, request), user=user))
+    return ok_envelope(await outlet_service.add_petty_cash(idempotency.with_request_key(body.to_payload(), request),
+                                                        user=user))
 
 
 @router.post("/petty-cash/{id_}/approve")
@@ -174,11 +176,11 @@ async def list_urgent_purchases(
 @router.post("/urgent-purchases")
 async def create_urgent_purchase(
     request: Request,
-    payload: dict = Body(...),
+    body: UrgentPurchaseIn,
     user: dict = Depends(require_perm("outlet.urgent_purchase.create")),
 ):
     """Create a new urgent purchase request. Hormati header `Idempotency-Key`."""
-    return ok_envelope(await outlet_service.create_urgent_purchase(idempotency.with_request_key(payload, request),
+    return ok_envelope(await outlet_service.create_urgent_purchase(idempotency.with_request_key(body.to_payload(), request),
                                                                     user=user))
 
 

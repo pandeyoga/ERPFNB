@@ -116,7 +116,6 @@ def test_po_draft_tidak_mengubah_katalog_vendor(db, series):
     run(go())
 
 
-@pytest.mark.xfail(strict=True, reason="L-36 / A1-23 (E-39) — invoice_no dari klien tidak diperiksa unik: dua invoice dengan nomor sama diterima")
 def test_nomor_invoice_ar_unik(seeded):
     from core.exceptions import AuroraException
     from services._ar.invoice import create_invoice

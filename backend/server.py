@@ -251,14 +251,8 @@ async def http_exception_handler(_, exc: StarletteHTTPException):
 
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(_, exc: RequestValidationError):
-    errs = [
-        {
-            "code": "VALIDATION_ERROR",
-            "field": ".".join(str(p) for p in e.get("loc", []) if p != "body"),
-            "message": e.get("msg", "invalid"),
-        }
-        for e in exc.errors()
-    ]
+    from core.exceptions import pydantic_errors   # P1-10: field + pesan Bahasa Indonesia
+    errs = pydantic_errors(exc.errors())
     return JSONResponse(
         status_code=422,
         content={"success": False, "data": None, "errors": errs, "meta": None},
