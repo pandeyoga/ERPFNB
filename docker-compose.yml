@@ -8,14 +8,30 @@ services:
   mongo:
     image: mongo:7
     restart: unless-stopped
+    # Replica set 1 node "rs0" (audit data 2026-12-12 L-20): transaksi multi-dokumen (posting GR/AP/jurnal atomik),
+    # retryWrites, dan oplog untuk backup konsisten (mongodump --oplog). Tanpa auth → tidak perlu keyFile.
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
+    stop_grace_period: 60s   # mongod butuh waktu untuk shutdown bersih (default compose 10 dtk lalu SIGKILL)
     volumes:
       - mongo_data:/data/db
     # Tidak dipublikasikan ke host: hanya bisa diakses backend lewat jaringan internal compose.
+    # Healthcheck sekaligus inisialisasi replica set yang idempoten: rs.initiate hanya bila belum pernah (data lama
+    # standalone ikut terpakai apa adanya); sehat = node ini PRIMARY dari rs0. Backend baru start setelah sehat.
     healthcheck:
-      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - --eval
+        - >-
+          try { rs.status() } catch (e) {
+          if (e.codeName !== 'NotYetInitialized') throw e;
+          rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'mongo:27017'}]}) };
+          const h = db.hello(); quit(h.setName === 'rs0' && h.isWritablePrimary ? 0 : 1)
       interval: 10s
-      timeout: 5s
-      retries: 10
+      timeout: 10s
+      retries: 30
+      start_period: 60s
 
   backend:
     build:
@@ -24,7 +40,9 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
-      MONGO_URL: mongodb://mongo:27017
+      # directConnection: 1 node — tidak bergantung pada nama host anggota replica set, dan URL yang sama tetap jalan
+      # bila MongoDB dikembalikan ke standalone (rollback; transaksi otomatis fallback). Saat 3 node: ganti replicaSet=rs0.
+      MONGO_URL: "mongodb://mongo:27017/?directConnection=true"
       DB_NAME: ${DB_NAME:-fnb_erp}
       JWT_SECRET: ${JWT_SECRET:?Isi JWT_SECRET di .env (lihat deploy/env.production.example)}
       SECRETS_ENCRYPTION_KEY: ${SECRETS_ENCRYPTION_KEY:?Isi SECRETS_ENCRYPTION_KEY di .env (lihat deploy/env.production.example)}
