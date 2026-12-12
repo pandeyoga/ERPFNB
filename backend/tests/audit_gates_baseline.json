@@ -1,18 +1,18 @@
 {
-  "_catatan": "Ratchet audit data (T2). Angka hanya boleh turun. Perbarui: python3 scripts/audit_data/gates.py --update-baseline. G5–G15 dari P1-18 (baseline awal 2026-12-12); G11/G12 memakai core/money_routes.py bila ada (perubahan sumber = perbarui baseline sekali).",
+  "_catatan": "Ratchet audit data (T2). Angka hanya boleh turun. Perbarui: python3 scripts/audit_data/gates.py --update-baseline. G5–G15 dari P1-18 (baseline awal 2026-12-12); G11/G12 memakai core/money_routes.py bila ada (perubahan sumber = perbarui baseline sekali). Keputusan 2026-12-12: G6 13 → 16 bukan penulis baru — tiga penulis workflow_status CMS (routers/_cms_advanced/workflow.py) sudah ada lewat variabel coll.update_one yang tak terdeteksi; P1-7 menjadikannya claim_transition(CONTENT_COLLECTION_MAP[...]) sehingga kini terlihat (koleksi dinamis).",
   "metrics": {
     "G1": 0,
     "G2": 1,
     "G3": 35,
     "G4": 0,
     "G5": 25,
-    "G6": 13,
+    "G6": 16,
     "G7": 0,
     "G8": 334,
     "G9": 200,
     "G10": 3,
     "G11": 0,
-    "G12": 63,
+    "G12": 60,
     "G13": 0,
     "G14": 0,
     "G15": 0
