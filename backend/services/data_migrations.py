@@ -166,3 +166,24 @@ async def kdo_bdo_orders_to_purchase_requests() -> dict:
     if migrated or skipped:
         logger.info("kdo_bdo_orders → purchase_requests: %s", res)
     return res
+
+
+# Rahasia yang mungkin tersimpan di entri audit lama (sebelum redaksi di core/audit.py). Hanya level atas before/after:
+# begitulah bentuk tulisan lama (`after=serialize(doc)`, mis. create user → `after.password_hash`).
+_AUDIT_SECRET_KEYS = ("password_hash", "hashed_password", "password", "pin_hash", "code_hash", "otp_hash", "token_hash",
+                      "access_token", "refresh_token", "mfa_secret", "totp_secret")
+
+
+async def redact_audit_log_secrets() -> dict:
+    """P0-2 (audit data 2026-12-12, S-02 / E-04): `$unset` hash/rahasia yang sudah tersimpan di `audit_log`.
+
+    Idempoten: jalan kedua tidak mengubah apa pun. Satu `update_many` (satu kali pindai koleksi) per startup.
+    """
+    db = get_db()
+    paths = [f"{side}.{k}" for side in ("before", "after") for k in _AUDIT_SECRET_KEYS]
+    res = await db.audit_log.update_many({"$or": [{p: {"$exists": True}} for p in paths]},
+                                         {"$unset": {p: "" for p in paths}})
+    out = {"modified": res.modified_count}
+    if res.modified_count:
+        logger.warning("audit_log: %d entri lama berisi hash/rahasia dibersihkan (S-02)", res.modified_count)
+    return out

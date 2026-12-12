@@ -34,7 +34,9 @@ def msg(jid, text, mid):
 def env(monkeypatch):
     db = mongomock_motor.AsyncMongoMockClient()["wa_test"]
     monkeypatch.setattr(core_db, "_db", db)
-    run(db.users.insert_one({"id": "u-owner", "full_name": "Pak Hadi", "email": "o@x", "role_ids": ["r-own"], "deleted_at": None}))
+    # status wajib "active" (S-12: bot memakai aturan pengguna aktif yang sama dengan login)
+    run(db.users.insert_one({"id": "u-owner", "full_name": "Pak Hadi", "email": "o@x", "role_ids": ["r-own"], "status": "active",
+                             "deleted_at": None}))
     run(db.roles.insert_one({"id": "r-own", "permissions": ["ai.wa.use", "ai.agent.use"]}))
     sent = []
     from services import whatsapp_service

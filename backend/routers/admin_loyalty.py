@@ -327,21 +327,12 @@ async def upload_reward_image(
     file: UploadFile = File(...),
     _user: dict = Depends(require_perm("admin.loyalty.manage_rewards")),
 ):
-    """Upload an image for a reward. Returns usable /uploads/{filename} URL."""
-    if file.content_type not in ALLOWED_TYPES:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Invalid file type: {file.content_type}. Allowed: jpeg, png, webp",
-        )
+    """Upload an image for a reward. Returns /api/files/... URL; tipe & ekstensi dari isi berkas (S-05 / R3-03)."""
+    from core.file_safety import validate_public_file
     content = await file.read()
-    if len(content) > MAX_SIZE_BYTES:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"File too large ({len(content)/1024/1024:.1f}MB). Max {MAX_SIZE_MB}MB.",
-        )
-    ext = Path(file.filename).suffix.lower() if file.filename else ".jpg"
+    mime, ext = validate_public_file(content, allowed=ALLOWED_TYPES, max_bytes=MAX_SIZE_BYTES)
     from core.object_storage import store_public
-    url = await store_public(content, folder="loyalty", ext=ext, content_type=file.content_type,
+    url = await store_public(content, folder="loyalty", ext=ext, content_type=mime,
                              original_filename=file.filename)
     return ok_envelope({"url": url, "filename": url.rsplit("/", 1)[-1]})
 

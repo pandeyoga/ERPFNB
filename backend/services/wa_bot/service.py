@@ -22,7 +22,7 @@ from typing import Optional
 from core.db import get_db
 from core.exceptions import NotFoundError, ValidationError
 from core.runtime_config import get_setting
-from core.security import get_user_permissions, hash_password, verify_password
+from core.security import hash_password, load_active_user, verify_password
 
 from . import render
 
@@ -57,11 +57,10 @@ def _mask(phone: Optional[str]) -> Optional[str]:
 
 
 async def _load_user(user_id: str) -> Optional[dict]:
-    u = await get_db().users.find_one({"id": user_id, "deleted_at": None})
-    if not u or u.get("is_active") is False or u.get("active") is False:
-        return None
-    u["permissions"] = sorted(await get_user_permissions(u))
-    return u
+    """Pengguna aktif untuk bot WA, otomasi & inbox AI. S-12 / R3-02: aturan yang sama dengan login
+    (`core.security.load_active_user`: belum dihapus + status active) — dulu hanya `is_active`/`active`, sehingga
+    pengguna yang dinonaktifkan lewat dialog Edit (PATCH status) tetap dilayani."""
+    return await load_active_user(user_id)
 
 
 def _can(user: dict) -> bool:

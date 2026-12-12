@@ -17,9 +17,24 @@ async def create_reservation(
     *,
     created_by: Optional[str] = None,
     auto_link_member: bool = True,
+    trusted: bool = True,
 ) -> dict:
-    """Create a new reservation. Auto-creates CRM member if phone not found."""
+    """Create a new reservation. Auto-creates CRM member if phone not found.
+
+    `trusted=False` (form publik, P0-14 / S-06 / R3-04): hanya field daftar-putih `PUBLIC_RESERVATION_FIELDS` yang
+    dipakai; DP (nominal/status/deadline/metode/referensi), member, brand, status & source ditetapkan server
+    (DP "none", source "website", brand dari outlet). Pertahanan berlapis di samping skema Pydantic di router.
+    """
     db = get_db()
+    if not trusted:
+        from models.public_forms import PUBLIC_RESERVATION_FIELDS
+        payload = {k: v for k, v in payload.items() if k in PUBLIC_RESERVATION_FIELDS}
+        payload["source"] = "website"
+        bad = [k for k in ("outlet_id", "reservation_date", "reservation_time", "customer_name", "customer_phone")
+               if not isinstance(payload.get(k), str)]
+        if bad:
+            from core.exceptions import ValidationError
+            raise ValidationError(f"Field '{bad[0]}' wajib berupa teks", field=bad[0])
 
     phone = _normalize_phone(payload.get("customer_phone", ""))
     outlet_id = payload.get("outlet_id", "")

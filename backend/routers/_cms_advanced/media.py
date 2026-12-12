@@ -79,22 +79,18 @@ async def upload_media(
     file: UploadFile = File(...),
     user: dict = Depends(require_perm("admin", "cms")),
 ):
-    """Upload image to media library with WebP variant generation."""
-    if file.content_type not in ALLOWED_TYPES:
-        raise ValidationError(f"Invalid file type: {file.content_type}. Allowed: {', '.join(ALLOWED_TYPES)}")
-
+    """Upload image to media library with WebP variant generation. Tipe dari isi berkas (S-05 / R3-03)."""
+    from core.file_safety import validate_public_file
     content = await file.read()
     file_size = len(content)
-    if file_size > MAX_SIZE_BYTES:
-        raise ValidationError(f"File too large: {file_size / 1024 / 1024:.2f}MB. Max: 10MB")
+    mime, file_extension = validate_public_file(content, allowed=ALLOWED_TYPES, max_bytes=MAX_SIZE_BYTES)
 
     stem = str(uuid.uuid4())
-    file_extension = Path(file.filename).suffix
     unique_filename = f"{stem}{file_extension}"
     from core.object_storage import store_public
     try:
-        stored_url = await store_public(content, folder="media", ext=file_extension or ".bin",
-                                        content_type=file.content_type, original_filename=file.filename, name=stem)
+        stored_url = await store_public(content, folder="media", ext=file_extension,
+                                        content_type=mime, original_filename=file.filename, name=stem)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to save file: {str(e)}")
     variants = await _store_variants(content, stem)
@@ -114,7 +110,7 @@ async def upload_media(
         "alt_text": Path(file.filename).stem,
         "title": Path(file.filename).stem,
         "file_size": file_size,
-        "content_type": file.content_type,
+        "content_type": mime,
         "tags": [],
         "uploaded_by": user.get("email", "unknown"),
         "created_at": now,
@@ -141,21 +137,20 @@ async def upload_media_bulk(
     user: dict = Depends(require_perm("admin", "cms")),
 ):
     """Bulk upload multiple images to media library."""
+    from core.file_safety import validate_public_file
     results = []
     for file in files:
-        if file.content_type not in ALLOWED_TYPES:
-            results.append({"filename": file.filename, "error": "Invalid file type"})
-            continue
         content = await file.read()
-        if len(content) > MAX_SIZE_BYTES:
-            results.append({"filename": file.filename, "error": "File too large"})
+        try:
+            mime, ext = validate_public_file(content, allowed=ALLOWED_TYPES, max_bytes=MAX_SIZE_BYTES)
+        except ValidationError as e:
+            results.append({"filename": file.filename, "error": e.message})
             continue
         stem = str(uuid.uuid4())
-        ext = Path(file.filename).suffix
         fname = f"{stem}{ext}"
         from core.object_storage import store_public
-        stored_url = await store_public(content, folder="media", ext=ext or ".bin",
-                                        content_type=file.content_type, original_filename=file.filename, name=stem)
+        stored_url = await store_public(content, folder="media", ext=ext,
+                                        content_type=mime, original_filename=file.filename, name=stem)
         variants = await _store_variants(content, stem)
         now = NOW()
         media_id = str(uuid.uuid4())
@@ -166,7 +161,7 @@ async def upload_media_bulk(
             "url_medium": variants.get("medium", {}).get("url"),
             "variants": variants,
             "alt_text": Path(file.filename).stem, "title": Path(file.filename).stem,
-            "file_size": len(content), "content_type": file.content_type,
+            "file_size": len(content), "content_type": mime,
             "tags": [], "uploaded_by": user.get("email", "unknown"),
             "created_at": now, "deleted_at": None,
         }

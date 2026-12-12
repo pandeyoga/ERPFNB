@@ -100,9 +100,31 @@ async def current_user(request: Request, authorization: str | None = Header(defa
     user = await db.users.find_one({"id": user_id, "deleted_at": None})
     if not user:
         raise UnauthorizedError("User not found or disabled")
-    if user.get("status") != "active":
+    if not is_active_user(user):
         raise UnauthorizedError("User disabled")
     # CTL-01: routers read user["permissions"] — resolve once per request
+    user["permissions"] = sorted(await get_user_permissions(user))
+    return user
+
+
+# ---------- Pengguna aktif: SATU definisi untuk semua kanal ----------
+def is_active_user(user: dict | None) -> bool:
+    """S-12 / R3-02 (audit data 2026-12-12): aturan yang sama dengan login — belum dihapus DAN `status == "active"`.
+
+    Dipakai HTTP (`current_user`, login, refresh), bot WA/otomasi AI (`load_active_user`), Telegram & digest. Flag lama
+    `is_active`/`active` = False juga dianggap nonaktif (dulu satu-satunya cek di bot WA).
+    """
+    return bool(user) and user.get("deleted_at") is None and user.get("status") == "active" \
+        and user.get("is_active") is not False and user.get("active") is not False
+
+
+async def load_active_user(user_id: str | None) -> dict | None:
+    """Pengguna aktif + `permissions` terisi (untuk kanal non-HTTP: bot WA, otomasi, Telegram); None bila tidak aktif."""
+    if not user_id or not isinstance(user_id, str):
+        return None
+    user = await get_db().users.find_one({"id": user_id, "deleted_at": None, "status": "active"})
+    if not is_active_user(user):
+        return None
     user["permissions"] = sorted(await get_user_permissions(user))
     return user
 

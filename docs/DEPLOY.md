@@ -6,9 +6,11 @@ Linux (VPS) dengan tiga container:
 ```
 browser ──HTTPS──▶ web (Caddy)
                      ├─ /            → build React (statis)
-                     ├─ /api/*       ─┐
-                     └─ /uploads/*   ─┴─▶ backend (FastAPI :8001) ──▶ mongo (MongoDB 7)
+                     ├─ /api/*                          ─┐
+                     └─ /uploads/aurora-erpfnb/public/* ─┴─▶ backend (FastAPI :8001) ──▶ mongo (MongoDB 7)
 ```
+
+(`/uploads/...` lain dijawab 404 oleh Caddy — lampiran privat tidak pernah tersaji statis; lihat §4a.)
 
 **Kenapa frontend dan `/api` harus satu domain?** Backend menolak aksi simpan (POST/PATCH/DELETE) dari origin
 lain (cek CSRF same-origin → `403 CSRF_ORIGIN_MISMATCH`) dan cookie login bersifat `Secure`/`SameSite`.
@@ -145,6 +147,28 @@ docker compose up -d --build
 Data aman di volume Docker (`mongo_data`, `uploads`, `secrets`, `backups`, `caddy_data`). Jangan jalankan
 `docker compose down -v` — opsi `-v` menghapus volume beserta datanya.
 
+## 4a. Penyimpanan berkas (upload)
+
+Berkas disimpan di `UPLOAD_DIR` (`STORAGE_BACKEND=local`, volume `uploads` → `/data/uploads`) atau bucket S3
+(`STORAGE_BACKEND=s3`). Folder ini **tidak disajikan statis** (audit data 2026-12-12, P0-1 / S-01 / S-05):
+
+| Jenis | Lokasi | Disajikan lewat | Akses |
+|---|---|---|---|
+| Lampiran privat (struk, bukti setor, rekening koran, bukti bayar, lampiran dokumen) | `aurora-erpfnb/private/<kategori>/<yyyy-mm>/…` | `GET /api/uploads/{id}` | login + pengunggah / super / izin domain entitas sumber; lampiran yang dihapus → 404 |
+| File hasil Asisten AI (ekspor/laporan) | `aurora-erpfnb/private/ai/…` | `GET /api/ai/agent/files/{id}` | hanya pemilik; yang dihapus → 404 |
+| Gambar publik (menu, CMS, loyalty) & PDF menu | `aurora-erpfnb/public/<folder>/…` | `GET /api/files/…` (alias lama `/uploads/aurora-erpfnb/public/…`) | publik, hanya bila tercatat aktif di koleksi `files` |
+
+- Unggahan publik hanya JPG/PNG/WEBP/GIF (dan PDF untuk menu PDF). Tipe & ekstensi ditentukan dari **isi berkas**
+  (magic bytes + Pillow), bukan nama berkas/`Content-Type` dari peramban; SVG/HTML ditolak (`core/file_safety.py`).
+- Saat disajikan, tipe dideteksi ulang dari isi: gambar/PDF tampil `inline`, selain itu selalu diunduh
+  (`Content-Disposition: attachment`), dengan `X-Content-Type-Options: nosniff` dan CSP `sandbox`.
+- Respons API tidak pernah memuat `storage_path`. Daftar `/api/uploads/list` hanya berisi lampiran yang boleh diakses
+  pemanggil.
+- Jalankan di belakang proxy lain (nginx, tanpa Docker)? Teruskan `/api/*` dan (opsional)
+  `/uploads/aurora-erpfnb/public/*` saja — **jangan** sajikan folder upload langsung dari web server.
+- Upload lama yang disalin ke volume (§3A) tetap terbaca lewat API; berkas di luar `aurora-erpfnb/public/` tidak lagi
+  bisa dibuka lewat URL `/uploads/...`.
+
 ## 5. Backup
 
 Simpan rutin (mis. lewat cron harian) ke luar server:
@@ -181,7 +205,7 @@ Simpan juga berkas `.env` (berisi `JWT_SECRET` dan `SECRETS_ENCRYPTION_KEY`) di 
 - Sebelum memulihkan, aplikasi otomatis membackup koleksi yang akan diganti ke `BACKUP_DIR/pre-restore/`
   (3 terbaru disimpan; bisa diunduh dari tabel "Backup sebelum pemulihan").
 - `BACKUP_DIR`: di docker-compose volume `backups` → `/data/backups` (juga tempat file sementara); lokal default
-  `backend/backups/` (di-.gitignore). Tidak boleh di dalam `UPLOAD_DIR` (folder upload disajikan publik).
+  `backend/backups/` (di-.gitignore). Tidak boleh di dalam `UPLOAD_DIR` (folder data aplikasi; jangan dicampur arsip backup).
   Batas isi arsip saat memulihkan: `BACKUP_MAX_RESTORE_GB` (default 20).
 - Backup harian `fnb-erp-backup` (`mongodump --archive`) tidak diunggah lewat menu ini — pulihkan dengan
   `mongorestore --archive --gzip --drop` seperti §3A. Di belakang nginx (mode "VPS bersama") unggahan dibatasi
@@ -226,7 +250,8 @@ cd backend && python scripts/schema_diagnose.py > schema-report.md
   (Cloudflare → `TRUSTED_PROXY_HOPS=2`) agar rate limit membaca IP pengguna yang benar. Proxy di depan wajib
   meneruskan header `Host` asli.
 - **Tanpa Docker:** prinsipnya sama — sajikan hasil `yarn build` (dengan `REACT_APP_BACKEND_URL` kosong) dan
-  teruskan `/api` + `/uploads` ke `uvicorn server:app --port 8001` di domain yang sama (lihat `deploy/Caddyfile`).
+  teruskan `/api` (+ `/uploads/aurora-erpfnb/public/` bila perlu) ke `uvicorn server:app --port 8001` di domain yang
+  sama (lihat `deploy/Caddyfile` & §4a; folder upload jangan disajikan langsung).
   Jalankan backend **satu proses** (tanpa `--workers`) — scheduler & task AI berjalan di proses backend. Bila tetap
   memakai beberapa proses/server, job terjadwal tidak dijalankan dobel (kunci per tick di `scheduler_locks`).
 

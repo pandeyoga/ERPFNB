@@ -54,7 +54,8 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         resp.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
         resp.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
-        resp.headers["Content-Security-Policy"] = _CSP
+        # Response berkas (core/file_safety.py) membawa CSP sandbox sendiri — jangan ditimpa CSP SPA (S-05 / R3-03).
+        resp.headers.setdefault("Content-Security-Policy", _CSP)
         return resp
 
 

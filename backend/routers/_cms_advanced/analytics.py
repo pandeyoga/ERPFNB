@@ -3,11 +3,12 @@ import uuid
 from datetime import timedelta
 from typing import Optional
 
-from fastapi import APIRouter, Body, Depends, Query
+from fastapi import APIRouter, Depends, Query
 
 from core.db import get_db
 from core.exceptions import ok_envelope
 from core.security import require_perm
+from models.public_forms import PublicPageViewIn
 
 from routers._cms_advanced._common import (
     CONTENT_COLLECTION_MAP, NOW,
@@ -17,10 +18,13 @@ router = APIRouter()
 
 
 @router.post("/analytics/track")
-async def track_page_view_admin(payload: dict = Body(...)):
-    """Track a page view event. No auth required — lightweight fire-and-forget."""
-    content_type = payload.get("content_type", "unknown")
-    content_id = payload.get("content_id", "unknown")
+async def track_page_view_admin(payload: PublicPageViewIn):
+    """Track a page view event. No auth required — lightweight fire-and-forget.
+
+    P0-14 / R3-11: skema daftar-putih (teks ketat) — operator Mongo tidak pernah masuk ke filter upsert.
+    """
+    content_type = payload.content_type
+    content_id = payload.content_id
     today = NOW().date().isoformat()
     db = get_db()
     await db.content_analytics_daily.update_one(
