@@ -134,29 +134,16 @@ async def stock_balance_matrix(
     if not item_id_set:
         return {"outlets": outlet_lookup, "rows": [], "totals": {"by_outlet": {}, "grand_total_value": 0.0}}
 
-    # 3) Aggregate balance per (item, outlet) once
-    pipeline = [
-        {"$match": {
-            "deleted_at": None,
-            "item_id": {"$in": item_id_set},
-            "outlet_id": {"$in": outlet_id_set},
-        }},
-        {"$group": {
-            "_id": {"item_id": "$item_id", "outlet_id": "$outlet_id"},
-            "qty": {"$sum": "$qty"},
-            "total_value": {"$sum": "$total_cost"},
-            "last_movement_at": {"$max": "$movement_date"},
-            "last_unit_cost": {"$last": "$unit_cost"},
-        }},
-    ]
+    # 3) Saldo per (item, outlet) — L-15 (E-21): nilai dari SATU fungsi valuasi (Σ total_cost = qty × rata-rata
+    #    tertimbang bergerak), sama persis dengan /inventory/valuation & Excel. Dulu `$last unit_cost` tanpa sort.
+    from services._inventory.valuation import stock_rows
     bal_lookup: dict[tuple, dict] = {}
-    async for r in db.inventory_movements.aggregate(pipeline):
-        key = (r["_id"]["item_id"], r["_id"]["outlet_id"])
-        bal_lookup[key] = {
-            "qty": _safe_float(r.get("qty")),
-            "total_value": _safe_float(r.get("total_value")),
+    for r in await stock_rows(outlet_ids=outlet_id_set, item_ids=item_id_set):
+        bal_lookup[(r["item_id"], r["outlet_id"])] = {
+            "qty": r["qty"],
+            "total_value": r["value"] if r["qty"] > 0 else 0.0,
             "last_movement_at": r.get("last_movement_at"),
-            "last_unit_cost": _safe_float(r.get("last_unit_cost")),
+            "last_unit_cost": r["avg_cost"],
         }
 
     # 4) Build rows

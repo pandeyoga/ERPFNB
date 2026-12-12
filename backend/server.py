@@ -93,6 +93,12 @@ async def lifespan(_: FastAPI):
     except Exception:  # noqa: BLE001
         logger.exception("audit_log_redaction_migration_failed")
 
+    try:  # P1-3 (L-15/L-40/L-35): kosakata movement_type, total_cost bertanda, transfer in_transit, saldo biaya (idempoten)
+        from services._inventory.valuation import migrate_inventory_ledger
+        await migrate_inventory_ledger()
+    except Exception:  # noqa: BLE001
+        logger.exception("inventory_ledger_migration_failed")
+
     from services.ai.agent import executor as _ai_executor
     _ai_executor.set_app(app)  # agen menjalankan aksi lewat API ini sendiri (in-process)
 

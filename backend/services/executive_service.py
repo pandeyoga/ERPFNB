@@ -128,11 +128,8 @@ async def kpis(
     ]):
         today_total = float(d["total"])
 
-    # Inventory value (use shared inventory_service.valuation for correctness)
-    if effective_outlets is not None and len(effective_outlets) == 1:
-        val = await inventory_service.valuation(outlet_id=effective_outlets[0])
-    else:
-        val = await inventory_service.valuation()
+    # Inventory value — satu fungsi valuasi (L-15); lingkup = toko efektif (dulu >1 toko → nilai seluruh grup, E-21)
+    val = await inventory_service.valuation(outlet_ids=effective_outlets)
     inv_value = float(val.get("total_value", 0))
     inv_count = int(val.get("item_count", 0))
 

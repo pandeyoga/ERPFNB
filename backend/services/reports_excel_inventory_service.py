@@ -43,31 +43,11 @@ async def generate_stock_balance_excel(
     
     db = get_db()
     
-    # Use aggregation to compute current stock per item/outlet
-    # (aggregate all inventory_movements up to as_of_date)
-    match_filter: dict = {}
-    if as_of_date:
-        match_filter["movement_date"] = {"$lte": as_of_date}
-    if outlet_ids:
-        match_filter["outlet_id"] = {"$in": outlet_ids}
-    
-    match_filter["deleted_at"] = None
-    pipeline = [
-        {"$match": match_filter},
-        {
-            "$group": {
-                "_id": {"item_id": "$item_id", "outlet_id": "$outlet_id", "unit": "$unit"},
-                "qty": {"$sum": "$qty"},
-                "value": {"$sum": "$total_cost"},
-            }
-        },
-        {"$match": {"qty": {"$ne": 0}}},  # Only non-zero balances
-    ]
-    
-    balances = []
-    async for doc in db.inventory_movements.aggregate(pipeline):
-        balances.append(doc)
-    
+    # L-15 (E-21): satu fungsi valuasi (rata-rata tertimbang bergerak) — nilai = Σ total_cost buku besar stok, sama
+    # dengan /inventory/valuation & matrix; qty dalam satuan dasar item (L-16), bukan dikelompokkan per satuan mutasi.
+    from services._inventory.valuation import stock_rows
+    balances = [r for r in await stock_rows(outlet_ids=outlet_ids or None, as_of=as_of_date) if abs(r["qty"]) > 1e-9]
+
     # Load lookups
     item_map = {}
     async for it in db.items.find({"deleted_at": None}):
@@ -75,7 +55,7 @@ async def generate_stock_balance_excel(
             "name": it.get("name", it["id"]),
             "code": it.get("code", ""),
             "category_id": it.get("category_id"),
-            "unit_cost": float(it.get("cost", 0) or 0),
+            "unit": it.get("unit_default") or "",
         }
     
     outlet_map = {}
@@ -90,7 +70,7 @@ async def generate_stock_balance_excel(
     if category_ids:
         balances = [
             b for b in balances
-            if item_map.get(b["_id"]["item_id"], {}).get("category_id") in category_ids
+            if item_map.get(b["item_id"], {}).get("category_id") in category_ids
         ]
     
     # Create workbook
@@ -114,19 +94,19 @@ async def generate_stock_balance_excel(
     grand_qty = 0.0
     grand_value = 0.0
     
-    for bal in sorted(balances, key=lambda x: (x["_id"].get("outlet_id") or "", x["_id"].get("item_id") or "")):
-        item_id = bal["_id"].get("item_id")
-        outlet_id = bal["_id"].get("outlet_id")
-        unit = bal["_id"].get("unit") or ""
+    for bal in sorted(balances, key=lambda x: (x.get("outlet_id") or "", x.get("item_id") or "")):
+        item_id = bal.get("item_id")
+        outlet_id = bal.get("outlet_id")
         qty = float(bal["qty"])
         
         item = item_map.get(item_id, {})
+        unit = item.get("unit", "")
         item_name = item.get("name", item_id)
         item_code = item.get("code", "")
         category_name = category_map.get(item.get("category_id"), "")
         outlet_name = outlet_map.get(outlet_id, outlet_id or "")
-        unit_cost = (float(bal.get("value", 0) or 0) / qty) if qty and bal.get("value") else item.get("unit_cost", 0)
-        total_value = qty * unit_cost
+        unit_cost = float(bal["avg_cost"] or 0)
+        total_value = float(bal["value"]) if qty > 0 else 0.0  # stok minus tidak bernilai (sama dengan valuasi)
         
         row_data = [
             item_code,
@@ -192,8 +172,13 @@ async def generate_stock_movement_excel(
             match_filter["movement_date"]["$lte"] = date_to
     if outlet_ids:
         match_filter["outlet_id"] = {"$in": outlet_ids}
+    match_filter["deleted_at"] = None
     if movement_type:
-        match_filter["movement_type"] = movement_type
+        from services._inventory import movement_types as MT
+        try:
+            match_filter["movement_type"] = {"$in": MT.aliases(movement_type)}
+        except ValueError as e:
+            raise ValidationError(str(e), field="movement_type") from e
     
     # Load movements
     movements = []
@@ -226,6 +211,8 @@ async def generate_stock_movement_excel(
     current_row = write_table_headers(ws, headers, current_row)
     data_start_row = current_row
     
+    from services._inventory.movement_types import label as MT_label
+
     # Data rows
     for mov in movements:
         item_name = item_map.get(mov.get("item_id"), mov.get("item_id") or "")
@@ -235,7 +222,7 @@ async def generate_stock_movement_excel(
         row_data = [
             format_date(mov.get("movement_date")),
             mov.get("doc_no", ""),
-            mov.get("movement_type", ""),
+            MT_label(mov.get("movement_type")),
             item_name,
             outlet_name,
             mov.get("unit", ""),
@@ -277,37 +264,16 @@ async def generate_inventory_valuation_excel(
     
     db = get_db()
     
-    # Similar aggregation as stock balance
-    match_filter: dict = {}
-    if as_of_date:
-        match_filter["movement_date"] = {"$lte": as_of_date}
-    if outlet_ids:
-        match_filter["outlet_id"] = {"$in": outlet_ids}
-    
-    match_filter["deleted_at"] = None
-    pipeline = [
-        {"$match": match_filter},
-        {
-            "$group": {
-                "_id": {"item_id": "$item_id", "outlet_id": "$outlet_id"},
-                "qty": {"$sum": "$qty"},
-                "value": {"$sum": "$total_cost"},
-            }
-        },
-        {"$match": {"qty": {"$ne": 0}}},
-    ]
-    
-    balances = []
-    async for doc in db.inventory_movements.aggregate(pipeline):
-        balances.append(doc)
-    
+    # L-15 (E-21): satu fungsi valuasi (lihat generate_stock_balance_excel)
+    from services._inventory.valuation import stock_rows
+    balances = [r for r in await stock_rows(outlet_ids=outlet_ids or None, as_of=as_of_date) if abs(r["qty"]) > 1e-9]
+
     # Load lookups
     item_map = {}
     async for it in db.items.find({"deleted_at": None}):
         item_map[it["id"]] = {
             "name": it.get("name", it["id"]),
             "category_id": it.get("category_id"),
-            "unit_cost": float(it.get("cost", 0) or 0),
         }
     
     category_map = {}
@@ -317,7 +283,7 @@ async def generate_inventory_valuation_excel(
     # Group by category
     category_totals = {}
     for bal in balances:
-        item_id = bal["_id"]["item_id"]
+        item_id = bal["item_id"]
         qty = float(bal["qty"])
         item = item_map.get(item_id, {})
         cat_id = item.get("category_id")
@@ -325,8 +291,7 @@ async def generate_inventory_valuation_excel(
         if category_ids and cat_id not in category_ids:
             continue
         
-        unit_cost = (float(bal.get("value", 0) or 0) / qty) if qty and bal.get("value") else item.get("unit_cost", 0)
-        value = qty * unit_cost
+        value = float(bal["value"]) if qty > 0 else 0.0
         
         if cat_id not in category_totals:
             category_totals[cat_id] = {"qty": 0, "value": 0, "items_count": 0}
