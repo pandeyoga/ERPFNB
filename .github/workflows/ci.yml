@@ -4,6 +4,8 @@ name: CI
 # - backend: tes tanpa jaringan/DB (mongomock) — Asisten AI, Impor Cerdas, WhatsApp, Menu & Resep, kunci scheduler
 # - audit: aturan design system (ux_audit --strict), target tour, IA/izin route, pengetahuan Pemandu tidak basi
 # - frontend: build produksi (galat kompilasi/impor)
+# - dependensi: instal dari lockfile (backend/requirements.lock ber-hash, frontend/yarn.lock --frozen-lockfile);
+#   pip-audit & yarn audit → scripts/deps_audit.py (gagal bila ada advisori berperbaikan / high-critical tak dikecualikan)
 # - docker: deploy/install.sh di runner (Docker & MongoDB asli): instal baru + login, update, backup → pulihkan, data demo
 # Tes integrasi lain di backend/tests butuh backend berjalan + MongoDB + data demo — belum di CI.
 
@@ -39,8 +41,9 @@ jobs:
         with:
           python-version: "3.13"
           cache: pip
-          cache-dependency-path: backend/requirements.txt
-      - run: pip install -r requirements.txt
+          cache-dependency-path: backend/requirements.lock
+      # Lockfile ber-hash (pip-compile dari requirements.txt): versi & isi paket sama persis dengan image Docker
+      - run: pip install --require-hashes -r requirements.lock
       - name: Tes offline
         run: >
           python -m pytest -q -p no:cacheprovider
@@ -97,7 +100,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: yarn install --network-timeout 600000
+          cache: yarn
+          cache-dependency-path: frontend/yarn.lock
+      # --frozen-lockfile: gagal bila package.json & yarn.lock tidak selaras (build reproduktif)
+      - run: yarn install --frozen-lockfile --non-interactive --network-timeout 600000
       - name: Build
         env:
           CI: "false"
@@ -105,6 +111,31 @@ jobs:
           REACT_APP_BACKEND_URL: ""
           NODE_OPTIONS: --max-old-space-size=4096
         run: yarn build
+
+  deps:
+    name: Audit dependensi (pip-audit & yarn audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      # Ambang & pengecualian beralasan: scripts/deps_audit.py. Keluaran audit dinilai skrip itu (bukan kode keluar
+      # alat), dan keluaran kosong/rusak (server advisori tak terjangkau) tetap menggagalkan job.
+      - name: pip-audit (backend/requirements.lock)
+        run: |
+          python -m venv /tmp/pip-audit && /tmp/pip-audit/bin/pip install --quiet pip-audit==2.10.1
+          /tmp/pip-audit/bin/pip-audit -r backend/requirements.lock --require-hashes --disable-pip \
+            --progress-spinner off -f json -o pip-audit.json || true
+          python3 scripts/deps_audit.py pip pip-audit.json
+      - name: yarn audit (frontend/yarn.lock)
+        run: |
+          (cd frontend && yarn audit --json --non-interactive > ../yarn-audit.json) || true
+          python3 scripts/deps_audit.py yarn yarn-audit.json
 
   docker:
     name: Deploy VPS (install.sh + Docker Compose)

@@ -2,8 +2,9 @@
 # Node 22 (Node 20 sudah EOL Apr 2026; sama dengan CI)
 FROM node:22-alpine AS build
 WORKDIR /src
-COPY frontend/package.json ./
-RUN yarn install --non-interactive --network-timeout 600000
+# yarn.lock wajib & tidak boleh berubah saat build (--frozen-lockfile; audit data P1-19): build reproduktif
+COPY frontend/package.json frontend/yarn.lock ./
+RUN yarn install --frozen-lockfile --non-interactive --network-timeout 600000
 COPY frontend/ ./
 # Kosong = same-origin: browser memanggil /api di domain yang sama, Caddy meneruskannya ke backend.
 # (Backend menolak simpan data dari origin lain — CSRF_ORIGIN_MISMATCH.)

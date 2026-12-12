@@ -174,8 +174,10 @@ def _params(fields) -> list[dict]:
     out = []
     for f in fields:
         info = f.field_info
-        default = None if f.required else getattr(info, "default", None)
-        out.append({"name": f.alias or f.name, "type": _type_name(f), "required": bool(f.required),
+        # FieldInfo.is_required() (pydantic v2): ModelField.required tidak ada lagi di FastAPI baru (P1-19)
+        required = bool(info.is_required())
+        default = None if required else getattr(info, "default", None)
+        out.append({"name": f.alias or f.name, "type": _type_name(f), "required": required,
                     "default": default if isinstance(default, (str, int, float, bool)) else None,
                     "desc": getattr(info, "description", None)})
     return out
