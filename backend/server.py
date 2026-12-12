@@ -180,6 +180,11 @@ app = FastAPI(
     dependencies=[Depends(brand_scope)],
 )
 
+# P1-15 / L-09: `Idempotency-Key` umum untuk semua mutasi (core/idempotency.py). Ditambahkan PERTAMA = paling dalam:
+# 429 rate limit tidak mengklaim kunci, galat tak tertangani tetap dibungkus 500 oleh RequestIDMiddleware.
+from core.idempotency import IdempotencyMiddleware  # noqa: E402
+app.add_middleware(IdempotencyMiddleware)
+
 # Order matters: outermost first.
 # CORS must wrap the rate-limit + request-id middlewares so preflight isn't rate-limited.
 app.add_middleware(

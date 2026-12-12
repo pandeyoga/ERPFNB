@@ -244,7 +244,8 @@ _ALL: tuple[Coll, ...] = (
          note="Transactional outbox: efek samping dicatat atomik bersama tulisan bisnis, dikirim job outbox_dispatch "
               "(core/outbox.py; audit P1-13 / L-33). Retensi hanya entri `done` (punya done_at); pending/dead disimpan."),
     Coll("idempotency_keys", "system", "system", shared=True, retention=Retention("created_at", 2, action="delete"),
-         note="Kunci Idempotency-Key POST uang (core/idempotency.py; audit P0-15/L-09)."),
+         note="Kunci Idempotency-Key: run_once 4 alur uang (P0-15) + middleware semua mutasi (P1-15: status & body "
+              "respons ≤ 512 KB untuk diputar ulang). Retensi ≥ 24 jam (core/idempotency.py; L-09)."),
     Coll("digest_subscriptions", "system", "system", shared=True),
     Coll("telegram_webhook_updates", "system", "system", status="cache", owners=("routers/telegram.py",),
          retention=Retention("created_at", 7, action="delete"),
