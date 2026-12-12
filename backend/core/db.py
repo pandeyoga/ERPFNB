@@ -165,6 +165,11 @@ _STALE_INDEXES = {
     "purchase_orders": ("id_1_deleted_at_1",),
     # Field started_at tidak pernah ditulis; riwayat job memakai ran_at (ditemukan saat menyatukan retensi).
     "scheduler_runs": ("started_at_-1", "job_id_1_started_at_-1"),
+    # Unik parsial pada status yang tidak pernah ditulis (in_progress/draft) → dekoratif; diganti index status nyata
+    # (audit data 2026-12-12 L-07 / R1-07). Nama baru dipakai karena opsi index bernama sama tidak bisa diubah.
+    "service_charge_periods": ("sc_period_outlet_inprogress_unique",),
+    # Tanpa status "posting" → selama posting siklus lain untuk periode+toko yang sama bisa dibuat (L-08).
+    "payroll_cycles": ("payroll_period_outlet_active_unique",),
 }
 
 # Gagal membuat index (mis. data lama duplikat menghalangi index unik) dicatat di sini & di log — startup tidak boleh
@@ -349,6 +354,10 @@ async def ensure_indexes() -> None:
     await _unique_or_warn(db.daily_close_records, [("outlet_id", 1), ("close_date", 1)],
                           "dc_outlet_date_closed_unique", {"status": "closed", "deleted_at": None})
     await db.petty_cash_transactions.create_index([("outlet_id", 1), ("txn_date", -1)])
+    # L-06 / R4-04: satu baris kas kecil per dokumen sumber (urgent purchase) — lapis DB di belakang klaim status
+    await db.petty_cash_transactions.create_index(
+        [("ref_type", 1), ("ref_id", 1)], unique=True,
+        partialFilterExpression={"ref_id": {"$type": "string"}, "deleted_at": None}, name="pc_ref_unique")
     await db.urgent_purchases.create_index([("outlet_id", 1), ("purchase_date", -1)])
     await db.urgent_purchases.create_index([("status", 1), ("purchase_date", -1)])
     # Procurement
@@ -387,6 +396,12 @@ async def ensure_indexes() -> None:
     await db.ap_ledgers.create_index([("vendor_id", 1), ("status", 1)])
     await db.ap_ledgers.create_index([("due_date", 1), ("status", 1)])
     await db.payment_runs.create_index([("status", 1), ("created_at", -1)])
+    # L-27 / R4-01: satu voucher hidup per dokumen sumber (reimburse) — dua klik "Bayar" bersamaan tidak lagi membayar 2×
+    await db.cash_vouchers.create_index(
+        [("source.type", 1), ("source.id", 1)], unique=True,
+        partialFilterExpression={"source.id": {"$type": "string"}, "deleted_at": None,
+                                 "status": {"$in": ["draft", "submitted", "posting", "posted", "voiding"]}},
+        name="cv_source_live_unique")
     # Periods — canonical collection is `accounting_periods`; unique on period prevents duplicates
     await db.accounting_periods.create_index([("period", 1)], unique=True)
     # HR
@@ -395,25 +410,31 @@ async def ensure_indexes() -> None:
     # Canonical collection is `service_charge_periods` (read by services/_hr/service_charge.py).
     # Indexes were previously built on the dead `service_charge_runs` collection — RC-1 drift.
     await db.service_charge_periods.create_index([("period", -1), ("status", 1)])
-    # Phase 4-Perf: prevent concurrent in-progress runs per (period, outlet)
+    # Audit data 2026-12-12 L-07 / E-13 / R4-07: satu dokumen SC hidup per (periode, toko) — status NYATA yang ditulis
+    # services/_hr/service_charge.py (index lama memakai in_progress/draft yang tak pernah ditulis → 5 hitung bersamaan
+    # = 5 dokumen, payroll membayar service_share 2×). Duplikat lama → INDEX_FAILURES (dibersihkan dulu, tidak fatal).
+    _live_variable_pay = {"status": {"$in": ["calculated", "approved", "posting", "posted"]}, "deleted_at": None}
     await db.service_charge_periods.create_index(
-        [("period", 1), ("outlet_id", 1)],
-        unique=True,
-        partialFilterExpression={"status": {"$in": ["in_progress", "draft"]}, "deleted_at": None},
-        name="sc_period_outlet_inprogress_unique",
-    )
+        [("period", 1), ("outlet_id", 1)], unique=True, partialFilterExpression=_live_variable_pay,
+        name="sc_period_outlet_live_unique")
     await db.incentive_runs.create_index([("period", -1), ("status", 1)])
+    # Pola sama untuk insentif: satu run hidup per (skema, periode, toko) — services/_hr/incentive.py
+    await db.incentive_runs.create_index(
+        [("scheme_id", 1), ("period", 1), ("outlet_id", 1)], unique=True, partialFilterExpression=_live_variable_pay,
+        name="inc_scheme_period_outlet_live_unique")
     # P0-03: canonical payroll collection is payroll_cycles (payroll_runs is dead)
     await db.payroll_cycles.create_index([("period", -1), ("status", 1)])
-    try:
-        await db.payroll_cycles.create_index(
-            [("period", 1), ("outlet_id", 1)],
-            unique=True,
-            partialFilterExpression={"status": {"$in": ["draft", "approved", "posted"]}, "deleted_at": None},
-            name="payroll_period_outlet_active_unique",
-        )
-    except Exception as e:  # existing duplicate data must be cleaned first
-        logging.getLogger("aurora.db").warning("payroll unique index skipped: %s", e)
+    # L-08: status "posting" ikut (dulu terlewat). ALL (outlet_id None) ∥ per-outlet & karyawan pindah outlet dijaga
+    # per karyawan oleh payroll_employee_periods di bawah.
+    await db.payroll_cycles.create_index(
+        [("period", 1), ("outlet_id", 1)], unique=True,
+        partialFilterExpression={"status": {"$in": ["draft", "approved", "posting", "posted"]}, "deleted_at": None},
+        name="payroll_period_outlet_live_unique")
+    # L-08 / E-25 / R4-08: satu karyawan maksimal satu payroll aktif per periode (services/_hr_payroll/cycle.py)
+    await db.payroll_employee_periods.create_index(
+        [("period", 1), ("employee_id", 1)], unique=True, partialFilterExpression={"deleted_at": None},
+        name="payroll_employee_period_unique")
+    await db.payroll_employee_periods.create_index([("cycle_id", 1)])
     await db.vouchers.create_index([("employee_id", 1), ("status", 1)])
     await db.foc_entries.create_index([("outlet_id", 1), ("foc_date", -1)])  # dulu foc_logs (koleksi hantu, audit B9)
     # AI / anomaly (Phase 6, 7C, 7D)

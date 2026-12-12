@@ -150,6 +150,8 @@ _ALL: tuple[Coll, ...] = (
     Coll("ebupot_export_jobs", "finance", "finance", owners=("services/ebupot_service.py",)),
     # ── hr ──────────────────────────────────────────────────────────────────────────────────────────────────
     Coll("payroll_cycles", "hr", "employees", owners=("services/_hr_payroll/",)),
+    Coll("payroll_employee_periods", "hr", "employees", owners=("services/_hr_payroll/",),
+         note="Kunci satu karyawan = satu payroll aktif per periode (unik period+employee_id; audit L-08)."),
     Coll("salary_masters", "hr", "employees", owners=("services/_hr_payroll/",)),
     Coll("service_charge_periods", "hr", "employees", owners=("services/_hr/",)),
     Coll("incentive_runs", "hr", "employees", owners=("services/_hr/",)),
@@ -217,6 +219,8 @@ _ALL: tuple[Coll, ...] = (
     Coll("refresh_tokens", "system", "system", shared=True),
     Coll("scheduler_runs", "system", "system", shared=True, retention=Retention("ran_at", 60)),
     Coll("scheduler_locks", "system", "system", status="cache", shared=True),
+    Coll("idempotency_keys", "system", "system", shared=True, retention=Retention("created_at", 2, action="delete"),
+         note="Kunci Idempotency-Key POST uang (core/idempotency.py; audit P0-15/L-09)."),
     Coll("digest_subscriptions", "system", "system", shared=True),
     Coll("digest_logs", "system", "system", shared=True),
     Coll("report_schedules", "system", "system", shared=True),

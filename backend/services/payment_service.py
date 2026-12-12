@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from core.audit import log as audit_log
+from core.claims import claim_transition
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from services import approval_service, gl_mapping, journal_service, notification_service
@@ -283,9 +284,10 @@ async def submit_payment(pay_id: str, *, user: dict) -> dict:
     else:
         new_status = "awaiting_approval" if state.get("has_workflow") else "submitted"
 
-    update = {"status": new_status, "submitted_at": _now(), "updated_at": _now()}
-    await db.payment_requests.update_one({"id": pay_id}, {"$set": update})
-    after = await db.payment_requests.find_one({"id": pay_id})
+    # Audit 2026-12-12 R2-01/P0-7: transisi atomik draft → status baru (submit ganda = 409, bukan notifikasi 2×).
+    after = await claim_transition("payment_requests", pay_id, "draft", new_status,
+                                   set_fields={"submitted_at": _now()},
+                                   message="Payment sudah di-submit (mungkin klik ganda) — muat ulang halaman")
     after_s = serialize(after)
 
     # Notify first-step approvers
@@ -301,20 +303,29 @@ async def submit_payment(pay_id: str, *, user: dict) -> dict:
     return await _enrich(after_s)
 
 
+# Status yang boleh dibatalkan. `paying` (mark-paid sedang berjalan: AP & jurnal bank sedang dibuat), `paid`,
+# `cancelled` TIDAK — audit 2026-12-12 R2-01: dulu batal saat `paying` lolos lalu mark-paid tetap memosting kas keluar,
+# hasilnya Payment `paid` yang pernah `cancelled` (atau sebaliknya) tergantung urutan tulis.
+CANCELLABLE = ("draft", "submitted", "awaiting_approval", "approved", "rejected")
+
+
 async def cancel_payment(pay_id: str, *, user: dict, reason: str) -> dict:
+    """Batalkan Payment secara atomik (`core/claims.claim_transition`, audit R2-01/P0-7).
+
+    Transisi hanya dari `CANCELLABLE`; bila mark-paid sudah mengklaim dokumen (`paying`) atau dokumen sudah
+    `paid`/`cancelled`, batal ditolak 409 — siapa pun yang menulis duluan menang, tidak ada keadaan campuran."""
     if not reason or not reason.strip():
         raise ValidationError("Alasan cancel wajib")
     db = get_db()
     doc = await db.payment_requests.find_one({"id": pay_id, "deleted_at": None})
     if not doc:
         raise NotFoundError("Payment request tidak ditemukan")
-    if doc["status"] in ("paid", "cancelled"):
+    if doc["status"] not in CANCELLABLE:
         raise ConflictError(f"Tidak bisa cancel dari status '{doc['status']}'")
-    await db.payment_requests.update_one({"id": pay_id}, {"$set": {
-        "status": "cancelled", "cancelled_reason": reason.strip(),
-        "cancelled_at": _now(), "cancelled_by": user["id"], "updated_at": _now(),
-    }})
-    after = await db.payment_requests.find_one({"id": pay_id})
+    after = await claim_transition(
+        "payment_requests", pay_id, CANCELLABLE, "cancelled",
+        set_fields={"cancelled_reason": reason.strip(), "cancelled_at": _now(), "cancelled_by": user["id"]},
+        message="Payment sedang/sudah diproses (mark-paid) — tidak bisa dibatalkan; muat ulang halaman")
     await audit_log(user_id=user["id"], entity_type="payment_request",
                     entity_id=pay_id, action="cancel", reason=reason.strip())
     return await _enrich(serialize(after))

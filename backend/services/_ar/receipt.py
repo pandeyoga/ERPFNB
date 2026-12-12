@@ -1,4 +1,13 @@
-"""AR receipt (payment) recording."""
+"""AR receipt (payment) recording.
+
+Audit data 2026-12-12:
+- P0-15 / L-09 (R4-18): `record_receipt(..., idempotency_key=...)` — retry/klik ganda dengan kunci yang sama
+  (header `Idempotency-Key` atau body `idempotency_key`/`client_request_id`) = satu receipt, satu jurnal.
+- L-32 / E-29 (R4-02): dua receipt parsial bersamaan dulu sama-sama lolos klaim `$inc`, lalu masing-masing menimpa
+  `paid_amount`/`outstanding` dengan snapshot klaimnya sendiri → salah satu pembayaran "hilang" dari invoice
+  (lost update) walau jurnalnya ada. Sekarang nominal HANYA diubah lewat `$inc` atomik; status `paid`/`partial`
+  diturunkan dari `outstanding` terkini dengan update bersyarat.
+"""
 from __future__ import annotations
 
 import logging
@@ -19,6 +28,31 @@ async def record_receipt(
     reference: str | None = None,
     bank_account_id: str | None = None,
     notes: str | None = None,
+    *,
+    user_id: str,
+    idempotency_key: str | None = None,
+) -> dict:
+    from core import idempotency
+    params = {"invoice_id": invoice_id, "receipt_date": receipt_date, "amount": amount,
+              "payment_method": payment_method, "reference": reference, "bank_account_id": bank_account_id,
+              "notes": notes}
+    return await idempotency.run_once(
+        "ar_receipt.create", idempotency.key_from({"idempotency_key": idempotency_key}), user_id=user_id,
+        payload=params, run=lambda: _record_receipt(**params, user_id=user_id), load=_load_receipt)
+
+
+async def _load_receipt(receipt_id: str) -> dict:
+    return serialize(await get_db().ar_receipts.find_one({"id": receipt_id}, {"_id": 0}) or {"id": receipt_id})
+
+
+async def _record_receipt(
+    invoice_id: str,
+    receipt_date: str | None,
+    amount: float,
+    payment_method: str,
+    reference: str | None,
+    bank_account_id: str | None,
+    notes: str | None,
     *,
     user_id: str,
 ) -> dict:
@@ -101,12 +135,14 @@ async def record_receipt(
     receipt["je_id"] = je["id"]
     await db.ar_receipts.insert_one(receipt)
 
-    new_outstanding = round(float(claimed.get("outstanding", 0)), 2)
-    new_status = "paid" if new_outstanding <= 0.01 else "partial"
+    # L-32: JANGAN $set paid_amount/outstanding dari snapshot `claimed` — receipt lain yang berjalan bersamaan sudah
+    # meng-$inc nilai itu dan akan tertimpa. Status diturunkan dari nilai TERKINI dengan update bersyarat.
+    await db.ar_invoices.update_one({"id": invoice_id},
+                                    {"$set": {"updated_at": now}, "$push": {"receipts": receipt["id"]}})
     await db.ar_invoices.update_one(
-        {"id": invoice_id},
-        {"$set": {"paid_amount": round(float(claimed.get("paid_amount", 0)), 2),
-                  "outstanding": max(0.0, new_outstanding), "status": new_status, "updated_at": now},
-         "$push": {"receipts": receipt["id"]}}
-    )
+        {"id": invoice_id, "outstanding": {"$lte": 0.01}, "status": {"$in": ["sent", "partial", "overdue"]}},
+        {"$set": {"status": "paid", "outstanding": 0.0, "updated_at": now}})
+    await db.ar_invoices.update_one(
+        {"id": invoice_id, "outstanding": {"$gt": 0.01}, "status": {"$in": ["sent", "overdue"]}},
+        {"$set": {"status": "partial", "updated_at": now}})
     return serialize(receipt)

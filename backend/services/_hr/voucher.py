@@ -8,9 +8,10 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from core.audit import log as audit_log
+from core.claims import claim_transition, claimed
 from core.db import get_db, serialize
 from core.exceptions import (
-    NotFoundError, ValidationError,
+    ConflictError, NotFoundError, ValidationError,
 )
 from services import journal_service
 from services.hr_constants import _now, _today
@@ -105,42 +106,45 @@ async def issue_vouchers(payload: dict, *, user: dict) -> dict:
 
 
 async def redeem_voucher(code: str, payload: dict, *, user: dict) -> dict:
+    """Redeem voucher sekali pakai.
+
+    Audit data 2026-12-12 L-28 / E-14 / B-02 / R4-06: dulu status dicek di memori lalu `update_one({"id"})` tanpa
+    filter status → 10 redeem bersamaan = 10× diskon, 1 jurnal. Sekarang klaim atomik `issued → redeeming → redeemed`
+    (`core/claims.claimed`): hanya satu redeem yang menang (sisanya 409); jurnal gagal → voucher kembali `issued`."""
     db = get_db()
     v = await db.vouchers.find_one({"code": code, "deleted_at": None})
     if not v:
         raise NotFoundError(f"Voucher {code} tidak ditemukan")
+    if v["status"] in ("redeeming", "redeemed"):
+        raise ConflictError(f"Voucher {code} sudah dipakai")
     if v["status"] != "issued":
         raise ValidationError(f"Voucher status: {v['status']}, tidak bisa redeem")
+    expired = False
     if v.get("expire_date"):
         try:
-            exp = datetime.strptime(v["expire_date"], "%Y-%m-%d").date()
-            if exp < datetime.now(timezone.utc).date():
-                await db.vouchers.update_one({"id": v["id"]},
-                    {"$set": {"status": "expired", "updated_at": _now()}})
-                raise ValidationError("Voucher sudah expired")
+            expired = datetime.strptime(v["expire_date"], "%Y-%m-%d").date() < datetime.now(timezone.utc).date()
         except ValueError:
+            expired = False
+    if expired:
+        try:
+            await claim_transition("vouchers", v["id"], "issued", "expired")
+        except ConflictError:
             pass
+        raise ValidationError("Voucher sudah expired")
     redeemed_amount = float(payload.get("amount") or v["value"])
     if redeemed_amount <= 0:
         raise ValidationError("Amount redeem harus > 0")
     if redeemed_amount > float(v["value"]):
         raise ValidationError("Amount redeem melebihi value voucher")
-    await db.vouchers.update_one(
-        {"id": v["id"]},
-        {"$set": {"status": "redeemed",
-                  "redeemed_at": _now(),
-                  "redeemed_amount": redeemed_amount,
-                  "redeemed_outlet_id": payload.get("outlet_id"),
-                  "redeemed_ref": payload.get("ref"),
-                  "updated_at": _now()}},
-    )
-    fresh = await db.vouchers.find_one({"id": v["id"]})
-    je = await journal_service.post_for_voucher_redeem(fresh, user_id=user["id"])
-    if je:
-        await db.vouchers.update_one({"id": v["id"]},
-            {"$set": {"journal_entry_redeem_id": je["id"]}})
-        fresh["journal_entry_redeem_id"] = je["id"]
+    fields = {"redeemed_at": _now(), "redeemed_amount": redeemed_amount, "redeemed_outlet_id": payload.get("outlet_id"),
+              "redeemed_ref": payload.get("ref"), "redeemed_by": user["id"]}
+    done: dict = dict(fields)  # ditulis bersama status akhir — gagal jurnal tidak meninggalkan data redeem
+    async with claimed("vouchers", v["id"], "issued", "redeeming", "redeemed", done_fields=done,
+                       message=f"Voucher {code} sudah/sedang dipakai") as cur:
+        je = await journal_service.post_for_voucher_redeem({**cur, **fields}, user_id=user["id"])
+        if je:
+            done["journal_entry_redeem_id"] = je["id"]
     await audit_log(user_id=user["id"], entity_type="voucher",
                     entity_id=v["id"], action="redeem",
                     after={"amount": redeemed_amount})
-    return serialize(fresh)
+    return serialize(await db.vouchers.find_one({"id": v["id"]}))
