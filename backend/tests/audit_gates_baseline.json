@@ -1,10 +1,10 @@
 {
   "_catatan": "Ratchet audit data (T2). Angka hanya boleh turun. Perbarui: python3 scripts/audit_data/gates.py --update-baseline",
   "metrics": {
-    "G1": 65,
-    "G2": 5,
+    "G1": 62,
+    "G2": 1,
     "G3": 39,
-    "G4": 5
+    "G4": 0
   },
   "deskripsi": {
     "G1": "transisi status tanpa CAS",
