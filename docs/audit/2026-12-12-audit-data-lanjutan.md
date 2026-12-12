@@ -1,5 +1,15 @@
 # Audit data lanjutan (putaran 2): konsolidasi akhir
 
+> **Status perbaikan (12 Desember 2026, cabang `claude/bold-newton-uplp38`).** Seluruh P0 gelombang 0–2 dikerjakan, plus
+> replica set & transaksi (L-19/L-20) yang dimajukan dari P1 atas keputusan pemilik:
+> P0-1 `/uploads` privat ✔ · P0-2 redaksi audit ✔ · P0-3 legal hold DM ✔ · P0-4 aset wajib jurnal ✔ · P0-5 write-off ✔ ·
+> P0-6 satuan PPh ✔ · P0-7 klaim atomik ✔ · P0-8 invoice vendor unik ✔ · P0-9 SPT dibekukan ✔ · P0-10 lingkup outlet
+> (`authz_assert` 27 → 0 gagal) ✔ · P0-12 COA/mapping ✔ · P0-13 gerbang CI + `tests/audit_regression` ✔ · P0-14 form publik ✔ ·
+> P0-15 idempotensi 4 alur uang ✔ (middleware umum P1-15 belum) · P0-16 sebagian: `.env` keluar dari arsip ✔, salinan off-site ditunda
+> (KP-12: tetap lokal dulu). Transaksi multi-dokumen: posting GR (alur uang lain menyusul). Langkah deploy:
+> `docs/DEPLOY.md` §4a–§4c. Bug P1/P2 yang belum diperbaiki tercatat sebagai `xfail(strict)` di
+> `backend/tests/audit_regression/`.
+
 Kode yang diaudit: HEAD `e89753d` (12 Desember 2026). Laporan ini menggabungkan putaran 1 ([2026-12-12-audit-data.md](2026-12-12-audit-data.md)),
 enam jalur putaran 2 (R1–R6), dua verifikasi adversarial (V1, V2), dan pemeriksaan ulang kode oleh penyusun konsolidasi.
 Pembacanya ada dua: pemilik (non-engineer), yang cukup membaca bagian 1, 8, dan 9, serta engineer, yang membaca semua bagian.
