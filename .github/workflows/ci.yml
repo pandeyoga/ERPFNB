@@ -74,6 +74,16 @@ jobs:
           python3 scripts/gen_ai_guide.py
           git diff --exit-code -- backend/services/ai/agent/app_guide.json || {
             echo "::error::app_guide.json basi — jalankan python3 scripts/gen_ai_guide.py lalu commit"; exit 1; }
+      # G14 (P1-18, KP-13): PR jalur uang > 50 berkas / 2.000 baris gagal kecuali label `ukuran-pr-disetujui` atau ADR
+      # "Pengecualian ukuran PR:"; G13: modul inti uang diubah tanpa menyebut ADR → peringatan. HEAD = merge commit PR.
+      - name: Ukuran PR jalur uang (G14) & rujukan ADR (G13)
+        if: github.event_name == 'pull_request'
+        env:
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          git fetch --no-tags --depth=2 origin "$GITHUB_SHA"
+          python3 scripts/audit_data/pr_size.py --base "$GITHUB_SHA^1" --head "$GITHUB_SHA"
 
   frontend:
     name: Frontend (build)
