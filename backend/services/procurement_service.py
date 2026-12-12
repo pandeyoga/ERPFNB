@@ -8,6 +8,7 @@ from typing import Optional
 from core.audit import log as audit_log
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, NotFoundError, ValidationError, AuroraException
+from core.tx import run_in_transaction, tx_active
 from pymongo.errors import DuplicateKeyError
 from services import approval_service, journal_service, outlet_budget_service
 from utils.invoice_no import AP_ACTIVE_STATUSES, GR_ACTIVE_STATUSES, normalize_invoice_no
@@ -556,77 +557,92 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
         await audit_log(user_id=user["id"], entity_type="goods_receipt", entity_id=gr_id, action="reject")
         return serialize(await db.goods_receipts.find_one({"id": gr_id}))
 
-    # A5: JE first (fails → nothing written); subsequent writes are compensated on failure
-    je = await journal_service.post_for_gr(gr_doc, user_id=user["id"])
-    ap_id = str(uuid.uuid4())
-    movement_ids: list[str] = []
-    try:
-        movements = []
-        for ln in lines:
-            if ln["qty_received"] <= 0:
-                continue  # baris ditolak seluruhnya: tidak ada pergerakan stok
-            mov_id = str(uuid.uuid4())
-            movements.append({
-                "id": mov_id,
-                "item_id": ln["item_id"], "item_name": ln["item_name"],
-                "outlet_id": outlet_id, "movement_date": receive_date,
-                "movement_type": "receipt",
-                "qty": ln["qty_received"], "unit": ln["unit"],
-                "unit_cost": ln["unit_cost"], "total_cost": ln["total_cost"],
-                "ref_type": "goods_receipt", "ref_id": gr_id,
+    # L-19/R4-13 (audit data 2026-12-12): JE → GR → mutasi stok → AP → status PO → audit = SATU transaksi (core/tx.py).
+    # Replica set: galat atau proses mati di tengah → tidak ada yang tersimpan; WriteConflict → `_write` diulang utuh.
+    # Fallback standalone (instalasi lama): perilaku lama — JE dulu, tulisan berikutnya dikompensasi bila galat.
+    async def _write() -> None:
+        je = await journal_service.post_for_gr(gr_doc, user_id=user["id"])
+        ap_id = str(uuid.uuid4())
+        movement_ids: list[str] = []
+        try:
+            movements = []
+            for ln in lines:
+                if ln["qty_received"] <= 0:
+                    continue  # baris ditolak seluruhnya: tidak ada pergerakan stok
+                mov_id = str(uuid.uuid4())
+                movements.append({
+                    "id": mov_id,
+                    "item_id": ln["item_id"], "item_name": ln["item_name"],
+                    "outlet_id": outlet_id, "movement_date": receive_date,
+                    "movement_type": "receipt",
+                    "qty": ln["qty_received"], "unit": ln["unit"],
+                    "unit_cost": ln["unit_cost"], "total_cost": ln["total_cost"],
+                    "ref_type": "goods_receipt", "ref_id": gr_id,
+                    "created_at": _now(), "updated_at": _now(), "deleted_at": None,
+                    "created_by": user["id"],
+                })
+                movement_ids.append(mov_id)
+            from datetime import timedelta
+            due_date = (datetime.fromisoformat(receive_date)
+                        + timedelta(days=payment_terms_days)).strftime("%Y-%m-%d")
+            gr_doc.update({"inventory_movement_ids": movement_ids, "ap_id": ap_id, "journal_entry_id": je["id"]})
+            gr_doc.pop("_id", None)  # percobaan ulang transaksi: _id dari insert yang dibatalkan tidak dipakai lagi
+            await db.goods_receipts.insert_one(gr_doc)
+            await db.inventory_movements.insert_many(movements)
+            await db.ap_ledgers.insert_one({
+                "id": ap_id, "vendor_id": vendor_id,
+                "gr_id": gr_id,
+                "outlet_id": outlet_id,
+                "invoice_no": payload.get("invoice_no"),
+                **({"invoice_no_norm": inv_norm} if inv_norm else {}),
+                "invoice_date": payload.get("invoice_date") or receive_date,
+                "period": receive_date[:7],
+                "due_date": due_date,
+                "amount": round(grand, 2),
+                "dpp_amount": round(subtotal, 2),
+                "ppn_amount": round(tax_total, 2),
+                "balance": round(grand, 2),
+                "currency": "IDR",
+                "status": "open",
+                "payments": [],
+                "posted_at": _now(),
                 "created_at": _now(), "updated_at": _now(), "deleted_at": None,
                 "created_by": user["id"],
             })
-            movement_ids.append(mov_id)
-        from datetime import timedelta
-        due_date = (datetime.fromisoformat(receive_date)
-                    + timedelta(days=payment_terms_days)).strftime("%Y-%m-%d")
-        gr_doc.update({"inventory_movement_ids": movement_ids, "ap_id": ap_id, "journal_entry_id": je["id"]})
-        await db.goods_receipts.insert_one(gr_doc)
-        await db.inventory_movements.insert_many(movements)
-        await db.ap_ledgers.insert_one({
-            "id": ap_id, "vendor_id": vendor_id,
-            "gr_id": gr_id,
-            "outlet_id": outlet_id,
-            "invoice_no": payload.get("invoice_no"),
-            **({"invoice_no_norm": inv_norm} if inv_norm else {}),
-            "invoice_date": payload.get("invoice_date") or receive_date,
-            "period": receive_date[:7],
-            "due_date": due_date,
-            "amount": round(grand, 2),
-            "dpp_amount": round(subtotal, 2),
-            "ppn_amount": round(tax_total, 2),
-            "balance": round(grand, 2),
-            "currency": "IDR",
-            "status": "open",
-            "payments": [],
-            "posted_at": _now(),
-            "created_at": _now(), "updated_at": _now(), "deleted_at": None,
-            "created_by": user["id"],
-        })
-    except Exception as exc:
-        await db.goods_receipts.delete_one({"id": gr_id})
-        await db.inventory_movements.delete_many({"ref_type": "goods_receipt", "ref_id": gr_id})
-        await db.ap_ledgers.delete_one({"id": ap_id})
-        await db.journal_entries.update_one({"id": je["id"]}, {"$set": {"deleted_at": _now(), "status": "void"}})
-        if isinstance(exc, DuplicateKeyError) and inv_norm:  # balapan: GR lain menang di index unik (L-12)
-            await assert_vendor_invoice_unique(vendor_id, inv_no, inv_norm)
-            raise ConflictError(f"Invoice vendor {inv_no} sudah tercatat", field="invoice_no") from exc
-        raise
+        except Exception:
+            if tx_active():
+                raise  # transaksi dibatalkan utuh oleh run_in_transaction — kompensasi tidak perlu
+            await db.goods_receipts.delete_one({"id": gr_id})
+            await db.inventory_movements.delete_many({"ref_type": "goods_receipt", "ref_id": gr_id})
+            await db.ap_ledgers.delete_one({"id": ap_id})
+            await db.journal_entries.update_one({"id": je["id"]}, {"$set": {"deleted_at": _now(), "status": "void"}})
+            raise
 
-    # PO status per line (A2): received only when every line fully received
-    if po:
-        fully = all(
-            received_before.get(i, 0.0) >= float(pl.get("qty", 0) or 0) - 0.01
-            for i, pl in enumerate(po.get("lines", []))
-        )
-        await db.purchase_orders.update_one(
-            {"id": po["id"], "status": {"$in": ["approved", "sent", "partial"]}},
-            {"$set": {"status": "received" if fully else "partial", "updated_at": _now(), "updated_by": user["id"]}},
-        )
+        # PO status per line (A2): received only when every line fully received
+        if po:
+            fully = all(
+                received_before.get(i, 0.0) >= float(pl.get("qty", 0) or 0) - 0.01
+                for i, pl in enumerate(po.get("lines", []))
+            )
+            await db.purchase_orders.update_one(
+                {"id": po["id"], "status": {"$in": ["approved", "sent", "partial"]}},
+                {"$set": {"status": "received" if fully else "partial", "updated_at": _now(),
+                          "updated_by": user["id"]}},
+            )
 
-    await audit_log(user_id=user["id"], entity_type="goods_receipt",
-                    entity_id=gr_id, action="post")
+        await audit_log(user_id=user["id"], entity_type="goods_receipt",
+                        entity_id=gr_id, action="post")
+
+    try:
+        await run_in_transaction(_write)
+    except DuplicateKeyError as exc:
+        # Balapan: GR lain menang di index unik invoice vendor (L-12). Dicek SETELAH transaksi batal (di dalam transaksi
+        # yang gagal tidak bisa membaca) — fallback standalone sudah mengompensasi tulisannya di `_write`.
+        if not inv_norm:
+            raise
+        await assert_vendor_invoice_unique(vendor_id, inv_no, inv_norm)
+        raise ConflictError(f"Invoice vendor {inv_no} sudah tercatat", field="invoice_no") from exc
+    # Setelah commit: hook best-effort (di luar transaksi — gagal tidak membatalkan GR, dan tidak diulang saat retry)
     fresh = await db.goods_receipts.find_one({"id": gr_id})
     # Phase 7D — Real-time vendor anomaly check (best-effort)
     try:

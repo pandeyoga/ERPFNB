@@ -1,6 +1,8 @@
 """Mongo client + collection helpers."""
+import asyncio
 import logging
-from typing import Any
+from contextvars import ContextVar
+from typing import Any, Optional
 
 from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
 
@@ -65,8 +67,93 @@ def check_collection(name: str) -> None:
         logger.warning(msg)
 
 
+# ── Transaksi multi-dokumen (core/tx.py; audit data 2026-12-12 L-19/L-20) ─────────────────────────────────────────
+# Sesi transaksi aktif disimpan per task di contextvar (diisi core.tx). Selama transaksi, koleksi dari get_db()
+# menyuntikkan `session=` ke setiap operasi baca/tulis → kode layanan tidak perlu meneruskan sesi satu per satu, dan
+# bacaan di dalam transaksi melihat tulisan transaksi itu sendiri. Di luar transaksi (hampir semua kode) koleksi
+# dikembalikan apa adanya — perilaku tidak berubah. `session=` eksplisit (termasuk `session=None` = sengaja di luar
+# transaksi) selalu dihormati.
+_TX_SESSION: ContextVar[Optional[tuple]] = ContextVar("aurora_tx_session", default=None)
+
+# Operasi koleksi yang menerima `session=`. _CURSOR_OPS mengembalikan cursor (sinkron); sisanya coroutine.
+_CURSOR_OPS = frozenset({"find", "find_raw_batches", "aggregate", "aggregate_raw_batches", "watch"})
+_SESSION_OPS = _CURSOR_OPS | frozenset({
+    "find_one", "find_one_and_update", "find_one_and_replace", "find_one_and_delete",
+    "insert_one", "insert_many", "update_one", "update_many", "replace_one", "delete_one", "delete_many",
+    "bulk_write", "count_documents", "distinct",
+})
+
+
+def current_session():
+    """Sesi transaksi aktif untuk task INI, atau None. Task anak (create_task/gather) tidak mewarisi sesi: satu sesi
+    MongoDB tidak boleh dipakai bersamaan, dan tugas latar yang hidup lebih lama dari transaksi tidak boleh memakainya."""
+    v = _TX_SESSION.get()
+    if v is None:
+        return None
+    try:
+        task = asyncio.current_task()
+    except RuntimeError:  # di luar event loop
+        task = None
+    return v[0] if task is v[1] else None
+
+
+class _SessionCollection:
+    """Koleksi yang terikat sesi transaksi: `session=` disisipkan bila pemanggil tidak memberikannya."""
+    __slots__ = ("_col", "_session", "_owner")
+
+    def __init__(self, col, session, owner):
+        self._col, self._session, self._owner = col, session, owner
+
+    def __getattr__(self, name: str):
+        attr = getattr(self._col, name)
+        if name not in _SESSION_OPS:
+            return attr
+        session, owner = self._session, self._owner
+
+        if name in _CURSOR_OPS:
+            def bound_cursor(*a, **k):
+                k.setdefault("session", session)
+                return attr(*a, **k)
+            return bound_cursor
+
+        def bound(*a, **k):
+            if "session" in k:
+                return attr(*a, **k)
+
+            async def run():  # dikirim saat di-await, di task pemilik (motor mengirim operasi saat dipanggil)
+                if asyncio.current_task() is not owner:
+                    raise RuntimeError(
+                        f"Operasi {self._col.name}.{name} di dalam transaksi dijalankan di task lain "
+                        "(asyncio.gather/create_task) — operasi DB dalam transaksi harus di-await berurutan")
+                return await attr(*a, session=session, **k)
+            return run()
+        return bound
+
+    @property
+    def name(self) -> str:
+        return self._col.name
+
+    def __eq__(self, other):
+        return self._col == (other._col if isinstance(other, _SessionCollection) else other)
+
+    def __hash__(self):
+        return hash(self._col)
+
+    def __repr__(self) -> str:
+        return f"<{self._col!r} dalam transaksi>"
+
+
+def _bind(col):
+    v = _TX_SESSION.get()
+    if v is None:
+        return col
+    session = current_session()
+    return col if session is None else _SessionCollection(col, session, v[1])
+
+
 class _CheckedDb:
-    """Pembungkus tipis database: setiap akses koleksi dicek ke registri; atribut lain diteruskan apa adanya."""
+    """Pembungkus tipis database: setiap akses koleksi dicek ke registri (dan diikat ke sesi transaksi aktif, bila
+    ada); atribut lain diteruskan apa adanya."""
     __slots__ = ("_inner",)
 
     def __init__(self, inner):
@@ -76,15 +163,16 @@ class _CheckedDb:
         attr = getattr(self._inner, name)
         if not name.startswith("_") and hasattr(attr, "find_one") and hasattr(attr, "insert_one"):
             check_collection(name)
+            return _bind(attr)
         return attr
 
     def __getitem__(self, name: str):
         check_collection(name)
-        return self._inner[name]
+        return _bind(self._inner[name])
 
     def get_collection(self, name: str, *a, **k):
         check_collection(name)
-        return self._inner.get_collection(name, *a, **k)
+        return _bind(self._inner.get_collection(name, *a, **k))
 
     def __eq__(self, other):
         return self._inner == (other._inner if isinstance(other, _CheckedDb) else other)

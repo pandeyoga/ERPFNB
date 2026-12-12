@@ -7,10 +7,10 @@ Linux (VPS) dengan tiga container:
 browser ──HTTPS──▶ web (Caddy)
                      ├─ /            → build React (statis)
                      ├─ /api/*                          ─┐
-                     └─ /uploads/aurora-erpfnb/public/* ─┴─▶ backend (FastAPI :8001) ──▶ mongo (MongoDB 7)
+                     └─ /uploads/aurora-erpfnb/public/* ─┴─▶ backend (FastAPI :8001) ──▶ mongo (MongoDB 7, replica set 1 node rs0)
 ```
 
-(`/uploads/...` lain dijawab 404 oleh Caddy — lampiran privat tidak pernah tersaji statis; lihat §4a.)
+(`/uploads/...` lain dijawab 404 oleh Caddy — lampiran privat tidak pernah tersaji statis; lihat §4b.)
 
 **Kenapa frontend dan `/api` harus satu domain?** Backend menolak aksi simpan (POST/PATCH/DELETE) dari origin
 lain (cek CSRF same-origin → `403 CSRF_ORIGIN_MISMATCH`) dan cookie login bersifat `Secure`/`SameSite`.
@@ -32,15 +32,19 @@ sudo bash install.sh
 
 Script menanyakan domain, jenis data (kosong + Super Admin / data demo / pulihkan arsip lama), email admin dan
 `ANTHROPIC_API_KEY` (opsional), lalu mengerjakan semua langkah di bawah secara otomatis: swap bila RAM < 4 GB,
-Docker + Compose, kode di `/opt/fnb-erp`, `.env` dengan secret acak, build & jalan, HTTPS otomatis, isi database,
-backup harian ke `/var/backups/fnb-erp` (14 hari). Password Super Admin dibuat acak, ditampilkan sekali dan disimpan
-di `/root/fnb-erp-admin.txt` — ganti setelah login lalu hapus berkas itu.
+Docker + Compose, kode di `/opt/fnb-erp`, `.env` dengan secret acak, build & jalan (MongoDB sebagai replica set
+→ transaksi, §4a), HTTPS otomatis, isi database, backup harian database + upload ke `/var/backups/fnb-erp` (14 hari;
+`.env` tidak ikut, §5). Password Super Admin dibuat acak, ditampilkan sekali dan disimpan di `/root/fnb-erp-admin.txt`
+— ganti setelah login lalu hapus berkas itu.
 
 - **Update:** `sudo bash /opt/fnb-erp/deploy/install.sh` (tarik kode terbaru, build ulang; `.env` & data tetap).
+  Instalasi lama yang MongoDB-nya masih standalone di-upgrade sekali ke replica set — jadwalkan di luar jam
+  operasional (§4a).
 - **Tanpa pertanyaan:** `sudo bash install.sh --domain erp.contoh.com --email owner@contoh.com --yes`
 - **Pindah dari server lama:** `sudo bash install.sh --data restore --restore-file /root/erp.archive.gz`
   (arsip dari `mongodump --archive --gzip`; isi kunci `.app_secret` lama saat ditanya agar API key integrasi terbaca).
-- Opsi lengkap: `bash install.sh --help`. Script ini diuji ujung-ke-ujung di CI (instal, update, backup → pulihkan, demo).
+- Opsi lengkap: `bash install.sh --help`. Script ini diuji ujung-ke-ujung di CI (instal, update, backup → pulihkan, demo,
+  upgrade MongoDB standalone berisi data → replica set).
 
 Bagian berikut menjelaskan langkah manual yang sama, untuk yang ingin memasang sendiri.
 
@@ -145,9 +149,74 @@ docker compose up -d --build
 ```
 
 Data aman di volume Docker (`mongo_data`, `uploads`, `secrets`, `backups`, `caddy_data`). Jangan jalankan
-`docker compose down -v` — opsi `-v` menghapus volume beserta datanya.
+`docker compose down -v` — opsi `-v` menghapus volume beserta datanya. Update pertama dari versi sebelum Desember 2026
+mengubah MongoDB menjadi replica set — ikuti §4a (backup dulu, di luar jam operasional).
 
-## 4a. Penyimpanan berkas (upload)
+## 4a. MongoDB replica set & transaksi
+
+MongoDB berjalan sebagai **replica set 1 node `rs0`** (keputusan pemilik; audit data 2026-12-12 L-20/L-19). Hanya
+replica set yang mendukung **transaksi multi-dokumen**: alur yang menulis beberapa dokumen sekaligus tersimpan utuh atau
+tidak sama sekali — juga bila server mati di tengah jalan. Contoh pertama: posting Goods Receipt (jurnal + GR + mutasi
+stok + hutang + status PO). Replica set juga mengaktifkan `retryWrites` dan oplog (backup konsisten titik-waktu, §5).
+
+| Bagian | Isi |
+|---|---|
+| `docker-compose.yml` | `mongod --replSet rs0 --bind_ip_all`. Healthcheck menjalankan `rs.initiate` **sekali** bila belum pernah (anggota `mongo:27017`; idempoten, data lama ikut terpakai) dan baru "sehat" bila node ini PRIMARY; backend start setelah itu. `stop_grace_period: 60s` agar mongod berhenti bersih. |
+| `MONGO_URL` backend | `mongodb://mongo:27017/?directConnection=true` (lihat alasan di bawah). |
+| Aplikasi | `backend/core/tx.py` (`run_in_transaction` / `transaction()`); di standalone (instalasi lama, Mongo lokal pengembang) otomatis **fallback** tanpa transaksi + satu peringatan di log. |
+| Cek | `/api/health` → `"db_transactions": true, "db_replica_set": "rs0"`; `sudo bash deploy/check-vps.sh` → bagian "MongoDB ERP" (status anggota + jendela oplog). |
+| Disk | oplog (koleksi `local.oplog.rs`) default ±5 % disk kosong saat dibuat (min ±1 GB, maks 50 GB) di volume `mongo_data`. |
+
+**Kenapa `directConnection=true`, bukan `replicaSet=rs0`?** Dengan 1 node tidak ada failover yang bisa dimanfaatkan
+driver. `directConnection` membuat backend selalu menyambung ke `mongo:27017` tanpa bergantung pada nama host yang
+tercatat di konfigurasi replica set, dan URL yang sama tetap jalan bila MongoDB dikembalikan ke standalone (rollback —
+transaksi otomatis fallback). Saat kelak menjadi 3 node, ganti ke `replicaSet=rs0` + daftar anggota.
+
+### Upgrade instalasi lama (standalone → replica set)
+
+Sekali saja, otomatis saat update dengan `install.sh`:
+
+1. Jadwalkan **di luar jam operasional**. Jeda layanan biasanya 1–5 menit (backup + restart MongoDB + backend);
+   sediakan 5–15 menit. Pastikan disk kosong cukup untuk backup penuh + oplog (±1 GB).
+2. `sudo bash /opt/fnb-erp/deploy/install.sh`. Script membangun image baru dulu (aplikasi lama masih melayani), lalu
+   bila MongoDB masih standalone: konfirmasi → **backend dihentikan** → backup penuh ke
+   `/var/backups/fnb-erp/pre-replset-<waktu>.archive.gz` (gagal = berhenti, tidak ada yang diubah, backend jalan lagi) →
+   container mongo dibuat ulang dengan `--replSet rs0` (data tetap di volume `mongo_data`) → healthcheck menjalankan
+   `rs.initiate` → backend start. Akhir: "MongoDB replica set rs0 aktif … Upgrade ke replica set selesai — data tetap".
+3. Cek: `curl -s https://erp.contoh.com/api/health` → `"db_transactions": true`; login & buka beberapa transaksi.
+
+Tanpa `install.sh` (deploy manual §2/§4):
+
+```bash
+docker compose stop backend
+docker compose exec -T mongo mongodump --archive --gzip --db fnb_erp > pre-replset.archive.gz   # titik rollback
+git pull && docker compose up -d --build        # mongo dibuat ulang dengan --replSet; healthcheck → rs.initiate
+docker compose exec mongo mongosh --quiet --eval 'rs.status().members.map(m => m.name + " " + m.stateStr)'
+# → [ 'mongo:27017 PRIMARY' ]
+```
+
+**Rollback**
+
+- *Kembali ke versi sebelumnya* (masalah di aplikasi): `git checkout <commit sebelumnya> && docker compose up -d --build`.
+  mongod versi lama berjalan tanpa `--replSet` di data yang sama — MongoDB mencatat peringatan "started without
+  --replSet" lalu berjalan sebagai standalone; data tetap. (Naik lagi nanti cukup update biasa; konfigurasi replica set
+  yang sudah ada dipakai ulang.)
+- *Data bermasalah setelah upgrade*: pulihkan backup pra-upgrade —
+  `docker compose stop backend`, lalu
+  `docker compose exec -T mongo mongorestore --archive --gzip --drop < /var/backups/fnb-erp/pre-replset-<waktu>.archive.gz`,
+  lalu `docker compose start backend`. Tulisan setelah backup itu hilang — karena itu backend dihentikan saat upgrade.
+- *mongo tetap "unhealthy" / `install.sh` berhenti di `docker compose up`*: `docker compose logs mongo` dan
+  `docker compose exec mongo mongosh --eval 'rs.status()'`. Data tidak berubah oleh langkah ini; setelah penyebab
+  diperbaiki jalankan ulang `install.sh`, atau rollback seperti di atas.
+
+**Untuk pengembang** — pola pemakaian ada di docstring `backend/core/tx.py`: tulisan multi-dokumen di dalam
+`run_in_transaction(fn)` (diulang utuh bila `TransientTransactionError`), sesi tidak perlu diteruskan manual (koleksi dari
+`get_db()` menyuntikkan `session=`), kunci `stock_lock` diambil sebelum transaksi, efek samping di luar MongoDB
+(notifikasi, AI, hook best-effort) setelah commit, tanpa `asyncio.gather` operasi DB di dalam transaksi. Kompensasi lama
+tetap ada untuk mode fallback (`if not tx_active()`). Mongo lokal pengembang boleh standalone (fallback); untuk menguji
+transaksi: `mongod --replSet rs0` lalu `mongosh --eval 'rs.initiate()'`.
+
+## 4b. Penyimpanan berkas (upload)
 
 Berkas disimpan di `UPLOAD_DIR` (`STORAGE_BACKEND=local`, volume `uploads` → `/data/uploads`) atau bucket S3
 (`STORAGE_BACKEND=s3`). Folder ini **tidak disajikan statis** (audit data 2026-12-12, P0-1 / S-01 / S-05):
@@ -171,16 +240,42 @@ Berkas disimpan di `UPLOAD_DIR` (`STORAGE_BACKEND=local`, volume `uploads` → `
 
 ## 5. Backup
 
-Simpan rutin (mis. lewat cron harian) ke luar server:
+`install.sh` memasang backup harian `fnb-erp-backup` (cron 02:30, log `/var/log/fnb-erp-backup.log`) ke
+`/var/backups/fnb-erp`, disimpan 14 hari. Jalankan manual kapan saja: `sudo fnb-erp-backup`.
+
+- `db-<waktu>.archive.gz` — replica set: `mongodump --archive --gzip --oplog` (seluruh instance MongoDB ERP — isinya
+  hanya database `fnb_erp` — plus oplog selama dump). Hasilnya **konsisten titik-waktu**: dulu dump per koleksi bisa
+  setengah (mis. hutang ada tanpa GR) bila ada tulisan saat backup berjalan (audit R4-33). MongoDB masih standalone →
+  `--db fnb_erp` seperti dulu. Ditulis ke `….part` lalu diganti nama, sehingga arsip yang tampak selalu utuh.
+- `uploads-<waktu>.tar.gz` — folder upload.
+- **`.env` tidak ikut** (audit S-24, keputusan pemilik): berisi `JWT_SECRET` & `SECRETS_ENCRYPTION_KEY`. Simpan salinannya
+  **terpisah** di tempat aman (password manager/brankas pemilik), bukan di folder yang sama dengan arsip data. Update
+  `install.sh` menghapus salinan `env-*` yang dibuat versi lama dari folder backup (`.env` asli tidak disentuh).
+- Backup masih di server yang sama (keputusan pemilik; salinan luar server belum otomatis) — salin `db-*` & `uploads-*`
+  ke luar server secara berkala.
+
+Tanpa `install.sh`, setara dengan:
 
 ```bash
-# database
-docker compose exec -T mongo mongodump --archive --gzip --db fnb_erp > backup-db-$(date +%F).archive.gz
-# file upload
+docker compose exec -T mongo mongodump --archive --gzip --oplog > backup-db-$(date +%F).archive.gz   # replica set
 docker compose exec -T backend tar czf - -C /data uploads > backup-uploads-$(date +%F).tar.gz
 ```
 
-Simpan juga berkas `.env` (berisi `JWT_SECRET` dan `SECRETS_ENCRYPTION_KEY`) di tempat aman.
+### Pulihkan backup harian
+
+Di server yang sama (database rusak/terhapus) — hentikan tulis dulu:
+
+```bash
+cd /opt/fnb-erp
+sudo docker compose stop backend
+sudo docker compose exec -T mongo mongorestore --archive --gzip --drop --oplogReplay < /var/backups/fnb-erp/db-<waktu>.archive.gz
+sudo docker compose start backend
+```
+
+`--oplogReplay` memutar ulang tulisan yang terjadi selama dump → isi database = keadaan saat dump selesai. Arsip dari
+sebelum replica set (tanpa oplog) — atau bila `mongorestore` menolak opsi itu — ulangi tanpa `--oplogReplay` (hasilnya
+seperti backup lama). Ke server baru: `install.sh --data restore --restore-file …` (bagian "Cara cepat"); arsip
+`--oplog` diterima, oplog-nya tidak diputar.
 
 ### Backup & pulihkan dari aplikasi (Admin → Monitoring → Data management → Backup & Pulihkan)
 
@@ -208,7 +303,7 @@ Simpan juga berkas `.env` (berisi `JWT_SECRET` dan `SECRETS_ENCRYPTION_KEY`) di 
   `backend/backups/` (di-.gitignore). Tidak boleh di dalam `UPLOAD_DIR` (folder data aplikasi; jangan dicampur arsip backup).
   Batas isi arsip saat memulihkan: `BACKUP_MAX_RESTORE_GB` (default 20).
 - Backup harian `fnb-erp-backup` (`mongodump --archive`) tidak diunggah lewat menu ini — pulihkan dengan
-  `mongorestore --archive --gzip --drop` seperti §3A. Di belakang nginx (mode "VPS bersama") unggahan dibatasi
+  `mongorestore` seperti "Pulihkan backup harian" di atas. Di belakang nginx (mode "VPS bersama") unggahan dibatasi
   `client_max_body_size 25m` dan waktu tunggu 300 dtk; untuk database besar pakai `mongorestore`.
 - Ekspor JSON/Excel di tab Ekspor data hanya untuk **analisis** (tanggal & ID menjadi teks) — bukan backup.
 
@@ -251,7 +346,7 @@ cd backend && python scripts/schema_diagnose.py > schema-report.md
   meneruskan header `Host` asli.
 - **Tanpa Docker:** prinsipnya sama — sajikan hasil `yarn build` (dengan `REACT_APP_BACKEND_URL` kosong) dan
   teruskan `/api` (+ `/uploads/aurora-erpfnb/public/` bila perlu) ke `uvicorn server:app --port 8001` di domain yang
-  sama (lihat `deploy/Caddyfile` & §4a; folder upload jangan disajikan langsung).
+  sama (lihat `deploy/Caddyfile` & §4b; folder upload jangan disajikan langsung).
   Jalankan backend **satu proses** (tanpa `--workers`) — scheduler & task AI berjalan di proses backend. Bila tetap
   memakai beberapa proses/server, job terjadwal tidak dijalankan dobel (kunci per tick di `scheduler_locks`).
 
@@ -327,5 +422,7 @@ sudo bash check-vps.sh | tee vps-report.txt
 | Setelah login kembali ke halaman login | Diakses lewat `http://` (bukan HTTPS) sementara `COOKIE_SECURE=true`. Pakai domain + HTTPS; hanya untuk uji via `http://<IP>` set `COOKIE_SECURE=false`. |
 | Situs tidak bisa dibuka, log Caddy menyebut ACME/sertifikat | DNS belum mengarah ke server atau port 80/443 tertutup firewall. Cek `docker compose logs web`. |
 | Backend tidak "healthy" | `docker compose logs backend` — biasanya `.env` salah atau MongoDB belum siap. |
+| `docker compose up` berhenti: container mongo "unhealthy" | Replica set belum PRIMARY / `rs.initiate` gagal. `docker compose logs mongo`, `docker compose exec mongo mongosh --eval 'rs.status()'` — lihat §4a (rollback). |
+| Log backend: "MongoDB tanpa dukungan transaksi" · `/api/health` `db_transactions: false` | MongoDB masih standalone: alur uang berjalan tanpa atomisitas. Jalankan ulang `install.sh` (upgrade §4a). |
 | API key integrasi tiba-tiba kosong | `SECRETS_ENCRYPTION_KEY` berubah. Kembalikan nilai lama, atau isi ulang key di Admin → Integrations. |
 | Fitur AI menjawab "AI tidak aktif" | Isi `ANTHROPIC_API_KEY` di `.env` atau Admin → Integrations → AI (Claude). |
