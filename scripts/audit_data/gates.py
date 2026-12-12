@@ -691,6 +691,7 @@ def _owned(rel: str, meta, reg) -> bool:
 # Koleksi legal-hold yang SENGAJA tanpa kunci bisnis unik: "<koleksi>": "alasan" (ditinjau manusia; jangan diisi untuk
 # menurunkan angka tanpa analisis — dokumen sama yang tercatat dua kali adalah akar L-07/L-12/L-36).
 G5_TANPA_KUNCI_BISNIS: dict[str, str] = {
+    "consent_ledger": "ledger peristiwa append-only (KP-23): tiap baris = satu peristiwa grant/withdraw/erase, unik oleh id; tidak ada kunci bisnis — peristiwa terbaru per subjek+tujuan yang berlaku (keputusan 2026-12-12)",
 }
 
 

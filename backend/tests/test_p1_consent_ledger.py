@@ -372,13 +372,17 @@ def test_erase_job_applicant(db):
 # ───────────────────────────────────────────────────────────── validasi & izin API
 
 def test_privacy_api_validation_and_permissions(db):
-    """KP-23: body kosong → 400 (require_fields), id tak dikenal → 404, tanpa izin → 403 (agen AI: tidak boleh 500)."""
+    """KP-23: body kosong/field asing → 4xx (model), id tak dikenal → 404, tanpa izin → 403 (agen AI: tidak boleh 500)."""
     async def go():
         full = await make_user(db, ["crm.consent.read", "crm.consent.manage", "crm.data_subject.erase"])
         none = await make_user(db, ["loyalty.transaction.create"])
         async with client() as c:
-            assert (await c.post("/api/privacy/consents", headers=full, json={})).status_code == 400
-            assert (await c.post("/api/privacy/subjects/erase", headers=full, json={})).status_code == 400
+            # body kosong ditolak model (P1-10: 422 amplop standar) — bukan 500
+            assert (await c.post("/api/privacy/consents", headers=full, json={})).status_code in (400, 422)
+            assert (await c.post("/api/privacy/subjects/erase", headers=full, json={})).status_code in (400, 422)
+            r = await c.post("/api/privacy/subjects/erase", headers=full,
+                             json={"subject_type": "customer", "subject_id": "x", "reason": "uji", "asing": 1})
+            assert r.status_code == 422                                          # field asing ditolak
             r = await c.post("/api/privacy/subjects/erase", headers=full,
                              json={"subject_type": "customer", "subject_id": "tidak-ada", "reason": "uji"})
             assert r.status_code == 404

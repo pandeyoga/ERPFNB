@@ -7,10 +7,11 @@
 """
 from typing import Optional
 
-from fastapi import APIRouter, Body, Depends, Query
+from fastapi import APIRouter, Depends, Query
 
 from core.exceptions import ok_envelope
 from core.security import require_perm
+from models.privacy_in import ConsentRecordIn, SubjectEraseIn  # body bermodel (P1-10 / G9)
 from services import consent_service
 
 router = APIRouter(prefix="/api/privacy", tags=["privacy"])
@@ -33,10 +34,10 @@ async def consents(
 
 
 @router.post("/consents", summary="Catat pemberian / penarikan persetujuan (UU PDP)")
-async def record_consent(payload: dict = Body(...), user: dict = Depends(require_perm("crm.consent.manage"))):
-    return ok_envelope(await consent_service.record_api(payload, user=user))
+async def record_consent(body: ConsentRecordIn, user: dict = Depends(require_perm("crm.consent.manage"))):
+    return ok_envelope(await consent_service.record_api(body.to_payload(), user=user))
 
 
 @router.post("/subjects/erase", summary="Hapus data pribadi subjek atas permintaan (UU PDP) — tidak dapat dibatalkan")
-async def erase_subject(payload: dict = Body(...), user: dict = Depends(require_perm("crm.data_subject.erase"))):
-    return ok_envelope(await consent_service.erase_subject(payload, user=user))
+async def erase_subject(body: SubjectEraseIn, user: dict = Depends(require_perm("crm.data_subject.erase"))):
+    return ok_envelope(await consent_service.erase_subject(body.to_payload(), user=user))
