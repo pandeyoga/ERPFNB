@@ -109,7 +109,6 @@ def test_deposit_reservasi_nominal_negatif_ditolak(db):
     run(go())
 
 
-@pytest.mark.xfail(strict=True, reason="L-47 / A2-21 (E-51) — katalog harga vendor (vendor_items) diubah oleh PO berstatus draft")
 def test_po_draft_tidak_mengubah_katalog_vendor(db, series):
     from services import procurement_service as ps
 

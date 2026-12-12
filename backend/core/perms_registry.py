@@ -156,6 +156,8 @@ LABEL_OVERRIDES = {
     "procurement.sourcing.settings": "Atur periode harga acuan & ambang peringatan",
     "outlet_budget.monitor": "Pantau budget semua outlet",
     "finance.payment_request.submit": "Ajukan payment request untuk approval",
+    "procurement.gr.reverse": "Batalkan GR terposting (stok, hutang & jurnal dibalik)",
+    "procurement.gr.match_approve": "Setujui selisih harga invoice vs PO (three-way match)",
 }
 
 

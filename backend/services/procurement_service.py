@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from core.audit import log as audit_log
+from core.claims import claim_transition, release_claim
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, NotFoundError, ValidationError, AuroraException
 from core.tx import run_in_transaction, tx_active
@@ -232,22 +233,38 @@ async def create_po(payload: dict, *, user: dict) -> dict:
         "created_at": _now(), "updated_at": _now(), "deleted_at": None,
         "created_by": user["id"],
     }
-    await db.purchase_orders.insert_one(doc)
-    # Mark PRs as converted if any
-    if doc["pr_ids"]:
-        await db.purchase_requests.update_many(
-            {"id": {"$in": doc["pr_ids"]}},
-            {"$addToSet": {"converted_to_po_ids": doc["id"]}, "$set": {"status": "converted"}},
-        )
+    # R2-06 (audit 2026-12-12): PR approved → converted lewat klaim atomik (CAS) — dua PO dari PR yang sama bersamaan:
+    # satu menang, sisanya 409 (dulu keduanya lolos cek lalu sama-sama mengonversi). PO + tautan PR satu transaksi.
+    doc["pr_ids"] = list(dict.fromkeys(doc["pr_ids"]))
+    claimed_prs: list[str] = []
+
+    async def _write() -> None:
+        doc.pop("_id", None)  # percobaan ulang transaksi
+        await db.purchase_orders.insert_one(doc)
+        try:
+            if doc["pr_ids"]:
+                await db.purchase_requests.update_many(
+                    {"id": {"$in": doc["pr_ids"]}, "status": "converted"},
+                    {"$addToSet": {"converted_to_po_ids": doc["id"]}})
+        except Exception:
+            if not tx_active():
+                await db.purchase_orders.delete_one({"id": doc["id"]})
+            raise
+
+    try:
+        for pid in doc["pr_ids"]:
+            await claim_transition("purchase_requests", pid, "approved", "converted",
+                                   set_fields={"converted_at": _now(), "updated_by": user["id"]},
+                                   message="PR sudah dikonversi ke PO lain / tidak lagi approved — muat ulang halaman")
+            claimed_prs.append(pid)
+        await run_in_transaction(_write)
+    except BaseException:
+        for pid in claimed_prs:
+            await release_claim("purchase_requests", pid, "converted", "approved")
+        raise
     await audit_log(user_id=user["id"], entity_type="purchase_order",
                     entity_id=doc["id"], action="create")
-    # Hook: update vendor item catalog (best-effort)
-    try:
-        from services import vendor_item_service
-        await vendor_item_service.upsert_from_po(serialize(doc), user_id=user["id"])
-    except Exception as _e:
-        import logging as _log
-        _log.getLogger("aurora.procurement").warning("vendor_item hook from PO failed: %s", _e)
+    # L-47 (audit 2026-12-12): katalog harga vendor TIDAK diubah oleh PO draft — diperbarui saat PO dikirim (send_po).
     return serialize(doc)
 
 
@@ -265,12 +282,18 @@ async def send_po(id_: str, *, user: dict) -> dict:
             "PO belum selesai approval. Selesaikan approval chain terlebih dahulu.",
             code="PO_APPROVAL_INCOMPLETE",
         )
-    await db.purchase_orders.update_one(
-        {"id": id_},
-        {"$set": {"status": "sent", "sent_at": _now(), "updated_at": _now(), "updated_by": user["id"]}},
-    )
+    after = await claim_transition("purchase_orders", id_, ["draft", "awaiting_approval", "approved"], "sent",
+                                   set_fields={"sent_at": _now(), "updated_by": user["id"]},
+                                   message="PO sudah dikirim/dibatalkan (mungkin klik ganda) — muat ulang halaman")
     await audit_log(user_id=user["id"], entity_type="purchase_order",
                     entity_id=id_, action="send")
+    # L-47: harga PO masuk katalog vendor saat PO berkomitmen (dikirim), bukan saat draft (best-effort)
+    try:
+        from services import vendor_item_service
+        await vendor_item_service.upsert_from_po(serialize(after), user_id=user["id"])
+    except Exception as _e:  # noqa: BLE001
+        import logging as _log
+        _log.getLogger("aurora.procurement").warning("vendor_item hook from PO failed: %s", _e)
     return serialize(await db.purchase_orders.find_one({"id": id_}))
 
 
@@ -293,10 +316,9 @@ async def submit_po_for_approval(id_: str, *, user: dict) -> dict:
         raise NotFoundError("PO")
     if po["status"] != "draft":
         raise ValidationError(f"Hanya PO draft yang dapat di-submit. Status saat ini: {po['status']}")
-    await db.purchase_orders.update_one(
-        {"id": id_},
-        {"$set": {"status": "awaiting_approval", "submitted_at": _now(), "updated_at": _now(), "updated_by": user["id"]}},
-    )
+    await claim_transition("purchase_orders", id_, "draft", "awaiting_approval",
+                           set_fields={"submitted_at": _now(), "updated_by": user["id"]},
+                           message="PO sudah di-submit (mungkin klik ganda) — muat ulang halaman")
     await audit_log(user_id=user["id"], entity_type="purchase_order",
                     entity_id=id_, action="submit")
     fresh = await db.purchase_orders.find_one({"id": id_})
@@ -319,21 +341,110 @@ async def get_po_approval_state(id_: str) -> dict:
     return await approval_service.evaluate("purchase_order", serialize(po))
 
 
+_PO_CANCELLABLE = ("draft", "awaiting_approval", "approved", "sent")
+
+
+async def _posted_gr_count(po_id: str) -> int:
+    return await get_db().goods_receipts.count_documents(
+        {"po_id": po_id, "status": {"$in": ["posted", "reversing"]}, "deleted_at": None})
+
+
+async def _release_prs(po: dict, *, user: dict) -> None:
+    """R2-06: PR yang dikonversi ke PO yang batal dilepas kembali ke `approved` (bila tidak dipakai PO aktif lain)."""
+    db = get_db()
+    pr_ids = po.get("pr_ids") or []
+    if not pr_ids:
+        return
+    await db.purchase_requests.update_many({"id": {"$in": pr_ids}}, {"$pull": {"converted_to_po_ids": po["id"]}})
+    await db.purchase_requests.update_many(
+        {"id": {"$in": pr_ids}, "status": "converted", "converted_to_po_ids": {"$size": 0}},
+        {"$set": {"status": "approved", "updated_at": _now(), "updated_by": user["id"]}})
+
+
 async def cancel_po(id_: str, *, user: dict, reason: str) -> dict:
+    """Batalkan PO yang BELUM ada penerimaan barang. R2-07 (audit 2026-12-12): dulu PO `partial` bisa dibatalkan
+    sehingga GR `posted` + AP `open` tertinggal pada PO batal — kini ditolak (pakai Tutup sisa PO / reverse GR dulu).
+    Klaim atomik + kunci PO yang sama dengan posting GR (tidak ada GR yang lolos di antara cek dan batal)."""
     db = get_db()
     po = await db.purchase_orders.find_one({"id": id_, "deleted_at": None})
     if not po:
         raise NotFoundError("PO")
-    if po["status"] in ("received", "closed", "cancelled"):
-        raise ValidationError(f"PO sudah {po['status']}, tidak bisa dibatalkan")
-    await db.purchase_orders.update_one(
-        {"id": id_},
-        {"$set": {"status": "cancelled", "cancelled_at": _now(),
-                 "cancelled_reason": reason, "updated_at": _now(), "updated_by": user["id"]}},
-    )
+    from services.inventory_service import stock_lock
+    async with stock_lock(db, "po", [id_]):
+        if po["status"] == "partial" or await _posted_gr_count(id_):
+            raise ConflictError("PO sudah ada penerimaan barang (GR) — gunakan Tutup sisa PO, atau batalkan GR dulu",
+                                code="PO_HAS_RECEIPTS")
+        if po["status"] not in _PO_CANCELLABLE:
+            raise ValidationError(f"PO sudah {po['status']}, tidak bisa dibatalkan")
+        after = await claim_transition(
+            "purchase_orders", id_, list(_PO_CANCELLABLE), "cancelled",
+            set_fields={"cancelled_at": _now(), "cancelled_reason": reason, "updated_by": user["id"]},
+            message="Status PO sudah berubah (mungkin diproses pengguna lain) — muat ulang halaman")
+    await _release_prs(after, user=user)
     await audit_log(user_id=user["id"], entity_type="purchase_order",
                     entity_id=id_, action="cancel", reason=reason)
     return serialize(await db.purchase_orders.find_one({"id": id_}))
+
+
+async def close_po_remainder(id_: str, *, user: dict, reason: str) -> dict:
+    """P1-17 / R2-07: tutup sisa PO yang sudah diterima sebagian (`partial` → `closed`). GR & hutang yang sudah
+    terposting tetap; sisa qty tidak bisa diterima lagi. PO tanpa penerimaan → pakai Batal."""
+    db = get_db()
+    reason = (reason or "").strip()
+    if not reason:
+        raise ValidationError("Alasan menutup sisa PO wajib diisi", field="reason")
+    po = await db.purchase_orders.find_one({"id": id_, "deleted_at": None})
+    if not po:
+        raise NotFoundError("PO")
+    from services.inventory_service import stock_lock
+    async with stock_lock(db, "po", [id_]):
+        if po.get("status") != "partial":
+            raise ValidationError(f"Hanya PO berstatus partial yang bisa ditutup sisanya (sekarang {po.get('status')})",
+                                  field="status")
+        await claim_transition("purchase_orders", id_, "partial", "closed",
+                               set_fields={"closed_at": _now(), "closed_reason": reason, "updated_by": user["id"]},
+                               message="Status PO sudah berubah — muat ulang halaman")
+    await audit_log(user_id=user["id"], entity_type="purchase_order", entity_id=id_, action="close_remainder",
+                    reason=reason)
+    return serialize(await db.purchase_orders.find_one({"id": id_}))
+
+
+async def submit_pr(id_: str, *, user: dict) -> dict:
+    """R2-06: PR draft diajukan (draft → submitted), dengan cek anggaran outlet seperti PR yang langsung diajukan.
+    Dulu PR draft jalan buntu (tidak ada endpoint submit)."""
+    db = get_db()
+    pr = await db.purchase_requests.find_one({"id": id_, "deleted_at": None})
+    if not pr:
+        raise NotFoundError("PR")
+    if pr.get("status") != "draft":
+        raise ValidationError(f"Hanya PR draft yang bisa diajukan (sekarang {pr.get('status')})", field="status")
+    verdict = await outlet_budget_service.check_pr_against_budget(serialize(pr))
+    if verdict.get("block"):
+        raise AuroraException(verdict.get("message", "PR diblokir oleh Outlet Operational Budget"),
+                              code="OUTLET_BUDGET_BLOCK", status_code=422, field=str(verdict.get("reason", "")))
+    after = await claim_transition("purchase_requests", id_, "draft", "submitted",
+                                   set_fields={"submitted_at": _now(), "updated_by": user["id"]},
+                                   message="PR sudah diajukan (mungkin klik ganda) — muat ulang halaman")
+    await audit_log(user_id=user["id"], entity_type="purchase_request", entity_id=id_, action="submit")
+    try:
+        state = await approval_service.evaluate("purchase_request", serialize(after))
+        await approval_service.notify_pending_approvers("purchase_request", serialize(after), state=state,
+                                                        triggered_by=user)
+    except Exception:  # noqa: BLE001
+        pass
+    return serialize(await db.purchase_requests.find_one({"id": id_}))
+
+
+async def vendor_open_obligations(vendor_id: str) -> dict:
+    """R2-04 (audit 2026-12-12): hutang terbuka & PO aktif milik vendor — vendor tidak boleh dihapus selama masih ada
+    (dulu vendor dengan AP terbuka terhapus; hutang kehilangan pemilik)."""
+    db = get_db()
+    ap = await db.ap_ledgers.count_documents({"vendor_id": vendor_id, "deleted_at": None,
+                                              "status": {"$in": ["open", "partial"]}, "balance": {"$gt": 0.01}})
+    po = await db.purchase_orders.count_documents({"vendor_id": vendor_id, "deleted_at": None,
+                                                   "status": {"$in": ["draft", "awaiting_approval", "approved",
+                                                                      "sent", "partial"]}})
+    return {"open_ap": ap, "open_po": po}
 
 
 # =================== GOODS RECEIPT ===================
@@ -379,6 +490,232 @@ async def assert_vendor_invoice_unique(vendor_id: str, invoice_no: str, norm: st
     if ap:
         raise ConflictError(f"Invoice vendor {invoice_no} sudah tercatat sebagai hutang (AP {ap['id'][:8]}, "
                             f"no. {ap.get('invoice_no')})", field="invoice_no")
+
+
+# =================== THREE-WAY MATCH (P1-17 / R2-09) ===================
+
+MATCH_TOLERANCE_PCT_DEFAULT = 2.0   # % selisih nilai invoice vs PO per baris / total (setelan PROCUREMENT_MATCH_TOLERANCE_PCT)
+MATCH_TOLERANCE_ABS = 100.0         # Rp — selisih pembulatan selalu dianggap cocok
+
+
+async def _match_tolerance_pct() -> float:
+    from core.runtime_config import get_setting
+    raw = await get_setting("PROCUREMENT_MATCH_TOLERANCE_PCT", default=str(MATCH_TOLERANCE_PCT_DEFAULT))
+    try:
+        v = float(raw)
+    except (TypeError, ValueError):
+        v = MATCH_TOLERANCE_PCT_DEFAULT
+    return max(0.0, min(v, 50.0)) if v == v else MATCH_TOLERANCE_PCT_DEFAULT
+
+
+def _invoice_total(payload: dict) -> Optional[float]:
+    raw = payload.get("invoice_total")
+    if raw in (None, ""):
+        return None
+    try:
+        v = float(raw)
+    except (TypeError, ValueError):
+        raise ValidationError("Total invoice vendor harus angka", field="invoice_total")
+    if v != v or v < 0 or v == float("inf"):
+        raise ValidationError("Total invoice vendor tidak valid", field="invoice_total")
+    return round(v, 2)
+
+
+def _over(diff: float, base: float, tol_pct: float) -> bool:
+    return abs(diff) > max(abs(base) * tol_pct / 100.0, MATCH_TOLERANCE_ABS)
+
+
+def _three_way_match(po: Optional[dict], lines: list[dict], invoice_total: Optional[float], grand: float,
+                     tol_pct: float) -> dict:
+    """Bandingkan nilai invoice vendor dengan nilai PO untuk qty yang diterima (GR). Hutang tetap dibukukan dengan
+    harga PO; selisih di luar toleransi → `variance` (AP belum bisa dibayar sampai selisih disetujui).
+    Tanpa PO → `no_po` (tidak ada harga acuan; dua arah GR–invoice saja)."""
+    if not po:
+        return {"status": "no_po", "tolerance_pct": tol_pct}
+    variances = []
+    for ln in lines:
+        q = float(ln.get("qty_received") or 0)
+        if q <= 0:
+            continue
+        po_amt = q * float(ln.get("unit_cost") or 0)
+        inv_amt = q * float(ln.get("invoice_unit_cost") or 0)
+        if _over(inv_amt - po_amt, po_amt, tol_pct):
+            variances.append({"po_line_index": ln.get("po_line_index"), "item_id": ln.get("item_id"),
+                              "item_name": ln.get("item_name"), "qty": q, "po_unit_cost": ln.get("unit_cost"),
+                              "invoice_unit_cost": ln.get("invoice_unit_cost"), "diff": round(inv_amt - po_amt, 2)})
+    out: dict = {"tolerance_pct": tol_pct, "lines": variances}
+    if invoice_total is not None:
+        out.update({"invoice_total": invoice_total, "gr_total": grand, "diff_total": round(invoice_total - grand, 2),
+                    "total_variance": _over(invoice_total - grand, grand, tol_pct)})
+    out["status"] = "variance" if variances or out.get("total_variance") else "matched"
+    return out
+
+
+async def approve_match_variance(gr_id: str, *, user: dict, note: str) -> dict:
+    """Setujui selisih three-way match → hutang GR bisa dibayar (nominal tetap harga PO; selisih ke vendor ditagih /
+    dikoreksi lewat nota debit/kredit). Klaim atomik di AP (dokumen yang dibayar) + GR dalam satu transaksi."""
+    db = get_db()
+    note = (note or "").strip()
+    if not note:
+        raise ValidationError("Catatan persetujuan selisih wajib diisi", field="note")
+    gr = await db.goods_receipts.find_one({"id": gr_id, "deleted_at": None})
+    if not gr:
+        raise NotFoundError("GR")
+    if gr.get("match_status") != "variance":
+        raise ValidationError(f"GR tidak memiliki selisih yang menunggu persetujuan (status: {gr.get('match_status')})",
+                              field="match_status")
+    ap = await db.ap_ledgers.find_one({"gr_id": gr_id, "deleted_at": None}, {"id": 1})
+    if not ap:
+        raise NotFoundError("AP GR")
+    fields = {"match_approved_by": user["id"], "match_approved_at": _now(), "match_approval_note": note}
+    await claim_transition("ap_ledgers", ap["id"], "variance", "variance_approved", field="match_status",
+                           set_fields=fields, message="Selisih sudah disetujui pengguna lain — muat ulang halaman")
+
+    async def _write() -> None:
+        await db.goods_receipts.update_one({"id": gr_id, "match_status": "variance"},
+                                           {"$set": {"match_status": "variance_approved", **fields,
+                                                     "updated_at": _now()}})
+
+    try:
+        await run_in_transaction(_write)
+    except BaseException:
+        await release_claim("ap_ledgers", ap["id"], "variance_approved", "variance", field="match_status",
+                            unset=list(fields))
+        raise
+    await audit_log(user_id=user["id"], entity_type="goods_receipt", entity_id=gr_id, action="approve_match_variance",
+                    reason=note)
+    return serialize(await db.goods_receipts.find_one({"id": gr_id}))
+
+
+# =================== GR REVERSAL (P1-17) ===================
+
+async def reverse_gr(gr_id: str, *, user: dict, reason: str, reverse_date: Optional[str] = None) -> dict:
+    """Batalkan GR terposting: stok keluar lagi (movement `receipt_reversal`), hutang dibatalkan, jurnal GR dibalik,
+    status PO dihitung ulang — SATU transaksi (`core/tx`), klaim GR `posted → reversing` di luar transaksi.
+    Hanya bila hutangnya belum dibayar/dipotong (tanpa payment, Payment Request terbuka, atau nota debit) dan stok
+    hasil terima masih ada. P1-17 (audit 2026-12-12; R2-03 butir 4: GR terposting tidak punya jalur pembalikan)."""
+    from services._finance.journals import reverse_journal
+    from services.inventory_service import _assert_can_decrement, stock_lock
+    db = get_db()
+    reason = (reason or "").strip()
+    if not reason:
+        raise ValidationError("Alasan pembatalan GR wajib diisi", field="reason")
+    gr = await db.goods_receipts.find_one({"id": gr_id, "deleted_at": None})
+    if not gr:
+        raise NotFoundError("GR")
+    if gr.get("status") != "posted":
+        raise ValidationError(f"Hanya GR berstatus posted yang bisa dibatalkan (sekarang {gr.get('status')})",
+                              field="status")
+    date = (reverse_date or _biz_today())[:10]
+    try:
+        datetime.strptime(date, "%Y-%m-%d")
+    except ValueError:
+        raise ValidationError("Format tanggal harus YYYY-MM-DD", field="reverse_date")
+    if date < (gr.get("receive_date") or "")[:10]:
+        raise ValidationError("Tanggal pembatalan tidak boleh sebelum tanggal terima GR", field="reverse_date")
+    from services._period import assert_period_unlocked, derive_period_from_date
+    period = derive_period_from_date(date)
+    if period:
+        await assert_period_unlocked(period, action="reverse Goods Receipt")
+    outlet_id = gr["outlet_id"]
+    recv = [ln for ln in gr.get("lines", []) if float(ln.get("qty_received") or 0) > 0]
+    item_ids = [ln.get("item_id") for ln in recv if ln.get("item_id")]
+
+    async with stock_lock(db, "po", [gr["po_id"]] if gr.get("po_id") else []), stock_lock(db, outlet_id, item_ids):
+        await claim_transition("goods_receipts", gr_id, "posted", "reversing",
+                               set_fields={"reversal_claimed_at": _now()},
+                               message="GR sedang/sudah dibatalkan pengguna lain — muat ulang halaman")
+        try:
+            ap = await db.ap_ledgers.find_one({"gr_id": gr_id, "deleted_at": None})
+            if float(gr.get("paid_amount") or 0) > 0.009 or float(gr.get("credited_amount") or 0) > 0.009 or (
+                    ap and (ap.get("payments") or ap.get("status") not in ("open",))):
+                raise ConflictError("Hutang GR sudah dibayar / dipotong nota debit — batalkan pembayaran/nota dulu",
+                                    code="GR_AP_SETTLED")
+            from services import credit_note_service, payment_service
+            if await payment_service.open_payments_for(gr_id=gr_id):
+                raise ConflictError("Ada Payment Request terbuka untuk GR ini — batalkan dulu", code="GR_AP_SETTLED")
+            if await credit_note_service.active_notes_for_gr(gr_id):
+                raise ConflictError("Ada nota debit/kredit untuk GR ini — batalkan dulu", code="GR_AP_SETTLED")
+            await _assert_can_decrement(db, outlet_id, [(ln.get("item_id"), ln.get("item_name"),
+                                                         float(ln.get("qty_received") or 0)) for ln in recv])
+            movements = [{
+                "id": str(uuid.uuid4()), "item_id": ln.get("item_id"), "item_name": ln.get("item_name"),
+                "outlet_id": outlet_id, "movement_date": date, "movement_type": "receipt_reversal",
+                "qty": -float(ln["qty_received"]), "unit": ln.get("unit"), "unit_cost": ln.get("unit_cost"),
+                "total_cost": -float(ln.get("total_cost") or 0), "ref_type": "goods_receipt_reversal", "ref_id": gr_id,
+                "created_at": _now(), "updated_at": _now(), "deleted_at": None, "created_by": user["id"],
+            } for ln in recv]
+
+            async def _write() -> None:
+                for m in movements:
+                    m.pop("_id", None)
+                if ap:
+                    res = await db.ap_ledgers.update_one(
+                        {"id": ap["id"], "status": "open", "payments": {"$size": 0}},
+                        {"$set": {"status": "cancelled", "balance": 0.0, "cancelled_at": _now(),
+                                  "cancel_reason": f"GR dibatalkan: {reason}", "updated_at": _now()}})
+                    if not res.modified_count:
+                        raise ConflictError("Hutang GR berubah saat diproses (mungkin dibayar) — muat ulang halaman",
+                                            code="GR_AP_SETTLED")
+                mov_done = False
+                try:
+                    if movements:
+                        await db.inventory_movements.insert_many(movements)
+                    mov_done = True
+                    rev = None
+                    if gr.get("journal_entry_id"):
+                        rev = await reverse_journal(gr["journal_entry_id"], user=user, reason=f"Batal GR: {reason}",
+                                                    allow_sources=("goods_receipt",), entry_date=date)
+                    res = await db.goods_receipts.update_one(
+                        {"id": gr_id, "status": "reversing"},
+                        {"$set": {"status": "reversed", "reversed_at": _now(), "reversed_by": user["id"],
+                                  "reversal_reason": reason, "reversal_date": date,
+                                  "reversal_journal_entry_id": (rev or {}).get("id"),
+                                  "reversal_movement_ids": [m["id"] for m in movements], "updated_at": _now()},
+                         "$unset": {"reversal_claimed_at": ""}})
+                    if not res.modified_count:
+                        raise ConflictError("Status GR berubah saat diproses — muat ulang halaman")
+                    if gr.get("po_id"):
+                        await _recompute_po_status(gr["po_id"], user=user)
+                except Exception:
+                    if not tx_active():  # fallback standalone: kompensasi tulisan sebelumnya
+                        if mov_done:
+                            await db.inventory_movements.delete_many({"id": {"$in": [m["id"] for m in movements]}})
+                        if ap:
+                            await db.ap_ledgers.update_one({"id": ap["id"], "status": "cancelled"},
+                                                           {"$set": {"status": "open", "balance": ap.get("balance")},
+                                                            "$unset": {"cancelled_at": "", "cancel_reason": ""}})
+                    raise
+
+            await run_in_transaction(_write)
+        except BaseException:
+            await release_claim("goods_receipts", gr_id, "reversing", "posted", unset=["reversal_claimed_at"])
+            raise
+    await audit_log(user_id=user["id"], entity_type="goods_receipt", entity_id=gr_id, action="reverse", reason=reason)
+    return serialize(await db.goods_receipts.find_one({"id": gr_id}))
+
+
+async def _recompute_po_status(po_id: str, *, user: dict) -> None:
+    """Status PO dari GR terposting yang tersisa (setelah GR dibatalkan): tanpa GR → sent, sebagian → partial."""
+    db = get_db()
+    po = await db.purchase_orders.find_one({"id": po_id, "deleted_at": None})
+    if not po or po.get("status") not in ("partial", "received"):
+        return  # closed/cancelled: dibiarkan (sisa PO sudah ditutup)
+    received: dict[int, float] = {}
+    async for g in db.goods_receipts.find({"po_id": po_id, "status": "posted", "deleted_at": None}, {"lines": 1}):
+        for gl in g.get("lines", []):
+            if gl.get("po_line_index") is not None:
+                i = int(gl["po_line_index"])
+                received[i] = received.get(i, 0.0) + float(gl.get("qty_received") or 0)
+    if not any(v > 0 for v in received.values()):
+        new = "sent"
+    elif all(received.get(i, 0.0) >= float(pl.get("qty") or 0) - 0.01 for i, pl in enumerate(po.get("lines", []))):
+        new = "received"
+    else:
+        new = "partial"
+    if new != po["status"]:
+        await db.purchase_orders.update_one({"id": po_id, "status": po["status"]},
+                                            {"$set": {"status": new, "updated_at": _now(), "updated_by": user["id"]}})
 
 
 async def post_gr(payload: dict, *, user: dict) -> dict:
@@ -502,7 +839,9 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
             "qty_variance": ordered - qty,
             "unit": unit,
             "unit_cost": unit_cost,
-            "invoice_unit_cost": float(ln.get("unit_cost", unit_cost) or unit_cost),
+            # harga di invoice vendor (form GR mengirim `unit_cost`; `invoice_unit_cost` eksplisit didahulukan) —
+            # dibandingkan dengan harga PO pada three-way match (P1-17); hutang tetap dibukukan dengan harga PO
+            "invoice_unit_cost": float(ln.get("invoice_unit_cost", ln.get("unit_cost", unit_cost)) or unit_cost),
             "discount": round(discount, 2),
             "tax_rate": tax_rate,
             "tax_amount": round(line_tax, 2),
@@ -519,6 +858,8 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
         tax_total += line_tax
         discount_total += discount
     grand = subtotal + tax_total
+    # P1-17 / R2-09: three-way match PO–GR–invoice vendor (harga invoice per baris & total invoice bila dikirim)
+    match = _three_way_match(po, lines, _invoice_total(payload), round(grand, 2), await _match_tolerance_pct())
 
     payment_terms_days = int(payload.get("payment_terms_days", (po or {}).get("payment_terms_days", 30)))
     doc_no = await next_doc_no("GR")
@@ -541,6 +882,8 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
         "tax_total": round(tax_total, 2),
         "grand_total": round(grand, 2),
         "notes": payload.get("notes"),
+        "match": match,
+        "match_status": match["status"],
         "status": "posted",
         "posted_at": _now(),
         "received_by": user["id"],
@@ -604,6 +947,8 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
                 "balance": round(grand, 2),
                 "currency": "IDR",
                 "status": "open",
+                # P1-17: "variance" = selisih harga invoice vs PO di luar toleransi → belum bisa dibayar sampai disetujui
+                "match_status": match["status"],
                 "payments": [],
                 "posted_at": _now(),
                 "created_at": _now(), "updated_at": _now(), "deleted_at": None,

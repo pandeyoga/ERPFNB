@@ -20,7 +20,15 @@ BODY_HINTS: dict[str, str] = {
         ' "invoice_no": "", "invoice_date": "YYYY-MM-DD", "tax_rate": 0, "payment_terms_days": 30, "notes": "",'
         ' "lines": [{"po_line_index": 0, "item_id": "", "item_name": "", "qty_ordered": 0, "qty_received": 0,'
         ' "unit": "", "unit_cost": 0, "qty_rejected": 0, "reject_reason": "busuk|rusak|spesifikasi|kedaluwarsa|'
-        'suhu|kemasan|salah_item|lainnya", "condition_note": ""}]} — GR memposting stok, jurnal, dan hutang.'),
+        'suhu|kemasan|salah_item|lainnya", "condition_note": "", "invoice_unit_cost": 0}], "invoice_total": 0}'
+        ' — GR memposting stok, jurnal, dan hutang. Harga invoice (invoice_unit_cost / invoice_total) dibandingkan'
+        ' dengan PO (three-way match); selisih di luar toleransi → hutang menunggu persetujuan selisih.'),
+    "POST /api/procurement/grs/{id_}/reverse": (
+        '{"reason": "<alasan wajib>", "reverse_date": "YYYY-MM-DD (opsional)"} — hanya GR yang hutangnya belum'
+        ' dibayar/dipotong; stok, hutang & jurnal dibalik.'),
+    "POST /api/procurement/grs/{id_}/approve-match": '{"note": "<catatan persetujuan selisih, wajib>"}',
+    "POST /api/procurement/pos/{id_}/close": (
+        '{"reason": "<alasan wajib>"} — tutup sisa PO berstatus partial (PO tanpa penerimaan: pakai cancel).'),
     "POST /api/rfq": (
         '{"title": "", "outlet_id": "", "brand_id": "", "deadline": "YYYY-MM-DD", "vendor_ids": ["<id vendor>"],'
         ' "pr_ids": [], "notes": "", "items": [{"item_id": "", "item_name": "", "qty": 1, "uom": "kg"}]}'),
@@ -47,7 +55,8 @@ BODY_HINTS: dict[str, str] = {
     "POST /api/finance/payments": (
         '{"payee_type": "vendor|employee|other", "payee_id": "<id vendor/karyawan>", "payee_text": "", "amount": 0,'
         ' "description": "", "gl_debit_id": "<id akun beban/utang postable>", "bank_account_id": "<id rekening>",'
-        ' "request_date": "YYYY-MM-DD", "invoice_no": "", "gr_id": null, "wh_type": "pph23|pph42|null",'
+        ' "request_date": "YYYY-MM-DD", "invoice_no": "", "gr_id": null, "ap_ledger_id": null,'
+        ' "wh_type": "pph23|pph42|null",'
         ' "wh_subtype": "jasa", "wh_rate": 2, "wh_amount": 0, "wh_coa_id": ""} — wh_rate dalam PERSEN 0–100 (2 = 2%,'
         ' 0.5 = 0,5%); wh_amount 0 = dihitung otomatis; wh_coa_id kosong = akun Utang PPh dari Pemetaan Akun.'),
     # ---- Outlet ----

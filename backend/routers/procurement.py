@@ -89,6 +89,13 @@ async def create_pr(payload: dict = Body(...),
     return ok_envelope(await procurement_service.create_pr(payload, user=user))
 
 
+@router.post("/prs/{id_}/submit")
+async def submit_pr(id_: str, user: dict = Depends(require_perm("procurement.pr.create"))):
+    """R2-06: ajukan PR draft (draft → submitted, cek anggaran outlet)."""
+    await _pr_in_scope(id_, user)
+    return ok_envelope(await procurement_service.submit_pr(id_, user=user))
+
+
 @router.post("/prs/{id_}/approve")
 async def approve_pr(id_: str, payload: dict = Body(default={}),
                       user: dict = Depends(current_user)):
@@ -237,7 +244,37 @@ async def cancel_po(id_: str, payload: dict = Body(...),
         id_, user=user, reason=payload.get("reason", "")))
 
 
+@router.post("/pos/{id_}/close")
+async def close_po_remainder(id_: str, payload: dict = Body(default={}),
+                             user: dict = Depends(require_perm("procurement.po.cancel"))):
+    """P1-17 / R2-07: tutup sisa PO yang sudah diterima sebagian (partial → closed). Body: {reason}."""
+    await _po_in_scope(id_, user)
+    return ok_envelope(await procurement_service.close_po_remainder(id_, user=user, reason=payload.get("reason", "")))
+
+
 # Goods Receipts
+async def _gr_in_scope(id_: str, user: dict) -> dict:
+    return await load_scoped("goods_receipts", id_, user, label="GR")
+
+
+@router.post("/grs/{id_}/reverse")
+async def reverse_gr(id_: str, payload: dict = Body(default={}),
+                     user: dict = Depends(require_perm("procurement.gr.reverse"))):
+    """P1-17: batalkan GR terposting (stok, hutang, jurnal dibalik atomik) — hanya bila hutangnya belum dibayar.
+    Body: {reason, reverse_date?}."""
+    await _gr_in_scope(id_, user)
+    return ok_envelope(await procurement_service.reverse_gr(id_, user=user, reason=payload.get("reason", ""),
+                                                           reverse_date=payload.get("reverse_date")))
+
+
+@router.post("/grs/{id_}/approve-match")
+async def approve_match_variance(id_: str, payload: dict = Body(default={}),
+                                 user: dict = Depends(require_perm("procurement.gr.match_approve"))):
+    """P1-17 / R2-09: setujui selisih three-way match (harga invoice vs PO) agar hutang GR bisa dibayar. Body: {note}."""
+    await _gr_in_scope(id_, user)
+    return ok_envelope(await procurement_service.approve_match_variance(id_, user=user, note=payload.get("note", "")))
+
+
 @router.get("/grs")
 async def list_grs(
     status: Optional[str] = None,

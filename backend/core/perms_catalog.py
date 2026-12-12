@@ -38,6 +38,9 @@ PERMISSIONS_CATALOG: list[dict] = [
     {"code": "procurement.po.cancel", "category": "Procurement", "label": "Cancel PO"},
     {"code": "procurement.gr.create", "category": "Procurement", "label": "Create GR"},
     {"code": "procurement.gr.post", "category": "Procurement", "label": "Post GR"},
+    # P1-17 (audit 2026-12-12): batalkan GR terposting & setujui selisih three-way match (harga invoice vs PO)
+    {"code": "procurement.gr.reverse", "category": "Procurement", "label": "Reverse GR"},
+    {"code": "procurement.gr.match_approve", "category": "Procurement", "label": "Approve GR price variance"},
     {"code": "procurement.vendor.read", "category": "Procurement", "label": "Read vendor"},
     {"code": "procurement.vendor.scorecard", "category": "Procurement", "label": "Vendor scorecard"},
 

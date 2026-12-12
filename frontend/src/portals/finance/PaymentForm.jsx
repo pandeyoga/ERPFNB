@@ -56,6 +56,7 @@ export default function PaymentForm() {
     invoice_no: "",
     invoice_date: "",
     gr_id: "",
+    ap_ledger_id: "",     // L-11: hutang tanpa GR (saldo awal hutang)
     request_date: todayJakartaISO(),
     notes: "",
     // PPh withholding fields
@@ -127,13 +128,16 @@ export default function PaymentForm() {
     if (found) setForm(f => ({ ...f, wh_subtype: subtype, wh_rate: found.rate }));
   }
 
-  function onGrSelect(gr_id) {
-    const gr = unpaidGrs.find(g => g.gr_id === gr_id);
+  // Kandidat = GR belum lunas + hutang saldo awal (tanpa GR). Kunci unik: gr_id atau "ap:<id>".
+  const candKey = (g) => g.gr_id || `ap:${g.ap_ledger_id}`;
+  function onGrSelect(key) {
+    const gr = unpaidGrs.find(g => candKey(g) === key);
     setSelectedGr(gr || null);
+    if (!gr) setForm(f => ({ ...f, gr_id: "", ap_ledger_id: "" }));
     if (gr) {
       const apCoa = coas.find(c => c.code === "2101");
       setForm(f => ({
-        ...f, gr_id,
+        ...f, gr_id: gr.gr_id || "", ap_ledger_id: gr.ap_ledger_id || "",
         payee_id: gr.vendor_id,
         amount: String(gr.outstanding),
         description: `Payment for ${gr.doc_no} — ${gr.vendor_name}`,
@@ -164,6 +168,7 @@ export default function PaymentForm() {
       if (form.payee_type === "other") payload.payee_id = null;
       if (!form.payee_id) delete payload.payee_id;
       if (!form.gr_id) delete payload.gr_id;
+      if (!form.ap_ledger_id) delete payload.ap_ledger_id;
       const res = await api.post("/finance/payments", payload);
       const created = unwrap(res);
       if (andSubmit) {
@@ -200,16 +205,18 @@ export default function PaymentForm() {
         {/* Link-to-GR quick selector */}
         {unpaidGrs.length > 0 && (
           <div className="p-3 rounded-lg bg-primary/5 border border-primary/10" data-testid="pay-gr-card">
-            <Label htmlFor="pay-gr-select" className="text-xs md:text-sm font-medium">Bayar dari GR outstanding (opsional)</Label>
-            <Select value={form.gr_id || "none"} onValueChange={(v) => onGrSelect(v === "none" ? "" : v)}>
+            <Label htmlFor="pay-gr-select" className="text-xs md:text-sm font-medium">Bayar dari GR / hutang saldo awal (opsional)</Label>
+            <Select value={form.gr_id || (form.ap_ledger_id ? `ap:${form.ap_ledger_id}` : "none")}
+              onValueChange={(v) => onGrSelect(v === "none" ? "" : v)}>
               <SelectTrigger id="pay-gr-select" className="glass-input mt-1" data-testid="pay-gr-select">
                 <SelectValue placeholder="Pilih GR untuk di-pay (auto-fill form)" />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="none">— Tanpa GR (ad-hoc payment) —</SelectItem>
                 {unpaidGrs.map(gr => (
-                  <SelectItem key={gr.gr_id} value={gr.gr_id}>
+                  <SelectItem key={candKey(gr)} value={candKey(gr)} disabled={gr.match_status === "variance"}>
                     {gr.doc_no} · {gr.vendor_name} · {fmtRp(gr.outstanding)} ({fmtDate(gr.receive_date)})
+                    {gr.match_status === "variance" ? " · selisih harga belum disetujui" : ""}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -400,7 +407,7 @@ export default function PaymentForm() {
           <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-sm flex items-start gap-2" data-testid="pay-selected-gr">
             <Info className="h-4 w-4 mt-0.5 text-emerald-700 dark:text-emerald-400" />
             <div>
-              <div className="font-semibold text-emerald-800 dark:text-emerald-300">GR {selectedGr.doc_no} akan ditandai "paid" setelah mark-paid.</div>
+              <div className="font-semibold text-emerald-800 dark:text-emerald-300">{selectedGr.gr_id ? "GR" : "Hutang"} {selectedGr.doc_no} akan ditandai "paid" setelah mark-paid.</div>
               <div className="text-xs text-emerald-700 dark:text-emerald-400 mt-0.5">
                 Outstanding: {fmtRp(selectedGr.outstanding)} · Vendor: {selectedGr.vendor_name}
               </div>
