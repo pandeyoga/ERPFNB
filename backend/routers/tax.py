@@ -12,11 +12,12 @@ Endpoints:
   POST /api/tax/profile             — tambah/ganti satu versi Profil Pajak
   GET  /api/tax/profile/terms       — ketentuan PPN pada tanggal (tarif, metode DPP, kode transaksi)
 """
+import re
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
 
-from core.exceptions import AuroraException, ok_envelope
+from core.exceptions import ok_envelope
 from core.security import current_user, require_perm, require_any_perm
 from models.tax import PPH21_BRACKETS, PPH23_SERVICE_TYPES, PPH42_SERVICE_TYPES, PPH_TYPES
 from services import tax_service
@@ -88,9 +89,14 @@ async def calculate_preview(payload: dict, user: dict = Depends(current_user)):
     if tax_type == "ppn":
         result = await tax_service.calc_ppn(gross, payload.get("date"))
     elif tax_type == "pph21":
+        # P1-2 (L-03 / A3-02 "dua mesin"): pratinjau memakai mesin TER yang sama dengan payroll
+        from core.exceptions import ValidationError
+        from services._pph21 import engine as pph21_engine
         monthly = float(payload.get("monthly_gross", gross) or gross)
-        ptkp = payload.get("ptkp_status", "TK/0")
-        result = tax_service.calc_pph21_monthly(monthly, ptkp)
+        try:
+            result = pph21_engine.preview(monthly, payload.get("ptkp_status") or "TK/0")
+        except ValueError as e:
+            raise ValidationError(str(e), field="ptkp_status")
     elif tax_type == "pph23":
         st = payload.get("service_type", "jasa")
         result = await tax_service.calc_pph23(gross, st)
@@ -182,81 +188,29 @@ async def pph21_brackets(user: dict = Depends(current_user)):
 
 
 
-_SPT_PPH21_FROZEN = True
-SPT_PPH21_FROZEN_MESSAGE = ("Perhitungan PPh 21 belum memakai metode TER (PP 58/2023) — ekspor dibekukan sampai fitur "
-                            "TER selesai dan dicek konsultan pajak")
+# P0-9 → P1-2 (L-03 / E-03): ekspor dibuka HANYA untuk siklus payroll yang dihitung mesin TER (`pph21_method: "ter"`)
+# dan sudah posted; siklus lama tetap 409 SPT_PPH21_FROZEN dengan pesan yang sama (`SPT_PPH21_FROZEN_MESSAGE`).
+# Logika & akses payroll_cycles di modul pemiliknya (`services/_hr_payroll/ebupot21.py`).
 
 
 @router.get("/pph21/spt-export")
 async def export_pph21_spt(
     period: str = Query(..., description="YYYY-MM"),
+    format: Optional[str] = None,
     user: dict = Depends(require_any_perm("finance.tax.manage", "finance.report.profit_loss", "system.settings.manage")),
 ):
-    """Export PPh21 Monthly SPT mass CSV from payroll cycles.
-    Format: DJP e-SPT PPh 21 Masa (simplified 1721-I equivalent).
-
-    P0-9 (L-03 / E-03): DIBEKUKAN — PPh 21 payroll masih memakai tarif progresif Pasal 17 per bulan, belum metode TER
-    (PP 58/2023, berlaku 1 Jan 2024), sehingga angka SPT bisa salah. Endpoint menjawab 409 dengan pesan jelas sampai fitur
-    TER selesai dan dicek konsultan pajak; kode ekspor di bawah sengaja dipertahankan (aktifkan lagi dengan menghapus
-    pemeriksaan `_SPT_PPH21_FROZEN`).
-    """
-    if _SPT_PPH21_FROZEN:
-        raise AuroraException(SPT_PPH21_FROZEN_MESSAGE, code="SPT_PPH21_FROZEN", status_code=409, field="period")
-    from fastapi.responses import StreamingResponse
-    import csv
-    import io
-    db_ref = None
-    from core.db import get_db
-    db_ref = get_db()
-
-    # Get all posted payroll cycles for the period
-    cycles = await db_ref.payroll_cycles.find({
-        "period": period,
-        "status": {"$in": ["posted", "approved", "draft"]},
-        "deleted_at": None,
-    }).to_list(50)
-
-    rows = []
-    for cycle in cycles:
-        for emp in cycle.get("employees", []):
-            pph21_detail = emp.get("pph21_detail", {})
-            rows.append({
-                "NPWP": emp.get("npwp", "000000000000000"),
-                "Nama Pegawai": emp.get("name", ""),
-                "Periode": period,
-                "Penghasilan Bruto Bulanan": emp.get("gross", 0),
-                "Penghasilan Bruto Setahun": pph21_detail.get("annual_gross", emp.get("gross", 0) * 12),
-                "Biaya Jabatan": pph21_detail.get("biaya_jabatan", 0),
-                "PTKP": pph21_detail.get("ptkp", 54_000_000),
-                "Status PTKP": emp.get("ptkp_status", "TK/0"),
-                "PKP Setahun": pph21_detail.get("annual_pkp", 0),
-                "PPh 21 Setahun": pph21_detail.get("annual_tax", 0),
-                "PPh 21 Sebulan": emp.get("pph21", 0),
-                "BPJS TK (Karyawan)": round(
-                    (emp.get("bpjs_detail", {}).get("jht_employee", 0) or 0) +
-                    (emp.get("bpjs_detail", {}).get("jp_employee", 0) or 0), 2
-                ),
-                "BPJS Kesehatan (Karyawan)": emp.get("bpjs_detail", {}).get("jkes_employee", 0) or 0,
-                "Take Home Pay": emp.get("take_home", 0),
-                "Doc No": cycle.get("doc_no", ""),
-            })
-
-    output = io.StringIO()
-    if rows:
-        writer = csv.DictWriter(output, fieldnames=list(rows[0].keys()))
-        writer.writeheader()
-        writer.writerows(rows)
-    else:
-        # Write header only
-        output.write("NPWP,Nama Pegawai,Periode,Penghasilan Bruto Bulanan,Penghasilan Bruto Setahun,Biaya Jabatan,PTKP,Status PTKP,PKP Setahun,PPh 21 Setahun,PPh 21 Sebulan,BPJS TK (Karyawan),BPJS Kesehatan (Karyawan),Take Home Pay,Doc No\n")
-
-    output.seek(0)
-    filename = f"SPT_PPh21_Masa_{period}.csv"
-    return StreamingResponse(
-        iter([output.getvalue()]),
-        media_type="text/csv",
-        headers={"Content-Disposition": f"attachment; filename={filename}"},
-    )
+    """Ekspor e-Bupot 21 Coretax dari payroll posted ber-PPh 21 TER: `format` = `bpmp_xml` (bawaan, masa selain masa
+    terakhir) | `bpa1_xml` (masa pajak terakhir: Desember/bulan keluar) | `csv` (rekap pemeriksaan).
+    PERLU VERIFIKASI KONSULTAN PAJAK sebelum diunggah."""
+    from fastapi.responses import Response
+    from core.exceptions import ValidationError
+    from services._hr_payroll import ebupot21
+    if not isinstance(period, str) or not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", period):
+        raise ValidationError("Format period harus YYYY-MM", field="period")
+    out = await ebupot21.export(period, format if isinstance(format, str) else None)
+    return Response(content=out["content"], media_type=out["media_type"],
+                    headers={"Content-Disposition": f"attachment; filename={out['filename']}",
+                             "X-Row-Count": str(out["row_count"])})
 
 
 @router.get("/pph21/summary")
@@ -264,39 +218,9 @@ async def pph21_summary(
     period: str = Query(..., description="YYYY-MM"),
     user: dict = Depends(require_any_perm("finance.tax.manage", "finance.report.profit_loss", "system.settings.manage")),
 ):
-    """PPh21 monthly summary from payroll cycles for the given period."""
-    from core.db import get_db
-    db_ref = get_db()
-    cycles = await db_ref.payroll_cycles.find({
-        "period": period,
-        "status": {"$in": ["posted", "approved", "draft"]},
-        "deleted_at": None,
-    }).to_list(50)
-
-    total_pph21 = 0.0
-    total_employees = 0
-    employees_with_pph21 = 0
-    breakdown = []
-
-    for cycle in cycles:
-        for emp in cycle.get("employees", []):
-            pph21 = float(emp.get("pph21", 0) or 0)
-            total_pph21 += pph21
-            total_employees += 1
-            if pph21 > 0:
-                employees_with_pph21 += 1
-            breakdown.append({
-                "name": emp.get("name"),
-                "ptkp_status": emp.get("ptkp_status", "TK/0"),
-                "gross_monthly": emp.get("gross", 0),
-                "pph21_monthly": pph21,
-                "doc_no": cycle.get("doc_no"),
-            })
-
-    return ok_envelope({
-        "period": period,
-        "total_pph21": round(total_pph21, 2),
-        "total_employees": total_employees,
-        "employees_with_pph21": employees_with_pph21,
-        "breakdown": breakdown,
-    })
+    """Ringkasan PPh 21 periode dari payroll + status ekspor (`exportable`, `blocked_reason`, `missing_tin`)."""
+    from core.exceptions import ValidationError
+    from services._hr_payroll import ebupot21
+    if not isinstance(period, str) or not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", period):
+        raise ValidationError("Format period harus YYYY-MM", field="period")
+    return ok_envelope(await ebupot21.summary(period))

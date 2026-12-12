@@ -644,29 +644,40 @@ def q_e03(c: Ctx) -> R:
     if not c.has("payroll_cycles"):
         return R(status="tidak_berlaku", catatan="payroll_cycles tidak ada")
     act = {"deleted_at": None, "status": {"$in": ["draft", "approved", "posted"]}}
-    flag = str(c.setting("TAX_PPH21_ENABLED") or os.environ.get("TAX_PPH21_ENABLED") or "false").lower()
+    flag = str(c.setting("TAX_PPH21_ENABLED") or os.environ.get("TAX_PPH21_ENABLED") or "(kosong = aktif)").lower()
     cyc = c.agg("payroll_cycles", [{"$match": act}, {"$group": {
         "_id": {"$ifNull": ["$pph21_enabled", False]}, "n": {"$sum": 1}, "gross": {"$sum": NUM("total_gross")},
         "pph": {"$sum": NUM("total_pph21")}}}])
+    # P1-2: siklus mesin TER (`pph21_method: "ter"`) — PPh 21 = 0 SAH bila tarif TER 0 % (bruto di bawah ambang
+    # kategori) atau masa pajak terakhir (rekalkulasi Pasal 17, bisa ≤ 0 = lebih bayar). Yang janggal hanya baris
+    # non-final bertarif TER > 0 tetapi PPh 21 ≤ 0. Siklus lama tetap memakai heuristik bruto ≥ Rp5 jt.
+    pph0 = {"$lte": [NUM("employees.pph21"), 0]}
+    ter = {"$eq": [{"$ifNull": ["$pph21_method", ""]}, "ter"]}
+    final = {"$eq": [{"$ifNull": ["$employees.is_final_period", False]}, True]}
+    suspect = {"$cond": [ter,
+                         {"$and": [pph0, {"$ne": [{"$ifNull": ["$employees.is_final_period", False]}, True]},
+                                   {"$gt": [NUM("employees.pph21_detail.tarif_persen"), 0]}]},
+                         {"$and": [pph0, {"$gte": [NUM("employees.gross"), 5000000]}]}]}
     lines = c.agg("payroll_cycles", [{"$match": act}, {"$unwind": "$employees"}, {"$group": {
         "_id": None, "baris": {"$sum": 1},
-        "pph0": {"$sum": {"$cond": [{"$lte": [NUM("employees.pph21"), 0]}, 1, 0]}},
-        "pph0_gross_besar": {"$sum": {"$cond": [{"$and": [{"$lte": [NUM("employees.pph21"), 0]},
-                                                           {"$gte": [NUM("employees.gross"), 5000000]}]}, 1, 0]}},
-        "gross_besar_pph0_nominal": {"$sum": {"$cond": [{"$and": [{"$lte": [NUM("employees.pph21"), 0]},
-                                                                   {"$gte": [NUM("employees.gross"), 5000000]}]},
-                                                         NUM("employees.gross"), 0]}},
+        "pph0": {"$sum": {"$cond": [pph0, 1, 0]}},
+        "pph0_gross_besar": {"$sum": {"$cond": [suspect, 1, 0]}},
+        "gross_besar_pph0_nominal": {"$sum": {"$cond": [suspect, NUM("employees.gross"), 0]}},
+        "baris_ter": {"$sum": {"$cond": [ter, 1, 0]}},
+        "baris_masa_terakhir": {"$sum": {"$cond": [{"$and": [ter, final]}, 1, 0]}},
         "tanpa_npwp_snapshot": {"$sum": {"$cond": [{"$in": [{"$type": "$employees.npwp"}, ["missing", "null"]]}, 1, 0]}},
     }}])
     l = lines[0] if lines else {"baris": 0, "pph0": 0, "pph0_gross_besar": 0, "gross_besar_pph0_nominal": 0,
-                                "tanpa_npwp_snapshot": 0}
+                                "baris_ter": 0, "baris_masa_terakhir": 0, "tanpa_npwp_snapshot": 0}
     off = sum(int(r["n"]) for r in cyc if not r["_id"])
     return R(jumlah=int(l["pph0_gross_besar"]), nominal=r2(l["gross_besar_pph0_nominal"]),
-             catatan="Jumlah = baris slip dengan PPh 21 = 0 padahal bruto ≥ Rp5 jt (heuristik di atas PTKP TK/0 bulanan; "
-                     "BUKAN perhitungan pajak — perlu konsultan). Nominal = total bruto baris tersebut.",
+             catatan="Jumlah = baris slip PPh 21 = 0 yang janggal: siklus mesin TER → baris non-final bertarif TER > 0; "
+                     "siklus lama → bruto ≥ Rp5 jt (heuristik di atas PTKP TK/0 bulanan). BUKAN perhitungan pajak — perlu "
+                     "konsultan. Nominal = total bruto baris tersebut.",
              rincian={"flag_TAX_PPH21_ENABLED": flag, "siklus_aktif_flag_mati": off,
                       "siklus_per_flag": {str(r["_id"]): int(r["n"]) for r in cyc},
                       "baris_slip": int(l["baris"]), "baris_pph21_nol": int(l["pph0"]),
+                      "baris_mesin_ter": int(l["baris_ter"]), "baris_masa_pajak_terakhir": int(l["baris_masa_terakhir"]),
                       "baris_tanpa_snapshot_npwp": int(l["tanpa_npwp_snapshot"]),
                       "total_pph21_dipotong": r2(sum(float(r["pph"]) for r in cyc))})
 

@@ -9,8 +9,8 @@ ADMIN = {"id": "u-adm", "email": "adm@contoh.com", "full_name": "Adm", "outlet_i
          "permissions": ["*"], "status": "active"}
 
 
-@pytest.mark.xfail(strict=True, reason="L-45 / A3-09 (E-28) — tier persetujuan kasbon membaca `amount` (tidak ada), bukan `principal` → nominal 0")
 def test_nominal_kasbon_untuk_tier_persetujuan_memakai_principal():
+    """L-45 / A3-09 (E-28): tier persetujuan kasbon memakai `principal` (dulu `amount` kosong → nominal 0)."""
     from services._approval.evaluator import compute_amount
     assert compute_amount("employee_advance", {"principal": 7_500_000, "amount": None}) == 7_500_000
 
