@@ -71,7 +71,8 @@ async def update_status(
                     )
 
     now = _now()
-    updates: dict = {"status": new_status, "updated_at": now, "updated_by": user_id}
+    updates: dict = {"updated_by": user_id}
+    extra: dict = {}
     if new_status == "confirmed":
         updates["confirmed_at"] = now
         updates["confirmed_by"] = user_id
@@ -88,13 +89,19 @@ async def update_status(
         if reason:
             updates["cancellation_reason"] = reason
         if doc.get("deposit_status") == "paid":
-            updates["deposit_status"] = "refunded"
+            # L-18 (audit 2026-12-12): DP lunas tetap kewajiban sampai uang benar-benar dikembalikan (atau dinyatakan
+            # hangus) lewat aksi DP — dulu langsung "refunded" tanpa uang keluar & tanpa jurnal.
+            updates["deposit_status"] = "refund_pending"
+            extra["deposit_status"] = "paid"
     elif new_status == "completed":
         updates["completed_at"] = now
     elif new_status == "no_show":
-        if doc.get("deposit_status") == "paid":
-            updates["deposit_status"] = "forfeited"
-    await db.reservations.update_one({"id": reservation_id}, {"$set": updates})
+        updates["no_show_at"] = now  # DP lunas: hangus/kembali diputuskan lewat aksi DP (berjurnal), bukan otomatis
+    # Transisi atomik (core/claims): dua klik/pengguna bersamaan → satu menang, sisanya 409.
+    from core.claims import claim_transition
+    await claim_transition("reservations", reservation_id, current, new_status, set_fields=updates,
+                           extra_filter=extra or None,
+                           message="Status reservasi/DP sudah berubah (diproses pengguna lain) — muat ulang halaman")
     return await get_reservation(reservation_id)
 
 
@@ -155,32 +162,56 @@ async def update_deposit(
     dp_payment_method: Optional[str] = None,
     dp_reference: Optional[str] = None,
     dp_deadline: Optional[str] = None,
+    payment_method_id: Optional[str] = None,
+    bank_account_id: Optional[str] = None,
+    reason: Optional[str] = None,
+    sales_date: Optional[str] = None,
 ) -> Optional[dict]:
-    """Update deposit/DP payment status and details."""
+    """Ubah DP ke `deposit_status` tujuan lewat transisi berjurnal (services/_reservation/deposit.py; P1-5 / L-18).
+
+    pending = minta DP (nominal > 0) · paid = terima DP (jurnal kewajiban) · applied = DP dipakai di tagihan ·
+    refunded = kembalikan DP (jurnal) · forfeited = DP hangus (jurnal; reservasi no-show/batal) · none = batal minta.
+    Dulu field di-`$set` langsung: nominal bebas (boleh negatif), tanpa jurnal, tanpa klaim atomik."""
+    from core.exceptions import ValidationError
+    from services._reservation import deposit as dep
     db = get_db()
     doc = await db.reservations.find_one({"id": reservation_id, "deleted_at": None})
     if not doc:
         return None
     if deposit_status not in DEPOSIT_STATUSES:
-        from core.exceptions import ValidationError
-        raise ValidationError(f"Status deposit tidak valid: {deposit_status}")
-    now = _now()
-    updates: dict = {
-        "deposit_status": deposit_status,
-        "updated_at": now,
-        "updated_by": user_id,
-    }
-    if deposit_amount is not None:
-        updates["deposit_amount"] = deposit_amount
-    if dp_payment_method is not None:
-        updates["dp_payment_method"] = dp_payment_method
-    if dp_reference is not None:
-        updates["dp_reference"] = dp_reference
-    if dp_deadline is not None:
-        updates["dp_deadline"] = dp_deadline
-    if deposit_status == "paid":
-        updates["dp_paid_at"] = now
-    await db.reservations.update_one({"id": reservation_id}, {"$set": updates})
+        raise ValidationError(f"Status deposit tidak valid: {deposit_status}", field="deposit_status")
+    if deposit_amount is not None:  # nominal yang dikirim selalu divalidasi (L-18: −500.000 dulu diterima)
+        deposit_amount = dep.parse_amount(deposit_amount)
+    current = doc.get("deposit_status") or "none"
+    if deposit_status == current and deposit_status not in ("pending",):
+        # hanya detail (metode/referensi/deadline) yang berubah — nominal & status DP lunas tidak bisa diubah di sini
+        if deposit_amount is not None and abs(deposit_amount - float(doc.get("deposit_amount") or 0)) > 0.005:
+            raise ValidationError("Nominal DP yang sudah diterima tidak bisa diubah — kembalikan DP lalu catat ulang",
+                                  field="deposit_amount")
+        info = {k: v for k, v in (("dp_reference", dp_reference), ("dp_deadline", dp_deadline)) if v is not None}
+        if info:
+            await db.reservations.update_one({"id": reservation_id, "deposit_status": current},
+                                             {"$set": {**info, "updated_at": _now(), "updated_by": user_id}})
+        return await get_reservation(reservation_id)
+    if deposit_status == "pending":
+        await dep.request_deposit(reservation_id, user_id=user_id,
+                                  amount=deposit_amount if deposit_amount is not None else doc.get("deposit_amount"),
+                                  dp_deadline=dp_deadline)
+    elif deposit_status == "none":
+        await dep.cancel_request(reservation_id, user_id=user_id)
+    elif deposit_status == "paid":
+        await dep.receive_deposit(reservation_id, user_id=user_id, amount=deposit_amount, method=dp_payment_method,
+                                  payment_method_id=payment_method_id, bank_account_id=bank_account_id,
+                                  reference=dp_reference)
+    elif deposit_status == "applied":
+        await dep.apply_deposit(reservation_id, user_id=user_id, sales_date=sales_date, reference=dp_reference)
+    elif deposit_status == "refunded":
+        await dep.refund_deposit(reservation_id, user_id=user_id, method=dp_payment_method,
+                                 bank_account_id=bank_account_id, reference=dp_reference, reason=reason)
+    elif deposit_status == "forfeited":
+        await dep.forfeit_deposit(reservation_id, user_id=user_id, reason=reason)
+    else:  # refund_pending diatur oleh pembatalan reservasi
+        raise ValidationError(f"Status DP '{deposit_status}' tidak bisa dipilih langsung", field="deposit_status")
     return await get_reservation(reservation_id)
 
 

@@ -94,6 +94,9 @@ _ALL: tuple[Coll, ...] = (
     Coll("sales_lines", "sales", "outlet", owners=("routers/menu_master.py", "services/smart_import/")),
     Coll("daily_close_records", "sales", "outlet", owners=("services/daily_close_service.py",)),
     Coll("petty_cash_transactions", "sales", "outlet", owners=("services/outlet_service.py",)),
+    # L-29 (audit 2026-12-12): saldo kas kecil per toko untuk `$inc` bersyarat (anti-overdraw paralel). Turunan dari
+    # Σ petty_cash_transactions posted — dibuat malas oleh outlet_service bila belum ada.
+    Coll("petty_cash_balances", "sales", "outlet", owners=("services/outlet_service.py",)),
     Coll("urgent_purchases", "sales", "outlet", owners=("services/outlet_service.py",)),
     Coll("foc_entries", "sales", "outlet", owners=("services/_hr/",)),
     Coll("vouchers", "sales", "outlet", owners=("services/_hr/",)),
@@ -259,7 +262,7 @@ LEGAL_HOLD: dict[str, str] = {
     **{n: _H_PROC for n in ("purchase_orders", "goods_receipts")},
     **{n: _H_INV for n in ("inventory_movements", "transfers", "adjustments", "opname_sessions")},
     **{n: _H_SALES for n in ("daily_sales", "sales_transactions", "daily_close_records", "petty_cash_transactions",
-                             "reservations")},
+                             "petty_cash_balances", "reservations")},
     "audit_log": _H_AUDIT,
 }
 _ALL = tuple(replace(c, legal_hold=LEGAL_HOLD[c.name]) if c.name in LEGAL_HOLD else c for c in _ALL)

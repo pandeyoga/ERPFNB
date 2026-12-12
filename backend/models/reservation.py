@@ -44,9 +44,11 @@ RESERVATION_SOURCES = [
 DEPOSIT_STATUSES = [
     "none",         # No deposit required
     "pending",      # Deposit requested but not yet paid
-    "paid",         # Deposit paid
-    "refunded",     # Deposit refunded (on cancellation)
-    "forfeited",    # Deposit forfeited (no-show)
+    "paid",         # Deposit paid — uang muka pelanggan (kewajiban, P1-5 / L-18)
+    "applied",      # DP dipakai membayar tagihan (Daily Sales, metode bayar tipe `deposit`)
+    "refund_pending",  # Reservasi batal; DP menunggu dikembalikan / dinyatakan hangus
+    "refunded",     # Deposit refunded (jurnal pengembalian)
+    "forfeited",    # Deposit forfeited (no-show/batal; jurnal pendapatan lain)
 ]
 
 

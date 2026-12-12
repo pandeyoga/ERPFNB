@@ -36,6 +36,18 @@ async def create_reservation(
             from core.exceptions import ValidationError
             raise ValidationError(f"Field '{bad[0]}' wajib berupa teks", field=bad[0])
 
+    # P1-5 / L-18: DP saat reservasi dibuat hanya boleh "none"/"pending" (nominal > 0). DP yang langsung dibayar
+    # dicatat lewat jalur berjurnal (receive_deposit) SETELAH reservasi tersimpan — bukan status tanpa jurnal.
+    from core.exceptions import ValidationError as _VE0
+    dep_status = payload.get("deposit_status") or "none"
+    if dep_status not in ("none", "pending", "paid"):
+        raise _VE0("Status DP awal hanya: tidak perlu / menunggu / lunas", field="deposit_status")
+    dep_amount = 0.0
+    if dep_status != "none" or payload.get("deposit_amount"):
+        from services._reservation.deposit import parse_amount
+        dep_amount = parse_amount(payload.get("deposit_amount"))
+        if dep_status == "none":
+            dep_status = "pending"
     phone = _normalize_phone(payload.get("customer_phone", ""))
     outlet_id = payload.get("outlet_id", "")
     reservation_date = payload.get("reservation_date", "")
@@ -133,8 +145,8 @@ async def create_reservation(
         area_preference=payload.get("area_preference"),
         table_preference=payload.get("table_preference"),
         special_requests=payload.get("special_requests"),
-        deposit_amount=float(payload.get("deposit_amount", 0)),
-        deposit_status=payload.get("deposit_status", "none"),
+        deposit_amount=dep_amount,
+        deposit_status="pending" if dep_status == "paid" else dep_status,
         dp_deadline=payload.get("dp_deadline"),
         dp_payment_method=payload.get("dp_payment_method"),
         dp_reference=payload.get("dp_reference"),
@@ -145,6 +157,13 @@ async def create_reservation(
     )
 
     await db.reservations.insert_one(doc)
+    if dep_status == "paid":
+        # gagal (mis. pemetaan akun belum diisi) → reservasi tetap tersimpan dengan DP "menunggu", galat diteruskan
+        from services._reservation.deposit import receive_deposit
+        await receive_deposit(doc["id"], user_id=created_by or "system", amount=dep_amount,
+                              method=payload.get("dp_payment_method") or None,
+                              reference=payload.get("dp_reference"))
+        doc = await db.reservations.find_one({"id": doc["id"]}, {"_id": 0})
     result = serialize(doc)
     result["member_created"] = member_created
     await _notify_created(result)
@@ -209,26 +228,73 @@ async def get_reservation(reservation_id: str) -> Optional[dict]:
 
 
 async def update_reservation(reservation_id: str, payload: dict, *, user_id: str) -> Optional[dict]:
+    """PUT umum. P1-5 / L-18: status DP TIDAK bisa diubah di sini (jalur berjurnal: PATCH /deposit); nominal DP hanya
+    selama DP belum diterima (none/pending) dan harus > 0."""
+    from core.exceptions import ValidationError
     db = get_db()
     updatable_fields = [
         "reservation_date", "reservation_time", "pax",
         "customer_name", "customer_phone", "customer_email",
         "area_preference", "table_preference", "special_requests",
-        "deposit_amount", "deposit_status", "notes", "outlet_notes",
+        "notes", "outlet_notes",
     ]
     updates = {k: v for k, v in payload.items() if k in updatable_fields}
+    cur = await db.reservations.find_one({"id": reservation_id, "deleted_at": None}, {"_id": 0})
+    if not cur:
+        return None
+    cur_dep = cur.get("deposit_status") or "none"
+    want_dep = payload.get("deposit_status")
+    want_amt = payload.get("deposit_amount")
+    if want_amt is not None:
+        try:
+            want_amt = float(want_amt or 0)
+        except (TypeError, ValueError):
+            raise ValidationError("Nominal DP harus berupa angka", field="deposit_amount")
+        import math
+        if not math.isfinite(want_amt) or want_amt < 0:
+            raise ValidationError("Nominal DP harus lebih dari 0", field="deposit_amount")
+    dep_changes = (want_dep not in (None, cur_dep)) or \
+        (want_amt is not None and abs(want_amt - float(cur.get("deposit_amount") or 0)) > 0.005)
+    if dep_changes:
+        if cur_dep not in ("none", "pending"):
+            raise ValidationError("DP yang sudah diterima diubah lewat panel DP (pakai / kembalikan / hangus)",
+                                  field="deposit_status")
+        target = want_dep or cur_dep
+        if target not in ("none", "pending"):
+            raise ValidationError("Status DP diubah lewat panel DP (terima / pakai / kembalikan / hangus)",
+                                  field="deposit_status")
+        amt = want_amt if want_amt is not None else float(cur.get("deposit_amount") or 0)
+        if target == "pending" or amt:
+            from services._reservation.deposit import parse_amount
+            updates.update({"deposit_amount": parse_amount(amt), "deposit_status": "pending"})
+        else:
+            updates.update({"deposit_amount": 0.0, "deposit_status": "none"})
+        updates["_dep_from"] = cur_dep
     if not updates:
         return await get_reservation(reservation_id)
     updates["updated_at"] = _now()
     updates["updated_by"] = user_id
-    await db.reservations.update_one({"id": reservation_id}, {"$set": updates})
+    flt = {"id": reservation_id, "deleted_at": None}
+    dep_from = updates.pop("_dep_from", None)
+    if dep_from is not None:
+        flt["deposit_status"] = dep_from  # DP tidak berubah (diterima) di antara baca & tulis
+    res = await db.reservations.update_one(flt, {"$set": updates})
+    if dep_from is not None and not res.matched_count:
+        from core.exceptions import ConflictError
+        raise ConflictError("Status DP berubah saat menyimpan — muat ulang halaman")
     return await get_reservation(reservation_id)
 
 
 async def delete_reservation(reservation_id: str, *, user_id: str) -> bool:
+    """L-18: reservasi dengan DP yang masih menjadi kewajiban (lunas / menunggu pengembalian) tidak bisa dihapus —
+    kembalikan atau nyatakan hangus dulu (dulu terhapus begitu saja, uang muka pelanggan hilang dari catatan)."""
     db = get_db()
-    await db.reservations.update_one(
-        {"id": reservation_id},
+    res = await db.reservations.update_one(
+        {"id": reservation_id, "deleted_at": None, "deposit_status": {"$nin": ["paid", "refund_pending", "receiving", "applying",
+                                                           "refunding", "forfeiting"]}},
         {"$set": {"deleted_at": _now(), "updated_by": user_id}},
     )
+    if not res.matched_count and await db.reservations.find_one({"id": reservation_id, "deleted_at": None}, {"_id": 1}):
+        from core.exceptions import ConflictError
+        raise ConflictError("Reservasi ber-DP lunas tidak bisa dihapus — kembalikan DP atau nyatakan hangus dulu")
     return True

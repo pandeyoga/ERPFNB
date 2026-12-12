@@ -67,7 +67,7 @@ function DepositPanel({ reservation, onUpdated }) {
       <div
         className={`rounded-lg border p-3 ${
           reservation.deposit_status === "paid"   ? "bg-emerald-500/10 border-emerald-500/30" :
-          reservation.deposit_status === "pending" ? "bg-amber-500/10 border-amber-500/30" :
+          ["pending", "refund_pending"].includes(reservation.deposit_status) ? "bg-amber-500/10 border-amber-500/30" :
           reservation.deposit_status === "forfeited" ? "bg-red-500/10 border-red-500/30" :
           "bg-muted/40 border-border/60"
         }`}
@@ -148,9 +148,12 @@ function DepositPanel({ reservation, onUpdated }) {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {Object.entries(DEPOSIT_CONFIG).map(([k, v]) => (
-                    <SelectItem key={k} value={k}>{v.label}</SelectItem>
-                  ))}
+                  {/* L-18: refund_pending hanya diset sistem saat reservasi ber-DP lunas dibatalkan */}
+                  {Object.entries(DEPOSIT_CONFIG)
+                    .filter(([k]) => k !== "refund_pending" || reservation.deposit_status === k)
+                    .map(([k, v]) => (
+                      <SelectItem key={k} value={k}>{v.label}</SelectItem>
+                    ))}
                 </SelectContent>
               </Select>
             </div>

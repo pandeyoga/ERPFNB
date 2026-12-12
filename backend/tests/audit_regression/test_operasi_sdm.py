@@ -54,7 +54,6 @@ def test_opname_counted_qty_negatif_ditolak(db, series):
     run(go())
 
 
-@pytest.mark.xfail(strict=True, reason="L-39 / A2-14 (E-46) — urgent purchase menerima total negatif")
 def test_urgent_purchase_total_negatif_ditolak(db):
     from core.exceptions import AuroraException
     from services import outlet_service
@@ -67,7 +66,6 @@ def test_urgent_purchase_total_negatif_ditolak(db):
     run(go())
 
 
-@pytest.mark.xfail(strict=True, reason="L-39 / A2-14 (E-46) — urgent purchase tanpa purchase_date → KeyError (500), harusnya ValidationError 400")
 def test_urgent_purchase_tanpa_tanggal_validation_error(db):
     from core.exceptions import AuroraException
     from services import outlet_service
@@ -79,7 +77,6 @@ def test_urgent_purchase_tanpa_tanggal_validation_error(db):
     run(go())
 
 
-@pytest.mark.xfail(strict=True, reason="L-29 / A2-13 (E-45) — petty cash: dua pembelian paralel masing-masing ≤ saldo membuat saldo negatif")
 def test_petty_cash_tidak_overdraw_paralel(db, monkeypatch):
     from services import outlet_service
     from tests.race import yield_db_ops
@@ -100,7 +97,6 @@ def test_petty_cash_tidak_overdraw_paralel(db, monkeypatch):
     run(go())
 
 
-@pytest.mark.xfail(strict=True, reason="L-18 / A2-22 (E-26) — update_deposit menerima nominal DP negatif")
 def test_deposit_reservasi_nominal_negatif_ditolak(db):
     from core.exceptions import AuroraException
     from services._reservation import status as rs
