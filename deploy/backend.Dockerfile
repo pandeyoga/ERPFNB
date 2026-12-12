@@ -13,8 +13,10 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /srv/erp/backend
-COPY backend/requirements.txt ./
-RUN pip install -r requirements.txt
+# Lockfile ber-hash (pip-compile dari requirements.txt; audit data P1-19): versi & isi paket persis sama dengan CI,
+# paket yang tidak terdaftar/hash berbeda ditolak (--require-hashes).
+COPY backend/requirements.lock ./
+RUN pip install --require-hashes -r requirements.lock
 
 COPY backend/ ./
 # scripts/ dipakai seed_reset.sh dan skrip pemeliharaan (dijalankan dari /srv/erp)

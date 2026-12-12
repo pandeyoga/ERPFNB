@@ -56,7 +56,7 @@ async def main():
                 deps = flat_deps(r.dependant)
                 bodies = []
                 for b in r.dependant.body_params:
-                    bodies.append({"name": b.name, "type": getattr(b.type_, "__name__", repr(b.type_))})
+                    _t = getattr(b.field_info, "annotation", None); bodies.append({"name": b.name, "type": getattr(_t, "__name__", repr(_t))})
                 res["routes"].append({
                     "methods": sorted(r.methods), "path": r.path, "name": r.name, "endpoint": getattr(ep, "__qualname__", ""),
                     "module": getattr(ep, "__module__", ""), "file": f, "line": ln, "deps": deps,

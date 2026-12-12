@@ -81,6 +81,8 @@ def _install(db_name: str, yield_ops: bool, env: dict | None):
     os.environ.pop("ANTHROPIC_API_KEY", None)          # audit tidak boleh memanggil Claude sungguhan (biaya)
     import mongomock, mongomock_motor, pymongo          # noqa: E401
     import motor.motor_asyncio as mma
+    from tests.mongomock_compat import install as _mm_compat   # bulk `sort=` PyMongo ≥ 4.11 (P1-19)
+    _mm_compat()
     sync = mongomock.MongoClient()
     aclient = mongomock_motor.AsyncMongoMockClient(mock_mongo_client=sync)
 
