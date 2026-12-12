@@ -27,26 +27,3 @@ INDEX_AP = "ap_vendor_invoice_norm_unique"
 
 def active_partial(statuses: list[str]) -> dict:
     return {"invoice_no_norm": {"$type": "string"}, "status": {"$in": statuses}, "deleted_at": None}
-
-
-async def backfill_invoice_no_norm(db) -> dict:
-    """Isi `invoice_no_norm` untuk data lama (idempoten; dijalankan SEBELUM index unik dibuat)."""
-    res = {}
-    for coll in ("goods_receipts", "ap_ledgers"):
-        n = 0
-        async for d in db[coll].find({"invoice_no": {"$type": "string", "$ne": ""}}, {"id": 1, "invoice_no": 1, "invoice_no_norm": 1}):
-            norm = normalize_invoice_no(d.get("invoice_no"))
-            if d.get("invoice_no_norm") != norm:
-                await db[coll].update_one({"_id": d["_id"]}, {"$set": {"invoice_no_norm": norm}})
-                n += 1
-        res[coll] = n
-    return res
-
-
-async def duplicate_groups(db, coll: str, statuses: list[str]) -> list[dict]:
-    """Kelompok (vendor, nomor ternormalisasi) kembar di dokumen aktif — dilaporkan, TIDAK digabung otomatis."""
-    groups: dict[tuple, list[str]] = {}
-    async for d in db[coll].find({"invoice_no_norm": {"$type": "string"}, "status": {"$in": statuses}, "deleted_at": None},
-                                 {"id": 1, "vendor_id": 1, "invoice_no_norm": 1}):
-        groups.setdefault((d.get("vendor_id"), d["invoice_no_norm"]), []).append(d["id"])
-    return [{"vendor_id": k[0], "invoice_no_norm": k[1], "ids": v} for k, v in groups.items() if len(v) > 1]

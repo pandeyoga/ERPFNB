@@ -108,6 +108,7 @@ def test_unique_index_blocks_race_and_is_partial(db):
 
 def test_backfill_before_index_and_duplicates_reported_not_fatal(db):
     """Data lama tanpa field norm: backfill idempoten; duplikat lama dilaporkan (index gagal, startup lanjut)."""
+    from services import data_migrations as mig
     from utils import invoice_no as inv
 
     async def go():
@@ -118,10 +119,10 @@ def test_backfill_before_index_and_duplicates_reported_not_fatal(db):
         ])
         await db.ap_ledgers.insert_one({"id": "a1", "vendor_id": "v-1", "invoice_no": "ZZ 9", "status": "open",
                                         "deleted_at": None})
-        r1 = await inv.backfill_invoice_no_norm(db)
+        r1 = await mig.backfill_invoice_no_norm(db)
         assert r1 == {"goods_receipts": 3, "ap_ledgers": 1}
-        assert await inv.backfill_invoice_no_norm(db) == {"goods_receipts": 0, "ap_ledgers": 0}      # idempoten
-        groups = await inv.duplicate_groups(db, "goods_receipts", inv.GR_ACTIVE_STATUSES)
+        assert await mig.backfill_invoice_no_norm(db) == {"goods_receipts": 0, "ap_ledgers": 0}      # idempoten
+        groups = await mig.duplicate_groups(db, "goods_receipts", inv.GR_ACTIVE_STATUSES)
         assert len(groups) == 1 and set(groups[0]["ids"]) == {"g1", "g2"}
         await core_db.ensure_indexes()                                                              # tidak melempar
         assert any(f["index"] == inv.INDEX_GR for f in core_db.INDEX_FAILURES)

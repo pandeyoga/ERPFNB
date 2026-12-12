@@ -11,6 +11,7 @@ import {
 import { useAuth } from "@/lib/auth";
 import api from "@/lib/api";
 import { Button } from "@/components/ui/button";
+import StatusPill from "@/components/shared/StatusPill";
 
 // \u2500\u2500 Category config (mirrors backend) \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
 import { CATEGORY_ICONS, CATEGORY_COLORS, BADGE_COLORS } from "./constants";
@@ -53,7 +54,12 @@ function DeleteTab({ collections, onSuccess }) {
         confirm_phrase: confirmPhrase,
       });
       const total = res.data?.data?.total_deleted || 0;
-      setStatus({ type: "success", msg: `${total.toLocaleString("id-ID")} records berhasil dihapus.` });
+      const locked = res.data?.data?.skipped_locked || [];
+      setStatus({
+        type: "success",
+        msg: `${total.toLocaleString("id-ID")} records berhasil dihapus.`
+          + (locked.length ? ` ${locked.length} koleksi terkunci (legal hold) tidak dihapus.` : ""),
+      });
       setSelectedCategories([]);
       setConfirmPhrase("");
       onSuccess?.();
@@ -74,6 +80,10 @@ function DeleteTab({ collections, onSuccess }) {
           <p className="text-sm text-destructive mt-1">
             Data yang dihapus tidak dapat dikembalikan. Pastikan sudah membuat <strong>Backup lengkap</strong> (tab Backup &amp; Pulihkan) sebelum menghapus.
             Users, Roles, dan System Settings tidak akan dihapus.
+          </p>
+          <p className="text-sm text-destructive mt-1" data-testid="delete-legal-hold-note">
+            Koleksi uang, pajak, dan audit (jurnal, hutang/piutang, payroll, pajak, persediaan, audit log) <strong>terkunci
+            (legal hold)</strong>: tidak bisa dihapus dari sini dan dilewati otomatis. Koreksi lewat modul terkait.
           </p>
         </div>
       </div>
@@ -110,6 +120,7 @@ function DeleteTab({ collections, onSuccess }) {
           {Object.entries(categories).map(([catId, cat]) => {
             const Icon = CATEGORY_ICONS[catId] || Package;
             const isSelected = selectedCategories.includes(catId);
+            const lockedColls = (cat.collections || []).filter(c => c.locked);
             return (
               <label
                 key={catId}
@@ -133,6 +144,16 @@ function DeleteTab({ collections, onSuccess }) {
                     <p className="text-xs text-muted-foreground">{cat.description?.slice(0, 50)}...</p>
                   </div>
                 </div>
+                {lockedColls.length > 0 && (
+                  <span
+                    className="inline-flex items-center gap-1.5"
+                    title={lockedColls.map(c => `${c.name}: ${c.locked_reason}`).join("\n")}
+                    data-testid={`delete-locked-${catId}`}
+                  >
+                    <StatusPill status="terkunci" />
+                    <span className="text-xs text-muted-foreground">{lockedColls.length} koleksi</span>
+                  </span>
+                )}
                 <span className={`text-xs font-medium px-2 py-1 rounded ${BADGE_COLORS[catId]}`}>
                   {(cat.total_docs || 0).toLocaleString("id-ID")} docs
                 </span>

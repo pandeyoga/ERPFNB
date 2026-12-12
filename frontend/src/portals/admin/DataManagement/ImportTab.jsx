@@ -183,12 +183,17 @@ function ImportTab({ collections, onSuccess }) {
             value={targetCollection}
             onValueChange={setTargetCollection}
             options={[{ value: "", label: "— Pilih koleksi —" }, ...allCollections
+              .filter(c => !c.locked)  // legal hold: tidak bisa ditimpa lewat impor
               .filter(c => preview?.type !== "export" || preview.collections.includes(c.name))
               .map(c => ({ value: c.name, label: `${c.name} (${c.count} records)` }))]}
             placeholder="— Pilih koleksi —"
             className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
             testId="import-target-collection"
           />
+          <p className="text-xs text-muted-foreground" data-testid="import-locked-note">
+            Koleksi uang, pajak, dan audit (legal hold) tidak ditampilkan: tidak bisa diimpor/ditimpa dari sini.
+            File ekspor yang memuat manifest diverifikasi checksum-nya sebelum diimpor.
+          </p>
         </div>
 
         {/* Merge mode */}
