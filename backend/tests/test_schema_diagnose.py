@@ -220,3 +220,20 @@ def test_real_server_stats_paths(db, monkeypatch):
     assert "kandidat hapus" in md and "Lampiran — pemakaian per index" in md and "4.0 KB" in md
     for secret in SECRET_VALUES:
         assert secret not in md
+
+
+def test_duplicate_keys_counted_without_values(db):
+    """Kunci identitas kembar (id/doc_no/code) menghalangi index unik core/db.py — dilaporkan sebagai angka saja."""
+    db.credit_notes.insert_many([
+        {"id": "cn-dup-1", "doc_no": "CN-2612-0001"}, {"id": "cn-dup-1", "doc_no": "CN-2612-0002"},
+        {"id": "cn-2", "doc_no": "CN-2612-0002"}, {"id": "cn-3", "doc_no": "CN-2612-0003"},
+    ])
+    before = _state(db)
+    r = _report(db)
+    assert _state(db) == before
+    assert r["duplicate_keys"]["credit_notes"] == {"id": {"groups": 1, "docs": 2}, "doc_no": {"groups": 1, "docs": 2}}
+    assert "outlets" not in r["duplicate_keys"]
+    md = sd.render_markdown(r)
+    assert "Kunci kembar" in md and "| `credit_notes` | `id` | 1 | 2 |" in md
+    for v in ("cn-dup-1", "CN-2612-0002"):
+        assert v not in md and v not in json.dumps(r, default=str)

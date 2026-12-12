@@ -155,8 +155,87 @@ async def _dedupe_daily_sales(db) -> None:
 # Index yang dulu dibuat pada field/koleksi yang salah (audit skema 11 Des 2026). Dibuang agar tidak membebani tulis.
 _STALE_INDEXES = {
     "goods_receipts": ("po_id_1_received_at_-1", "outlet_id_1_received_at_-1"),
-    "anomaly_events": ("status_1_detected_at_-1", "type_1_severity_1_detected_at_-1", "outlet_id_1_detected_at_-1"),
+    "anomaly_events": ("status_1_detected_at_-1", "type_1_severity_1_detected_at_-1", "outlet_id_1_detected_at_-1",
+                       "event_type_1_severity_1_created_at_-1"),  # field event_type tidak pernah ditulis (R3)
+    # TTL pada ts_dt tidak pernah jalan (log menulis `ts`, audit B6) — retensi log lewat kebijakan retensi registri.
+    "log_entries": ("ts_dt_1",),
+    # Index lama non-unik; digantikan je_source_unique_partial (dulu dibuang manual oleh seed/patch_indexes_phase4_perf).
+    "journal_entries": ("source_type_1_source_id_1",),
+    # Duplikat dari index unik id (dulu seed/patch_indexes_sprint_b_perf).
+    "purchase_orders": ("id_1_deleted_at_1",),
 }
+
+# Gagal membuat index (mis. data lama duplikat menghalangi index unik) dicatat di sini & di log — startup tidak boleh
+# berhenti karena satu index. Dilihat lewat log / scripts/schema_diagnose.py (cek duplikat id & doc_no).
+INDEX_FAILURES: list[dict] = []
+
+
+class _SafeIndexCollection:
+    """Koleksi untuk ensure_indexes: create_index yang gagal dicatat (INDEX_FAILURES), bukan menghentikan startup."""
+
+    def __init__(self, col):
+        self._col = col
+
+    async def create_index(self, keys, **kw):
+        try:
+            return await self._col.create_index(keys, **kw)
+        except Exception as e:  # noqa: BLE001 — data lama (duplikat) harus dibersihkan dulu; index lain tetap dibuat
+            name = kw.get("name") or str(keys)
+            INDEX_FAILURES.append({"collection": self._col.name, "index": name, "error": str(e)[:300]})
+            logger.error("index %s on %s NOT created: %s", name, self._col.name, e)
+            return None
+
+    def __getattr__(self, name: str):
+        return getattr(self._col, name)
+
+
+class _SafeIndexDb:
+    def __init__(self, inner):
+        self._inner = inner
+
+    def __getattr__(self, name: str):
+        return _SafeIndexCollection(getattr(self._inner, name))
+
+    def __getitem__(self, name: str):
+        return _SafeIndexCollection(self._inner[name])
+
+
+# ── Kunci identitas (audit skema P3, akar AK2) ─────────────────────────────────────────────────────────────────
+# MongoDB tidak menolak dua dokumen ber-`id` sama; find_one({"id": x}) lalu diam-diam memakai salah satunya. Setiap
+# koleksi aktif di registri mendapat index unik `id` (hanya dokumen yang `id`-nya string). Pengecualian WAJIB beralasan:
+_ID_NOT_UNIQUE = {
+    "recipe_versions": "arsip versi menyalin dokumen resep beserta id resepnya (services/menu_recipe_service.py)",
+}
+# Koleksi dokumen bernomor seri (utils/number_series.next_doc_no): nomor dokumen tidak boleh kembar.
+_DOC_NO_UNIQUE = (
+    "journal_entries", "purchase_requests", "purchase_orders", "goods_receipts", "foc_entries", "employee_advances",
+    "leave_requests", "reimbursements", "overtime_requests", "credit_notes", "payment_runs", "payment_requests",
+    "transfers", "adjustments", "opname_sessions", "payroll_cycles", "urgent_purchases", "cash_vouchers",
+    "fund_transfers",
+)
+
+
+def _has_index_on(info: dict, field: str) -> bool:
+    return any(list(v.get("key", [])) == [(field, 1)] for v in info.values())
+
+
+async def _ensure_identity_indexes(db) -> None:
+    from core import collections as registry
+    for name in sorted(registry.active_names()):
+        meta = registry.get(name)
+        if meta.status != "active" or name in _ID_NOT_UNIQUE:
+            continue
+        col = db[name]
+        try:
+            info = await col.index_information()
+        except Exception:  # noqa: BLE001
+            info = {}
+        if not _has_index_on(info, "id"):  # index id lama (unik/non-unik) dibiarkan — sama kuncinya
+            await col.create_index([("id", 1)], unique=True, name="id_unique",
+                                   partialFilterExpression={"id": {"$type": "string"}})
+        if name in _DOC_NO_UNIQUE and not _has_index_on(info, "doc_no"):
+            await col.create_index([("doc_no", 1)], unique=True, name="doc_no_unique",
+                                   partialFilterExpression={"doc_no": {"$type": "string"}})
 
 
 async def _drop_stale_indexes(db) -> None:
@@ -175,7 +254,8 @@ async def _drop_stale_indexes(db) -> None:
 
 
 async def ensure_indexes() -> None:
-    db = get_db()
+    db = _SafeIndexDb(get_db())
+    INDEX_FAILURES.clear()
     await _drop_stale_indexes(db)
     # Partial filter so soft-deleted docs don't trigger unique violation
     not_deleted = {"deleted_at": None}
@@ -219,6 +299,10 @@ async def ensure_indexes() -> None:
         ("number_series", "code"),
     ]:
         await unique_partial(col, field)
+    # R4: kategori & wilayah juga berkode unik (Master Data menolak kode kembar; Impor Cerdas memakai ulang kodenya)
+    for col in ("categories", "regions"):
+        await db[col].create_index([("code", 1)], unique=True, name="code_unique_partial",
+                                   partialFilterExpression={"code": {"$type": "string"}, "deleted_at": None})
     # Audit, notifications
     await db.audit_log.create_index([("entity_type", 1), ("entity_id", 1), ("timestamp", -1)])
     await db.audit_log.create_index([("user_id", 1), ("timestamp", -1)])
@@ -378,8 +462,7 @@ async def ensure_indexes() -> None:
     await db.log_entries.create_index([("level", 1), ("ts", -1)])
     await db.log_entries.create_index([("request_id", 1)])
     await db.log_entries.create_index([("user_id", 1), ("ts", -1)])
-    # TTL index — auto-prune raw logs after 30 days (archival service still copies first)
-    await db.log_entries.create_index("ts_dt", expireAfterSeconds=60 * 60 * 24 * 30)
+    # (TTL lama pada ts_dt dibuang — field itu tidak pernah ditulis; umur log diatur kebijakan retensi registri)
     await db.scheduler_runs.create_index([("started_at", -1)])
     await db.scheduler_runs.create_index([("job_id", 1), ("started_at", -1)])
     # Kunci per tick job terjadwal (multi worker/instance → sekali jalan); dibuang otomatis setelah 2 hari
@@ -393,6 +476,23 @@ async def ensure_indexes() -> None:
     await db.reservations.create_index([("reservation_date", 1), ("status", 1)])
     await db.reservations.create_index([("deleted_at", 1)])
 
+    # Dulu seed/patch_indexes_sprint_b_perf.py (jalan manual, sebagian menarget koleksi/field hantu — audit R3).
+    # Hanya yang field-nya benar-benar ditulis & belum tercakup index lain yang dipindah ke sini.
+    await db.loyalty_transactions.create_index([("customer_id", 1), ("transaction_type", 1)])
+    await db.notifications.create_index([("user_id", 1), ("type", 1), ("created_at", -1)])
+    await db.journal_entries.create_index([("period", 1), ("status", 1), ("deleted_at", 1)])
+    await db.journal_entries.create_index([("outlet_id", 1), ("period", 1), ("status", 1)])
+    await db.ar_invoices.create_index([("status", 1), ("due_date", 1), ("deleted_at", 1)])
+    await db.market_list_prices.create_index([("item_id", 1), ("deleted_at", 1), ("created_at", -1)])
+    await db.market_list_prices.create_index([("item_id", 1), ("unit", 1), ("deleted_at", 1)])
+    await db.refresh_tokens.create_index([("user_id", 1), ("revoked_at", 1)])
+
+    # Terakhir: index unik id & doc_no (melewati koleksi yang sudah punya index pada field itu)
+    await _ensure_identity_indexes(db)
+
+    if INDEX_FAILURES:
+        logger.error("ensure_indexes: %d index gagal dibuat — lihat log di atas / scripts/schema_diagnose.py",
+                     len(INDEX_FAILURES))
     logger.info("Indexes ensured (with Phase 7E hot-path indexes)")
 
 
