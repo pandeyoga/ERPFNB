@@ -22,7 +22,7 @@ from typing import Optional
 from core.db import get_db
 from core.exceptions import NotFoundError, ValidationError
 from core.runtime_config import get_setting
-from core.security import hash_password, load_active_user, verify_password
+from core.security import hash_password, load_active_user, run_hash, verify_password
 
 from . import render
 
@@ -104,7 +104,7 @@ async def set_pin(user: dict, pin: str) -> dict:
     if len(set(pin)) == 1 or pin in ("123456", "654321", "012345"):
         raise ValidationError("PIN terlalu mudah ditebak")
     r = await get_db().wa_links.update_many({"user_id": user["id"], "status": {"$in": ["active", "pending"]}},
-                                            {"$set": {"pin_hash": hash_password(pin), "pin_verified_at": None,
+                                            {"$set": {"pin_hash": await run_hash(hash_password, pin), "pin_verified_at": None,
                                                       "pin_fail": 0}})
     if not r.matched_count:
         raise ValidationError("Hubungkan WhatsApp dulu")
@@ -117,9 +117,31 @@ async def update_me(user: dict, *, notify: Optional[bool] = None) -> dict:
     return await my_status(user)
 
 
+async def _audit(user_id: Optional[str], link_id: Optional[str], action: str, **after) -> None:
+    """S-19 / R3-15: siklus hidup tautan WA (kanal yang bertindak atas nama pengguna) masuk jejak audit."""
+    from core.audit import log as audit_log
+    try:
+        await audit_log(user_id=user_id, entity_type="wa_link", entity_id=link_id or user_id or "-", action=action,
+                        after=after or None)
+    except Exception:  # noqa: BLE001 — audit tidak boleh memutus alur bot
+        logger.warning("audit wa_link gagal", exc_info=True)
+
+
 async def unlink(user: dict) -> None:
-    await get_db().wa_links.update_many({"user_id": user["id"], "status": {"$in": ["active", "pending"]}},
-                                        {"$set": {"status": "revoked", "revoked_at": _iso(), "revoked_by": user["id"]}})
+    r = await get_db().wa_links.update_many({"user_id": user["id"], "status": {"$in": ["active", "pending"]}},
+                                            {"$set": {"status": "revoked", "revoked_at": _iso(), "revoked_by": user["id"]}})
+    if r.modified_count:
+        await _audit(user["id"], None, "wa_unlink", by=user["id"])
+
+
+async def revoke_for_user(user_id: str, *, reason: str, by: Optional[str] = None) -> int:
+    """S-12 / R3-02: pengguna dinonaktifkan → semua tautan WA-nya dicabut (pemilik koleksi wa_links)."""
+    r = await get_db().wa_links.update_many(
+        {"user_id": user_id, "status": {"$in": ["active", "pending"]}},
+        {"$set": {"status": "revoked", "revoked_at": _iso(), "revoked_by": by, "revoked_reason": reason}})
+    if r.modified_count:
+        await _audit(by, None, "wa_revoke", target_user_id=user_id, reason=reason)
+    return r.modified_count
 
 
 async def list_links() -> list[dict]:
@@ -139,6 +161,7 @@ async def revoke(link_id: str, admin: dict) -> None:
     r = await get_db().wa_links.update_one({"id": link_id}, {"$set": {"status": "revoked", "revoked_at": _iso(), "revoked_by": admin["id"]}})
     if not r.matched_count:
         raise NotFoundError("Tautan WhatsApp")
+    await _audit(admin["id"], link_id, "wa_revoke")
 
 
 # ---------------------------------------------------------------- kirim
@@ -256,6 +279,7 @@ async def _process(link: Optional[dict], jid: str, phone: Optional[str], msg: di
                                       {"$set": {"status": "replaced", "revoked_at": _iso()}})
         await db.wa_links.update_one({"id": pend["id"]}, {"$set": {"status": "active", "jid": jid, "phone": phone,
                                                                    "linked_at": _iso(), "code_hash": None}})
+        await _audit(pend["user_id"], pend["id"], "wa_link", phone=_mask(phone))
         user = await _load_user(pend["user_id"])
         await send_text({**pend, "status": "active"}, jid,
                         f"✅ Terhubung sebagai *{(user or {}).get('full_name') or 'pengguna'}*.\n"
@@ -263,6 +287,10 @@ async def _process(link: Optional[dict], jid: str, phone: Optional[str], msg: di
                         + "\n" + HELP)
         return
     if not link:
+        # S-12: nomor yang tautannya dicabut karena akunnya dinonaktifkan → beri tahu jelas (tanpa layanan apa pun)
+        if await db.wa_links.find_one({"jid": jid, "status": "revoked", "revoked_reason": "user_disabled"}, {"_id": 1}):
+            await send_text(None, jid, "Akun Anda tidak punya akses bot WhatsApp. Hubungi admin.")
+            return
         recent = await db.wa_messages.find_one({"jid": jid, "direction": "out", "created_at": {"$gte": _iso(_now() - timedelta(hours=6))}})
         if not recent:
             await send_text(None, jid, "Nomor ini belum terhubung ke ERP. Buka aplikasi → Asisten AI → WhatsApp → Hubungkan, "
@@ -315,7 +343,7 @@ async def _verify_pin(link: dict, jid: str, pin: str) -> None:
     if (link.get("pin_fail") or 0) >= 5:
         await send_text(link, jid, "PIN salah 5 kali — persetujuan lewat WA dikunci. Atur ulang PIN di aplikasi.")
         return
-    if verify_password(pin, link["pin_hash"]):
+    if await run_hash(verify_password, pin, link["pin_hash"]):
         await db.wa_links.update_one({"id": link["id"]}, {"$set": {"pin_verified_at": _iso(), "pin_fail": 0}})
         await send_text(link, jid, "🔓 PIN benar — persetujuan aktif 15 menit. Balas *SETUJUI 1* / *TOLAK 1*.")
     else:

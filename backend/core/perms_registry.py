@@ -55,6 +55,7 @@ MODULES: dict[str, str] = {
     "admin.loyalty": "Loyalty (admin)", "admin.master_data": "Master data", "admin.user": "User",
     "admin.role": "Peran & hak akses", "admin.business_rules": "Business rules", "admin.workflow": "Workflow",
     "admin.number_series": "Penomoran dokumen", "admin.audit_log": "Audit log", "admin.system_settings": "System settings",
+    "admin.pii": "Data pribadi (PII)",
     "admin.approval": "Approval matrix", "admin.settings": "Pengaturan admin", "admin.cms": "CMS website",
     "report_schedules": "Laporan terjadwal",
     "system.metrics": "Metrics", "system.logs": "Logs", "system.scheduler": "Scheduler", "system.archival": "Archival",
@@ -92,6 +93,7 @@ SENSITIVE = {
     "system.scheduler.manage", "system.archival.manage", "finance.period.unlock", "finance.period.write_to_locked",
     "finance.journal_entry.reverse", "finance.payment.mark_paid", "finance.payment_request.mark_paid",
     "admin.master_data.bulk_import", "finance.asset.delete", "admin.approval.write", "admin.workflow.manage",
+    "admin.audit_log.read_raw", "admin.pii.read",
 }
 
 _VERBS = [  # label Inggris lama → kata kerja Indonesia (kata pertama)
@@ -124,6 +126,8 @@ def _action(last: str) -> str:
 
 # Label yang ditulis ulang (label Inggris lama terlalu singkat / ambigu)
 LABEL_OVERRIDES = {
+    "admin.audit_log.read_raw": "Lihat isi audit log mentah (nilai sebelum/sesudah) — auditor",
+    "admin.pii.read": "Lihat data pribadi tanpa samaran (telepon, email, NIK, NPWP, rekening)",
     "ai.agent.use": "Pakai Asisten AI (chat, analisis, usulan aksi)",
     "ai.agent.automate": "Buat monitor & otomasi AI",
     "ai.agent.admin": "Kelola AI: kebijakan, tombol darurat, biaya, log",

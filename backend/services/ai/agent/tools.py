@@ -429,6 +429,11 @@ async def run_tool(name: str, args: dict, ctx: ToolContext) -> tuple[Any, bool]:
             if fmt in ("xlsx", "csv"):
                 data, fname, ct = datasets.to_file(res, fmt, args.get("export_title") or res["label"])
                 f = await executor.save_file(data, filename=fname, content_type=ct, user=ctx.user, source="query_data")
+                from core.audit import log as audit_log   # S-19 / R3-13: ekspor dataset = akses data massal
+                await audit_log(user_id=ctx.user["id"], entity_type="data_access", entity_id=res.get("dataset"),
+                                action="export", after={"dataset": res.get("dataset"), "format": fmt,
+                                                        "rows": res.get("rows_shown"), "file_id": f.get("file_id"),
+                                                        "via": "ai_query_data"})
                 ctx.ui.append({"type": "file", **f})
                 out["file"] = {"filename": f["filename"], "baris": res["rows_shown"]}
                 out["catatan_file"] = "File siap diunduh pengguna (tombol muncul di jawaban)."

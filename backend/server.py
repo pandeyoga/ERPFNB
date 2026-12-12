@@ -52,6 +52,10 @@ async def lifespan(_: FastAPI):
     except Exception as e:  # noqa: BLE001
         logger.exception(f"Approval workflow seed failed: {e}")
 
+    # S-18 / A3-22: rahasia terenkripsi di DB tetapi kunci hilang/rusak → berhenti (jangan buat kunci baru diam-diam)
+    from core.secrets import check_key_on_startup
+    await check_key_on_startup()
+
     # Phase 12B \u2014 encrypt any legacy plaintext is_secret values in system_settings
     try:
         from services.system_settings_service import encrypt_legacy_plaintext_secrets
@@ -86,6 +90,12 @@ async def lifespan(_: FastAPI):
         await withholding_rate_units()
     except Exception:  # noqa: BLE001
         logger.exception("salary_migration_failed")
+
+    try:  # P1-4 (L-17/L-46): email ternormalisasi, unik employees.user_id/email, cuti lama → employees.id
+        from services.data_migrations import employee_identity
+        await employee_identity()
+    except Exception:  # noqa: BLE001
+        logger.exception("employee_identity_migration_failed")
 
     try:  # P0-2 (S-02): hash/rahasia di entri audit lama → $unset (idempoten)
         from services.data_migrations import redact_audit_log_secrets
@@ -185,6 +195,7 @@ rate_limiter.configure("login",       limit=int(os.environ.get("RATE_LIMIT_LOGIN
 rate_limiter.configure("ai",          limit=int(os.environ.get("RATE_LIMIT_AI", "30")),          window_sec=60)
 rate_limiter.configure("api",         limit=int(os.environ.get("RATE_LIMIT_API", "1000")),       window_sec=60)
 rate_limiter.configure("public_form", limit=int(os.environ.get("RATE_LIMIT_PUBLIC_FORM", "5")),  window_sec=60)
+rate_limiter.configure("webhook",     limit=int(os.environ.get("RATE_LIMIT_WEBHOOK", "60")),     window_sec=60)
 
 if os.environ.get("RATE_LIMIT_ENABLED", "true").lower() == "true":
     app.add_middleware(RateLimitMiddleware, limiter=rate_limiter)
@@ -375,7 +386,12 @@ async def log_client_error(request: Request):
     """Phase 5 — Receive client-side ErrorBoundary reports. Best-effort, never 500."""
     try:
         body = await request.json()
-        logger.warning(f"client_error_boundary ref={body.get('error_ref')} scope={body.get('scope')} msg={body.get('message')}")
+        body = body if isinstance(body, dict) else {}
+        # S-17 / R3-11: endpoint publik — panjang field dibatasi agar log tidak bisa dibanjiri
+        def _cut(v, n):
+            return str(v)[:n] if v is not None else None
+        logger.warning(f"client_error_boundary ref={_cut(body.get('error_ref'), 64)} scope={_cut(body.get('scope'), 64)} "
+                       f"msg={_cut(body.get('message'), 500)}")
     except Exception:
         pass
     return {"success": True, "data": {"logged": True}, "errors": None, "meta": None}

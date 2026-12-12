@@ -4,6 +4,8 @@ from typing import Optional
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from passlib.context import CryptContext
 from pymongo.errors import DuplicateKeyError
+
+from core.security import run_hash  # S-13: bcrypt di threadpool, bukan event loop
 import re
 import uuid
 import random
@@ -57,7 +59,7 @@ async def create_customer(db: AsyncIOMotorDatabase, customer_data: CustomerCreat
         "phone_key": phone_key(customer_data.phone),
         "date_of_birth": customer_data.date_of_birth,
         "gender": customer_data.gender,
-        "hashed_password": hash_password(customer_data.password),
+        "hashed_password": await run_hash(hash_password, customer_data.password),
         "email_verified": False,
         "is_active": True,
         "loyalty_tier": "bronze",
@@ -162,7 +164,7 @@ async def authenticate_customer(db: AsyncIOMotorDatabase, email: str, password: 
     customer = await get_customer_by_email(db, email)
     if not customer:
         return None
-    if not verify_password(password, customer.hashed_password):
+    if not await run_hash(verify_password, password, customer.hashed_password):
         return None
     if not customer.is_active:
         return None
@@ -176,7 +178,7 @@ async def authenticate_customer_by_phone(
     customer = await get_customer_by_phone(db, phone)
     if not customer:
         return None
-    if not verify_password(password, customer.hashed_password):
+    if not await run_hash(verify_password, password, customer.hashed_password):
         return None
     if not customer.is_active:
         return None
@@ -226,7 +228,7 @@ async def create_customer_from_phone(
         "phone_key": phone_key(normalized),
         "date_of_birth": None,
         "gender": None,
-        "hashed_password": hash_password(initial_password),
+        "hashed_password": await run_hash(hash_password, initial_password),
         "email_verified": False,
         "is_active": True,
         "is_auto_created": True,       # flag: created by cashier
@@ -327,20 +329,20 @@ async def change_customer_password(
     if not customer:
         raise ValueError("Customer not found")
 
-    if not verify_password(current_password, customer.hashed_password):
+    if not await run_hash(verify_password, current_password, customer.hashed_password):
         raise ValueError("Incorrect current password")
 
     if len(new_password) < 8:
         raise ValueError("Password must be at least 8 characters")
 
-    if verify_password(new_password, customer.hashed_password):
+    if await run_hash(verify_password, new_password, customer.hashed_password):
         raise ValueError("New password must be different from current password")
 
     await db.customers.update_one(
         {"id": customer_id},
         {
             "$set": {
-                "hashed_password": hash_password(new_password),
+                "hashed_password": await run_hash(hash_password, new_password),
                 "updated_at": datetime.now(timezone.utc),
             }
         },

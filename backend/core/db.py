@@ -630,6 +630,10 @@ async def ensure_indexes() -> None:
     await db.market_list_prices.create_index([("item_id", 1), ("deleted_at", 1), ("created_at", -1)])
     await db.market_list_prices.create_index([("item_id", 1), ("unit", 1), ("deleted_at", 1)])
     await db.refresh_tokens.create_index([("user_id", 1), ("revoked_at", 1)])
+    # S-15: pencabutan satu sesi (keluarga refresh token) saat logout / pemakaian ulang token
+    await db.refresh_tokens.create_index([("family", 1), ("revoked_at", 1)])
+    # S-18 / E-70: tiap update Telegram diproses sekali (retry webhook)
+    await _unique_or_warn(db.telegram_webhook_updates, [("update_id", 1)], "tg_update_id_unique")
 
     # Field umur kebijakan retensi (core.collections.RETENTION) — job harian data_retention memfilter field ini
     await _ensure_retention_indexes(db)

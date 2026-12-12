@@ -7,6 +7,7 @@ atasan/HR (`hr.overtime.approve`). Reimburse yang disetujui dibayar Finance (sta
 """
 from __future__ import annotations
 
+import logging
 import re
 import uuid
 from datetime import datetime, timezone
@@ -17,6 +18,8 @@ from core.db import get_db, serialize
 from core.exceptions import ForbiddenError, NotFoundError, ValidationError
 from core.security import ensure_doc_scope
 from utils.number_series import next_doc_no
+
+logger = logging.getLogger("aurora.self_service")
 
 REIMBURSE_CATEGORIES = {
     "transport": "Transport & parkir", "makan": "Makan & konsumsi", "belanja": "Belanja operasional",
@@ -31,11 +34,24 @@ def _now() -> str:
 
 
 async def employee_of(user: dict) -> Optional[dict]:
-    """Data karyawan milik pengguna ini (tautan user_id, atau email sama)."""
-    ors = [{"user_id": user["id"]}]
-    if user.get("email"):
-        ors.append({"email": {"$regex": f"^{re.escape(user['email'])}$", "$options": "i"}})
-    return await get_db().employees.find_one({"deleted_at": None, "$or": ors}, {"_id": 0})
+    """Data karyawan milik pengguna ini — L-46 / A3-11 (E-52): tautan resmi `employees.user_id` diutamakan; email
+    hanya cadangan bila TEPAT SATU karyawan ber-email itu dan karyawan itu belum tertaut ke akun lain. Dulu `$or`
+    user_id/email + `find_one` memilih dokumen acak → slip/kasbon orang lain bisa tampil."""
+    db = get_db()
+    linked = await db.employees.find({"deleted_at": None, "user_id": user["id"]}, {"_id": 0}).to_list(2)
+    if len(linked) == 1:
+        return linked[0]
+    if linked:   # tautan ganda (data lama, index unik belum terpasang) → jangan menebak
+        logger.warning("employees.user_id ganda untuk user %s — tautkan ulang di Master Karyawan", user["id"])
+        return None
+    email = (user.get("email") or "").strip()
+    if not email:
+        return None
+    by_email = await db.employees.find(
+        {"deleted_at": None, "email": {"$regex": f"^{re.escape(email)}$", "$options": "i"}}, {"_id": 0}).to_list(2)
+    if len(by_email) == 1 and by_email[0].get("user_id") in (None, "", user["id"]):
+        return by_email[0]
+    return None
 
 
 async def _require_employee(user: dict) -> dict:

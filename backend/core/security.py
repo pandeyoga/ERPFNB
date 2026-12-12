@@ -1,7 +1,10 @@
 """Auth, JWT, RBAC dependency."""
+import asyncio
+import os
 import uuid
+import weakref
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Any, Callable, Optional
 
 import bcrypt
 import jwt
@@ -27,6 +30,36 @@ def verify_password(password: str, hashed: str) -> bool:
         return False
 
 
+# S-14 / R3-08 (audit data 2026-12-12): bcrypt (cost 12, ±200 ms CPU) TIDAK boleh berjalan di thread event loop — satu
+# worker uvicorn melayani semua pengguna, jadi 10 login salah paralel dulu membekukan seluruh API ±2 detik. Semua
+# hash/verifikasi di jalur request lewat `run_hash` (thread pool + semafor: maks. N hash bersamaan per event loop).
+_HASH_CONCURRENCY = max(1, int(os.environ.get("PASSWORD_HASH_CONCURRENCY", "4")))
+_HASH_SLOTS: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore]" = weakref.WeakKeyDictionary()
+
+
+def _hash_slots() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    sem = _HASH_SLOTS.get(loop)
+    if sem is None:
+        sem = _HASH_SLOTS[loop] = asyncio.Semaphore(_HASH_CONCURRENCY)
+    return sem
+
+
+async def run_hash(fn: Callable[..., Any], *args: Any) -> Any:
+    """Jalankan fungsi hash/verifikasi sandi (bcrypt/passlib) di thread pool, dibatasi semafor."""
+    from starlette.concurrency import run_in_threadpool
+    async with _hash_slots():
+        return await run_in_threadpool(fn, *args)
+
+
+async def hash_password_async(password: str) -> str:
+    return await run_hash(hash_password, password)
+
+
+async def verify_password_async(password: str, hashed: str) -> bool:
+    return bool(await run_hash(verify_password, password, hashed))
+
+
 # ---------- JWT ----------
 def _now() -> datetime:
     return datetime.now(timezone.utc)
@@ -43,11 +76,12 @@ def create_access_token(user_id: str, claims: dict) -> str:
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 
 
-def create_refresh_token(user_id: str) -> tuple[str, str, datetime]:
+def create_refresh_token(user_id: str, claims: dict | None = None) -> tuple[str, str, datetime]:
     """Returns (token, jti, expires_at)."""
     jti = str(uuid.uuid4())
     exp = _now() + timedelta(days=settings.refresh_token_days)
     payload = {
+        **(claims or {}),
         "sub": user_id,
         "type": "refresh",
         "jti": jti,
@@ -55,6 +89,43 @@ def create_refresh_token(user_id: str) -> tuple[str, str, datetime]:
         "exp": int(exp.timestamp()),
     }
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm), jti, exp
+
+
+# ---------- Pencabutan sesi (S-15 / R3-09) ----------
+# `users.token_version` (tv): dinaikkan saat ganti/reset sandi, penonaktifan, dan deteksi pencurian refresh token →
+# SEMUA token akses & refresh lama pengguna itu ditolak di request berikutnya (current_user sudah memuat ulang dokumen
+# pengguna tiap request, jadi tanpa query tambahan). `users.revoked_sids`: sesi (keluarga refresh token = `sid`) yang
+# di-logout — token akses sesi itu ditolak walau belum kedaluwarsa; daftar dipangkas ke N terbaru (token akses pendek).
+REVOKED_SIDS_KEEP = 50
+# Field internal dokumen pengguna yang tidak pernah dikirim ke klien.
+USER_PRIVATE_FIELDS = ("password_hash", "token_version", "revoked_sids", "failed_login_count", "locked_until")
+USER_SAFE_PROJECTION = {f: 0 for f in USER_PRIVATE_FIELDS}
+
+
+def token_version(user: dict | None) -> int:
+    try:
+        return int((user or {}).get("token_version") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def session_claims(user: dict, sid: str | None = None) -> dict:
+    """Klaim pengikat sesi untuk token akses/refresh: versi token pengguna (+ id sesi bila ada)."""
+    out: dict = {"tv": token_version(user)}
+    if sid:
+        out["sid"] = sid
+    return out
+
+
+def token_revoked(payload: dict, user: dict) -> bool:
+    """True bila token (akses/refresh) milik sesi yang sudah dicabut."""
+    try:
+        if int(payload.get("tv") or 0) != token_version(user):
+            return True
+    except (TypeError, ValueError):
+        return True
+    sid = payload.get("sid")
+    return bool(sid) and sid in (user.get("revoked_sids") or [])
 
 
 def decode_token(token: str) -> dict:
@@ -103,6 +174,13 @@ async def current_user(request: Request, authorization: str | None = Header(defa
         raise UnauthorizedError("User not found or disabled")
     if not is_active_user(user):
         raise UnauthorizedError("User disabled")
+    if token_revoked(payload, user):   # S-15: logout / ganti-reset sandi / nonaktif mencabut token akses lama
+        raise UnauthorizedError("Sesi sudah berakhir — silakan login ulang", code="TOKEN_REVOKED")
+    try:
+        request.state.session_id = payload.get("sid")
+        request.state.user_id = user_id   # log akses & audit unduhan (core/middleware.py)
+    except Exception:  # noqa: BLE001
+        pass
     # CTL-01: routers read user["permissions"] — resolve once per request
     user["permissions"] = sorted(await get_user_permissions(user))
     await attach_outlet_scope(user)
@@ -138,7 +216,8 @@ async def get_user_permissions(user: dict) -> set[str]:
     role_ids = user.get("role_ids", [])
     if not role_ids:
         return set()
-    cursor = db.roles.find({"id": {"$in": role_ids}})
+    # A3-20: peran yang sudah dihapus (soft delete) tidak memberi izin lagi
+    cursor = db.roles.find({"id": {"$in": role_ids}, "deleted_at": None})
     perms: set[str] = set()
     async for r in cursor:
         perms.update(r.get("permissions", []))

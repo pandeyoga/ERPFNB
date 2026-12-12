@@ -94,7 +94,8 @@ def _plain(md: str) -> list[str]:
 def build_xlsx(spec: dict) -> bytes:
     import xlsxwriter
     buf = io.BytesIO()
-    wb = xlsxwriter.Workbook(buf, {"in_memory": True})
+    from core.export_safe import XLSXWRITER_OPTIONS
+    wb = xlsxwriter.Workbook(buf, {"in_memory": True, **XLSXWRITER_OPTIONS})   # S-16: teks bukan formula
     f_title = wb.add_format({"bold": True, "font_size": 15})
     f_sub = wb.add_format({"font_color": "#555555", "italic": True})
     f_head = wb.add_format({"bold": True, "font_size": 12})

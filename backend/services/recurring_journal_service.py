@@ -167,12 +167,13 @@ async def delete_template(tid: str, *, user: dict) -> dict:
 
 async def _actor(t: dict) -> dict:
     """Pengguna pembuat template beserta izinnya (jurnal diposting atas namanya)."""
-    db = get_db()
-    u = await db.users.find_one({"id": t["created_by"], "deleted_at": None}, {"_id": 0, "password_hash": 0})
-    if not u or u.get("status", "active") != "active":
+    # S-12 / R3-02: aturan aktif yang sama dengan login (`load_active_user`); dulu akun tanpa `status` dianggap aktif
+    from core.security import USER_PRIVATE_FIELDS, load_active_user
+    u = await load_active_user(t.get("created_by"))
+    if not u:
         raise ValidationError("Pembuat jurnal berulang sudah nonaktif — minta pengguna lain menyimpan ulang template")
-    from core.security import get_user_permissions
-    u["permissions"] = sorted(await get_user_permissions(u))
+    for k in ("_id", *USER_PRIVATE_FIELDS):
+        u.pop(k, None)
     if "*" not in u["permissions"] and "finance.journal_entry.create" not in u["permissions"]:
         raise ValidationError("Pembuat jurnal berulang tidak lagi punya izin membuat jurnal")
     return u

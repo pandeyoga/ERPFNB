@@ -694,13 +694,15 @@ def to_file(result: dict, fmt: str, title: str) -> tuple[bytes, str, str]:
     """Hasil query → (bytes, nama file, content-type)."""
     import io
     import pandas as pd
+    from core.export_safe import XLSXWRITER_OPTIONS, safe_dataframe
     df = pd.DataFrame(result["rows"], columns=result["columns"])
     safe = re.sub(r"[^A-Za-z0-9_-]+", "_", title or result["dataset"]).strip("_")[:60] or "data"
     stamp = datetime.now(WIB).strftime("%Y%m%d-%H%M")
-    if fmt == "csv":
-        return df.to_csv(index=False).encode("utf-8-sig"), f"{safe}_{stamp}.csv", "text/csv"
+    if fmt == "csv":  # S-16 / R3-10: teks mirip formula diberi prefiks '
+        return safe_dataframe(df).to_csv(index=False).encode("utf-8-sig"), f"{safe}_{stamp}.csv", "text/csv"
     buf = io.BytesIO()
-    with pd.ExcelWriter(buf, engine="xlsxwriter") as xw:
+    # S-16 / R3-10: teks dari form publik (mis. nama tamu "=HYPERLINK(...)") tidak pernah menjadi formula aktif
+    with pd.ExcelWriter(buf, engine="xlsxwriter", engine_kwargs={"options": XLSXWRITER_OPTIONS}) as xw:
         df.to_excel(xw, index=False, sheet_name="Data", startrow=2)
         ws = xw.sheets["Data"]
         wb = xw.book

@@ -323,6 +323,14 @@ async def run_one(a: dict, *, manual: bool = False) -> dict:
     return rec
 
 
+async def disable_for_owner(owner_id: str, *, reason: str) -> int:
+    """S-12 / R3-02: pemilik dinonaktifkan → otomasinya berhenti (bukan menunggu run berikutnya gagal)."""
+    r = await get_db().ai_automations.update_many(
+        {"owner_id": owner_id, "enabled": True},
+        {"$set": {"enabled": False, "disabled_reason": reason, "updated_at": _now().isoformat()}})
+    return r.modified_count
+
+
 async def run_now(automation_id: str, user: dict) -> dict:
     return await run_one(await _own(automation_id, user), manual=True)
 

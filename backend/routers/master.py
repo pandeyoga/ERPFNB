@@ -64,6 +64,9 @@ def _mask(entity: str, doc: dict, user: dict) -> dict:
     if entity == "employees" and not _can(user, ("admin.master_data.manage", "hr.employee.read", "hr.payroll.read")):
         for k in _EMP_SENSITIVE:
             doc.pop(k, None)
+        # P1-11 / KP-05: daftar karyawan terbuka untuk semua pengguna login → kontak/identitas disamarkan
+        from core.pii import for_user
+        doc = for_user(doc, user)
     return doc
 
 
@@ -121,6 +124,27 @@ async def _check_employee_outlet(db, outlet_id, *, required: bool) -> None:
         return
     if not await db.outlets.find_one({"id": outlet_id, "deleted_at": None}, {"_id": 1}):
         raise ValidationError("Outlet tidak ditemukan", field="outlet_id")
+
+
+async def _check_employee_identity(db, payload: dict, *, exclude_id: str | None = None) -> None:
+    """L-46 / A3-11 (E-52): satu akun ↔ satu karyawan. Email dinormalkan (huruf kecil, tanpa spasi) & unik;
+    `user_id` harus akun yang ada dan belum tertaut ke karyawan lain (dulu tautan ganda → slip/kasbon tampil ke orang lain)."""
+    import re as _re
+    others = {"deleted_at": None, **({"id": {"$ne": exclude_id}} if exclude_id else {})}
+    if "email" in payload:
+        email = (payload.get("email") or "").strip().lower() or None
+        payload["email"] = email
+        if email and await db.employees.find_one(
+                {**others, "email": {"$regex": f"^{_re.escape(email)}$", "$options": "i"}}, {"_id": 1}):
+            raise ConflictError(f"Email '{email}' sudah dipakai karyawan lain", field="email")
+    if "user_id" in payload:
+        uid = payload.get("user_id") or None
+        payload["user_id"] = uid
+        if uid is not None:
+            if not isinstance(uid, str) or not await db.users.find_one({"id": uid, "deleted_at": None}, {"_id": 1}):
+                raise ValidationError("Akun pengguna untuk karyawan tidak ditemukan", field="user_id")
+            if await db.employees.find_one({**others, "user_id": uid}, {"_id": 1}):
+                raise ConflictError("Akun ini sudah tertaut ke karyawan lain", field="user_id")
 
 
 def _get_entity(slug: str) -> dict:
@@ -185,6 +209,7 @@ async def create_entity(entity: str, payload: dict,
     if entity == "employees":
         _clean_employee_payload(payload)
         await _check_employee_outlet(db, payload.get("outlet_id"), required=True)
+        await _check_employee_identity(db, payload)
         payload.setdefault("status", "active")
     if cfg["uniq"]:
         code = payload.get(cfg["uniq"])
@@ -225,6 +250,7 @@ async def update_entity(entity: str, id_: str, payload: dict,
         _clean_employee_payload(payload)
         if "outlet_id" in payload:
             await _check_employee_outlet(db, payload.get("outlet_id"), required=True)
+        await _check_employee_identity(db, payload, exclude_id=id_)
     patch = dict(payload)
     # Don't allow id, audit, code uniqueness conflicts in patch
     for k in ("id", "created_at", "created_by", "deleted_at"):

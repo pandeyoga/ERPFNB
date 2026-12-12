@@ -167,7 +167,10 @@ _ALL: tuple[Coll, ...] = (
     Coll("overtime_requests", "hr", "employees", owners=("services/self_service.py",)),
     Coll("reimbursements", "hr", "employees", owners=("services/cash_bank_service.py", "services/self_service.py")),
     Coll("job_listings", "hr", "employees", owners=("routers/_admin_cms/", "routers/hr.py", "services/job_listing_service.py")),
-    Coll("job_applications", "hr", "employees", owners=("routers/hr.py", "services/job_application_service.py")),
+    # S-20 / R3-14: data pelamar (PII publik) tidak disimpan selamanya — 365 hari sejak melamar, lalu dihapus
+    # (RETENTION_JOB_APPLICATIONS_DAYS; durasi final perlu dikonfirmasi konsultan UU PDP, KP-23).
+    Coll("job_applications", "hr", "employees", owners=("routers/hr.py", "services/job_application_service.py"),
+         retention=Retention("applied_at", 365, action="delete")),
     # ── crm ─────────────────────────────────────────────────────────────────────────────────────────────────
     Coll("customers", "crm", "crm", owners=("routers/loyalty.py", "services/_reservation/", "services/admin_loyalty_service.py", "services/customer_service.py")),
     Coll("loyalty_transactions", "crm", "crm", owners=("services/loyalty_service.py",)),
@@ -187,7 +190,8 @@ _ALL: tuple[Coll, ...] = (
     Coll("media_library", "web", "cms", owners=("routers/_cms_advanced/",)),
     Coll("seo_settings", "web", "cms", owners=("routers/seo.py",)),
     Coll("content_versions", "web", "cms", owners=("routers/_cms_advanced/",)),
-    Coll("content_analytics_daily", "web", "cms", owners=("routers/_cms_advanced/", "routers/public_content.py")),
+    Coll("content_analytics_daily", "web", "cms", owners=("routers/_cms_advanced/", "routers/public_content.py"),
+         retention=Retention("date", 400, action="delete")),  # S-17 / R3-11: agregat analitik publik
     Coll("cms_workflow_history", "web", "cms", owners=("routers/_cms_advanced/",)),
     # ── ai ──────────────────────────────────────────────────────────────────────────────────────────────────
     Coll("ai_actions", "ai", "ai", owners=("services/ai/",)),
@@ -228,6 +232,9 @@ _ALL: tuple[Coll, ...] = (
     Coll("idempotency_keys", "system", "system", shared=True, retention=Retention("created_at", 2, action="delete"),
          note="Kunci Idempotency-Key POST uang (core/idempotency.py; audit P0-15/L-09)."),
     Coll("digest_subscriptions", "system", "system", shared=True),
+    Coll("telegram_webhook_updates", "system", "system", status="cache", owners=("routers/telegram.py",),
+         retention=Retention("created_at", 7, action="delete"),
+         note="update_id Telegram yang sudah diproses (dedup retry webhook; S-18 / E-70)."),
     Coll("digest_logs", "system", "system", shared=True),
     Coll("report_schedules", "system", "system", shared=True),
     Coll("report_schedule_runs", "system", "system", shared=True),
@@ -266,8 +273,26 @@ _ALL = tuple(replace(c, legal_hold=LEGAL_HOLD[c.name]) if c.name in LEGAL_HOLD e
 
 COLLECTIONS: dict[str, Coll] = {c.name: c for c in _ALL}
 ARCHIVE_SUFFIX = "_archive"  # salinan arsip dari services/archival_service.py
-# Kebijakan retensi per koleksi (urutan = urutan job `data_retention`).
+
+# ── Arsip retensi `<koleksi>_archive` (S-20 / A3-18 / E-58, audit 12 Des 2026) ────────────────────────────────────
+# Dulu arsip tidak terdaftar & tanpa retensi (log, notifikasi, audit disimpan selamanya). Setiap koleksi ber-aksi
+# `archive` kini punya entri arsip terdaftar dengan retensi AKHIR (hapus), dihitung dari field umur yang sama (umur sejak
+# peristiwa, bukan sejak diarsip). Override: env RETENTION_<KOLEKSI>_ARCHIVE_DAYS. Arsip jejak audit tetap ber-legal
+# hold (tidak bisa dihapus manual lewat Data Management) — 10 tahun mengikuti masa simpan pembukuan (perlu dikonfirmasi
+# konsultan). Entri arsip TIDAK masuk COLLECTIONS (bukan koleksi kerja: tanpa index id, ikut backup lewat
+# `backup_service.restorable`), tetapi `get()`/`is_registered()`/RETENTION mengenalnya.
+_ARCHIVE_FINAL_DAYS = {"audit_log": 3650}
+ARCHIVE_DEFAULT_DAYS = 365
+ARCHIVES: dict[str, Coll] = {
+    c.name + ARCHIVE_SUFFIX: Coll(
+        c.name + ARCHIVE_SUFFIX, c.domain, c.backup, shared=c.shared, owners=("services/archival_service.py",),
+        note=f"Arsip retensi {c.name} (services/archival_service.py)", legal_hold=c.legal_hold,
+        retention=Retention(c.retention.age_field, _ARCHIVE_FINAL_DAYS.get(c.name, ARCHIVE_DEFAULT_DAYS), action="delete"))
+    for c in _ALL if c.retention and c.retention.action == "archive"
+}
+# Kebijakan retensi per koleksi (urutan = urutan job `data_retention`; arsip setelah sumbernya).
 RETENTION: dict[str, Retention] = {c.name: c.retention for c in _ALL if c.retention}
+RETENTION.update({name: a.retention for name, a in ARCHIVES.items()})
 
 
 def retention_env(name: str) -> str:
@@ -276,7 +301,7 @@ def retention_env(name: str) -> str:
 
 
 def get(name: str) -> Coll | None:
-    return COLLECTIONS.get(name)
+    return COLLECTIONS.get(name) or ARCHIVES.get(name)
 
 
 def is_registered(name: str) -> bool:

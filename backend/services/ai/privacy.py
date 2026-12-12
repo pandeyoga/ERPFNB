@@ -32,6 +32,11 @@ def _mask_str(s: str) -> str:
     return _PHONE.sub(lambda m: m.group(0)[:4] + "****" + m.group(0)[-2:], s)
 
 
+def mask_text(s: Any) -> Any:
+    """Samarkan pola PII (email, telepon, NIK, NPWP) di dalam teks bebas; non-teks dikembalikan apa adanya."""
+    return _mask_str(s) if isinstance(s, str) else s
+
+
 def _mask_value(v: Any) -> Any:
     if v in (None, "", [], {}):
         return v

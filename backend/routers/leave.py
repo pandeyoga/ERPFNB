@@ -23,7 +23,7 @@ async def _assert_can_view_employee_leave(user: dict, employee_id: Optional[str]
     Prevents any authenticated user from reading another employee's leave PII via
     /summary/{employee_id} or GET /{leave_id}.
     """
-    if employee_id and employee_id == user.get("id"):
+    if employee_id and (employee_id == user.get("id") or employee_id in await leave_service.own_employee_ids(user)):
         return
     perms = await get_user_permissions(user)
     if "*" in perms or any(p in perms for p in _HR_LEAVE_VIEW_PERMS):
@@ -51,7 +51,8 @@ async def list_leaves(
     # Non-HR users can only see their own leaves
     perms = await get_user_permissions(user)
     is_hr = "*" in perms or any(p in perms for p in _HR_LEAVE_VIEW_PERMS)
-    emp_id = employee_id if is_hr else user["id"]
+    # L-17: cuti milik sendiri = karyawan tertaut (employees.id) + users.id lama
+    emp_id = employee_id if is_hr else await leave_service.own_employee_ids(user)
     items, meta = await leave_service.list_leave_requests(
         employee_id=emp_id, outlet_id=outlet_id, status=status,
         leave_type=leave_type, period=period, pending_approval=pending,
@@ -66,11 +67,12 @@ async def create_leave(payload: dict = Body(...), user: dict = Depends(current_u
     emp_id = payload.get("employee_id")
     if emp_id and emp_id != user["id"]:
         perms = set(user.get("permissions") or [])
-        own = await get_db().employees.find_one({"id": emp_id, "deleted_at": None,
-                                                 "$or": [{"user_id": user["id"]}, {"email": user.get("email")}]})
+        own = emp_id in await leave_service.own_employee_ids(user)   # L-46: tautan resmi (user_id), bukan email bebas
         if not own and "*" not in perms and not perms & {"hr.leave.approve", "hr.employee.read", "hr.write"}:
             from core.exceptions import ForbiddenError
             raise ForbiddenError("Tidak boleh mengajukan cuti atas nama karyawan lain", code="LEAVE_NOT_OWNER")
+        if not own:   # S-09: HR hanya untuk karyawan toko dalam lingkupnya
+            ensure_doc_scope(user, await leave_service.resolve_employee(emp_id), label="Karyawan")
     doc = await leave_service.create_leave_request(payload, user_id=user["id"])
     return ok_envelope(doc)
 

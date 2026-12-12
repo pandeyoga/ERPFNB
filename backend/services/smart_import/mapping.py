@@ -339,8 +339,11 @@ async def ai_map(target: str, headers: list[str], types: list[str], samples: lis
     from services.ai import client as ai_client
     if not await ai_client.is_available():
         return None
+    from services.ai import privacy
     fields = {f: lbl for f, (lbl, _, _) in TARGETS[target].items()}
-    cols = [{"i": i, "nama": h, "tipe": types[i], "contoh": [clean_text(r[i])[:40] for r in samples[:6] if i < len(r)],
+    # S-20 / A3-16: contoh nilai ke model ikut kebijakan samarkan PII (telepon/email/NIK/NPWP tetap terlihat polanya)
+    mask = privacy.mask_text if await privacy.enabled() else (lambda v: v)
+    cols = [{"i": i, "nama": h, "tipe": types[i], "contoh": [mask(clean_text(r[i])[:40]) for r in samples[:6] if i < len(r)],
              "tebakan": current[i]["field"]} for i, h in enumerate(headers)]
     schema = {"type": "object", "properties": {"kolom": {"type": "array", "items": {"type": "object", "properties": {
         "i": {"type": "integer"}, "field": {"type": "string", "enum": [*fields.keys(), "none"]},

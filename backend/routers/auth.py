@@ -47,8 +47,9 @@ async def login_options():
 
 
 @router.post("/login")
-async def login(payload: LoginIn, response: Response):
-    data = await auth_service.login(payload.email, payload.password)
+async def login(payload: LoginIn, request: Request, response: Response):
+    from core.middleware import client_ip
+    data = await auth_service.login(payload.email, payload.password, ip=client_ip(request))
     _set_session_cookies(response, data)
     return ok_envelope(data)  # body tokens kept for API/script clients; the web app ignores them
 
@@ -59,7 +60,13 @@ async def refresh(request: Request, response: Response, payload: RefreshIn | Non
     token = body_token or request.cookies.get(REFRESH_COOKIE)
     if not token:
         raise UnauthorizedError("Missing refresh token", code="NO_REFRESH")
-    data = await auth_service.refresh_session(token)
+    try:
+        # S-15: toleransi balapan antar-tab hanya untuk refresh cookie (browser); klien API tanpa toleransi
+        data = await auth_service.refresh_session(token, race_grace=not body_token)
+    except auth_service.RefreshRotatedElsewhere:
+        # Tab lain baru saja merotasi cookie ini; respons tab itu sudah memasang cookie baru → cukup ulangi request.
+        return ok_envelope({"token_type": "cookie", "expires_in": settings.access_token_minutes * 60,
+                            "rotated_elsewhere": True})
     _set_session_cookies(response, data)
     if body_token:
         return ok_envelope(data)
@@ -70,7 +77,7 @@ async def refresh(request: Request, response: Response, payload: RefreshIn | Non
 async def logout(request: Request, response: Response, payload: RefreshIn | None = Body(default=None),
                  user: dict = Depends(current_user)):
     rt = (payload.refresh_token if payload else None) or request.cookies.get(REFRESH_COOKIE)
-    await auth_service.logout(user["id"], rt)
+    await auth_service.logout(user["id"], rt, session_id=getattr(request.state, "session_id", None))
     _clear_session_cookies(response)
     return ok_envelope({"message": "Logged out"})
 
@@ -81,9 +88,11 @@ async def me(user: dict = Depends(current_user)):
 
 
 @router.post("/change-password")
-async def change_pwd(payload: ChangePwdIn, user: dict = Depends(current_user)):
-    await auth_service.change_password(user["id"], payload.old_password, payload.new_password)
-    return ok_envelope({"message": "Password changed"})
+async def change_pwd(payload: ChangePwdIn, response: Response, user: dict = Depends(current_user)):
+    """S-15: sesi lain berakhir; sesi ini menerima token baru (cookie diperbarui, body untuk klien API)."""
+    session = await auth_service.change_password(user["id"], payload.old_password, payload.new_password)
+    _set_session_cookies(response, session)
+    return ok_envelope({"message": "Password changed", **session})
 
 
 # --------------- Sprint A12: Removed Google OAuth & Email Verification Scaffolds ---------------

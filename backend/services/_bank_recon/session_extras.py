@@ -124,9 +124,10 @@ def export_session_csv(session: dict) -> str:
     buf = _io.StringIO()
     writer = _csv.writer(buf)
     writer.writerow(["Date", "Description", "Amount", "Status", "Match Type", "Match Ref", "Confidence", "Exception Note"])
+    from core.export_safe import safe_row
     for row in session.get("rows", []):
         status = "matched" if row.get("matched") else ("exception" if row.get("exception") else "unmatched")
-        writer.writerow([
+        writer.writerow(safe_row([   # S-16 / R3-10: deskripsi mutasi bank bisa berawalan "=" / "+"
             row.get("date", ""),
             row.get("description", ""),
             row.get("amount", ""),
@@ -135,7 +136,7 @@ def export_session_csv(session: dict) -> str:
             row.get("match_target_doc_no", ""),   # consistent with auto_match
             row.get("match_confidence", ""),       # consistent with auto_match
             row.get("exception_note", ""),
-        ])
+        ]))
     return buf.getvalue()
 
 

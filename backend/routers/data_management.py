@@ -363,7 +363,8 @@ async def _export_zip_json(db, collections: List[str], timestamp: str, w: _HashW
 
 
 async def _export_xlsx(db, collections: List[str], timestamp: str, path: str):
-    workbook = xlsxwriter.Workbook(path, {"in_memory": True})
+    from core.export_safe import XLSXWRITER_OPTIONS
+    workbook = xlsxwriter.Workbook(path, {"in_memory": True, **XLSXWRITER_OPTIONS})   # S-16: teks bukan formula
 
     header_fmt = workbook.add_format({"bold": True, "bg_color": "#1a1a2e",
                                        "font_color": "white", "border": 1})

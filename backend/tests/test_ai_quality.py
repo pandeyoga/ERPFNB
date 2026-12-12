@@ -83,6 +83,9 @@ def test_pii_masking_in_tools(app_catalog, mockdb, monkeypatch):
     monkeypatch.setattr(executor, "call", fake_call)
 
     async def go():
+        # S-16 (audit 12 Des 2026): default kini mask_pii=True — matikan eksplisit untuk menguji cabang "mati"
+        assert (await ai.get_policy())["mask_pii"] is True
+        await ai.update_policy({"mask_pii": False}, user={"id": "admin"})
         ctx = tools.ToolContext(user=USER, session={"id": "s1"}, run_id="r1", scope={})
         out, _ = await tools.run_tool("run_read", {"op_id": "get_reservations"}, ctx)
         assert "081234567890" in out                                                        # kebijakan mati
