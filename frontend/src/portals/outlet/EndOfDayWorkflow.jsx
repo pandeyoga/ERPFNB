@@ -25,7 +25,7 @@ import { Badge } from "@/components/ui/badge";
 import { InlineHelp } from "@/components/shared/InlineHelp";
 import PageHeader from "@/components/shared/PageHeader";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { fmtDate } from "@/lib/format";
+import { fmtDate, todayJakartaISO } from "@/lib/format";
 import DailySalesList from "./DailySalesList";
 import KdoBdoList from "./KdoBdoList";
 import FdoPage from "./FdoPage";
@@ -105,12 +105,12 @@ export default function EndOfDayWorkflow() {
   const [activeIdx, setActiveIdx] = useState(initialStep);
   const [completed, setCompleted] = useState(() => {
     try {
-      const raw = localStorage.getItem("aurora_eod_completed_" + new Date().toISOString().slice(0, 10));
+      const raw = localStorage.getItem("aurora_eod_completed_" + todayJakartaISO());
       return raw ? JSON.parse(raw) : {};
     } catch { return {}; }
   });
 
-  const today = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const today = useMemo(() => todayJakartaISO(), []);
 
   useEffect(() => {
     setSearchParams({ step: String(activeIdx) }, { replace: true });

@@ -9,7 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import LoadingState from "@/components/shared/LoadingState";
 import DataTable from "@/components/shared/DataTable";
 import EmptyState from "@/components/shared/EmptyState";
-import { fmtRp, fmtNumber, todayJakartaISO } from "@/lib/format";
+import { fmtRp, fmtNumber, todayJakartaISO, isoDateJakarta } from "@/lib/format";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import useOutletScope from "@/hooks/useOutletScope";
@@ -48,7 +48,7 @@ export default function ReportBuilder() {
   const [metrics, setMetrics] = useState(["sales", "gross_profit"]);
   const [periodFrom, setPeriodFrom] = useState(() => {
     const d = new Date(); d.setDate(d.getDate() - 60);
-    return d.toISOString().slice(0, 10);
+    return isoDateJakarta(d);
   });
   const [periodTo, setPeriodTo] = useState(todayJakartaISO());
   const [outletIds, setOutletIds] = useState([]);

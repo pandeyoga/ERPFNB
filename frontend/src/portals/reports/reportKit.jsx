@@ -20,6 +20,7 @@ import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { getReport } from "./reportCatalog";
 import { scopeTag, storeFromParams, useScope, withScopeTag } from "@/contexts/ScopeContext";
+import { isoDateJakarta } from "@/lib/format";
 
 const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
@@ -27,7 +28,7 @@ const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.s
 export function daysAgoISO(days) {
   const d = new Date();
   d.setDate(d.getDate() - days);
-  return d.toISOString().slice(0, 10);
+  return isoDateJakarta(d);
 }
 
 /** Validasi rentang tanggal/periode sebelum ekspor. */

@@ -14,7 +14,7 @@ import SimpleSelect from "@/components/shared/SimpleSelect";
 import EmptyState from "@/components/shared/EmptyState";
 import api, { unwrap, unwrapError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { fmtRp } from "@/lib/format";
+import { fmtRp, isoDateJakarta } from "@/lib/format";
 
 const TABS = [{ value: "usage", label: "Teoretis vs aktual" }, { value: "waste", label: "Waste" }, { value: "transfer", label: "Saran transfer" }];
 const PILL = { wajar: ["confirmed", "Wajar"], lebih_boros: ["rejected", "Lebih boros"], lebih_hemat: ["submitted", "Lebih hemat"], tanpa_resep: ["draft", "Tanpa resep"] };
@@ -29,8 +29,8 @@ export default function UsageAnalysisPage() {
 
   const load = useCallback(() => {
     setData(null);
-    const end = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
-    const start = new Date(Date.now() - Number(days) * 86400000).toISOString().slice(0, 10);
+    const end = isoDateJakarta(new Date(Date.now() - 86400000));
+    const start = isoDateJakarta(new Date(Date.now() - Number(days) * 86400000));
     const req = tab === "usage" ? api.get("/ai/inventory/usage-variance", { params: { start, end } })
       : tab === "waste" ? api.get("/ai/inventory/waste", { params: { days } }) : api.get("/ai/inventory/transfer-suggestions");
     req.then((r) => setData(unwrap(r))).catch((e) => { toast.error(unwrapError(e)); setData({ rows: [], ringkasan: {} }); });

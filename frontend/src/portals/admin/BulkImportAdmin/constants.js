@@ -29,6 +29,7 @@ import { Progress } from "@/components/ui/progress";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { toast } from "sonner";
 import api from "@/lib/api";
+import { todayJakartaISO } from "@/lib/format";
 
 
 const ENTITY_ICONS = {
@@ -69,7 +70,7 @@ function downloadErrorCSV(entityLabel, invalidRows) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `errors_${entityLabel.replace(/\s+/g, "_")}_${new Date().toISOString().slice(0, 10)}.csv`;
+  a.download = `errors_${entityLabel.replace(/\s+/g, "_")}_${todayJakartaISO()}.csv`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);

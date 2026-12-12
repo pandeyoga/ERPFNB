@@ -3,12 +3,12 @@
  */
 import { History, ArrowUpDown, Clock } from "lucide-react";
 import StatusPill from "@/components/shared/StatusPill";
-import { fmtDate } from "@/lib/format";
+import { fmtDate, todayJakartaISO } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 function statusOf(rule) {
   if (!rule.active) return "disabled";
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayJakartaISO();
   if (rule.effective_from && rule.effective_from > today) return "draft";
   if (rule.effective_to && rule.effective_to < today) return "closed";
   return "active";

@@ -40,6 +40,7 @@ import DepositPanel from "./DepositPanel";
 import RescheduleDialog from "./RescheduleDialog";
 import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
 import ListToolbar from "@/components/shared/ListToolbar";
+import { todayJakartaISO } from "@/lib/format";
 
 export default function ReservationList() {
   const navigate = useNavigate();
@@ -66,7 +67,7 @@ export default function ReservationList() {
   // Dialogs
   const [rescheduleTarget, setRescheduleTarget] = useState(null);
 
-  const today = new Date().toISOString().split("T")[0];
+  const today = todayJakartaISO();
 
   // ── Load ──
   const load = useCallback(async () => {

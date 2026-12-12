@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 
 import api, { unwrap, unwrapWithMeta } from "@/lib/api";
-import { fmtRp, fmtRelative } from "@/lib/format";
+import { fmtRp, fmtRelative, todayJakartaISO } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -190,7 +190,7 @@ function InfoRow({ icon, label, value, bold = false }) {
 
 // ── Apply Dialog ──────────────────────────────────────────────────────────────
 function ApplyDialog({ template, onClose, onApplied }) {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayJakartaISO();
   const [paymentDate, setPaymentDate] = useState(today);
   const [notes, setNotes] = useState("");
   const [applying, setApplying] = useState(false);

@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, ClipboardCopy, Sigma, Tag } from "lucide-react";
 import { toast } from "sonner";
 import api, { unwrap, fetchAll } from "@/lib/api";
-import { fmtRp } from "@/lib/format";
+import { fmtRp, todayJakartaISO, isoDateJakarta } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -22,7 +22,7 @@ function shiftDate(iso, type, dir) {
   if (type === "weekly") d.setDate(d.getDate() + 7 * dir);
   else if (type === "monthly") d.setMonth(d.getMonth() + dir);
   else d.setMonth(d.getMonth() + 3 * dir);
-  return d.toISOString().slice(0, 10);
+  return isoDateJakarta(d);
 }
 
 export default function BenchmarkWorksheet() {
@@ -30,7 +30,7 @@ export default function BenchmarkWorksheet() {
   const { canBenchmark, canSeePending } = useSourcingPerms();
   const { data: settings } = useSourcingSettings();
   const [periodType, setPeriodType] = useState("");
-  const [on, setOn] = useState(() => new Date().toISOString().slice(0, 10));
+  const [on, setOn] = useState(() => todayJakartaISO());
   const [region, setRegion] = useState("");
   const [category, setCategory] = useState("");
   const [search, setSearch] = useState("");

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Plus, Calendar, Receipt, Eye } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
-import { fmtRp, fmtDate, todayJakartaISO } from "@/lib/format";
+import { fmtRp, fmtDate, todayJakartaISO, isoDateJakarta } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -37,7 +37,7 @@ export default function DailySalesList({ embedded = false }) {
     if (embedded) return todayJakartaISO();
     const d = new Date();
     d.setDate(d.getDate() - 14);
-    return d.toISOString().slice(0, 10);
+    return isoDateJakarta(d);
   });
   const [dateTo, setDateTo] = useState(todayJakartaISO());
   const [page, setPage] = useState(1);

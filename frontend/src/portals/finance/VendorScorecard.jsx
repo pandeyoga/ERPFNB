@@ -12,7 +12,7 @@ import DataTable from "@/components/shared/DataTable";
 import EmptyState from "@/components/shared/EmptyState";
 import PageHeader from "@/components/shared/PageHeader";
 import CompactStatCard from "@/components/shared/CompactStatCard";
-import { fmtRp, fmtNumber } from "@/lib/format";
+import { fmtRp, fmtNumber, todayJakartaISO, isoDateJakarta } from "@/lib/format";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 
@@ -32,9 +32,9 @@ function scoreBg(score) {
 export default function VendorScorecard() {
   const [from, setFrom] = useState(() => {
     const d = new Date(); d.setDate(d.getDate() - 60);
-    return d.toISOString().slice(0, 10);
+    return isoDateJakarta(d);
   });
-  const [to, setTo] = useState(() => new Date().toISOString().slice(0, 10));
+  const [to, setTo] = useState(() => todayJakartaISO());
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [selectedVendor, setSelectedVendor] = useState(null);

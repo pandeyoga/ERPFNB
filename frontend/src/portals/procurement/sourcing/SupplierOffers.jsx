@@ -8,7 +8,7 @@ import { useAuth } from "@/lib/auth";
 import PriceListAIDialog from "./PriceListAIDialog";
 import { toast } from "sonner";
 import api, { unwrap, fetchAll } from "@/lib/api";
-import { fmtDate, fmtRp } from "@/lib/format";
+import { fmtDate, fmtRp, todayJakartaISO } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -136,7 +136,7 @@ function ImportDialog({ open, onOpenChange }) {
   const byCode = (list, code) => list.find((x) => (x.code || "").toLowerCase() === (code || "").toLowerCase());
 
   const template = () => {
-    const blob = new Blob([`${CSV_HEADER}\nITM-002,VND-001,60500,kg,5,1,${new Date().toISOString().slice(0, 10)},,contoh\n`], { type: "text/csv" });
+    const blob = new Blob([`${CSV_HEADER}\nITM-002,VND-001,60500,kg,5,1,${todayJakartaISO()},,contoh\n`], { type: "text/csv" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = "template_penawaran_supplier.csv";

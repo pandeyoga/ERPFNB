@@ -13,7 +13,7 @@ import {
 import { toast } from "sonner";
 
 import api, { unwrap } from "@/lib/api";
-import { fmtRp, fmtRelative, fmtDateTime } from "@/lib/format";
+import { fmtRp, fmtRelative, fmtDateTime, todayJakartaISO } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import { Input } from "@/components/ui/input";
@@ -525,7 +525,7 @@ export default function AnomalyFeed({ embedded = false }) {
 
 // ── Scan Dialog ───────────────────────────────────────────────────────────────
 function ScanDialog({ scanning, scanResult, onClose, onRunScan }) {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayJakartaISO();
   const curMonth = today.slice(0, 7);
   const [days, setDays] = useState(14);
   const [asOfDate, setAsOfDate] = useState(today);

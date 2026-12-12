@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import api, { unwrap, fetchAll } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { permitted } from "@/lib/portalGate";
-import { fmtRp } from "@/lib/format";
+import { fmtRp, todayJakartaISO } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -99,7 +99,7 @@ export function PriceCell({ price, unit, sub, delta, alert }) {
 }
 
 /* ---------- Dialog penawaran supplier ---------- */
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => todayJakartaISO();
 
 export function OfferDialog({ open, onOpenChange, initial, fixedItem, onSaved }) {
   const qc = useQueryClient();

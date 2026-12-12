@@ -15,7 +15,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import api from "@/lib/api";
 import { newIdempotencyKey, idempotencyConfig } from "@/lib/idempotency";
 import { toast } from "sonner";
-import { formatCurrency, formatDateID } from "@/lib/format";
+import { formatCurrency, formatDateID, todayJakartaISO } from "@/lib/format";
 import { useScope } from "@/contexts/ScopeContext";
 
 
@@ -65,7 +65,7 @@ export function InvoiceCreateDialog({ open, onOpenChange, onCreated }) {
   const { scope } = useScope(); // konteks satu toko = nilai awal field Outlet
   const [form, setForm] = useState({
     customer_id: "", customer_name: "", customer_npwp: "", customer_address: "",
-    channel: "b2b", invoice_date: new Date().toISOString().slice(0, 10),
+    channel: "b2b", invoice_date: todayJakartaISO(),
     credit_terms_days: 30, notes: "", outlet_id: scope.level === "outlet" ? scope.outletId : "", auto_post: true,
     lines: [{ description: "", qty: 1, unit_price: 0, discount: 0, include_ppn: true, ppn_rate: 0.12 }],
   });
@@ -406,7 +406,7 @@ export function CustomerCreateDialog({ open, onOpenChange, onCreated }) {
 
 export function ReceiptDialog({ invoice, onClose, onRecorded }) {
   const [form, setForm] = useState({
-    receipt_date: new Date().toISOString().slice(0, 10),
+    receipt_date: todayJakartaISO(),
     amount: invoice.outstanding || 0,
     payment_method: "bank_transfer",
     reference: "",
