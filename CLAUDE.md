@@ -114,6 +114,20 @@ Tes baru yang tanpa jaringan/DB → tambahkan ke daftar CI.
   - Transisi status (setujui/posting/bayar/batal/redeem) wajib atomik lewat `core/claims.py` (`claim_transition`, atau
     `claimed` bila efek samping bisa gagal) — jangan pola `find_one` → cek status → `update_one({"id"})`. Saldo pakai `$inc`
     bersyarat. Uji konkurensi offline: `tests/race.py` (`yield_db_ops` + `race`).
+  - Alur uang multi-dokumen (JE + AP/AR + status): tulisan dalam `async def _write()` + `await run_in_transaction(_write)`
+    (`core/tx.py`; MongoDB replica set `rs0`). Klaim/validasi sebelum transaksi, notifikasi/hook sesudah commit, kompensasi
+    lama hanya `if not tx_active()`. Di dalam transaksi jangan tangkap `DuplicateKeyError` lalu `find_one`.
+  - Tombol simpan uang: kirim `Idempotency-Key` (`frontend lib/idempotency.js`, `AsyncButton`; server `core/idempotency.py`).
+  - Lingkup outlet fail-closed (`core/security.py`): route per-id pakai `load_scoped(coll, id, user)` (404 di luar lingkup);
+    `enforce_outlet_scope` hanya bila nilai diberikan; dataset AI menambah lingkup terakhir (`$and`). Grup = `'*'` atau
+    `outlet_ids` mencakup semua outlet aktif. Pengguna dimuat lewat `load_active_user` (nonaktif/terhapus ditolak).
+  - Koleksi uang/pajak/audit baru → `LEGAL_HOLD` di `core/collections.py` (Data Management tidak bisa hapus/impor).
+    Nomor invoice vendor → `utils/invoice_no.normalize_invoice_no` (unik per vendor). Index unik baru → `_unique_or_warn`
+    (data lama kembar dilaporkan di `INDEX_FAILURES`, tidak menggagalkan startup).
+  - Berkas: privat lewat `GET /api/uploads/{id}` (cek izin); publik hanya gambar/PDF via `core/file_safety.validate_public_file`.
+  - Gerbang audit G1–G4 (`scripts/audit_data/gates.py`, baseline `tests/audit_gates_baseline.json`) hanya boleh turun —
+    setelah memperbaiki, `python3 scripts/audit_data/gates.py --update-baseline`. Bug P1/P2 yang belum diperbaiki dicatat
+    sebagai `xfail(strict=True)` di `tests/audit_regression/`; setelah diperbaiki hapus tanda xfail-nya.
   - `id` unik otomatis untuk semua koleksi aktif & `doc_no` untuk dokumen bernomor (`core/db.py`); koleksi yang sengaja
     menyalin `id` (arsip versi) → `_ID_NOT_UNIQUE` beralasan. Umur data → `retention=` di registri (job `data_retention`),
     bukan TTL/job sendiri. Backup/pulihkan lossless lewat `services/backup_service.py` (BSON), bukan ekspor JSON.

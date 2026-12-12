@@ -238,6 +238,34 @@ Berkas disimpan di `UPLOAD_DIR` (`STORAGE_BACKEND=local`, volume `uploads` → `
 - Upload lama yang disalin ke volume (§3A) tetap terbaca lewat API; berkas di luar `aurora-erpfnb/public/` tidak lagi
   bisa dibuka lewat URL `/uploads/...`.
 
+## 4c. Update dengan perbaikan audit data P0 (Desember 2026)
+
+Update ini (audit data 2026-12-12, `docs/audit/2026-12-12-audit-data-lanjutan.md`) mengubah beberapa perilaku yang
+perlu dicek sekali setelah `install.sh`/`docker compose up -d --build`:
+
+1. **Replica set** — otomatis (§4a). Sediakan jendela 5–15 menit di luar jam operasional.
+2. **Telegram** — `TELEGRAM_WEBHOOK_SECRET` kini **wajib** bila bot Telegram dipakai; tanpa itu webhook selalu 403.
+   Isi di `.env` (lihat `deploy/env.production.example`), lalu daftarkan ulang webhook dengan secret yang sama.
+3. **Reverse proxy** — hanya `/api/*` dan `/uploads/aurora-erpfnb/public/*` yang diteruskan ke backend (§4b). Proxy
+   sendiri (nginx dsb.) yang dulu menyajikan folder upload langsung harus diubah.
+4. **Index unik baru** (mencegah dobel bayar/posting): `sc_period_outlet_live_unique`,
+   `inc_scheme_period_outlet_live_unique`, `payroll_period_outlet_live_unique`, `payroll_employee_period_unique`,
+   `pc_ref_unique`, `cv_source_live_unique`, `dep_asset_period_unique`, `gr_vendor_invoice_norm_unique`,
+   `ap_vendor_invoice_norm_unique`. Data lama yang sudah kembar **tidak** menggagalkan startup — index itu dilewati dan
+   log backend memuat `ensure_indexes: N index gagal dibuat`. Cek setelah update:
+   `docker compose logs backend | grep -i "index gagal"`. Bila ada: jalankan diagnosa (§5a) dan
+   `backend/scripts/audit_impact.py` (baca-saja) untuk melihat dokumen kembar, bereskan (batalkan salah satu), lalu
+   restart backend agar index dibuat.
+5. **Satuan tarif PPh potong** — item template Payment Run memakai **persen** (2 = 2 %); data lama dimigrasi otomatis
+   saat startup (nilai lama disimpan di `*_legacy`). Payment yang sudah dibayar tidak diubah.
+6. **Ekspor SPT PPh 21 dibekukan** (409 `SPT_PPH21_FROZEN`) sampai perhitungan TER selesai — jangan lapor dari ERP dulu.
+7. **COA & Pemetaan Akun** — akun standar yang belum ada ditambahkan otomatis saat startup; cek Finance → Pemetaan Akun
+   bahwa semua kunci terisi. Posting yang butuh akun belum dipetakan ditolak dengan pesan jelas
+   (409 `GL_MAPPING_MISSING`) sebelum ada data yang berubah.
+8. **Lingkup outlet lebih ketat** — pengguna back-office yang memegang semua toko perlu `outlet_ids` berisi semua
+   outlet aktif (atau `*`). Outlet baru → tambahkan ke daftar pengguna grup, kalau tidak dokumen tanpa outlet/toko baru
+   tidak terlihat olehnya.
+
 ## 5. Backup
 
 `install.sh` memasang backup harian `fnb-erp-backup` (cron 02:30, log `/var/log/fnb-erp-backup.log`) ke
