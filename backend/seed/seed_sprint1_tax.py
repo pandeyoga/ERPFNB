@@ -93,7 +93,7 @@ async def seed():
         # key, value, is_secret, label, description, category
         ("TAX_PPN_ENABLED", "true",  False, "PPN Aktif",          "Toggle PPN. True = aktif, False = tidak dikenakan PPN.",   "tax"),
         ("TAX_PPN_RATE",    "0.12",  False, "Tarif PPN",          "Tarif PPN desimal. Default 0.12 (12%) per Perpu 2/2024.",   "tax"),
-        ("TAX_PPH21_ENABLED", "false", False, "PPh 21 Aktif",      "Toggle PPh 21 (withholding karyawan). Aktifkan jika payroll dikerjakan di sistem.", "tax"),
+        ("TAX_PPH21_ENABLED", "true", False, "PPh 21 Aktif",       "PPh 21 karyawan dihitung di payroll (TER PP 58/2023 + Pasal 17 di masa terakhir). Matikan hanya bila PPh 21 dihitung di luar sistem.", "tax"),
         ("TAX_PPH21_METHOD",  "gross",  False, "Metode PPh 21",    "gross = pajak ditanggung karyawan; gross_up = pajak ditanggung perusahaan.", "tax"),
         ("TAX_PPH23_ENABLED", "false", False, "PPh 23 Aktif",      "Toggle PPh 23 (withholding jasa vendor).",                 "tax"),
         ("TAX_PPH23_RATE",    "0.02",  False, "Tarif PPh 23 Default", "Tarif default PPh 23. Default 0.02 (2%) untuk jasa.",   "tax"),

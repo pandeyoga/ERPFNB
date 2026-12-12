@@ -8,7 +8,8 @@ from core.audit import log as audit_log
 from core.scope import outlet_condition, and_outlet_scope
 from core.db import get_db, serialize
 from core.exceptions import NotFoundError, ValidationError
-from services.hr_constants import _calc_bpjs, _calc_pph21, _now, PTKP_BY_STATUS
+from services._pph21 import engine as pph_engine
+from services.hr_constants import _calc_bpjs, _now, PTKP_BY_STATUS
 
 STANDARD_COMPONENTS = [
     {"code": "TUNJ_JABATAN",   "name": "Tunjangan Jabatan",    "amount": 0.0},
@@ -19,6 +20,16 @@ STANDARD_COMPONENTS = [
 PTKP_OPTIONS = list(PTKP_BY_STATUS.keys())
 LEGACY_EMPLOYEE_SALARY_FIELDS = ("basic_salary", "gross_salary", "salary")
 PAYROLL_EMPLOYEE_STATUSES = ["active", "leave"]
+
+
+def _ter_preview(fixed_pay: float, bpjs: dict, ptkp_status: str) -> float:
+    """Perkiraan PPh 21 bulan biasa (TER PP 58/2023) dari gaji tetap + premi BPJS pemberi kerja (L-03). Desember /
+    bulan keluar dihitung ulang setahun di payroll — angka ini hanya pratinjau."""
+    try:
+        bruto = pph_engine.bruto_with_bpjs(fixed_pay, bpjs.get("detail"))
+        return float(pph_engine.monthly_ter(bruto, ptkp_status)["pph21"])
+    except ValueError:
+        return 0.0
 
 
 def standard_components() -> list[dict]:
@@ -117,13 +128,13 @@ async def list_salary_masters(outlet_id: str | None = None, per_page: int = 100,
         sm = sm_map.get(emp["id"])
         s = _summary(sm)
         bpjs = _calc_bpjs(s["total_fixed_pay"], s["bpjs_enrolled"])
-        pph21_detail = _calc_pph21(s["total_fixed_pay"], s["ptkp_status"])
+        pph21_monthly = _ter_preview(s["total_fixed_pay"], bpjs, s["ptkp_status"])
         result.append({
             "employee_id": emp["id"], "employee_name": emp.get("full_name"),
             "employee_code": emp.get("code"), "outlet_id": emp.get("outlet_id"),
             "position": emp.get("position"), "employee_status": emp.get("status"),
             **s, "bpjs_employee": bpjs["employee"], "bpjs_employer": bpjs["employer"],
-            "pph21_monthly": pph21_detail["monthly_tax"],
+            "pph21_monthly": pph21_monthly,
             "npwp": (sm or {}).get("npwp") or emp.get("npwp", ""),
         })
     return result

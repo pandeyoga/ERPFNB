@@ -147,10 +147,13 @@ async def post_for_payroll(payroll: dict, *, user_id: str) -> Optional[dict]:
         bpjs_pay = await gl_mapping.resolve_or("bpjs_payable", "accrued_expenses")
         lines.append({"coa_id": bpjs_pay, "dr": 0, "cr": round(bpjs_emp + bpjs_er, 2),
                       "memo": "Utang BPJS (karyawan + perusahaan)"})
-    if total_pph21 > 0:
+    if total_pph21:
+        # P1-2 (L-03): masa pajak terakhir (Desember/keluar) bisa NEGATIF = lebih potong dikembalikan ke karyawan
+        # (PMK 168/2023 Lampiran I.2) → mengurangi Utang PPh 21 (Dr) dan menambah gaji bersih.
         pph21_acc = await gl_mapping.resolve("withholding_pph21")
-        lines.append({"coa_id": pph21_acc, "dr": 0, "cr": total_pph21,
-                      "memo": "PPh 21 withheld \u2014 payable ke DJP"})
+        lines.append({"coa_id": pph21_acc, "dr": round(max(-total_pph21, 0), 2), "cr": round(max(total_pph21, 0), 2),
+                      "memo": "PPh 21 withheld \u2014 payable ke DJP" if total_pph21 > 0
+                      else "PPh 21 lebih potong dikembalikan ke karyawan (masa pajak terakhir)"})
     if advance_repay > 0:
         ea_acc = await gl_mapping.resolve("employee_advance_receivable")
         lines.append({

@@ -42,7 +42,7 @@ function PPh21Calculator() {
   return (
     <div className="glass-card p-4 space-y-3" data-testid="pph21-calculator">
       <h3 className="text-sm md:text-base font-semibold flex items-center gap-2">
-        <Calculator className="h-4 w-4 text-violet-700 dark:text-violet-300" /> Kalkulator PPh 21 (Preview)
+        <Calculator className="h-4 w-4 text-violet-700 dark:text-violet-300" /> Kalkulator PPh 21 (TER)
       </h3>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div className="space-y-1">
@@ -68,20 +68,26 @@ function PPh21Calculator() {
         Hitung
       </Button>
       {result && (
-        <div className="grid grid-cols-2 md:grid-cols-3 gap-2 pt-3 border-t border-border/50">
-          {[
-            ["Bruto tahunan",    fmtRp(result.annual_gross)],
-            ["PTKP",             fmtRp(result.ptkp_annual)],
-            ["PKP (kena pajak)", fmtRp(result.annual_pkp)],
-            ["PPh 21 tahunan",   fmtRp(result.annual_tax)],
-            ["PPh 21 / bulan",   fmtRp(result.monthly_tax)],
-            ["Tarif efektif",    `${result.effective_rate}%`],
-          ].map(([k, v]) => (
-            <div key={k} className="text-sm">
-              <div className="text-xs text-muted-foreground">{k}</div>
-              <div className="font-semibold tabular-nums">{v}</div>
-            </div>
-          ))}
+        <div className="pt-3 border-t border-border/50 space-y-2">
+          <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
+            {[
+              ["Tarif TER",                  `Kategori ${result.ter_category} · ${result.ter_rate_pct}%`],
+              ["PPh 21 / bulan (Jan–Nov)",   fmtRp(result.monthly_tax)],
+              ["PPh 21 Desember",            fmtRp(result.december_tax)],
+              ["Bruto setahun",              fmtRp(result.annual_gross)],
+              ["PKP setahun",                fmtRp(result.annual_pkp)],
+              ["PPh 21 setahun (Pasal 17)",  fmtRp(result.annual_tax)],
+            ].map(([k, v]) => (
+              <div key={k} className="text-sm">
+                <div className="text-xs text-muted-foreground">{k}</div>
+                <div className="font-semibold tabular-nums">{v}</div>
+              </div>
+            ))}
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Gaji tetap 12 bulan, tanpa iuran pensiun/zakat. Desember = PPh 21 setahun − PPh 21 Januari–November
+            (negatif = lebih potong dikembalikan). Perlu verifikasi konsultan pajak.
+          </p>
         </div>
       )}
     </div>

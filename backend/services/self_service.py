@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from core.audit import log as audit_log
+from core.claims import claim_transition
 from core.db import get_db, serialize
 from core.exceptions import ForbiddenError, NotFoundError, ValidationError
 from core.security import ensure_doc_scope
@@ -224,10 +225,13 @@ async def decide_overtime(oid: str, *, user: dict, approve: bool, note: str | No
     if not approve and not (note or "").strip():
         raise ValidationError("Alasan penolakan wajib diisi", field="note")
     status = "approved" if approve else "rejected"
-    await db.overtime_requests.update_one({"id": oid}, {"$set": {"status": status, "decided_by": user["id"],
-                                                                 "decided_at": _now(), "decision_note": note, "updated_at": _now()}})
+    # S-08 / P1-2: lembur disetujui = komponen payroll → transisi atomik (dua manajer/klik ganda → satu keputusan)
+    doc = await claim_transition("overtime_requests", oid, "submitted", status, set_fields={
+        "decided_by": user["id"], "decided_at": _now(), "decision_note": note},
+        message="Pengajuan lembur sudah diputuskan pengguna lain — muat ulang daftar")
     await audit_log(user_id=user["id"], entity_type="overtime", entity_id=oid, action=status)
-    return serialize(await db.overtime_requests.find_one({"id": oid}, {"_id": 0}))
+    doc.pop("_id", None)
+    return serialize(doc)
 
 
 async def overtime_summary(period: str, *, outlet_ids: list[str] | None = None) -> list[dict]:
@@ -239,6 +243,47 @@ async def overtime_summary(period: str, *, outlet_ids: list[str] | None = None) 
         e["jam"] = round(e["jam"] + r["hours"], 2)
         e["jumlah"] += 1
     return sorted(out.values(), key=lambda x: -x["jam"])
+
+
+# ---------------- lembur → payroll (S-08 / KP-08, P1-2) ----------------
+# Lembur yang DISETUJUI manajer toko berlingkup dibayar lewat payroll (keputusan pemilik). Payroll mengambil lembur
+# disetujui yang belum dibayar (`payroll_cycle_id` kosong) bertanggal ≤ akhir periode, menguncinya ke siklus secara
+# atomik (sekali saja), melepasnya bila payroll dibatalkan, dan menandai lunas saat payroll diposting.
+
+async def overtime_for_payroll(employee_ids: list[str], *, until_date: str) -> list[dict]:
+    """Lembur disetujui & belum terkunci ke payroll mana pun, tanggal ≤ `until_date` (catch-up bulan lalu ikut)."""
+    if not employee_ids:
+        return []
+    q = {"deleted_at": None, "status": "approved", "employee_id": {"$in": list(employee_ids)},
+         "payroll_cycle_id": None, "date": {"$lte": until_date}}
+    rows = await get_db().overtime_requests.find(q, {"_id": 0}).sort([("date", 1), ("start_time", 1)]).to_list(None)
+    return [serialize(r) for r in rows]
+
+
+async def claim_overtime_for_payroll(ids: list[str], *, cycle_id: str, period: str) -> int:
+    """Kunci lembur ke siklus payroll — hanya yang masih bebas (compare-and-set). Return jumlah yang terkunci."""
+    if not ids:
+        return 0
+    res = await get_db().overtime_requests.update_many(
+        {"id": {"$in": list(ids)}, "status": "approved", "payroll_cycle_id": None, "deleted_at": None},
+        {"$set": {"payroll_cycle_id": cycle_id, "payroll_period": period, "updated_at": _now()}})
+    return res.modified_count
+
+
+async def release_overtime_for_payroll(cycle_id: str) -> int:
+    """Payroll dibatalkan → lembur yang belum dibayar kembali bebas (bisa masuk payroll berikutnya)."""
+    res = await get_db().overtime_requests.update_many(
+        {"payroll_cycle_id": cycle_id, "paid_in_payroll": {"$ne": True}},
+        {"$set": {"payroll_cycle_id": None, "payroll_period": None, "updated_at": _now()}})
+    return res.modified_count
+
+
+async def mark_overtime_paid(cycle_id: str) -> int:
+    """Payroll diposting → lembur siklus itu ditandai dibayar (di dalam transaksi posting)."""
+    res = await get_db().overtime_requests.update_many(
+        {"payroll_cycle_id": cycle_id, "paid_in_payroll": {"$ne": True}},
+        {"$set": {"paid_in_payroll": True, "paid_at": _now(), "updated_at": _now()}})
+    return res.modified_count
 
 
 # ---------------- slip gaji ----------------
