@@ -171,3 +171,29 @@ async def preview_tax_settlement(period: str) -> dict:
                   else "Tidak ada PPN to settle (nilai terlalu kecil)")
         ),
     }
+
+
+async def settlement_drift(*, tolerance: float = 1.0) -> dict:
+    """L-44 / E-34 (A1-17): settlement PPN yang sudah basi — mutasi PPN Keluaran/Masukan periode itu (di luar settlement)
+    berbeda dari nominal yang di-settle, mis. jurnal diposting setelah periode dibuka ulang lalu ditutup lagi (close
+    memakai JE settlement lama). Dibaca job data_invariants (P1-9); perbaikannya tetap lewat modul periode/pajak."""
+    db = get_db()
+    acc = await _resolve_vat_accounts()
+    if not acc:
+        return {"checked": 0, "stale": [], "note": "pemetaan akun PPN belum lengkap"}
+    stale: list[dict] = []
+    checked = 0
+    async for je in db.journal_entries.find({"source_type": "tax_settlement", "deleted_at": None, "status": "posted"},
+                                            {"_id": 0, "id": 1, "doc_no": 1, "source_id": 1, "period": 1, "lines": 1}):
+        period = je.get("source_id") or je.get("period")
+        if not period:
+            continue
+        checked += 1
+        settled_out = sum(float(ln.get("dr") or 0) for ln in je.get("lines") or [] if ln.get("coa_id") == acc["output_vat"])
+        settled_in = sum(float(ln.get("cr") or 0) for ln in je.get("lines") or [] if ln.get("coa_id") == acc["input_vat"])
+        cur_out, cur_in = await _ppn_out_for_period(db, period), await _ppn_in_for_period(db, period)
+        if abs(cur_out - settled_out) > tolerance or abs(cur_in - settled_in) > tolerance:
+            stale.append({"period": period, "settlement": je.get("doc_no") or je.get("id"),
+                          "ppn_out_now": round(cur_out, 2), "ppn_out_settled": round(settled_out, 2),
+                          "ppn_in_now": round(cur_in, 2), "ppn_in_settled": round(settled_in, 2)})
+    return {"checked": checked, "stale": stale}

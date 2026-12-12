@@ -18,6 +18,21 @@ async def get_metrics(_: dict = Depends(require_perm("system.metrics.read"))):
     return ok_envelope(await metrics_service.collect_metrics())
 
 
+# ----- OUTBOX (P1-13 / L-33) -----
+@router.post("/outbox/{entry_id}/retry")
+async def retry_outbox_entry(entry_id: str, user: dict = Depends(require_perm("system.scheduler.manage"))):
+    """Kirim ulang efek samping dead-letter (outbox): kembali ke antrean, percobaan dihitung dari nol."""
+    from core import outbox
+    from core.audit import log as audit_log
+    entry = await outbox.retry_dead(entry_id)
+    if not entry:
+        raise NotFoundError("Entri outbox dead-letter tidak ditemukan")
+    await audit_log(user_id=user["id"], entity_type="outbox", entity_id=entry_id, action="outbox.retry",
+                    after={"kind": entry.get("kind"), "key": entry.get("key")})
+    await outbox.flush([entry["key"]])
+    return ok_envelope({"id": entry_id, "status": "requeued"})
+
+
 # ----- LOGS -----
 @router.get("/logs/recent")
 async def get_logs(

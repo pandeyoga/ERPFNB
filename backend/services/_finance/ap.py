@@ -112,3 +112,18 @@ async def ap_aging(*, as_of: Optional[str] = None) -> dict:
         "vendor_count": len(rows),
         "source": "ap_ledgers",  # dokumen audit trail
     }
+
+
+async def ap_subledger_balance() -> dict:
+    """Saldo buku pembantu hutang = Σ `balance` seluruh ap_ledgers hidup (definisi sama dengan kueri produksi E-37 di
+    scripts/audit_impact.py). Pembanding akun kontrol GL `accounts_payable` di job data_invariants (P1-9 / L-25)."""
+    total, n, negative = 0.0, 0, 0
+    async for ap in get_db().ap_ledgers.find({"deleted_at": None}, {"_id": 0, "balance": 1}):
+        n += 1
+        try:
+            bal = float(ap.get("balance") or 0)
+        except (TypeError, ValueError):
+            bal = 0.0
+        total += bal
+        negative += bal < -0.01
+    return {"balance": round(total, 2), "documents": n, "negative": negative}

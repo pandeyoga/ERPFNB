@@ -163,3 +163,22 @@ async def reconciliation_report(period: str) -> dict:
         "receipts_received": round(received, 2),
         "closing_balance": round(closing, 2),
     }
+
+
+# Status invoice yang belum/tidak pernah dijurnal ke piutang (draft) atau sudah dibatalkan — dikecualikan dari subledger.
+SUBLEDGER_EXCLUDED_STATUSES = ("draft", "cancelled", "void")
+
+
+async def ar_subledger_balance() -> dict:
+    """Saldo buku pembantu piutang = Σ `outstanding` invoice selain draft/cancelled/void (definisi sama dengan kueri
+    produksi E-35 di scripts/audit_impact.py). Pembanding akun kontrol GL `ar_receivable` di job data_invariants
+    (audit data 2026-12-12 P1-9 / L-25). Dibaca di Python agar `outstanding` bertipe string tetap terhitung."""
+    total, n = 0.0, 0
+    async for inv in get_db().ar_invoices.find(
+            {"deleted_at": None, "status": {"$nin": list(SUBLEDGER_EXCLUDED_STATUSES)}}, {"_id": 0, "outstanding": 1}):
+        n += 1
+        try:
+            total += float(inv.get("outstanding") or 0)
+        except (TypeError, ValueError):
+            pass
+    return {"balance": round(total, 2), "documents": n}
