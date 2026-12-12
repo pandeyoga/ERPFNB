@@ -1,13 +1,5 @@
-/** DeleteTab — dangerous delete/truncate operations. */
-/**
- * DataManagement.jsx — Import / Export / Delete System Data
- * Accessible at: /admin/data-management
- * Features:
- *   - Export: select collections by category or individually → JSON / XLSX / ZIP
- *   - Import: upload JSON file → single collection or full backup restore
- *   - Delete: granular delete by category with confirmation phrase
- *   - Preview: view first N records of any collection
- */
+/** DeleteTab — dangerous delete/truncate operations (per kategori, dengan frasa konfirmasi).
+ * Sebelum menghapus: Backup lengkap di tab Backup & Pulihkan (BackupTab). */
 import { useState, useEffect, useRef, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -80,7 +72,7 @@ function DeleteTab({ collections, onSuccess }) {
         <div>
           <p className="text-sm font-medium text-destructive">Perhatian: Operasi Tidak Dapat Dibatalkan</p>
           <p className="text-sm text-destructive mt-1">
-            Data yang dihapus tidak dapat dikembalikan. Pastikan sudah melakukan <strong>export backup</strong> sebelum menghapus.
+            Data yang dihapus tidak dapat dikembalikan. Pastikan sudah membuat <strong>Backup lengkap</strong> (tab Backup &amp; Pulihkan) sebelum menghapus.
             Users, Roles, dan System Settings tidak akan dihapus.
           </p>
         </div>

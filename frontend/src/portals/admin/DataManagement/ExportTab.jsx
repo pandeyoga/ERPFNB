@@ -1,12 +1,7 @@
-/** ExportTab — bulk export/download collections. */
-/**
- * DataManagement.jsx — Import / Export / Delete System Data
- * Accessible at: /admin/data-management
- * Features:
- *   - Export: select collections by category or individually → JSON / XLSX / ZIP
- *   - Import: upload JSON file → single collection or full backup restore
- *   - Delete: granular delete by category with confirmation phrase
- *   - Preview: view first N records of any collection
+/** ExportTab — ekspor koleksi ke JSON / XLSX / ZIP untuk ANALISIS & olah data.
+ *
+ * Bukan backup: tanggal, ObjectId & Decimal128 menjadi teks dan _id dibuang. Backup lengkap yang bisa dipulihkan
+ * utuh ada di tab Backup & Pulihkan (BackupTab).
  */
 import { useState, useEffect, useRef, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
@@ -20,6 +15,7 @@ import { useAuth } from "@/lib/auth";
 import api from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import DataTable from "@/components/shared/DataTable";
+import { InlineHelp } from "@/components/shared/InlineHelp";
 
 // \u2500\u2500 Category config (mirrors backend) \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
 import { CATEGORY_ICONS, CATEGORY_COLORS, BADGE_COLORS } from "./constants";
@@ -79,7 +75,7 @@ function ExportTab({ collections }) {
     const blob = await response.blob();
     const contentDisposition = response.headers.get("content-disposition") || "";
     const filenameMatch = contentDisposition.match(/filename="(.+?)"/);
-    const filename = filenameMatch ? filenameMatch[1] : `aurora_export.${format === "xlsx" ? "xlsx" : format === "zip_json" ? "zip" : "json"}`;
+    const filename = filenameMatch ? filenameMatch[1] : `fnb-export.${format === "xlsx" ? "xlsx" : format === "zip_json" ? "zip" : "json"}`;
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -281,7 +277,15 @@ function ExportTab({ collections }) {
           <h3 className="text-sm md:text-base font-semibold flex items-center gap-2">
             <Download className="w-4 h-4" />
             Opsi Ekspor
+            <InlineHelp
+              title="Ekspor untuk analisis"
+              content={"Ekspor JSON/Excel untuk **analisis & olah data**, bukan backup.\n• Tanggal, ID (ObjectId) & nominal Decimal128 menjadi teks; _id tidak ikut.\n• Untuk backup yang bisa dipulihkan utuh: tab **Backup & Pulihkan**."}
+              placement="bottom-end"
+            />
           </h3>
+          <p className="text-xs text-muted-foreground" data-testid="export-purpose-note">
+            Untuk analisis & olah data — bukan backup. Backup lengkap ada di tab Backup & Pulihkan.
+          </p>
 
           <div className="space-y-2">
             <p className="text-xs font-medium text-muted-foreground">Format File</p>
@@ -358,7 +362,7 @@ function ExportTab({ collections }) {
           <h3 className="text-sm md:text-base font-semibold">Ekspor Cepat</h3>
           <div className="space-y-2">
             {[
-              { id: "full", label: "Ekspor semua data (JSON)", collections: ["all"], format: "zip_json" },
+              { id: "full", label: "Semua data (ZIP JSON, analisis)", collections: ["all"], format: "zip_json" },
               { id: "master", label: "Master Data Only", collections: Object.values(collections?.categories?.master?.collections || []).map(c => c.name), format: "json" },
               { id: "finance", label: "Finance Data", collections: Object.values(collections?.categories?.finance?.collections || []).map(c => c.name), format: "xlsx" },
               { id: "outlet", label: "Outlet Data", collections: Object.values(collections?.categories?.outlet?.collections || []).map(c => c.name), format: "json" },

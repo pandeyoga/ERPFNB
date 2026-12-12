@@ -1,10 +1,12 @@
 /** DataManagement/index.jsx — orchestrator, imports sub-components. */
 /**
- * DataManagement.jsx — Import / Export / Delete System Data
- * Accessible at: /admin/data-management
+ * DataManagement.jsx — Backup & Pulihkan / Ekspor / Impor / Hapus data sistem
+ * Accessible at: /admin/operations/data-management
  * Features:
- *   - Export: select collections by category or individually → JSON / XLSX / ZIP
- *   - Import: upload JSON file → single collection or full backup restore
+ *   - Backup & Pulihkan: backup lengkap .tar.gz (BSON, format mongodump — lossless) + pemulihan dengan konfirmasi
+ *     ketik & backup otomatis sebelum pemulihan (services/backup_service.py)
+ *   - Export: pilih koleksi → JSON / XLSX / ZIP untuk ANALISIS (bukan backup: tanggal & ID menjadi teks)
+ *   - Import: upload JSON → satu koleksi (olah/muat data)
  *   - Delete: granular delete by category with confirmation phrase
  *   - Preview: view first N records of any collection
  */
@@ -22,11 +24,12 @@ import { TABS } from "./constants";
 import ExportTab from "./ExportTab";
 import ImportTab from "./ImportTab";
 import DeleteTab from "./DeleteTab";
+import BackupTab from "./BackupTab";
 
 /** embedded=true saat dirender di hub Monitoring (/admin/operations/data-management):
  *  tanpa PageHeader karena judul halaman sudah dari hub. */
 export default function DataManagement({ embedded = false }) {
-  const [activeTab, setActiveTab] = useState("export");
+  const [activeTab, setActiveTab] = useState("backup");
   const [collections, setCollections] = useState(null);
   const [loading, setLoading] = useState(true);
 
@@ -44,7 +47,7 @@ export default function DataManagement({ embedded = false }) {
 
   useEffect(() => { loadCollections(); }, [loadCollections]);
 
-  const intro = "Backup, restore, dan kelola seluruh data sistem FnB Group ERP.";
+  const intro = "Backup & pulihkan database, ekspor/impor data untuk analisis, dan hapus data.";
   const refreshBtn = (
     <Button variant="outline" onClick={loadCollections} disabled={loading} data-testid="dm-refresh">
       <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
@@ -100,6 +103,7 @@ export default function DataManagement({ embedded = false }) {
               exit={{ opacity: 0, y: -8 }}
               transition={{ duration: 0.15 }}
             >
+              {activeTab === "backup" && <BackupTab onRestored={loadCollections} />}
               {activeTab === "export" && <ExportTab collections={collections} />}
               {activeTab === "import" && <ImportTab collections={collections} onSuccess={loadCollections} />}
               {activeTab === "delete" && <DeleteTab collections={collections} onSuccess={loadCollections} />}

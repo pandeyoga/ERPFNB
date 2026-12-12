@@ -9,7 +9,6 @@ from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pymongo.errors import DuplicateKeyError
@@ -21,7 +20,8 @@ load_dotenv(ROOT_DIR / ".env")
 from core.db import close_db, init_db  # noqa: E402
 from core.exceptions import AuroraException, error_envelope  # noqa: E402
 from core.logging_config import configure_logging, get_db_sink  # noqa: E402
-from core.middleware import RateLimitMiddleware, RequestIDMiddleware, SecurityHeadersMiddleware  # noqa: E402
+from core.middleware import (RateLimitMiddleware, RequestIDMiddleware, SecurityHeadersMiddleware,  # noqa: E402
+                             SelectiveGZipMiddleware)
 from core.rate_limiter import limiter as rate_limiter  # noqa: E402
 from core.scope import brand_scope  # noqa: E402
 
@@ -184,8 +184,8 @@ if os.environ.get("RATE_LIMIT_ENABLED", "true").lower() == "true":
 app.add_middleware(RequestIDMiddleware)
 # A8 fix: SEC-003 — Security headers (X-Frame-Options, CSP, HSTS, etc.)
 app.add_middleware(SecurityHeadersMiddleware)
-# GZip compression for API responses (min 1KB — saves ~60-80% on JSON payloads)
-app.add_middleware(GZipMiddleware, minimum_size=1024)
+# GZip compression for API responses (min 1KB — saves ~60-80% on JSON payloads); unduhan backup .tar.gz dilewati
+app.add_middleware(SelectiveGZipMiddleware, minimum_size=1024)
 
 
 # ── Trailing-slash guard ────────────────────────────────────────────────────

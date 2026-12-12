@@ -1,7 +1,7 @@
 /** DataManagement/constants.js — shared constants for DataManagement portal. */
 
 import {
-  Database, Upload, Trash2, Download, BarChart2, FileText,
+  Database, Upload, Trash2, Download, BarChart2, FileText, ArchiveRestore,
   Package, Users, DollarSign, BarChart3, ShoppingCart, Box as BoxIcon, Globe, Settings,
 } from "lucide-react";
 
@@ -42,7 +42,9 @@ const BADGE_COLORS = {
 };
 
 // \u2500\u2500 Tab \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
+// Backup & Pulihkan = jalur LOSSLESS (BSON/mongodump); Ekspor/Impor JSON hanya untuk analisis & olah data.
 const TABS = [
+  { id: "backup", label: "Backup & Pulihkan", icon: ArchiveRestore },
   { id: "export", label: "Ekspor data", icon: Download },
   { id: "import", label: "Impor data", icon: Upload },
   { id: "delete", label: "Hapus data", icon: Trash2 },

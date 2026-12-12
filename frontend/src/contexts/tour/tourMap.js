@@ -262,7 +262,7 @@ const tourMetadata = {
   "admin-loyalty-rewards": { title: "Loyalty Rewards Catalog", description: "Kelola katalog rewards program" },
   "admin-configuration": { title: "Business Rules Configuration", description: "Atur parameter bisnis per outlet" },
   "admin-report-schedules": { title: "Laporan Terjadwal", description: "Atur laporan otomatis via Email/WhatsApp/Telegram" },
-  "admin-data-management": { title: "Manajemen Data", description: "Export, import, dan hapus data dalam jumlah besar" },
+  "admin-data-management": { title: "Manajemen Data", description: "Backup & pulihkan database, ekspor/impor untuk analisis, dan hapus data" },
   "admin-smart-seo": { title: "Smart SEO AI", description: "Optimalkan SEO website dengan bantuan AI" },
   "admin-integrations": { title: "Integrations", description: "Konfigurasi API key (LLM, Email, WhatsApp, dll)" },
   "admin-audit-log": { title: "Audit Log", description: "Lacak semua aktivitas user di sistem" },
