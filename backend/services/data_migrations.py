@@ -183,6 +183,18 @@ async def backfill_invoice_no_norm(db) -> dict:
     return res
 
 
+async def backfill_ar_invoice_no_norm(db) -> int:
+    """L-36 / A1-23 (E-39): isi `ar_invoices.invoice_no_norm` data lama (idempoten; SEBELUM index unik dibuat)."""
+    n = 0
+    async for d in db.ar_invoices.find({"invoice_no": {"$type": "string", "$ne": ""}},
+                                       {"id": 1, "invoice_no": 1, "invoice_no_norm": 1}):
+        norm = normalize_invoice_no(d.get("invoice_no"))
+        if d.get("invoice_no_norm") != norm:
+            await db.ar_invoices.update_one({"_id": d["_id"]}, {"$set": {"invoice_no_norm": norm}})
+            n += 1
+    return n
+
+
 async def duplicate_groups(db, coll: str, statuses: list[str]) -> list[dict]:
     """Kelompok (vendor, nomor ternormalisasi) kembar di dokumen aktif — dilaporkan, TIDAK digabung otomatis."""
     groups: dict[tuple, list[str]] = {}

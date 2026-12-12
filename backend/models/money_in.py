@@ -1,0 +1,596 @@
+"""Model body route uang — validasi di batas sistem (P1-10; audit data 2026-12-12 L-37, L-38, L-39, S-21, S-22).
+
+Dulu route uang menerima `payload: dict` mentah:
+- L-39 / R4-24 (E-63, E-44, E-46): qty 0/negatif/1e12 diterima (AR invoice ber-qty negatif = credit note terselubung);
+- L-38 / R6-06 (E-61): nominal teks/NaN/Infinity lolos ke `float()` lalu tersimpan; `$sum` mengabaikan teks;
+- L-37 / R4-22 (E-59, E-60): tanggal "2026-13-45" / "1-1-2026" tersimpan lalu periode (`date[:7]`) salah;
+- S-21 / R6-03 (E-47): field tak dikenal ikut tersimpan / diteruskan ke `$set` (mass assignment);
+- S-22 sisa: nilai objek (operator `{"$ne": ...}`) di field teks/id ikut ke filter Mongo.
+
+Aturan semua model di sini (satu tempat, dipakai ulang per route):
+- Field tak dikenal → 422 (`extra="forbid"`): hanya field daftar-putih yang diteruskan ke service. Sub-objek buatan
+  server (mis. `reference` usulan jurnal AI) memakai `extra="ignore"` (dibuang, tidak disimpan).
+- Nominal: angka hingga (bukan teks/boolean/NaN/Infinity), 0 ≤ x ≤ `MONEY_MAX`, dibulatkan ke 2 desimal (sen) — aturan
+  pembulatan yang sama dengan service (`round(x, 2)`); nominal wajib-positif yang menjadi 0 setelah dibulatkan ditolak.
+- Qty: > 0 dan ≤ `QTY_MAX` (dokumen koreksi memakai jalurnya sendiri: credit/debit note, penyesuaian stok, retur GR).
+  Pengecualian eksplisit: qty diterima/ditolak GR & qty diterima transfer boleh 0 (seluruh barang ditolak / susut).
+- Tanggal: teks `YYYY-MM-DD` yang ada di kalender (tanggal bisnis WIB). Kosong = default service = hari ini WIB
+  (`core.clock`). Timestamp hanya untuk field yang memang tenggat waktu (`dp_deadline`).
+- Enum: kosakata yang sudah ada di model/service (status DP, metode bayar, jenis nota, arah voucher, ...).
+- Teks/id dibatasi panjangnya; objek/array di field teks/id → 422 (`strict`).
+- `to_payload()` = dict untuk service: hanya field yang dikirim klien (`exclude_unset`) dan bukan null — default service
+  (`payload.get(k, default)`) tetap berlaku, null tidak menimpa apa pun.
+
+Galat 422 memakai amplop standar (`server.py` → `core.exceptions.pydantic_errors`): `field` + pesan Bahasa Indonesia.
+Frontend terkait (payload dicek agar tetap lolos): ARInvoiceDialogs, CreditNotes, GRForm, PaymentForm/PaymentDetail,
+PaymentRunList, ManualJournalForm/ReceiptJournalDialog/CloseAssistantCard, CashVouchers, FundTransfers, PettyCashList,
+UrgentPurchaseList, AdvancesList, MyRequests, VoucherList, StockTransfers/TransferList/TransferDetail/UsageAnalysisPage,
+DepositPanel, UpdateBalanceModal.
+"""
+import re
+from datetime import date, datetime
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Annotated, Literal, Optional
+
+from pydantic import (AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints,
+                      model_validator)
+from pydantic_core import PydanticCustomError
+
+from models.reservation import DEPOSIT_STATUSES, DP_PAYMENT_METHODS
+
+MONEY_MAX = 10_000_000_000_000.0   # Rp 10 triliun per dokumen/baris — di atas ini pasti salah ketik (sen tetap presisi)
+QTY_MAX = 1_000_000_000.0          # 1 miliar satuan dasar (gram/ml/pcs) per baris — L-39: 1e12 dulu diterima
+YEAR_MIN, YEAR_MAX = 2000, 2100
+
+_DATE_RX = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_SEN = Decimal("0.01")
+
+
+# ───────────────────────────── tipe dasar ─────────────────────────────
+
+def _sen(v: float) -> float:
+    """Bulatkan ke sen HALF_UP dari representasi desimal — sama dengan buku besar (`_journal._common._to_sen`):
+    1000.005 → 1000.01 (bukan 1000.0 seperti `round()` biner)."""
+    return float(Decimal(repr(v)).quantize(_SEN, rounding=ROUND_HALF_UP)) + 0.0   # + 0.0: -0.0 → 0.0
+
+
+def _sen_positive(v: float) -> float:
+    v = _sen(v)
+    if v <= 0:
+        raise PydanticCustomError("greater_than", "Nominal minimal Rp 0,01", {"gt": 0})
+    return v
+
+
+_NUM = dict(strict=True, allow_inf_nan=False)
+
+Money = Annotated[float, Field(ge=0, le=MONEY_MAX, **_NUM), AfterValidator(_sen)]
+PosMoney = Annotated[float, Field(gt=0, le=MONEY_MAX, **_NUM), AfterValidator(_sen_positive)]
+Qty = Annotated[float, Field(gt=0, le=QTY_MAX, **_NUM)]
+NonNegQty = Annotated[float, Field(ge=0, le=QTY_MAX, **_NUM)]
+Rate = Annotated[float, Field(ge=0, le=1, **_NUM, description="Pecahan 0–1 (0.11 = 11%)")]
+Percent = Annotated[float, Field(ge=0, le=100, **_NUM, description="Persen 0–100 (2 = 2%)")]
+Days = Annotated[int, Field(strict=True, ge=0, le=3650)]
+Index = Annotated[int, Field(strict=True, ge=0, le=100_000)]
+
+Id = Annotated[str, StringConstraints(strict=True, strip_whitespace=True, max_length=100)]
+ReqId = Annotated[str, StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=100)]
+Short = Annotated[str, StringConstraints(strict=True, strip_whitespace=True, max_length=200)]
+Text = Annotated[str, StringConstraints(strict=True, strip_whitespace=True, max_length=2000)]
+ReqText = Annotated[str, StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=2000)]
+Url = Annotated[str, StringConstraints(strict=True, strip_whitespace=True, max_length=1000)]
+IdemKey = Annotated[str, StringConstraints(strict=True, strip_whitespace=True, max_length=200)]
+
+
+def _code(v):
+    """Nomor/kode dokumen (invoice, referensi, struk): teks; angka bulat diterima sebagai teks (OCR/klien lama)."""
+    if isinstance(v, int) and not isinstance(v, bool):
+        return str(v)
+    return v
+
+
+Code = Annotated[str, BeforeValidator(_code), StringConstraints(strict=True, strip_whitespace=True, max_length=100)]
+
+
+def _parse_date(v, *, required: bool):
+    if v is None or (isinstance(v, str) and not v.strip()):
+        if required:
+            raise PydanticCustomError("missing", "Tanggal wajib diisi (YYYY-MM-DD)")
+        return None
+    if not isinstance(v, str):
+        raise PydanticCustomError("date_type", "Tanggal harus teks berformat YYYY-MM-DD")
+    s = v.strip()
+    if not _DATE_RX.match(s):
+        raise PydanticCustomError("date_format", "Tanggal harus berformat YYYY-MM-DD (mis. 2026-12-31), bukan {value}",
+                                  {"value": s[:40]})
+    try:
+        d = date.fromisoformat(s)
+    except ValueError:
+        raise PydanticCustomError("date_invalid", "Tanggal {value} tidak ada di kalender", {"value": s})
+    if not YEAR_MIN <= d.year <= YEAR_MAX:
+        raise PydanticCustomError("date_range", "Tahun {year} di luar rentang wajar ({lo}–{hi})",
+                                  {"year": d.year, "lo": YEAR_MIN, "hi": YEAR_MAX})
+    return s
+
+
+def _parse_deadline(v):
+    """Tenggat (DP): tanggal `YYYY-MM-DD` atau timestamp ISO 8601 lengkap."""
+    if v is None or (isinstance(v, str) and not v.strip()):
+        return None
+    if isinstance(v, str) and len(v.strip()) > 10:
+        s = v.strip()
+        try:
+            dt = datetime.fromisoformat(s[:-1] + "+00:00" if s.endswith(("Z", "z")) else s)
+        except ValueError:
+            raise PydanticCustomError("date_format", "Tenggat harus tanggal YYYY-MM-DD atau timestamp ISO 8601")
+        if not YEAR_MIN <= dt.year <= YEAR_MAX:
+            raise PydanticCustomError("date_range", "Tahun {year} di luar rentang wajar ({lo}–{hi})",
+                                      {"year": dt.year, "lo": YEAR_MIN, "hi": YEAR_MAX})
+        return s
+    return _parse_date(v, required=False)
+
+
+IsoDate = Annotated[str, BeforeValidator(lambda v: _parse_date(v, required=True)),
+                    Field(description="Tanggal bisnis WIB, YYYY-MM-DD")]
+OptDate = Annotated[Optional[str], BeforeValidator(lambda v: _parse_date(v, required=False)),
+                    Field(description="Tanggal bisnis WIB, YYYY-MM-DD (kosong = hari ini WIB)")]
+Deadline = Annotated[Optional[str], BeforeValidator(_parse_deadline),
+                     Field(description="YYYY-MM-DD atau timestamp ISO 8601")]
+
+
+def _blank_none(v):
+    return None if isinstance(v, str) and not v.strip() else v
+
+
+def _choice(*values: str):
+    """Enum opsional dari kosakata yang ada; teks kosong = tidak diisi."""
+    return Annotated[Optional[Literal[values]], BeforeValidator(_blank_none)]
+
+
+# Metode bayar receipt AR: pilihan form Catat Pembayaran (ARInvoiceDialogs) + bawaan service (`transfer`) + tipe metode
+# bayar yang dikenal jurnal penerimaan (`_journal._common.resolve_receipt_target`: qris/card/ewallet).
+AR_RECEIPT_METHODS = ("bank_transfer", "transfer", "cash", "giro", "virtual_account", "qris", "card", "ewallet", "other")
+
+ArReceiptMethod = _choice(*AR_RECEIPT_METHODS)
+DpMethod = _choice(*DP_PAYMENT_METHODS)                      # models.reservation.DP_PAYMENT_METHODS
+GoodsOrService = _choice("barang", "jasa")                   # tax_rules_id.CORETAX_OPT
+Settlement = _choice("offset", "refund")                     # credit_note_service.SETTLEMENTS
+SalesTaxType = _choice("pb1", "ppn")
+WhType = _choice("pph23", "pph42")                           # payment_service._withholding_fields
+Direction = _choice("in", "out")
+VoucherPurpose = _choice("marketing", "customer_comp", "staff", "replacement")   # _hr/voucher.issue_vouchers
+
+
+class BodyIn(BaseModel):
+    """Dasar body route uang: field tak dikenal ditolak; teks dipangkas."""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    def to_payload(self) -> dict:
+        """Dict untuk service: hanya field yang dikirim & bukan null (default service tetap berlaku)."""
+        return self.model_dump(exclude_unset=True, exclude_none=True)
+
+
+class _Loose(BaseModel):
+    """Sub-objek buatan server (usulan AI) — field lain dibuang, tidak disimpan."""
+    model_config = ConfigDict(extra="ignore", str_strip_whitespace=True)
+
+
+class _IdemIn(BodyIn):
+    """Kunci idempotensi lewat body (selain header `Idempotency-Key`), lihat `core/idempotency.py`."""
+    idempotency_key: Optional[IdemKey] = None
+    client_request_id: Optional[IdemKey] = None
+
+
+# ───────────────────────────── AR (piutang) ─────────────────────────────
+
+class ArInvoiceLineIn(BodyIn):
+    description: Optional[Text] = None
+    qty: Qty
+    unit_price: Money
+    discount: Optional[Money] = None
+    include_ppn: Optional[bool] = Field(None, strict=True)
+    ppn_rate: Optional[Rate] = None          # dikirim form lama; tarif final dari Profil Pajak (P1-1)
+    goods_or_service: GoodsOrService = None
+
+    @model_validator(mode="after")
+    def _discount_le_gross(self):
+        if self.discount and self.discount > round(self.qty * self.unit_price, 2) + 0.005:
+            raise PydanticCustomError("discount_gt_gross", "Diskon melebihi qty × harga baris")
+        return self
+
+
+class _ArBuyerIn(BodyIn):
+    customer_name: Optional[Short] = None
+    customer_npwp: Optional[Short] = None
+    customer_address: Optional[Text] = None
+    customer_nik: Optional[Short] = None
+    customer_passport: Optional[Short] = None
+    customer_nitku: Optional[Short] = None
+    customer_email: Optional[Short] = None
+    # Teks bebas (bukan enum): disalin dari master pelanggan yang channel-nya bebas (impor/API) — models.ar.AR_CHANNELS
+    # hanya saran UI. Hanya untuk filter/label, tidak memengaruhi jurnal.
+    channel: Optional[Short] = None
+    invoice_date: OptDate = None
+    due_date: OptDate = None
+    outlet_id: Optional[Id] = None
+    notes: Optional[Text] = None
+
+
+class ArInvoiceCreateIn(_ArBuyerIn):
+    """POST /api/ar/invoices."""
+    invoice_no: Optional[Code] = None
+    customer_id: Optional[Id] = None
+    credit_terms_days: Optional[Days] = None
+    auto_post: Optional[bool] = Field(None, strict=True)
+    lines: list[ArInvoiceLineIn] = Field(min_length=1, max_length=500)
+
+
+class ArInvoiceUpdateIn(_ArBuyerIn):
+    """PUT /api/ar/invoices/{id} (draft). Nomor invoice tidak bisa diubah."""
+    lines: Optional[list[ArInvoiceLineIn]] = Field(None, min_length=1, max_length=500)
+
+
+class ArReceiptIn(_IdemIn):
+    """POST /api/ar/invoices/{id}/receipt."""
+    receipt_date: OptDate = None
+    amount: PosMoney
+    payment_method: ArReceiptMethod = None
+    reference: Optional[Code] = None
+    bank_account_id: Optional[Id] = None
+    notes: Optional[Text] = None
+
+
+class ArWriteOffIn(BodyIn):
+    """POST /api/ar/invoices/{id}/write-off."""
+    reason: ReqText
+    write_off_date: OptDate = None
+
+
+# ───────────────────────────── Nota kredit/debit & refund ─────────────────────────────
+
+class DebitNoteLineIn(BodyIn):
+    line_index: Index
+    qty: Qty
+
+
+class CreditNoteIn(BodyIn):
+    """POST /api/finance/credit-notes — credit note AR, retur/debit note AP, refund penjualan (KINDS di service)."""
+    kind: Literal["ar_credit_note", "ap_debit_note", "sales_refund"]
+    reason: ReqText
+    date: OptDate = None
+    settlement: Settlement = None
+    amount: Optional[Money] = None
+    refund_account_id: Optional[Id] = None
+    invoice_id: Optional[Id] = None
+    ap_id: Optional[Id] = None
+    gr_id: Optional[Id] = None
+    lines: Optional[list[DebitNoteLineIn]] = Field(None, max_length=500)
+    outlet_id: Optional[Id] = None
+    daily_sales_id: Optional[Id] = None
+    sales_date: OptDate = None
+    tax_amount: Optional[Money] = None
+    tax_type: SalesTaxType = None
+    counterparty: Optional[Short] = None
+    payment_channel: Optional[Short] = None
+    attachment_ids: Optional[list[ReqId]] = Field(None, max_length=10)
+    post_now: Optional[bool] = Field(None, strict=True)
+    submit: Optional[bool] = Field(None, strict=True)
+
+
+# ───────────────────────────── AP: GR (tagihan vendor) & Payment ─────────────────────────────
+
+class GoodsReceiptLineIn(BodyIn):
+    po_line_index: Optional[Index] = None
+    item_id: Optional[Id] = None
+    item_name: Optional[Short] = None
+    qty_ordered: Optional[NonNegQty] = None
+    qty_received: Optional[NonNegQty] = None
+    unit: Optional[Short] = None
+    unit_cost: Optional[Money] = None
+    invoice_unit_cost: Optional[Money] = None
+    condition_note: Optional[Text] = None
+    qty_rejected: Optional[NonNegQty] = None
+    reject_reason: Optional[Short] = None         # kosakata GR_REJECT_REASONS dicek service
+    photo_id: Optional[Id] = None
+
+    @model_validator(mode="after")
+    def _some_qty(self):
+        if not ((self.qty_received or 0) > 0 or (self.qty_rejected or 0) > 0):
+            raise PydanticCustomError("qty_zero", "Qty diterima (atau qty ditolak) harus lebih dari 0")
+        return self
+
+
+class GoodsReceiptIn(BodyIn):
+    """POST /api/procurement/grs — penerimaan barang + invoice vendor (hutang)."""
+    po_id: Optional[Id] = None
+    vendor_id: ReqId
+    outlet_id: ReqId
+    receive_date: OptDate = None
+    invoice_no: Optional[Code] = None
+    invoice_date: OptDate = None
+    invoice_url: Optional[Url] = None
+    invoice_total: Optional[Money] = None
+    tax_rate: Optional[Rate] = None
+    payment_terms_days: Optional[Days] = None
+    notes: Optional[Text] = None
+    lines: list[GoodsReceiptLineIn] = Field(min_length=1, max_length=500)
+
+
+class _PaymentFieldsIn(BodyIn):
+    payee_id: Optional[Id] = None
+    payee_text: Optional[Short] = None
+    description: Optional[Text] = None
+    gl_debit_id: Optional[Id] = None
+    bank_account_id: Optional[Id] = None
+    payment_method_id: Optional[Id] = None
+    request_date: OptDate = None
+    invoice_no: Optional[Code] = None
+    invoice_date: OptDate = None
+    gr_id: Optional[Id] = None
+    ap_ledger_id: Optional[Id] = None
+    notes: Optional[Text] = None
+    attachments: Optional[list[ReqId]] = Field(None, max_length=20)
+
+
+class PaymentCreateIn(_PaymentFieldsIn):
+    """POST /api/finance/payments."""
+    payee_type: Literal["vendor", "employee", "other"]     # payment_service.ALLOWED_PAYEE_TYPES
+    amount: PosMoney
+    tax_detail_id: Optional[Id] = None
+    wh_type: WhType = None
+    wh_subtype: Optional[Short] = None
+    wh_rate: Optional[Percent] = None
+    wh_amount: Optional[Money] = None
+    wh_coa_id: Optional[Id] = None
+
+
+class PaymentUpdateIn(_PaymentFieldsIn):
+    """PATCH /api/finance/payments/{id} (draft) — kirim hanya field yang diubah."""
+    amount: Optional[PosMoney] = None
+
+
+class PaymentMarkPaidIn(BodyIn):
+    """POST /api/finance/payments/{id}/mark-paid."""
+    payment_date: OptDate = None
+    payment_ref: Optional[Code] = None
+    bank_account_id: Optional[Id] = None
+
+
+class PaymentRunCreateIn(BodyIn):
+    """POST /api/finance/payment-runs."""
+    payment_date: IsoDate
+    bank_account_id: ReqId
+    pay_ids: list[ReqId] = Field(min_length=1, max_length=500)
+    notes: Optional[Text] = None
+
+
+class PaymentRunUpdateIn(BodyIn):
+    """PATCH /api/finance/payment-runs/{id} (draft)."""
+    payment_date: OptDate = None
+    bank_account_id: Optional[ReqId] = None
+    pay_ids: Optional[list[ReqId]] = Field(None, min_length=1, max_length=500)
+    notes: Optional[Text] = None
+
+
+# ───────────────────────────── Jurnal manual ─────────────────────────────
+
+class JournalLineIn(BodyIn):
+    coa_id: ReqId
+    dr: Money = 0.0
+    cr: Money = 0.0
+    memo: Optional[Text] = None
+    dim_outlet: Optional[Id] = None
+    dim_brand: Optional[Id] = None
+    dim_vendor: Optional[Id] = None
+    dim_employee: Optional[Id] = None
+
+    @model_validator(mode="after")
+    def _dr_xor_cr(self):
+        if (self.dr > 0) == (self.cr > 0):
+            raise PydanticCustomError("dr_xor_cr", "Setiap baris harus berisi debit ATAU kredit bernilai positif")
+        return self
+
+
+class JournalReferenceIn(_Loose):
+    vendor: Optional[Short] = None
+    receipt_no: Optional[Code] = None
+    total: Optional[Money] = None
+    date: OptDate = None
+    image_hash: Optional[Short] = None
+    npwp: Optional[Short] = None
+    source: Optional[Short] = None
+
+
+class JournalLearnIn(_Loose):
+    pattern: Optional[Short] = None
+    coa_id: Optional[Id] = None
+
+
+class ManualJournalIn(BodyIn):
+    """POST /api/finance/journals/manual (juga body `journal` usulan AI struk/tutup buku apa adanya)."""
+    entry_date: OptDate = None
+    description: Optional[Text] = None
+    outlet_id: Optional[Id] = None
+    vendor_id: Optional[Id] = None
+    lines: list[JournalLineIn] = Field(min_length=2, max_length=200)
+    attachment_ids: Optional[list[ReqId]] = Field(None, max_length=20)
+    reference: Optional[JournalReferenceIn] = None
+    learn: Optional[JournalLearnIn] = None
+    auto_reverse: Optional[bool] = Field(None, strict=True)
+    allow_duplicate_evidence: Optional[bool] = Field(None, strict=True)
+
+
+# ───────────────────────────── Kas & bank, kas kecil, pembelian mendesak ─────────────────────────────
+
+class VoucherLineIn(BodyIn):
+    coa_id: ReqId
+    amount: PosMoney
+    memo: Optional[Short] = None
+    outlet_id: Optional[Id] = None
+
+
+class VoucherSourceIn(BodyIn):
+    type: Literal["reimbursement"]
+    id: ReqId
+
+
+class CashVoucherIn(_IdemIn):
+    """POST /api/finance/cash-bank/vouchers — BKM/BKK/BBM/BBK."""
+    direction: Literal["in", "out"]
+    account_id: ReqId
+    date: OptDate = None
+    counterparty: Optional[Short] = None
+    description: Optional[Text] = None
+    lines: list[VoucherLineIn] = Field(min_length=1, max_length=100)
+    attachment_ids: Optional[list[ReqId]] = Field(None, max_length=10)
+    source: Optional[VoucherSourceIn] = None
+    outlet_id: Optional[Id] = None
+    post_now: Optional[bool] = Field(None, strict=True)
+    submit: Optional[bool] = Field(None, strict=True)
+
+
+class FundTransferIn(BodyIn):
+    """POST /api/finance/cash-bank/transfers — pemindahan dana antar rekening."""
+    from_account_id: ReqId
+    to_account_id: ReqId
+    amount: PosMoney
+    fee: Optional[Money] = None
+    date: OptDate = None
+    description: Optional[Text] = None
+    reference: Optional[Code] = None
+    post_now: Optional[bool] = Field(None, strict=True)
+
+
+class CashBalanceIn(BodyIn):
+    """POST /api/finance/cash/accounts/{id}/balance — catat saldo (posisi kas)."""
+    balance: Money
+    source: Optional[Short] = None
+    notes: Optional[Text] = None
+    attachment_id: Optional[Id] = None
+    recorded_at: Deadline = None
+
+
+class PettyCashIn(_IdemIn):
+    """POST /api/outlet/petty-cash — pembelian / isi ulang / penyesuaian kas kecil."""
+    outlet_id: ReqId
+    txn_date: IsoDate
+    type: Literal["purchase", "replenish", "adjustment"]
+    amount: PosMoney
+    direction: Direction = None
+    description: Optional[Text] = None
+    item_text: Optional[Short] = None
+    item_id: Optional[Id] = None
+    vendor_text: Optional[Short] = None
+    vendor_id: Optional[Id] = None
+    category_id: Optional[Id] = None
+    gl_account_id: Optional[Id] = None
+    receipt_url: Optional[Url] = None
+    notes: Optional[Text] = None
+
+
+class UrgentItemIn(BodyIn):
+    item_id: Optional[Id] = None
+    name: Annotated[str, StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=200)]
+    qty: Qty
+    unit: Optional[Short] = None
+    cost: Optional[Money] = None
+    unit_price: Optional[Money] = None
+    total: PosMoney
+    gl_account_id: Optional[Id] = None
+
+
+class UrgentPurchaseIn(_IdemIn):
+    """POST /api/outlet/urgent-purchases."""
+    outlet_id: ReqId
+    purchase_date: IsoDate
+    vendor_id: Optional[Id] = None
+    vendor_text: Optional[Short] = None
+    items: list[UrgentItemIn] = Field(min_length=1, max_length=200)
+    payment_method_id: Optional[Id] = None
+    paid_by: Optional[Short] = None
+    receipt_url: Optional[Url] = None
+    notes: Optional[Text] = None
+    forecast_guard_reason: Optional[Text] = None
+    suggested_gl_id: Optional[Id] = None
+    suggested_gl_code: Optional[Short] = None
+    suggested_cost_center_outlet_id: Optional[Id] = None
+
+
+# ───────────────────────────── SDM: kasbon & voucher ─────────────────────────────
+
+class AdvanceCreateIn(BodyIn):
+    """POST /api/hr/advances — kasbon karyawan (draft)."""
+    employee_id: ReqId
+    outlet_id: Optional[Id] = None
+    principal: PosMoney
+    terms_months: Optional[Annotated[int, Field(strict=True, ge=1, le=24)]] = None
+    advance_date: OptDate = None
+    payment_method_id: Optional[Id] = None
+    reason: Optional[Text] = None
+    notes: Optional[Text] = None
+
+
+class VoucherIssueIn(BodyIn):
+    """POST /api/hr/vouchers/issue — batch voucher (nilai = kewajiban/beban)."""
+    qty: Annotated[int, Field(strict=True, ge=1, le=1000)]
+    value: PosMoney
+    purpose: VoucherPurpose = None
+    prefix: Optional[Annotated[str, StringConstraints(strict=True, strip_whitespace=True,
+                                                      pattern=r"^[A-Za-z0-9]{0,10}$")]] = None
+    issue_date: OptDate = None
+    expire_date: OptDate = None
+    outlet_id: Optional[Id] = None
+    issued_to: Optional[Short] = None
+    post_journal: Optional[bool] = Field(None, strict=True)
+    notes: Optional[Text] = None
+
+
+class VoucherRedeemIn(BodyIn):
+    """POST /api/hr/vouchers/{code}/redeem — `amount` 0/kosong = senilai voucher."""
+    amount: Optional[Money] = None
+    outlet_id: Optional[Id] = None
+    ref: Optional[Code] = None
+
+
+# ───────────────────────────── Persediaan: transfer antar toko ─────────────────────────────
+
+class StockTransferLineIn(BodyIn):
+    item_id: ReqId
+    item_name: Optional[Short] = None
+    qty: Qty
+    unit: Optional[Short] = None
+
+
+class StockTransferIn(BodyIn):
+    """POST /api/inventory/transfers (draft)."""
+    from_outlet_id: ReqId
+    to_outlet_id: ReqId
+    transfer_date: OptDate = None
+    notes: Optional[Text] = None
+    lines: list[StockTransferLineIn] = Field(min_length=1, max_length=500)
+
+
+class StockTransferReceiveLineIn(BodyIn):
+    line_index: Optional[Index] = None
+    item_id: Optional[Id] = None
+    qty_received: NonNegQty                       # 0 = seluruh baris susut/hilang di jalan (dicatat & dijurnal)
+
+
+class StockTransferReceiveIn(BodyIn):
+    """POST /api/inventory/transfers/{id}/receive — kosong = diterima penuh."""
+    lines: Optional[list[StockTransferReceiveLineIn]] = Field(None, max_length=500)
+    notes: Optional[Text] = None
+
+
+# ───────────────────────────── Reservasi: DP ─────────────────────────────
+
+class DepositUpdateIn(BodyIn):
+    """PATCH /api/reservations/{id}/deposit — transisi DP berjurnal (P1-5)."""
+    deposit_status: Literal[tuple(DEPOSIT_STATUSES)]
+    deposit_amount: Optional[Money] = None
+    dp_payment_method: DpMethod = None
+    dp_reference: Optional[Code] = None
+    dp_deadline: Deadline = None
+    payment_method_id: Optional[Id] = None
+    bank_account_id: Optional[Id] = None
+    reason: Optional[Text] = None
+    sales_date: OptDate = None

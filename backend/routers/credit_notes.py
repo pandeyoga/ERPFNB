@@ -6,6 +6,7 @@ from fastapi import APIRouter, Body, Depends, Query
 
 from core.exceptions import ok_envelope
 from core.security import load_scoped, require_any_perm, scoped_outlet_ids
+from models.money_in import CreditNoteIn  # P1-10: body bermodel (validasi di batas)
 from services import credit_note_service as cn
 
 router = APIRouter(prefix="/api/finance/credit-notes", tags=["credit-notes"])
@@ -58,9 +59,9 @@ async def get_note(nid: str, user: dict = Depends(_READ)):
 
 
 @router.post("")
-async def create_note(payload: dict = Body(...), user: dict = Depends(_CREATE)):
+async def create_note(body: CreditNoteIn, user: dict = Depends(_CREATE)):
     """Buat nota: kind + reason + (invoice_id | ap_id + lines | outlet_id/daily_sales_id) + amount + settlement."""
-    return ok_envelope(await cn.create_note(payload, user=user))
+    return ok_envelope(await cn.create_note(body.to_payload(), user=user))
 
 
 @router.post("/{nid}/submit")

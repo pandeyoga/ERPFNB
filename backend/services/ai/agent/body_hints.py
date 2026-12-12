@@ -49,9 +49,9 @@ BODY_HINTS: dict[str, str] = {
         'Untuk foto struk: pakai body "journal" dari POST /api/ai/finance/receipts/analyze apa adanya.'),
     "POST /api/ar/invoices": (
         '{"customer_id": "", "customer_name": "", "outlet_id": "", "invoice_date": "YYYY-MM-DD", "due_date":'
-        ' "YYYY-MM-DD", "credit_terms_days": 30, "include_ppn": false, "notes": "",'
+        ' "YYYY-MM-DD", "credit_terms_days": 30, "notes": "", "invoice_no": "<opsional, unik; kosong = otomatis>",'
         ' "lines": [{"description": "", "qty": 1, "unit_price": 0, "discount": 0, "include_ppn": false}],'
-        ' "auto_post": false}'),
+        ' "auto_post": false} — qty > 0 (koreksi tagihan lewat credit note); field lain ditolak 422.'),
     "POST /api/finance/payments": (
         '{"payee_type": "vendor|employee|other", "payee_id": "<id vendor/karyawan>", "payee_text": "", "amount": 0,'
         ' "description": "", "gl_debit_id": "<id akun beban/utang postable>", "bank_account_id": "<id rekening>",'

@@ -7,6 +7,7 @@ from fastapi import APIRouter, Body, Depends, Query, Request
 from core import idempotency
 from core.exceptions import ok_envelope
 from core.security import load_scoped, require_any_perm, scoped_outlet_ids
+from models.money_in import CashVoucherIn, FundTransferIn  # P1-10: body bermodel (validasi di batas)
 from services import cash_bank_service as cb
 
 router = APIRouter(prefix="/api/finance/cash-bank", tags=["cash-bank"])
@@ -66,11 +67,11 @@ async def voucher(vid: str, user: dict = Depends(_READ)):
 
 
 @router.post("/vouchers")
-async def create_voucher(request: Request, payload: dict = Body(...), user: dict = Depends(_CREATE)):
+async def create_voucher(request: Request, body: CashVoucherIn, user: dict = Depends(_CREATE)):
     """Buat voucher (langsung diajukan; `post_now` memposting bila berhak menyetujui nominalnya).
 
     Header `Idempotency-Key` (atau body `idempotency_key`) → POST ulang dengan kunci sama = voucher yang sama."""
-    return ok_envelope(await cb.create_voucher(idempotency.with_request_key(payload, request), user=user))
+    return ok_envelope(await cb.create_voucher(idempotency.with_request_key(body.to_payload(), request), user=user))
 
 
 @router.post("/vouchers/{vid}/submit")
@@ -109,9 +110,9 @@ async def transfers(status: Optional[str] = Query(None), period: Optional[str] =
 
 
 @router.post("/transfers")
-async def create_transfer(payload: dict = Body(...), user: dict = Depends(_CREATE)):
+async def create_transfer(body: FundTransferIn, user: dict = Depends(_CREATE)):
     """Pemindahan dana (kas→bank, bank→bank, top-up kas kecil) + biaya transfer."""
-    return ok_envelope(await cb.create_transfer(payload, user=user))
+    return ok_envelope(await cb.create_transfer(body.to_payload(), user=user))
 
 
 @router.post("/transfers/{tid}/approve")

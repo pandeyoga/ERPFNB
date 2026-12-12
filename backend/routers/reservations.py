@@ -27,6 +27,7 @@ from fastapi import APIRouter, Depends, Query
 
 from core.exceptions import ok_envelope, AuroraException
 from core.security import current_user, enforce_outlet_scope, require_any_perm, resolve_outlet_filter
+from models.money_in import DepositUpdateIn  # P1-10: body bermodel (validasi di batas)
 from models.public_forms import PublicReservationIn
 from services import _reservation as reservation_service
 
@@ -290,7 +291,7 @@ async def reschedule_reservation(
 @router.patch("/api/reservations/{reservation_id}/deposit")
 async def update_deposit(
     reservation_id: str,
-    payload: dict,
+    body: DepositUpdateIn,
     user: dict = Depends(require_any_perm("reservations.manage", "outlet.manager")),
 ):
     """Ubah DP ke status tujuan lewat transisi berjurnal (P1-5 / L-18): pending (minta, nominal > 0) · paid (terima:
@@ -298,6 +299,7 @@ async def update_deposit(
     reservasi no-show/batal) · none. Field opsional: deposit_amount, dp_payment_method, payment_method_id,
     bank_account_id, dp_reference, dp_deadline, reason, sales_date."""
     await _scoped_reservation(reservation_id, user)
+    payload = body.to_payload()
     deposit_status = payload.get("deposit_status")
     if not deposit_status:
         raise AuroraException("Field 'deposit_status' diperlukan", code="VALIDATION_ERROR", field="deposit_status")

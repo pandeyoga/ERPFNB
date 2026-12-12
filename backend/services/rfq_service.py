@@ -60,7 +60,8 @@ async def create_rfq(data: dict, user: dict) -> dict:
 
 async def _next_rfq_no() -> str:
     db = get_db()
-    yr = date.today().strftime("%y")
+    from core.clock import now_local
+    yr = now_local().strftime("%y")  # L-37: tahun bisnis WIB (31 Des 17:30Z = 1 Jan WIB → RFQ-<tahun baru>)
     key = f"RFQ_SEQ_{yr}"
     res = await db.system_settings.find_one_and_update(
         {"key": key},

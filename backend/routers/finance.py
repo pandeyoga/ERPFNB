@@ -5,6 +5,7 @@ from fastapi import APIRouter, Body, Depends, Query
 from core.db import get_db, serialize
 from core.exceptions import NotFoundError, ok_envelope
 from core.security import current_user, require_perm, resolve_outlet_filter
+from models.money_in import ManualJournalIn  # P1-10: body bermodel (validasi di batas)
 from services import balance_sheet_service, cashflow_service, finance_service
 from services._finance.scope import ledger_scope
 from services._period import (
@@ -67,9 +68,9 @@ async def get_je(je_id: str, user: dict = Depends(require_perm("finance.journal_
 
 
 @router.post("/journals/manual")
-async def post_manual(payload: dict = Body(...),
+async def post_manual(body: ManualJournalIn,
                        user: dict = Depends(require_perm("finance.journal_entry.create"))):
-    return ok_envelope(await finance_service.post_manual_journal(payload, user=user))
+    return ok_envelope(await finance_service.post_manual_journal(body.to_payload(), user=user))
 
 
 @router.post("/journals/{je_id}/reverse")

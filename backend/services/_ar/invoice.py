@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import logging
+import math
 from core.clock import TZ as _BIZ_TZ, period_now as _biz_period, today_str as _biz_today  # SSOT-11: WIB business date
 from datetime import datetime, timezone, timedelta
 from typing import Optional
 
 from core.db import get_db, serialize
 from models.ar import make_ar_invoice
+from models.money_in import MONEY_MAX, QTY_MAX
 from services._ar.journal import _post_ar_je
 
 logger = logging.getLogger("aurora.ar")
@@ -54,13 +56,23 @@ async def _price_lines(raw_lines: list, invoice_date: str) -> tuple[list, float,
     from core.exceptions import ConflictError, ValidationError
     from services import tax_profile_service as tps, tax_rules_id as rules
     lines, subtotal = [], 0.0
-    for ln in raw_lines:
+    for i, ln in enumerate(raw_lines):
         try:
             qty = float(ln.get("qty", 1))
             unit_price = float(ln.get("unit_price", 0))
             discount = float(ln.get("discount", 0) or 0)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, AttributeError):
             raise ValidationError("qty/unit_price/discount harus angka", field="lines")
+        # L-39 / R4-24 (E-63): qty 0/negatif dulu diterima — invoice bernilai minus = credit note terselubung tanpa
+        # persetujuan. Koreksi tagihan lewat Credit Note. Berlaku juga untuk pemanggil service langsung (AI, impor).
+        if not (math.isfinite(qty) and 0 < qty <= QTY_MAX):
+            raise ValidationError(f"Baris {i + 1}: qty harus lebih dari 0 (koreksi tagihan pakai Credit Note)",
+                                  field=f"lines.{i}.qty")
+        if not (math.isfinite(unit_price) and 0 <= unit_price <= MONEY_MAX):
+            raise ValidationError(f"Baris {i + 1}: harga satuan harus angka ≥ 0", field=f"lines.{i}.unit_price")
+        if not (math.isfinite(discount) and 0 <= discount <= round(qty * unit_price, 2) + 0.005):
+            raise ValidationError(f"Baris {i + 1}: diskon harus ≥ 0 dan tidak melebihi qty × harga",
+                                  field=f"lines.{i}.discount")
         dpp = round(qty * unit_price - discount, 2)
         subtotal += dpp
         kind = ln.get("goods_or_service") if ln.get("goods_or_service") in rules.CORETAX_OPT else "barang"
@@ -113,17 +125,68 @@ async def list_ppn_invoices(period: str) -> list[dict]:
     return await get_db().ar_invoices.find(q, proj).to_list(5000)
 
 
+INVOICE_NO_INDEX = "ar_invoice_no_norm_unique"
+_DUP_CODE = "AR_INVOICE_NO_DUPLICATE"
+
+
+def _dup_error(invoice_no: str, other: Optional[str] = None):
+    from core.exceptions import ConflictError
+    return ConflictError(f"Nomor invoice {invoice_no} sudah dipakai" + (f" (invoice {other})" if other else "")
+                         + " — nomor invoice AR harus unik", code=_DUP_CODE, field="invoice_no")
+
+
+async def _invoice_no_for(payload: dict) -> tuple[str, str]:
+    """L-36 / A1-23 (E-39): nomor invoice AR unik. Nomor dari klien dinormalisasi (`utils.invoice_no`: huruf kecil,
+    tanpa spasi/tanda baca/zero-width — "INV-001" = "inv 001") lalu dicek; kembar → 409 `AR_INVOICE_NO_DUPLICATE`.
+    Nomor otomatis yang kebetulan sudah dipakai nomor manual dilewati ke nomor berikutnya. Index unik parsial
+    `ar_invoice_no_norm_unique` (core/db.py) menjaga balapan dua permintaan bersamaan."""
+    from core.exceptions import ValidationError
+    from utils.invoice_no import normalize_invoice_no
+    db = get_db()
+    manual = str(payload.get("invoice_no") or "").strip()
+    if manual:
+        norm = normalize_invoice_no(manual)
+        if not norm:
+            raise ValidationError("Nomor invoice harus berisi huruf/angka", field="invoice_no")
+        other = await db.ar_invoices.find_one({"invoice_no_norm": norm, "deleted_at": None}, {"invoice_no": 1})
+        if other:
+            raise _dup_error(manual, other.get("invoice_no"))
+        return manual, norm
+    for _ in range(20):
+        no = await _next_invoice_no()
+        norm = normalize_invoice_no(no)
+        if not await db.ar_invoices.find_one({"invoice_no_norm": norm, "deleted_at": None}, {"_id": 1}):
+            return no, norm
+    raise _dup_error(no)
+
+
+def _invoice_date(value) -> str:
+    """Tanggal invoice = tanggal bisnis WIB `YYYY-MM-DD` yang valid (L-37: teks bebas dulu memotong periode salah)."""
+    from core.exceptions import ValidationError
+    from models.money_in import YEAR_MAX, YEAR_MIN
+    raw = str(value or "").strip()
+    try:
+        if len(raw) != 10:
+            raise ValueError
+        d = datetime.strptime(raw, "%Y-%m-%d").date()
+    except ValueError:
+        raise ValidationError("invoice_date harus tanggal YYYY-MM-DD yang valid", field="invoice_date")
+    if not YEAR_MIN <= d.year <= YEAR_MAX:
+        raise ValidationError("invoice_date di luar rentang tahun wajar", field="invoice_date")
+    return raw
+
+
 async def create_invoice(payload: dict, *, user_id: str) -> dict:
     from core.exceptions import ValidationError
     db = get_db()
     if not payload.get("lines"):
         raise ValidationError("Minimal 1 line item diperlukan")
-    invoice_no = payload.get("invoice_no") or await _next_invoice_no()
-    invoice_date = payload.get("invoice_date", _biz_today())
+    invoice_date = _invoice_date(payload.get("invoice_date") or _biz_today())
     period = invoice_date[:7]
 
     lines, subtotal, tax_amount, ppn_terms = await _price_lines(payload.get("lines", []), invoice_date)
     total = subtotal + tax_amount
+    invoice_no, invoice_no_norm = await _invoice_no_for(payload)   # setelah validasi baris: galat tidak memakan nomor
 
     customer_id = payload.get("customer_id")
     customer_name = payload.get("customer_name", "")
@@ -157,13 +220,18 @@ async def create_invoice(payload: dict, *, user_id: str) -> dict:
         created_by=user_id,
     )
     doc.update(_buyer_extra(payload, cust))
+    doc["invoice_no_norm"] = invoice_no_norm
     if ppn_terms:
         doc["ppn_terms"] = ppn_terms
     if payload.get("auto_post") and tax_amount > 0:
         # terbit langsung: identitas pembeli Faktur Pajak (PKP) dicek sebelum dokumen dibuat — tidak ada draft yatim
         from services import efaktur_service
         await efaktur_service.prepare_ar_faktur(doc, await buyer_identity(doc))
-    await db.ar_invoices.insert_one(doc)
+    from pymongo.errors import DuplicateKeyError
+    try:
+        await db.ar_invoices.insert_one(doc)
+    except DuplicateKeyError:   # nomor sama disimpan permintaan lain bersamaan (index ar_invoice_no_norm_unique)
+        raise _dup_error(invoice_no)
     if payload.get("auto_post"):
         # FIN-05: posting = issuing. Mark the invoice sent so it can no longer be edited behind
         # the GL (edits after auto_post never reached the ledger: JE 112k vs invoice 1.12M).
