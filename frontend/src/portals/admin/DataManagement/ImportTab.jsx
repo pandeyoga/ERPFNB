@@ -13,7 +13,7 @@ import {
   BoxIcon, Users, Globe, Settings, BarChart3, Shield,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
-import api from "@/lib/api";
+import api, { authFetch } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 
 // \u2500\u2500 Category config (mirrors backend) \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
@@ -72,7 +72,7 @@ function ImportTab({ collections, onSuccess }) {
       formData.append("collection", targetCollection);
       formData.append("mode", mergeMode);
 
-      const response = await fetch(
+      const response = await authFetch(
         `${process.env.REACT_APP_BACKEND_URL || ""}/api/admin/data/import`,
         {
           method: "POST",

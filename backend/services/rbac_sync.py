@@ -13,7 +13,7 @@ logger = logging.getLogger("aurora.rbac")
 GRANTS: dict[str, list[str]] = {
     "EXECUTIVE": ["admin.audit_log.read", "tax.efaktur.read", "tax.ebupot.read", "executive.view",
                   "anomaly.scan.trigger", "procurement.sourcing.read", "ai.agent.use", "ai.agent.automate", "ai.knowledge.manage", "import.smart.use", "menu.item.read", "ai.wa.use"],
-    "OWNER": ["admin.audit_log.read", "tax.efaktur.read", "tax.ebupot.read", "executive.view", "crm.view",
+    "OWNER": ["admin.audit_log.read", "admin.audit_log.read_raw", "admin.pii.read", "tax.efaktur.read", "tax.ebupot.read", "executive.view", "crm.view",
               "procurement.sourcing.read", "ai.agent.use", "ai.agent.automate", "ai.knowledge.manage", "ai.agent.admin", "import.smart.use", "menu.item.read", "menu.item.manage", "ai.wa.use",
               "finance.cash_bank.read", "finance.voucher.approve", "finance.voucher.approve_high",
               "finance.refund.read"],
@@ -32,7 +32,8 @@ GRANTS: dict[str, list[str]] = {
                       "finance.refund.read", "finance.refund.create"],
     "HR_MANAGER": ["hr.read", "hr.write", "hr.payroll.read", "hr.payroll.manage", "hr.payroll.approve",
                    "hr.employee.read", "ai.agent.use", "ai.agent.automate", "ai.wa.use",
-                   "hr.reimburse.approve", "hr.overtime.approve"],
+                   "hr.reimburse.approve", "hr.overtime.approve",
+                   "admin.pii.read"],   # P1-11 / KP-05: kontak & identitas karyawan tanpa samaran
     "HR_OFFICER": ["hr.read", "hr.payroll.read", "hr.payroll.manage", "hr.employee.read", "ai.agent.use"],
     "INVENTORY_MANAGER": ["inventory.item.read", "inventory.item.update", "procurement.sourcing.read",
                           "ai.agent.use", "ai.agent.automate", "menu.item.read", "ai.wa.use"],

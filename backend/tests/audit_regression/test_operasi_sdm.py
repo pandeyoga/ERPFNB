@@ -15,7 +15,6 @@ def test_nominal_kasbon_untuk_tier_persetujuan_memakai_principal():
     assert compute_amount("employee_advance", {"principal": 7_500_000, "amount": None}) == 7_500_000
 
 
-@pytest.mark.xfail(strict=True, reason="L-17 / A3-07 (E-24) — days_count dari klien dipercaya (cuti 5 hari dicatat 1 hari)")
 def test_cuti_days_count_dihitung_server(db):
     from services import leave_service
 
@@ -28,7 +27,6 @@ def test_cuti_days_count_dihitung_server(db):
     run(go())
 
 
-@pytest.mark.xfail(strict=True, reason="L-17 / A3-07 (E-24) — cuti disimpan dengan users.id sebagai employee_id (bukan employees.id)")
 def test_cuti_employee_id_harus_karyawan_nyata(db):
     from core.exceptions import AuroraException
     from services import leave_service

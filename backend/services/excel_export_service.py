@@ -262,6 +262,8 @@ def add_bar_chart(
 # ============================================================
 def workbook_to_bytes(wb: Workbook) -> bytes:
     """Convert workbook to bytes for HTTP response."""
+    from core.export_safe import neutralize_openpyxl
+    neutralize_openpyxl(wb)   # S-16 / R3-10: teks data ("=...") tidak pernah tersimpan sebagai formula aktif
     buffer = io.BytesIO()
     wb.save(buffer)
     buffer.seek(0)

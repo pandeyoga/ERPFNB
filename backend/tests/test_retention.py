@@ -31,6 +31,10 @@ USER = {"id": "u1", "email": "u1@x", "full_name": "Uji", "role_ids": [], "outlet
         "permissions": ["ai.agent.use", "ai.agent.automate"]}
 AI_COLLS = ["ai_sessions", "ai_runs", "ai_files", "wa_messages", "ai_automation_runs"]
 ARCHIVE_COLLS = ["audit_log", "notifications", "log_entries", "scheduler_runs", "ai_qa_sessions"]
+# Retensi akhir arsip `<koleksi>_archive` (S-20 / A3-18 / E-58: dulu tak terdaftar & disimpan selamanya)
+FINAL_ARCHIVES = [c + "_archive" for c in ARCHIVE_COLLS]
+# Data pribadi / publik dengan retensi (S-17 / S-18 / S-20, audit 12 Des 2026)
+PII_DELETE_COLLS = ["job_applications", "content_analytics_daily", "telegram_webhook_updates"]
 
 
 def run(coro):
@@ -124,6 +128,25 @@ async def _produce(coll: str, tag: str) -> None:
         key = await outbox.enqueue("notification.push", {"user_id": "u1", "type": "info", "title": f"Notif {tag}"},
                                    key=f"uji-retensi:{tag}")
         assert (await outbox.flush([key]))["done"] == 1
+    elif coll.endswith(reg.ARCHIVE_SUFFIX):  # arsip: dokumen sumber lewat produsen asli → dipindah mesin arsip
+        src = coll[: -len(reg.ARCHIVE_SUFFIX)]
+        db = core_db.get_db()
+        before = await _ids(src)
+        await _produce(src, f"{tag}-arsip")
+        fresh = list((await _ids(src)) - before)
+        docs = await db[src].find({"_id": {"$in": fresh}}).to_list(None)
+        await archival_service._archive_batch(db, src, docs, {"_id": {"$in": fresh}})
+    elif coll == "job_applications":
+        from services.job_application_service import create_application
+        await create_application({"name": f"Pelamar {tag}", "email": f"pelamar-{tag}@contoh.com"})
+    elif coll == "content_analytics_daily":
+        from models.public_forms import PublicPageViewIn
+        from routers.public_content import track_page_view
+        await track_page_view(PublicPageViewIn(content_type="page", content_id=f"hal-{tag}"))
+    elif coll == "telegram_webhook_updates":
+        from routers.telegram import _first_delivery
+        db = core_db.get_db()
+        assert await _first_delivery(await db.telegram_webhook_updates.count_documents({}) + 1000)
     else:  # pragma: no cover
         raise AssertionError(f"tidak ada produsen untuk {coll}")
 
@@ -149,6 +172,12 @@ async def _age(coll: str, ids, days: int, *, as_datetime: bool = False) -> None:
 
 async def _ids(coll: str) -> set:
     return {d["_id"] async for d in core_db.get_db()[coll].find({}, {"_id": 1})}
+
+
+async def _arch_ids(coll: str) -> set:
+    """_id di `<coll>_archive`; arsip akhir (`*_archive`) tidak punya arsip lagi."""
+    name = coll + reg.ARCHIVE_SUFFIX
+    return await _ids(name) if reg.is_registered(name) else set()
 
 
 async def _old_and_new(colls, days_for, *, as_datetime: bool = False) -> dict:
@@ -184,7 +213,8 @@ def _stored_files() -> list[str]:
 
 def test_policy_registry_is_valid():
     assert set(reg.RETENTION) == set(ARCHIVE_COLLS) | set(AI_COLLS) | {"ocr_receipt_cache", "idempotency_keys",
-                                                                        "invariant_runs", "outbox"}
+                                                                        "invariant_runs", "outbox"} \
+        | set(FINAL_ARCHIVES) | set(PII_DELETE_COLLS)
     for name, pol in reg.RETENTION.items():
         assert reg.is_registered(name) and pol.age_field
         assert pol.action in reg.RETENTION_ACTIONS and pol.days_from in reg.RETENTION_SOURCES
@@ -223,7 +253,7 @@ def test_daily_job_applies_whole_policy_and_is_idempotent(mdb, fake_model):
             src = await _ids(c)
             assert not (data["old"][c] & src), f"{c}: dokumen lama masih ada"
             assert data["new"][c] <= src, f"{c}: dokumen baru ikut terhapus"
-            arch = await _ids(c + reg.ARCHIVE_SUFFIX)
+            arch = await _arch_ids(c)
             if pol.action == "archive":
                 assert data["old"][c] <= arch, f"{c}: arsip tidak memakai _id asli"
             else:
@@ -231,12 +261,12 @@ def test_daily_job_applies_whole_policy_and_is_idempotent(mdb, fake_model):
         # hook ai_files: objek storage file lama ikut dihapus, file baru tetap
         assert _stored_files() == [f for f in files_before if "baru" in f]
 
-        snapshot = {c: (await _ids(c), await _ids(c + reg.ARCHIVE_SUFFIX)) for c in reg.RETENTION}
+        snapshot = {c: (await _ids(c), await _arch_ids(c)) for c in reg.RETENTION}
         await job_data_retention()                                                       # run kedua: no-op
         res = await archival_service.run_archival(max_seconds=30)
         assert not res["errors"] and not res["more"]
         assert all(r["archived"] == 0 and r["deleted"] == 0 for r in res["summary"].values())
-        assert snapshot == {c: (await _ids(c), await _ids(c + reg.ARCHIVE_SUFFIX)) for c in reg.RETENTION}
+        assert snapshot == {c: (await _ids(c), await _arch_ids(c)) for c in reg.RETENTION}
     run(go())
 
 

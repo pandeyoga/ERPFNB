@@ -5,6 +5,8 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Body, Depends, Query
+from typing import Literal
+
 from pydantic import BaseModel, EmailStr, Field
 from pymongo.errors import DuplicateKeyError
 
@@ -12,7 +14,8 @@ from core.audit import log as audit_log
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError, ok_envelope
 from core.perms_catalog import PERMISSIONS_CATALOG
-from core.security import current_user, get_user_permissions, hash_password, require_perm
+from core.security import (USER_SAFE_PROJECTION, current_user, get_user_permissions, hash_password_async,
+                           require_perm, scoped_outlet_ids)
 from core.validators import validate_password_strength
 from repositories.base import Repo
 from services import approval_service, business_rules_service
@@ -34,7 +37,7 @@ class UserCreateIn(BaseModel):
     phone: Optional[str] = None
     default_portal: Optional[str] = None
     default_outlet_id: Optional[str] = None
-    status: str = "active"
+    status: Literal["active", "disabled", "locked"] = "active"   # R3-02: enum, bukan teks bebas
 
 
 class UserUpdateIn(BaseModel):
@@ -45,7 +48,7 @@ class UserUpdateIn(BaseModel):
     brand_ids: Optional[list[str]] = None
     default_portal: Optional[str] = None
     default_outlet_id: Optional[str] = None
-    status: Optional[str] = None
+    status: Optional[Literal["active", "disabled", "locked"]] = None
     avatar_url: Optional[str] = None
 
 
@@ -72,9 +75,47 @@ async def list_users(
         rx = {"$regex": re.escape(q), "$options": "i"}
         query["$or"] = [{"full_name": rx}, {"email": rx}]
     skip = (page - 1) * per_page
-    items = await db.users.find(query, {"password_hash": 0}).sort("created_at", -1).skip(skip).limit(per_page).to_list(per_page)
+    items = await db.users.find(query, USER_SAFE_PROJECTION).sort("created_at", -1).skip(skip).limit(per_page).to_list(per_page)
     total = await db.users.count_documents(query)
     return ok_envelope([serialize(u) for u in items], {"page": page, "per_page": per_page, "total": total})
+
+
+async def _guard_target(actor: dict, target: dict, *, action: str) -> None:
+    """S-10 / E-27 (audit data 2026-12-12): aksi atas akun lain (ubah, reset sandi, nonaktifkan) hanya boleh bila hak
+    akun sasaran LEBIH SEMPIT dari hak pelaku — dulu pemegang `admin.user.reset_password` bisa mereset sandi
+    SUPER_ADMIN lalu login sebagai dia. Aturan (pelaku bukan '*'):
+    - sasaran berizin '*' (Super Admin) → ditolak;
+    - izin sasaran harus himpunan bagian SEJATI dari izin pelaku (setara = ditolak: tidak ada pengambilalihan akun
+      sejawat; untuk akun sendiri pakai Ganti Password / profil);
+    - pelaku yang dibatasi per toko hanya boleh mengelola akun yang seluruh tokonya di dalam lingkupnya.
+    """
+    actor_perms = set(actor.get("permissions") or await get_user_permissions(actor))
+    if "*" in actor_perms:
+        return
+    target_perms = await get_user_permissions(target)
+    if "*" in target_perms or not target_perms < actor_perms:
+        raise ForbiddenError(f"Tidak boleh {action} akun dengan hak setara atau melebihi hak Anda",
+                             code="PRIVILEGE_ESCALATION")
+    scope = scoped_outlet_ids(actor)
+    if scope is not None:
+        t_outlets = {o for o in (target.get("outlet_ids") or []) if o}
+        if not t_outlets or "*" in t_outlets or not t_outlets <= set(scope):
+            raise ForbiddenError(f"Tidak boleh {action} akun di luar lingkup toko Anda", code="OUTLET_OUT_OF_SCOPE")
+
+
+async def _deactivate_channels(user_id: str, *, by: Optional[str] = None) -> None:
+    """S-12 / R3-02: nonaktif = SEMUA kanal mati — sesi web (token akses+refresh), tautan WA, otomasi AI, digest."""
+    from services.ai.automations import disable_for_owner
+    from services.auth_service import revoke_user_sessions
+    from services.wa_bot.service import revoke_for_user
+    db = get_db()
+    now = datetime.now(timezone.utc).isoformat()
+    await revoke_user_sessions(user_id)
+    await revoke_for_user(user_id, reason="user_disabled", by=by)
+    await disable_for_owner(user_id, reason="user_disabled")
+    await db.digest_subscriptions.update_many({"user_id": user_id, "enabled": True},
+                                              {"$set": {"enabled": False, "disabled_reason": "user_disabled",
+                                                        "updated_at": now}})
 
 
 async def _guard_assignment(actor: dict, target_id: Optional[str], role_ids: Optional[list], outlet_ids: Optional[list]) -> None:
@@ -96,6 +137,13 @@ async def _guard_assignment(actor: dict, target_id: Optional[str], role_ids: Opt
         valid = await db.outlets.count_documents({"id": {"$in": [o for o in outlet_ids if o != "*"]}, "deleted_at": None})
         if valid != len({o for o in outlet_ids if o != "*"}) or ("*" in outlet_ids and not is_super):
             raise ValidationError("outlet_ids tidak valid", field="outlet_ids")
+    if outlet_ids is not None and not is_super:
+        # S-10: lingkup toko yang diberikan tidak boleh melebihi lingkup pelaku; akun sendiri tidak boleh diperluas
+        scope = scoped_outlet_ids(actor)
+        if target_id == actor["id"] and set(outlet_ids) != set(actor.get("outlet_ids") or []):
+            raise ForbiddenError("Tidak boleh mengubah lingkup toko milik sendiri", code="PRIVILEGE_ESCALATION")
+        if scope is not None and not set(outlet_ids) <= set(scope):
+            raise ForbiddenError("Tidak boleh memberi akses toko di luar lingkup Anda", code="OUTLET_OUT_OF_SCOPE")
 
 
 async def _guard_role_perms(actor: dict, perms: Optional[list]) -> None:
@@ -120,7 +168,7 @@ async def create_user(payload: UserCreateIn, user: dict = Depends(require_perm("
     doc = {
         "id": str(uuid.uuid4()),
         "email": email,
-        "password_hash": hash_password(payload.password),
+        "password_hash": await hash_password_async(payload.password),
         "full_name": payload.full_name,
         "phone": payload.phone,
         "avatar_url": None,
@@ -155,7 +203,7 @@ async def create_user(payload: UserCreateIn, user: dict = Depends(require_perm("
 @router.get("/users/{user_id}")
 async def get_user(user_id: str, user: dict = Depends(require_perm("admin.user.read"))):
     db = get_db()
-    u = await db.users.find_one({"id": user_id, "deleted_at": None}, {"password_hash": 0})
+    u = await db.users.find_one({"id": user_id, "deleted_at": None}, USER_SAFE_PROJECTION)
     if not u:
         raise NotFoundError("User")
     return ok_envelope(serialize(u))
@@ -164,10 +212,15 @@ async def get_user(user_id: str, user: dict = Depends(require_perm("admin.user.r
 @router.patch("/users/{user_id}")
 async def update_user(user_id: str, payload: UserUpdateIn, user: dict = Depends(require_perm("admin.user.update"))):
     db = get_db()
-    before = await db.users.find_one({"id": user_id, "deleted_at": None}, {"password_hash": 0})
+    before = await db.users.find_one({"id": user_id, "deleted_at": None}, USER_SAFE_PROJECTION)
     if not before:
         raise NotFoundError("User")
     patch = {k: v for k, v in payload.model_dump(exclude_unset=True).items() if v is not None}
+    if user_id == user["id"]:
+        if "status" in patch and patch["status"] != before.get("status"):
+            raise ForbiddenError("Tidak boleh mengubah status akun sendiri", code="PRIVILEGE_ESCALATION")
+    else:
+        await _guard_target(user, before, action="mengubah")   # S-10
     await _guard_assignment(user, user_id, patch.get("role_ids"), patch.get("outlet_ids"))
     # Special handling: allow clearing nullable fields
     for nullable_field in ("default_outlet_id", "default_portal", "avatar_url"):
@@ -180,14 +233,13 @@ async def update_user(user_id: str, payload: UserUpdateIn, user: dict = Depends(
     patch["updated_by"] = user["id"]
     after = await db.users.find_one_and_update(
         {"id": user_id}, {"$set": patch},
-        return_document=True, projection={"password_hash": 0},
+        return_document=True, projection=USER_SAFE_PROJECTION,
     )
     await audit_log(user_id=user["id"], entity_type="user", entity_id=user_id,
                     action="update", before=serialize(before), after=serialize(after))
     if "status" in patch and patch["status"] != "active":
-        # S-12 / R3-02: nonaktif lewat dialog Edit = sama dengan DELETE — cabut sesi (refresh token) juga
-        from services.auth_service import revoke_all_refresh_tokens
-        await revoke_all_refresh_tokens(user_id)
+        # S-12 / R3-02: nonaktif lewat dialog Edit = sama dengan DELETE — semua sesi & kanal (WA, otomasi, digest) mati
+        await _deactivate_channels(user_id, by=user["id"])
     return ok_envelope(serialize(after))
 
 
@@ -198,16 +250,19 @@ async def reset_password(user_id: str, payload: PasswordResetIn,
     u = await db.users.find_one({"id": user_id, "deleted_at": None})
     if not u:
         raise NotFoundError("User")
+    if user_id == user["id"]:
+        raise ForbiddenError("Untuk akun sendiri pakai Ganti Password (butuh password lama)", code="PRIVILEGE_ESCALATION")
+    await _guard_target(user, u, action="mereset password")   # S-10 / E-27
     # A10 fix: SEC-006 — Validasi kekuatan password saat reset
     validate_password_strength(payload.new_password, field="new_password")
     await db.users.update_one(
         {"id": user_id},
-        {"$set": {"password_hash": hash_password(payload.new_password),
+        {"$set": {"password_hash": await hash_password_async(payload.new_password),
                  "failed_login_count": 0, "locked_until": None,
                  "updated_at": datetime.now(timezone.utc).isoformat()}},
     )
-    from services.auth_service import revoke_all_refresh_tokens
-    await revoke_all_refresh_tokens(user_id)
+    from services.auth_service import revoke_user_sessions
+    await revoke_user_sessions(user_id)   # S-15: token akses lama ikut dicabut (dulu hidup s.d. 24 jam)
     await audit_log(user_id=user["id"], entity_type="user", entity_id=user_id,
                     action="reset_password")
     return ok_envelope({"message": "Password reset"})
@@ -218,6 +273,10 @@ async def disable_user(user_id: str, user: dict = Depends(require_perm("admin.us
     db = get_db()
     if user_id == user["id"]:
         raise ValidationError("Tidak dapat menonaktifkan diri sendiri")
+    target = await db.users.find_one({"id": user_id, "deleted_at": None})
+    if not target:
+        raise NotFoundError("User")
+    await _guard_target(user, target, action="menonaktifkan")   # S-10
     res = await db.users.update_one(
         {"id": user_id, "deleted_at": None},
         {"$set": {"deleted_at": datetime.now(timezone.utc).isoformat(),
@@ -226,8 +285,7 @@ async def disable_user(user_id: str, user: dict = Depends(require_perm("admin.us
     )
     if not res.matched_count:
         raise NotFoundError("User")
-    from services.auth_service import revoke_all_refresh_tokens
-    await revoke_all_refresh_tokens(user_id)
+    await _deactivate_channels(user_id, by=user["id"])   # S-12: sesi + WA + otomasi + digest
     await audit_log(user_id=user["id"], entity_type="user", entity_id=user_id, action="disable")
     return ok_envelope({"message": "User disabled"})
 
@@ -503,6 +561,15 @@ async def list_audit_log(
         query["user_id"] = user_id
     if action:
         query["action"] = action
+    # KP-05 (audit data 2026-12-12): isi mentah (before/after) hanya SUPER_ADMIN / auditor (`admin.audit_log.read_raw`);
+    # pembaca lain mendapat ringkasan teredaksi (nama field yang berubah) dan — bila dibatasi per toko — hanya jejak
+    # pengguna di toko lingkupnya.
+    perms = set(user.get("permissions") or [])
+    raw = "*" in perms or "admin.audit_log.read_raw" in perms
+    scope = scoped_outlet_ids(user)
+    if not raw and scope is not None:
+        actors = [u["id"] async for u in db.users.find({"outlet_ids": {"$in": scope or ["__none__"]}}, {"_id": 0, "id": 1})]
+        query["user_id"] = {"$in": [a for a in actors if not user_id or a == user_id]}
     skip = (page - 1) * per_page
     items = await db.audit_log.find(query).sort("timestamp", -1).skip(skip).limit(per_page).to_list(per_page)
     total = await db.audit_log.count_documents(query)
@@ -510,8 +577,23 @@ async def list_audit_log(
     uids = list({d.get("user_id") for d in items if d.get("user_id")})
     names = {u["id"]: u.get("full_name") or u.get("email") or ""
              async for u in db.users.find({"id": {"$in": uids}}, {"id": 1, "full_name": 1, "email": 1})}
-    rows = [{**serialize(d), "user_name": names.get(d.get("user_id"), "")} for d in items]
-    return ok_envelope(rows, {"page": page, "per_page": per_page, "total": total})
+    rows = [{**(serialize(d) if raw else _audit_summary(d)), "user_name": names.get(d.get("user_id"), "")}
+            for d in items]
+    return ok_envelope(rows, {"page": page, "per_page": per_page, "total": total, "raw": raw})
+
+
+def _audit_summary(d: dict) -> dict:
+    """Entri audit tanpa nilai: before/after diganti daftar field yang berubah (KP-05)."""
+    before, after = d.get("before") or {}, d.get("after") or {}
+    changed: list[str] = []
+    if isinstance(before, dict) or isinstance(after, dict):
+        b = before if isinstance(before, dict) else {}
+        a = after if isinstance(after, dict) else {}
+        changed = sorted(k for k in set(b) | set(a) if b.get(k) != a.get(k) and k not in ("updated_at", "_id"))
+    out = {k: v for k, v in serialize(d).items() if k not in ("before", "after")}
+    out["changed_fields"] = changed[:50]
+    out["redacted"] = True
+    return out
 
 
 # ---------- BUSINESS RULES — APPROVAL WORKFLOWS + SELF-SERVICE CONFIG ----------

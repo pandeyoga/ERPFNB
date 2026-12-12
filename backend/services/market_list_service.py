@@ -573,6 +573,8 @@ async def export_market_list_excel(year: int) -> bytes:
     # Freeze panes
     ws.freeze_panes = "E4"
 
+    from core.export_safe import neutralize_openpyxl
+    neutralize_openpyxl(wb)   # S-16 / R3-10: nama item/vendor "=..." tidak menjadi formula aktif
     buffer = io.BytesIO()
     wb.save(buffer)
     return buffer.getvalue()

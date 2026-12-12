@@ -14,14 +14,48 @@ import os as _os
 
 _LOOPBACK_BYPASS = _os.environ.get("RATE_LIMIT_BYPASS_LOOPBACK", "false").lower() == "true"
 _TRUSTED_PROXY_HOPS = int(_os.environ.get("TRUSTED_PROXY_HOPS", "1"))
+# S-13 / R3-07 + R3-17 (audit data 2026-12-12): X-Forwarded-For hanya dipercaya bila koneksi langsung datang dari proxy
+# kita (Caddy/nginx di jaringan Docker privat). Klien yang menjangkau backend langsung (LAN, VPS bersama, port terbuka)
+# tidak bisa lagi memalsukan IP untuk mendapat kuota rate limit baru. Loopback TIDAK dipercaya bawaan (di Docker proxy
+# datang dari IP jaringan bridge); proxy di host yang sama tanpa Docker → TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128.
+_DEFAULT_TRUSTED_PROXIES = "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"
+
+
+def _parse_cidrs(raw: str) -> tuple:
+    import ipaddress
+    nets = []
+    for part in (raw or "").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            nets.append(ipaddress.ip_network(part, strict=False))
+        except ValueError:
+            logging.getLogger("aurora.access").warning("TRUSTED_PROXY_CIDRS: entri tidak valid diabaikan: %s", part)
+    return tuple(nets)
+
+
+_TRUSTED_PROXIES = _parse_cidrs(_os.environ.get("TRUSTED_PROXY_CIDRS", _DEFAULT_TRUSTED_PROXIES))
+
+
+def _is_trusted_proxy(host: str | None) -> bool:
+    import ipaddress
+    try:
+        ip = ipaddress.ip_address((host or "").strip())
+    except ValueError:
+        return False
+    return any(ip in net for net in _TRUSTED_PROXIES if ip.version == net.version)
 
 
 def client_ip(request: Request) -> str:
-    """SEC-17: take the IP appended by our trusted proxy chain (right side of XFF), not the client-controlled left side."""
+    """SEC-17: take the IP appended by our trusted proxy chain (right side of XFF), not the client-controlled left side.
+
+    XFF hanya dibaca bila peer langsung adalah proxy tepercaya (`TRUSTED_PROXY_CIDRS`); selain itu IP soket."""
+    peer = request.client.host if request.client else None
     xff = [p.strip() for p in request.headers.get("x-forwarded-for", "").split(",") if p.strip()]
-    if xff and _TRUSTED_PROXY_HOPS > 0:
+    if xff and _TRUSTED_PROXY_HOPS > 0 and _is_trusted_proxy(peer):
         return xff[-min(_TRUSTED_PROXY_HOPS, len(xff))]
-    return request.client.host if request.client else "unknown"
+    return peer or "unknown"
 
 logger = logging.getLogger("aurora.access")
 
@@ -95,9 +129,7 @@ class RequestIDMiddleware(BaseHTTPMiddleware):
         response.headers[_X_REQ_ID] = rid
         # Access log line
         try:
-            client_ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (
-                request.client.host if request.client else "-"
-            )
+            ip = client_ip(request)   # R3-17: bukan XFF paling kiri (dikendalikan klien)
             user_id = getattr(request.state, "user_id", None)
             level = logging.INFO if response.status_code < 500 else logging.ERROR
             logger.log(
@@ -109,7 +141,7 @@ class RequestIDMiddleware(BaseHTTPMiddleware):
                     "method": request.method,
                     "status_code": response.status_code,
                     "duration_ms": round(duration_ms, 2),
-                    "client_ip": client_ip,
+                    "client_ip": ip,
                     "user_id": user_id,
                 },
             )
@@ -123,7 +155,34 @@ class RequestIDMiddleware(BaseHTTPMiddleware):
             )
         except Exception:  # noqa: BLE001
             pass
+        await _audit_file_download(request, response)
         return response
+
+
+# S-19 / R3-13 (audit data 2026-12-12): unduhan berkas (ekspor Excel/CSV/PDF/ZIP) oleh pengguna login = akses data
+# massal → satu entri audit_log per unduhan (siapa, route, parameter, tipe berkas). Dulu hanya ekspor Data Management
+# yang tercatat; ekspor laporan/dataset AI/PR tidak meninggalkan jejak. Pratinjau lampiran (inline) tidak dicatat.
+_EXPORT_TYPES = ("text/csv", "spreadsheetml", "ms-excel", "application/pdf", "application/zip", "application/json")
+_AUDIT_SKIP_PREFIXES = ("/api/uploads/", "/api/files/", "/api/health")
+
+
+async def _audit_file_download(request: Request, response: Response) -> None:
+    try:
+        user_id = getattr(request.state, "user_id", None)
+        if not user_id or response.status_code >= 400 or request.url.path.startswith(_AUDIT_SKIP_PREFIXES):
+            return
+        cd = (response.headers.get("content-disposition") or "").lower()
+        ct = (response.headers.get("content-type") or "").lower()
+        if "attachment" not in cd or not any(t in ct for t in _EXPORT_TYPES):
+            return
+        from core.audit import log as audit_log
+        params = {k: (v if len(v) <= 100 else v[:100]) for k, v in list(request.query_params.items())[:20]}
+        await audit_log(user_id=user_id, entity_type="data_access", entity_id=request.url.path, action="export_download",
+                        after={"method": request.method, "path": request.url.path, "params": params,
+                               "content_type": ct.split(";")[0], "via_ai_agent": request.headers.get("x-ai-agent") == "1",
+                               "ip": client_ip(request)})
+    except Exception:  # noqa: BLE001 — audit tidak boleh menggagalkan unduhan
+        logger.exception("export_audit_failed")
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
@@ -137,7 +196,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     Excluded routes: /api/health, /api/, OPTIONS preflight.
     """
 
-    EXCLUDED = ("/api/health", "/api/", "/api/telegram/webhook")
+    EXCLUDED = ("/api/health", "/api/")
 
     # Route prefix yang termasuk bucket public_form (anti-spam)
     PUBLIC_FORM_PATHS = (
@@ -145,7 +204,11 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         "/api/public/jobs/apply",
         "/api/loyalty/register",
         "/api/public/analytics/track",
+        "/api/admin/cms/analytics/track",   # S-17 / R3-11: duplikat publik (tanpa login) — kuota sama dengan versi publik
+        "/api/errors/client",               # S-17: laporan galat klien tanpa login
     )
+    # S-18 / R3-12: webhook tanpa login (Telegram) tidak lagi dikecualikan dari limiter — bucket sendiri per IP.
+    WEBHOOK_PATHS = ("/api/telegram/webhook",)
 
     def __init__(self, app, limiter: RateLimiter):
         super().__init__(app)
@@ -191,6 +254,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 and not path.startswith("/api/ai/agent/pins"):
             uid = self._user_key(request)
             return "ai", uid
+        if any(path.startswith(p) for p in self.WEBHOOK_PATHS):
+            return "webhook", client_ip(request)
         # Anti-spam untuk public form endpoints (POST only)
         if method == "POST" and any(path.startswith(p) for p in self.PUBLIC_FORM_PATHS):
             return "public_form", client_ip(request)

@@ -152,6 +152,9 @@ PERMISSIONS_CATALOG: list[dict] = [
     {"code": "admin.workflow.manage", "category": "Admin", "label": "Workflows"},
     {"code": "admin.number_series.manage", "category": "Admin", "label": "Number series"},
     {"code": "admin.audit_log.read", "category": "Admin", "label": "Audit log read"},
+    # P1-11 / KP-05 (audit data 2026-12-12): isi before/after audit_log mentah & PII tanpa samaran
+    {"code": "admin.audit_log.read_raw", "category": "Admin", "label": "Audit log read raw"},
+    {"code": "admin.pii.read", "category": "Admin", "label": "Read personal data unmasked"},
     {"code": "admin.audit_log.export", "category": "Admin", "label": "Audit log export"},
     {"code": "admin.system_settings.manage", "category": "Admin", "label": "System settings"},
 

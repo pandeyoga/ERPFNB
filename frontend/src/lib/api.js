@@ -134,6 +134,27 @@ api.interceptors.response.use(
 
 export default api;
 
+/**
+ * fetch() mentah (unduh/unggah berkas) dengan perilaku sesi yang sama seperti `api`: token akses kini pendek
+ * (15 menit, S-15) → 401 dicoba refresh sekali (single-flight yang sama) lalu permintaan diulang.
+ */
+export async function authFetch(url, init = {}) {
+  const opts = { credentials: "include", ...init };
+  const res = await fetch(url, opts);
+  if (res.status !== 401) return res;
+  try {
+    if (!refreshPromise) {
+      refreshPromise = axios.post(`${API_BASE}/auth/refresh`, null, { withCredentials: true });
+    }
+    await refreshPromise;
+  } catch (e) {
+    return res;
+  } finally {
+    refreshPromise = null;
+  }
+  return fetch(url, opts);
+}
+
 // Throttled wrappers for high-frequency endpoints
 export const throttledGet = (url, config) => 
   requestQueue.add(() => api.get(url, config));

@@ -23,6 +23,7 @@ class RateLimiter:
         "login":       (10, 60),   # 10 req per 60s per ip
         "ai":          (30, 60),   # 30 req per 60s per user
         "public_form": (5,  60),   # 5 req per 60s per ip (anti-spam A9 fix)
+        "webhook":     (60, 60),   # 60 req per 60s per ip — webhook tanpa login (Telegram; S-18 / R3-12)
         "api":         (1000, 60), # 1000 req per 60s per user (general; raised to avoid false 429s during fast SPA navigation + dashboard polling)
     }
 

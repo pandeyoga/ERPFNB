@@ -7,7 +7,7 @@ import {
   FileDown, Mail,
 } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
-import { API_BASE } from "@/lib/api";
+import { API_BASE, authFetch } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -143,7 +143,7 @@ export default function PODetail() {
   async function downloadPdf() {
     setDownloadingPdf(true);
     try {
-      const res = await fetch(`${API_BASE}/procurement/pos/${id}/pdf`, { credentials: "include" });
+      const res = await authFetch(`${API_BASE}/procurement/pos/${id}/pdf`);
       if (!res.ok) throw new Error("PDF download failed");
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);

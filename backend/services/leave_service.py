@@ -18,17 +18,83 @@ from services import approval_service
 _HR_LEAVE_MANAGE_PERMS = ("hr.leave.approve", "hr.leave.read", "hr.employee.read")
 
 
+async def own_employee_ids(user: Optional[dict]) -> set[str]:
+    """ID karyawan milik pengguna: `employees.id` yang tertaut (L-17 / L-46) + `users.id` (cuti lama sebelum migrasi
+    `data_migrations.employee_identity`)."""
+    if not user:
+        return set()
+    from services.self_service import employee_of
+    emp = await employee_of(user)
+    return {user["id"], *([emp["id"]] if emp else [])}
+
+
+async def employee_refs(ref: Optional[str]) -> list[str]:
+    """Semua id yang merujuk orang yang sama dengan `ref` (employees.id ATAU users.id) — untuk filter/ringkasan cuti."""
+    if not ref:
+        return []
+    from services.self_service import employee_of
+    db = get_db()
+    ids = {ref}
+    emp = await db.employees.find_one({"id": ref, "deleted_at": None}, {"_id": 0, "id": 1, "user_id": 1})
+    if emp and emp.get("user_id"):
+        ids.add(emp["user_id"])
+    u = await db.users.find_one({"id": ref, "deleted_at": None}, {"_id": 0, "id": 1, "email": 1})
+    linked = await employee_of(u) if u else None
+    if linked:
+        ids.add(linked["id"])
+    return sorted(ids)
+
+
+async def resolve_employee(ref: Optional[str]) -> dict:
+    """L-17 / A3-07 (E-24): `employee_id` cuti SELALU `employees.id` karyawan nyata, ditentukan server.
+    Klien lama mengirim `users.id` → dipetakan ke karyawan yang tertaut; tanpa tautan → ditolak (dulu tersimpan
+    sebagai users.id tanpa outlet sehingga tidak terbaca payroll/rekap SDM)."""
+    from services.self_service import employee_of
+    db = get_db()
+    emp = await db.employees.find_one({"id": ref, "deleted_at": None}, {"_id": 0}) if ref else None
+    if not emp and ref:
+        u = await db.users.find_one({"id": ref, "deleted_at": None}, {"_id": 0, "id": 1, "email": 1})
+        emp = await employee_of(u) if u else None
+    if not emp:
+        raise ValidationError("Karyawan tidak ditemukan — akun belum tertaut ke data karyawan (minta HR menautkan).",
+                              field="employee_id", code="EMPLOYEE_NOT_LINKED")
+    return emp
+
+
+def compute_days(start_date: str, end_date: Optional[str]) -> float:
+    """L-17 / A3-07 (E-24): jumlah hari cuti dihitung server dari tanggal (hari kalender, inklusif — operasional F&B
+    buka 7 hari, aturan yang sama dengan kode lama); `days_count` kiriman klien diabaikan."""
+    try:
+        sd = datetime.strptime(start_date, "%Y-%m-%d")
+        ed = datetime.strptime(end_date or start_date, "%Y-%m-%d")
+    except (TypeError, ValueError):
+        raise ValidationError("Format tanggal harus YYYY-MM-DD", field="start_date")
+    if ed < sd:
+        raise ValidationError("end_date tidak boleh sebelum start_date", field="end_date")
+    return float((ed - sd).days + 1)
+
+
+async def _caller_can_manage(user_id: str) -> bool:
+    from core.security import get_user_permissions
+    caller = await get_db().users.find_one({"id": user_id, "deleted_at": None})
+    if not caller:
+        return False
+    perms = await get_user_permissions(caller)
+    return "*" in perms or "hr.leave.approve" in perms
+
+
 async def _assert_can_manage_leave(user_id: str, leave_doc: dict) -> None:
     """IDOR guard for write actions (PATCH/DELETE/submit/cancel) on a leave record.
 
-    Allow if the caller IS the leave owner (employee_id == user_id), is super (*),
+    Allow if the caller IS the leave owner (employee_id = karyawan tertaut / users.id lama), is super (*),
     or holds an HR/manager leave-manage permission. Otherwise raise 403.
     """
-    if leave_doc.get("employee_id") == user_id:
-        return
     from core.security import attach_outlet_scope, ensure_doc_scope, get_user_permissions
     db = get_db()
     caller = await db.users.find_one({"id": user_id, "deleted_at": None})
+    if leave_doc.get("employee_id") == user_id or (
+            caller and leave_doc.get("employee_id") in await own_employee_ids(caller)):
+        return
     if not caller:
         raise ForbiddenError("User tidak ditemukan", code="LEAVE_OWNERSHIP_REQUIRED")
     perms = await get_user_permissions(caller)
@@ -65,7 +131,7 @@ async def _used_leave_days(db, employee_id: str, leave_type: str, year: str,
     match = {
         "employee_id": employee_id,
         "leave_type": leave_type,
-        "status": {"$in": ["submitted", "approved"]},
+        "status": {"$in": ["submitted", "awaiting_approval", "approved"]},   # termasuk persetujuan bertingkat
         "deleted_at": None,
         "start_date": prefix_match(year),  # S-22: tahun dari start_date klien
     }
@@ -108,17 +174,11 @@ async def _next_doc_no(db) -> str:
 
 async def create_leave_request(payload: dict, *, user_id: str) -> dict:
     db = get_db()
-    employee_id = payload.get("employee_id") or user_id
-    # Get employee name
-    emp = await db.employees.find_one({"id": employee_id, "deleted_at": None})
-    if not emp:
-        # Fall back to user profile
-        emp_user = await db.users.find_one({"id": employee_id, "deleted_at": None})
-        employee_name = (emp_user or {}).get("full_name", "Unknown")
-        outlet_id = payload.get("outlet_id")
-    else:
-        employee_name = emp.get("full_name") or emp.get("name", "Unknown")
-        outlet_id = payload.get("outlet_id") or emp.get("outlet_id")
+    # L-17 / A3-07: karyawan nyata (employees.id) — users.id dipetakan, tanpa tautan ditolak; outlet dari data karyawan
+    emp = await resolve_employee(payload.get("employee_id") or user_id)
+    employee_id = emp["id"]
+    employee_name = emp.get("full_name") or emp.get("name", "Unknown")
+    outlet_id = emp.get("outlet_id") or payload.get("outlet_id")
 
     leave_type = payload.get("leave_type", "personal")
     if leave_type not in [lt["code"] for lt in LEAVE_TYPES]:
@@ -128,17 +188,12 @@ async def create_leave_request(payload: dict, *, user_id: str) -> dict:
     if not start_date:
         raise ValidationError("start_date wajib", field="start_date")
 
-    # Calculate days_count
-    try:
-        sd = datetime.strptime(start_date, "%Y-%m-%d")
-        ed = datetime.strptime(end_date, "%Y-%m-%d")
-        days_count = float(payload.get("days_count") or max(1, (ed - sd).days + 1))
-    except Exception:
-        days_count = float(payload.get("days_count") or 1)
+    days_count = compute_days(start_date, end_date)   # L-17: dari tanggal, bukan dari klien
 
     doc_no = await _next_doc_no(db)
     # ENFORCE quota (reject over-quota unless explicitly overridden). RC-7 business rule.
-    if not payload.get("allow_over_quota"):
+    # L-17: pengecualian kuota hanya untuk penyetuju cuti (HR) — karyawan tidak bisa melewati kuotanya sendiri
+    if not (payload.get("allow_over_quota") and await _caller_can_manage(user_id)):
         await _assert_within_quota(
             db, employee_id=employee_id, leave_type=leave_type,
             start_date=start_date, days_count=days_count,
@@ -163,7 +218,7 @@ async def create_leave_request(payload: dict, *, user_id: str) -> dict:
 
 async def list_leave_requests(
     *,
-    employee_id: Optional[str] = None,
+    employee_id: Optional[str | list[str]] = None,
     outlet_id: Optional[str] = None,
     status: Optional[str] = None,
     leave_type: Optional[str] = None,
@@ -176,8 +231,10 @@ async def list_leave_requests(
 ) -> tuple[list[dict], dict]:
     db = get_db()
     q: dict = and_outlet_scope({"deleted_at": None}, outlet_ids)  # lingkup pembaca (S-09)
-    if employee_id:
-        q["employee_id"] = employee_id
+    if isinstance(employee_id, (list, set, tuple)):   # karyawan sendiri: employees.id + users.id lama (L-17)
+        q["employee_id"] = {"$in": sorted(employee_id)}
+    elif employee_id:
+        q["employee_id"] = {"$in": await employee_refs(employee_id)}
     if outlet_condition(outlet_id) is not None:  # konteks brand/toko (core/scope.py)
         q["outlet_id"] = outlet_condition(outlet_id)
     if status:
@@ -212,8 +269,18 @@ async def update_leave_request(leave_id: str, payload: dict, *, user_id: str) ->
     await _assert_can_manage_leave(user_id, doc)
     if doc.get("status") not in ("draft",):
         raise ValidationError("Hanya leave request berstatus draft yang bisa diedit")
-    allowed = ["leave_type", "start_date", "end_date", "days_count", "notes", "attachment_url", "outlet_id"]
+    # L-17: days_count & outlet_id ditentukan server (tanggal & data karyawan), bukan dari klien
+    allowed = ["leave_type", "start_date", "end_date", "notes", "attachment_url"]
     upd = {k: v for k, v in payload.items() if k in allowed}
+    if "leave_type" in upd and upd["leave_type"] not in [lt["code"] for lt in LEAVE_TYPES]:
+        raise ValidationError(f"Jenis cuti tidak valid: {upd['leave_type']}", field="leave_type")
+    if {"start_date", "end_date", "leave_type"} & set(upd):
+        start = upd.get("start_date") or doc.get("start_date")
+        end = upd.get("end_date") or doc.get("end_date") or start
+        upd["end_date"] = end
+        upd["days_count"] = compute_days(start, end)
+        await _assert_within_quota(db, employee_id=doc["employee_id"], leave_type=upd.get("leave_type") or doc.get("leave_type"),
+                                   start_date=start, days_count=upd["days_count"], exclude_id=leave_id)
     upd["updated_at"] = _now()
     await db.leave_requests.update_one({"id": leave_id}, {"$set": upd})
     return await get_leave_request(leave_id)
@@ -273,12 +340,12 @@ async def cancel_leave_request(leave_id: str, *, user_id: str) -> dict:
 
 
 async def get_leave_summary(employee_id: str) -> dict:
-    """Get leave usage summary for an employee for the current year."""
+    """Get leave usage summary for an employee for the current year (employees.id atau users.id — L-17)."""
     db = get_db()
     year = str(now_local().year)  # L-37: tahun berjalan WIB, bukan UTC
     pipeline = [
         {"$match": {
-            "employee_id": employee_id,
+            "employee_id": {"$in": await employee_refs(employee_id)},
             "status": "approved",
             "deleted_at": None,
             "start_date": prefix_match(year),

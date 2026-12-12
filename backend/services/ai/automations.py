@@ -314,6 +314,12 @@ async def run_one(a: dict, *, manual: bool = False) -> dict:
                 "session_id": session_id, "nilai": value})
     await db.ai_automation_runs.insert_one(rec)
     rec.pop("_id", None)
+    try:   # S-19 / R3-13: aksi otomasi (bertindak atas nama pemilik) masuk jejak audit
+        from core.audit import log as audit_log
+        await audit_log(user_id=a.get("owner_id"), entity_type="ai_automation", entity_id=a["id"], action="run",
+                        after={"status": status, "manual": manual, "run_id": rec["id"], "terkirim": len(sent)})
+    except Exception:  # noqa: BLE001
+        logger.warning("audit otomasi gagal", exc_info=True)
     upd = {"last_run_at": started.isoformat(), "last_status": status, "last_summary": text[:300]}
     if not manual:
         upd["next_run_at"] = next_run(a["schedule"], started).isoformat()
@@ -321,6 +327,14 @@ async def run_one(a: dict, *, manual: bool = False) -> dict:
         upd["enabled"] = False
     await db.ai_automations.update_one({"id": a["id"]}, {"$set": upd})
     return rec
+
+
+async def disable_for_owner(owner_id: str, *, reason: str) -> int:
+    """S-12 / R3-02: pemilik dinonaktifkan → otomasinya berhenti (bukan menunggu run berikutnya gagal)."""
+    r = await get_db().ai_automations.update_many(
+        {"owner_id": owner_id, "enabled": True},
+        {"$set": {"enabled": False, "disabled_reason": reason, "updated_at": _now().isoformat()}})
+    return r.modified_count
 
 
 async def run_now(automation_id: str, user: dict) -> dict:
