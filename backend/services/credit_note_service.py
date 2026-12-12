@@ -28,8 +28,10 @@ from typing import Optional
 from pymongo import ReturnDocument
 
 from core.audit import log as audit_log
+from core.clock import today_str
 from core.claims import claim_transition, claimed
 from core.db import get_db, serialize
+from utils.mongo_regex import prefix_match
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from services import cash_bank_service as cb
 from utils.number_series import next_doc_no
@@ -238,7 +240,7 @@ async def create_note(payload: dict, *, user: dict) -> dict:
     if not reason:
         raise ValidationError("Alasan wajib diisi", field="reason")
     from services._journal._common import normalize_entry_date
-    date = normalize_entry_date(payload.get("date") or datetime.now(timezone.utc).date().isoformat())
+    date = normalize_entry_date(payload.get("date") or today_str())
     body = await _BUILDERS[kind](payload)
     doc = {
         "id": str(uuid.uuid4()), "doc_no": await next_doc_no(KINDS[kind]["series"]), "kind": kind, "date": date,
@@ -275,7 +277,6 @@ async def _ar_status(inv: dict) -> str:
         return "paid" if float(inv.get("paid_amount") or 0) > 0.01 else "credited"
     if float(inv.get("paid_amount") or 0) > 0.01:
         return "partial"
-    from core.clock import today_str
     return "overdue" if (inv.get("due_date") or "9999") < today_str() else "sent"
 
 
@@ -476,7 +477,7 @@ async def list_notes(*, kind: Optional[str] = None, status: Optional[str] = None
     if status:
         q["status"] = {"$in": status.split(",")}
     if period:
-        q["date"] = {"$regex": f"^{period[:7]}"}
+        q["date"] = prefix_match(period[:7])  # S-22
     if ref_id:
         q["ref.id"] = ref_id
     if outlet_ids is not None:

@@ -214,11 +214,8 @@ async def get_current_customer_profile(
     # Ensure referral_code exists (backfill for old accounts)
     if not customer.referral_code:
         from services.customer_service import generate_referral_code
-        code = generate_referral_code()
-        await db.customers.update_one(
-            {"id": customer.id},
-            {"$set": {"referral_code": code}}
-        )
+        from utils.codes import set_unique_code
+        code = await set_unique_code(db.customers, {"id": customer.id}, "referral_code", generate_referral_code)
         customer = customer.copy(update={"referral_code": code})
     return CustomerResponse(**customer.dict())
 

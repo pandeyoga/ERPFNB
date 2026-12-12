@@ -6,15 +6,16 @@ from passlib.context import CryptContext
 from pymongo.errors import DuplicateKeyError
 import re
 import uuid
-import random
-import string
+
+from utils.codes import insert_with_unique_code, secure_code
+
+REFERRAL_CODE_LEN = 8
 
 
 def generate_referral_code() -> str:
-    """Generate a unique 8-char referral code. Format: TORA-XXXX"""
-    chars = string.ascii_uppercase + string.digits
-    suffix = "".join(random.choices(chars, k=4))
-    return f"TORA-{suffix}"
+    """Kode referral `TORA-XXXXXXXX` (S-32 / R6-10): 8 karakter CSPRNG (≈ 40 bit), dulu 4 karakter dari `random`.
+    Unik dijaga index `customers_referral_code_unique` + `insert_with_unique_code`."""
+    return f"TORA-{secure_code(REFERRAL_CODE_LEN)}"
 
 from models.customer import (
     CustomerCreate,
@@ -70,7 +71,7 @@ async def create_customer(db: AsyncIOMotorDatabase, customer_data: CustomerCreat
     }
     
     try:
-        await db.customers.insert_one(customer_doc)
+        await insert_with_unique_code(db.customers, customer_doc, "referral_code", generate_referral_code)
     except DuplicateKeyError:
         raise ValueError("Nomor HP atau email sudah terdaftar")
     return CustomerInDB(**customer_doc)
@@ -240,7 +241,7 @@ async def create_customer_from_phone(
     }
 
     try:
-        await db.customers.insert_one(customer_doc)
+        await insert_with_unique_code(db.customers, customer_doc, "referral_code", generate_referral_code)
     except DuplicateKeyError:
         # concurrent cashier request created this member first (unique phone_key) → reuse it
         existing = await get_customer_by_phone(db, normalized)

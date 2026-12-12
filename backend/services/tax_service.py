@@ -18,6 +18,7 @@ from typing import Optional
 
 from core.constants import PPN_DEFAULT_RATE
 from core.db import get_db, serialize
+from utils.mongo_regex import prefix_match
 from models.tax import (
     PPH21_BRACKETS, PPH23_SERVICE_TYPES, PPH42_SERVICE_TYPES,
     PPH_TYPES, PTKP_BY_STATUS, PTKP_DEFAULT,
@@ -318,7 +319,7 @@ async def withholding_summary(*, year: Optional[str] = None) -> list[dict]:
     db = get_db()
     match: dict = {"deleted_at": None}
     if year:
-        match["period"] = {"$regex": f"^{year}"}
+        match["period"] = prefix_match(year)  # S-22
 
     pipeline = [
         {"$match": match},

@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from core.db import get_db, serialize
+from utils.mongo_regex import prefix_match
 from models.efaktur import make_export_job
 from services.system_settings_service import get_value
 
@@ -68,7 +69,7 @@ async def build_keluaran_dataset(period: str, *, assign_numbers: bool = False) -
 
     rows = []
     async for sale in db.daily_sales.find({
-        "sales_date": {"$regex": f"^{period}"},
+        "sales_date": prefix_match(period),  # S-22
         "status": "validated",
         "deleted_at": None,
         # POS-02/FIN-18: restaurant sales carry PB1/PBJT (regional tax), not PPN → no Faktur Pajak.
@@ -130,7 +131,7 @@ async def build_masukan_dataset(period: str) -> list[dict]:
 
     rows = []
     async for gr in db.goods_receipts.find({
-        "receive_date": {"$regex": f"^{period}"},
+        "receive_date": prefix_match(period),  # S-22
         "status": "posted",
         "deleted_at": None,
     }):

@@ -75,7 +75,6 @@ def test_ekspor_csv_dataset_prefiks_pengaman():
     assert all(not ln.lstrip('"').startswith(("=", "+", "-", "@")) for ln in lines), lines
 
 
-@pytest.mark.xfail(strict=True, reason="S-22 / R6-04 — nama baris KDO/BDO dipakai sebagai regex mentah: nama berisi '(' → galat (500)")
 def test_kdo_bdo_nama_dengan_karakter_regex(db):
     from services import kdo_bdo_service as k
 
@@ -86,7 +85,6 @@ def test_kdo_bdo_nama_dengan_karakter_regex(db):
     run(go())
 
 
-@pytest.mark.xfail(strict=True, reason="S-22 / R6-04 — nama '.*' mencocokkan item mana pun (regex tak di-escape)")
 def test_kdo_bdo_nama_wildcard_tidak_cocok_item_lain(db):
     from services import kdo_bdo_service as k
 
@@ -97,7 +95,6 @@ def test_kdo_bdo_nama_wildcard_tidak_cocok_item_lain(db):
     run(go())
 
 
-@pytest.mark.xfail(strict=True, reason="S-32 / R6-10 — kode referral & voucher memakai random (PRNG non-kripto) dan referral hanya 4 karakter acak")
 def test_kode_referral_dan_voucher_memakai_csprng(monkeypatch):
     import random
     from services import customer_service, reward_service

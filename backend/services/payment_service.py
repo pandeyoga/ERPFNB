@@ -22,6 +22,7 @@ from typing import Optional
 from core.audit import log as audit_log
 from core.claims import claim_transition
 from core.db import get_db, serialize
+from utils.mongo_regex import prefix_match
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.tx import run_in_transaction, tx_active
 from services import approval_service, gl_mapping, journal_service, notification_service
@@ -614,7 +615,7 @@ async def payments_kpi() -> dict:
     approved = await db.payment_requests.count_documents({"deleted_at": None, "status": "approved"})
     month = _biz_period()
     paid_this_month_agg = [
-        {"$match": {"deleted_at": None, "status": "paid", "payment_date": {"$regex": f"^{month}"}}},
+        {"$match": {"deleted_at": None, "status": "paid", "payment_date": prefix_match(month)}},
         {"$group": {"_id": None, "sum": {"$sum": "$amount"}, "cnt": {"$sum": 1}}},
     ]
     paid_sum = 0.0

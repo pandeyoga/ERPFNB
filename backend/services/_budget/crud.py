@@ -5,6 +5,7 @@ import asyncio as _aio
 from typing import Optional
 
 from core.db import get_db, serialize
+from utils.mongo_regex import prefix_match
 from models.budget import make_budget_doc
 
 from services._budget._common import _enrich_lines, _check_editable, _now
@@ -65,7 +66,7 @@ async def list_budgets(
         q["period_type"] = period_type
     if year:
         # Filter by year prefix (works for YYYY, YYYY-MM, YYYY-QN)
-        q["period"] = {"$regex": f"^{year}"}
+        q["period"] = prefix_match(year)  # S-22
     items = await db.budgets.find(q).sort([("period", -1), ("scope", 1)]).to_list(200)
     # B3 fix: batch lookup outlets+brands (was N+1 find_one per item)
     out_ids = list({i["outlet_id"] for i in items if i.get("outlet_id")})

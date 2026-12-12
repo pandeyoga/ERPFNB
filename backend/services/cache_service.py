@@ -22,6 +22,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Any, Callable
 
 from core.db import get_db
+from utils.mongo_regex import prefix_match
 
 logger = logging.getLogger("aurora.cache")
 
@@ -98,7 +99,7 @@ async def cache_invalidate(prefix: str | None = None) -> int:
         await _ensure_indexes()
         db = get_db()
         if prefix:
-            res = await db[COLLECTION].delete_many({"key": {"$regex": f"^{prefix}:"}})
+            res = await db[COLLECTION].delete_many({"key": prefix_match(f"{prefix}:")})
         else:
             res = await db[COLLECTION].delete_many({})
         return res.deleted_count
