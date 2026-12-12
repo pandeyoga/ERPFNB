@@ -91,7 +91,7 @@ Tes baru yang tanpa jaringan/DB → tambahkan ke daftar CI.
   tests/test_cash_bank.py tests/test_gl_mapping_admin.py tests/test_credit_notes.py tests/test_recurring_recon_rules.py
   tests/test_collection_registry.py tests/test_contract_approvals_anomaly.py tests/test_contract_domain_reads.py
   tests/test_contract_vendor_pricing.py tests/test_contract_cms_schedule.py tests/test_schema_diagnose.py
-  tests/test_db_indexes.py tests/test_retention.py tests/test_backup_restore.py` (tanpa jaringan).
+  tests/test_db_indexes.py tests/test_retention.py tests/test_backup_restore.py tests/test_audit_impact.py` (tanpa jaringan).
 
 ## Backend
 
@@ -107,6 +107,8 @@ Tes baru yang tanpa jaringan/DB → tambahkan ke daftar CI.
   - Tes kontrak: buat data lewat fungsi produsen yang asli, lalu pastikan konsumen menampilkannya. Jangan menyisipkan
     dokumen fixture berbentuk sesuai asumsi konsumen, dan jangan cukup mengecek "status 200".
   - Diagnosa data produksi (baca-saja, tanpa isi data): `backend/scripts/schema_diagnose.py`.
+  - Audit data 2026-12-12: `docs/audit/2026-12-12-audit-data-lanjutan.md` (temuan L/S/H, peta jalan P0–P2). Ukur dampak di
+    produksi (agregat baca-saja): `backend/scripts/audit_impact.py`; alat & probe audit: `scripts/audit_data/`.
   - `id` unik otomatis untuk semua koleksi aktif & `doc_no` untuk dokumen bernomor (`core/db.py`); koleksi yang sengaja
     menyalin `id` (arsip versi) → `_ID_NOT_UNIQUE` beralasan. Umur data → `retention=` di registri (job `data_retention`),
     bukan TTL/job sendiri. Backup/pulihkan lossless lewat `services/backup_service.py` (BSON), bukan ekspor JSON.
