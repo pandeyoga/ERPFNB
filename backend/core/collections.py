@@ -11,6 +11,11 @@ Aturan:
   langsung ("satu angka, satu fungsi"). Akses lintas domain lama dicatat di `tests/collection_access_baseline.json`
   sebagai utang yang hanya boleh berkurang.
 - `shared=True` (master data & layanan sistem) boleh diakses modul mana pun.
+- `legal_hold` = alasan wajib simpan (kosong = tidak dikunci). Koleksi uang/pajak/audit TIDAK boleh dihapus, dikosongkan,
+  ditimpa (impor merge/replace) lewat Data Management (S-03/L-49, audit 12 Des 2026; UU KUP ps. 28(11) — masa simpan
+  perlu dikonfirmasi konsultan pajak). Daftar & alasan: `LEGAL_HOLD` di bawah; salinan `<koleksi>_archive` ikut terkunci.
+  Ekspor/backup tetap boleh (baca-saja, tercatat di audit_log). Pemulihan backup lengkap (/restore) = prosedur DR resmi,
+  bukan jalur DM biasa: tetap diizinkan, wajib frasa konfirmasi + backup otomatis + audit.
 - `backup` = kategori di Admin › Data Management (ekspor & hapus per kategori). `protected` tidak pernah dihapus.
 - `status`: active | cache (boleh hilang) | deprecated (hanya migrasi/pembersihan seed yang boleh menyentuh).
 - `retention` = kebijakan retensi (akar AK6: dulu terpecah antara arsip manual & retensi AI terjadwal). SATU job harian
@@ -25,7 +30,7 @@ Aturan:
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 
 @dataclass(frozen=True)
@@ -54,6 +59,7 @@ class Coll:
     owners: tuple[str, ...] = ()
     note: str = ""
     retention: Retention | None = None  # None = disimpan selamanya
+    legal_hold: str = ""     # alasan wajib simpan; terisi = dikunci dari hapus/timpa di Data Management
 
 
 # File perkakas yang boleh menyentuh koleksi mana pun yang terdaftar (index, ekspor/hapus, arsip, migrasi, seed).
@@ -230,6 +236,30 @@ _ALL: tuple[Coll, ...] = (
     Coll("_cache_kv", "system", "system", status="cache", shared=True),
 )
 
+# ── Legal hold: koleksi uang, pajak, dan jejak audit (S-03 / L-49) ───────────────────────────────────────────────
+_H_FIN = "Catatan keuangan (jurnal, hutang/piutang, kas & bank) — wajib simpan untuk pembukuan & pemeriksaan pajak"
+_H_TAX = "Dokumen & data pajak (PPN/PPh, e-Faktur, e-Bupot) — wajib simpan untuk pemeriksaan pajak"
+_H_HR = "Payroll & kewajiban karyawan (slip, PPh 21, BPJS, kasbon, service charge) — dasar pajak & hukum ketenagakerjaan"
+_H_PROC = "Dokumen pembelian (PO, GR) — bukti transaksi hutang & persediaan"
+_H_INV = "Mutasi persediaan & stok — dasar HPP dan saldo persediaan di neraca"
+_H_SALES = "Catatan penjualan & kas toko — dasar pendapatan, PPN keluaran, dan setoran"
+_H_AUDIT = "Jejak audit — bukti kendali internal; tidak boleh dihapus manual (retensi lewat job data_retention)"
+LEGAL_HOLD: dict[str, str] = {
+    **{n: _H_FIN for n in (
+        "journal_entries", "accounting_periods", "ap_ledgers", "payment_requests", "payment_runs", "ar_invoices",
+        "ar_receipts", "credit_notes", "cash_vouchers", "fund_transfers", "recurring_journals", "bank_recon_sessions",
+        "cash_balance_snapshots", "fixed_assets", "depreciation_entries", "asset_events", "budgets")},
+    **{n: _H_TAX for n in ("withholding_transactions", "efaktur_export_jobs", "ebupot_export_jobs")},
+    **{n: _H_HR for n in ("payroll_cycles", "salary_masters", "service_charge_periods", "incentive_runs",
+                          "employee_advances", "reimbursements")},
+    **{n: _H_PROC for n in ("purchase_orders", "goods_receipts")},
+    **{n: _H_INV for n in ("inventory_movements", "transfers", "adjustments", "opname_sessions")},
+    **{n: _H_SALES for n in ("daily_sales", "sales_transactions", "daily_close_records", "petty_cash_transactions",
+                             "reservations")},
+    "audit_log": _H_AUDIT,
+}
+_ALL = tuple(replace(c, legal_hold=LEGAL_HOLD[c.name]) if c.name in LEGAL_HOLD else c for c in _ALL)
+
 COLLECTIONS: dict[str, Coll] = {c.name: c for c in _ALL}
 ARCHIVE_SUFFIX = "_archive"  # salinan arsip dari services/archival_service.py
 # Kebijakan retensi per koleksi (urutan = urutan job `data_retention`).
@@ -266,3 +296,14 @@ def backup_categories() -> list[str]:
         if c.backup not in seen:
             seen.append(c.backup)
     return seen
+
+
+def legal_hold_reason(name: str) -> str:
+    """Alasan wajib simpan untuk koleksi (atau arsipnya `<koleksi>_archive`); "" bila tidak dikunci."""
+    base = name[: -len(ARCHIVE_SUFFIX)] if name.endswith(ARCHIVE_SUFFIX) and name[: -len(ARCHIVE_SUFFIX)] in COLLECTIONS else name
+    c = COLLECTIONS.get(base)
+    return c.legal_hold if c else ""
+
+
+def is_legal_hold(name: str) -> bool:
+    return bool(legal_hold_reason(name))

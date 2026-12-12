@@ -7,8 +7,10 @@ from typing import Optional
 
 from core.audit import log as audit_log
 from core.db import get_db, serialize
-from core.exceptions import NotFoundError, ValidationError, AuroraException
+from core.exceptions import ConflictError, NotFoundError, ValidationError, AuroraException
+from pymongo.errors import DuplicateKeyError
 from services import approval_service, journal_service, outlet_budget_service
+from utils.invoice_no import AP_ACTIVE_STATUSES, GR_ACTIVE_STATUSES, normalize_invoice_no
 from utils.number_series import next_doc_no
 
 # Alasan barang ditolak saat GR (Tahap 2 sourcing: kualitas terukur). Label tampil di UI (GRForm / GRList).
@@ -362,6 +364,22 @@ async def list_grs(
     return [serialize(d) for d in items], {"page": page, "per_page": per_page, "total": total}
 
 
+async def assert_vendor_invoice_unique(vendor_id: str, invoice_no: str, norm: str) -> None:
+    """L-12/E-15: satu invoice vendor hanya boleh tercatat sekali (GR terposting & hutang aktif), dibandingkan lewat
+    `invoice_no_norm` (huruf kecil, tanpa spasi/tanda baca/zero-width). Duplikat → 409 dengan rujukan dokumen lama."""
+    db = get_db()
+    gr = await db.goods_receipts.find_one({"vendor_id": vendor_id, "invoice_no_norm": norm,
+                                           "status": {"$in": GR_ACTIVE_STATUSES}, "deleted_at": None}, {"doc_no": 1, "id": 1})
+    if gr:
+        raise ConflictError(f"Invoice vendor {invoice_no} sudah pernah diterima: GR {gr.get('doc_no') or gr['id']}",
+                            field="invoice_no")
+    ap = await db.ap_ledgers.find_one({"vendor_id": vendor_id, "invoice_no_norm": norm,
+                                       "status": {"$in": AP_ACTIVE_STATUSES}, "deleted_at": None}, {"id": 1, "invoice_no": 1})
+    if ap:
+        raise ConflictError(f"Invoice vendor {invoice_no} sudah tercatat sebagai hutang (AP {ap['id'][:8]}, "
+                            f"no. {ap.get('invoice_no')})", field="invoice_no")
+
+
 async def post_gr(payload: dict, *, user: dict) -> dict:
     """FIN-02: serialise receipts against the same PO — the remaining-qty check below is a
     read-then-insert, so parallel GRs for one PO used to receive the full quantity N times."""
@@ -394,9 +412,9 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
     if not await db.vendors.find_one({"id": vendor_id, "deleted_at": None}, {"_id": 1}):
         raise ValidationError("Vendor tidak ditemukan", field="vendor_id")
     inv_no = (payload.get("invoice_no") or "").strip()
-    if inv_no and await db.goods_receipts.find_one(
-            {"vendor_id": vendor_id, "invoice_no": inv_no, "status": "posted", "deleted_at": None}, {"_id": 1}):
-        raise ValidationError(f"Invoice vendor {inv_no} sudah pernah diterima (GR lain)", field="invoice_no")
+    inv_norm = normalize_invoice_no(inv_no)
+    if inv_norm:
+        await assert_vendor_invoice_unique(vendor_id, inv_no, inv_norm)
 
     # Phase 3 hardening — block if target period locked
     from services._period import derive_period_from_date, assert_period_unlocked
@@ -513,6 +531,7 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
         "receive_date": receive_date,
         "payment_terms_days": payment_terms_days,
         "invoice_no": payload.get("invoice_no"),
+        **({"invoice_no_norm": inv_norm} if inv_norm else {}),
         "invoice_date": payload.get("invoice_date"),
         "invoice_url": payload.get("invoice_url"),
         "lines": lines,
@@ -570,6 +589,7 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
             "gr_id": gr_id,
             "outlet_id": outlet_id,
             "invoice_no": payload.get("invoice_no"),
+            **({"invoice_no_norm": inv_norm} if inv_norm else {}),
             "invoice_date": payload.get("invoice_date") or receive_date,
             "period": receive_date[:7],
             "due_date": due_date,
@@ -584,11 +604,14 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
             "created_at": _now(), "updated_at": _now(), "deleted_at": None,
             "created_by": user["id"],
         })
-    except Exception:
+    except Exception as exc:
         await db.goods_receipts.delete_one({"id": gr_id})
         await db.inventory_movements.delete_many({"ref_type": "goods_receipt", "ref_id": gr_id})
         await db.ap_ledgers.delete_one({"id": ap_id})
         await db.journal_entries.update_one({"id": je["id"]}, {"$set": {"deleted_at": _now(), "status": "void"}})
+        if isinstance(exc, DuplicateKeyError) and inv_norm:  # balapan: GR lain menang di index unik (L-12)
+            await assert_vendor_invoice_unique(vendor_id, inv_no, inv_norm)
+            raise ConflictError(f"Invoice vendor {inv_no} sudah tercatat", field="invoice_no") from exc
         raise
 
     # PO status per line (A2): received only when every line fully received
