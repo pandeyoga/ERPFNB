@@ -116,9 +116,23 @@ async def send_t(id_: str, user: dict = Depends(require_perm("inventory.transfer
 
 
 @router.post("/transfers/{id_}/receive")
-async def receive_t(id_: str, user: dict = Depends(require_perm("inventory.transfer.receive"))):
+async def receive_t(id_: str, payload: dict = Body(default={}),
+                    user: dict = Depends(require_perm("inventory.transfer.receive"))):
+    """Terima transfer dalam perjalanan. Body opsional: {"lines": [{"line_index"|"item_id", "qty_received"}], "notes"}
+    — qty diterima < qty kirim = selisih (susut di jalan) dicatat & dijurnal (L-35)."""
     await _transfer(id_, user, ("to_outlet_id",))
-    return ok_envelope(await inventory_service.receive_transfer(id_, user=user))
+    payload = payload if isinstance(payload, dict) else {}
+    return ok_envelope(await inventory_service.receive_transfer(
+        id_, user=user, lines=payload.get("lines") or None, notes=payload.get("notes")))
+
+
+@router.post("/transfers/{id_}/cancel")
+async def cancel_t(id_: str, payload: dict = Body(default={}),
+                   user: dict = Depends(require_any_perm("inventory.transfer.create", "inventory.transfer.send"))):
+    """Batalkan transfer (L-35 / R2-15): draft → batal; dalam perjalanan → barang kembali ke toko asal."""
+    await _transfer(id_, user, ("from_outlet_id",))
+    payload = payload if isinstance(payload, dict) else {}
+    return ok_envelope(await inventory_service.cancel_transfer(id_, user=user, reason=payload.get("reason")))
 
 
 # Adjustment

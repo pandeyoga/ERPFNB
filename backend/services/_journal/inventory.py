@@ -5,23 +5,32 @@ from services import gl_mapping
 from services._journal._common import _post_journal
 
 
-async def post_for_adjustment(adj: dict, *, user_id: str) -> dict:
-    """Adjustment: total_value > 0 (positive correction) Dr Inv Cr Adjustment Income;
-    < 0 (loss) Dr Loss/Breakage Cr Inventory."""
-    inv_acc = await gl_mapping.resolve("inventory", scope_outlet_id=adj["outlet_id"])
-    total = float(adj.get("total_value", 0))
-    if total >= 0:
-        income_acc = await gl_mapping.resolve_or("inventory_variance", "cogs")  # RPT-09: contra-COGS
-        lines = [
-            {"coa_id": inv_acc, "dr": total, "cr": 0, "memo": "Adj +"},
-            {"coa_id": income_acc, "dr": 0, "cr": total, "memo": "Adj income"},
-        ]
+async def post_for_adjustment(adj: dict, *, user_id: str) -> Optional[dict]:
+    """Adjustment per ARAH (L-15 / E-22, A2-04 — dulu satu baris dari nilai bersih, sehingga baris −/+ saling
+    menghapus dan kerugian lenyap dari GL):
+       untung (`gain_value`): Dr Persediaan / Cr inventory_variance (contra-HPP, RPT-09)
+       rugi   (`loss_value`): Dr loss_breakage / Cr Persediaan
+    Dokumen lama tanpa gain/loss → arah dari `total_value` bertanda."""
+    if "gain_value" in adj or "loss_value" in adj:
+        gain, loss = float(adj.get("gain_value") or 0), float(adj.get("loss_value") or 0)
     else:
+        total = float(adj.get("total_value", 0) or 0)
+        gain, loss = max(total, 0.0), max(-total, 0.0)
+    if gain < 0.005 and loss < 0.005:
+        return None
+    inv_acc = await gl_mapping.resolve("inventory", scope_outlet_id=adj["outlet_id"])
+    lines = []
+    if gain >= 0.005:
+        income_acc = await gl_mapping.resolve_or("inventory_variance", "cogs")  # RPT-09: contra-COGS
+        lines += [
+            {"coa_id": inv_acc, "dr": round(gain, 2), "cr": 0, "memo": "Adj +"},
+            {"coa_id": income_acc, "dr": 0, "cr": round(gain, 2), "memo": "Adj income"},
+        ]
+    if loss >= 0.005:
         loss_acc = await gl_mapping.resolve("loss_breakage")
-        amt = -total
-        lines = [
-            {"coa_id": loss_acc, "dr": amt, "cr": 0, "memo": f"Adj {adj.get('reason','')}"},
-            {"coa_id": inv_acc, "dr": 0, "cr": amt, "memo": "Inv reduction"},
+        lines += [
+            {"coa_id": loss_acc, "dr": round(loss, 2), "cr": 0, "memo": f"Adj {adj.get('reason','')}"},
+            {"coa_id": inv_acc, "dr": 0, "cr": round(loss, 2), "memo": "Inv reduction"},
         ]
     return await _post_journal(
         entry_date=adj["adjustment_date"],
@@ -35,26 +44,30 @@ async def post_for_adjustment(adj: dict, *, user_id: str) -> dict:
 
 
 async def post_for_opname(session: dict, *, user_id: str) -> Optional[dict]:
-    """Opname variance:
-       negative variance (less stock) → Dr COGS, Cr Inventory
-       positive variance (more stock) → Dr Inventory, Cr Adjustment Income
-    """
-    total = float(session.get("total_variance_value", 0))
-    if abs(total) < 0.01:
+    """Opname variance per arah (nilai rata-rata tertimbang, L-15):
+       kurang (`variance_loss_value`) → Dr COGS, Cr Inventory
+       lebih  (`variance_gain_value`) → Dr Inventory, Cr COGS (contra, RPT-09)
+    Dokumen lama tanpa rincian arah → dari `total_variance_value` bertanda."""
+    if "variance_gain_value" in session or "variance_loss_value" in session:
+        gain = float(session.get("variance_gain_value") or 0)
+        loss = float(session.get("variance_loss_value") or 0)
+    else:
+        total = float(session.get("total_variance_value", 0) or 0)
+        gain, loss = max(total, 0.0), max(-total, 0.0)
+    if gain < 0.01 and loss < 0.01:
         return None
     inv_acc = await gl_mapping.resolve("inventory", scope_outlet_id=session["outlet_id"])
-    if total < 0:  # less than system
-        cogs_acc = await gl_mapping.resolve("cogs")
-        amt = -total
-        lines = [
-            {"coa_id": cogs_acc, "dr": amt, "cr": 0, "memo": "Opname variance (less)"},
-            {"coa_id": inv_acc, "dr": 0, "cr": amt, "memo": "Inventory reduction"},
+    cogs_acc = await gl_mapping.resolve("cogs")
+    lines = []
+    if loss >= 0.01:
+        lines += [
+            {"coa_id": cogs_acc, "dr": round(loss, 2), "cr": 0, "memo": "Opname variance (less)"},
+            {"coa_id": inv_acc, "dr": 0, "cr": round(loss, 2), "memo": "Inventory reduction"},
         ]
-    else:
-        cogs_acc = await gl_mapping.resolve("cogs")  # RPT-09: symmetric with shortage (contra-COGS)
-        lines = [
-            {"coa_id": inv_acc, "dr": total, "cr": 0, "memo": "Opname variance (more)"},
-            {"coa_id": cogs_acc, "dr": 0, "cr": total, "memo": "Opname variance (more) — contra HPP"},
+    if gain >= 0.01:
+        lines += [
+            {"coa_id": inv_acc, "dr": round(gain, 2), "cr": 0, "memo": "Opname variance (more)"},
+            {"coa_id": cogs_acc, "dr": 0, "cr": round(gain, 2), "memo": "Opname variance (more) — contra HPP"},
         ]
     return await _post_journal(
         entry_date=session["opname_date"],
@@ -68,23 +81,36 @@ async def post_for_opname(session: dict, *, user_id: str) -> Optional[dict]:
 
 
 async def post_for_transfer(t: dict, *, stage: str, user_id: str) -> Optional[dict]:
-    """A8: inter-outlet transfer. send: Dr In-Transit / Cr Inventory(from); receive: Dr Inventory(to) / Cr In-Transit."""
+    """A8/L-35: transfer antar toko lewat akun dalam perjalanan.
+       send:    Dr In-Transit / Cr Persediaan(asal)                     — nilai kirim (rata-rata toko asal)
+       receive: Dr Persediaan(tujuan) [diterima] + Dr loss_breakage [susut di jalan] / Cr In-Transit [nilai kirim]
+       cancel:  Dr Persediaan(asal) / Cr In-Transit                     — barang kembali ke toko asal"""
     total = round(sum(float(ln.get("total_cost", 0) or 0) for ln in t.get("lines", [])), 2)
     if total <= 0:
         return None
     transit = await gl_mapping.resolve("inventory_in_transit")
-    outlet = t["from_outlet_id"] if stage == "send" else t["to_outlet_id"]
+    outlet = t["to_outlet_id"] if stage == "receive" else t["from_outlet_id"]
     inv = await gl_mapping.resolve("inventory", scope_outlet_id=outlet)
-    dr, cr = (transit, inv) if stage == "send" else (inv, transit)
+    if stage == "receive":
+        recv = round(sum(float(ln.get("received_value", ln.get("total_cost", 0)) or 0) for ln in t.get("lines", [])), 2)
+        short = round(total - recv, 2)
+        lines = [{"coa_id": inv, "dr": recv, "cr": 0, "memo": "Transfer receive"}]
+        if short >= 0.01:
+            lines.append({"coa_id": await gl_mapping.resolve("loss_breakage"), "dr": short, "cr": 0,
+                          "memo": "Selisih transfer (susut di jalan)"})
+        lines.append({"coa_id": transit, "dr": 0, "cr": total, "memo": "Transfer receive"})
+    else:
+        dr, cr = (transit, inv) if stage == "send" else (inv, transit)
+        lines = [
+            {"coa_id": dr, "dr": total, "cr": 0, "memo": f"Transfer {stage}"},
+            {"coa_id": cr, "dr": 0, "cr": total, "memo": f"Transfer {stage}"},
+        ]
     return await _post_journal(
         entry_date=t["transfer_date"],
         description=f"Transfer {t.get('doc_no', '')} ({stage})",
         source_type="transfer",
         source_id=f"{t['id']}:{stage}",
-        lines=[
-            {"coa_id": dr, "dr": total, "cr": 0, "memo": f"Transfer {stage}"},
-            {"coa_id": cr, "dr": 0, "cr": total, "memo": f"Transfer {stage}"},
-        ],
+        lines=lines,
         user_id=user_id,
         dim_outlet=outlet,
     )

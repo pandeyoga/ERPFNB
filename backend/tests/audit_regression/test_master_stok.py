@@ -7,7 +7,6 @@ ADMIN = {"id": "u-adm", "email": "adm@contoh.com", "full_name": "Adm", "outlet_i
          "permissions": ["*"], "status": "active"}
 
 
-@pytest.mark.xfail(strict=True, reason="S-21 / R6-03 (E-47) — PATCH /master/{entity}/{id} menerima field apa pun (mass assignment)")
 def test_master_patch_menolak_field_tak_dikenal(db):
     from routers import master
 
@@ -22,7 +21,6 @@ def test_master_patch_menolak_field_tak_dikenal(db):
     run(go())
 
 
-@pytest.mark.xfail(strict=True, reason="L-34 / A2-15 (R2-04) — master item bersaldo/bermutasi bisa dihapus tanpa cek referensi")
 def test_hapus_item_bermutasi_ditolak(db):
     from core.exceptions import AuroraException
     from routers import master
@@ -36,7 +34,6 @@ def test_hapus_item_bermutasi_ditolak(db):
     run(go())
 
 
-@pytest.mark.xfail(strict=True, reason="L-34 / A2-15 (R2-04) — unit_default item bisa diganti setelah ada mutasi stok (saldo lama salah tafsir)")
 def test_ganti_unit_default_item_bermutasi_ditolak(db):
     from core.exceptions import AuroraException
     from routers import master
@@ -50,7 +47,6 @@ def test_ganti_unit_default_item_bermutasi_ditolak(db):
     run(go())
 
 
-@pytest.mark.xfail(strict=True, reason="L-16 / R4-28 (E-23, A2-07) — PO/GR satuan 'g' untuk item 'kg' diterima apa adanya: stok +2000 kg (harusnya 2)")
 def test_gr_satuan_beda_dikonversi_atau_ditolak(seeded, series):
     from core.exceptions import AuroraException
     from services import procurement_service as ps
