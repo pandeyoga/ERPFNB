@@ -2014,7 +2014,7 @@
      "title": "System Operations"
     },
     {
-     "content": "• Metrics — CPU, memory, query latency real-time\n• Logs — application logs dengan filter level\n• Scheduler — cron jobs (digest, archival, anomaly scan)\n• Archival — backup dan cold storage management\n• Rate Limits — lihat & reset rate limit counter",
+     "content": "• Metrics — CPU, memory, query latency real-time\n• Logs — application logs dengan filter level\n• Scheduler — cron jobs (digest, archival, anomaly scan)\n• Archival — kebijakan retensi: data lama diarsip/dihapus otomatis tiap malam (bukan backup — backup di Data Management)\n• Rate Limits — lihat & reset rate limit counter",
      "title": "Tab Monitoring"
     },
     {

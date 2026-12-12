@@ -2,14 +2,16 @@
 
 - **Samarkan PII** (kebijakan `mask_pii`): data yang dikirim ke model (hasil aksi baca & query data) disamarkan —
   telepon, email, NIK/KTP, NPWP, nomor rekening, alamat — berdasarkan nama field dan pola teks. Angka bisnis tetap.
-- **Retensi** (kebijakan `retention_days`): percakapan, run, file hasil AI, dan log pesan WhatsApp yang lebih lama
-  dari N hari dihapus terjadwal (job harian `ai_retention`). Memori & dokumen pengetahuan tidak ikut (dikelola manual).
+- **Retensi** (kebijakan `retention_days`): percakapan, run, file hasil AI, log pesan WhatsApp & riwayat otomasi yang
+  lebih lama dari N hari dihapus terjadwal oleh job harian `data_retention` — kebijakan per koleksi di registri
+  `core/collections.py` (`days_from="ai_policy"`), mesinnya `services/archival_service.py`. Memori & dokumen
+  pengetahuan tidak ikut (dikelola manual).
 - **Hak subjek data**: pengguna bisa mengunduh & menghapus data AI miliknya (percakapan, memori pribadi, file).
 """
 from __future__ import annotations
 
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any
 
 from core.db import get_db
@@ -60,28 +62,42 @@ async def enabled() -> bool:
     return bool((await ai_client.get_policy()).get("mask_pii"))
 
 
+# Kunci ringkasan apply_retention → koleksi (kebijakan `ai_policy` di core/collections.py).
+RETENTION_LABELS = {"percakapan": "ai_sessions", "run": "ai_runs", "file": "ai_files", "pesan_wa": "wa_messages",
+                    "riwayat_otomasi": "ai_automation_runs"}
+
+
 async def apply_retention(days: int | None = None) -> dict:
-    """Hapus data AI lebih lama dari `days` (default dari kebijakan). None/0 = simpan selamanya."""
+    """Hapus data AI lebih lama dari `days` (default dari kebijakan). None/0 = simpan selamanya.
+    Memakai mesin retensi bersama (`services/archival_service.py`) — sama dengan job harian `data_retention`."""
+    from core.collections import RETENTION
+    from services import archival_service
     from services.ai import client as ai_client
     days = days if days is not None else (await ai_client.get_policy()).get("retention_days")
     if not days:
         return {"aktif": False}
-    cut = (datetime.now(timezone.utc) - timedelta(days=int(days))).isoformat()
-    db = get_db()
-    out = {"aktif": True, "batas": cut[:10]}
-    out["percakapan"] = (await db.ai_sessions.delete_many({"updated_at": {"$lt": cut}})).deleted_count
-    out["run"] = (await db.ai_runs.delete_many({"created_at": {"$lt": cut}})).deleted_count
-    old_files = await db.ai_files.find({"created_at": {"$lt": cut}}, {"_id": 0, "id": 1, "storage_path": 1}).to_list(5000)
-    for f in old_files:
+    names = [n for n, p in RETENTION.items() if p.days_from == "ai_policy"]
+    res = await archival_service.run_archival(retention_overrides={n: int(days) for n in names}, collections=names)
+    out: dict = {"aktif": True, "batas": archival_service.cutoff_for(int(days)).isoformat()[:10]}
+    for key, coll in RETENTION_LABELS.items():
+        out[key] = res["summary"].get(coll, {}).get("deleted", 0)
+    if res["more"]:
+        out["belum_selesai"] = True
+    if res["errors"]:
+        out["galat"] = res["errors"]
+    return out
+
+
+async def delete_file_objects(docs: list[dict]) -> None:
+    """Hook retensi `ai_files` (`on_delete` di registri): hapus objek storage sebelum dokumennya dihapus."""
+    from core.object_storage import delete_object
+    for f in docs:
+        if not f.get("storage_path"):
+            continue
         try:
-            from core.object_storage import delete_object
             await delete_object(f["storage_path"])
         except Exception:  # noqa: BLE001 — objek mungkin sudah hilang / storage tanpa delete
             pass
-    out["file"] = (await db.ai_files.delete_many({"id": {"$in": [f["id"] for f in old_files]}})).deleted_count
-    out["pesan_wa"] = (await db.wa_messages.delete_many({"created_at": {"$lt": cut}})).deleted_count
-    out["riwayat_otomasi"] = (await db.ai_automation_runs.delete_many({"started_at": {"$lt": cut}})).deleted_count
-    return out
 
 
 async def export_my_data(user: dict) -> dict:

@@ -52,11 +52,18 @@ async def job_recurring_journals() -> None:
         logger.info("recurring_journals: %s", res)
 
 
-async def job_ai_retention() -> None:
-    from services.ai.privacy import apply_retention
-    res = await apply_retention()
-    if res.get("aktif"):
-        logger.info("ai_retention: %s", res)
+async def job_data_retention() -> None:
+    """AK6: satu job retensi untuk semua kebijakan di registri (`core/collections.py` RETENTION) — arsip log/audit/
+    notifikasi/riwayat scheduler/sesi QA, hapus cache OCR & data AI sesuai `retention_days` kebijakan AI.
+    Menggantikan job `ai_retention` (alias tetap diterima, lihat `_state.JOB_ALIASES`)."""
+    from services.archival_service import JOB_MAX_SECONDS, run_archival
+    res = await run_archival(max_seconds=JOB_MAX_SECONDS)
+    moved = {n: {"arsip": r.get("archived", 0), "hapus": r.get("deleted", 0)}
+             for n, r in res["summary"].items() if r.get("archived") or r.get("deleted")}
+    if moved or res["more"]:
+        logger.info("data_retention: %s%s", moved, " (masih ada sisa, lanjut run berikutnya)" if res["more"] else "")
+    if res["errors"]:
+        raise RuntimeError(f"retensi gagal untuk {sorted(res['errors'])}: {res['errors']}")
 
 
 async def job_low_stock_digest() -> None:

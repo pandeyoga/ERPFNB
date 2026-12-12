@@ -32,7 +32,7 @@ BCRYPT_ROUNDS: int = 12                  # bcrypt cost factor
 # ---------------------------------------------------------------------------
 # Audit Log
 # ---------------------------------------------------------------------------
-AUDIT_LOG_RETENTION_DAYS: int = 365      # Default retention before sweep
+# Retensi audit log/notifikasi/log: kebijakan tunggal di core/collections.py (RETENTION), job `data_retention`.
 
 # ---------------------------------------------------------------------------
 # AI / LLM
@@ -74,5 +74,4 @@ ANOMALY_VENDOR_LEAD_TIME_DAYS: int = 7        # Lead time > 7d triggers flag
 # ---------------------------------------------------------------------------
 # Scheduler Jobs
 # ---------------------------------------------------------------------------
-NOTIFICATION_READ_RETENTION_DAYS: int = 30   # Keep read notifications for 30d
 REFRESH_TOKEN_SWEEP_DAYS: int = 1            # Sweep expired tokens daily

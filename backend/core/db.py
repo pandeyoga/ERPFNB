@@ -163,6 +163,8 @@ _STALE_INDEXES = {
     "journal_entries": ("source_type_1_source_id_1",),
     # Duplikat dari index unik id (dulu seed/patch_indexes_sprint_b_perf).
     "purchase_orders": ("id_1_deleted_at_1",),
+    # Field started_at tidak pernah ditulis; riwayat job memakai ran_at (ditemukan saat menyatukan retensi).
+    "scheduler_runs": ("started_at_-1", "job_id_1_started_at_-1"),
 }
 
 # Gagal membuat index (mis. data lama duplikat menghalangi index unik) dicatat di sini & di log — startup tidak boleh
@@ -217,6 +219,20 @@ _DOC_NO_UNIQUE = (
 
 def _has_index_on(info: dict, field: str) -> bool:
     return any(list(v.get("key", [])) == [(field, 1)] for v in info.values())
+
+
+async def _ensure_retention_indexes(db) -> None:
+    """Index pada field umur tiap kebijakan retensi, kecuali sudah ada index yang diawali field itu."""
+    from core import collections as registry
+    for name, pol in registry.RETENTION.items():
+        col = db[name]
+        try:
+            info = await col.index_information()
+        except Exception:  # noqa: BLE001
+            info = {}
+        if any(list(v.get("key", []))[:1] and list(v["key"])[0][0] == pol.age_field for v in info.values()):
+            continue
+        await col.create_index([(pol.age_field, 1)], name=f"retention_{pol.age_field}")
 
 
 async def _ensure_identity_indexes(db) -> None:
@@ -463,8 +479,9 @@ async def ensure_indexes() -> None:
     await db.log_entries.create_index([("request_id", 1)])
     await db.log_entries.create_index([("user_id", 1), ("ts", -1)])
     # (TTL lama pada ts_dt dibuang — field itu tidak pernah ditulis; umur log diatur kebijakan retensi registri)
-    await db.scheduler_runs.create_index([("started_at", -1)])
-    await db.scheduler_runs.create_index([("job_id", 1), ("started_at", -1)])
+    # Riwayat job ditulis dengan `ran_at` (services/_scheduler/_state.py) — index lama pada started_at tidak terpakai
+    await db.scheduler_runs.create_index([("ran_at", -1)])
+    await db.scheduler_runs.create_index([("job_id", 1), ("ran_at", -1)])
     # Kunci per tick job terjadwal (multi worker/instance → sekali jalan); dibuang otomatis setelah 2 hari
     await db.scheduler_locks.create_index("at", expireAfterSeconds=60 * 60 * 24 * 2)
 
@@ -487,6 +504,8 @@ async def ensure_indexes() -> None:
     await db.market_list_prices.create_index([("item_id", 1), ("unit", 1), ("deleted_at", 1)])
     await db.refresh_tokens.create_index([("user_id", 1), ("revoked_at", 1)])
 
+    # Field umur kebijakan retensi (core.collections.RETENTION) — job harian data_retention memfilter field ini
+    await _ensure_retention_indexes(db)
     # Terakhir: index unik id & doc_no (melewati koleksi yang sudah punya index pada field itu)
     await _ensure_identity_indexes(db)
 

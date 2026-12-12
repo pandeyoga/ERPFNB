@@ -150,3 +150,16 @@ def test_smart_import_category_codes_stay_unique(mdb, monkeypatch, tmp_path):
     assert by_id[items["Bawang Merah"]["category_id"]] == "Bahan Baku Dapur Utama Pusat"
     assert by_id[items["Bawang Bombay"]["category_id"]] == "Bahan Baku Dapur Utama Cabang"
     assert items["Garam"]["category_id"] == "cat1"
+
+
+def test_retention_age_fields_indexed(mdb):
+    """Job data_retention memfilter field umur tiap kebijakan; riwayat job ditulis `ran_at`, bukan started_at."""
+    async def go():
+        await mdb.scheduler_runs.create_index([("started_at", -1)])
+        await core_db.ensure_indexes()
+        return {n: await mdb[n].index_information() for n in registry.RETENTION}
+    infos = run(go())
+    for name, pol in registry.RETENTION.items():
+        assert any(list(v["key"])[0][0] == pol.age_field for v in infos[name].values()), f"{name}.{pol.age_field}"
+    runs = infos["scheduler_runs"]
+    assert "started_at_-1" not in runs and "job_id_1_ran_at_-1" in runs

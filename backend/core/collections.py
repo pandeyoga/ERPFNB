@@ -13,10 +13,34 @@ Aturan:
 - `shared=True` (master data & layanan sistem) boleh diakses modul mana pun.
 - `backup` = kategori di Admin › Data Management (ekspor & hapus per kategori). `protected` tidak pernah dihapus.
 - `status`: active | cache (boleh hilang) | deprecated (hanya migrasi/pembersihan seed yang boleh menyentuh).
+- `retention` = kebijakan retensi (akar AK6: dulu terpecah antara arsip manual & retensi AI terjadwal). SATU job harian
+  `data_retention` (`services/archival_service.py`) menjalankan semua kebijakan di sini:
+  - `age_field`: field umur dokumen, dicocokkan sebagai string ISO MAUPUN BSON datetime (format campur, audit §5).
+    Wajib sama dengan field yang ditulis produsen (cek `grep` penulisnya).
+  - `action`: `archive` = salin (dengan `_id` yang sama) ke `<koleksi>_archive`, lalu hapus dari sumber hanya `_id` yang
+    sudah ada di arsip (idempoten bila run terputus) · `delete` = hapus permanen (cache, data AI/UU PDP).
+  - `days_from`: `fixed` = `days`, bisa ditimpa env `RETENTION_<KOLEKSI>_DAYS` (huruf besar; `env_alias` = nama env
+    lama yang masih diterima) · `ai_policy` = `retention_days` kebijakan Asisten AI (None/0 = simpan selamanya).
+  - `on_delete`: "modul:fungsi" async(docs) dipanggil sebelum dokumen dihapus (mis. objek storage `ai_files`).
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Retention:
+    age_field: str
+    days: int | None = None   # default hari untuk days_from="fixed"
+    action: str = "archive"   # archive | delete
+    days_from: str = "fixed"  # fixed | ai_policy
+    env_alias: str = ""       # env lama selain RETENTION_<KOLEKSI>_DAYS
+    on_delete: str = ""       # "modul:fungsi" async(docs) sebelum hapus dari sumber
+
+
+RETENTION_ACTIONS = ("archive", "delete")
+RETENTION_SOURCES = ("fixed", "ai_policy")
+_AI_RETENTION = {"action": "delete", "days_from": "ai_policy"}  # kebijakan AI `retention_days` (UU PDP)
 
 
 @dataclass(frozen=True)
@@ -29,11 +53,12 @@ class Coll:
     shared: bool = False     # boleh diakses modul mana pun
     owners: tuple[str, ...] = ()
     note: str = ""
+    retention: Retention | None = None  # None = disimpan selamanya
 
 
 # File perkakas yang boleh menyentuh koleksi mana pun yang terdaftar (index, ekspor/hapus, arsip, migrasi, seed).
 TOOLING_PATHS = ("seed/", "scripts/", "core/db.py", "routers/data_management.py", "services/data_migrations.py",
-                 "services/archival_service.py", "services/metrics_service.py")
+                 "services/archival_service.py", "services/metrics_service.py", "services/backup_service.py")
 
 # Pembaca generik: membaca banyak domain lewat profil deklaratif, bukan logika bisnis sendiri — hanya BACA
 # (tulis & koleksi deprecated tetap diperiksa). Antrean persetujuan (ENTITY_QUERY_PROFILES) & katalog dataset AI
@@ -158,11 +183,12 @@ _ALL: tuple[Coll, ...] = (
     Coll("cms_workflow_history", "web", "cms", owners=("routers/_cms_advanced/",)),
     # ── ai ──────────────────────────────────────────────────────────────────────────────────────────────────
     Coll("ai_actions", "ai", "ai", owners=("services/ai/",)),
-    Coll("ai_sessions", "ai", "ai", owners=("services/ai/",)),
-    Coll("ai_runs", "ai", "ai", owners=("services/ai/",)),
+    Coll("ai_sessions", "ai", "ai", owners=("services/ai/",), retention=Retention("updated_at", **_AI_RETENTION)),
+    Coll("ai_runs", "ai", "ai", owners=("services/ai/",), retention=Retention("created_at", **_AI_RETENTION)),
     Coll("ai_usage", "ai", "ai", owners=("services/ai/",)),
     Coll("ai_feedback", "ai", "ai", owners=("routers/ai_agent.py", "services/ai/")),
-    Coll("ai_files", "ai", "ai", owners=("routers/ai_agent.py", "services/ai/")),
+    Coll("ai_files", "ai", "ai", owners=("routers/ai_agent.py", "services/ai/"),
+         retention=Retention("created_at", **_AI_RETENTION, on_delete="services.ai.privacy:delete_file_objects")),
     Coll("ai_memories", "ai", "ai", owners=("services/ai/",)),
     Coll("ai_knowledge_docs", "ai", "ai", owners=("services/ai/",)),
     Coll("ai_knowledge_chunks", "ai", "ai", owners=("services/ai/",)),
@@ -170,25 +196,26 @@ _ALL: tuple[Coll, ...] = (
     Coll("ai_pins", "ai", "ai", owners=("routers/ai_agent.py",)),
     Coll("ai_inbox_items", "ai", "ai", owners=("services/ai/",)),
     Coll("ai_automations", "ai", "ai", owners=("services/ai/",)),
-    Coll("ai_automation_runs", "ai", "ai", owners=("services/ai/",)),
+    Coll("ai_automation_runs", "ai", "ai", owners=("services/ai/",), retention=Retention("started_at", **_AI_RETENTION)),
     Coll("ai_user_prefs", "ai", "ai", owners=("routers/ai_agent.py",)),
-    Coll("ai_qa_sessions", "ai", "ai", owners=("services/ai_executive_qa_service.py",)),
+    Coll("ai_qa_sessions", "ai", "ai", owners=("services/ai_executive_qa_service.py",), retention=Retention("updated_at", 30)),
     Coll("forecast_guard_logs", "ai", "ai", owners=("services/forecast_guard_service.py",)),
     Coll("anomaly_events", "ai", "ai", owners=("services/_anomaly/",)),
-    Coll("ocr_receipt_cache", "ai", "ai", status="cache", owners=("services/ai_ocr_service.py",)),
+    Coll("ocr_receipt_cache", "ai", "ai", status="cache", owners=("services/ai_ocr_service.py",),
+         retention=Retention("updated_at", 60, action="delete", env_alias="RETENTION_OCR_CACHE_DAYS")),
     Coll("wa_links", "ai", "ai", owners=("services/wa_bot/",)),
-    Coll("wa_messages", "ai", "ai", owners=("services/ai/", "services/wa_bot/")),
+    Coll("wa_messages", "ai", "ai", owners=("services/ai/", "services/wa_bot/"), retention=Retention("created_at", **_AI_RETENTION)),
     # ── system ──────────────────────────────────────────────────────────────────────────────────────────────
     Coll("users", "system", "system", protected=True, shared=True),
     Coll("roles", "system", "system", protected=True, shared=True),
     Coll("system_settings", "system", "system", protected=True, shared=True),
     Coll("system_configs", "system", "system", shared=True),
-    Coll("audit_log", "system", "system", shared=True),
-    Coll("log_entries", "system", "system", shared=True),
-    Coll("notifications", "system", "system", shared=True),
+    Coll("audit_log", "system", "system", shared=True, retention=Retention("timestamp", 180)),
+    Coll("log_entries", "system", "system", shared=True, retention=Retention("ts", 30)),
+    Coll("notifications", "system", "system", shared=True, retention=Retention("created_at", 90)),
     Coll("notification_queue", "system", "system", shared=True),
     Coll("refresh_tokens", "system", "system", shared=True),
-    Coll("scheduler_runs", "system", "system", shared=True),
+    Coll("scheduler_runs", "system", "system", shared=True, retention=Retention("ran_at", 60)),
     Coll("scheduler_locks", "system", "system", status="cache", shared=True),
     Coll("digest_subscriptions", "system", "system", shared=True),
     Coll("digest_logs", "system", "system", shared=True),
@@ -205,6 +232,13 @@ _ALL: tuple[Coll, ...] = (
 
 COLLECTIONS: dict[str, Coll] = {c.name: c for c in _ALL}
 ARCHIVE_SUFFIX = "_archive"  # salinan arsip dari services/archival_service.py
+# Kebijakan retensi per koleksi (urutan = urutan job `data_retention`).
+RETENTION: dict[str, Retention] = {c.name: c.retention for c in _ALL if c.retention}
+
+
+def retention_env(name: str) -> str:
+    """Nama env override hari retensi (days_from="fixed")."""
+    return f"RETENTION_{name.upper()}_DAYS"
 
 
 def get(name: str) -> Coll | None:

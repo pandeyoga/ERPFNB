@@ -90,7 +90,7 @@ Tes baru yang tanpa jaringan/DB → tambahkan ke daftar CI.
   tests/test_scheduler_lock.py tests/test_seed_production.py tests/test_home.py tests/test_self_service.py
   tests/test_cash_bank.py tests/test_gl_mapping_admin.py tests/test_credit_notes.py tests/test_recurring_recon_rules.py
   tests/test_collection_registry.py tests/test_contract_approvals_anomaly.py tests/test_contract_domain_reads.py
-  tests/test_contract_vendor_pricing.py tests/test_contract_cms_schedule.py tests/test_schema_diagnose.py tests/test_db_indexes.py` (tanpa jaringan).
+  tests/test_contract_vendor_pricing.py tests/test_contract_cms_schedule.py tests/test_schema_diagnose.py tests/test_db_indexes.py tests/test_retention.py` (tanpa jaringan).
 
 ## Backend
 
