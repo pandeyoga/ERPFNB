@@ -8,6 +8,7 @@ from core import idempotency
 from core.audit import log as audit_log
 from core.claims import claimed
 from core.db import get_db, serialize
+from core.tx import run_in_transaction, tx_active
 from pymongo.errors import DuplicateKeyError
 
 from core.exceptions import (
@@ -443,6 +444,61 @@ async def petty_cash_balance(outlet_id: str) -> float:
     return float(res[0]["total"]) if res else 0.0
 
 
+# ── Saldo kas kecil atomik (L-29 / A2-13 / R4-05, audit data 2026-12-12) ─────────────────────────────────────────
+# Dulu: saldo = agregat Σ transaksi, dicek lalu baris disisipkan → dua pembelian bersamaan (masing-masing ≤ saldo)
+# sama-sama lolos dan saldo jadi minus. Sekarang setiap mutasi yang mengubah saldo memesan/menambah saldo di SATU dokumen
+# per toko (`petty_cash_balances`) dengan `$inc` bersyarat (`balance >= nominal`) — hanya satu pemanggil yang menang.
+# Dokumen saldo dibuat malas dari Σ transaksi posted (instalasi lama), `_id` = kunci toko sehingga pembuatan bersamaan
+# tidak menghasilkan dua dokumen. Σ transaksi tetap sumber kebenaran laporan (`petty_cash_balance`).
+_PC_TOL = 0.005
+
+
+def _pc_key(outlet_id: str) -> str:
+    return f"pcb:{outlet_id}"
+
+
+async def _ensure_pc_balance(outlet_id: str) -> None:
+    db = get_db()
+    key = _pc_key(outlet_id)
+    if await db.petty_cash_balances.find_one({"_id": key}, {"_id": 1}):
+        return
+    bal = round(await petty_cash_balance(outlet_id), 2)
+    try:
+        await db.petty_cash_balances.update_one(
+            {"_id": key},
+            {"$setOnInsert": {"id": key, "outlet_id": outlet_id, "balance": bal, "initialized_from_sum": bal,
+                              "created_at": _now(), "deleted_at": None}},
+            upsert=True)
+    except DuplicateKeyError:  # dibuat permintaan lain bersamaan — dokumen yang ada dipakai
+        pass
+
+
+async def _pc_take(outlet_id: str, amount: float) -> float:
+    """Kurangi saldo kas kecil secara atomik; saldo tidak cukup → ValidationError (tidak ada yang berubah)."""
+    from pymongo import ReturnDocument
+    await _ensure_pc_balance(outlet_id)
+    amount = round(float(amount), 2)
+    doc = await get_db().petty_cash_balances.find_one_and_update(
+        {"_id": _pc_key(outlet_id), "balance": {"$gte": amount - _PC_TOL}},
+        {"$inc": {"balance": -amount}, "$set": {"updated_at": _now()}}, return_document=ReturnDocument.AFTER)
+    if not doc:
+        cur = await get_db().petty_cash_balances.find_one({"_id": _pc_key(outlet_id)}, {"balance": 1})
+        raise ValidationError(
+            f"Saldo PC tidak cukup. Saldo sekarang Rp {float((cur or {}).get('balance') or 0):,.0f}, "
+            f"butuh Rp {amount:,.0f}".replace(",", "."), field="amount")
+    return round(float(doc["balance"]), 2)
+
+
+async def _pc_give(outlet_id: str, amount: float) -> float:
+    """Tambah saldo kas kecil (replenish/penyesuaian masuk, atau mengembalikan pesanan saldo yang batal)."""
+    from pymongo import ReturnDocument
+    await _ensure_pc_balance(outlet_id)
+    doc = await get_db().petty_cash_balances.find_one_and_update(
+        {"_id": _pc_key(outlet_id)}, {"$inc": {"balance": round(float(amount), 2)}, "$set": {"updated_at": _now()}},
+        return_document=ReturnDocument.AFTER)
+    return round(float((doc or {}).get("balance") or 0), 2)
+
+
 # Status petty cash yang ditulis add_petty_cash/approve_petty_cash selain "posted" (tidak ada "draft").
 PETTY_CASH_PENDING_STATUSES = ("pending_approval", "approving")
 
@@ -487,22 +543,15 @@ async def _add_petty_cash(payload: dict, *, user: dict) -> dict:
     direction = "out" if payload.get("direction") == "out" else "in"
     if payload["type"] == "purchase" and not payload.get("gl_account_id"):
         raise ValidationError("Akun GL wajib diisi untuk pembelian petty cash", field="gl_account_id")
-    cur_bal = await petty_cash_balance(outlet_id)
-    delta = float(payload["amount"])
-    if payload["type"] == "purchase" or (payload["type"] == "adjustment" and direction == "out"):
-        delta = -delta
-    new_bal = cur_bal + delta
-    if delta < 0 and new_bal < 0:
-        raise ValidationError(
-            f"Saldo PC tidak cukup. Saldo sekarang Rp {cur_bal:,.0f}, butuh Rp {-delta:,.0f}".replace(",","."),
-        )
+    amount = round(float(payload["amount"]), 2)
+    is_purchase = payload["type"] == "purchase"
     doc = {
         "id": str(uuid.uuid4()),
         "outlet_id": outlet_id,
         "txn_date": payload["txn_date"],
         "type": payload["type"],
         "direction": direction if payload["type"] == "adjustment" else None,
-        "amount": float(payload["amount"]),
+        "amount": amount,
         "description": payload.get("description", ""),
         "item_text": payload.get("item_text"),
         "item_id": payload.get("item_id"),
@@ -512,21 +561,47 @@ async def _add_petty_cash(payload: dict, *, user: dict) -> dict:
         "gl_account_id": payload.get("gl_account_id"),
         "receipt_url": payload.get("receipt_url"),
         "notes": payload.get("notes"),
-        "status": "posted" if payload["type"] == "purchase" else "pending_approval",
-        "balance_after": new_bal if payload["type"] == "purchase" else None,
+        "status": "posted" if is_purchase else "pending_approval",
+        "balance_after": None,
         "journal_entry_id": None,
         "created_at": _now(), "updated_at": _now(), "deleted_at": None,
         "created_by": user["id"],
     }
-    await db.petty_cash_transactions.insert_one(doc)
-    # Auto-journal for purchase with GL
-    je = await journal_service.post_for_petty_cash(doc, user_id=user["id"])
-    if je:
-        await db.petty_cash_transactions.update_one({"id": doc["id"]},
-            {"$set": {"journal_entry_id": je["id"]}})
-        doc["journal_entry_id"] = je["id"]
-    await audit_log(user_id=user["id"], entity_type="petty_cash", entity_id=doc["id"], action="create")
-    return serialize(doc)
+    if not is_purchase:
+        # replenish/penyesuaian menunggu persetujuan: belum mengubah saldo & belum berjurnal (FIN-05 — jurnal dan saldo
+        # dibukukan saat approve_petty_cash). Dulu jurnal sudah diposting saat dibuat → GL ≠ saldo kas kecil.
+        await db.petty_cash_transactions.insert_one(doc)
+        await audit_log(user_id=user["id"], entity_type="petty_cash", entity_id=doc["id"], action="create")
+        return serialize(doc)
+
+    # L-29 / A2-13 (audit 2026-12-12): saldo dipesan atomik ($inc bersyarat) → pembelian paralel tidak bisa membuat saldo
+    # minus; baris + jurnal + saldo = satu transaksi (core/tx.py). Fallback standalone: kompensasi bila jurnal gagal
+    # (dulu baris sudah "posted" walau jurnalnya gagal).
+    await _ensure_pc_balance(outlet_id)
+
+    async def _write() -> dict:
+        new_bal = await _pc_take(outlet_id, amount)
+        row = {**doc, "balance_after": new_bal}
+        row.pop("_id", None)
+        inserted = False
+        try:
+            await db.petty_cash_transactions.insert_one(row)
+            inserted = True
+            je = await journal_service.post_for_petty_cash(row, user_id=user["id"])
+            if je and je.get("id"):
+                await db.petty_cash_transactions.update_one({"id": row["id"]}, {"$set": {"journal_entry_id": je["id"]}})
+                row["journal_entry_id"] = je["id"]
+        except BaseException:
+            if not tx_active():
+                if inserted:
+                    await db.petty_cash_transactions.delete_one({"id": row["id"], "journal_entry_id": None})
+                await _pc_give(outlet_id, amount)
+            raise
+        return row
+
+    out = await run_in_transaction(_write)
+    await audit_log(user_id=user["id"], entity_type="petty_cash", entity_id=out["id"], action="create")
+    return serialize(out)
 
 
 async def approve_petty_cash(id_: str, *, user: dict) -> dict:
@@ -541,18 +616,28 @@ async def approve_petty_cash(id_: str, *, user: dict) -> dict:
         raise ValidationError(f"Status saat ini: {doc.get('status')}")
     if doc.get("created_by") == user["id"]:
         raise ValidationError("Pembuat transaksi tidak boleh meng-approve sendiri (SoD)")
-    if doc["type"] == "adjustment" and doc.get("direction") == "out":
-        if await petty_cash_balance(doc["outlet_id"]) < float(doc["amount"]):
-            raise ValidationError("Saldo petty cash tidak cukup untuk penyesuaian keluar")
+    cash_out = doc["type"] == "adjustment" and doc.get("direction") == "out"
+    amount = round(float(doc["amount"]), 2)
+    await _ensure_pc_balance(doc["outlet_id"])
     # Klaim atomik pending_approval → approving → posted (core/claims): setujui ganda/bersamaan = 1 jurnal, sisanya 409
-    # (dulu 400 "sedang diproses"; audit 2026-12-12 P0-7 / L-06).
+    # (dulu 400 "sedang diproses"; audit 2026-12-12 P0-7 / L-06). L-29: saldo diubah lewat `$inc` (keluar: bersyarat
+    # saldo cukup) bersama jurnal dalam satu transaksi; gagal → saldo dikembalikan & status kembali pending_approval.
     done: dict = {"approved_by": user["id"]}
+
+    async def _effects() -> tuple:
+        new_bal = await (_pc_take(doc["outlet_id"], amount) if cash_out else _pc_give(doc["outlet_id"], amount))
+        try:
+            je = await journal_service.post_for_petty_cash(doc, user_id=user["id"])
+        except BaseException:
+            if not tx_active():
+                await (_pc_give(doc["outlet_id"], amount) if cash_out else _pc_take(doc["outlet_id"], amount))
+            raise
+        return je, new_bal
+
     async with claimed("petty_cash_transactions", id_, "pending_approval", "approving", "posted", done_fields=done,
                        message="Transaksi kas kecil sedang/sudah disetujui pengguna lain — muat ulang halaman"):
-        je = await journal_service.post_for_petty_cash(doc, user_id=user["id"])
-        done.update({"approved_at": _now(), "journal_entry_id": je["id"] if je else None})
-    new_bal = await petty_cash_balance(doc["outlet_id"])
-    await db.petty_cash_transactions.update_one({"id": id_}, {"$set": {"balance_after": new_bal}})
+        je, new_bal = await run_in_transaction(_effects)
+        done.update({"approved_at": _now(), "journal_entry_id": je["id"] if je else None, "balance_after": new_bal})
     await audit_log(user_id=user["id"], entity_type="petty_cash", entity_id=id_, action="approve")
     return serialize(await db.petty_cash_transactions.find_one({"id": id_}))
 
@@ -590,15 +675,32 @@ async def create_urgent_purchase(payload: dict, *, user: dict) -> dict:
 
 async def _create_urgent_purchase(payload: dict, *, user: dict) -> dict:
     from core.exceptions import require_fields
-    require_fields(payload, "outlet_id")
+    # L-39 / A2-14 (audit 2026-12-12): tanggal wajib & valid (dulu KeyError → 500), nominal per item > 0 dan total > 0
+    # (dulu total negatif diterima → jurnal kredit beban / "kas masuk" fiktif saat disetujui).
+    require_fields(payload, "outlet_id", "purchase_date")
     db = get_db()
     outlet_id = payload["outlet_id"]
     from core.security import enforce_outlet_scope
     enforce_outlet_scope({**user, "permissions": sorted(await _user_perms(user))}, outlet_id or "__missing__")  # DUP-03
+    try:
+        datetime.strptime(str(payload.get("purchase_date")), "%Y-%m-%d")
+    except ValueError:
+        raise ValidationError("purchase_date harus berformat YYYY-MM-DD", field="purchase_date")
     items = payload.get("items", [])
-    if not items:
-        raise ValidationError("Minimal 1 item")
-    total = sum(float(it.get("total", 0) or 0) for it in items)
+    if not isinstance(items, list) or not items:
+        raise ValidationError("Minimal 1 item", field="items")
+    clean_items = []
+    for i, it in enumerate(items):
+        if not isinstance(it, dict):
+            raise ValidationError(f"Item {i + 1} tidak valid", field=f"items[{i}]")
+        it_total = _num(it.get("total"), f"items[{i}].total")
+        if it_total <= 0:
+            raise ValidationError(f"Nominal item {i + 1} ({it.get('name') or '-'}) harus > 0", field=f"items[{i}].total")
+        clean_items.append({**it, "total": it_total})  # payload tidak diubah (sidik jari Idempotency-Key)
+    items = clean_items
+    total = round(sum(it["total"] for it in items), 2)
+    if total <= 0:
+        raise ValidationError("Total urgent purchase harus > 0", field="items")
     forecast_guard_reason = (payload.get("forecast_guard_reason") or "").strip() or None
 
     # Pre-check forecast guard (urgent purchase doesn't post a JE on creation, but still
@@ -681,24 +783,43 @@ async def approve_urgent_purchase(id_: str, *, user: dict) -> dict:
     pm = await db.payment_methods.find_one({"id": up.get("payment_method_id")}) if up.get("payment_method_id") else None
     is_petty = bool(pm and pm.get("code") == "PETTY")
     total = float(up.get("total", 0) or 0)
-    if is_petty and await petty_cash_balance(up["outlet_id"]) < total:
-        raise ValidationError("Saldo petty cash tidak cukup untuk urgent purchase ini")
+    if total <= 0:  # L-39: dokumen lama bernominal ≤ 0 tidak boleh disetujui (jurnal terbalik)
+        raise ValidationError("Total urgent purchase harus > 0 — perbaiki/ batalkan dokumen ini", field="total")
+    if is_petty:
+        await _ensure_pc_balance(up["outlet_id"])
     done: dict = {"approved_by": user["id"]}
+
+    async def _effects(cur: dict):
+        # L-29: kas kecil dipotong lewat `$inc` bersyarat (saldo cukup) — bersama jurnal & baris kas kecil dalam satu
+        # transaksi; fallback standalone: saldo dikembalikan bila langkah berikutnya gagal.
+        taken = False
+        try:
+            new_bal = None
+            if is_petty and not await db.petty_cash_transactions.find_one(
+                    {"ref_type": "urgent_purchase", "ref_id": id_, "deleted_at": None}, {"_id": 1}):
+                new_bal = await _pc_take(cur["outlet_id"], total)
+                taken = True
+            je = await journal_service.post_for_urgent_purchase(cur, user_id=user["id"])
+            if taken:
+                await db.petty_cash_transactions.insert_one({
+                    "id": str(uuid.uuid4()), "outlet_id": cur["outlet_id"], "txn_date": cur["purchase_date"],
+                    "type": "purchase", "direction": None, "amount": total,
+                    "description": f"Urgent purchase {cur.get('doc_no', '')}", "vendor_id": cur.get("vendor_id"),
+                    "vendor_text": cur.get("vendor_text"), "gl_account_id": None, "status": "posted",
+                    "ref_type": "urgent_purchase", "ref_id": id_,
+                    "balance_after": new_bal,
+                    "journal_entry_id": je["id"] if je else None,
+                    "created_at": _now(), "updated_at": _now(), "deleted_at": None, "created_by": user["id"],
+                })
+        except BaseException:
+            if taken and not tx_active():
+                await _pc_give(cur["outlet_id"], total)
+            raise
+        return je
+
     async with claimed("urgent_purchases", id_, "submitted", "approving", "approved", done_fields=done,
                        message="Urgent purchase sedang/sudah disetujui pengguna lain — muat ulang halaman") as cur:
-        je = await journal_service.post_for_urgent_purchase(cur, user_id=user["id"])
-        if is_petty and not await db.petty_cash_transactions.find_one(
-                {"ref_type": "urgent_purchase", "ref_id": id_, "deleted_at": None}, {"_id": 1}):
-            await db.petty_cash_transactions.insert_one({
-                "id": str(uuid.uuid4()), "outlet_id": cur["outlet_id"], "txn_date": cur["purchase_date"],
-                "type": "purchase", "direction": None, "amount": total,
-                "description": f"Urgent purchase {cur.get('doc_no', '')}", "vendor_id": cur.get("vendor_id"),
-                "vendor_text": cur.get("vendor_text"), "gl_account_id": None, "status": "posted",
-                "ref_type": "urgent_purchase", "ref_id": id_,
-                "balance_after": await petty_cash_balance(cur["outlet_id"]) - total,
-                "journal_entry_id": je["id"] if je else None,
-                "created_at": _now(), "updated_at": _now(), "deleted_at": None, "created_by": user["id"],
-            })
+        je = await run_in_transaction(_effects, cur)
         done.update({"approved_at": _now(), "journal_entry_id": je["id"] if je else None})
     await audit_log(user_id=user["id"], entity_type="urgent_purchase", entity_id=id_, action="approve")
     fresh = await db.urgent_purchases.find_one({"id": id_})

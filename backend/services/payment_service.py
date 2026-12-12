@@ -152,8 +152,12 @@ async def create_payment(payload: dict, *, user: dict) -> dict:
         raise ValidationError("payee_id atau payee_text wajib")
 
     # Validate linked GR (optional) — used to reduce AP on mark_paid
-    gr_id = payload.get("gr_id")
+    gr_id = payload.get("gr_id") or None
+    ap_ledger_id = payload.get("ap_ledger_id") or None
     await _validate_gr_link(db, gr_id=gr_id, amount=amount, gl_debit_id=gl_debit_id,
+                            payee_type=payee_type, payee_id=payee_id)
+    # L-11: hutang tanpa GR (saldo awal hutang) bisa dilunasi lewat Payment, seperti hutang GR
+    await _validate_ap_link(db, ap_ledger_id=ap_ledger_id, gr_id=gr_id, amount=amount, gl_debit_id=gl_debit_id,
                             payee_type=payee_type, payee_id=payee_id)
 
     wh = await _withholding_fields(payload, amount)
@@ -178,6 +182,7 @@ async def create_payment(payload: dict, *, user: dict) -> dict:
         "invoice_no": payload.get("invoice_no") or None,
         "invoice_date": payload.get("invoice_date") or None,
         "gr_id": gr_id,
+        "ap_ledger_id": ap_ledger_id,
         "tax_detail_id": payload.get("tax_detail_id"),
         # Sprint 1: withholding
         "wh_type": wh_type,
@@ -248,6 +253,10 @@ async def _validate_gr_link(db, *, gr_id, amount: float, gl_debit_id, payee_type
         raise ValidationError("gr_id tidak ditemukan")
     if gr.get("payment_status") == "paid" or gr.get("paid_at"):
         raise ConflictError("GR sudah dibayar")
+    if gr.get("status") not in (None, "posted"):  # P1-17: GR dibatalkan (reversed) tidak punya hutang lagi
+        raise ConflictError(f"GR berstatus {gr.get('status')} — tidak bisa dibayar")
+    from services._finance.ap_settlement import assert_payable
+    assert_payable(gr)  # P1-17: selisih three-way match belum disetujui → belum bisa dibayar
     # FIN-09: GR must belong to the payee; amount ≤ outstanding (net of other open PAYs); GL = AP
     if payee_type != "vendor" or (payee_id and payee_id != gr.get("vendor_id")):
         raise ValidationError("gr_id bukan milik vendor/payee ini", field="gr_id")
@@ -266,6 +275,53 @@ async def _validate_gr_link(db, *, gr_id, amount: float, gl_debit_id, payee_type
         raise ValidationError("Pembayaran GR harus mendebit akun Hutang Usaha (accounts_payable)", field="gl_debit_id")
 
 
+OPEN_PAY_STATUSES = ["draft", "submitted", "awaiting_approval", "approved", "paying"]
+
+
+async def open_payments_for(*, gr_id: Optional[str] = None, ap_ledger_id: Optional[str] = None,
+                            exclude_pay_id: Optional[str] = None) -> list[dict]:
+    """Payment Request yang masih terbuka (belum paid/rejected/cancelled) untuk satu GR atau satu hutang."""
+    q: dict = {"deleted_at": None, "status": {"$in": OPEN_PAY_STATUSES}}
+    if gr_id:
+        q["gr_id"] = gr_id
+    elif ap_ledger_id:
+        q["ap_ledger_id"] = ap_ledger_id
+    else:
+        return []
+    if exclude_pay_id:
+        q["id"] = {"$ne": exclude_pay_id}
+    return await get_db().payment_requests.find(q, {"_id": 0, "id": 1, "amount": 1, "status": 1}).to_list(None)
+
+
+async def _validate_ap_link(db, *, ap_ledger_id, gr_id, amount: float, gl_debit_id, payee_type, payee_id,
+                            exclude_pay_id: Optional[str] = None) -> None:
+    """L-11 (audit 2026-12-12): Payment untuk hutang TANPA GR (saldo awal hutang dari impor / AP manual).
+    Aturan sama dengan `_validate_gr_link`: milik vendor payee, nominal ≤ saldo dikurangi Payment terbuka lain,
+    akun debit = Hutang Usaha. Hutang dari GR tetap lewat gr_id (satu jalur per hutang)."""
+    if not ap_ledger_id:
+        return
+    if gr_id:
+        raise ValidationError("Pilih salah satu: gr_id atau ap_ledger_id", field="ap_ledger_id")
+    from services._finance.ap_settlement import get_ap
+    ap = await get_ap(db, ap_ledger_id)
+    if not ap:
+        raise ValidationError("ap_ledger_id tidak ditemukan", field="ap_ledger_id")
+    if ap.get("gr_id"):
+        raise ValidationError("Hutang ini berasal dari GR — bayar lewat gr_id", field="ap_ledger_id")
+    if ap.get("status") not in ("open", "partial"):
+        raise ConflictError(f"Hutang berstatus {ap.get('status')} — tidak bisa dibayar")
+    if payee_type != "vendor" or (payee_id and payee_id != ap.get("vendor_id")):
+        raise ValidationError("Hutang bukan milik vendor/payee ini", field="ap_ledger_id")
+    open_pays = await open_payments_for(ap_ledger_id=ap_ledger_id, exclude_pay_id=exclude_pay_id)
+    outstanding = float(ap.get("balance", 0) or 0) - sum(float(p.get("amount", 0) or 0) for p in open_pays)
+    if amount > round(outstanding, 2) + 0.01:
+        raise ValidationError(f"Jumlah melebihi sisa hutang (Rp {max(outstanding, 0):,.0f})", field="amount")
+    from services import gl_mapping as _glm
+    if gl_debit_id != await _glm.resolve("accounts_payable"):
+        raise ValidationError("Pembayaran hutang harus mendebit akun Hutang Usaha (accounts_payable)",
+                              field="gl_debit_id")
+
+
 async def update_payment(pay_id: str, patch: dict, *, user: dict) -> dict:
     db = get_db()
     before = await db.payment_requests.find_one({"id": pay_id, "deleted_at": None})
@@ -275,7 +331,7 @@ async def update_payment(pay_id: str, patch: dict, *, user: dict) -> dict:
         raise ConflictError("Hanya status 'draft' yang bisa diupdate")
     allowed = {"request_date", "description", "amount", "gl_debit_id",
                "payment_method_id", "bank_account_id", "invoice_no", "invoice_date",
-               "payee_id", "payee_text", "notes", "gr_id", "attachments"}
+               "payee_id", "payee_text", "notes", "gr_id", "ap_ledger_id", "attachments"}
     update: dict = {k: v for k, v in patch.items() if k in allowed}
     if not update:
         return serialize(before)
@@ -288,10 +344,14 @@ async def update_payment(pay_id: str, patch: dict, *, user: dict) -> dict:
         coa = await db.chart_of_accounts.find_one({"id": merged["gl_debit_id"], "deleted_at": None})
         if not coa or not coa.get("is_postable"):
             raise ValidationError("gl_debit_id tidak valid (harus postable COA)")
-    if update.keys() & {"gr_id", "amount", "gl_debit_id", "payee_id"}:
+    if update.keys() & {"gr_id", "ap_ledger_id", "amount", "gl_debit_id", "payee_id"}:
         await _validate_gr_link(db, gr_id=merged.get("gr_id"), amount=float(merged.get("amount") or 0),
                                 gl_debit_id=merged.get("gl_debit_id"), payee_type=merged.get("payee_type"),
                                 payee_id=merged.get("payee_id"), exclude_pay_id=pay_id)
+        await _validate_ap_link(db, ap_ledger_id=merged.get("ap_ledger_id"), gr_id=merged.get("gr_id"),
+                                amount=float(merged.get("amount") or 0), gl_debit_id=merged.get("gl_debit_id"),
+                                payee_type=merged.get("payee_type"), payee_id=merged.get("payee_id"),
+                                exclude_pay_id=pay_id)
         if float(merged.get("wh_amount") or 0) >= float(merged.get("amount") or 0):
             raise ValidationError("wh_amount harus < amount", field="wh_amount")
     update["updated_at"] = _now()
@@ -444,12 +504,15 @@ async def _finish_mark_paid(db, doc, pay_id, payment_date, payment_ref, bank_acc
     # FIN-04: settle AP FIRST (atomic, rejects overpayment) — the bank JE is only posted once AP
     # accepted the amount, and AP is reverted if the JE fails. Previously the JE was posted and the
     # payment marked paid before AP rejected the amount, leaving money out of the bank behind a 400.
+    from services._finance import ap_settlement as _aps
     if doc.get("gr_id"):
-        from services._finance.ap_settlement import apply_gr_payment
-        await apply_gr_payment(
+        await _aps.apply_gr_payment(
             db, gr_id=doc["gr_id"], amount=amount, payment_ref=payment_ref,
             payment_id=pay_id, payment_date=payment_date,
         )
+    elif doc.get("ap_ledger_id"):  # L-11: hutang saldo awal / tanpa GR
+        await _aps.apply_ap_payment(db, ap_ledger_id=doc["ap_ledger_id"], amount=amount, payment_ref=payment_ref,
+                                    payment_id=pay_id, payment_date=payment_date)
     try:
         await _post_payment_je_and_finish(db, doc, pay_id, payment_date, payment_ref,
                                           bank_account_id, ba, cr_coa_id, amount, description, user)
@@ -457,8 +520,9 @@ async def _finish_mark_paid(db, doc, pay_id, payment_date, payment_ref, bank_acc
         if tx_active():
             raise  # transaksi dibatalkan utuh oleh run_in_transaction — kompensasi tidak perlu
         if doc.get("gr_id"):
-            from services._finance.ap_settlement import revert_gr_payment
-            await revert_gr_payment(db, gr_id=doc["gr_id"], amount=amount, payment_id=pay_id)
+            await _aps.revert_gr_payment(db, gr_id=doc["gr_id"], amount=amount, payment_id=pay_id)
+        elif doc.get("ap_ledger_id"):
+            await _aps.revert_ap_payment(db, ap_ledger_id=doc["ap_ledger_id"], amount=amount, payment_id=pay_id)
         raise
 
 
@@ -582,6 +646,7 @@ async def list_unpaid_grs() -> list[dict]:
     grs = await db.goods_receipts.find({
         "deleted_at": None,
         "payment_status": {"$nin": ["paid"]},
+        "status": {"$nin": ["reversing", "reversed", "rejected"]},  # P1-17: GR batal tidak punya hutang
     }).sort("receive_date", 1).to_list(None)
     vendors_by_id: dict = {}
     async for v in db.vendors.find({}):
@@ -604,6 +669,25 @@ async def list_unpaid_grs() -> list[dict]:
             "paid_amount": paid,
             "outstanding": round(out_bal, 2),
             "payment_terms_days": int(g.get("payment_terms_days", 30) or 30),
+            "match_status": g.get("match_status"),  # "variance" = belum bisa dibayar (P1-17)
+        })
+    # L-11: hutang tanpa GR (saldo awal hutang dari impor) juga bisa dipilih — dibayar lewat ap_ledger_id
+    from services._finance.ap_settlement import open_ap_without_gr
+    for ap in await open_ap_without_gr(db):
+        out.append({
+            "gr_id": None,
+            "ap_ledger_id": ap["id"],
+            "doc_no": f"Saldo awal {ap.get('invoice_no') or ap['id'][:8]}" if ap.get("opening")
+                      else (ap.get("invoice_no") or ap["id"][:8]),
+            "vendor_id": ap.get("vendor_id"),
+            "vendor_name": vendors_by_id.get(ap.get("vendor_id"), {}).get("name") or ap.get("vendor_id"),
+            "invoice_no": ap.get("invoice_no"),
+            "receive_date": ap.get("invoice_date"),
+            "grand_total": float(ap.get("amount", 0) or 0),
+            "paid_amount": round(float(ap.get("amount", 0) or 0) - float(ap.get("balance", 0) or 0), 2),
+            "outstanding": round(float(ap.get("balance", 0) or 0), 2),
+            "payment_terms_days": 0,
+            "opening": bool(ap.get("opening")),
         })
     return out
 

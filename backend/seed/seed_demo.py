@@ -277,6 +277,8 @@ COA_TREE = [
     ("2140", "Voucher Liability", "liability", "Cr", True, "2100"),
     ("2150", "Accrued Expenses", "liability", "Cr", True, "2100"),
     ("2160", "SHU Payable", "liability", "Cr", True, "2100"),
+    # P1-5 (audit 2026-12-12, L-18): DP reservasi = uang muka pelanggan (kewajiban), dilepas saat dipakai/dikembalikan
+    ("2170", "Uang Muka Pelanggan (DP Reservasi)", "liability", "Cr", True, "2100"),
     # Equity
     ("3000", "Ekuitas", "equity", "Cr", False, None),
     ("3001", "Modal Disetor", "equity", "Cr", True, "3000"),
@@ -374,6 +376,7 @@ def build_gl_mapping(coa_by_code: dict[str, str], outlet_ids: list[str]) -> dict
         "voucher_liability": coa_by_code["2140"],
         "accrued_expenses": coa_by_code["2150"],
         "shu_payable": coa_by_code["2160"],
+        "customer_deposit": coa_by_code["2170"],  # P1-5 (L-18): DP reservasi
         "retained_earnings": coa_by_code["3002"],
         "income_summary": coa_by_code["3003"],
         "revenue_food": coa_by_code["4001"],
@@ -421,7 +424,7 @@ async def seed():
         "chart_of_accounts", "tax_codes", "payment_methods", "bank_accounts",
         "number_series", "business_rules", "audit_log", "notifications",
         "refresh_tokens",
-        "daily_sales", "petty_cash_transactions", "urgent_purchases",
+        "daily_sales", "petty_cash_transactions", "petty_cash_balances", "urgent_purchases",
         "purchase_requests", "purchase_orders", "goods_receipts",
         "inventory_movements", "transfers", "adjustments", "opname_sessions",
         "ap_ledgers", "journal_entries", "accounting_periods",

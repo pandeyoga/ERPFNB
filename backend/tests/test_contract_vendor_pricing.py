@@ -96,12 +96,14 @@ def test_suggest_items_uses_vendor_item_price_when_no_gr(db):
 
     async def go():
         await _setup(db)
-        # Susu: dipesan lewat PO (belum diterima) → hook upsert_from_po mencatat harga vendor
-        await ps.create_po({
+        # Susu: dipesan lewat PO yang DIKIRIM (belum diterima) → hook upsert_from_po mencatat harga vendor.
+        # L-47 (audit 2026-12-12): PO draft tidak lagi mengubah katalog — harga masuk saat PO dikirim.
+        po = await ps.create_po({
             "vendor_id": "v-susu", "outlet_id": "o-1", "order_date": _d(3),
             "lines": [{"item_id": "i-susu", "item_name": "Susu UHT 1L", "unit": "L", "qty": 24,
                        "unit_cost": 18_500}],
         }, user=BUYER)
+        await ps.send_po(po["id"], user=BUYER)
         # Gula: harga manual dari supplier, lalu diperbarui → yang terbaru dipakai
         await vis.upsert_vendor_item("v-sayur", "i-gula", "kg", 15_000, source="manual", date=_d(20),
                                      user_id=BUYER["id"])

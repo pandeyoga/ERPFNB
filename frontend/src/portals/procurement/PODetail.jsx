@@ -25,7 +25,7 @@ import EmptyState from "@/components/shared/EmptyState";
 import { fmtRp, fmtDate } from "@/lib/format";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
-import { confirmDialog } from "@/components/shared/confirmDialog";
+import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
 
 import { fetchAll } from "@/lib/api";
 import KeyFacts from "@/components/shared/KeyFacts";
@@ -89,6 +89,22 @@ export default function PODetail() {
       load();
     } catch (e) {
       toast.error(e.response?.data?.errors?.[0]?.message || "Gagal membatalkan PO");
+    } finally { setActing(false); }
+  }
+  // P1-17 / R2-07: PO yang sudah diterima sebagian tidak dibatalkan — sisanya ditutup (GR & hutang tetap)
+  async function closeRemainder() {
+    const why = await promptDialog({
+      title: "Tutup sisa PO?", label: "Alasan menutup sisa PO", required: true, multiline: true,
+      description: "Barang yang sudah diterima & hutangnya tetap. Sisa qty tidak bisa diterima lagi.",
+      confirmText: "Tutup sisa PO", destructive: true, testId: "po-close-remainder-dialog",
+    });
+    if (!why) return;
+    try {
+      setActing(true);
+      await api.post(`/procurement/pos/${id}/close`, { reason: why });
+      toast.success("Sisa PO ditutup"); load();
+    } catch (e) {
+      toast.error(e.response?.data?.errors?.[0]?.message || "Gagal menutup sisa PO");
     } finally { setActing(false); }
   }
   async function submitForApproval() {
@@ -207,7 +223,8 @@ export default function PODetail() {
   const canSendApproved = can("procurement.po.send") && (
     po.status === "approved" || (!hasWf && po.status === "draft")
   );
-  const canCancel = can("procurement.po.cancel") && ["draft", "awaiting_approval", "approved", "sent", "partial"].includes(po.status);
+  const canCancel = can("procurement.po.cancel") && ["draft", "awaiting_approval", "approved", "sent"].includes(po.status);
+  const canCloseRemainder = can("procurement.po.cancel") && po.status === "partial";
   const canReceive = can("procurement.gr.post") && ["sent", "partial"].includes(po.status);
 
   const docNo = po.doc_no || `PO ${po.id.slice(0, 8)}`;
@@ -231,6 +248,8 @@ export default function PODetail() {
                 { label: "Email PO", icon: Mail, hidden: !can("procurement.po.send"), disabled: acting, onSelect: openEmailDialog, testId: "po-email" },
                 { label: "Batalkan PO", icon: Ban, destructive: true, hidden: !canCancel, disabled: acting,
                   onSelect: () => { setCancelOpen(true); setReason(""); }, testId: "po-cancel" },
+                { label: "Tutup sisa PO", icon: Ban, destructive: true, hidden: !canCloseRemainder, disabled: acting,
+                  onSelect: closeRemainder, testId: "po-close-remainder" },
               ]} />
               {wfNeedsApproval && isAwaitingApproval && canApproveNow && (
                 <>

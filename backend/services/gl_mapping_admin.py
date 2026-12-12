@@ -35,6 +35,8 @@ CATALOG: list[tuple[str, str, str, tuple[str, ...], bool, bool]] = [
     ("sales_returns", "Retur & refund penjualan / credit note", "Penjualan & Piutang", ("revenue", "expense"), True, False),
     ("service_charge_liability", "Service charge (kewajiban ke karyawan)", "Penjualan & Piutang", ("liability",), True, False),
     ("voucher_liability", "Kewajiban voucher terjual", "Penjualan & Piutang", ("liability",), True, False),
+    # P1-5 (audit 2026-12-12, L-18): DP reservasi = kewajiban, dilepas saat dipakai di tagihan/dikembalikan/hangus
+    ("customer_deposit", "Uang muka pelanggan (DP reservasi)", "Penjualan & Piutang", ("liability",), True, False),
     ("voucher_breakage_income", "Pendapatan voucher kedaluwarsa", "Penjualan & Piutang", ("revenue",), False, False),
     ("ar_receivable", "Piutang usaha (AR invoice)", "Penjualan & Piutang", ("asset",), True, False),
     ("ar_revenue", "Pendapatan AR invoice", "Penjualan & Piutang", ("revenue",), True, False),

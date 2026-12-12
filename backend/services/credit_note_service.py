@@ -111,6 +111,18 @@ async def _build_ar(payload: dict) -> dict:
     return out
 
 
+async def active_notes_for_ref(ref_id: str) -> int:
+    """Nota debit/kredit hidup yang merujuk dokumen (hutang/piutang) `ref_id` — dipakai rollback impor (L-10)."""
+    return await get_db().credit_notes.count_documents({"ref.id": ref_id, "deleted_at": None,
+                                                        "status": {"$nin": ["rejected", "void", "cancelled"]}})
+
+
+async def active_notes_for_gr(gr_id: str) -> int:
+    """Jumlah nota debit/kredit yang masih hidup (belum ditolak/void) untuk GR — dipakai pembatalan GR (P1-17)."""
+    return await get_db().credit_notes.count_documents({"ref.gr_id": gr_id, "deleted_at": None,
+                                                        "status": {"$nin": ["rejected", "void", "cancelled"]}})
+
+
 async def _returned_qty(gr_id: str) -> dict[int, float]:
     out: dict[int, float] = {}
     async for d in get_db().credit_notes.find({"kind": "ap_debit_note", "ref.gr_id": gr_id,

@@ -293,7 +293,10 @@ async def update_deposit(
     payload: dict,
     user: dict = Depends(require_any_perm("reservations.manage", "outlet.manager")),
 ):
-    """Update deposit / DP status and payment details."""
+    """Ubah DP ke status tujuan lewat transisi berjurnal (P1-5 / L-18): pending (minta, nominal > 0) · paid (terima:
+    Dr kas/bank, Cr uang muka pelanggan) · applied (dipakai di tagihan) · refunded (kembalikan) · forfeited (hangus,
+    reservasi no-show/batal) · none. Field opsional: deposit_amount, dp_payment_method, payment_method_id,
+    bank_account_id, dp_reference, dp_deadline, reason, sales_date."""
     await _scoped_reservation(reservation_id, user)
     deposit_status = payload.get("deposit_status")
     if not deposit_status:
@@ -308,9 +311,13 @@ async def update_deposit(
             dp_payment_method=payload.get("dp_payment_method"),
             dp_reference=payload.get("dp_reference"),
             dp_deadline=payload.get("dp_deadline"),
+            payment_method_id=payload.get("payment_method_id"),
+            bank_account_id=payload.get("bank_account_id"),
+            reason=payload.get("reason"),
+            sales_date=payload.get("sales_date"),
         )
     except ValidationError as e:
-        raise AuroraException(str(e), code="VALIDATION_ERROR", field="deposit_status")
+        raise AuroraException(str(e), code="VALIDATION_ERROR", field=getattr(e, "field", None) or "deposit_status")
     if not result:
         raise AuroraException("Reservasi tidak ditemukan", code="NOT_FOUND", field="reservation_id")
     return ok_envelope(result)

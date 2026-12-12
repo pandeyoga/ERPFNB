@@ -248,6 +248,9 @@ async def resolve_receipt_target(pm: dict | None, outlet_id: str | None, ba: dic
         if ba and ba.get("gl_account_id"):
             return ba["gl_account_id"]
     kind = (pm or {}).get("type")
+    if kind == "deposit":
+        # P1-5 (L-18): porsi tagihan yang dibayar dengan DP reservasi melepas Uang Muka Pelanggan (bukan kas masuk)
+        return await gl_mapping.resolve("customer_deposit")
     if kind == "marketplace":
         return await gl_mapping.resolve_or("marketplace_receivable", "cards_receivable")
     if kind in ("card", "qris", "ewallet", "e-wallet", "edc"):

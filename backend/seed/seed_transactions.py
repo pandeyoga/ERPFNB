@@ -268,6 +268,7 @@ async def seed_transactions():
     print("Seeding Petty Cash transactions (petty_cash_transactions)…")
     # Idempotent: clear previous petty-cash data (canonical + legacy collection)
     await db.petty_cash_transactions.delete_many({})
+    await db.petty_cash_balances.delete_many({})  # L-29: saldo atomik dibangun ulang dari transaksi saat dipakai
     await db.petty_cash.delete_many({})
     pc_count = 0
     pc_docs = []

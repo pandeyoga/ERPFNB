@@ -360,7 +360,8 @@ async def _execute_claimed_run(db, run_id: str, doc: dict, ba: dict, cr_coa_id: 
                                pay_map: dict, pay_ids: list, payment_date: str, *, user: dict) -> None:
     """Semua tulisan eksekusi run; dijalankan di dalam `run_in_transaction` (bisa diulang utuh saat WriteConflict)."""
     # FIN-04: settle AP for GR-linked payments before any bank JE; revert all on failure
-    from services._finance.ap_settlement import apply_gr_payment, revert_gr_payment
+    from services._finance.ap_settlement import (apply_ap_payment, apply_gr_payment, revert_ap_payment,
+                                                 revert_gr_payment)
     applied: list[dict] = []
     try:
         for pid in pay_ids:
@@ -369,13 +370,21 @@ async def _execute_claimed_run(db, run_id: str, doc: dict, ba: dict, cr_coa_id: 
                 await apply_gr_payment(db, gr_id=p["gr_id"], amount=float(p.get("amount", 0) or 0),
                                        payment_ref=doc["doc_no"], payment_id=pid, payment_date=payment_date)
                 applied.append(p)
+            elif p.get("ap_ledger_id"):  # L-11: hutang saldo awal / tanpa GR
+                await apply_ap_payment(db, ap_ledger_id=p["ap_ledger_id"], amount=float(p.get("amount", 0) or 0),
+                                       payment_ref=doc["doc_no"], payment_id=pid, payment_date=payment_date)
+                applied.append(p)
         await _post_run_jes(db, run_id, doc, ba, cr_coa_id, pays, pay_map, pay_ids, payment_date, user=user)
     except Exception:
         if tx_active():
             raise  # transaksi dibatalkan utuh oleh run_in_transaction — kompensasi tidak perlu
         for p in applied:
-            await revert_gr_payment(db, gr_id=p["gr_id"], amount=float(p.get("amount", 0) or 0),
-                                    payment_id=p["id"])
+            if p.get("gr_id"):
+                await revert_gr_payment(db, gr_id=p["gr_id"], amount=float(p.get("amount", 0) or 0),
+                                        payment_id=p["id"])
+            else:
+                await revert_ap_payment(db, ap_ledger_id=p["ap_ledger_id"], amount=float(p.get("amount", 0) or 0),
+                                        payment_id=p["id"])
         raise
 
 

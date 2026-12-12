@@ -19,7 +19,8 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 from core.db import get_db
-from core.exceptions import ForbiddenError, NotFoundError, ValidationError
+from core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
+from pymongo.errors import BulkWriteError, DuplicateKeyError
 from core.security import scoped_outlet_ids
 from core.audit import log as audit_log
 
@@ -28,6 +29,9 @@ from . import mapping as mp
 
 PREVIEW_TX = 50
 LOCKED = ("submitted", "validating", "validated")
+# L-10 (audit 2026-12-12): satu commit per target sekaligus (index unik `import_commit_lock_unique` pada commit_lock);
+# commit yang mati di tengah dilepas setelah batas ini (R2-08) dan bisa di-commit ulang (kunci alami mencegah ganda).
+COMMIT_STALE_MINUTES = 30
 DELIVERY = ("GoFood", "GrabFood", "ShopeeFood")
 
 
@@ -150,8 +154,7 @@ async def create_batch(user: dict, *, attachment_id: str, target: Optional[str] 
         if ai:
             prof["mapping"] = [{k: v for k, v in m.items() if k != "_ai"} for m in ai]
             by = "ai"
-    dup = await get_db().import_batches.find_one({"sha256": sha, "status": "committed", "user_id": {"$exists": True}},
-                                                 {"_id": 0, "id": 1, "committed_at": 1, "filename": 1})
+    dup = await _same_file_batch(sha, prof["target"])
     batch = {
         "id": str(uuid.uuid4()), "user_id": user["id"], "status": "draft", "target": prof["target"],
         "attachment_id": attachment_id, "filename": meta.get("filename"), "sha256": sha, "size": len(data),
@@ -164,6 +167,14 @@ async def create_batch(user: dict, *, attachment_id: str, target: Optional[str] 
     }
     await get_db().import_batches.insert_one(batch)
     return await view(batch["id"], user)
+
+
+async def _same_file_batch(sha: str, target: str, *, exclude: Optional[str] = None) -> Optional[dict]:
+    """Kunci batch (L-10): file yang sama (sha256) untuk target yang sama sudah/sedang di-commit."""
+    q: dict = {"sha256": sha, "target": target, "status": {"$in": ["committed", "committing"]}, "deleted_at": None}
+    if exclude:
+        q["id"] = {"$ne": exclude}
+    return await get_db().import_batches.find_one(q, {"_id": 0, "id": 1, "committed_at": 1, "filename": 1, "status": 1})
 
 
 def _apply_mapping(prof: dict, mapping: dict, by: str) -> None:
@@ -477,11 +488,26 @@ async def commit(batch_id: str, user: dict, *, save_recipe: bool = True, recipe_
         raise ValidationError(f"File yang sama sudah diimpor (batch {b['duplicate_file_of']['id'][:8]}) — "
                               "set opsi allow_duplicate_file bila memang ingin mengimpor lagi")
     db = get_db()
-    claimed = await db.import_batches.find_one_and_update({"id": batch_id, "status": "draft"},
-                                                          {"$set": {"status": "committing", "updated_at": _now()}})
+    from datetime import timedelta
+    stale = (datetime.now(timezone.utc) - timedelta(minutes=COMMIT_STALE_MINUTES)).isoformat()
+    await db.import_batches.update_many(  # R2-08: commit yang mati di tengah tidak mengunci target selamanya
+        {"target": b["target"], "status": "committing", "updated_at": {"$lt": stale}},
+        {"$set": {"status": "draft", "updated_at": _now()}, "$unset": {"commit_lock": ""}})
+    try:
+        claimed = await db.import_batches.find_one_and_update(
+            {"id": batch_id, "status": "draft"},
+            {"$set": {"status": "committing", "commit_lock": b["target"], "updated_at": _now()}})
+    except DuplicateKeyError:
+        raise ConflictError("Impor lain untuk jenis data yang sama sedang diproses — tunggu sampai selesai lalu coba lagi",
+                            code="IMPORT_COMMIT_BUSY")
     if not claimed:
         raise ValidationError("Batch sedang/sudah diproses")
     try:
+        # L-10: kunci batch dicek ulang saat commit (bukan hanya saat batch dibuat) — file sama yang sudah/sedang diimpor
+        same = await _same_file_batch(b["sha256"], b["target"], exclude=batch_id) if b.get("sha256") else None
+        if same and not (b.get("options") or {}).get("allow_duplicate_file"):
+            raise ValidationError(f"File yang sama sudah diimpor (batch {same['id'][:8]}) — set opsi allow_duplicate_file "
+                                  "bila memang ingin mengimpor lagi")
         prof, ex = await _materialize(b, user)
         miss = mp.missing_required(b["target"], prof["mapping"])
         if miss:
@@ -493,11 +519,13 @@ async def commit(batch_id: str, user: dict, *, save_recipe: bool = True, recipe_
             result = await _commit_bank(b, ex, user)
         else:
             result = await _commit_sales(b, ex, user)
-    except Exception:
-        await db.import_batches.update_one({"id": batch_id}, {"$set": {"status": "draft", "updated_at": _now()}})
+    except BaseException:
+        await db.import_batches.update_one({"id": batch_id, "status": "committing"},
+                                           {"$set": {"status": "draft", "updated_at": _now()}, "$unset": {"commit_lock": ""}})
         raise
     await db.import_batches.update_one({"id": batch_id}, {"$set": {"status": "committed", "result": result,
-                                                                    "committed_at": _now(), "updated_at": _now()}})
+                                                                    "committed_at": _now(), "updated_at": _now()},
+                                                           "$unset": {"commit_lock": ""}})
     if save_recipe:
         await _save_recipe(b, prof, user, recipe_name)
     await audit_log(user_id=user["id"], entity_type="import_batch", entity_id=batch_id, action="commit",
@@ -561,8 +589,19 @@ async def _commit_sales(b: dict, ex: dict, user: dict) -> dict:
                               "category": it.get("category"), "bucket": engine.bucket_of(it["name"], it.get("category") or ""),
                               "qty": it["qty"], "price": it.get("price"), "amount": it["amount"], "void": t["void"],
                               "created_at": now, "deleted_at": None})
+    dup_fp = 0
     if tx_docs:
-        await db.sales_transactions.insert_many(tx_docs)
+        try:
+            await db.sales_transactions.insert_many(tx_docs, ordered=False)
+        except BulkWriteError as e:
+            # R2-02: index unik (outlet_id, fingerprint) — transaksi yang sudah diimpor batch lain dilewati, bukan digandakan
+            errs = (e.details or {}).get("writeErrors") or []
+            if any(w.get("code") != 11000 for w in errs):
+                raise
+            gone = {tx_docs[w["index"]]["id"] for w in errs}
+            dup_fp = len(gone)
+            tx_docs = [t for t in tx_docs if t["id"] not in gone]
+            line_docs = [ln for ln in line_docs if ln["transaction_id"] not in gone]
     if line_docs:
         await db.sales_lines.insert_many(line_docs)
     days_out = []
@@ -571,9 +610,15 @@ async def _commit_sales(b: dict, ex: dict, user: dict) -> dict:
         try:
             res.update(await _apply_day(b, day, user, outlet_service))
         except Exception as e:  # noqa: BLE001 — satu hari gagal tidak membatalkan hari lain
-            res.update({"status": "gagal", "error": str(e)[:300]})
+            # S3 / L-10: detail transaksi hari yang gagal tidak ditinggal (dulu tersimpan tanpa Daily Sales → impor ulang
+            # menganggapnya "sudah diimpor" dan hari itu tidak pernah masuk)
+            q = {"batch_id": b["id"], "outlet_id": day["outlet_id"], "business_date": day["date"], "deleted_at": None}
+            gone = await db.sales_transactions.update_many(q, {"$set": {"deleted_at": _now()}})
+            await db.sales_lines.update_many(q, {"$set": {"deleted_at": _now()}})
+            res.update({"status": "gagal", "error": str(e)[:300], "transaksi_dibatalkan": gone.modified_count})
         days_out.append(res)
-    return {"transactions": len(tx_docs), "lines": len(line_docs), "skipped_duplicates": sum(1 for t in ex["transactions"] if t["dup"]),
+    failed_tx = sum(d.get("transaksi_dibatalkan") or 0 for d in days_out)
+    return {"transactions": len(tx_docs) - failed_tx, "lines": len(line_docs), "skipped_duplicates": sum(1 for t in ex["transactions"] if t["dup"]) + dup_fp,
             "skipped_day_transactions": skipped_days_tx,
             "void": sum(1 for t in txs if t["void"]), "menu_items_created": sum(1 for v in menu_cache.values() if v.startswith("new:")),
             "days": days_out}
@@ -667,6 +712,26 @@ async def rollback(batch_id: str, user: dict) -> dict:
     db = get_db()
     now = _now()
     out: dict = {"days": []}
+    # L-10: rollback ganda (klik ganda / dua pengguna) → satu yang jalan; gagal (mis. ada dokumen turunan) → tetap committed
+    if not await db.import_batches.find_one_and_update({"id": batch_id, "status": "committed"},
+                                                       {"$set": {"status": "rolling_back", "updated_at": now}}):
+        raise ConflictError("Batch sedang/sudah dibatalkan — muat ulang halaman")
+    try:
+        out = await _rollback_effects(b, user, now)
+    except BaseException:
+        await db.import_batches.update_one({"id": batch_id, "status": "rolling_back"},
+                                           {"$set": {"status": "committed", "updated_at": _now()}})
+        raise
+    await db.import_batches.update_one({"id": batch_id}, {"$set": {"status": "rolled_back", "rolled_back_at": now,
+                                                                    "rollback": out, "updated_at": now}})
+    await audit_log(user_id=user["id"], entity_type="import_batch", entity_id=batch_id, action="rollback", after=out)
+    return {**await _get(batch_id, user)}
+
+
+async def _rollback_effects(b: dict, user: dict, now: str) -> dict:
+    db = get_db()
+    batch_id = b["id"]
+    out: dict = {"days": []}
     if b["target"] in mp.RECORD_TARGETS:
         from . import records
         out = await records.rollback(b, user)
@@ -679,6 +744,14 @@ async def rollback(batch_id: str, user: dict) -> dict:
             await db.bank_recon_sessions.update_one({"id": sid}, {"$set": {"deleted_at": now}})
     else:
         from services import outlet_service
+        # R2-05 (audit 2026-12-12): cek kunci Daily Sales SEBELUM menghapus apa pun — dulu detail transaksi dihapus dulu,
+        # lalu hari yang sudah diajukan/divalidasi dilewati (angka resmi tanpa detail pendukung)
+        ds_ids = [d["daily_sales_id"] for d in (b.get("result") or {}).get("days") or [] if d.get("daily_sales_id")]
+        locked = await db.daily_sales.find({"id": {"$in": ds_ids}, "deleted_at": None, "status": {"$in": list(LOCKED)}},
+                                           {"_id": 0, "sales_date": 1, "status": 1}).to_list(None) if ds_ids else []
+        if locked:
+            raise ValidationError("Impor tidak bisa dibatalkan: Daily Sales " + ", ".join(
+                f"{d['sales_date']} ({d['status']})" for d in locked[:6]) + " sudah diajukan/divalidasi — kembalikan ke draf dulu")
         await db.sales_transactions.update_many({"batch_id": batch_id, "deleted_at": None}, {"$set": {"deleted_at": now}})
         await db.sales_lines.update_many({"batch_id": batch_id, "deleted_at": None}, {"$set": {"deleted_at": now}})
         for day in (b.get("result") or {}).get("days") or []:
@@ -711,10 +784,7 @@ async def rollback(batch_id: str, user: dict) -> dict:
             else:
                 await db.daily_sales.update_one({"id": ds["id"], "status": {"$in": ["draft", "rejected"]}}, {"$set": {"deleted_at": now}})
                 out["days"].append({**day, "rollback": "draf dari impor dihapus"})
-    await db.import_batches.update_one({"id": batch_id}, {"$set": {"status": "rolled_back", "rolled_back_at": now,
-                                                                    "rollback": out, "updated_at": now}})
-    await audit_log(user_id=user["id"], entity_type="import_batch", entity_id=batch_id, action="rollback", after=out)
-    return {**await _get(batch_id, user)}
+    return out
 
 
 # ---------------------------------------------------------------- bank

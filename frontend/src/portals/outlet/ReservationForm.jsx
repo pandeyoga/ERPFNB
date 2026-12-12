@@ -20,6 +20,7 @@ import api from "@/lib/api";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { useOutletScopeCtx } from "./OutletScopeContext";
+import { DEPOSIT_CONFIG } from "./ReservationListPkg/constants";
 
 const SPECIAL_TYPES = [
   { id: "anniversary", label: "Anniversari" },
@@ -117,6 +118,9 @@ export default function ReservationForm() {
       }
     }).catch(() => toast.error("Gagal memuat data reservasi"));
   }, [id, isEdit]);
+
+  // L-18: DP yang sudah diterima/diproses tidak bisa diubah dari form (status & nominal dikunci)
+  const depLocked = isEdit && !["none", "pending"].includes(form.deposit_status);
 
   function setField(key, value) {
     setForm(f => ({ ...f, [key]: value }));
@@ -350,30 +354,39 @@ export default function ReservationForm() {
           </CardContent>
         </Card>
 
-        {/* Deposit / DP */}
+        {/* Deposit / DP — L-18: DP yang sudah diterima hanya diubah lewat panel DP (berjurnal) */}
         <Card data-testid="reservation-form-deposit-card">
           <CardHeader><CardTitle>Down Payment / DP (opsional)</CardTitle></CardHeader>
           <CardContent className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
                 <Label htmlFor="res-dp-amount" className="text-xs md:text-sm font-medium">Jumlah DP (Rp)</Label>
-                <Input id="res-dp-amount" type="number" min={0} value={form.deposit_amount}
+                <Input id="res-dp-amount" type="number" min={0} value={form.deposit_amount} disabled={depLocked}
                   onChange={e => setField("deposit_amount", parseFloat(e.target.value) || 0)} />
               </div>
               <div className="space-y-1">
                 <Label htmlFor="res-dp-status" className="text-xs md:text-sm font-medium">Status DP</Label>
-                <Select value={form.deposit_status} onValueChange={v => setField("deposit_status", v)}>
+                <Select value={form.deposit_status} onValueChange={v => setField("deposit_status", v)} disabled={depLocked}>
                   <SelectTrigger id="res-dp-status"><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="none">Tidak Diperlukan</SelectItem>
-                    <SelectItem value="pending">Menunggu Pembayaran</SelectItem>
-                    <SelectItem value="paid">Lunas</SelectItem>
-                    <SelectItem value="refunded">Dikembalikan</SelectItem>
-                    <SelectItem value="forfeited">Hangus</SelectItem>
+                    {depLocked ? (
+                      <SelectItem value={form.deposit_status}>{DEPOSIT_CONFIG[form.deposit_status]?.label || form.deposit_status}</SelectItem>
+                    ) : (
+                      <>
+                        <SelectItem value="none">Tidak Diperlukan</SelectItem>
+                        <SelectItem value="pending">Menunggu Pembayaran</SelectItem>
+                        {!isEdit && <SelectItem value="paid">Lunas</SelectItem>}
+                      </>
+                    )}
                   </SelectContent>
                 </Select>
               </div>
             </div>
+            {isEdit && (
+              <p className="text-xs text-muted-foreground">
+                Penerimaan, pemakaian, pengembalian & DP hangus dicatat lewat panel DP di detail reservasi (berjurnal).
+              </p>
+            )}
             {form.deposit_amount > 0 && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">

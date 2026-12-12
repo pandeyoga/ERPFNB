@@ -224,6 +224,9 @@ SPECS: tuple[Spec, ...] = (
     Spec("transfers", "sending", "Transfer stok (kirim)", link="/outlet/inventory/transfers", audience="ops"),
     Spec("transfers", "receiving", "Transfer stok (terima)", link="/outlet/inventory/transfers", audience="ops"),
     Spec("import_batches", "committing", "Impor Cerdas", link="/ai/import", audience="ops"),
+    # P1-17 / L-10 (A4): klaim antara pembatalan GR & rollback impor — hanya alarm (efek stok/AP/jurnal diputuskan manual)
+    Spec("goods_receipts", "reversing", "GR (pembatalan)", link="/procurement/gr", audience="ops"),
+    Spec("import_batches", "rolling_back", "Impor Cerdas (pembatalan)", link="/ai/import", audience="ops"),
 )
 
 

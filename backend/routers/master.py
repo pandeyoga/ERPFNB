@@ -335,6 +335,12 @@ async def delete_entity(entity: str, id_: str,
         raise ForbiddenError("Number series tidak boleh dihapus")
     if cfg["col"] == "chart_of_accounts" and await _coa_has_postings(db, id_):
         raise ValidationError("COA sudah punya jurnal — nonaktifkan (active=false), jangan dihapus")
+    if cfg["col"] == "vendors":  # R2-04: RESTRICT — hutang terbuka / PO aktif tidak boleh kehilangan vendornya
+        from services.procurement_service import vendor_open_obligations
+        ob = await vendor_open_obligations(id_)
+        if ob["open_ap"] or ob["open_po"]:
+            raise ConflictError(f"Vendor masih punya {ob['open_ap']} hutang terbuka dan {ob['open_po']} PO aktif — "
+                                "lunasi/batalkan dulu atau nonaktifkan (active=false)", code="VENDOR_IN_USE")
     if cfg["col"] == "items":
         # L-34 / A2-15 (R2-04): RESTRICT — item bersaldo/bermutasi tidak boleh dihapus (saldo & nilai jadi yatim)
         from services._inventory.valuation import has_stock_activity

@@ -48,6 +48,8 @@ const DEPOSIT_CONFIG = {
   none:      { label: "Tidak Diperlukan",  color: "text-muted-foreground" },
   pending:   { label: "Menunggu Pembayaran", color: "text-amber-800 dark:text-amber-400" },
   paid:      { label: "Lunas",             color: "text-emerald-700 dark:text-emerald-400" },
+  applied:   { label: "Dipakai di Tagihan", color: "text-emerald-700 dark:text-emerald-400" },
+  refund_pending: { label: "Menunggu Pengembalian", color: "text-amber-800 dark:text-amber-400" },
   refunded:  { label: "Dikembalikan",      color: "text-blue-700 dark:text-blue-400" },
   forfeited: { label: "Hangus",            color: "text-red-700 dark:text-red-400" },
 };
