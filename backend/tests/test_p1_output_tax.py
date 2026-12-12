@@ -185,6 +185,28 @@ def test_efaktur_without_profile_is_409_and_pkp_switch_is_dated(db):
     run(go())
 
 
+def test_tax_profile_only_changes_through_versioned_endpoint_not_master_patch(db):
+    """L-13 × S-21: `groups.tax_profiles` sengaja TIDAK ada di daftar putih Master Data — form Master Group yang
+    mengirim ulang dokumen (gema JSON) tetap lolos, tapi mengubah profil lewat PATCH master ditolak 400 (wajib lewat
+    POST /api/tax/profile: validasi NPWP/PKP + jejak audit)."""
+    import json
+    from core.exceptions import ValidationError
+    from routers import master
+
+    async def go():
+        await _setup(db, profile={"is_pkp": True})
+        before = await db.groups.find_one({"deleted_at": None}, {"_id": 0})
+        assert "tax_profiles" not in master._FIELDS["groups"]
+        cfg = master._ENTITIES["groups"]
+        echo = {"name": before["name"], "tax_profiles": json.loads(json.dumps(before["tax_profiles"]))}
+        assert master._whitelisted(cfg, echo, before) == {"name": before["name"]}
+        tampered = json.loads(json.dumps(before["tax_profiles"]))
+        tampered[0]["is_pkp"] = False
+        with pytest.raises(ValidationError):
+            master._whitelisted(cfg, {"tax_profiles": tampered}, before)
+    run(go())
+
+
 # ── L-14: Faktur Pajak keluaran ──────────────────────────────────────────────────────────────────────────────────
 def test_pkp_invoice_requires_buyer_identity_before_posting(db):
     """E-19: PKP → identitas pembeli (NPWP, atau NIK/paspor) wajib SEBELUM invoice terbit/jurnal; tidak ada draft

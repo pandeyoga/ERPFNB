@@ -77,11 +77,17 @@ BODY_HINTS: dict[str, str] = {
         ' total pembelian = jumlah items[].total.'),
     # ---- Inventory ----
     "POST /api/inventory/adjustments": (
-        '{"outlet_id": "", "adjustment_date": "YYYY-MM-DD", "reason": "", "notes": "",'
-        ' "lines": [{"item_id": "", "qty_delta": 0, "unit_cost": 0}]}'),
+        '{"outlet_id": "", "adjustment_date": "YYYY-MM-DD", "reason": "waste|damage|correction|other", "notes": "",'
+        ' "lines": [{"item_id": "", "qty_delta": 0, "unit": "<opsional, default satuan dasar item>"}]} — nilai dihitung'
+        ' server dari biaya rata-rata tertimbang toko (harga dari body diabaikan).'),
     "POST /api/inventory/transfers": (
         '{"from_outlet_id": "", "to_outlet_id": "", "transfer_date": "YYYY-MM-DD", "notes": "",'
-        ' "lines": [{"item_id": "", "qty": 0}]}'),
+        ' "lines": [{"item_id": "", "qty": 0, "unit": "<opsional>"}]} — draft; kirim → in_transit; terima → received.'),
+    "POST /api/inventory/transfers/{id_}/receive": (
+        '{"lines": [{"line_index": 0, "qty_received": 0}], "notes": ""} — kosong = diterima penuh; kurang dari qty'
+        ' kirim = selisih (susut di jalan) dicatat & dijurnal.'),
+    "POST /api/inventory/transfers/{id_}/cancel": (
+        '{"reason": "<wajib>"} — draft: batal tanpa efek; in_transit: barang kembali ke toko asal pada nilai kirim.'),
     # ---- Kas & Bank ----
     "POST /api/finance/cash-bank/vouchers": (
         '{"direction": "in|out", "account_id": "<id rekening Kas & Bank>", "date": "YYYY-MM-DD", "counterparty": "",'

@@ -116,6 +116,14 @@ async def _produce(coll: str, tag: str) -> None:
     elif coll == "ai_automation_runs":
         from services.ai.automations import run_one
         await run_one({"id": f"auto-{tag}", "owner_id": "pemilik-hilang", "kind": "kondisi", "name": "Uji"}, manual=True)
+    elif coll == "invariant_runs":  # job data_invariants (P1-9 / L-25)
+        from services.data_invariants import run_invariants
+        await run_invariants(trigger="manual", alert=False)
+    elif coll == "outbox":  # transactional outbox (L-33): hanya entri terkirim (`done_at`) yang dihapus retensi
+        from core import outbox
+        key = await outbox.enqueue("notification.push", {"user_id": "u1", "type": "info", "title": f"Notif {tag}"},
+                                   key=f"uji-retensi:{tag}")
+        assert (await outbox.flush([key]))["done"] == 1
     else:  # pragma: no cover
         raise AssertionError(f"tidak ada produsen untuk {coll}")
 
@@ -175,7 +183,8 @@ def _stored_files() -> list[str]:
 # ---------------------------------------------------------------- registri
 
 def test_policy_registry_is_valid():
-    assert set(reg.RETENTION) == set(ARCHIVE_COLLS) | set(AI_COLLS) | {"ocr_receipt_cache", "idempotency_keys"}
+    assert set(reg.RETENTION) == set(ARCHIVE_COLLS) | set(AI_COLLS) | {"ocr_receipt_cache", "idempotency_keys",
+                                                                        "invariant_runs", "outbox"}
     for name, pol in reg.RETENTION.items():
         assert reg.is_registered(name) and pol.age_field
         assert pol.action in reg.RETENTION_ACTIONS and pol.days_from in reg.RETENTION_SOURCES

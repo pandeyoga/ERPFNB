@@ -68,3 +68,9 @@ async def revert_gr_payment(db, *, gr_id: str, amount: float, payment_id: str) -
             await db.goods_receipts.update_one({"id": gr_id}, {"$set": {
                 "paid_amount": max(paid, 0.0), "payment_status": "partial" if paid > 0.01 else "unpaid",
                 "paid_at": None, "updated_at": now}})
+
+
+async def payment_applied(db, payment_id: str) -> bool:
+    """True bila pelunasan AP dari `payment_id` sudah tercatat di ap_ledgers (apply_gr_payment) — dipakai penyapu klaim
+    untuk memastikan Payment yang macet `paying` belum memotong hutang sebelum klaimnya dilepas (L-33 / R2-08)."""
+    return bool(await db.ap_ledgers.find_one({"payments.payment_id": payment_id, "deleted_at": None}, {"_id": 1}))

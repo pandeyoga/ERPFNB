@@ -91,6 +91,16 @@ async def checklist(period: str, user: dict, *, use_ai: bool = False) -> dict:
         (f"{dst['posted']}/{dst['due']} aset sudah disusutkan" if dst["due"] else "")
         + (f" · {dst['entries_without_je']} entri tanpa jurnal" if dst["entries_without_je"] else ""),
         severity="warning", path="/finance/assets")
+    # P1-9 / L-25: status kontrol invarian data terakhir (job harian data_invariants) — satu fungsi milik modulnya
+    from services.data_invariants import latest_summary
+    inv = await latest_summary()
+    if inv["status"] == "never":
+        add("data_invariants", "Kontrol data keuangan belum pernah dijalankan", 1,
+            "subledger AR/AP/persediaan/penyusutan vs GL, TB & jurnal seimbang", severity="info", path="/finance/period-closing")
+    else:
+        add("data_invariants", "Kontrol data keuangan gagal (subledger ≠ GL / TB / jurnal)", len(inv["failed"]),
+            "; ".join(inv["failed_labels"]) + f" · run {str(inv['ran_at'] or '')[:16]}" if inv["failed"] else "",
+            severity="warning", path="/finance/period-closing")
     per = await db.accounting_periods.find_one({"period": period}, {"_id": 0, "status": 1})
     lock = (per or {}).get("status") or "open"
 

@@ -1,7 +1,7 @@
 /** Transfer Detail — full page with header, status timeline, line items, and action buttons. */
 import { useEffect, useState } from "react";
 import { useNavigate, useParams, Link } from "react-router-dom";
-import { ArrowLeft, ArrowLeftRight, Send, Inbox, Package, FileText, AlertCircle } from "lucide-react";
+import { ArrowLeft, ArrowLeftRight, Send, Inbox, Package, FileText, AlertCircle, XCircle } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import StatusPill from "@/components/shared/StatusPill";
@@ -12,7 +12,11 @@ import DataTable from "@/components/shared/DataTable";
 import { fmtRp, fmtDate, fmtDateTime, fmtNumber } from "@/lib/format";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
-import { confirmDialog } from "@/components/shared/confirmDialog";
+import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
+import { Input } from "@/components/ui/input";
+import {
+  Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription,
+} from "@/components/ui/dialog";
 
 import { fetchAll } from "@/lib/api";
 import KeyFacts from "@/components/shared/KeyFacts";
@@ -28,6 +32,7 @@ export default function TransferDetail() {
   const [outlets, setOutlets] = useState({});
   const [loading, setLoading] = useState(true);
   const [acting, setActing] = useState(false);
+  const [receiving, setReceiving] = useState(false);
 
   async function load() {
     setLoading(true);
@@ -58,14 +63,33 @@ export default function TransferDetail() {
     } catch (e) { toast.error(e.response?.data?.errors?.[0]?.message || "Gagal mengirim transfer"); }
     finally { setActing(false); }
   }
-  async function receive() {
-    if (!(await confirmDialog("Konfirmasi penerimaan? Stok akan masuk ke outlet tujuan."))) return;
+  /** L-35: terima barang dalam perjalanan; qty diterima per baris (kurang = selisih/susut dicatat & dijurnal). */
+  async function receive(qtys) {
     setActing(true);
     try {
-      await api.post(`/inventory/transfers/${id}/receive`);
+      await api.post(`/inventory/transfers/${id}/receive`, {
+        lines: (transfer.lines || []).map((ln, i) => ({ line_index: i, qty_received: Number(qtys[i] ?? ln.qty) })),
+      });
       toast.success("Transfer diterima");
+      setReceiving(false);
       load();
     } catch (e) { toast.error(e.response?.data?.errors?.[0]?.message || "Gagal menerima transfer"); }
+    finally { setActing(false); }
+  }
+  async function cancel() {
+    const inTransit = transfer.status !== "draft";
+    const reason = await promptDialog({
+      title: "Batalkan transfer?",
+      description: inTransit ? "Barang dalam perjalanan dikembalikan ke stok outlet asal pada nilai kirim." : "Transfer draft dibatalkan tanpa mengubah stok.",
+      label: "Alasan", required: true, destructive: true, confirmText: "Batalkan transfer", testId: "trf-cancel-dialog",
+    });
+    if (reason == null) return;
+    setActing(true);
+    try {
+      await api.post(`/inventory/transfers/${id}/cancel`, { reason });
+      toast.success("Transfer dibatalkan");
+      load();
+    } catch (e) { toast.error(e.response?.data?.errors?.[0]?.message || "Gagal membatalkan transfer"); }
     finally { setActing(false); }
   }
 
@@ -80,11 +104,16 @@ export default function TransferDetail() {
   // Status menentukan langkah aktif; timestamp hanya pelengkap. Sebelumnya transfer
   // berstatus "received" tanpa sent_at/received_at tampil seolah belum dikirim/diterima.
   const st = transfer.status;
+  const inTransit = st === "in_transit" || st === "sent"; // "sent" = data lama sebelum status in_transit
   const timeline = [
     { label: "Dibuat (draft)", time: transfer.created_at, icon: FileText, active: true },
-    { label: "Dikirim", time: transfer.sent_at, icon: Send, active: !!transfer.sent_at || st === "sent" || st === "received" },
-    { label: "Diterima", time: transfer.received_at, icon: Inbox, active: !!transfer.received_at || st === "received" },
+    { label: "Dalam perjalanan", time: transfer.sent_at, icon: Send, active: !!transfer.sent_at || inTransit || st === "received" },
+    st === "cancelled"
+      ? { label: "Dibatalkan", time: transfer.cancelled_at, icon: XCircle, active: true }
+      : { label: "Diterima", time: transfer.received_at, icon: Inbox, active: !!transfer.received_at || st === "received" },
   ];
+  const hasReceipt = (transfer.lines || []).some((l) => l.qty_received != null);
+  const canCancel = (st === "draft" || inTransit) && (can("inventory.transfer.create") || can("inventory.transfer.send"));
 
   return (
     <div className="space-y-3 lg:space-y-4" data-testid="transfer-detail-page">
@@ -106,8 +135,13 @@ export default function TransferDetail() {
                 <Send /> Kirim
               </Button>
             )}
-            {transfer.status === "sent" && can("inventory.transfer.receive") && (
-              <Button onClick={receive} disabled={acting} data-testid="trf-detail-receive">
+            {canCancel && (
+              <Button variant="outline" onClick={cancel} disabled={acting} data-testid="trf-detail-cancel">
+                <XCircle /> Batalkan
+              </Button>
+            )}
+            {inTransit && can("inventory.transfer.receive") && (
+              <Button onClick={() => setReceiving(true)} disabled={acting} data-testid="trf-detail-receive">
                 <Inbox /> Terima
               </Button>
             )}
@@ -163,13 +197,20 @@ export default function TransferDetail() {
             { key: "item_name", label: "Item", primary: true, sortable: true, render: (ln) => ln.item_name || ln.item_id },
             { key: "qty", label: "Qty", numeric: true, sortable: true, render: (ln) => fmtNumber(Number(ln.qty || 0)) },
             { key: "unit", label: "Unit", render: (ln) => <span className="text-xs text-muted-foreground">{ln.unit || "-"}</span> },
+            ...(hasReceipt ? [
+              { key: "qty_received", label: "Qty diterima", numeric: true, render: (ln) => fmtNumber(Number(ln.qty_received ?? ln.qty ?? 0)) },
+              { key: "qty_short", label: "Selisih", numeric: true,
+                render: (ln) => Number(ln.qty_short || 0) > 0
+                  ? <span className="text-red-700 dark:text-red-400">−{fmtNumber(Number(ln.qty_short))} ({fmtRp(Number(ln.short_value || 0))})</span>
+                  : <span className="text-muted-foreground">—</span> },
+            ] : []),
             { key: "unit_cost", label: "Unit Cost", numeric: true, render: (ln) => fmtRp(Number(ln.unit_cost || 0)) },
             { key: "total", label: "Total", numeric: true, sortable: true,
               render: (ln) => <span className="font-semibold">{fmtRp(Number(ln.total_cost || ln.qty * ln.unit_cost || 0))}</span> },
           ]}
           footer={(transfer.lines || []).length > 0 ? (
             <tr className="bg-foreground/5 font-semibold" data-testid="trf-total-row">
-              <td colSpan={5} className="px-3 py-2 text-right">Total nilai</td>
+              <td colSpan={hasReceipt ? 7 : 5} className="px-3 py-2 text-right">Total nilai</td>
               <td className="px-3 py-2 text-right tabular-nums" data-testid="trf-total-value">{fmtRp(totalValue)}</td>
             </tr>
           ) : null}
@@ -186,6 +227,9 @@ export default function TransferDetail() {
         </div>
       )}
 
+      <ReceiveDialog open={receiving} lines={transfer.lines || []} busy={acting}
+        onClose={() => setReceiving(false)} onSubmit={receive} />
+
       {/* Movements links */}
       {(transfer.movement_out_ids?.length || transfer.movement_in_ids?.length) ? (
         <div className="glass-card p-4 space-y-2" data-testid="trf-movements-card">
@@ -201,3 +245,39 @@ export default function TransferDetail() {
   );
 }
 
+
+/** Dialog terima transfer: qty diterima per baris (default = qty kirim). Kurang dari kirim = selisih di jalan. */
+function ReceiveDialog({ open, lines, busy, onClose, onSubmit }) {
+  const [qtys, setQtys] = useState([]);
+  useEffect(() => { if (open) setQtys(lines.map((l) => l.qty)); }, [open, lines]);
+  const invalid = qtys.some((q, i) => q === "" || Number(q) < 0 || Number(q) > Number(lines[i]?.qty || 0));
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="glass-card max-w-xl" data-testid="trf-receive-dialog">
+        <DialogHeader>
+          <DialogTitle>Terima transfer</DialogTitle>
+          <DialogDescription>Isi qty yang benar-benar diterima. Kekurangan dicatat sebagai selisih transfer dan dibebankan ke akun kerugian.</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-2">
+          {lines.map((ln, i) => (
+            <div key={i} className="grid grid-cols-12 gap-2 items-center">
+              <div className="col-span-7 text-sm">{ln.item_name || ln.item_id}
+                <span className="text-xs text-muted-foreground"> · kirim {fmtNumber(Number(ln.qty || 0))} {ln.unit || ""}</span>
+              </div>
+              <Input type="number" min="0" max={ln.qty} step="any" value={qtys[i] ?? ""}
+                onChange={(e) => setQtys((q) => q.map((v, j) => (j === i ? e.target.value : v)))}
+                className="glass-input col-span-5 text-right tabular-nums" aria-label={`Qty diterima baris ${i + 1}`}
+                data-testid={`trf-receive-qty-${i}`} />
+            </div>
+          ))}
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>Batal</Button>
+          <Button onClick={() => onSubmit(qtys)} disabled={busy || invalid} data-testid="trf-receive-confirm">
+            <Inbox /> Terima
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

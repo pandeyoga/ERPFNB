@@ -58,3 +58,47 @@ def _prev_period(period: str) -> str:
         return f"{y_i:04d}-{m_i - 1:02d}"
     except Exception:  # noqa: BLE001
         return period
+
+
+# ── Invarian buku besar (data_invariants, audit data 2026-12-12 P1-9 / L-25; definisi = KTR-JE-SEIMBANG) ───────
+async def gl_net(coa_ids: list[str]) -> float:
+    """Saldo Dr − Cr seluruh jurnal posted untuk akun `coa_ids` (semua periode) — sisi GL rekonsiliasi subledger."""
+    if not coa_ids:
+        return 0.0
+    bal = await _aggregate_balance(list(coa_ids), "9999-12")
+    return round(sum(b["cumulative_dr"] - b["cumulative_cr"] for b in bal.values()), 2)
+
+
+async def unbalanced_journals(*, tolerance: float = 0.01, sample: int = 5) -> dict:
+    """KTR-JE-SEIMBANG: jurnal posted yang Σ Dr baris ≠ Σ Cr baris atau kurang dari 2 baris (dipindai di Python agar
+    nilai string/None terbaca sama seperti `$convert` audit_impact, bukan diabaikan `$sum`)."""
+    def num(v) -> float:
+        try:
+            return float(v or 0)
+        except (TypeError, ValueError):
+            return 0.0
+    n = bad = 0
+    diff_total = 0.0
+    examples: list[str] = []
+    async for je in get_db().journal_entries.find({"deleted_at": None, "status": "posted"},
+                                                  {"_id": 0, "id": 1, "doc_no": 1, "lines.dr": 1, "lines.cr": 1}):
+        n += 1
+        lines = je.get("lines") or []
+        diff = abs(sum(num(ln.get("dr")) for ln in lines) - sum(num(ln.get("cr")) for ln in lines))
+        if diff > tolerance or len(lines) < 2:
+            bad += 1
+            diff_total += diff
+            if len(examples) < sample:
+                examples.append(je.get("doc_no") or je.get("id"))
+    return {"journals": n, "unbalanced": bad, "diff_total": round(diff_total, 2), "examples": examples}
+
+
+async def journal_total_by_source(source_type: str) -> dict:
+    """Σ Dr jurnal posted hidup ber-`source_type` (mis. `fixed_asset_dep`) — sisi GL rekonsiliasi register."""
+    rows = await get_db().journal_entries.aggregate([
+        {"$match": {"deleted_at": None, "status": "posted", "source_type": source_type}},
+        {"$unwind": "$lines"},
+        {"$group": {"_id": None, "dr": {"$sum": "$lines.dr"}, "ids": {"$addToSet": "$id"}}},
+    ]).to_list(1)
+    r = rows[0] if rows else {"dr": 0, "ids": []}
+    return {"amount": round(float(r.get("dr") or 0), 2), "journals": len(r.get("ids") or [])}

@@ -1,4 +1,5 @@
 """Lightweight in-memory metrics + DB stats accessor (Phase 10)."""
+import re
 import time
 from collections import defaultdict, deque
 from datetime import datetime, timezone
@@ -106,7 +107,43 @@ async def collect_metrics() -> dict[str, Any]:
         "top_slow_routes": top_routes[:10],
         "collection_counts": coll_counts,
         "active_users_estimate": active_users,
+        **(await data_health()),
     }
+
+
+_DUP_KEY = re.compile(r"(dup key: |'?keyValue'?: )\{[^}]*\}")
+
+
+def sanitize_error(err: Any) -> str:
+    """Pesan galat tanpa nilai data (dup key MongoDB memuat nilai field unik — bisa nomor dokumen/email)."""
+    s = _DUP_KEY.sub(r"\1{…}", str(err or ""))
+    return s.split(", full error:")[0][:300]
+
+
+def _index_failures() -> list[dict]:
+    from core.db import INDEX_FAILURES
+    return list(INDEX_FAILURES)
+
+
+async def data_health() -> dict[str, Any]:
+    """Kesehatan data untuk Admin › Monitoring (berotentikasi): index unik yang gagal dibuat (L-36 / R1-07), antrean &
+    dead-letter outbox (L-33), status kontrol invarian data terakhir (P1-9). Galat disanitasi (tanpa nilai data)."""
+    out: dict[str, Any] = {"index_failures": [
+        {"collection": f.get("collection"), "index": f.get("index"), "error": sanitize_error(f.get("error"))}
+        for f in _index_failures()]}
+    try:
+        from core import outbox
+        st = await outbox.stats()
+        st["dead_items"] = [{**d, "last_error": sanitize_error(d.get("last_error"))} for d in st.get("dead_items") or []]
+        out["outbox"] = st
+    except Exception:  # noqa: BLE001
+        out["outbox"] = None
+    try:
+        from services import data_invariants
+        out["data_invariants"] = await data_invariants.latest_summary()
+    except Exception:  # noqa: BLE001
+        out["data_invariants"] = None
+    return out
 
 
 async def health_extended() -> dict[str, Any]:
@@ -122,9 +159,25 @@ async def health_extended() -> dict[str, Any]:
     # berjalan tanpa atomisitas (fallback) — lihat docs/DEPLOY.md §4a. Hasil `hello` di-cache per koneksi.
     from core.tx import topology
     topo = await topology() if db_ok else {"replica_set": None, "transactions": False}
+    # L-36 / R1-07: index unik yang gagal dibuat (data lama kembar) dulu hanya di-log → sekarang `degraded`. Tetap HTTP
+    # 200 (liveness; install.sh & deploy-e2e.sh hanya memeriksa 200 / `db_transactions`). Publik: hanya nama
+    # koleksi.index & jumlah — rincian galat (bisa memuat nilai data) hanya di /api/admin/metrics.
+    index_failures = sorted({f"{f.get('collection')}.{f.get('index')}" for f in _index_failures()})
+    outbox_dead = None
+    if db_ok:
+        try:
+            from core import outbox
+            outbox_dead = await outbox.dead_count()
+        except Exception:  # noqa: BLE001
+            outbox_dead = None
+    reasons = [r for r, bad in (("db_down", not db_ok), ("index_failures", bool(index_failures)),
+                                ("outbox_dead_letters", bool(outbox_dead))) if bad]
     return {
         "version": "0.3.0",
-        "status": "ok" if db_ok else "degraded",
+        "status": "degraded" if reasons else "ok",
+        "degraded_reasons": reasons,
+        "index_failures": index_failures,
+        "outbox_dead": outbox_dead,
         "db": "ok" if db_ok else "down",
         "db_latency_ms": db_latency_ms,
         "db_replica_set": topo["replica_set"],
