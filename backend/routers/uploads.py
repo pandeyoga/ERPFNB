@@ -2,7 +2,6 @@
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
-from fastapi.responses import Response
 
 from core.exceptions import ok_envelope
 from core.security import current_user
@@ -45,7 +44,7 @@ async def list_uploads(
 ):
     items, meta = await upload_service.list_attachments(
         source_type=source_type, source_id=source_id,
-        category=category, page=page, per_page=per_page,
+        category=category, page=page, per_page=per_page, user=user,
     )
     return ok_envelope(items, meta)
 
@@ -70,17 +69,13 @@ async def delete_file(file_id: str, user: dict = Depends(current_user)):
 
 @router.get("/{file_id}")
 async def serve_file(file_id: str, user: dict = Depends(current_user)):
-    """Stream the file from disk with proper Content-Type.
+    """Satu-satunya jalur unduh lampiran privat (P0-1 / S-01): login + `_assert_can_access_attachment`
+    (pengunggah, super, atau pemegang izin domain entitas sumber); lampiran terhapus → 404.
 
-    Auth gate is current_user; the file_id is a UUID (unguessable). For tighter
-    scope checks, callers should reference attachments via meta endpoint and
-    link them via source_type/source_id where applicable.
+    Header dari `core.file_safety.safe_file_response`: tipe dari isi berkas, nosniff, non-gambar/PDF sebagai unduhan.
     """
     meta = await upload_service.get_attachment(file_id, user=user)
     data = await upload_service.get_attachment_bytes(file_id, user=user)
-    from urllib.parse import quote
-    return Response(
-        content=data,
-        media_type=meta.get("content_type", "application/octet-stream"),
-        headers={"Content-Disposition": f"inline; filename*=UTF-8''{quote(meta.get('filename') or file_id)}"},
-    )
+    from core.file_safety import safe_file_response
+    return safe_file_response(data, content_type=meta.get("content_type"), filename=meta.get("filename") or file_id,
+                              cache_control="private, no-store")

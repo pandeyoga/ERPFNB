@@ -276,7 +276,14 @@ def render_email_html(payload: dict) -> tuple[str, str]:
 # ====================== DISPATCH ======================
 
 async def send_digest_to_user(user: dict) -> dict:
-    """Build digest + send to all active subscriptions of the user."""
+    """Build digest + send to all active subscriptions of the user.
+
+    S-12 / R3-02: pengguna nonaktif (dinonaktifkan lewat dialog Edit/dihapus) tidak dikirimi apa pun — berlaku untuk
+    `/digest` Telegram, tombol Kirim sekarang, dan job harian.
+    """
+    from core.security import is_active_user
+    if not is_active_user(user):
+        return {"sent": 0, "channels": [], "skipped": "user_inactive"}
     db = get_db()
     payload = await build_digest_payload(user)
     subs = await list_subscriptions(user["id"])

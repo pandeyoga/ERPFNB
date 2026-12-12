@@ -3,6 +3,7 @@ KNOWN_SETTINGS: dict[str, dict] = {
     # Telegram
     "TELEGRAM_BOT_TOKEN": {"label": "Telegram Bot Token", "description": "Token dari @BotFather.", "is_secret": True, "category": "telegram", "placeholder": "123456:ABC-DEF1234..."},
     "TELEGRAM_WEBHOOK_URL": {"label": "Telegram Webhook URL", "description": "URL public untuk push update.", "is_secret": False, "category": "telegram", "placeholder": "https://your-app.example.com/api/telegram/webhook"},
+    "TELEGRAM_WEBHOOK_SECRET": {"label": "Rahasia Webhook Telegram", "description": "Wajib sebelum memasang webhook (dikirim Telegram di header X-Telegram-Bot-Api-Secret-Token). Huruf/angka/_/-, 1–256 karakter.", "is_secret": True, "category": "telegram", "placeholder": "acak-panjang-32-karakter"},
     # Email
     "RESEND_API_KEY": {"label": "Resend API Key", "description": "API key Resend.", "is_secret": True, "category": "email", "placeholder": "re_XXXXXXXXXXXX"},
     "EMAIL_FROM": {"label": "Email From Address", "description": "Alamat pengirim default.", "is_secret": False, "category": "email", "placeholder": "no-reply@yourdomain.com"},

@@ -81,6 +81,18 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+# Field internal penyimpanan — tidak pernah keluar lewat API (S-01: `storage_path` dibagikan ke semua pengguna login
+# dan dulu bisa diunduh anonim lewat `/uploads/<storage_path>`).
+_INTERNAL_FIELDS = ("storage_path", "absolute_path", "storage")
+
+
+def public_view(doc: dict) -> dict:
+    out = serialize(doc)
+    for k in _INTERNAL_FIELDS:
+        out.pop(k, None)
+    return out
+
+
 def _yyyy_mm() -> str:
     return _biz_period()
 
@@ -195,7 +207,10 @@ async def save_upload(
         "upload saved id=%s cat=%s size=%dKB by=%s",
         file_id, cat, size // 1024, user.get("email") or user.get("id"),
     )
-    return serialize(doc)
+    return public_view(doc)
+
+
+_PERSONAL_SOURCES = frozenset({"ai_session", "ai_inbox", "whatsapp"})
 
 
 async def _assert_can_access_attachment(user: Optional[dict], attachment: dict) -> None:
@@ -229,6 +244,10 @@ async def _assert_can_access_attachment(user: Optional[dict], attachment: dict) 
     # visible to procurement.po.read holders). This matches the "attachments are
     # part of the record" mental model without exposing bare uploads across users.
     src = (attachment.get("source_type") or "").strip().lower()
+    if src in _PERSONAL_SOURCES:
+        # P0-1 / S-01: unggahan chat Asisten AI, bot WA & kotak masuk AI milik pribadi pengunggah — dulu heuristik
+        # domain ("ai" → izin ai.* apa pun) membuka lampiran percakapan orang lain.
+        raise ForbiddenError("Tidak boleh mengakses attachment yang bukan milik Anda", code="UPLOAD_OWNERSHIP_REQUIRED")
     if src:
         domain = src.split("_")[0]  # 'purchase_order' -> 'purchase' etc; also 'ar' 'ap' 'pr' 'po' 'gr'
         # Cheap wildcard: any read/create/write perm in that domain OR common aliases.
@@ -258,18 +277,23 @@ async def _assert_can_access_attachment(user: Optional[dict], attachment: dict) 
     )
 
 
-async def get_attachment(file_id: str, *, user: Optional[dict] = None) -> dict:
+async def _load_attachment(file_id: str, user: Optional[dict]) -> dict:
+    """Dokumen lengkap (termasuk storage_path) untuk pemakaian internal; lampiran terhapus = tidak ada."""
     db = get_db()
     a = await db.attachments.find_one({"id": file_id, "deleted_at": None})
     if not a:
         raise NotFoundError("Attachment")
     if user is not None:
         await _assert_can_access_attachment(user, a)
-    return serialize(a)
+    return a
+
+
+async def get_attachment(file_id: str, *, user: Optional[dict] = None) -> dict:
+    return public_view(await _load_attachment(file_id, user))
 
 
 async def get_attachment_bytes(file_id: str, *, user: Optional[dict] = None) -> bytes:
-    a = await get_attachment(file_id, user=user)
+    a = await _load_attachment(file_id, user)
     if a.get("storage") == "object":
         from core.object_storage import get_object
         data, _ = await get_object(a["storage_path"])
@@ -285,20 +309,36 @@ async def get_attachment_bytes(file_id: str, *, user: Optional[dict] = None) -> 
 
 async def list_attachments(
     *, source_type: Optional[str] = None, source_id: Optional[str] = None,
-    category: Optional[str] = None, page: int = 1, per_page: int = 50,
+    category: Optional[str] = None, page: int = 1, per_page: int = 50, user: Optional[dict] = None,
 ) -> tuple[list[dict], dict]:
+    """Daftar lampiran yang BOLEH diakses `user` (S-01 / R3-05: dulu semua lampiran grup + storage_path).
+
+    Tanpa super: hanya unggahan sendiri, kecuali bila disaring ke satu entitas sumber (source_type + source_id) —
+    maka setiap baris tetap lewat `_assert_can_access_attachment`.
+    """
     db = get_db()
     q: dict = {"deleted_at": None}
-    if source_type:
-        q["source_type"] = source_type
-    if source_id:
-        q["source_id"] = source_id
-    if category:
-        q["category"] = category
+    for k, v in (("source_type", source_type), ("source_id", source_id), ("category", category)):
+        if v is not None:
+            if not isinstance(v, str):
+                raise ValidationError(f"{k} harus teks", field=k)
+            q[k] = v
+    from core.security import get_user_permissions
+    if user is None:
+        raise ForbiddenError("Auth diperlukan", code="UPLOAD_OWNERSHIP_REQUIRED")
+    if "*" not in await get_user_permissions(user) and not (source_type and source_id):
+        q["uploaded_by"] = user.get("id")
     skip = max(0, (page - 1) * per_page)
     items = await db.attachments.find(q).sort("created_at", -1).skip(skip).limit(per_page).to_list(per_page)
     total = await db.attachments.count_documents(q)
-    return [serialize(d) for d in items], {"page": page, "per_page": per_page, "total": total}
+    visible = []
+    for d in items:
+        try:
+            await _assert_can_access_attachment(user, d)
+        except ForbiddenError:
+            continue
+        visible.append(public_view(d))
+    return visible, {"page": page, "per_page": per_page, "total": total if len(visible) == len(items) else len(visible)}
 
 
 async def delete_attachment(file_id: str, *, user: dict) -> dict:
@@ -312,7 +352,8 @@ async def delete_attachment(file_id: str, *, user: dict) -> dict:
     if a.get("uploaded_by") != user.get("id") and "*" not in perms:
         raise ForbiddenError("Hanya uploader yang dapat menghapus file ini")
     await db.attachments.update_one({"id": file_id}, {"$set": {"deleted_at": _now_iso()}})
-    # Soft-delete only — disk file untouched (can be cleaned by separate purge job).
+    # Soft delete: berkas fisik tetap (bukti transaksi/retensi) tetapi tidak tersaji lagi — tidak ada mount statis
+    # (P0-1) dan semua jalur API memfilter `deleted_at` (R3-05).
     await audit_log(
         user_id=user.get("id"), entity_type="attachment", entity_id=file_id, action="delete",
     )

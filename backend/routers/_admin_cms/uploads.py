@@ -33,36 +33,21 @@ async def upload_image(
     
     Returns:
         {
-            "url": "/uploads/filename.jpg",
+            "url": "/api/files/aurora-erpfnb/public/cms/<uuid>.jpg",
             "filename": "original.jpg",
             "content_type": "image/jpeg",
             "size": 12345
         }
     """
-    # Validate content type
-    if file.content_type not in ALLOWED_TYPES:
-        raise ValidationError(
-            f"Invalid file type: {file.content_type}. "
-            f"Allowed types: {', '.join(ALLOWED_TYPES)}"
-        )
-    
-    # Read file content
+    # Tipe & ekstensi dari isi berkas, bukan nama/Content-Type klien (S-05 / R3-03)
+    from core.file_safety import validate_public_file
     content = await file.read()
     file_size = len(content)
-    
-    # Validate file size
-    if file_size > MAX_SIZE_BYTES:
-        raise ValidationError(
-            f"File too large: {file_size / 1024 / 1024:.2f}MB. "
-            f"Maximum allowed: {MAX_SIZE_MB}MB"
-        )
-    
-    # Generate unique filename
-    file_extension = Path(file.filename).suffix
+    mime, file_extension = validate_public_file(content, allowed=ALLOWED_TYPES, max_bytes=MAX_SIZE_BYTES)
     from core.object_storage import store_public
     try:
-        url = await store_public(content, folder="cms", ext=file_extension or ".bin",
-                                 content_type=file.content_type, original_filename=file.filename)
+        url = await store_public(content, folder="cms", ext=file_extension,
+                                 content_type=mime, original_filename=file.filename)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to save file: {str(e)}")
     
@@ -70,7 +55,7 @@ async def upload_image(
     return ok_envelope({
         "url": url,
         "filename": file.filename,
-        "content_type": file.content_type,
+        "content_type": mime,
         "size": file_size,
     })
 

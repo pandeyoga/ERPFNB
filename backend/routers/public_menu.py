@@ -1,7 +1,6 @@
 """Public Menu API - View E-Menu per brand (no auth required)."""
 import re
 from fastapi import APIRouter, Query
-from fastapi.responses import FileResponse
 from typing import Optional, List
 from pathlib import Path
 
@@ -145,21 +144,26 @@ async def get_brand_menu_pdf(
 
 # =================== FILE SERVING ===================
 
+def _legacy_menu_file(folder: str, filename: str):
+    """Berkas menu lama (sebelum object storage) di `UPLOAD_DIR/<folder>/`. Tipe dari isi berkas + header aman
+    (S-05 / R3-03): bukan gambar/PDF → diunduh, tidak pernah tersaji text/html."""
+    from core.config import settings
+    from core.file_safety import safe_file_response
+    if not filename or filename.startswith(".") or "/" in filename or "\\" in filename:
+        raise NotFoundError("File")
+    file_path = Path(settings.upload_dir) / folder / filename
+    if not file_path.is_file():
+        raise NotFoundError("File")
+    return safe_file_response(file_path.read_bytes(), cache_control="public, max-age=86400")
+
+
 @router.get("/uploads/menu_images/{filename}")
 async def serve_menu_image(filename: str):
-    """Serve uploaded menu image."""
-    file_path = Path(__import__("core.config", fromlist=["settings"]).settings.upload_dir) / "menu_images" / filename
-    if not file_path.exists():
-        raise NotFoundError("Image not found")
-    
-    return FileResponse(file_path)
+    """Serve uploaded menu image (legacy path)."""
+    return _legacy_menu_file("menu_images", filename)
 
 
 @router.get("/uploads/menu_pdfs/{filename}")
 async def serve_menu_pdf(filename: str):
-    """Serve uploaded menu PDF."""
-    file_path = Path(__import__("core.config", fromlist=["settings"]).settings.upload_dir) / "menu_pdfs" / filename
-    if not file_path.exists():
-        raise NotFoundError("PDF not found")
-    
-    return FileResponse(file_path, media_type="application/pdf")
+    """Serve uploaded menu PDF (legacy path)."""
+    return _legacy_menu_file("menu_pdfs", filename)

@@ -27,6 +27,7 @@ from fastapi import APIRouter, Depends, Query
 
 from core.exceptions import ok_envelope, AuroraException
 from core.security import current_user, enforce_outlet_scope, require_any_perm, resolve_outlet_filter
+from models.public_forms import PublicReservationIn
 from services import _reservation as reservation_service
 
 router = APIRouter(tags=["reservations"])
@@ -37,28 +38,24 @@ router = APIRouter(tags=["reservations"])
 # ────────────────────────────────────────────────
 
 @router.post("/api/public/reservations")
-async def create_public_reservation(payload: dict):
-    """Public endpoint for website/WA reservation forms."""
-    required = ["outlet_id", "reservation_date", "reservation_time", "pax", "customer_name", "customer_phone"]
-    for f in required:
-        if not payload.get(f):
-            raise AuroraException(f"Field '{f}' diperlukan", code="VALIDATION_ERROR", field=f)
+async def create_public_reservation(body: PublicReservationIn):
+    """Public endpoint for website/WA reservation forms.
 
-    if int(payload.get("pax", 0)) < 1:
-        raise AuroraException("Jumlah tamu minimal 1", code="VALIDATION_ERROR", field="pax")
-
-    payload["source"] = payload.get("source", "website")
+    P0-14 (S-06 / R3-04): skema daftar-putih — DP/member/brand/source/status dari publik diabaikan (server yang
+    menetapkan), tipe ketat sehingga operator Mongo → 422. Lihat `models/public_forms.py`.
+    """
+    payload = body.to_payload()
     # POS-08: the website lists CMS `public_outlets`; reservations live on ERP `outlets`.
     from core.db import get_db
     db = get_db()
     if not await db.outlets.find_one({"id": payload["outlet_id"], "deleted_at": None}, {"_id": 1}):
         pub = await db.public_outlets.find_one({"id": payload["outlet_id"]}, {"_id": 0, "erp_outlet_id": 1, "name": 1})
-        if not pub or not pub.get("erp_outlet_id"):
+        if not pub or not isinstance(pub.get("erp_outlet_id"), str) or not pub["erp_outlet_id"]:
             raise AuroraException("Outlet ini belum menerima reservasi online (belum terhubung ke ERP)",
                                   code="OUTLET_NOT_LINKED", field="outlet_id")
-        payload["public_outlet_id"] = payload["outlet_id"]
         payload["outlet_id"] = pub["erp_outlet_id"]
-    result = await reservation_service.create_reservation(payload, created_by=None, auto_link_member=False)  # INV-04: public form must not create CRM members
+    result = await reservation_service.create_reservation(payload, created_by=None, auto_link_member=False,  # INV-04
+                                                          trusted=False)
     return ok_envelope({
         "reservation_id": result["id"],
         "status": result["status"],
