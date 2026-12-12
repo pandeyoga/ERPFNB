@@ -2,12 +2,44 @@
 from typing import Optional
 from fastapi import APIRouter, Body, Depends, Query
 
-from core.exceptions import ForbiddenError, ok_envelope
+from core.exceptions import ok_envelope, require_fields
 from core.scope import narrow_to_brand
-from core.security import current_user, require_perm, get_user_permissions, resolve_outlet_filter
+from core.security import (
+    current_user,
+    enforce_outlet_scope,
+    ensure_doc_scope,
+    load_scoped,
+    require_any_perm,
+    require_perm,
+    resolve_outlet_filter,
+)
 from services import inventory_service, inventory_matrix_service
 
 router = APIRouter(prefix="/api/inventory", tags=["inventory"])
+
+# S-07 / A2-05 (audit 2026-12-12): setiap tulis persediaan memeriksa lingkup toko yang stoknya berubah —
+# transfer: buat & kirim = toko ASAL, terima = toko TUJUAN; adjustment & opname = tokonya. Dokumen di luar lingkup = 404.
+_TRANSFER_SIDES = ("from_outlet_id", "to_outlet_id")
+
+
+async def _transfer(id_: str, user: dict, side: tuple[str, ...] = _TRANSFER_SIDES) -> dict:
+    return await load_scoped("transfers", id_, user, fields=side, label="Transfer")
+
+
+async def _adjustment(id_: str, user: dict) -> dict:
+    return await load_scoped("adjustments", id_, user, label="Adjustment")
+
+
+async def _opname(id_: str, user: dict) -> dict:
+    return await load_scoped("opname_sessions", id_, user, label="Opname")
+
+
+def _scope_list(user: dict, outlet_ids: Optional[list[str]]) -> Optional[list[str]]:
+    """Daftar toko diminta ∩ lingkup pengguna (kosong = tidak ada; dulu daftar kosong = tanpa batas)."""
+    scope = resolve_outlet_filter(user)
+    if scope is None:
+        return outlet_ids
+    return [o for o in (outlet_ids or scope) if o in scope] or ["__none__"]
 
 
 @router.get("/balance")
@@ -65,26 +97,27 @@ async def list_t(
 @router.get("/transfers/{id_}")
 async def get_t(id_: str, user: dict = Depends(require_perm("inventory.balance.read"))):
     t = await inventory_service.get_transfer(id_)
-    from core.security import scoped_outlet_ids
-    scope = scoped_outlet_ids(user)
-    if scope is not None and not ({t.get("from_outlet_id"), t.get("to_outlet_id")} & set(scope)):
-        raise ForbiddenError("Outlet not in your scope", code="OUTLET_OUT_OF_SCOPE")
+    ensure_doc_scope(user, t, _TRANSFER_SIDES, label="Transfer")  # baca: toko asal ATAU tujuan
     return ok_envelope(t)
 
 
 @router.post("/transfers")
 async def create_t(payload: dict = Body(...),
                     user: dict = Depends(require_perm("inventory.transfer.create"))):
+    require_fields(payload, "from_outlet_id", "to_outlet_id")
+    enforce_outlet_scope(user, payload["from_outlet_id"])  # stok toko asal yang akan berkurang
     return ok_envelope(await inventory_service.create_transfer(payload, user=user))
 
 
 @router.post("/transfers/{id_}/send")
 async def send_t(id_: str, user: dict = Depends(require_perm("inventory.transfer.send"))):
+    await _transfer(id_, user, ("from_outlet_id",))
     return ok_envelope(await inventory_service.send_transfer(id_, user=user))
 
 
 @router.post("/transfers/{id_}/receive")
 async def receive_t(id_: str, user: dict = Depends(require_perm("inventory.transfer.receive"))):
+    await _transfer(id_, user, ("to_outlet_id",))
     return ok_envelope(await inventory_service.receive_transfer(id_, user=user))
 
 
@@ -106,6 +139,8 @@ async def list_a(
 @router.post("/adjustments")
 async def create_a(payload: dict = Body(...),
                     user: dict = Depends(require_perm("inventory.adjustment.create"))):
+    require_fields(payload, "outlet_id")
+    enforce_outlet_scope(user, payload["outlet_id"])
     return ok_envelope(await inventory_service.create_adjustment(payload, user=user))
 
 
@@ -113,6 +148,7 @@ async def create_a(payload: dict = Body(...),
 async def approve_a(id_: str, payload: dict = Body(default={}),
                      user: dict = Depends(current_user)):
     # Permission enforced by approval engine (multi-tier) — fall back to legacy check if no workflow
+    await _adjustment(id_, user)
     return ok_envelope(await inventory_service.approve_adjustment(
         id_, user=user, note=payload.get("note")))
 
@@ -120,12 +156,15 @@ async def approve_a(id_: str, payload: dict = Body(default={}),
 @router.post("/adjustments/{id_}/reject")
 async def reject_a(id_: str, payload: dict = Body(...),
                     user: dict = Depends(current_user)):
+    await _adjustment(id_, user)
     return ok_envelope(await inventory_service.reject_adjustment(
         id_, user=user, reason=payload.get("reason", "")))
 
 
 @router.get("/adjustments/{id_}/approval-state")
-async def adjustment_approval_state(id_: str, user: dict = Depends(current_user)):
+async def adjustment_approval_state(id_: str, user: dict = Depends(require_any_perm(
+        "inventory.movement.read", "inventory.adjustment.create", "inventory.adjustment.approve"))):
+    await _adjustment(id_, user)  # R6-01: dulu cukup login
     return ok_envelope(await inventory_service.get_adjustment_approval_state(id_))
 
 
@@ -147,20 +186,22 @@ async def list_o(
 @router.get("/opname/{id_}")
 async def get_o(id_: str, user: dict = Depends(require_perm("inventory.balance.read"))):
     sess = await inventory_service.get_opname(id_)
-    from core.security import enforce_outlet_scope  # DUP-03
-    enforce_outlet_scope(user, sess.get("outlet_id") or "__missing__")
+    ensure_doc_scope(user, sess, label="Opname")  # DUP-03
     return ok_envelope(sess)
 
 
 @router.post("/opname/start")
 async def start_o(payload: dict = Body(...),
                    user: dict = Depends(require_perm("outlet.opname.execute"))):
+    require_fields(payload, "outlet_id")
+    enforce_outlet_scope(user, payload["outlet_id"])
     return ok_envelope(await inventory_service.start_opname(payload, user=user))
 
 
 @router.patch("/opname/{id_}/lines")
 async def update_o_lines(id_: str, payload: dict = Body(...),
                           user: dict = Depends(require_perm("outlet.opname.execute"))):
+    await _opname(id_, user)
     return ok_envelope(await inventory_service.update_opname_lines(
         id_, payload.get("lines", []), user=user))
 
@@ -168,6 +209,7 @@ async def update_o_lines(id_: str, payload: dict = Body(...),
 @router.post("/opname/{id_}/submit")
 async def submit_o(id_: str,
                     user: dict = Depends(require_perm("inventory.opname.submit"))):
+    await _opname(id_, user)
     return ok_envelope(await inventory_service.submit_opname(id_, user=user))
 
 
@@ -194,13 +236,7 @@ async def balance_matrix(
 
     Returns par level + below_par flag per cell so the UI can heatmap-color it.
     """
-    user_perms = await get_user_permissions(user)
-    o_ids = _csv(outlet_ids)
-    if "*" not in user_perms:
-        # restrict to user's outlet scope
-        scope = user.get("outlet_ids", []) or []
-        if scope:
-            o_ids = [o for o in (o_ids or scope) if o in scope] or scope
+    o_ids = _scope_list(user, _csv(outlet_ids))  # A2-05: lingkup kosong ≠ tanpa batas
 
     return ok_envelope(await inventory_matrix_service.stock_balance_matrix(
         outlet_ids=o_ids, category_id=category_id, search=search,
@@ -217,12 +253,7 @@ async def movements_cell(
     user: dict = Depends(require_perm("inventory.movement.read")),
 ):
     """Last N movements for a single (item, outlet) cell — used for matrix drilldown."""
-    user_perms = await get_user_permissions(user)
-    if "*" not in user_perms:
-        scope = user.get("outlet_ids", []) or []
-        if scope and outlet_id not in scope:
-            from core.exceptions import ForbiddenError
-            raise ForbiddenError("Outlet outside your scope")
+    enforce_outlet_scope(user, outlet_id)
     return ok_envelope(await inventory_matrix_service.movements_by_cell(
         item_id=item_id, outlet_id=outlet_id, limit=limit,
     ))
@@ -239,13 +270,7 @@ async def low_stock(
     user: dict = Depends(require_perm("inventory.balance.read")),
 ):
     """Items below par level — used for Inventory Home widget + Low Stock page."""
-    user_perms = await get_user_permissions(user)
-    o_ids = _csv(outlet_ids)
-    if "*" not in user_perms:
-        scope = user.get("outlet_ids", []) or []
-        if scope:
-            o_ids = [o for o in (o_ids or scope) if o in scope] or scope
-    o_ids = narrow_to_brand(o_ids)  # konteks brand (core/scope.py)
+    o_ids = narrow_to_brand(_scope_list(user, _csv(outlet_ids)))  # konteks brand (core/scope.py)
 
     return ok_envelope(await inventory_matrix_service.low_stock(
         outlet_ids=o_ids, include_zero=include_zero,

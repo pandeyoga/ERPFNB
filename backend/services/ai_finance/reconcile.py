@@ -339,9 +339,12 @@ async def inventory_vs_gl(user: dict, *, as_of: Optional[str] = None) -> dict:
 # ───────────────────────────── 4. kas kecil ─────────────────────────────
 
 async def petty_cash(user: dict, *, outlet_id: Optional[str] = None, receipt_min: float = 100_000) -> dict:
+    """S-23 (R3-06): hanya kas kecil toko dalam lingkup pengguna; toko di luar lingkup → kosong."""
+    from core.security import resolve_outlet_filter
     from services import gl_mapping
     db = get_db()
-    q = {"deleted_at": None, **({"outlet_id": outlet_id} if outlet_id else {})}
+    scope = resolve_outlet_filter(user, outlet_id)
+    q = {"deleted_at": None, **({"outlet_id": {"$in": scope}} if scope is not None else {})}
     txs = await db.petty_cash_transactions.find(q, {"_id": 0}).sort([("txn_date", 1), ("created_at", 1)]).to_list(20000)
     outlets = {o["id"]: o["name"] async for o in db.outlets.find({"deleted_at": None}, {"_id": 0, "id": 1, "name": 1})}
     by: dict[str, list] = defaultdict(list)
@@ -380,11 +383,17 @@ async def petty_cash(user: dict, *, outlet_id: Optional[str] = None, receipt_min
 # ───────────────────────────── 5. transfer antar toko ─────────────────────────────
 
 async def transfers(user: dict, *, days: int = 60, stale_days: int = 2) -> dict:
+    """S-23 (R3-06): hanya transfer yang toko asal ATAU tujuannya dalam lingkup pengguna."""
+    from core.security import resolve_outlet_filter
     db = get_db()
     since = (_today() - timedelta(days=days)).isoformat()
     outlets = {o["id"]: o["name"] async for o in db.outlets.find({}, {"_id": 0, "id": 1, "name": 1})}
     out = []
-    async for t in db.transfers.find({"deleted_at": None, "transfer_date": {"$gte": since}, "status": {"$nin": ["draft", "cancelled"]}}, {"_id": 0}):
+    q: dict = {"deleted_at": None, "transfer_date": {"$gte": since}, "status": {"$nin": ["draft", "cancelled"]}}
+    scope = resolve_outlet_filter(user)
+    if scope is not None:
+        q["$or"] = [{"from_outlet_id": {"$in": scope}}, {"to_outlet_id": {"$in": scope}}]
+    async for t in db.transfers.find(q, {"_id": 0}):
         issues = []
         if t.get("status") in ("sent", "sending"):
             age = (_today() - (_d(t.get("transfer_date")) or _today())).days

@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from core.audit import log as audit_log
-from core.scope import outlet_condition
+from core.scope import outlet_condition, and_outlet_scope
 from core.db import get_db, serialize
 from core.exceptions import (
     NotFoundError, ValidationError,
@@ -61,10 +61,10 @@ def _build_schedule(principal: float, terms_months: int, start_date: str) -> tup
 async def list_advances(
     *, employee_id: Optional[str] = None, outlet_id: Optional[str] = None,
     status: Optional[str] = None,
-    page: int = 1, per_page: int = 20,
+    page: int = 1, per_page: int = 20, outlet_ids: Optional[list[str]] = None,
 ):
     db = get_db()
-    q: dict = {"deleted_at": None}
+    q: dict = and_outlet_scope({"deleted_at": None}, outlet_ids)  # lingkup pembaca (S-09)
     if employee_id:
         q["employee_id"] = employee_id
     if outlet_condition(outlet_id) is not None:  # konteks brand/toko (core/scope.py)

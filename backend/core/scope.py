@@ -46,3 +46,11 @@ def outlet_condition(outlet_id: str | None):
     if outlet_id:
         return outlet_id if brand is None or outlet_id in brand else "__none__"
     return {"$in": brand} if brand is not None else None
+
+
+def and_outlet_scope(q: dict, outlet_ids: list[str] | None, field: str = "outlet_id") -> dict:
+    """Tambahkan batas lingkup toko pembaca ke query (None = Group/tanpa batas). Dipasang lewat `$and` agar tidak
+    menimpa filter `outlet_id` lain di query yang sama (S-09, audit 2026-12-12)."""
+    if outlet_ids is not None:
+        q.setdefault("$and", []).append({field: {"$in": list(outlet_ids)}})
+    return q

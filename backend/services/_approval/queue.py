@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from core.db import get_db, serialize
-from core.security import get_user_permissions
+from core.security import SCOPE_ALL_KEY, attach_outlet_scope, doc_in_scope, get_user_permissions
 
 from services._approval.delegations import _check_delegation
 from services._approval.evaluator import evaluate
@@ -19,6 +19,11 @@ from services._approval.permissions import _user_matches_step
 
 # Pengajuan Saya (self-service): penyetuju tidak boleh menyetujui pengajuannya sendiri
 SELF_SERVICE_TYPES = ("reimbursement", "overtime")
+
+
+def scope_fields(entity_type: str) -> tuple[str, ...]:
+    """Field toko dokumen persetujuan untuk cek lingkup (S-09): transfer punya dua toko, sisanya `outlet_id`."""
+    return ("from_outlet_id", "to_outlet_id") if entity_type == "stock_transfer" else ("outlet_id",)
 
 # entity_type → koleksi, status menunggu, label nominal, judul, tautan, id sekunder
 ENTITY_QUERY_PROFILES = {
@@ -260,6 +265,8 @@ async def build_queue(
         user_perms = await get_user_permissions(user)
         is_super = "*" in user_perms
         user_outlets = list(user.get("outlet_ids") or [])
+        if SCOPE_ALL_KEY not in user:            # pengguna dari luar HTTP (digest/bot) belum ditandai
+            user = await attach_outlet_scope({**user, "permissions": sorted(user_perms)})
         # delegasi dicek per dokumen hanya bila pengguna memang punya delegasi aktif (satu query di sini)
         has_delegation = bool(await db.approval_delegations.find_one(
             {"delegate_id": user["id"], "active": True, "deleted_at": None}, {"_id": 1}))
@@ -278,6 +285,8 @@ async def build_queue(
             entity = serialize(d)
             if user is not None and et in SELF_SERVICE_TYPES and entity.get("user_id") == user["id"]:
                 continue                                    # tidak menyetujui pengajuan sendiri
+            if user is not None and not is_super and not doc_in_scope(user, entity, scope_fields(et)):
+                continue                                    # S-09: dokumen toko di luar lingkup pengguna
             try:
                 state = await evaluate(et, entity)
             except Exception:  # noqa: BLE001

@@ -52,9 +52,12 @@ async def generate_anomaly_xlsx(
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
     limit: int = 1000,
+    outlet_ids: Optional[list] = None,
 ) -> bytes:
     db = get_db()
     q: dict = {"deleted_at": None}
+    if outlet_ids is not None:  # S-09: lingkup toko pemanggil (None = Group)
+        q["$and"] = [{"outlet_id": {"$in": list(outlet_ids)}}]
     if type:
         q["type"] = type
     if severity:
@@ -193,13 +196,17 @@ async def generate_pr_xlsx(
     outlet_id: Optional[str] = None,
     source: Optional[str] = None,
     limit: int = 1000,
+    outlet_ids: Optional[list[str]] = None,
 ) -> bytes:
+    """`outlet_ids` = lingkup toko pemanggil (None = semua; [] = tidak ada) — S-23/A2-06."""
     db = get_db()
     q: dict = {"deleted_at": None}
     if status:
         q["status"] = status
+    if outlet_ids is not None:
+        q["outlet_id"] = {"$in": list(outlet_ids)}
     if outlet_id:
-        q["outlet_id"] = outlet_id
+        q["outlet_id"] = outlet_id if outlet_ids is None or outlet_id in outlet_ids else {"$in": []}
     if source:
         q["source"] = source
 

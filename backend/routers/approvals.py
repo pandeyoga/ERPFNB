@@ -3,7 +3,7 @@ from typing import Optional
 from fastapi import APIRouter, Body, Depends, Query
 
 from core.exceptions import ok_envelope
-from core.security import current_user, get_user_permissions
+from core.security import current_user, get_user_permissions, load_scoped
 from services import approval_service
 
 router = APIRouter(prefix="/api/approvals", tags=["approvals"])
@@ -115,6 +115,9 @@ async def quick_action(payload: dict = Body(...),
     perms = await get_user_permissions(user)
     if "*" not in perms and not any(p in perms for p in required):
         raise ForbiddenError(f"Requires any of: {', '.join(required)}", code="INSUFFICIENT_PERMISSION")
+    # S-09: lingkup toko dokumen (sama dengan antrean) — dokumen toko lain = 404
+    await load_scoped(ENTITY_QUERY_PROFILES[et]["collection"], eid, user,
+                      fields=approval_service.scope_fields(et), label=f"{et}")
 
     if et == "purchase_request":
         from services import procurement_service

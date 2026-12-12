@@ -53,4 +53,5 @@ from services._approval import (  # noqa: F401
     legacy_amount,
     pending_count,
     pending_counts,
+    scope_fields,
 )

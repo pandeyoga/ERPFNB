@@ -4,7 +4,7 @@ from fastapi import APIRouter, Body, Depends, Query
 
 from core.db import get_db
 from core.exceptions import ForbiddenError, NotFoundError, ok_envelope, ValidationError
-from core.security import current_user, get_user_permissions, require_perm
+from core.security import current_user, ensure_doc_scope, get_user_permissions, load_scoped, require_perm, scoped_outlet_ids
 from models.leave_request import LEAVE_TYPES
 from services import approval_service, leave_service
 
@@ -15,7 +15,8 @@ router = APIRouter(prefix="/api/hr/leaves", tags=["leave_requests"])
 _HR_LEAVE_VIEW_PERMS = ("hr.leave.approve", "hr.leave.read", "hr.employee.read")
 
 
-async def _assert_can_view_employee_leave(user: dict, employee_id: Optional[str]) -> None:
+async def _assert_can_view_employee_leave(user: dict, employee_id: Optional[str],
+                                          scope_doc: Optional[dict] = None) -> None:
     """IDOR guard: allow if the caller IS the employee, is super (*), or holds an
     HR/manager leave-view permission. Otherwise raise 403.
 
@@ -26,6 +27,8 @@ async def _assert_can_view_employee_leave(user: dict, employee_id: Optional[str]
         return
     perms = await get_user_permissions(user)
     if "*" in perms or any(p in perms for p in _HR_LEAVE_VIEW_PERMS):
+        if scope_doc is not None:  # S-09: HR/manajer hanya cuti karyawan toko dalam lingkupnya (404 di luar)
+            ensure_doc_scope(user, scope_doc, label="Cuti")
         return
     raise ForbiddenError(
         "Tidak boleh mengakses data cuti karyawan lain",
@@ -52,7 +55,7 @@ async def list_leaves(
     items, meta = await leave_service.list_leave_requests(
         employee_id=emp_id, outlet_id=outlet_id, status=status,
         leave_type=leave_type, period=period, pending_approval=pending,
-        page=page, per_page=per_page,
+        page=page, per_page=per_page, outlet_ids=scoped_outlet_ids(user) if is_hr else None,
     )
     return ok_envelope({"items": items}, meta)
 
@@ -79,7 +82,8 @@ async def leave_types(_: dict = Depends(current_user)):
 
 @router.get("/summary/{employee_id}")
 async def leave_summary(employee_id: str, user: dict = Depends(current_user)):
-    await _assert_can_view_employee_leave(user, employee_id)
+    emp = await get_db().employees.find_one({"id": employee_id, "deleted_at": None}, {"_id": 0, "outlet_id": 1})
+    await _assert_can_view_employee_leave(user, employee_id, scope_doc=emp or {})
     return ok_envelope(await leave_service.get_leave_summary(employee_id))
 
 
@@ -88,7 +92,7 @@ async def get_leave(leave_id: str, user: dict = Depends(current_user)):
     doc = await leave_service.get_leave_request(leave_id)
     if not doc:
         raise NotFoundError("Leave request")
-    await _assert_can_view_employee_leave(user, doc.get("employee_id"))
+    await _assert_can_view_employee_leave(user, doc.get("employee_id"), scope_doc=doc)
     return ok_envelope(doc)
 
 
@@ -122,6 +126,7 @@ async def approve_leave(
     payload: dict = Body(default={}),
     user: dict = Depends(require_perm("hr.leave.approve")),
 ):
+    await load_scoped("leave_requests", leave_id, user, label="Cuti")  # S-09
     result = await approval_service.approve(
         "leave_request", leave_id, user=user, note=payload.get("note")
     )
@@ -137,6 +142,7 @@ async def reject_leave(
     reason = payload.get("reason", "").strip()
     if not reason:
         raise ValidationError("reason wajib", field="reason")
+    await load_scoped("leave_requests", leave_id, user, label="Cuti")  # S-09
     result = await approval_service.reject(
         "leave_request", leave_id, user=user, reason=reason
     )

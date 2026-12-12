@@ -3,10 +3,15 @@ from typing import Optional
 from fastapi import APIRouter, Body, Depends, File, Query, UploadFile
 
 from core.exceptions import ok_envelope, ValidationError
-from core.security import require_perm
+from core.security import enforce_outlet_scope, load_scoped, require_group_scope, require_perm, scoped_outlet_ids
 from services import cash_position_service
 
 router = APIRouter(prefix="/api/finance/cash", tags=["cash"])
+
+
+async def _account(account_id: str, user: dict) -> dict:
+    """S-09/R6-02: rekening kas per id hanya dalam lingkup toko pengguna (rekening pusat = pengguna Group)."""
+    return await load_scoped("cash_accounts", account_id, user, label="Cash account")
 
 
 @router.get("/accounts")
@@ -19,6 +24,7 @@ async def list_accounts(
 ):
     rows = await cash_position_service.list_accounts(
         account_type=type, outlet_id=outlet_id, brand_id=brand_id, active=active,
+        scope_outlet_ids=scoped_outlet_ids(user),
     )
     return ok_envelope(rows)
 
@@ -26,6 +32,7 @@ async def list_accounts(
 @router.get("/accounts/{account_id}")
 async def get_account(account_id: str,
                        user: dict = Depends(require_perm("finance.cash.read"))):
+    await _account(account_id, user)
     return ok_envelope(await cash_position_service.get_account(account_id))
 
 
@@ -34,6 +41,7 @@ async def create_account(
     payload: dict = Body(...),
     user: dict = Depends(require_perm("finance.cash.update")),
 ):
+    enforce_outlet_scope(user, payload.get("outlet_id"))
     return ok_envelope(await cash_position_service.create_account(payload, user=user))
 
 
@@ -43,6 +51,9 @@ async def update_account(
     payload: dict = Body(...),
     user: dict = Depends(require_perm("finance.cash.update")),
 ):
+    await _account(account_id, user)
+    if "outlet_id" in payload:  # tidak boleh memindah rekening ke toko di luar lingkup
+        enforce_outlet_scope(user, payload.get("outlet_id"))
     return ok_envelope(await cash_position_service.update_account(account_id, payload, user=user))
 
 
@@ -51,6 +62,7 @@ async def delete_account(
     account_id: str,
     user: dict = Depends(require_perm("finance.cash.update")),
 ):
+    await _account(account_id, user)
     return ok_envelope({"deleted": await cash_position_service.delete_account(account_id, user=user)})
 
 
@@ -62,6 +74,7 @@ async def update_balance(
 ):
     if "balance" not in payload:
         raise ValidationError("Field 'balance' wajib", field="balance")
+    await _account(account_id, user)
     return ok_envelope(await cash_position_service.update_balance(
         account_id,
         balance=float(payload["balance"]),
@@ -78,6 +91,7 @@ async def reconcile_account(
     account_id: str,
     user: dict = Depends(require_perm("finance.cash.update")),
 ):
+    await _account(account_id, user)
     return ok_envelope(await cash_position_service.reconcile_account(account_id, user=user))
 
 
@@ -87,6 +101,7 @@ async def list_history(
     days: int = Query(30, ge=1, le=365),
     user: dict = Depends(require_perm("finance.cash.read")),
 ):
+    await _account(account_id, user)
     return ok_envelope(await cash_position_service.list_history(account_id, days=days))
 
 
@@ -99,7 +114,7 @@ async def position(
     outlet_ids = outlet_id.split(",") if outlet_id else None
     brand_ids = brand_id.split(",") if brand_id else None
     return ok_envelope(await cash_position_service.compute_position(
-        outlet_ids=outlet_ids, brand_ids=brand_ids,
+        outlet_ids=outlet_ids, brand_ids=brand_ids, scope_outlet_ids=scoped_outlet_ids(user),
     ))
 
 
@@ -108,6 +123,7 @@ async def position_projection(
     days: int = Query(30, ge=1, le=180),
     user: dict = Depends(require_perm("finance.cash.read")),
 ):
+    require_group_scope(user, "Proyeksi kas seluruh rekening")  # S-09: tanpa filter toko
     return ok_envelope(await cash_position_service.project_position(days=days))
 
 
@@ -116,6 +132,7 @@ async def upload_csv(
     file: UploadFile = File(...),
     user: dict = Depends(require_perm("finance.cash.update")),
 ):
+    require_group_scope(user, "Impor saldo rekening (CSV)")  # S-09: memperbarui rekening semua toko
     if not file.filename or not file.filename.lower().endswith(".csv"):
         raise ValidationError("File harus berformat .csv", field="file")
     raw = await file.read()

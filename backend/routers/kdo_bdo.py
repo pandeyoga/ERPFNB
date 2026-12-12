@@ -16,8 +16,8 @@ from services import kdo_bdo_service
 def _scoped(user: dict, outlet_id):
     """CTL-12: restricted users only see their outlets; outlet_id must be in scope."""
     from core.security import enforce_outlet_scope, scoped_outlet_ids
-    enforce_outlet_scope(user, outlet_id)
-    if outlet_id:
+    if outlet_id:  # filter opsional; kosong = semua toko dalam lingkup (S-09: enforce kini fail-closed)
+        enforce_outlet_scope(user, outlet_id)
         return narrow_to_brand([outlet_id])
     scope = scoped_outlet_ids(user)
     return narrow_to_brand(scope if scope is not None else None)  # konteks brand (core/scope.py)

@@ -389,8 +389,11 @@ async def void_voucher(vid: str, *, user: dict, reason: Optional[str]) -> dict:
 
 
 async def list_vouchers(*, status: Optional[str] = None, kind: Optional[str] = None, account_id: Optional[str] = None,
-                        period: Optional[str] = None, limit: int = 300) -> list[dict]:
+                        period: Optional[str] = None, limit: int = 300,
+                        outlet_ids: Optional[list[str]] = None) -> list[dict]:
     q: dict = {"deleted_at": None}
+    if outlet_ids is not None:  # S-09: lingkup toko pemanggil (None = Group)
+        q["outlet_id"] = {"$in": list(outlet_ids)}
     if status:
         q["status"] = {"$in": status.split(",")}
     if kind:
