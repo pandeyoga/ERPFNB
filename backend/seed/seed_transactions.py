@@ -268,6 +268,7 @@ async def seed_transactions():
     print("Seeding Petty Cash transactions (petty_cash_transactions)…")
     # Idempotent: clear previous petty-cash data (canonical + legacy collection)
     await db.petty_cash_transactions.delete_many({})
+    await db.petty_cash_balances.delete_many({})  # L-29: saldo atomik dibangun ulang dari transaksi saat dipakai
     await db.petty_cash.delete_many({})
     pc_count = 0
     pc_docs = []
@@ -382,23 +383,28 @@ async def seed_transactions():
     print("Seeding Inventory Movements…")
     mv_count = 0
     mv_docs = []
-    mv_types = ["sale", "sale", "purchase_receive", "adjustment", "transfer_out", "wastage"]
+    # L-40: kosakata kanonis services/_inventory/movement_types.py (waste = adjustment beralasan waste)
+    mv_types = [("issue", None), ("issue", None), ("receipt", None), ("adjustment", "correction"),
+                ("transfer_out", None), ("adjustment", "waste")]
     for outlet in outlets:
         oid = outlet["id"]
         for i in range(25):
             day = random.randint(0, 45)
             dt = days_ago(day)
-            mv_type = random.choice(mv_types)
+            mv_type, mv_reason = random.choice(mv_types)
             item_id = random.choice(item_ids) if item_ids else uid()
-            qty = random.randint(1, 20) if "purchase" in mv_type else random.randint(-10, -1) if "sale" in mv_type or "transfer_out" in mv_type else random.randint(-5, 5)
+            qty = (random.randint(1, 20) if mv_type == "receipt" else random.randint(-10, -1)
+                   if mv_type in ("issue", "transfer_out") or mv_reason == "waste" else random.randint(-5, 5))
             unit_cost = random.randint(5_000, 80_000)
             mv_docs.append(doc({
                 "outlet_id": oid,
                 "item_id": item_id,
                 "movement_type": mv_type,
+                **({"reason": mv_reason} if mv_reason else {}),
                 "movement_date": jakiso(dt),
                 "qty": qty,
                 "unit_cost": unit_cost,
+                "total_cost": qty * unit_cost,
                 "total_value": abs(qty) * unit_cost,
                 "ref_doc": f"REF-{i:04d}",
                 "notes": "",

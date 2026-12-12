@@ -266,15 +266,46 @@ perlu dicek sekali setelah `install.sh`/`docker compose up -d --build`:
    outlet aktif (atau `*`). Outlet baru → tambahkan ke daftar pengguna grup, kalau tidak dokumen tanpa outlet/toko baru
    tidak terlihat olehnya.
 
+## 4d. Update dengan perbaikan audit data P1 gelombang 1
+
+Semua migrasi berjalan otomatis & idempoten saat backend start. Setelah update, cek sekali:
+
+1. **Semua pengguna login ulang satu kali** — token akses kini 15 menit (`JWT_ACCESS_MINUTES`) dengan refresh otomatis;
+   logout, ganti/reset password, dan menonaktifkan pengguna mencabut semua sesinya.
+2. **Kunci enkripsi wajib ada** — bila database berisi rahasia terenkripsi tetapi `SECRETS_ENCRYPTION_KEY` / volume
+   `secrets` (`.app_secret`) hilang, backend **menolak start** (dulu diam-diam membuat kunci baru dan rahasia lama hilang).
+   Simpan salinan kunci itu terpisah dari backup (§5).
+3. **Profil Pajak** — Finance › Tax & Compliance › PPN: pilih PKP atau non-PKP (+ NPWP/NITKU bila PKP). Sebelum diisi,
+   e-Faktur ditolak 409 `TAX_PROFILE_MISSING`; entitas non-PKP tidak bisa memungut PPN di invoice. Format Coretax, kode,
+   dan pembulatan **perlu diverifikasi konsultan pajak** sebelum dipakai lapor.
+4. **DP reservasi** dicatat sebagai kewajiban (akun 2170 `customer_deposit`, dibuat otomatis). Pastikan metode bayar
+   `DPRSV` (tipe deposit) ada di Master › Metode Bayar.
+5. **Persediaan** — buku persediaan dimigrasi ke valuasi rata-rata bergerak (`inventory_cost_balances`) dan kosakata
+   `movement_type` baru; selisih nilai lama terlihat di `backend/scripts/audit_impact.py` (E-21).
+6. **Periode** — bulan tak terdaftar yang lebih lama dari periode tertutup terakhir otomatis dianggap tertutup; tutup
+   buku harus berurutan; buka ulang hanya periode tertutup terakhir (dengan alasan).
+7. **Pengadaan** — GR ke Payment memeriksa kecocokan PO–GR–invoice (toleransi `PROCUREMENT_MATCH_TOLERANCE_PCT`,
+   default 2 % + Rp 100); selisih perlu disetujui (izin `procurement.gr.match_approve`). GR yang belum dibayar bisa
+   dibatalkan (`procurement.gr.reverse`).
+8. **Index unik baru** (impor, struk penjualan, karyawan, kode voucher/referral, faktur pajak): duplikat lama tidak
+   menggagalkan start, tetapi `/api/health` kini melapor `"status": "degraded"` + daftar index → bereskan lalu restart.
+9. **Job baru** (jalan sendiri): `outbox_dispatch` (tiap menit), penyapu klaim macet (tiap 10 menit, ambang
+   `CLAIM_SWEEP_STALE_MINUTES`=15), `data_invariants` (harian 04:40 WIB, alarm ke peran `ALERT_FINANCE_ROLES`,
+   default FINANCE_MANAGER), latihan pulih backup triwulanan (§5b).
+10. **IP klien** — `X-Forwarded-For` kini hanya dipercaya bila koneksi langsung ke backend datang dari jaringan privat
+    (bawaan `TRUSTED_PROXY_CIDRS` = 10/8, 172.16/12, 192.168/16 — Caddy di Docker sudah tercakup). Backend dijalankan
+    tanpa Docker di belakang proxy host → `TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128`. `TRUSTED_PROXY_HOPS` tetap berlaku.
+
 ## 5. Backup
 
 `install.sh` memasang backup harian `fnb-erp-backup` (cron 02:30, log `/var/log/fnb-erp-backup.log`) ke
 `/var/backups/fnb-erp`, disimpan 14 hari. Jalankan manual kapan saja: `sudo fnb-erp-backup`.
 
 - `db-<waktu>.archive.gz` — replica set: `mongodump --archive --gzip --oplog` (seluruh instance MongoDB ERP — isinya
-  hanya database `fnb_erp` — plus oplog selama dump). Hasilnya **konsisten titik-waktu**: dulu dump per koleksi bisa
-  setengah (mis. hutang ada tanpa GR) bila ada tulisan saat backup berjalan (audit R4-33). MongoDB masih standalone →
-  `--db fnb_erp` seperti dulu. Ditulis ke `….part` lalu diganti nama, sehingga arsip yang tampak selalu utuh.
+  database ERP; sesudah pemulihan `--swap` juga database sebelumnya sampai `--drop-old`, §5b — plus oplog selama dump).
+  Hasilnya **konsisten titik-waktu**: dulu dump per koleksi bisa setengah (mis. hutang ada tanpa GR) bila ada tulisan
+  saat backup berjalan (audit R4-33). MongoDB masih standalone → `--db <DB_NAME>` seperti dulu (`DB_NAME` dibaca dari
+  `.env` saat backup jalan). Ditulis ke `….part` lalu diganti nama, sehingga arsip yang tampak selalu utuh.
 - `uploads-<waktu>.tar.gz` — folder upload.
 - **`.env` tidak ikut** (audit S-24, keputusan pemilik): berisi `JWT_SECRET` & `SECRETS_ENCRYPTION_KEY`. Simpan salinannya
   **terpisah** di tempat aman (password manager/brankas pemilik), bukan di folder yang sama dengan arsip data. Update
@@ -291,7 +322,11 @@ docker compose exec -T backend tar czf - -C /data uploads > backup-uploads-$(dat
 
 ### Pulihkan backup harian
 
-Di server yang sama (database rusak/terhapus) — hentikan tulis dulu:
+**Cara yang dianjurkan: pulihkan ke database BARU lalu alihkan** — `sudo fnb-erp-restore-drill --swap` (§5b). Database
+lama tetap utuh sebagai jalan kembali, hasil pulih diverifikasi dulu sebelum aplikasi dialihkan.
+
+Cara lama — menimpa database aktif di tempat (hanya bila database aktif memang sudah rusak/terhapus dan ruang disk tidak
+cukup untuk salinan kedua). Hentikan tulis dulu:
 
 ```bash
 cd /opt/fnb-erp
@@ -330,10 +365,75 @@ seperti backup lama). Ke server baru: `install.sh --data restore --restore-file 
 - `BACKUP_DIR`: di docker-compose volume `backups` → `/data/backups` (juga tempat file sementara); lokal default
   `backend/backups/` (di-.gitignore). Tidak boleh di dalam `UPLOAD_DIR` (folder data aplikasi; jangan dicampur arsip backup).
   Batas isi arsip saat memulihkan: `BACKUP_MAX_RESTORE_GB` (default 20).
+- Pulihkan tanpa menimpa database aktif (dianjurkan untuk pemulihan sungguhan): salin file ke server lalu
+  `sudo fnb-erp-restore-drill --swap --archive /path/fnb-backup-….tar.gz` (§5b) — dipulihkan ke database baru,
+  diverifikasi (jumlah per koleksi = `manifest.json`), baru dialihkan; database lama tetap ada untuk rollback.
 - Backup harian `fnb-erp-backup` (`mongodump --archive`) tidak diunggah lewat menu ini — pulihkan dengan
-  `mongorestore` seperti "Pulihkan backup harian" di atas. Di belakang nginx (mode "VPS bersama") unggahan dibatasi
+  `fnb-erp-restore-drill --swap` (§5b) atau `mongorestore` seperti "Pulihkan backup harian" di atas. Di belakang nginx (mode "VPS bersama") unggahan dibatasi
   `client_max_body_size 25m` dan waktu tunggu 300 dtk; untuk database besar pakai `mongorestore`.
 - Ekspor JSON/Excel di tab Ekspor data hanya untuk **analisis** (tanggal & ID menjadi teks) — bukan backup.
+
+## 5b. Latihan pulih & pulihkan ke database baru
+
+Backup yang tidak pernah dicoba dipulihkan belum terbukti (audit data 2026-12-12 P1-14 / L-21). `deploy/restore-drill.sh`
+(dipasang `install.sh` sebagai `fnb-erp-restore-drill`) **selalu memulihkan ke database baru** — database aktif tidak
+pernah ditimpa — lalu memverifikasi hasilnya dengan `backend/scripts/restore_drill.py` (di dalam container backend):
+
+1. log `mongorestore`: 0 dokumen gagal, dan **jumlah dokumen per koleksi** di arsip = jumlah di database hasil pulih
+   (arsip aplikasi `.tar.gz`: dibandingkan dengan `manifest.json`);
+2. pembanding database aktif: koleksi yang berisi di DB aktif tetapi kosong di hasil pulih → peringatan;
+3. **jurnal posted seimbang** (tiap jurnal Dr = Cr dengan toleransi 0,01 dan ≥ 2 baris — kontrol yang sama dengan invarian
+   data harian);
+4. ada pengguna aktif (bisa login);
+5. ringkasan `schema_diagnose` (§5a; kunci kembar, referensi yatim, tipe campur) → peringatan.
+
+Gagal pada 1, 3 atau 4 = **GAGAL**. Laporan hanya berisi nama koleksi & angka (tanpa isi dokumen).
+
+**Latihan triwulanan (otomatis).** Cron `/etc/cron.d/fnb-erp-restore-drill` (1 Jan/Apr/Jul/Okt 04:15, sesudah backup
+02:30): arsip `db-*.archive.gz` terbaru → database sementara `fnb_erp_drill` → verifikasi → laporan → database sementara
+dihapus. Aplikasi tetap jalan, database aktif hanya dibaca (pembanding). Butuh ruang disk kosong ±1,5× ukuran database.
+
+```bash
+sudo fnb-erp-restore-drill                                  # latihan sekarang (arsip harian terbaru)
+sudo fnb-erp-restore-drill --archive /var/backups/fnb-erp/db-2026-12-12-0230.archive.gz
+sudo fnb-erp-restore-drill --archive fnb-backup-fnb_erp-20261212-101500.tar.gz   # unduhan Admin › Data management
+sudo fnb-erp-restore-drill --keep                           # database sementara tidak dihapus (untuk diperiksa)
+```
+
+- Ringkasan satu baris per jalan: `/var/log/fnb-erp-restore-drill.log` (`drill LULUS`/`GAGAL`); laporan lengkap:
+  `/var/log/fnb-erp-restore-drill/<waktu>-<mode>.txt` (hanya root); keluaran cron: `/var/log/fnb-erp-restore-drill-cron.log`.
+  Exit 0 lulus · 1 gagal · 2 prasyarat (arsip tidak ada, MongoDB mati, image lama). Cek log ini tiap awal triwulan;
+  latihan GAGAL = backup belum bisa diandalkan — perbaiki sebelum benar-benar dibutuhkan.
+- "Image backend belum memuat scripts/restore_drill.py" → update aplikasi dulu (`sudo bash deploy/install.sh`).
+
+**Pemulihan sungguhan (`--swap`).** Database rusak, data terhapus massal, dsb.:
+
+```bash
+sudo fnb-erp-restore-drill --swap                           # arsip harian terbaru; atau --archive FILE
+```
+
+1. Backend **berhenti** (tidak ada tulisan yang hilang diam-diam selama pemulihan); web tetap menampilkan halaman.
+2. Arsip dipulihkan ke database baru `fnb_erp_rYYYYmmddHHMM`, lalu diverifikasi seperti latihan. Gagal → database baru
+   dihapus, backend jalan lagi dengan database lama (tidak ada yang berubah).
+3. Lulus → `.env`: `DB_NAME=fnb_erp_r…` dan `DB_NAME_PREVIOUS=<database lama>`, backend dibuat ulang
+   (`docker compose up -d backend`) dan ditunggu sehat. Tidak sehat dalam 5 menit → otomatis kembali ke database lama.
+4. Cek aplikasi (login, beberapa transaksi terakhir). Kembali ke database lama: `sudo fnb-erp-restore-drill --rollback`
+   (tulisan sejak swap tetap di database hasil pulih, tidak ikut pindah).
+5. Hasil diterima → `sudo fnb-erp-restore-drill --drop-old` menghapus database sebelumnya (wajib sebelum `--swap`
+   berikutnya; selama masih ada, backup harian ikut memuatnya sehingga arsip lebih besar).
+
+Catatan:
+- Data **sesudah waktu backup tidak ikut** — tetap ada di database lama; catat ulang bila perlu sebelum `--drop-old`.
+- Saat ganti nama database, **oplog di arsip tidak diputar** (`--oplogReplay` tidak dipakai bersama `--nsFrom/--nsTo`
+  agar tidak pernah menulis ke database aktif). Hasilnya = isi tiap koleksi saat koleksi itu di-dump (backup 02:30, saat
+  sepi). Butuh titik-waktu persis → cara lama di "Pulihkan backup harian" (§5) dengan `--oplogReplay`.
+- Arsip harian dari sebelum swap memuat database dengan nama lama → `--source-db fnb_erp` (bawaan: `DB_NAME` aktif).
+  Skrip memperingatkan bila 0 dokumen dipulihkan.
+- Upload (foto/struk) tidak termasuk — pulihkan dari `uploads-*.tar.gz` bila perlu (§3A). `.env` tidak ada di backup
+  (S-24) — kunci `SECRETS_ENCRYPTION_KEY` lama tetap di `.env` server ini.
+- Backup masih **lokal** di server yang sama (keputusan pemilik; salinan luar server belum otomatis). Latihan ini
+  membuktikan arsip bisa dipulihkan, bukan bahwa arsip selamat bila disk/VPS hilang.
+- Tanpa `install.sh`: `sudo bash deploy/restore-drill.sh --help` (folder instalasi = folder induk skrip, atau `--app-dir`).
 
 ## 5a. Diagnosa skema data (baca-saja)
 

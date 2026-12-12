@@ -17,7 +17,7 @@ from urllib.parse import quote
 import httpx
 
 from core.db import get_db
-from core.security import create_access_token
+from core.security import create_access_token, session_claims
 
 from .catalog import Op
 
@@ -67,8 +67,10 @@ async def call(op: Op, user: dict, *, path_params: Optional[dict] = None, query:
         for k in ("brand_id", "outlet_id"):
             if scope.get(k) and k not in q and any(p["name"] == k for p in op.query_params):
                 q[k] = scope[k]
+    # S-15: token internal membawa versi token pengguna — reset/ganti password/nonaktif ikut mematikan aksi agen
+    tv = await get_db().users.find_one({"id": user["id"]}, {"_id": 0, "token_version": 1})
     token = create_access_token(user["id"], {"email": user.get("email"), "name": user.get("full_name"),
-                                             "via": "ai_agent"})
+                                             "via": "ai_agent", **session_claims(tv or {})})
     headers = {"Authorization": f"Bearer {token}", "X-Request-ID": str(uuid.uuid4()), "X-AI-Agent": "1"}
     if idempotency_key:
         headers["Idempotency-Key"] = idempotency_key

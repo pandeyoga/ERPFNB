@@ -265,3 +265,79 @@ async def withholding_rate_units() -> dict:
     if items_fixed or pays_fixed:
         logger.warning("withholding rate units migrated: %s", res)
     return res
+
+
+async def _lowercase_emails(db, coll: str) -> tuple[int, list[str]]:
+    """Email → huruf kecil tanpa spasi; bentrok (kembar setelah dinormalkan) dilaporkan, TIDAK digabung otomatis."""
+    from pymongo.errors import DuplicateKeyError
+    fixed, clashes = 0, []
+    async for d in db[coll].find({"email": {"$type": "string"}}, {"_id": 0, "id": 1, "email": 1, "deleted_at": 1}):
+        norm = d["email"].strip().lower() or None
+        if norm == d["email"]:
+            continue
+        if norm and await db[coll].find_one({"email": norm, "deleted_at": None, "id": {"$ne": d["id"]}}, {"_id": 1}) \
+                and d.get("deleted_at") is None:
+            clashes.append(d["id"])
+            continue
+        try:
+            await db[coll].update_one({"id": d["id"]}, {"$set": {"email": norm}})
+            fixed += 1
+        except DuplicateKeyError:
+            clashes.append(d["id"])
+    return fixed, clashes
+
+
+async def employee_identity() -> dict:
+    """P1-4 (L-17 / L-46; kueri E-24, E-52): identitas orang satu definisi. Idempoten, aman diulang tiap startup.
+
+    1. Email `users` & `employees` dinormalkan (huruf kecil, trim); kembar dilaporkan (log ERROR), tidak digabung.
+    2. Index unik parsial `employees.user_id` & `employees.email` (lewat `_unique_or_warn`: data lama kembar →
+       INDEX_FAILURES, startup tetap jalan).
+    3. Cuti lama ber-`employee_id` = `users.id` → `employees.id` karyawan tertaut (+ outlet dari data karyawan).
+       Cuti yang akunnya tidak tertaut dibiarkan & dihitung (`leave_unlinked`) untuk ditautkan HR.
+    """
+    from core.db import _unique_or_warn
+    from services.self_service import employee_of
+    db = get_db()
+    u_fixed, u_clash = await _lowercase_emails(db, "users")
+    e_fixed, e_clash = await _lowercase_emails(db, "employees")
+    for coll, ids in (("users", u_clash), ("employees", e_clash)):
+        if ids:
+            logger.error("%s: email kembar setelah dinormalkan (huruf besar/kecil) ids=%s — gabungkan manual", coll, ids)
+    dup_links = [g async for g in db.employees.aggregate([
+        {"$match": {"deleted_at": None, "user_id": {"$type": "string"}}},
+        {"$group": {"_id": "$user_id", "ids": {"$push": "$id"}, "n": {"$sum": 1}}},
+        {"$match": {"n": {"$gt": 1}}}])]
+    for g in dup_links:
+        logger.error("employees: akun %s tertaut ke >1 karyawan %s — tautkan ulang di Master Karyawan", g["_id"], g["ids"])
+    await _unique_or_warn(db.employees, [("user_id", 1)], "employees_user_id_unique",
+                          {"user_id": {"$type": "string"}, "deleted_at": None})
+    await _unique_or_warn(db.employees, [("email", 1)], "employees_email_unique",
+                          {"email": {"$type": "string"}, "deleted_at": None})
+
+    mapped = unlinked = 0
+    emp_ids = {e["id"] async for e in db.employees.find({}, {"_id": 0, "id": 1})}
+    users: dict[str, dict | None] = {}
+    async for lr in db.leave_requests.find({"employee_id": {"$type": "string"}}, {"_id": 0, "id": 1, "employee_id": 1,
+                                                                                  "outlet_id": 1}):
+        ref = lr["employee_id"]
+        if ref in emp_ids:
+            continue
+        if ref not in users:
+            u = await db.users.find_one({"id": ref}, {"_id": 0, "id": 1, "email": 1})
+            users[ref] = await employee_of(u) if u else None
+        emp = users[ref]
+        if not emp:
+            unlinked += 1
+            continue
+        upd = {"employee_id": emp["id"], "employee_id_legacy": ref}
+        if not lr.get("outlet_id") and emp.get("outlet_id"):
+            upd["outlet_id"] = emp["outlet_id"]
+        await db.leave_requests.update_one({"id": lr["id"], "employee_id": ref}, {"$set": upd})
+        mapped += 1
+    res = {"users_email_normalized": u_fixed, "employees_email_normalized": e_fixed,
+           "email_clashes": len(u_clash) + len(e_clash), "duplicate_user_links": len(dup_links),
+           "leave_mapped": mapped, "leave_unlinked": unlinked}
+    if any(res.values()):
+        logger.info("employee identity migration: %s", res)
+    return res

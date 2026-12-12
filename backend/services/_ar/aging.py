@@ -1,16 +1,18 @@
 """AR aging and reconciliation reports."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Optional
 
 from core.db import get_db, serialize
+from core.clock import today_local
+from utils.mongo_regex import prefix_match
 
 
 async def ar_aging() -> dict:
     """AR Aging report bucketed: Current, 1-30d, 31-60d, 61-90d, >90d."""
     db = get_db()
-    today = datetime.now(timezone.utc).date()
+    today = today_local()  # L-37: WIB
     buckets = {"current": 0, "1_30": 0, "31_60": 0, "61_90": 0, "over_90": 0}
     bucket_items: dict[str, list] = {k: [] for k in buckets}
     total_outstanding = 0.0
@@ -57,9 +59,9 @@ async def aging_report(as_of: Optional[str] = None, customer_id: Optional[str] =
         try:
             today = datetime.strptime(as_of, "%Y-%m-%d").date()
         except Exception:
-            today = datetime.now(timezone.utc).date()
+            today = today_local()  # L-37: WIB
     else:
-        today = datetime.now(timezone.utc).date()
+        today = today_local()  # L-37: WIB
 
     buckets = {"current": 0, "1_30": 0, "31_60": 0, "61_90": 0, "over_90": 0}
     bucket_labels = {"current": "Belum Jatuh Tempo", "1_30": "1-30 Hari", "31_60": "31-60 Hari", "61_90": "61-90 Hari", "over_90": ">90 Hari"}
@@ -145,7 +147,7 @@ async def reconciliation_report(period: str) -> dict:
 
     async def _sum_receipts_in_period(p: str) -> float:
         total = 0.0
-        async for rec in db.ar_receipts.find({"receipt_date": {"$regex": f"^{p}"}}):
+        async for rec in db.ar_receipts.find({"receipt_date": prefix_match(p)}):
             total += float(rec.get("amount", 0))
         return total
 
@@ -161,3 +163,22 @@ async def reconciliation_report(period: str) -> dict:
         "receipts_received": round(received, 2),
         "closing_balance": round(closing, 2),
     }
+
+
+# Status invoice yang belum/tidak pernah dijurnal ke piutang (draft) atau sudah dibatalkan — dikecualikan dari subledger.
+SUBLEDGER_EXCLUDED_STATUSES = ("draft", "cancelled", "void")
+
+
+async def ar_subledger_balance() -> dict:
+    """Saldo buku pembantu piutang = Σ `outstanding` invoice selain draft/cancelled/void (definisi sama dengan kueri
+    produksi E-35 di scripts/audit_impact.py). Pembanding akun kontrol GL `ar_receivable` di job data_invariants
+    (audit data 2026-12-12 P1-9 / L-25). Dibaca di Python agar `outstanding` bertipe string tetap terhitung."""
+    total, n = 0.0, 0
+    async for inv in get_db().ar_invoices.find(
+            {"deleted_at": None, "status": {"$nin": list(SUBLEDGER_EXCLUDED_STATUSES)}}, {"_id": 0, "outstanding": 1}):
+        n += 1
+        try:
+            total += float(inv.get("outstanding") or 0)
+        except (TypeError, ValueError):
+            pass
+    return {"balance": round(total, 2), "documents": n}

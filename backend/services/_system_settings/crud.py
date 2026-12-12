@@ -83,7 +83,11 @@ async def set_value(
         raise ValidationError("Value wajib", field="value")
     await _ensure_index()
     meta = KNOWN_SETTINGS.get(key, {})
-    secret = bool(meta.get("is_secret", False) if is_secret is None else is_secret)
+    # S-18 / A3-22: kunci yang di katalog (atau dari namanya) rahasia SELALU terenkripsi — pemanggil hanya boleh
+    # menaikkan (custom → rahasia), tidak menurunkan menjadi teks polos.
+    from core.audit import is_sensitive_key
+    forced = bool(meta.get("is_secret", False)) or is_sensitive_key(key) or key.upper().endswith(("_KEY", "_TOKEN"))
+    secret = forced or bool(is_secret)
     cat = category or meta.get("category", "custom")
     plain = str(value).strip()
     stored = encrypt(plain) if secret else plain

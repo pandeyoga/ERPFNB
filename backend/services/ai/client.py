@@ -45,7 +45,8 @@ DEFAULT_POLICY: dict[str, Any] = {
     "agent_effort": "high",         # effort Claude untuk agen (low|medium|high|xhigh|max)
     "agent_max_steps": 15,          # batas langkah alat per permintaan
     "practice_mode": False,         # mode latihan untuk semua: usulan aksi disetujui → disimulasikan, tidak dijalankan
-    "mask_pii": False,              # samarkan data pribadi (telepon, email, NIK, NPWP, rekening, alamat) sebelum ke model
+    "mask_pii": True,               # samarkan data pribadi (telepon, email, NIK, NPWP, rekening, alamat) sebelum ke model
+                                    # (S-20 / E-56 / KP-05: aktif bawaan; admin AI boleh mematikan)
     "retention_days": None,         # hapus percakapan/run/file AI & log WA lebih tua dari N hari (None = simpan)
 }
 

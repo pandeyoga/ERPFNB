@@ -13,4 +13,4 @@ async def global_search(
     q: str = Query(..., min_length=2),
     user: dict = Depends(current_user),
 ):
-    return ok_envelope(await search_service.global_search(q))
+    return ok_envelope(await search_service.global_search(q, user=user))

@@ -5,6 +5,15 @@ import io
 from core.db import get_db, serialize
 
 
+def _ppn_label(invoice: dict) -> str:
+    """Label PPN sesuai ketentuan yang tersimpan di invoice (P1-1 / L-13) — bukan "12%" tetap."""
+    t = invoice.get("ppn_terms") or {}
+    if not t.get("rate"):
+        return "PPN"
+    pct = f"{float(t['rate']) * 100:g}%"
+    return f"PPN {pct} × DPP 11/12" if t.get("dpp_method") == "nilai_lain_11_12" else f"PPN {pct}"
+
+
 def _generate_pdf_sync(invoice: dict, company_info: dict) -> bytes:
     """Generate PDF invoice using reportlab."""
     from reportlab.lib.pagesizes import A4
@@ -57,7 +66,7 @@ def _generate_pdf_sync(invoice: dict, company_info: dict) -> bytes:
             f"Rp {(ln.get('dpp', 0) + ln.get('ppn', 0)):,.0f}",
         ])
     tbl_data.append(["", "", "", "", "Subtotal", "", f"Rp {invoice.get('subtotal', 0):,.0f}"])
-    tbl_data.append(["", "", "", "", "PPN (12%)", "", f"Rp {invoice.get('tax_amount', 0):,.0f}"])
+    tbl_data.append(["", "", "", "", _ppn_label(invoice), "", f"Rp {invoice.get('tax_amount', 0):,.0f}"])
     tbl_data.append(["", "", "", "", "TOTAL", "", f"Rp {invoice.get('total_amount', 0):,.0f}"])
 
     tbl = Table(tbl_data, colWidths=[1*cm, 6*cm, 1.5*cm, 3*cm, 2.5*cm, 2*cm, 3*cm])

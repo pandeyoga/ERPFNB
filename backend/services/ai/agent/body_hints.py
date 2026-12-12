@@ -20,7 +20,15 @@ BODY_HINTS: dict[str, str] = {
         ' "invoice_no": "", "invoice_date": "YYYY-MM-DD", "tax_rate": 0, "payment_terms_days": 30, "notes": "",'
         ' "lines": [{"po_line_index": 0, "item_id": "", "item_name": "", "qty_ordered": 0, "qty_received": 0,'
         ' "unit": "", "unit_cost": 0, "qty_rejected": 0, "reject_reason": "busuk|rusak|spesifikasi|kedaluwarsa|'
-        'suhu|kemasan|salah_item|lainnya", "condition_note": ""}]} — GR memposting stok, jurnal, dan hutang.'),
+        'suhu|kemasan|salah_item|lainnya", "condition_note": "", "invoice_unit_cost": 0}], "invoice_total": 0}'
+        ' — GR memposting stok, jurnal, dan hutang. Harga invoice (invoice_unit_cost / invoice_total) dibandingkan'
+        ' dengan PO (three-way match); selisih di luar toleransi → hutang menunggu persetujuan selisih.'),
+    "POST /api/procurement/grs/{id_}/reverse": (
+        '{"reason": "<alasan wajib>", "reverse_date": "YYYY-MM-DD (opsional)"} — hanya GR yang hutangnya belum'
+        ' dibayar/dipotong; stok, hutang & jurnal dibalik.'),
+    "POST /api/procurement/grs/{id_}/approve-match": '{"note": "<catatan persetujuan selisih, wajib>"}',
+    "POST /api/procurement/pos/{id_}/close": (
+        '{"reason": "<alasan wajib>"} — tutup sisa PO berstatus partial (PO tanpa penerimaan: pakai cancel).'),
     "POST /api/rfq": (
         '{"title": "", "outlet_id": "", "brand_id": "", "deadline": "YYYY-MM-DD", "vendor_ids": ["<id vendor>"],'
         ' "pr_ids": [], "notes": "", "items": [{"item_id": "", "item_name": "", "qty": 1, "uom": "kg"}]}'),
@@ -47,9 +55,19 @@ BODY_HINTS: dict[str, str] = {
     "POST /api/finance/payments": (
         '{"payee_type": "vendor|employee|other", "payee_id": "<id vendor/karyawan>", "payee_text": "", "amount": 0,'
         ' "description": "", "gl_debit_id": "<id akun beban/utang postable>", "bank_account_id": "<id rekening>",'
-        ' "request_date": "YYYY-MM-DD", "invoice_no": "", "gr_id": null, "wh_type": "pph23|pph42|null",'
+        ' "request_date": "YYYY-MM-DD", "invoice_no": "", "gr_id": null, "ap_ledger_id": null,'
+        ' "wh_type": "pph23|pph42|null",'
         ' "wh_subtype": "jasa", "wh_rate": 2, "wh_amount": 0, "wh_coa_id": ""} — wh_rate dalam PERSEN 0–100 (2 = 2%,'
         ' 0.5 = 0,5%); wh_amount 0 = dihitung otomatis; wh_coa_id kosong = akun Utang PPh dari Pemetaan Akun.'),
+    # ---- Pajak keluaran (P1-1) ----
+    "POST /api/tax/profile": (
+        '{"effective_from": "YYYY-MM-DD", "is_pkp": true, "npwp": "<16 digit>", "nitku": "<22 digit|kosong>",'
+        ' "pkp_name": "", "pkp_address": "", "ppn_rate": null, "dpp_method": "nilai_lain_11_12|harga_jual|null",'
+        ' "efaktur_format": "coretax_xml|efaktur_csv_legacy", "kop_map": {"pph23:jasa": "NN-NNN-NN"}, "note": ""}'
+        ' — satu versi Profil Pajak entitas berlaku mulai tanggal; non-PKP: is_pkp false (tanpa PPN/e-Faktur).'
+        ' Kosongkan ppn_rate/dpp_method agar memakai tabel bawaan per tanggal.'),
+    "POST /api/efaktur/tax-invoices/{tax_invoice_id}/nsfp": (
+        '{"nsfp": "<17 digit dari Coretax>", "approved_date": "YYYY-MM-DD"} — hanya faktur berstatus exported.'),
     # ---- Outlet ----
     "POST /api/outlet/daily-sales/draft": (
         '{"outlet_id": "", "sales_date": "YYYY-MM-DD", "transaction_count": 0, "service_charge": 0,'
@@ -68,11 +86,17 @@ BODY_HINTS: dict[str, str] = {
         ' total pembelian = jumlah items[].total.'),
     # ---- Inventory ----
     "POST /api/inventory/adjustments": (
-        '{"outlet_id": "", "adjustment_date": "YYYY-MM-DD", "reason": "", "notes": "",'
-        ' "lines": [{"item_id": "", "qty_delta": 0, "unit_cost": 0}]}'),
+        '{"outlet_id": "", "adjustment_date": "YYYY-MM-DD", "reason": "waste|damage|correction|other", "notes": "",'
+        ' "lines": [{"item_id": "", "qty_delta": 0, "unit": "<opsional, default satuan dasar item>"}]} — nilai dihitung'
+        ' server dari biaya rata-rata tertimbang toko (harga dari body diabaikan).'),
     "POST /api/inventory/transfers": (
         '{"from_outlet_id": "", "to_outlet_id": "", "transfer_date": "YYYY-MM-DD", "notes": "",'
-        ' "lines": [{"item_id": "", "qty": 0}]}'),
+        ' "lines": [{"item_id": "", "qty": 0, "unit": "<opsional>"}]} — draft; kirim → in_transit; terima → received.'),
+    "POST /api/inventory/transfers/{id_}/receive": (
+        '{"lines": [{"line_index": 0, "qty_received": 0}], "notes": ""} — kosong = diterima penuh; kurang dari qty'
+        ' kirim = selisih (susut di jalan) dicatat & dijurnal.'),
+    "POST /api/inventory/transfers/{id_}/cancel": (
+        '{"reason": "<wajib>"} — draft: batal tanpa efek; in_transit: barang kembali ke toko asal pada nilai kirim.'),
     # ---- Kas & Bank ----
     "POST /api/finance/cash-bank/vouchers": (
         '{"direction": "in|out", "account_id": "<id rekening Kas & Bank>", "date": "YYYY-MM-DD", "counterparty": "",'

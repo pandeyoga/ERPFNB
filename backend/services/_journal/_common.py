@@ -18,19 +18,24 @@ JE_BALANCE_TOLERANCE = 0.01  # A7/SSOT-15: single tolerance
 
 
 async def _ensure_period_open(period: str) -> None:
-    """Auto-create period if missing, but if locked → reject."""
+    """Periode harus terbuka untuk posting; periode yang belum ada dibuat `open` — KECUALI lebih lama dari periode
+    tertutup terakhir (L-31 / R4-23 / E-18: dulu posting ke 2026-07 setelah 2026-11 ditutup membuat 2026-07 `open`).
+    Locked/closed → 409 PERIOD_LOCKED."""
+    from services._period._common import implicit_status, new_period_doc
     db = get_db()
     p = await db.accounting_periods.find_one({"period": period})
     if not p:
-        await db.accounting_periods.insert_one({
-            "id": str(uuid.uuid4()),
-            "period": period,
-            "fiscal_year": int(period.split("-")[0]),
-            "status": "open",
-            "created_at": datetime.now(timezone.utc).isoformat(),
-            "updated_at": datetime.now(timezone.utc).isoformat(),
-        })
-        return
+        status, last = await implicit_status(period, db)
+        if status != "open":
+            raise AuroraException(
+                f"Periode {period} belum terdaftar dan lebih lama dari periode tertutup terakhir ({last}) — "
+                "posting ditolak (kunci periode tanpa celah). Bukukan koreksi di periode berjalan.",
+                code="PERIOD_LOCKED", status_code=409,
+            )
+        # upsert: dua posting pertama bersamaan ke periode baru tidak bentrok di index unik `period`
+        await db.accounting_periods.update_one({"period": period}, {"$setOnInsert": new_period_doc(period, "open")},
+                                               upsert=True)
+        p = await db.accounting_periods.find_one({"period": period}) or {"status": "open"}
     if p["status"] in ("locked", "closed"):
         raise AuroraException(
             f"Period {period} sudah {p['status']}, tidak bisa post journal",
@@ -57,6 +62,10 @@ def normalize_entry_date(entry_date) -> str:
         raise ValidationError("Tanggal jurnal harus berformat YYYY-MM-DD", field="entry_date")
     if len(raw) > 10 and raw[10] not in "T ":
         raise ValidationError("Tanggal jurnal harus berformat YYYY-MM-DD", field="entry_date")
+    if len(raw) > 10:
+        # L-37: timestamp ber-zona (UTC dari server) → tanggal bisnis WIB, bukan 10 karakter pertama versi UTC
+        from core.clock import local_date_of
+        d = local_date_of(raw) or d
     t = today_local()
     if (d.year - t.year) * 12 + (d.month - t.month) > MAX_FUTURE_MONTHS:
         raise ValidationError(f"Tanggal jurnal {d.isoformat()} terlalu jauh di masa depan", field="entry_date")
@@ -239,6 +248,9 @@ async def resolve_receipt_target(pm: dict | None, outlet_id: str | None, ba: dic
         if ba and ba.get("gl_account_id"):
             return ba["gl_account_id"]
     kind = (pm or {}).get("type")
+    if kind == "deposit":
+        # P1-5 (L-18): porsi tagihan yang dibayar dengan DP reservasi melepas Uang Muka Pelanggan (bukan kas masuk)
+        return await gl_mapping.resolve("customer_deposit")
     if kind == "marketplace":
         return await gl_mapping.resolve_or("marketplace_receivable", "cards_receivable")
     if kind in ("card", "qris", "ewallet", "e-wallet", "edc"):

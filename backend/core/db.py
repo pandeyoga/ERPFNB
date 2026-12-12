@@ -208,6 +208,9 @@ async def _unique_or_warn(col, keys: list, name: str, partial: dict | None = Non
         kw = {"partialFilterExpression": partial} if partial else {}
         await col.create_index(keys, unique=True, name=name, **kw)
     except Exception as e:  # noqa: BLE001 — duplicates must be cleaned before the guard can exist
+        # L-36 / R1-07: dipanggil di luar ensure_indexes juga harus terlihat di /api/health & Admin › Monitoring
+        if not any(f["collection"] == col.name and f["index"] == name for f in INDEX_FAILURES):
+            INDEX_FAILURES.append({"collection": col.name, "index": name, "error": str(e)[:300]})
         logger.error("unique index %s on %s NOT created (clean duplicates first): %s", name, col.name, e)
 
 
@@ -261,7 +264,8 @@ _STALE_INDEXES = {
 }
 
 # Gagal membuat index (mis. data lama duplikat menghalangi index unik) dicatat di sini & di log — startup tidak boleh
-# berhenti karena satu index. Dilihat lewat log / scripts/schema_diagnose.py (cek duplikat id & doc_no).
+# berhenti karena satu index. Terlihat di /api/health (`status: "degraded"`, L-36 / R1-07 — dulu hanya di-log), Admin ›
+# Monitoring › Metrics, dan scripts/schema_diagnose.py (cek duplikat id & doc_no).
 INDEX_FAILURES: list[dict] = []
 
 
@@ -307,6 +311,7 @@ _DOC_NO_UNIQUE = (
     "leave_requests", "reimbursements", "overtime_requests", "credit_notes", "payment_runs", "payment_requests",
     "transfers", "adjustments", "opname_sessions", "payroll_cycles", "urgent_purchases", "cash_vouchers",
     "fund_transfers",
+    "tax_invoices",  # P1-1 (L-14): rujukan internal Faktur Pajak FK-YYYY-NNNNN
 )
 
 
@@ -434,10 +439,22 @@ async def ensure_indexes() -> None:
     await _dedupe_daily_sales(db)
     await _unique_or_warn(db.daily_sales, [("outlet_id", 1), ("sales_date", 1)], "ds_outlet_date_unique",
                           {"deleted_at": None})
+    # L-10 (audit 2026-12-12): Impor Cerdas — satu commit per target sekaligus (services/smart_import/service.commit)
+    await _unique_or_warn(db.import_batches, [("commit_lock", 1)], "import_commit_lock_unique",
+                          {"commit_lock": {"$type": "string"}})
+    # R2-02: transaksi impor yang sama (sidik jari per toko) hanya sekali aktif — komit paralel tumpang-tindih ditolak DB
+    await _unique_or_warn(db.sales_transactions, [("outlet_id", 1), ("fingerprint", 1)], "sales_tx_fingerprint_unique",
+                          {"fingerprint": {"$type": "string"}, "deleted_at": None})
     # POS-04/DB-01: a loyalty award/redeem is recorded once per business reference (receipt, redemption)
     await _unique_or_warn(db.loyalty_transactions, [("reference_type", 1), ("reference_id", 1)],
                           "loyalty_ref_unique", {"reference_id": {"$type": "string"}})
     await db.loyalty_transactions.create_index([("customer_id", 1), ("created_at", -1)])
+    # S-32 / R6-10: kode referral & voucher unik (CSPRNG; tabrakan dibuat ulang oleh utils.codes saat insert).
+    # Kode 4 karakter lama yang kembar → INDEX_FAILURES (tidak fatal); kode yang sudah dibagikan tidak diganti.
+    await _unique_or_warn(db.customers, [("referral_code", 1)], "customers_referral_code_unique",
+                          {"referral_code": {"$type": "string"}})
+    await _unique_or_warn(db.redemptions, [("voucher_code", 1)], "redemptions_voucher_code_unique",
+                          {"voucher_code": {"$type": "string"}})
     # POS-10: one live (non-reopened) daily close per outlet+day
     await _unique_or_warn(db.daily_close_records, [("outlet_id", 1), ("close_date", 1)],
                           "dc_outlet_date_closed_unique", {"status": "closed", "deleted_at": None})
@@ -508,6 +525,11 @@ async def ensure_indexes() -> None:
     # P0-4 (R4-17/E-02): satu penyusutan per aset per periode — penyusutan bersamaan/ulang tidak dobel di register
     await _unique_or_warn(db.depreciation_entries, [("asset_id", 1), ("period", 1)], "dep_asset_period_unique",
                           {"asset_id": {"$type": "string"}, "period": {"$type": "string"}})
+    # P1-1 (L-14 / E-19): satu Faktur Pajak per dokumen sumber; NSFP (dari Coretax) tidak boleh kembar
+    await _unique_or_warn(db.tax_invoices, [("source_type", 1), ("source_id", 1)], "ti_source_unique",
+                          {"source_id": {"$type": "string"}, "deleted_at": None})
+    await _unique_or_warn(db.tax_invoices, [("nsfp", 1)], "ti_nsfp_unique", {"nsfp": {"$type": "string"}})
+    await db.tax_invoices.create_index([("period", 1), ("status", 1)])
     # Periods — canonical collection is `accounting_periods`; unique on period prevents duplicates
     await db.accounting_periods.create_index([("period", 1)], unique=True)
     # HR
@@ -611,6 +633,11 @@ async def ensure_indexes() -> None:
     await db.scheduler_runs.create_index([("job_id", 1), ("ran_at", -1)])
     # Kunci per tick job terjadwal (multi worker/instance → sekali jalan); dibuang otomatis setelah 2 hari
     await db.scheduler_locks.create_index("at", expireAfterSeconds=60 * 60 * 24 * 2)
+    # Transactional outbox (core/outbox.py; audit data 2026-12-12 P1-13 / L-33): kunci idempotensi unik + antrean
+    from core import outbox as _outbox
+    await _outbox.ensure_indexes(db)
+    # Riwayat data_invariants (services/data_invariants.py; P1-9 / L-25): hasil terbaru dibaca checklist & health
+    await db.invariant_runs.create_index([("ran_at", -1)], name="inv_ran_at")
 
     # Reservations — Booking Management
     await db.reservations.create_index("id", unique=True)
@@ -630,6 +657,10 @@ async def ensure_indexes() -> None:
     await db.market_list_prices.create_index([("item_id", 1), ("deleted_at", 1), ("created_at", -1)])
     await db.market_list_prices.create_index([("item_id", 1), ("unit", 1), ("deleted_at", 1)])
     await db.refresh_tokens.create_index([("user_id", 1), ("revoked_at", 1)])
+    # S-15: pencabutan satu sesi (keluarga refresh token) saat logout / pemakaian ulang token
+    await db.refresh_tokens.create_index([("family", 1), ("revoked_at", 1)])
+    # S-18 / E-70: tiap update Telegram diproses sekali (retry webhook)
+    await _unique_or_warn(db.telegram_webhook_updates, [("update_id", 1)], "tg_update_id_unique")
 
     # Field umur kebijakan retensi (core.collections.RETENTION) — job harian data_retention memfilter field ini
     await _ensure_retention_indexes(db)

@@ -493,8 +493,26 @@ case("E-21",
      clean=[("inventory_movements", [D(item_id="i1", outlet_id="o1", qty=15, unit_cost=100, movement_date="2026-12-01")]),
             ("system_settings", settings(inventory="coaInv")),
             ("journal_entries", [je([{"coa_id": "coaInv", "dr": 1500.0, "cr": 0.0}, {"coa_id": "cash", "dr": 0.0, "cr": 1500.0}])])],
-     expect_bad={"jumlah": 2, "nominal": 300.0},
-     extra=lambda r: [("E-21 nilai laporan 1800 & GL 1500", r["rincian"]["nilai_laporan_aplikasi"] == 1800.0 and r["rincian"]["saldo_gl_persediaan"] == 1500.0)])
+     expect_bad={"jumlah": 2, "nominal": 100.0},
+     extra=lambda r: [("E-21 nilai laporan (rata-rata tertimbang, Σ nilai) 1600 & GL 1500",
+                       r["rincian"]["nilai_laporan_aplikasi"] == 1600.0 and r["rincian"]["saldo_gl_persediaan"] == 1500.0),
+                      ("E-21 cara lama (qty × biaya terakhir) 1800 sebagai pembanding", r["rincian"]["nilai_cara_lama_biaya_terakhir"] == 1800.0)])
+
+# E-21 sesudah P1-3: total_cost bertanda dipakai (bukan qty × unit_cost); saldo biaya menyimpang dari buku besar dihitung
+case("E-21",
+     bad=[("inventory_movements", [D(item_id="i1", outlet_id="o1", qty=10, unit_cost=100, total_cost=1000, movement_date="2026-12-01"),
+                                   D(item_id="i1", outlet_id="o1", qty=-4, unit_cost=1, total_cost=-400, movement_date="2026-12-02")]),
+          ("inventory_cost_balances", [D(id="o1:i1", outlet_id="o1", item_id="i1", qty=6, value=900)]),
+          ("system_settings", settings(inventory="coaInv")),
+          ("journal_entries", [je([{"coa_id": "coaInv", "dr": 600.0, "cr": 0.0}, {"coa_id": "cash", "dr": 0.0, "cr": 600.0}])])],
+     clean=[("inventory_movements", [D(item_id="i1", outlet_id="o1", qty=10, unit_cost=100, total_cost=1000, movement_date="2026-12-01"),
+                                     D(item_id="i1", outlet_id="o1", qty=-4, unit_cost=1, total_cost=-400, movement_date="2026-12-02")]),
+            ("inventory_cost_balances", [D(id="o1:i1", outlet_id="o1", item_id="i1", qty=6, value=600)]),
+            ("system_settings", settings(inventory="coaInv")),
+            ("journal_entries", [je([{"coa_id": "coaInv", "dr": 600.0, "cr": 0.0}, {"coa_id": "cash", "dr": 0.0, "cr": 600.0}])])],
+     expect_bad={"jumlah": 1, "nominal": 0.0}, expect_clean={"jumlah": 0, "nominal": 0.0}, label="total_cost & saldo biaya",
+     extra=lambda r: [("E-21 saldo biaya menyimpang 1 (300)", r["rincian"]["saldo_biaya_menyimpang"] == 1
+                       and r["rincian"]["nilai_saldo_biaya_menyimpang"] == 300.0)])
 
 case("E-21",
      bad=[("inventory_movements", [D(item_id="i1", outlet_id="o1", qty=10, unit_cost=100, movement_date="2026-12-01", created_at=iso(1))]),
@@ -510,6 +528,13 @@ case("E-21",
 case("E-23", bad=[("inventory_movements", [D(item_id="i1", unit="kg"), D(item_id="i1", unit="PCS"), D(item_id="i2", unit="kg"), D(item_id="i2", unit="KG")]),
                   ("items", [D(unit="kg"), D(unit="pcs")])],
      clean=[("inventory_movements", [D(item_id="i2", unit="kg"), D(item_id="i2", unit="KG")])], expect_bad={"jumlah": 1})
+case("E-23", bad=[("inventory_movements", [D(item_id="i1", unit="g"), D(item_id="i1", unit="g"),
+                                           D(item_id="i2", unit="kg", unit_input="g", qty_input=500, unit_factor=0.001)]),
+                  ("items", [D(id="i1", unit_default="kg"), D(id="i2", unit_default="kg")])],
+     clean=[("inventory_movements", [D(item_id="i2", unit="kg", unit_input="g", qty_input=500, unit_factor=0.001)]),
+            ("items", [D(id="i2", unit_default="kg")])], expect_bad={"jumlah": 0}, label="satuan dasar master",
+     extra=lambda r: [("E-23 mutasi bersatuan ≠ satuan dasar tanpa konversi 2; hasil konversi 1",
+                       r["rincian"]["mutasi_satuan_beda_master_tanpa_konversi"] == 2 and r["rincian"]["mutasi_hasil_konversi_satuan"] == 1)])
 case("E-43", bad=[("inventory_movements", [D(movement_type="receipt"), D(movement_type="receipt"), D(movement_type="adjustment")])],
      clean=[], expect_bad={"jumlah": 2}, expect_clean={"jumlah": 0, "_skip": True},
      extra=lambda r: [("E-43 pembaca mencari purchase_receive/sale: 0", r["rincian"]["pembaca_AI_mencari_tapi_adakah"] == 0)])
@@ -612,6 +637,14 @@ case("E-74", bad=[("journal_entries", [je([{"coa_id": "a", "coa_code": None, "dr
      clean=[("journal_entries", [je([{"coa_id": "a", "coa_code": "1101", "dr": 1, "cr": 0}])])], expect_bad={"jumlah": 1})
 case("E-19", bad=[("ar_invoices", [D(status="sent", tax_amount=120000, customer_npwp=None), D(status="draft", tax_amount=500), D(status="sent", tax_amount=0)]), ("efaktur_export_jobs", [D()])],
      clean=[("ar_invoices", [D(status="sent", tax_amount=0)])], expect_bad={"jumlah": 1, "nominal": 120000.0})
+# P1-1 (L-14): bentuk data kode baru — invoice ber-PPN terbit + satu dokumen tax_invoices → bersih; tanpa dokumen → temuan
+_INV_FK = D(status="sent", tax_amount=110000, customer_npwp="0012345678901000")
+case("E-19", label="tax_invoices",
+     bad=[("ar_invoices", [_INV_FK, D(status="sent", tax_amount=1320000, customer_npwp=None, customer_nik=None)]),
+          ("tax_invoices", [D(source_type="ar_invoice", source_id=_INV_FK["id"], status="exported")])],
+     clean=[("ar_invoices", [_INV_FK]), ("tax_invoices", [D(source_type="ar_invoice", source_id=_INV_FK["id"], status="draft")])],
+     expect_bad={"jumlah": 1, "nominal": 1320000.0},
+     extra=lambda r: [("E-19 tanpa faktur & tanpa identitas 1", r["rincian"]["tanpa_faktur_dan_tanpa_identitas_pembeli"] == 1)])
 case("E-17", bad=[("overtime_requests", [D(status="approved", hours=2, outlet_id="o1"), D(status="approved", hours=3, outlet_id=None), D(status="submitted", hours=1)])],
      clean=[("overtime_requests", [D(status="submitted", hours=1)])], expect_bad={"jumlah": 2},
      extra=lambda r: [("E-17 jam disetujui 5", r["rincian"]["per_status"]["approved"]["jam"] == 5.0)])
@@ -621,6 +654,14 @@ case("E-40", bad=[("payment_requests", [D(gl_debit_id=None, payee_type="vendor",
 case("E-41", bad=[("ar_invoices", [D(status="sent", lines=[{"dpp": 1000000, "ppn_rate": 0.12, "ppn": 120000}, {"dpp": 1000, "ppn_rate": 0.11, "ppn": 110}]),
                                    D(status="draft", lines=[{"dpp": 1, "ppn_rate": 0.12, "ppn": 5}])])],
      clean=[("ar_invoices", [D(status="sent", lines=[{"dpp": 1000, "ppn_rate": 0.11, "ppn": 110}])])], expect_bad={"jumlah": 1, "nominal": 10000.0})
+# P1-1 (L-13): baris kode baru menyimpan dpp_method (11/12 → PPN 110.000 untuk 1 jt) → bersih
+case("E-41", label="dpp_method",
+     bad=[("ar_invoices", [D(status="sent", lines=[{"dpp": 1000000, "ppn_rate": 0.12, "ppn": 120000},
+                                                   {"dpp": 1000000, "ppn_rate": 0.12, "dpp_method": "nilai_lain_11_12", "ppn": 110000}])])],
+     clean=[("ar_invoices", [D(status="sent", lines=[{"dpp": 1000000, "ppn_rate": 0.12, "dpp_method": "nilai_lain_11_12",
+                                                      "dpp_nilai_lain": 916667, "ppn": 110000},
+                                                     {"dpp": 1000000, "ppn_rate": 0.12, "dpp_method": "harga_jual", "ppn": 120000}])])],
+     expect_bad={"jumlah": 1, "nominal": 10000.0})
 case("E-71", bad=[("ar_invoices", [D(status="draft", invoice_no="INV-1", created_at="2020-01-01T00:00:00+00:00", je_id=None, total_amount=500),
                                    D(status="draft", invoice_no="INV-2", created_at="2020-01-01T00:00:00+00:00", je_id="je", total_amount=500),
                                    D(status="draft", invoice_no="INV-3", created_at=iso(0, "+00:00").replace("2026", "2999"), je_id=None, total_amount=500),
@@ -843,6 +884,18 @@ case("R4-28",
                                                        {"item_id": "i2", "unit": "box", "total_cost": 7}])])],
      clean=[("items", [D(id="i1", unit_default="kg")]), ("goods_receipts", [D(status="posted", lines=[{"item_id": "i1", "unit": "KG", "total_cost": 5}])])],
      expect_bad={"jumlah": 1, "nominal": 50000.0}, extra=lambda r: [("R4-28 satuan beda total 2", r["rincian"]["baris_satuan_beda_total"] == 2)])
+case("R4-28",   # P1-3 (L-16): baris g pada item kg yang mutasinya sudah dikonversi (unit_factor) tidak dihitung salah skala
+     bad=[("items", [D(id="i1", unit_default="kg")]),
+          ("goods_receipts", [D(id="g1", status="posted", lines=[{"item_id": "i1", "unit": "g", "total_cost": 50000}]),
+                              D(id="g2", status="posted", lines=[{"item_id": "i1", "unit": "g", "total_cost": 7000}])]),
+          ("inventory_movements", [D(item_id="i1", ref_type="goods_receipt", ref_id="g1", unit="kg", qty=2, unit_input="g",
+                                     qty_input=2000, unit_factor=0.001)])],
+     clean=[("items", [D(id="i1", unit_default="kg")]),
+            ("goods_receipts", [D(id="g1", status="posted", lines=[{"item_id": "i1", "unit": "g", "total_cost": 50000}])]),
+            ("inventory_movements", [D(item_id="i1", ref_type="goods_receipt", ref_id="g1", unit="kg", qty=2, unit_input="g",
+                                       qty_input=2000, unit_factor=0.001)])],
+     expect_bad={"jumlah": 1, "nominal": 7000.0}, label="konversi satuan dasar",
+     extra=lambda r: [("R4-28 baris sudah dikonversi 1", r["rincian"]["baris_satuan_beda_sudah_dikonversi"] == 1)])
 case("R4-31",
      bad=[("employees", [D(id="e1"), D(id="e2", deleted_at="2026-11-01T00:00:00+00:00")]),
           ("payroll_cycles", [D(status="draft", employees=[{"employee_id": "e1", "take_home": 100}, {"employee_id": "e2", "take_home": 4000000}, {"employee_id": "e9", "take_home": 10}])])],

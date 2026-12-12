@@ -8,6 +8,9 @@ Endpoints:
   GET  /api/tax/withholding         — list withholding transactions
   GET  /api/tax/withholding/summary — monthly rollup per type
   GET  /api/tax/pph21/brackets      — bracket table for display
+  GET  /api/tax/profile             — Profil Pajak entitas (PKP/non-PKP, versi berlaku-tanggal) — P1-1
+  POST /api/tax/profile             — tambah/ganti satu versi Profil Pajak
+  GET  /api/tax/profile/terms       — ketentuan PPN pada tanggal (tarif, metode DPP, kode transaksi)
 """
 from typing import Optional
 
@@ -83,7 +86,7 @@ async def calculate_preview(payload: dict, user: dict = Depends(current_user)):
     gross = float(payload.get("gross_amount", 0) or 0)
 
     if tax_type == "ppn":
-        result = await tax_service.calc_ppn(gross)
+        result = await tax_service.calc_ppn(gross, payload.get("date"))
     elif tax_type == "pph21":
         monthly = float(payload.get("monthly_gross", gross) or gross)
         ptkp = payload.get("ptkp_status", "TK/0")
@@ -98,6 +101,40 @@ async def calculate_preview(payload: dict, user: dict = Depends(current_user)):
         result = {"error": f"Unknown tax_type: {tax_type}"}
 
     return ok_envelope(result)
+
+
+_PROFILE_READ = ("finance.tax.manage", "tax.efaktur.read", "tax.ebupot.read", "system.settings.manage")
+
+
+@router.get("/profile")
+async def get_tax_profile(user: dict = Depends(require_any_perm(*_PROFILE_READ))):
+    """Profil Pajak entitas: semua versi + versi yang berlaku hari ini (P1-1; audit L-13 / L-14)."""
+    from services import tax_profile_service
+    return ok_envelope(await tax_profile_service.get_profiles())
+
+
+@router.post("/profile")
+async def save_tax_profile(payload: dict,
+                           user: dict = Depends(require_any_perm("finance.tax.manage", "system.settings.manage"))):
+    """Tambah/ganti versi Profil Pajak. Payload: { effective_from: "YYYY-MM-DD", is_pkp: bool, npwp?, nitku?,
+    pkp_name?, pkp_address?, ppn_rate?, dpp_method?, efaktur_format?, kop_map?, note? }."""
+    from services import tax_profile_service
+    return ok_envelope(await tax_profile_service.save_version(payload, user=user))
+
+
+@router.get("/profile/terms")
+async def get_ppn_terms(date: Optional[str] = Query(None, description="YYYY-MM-DD (bawaan: hari ini)"),
+                        user: dict = Depends(current_user)):
+    """Ketentuan PPN pada tanggal: status PKP, tarif, metode DPP, kode transaksi (untuk estimasi di form invoice)."""
+    from core.clock import today_str
+    from services import tax_profile_service
+    d = tax_profile_service.iso_date(date or today_str(), "date")
+    profile = await tax_profile_service.resolve(d)
+    t = tax_profile_service.terms(d, profile)
+    return ok_envelope({"date": d, "configured": bool(profile), "is_pkp": (profile or {}).get("is_pkp"),
+                        "rate": float(t["rate"]), "rate_pct": t["rate_pct"], "dpp_method": t["dpp_method"],
+                        "factor": [t["factor"].numerator, t["factor"].denominator],
+                        "kode_transaksi": t["kode_transaksi"]})
 
 
 @router.get("/withholding")

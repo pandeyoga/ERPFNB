@@ -343,19 +343,21 @@ async def commit_import(entity_type: str, valid_rows: list[dict], user_id: str) 
                 parent = await db.chart_of_accounts.find_one({"code": pc, "deleted_at": None}) if pc else None
                 doc["parent_id"] = parent["id"] if parent else None
 
-            if existing:
-                # Update
-                await collection.update_one(
-                    {unique_key: unique_value},
-                    {"$set": doc}
-                )
-                updated += 1
-                logger.info(f"Updated {entity_type}: {unique_key}={unique_value}")
-            else:
-                # Create
-                await collection.insert_one(doc)
+            # L-10 (audit 2026-12-12): upsert atomik pada kunci alami yang AKTIF — dulu find_one lalu insert_one (impor
+            # paralel/ulang bisa menyisipkan dua kali) dan update_one tanpa `deleted_at` bisa menimpa baris terhapus.
+            on_insert = {k: doc.pop(k) for k in ("id", "created_at", "created_by", "active") if k in doc}
+            doc.pop("deleted_at", None)
+            on_insert.setdefault("id", str(uuid.uuid4()))
+            on_insert.setdefault("created_at", _now())
+            res = await collection.update_one(
+                {unique_key: unique_value, "deleted_at": None},
+                {"$set": doc, "$setOnInsert": on_insert}, upsert=True)
+            if res.upserted_id is not None:
                 created += 1
                 logger.info(f"Created {entity_type}: {unique_key}={unique_value}")
+            else:
+                updated += 1
+                logger.info(f"Updated {entity_type}: {unique_key}={unique_value}")
 
         except Exception as e:
             logger.error(f"Error importing row {row_data}: {str(e)}")

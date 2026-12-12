@@ -38,6 +38,9 @@ PERMISSIONS_CATALOG: list[dict] = [
     {"code": "procurement.po.cancel", "category": "Procurement", "label": "Cancel PO"},
     {"code": "procurement.gr.create", "category": "Procurement", "label": "Create GR"},
     {"code": "procurement.gr.post", "category": "Procurement", "label": "Post GR"},
+    # P1-17 (audit 2026-12-12): batalkan GR terposting & setujui selisih three-way match (harga invoice vs PO)
+    {"code": "procurement.gr.reverse", "category": "Procurement", "label": "Reverse GR"},
+    {"code": "procurement.gr.match_approve", "category": "Procurement", "label": "Approve GR price variance"},
     {"code": "procurement.vendor.read", "category": "Procurement", "label": "Read vendor"},
     {"code": "procurement.vendor.scorecard", "category": "Procurement", "label": "Vendor scorecard"},
 
@@ -77,6 +80,9 @@ PERMISSIONS_CATALOG: list[dict] = [
     # Phase 11B — Cash Position
     {"code": "finance.cash.read", "category": "Finance", "label": "Read cash accounts & position"},
     {"code": "finance.cash.update", "category": "Finance", "label": "Update cash account balance"},
+    # P1-9 (audit data 2026-12-12) — kontrol invarian data keuangan (subledger vs GL, TB/JE seimbang)
+    {"code": "finance.invariants.read", "category": "Finance", "label": "Read data invariants"},
+    {"code": "finance.invariants.run", "category": "Finance", "label": "Run data invariants"},
     
     # Sprint 1b — e-Faktur / Coretax
     {"code": "tax.efaktur.read", "category": "Tax", "label": "Read e-Faktur exports"},
@@ -146,6 +152,9 @@ PERMISSIONS_CATALOG: list[dict] = [
     {"code": "admin.workflow.manage", "category": "Admin", "label": "Workflows"},
     {"code": "admin.number_series.manage", "category": "Admin", "label": "Number series"},
     {"code": "admin.audit_log.read", "category": "Admin", "label": "Audit log read"},
+    # P1-11 / KP-05 (audit data 2026-12-12): isi before/after audit_log mentah & PII tanpa samaran
+    {"code": "admin.audit_log.read_raw", "category": "Admin", "label": "Audit log read raw"},
+    {"code": "admin.pii.read", "category": "Admin", "label": "Read personal data unmasked"},
     {"code": "admin.audit_log.export", "category": "Admin", "label": "Audit log export"},
     {"code": "admin.system_settings.manage", "category": "Admin", "label": "System settings"},
 

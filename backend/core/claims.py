@@ -37,11 +37,13 @@ def _as_list(s: Statuses) -> list:
 async def claim_transition(coll: str, doc_id: str, from_status: Statuses, to_status: str, *,
                            set_fields: Optional[dict] = None, extra_filter: Optional[dict] = None,
                            field: str = "status", inc: Optional[dict] = None, push: Optional[dict] = None,
-                           message: Optional[str] = None, include_deleted: bool = False) -> dict:
+                           message: Optional[str] = None, include_deleted: bool = False,
+                           unset: Optional[Iterable[str]] = None) -> dict:
     """Pindahkan `field` dokumen `doc_id` dari salah satu `from_status` ke `to_status` secara atomik.
 
     Mengembalikan dokumen SESUDAH diubah. Bila dokumen tidak ada, terhapus, statusnya sudah bukan `from_status`,
-    atau `extra_filter` tidak cocok → `ConflictError` (409) dan TIDAK ada yang berubah.
+    atau `extra_filter` tidak cocok → `ConflictError` (409) dan TIDAK ada yang berubah. `unset` = field yang dihapus
+    bersamaan (mis. `claimed_at`/`claim_from` saat penyapu klaim menyelesaikan/melepas klaim — L-33).
     """
     flt: dict[str, Any] = {"id": doc_id, field: {"$in": _as_list(from_status)}, **(extra_filter or {})}
     if not include_deleted:
@@ -51,6 +53,8 @@ async def claim_transition(coll: str, doc_id: str, from_status: Statuses, to_sta
         upd["$inc"] = inc
     if push:
         upd["$push"] = push
+    if unset:
+        upd["$unset"] = {k: "" for k in unset}
     doc = await get_db()[coll].find_one_and_update(flt, upd, return_document=ReturnDocument.AFTER)
     if not doc:
         raise ConflictError(message or "Status dokumen sudah berubah (mungkin diproses pengguna lain atau klik ganda) — "

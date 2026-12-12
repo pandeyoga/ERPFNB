@@ -22,6 +22,7 @@ from core.db import get_db
 from core.exceptions import ForbiddenError, ValidationError
 from core.security import scoped_outlet_ids
 from services import kdo_bdo_service
+from services._inventory import movement_types as _MT
 
 WIB = timezone(timedelta(hours=7))
 FETCH_CAP = 200_000          # baris maksimum yang diambil untuk agregasi
@@ -170,6 +171,13 @@ DATASETS: dict[str, Dataset] = {d.id: d for d in [
         "channel": F("channel", label="Channel"), "status": F("status"), "total_amount": F("total_amount", "num", "Total"),
         "paid_amount": F("paid_amount", "num", "Dibayar"), "outstanding": F("outstanding", "num", "Sisa"),
     }, "", "invoice_date", None),
+    # P1-1 (L-14): Faktur Pajak keluaran per invoice (rujukan FK, NSFP dari Coretax)
+    Dataset("tax_invoices", "Faktur Pajak keluaran", "tax_invoices", ["tax.efaktur.read"], {
+        "tanggal_faktur": F("tanggal_faktur", "date", "Tanggal faktur"), "doc_no": F("doc_no", label="Rujukan FK"),
+        "source_no": F("source_no", label="No. invoice"), "kode_transaksi": F("kode_transaksi", label="Kode transaksi"),
+        "dpp": F("dpp", "num", "DPP (harga jual)"), "dpp_nilai_lain": F("dpp_nilai_lain", "num", "DPP nilai lain"),
+        "ppn": F("ppn", "num", "PPN"), "status": F("status"), "nsfp": F("nsfp", label="NSFP"),
+    }, "", "tanggal_faktur", None),
     Dataset("petty_cash", "Kas kecil (petty cash)", "petty_cash_transactions", ["outlet.petty_cash.read", "outlet.daily_sales.read", "finance.cash.read"], {
         "txn_date": F("txn_date", "date", "Tanggal"), "doc_no": F("doc_no", label="No. dokumen"), "outlet_id": _o(),
         "type": F("type", label="Jenis (purchase/replenish/adjustment)"), "amount": F("amount", "num", "Nominal"),
@@ -179,10 +187,17 @@ DATASETS: dict[str, Dataset] = {d.id: d for d in [
     Dataset("inventory_movements", "Mutasi stok", "inventory_movements", INV_PERMS, {
         "movement_date": F("movement_date", "date", "Tanggal"), "outlet_id": _o(),
         "item_id": F("item_id", "str", "Item", "items"),
-        "movement_type": F("movement_type", label="Jenis (purchase_receive/sale/wastage/transfer_out/adjustment/opening)"),
-        "qty": F("qty", "num", "Qty"), "unit_cost": F("unit_cost", "num", "Harga satuan"),
-        "total_value": F("total_value", "num", "Nilai"), "ref_doc": F("ref_doc", label="Dokumen"),
-    }, "Saldo stok resmi: endpoint inventory/balance & valuation.", "movement_date", "outlet_id"),
+        # L-40: kosakata dari satu konstanta (sama dengan penulis); waste = adjustment beralasan waste/damage
+        "movement_type": F("movement_type", label=f"Jenis ({_MT.describe_for_ai()})"),
+        "reason": F("reason", label="Alasan penyesuaian (waste/damage/correction/other)"),
+        "qty": F("qty", "num", "Qty (satuan dasar item)"), "unit": F("unit", label="Satuan dasar"),
+        "unit_cost": F("unit_cost", "num", "Biaya rata-rata per satuan"),
+        "total_cost": F("total_cost", "num", "Nilai bertanda (rata-rata tertimbang bergerak)"),
+        "total_value": F("total_value", "num", "Nilai absolut"),
+        "ref_type": F("ref_type", label="Jenis dokumen sumber"), "ref_id": F("ref_id", label="Id dokumen sumber"),
+        "ref_doc": F("ref_doc", label="Dokumen"),
+    }, "Saldo & nilai stok resmi: endpoint inventory/balance & valuation (rata-rata tertimbang bergerak).",
+        "movement_date", "outlet_id"),
     Dataset("transfers", "Transfer stok antar toko (per item)", "transfers", INV_PERMS, {
         "transfer_date": F("transfer_date", "date", "Tanggal"), "doc_no": F("doc_no", label="No. transfer"),
         "outlet_id": F("from_outlet_id", "str", "Toko asal", "outlets"),
@@ -333,7 +348,8 @@ METRICS = [
     {"id": "ar_outstanding", "label": "Piutang belum diterima", "dataset": "ar_invoices", "rumus": "sum(outstanding)"},
     {"id": "labor_cost", "label": "Biaya tenaga kerja", "dataset": "payroll", "rumus": "sum(gross) + sum(bpjs_employer)"},
     {"id": "labor_pct", "label": "Labor cost %", "dataset": "payroll + sales_daily", "rumus": "labor_cost ÷ revenue periode yang sama"},
-    {"id": "wastage", "label": "Wastage", "dataset": "inventory_movements", "rumus": "sum(total_value) movement_type = wastage"},
+    {"id": "wastage", "label": "Wastage", "dataset": "inventory_movements",
+     "rumus": "sum(total_value) movement_type = adjustment, reason in (waste, damage), qty < 0"},
     {"id": "petty_spend", "label": "Belanja kas kecil", "dataset": "petty_cash", "rumus": "sum(amount) type = purchase"},
 ]
 
@@ -694,13 +710,15 @@ def to_file(result: dict, fmt: str, title: str) -> tuple[bytes, str, str]:
     """Hasil query → (bytes, nama file, content-type)."""
     import io
     import pandas as pd
+    from core.export_safe import XLSXWRITER_OPTIONS, safe_dataframe
     df = pd.DataFrame(result["rows"], columns=result["columns"])
     safe = re.sub(r"[^A-Za-z0-9_-]+", "_", title or result["dataset"]).strip("_")[:60] or "data"
     stamp = datetime.now(WIB).strftime("%Y%m%d-%H%M")
-    if fmt == "csv":
-        return df.to_csv(index=False).encode("utf-8-sig"), f"{safe}_{stamp}.csv", "text/csv"
+    if fmt == "csv":  # S-16 / R3-10: teks mirip formula diberi prefiks '
+        return safe_dataframe(df).to_csv(index=False).encode("utf-8-sig"), f"{safe}_{stamp}.csv", "text/csv"
     buf = io.BytesIO()
-    with pd.ExcelWriter(buf, engine="xlsxwriter") as xw:
+    # S-16 / R3-10: teks dari form publik (mis. nama tamu "=HYPERLINK(...)") tidak pernah menjadi formula aktif
+    with pd.ExcelWriter(buf, engine="xlsxwriter", engine_kwargs={"options": XLSXWRITER_OPTIONS}) as xw:
         df.to_excel(xw, index=False, sheet_name="Data", startrow=2)
         ws = xw.sheets["Data"]
         wb = xw.book

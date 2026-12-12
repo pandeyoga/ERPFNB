@@ -161,7 +161,7 @@ class TaxCode(BaseDoc):
 class PaymentMethod(BaseDoc):
     code: str
     name: str
-    type: str = "cash"  # cash | transfer | qris | card | other
+    type: str = "cash"  # cash | transfer | qris | card | deposit (DP reservasi → Uang Muka Pelanggan) | other
     bank_account_id: Optional[str] = None
     active: bool = True
 

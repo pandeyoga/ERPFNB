@@ -9,10 +9,10 @@ import { Card } from "@/components/ui/card";
 import PageHeader from "@/components/shared/PageHeader";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
-import axios from "axios";
+// Klien `api` bersama: token akses pendek (S-15) → 401 otomatis di-refresh, tidak dianggap "member tidak ditemukan"
+import api from "@/lib/api";
 import { useOutletScopeCtx } from "@/portals/outlet/OutletScopeContext";
 
-const API = process.env.REACT_APP_BACKEND_URL || "";
 
 // Warna tier = warna data loyalty (sama dengan CRM Hub); tanpa emoji di UI.
 const TIER_CONFIG = {
@@ -50,9 +50,9 @@ function SearchPhase({ onFound, onNotFound, loading, setLoading }) {
     if (!raw) { inputRef.current?.focus(); return; }
     setLoading(true);
     try {
-      const { data } = await axios.get(`${API}/api/outlet/loyalty/cashier/lookup`, {
+      const { data } = await api.get("/outlet/loyalty/cashier/lookup", {
         params: { phone: raw },
-        withCredentials: true,
+        scope: false,
       });
       if (data?.success && data?.data) {
         onFound(data.data, raw);
@@ -381,11 +381,10 @@ export default function LoyaltyPointsEntry() {
   const handleConfirm = async ({ phone, amount_idr, note, order_ref }) => {
     setLoading(true);
     try {
-      const { data } = await axios.post(
-        `${API}/api/outlet/loyalty/cashier/add-points`,
+      const { data } = await api.post(
+        "/outlet/loyalty/cashier/add-points",
         // receipt numbers are unique per outlet → send the outlet currently in view (if any)
         { phone, amount_idr, note, order_ref, outlet_id: outletScope?.outletId || undefined },
-        { withCredentials: true }
       );
       if (data?.success) {
         setResult(data.data);

@@ -321,7 +321,8 @@ async def export_anomalies_csv(
     fieldnames = rows[0].keys()
     writer = csv.DictWriter(output, fieldnames=fieldnames)
     writer.writeheader()
-    writer.writerows(rows)
+    from core.export_safe import safe_rows
+    writer.writerows(safe_rows(rows))   # S-16 / R3-10
     
     output.seek(0)
     return StreamingResponse(

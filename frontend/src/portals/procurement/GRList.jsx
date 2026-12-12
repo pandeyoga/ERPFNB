@@ -2,10 +2,12 @@
  *  Filter: outlet, vendor, rentang tanggal terima, cari no. GR / invoice. */
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { Plus, PackageOpen, FileText, Search } from "lucide-react";
+import { Plus, PackageOpen, FileText, Search, CheckCircle2, Undo2 } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { usePaginatedList } from "@/hooks/useListQuery";
 import { useDebounce } from "@/hooks/useDebounce";
-import { unwrap, fetchAll } from "@/lib/api";
+import api, { unwrap, fetchAll } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { permitted } from "@/lib/portalGate";
 import { Button } from "@/components/ui/button";
@@ -20,11 +22,47 @@ import EmptyState from "@/components/shared/EmptyState";
 import DataTable from "@/components/shared/DataTable";
 import { fmtRp, fmtDate } from "@/lib/format";
 import ListToolbar from "@/components/shared/ListToolbar";
+import RowActions from "@/components/shared/RowActions";
+import { promptDialog } from "@/components/shared/confirmDialog";
 import { GRLineCondition } from "./GRCondition";
 
 export default function GRList() {
   const { user } = useAuth();
   const canSeeJournal = permitted(user, "finance.journal_entry.read");
+  const canReverse = permitted(user, "procurement.gr.reverse");
+  const canApproveMatch = permitted(user, "procurement.gr.match_approve");
+  const queryClient = useQueryClient();
+  const [acting, setActing] = useState(false);
+
+  // P1-17: selisih three-way match (harga invoice vs PO) memblokir pembayaran sampai disetujui
+  async function approveMatch(gr) {
+    const note = await promptDialog({
+      title: "Setujui selisih harga?", label: "Catatan persetujuan", required: true, multiline: true,
+      description: "Hutang tetap sebesar harga PO. Selisih dengan invoice vendor diselesaikan lewat nota debit/kredit.",
+      confirmText: "Setujui", testId: "gr-approve-match-dialog",
+    });
+    if (!note) return;
+    await act(() => api.post(`/procurement/grs/${gr.id}/approve-match`, { note }), "Selisih disetujui — hutang bisa dibayar");
+  }
+  async function reverseGr(gr) {
+    const reason = await promptDialog({
+      title: `Batalkan ${gr.doc_no || "GR"}?`, label: "Alasan pembatalan", required: true, multiline: true,
+      description: "Stok dikeluarkan lagi, hutang dibatalkan, dan jurnal GR dibalik. Hanya untuk GR yang belum dibayar.",
+      confirmText: "Batalkan GR", destructive: true, testId: "gr-reverse-dialog",
+    });
+    if (!reason) return;
+    await act(() => api.post(`/procurement/grs/${gr.id}/reverse`, { reason }), "GR dibatalkan");
+  }
+  async function act(fn, okMsg) {
+    try {
+      setActing(true);
+      await fn();
+      toast.success(okMsg);
+      queryClient.invalidateQueries({ queryKey: ["/procurement/grs"] });
+    } catch (e) {
+      toast.error(e.response?.data?.errors?.[0]?.message || "Gagal memproses GR");
+    } finally { setActing(false); }
+  }
   const { allOutlets, outletId, setOutletId, scopedOutlets, isFullAccess } = useOutletScope();
   const [vendors, setVendors] = useState([]);
   const [vendorId, setVendorId] = useState("");
@@ -75,7 +113,12 @@ export default function GRList() {
     { key: "invoice_no", label: "Invoice", render: (gr) => gr.invoice_no || dash },
     { key: "grand_total", label: "Grand Total", numeric: true, sortable: true,
       render: (gr) => <span className="font-semibold" data-testid={`gr-total-${gr.id}`}>{fmtRp(gr.grand_total || 0)}</span> },
-    { key: "status", label: "Status", render: (gr) => <StatusPill status={gr.status} /> },
+    { key: "status", label: "Status", render: (gr) => (
+      <span className="inline-flex flex-wrap items-center gap-1">
+        <StatusPill status={gr.status} />
+        {["variance", "variance_approved"].includes(gr.match_status) && <StatusPill status={gr.match_status} />}
+      </span>
+    ) },
     { key: "je", label: "Jurnal", render: (gr) => {
       if (!gr.journal_entry_id) return dash;
       const cls = "text-xs inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400";
@@ -90,6 +133,17 @@ export default function GRList() {
       );
     } },
   ];
+  // Aksi baris (DESIGN_SYSTEM §10.1): maks. 1 tombol + "⋯"
+  const rowAction = (gr) => (
+    <RowActions testId={`gr-actions-${gr.id}`} items={[
+      { label: "Setujui selisih", icon: CheckCircle2, disabled: acting, testId: `gr-approve-match-${gr.id}`,
+        hidden: !(canApproveMatch && gr.status === "posted" && gr.match_status === "variance"),
+        onSelect: () => approveMatch(gr) },
+      { label: "Batalkan GR", icon: Undo2, destructive: true, disabled: acting, testId: `gr-reverse-${gr.id}`,
+        hidden: !(canReverse && gr.status === "posted" && !(gr.paid_amount > 0)),
+        onSelect: () => reverseGr(gr) },
+    ]} />
+  );
 
   return (
     <div className="space-y-3 lg:space-y-4" data-testid="gr-list-page">
@@ -160,6 +214,7 @@ export default function GRList() {
           keyField="id"
           loading={loading}
           rowTestIdPrefix="gr-row"
+          rowAction={rowAction}
           defaultSort={{ key: "receive_date", dir: "desc" }}
           renderExpanded={(gr) => (
             <div className="space-y-2 text-sm" data-testid={`gr-detail-${gr.id}`}>

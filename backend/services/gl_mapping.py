@@ -141,6 +141,8 @@ async def ensure_default_accounts() -> list[str]:
 STANDARD_KEYS: tuple[str, ...] = (
     "fixed_asset", "accumulated_depreciation", "depreciation_expense", "asset_disposal_gain", "asset_disposal_loss",
     "revaluation_surplus", "bad_debt_expense", "withholding_pph21", "withholding_pph23", "withholding_pph42",
+    # P1-5 (L-18): DP reservasi dicatat sebagai uang muka pelanggan (kewajiban), bukan pendapatan
+    "customer_deposit",
 )
 
 

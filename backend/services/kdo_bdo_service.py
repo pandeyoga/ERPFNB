@@ -21,6 +21,7 @@ from datetime import datetime, timedelta, timezone
 from typing import AsyncIterator, Iterable, Optional
 
 from core.db import get_db, serialize
+from utils.mongo_regex import exact_ci
 from core.exceptions import ForbiddenError, ValidationError
 from services import procurement_service
 
@@ -190,7 +191,7 @@ async def _enrich_lines_with_market_list(lines: list[dict], *, user: dict, outle
             continue
         # Try to find by name (case insensitive)
         item = await db.items.find_one({
-            "name": {"$regex": f"^{name}$", "$options": "i"},
+            "name": exact_ci(name),  # S-22: nama dicocokkan sebagai teks, bukan regex
             "deleted_at": None,
         })
         if item:

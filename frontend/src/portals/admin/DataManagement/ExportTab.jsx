@@ -12,7 +12,7 @@ import {
   BoxIcon, Users, Globe, Settings, BarChart3, Shield,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
-import api from "@/lib/api";
+import api, { authFetch } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import DataTable from "@/components/shared/DataTable";
 import { InlineHelp } from "@/components/shared/InlineHelp";
@@ -59,7 +59,7 @@ function ExportTab({ collections }) {
   /** POST /admin/data/export lalu unduh file; melempar error bila server menolak
    *  (sebelumnya Quick Export tidak mengecek response.ok dan mengunduh JSON error). */
   const downloadExport = async (colls, format) => {
-    const response = await fetch(
+    const response = await authFetch(
       `${process.env.REACT_APP_BACKEND_URL || ""}/api/admin/data/export`,
       {
         method: "POST",

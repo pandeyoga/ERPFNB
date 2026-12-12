@@ -52,6 +52,10 @@ async def lifespan(_: FastAPI):
     except Exception as e:  # noqa: BLE001
         logger.exception(f"Approval workflow seed failed: {e}")
 
+    # S-18 / A3-22: rahasia terenkripsi di DB tetapi kunci hilang/rusak → berhenti (jangan buat kunci baru diam-diam)
+    from core.secrets import check_key_on_startup
+    await check_key_on_startup()
+
     # Phase 12B \u2014 encrypt any legacy plaintext is_secret values in system_settings
     try:
         from services.system_settings_service import encrypt_legacy_plaintext_secrets
@@ -87,11 +91,23 @@ async def lifespan(_: FastAPI):
     except Exception:  # noqa: BLE001
         logger.exception("salary_migration_failed")
 
+    try:  # P1-4 (L-17/L-46): email ternormalisasi, unik employees.user_id/email, cuti lama → employees.id
+        from services.data_migrations import employee_identity
+        await employee_identity()
+    except Exception:  # noqa: BLE001
+        logger.exception("employee_identity_migration_failed")
+
     try:  # P0-2 (S-02): hash/rahasia di entri audit lama → $unset (idempoten)
         from services.data_migrations import redact_audit_log_secrets
         await redact_audit_log_secrets()
     except Exception:  # noqa: BLE001
         logger.exception("audit_log_redaction_migration_failed")
+
+    try:  # P1-3 (L-15/L-40/L-35): kosakata movement_type, total_cost bertanda, transfer in_transit, saldo biaya (idempoten)
+        from services._inventory.valuation import migrate_inventory_ledger
+        await migrate_inventory_ledger()
+    except Exception:  # noqa: BLE001
+        logger.exception("inventory_ledger_migration_failed")
 
     from services.ai.agent import executor as _ai_executor
     _ai_executor.set_app(app)  # agen menjalankan aksi lewat API ini sendiri (in-process)
@@ -185,6 +201,7 @@ rate_limiter.configure("login",       limit=int(os.environ.get("RATE_LIMIT_LOGIN
 rate_limiter.configure("ai",          limit=int(os.environ.get("RATE_LIMIT_AI", "30")),          window_sec=60)
 rate_limiter.configure("api",         limit=int(os.environ.get("RATE_LIMIT_API", "1000")),       window_sec=60)
 rate_limiter.configure("public_form", limit=int(os.environ.get("RATE_LIMIT_PUBLIC_FORM", "5")),  window_sec=60)
+rate_limiter.configure("webhook",     limit=int(os.environ.get("RATE_LIMIT_WEBHOOK", "60")),     window_sec=60)
 
 if os.environ.get("RATE_LIMIT_ENABLED", "true").lower() == "true":
     app.add_middleware(RateLimitMiddleware, limiter=rate_limiter)
@@ -270,6 +287,7 @@ from routers import cash_bank as cash_bank_router  # noqa: E402
 from routers import gl_mapping as gl_mapping_router  # noqa: E402
 from routers import credit_notes as credit_notes_router  # noqa: E402
 from routers import recurring_journals as recurring_journals_router  # noqa: E402
+from routers import data_invariants as data_invariants_router  # noqa: E402  (P1-9)
 app.include_router(files_router.router)
 app.include_router(home_router.router)
 app.include_router(me_router.router)
@@ -277,6 +295,7 @@ app.include_router(cash_bank_router.router)
 app.include_router(gl_mapping_router.router)
 app.include_router(credit_notes_router.router)
 app.include_router(recurring_journals_router.router)
+app.include_router(data_invariants_router.router)
 app.include_router(auth.router)
 app.include_router(loyalty.router)
 app.include_router(rewards.router)
@@ -375,7 +394,12 @@ async def log_client_error(request: Request):
     """Phase 5 — Receive client-side ErrorBoundary reports. Best-effort, never 500."""
     try:
         body = await request.json()
-        logger.warning(f"client_error_boundary ref={body.get('error_ref')} scope={body.get('scope')} msg={body.get('message')}")
+        body = body if isinstance(body, dict) else {}
+        # S-17 / R3-11: endpoint publik — panjang field dibatasi agar log tidak bisa dibanjiri
+        def _cut(v, n):
+            return str(v)[:n] if v is not None else None
+        logger.warning(f"client_error_boundary ref={_cut(body.get('error_ref'), 64)} scope={_cut(body.get('scope'), 64)} "
+                       f"msg={_cut(body.get('message'), 500)}")
     except Exception:
         pass
     return {"success": True, "data": {"logged": True}, "errors": None, "meta": None}

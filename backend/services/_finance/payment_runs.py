@@ -23,7 +23,8 @@ from core.audit import log as audit_log
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.tx import run_in_transaction, tx_active
-from services import gl_mapping, journal_service, notification_service
+from core import outbox
+from services import gl_mapping, journal_service
 from utils.number_series import next_doc_no
 
 logger = logging.getLogger("aurora.payment_run")
@@ -339,20 +340,14 @@ async def post_payment_run(run_id: str, payload: dict, *, user: dict) -> dict:
         await _release_run_claims(db, run_id)
         raise
 
+    # Setelah commit: notifikasi ke pembuat run (outbox, dicatat di transaksi — L-33)
+    await outbox.flush([_posted_notice_key(run_id)])
     fresh = await db.payment_runs.find_one({"id": run_id})
-    # Setelah commit (best-effort, tidak diulang saat retry transaksi): notify creator of the run
-    try:
-        await notification_service.push(
-            user_id=doc.get("created_by") or user["id"],
-            type="done",
-            title=f"Payment Run dieksekusi: {doc['doc_no']}",
-            body=f"{len(pay_ids)} payments · Rp {float(fresh.get('total_amount') or 0):,.0f}".replace(",", "."),
-            link=f"/finance/payment-runs/{run_id}",
-            source_type="payment_run", source_id=run_id,
-        )
-    except Exception:  # noqa: BLE001
-        logger.exception("payment run notif failed")
     return await _enrich_detail(serialize(fresh))
+
+
+def _posted_notice_key(run_id: str) -> str:
+    return f"payment_run:{run_id}:posted"
 
 
 async def _release_run_claims(db, run_id: str) -> None:
@@ -365,7 +360,8 @@ async def _execute_claimed_run(db, run_id: str, doc: dict, ba: dict, cr_coa_id: 
                                pay_map: dict, pay_ids: list, payment_date: str, *, user: dict) -> None:
     """Semua tulisan eksekusi run; dijalankan di dalam `run_in_transaction` (bisa diulang utuh saat WriteConflict)."""
     # FIN-04: settle AP for GR-linked payments before any bank JE; revert all on failure
-    from services._finance.ap_settlement import apply_gr_payment, revert_gr_payment
+    from services._finance.ap_settlement import (apply_ap_payment, apply_gr_payment, revert_ap_payment,
+                                                 revert_gr_payment)
     applied: list[dict] = []
     try:
         for pid in pay_ids:
@@ -374,13 +370,21 @@ async def _execute_claimed_run(db, run_id: str, doc: dict, ba: dict, cr_coa_id: 
                 await apply_gr_payment(db, gr_id=p["gr_id"], amount=float(p.get("amount", 0) or 0),
                                        payment_ref=doc["doc_no"], payment_id=pid, payment_date=payment_date)
                 applied.append(p)
+            elif p.get("ap_ledger_id"):  # L-11: hutang saldo awal / tanpa GR
+                await apply_ap_payment(db, ap_ledger_id=p["ap_ledger_id"], amount=float(p.get("amount", 0) or 0),
+                                       payment_ref=doc["doc_no"], payment_id=pid, payment_date=payment_date)
+                applied.append(p)
         await _post_run_jes(db, run_id, doc, ba, cr_coa_id, pays, pay_map, pay_ids, payment_date, user=user)
     except Exception:
         if tx_active():
             raise  # transaksi dibatalkan utuh oleh run_in_transaction — kompensasi tidak perlu
         for p in applied:
-            await revert_gr_payment(db, gr_id=p["gr_id"], amount=float(p.get("amount", 0) or 0),
-                                    payment_id=p["id"])
+            if p.get("gr_id"):
+                await revert_gr_payment(db, gr_id=p["gr_id"], amount=float(p.get("amount", 0) or 0),
+                                        payment_id=p["id"])
+            else:
+                await revert_ap_payment(db, ap_ledger_id=p["ap_ledger_id"], amount=float(p.get("amount", 0) or 0),
+                                        payment_id=p["id"])
         raise
 
 
@@ -465,6 +469,7 @@ async def _post_run_jes(db, run_id: str, doc: dict, ba: dict, cr_coa_id: str, pa
                 gl_withholding_id=pay.get("wh_coa_id"),
                 journal_entry_id=None,
                 created_by=user["id"],
+                wh_date=payment_date, source_no=pay.get("doc_no"),
             ))
             reserved[pay["id"]] = rec["id"]
 
@@ -564,6 +569,14 @@ async def _post_run_jes(db, run_id: str, doc: dict, ba: dict, cr_coa_id: str, pa
     await audit_log(user_id=user["id"], entity_type="payment_run", entity_id=run_id,
                     action="post", after={"je_ids": all_je_ids, "pay_count": len(pay_ids),
                                           "total_amount": total_amount, "total_wht": total_wht})
+    # L-33 / P1-13: notifikasi ke pembuat run dicatat ATOMIK bersama status posted (outbox); dikirim post_payment_run
+    # setelah commit, atau job outbox_dispatch bila proses mati/galat
+    await outbox.enqueue("notification.push", {
+        "user_id": doc.get("created_by") or user["id"], "type": "done",
+        "title": f"Payment Run dieksekusi: {doc['doc_no']}",
+        "body": f"{len(pay_ids)} payments · Rp {total_amount:,.0f}".replace(",", "."),
+        "link": f"/finance/payment-runs/{run_id}", "source_type": "payment_run", "source_id": run_id,
+    }, key=_posted_notice_key(run_id), source_type="payment_run", source_id=run_id)
 
 
 async def cancel_payment_run(run_id: str, payload: dict, *, user: dict) -> dict:
@@ -641,3 +654,11 @@ async def _enrich_detail(doc: dict) -> dict:
             u = await db.users.find_one({"id": uid})
             doc[f"{field}_name"] = (u or {}).get("full_name") or (u or {}).get("email") or uid
     return doc
+
+
+async def run_claimed_pays(run_id: str) -> list[dict]:
+    """PAY yang diklaim run `run_id` (status & field PPh) — dibaca penyapu klaim (services/claim_sweeper.py) untuk
+    memeriksa efek uang run yang macet `posting` sebelum klaimnya dilepas (audit data 2026-12-12 L-33 / R2-08)."""
+    return [serialize(p) async for p in get_db().payment_requests.find(
+        {"payment_run_id": run_id, "deleted_at": None},
+        {"_id": 0, "id": 1, "doc_no": 1, "status": 1, "wh_amount": 1, "gr_id": 1})]

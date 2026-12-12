@@ -15,6 +15,7 @@ from statistics import mean
 from typing import Optional
 
 from core.db import get_db
+from utils.mongo_regex import prefix_match
 from core.security import scoped_outlet_ids
 
 WIB = timezone(timedelta(hours=7))
@@ -128,7 +129,7 @@ async def labor_cost(user: dict, *, period: Optional[str] = None, alert_pct: flo
             pay[pc.get("outlet_id")] += float(pc.get("total_gross") or 0) + float(pc.get("total_bpjs_employer") or 0)
             heads[pc.get("outlet_id")] += len(emps)
     rev: dict[str, float] = defaultdict(float)
-    async for ds in db.daily_sales.find({"sales_date": {"$regex": f"^{period}"}, "status": "validated", "deleted_at": None},
+    async for ds in db.daily_sales.find({"sales_date": prefix_match(period), "status": "validated", "deleted_at": None},
                                         {"_id": 0, "outlet_id": 1, "grand_total": 1}):
         rev[ds["outlet_id"]] += float(ds.get("grand_total") or 0)
     rows = []

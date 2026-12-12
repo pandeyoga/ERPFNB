@@ -88,7 +88,9 @@ async def init_production(*, email: str, password: str, full_name: str = "Admini
                                            "gl_account_receivable_id": coa_by_code.get("1401")}))
     if not await db.payment_methods.count_documents({}):
         for code, name, type_ in [("CASH", "Tunai", "cash"), ("QRIS", "QRIS", "qris"),
-                                  ("CARD", "Debit/Kredit", "card"), ("PETTY", "Petty Cash", "cash")]:
+                                  ("CARD", "Debit/Kredit", "card"), ("PETTY", "Petty Cash", "cash"),
+                                  # P1-5 (L-18): porsi tagihan yang dibayar DP reservasi → Dr Uang Muka Pelanggan
+                                  ("DPRSV", "DP Reservasi", "deposit")]:
             await db.payment_methods.insert_one(doc({"code": code, "name": name, "type": type_, "bank_account_id": None}))
     for code, prefix, padding, fmt in NUMBER_SERIES:
         if not await db.number_series.find_one({"code": code}):

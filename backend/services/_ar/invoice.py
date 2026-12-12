@@ -2,11 +2,10 @@
 from __future__ import annotations
 
 import logging
-from core.clock import period_now as _biz_period, today_str as _biz_today  # SSOT-11: WIB business date
+from core.clock import TZ as _BIZ_TZ, period_now as _biz_period, today_str as _biz_today  # SSOT-11: WIB business date
 from datetime import datetime, timezone, timedelta
 from typing import Optional
 
-from core.constants import PPN_DEFAULT_RATE
 from core.db import get_db, serialize
 from models.ar import make_ar_invoice
 from services._ar.journal import _post_ar_je
@@ -16,7 +15,7 @@ logger = logging.getLogger("aurora.ar")
 
 async def _next_invoice_no() -> str:
     db = get_db()
-    year = datetime.now(timezone.utc).year
+    year = datetime.now(_BIZ_TZ).year  # L-37 / E-38: tahun WIB (31 Des 17:30Z = 1 Jan WIB → INV-<tahun baru>)
     key = f"AR_INV_SEQ_{year}"
     result = await db.system_settings.find_one_and_update(
         {"key": key},
@@ -28,6 +27,92 @@ async def _next_invoice_no() -> str:
     return f"INV-{year}-{str(seq).zfill(5)}"
 
 
+# ── PPN keluaran (P1-1; audit L-13 / A1-25 / R4-26) ──────────────────────────────────────────────────────────────
+# Dulu: PPN per baris = 12 % × harga (tanpa DPP nilai lain 11/12), dibulatkan sen per baris; tarif dari setelan lepas.
+# Kini: SATU fungsi hitung (`tax_rules_id.compute_ppn_document`) dengan ketentuan dari Profil Pajak entitas pada tanggal
+# invoice — tingkat dokumen, rupiah penuh, kode transaksi faktur ikut tersimpan. Entitas non-PKP tidak boleh memungut PPN.
+_BUYER_EXTRA = ("customer_nik", "customer_passport", "customer_nitku", "customer_email")
+
+
+def _buyer_extra(payload: dict, cust: Optional[dict]) -> dict:
+    """Identitas pembeli tambahan untuk Faktur Pajak (NIK/paspor bila tanpa NPWP, NITKU, email)."""
+    cust = cust or {}
+    src = {"customer_nik": "nik", "customer_passport": "passport", "customer_nitku": "nitku", "customer_email": "email"}
+    return {k: (payload.get(k) or cust.get(c) or None) for k, c in src.items()}
+
+
+def _raw_lines(stored: list) -> list:
+    """Baris tersimpan → bentuk masukan (`include_ppn` dari tarif/ PPN baris) untuk dihitung ulang."""
+    return [{"description": ln.get("description", ""), "qty": ln.get("qty", 1), "unit_price": ln.get("unit_price", 0),
+             "discount": ln.get("discount", 0), "goods_or_service": ln.get("goods_or_service"),
+             "include_ppn": bool(ln.get("include_ppn", float(ln.get("ppn_rate") or 0) > 0 or float(ln.get("ppn") or 0) > 0))}
+            for ln in stored]
+
+
+async def _price_lines(raw_lines: list, invoice_date: str) -> tuple[list, float, float, Optional[dict]]:
+    """Hitung baris + subtotal + PPN dokumen. Return (lines, subtotal, tax_amount, ppn_terms|None)."""
+    from core.exceptions import ConflictError, ValidationError
+    from services import tax_profile_service as tps, tax_rules_id as rules
+    lines, subtotal = [], 0.0
+    for ln in raw_lines:
+        try:
+            qty = float(ln.get("qty", 1))
+            unit_price = float(ln.get("unit_price", 0))
+            discount = float(ln.get("discount", 0) or 0)
+        except (TypeError, ValueError):
+            raise ValidationError("qty/unit_price/discount harus angka", field="lines")
+        dpp = round(qty * unit_price - discount, 2)
+        subtotal += dpp
+        kind = ln.get("goods_or_service") if ln.get("goods_or_service") in rules.CORETAX_OPT else "barang"
+        lines.append({"description": ln.get("description", ""), "qty": qty, "unit_price": unit_price,
+                      "discount": discount, "dpp": dpp, "ppn_rate": 0, "ppn": 0.0, "include_ppn": bool(ln.get("include_ppn")),
+                      "goods_or_service": kind})
+    ppn_idx = [i for i, ln in enumerate(lines) if ln["include_ppn"]]
+    if not ppn_idx:
+        return lines, round(subtotal, 2), 0.0, None
+    invoice_date = tps.iso_date(invoice_date, "invoice_date")   # ketentuan PPN berlaku-tanggal → tanggal wajib valid
+    profile = await tps.resolve(invoice_date)
+    if profile and not profile.get("is_pkp"):
+        raise ConflictError("Entitas bukan PKP pada tanggal invoice — invoice tidak boleh memungut PPN "
+                            "(hapus centang PPN atau ubah Profil Pajak)", code="ENTITY_NOT_PKP", field="lines")
+    terms = tps.terms(invoice_date, profile)
+    try:
+        calc = rules.compute_ppn_document([lines[i]["dpp"] for i in ppn_idx], terms)
+    except ValueError as e:
+        raise ValidationError(str(e), field="lines")
+    for i, c in zip(ppn_idx, calc["lines"]):
+        lines[i].update({"ppn_rate": float(terms["rate"]), "dpp_method": terms["dpp_method"],
+                         "dpp_faktur": float(c["dpp"]), "dpp_nilai_lain": float(c["dpp_nilai_lain"]),
+                         "ppn": float(c["ppn"])})
+    ppn_terms = {"rate": float(terms["rate"]), "dpp_method": terms["dpp_method"],
+                 "kode_transaksi": terms["kode_transaksi"], "dpp": float(calc["dpp"]),
+                 "dpp_nilai_lain": float(calc["dpp_nilai_lain"]), "ppn": float(calc["ppn"]),
+                 "profile_configured": bool(profile)}
+    return lines, round(subtotal, 2), float(calc["ppn"]), ppn_terms
+
+
+async def buyer_identity(invoice: dict) -> dict:
+    """Identitas pembeli invoice (invoice > master customer) untuk Faktur Pajak."""
+    cust = {}
+    if invoice.get("customer_id"):
+        cust = await get_db().ar_customers.find_one({"id": invoice["customer_id"]}) or {}
+    return {"npwp": invoice.get("customer_npwp") or cust.get("npwp"),
+            "nik": invoice.get("customer_nik") or cust.get("nik"),
+            "passport": invoice.get("customer_passport") or cust.get("passport"),
+            "nitku": invoice.get("customer_nitku") or cust.get("nitku"),
+            "email": invoice.get("customer_email") or cust.get("email"),
+            "name": invoice.get("customer_name") or cust.get("name"),
+            "address": invoice.get("customer_address") or cust.get("address")}
+
+
+async def list_ppn_invoices(period: str) -> list[dict]:
+    """Invoice AR terbit (bukan draft/batal) ber-PPN pada masa pajak — dipakai e-Faktur (cek dokumen faktur hilang)."""
+    q = {"deleted_at": None, "period": period, "status": {"$nin": ["draft", "cancelled", "void"]},
+         "tax_amount": {"$gt": 0}}
+    proj = {"_id": 0, "id": 1, "invoice_no": 1, "invoice_date": 1, "tax_amount": 1, "status": 1, "ppn_terms": 1}
+    return await get_db().ar_invoices.find(q, proj).to_list(5000)
+
+
 async def create_invoice(payload: dict, *, user_id: str) -> dict:
     from core.exceptions import ValidationError
     db = get_db()
@@ -37,35 +122,13 @@ async def create_invoice(payload: dict, *, user_id: str) -> dict:
     invoice_date = payload.get("invoice_date", _biz_today())
     period = invoice_date[:7]
 
-    from services.tax_service import get_ppn_rate
-    ppn_rate_setting = await get_ppn_rate()  # SSOT-06: client-sent rate is ignored
-    lines = []
-    subtotal = 0.0
-    for ln in payload.get("lines", []):
-        qty = float(ln.get("qty", 1))
-        unit_price = float(ln.get("unit_price", 0))
-        discount = float(ln.get("discount", 0))
-        dpp = qty * unit_price - discount
-        ppn_rate = ppn_rate_setting if ln.get("include_ppn") else 0
-        ppn = round(dpp * ppn_rate, 2)
-        subtotal += dpp
-        lines.append({
-            "description": ln.get("description", ""),
-            "qty": qty,
-            "unit_price": unit_price,
-            "discount": discount,
-            "dpp": round(dpp, 2),
-            "ppn_rate": ppn_rate,
-            "ppn": ppn,
-        })
-
-    tax_amount = sum(ln["ppn"] for ln in lines)
+    lines, subtotal, tax_amount, ppn_terms = await _price_lines(payload.get("lines", []), invoice_date)
     total = subtotal + tax_amount
 
     customer_id = payload.get("customer_id")
     customer_name = payload.get("customer_name", "")
+    cust = await db.ar_customers.find_one({"id": customer_id}) if customer_id else None
     if customer_id and not customer_name:
-        cust = await db.ar_customers.find_one({"id": customer_id})
         customer_name = (cust or {}).get("name", "")
 
     credit_days = int(payload.get("credit_terms_days", 30) or 30)
@@ -79,8 +142,8 @@ async def create_invoice(payload: dict, *, user_id: str) -> dict:
         invoice_no=invoice_no,
         customer_id=customer_id,
         customer_name=customer_name,
-        customer_npwp=payload.get("customer_npwp"),
-        customer_address=payload.get("customer_address"),
+        customer_npwp=payload.get("customer_npwp") or (cust or {}).get("npwp"),
+        customer_address=payload.get("customer_address") or (cust or {}).get("address"),
         channel=payload.get("channel", "b2b"),
         invoice_date=invoice_date,
         due_date=payload.get("due_date") or due_date,
@@ -93,6 +156,13 @@ async def create_invoice(payload: dict, *, user_id: str) -> dict:
         notes=payload.get("notes"),
         created_by=user_id,
     )
+    doc.update(_buyer_extra(payload, cust))
+    if ppn_terms:
+        doc["ppn_terms"] = ppn_terms
+    if payload.get("auto_post") and tax_amount > 0:
+        # terbit langsung: identitas pembeli Faktur Pajak (PKP) dicek sebelum dokumen dibuat — tidak ada draft yatim
+        from services import efaktur_service
+        await efaktur_service.prepare_ar_faktur(doc, await buyer_identity(doc))
     await db.ar_invoices.insert_one(doc)
     if payload.get("auto_post"):
         # FIN-05: posting = issuing. Mark the invoice sent so it can no longer be edited behind
@@ -153,11 +223,34 @@ async def mark_sent(invoice_id: str, *, user_id: str) -> dict:
         raise NotFoundError("Invoice")
     if doc.get("status") != "draft":
         raise ValueError(f"Hanya invoice draft yang bisa dikirim (status: {doc.get('status')})")
+    faktur = None
+    if float(doc.get("tax_amount") or 0) > 0:
+        doc = await _reprice_legacy_draft(doc)
+        # P1-1 (L-14): PKP → identitas pembeli divalidasi SEBELUM jurnal; dokumen Faktur Pajak dibuat sekali per invoice
+        from services import efaktur_service
+        faktur = await efaktur_service.prepare_ar_faktur(doc, await buyer_identity(doc))
     if not doc.get("je_id"):
         await _post_ar_je(doc, user_id=user_id)
+    if faktur:
+        from services import efaktur_service
+        await efaktur_service.ensure_ar_faktur(faktur, user_id=user_id)
     now = datetime.now(timezone.utc).isoformat()
     await db.ar_invoices.update_one({"id": invoice_id, "status": "draft"}, {"$set": {"status": "sent", "sent_at": now, "updated_at": now}})
     return await get_invoice(invoice_id)
+
+
+async def _reprice_legacy_draft(doc: dict) -> dict:
+    """Draft yang dihitung tanpa Profil Pajak (dibuat sebelum P1-1, atau sebelum profil diatur) dihitung ulang dengan
+    ketentuan PPN yang berlaku saat terbit — angka faktur = angka jurnal."""
+    if doc.get("je_id") or (doc.get("ppn_terms") or {}).get("profile_configured"):
+        return doc
+    lines, subtotal, tax_amount, ppn_terms = await _price_lines(_raw_lines(doc.get("lines") or []),
+                                                                str(doc.get("invoice_date") or _biz_today()))
+    total = round(subtotal + tax_amount, 2)
+    upd = {"lines": lines, "subtotal": subtotal, "tax_amount": round(tax_amount, 2), "total_amount": total,
+           "outstanding": round(total - float(doc.get("paid_amount") or 0), 2), "ppn_terms": ppn_terms}
+    await get_db().ar_invoices.update_one({"id": doc["id"], "status": "draft", "je_id": None}, {"$set": upd})
+    return {**doc, **upd}
 
 
 async def update_invoice(invoice_id: str, payload: dict, *, user_id: str) -> Optional[dict]:
@@ -177,37 +270,17 @@ async def update_invoice(invoice_id: str, payload: dict, *, user_id: str) -> Opt
         raise ValueError("Invoice sudah diposting ke GL — batalkan/credit note, jangan diedit")
 
     allowed = ["customer_name", "customer_npwp", "customer_address", "channel",
-               "invoice_date", "due_date", "lines", "notes", "outlet_id"]
+               "invoice_date", "due_date", "lines", "notes", "outlet_id", *_BUYER_EXTRA]
     upd = {k: v for k, v in payload.items() if k in allowed}
 
-    # Recompute line-derived amounts + totals when lines are edited
-    if "lines" in upd:
+    # Recompute line-derived amounts + totals when lines are edited — or when the date moves (PPN terms are dated, L-13)
+    if "lines" in upd or upd.get("invoice_date"):
         from core.exceptions import ValidationError
-        raw_lines = upd.get("lines") or []
+        raw_lines = upd.get("lines") if "lines" in upd else _raw_lines(invoice.get("lines") or [])
         if not raw_lines:
             raise ValidationError("Minimal 1 line item diperlukan")
-        from services.tax_service import get_ppn_rate
-        ppn_rate_setting = await get_ppn_rate()
-        lines = []
-        subtotal = 0.0
-        for ln in raw_lines:
-            qty = float(ln.get("qty", 1))
-            unit_price = float(ln.get("unit_price", 0))
-            discount = float(ln.get("discount", 0))
-            dpp = qty * unit_price - discount
-            ppn_rate = ppn_rate_setting if ln.get("include_ppn") else 0
-            ppn = round(dpp * ppn_rate, 2)
-            subtotal += dpp
-            lines.append({
-                "description": ln.get("description", ""),
-                "qty": qty,
-                "unit_price": unit_price,
-                "discount": discount,
-                "dpp": round(dpp, 2),
-                "ppn_rate": ppn_rate,
-                "ppn": ppn,
-            })
-        tax_amount = sum(ln["ppn"] for ln in lines)
+        inv_date = str(upd.get("invoice_date") or invoice.get("invoice_date") or _biz_today())
+        lines, subtotal, tax_amount, ppn_terms = await _price_lines(raw_lines, inv_date)
         total = round(subtotal + tax_amount, 2)
         paid = float(invoice.get("paid_amount", 0) or 0)
         upd["lines"] = lines
@@ -215,6 +288,7 @@ async def update_invoice(invoice_id: str, payload: dict, *, user_id: str) -> Opt
         upd["tax_amount"] = round(tax_amount, 2)
         upd["total_amount"] = total
         upd["outstanding"] = round(total - paid, 2)
+        upd["ppn_terms"] = ppn_terms
 
     # Keep period in sync with invoice_date
     if upd.get("invoice_date"):

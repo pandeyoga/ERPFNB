@@ -148,7 +148,8 @@ const SCHEMA = {
       { key: "name", label: "Nama", required: true },
       { key: "type", label: "Tipe", type: "select", required: true, options: [
         { v: "cash", l: "Cash" }, { v: "transfer", l: "Transfer" },
-        { v: "qris", l: "QRIS" }, { v: "card", l: "Card" }, { v: "other", l: "Lainnya" },
+        { v: "qris", l: "QRIS" }, { v: "card", l: "Card" }, { v: "deposit", l: "DP Reservasi" },
+        { v: "other", l: "Lainnya" },
       ]},
       { key: "active", label: "Aktif", type: "bool", default: true },
     ],

@@ -124,6 +124,24 @@ async def closing_checks(period: str) -> dict:
         "fix_link": "/inventory/opname", "blocker": False,
     })
 
+    # 7b) P1-9 / L-25 (audit data 2026-12-12): hasil kontrol invarian data terakhir (job harian data_invariants:
+    # subledger AR/AP/persediaan/penyusutan = GL, TB & jurnal seimbang). Informasi, bukan blocker.
+    try:
+        from services.data_invariants import latest_summary
+        inv = await latest_summary()
+    except Exception as e:  # noqa: BLE001
+        inv = {"status": "error", "failed": [], "failed_labels": [], "ran_at": None, "error": str(e)}
+    inv_st = inv.get("status")
+    checks.append({
+        "id": "data_invariants", "label": "Kontrol data: subledger = GL, TB & jurnal seimbang",
+        "status": "ok" if inv_st == "ok" else ("info" if inv_st == "never" else "warn"),
+        "value": len(inv.get("failed") or []),
+        "detail": ("Belum pernah dijalankan (job harian data_invariants)" if inv_st == "never" else
+                   f"Run {str(inv.get('ran_at') or '')[:16]}: " + ("semua cek lolos" if inv_st == "ok" else
+                                                                  "; ".join(inv.get("failed_labels") or []) or "gagal dihitung")),
+        "fix_link": None, "blocker": False,
+    })
+
     # 8) Period status
     cur_status = (p or {}).get("status", "open")
     checks.append({

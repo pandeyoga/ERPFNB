@@ -118,7 +118,8 @@ async def finance_deposit_summary(
     ]
     rows = await db.reservations.aggregate(pipeline).to_list(100)
 
-    totals = {"paid": 0.0, "pending": 0.0, "refunded": 0.0, "forfeited": 0.0, "none": 0.0}
+    totals = {"paid": 0.0, "pending": 0.0, "applied": 0.0, "refund_pending": 0.0, "refunded": 0.0, "forfeited": 0.0,
+              "none": 0.0}
     by_outlet: dict[str, dict] = {}
     outlet_ids = set()
     for r in rows:
@@ -128,7 +129,8 @@ async def finance_deposit_summary(
         totals[ds] = totals.get(ds, 0) + amt
         outlet_ids.add(oid)
         if oid not in by_outlet:
-            by_outlet[oid] = {"outlet_id": oid, "outlet_name": oid, "paid": 0, "pending": 0, "refunded": 0, "forfeited": 0, "count": 0}
+            by_outlet[oid] = {"outlet_id": oid, "outlet_name": oid, "paid": 0, "pending": 0, "applied": 0,
+                              "refund_pending": 0, "refunded": 0, "forfeited": 0, "count": 0}
         by_outlet[oid][ds] = by_outlet[oid].get(ds, 0) + amt
         by_outlet[oid]["count"] += r["count"]
 
@@ -141,5 +143,7 @@ async def finance_deposit_summary(
         "outlet_id": outlet_id,
         "totals": totals,
         "total_amount": sum(totals.values()),
+        # P1-5 (L-18): DP yang masih menjadi kewajiban (uang muka pelanggan) — dicocokkan dengan saldo akun customer_deposit
+        "liability_outstanding": round(totals.get("paid", 0) + totals.get("refund_pending", 0), 2),
         "by_outlet": list(by_outlet.values()),
     }

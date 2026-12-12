@@ -88,12 +88,16 @@ def make_withholding_doc(
     gl_withholding_id: Optional[str],   # COA id for Utang PPh account
     journal_entry_id: Optional[str],
     created_by: Optional[str],
+    wh_date: Optional[str] = None,      # tanggal pemotongan (= tanggal bayar) — tanggal bukti potong e-Bupot (L-14)
+    source_no: Optional[str] = None,    # nomor dokumen sumber (dokumen dasar pemotongan di e-Bupot)
 ) -> dict:
     now = _now()
     return {
         "id": str(uuid.uuid4()),
         "source_type": source_type,
         "source_id": source_id,
+        "source_no": source_no,
+        "wh_date": (wh_date or "")[:10] or None,
         "wh_type": wh_type,
         "wh_subtype": wh_subtype,
         "gross_amount": round(gross_amount, 2),

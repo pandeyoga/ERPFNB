@@ -19,7 +19,6 @@ def test_ar_invoice_qty_harus_positif(seeded, qty):
     run(go())
 
 
-@pytest.mark.xfail(strict=True, reason="L-31 / R4-23 — periode tak terdaftar yang lebih lama dari periode tertutup dibuat 'open'")
 def test_periode_lama_tak_terdaftar_tidak_dibuka_otomatis(db):
     from core.exceptions import AuroraException
     from services._journal._common import _ensure_period_open
@@ -33,7 +32,6 @@ def test_periode_lama_tak_terdaftar_tidak_dibuka_otomatis(db):
     run(go())
 
 
-@pytest.mark.xfail(strict=True, reason="L-37 / E-38 — nomor invoice memakai tahun UTC, bukan WIB (31 Des 17:30Z = 1 Jan WIB)")
 def test_nomor_invoice_memakai_tahun_wib(db, monkeypatch):
     from services._ar import invoice as inv
 

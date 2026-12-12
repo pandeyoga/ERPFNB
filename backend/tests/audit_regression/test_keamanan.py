@@ -15,7 +15,6 @@ def _user_doc(email="k@contoh.com", **kw):
             "failed_login_count": 0, "locked_until": None, **kw}
 
 
-@pytest.mark.xfail(strict=True, reason="S-13 / R3-07 — hitung gagal login tidak atomik: 8 percobaan salah paralel hanya terhitung 1, lockout 5× tak terpicu")
 def test_lockout_login_paralel_atomik(db, monkeypatch):
     from core.exceptions import UnauthorizedError
     from services import auth_service
@@ -32,7 +31,6 @@ def test_lockout_login_paralel_atomik(db, monkeypatch):
     run(go())
 
 
-@pytest.mark.xfail(strict=True, reason="S-14 / R3-08 — bcrypt dijalankan sinkron di thread event loop (membekukan seluruh API)")
 def test_verifikasi_bcrypt_tidak_di_thread_event_loop(db, monkeypatch):
     from services import auth_service
     loop_thread = {}
@@ -52,7 +50,6 @@ def test_verifikasi_bcrypt_tidak_di_thread_event_loop(db, monkeypatch):
     run(go())
 
 
-@pytest.mark.xfail(strict=True, reason="S-16 / R3-10 — ekspor XLSX dataset: teks berawalan '=' menjadi sel formula aktif")
 def test_ekspor_xlsx_dataset_tanpa_formula_aktif():
     import openpyxl
     from services.ai.agent import datasets
@@ -65,7 +62,6 @@ def test_ekspor_xlsx_dataset_tanpa_formula_aktif():
     assert formulas == [], f"sel formula aktif dari input pengguna: {formulas}"
 
 
-@pytest.mark.xfail(strict=True, reason="S-16 / R3-10 — ekspor CSV dataset: nilai berawalan '=' tidak diberi prefiks pengaman")
 def test_ekspor_csv_dataset_prefiks_pengaman():
     from services.ai.agent import datasets
     result = {"dataset": "reservations", "label": "Reservasi", "columns": ["customer_name"],
@@ -75,7 +71,6 @@ def test_ekspor_csv_dataset_prefiks_pengaman():
     assert all(not ln.lstrip('"').startswith(("=", "+", "-", "@")) for ln in lines), lines
 
 
-@pytest.mark.xfail(strict=True, reason="S-22 / R6-04 — nama baris KDO/BDO dipakai sebagai regex mentah: nama berisi '(' → galat (500)")
 def test_kdo_bdo_nama_dengan_karakter_regex(db):
     from services import kdo_bdo_service as k
 
@@ -86,7 +81,6 @@ def test_kdo_bdo_nama_dengan_karakter_regex(db):
     run(go())
 
 
-@pytest.mark.xfail(strict=True, reason="S-22 / R6-04 — nama '.*' mencocokkan item mana pun (regex tak di-escape)")
 def test_kdo_bdo_nama_wildcard_tidak_cocok_item_lain(db):
     from services import kdo_bdo_service as k
 
@@ -97,7 +91,6 @@ def test_kdo_bdo_nama_wildcard_tidak_cocok_item_lain(db):
     run(go())
 
 
-@pytest.mark.xfail(strict=True, reason="S-32 / R6-10 — kode referral & voucher memakai random (PRNG non-kripto) dan referral hanya 4 karakter acak")
 def test_kode_referral_dan_voucher_memakai_csprng(monkeypatch):
     import random
     from services import customer_service, reward_service

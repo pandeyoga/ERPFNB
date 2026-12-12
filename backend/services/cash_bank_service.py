@@ -28,7 +28,9 @@ from pymongo.errors import DuplicateKeyError
 from core import idempotency
 from core.audit import log as audit_log
 from core.claims import claim_transition, claimed
+from core.clock import today_str
 from core.db import get_db, serialize
+from utils.mongo_regex import prefix_match
 from core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from utils.number_series import next_doc_no
 
@@ -213,7 +215,7 @@ async def _create_voucher(payload: dict, *, user: dict) -> dict:
     acc = await _account(payload.get("account_id"))
     lines, total = await _clean_lines(payload.get("lines") or [])
     from services._journal._common import normalize_entry_date
-    date = normalize_entry_date(payload.get("date") or datetime.now(timezone.utc).date().isoformat())
+    date = normalize_entry_date(payload.get("date") or today_str())
     source = payload.get("source") or {}
     if source.get("type") == "reimbursement":
         rb = await db.reimbursements.find_one({"id": source.get("id"), "deleted_at": None})
@@ -401,7 +403,7 @@ async def list_vouchers(*, status: Optional[str] = None, kind: Optional[str] = N
     if account_id:
         q["account_id"] = account_id
     if period:
-        q["date"] = {"$regex": f"^{period[:7]}"}
+        q["date"] = prefix_match(period[:7])  # S-22
     rows = await get_db().cash_vouchers.find(q, {"_id": 0}).sort([("date", -1), ("doc_no", -1)]).to_list(limit)
     return [serialize(r) for r in rows]
 
@@ -425,7 +427,7 @@ async def create_transfer(payload: dict, *, user: dict) -> dict:
     if fee < 0:
         raise ValidationError("Biaya transfer tidak boleh negatif", field="fee")
     from services._journal._common import normalize_entry_date
-    date = normalize_entry_date(payload.get("date") or datetime.now(timezone.utc).date().isoformat())
+    date = normalize_entry_date(payload.get("date") or today_str())
     doc = {
         "id": str(uuid.uuid4()), "doc_no": await next_doc_no("TRF"), "date": date,
         "from_account_id": src["id"], "from_account_name": src.get("name"), "from_gl_account_id": src["gl_account_id"],
@@ -523,7 +525,7 @@ async def list_transfers(*, status: Optional[str] = None, period: Optional[str] 
     if status:
         q["status"] = {"$in": status.split(",")}
     if period:
-        q["date"] = {"$regex": f"^{period[:7]}"}
+        q["date"] = prefix_match(period[:7])  # S-22
     rows = await get_db().fund_transfers.find(q, {"_id": 0}).sort([("date", -1), ("doc_no", -1)]).to_list(limit)
     return [serialize(r) for r in rows]
 

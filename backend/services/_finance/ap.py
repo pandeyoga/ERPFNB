@@ -1,10 +1,11 @@
 """Accounts Payable aging report — sumber kanonik: ap_ledgers."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Optional
 
 from core.db import get_db
+from core.clock import today_local
 
 
 async def ap_aging(*, as_of: Optional[str] = None) -> dict:
@@ -19,9 +20,9 @@ async def ap_aging(*, as_of: Optional[str] = None) -> dict:
         try:
             today = datetime.strptime(as_of, "%Y-%m-%d").date()
         except Exception:  # noqa: BLE001
-            today = datetime.now(timezone.utc).date()
+            today = today_local()  # L-37: WIB
     else:
-        today = datetime.now(timezone.utc).date()
+        today = today_local()  # L-37: WIB
 
     bucket_keys = ["current", "d_30", "d_60", "d_90", "d_90p"]
     buckets: dict[str, float] = {k: 0.0 for k in bucket_keys}
@@ -111,3 +112,18 @@ async def ap_aging(*, as_of: Optional[str] = None) -> dict:
         "vendor_count": len(rows),
         "source": "ap_ledgers",  # dokumen audit trail
     }
+
+
+async def ap_subledger_balance() -> dict:
+    """Saldo buku pembantu hutang = Σ `balance` seluruh ap_ledgers hidup (definisi sama dengan kueri produksi E-37 di
+    scripts/audit_impact.py). Pembanding akun kontrol GL `accounts_payable` di job data_invariants (P1-9 / L-25)."""
+    total, n, negative = 0.0, 0, 0
+    async for ap in get_db().ap_ledgers.find({"deleted_at": None}, {"_id": 0, "balance": 1}):
+        n += 1
+        try:
+            bal = float(ap.get("balance") or 0)
+        except (TypeError, ValueError):
+            bal = 0.0
+        total += bal
+        negative += bal < -0.01
+    return {"balance": round(total, 2), "documents": n, "negative": negative}

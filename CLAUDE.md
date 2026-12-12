@@ -94,7 +94,8 @@ Tes baru yang tanpa jaringan/DB → tambahkan ke daftar CI.
   tests/test_db_indexes.py tests/test_retention.py tests/test_backup_restore.py tests/test_audit_impact.py tests/test_claims.py
   tests/test_audit_gates.py tests/audit_regression tests/test_vendor_invoice_unique.py tests/test_data_management_hold.py tests/test_file_serving_security.py tests/test_audit_redaction.py tests/test_public_forms_and_bot_channels.py
   tests/test_money_claims.py tests/test_money_idempotency.py tests/test_p0_coa_mapping.py tests/test_p0_fixed_asset_gl.py tests/test_p0_ar_write_off.py tests/test_p0_tax_withholding.py tests/test_tx.py tests/test_tx_goods_receipt.py tests/test_scope_authz.py
-  tests/test_tx_money_flows.py` (tanpa jaringan).
+  tests/test_tx_money_flows.py tests/test_p1_auth_hardening.py tests/test_p1_claim_sweeper.py tests/test_p1_data_invariants.py tests/test_p1_identity.py tests/test_p1_import_idempotent.py tests/test_p1_index_health.py tests/test_p1_input_codes.py tests/test_p1_inventory_valuation.py
+  tests/test_p1_outbox.py tests/test_p1_output_tax.py tests/test_p1_period_lock.py tests/test_p1_pii_export.py tests/test_p1_procurement_lifecycle.py tests/test_p1_reservation_deposit.py tests/test_p1_restore_drill.py tests/test_p1_time_wib.py` (tanpa jaringan).
 
 ## Backend
 
@@ -127,6 +128,16 @@ Tes baru yang tanpa jaringan/DB → tambahkan ke daftar CI.
     Nomor invoice vendor → `utils/invoice_no.normalize_invoice_no` (unik per vendor). Index unik baru → `_unique_or_warn`
     (data lama kembar dilaporkan di `INDEX_FAILURES`, tidak menggagalkan startup).
   - Berkas: privat lewat `GET /api/uploads/{id}` (cek izin); publik hanya gambar/PDF via `core/file_safety.validate_public_file`.
+  - Efek samping (notifikasi, WA, AI hook) alur transaksi → `core/outbox.enqueue` di dalam `_write`, `flush` sesudah commit.
+    Status klaim macet dibereskan job `claim_sweeper`; kontrol buku besar harian `services/data_invariants.py`.
+  - Persediaan: satu valuasi rata-rata bergerak `services/_inventory/valuation.py` (`record_movements`/`reverse_movements`;
+    jangan tulis `inventory_movements` langsung), kosakata `_inventory/movement_types.py`, satuan `_inventory/units.py`.
+  - Pajak keluaran: profil PKP/non-PKP `services/tax_profile_service.py`; PPN/DPP hanya lewat
+    `tax_rules_id.compute_ppn_document` (tarif & format berlaku-tanggal, bersumber). Field master baru → `_FIELDS`
+    di `routers/master.py` (whitelist).
+  - Waktu bisnis WIB lewat `core/clock.py` (tahun nomor dokumen, periode). Periode lebih lama dari periode tertutup terakhir
+    dianggap tertutup; tutup/buka ulang berurutan. Regex dari input → `utils/mongo_regex` (`prefix_match`/`exact_ci`);
+    kode voucher/referral → `utils/codes`. Ekspor CSV/XLSX → `core/export_safe.py` (anti formula injection).
   - Gerbang audit G1–G4 (`scripts/audit_data/gates.py`, baseline `tests/audit_gates_baseline.json`) hanya boleh turun —
     setelah memperbaiki, `python3 scripts/audit_data/gates.py --update-baseline`. Bug P1/P2 yang belum diperbaiki dicatat
     sebagai `xfail(strict=True)` di `tests/audit_regression/`; setelah diperbaiki hapus tanda xfail-nya.

@@ -28,8 +28,10 @@ from typing import Optional
 from pymongo import ReturnDocument
 
 from core.audit import log as audit_log
+from core.clock import today_str
 from core.claims import claim_transition, claimed
 from core.db import get_db, serialize
+from utils.mongo_regex import prefix_match
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from services import cash_bank_service as cb
 from utils.number_series import next_doc_no
@@ -107,6 +109,18 @@ async def _build_ar(payload: dict) -> dict:
     if settlement == "refund":
         out.update(await _refund_account(payload))
     return out
+
+
+async def active_notes_for_ref(ref_id: str) -> int:
+    """Nota debit/kredit hidup yang merujuk dokumen (hutang/piutang) `ref_id` — dipakai rollback impor (L-10)."""
+    return await get_db().credit_notes.count_documents({"ref.id": ref_id, "deleted_at": None,
+                                                        "status": {"$nin": ["rejected", "void", "cancelled"]}})
+
+
+async def active_notes_for_gr(gr_id: str) -> int:
+    """Jumlah nota debit/kredit yang masih hidup (belum ditolak/void) untuk GR — dipakai pembatalan GR (P1-17)."""
+    return await get_db().credit_notes.count_documents({"ref.gr_id": gr_id, "deleted_at": None,
+                                                        "status": {"$nin": ["rejected", "void", "cancelled"]}})
 
 
 async def _returned_qty(gr_id: str) -> dict[int, float]:
@@ -238,7 +252,7 @@ async def create_note(payload: dict, *, user: dict) -> dict:
     if not reason:
         raise ValidationError("Alasan wajib diisi", field="reason")
     from services._journal._common import normalize_entry_date
-    date = normalize_entry_date(payload.get("date") or datetime.now(timezone.utc).date().isoformat())
+    date = normalize_entry_date(payload.get("date") or today_str())
     body = await _BUILDERS[kind](payload)
     doc = {
         "id": str(uuid.uuid4()), "doc_no": await next_doc_no(KINDS[kind]["series"]), "kind": kind, "date": date,
@@ -275,7 +289,6 @@ async def _ar_status(inv: dict) -> str:
         return "paid" if float(inv.get("paid_amount") or 0) > 0.01 else "credited"
     if float(inv.get("paid_amount") or 0) > 0.01:
         return "partial"
-    from core.clock import today_str
     return "overdue" if (inv.get("due_date") or "9999") < today_str() else "sent"
 
 
@@ -358,18 +371,24 @@ async def _journal_lines(n: dict) -> list[dict]:
 
 
 async def _stock_out(n: dict, *, user: dict) -> list[str]:
+    """Retur ke vendor: stok keluar dinilai harga retur (= kredit persediaan di jurnal DN), qty dikonversi ke satuan dasar
+    item — lewat satu pintu valuasi persediaan (L-15/L-16, services/_inventory/valuation.py)."""
     if n["kind"] != "ap_debit_note" or not n.get("lines"):
         return []
+    from services._inventory import movement_types as MT
+    from services._inventory.units import load_items, to_base
+    from services._inventory.valuation import record_movements
     from services.inventory_service import _assert_can_decrement
     db = get_db()
-    await _assert_can_decrement(db, n["outlet_id"], [(ln["item_id"], ln["item_name"], ln["qty"]) for ln in n["lines"]])
-    movs = [{"id": str(uuid.uuid4()), "item_id": ln["item_id"], "item_name": ln["item_name"],
-             "outlet_id": n["outlet_id"], "movement_date": n["date"], "movement_type": "return_to_vendor",
-             "qty": -float(ln["qty"]), "unit": ln.get("unit"), "unit_cost": ln["unit_cost"],
-             "total_cost": -ln["net"], "ref_type": "debit_note", "ref_id": n["id"],
-             "created_at": _now(), "updated_at": _now(), "deleted_at": None, "created_by": user["id"]}
-            for ln in n["lines"]]
-    await db.inventory_movements.insert_many(movs)
+    items = await load_items(ln["item_id"] for ln in n["lines"])
+    await _assert_can_decrement(db, n["outlet_id"], [
+        (ln["item_id"], ln["item_name"], to_base(items.get(ln["item_id"]), float(ln["qty"]), ln.get("unit"))[0])
+        for ln in n["lines"]])
+    movs = await record_movements([
+        {"item_id": ln["item_id"], "item_name": ln["item_name"], "outlet_id": n["outlet_id"], "movement_date": n["date"],
+         "movement_type": MT.RETURN_TO_VENDOR, "qty": -float(ln["qty"]), "unit": ln.get("unit"),
+         "total_cost": -ln["net"], "ref_type": "debit_note", "ref_id": n["id"], "created_by": user["id"]}
+        for ln in n["lines"]])
     return [m["id"] for m in movs]
 
 
@@ -395,7 +414,8 @@ async def _post(nid: str, *, user: dict, from_status, note: Optional[str] = None
         except BaseException:
             await _claim(n, -1)
             if mov_ids:
-                await db.inventory_movements.delete_many({"id": {"$in": mov_ids}})
+                from services._inventory.valuation import reverse_movements
+                await reverse_movements(ids=mov_ids, hard=True)
             raise
         done.update({"journal_entry_id": je.get("id"), "journal_doc_no": je.get("doc_no"), "movement_ids": mov_ids,
                      "approved_by": user["id"], "approved_at": _now(), **({"approval_note": note} if note else {})})
@@ -454,8 +474,8 @@ async def void_note(nid: str, *, user: dict, reason: Optional[str]) -> dict:
                 rev_id = rev.get("id")
             await _claim(cur, -1)
             if cur.get("movement_ids"):
-                await db.inventory_movements.update_many({"id": {"$in": cur["movement_ids"]}},
-                                                         {"$set": {"deleted_at": _now()}})
+                from services._inventory.valuation import reverse_movements
+                await reverse_movements(ids=cur["movement_ids"])
             done["reversal_je_id"] = rev_id
     else:
         if n["created_by"] != user["id"]:
@@ -476,7 +496,7 @@ async def list_notes(*, kind: Optional[str] = None, status: Optional[str] = None
     if status:
         q["status"] = {"$in": status.split(",")}
     if period:
-        q["date"] = {"$regex": f"^{period[:7]}"}
+        q["date"] = prefix_match(period[:7])  # S-22
     if ref_id:
         q["ref.id"] = ref_id
     if outlet_ids is not None:

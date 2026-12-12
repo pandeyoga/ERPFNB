@@ -1,15 +1,28 @@
-"""Inventory portal services: balance, movements, transfer, adjustment, opname."""
+"""Inventory portal services: balance, movements, transfer, adjustment, opname.
+
+Audit data 2026-12-12 (P1-3, P1-17): nilai stok, biaya keluar, dan satuan diambil dari SATU modul
+`services/_inventory/` (rata-rata tertimbang bergerak, satuan dasar item, kosakata `movement_type`). Semua mutasi stok
+ditulis lewat `valuation.record_movements`; transisi status lewat `core/claims.py`; mutasi + jurnal dalam satu transaksi
+(`core/tx.py`).
+"""
 import re
 import uuid
-from core.clock import period_now as _biz_period, today_str as _biz_today  # SSOT-11: WIB business date
+from core.clock import today_str as _biz_today  # SSOT-11: WIB business date
 from datetime import datetime, timezone
 from typing import Optional
 
 from core.audit import log as audit_log
+from core.claims import claim_transition, claimed
 from core.db import get_db, serialize
-from core.exceptions import NotFoundError, ValidationError
+from core.exceptions import ConflictError, NotFoundError, ValidationError, require_fields
+from core.tx import run_in_transaction, tx_active
 from services import approval_service, journal_service
+from services._inventory import movement_types as MT
+from services._inventory import valuation as inv_val
+from services._inventory.units import load_items, to_base
 from utils.number_series import next_doc_no
+
+EPS = 1e-6
 
 
 def _now() -> str:
@@ -60,7 +73,7 @@ class stock_lock:
 
 async def _assert_can_decrement(db, outlet_id: str, needs: list) -> None:
     """Negative-stock guard. `needs` = list of (item_id, item_name, qty_out) where
-    qty_out is the POSITIVE quantity leaving stock. Raises ValidationError if any
+    qty_out is the POSITIVE quantity leaving stock (satuan dasar item). Raises ValidationError if any
     line would drive on-hand below zero (you cannot move/remove more than you have)."""
     shortages = []
     for item_id, item_name, qty_out in needs:
@@ -80,6 +93,33 @@ async def _assert_can_decrement(db, outlet_id: str, needs: list) -> None:
         )
 
 
+async def _base_lines(lines: list[dict], *, qty_field: str, allow_negative: bool = False) -> list[dict]:
+    """L-16: qty baris dokumen persediaan → satuan dasar item (`unit` = unit_default). Satuan tak terkonversi → 400."""
+    items = await load_items(ln.get("item_id") for ln in lines)
+    out = []
+    for idx, ln in enumerate(lines):
+        ln = dict(ln)
+        if not ln.get("item_id"):
+            raise ValidationError(f"Baris {idx + 1}: item wajib dipilih", field="item_id")
+        try:
+            qty_in = float(ln.get(qty_field) or 0)
+        except (TypeError, ValueError):
+            raise ValidationError(f"Baris {idx + 1}: qty harus angka", field=qty_field)
+        if (qty_in <= 0 and not allow_negative) or abs(qty_in) <= EPS:
+            raise ValidationError(f"Baris {idx + 1}: qty harus {'≠ 0' if allow_negative else '> 0'}", field=qty_field)
+        it = items.get(ln["item_id"])
+        qty, factor, base = to_base(it, qty_in, ln.get("unit"))
+        if ln.get("unit") and base and (abs(factor - 1) > 1e-12 or ln["unit"] != base):
+            ln.update({"qty_input": qty_in, "unit_input": ln["unit"], "unit_factor": factor})
+        ln[qty_field] = qty
+        ln["unit"] = base or ln.get("unit")
+        if it and not ln.get("item_name"):
+            ln["item_name"] = it.get("name")
+        ln.pop("total_value", None)
+        out.append(ln)
+    return out
+
+
 # =================== BALANCE & MOVEMENT ===================
 
 async def stock_balance(
@@ -87,54 +127,27 @@ async def stock_balance(
     outlet_ids: Optional[list[str]] = None, search: Optional[str] = None,
     page: int = 1, per_page: int = 100,
 ) -> tuple[list[dict], dict]:
-    """Aggregate signed qty per (item, outlet) from inventory_movements."""
+    """Posisi stok per (item, outlet): qty satuan dasar + nilai rata-rata tertimbang bergerak (L-15: dulu qty × biaya
+    mutasi terakhir). `last_unit_cost` dipertahankan untuk klien lama = biaya rata-rata."""
     db = get_db()
-    match: dict = {"deleted_at": None}
-    if outlet_id:
-        match["outlet_id"] = outlet_id
-    elif outlet_ids is not None:
-        match["outlet_id"] = {"$in": outlet_ids}
-    if item_id:
-        match["item_id"] = item_id
-    pipeline = [
-        {"$match": match},
-        # Sort chronologically so $last captures the most recent movement's unit cost
-        {"$sort": {"movement_date": 1, "created_at": 1}},
-        {"$group": {
-            "_id": {"item_id": "$item_id", "outlet_id": "$outlet_id"},
-            "qty": {"$sum": "$qty"},
-            "last_movement_at": {"$max": "$movement_date"},
-            "last_unit_cost": {"$last": "$unit_cost"},
-        }},
-        {"$sort": {"_id.item_id": 1}},
-    ]
-    cursor = db.inventory_movements.aggregate(pipeline)
+    vrows = await inv_val.stock_rows(outlet_id=outlet_id, outlet_ids=outlet_ids, item_id=item_id)
+    items_map = {d["id"]: d async for d in db.items.find(
+        {"id": {"$in": list({r["item_id"] for r in vrows if r["item_id"]})}},
+        {"_id": 0, "id": 1, "name": 1, "unit_default": 1, "deleted_at": 1})}
     rows = []
-    
-    # Build item lookup map for enrichment
-    items_map = {}
-    async for item_doc in db.items.find({"deleted_at": None}, {"id": 1, "name": 1, "unit": 1}):
-        items_map[item_doc["id"]] = {
-            "name": item_doc.get("name", "(Unknown Item)"),
-            "unit": item_doc.get("unit", "pcs")
-        }
-    
-    async for r in cursor:
-        item_id = r["_id"]["item_id"]
-        item_info = items_map.get(item_id, {"name": "(Unknown Item)", "unit": "pcs"})
-        qty = float(r["qty"] or 0)
-        last_unit_cost = float(r.get("last_unit_cost") or 0)
-
+    for r in vrows:
+        it = items_map.get(r["item_id"]) or {}
         rows.append({
-            "item_id": item_id,
-            "outlet_id": r["_id"]["outlet_id"],
-            "qty": qty,
-            # Perpetual last-cost valuation: net on-hand qty x most-recent unit cost
-            "total_value": round(qty * last_unit_cost, 2),
+            "item_id": r["item_id"],
+            "outlet_id": r["outlet_id"],
+            "qty": r["qty"],
+            "total_value": r["value"],
+            "avg_cost": r["avg_cost"],
+            "last_unit_cost": r["avg_cost"],
             "last_movement_at": r.get("last_movement_at"),
-            "item_name": item_info["name"],  # Enriched from master items
-            "unit": item_info["unit"],        # Enriched from master items
-            "last_unit_cost": last_unit_cost,
+            "item_name": it.get("name", "(Unknown Item)"),
+            "unit": it.get("unit_default") or "pcs",   # L-16: satuan dasar master (dulu field `unit` yang tak ada → "pcs")
+            "item_deleted": bool(it.get("deleted_at")),
         })
     if search:
         s = search.strip().lower()
@@ -145,22 +158,39 @@ async def stock_balance(
     return rows[skip:skip + per_page], {"page": page, "per_page": per_page, "total": total}
 
 
-# Pergerakan keluar/pemakaian (Usage Log outlet): tipe ini, atau qty negatif apa pun tipenya.
-USAGE_MOVEMENT_TYPES = ("issue", "sale", "wastage", "transfer_out", "opname_diff")
+# Pergerakan keluar/pemakaian (Usage Log outlet): pemakaian & transfer keluar, plus penyesuaian/opname yang mengurangi.
+USAGE_MOVEMENT_TYPES = MT.USAGE_TYPES
+
+
+def _usage_query() -> dict:
+    return {"$or": [{"movement_type": {"$in": [MT.ISSUE, MT.TRANSFER_OUT, *[k for k, v in MT.LEGACY_MAP.items() if v[0] == MT.ISSUE]]}},
+                    {"movement_type": {"$in": [MT.ADJUSTMENT, MT.OPNAME_DIFF, "wastage"]}, "qty": {"$lt": 0}}]}
+
+
+def _is_waste(m: dict) -> bool:
+    return m.get("movement_type") in ("wastage", "waste") or (
+        m.get("movement_type") == MT.ADJUSTMENT and m.get("reason") in MT.WASTE_REASONS)
 
 
 async def _usage_summary(db, base_q: dict) -> dict:
     """KPI Usage Log atas seluruh hasil (bukan hanya halaman): jumlah, nilai, waste, per tipe."""
-    value = {"$abs": {"$ifNull": ["$total_value", {"$ifNull": ["$total_cost", 0]}]}}
+    value = {"$abs": inv_val.VALUE_EXPR}
     rows = await db.inventory_movements.aggregate([
         {"$match": base_q},
-        {"$group": {"_id": "$movement_type", "count": {"$sum": 1}, "value": {"$sum": value}}},
-    ]).to_list(50)
+        {"$group": {"_id": {"t": "$movement_type", "r": "$reason"}, "count": {"$sum": 1}, "value": {"$sum": value}}},
+    ]).to_list(200)
+    types: dict = {}
+    for r in rows:
+        t = (r["_id"] or {}).get("t")
+        if t:
+            types[t] = types.get(t, 0) + r["count"]
     return {
         "count": sum(r["count"] for r in rows),
         "usage_value": round(sum(r["value"] for r in rows), 2),
-        "waste_value": round(sum(r["value"] for r in rows if r["_id"] == "wastage"), 2),
-        "type_counts": {r["_id"]: r["count"] for r in rows if r["_id"]},
+        "waste_value": round(sum(r["value"] for r in rows
+                                 if _is_waste({"movement_type": (r["_id"] or {}).get("t"),
+                                               "reason": (r["_id"] or {}).get("r")})), 2),
+        "type_counts": types,
     }
 
 
@@ -179,10 +209,13 @@ async def list_movements(
     if date_from:
         q["movement_date"] = {"$gte": date_from}
     if usage_only:
-        q["$or"] = [{"movement_type": {"$in": list(USAGE_MOVEMENT_TYPES)}}, {"qty": {"$lt": 0}}]
+        q.update(_usage_query())
     summary = await _usage_summary(db, dict(q)) if usage_only else None
     if movement_type:
-        q["movement_type"] = movement_type
+        try:
+            q["movement_type"] = MT.normalize(movement_type)
+        except ValueError:
+            raise ValidationError(f"movement_type tidak dikenal (pilih: {MT.describe_for_ai()})", field="movement_type")
     if search and not item_id:
         rx = {"$regex": re.escape(search.strip()), "$options": "i"}
         q["item_id"] = {"$in": [i["id"] async for i in db.items.find({"name": rx}, {"id": 1})]}
@@ -192,14 +225,14 @@ async def list_movements(
     # Enrich item & outlet names — movements store only IDs
     item_ids = list({d.get("item_id") for d in items if d.get("item_id")})
     outlet_ids_ = list({d.get("outlet_id") for d in items if d.get("outlet_id")})
-    items_map = {i["id"]: i async for i in db.items.find({"id": {"$in": item_ids}}, {"id": 1, "name": 1, "unit": 1})}
+    items_map = {i["id"]: i async for i in db.items.find({"id": {"$in": item_ids}}, {"id": 1, "name": 1, "unit_default": 1})}
     outlets_map = {o["id"]: o.get("name") async for o in db.outlets.find({"id": {"$in": outlet_ids_}}, {"id": 1, "name": 1})}
     out = []
     for d in items:
         rec = serialize(d)
         it = items_map.get(d.get("item_id"), {})
         rec["item_name"] = it.get("name", "(Unknown Item)")
-        rec["unit"] = it.get("unit", rec.get("unit", "pcs"))
+        rec["unit"] = rec.get("unit") or it.get("unit_default") or "pcs"
         rec["outlet_name"] = outlets_map.get(d.get("outlet_id"), "(Unknown Outlet)")
         out.append(rec)
     meta = {"page": page, "per_page": per_page, "total": total}
@@ -209,7 +242,8 @@ async def list_movements(
 
 
 async def valuation(*, outlet_id: Optional[str] = None, outlet_ids: Optional[list[str]] = None) -> dict:
-    rows, _ = await stock_balance(outlet_id=outlet_id, outlet_ids=outlet_ids, per_page=10000)
+    """Nilai persediaan (rata-rata tertimbang bergerak) — dipakai /valuation, eksekutif, laporan."""
+    rows, _ = await stock_balance(outlet_id=outlet_id, outlet_ids=outlet_ids, per_page=10 ** 7)
     total_value = sum(r["total_value"] for r in rows if r["qty"] > 0)
     by_outlet: dict[str, float] = {}
     for r in rows:
@@ -217,6 +251,7 @@ async def valuation(*, outlet_id: Optional[str] = None, outlet_ids: Optional[lis
             by_outlet[r["outlet_id"]] = by_outlet.get(r["outlet_id"], 0) + r["total_value"]
     return {
         "as_of": datetime.now(timezone.utc).isoformat(),
+        "method": "moving_weighted_average",
         "total_value": round(total_value, 2),
         "item_count": len([r for r in rows if r["qty"] > 0]),
         "by_outlet": {k: round(v, 2) for k, v in by_outlet.items()},
@@ -224,6 +259,8 @@ async def valuation(*, outlet_id: Optional[str] = None, outlet_ids: Optional[lis
 
 
 # =================== TRANSFER ===================
+# L-35 / R2-15: draft → (kirim) in_transit → (terima, selisih dicatat) received; batal: draft → cancelled, atau
+# in_transit → cancelled (barang kembali ke toko asal). Nilai = biaya rata-rata toko asal saat kirim.
 
 async def get_transfer(id_: str) -> dict:
     """Fetch a single transfer document by id (with all lines & status timestamps)."""
@@ -246,7 +283,7 @@ async def list_transfers(
             {"to_outlet_id": {"$in": outlet_ids}},
         ]
     if status:
-        q["status"] = status
+        q["status"] = {"$in": ["in_transit", "sent"]} if status in ("in_transit", "sent") else status
     skip = (page - 1) * per_page
     items = await db.transfers.find(q).sort([("created_at", -1)]).skip(skip).limit(per_page).to_list(per_page)
     total = await db.transfers.count_documents(q)
@@ -255,19 +292,17 @@ async def list_transfers(
 
 async def create_transfer(payload: dict, *, user: dict) -> dict:
     db = get_db()
+    require_fields(payload, "from_outlet_id", "to_outlet_id")
     if not payload.get("lines"):
         raise ValidationError("Minimal 1 item")
     if payload.get("from_outlet_id") == payload.get("to_outlet_id"):
         raise ValidationError("From dan To outlet harus berbeda")
+    lines = await _base_lines(payload["lines"], qty_field="qty")
     total = 0.0
-    for ln in payload["lines"]:
-        qty = float(ln.get("qty", 0) or 0)
-        if qty <= 0:
-            raise ValidationError("Qty transfer harus > 0", field="qty")
-        # P0-08: valuation is server-side (source outlet cost), never from payload
-        ln["qty"] = qty
-        ln["unit_cost"] = await _avg_unit_cost(db, payload["from_outlet_id"], ln.get("item_id"))
-        ln["total_cost"] = round(qty * ln["unit_cost"], 2)
+    for ln in lines:
+        # P0-08/L-15: nilai dari server (estimasi = rata-rata toko asal); nilai final ditetapkan saat kirim
+        ln["unit_cost"] = await inv_val.unit_cost(payload["from_outlet_id"], ln["item_id"])
+        ln["total_cost"] = round(ln["qty"] * ln["unit_cost"], 2)
         total += ln["total_cost"]
     doc_no = await next_doc_no("TRF")
     doc = {
@@ -276,7 +311,7 @@ async def create_transfer(payload: dict, *, user: dict) -> dict:
         "to_outlet_id": payload["to_outlet_id"],
         "transfer_date": payload.get("transfer_date")
             or _biz_today(),
-        "lines": payload["lines"],
+        "lines": lines,
         "total_value": round(total, 2),
         "notes": payload.get("notes"),
         "status": "draft",
@@ -290,21 +325,11 @@ async def create_transfer(payload: dict, *, user: dict) -> dict:
     return serialize(doc)
 
 
-async def _avg_unit_cost(db, outlet_id: str, item_id: str) -> float:
-    """A8: moving-average cost at the outlet (Σ inbound value / Σ inbound qty), fallback item cost."""
-    rows = await db.inventory_movements.aggregate([
-        {"$match": {"outlet_id": outlet_id, "item_id": item_id, "deleted_at": None, "qty": {"$gt": 0}}},
-        {"$group": {"_id": None, "q": {"$sum": "$qty"}, "v": {"$sum": "$total_cost"}}},
-    ]).to_list(1)
-    if rows and rows[0]["q"]:
-        return round(float(rows[0]["v"]) / float(rows[0]["q"]), 4)
-    it = await db.items.find_one({"id": item_id}) or {}
-    return float(it.get("last_cost") or it.get("cost") or it.get("unit_cost") or 0)
-
-
 async def send_transfer(id_: str, *, user: dict) -> dict:
     db = get_db()
-    t = await db.transfers.find_one({"id": id_, "deleted_at": None}) or {}
+    t = await db.transfers.find_one({"id": id_, "deleted_at": None})
+    if not t:
+        raise NotFoundError("Transfer")
     async with stock_lock(db, t.get("from_outlet_id", ""), [ln["item_id"] for ln in t.get("lines", [])]):
         return await _send_transfer_locked(id_, user=user)
 
@@ -315,86 +340,152 @@ async def _send_transfer_locked(id_: str, *, user: dict) -> dict:
     if not t:
         raise NotFoundError("Transfer")
     if t["status"] != "draft":
-        raise ValidationError(f"Status saat ini: {t['status']}")
+        raise ConflictError(f"Status saat ini: {t['status']}")
     # Negative-stock guard: cannot send more than on-hand at the source outlet.
     await _assert_can_decrement(
         db, t["from_outlet_id"],
         [(ln["item_id"], ln.get("item_name"), float(ln.get("qty", 0) or 0)) for ln in t["lines"]],
     )
-    # A8/INV-01: claim status atomically, post JE, then write movements
-    claim = await db.transfers.update_one({"id": id_, "status": "draft"}, {"$set": {"status": "sending"}})
-    if not claim.modified_count:
-        raise ValidationError("Transfer sedang/sudah dikirim")
-    try:
-        je_out = await journal_service.post_for_transfer(t, stage="send", user_id=user["id"])
-    except Exception:
-        await db.transfers.update_one({"id": id_}, {"$set": {"status": "draft"}})
-        raise
-    movement_out_ids: list[str] = []
-    for ln in t["lines"]:
-        mov_id = str(uuid.uuid4())
-        await db.inventory_movements.insert_one({
-            "id": mov_id, "item_id": ln["item_id"],
-            "item_name": ln.get("item_name"),
-            "outlet_id": t["from_outlet_id"],
-            "movement_date": t["transfer_date"],
-            "movement_type": "transfer_out",
-            "qty": -float(ln.get("qty", 0)), "unit": ln.get("unit"),
-            "unit_cost": ln.get("unit_cost", 0),
-            "total_cost": -float(ln.get("total_cost", 0)),
-            "ref_type": "transfer", "ref_id": id_,
-            "created_at": _now(), "updated_at": _now(), "deleted_at": None,
-            "created_by": user["id"],
-        })
-        movement_out_ids.append(mov_id)
-    await db.transfers.update_one(
-        {"id": id_},
-        {"$set": {"status": "sent", "sent_at": _now(), "journal_entry_send_id": je_out["id"] if je_out else None,
-                 "movement_out_ids": movement_out_ids, "updated_at": _now()}},
-    )
+    done: dict = {}
+    async with claimed("transfers", id_, "draft", "sending", "in_transit", done_fields=done,
+                       message="Transfer sedang/sudah dikirim — muat ulang halaman") as cur:
+        async def _write():
+            movs = await inv_val.record_movements([{
+                "item_id": ln["item_id"], "item_name": ln.get("item_name"), "outlet_id": cur["from_outlet_id"],
+                "movement_date": cur["transfer_date"], "movement_type": MT.TRANSFER_OUT,
+                "qty": -float(ln.get("qty", 0)), "unit": ln.get("unit"),
+                "ref_type": "transfer", "ref_id": id_, "created_by": user["id"]} for ln in cur["lines"]])
+            lines = []
+            for ln, m in zip(cur["lines"], movs):
+                lines.append({**ln, "unit_cost": m["unit_cost"], "total_cost": -m["total_cost"]})
+            sent = {**cur, "lines": lines, "total_value": round(sum(ln["total_cost"] for ln in lines), 2)}
+            try:
+                je = await journal_service.post_for_transfer(sent, stage="send", user_id=user["id"])
+            except BaseException:
+                if not tx_active():
+                    await inv_val.reverse_movements(ids=[m["id"] for m in movs], hard=True)
+                raise
+            await inv_val.link_journal([m["id"] for m in movs], (je or {}).get("id"))
+            return movs, sent, je
+        movs, sent, je = await run_in_transaction(_write)
+        done.update({"sent_at": _now(), "sent_by": user["id"], "lines": sent["lines"], "total_value": sent["total_value"],
+                     "journal_entry_send_id": (je or {}).get("id"), "movement_out_ids": [m["id"] for m in movs]})
     await audit_log(user_id=user["id"], entity_type="transfer", entity_id=id_, action="send")
     return serialize(await db.transfers.find_one({"id": id_}))
 
 
-async def receive_transfer(id_: str, *, user: dict) -> dict:
+def _received_qty(t: dict, payload_lines: Optional[list[dict]]) -> list[float]:
+    """Qty diterima per baris (satuan dasar). Tanpa rincian = diterima penuh."""
+    sent = [float(ln.get("qty") or 0) for ln in t["lines"]]
+    if not payload_lines:
+        return sent
+    got = list(sent)
+    seen: set[int] = set()
+    for p in payload_lines:
+        idx = p.get("line_index")
+        if idx is None:
+            idx = next((i for i, ln in enumerate(t["lines"]) if ln.get("item_id") == p.get("item_id") and i not in seen), None)
+        try:
+            idx = int(idx)
+        except (TypeError, ValueError):
+            raise ValidationError(f"Item {p.get('item_id')} tidak ada di transfer", field="lines")
+        if not 0 <= idx < len(sent):
+            raise ValidationError("Baris transfer tidak dikenal", field="lines")
+        try:
+            q = float(p.get("qty_received"))
+        except (TypeError, ValueError):
+            raise ValidationError("qty_received harus angka", field="qty_received")
+        if q < 0 or q > sent[idx] + EPS:
+            raise ValidationError(f"Qty diterima baris {idx + 1} harus 0–{sent[idx]:g}", field="qty_received")
+        got[idx] = q
+        seen.add(idx)
+    return got
+
+
+async def receive_transfer(id_: str, *, user: dict, lines: Optional[list[dict]] = None,
+                           notes: Optional[str] = None) -> dict:
+    """Terima transfer dalam perjalanan. `lines` opsional [{line_index|item_id, qty_received}] — kurang dari qty kirim =
+    selisih (susut di jalan) dicatat di dokumen & dijurnal Dr loss_breakage / Cr dalam perjalanan."""
     db = get_db()
     t = await db.transfers.find_one({"id": id_, "deleted_at": None})
     if not t:
         raise NotFoundError("Transfer")
-    if t["status"] != "sent":
-        raise ValidationError(f"Status saat ini: {t['status']}")
-    claim = await db.transfers.update_one({"id": id_, "status": "sent"}, {"$set": {"status": "receiving"}})
-    if not claim.modified_count:
-        raise ValidationError("Transfer sedang/sudah diterima")
-    try:
-        je_in = await journal_service.post_for_transfer(t, stage="receive", user_id=user["id"])
-    except Exception:
-        await db.transfers.update_one({"id": id_}, {"$set": {"status": "sent"}})
-        raise
-    movement_in_ids: list[str] = []
-    for ln in t["lines"]:
-        mov_id = str(uuid.uuid4())
-        await db.inventory_movements.insert_one({
-            "id": mov_id, "item_id": ln["item_id"],
-            "item_name": ln.get("item_name"),
-            "outlet_id": t["to_outlet_id"],
-            "movement_date": t["transfer_date"],
-            "movement_type": "transfer_in",
-            "qty": float(ln.get("qty", 0)), "unit": ln.get("unit"),
-            "unit_cost": ln.get("unit_cost", 0),
-            "total_cost": float(ln.get("total_cost", 0)),
-            "ref_type": "transfer", "ref_id": id_,
-            "created_at": _now(), "updated_at": _now(), "deleted_at": None,
-            "created_by": user["id"],
-        })
-        movement_in_ids.append(mov_id)
-    await db.transfers.update_one(
-        {"id": id_},
-        {"$set": {"status": "received", "received_at": _now(),
-                 "received_by": user["id"], "journal_entry_receive_id": je_in["id"] if je_in else None,
-                 "movement_in_ids": movement_in_ids, "updated_at": _now()}},
-    )
+    if t["status"] not in ("in_transit", "sent"):
+        raise ConflictError(f"Status saat ini: {t['status']}")
+    got = _received_qty(t, lines)
+    done: dict = {}
+    async with claimed("transfers", id_, ("in_transit", "sent"), "receiving", "received", done_fields=done,
+                       message="Transfer sedang/sudah diterima — muat ulang halaman") as cur:
+        new_lines = []
+        for ln, q in zip(cur["lines"], got):
+            sent_val = float(ln.get("total_cost") or 0)
+            sent_qty = float(ln.get("qty") or 0)
+            recv_val = sent_val if abs(q - sent_qty) <= EPS else round(sent_val * (q / sent_qty), 2) if sent_qty else 0.0
+            new_lines.append({**ln, "qty_received": q, "qty_short": round(sent_qty - q, 6),
+                              "received_value": recv_val, "short_value": round(sent_val - recv_val, 2)})
+        recv = {**cur, "lines": new_lines}
+
+        async def _write():
+            movs = await inv_val.record_movements([{
+                "item_id": ln["item_id"], "item_name": ln.get("item_name"), "outlet_id": cur["to_outlet_id"],
+                "movement_date": cur["transfer_date"], "movement_type": MT.TRANSFER_IN,
+                "qty": ln["qty_received"], "unit": ln.get("unit"), "total_cost": ln["received_value"],
+                "ref_type": "transfer", "ref_id": id_, "created_by": user["id"]}
+                for ln in new_lines if ln["qty_received"] > EPS])
+            try:
+                je = await journal_service.post_for_transfer(recv, stage="receive", user_id=user["id"])
+            except BaseException:
+                if not tx_active():
+                    await inv_val.reverse_movements(ids=[m["id"] for m in movs], hard=True)
+                raise
+            await inv_val.link_journal([m["id"] for m in movs], (je or {}).get("id"))
+            return movs, je
+        movs, je = await run_in_transaction(_write)
+        done.update({"received_at": _now(), "received_by": user["id"], "lines": new_lines,
+                     "shortage_value": round(sum(ln["short_value"] for ln in new_lines), 2),
+                     "journal_entry_receive_id": (je or {}).get("id"), "movement_in_ids": [m["id"] for m in movs],
+                     **({"receive_notes": notes} if notes else {})})
     await audit_log(user_id=user["id"], entity_type="transfer", entity_id=id_, action="receive")
+    return serialize(await db.transfers.find_one({"id": id_}))
+
+
+async def cancel_transfer(id_: str, *, user: dict, reason: Optional[str] = None) -> dict:
+    """Batal transfer: draft → cancelled (tanpa efek); in_transit → cancelled, barang kembali ke toko asal pada nilai
+    kirim (Dr persediaan asal / Cr dalam perjalanan)."""
+    db = get_db()
+    t = await db.transfers.find_one({"id": id_, "deleted_at": None})
+    if not t:
+        raise NotFoundError("Transfer")
+    if not (reason or "").strip():
+        raise ValidationError("Alasan pembatalan wajib diisi", field="reason")
+    base = {"cancelled_at": _now(), "cancelled_by": user["id"], "cancel_reason": reason.strip()}
+    if t["status"] == "draft":
+        await claim_transition("transfers", id_, "draft", "cancelled", set_fields=base,
+                               message="Transfer sudah berubah status — muat ulang halaman")
+    elif t["status"] in ("in_transit", "sent"):
+        done: dict = dict(base)
+        async with claimed("transfers", id_, ("in_transit", "sent"), "cancelling", "cancelled", done_fields=done,
+                           message="Transfer sedang diproses — muat ulang halaman") as cur:
+            async def _write():
+                movs = await inv_val.record_movements([{
+                    "item_id": ln["item_id"], "item_name": ln.get("item_name"), "outlet_id": cur["from_outlet_id"],
+                    "movement_date": _biz_today(), "movement_type": MT.TRANSFER_IN, "qty": float(ln.get("qty") or 0),
+                    "unit": ln.get("unit"), "total_cost": float(ln.get("total_cost") or 0), "note": "Batal transfer",
+                    "ref_type": "transfer", "ref_id": id_, "created_by": user["id"]} for ln in cur["lines"]])
+                try:
+                    je = await journal_service.post_for_transfer({**cur, "transfer_date": _biz_today()}, stage="cancel",
+                                                                 user_id=user["id"])
+                except BaseException:
+                    if not tx_active():
+                        await inv_val.reverse_movements(ids=[m["id"] for m in movs], hard=True)
+                    raise
+                await inv_val.link_journal([m["id"] for m in movs], (je or {}).get("id"))
+                return movs, je
+            movs, je = await run_in_transaction(_write)
+            done.update({"journal_entry_cancel_id": (je or {}).get("id"), "movement_return_ids": [m["id"] for m in movs]})
+    else:
+        raise ConflictError(f"Transfer berstatus {t['status']} tidak bisa dibatalkan")
+    await audit_log(user_id=user["id"], entity_type="transfer", entity_id=id_, action="cancel")
     return serialize(await db.transfers.find_one({"id": id_}))
 
 
@@ -417,31 +508,37 @@ async def list_adjustments(
 
 
 async def create_adjustment(payload: dict, *, user: dict, auto_approve: bool = False) -> dict:
+    """L-15 / E-22 (A2-04): harga dari klien DIABAIKAN — tiap baris dinilai rata-rata tertimbang toko; `total_value`
+    = Σ |nilai baris| (dasar tier persetujuan; dulu nilai bersih sehingga baris −/+ saling menghapus → Tier 1)."""
     db = get_db()
+    require_fields(payload, "outlet_id")
     if not payload.get("lines"):
         raise ValidationError("Minimal 1 line")
     if not payload.get("reason"):
         raise ValidationError("Reason wajib", field="reason")
+    lines = await _base_lines(payload["lines"], qty_field="qty_delta", allow_negative=True)
+    for ln in lines:
+        ln["unit_cost"] = await inv_val.unit_cost(payload["outlet_id"], ln["item_id"])  # estimasi; final saat posting
+        ln["total_cost"] = round(ln["qty_delta"] * ln["unit_cost"], 2)
     doc_no = await next_doc_no("ADJ")
-    total = 0.0
-    for ln in payload["lines"]:
-        delta = float(ln.get("qty_delta", 0) or 0)
-        cost = float(ln.get("unit_cost", 0) or 0)
-        ln["total_cost"] = round(delta * cost, 2)
-        total += ln["total_cost"]
+    gain = round(sum(ln["total_cost"] for ln in lines if ln["total_cost"] > 0), 2)
+    loss = round(-sum(ln["total_cost"] for ln in lines if ln["total_cost"] < 0), 2)
     doc = {
         "id": str(uuid.uuid4()), "doc_no": doc_no,
         "outlet_id": payload["outlet_id"],
         "adjustment_date": payload.get("adjustment_date")
             or _biz_today(),
         "reason": payload["reason"],
-        "lines": payload["lines"],
-        "total_value": round(total, 2),
+        "lines": lines,
+        "total_value": round(gain + loss, 2),
+        "net_value": round(gain - loss, 2),
+        "gain_value": gain, "loss_value": loss,
+        "valuation_method": "moving_weighted_average",
         "notes": payload.get("notes"),
         "status": "approved" if auto_approve else "submitted",
         "approved_by": user["id"] if auto_approve else None,
         "approved_at": _now() if auto_approve else None,
-        "journal_entry_id": None, "movement_ids": [],
+        "journal_entry_id": None, "movement_ids": [], "posted_at": None,
         "created_at": _now(), "updated_at": _now(), "deleted_at": None,
         "created_by": user["id"],
     }
@@ -471,8 +568,8 @@ async def approve_adjustment(id_: str, *, user: dict, note: str | None = None) -
         raise ValidationError(f"Status saat ini: {adj['status']}")
     res = await approval_service.approve("stock_adjustment", id_, user=user, note=note)
     entity = res["entity"]
-    # If engine just completed (status == approved), post side-effects
-    if entity.get("status") == "approved" and not entity.get("journal_entry_id"):
+    # If engine just completed (status == approved), post side-effects (sekali — klaim atomik di _post_*)
+    if entity.get("status") == "approved" and not entity.get("journal_entry_id") and not entity.get("posted_at"):
         entity = await _post_adjustment_movements(entity, user=user)
     await audit_log(user_id=user["id"], entity_type="adjustment", entity_id=id_, action="approve_step")
     return serialize(entity)
@@ -498,6 +595,8 @@ async def _post_adjustment_movements(adj: dict, *, user: dict) -> dict:
 
 
 async def _post_adjustment_movements_locked(adj: dict, *, user: dict) -> dict:
+    """A2-02/L-15: klaim approved(belum terposting) → posting → approved; mutasi dinilai rata-rata berjalan & JE per arah
+    (untung: Dr persediaan / Cr variance; rugi: Dr loss_breakage / Cr persediaan) dalam satu transaksi."""
     db = get_db()
     # Phase 3 hardening — block if target period locked
     from services._period import derive_period_from_date, assert_period_unlocked
@@ -511,31 +610,48 @@ async def _post_adjustment_movements_locked(adj: dict, *, user: dict) -> dict:
     ]
     if neg_needs:
         await _assert_can_decrement(db, adj["outlet_id"], neg_needs)
-    movement_ids: list[str] = []
-    for ln in adj["lines"]:
-        mov_id = str(uuid.uuid4())
-        delta = float(ln.get("qty_delta", 0))
-        await db.inventory_movements.insert_one({
-            "id": mov_id, "item_id": ln["item_id"],
-            "item_name": ln.get("item_name"),
-            "outlet_id": adj["outlet_id"], "movement_date": adj["adjustment_date"],
-            "movement_type": "adjustment",
-            "qty": delta, "unit": ln.get("unit"),
-            "unit_cost": ln.get("unit_cost", 0),
-            "total_cost": ln.get("total_cost", 0),
-            "ref_type": "adjustment", "ref_id": adj["id"],
-            "created_at": _now(), "updated_at": _now(), "deleted_at": None,
-            "created_by": user["id"],
-        })
-        movement_ids.append(mov_id)
-    je = await journal_service.post_for_adjustment(adj, user_id=user["id"])
-    await db.adjustments.update_one(
-        {"id": adj["id"]},
-        {"$set": {"status": "approved", "approved_by": user["id"],
-                 "approved_at": _now(),
-                 "movement_ids": movement_ids,
-                 "journal_entry_id": je["id"], "updated_at": _now()}},
-    )
+    done: dict = {}
+    try:
+        async with claimed("adjustments", adj["id"], "approved", "posting", "approved", done_fields=done,
+                           extra_filter={"journal_entry_id": None, "posted_at": None},
+                           message="Penyesuaian sedang/sudah diposting — muat ulang halaman") as cur:
+            async def _write():
+                movs = await inv_val.record_movements([{
+                    "item_id": ln["item_id"], "item_name": ln.get("item_name"), "outlet_id": cur["outlet_id"],
+                    "movement_date": cur["adjustment_date"], "movement_type": MT.ADJUSTMENT,
+                    "qty": float(ln.get("qty_delta", 0) or 0), "unit": ln.get("unit"), "reason": cur.get("reason"),
+                    "ref_type": "adjustment", "ref_id": cur["id"], "created_by": user["id"]} for ln in cur["lines"]])
+                by_item = iter(movs)
+                lines = []
+                for ln in cur["lines"]:
+                    if abs(float(ln.get("qty_delta", 0) or 0)) <= EPS:
+                        lines.append(ln)
+                        continue
+                    m = next(by_item)
+                    lines.append({**ln, "unit_cost": m["unit_cost"], "total_cost": m["total_cost"]})
+                gain = round(sum(ln["total_cost"] for ln in lines if ln.get("total_cost", 0) > 0), 2)
+                loss = round(-sum(ln["total_cost"] for ln in lines if ln.get("total_cost", 0) < 0), 2)
+                posted = {**cur, "lines": lines, "gain_value": gain, "loss_value": loss,
+                          "net_value": round(gain - loss, 2)}
+                try:
+                    je = await journal_service.post_for_adjustment(posted, user_id=user["id"])
+                except BaseException:
+                    if not tx_active():
+                        await inv_val.reverse_movements(ids=[m["id"] for m in movs], hard=True)
+                    raise
+                await inv_val.link_journal([m["id"] for m in movs], (je or {}).get("id"))
+                return movs, posted, je
+            movs, posted, je = await run_in_transaction(_write)
+            done.update({"approved_by": cur.get("approved_by") or user["id"], "approved_at": cur.get("approved_at") or _now(),
+                         "movement_ids": [m["id"] for m in movs], "lines": posted["lines"],
+                         "gain_value": posted["gain_value"], "loss_value": posted["loss_value"],
+                         "net_value": posted["net_value"], "posted_value": round(posted["gain_value"] + posted["loss_value"], 2),
+                         "journal_entry_id": (je or {}).get("id"), "posted_at": _now()})
+    except ConflictError:
+        cur = await db.adjustments.find_one({"id": adj["id"]})
+        if cur and cur.get("posted_at"):
+            return cur  # klik ganda/persetujuan paralel: sudah diposting oleh permintaan lain
+        raise
     return await db.adjustments.find_one({"id": adj["id"]})
 
 
@@ -565,14 +681,13 @@ async def get_opname(id_: str) -> dict:
 
 
 async def start_opname(payload: dict, *, user: dict) -> dict:
-    from core.exceptions import require_fields
     require_fields(payload, "outlet_id")
     db = get_db()
     outlet_id = payload["outlet_id"]
     today = _biz_today()
     period = payload.get("period") or today[:7]
     # Snapshot system stock for this outlet
-    rows, _ = await stock_balance(outlet_id=outlet_id, per_page=10000)
+    rows, _ = await stock_balance(outlet_id=outlet_id, per_page=10 ** 7)
     lines = []
     for r in rows:
         if not r["item_id"]:
@@ -581,7 +696,7 @@ async def start_opname(payload: dict, *, user: dict) -> dict:
             "item_id": r["item_id"], "item_name": r.get("item_name"),
             "system_qty": r["qty"], "counted_qty": None,
             "variance": 0, "unit": r.get("unit"),
-            "unit_cost": r.get("last_unit_cost", 0),
+            "unit_cost": r.get("avg_cost") or 0,
             "variance_value": 0, "notes": None, "counted_at": None,
         })
     doc_no = await next_doc_no("OPN")
@@ -607,43 +722,65 @@ async def start_opname(payload: dict, *, user: dict) -> dict:
     return serialize(doc)
 
 
+def _counted(upd: dict) -> Optional[float]:
+    """L-39 / A2-12 (E-44): hitungan fisik wajib angka ≥ 0 (dulu −5 diterima → selisih palsu & jurnal HPP)."""
+    v = upd.get("counted_qty")
+    if v is None or v == "":
+        return None
+    try:
+        q = float(v)
+    except (TypeError, ValueError):
+        raise ValidationError("Hitungan fisik harus angka", field="counted_qty")
+    if q != q or q < 0:
+        raise ValidationError("Hitungan fisik tidak boleh negatif", field="counted_qty")
+    return q
+
+
 async def update_opname_lines(id_: str, lines: list[dict], *, user: dict) -> dict:
     db = get_db()
+    if not isinstance(lines, list):
+        raise ValidationError("lines harus berupa daftar", field="lines")
+    counted_in = [_counted(u) if isinstance(u, dict) else None for u in lines]  # validasi dulu, sebelum menulis
     sess = await db.opname_sessions.find_one({"id": id_, "deleted_at": None})
     if not sess:
         raise NotFoundError("Opname")
     if sess["status"] != "in_progress":
-        raise ValidationError(f"Status: {sess['status']}")
-    # Merge updates by item_id
+        raise ConflictError(f"Status: {sess['status']}")
     by_item = {ln["item_id"]: ln for ln in sess["lines"]}
-    for upd in lines:
-        if upd.get("item_id") and upd["item_id"] not in by_item:
-            it = await db.items.find_one({"id": upd["item_id"], "deleted_at": None})
-            if it:
-                by_item[upd["item_id"]] = {
-                    "item_id": it["id"], "item_name": it.get("name"), "system_qty": 0.0,
-                    "counted_qty": None, "variance": 0, "unit": it.get("unit"),
-                    "unit_cost": float(it.get("last_cost") or it.get("cost") or 0),
-                    "variance_value": 0, "notes": None, "counted_at": None,
-                }
-        if upd["item_id"] in by_item:
-            cur = by_item[upd["item_id"]]
-            counted = upd.get("counted_qty")
-            if counted is not None:
-                cur["counted_qty"] = float(counted)
-                cur["variance"] = cur["counted_qty"] - float(cur["system_qty"])
-                cur["variance_value"] = round(cur["variance"] * float(cur.get("unit_cost", 0)), 2)
-                cur["counted_at"] = _now()
-            if "notes" in upd:
-                cur["notes"] = upd["notes"]
+    new_ids = [u.get("item_id") for u in lines if isinstance(u, dict) and u.get("item_id") and u["item_id"] not in by_item]
+    items = {d["id"]: d async for d in db.items.find({"id": {"$in": new_ids}, "deleted_at": None},
+                                                    {"_id": 0, "id": 1, "name": 1, "unit_default": 1})} if new_ids else {}
+    for upd, counted in zip(lines, counted_in):
+        if not isinstance(upd, dict) or not upd.get("item_id"):
+            continue
+        if upd["item_id"] not in by_item:
+            it = items.get(upd["item_id"])
+            if not it:
+                continue
+            by_item[upd["item_id"]] = {
+                "item_id": it["id"], "item_name": it.get("name"), "system_qty": 0.0,
+                "counted_qty": None, "variance": 0, "unit": it.get("unit_default"),
+                "unit_cost": await inv_val.unit_cost(sess["outlet_id"], it["id"]),
+                "variance_value": 0, "notes": None, "counted_at": None,
+            }
+        cur = by_item[upd["item_id"]]
+        if counted is not None:
+            cur["counted_qty"] = counted
+            cur["variance"] = cur["counted_qty"] - float(cur["system_qty"])
+            cur["variance_value"] = round(cur["variance"] * float(cur.get("unit_cost") or 0), 2)
+            cur["counted_at"] = _now()
+        if "notes" in upd:
+            cur["notes"] = upd["notes"]
     new_lines = list(by_item.values())
     counted = sum(1 for ln in new_lines if ln.get("counted_qty") is not None)
     total_var_value = round(sum(ln.get("variance_value", 0) for ln in new_lines), 2)
-    await db.opname_sessions.update_one(
-        {"id": id_},
+    res = await db.opname_sessions.update_one(
+        {"id": id_, "status": "in_progress", "deleted_at": None},   # A2-12: tidak menimpa sesi yang sudah disubmit
         {"$set": {"lines": new_lines, "counted_items": counted,
-                 "total_variance_value": total_var_value, "updated_at": _now()}},
+                  "total_variance_value": total_var_value, "updated_at": _now()}},
     )
+    if not res.matched_count:
+        raise ConflictError("Sesi opname sudah disubmit/berubah — muat ulang halaman")
     return serialize(await db.opname_sessions.find_one({"id": id_}))
 
 
@@ -653,51 +790,58 @@ async def submit_opname(id_: str, *, user: dict) -> dict:
     if not sess:
         raise NotFoundError("Opname")
     if sess["status"] != "in_progress":
-        raise ValidationError(f"Status: {sess['status']}")
+        raise ConflictError(f"Status: {sess['status']}")
     from services._period import derive_period_from_date, assert_period_unlocked
     p = derive_period_from_date(sess["opname_date"])
     if p:
         await assert_period_unlocked(p, action="submit stock opname")
-    # P0-10: variance vs CURRENT on-hand at submit (movements during counting are already in stock)
-    lines = []
-    for ln in sess["lines"]:
-        ln = dict(ln)
-        if ln.get("counted_qty") is not None:
-            ln["system_qty_at_submit"] = await _on_hand_qty(db, sess["outlet_id"], ln["item_id"])
-            ln["variance"] = round(float(ln["counted_qty"]) - ln["system_qty_at_submit"], 4)
-            ln["variance_value"] = round(ln["variance"] * float(ln.get("unit_cost", 0) or 0), 2)
-        lines.append(ln)
-    sess["lines"] = lines
-    sess["total_variance_value"] = round(sum(ln.get("variance_value", 0) or 0 for ln in lines), 2)
-    # JE first (idempotent per opname id) → then claim status atomically → then movements
-    je = await journal_service.post_for_opname(sess, user_id=user["id"])
-    res = await db.opname_sessions.update_one(
-        {"id": id_, "status": "in_progress"},
-        {"$set": {"status": "submitted", "submitted_at": _now(), "submitted_by": user["id"],
-                  "lines": lines, "total_variance_value": sess["total_variance_value"],
-                  "journal_entry_id": (je["id"] if je else None), "updated_at": _now()}},
-    )
-    if res.modified_count == 0:
-        raise ValidationError("Opname sudah disubmit oleh proses lain")
-    movements = []
-    for ln in lines:
-        if ln.get("counted_qty") is None or abs(ln.get("variance", 0)) < 0.001:
-            continue
-        movements.append({
-            "id": str(uuid.uuid4()), "item_id": ln["item_id"],
-            "item_name": ln.get("item_name"),
-            "outlet_id": sess["outlet_id"],
-            "movement_date": sess["opname_date"],
-            "movement_type": "opname_diff",
-            "qty": ln["variance"], "unit": ln.get("unit"),
-            "unit_cost": ln.get("unit_cost", 0),
-            "total_cost": ln.get("variance_value", 0),
-            "ref_type": "opname", "ref_id": id_,
-            "created_at": _now(), "updated_at": _now(), "deleted_at": None,
-            "created_by": user["id"],
-        })
-    if movements:
-        await db.inventory_movements.insert_many(movements)
-    await db.opname_sessions.update_one({"id": id_}, {"$set": {"movement_ids": [m["id"] for m in movements]}})
+    counted_ids = [ln["item_id"] for ln in sess["lines"] if ln.get("counted_qty") is not None]
+    async with stock_lock(db, sess["outlet_id"], counted_ids):
+        done: dict = {}
+        async with claimed("opname_sessions", id_, "in_progress", "submitting", "submitted", done_fields=done,
+                           message="Opname sudah disubmit oleh proses lain") as cur:
+            # P0-10: variance vs CURRENT on-hand at submit (movements during counting are already in stock)
+            lines = []
+            for ln in cur["lines"]:
+                ln = dict(ln)
+                if ln.get("counted_qty") is not None:
+                    ln["system_qty_at_submit"] = await _on_hand_qty(db, cur["outlet_id"], ln["item_id"])
+                    ln["variance"] = round(float(ln["counted_qty"]) - ln["system_qty_at_submit"], 4)
+                lines.append(ln)
+
+            async def _write():
+                diffs = [ln for ln in lines if ln.get("counted_qty") is not None and abs(ln.get("variance", 0)) >= 0.001]
+                movs = await inv_val.record_movements([{
+                    "item_id": ln["item_id"], "item_name": ln.get("item_name"), "outlet_id": cur["outlet_id"],
+                    "movement_date": cur["opname_date"], "movement_type": MT.OPNAME_DIFF, "qty": ln["variance"],
+                    "unit": ln.get("unit"), "ref_type": "opname", "ref_id": id_, "created_by": user["id"]}
+                    for ln in diffs])
+                by_id = {ln["item_id"]: m for ln, m in zip(diffs, movs)}
+                out_lines = []
+                for ln in lines:
+                    m = by_id.get(ln["item_id"])
+                    if m:
+                        ln = {**ln, "unit_cost": m["unit_cost"], "variance_value": m["total_cost"]}
+                    elif ln.get("counted_qty") is not None:
+                        ln = {**ln, "variance_value": 0.0}
+                    out_lines.append(ln)
+                gain = round(sum(ln.get("variance_value", 0) or 0 for ln in out_lines if (ln.get("variance_value") or 0) > 0), 2)
+                loss = round(-sum(ln.get("variance_value", 0) or 0 for ln in out_lines if (ln.get("variance_value") or 0) < 0), 2)
+                posted = {**cur, "lines": out_lines, "total_variance_value": round(gain - loss, 2),
+                          "variance_gain_value": gain, "variance_loss_value": loss}
+                try:
+                    je = await journal_service.post_for_opname(posted, user_id=user["id"])
+                except BaseException:
+                    if not tx_active():
+                        await inv_val.reverse_movements(ids=[m["id"] for m in movs], hard=True)
+                    raise
+                await inv_val.link_journal([m["id"] for m in movs], (je or {}).get("id"))
+                return movs, posted, je
+            movs, posted, je = await run_in_transaction(_write)
+            done.update({"submitted_at": _now(), "submitted_by": user["id"], "lines": posted["lines"],
+                         "total_variance_value": posted["total_variance_value"],
+                         "variance_gain_value": posted["variance_gain_value"],
+                         "variance_loss_value": posted["variance_loss_value"],
+                         "journal_entry_id": (je or {}).get("id"), "movement_ids": [m["id"] for m in movs]})
     await audit_log(user_id=user["id"], entity_type="opname", entity_id=id_, action="submit")
     return serialize(await db.opname_sessions.find_one({"id": id_}))

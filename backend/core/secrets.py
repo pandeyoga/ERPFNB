@@ -37,29 +37,46 @@ def _default_key_file() -> Path:
 _fernet: Optional[Fernet] = None
 
 
-def _resolve_key_bytes() -> bytes:
-    """Load or generate the encryption key. Returns 32-byte url-safe base64."""
+class SecretsKeyError(RuntimeError):
+    """Kunci enkripsi tidak valid/hilang — aplikasi harus berhenti, bukan diam-diam membuat kunci baru."""
+
+
+def _key_file() -> Path:
+    return Path(os.environ.get("SECRETS_KEY_FILE") or _default_key_file())
+
+
+def has_configured_key() -> bool:
+    """True bila ada sumber kunci (env atau berkas) — tanpa membuat kunci baru."""
+    return bool((os.environ.get("SECRETS_ENCRYPTION_KEY") or "").strip()) or _key_file().exists()
+
+
+def _resolve_key_bytes(*, allow_generate: bool = True) -> bytes:
+    """Load or generate the encryption key. Returns 32-byte url-safe base64.
+
+    S-18 / A3-22 (audit data 2026-12-12): kunci env yang tidak valid atau berkas kunci yang rusak = GAGAL KERAS
+    (`SecretsKeyError`). Dulu diam-diam jatuh ke berkas / membuat kunci baru sehingga semua rahasia tersimpan
+    (API key integrasi) tidak bisa dibuka lagi tanpa jejak. Kunci baru hanya dibuat bila memang belum ada sumber kunci
+    sama sekali (instalasi baru) — `check_key_on_startup` mencegahnya bila DB sudah berisi ciphertext.
+    """
     env_key = (os.environ.get("SECRETS_ENCRYPTION_KEY") or "").strip()
     if env_key:
         try:
-            # Validate format (Fernet will throw if not exact)
-            Fernet(env_key.encode())
-            return env_key.encode()
+            Fernet(env_key.encode())  # Validate format (Fernet will throw if not exact)
         except Exception as e:  # noqa: BLE001
-            logger.warning(
-                "SECRETS_ENCRYPTION_KEY is set but invalid (%s); falling back to file-based key",
-                e,
-            )
-    key_file = Path(os.environ.get("SECRETS_KEY_FILE") or _default_key_file())
+            raise SecretsKeyError(f"SECRETS_ENCRYPTION_KEY tidak valid ({e}) — perbaiki .env (32 byte base64 url-safe)") from e
+        return env_key.encode()
+    key_file = _key_file()
     if key_file.exists():
+        data = key_file.read_bytes().strip()
         try:
-            data = key_file.read_bytes().strip()
             Fernet(data)  # validate
-            return data
         except Exception as e:  # noqa: BLE001
-            logger.warning("Existing key file invalid (%s); regenerating", e)
+            raise SecretsKeyError(f"Berkas kunci enkripsi {key_file} rusak ({e}) — pulihkan dari cadangan") from e
+        return data
+    if not allow_generate:
+        raise SecretsKeyError("Kunci enkripsi (SECRETS_ENCRYPTION_KEY / berkas .app_secret) tidak ditemukan")
 
-    # Generate fresh key and persist
+    # Generate fresh key and persist (instalasi baru)
     new_key = Fernet.generate_key()
     try:
         key_file.parent.mkdir(parents=True, exist_ok=True)
@@ -68,7 +85,7 @@ def _resolve_key_bytes() -> bytes:
             os.chmod(key_file, 0o600)
         except Exception:  # noqa: BLE001
             pass
-        logger.info("Generated new secrets encryption key at %s", key_file)
+        logger.warning("Generated new secrets encryption key at %s — simpan salinannya (tidak ikut backup DB)", key_file)
     except Exception:  # noqa: BLE001
         logger.exception(
             "Could not persist encryption key to %s; it will only live for this process and "
@@ -76,6 +93,28 @@ def _resolve_key_bytes() -> bytes:
             key_file,
         )
     return new_key
+
+
+async def check_key_on_startup() -> None:
+    """Gagal start bila DB sudah berisi rahasia terenkripsi tetapi sumber kunci hilang (S-18 / A3-22).
+
+    Membuat kunci baru pada kondisi itu membuat seluruh rahasia lama tak terbaca secara permanen. Kunci ada tetapi
+    tidak cocok (dirotasi tanpa migrasi) → galat log keras, aplikasi tetap jalan (rahasia diisi ulang di Admin).
+    """
+    from core.db import get_db
+    from utils.mongo_regex import prefix_match
+    sample = await get_db().system_settings.find_one({"value": prefix_match(PREFIX)}, {"_id": 0, "value": 1})
+    if sample and not has_configured_key():
+        raise SecretsKeyError(
+            "system_settings berisi rahasia terenkripsi tetapi SECRETS_ENCRYPTION_KEY / berkas .app_secret tidak ada. "
+            "Pulihkan kunci lama (lihat docs/DEPLOY.md) — kunci baru TIDAK dibuat otomatis.")
+    fernet = _get_fernet()   # memvalidasi env/berkas (SecretsKeyError bila rusak); instalasi baru → kunci dibuat
+    if sample:
+        try:
+            fernet.decrypt(sample["value"][len(PREFIX):].encode("ascii"))
+        except InvalidToken:
+            logger.error("SECRETS_ENCRYPTION_KEY tidak cocok dengan rahasia tersimpan — isi ulang rahasia di "
+                         "Admin › Integrations atau pulihkan kunci lama")
 
 
 def _get_fernet() -> Fernet:

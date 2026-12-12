@@ -94,6 +94,9 @@ _ALL: tuple[Coll, ...] = (
     Coll("sales_lines", "sales", "outlet", owners=("routers/menu_master.py", "services/smart_import/")),
     Coll("daily_close_records", "sales", "outlet", owners=("services/daily_close_service.py",)),
     Coll("petty_cash_transactions", "sales", "outlet", owners=("services/outlet_service.py",)),
+    # L-29 (audit 2026-12-12): saldo kas kecil per toko untuk `$inc` bersyarat (anti-overdraw paralel). Turunan dari
+    # Σ petty_cash_transactions posted — dibuat malas oleh outlet_service bila belum ada.
+    Coll("petty_cash_balances", "sales", "outlet", owners=("services/outlet_service.py",)),
     Coll("urgent_purchases", "sales", "outlet", owners=("services/outlet_service.py",)),
     Coll("foc_entries", "sales", "outlet", owners=("services/_hr/",)),
     Coll("vouchers", "sales", "outlet", owners=("services/_hr/",)),
@@ -117,8 +120,11 @@ _ALL: tuple[Coll, ...] = (
     Coll("purchase_history", "procurement", "procurement", owners=("services/smart_import/",)),
     Coll("pricelist_analyses", "procurement", "procurement", owners=("services/ai_purchasing/",)),
     # ── inventory ───────────────────────────────────────────────────────────────────────────────────────────
-    Coll("inventory_movements", "inventory", "inventory", owners=("services/credit_note_service.py", "services/inventory_service.py", "services/procurement_service.py", "services/smart_import/")),
-    Coll("transfers", "inventory", "inventory", owners=("services/inventory_service.py",)),
+    Coll("inventory_movements", "inventory", "inventory", owners=("services/_inventory/", "services/credit_note_service.py", "services/inventory_service.py", "services/procurement_service.py", "services/smart_import/"),
+         note="Tulis HANYA lewat services/_inventory/valuation.record_movements/reverse_movements (nilai rata-rata bergerak, satuan dasar)."),
+    Coll("inventory_cost_balances", "inventory", "inventory", owners=("services/_inventory/",),
+         note="Saldo biaya rata-rata tertimbang bergerak per (toko, item); turunan inventory_movements (rebuild_balances)."),
+    Coll("transfers", "inventory", "inventory", owners=("services/_inventory/", "services/inventory_service.py")),
     Coll("adjustments", "inventory", "inventory", owners=("services/inventory_service.py",)),
     Coll("opname_sessions", "inventory", "inventory", owners=("services/inventory_service.py", "services/smart_import/")),
     Coll("stock_locks", "inventory", "inventory", owners=("services/inventory_service.py",)),
@@ -153,6 +159,11 @@ _ALL: tuple[Coll, ...] = (
     Coll("asset_events", "finance", "finance", owners=("services/fixed_asset_service.py",)),
     Coll("withholding_transactions", "finance", "finance", owners=("services/tax_service.py",)),
     Coll("efaktur_export_jobs", "finance", "finance", owners=("services/efaktur_service.py",)),
+    # P1-1 (L-14): Faktur Pajak keluaran per dokumen (rujukan FK, NSFP dari Coretax, status draft→exported→approved)
+    Coll("tax_invoices", "finance", "finance", owners=("services/efaktur_service.py",)),
+    Coll("invariant_runs", "finance", "finance", owners=("services/data_invariants.py",),
+         retention=Retention("ran_at", 400, action="delete"),
+         note="Hasil job data_invariants: TB, AR/AP/persediaan/aset vs GL, JE seimbang (audit P1-9 / L-25, L-44)."),
     Coll("ebupot_export_jobs", "finance", "finance", owners=("services/ebupot_service.py",)),
     # ── hr ──────────────────────────────────────────────────────────────────────────────────────────────────
     Coll("payroll_cycles", "hr", "employees", owners=("services/_hr_payroll/",)),
@@ -167,7 +178,10 @@ _ALL: tuple[Coll, ...] = (
     Coll("overtime_requests", "hr", "employees", owners=("services/self_service.py",)),
     Coll("reimbursements", "hr", "employees", owners=("services/cash_bank_service.py", "services/self_service.py")),
     Coll("job_listings", "hr", "employees", owners=("routers/_admin_cms/", "routers/hr.py", "services/job_listing_service.py")),
-    Coll("job_applications", "hr", "employees", owners=("routers/hr.py", "services/job_application_service.py")),
+    # S-20 / R3-14: data pelamar (PII publik) tidak disimpan selamanya — 365 hari sejak melamar, lalu dihapus
+    # (RETENTION_JOB_APPLICATIONS_DAYS; durasi final perlu dikonfirmasi konsultan UU PDP, KP-23).
+    Coll("job_applications", "hr", "employees", owners=("routers/hr.py", "services/job_application_service.py"),
+         retention=Retention("applied_at", 365, action="delete")),
     # ── crm ─────────────────────────────────────────────────────────────────────────────────────────────────
     Coll("customers", "crm", "crm", owners=("routers/loyalty.py", "services/_reservation/", "services/admin_loyalty_service.py", "services/customer_service.py")),
     Coll("loyalty_transactions", "crm", "crm", owners=("services/loyalty_service.py",)),
@@ -187,7 +201,8 @@ _ALL: tuple[Coll, ...] = (
     Coll("media_library", "web", "cms", owners=("routers/_cms_advanced/",)),
     Coll("seo_settings", "web", "cms", owners=("routers/seo.py",)),
     Coll("content_versions", "web", "cms", owners=("routers/_cms_advanced/",)),
-    Coll("content_analytics_daily", "web", "cms", owners=("routers/_cms_advanced/", "routers/public_content.py")),
+    Coll("content_analytics_daily", "web", "cms", owners=("routers/_cms_advanced/", "routers/public_content.py"),
+         retention=Retention("date", 400, action="delete")),  # S-17 / R3-11: agregat analitik publik
     Coll("cms_workflow_history", "web", "cms", owners=("routers/_cms_advanced/",)),
     # ── ai ──────────────────────────────────────────────────────────────────────────────────────────────────
     Coll("ai_actions", "ai", "ai", owners=("services/ai/",)),
@@ -225,9 +240,15 @@ _ALL: tuple[Coll, ...] = (
     Coll("refresh_tokens", "system", "system", shared=True),
     Coll("scheduler_runs", "system", "system", shared=True, retention=Retention("ran_at", 60)),
     Coll("scheduler_locks", "system", "system", status="cache", shared=True),
+    Coll("outbox", "system", "system", owners=("core/outbox.py",), retention=Retention("done_at", 30, action="delete"),
+         note="Transactional outbox: efek samping dicatat atomik bersama tulisan bisnis, dikirim job outbox_dispatch "
+              "(core/outbox.py; audit P1-13 / L-33). Retensi hanya entri `done` (punya done_at); pending/dead disimpan."),
     Coll("idempotency_keys", "system", "system", shared=True, retention=Retention("created_at", 2, action="delete"),
          note="Kunci Idempotency-Key POST uang (core/idempotency.py; audit P0-15/L-09)."),
     Coll("digest_subscriptions", "system", "system", shared=True),
+    Coll("telegram_webhook_updates", "system", "system", status="cache", owners=("routers/telegram.py",),
+         retention=Retention("created_at", 7, action="delete"),
+         note="update_id Telegram yang sudah diproses (dedup retry webhook; S-18 / E-70)."),
     Coll("digest_logs", "system", "system", shared=True),
     Coll("report_schedules", "system", "system", shared=True),
     Coll("report_schedule_runs", "system", "system", shared=True),
@@ -253,21 +274,40 @@ LEGAL_HOLD: dict[str, str] = {
         "journal_entries", "accounting_periods", "ap_ledgers", "payment_requests", "payment_runs", "ar_invoices",
         "ar_receipts", "credit_notes", "cash_vouchers", "fund_transfers", "recurring_journals", "bank_recon_sessions",
         "cash_balance_snapshots", "fixed_assets", "depreciation_entries", "asset_events", "budgets")},
-    **{n: _H_TAX for n in ("withholding_transactions", "efaktur_export_jobs", "ebupot_export_jobs")},
+    **{n: _H_TAX for n in ("withholding_transactions", "efaktur_export_jobs", "ebupot_export_jobs", "tax_invoices")},
     **{n: _H_HR for n in ("payroll_cycles", "salary_masters", "service_charge_periods", "incentive_runs",
                           "employee_advances", "reimbursements")},
     **{n: _H_PROC for n in ("purchase_orders", "goods_receipts")},
-    **{n: _H_INV for n in ("inventory_movements", "transfers", "adjustments", "opname_sessions")},
+    **{n: _H_INV for n in ("inventory_movements", "inventory_cost_balances", "transfers", "adjustments",
+                           "opname_sessions")},
     **{n: _H_SALES for n in ("daily_sales", "sales_transactions", "daily_close_records", "petty_cash_transactions",
-                             "reservations")},
+                             "petty_cash_balances", "reservations")},
     "audit_log": _H_AUDIT,
 }
 _ALL = tuple(replace(c, legal_hold=LEGAL_HOLD[c.name]) if c.name in LEGAL_HOLD else c for c in _ALL)
 
 COLLECTIONS: dict[str, Coll] = {c.name: c for c in _ALL}
 ARCHIVE_SUFFIX = "_archive"  # salinan arsip dari services/archival_service.py
-# Kebijakan retensi per koleksi (urutan = urutan job `data_retention`).
+
+# ── Arsip retensi `<koleksi>_archive` (S-20 / A3-18 / E-58, audit 12 Des 2026) ────────────────────────────────────
+# Dulu arsip tidak terdaftar & tanpa retensi (log, notifikasi, audit disimpan selamanya). Setiap koleksi ber-aksi
+# `archive` kini punya entri arsip terdaftar dengan retensi AKHIR (hapus), dihitung dari field umur yang sama (umur sejak
+# peristiwa, bukan sejak diarsip). Override: env RETENTION_<KOLEKSI>_ARCHIVE_DAYS. Arsip jejak audit tetap ber-legal
+# hold (tidak bisa dihapus manual lewat Data Management) — 10 tahun mengikuti masa simpan pembukuan (perlu dikonfirmasi
+# konsultan). Entri arsip TIDAK masuk COLLECTIONS (bukan koleksi kerja: tanpa index id, ikut backup lewat
+# `backup_service.restorable`), tetapi `get()`/`is_registered()`/RETENTION mengenalnya.
+_ARCHIVE_FINAL_DAYS = {"audit_log": 3650}
+ARCHIVE_DEFAULT_DAYS = 365
+ARCHIVES: dict[str, Coll] = {
+    c.name + ARCHIVE_SUFFIX: Coll(
+        c.name + ARCHIVE_SUFFIX, c.domain, c.backup, shared=c.shared, owners=("services/archival_service.py",),
+        note=f"Arsip retensi {c.name} (services/archival_service.py)", legal_hold=c.legal_hold,
+        retention=Retention(c.retention.age_field, _ARCHIVE_FINAL_DAYS.get(c.name, ARCHIVE_DEFAULT_DAYS), action="delete"))
+    for c in _ALL if c.retention and c.retention.action == "archive"
+}
+# Kebijakan retensi per koleksi (urutan = urutan job `data_retention`; arsip setelah sumbernya).
 RETENTION: dict[str, Retention] = {c.name: c.retention for c in _ALL if c.retention}
+RETENTION.update({name: a.retention for name, a in ARCHIVES.items()})
 
 
 def retention_env(name: str) -> str:
@@ -276,7 +316,7 @@ def retention_env(name: str) -> str:
 
 
 def get(name: str) -> Coll | None:
-    return COLLECTIONS.get(name)
+    return COLLECTIONS.get(name) or ARCHIVES.get(name)
 
 
 def is_registered(name: str) -> bool:

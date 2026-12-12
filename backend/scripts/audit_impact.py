@@ -1100,42 +1100,72 @@ def q_e20(c: Ctx) -> R:
 
 
 # ── E-21 nilai stok vs GL ───────────────────────────────────────────────────────────────────────────────────────
-@query("E-21", "Nilai stok (qty × biaya mutasi terakhir, seperti laporan) vs saldo GL persediaan", asal=["A2-03", "B-04"],
-       koleksi=["inventory_movements", "journal_entries", "system_settings"],
-       biaya="BERAT: sort+group seluruh inventory_movements dan $unwind seluruh journal_entries", heavy=True)
+# Nilai mutasi seperti aplikasi (services/_inventory/valuation.VALUE_EXPR): total_cost bertanda; data lama tanpa
+# total_cost → qty × unit_cost.
+_MV_VALUE = {"$convert": {"input": {"$ifNull": ["$total_cost", {"$multiply": [NUM("qty"), NUM("unit_cost")]}]},
+                          "to": "double", "onError": 0, "onNull": 0}}
+
+
+@query("E-21", "Nilai stok rata-rata tertimbang bergerak (Σ nilai mutasi, = laporan) vs saldo GL persediaan + saldo biaya",
+       asal=["A2-03", "B-04", "L-15"], koleksi=["inventory_movements", "inventory_cost_balances", "journal_entries",
+                                                "system_settings"],
+       biaya="BERAT: group seluruh inventory_movements dan $unwind seluruh journal_entries", heavy=True)
 def q_e21(c: Ctx) -> R:
+    """Sesudah P1-3 (L-15) laporan/valuasi/matrix/Excel/eksekutif memakai SATU fungsi: nilai = Σ total_cost per
+    (item, toko) = qty × rata-rata tertimbang bergerak; posisi qty ≤ 0 tidak bernilai di laporan. Nominal = nilai laporan −
+    saldo GL persediaan. Rincian: nilai cara lama (qty × biaya mutasi terakhir) sebagai pembanding, dan saldo biaya
+    `inventory_cost_balances` yang menyimpang dari buku besar mutasi (harus 0; dipulihkan migrasi startup)."""
     if not c.has("inventory_movements"):
         return R(status="tidak_berlaku", catatan="inventory_movements tidak ada")
-    rows = c.agg("inventory_movements", [
+    pos = c.agg("inventory_movements", [
         {"$match": {"deleted_at": None}},
         {"$sort": {"movement_date": 1, "created_at": 1}},
         {"$group": {"_id": {"i": "$item_id", "o": "$outlet_id"}, "qty": {"$sum": NUM("qty")},
-                    "cost": {"$last": NUM("unit_cost")}}},
-        {"$group": {"_id": None, "n": {"$sum": 1},
-                    "nilai": {"$sum": {"$cond": [{"$gt": ["$qty", 0]}, {"$multiply": ["$qty", "$cost"]}, 0]}},
-                    "negatif": {"$sum": {"$cond": [{"$lt": ["$qty", 0]}, 1, 0]}},
-                    "nilai_negatif": {"$sum": {"$cond": [{"$lt": ["$qty", 0]}, {"$multiply": ["$qty", "$cost"]}, 0]}},
-                    "biaya_nol": {"$sum": {"$cond": [{"$and": [{"$gt": ["$qty", 0]}, {"$lte": ["$cost", 0]}]}, 1, 0]}}}}])
-    r = rows[0] if rows else {"n": 0, "nilai": 0, "negatif": 0, "nilai_negatif": 0, "biaya_nol": 0}
+                    "val": {"$sum": _MV_VALUE}, "cost": {"$last": NUM("unit_cost")}}}])
+    n = neg = zero = 0
+    nilai = nilai_neg = nilai_buku = nilai_lama = 0.0
+    ledger: dict[str, tuple[float, float]] = {}
+    for p in pos:
+        q, v, last = float(p.get("qty") or 0), float(p.get("val") or 0), float(p.get("cost") or 0)
+        n += 1
+        nilai_buku += v
+        ledger[f"{p['_id'].get('o')}:{p['_id'].get('i')}"] = (q, v)
+        if q > 1e-9:
+            nilai += v
+            nilai_lama += q * last
+            if v <= 0:
+                zero += 1
+        elif q < -1e-9:
+            neg += 1
+            nilai_neg += v
+    drift = drift_nom = 0
+    if c.has("inventory_cost_balances"):
+        for b in c.agg("inventory_cost_balances", [{"$group": {"_id": "$id", "q": {"$sum": NUM("qty")}, "v": {"$sum": NUM("value")}}}]):
+            lq, lv = ledger.get(str(b["_id"]), (0.0, 0.0))
+            if abs(float(b.get("q") or 0) - lq) > 1e-6 or abs(float(b.get("v") or 0) - lv) > 0.01:
+                drift += 1
+                drift_nom += abs(float(b.get("v") or 0) - lv)
+    rinci = {"posisi_item_outlet": n, "nilai_laporan_aplikasi": r2(nilai), "nilai_buku_besar_stok_semua_posisi": r2(nilai_buku),
+             "nilai_cara_lama_biaya_terakhir": r2(nilai_lama), "posisi_qty_negatif": neg, "nilai_posisi_negatif": r2(nilai_neg),
+             "posisi_qty_positif_biaya_nol": zero, "saldo_biaya_menyimpang": drift, "nilai_saldo_biaya_menyimpang": r2(drift_nom)}
     gl, ids = c.gl_net("inventory", prefix=True)
     if gl is None:
-        return R(jumlah=int(r["negatif"]), nominal=None, status="ok",
-                 catatan="Pemetaan GL 'inventory' tidak terbaca → tidak ada pembanding GL.",
-                 rincian={"posisi_item_outlet": int(r["n"]), "nilai_laporan_aplikasi": r2(r["nilai"]),
-                          "posisi_qty_negatif": int(r["negatif"]), "posisi_qty_positif_biaya_nol": int(r["biaya_nol"])})
-    diff = float(r["nilai"]) - gl
-    return R(jumlah=int(r["negatif"]) + int(r["biaya_nol"]), nominal=r2(diff),
-             catatan="Nominal = nilai stok versi laporan − saldo Dr GL akun persediaan (positif = laporan > GL). Jumlah = "
-                     "posisi stok bermasalah (qty negatif atau biaya 0).",
-             rincian={"posisi_item_outlet": int(r["n"]), "nilai_laporan_aplikasi": r2(r["nilai"]), "saldo_gl_persediaan": r2(gl),
-                      "akun_persediaan_dipetakan": len(ids), "posisi_qty_negatif": int(r["negatif"]),
-                      "nilai_posisi_negatif": r2(r["nilai_negatif"]), "posisi_qty_positif_biaya_nol": int(r["biaya_nol"])})
+        return R(jumlah=neg, nominal=None, status="ok",
+                 catatan="Pemetaan GL 'inventory' tidak terbaca → tidak ada pembanding GL.", rincian=rinci)
+    return R(jumlah=neg + zero + drift, nominal=r2(nilai - gl),
+             catatan="Nominal = nilai stok laporan (rata-rata tertimbang bergerak, Σ total_cost posisi qty > 0) − saldo Dr GL "
+                     "akun persediaan (positif = laporan > GL). Jumlah = posisi bermasalah (qty negatif, qty positif bernilai "
+                     "≤ 0) + saldo biaya yang menyimpang dari buku besar mutasi.",
+             rincian={**rinci, "saldo_gl_persediaan": r2(gl), "akun_persediaan_dipetakan": len(ids)})
 
 
 # ── E-23 / E-43 satuan & kosakata movement ──────────────────────────────────────────────────────────────────────
-@query("E-23", "Satuan (UOM) tidak kanonis: item dengan >1 satuan pada mutasi + kosakata satuan", asal=["A2-07", "A2-08"],
-       koleksi=["inventory_movements", "items"], biaya="scan inventory_movements (group per item)", heavy=True)
+@query("E-23", "Satuan (UOM) tidak kanonis: item dengan >1 satuan pada mutasi; mutasi bersatuan ≠ satuan dasar item",
+       asal=["A2-07", "A2-08", "L-16"], koleksi=["inventory_movements", "items"],
+       biaya="scan inventory_movements (group per item & satuan)", heavy=True)
 def q_e23(c: Ctx) -> R:
+    """Sesudah P1-3 (L-16) mutasi disimpan dalam satuan dasar item (`items.unit_default`); satuan input lain dikonversi
+    (`unit_factor`, `unit_input`) atau ditolak. Rincian `mutasi_satuan_beda_master_tanpa_konversi` harus berhenti naik."""
     if not c.has("inventory_movements"):
         return R(status="tidak_berlaku", catatan="inventory_movements tidak ada")
     multi = c.agg("inventory_movements", [
@@ -1146,13 +1176,31 @@ def q_e23(c: Ctx) -> R:
     vocab = c.agg("inventory_movements", [{"$match": {"deleted_at": None}},
                                           {"$group": {"_id": {"$toLower": {"$ifNull": ["$unit", "(kosong)"]}},
                                                       "n": {"$sum": 1}}}, {"$sort": {"n": -1}}, {"$limit": 40}])
-    iv = c.agg("items", [{"$match": {"deleted_at": None}}, {"$group": {"_id": {"$toLower": {"$ifNull": ["$unit", "(kosong)"]}},
-                                                                      "n": {"$sum": 1}}}, {"$sort": {"n": -1}}, {"$limit": 40}]) \
-        if c.has("items") else []
+    iv, base = [], {}
+    if c.has("items"):
+        iv = c.agg("items", [{"$match": {"deleted_at": None}},
+                             {"$group": {"_id": {"$toLower": {"$ifNull": ["$unit_default", "(kosong)"]}}, "n": {"$sum": 1}}},
+                             {"$sort": {"n": -1}}, {"$limit": 40}])
+        base = {str(r["_id"]): str(r.get("u") or "").strip().lower() for r in c.agg(
+            "items", [{"$group": {"_id": "$id", "u": {"$first": "$unit_default"}}}])}
+    beda = konversi = 0
+    for r in c.agg("inventory_movements", [
+            {"$match": {"deleted_at": None, "unit": {"$type": "string"}}},
+            {"$group": {"_id": {"i": "$item_id", "u": {"$toLower": "$unit"},
+                                "f": {"$cond": [{"$ifNull": ["$unit_factor", False]}, 1, 0]}},
+                        "n": {"$sum": 1}}}]):
+        k = r["_id"]
+        if k.get("f"):
+            konversi += int(r["n"])
+        d = base.get(str(k.get("i")))
+        if d and str(k.get("u") or "").strip() != d:
+            beda += int(r["n"])
     return R(jumlah=multi, nominal=None,
              catatan="Jumlah = item yang mutasinya memakai >1 satuan (penjumlahan qty lintas satuan salah). Kosakata satuan "
                      "= teks satuan (bukan data pribadi).",
              rincian={"item_dengan_banyak_satuan_di_mutasi": multi,
+                      "mutasi_satuan_beda_master_tanpa_konversi": beda,
+                      "mutasi_hasil_konversi_satuan": konversi,
                       "kosakata_satuan_mutasi_top40": {str(r["_id"]): int(r["n"]) for r in vocab},
                       "kosakata_satuan_master_item_top40": {str(r["_id"]): int(r["n"]) for r in iv}})
 
@@ -1612,24 +1660,47 @@ def q_e74(c: Ctx) -> R:
     return R(jumlah=n, nominal=None, catatan="Jurnal yang punya ≥1 baris dengan coa_code null/hilang (pelaporan per kode harus lewat coa_id).")
 
 
-@query("E-19", "Paparan e-Faktur/e-Bupot: invoice AR ber-PPN, job ekspor, withholding", asal=["A1-08", "A1-22"],
-       koleksi=["ar_invoices", "efaktur_export_jobs", "ebupot_export_jobs", "withholding_transactions"], biaya="scan ar_invoices (kecil)")
+@query("E-19", "Invoice AR ber-PPN terbit tanpa dokumen Faktur Pajak (tax_invoices) — e-Faktur/e-Bupot", asal=["A1-08", "A1-22"],
+       koleksi=["ar_invoices", "tax_invoices", "efaktur_export_jobs", "ebupot_export_jobs", "withholding_transactions"],
+       biaya="scan ar_invoices + $lookup tax_invoices (kecil)")
 def q_e19(c: Ctx) -> R:
+    """P1-1 (L-14): sejak perbaikan, invoice ber-PPN yang terbit saat entitas PKP SELALU punya satu dokumen tax_invoices
+    (identitas pembeli divalidasi sebelum terbit). Yang tidak punya = data lama / sebelum Profil Pajak diatur."""
     if not c.has("ar_invoices"):
         return R(status="tidak_berlaku", catatan="ar_invoices tidak ada")
-    r = c.agg("ar_invoices", [{"$match": {"deleted_at": None, "status": {"$nin": ["draft", "cancelled", "void"]},
-                                          "$expr": {"$gt": [NUM("tax_amount"), 0]}}},
-                              {"$group": {"_id": None, "n": {"$sum": 1}, "ppn": {"$sum": NUM("tax_amount")},
-                                          "tanpa_npwp": {"$sum": {"$cond": [{"$in": [{"$type": "$customer_npwp"}, ["missing", "null"]]}, 1, 0]}}}}])
-    r = r[0] if r else {"n": 0, "ppn": 0, "tanpa_npwp": 0}
+    base = [{"$match": {"deleted_at": None, "status": {"$nin": ["draft", "cancelled", "void"]},
+                        "$expr": {"$gt": [NUM("tax_amount"), 0]}}}]
+    no_id = {"$cond": [{"$and": [{"$in": [{"$ifNull": ["$customer_npwp", ""]}, [""]]},
+                                 {"$in": [{"$ifNull": ["$customer_nik", ""]}, [""]]},
+                                 {"$in": [{"$ifNull": ["$customer_passport", ""]}, [""]]}]}, 1, 0]}
+    grp = {"$group": {"_id": None, "n": {"$sum": 1}, "ppn": {"$sum": NUM("tax_amount")}, "tanpa_identitas": {"$sum": no_id}}}
+    if c.has("tax_invoices"):
+        pipe = base + [{"$lookup": {"from": "tax_invoices", "localField": "id", "foreignField": "source_id", "as": "fk"}},
+                       {"$match": {"fk.0": {"$exists": False}}}, grp]
+    else:
+        pipe = base + [grp]
+    r = c.agg("ar_invoices", pipe)
+    r = r[0] if r else {"n": 0, "ppn": 0, "tanpa_identitas": 0}
+    semua = c.agg("ar_invoices", base + [{"$group": {"_id": None, "n": {"$sum": 1}}}])
+    ti = c.agg("tax_invoices", [{"$group": {"_id": {"$ifNull": ["$status", "(kosong)"]}, "n": {"$sum": 1}}}]) \
+        if c.has("tax_invoices") else []
     ef = c.est("efaktur_export_jobs") if c.has("efaktur_export_jobs") else 0
     eb = c.est("ebupot_export_jobs") if c.has("ebupot_export_jobs") else 0
-    wt = c.agg("withholding_transactions", [{"$group": {"_id": {"$ifNull": ["$wh_type", "(kosong)"]}, "n": {"$sum": 1}, "nom": {"$sum": NUM("wh_amount")}}}]) \
+    wt = c.agg("withholding_transactions", [{"$match": {"deleted_at": None}}, {"$group": {
+        "_id": {"$ifNull": ["$wh_type", "(kosong)"]}, "n": {"$sum": 1}, "nom": {"$sum": NUM("wh_amount")},
+        "tanpa_rujukan_bupot": {"$sum": {"$cond": [{"$in": [{"$ifNull": ["$bupot_ref", ""]}, [""]]}, 1, 0]}}}}]) \
         if c.has("withholding_transactions") else []
     return R(jumlah=int(r["n"]), nominal=r2(r["ppn"]),
-             catatan="Jumlah/nominal = invoice AR ber-PPN (tidak ikut ekspor e-Faktur menurut A1-08) & total PPN-nya. Perlu konsultan pajak.",
-             rincian={"invoice_ppn_tanpa_npwp_pelanggan": int(r["tanpa_npwp"]), "efaktur_export_jobs": ef, "ebupot_export_jobs": eb,
-                      "withholding_per_jenis": {str(x["_id"]): {"n": int(x["n"]), "nominal": r2(x["nom"])} for x in wt}})
+             catatan="Jumlah/nominal = invoice AR ber-PPN terbit TANPA dokumen Faktur Pajak (tax_invoices) & PPN-nya — tidak "
+                     "akan masuk berkas e-Faktur Coretax. Ekspor e-Faktur masa tsb membuatkan dokumennya bila identitas pembeli "
+                     "lengkap; invoice lama tanpa ketentuan PPN (E-41) perlu koreksi. Perlu konsultan pajak.",
+             rincian={"invoice_ppn_terbit": int(semua[0]["n"]) if semua else 0,
+                      "tanpa_faktur_dan_tanpa_identitas_pembeli": int(r["tanpa_identitas"]),
+                      "tax_invoices_per_status": {str(x["_id"]): int(x["n"]) for x in ti},
+                      "efaktur_export_jobs": ef, "ebupot_export_jobs": eb,
+                      "withholding_per_jenis": {str(x["_id"]): {"n": int(x["n"]), "nominal": r2(x["nom"]),
+                                                                "tanpa_rujukan_bupot": int(x["tanpa_rujukan_bupot"])}
+                                                for x in wt}})
 
 
 @query("E-40", "payment_requests: dua skema dokumen (tanpa gl_debit_id / payee_type / request_date)", asal=["A1-24"],
@@ -1648,19 +1719,27 @@ def q_e40(c: Ctx) -> R:
                      "pada dokumen tanpa gl_debit_id. Nominal = Σ amount dokumen itu.", rincian={"field_kosong": out})
 
 
-@query("E-41", "Paparan PPN 12% × DPP penuh (bukan DPP nilai lain 11/12) pada invoice AR", asal=["A1-25", "R4-26"], koleksi=["ar_invoices"],
-       biaya="scan ar_invoices + $unwind lines (kecil)")
+@query("E-41", "PPN 12% × DPP penuh tanpa metode DPP (bukan DPP nilai lain 11/12) pada invoice AR", asal=["A1-25", "R4-26"],
+       koleksi=["ar_invoices"], biaya="scan ar_invoices + $unwind lines (kecil)")
 def q_e41(c: Ctx) -> R:
+    """P1-1 (L-13): baris ber-PPN dari kode yang sudah diperbaiki selalu menyimpan `dpp_method` (nilai_lain_11_12 atau
+    harga_jual yang dipilih di Profil Pajak). Tarif 12 % tanpa `dpp_method` = hitungan lama 12 % × harga penuh."""
     if not c.has("ar_invoices"):
         return R(status="tidak_berlaku", catatan="ar_invoices tidak ada")
-    r = c.agg("ar_invoices", [{"$match": {"deleted_at": None, "status": {"$nin": ["draft", "cancelled", "void"]}}}, {"$unwind": "$lines"},
-                              {"$match": {"lines.ppn_rate": {"$gte": 0.119, "$lte": 0.121}}},
-                              {"$group": {"_id": None, "baris": {"$sum": 1}, "ppn": {"$sum": NUM("lines.ppn")}, "dpp": {"$sum": NUM("lines.dpp")}}}])
+    base = [{"$match": {"deleted_at": None, "status": {"$nin": ["draft", "cancelled", "void"]}}}, {"$unwind": "$lines"},
+            {"$match": {"lines.ppn_rate": {"$gte": 0.119, "$lte": 0.121}}}]
+    r = c.agg("ar_invoices", base + [{"$match": {"lines.dpp_method": {"$in": [None, ""]}}},
+                                     {"$group": {"_id": None, "baris": {"$sum": 1}, "ppn": {"$sum": NUM("lines.ppn")},
+                                                 "dpp": {"$sum": NUM("lines.dpp")}}}])
     r = r[0] if r else {"baris": 0, "ppn": 0, "dpp": 0}
+    per_metode = c.agg("ar_invoices", base + [{"$group": {"_id": {"$ifNull": ["$lines.dpp_method", "(tanpa metode)"]},
+                                                          "baris": {"$sum": 1}}}])
     return R(jumlah=int(r["baris"]), nominal=r2(float(r["ppn"]) / 12.0),
-             catatan="Jumlah = baris invoice ber-tarif PPN 12%. Nominal = PERKIRAAN selisih bila dasar pengenaan 11/12 DPP (PPN × 1/12). "
-                     "Berlaku-tidaknya DPP nilai lain bergantung jenis barang/jasa & status PKP — PERLU KONSULTAN PAJAK; angka ini hanya paparan.",
-             rincian={"dpp_total": r2(r["dpp"]), "ppn_total": r2(r["ppn"])})
+             catatan="Jumlah = baris invoice ber-tarif PPN 12% yang dihitung TANPA metode DPP (12% × harga penuh, kode lama). "
+                     "Nominal = PERKIRAAN kelebihan PPN bila seharusnya DPP nilai lain 11/12 (PPN × 1/12). Baris "
+                     "`harga_jual` (barang mewah, pilihan Profil Pajak) tidak dihitung — lihat rincian. PERLU KONSULTAN PAJAK.",
+             rincian={"dpp_total": r2(r["dpp"]), "ppn_total": r2(r["ppn"]),
+                      "baris_12_per_metode_dpp": {str(x["_id"]): int(x["baris"]) for x in per_metode}})
 
 
 @query("E-71", "Invoice AR draft yang menggantung (nomor sudah terpakai, jurnal tak pernah terbentuk)", asal=["B-15"], koleksi=["ar_invoices"],
@@ -2556,17 +2635,24 @@ _SCALE_PAIRS = {("g", "kg"), ("gr", "kg"), ("gram", "kg"), ("mg", "kg"), ("kg", 
                 ("l", "ml"), ("liter", "ml")}
 
 
-@query("R4-28", "GR: satuan baris berbeda dari satuan default item (mis. g untuk item kg) — dugaan salah skala",
-       asal=["R4-28", "E-23"], koleksi=["goods_receipts", "items"], biaya="$unwind lines goods_receipts + group (sedang-berat)", heavy=True)
+@query("R4-28", "GR: satuan baris berbeda dari satuan default item (mis. g untuk item kg) tanpa konversi — dugaan salah skala",
+       asal=["R4-28", "E-23", "L-16"], koleksi=["goods_receipts", "items", "inventory_movements"], biaya="$unwind lines goods_receipts + group (sedang-berat)", heavy=True)
 def q_r4_28(c: Ctx) -> R:
     if not (c.has("goods_receipts") and c.has("items")):
         return R(status="tidak_berlaku", catatan="goods_receipts/items tidak ada")
     dflt = {str(r["_id"]): str(r.get("u") or "").strip().lower() for r in c.agg("items", [{"$match": {"deleted_at": None}},
                                                                                         {"$group": {"_id": "$id", "u": {"$first": "$unit_default"}}}])}
     rows = c.agg("goods_receipts", [{"$match": {"deleted_at": None, "status": "posted", "lines": {"$type": "array"}}}, {"$unwind": "$lines"},
-                                    {"$group": {"_id": {"i": "$lines.item_id", "u": {"$toLower": {"$ifNull": ["$lines.unit", ""]}}},
+                                    {"$group": {"_id": {"g": "$id", "i": "$lines.item_id", "u": {"$toLower": {"$ifNull": ["$lines.unit", ""]}}},
                                                 "n": {"$sum": 1}, "nom": {"$sum": NUM("lines.total_cost")}}}])
-    beda = skala = 0
+    # P1-3 (L-16): mutasi GR yang sudah dikonversi ke satuan dasar membawa `unit_factor` → baris itu tidak salah skala
+    conv: set[tuple[str, str]] = set()
+    if c.has("inventory_movements"):
+        for m in c.agg("inventory_movements", [
+                {"$match": {"deleted_at": None, "ref_type": "goods_receipt", "unit_factor": {"$exists": True}}},
+                {"$group": {"_id": {"g": "$ref_id", "i": "$item_id"}}}]):
+            conv.add((str(m["_id"].get("g")), str(m["_id"].get("i"))))
+    beda = skala = sudah = 0
     nom = 0.0
     pairs: dict[str, int] = {}
     for r in rows:
@@ -2576,6 +2662,9 @@ def q_r4_28(c: Ctx) -> R:
         if not d or not u or d == u:
             continue
         beda += int(r["n"])
+        if (str(k.get("g")), str(k.get("i"))) in conv:
+            sudah += int(r["n"])
+            continue
         pr = (u, d)
         pairs[f"{u}->{d}"] = pairs.get(f"{u}->{d}", 0) + int(r["n"])
         if pr in _SCALE_PAIRS:
@@ -2583,9 +2672,10 @@ def q_r4_28(c: Ctx) -> R:
             nom += float(r["nom"])
     top = dict(sorted(pairs.items(), key=lambda kv: -kv[1])[:15])
     return R(jumlah=skala, nominal=r2(nom),
-             catatan="Jumlah = baris GR bersatuan g/ml (dst.) pada item yang satuan default-nya kg/l (atau sebaliknya): dugaan salah skala stok. "
-                     "Nominal = total_cost baris itu. `baris_satuan_beda_total` termasuk perbedaan yang sah (mis. karung vs kg).",
-             rincian={"baris_satuan_beda_total": beda, "pasangan_teratas": top})
+             catatan="Jumlah = baris GR bersatuan g/ml (dst.) pada item yang satuan default-nya kg/l (atau sebaliknya) yang mutasi "
+                     "stoknya TIDAK dikonversi ke satuan dasar: dugaan salah skala stok. Nominal = total_cost baris itu. "
+                     "`baris_satuan_beda_total` termasuk perbedaan yang sah (mis. karung vs kg) dan baris yang sudah dikonversi.",
+             rincian={"baris_satuan_beda_total": beda, "baris_satuan_beda_sudah_dikonversi": sudah, "pasangan_teratas": top})
 
 
 # ── R4-31 karyawan terhapus masih di payroll ─────────────────────────────────────────────────────────────────────

@@ -13,7 +13,7 @@ logger = logging.getLogger("aurora.rbac")
 GRANTS: dict[str, list[str]] = {
     "EXECUTIVE": ["admin.audit_log.read", "tax.efaktur.read", "tax.ebupot.read", "executive.view",
                   "anomaly.scan.trigger", "procurement.sourcing.read", "ai.agent.use", "ai.agent.automate", "ai.knowledge.manage", "import.smart.use", "menu.item.read", "ai.wa.use"],
-    "OWNER": ["admin.audit_log.read", "tax.efaktur.read", "tax.ebupot.read", "executive.view", "crm.view",
+    "OWNER": ["admin.audit_log.read", "admin.audit_log.read_raw", "admin.pii.read", "tax.efaktur.read", "tax.ebupot.read", "executive.view", "crm.view",
               "procurement.sourcing.read", "ai.agent.use", "ai.agent.automate", "ai.knowledge.manage", "ai.agent.admin", "import.smart.use", "menu.item.read", "menu.item.manage", "ai.wa.use",
               "finance.cash_bank.read", "finance.voucher.approve", "finance.voucher.approve_high",
               "finance.refund.read"],
@@ -25,25 +25,34 @@ GRANTS: dict[str, list[str]] = {
                         "procurement.sourcing.read", "ai.agent.use", "ai.agent.automate", "import.smart.use", "menu.item.read", "ai.wa.use",
                         "hr.reimburse.approve", "finance.cash_bank.read", "finance.cash_bank.manage",
                         "finance.voucher.create", "finance.voucher.approve", "finance.voucher.approve_high",
-                        "finance.coa.manage", "finance.refund.read", "finance.refund.create"],
+                        "finance.coa.manage", "finance.refund.read", "finance.refund.create",
+                        "procurement.gr.reverse", "procurement.gr.match_approve"],
     "FINANCE_STAFF": ["tax.efaktur.read", "tax.ebupot.read", "ai.agent.use", "import.smart.use", "menu.item.read",
                       "finance.cash_bank.read", "finance.voucher.create", "finance.voucher.approve",
                       "finance.refund.read", "finance.refund.create"],
     "HR_MANAGER": ["hr.read", "hr.write", "hr.payroll.read", "hr.payroll.manage", "hr.payroll.approve",
                    "hr.employee.read", "ai.agent.use", "ai.agent.automate", "ai.wa.use",
-                   "hr.reimburse.approve", "hr.overtime.approve"],
+                   "hr.reimburse.approve", "hr.overtime.approve",
+                   "admin.pii.read"],   # P1-11 / KP-05: kontak & identitas karyawan tanpa samaran
     "HR_OFFICER": ["hr.read", "hr.payroll.read", "hr.payroll.manage", "hr.employee.read", "ai.agent.use"],
     "INVENTORY_MANAGER": ["inventory.item.read", "inventory.item.update", "procurement.sourcing.read",
                           "ai.agent.use", "ai.agent.automate", "menu.item.read", "ai.wa.use"],
     "INVENTORY_STAFF": ["inventory.item.read", "ai.agent.use"],
     "PROCUREMENT_MANAGER": ["inventory.item.read", "procurement.sourcing.read", "procurement.price_list.manage",
-                            "procurement.sourcing.settings", "ai.agent.use", "ai.agent.automate", "ai.wa.use"],
+                            "procurement.sourcing.settings", "ai.agent.use", "ai.agent.automate", "ai.wa.use",
+                            "procurement.gr.reverse"],
     "PROCUREMENT_STAFF": ["inventory.item.read", "procurement.sourcing.read", "procurement.price_list.manage",
                           "ai.agent.use"],
     "OUTLET_MANAGER": ["inventory.item.read", "reservations.reports", "procurement.sourcing.read",
                        "ai.agent.use", "ai.agent.automate", "import.smart.use", "menu.item.read", "menu.item.manage", "ai.wa.use",
                        "hr.overtime.approve"],
 }
+
+# P1-9 / KP-15 (audit data 2026-12-12): kontrol invarian data keuangan — Finance Lead (peran terdekat: FINANCE_MANAGER)
+# menjalankan & menerima alarm; pimpinan membaca hasilnya.
+for _role, _perms in {"FINANCE_MANAGER": ["finance.invariants.read", "finance.invariants.run"],
+                      "OWNER": ["finance.invariants.read"], "EXECUTIVE": ["finance.invariants.read"]}.items():
+    GRANTS.setdefault(_role, []).extend(p for p in _perms if p not in GRANTS.get(_role, []))
 
 _LEDGER_KEY = "rbac_grants_applied"
 

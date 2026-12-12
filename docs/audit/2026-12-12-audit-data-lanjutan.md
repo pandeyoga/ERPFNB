@@ -9,6 +9,17 @@
 > (KP-12: tetap lokal dulu). Transaksi multi-dokumen: posting GR, Payment, Payment Run, payroll, receipt AR. Langkah deploy:
 > `docs/DEPLOY.md` §4a–§4c. Bug P1/P2 yang belum diperbaiki tercatat sebagai `xfail(strict)` di
 > `backend/tests/audit_regression/`.
+>
+> **P1 gelombang 1 (12 Desember 2026, cabang yang sama).** P1-1 pajak keluaran (profil PKP/non-PKP, `tax_invoices`, Coretax,
+> e-Bupot) ✔ · P1-2 PPh 21 TER & payroll — dalam pengerjaan · P1-3 valuasi rata-rata bergerak, satuan, `movement_type` ✔ ·
+> P1-4 identitas karyawan ✔ · P1-5 DP reservasi sebagai kewajiban, AP pembuka, impor idempoten ✔ · P1-6 health `degraded` bila
+> index unik gagal ✔ · P1-8 auth ✔ · P1-9 `data_invariants` harian + alarm ✔ · P1-10 sebagian: waktu WIB, regex & kode aman
+> (validasi Pydantic route uang belum) · P1-11 sebagian: masking bawaan, arsip terdaftar, ekspor anti formula (ledger
+> persetujuan KP-23 belum) · P1-12 periode tanpa celah, tutup berurutan ✔ · P1-13 outbox + penyapu klaim ✔ · P1-14 restore ke
+> DB baru + swap + latihan triwulanan ✔ · P1-17 siklus pengadaan (batal/tutup PO, pembalikan GR, three-way match, transfer)
+> ✔. Belum: P1-7 (G1 = 0), P1-15 (middleware idempotensi umum), P1-16 (lingkup di lapisan data), P1-18 (ADR, G5–G15),
+> P1-19 (dependensi). Langkah deploy: `docs/DEPLOY.md` §4d, §5b. Aturan pajak yang belum bersumber resmi ditandai
+> **perlu verifikasi konsultan** di kode dan dokumen.
 
 Kode yang diaudit: HEAD `e89753d` (12 Desember 2026). Laporan ini menggabungkan putaran 1 ([2026-12-12-audit-data.md](2026-12-12-audit-data.md)),
 enam jalur putaran 2 (R1–R6), dua verifikasi adversarial (V1, V2), dan pemeriksaan ulang kode oleh penyusun konsolidasi.

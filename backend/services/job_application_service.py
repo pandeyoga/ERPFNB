@@ -67,7 +67,8 @@ async def create_application(data: dict) -> dict:
     
     await db.job_applications.insert_one(application)
     
-    logger.info(f"Job application created: {application['id']} from {application['name']} ({application['email']})")
+    # S-20 / R3-14: log aplikasi tidak memuat PII pelamar (nama/email) — cukup id
+    logger.info("Job application created: %s", application["id"])
     
     # Send notification to HR
     await _notify_hr_new_application(application)
