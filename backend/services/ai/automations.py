@@ -314,6 +314,12 @@ async def run_one(a: dict, *, manual: bool = False) -> dict:
                 "session_id": session_id, "nilai": value})
     await db.ai_automation_runs.insert_one(rec)
     rec.pop("_id", None)
+    try:   # S-19 / R3-13: aksi otomasi (bertindak atas nama pemilik) masuk jejak audit
+        from core.audit import log as audit_log
+        await audit_log(user_id=a.get("owner_id"), entity_type="ai_automation", entity_id=a["id"], action="run",
+                        after={"status": status, "manual": manual, "run_id": rec["id"], "terkirim": len(sent)})
+    except Exception:  # noqa: BLE001
+        logger.warning("audit otomasi gagal", exc_info=True)
     upd = {"last_run_at": started.isoformat(), "last_status": status, "last_summary": text[:300]}
     if not manual:
         upd["next_run_at"] = next_run(a["schedule"], started).isoformat()
