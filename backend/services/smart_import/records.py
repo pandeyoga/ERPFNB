@@ -18,8 +18,9 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional
 
 from core.db import get_db
-from core.exceptions import ValidationError
-from pymongo.errors import DuplicateKeyError
+from core.exceptions import ConflictError, ValidationError
+from core.tx import run_in_transaction, tx_active
+from pymongo.errors import BulkWriteError, DuplicateKeyError
 from utils.invoice_no import AP_ACTIVE_STATUSES, normalize_invoice_no
 
 from . import mapping as mp
@@ -51,6 +52,24 @@ def _unit(u: Any) -> Optional[str]:
 
 def _key(s: Any) -> str:
     return re.sub(r"[^a-z0-9]", "", clean_text(s).lower())
+
+
+def party_import_key(party_id: Optional[str], invoice_no: Any, inv_date: Optional[str], amount: Any) -> str:
+    """Kunci alami saldo awal hutang/piutang (L-10 / R4-37): pihak + no. invoice ternormalisasi; tanpa nomor invoice →
+    pihak + tanggal + nominal (dulu piutang tanpa nomor mendapat nomor acak OB-xxxx → impor ulang = ganda)."""
+    norm = normalize_invoice_no(invoice_no)
+    if norm:
+        return f"{party_id}|inv:{norm}"
+    try:
+        amt = f"{round(float(amount or 0), 2):.2f}"
+    except (TypeError, ValueError):
+        amt = str(amount)
+    return f"{party_id}|{inv_date or ''}|{amt}"
+
+
+def stock_import_key(outlet_id: Optional[str], item_id: Optional[str], d: str) -> str:
+    """Kunci alami saldo awal stok: toko + item + tanggal saldo awal."""
+    return f"{outlet_id}|{item_id}|{d}"
 
 
 def _need(user: dict, target: str) -> None:
@@ -263,8 +282,23 @@ async def preview(b: dict, ex: dict, user: dict) -> dict:
                     for r in out:
                         if (r.get("vendor_id"), _key(r.get("invoice_no")), r.get("item_id")) == (h["vendor_id"], h["invoice_key"], h["item_id"]):
                             r["status"], r["keterangan"] = "duplikat", "sudah pernah diimpor"
+        if target == "opening_stock":  # L-10: saldo awal item yang sama (toko + item + tanggal) tidak diimpor dua kali
+            d0 = _opening_date(opts)
+            seen_s: set = set()
+            for r in out:
+                if r["status"] != "siap":
+                    continue
+                k = stock_import_key(r.get("outlet_id"), r.get("item_id"), d0)
+                if k in seen_s:
+                    r["status"], r["keterangan"] = "duplikat", "item & toko sama dengan baris lain di file"
+                elif await db.inventory_movements.find_one({"movement_type": "opening", "outlet_id": r.get("outlet_id"),
+                                                            "item_id": r.get("item_id"), "movement_date": d0,
+                                                            "deleted_at": None}, {"_id": 1}):
+                    r["status"], r["keterangan"] = "duplikat", f"saldo awal item ini per {d0} sudah diimpor"
+                seen_s.add(k)
     elif target in ("opening_ap", "opening_ar"):
         kind = "vendor" if target == "opening_ap" else "customer"
+        seen_p: set = set()
         coll = db.ap_ledgers if target == "opening_ap" else db.ar_invoices
         for r in rows:
             issues = []
@@ -286,6 +320,14 @@ async def preview(b: dict, ex: dict, user: dict) -> dict:
                          "status": {"$in": AP_ACTIVE_STATUSES}, "deleted_at": None}
                 if await coll.find_one(q, {"_id": 1}):
                     st, issues = "duplikat", ["invoice sudah ada"]
+            if p and not issues and st == "siap":
+                # L-10 / R4-37: kunci alami (juga untuk baris tanpa no. invoice) — di file ini & yang sudah diimpor
+                ik = party_import_key(p["id"], r.get("invoice_no"), r.get("date") or _opening_date(opts), r.get("amount"))
+                if ik in seen_p:
+                    st, issues = "duplikat", ["baris sama dengan baris lain di file"]
+                elif await coll.find_one({"import_key": ik, "deleted_at": None}, {"_id": 1}):
+                    st, issues = "duplikat", ["saldo awal ini sudah pernah diimpor"]
+                seen_p.add(ik)
             out.append({**r, "status": st, "keterangan": "; ".join(issues), "party_id": (p or {}).get("id"),
                         "party_name": (p or {}).get("name"), "outlet_id": oid or default_outlet})
     elif target in ("opening_gl", "budget"):
@@ -509,46 +551,71 @@ async def _commit_opening_party(b: dict, rows: list[dict], user: dict) -> dict:
     ap = b["target"] == "opening_ap"
     opts = b.get("options") or {}
     d = _opening_date(opts)
-    ok = [r for r in rows if r["status"] == "siap"]
-    ids = []
-    done: list[dict] = []
-    for r in ok:
+    docs: list[dict] = []
+    seen: set = set()
+    for r in rows:
+        if r["status"] != "siap":
+            continue
         inv_date = r.get("date") or d
         due = r.get("due_date") or inv_date
         amt = round(float(r["amount"]), 2)
+        ik = party_import_key(r["party_id"], r.get("invoice_no"), inv_date, amt)
+        if ik in seen:  # baris kembar lintas potongan pratinjau — tidak disisipkan dua kali (L-10)
+            continue
+        seen.add(ik)
         if ap:
             doc = {"id": str(uuid.uuid4()), "vendor_id": r["party_id"], "gr_id": None, "outlet_id": r.get("outlet_id"),
                    "invoice_no": r.get("invoice_no"), **({"invoice_no_norm": normalize_invoice_no(r.get("invoice_no"))}
                                                           if normalize_invoice_no(r.get("invoice_no")) else {}),
                    "invoice_date": inv_date, "period": inv_date[:7], "due_date": due, "amount": amt,
                    "balance": amt, "currency": "IDR", "status": "open", "payments": [], "description": "Saldo awal (impor)",
-                   "opening": True, "import_batch_id": b["id"], "posted_at": _now(), "created_at": _now(), "updated_at": _now(),
-                   "deleted_at": None, "created_by": user["id"]}
-            try:
-                await db.ap_ledgers.insert_one(doc)
-            except DuplicateKeyError:  # invoice kembar dalam satu berkas / balapan (L-12): lewati, bukan 500
-                continue
+                   "opening": True, "import_batch_id": b["id"], "import_key": ik, "posted_at": _now(), "created_at": _now(),
+                   "updated_at": _now(), "deleted_at": None, "created_by": user["id"]}
         else:
             doc = {"id": str(uuid.uuid4()), "invoice_no": r.get("invoice_no") or f"OB-{uuid.uuid4().hex[:6].upper()}", "customer_id": r["party_id"],
                    "customer_name": r.get("party_name"), "channel": "b2b", "invoice_date": inv_date, "due_date": due, "period": inv_date[:7],
                    "lines": [{"description": "Saldo awal piutang", "qty": 1, "unit_price": amt, "discount": 0, "dpp": amt, "ppn_rate": 0, "ppn": 0}],
                    "subtotal": amt, "tax_amount": 0, "total_amount": amt, "paid_amount": 0.0, "outstanding": amt, "status": "sent",
-                   "outlet_id": r.get("outlet_id"), "opening": True, "import_batch_id": b["id"], "receipts": [],
+                   "outlet_id": r.get("outlet_id"), "opening": True, "import_batch_id": b["id"], "import_key": ik, "receipts": [],
                    "created_at": _now(), "updated_at": _now(), "deleted_at": None, "created_by": user["id"]}
-            await db.ar_invoices.insert_one(doc)
-        ids.append(doc["id"])
-        done.append(r)
-    ok = done  # baris yang dilewati (invoice kembar) tidak ikut jurnal saldo awal
-    total = round(sum(float(r["amount"]) for r in ok), 2)
-    jes = []
-    if ok and opts.get("post_gl", True):
+        docs.append(doc)
+    total = round(sum(doc["amount"] if ap else doc["total_amount"] for doc in docs), 2)
+    lines = None
+    if docs and opts.get("post_gl", True):
         re_coa = await gl_mapping.resolve("retained_earnings")
         ctl = await gl_mapping.resolve("accounts_payable") if ap else await gl_mapping.resolve_or("ar_receivable", "cards_receivable")
         lines = ([{"coa_id": re_coa, "dr": total, "cr": 0, "memo": "Saldo awal hutang"}, {"coa_id": ctl, "dr": 0, "cr": total, "memo": "Saldo awal hutang"}]
                  if ap else [{"coa_id": ctl, "dr": total, "cr": 0, "memo": "Saldo awal piutang"}, {"coa_id": re_coa, "dr": 0, "cr": total, "memo": "Saldo awal piutang"}])
-        je = await _post(d, f"Saldo awal {'hutang' if ap else 'piutang'} per {d} ({len(ok)} invoice)", lines, user)
-        jes.append(je["id"])
-    return {"dokumen": len(ids), "total": total, "created": {("ap_ledgers" if ap else "ar_invoices"): ids, "journal_entries": jes}}
+    coll = db.ap_ledgers if ap else db.ar_invoices
+    jes: list[str] = []
+
+    # R4-35 (audit 2026-12-12): dokumen + jurnal saldo awal SATU transaksi — dulu disisipkan per baris lalu satu jurnal,
+    # galat di tengah meninggalkan hutang/piutang tanpa jurnal. Invoice kembar (balapan, index unik L-12) membatalkan
+    # seluruh batch (bukan dilewati diam-diam) → pratinjau ulang menandainya duplikat.
+    async def _write() -> None:
+        jes.clear()
+        for doc in docs:
+            doc.pop("_id", None)
+        try:
+            if docs:
+                await coll.insert_many(docs, ordered=True)
+            if lines:
+                je = await _post(d, f"Saldo awal {'hutang' if ap else 'piutang'} per {d} ({len(docs)} invoice)", lines, user)
+                jes.append(je["id"])
+        except Exception:
+            if not tx_active():  # fallback standalone: hapus dokumen yang sempat tersisip
+                await coll.delete_many({"import_batch_id": b["id"], "id": {"$in": [x["id"] for x in docs]}})
+            raise
+
+    try:
+        await run_in_transaction(_write)
+    except (DuplicateKeyError, BulkWriteError) as e:  # invoice sama baru dicatat proses lain (index unik L-12) — tak ada yang tersimpan
+        if isinstance(e, BulkWriteError) and any(w.get("code") != 11000 for w in (e.details or {}).get("writeErrors") or []):
+            raise
+        raise ConflictError("Sebagian invoice baru saja tercatat oleh proses lain — pratinjau ulang batch ini "
+                            "(baris tersebut akan ditandai duplikat)", code="IMPORT_DUPLICATE_INVOICE")
+    return {"dokumen": len(docs), "total": total,
+            "created": {("ap_ledgers" if ap else "ar_invoices"): [x["id"] for x in docs], "journal_entries": jes}}
 
 
 async def _commit_opening_stock(b: dict, rows: list[dict], user: dict) -> dict:
@@ -556,14 +623,19 @@ async def _commit_opening_stock(b: dict, rows: list[dict], user: dict) -> dict:
     db = get_db()
     opts = b.get("options") or {}
     d = _opening_date(opts)
-    ok = [r for r in rows if r["status"] == "siap"]
-    movs = [{"id": str(uuid.uuid4()), "outlet_id": r["outlet_id"], "item_id": r["item_id"], "movement_type": "opening", "movement_date": d,
-             "qty": float(r["qty"]), "unit_cost": float(r["unit_cost"]), "total_value": round(float(r["qty"]) * float(r["unit_cost"]), 2),
-             "ref_doc": f"IMPOR {b.get('filename') or ''}"[:60], "notes": "Saldo awal stok (impor)", "import_batch_id": b["id"],
-             "created_at": _now(), "updated_at": _now(), "created_by": user["id"], "updated_by": user["id"], "deleted_at": None} for r in ok]
-    if movs:
-        await db.inventory_movements.insert_many(movs)
-    jes = []
+    movs, seen = [], set()
+    for r in rows:
+        k = stock_import_key(r.get("outlet_id"), r.get("item_id"), d)
+        if r["status"] != "siap" or k in seen:  # L-10: kunci alami toko + item + tanggal (juga lintas potongan pratinjau)
+            continue
+        seen.add(k)
+        movs.append({"id": str(uuid.uuid4()), "outlet_id": r["outlet_id"], "item_id": r["item_id"], "movement_type": "opening",
+                     "movement_date": d, "qty": float(r["qty"]), "unit_cost": float(r["unit_cost"]),
+                     "total_value": round(float(r["qty"]) * float(r["unit_cost"]), 2),
+                     "ref_doc": f"IMPOR {b.get('filename') or ''}"[:60], "notes": "Saldo awal stok (impor)",
+                     "import_batch_id": b["id"], "import_key": k, "created_at": _now(), "updated_at": _now(),
+                     "created_by": user["id"], "updated_by": user["id"], "deleted_at": None})
+    plan = []
     if movs and opts.get("post_gl", True):
         re_coa = await gl_mapping.resolve("retained_earnings")
         by_o: dict[str, float] = defaultdict(float)
@@ -571,12 +643,39 @@ async def _commit_opening_stock(b: dict, rows: list[dict], user: dict) -> dict:
             by_o[m["outlet_id"]] += m["total_value"]
         for oid, v in by_o.items():
             inv = await gl_mapping.resolve("inventory", scope_outlet_id=oid)
-            je = await _post(d, f"Saldo awal persediaan per {d}", [
-                {"coa_id": inv, "dr": round(v, 2), "cr": 0, "memo": "Saldo awal persediaan", "dim_outlet": oid},
-                {"coa_id": re_coa, "dr": 0, "cr": round(v, 2), "memo": "Saldo awal persediaan", "dim_outlet": oid}], user, outlet_id=oid)
-            jes.append(je["id"])
+            plan.append((oid, [{"coa_id": inv, "dr": round(v, 2), "cr": 0, "memo": "Saldo awal persediaan", "dim_outlet": oid},
+                               {"coa_id": re_coa, "dr": 0, "cr": round(v, 2), "memo": "Saldo awal persediaan", "dim_outlet": oid}]))
+    jes: list[str] = []
+
+    async def _write() -> None:  # R4-35: mutasi + jurnal saldo awal satu transaksi
+        jes.clear()
+        for m in movs:
+            m.pop("_id", None)
+        try:
+            if movs:
+                await db.inventory_movements.insert_many(movs)
+            for oid, lines in plan:
+                je = await _post(d, f"Saldo awal persediaan per {d}", lines, user, outlet_id=oid)
+                jes.append(je["id"])
+        except Exception:
+            if not tx_active():  # fallback standalone: kompensasi
+                await db.inventory_movements.delete_many({"id": {"$in": [m["id"] for m in movs]}})
+                for je_id in jes:
+                    await _void_journal(je_id, user)
+            raise
+
+    await run_in_transaction(_write)
     return {"mutasi_saldo_awal": len(movs), "nilai": round(sum(m["total_value"] for m in movs), 2),
             "created": {"inventory_movements": [m["id"] for m in movs], "journal_entries": jes}}
+
+
+async def _void_journal(je_id: str, user: dict) -> None:
+    from services._finance.journals import reverse_journal
+    try:
+        await reverse_journal(je_id, user=user, reason="Kompensasi impor saldo awal gagal",
+                              allow_sources=("manual", None))
+    except Exception:  # noqa: BLE001 — kompensasi best-effort (fallback tanpa transaksi)
+        pass
 
 
 async def _commit_budget(b: dict, rows: list[dict], user: dict) -> dict:
@@ -597,10 +696,79 @@ async def _commit_budget(b: dict, rows: list[dict], user: dict) -> dict:
 
 # ───────────────────────────── rollback ─────────────────────────────
 
+async def _rollback_blockers(b: dict, created: dict) -> list[str]:
+    """L-10 (audit 2026-12-12; R4-36): dokumen turunan yang membuat rollback tidak aman. Dulu jurnal saldo awal dibalik
+    PENUH sementara hutang/piutang yang sudah dibayar tetap tersimpan (buku besar ≠ buku pembantu)."""
+    from services import payment_service, credit_note_service
+    from services.inventory_service import _on_hand_qty
+    db = get_db()
+    out: list[str] = []
+    ap_ids = created.get("ap_ledgers") or []
+    if ap_ids:
+        n = await db.ap_ledgers.count_documents({"id": {"$in": ap_ids}, "deleted_at": None,
+                                                 "$or": [{"payments.0": {"$exists": True}},
+                                                         {"status": {"$nin": ["open"]}}]})
+        if n:
+            out.append(f"{n} hutang saldo awal sudah dibayar/dipotong")
+        open_pay = 0
+        for ap_id in ap_ids:
+            open_pay += len(await payment_service.open_payments_for(ap_ledger_id=ap_id))
+            if await credit_note_service.active_notes_for_ref(ap_id):
+                out.append("ada nota debit/kredit untuk hutang saldo awal")
+                break
+        if open_pay:
+            out.append(f"{open_pay} Payment Request terbuka untuk hutang saldo awal")
+    ar_ids = created.get("ar_invoices") or []
+    if ar_ids:
+        n = await db.ar_invoices.count_documents({"id": {"$in": ar_ids}, "deleted_at": None,
+                                                  "$or": [{"paid_amount": {"$gt": 0}}, {"receipts.0": {"$exists": True}},
+                                                          {"status": {"$in": ["paid", "partial", "written_off", "void"]}}]})
+        if n:
+            out.append(f"{n} piutang saldo awal sudah dibayar/dikoreksi")
+        for ar_id in ar_ids:
+            if await credit_note_service.active_notes_for_ref(ar_id):
+                out.append("ada nota kredit untuk piutang saldo awal")
+                break
+    mov_ids = created.get("inventory_movements") or []
+    if mov_ids:  # stok saldo awal yang sudah terpakai: membatalkannya membuat stok minus
+        short = []
+        async for m in db.inventory_movements.find({"id": {"$in": mov_ids}, "deleted_at": None},
+                                                   {"_id": 0, "outlet_id": 1, "item_id": 1, "qty": 1}):
+            if await _on_hand_qty(db, m["outlet_id"], m["item_id"]) - float(m.get("qty") or 0) < -1e-6:
+                short.append(m["item_id"])
+        if short:
+            out.append(f"stok saldo awal {len(short)} item sudah terpakai (pembatalan membuat stok minus)")
+    ops = created.get("opname_sessions") or []
+    if ops and await db.opname_sessions.count_documents({"id": {"$in": ops}, "deleted_at": None,
+                                                         "status": {"$ne": "in_progress"}}):
+        out.append("sesi opname dari impor sudah diajukan/diposting")
+    # master baru dari impor yang sudah dipakai dokumen lain (R2-04: hapus master tidak boleh meninggalkan yatim)
+    from services import procurement_service
+    used_v = 0
+    for vid in created.get("vendors") or []:
+        ob = await procurement_service.vendor_open_obligations(vid)
+        used_v += 1 if (ob["open_ap"] or ob["open_po"]) else 0
+    if used_v:
+        out.append(f"{used_v} supplier dari impor sudah punya PO/hutang terbuka")
+    items = created.get("items") or []
+    if items and await db.inventory_movements.count_documents({"item_id": {"$in": items}, "deleted_at": None,
+                                                                "import_batch_id": {"$ne": b["id"]}}):
+        out.append("item dari impor sudah punya mutasi stok")
+    custs = created.get("ar_customers") or []
+    if custs and await db.ar_invoices.count_documents({"customer_id": {"$in": custs}, "deleted_at": None,
+                                                       "import_batch_id": {"$ne": b["id"]}}):
+        out.append("pelanggan dari impor sudah punya invoice")
+    return out
+
+
 async def rollback(b: dict, user: dict) -> dict:
     from services._finance.journals import reverse_journal
     db = get_db()
     created = ((b.get("result") or {}).get("created")) or {}
+    blockers = await _rollback_blockers(b, created)
+    if blockers:
+        raise ValidationError("Impor tidak bisa dibatalkan: " + "; ".join(blockers) +
+                              " — batalkan dokumen turunannya dulu atau koreksi lewat jurnal/nota")
     now = _now()
     out: dict[str, int] = {}
     for je_id in created.get("journal_entries") or []:

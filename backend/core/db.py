@@ -434,6 +434,12 @@ async def ensure_indexes() -> None:
     await _dedupe_daily_sales(db)
     await _unique_or_warn(db.daily_sales, [("outlet_id", 1), ("sales_date", 1)], "ds_outlet_date_unique",
                           {"deleted_at": None})
+    # L-10 (audit 2026-12-12): Impor Cerdas — satu commit per target sekaligus (services/smart_import/service.commit)
+    await _unique_or_warn(db.import_batches, [("commit_lock", 1)], "import_commit_lock_unique",
+                          {"commit_lock": {"$type": "string"}})
+    # R2-02: transaksi impor yang sama (sidik jari per toko) hanya sekali aktif — komit paralel tumpang-tindih ditolak DB
+    await _unique_or_warn(db.sales_transactions, [("outlet_id", 1), ("fingerprint", 1)], "sales_tx_fingerprint_unique",
+                          {"fingerprint": {"$type": "string"}, "deleted_at": None})
     # POS-04/DB-01: a loyalty award/redeem is recorded once per business reference (receipt, redemption)
     await _unique_or_warn(db.loyalty_transactions, [("reference_type", 1), ("reference_id", 1)],
                           "loyalty_ref_unique", {"reference_id": {"$type": "string"}})
