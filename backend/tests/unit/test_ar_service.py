@@ -270,7 +270,9 @@ class TestARReceipt:
         mock_db.ar_receipts.insert_one = AsyncMock()
 
         # Actual signature: record_receipt(invoice_id, receipt_date, amount, ..., *, user_id)
+        # Tanpa DB sungguhan: helper transaksi (core/tx.py) = panggilan langsung, seperti fallback standalone
         with patch("services._ar.receipt.get_db", return_value=mock_db), \
+                patch("services._ar.receipt.run_in_transaction", new=lambda fn, *a, **k: fn(*a, **k)), \
                 patch("services._ar.journal.resolve_ar_accounts",
                       new=AsyncMock(return_value=("coa-ar", "coa-rev", "coa-ppn"))), \
                 patch("services.gl_mapping.resolve", new=AsyncMock(return_value="coa-bank")), \

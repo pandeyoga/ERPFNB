@@ -23,6 +23,7 @@ from core.audit import log as audit_log
 from core.claims import claim_transition
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, NotFoundError, ValidationError
+from core.tx import run_in_transaction, tx_active
 from services import approval_service, gl_mapping, journal_service, notification_service
 from utils.number_series import next_doc_no
 
@@ -419,16 +420,36 @@ async def mark_paid(pay_id: str, payload: dict, *, user: dict) -> dict:
         {"id": pay_id, "status": "approved"}, {"$set": {"status": "paying", "updated_at": _now()}})
     if claim.modified_count == 0:
         raise ConflictError("Payment sedang/sudah diproses")
+    # L-20 (audit data 2026-12-12): AP → PPh potong → jurnal → status paid → audit = SATU transaksi (core/tx.py).
+    # Replica set: galat atau proses mati di tengah → tidak ada yang tersimpan. Klaim `paying` di luar transaksi
+    # (terlihat permintaan lain), dikembalikan ke `approved` bila transaksi gagal. Fallback standalone: kompensasi lama.
     try:
-        return await _finish_mark_paid(db, doc, pay_id, payment_date, payment_ref, bank_account_id,
-                                       ba, cr_coa_id, amount, description, user)
+        await run_in_transaction(_finish_mark_paid, db, doc, pay_id, payment_date, payment_ref, bank_account_id,
+                                 ba, cr_coa_id, amount, description, user)
     except Exception:
         await db.payment_requests.update_one({"id": pay_id, "status": "paying"}, {"$set": {"status": "approved"}})
         raise
 
+    # Setelah commit (best-effort, tidak diulang saat retry transaksi): notify creator ("your payment was paid")
+    try:
+        await notification_service.push(
+            user_id=doc.get("created_by") or user["id"],
+            type="done",
+            title=f"Payment paid: {doc['doc_no']}",
+            body=f"Rp {amount:,.0f}".replace(",", ".") + f" · ref {payment_ref or '-'}",
+            link=f"/finance/payments/{pay_id}",
+            source_type="payment_request", source_id=pay_id,
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("paid notif failed")
+
+    after = await db.payment_requests.find_one({"id": pay_id})
+    return await _enrich(serialize(after))
+
 
 async def _finish_mark_paid(db, doc, pay_id, payment_date, payment_ref, bank_account_id,
-                            ba, cr_coa_id, amount, description, user) -> dict:
+                            ba, cr_coa_id, amount, description, user) -> None:
+    """Semua tulisan mark-paid; dijalankan di dalam `run_in_transaction` (bisa diulang utuh saat WriteConflict)."""
     # FIN-04: settle AP FIRST (atomic, rejects overpayment) — the bank JE is only posted once AP
     # accepted the amount, and AP is reverted if the JE fails. Previously the JE was posted and the
     # payment marked paid before AP rejected the amount, leaving money out of the bank behind a 400.
@@ -439,9 +460,11 @@ async def _finish_mark_paid(db, doc, pay_id, payment_date, payment_ref, bank_acc
             payment_id=pay_id, payment_date=payment_date,
         )
     try:
-        return await _post_payment_je_and_finish(db, doc, pay_id, payment_date, payment_ref,
-                                                 bank_account_id, ba, cr_coa_id, amount, description, user)
+        await _post_payment_je_and_finish(db, doc, pay_id, payment_date, payment_ref,
+                                          bank_account_id, ba, cr_coa_id, amount, description, user)
     except Exception:
+        if tx_active():
+            raise  # transaksi dibatalkan utuh oleh run_in_transaction — kompensasi tidak perlu
         if doc.get("gr_id"):
             from services._finance.ap_settlement import revert_gr_payment
             await revert_gr_payment(db, gr_id=doc["gr_id"], amount=amount, payment_id=pay_id)
@@ -449,7 +472,7 @@ async def _finish_mark_paid(db, doc, pay_id, payment_date, payment_ref, bank_acc
 
 
 async def _post_payment_je_and_finish(db, doc, pay_id, payment_date, payment_ref, bank_account_id,
-                                      ba, cr_coa_id, amount, description, user) -> dict:
+                                      ba, cr_coa_id, amount, description, user) -> None:
     # Sprint 1: PPh Withholding support
     wh_type = doc.get("wh_type")   # pph23 | pph42 | None
     wh_rate = float(doc.get("wh_rate", 0) or 0)
@@ -493,6 +516,8 @@ async def _post_payment_je_and_finish(db, doc, pay_id, payment_date, payment_ref
                 raise ValidationError("Jurnal pembayaran ber-PPh tidak terbentuk")
             await tax_service.finalize_withholding(wh_rec["id"], journal_entry_id=je["id"])
         except BaseException:
+            if tx_active():
+                raise  # catatan sementara ikut dibatalkan bersama transaksi
             await tax_service.discard_withholding(wh_rec["id"])
             raise
     else:
@@ -539,26 +564,11 @@ async def _post_payment_je_and_finish(db, doc, pay_id, payment_date, payment_ref
     }
     await db.payment_requests.update_one({"id": pay_id}, {"$set": update})
     # (AP on the linked GR was already settled in _finish_mark_paid, before the JE)
-
-    # Notify creator ("your payment was paid")
-    try:
-        await notification_service.push(
-            user_id=doc.get("created_by") or user["id"],
-            type="done",
-            title=f"Payment paid: {doc['doc_no']}",
-            body=f"Rp {amount:,.0f}".replace(",", ".") + f" · ref {payment_ref or '-'}",
-            link=f"/finance/payments/{pay_id}",
-            source_type="payment_request", source_id=pay_id,
-        )
-    except Exception:  # noqa: BLE001
-        logger.exception("paid notif failed")
+    # (notifikasi dikirim mark_paid SETELAH transaksi commit)
 
     await audit_log(user_id=user["id"], entity_type="payment_request",
                     entity_id=pay_id, action="mark_paid",
                     after={"journal_entry_id": je["id"], "payment_ref": payment_ref})
-
-    after = await db.payment_requests.find_one({"id": pay_id})
-    return await _enrich(serialize(after))
 
 
 # ====================== UNPAID GR LIST (payable candidates) ======================

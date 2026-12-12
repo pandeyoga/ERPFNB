@@ -6,7 +6,7 @@
 > P0-6 satuan PPh ✔ · P0-7 klaim atomik ✔ · P0-8 invoice vendor unik ✔ · P0-9 SPT dibekukan ✔ · P0-10 lingkup outlet
 > (`authz_assert` 27 → 0 gagal) ✔ · P0-12 COA/mapping ✔ · P0-13 gerbang CI + `tests/audit_regression` ✔ · P0-14 form publik ✔ ·
 > P0-15 idempotensi 4 alur uang ✔ (middleware umum P1-15 belum) · P0-16 sebagian: `.env` keluar dari arsip ✔, salinan off-site ditunda
-> (KP-12: tetap lokal dulu). Transaksi multi-dokumen: posting GR (alur uang lain menyusul). Langkah deploy:
+> (KP-12: tetap lokal dulu). Transaksi multi-dokumen: posting GR, Payment, Payment Run, payroll, receipt AR. Langkah deploy:
 > `docs/DEPLOY.md` §4a–§4c. Bug P1/P2 yang belum diperbaiki tercatat sebagai `xfail(strict)` di
 > `backend/tests/audit_regression/`.
 

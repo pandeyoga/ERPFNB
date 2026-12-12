@@ -93,7 +93,8 @@ Tes baru yang tanpa jaringan/DB → tambahkan ke daftar CI.
   tests/test_contract_vendor_pricing.py tests/test_contract_cms_schedule.py tests/test_schema_diagnose.py
   tests/test_db_indexes.py tests/test_retention.py tests/test_backup_restore.py tests/test_audit_impact.py tests/test_claims.py
   tests/test_audit_gates.py tests/audit_regression tests/test_vendor_invoice_unique.py tests/test_data_management_hold.py tests/test_file_serving_security.py tests/test_audit_redaction.py tests/test_public_forms_and_bot_channels.py
-  tests/test_money_claims.py tests/test_money_idempotency.py tests/test_p0_coa_mapping.py tests/test_p0_fixed_asset_gl.py tests/test_p0_ar_write_off.py tests/test_p0_tax_withholding.py tests/test_tx.py tests/test_tx_goods_receipt.py tests/test_scope_authz.py` (tanpa jaringan).
+  tests/test_money_claims.py tests/test_money_idempotency.py tests/test_p0_coa_mapping.py tests/test_p0_fixed_asset_gl.py tests/test_p0_ar_write_off.py tests/test_p0_tax_withholding.py tests/test_tx.py tests/test_tx_goods_receipt.py tests/test_scope_authz.py
+  tests/test_tx_money_flows.py` (tanpa jaringan).
 
 ## Backend
 
@@ -116,7 +117,8 @@ Tes baru yang tanpa jaringan/DB → tambahkan ke daftar CI.
     bersyarat. Uji konkurensi offline: `tests/race.py` (`yield_db_ops` + `race`).
   - Alur uang multi-dokumen (JE + AP/AR + status): tulisan dalam `async def _write()` + `await run_in_transaction(_write)`
     (`core/tx.py`; MongoDB replica set `rs0`). Klaim/validasi sebelum transaksi, notifikasi/hook sesudah commit, kompensasi
-    lama hanya `if not tx_active()`. Di dalam transaksi jangan tangkap `DuplicateKeyError` lalu `find_one`.
+    lama hanya `if not tx_active()`. Di dalam transaksi jangan tangkap `DuplicateKeyError` lalu `find_one` (`_post_journal`
+    dalam transaksi → 409 `JOURNAL_ALREADY_POSTED`); catatan idempotensi tetap di luar transaksi.
   - Tombol simpan uang: kirim `Idempotency-Key` (`frontend lib/idempotency.js`, `AsyncButton`; server `core/idempotency.py`).
   - Lingkup outlet fail-closed (`core/security.py`): route per-id pakai `load_scoped(coll, id, user)` (404 di luar lingkup);
     `enforce_outlet_scope` hanya bila nilai diberikan; dataset AI menambah lingkup terakhir (`$and`). Grup = `'*'` atau
