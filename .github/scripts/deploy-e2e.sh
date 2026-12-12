@@ -3,6 +3,8 @@
 #   1. instal baru: database kosong + Super Admin → login & /api/auth/me; MongoDB replica set rs0 + transaksi aktif
 #   2. jalankan ulang (update): .env/secret tidak berubah, data tetap, login tetap jalan
 #   3. backup harian (fnb-erp-backup, mongodump --oplog, tanpa .env) → pulihkan ke instalasi baru → login akun lama
+#   3b. latihan pulih (fnb-erp-restore-drill → DB sementara, verifikasi, dihapus) → pulihkan ke DB BARU + swap DB_NAME
+#       → login → rollback → hapus DB lama (P1-14)
 #   4. instal baru dengan data demo → password demo publik (Demo@2026) sudah tidak berlaku
 #   4b. upgrade instalasi lama: mongo compose standalone berisi data → update → backup pra-upgrade + replica set rs0
 #   5. VPS bersama: nginx situs lain sudah memegang port 80 → ERP otomatis di belakang nginx (port lokal 127.0.0.1),
@@ -80,6 +82,31 @@ inst "SECRETS_ENCRYPTION_KEY=$KEY" RESTORE_FILE=/tmp/restore.archive.gz --data r
 [ "$(login ci.owner@contoh.com "$PW")" = ci.owner@contoh.com ]
 [ "$(rs_state)" = "rs0 true" ]
 pass "backup harian (oplog) berisi database+upload, tanpa .env; pulihkan ke instalasi baru: akun lama login, kunci enkripsi lama dipakai"
+echo "::endgroup::"
+
+echo "::group::3b. Latihan pulih → pulihkan ke database baru (swap) → rollback → hapus database lama"
+envv() { sudo sed -n "s/^$1=//p" .env | tail -1; }
+dbs() { sudo docker compose exec -T mongo mongosh --quiet --eval \
+  'print(db.getMongo().getDBNames().filter(n => !["admin", "config", "local"].includes(n)).sort().join(","))' | tr -d '\r'; }
+sudo fnb-erp-backup >/dev/null
+sudo fnb-erp-restore-drill | tee /tmp/drill.log                  # arsip terbaru → fnb_erp_drill → verifikasi → hapus
+grep -q 'LATIHAN PULIH OK' /tmp/drill.log
+[ "$(dbs)" = fnb_erp ]
+sudo grep -q ' drill LULUS ' /var/log/fnb-erp-restore-drill.log
+sudo fnb-erp-restore-drill --swap --yes                          # backend berhenti → DB baru → verifikasi → DB_NAME
+NEWDB="$(envv DB_NAME)"
+[[ "$NEWDB" =~ ^fnb_erp_r[0-9]{12}$ ]]
+[ "$(envv DB_NAME_PREVIOUS)" = fnb_erp ]
+[ "$(login ci.owner@contoh.com "$PW")" = ci.owner@contoh.com ]
+[ "$(health_tx)" = True ]
+sudo fnb-erp-restore-drill --rollback --yes
+[ "$(envv DB_NAME)" = fnb_erp ]
+[ "$(envv DB_NAME_PREVIOUS)" = "$NEWDB" ]
+[ "$(login ci.owner@contoh.com "$PW")" = ci.owner@contoh.com ]
+sudo fnb-erp-restore-drill --drop-old --yes
+[ "$(dbs)" = fnb_erp ]
+[ -z "$(envv DB_NAME_PREVIOUS)" ]
+pass "latihan pulih lulus & DB sementara dihapus; pulihkan ke $NEWDB + swap: login & transaksi jalan; rollback ke fnb_erp; DB lama dihapus"
 echo "::endgroup::"
 
 echo "::group::4. Instal baru dengan data demo"

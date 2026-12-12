@@ -528,16 +528,20 @@ if [ "$NO_BACKUP" != 1 ]; then
 # manager/brankas), bukan di folder yang sama dengan arsip data.
 # Replica set → mongodump --oplog: arsip konsisten titik-waktu (tulisan selama dump ikut terekam; pulihkan dengan
 # --oplogReplay, docs/DEPLOY.md §5). --oplog mensyaratkan dump seluruh instance — container mongo ERP hanya berisi
-# database $DB_NAME. Masih standalone (belum di-upgrade) → dump per database seperti dulu.
+# database ERP (sesudah swap pemulihan sementara juga database sebelumnya, sampai --drop-old). Masih standalone
+# (belum di-upgrade) → dump per database seperti dulu. DB_NAME dibaca dari .env saat jalan: berubah setelah
+# pemulihan ke database baru (deploy/restore-drill.sh --swap).
 set -euo pipefail
 cd "$APP_DIR"
+db_name=\$(sed -n 's/^DB_NAME=//p' "$APP_DIR/.env" | tail -1)
+db_name="\${db_name:-fnb_erp}"
 ts=\$(date +%F-%H%M)
 umask 077
 out="$BACKUP_DIR/db-\$ts.archive.gz"
 if [ "\$(docker compose exec -T mongo mongosh --quiet --eval 'db.hello().setName || ""' | tr -d '\r\n')" = rs0 ]; then
   mode=oplog; docker compose exec -T mongo mongodump --quiet --archive --gzip --oplog > "\$out.part"
 else
-  mode=db; docker compose exec -T mongo mongodump --quiet --archive --gzip --db "$DB_NAME" > "\$out.part"
+  mode=db; docker compose exec -T mongo mongodump --quiet --archive --gzip --db "\$db_name" > "\$out.part"
 fi
 mv "\$out.part" "\$out"
 docker compose exec -T backend tar czf - -C /data uploads > "$BACKUP_DIR/uploads-\$ts.tar.gz"
@@ -554,6 +558,18 @@ EOF
     ok "$old_env salinan .env lama dihapus dari $BACKUP_DIR (secret tidak disimpan bersama arsip data)"
   fi
   ok "Tiap hari 02:30 → $BACKUP_DIR (database + upload, 14 hari; .env tidak ikut). Salin juga ke luar server secara berkala."
+  # P1-14 / L-21: latihan pulih triwulanan — backup terbaru dipulihkan ke database sementara, diverifikasi, lalu
+  # dihapus (database aktif tidak disentuh). Hasil: /var/log/fnb-erp-restore-drill.log (+ laporan per latihan).
+  cat > /usr/local/bin/fnb-erp-restore-drill <<EOF
+#!/usr/bin/env bash
+# Latihan pulih / pemulihan ke database baru FnB Group ERP (dipasang oleh deploy/install.sh). Bantuan: --help
+exec bash "$APP_DIR/deploy/restore-drill.sh" --app-dir "$APP_DIR" "\$@"
+EOF
+  chmod 700 /usr/local/bin/fnb-erp-restore-drill
+  echo "15 4 1 1,4,7,10 * root /usr/local/bin/fnb-erp-restore-drill >> /var/log/fnb-erp-restore-drill-cron.log 2>&1" \
+    > /etc/cron.d/fnb-erp-restore-drill
+  chmod 644 /etc/cron.d/fnb-erp-restore-drill
+  ok "Latihan pulih tiap triwulan (1 Jan/Apr/Jul/Okt 04:15) → /var/log/fnb-erp-restore-drill.log; manual: sudo fnb-erp-restore-drill"
 fi
 
 # ── 8. cek akhir ─────────────────────────────────────────────────────────────
@@ -589,4 +605,5 @@ echo "  Update aplikasi      : sudo bash $APP_DIR/deploy/install.sh"
 echo "  Log                  : cd $APP_DIR && docker compose logs -f backend"
 [ "$BEHIND_NGINX" != 1 ] || echo "  nginx ERP            : /etc/nginx/sites-available/fnb-erp.conf → 127.0.0.1:${HTTP_PORT}"
 [ "$NO_BACKUP" = 1 ] || echo "  Backup manual        : sudo fnb-erp-backup   (otomatis tiap hari, $BACKUP_DIR)"
+[ "$NO_BACKUP" = 1 ] || echo "  Latihan pulih        : sudo fnb-erp-restore-drill   (otomatis tiap triwulan; pemulihan: --swap, docs/DEPLOY.md §5b)"
 echo "  Panduan lengkap      : $APP_DIR/docs/DEPLOY.md"

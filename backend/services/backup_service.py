@@ -625,6 +625,139 @@ async def restore_backup(db, archive_path, *, pre_backup_dir, keep: int = PRE_RE
         }
 
 
+# ── Pulihkan ke database BARU + verifikasi (P1-14 / L-21 / R4-32) ─────────────────────────────────────────────────
+# Pemulihan "ganti isi" (`restore_backup`) mengosongkan koleksi database aktif lalu mengisinya: tulisan selama proses
+# dibuang dan gagal di tengah meninggalkan koleksi kosong (R4-32). Jalur aman: pulihkan ke database BARU, verifikasi,
+# lalu alihkan `DB_NAME` (+ restart backend) dengan jalan kembali = database lama yang tidak disentuh
+# (`deploy/restore-drill.sh --swap`). Latihan triwulanan memakai jalur yang sama ke database sementara lalu menghapusnya.
+DRILL_SUFFIX = "_drill"
+_RESTORED_SUFFIX = re.compile(r"_r\d{12}$")
+JE_TOLERANCE = 0.01
+
+
+def base_db_name(name: str) -> str:
+    """Nama dasar tanpa akhiran hasil swap (`fnb_erp_r202612121530` → `fnb_erp`)."""
+    return _RESTORED_SUFFIX.sub("", name)
+
+
+def drill_db_name(live: str) -> str:
+    return base_db_name(live) + DRILL_SUFFIX
+
+
+def is_scratch_db_name(name: str, live: str) -> bool:
+    """Database yang BOLEH dibuat/dihapus alat pemulihan: `<dasar>_drill` atau `<dasar>_rYYYYmmddHHMM`, ≠ DB aktif."""
+    if not name or name == live or not _SAFE_DB.match(name):
+        return False
+    base = base_db_name(live)
+    return name == base + DRILL_SUFFIX or bool(re.fullmatch(re.escape(base) + r"_r\d{12}", name))
+
+
+async def restore_to_new_database(target_db, archive_path) -> dict:
+    """Pulihkan arsip aplikasi (.tar.gz) ke database `target_db` yang masih KOSONG (bukan database aktif).
+
+    → {"restored": {koleksi: n}, "expected": {koleksi: n dari arsip}, "skipped": [...], "errors": {...}, "source": ...}.
+    Tidak ada yang dihapus: bila target sudah berisi koleksi, ditolak (BackupError).
+    """
+    path = Path(archive_path)
+    plan = await asyncio.to_thread(inspect_archive, path)
+    if not plan.collections:
+        raise BackupFormatError("Tidak ada koleksi terdaftar di arsip ini — tidak ada yang dipulihkan")
+    existing = await target_db.list_collection_names()
+    if existing:
+        raise BackupError(f"Database tujuan {getattr(target_db, 'name', '?')} sudah berisi {len(existing)} koleksi — "
+                          "pemulihan ke database baru hanya ke database kosong")
+    restored: dict[str, int] = {}
+    errors: dict[str, str] = {}
+    tar = await asyncio.to_thread(tarfile.open, path, "r|gz")
+    try:
+        members = iter(tar)
+        while True:
+            m = await asyncio.to_thread(next, members, None)
+            if m is None:
+                break
+            bm = _BSON_MEMBER.match(_member_name(m))
+            if not bm or bm.group(2) not in plan.collections or bm.group(2) in restored:
+                continue
+            coll = bm.group(2)
+            restored[coll], err = await _restore_collection(target_db, tar, m, coll)
+            if err:
+                errors[coll] = err
+    finally:
+        await asyncio.to_thread(tar.close)
+    return {"restored": restored, "expected": plan.collections, "skipped": sorted(set(plan.skipped)),
+            "errors": errors, "source": {"db_name": plan.db_name, "created_at": plan.manifest.get("created_at")}}
+
+
+def _num(v) -> float:
+    try:
+        return float(v or 0)
+    except (TypeError, ValueError):
+        return float("nan")
+
+
+async def _je_balance(db) -> dict:
+    """Setiap jurnal posted seimbang (Σdr = Σcr baris, toleransi 0,01 seperti `_journal`) + total Dr/Cr seluruh jurnal."""
+    n = unbalanced = 0
+    tot_dr = tot_cr = 0.0
+    examples: list[str] = []
+    flt = {"deleted_at": None, "status": {"$in": ["posted", None]}}
+    async for je in db.journal_entries.find(flt, {"_id": 0, "doc_no": 1, "lines.dr": 1, "lines.cr": 1}):
+        n += 1
+        dr = sum(_num(x.get("dr")) for x in je.get("lines") or [])
+        cr = sum(_num(x.get("cr")) for x in je.get("lines") or [])
+        tot_dr, tot_cr = tot_dr + dr, tot_cr + cr
+        if not abs(dr - cr) <= JE_TOLERANCE:              # NaN (nominal teks) juga dihitung tidak seimbang
+            unbalanced += 1
+            if len(examples) < 5:
+                examples.append(str(je.get("doc_no") or "?"))
+    diff = round(tot_dr - tot_cr, 2)
+    return {"journals": n, "unbalanced": unbalanced, "examples": examples, "total_dr": round(tot_dr, 2),
+            "total_cr": round(tot_cr, 2), "difference": diff}
+
+
+async def verify_database(db, *, expected: dict | None = None, reference: dict | None = None) -> dict:
+    """Pemeriksaan integritas database hasil pulih (baca-saja). → {"ok", "checks": [...], "counts", "je"}.
+
+    - `expected`: jumlah dokumen per koleksi menurut arsip/log mongorestore → harus sama persis (gagal bila beda);
+    - `reference`: jumlah per koleksi database aktif → hanya pembanding (koleksi yang di DB aktif berisi tetapi di hasil
+      pulih kosong/tidak ada = peringatan; selisih wajar karena data bertambah sejak backup);
+    - jurnal: setiap jurnal posted seimbang dan total Dr = Cr (gagal bila tidak);
+    - pengguna aktif ≥ 1 (gagal bila 0 — tidak ada yang bisa login).
+    Pemeriksaan skema (`scripts/schema_diagnose.py`) dijalankan terpisah oleh `scripts/restore_drill.py`.
+    """
+    names = sorted(await db.list_collection_names())
+    counts = {n: await db[n].count_documents({}) for n in names if not n.startswith("system.")}
+    checks: list[dict] = []
+
+    def add(cid: str, label: str, status: str, detail: str, **extra) -> None:
+        checks.append({"id": cid, "label": label, "status": status, "detail": detail, **extra})
+
+    add("collections", "Koleksi terpulihkan", "ok" if counts else "fail",
+        f"{len(counts)} koleksi, {sum(counts.values())} dokumen")
+    if expected is not None:
+        diff = {c: {"arsip": n, "hasil": counts.get(c, 0)} for c, n in expected.items() if counts.get(c, 0) != n}
+        add("counts", "Jumlah dokumen per koleksi = isi arsip", "fail" if diff else "ok",
+            f"{len(diff)} koleksi berbeda dari {len(expected)}" if diff else f"{len(expected)} koleksi cocok",
+            mismatch=diff)
+    if reference is not None:
+        missing = sorted(c for c, n in reference.items() if n and not counts.get(c) and restorable(c))
+        add("reference", "Dibanding database aktif", "warn" if missing else "ok",
+            (f"{len(missing)} koleksi berisi di DB aktif tetapi kosong di hasil pulih: {', '.join(missing[:15])}"
+             if missing else "semua koleksi berisi di DB aktif juga berisi di hasil pulih"),
+            delta={c: counts.get(c, 0) - reference.get(c, 0) for c in sorted(set(reference) | set(counts))
+                   if counts.get(c, 0) != reference.get(c, 0)})
+    je = await _je_balance(db)
+    # Gagal = ada jurnal yang tidak seimbang. Selisih total hanya dilaporkan: bila tiap jurnal seimbang (≤ 0,01), selisih
+    # total paling banyak jumlah sisa pembulatan jurnal lama — bukan tanda arsip rusak.
+    je_bad = je["unbalanced"] > 0
+    add("journal_balance", "Jurnal seimbang (Dr = Cr)", "fail" if je_bad else "ok",
+        f"{je['journals']} jurnal, {je['unbalanced']} tidak seimbang, selisih total {je['difference']:,.2f}"
+        + (f" (contoh: {', '.join(je['examples'])})" if je["examples"] else ""))
+    users = await db.users.count_documents({"deleted_at": None, "status": "active"}) if "users" in counts else 0
+    add("users", "Pengguna aktif (bisa login)", "ok" if users else "fail", f"{users} pengguna")
+    return {"ok": not any(c["status"] == "fail" for c in checks), "checks": checks, "counts": counts, "je": je}
+
+
 async def save_upload(upload, dest, limit: int | None = None) -> int:
     """Salin UploadFile ke `dest` per potongan 1 MiB (tidak memuat seluruh file ke memori)."""
     limit = limit or max_restore_bytes()
