@@ -156,6 +156,8 @@ _ALL: tuple[Coll, ...] = (
     Coll("asset_events", "finance", "finance", owners=("services/fixed_asset_service.py",)),
     Coll("withholding_transactions", "finance", "finance", owners=("services/tax_service.py",)),
     Coll("efaktur_export_jobs", "finance", "finance", owners=("services/efaktur_service.py",)),
+    # P1-1 (L-14): Faktur Pajak keluaran per dokumen (rujukan FK, NSFP dari Coretax, status draft→exported→approved)
+    Coll("tax_invoices", "finance", "finance", owners=("services/efaktur_service.py",)),
     Coll("invariant_runs", "finance", "finance", owners=("services/data_invariants.py",),
          retention=Retention("ran_at", 400, action="delete"),
          note="Hasil job data_invariants: TB, AR/AP/persediaan/aset vs GL, JE seimbang (audit P1-9 / L-25, L-44)."),
@@ -262,7 +264,7 @@ LEGAL_HOLD: dict[str, str] = {
         "journal_entries", "accounting_periods", "ap_ledgers", "payment_requests", "payment_runs", "ar_invoices",
         "ar_receipts", "credit_notes", "cash_vouchers", "fund_transfers", "recurring_journals", "bank_recon_sessions",
         "cash_balance_snapshots", "fixed_assets", "depreciation_entries", "asset_events", "budgets")},
-    **{n: _H_TAX for n in ("withholding_transactions", "efaktur_export_jobs", "ebupot_export_jobs")},
+    **{n: _H_TAX for n in ("withholding_transactions", "efaktur_export_jobs", "ebupot_export_jobs", "tax_invoices")},
     **{n: _H_HR for n in ("payroll_cycles", "salary_masters", "service_charge_periods", "incentive_runs",
                           "employee_advances", "reimbursements")},
     **{n: _H_PROC for n in ("purchase_orders", "goods_receipts")},

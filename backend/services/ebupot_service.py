@@ -1,12 +1,16 @@
-"""e-Bupot (PPh 23/26 Withholding) Export Service — Sprint E Phase 3.
+"""e-Bupot Unifikasi — lembar kerja bukti potong PPh 23 & PPh 4 ayat (2) per masa (P1-1; audit data 2026-12-12 L-14).
 
-Generates SPT PPh 23/26 data in DJP e-Bupot format:
-- Object: services (jasa) from AP invoices / payment records where pph23 was withheld
-- Format: CSV compatible with e-Bupot DJP web app
+Temuan yang ditutup: dulu hanya PPh 23 (PPh 4(2) yang dicatat ERP tidak pernah keluar), kode objek pajak dikarang
+("23-100-xx" — format KOP resmi NN-NNN-NN, mis. 24-100-02), NPWP palsu "000000000000000" & identitas pemotong "PT. FnB
+Group" bila kosong, nomor bukti potong urut ad-hoc per ekspor (berubah tiap ekspor), tanggal dari created_at, dan cabang
+`ap_ledgers` yang hanya diisi data seed. PPh 21/26 → e-Bupot 21 di modul payroll (bukan di sini).
 
-Column spec (DJP e-Bupot 23 Unifikasi CSV):
-  NPWP Pemotong, Masa Pajak, Tahun Pajak, NPWP Terpotong, Nama Terpotong, Alamat Terpotong,
-  Kode Objek Pajak, Jenis Penghasilan, DPP, Tarif, PPh Dipotong, Nomor Bukti Potong, Tanggal
+Sumber data: `withholding_transactions` resmi (dibaca lewat `tax_service`, pemilik koleksi) yang diproduksi pembayaran
+ber-PPh (`payment_service` / payment run). Identitas pemotong = Profil Pajak / Master Group (409 TAX_IDENTITY_MISSING bila
+NPWP kosong). Kode objek pajak: `kop_map` Profil Pajak > data bersumber `tax_rules_id.KOP_DEFAULTS` (belum terverifikasi →
+peringatan) > kosong (baris DITAHAN, tidak ditebak). Baris dengan masalah wajib (NPWP/NIK terpotong, nama, KOP) tidak masuk
+berkas dan dilaporkan di `skipped`. Format berkas impor BPPU Coretax belum terverifikasi → CSV kerja (PERLU VERIFIKASI
+KONSULTAN PAJAK).
 """
 from __future__ import annotations
 
@@ -18,191 +22,139 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from core.db import get_db, serialize
-from services.system_settings_service import get_value
+from core.exceptions import ValidationError
+from services import tax_profile_service as tps
+from services import tax_rules_id as rules
+from services import tax_service
 
 logger = logging.getLogger("aurora.ebupot")
 
-KODE_OBJEK_PAJAK = {
-    "jasa_lain": "23-100-99",
-    "jasa_konsultan": "23-100-02",
-    "jasa_manajemen": "23-100-03",
-    "jasa_konstruksi": "23-100-04",
-    "royalti": "23-100-05",
-    "sewa": "23-100-06",
-    "hadiah": "23-100-07",
-    "dividen": "23-100-08",
-    "bunga": "23-100-09",
-}
+WH_TYPES = tuple(rules.BUPOT_TYPES)   # ("pph23", "pph42")
 
 
-async def get_company_tax_info() -> dict:
-    npwp = await get_value("COMPANY_NPWP") or "000000000000000"
-    name = await get_value("COMPANY_PKP_NAME") or "PT. FnB Group"
-    addr = await get_value("COMPANY_PKP_ADDRESS") or ""
-    return {"npwp": npwp, "name": name, "address": addr}
+def _types(wh_type: Optional[str]) -> tuple:
+    if not wh_type or wh_type == "all":
+        return WH_TYPES
+    if wh_type not in rules.BUPOT_TYPES:
+        raise ValidationError(f"wh_type: {', '.join(WH_TYPES)} atau all (PPh 21 lewat e-Bupot 21 payroll)",
+                              field="wh_type")
+    return (wh_type,)
 
 
-async def build_ebupot_dataset(period: str) -> list[dict]:
-    """Build e-Bupot 23 dataset from withholding_transactions for a given period."""
+async def get_company_tax_info(period: str) -> dict:
+    """Identitas pemotong pada akhir masa (409 bila NPWP belum ada — tidak memakai NPWP palsu)."""
+    _first, last = tps.period_bounds(period)
+    return await tps.withholder_identity(last)
+
+
+async def build_ebupot_dataset(period: str, wh_type: Optional[str] = None) -> tuple[list[dict], dict]:
+    """Baris bukti potong per withholding resmi. Return (rows, pemotong)."""
+    types = _types(wh_type)
+    pemotong = await get_company_tax_info(period)
     db = get_db()
-    company = await get_company_tax_info()
-    masa = int(period[5:7])
-    year = period[:4]
     rows = []
-    seq = 0
-
-    # Query withholding transactions (PPh 23)
-    async for tx in db.withholding_transactions.find({
-        "period": period,
-        "wh_type": "pph23",
-        "deleted_at": None,
-    }):
-        seq += 1
-        vendor_id = tx.get("payee_id") if tx.get("payee_type", "vendor") == "vendor" else None
+    for tx in await tax_service.list_withholding_for_bupot(period, types):
         vendor = None
-        if vendor_id:
-            vendor = await db.vendors.find_one({"id": vendor_id})
-        vendor_npwp = (vendor or {}).get("npwp") or "000000000000000"
-        vendor_name = (vendor or {}).get("name") or tx.get("payee_name") or "Vendor"
-        vendor_addr = (vendor or {}).get("address") or "-"
-        service_type = tx.get("wh_subtype") or tx.get("service_type") or "jasa_lain"
-        kode = KODE_OBJEK_PAJAK.get(service_type, KODE_OBJEK_PAJAK["jasa_lain"])
-        dpp = float(tx.get("gross_amount") or 0)
-        tarif = float(tx.get("wh_rate") or 0)
-        tarif = tarif / 100 if tarif > 1 else tarif  # SSOT-18: legacy percent values
-        pph = float(tx.get("wh_amount") or dpp * tarif)
-        bukti_no = tx.get("bukti_potong_no") or f"BP-{year}{str(masa).zfill(2)}-{str(seq).zfill(4)}"
+        if tx.get("payee_id") and tx.get("payee_type", "vendor") == "vendor":
+            vendor = await db.vendors.find_one({"id": tx["payee_id"]})
+        raw_id = (vendor or {}).get("npwp") or tx.get("payee_npwp")
+        tin = rules.normalize_npwp(raw_id)          # NPWP 16 digit; OP: NIK berlaku sebagai NPWP (PMK 112/2022)
+        name = (vendor or {}).get("name") or tx.get("payee_name") or ""
+        subtype = tx.get("wh_subtype") or ""
+        kop_key = f"{tx['wh_type']}:{subtype}"
+        kop = rules.kop_for(tx["wh_type"], subtype, pemotong.get("kop_map"))
+        issues, warnings = [], []
+        if not tin:
+            issues.append("NPWP/NIK terpotong kosong atau tidak 15/16 digit")
+        if not name:
+            issues.append("Nama terpotong kosong")
+        if not kop:
+            issues.append(f"Kode objek pajak untuk {kop_key} belum ada — isi di Profil Pajak (kop_map) bersama "
+                          "konsultan pajak")
+        elif kop_key not in (pemotong.get("kop_map") or {}) and not rules.KOP_DEFAULTS.get(kop_key, {}).get("terverifikasi"):
+            warnings.append(f"KOP {kop} dari sumber sekunder — konfirmasi lewat Profil Pajak (kop_map)")
+        gross = float(tx.get("gross_amount") or 0)
+        if gross <= 0:
+            issues.append("DPP (bruto) nol")
+        rate_pct = float(tx.get("wh_rate") or 0)
+        rate_pct = rate_pct * 100 if 0 < rate_pct < 1 else rate_pct   # SSOT-18: tarif lama tersimpan pecahan
+        date = str(tx.get("wh_date") or "")[:10]
+        if not date:
+            date = f"{period}-01" if not str(tx.get("created_at") or "").startswith(period) else str(tx["created_at"])[:10]
+            warnings.append("Tanggal pemotongan tidak tercatat — memakai tanggal catatan")
         rows.append({
-            "npwp_pemotong": company["npwp"],
-            "masa_pajak": masa,
-            "tahun_pajak": year,
-            "npwp_terpotong": vendor_npwp,
-            "nama_terpotong": vendor_name,
-            "alamat_terpotong": vendor_addr,
-            "kode_objek": kode,
-            "jenis_penghasilan": service_type.replace("_", " ").title(),
-            "dpp": dpp,
-            "tarif": tarif * 100,
-            "pph_dipotong": pph,
-            "bukti_potong_no": bukti_no,
-            "tanggal": str(tx.get("created_at") or period + "-01")[:10],
-            "source_id": tx.get("id"),
-            "validation_issues": _validate_row(vendor_npwp, vendor_name, vendor_addr),
+            "source_id": tx["id"], "wh_type": tx["wh_type"], "wh_type_label": rules.BUPOT_TYPES[tx["wh_type"]],
+            "wh_subtype": subtype, "masa_pajak": int(period[5:7]), "tahun_pajak": period[:4],
+            "npwp_pemotong": pemotong["npwp"], "nitku_pemotong": pemotong.get("nitku") or "",
+            "npwp_terpotong": tin or "", "nitku_terpotong": f"{tin}{rules.NITKU_PUSAT_SUFFIX}" if tin else "",
+            "nama_terpotong": name, "kode_objek": kop or "", "dpp": round(gross, 2), "tarif": rate_pct,
+            "pph_dipotong": round(float(tx.get("wh_amount") or 0), 2),
+            "dokumen_dasar": tx.get("source_no") or tx.get("source_id") or "", "tanggal": date,
+            "bukti_potong_no": tx.get("bupot_ref"), "validation_issues": issues, "warnings": warnings,
         })
-
-    # Also pull from AP ledger entries that have pph23_amount set.
-    # NOTE: `ap_ledgers` (canonical AP store) does not yet capture per-invoice PPh23/period,
-    # so this yields rows only once AP starts tracking withholding tax (design gap, decision 3a).
-    async for inv in db.ap_ledgers.find({
-        "period": period,
-        "pph23_amount": {"$gt": 0},
-        "deleted_at": None,
-    }):
-        seq += 1
-        vendor_id = inv.get("vendor_id")
-        vendor = None
-        if vendor_id:
-            vendor = await db.vendors.find_one({"id": vendor_id})
-        vendor_npwp = (vendor or {}).get("npwp") or "000000000000000"
-        vendor_name = (vendor or {}).get("name") or "Vendor"
-        vendor_addr = (vendor or {}).get("address") or "-"
-        dpp = float(inv.get("subtotal") or inv.get("amount", 0))
-        pph = float(inv.get("pph23_amount", 0))
-        tarif = (pph / dpp * 100) if dpp > 0 else 2.0
-        bukti_no = inv.get("pph23_bukti_no") or f"BP-{year}{str(masa).zfill(2)}-{str(seq).zfill(4)}"
-        rows.append({
-            "npwp_pemotong": company["npwp"],
-            "masa_pajak": masa,
-            "tahun_pajak": year,
-            "npwp_terpotong": vendor_npwp,
-            "nama_terpotong": vendor_name,
-            "alamat_terpotong": vendor_addr,
-            "kode_objek": KODE_OBJEK_PAJAK["jasa_lain"],
-            "jenis_penghasilan": "Jasa Lain",
-            "dpp": dpp,
-            "tarif": tarif,
-            "pph_dipotong": pph,
-            "bukti_potong_no": bukti_no,
-            "tanggal": inv.get("invoice_date", period + "-01"),
-            "source_id": inv.get("id"),
-            "validation_issues": _validate_row(vendor_npwp, vendor_name, vendor_addr),
-        })
-    return rows
-
-
-def _validate_row(npwp: str, name: str, addr: str) -> list[str]:
-    issues = []
-    if not npwp or npwp == "000000000000000":
-        issues.append("NPWP terpotong tidak diisi")
-    if not name:
-        issues.append("Nama tidak diisi")
-    return issues
+    return rows, pemotong
 
 
 def generate_ebupot_csv(rows: list[dict]) -> str:
+    """Lembar kerja CSV (bukan format impor BPPU Coretax resmi — belum terverifikasi). Nilai dibulatkan rupiah."""
     buf = io.StringIO()
-    writer = csv.writer(buf)
-    writer.writerow([
-        "NPWP Pemotong", "Masa Pajak", "Tahun Pajak",
-        "NPWP Terpotong", "Nama Terpotong", "Alamat Terpotong",
-        "Kode Objek Pajak", "Jenis Penghasilan",
-        "DPP", "Tarif (%)", "PPh Dipotong",
-        "Nomor Bukti Potong", "Tanggal",
-    ])
-    for row in rows:
-        writer.writerow([
-            row["npwp_pemotong"],
-            str(row["masa_pajak"]),
-            str(row["tahun_pajak"]),
-            row["npwp_terpotong"],
-            row["nama_terpotong"],
-            row["alamat_terpotong"],
-            row["kode_objek"],
-            row["jenis_penghasilan"],
-            str(int(row["dpp"])),
-            f"{row['tarif']:.1f}",
-            str(int(row["pph_dipotong"])),
-            row["bukti_potong_no"],
-            row["tanggal"],
-        ])
+    w = csv.writer(buf)
+    w.writerow(["Jenis PPh", "NPWP Pemotong", "NITKU Pemotong", "Masa Pajak", "Tahun Pajak", "NPWP/NIK Terpotong",
+                "NITKU Terpotong", "Nama Terpotong", "Kode Objek Pajak", "DPP", "Tarif (%)", "PPh Dipotong",
+                "Dokumen Dasar", "Tanggal Pemotongan", "Nomor Rujukan Bukti Potong"])
+    for r in rows:
+        w.writerow([r["wh_type_label"], r["npwp_pemotong"], r["nitku_pemotong"], r["masa_pajak"], r["tahun_pajak"],
+                    r["npwp_terpotong"], r["nitku_terpotong"], r["nama_terpotong"], r["kode_objek"],
+                    str(rules.round_rupiah(r["dpp"])), f"{r['tarif']:g}", str(rules.round_rupiah(r["pph_dipotong"])),
+                    r["dokumen_dasar"], r["tanggal"], r["bukti_potong_no"] or ""])
     return buf.getvalue()
 
 
-async def preview_ebupot(period: str) -> dict:
-    rows = await build_ebupot_dataset(period)
-    total_dpp = sum(r["dpp"] for r in rows)
-    total_pph = sum(r["pph_dipotong"] for r in rows)
-    warning_count = sum(1 for r in rows if r["validation_issues"])
-    return {
-        "rows": rows,
-        "total_dpp": total_dpp,
-        "total_pph": total_pph,
-        "row_count": len(rows),
-        "warning_count": warning_count,
-    }
+def _summary(rows: list[dict]) -> dict:
+    ok = [r for r in rows if not r["validation_issues"]]
+    by_type = {t: {"count": sum(1 for r in ok if r["wh_type"] == t),
+                   "pph": round(sum(r["pph_dipotong"] for r in ok if r["wh_type"] == t), 2)} for t in WH_TYPES}
+    return {"row_count": len(ok), "skipped_count": len(rows) - len(ok),
+            "total_dpp": round(sum(r["dpp"] for r in ok), 2), "total_pph": round(sum(r["pph_dipotong"] for r in ok), 2),
+            "by_type": by_type, "warning_count": sum(1 for r in rows if r["validation_issues"] or r["warnings"])}
 
 
-async def export_ebupot(period: str, user_id: str) -> dict:
-    rows = await build_ebupot_dataset(period)
-    csv_content = generate_ebupot_csv(rows)
+async def preview_ebupot(period: str, wh_type: Optional[str] = None) -> dict:
+    """Pratinjau tanpa efek samping (nomor rujukan bukti potong belum dibuat)."""
+    rows, pemotong = await build_ebupot_dataset(period, wh_type)
+    return {"rows": rows, "pemotong": {"npwp": pemotong["npwp"], "nitku": pemotong.get("nitku"),
+                                       "name": pemotong.get("name")}, **_summary(rows)}
+
+
+async def export_ebupot(period: str, user_id: str, wh_type: Optional[str] = None) -> dict:
+    """Berkas e-Bupot masa pajak: hanya baris lengkap; nomor rujukan bukti potong persisten (sekali per withholding)."""
+    rows, pemotong = await build_ebupot_dataset(period, wh_type)
+    ok = [r for r in rows if not r["validation_issues"]]
+    skipped = [{"source_id": r["source_id"], "wh_type": r["wh_type"], "nama_terpotong": r["nama_terpotong"],
+                "issues": r["validation_issues"]} for r in rows if r["validation_issues"]]
+    if not ok:
+        raise ValidationError(f"Tidak ada bukti potong lengkap untuk masa {period}"
+                              + (f" ({len(skipped)} baris ditahan — lengkapi datanya)" if skipped else ""),
+                              code="EBUPOT_EMPTY", field="period")
+    for r in ok:
+        r["bukti_potong_no"] = await tax_service.assign_bupot_ref(r["source_id"])
+    content = generate_ebupot_csv(ok)
+    summary = _summary(rows)
     job = {
-        "id": str(uuid.uuid4()),
-        "period": period,
-        "row_count": len(rows),
-        "total_dpp": sum(r["dpp"] for r in rows),
-        "total_pph": sum(r["pph_dipotong"] for r in rows),
-        "created_by": user_id,
+        "id": str(uuid.uuid4()), "period": period, "wh_types": list(_types(wh_type)),
+        "row_count": summary["row_count"], "skipped": skipped, "total_dpp": summary["total_dpp"],
+        "total_pph": summary["total_pph"], "by_type": summary["by_type"], "npwp_pemotong": pemotong["npwp"],
+        "withholding_ids": [r["source_id"] for r in ok], "bukti_potong_refs": [r["bukti_potong_no"] for r in ok],
+        "format": "csv_kerja", "csv": content, "created_by": user_id,
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
-    db = get_db()
-    await db.ebupot_export_jobs.insert_one(job)
-    return {**serialize(job), "csv": csv_content}
+    await get_db().ebupot_export_jobs.insert_one(job)
+    return serialize(job)
 
 
 async def list_ebupot_jobs(period: Optional[str] = None) -> list[dict]:
-    db = get_db()
     q: dict = {}
     if period:
         q["period"] = period
-    items = await db.ebupot_export_jobs.find(q).sort("created_at", -1).limit(20).to_list(20)
+    items = await get_db().ebupot_export_jobs.find(q, {"csv": 0}).sort("created_at", -1).limit(20).to_list(20)
     return [serialize(i) for i in items]

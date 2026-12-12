@@ -311,6 +311,7 @@ _DOC_NO_UNIQUE = (
     "leave_requests", "reimbursements", "overtime_requests", "credit_notes", "payment_runs", "payment_requests",
     "transfers", "adjustments", "opname_sessions", "payroll_cycles", "urgent_purchases", "cash_vouchers",
     "fund_transfers",
+    "tax_invoices",  # P1-1 (L-14): rujukan internal Faktur Pajak FK-YYYY-NNNNN
 )
 
 
@@ -512,6 +513,11 @@ async def ensure_indexes() -> None:
     # P0-4 (R4-17/E-02): satu penyusutan per aset per periode — penyusutan bersamaan/ulang tidak dobel di register
     await _unique_or_warn(db.depreciation_entries, [("asset_id", 1), ("period", 1)], "dep_asset_period_unique",
                           {"asset_id": {"$type": "string"}, "period": {"$type": "string"}})
+    # P1-1 (L-14 / E-19): satu Faktur Pajak per dokumen sumber; NSFP (dari Coretax) tidak boleh kembar
+    await _unique_or_warn(db.tax_invoices, [("source_type", 1), ("source_id", 1)], "ti_source_unique",
+                          {"source_id": {"$type": "string"}, "deleted_at": None})
+    await _unique_or_warn(db.tax_invoices, [("nsfp", 1)], "ti_nsfp_unique", {"nsfp": {"$type": "string"}})
+    await db.tax_invoices.create_index([("period", 1), ("status", 1)])
     # Periods — canonical collection is `accounting_periods`; unique on period prevents duplicates
     await db.accounting_periods.create_index([("period", 1)], unique=True)
     # HR

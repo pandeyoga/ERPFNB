@@ -23,6 +23,7 @@ import CompactStatCard from "@/components/shared/CompactStatCard";
 // ───── helpers ────────────────────────────────────────────────────────
 import { TABS, PPH_LABELS, TONE_TEXT, NOTE_TONE, RateInput } from "./constants";
 import PPh21Calculator from "./PPh21Calculator";
+import TaxProfileCard from "./TaxProfileCard";
 import { WithholdingCalcPreview, BracketsTable, WithholdingSummaryTable, ServiceTypeList } from "./WithholdingComponents";
 
 /** Header kartu konfigurasi pajak: nama + dasar hukum + switch Aktif/Nonaktif. */
@@ -199,6 +200,7 @@ export default function TaxCenter({ embedded = false, section }) {
       {/* PPN Panel */}
       {current === "ppn" && (
         <div data-testid="ppn-panel" className="space-y-3 lg:space-y-4">
+          <TaxProfileCard />
           <div data-testid="ppn-config-card" className="glass-card p-4">
             <TaxCardHeader taxId="ppn" color="blue" enabled={config.ppn.enabled} saving={saving}
               onToggle={(v) => toggleEnabled("ppn", v)} />
@@ -206,17 +208,18 @@ export default function TaxCenter({ embedded = false, section }) {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 lg:gap-4">
               <div data-testid="ppn-rate-input">
                 <RateInput
-                  label="Tarif PPN" keyName="TAX_PPN_RATE"
+                  label="Tarif PPN pembelian (estimasi RFQ)" keyName="TAX_PPN_RATE"
                   value={localRates.TAX_PPN_RATE}
                   onChange={(k, v) => { setLocalRates(p => ({...p, [k]: v})); saveRate(k, v); }}
                   pctDisplay={`${(parseFloat(localRates.TAX_PPN_RATE||0.12)*100).toFixed(0)}%`}
                   disabled={!config.ppn.enabled || saving}
-                  hint="Default: 0.12 (12%) sesuai Perpu 2/2024"
+                  hint="PPN keluaran (invoice, e-Faktur) tidak memakai angka ini — lihat Profil Pajak di atas"
                 />
               </div>
-              <InfoNote color="blue" title="PPN 12% berlaku efektif 1 Jan 2025">
-                <p>Sebelumnya 11% (UU HPP). Diubah menjadi 12% via Perpu 2/2024.</p>
-                <p>Tarif ini otomatis digunakan di form Daily Sales, GR, dan Payment.</p>
+              <InfoNote color="blue" title="PPN 12% × DPP nilai lain 11/12 sejak 1 Jan 2025">
+                <p>UU HPP Pasal 7: 11% mulai 1 Apr 2022, 12% mulai 1 Jan 2025. PMK 131/2024: barang/jasa non-mewah
+                  dikenai 12% × 11/12 harga jual (efektif 11%), kode transaksi 04.</p>
+                <p>Penjualan restoran dikenai PBJT daerah, bukan PPN.</p>
               </InfoNote>
             </div>
 
