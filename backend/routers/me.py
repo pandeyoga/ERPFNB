@@ -6,7 +6,7 @@ from fastapi import APIRouter, Body, Depends, Query
 from pydantic import BaseModel, Field
 
 from core.exceptions import ok_envelope
-from core.security import current_user, require_any_perm
+from core.security import current_user, require_any_perm, resolve_outlet_filter
 from services import self_service as ss
 
 router = APIRouter(tags=["self-service"])
@@ -110,7 +110,7 @@ async def me_payslip(cycle_id: str, user: dict = Depends(current_user)):
 async def hr_reimbursements(status: Optional[str] = Query(None, description="submitted,approved,rejected,paid,cancelled"),
                             user: dict = Depends(require_any_perm("hr.reimburse.approve"))):
     """Daftar reimburse karyawan."""
-    return ok_envelope(await ss.list_reimbursements(status=status))
+    return ok_envelope(await ss.list_reimbursements(status=status, outlet_ids=resolve_outlet_filter(user)))
 
 
 @router.post("/api/hr/reimbursements/{rid}/approve")
@@ -131,14 +131,15 @@ async def hr_reject_reimbursement(rid: str, body: DecisionIn = Body(default=Deci
 async def hr_overtime(status: Optional[str] = Query(None), period: Optional[str] = Query(None, description="YYYY-MM"),
                       user: dict = Depends(require_any_perm("hr.overtime.approve", "hr.read"))):
     """Daftar lembur karyawan."""
-    return ok_envelope(await ss.list_overtime(status=status, period=period))
+    # S-08: hanya lembur karyawan toko dalam lingkup pengguna
+    return ok_envelope(await ss.list_overtime(status=status, period=period, outlet_ids=resolve_outlet_filter(user)))
 
 
 @router.get("/api/hr/overtime/summary")
 async def hr_overtime_summary(period: str = Query(..., description="YYYY-MM"),
                               user: dict = Depends(require_any_perm("hr.overtime.approve", "hr.read", "hr.payroll.read"))):
     """Total jam lembur disetujui per karyawan untuk penggajian."""
-    return ok_envelope(await ss.overtime_summary(period))
+    return ok_envelope(await ss.overtime_summary(period, outlet_ids=resolve_outlet_filter(user)))
 
 
 @router.post("/api/hr/overtime/{oid}/approve")

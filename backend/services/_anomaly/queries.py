@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from core.db import get_db, serialize
-from core.scope import outlet_condition
+from core.scope import and_outlet_scope, outlet_condition
 from services.cache_service import cache_or_compute, cache_invalidate
 
 from services._anomaly.helpers import _now_iso, ANOMALY_TYPE_LABELS, VALID_STATUSES
@@ -24,9 +24,12 @@ async def list_events(
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
     page: int = 1, per_page: int = 50,
+    outlet_ids: Optional[list] = None,
 ) -> tuple[list[dict], dict]:
+    """`outlet_ids` = lingkup toko pemanggil (None = Group); anomali tanpa toko hanya untuk lingkup Group (S-09)."""
     db = get_db()
     q: dict = {"deleted_at": None}
+    and_outlet_scope(q, outlet_ids)
     if type:
         q["type"] = type
     if severity:
@@ -257,10 +260,12 @@ async def export_to_csv(
     vendor_id: Optional[str] = None,
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
+    outlet_ids: Optional[list] = None,
 ) -> list[dict]:
-    """Export anomalies as CSV-ready list of dicts."""
+    """Export anomalies as CSV-ready list of dicts (dibatasi `outlet_ids` pemanggil, S-09)."""
     db = get_db()
     q: dict = {"deleted_at": None}
+    and_outlet_scope(q, outlet_ids)
     if type:
         q["type"] = type
     if severity:

@@ -5,7 +5,7 @@ from typing import Optional
 from fastapi import APIRouter, Body, Depends, Query
 
 from core.exceptions import ok_envelope
-from core.security import require_any_perm
+from core.security import load_scoped, require_any_perm, scoped_outlet_ids
 from services import cash_bank_service as cb
 
 router = APIRouter(prefix="/api/finance/cash-bank", tags=["cash-bank"])
@@ -16,6 +16,11 @@ _MANAGE = require_any_perm("finance.cash_bank.manage")
 _CREATE = require_any_perm("finance.voucher.create")
 _DECIDE = require_any_perm("finance.voucher.approve", "finance.voucher.approve_high")
 _VOID = require_any_perm("finance.voucher.create", "finance.voucher.approve", "finance.voucher.approve_high")
+
+
+async def _voucher_in_scope(vid: str, user: dict) -> None:
+    """S-09: voucher toko di luar lingkup → 404 (voucher tanpa toko = tingkat Group)."""
+    await load_scoped("cash_vouchers", vid, user, label="Voucher")
 
 
 @router.get("/settings")
@@ -48,12 +53,14 @@ async def vouchers(status: Optional[str] = Query(None), kind: Optional[str] = Qu
                    account_id: Optional[str] = Query(None), period: Optional[str] = Query(None, description="YYYY-MM"),
                    user: dict = Depends(_READ)):
     """Daftar voucher kas/bank."""
-    return ok_envelope(await cb.list_vouchers(status=status, kind=kind, account_id=account_id, period=period))
+    return ok_envelope(await cb.list_vouchers(status=status, kind=kind, account_id=account_id, period=period,
+                                              outlet_ids=scoped_outlet_ids(user)))
 
 
 @router.get("/vouchers/{vid}")
 async def voucher(vid: str, user: dict = Depends(_READ)):
     """Detail voucher."""
+    await _voucher_in_scope(vid, user)
     return ok_envelope(await cb.get_voucher(vid))
 
 
@@ -66,24 +73,28 @@ async def create_voucher(payload: dict = Body(...), user: dict = Depends(_CREATE
 @router.post("/vouchers/{vid}/submit")
 async def submit_voucher(vid: str, user: dict = Depends(_CREATE)):
     """Ajukan voucher draft."""
+    await _voucher_in_scope(vid, user)
     return ok_envelope(await cb.submit_voucher(vid, user=user))
 
 
 @router.post("/vouchers/{vid}/approve")
 async def approve_voucher(vid: str, payload: dict = Body(default={}), user: dict = Depends(_DECIDE)):
     """Setujui & posting voucher (jurnal otomatis)."""
+    await _voucher_in_scope(vid, user)
     return ok_envelope(await cb.approve_voucher(vid, user=user, note=(payload or {}).get("note")))
 
 
 @router.post("/vouchers/{vid}/reject")
 async def reject_voucher(vid: str, payload: dict = Body(default={}), user: dict = Depends(_DECIDE)):
     """Tolak voucher (alasan wajib)."""
+    await _voucher_in_scope(vid, user)
     return ok_envelope(await cb.reject_voucher(vid, user=user, reason=(payload or {}).get("reason")))
 
 
 @router.post("/vouchers/{vid}/void")
 async def void_voucher(vid: str, payload: dict = Body(default={}), user: dict = Depends(_VOID)):
     """Batalkan voucher (yang terposting dibalik dengan jurnal pembalik)."""
+    await _voucher_in_scope(vid, user)
     return ok_envelope(await cb.void_voucher(vid, user=user, reason=(payload or {}).get("reason")))
 
 

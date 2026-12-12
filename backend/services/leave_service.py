@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from core.audit import log as audit_log
-from core.scope import outlet_condition
+from core.scope import outlet_condition, and_outlet_scope
 from core.db import get_db, serialize
 from core.exceptions import ForbiddenError, NotFoundError, ValidationError
 from models.leave_request import LEAVE_TYPES, make_leave_request
@@ -24,13 +24,16 @@ async def _assert_can_manage_leave(user_id: str, leave_doc: dict) -> None:
     """
     if leave_doc.get("employee_id") == user_id:
         return
-    from core.security import get_user_permissions
+    from core.security import attach_outlet_scope, ensure_doc_scope, get_user_permissions
     db = get_db()
     caller = await db.users.find_one({"id": user_id, "deleted_at": None})
     if not caller:
         raise ForbiddenError("User tidak ditemukan", code="LEAVE_OWNERSHIP_REQUIRED")
     perms = await get_user_permissions(caller)
     if "*" in perms or any(p in perms for p in _HR_LEAVE_MANAGE_PERMS):
+        # S-09: HR/manajer hanya cuti karyawan toko dalam lingkupnya (404 di luar lingkup)
+        caller["permissions"] = sorted(perms)
+        ensure_doc_scope(await attach_outlet_scope(caller), leave_doc, label="Cuti")
         return
     raise ForbiddenError(
         "Tidak boleh mengubah/menghapus data cuti karyawan lain",
@@ -167,9 +170,10 @@ async def list_leave_requests(
     per_page: int = 50,
     pending_approval: bool = False,
     user_id: Optional[str] = None,
+    outlet_ids: Optional[list[str]] = None,
 ) -> tuple[list[dict], dict]:
     db = get_db()
-    q: dict = {"deleted_at": None}
+    q: dict = and_outlet_scope({"deleted_at": None}, outlet_ids)  # lingkup pembaca (S-09)
     if employee_id:
         q["employee_id"] = employee_id
     if outlet_condition(outlet_id) is not None:  # konteks brand/toko (core/scope.py)

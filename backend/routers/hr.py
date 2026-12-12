@@ -5,10 +5,39 @@ from fastapi import APIRouter, Body, Depends, Query, UploadFile, File
 
 from core.exceptions import ok_envelope
 from core.scope import narrow_to_brand
-from core.security import current_user, require_any_perm, require_perm
+from core.security import (
+    enforce_outlet_scope,
+    load_scoped,
+    require_any_perm,
+    require_group_scope,
+    require_perm,
+    scoped_outlet_ids,
+)
 from services import hr_service
 
 router = APIRouter(prefix="/api/hr", tags=["hr"])
+
+
+# S-09 / A3-13 / R6-02 (audit 2026-12-12): dokumen HR per id hanya dalam lingkup toko pengguna; di luar lingkup = 404.
+# Dokumen tanpa toko (mis. siklus payroll semua toko) hanya untuk pengguna tingkat Group.
+async def _advance(adv_id: str, user: dict) -> dict:
+    return await load_scoped("employee_advances", adv_id, user, label="Kasbon")
+
+
+async def _service_charge(sc_id: str, user: dict) -> dict:
+    return await load_scoped("service_charge_periods", sc_id, user, label="Service charge")
+
+
+async def _incentive_run(run_id: str, user: dict) -> dict:
+    return await load_scoped("incentive_runs", run_id, user, label="Incentive run")
+
+
+async def _payroll(p_id: str, user: dict) -> dict:
+    return await load_scoped("payroll_cycles", p_id, user, label="Payroll cycle")
+
+
+async def _employee(employee_id: str, user: dict) -> dict:
+    return await load_scoped("employees", employee_id, user, label="Karyawan")
 
 
 
@@ -33,7 +62,8 @@ async def list_employees(
     from core.db import get_db
     db = get_db()
     
-    query = {"deleted_at": None}
+    from core.scope import and_outlet_scope
+    query = and_outlet_scope({"deleted_at": None}, scoped_outlet_ids(user))  # A3-13: hanya karyawan toko dalam lingkup
     if status:
         query["status"] = status
     if q:
@@ -81,7 +111,7 @@ async def list_advances(
 ):
     items, meta = await hr_service.list_advances(
         employee_id=employee_id, outlet_id=outlet_id, status=status,
-        page=page, per_page=per_page,
+        page=page, per_page=per_page, outlet_ids=scoped_outlet_ids(user),
     )
     return ok_envelope(items, meta)
 
@@ -89,24 +119,29 @@ async def list_advances(
 @router.get("/advances/{adv_id}")
 async def get_advance(adv_id: str,
                       user: dict = Depends(require_perm("hr.advance.read"))):
+    await _advance(adv_id, user)
     return ok_envelope(await hr_service.get_advance(adv_id))
 
 
 @router.post("/advances")
 async def create_advance(payload: dict = Body(...),
                          user: dict = Depends(require_perm("hr.advance.create"))):
+    if payload.get("employee_id"):  # kasbon untuk karyawan toko dalam lingkup saja
+        await _employee(payload["employee_id"], user)
     return ok_envelope(await hr_service.create_advance(payload, user=user))
 
 
 @router.post("/advances/{adv_id}/submit")
 async def submit_advance(adv_id: str,
                          user: dict = Depends(require_perm("hr.advance.create"))):
+    await _advance(adv_id, user)
     return ok_envelope(await hr_service.submit_advance_for_approval(adv_id, user=user))
 
 
 @router.post("/advances/{adv_id}/approve")
 async def approve_advance(adv_id: str, payload: dict = Body(default={}),
                           user: dict = Depends(require_perm("hr.advance.approve"))):
+    await _advance(adv_id, user)
     return ok_envelope(await hr_service.approve_advance(
         adv_id, user=user, note=payload.get("note")))
 
@@ -114,12 +149,15 @@ async def approve_advance(adv_id: str, payload: dict = Body(default={}),
 @router.post("/advances/{adv_id}/reject")
 async def reject_advance(adv_id: str, payload: dict = Body(...),
                          user: dict = Depends(require_perm("hr.advance.approve"))):
+    await _advance(adv_id, user)
     return ok_envelope(await hr_service.reject_advance(
         adv_id, user=user, reason=payload.get("reason", "")))
 
 
 @router.get("/advances/{adv_id}/approval-state")
-async def advance_approval_state(adv_id: str, user: dict = Depends(current_user)):
+async def advance_approval_state(adv_id: str,
+                                 user: dict = Depends(require_any_perm("hr.advance.read", "hr.advance.approve"))):
+    await _advance(adv_id, user)  # R6-01: dulu cukup login (nominal kasbon terbaca siapa saja)
     return ok_envelope(await hr_service.get_advance_approval_state(adv_id))
 
 
@@ -128,6 +166,7 @@ async def mark_advance_installment_paid(
     adv_id: str, period: str,
     user: dict = Depends(require_perm("hr.advance.approve")),
 ):
+    await _advance(adv_id, user)
     return ok_envelope(await hr_service.mark_advance_installment_paid(adv_id, period, user=user))
 
 
@@ -143,7 +182,7 @@ async def list_service_charge(
 ):
     items, meta = await hr_service.list_service_charge(
         period=period, outlet_id=outlet_id, status=status,
-        page=page, per_page=per_page,
+        page=page, per_page=per_page, outlet_ids=scoped_outlet_ids(user),
     )
     return ok_envelope(items, meta)
 
@@ -151,24 +190,29 @@ async def list_service_charge(
 @router.get("/service-charges/{sc_id}")
 async def get_service_charge(sc_id: str,
                               user: dict = Depends(require_perm("hr.service_charge.calculate"))):
+    await _service_charge(sc_id, user)
     return ok_envelope(await hr_service.get_service_charge(sc_id))
 
 
 @router.post("/service-charges/calculate")
 async def calculate_service_charge(payload: dict = Body(...),
                                     user: dict = Depends(require_perm("hr.service_charge.calculate"))):
+    if payload.get("outlet_id"):  # wajib & divalidasi di servis
+        enforce_outlet_scope(user, payload["outlet_id"])
     return ok_envelope(await hr_service.calculate_service_charge(payload, user=user))
 
 
 @router.post("/service-charges/{sc_id}/approve")
 async def approve_service_charge(sc_id: str,
                                   user: dict = Depends(require_perm("hr.service_charge.post"))):
+    await _service_charge(sc_id, user)
     return ok_envelope(await hr_service.approve_service_charge(sc_id, user=user))
 
 
 @router.post("/service-charges/{sc_id}/post")
 async def post_service_charge(sc_id: str,
                                user: dict = Depends(require_perm("hr.service_charge.post"))):
+    await _service_charge(sc_id, user)
     return ok_envelope(await hr_service.post_service_charge(sc_id, user=user))
 
 
@@ -199,7 +243,7 @@ async def list_runs(
 ):
     items, meta = await hr_service.list_runs(
         scheme_id=scheme_id, period=period, status=status,
-        page=page, per_page=per_page,
+        page=page, per_page=per_page, outlet_ids=scoped_outlet_ids(user),
     )
     return ok_envelope(items, meta)
 
@@ -207,6 +251,7 @@ async def list_runs(
 @router.get("/incentive-runs/{run_id}")
 async def get_run(run_id: str,
                    user: dict = Depends(require_perm("hr.incentive.calculate"))):
+    await _incentive_run(run_id, user)
     return ok_envelope(await hr_service.get_run(run_id))
 
 
@@ -219,12 +264,14 @@ async def calculate_incentive(payload: dict = Body(...),
 @router.post("/incentive-runs/{run_id}/approve")
 async def approve_incentive(run_id: str,
                               user: dict = Depends(require_perm("hr.incentive.approve"))):
+    await _incentive_run(run_id, user)
     return ok_envelope(await hr_service.approve_incentive(run_id, user=user))
 
 
 @router.post("/incentive-runs/{run_id}/post")
 async def post_incentive(run_id: str,
                           user: dict = Depends(require_perm("hr.incentive.approve"))):
+    await _incentive_run(run_id, user)
     return ok_envelope(await hr_service.post_incentive(run_id, user=user))
 
 
@@ -304,7 +351,7 @@ async def list_payroll(
     user: dict = Depends(require_any_perm("hr.payroll.read", "hr.advance.approve")),
 ):
     items, meta = await hr_service.list_payroll(
-        period=period, status=status, page=page, per_page=per_page,
+        period=period, status=status, page=page, per_page=per_page, outlet_ids=scoped_outlet_ids(user),
     )
     return ok_envelope(items, meta)
 
@@ -316,6 +363,7 @@ async def export_payroll_xlsx(
 ):
     """Export payroll cycles as Excel (.xlsx)."""
     from fastapi.responses import Response
+    require_group_scope(user, "Ekspor payroll semua toko")  # S-09: ekspor tanpa filter toko
     from services.excel_reports_service import generate_payroll_xlsx
     file_bytes = await generate_payroll_xlsx(period=period)
     fname = f"payroll_{period or 'all'}.xlsx"
@@ -329,30 +377,35 @@ async def export_payroll_xlsx(
 @router.get("/payroll/{p_id}")
 async def get_payroll(p_id: str,
                        user: dict = Depends(require_any_perm("hr.payroll.read", "hr.advance.approve"))):
+    await _payroll(p_id, user)
     return ok_envelope(await hr_service.get_payroll(p_id))
 
 
 @router.post("/payroll")
 async def create_payroll(payload: dict = Body(...),
                           user: dict = Depends(require_any_perm("hr.payroll.manage", "hr.advance.approve"))):
+    enforce_outlet_scope(user, payload.get("outlet_id"))  # payroll semua toko (tanpa outlet) = tingkat Group
     return ok_envelope(await hr_service.create_payroll(payload, user=user))
 
 
 @router.post("/payroll/{p_id}/approve")
 async def approve_payroll(p_id: str,
                            user: dict = Depends(require_any_perm("hr.payroll.approve", "hr.advance.approve"))):
+    await _payroll(p_id, user)
     return ok_envelope(await hr_service.approve_payroll(p_id, user=user))
 
 
 @router.post("/payroll/{p_id}/post")
 async def post_payroll(p_id: str,
                         user: dict = Depends(require_any_perm("hr.payroll.approve", "hr.advance.approve"))):
+    await _payroll(p_id, user)
     return ok_envelope(await hr_service.post_payroll(p_id, user=user))
 
 
 @router.post("/payroll/{p_id}/cancel")
 async def cancel_payroll(p_id: str, payload: dict = Body(default={}),
                          user: dict = Depends(require_any_perm("hr.payroll.manage", "hr.payroll.approve", "hr.advance.approve"))):
+    await _payroll(p_id, user)
     return ok_envelope(await hr_service.cancel_payroll(p_id, payload.get("reason", ""), user=user))
 
 
@@ -368,12 +421,14 @@ async def list_salary_masters(
     user: dict = Depends(require_any_perm("hr.payroll.read", "hr.advance.approve")),
 ):
     """List all employees with their salary master (or defaults)."""
-    return ok_envelope(await hr_service.list_salary_masters(outlet_id=outlet_id, per_page=per_page))
+    return ok_envelope(await hr_service.list_salary_masters(outlet_id=outlet_id, per_page=per_page,
+                                                            outlet_ids=scoped_outlet_ids(user)))
 
 
 @router.get("/salary-master/{employee_id}")
 async def get_salary_master(employee_id: str,
                              user: dict = Depends(require_any_perm("hr.payroll.read", "hr.advance.approve"))):
+    await _employee(employee_id, user)
     return ok_envelope(await hr_service.get_salary_master(employee_id))
 
 
@@ -381,6 +436,7 @@ async def get_salary_master(employee_id: str,
 async def set_salary_master(employee_id: str,
                              payload: dict = Body(...),
                              user: dict = Depends(require_any_perm("hr.payroll.manage", "hr.advance.approve"))):
+    await _employee(employee_id, user)
     return ok_envelope(await hr_service.set_salary_master(employee_id, payload, user=user))
 
 
@@ -390,6 +446,7 @@ async def import_salary_master(
     user: dict = Depends(require_any_perm("hr.payroll.manage", "hr.advance.approve")),
 ):
     """Import salary master from Excel (.xlsx) or CSV."""
+    require_group_scope(user, "Impor gaji pokok semua karyawan")  # S-09: baris bisa menyentuh karyawan toko mana pun
     content = await file.read()
     result = await hr_service.import_salary_excel(content, user=user)
     return ok_envelope(result)
@@ -401,6 +458,7 @@ async def get_payslip_data(
     user: dict = Depends(require_any_perm("hr.payroll.read", "hr.advance.approve")),
 ):
     """Return payslip data for one employee in a cycle (for PDF generation)."""
+    await _employee(employee_id, user)  # S-09: lingkup = toko karyawan (siklus bisa tingkat Group)
     return ok_envelope(await hr_service.get_payroll_payslip_data(cycle_id, employee_id))
 
 

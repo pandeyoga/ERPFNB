@@ -15,6 +15,7 @@ from typing import Optional
 from core.audit import log as audit_log
 from core.db import get_db, serialize
 from core.exceptions import ForbiddenError, NotFoundError, ValidationError
+from core.security import ensure_doc_scope
 from utils.number_series import next_doc_no
 
 REIMBURSE_CATEGORIES = {
@@ -100,10 +101,14 @@ async def request_reimbursement(user: dict, *, date: str, category: str, amount:
     return serialize(doc)
 
 
-async def list_reimbursements(*, user_id: str | None = None, status: str | None = None, limit: int = 200) -> list[dict]:
+async def list_reimbursements(*, user_id: str | None = None, status: str | None = None, limit: int = 200,
+                              outlet_ids: list[str] | None = None) -> list[dict]:
+    """`outlet_ids` = lingkup toko penyetuju (None = semua; S-08/S-09)."""
     q: dict = {"deleted_at": None}
     if user_id:
         q["user_id"] = user_id
+    if outlet_ids is not None:
+        q["outlet_id"] = {"$in": list(outlet_ids)}
     if status:
         q["status"] = {"$in": status.split(",")}
     rows = await get_db().reimbursements.find(q, {"_id": 0}).sort("created_at", -1).to_list(limit)
@@ -119,6 +124,7 @@ async def decide_reimbursement(rid: str, *, user: dict, approve: bool, note: str
         raise ValidationError(f"Hanya pengajuan berstatus submitted yang bisa diputuskan (sekarang {d['status']})")
     if d.get("user_id") == user["id"]:
         raise ForbiddenError("Tidak boleh menyetujui pengajuan sendiri", code="SELF_APPROVAL")
+    ensure_doc_scope(user, d, label="Reimburse")  # S-09: hanya penyetuju berlingkup toko karyawan
     if not approve and not (note or "").strip():
         raise ValidationError("Alasan penolakan wajib diisi", field="note")
     status = "approved" if approve else "rejected"
@@ -173,10 +179,13 @@ async def request_overtime(user: dict, *, date: str, start_time: str, end_time: 
 
 
 async def list_overtime(*, user_id: str | None = None, status: str | None = None, period: str | None = None,
-                        limit: int = 300) -> list[dict]:
+                        limit: int = 300, outlet_ids: list[str] | None = None) -> list[dict]:
+    """`outlet_ids` = lingkup toko pembaca (None = semua). S-08: manajer toko hanya melihat lembur tokonya."""
     q: dict = {"deleted_at": None}
     if user_id:
         q["user_id"] = user_id
+    if outlet_ids is not None:
+        q["outlet_id"] = {"$in": list(outlet_ids)}
     if status:
         q["status"] = {"$in": status.split(",")}
     if period:
@@ -194,6 +203,8 @@ async def decide_overtime(oid: str, *, user: dict, approve: bool, note: str | No
         raise ValidationError(f"Hanya pengajuan berstatus submitted yang bisa diputuskan (sekarang {d['status']})")
     if d.get("user_id") == user["id"]:
         raise ForbiddenError("Tidak boleh menyetujui lembur sendiri", code="SELF_APPROVAL")
+    # S-08 (keputusan pemilik): lembur diputus manajer yang berwenang atas toko karyawan; toko lain = 404
+    ensure_doc_scope(user, d, label="Lembur")
     if not approve and not (note or "").strip():
         raise ValidationError("Alasan penolakan wajib diisi", field="note")
     status = "approved" if approve else "rejected"
@@ -203,10 +214,10 @@ async def decide_overtime(oid: str, *, user: dict, approve: bool, note: str | No
     return serialize(await db.overtime_requests.find_one({"id": oid}, {"_id": 0}))
 
 
-async def overtime_summary(period: str) -> list[dict]:
-    """Jam lembur disetujui per karyawan untuk periode (YYYY-MM) — masukan penggajian."""
+async def overtime_summary(period: str, *, outlet_ids: list[str] | None = None) -> list[dict]:
+    """Jam lembur disetujui per karyawan untuk periode (YYYY-MM) — masukan penggajian. `outlet_ids` = lingkup pembaca."""
     out: dict[str, dict] = {}
-    for r in await list_overtime(status="approved", period=period, limit=5000):
+    for r in await list_overtime(status="approved", period=period, limit=5000, outlet_ids=outlet_ids):
         e = out.setdefault(r["employee_id"], {"employee_id": r["employee_id"], "employee_name": r.get("employee_name"),
                                               "jam": 0.0, "jumlah": 0})
         e["jam"] = round(e["jam"] + r["hours"], 2)

@@ -6,7 +6,15 @@ from fastapi.responses import Response
 
 from core.exceptions import ok_envelope
 from core.scope import narrow_to_brand
-from core.security import current_user, enforce_outlet_scope, require_any_perm, require_perm, scoped_outlet_ids
+from core.security import (
+    current_user,
+    enforce_outlet_scope,
+    ensure_doc_scope,
+    load_scoped,
+    require_any_perm,
+    require_perm,
+    scoped_outlet_ids,
+)
 from services import (
     po_pdf_service,
     procurement_service,
@@ -15,6 +23,27 @@ from services import (
 )
 
 router = APIRouter(prefix="/api/procurement", tags=["procurement"])
+
+# Izin baca dokumen untuk `approval-state` (R6-01/S-11): sama dengan GET dokumennya, plus penyetuju.
+_PR_READ = ("procurement.pr.read", "procurement.pr.approve")
+_PO_READ = ("procurement.po.create", "procurement.po.approve")
+
+
+def _list_scope(user: dict, outlet_id: Optional[str]) -> Optional[list[str]]:
+    """Lingkup toko untuk daftar/ekspor PR-PO-GR (S-09/S-23): pengguna terbatas hanya tokonya — juga pemegang izin
+    approve (dulu lolos semua toko); toko yang diminta di luar lingkup → 403. None = tingkat Group."""
+    if outlet_id:
+        enforce_outlet_scope(user, outlet_id)  # SEC-06: no arbitrary outlet_id for restricted users
+        return narrow_to_brand([outlet_id])
+    return narrow_to_brand(scoped_outlet_ids(user))  # konteks brand (core/scope.py)
+
+
+async def _pr_in_scope(id_: str, user: dict) -> dict:
+    return await load_scoped("purchase_requests", id_, user, label="PR")
+
+
+async def _po_in_scope(id_: str, user: dict) -> dict:
+    return await load_scoped("purchase_orders", id_, user, label="PO")
 
 
 # Purchase Requests
@@ -26,17 +55,7 @@ async def list_prs(
     page: int = Query(1, ge=1), per_page: int = Query(20, ge=1, le=100),
     user: dict = Depends(require_perm("procurement.pr.read")),
 ):
-    # Outlet managers see only own outlets; procurement+ see all
-    from core.security import get_user_permissions
-    user_perms = await get_user_permissions(user)
-    outlet_ids = None
-    scope = scoped_outlet_ids(user) if ("*" not in user_perms and "procurement.pr.approve" not in user_perms) else None
-    if scope is not None:
-        enforce_outlet_scope(user, outlet_id)  # SEC-06: no arbitrary outlet_id for restricted users
-        outlet_ids = [outlet_id] if outlet_id else scope
-    elif outlet_id:
-        outlet_ids = [outlet_id]
-    outlet_ids = narrow_to_brand(outlet_ids)  # konteks brand (core/scope.py)
+    outlet_ids = _list_scope(user, outlet_id)
     items, meta = await procurement_service.list_prs(
         outlet_ids=outlet_ids, status=status, source=source,
         page=page, per_page=per_page,
@@ -54,7 +73,8 @@ async def export_prs_xlsx(
     """Export PR list as Excel (.xlsx)."""
     from fastapi.responses import Response
     from services.excel_reports_service import generate_pr_xlsx
-    file_bytes = await generate_pr_xlsx(status=status, outlet_id=outlet_id, source=source)
+    file_bytes = await generate_pr_xlsx(status=status, source=source,
+                                        outlet_ids=_list_scope(user, outlet_id))  # S-23/A2-06
     return Response(
         content=file_bytes,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -72,7 +92,8 @@ async def create_pr(payload: dict = Body(...),
 @router.post("/prs/{id_}/approve")
 async def approve_pr(id_: str, payload: dict = Body(default={}),
                       user: dict = Depends(current_user)):
-    # Permission enforced by approval engine (multi-tier)
+    # Permission enforced by approval engine (multi-tier); lingkup toko di sini (S-09)
+    await _pr_in_scope(id_, user)
     return ok_envelope(await procurement_service.approve_pr(
         id_, user=user, note=payload.get("note")))
 
@@ -80,14 +101,16 @@ async def approve_pr(id_: str, payload: dict = Body(default={}),
 @router.post("/prs/{id_}/reject")
 async def reject_pr(id_: str, payload: dict = Body(...),
                      user: dict = Depends(current_user)):
-    # Permission enforced by approval engine
+    # Permission enforced by approval engine; lingkup toko di sini (S-09)
+    await _pr_in_scope(id_, user)
     return ok_envelope(await procurement_service.reject_pr(
         id_, user=user, reason=payload.get("reason", "")))
 
 
 @router.get("/prs/{id_}/approval-state")
 async def pr_approval_state(id_: str,
-                             user: dict = Depends(current_user)):
+                             user: dict = Depends(require_any_perm(*_PR_READ))):
+    await _pr_in_scope(id_, user)  # R6-01: dulu cukup login
     return ok_envelope(await procurement_service.get_pr_approval_state(id_))
 
 
@@ -98,8 +121,7 @@ async def get_pr(id_: str, user: dict = Depends(require_perm("procurement.pr.rea
     doc = await procurement_service.get_pr_by_id(id_)
     if not doc:
         raise AuroraException("PR tidak ditemukan", status_code=404)
-    if "procurement.pr.approve" not in (user.get("permissions") or []):
-        enforce_outlet_scope(user, doc.get("outlet_id"))  # SEC-06 IDOR
+    ensure_doc_scope(user, doc, label="PR")  # SEC-06/S-09: juga penyetuju yang dibatasi toko
     return ok_envelope(doc)
 
 
@@ -113,14 +135,7 @@ async def list_pos(
     # memang sudah menangani mereka (lintas toko), tetapi dependency lama hanya menerima po.create.
     user: dict = Depends(require_any_perm("procurement.po.create", "procurement.po.approve")),
 ):
-    # Enforce outlet scope for non-admin users
-    from core.security import get_user_permissions
-    user_perms = await get_user_permissions(user)
-    outlet_ids = None
-    if "*" not in user_perms and "procurement.po.approve" not in user_perms:
-        enforce_outlet_scope(user, outlet_id)  # SEC-06: restricted users never widen to all outlets
-        outlet_ids = scoped_outlet_ids(user)
-    outlet_ids = narrow_to_brand(outlet_ids)  # konteks brand (core/scope.py)
+    outlet_ids = _list_scope(user, outlet_id)
     items, meta = await procurement_service.list_pos(
         status=status, vendor_id=vendor_id, outlet_id=outlet_id, outlet_ids=outlet_ids,
         page=page, per_page=per_page,
@@ -142,6 +157,7 @@ async def export_pos_xlsx(
     result = await generate_po_summary_excel(
         status=status,
         vendor_ids=[vendor_id] if vendor_id else None,
+        outlet_ids=_list_scope(user, outlet_id),  # S-23
     )
     # generate_po_summary_excel may return Workbook or bytes
     if isinstance(result, bytes):
@@ -160,18 +176,22 @@ async def export_pos_xlsx(
 @router.post("/pos")
 async def create_po(payload: dict = Body(...),
                     user: dict = Depends(require_perm("procurement.po.create"))):
+    if payload.get("outlet_id"):  # wajib & divalidasi di servis
+        enforce_outlet_scope(user, payload["outlet_id"])  # S-09
     return ok_envelope(await procurement_service.create_po(payload, user=user))
 
 
 @router.post("/pos/{id_}/submit")
 async def submit_po(id_: str, user: dict = Depends(require_perm("procurement.po.create"))):
+    await _po_in_scope(id_, user)
     return ok_envelope(await procurement_service.submit_po_for_approval(id_, user=user))
 
 
 @router.post("/pos/{id_}/approve")
 async def approve_po(id_: str, payload: dict = Body(default={}),
                       user: dict = Depends(current_user)):
-    # Permission enforced by approval engine
+    # Permission enforced by approval engine; lingkup toko di sini (S-09)
+    await _po_in_scope(id_, user)
     return ok_envelope(await procurement_service.approve_po(
         id_, user=user, note=payload.get("note")))
 
@@ -179,14 +199,16 @@ async def approve_po(id_: str, payload: dict = Body(default={}),
 @router.post("/pos/{id_}/reject")
 async def reject_po(id_: str, payload: dict = Body(...),
                      user: dict = Depends(current_user)):
-    # Permission enforced by approval engine
+    # Permission enforced by approval engine; lingkup toko di sini (S-09)
+    await _po_in_scope(id_, user)
     return ok_envelope(await procurement_service.reject_po(
         id_, user=user, reason=payload.get("reason", "")))
 
 
 @router.get("/pos/{id_}/approval-state")
 async def po_approval_state(id_: str,
-                             user: dict = Depends(current_user)):
+                             user: dict = Depends(require_any_perm(*_PO_READ))):
+    await _po_in_scope(id_, user)  # R6-01: dulu cukup login
     return ok_envelope(await procurement_service.get_po_approval_state(id_))
 
 
@@ -197,19 +219,20 @@ async def get_po(id_: str, user: dict = Depends(require_any_perm("procurement.po
     doc = await procurement_service.get_po_by_id(id_)
     if not doc:
         raise AuroraException("PO tidak ditemukan", status_code=404)
-    if "procurement.po.approve" not in (user.get("permissions") or []):
-        enforce_outlet_scope(user, doc.get("outlet_id"))  # SEC-06 IDOR
+    ensure_doc_scope(user, doc, label="PO")  # SEC-06/S-09: juga penyetuju yang dibatasi toko
     return ok_envelope(doc)
 
 
 @router.post("/pos/{id_}/send")
 async def send_po(id_: str, user: dict = Depends(require_perm("procurement.po.send"))):
+    await _po_in_scope(id_, user)
     return ok_envelope(await procurement_service.send_po(id_, user=user))
 
 
 @router.post("/pos/{id_}/cancel")
 async def cancel_po(id_: str, payload: dict = Body(...),
                      user: dict = Depends(require_perm("procurement.po.cancel"))):
+    await _po_in_scope(id_, user)
     return ok_envelope(await procurement_service.cancel_po(
         id_, user=user, reason=payload.get("reason", "")))
 
@@ -226,14 +249,7 @@ async def list_grs(
     page: int = Query(1, ge=1), per_page: int = Query(20, ge=1, le=100),
     user: dict = Depends(require_perm("procurement.gr.create")),
 ):
-    # Enforce outlet scope for non-admin users
-    from core.security import get_user_permissions
-    user_perms = await get_user_permissions(user)
-    outlet_ids = None
-    if "*" not in user_perms and "procurement.gr.post" not in user_perms:
-        enforce_outlet_scope(user, outlet_id)
-        outlet_ids = scoped_outlet_ids(user)
-    outlet_ids = narrow_to_brand(outlet_ids)  # konteks brand (core/scope.py)
+    outlet_ids = _list_scope(user, outlet_id)
     items, meta = await procurement_service.list_grs(
         status=status, outlet_id=outlet_id, outlet_ids=outlet_ids, vendor_id=vendor_id,
         date_from=date_from, date_to=date_to, search=search, page=page, per_page=per_page,
@@ -244,7 +260,8 @@ async def list_grs(
 @router.post("/grs")
 async def post_gr(payload: dict = Body(...),
                    user: dict = Depends(require_perm("procurement.gr.post"))):
-    enforce_outlet_scope(user, payload.get("outlet_id"))
+    if payload.get("outlet_id"):  # wajib & divalidasi di servis
+        enforce_outlet_scope(user, payload["outlet_id"])
     return ok_envelope(await procurement_service.post_gr(payload, user=user))
 
 
@@ -290,16 +307,7 @@ async def workboard(
     user: dict = Depends(require_perm("procurement.pr.read")),
 ):
     """Kanban-style aggregated workboard. Returns columns + cards (PR + PO)."""
-    from core.security import get_user_permissions
-    user_perms = await get_user_permissions(user)
-    outlet_ids: Optional[list[str]] = None
-    scope = scoped_outlet_ids(user) if ("*" not in user_perms and "procurement.pr.approve" not in user_perms) else None
-    if scope is not None:
-        enforce_outlet_scope(user, outlet_id)  # SEC-06: no arbitrary outlet_id for restricted users
-        outlet_ids = [outlet_id] if outlet_id else scope
-    elif outlet_id:
-        outlet_ids = [outlet_id]
-    outlet_ids = narrow_to_brand(outlet_ids)  # konteks brand (core/scope.py)
+    outlet_ids = _list_scope(user, outlet_id)
     return ok_envelope(await procurement_workboard_service.get_workboard(
         outlet_ids=outlet_ids, vendor_id=vendor_id, days=days,
         limit_per_column=limit_per_column,
@@ -318,6 +326,7 @@ async def workboard_transitions(user: dict = Depends(current_user)):
 async def download_po_pdf(id_: str,
                             user: dict = Depends(require_perm("procurement.po.create"))):
     """Generate + download PO as PDF (reportlab)."""
+    await _po_in_scope(id_, user)  # S-09
     pdf_bytes = await po_pdf_service.build_po_pdf(id_, user=user)
     # Filename
     db = (await __import_db()).get_db()
@@ -395,6 +404,7 @@ async def email_po(id_: str, payload: dict = Body(default={}),
     po = await db.purchase_orders.find_one({"id": id_, "deleted_at": None})
     if not po:
         raise NotFoundError("PO")
+    ensure_doc_scope(user, po, label="PO")  # S-09/R6-02: PO toko lain tidak boleh dikirim ke supplier
 
     to_emails: list[str] = [e.strip() for e in (payload.get("to") or []) if isinstance(e, str) and e.strip()]
     subject = (payload.get("subject") or f"Purchase Order {po.get('doc_no', id_[:8])}").strip()

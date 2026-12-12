@@ -6,7 +6,7 @@ import uuid
 from typing import Optional
 
 from core.audit import log as audit_log
-from core.scope import outlet_condition
+from core.scope import outlet_condition, and_outlet_scope
 from core.db import get_db, serialize
 from core.exceptions import (
     ConflictError, NotFoundError, ValidationError,
@@ -19,10 +19,10 @@ from services._hr.lb_fund import _lb_ledger_add
 async def list_service_charge(
     *, period: Optional[str] = None, outlet_id: Optional[str] = None,
     status: Optional[str] = None,
-    page: int = 1, per_page: int = 20,
+    page: int = 1, per_page: int = 20, outlet_ids: Optional[list[str]] = None,
 ):
     db = get_db()
-    q: dict = {"deleted_at": None}
+    q: dict = and_outlet_scope({"deleted_at": None}, outlet_ids)  # lingkup pembaca (S-09)
     if period:
         q["period"] = period
     if outlet_condition(outlet_id) is not None:  # konteks brand/toko (core/scope.py)

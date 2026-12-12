@@ -7,6 +7,7 @@ from typing import Optional
 
 from core.audit import log as audit_log
 from core.db import get_db, serialize
+from core.scope import and_outlet_scope
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from services import journal_service
 from utils.number_series import next_doc_no
@@ -17,9 +18,10 @@ PAYROLL_EMPLOYEE_STATUSES = ["active", "leave"]
 ACTIVE_CYCLE_STATUSES = ["draft", "approved", "posting", "posted"]
 
 
-async def list_payroll(*, period: Optional[str] = None, status: Optional[str] = None, page: int = 1, per_page: int = 20):
+async def list_payroll(*, period: Optional[str] = None, status: Optional[str] = None, page: int = 1, per_page: int = 20,
+                       outlet_ids: Optional[list[str]] = None):
     db = get_db()
-    q: dict = {"deleted_at": None}
+    q: dict = and_outlet_scope({"deleted_at": None}, outlet_ids)  # lingkup pembaca (S-09); siklus semua toko = Group
     if period:
         q["period"] = period
     if status:

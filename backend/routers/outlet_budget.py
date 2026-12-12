@@ -82,8 +82,8 @@ async def get_budget(
     user: dict = Depends(require_perm("outlet_budget.read")),
 ):
     doc = await svc.get_budget(budget_id)
-    if doc and doc.get("outlet_id"):
-        enforce_outlet_scope(user, doc["outlet_id"])
+    if doc:  # S-09: anggaran tanpa toko (tingkat Group) hanya untuk pengguna Group
+        enforce_outlet_scope(user, doc.get("outlet_id"))
     return ok_envelope(doc)
 
 

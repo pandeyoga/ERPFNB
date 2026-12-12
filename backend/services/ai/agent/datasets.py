@@ -479,11 +479,28 @@ async def _build_match(d: Dataset, user: dict, spec: dict) -> tuple[dict, dict, 
     if spec.get("brand_ids"):
         bo = await _outlets_of_brands([str(x) for x in spec["brand_ids"]])
         want = [o for o in (want or bo) if o in bo]
+    # S-04 / R3-01: lingkup toko pengguna = batas KERAS. Disimpan terpisah dari filter pengguna dan dirangkai dengan
+    # $and di akhir, sehingga filter `outlet_id`/`brand_id` (eq/in/ne/…) dari spesifikasi pin/otomasi/agen tidak pernah
+    # bisa menimpa atau memperlebarnya (dulu `put` filter pengguna menimpa {"$in": lingkup}).
+    scope_pre: dict = {}
+    scope_post: dict = {}
     if d.outlet_field:
         allowed = want if scope is None else [o for o in (want if want is not None else scope) if o in scope]
         if allowed is not None:
-            put(d.outlet_field, {"$in": allowed})
+            scope_pre[d.outlet_field] = {"$in": allowed}
+            if unwound(d.outlet_field):
+                scope_post[d.outlet_field] = {"$in": allowed}
             applied["toko"] = f"{len(allowed)} toko" + (" (dibatasi akses Anda)" if scope is not None else "")
+    elif d.brand_field and scope is not None:
+        # dataset per brand tanpa kolom toko (mis. menu): pengguna terbatas hanya brand dari tokonya
+        brands = [o["brand_id"] async for o in get_db().outlets.find(
+            {"id": {"$in": scope}, "brand_id": {"$nin": [None, ""]}}, {"_id": 0, "brand_id": 1})]
+        scope_pre[d.brand_field] = {"$in": sorted(set(brands))}
+        if unwound(d.brand_field):
+            scope_post[d.brand_field] = {"$in": sorted(set(brands))}
+        applied["brand"] = "dibatasi akses Anda"
+        if want is not None:
+            applied["catatan"] = "dataset ini tidak per toko — filter toko/brand diabaikan"
     elif want is not None:
         applied["catatan"] = "dataset ini tidak per toko — filter toko/brand diabaikan"
 
@@ -495,10 +512,18 @@ async def _build_match(d: Dataset, user: dict, spec: dict) -> tuple[dict, dict, 
         put(f.path, _cond(f, flt.get("op") or "eq", flt.get("value")))
         applied.setdefault("filter", []).append(f"{name} {flt.get('op') or 'eq'} {flt.get('value')}")
     # Filter dasar dataset tidak boleh tertimpa filter pengguna (mis. kind = "manual" pada kitchen_orders akan
-    # membuka PR biasa yang butuh izin lain) → bila kuncinya bertabrakan, gabungkan dengan $and.
-    base = dict(d.base)
-    pre = {"$and": [base, pre]} if set(base) & set(pre) else {**base, **pre}
+    # membuka PR biasa yang butuh izin lain), begitu pula lingkup → semua digabung dengan $and.
+    pre = _and(dict(d.base), scope_pre, pre)
+    post = _and(scope_post, post)
     return pre, post, applied
+
+
+def _and(*parts: dict) -> dict:
+    """Gabung kondisi Mongo dengan $and (bagian kosong dibuang; satu bagian = apa adanya)."""
+    parts = [p for p in parts if p]
+    if not parts:
+        return {}
+    return parts[0] if len(parts) == 1 else {"$and": list(parts)}
 
 
 def _dig(doc: dict, path: str) -> Any:

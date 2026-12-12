@@ -5,7 +5,7 @@ from typing import Optional
 from fastapi import APIRouter, Body, Depends, Query
 
 from core.exceptions import ok_envelope
-from core.security import require_any_perm
+from core.security import load_scoped, require_any_perm, scoped_outlet_ids
 from services import credit_note_service as cn
 
 router = APIRouter(prefix="/api/finance/credit-notes", tags=["credit-notes"])
@@ -15,6 +15,11 @@ _READ = require_any_perm("finance.refund.read", "finance.refund.create", "financ
 _CREATE = require_any_perm("finance.refund.create")
 _DECIDE = require_any_perm("finance.voucher.approve", "finance.voucher.approve_high")
 _VOID = require_any_perm("finance.refund.create", "finance.voucher.approve", "finance.voucher.approve_high")
+
+
+async def _note_in_scope(nid: str, user: dict) -> None:
+    """S-09: nota toko di luar lingkup → 404 (nota tanpa toko = tingkat Group)."""
+    await load_scoped("credit_notes", nid, user, label="Nota")
 
 
 @router.get("/meta")
@@ -41,12 +46,14 @@ async def list_notes(kind: Optional[str] = Query(None, description="CSV jenis"),
                      period: Optional[str] = Query(None, description="YYYY-MM"), ref_id: Optional[str] = Query(None),
                      user: dict = Depends(_READ)):
     """Daftar nota & refund."""
-    return ok_envelope(await cn.list_notes(kind=kind, status=status, period=period, ref_id=ref_id))
+    return ok_envelope(await cn.list_notes(kind=kind, status=status, period=period, ref_id=ref_id,
+                                           outlet_ids=scoped_outlet_ids(user)))
 
 
 @router.get("/{nid}")
 async def get_note(nid: str, user: dict = Depends(_READ)):
     """Detail nota."""
+    await _note_in_scope(nid, user)
     return ok_envelope(await cn.get_note(nid))
 
 
@@ -59,22 +66,26 @@ async def create_note(payload: dict = Body(...), user: dict = Depends(_CREATE)):
 @router.post("/{nid}/submit")
 async def submit(nid: str, user: dict = Depends(_CREATE)):
     """Ajukan draft ke persetujuan."""
+    await _note_in_scope(nid, user)
     return ok_envelope(await cn.submit_note(nid, user=user))
 
 
 @router.post("/{nid}/approve")
 async def approve(nid: str, payload: dict = Body(default={}), user: dict = Depends(_DECIDE)):
     """Setujui & posting (jurnal, potong saldo invoice/hutang, stok retur keluar)."""
+    await _note_in_scope(nid, user)
     return ok_envelope(await cn.approve_note(nid, user=user, note=(payload or {}).get("note")))
 
 
 @router.post("/{nid}/reject")
 async def reject(nid: str, payload: dict = Body(default={}), user: dict = Depends(_DECIDE)):
     """Tolak nota (alasan wajib)."""
+    await _note_in_scope(nid, user)
     return ok_envelope(await cn.reject_note(nid, user=user, reason=(payload or {}).get("reason")))
 
 
 @router.post("/{nid}/void")
 async def void(nid: str, payload: dict = Body(default={}), user: dict = Depends(_VOID)):
     """Batalkan; nota terposting dibalik jurnalnya dan saldo/stok dikembalikan."""
+    await _note_in_scope(nid, user)
     return ok_envelope(await cn.void_note(nid, user=user, reason=(payload or {}).get("reason")))

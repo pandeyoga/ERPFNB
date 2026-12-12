@@ -7,6 +7,7 @@ from typing import Optional
 
 from core.audit import log as audit_log
 from core.db import get_db, serialize
+from core.scope import and_outlet_scope
 from core.exceptions import (
     ConflictError, NotFoundError, ValidationError,
 )
@@ -52,9 +53,10 @@ async def create_scheme(payload: dict, *, user: dict) -> dict:
 
 
 async def list_runs(*, scheme_id: Optional[str] = None, period: Optional[str] = None,
-                     status: Optional[str] = None, page: int = 1, per_page: int = 20):
+                     status: Optional[str] = None, page: int = 1, per_page: int = 20,
+                     outlet_ids: Optional[list[str]] = None):
     db = get_db()
-    q: dict = {"deleted_at": None}
+    q: dict = and_outlet_scope({"deleted_at": None}, outlet_ids)  # lingkup pembaca (S-09)
     if scheme_id:
         q["scheme_id"] = scheme_id
     if period:

@@ -1,6 +1,7 @@
 """Auth, JWT, RBAC dependency."""
 import uuid
 from datetime import datetime, timedelta, timezone
+from typing import Optional
 
 import bcrypt
 import jwt
@@ -10,7 +11,7 @@ from fastapi import Depends, Header, Request
 
 from .config import settings
 from .db import get_db
-from .exceptions import ForbiddenError, UnauthorizedError
+from .exceptions import ForbiddenError, NotFoundError, UnauthorizedError
 
 
 # ---------- Password hashing ----------
@@ -104,6 +105,7 @@ async def current_user(request: Request, authorization: str | None = Header(defa
         raise UnauthorizedError("User disabled")
     # CTL-01: routers read user["permissions"] — resolve once per request
     user["permissions"] = sorted(await get_user_permissions(user))
+    await attach_outlet_scope(user)
     return user
 
 
@@ -175,11 +177,40 @@ async def is_super(user: dict) -> bool:
     return "*" in perms
 
 
+# ---------- Lingkup outlet (P0-10 / S-09: satu model lingkup, fail-closed) ----------
+# Pengguna berlingkup GRUP = izin '*', `outlet_ids` berisi '*', atau `outlet_ids` mencakup SEMUA toko aktif (layar
+# Pengguna menyimpan "semua toko" sebagai daftar id, bukan '*'; sama dengan `services/_finance/scope.ledger_scope`).
+# Penanda yang terakhir dihitung sekali per request oleh `current_user` (`attach_outlet_scope`).
+SCOPE_ALL_KEY = "_outlet_scope_all"
+
+
+async def attach_outlet_scope(user: dict) -> dict:
+    """Tandai `user[SCOPE_ALL_KEY]` = True bila `outlet_ids`-nya mencakup semua toko aktif (setara tingkat Group).
+
+    Dipanggil `current_user`; pemuat pengguna di luar HTTP (bot, otomasi, job) boleh memanggilnya juga. Tanpa penanda,
+    pengguna dengan daftar toko eksplisit diperlakukan terbatas (aman: fail-closed)."""
+    ids = {o for o in (user.get("outlet_ids") or []) if o}
+    if "*" in ids or "*" in (user.get("permissions") or []):
+        user[SCOPE_ALL_KEY] = True
+        return user
+    full = False
+    if ids:
+        active = {o["id"] async for o in get_db().outlets.find({"deleted_at": None}, {"_id": 0, "id": 1})}
+        full = bool(active) and active <= ids
+    user[SCOPE_ALL_KEY] = full
+    return user
+
+
 def scoped_outlet_ids(user: dict) -> list[str] | None:
-    """DUP-03/SEC-06: None = unrestricted (super or '*' outlet grant); else the user's outlet list."""
-    if "*" in (user.get("permissions") or []) or "*" in (user.get("outlet_ids") or []):
+    """DUP-03/SEC-06: None = unrestricted (super, '*' outlet grant, or all active outlets); else the user's outlet list."""
+    if "*" in (user.get("permissions") or []) or "*" in (user.get("outlet_ids") or []) or user.get(SCOPE_ALL_KEY):
         return None
     return list(user.get("outlet_ids") or [])
+
+
+def has_group_scope(user: dict) -> bool:
+    """True = pengguna tingkat Group (boleh dokumen tanpa toko / dokumen pusat)."""
+    return scoped_outlet_ids(user) is None
 
 
 def resolve_outlet_filter(user: dict, outlet_id: str | None = None) -> list[str] | None:
@@ -202,9 +233,58 @@ def resolve_outlet_filter(user: dict, outlet_id: str | None = None) -> list[str]
     return scope
 
 
-def enforce_outlet_scope(user: dict, outlet_id: str | None) -> None:
-    """Raises if user cannot access outlet (super / '*' grant always passes)."""
+def outlet_in_scope(user: dict, outlet_id: str | None) -> bool:
+    """Toko `outlet_id` boleh diakses? Kosong/None = dokumen tingkat Group → hanya pengguna Group (fail-closed)."""
     scope = scoped_outlet_ids(user)
-    if scope is None or not outlet_id or outlet_id in scope:
+    if scope is None:
+        return True
+    return bool(outlet_id) and outlet_id in scope
+
+
+def enforce_outlet_scope(user: dict, outlet_id: str | None) -> None:
+    """Raises 403 if user cannot access outlet. Super / Group scope always passes.
+
+    S-09 (audit 2026-12-12): `outlet_id` kosong TIDAK lagi lolos untuk pengguna terbatas (dulu fail-open) — dokumen
+    tanpa toko adalah dokumen pusat. Untuk parameter filter opsional, panggil hanya bila nilainya diisi."""
+    if outlet_in_scope(user, outlet_id):
         return
+    if not outlet_id:
+        raise ForbiddenError("Tanpa toko = data tingkat Group; akun Anda dibatasi per toko — pilih toko",
+                             code="OUTLET_OUT_OF_SCOPE")
     raise ForbiddenError("Outlet not in your scope", code="OUTLET_OUT_OF_SCOPE")
+
+
+def require_group_scope(user: dict, what: str = "Fitur ini") -> None:
+    """403 untuk pengguna yang dibatasi per toko pada fitur tingkat Group (agregat/impor lintas toko tanpa filter)."""
+    if not has_group_scope(user):
+        raise ForbiddenError(f"{what} hanya untuk pengguna tingkat Group (akun Anda dibatasi per toko)",
+                             code="OUTLET_OUT_OF_SCOPE")
+
+
+def doc_in_scope(user: dict, doc: dict, fields: tuple[str, ...] = ("outlet_id",)) -> bool:
+    """Dokumen dalam lingkup bila SALAH SATU field toko-nya (mis. from/to transfer) ada di lingkup pengguna.
+    Dokumen tanpa nilai toko sama sekali hanya untuk pengguna Group (fail-closed)."""
+    scope = scoped_outlet_ids(user)
+    if scope is None:
+        return True
+    vals = [doc.get(f) for f in fields if doc.get(f)]
+    return any(v in scope for v in vals)
+
+
+def ensure_doc_scope(user: dict, doc: Optional[dict], fields: tuple[str, ...] = ("outlet_id",),
+                     label: str = "Dokumen") -> dict:
+    """404 bila dokumen tidak ada ATAU di luar lingkup (tidak membocorkan keberadaannya)."""
+    if not doc or not doc_in_scope(user, doc, fields):
+        raise NotFoundError(f"{label} tidak ditemukan")
+    return doc
+
+
+async def load_scoped(coll: str, id_: str, user: dict, *, fields: tuple[str, ...] = ("outlet_id",),
+                      label: str = "Dokumen", id_field: str = "id", include_deleted: bool = False,
+                      projection: Optional[dict] = None) -> dict:
+    """Satu fungsi baca per-id yang menegakkan lingkup toko (S-09 / R6-02): dokumen di luar lingkup = 404."""
+    q: dict = {id_field: id_}
+    if not include_deleted:
+        q["deleted_at"] = None
+    doc = await get_db()[coll].find_one(q, projection if projection is not None else {"_id": 0})
+    return ensure_doc_scope(user, doc, fields, label)
