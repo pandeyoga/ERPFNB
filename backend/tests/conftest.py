@@ -23,6 +23,14 @@ from typing import Optional
 import httpx
 import pytest
 
+# Mode ketat registri koleksi (core/collections.py): di tes, akses ke koleksi yang tidak terdaftar langsung error —
+# MongoDB sendiri tidak error untuk koleksi hantu/salah ketik (hasilnya kosong), sehingga bug semacam itu lolos diam-diam.
+try:
+    from core import db as _core_db
+    _core_db.STRICT_COLLECTIONS = True
+except Exception:  # noqa: BLE001 — tes HTTP live tetap jalan walau modul backend tak bisa diimpor
+    pass
+
 BASE_URL = os.environ.get("TEST_BACKEND_URL", "http://localhost:8001")
 API = f"{BASE_URL}/api"
 

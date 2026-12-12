@@ -43,10 +43,66 @@ async def close_db() -> None:
         _client = None
 
 
+# Registri koleksi (core/collections.py): nama koleksi yang tidak terdaftar adalah salah ketik/koleksi hantu — MongoDB
+# tidak error, hasilnya kosong. Tes menyalakan STRICT_COLLECTIONS (→ error); produksi mencatat peringatan sekali per nama.
+STRICT_COLLECTIONS = False
+_warned: set[str] = set()
+
+
+class UnregisteredCollectionError(RuntimeError):
+    pass
+
+
+def check_collection(name: str) -> None:
+    from .collections import is_registered
+    if is_registered(name):
+        return
+    msg = f"Koleksi '{name}' tidak terdaftar di core/collections.py (salah ketik atau koleksi hantu?)"
+    if STRICT_COLLECTIONS:
+        raise UnregisteredCollectionError(msg)
+    if name not in _warned:
+        _warned.add(name)
+        logger.warning(msg)
+
+
+class _CheckedDb:
+    """Pembungkus tipis database: setiap akses koleksi dicek ke registri; atribut lain diteruskan apa adanya."""
+    __slots__ = ("_inner",)
+
+    def __init__(self, inner):
+        object.__setattr__(self, "_inner", inner)
+
+    def __getattr__(self, name: str):
+        attr = getattr(self._inner, name)
+        if not name.startswith("_") and hasattr(attr, "find_one") and hasattr(attr, "insert_one"):
+            check_collection(name)
+        return attr
+
+    def __getitem__(self, name: str):
+        check_collection(name)
+        return self._inner[name]
+
+    def get_collection(self, name: str, *a, **k):
+        check_collection(name)
+        return self._inner.get_collection(name, *a, **k)
+
+    def __eq__(self, other):
+        return self._inner == (other._inner if isinstance(other, _CheckedDb) else other)
+
+    def __hash__(self):
+        return hash(self._inner)
+
+
+_wrapped: tuple = (None, None)
+
+
 def get_db() -> AsyncIOMotorDatabase:
+    global _wrapped
     if _db is None:
         raise RuntimeError("DB not initialized; call init_db() in lifespan")
-    return _db
+    if _wrapped[0] is not _db:  # tes mengganti _db langsung → bungkus ulang
+        _wrapped = (_db, _CheckedDb(_db))
+    return _wrapped[1]
 
 
 async def db_ping() -> bool:
@@ -96,8 +152,31 @@ async def _dedupe_daily_sales(db) -> None:
                 {"$set": {"deleted_at": now, "deleted_reason": f"duplicate of {keep['id']}"}})
 
 
+# Index yang dulu dibuat pada field/koleksi yang salah (audit skema 11 Des 2026). Dibuang agar tidak membebani tulis.
+_STALE_INDEXES = {
+    "goods_receipts": ("po_id_1_received_at_-1", "outlet_id_1_received_at_-1"),
+    "anomaly_events": ("status_1_detected_at_-1", "type_1_severity_1_detected_at_-1", "outlet_id_1_detected_at_-1"),
+}
+
+
+async def _drop_stale_indexes(db) -> None:
+    for col, names in _STALE_INDEXES.items():
+        try:
+            existing = await db[col].index_information()
+        except Exception:  # noqa: BLE001
+            continue
+        for n in names:
+            if n in existing:
+                try:
+                    await db[col].drop_index(n)
+                    logger.info("dropped stale index %s.%s", col, n)
+                except Exception as e:  # noqa: BLE001
+                    logger.warning("drop stale index %s.%s failed: %s", col, n, e)
+
+
 async def ensure_indexes() -> None:
     db = get_db()
+    await _drop_stale_indexes(db)
     # Partial filter so soft-deleted docs don't trigger unique violation
     not_deleted = {"deleted_at": None}
 
@@ -177,8 +256,9 @@ async def ensure_indexes() -> None:
     await db.purchase_requests.create_index([("outlet_id", 1), ("status", 1)])
     await db.purchase_orders.create_index([("status", 1), ("created_at", -1)])
     await db.purchase_orders.create_index([("vendor_id", 1), ("created_at", -1)])
-    await db.goods_receipts.create_index([("po_id", 1), ("received_at", -1)])
-    await db.goods_receipts.create_index([("outlet_id", 1), ("received_at", -1)])
+    # Field tanggal GR = receive_date (index lama memakai received_at yang tidak pernah ditulis — audit B5)
+    await db.goods_receipts.create_index([("po_id", 1), ("receive_date", -1)])
+    await db.goods_receipts.create_index([("outlet_id", 1), ("receive_date", -1)])
     # Inventory
     # Inventory movements — canonical collection is `inventory_movements`
     await db.inventory_movements.create_index([("outlet_id", 1), ("item_id", 1), ("movement_date", -1)])
@@ -235,25 +315,18 @@ async def ensure_indexes() -> None:
     except Exception as e:  # existing duplicate data must be cleaned first
         logging.getLogger("aurora.db").warning("payroll unique index skipped: %s", e)
     await db.vouchers.create_index([("employee_id", 1), ("status", 1)])
-    await db.foc_logs.create_index([("outlet_id", 1), ("issued_at", -1)])
-    # AI / forecast / anomaly (Phase 6, 7C, 7D)
-    await db.forecast_snapshots.create_index([("entity_type", 1), ("entity_id", 1), ("period", -1)])
+    await db.foc_entries.create_index([("outlet_id", 1), ("foc_date", -1)])  # dulu foc_logs (koleksi hantu, audit B9)
+    # AI / anomaly (Phase 6, 7C, 7D)
     # anomaly_events — indexes aligned with list_events() sort key (created_at)
-    await db.anomaly_events.create_index([("status", 1), ("detected_at", -1)])
-    await db.anomaly_events.create_index([("type", 1), ("severity", 1), ("detected_at", -1)])
-    await db.anomaly_events.create_index([("outlet_id", 1), ("detected_at", -1)])
+    # (index lama pada detected_at dihapus: field itu tidak pernah ditulis — audit B3)
     # Additional indexes for list_events() sort + filter patterns
     await db.anomaly_events.create_index([("status", 1), ("created_at", -1)], name="ae_status_created")
     await db.anomaly_events.create_index([("type", 1), ("severity", 1), ("created_at", -1)], name="ae_type_sev_created")
     await db.anomaly_events.create_index([("outlet_id", 1), ("created_at", -1)], name="ae_outlet_created")
     await db.anomaly_events.create_index([("scan_date", -1), ("status", 1)], name="ae_scandate_status")
     await db.anomaly_events.create_index([("vendor_id", 1), ("created_at", -1)], name="ae_vendor_created")
-    await db.ai_categorize_history.create_index([("description_hash", 1)])
-    # Approvals
-    await db.approval_steps.create_index([("entity_type", 1), ("entity_id", 1), ("step_no", 1)])
-    await db.approval_steps.create_index([("approver_user_id", 1), ("status", 1)])
-    # Reporting (built-in cache layer)
-    await db.report_templates.create_index([("kind", 1), ("name", 1)])
+    # (index untuk koleksi hantu ai_categorize_history, approval_steps, report_templates dihapus — audit 11 Des 2026;
+    #  persetujuan tersimpan sebagai approval_chain di tiap dokumen)
 
     # Phase 8B \u2014 file uploads & daily close
     await db.attachments.create_index("id", unique=True)

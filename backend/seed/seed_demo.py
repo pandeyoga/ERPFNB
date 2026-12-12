@@ -390,7 +390,7 @@ async def seed():
         "daily_sales", "petty_cash_transactions", "urgent_purchases",
         "purchase_requests", "purchase_orders", "goods_receipts",
         "inventory_movements", "transfers", "adjustments", "opname_sessions",
-        "ap_ledger", "journal_entries", "accounting_periods",
+        "ap_ledgers", "journal_entries", "accounting_periods",
         "system_settings", "categorization_rules",
     ):
         await db[col].delete_many({})

@@ -219,11 +219,8 @@ async def _maybe_alert_budget(month: str) -> None:
 
 
 async def _ai_admin_user_ids() -> list[str]:
-    db = get_db()
-    role_ids = [r["id"] async for r in db.roles.find(
-        {"permissions": {"$in": ["*", "ai.agent.admin"]}}, {"id": 1})]
-    return [u["id"] async for u in db.users.find(
-        {"role_ids": {"$in": role_ids}, "deleted_at": None, "status": "active"}, {"id": 1})]
+    from core.security import users_with_any_perm
+    return [u["id"] for u in await users_with_any_perm(["ai.agent.admin"], projection={"_id": 0, "id": 1})]
 
 
 # ---------------- panggilan model ----------------

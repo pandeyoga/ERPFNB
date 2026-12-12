@@ -67,6 +67,30 @@ async def list_runs(*, scheme_id: Optional[str] = None, period: Optional[str] = 
     return [serialize(d) for d in items], {"page": page, "per_page": per_page, "total": total}
 
 
+async def outlet_period_totals(*, period: str, outlet_ids: Optional[list[str]] = None,
+                               statuses: Optional[list[str]] = None) -> dict[str, float]:
+    """Fungsi baca resmi: total insentif per toko untuk satu periode (YYYY-MM) → {outlet_id: total}.
+
+    Satu run = satu (skema, periode, toko); totalnya `total_amount` (= jumlah `allocations[].amount`) dan dibebankan
+    ke `outlet_id` run — sama dengan dimensi toko jurnal insentif (journal_service.post_for_incentive). Run skema
+    tanpa toko (cakupan brand/grup) tidak dihitung ke toko mana pun. `statuses` None = semua run yang tidak dihapus
+    (calculated/approved/posted); isi mis. ["posted"] untuk angka yang sudah dijurnal.
+    """
+    db = get_db()
+    match: dict = {"deleted_at": None, "period": period, "outlet_id": {"$nin": [None, ""]}}
+    if outlet_ids is not None:
+        match["outlet_id"] = {"$in": list(outlet_ids)}
+    if statuses:
+        match["status"] = {"$in": list(statuses)}
+    out: dict[str, float] = {}
+    async for r in db.incentive_runs.aggregate([
+        {"$match": match},
+        {"$group": {"_id": "$outlet_id", "total": {"$sum": {"$ifNull": ["$total_amount", 0]}}}},
+    ]):
+        out[r["_id"]] = round(float(r["total"] or 0), 2)
+    return out
+
+
 async def get_run(run_id: str) -> dict:
     db = get_db()
     d = await db.incentive_runs.find_one({"id": run_id, "deleted_at": None})

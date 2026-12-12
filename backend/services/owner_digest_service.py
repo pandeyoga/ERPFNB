@@ -93,7 +93,13 @@ async def delete_subscription(sub_id: str, user_id: str) -> bool:
 
 @cache_or_compute("owner_digest_payload", ttl_sec=45)
 async def build_digest_payload(user: dict | None = None) -> dict:
-    """Aggregate yesterday's stats + MTD + alerts into a structured payload."""
+    """Aggregate yesterday's stats + MTD + alerts into a structured payload.
+
+    - `pending_approvals` = `approval_service.pending_count(user)` (antrean Pusat Persetujuan pengguna itu;
+      `user=None` → semua dokumen yang menunggu).
+    - `anomaly_*` = anomali terbuka yang BARU terdeteksi 24 jam terakhir menurut `created_at`
+      (`services._anomaly.queries.open_summary(since=...)`; alasan created_at vs updated_at ada di sana).
+    """
     db = get_db()
     from core.clock import today_local
     today = today_local()  # CTL-04: WIB business date (06:00 WIB run → yesterday, not 2 days ago)
@@ -139,20 +145,14 @@ async def build_digest_payload(user: dict | None = None) -> dict:
     }, {"vendor_id": 1, "balance": 1, "due_date": 1}).to_list(None)
     ap_due_total = sum(float(r.get("balance", 0) or 0) for r in ap_due_rows)
 
-    # 4) Anomalies last 24h
+    # 4) Anomali terbuka yang BARU terdeteksi 24 jam terakhir (created_at) — fungsi resmi domain anomali
+    from services._anomaly.queries import open_summary
     cut_24h = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
-    anomaly_rows = await db.anomaly_events.find({
-        "detected_at": {"$gte": cut_24h},
-        "status": {"$ne": "resolved"},
-    }, {"type": 1, "severity": 1, "description": 1, "detected_at": 1}).sort([("detected_at", -1)]).to_list(20)
-    anomaly_count = len(anomaly_rows)
-    anomaly_severe = sum(1 for r in anomaly_rows if r.get("severity") == "severe")
+    anomalies_24h = await open_summary(since=cut_24h, limit=5)
 
-    # 5) Pending approvals (assigned to user; if user None just count all open)
-    pending_q = {"status": "pending", "deleted_at": None}
-    if user and user.get("id"):
-        pending_q["approver_user_id"] = user["id"]
-    pending_count = await db.approval_steps.count_documents(pending_q)
+    # 5) Pending approvals — antrean pengguna (sama dengan Pusat Persetujuan); tanpa pengguna → semua yang menunggu
+    from services import approval_service
+    pending_count = await approval_service.pending_count(user if user and user.get("id") else None)
 
     # 6) Cash position snapshot
     cash_total = 0.0
@@ -169,9 +169,9 @@ async def build_digest_payload(user: dict | None = None) -> dict:
         "mtd_period": today.strftime("%Y-%m"),
         "ap_due_total": ap_due_total,
         "ap_due_count": len(ap_due_rows),
-        "anomaly_count": anomaly_count,
-        "anomaly_severe": anomaly_severe,
-        "anomalies": [serialize(r) for r in anomaly_rows[:5]],
+        "anomaly_count": anomalies_24h["count"],
+        "anomaly_severe": anomalies_24h["severe"],
+        "anomalies": anomalies_24h["items"],
         "pending_approvals": pending_count,
         "cash_total": cash_total,
         "computed_at": _now(),

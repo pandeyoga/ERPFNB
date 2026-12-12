@@ -441,6 +441,16 @@ async def petty_cash_balance(outlet_id: str) -> float:
     return float(res[0]["total"]) if res else 0.0
 
 
+# Status petty cash yang ditulis add_petty_cash/approve_petty_cash selain "posted" (tidak ada "draft").
+PETTY_CASH_PENDING_STATUSES = ("pending_approval", "approving")
+
+
+async def petty_cash_pending_count(outlet_id: str) -> int:
+    """Jumlah transaksi petty cash yang menunggu persetujuan — fungsi baca resmi untuk konsumen lain."""
+    return await get_db().petty_cash_transactions.count_documents(
+        {"outlet_id": outlet_id, "deleted_at": None, "status": {"$in": list(PETTY_CASH_PENDING_STATUSES)}})
+
+
 async def add_petty_cash(payload: dict, *, user: dict) -> dict:
     from core.exceptions import require_fields
     require_fields(payload, "outlet_id")

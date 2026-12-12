@@ -199,13 +199,23 @@ async def seed_transactions():
             )
     print(f"  → {ds_count} Daily Sales records seeded.")
 
-    # ── 2. KDO / BDO orders per outlet ──────────────────────────────────────
-    print("Seeding KDO/BDO orders…")
+    # ── 2. KDO / BDO / FDO orders per outlet ────────────────────────────────
+    # Disimpan seperti yang ditulis layanan KDO (kdo_bdo_service.create → procurement_service.create_pr):
+    # purchase_requests dengan `source` kdo/bdo/fdo. Dulu ke `kdo_bdo_orders` (koleksi lama yang tidak dibaca
+    # layar KDO, sehingga laporan & dataset AI hanya melihat data demo — audit B2).
+    print("Seeding KDO/BDO/FDO orders (purchase_requests, source=kdo/bdo/fdo)…")
+    # Idempotent: hapus order demo dari run sebelumnya (nomor PR-SEED-<KIND>-…), order buatan pengguna tidak disentuh.
+    await db.purchase_requests.delete_many({"source": {"$in": ["kdo", "bdo", "fdo"]},
+                                            "doc_no": {"$regex": "^PR-SEED-(KDO|BDO|FDO)-"}})
     kdo_count = 0
     kdo_docs = []
-    statuses = ["pending", "submitted", "approved", "ordered", "received"]
+    statuses = ["draft", "submitted", "approved", "approved", "converted", "rejected"]
+    item_by_id = {i["id"]: i for i in items}
+    admin_user = next((u for u in users if "*" in (u.get("outlet_ids") or [])), None)
     for outlet in outlets:
         oid = outlet["id"]
+        requester = next((u for u in users if oid in (u.get("outlet_ids") or [])), admin_user)
+        requester_id = requester["id"] if requester else None
         for i in range(6):
             day = random.randint(0, 45)
             dt = days_ago(day)
@@ -213,34 +223,42 @@ async def seed_transactions():
             lines = []
             for item_id in random.sample(item_ids or [uid()], min(3, len(item_ids or [uid()]))):
                 qty = random.randint(2, 20)
-                price = random.randint(15_000, 120_000)
+                price = float(random.randint(15_000, 120_000))
+                item = item_by_id.get(item_id, {})
                 lines.append({
                     "item_id": item_id,
+                    "name": item.get("name") or "Item",
                     "qty": qty,
-                    "unit": "pcs",
-                    "unit_price": price,
-                    "subtotal": qty * price,
-                    "notes": "",
+                    "unit": item.get("unit_default") or "pcs",
+                    "unit_cost": price,
+                    "est_cost": price,
+                    "note": None,
                 })
-            total = sum(l["subtotal"] for l in lines)
-            kind = random.choice(["kdo", "bdo"])
-            doc_no = f"{kind.upper()}-{outlet['code'][:3]}-{dt.strftime('%y%m%d')}-{i+1:02d}"
+            kind = random.choice(["kdo", "bdo", "fdo"])
+            doc_no = f"PR-SEED-{kind.upper()}-{outlet.get('code') or oid[:8]}-{dt.strftime('%y%m%d')}-{i+1:02d}"
+            approved = status in ("approved", "converted")
             kdo_docs.append(doc({
                 "doc_no": doc_no,
-                "kind": kind,
+                "requester_user_id": requester_id,
                 "outlet_id": oid,
-                "req_date": jakiso(dt),
-                "status": status,
+                "brand_id": outlet.get("brand_id"),
+                "request_date": jakiso(dt),
+                "needed_by": jakiso(dt + timedelta(days=1)),
+                "source": kind,
                 "lines": lines,
-                "total_amount": total,
-                "notes": "",
-                "requested_by": None,
+                "notes": None,
+                "status": status,
+                "approval_chain": [],
+                "submitted_at": None if status == "draft" else dt.isoformat(),
+                "approved_at": dt.isoformat() if approved else None,
+                "converted_to_po_ids": [],
+                "created_by": requester_id,
             }))
             kdo_count += 1
 
     if kdo_docs:
-        await db.kdo_bdo_orders.insert_many(kdo_docs)
-    print(f"  → {kdo_count} KDO/BDO orders seeded.")
+        await db.purchase_requests.insert_many(kdo_docs)
+    print(f"  → {kdo_count} KDO/BDO/FDO orders seeded.")
 
     # ── 3. Petty Cash per outlet ─────────────────────────────────────────────
     # CANONICAL collection is `petty_cash_transactions` (read by outlet_service,

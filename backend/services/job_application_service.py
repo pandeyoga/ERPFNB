@@ -39,13 +39,11 @@ async def create_application(data: dict) -> dict:
     if not data.get("name") or not data.get("email"):
         raise ValueError("Name and email are required")
     
-    # Get job details if job_id provided
-    job = None
-    job_title = None
-    if data.get("job_id"):
-        job = await db.jobs.find_one({"id": data["job_id"], "deleted_at": None})
-        if job:
-            job_title = job.get("title")
+    # Judul lowongan dari domain lowongan (job_listings). Dulu mencari koleksi `jobs` yang tidak pernah ada —
+    # sehingga semua lamaran tersimpan "General Application" (audit B7).
+    from services import job_listing_service
+    job = await job_listing_service.get_listing(data.get("job_id"))
+    job_title = job.get("title") if job else None
     
     # Create application document
     application = {

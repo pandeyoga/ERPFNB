@@ -135,8 +135,12 @@ Daftar ini adalah **gejala**; kolom "Akar" menunjuk ke §1A. Tiap bug menjadi te
 | B8 | **Drilldown outlet membaca `incentives`** (tidak ada); data insentif ada di `incentive_runs`. | `_exec_drilldown/outlet_drilldown.py:83` | Insentif per outlet selalu 0. |
 | B9 | **`foc_logs` vs `foc_entries`**: index & Data Management memakai `foc_logs`, modul FOC menulis `foc_entries`. | `core/db.py`, `routers/data_management.py` vs `_hr/foc.py:77` | Index tidak terpakai; FOC tidak ikut ekspor/hapus. |
 | B10 | **Notifikasi permintaan tambahan budget outlet tidak pernah terkirim**: mencari user lewat field `users.permissions`, padahal izin diturunkan dari `role_ids` saat request (`core/security.py:106`) dan tidak pernah disimpan; galat ditelan `try`. | `_outlet_budget/increase.py:53` | Eksekutif tidak tahu ada permintaan. |
+| B11 | **Halaman kustom (Page Builder) terjadwal tidak pernah terbit**: job `cms_schedule_publish` memperbarui `public_pages` (hantu; halaman ada di `custom_pages`), dan `publish_at`/`unpublish_at` halaman disimpan sebagai string ISO sehingga perbandingan `$lte` dengan datetime tidak pernah cocok. Ditemukan oleh mode ketat registri (P1). | `_scheduler/jobs.py:205`, `_cms_advanced/pages.py:63` | Jadwal terbit/tarik halaman diabaikan diam-diam. |
+| B12 | **Reset data demo meninggalkan hutang lama**: `seed_demo.py` & `seed_phase7b_demo.py` mengosongkan `ap_ledger` (hantu; yang asli `ap_ledgers`); skrip patch index memverifikasi `service_charge_runs`/`payroll_runs` (mati). Ditemukan oleh pemindai pola loop. | `seed/seed_demo.py:393`, `seed/seed_phase7b_demo.py:54`, `seed/patch_indexes_phase4_perf.py:69` | Demo yang di-reset menampilkan AP yatim. |
+| B13 | **Notifikasi "item baru menunggu approval" (KDO/BDO/FDO) tidak sampai ke siapa pun**: penerima difilter `users.active: True`, padahal pengguna (seed produksi & UI admin) hanya punya `status`. Akar sama dengan B10: tiap modul mencari "pengguna yang memegang izin X" dengan query sendiri. | `kdo_bdo_service.py:234` | Item master baru dari order dapur tidak pernah ditinjau. |
+| B14 | **Antrean persetujuan beda aturan dengan tombol Setujui**: antrean hanya memeriksa `any_of_perms`; langkah workflow mode role/user (izin kosong) dianggap "semua berhak" sehingga muncul di antrean & angka Beranda semua pengguna padahal approve ditolak; penerima delegasi justru tidak melihat dokumen yang boleh ia setujui. | `routers/approvals.py::_build_queue_for_user` vs `_approval/permissions.py::_user_matches_step` | Angka persetujuan membengkak / dokumen tak terlihat oleh delegasi. |
 
-Akar per bug: B1 → AK3 + AK7 · B2, B3, B4, B7, B8, B10 → AK1 + AK2 · B5, B9 → AK3 · B6 → AK6.
+Akar per bug: B1 → AK3 + AK7 · B2, B3, B4, B7, B8, B10, B13, B14 → AK1 + AK2 · B5, B9, B11, B12 → AK3 (+ AK2 untuk B11) · B6 → AK6.
 
 ## 5. Risiko kinerja & integritas
 
@@ -188,6 +192,41 @@ konsumen satu per satu. Urutan:
 | P5 — satu pemilik per konsep | AK5 | D1–D10, termasuk menyatukan `recon_rules`/`categorization_rules` ke `bank_recon_rules` (F3d) dan saldo kas dari GL | tiap konsep bisnis punya satu koleksi pemilik | 2–3 sesi, **butuh keputusan bisnis** |
 
 Migrasi data dijalankan lewat `services/data_migrations.py` agar idempoten dan ikut berjalan saat startup.
+
+## 9. Status implementasi (12 Des 2026)
+
+**P0–P2 selesai.** Tiap bug: tes kontrak lewat produsen asli dibuat dulu dan **gagal**, akar diperbaiki, tes lulus.
+
+| Tahap | Hasil |
+|---|---|
+| P0 | `backend/scripts/schema_diagnose.py` (baca-saja; hanya nama/tipe/angka). Perintah VPS di `docs/DEPLOY.md` §5a. Pada data demo menemukan 21 relasi yatim (sama dengan audit) dan index salah field B5. |
+| P1 | Registri `core/collections.py` (150 koleksi: domain, kategori Data Management, `owners`, status, `protected`, `GENERIC_READERS`). `get_db()` mode ketat di tes (`conftest.py`) menolak nama tak terdaftar; produksi hanya memberi peringatan. `tests/test_collection_registry.py` memindai seluruh kode (atribut, `db["x"]`, konstanta, `Dataset(...)`, loop nama koleksi). Data Management: kategori, daftar ekspor & `PROTECTED` dari registri; impor menolak nama tak terdaftar. Index mati dibuang saat startup (`_drop_stale_indexes`). `scripts/verify_contract.py` kini membaca registri. |
+| P2 | Fungsi baca resmi: antrean persetujuan `services/_approval/queue.py` (`build_queue`/`pending_count`), anomali `_anomaly/queries.open_summary`, penerima per izin `core.security.users_with_any_perm`, order KDO `kdo_bdo_service.iter_orders/count_orders/storage_filter`, lowongan `job_listing_service`, insentif `_hr/incentive.outlet_period_totals`, harga terakhir `vendor_item_service.latest_prices`, petty cash `outlet_service.petty_cash_pending_count`. Konsumen (Beranda, Briefing, Digest, jadwal laporan, drilldown, laporan Excel, dataset AI, AI vendor) memanggilnya. Utang akses lintas domain: 223 → 210 pasangan (`tests/collection_access_baseline.json`, hanya boleh berkurang). |
+
+Bug yang diperbaiki: B1 (daftar ekspor/hapus dari registri), B2, B3, B4, B5, B7, B8, B9, B10–B14, plus temuan saat implementasi: index hantu di
+skrip patch (`item_price_history`, `audit_logs`, `ap_invoices`, `reward_redemptions`), `seed_compro` yang mengosongkan
+koleksi inti dengan skema lama (dihapus), seed reservasi membaca `loyalty_users`, service charge drilldown membaca
+field `distributable_amount` (salah), "petty cash menunggu" menghitung status `draft` yang tidak pernah ditulis,
+`seed_outlet_budgets` mencari `users.permissions`, dan celah keamanan dataset AI (filter pengguna bisa menimpa filter
+dasar dataset).
+
+Verifikasi runtime (backend tiruan, Owner): Pusat Persetujuan = Beranda = Briefing = Digest = **6** (sebelumnya
+Digest/Briefing 0); setelah pemindaian anomali, Digest menampilkan 8 anomali baru 24 jam (sebelumnya selalu 0).
+Migrasi `kdo_bdo_orders` → `purchase_requests`: 42 order demo, status `closed` (asli di `legacy_status`) agar tidak
+masuk antrean/PO/budget.
+
+**Perubahan perilaku:** grup/brand/outlet pindah dari kategori hapus "CMS" ke "Master"; ekspor JSON berlabel "Ekspor
+semua data (JSON)" (bukan cadangan penuh, AK7); vendor tanpa scorecard tidak lagi dinilai 0 (bobot dibagi ke harga,
+lead time, recency); laporan riwayat order dapur dengan `outlet_ids=[]` = tidak ada toko (dulu semua toko).
+
+**Sisa (belum dikerjakan):**
+- P3: job retensi tunggal dari registri + hapus TTL mati `log_entries.ts_dt` (B6); cadangan/pulihkan via `mongodump`;
+  unik `id`/`doc_no` (juga mencegah migrasi ganda bila dua worker start bersamaan); index kinerja dari hasil diagnosa VPS.
+- P4: helper stempel tulis + migrasi format campur. P5: konsolidasi D1–D10 (butuh keputusan bisnis).
+- Masih membaca koleksi domain lain langsung (tercatat di baseline): `daily_close_service`, `_outlet_budget/actuals`,
+  `outlet_service`, `routers/outlet.py` (order KDO); `routers/hr.py` (lowongan); `ai_domain/outlet_hr.py`,
+  `excel_reports_service.py` (anomali); petty cash & order mendesak belum masuk antrean persetujuan.
+- `job_application_service`: email HR selalu gagal (argumen `send_email` salah, alamat tetap) — di luar skema data.
 
 ## Lampiran A — Inventaris koleksi aktif (148)
 

@@ -202,7 +202,7 @@ async def job_cms_schedule_publish() -> dict:
     db = get_db()
     now = datetime.now(timezone.utc)
     out: dict = {}
-    for col in ("public_brands", "public_news", "public_menu_items", "public_outlets", "public_pages"):
+    for col in ("public_brands", "public_news", "public_menu_items", "public_outlets", "custom_pages"):
         pub = await db[col].update_many(
             {"status": "draft", "publish_at": {"$ne": None, "$lte": now}, "deleted_at": None},
             {"$set": {"status": "published", "updated_at": now}})

@@ -3,6 +3,7 @@ import logging
 from typing import Optional
 
 from core.db import get_db
+from core.security import users_with_any_perm
 
 from services import notification_service
 from services._approval.constants import (
@@ -61,31 +62,12 @@ async def _resolve_eligible_approvers(
             candidates.append(u)
 
     else:
-        # Legacy permission mode
+        # Legacy permission mode — izin diturunkan dari peran (fungsi resmi core.security.users_with_any_perm)
         any_of_perms = step.get("any_of_perms") or []
         if not any_of_perms:
             return []
-        # 1) roles that grant any of the required perms (or "*" superuser)
-        role_query = {
-            "$or": [
-                {"permissions": {"$in": any_of_perms}},
-                {"permissions": "*"},
-            ],
-        }
-        role_ids = []
-        async for r in db.roles.find(role_query, {"id": 1}):
-            role_ids.append(r["id"])
-        if not role_ids:
-            return []
-        # 2) active users with any of those roles
-        async for u in db.users.find(
-            {
-                "deleted_at": None, "status": "active",
-                "role_ids": {"$in": role_ids},
-            },
-            {"id": 1, "full_name": 1, "outlet_ids": 1},
-        ):
-            candidates.append(u)
+        candidates = await users_with_any_perm(
+            any_of_perms, projection={"_id": 0, "id": 1, "full_name": 1, "outlet_ids": 1})
 
     # Outlet scoping
     if outlet_id:

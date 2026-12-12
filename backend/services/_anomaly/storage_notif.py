@@ -68,19 +68,9 @@ RECIPIENT_PERMS = {
 
 
 async def _users_with_any_perm(perms: list[str]) -> list[dict]:
-    """Find active users whose role permissions include any of `perms` OR '*'."""
-    db = get_db()
-    role_ids: set[str] = set()
-    async for r in db.roles.find({"deleted_at": None, "permissions": {"$in": perms + ["*"]}}):
-        role_ids.add(r["id"])
-    if not role_ids:
-        return []
-    users: list[dict] = []
-    async for u in db.users.find({
-        "deleted_at": None, "status": "active", "role_ids": {"$in": list(role_ids)},
-    }):
-        users.append(u)
-    return users
+    """Active users holding any of `perms` (or '*') — delegates to the official `core.security.users_with_any_perm`."""
+    from core.security import users_with_any_perm
+    return await users_with_any_perm(perms)
 
 
 async def dispatch_event_notification(event: dict) -> int:

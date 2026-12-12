@@ -121,6 +121,24 @@ async def get_user_permissions(user: dict) -> set[str]:
     return perms
 
 
+async def users_with_any_perm(perms: list[str] | tuple[str, ...], *,
+                              projection: dict | None = None) -> list[dict]:
+    """Pengguna AKTIF yang memegang salah satu `perms` (atau '*') — cara resmi mencari penerima/penyetuju per izin.
+
+    Izin tidak pernah disimpan di dokumen `users`; izin diturunkan dari `role_ids` → `roles.permissions` (sama dengan
+    `get_user_permissions`). Query `users.permissions` selalu kosong tanpa error (audit skema data B10).
+    """
+    db = get_db()
+    wanted = list(dict.fromkeys([*perms, "*"]))
+    role_ids = [r["id"] async for r in db.roles.find(
+        {"deleted_at": None, "permissions": {"$in": wanted}}, {"_id": 0, "id": 1})]
+    if not role_ids:
+        return []
+    return [u async for u in db.users.find(
+        {"deleted_at": None, "status": "active", "role_ids": {"$in": role_ids}},
+        projection or {"_id": 0, "password_hash": 0})]
+
+
 def require_perm(*perms: str):
     """FastAPI dependency: ensures user has ALL given perms (or '*' super)​."""
     async def dep(user: dict = Depends(current_user)) -> dict:

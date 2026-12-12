@@ -52,3 +52,14 @@ from services._approval.runtime import (  # noqa: F401
 from services._approval.escalation import (  # noqa: F401
     check_and_escalate,
 )
+from services._approval.queue import (  # noqa: F401
+    ENTITY_QUERY_PROFILES,
+    SELF_SERVICE_TYPES,
+    QUEUE_ENTITY_LABELS,
+    build_queue,
+    counts_of,
+    default_required_perms,
+    legacy_amount,
+    pending_count,
+    pending_counts,
+)

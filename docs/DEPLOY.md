@@ -158,6 +158,35 @@ docker compose exec -T backend tar czf - -C /data uploads > backup-uploads-$(dat
 
 Simpan juga berkas `.env` (berisi `JWT_SECRET` dan `SECRETS_ENCRYPTION_KEY`) di tempat aman.
 
+## 5a. Diagnosa skema data (baca-saja)
+
+`backend/scripts/schema_diagnose.py` memeriksa database **tanpa menulis apa pun**: jumlah dokumen, ukuran & index per
+koleksi (dibandingkan dengan registri `core/collections.py`), tipe field campur pada sampel dokumen terbaru (mis.
+`created_at` teks vs tanggal, nominal teks vs angka), field ganda (`active`/`is_active`, nama ganda `fixed_assets`),
+referensi yatim (`outlet_id`, `vendor_id`, `created_by`, …), pemakaian index (`$indexStats`), format timestamp, dan
+koleksi lama/hantu. Laporan hanya berisi **nama, tipe, dan angka** — tanpa isi dokumen (email, telepon, nama,
+nominal, id) — sehingga aman ditempel ke chat. Latar: `docs/audit/AUDIT_DATA_SCHEMA_2026-12-11.md` §1A & tahap P0.
+
+Di VPS (setelah update aplikasi, dari folder instalasi):
+
+```bash
+cd /opt/fnb-erp && sudo docker compose exec -T backend python scripts/schema_diagnose.py > schema-report.md
+```
+
+- Versi JSON (data sama, lebih rinci): tambahkan `--out -` dan simpan ke `schema-report.json`.
+- Image belum dibangun ulang dengan skrip ini? Jalankan langsung dari kode di host:
+  `sudo docker compose exec -T backend python - < backend/scripts/schema_diagnose.py > schema-report.md`
+- Opsi: `--sample 500` (dokumen terbaru per koleksi, maks. 5000), `--max-time-ms 30000` (batas per query),
+  `--time-budget 900` (batas total, detik), `--only koleksi1,koleksi2`, `--no-full-scan`.
+- Hitungan `$indexStats` direset saat MongoDB restart — jalankan setelah server dipakai beberapa hari agar daftar
+  "index tidak pernah dipakai" bermakna.
+
+Lokal (koneksi dari `backend/.env`):
+
+```bash
+cd backend && python scripts/schema_diagnose.py > schema-report.md
+```
+
 ## 6. Variasi
 
 - **Uji di komputer sendiri tanpa domain:** di `.env` isi `SITE_ADDRESS=:80`, `HTTP_PORT=8080`,

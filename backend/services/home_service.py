@@ -47,12 +47,14 @@ async def summary(user: dict) -> dict:
     db = get_db()
     items: list[dict] = []
 
-    try:  # dokumen menunggu persetujuan saya (alur yang sama dengan Pusat Persetujuan)
-        from routers.approvals import _build_queue_for_user
-        queue = await _build_queue_for_user(user, entity_types=None, min_amount=None, outlet_only=False)
-        if queue:
-            items.append({"id": "approvals", "label": f"{len(queue)} dokumen menunggu persetujuan Anda",
-                          "path": "/my-approvals", "count": len(queue), "tone": "warning"})
+    by_entity: dict[str, int] = {}
+    try:  # dokumen menunggu persetujuan saya — fungsi resmi yang sama dengan Pusat Persetujuan
+        from services import approval_service
+        counts = await approval_service.pending_counts(user)
+        by_entity = counts["by_entity"]
+        if counts["total"]:
+            items.append({"id": "approvals", "label": f"{counts['total']} dokumen menunggu persetujuan Anda",
+                          "path": "/my-approvals", "count": counts["total"], "tone": "warning"})
     except Exception:  # noqa: BLE001 — ringkasan tidak boleh menggagalkan Beranda
         pass
 
@@ -63,17 +65,17 @@ async def summary(user: dict) -> dict:
             items.append({"id": "ai_proposals", "label": f"{n} usulan AI menunggu persetujuan", "count": n,
                           "path": "/my-approvals?view=ai", "tone": "info"})
 
-    for perm, coll, label in (("hr.reimburse.approve", "reimbursements", "reimburse karyawan menunggu persetujuan"),
-                              ("hr.overtime.approve", "overtime_requests", "lembur karyawan menunggu persetujuan")):
-        if _has(perms, perm):
-            n = await db[coll].count_documents({"deleted_at": None, "status": "submitted", "user_id": {"$ne": user["id"]}})
-            if n:
-                items.append({"id": coll, "label": f"{n} {label}", "count": n, "path": "/my-approvals", "tone": "warning"})
+    # Rincian self-service — bagian dari antrean di atas (bukan query terpisah), agar angkanya selalu sama
+    for et, coll, label in (("reimbursement", "reimbursements", "reimburse karyawan menunggu persetujuan"),
+                            ("overtime", "overtime_requests", "lembur karyawan menunggu persetujuan")):
+        n = by_entity.get(et, 0)
+        if n:
+            items.append({"id": coll, "label": f"{n} {label}", "count": n, "path": "/my-approvals", "tone": "warning"})
 
     if any(_has(perms, p) for p in FINDING_PERMS):
-        q = {"deleted_at": None, "status": {"$in": ["open", "acknowledged", "investigating"]}}
-        n = await db.anomaly_events.count_documents(q)
-        severe = await db.anomaly_events.count_documents({**q, "severity": "severe"})
+        from services._anomaly.queries import open_summary
+        found = await open_summary(limit=0)
+        n, severe = found["count"], found["severe"]
         if n:
             items.append({"id": "findings", "label": f"{n} temuan terbuka" + (f" · {severe} berat" if severe else ""),
                           "count": n, "path": "/executive/anomaly", "tone": "danger" if severe else "warning"})

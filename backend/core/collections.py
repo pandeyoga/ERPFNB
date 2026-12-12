@@ -1,0 +1,234 @@
+"""Registri koleksi MongoDB — satu sumber kebenaran untuk SEMUA koleksi yang dipakai backend.
+
+Kenapa ada (audit skema 11 Des 2026, akar AK1–AK3): nama koleksi dulu ditulis tangan di banyak tempat (index, Data
+Management, arsip, dataset AI) dan modul membaca koleksi domain lain langsung. MongoDB tidak error untuk koleksi/field
+yang tidak ada — hasilnya kosong — sehingga salah ketik & penyimpanan yang dipindah membuat angka diam-diam jadi 0.
+
+Aturan:
+- Koleksi baru WAJIB didaftarkan di sini (tes `tests/test_collection_registry.py` gagal bila tidak; di tes, `get_db()`
+  menolak nama yang tidak terdaftar — lihat `core.db.STRICT_COLLECTIONS`; di produksi hanya peringatan log).
+- `owners` = modul pemilik (path file atau paket `services/_x/`). Modul lain membaca lewat FUNGSI pemilik, bukan query
+  langsung ("satu angka, satu fungsi"). Akses lintas domain lama dicatat di `tests/collection_access_baseline.json`
+  sebagai utang yang hanya boleh berkurang.
+- `shared=True` (master data & layanan sistem) boleh diakses modul mana pun.
+- `backup` = kategori di Admin › Data Management (ekspor & hapus per kategori). `protected` tidak pernah dihapus.
+- `status`: active | cache (boleh hilang) | deprecated (hanya migrasi/pembersihan seed yang boleh menyentuh).
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Coll:
+    name: str
+    domain: str              # master | sales | procurement | inventory | finance | hr | crm | web | ai | system
+    backup: str              # kategori Data Management
+    status: str = "active"   # active | cache | deprecated
+    protected: bool = False  # tidak pernah dihapus lewat Data Management
+    shared: bool = False     # boleh diakses modul mana pun
+    owners: tuple[str, ...] = ()
+    note: str = ""
+
+
+# File perkakas yang boleh menyentuh koleksi mana pun yang terdaftar (index, ekspor/hapus, arsip, migrasi, seed).
+TOOLING_PATHS = ("seed/", "scripts/", "core/db.py", "routers/data_management.py", "services/data_migrations.py",
+                 "services/archival_service.py", "services/metrics_service.py")
+
+# Pembaca generik: membaca banyak domain lewat profil deklaratif, bukan logika bisnis sendiri — hanya BACA
+# (tulis & koleksi deprecated tetap diperiksa). Antrean persetujuan (ENTITY_QUERY_PROFILES) & katalog dataset AI
+# (field whitelist + izin per dataset).
+GENERIC_READERS = ("services/_approval/queue.py", "services/ai/agent/datasets.py")
+
+_ALL: tuple[Coll, ...] = (
+    # ── master ──────────────────────────────────────────────────────────────────────────────────────────────
+    Coll("groups", "master", "master", shared=True),
+    Coll("brands", "master", "master", shared=True),
+    Coll("outlets", "master", "master", shared=True),
+    Coll("regions", "master", "master", shared=True),
+    Coll("items", "master", "master", shared=True),
+    Coll("categories", "master", "master", shared=True),
+    Coll("vendors", "master", "master", shared=True),
+    Coll("vendor_items", "master", "master", shared=True),
+    Coll("employees", "master", "master", shared=True),
+    Coll("chart_of_accounts", "master", "master", shared=True),
+    Coll("tax_codes", "master", "master", shared=True),
+    Coll("payment_methods", "master", "master", shared=True),
+    Coll("bank_accounts", "master", "master", shared=True),
+    Coll("number_series", "master", "master", protected=True, shared=True),
+    Coll("business_rules", "master", "master", shared=True),
+    # ── sales ───────────────────────────────────────────────────────────────────────────────────────────────
+    Coll("daily_sales", "sales", "outlet", owners=("services/outlet_service.py", "services/smart_import/")),
+    Coll("sales_transactions", "sales", "outlet", owners=("services/smart_import/",)),
+    Coll("sales_lines", "sales", "outlet", owners=("routers/menu_master.py", "services/smart_import/")),
+    Coll("daily_close_records", "sales", "outlet", owners=("services/daily_close_service.py",)),
+    Coll("petty_cash_transactions", "sales", "outlet", owners=("services/outlet_service.py",)),
+    Coll("urgent_purchases", "sales", "outlet", owners=("services/outlet_service.py",)),
+    Coll("foc_entries", "sales", "outlet", owners=("services/_hr/",)),
+    Coll("vouchers", "sales", "outlet", owners=("services/_hr/",)),
+    Coll("lb_fund_ledger", "sales", "outlet", owners=("services/_hr/",)),
+    Coll("outlet_budgets", "sales", "outlet", owners=("services/_outlet_budget/",)),
+    Coll("budget_increase_requests", "sales", "outlet", owners=("services/_outlet_budget/",)),
+    Coll("import_batches", "sales", "outlet", owners=("services/smart_import/",)),
+    Coll("import_recipes", "sales", "outlet", owners=("services/smart_import/",)),
+    Coll("kdo_bdo_orders", "sales", "outlet", status="deprecated", note="Diganti purchase_requests (source=kdo/bdo/fdo); hanya migrasi."),
+    Coll("petty_cash", "sales", "outlet", status="deprecated", note="Nama lama petty_cash_transactions; hanya pembersihan seed."),
+    # ── procurement ─────────────────────────────────────────────────────────────────────────────────────────
+    Coll("purchase_requests", "procurement", "procurement", owners=("services/procurement_service.py",)),
+    Coll("purchase_orders", "procurement", "procurement", owners=("routers/procurement.py", "services/procurement_service.py")),
+    Coll("goods_receipts", "procurement", "procurement", owners=("services/_finance/", "services/credit_note_service.py", "services/procurement_service.py")),
+    Coll("rfqs", "procurement", "procurement", owners=("services/rfq_service.py",)),
+    Coll("supplier_prices", "procurement", "procurement", owners=("services/sourcing_service.py",)),
+    Coll("market_list_prices", "procurement", "procurement", owners=("services/market_list_service.py", "services/sourcing_service.py")),
+    Coll("market_list_quarters", "procurement", "procurement", owners=("services/market_list_service.py",)),
+    Coll("price_periods", "procurement", "procurement", owners=("services/sourcing_service.py",)),
+    Coll("vendor_item_price_history", "procurement", "procurement", owners=("services/vendor_item_service.py",)),
+    Coll("purchase_history", "procurement", "procurement", owners=("services/smart_import/",)),
+    Coll("pricelist_analyses", "procurement", "procurement", owners=("services/ai_purchasing/",)),
+    # ── inventory ───────────────────────────────────────────────────────────────────────────────────────────
+    Coll("inventory_movements", "inventory", "inventory", owners=("services/credit_note_service.py", "services/inventory_service.py", "services/procurement_service.py", "services/smart_import/")),
+    Coll("transfers", "inventory", "inventory", owners=("services/inventory_service.py",)),
+    Coll("adjustments", "inventory", "inventory", owners=("services/inventory_service.py",)),
+    Coll("opname_sessions", "inventory", "inventory", owners=("services/inventory_service.py", "services/smart_import/")),
+    Coll("stock_locks", "inventory", "inventory", owners=("services/inventory_service.py",)),
+    Coll("menu_items", "inventory", "inventory", owners=("routers/menu_master.py", "services/menu_recipe_service.py", "services/smart_import/")),
+    Coll("recipes", "inventory", "inventory", owners=("services/menu_recipe_service.py",)),
+    Coll("recipe_versions", "inventory", "inventory", owners=("services/menu_recipe_service.py",)),
+    Coll("stock_transfers", "inventory", "inventory", status="deprecated", note="Nama lama transfers; hanya pembersihan seed."),
+    # ── finance ─────────────────────────────────────────────────────────────────────────────────────────────
+    Coll("journal_entries", "finance", "finance", owners=("services/_bank_recon/", "services/_finance/", "services/_journal/", "services/_period/", "services/procurement_service.py", "services/recurring_journal_service.py")),
+    Coll("accounting_periods", "finance", "finance", owners=("services/_journal/", "services/_period/")),
+    Coll("ap_ledgers", "finance", "finance", owners=("services/_finance/", "services/credit_note_service.py", "services/procurement_service.py", "services/smart_import/")),
+    Coll("payment_requests", "finance", "finance", owners=("services/_bank_recon/", "services/_finance/", "services/payment_request_service.py", "services/payment_service.py")),
+    Coll("payment_runs", "finance", "finance", owners=("services/_finance/",)),
+    Coll("payment_run_templates", "finance", "finance", owners=("services/_finance/",)),
+    Coll("ar_customers", "finance", "finance", owners=("services/_ar/",)),
+    Coll("ar_invoices", "finance", "finance", owners=("services/_ar/", "services/credit_note_service.py", "services/smart_import/")),
+    Coll("ar_receipts", "finance", "finance", owners=("services/_ar/",)),
+    Coll("credit_notes", "finance", "finance", owners=("services/credit_note_service.py",)),
+    Coll("cash_vouchers", "finance", "finance", owners=("services/cash_bank_service.py",)),
+    Coll("fund_transfers", "finance", "finance", owners=("services/cash_bank_service.py",)),
+    Coll("recurring_journals", "finance", "finance", owners=("services/recurring_journal_service.py",)),
+    Coll("bank_recon_sessions", "finance", "finance", owners=("services/_bank_recon/", "services/smart_import/")),
+    Coll("bank_recon_rules", "finance", "finance", owners=("services/_bank_recon/",)),
+    Coll("recon_rules", "finance", "finance", owners=("services/ai_finance/",)),
+    Coll("recon_analyses", "finance", "finance", owners=("services/ai_finance/",)),
+    Coll("categorization_rules", "finance", "finance", owners=("services/_finance/", "services/ai_service.py")),
+    Coll("cash_accounts", "finance", "finance", owners=("services/cash_position_service.py",)),
+    Coll("cash_balance_snapshots", "finance", "finance", owners=("services/cash_position_service.py",)),
+    Coll("budgets", "finance", "finance", owners=("services/_budget/",)),
+    Coll("fixed_assets", "finance", "finance", owners=("services/fixed_asset_service.py",)),
+    Coll("depreciation_entries", "finance", "finance", owners=("services/fixed_asset_service.py",)),
+    Coll("asset_events", "finance", "finance", owners=("services/fixed_asset_service.py",)),
+    Coll("withholding_transactions", "finance", "finance", owners=("services/tax_service.py",)),
+    Coll("efaktur_export_jobs", "finance", "finance", owners=("services/efaktur_service.py",)),
+    Coll("ebupot_export_jobs", "finance", "finance", owners=("services/ebupot_service.py",)),
+    # ── hr ──────────────────────────────────────────────────────────────────────────────────────────────────
+    Coll("payroll_cycles", "hr", "employees", owners=("services/_hr_payroll/",)),
+    Coll("salary_masters", "hr", "employees", owners=("services/_hr_payroll/",)),
+    Coll("service_charge_periods", "hr", "employees", owners=("services/_hr/",)),
+    Coll("incentive_runs", "hr", "employees", owners=("services/_hr/",)),
+    Coll("incentive_schemes", "hr", "employees", owners=("services/_hr/",)),
+    Coll("employee_advances", "hr", "employees", owners=("services/_hr/", "services/_hr_payroll/")),
+    Coll("leave_requests", "hr", "employees", owners=("services/leave_service.py",)),
+    Coll("overtime_requests", "hr", "employees", owners=("services/self_service.py",)),
+    Coll("reimbursements", "hr", "employees", owners=("services/cash_bank_service.py", "services/self_service.py")),
+    Coll("job_listings", "hr", "employees", owners=("routers/_admin_cms/", "routers/hr.py", "services/job_listing_service.py")),
+    Coll("job_applications", "hr", "employees", owners=("routers/hr.py", "services/job_application_service.py")),
+    # ── crm ─────────────────────────────────────────────────────────────────────────────────────────────────
+    Coll("customers", "crm", "crm", owners=("routers/loyalty.py", "services/_reservation/", "services/admin_loyalty_service.py", "services/customer_service.py")),
+    Coll("loyalty_transactions", "crm", "crm", owners=("services/loyalty_service.py",)),
+    Coll("rewards", "crm", "crm", owners=("services/reward_service.py",)),
+    Coll("redemptions", "crm", "crm", owners=("routers/outlet.py", "services/outlet_service.py", "services/reward_service.py", "services/voucher_service.py")),
+    Coll("reservations", "crm", "crm", owners=("services/_reservation/",)),
+    # ── web ─────────────────────────────────────────────────────────────────────────────────────────────────
+    Coll("public_brands", "web", "cms", owners=("routers/_admin_cms/",)),
+    Coll("public_outlets", "web", "cms", owners=("routers/_admin_cms/",)),
+    Coll("public_menu_items", "web", "cms", owners=("routers/_admin_cms/",)),
+    Coll("public_news", "web", "cms", owners=("routers/_admin_cms/",)),
+    Coll("custom_pages", "web", "cms", owners=("routers/_cms_advanced/",)),
+    Coll("brand_menu_items", "web", "cms", owners=("routers/admin_menu.py",)),
+    Coll("brand_menu_categories", "web", "cms", owners=("routers/admin_menu.py",)),
+    Coll("brand_menu_pdfs", "web", "cms", owners=("routers/admin_menu.py",)),
+    Coll("brand_instagram_posts", "web", "cms", owners=("routers/_admin_cms/",)),
+    Coll("media_library", "web", "cms", owners=("routers/_cms_advanced/",)),
+    Coll("seo_settings", "web", "cms", owners=("routers/seo.py",)),
+    Coll("content_versions", "web", "cms", owners=("routers/_cms_advanced/",)),
+    Coll("content_analytics_daily", "web", "cms", owners=("routers/_cms_advanced/", "routers/public_content.py")),
+    Coll("cms_workflow_history", "web", "cms", owners=("routers/_cms_advanced/",)),
+    # ── ai ──────────────────────────────────────────────────────────────────────────────────────────────────
+    Coll("ai_actions", "ai", "ai", owners=("services/ai/",)),
+    Coll("ai_sessions", "ai", "ai", owners=("services/ai/",)),
+    Coll("ai_runs", "ai", "ai", owners=("services/ai/",)),
+    Coll("ai_usage", "ai", "ai", owners=("services/ai/",)),
+    Coll("ai_feedback", "ai", "ai", owners=("routers/ai_agent.py", "services/ai/")),
+    Coll("ai_files", "ai", "ai", owners=("routers/ai_agent.py", "services/ai/")),
+    Coll("ai_memories", "ai", "ai", owners=("services/ai/",)),
+    Coll("ai_knowledge_docs", "ai", "ai", owners=("services/ai/",)),
+    Coll("ai_knowledge_chunks", "ai", "ai", owners=("services/ai/",)),
+    Coll("ai_research_notes", "ai", "ai", owners=("services/ai/",)),
+    Coll("ai_pins", "ai", "ai", owners=("routers/ai_agent.py",)),
+    Coll("ai_inbox_items", "ai", "ai", owners=("services/ai/",)),
+    Coll("ai_automations", "ai", "ai", owners=("services/ai/",)),
+    Coll("ai_automation_runs", "ai", "ai", owners=("services/ai/",)),
+    Coll("ai_user_prefs", "ai", "ai", owners=("routers/ai_agent.py",)),
+    Coll("ai_qa_sessions", "ai", "ai", owners=("services/ai_executive_qa_service.py",)),
+    Coll("forecast_guard_logs", "ai", "ai", owners=("services/forecast_guard_service.py",)),
+    Coll("anomaly_events", "ai", "ai", owners=("services/_anomaly/",)),
+    Coll("ocr_receipt_cache", "ai", "ai", status="cache", owners=("services/ai_ocr_service.py",)),
+    Coll("wa_links", "ai", "ai", owners=("services/wa_bot/",)),
+    Coll("wa_messages", "ai", "ai", owners=("services/ai/", "services/wa_bot/")),
+    # ── system ──────────────────────────────────────────────────────────────────────────────────────────────
+    Coll("users", "system", "system", protected=True, shared=True),
+    Coll("roles", "system", "system", protected=True, shared=True),
+    Coll("system_settings", "system", "system", protected=True, shared=True),
+    Coll("system_configs", "system", "system", shared=True),
+    Coll("audit_log", "system", "system", shared=True),
+    Coll("log_entries", "system", "system", shared=True),
+    Coll("notifications", "system", "system", shared=True),
+    Coll("notification_queue", "system", "system", shared=True),
+    Coll("refresh_tokens", "system", "system", shared=True),
+    Coll("scheduler_runs", "system", "system", shared=True),
+    Coll("scheduler_locks", "system", "system", status="cache", shared=True),
+    Coll("digest_subscriptions", "system", "system", shared=True),
+    Coll("digest_logs", "system", "system", shared=True),
+    Coll("report_schedules", "system", "system", shared=True),
+    Coll("report_schedule_runs", "system", "system", shared=True),
+    Coll("saved_reports", "system", "system", shared=True),
+    Coll("attachments", "system", "system", shared=True),
+    Coll("files", "system", "system", shared=True),
+    Coll("user_preferences", "system", "system", shared=True),
+    Coll("tour_analytics_events", "system", "system", shared=True),
+    Coll("approval_delegations", "system", "system", shared=True),
+    Coll("_cache_kv", "system", "system", status="cache", shared=True),
+)
+
+COLLECTIONS: dict[str, Coll] = {c.name: c for c in _ALL}
+ARCHIVE_SUFFIX = "_archive"  # salinan arsip dari services/archival_service.py
+
+
+def get(name: str) -> Coll | None:
+    return COLLECTIONS.get(name)
+
+
+def is_registered(name: str) -> bool:
+    if name in COLLECTIONS:
+        return True
+    return name.endswith(ARCHIVE_SUFFIX) and name[: -len(ARCHIVE_SUFFIX)] in COLLECTIONS
+
+
+def active_names() -> set[str]:
+    """Semua koleksi yang masih dipakai (bukan deprecated)."""
+    return {c.name for c in _ALL if c.status != "deprecated"}
+
+
+def names_in_backup(category: str) -> list[str]:
+    return [c.name for c in _ALL if c.backup == category and c.status == "active"]
+
+
+def backup_categories() -> list[str]:
+    seen: list[str] = []
+    for c in _ALL:
+        if c.backup not in seen:
+            seen.append(c.backup)
+    return seen

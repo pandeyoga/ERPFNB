@@ -1,10 +1,13 @@
 """Budget increase requests: create / list / approve / reject."""
+import logging
 import uuid
 from typing import Optional
 
 from services._outlet_budget._common import (
     _now, audit_log, get_db, serialize, NotFoundError, ValidationError, BUCKETS,
 )
+
+logger = logging.getLogger("aurora.outlet_budget")
 
 
 async def create_increase_request(payload: dict, *, user: dict) -> dict:
@@ -48,33 +51,36 @@ async def create_increase_request(payload: dict, *, user: dict) -> dict:
     await db.budget_increase_requests.insert_one(doc)
     await audit_log(user_id=user["id"], entity_type="budget_increase_request",
                     entity_id=doc["id"], action="create")
-    # Notify Executive: pick any user with executive.budget.approve or *.
-    try:
-        users = db.users.find({
-            "deleted_at": None,
-            "status": "active",
-            "$or": [
-                {"permissions": "*"},
-                {"permissions": "outlet_budget.approve_increase"},
-            ],
-        })
-        outlet_doc = await db.outlets.find_one({"id": payload["outlet_id"]}, {"name": 1})
-        outlet_name = (outlet_doc or {}).get("name", payload["outlet_id"])
-        label = "GABUNGAN" if bucket == "combined" else bucket.upper()
-        async for u in users:
-            await db.notifications.insert_one({
-                "id": str(uuid.uuid4()),
-                "user_id": u["id"],
-                "kind": "budget_increase_request",
-                "title": f"Request Penambahan Budget {label} \u2014 {outlet_name}",
-                "body": f"Rp {float(payload['requested_amount']):,.0f} \u2014 {payload['reason'][:120]}",
-                "link": "/executive/budget-increase-requests",
-                "created_at": _now(),
-                "read_at": None,
-            })
-    except Exception:
-        pass
+    await _notify_approvers(doc)
     return serialize(doc)
+
+
+async def _notify_approvers(req: dict) -> int:
+    """Notifikasi ke semua pengguna aktif yang boleh menyetujui (izin `outlet_budget.approve_increase`, guard route
+    approve). Izin diturunkan dari peran lewat `core.security.users_with_any_perm` — dokumen user tidak menyimpan
+    izin (audit B10). Kegagalan notifikasi tidak menggagalkan permintaan, tetapi dicatat."""
+    from core.security import users_with_any_perm
+    from services import notification_service
+    try:
+        db = get_db()
+        outlet_doc = await db.outlets.find_one({"id": req["outlet_id"]}, {"_id": 0, "name": 1})
+        outlet_name = (outlet_doc or {}).get("name", req["outlet_id"])
+        label = "GABUNGAN" if req["bucket"] == "combined" else req["bucket"].upper()
+        sent = 0
+        for u in await users_with_any_perm(["outlet_budget.approve_increase"], projection={"_id": 0, "id": 1}):
+            if u["id"] == req.get("requested_by"):
+                continue
+            await notification_service.push(
+                user_id=u["id"], type="warn",
+                title=f"Request Penambahan Budget {label} \u2014 {outlet_name}",
+                body=f"Rp {float(req['requested_amount']):,.0f} \u2014 {(req.get('reason') or '')[:120]}",
+                link="/executive/budget-increase-requests",
+                source_type="budget_increase_request", source_id=req["id"])
+            sent += 1
+        return sent
+    except Exception:  # noqa: BLE001
+        logger.exception("budget_increase_notify_failed")
+        return 0
 
 
 async def list_increase_requests(

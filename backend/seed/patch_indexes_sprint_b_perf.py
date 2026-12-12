@@ -29,22 +29,12 @@ DB_NAME   = os.environ.get("DB_NAME", "aurora_fnb")
 
 INDEXES_TO_CREATE = [
     # FORENSIC_08 §2.4 — missing compound indexes
-
-    # item_price_history: N+1 fix for ai_service price suggest loop
-    ("item_price_history",   [("item_id", 1), ("vendor_id", 1), ("valid_from", -1)],  {}),
-    ("item_price_history",   [("item_id", 1), ("valid_from", -1)],                    {}),
+    # Audit skema 2026-12-11: entri untuk koleksi hantu (item_price_history, audit_logs, ap_invoices,
+    # reward_redemptions) dihapus; index kinerja baru ditetapkan dari `scripts/schema_diagnose.py` di VPS.
 
     # loyalty_transactions: customer history page
     ("loyalty_transactions", [("customer_id", 1), ("created_at", -1), ("deleted_at", 1)], {}),
     ("loyalty_transactions", [("customer_id", 1), ("transaction_type", 1)],               {}),
-
-    # reward_redemptions: customer rewards tab
-    ("reward_redemptions",   [("customer_id", 1), ("status", 1), ("created_at", -1)], {}),
-    ("reward_redemptions",   [("reward_id", 1), ("status", 1)],                       {}),
-
-    # audit_logs: audit trail filters by entity
-    ("audit_logs",           [("entity_type", 1), ("entity_id", 1), ("created_at", -1)], {}),
-    ("audit_logs",           [("user_id", 1), ("created_at", -1)],                        {}),
 
     # notifications: unread badge count (already has user_id_1_read_at_1_created_at_-1)
     # Additional for type filtering
@@ -53,10 +43,6 @@ INDEXES_TO_CREATE = [
     # journal_entries: Finance period-close queries (partial indexes might exist already)
     ("journal_entries",      [("period", 1), ("status", 1), ("deleted_at", 1)], {}),
     ("journal_entries",      [("outlet_id", 1), ("period", 1), ("status", 1)],  {}),
-
-    # ap_invoices: Finance AP aging
-    ("ap_invoices",          [("status", 1), ("due_date", 1), ("deleted_at", 1)],  {}),
-    ("ap_invoices",          [("vendor_id", 1), ("status", 1), ("due_date", 1)],   {}),
 
     # ar_invoices: similar
     ("ar_invoices",          [("status", 1), ("due_date", 1), ("deleted_at", 1)],  {}),

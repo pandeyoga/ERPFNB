@@ -55,7 +55,12 @@ def _format_idr(amount: float) -> str:
 
 
 async def _aggregate_briefing_data(user: Optional[dict] = None) -> dict:
-    """Heavy data aggregation — yesterday vs week-ago, urgent actions, etc."""
+    """Heavy data aggregation — yesterday vs week-ago, urgent actions, etc.
+
+    Persetujuan & anomali memakai fungsi baca resmi domainnya: `approval_service.pending_count(user)` (antrean
+    Pusat Persetujuan; tanpa pengguna → semua yang menunggu) dan `_anomaly.queries.open_summary` (anomali berat
+    terbuka, terbaru dulu menurut `created_at`).
+    """
     db = get_db()
     today = datetime.now(timezone.utc).date()
     yesterday = today - timedelta(days=1)
@@ -151,18 +156,15 @@ async def _aggregate_briefing_data(user: Optional[dict] = None) -> dict:
     low_stock.sort(key=lambda x: x["deficit_pct"], reverse=True)
     low_stock = low_stock[:5]
 
-    # ---- Anomalies: severe & open ----
-    anomalies = []
-    async for a in db.anomaly_events.find(
-        {"severity": "severe", "status": {"$in": ["open", "investigating"]}, "deleted_at": None},
-        {"_id": 0}
-    ).sort("detected_at", -1).limit(5):
-        anomalies.append({
-            "title": a.get("title", "Anomali"),
-            "description": a.get("description", ""),
-            "type": a.get("type"),
-            "outlet_name": a.get("outlet_name") or "-",
-        })
+    # ---- Anomalies: severe & open, terbaru dulu — fungsi resmi domain anomali ----
+    from services._anomaly.queries import open_summary
+    severe = await open_summary(severity="severe", limit=5)
+    anomalies = [{
+        "title": a["title"] or "Anomali",
+        "description": a["description"],
+        "type": a["type"],
+        "outlet_name": a["outlet_name"] or outlets.get(a["outlet_id"]) or "-",
+    } for a in severe["items"]]
 
     # ---- AP Due in 7 days — canonical store is `ap_ledgers` (field: balance) ----
     week_end = today + timedelta(days=7)
@@ -179,12 +181,9 @@ async def _aggregate_briefing_data(user: Optional[dict] = None) -> dict:
                                             {"_id": 0, "current_balance": 1}):
         cash_total += float(a.get("current_balance", 0) or 0)
 
-    # ---- Pending Approvals (for current user) ----
-    pending_approvals = 0
-    if user and user.get("id"):
-        pending_approvals = await db.approval_steps.count_documents({
-            "approver_user_id": user["id"], "status": "pending", "deleted_at": None,
-        })
+    # ---- Pending Approvals: antrean pengguna (sama dengan Pusat Persetujuan); tanpa pengguna → semua yang menunggu ----
+    from services import approval_service
+    pending_approvals = await approval_service.pending_count(user if user and user.get("id") else None)
 
     return {
         "today": today.isoformat(),
@@ -203,7 +202,8 @@ async def _aggregate_briefing_data(user: Optional[dict] = None) -> dict:
         "ap_due_count": len(ap_due),
         "top_ap_due": top_ap,
         "low_stock_critical": low_stock,
-        "anomalies_severe": anomalies,
+        "anomalies_severe": anomalies,               # 5 terbaru (untuk ditampilkan)
+        "anomalies_severe_count": severe["count"],   # jumlah sebenarnya
         "pending_approvals": pending_approvals,
     }
 
@@ -239,8 +239,8 @@ def _build_briefing_prompt(data: dict, owner_name: str, time_of_day: str, greeti
         stock_phrase = f"Ada {len(ls)} item kritis di stock terutama di {' & '.join(outlets_with_low)}."
 
     # Anomaly context
-    anos = data.get("anomalies_severe", [])
-    ano_phrase = f"Ada {len(anos)} anomali berat yang perlu diperhatikan." if anos else ""
+    n_anos = data.get("anomalies_severe_count", len(data.get("anomalies_severe", [])))
+    ano_phrase = f"Ada {n_anos} anomali berat yang perlu diperhatikan." if n_anos else ""
 
     # AP context
     ap_phrase = ""
@@ -398,7 +398,7 @@ async def generate_daily_briefing(user: dict | None = None) -> dict:
             "ap_due_count": data["ap_due_count"],
             "top_outlet": data.get("top_outlet"),
             "attention_outlet": data.get("attention_outlet"),
-            "anomaly_count": len(data.get("anomalies_severe", [])),
+            "anomaly_count": data.get("anomalies_severe_count", len(data.get("anomalies_severe", []))),
             "low_stock_count": len(data.get("low_stock_critical", [])),
             "pending_approvals": data.get("pending_approvals", 0),
         },

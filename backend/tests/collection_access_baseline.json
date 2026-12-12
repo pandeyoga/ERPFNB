@@ -1,0 +1,332 @@
+{
+ "accounting_periods": [
+  "services/_finance/home.py",
+  "services/ai_finance/close.py"
+ ],
+ "ai_actions": [
+  "routers/ai.py",
+  "routers/ai_agent.py",
+  "services/home_service.py",
+  "services/wa_bot/service.py"
+ ],
+ "ai_automation_runs": [
+  "routers/ai.py"
+ ],
+ "ai_automations": [
+  "routers/ai.py"
+ ],
+ "ai_feedback": [
+  "routers/ai.py"
+ ],
+ "ai_files": [
+  "services/wa_bot/service.py"
+ ],
+ "ai_runs": [
+  "routers/ai.py",
+  "routers/ai_agent.py"
+ ],
+ "ai_usage": [
+  "routers/ai.py"
+ ],
+ "ai_user_prefs": [
+  "services/ai/agent/actions.py"
+ ],
+ "anomaly_events": [
+  "services/ai_domain/outlet_hr.py",
+  "services/excel_reports_service.py"
+ ],
+ "ap_ledgers": [
+  "routers/finance.py",
+  "services/ai_audit/auditor.py",
+  "services/ai_finance/close.py",
+  "services/ai_finance/reconcile.py",
+  "services/cash_position_service.py",
+  "services/daily_briefing_service.py",
+  "services/ebupot_service.py",
+  "services/executive_service.py",
+  "services/owner_digest_service.py",
+  "services/report_schedule_service.py"
+ ],
+ "ar_customers": [
+  "routers/ar.py",
+  "services/excel_import_service.py",
+  "services/excel_reports_service.py",
+  "services/smart_import/records.py"
+ ],
+ "ar_invoices": [
+  "routers/ar.py",
+  "services/_finance/home.py",
+  "services/excel_reports_service.py"
+ ],
+ "bank_recon_sessions": [
+  "services/ai_finance/close.py",
+  "services/ai_finance/recon.py"
+ ],
+ "brand_instagram_posts": [
+  "routers/public_content.py"
+ ],
+ "brand_menu_categories": [
+  "routers/public_menu.py"
+ ],
+ "brand_menu_items": [
+  "routers/public_menu.py"
+ ],
+ "brand_menu_pdfs": [
+  "routers/public_menu.py"
+ ],
+ "budgets": [
+  "services/smart_import/records.py"
+ ],
+ "cash_accounts": [
+  "services/daily_briefing_service.py",
+  "services/owner_digest_service.py"
+ ],
+ "custom_pages": [
+  "routers/public_content.py",
+  "services/_scheduler/jobs.py"
+ ],
+ "customers": [
+  "routers/crm_analytics.py",
+  "routers/outlet.py",
+  "services/reward_service.py"
+ ],
+ "daily_close_records": [
+  "services/_exec_drilldown/outlet_drilldown.py"
+ ],
+ "daily_sales": [
+  "routers/outlet.py",
+  "services/_anomaly/batch.py",
+  "services/_anomaly/detectors.py",
+  "services/_exec_drilldown/brand_drilldown.py",
+  "services/_exec_drilldown/brand_mix.py",
+  "services/_exec_drilldown/outlet_drilldown.py",
+  "services/_finance/home.py",
+  "services/_hr/incentive.py",
+  "services/_hr/service_charge.py",
+  "services/_period/checks.py",
+  "services/_reports_analytics/report_builder.py",
+  "services/_scheduler/jobs.py",
+  "services/ai_domain/outlet_hr.py",
+  "services/ai_finance/close.py",
+  "services/ai_finance/recon.py",
+  "services/credit_note_service.py",
+  "services/daily_briefing_service.py",
+  "services/daily_close_service.py",
+  "services/efaktur_service.py",
+  "services/executive_service.py",
+  "services/forecast_guard_service.py",
+  "services/forecasting_service.py",
+  "services/home_service.py",
+  "services/owner_digest_service.py",
+  "services/report_schedule_service.py",
+  "services/reports_excel_sales_service.py"
+ ],
+ "efaktur_export_jobs": [
+  "routers/efaktur.py"
+ ],
+ "employee_advances": [
+  "services/ai_audit/auditor.py",
+  "services/self_service.py"
+ ],
+ "fixed_assets": [
+  "services/ai_finance/close.py"
+ ],
+ "goods_receipts": [
+  "services/_anomaly/batch.py",
+  "services/_anomaly/detectors.py",
+  "services/_period/checks.py",
+  "services/_reports_analytics/report_builder.py",
+  "services/_reports_analytics/vendor_scorecard.py",
+  "services/ai_executive_qa_service.py",
+  "services/ai_finance/close.py",
+  "services/ai_finance/reconcile.py",
+  "services/ai_purchasing/pricelist.py",
+  "services/ai_service.py",
+  "services/ai_vendor_service.py",
+  "services/efaktur_service.py",
+  "services/inventory_matrix_service.py",
+  "services/menu_recipe_service.py",
+  "services/payment_service.py",
+  "services/reports_excel_procurement_service.py",
+  "services/sourcing_service.py",
+  "services/vendor_comparison_service.py"
+ ],
+ "incentive_runs": [
+  "services/_hr_payroll/cycle.py",
+  "services/_hr_payroll/dashboard.py"
+ ],
+ "inventory_movements": [
+  "services/_period/checks.py",
+  "services/ai_domain/inventory.py",
+  "services/ai_finance/reconcile.py",
+  "services/daily_briefing_service.py",
+  "services/inventory_matrix_service.py",
+  "services/reports_excel_inventory_service.py"
+ ],
+ "job_listings": [
+  "routers/public_content.py"
+ ],
+ "journal_entries": [
+  "routers/finance.py",
+  "routers/master.py",
+  "services/_anomaly/detectors.py",
+  "services/_budget/vs_actual.py",
+  "services/_reports_analytics/report_builder.py",
+  "services/_reports_excel_finance/journal.py",
+  "services/ai_audit/auditor.py",
+  "services/ai_finance/close.py",
+  "services/ai_finance/receipts.py",
+  "services/ai_finance/reconcile.py",
+  "services/balance_sheet_service.py",
+  "services/cash_bank_service.py",
+  "services/cash_position_service.py",
+  "services/cashflow_service.py",
+  "services/forecast_guard_service.py",
+  "services/forecasting_service.py",
+  "services/outlet_service.py",
+  "services/profit_walk_service.py"
+ ],
+ "lb_fund_ledger": [
+  "services/_hr_payroll/dashboard.py"
+ ],
+ "leave_requests": [
+  "models/leave_request.py",
+  "services/ai_domain/outlet_hr.py"
+ ],
+ "loyalty_transactions": [
+  "routers/crm_analytics.py",
+  "routers/loyalty.py",
+  "routers/outlet.py",
+  "services/admin_loyalty_service.py"
+ ],
+ "market_list_prices": [
+  "services/_outlet_budget/pr_check.py"
+ ],
+ "market_list_quarters": [
+  "services/sourcing_service.py"
+ ],
+ "opname_sessions": [
+  "routers/ai.py",
+  "services/_exec_drilldown/outlet_drilldown.py",
+  "services/_period/checks.py",
+  "services/ai_audit/auditor.py",
+  "services/ai_domain/inventory.py",
+  "services/executive_service.py"
+ ],
+ "payment_requests": [
+  "services/ai_audit/auditor.py"
+ ],
+ "payroll_cycles": [
+  "routers/tax.py",
+  "services/_hr/advances.py",
+  "services/_scheduler/jobs.py",
+  "services/ai_domain/outlet_hr.py",
+  "services/ai_finance/close.py",
+  "services/excel_reports_service.py",
+  "services/self_service.py"
+ ],
+ "petty_cash_transactions": [
+  "routers/outlet.py",
+  "services/_exec_drilldown/outlet_drilldown.py",
+  "services/ai_audit/auditor.py",
+  "services/ai_domain/outlet_hr.py",
+  "services/ai_finance/close.py",
+  "services/ai_finance/receipts.py",
+  "services/ai_finance/reconcile.py",
+  "services/daily_close_service.py"
+ ],
+ "public_brands": [
+  "routers/public_content.py",
+  "routers/public_menu.py",
+  "services/_scheduler/jobs.py"
+ ],
+ "public_menu_items": [
+  "routers/public_content.py",
+  "services/_scheduler/jobs.py"
+ ],
+ "public_news": [
+  "routers/public_content.py",
+  "services/_scheduler/jobs.py"
+ ],
+ "public_outlets": [
+  "routers/public_content.py",
+  "routers/reservations.py",
+  "services/_scheduler/jobs.py"
+ ],
+ "purchase_orders": [
+  "services/_anomaly/detectors.py",
+  "services/_anomaly/live.py",
+  "services/_period/checks.py",
+  "services/_reports_analytics/report_builder.py",
+  "services/_reports_analytics/vendor_scorecard.py",
+  "services/ai_audit/auditor.py",
+  "services/ai_finance/reconcile.py",
+  "services/ai_vendor_service.py",
+  "services/po_pdf_service.py",
+  "services/procurement_workboard_service.py",
+  "services/reports_excel_procurement_service.py",
+  "services/sourcing_service.py",
+  "services/vendor_comparison_service.py"
+ ],
+ "purchase_requests": [
+  "routers/outlet.py",
+  "services/_outlet_budget/actuals.py",
+  "services/_period/checks.py",
+  "services/ai_audit/auditor.py",
+  "services/ai_vendor_service.py",
+  "services/daily_close_service.py",
+  "services/excel_reports_service.py",
+  "services/kdo_bdo_service.py",
+  "services/outlet_service.py",
+  "services/procurement_workboard_service.py"
+ ],
+ "recipes": [
+  "services/ai_domain/inventory.py"
+ ],
+ "redemptions": [
+  "services/admin_loyalty_service.py"
+ ],
+ "reservations": [
+  "services/ai_domain/outlet_hr.py"
+ ],
+ "rewards": [
+  "services/admin_loyalty_service.py",
+  "services/voucher_service.py"
+ ],
+ "sales_lines": [
+  "services/ai_domain/inventory.py",
+  "services/menu_recipe_service.py"
+ ],
+ "sales_transactions": [
+  "services/ai_finance/recon.py"
+ ],
+ "service_charge_periods": [
+  "services/_hr_payroll/cycle.py",
+  "services/_hr_payroll/dashboard.py",
+  "services/_scheduler/jobs.py"
+ ],
+ "supplier_prices": [
+  "services/ai_purchasing/pricelist.py",
+  "services/menu_recipe_service.py"
+ ],
+ "transfers": [
+  "services/ai_finance/reconcile.py"
+ ],
+ "urgent_purchases": [
+  "routers/outlet.py",
+  "services/_exec_drilldown/outlet_drilldown.py",
+  "services/ai_domain/outlet_hr.py",
+  "services/ai_finance/close.py"
+ ],
+ "vouchers": [
+  "services/_hr_payroll/dashboard.py",
+  "services/_scheduler/jobs.py"
+ ],
+ "wa_links": [
+  "services/ai/automations.py",
+  "services/ai/privacy.py"
+ ],
+ "withholding_transactions": [
+  "services/ebupot_service.py"
+ ]
+}

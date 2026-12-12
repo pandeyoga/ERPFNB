@@ -11,7 +11,7 @@ What it does:
 1. Drops legacy non-unique journal_entries(source_type, source_id) index
 2. Lets ensure_indexes recreate it as UNIQUE PARTIAL
 3. Adds 3-field daily_sales(outlet_id, status, sales_date) compound
-4. Adds service_charge_runs and payroll_runs in-progress unique partial guards
+4. Adds service_charge_periods and payroll_cycles in-progress unique partial guards
 
 Safe to run multiple times (idempotent).
 """
@@ -66,7 +66,7 @@ async def main() -> int:
     
     # Verify
     print("\nVerification:")
-    for col in ("journal_entries", "daily_sales", "service_charge_runs", "payroll_runs"):
+    for col in ("journal_entries", "daily_sales", "service_charge_periods", "payroll_cycles"):
         idx = await db[col].index_information()
         for name, info in idx.items():
             if info.get("partialFilterExpression") and info.get("unique"):
