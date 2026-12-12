@@ -277,7 +277,7 @@ export default function ARInvoiceList({ embedded = false }) {
                 ]}
                 rowAction={(inv) => {
                   const canRemind = inv.outstanding > 0 && inv.status !== "draft";
-                  const canWriteOff = inv.status === "overdue" || (inv.outstanding > 0 && inv.status !== "draft");
+                  const canWriteOff = ["sent", "partial", "overdue"].includes(inv.status) && inv.outstanding > 0; // sama dengan backend (P0-5)
                   // Maks. 1 aksi terlihat + "⋯" (DESIGN_SYSTEM §10.1): aksi utama mengikuti status invoice.
                   const main = inv.status === "draft"
                     ? { label: "Kirim invoice", icon: Send, onClick: () => handleSendInvoice(inv), testId: `send-invoice-${inv.invoice_no}` }
