@@ -2,8 +2,9 @@
 reimburse siap bayar. Lihat services/cash_bank_service.py (audit 30 Nov F3a)."""
 from typing import Optional
 
-from fastapi import APIRouter, Body, Depends, Query
+from fastapi import APIRouter, Body, Depends, Query, Request
 
+from core import idempotency
 from core.exceptions import ok_envelope
 from core.security import require_any_perm
 from services import cash_bank_service as cb
@@ -58,9 +59,11 @@ async def voucher(vid: str, user: dict = Depends(_READ)):
 
 
 @router.post("/vouchers")
-async def create_voucher(payload: dict = Body(...), user: dict = Depends(_CREATE)):
-    """Buat voucher (langsung diajukan; `post_now` memposting bila berhak menyetujui nominalnya)."""
-    return ok_envelope(await cb.create_voucher(payload, user=user))
+async def create_voucher(request: Request, payload: dict = Body(...), user: dict = Depends(_CREATE)):
+    """Buat voucher (langsung diajukan; `post_now` memposting bila berhak menyetujui nominalnya).
+
+    Header `Idempotency-Key` (atau body `idempotency_key`) → POST ulang dengan kunci sama = voucher yang sama."""
+    return ok_envelope(await cb.create_voucher(idempotency.with_request_key(payload, request), user=user))
 
 
 @router.post("/vouchers/{vid}/submit")

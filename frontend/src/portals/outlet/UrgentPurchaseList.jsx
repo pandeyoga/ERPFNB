@@ -4,6 +4,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Plus, ShoppingBag, Trash2, CheckCircle2 } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
+import { newIdempotencyKey, idempotencyConfig } from "@/lib/idempotency";
+import AsyncButton from "@/components/shared/AsyncButton";
 import { Button } from "@/components/ui/button";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import { Input } from "@/components/ui/input";
@@ -135,9 +137,9 @@ export default function UrgentPurchaseList() {
             action={<Button size="sm" variant="outline" onClick={() => setShowForm(true)}>Buat Urgent Purchase</Button>} />}
           rowAction={(up) => (
             up.status === "submitted" && can("finance.payment.approve") && (
-              <Button onClick={() => approve(up)} size="sm" variant="outline" data-testid={`up-approve-${up.id}`}>
+              <AsyncButton onClick={() => approve(up)} size="sm" variant="outline" busyText="Menyetujui…" data-testid={`up-approve-${up.id}`}>
                 <CheckCircle2 className="h-3.5 w-3.5" /> Setujui
-              </Button>
+              </AsyncButton>
             )
           )}
           rowTestIdPrefix="up"
@@ -169,9 +171,11 @@ function UrgentPurchaseForm({ open, userOutlets, paymentMethods, defaultOutletId
   const [saving, setSaving] = useState(false);
   const [guardVerdict, setGuardVerdict] = useState(null);
   const [confirmReason, setConfirmReason] = useState("");
+  const [idemKey, setIdemKey] = useState(null); // P0-15: satu kunci per buka form → klik ulang/retry = 1 dokumen
 
   useEffect(() => {
     if (open) {
+      setIdemKey(newIdempotencyKey());
       setForm({
         ...emptyUP(),
         purchase_date: todayJakartaISO(),
@@ -236,7 +240,7 @@ function UrgentPurchaseForm({ open, userOutlets, paymentMethods, defaultOutletId
         suggested_gl_code: form.suggested_gl_code || null,
         suggested_cost_center_outlet_id: form.suggested_outlet_id || null,
       };
-      await api.post("/outlet/urgent-purchases", payload);
+      await api.post("/outlet/urgent-purchases", payload, idempotencyConfig(idemKey));
       toast.success("Urgent purchase dibuat");
       onSaved();
     } catch (e) {

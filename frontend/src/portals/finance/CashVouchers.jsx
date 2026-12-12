@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { FileText, Plus, Trash2, Check, X, Ban, BookOpen, Receipt, Banknote } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
+import { newIdempotencyKey, idempotencyConfig } from "@/lib/idempotency";
 import { useAuth } from "@/lib/auth";
 import { permitted } from "@/lib/portalGate";
 import { fmtRp, fmtDate, todayJakartaISO } from "@/lib/format";
@@ -22,6 +23,7 @@ import EmptyState from "@/components/shared/EmptyState";
 import StatusPill from "@/components/shared/StatusPill";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import RowActions from "@/components/shared/RowActions";
+import AsyncButton from "@/components/shared/AsyncButton";
 import ListToolbar, { StatusTabs } from "@/components/shared/ListToolbar";
 import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
 import { categoryLabel } from "@/pages/MyRequests";
@@ -50,9 +52,11 @@ function VoucherDialog({ open, onOpenChange, preset, accounts, threshold, onSave
   const [form, setForm] = useState(null);
   const [saving, setSaving] = useState(false);
   const [lastOpen, setLastOpen] = useState(false);
+  const [idemKey, setIdemKey] = useState(null); // P0-15: satu kunci per buka dialog → klik ulang/retry = 1 voucher
   if (open !== lastOpen) {
     setLastOpen(open);
     if (open) {
+      setIdemKey(newIdempotencyKey());
       setForm({
         direction: "out", account_id: accounts[0]?.id || "", date: todayJakartaISO(), counterparty: "",
         description: "", lines: [blankLine()], source: null, ...(preset || {}),
@@ -78,7 +82,7 @@ function VoucherDialog({ open, onOpenChange, preset, accounts, threshold, onSave
         direction: form.direction, account_id: form.account_id, date: form.date, counterparty: form.counterparty,
         description: form.description, source: form.source, post_now: postNow,
         lines: form.lines.map((l) => ({ coa_id: l.coa_id, amount: Number(l.amount), memo: l.memo || null })),
-      }));
+      }, idempotencyConfig(idemKey)));
       toast.success(postNow ? `${res.doc_no} diposting` : `${res.doc_no} diajukan — menunggu persetujuan`);
       onOpenChange(false);
       onSaved();
@@ -286,7 +290,12 @@ export default function CashVouchers() {
       <RowActions
         testId={`cb-voucher-actions-${v.doc_no}`}
         primary={v.status === "submitted" && canDecide
-          ? { label: "Setujui", icon: Check, onClick: () => act(v, "approve"), testId: `cb-voucher-approve-${v.doc_no}` } : null}
+          ? (
+            <AsyncButton size="sm" variant="outline" busyText="Memproses…" onClick={() => act(v, "approve")}
+              data-testid={`cb-voucher-approve-${v.doc_no}`}>
+              <Check /> Setujui
+            </AsyncButton>
+          ) : null}
         items={[
           { label: "Tolak", icon: X, destructive: true, hidden: !(v.status === "submitted" && canDecide),
             onSelect: () => act(v, "reject"), testId: `cb-voucher-reject-${v.doc_no}` },

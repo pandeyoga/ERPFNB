@@ -7,6 +7,8 @@ import {
   CheckCircle2, AlertTriangle, Store,
 } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
+import { newIdempotencyKey, idempotencyConfig } from "@/lib/idempotency";
+import AsyncButton from "@/components/shared/AsyncButton";
 import { Button } from "@/components/ui/button";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import { Input } from "@/components/ui/input";
@@ -200,13 +202,13 @@ export default function PettyCashList({ embedded = false }) {
             {
               key: "status", label: "Status",
               render: t => t.status === "pending_approval" ? (
-                <Button size="sm" variant="outline"
+                <AsyncButton size="sm" variant="outline" busyText="Menyetujui…"
                   data-testid={`pc-approve-${t.id}`}
                   title="Menunggu approval — klik untuk menyetujui"
                   onClick={async () => {
                     try { await api.post(`/outlet/petty-cash/${t.id}/approve`); toast.success("Disetujui & dijurnal"); loadList(); }
                     catch (e) { toast.error(e.response?.data?.errors?.[0]?.message || "Gagal approve"); }
-                  }}>Setujui</Button>
+                  }}>Setujui</AsyncButton>
               ) : <StatusPill status={t.status} />,
             },
           ]}
@@ -303,9 +305,13 @@ function TypePill({ type }) {
 function PettyCashForm({ open, outletId, coas, onClose, onSaved }) {
   const [form, setForm] = useState(emptyForm());
   const [saving, setSaving] = useState(false);
+  const [idemKey, setIdemKey] = useState(null); // P0-15: satu kunci per buka form → klik ulang/retry = 1 transaksi
 
   useEffect(() => {
-    if (open) setForm({ ...emptyForm(), txn_date: todayJakartaISO() });
+    if (open) {
+      setForm({ ...emptyForm(), txn_date: todayJakartaISO() });
+      setIdemKey(newIdempotencyKey());
+    }
   }, [open]);
 
   if (!open) return null;
@@ -331,7 +337,7 @@ function PettyCashForm({ open, outletId, coas, onClose, onSaved }) {
         direction: form.type === "adjustment" ? (form.direction || "in") : null,
       };
       if (form.type === "purchase" && !payload.gl_account_id) { toast.error("Akun GL wajib untuk pengeluaran"); setSaving(false); return; }
-      await api.post("/outlet/petty-cash", payload);
+      await api.post("/outlet/petty-cash", payload, idempotencyConfig(idemKey));
       toast.success(form.type === "purchase" ? "Petty cash dicatat" : "Diajukan — menunggu approval finance");
       onSaved();
     } catch (e) {

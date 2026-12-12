@@ -1,10 +1,17 @@
-"""Runtime: approve / reject + DB helpers for approval engine."""
+"""Runtime: approve / reject + DB helpers for approval engine.
+
+Audit data 2026-12-12 A2-02 / R1-03 (P0-7): status & `approval_chain` dulu ditulis `update_one({"id"})` tanpa
+syarat → 3 penyetuju bersamaan atas satu langkah sama-sama "berhasil" (audit 3×, `completed` 3× ke pemanggil yang
+menjalankan efek samping), approve ∥ reject bisa saling timpa. Sekarang tulis lewat `core/claims.claim_transition`
+dengan syarat status asal + panjang `approval_chain` yang dibaca: hanya satu keputusan per langkah yang menang,
+sisanya 409; audit & notifikasi hanya untuk pemenang."""
 import logging
 from typing import Optional
 
 from core.audit import log as audit_log
 from core.db import get_db, serialize
-from core.exceptions import ForbiddenError, NotFoundError, ValidationError
+from core.claims import claim_transition
+from core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from core.security import get_user_permissions
 
 from services._approval.constants import (
@@ -32,6 +39,17 @@ def _collection_for(entity_type: str) -> str:
     return col
 
 
+async def _write_decision(entity_type: str, entity_id: str, *, from_status: str, to_status: str,
+                          prior_len: int, set_fields: dict) -> dict:
+    """Tulis keputusan approval secara atomik: hanya bila status masih `from_status` DAN belum ada entri chain ke-
+    `prior_len` (tidak ada keputusan lain yang masuk sejak entitas dibaca). Kalah balapan → `ConflictError` (409)."""
+    return await claim_transition(
+        _collection_for(entity_type), entity_id, from_status, to_status,
+        field=ENTITY_STATUS_FIELD.get(entity_type, "status"), set_fields=set_fields,
+        extra_filter={f"approval_chain.{prior_len}": {"$exists": False}},
+        message="Dokumen sudah diputuskan pengguna lain (approve/reject bersamaan) — muat ulang halaman")
+
+
 async def _get_entity(entity_type: str, entity_id: str) -> dict:
     db = get_db()
     col = _collection_for(entity_type)
@@ -45,13 +63,13 @@ async def approve(
     entity_type: str, entity_id: str, *, user: dict, note: Optional[str] = None,
 ) -> dict:
     """Append a step approval; advance status to approved when all steps are done."""
-    db = get_db()
-    col = _collection_for(entity_type)
     entity = await _get_entity(entity_type, entity_id)
 
     # Status must be approvable: submitted | awaiting_approval | draft (for some)
     cur_status = entity.get(ENTITY_STATUS_FIELD.get(entity_type, "status"))
     if cur_status not in ("submitted", "awaiting_approval"):
+        if cur_status in ("approved", "rejected", "cancelled", "paying", "paid"):
+            raise ConflictError(f"Status saat ini tidak dapat di-approve: {cur_status}")
         raise ValidationError(f"Status saat ini tidak dapat di-approve: {cur_status}")
     # SEC-04: segregation of duties — creator cannot approve; one user cannot approve two steps
     creator = entity.get("created_by") or entity.get("requester_user_id")
@@ -88,7 +106,8 @@ async def approve(
                    f"Diperlukan salah satu: {', '.join(required) or '(tidak terdefinisi)'}")
         raise ForbiddenError(msg, code="APPROVAL_PERM_MISSING")
 
-    chain = entity.get("approval_chain") or []
+    chain = list(entity.get("approval_chain") or [])
+    prior_len = len(chain)
     user_perms = await get_user_permissions(user)
     if "*" in user_perms:
         matched = "*"
@@ -117,21 +136,17 @@ async def approve(
     new_state = await evaluate(entity_type, {**entity, "approval_chain": chain})
     final_status = "approved" if new_state["is_complete"] else "awaiting_approval"
 
-    update = {
-        "approval_chain": chain,
-        ENTITY_STATUS_FIELD.get(entity_type, "status"): final_status,
-        "updated_at": _now(),
-    }
+    update = {"approval_chain": chain}
     if final_status == "approved":
         update["approved_at"] = _now()
 
-    await db[col].update_one({"id": entity_id}, {"$set": update})
+    after = await _write_decision(entity_type, entity_id, from_status=cur_status, to_status=final_status,
+                                  prior_len=prior_len, set_fields=update)
     await audit_log(
         user_id=user["id"], entity_type=entity_type, entity_id=entity_id,
         action="approve_step", reason=note,
     )
 
-    after = await db[col].find_one({"id": entity_id})
     after_serialized = serialize(after)
     new_eval = await evaluate(entity_type, after_serialized)
 
@@ -158,12 +173,12 @@ async def reject(
 ) -> dict:
     if not reason or not reason.strip():
         raise ValidationError("Alasan reject wajib")
-    db = get_db()
-    col = _collection_for(entity_type)
     entity = await _get_entity(entity_type, entity_id)
 
     cur_status = entity.get(ENTITY_STATUS_FIELD.get(entity_type, "status"))
     if cur_status not in ("submitted", "awaiting_approval", "draft"):
+        if cur_status in ("approved", "rejected", "cancelled", "paying", "paid"):
+            raise ConflictError(f"Status saat ini tidak dapat di-reject: {cur_status}")
         raise ValidationError(f"Status saat ini tidak dapat di-reject: {cur_status}")
 
     state = await evaluate(entity_type, entity)
@@ -183,7 +198,8 @@ async def reject(
             code="APPROVAL_PERM_MISSING",
         )
 
-    chain = entity.get("approval_chain") or []
+    chain = list(entity.get("approval_chain") or [])
+    prior_len = len(chain)
     chain.append({
         "level": len(chain) + 1,
         "step_idx": step_idx,
@@ -195,19 +211,13 @@ async def reject(
         "note": reason,
     })
 
-    update = {
-        "approval_chain": chain,
-        ENTITY_STATUS_FIELD.get(entity_type, "status"): "rejected",
-        "rejected_reason": reason,
-        "updated_at": _now(),
-    }
-    await db[col].update_one({"id": entity_id}, {"$set": update})
+    after = await _write_decision(entity_type, entity_id, from_status=cur_status, to_status="rejected",
+                                  prior_len=prior_len, set_fields={"approval_chain": chain, "rejected_reason": reason})
     await audit_log(
         user_id=user["id"], entity_type=entity_type, entity_id=entity_id,
         action="reject_step", reason=reason,
     )
 
-    after = await db[col].find_one({"id": entity_id})
     after_serialized = serialize(after)
 
     # ---- Notification ----

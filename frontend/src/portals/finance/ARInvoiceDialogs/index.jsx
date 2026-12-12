@@ -13,6 +13,7 @@ import StatusPill from "@/components/shared/StatusPill";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import api from "@/lib/api";
+import { newIdempotencyKey, idempotencyConfig } from "@/lib/idempotency";
 import { toast } from "sonner";
 import { formatCurrency, formatDateID } from "@/lib/format";
 import { useScope } from "@/contexts/ScopeContext";
@@ -368,12 +369,14 @@ export function ReceiptDialog({ invoice, onClose, onRecorded }) {
     notes: "",
   });
   const [submitting, setSubmitting] = useState(false);
+  const [idemKey] = useState(newIdempotencyKey); // P0-15: klik ulang/retry dialog ini = 1 receipt
 
   async function handleSubmit() {
     if (!form.amount || form.amount <= 0) { toast.error("Jumlah harus > 0"); return; }
+    if (submitting) return;
     setSubmitting(true);
     try {
-      await api.post(`/ar/invoices/${invoice.id}/receipt`, form);
+      await api.post(`/ar/invoices/${invoice.id}/receipt`, form, idempotencyConfig(idemKey));
       toast.success("Pembayaran berhasil dicatat");
       onRecorded();
     } catch (e) {

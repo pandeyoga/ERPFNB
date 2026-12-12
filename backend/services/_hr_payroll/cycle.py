@@ -1,4 +1,11 @@
-"""HR Payroll cycle (create, approve, post, cancel)."""
+"""HR Payroll cycle (create, approve, post, cancel).
+
+Satu karyawan = maksimal satu payroll aktif per periode (audit data 2026-12-12 L-08 / E-25 / R4-08 / R2-16): payroll
+"semua outlet" ∥ per-outlet yang dibuat bersamaan, atau karyawan yang dimutasi setelah payroll outlet lamanya dibuat,
+dulu membuat karyawan digaji 2×. Kunci per karyawan disimpan di `payroll_employee_periods` (index unik
+`(period, employee_id)` di core/db.py): dipasang saat generate (karyawan yang sudah punya payroll aktif dikecualikan
+dengan peringatan), dilepas saat payroll dibatalkan, diperiksa lagi saat approve/post (termasuk data lama tanpa kunci).
+"""
 from __future__ import annotations
 
 import re
@@ -8,6 +15,7 @@ from typing import Optional
 from core.audit import log as audit_log
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, NotFoundError, ValidationError
+from pymongo.errors import BulkWriteError, DuplicateKeyError
 from services import journal_service
 from utils.number_series import next_doc_no
 from services.hr_constants import _calc_bpjs, _calc_pph21, _now, _period_now
@@ -15,6 +23,66 @@ from services.hr_constants import _calc_bpjs, _calc_pph21, _now, _period_now
 # CTL-10: employees on leave ("Cuti") stay on payroll; only terminated are excluded
 PAYROLL_EMPLOYEE_STATUSES = ["active", "leave"]
 ACTIVE_CYCLE_STATUSES = ["draft", "approved", "posting", "posted"]
+
+
+async def _taken_employees(db, period: str, emp_ids: list, *, exclude_cycle: Optional[str] = None) -> dict:
+    """{employee_id: no. payroll} karyawan yang sudah ada di payroll AKTIF lain periode ini — dari kunci
+    `payroll_employee_periods` maupun isi siklus lama (data sebelum kunci ada)."""
+    taken: dict = {}
+    if not emp_ids:
+        return taken
+    async for c in db.payroll_employee_periods.find(
+            {"period": period, "employee_id": {"$in": emp_ids}, "deleted_at": None}, {"_id": 0}):
+        if c.get("cycle_id") != exclude_cycle:
+            taken[c["employee_id"]] = c.get("cycle_doc_no") or c.get("cycle_id")
+    q: dict = {"period": period, "status": {"$in": ACTIVE_CYCLE_STATUSES}, "deleted_at": None,
+               "employees.employee_id": {"$in": emp_ids}}
+    if exclude_cycle:
+        q["id"] = {"$ne": exclude_cycle}
+    wanted = set(emp_ids)
+    async for cyc in db.payroll_cycles.find(q, {"_id": 0, "id": 1, "doc_no": 1, "employees.employee_id": 1}):
+        for e in cyc.get("employees", []):
+            if e.get("employee_id") in wanted:
+                taken.setdefault(e["employee_id"], cyc.get("doc_no") or cyc.get("id"))
+    return taken
+
+
+async def _lock_employees(db, cycle: dict, emp_ids: Optional[list] = None) -> None:
+    """Pasang kunci (period, employee_id) → siklus ini. Urutan employee_id tetap (seperti urutan kunci) sehingga dua
+    generate bersamaan tidak saling menggagalkan; bentrok → kunci yang sudah dipasang siklus ini dilepas, 409."""
+    ids = sorted(set(emp_ids if emp_ids is not None else [e["employee_id"] for e in cycle.get("employees", [])]))
+    if not ids:
+        return
+    rows = [{"id": str(uuid.uuid4()), "period": cycle["period"], "employee_id": eid, "cycle_id": cycle["id"],
+             "cycle_doc_no": cycle.get("doc_no"), "created_at": _now(), "deleted_at": None} for eid in ids]
+    try:
+        await db.payroll_employee_periods.insert_many(rows, ordered=True)
+    except (BulkWriteError, DuplicateKeyError):
+        await db.payroll_employee_periods.delete_many({"id": {"$in": [r["id"] for r in rows]}})
+        raise ConflictError(f"Sebagian karyawan sudah masuk payroll lain periode {cycle['period']} (dibuat bersamaan) "
+                            "— muat ulang daftar payroll")
+
+
+async def _release_employees(db, cycle_id: str) -> None:
+    await db.payroll_employee_periods.update_many({"cycle_id": cycle_id, "deleted_at": None},
+                                                  {"$set": {"deleted_at": _now()}})
+
+
+async def _assert_employees_exclusive(db, d: dict) -> None:
+    """Approve/post: tidak ada karyawan siklus ini di payroll aktif lain periode yang sama; siklus lama (sebelum kunci
+    ada) dipasangi kuncinya sekarang."""
+    emp_ids = [e["employee_id"] for e in d.get("employees", []) if e.get("employee_id")]
+    taken = await _taken_employees(db, d["period"], emp_ids, exclude_cycle=d["id"])
+    if taken:
+        names = {e["employee_id"]: e.get("name") or e["employee_id"] for e in d.get("employees", [])}
+        sample = ", ".join(f"{names.get(k, k)} ({v})" for k, v in list(taken.items())[:5])
+        raise ConflictError(f"Karyawan sudah ada di payroll lain periode {d['period']}: {sample}. "
+                            "Batalkan salah satu payroll lalu generate ulang.")
+    have = {c["employee_id"] async for c in db.payroll_employee_periods.find(
+        {"cycle_id": d["id"], "deleted_at": None}, {"_id": 0, "employee_id": 1})}
+    missing = [e for e in emp_ids if e not in have]
+    if missing:
+        await _lock_employees(db, d, missing)
 
 
 async def list_payroll(*, period: Optional[str] = None, status: Optional[str] = None, page: int = 1, per_page: int = 20):
@@ -107,6 +175,14 @@ async def create_payroll(payload: dict, *, user: dict) -> dict:
     emps = await db.employees.find(emp_filter).sort("full_name", 1).to_list(None)
     if not emps:
         raise ValidationError("Tidak ada karyawan aktif/cuti untuk periode & outlet ini")
+    # L-08: karyawan yang sudah ada di payroll aktif lain periode ini (mis. dimutasi setelah payroll outlet lamanya
+    # dibuat) tidak digaji lagi — dikecualikan dengan peringatan.
+    taken = await _taken_employees(db, period, [e["id"] for e in emps])
+    skipped_warnings = [f"{e.get('full_name') or e.get('code') or e['id']}: sudah ada di payroll {taken[e['id']]} "
+                        f"periode {period} — tidak digaji ulang" for e in emps if e["id"] in taken]
+    emps = [e for e in emps if e["id"] not in taken]
+    if not emps:
+        raise ConflictError(f"Semua karyawan untuk periode & outlet ini sudah ada di payroll lain periode {period}")
     emp_ids = [e["id"] for e in emps]
     sms = await db.salary_masters.find({"employee_id": {"$in": emp_ids}, "deleted_at": None}).to_list(None)
     sm_by_emp = {s["employee_id"]: s for s in sms}
@@ -128,7 +204,7 @@ async def create_payroll(payload: dict, *, user: dict) -> dict:
                 break
 
     employees: list[dict] = []
-    warnings: list[str] = []
+    warnings: list[str] = list(skipped_warnings)
     totals = dict.fromkeys(("gross", "bpjs_emp", "bpjs_er", "pph21", "ded", "var", "adv", "th"), 0.0)
     for e in emps:
         sm = sm_by_emp[e["id"]]
@@ -191,7 +267,18 @@ async def create_payroll(payload: dict, *, user: dict) -> dict:
         "notes": payload.get("notes"), "created_at": _now(), "updated_at": _now(), "deleted_at": None,
         "created_by": user["id"],
     }
-    await db.payroll_cycles.insert_one(doc)
+    try:
+        await db.payroll_cycles.insert_one(doc)
+    except DuplicateKeyError:  # index payroll_period_outlet_live_unique: generate bersamaan untuk outlet yang sama
+        raise ConflictError(f"Payroll {period} untuk outlet ini sedang/sudah dibuat pengguna lain — muat ulang daftar")
+    try:
+        await _lock_employees(db, doc)
+    except ConflictError:
+        # Kalah balapan dengan generate lain (mis. ALL ∥ per-outlet): siklus ini dibuang, bukan dibiarkan menggaji 2×
+        await db.payroll_cycles.update_one({"id": doc["id"]}, {"$set": {
+            "status": "cancelled", "deleted_at": _now(), "cancel_reason": "Bentrok dengan payroll yang dibuat bersamaan",
+            "updated_at": _now()}})
+        raise
     await audit_log(user_id=user["id"], entity_type="payroll_cycle", entity_id=doc["id"], action="create")
     return serialize(doc)
 
@@ -206,6 +293,7 @@ async def approve_payroll(p_id: str, *, user: dict) -> dict:
     if d.get("created_by") == user["id"]:
         raise ValidationError("Pembuat payroll tidak boleh meng-approve sendiri (SoD)")
     await _assert_sources_unchanged(db, d)
+    await _assert_employees_exclusive(db, d)
     res = await db.payroll_cycles.update_one(
         {"id": p_id, "status": "draft"},
         {"$set": {"status": "approved", "approved_at": _now(), "approved_by": user["id"], "updated_at": _now()}})
@@ -251,9 +339,12 @@ async def post_payroll(p_id: str, *, user: dict) -> dict:
     d = await db.payroll_cycles.find_one({"id": p_id, "deleted_at": None})
     if not d:
         raise NotFoundError("Payroll cycle tidak ditemukan")
+    if d["status"] in ("posting", "posted"):
+        raise ConflictError(f"Payroll sedang/sudah di-post (status {d['status']})")
     if d["status"] != "approved":
         raise ValidationError(f"Payroll harus di-approve dulu. Status saat ini: {d['status']}")
     await _assert_sources_unchanged(db, d)
+    await _assert_employees_exclusive(db, d)
     await _preflight_advances(db, d)
     # atomic claim: concurrent post requests cannot both proceed
     claimed = await db.payroll_cycles.find_one_and_update(
@@ -266,7 +357,7 @@ async def post_payroll(p_id: str, *, user: dict) -> dict:
     except Exception:
         await db.payroll_cycles.update_one({"id": p_id, "status": "posting"}, {"$set": {"status": "approved", "updated_at": _now()}})
         raise
-    await db.payroll_cycles.update_one({"id": p_id}, {"$set": {"status": "posted", "posted_at": _now(), "posted_by": user["id"], "journal_entry_id": je["id"] if je else None, "updated_at": _now()}})
+    await db.payroll_cycles.update_one({"id": p_id, "status": "posting"}, {"$set": {"status": "posted", "posted_at": _now(), "posted_by": user["id"], "journal_entry_id": je["id"] if je else None, "updated_at": _now()}})
     await audit_log(user_id=user["id"], entity_type="payroll_cycle", entity_id=p_id, action="post")
     return await get_payroll(p_id)
 
@@ -286,6 +377,7 @@ async def cancel_payroll(p_id: str, reason: str, *, user: dict) -> dict:
         if not d:
             raise NotFoundError("Payroll cycle tidak ditemukan")
         raise ValidationError(f"Hanya payroll draft/approved yang bisa dibatalkan. Status saat ini: {d['status']}")
+    await _release_employees(db, p_id)  # karyawannya bisa masuk payroll lain periode ini (generate ulang)
     await audit_log(user_id=user["id"], entity_type="payroll_cycle", entity_id=p_id, action="cancel", reason=reason)
     return await get_payroll(p_id)
 
