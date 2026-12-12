@@ -102,7 +102,8 @@ async def check_key_on_startup() -> None:
     tidak cocok (dirotasi tanpa migrasi) → galat log keras, aplikasi tetap jalan (rahasia diisi ulang di Admin).
     """
     from core.db import get_db
-    sample = await get_db().system_settings.find_one({"value": {"$regex": "^" + PREFIX}}, {"_id": 0, "value": 1})
+    from utils.mongo_regex import prefix_match
+    sample = await get_db().system_settings.find_one({"value": prefix_match(PREFIX)}, {"_id": 0, "value": 1})
     if sample and not has_configured_key():
         raise SecretsKeyError(
             "system_settings berisi rahasia terenkripsi tetapi SECRETS_ENCRYPTION_KEY / berkas .app_secret tidak ada. "
