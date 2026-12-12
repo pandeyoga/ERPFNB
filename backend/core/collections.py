@@ -153,6 +153,9 @@ _ALL: tuple[Coll, ...] = (
     Coll("asset_events", "finance", "finance", owners=("services/fixed_asset_service.py",)),
     Coll("withholding_transactions", "finance", "finance", owners=("services/tax_service.py",)),
     Coll("efaktur_export_jobs", "finance", "finance", owners=("services/efaktur_service.py",)),
+    Coll("invariant_runs", "finance", "finance", owners=("services/data_invariants.py",),
+         retention=Retention("ran_at", 400, action="delete"),
+         note="Hasil job data_invariants: TB, AR/AP/persediaan/aset vs GL, JE seimbang (audit P1-9 / L-25, L-44)."),
     Coll("ebupot_export_jobs", "finance", "finance", owners=("services/ebupot_service.py",)),
     # ── hr ──────────────────────────────────────────────────────────────────────────────────────────────────
     Coll("payroll_cycles", "hr", "employees", owners=("services/_hr_payroll/",)),
@@ -225,6 +228,9 @@ _ALL: tuple[Coll, ...] = (
     Coll("refresh_tokens", "system", "system", shared=True),
     Coll("scheduler_runs", "system", "system", shared=True, retention=Retention("ran_at", 60)),
     Coll("scheduler_locks", "system", "system", status="cache", shared=True),
+    Coll("outbox", "system", "system", owners=("core/outbox.py",), retention=Retention("done_at", 30, action="delete"),
+         note="Transactional outbox: efek samping dicatat atomik bersama tulisan bisnis, dikirim job outbox_dispatch "
+              "(core/outbox.py; audit P1-13 / L-33). Retensi hanya entri `done` (punya done_at); pending/dead disimpan."),
     Coll("idempotency_keys", "system", "system", shared=True, retention=Retention("created_at", 2, action="delete"),
          note="Kunci Idempotency-Key POST uang (core/idempotency.py; audit P0-15/L-09)."),
     Coll("digest_subscriptions", "system", "system", shared=True),

@@ -1,7 +1,8 @@
 import PageHeader from "@/components/shared/PageHeader";
 import { useEffect, useState } from "react";
-import { RefreshCw, Server, Clock, AlertTriangle, Database, TrendingUp } from "lucide-react";
+import { RefreshCw, Server, Clock, AlertTriangle, Database, TrendingUp, ShieldCheck } from "lucide-react";
 import { motion } from "framer-motion";
+import { toast } from "sonner";
 
 import api, { unwrap, unwrapError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -9,7 +10,11 @@ import CompactStatCard from "@/components/shared/CompactStatCard";
 import LoadingState from "@/components/shared/LoadingState";
 import ErrorState from "@/components/shared/ErrorState";
 import DataTable from "@/components/shared/DataTable";
-import { fmtNumber } from "@/lib/format";
+import { fmtNumber, fmtDateTime } from "@/lib/format";
+import StatusPill from "@/components/shared/StatusPill";
+import AsyncButton from "@/components/shared/AsyncButton";
+import { useAuth } from "@/lib/auth";
+import { permitted } from "@/lib/portalGate";
 
 function fmtUptime(sec) {
   if (!sec || sec < 0) return "-";
@@ -25,7 +30,12 @@ function fmtUptime(sec) {
   return `${ss} dtk`;
 }
 
+// Status run kontrol data (services/data_invariants.py) → kunci StatusPill
+const INVARIANT_PILL = { ok: "ok", fail: "failed", error: "error" };
+
 export default function MetricsView() {
+  const { user } = useAuth();
+  const canRetry = permitted(user, "system.scheduler.manage");
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -51,6 +61,16 @@ export default function MetricsView() {
     const id = setInterval(() => load(false), 15000);
     return () => clearInterval(id);
   }, []);
+
+  async function retryOutbox(id) {
+    try {
+      await api.post(`/admin/outbox/${id}/retry`);
+      toast.success("Efek samping dikirim ulang");
+      await load(false);
+    } catch (e) {
+      toast.error("Gagal mengirim ulang", { description: unwrapError(e) });
+    }
+  }
 
   if (loading) return <LoadingState />;
   if (error) return <ErrorState message={error} onRetry={() => load()} />;
@@ -121,6 +141,89 @@ export default function MetricsView() {
             />
           )}
         </div>
+      </div>
+
+      {/* Kesehatan data (audit data 2026-12-12: L-36 index unik, P1-9 kontrol data, L-33 outbox) */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 lg:gap-4">
+        <div className="glass-card p-4 min-w-0 overflow-hidden" data-testid="metrics-index-failures">
+          <h3 className="text-sm md:text-base font-semibold mb-3 flex items-center gap-2">
+            <Database className="h-4 w-4" /> Index Unik Gagal Dibuat
+          </h3>
+          {(data.index_failures || []).length === 0 ? (
+            <p className="text-sm text-muted-foreground">Semua index unik terpasang.</p>
+          ) : (
+            <>
+              <p className="text-xs text-muted-foreground mb-2">
+                Data lama kembar mencegah index unik dibuat — bersihkan duplikat (scripts/schema_diagnose.py), lalu
+                restart backend. Selama ada, /api/health berstatus degraded.
+              </p>
+              <DataTable
+                rows={(data.index_failures || []).map((f) => ({ ...f, key: `${f.collection}.${f.index}` }))}
+                keyField="key"
+                rowTestIdPrefix="metrics-index-failure"
+                columns={[
+                  { key: "collection", label: "Koleksi", primary: true },
+                  { key: "index", label: "Index" },
+                  { key: "error", label: "Galat",
+                    render: (r) => <span className="text-xs text-muted-foreground break-all">{r.error}</span> },
+                ]}
+              />
+            </>
+          )}
+        </div>
+
+        <div className="glass-card p-4 min-w-0" data-testid="metrics-data-invariants">
+          <h3 className="text-sm md:text-base font-semibold mb-3 flex items-center gap-2">
+            <ShieldCheck className="h-4 w-4" /> Kontrol Data Keuangan
+          </h3>
+          {!data.data_invariants || data.data_invariants.status === "never" ? (
+            <p className="text-sm text-muted-foreground">Belum pernah dijalankan (job harian data_invariants).</p>
+          ) : (
+            <div className="space-y-2 text-sm">
+              <div className="flex items-center gap-2">
+                <StatusPill status={INVARIANT_PILL[data.data_invariants.status] || data.data_invariants.status} />
+                <span className="text-muted-foreground">Run {fmtDateTime(data.data_invariants.ran_at)}</span>
+              </div>
+              {(data.data_invariants.failed_labels || []).length > 0 ? (
+                <ul className="list-disc pl-5 space-y-0.5">
+                  {data.data_invariants.failed_labels.map((l) => <li key={l}>{l}</li>)}
+                </ul>
+              ) : (
+                <p className="text-muted-foreground">Subledger = GL, Trial Balance & jurnal seimbang.</p>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="glass-card p-4 min-w-0 overflow-hidden" data-testid="metrics-outbox">
+        <h3 className="text-sm md:text-base font-semibold mb-1">Outbox Efek Samping</h3>
+        <p className="text-xs text-muted-foreground mb-3">
+          Pending {fmtNumber(data.outbox?.pending || 0)} · Diproses {fmtNumber(data.outbox?.processing || 0)} ·
+          Dead letter {fmtNumber(data.outbox?.dead || 0)}
+          {data.outbox?.oldest_pending_at ? ` · pending tertua ${fmtDateTime(data.outbox.oldest_pending_at)}` : ""}
+        </p>
+        <DataTable
+          rows={data.outbox?.dead_items || []}
+          keyField="id"
+          rowTestIdPrefix="metrics-outbox-dead"
+          empty={<p className="text-sm text-muted-foreground py-2">Tidak ada efek samping yang gagal permanen.</p>}
+          columns={[
+            { key: "kind", label: "Jenis", primary: true },
+            { key: "key", label: "Kunci",
+              render: (r) => <span className="text-xs break-all">{r.key}</span> },
+            { key: "attempts", label: "Percobaan", numeric: true },
+            { key: "last_error", label: "Galat Terakhir",
+              render: (r) => <span className="text-xs text-muted-foreground break-all">{r.last_error}</span> },
+            ...(canRetry ? [{ key: "actions", label: "Aksi", align: "right",
+              render: (r) => (
+                <AsyncButton size="sm" variant="outline" onClick={() => retryOutbox(r.id)}
+                             data-testid={`metrics-outbox-retry-${r.id}`}>
+                  Kirim ulang
+                </AsyncButton>
+              ) }] : []),
+          ]}
+        />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 lg:gap-4">

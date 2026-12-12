@@ -20,6 +20,9 @@ from services._scheduler.jobs import (
     job_ai_inbox,
     job_data_retention,
     job_recurring_journals,
+    job_outbox_dispatch,
+    job_claim_sweeper,
+    job_data_invariants,
 )
 
 
@@ -60,6 +63,15 @@ def _ensure_registered() -> None:
               description="Baca email dokumen (IMAP) → lampiran ke Kotak Masuk Asisten AI. Nonaktif bila INBOX_IMAP_HOST kosong.")
     _register("recurring_journals", "Jurnal Berulang", "10 0 * * *", job_recurring_journals,
               description="Posting jurnal berulang (sewa, amortisasi, langganan) yang jatuh tempo, 00:10 WIB.")
+    _register("outbox_dispatch", "Outbox Efek Samping", "* * * * *", job_outbox_dispatch,
+              description="Kirim efek samping (notifikasi, cek anomali, harga vendor) yang dicatat atomik bersama "
+                          "transaksi uang; gagal diulang dengan jeda bertahap, lalu dead-letter + alarm (P1-13).")
+    _register("claim_sweeper", "Penyapu Klaim Macet", "*/10 * * * *", job_claim_sweeper,
+              description="Dokumen yang macet di status antara (paying/posting/voiding…) > 15 menit: selesaikan bila "
+                          "jurnalnya ada, kembalikan bila belum ada efek, selain itu alarm pemilik (L-33).")
+    _register("data_invariants", "Kontrol Data Keuangan", "40 4 * * *", job_data_invariants,
+              description="Rekonsiliasi harian 04:40 WIB: TB & jurnal seimbang, AR/AP/persediaan/penyusutan vs GL, "
+                          "settlement PPN; gagal → alarm Finance Manager & checklist tutup buku (P1-9).")
     _register("data_retention", "Retensi Data", "15 2 * * *", job_data_retention,
               description="Kebijakan retensi registri koleksi, 02:15 WIB: audit log, notifikasi, log aplikasi, riwayat "
                           "scheduler & sesi QA AI dipindah ke <koleksi>_archive (otomatis — dulu hanya manual); cache OCR "

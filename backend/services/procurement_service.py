@@ -8,6 +8,7 @@ from typing import Optional
 from core.audit import log as audit_log
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, NotFoundError, ValidationError, AuroraException
+from core import outbox
 from core.tx import run_in_transaction, tx_active
 from pymongo.errors import DuplicateKeyError
 from services import approval_service, journal_service, outlet_budget_service
@@ -632,7 +633,14 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
 
         await audit_log(user_id=user["id"], entity_type="goods_receipt",
                         entity_id=gr_id, action="post")
+        # L-33 / P1-13: hook setelah GR dicatat ATOMIK bersama GR (outbox) — dikirim setelah commit; proses mati/galat
+        # → diulang job outbox_dispatch (dulu best-effort: hilang tanpa jejak)
+        snap = {"gr": serialize(gr_doc), "user_id": user["id"]}
+        for kind, key in outbox_keys:
+            await outbox.enqueue(kind, snap, key=key, source_type="goods_receipt", source_id=gr_id)
 
+    outbox_keys = [("anomaly.gr_live", f"goods_receipt:{gr_id}:anomaly"),
+                   ("vendor_item.gr_price", f"goods_receipt:{gr_id}:vendor_item")]
     try:
         await run_in_transaction(_write)
     except DuplicateKeyError as exc:
@@ -642,20 +650,7 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
             raise
         await assert_vendor_invoice_unique(vendor_id, inv_no, inv_norm)
         raise ConflictError(f"Invoice vendor {inv_no} sudah tercatat", field="invoice_no") from exc
-    # Setelah commit: hook best-effort (di luar transaksi — gagal tidak membatalkan GR, dan tidak diulang saat retry)
+    # Setelah commit: cek anomali vendor (Phase 7D) + harga aktual ke katalog vendor item — lewat outbox (L-33)
+    await outbox.flush([key for _, key in outbox_keys])
     fresh = await db.goods_receipts.find_one({"id": gr_id})
-    # Phase 7D — Real-time vendor anomaly check (best-effort)
-    try:
-        from services import anomaly_service
-        await anomaly_service.check_gr_live(serialize(fresh), user_id=user["id"])
-    except Exception as e:  # noqa: BLE001
-        import logging as _logging
-        _logging.getLogger("aurora.procurement").warning("vendor anomaly check failed: %s", e)
-    # Hook: update vendor item catalog with ACTUAL received price (best-effort)
-    try:
-        from services import vendor_item_service
-        await vendor_item_service.upsert_from_gr(serialize(fresh), user_id=user["id"])
-    except Exception as _e:
-        import logging as _logging2
-        _logging2.getLogger("aurora.procurement").warning("vendor_item hook from GR failed: %s", _e)
     return serialize(fresh)

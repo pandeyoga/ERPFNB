@@ -270,6 +270,7 @@ from routers import cash_bank as cash_bank_router  # noqa: E402
 from routers import gl_mapping as gl_mapping_router  # noqa: E402
 from routers import credit_notes as credit_notes_router  # noqa: E402
 from routers import recurring_journals as recurring_journals_router  # noqa: E402
+from routers import data_invariants as data_invariants_router  # noqa: E402  (P1-9)
 app.include_router(files_router.router)
 app.include_router(home_router.router)
 app.include_router(me_router.router)
@@ -277,6 +278,7 @@ app.include_router(cash_bank_router.router)
 app.include_router(gl_mapping_router.router)
 app.include_router(credit_notes_router.router)
 app.include_router(recurring_journals_router.router)
+app.include_router(data_invariants_router.router)
 app.include_router(auth.router)
 app.include_router(loyalty.router)
 app.include_router(rewards.router)
