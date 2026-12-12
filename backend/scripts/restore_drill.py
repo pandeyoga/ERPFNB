@@ -29,7 +29,8 @@ _BACKEND_DIR = _HERE.resolve().parent.parent if _HERE.suffix == ".py" and _HERE.
 if str(_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(_BACKEND_DIR))
 
-# mongorestore (database-tools 100.x): "finished restoring db.coll (12 documents, 0 failures)" per koleksi dan
+# mongorestore (database-tools 100.x): "finished restoring db.coll (12 documents, 0 failures)" per koleksi — versi
+# baru membungkus namespace dengan backtick: "finished restoring `db.coll` (...)" — dan
 # "12 document(s) restored successfully. 0 document(s) failed to restore." di akhir.
 _FINISHED = re.compile(r"finished restoring ([^\s()]+) \((\d+) documents?, (\d+) failures?\)")
 _TOTAL = re.compile(r"(\d+) document\(s\) restored successfully\. (\d+) document\(s\) failed to restore")
@@ -40,6 +41,7 @@ def parse_restore_log(text: str) -> dict:
     colls: dict[str, int] = {}
     fails = 0
     for ns, n, f in _FINISHED.findall(text or ""):
+        ns = ns.strip("`'\"")
         coll = ns.split(".", 1)[1] if "." in ns else ns
         colls[coll] = colls.get(coll, 0) + int(n)
         fails += int(f)

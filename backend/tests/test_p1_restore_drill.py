@@ -156,6 +156,16 @@ def test_parse_log_mongorestore():
     assert rd.parse_restore_log("tidak ada ringkasan")["parsed"] is False
 
 
+def test_parse_log_mongorestore_namespace_backtick():
+    """mongorestore 100.10+ menulis namespace dalam backtick (terlihat di CI deploy-e2e)."""
+    log = ("2026-12-12T15:33:59.100+0000\tfinished restoring `fnb_erp_drill.audit_log` (3 documents, 0 failures)\n"
+           "2026-12-12T15:33:59.200+0000\tfinished restoring `fnb_erp_drill.users` (1 document, 0 failures)\n"
+           "2026-12-12T15:33:59.300+0000\t4 document(s) restored successfully. 0 document(s) failed to restore.\n")
+    p = rd.parse_restore_log(log)
+    assert p["collections"] == {"audit_log": 3, "users": 1}
+    assert p["failures"] == 0 and p["restored"] == 4
+
+
 def test_log_mongorestore_dengan_kegagalan_menggagalkan_latihan(env):
     client, live, tmp_path = env
 
