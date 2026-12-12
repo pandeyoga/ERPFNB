@@ -1,0 +1,15 @@
+{
+  "_catatan": "Ratchet audit data (T2). Angka hanya boleh turun. Perbarui: python3 scripts/audit_data/gates.py --update-baseline",
+  "metrics": {
+    "G1": 85,
+    "G2": 5,
+    "G3": 39,
+    "G4": 5
+  },
+  "deskripsi": {
+    "G1": "transisi status tanpa CAS",
+    "G2": "except Exception menelan galat posting jurnal",
+    "G3": "route path-param hanya current_user (tanpa require_perm)",
+    "G4": "kode akun COA literal di services/"
+  }
+}
