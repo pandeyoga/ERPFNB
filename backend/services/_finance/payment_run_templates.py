@@ -58,9 +58,10 @@ async def get_template(tmpl_id: str) -> dict:
 # ====================== MUTATIONS ======================
 
 def _wh_fraction(rate) -> float:
-    """SSOT-18: wh_rate stored as FRACTION (0.02). Legacy template values in percent (2) are converted."""
-    r = float(rate or 0)
-    return round(r / 100, 6) if r > 1 else r
+    """P0-6 (A1-03/R4-25/E-07): item template menyimpan tarif dalam PERSEN 0–100 (seperti yang dikirim UI);
+    PAY menyimpan pecahan (SSOT-18). Dulu "≤ 1 = pecahan" → 0,5 % dipotong 50 %, 1 % dipotong 100 %."""
+    from services.tax_service import wh_rate_fraction
+    return wh_rate_fraction(rate)
 
 
 async def create_template(payload: dict, *, user: dict) -> dict:
@@ -204,15 +205,25 @@ async def apply_template(tmpl_id: str, payload: dict, *, user: dict) -> dict:
     notes = (payload.get("notes") or "").strip() or None
     now = _now()
 
+    # P0-6 (E-08): tarif & akun Utang PPh semua item dicek SEBELUM PAY pertama dibuat (tidak ada apply setengah jadi);
+    # item tanpa akun memakai Pemetaan Akun withholding_<jenis> (kosong → 409).
+    from services import tax_service
+    wh_plan: list[tuple[float, float, Optional[str]]] = []
+    for item in items:
+        frac = _wh_fraction(item.get("wh_rate", 0)) if item.get("wh_type") else 0.0
+        wh_amount = round(float(item["amount"]) * frac, 2)
+        coa = None
+        if wh_amount > 0:
+            coa = (await tax_service.check_wh_account(item["wh_coa_id"]) if item.get("wh_coa_id")
+                   else await tax_service.resolve_wh_coa_id(item["wh_type"]))
+        wh_plan.append((frac, wh_amount, coa))
+
     # ── 1. Create Payment Requests ─────────────────────────────────────────────
     pr_ids: list[str] = []
     pr_doc_nos: list[str] = []
     request_date = payment_date
 
-    for item in items:
-        wh_amount = 0.0
-        if item.get("wh_type") and float(item.get("wh_rate", 0) or 0) > 0:
-            wh_amount = round(float(item["amount"]) * _wh_fraction(item["wh_rate"]), 2)
+    for item, (wh_frac, wh_amount, wh_coa_id) in zip(items, wh_plan):
 
         doc_no = await next_doc_no("PAY")
         pr_doc = {
@@ -232,9 +243,9 @@ async def apply_template(tmpl_id: str, payload: dict, *, user: dict) -> dict:
             # WHT fields
             "wh_type": item.get("wh_type") or None,
             "wh_subtype": item.get("wh_subtype") or None,
-            "wh_rate": _wh_fraction(item.get("wh_rate", 0)),
+            "wh_rate": wh_frac,
             "wh_amount": wh_amount,
-            "wh_coa_id": item.get("wh_coa_id") or None,
+            "wh_coa_id": wh_coa_id,
             # Status
             "status": "approved" if auto_approve else "submitted",
             "approval_chain": [],
@@ -262,10 +273,7 @@ async def apply_template(tmpl_id: str, payload: dict, *, user: dict) -> dict:
 
     if auto_approve and pr_ids:
         total_amount = round(sum(float(it["amount"]) for it in items), 2)
-        wht_total = round(sum(
-            round(float(it["amount"]) * _wh_fraction(it.get("wh_rate", 0)), 2)
-            for it in items if it.get("wh_type") and float(it.get("wh_rate", 0) or 0) > 0
-        ), 2)
+        wht_total = round(sum(wh_amount for _f, wh_amount, _c in wh_plan), 2)
         run_doc_no_val = await next_doc_no("PRN")
         run_doc = {
             "id": str(uuid.uuid4()),
@@ -366,7 +374,16 @@ async def _validate_and_build_items(raw_items: list, db) -> list[dict]:
                 e = await db.employees.find_one({"id": payee_id})
                 payee_name = (e or {}).get("full_name") or ""
 
-        wh_rate = float(it.get("wh_rate", 0) or 0)
+        try:  # P0-6: persen 0–100, divalidasi (bukan ditebak)
+            _wh_fraction(it.get("wh_rate", 0))
+        except ValidationError as e:
+            raise ValidationError(f"Item {i+1}: {e.message}", field="wh_rate")
+        wh_rate = float(it.get("wh_rate", 0) or 0) if it.get("wh_type") else 0.0
+        if it.get("wh_type") and it["wh_type"] not in ("pph21", "pph23", "pph42"):
+            raise ValidationError(f"Item {i+1}: jenis PPh tidak dikenal", field="wh_type")
+        if wh_rate > 0 and it.get("wh_coa_id"):
+            from services.tax_service import check_wh_account
+            await check_wh_account(it["wh_coa_id"])
         items.append({
             "id": it.get("id") or str(uuid.uuid4()),
             "payee_type": payee_type,
@@ -380,6 +397,7 @@ async def _validate_and_build_items(raw_items: list, db) -> list[dict]:
             "wh_type": it.get("wh_type") or None,
             "wh_subtype": it.get("wh_subtype") or None,
             "wh_rate": wh_rate,
+            "wh_rate_unit": "percent",          # P0-6: satuan eksplisit (migrasi data lama melewati item ini)
             "wh_coa_id": it.get("wh_coa_id") or None,
         })
     return items

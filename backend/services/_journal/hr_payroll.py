@@ -206,14 +206,18 @@ async def post_for_withholding_payment(
             "memo": f"Bank transfer (net of PPh {payment.get('wh_type','')})",
         },
     ]
-    if wh_amount > 0 and wh_coa_id:
+    if wh_amount > 0:
+        if not wh_coa_id:  # P0-6: tanpa akun Utang PPh jurnal akan bruto/tidak seimbang → tolak dengan jelas
+            from core.exceptions import ValidationError
+            raise ValidationError("Akun Utang PPh (wh_coa_id) wajib untuk pembayaran ber-PPh", field="wh_coa_id")
         coa_wh = await db.chart_of_accounts.find_one({"id": wh_coa_id})
         lines.append({
             "coa_id": wh_coa_id,
             "coa_code": (coa_wh or {}).get("code"),
             "coa_name": (coa_wh or {}).get("name"),
             "dr": 0.0, "cr": round(wh_amount, 2),
-            "memo": f"Withholding {payment.get('wh_type','')} ({round(payment.get('wh_rate',0)*100,0):.0f}%)",
+            # wh_rate tersimpan sebagai pecahan (0,005 → "0.5%"; dulu dibulatkan jadi "0%"/"1%")
+            "memo": f"Withholding {payment.get('wh_type','')} ({round(float(payment.get('wh_rate') or 0) * 100, 4):g}%)",
         })
 
     return await _post_journal(

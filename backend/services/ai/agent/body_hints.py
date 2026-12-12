@@ -44,6 +44,12 @@ BODY_HINTS: dict[str, str] = {
         ' "YYYY-MM-DD", "credit_terms_days": 30, "include_ppn": false, "notes": "",'
         ' "lines": [{"description": "", "qty": 1, "unit_price": 0, "discount": 0, "include_ppn": false}],'
         ' "auto_post": false}'),
+    "POST /api/finance/payments": (
+        '{"payee_type": "vendor|employee|other", "payee_id": "<id vendor/karyawan>", "payee_text": "", "amount": 0,'
+        ' "description": "", "gl_debit_id": "<id akun beban/utang postable>", "bank_account_id": "<id rekening>",'
+        ' "request_date": "YYYY-MM-DD", "invoice_no": "", "gr_id": null, "wh_type": "pph23|pph42|null",'
+        ' "wh_subtype": "jasa", "wh_rate": 2, "wh_amount": 0, "wh_coa_id": ""} — wh_rate dalam PERSEN 0–100 (2 = 2%,'
+        ' 0.5 = 0,5%); wh_amount 0 = dihitung otomatis; wh_coa_id kosong = akun Utang PPh dari Pemetaan Akun.'),
     # ---- Outlet ----
     "POST /api/outlet/daily-sales/draft": (
         '{"outlet_id": "", "sales_date": "YYYY-MM-DD", "transaction_count": 0, "service_charge": 0,'

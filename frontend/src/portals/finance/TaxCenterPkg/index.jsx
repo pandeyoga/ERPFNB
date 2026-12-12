@@ -404,7 +404,13 @@ function PPh21SPTExport() {
       a.click();
       URL.revokeObjectURL(url);
     } catch (e) {
-      toast.error("Gagal mengunduh: " + (e.message || "Kesalahan tidak diketahui"));
+      // respons galat berbentuk Blob (responseType "blob") — ambil pesan backend, mis. 409 SPT_PPH21_FROZEN (P0-9)
+      let msg = "";
+      const data = e.response?.data;
+      if (data && typeof data.text === "function") {
+        try { const j = JSON.parse(await data.text()); msg = j?.errors?.[0]?.message || j?.detail || ""; } catch { }
+      }
+      toast.error(msg || "Gagal mengunduh: " + (e.message || "Kesalahan tidak diketahui"));
     } finally { setDownloading(false); }
   };
 
@@ -414,7 +420,8 @@ function PPh21SPTExport() {
         <FileDown className="h-4 w-4 text-violet-700 dark:text-violet-300" /> Ekspor SPT Masa PPh 21
       </h3>
       <p className="text-xs md:text-sm text-muted-foreground mb-3">
-        Ekspor data pemotongan PPh 21 dari payroll cycle dalam format CSV (kompatibel e-SPT DJP).
+        Ekspor data pemotongan PPh 21 dari payroll cycle dalam format CSV (kompatibel e-SPT DJP). Sementara dibekukan:
+        perhitungan PPh 21 belum memakai metode TER (PP 58/2023).
       </p>
       <div className="flex items-end gap-2 flex-wrap">
         <div className="space-y-1">
