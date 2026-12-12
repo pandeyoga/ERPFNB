@@ -359,6 +359,20 @@ async def ensure_indexes() -> None:
     # Field tanggal GR = receive_date (index lama memakai received_at yang tidak pernah ditulis — audit B5)
     await db.goods_receipts.create_index([("po_id", 1), ("receive_date", -1)])
     await db.goods_receipts.create_index([("outlet_id", 1), ("receive_date", -1)])
+    # L-12/E-15: invoice vendor yang sama (varian huruf/spasi/tanda baca/zero-width) hanya boleh tercatat sekali per
+    # vendor. Aturan: isi `invoice_no_norm` data lama DULU, lalu index unik parsial; duplikat lama dilaporkan, tidak fatal.
+    from utils import invoice_no as _inv
+    try:
+        await _inv.backfill_invoice_no_norm(db)
+    except Exception:  # noqa: BLE001
+        logger.exception("backfill invoice_no_norm gagal")
+    for _coll, _stat, _name in (("goods_receipts", _inv.GR_ACTIVE_STATUSES, _inv.INDEX_GR),
+                                ("ap_ledgers", _inv.AP_ACTIVE_STATUSES, _inv.INDEX_AP)):
+        await db[_coll].create_index([("vendor_id", 1), ("invoice_no_norm", 1)], unique=True, name=_name,
+                                     partialFilterExpression=_inv.active_partial(_stat))
+        for _g in await _inv.duplicate_groups(db, _coll, _stat):
+            logger.error("invoice vendor kembar di %s (index %s tidak terpasang sampai dirapikan): vendor=%s ids=%s",
+                         _coll, _name, _g["vendor_id"], _g["ids"])
     # Inventory
     # Inventory movements — canonical collection is `inventory_movements`
     await db.inventory_movements.create_index([("outlet_id", 1), ("item_id", 1), ("movement_date", -1)])
