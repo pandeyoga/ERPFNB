@@ -93,20 +93,38 @@ async def is_pph_enabled(pph_type: str) -> bool:
 # 2. PPN CALCULATION
 # ─────────────────────────────────────────
 
-async def calc_ppn(gross_amount: float) -> dict:
-    """Calculate PPN for a given gross amount."""
-    enabled = await is_ppn_enabled()
-    if not enabled:
-        return {"enabled": False, "rate": 0, "ppn_amount": 0, "total_with_ppn": gross_amount}
-    rate = await get_ppn_rate()
-    ppn_amount = round(gross_amount * rate, 2)
+async def calc_ppn(gross_amount: float, on_date: Optional[str] = None) -> dict:
+    """Kalkulator PPN — SATU fungsi hitung yang sama dengan AR invoice & e-Faktur (P1-1; L-13 / A1-25):
+    ketentuan dari Profil Pajak pada tanggal (tarif, DPP nilai lain 11/12), dibulatkan rupiah penuh."""
+    from core.clock import today_str
+    from services import tax_profile_service as tps, tax_rules_id as rules
+    d = str(on_date or today_str())[:10]
+    profile = await tps.resolve(d)
+    if not await is_ppn_enabled() or (profile and not profile.get("is_pkp")):
+        return {"enabled": False, "is_pkp": (profile or {}).get("is_pkp"), "rate": 0, "ppn_amount": 0,
+                "gross_amount": gross_amount, "total_with_ppn": gross_amount,
+                "reason": "Entitas bukan PKP" if profile else "PPN dinonaktifkan"}
+    terms = tps.terms(d, profile)
+    try:
+        calc = rules.compute_ppn_document([gross_amount], terms)
+    except ValueError as e:
+        from core.exceptions import ValidationError
+        raise ValidationError(str(e), field="gross_amount")
+    ppn_amount = float(calc["ppn"])
     return {
         "enabled": True,
-        "rate": rate,
-        "rate_pct": round(rate * 100, 2),
+        "is_pkp": (profile or {}).get("is_pkp"),
+        "profile_configured": bool(profile),
+        "date": d,
+        "rate": float(terms["rate"]),
+        "rate_pct": round(float(terms["rate"]) * 100, 2),
+        "dpp_method": terms["dpp_method"],
+        "kode_transaksi": terms["kode_transaksi"],
         "gross_amount": gross_amount,
+        "dpp": float(calc["dpp"]),
+        "dpp_nilai_lain": float(calc["dpp_nilai_lain"]),
         "ppn_amount": ppn_amount,
-        "total_with_ppn": round(gross_amount + ppn_amount, 2),
+        "total_with_ppn": round(float(calc["dpp"]) + ppn_amount, 2),
     }
 
 
@@ -343,6 +361,34 @@ async def withholding_summary(*, year: Optional[str] = None) -> list[dict]:
             "net_total": round(row["net_total"], 2),
         })
     return result
+
+
+async def list_withholding_for_bupot(period: str, wh_types: tuple) -> list[dict]:
+    """Withholding resmi (jurnal terposting) per masa untuk e-Bupot Unifikasi (dibaca lewat pemilik koleksi)."""
+    q = {"period": period, "wh_type": {"$in": list(wh_types)}, "deleted_at": None, "status": "posted"}
+    return await get_db().withholding_transactions.find(q).sort([("wh_date", 1), ("created_at", 1)]).to_list(10000)
+
+
+BP_SERIES = {"code": "BP", "prefix": "BP", "format": "BP-{YYYY}-{0000}", "padding": 5, "reset": "yearly"}
+
+
+async def assign_bupot_ref(wh_id: str) -> str:
+    """Nomor rujukan bukti potong internal yang PERSISTEN (P1-1 / L-14): dibuat sekali saat pertama diekspor, ekspor
+    ulang memakai nomor yang sama (dulu nomor urut ad-hoc per ekspor). Nomor BPPU resmi diberikan Coretax."""
+    import uuid as _uuid
+    from utils.number_series import next_doc_no
+    db = get_db()
+    cur = await db.withholding_transactions.find_one({"id": wh_id}, {"bupot_ref": 1})
+    if cur and cur.get("bupot_ref"):
+        return cur["bupot_ref"]
+    await db.number_series.update_one({"code": BP_SERIES["code"]}, {"$setOnInsert": {
+        **BP_SERIES, "id": str(_uuid.uuid4()), "current_value": 0, "deleted_at": None}}, upsert=True)
+    ref = await next_doc_no(BP_SERIES["code"])
+    res = await db.withholding_transactions.update_one({"id": wh_id, "bupot_ref": None}, {"$set": {"bupot_ref": ref}})
+    if not res.modified_count:   # ekspor bersamaan sudah memberi nomor — pakai yang tersimpan
+        cur = await db.withholding_transactions.find_one({"id": wh_id}, {"bupot_ref": 1})
+        return (cur or {}).get("bupot_ref") or ref
+    return ref
 
 
 async def get_withholding_by_source(source_type: str, source_id: str) -> list[dict]:

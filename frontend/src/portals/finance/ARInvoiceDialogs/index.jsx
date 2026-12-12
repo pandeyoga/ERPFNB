@@ -19,6 +19,46 @@ import { formatCurrency, formatDateID } from "@/lib/format";
 import { useScope } from "@/contexts/ScopeContext";
 
 
+// ── PPN keluaran (P1-1; audit L-13): estimasi memakai ketentuan Profil Pajak pada tanggal invoice — angka final
+// dihitung server (12% × DPP nilai lain 11/12, dibulatkan rupiah per dokumen). Non-PKP → baris PPN dimatikan.
+function usePpnTerms(date) {
+  const [terms, setTerms] = useState(null);
+  useEffect(() => {
+    if (!date) return;
+    let alive = true;
+    api.get("/tax/profile/terms", { params: { date } })
+      .then((r) => { if (alive) setTerms(r.data?.data || null); })
+      .catch(() => { if (alive) setTerms(null); });
+    return () => { alive = false; };
+  }, [date]);
+  return terms;
+}
+
+function ppnFactor(terms) {
+  const [n, d] = terms?.factor || [1, 1];
+  return (terms?.rate ?? 0.12) * (n / d);
+}
+
+function estimatePpn(lines, terms) {
+  const base = lines.reduce((s, l) => (l.include_ppn ? s + (l.qty * l.unit_price - (l.discount || 0)) : s), 0);
+  return Math.round(base * ppnFactor(terms));
+}
+
+function ppnLabel(terms) {
+  if (!terms) return "PPN";
+  const pct = Math.round((terms.rate || 0) * 100);
+  return terms.factor && terms.factor[0] !== terms.factor[1] ? `PPN ${pct}% × DPP ${terms.factor[0]}/${terms.factor[1]}` : `PPN ${pct}%`;
+}
+
+function useNonPkpGuard(terms, setForm) {
+  useEffect(() => {
+    if (terms?.is_pkp === false) {
+      setForm((f) => (f.lines.some((l) => l.include_ppn) ? { ...f, lines: f.lines.map((l) => ({ ...l, include_ppn: false })) } : f));
+    }
+  }, [terms, setForm]);
+}
+
+
 export function InvoiceCreateDialog({ open, onOpenChange, onCreated }) {
   const [customers, setCustomers] = useState([]);
   const [outlets, setOutlets] = useState([]);
@@ -31,6 +71,8 @@ export function InvoiceCreateDialog({ open, onOpenChange, onCreated }) {
   });
   const [submitting, setSubmitting] = useState(false);
   const [loadingRefs, setLoadingRefs] = useState(false);
+  const ppnTerms = usePpnTerms(form.invoice_date);
+  useNonPkpGuard(ppnTerms, setForm);
 
   useEffect(() => {
     if (!open) return;
@@ -58,11 +100,7 @@ export function InvoiceCreateDialog({ open, onOpenChange, onCreated }) {
     const dpp = l.qty * l.unit_price - (l.discount || 0);
     return s + dpp;
   }, 0);
-  const taxAmt = form.lines.reduce((s, l) => {
-    if (!l.include_ppn) return s;
-    const dpp = l.qty * l.unit_price - (l.discount || 0);
-    return s + dpp * (l.ppn_rate || 0.12);
-  }, 0);
+  const taxAmt = estimatePpn(form.lines, ppnTerms);
   const total = subtotal + taxAmt;
 
   async function handleSubmit() {
@@ -215,7 +253,8 @@ export function InvoiceCreateDialog({ open, onOpenChange, onCreated }) {
                     ) },
                   { key: "include_ppn", label: "PPN", align: "center",
                     render: (ln) => (
-                      <input type="checkbox" checked={ln.include_ppn}
+                      <input type="checkbox" checked={ln.include_ppn} disabled={ppnTerms?.is_pkp === false}
+                        title={ppnTerms?.is_pkp === false ? "Entitas non-PKP — tidak memungut PPN" : undefined}
                         onChange={e => updateLine(ln._idx, "include_ppn", e.target.checked)}
                         className="rounded"
                         aria-label={`PPN baris ${ln._idx + 1}`} data-testid={`line-ppn-${ln._idx}`} />
@@ -223,7 +262,7 @@ export function InvoiceCreateDialog({ open, onOpenChange, onCreated }) {
                   { key: "total", label: "Total", numeric: true,
                     render: (ln) => {
                       const dpp = ln.qty * ln.unit_price - (ln.discount || 0);
-                      const ppn = ln.include_ppn ? dpp * (ln.ppn_rate || 0.12) : 0;
+                      const ppn = ln.include_ppn ? Math.round(dpp * ppnFactor(ppnTerms)) : 0;
                       return <span className="font-medium" data-testid={`line-total-${ln._idx}`}>{formatCurrency(dpp + ppn)}</span>;
                     } },
                 ]}
@@ -237,7 +276,7 @@ export function InvoiceCreateDialog({ open, onOpenChange, onCreated }) {
             {/* Subtotal */}
             <div className="text-right tabular-nums text-sm space-y-1 pr-2" data-testid="invoice-totals">
               <div className="text-muted-foreground">Subtotal: <span className="font-medium" data-testid="invoice-subtotal">{formatCurrency(subtotal)}</span></div>
-              <div className="text-muted-foreground">PPN (12%): <span className="font-medium" data-testid="invoice-tax">{formatCurrency(taxAmt)}</span></div>
+              <div className="text-muted-foreground">{ppnLabel(ppnTerms)}: <span className="font-medium" data-testid="invoice-tax">{formatCurrency(taxAmt)}</span></div>
               <div className="font-bold text-base" data-testid="invoice-total">Total: {formatCurrency(total)}</div>
             </div>
           </div>
@@ -266,7 +305,7 @@ export function InvoiceCreateDialog({ open, onOpenChange, onCreated }) {
 
 export function CustomerCreateDialog({ open, onOpenChange, onCreated }) {
   const [form, setForm] = useState({
-    name: "", channel: "b2b", npwp: "", address: "",
+    name: "", channel: "b2b", npwp: "", nik: "", address: "",
     contact_person: "", phone: "", email: "", credit_terms_days: 30, notes: "",
   });
   const [submitting, setSubmitting] = useState(false);
@@ -278,7 +317,7 @@ export function CustomerCreateDialog({ open, onOpenChange, onCreated }) {
       await api.post("/ar/customers", form);
       toast.success("Customer berhasil ditambahkan");
       onCreated();
-      setForm({ name: "", channel: "b2b", npwp: "", address: "", contact_person: "", phone: "", email: "", credit_terms_days: 30, notes: "" });
+      setForm({ name: "", channel: "b2b", npwp: "", nik: "", address: "", contact_person: "", phone: "", email: "", credit_terms_days: 30, notes: "" });
     } catch (e) {
       toast.error(e.response?.data?.errors?.[0]?.message || "Gagal menambahkan customer");
     } finally { setSubmitting(false); }
@@ -323,6 +362,11 @@ export function CustomerCreateDialog({ open, onOpenChange, onCreated }) {
             <Label htmlFor="ar-customer-npwp">NPWP</Label>
             <Input id="ar-customer-npwp" value={form.npwp} onChange={e => setForm(f => ({ ...f, npwp: e.target.value }))}
               placeholder="00.000.000.0-000.000" data-testid="customer-npwp" />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="ar-customer-nik">NIK (bila tanpa NPWP)</Label>
+            <Input id="ar-customer-nik" inputMode="numeric" value={form.nik} onChange={e => setForm(f => ({ ...f, nik: e.target.value }))}
+              placeholder="16 digit — wajib untuk Faktur Pajak pembeli tanpa NPWP" data-testid="customer-nik" />
           </div>
           <div className="space-y-1">
             <Label htmlFor="ar-customer-address">Alamat</Label>
@@ -580,6 +624,7 @@ export function CustomerEditDialog({ customer, onClose, onSaved }) {
     name: customer.name || "",
     channel: customer.channel || "b2b",
     npwp: customer.npwp || "",
+    nik: customer.nik || "",
     address: customer.address || "",
     contact_person: customer.contact_person || "",
     phone: customer.phone || "",
@@ -635,6 +680,11 @@ export function CustomerEditDialog({ customer, onClose, onSaved }) {
             <Label htmlFor="ar-customer-edit-npwp">NPWP</Label>
             <Input id="ar-customer-edit-npwp" value={form.npwp} onChange={e => setForm(f => ({ ...f, npwp: e.target.value }))}
               placeholder="00.000.000.0-000.000" data-testid="customer-edit-npwp" />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="ar-customer-edit-nik">NIK (bila tanpa NPWP)</Label>
+            <Input id="ar-customer-edit-nik" inputMode="numeric" value={form.nik} onChange={e => setForm(f => ({ ...f, nik: e.target.value }))}
+              placeholder="16 digit — wajib untuk Faktur Pajak pembeli tanpa NPWP" data-testid="customer-edit-nik" />
           </div>
           <div className="space-y-1">
             <Label htmlFor="ar-customer-edit-address">Alamat</Label>
@@ -694,6 +744,7 @@ export function InvoiceEditDialog({ invoice, onClose, onSaved }) {
     })),
   });
   const [submitting, setSubmitting] = useState(false);
+  const ppnTerms = usePpnTerms(form.invoice_date);
 
   useEffect(() => {
     api.get("/public/outlets").then(r => setOutlets(r.data?.data || [])).catch(() => {});
@@ -706,11 +757,7 @@ export function InvoiceEditDialog({ invoice, onClose, onSaved }) {
   function updateLine(i, k, v) { setForm(f => ({ ...f, lines: f.lines.map((l, idx) => idx === i ? { ...l, [k]: v } : l) })); }
 
   const subtotal = form.lines.reduce((s, l) => s + (l.qty * l.unit_price - (l.discount || 0)), 0);
-  const taxAmt = form.lines.reduce((s, l) => {
-    if (!l.include_ppn) return s;
-    const dpp = l.qty * l.unit_price - (l.discount || 0);
-    return s + dpp * (l.ppn_rate || 0.12);
-  }, 0);
+  const taxAmt = estimatePpn(form.lines, ppnTerms);
   const total = subtotal + taxAmt;
 
   async function handleSubmit() {
@@ -829,7 +876,7 @@ export function InvoiceEditDialog({ invoice, onClose, onSaved }) {
                   { key: "total", label: "Total", numeric: true,
                     render: (ln) => {
                       const dpp = ln.qty * ln.unit_price - (ln.discount || 0);
-                      const ppn = ln.include_ppn ? dpp * (ln.ppn_rate || 0.12) : 0;
+                      const ppn = ln.include_ppn ? Math.round(dpp * ppnFactor(ppnTerms)) : 0;
                       return <span className="font-medium">{formatCurrency(dpp + ppn)}</span>;
                     } },
                 ]}
@@ -842,7 +889,7 @@ export function InvoiceEditDialog({ invoice, onClose, onSaved }) {
             </div>
             <div className="text-right tabular-nums text-sm space-y-1 pr-2" data-testid="invoice-edit-totals">
               <div className="text-muted-foreground">Subtotal: <span className="font-medium">{formatCurrency(subtotal)}</span></div>
-              <div className="text-muted-foreground">PPN: <span className="font-medium">{formatCurrency(taxAmt)}</span></div>
+              <div className="text-muted-foreground">{ppnLabel(ppnTerms)}: <span className="font-medium">{formatCurrency(taxAmt)}</span></div>
               <div className="font-bold text-base">Total: {formatCurrency(total)}</div>
             </div>
           </div>

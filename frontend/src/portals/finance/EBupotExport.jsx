@@ -1,6 +1,7 @@
 /**
- * e-Bupot PPh 23 Export Page — Sprint E Phase 3
- * Export PPh 23 withholding tax data in DJP e-Bupot CSV format.
+ * e-Bupot Unifikasi — PPh 23 & PPh 4 ayat (2) (P1-1; audit data 2026-12-12 L-14).
+ * Lembar kerja bukti potong per masa: identitas terpotong & kode objek pajak divalidasi; baris yang belum lengkap
+ * ditahan (tidak masuk berkas). Nomor rujukan bukti potong persisten. PPh 21/26 → e-Bupot 21 (Payroll).
  */
 import { useState, useEffect } from "react";
 import {
@@ -20,6 +21,13 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { toast } from "sonner";
 import api from "@/lib/api";
 import { formatCurrency } from "@/lib/format";
+import SimpleSelect from "@/components/shared/SimpleSelect";
+
+const WH_OPTIONS = [
+  { value: "", label: "PPh 23 & 4(2)" },
+  { value: "pph23", label: "PPh 23" },
+  { value: "pph42", label: "PPh 4(2)" },
+];
 
 const MONTHS = [
   "Januari", "Februari", "Maret", "April", "Mei", "Juni",
@@ -41,6 +49,7 @@ function getPeriodOptions() {
 
 export default function EBupotExport({ embedded = false }) {
   const [period, setPeriod] = useState(new Date().toISOString().slice(0, 7));
+  const [whType, setWhType] = useState("");
   const [preview, setPreview] = useState(null);
   const [exports, setExports] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -58,9 +67,9 @@ export default function EBupotExport({ embedded = false }) {
   const loadPreview = async () => {
     setLoading(true);
     try {
-      const res = await api.get("/ebupot/preview", { params: { period } });
+      const res = await api.get("/ebupot/preview", { params: { period, wh_type: whType || undefined } });
       setPreview(res.data.data);
-      toast.success(`Preview dimuat: ${res.data.data.row_count} transaksi`);
+      toast.success(`Preview dimuat: ${res.data.data.row_count} siap, ${res.data.data.skipped_count} ditahan`);
     } catch (err) {
       toast.error(err.response?.data?.errors?.[0]?.message || "Gagal memuat preview");
     } finally {
@@ -71,17 +80,18 @@ export default function EBupotExport({ embedded = false }) {
   const handleExport = async () => {
     setExporting(true);
     try {
-      const res = await api.post("/ebupot/export", { period });
+      const res = await api.post("/ebupot/export", { period, wh_type: whType || null });
       const job = res.data.data;
       // Download CSV
       const blob = new Blob([job.csv], { type: "text/csv;charset=utf-8;" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `eBupot_PPh23_${period}.csv`;
+      a.download = `eBupot_${whType || "pph23_pph42"}_${period}.csv`;
       a.click();
       URL.revokeObjectURL(url);
-      toast.success(`e-Bupot CSV diunduh: ${job.row_count} transaksi`);
+      toast.success(`e-Bupot CSV diunduh: ${job.row_count} bukti potong` +
+        (job.skipped?.length ? `, ${job.skipped.length} ditahan` : ""));
       loadExports();
     } catch (err) {
       toast.error(err.response?.data?.errors?.[0]?.message || "Gagal mengekspor");
@@ -97,16 +107,16 @@ export default function EBupotExport({ embedded = false }) {
     <div className="space-y-3 lg:space-y-4" data-testid="ebupot-export-page">
       <PageHeader
           icon={FileSpreadsheet}
-          title="e-Bupot PPh 23"
-          subtitle="Ekspor data pemotongan PPh 23 dalam format CSV DJP e-Bupot Unifikasi"
+          title="e-Bupot Unifikasi"
+          subtitle="Bukti potong PPh 23 & PPh 4(2) per masa pajak — lembar kerja untuk Coretax"
           className="mb-0 md:mb-0"
         />
 
       <Alert>
         <Info className="h-4 w-4" />
         <AlertDescription>
-          File CSV ini dapat diimpor langsung ke aplikasi <strong>DJP e-Bupot Unifikasi</strong>.
-          Pastikan NPWP perusahaan sudah dikonfigurasi di <strong>Admin → System Settings</strong>.
+          CSV ini adalah <strong>lembar kerja</strong> bukti potong (format impor BPPU Coretax belum diverifikasi).
+          NPWP pemotong & kode objek pajak diatur di <strong>Profil Pajak</strong> (tab PPN); PPh 21 lewat Payroll.
         </AlertDescription>
       </Alert>
 
@@ -132,6 +142,11 @@ export default function EBupotExport({ embedded = false }) {
                 </SelectContent>
               </Select>
             </div>
+            <div className="space-y-1">
+              <Label htmlFor="ebupot-wh-type">Jenis PPh</Label>
+              <SimpleSelect id="ebupot-wh-type" value={whType} onValueChange={(v) => { setWhType(v); setPreview(null); }}
+                options={WH_OPTIONS} className="w-44" testId="ebupot-wh-type" />
+            </div>
             <Button variant="outline" onClick={loadPreview} disabled={loading} data-testid="ebupot-preview-btn">
               {loading ? <RefreshCw className="animate-spin" /> : <Eye />}
               Preview
@@ -145,7 +160,7 @@ export default function EBupotExport({ embedded = false }) {
           {preview && (
             <div className="space-y-3" data-testid="ebupot-preview-summary">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <CompactStatCard size="sm" label="Total transaksi" value={preview.row_count} icon={Receipt} color="aurora-1" testId="ebupot-stat-rows" />
+                <CompactStatCard size="sm" label="Bukti potong siap" value={preview.row_count} icon={Receipt} color="aurora-1" testId="ebupot-stat-rows" />
                 <CompactStatCard size="sm" label="Total DPP" value={formatCurrency(preview.total_dpp)} icon={Wallet} color="aurora-3" testId="ebupot-stat-dpp" />
                 <CompactStatCard size="sm" label="Total PPh dipotong" value={formatCurrency(preview.total_pph)} icon={Scissors} color="aurora-5" testId="ebupot-stat-pph" />
               </div>
@@ -153,7 +168,7 @@ export default function EBupotExport({ embedded = false }) {
                 <Alert variant="destructive">
                   <AlertCircle className="h-4 w-4" />
                   <AlertDescription>
-                    {preview.warning_count} transaksi memiliki peringatan (NPWP kosong, dll).
+                    {preview.skipped_count > 0 && `${preview.skipped_count} transaksi DITAHAN (NPWP/NIK, nama, atau kode objek pajak belum ada) dan tidak masuk berkas. `}
                     Periksa kolom Status pada tabel preview di bawah.
                   </AlertDescription>
                 </Alert>
@@ -168,7 +183,7 @@ export default function EBupotExport({ embedded = false }) {
         <Card data-testid="ebupot-preview-card">
           <CardHeader>
             <div className="flex items-center justify-between gap-2">
-              <CardTitle>Preview data PPh 23 — {periodLabel}</CardTitle>
+              <CardTitle>Preview bukti potong — {periodLabel}</CardTitle>
               <Button size="sm" variant="outline" onClick={loadPreview} disabled={loading} data-testid="ebupot-preview-refresh">
                 <RefreshCw className={loading ? "animate-spin" : undefined} /> Muat ulang
               </Button>
@@ -180,27 +195,32 @@ export default function EBupotExport({ embedded = false }) {
               keyField="_idx"
               stickyHeader={false}
               rowTestIdPrefix="ebupot-preview-row"
-              empty={<EmptyState icon={FileSpreadsheet} title="Tidak ada transaksi" description="Tidak ada pemotongan PPh 23 pada masa pajak ini." />}
+              empty={<EmptyState icon={FileSpreadsheet} title="Tidak ada transaksi" description="Tidak ada pemotongan PPh 23/4(2) pada masa pajak ini." />}
               columns={[
-                { key: "_num", label: "#", render: (row) => <span className="text-xs text-muted-foreground">{row._idx + 1}</span> },
+                { key: "wh_type_label", label: "Jenis", render: (row) => <span className="text-xs">{row.wh_type_label}</span> },
                 { key: "nama_terpotong", label: "Vendor", primary: true, sortable: true,
                   render: (row) => <span className="text-sm font-medium">{row.nama_terpotong}</span> },
-                { key: "npwp_terpotong", label: "NPWP",
+                { key: "npwp_terpotong", label: "NPWP/NIK",
                   render: (row) => <span className="text-xs font-medium tabular-nums">{row.npwp_terpotong}</span> },
                 { key: "kode_objek", label: "Kode Objek",
                   render: (row) => <span className="text-xs">{row.kode_objek}</span> },
                 { key: "dpp", label: "DPP", numeric: true, sortable: true,
                   render: (row) => <span className="text-sm">{formatCurrency(row.dpp)}</span> },
                 { key: "tarif", label: "Tarif", numeric: true,
-                  render: (row) => <span className="text-sm">{row.tarif?.toFixed(1)}%</span> },
+                  render: (row) => <span className="text-sm">{row.tarif}%</span> },
+                { key: "tanggal", label: "Tanggal", render: (row) => <span className="text-xs">{row.tanggal}</span> },
                 { key: "pph_dipotong", label: "PPh Dipotong", numeric: true, sortable: true,
                   render: (row) => <span className="text-sm font-medium">{formatCurrency(row.pph_dipotong)}</span> },
-                { key: "bukti_potong_no", label: "Bukti Potong",
-                  render: (row) => <span className="text-xs font-medium tabular-nums">{row.bukti_potong_no}</span> },
+                { key: "bukti_potong_no", label: "Rujukan",
+                  render: (row) => <span className="text-xs font-medium tabular-nums">{row.bukti_potong_no || "—"}</span> },
                 { key: "status", label: "Status",
                   render: (row) => row.validation_issues?.length > 0 ? (
-                    <Badge variant="outline" className="bg-amber-500/10 text-amber-800 dark:text-amber-400 border-amber-500/20 text-xs gap-1">
-                      <AlertCircle className="h-3 w-3" />{row.validation_issues.length} peringatan
+                    <Badge variant="outline" title={row.validation_issues.join("; ")} className="bg-rose-500/10 text-rose-700 dark:text-rose-400 border-rose-500/20 text-xs gap-1">
+                      <AlertCircle className="h-3 w-3" />Ditahan
+                    </Badge>
+                  ) : row.warnings?.length > 0 ? (
+                    <Badge variant="outline" title={row.warnings.join("; ")} className="bg-amber-500/10 text-amber-800 dark:text-amber-400 border-amber-500/20 text-xs gap-1">
+                      <AlertCircle className="h-3 w-3" />Periksa
                     </Badge>
                   ) : (
                     <Badge variant="outline" className="bg-emerald-500/10 text-emerald-800 dark:text-emerald-400 border-emerald-500/20 text-xs gap-1">

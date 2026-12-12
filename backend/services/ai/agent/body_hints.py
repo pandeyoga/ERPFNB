@@ -59,6 +59,15 @@ BODY_HINTS: dict[str, str] = {
         ' "wh_type": "pph23|pph42|null",'
         ' "wh_subtype": "jasa", "wh_rate": 2, "wh_amount": 0, "wh_coa_id": ""} — wh_rate dalam PERSEN 0–100 (2 = 2%,'
         ' 0.5 = 0,5%); wh_amount 0 = dihitung otomatis; wh_coa_id kosong = akun Utang PPh dari Pemetaan Akun.'),
+    # ---- Pajak keluaran (P1-1) ----
+    "POST /api/tax/profile": (
+        '{"effective_from": "YYYY-MM-DD", "is_pkp": true, "npwp": "<16 digit>", "nitku": "<22 digit|kosong>",'
+        ' "pkp_name": "", "pkp_address": "", "ppn_rate": null, "dpp_method": "nilai_lain_11_12|harga_jual|null",'
+        ' "efaktur_format": "coretax_xml|efaktur_csv_legacy", "kop_map": {"pph23:jasa": "NN-NNN-NN"}, "note": ""}'
+        ' — satu versi Profil Pajak entitas berlaku mulai tanggal; non-PKP: is_pkp false (tanpa PPN/e-Faktur).'
+        ' Kosongkan ppn_rate/dpp_method agar memakai tabel bawaan per tanggal.'),
+    "POST /api/efaktur/tax-invoices/{tax_invoice_id}/nsfp": (
+        '{"nsfp": "<17 digit dari Coretax>", "approved_date": "YYYY-MM-DD"} — hanya faktur berstatus exported.'),
     # ---- Outlet ----
     "POST /api/outlet/daily-sales/draft": (
         '{"outlet_id": "", "sales_date": "YYYY-MM-DD", "transaction_count": 0, "service_charge": 0,'

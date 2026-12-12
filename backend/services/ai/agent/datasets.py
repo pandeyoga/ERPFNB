@@ -171,6 +171,13 @@ DATASETS: dict[str, Dataset] = {d.id: d for d in [
         "channel": F("channel", label="Channel"), "status": F("status"), "total_amount": F("total_amount", "num", "Total"),
         "paid_amount": F("paid_amount", "num", "Dibayar"), "outstanding": F("outstanding", "num", "Sisa"),
     }, "", "invoice_date", None),
+    # P1-1 (L-14): Faktur Pajak keluaran per invoice (rujukan FK, NSFP dari Coretax)
+    Dataset("tax_invoices", "Faktur Pajak keluaran", "tax_invoices", ["tax.efaktur.read"], {
+        "tanggal_faktur": F("tanggal_faktur", "date", "Tanggal faktur"), "doc_no": F("doc_no", label="Rujukan FK"),
+        "source_no": F("source_no", label="No. invoice"), "kode_transaksi": F("kode_transaksi", label="Kode transaksi"),
+        "dpp": F("dpp", "num", "DPP (harga jual)"), "dpp_nilai_lain": F("dpp_nilai_lain", "num", "DPP nilai lain"),
+        "ppn": F("ppn", "num", "PPN"), "status": F("status"), "nsfp": F("nsfp", label="NSFP"),
+    }, "", "tanggal_faktur", None),
     Dataset("petty_cash", "Kas kecil (petty cash)", "petty_cash_transactions", ["outlet.petty_cash.read", "outlet.daily_sales.read", "finance.cash.read"], {
         "txn_date": F("txn_date", "date", "Tanggal"), "doc_no": F("doc_no", label="No. dokumen"), "outlet_id": _o(),
         "type": F("type", label="Jenis (purchase/replenish/adjustment)"), "amount": F("amount", "num", "Nominal"),

@@ -51,6 +51,7 @@ const STATUS = {
   converted_to_po: ["Dikonversi ke PO", "accent"],
   posting: ["Posting", "info"],
   posted: ["Posted", "success"],
+  exported: ["Exported", "info"],   // Faktur Pajak sudah diekspor ke Coretax, menunggu NSFP
   paying: ["Proses Bayar", "info"],
   paid: ["Dibayar", "success"],
   settled: ["Lunas", "success"],

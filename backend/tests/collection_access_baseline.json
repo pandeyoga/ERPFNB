@@ -42,7 +42,6 @@
   "services/ai_finance/reconcile.py",
   "services/cash_position_service.py",
   "services/daily_briefing_service.py",
-  "services/ebupot_service.py",
   "services/executive_service.py",
   "services/owner_digest_service.py",
   "services/report_schedule_service.py"
@@ -120,9 +119,6 @@
   "services/owner_digest_service.py",
   "services/report_schedule_service.py",
   "services/reports_excel_sales_service.py"
- ],
- "efaktur_export_jobs": [
-  "routers/efaktur.py"
  ],
  "employee_advances": [
   "services/ai_audit/auditor.py",
@@ -322,8 +318,5 @@
  "wa_links": [
   "services/ai/automations.py",
   "services/ai/privacy.py"
- ],
- "withholding_transactions": [
-  "services/ebupot_service.py"
  ]
 }

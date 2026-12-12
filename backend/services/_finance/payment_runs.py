@@ -469,6 +469,7 @@ async def _post_run_jes(db, run_id: str, doc: dict, ba: dict, cr_coa_id: str, pa
                 gl_withholding_id=pay.get("wh_coa_id"),
                 journal_entry_id=None,
                 created_by=user["id"],
+                wh_date=payment_date, source_no=pay.get("doc_no"),
             ))
             reserved[pay["id"]] = rec["id"]
 

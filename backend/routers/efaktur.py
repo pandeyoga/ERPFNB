@@ -1,19 +1,21 @@
-"""e-Faktur / Coretax Export router — Sprint 1b.
+"""e-Faktur / Coretax router (P1-1; audit data 2026-12-12 L-14).
 
 Endpoints:
-  GET  /api/efaktur/company-tax-info       — company NPWP/PKP config
-  GET  /api/efaktur/preview                — preview dataset (keluaran/masukan) by period
-  POST /api/efaktur/export                 — create export job (CSV + XML)
-  GET  /api/efaktur/exports                — list export job history
-  GET  /api/efaktur/exports/{export_id}    — get export job detail with file content
+  GET  /api/efaktur/company-tax-info               — identitas pajak entitas (Profil Pajak)
+  GET  /api/efaktur/preview                        — pratinjau masa pajak (tanpa efek samping)
+  POST /api/efaktur/export                         — buat berkas impor (XML Coretax / CSV lama) + job ekspor
+  GET  /api/efaktur/exports                        — riwayat job ekspor (tanpa isi berkas)
+  GET  /api/efaktur/exports/{export_id}            — job ekspor + isi berkas (unduh ulang)
+  GET  /api/efaktur/tax-invoices                   — dokumen Faktur Pajak keluaran (rujukan FK, status, NSFP)
+  POST /api/efaktur/tax-invoices/{id}/nsfp         — catat NSFP dari Coretax → approved
+Entitas non-PKP → 409 ENTITY_NOT_PKP; Profil Pajak belum diatur → 409 TAX_PROFILE_MISSING.
 """
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
 
-from core.exceptions import ok_envelope, AuroraException
+from core.exceptions import ok_envelope, require_fields
 from core.security import current_user, require_perm
-from core.db import serialize
 from services import efaktur_service
 
 router = APIRouter(prefix="/api/efaktur", tags=["efaktur"])
@@ -21,9 +23,8 @@ router = APIRouter(prefix="/api/efaktur", tags=["efaktur"])
 
 @router.get("/company-tax-info")
 async def get_company_tax_info(user: dict = Depends(current_user)):
-    """Return company tax identity (NPWP, PKP name, address)."""
-    info = await efaktur_service.get_company_tax_info()
-    return ok_envelope(info)
+    """Identitas pajak entitas (NPWP, NITKU, nama PKP, alamat, status PKP)."""
+    return ok_envelope(await efaktur_service.get_company_tax_info())
 
 
 @router.get("/preview")
@@ -32,40 +33,17 @@ async def preview_dataset(
     job_type: str = Query("keluaran", description="keluaran | masukan | all"),
     user: dict = Depends(require_perm("tax.efaktur.read")),
 ):
-    """Preview faktur dataset without generating files or incrementing sequences.
-    
-    Returns:
-      - keluaran: [list of Faktur Keluaran]
-      - masukan: [list of Faktur Masukan]
-      - total_dpp, total_ppn, warning_count
-    """
-    result = await efaktur_service.preview_dataset(period, job_type)
-    return ok_envelope(result)
+    """Pratinjau tanpa membuat dokumen atau memakai nomor (keluaran, missing_faktur, digunggung, masukan)."""
+    return ok_envelope(await efaktur_service.preview_dataset(period, job_type))
 
 
 @router.post("/export")
-async def create_export_job(
-    payload: dict,
-    user: dict = Depends(require_perm("tax.efaktur.export")),
-):
-    """Create export job and generate CSV + XML files.
-    
-    Payload:
-      { period: "YYYY-MM", job_type: "keluaran" | "masukan" | "all" }
-    
-    Returns:
-      - job record with embedded file content (CSV/XML strings in 'files' dict)
-    """
-    period = payload.get("period")
-    if not period:
-        raise AuroraException('Period is required', code='MISSING_PERIOD', field='period')
-    
-    job_type = payload.get("job_type", "keluaran")
-    result = await efaktur_service.create_export_job(
-        period=period,
-        job_type=job_type,
-        user_id=user["id"],
-    )
+async def create_export_job(payload: dict, user: dict = Depends(require_perm("tax.efaktur.export"))):
+    """Buat berkas impor masa pajak. Payload: { period: "YYYY-MM", job_type: "keluaran" | "masukan" | "all" }."""
+    require_fields(payload, "period")
+    result = await efaktur_service.create_export_job(period=str(payload["period"]),
+                                                     job_type=payload.get("job_type") or "keluaran",
+                                                     user_id=user["id"])
     return ok_envelope(result)
 
 
@@ -76,27 +54,31 @@ async def list_export_jobs(
     per_page: int = Query(20, ge=1, le=100),
     user: dict = Depends(require_perm("tax.efaktur.read")),
 ):
-    """List export job history (without embedded file content)."""
+    """Riwayat job ekspor (tanpa isi berkas)."""
     items, meta = await efaktur_service.list_export_jobs(period, page, per_page)
     return ok_envelope({"items": items, "meta": meta})
 
 
 @router.get("/exports/{export_id}")
-async def get_export_job(
-    export_id: str,
+async def get_export_job(export_id: str, user: dict = Depends(require_perm("tax.efaktur.read"))):
+    """Satu job ekspor beserta isi berkasnya (`files`)."""
+    return ok_envelope(await efaktur_service.get_export_job(export_id))
+
+
+@router.get("/tax-invoices")
+async def list_tax_invoices(
+    period: Optional[str] = Query(None),
+    status: Optional[str] = Query(None, description="draft | exported | approved"),
+    page: int = Query(1, ge=1),
+    per_page: int = Query(50, ge=1, le=200),
     user: dict = Depends(require_perm("tax.efaktur.read")),
 ):
-    """Get single export job detail.
-    
-    Note: In production, file content should be stored in object storage.
-    For Sprint 1b, we regenerate files on-demand from stored job metadata.
-    """
-    from core.db import get_db
-    db = get_db()
-    job = await db.efaktur_export_jobs.find_one({"id": export_id})
-    if not job:
-        raise AuroraException('Export job not found', code='EXPORT_NOT_FOUND', field='export_id')
-    
-    # For now, return serialized job (files are stored as "<inline>" placeholder)
-    # In production, replace with signed URLs to object storage
-    return ok_envelope(serialize(job))
+    """Dokumen Faktur Pajak keluaran (satu per AR invoice ber-PPN)."""
+    items, meta = await efaktur_service.list_tax_invoices(period=period, status=status, page=page, per_page=per_page)
+    return ok_envelope({"items": items, "meta": meta})
+
+
+@router.post("/tax-invoices/{tax_invoice_id}/nsfp")
+async def record_nsfp(tax_invoice_id: str, payload: dict, user: dict = Depends(require_perm("tax.efaktur.export"))):
+    """Catat NSFP 17 digit yang diberikan Coretax. Payload: { nsfp: "<NSFP 17 digit>", approved_date?: "YYYY-MM-DD" }."""
+    return ok_envelope(await efaktur_service.record_nsfp(tax_invoice_id, payload, user=user))
