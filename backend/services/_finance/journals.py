@@ -251,3 +251,11 @@ async def assert_period_unlocked(period: str, *, action: str = "posting") -> Non
     """Convenience re-export used within finance package."""
     from services._period import assert_period_unlocked as _a
     await _a(period, action=action)
+
+
+async def live_journals_for_source(source_type: str, source_id: str) -> list[dict]:
+    """JE hidup (posted, belum dihapus/void) untuk satu dokumen sumber — bukti "efek uang sudah terjadi" bagi penyapu
+    klaim (services/claim_sweeper.py; audit data 2026-12-12 L-33 / R2-08). Termasuk JE yang sudah di-reverse."""
+    return [serialize(j) async for j in get_db().journal_entries.find(
+        {"source_type": source_type, "source_id": source_id, "deleted_at": None, "status": "posted"},
+        {"_id": 0, "id": 1, "doc_no": 1, "entry_date": 1, "created_at": 1, "created_by": 1, "posted_by": 1})]

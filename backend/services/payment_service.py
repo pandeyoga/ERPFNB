@@ -23,8 +23,9 @@ from core.audit import log as audit_log
 from core.claims import claim_transition
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, NotFoundError, ValidationError
+from core import outbox
 from core.tx import run_in_transaction, tx_active
-from services import approval_service, gl_mapping, journal_service, notification_service
+from services import approval_service, gl_mapping, journal_service
 from utils.number_series import next_doc_no
 
 logger = logging.getLogger("aurora.payment")
@@ -430,20 +431,9 @@ async def mark_paid(pay_id: str, payload: dict, *, user: dict) -> dict:
         await db.payment_requests.update_one({"id": pay_id, "status": "paying"}, {"$set": {"status": "approved"}})
         raise
 
-    # Setelah commit (best-effort, tidak diulang saat retry transaksi): notify creator ("your payment was paid")
-    try:
-        await notification_service.push(
-            user_id=doc.get("created_by") or user["id"],
-            type="done",
-            title=f"Payment paid: {doc['doc_no']}",
-            body=f"Rp {amount:,.0f}".replace(",", ".") + f" · ref {payment_ref or '-'}",
-            link=f"/finance/payments/{pay_id}",
-            source_type="payment_request", source_id=pay_id,
-        )
-    except Exception:  # noqa: BLE001
-        logger.exception("paid notif failed")
-
     after = await db.payment_requests.find_one({"id": pay_id})
+    # Setelah commit: notifikasi "payment paid" (outbox, dicatat di transaksi — L-33)
+    await outbox.flush([_paid_notice_key(pay_id, after.get("journal_entry_id"))])
     return await _enrich(serialize(after))
 
 
@@ -564,11 +554,22 @@ async def _post_payment_je_and_finish(db, doc, pay_id, payment_date, payment_ref
     }
     await db.payment_requests.update_one({"id": pay_id}, {"$set": update})
     # (AP on the linked GR was already settled in _finish_mark_paid, before the JE)
-    # (notifikasi dikirim mark_paid SETELAH transaksi commit)
 
     await audit_log(user_id=user["id"], entity_type="payment_request",
                     entity_id=pay_id, action="mark_paid",
                     after={"journal_entry_id": je["id"], "payment_ref": payment_ref})
+    # L-33 / P1-13: notifikasi "payment paid" ke pembuat dicatat ATOMIK bersama status paid (outbox); dikirim mark_paid
+    # setelah commit, atau job outbox_dispatch bila proses mati/galat
+    await outbox.enqueue("notification.push", {
+        "user_id": doc.get("created_by") or user["id"], "type": "done",
+        "title": f"Payment paid: {doc['doc_no']}",
+        "body": f"Rp {amount:,.0f}".replace(",", ".") + f" · ref {payment_ref or '-'}",
+        "link": f"/finance/payments/{pay_id}", "source_type": "payment_request", "source_id": pay_id,
+    }, key=_paid_notice_key(pay_id, je["id"]), source_type="payment_request", source_id=pay_id)
+
+
+def _paid_notice_key(pay_id: str, je_id: Optional[str]) -> str:
+    return f"payment_request:{pay_id}:paid:{je_id}"
 
 
 # ====================== UNPAID GR LIST (payable candidates) ======================

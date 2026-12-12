@@ -677,3 +677,19 @@ async def get_asset_register(outlet_id: Optional[str] = None, outlet_ids: Option
 async def asset_register_summary() -> dict:
     """Summary of all assets grouped by category."""
     return await get_asset_register()
+
+
+async def depreciation_register_summary() -> dict:
+    """Register penyusutan untuk rekonsiliasi GL (data_invariants, P1-9 / L-25; bandingkan E-02 audit_impact):
+    Σ penyusutan berjurnal, jumlah entri tanpa jurnal, dan sumber JE (`source_type`) yang dipakai posting penyusutan."""
+    total, with_je, without_je, amount_without_je = 0.0, 0, 0, 0.0
+    async for e in get_db().depreciation_entries.find({}, {"_id": 0, "dep_amount": 1, "je_id": 1}):
+        amt = float(e.get("dep_amount") or 0)
+        if e.get("je_id"):
+            with_je += 1
+            total += amt
+        else:
+            without_je += 1
+            amount_without_je += amt
+    return {"source_type": SOURCE_DEP, "amount_with_je": round(total, 2), "entries_with_je": with_je,
+            "entries_without_je": without_je, "amount_without_je": round(amount_without_je, 2)}

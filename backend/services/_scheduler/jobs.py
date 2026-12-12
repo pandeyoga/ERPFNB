@@ -52,6 +52,30 @@ async def job_recurring_journals() -> None:
         logger.info("recurring_journals: %s", res)
 
 
+async def job_outbox_dispatch() -> None:
+    """P1-13 / L-33: kirim efek samping transactional outbox yang jatuh tempo (at-least-once, retry backoff,
+    dead-letter → alarm). Lihat core/outbox.py."""
+    from core import outbox
+    res = await outbox.dispatch_due()
+    if res.get("pending") or res.get("dead"):
+        logger.warning("outbox_dispatch: %s", res)
+
+
+async def job_claim_sweeper() -> None:
+    """L-33 / R2-08: selesaikan/lepas/alarm dokumen yang macet di status antara klaim. Lihat services/claim_sweeper.py."""
+    from services.claim_sweeper import sweep
+    res = await sweep()
+    if res.get("finished") or res.get("released") or res.get("alerted"):
+        logger.warning("claim_sweeper: %s", {k: v for k, v in res.items() if k != "items"})
+
+
+async def job_data_invariants() -> None:
+    """P1-9 / L-25: rekonsiliasi harian subledger vs GL + TB/JE seimbang; gagal → alarm Finance Lead."""
+    from services.data_invariants import run_invariants
+    res = await run_invariants(trigger="schedule")
+    logger.info("data_invariants: %s (gagal: %s)", res["status"], res["failed"])
+
+
 async def job_data_retention() -> None:
     """AK6: satu job retensi untuk semua kebijakan di registri (`core/collections.py` RETENTION) — arsip log/audit/
     notifikasi/riwayat scheduler/sesi QA, hapus cache OCR & data AI sesuai `retention_days` kebijakan AI.
