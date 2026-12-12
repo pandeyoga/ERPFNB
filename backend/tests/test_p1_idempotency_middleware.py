@@ -274,7 +274,7 @@ def test_l09_client_error_does_not_lock_key(app, db):
         return r1, r2
 
     r1, r2 = run(go())
-    assert r1.status_code == 400 and r2.status_code == 200
+    assert 400 <= r1.status_code < 500 and r2.status_code == 200   # 422 model body (P1-10) atau 400 service
 
 
 def test_l09_same_key_other_user_is_independent(app, db):
