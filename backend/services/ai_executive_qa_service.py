@@ -25,6 +25,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Any, Optional
 
 from core.db import get_db
+from utils.mongo_regex import prefix_match
 
 logger = logging.getLogger("aurora.ai_exec_qa")
 
@@ -139,7 +140,7 @@ async def _tool_get_top_vendors(params: dict, *, user: dict) -> Any:
 
     match: dict = {"deleted_at": None, "status": "posted"}
     if month and re.match(r"\d{4}-\d{2}", str(month)):
-        match["receive_date"] = {"$regex": f"^{month}"}
+        match["receive_date"] = prefix_match(month)  # S-22
 
     pipeline = [
         {"$match": match},

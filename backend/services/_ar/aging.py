@@ -1,16 +1,18 @@
 """AR aging and reconciliation reports."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Optional
 
 from core.db import get_db, serialize
+from core.clock import today_local
+from utils.mongo_regex import prefix_match
 
 
 async def ar_aging() -> dict:
     """AR Aging report bucketed: Current, 1-30d, 31-60d, 61-90d, >90d."""
     db = get_db()
-    today = datetime.now(timezone.utc).date()
+    today = today_local()  # L-37: WIB
     buckets = {"current": 0, "1_30": 0, "31_60": 0, "61_90": 0, "over_90": 0}
     bucket_items: dict[str, list] = {k: [] for k in buckets}
     total_outstanding = 0.0
@@ -57,9 +59,9 @@ async def aging_report(as_of: Optional[str] = None, customer_id: Optional[str] =
         try:
             today = datetime.strptime(as_of, "%Y-%m-%d").date()
         except Exception:
-            today = datetime.now(timezone.utc).date()
+            today = today_local()  # L-37: WIB
     else:
-        today = datetime.now(timezone.utc).date()
+        today = today_local()  # L-37: WIB
 
     buckets = {"current": 0, "1_30": 0, "31_60": 0, "61_90": 0, "over_90": 0}
     bucket_labels = {"current": "Belum Jatuh Tempo", "1_30": "1-30 Hari", "31_60": "31-60 Hari", "61_90": "61-90 Hari", "over_90": ">90 Hari"}
@@ -145,7 +147,7 @@ async def reconciliation_report(period: str) -> dict:
 
     async def _sum_receipts_in_period(p: str) -> float:
         total = 0.0
-        async for rec in db.ar_receipts.find({"receipt_date": {"$regex": f"^{p}"}}):
+        async for rec in db.ar_receipts.find({"receipt_date": prefix_match(p)}):
             total += float(rec.get("amount", 0))
         return total
 

@@ -69,9 +69,10 @@ async def gl_net(coa_ids: list[str]) -> float:
     return round(sum(b["cumulative_dr"] - b["cumulative_cr"] for b in bal.values()), 2)
 
 
-async def unbalanced_journals(*, tolerance: float = 0.01, sample: int = 5) -> dict:
+async def unbalanced_journals(*, tolerance: float = 0.01, sample: int = 5, db=None) -> dict:
     """KTR-JE-SEIMBANG: jurnal posted yang Σ Dr baris ≠ Σ Cr baris atau kurang dari 2 baris (dipindai di Python agar
-    nilai string/None terbaca sama seperti `$convert` audit_impact, bukan diabaikan `$sum`)."""
+    nilai string/None terbaca sama seperti `$convert` audit_impact, bukan diabaikan `$sum`).
+    `db`: database lain (mis. hasil latihan pulih, P1-14 `backup_service.verify_database`); bawaan database aktif."""
     def num(v) -> float:
         try:
             return float(v or 0)
@@ -80,7 +81,7 @@ async def unbalanced_journals(*, tolerance: float = 0.01, sample: int = 5) -> di
     n = bad = 0
     diff_total = 0.0
     examples: list[str] = []
-    async for je in get_db().journal_entries.find({"deleted_at": None, "status": "posted"},
+    async for je in (db if db is not None else get_db()).journal_entries.find({"deleted_at": None, "status": "posted"},
                                                   {"_id": 0, "id": 1, "doc_no": 1, "lines.dr": 1, "lines.cr": 1}):
         n += 1
         lines = je.get("lines") or []

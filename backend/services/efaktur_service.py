@@ -31,6 +31,7 @@ from typing import Optional
 
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, NotFoundError, ValidationError, require_fields
+from utils.mongo_regex import prefix_match
 from models.efaktur import make_export_job
 from services import tax_profile_service as tps
 from services import tax_rules_id as rules
@@ -265,7 +266,7 @@ async def build_digunggung(period: str) -> list[dict]:
     """Penjualan toko ber-PPN (pedagang eceran) — rekap tanpa nomor/identitas pembeli; PPN tercatat vs hitung aturan."""
     rows = []
     async for sale in get_db().daily_sales.find({
-        "sales_date": {"$regex": f"^{period}"}, "status": "validated", "deleted_at": None,
+        "sales_date": prefix_match(period), "status": "validated", "deleted_at": None,
         # POS-02/FIN-18: restoran = PBJT daerah, bukan PPN — hanya outlet yang diatur sales_tax_type='ppn'.
         "tax_type": "ppn",
     }):
@@ -291,7 +292,7 @@ async def build_masukan_dataset(period: str) -> list[dict]:
     db = get_db()
     company = await get_company_tax_info()
     rows = []
-    async for gr in db.goods_receipts.find({"receive_date": {"$regex": f"^{period}"}, "status": "posted",
+    async for gr in db.goods_receipts.find({"receive_date": prefix_match(period), "status": "posted",
                                             "deleted_at": None}):
         subtotal = float(gr.get("subtotal", 0) or 0)
         tax_total = float(gr.get("tax_total", 0) or 0)

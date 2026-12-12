@@ -5,6 +5,8 @@ from typing import Optional
 from core.audit import log as audit_log
 from core.scope import outlet_condition, and_outlet_scope
 from core.db import get_db, serialize
+from core.clock import now_local
+from utils.mongo_regex import prefix_match
 from core.exceptions import ForbiddenError, NotFoundError, ValidationError
 from models.leave_request import LEAVE_TYPES, make_leave_request
 from services import approval_service
@@ -65,7 +67,7 @@ async def _used_leave_days(db, employee_id: str, leave_type: str, year: str,
         "leave_type": leave_type,
         "status": {"$in": ["submitted", "approved"]},
         "deleted_at": None,
-        "start_date": {"$regex": f"^{year}"},
+        "start_date": prefix_match(year),  # S-22: tahun dari start_date klien
     }
     if exclude_id:
         match["id"] = {"$ne": exclude_id}
@@ -87,7 +89,7 @@ async def _assert_within_quota(db, *, employee_id: str, leave_type: str,
     quota = LEAVE_QUOTAS.get(leave_type)
     if not quota:
         return  # untracked type → no quota ceiling
-    year = (start_date or "")[:4] or str(datetime.now(timezone.utc).year)
+    year = (start_date or "")[:4] or str(now_local().year)  # L-37: tahun WIB
     used = await _used_leave_days(db, employee_id, leave_type, year, exclude_id=exclude_id)
     remaining = quota - used
     if days_count > remaining:
@@ -185,7 +187,7 @@ async def list_leave_requests(
     if leave_type:
         q["leave_type"] = leave_type
     if period:
-        q["start_date"] = {"$regex": f"^{period}"}
+        q["start_date"] = prefix_match(period)  # S-22
 
     total = await db.leave_requests.count_documents(q)
     skip = (page - 1) * per_page
@@ -273,13 +275,13 @@ async def cancel_leave_request(leave_id: str, *, user_id: str) -> dict:
 async def get_leave_summary(employee_id: str) -> dict:
     """Get leave usage summary for an employee for the current year."""
     db = get_db()
-    year = str(datetime.now(timezone.utc).year)
+    year = str(now_local().year)  # L-37: tahun berjalan WIB, bukan UTC
     pipeline = [
         {"$match": {
             "employee_id": employee_id,
             "status": "approved",
             "deleted_at": None,
-            "start_date": {"$regex": f"^{year}"},
+            "start_date": prefix_match(year),
         }},
         {"$group": {
             "_id": "$leave_type",

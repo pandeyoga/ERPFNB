@@ -1,10 +1,11 @@
 """Accounts Payable aging report — sumber kanonik: ap_ledgers."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Optional
 
 from core.db import get_db
+from core.clock import today_local
 
 
 async def ap_aging(*, as_of: Optional[str] = None) -> dict:
@@ -19,9 +20,9 @@ async def ap_aging(*, as_of: Optional[str] = None) -> dict:
         try:
             today = datetime.strptime(as_of, "%Y-%m-%d").date()
         except Exception:  # noqa: BLE001
-            today = datetime.now(timezone.utc).date()
+            today = today_local()  # L-37: WIB
     else:
-        today = datetime.now(timezone.utc).date()
+        today = today_local()  # L-37: WIB
 
     bucket_keys = ["current", "d_30", "d_60", "d_90", "d_90p"]
     buckets: dict[str, float] = {k: 0.0 for k in bucket_keys}

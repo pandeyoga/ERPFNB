@@ -157,6 +157,9 @@ class TestPeriodCRUD:
             {"period": "2024-02", "status": "open"},
         ])
         mock_db.accounting_periods.find = MagicMock(return_value=mock_cursor)
+        # L-31: bulan yang belum ada dibuat lewat upsert dengan status implisit (periode tertutup terakhir dibaca dulu)
+        mock_db.accounting_periods.find_one = AsyncMock(return_value=None)
+        mock_db.accounting_periods.update_one = AsyncMock(return_value=MagicMock(upserted_id="x"))
 
         with patch("services._period.crud.get_db", return_value=mock_db):
             result = await list_periods()
@@ -209,7 +212,10 @@ class TestPeriodTransitions:
             return open_period
 
         mock_db.accounting_periods.find_one = AsyncMock(side_effect=_find_one)
-        mock_db.accounting_periods.update_one = AsyncMock(return_value=MagicMock(modified_count=1))
+        # L-31: transisi status atomik lewat core.claims.claim_transition (find_one_and_update bersyarat status)
+        mock_db.__getitem__ = MagicMock(return_value=mock_db.accounting_periods)
+        mock_db.accounting_periods.find_one_and_update = AsyncMock(
+            side_effect=lambda flt, upd, **k: {**open_period, **upd["$set"]})
 
         user = {"id": "admin-001", "email": "admin@fnbgroup.id", "name": "Admin"}
 
@@ -219,12 +225,15 @@ class TestPeriodTransitions:
                 with patch("services._period.transitions.closing_checks",
                            new=AsyncMock(return_value={"summary": {"blockers": []}, "checks": []})):
                     with patch("services._period.transitions.generate_tax_settlement_je",
-                               new=AsyncMock(return_value=None)):
+                               new=AsyncMock(return_value=None)), \
+                         patch("core.claims.get_db", return_value=mock_db), \
+                         patch("services._period.transitions.audit_log", new=AsyncMock()):
                         # close_period signature: close_period(period, *, user: dict, reason=None)
                         result = await close_period("2024-05", user=user, reason="Month end")
-                        mock_db.accounting_periods.update_one.assert_called()
-                        call_args = mock_db.accounting_periods.update_one.call_args
-                        assert call_args[0][1]["$set"]["status"] == "closed"
+                        mock_db.accounting_periods.find_one_and_update.assert_called()
+                        flt, upd = mock_db.accounting_periods.find_one_and_update.call_args[0][:2]
+                        assert flt["status"] == {"$in": ["open"]} and upd["$set"]["status"] == "closed"
+                        assert result["status"] == "closed"
 
 
 if __name__ == "__main__":

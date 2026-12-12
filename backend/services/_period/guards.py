@@ -5,18 +5,24 @@ from typing import Optional
 
 from core.db import get_db
 from core.exceptions import ValidationError
-from services._period._common import _valid_period
+from services._period._common import _valid_period, gap_reason, implicit_status
 
 
 async def is_period_locked(period: str) -> dict:
-    """Return {locked, closed, status, lock_reason, locked_at, locked_by}."""
+    """Return {locked, closed, status, lock_reason, locked_at, locked_by}.
+
+    Periode yang belum terdaftar: `closed` bila lebih lama dari periode tertutup terakhir (L-31, celah kunci), selain
+    itu `open`.
+    """
     db = get_db()
     p = await db.accounting_periods.find_one({"period": period})
     if not p:
+        status, last = await implicit_status(period, db) if _valid_period(period) else ("open", None)
         return {
-            "period": period, "status": "open",
-            "locked": False, "closed": False,
-            "lock_reason": None, "locked_at": None, "locked_by": None,
+            "period": period, "status": status,
+            "locked": False, "closed": status == "closed",
+            "lock_reason": gap_reason(last) if status == "closed" else None, "locked_at": None, "locked_by": None,
+            "registered": False,
         }
     status = p.get("status", "open")
     return {
@@ -58,10 +64,13 @@ async def assert_period_unlocked(period: str, *, allow_closed: bool = False, act
 
 
 def derive_period_from_date(date_str: Optional[str]) -> Optional[str]:
-    """Return YYYY-MM from a date-like string. None if invalid."""
+    """YYYY-MM periode bisnis dari tanggal/timestamp. None bila kosong.
+
+    L-37: timestamp ber-zona (UTC) dikonversi ke WIB dulu (`core.clock.period_of`) — `2026-11-30T18:00:00+00:00` =
+    1 Des WIB → `2026-12`, bukan `2026-11`. Teks yang tidak terbaca dikembalikan 7 karakter pertama (bukan None)
+    supaya `assert_period_unlocked` menolaknya (PERIOD_INVALID) alih-alih pemanggil melewati cek kunci periode.
+    """
     if not date_str:
         return None
-    try:
-        return str(date_str)[:7]
-    except Exception:  # noqa: BLE001
-        return None
+    from core.clock import period_of
+    return period_of(date_str) or str(date_str)[:7]

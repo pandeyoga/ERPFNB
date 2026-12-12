@@ -4,8 +4,6 @@ from datetime import datetime, timezone, timedelta
 from typing import List, Optional
 from motor.motor_asyncio import AsyncIOMotorDatabase
 import uuid
-import random
-import string
 
 from models.reward import (
     RewardCreate,
@@ -15,11 +13,16 @@ from models.reward import (
 )
 from services.loyalty_service import create_transaction
 from services.customer_service import get_customer_by_id
+from utils.codes import insert_with_unique_code, secure_code
+
+
+VOUCHER_CODE_LEN = 10
 
 
 def generate_voucher_code() -> str:
-    """Generate random voucher code."""
-    return "".join(random.choices(string.ascii_uppercase + string.digits, k=10))
+    """Kode voucher 10 karakter CSPRNG (≈ 50 bit; S-32 / R6-10 — dulu `random`). Unik: index
+    `redemptions_voucher_code_unique` + `insert_with_unique_code`."""
+    return secure_code(VOUCHER_CODE_LEN)
 
 
 async def create_reward(db: AsyncIOMotorDatabase, reward_data: RewardCreate) -> RewardInDB:
@@ -330,7 +333,8 @@ async def redeem_reward(
         if reward.stock is not None:
             await db.rewards.update_one({"id": reward_id}, {"$inc": {"stock": 1}})
         raise
-    await db.redemptions.insert_one(redemption_doc)
+    # S-32: kode voucher unik — tabrakan (sangat jarang) dibuat ulang, bukan 500 setelah poin terpotong
+    await insert_with_unique_code(db.redemptions, redemption_doc, "voucher_code", generate_voucher_code)
     
     return RedemptionResponse(**redemption_doc)
 

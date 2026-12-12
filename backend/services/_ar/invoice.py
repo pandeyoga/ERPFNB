@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import logging
-from core.clock import period_now as _biz_period, today_str as _biz_today  # SSOT-11: WIB business date
+from core.clock import TZ as _BIZ_TZ, period_now as _biz_period, today_str as _biz_today  # SSOT-11: WIB business date
 from datetime import datetime, timezone, timedelta
 from typing import Optional
 
@@ -15,7 +15,7 @@ logger = logging.getLogger("aurora.ar")
 
 async def _next_invoice_no() -> str:
     db = get_db()
-    year = datetime.now(timezone.utc).year
+    year = datetime.now(_BIZ_TZ).year  # L-37 / E-38: tahun WIB (31 Des 17:30Z = 1 Jan WIB → INV-<tahun baru>)
     key = f"AR_INV_SEQ_{year}"
     result = await db.system_settings.find_one_and_update(
         {"key": key},

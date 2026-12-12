@@ -443,6 +443,12 @@ async def ensure_indexes() -> None:
     await _unique_or_warn(db.loyalty_transactions, [("reference_type", 1), ("reference_id", 1)],
                           "loyalty_ref_unique", {"reference_id": {"$type": "string"}})
     await db.loyalty_transactions.create_index([("customer_id", 1), ("created_at", -1)])
+    # S-32 / R6-10: kode referral & voucher unik (CSPRNG; tabrakan dibuat ulang oleh utils.codes saat insert).
+    # Kode 4 karakter lama yang kembar → INDEX_FAILURES (tidak fatal); kode yang sudah dibagikan tidak diganti.
+    await _unique_or_warn(db.customers, [("referral_code", 1)], "customers_referral_code_unique",
+                          {"referral_code": {"$type": "string"}})
+    await _unique_or_warn(db.redemptions, [("voucher_code", 1)], "redemptions_voucher_code_unique",
+                          {"voucher_code": {"$type": "string"}})
     # POS-10: one live (non-reopened) daily close per outlet+day
     await _unique_or_warn(db.daily_close_records, [("outlet_id", 1), ("close_date", 1)],
                           "dc_outlet_date_closed_unique", {"status": "closed", "deleted_at": None})
