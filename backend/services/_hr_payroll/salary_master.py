@@ -5,7 +5,7 @@ import csv
 import uuid
 
 from core.audit import log as audit_log
-from core.scope import outlet_condition
+from core.scope import outlet_condition, and_outlet_scope
 from core.db import get_db, serialize
 from core.exceptions import NotFoundError, ValidationError
 from services.hr_constants import _calc_bpjs, _calc_pph21, _now, PTKP_BY_STATUS
@@ -102,9 +102,11 @@ async def set_salary_master(employee_id: str, payload: dict, *, user: dict) -> d
     return serialize(updated)
 
 
-async def list_salary_masters(outlet_id: str | None = None, per_page: int = 100) -> list:
+async def list_salary_masters(outlet_id: str | None = None, per_page: int = 100,
+                              outlet_ids: list[str] | None = None) -> list:
     db = get_db()
-    emp_filter: dict = {"deleted_at": None, "status": {"$in": PAYROLL_EMPLOYEE_STATUSES}}
+    emp_filter: dict = and_outlet_scope({"deleted_at": None, "status": {"$in": PAYROLL_EMPLOYEE_STATUSES}},
+                                        outlet_ids)  # lingkup pembaca (S-09)
     if outlet_condition(outlet_id) is not None:  # konteks brand/toko (core/scope.py)
         emp_filter["outlet_id"] = outlet_condition(outlet_id)
     emps = await db.employees.find(emp_filter).sort("full_name", 1).to_list(per_page)

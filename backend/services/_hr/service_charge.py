@@ -5,8 +5,10 @@ Auto-extracted from former monolithic hr_service.py for maintainability.
 import uuid
 from typing import Optional
 
+from pymongo.errors import DuplicateKeyError
+
 from core.audit import log as audit_log
-from core.scope import outlet_condition
+from core.scope import outlet_condition, and_outlet_scope
 from core.db import get_db, serialize
 from core.exceptions import (
     ConflictError, NotFoundError, ValidationError,
@@ -15,14 +17,17 @@ from services import journal_service
 from services.hr_constants import _now, _today, _period_now
 from services._hr.lb_fund import _lb_ledger_add
 
+# Status yang masih boleh dihitung ulang (sebelum posting) — dipakai CAS di calculate_service_charge
+RECALCULABLE = ("calculated", "approved")
+
 
 async def list_service_charge(
     *, period: Optional[str] = None, outlet_id: Optional[str] = None,
     status: Optional[str] = None,
-    page: int = 1, per_page: int = 20,
+    page: int = 1, per_page: int = 20, outlet_ids: Optional[list[str]] = None,
 ):
     db = get_db()
-    q: dict = {"deleted_at": None}
+    q: dict = and_outlet_scope({"deleted_at": None}, outlet_ids)  # lingkup pembaca (S-09)
     if period:
         q["period"] = period
     if outlet_condition(outlet_id) is not None:  # konteks brand/toko (core/scope.py)
@@ -157,10 +162,16 @@ async def calculate_service_charge(payload: dict, *, user: dict) -> dict:
         "policy_scope": ((policy or {}).get("scope_type"), (policy or {}).get("scope_id"))
             if policy else None,
     }
+    # Audit data 2026-12-12 L-07 / E-13 / R4-07: hitung bersamaan dulu membuat dokumen kembar (find lalu insert; index
+    # unik memakai status yang tak pernah ditulis). Sekarang: hitung ulang = update ber-CAS status (dokumen yang sudah
+    # posting/posted tak bisa ditimpa), dokumen baru dijaga index unik `sc_period_outlet_live_unique` (core/db.py).
     if existing:
         if existing["status"] in ("posted", "posting"):
             raise ConflictError("Period sudah posted; tidak bisa di-recalculate")
-        await db.service_charge_periods.update_one({"id": existing["id"]}, {"$set": common})
+        res = await db.service_charge_periods.update_one(
+            {"id": existing["id"], "status": {"$in": list(RECALCULABLE)}, "deleted_at": None}, {"$set": common})
+        if not res.matched_count:
+            raise ConflictError("Service charge periode ini sedang diproses pengguna lain — muat ulang halaman")
         sc_id = existing["id"]
     else:
         doc = {
@@ -173,7 +184,10 @@ async def calculate_service_charge(payload: dict, *, user: dict) -> dict:
             "created_at": _now(), "deleted_at": None,
             "created_by": user["id"],
         }
-        await db.service_charge_periods.insert_one(doc)
+        try:
+            await db.service_charge_periods.insert_one(doc)
+        except DuplicateKeyError:
+            raise ConflictError("Service charge periode & toko ini sedang dihitung pengguna lain — muat ulang halaman")
         sc_id = doc["id"]
     await audit_log(user_id=user["id"], entity_type="service_charge",
                     entity_id=sc_id, action="calculate",

@@ -165,6 +165,7 @@ def test_legacy_kdo_bdo_orders_migration_is_idempotent(db):
 # ── B7: lowongan (produsen: CMS) → form karier publik → lamaran ──────────────────────────────────────────────
 def test_job_application_keeps_listing_title(db):
     from routers._admin_cms.uploads import JobListingCreate, create_job_listing
+    from models.public_forms import PublicJobApplicationIn   # P0-14: body divalidasi skema daftar-putih
     from routers.public_content import apply_for_job, get_public_jobs
 
     async def go():
@@ -173,11 +174,12 @@ def test_job_application_keeps_listing_title(db):
             title="Barista", department="Operations", location="Jakarta", description="Membuat kopi"), user=user))["data"]
         public = (await get_public_jobs(department=None, job_type=None, limit=100))["data"]   # halaman Karier
         assert [j["id"] for j in public] == [created["id"]]
-        res = (await apply_for_job({"job_id": public[0]["id"], "name": "Citra", "email": "citra@contoh.com"}))["data"]
+        res = (await apply_for_job(PublicJobApplicationIn(job_id=public[0]["id"], name="Citra",
+                                                          email="citra@contoh.com")))["data"]
         app = await db.job_applications.find_one({"id": res["id"]})
         assert app["job_id"] == created["id"]
         assert app["job_title"] == "Barista"
-        general = (await apply_for_job({"name": "Dodi", "email": "dodi@contoh.com"}))["data"]
+        general = (await apply_for_job(PublicJobApplicationIn(name="Dodi", email="dodi@contoh.com")))["data"]
         assert (await db.job_applications.find_one({"id": general["id"]}))["job_title"] == "General Application"
 
     run(go())

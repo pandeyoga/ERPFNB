@@ -184,6 +184,10 @@ async def update_user(user_id: str, payload: UserUpdateIn, user: dict = Depends(
     )
     await audit_log(user_id=user["id"], entity_type="user", entity_id=user_id,
                     action="update", before=serialize(before), after=serialize(after))
+    if "status" in patch and patch["status"] != "active":
+        # S-12 / R3-02: nonaktif lewat dialog Edit = sama dengan DELETE — cabut sesi (refresh token) juga
+        from services.auth_service import revoke_all_refresh_tokens
+        await revoke_all_refresh_tokens(user_id)
     return ok_envelope(serialize(after))
 
 

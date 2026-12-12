@@ -103,11 +103,10 @@ export default function Reservation() {
       const res = await fetch("/api/public/reservations", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        // DP, sumber, member & brand ditetapkan server (P0-14: form publik daftar-putih, models/public_forms.py)
         body: JSON.stringify({
           ...form,
           pax: parseInt(form.pax),
-          deposit_amount: 0,
-          deposit_status: "none",
         }),
       });
       const data = await res.json();

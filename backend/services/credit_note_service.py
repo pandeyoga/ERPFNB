@@ -14,6 +14,10 @@ Persetujuan memakai aturan voucher Kas & Bank (K6): nominal > ambang (`VOUCHER_A
 butuh `finance.voucher.approve_high`, di bawahnya `finance.voucher.approve`; dokumen masuk Pusat Persetujuan.
 Saldo invoice/hutang diklaim atomik sebelum jurnal (gagal jurnal → klaim dikembalikan). Batal (void) dokumen terposting =
 jurnal pembalik + saldo & stok dikembalikan, tidak menghapus.
+
+Transisi status memakai klaim atomik `core/claims.py` (audit data 2026-12-12 L-05 / E-10 / R4-03): approve/post/void
+bersamaan (klik ganda, dua penyetuju) → hanya satu yang menjalankan efek (saldo, stok, jurnal), sisanya 409.
+Status antara: `posting` (draft/submitted → posted) dan `voiding` (posted → void).
 """
 from __future__ import annotations
 
@@ -24,6 +28,7 @@ from typing import Optional
 from pymongo import ReturnDocument
 
 from core.audit import log as audit_log
+from core.claims import claim_transition, claimed
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from services import cash_bank_service as cb
@@ -35,7 +40,8 @@ KINDS = {
     "sales_refund": {"series": "RFD", "label": "Refund penjualan"},
 }
 SETTLEMENTS = {"offset": "Potong tagihan", "refund": "Refund tunai/transfer"}
-_OPEN = ("draft", "submitted", "posted")          # dokumen yang masih "memakan" saldo sumber
+# dokumen yang masih "memakan" saldo sumber (termasuk status antara klaim posting/voiding)
+_OPEN = ("draft", "submitted", "posting", "posted", "voiding")
 _AR_OK = ("sent", "partial", "overdue", "paid", "credited")
 _SOURCE = "credit_note"
 
@@ -248,9 +254,9 @@ async def create_note(payload: dict, *, user: dict) -> dict:
                     after={"doc_no": doc["doc_no"], "kind": kind, "total": doc["total"]})
     if payload.get("post_now"):
         await cb._assert_can_approve(user, doc["total"])
-        return await _post(doc["id"], user=user)
+        return await _post(doc["id"], user=user, from_status="draft")
     if payload.get("submit", True):
-        await db.credit_notes.update_one({"id": doc["id"]}, {"$set": {"status": "submitted", "submitted_at": _now()}})
+        await claim_transition("credit_notes", doc["id"], "draft", "submitted", set_fields={"submitted_at": _now()})
     return serialize(await db.credit_notes.find_one({"id": doc["id"]}, {"_id": 0}))
 
 
@@ -367,61 +373,62 @@ async def _stock_out(n: dict, *, user: dict) -> list[str]:
     return [m["id"] for m in movs]
 
 
-async def _post(nid: str, *, user: dict) -> dict:
+async def _post(nid: str, *, user: dict, from_status, note: Optional[str] = None) -> dict:
+    """Klaim `from_status` → `posting` lalu efek (saldo sumber, stok retur, jurnal) → `posted`.
+
+    Hanya pemenang klaim yang menyentuh saldo/stok/jurnal (L-05). Efek gagal → saldo & stok dikembalikan dan status
+    kembali ke asal (oleh `claimed`)."""
     from services._journal._common import _post_journal
     db = get_db()
-    n = await _get(nid)
-    lines = await _journal_lines(n)        # akun belum dipetakan → gagal sebelum saldo disentuh
-    await _claim(n, +1)
-    mov_ids: list[str] = []
-    try:
-        mov_ids = await _stock_out(n, user=user)
-        je = await _post_journal(entry_date=n["date"],
-                                 description=f"{KINDS[n['kind']]['label']} {n['doc_no']} — {n['reason'][:80]}",
-                                 source_type=_SOURCE, source_id=n["id"], lines=lines, user_id=user["id"],
-                                 dim_outlet=n.get("outlet_id"))
-    except Exception:
-        await _claim(n, -1)
-        if mov_ids:
-            await db.inventory_movements.delete_many({"id": {"$in": mov_ids}})
-        raise
-    await db.credit_notes.update_one({"id": nid}, {"$set": {
-        "status": "posted", "journal_entry_id": je.get("id"), "journal_doc_no": je.get("doc_no"),
-        "movement_ids": mov_ids, "approved_by": user["id"], "approved_at": _now(), "updated_at": _now()}})
+    done: dict = {}
+    async with claimed("credit_notes", nid, from_status, "posting", "posted", done_fields=done,
+                       message="Nota sedang/sudah diproses pengguna lain — muat ulang halaman") as n:
+        lines = await _journal_lines(n)    # akun belum dipetakan → gagal sebelum saldo disentuh
+        await _claim(n, +1)
+        mov_ids: list[str] = []
+        try:
+            mov_ids = await _stock_out(n, user=user)
+            je = await _post_journal(entry_date=n["date"],
+                                     description=f"{KINDS[n['kind']]['label']} {n['doc_no']} — {n['reason'][:80]}",
+                                     source_type=_SOURCE, source_id=n["id"], lines=lines, user_id=user["id"],
+                                     dim_outlet=n.get("outlet_id"))
+        except BaseException:
+            await _claim(n, -1)
+            if mov_ids:
+                await db.inventory_movements.delete_many({"id": {"$in": mov_ids}})
+            raise
+        done.update({"journal_entry_id": je.get("id"), "journal_doc_no": je.get("doc_no"), "movement_ids": mov_ids,
+                     "approved_by": user["id"], "approved_at": _now(), **({"approval_note": note} if note else {})})
     await audit_log(user_id=user["id"], entity_type="credit_note", entity_id=nid, action="post",
-                    after={"journal": je.get("doc_no")})
+                    after={"journal": done.get("journal_doc_no")})
     return serialize(await db.credit_notes.find_one({"id": nid}, {"_id": 0}))
 
 
 async def submit_note(nid: str, *, user: dict) -> dict:
     n = await _get(nid)
     if n["status"] != "draft":
-        raise ValidationError(f"Hanya draft yang bisa diajukan (sekarang {n['status']})")
-    await get_db().credit_notes.update_one({"id": nid}, {"$set": {"status": "submitted", "submitted_at": _now(),
-                                                                  "updated_at": _now()}})
+        raise ConflictError(f"Hanya draft yang bisa diajukan (sekarang {n['status']})")
+    await claim_transition("credit_notes", nid, "draft", "submitted", set_fields={"submitted_at": _now()})
     return serialize(await get_db().credit_notes.find_one({"id": nid}, {"_id": 0}))
 
 
 async def approve_note(nid: str, *, user: dict, note: Optional[str] = None) -> dict:
     n = await _get(nid)
     if n["status"] not in ("submitted", "draft"):
-        raise ValidationError(f"Nota berstatus {n['status']} tidak bisa disetujui")
+        raise ConflictError(f"Nota berstatus {n['status']} tidak bisa disetujui")
     await cb._assert_can_approve(user, n["total"])
-    res = await _post(nid, user=user)
-    if note:
-        await get_db().credit_notes.update_one({"id": nid}, {"$set": {"approval_note": note}})
-    return res
+    return await _post(nid, user=user, from_status=("submitted", "draft"), note=note)
 
 
 async def reject_note(nid: str, *, user: dict, reason: Optional[str]) -> dict:
     n = await _get(nid)
     if n["status"] != "submitted":
-        raise ValidationError(f"Hanya nota yang menunggu persetujuan bisa ditolak (sekarang {n['status']})")
+        raise ConflictError(f"Hanya nota yang menunggu persetujuan bisa ditolak (sekarang {n['status']})")
     if not (reason or "").strip():
         raise ValidationError("Alasan penolakan wajib diisi", field="reason")
     await cb._assert_can_approve(user, n["total"])
-    await get_db().credit_notes.update_one({"id": nid}, {"$set": {
-        "status": "rejected", "rejected_by": user["id"], "rejection_reason": reason.strip(), "updated_at": _now()}})
+    await claim_transition("credit_notes", nid, "submitted", "rejected",
+                           set_fields={"rejected_by": user["id"], "rejection_reason": reason.strip()})
     return serialize(await get_db().credit_notes.find_one({"id": nid}, {"_id": 0}))
 
 
@@ -429,26 +436,33 @@ async def void_note(nid: str, *, user: dict, reason: Optional[str]) -> dict:
     db = get_db()
     n = await _get(nid)
     if n["status"] in ("void", "rejected"):
-        raise ValidationError(f"Nota sudah {n['status']}")
+        raise ConflictError(f"Nota sudah {n['status']}")
     if not (reason or "").strip():
         raise ValidationError("Alasan pembatalan wajib diisi", field="reason")
-    rev_id = None
-    if n["status"] == "posted":
+    base = {"void_reason": reason.strip(), "voided_by": user["id"]}
+    if n["status"] in ("posted", "posting", "voiding"):
         await cb._assert_can_approve(user, n["total"])
-        from services._finance.journals import reverse_journal
-        if n.get("journal_entry_id"):
-            rev = await reverse_journal(n["journal_entry_id"], user=user, reason=f"Batal {n['doc_no']}: {reason}",
-                                        allow_sources=(_SOURCE,))
-            rev_id = rev.get("id")
-        await _claim(n, -1)
-        if n.get("movement_ids"):
-            await db.inventory_movements.update_many({"id": {"$in": n["movement_ids"]}},
-                                                     {"$set": {"deleted_at": _now()}})
-    elif n["created_by"] != user["id"]:
-        await cb._assert_can_approve(user, n["total"])
-    await db.credit_notes.update_one({"id": nid}, {"$set": {
-        "status": "void", "void_reason": reason.strip(), "voided_by": user["id"], "reversal_je_id": rev_id,
-        "updated_at": _now()}})
+        done: dict = {**base}
+        # Klaim posted → voiding: pembalik jurnal & pengembalian saldo/stok hanya sekali (L-05)
+        async with claimed("credit_notes", nid, "posted", "voiding", "void", done_fields=done,
+                           message="Nota sedang/sudah diproses pengguna lain — muat ulang halaman") as cur:
+            rev_id = None
+            from services._finance.journals import reverse_journal
+            if cur.get("journal_entry_id"):
+                rev = await reverse_journal(cur["journal_entry_id"], user=user, reason=f"Batal {cur['doc_no']}: {reason}",
+                                            allow_sources=(_SOURCE,))
+                rev_id = rev.get("id")
+            await _claim(cur, -1)
+            if cur.get("movement_ids"):
+                await db.inventory_movements.update_many({"id": {"$in": cur["movement_ids"]}},
+                                                         {"$set": {"deleted_at": _now()}})
+            done["reversal_je_id"] = rev_id
+    else:
+        if n["created_by"] != user["id"]:
+            await cb._assert_can_approve(user, n["total"])
+        await claim_transition("credit_notes", nid, ("draft", "submitted"), "void",
+                               set_fields={**base, "reversal_je_id": None},
+                               message="Nota sedang/sudah diproses pengguna lain — muat ulang halaman")
     return serialize(await db.credit_notes.find_one({"id": nid}, {"_id": 0}))
 
 

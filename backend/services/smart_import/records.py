@@ -19,6 +19,8 @@ from typing import Any, Optional
 
 from core.db import get_db
 from core.exceptions import ValidationError
+from pymongo.errors import DuplicateKeyError
+from utils.invoice_no import AP_ACTIVE_STATUSES, normalize_invoice_no
 
 from . import mapping as mp
 from .parsing import clean_text, is_blank, parse_date, parse_number
@@ -277,8 +279,11 @@ async def preview(b: dict, ex: dict, user: dict) -> dict:
                 o, _, _ = refs["outlet"].match(r["outlet"], threshold=0.7)
                 oid = (o or {}).get("id")
             st = "galat" if issues else "siap"
-            if p and r.get("invoice_no") and not issues:
+            if p and normalize_invoice_no(r.get("invoice_no")) and not issues:
                 q = {"invoice_no": r["invoice_no"], "deleted_at": None, ("vendor_id" if kind == "vendor" else "customer_id"): p["id"]}
+                if kind == "vendor":  # L-12: bandingkan nomor ternormalisasi (varian huruf/spasi/tanda baca)
+                    q = {"invoice_no_norm": normalize_invoice_no(r["invoice_no"]), "vendor_id": p["id"],
+                         "status": {"$in": AP_ACTIVE_STATUSES}, "deleted_at": None}
                 if await coll.find_one(q, {"_id": 1}):
                     st, issues = "duplikat", ["invoice sudah ada"]
             out.append({**r, "status": st, "keterangan": "; ".join(issues), "party_id": (p or {}).get("id"),
@@ -506,17 +511,23 @@ async def _commit_opening_party(b: dict, rows: list[dict], user: dict) -> dict:
     d = _opening_date(opts)
     ok = [r for r in rows if r["status"] == "siap"]
     ids = []
+    done: list[dict] = []
     for r in ok:
         inv_date = r.get("date") or d
         due = r.get("due_date") or inv_date
         amt = round(float(r["amount"]), 2)
         if ap:
             doc = {"id": str(uuid.uuid4()), "vendor_id": r["party_id"], "gr_id": None, "outlet_id": r.get("outlet_id"),
-                   "invoice_no": r.get("invoice_no"), "invoice_date": inv_date, "period": inv_date[:7], "due_date": due, "amount": amt,
+                   "invoice_no": r.get("invoice_no"), **({"invoice_no_norm": normalize_invoice_no(r.get("invoice_no"))}
+                                                          if normalize_invoice_no(r.get("invoice_no")) else {}),
+                   "invoice_date": inv_date, "period": inv_date[:7], "due_date": due, "amount": amt,
                    "balance": amt, "currency": "IDR", "status": "open", "payments": [], "description": "Saldo awal (impor)",
                    "opening": True, "import_batch_id": b["id"], "posted_at": _now(), "created_at": _now(), "updated_at": _now(),
                    "deleted_at": None, "created_by": user["id"]}
-            await db.ap_ledgers.insert_one(doc)
+            try:
+                await db.ap_ledgers.insert_one(doc)
+            except DuplicateKeyError:  # invoice kembar dalam satu berkas / balapan (L-12): lewati, bukan 500
+                continue
         else:
             doc = {"id": str(uuid.uuid4()), "invoice_no": r.get("invoice_no") or f"OB-{uuid.uuid4().hex[:6].upper()}", "customer_id": r["party_id"],
                    "customer_name": r.get("party_name"), "channel": "b2b", "invoice_date": inv_date, "due_date": due, "period": inv_date[:7],
@@ -526,6 +537,8 @@ async def _commit_opening_party(b: dict, rows: list[dict], user: dict) -> dict:
                    "created_at": _now(), "updated_at": _now(), "deleted_at": None, "created_by": user["id"]}
             await db.ar_invoices.insert_one(doc)
         ids.append(doc["id"])
+        done.append(r)
+    ok = done  # baris yang dilewati (invoice kembar) tidak ikut jurnal saldo awal
     total = round(sum(float(r["amount"]) for r in ok), 2)
     jes = []
     if ok and opts.get("post_gl", True):

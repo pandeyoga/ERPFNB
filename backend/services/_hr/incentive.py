@@ -5,8 +5,11 @@ Auto-extracted from former monolithic hr_service.py for maintainability.
 import uuid
 from typing import Optional
 
+from pymongo.errors import DuplicateKeyError
+
 from core.audit import log as audit_log
 from core.db import get_db, serialize
+from core.scope import and_outlet_scope
 from core.exceptions import (
     ConflictError, NotFoundError, ValidationError,
 )
@@ -52,9 +55,10 @@ async def create_scheme(payload: dict, *, user: dict) -> dict:
 
 
 async def list_runs(*, scheme_id: Optional[str] = None, period: Optional[str] = None,
-                     status: Optional[str] = None, page: int = 1, per_page: int = 20):
+                     status: Optional[str] = None, page: int = 1, per_page: int = 20,
+                     outlet_ids: Optional[list[str]] = None):
     db = get_db()
-    q: dict = {"deleted_at": None}
+    q: dict = and_outlet_scope({"deleted_at": None}, outlet_ids)  # lingkup pembaca (S-09)
     if scheme_id:
         q["scheme_id"] = scheme_id
     if period:
@@ -198,10 +202,15 @@ async def calculate_incentive(payload: dict, *, user: dict) -> dict:
         "updated_at": _now(),
         "notes": payload.get("notes"),
     }
+    # Audit data 2026-12-12 L-07 (insentif): sama dengan service charge — hitung ulang ber-CAS status, dokumen baru
+    # dijaga index unik `inc_scheme_period_outlet_live_unique` (core/db.py); hitung bersamaan → 409, bukan run kembar.
     if existing:
         if existing["status"] in ("posted", "posting"):
             raise ConflictError("Run sudah posted; tidak bisa di-recalculate")
-        await db.incentive_runs.update_one({"id": existing["id"]}, {"$set": common})
+        res = await db.incentive_runs.update_one(
+            {"id": existing["id"], "status": {"$in": ["calculated", "approved"]}, "deleted_at": None}, {"$set": common})
+        if not res.matched_count:
+            raise ConflictError("Insentif periode ini sedang diproses pengguna lain — muat ulang halaman")
         run_id = existing["id"]
     else:
         doc_no = f"INC-{period}-{(scheme.get('code') or 'GEN')}"
@@ -214,7 +223,10 @@ async def calculate_incentive(payload: dict, *, user: dict) -> dict:
             "created_at": _now(), "deleted_at": None,
             "created_by": user["id"],
         }
-        await db.incentive_runs.insert_one(doc)
+        try:
+            await db.incentive_runs.insert_one(doc)
+        except DuplicateKeyError:
+            raise ConflictError("Insentif skema & periode ini sedang dihitung pengguna lain — muat ulang halaman")
         run_id = doc["id"]
     await audit_log(user_id=user["id"], entity_type="incentive_run",
                     entity_id=run_id, action="calculate",

@@ -1,0 +1,136 @@
+{
+ "core/logging_config.py#116": {
+  "colls": [
+   "log_entries"
+  ],
+  "alasan": "DBLogSink default collection_name='log_entries' (satu-satunya pemakai)"
+ },
+ "routers/data_management.py#375": {
+  "colls": [
+   "<ANY>"
+  ],
+  "alasan": "impor admin: koleksi dari nama berkas unggahan"
+ },
+ "routers/data_management.py#376": {
+  "colls": [
+   "<ANY>"
+  ],
+  "alasan": "impor admin"
+ },
+ "routers/data_management.py#386": {
+  "colls": [
+   "<ANY>"
+  ],
+  "alasan": "impor admin (merge, bulk upsert)"
+ },
+ "routers/data_management.py#529": {
+  "colls": [
+   "<ANY>"
+  ],
+  "alasan": "hapus massal ALL: semua koleksi non-PROTECTED"
+ },
+ "routers/data_management.py#539": {
+  "colls": [
+   "<ANY>"
+  ],
+  "alasan": "hapus massal per kategori (CATEGORIES)"
+ },
+ "routers/master.py#255": {
+  "colls": [
+   "bank_accounts",
+   "brands",
+   "categories",
+   "chart_of_accounts",
+   "employees",
+   "groups",
+   "items",
+   "number_series",
+   "outlets",
+   "payment_methods",
+   "regions",
+   "tax_codes",
+   "vendors"
+  ],
+  "alasan": "ENTITY_CONFIG master (13 entitas)"
+ },
+ "routers/master.py#271": {
+  "colls": [
+   "bank_accounts",
+   "brands",
+   "categories",
+   "chart_of_accounts",
+   "employees",
+   "groups",
+   "items",
+   "number_series",
+   "outlets",
+   "payment_methods",
+   "regions",
+   "tax_codes",
+   "vendors"
+  ],
+  "alasan": "ENTITY_CONFIG master (13 entitas)"
+ },
+ "routers/master.py#203": {
+  "colls": [
+   "bank_accounts",
+   "brands",
+   "categories",
+   "chart_of_accounts",
+   "employees",
+   "groups",
+   "items",
+   "number_series",
+   "outlets",
+   "payment_methods",
+   "regions",
+   "tax_codes",
+   "vendors"
+  ],
+  "alasan": "ENTITY_CONFIG master (13 entitas)"
+ },
+ "services/archival_service.py#127": {
+  "colls": [
+   "ai_automation_runs",
+   "ai_files",
+   "ai_qa_sessions",
+   "ai_runs",
+   "ai_sessions",
+   "audit_log",
+   "log_entries",
+   "notifications",
+   "ocr_receipt_cache",
+   "scheduler_runs",
+   "wa_messages"
+  ],
+  "alasan": "hapus sumber setelah arsip (koleksi dari registri RETENTION)"
+ },
+ "services/archival_service.py#134": {
+  "colls": [
+   "ai_automation_runs",
+   "ai_files",
+   "ai_qa_sessions",
+   "ai_runs",
+   "ai_sessions",
+   "audit_log",
+   "log_entries",
+   "notifications",
+   "ocr_receipt_cache",
+   "scheduler_runs",
+   "wa_messages"
+  ],
+  "alasan": "hapus sumber (retensi action=delete)"
+ },
+ "services/backup_service.py#554": {
+  "colls": [
+   "<ANY>"
+  ],
+  "alasan": "restore backup: semua koleksi dalam arsip"
+ },
+ "services/backup_service.py#561": {
+  "colls": [
+   "<ANY>"
+  ],
+  "alasan": "restore backup"
+ }
+}

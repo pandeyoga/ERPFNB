@@ -84,14 +84,20 @@ async def get_me() -> dict:
 
 
 async def set_webhook(webhook_url: str) -> dict:
+    """Daftarkan webhook + `secret_token` (S-12 / R3-12): Telegram mengirim header X-Telegram-Bot-Api-Secret-Token yang
+    diperiksa `routers/telegram.py`. Tanpa TELEGRAM_WEBHOOK_SECRET pendaftaran ditolak (webhook akan selalu 403)."""
     token = await _token()
     if not token:
         return {"ok": False, "reason": "not_configured"}
+    secret = ((await get_setting("TELEGRAM_WEBHOOK_SECRET", default="")) or "").strip()
+    if not secret:
+        return {"ok": False, "reason": "webhook_secret_missing",
+                "description": "Isi TELEGRAM_WEBHOOK_SECRET (Admin → Integrations) sebelum memasang webhook"}
     url = f"{_API_BASE}/bot{token}/setWebhook"
     try:
         timeout = aiohttp.ClientTimeout(total=10)
         async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.post(url, json={"url": webhook_url}) as resp:
+            async with session.post(url, json={"url": webhook_url, "secret_token": secret}) as resp:
                 return await resp.json()
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "reason": str(e)}

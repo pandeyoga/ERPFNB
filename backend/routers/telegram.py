@@ -5,11 +5,14 @@ Processes incoming Telegram updates. Currently supports:
   - /help  — short help text
   - /digest — if user is registered, dispatch digest now
 """
+import hmac
 import logging
 from fastapi import APIRouter, Body, Header
 
-from core.exceptions import ok_envelope
+from core.exceptions import ForbiddenError, ok_envelope
 from core.db import get_db
+from core.runtime_config import get_setting
+from core.security import load_active_user
 from services import telegram_service, owner_digest_service
 
 logger = logging.getLogger("aurora.telegram.webhook")
@@ -20,12 +23,19 @@ router = APIRouter(prefix="/api/telegram", tags=["telegram"])
 @router.post("/webhook")
 async def webhook(payload: dict = Body(...),
                    x_telegram_bot_api_secret_token: str | None = Header(None)):
-    """Telegram webhook endpoint. Always returns 200 to avoid retry storms."""
-    import os as _os
-    expected = _os.environ.get("TELEGRAM_WEBHOOK_SECRET")
-    if expected and x_telegram_bot_api_secret_token != expected:  # SEC-14
+    """Telegram webhook endpoint.
+
+    S-12 / R3-12 (audit data 2026-12-12): rahasia webhook WAJIB. Tanpa `TELEGRAM_WEBHOOK_SECRET` (Admin → Integrations
+    atau env) semua update ditolak 403 — dulu opsional, sehingga siapa pun bisa memicu `/digest`. Rahasia didaftarkan
+    ke Telegram oleh `telegram_service.set_webhook` (parameter `secret_token`).
+    """
+    expected = (await get_setting("TELEGRAM_WEBHOOK_SECRET") or "").strip()
+    if not expected:
+        logger.warning("telegram webhook rejected: TELEGRAM_WEBHOOK_SECRET belum diatur")
+        raise ForbiddenError("Webhook Telegram belum dikonfigurasi (TELEGRAM_WEBHOOK_SECRET)")
+    if not hmac.compare_digest(str(x_telegram_bot_api_secret_token or ""), expected):  # SEC-14
         logger.warning("telegram webhook rejected: bad secret token")
-        return ok_envelope({"ignored": True})
+        raise ForbiddenError("Token webhook Telegram salah")
     parsed = telegram_service.parse_webhook_update(payload)
     if not parsed:
         return ok_envelope({"ignored": True})
@@ -64,9 +74,13 @@ async def webhook(payload: dict = Body(...),
                 "❌ Anda belum terdaftar. Buka aplikasi FnB ERP → Owner → Digest Settings, lalu masukkan chat_id ini.",
             )
         else:
-            user = await db.users.find_one({"id": sub["user_id"]})
-            if user:
+            # S-12 / R3-02: hanya pengguna AKTIF yang masih memegang izin digest
+            user = await load_active_user(sub.get("user_id"))
+            perms = set((user or {}).get("permissions") or [])
+            if user and ("*" in perms or "owner.digest.manage" in perms):
                 await owner_digest_service.send_digest_to_user(user)
+            else:
+                await telegram_service.send_message(chat_id, "❌ Akun Anda tidak lagi punya akses digest. Hubungi admin.")
     else:
         # Friendly default
         await telegram_service.send_message(

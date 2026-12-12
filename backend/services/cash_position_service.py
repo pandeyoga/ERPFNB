@@ -58,7 +58,9 @@ async def _scope_or(outlet_ids: Optional[list[str]], brand_ids: Optional[list[st
 async def list_accounts(
     *, account_type: Optional[str] = None, outlet_id: Optional[str] = None,
     brand_id: Optional[str] = None, active: Optional[bool] = True,
+    scope_outlet_ids: Optional[list[str]] = None,
 ) -> list[dict]:
+    """`scope_outlet_ids` = lingkup toko pembaca (None = Group): rekening pusat & toko lain tidak ikut (S-09)."""
     db = get_db()
     q: dict = {"deleted_at": None}
     if account_type:
@@ -66,6 +68,8 @@ async def list_accounts(
     ors = await _scope_or([outlet_id] if outlet_id else None, [brand_id] if brand_id else None)
     if ors:
         q["$or"] = ors
+    if scope_outlet_ids is not None:
+        q["outlet_id"] = {"$in": list(scope_outlet_ids)}
     if active is not None:
         q["is_active"] = active
     # B13 fix: asyncio.gather untuk load accounts + outlets + brands secara paralel
@@ -265,13 +269,16 @@ async def list_history(account_id: str, *, days: int = 30) -> list[dict]:
 async def compute_position(
     *, outlet_ids: Optional[list[str]] = None,
     brand_ids: Optional[list[str]] = None,
+    scope_outlet_ids: Optional[list[str]] = None,
 ) -> dict:
-    """Net liquid cash + breakdown by type, with optional scope filters."""
+    """Net liquid cash + breakdown by type, with optional scope filters (`scope_outlet_ids` = lingkup pembaca)."""
     db = get_db()
     q: dict = {"deleted_at": None, "is_active": True}
     ors = await _scope_or(outlet_ids, brand_ids)
     if ors:
         q["$or"] = ors
+    if scope_outlet_ids is not None:
+        q["outlet_id"] = {"$in": list(scope_outlet_ids)}
     accounts = await db.cash_accounts.find(q).to_list(None)
 
     # B2 fix: pre-load all unique outlet IDs to avoid N+1 in loop below

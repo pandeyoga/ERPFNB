@@ -49,7 +49,9 @@ jobs:
           tests/test_ai_knowledge.py tests/test_ai_automations.py tests/test_ai_quality.py tests/test_ai_action_coverage.py
           tests/test_ai_reconcile.py tests/test_ai_auditor_more.py tests/test_ai_domain.py tests/test_smart_import_records.py
           tests/test_scheduler_lock.py tests/test_seed_production.py tests/test_home.py tests/test_self_service.py tests/test_cash_bank.py tests/test_gl_mapping_admin.py tests/test_credit_notes.py tests/test_recurring_recon_rules.py
-          tests/test_collection_registry.py tests/test_contract_approvals_anomaly.py tests/test_contract_domain_reads.py tests/test_contract_vendor_pricing.py tests/test_contract_cms_schedule.py tests/test_schema_diagnose.py tests/test_db_indexes.py tests/test_retention.py tests/test_backup_restore.py
+          tests/test_collection_registry.py tests/test_contract_approvals_anomaly.py tests/test_contract_domain_reads.py tests/test_contract_vendor_pricing.py tests/test_contract_cms_schedule.py tests/test_schema_diagnose.py tests/test_db_indexes.py tests/test_retention.py tests/test_backup_restore.py tests/test_audit_impact.py tests/test_claims.py
+          tests/test_audit_gates.py tests/audit_regression
+          tests/test_vendor_invoice_unique.py tests/test_data_management_hold.py tests/test_file_serving_security.py tests/test_audit_redaction.py tests/test_public_forms_and_bot_channels.py tests/test_money_claims.py tests/test_money_idempotency.py tests/test_p0_coa_mapping.py tests/test_p0_fixed_asset_gl.py tests/test_p0_ar_write_off.py tests/test_p0_tax_withholding.py tests/test_tx.py tests/test_tx_goods_receipt.py tests/test_scope_authz.py tests/test_tx_money_flows.py
 
   audit:
     name: Audit UI, tour & navigasi

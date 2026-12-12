@@ -10,7 +10,6 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from fastapi.staticfiles import StaticFiles
 from pymongo.errors import DuplicateKeyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -79,12 +78,20 @@ async def lifespan(_: FastAPI):
         from utils.number_series import ensure_dedicated_series
         await migrate_employee_salary_to_master()
         await ensure_dedicated_series()
-        from services.data_migrations import customer_identity_keys, legacy_seed_field_names, unify_journal_schema
+        from services.data_migrations import (customer_identity_keys, legacy_seed_field_names, unify_journal_schema,
+                                              withholding_rate_units)
         await unify_journal_schema()
         await customer_identity_keys()
         await legacy_seed_field_names()
+        await withholding_rate_units()
     except Exception:  # noqa: BLE001
         logger.exception("salary_migration_failed")
+
+    try:  # P0-2 (S-02): hash/rahasia di entri audit lama → $unset (idempoten)
+        from services.data_migrations import redact_audit_log_secrets
+        await redact_audit_log_secrets()
+    except Exception:  # noqa: BLE001
+        logger.exception("audit_log_redaction_migration_failed")
 
     from services.ai.agent import executor as _ai_executor
     _ai_executor.set_app(app)  # agen menjalankan aksi lewat API ini sendiri (in-process)
@@ -339,10 +346,11 @@ app.include_router(admin_menu.router)      # E-Menu: Admin CMS for menu manageme
 app.include_router(public_menu.router)     # E-Menu: Public menu viewing per brand
 app.include_router(tour_analytics.router)  # Help & Tour: analytics event tracking + admin summary
 
-# Mount static files for uploaded images
+# P0-1 (audit data 2026-12-12, S-01/S-05): folder upload TIDAK di-mount statis. Lampiran privat hanya lewat
+# /api/uploads/{id} (login + cek akses); alias lama /uploads/... hanya untuk aset publik (routers/files.py).
 from core.config import settings as _up_settings  # B6/SSOT-09
 os.makedirs(_up_settings.upload_dir, exist_ok=True)  # clone baru: folder uploads tidak ada di git
-app.mount("/uploads", StaticFiles(directory=_up_settings.upload_dir), name="uploads")
+app.include_router(files_router.legacy_router)
 
 
 @app.get("/api/health")

@@ -1,4 +1,16 @@
-"""AR receipt (payment) recording."""
+"""AR receipt (payment) recording.
+
+Audit data 2026-12-12:
+- P0-15 / L-09 (R4-18): `record_receipt(..., idempotency_key=...)` — retry/klik ganda dengan kunci yang sama
+  (header `Idempotency-Key` atau body `idempotency_key`/`client_request_id`) = satu receipt, satu jurnal.
+- L-32 / E-29 (R4-02): dua receipt parsial bersamaan dulu sama-sama lolos klaim `$inc`, lalu masing-masing menimpa
+  `paid_amount`/`outstanding` dengan snapshot klaimnya sendiri → salah satu pembayaran "hilang" dari invoice
+  (lost update) walau jurnalnya ada. Sekarang nominal HANYA diubah lewat `$inc` atomik; status `paid`/`partial`
+  diturunkan dari `outstanding` terkini dengan update bersyarat.
+- L-20: potong saldo invoice → jurnal → receipt → status invoice = SATU transaksi (core/tx.py). Replica set: galat atau
+  proses mati di tengah → saldo invoice utuh, tanpa receipt/JE. Catatan idempotensi (`core/idempotency.run_once`)
+  tetap DI LUAR transaksi: dibuat sebelum, dihapus bila transaksi gagal, ditandai selesai sesudah commit.
+"""
 from __future__ import annotations
 
 import logging
@@ -6,6 +18,7 @@ from core.clock import period_now as _biz_period, today_str as _biz_today  # SSO
 from datetime import datetime, timezone
 
 from core.db import get_db, serialize
+from core.tx import run_in_transaction, tx_active
 from models.ar import make_ar_receipt
 
 logger = logging.getLogger("aurora.ar")
@@ -19,6 +32,31 @@ async def record_receipt(
     reference: str | None = None,
     bank_account_id: str | None = None,
     notes: str | None = None,
+    *,
+    user_id: str,
+    idempotency_key: str | None = None,
+) -> dict:
+    from core import idempotency
+    params = {"invoice_id": invoice_id, "receipt_date": receipt_date, "amount": amount,
+              "payment_method": payment_method, "reference": reference, "bank_account_id": bank_account_id,
+              "notes": notes}
+    return await idempotency.run_once(
+        "ar_receipt.create", idempotency.key_from({"idempotency_key": idempotency_key}), user_id=user_id,
+        payload=params, run=lambda: _record_receipt(**params, user_id=user_id), load=_load_receipt)
+
+
+async def _load_receipt(receipt_id: str) -> dict:
+    return serialize(await get_db().ar_receipts.find_one({"id": receipt_id}, {"_id": 0}) or {"id": receipt_id})
+
+
+async def _record_receipt(
+    invoice_id: str,
+    receipt_date: str | None,
+    amount: float,
+    payment_method: str,
+    reference: str | None,
+    bank_account_id: str | None,
+    notes: str | None,
     *,
     user_id: str,
 ) -> dict:
@@ -56,20 +94,8 @@ async def record_receipt(
         from services import gl_mapping
         bank_coa_id = await gl_mapping.resolve("bank_default")
 
-    # FIN-01: claim the amount on the invoice atomically BEFORE posting. Concurrent receipts
-    # (double click, retry, bank feed) can no longer each read the same `outstanding` and post N JEs.
     from pymongo import ReturnDocument
     now = datetime.now(timezone.utc).isoformat()
-    claimed = await db.ar_invoices.find_one_and_update(
-        {"id": invoice_id, "deleted_at": None, "status": {"$in": ["sent", "partial", "overdue"]},
-         "outstanding": {"$gte": round(amount - 0.01, 2)}},
-        {"$inc": {"paid_amount": amount, "outstanding": -amount}, "$set": {"updated_at": now}},
-        return_document=ReturnDocument.AFTER,
-    )
-    if not claimed:
-        from core.exceptions import ConflictError
-        raise ConflictError("Saldo invoice berubah (pembayaran lain sedang/sudah diproses) — muat ulang data")
-
     receipt = make_ar_receipt(
         invoice_id=invoice_id,
         receipt_date=receipt_date,
@@ -81,32 +107,54 @@ async def record_receipt(
         notes=notes,
         created_by=user_id,
     )
-    try:
-        # P0-05: idempotency key = receipt id (event), not invoice id. JE failure aborts.
-        je = await journal_service._post_journal(
-            entry_date=receipt_date,
-            description=f"Receipt {invoice['invoice_no']} from {invoice.get('customer_name', '')}",
-            source_type="ar_receipt",
-            source_id=receipt["id"],
-            lines=[
-                {"coa_id": bank_coa_id, "dr": amount, "cr": 0.0, "memo": f"Receipt {invoice['invoice_no']}"},
-                {"coa_id": ar_coa_id, "dr": 0.0, "cr": amount, "memo": f"Clear AR {invoice['invoice_no']}"},
-            ],
-            user_id=user_id,
-        )
-    except Exception:
-        await db.ar_invoices.update_one({"id": invoice_id},
-                                        {"$inc": {"paid_amount": -amount, "outstanding": amount}})
-        raise
-    receipt["je_id"] = je["id"]
-    await db.ar_receipts.insert_one(receipt)
 
-    new_outstanding = round(float(claimed.get("outstanding", 0)), 2)
-    new_status = "paid" if new_outstanding <= 0.01 else "partial"
-    await db.ar_invoices.update_one(
-        {"id": invoice_id},
-        {"$set": {"paid_amount": round(float(claimed.get("paid_amount", 0)), 2),
-                  "outstanding": max(0.0, new_outstanding), "status": new_status, "updated_at": now},
-         "$push": {"receipts": receipt["id"]}}
-    )
+    async def _write() -> None:
+        # FIN-01: claim the amount on the invoice atomically BEFORE posting. Concurrent receipts
+        # (double click, retry, bank feed) can no longer each read the same `outstanding` and post N JEs.
+        # (Saldo = uang: `$inc` bersyarat ini ikut transaksi — receipt bersamaan bentrok WriteConflict lalu diulang
+        # dengan saldo terkini; proses mati sebelum commit tidak meninggalkan saldo terpotong tanpa receipt/JE.)
+        claimed = await db.ar_invoices.find_one_and_update(
+            {"id": invoice_id, "deleted_at": None, "status": {"$in": ["sent", "partial", "overdue"]},
+             "outstanding": {"$gte": round(amount - 0.01, 2)}},
+            {"$inc": {"paid_amount": amount, "outstanding": -amount}, "$set": {"updated_at": now}},
+            return_document=ReturnDocument.AFTER,
+        )
+        if not claimed:
+            from core.exceptions import ConflictError
+            raise ConflictError("Saldo invoice berubah (pembayaran lain sedang/sudah diproses) — muat ulang data")
+        try:
+            # P0-05: idempotency key = receipt id (event), not invoice id. JE failure aborts.
+            je = await journal_service._post_journal(
+                entry_date=receipt_date,
+                description=f"Receipt {invoice['invoice_no']} from {invoice.get('customer_name', '')}",
+                source_type="ar_receipt",
+                source_id=receipt["id"],
+                lines=[
+                    {"coa_id": bank_coa_id, "dr": amount, "cr": 0.0, "memo": f"Receipt {invoice['invoice_no']}"},
+                    {"coa_id": ar_coa_id, "dr": 0.0, "cr": amount, "memo": f"Clear AR {invoice['invoice_no']}"},
+                ],
+                user_id=user_id,
+            )
+        except Exception:
+            if tx_active():
+                raise  # transaksi dibatalkan utuh oleh run_in_transaction — kompensasi tidak perlu
+            await db.ar_invoices.update_one({"id": invoice_id},
+                                            {"$inc": {"paid_amount": -amount, "outstanding": amount}})
+            raise
+        receipt["je_id"] = je["id"]
+        receipt.pop("_id", None)  # percobaan ulang transaksi: _id dari insert yang dibatalkan tidak dipakai lagi
+        await db.ar_receipts.insert_one(receipt)
+
+        # L-32: JANGAN $set paid_amount/outstanding dari snapshot `claimed` — receipt lain yang berjalan bersamaan
+        # sudah meng-$inc nilai itu dan akan tertimpa. Status diturunkan dari nilai TERKINI dengan update bersyarat.
+        await db.ar_invoices.update_one({"id": invoice_id},
+                                        {"$set": {"updated_at": now}, "$push": {"receipts": receipt["id"]}})
+        await db.ar_invoices.update_one(
+            {"id": invoice_id, "outstanding": {"$lte": 0.01}, "status": {"$in": ["sent", "partial", "overdue"]}},
+            {"$set": {"status": "paid", "outstanding": 0.0, "updated_at": now}})
+        await db.ar_invoices.update_one(
+            {"id": invoice_id, "outstanding": {"$gt": 0.01}, "status": {"$in": ["sent", "overdue"]}},
+            {"$set": {"status": "partial", "updated_at": now}})
+
+    await run_in_transaction(_write)
     return serialize(receipt)

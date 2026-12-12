@@ -4,7 +4,9 @@ from core.clock import period_now as _biz_period, today_str as _biz_today  # SSO
 from datetime import datetime, timezone
 from typing import Optional
 
+from core import idempotency
 from core.audit import log as audit_log
+from core.claims import claimed
 from core.db import get_db, serialize
 from pymongo.errors import DuplicateKeyError
 
@@ -451,7 +453,19 @@ async def petty_cash_pending_count(outlet_id: str) -> int:
         {"outlet_id": outlet_id, "deleted_at": None, "status": {"$in": list(PETTY_CASH_PENDING_STATUSES)}})
 
 
+async def _load_petty_cash(txn_id: str) -> dict:
+    return serialize(await get_db().petty_cash_transactions.find_one({"id": txn_id}, {"_id": 0}))
+
+
 async def add_petty_cash(payload: dict, *, user: dict) -> dict:
+    """Catat transaksi kas kecil. Idempoten per `Idempotency-Key`/`idempotency_key` (audit P0-15 / L-09): POST
+    yang diulang dengan kunci sama mengembalikan transaksi pertama, tidak membuat baris kedua."""
+    return await idempotency.run_once("petty_cash.create", idempotency.key_from(payload), user_id=user["id"],
+                                      payload=payload, run=lambda: _add_petty_cash(payload, user=user),
+                                      load=_load_petty_cash)
+
+
+async def _add_petty_cash(payload: dict, *, user: dict) -> dict:
     from core.exceptions import require_fields
     require_fields(payload, "outlet_id")
     db = get_db()
@@ -521,6 +535,8 @@ async def approve_petty_cash(id_: str, *, user: dict) -> dict:
     doc = await db.petty_cash_transactions.find_one({"id": id_, "deleted_at": None})
     if not doc:
         raise NotFoundError("Petty cash")
+    if doc.get("status") in ("approving", "posted"):
+        raise ConflictError(f"Transaksi sudah/sedang disetujui (status {doc.get('status')})")
     if doc.get("status") != "pending_approval":
         raise ValidationError(f"Status saat ini: {doc.get('status')}")
     if doc.get("created_by") == user["id"]:
@@ -528,18 +544,13 @@ async def approve_petty_cash(id_: str, *, user: dict) -> dict:
     if doc["type"] == "adjustment" and doc.get("direction") == "out":
         if await petty_cash_balance(doc["outlet_id"]) < float(doc["amount"]):
             raise ValidationError("Saldo petty cash tidak cukup untuk penyesuaian keluar")
-    res = await db.petty_cash_transactions.update_one(
-        {"id": id_, "status": "pending_approval"}, {"$set": {"status": "approving"}})
-    if not res.modified_count:
-        raise ValidationError("Transaksi sedang diproses")
-    try:
+    # Klaim atomik pending_approval → approving → posted (core/claims): setujui ganda/bersamaan = 1 jurnal, sisanya 409
+    # (dulu 400 "sedang diproses"; audit 2026-12-12 P0-7 / L-06).
+    done: dict = {"approved_by": user["id"]}
+    async with claimed("petty_cash_transactions", id_, "pending_approval", "approving", "posted", done_fields=done,
+                       message="Transaksi kas kecil sedang/sudah disetujui pengguna lain — muat ulang halaman"):
         je = await journal_service.post_for_petty_cash(doc, user_id=user["id"])
-    except Exception:
-        await db.petty_cash_transactions.update_one({"id": id_}, {"$set": {"status": "pending_approval"}})
-        raise
-    await db.petty_cash_transactions.update_one({"id": id_}, {"$set": {
-        "status": "posted", "approved_by": user["id"], "approved_at": _now(),
-        "journal_entry_id": je["id"] if je else None, "updated_at": _now()}})
+        done.update({"approved_at": _now(), "journal_entry_id": je["id"] if je else None})
     new_bal = await petty_cash_balance(doc["outlet_id"])
     await db.petty_cash_transactions.update_one({"id": id_}, {"$set": {"balance_after": new_bal}})
     await audit_log(user_id=user["id"], entity_type="petty_cash", entity_id=id_, action="approve")
@@ -566,7 +577,18 @@ async def list_urgent_purchases(
     return [serialize(d) for d in items], {"page": page, "per_page": per_page, "total": total}
 
 
+async def _load_urgent_purchase(up_id: str) -> dict:
+    return serialize(await get_db().urgent_purchases.find_one({"id": up_id}, {"_id": 0}))
+
+
 async def create_urgent_purchase(payload: dict, *, user: dict) -> dict:
+    """Buat urgent purchase. Idempoten per `Idempotency-Key`/`idempotency_key` (audit P0-15 / L-09)."""
+    return await idempotency.run_once("urgent_purchase.create", idempotency.key_from(payload), user_id=user["id"],
+                                      payload=payload, run=lambda: _create_urgent_purchase(payload, user=user),
+                                      load=_load_urgent_purchase)
+
+
+async def _create_urgent_purchase(payload: dict, *, user: dict) -> dict:
     from core.exceptions import require_fields
     require_fields(payload, "outlet_id")
     db = get_db()
@@ -638,12 +660,17 @@ async def create_urgent_purchase(payload: dict, *, user: dict) -> dict:
 
 
 async def approve_urgent_purchase(id_: str, *, user: dict) -> dict:
+    """Setujui urgent purchase → jurnal + (bila dibayar kas kecil) satu baris kas kecil.
+
+    Audit data 2026-12-12 L-06 / E-11 / R4-04: dulu status dicek di memori lalu jurnal & baris kas kecil ditulis
+    tanpa klaim → 5 approve bersamaan = 5 baris kas kecil. Sekarang klaim atomik `submitted → approving → approved`
+    (`core/claims.claimed`); efek hanya untuk pemenang, gagal → kembali `submitted`. Index `pc_ref_unique` = lapis DB."""
     db = get_db()
     up = await db.urgent_purchases.find_one({"id": id_, "deleted_at": None})
     if not up:
         raise NotFoundError("Urgent purchase")
     if up["status"] != "submitted":
-        raise ValidationError(f"Status saat ini: {up['status']}")
+        raise ConflictError(f"Urgent purchase sudah diproses (status saat ini: {up['status']})")
     # FIN-06: SoD, full GL coverage, and petty-cash subledger kept in sync
     if up.get("created_by") == user["id"]:
         raise ValidationError("Pembuat urgent purchase tidak boleh meng-approve sendiri (SoD)")
@@ -653,26 +680,26 @@ async def approve_urgent_purchase(id_: str, *, user: dict) -> dict:
         raise ValidationError(f"Item tanpa akun GL: {', '.join(missing[:5])}")
     pm = await db.payment_methods.find_one({"id": up.get("payment_method_id")}) if up.get("payment_method_id") else None
     is_petty = bool(pm and pm.get("code") == "PETTY")
-    if is_petty and await petty_cash_balance(up["outlet_id"]) < float(up.get("total", 0) or 0):
+    total = float(up.get("total", 0) or 0)
+    if is_petty and await petty_cash_balance(up["outlet_id"]) < total:
         raise ValidationError("Saldo petty cash tidak cukup untuk urgent purchase ini")
-    je = await journal_service.post_for_urgent_purchase(up, user_id=user["id"])
-    if is_petty:
-        await db.petty_cash_transactions.insert_one({
-            "id": str(uuid.uuid4()), "outlet_id": up["outlet_id"], "txn_date": up["purchase_date"],
-            "type": "purchase", "direction": None, "amount": float(up.get("total", 0) or 0),
-            "description": f"Urgent purchase {up.get('doc_no', '')}", "vendor_id": up.get("vendor_id"),
-            "vendor_text": up.get("vendor_text"), "gl_account_id": None, "status": "posted",
-            "ref_type": "urgent_purchase", "ref_id": id_,
-            "balance_after": await petty_cash_balance(up["outlet_id"]) - float(up.get("total", 0) or 0),
-            "journal_entry_id": je["id"] if je else None,
-            "created_at": _now(), "updated_at": _now(), "deleted_at": None, "created_by": user["id"],
-        })
-    await db.urgent_purchases.update_one(
-        {"id": id_},
-        {"$set": {"status": "approved", "approved_by": user["id"], "approved_at": _now(),
-                 "journal_entry_id": je["id"] if je else None,
-                 "updated_at": _now()}},
-    )
+    done: dict = {"approved_by": user["id"]}
+    async with claimed("urgent_purchases", id_, "submitted", "approving", "approved", done_fields=done,
+                       message="Urgent purchase sedang/sudah disetujui pengguna lain — muat ulang halaman") as cur:
+        je = await journal_service.post_for_urgent_purchase(cur, user_id=user["id"])
+        if is_petty and not await db.petty_cash_transactions.find_one(
+                {"ref_type": "urgent_purchase", "ref_id": id_, "deleted_at": None}, {"_id": 1}):
+            await db.petty_cash_transactions.insert_one({
+                "id": str(uuid.uuid4()), "outlet_id": cur["outlet_id"], "txn_date": cur["purchase_date"],
+                "type": "purchase", "direction": None, "amount": total,
+                "description": f"Urgent purchase {cur.get('doc_no', '')}", "vendor_id": cur.get("vendor_id"),
+                "vendor_text": cur.get("vendor_text"), "gl_account_id": None, "status": "posted",
+                "ref_type": "urgent_purchase", "ref_id": id_,
+                "balance_after": await petty_cash_balance(cur["outlet_id"]) - total,
+                "journal_entry_id": je["id"] if je else None,
+                "created_at": _now(), "updated_at": _now(), "deleted_at": None, "created_by": user["id"],
+            })
+        done.update({"approved_at": _now(), "journal_entry_id": je["id"] if je else None})
     await audit_log(user_id=user["id"], entity_type="urgent_purchase", entity_id=id_, action="approve")
     fresh = await db.urgent_purchases.find_one({"id": id_})
     return serialize(fresh)

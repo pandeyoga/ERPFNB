@@ -20,8 +20,10 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from core.audit import log as audit_log
+from core.claims import claim_transition
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, NotFoundError, ValidationError
+from core.tx import run_in_transaction, tx_active
 from services import approval_service, gl_mapping, journal_service, notification_service
 from utils.number_series import next_doc_no
 
@@ -152,19 +154,12 @@ async def create_payment(payload: dict, *, user: dict) -> dict:
     await _validate_gr_link(db, gr_id=gr_id, amount=amount, gl_debit_id=gl_debit_id,
                             payee_type=payee_type, payee_id=payee_id)
 
-    wh_amount_in = round(float(payload.get("wh_amount", 0) or 0), 2)
-    if wh_amount_in < 0 or wh_amount_in >= amount:
-        raise ValidationError("wh_amount harus ≥ 0 dan < amount", field="wh_amount")
+    wh = await _withholding_fields(payload, amount)
 
     doc_no = await next_doc_no("PAY")
     now = _now()
-    # Sprint 1: withholding fields (PPh 23, PPh 4(2))
-    wh_type = payload.get("wh_type") or None        # pph23 | pph42 | None
-    wh_subtype = payload.get("wh_subtype") or None  # e.g. jasa, sewa_bangunan
-    wh_rate = float(payload.get("wh_rate", 0) or 0)
-    wh_rate = wh_rate / 100 if wh_rate > 1 else wh_rate  # SSOT-18: fraction
-    wh_amount = wh_amount_in or (round(amount * wh_rate, 2) if wh_type else 0.0)
-    wh_coa_id = payload.get("wh_coa_id") or None
+    wh_type, wh_subtype, wh_rate, wh_amount, wh_coa_id = (wh["wh_type"], wh["wh_subtype"], wh["wh_rate"],
+                                                          wh["wh_amount"], wh["wh_coa_id"])
 
     doc = {
         "id": str(uuid.uuid4()),
@@ -199,6 +194,46 @@ async def create_payment(payload: dict, *, user: dict) -> dict:
     await audit_log(user_id=user["id"], entity_type="payment_request",
                     entity_id=doc["id"], action="create", after=serialize(doc))
     return await _enrich(serialize(doc))
+
+
+async def _withholding_fields(payload: dict, amount: float) -> dict:
+    """P0-6 (L-04; E-07/E-08/A1-03): field PPh potong Payment Request.
+
+    - `wh_rate` di API = PERSEN 0–100 (`tax_service.wh_rate_fraction`), disimpan sebagai pecahan (SSOT-18) — tidak ada lagi
+      tebakan "≤ 1 berarti pecahan".
+    - `wh_amount` boleh diisi (DPP ≠ nominal), tapi tidak boleh melebihi tarif × nominal (+Rp 1 pembulatan) → klien yang
+      masih mengirim pecahan (0,02) dengan nominal 2 % ditolak, bukan dipotong salah.
+    - PPh dipotong (> 0) wajib punya jenis PPh dan akun Utang PPh: pilihan pengguna (harus akun kewajiban) atau bawaan
+      `gl_mapping.withholding_<jenis>`; kosong → 409 (dulu jurnal bruto & utang PPh hilang).
+    """
+    from services import tax_service
+    try:
+        wh_amount_in = round(float(payload.get("wh_amount", 0) or 0), 2)
+    except (TypeError, ValueError):
+        raise ValidationError("wh_amount harus angka", field="wh_amount")
+    if wh_amount_in < 0 or wh_amount_in >= amount:
+        raise ValidationError("wh_amount harus ≥ 0 dan < amount", field="wh_amount")
+    wh_type = payload.get("wh_type") or None        # pph23 | pph42 | None
+    wh_subtype = payload.get("wh_subtype") or None  # e.g. jasa, sewa_bangunan
+    frac = tax_service.wh_rate_fraction(payload.get("wh_rate"))
+    if not wh_type:
+        if wh_amount_in > 0 or frac > 0:
+            raise ValidationError("Jenis PPh (wh_type) wajib bila ada PPh dipotong", field="wh_type")
+        return {"wh_type": None, "wh_subtype": None, "wh_rate": 0.0, "wh_amount": 0.0, "wh_coa_id": None}
+    if wh_type not in tax_service.WH_TYPES:
+        raise ValidationError(f"Jenis PPh tidak dikenal: {wh_type!r}", field="wh_type")
+    if frac > 0 and wh_amount_in > round(amount * frac, 2) + 1:
+        raise ValidationError(f"Nominal PPh {wh_amount_in:,.0f} melebihi tarif {frac * 100:g}% × {amount:,.0f} — "
+                              "tarif dikirim dalam persen (2 = 2%)", field="wh_amount")
+    wh_amount = wh_amount_in or round(amount * frac, 2)
+    if wh_amount >= amount:
+        raise ValidationError("PPh dipotong harus < nominal", field="wh_amount")
+    wh_coa_id = None
+    if wh_amount > 0:
+        wh_coa_id = (await tax_service.check_wh_account(payload["wh_coa_id"]) if payload.get("wh_coa_id")
+                     else await tax_service.resolve_wh_coa_id(wh_type))
+    return {"wh_type": wh_type, "wh_subtype": wh_subtype, "wh_rate": frac, "wh_amount": wh_amount,
+            "wh_coa_id": wh_coa_id}
 
 
 async def _validate_gr_link(db, *, gr_id, amount: float, gl_debit_id, payee_type, payee_id,
@@ -283,9 +318,10 @@ async def submit_payment(pay_id: str, *, user: dict) -> dict:
     else:
         new_status = "awaiting_approval" if state.get("has_workflow") else "submitted"
 
-    update = {"status": new_status, "submitted_at": _now(), "updated_at": _now()}
-    await db.payment_requests.update_one({"id": pay_id}, {"$set": update})
-    after = await db.payment_requests.find_one({"id": pay_id})
+    # Audit 2026-12-12 R2-01/P0-7: transisi atomik draft → status baru (submit ganda = 409, bukan notifikasi 2×).
+    after = await claim_transition("payment_requests", pay_id, "draft", new_status,
+                                   set_fields={"submitted_at": _now()},
+                                   message="Payment sudah di-submit (mungkin klik ganda) — muat ulang halaman")
     after_s = serialize(after)
 
     # Notify first-step approvers
@@ -301,20 +337,29 @@ async def submit_payment(pay_id: str, *, user: dict) -> dict:
     return await _enrich(after_s)
 
 
+# Status yang boleh dibatalkan. `paying` (mark-paid sedang berjalan: AP & jurnal bank sedang dibuat), `paid`,
+# `cancelled` TIDAK — audit 2026-12-12 R2-01: dulu batal saat `paying` lolos lalu mark-paid tetap memosting kas keluar,
+# hasilnya Payment `paid` yang pernah `cancelled` (atau sebaliknya) tergantung urutan tulis.
+CANCELLABLE = ("draft", "submitted", "awaiting_approval", "approved", "rejected")
+
+
 async def cancel_payment(pay_id: str, *, user: dict, reason: str) -> dict:
+    """Batalkan Payment secara atomik (`core/claims.claim_transition`, audit R2-01/P0-7).
+
+    Transisi hanya dari `CANCELLABLE`; bila mark-paid sudah mengklaim dokumen (`paying`) atau dokumen sudah
+    `paid`/`cancelled`, batal ditolak 409 — siapa pun yang menulis duluan menang, tidak ada keadaan campuran."""
     if not reason or not reason.strip():
         raise ValidationError("Alasan cancel wajib")
     db = get_db()
     doc = await db.payment_requests.find_one({"id": pay_id, "deleted_at": None})
     if not doc:
         raise NotFoundError("Payment request tidak ditemukan")
-    if doc["status"] in ("paid", "cancelled"):
+    if doc["status"] not in CANCELLABLE:
         raise ConflictError(f"Tidak bisa cancel dari status '{doc['status']}'")
-    await db.payment_requests.update_one({"id": pay_id}, {"$set": {
-        "status": "cancelled", "cancelled_reason": reason.strip(),
-        "cancelled_at": _now(), "cancelled_by": user["id"], "updated_at": _now(),
-    }})
-    after = await db.payment_requests.find_one({"id": pay_id})
+    after = await claim_transition(
+        "payment_requests", pay_id, CANCELLABLE, "cancelled",
+        set_fields={"cancelled_reason": reason.strip(), "cancelled_at": _now(), "cancelled_by": user["id"]},
+        message="Payment sedang/sudah diproses (mark-paid) — tidak bisa dibatalkan; muat ulang halaman")
     await audit_log(user_id=user["id"], entity_type="payment_request",
                     entity_id=pay_id, action="cancel", reason=reason.strip())
     return await _enrich(serialize(after))
@@ -359,22 +404,52 @@ async def mark_paid(pay_id: str, payload: dict, *, user: dict) -> dict:
 
     amount = float(doc.get("amount", 0) or 0)
     description = doc.get("description") or f"Payment {doc['doc_no']}"
+    # P0-6 (E-08): PAY ber-PPh tanpa akun Utang PPh (dibuat sebelum perbaikan) → akun dari mapping; kosong → 409
+    # SEBELUM klaim (status tetap approved). Dulu jatuh ke jurnal bruto dan utang PPh hilang.
+    if float(doc.get("wh_amount", 0) or 0) > 0 and not doc.get("wh_coa_id"):
+        from services import tax_service
+        if not doc.get("wh_type"):
+            raise ValidationError("Payment ber-PPh tanpa jenis PPh (wh_type) — perbaiki data Payment dulu",
+                                  field="wh_type")
+        doc["wh_coa_id"] = await tax_service.resolve_wh_coa_id(doc["wh_type"])
+        await db.payment_requests.update_one({"id": pay_id, "status": "approved"},
+                                             {"$set": {"wh_coa_id": doc["wh_coa_id"], "updated_at": _now()}})
 
     # FIN-08: claim the doc atomically so a double-click cannot settle AP twice
     claim = await db.payment_requests.update_one(
         {"id": pay_id, "status": "approved"}, {"$set": {"status": "paying", "updated_at": _now()}})
     if claim.modified_count == 0:
         raise ConflictError("Payment sedang/sudah diproses")
+    # L-20 (audit data 2026-12-12): AP → PPh potong → jurnal → status paid → audit = SATU transaksi (core/tx.py).
+    # Replica set: galat atau proses mati di tengah → tidak ada yang tersimpan. Klaim `paying` di luar transaksi
+    # (terlihat permintaan lain), dikembalikan ke `approved` bila transaksi gagal. Fallback standalone: kompensasi lama.
     try:
-        return await _finish_mark_paid(db, doc, pay_id, payment_date, payment_ref, bank_account_id,
-                                       ba, cr_coa_id, amount, description, user)
+        await run_in_transaction(_finish_mark_paid, db, doc, pay_id, payment_date, payment_ref, bank_account_id,
+                                 ba, cr_coa_id, amount, description, user)
     except Exception:
         await db.payment_requests.update_one({"id": pay_id, "status": "paying"}, {"$set": {"status": "approved"}})
         raise
 
+    # Setelah commit (best-effort, tidak diulang saat retry transaksi): notify creator ("your payment was paid")
+    try:
+        await notification_service.push(
+            user_id=doc.get("created_by") or user["id"],
+            type="done",
+            title=f"Payment paid: {doc['doc_no']}",
+            body=f"Rp {amount:,.0f}".replace(",", ".") + f" · ref {payment_ref or '-'}",
+            link=f"/finance/payments/{pay_id}",
+            source_type="payment_request", source_id=pay_id,
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("paid notif failed")
+
+    after = await db.payment_requests.find_one({"id": pay_id})
+    return await _enrich(serialize(after))
+
 
 async def _finish_mark_paid(db, doc, pay_id, payment_date, payment_ref, bank_account_id,
-                            ba, cr_coa_id, amount, description, user) -> dict:
+                            ba, cr_coa_id, amount, description, user) -> None:
+    """Semua tulisan mark-paid; dijalankan di dalam `run_in_transaction` (bisa diulang utuh saat WriteConflict)."""
     # FIN-04: settle AP FIRST (atomic, rejects overpayment) — the bank JE is only posted once AP
     # accepted the amount, and AP is reverted if the JE fails. Previously the JE was posted and the
     # payment marked paid before AP rejected the amount, leaving money out of the bank behind a 400.
@@ -385,9 +460,11 @@ async def _finish_mark_paid(db, doc, pay_id, payment_date, payment_ref, bank_acc
             payment_id=pay_id, payment_date=payment_date,
         )
     try:
-        return await _post_payment_je_and_finish(db, doc, pay_id, payment_date, payment_ref,
-                                                 bank_account_id, ba, cr_coa_id, amount, description, user)
+        await _post_payment_je_and_finish(db, doc, pay_id, payment_date, payment_ref,
+                                          bank_account_id, ba, cr_coa_id, amount, description, user)
     except Exception:
+        if tx_active():
+            raise  # transaksi dibatalkan utuh oleh run_in_transaction — kompensasi tidak perlu
         if doc.get("gr_id"):
             from services._finance.ap_settlement import revert_gr_payment
             await revert_gr_payment(db, gr_id=doc["gr_id"], amount=amount, payment_id=pay_id)
@@ -395,53 +472,54 @@ async def _finish_mark_paid(db, doc, pay_id, payment_date, payment_ref, bank_acc
 
 
 async def _post_payment_je_and_finish(db, doc, pay_id, payment_date, payment_ref, bank_account_id,
-                                      ba, cr_coa_id, amount, description, user) -> dict:
+                                      ba, cr_coa_id, amount, description, user) -> None:
     # Sprint 1: PPh Withholding support
     wh_type = doc.get("wh_type")   # pph23 | pph42 | None
     wh_rate = float(doc.get("wh_rate", 0) or 0)
     wh_amount = float(doc.get("wh_amount", 0) or 0)
     wh_coa_id = doc.get("wh_coa_id")
 
-    # Use withholding-aware JE builder if withholding is present, else fall back to standard
-    if wh_type and wh_amount > 0 and wh_coa_id:
-        enriched_doc = {
-            **serialize(doc),
-            "payment_date": payment_date,
-            "wh_coa_id": wh_coa_id,
-        }
-        je = await journal_service.post_for_withholding_payment(
-            enriched_doc,
-            cr_coa_id=cr_coa_id,
-            user_id=user["id"],
-        )
-        # Record withholding transaction
+    # P0-6: SATU predikat "ber-PPh" = wh_amount > 0 (dulu juga butuh wh_coa_id → tanpa akun jatuh ke jurnal bruto).
+    if wh_amount > 0:
+        if not wh_type or not wh_coa_id:
+            raise ValidationError("Payment ber-PPh wajib punya jenis PPh dan akun Utang PPh", field="wh_coa_id")
+        from models.tax import make_withholding_doc
+        from services import tax_service
+        vendor_name = None
+        if doc.get("payee_id"):
+            vendor = await db.vendors.find_one({"id": doc["payee_id"]})
+            vendor_name = vendor["name"] if vendor else None
+        # catat dulu (sementara/tersembunyi) — gagal = galat sebelum ada jurnal; lalu jurnal; lalu diresmikan
+        wh_rec = await tax_service.record_withholding(make_withholding_doc(
+            source_type="payment_request",
+            source_id=pay_id,
+            wh_type=wh_type,
+            wh_subtype=doc.get("wh_subtype"),
+            gross_amount=amount,
+            wh_rate=wh_rate,
+            wh_amount=wh_amount,
+            period=payment_date[:7],
+            payee_type=doc.get("payee_type", "vendor"),
+            payee_id=doc.get("payee_id"),
+            payee_name=vendor_name or doc.get("payee_text"),
+            gl_withholding_id=wh_coa_id,
+            journal_entry_id=None,
+            created_by=user["id"],
+        ))
         try:
-            from models.tax import make_withholding_doc
-            from services import tax_service
-            period_str = payment_date[:7]
-            vendor_name = None
-            if doc.get("payee_id"):
-                vendor = await db.vendors.find_one({"id": doc["payee_id"]})
-                vendor_name = vendor["name"] if vendor else None
-            wh_doc = make_withholding_doc(
-                source_type="payment_request",
-                source_id=pay_id,
-                wh_type=wh_type,
-                wh_subtype=doc.get("wh_subtype"),
-                gross_amount=amount,
-                wh_rate=wh_rate,
-                wh_amount=wh_amount,
-                period=period_str,
-                payee_type=doc.get("payee_type", "vendor"),
-                payee_id=doc.get("payee_id"),
-                payee_name=vendor_name or doc.get("payee_text"),
-                gl_withholding_id=wh_coa_id,
-                journal_entry_id=je["id"] if je else None,
-                created_by=user["id"],
+            je = await journal_service.post_for_withholding_payment(
+                {**serialize(doc), "payment_date": payment_date, "wh_coa_id": wh_coa_id},
+                cr_coa_id=cr_coa_id,
+                user_id=user["id"],
             )
-            await tax_service.record_withholding(wh_doc)
-        except Exception as _wh_err:  # noqa: BLE001
-            logger.warning("withholding record failed: %s", _wh_err)
+            if not je or not je.get("id"):
+                raise ValidationError("Jurnal pembayaran ber-PPh tidak terbentuk")
+            await tax_service.finalize_withholding(wh_rec["id"], journal_entry_id=je["id"])
+        except BaseException:
+            if tx_active():
+                raise  # catatan sementara ikut dibatalkan bersama transaksi
+            await tax_service.discard_withholding(wh_rec["id"])
+            raise
     else:
         # Standard payment journal: Dr gl_debit (amount), Cr Bank (amount)
         coa_dbt = await db.chart_of_accounts.find_one({"id": doc["gl_debit_id"]})
@@ -486,26 +564,11 @@ async def _post_payment_je_and_finish(db, doc, pay_id, payment_date, payment_ref
     }
     await db.payment_requests.update_one({"id": pay_id}, {"$set": update})
     # (AP on the linked GR was already settled in _finish_mark_paid, before the JE)
-
-    # Notify creator ("your payment was paid")
-    try:
-        await notification_service.push(
-            user_id=doc.get("created_by") or user["id"],
-            type="done",
-            title=f"Payment paid: {doc['doc_no']}",
-            body=f"Rp {amount:,.0f}".replace(",", ".") + f" · ref {payment_ref or '-'}",
-            link=f"/finance/payments/{pay_id}",
-            source_type="payment_request", source_id=pay_id,
-        )
-    except Exception:  # noqa: BLE001
-        logger.exception("paid notif failed")
+    # (notifikasi dikirim mark_paid SETELAH transaksi commit)
 
     await audit_log(user_id=user["id"], entity_type="payment_request",
                     entity_id=pay_id, action="mark_paid",
                     after={"journal_entry_id": je["id"], "payment_ref": payment_ref})
-
-    after = await db.payment_requests.find_one({"id": pay_id})
-    return await _enrich(serialize(after))
 
 
 # ====================== UNPAID GR LIST (payable candidates) ======================

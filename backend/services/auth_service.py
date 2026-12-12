@@ -15,6 +15,7 @@ from core.security import (
     hash_password,
     verify_password,
     get_user_permissions,
+    is_active_user,
 )
 from core.validators import validate_password_strength
 
@@ -74,7 +75,7 @@ async def login(email: str, password: str) -> dict:
                                        + timedelta(minutes=15)).isoformat()
         await db.users.update_one({"id": user["id"]}, {"$set": update})
         raise UnauthorizedError("Email atau password salah", code="INVALID_CREDENTIALS")
-    if user.get("status") != "active":
+    if not is_active_user(user):   # S-12: satu definisi pengguna aktif (core.security)
         raise UnauthorizedError("Akun dinonaktifkan", code="USER_DISABLED")
 
     # Reset fails, set last login
@@ -121,7 +122,7 @@ async def refresh_session(refresh_token: str) -> dict:
         raise UnauthorizedError("Wrong token type")
     jti = payload.get("jti")
     user = await db.users.find_one({"id": payload["sub"], "deleted_at": None})
-    if not user or user.get("status") != "active":
+    if not is_active_user(user):
         raise UnauthorizedError("User not found or disabled")
     # SEC-12: atomic claim-and-revoke (concurrent refresh with the same token → only one wins)
     now_iso = datetime.now(timezone.utc).isoformat()

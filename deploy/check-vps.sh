@@ -95,6 +95,21 @@ has firewall-cmd && echo "  firewalld: $(firewall-cmd --state 2>/dev/null)"
 sec "Instalasi FnB ERP sebelumnya"
 [ -d /opt/fnb-erp ] && echo "  /opt/fnb-erp ada ($(git -C /opt/fnb-erp rev-parse --short HEAD 2>/dev/null || echo tanpa-git))" || echo "  belum ada"
 [ -f /etc/cron.d/fnb-erp-backup ] && echo "  backup harian terpasang"
+# MongoDB ERP: replica set wajib untuk transaksi (docs/DEPLOY.md §4a). Hanya membaca status (rs.status / oplog).
+mongo_c="$(has docker && docker ps -q --filter label=com.docker.compose.project=fnb-erp --filter label=com.docker.compose.service=mongo 2>/dev/null | head -1)"
+if [ -n "$mongo_c" ]; then
+  docker exec "$mongo_c" mongosh --quiet --eval '
+    const h = db.hello();
+    if (!h.setName) {
+      print("  MongoDB ERP: STANDALONE — transaksi tidak aktif (jalankan ulang install.sh untuk upgrade ke replica set)");
+    } else {
+      const s = rs.status(), r = db.getReplicationInfo();
+      print("  MongoDB ERP: replica set " + s.set + " · " + s.members.map(m => m.name + " " + m.stateStr).join(", "));
+      print("  oplog: " + Math.round(r.logSizeMB) + " MB, jendela " + r.timeDiffHours + " jam (" + r.tFirst + " → " + r.tLast + ")");
+    }' 2>/dev/null || echo "  MongoDB ERP: status tidak terbaca"
+elif [ -d /opt/fnb-erp ]; then
+  echo "  MongoDB ERP: container tidak berjalan"
+fi
 
 sec "Proses pemakai memori terbesar (nama saja)"
 ps -eo rss=,comm= --sort=-rss 2>/dev/null | head -10 | awk '{printf "  %6d MB  %s\n", $1/1024, $2}'

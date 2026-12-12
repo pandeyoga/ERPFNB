@@ -1,6 +1,7 @@
 """GL Mapping resolver — logical account name → actual coa_id.
 Mapping stored in `system_settings` doc with key='gl_mapping'.
-Missing keys raise so the issue is loud-and-early at journal time.
+Missing keys raise so the issue is loud-and-early at journal time — as a 4xx (P0-12: the transaction is rejected and
+nothing is written; the fix is in Keuangan › Buku Besar › Pemetaan Akun, not a server crash).
 """
 import logging
 from typing import Optional
@@ -25,8 +26,9 @@ async def get_mapping() -> dict:
     s = await db.system_settings.find_one({"key": "gl_mapping"})
     if not s or not s.get("value"):
         raise AuroraException(
-            "GL mapping belum dikonfigurasi. Jalankan seed atau setup di Admin > System Settings.",
-            code="GL_MAPPING_MISSING", status_code=500,
+            "Pemetaan akun (GL mapping) belum dikonfigurasi — isi di Keuangan › Buku Besar › Pemetaan Akun "
+            "(tombol Isi Otomatis).",
+            code="GL_MAPPING_MISSING", status_code=409,
         )
     _cache = s["value"]
     _cache_at = _t.monotonic()
@@ -47,10 +49,19 @@ async def resolve(logical: str, *, scope_outlet_id: Optional[str] = None) -> str
         val = (val.get(scope_outlet_id) if scope_outlet_id else None) or val.get("default")
     if not val:
         raise AuroraException(
-            f"GL mapping untuk '{logical}' belum diset",
-            code="GL_MAPPING_MISSING", status_code=500,
+            f"Pemetaan akun '{_label(logical)}' ({logical}) belum diisi — transaksi ditolak. Lengkapi di "
+            "Keuangan › Buku Besar › Pemetaan Akun.",
+            code="GL_MAPPING_MISSING", status_code=409, field=logical,
         )
     return val
+
+
+def _label(logical: str) -> str:
+    try:
+        from services.gl_mapping_admin import _BY_KEY
+        return _BY_KEY[logical][1]
+    except Exception:  # noqa: BLE001 — label hanya untuk pesan
+        return logical
 
 
 async def resolve_or(logical: str, fallback: str, *, scope_outlet_id: Optional[str] = None) -> str:
@@ -112,10 +123,79 @@ async def ensure_default_accounts() -> list[str]:
                 mapping[logical] = coa["id"]
                 added.append(logical)
                 break
-    if added:
-        await db.system_settings.update_one({"key": "gl_mapping"}, {"$set": {"value": mapping, "updated_at": now}})
+    applied = set(s.get("defaults_applied") or [])
+    newly_applied = await _ensure_standard_keys(db, mapping, applied, added, now)
+    if added or newly_applied:
+        upd = {"value": mapping, "updated_at": now}
+        if newly_applied:
+            upd["defaults_applied"] = sorted(applied | newly_applied)
+        await db.system_settings.update_one({"key": "gl_mapping"}, {"$set": upd})
         invalidate_cache()
     return added
+
+
+# P0-12 (audit data 2026-12-12; L-01 / L-02 / L-04): kunci yang dulu tidak ada di COA/gl_mapping produksi sehingga
+# penyusutan, pelepasan/revaluasi aset, write-off piutang, PPh potong & PPh 21 payroll selalu gagal mencari akun.
+# Akun & kode bawaannya bersumber dari COA standar (seed.seed_demo COA_TREE + build_gl_mapping) — satu sumber dengan
+# installer produksi; migrasi di bawah menyusulkannya ke instalasi lama.
+STANDARD_KEYS: tuple[str, ...] = (
+    "fixed_asset", "accumulated_depreciation", "depreciation_expense", "asset_disposal_gain", "asset_disposal_loss",
+    "revaluation_surplus", "bad_debt_expense", "withholding_pph21", "withholding_pph23", "withholding_pph42",
+)
+
+
+async def _ensure_standard_keys(db, mapping: dict, applied: set, added: list, now: str) -> set:
+    """Isi kunci STANDARD_KEYS yang kosong dengan akun kode bawaan (dibuat bila belum ada, beserta induknya).
+
+    Aman untuk instalasi lama: kunci yang sudah diisi pengguna tidak disentuh; akun berkode sama yang jenisnya lain /
+    header / nonaktif TIDAK dipakai dan tidak diubah (kunci dibiarkan kosong → terlihat di pemeriksaan kelengkapan
+    `missing_required`); kunci yang pernah diisi migrasi lalu sengaja dikosongkan pengguna tidak diisi ulang
+    (`defaults_applied`). Mengembalikan kunci yang diisi kali ini."""
+    import uuid
+    from seed.seed_demo import COA_TREE, build_gl_mapping
+    from services.gl_mapping_admin import _BY_KEY, _problem
+
+    class _Echo(dict):
+        def __missing__(self, code):
+            return code
+
+    codes = build_gl_mapping(_Echo(), [])
+    tree = {row[0]: row for row in COA_TREE}
+
+    async def ensure_coa(code: str) -> dict | None:
+        cur = await db.chart_of_accounts.find_one({"code": code, "deleted_at": None})
+        if cur:
+            return cur
+        spec = tree.get(code)
+        if not spec:
+            return None
+        _code, name, typ, nb, postable, parent_code = spec
+        parent = await ensure_coa(parent_code) if parent_code else None
+        doc = {"id": str(uuid.uuid4()), "code": code, "name": name, "type": typ, "normal_balance": nb,
+               "is_postable": postable, "active": True, "parent_id": (parent or {}).get("id"), "level": 1,
+               "description": "Akun standar ditambahkan otomatis (audit 2026-12-12 P0-12)",
+               "created_at": now, "updated_at": now, "deleted_at": None}
+        await db.chart_of_accounts.insert_one(doc)
+        return doc
+
+    done: set = set()
+    for logical in STANDARD_KEYS:
+        if mapping.get(logical) or logical in applied:
+            continue
+        code = codes.get(logical)
+        types = _BY_KEY[logical][3] if logical in _BY_KEY else ()
+        existing = await db.chart_of_accounts.find_one({"code": code, "deleted_at": None})
+        if existing and _problem(existing, types):
+            logger.warning("gl_mapping %s: akun %s sudah ada tetapi tidak cocok (%s) — pilih manual di Pemetaan Akun",
+                           logical, code, _problem(existing, types))
+            continue
+        coa = existing or await ensure_coa(code)
+        if not coa:
+            continue
+        mapping[logical] = coa["id"]
+        added.append(logical)
+        done.add(logical)
+    return done
 
 
 def invalidate_cache():

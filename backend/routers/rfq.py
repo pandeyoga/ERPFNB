@@ -16,10 +16,15 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Query
 
 from core.exceptions import ok_envelope, AuroraException
-from core.security import require_perm
+from core.security import enforce_outlet_scope, load_scoped, require_perm, scoped_outlet_ids
 from services import rfq_service as svc
 
 router = APIRouter(prefix="/api/rfq", tags=["rfq"])
+
+
+async def _rfq_in_scope(rfq_id: str, user: dict) -> None:
+    """S-09: RFQ toko di luar lingkup → 404 (RFQ tanpa toko = tingkat Group)."""
+    await load_scoped("rfqs", rfq_id, user, label="RFQ", include_deleted=True)
 
 
 @router.get("")
@@ -30,10 +35,8 @@ async def list_rfqs(
     per_page: int = Query(20, ge=1, le=100),
     user: dict = Depends(require_perm("procurement.rfq.read")),
 ):
-    # SEC-07: scope by real fields (permissions / outlet_ids)
-    from core.security import scoped_outlet_ids
-    perms = set(user.get("permissions") or [])
-    outlet_ids = None if ("procurement.rfq.approve" in perms or "procurement.po.approve" in perms) else scoped_outlet_ids(user)
+    # SEC-07/S-09: lingkup toko pengguna (approver tingkat Group = mencakup semua toko → tanpa batas)
+    outlet_ids = scoped_outlet_ids(user)
     items, meta = await svc.list_rfqs(status=status, outlet_ids=outlet_ids, search=search, page=page, per_page=per_page)
     return ok_envelope({"items": items, "meta": meta})
 
@@ -52,6 +55,7 @@ async def get_rfq(
     rfq_id: str,
     user: dict = Depends(require_perm("procurement.rfq.read")),
 ):
+    await _rfq_in_scope(rfq_id, user)
     rfq = await svc.get_rfq(rfq_id)
     if not rfq:
         raise AuroraException('RFQ not found', code='NOT_FOUND', field='rfq_id')
@@ -64,6 +68,9 @@ async def update_rfq(
     payload: dict,
     user: dict = Depends(require_perm("procurement.rfq.create")),
 ):
+    await _rfq_in_scope(rfq_id, user)
+    if payload.get("outlet_id"):
+        enforce_outlet_scope(user, payload["outlet_id"])
     rfq = await svc.update_rfq(rfq_id, payload)
     if not rfq:
         raise AuroraException('RFQ not found', code='NOT_FOUND', field='rfq_id')
@@ -75,6 +82,7 @@ async def send_rfq(
     rfq_id: str,
     user: dict = Depends(require_perm("procurement.rfq.create")),
 ):
+    await _rfq_in_scope(rfq_id, user)
     rfq = await svc.update_rfq(rfq_id, {"status": "sent"})
     if not rfq:
         raise AuroraException('RFQ not found', code='NOT_FOUND', field='rfq_id')
@@ -88,6 +96,7 @@ async def upsert_quote(
     payload: dict,
     user: dict = Depends(require_perm("procurement.rfq.create")),
 ):
+    await _rfq_in_scope(rfq_id, user)
     rfq = await svc.upsert_quote(rfq_id, vendor_id, payload)
     if not rfq:
         raise AuroraException('RFQ not found', code='NOT_FOUND', field='rfq_id')
@@ -104,6 +113,7 @@ async def get_compare(
     rfq_id: str,
     user: dict = Depends(require_perm("procurement.rfq.read")),
 ):
+    await _rfq_in_scope(rfq_id, user)
     matrix = await svc.get_compare_matrix(rfq_id)
     if not matrix:
         raise AuroraException('RFQ not found', code='NOT_FOUND', field='rfq_id')
@@ -116,6 +126,7 @@ async def accept_quote(
     vendor_id: str,
     user: dict = Depends(require_perm("procurement.rfq.create")),
 ):
+    await _rfq_in_scope(rfq_id, user)
     result = await svc.accept_quote(rfq_id, vendor_id, user)
     if not result:
         raise AuroraException('RFQ or quote not found', code='NOT_FOUND', field='vendor_id')
@@ -127,6 +138,7 @@ async def cancel_rfq(
     rfq_id: str,
     user: dict = Depends(require_perm("procurement.rfq.create")),
 ):
+    await _rfq_in_scope(rfq_id, user)
     rfq = await svc.update_rfq(rfq_id, {"status": "cancelled"})
     if not rfq:
         raise AuroraException('RFQ not found', code='NOT_FOUND', field='rfq_id')

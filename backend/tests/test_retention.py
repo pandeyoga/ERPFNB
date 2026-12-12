@@ -88,6 +88,15 @@ async def _produce(coll: str, tag: str) -> None:
     elif coll == "ocr_receipt_cache":
         from services.ai_ocr_service import _cache_set
         await _cache_set(f"hash-{tag}", "image/png", {"total": 1000})
+    elif coll == "idempotency_keys":  # kunci POST uang (core/idempotency.py, P0-15)
+        from core.idempotency import run_once
+
+        async def _effect():
+            return {"id": f"doc-{tag}"}
+
+        async def _load(i):
+            return {"id": i}
+        await run_once("uji", f"kunci-{tag}", user_id="u1", payload={"tag": tag}, run=_effect, load=_load)
     elif coll in ("ai_sessions", "ai_runs"):
         from services.ai.agent import runtime
         if await core_db.get_db()[coll].count_documents({"tag_uji": tag}):
@@ -166,7 +175,7 @@ def _stored_files() -> list[str]:
 # ---------------------------------------------------------------- registri
 
 def test_policy_registry_is_valid():
-    assert set(reg.RETENTION) == set(ARCHIVE_COLLS) | set(AI_COLLS) | {"ocr_receipt_cache"}
+    assert set(reg.RETENTION) == set(ARCHIVE_COLLS) | set(AI_COLLS) | {"ocr_receipt_cache", "idempotency_keys"}
     for name, pol in reg.RETENTION.items():
         assert reg.is_registered(name) and pol.age_field
         assert pol.action in reg.RETENTION_ACTIONS and pol.days_from in reg.RETENTION_SOURCES

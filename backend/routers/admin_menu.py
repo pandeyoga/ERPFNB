@@ -31,8 +31,7 @@ MENU_IMAGES_DIR.mkdir(parents=True, exist_ok=True)
 MENU_PDFS_DIR = UPLOAD_DIR / "menu_pdfs"
 MENU_PDFS_DIR.mkdir(parents=True, exist_ok=True)
 
-ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/jpg", "image/png", "image/webp"}
-ALLOWED_PDF_TYPE = {"application/pdf"}
+ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}   # diverifikasi dari isi (core/file_safety.py)
 MAX_IMAGE_SIZE_MB = 5
 MAX_PDF_SIZE_MB = 10
 MAX_IMAGE_SIZE_BYTES = MAX_IMAGE_SIZE_MB * 1024 * 1024
@@ -67,23 +66,13 @@ async def upload_menu_image(
     file: UploadFile = File(...),
     user: dict = Depends(require_perm("admin.cms.write")),
 ):
-    """Upload menu item image."""
-    # Validate file type
-    if file.content_type not in ALLOWED_IMAGE_TYPES:
-        raise ValidationError(f"Invalid file type. Allowed: {', '.join(ALLOWED_IMAGE_TYPES)}")
-    
-    # Read file content
+    """Upload menu item image. Tipe & ekstensi dari isi berkas (S-05 / R3-03), bukan nama/Content-Type klien."""
+    from core.file_safety import validate_public_file
     content = await file.read()
-    
-    # Validate file size
-    if len(content) > MAX_IMAGE_SIZE_BYTES:
-        raise ValidationError(f"File too large. Maximum size: {MAX_IMAGE_SIZE_MB}MB")
-    
-    # Generate unique filename
-    ext = Path(file.filename).suffix
+    mime, ext = validate_public_file(content, allowed=ALLOWED_IMAGE_TYPES, max_bytes=MAX_IMAGE_SIZE_BYTES)
     from core.object_storage import store_public
-    image_url = await store_public(content, folder="menu_images", ext=ext or ".jpg",
-                                   content_type=file.content_type, original_filename=file.filename)
+    image_url = await store_public(content, folder="menu_images", ext=ext,
+                                   content_type=mime, original_filename=file.filename)
     filename = image_url.rsplit("/", 1)[-1]
 
     return ok_envelope({"url": image_url, "filename": filename})
@@ -99,22 +88,14 @@ async def upload_menu_pdf(
     user: dict = Depends(require_perm("admin.cms.write")),
     db=Depends(get_db),
 ):
-    """Upload brand menu PDF."""
-    # Validate file type
-    if file.content_type not in ALLOWED_PDF_TYPE:
-        raise ValidationError("Invalid file type. Must be PDF.")
-    
-    # Read file content
+    """Upload brand menu PDF. Isi harus PDF sungguhan (magic bytes), bukan sekadar Content-Type klien (S-05)."""
+    from core.file_safety import PDF_MIME, validate_public_file
     content = await file.read()
-    
-    # Validate file size
-    if len(content) > MAX_PDF_SIZE_BYTES:
-        raise ValidationError(f"File too large. Maximum size: {MAX_PDF_SIZE_MB}MB")
-    
-    # Generate unique filename
+    mime, ext = validate_public_file(content, allowed=PDF_MIME, max_bytes=MAX_PDF_SIZE_BYTES)
     from core.object_storage import store_public
-    pdf_url = await store_public(content, folder="menu_pdfs", ext=".pdf", content_type="application/pdf",
-                                 original_filename=file.filename, name=f"{brand_id}_{uuid.uuid4()}")
+    safe_brand = re.sub(r"[^A-Za-z0-9_-]", "_", brand_id)[:64]
+    pdf_url = await store_public(content, folder="menu_pdfs", ext=ext, content_type=mime,
+                                 original_filename=file.filename, name=f"{safe_brand}_{uuid.uuid4()}")
     filename = pdf_url.rsplit("/", 1)[-1]
     
     # Deactivate old PDFs for this brand

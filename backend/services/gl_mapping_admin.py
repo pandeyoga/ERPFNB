@@ -41,6 +41,8 @@ CATALOG: list[tuple[str, str, str, tuple[str, ...], bool, bool]] = [
     ("platform_commission", "Komisi platform delivery", "Penjualan & Piutang", ("expense",), False, False),
     ("card_processing_fee", "Biaya MDR kartu/QRIS", "Penjualan & Piutang", ("expense",), False, False),
     ("customer_compensation", "Kompensasi pelanggan", "Penjualan & Piutang", ("expense",), False, False),
+    # P0-12 (audit 2026-12-12, L-02): write-off piutang wajib berjurnal
+    ("bad_debt_expense", "Beban piutang tak tertagih (write-off)", "Penjualan & Piutang", ("expense",), True, False),
     # Pembelian & Persediaan
     ("inventory", "Persediaan bahan baku", "Pembelian & Persediaan", ("asset",), True, True),
     ("inventory_in_transit", "Persediaan dalam perjalanan (transfer)", "Pembelian & Persediaan", ("asset",), True, False),
@@ -57,6 +59,10 @@ CATALOG: list[tuple[str, str, str, tuple[str, ...], bool, bool]] = [
     ("vat_payable", "PPN kurang bayar", "Pajak", ("liability",), True, False),
     ("pb1_payable", "Pajak restoran (PB1/PBJT)", "Pajak", ("liability",), True, False),
     ("tax_penalty_expense", "Denda pajak", "Pajak", ("expense",), False, False),
+    # P0-12 (L-04): PPh potong wajib punya akun utang (bank dikredit neto)
+    ("withholding_pph21", "Utang PPh 21 (karyawan)", "Pajak", ("liability",), True, False),
+    ("withholding_pph23", "Utang PPh 23 (jasa/royalti)", "Pajak", ("liability",), True, False),
+    ("withholding_pph42", "Utang PPh 4(2) (sewa/konstruksi)", "Pajak", ("liability",), True, False),
     # SDM & Payroll
     ("salary_expense", "Beban gaji", "SDM & Payroll", ("expense",), True, False),
     ("salary_payable", "Hutang gaji", "SDM & Payroll", ("liability",), True, False),
@@ -69,6 +75,13 @@ CATALOG: list[tuple[str, str, str, tuple[str, ...], bool, bool]] = [
     ("lb_fund_liability", "Dana L&B (loss & breakage)", "SDM & Payroll", ("liability",), False, False),
     ("ld_fund_liability", "Dana L&D (pelatihan)", "SDM & Payroll", ("liability",), False, False),
     ("shu_payable", "Hutang SHU", "SDM & Payroll", ("liability",), False, False),
+    # Aset Tetap — P0-12 (L-01): penyusutan, pelepasan & revaluasi wajib berjurnal
+    ("fixed_asset", "Aset tetap (bawaan bila kategori aset tak punya akun)", "Aset Tetap", ("asset",), True, False),
+    ("accumulated_depreciation", "Akumulasi penyusutan (kontra aset)", "Aset Tetap", ("asset",), True, False),
+    ("depreciation_expense", "Beban penyusutan", "Aset Tetap", ("expense",), True, False),
+    ("asset_disposal_gain", "Laba pelepasan aset tetap", "Aset Tetap", ("revenue",), True, False),
+    ("asset_disposal_loss", "Rugi pelepasan aset tetap", "Aset Tetap", ("expense",), True, False),
+    ("revaluation_surplus", "Surplus revaluasi aset tetap", "Aset Tetap", ("equity",), False, False),
     # Beban & Tutup Buku
     ("marketing_expense", "Beban marketing & promosi", "Beban & Tutup Buku", ("expense",), False, False),
     ("accrued_expenses", "Biaya yang masih harus dibayar (akrual)", "Beban & Tutup Buku", ("liability",), True, False),
@@ -134,6 +147,7 @@ async def list_mapping() -> dict:
             ids.add(v)
     coas = {c["id"]: c async for c in db.chart_of_accounts.find({"id": {"$in": list(ids)}}, {"_id": 0})}
     rows, ok, missing, invalid = [], 0, 0, 0
+    missing_keys: list[str] = []
     for key, label, group, types, required, per_outlet in CATALOG:
         val = raw.get(key)
         cid = _default_of(val)
@@ -146,6 +160,7 @@ async def list_mapping() -> dict:
             invalid += 1
         elif required:
             missing += 1
+            missing_keys.append(key)
         overrides = {k: v for k, v in val.items() if k != "default"} if isinstance(val, dict) else {}
         rows.append({
             "key": key, "label": label, "group": group, "types": list(types), "required": required,
@@ -155,8 +170,10 @@ async def list_mapping() -> dict:
         })
     known = {c[0] for c in CATALOG}
     extra = sorted(k for k in raw if k not in known)
+    # P0-12: pemeriksaan "pemetaan wajib lengkap" — missing_required harus 0 (transaksi yang butuh kunci kosong ditolak)
     return {"groups": GROUPS, "rows": rows, "extra_keys": extra,
-            "summary": {"total": len(CATALOG), "ok": ok, "missing_required": missing, "invalid": invalid}}
+            "summary": {"total": len(CATALOG), "ok": ok, "missing_required": missing, "invalid": invalid,
+                        "missing_keys": missing_keys, "complete": not missing and not invalid}}
 
 
 async def save_mapping(changes: dict, *, user: dict) -> dict:

@@ -3,6 +3,9 @@
 Backend dipilih lewat setting `STORAGE_BACKEND` (Admin → Integrations; DB > env):
 
 - `local` (default): disk server di `UPLOAD_DIR` (default `<backend>/uploads`). Pastikan folder ini volume persisten.
+  Folder ini TIDAK disajikan statis (P0-1 / S-01): berkas privat (`aurora-erpfnb/private/...`) hanya lewat
+  `/api/uploads/{id}` (login + cek akses); aset publik (`aurora-erpfnb/public/...`) lewat `/api/files/...`
+  (alias lama `/uploads/aurora-erpfnb/public/...`) dengan tipe dari isi berkas (`core/file_safety.py`).
 - `s3`: S3-compatible (AWS S3, Cloudflare R2, MinIO, …) — `S3_BUCKET`, `S3_ENDPOINT_URL`, `S3_REGION`,
   `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`; butuh paket `boto3`.
 
@@ -141,9 +144,17 @@ async def get_object(path: str) -> tuple[bytes, str]:
 
 async def store_public(data: bytes, *, folder: str, ext: str, content_type: str,
                        original_filename: str | None = None, name: str | None = None) -> str:
-    """Upload a publicly-served asset (CMS/menu/loyalty images). Returns the API URL."""
+    """Upload a publicly-served asset (CMS/menu/loyalty images). Returns the API URL.
+
+    Pemanggil wajib memvalidasi isi lewat `core.file_safety.validate_public_file` dan memakai ext/MIME hasilnya
+    (S-05 / R3-03). Di sini hanya dijaga ulang: ekstensi & tipe harus raster/PDF yang konsisten (ValueError bila tidak).
+    """
     from core.db import get_db
-    ext = ext if ext.startswith(".") else f".{ext}"
+    from core.file_safety import assert_safe_public
+    ext = (ext if ext.startswith(".") else f".{ext}").lower()
+    assert_safe_public(ext, content_type)
+    if "/" in (name or "") or ".." in (name or "") or ".." in folder.split("/"):
+        raise ValueError("Nama/folder aset publik tidak valid")
     path = f"{PUBLIC_PREFIX}{folder}/{name or uuid.uuid4()}{ext}"
     result = await put_object(path, data, content_type)
     await get_db().files.insert_one({

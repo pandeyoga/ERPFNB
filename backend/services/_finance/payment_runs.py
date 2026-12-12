@@ -17,9 +17,12 @@ import uuid
 from datetime import datetime, timezone
 from typing import Optional
 
+from pymongo.errors import PyMongoError
+
 from core.audit import log as audit_log
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, NotFoundError, ValidationError
+from core.tx import run_in_transaction, tx_active
 from services import gl_mapping, journal_service, notification_service
 from utils.number_series import next_doc_no
 
@@ -150,7 +153,7 @@ async def create_payment_run(payload: dict, *, user: dict) -> dict:
         raise ValidationError("Validasi payment gagal: " + "; ".join(errors))
 
     total_amount = sum(float(p.get("amount", 0) or 0) for p in pays)
-    wht_total = sum(float(p.get("wh_amount", 0) or 0) for p in pays if p.get("wh_type") and float(p.get("wh_amount", 0) or 0) > 0)
+    wht_total = sum(float(p.get("wh_amount", 0) or 0) for p in pays if _has_wht(p))
     net_amount = round(total_amount - wht_total, 2)
     doc_no = await next_doc_no("PRN")
 
@@ -303,6 +306,16 @@ async def post_payment_run(run_id: str, payload: dict, *, user: dict) -> dict:
             issues.append(f"{p.get('doc_no', pid)}: status sudah berubah menjadi '{p['status']}'")
     if issues:
         raise ConflictError("Eksekusi gagal — beberapa payment bermasalah: " + "; ".join(issues))
+    # P0-6 (E-08): PAY ber-PPh tanpa akun Utang PPh (data lama) → akun dari Pemetaan Akun SEBELUM klaim;
+    # kosong → 409 dan run tetap 'confirmed'. Dulu PAY itu masuk JE batch BRUTO sementara net run sudah dipotong PPh.
+    from services import tax_service
+    for p in pays:
+        if _has_wht(p) and not p.get("wh_coa_id"):
+            if not p.get("wh_type"):
+                raise ValidationError(f"{p.get('doc_no')}: PPh dipotong tanpa jenis PPh (wh_type)")
+            p["wh_coa_id"] = await tax_service.resolve_wh_coa_id(p["wh_type"])
+            await db.payment_requests.update_one({"id": p["id"], "status": "approved"},
+                                                 {"$set": {"wh_coa_id": p["wh_coa_id"], "updated_at": _now()}})
 
     # FIN-03: claim the run and every payment atomically before any JE — a double click on "post"
     # or two runs sharing one PAY used to post the bank JE twice.
@@ -316,12 +329,30 @@ async def post_payment_run(run_id: str, payload: dict, *, user: dict) -> dict:
     if pay_claim.modified_count != len(set(pay_ids)):
         await _release_run_claims(db, run_id)
         raise ConflictError("Sebagian payment sedang dibayar oleh proses/run lain — eksekusi dibatalkan")
+    # L-20 (audit data 2026-12-12): AP semua PAY → PPh potong → JE batch + JE PPh → PAY paid → run posted → audit =
+    # SATU transaksi (core/tx.py). Replica set: galat/proses mati di tengah → tidak ada yang tersimpan. Klaim run & PAY
+    # (`posting`/`paying`) di luar transaksi, dilepas bila transaksi gagal. Fallback standalone: kompensasi lama.
     try:
-        return await _execute_claimed_run(db, run_id, doc, ba, cr_coa_id, pays, pay_map, pay_ids,
-                                          payment_date, user=user)
+        await run_in_transaction(_execute_claimed_run, db, run_id, doc, ba, cr_coa_id, pays, pay_map, pay_ids,
+                                 payment_date, user=user)
     except Exception:
         await _release_run_claims(db, run_id)
         raise
+
+    fresh = await db.payment_runs.find_one({"id": run_id})
+    # Setelah commit (best-effort, tidak diulang saat retry transaksi): notify creator of the run
+    try:
+        await notification_service.push(
+            user_id=doc.get("created_by") or user["id"],
+            type="done",
+            title=f"Payment Run dieksekusi: {doc['doc_no']}",
+            body=f"{len(pay_ids)} payments · Rp {float(fresh.get('total_amount') or 0):,.0f}".replace(",", "."),
+            link=f"/finance/payment-runs/{run_id}",
+            source_type="payment_run", source_id=run_id,
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("payment run notif failed")
+    return await _enrich_detail(serialize(fresh))
 
 
 async def _release_run_claims(db, run_id: str) -> None:
@@ -331,7 +362,8 @@ async def _release_run_claims(db, run_id: str) -> None:
 
 
 async def _execute_claimed_run(db, run_id: str, doc: dict, ba: dict, cr_coa_id: str, pays: list,
-                               pay_map: dict, pay_ids: list, payment_date: str, *, user: dict) -> dict:
+                               pay_map: dict, pay_ids: list, payment_date: str, *, user: dict) -> None:
+    """Semua tulisan eksekusi run; dijalankan di dalam `run_in_transaction` (bisa diulang utuh saat WriteConflict)."""
     # FIN-04: settle AP for GR-linked payments before any bank JE; revert all on failure
     from services._finance.ap_settlement import apply_gr_payment, revert_gr_payment
     applied: list[dict] = []
@@ -342,17 +374,23 @@ async def _execute_claimed_run(db, run_id: str, doc: dict, ba: dict, cr_coa_id: 
                 await apply_gr_payment(db, gr_id=p["gr_id"], amount=float(p.get("amount", 0) or 0),
                                        payment_ref=doc["doc_no"], payment_id=pid, payment_date=payment_date)
                 applied.append(p)
-        return await _post_run_jes(db, run_id, doc, ba, cr_coa_id, pays, pay_map, pay_ids, payment_date,
-                                   user=user)
+        await _post_run_jes(db, run_id, doc, ba, cr_coa_id, pays, pay_map, pay_ids, payment_date, user=user)
     except Exception:
+        if tx_active():
+            raise  # transaksi dibatalkan utuh oleh run_in_transaction — kompensasi tidak perlu
         for p in applied:
             await revert_gr_payment(db, gr_id=p["gr_id"], amount=float(p.get("amount", 0) or 0),
                                     payment_id=p["id"])
         raise
 
 
+def _has_wht(p: dict) -> bool:
+    """P0-6: SATU predikat "PAY ber-PPh" untuk net run, pemisahan JE, dan pencatatan withholding."""
+    return float(p.get("wh_amount", 0) or 0) > 0
+
+
 async def _post_run_jes(db, run_id: str, doc: dict, ba: dict, cr_coa_id: str, pays: list,
-                        pay_map: dict, pay_ids: list, payment_date: str, *, user: dict) -> dict:
+                        pay_map: dict, pay_ids: list, payment_date: str, *, user: dict) -> None:
     issues: list[str] = []
     bank_account_id = doc["bank_account_id"]
 
@@ -395,61 +433,27 @@ async def _post_run_jes(db, run_id: str, doc: dict, ba: dict, cr_coa_id: str, pa
     all_je_ids: list[str] = []
     batch_je_id: Optional[str] = None
 
-    wht_pays = [p for p in pays if p.get("wh_type") and float(p.get("wh_amount", 0) or 0) > 0 and p.get("wh_coa_id")]
+    wht_pays = [p for p in pays if _has_wht(p)]
     wht_pay_ids = {p["id"] for p in wht_pays}
     non_wht_lines = [ln for ln in je_lines if ln.get("_pay_id") not in wht_pay_ids]
     # Strip internal tag
     for ln in non_wht_lines:
         ln.pop("_pay_id", None)
 
-    # ── 1. Batch JE for non-WHT payments ──────────────────────────────────────
-    if non_wht_lines:
-        batch_total = round(sum(ln["dr"] for ln in non_wht_lines), 2)
-        non_wht_lines.append({
-            "coa_id": cr_coa_id,
-            "coa_code": coa_cr.get("code"),
-            "coa_name": coa_cr.get("name"),
-            "dr": 0.0, "cr": batch_total,
-            "memo": f"Payment Run {doc['doc_no']} (batch) via {ba.get('bank','')} {ba.get('account_number','')}".strip(),
-        })
-        batch_je = await journal_service._post_journal(  # type: ignore[attr-defined]
-            entry_date=payment_date,
-            description=f"Payment Run {doc['doc_no']}: {len(non_wht_lines)-1} payments (batch) — Rp {batch_total:,.0f}".replace(",", "."),
-            source_type="payment_run",
-            source_id=run_id,
-            lines=non_wht_lines,
-            user_id=user["id"],
-        )
-        batch_je_id = batch_je["id"]
-        all_je_ids.append(batch_je_id)
-
-    # ── 2. Individual JEs for WHT payments ────────────────────────────────────
-    # P0-14: any WHT JE failure aborts the whole run (JEs already posted are voided; run stays retryable)
+    from models.tax import make_withholding_doc
+    from services import tax_service
+    reserved: dict[str, str] = {}          # pay_id → id catatan withholding sementara
     je_by_pay: dict[str, str] = {}
-    for pay in wht_pays:
-        enriched = {**serialize(pay), "payment_date": payment_date, "wh_coa_id": pay.get("wh_coa_id")}
-        try:
-            je_wht = await journal_service.post_for_withholding_payment(  # type: ignore[attr-defined]
-                enriched, cr_coa_id=cr_coa_id, user_id=user["id"],
-            )
-        except Exception as e:  # noqa: BLE001
-            logger.exception("WHT JE failed for pay %s in run %s", pay["id"], run_id)
-            if all_je_ids:
-                await db.journal_entries.update_many(
-                    {"id": {"$in": all_je_ids}},
-                    {"$set": {"status": "void", "deleted_at": _now(), "void_reason": f"payment run {doc['doc_no']} aborted"}})
-            raise ValidationError(f"JE PPh untuk {pay.get('doc_no')} gagal: {e}. Tidak ada payment yang ditandai paid.")
-        all_je_ids.append(je_wht["id"])
-        je_by_pay[pay["id"]] = je_wht["id"]
-        # Record to ebupot_wh
-        try:
-            from models.tax import make_withholding_doc
-            from services import tax_service
+    try:
+        # ── 0. Catat withholding (sementara) SEBELUM jurnal apa pun — gagal = galat, belum ada jurnal (P0-6)
+        for pay in wht_pays:
+            if not pay.get("wh_coa_id"):
+                raise ValidationError(f"{pay.get('doc_no')}: akun Utang PPh belum ada")
             vendor_name = None
             if pay.get("payee_id"):
                 v = await db.vendors.find_one({"id": pay["payee_id"]})
                 vendor_name = (v or {}).get("name")
-            wh_doc = make_withholding_doc(
+            rec = await tax_service.record_withholding(make_withholding_doc(
                 source_type="payment_request", source_id=pay["id"],
                 wh_type=pay.get("wh_type"), wh_subtype=pay.get("wh_subtype"),
                 gross_amount=float(pay.get("amount", 0) or 0),
@@ -459,12 +463,65 @@ async def _post_run_jes(db, run_id: str, doc: dict, ba: dict, cr_coa_id: str, pa
                 payee_type=pay.get("payee_type", "vendor"), payee_id=pay.get("payee_id"),
                 payee_name=vendor_name or pay.get("payee_text"),
                 gl_withholding_id=pay.get("wh_coa_id"),
-                journal_entry_id=je_by_pay.get(pay["id"]),
+                journal_entry_id=None,
                 created_by=user["id"],
+            ))
+            reserved[pay["id"]] = rec["id"]
+
+        # ── 1. Batch JE for non-WHT payments ──────────────────────────────────
+        if non_wht_lines:
+            batch_total = round(sum(ln["dr"] for ln in non_wht_lines), 2)
+            non_wht_lines.append({
+                "coa_id": cr_coa_id,
+                "coa_code": coa_cr.get("code"),
+                "coa_name": coa_cr.get("name"),
+                "dr": 0.0, "cr": batch_total,
+                "memo": f"Payment Run {doc['doc_no']} (batch) via {ba.get('bank','')} {ba.get('account_number','')}".strip(),
+            })
+            batch_je = await journal_service._post_journal(  # type: ignore[attr-defined]
+                entry_date=payment_date,
+                description=f"Payment Run {doc['doc_no']}: {len(non_wht_lines)-1} payments (batch) — Rp {batch_total:,.0f}".replace(",", "."),
+                source_type="payment_run",
+                source_id=run_id,
+                lines=non_wht_lines,
+                user_id=user["id"],
             )
-            await tax_service.record_withholding(wh_doc)
-        except Exception:  # noqa: BLE001
-            logger.warning("WHT record failed for pay %s", pay["id"])
+            batch_je_id = batch_je["id"]
+            all_je_ids.append(batch_je_id)
+
+        # ── 2. Individual JEs for WHT payments (Cr bank NETO + Cr Utang PPh) ──
+        # P0-14: any WHT JE failure aborts the whole run (JEs already posted are voided; run stays retryable)
+        for pay in wht_pays:
+            enriched = {**serialize(pay), "payment_date": payment_date, "wh_coa_id": pay.get("wh_coa_id")}
+            je_wht = await journal_service.post_for_withholding_payment(  # type: ignore[attr-defined]
+                enriched, cr_coa_id=cr_coa_id, user_id=user["id"],
+            )
+            if not je_wht or not je_wht.get("id"):
+                raise ValidationError(f"JE PPh untuk {pay.get('doc_no')} tidak terbentuk")
+            all_je_ids.append(je_wht["id"])
+            je_by_pay[pay["id"]] = je_wht["id"]
+
+        # ── 3. Resmikan catatan withholding (terlihat di daftar/e-Bupot)
+        for pid, wh_id in reserved.items():
+            await tax_service.finalize_withholding(wh_id, journal_entry_id=je_by_pay[pid])
+    except Exception as e:  # noqa: BLE001
+        logger.exception("payment run %s aborted while posting JEs/withholding", run_id)
+        if tx_active():
+            # Transaksi dibatalkan utuh (JE, PPh, AP) — kompensasi tidak perlu. Galat transient (WriteConflict)
+            # diteruskan apa adanya agar run_in_transaction mengulang; galat lain dirapikan seperti biasa.
+            if getattr(e, "status_code", 500) < 500 or (
+                    isinstance(e, PyMongoError) and e.has_error_label("TransientTransactionError")):
+                raise
+            raise ValidationError(f"Eksekusi payment run gagal: {e}. Tidak ada payment yang ditandai paid.") from e
+        if all_je_ids:
+            await db.journal_entries.update_many(
+                {"id": {"$in": all_je_ids}},
+                {"$set": {"status": "void", "deleted_at": _now(), "void_reason": f"payment run {doc['doc_no']} aborted"}})
+        for wh_id in reserved.values():
+            await tax_service.discard_withholding(wh_id)
+        if getattr(e, "status_code", 500) < 500:
+            raise
+        raise ValidationError(f"Eksekusi payment run gagal: {e}. Tidak ada payment yang ditandai paid.")
 
     # Totals
     total_amount = round(sum(float(p.get("amount", 0) or 0) for p in pays), 2)
@@ -489,19 +546,7 @@ async def _post_run_jes(db, run_id: str, doc: dict, ba: dict, cr_coa_id: str, pa
             "updated_at": now,
         }})
         # (AP on the linked GR was settled before the JE in _execute_claimed_run)
-
-    # Notify creator of the run
-    try:
-        await notification_service.push(
-            user_id=doc.get("created_by") or user["id"],
-            type="done",
-            title=f"Payment Run dieksekusi: {doc['doc_no']}",
-            body=f"{len(pay_ids)} payments · Rp {total_amount:,.0f}".replace(",", "."),
-            link=f"/finance/payment-runs/{run_id}",
-            source_type="payment_run", source_id=run_id,
-        )
-    except Exception:  # noqa: BLE001
-        logger.exception("payment run notif failed")
+    # (notifikasi dikirim post_payment_run SETELAH transaksi commit)
 
     # Update run doc
     await db.payment_runs.update_one({"id": run_id}, {"$set": {
@@ -519,9 +564,6 @@ async def _post_run_jes(db, run_id: str, doc: dict, ba: dict, cr_coa_id: str, pa
     await audit_log(user_id=user["id"], entity_type="payment_run", entity_id=run_id,
                     action="post", after={"je_ids": all_je_ids, "pay_count": len(pay_ids),
                                           "total_amount": total_amount, "total_wht": total_wht})
-
-    fresh = await db.payment_runs.find_one({"id": run_id})
-    return await _enrich_detail(serialize(fresh))
 
 
 async def cancel_payment_run(run_id: str, payload: dict, *, user: dict) -> dict:

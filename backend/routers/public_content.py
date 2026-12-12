@@ -12,12 +12,13 @@ Endpoints:
 - GET  /api/public/pages             (new Sprint L)
 - GET  /api/public/pages/:slug       (new Sprint L)
 """
-from fastapi import APIRouter, Query, Body
+from fastapi import APIRouter, Query
 from typing import Optional
 from datetime import datetime, timezone
 import uuid
 from core.db import get_db
 from core.exceptions import ok_envelope, NotFoundError
+from models.public_forms import PublicJobApplicationIn, PublicPageViewIn
 
 router = APIRouter(prefix="/api/public", tags=["public"])
 
@@ -59,11 +60,14 @@ def _ser(doc):
 # ============================================================================
 
 @router.post("/analytics/track")
-async def track_page_view(payload: dict = Body(...)):
-    """Track a page view event. Fire-and-forget, no auth needed."""
+async def track_page_view(payload: PublicPageViewIn):
+    """Track a page view event. Fire-and-forget, no auth needed.
+
+    P0-14 / R3-11: skema daftar-putih (teks ketat) — operator Mongo tidak pernah masuk ke filter upsert.
+    """
     try:
-        content_type = payload.get("content_type", "unknown")
-        content_id = payload.get("content_id", "unknown")
+        content_type = payload.content_type
+        content_id = payload.content_id
         today = NOW().date().isoformat()
         db = get_db()
         await db.content_analytics_daily.update_one(
@@ -277,12 +281,15 @@ async def get_public_jobs(
 
 
 @router.post("/jobs/apply")
-async def apply_for_job(payload: dict = Body(...)):
-    """Submit a job application (public, no auth required)."""
+async def apply_for_job(payload: PublicJobApplicationIn):
+    """Submit a job application (public, no auth required).
+
+    P0-14 / R3-14: skema daftar-putih — `cv_url`/`status` dari publik diabaikan, email divalidasi, operator → 422.
+    """
     from services import job_application_service
     
     try:
-        application = await job_application_service.create_application(payload)
+        application = await job_application_service.create_application(payload.model_dump())
         return ok_envelope({
             "message": "Lamaran berhasil dikirim! Tim HR kami akan menghubungi Anda.",
             "id": application["id"]

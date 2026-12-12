@@ -4,7 +4,7 @@ from typing import Optional
 from fastapi import APIRouter, Body, Depends, Query
 
 from core.exceptions import NotFoundError, ok_envelope
-from core.security import current_user, require_any_perm
+from core.security import current_user, load_scoped, require_any_perm, scoped_outlet_ids
 from services import anomaly_service
 
 router = APIRouter(prefix="/api/anomalies", tags=["anomalies"])
@@ -64,7 +64,7 @@ async def list_anomalies(
         type=type, severity=severity, status=status,
         outlet_id=outlet_id, vendor_id=vendor_id,
         date_from=date_from, date_to=date_to,
-        page=page, per_page=per_page,
+        page=page, per_page=per_page, outlet_ids=scoped_outlet_ids(user),
     )
     return ok_envelope(items, meta)
 
@@ -230,6 +230,8 @@ async def get_anomaly(
     anomaly_id: str,
     user: dict = Depends(require_any_perm(*READ_PERMS)),
 ):
+    # S-09: anomali toko lain → 404 (tanpa toko = tingkat Group)
+    await load_scoped("anomaly_events", anomaly_id, user, label="Anomaly event")
     ev = await anomaly_service.get_event(anomaly_id)
     if not ev:
         raise NotFoundError("Anomaly event")
@@ -249,6 +251,7 @@ async def triage_anomaly(
         assigned_to?: "user_id"  # Phase 5C.3
     }
     """
+    await load_scoped("anomaly_events", anomaly_id, user, label="Anomaly event")  # S-09
     ev = await anomaly_service.triage_event(
         anomaly_id,
         new_status=payload.get("status", "acknowledged"),
@@ -278,7 +281,7 @@ async def export_anomalies_xlsx(
     file_bytes = await generate_anomaly_xlsx(
         type=type, severity=severity, status=status,
         outlet_id=outlet_id, vendor_id=vendor_id,
-        date_from=date_from, date_to=date_to,
+        date_from=date_from, date_to=date_to, outlet_ids=scoped_outlet_ids(user),
     )
     return Response(
         content=file_bytes,
@@ -307,7 +310,7 @@ async def export_anomalies_csv(
     rows = await anomaly_service.export_to_csv(
         type=type, severity=severity, status=status,
         outlet_id=outlet_id, vendor_id=vendor_id,
-        date_from=date_from, date_to=date_to,
+        date_from=date_from, date_to=date_to, outlet_ids=scoped_outlet_ids(user),
     )
     
     if not rows:

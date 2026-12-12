@@ -27,9 +27,10 @@ Endpoints:
 from typing import Optional
 import logging
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
 
+from core import idempotency
 from core.exceptions import ok_envelope, AuroraException
 from core.security import current_user, require_perm
 from services import _ar as ar_service
@@ -248,12 +249,14 @@ async def send_reminder(
 async def record_receipt(
     invoice_id: str,
     payload: dict,
+    request: Request,
     user: dict = Depends(require_perm("finance.ar.receive")),
 ):
     """Record payment receipt for invoice.
     
     Payload:
       receipt_date, amount, payment_method, reference, bank_account_id, notes
+      (+ opsional `idempotency_key`/`client_request_id`, atau header `Idempotency-Key`: POST ulang = receipt sama)
     """
     invoice = await ar_service.get_invoice(invoice_id)
     if not invoice:
@@ -268,6 +271,7 @@ async def record_receipt(
         bank_account_id=payload.get("bank_account_id"),
         notes=payload.get("notes"),
         user_id=user["id"],
+        idempotency_key=idempotency.key_from(payload, request),
     )
     
     return ok_envelope(receipt)
@@ -281,8 +285,9 @@ async def write_off_invoice(
 ):
     """Write off an uncollectible AR invoice.
 
-    Creates JE: Dr 6500 Beban Piutang Tak Tertagih / Cr 1201 Piutang Usaha.
-    Sets invoice status → 'written_off'.
+    Creates JE (wajib): Dr Beban Piutang Tak Tertagih / Cr Piutang Usaha — akun dari Pemetaan Akun
+    (bad_debt_expense / ar_receivable). Hanya invoice sent/partial/overdue di periode terbuka; JE gagal → 4xx, invoice
+    tidak berubah (P0-5). Sets invoice status → 'written_off'.
 
     Payload: { reason: str, write_off_date?: YYYY-MM-DD }
     """

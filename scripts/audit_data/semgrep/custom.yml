@@ -1,0 +1,120 @@
+rules:
+- id: r6-a-router-direct-db
+  languages:
+  - python
+  severity: INFO
+  message: router mengakses DB langsung (get_db()/db.<coll>) tanpa service
+  metadata:
+    category: layering
+  patterns:
+  - pattern: $DB.$COLL.$OP(...)
+  - metavariable-regex:
+      metavariable: $OP
+      regex: ^(find|find_one|insert_one|insert_many|update_one|update_many|delete_one|delete_many|replace_one|aggregate|count_documents|distinct|find_one_and_update|find_one_and_delete|bulk_write|create_index)$
+  - metavariable-regex:
+      metavariable: $DB
+      regex: ^(db|_db|database|self\.db|self\._db)$
+  paths:
+    include:
+    - routers/
+- id: r6-b-random-for-secret
+  languages:
+  - python
+  severity: WARNING
+  message: modul random (bukan secrets) di fungsi bernama otp/pin/token/kode/secret
+  metadata:
+    category: crypto
+  patterns:
+  - pattern-either:
+    - pattern: random.$F(...)
+  - pattern-inside: "def $FN(...):\n    ...\n"
+  - metavariable-regex:
+      metavariable: $FN
+      regex: (?i).*(otp|pin|token|code|kode|secret|password|passcode|voucher|referral|reset|verif|api_?key|session|invite|nonce).*
+- id: r6-c-body-to-set
+  languages:
+  - python
+  severity: WARNING
+  message: dict dari body klien langsung ke $set/insert tanpa whitelist
+  metadata:
+    category: mass-assignment
+  patterns:
+  - pattern-either:
+    - pattern: '$C.$OP(..., {"$set": $BODY.model_dump(...)}, ...)'
+    - pattern: '$C.$OP(..., {"$set": $BODY.dict(...)}, ...)'
+    - pattern: '$C.$OP(..., {"$set": $BODY}, ...)'
+    - pattern: $C.insert_one($BODY.model_dump(...))
+    - pattern: $C.insert_one({**$BODY.model_dump(...), ...})
+    - pattern: $C.insert_one({**$BODY, ...})
+  - metavariable-regex:
+      metavariable: $BODY
+      regex: ^(payload|body|data|req|request|dto|patch|fields|updates?|input|item|obj|p|b|d)$
+- id: r6-d-regex-no-escape
+  languages:
+  - python
+  severity: WARNING
+  message: $regex dengan nilai non-literal (cek re.escape)
+  metadata:
+    category: injection
+  patterns:
+  - pattern: '{"$regex": $X, ...}'
+  - pattern-not: '{"$regex": re.escape(...), ...}'
+  - pattern-not: '{"$regex": "...", ...}'
+  - pattern-not: '{"$regex": f"...{re.escape(...)}...", ...}'
+- id: r6-e-status-transition-no-cas
+  languages:
+  - python
+  severity: INFO
+  message: update status tanpa status asal pada filter (transisi tanpa CAS)
+  metadata:
+    category: concurrency
+  patterns:
+  - pattern-either:
+    - pattern: 'await $C.update_one({"id": $ID}, {"$set": {"status": ..., ...}, ...})'
+    - pattern: 'await $C.update_one({"id": $ID}, {"$set": {..., "status": ..., ...},
+        ...})'
+- id: r6-f-swallow-post-error
+  languages:
+  - python
+  severity: WARNING
+  message: except menelan galat sekitar fungsi posting jurnal
+  metadata:
+    category: error-handling
+  patterns:
+  - pattern-either:
+    - pattern: "try:\n    ...\n    $X = await $POST(...)\n    ...\nexcept Exception:\n\
+        \    pass\n"
+    - pattern: "try:\n    ...\n    $X = await $POST(...)\n    ...\nexcept Exception\
+        \ as $E:\n    logger.$L(...)\n"
+    - pattern: "try:\n    ...\n    await $POST(...)\n    ...\nexcept Exception:\n\
+        \    pass\n"
+    - pattern: "try:\n    ...\n    await $POST(...)\n    ...\nexcept Exception as\
+        \ $E:\n    logger.$L(...)\n"
+    - pattern: "try:\n    ...\n    $X = await $F.$POST(...)\n    ...\nexcept Exception:\n\
+        \    pass\n"
+    - pattern: "try:\n    ...\n    $X = await $F.$POST(...)\n    ...\nexcept Exception\
+        \ as $E:\n    logger.$L(...)\n"
+    - pattern: "try:\n    ...\n    await $F.$POST(...)\n    ...\nexcept Exception:\n\
+        \    pass\n"
+    - pattern: "try:\n    ...\n    await $F.$POST(...)\n    ...\nexcept Exception\
+        \ as $E:\n    logger.$L(...)\n"
+  - metavariable-regex:
+      metavariable: $POST
+      regex: (?i).*(journal|post_gl|auto_post|_post).*
+- id: r6-g-env-secret-default
+  languages:
+  - python
+  severity: WARNING
+  message: os.environ.get/os.getenv rahasia dengan default literal
+  metadata:
+    category: secrets
+  patterns:
+  - pattern-either:
+    - pattern: os.environ.get("$K", "$D")
+    - pattern: os.getenv("$K", "$D")
+  - metavariable-regex:
+      metavariable: $K
+      regex: (?i).*(secret|password|passwd|token|api_?key|private|salt|pin).*
+  - metavariable-regex:
+      metavariable: $D
+      regex: .+

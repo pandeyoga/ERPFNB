@@ -260,10 +260,38 @@ async def calc_pph42(gross_amount: float, service_type: str = "sewa_bangunan") -
 # ─────────────────────────────────────────
 
 async def record_withholding(doc: dict) -> dict:
-    """Save a withholding transaction to MongoDB."""
+    """Catat withholding SEMENTARA (tersembunyi: `deleted_at` terisi, status `pending`) sebelum jurnal diposting.
+
+    P0-6 (L-04/A1-07): dulu dicatat SETELAH jurnal dan galatnya ditelan → bukti potong hilang dari e-Bupot padahal
+    jurnal ada. Urutan sekarang: record (gagal → galat, belum ada jurnal) → jurnal (gagal → `discard_withholding`) →
+    `finalize_withholding` (terlihat di daftar/e-Bupot, `journal_entry_id` terisi). Catatan sementara lama untuk sumber
+    yang sama (sisa percobaan gagal) dibuang dulu agar percobaan ulang tidak menggandakan."""
     db = get_db()
-    await db.withholding_transactions.insert_one(doc)
-    return serialize(doc)
+    await db.withholding_transactions.delete_many({"source_type": doc.get("source_type"),
+                                                   "source_id": doc.get("source_id"),
+                                                   "provisional": True, "status": "pending"})
+    pending = {**doc, "status": "pending", "provisional": True, "journal_entry_id": None,
+               "deleted_at": doc.get("created_at") or "pending"}
+    await db.withholding_transactions.insert_one(pending)
+    return serialize(pending)
+
+
+async def finalize_withholding(wh_id: str, *, journal_entry_id: str) -> None:
+    """Jadikan catatan sementara resmi (terlihat) setelah jurnalnya terposting."""
+    from datetime import datetime, timezone
+    from core.exceptions import ConflictError
+    res = await get_db().withholding_transactions.update_one(
+        {"id": wh_id, "provisional": True},
+        {"$set": {"status": "posted", "journal_entry_id": journal_entry_id, "deleted_at": None,
+                  "updated_at": datetime.now(timezone.utc).isoformat()},
+         "$unset": {"provisional": ""}})
+    if not res.matched_count:
+        raise ConflictError("Catatan PPh potong sementara hilang — pembayaran dibatalkan, coba lagi")
+
+
+async def discard_withholding(wh_id: str) -> None:
+    """Buang catatan sementara bila jurnal gagal (tidak pernah terlihat di daftar/e-Bupot)."""
+    await get_db().withholding_transactions.delete_one({"id": wh_id, "provisional": True})
 
 
 async def list_withholding(
@@ -330,19 +358,46 @@ async def get_withholding_by_source(source_type: str, source_id: str) -> list[di
 # 7. RESOLVE COA IDS FOR WITHHOLDING
 # ─────────────────────────────────────────
 
-async def resolve_wh_coa_id(wh_type: str) -> Optional[str]:
-    """Return the GL account id for the given withholding type."""
-    db = get_db()
-    from services import gl_mapping  # SSOT-14: mapping first, code only as fallback
+WH_TYPES = ("pph21", "pph23", "pph42")
+
+
+def wh_rate_fraction(rate_pct) -> float:
+    """P0-6 (L-04/A1-03/E-07): SATU satuan tarif PPh potong di API = PERSEN 0–100 (2 = 2 %, 0,5 = 0,5 %).
+
+    Disimpan di dokumen sebagai pecahan (SSOT-18: 0,02). Dulu satuan ditebak dari besarnya angka (≤ 1 → pecahan) sehingga
+    0,5 % dipotong 50 % dan 1 % dipotong 100 %. Di luar 0–100 / bukan angka → ValidationError (tidak ditebak)."""
+    import math
+    from core.exceptions import ValidationError
+    if rate_pct is None or rate_pct == "":
+        return 0.0
+    if isinstance(rate_pct, bool):
+        raise ValidationError("Tarif PPh harus angka persen 0–100", field="wh_rate")
     try:
-        mapped = (await gl_mapping.get_mapping()).get(f"withholding_{wh_type}")
-        if mapped:
-            return mapped
-    except Exception:  # noqa: BLE001
-        pass
-    code_map = {"pph21": "2112", "pph23": "2113", "pph42": "2114"}
-    code = code_map.get(wh_type)
-    if not code:
-        return None
-    coa = await db.chart_of_accounts.find_one({"code": code, "deleted_at": None})
-    return coa["id"] if coa else None
+        r = float(rate_pct)
+    except (TypeError, ValueError):
+        raise ValidationError("Tarif PPh harus angka persen 0–100", field="wh_rate")
+    if math.isnan(r) or r < 0 or r > 100:
+        raise ValidationError("Tarif PPh harus persen 0–100 (contoh: 2 untuk 2 %, 0.5 untuk 0,5 %)", field="wh_rate")
+    return round(r / 100, 6)
+
+
+async def resolve_wh_coa_id(wh_type: str) -> str:
+    """Akun Utang PPh untuk jenis potongan — HANYA dari Pemetaan Akun `withholding_<jenis>` (tanpa tebakan kode).
+
+    Kosong → 409 GL_MAPPING_MISSING (pembayaran ber-PPh ditolak; dulu jurnal bruto & utang PPh hilang, E-08)."""
+    from core.exceptions import ValidationError
+    from services import gl_mapping
+    if wh_type not in WH_TYPES:
+        raise ValidationError(f"Jenis PPh tidak dikenal: {wh_type!r} (pph21/pph23/pph42)", field="wh_type")
+    return await gl_mapping.resolve(f"withholding_{wh_type}")
+
+
+async def check_wh_account(coa_id: str) -> str:
+    """Akun PPh pilihan pengguna harus akun kewajiban aktif yang bisa diposting."""
+    from core.exceptions import ValidationError
+    c = await get_db().chart_of_accounts.find_one({"id": coa_id, "deleted_at": None})
+    if (not c or c.get("is_postable") is False or c.get("active") is False
+            or (c.get("type") and c.get("type") != "liability")):
+        raise ValidationError("Akun Utang PPh tidak valid (harus akun kewajiban aktif yang bisa diposting)",
+                              field="wh_coa_id")
+    return coa_id

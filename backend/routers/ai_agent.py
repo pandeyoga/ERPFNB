@@ -173,7 +173,8 @@ async def delete_file(file_id: str, user: dict = Depends(require_perm("ai.agent.
 
 @router.get("/files/{file_id}")
 async def download_file(file_id: str, user: dict = Depends(require_perm(USE))):
-    f = await get_db().ai_files.find_one({"id": file_id, "user_id": user["id"]})
+    # R3-05: berkas yang dihapus dari pustaka tidak bisa diunduh lagi
+    f = await get_db().ai_files.find_one({"id": file_id, "user_id": user["id"], "deleted_at": None})
     if not f:
         raise NotFoundError("File")
     from core.object_storage import get_object

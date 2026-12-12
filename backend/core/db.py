@@ -1,6 +1,8 @@
 """Mongo client + collection helpers."""
+import asyncio
 import logging
-from typing import Any
+from contextvars import ContextVar
+from typing import Any, Optional
 
 from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
 
@@ -65,8 +67,93 @@ def check_collection(name: str) -> None:
         logger.warning(msg)
 
 
+# ── Transaksi multi-dokumen (core/tx.py; audit data 2026-12-12 L-19/L-20) ─────────────────────────────────────────
+# Sesi transaksi aktif disimpan per task di contextvar (diisi core.tx). Selama transaksi, koleksi dari get_db()
+# menyuntikkan `session=` ke setiap operasi baca/tulis → kode layanan tidak perlu meneruskan sesi satu per satu, dan
+# bacaan di dalam transaksi melihat tulisan transaksi itu sendiri. Di luar transaksi (hampir semua kode) koleksi
+# dikembalikan apa adanya — perilaku tidak berubah. `session=` eksplisit (termasuk `session=None` = sengaja di luar
+# transaksi) selalu dihormati.
+_TX_SESSION: ContextVar[Optional[tuple]] = ContextVar("aurora_tx_session", default=None)
+
+# Operasi koleksi yang menerima `session=`. _CURSOR_OPS mengembalikan cursor (sinkron); sisanya coroutine.
+_CURSOR_OPS = frozenset({"find", "find_raw_batches", "aggregate", "aggregate_raw_batches", "watch"})
+_SESSION_OPS = _CURSOR_OPS | frozenset({
+    "find_one", "find_one_and_update", "find_one_and_replace", "find_one_and_delete",
+    "insert_one", "insert_many", "update_one", "update_many", "replace_one", "delete_one", "delete_many",
+    "bulk_write", "count_documents", "distinct",
+})
+
+
+def current_session():
+    """Sesi transaksi aktif untuk task INI, atau None. Task anak (create_task/gather) tidak mewarisi sesi: satu sesi
+    MongoDB tidak boleh dipakai bersamaan, dan tugas latar yang hidup lebih lama dari transaksi tidak boleh memakainya."""
+    v = _TX_SESSION.get()
+    if v is None:
+        return None
+    try:
+        task = asyncio.current_task()
+    except RuntimeError:  # di luar event loop
+        task = None
+    return v[0] if task is v[1] else None
+
+
+class _SessionCollection:
+    """Koleksi yang terikat sesi transaksi: `session=` disisipkan bila pemanggil tidak memberikannya."""
+    __slots__ = ("_col", "_session", "_owner")
+
+    def __init__(self, col, session, owner):
+        self._col, self._session, self._owner = col, session, owner
+
+    def __getattr__(self, name: str):
+        attr = getattr(self._col, name)
+        if name not in _SESSION_OPS:
+            return attr
+        session, owner = self._session, self._owner
+
+        if name in _CURSOR_OPS:
+            def bound_cursor(*a, **k):
+                k.setdefault("session", session)
+                return attr(*a, **k)
+            return bound_cursor
+
+        def bound(*a, **k):
+            if "session" in k:
+                return attr(*a, **k)
+
+            async def run():  # dikirim saat di-await, di task pemilik (motor mengirim operasi saat dipanggil)
+                if asyncio.current_task() is not owner:
+                    raise RuntimeError(
+                        f"Operasi {self._col.name}.{name} di dalam transaksi dijalankan di task lain "
+                        "(asyncio.gather/create_task) — operasi DB dalam transaksi harus di-await berurutan")
+                return await attr(*a, session=session, **k)
+            return run()
+        return bound
+
+    @property
+    def name(self) -> str:
+        return self._col.name
+
+    def __eq__(self, other):
+        return self._col == (other._col if isinstance(other, _SessionCollection) else other)
+
+    def __hash__(self):
+        return hash(self._col)
+
+    def __repr__(self) -> str:
+        return f"<{self._col!r} dalam transaksi>"
+
+
+def _bind(col):
+    v = _TX_SESSION.get()
+    if v is None:
+        return col
+    session = current_session()
+    return col if session is None else _SessionCollection(col, session, v[1])
+
+
 class _CheckedDb:
-    """Pembungkus tipis database: setiap akses koleksi dicek ke registri; atribut lain diteruskan apa adanya."""
+    """Pembungkus tipis database: setiap akses koleksi dicek ke registri (dan diikat ke sesi transaksi aktif, bila
+    ada); atribut lain diteruskan apa adanya."""
     __slots__ = ("_inner",)
 
     def __init__(self, inner):
@@ -76,15 +163,16 @@ class _CheckedDb:
         attr = getattr(self._inner, name)
         if not name.startswith("_") and hasattr(attr, "find_one") and hasattr(attr, "insert_one"):
             check_collection(name)
+            return _bind(attr)
         return attr
 
     def __getitem__(self, name: str):
         check_collection(name)
-        return self._inner[name]
+        return _bind(self._inner[name])
 
     def get_collection(self, name: str, *a, **k):
         check_collection(name)
-        return self._inner.get_collection(name, *a, **k)
+        return _bind(self._inner.get_collection(name, *a, **k))
 
     def __eq__(self, other):
         return self._inner == (other._inner if isinstance(other, _CheckedDb) else other)
@@ -165,6 +253,11 @@ _STALE_INDEXES = {
     "purchase_orders": ("id_1_deleted_at_1",),
     # Field started_at tidak pernah ditulis; riwayat job memakai ran_at (ditemukan saat menyatukan retensi).
     "scheduler_runs": ("started_at_-1", "job_id_1_started_at_-1"),
+    # Unik parsial pada status yang tidak pernah ditulis (in_progress/draft) → dekoratif; diganti index status nyata
+    # (audit data 2026-12-12 L-07 / R1-07). Nama baru dipakai karena opsi index bernama sama tidak bisa diubah.
+    "service_charge_periods": ("sc_period_outlet_inprogress_unique",),
+    # Tanpa status "posting" → selama posting siklus lain untuk periode+toko yang sama bisa dibuat (L-08).
+    "payroll_cycles": ("payroll_period_outlet_active_unique",),
 }
 
 # Gagal membuat index (mis. data lama duplikat menghalangi index unik) dicatat di sini & di log — startup tidak boleh
@@ -349,6 +442,10 @@ async def ensure_indexes() -> None:
     await _unique_or_warn(db.daily_close_records, [("outlet_id", 1), ("close_date", 1)],
                           "dc_outlet_date_closed_unique", {"status": "closed", "deleted_at": None})
     await db.petty_cash_transactions.create_index([("outlet_id", 1), ("txn_date", -1)])
+    # L-06 / R4-04: satu baris kas kecil per dokumen sumber (urgent purchase) — lapis DB di belakang klaim status
+    await db.petty_cash_transactions.create_index(
+        [("ref_type", 1), ("ref_id", 1)], unique=True,
+        partialFilterExpression={"ref_id": {"$type": "string"}, "deleted_at": None}, name="pc_ref_unique")
     await db.urgent_purchases.create_index([("outlet_id", 1), ("purchase_date", -1)])
     await db.urgent_purchases.create_index([("status", 1), ("purchase_date", -1)])
     # Procurement
@@ -359,6 +456,21 @@ async def ensure_indexes() -> None:
     # Field tanggal GR = receive_date (index lama memakai received_at yang tidak pernah ditulis — audit B5)
     await db.goods_receipts.create_index([("po_id", 1), ("receive_date", -1)])
     await db.goods_receipts.create_index([("outlet_id", 1), ("receive_date", -1)])
+    # L-12/E-15: invoice vendor yang sama (varian huruf/spasi/tanda baca/zero-width) hanya boleh tercatat sekali per
+    # vendor. Aturan: isi `invoice_no_norm` data lama DULU, lalu index unik parsial; duplikat lama dilaporkan, tidak fatal.
+    from utils import invoice_no as _inv
+    from services import data_migrations as _mig
+    try:
+        await _mig.backfill_invoice_no_norm(db)
+    except Exception:  # noqa: BLE001
+        logger.exception("backfill invoice_no_norm gagal")
+    for _coll, _stat, _name in (("goods_receipts", _inv.GR_ACTIVE_STATUSES, _inv.INDEX_GR),
+                                ("ap_ledgers", _inv.AP_ACTIVE_STATUSES, _inv.INDEX_AP)):
+        await db[_coll].create_index([("vendor_id", 1), ("invoice_no_norm", 1)], unique=True, name=_name,
+                                     partialFilterExpression=_inv.active_partial(_stat))
+        for _g in await _mig.duplicate_groups(db, _coll, _stat):
+            logger.error("invoice vendor kembar di %s (index %s tidak terpasang sampai dirapikan): vendor=%s ids=%s",
+                         _coll, _name, _g["vendor_id"], _g["ids"])
     # Inventory
     # Inventory movements — canonical collection is `inventory_movements`
     await db.inventory_movements.create_index([("outlet_id", 1), ("item_id", 1), ("movement_date", -1)])
@@ -387,6 +499,15 @@ async def ensure_indexes() -> None:
     await db.ap_ledgers.create_index([("vendor_id", 1), ("status", 1)])
     await db.ap_ledgers.create_index([("due_date", 1), ("status", 1)])
     await db.payment_runs.create_index([("status", 1), ("created_at", -1)])
+    # L-27 / R4-01: satu voucher hidup per dokumen sumber (reimburse) — dua klik "Bayar" bersamaan tidak lagi membayar 2×
+    await db.cash_vouchers.create_index(
+        [("source.type", 1), ("source.id", 1)], unique=True,
+        partialFilterExpression={"source.id": {"$type": "string"}, "deleted_at": None,
+                                 "status": {"$in": ["draft", "submitted", "posting", "posted", "voiding"]}},
+        name="cv_source_live_unique")
+    # P0-4 (R4-17/E-02): satu penyusutan per aset per periode — penyusutan bersamaan/ulang tidak dobel di register
+    await _unique_or_warn(db.depreciation_entries, [("asset_id", 1), ("period", 1)], "dep_asset_period_unique",
+                          {"asset_id": {"$type": "string"}, "period": {"$type": "string"}})
     # Periods — canonical collection is `accounting_periods`; unique on period prevents duplicates
     await db.accounting_periods.create_index([("period", 1)], unique=True)
     # HR
@@ -395,25 +516,31 @@ async def ensure_indexes() -> None:
     # Canonical collection is `service_charge_periods` (read by services/_hr/service_charge.py).
     # Indexes were previously built on the dead `service_charge_runs` collection — RC-1 drift.
     await db.service_charge_periods.create_index([("period", -1), ("status", 1)])
-    # Phase 4-Perf: prevent concurrent in-progress runs per (period, outlet)
+    # Audit data 2026-12-12 L-07 / E-13 / R4-07: satu dokumen SC hidup per (periode, toko) — status NYATA yang ditulis
+    # services/_hr/service_charge.py (index lama memakai in_progress/draft yang tak pernah ditulis → 5 hitung bersamaan
+    # = 5 dokumen, payroll membayar service_share 2×). Duplikat lama → INDEX_FAILURES (dibersihkan dulu, tidak fatal).
+    _live_variable_pay = {"status": {"$in": ["calculated", "approved", "posting", "posted"]}, "deleted_at": None}
     await db.service_charge_periods.create_index(
-        [("period", 1), ("outlet_id", 1)],
-        unique=True,
-        partialFilterExpression={"status": {"$in": ["in_progress", "draft"]}, "deleted_at": None},
-        name="sc_period_outlet_inprogress_unique",
-    )
+        [("period", 1), ("outlet_id", 1)], unique=True, partialFilterExpression=_live_variable_pay,
+        name="sc_period_outlet_live_unique")
     await db.incentive_runs.create_index([("period", -1), ("status", 1)])
+    # Pola sama untuk insentif: satu run hidup per (skema, periode, toko) — services/_hr/incentive.py
+    await db.incentive_runs.create_index(
+        [("scheme_id", 1), ("period", 1), ("outlet_id", 1)], unique=True, partialFilterExpression=_live_variable_pay,
+        name="inc_scheme_period_outlet_live_unique")
     # P0-03: canonical payroll collection is payroll_cycles (payroll_runs is dead)
     await db.payroll_cycles.create_index([("period", -1), ("status", 1)])
-    try:
-        await db.payroll_cycles.create_index(
-            [("period", 1), ("outlet_id", 1)],
-            unique=True,
-            partialFilterExpression={"status": {"$in": ["draft", "approved", "posted"]}, "deleted_at": None},
-            name="payroll_period_outlet_active_unique",
-        )
-    except Exception as e:  # existing duplicate data must be cleaned first
-        logging.getLogger("aurora.db").warning("payroll unique index skipped: %s", e)
+    # L-08: status "posting" ikut (dulu terlewat). ALL (outlet_id None) ∥ per-outlet & karyawan pindah outlet dijaga
+    # per karyawan oleh payroll_employee_periods di bawah.
+    await db.payroll_cycles.create_index(
+        [("period", 1), ("outlet_id", 1)], unique=True,
+        partialFilterExpression={"status": {"$in": ["draft", "approved", "posting", "posted"]}, "deleted_at": None},
+        name="payroll_period_outlet_live_unique")
+    # L-08 / E-25 / R4-08: satu karyawan maksimal satu payroll aktif per periode (services/_hr_payroll/cycle.py)
+    await db.payroll_employee_periods.create_index(
+        [("period", 1), ("employee_id", 1)], unique=True, partialFilterExpression={"deleted_at": None},
+        name="payroll_employee_period_unique")
+    await db.payroll_employee_periods.create_index([("cycle_id", 1)])
     await db.vouchers.create_index([("employee_id", 1), ("status", 1)])
     await db.foc_entries.create_index([("outlet_id", 1), ("foc_date", -1)])  # dulu foc_logs (koleksi hantu, audit B9)
     # AI / anomaly (Phase 6, 7C, 7D)

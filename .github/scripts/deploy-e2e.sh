@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Uji ujung-ke-ujung deploy/install.sh di runner CI (Docker asli, MongoDB asli, tanpa domain → http://localhost):
-#   1. instal baru: database kosong + Super Admin → login & /api/auth/me
+#   1. instal baru: database kosong + Super Admin → login & /api/auth/me; MongoDB replica set rs0 + transaksi aktif
 #   2. jalankan ulang (update): .env/secret tidak berubah, data tetap, login tetap jalan
-#   3. backup harian (fnb-erp-backup) → pulihkan ke instalasi baru dari arsip → login dengan akun lama
+#   3. backup harian (fnb-erp-backup, mongodump --oplog, tanpa .env) → pulihkan ke instalasi baru → login akun lama
 #   4. instal baru dengan data demo → password demo publik (Demo@2026) sudah tidak berlaku
+#   4b. upgrade instalasi lama: mongo compose standalone berisi data → update → backup pra-upgrade + replica set rs0
 #   5. VPS bersama: nginx situs lain sudah memegang port 80 → ERP otomatis di belakang nginx (port lokal 127.0.0.1),
 #      situs lain tetap jalan, login lewat nginx, IP pengguna terbaca benar, update tidak mengubah blok nginx
 set -Eeuo pipefail
@@ -25,6 +26,9 @@ login() {  # login EMAIL PASSWORD → email pengguna dari /api/auth/me
 }
 fresh() { sudo docker compose down -v --remove-orphans >/dev/null 2>&1 || true; sudo rm -f .env "$CRED"; }
 users() { sudo docker compose exec -T mongo mongosh --quiet fnb_erp --eval 'db.users.countDocuments({})' | tr -dc '0-9'; }
+# "rs0 true" = replica set rs0, node ini PRIMARY; /api/health melaporkan transaksi multi-dokumen aktif (core/tx.py)
+rs_state() { sudo docker compose exec -T mongo mongosh --quiet --eval 'const h = db.hello(); print((h.setName || "standalone") + " " + h.isWritablePrimary)' | tr -d '\r'; }
+health_tx() { curl -fsS http://localhost/api/health | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["db_transactions"])'; }
 pass()  { echo "::notice::$*"; echo "✓ $*"; }
 
 echo "::group::0. Cek VPS (hanya membaca)"
@@ -41,30 +45,41 @@ PW="$(cred Password)"; [ -n "$PW" ]
 curl -fsS http://localhost/ | grep -q '<div id="root">'
 [ "$(curl -fsS http://localhost/api/auth/login-options | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["demo_accounts"])')" = False ]  # login tanpa panel akun demo
 if curl -fsS http://localhost/ | grep -qi 'emergent\|posthog'; then echo "index.html memuat skrip pihak ketiga"; exit 1; fi
-pass "instal baru: Super Admin bisa login, hanya 1 pengguna, halaman tersaji tanpa skrip pihak ketiga"
+[ "$(rs_state)" = "rs0 true" ]
+[ "$(health_tx)" = True ]
+pass "instal baru: Super Admin bisa login, hanya 1 pengguna, halaman tersaji tanpa skrip pihak ketiga, MongoDB replica set rs0 (transaksi aktif)"
 echo "::endgroup::"
 
 echo "::group::2. Update (jalankan ulang sebagai user biasa → script naik ke root sendiri lewat sudo)"
 before="$(sudo sha256sum .env | cut -d' ' -f1)"
-PUBLIC_IP=localhost SKIP_GIT_UPDATE=1 ASSUME_YES=1 bash deploy/install.sh
+PUBLIC_IP=localhost SKIP_GIT_UPDATE=1 ASSUME_YES=1 bash deploy/install.sh | tee /tmp/update.log
 [ "$(sudo sha256sum .env | cut -d' ' -f1)" = "$before" ]
 [ "$(users)" = 1 ]
 [ "$(login ci.owner@contoh.com "$PW")" = ci.owner@contoh.com ]
-pass "update: .env & data tidak berubah, login tetap jalan"
+[ "$(rs_state)" = "rs0 true" ]
+if grep -q 'standalone → replica set' /tmp/update.log; then echo "upgrade replica set dijalankan pada replica set"; exit 1; fi
+pass "update: .env & data tidak berubah, login tetap jalan, replica set tetap (tanpa upgrade/backup pra-upgrade ulang)"
 echo "::endgroup::"
 
 echo "::group::3. Backup → pulihkan"
-sudo fnb-erp-backup
+sudo install -m 600 /dev/null /var/backups/fnb-erp/env-lama-dari-versi-sebelumnya   # salinan .env versi lama (S-24)
+inst                                                                                  # update memasang ulang skrip backup
+[ -z "$(sudo find /var/backups/fnb-erp -maxdepth 1 -name 'env-*')" ] || { echo "salinan .env lama tidak dihapus"; exit 1; }
+sudo fnb-erp-backup | tee /tmp/backup.log
+grep -q '(oplog)' /tmp/backup.log                                                     # replica set → mongodump --oplog
 ARCH="$(sudo bash -c 'ls -t /var/backups/fnb-erp/db-*.archive.gz | head -1')"
 sudo test -s "$ARCH"
-sudo bash -c 'ls /var/backups/fnb-erp/uploads-*.tar.gz /var/backups/fnb-erp/env-*' >/dev/null
+sudo bash -c 'ls /var/backups/fnb-erp/uploads-*.tar.gz' >/dev/null
+[ -z "$(sudo find /var/backups/fnb-erp -maxdepth 1 \( -name 'env-*' -o -name '*.part' \))" ] \
+  || { echo ".env / arsip setengah jadi ada di folder backup"; exit 1; }
 KEY="$(sudo sed -n 's/^SECRETS_ENCRYPTION_KEY=//p' .env)"
 sudo cp "$ARCH" /tmp/restore.archive.gz
 fresh
 inst "SECRETS_ENCRYPTION_KEY=$KEY" RESTORE_FILE=/tmp/restore.archive.gz --data restore
 [ "$(sudo sed -n 's/^SECRETS_ENCRYPTION_KEY=//p' .env)" = "$KEY" ]
 [ "$(login ci.owner@contoh.com "$PW")" = ci.owner@contoh.com ]
-pass "backup harian berisi database+upload+.env; pulihkan ke instalasi baru: akun lama login, kunci enkripsi lama dipakai"
+[ "$(rs_state)" = "rs0 true" ]
+pass "backup harian (oplog) berisi database+upload, tanpa .env; pulihkan ke instalasi baru: akun lama login, kunci enkripsi lama dipakai"
 echo "::endgroup::"
 
 echo "::group::4. Instal baru dengan data demo"
@@ -76,6 +91,33 @@ DPW="$(cred Password)"; [ -n "$DPW" ]
 if login admin@fnbgroup.id 'Demo@2026' >/dev/null 2>&1; then echo "password demo publik masih berlaku"; exit 1; fi
 [ "$(curl -fsS http://localhost/api/auth/login-options | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["demo_accounts"])')" = False ]
 pass "data demo: $(users) akun, password publik Demo@2026 diganti password acak"
+echo "::endgroup::"
+
+echo "::group::4b. Upgrade instalasi lama: MongoDB standalone berisi data → replica set, data tetap"
+# Instalasi lama = container mongo compose TANPA --replSet (compose versi sebelumnya: command bawaan image, healthcheck
+# ping) yang sedang berjalan dengan data. .env dari langkah 4 dipakai ulang; volume mongo dikosongkan dulu.
+sudo docker compose down --remove-orphans >/dev/null
+sudo docker volume rm fnb-erp_mongo_data >/dev/null
+OLD=/tmp/compose-mongo-standalone.yml
+printf '%s\n' 'services:' '  mongo:' '    command: ["mongod"]' '    healthcheck:' \
+  '      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand({ping: 1}).ok"]' > "$OLD"
+sudo docker compose -f docker-compose.yml -f "$OLD" up -d mongo
+for _ in $(seq 1 60); do
+  sudo docker compose exec -T mongo mongosh --quiet --eval 'db.adminCommand({ping: 1}).ok' >/dev/null 2>&1 && break; sleep 2
+done
+sudo docker compose exec -T mongo mongosh --quiet fnb_erp --eval \
+  'db.users.insertOne({id: "u-lama", email: "lama@contoh.com", deleted_at: null}); db.goods_receipts.insertOne({id: "gr-lama", doc_no: "GR-LAMA-1"})' >/dev/null
+[ "$(rs_state)" = "standalone true" ]                       # standalone = selalu "primary" bagi dirinya
+inst | tee /tmp/upgrade.log                                # update biasa → backup pra-upgrade, mongo dibuat ulang --replSet
+grep -q 'Upgrade ke replica set selesai' /tmp/upgrade.log
+PRE="$(sudo bash -c 'ls -t /var/backups/fnb-erp/pre-replset-*.archive.gz | head -1')"
+sudo test -s "$PRE"
+[ "$(rs_state)" = "rs0 true" ]
+[ "$(users)" = 1 ]
+[ "$(sudo docker compose exec -T mongo mongosh --quiet fnb_erp --eval 'db.goods_receipts.countDocuments({id: "gr-lama"})' | tr -dc '0-9')" = 1 ]
+[ "$(health_tx)" = True ]
+fresh
+pass "upgrade: MongoDB standalone lama → backup $(basename "$PRE") → replica set rs0, data tetap, transaksi aktif"
 echo "::endgroup::"
 
 echo "::group::5. VPS bersama: di belakang nginx yang sudah ada"

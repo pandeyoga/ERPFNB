@@ -11,13 +11,14 @@
 #   1. cek server (RAM/disk/port), tambah swap bila RAM kecil
 #   2. pasang Docker + Compose (bila belum ada), git, curl, openssl
 #   3. ambil kode ke /opt/fnb-erp, buat .env dengan secret acak (JWT, kunci enkripsi)
-#   4. build & jalankan MongoDB + backend + Caddy (HTTPS Let's Encrypt otomatis)
+#   4. build & jalankan MongoDB (replica set 1 node rs0 → transaksi) + backend + Caddy (HTTPS Let's Encrypt otomatis)
 #      — VPS bersama (port 80/443 dipakai nginx situs lain): ERP di port lokal 127.0.0.1:8090, blok server nginx
 #        baru untuk domain ERP + HTTPS via certbot; konfigurasi situs lain tidak diubah (nginx -t sebelum & sesudah)
 #   5. isi database: kosong + Super Admin (produksi) | data demo | pulihkan arsip mongodump
-#   6. pasang backup harian (database + upload + .env) ke /var/backups/fnb-erp, simpan 14 hari
+#   6. pasang backup harian (database + upload; .env TIDAK ikut) ke /var/backups/fnb-erp, simpan 14 hari
 #
-# Jalankan ulang script yang sama untuk UPDATE: tarik kode terbaru, build ulang, data & secret tetap.
+# Jalankan ulang script yang sama untuk UPDATE: tarik kode terbaru, build ulang, data & secret tetap. Instalasi lama
+# (MongoDB standalone) di-upgrade sekali ke replica set: backup penuh dulu, aplikasi berhenti ±1–5 menit (§4a DEPLOY.md).
 #   sudo bash /opt/fnb-erp/deploy/install.sh
 #
 # Tanpa pertanyaan (otomasi):
@@ -78,7 +79,7 @@ die()  { echo; echo "${R}${B}GAGAL:${N} $*" >&2; exit 1; }
 # shellcheck disable=SC2154  # rc diisi di dalam trap
 trap 'rc=$?; echo; echo "${R}${B}Berhenti di baris ${LINENO} (kode ${rc}).${N} Lihat log: cd ${APP_DIR:-$INSTALL_DIR} && docker compose logs --tail=100" >&2' ERR
 
-usage() { sed -n '2,40p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0; }
+usage() { sed -n '2,46p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --domain) DOMAIN="${2:-}"; shift 2 ;;
@@ -233,6 +234,8 @@ set_env() {  # set_env KEY VALUE — ganti baris KEY= (juga "# KEY=") atau tamba
   fi
 }
 get_env() { grep -E "^$1=" "$ENV_FILE" 2>/dev/null | tail -1 | cut -d= -f2- ; }
+mongo_eval() { docker compose exec -T mongo mongosh --quiet "$DB_NAME" --eval "$1"; }
+mongo_admin() { docker compose exec -T mongo mongosh --quiet --eval "$1" 2>/dev/null | tr -d '\r'; }
 port_free() { ! ss -Hltn "sport = :$1" 2>/dev/null | grep -q . && [ -z "$(docker ps -q --filter "publish=$1" 2>/dev/null)" ]; }
 pick_port() { local p; for p in $(seq "$1" $(($1 + 200))); do port_free "$p" && { echo "$p"; return 0; }; done; return 1; }
 nginx_on_80() { ss -Hltnp "sport = :80" 2>/dev/null | grep -q '"nginx"'; }
@@ -359,8 +362,37 @@ if [ -n "$DOMAIN" ]; then
 fi
 
 # ── 5. build & jalankan ──────────────────────────────────────────────────────
+# MongoDB replica set (audit data 2026-12-12 L-20): compose menjalankan mongod --replSet rs0 dan healthcheck-nya
+# menjalankan rs.initiate sekali (idempoten; data standalone lama ikut terpakai apa adanya). Instalasi lama yang masih
+# standalone: sebelum container mongo dibuat ulang, backend dihentikan & database dibackup penuh (titik rollback).
+REPLSET_UPGRADE=0
+replset_upgrade_prepare() {
+  [ -n "$(docker compose ps -q mongo 2>/dev/null)" ] || return 0      # instal baru / container tidak berjalan
+  local set_name pre
+  set_name="$(mongo_admin 'db.hello().setName || "standalone"')" || return 0
+  [ "$set_name" = standalone ] || return 0
+  step "Upgrade MongoDB: standalone → replica set rs0 (sekali saja)"
+  info "Wajib untuk transaksi multi-dokumen (GR, hutang & jurnal tersimpan utuh atau tidak sama sekali)."
+  info "Data tetap di volume yang sama. Aplikasi BERHENTI selama backup + restart MongoDB (biasanya 1–5 menit;"
+  info "rencanakan 5–15 menit di luar jam operasional). Rollback: docs/DEPLOY.md §4a."
+  confirm "Lanjutkan upgrade sekarang?" \
+    || die "Dibatalkan — belum ada yang diubah (image baru sudah dibangun; container lama tetap berjalan)."
+  install -d -m 700 "$BACKUP_DIR"
+  pre="$BACKUP_DIR/pre-replset-$(date +%F-%H%M).archive.gz"
+  docker compose stop backend >/dev/null 2>&1 || true                 # hentikan tulis → backup konsisten
+  if ! (umask 077; docker compose exec -T mongo mongodump --quiet --archive --gzip --db "$DB_NAME" > "$pre.part") \
+     || [ ! -s "$pre.part" ]; then
+    rm -f "$pre.part"; docker compose start backend >/dev/null 2>&1 || true
+    die "Backup sebelum upgrade gagal — MongoDB tidak diubah, backend dijalankan lagi"
+  fi
+  mv "$pre.part" "$pre"
+  ok "Backup sebelum upgrade: $pre ($(du -h "$pre" | cut -f1)) — pulihkan: docs/DEPLOY.md §4a"
+  REPLSET_UPGRADE=1
+}
+
 step "Build & menjalankan aplikasi (pertama kali ±5–15 menit)"
 docker compose build --pull
+replset_upgrade_prepare
 docker compose up -d --remove-orphans
 backend_ok() { docker compose exec -T backend python -c \
   "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8001/api/health', timeout=4).status == 200 else 1)" >/dev/null 2>&1; }
@@ -370,6 +402,14 @@ wait_backend() {
 }
 wait_backend
 ok "MongoDB, backend & web berjalan"
+rs_state="$(mongo_admin 'const h = db.hello(); print((h.setName || "standalone") + " " + (h.isWritablePrimary ? "primary" : "bukan-primary"))' || true)"
+if [ "$rs_state" = "rs0 primary" ]; then
+  ok "MongoDB replica set rs0 aktif (transaksi multi-dokumen tersedia)"
+  [ "$REPLSET_UPGRADE" != 1 ] || ok "Upgrade ke replica set selesai — data tetap ($(mongo_eval 'db.users.countDocuments({})' | tr -dc '0-9') pengguna)"
+else
+  warn "MongoDB belum replica set (${rs_state:-tidak terbaca}) — transaksi TIDAK aktif; alur uang berjalan tanpa atomisitas."
+  warn "Periksa: docker compose logs mongo; docs/DEPLOY.md §4a"
+fi
 
 setup_nginx() {
   step "Menghubungkan ke nginx yang ada (situs lain tidak diubah)"
@@ -430,7 +470,6 @@ NGINX
 [ "$BEHIND_NGINX" != 1 ] || setup_nginx
 
 # ── 6. isi database ──────────────────────────────────────────────────────────
-mongo_eval() { docker compose exec -T mongo mongosh --quiet "$DB_NAME" --eval "$1"; }
 users="$(mongo_eval 'db.users.countDocuments({})' 2>/dev/null | tr -dc '0-9' || echo 0)"
 ADMIN_PW=""; ADMIN_LOGIN=""
 pw_from() { sed -n 's/^PASSWORD=//p' | tail -1; }
@@ -460,7 +499,9 @@ case "$DATA_MODE" in
     ;;
   restore)
     step "Memulihkan database dari $(basename "$RESTORE_FILE")"
-    # Arsip dari database bernama apa pun dipetakan ke DB_NAME
+    # Arsip dari database bernama apa pun dipetakan ke DB_NAME. Arsip backup harian replica set (mongodump --oplog)
+    # juga diterima: admin.* dilewati, oplog di dalamnya tidak diputar (pindah server = salinan malam hari saat sepi;
+    # pulih titik-waktu di server yang sama: --oplogReplay, docs/DEPLOY.md §5).
     docker compose exec -T mongo mongorestore --quiet --archive --gzip --drop \
       --nsExclude 'admin.*' --nsExclude 'config.*' --nsExclude 'local.*' \
       --nsFrom '$db$.$coll$' --nsTo "${DB_NAME}.\$coll\$" < "$RESTORE_FILE"
@@ -482,20 +523,37 @@ if [ "$NO_BACKUP" != 1 ]; then
   install -d -m 700 "$BACKUP_DIR"
   cat > /usr/local/bin/fnb-erp-backup <<EOF
 #!/usr/bin/env bash
-# Backup harian FnB Group ERP (dipasang oleh deploy/install.sh): database, upload, .env → $BACKUP_DIR, simpan 14 hari.
+# Backup harian FnB Group ERP (dipasang oleh deploy/install.sh): database + upload → $BACKUP_DIR, simpan 14 hari.
+# .env (JWT_SECRET, SECRETS_ENCRYPTION_KEY) sengaja TIDAK ikut (audit S-24): simpan salinannya terpisah (password
+# manager/brankas), bukan di folder yang sama dengan arsip data.
+# Replica set → mongodump --oplog: arsip konsisten titik-waktu (tulisan selama dump ikut terekam; pulihkan dengan
+# --oplogReplay, docs/DEPLOY.md §5). --oplog mensyaratkan dump seluruh instance — container mongo ERP hanya berisi
+# database $DB_NAME. Masih standalone (belum di-upgrade) → dump per database seperti dulu.
 set -euo pipefail
 cd "$APP_DIR"
 ts=\$(date +%F-%H%M)
 umask 077
-docker compose exec -T mongo mongodump --quiet --archive --gzip --db "$DB_NAME" > "$BACKUP_DIR/db-\$ts.archive.gz"
+out="$BACKUP_DIR/db-\$ts.archive.gz"
+if [ "\$(docker compose exec -T mongo mongosh --quiet --eval 'db.hello().setName || ""' | tr -d '\r\n')" = rs0 ]; then
+  mode=oplog; docker compose exec -T mongo mongodump --quiet --archive --gzip --oplog > "\$out.part"
+else
+  mode=db; docker compose exec -T mongo mongodump --quiet --archive --gzip --db "$DB_NAME" > "\$out.part"
+fi
+mv "\$out.part" "\$out"
 docker compose exec -T backend tar czf - -C /data uploads > "$BACKUP_DIR/uploads-\$ts.tar.gz"
-cp "$APP_DIR/.env" "$BACKUP_DIR/env-\$ts"
 find "$BACKUP_DIR" -type f -mtime +14 -delete
+echo "\$(date '+%F %T') backup OK: \$(basename "\$out") (\$mode) + uploads-\$ts.tar.gz"
 EOF
   chmod 700 /usr/local/bin/fnb-erp-backup
   echo "30 2 * * * root /usr/local/bin/fnb-erp-backup >> /var/log/fnb-erp-backup.log 2>&1" > /etc/cron.d/fnb-erp-backup
   chmod 644 /etc/cron.d/fnb-erp-backup
-  ok "Tiap hari 02:30 → $BACKUP_DIR (14 hari). Salin juga ke luar server secara berkala."
+  # S-24: versi lama menyalin .env ke folder backup — salinan itu dihapus (.env asli di folder aplikasi tidak disentuh)
+  old_env="$(find "$BACKUP_DIR" -maxdepth 1 -type f -name 'env-*' | wc -l)"
+  if [ "$old_env" -gt 0 ]; then
+    find "$BACKUP_DIR" -maxdepth 1 -type f -name 'env-*' -delete
+    ok "$old_env salinan .env lama dihapus dari $BACKUP_DIR (secret tidak disimpan bersama arsip data)"
+  fi
+  ok "Tiap hari 02:30 → $BACKUP_DIR (database + upload, 14 hari; .env tidak ikut). Salin juga ke luar server secara berkala."
 fi
 
 # ── 8. cek akhir ─────────────────────────────────────────────────────────────
@@ -526,7 +584,7 @@ if [ -n "$ADMIN_PW" ]; then
   echo "  Password : ${B}${ADMIN_PW}${N}   (juga disimpan di ${CRED_FILE}, hanya root)"
   echo "  ${Y}Ganti password setelah login pertama, lalu hapus ${CRED_FILE}.${N}"
 fi
-echo "  Konfigurasi & secret : $ENV_FILE  ${Y}(simpan salinannya di tempat aman — berisi kunci enkripsi)${N}"
+echo "  Konfigurasi & secret : $ENV_FILE  ${Y}(TIDAK ikut backup harian — simpan salinannya terpisah di tempat aman)${N}"
 echo "  Update aplikasi      : sudo bash $APP_DIR/deploy/install.sh"
 echo "  Log                  : cd $APP_DIR && docker compose logs -f backend"
 [ "$BEHIND_NGINX" != 1 ] || echo "  nginx ERP            : /etc/nginx/sites-available/fnb-erp.conf → 127.0.0.1:${HTTP_PORT}"

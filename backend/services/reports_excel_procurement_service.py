@@ -24,8 +24,9 @@ async def generate_po_summary_excel(
     date_to: Optional[str] = None,
     vendor_ids: Optional[list[str]] = None,
     status: Optional[str] = None,
+    outlet_ids: Optional[list[str]] = None,
 ):
-    """Generate PO Summary Excel report.
+    """Generate PO Summary Excel report. `outlet_ids` = lingkup toko pemanggil (None = semua) — S-23.
     
     Columns: PO No, Date, Vendor, Status, Total Amount, Items Count, Delivery Date
     Features: Status color coding, vendor grouping optional
@@ -57,6 +58,8 @@ async def generate_po_summary_excel(
         match_filter["vendor_id"] = {"$in": vendor_ids}
     if status:
         match_filter["status"] = status
+    if outlet_ids is not None:
+        match_filter["outlet_id"] = {"$in": list(outlet_ids)}
     
     # Load POs
     pos = []

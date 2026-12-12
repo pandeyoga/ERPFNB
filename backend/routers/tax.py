@@ -13,7 +13,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
 
-from core.exceptions import ok_envelope
+from core.exceptions import AuroraException, ok_envelope
 from core.security import current_user, require_perm, require_any_perm
 from models.tax import PPH21_BRACKETS, PPH23_SERVICE_TYPES, PPH42_SERVICE_TYPES, PPH_TYPES
 from services import tax_service
@@ -145,6 +145,11 @@ async def pph21_brackets(user: dict = Depends(current_user)):
 
 
 
+_SPT_PPH21_FROZEN = True
+SPT_PPH21_FROZEN_MESSAGE = ("Perhitungan PPh 21 belum memakai metode TER (PP 58/2023) — ekspor dibekukan sampai fitur "
+                            "TER selesai dan dicek konsultan pajak")
+
+
 @router.get("/pph21/spt-export")
 async def export_pph21_spt(
     period: str = Query(..., description="YYYY-MM"),
@@ -152,7 +157,14 @@ async def export_pph21_spt(
 ):
     """Export PPh21 Monthly SPT mass CSV from payroll cycles.
     Format: DJP e-SPT PPh 21 Masa (simplified 1721-I equivalent).
+
+    P0-9 (L-03 / E-03): DIBEKUKAN — PPh 21 payroll masih memakai tarif progresif Pasal 17 per bulan, belum metode TER
+    (PP 58/2023, berlaku 1 Jan 2024), sehingga angka SPT bisa salah. Endpoint menjawab 409 dengan pesan jelas sampai fitur
+    TER selesai dan dicek konsultan pajak; kode ekspor di bawah sengaja dipertahankan (aktifkan lagi dengan menghapus
+    pemeriksaan `_SPT_PPH21_FROZEN`).
     """
+    if _SPT_PPH21_FROZEN:
+        raise AuroraException(SPT_PPH21_FROZEN_MESSAGE, code="SPT_PPH21_FROZEN", status_code=409, field="period")
     from fastapi.responses import StreamingResponse
     import csv
     import io

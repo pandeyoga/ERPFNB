@@ -118,10 +118,16 @@ async def health_extended() -> dict[str, Any]:
     except Exception:  # noqa: BLE001
         db_ok = False
     db_latency_ms = round((time.perf_counter() - t0) * 1000, 2)
+    # Replica set → transaksi multi-dokumen aktif (core/tx.py; audit 2026-12-12 L-20). False = standalone: alur uang
+    # berjalan tanpa atomisitas (fallback) — lihat docs/DEPLOY.md §4a. Hasil `hello` di-cache per koneksi.
+    from core.tx import topology
+    topo = await topology() if db_ok else {"replica_set": None, "transactions": False}
     return {
         "version": "0.3.0",
         "status": "ok" if db_ok else "degraded",
         "db": "ok" if db_ok else "down",
         "db_latency_ms": db_latency_ms,
+        "db_replica_set": topo["replica_set"],
+        "db_transactions": topo["transactions"],
         "uptime_sec": round(time.time() - _started_at, 1),
     }
