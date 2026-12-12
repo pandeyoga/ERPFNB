@@ -23,6 +23,18 @@ logger = logging.getLogger("aurora.scheduler")
 
 _scheduler: Optional[AsyncIOScheduler] = None
 _JOB_REGISTRY: dict[str, dict] = {}
+# Id job lama → id baru. `scheduler_runs.job_id` menyimpan id lama; "Jalankan sekarang" & filter riwayat menerimanya.
+JOB_ALIASES: dict[str, str] = {"ai_retention": "data_retention"}
+
+
+def resolve_job_id(job_id: str) -> str:
+    return JOB_ALIASES.get(job_id, job_id)
+
+
+def job_id_with_aliases(job_id: str) -> list[str]:
+    """Id job + id lama yang sudah diganti namanya (untuk riwayat run)."""
+    job_id = resolve_job_id(job_id)
+    return [job_id, *sorted(old for old, new in JOB_ALIASES.items() if new == job_id)]
 
 
 def _now() -> str:

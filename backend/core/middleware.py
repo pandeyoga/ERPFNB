@@ -221,3 +221,23 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         response.headers["X-RateLimit-Reset"] = str(decision.reset_unix)
         if not decision.allowed:
             response.headers["Retry-After"] = str(decision.retry_after_sec)
+
+
+# ── GZip kecuali unduhan yang sudah terkompresi ─────────────────────────────────────────────────────────────────
+from starlette.middleware.gzip import GZipMiddleware  # noqa: E402
+
+# Backup .tar.gz (Admin › Data Management) sudah gzip: dikompres ulang (level 9) hanya membakar CPU untuk file besar
+# dan menghilangkan Content-Length (progres unduhan).
+NO_GZIP_PREFIXES = ("/api/admin/data/backup",)  # /backup & /backups/{name}
+
+
+class SelectiveGZipMiddleware(GZipMiddleware):
+    def __init__(self, app, minimum_size: int = 500, compresslevel: int = 9, skip_prefixes=NO_GZIP_PREFIXES):
+        super().__init__(app, minimum_size=minimum_size, compresslevel=compresslevel)
+        self.skip_prefixes = tuple(skip_prefixes)
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") == "http" and scope.get("path", "").startswith(self.skip_prefixes):
+            await self.app(scope, receive, send)
+            return
+        await super().__call__(scope, receive, send)

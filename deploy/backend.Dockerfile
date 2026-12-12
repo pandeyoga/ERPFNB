@@ -20,11 +20,13 @@ COPY backend/ ./
 # scripts/ dipakai seed_reset.sh dan skrip pemeliharaan (dijalankan dari /srv/erp)
 COPY scripts/ /srv/erp/scripts/
 
-# Data yang harus bertahan antar-deploy ada di /data (volume): upload & kunci enkripsi secret.
+# Data yang harus bertahan antar-deploy ada di /data (volume): upload, kunci enkripsi secret, backup dari UI.
+# Folder dibuat di image (milik erp) agar volume baru mewarisi pemiliknya.
 ENV UPLOAD_DIR=/data/uploads \
-    SECRETS_KEY_FILE=/data/secrets/.app_secret
+    SECRETS_KEY_FILE=/data/secrets/.app_secret \
+    BACKUP_DIR=/data/backups
 RUN useradd --system --create-home --uid 10001 erp \
-    && mkdir -p /data/uploads /data/secrets \
+    && mkdir -p /data/uploads /data/secrets /data/backups \
     && chown -R erp:erp /data
 USER erp
 

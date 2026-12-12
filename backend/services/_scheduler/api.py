@@ -5,7 +5,7 @@ import logging
 import uuid
 from typing import Optional
 
-from services._scheduler._state import _scheduler, _JOB_REGISTRY, _wrap_job, _TZ, _now
+from services._scheduler._state import _scheduler, _JOB_REGISTRY, _wrap_job, _TZ, _now, job_id_with_aliases, resolve_job_id
 from services._scheduler.registry import _ensure_registered
 
 logger = logging.getLogger("aurora.scheduler")
@@ -63,6 +63,7 @@ def list_jobs() -> list[dict]:
 async def run_job_now(job_id: str) -> dict:
     from services._scheduler import _state
     _ensure_registered()
+    job_id = resolve_job_id(job_id)
     job = _state._JOB_REGISTRY.get(job_id)
     if not job:
         raise ValueError(f"Job '{job_id}' tidak ditemukan")
@@ -82,7 +83,8 @@ async def list_runs(
     db = get_db()
     q: dict = {}
     if job_id:
-        q["job_id"] = job_id
+        ids = job_id_with_aliases(job_id)
+        q["job_id"] = ids[0] if len(ids) == 1 else {"$in": ids}
     skip = (page - 1) * per_page
     items = await db.scheduler_runs.find(q).sort("ran_at", -1).skip(skip).limit(per_page).to_list(per_page)
     total = await db.scheduler_runs.count_documents(q)

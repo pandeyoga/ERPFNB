@@ -110,15 +110,18 @@ async def trigger_job(job_id: str, _: dict = Depends(require_perm("system.schedu
         raise NotFoundError(str(e))
 
 
-# ----- ARCHIVAL -----
+# ----- ARCHIVAL (retensi data; kebijakan di core/collections.py, job harian data_retention) -----
 @router.get("/archival/stats")
 async def get_archival_stats(_: dict = Depends(require_perm("system.archival.manage"))):
+    """Per koleksi: aksi (archive/delete), hari retensi (None = simpan selamanya), field umur, cutoff,
+    jumlah di sumber (`total`), yang sudah lewat retensi (`eligible`), dan isi arsip (`archive_total`)."""
     return ok_envelope(await archival_service.stats())
 
 
 class ArchivalRunIn(BaseModel):
     dry_run: bool = False
     batch_size: int = Field(1000, ge=1, le=5000)
+    max_seconds: float = Field(25, ge=1, le=120, description="Anggaran waktu; sisanya dilanjutkan run berikutnya")
     retention_overrides: Optional[dict[str, int]] = None
 
 
@@ -129,5 +132,6 @@ async def run_archival(payload: ArchivalRunIn, _: dict = Depends(require_perm("s
             retention_overrides=payload.retention_overrides,
             batch_size=payload.batch_size,
             dry_run=payload.dry_run,
+            max_seconds=payload.max_seconds,
         )
     )

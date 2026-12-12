@@ -5,6 +5,8 @@
  * Usage (inside an async handler):
  *   if (!(await confirmDialog("Approve PR ini?"))) return;
  *   if (!(await confirmDialog({ title: "Hapus role", description: "...", destructive: true }))) return;
+ *   // Konfirmasi ketik (aksi berisiko tinggi): tombol konfirmasi aktif hanya bila frasa diketik persis.
+ *   if (!(await confirmDialog({ title: "Pulihkan database?", confirmPhrase: "PULIHKAN", testId: "x" }))) return;
  *
  * <ConfirmDialogHost /> di-mount sekali di App.js (juga melayani promptDialog).
  */
@@ -25,7 +27,10 @@ const DESTRUCTIVE_RE = /(hapus|nonaktif|cabut|arsip|reset|tolak|reject|batalk|ar
 
 /**
  * Show a confirmation dialog. Returns Promise<boolean> (true = confirmed).
- * @param {string|object} opts - message string, or { title, description, confirmText, cancelText, destructive }
+ * @param {string|object} opts - message string, or { title, description, confirmText, cancelText, destructive,
+ *                               confirmPhrase, testId }
+ *   confirmPhrase → input "Ketik ‹frasa› untuk konfirmasi"; tombol konfirmasi nonaktif sampai frasa cocok persis.
+ *   testId → `${testId}` (dialog), `${testId}-input` (frasa), `${testId}-confirm`, `${testId}-cancel`
  */
 export function confirmDialog(opts) {
   const cfg = typeof opts === "string" ? { description: opts } : (opts || {});
@@ -71,11 +76,15 @@ export function ConfirmDialogHost() {
   const confirmText = cfg.confirmText || (isPrompt ? "Simpan" : destructive ? "Ya, Lanjutkan" : "Lanjutkan");
   const cancelText = cfg.cancelText || "Batal";
   const required = isPrompt && cfg.required !== false;
-  const invalid = required && !value.trim();
+  const phrase = !isPrompt && cfg.confirmPhrase ? String(cfg.confirmPhrase) : "";
+  const invalid = (required && !value.trim()) || (!!phrase && value.trim() !== phrase);
 
   const finish = (val) => { resolve(val); setState(null); };
   const cancel = () => finish(isPrompt ? null : false);
-  const ok = () => { if (isPrompt) { if (!invalid) finish(value.trim()); } else finish(true); };
+  const ok = () => {
+    if (invalid) return;
+    finish(isPrompt ? value.trim() : true);
+  };
   const InputEl = cfg.multiline === false ? Input : Textarea;
 
   return (
@@ -96,6 +105,22 @@ export function ConfirmDialogHost() {
             </div>
           </div>
         </DialogHeader>
+        {phrase && (
+          <div className="space-y-1.5">
+            <Label htmlFor="confirm-dialog-phrase">Ketik <strong>{phrase}</strong> untuk konfirmasi</Label>
+            <Input
+              id="confirm-dialog-phrase"
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") ok(); }}
+              placeholder={phrase}
+              autoComplete="off"
+              spellCheck={false}
+              autoFocus
+              data-testid={cfg.testId ? `${cfg.testId}-input` : "confirm-phrase-input"}
+            />
+          </div>
+        )}
         {isPrompt && (
           <div className="space-y-1.5">
             <Label htmlFor="prompt-dialog-input">{cfg.label || "Alasan"}{required && " *"}</Label>
@@ -119,7 +144,7 @@ export function ConfirmDialogHost() {
             onClick={ok}
             disabled={invalid}
             data-testid={cfg.testId ? `${cfg.testId}-confirm` : "confirm-ok"}
-            autoFocus={!isPrompt}
+            autoFocus={!isPrompt && !phrase}
           >
             {confirmText}
           </Button>

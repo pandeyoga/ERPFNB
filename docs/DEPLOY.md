@@ -142,7 +142,7 @@ git pull
 docker compose up -d --build
 ```
 
-Data aman di volume Docker (`mongo_data`, `uploads`, `secrets`, `caddy_data`). Jangan jalankan
+Data aman di volume Docker (`mongo_data`, `uploads`, `secrets`, `backups`, `caddy_data`). Jangan jalankan
 `docker compose down -v` — opsi `-v` menghapus volume beserta datanya.
 
 ## 5. Backup
@@ -157,6 +157,36 @@ docker compose exec -T backend tar czf - -C /data uploads > backup-uploads-$(dat
 ```
 
 Simpan juga berkas `.env` (berisi `JWT_SECRET` dan `SECRETS_ENCRYPTION_KEY`) di tempat aman.
+
+### Backup & pulihkan dari aplikasi (Admin → Monitoring → Data management → Backup & Pulihkan)
+
+- **Unduh backup** membuat `fnb-backup-<db>-<waktu>.tar.gz`: BSON asli (tanggal, `_id`, Decimal128 utuh — *lossless*),
+  tata letak `mongodump`: `dump/<db>/<koleksi>.bson` + `.metadata.json` (index), plus `manifest.json` (jumlah dokumen
+  per koleksi). Isi: semua koleksi aktif di registri `backend/core/collections.py` + koleksi arsip `*_archive`; cache
+  tidak ikut. Bukan snapshot transaksional — jalankan saat sepi. File upload **tidak** ikut (pakai backup upload di atas).
+- Bisa dipulihkan tanpa aplikasi, dengan alat resmi MongoDB (index ikut dibuat dari metadata):
+
+  ```bash
+  tar xzf fnb-backup-fnb_erp-20261212-101500.tar.gz
+  mongorestore --uri "mongodb://localhost:27017" --drop --dir dump/
+  # ke database lain: tambahkan --nsFrom 'fnb_erp.*' --nsTo 'fnb_erp_uji.*'
+  # di VPS: docker compose cp dump mongo:/tmp/dump && docker compose exec mongo mongorestore --drop --dir /tmp/dump
+  ```
+- **Pulihkan** (unggah `.tar.gz` + ketik `PULIHKAN`) mengganti isi setiap koleksi yang ada di file (kosongkan lalu
+  isi ulang, `_id` dipertahankan; termasuk user & pengaturan). Arsip divalidasi penuh lebih dulu (path aman, tanpa
+  symlink, hanya file `dump/<db>/…`, BSON utuh); koleksi yang tidak terdaftar dilewati dan dilaporkan. Index **tidak**
+  dipulihkan dari metadata — index milik aplikasi (`ensure_indexes` saat backend start) tetap dipakai. Setelah
+  memulihkan, sebaiknya `docker compose restart backend`. Pengaturan terenkripsi (API key integrasi) hanya terbaca bila
+  `SECRETS_ENCRYPTION_KEY`/`.app_secret` sama dengan server asal.
+- Sebelum memulihkan, aplikasi otomatis membackup koleksi yang akan diganti ke `BACKUP_DIR/pre-restore/`
+  (3 terbaru disimpan; bisa diunduh dari tabel "Backup sebelum pemulihan").
+- `BACKUP_DIR`: di docker-compose volume `backups` → `/data/backups` (juga tempat file sementara); lokal default
+  `backend/backups/` (di-.gitignore). Tidak boleh di dalam `UPLOAD_DIR` (folder upload disajikan publik).
+  Batas isi arsip saat memulihkan: `BACKUP_MAX_RESTORE_GB` (default 20).
+- Backup harian `fnb-erp-backup` (`mongodump --archive`) tidak diunggah lewat menu ini — pulihkan dengan
+  `mongorestore --archive --gzip --drop` seperti §3A. Di belakang nginx (mode "VPS bersama") unggahan dibatasi
+  `client_max_body_size 25m` dan waktu tunggu 300 dtk; untuk database besar pakai `mongorestore`.
+- Ekspor JSON/Excel di tab Ekspor data hanya untuk **analisis** (tanggal & ID menjadi teks) — bukan backup.
 
 ## 5a. Diagnosa skema data (baca-saja)
 

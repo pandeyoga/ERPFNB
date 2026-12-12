@@ -31,11 +31,14 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:?Isi CORS_ORIGINS di .env, mis. https://erp.contoh.com}
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
       UPLOAD_DIR: /data/uploads
+      # Backup dari UI + backup otomatis sebelum pemulihan (Admin → Data Management); TIDAK di dalam folder upload
+      BACKUP_DIR: /data/backups
       SECRETS_KEY_FILE: /data/secrets/.app_secret
       RATE_LIMIT_BYPASS_LOOPBACK: "false"
     volumes:
       - uploads:/data/uploads
       - secrets:/data/secrets
+      - backups:/data/backups
     depends_on:
       mongo:
         condition: service_healthy
@@ -62,5 +65,6 @@ volumes:
   mongo_data:
   uploads:
   secrets:
+  backups:
   caddy_data:
   caddy_config:

@@ -115,5 +115,8 @@ scripts/ui_metrics/out/*.log
 /uploads/
 /backend/uploads/
 
+# Backup lengkap & backup pra-pemulihan lokal (BACKUP_DIR default, services/backup_service.py)
+/backend/backups/
+
 # Kunci enkripsi pengaturan yang dibuat otomatis saat boot (core/secrets.py) — rahasia, jangan di-commit
 /.app_secret

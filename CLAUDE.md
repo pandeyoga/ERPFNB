@@ -90,7 +90,8 @@ Tes baru yang tanpa jaringan/DB → tambahkan ke daftar CI.
   tests/test_scheduler_lock.py tests/test_seed_production.py tests/test_home.py tests/test_self_service.py
   tests/test_cash_bank.py tests/test_gl_mapping_admin.py tests/test_credit_notes.py tests/test_recurring_recon_rules.py
   tests/test_collection_registry.py tests/test_contract_approvals_anomaly.py tests/test_contract_domain_reads.py
-  tests/test_contract_vendor_pricing.py tests/test_contract_cms_schedule.py tests/test_schema_diagnose.py` (tanpa jaringan).
+  tests/test_contract_vendor_pricing.py tests/test_contract_cms_schedule.py tests/test_schema_diagnose.py
+  tests/test_db_indexes.py tests/test_retention.py tests/test_backup_restore.py` (tanpa jaringan).
 
 ## Backend
 
@@ -106,6 +107,9 @@ Tes baru yang tanpa jaringan/DB → tambahkan ke daftar CI.
   - Tes kontrak: buat data lewat fungsi produsen yang asli, lalu pastikan konsumen menampilkannya. Jangan menyisipkan
     dokumen fixture berbentuk sesuai asumsi konsumen, dan jangan cukup mengecek "status 200".
   - Diagnosa data produksi (baca-saja, tanpa isi data): `backend/scripts/schema_diagnose.py`.
+  - `id` unik otomatis untuk semua koleksi aktif & `doc_no` untuk dokumen bernomor (`core/db.py`); koleksi yang sengaja
+    menyalin `id` (arsip versi) → `_ID_NOT_UNIQUE` beralasan. Umur data → `retention=` di registri (job `data_retention`),
+    bukan TTL/job sendiri. Backup/pulihkan lossless lewat `services/backup_service.py` (BSON), bukan ekspor JSON.
 - Izin baru: kode di `core/perms_catalog.py` → otomatis masuk layar Peran (`core/perms_registry.py`: label portal/modul,
   `LABEL_OVERRIDES`); default untuk peran bawaan lewat `GRANTS` di `services/rbac_sync.py` (`DESIGN_SYSTEM.md` §10.11).
 - Harga sourcing (acuan per wilayah & periode, penawaran supplier, skor): `services/sourcing_service.py`.

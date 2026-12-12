@@ -359,7 +359,7 @@ const adminOperationsTour = {
     {
       target: "body",
       title: "Tab Monitoring",
-      content: "• **Metrics** — CPU, memory, query latency real-time\n• **Logs** — application logs dengan filter level\n• **Scheduler** — cron jobs (digest, archival, anomaly scan)\n• **Archival** — backup dan cold storage management\n• **Rate Limits** — lihat & reset rate limit counter",
+      content: "• **Metrics** — CPU, memory, query latency real-time\n• **Logs** — application logs dengan filter level\n• **Scheduler** — cron jobs (digest, archival, anomaly scan)\n• **Archival** — kebijakan retensi: data lama diarsip/dihapus otomatis tiap malam (bukan backup — backup di Data Management)\n• **Rate Limits** — lihat & reset rate limit counter",
       placement: "center",
     },
     {
@@ -561,26 +561,26 @@ const adminReportSchedulesTour = {
 // ─── Data Management ──────────────────────────────────────────────
 const adminDataManagementTour = {
   name: "Manajemen Data",
-  description: "Export, import, dan hapus data dalam jumlah besar.",
+  description: "Backup & pulihkan database, ekspor/impor untuk analisis, dan hapus data.",
   steps: [
     {
       target: "[data-testid='data-management-page']",
       title: "Manajemen Data",
-      content: "Tool untuk **manajemen data skala besar**: export snapshot, import massal, atau hapus data lama. Hanya untuk Super Admin.",
+      content: "Tool untuk **manajemen data skala besar**: backup & pulihkan database, ekspor/impor data, atau hapus data lama. Hanya untuk Super Admin.",
       placement: "center",
       disableBeacon: true,
       variant: "hero",
     },
     {
       target: "[data-testid='dm-tabs']",
-      title: "3 Tab Utama",
-      content: "• **Export** — export semua data ke CSV/Excel untuk backup atau analisis eksternal\n• **Import** — import data yang sudah disiapkan\n• **Delete** — hapus data lama (soft-delete by default)",
+      title: "4 Tab Utama",
+      content: "• **Backup & Pulihkan** — backup lengkap .tar.gz (lossless, format mongodump) & pemulihan dengan backup otomatis sebelumnya\n• **Ekspor data** — JSON/Excel untuk analisis (bukan backup: tanggal & ID jadi teks)\n• **Impor data** — muat JSON ke satu koleksi\n• **Hapus data** — hapus data per kategori (permanen)",
       placement: "bottom",
     },
     {
       target: "body",
       title: "Peringatan Penting",
-      content: "Operasi **Delete** bersifat permanen untuk data yang sudah melewati periode retensi. Selalu **Export** terlebih dahulu sebelum delete sebagai backup.",
+      content: "Operasi **Hapus** dan **Pulihkan** mengganti data secara permanen. Selalu **Unduh backup** (tab Backup & Pulihkan) terlebih dahulu.",
       placement: "center",
       variant: "tip",
     },

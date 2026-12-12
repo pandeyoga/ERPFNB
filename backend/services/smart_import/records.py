@@ -370,6 +370,10 @@ async def _commit_master(b: dict, rows: list[dict], user: dict) -> dict:
     coll = {"items": "items", "vendors": "vendors", "customers": "ar_customers"}[target]
     prefix = {"items": "IT", "vendors": "V", "customers": "C"}[target]
     cats = {_key(c["name"]): c async for c in db.categories.find({"deleted_at": None}, {"_id": 0})} if target == "items" else {}
+    # Kode kategori unik (index categories.code). Nama yang sama setelah dinormalisasi sudah cocok lewat `cats`; nama
+    # berbeda yang kodenya bentrok (mis. terpotong 20 karakter) diberi akhiran -2, -3, … — kategori lain, bukan duplikat.
+    cat_codes = {c["code"] async for c in db.categories.find({"code": {"$type": "string"}, "deleted_at": None},
+                                                           {"_id": 0, "code": 1})} if target == "items" else set()
     created, updated, cat_new = [], [], []
     for r in rows:
         if r["status"] in ("galat", "duplikat") or (r["status"] == "mirip" and not sim_new):
@@ -379,9 +383,15 @@ async def _commit_master(b: dict, rows: list[dict], user: dict) -> dict:
             if r.get("category"):
                 c = cats.get(_key(r["category"]))
                 if not c:
-                    c = {"id": str(uuid.uuid4()), "code": re.sub(r"[^A-Z0-9]+", "-", r["category"].upper())[:20], "name": r["category"],
+                    base = re.sub(r"[^A-Z0-9]+", "-", r["category"].upper())[:20]
+                    code, n = base, 1
+                    while code in cat_codes:
+                        n += 1
+                        code = f"{base[:20 - len(str(n)) - 1]}-{n}"
+                    c = {"id": str(uuid.uuid4()), "code": code, "name": r["category"],
                          "type": "item", "active": True, "created_at": _now(), "updated_at": _now(), "deleted_at": None}
                     await db.categories.insert_one(c)
+                    cat_codes.add(code)
                     cats[_key(r["category"])] = c
                     cat_new.append(c["id"])
                 doc["category_id"] = c["id"]

@@ -1,11 +1,19 @@
-"""Data Management Router — Import / Export / Delete.
+"""Data Management Router — Backup & Pulihkan / Ekspor / Impor / Hapus.
 
 Endpoints:
-  GET  /api/admin/data/collections       → list all collections with counts
-  POST /api/admin/data/export            → export selected collections to JSON/XLSX
-  POST /api/admin/data/import            → import data from JSON file
-  POST /api/admin/data/delete            → delete specific categories of data
-  GET  /api/admin/data/export/download/{task_id} → download exported file
+  GET  /api/admin/data/collections       → daftar koleksi + jumlah dokumen per kategori
+  POST /api/admin/data/backup            → unduh backup LENGKAP .tar.gz (BSON, format mongodump — lossless)
+  POST /api/admin/data/restore           → pulihkan dari backup .tar.gz (multipart file + confirm="PULIHKAN")
+  GET  /api/admin/data/backups           → daftar backup otomatis sebelum pemulihan (3 terbaru)
+  GET  /api/admin/data/backups/{name}    → unduh satu backup sebelum pemulihan
+  POST /api/admin/data/export            → ekspor JSON/XLSX/ZIP untuk ANALISIS (bukan backup: tanggal/ID jadi teks)
+  POST /api/admin/data/import            → impor JSON ke satu koleksi (olah/muat data)
+  POST /api/admin/data/delete            → hapus data per kategori
+  GET  /api/admin/data/preview/{collection} → contoh dokumen
+
+Restore "full backup" JSON (`/import/backup`) dihapus (akar AK7 audit skema): JSON mengubah datetime/ObjectId/Decimal128
+menjadi teks & membuang `_id`, sehingga query tanggal setelah "pulih" diam-diam kosong. Backup & pemulihan lossless:
+services/backup_service.py.
 """
 import io
 import json
@@ -13,17 +21,21 @@ import logging
 import uuid
 import zipfile
 from datetime import datetime, timezone
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import xlsxwriter
-from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, Body
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, Body, Form
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
+from starlette.background import BackgroundTask
 
+from core import audit
 from core import collections as collections_registry
 from core.db import get_db
-from core.exceptions import ok_envelope
+from core.exceptions import (AuroraException, ConflictError, NotFoundError, ValidationError, ok_envelope,
+                             require_fields)
 from core.security import current_user, get_user_permissions
+from services import backup_service
 
 
 def require_role(roles):
@@ -91,6 +103,8 @@ CATEGORIES: Dict[str, Dict[str, Any]] = _build_categories()
 PROTECTED = {c.name for c in collections_registry.COLLECTIONS.values() if c.protected}
 # Ekspor "semua" = semua koleksi aktif yang terdaftar (cache tidak ikut).
 ALL_COLLECTIONS = [c.name for c in collections_registry.COLLECTIONS.values() if c.status == "active"]
+EXPORT_PURPOSE = ("Ekspor untuk analisis/olah data — BUKAN backup: tanggal, ObjectId & Decimal128 menjadi teks dan _id "
+                  "dibuang. Backup lengkap: Admin › Data Management › Backup & Pulihkan.")
 
 
 def serialize_doc(doc: dict) -> dict:
@@ -200,6 +214,7 @@ async def _export_json(db, collections: List[str], timestamp: str) -> StreamingR
             "app": "FnB Group ERP",
             "company": "FnB Group",
             "version": "0.3.0",
+            "purpose": EXPORT_PURPOSE,
             "collections": collections,
         }
     }
@@ -208,7 +223,7 @@ async def _export_json(db, collections: List[str], timestamp: str) -> StreamingR
         export_data[coll_name] = [serialize_doc(d) for d in docs]
 
     json_bytes = json.dumps(export_data, ensure_ascii=False, indent=2).encode("utf-8")
-    filename = f"aurora_backup_{timestamp}.json"
+    filename = f"fnb-export-{timestamp}.json"
 
     return StreamingResponse(
         io.BytesIO(json_bytes),
@@ -223,7 +238,7 @@ async def _export_zip_json(db, collections: List[str], timestamp: str) -> Stream
     with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
         meta = {"exported_at": datetime.now(timezone.utc).isoformat(),
                 "app": "FnB Group ERP", "company": "FnB Group",
-                "collections": collections}
+                "purpose": EXPORT_PURPOSE, "collections": collections}
         zf.writestr("_meta.json", json.dumps(meta, ensure_ascii=False, indent=2))
 
         for coll_name in collections:
@@ -233,7 +248,7 @@ async def _export_zip_json(db, collections: List[str], timestamp: str) -> Stream
                         json.dumps(data, ensure_ascii=False, indent=2))
 
     zip_buffer.seek(0)
-    filename = f"aurora_backup_{timestamp}.zip"
+    filename = f"fnb-export-{timestamp}.zip"
     return StreamingResponse(
         zip_buffer,
         media_type="application/zip",
@@ -299,7 +314,7 @@ async def _export_xlsx(db, collections: List[str], timestamp: str) -> StreamingR
     workbook.close()
     output.seek(0)
     xlsx_bytes = output.read()
-    filename = f"aurora_export_{timestamp}.xlsx"
+    filename = f"fnb-export-{timestamp}.xlsx"
 
     return StreamingResponse(
         io.BytesIO(xlsx_bytes),
@@ -318,12 +333,12 @@ async def import_data(
     db=Depends(get_db),
     current_user=Depends(require_role(["SUPER_ADMIN"]))
 ):
+    """Impor JSON ke SATU koleksi (muat/olah data; bukan pemulihan backup — pakai /restore).
+    mode='merge': upsert by 'id' field
+    mode='replace': kosongkan koleksi lalu insert semua
     """
     if not collections_registry.is_registered(collection):
-        raise HTTPException(400, f"Koleksi '{collection}' tidak dikenal (tidak terdaftar di registri)")Import JSON data into a collection.
-    mode='merge': upsert by 'id' field
-    mode='replace': drop collection then insert all
-    """
+        raise HTTPException(400, f"Koleksi '{collection}' tidak dikenal (tidak terdaftar di registri)")
     if not file.filename.endswith(".json"):
         raise HTTPException(400, "Only .json files are supported for import")
 
@@ -333,20 +348,20 @@ async def import_data(
     except json.JSONDecodeError as e:
         raise HTTPException(400, f"Invalid JSON: {e}")
 
-    # Support both array format and full backup format
+    # Array dokumen, atau file Ekspor data JSON ({_meta, <koleksi>: [...]})
     if isinstance(data, list):
         records = data
     elif isinstance(data, dict) and collection in data:
         records = data[collection]
     elif isinstance(data, dict) and "_meta" in data:
-        # Full backup file - look for the collection
+        # File ekspor JSON — ambil koleksi yang diminta
         if collection in data:
             records = data[collection]
         else:
             available = [k for k in data.keys() if k != "_meta"]
             raise HTTPException(400, f"Collection '{collection}' not found in backup. Available: {available}")
     else:
-        raise HTTPException(400, "Invalid file format. Expected array or full backup JSON.")
+        raise HTTPException(400, "Format file tidak valid. Harus array dokumen atau file Ekspor data JSON.")
 
     if not records:
         return ok_envelope({"imported": 0, "collection": collection})
@@ -377,59 +392,118 @@ async def import_data(
     return ok_envelope({"imported": count, "collection": collection, "mode": mode})
 
 
-# ── POST /api/admin/data/import/backup ────────────────────────────────────────
-@router.post("/import/backup")
-async def import_full_backup(
-    file: UploadFile = File(...),
-    mode: str = Body("merge"),
+# ── Backup & Pulihkan (lossless, BSON / format mongodump) ─────────────────────────────────────────────────────
+def _backup_error(e: Exception) -> AuroraException:
+    if isinstance(e, backup_service.BackupFormatError):
+        return ValidationError(str(e))
+    if isinstance(e, backup_service.BackupBusyError):
+        return ConflictError(str(e))
+    return AuroraException(str(e), code="BACKUP_ERROR", status_code=500)
+
+
+def _unlink(path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+# ── POST /api/admin/data/backup ───────────────────────────────────────────────
+@router.post("/backup")
+async def download_backup(
     db=Depends(get_db),
     current_user=Depends(require_role(["SUPER_ADMIN"]))
 ):
-    """Import a full backup JSON file (all collections)."""
-    if not file.filename.endswith(".json"):
-        raise HTTPException(400, "Only .json files are supported")
-
-    content = await file.read()
+    """Backup LENGKAP: .tar.gz bertata letak mongodump (dump/<db>/<koleksi>.bson + .metadata.json, manifest.json).
+    Tipe data & _id utuh; bisa dipulihkan lewat /restore atau `mongorestore --drop --dir dump/`."""
     try:
-        data = json.loads(content.decode("utf-8"))
-    except json.JSONDecodeError as e:
-        raise HTTPException(400, f"Invalid JSON: {e}")
+        tmp = backup_service.new_tmp_path(".tar.gz")
+    except backup_service.BackupError as e:
+        raise _backup_error(e)
+    try:
+        manifest = await backup_service.create_backup(db, tmp)
+    except Exception:
+        _unlink(tmp)
+        raise
+    filename = backup_service.download_filename(manifest["db_name"])
+    logger.warning(f"data_backup collections={manifest['collection_count']} docs={manifest['total_documents']} "
+                   f"by={current_user.get('email')}")
+    await audit.log(user_id=current_user.get("id"), entity_type="database", entity_id=manifest["db_name"],
+                    action="backup_download", after={"collections": manifest["collection_count"],
+                                                     "documents": manifest["total_documents"], "file": filename})
+    # File sementara dihapus setelah terkirim.
+    return FileResponse(tmp, media_type="application/gzip", filename=filename,
+                        background=BackgroundTask(_unlink, tmp))
 
-    if not isinstance(data, dict):
-        raise HTTPException(400, "Full backup must be a JSON object")
 
-    results = {}
-    skipped: list[str] = []  # nama koleksi tak terdaftar di registri → tidak diimpor
-    for coll_name, records in data.items():
-        if coll_name.startswith("_") or not isinstance(records, list):
-            continue
-        if not collections_registry.is_registered(coll_name):
-            skipped.append(coll_name)
-            continue
-        # Clean _id
-        for r in records:
-            if isinstance(r, dict):
-                r.pop("_id", None)
+# ── POST /api/admin/data/restore ──────────────────────────────────────────────
+@router.post("/restore")
+async def restore_from_backup(
+    file: Optional[UploadFile] = File(None),
+    confirm: Optional[str] = Form(None),
+    db=Depends(get_db),
+    current_user=Depends(require_role(["SUPER_ADMIN"]))
+):
+    """Pulihkan dari backup .tar.gz (mode replace per koleksi). Wajib `confirm` = "PULIHKAN".
+    Sebelum mengganti data, koleksi yang akan diganti di-backup otomatis (3 terbaru disimpan di server)."""
+    require_fields({"file": file, "confirm": confirm}, "file", "confirm")
+    if confirm.strip() != backup_service.CONFIRM_PHRASE:
+        raise ValidationError(f'Konfirmasi tidak valid. Ketik "{backup_service.CONFIRM_PHRASE}".', field="confirm")
+    fname = file.filename or ""
+    if not fname.lower().endswith((".tar.gz", ".tgz")):
+        raise ValidationError("File harus backup .tar.gz dari menu Backup & Pulihkan (atau folder mongodump yang "
+                              "di-tar.gz)", field="file")
+    try:
+        tmp = backup_service.new_tmp_path(".tar.gz")
+    except backup_service.BackupError as e:
+        raise _backup_error(e)
+    try:
+        await backup_service.save_upload(file, tmp)
+        result = await backup_service.restore_backup(db, tmp, pre_backup_dir=backup_service.pre_restore_dir())
+    except backup_service.BackupError as e:
+        raise _backup_error(e)
+    finally:
+        _unlink(tmp)
+    logger.warning(f"data_restore file={fname!r} collections={result['collection_count']} "
+                   f"docs={result['total_documents']} skipped={len(result['skipped'])} errors={len(result['errors'])} "
+                   f"pre_backup={result['pre_backup']} by={current_user.get('email')}")
+    # Dicatat SETELAH pemulihan agar entri ini ada di audit_log hasil pemulihan.
+    await audit.log(user_id=current_user.get("id"), entity_type="database", entity_id=result["source"].get("db_name"),
+                    action="restore", reason=fname,
+                    after={"collections": result["collection_count"], "documents": result["total_documents"],
+                           "skipped": result["skipped"], "errors": list(result["errors"]),
+                           "pre_backup": result["pre_backup"], "by": current_user.get("email")})
+    return ok_envelope(result)
 
-        if mode == "replace":
-            await db[coll_name].delete_many({})  # SEC-11
-            if records:
-                await db[coll_name].insert_many(records)
-            results[coll_name] = len(records)
-        else:
-            from pymongo import UpdateOne
-            ops = [UpdateOne({"id": r["id"]}, {"$set": r}, upsert=True)
-                   for r in records if isinstance(r, dict) and "id" in r]
-            if ops:
-                res = await db[coll_name].bulk_write(ops)
-                results[coll_name] = res.upserted_count + res.modified_count
-            else:
-                results[coll_name] = 0
 
-    total = sum(results.values())
-    logger.info(f"full_backup_import mode={mode} total={total} by={current_user.get('email')}")
-    return ok_envelope({"results": results, "total_records": total, "skipped": skipped})
+# ── GET /api/admin/data/backups ───────────────────────────────────────────────
+@router.get("/backups")
+async def list_pre_restore_backups(
+    current_user=Depends(require_role(["SUPER_ADMIN"]))
+):
+    """Backup otomatis yang dibuat sebelum setiap pemulihan (3 terbaru)."""
+    try:
+        items = backup_service.list_pre_restore_backups()
+    except backup_service.BackupError as e:
+        raise _backup_error(e)
+    return ok_envelope(items, meta={"total": len(items), "keep": backup_service.PRE_RESTORE_KEEP})
 
+
+# ── GET /api/admin/data/backups/{name} ────────────────────────────────────────
+@router.get("/backups/{name}")
+async def download_pre_restore_backup(
+    name: str,
+    current_user=Depends(require_role(["SUPER_ADMIN"]))
+):
+    if not backup_service.is_pre_restore_name(name):
+        raise ValidationError("Nama file backup tidak valid", field="name")
+    try:
+        path = backup_service.pre_restore_path(name)
+    except backup_service.BackupError as e:
+        raise _backup_error(e)
+    if path is None:
+        raise NotFoundError("File backup tidak ditemukan")
+    return FileResponse(path, media_type="application/gzip", filename=name)
 
 # ── POST /api/admin/data/delete ───────────────────────────────────────────────
 @router.post("/delete")

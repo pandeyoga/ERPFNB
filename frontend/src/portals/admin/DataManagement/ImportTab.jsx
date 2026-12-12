@@ -1,12 +1,7 @@
-/** ImportTab — upload JSON to seed/restore collections. */
-/**
- * DataManagement.jsx — Import / Export / Delete System Data
- * Accessible at: /admin/data-management
- * Features:
- *   - Export: select collections by category or individually → JSON / XLSX / ZIP
- *   - Import: upload JSON file → single collection or full backup restore
- *   - Delete: granular delete by category with confirmation phrase
- *   - Preview: view first N records of any collection
+/** ImportTab — impor JSON ke SATU koleksi (muat/olah data).
+ *
+ * Pemulihan database TIDAK lewat sini: JSON mengubah tanggal/ID menjadi teks. Restore "full backup" JSON
+ * (/admin/data/import/backup) sudah dihapus — pakai tab Backup & Pulihkan (BackupTab, lossless).
  */
 import { useState, useEffect, useRef, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
@@ -26,7 +21,6 @@ import { CATEGORY_ICONS, CATEGORY_COLORS } from "./constants";
 
 function ImportTab({ collections, onSuccess }) {
   const [file, setFile] = useState(null);
-  const [importMode, setImportMode] = useState("single"); // "single" or "full_backup"
   const [targetCollection, setTargetCollection] = useState("");
   const [mergeMode, setMergeMode] = useState("merge");
   const [importing, setImporting] = useState(false);
@@ -47,10 +41,13 @@ function ImportTab({ collections, onSuccess }) {
         if (Array.isArray(data)) {
           setPreview({ type: "array", count: data.length, keys: data[0] ? Object.keys(data[0]).slice(0, 8) : [] });
         } else if (data._meta) {
+          // File dari Ekspor data (JSON): impor satu koleksi yang ada di file
           const colls = Object.keys(data).filter(k => k !== "_meta");
           const total = colls.reduce((s, k) => s + (Array.isArray(data[k]) ? data[k].length : 0), 0);
-          setPreview({ type: "backup", collections: colls, total, meta: data._meta });
-          setImportMode("full_backup");
+          setPreview({ type: "export", collections: colls, total, meta: data._meta });
+          if (colls.length === 1) setTargetCollection(colls[0]);
+        } else {
+          setPreview({ type: "error" });
         }
       } catch {
         setPreview({ type: "error" });
@@ -61,27 +58,22 @@ function ImportTab({ collections, onSuccess }) {
 
   const handleImport = async () => {
     if (!file) { setStatus({ type: "error", msg: "Pilih file terlebih dahulu" }); return; }
-    if (importMode === "single" && !targetCollection) {
+    if (!targetCollection) {
       setStatus({ type: "error", msg: "Pilih koleksi target" }); return;
+    }
+    if (preview?.type === "export" && !preview.collections.includes(targetCollection)) {
+      setStatus({ type: "error", msg: `Koleksi ${targetCollection} tidak ada di file ini` }); return;
     }
     setImporting(true);
     setStatus(null);
     try {
       const formData = new FormData();
       formData.append("file", file);
-      if (importMode === "single") {
-        formData.append("collection", targetCollection);
-        formData.append("mode", mergeMode);
-      } else {
-        formData.append("mode", mergeMode);
-      }
-
-      const endpoint = importMode === "full_backup"
-        ? "/api/admin/data/import/backup"
-        : "/api/admin/data/import";
+      formData.append("collection", targetCollection);
+      formData.append("mode", mergeMode);
 
       const response = await fetch(
-        `${process.env.REACT_APP_BACKEND_URL || ""}${endpoint}`,
+        `${process.env.REACT_APP_BACKEND_URL || ""}/api/admin/data/import`,
         {
           method: "POST",
           credentials: "include",
@@ -91,7 +83,7 @@ function ImportTab({ collections, onSuccess }) {
       const data = await response.json();
       if (!data.success) throw new Error(data.errors?.[0]?.message || "Import failed");
 
-      const imported = data.data?.imported || data.data?.total_records || 0;
+      const imported = data.data?.imported || 0;
       setStatus({ type: "success", msg: `Import berhasil! ${imported} records diproses.` });
       onSuccess?.();
       setFile(null);
@@ -105,6 +97,14 @@ function ImportTab({ collections, onSuccess }) {
 
   return (
     <div className="max-w-2xl mx-auto space-y-5">
+      <div className="flex items-start gap-2 p-3 bg-muted/40 rounded-lg text-sm text-muted-foreground" data-testid="import-scope-note">
+        <AlertTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
+        <p>
+          Impor JSON memuat data ke <strong className="text-foreground">satu koleksi</strong> (olah/muat data).
+          Tanggal & ID dari file JSON tersimpan sebagai teks — untuk memulihkan database pakai tab <strong className="text-foreground">Backup & Pulihkan</strong>.
+        </p>
+      </div>
+
       {/* Upload zone */}
       <div
         className="glass-card border-2 border-dashed border-border p-4 text-center hover:border-primary/50 transition-colors cursor-pointer"
@@ -129,7 +129,7 @@ function ImportTab({ collections, onSuccess }) {
         ) : (
           <div>
             <p className="text-muted-foreground font-medium">Drop file JSON di sini atau klik untuk pilih</p>
-            <p className="text-sm text-muted-foreground mt-1">Format: .json (FnB ERP backup atau array)</p>
+            <p className="text-sm text-muted-foreground mt-1">Format: .json (array dokumen, atau file Ekspor data JSON)</p>
           </div>
         )}
       </div>
@@ -138,10 +138,10 @@ function ImportTab({ collections, onSuccess }) {
       {preview && (
         <div className="glass-card p-4">
           <h3 className="text-sm md:text-base font-semibold mb-3">Preview File</h3>
-          {preview.type === "backup" ? (
+          {preview.type === "export" ? (
             <div className="space-y-2">
               <div className="flex items-center gap-2">
-                <span className="bg-sky-500/15 text-sky-800 dark:text-sky-400 text-xs px-2 py-0.5 rounded-full">Full Backup</span>
+                <span className="bg-sky-500/15 text-sky-800 dark:text-sky-400 text-xs px-2 py-0.5 rounded-full">File ekspor JSON</span>
                 <span className="text-sm text-muted-foreground">{preview.total?.toLocaleString("id-ID")} total records</span>
               </div>
               <div className="flex flex-wrap gap-1 mt-2">
@@ -175,46 +175,21 @@ function ImportTab({ collections, onSuccess }) {
       <div className="glass-card p-4 space-y-3">
         <h3 className="text-sm md:text-base font-semibold">Opsi Import</h3>
 
-        {/* Mode */}
-        <div className="space-y-2">
-          <p className="text-xs font-medium text-muted-foreground">Tipe Import</p>
-          <div className="grid grid-cols-2 gap-2">
-            {[
-              { id: "single", label: "Koleksi Tunggal", desc: "Import ke 1 koleksi" },
-              { id: "full_backup", label: "Full Backup Restore", desc: "Restore semua koleksi" },
-            ].map((m) => (
-              <label
-                key={m.id}
-                className={`flex items-start gap-2 p-3 rounded-lg border cursor-pointer transition-all ${
-                  importMode === m.id ? "border-primary bg-primary/5" : "border-border hover:border-foreground/20"
-                }`}
-              >
-                <input type="radio" name="imode" value={m.id} checked={importMode === m.id}
-                  onChange={() => setImportMode(m.id)} className="mt-0.5" />
-                <div>
-                  <p className="text-sm font-medium">{m.label}</p>
-                  <p className="text-xs text-muted-foreground">{m.desc}</p>
-                </div>
-              </label>
-            ))}
-          </div>
+        {/* Target collection */}
+        <div className="space-y-1">
+          <label className="text-xs font-medium text-muted-foreground" id="import-target-label">Koleksi Target</label>
+          <SimpleSelect
+            ariaLabel="Koleksi target"
+            value={targetCollection}
+            onValueChange={setTargetCollection}
+            options={[{ value: "", label: "— Pilih koleksi —" }, ...allCollections
+              .filter(c => preview?.type !== "export" || preview.collections.includes(c.name))
+              .map(c => ({ value: c.name, label: `${c.name} (${c.count} records)` }))]}
+            placeholder="— Pilih koleksi —"
+            className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
+            testId="import-target-collection"
+          />
         </div>
-
-        {/* Target collection (single mode) */}
-        {importMode === "single" && (
-          <div className="space-y-1">
-            <label className="text-xs font-medium text-muted-foreground" id="import-target-label">Koleksi Target</label>
-            <SimpleSelect
-              ariaLabel="Koleksi target"
-              value={targetCollection}
-              onValueChange={setTargetCollection}
-              options={[{ value: "", label: "— Pilih koleksi —" }, ...allCollections.map(c => ({ value: c.name, label: `${c.name} (${c.count} records)` }))]}
-              placeholder="— Pilih koleksi —"
-              className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
-              testId="import-target-collection"
-            />
-          </div>
-        )}
 
         {/* Merge mode */}
         <div className="space-y-2">
@@ -241,7 +216,7 @@ function ImportTab({ collections, onSuccess }) {
         {mergeMode === "replace" && (
           <div className="flex items-start gap-2 p-3 bg-amber-500/10 border border-amber-500/30 rounded-lg">
             <AlertTriangle className="w-4 h-4 text-amber-700 dark:text-amber-400 mt-0.5 flex-shrink-0" />
-            <p className="text-xs text-amber-700 dark:text-amber-400">Mode <strong>Replace</strong> akan menghapus seluruh data di koleksi tujuan sebelum import. Pastikan Anda sudah memiliki backup!</p>
+            <p className="text-xs text-amber-800 dark:text-amber-400">Mode <strong>Replace</strong> akan menghapus seluruh data di koleksi tujuan sebelum import. Pastikan Anda sudah membuat Backup lengkap (tab Backup & Pulihkan).</p>
           </div>
         )}
       </div>

@@ -18,7 +18,7 @@ from services._scheduler.jobs import (
     job_ai_auditor,
     job_ai_automations,
     job_ai_inbox,
-    job_ai_retention,
+    job_data_retention,
     job_recurring_journals,
 )
 
@@ -60,5 +60,8 @@ def _ensure_registered() -> None:
               description="Baca email dokumen (IMAP) → lampiran ke Kotak Masuk Asisten AI. Nonaktif bila INBOX_IMAP_HOST kosong.")
     _register("recurring_journals", "Jurnal Berulang", "10 0 * * *", job_recurring_journals,
               description="Posting jurnal berulang (sewa, amortisasi, langganan) yang jatuh tempo, 00:10 WIB.")
-    _register("ai_retention", "Retensi Data AI", "15 2 * * *", job_ai_retention,
-              description="Hapus percakapan/run/file AI & log WA lebih tua dari retention_days (kebijakan AI, UU PDP).")
+    _register("data_retention", "Retensi Data", "15 2 * * *", job_data_retention,
+              description="Kebijakan retensi registri koleksi, 02:15 WIB: audit log, notifikasi, log aplikasi, riwayat "
+                          "scheduler & sesi QA AI dipindah ke <koleksi>_archive (otomatis — dulu hanya manual); cache OCR "
+                          "dihapus; percakapan/run/file AI, log WA & riwayat otomasi dihapus sesuai retention_days "
+                          "kebijakan AI (UU PDP). Menggantikan job ai_retention.")

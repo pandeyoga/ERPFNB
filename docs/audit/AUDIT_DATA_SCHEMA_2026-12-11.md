@@ -195,7 +195,7 @@ Migrasi data dijalankan lewat `services/data_migrations.py` agar idempoten dan i
 
 ## 9. Status implementasi (12 Des 2026)
 
-**P0–P2 selesai.** Tiap bug: tes kontrak lewat produsen asli dibuat dulu dan **gagal**, akar diperbaiki, tes lulus.
+**P0–P3 selesai.** Tiap bug: tes kontrak lewat produsen asli dibuat dulu dan **gagal**, akar diperbaiki, tes lulus.
 
 | Tahap | Hasil |
 |---|---|
@@ -219,9 +219,27 @@ masuk antrean/PO/budget.
 semua data (JSON)" (bukan cadangan penuh, AK7); vendor tanpa scorecard tidak lagi dinilai 0 (bobot dibagi ke harga,
 lead time, recency); laporan riwayat order dapur dengan `outlet_ids=[]` = tidak ada toko (dulu semua toko).
 
+**P3 selesai (12 Des 2026)** — tiap perbaikan dibuktikan dengan tes yang gagal pada kode lama:
+
+| Bagian | Hasil |
+|---|---|
+| Integritas (AK2) | `core/db.py`: index unik `id` (parsial, id string) untuk semua koleksi aktif di registri — pengecualian beralasan `_ID_NOT_UNIQUE` (`recipe_versions` menyalin id resep); unik `doc_no` untuk 19 koleksi dokumen bernomor seri; `code` unik `categories`/`regions` (R4). Index yang gagal (data lama kembar) dicatat di `INDEX_FAILURES` + log — dulu satu index unik gagal = backend tidak start. Index valid dari `seed/patch_indexes_*` dipindah ke `ensure_indexes`, skripnya dihapus (R3). `schema_diagnose.py` menghitung kunci kembar (angka saja). |
+| Retensi (AK6, B6) | Kebijakan `retention=` per koleksi di registri (11 koleksi; hari tetap + override env `RETENTION_<KOLEKSI>_DAYS`, atau ikut kebijakan AI). Satu job `data_retention` 02:15 WIB menggantikan arsip manual & `ai_retention` (id lama tetap jalan). Filter umur string ISO ∪ BSON datetime; arsip menyimpan `_id` asli & idempoten; anggaran waktu per run. TTL mati `log_entries.ts_dt` dibuang; field umur di-index otomatis. |
+| Backup & pulihkan (AK7) | `services/backup_service.py`: backup `.tar.gz` lossless bertata letak mongodump (`dump/<db>/<koleksi>.bson` + metadata, `manifest.json`), bisa juga `mongorestore --drop --dir dump/`. Pulihkan dari UI (tab "Backup & Pulihkan", ketik `PULIHKAN`): arsip divalidasi penuh dulu (path, tipe anggota, ukuran, dekode tiap dokumen), backup otomatis sebelum pemulihan (3 terbaru, volume `backups`), hanya koleksi terdaftar. Restore JSON `/import/backup` yang mengubah tanggal jadi teks dihapus; ekspor JSON berlabel "untuk analisis — bukan backup". |
+
+Temuan saat P3: riwayat scheduler ditulis `ran_at` tetapi arsip & index memakai `started_at` (tidak pernah ditulis →
+riwayat tidak pernah terarsip); cek registri di `/import` ter-paste di dalam docstring (tidak pernah jalan); Impor Cerdas
+membuat kode kategori kembar bila nama panjang terpotong (kini diberi akhiran `-2`); unduhan backup dikompres ulang oleh
+GZip (kini dilewati).
+
+**Perubahan perilaku P3:** arsip/retensi berjalan otomatis tiap malam; cache struk OCR dihapus (bukan diarsip);
+dokumen ber-`id`/`doc_no` kembar kini ditolak database (`DuplicateKeyError`) alih-alih tersimpan diam-diam; pemulihan
+mengganti seluruh koleksi termasuk pengguna & pengaturan (restart backend setelahnya).
+
 **Sisa (belum dikerjakan):**
-- P3: job retensi tunggal dari registri + hapus TTL mati `log_entries.ts_dt` (B6); cadangan/pulihkan via `mongodump`;
-  unik `id`/`doc_no` (juga mencegah migrasi ganda bila dua worker start bersamaan); index kinerja dari hasil diagnosa VPS.
+- Index kinerja dari hasil diagnosa VPS (`schema-report.md`) — termasuk membersihkan kunci kembar bila ada.
+- Koleksi `*_archive` belum punya batas umur sendiri (tumbuh terus); pemulihan besar di mode "VPS bersama" (nginx,
+  batas unggah 25 MB) lewat CLI `mongorestore`.
 - P4: helper stempel tulis + migrasi format campur. P5: konsolidasi D1–D10 (butuh keputusan bisnis).
 - Masih membaca koleksi domain lain langsung (tercatat di baseline): `daily_close_service`, `_outlet_budget/actuals`,
   `outlet_service`, `routers/outlet.py` (order KDO); `routers/hr.py` (lowongan); `ai_domain/outlet_hr.py`,

@@ -731,6 +731,23 @@ def _ts_from_sample(p: _Profile) -> dict:
 
 
 # ── pengumpulan laporan ──────────────────────────────────────────────────────
+KEY_FIELDS = ("id", "doc_no", "code")  # kunci identitas yang dijaga index unik (core/db.py) — dicek kembarnya
+
+
+def _dup_keys(c: ReadOnlyCollection, field: str, max_time_ms: int) -> tuple[Optional[dict], Optional[str]]:
+    """Jumlah kelompok & dokumen ber-`field` (string) kembar — HANYA angka, tanpa nilai kuncinya."""
+    pipe = [{"$match": {field: {"$type": "string"}}},
+            {"$group": {"_id": f"${field}", "n": {"$sum": 1}}},
+            {"$match": {"n": {"$gt": 1}}},
+            {"$group": {"_id": None, "groups": {"$sum": 1}, "docs": {"$sum": "$n"}}}]
+    try:
+        rows = c.aggregate(pipe, max_time_ms=max_time_ms)
+    except Exception as e:  # noqa: BLE001
+        return None, _err(e)
+    r = rows[0] if rows else {}
+    return {"groups": int(r.get("groups") or 0), "docs": int(r.get("docs") or 0)}, None
+
+
 def collect(db: Any, *, sample: int = DEFAULT_SAMPLE, registry: Optional[Registry] = None,
             max_time_ms: int = DEFAULT_MAX_TIME_MS, time_budget_s: float = DEFAULT_TIME_BUDGET_S,
             full_scan: bool = True, only: Optional[Iterable[str]] = None,
@@ -864,6 +881,21 @@ def collect(db: Any, *, sample: int = DEFAULT_SAMPLE, registry: Optional[Registr
             row.update(_ts_from_sample(p))
         timestamps[name] = row
 
+    # 5b. kunci kembar (id / doc_no / code) — menghalangi index unik di core/db.py & membuat find_one ambigu
+    duplicate_keys: dict[str, dict] = {}
+    for name, p in profiles.items():
+        cnt = colls[name].get("count") or 0
+        if not full_scan or cnt > FULL_SCAN_MAX_DOCS or budget.over():
+            continue
+        for f in KEY_FIELDS:
+            if not p.types.get(f):
+                continue
+            d, e = _dup_keys(rdb[name], f, max_time_ms)
+            if e:
+                errors[f"kunci kembar: {e}"] += 1
+            elif d and d["groups"]:
+                duplicate_keys.setdefault(name, {})[f] = d
+
     # 6. legacy
     legacy_names = dict(LEGACY)
     for n, e in reg.entries.items():
@@ -911,6 +943,7 @@ def collect(db: Any, *, sample: int = DEFAULT_SAMPLE, registry: Optional[Registr
         "index_findings": {"never_used": never_used, "no_index_large": no_index_large,
                            "index_on_absent_field": absent_field},
         "timestamps": timestamps,
+        "duplicate_keys": duplicate_keys,
         "legacy": legacy,
     }
 
@@ -1122,6 +1155,23 @@ def render_markdown(r: dict) -> str:
             fmt_total.update(c)
     if fmt_total:
         a(f"Format string seluruh sampel: {_types(dict(fmt_total))}.")
+    a("")
+
+    # 5b
+    a("## 5b. Kunci kembar (`id` / `doc_no` / `code`)")
+    a("")
+    dk = r.get("duplicate_keys") or {}
+    if dk:
+        a("Kunci yang seharusnya unik tetapi kembar — index unik di `core/db.py` tidak bisa dibuat sampai dibersihkan "
+          "(lihat log `index ... NOT created`). Hanya jumlah, tanpa nilai.")
+        a("")
+        a("| Koleksi | Field | Kelompok kembar | Dokumen terlibat |")
+        a("|---|---|---|---|")
+        for coll, fs in sorted(dk.items()):
+            for f, d in fs.items():
+                a(f"| `{coll}` | `{f}` | {_n(d['groups'])} | {_n(d['docs'])} |")
+    else:
+        a("— (tidak ada, atau koleksi terlalu besar untuk dihitung penuh)")
     a("")
 
     # 6

@@ -51,7 +51,7 @@ async def customer_identity_keys() -> dict:
                           {"phone_key": {"$type": "string"}, "deleted_at": None})
     await _unique_or_warn(db.customers, [("email", 1)], "customers_email_unique",
                           {"email": {"$type": "string"}, "deleted_at": None})
-    await db.customers.create_index("id", unique=True)
+    # (index unik `id` dibuat untuk semua koleksi aktif oleh core.db._ensure_identity_indexes)
     res = {"phone_key_backfilled": n, "duplicate_phone_groups": len(dups)}
     if n or dups:
         logger.info("customer identity keys: %s", res)
