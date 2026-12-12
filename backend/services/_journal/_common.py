@@ -8,7 +8,8 @@ from pymongo.errors import DuplicateKeyError
 
 from core.audit import log as audit_log
 from core.db import get_db, serialize
-from core.exceptions import AuroraException, ValidationError
+from core.exceptions import AuroraException, ConflictError, ValidationError
+from core.tx import tx_active
 from services import gl_mapping
 from utils.number_series import next_doc_no
 
@@ -189,6 +190,12 @@ async def _post_journal(
     try:
         await db.journal_entries.insert_one(doc)
     except DuplicateKeyError:
+        if tx_active():
+            # L-20 (audit data 2026-12-12): di dalam transaksi galat tulis sudah membatalkan transaksi di server —
+            # membaca entri pemenang di sini gagal (NoSuchTransaction). Seluruh alur dibatalkan dengan 409 yang jelas.
+            raise ConflictError(
+                f"Jurnal untuk {source_type} {source_id} sudah diposting oleh proses lain secara bersamaan — "
+                "muat ulang data lalu periksa sebelum mengulang", code="JOURNAL_ALREADY_POSTED")
         # FIN-28/POS-03: a concurrent request posted this source first (je_source_unique_partial) —
         # posting is idempotent, so hand back that entry instead of failing with a 500.
         existing = await db.journal_entries.find_one({

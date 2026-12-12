@@ -17,9 +17,12 @@ import uuid
 from datetime import datetime, timezone
 from typing import Optional
 
+from pymongo.errors import PyMongoError
+
 from core.audit import log as audit_log
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, NotFoundError, ValidationError
+from core.tx import run_in_transaction, tx_active
 from services import gl_mapping, journal_service, notification_service
 from utils.number_series import next_doc_no
 
@@ -326,12 +329,30 @@ async def post_payment_run(run_id: str, payload: dict, *, user: dict) -> dict:
     if pay_claim.modified_count != len(set(pay_ids)):
         await _release_run_claims(db, run_id)
         raise ConflictError("Sebagian payment sedang dibayar oleh proses/run lain — eksekusi dibatalkan")
+    # L-20 (audit data 2026-12-12): AP semua PAY → PPh potong → JE batch + JE PPh → PAY paid → run posted → audit =
+    # SATU transaksi (core/tx.py). Replica set: galat/proses mati di tengah → tidak ada yang tersimpan. Klaim run & PAY
+    # (`posting`/`paying`) di luar transaksi, dilepas bila transaksi gagal. Fallback standalone: kompensasi lama.
     try:
-        return await _execute_claimed_run(db, run_id, doc, ba, cr_coa_id, pays, pay_map, pay_ids,
-                                          payment_date, user=user)
+        await run_in_transaction(_execute_claimed_run, db, run_id, doc, ba, cr_coa_id, pays, pay_map, pay_ids,
+                                 payment_date, user=user)
     except Exception:
         await _release_run_claims(db, run_id)
         raise
+
+    fresh = await db.payment_runs.find_one({"id": run_id})
+    # Setelah commit (best-effort, tidak diulang saat retry transaksi): notify creator of the run
+    try:
+        await notification_service.push(
+            user_id=doc.get("created_by") or user["id"],
+            type="done",
+            title=f"Payment Run dieksekusi: {doc['doc_no']}",
+            body=f"{len(pay_ids)} payments · Rp {float(fresh.get('total_amount') or 0):,.0f}".replace(",", "."),
+            link=f"/finance/payment-runs/{run_id}",
+            source_type="payment_run", source_id=run_id,
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("payment run notif failed")
+    return await _enrich_detail(serialize(fresh))
 
 
 async def _release_run_claims(db, run_id: str) -> None:
@@ -341,7 +362,8 @@ async def _release_run_claims(db, run_id: str) -> None:
 
 
 async def _execute_claimed_run(db, run_id: str, doc: dict, ba: dict, cr_coa_id: str, pays: list,
-                               pay_map: dict, pay_ids: list, payment_date: str, *, user: dict) -> dict:
+                               pay_map: dict, pay_ids: list, payment_date: str, *, user: dict) -> None:
+    """Semua tulisan eksekusi run; dijalankan di dalam `run_in_transaction` (bisa diulang utuh saat WriteConflict)."""
     # FIN-04: settle AP for GR-linked payments before any bank JE; revert all on failure
     from services._finance.ap_settlement import apply_gr_payment, revert_gr_payment
     applied: list[dict] = []
@@ -352,9 +374,10 @@ async def _execute_claimed_run(db, run_id: str, doc: dict, ba: dict, cr_coa_id: 
                 await apply_gr_payment(db, gr_id=p["gr_id"], amount=float(p.get("amount", 0) or 0),
                                        payment_ref=doc["doc_no"], payment_id=pid, payment_date=payment_date)
                 applied.append(p)
-        return await _post_run_jes(db, run_id, doc, ba, cr_coa_id, pays, pay_map, pay_ids, payment_date,
-                                   user=user)
+        await _post_run_jes(db, run_id, doc, ba, cr_coa_id, pays, pay_map, pay_ids, payment_date, user=user)
     except Exception:
+        if tx_active():
+            raise  # transaksi dibatalkan utuh oleh run_in_transaction — kompensasi tidak perlu
         for p in applied:
             await revert_gr_payment(db, gr_id=p["gr_id"], amount=float(p.get("amount", 0) or 0),
                                     payment_id=p["id"])
@@ -367,7 +390,7 @@ def _has_wht(p: dict) -> bool:
 
 
 async def _post_run_jes(db, run_id: str, doc: dict, ba: dict, cr_coa_id: str, pays: list,
-                        pay_map: dict, pay_ids: list, payment_date: str, *, user: dict) -> dict:
+                        pay_map: dict, pay_ids: list, payment_date: str, *, user: dict) -> None:
     issues: list[str] = []
     bank_account_id = doc["bank_account_id"]
 
@@ -483,6 +506,13 @@ async def _post_run_jes(db, run_id: str, doc: dict, ba: dict, cr_coa_id: str, pa
             await tax_service.finalize_withholding(wh_id, journal_entry_id=je_by_pay[pid])
     except Exception as e:  # noqa: BLE001
         logger.exception("payment run %s aborted while posting JEs/withholding", run_id)
+        if tx_active():
+            # Transaksi dibatalkan utuh (JE, PPh, AP) — kompensasi tidak perlu. Galat transient (WriteConflict)
+            # diteruskan apa adanya agar run_in_transaction mengulang; galat lain dirapikan seperti biasa.
+            if getattr(e, "status_code", 500) < 500 or (
+                    isinstance(e, PyMongoError) and e.has_error_label("TransientTransactionError")):
+                raise
+            raise ValidationError(f"Eksekusi payment run gagal: {e}. Tidak ada payment yang ditandai paid.") from e
         if all_je_ids:
             await db.journal_entries.update_many(
                 {"id": {"$in": all_je_ids}},
@@ -516,19 +546,7 @@ async def _post_run_jes(db, run_id: str, doc: dict, ba: dict, cr_coa_id: str, pa
             "updated_at": now,
         }})
         # (AP on the linked GR was settled before the JE in _execute_claimed_run)
-
-    # Notify creator of the run
-    try:
-        await notification_service.push(
-            user_id=doc.get("created_by") or user["id"],
-            type="done",
-            title=f"Payment Run dieksekusi: {doc['doc_no']}",
-            body=f"{len(pay_ids)} payments · Rp {total_amount:,.0f}".replace(",", "."),
-            link=f"/finance/payment-runs/{run_id}",
-            source_type="payment_run", source_id=run_id,
-        )
-    except Exception:  # noqa: BLE001
-        logger.exception("payment run notif failed")
+    # (notifikasi dikirim post_payment_run SETELAH transaksi commit)
 
     # Update run doc
     await db.payment_runs.update_one({"id": run_id}, {"$set": {
@@ -546,9 +564,6 @@ async def _post_run_jes(db, run_id: str, doc: dict, ba: dict, cr_coa_id: str, pa
     await audit_log(user_id=user["id"], entity_type="payment_run", entity_id=run_id,
                     action="post", after={"je_ids": all_je_ids, "pay_count": len(pay_ids),
                                           "total_amount": total_amount, "total_wht": total_wht})
-
-    fresh = await db.payment_runs.find_one({"id": run_id})
-    return await _enrich_detail(serialize(fresh))
 
 
 async def cancel_payment_run(run_id: str, payload: dict, *, user: dict) -> dict:

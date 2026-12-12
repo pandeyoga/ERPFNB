@@ -16,6 +16,7 @@ from core.audit import log as audit_log
 from core.db import get_db, serialize
 from core.scope import and_outlet_scope
 from core.exceptions import ConflictError, NotFoundError, ValidationError
+from core.tx import run_in_transaction, tx_active
 from pymongo.errors import BulkWriteError, DuplicateKeyError
 from services import journal_service
 from utils.number_series import next_doc_no
@@ -353,14 +354,26 @@ async def post_payroll(p_id: str, *, user: dict) -> dict:
         {"id": p_id, "status": "approved"}, {"$set": {"status": "posting", "updated_at": _now()}})
     if not claimed:
         raise ConflictError("Payroll sedang/sudah di-post oleh user lain")
-    try:
+    # L-20 (audit data 2026-12-12): jurnal payroll → cicilan kasbon lunas → status posted → audit = SATU transaksi
+    # (core/tx.py). Replica set: galat/proses mati di tengah → tidak ada yang tersimpan; klaim `posting` (di luar
+    # transaksi) dikembalikan ke `approved`. Fallback standalone: perilaku lama — status hanya dikembalikan bila jurnal/
+    # cicilan gagal (galat sesudahnya meninggalkan `posting` agar payroll berjurnal tidak bisa dibatalkan/diulang).
+    money_written = False
+
+    async def _write() -> None:
+        nonlocal money_written
         je = await journal_service.post_for_payroll(d, user_id=user["id"])
         await _settle_advances(db, d, p_id)
+        money_written = not tx_active()
+        await db.payroll_cycles.update_one({"id": p_id, "status": "posting"}, {"$set": {"status": "posted", "posted_at": _now(), "posted_by": user["id"], "journal_entry_id": je["id"] if je else None, "updated_at": _now()}})
+        await audit_log(user_id=user["id"], entity_type="payroll_cycle", entity_id=p_id, action="post")
+
+    try:
+        await run_in_transaction(_write)
     except Exception:
-        await db.payroll_cycles.update_one({"id": p_id, "status": "posting"}, {"$set": {"status": "approved", "updated_at": _now()}})
+        if not money_written:
+            await db.payroll_cycles.update_one({"id": p_id, "status": "posting"}, {"$set": {"status": "approved", "updated_at": _now()}})
         raise
-    await db.payroll_cycles.update_one({"id": p_id, "status": "posting"}, {"$set": {"status": "posted", "posted_at": _now(), "posted_by": user["id"], "journal_entry_id": je["id"] if je else None, "updated_at": _now()}})
-    await audit_log(user_id=user["id"], entity_type="payroll_cycle", entity_id=p_id, action="post")
     return await get_payroll(p_id)
 
 
