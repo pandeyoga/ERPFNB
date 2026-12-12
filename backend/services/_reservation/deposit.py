@@ -240,7 +240,10 @@ async def refund_deposit(reservation_id: str, *, user_id: str, method: Optional[
 async def forfeit_deposit(reservation_id: str, *, user_id: str, reason: Optional[str] = None,
                           forfeit_date: Optional[str] = None) -> dict:
     """paid/refund_pending → forfeited (reservasi no-show/batal sesuai kebijakan). Jurnal: Dr Uang Muka Pelanggan,
-    Cr Pendapatan lain. Perlakuan pajak DP hangus (PB1/PBJT) perlu dikonfirmasi konsultan."""
+    Cr Pendapatan lain. Perlakuan pajak DP hangus (PB1/PBJT) perlu dikonfirmasi konsultan + Perda setempat: UU 1/2022
+    (HKPD) Pasal 57 ayat (1) dasar PBJT = jumlah yang dibayar konsumen dan Pasal 59 ayat (3) PBJT terutang saat
+    pembayaran, penyerahan, atau konsumsi — apakah DP (dan DP hangus tanpa konsumsi) sudah terutang PBJT bergantung pada
+    Perda/tafsiran daerah; ERP tidak menghitung PBJT atas DP (docs/tax/VERIFIKASI_PAJAK_2026-12.md)."""
     from core.clock import today_str
     from services import gl_mapping
     doc = await _load(reservation_id)

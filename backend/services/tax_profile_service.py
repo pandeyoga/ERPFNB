@@ -10,7 +10,8 @@ hukum sendiri). Profil disimpan sebagai daftar versi berlaku-tanggal di `groups.
 Versi yang berlaku pada tanggal D = versi dengan effective_from ≤ D yang paling akhir. Tidak ada profil = "belum diatur":
 e-Faktur ditolak 409 TAX_PROFILE_MISSING; non-PKP → e-Faktur ditolak 409 ENTITY_NOT_PKP dan invoice tidak boleh memungut
 PPN. Identitas (NPWP/nama/alamat) bawaan dari `groups` lalu setelan lama COMPANY_NPWP/COMPANY_PKP_NAME/ADDRESS.
-Angka & format pajak dibaca dari `services/tax_rules_id.py` (bersumber; perlu verifikasi konsultan pajak).
+Angka & format pajak dibaca dari `services/tax_rules_id.py` (bersumber; status verifikasi per butir di
+`docs/tax/VERIFIKASI_PAJAK_2026-12.md` — butir yang belum pasti tetap perlu konsultan pajak).
 """
 from __future__ import annotations
 

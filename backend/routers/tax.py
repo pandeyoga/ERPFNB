@@ -201,7 +201,8 @@ async def export_pph21_spt(
 ):
     """Ekspor e-Bupot 21 Coretax dari payroll posted ber-PPh 21 TER: `format` = `bpmp_xml` (bawaan, masa selain masa
     terakhir) | `bpa1_xml` (masa pajak terakhir: Desember/bulan keluar) | `csv` (rekap pemeriksaan).
-    PERLU VERIFIKASI KONSULTAN PAJAK sebelum diunggah."""
+    Struktur XML terverifikasi terhadap template resmi DJP; pemetaan komponen BPA1 & status WNA/HB masih PERLU
+    VERIFIKASI KONSULTAN PAJAK (docs/tax/VERIFIKASI_PAJAK_2026-12.md)."""
     from fastapi.responses import Response
     from core.exceptions import ValidationError
     from services._hr_payroll import ebupot21
