@@ -159,6 +159,8 @@ def test_reverse_unpaid_gr_reverses_stock_ap_journal_atomically(db):
         out = await ps.reverse_gr(gr["id"], user=FIN, reason="Salah input qty", reverse_date="2026-12-02")
         assert out["status"] == "reversed" and out["reversal_journal_entry_id"]
         assert await _on_hand(db) == 0
+        bal = await db.inventory_cost_balances.find_one({"id": "o-1:i-1"})      # satu pintu valuasi: nilai ikut kembali
+        assert abs(bal["qty"]) < 1e-6 and abs(bal["value"]) < 0.01
         ap = await db.ap_ledgers.find_one({"gr_id": gr["id"]})
         assert ap["status"] == "cancelled" and ap["balance"] == 0
         orig = await db.journal_entries.find_one({"id": gr["journal_entry_id"]})
@@ -214,7 +216,8 @@ def test_reverse_gr_refused_when_paid_or_stock_used(db):
         with pytest.raises(ValidationError, match="Stok tidak mencukupi"):
             await ps.reverse_gr(gr2["id"], user=FIN, reason="x")
         assert (await db.goods_receipts.find_one({"id": gr2["id"]}))["status"] == "posted"
-        assert await db.inventory_movements.count_documents({"movement_type": "receipt_reversal"}) == 0
+        assert await db.inventory_movements.count_documents({"ref_type": "goods_receipt", "ref_id": gr2["id"],
+                                                             "deleted_at": None}) == 1
     run(go())
 
 
@@ -231,8 +234,11 @@ def test_reverse_gr_failure_midway_leaves_nothing(db):
             await ps.reverse_gr(gr["id"], user=FIN, reason="x")
         assert (await db.goods_receipts.find_one({"id": gr["id"]}))["status"] == "posted"
         assert (await db.ap_ledgers.find_one({"gr_id": gr["id"]}))["status"] == "open"
-        assert await db.inventory_movements.count_documents({"movement_type": "receipt_reversal"}) == 0
+        assert await db.inventory_movements.count_documents({"ref_type": "goods_receipt", "ref_id": gr["id"],
+                                                             "deleted_at": None}) == 1
         assert await _on_hand(db) == 10
+        bal = await db.inventory_cost_balances.find_one({"id": "o-1:i-1"})
+        assert bal["qty"] == 10 and abs(bal["value"] - 120_000) < 0.01
     run(go())
 
 

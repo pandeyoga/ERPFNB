@@ -4,7 +4,8 @@
   termasuk susut). **Aktual** = stok awal + masuk (GR, transfer masuk) − stok akhir bila ada opname di awal & akhir
   periode; bila tidak, = pemakaian tercatat (mutasi keluar: penjualan, produksi, waste, penyesuaian minus).
   Selisih > 5% → periksa porsi, resep, pencatatan, atau kebocoran.
-- **Waste**: mutasi `wastage` per item/toko — nilai, % terhadap pembelian, item terboros.
+- **Waste**: penyesuaian stok beralasan waste/damage (kosakata kanonis L-40; data lama `wastage`) per item/toko —
+  nilai (total_cost, rata-rata tertimbang bergerak L-15), % terhadap pembelian (GR), item terboros.
 - **Saran transfer**: toko yang stoknya jauh di atas par → toko yang di bawah par untuk item yang sama (lebih murah &
   cepat daripada beli baru). Dibuat lewat POST /api/inventory/transfers (persetujuan).
 """
@@ -16,9 +17,28 @@ from typing import Optional
 
 from core.db import get_db
 from core.security import scoped_outlet_ids
+from services._inventory import movement_types as MT
 
 WIB = timezone(timedelta(hours=7))
-OUT_TYPES = ("sale", "consumption", "production_out", "wastage")
+# L-40: kosakata kanonis + alias data lama yang belum termigrasi (dulu mencari `sale/wastage/purchase_receive` yang tak
+# pernah ditulis oleh modul stok → hasil 0).
+OUT_TYPES = tuple(MT.aliases(MT.ISSUE) + MT.aliases(MT.ADJUSTMENT) + [MT.OPNAME_DIFF])
+RECEIPT_TYPES = MT.aliases(MT.RECEIPT)
+_LEGACY_WASTE = [k for k, (_c, r) in MT.LEGACY_MAP.items() if r == "waste"]
+
+
+def _value(m: dict) -> float:
+    """Nilai absolut mutasi: total_cost (rata-rata tertimbang) → total_value lama → qty × unit_cost."""
+    for f in ("total_cost", "total_value"):
+        if m.get(f) is not None:
+            return abs(float(m[f] or 0))
+    return abs(float(m.get("qty") or 0) * float(m.get("unit_cost") or 0))
+
+
+def _is_waste(m: dict) -> bool:
+    t = m.get("movement_type")
+    return t in _LEGACY_WASTE or (t == MT.ADJUSTMENT and (m.get("reason") or "") in MT.WASTE_REASONS
+                                  and float(m.get("qty") or 0) < 0)
 
 
 def _today() -> date:
@@ -77,7 +97,7 @@ async def usage_variance(user: dict, *, outlet_id: Optional[str] = None, start: 
     actual: dict[tuple, float] = defaultdict(float)
     cost: dict[tuple, float] = {}
     async for m in db.inventory_movements.find({"deleted_at": None, "movement_date": {"$gte": start, "$lte": end},
-                                                "movement_type": {"$in": list(OUT_TYPES) + ["adjustment"]}, **oq},
+                                                "movement_type": {"$in": list(OUT_TYPES)}, **oq},
                                                {"_id": 0, "outlet_id": 1, "item_id": 1, "qty": 1, "unit_cost": 1, "movement_type": 1}):
         q = float(m.get("qty") or 0)
         if q < 0:
@@ -100,7 +120,9 @@ async def usage_variance(user: dict, *, outlet_id: Optional[str] = None, start: 
         close_q = {ln["item_id"]: float(ln.get("counted_qty") or 0) for ln in last.get("lines") or []}
         ins: dict[str, float] = defaultdict(float)
         async for m in db.inventory_movements.find({"deleted_at": None, "outlet_id": oid, "movement_date": {"$gt": first["opname_date"], "$lte": last["opname_date"]},
-                                                    "qty": {"$gt": 0}, "movement_type": {"$in": ["purchase_receive", "transfer_in", "production_in"]}},
+                                                    "qty": {"$gt": 0},
+                                                    "$or": [{"movement_type": {"$in": RECEIPT_TYPES + [MT.TRANSFER_IN, "production_in"]}},
+                                                            {"movement_type": MT.ADJUSTMENT, "reason": "production"}]},
                                                    {"_id": 0, "item_id": 1, "qty": 1}):
             ins[m["item_id"]] += float(m["qty"])
         for iid in set(open_q) | set(close_q):
@@ -136,10 +158,13 @@ async def waste(user: dict, *, days: int = 30, outlet_id: Optional[str] = None) 
     w: dict[tuple, dict] = defaultdict(lambda: {"qty": 0.0, "nilai": 0.0, "kali": 0})
     buy: dict[str, float] = defaultdict(float)
     async for m in db.inventory_movements.find({"deleted_at": None, "movement_date": {"$gte": since},
-                                                "movement_type": {"$in": ["wastage", "purchase_receive"]}, **oq}, {"_id": 0}):
-        val = abs(float(m.get("total_value") or (float(m.get("qty") or 0) * float(m.get("unit_cost") or 0))))
-        if m["movement_type"] == "purchase_receive":
+                                                "movement_type": {"$in": _LEGACY_WASTE + [MT.ADJUSTMENT] + RECEIPT_TYPES},
+                                                **oq}, {"_id": 0}):
+        val = _value(m)
+        if m["movement_type"] in RECEIPT_TYPES:
             buy[m["outlet_id"]] += val
+            continue
+        if not _is_waste(m):
             continue
         x = w[(m["outlet_id"], m["item_id"])]
         x["qty"] += abs(float(m.get("qty") or 0))

@@ -370,18 +370,24 @@ async def _journal_lines(n: dict) -> list[dict]:
 
 
 async def _stock_out(n: dict, *, user: dict) -> list[str]:
+    """Retur ke vendor: stok keluar dinilai harga retur (= kredit persediaan di jurnal DN), qty dikonversi ke satuan dasar
+    item — lewat satu pintu valuasi persediaan (L-15/L-16, services/_inventory/valuation.py)."""
     if n["kind"] != "ap_debit_note" or not n.get("lines"):
         return []
+    from services._inventory import movement_types as MT
+    from services._inventory.units import load_items, to_base
+    from services._inventory.valuation import record_movements
     from services.inventory_service import _assert_can_decrement
     db = get_db()
-    await _assert_can_decrement(db, n["outlet_id"], [(ln["item_id"], ln["item_name"], ln["qty"]) for ln in n["lines"]])
-    movs = [{"id": str(uuid.uuid4()), "item_id": ln["item_id"], "item_name": ln["item_name"],
-             "outlet_id": n["outlet_id"], "movement_date": n["date"], "movement_type": "return_to_vendor",
-             "qty": -float(ln["qty"]), "unit": ln.get("unit"), "unit_cost": ln["unit_cost"],
-             "total_cost": -ln["net"], "ref_type": "debit_note", "ref_id": n["id"],
-             "created_at": _now(), "updated_at": _now(), "deleted_at": None, "created_by": user["id"]}
-            for ln in n["lines"]]
-    await db.inventory_movements.insert_many(movs)
+    items = await load_items(ln["item_id"] for ln in n["lines"])
+    await _assert_can_decrement(db, n["outlet_id"], [
+        (ln["item_id"], ln["item_name"], to_base(items.get(ln["item_id"]), float(ln["qty"]), ln.get("unit"))[0])
+        for ln in n["lines"]])
+    movs = await record_movements([
+        {"item_id": ln["item_id"], "item_name": ln["item_name"], "outlet_id": n["outlet_id"], "movement_date": n["date"],
+         "movement_type": MT.RETURN_TO_VENDOR, "qty": -float(ln["qty"]), "unit": ln.get("unit"),
+         "total_cost": -ln["net"], "ref_type": "debit_note", "ref_id": n["id"], "created_by": user["id"]}
+        for ln in n["lines"]])
     return [m["id"] for m in movs]
 
 
@@ -407,7 +413,8 @@ async def _post(nid: str, *, user: dict, from_status, note: Optional[str] = None
         except BaseException:
             await _claim(n, -1)
             if mov_ids:
-                await db.inventory_movements.delete_many({"id": {"$in": mov_ids}})
+                from services._inventory.valuation import reverse_movements
+                await reverse_movements(ids=mov_ids, hard=True)
             raise
         done.update({"journal_entry_id": je.get("id"), "journal_doc_no": je.get("doc_no"), "movement_ids": mov_ids,
                      "approved_by": user["id"], "approved_at": _now(), **({"approval_note": note} if note else {})})
@@ -466,8 +473,8 @@ async def void_note(nid: str, *, user: dict, reason: Optional[str]) -> dict:
                 rev_id = rev.get("id")
             await _claim(cur, -1)
             if cur.get("movement_ids"):
-                await db.inventory_movements.update_many({"id": {"$in": cur["movement_ids"]}},
-                                                         {"$set": {"deleted_at": _now()}})
+                from services._inventory.valuation import reverse_movements
+                await reverse_movements(ids=cur["movement_ids"])
             done["reversal_je_id"] = rev_id
     else:
         if n["created_by"] != user["id"]:

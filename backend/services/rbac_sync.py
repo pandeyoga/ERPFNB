@@ -47,6 +47,12 @@ GRANTS: dict[str, list[str]] = {
                        "hr.overtime.approve"],
 }
 
+# P1-9 / KP-15 (audit data 2026-12-12): kontrol invarian data keuangan — Finance Lead (peran terdekat: FINANCE_MANAGER)
+# menjalankan & menerima alarm; pimpinan membaca hasilnya.
+for _role, _perms in {"FINANCE_MANAGER": ["finance.invariants.read", "finance.invariants.run"],
+                      "OWNER": ["finance.invariants.read"], "EXECUTIVE": ["finance.invariants.read"]}.items():
+    GRANTS.setdefault(_role, []).extend(p for p in _perms if p not in GRANTS.get(_role, []))
+
 _LEDGER_KEY = "rbac_grants_applied"
 
 

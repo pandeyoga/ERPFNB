@@ -123,6 +123,73 @@ async def _check_employee_outlet(db, outlet_id, *, required: bool) -> None:
         raise ValidationError("Outlet tidak ditemukan", field="outlet_id")
 
 
+# S-21 / R6-03 (E-47): daftar putih field per koleksi — dulu body PATCH/POST di-`$set` utuh (mass assignment: field
+# persetujuan/sistem apa pun bisa ditulis). Field di luar daftar ditolak 400, KECUALI nilainya sama dengan dokumen
+# tersimpan (form master mengirim ulang seluruh dokumen; gema field lama diabaikan, tidak ditulis). Field sistem
+# (id, jejak audit) selalu dibuang. Menambah field master baru → tambahkan di sini.
+_SYSTEM_FIELDS = frozenset({"_id", "id", "created_at", "created_by", "updated_at", "updated_by", "deleted_at",
+                            "salary_summary"})
+_COMMON = ("code", "name", "active", "notes", "description")
+_FIELDS: dict[str, frozenset] = {k: frozenset(_COMMON + v) for k, v in {
+    "groups": ("legal_name", "npwp", "address", "fiscal_year_start", "currency_default", "logo_url", "settings",
+               "phone", "email"),
+    "brands": ("group_id", "logo_url", "color", "name_local"),
+    "outlets": ("brand_id", "group_id", "region_id", "address", "phone", "email", "manager_user_id", "open_time",
+                "close_time", "sales_schema_id", "petty_cash_policy_id", "service_policy_id", "incentive_policy_id",
+                "city", "province", "latitude", "longitude", "npwp", "timezone", "type"),
+    "items": ("sku", "name_local", "category_id", "unit_default", "conversion_units", "is_direct_purchase",
+              "contra_account_id", "image_url", "par_level", "par_levels", "barcode", "brand_ids", "item_type",
+              "type", "tags", "storage", "shelf_life_days", "min_order_qty", "default_vendor_id"),
+    "categories": ("type", "parent_id", "gl_account_id"),
+    "vendors": ("npwp", "address", "contact_name", "phone", "email", "bank_account", "bank_name", "bank_account_no",
+                "bank_account_name", "default_payment_terms_days", "default_payment_method", "pkp", "is_pkp",
+                "region_id", "category_ids", "city", "tax_code_id", "withholding_tax_code"),
+    "employees": ("full_name", "position", "department", "outlet_id", "brand_id", "status", "join_date",
+                  "end_date", "termination_date", "bank_account", "bank_name", "bank_account_no", "bank_account_name",
+                  "npwp", "nik", "ptkp_status", "bpjs_enrolled", "bpjs_number", "user_id", "phone", "email",
+                  "address", "gender", "birth_date", "job_title", "level", "employment_type", "allowances"),
+    "chart_of_accounts": ("name_id", "type", "parent_id", "level", "normal_balance", "is_postable", "tax_code_id",
+                          "category"),
+    "tax_codes": ("rate", "gl_account_payable_id", "gl_account_receivable_id", "type"),
+    "payment_methods": ("type", "bank_account_id", "gl_account_id"),
+    "bank_accounts": ("bank", "account_number", "account_name", "currency", "gl_account_id", "outlet_id", "branch"),
+    "number_series": ("prefix", "padding", "reset", "current_value", "format"),
+    "regions": (),
+}.items()}
+
+
+def _whitelisted(cfg: dict, payload: dict, before: Optional[dict] = None) -> dict:
+    """Field yang boleh ditulis untuk koleksi `cfg` (S-21). Gema nilai tersimpan diabaikan; selain itu → 400."""
+    allowed = _FIELDS.get(cfg["col"], frozenset(_COMMON))
+    out: dict = {}
+    bad: list[str] = []
+    for k, v in (payload or {}).items():
+        if k in _SYSTEM_FIELDS:
+            continue
+        if k in allowed:
+            out[k] = v
+        elif before is not None and k in before and before.get(k) == v:
+            continue
+        else:
+            bad.append(k)
+    if bad:
+        raise ValidationError(f"Field tidak dikenal / tidak boleh diubah lewat data master: {', '.join(sorted(bad))}",
+                              field=sorted(bad)[0])
+    return out
+
+
+async def _guard_item_change(db, item_id: str, before: dict, patch: dict) -> None:
+    """L-34 / A2-15: satuan dasar item yang sudah bermutasi tidak boleh diganti — qty tersimpan dalam satuan dasar
+    (L-16), mengganti `unit_default` membuat saldo lama terbaca dalam satuan lain."""
+    from services._inventory.units import same_unit
+    from services._inventory.valuation import has_stock_activity
+    new = patch.get("unit_default")
+    if "unit_default" in patch and not same_unit(new, before.get("unit_default")) and await has_stock_activity(item_id):
+        raise ValidationError(
+            f"Item sudah punya mutasi stok dalam satuan '{before.get('unit_default')}' — satuan dasar tidak bisa diganti. "
+            "Tambahkan konversi satuan (conversion_units) atau buat item baru.", field="unit_default")
+
+
 def _get_entity(slug: str) -> dict:
     cfg = _ENTITIES.get(slug)
     if not cfg:
@@ -186,6 +253,7 @@ async def create_entity(entity: str, payload: dict,
         _clean_employee_payload(payload)
         await _check_employee_outlet(db, payload.get("outlet_id"), required=True)
         payload.setdefault("status", "active")
+    payload = _whitelisted(cfg, payload)
     if cfg["uniq"]:
         code = payload.get(cfg["uniq"])
         if not code:
@@ -225,10 +293,9 @@ async def update_entity(entity: str, id_: str, payload: dict,
         _clean_employee_payload(payload)
         if "outlet_id" in payload:
             await _check_employee_outlet(db, payload.get("outlet_id"), required=True)
-    patch = dict(payload)
-    # Don't allow id, audit, code uniqueness conflicts in patch
-    for k in ("id", "created_at", "created_by", "deleted_at"):
-        patch.pop(k, None)
+    patch = _whitelisted(cfg, payload, before)  # S-21: id/jejak audit/field tak dikenal tidak pernah di-$set
+    if cfg["col"] == "items":
+        await _guard_item_change(db, id_, before, patch)
     # CTL-09: number series counters are system-managed; COA type/normal_balance frozen after postings
     if entity == "number-series" and "*" not in (user.get("permissions") or []):
         raise ForbiddenError("Number series hanya bisa diubah SUPER_ADMIN")
@@ -274,6 +341,11 @@ async def delete_entity(entity: str, id_: str,
         if ob["open_ap"] or ob["open_po"]:
             raise ConflictError(f"Vendor masih punya {ob['open_ap']} hutang terbuka dan {ob['open_po']} PO aktif — "
                                 "lunasi/batalkan dulu atau nonaktifkan (active=false)", code="VENDOR_IN_USE")
+    if cfg["col"] == "items":
+        # L-34 / A2-15 (R2-04): RESTRICT — item bersaldo/bermutasi tidak boleh dihapus (saldo & nilai jadi yatim)
+        from services._inventory.valuation import has_stock_activity
+        if await has_stock_activity(id_):
+            raise ConflictError("Item sudah punya mutasi stok — nonaktifkan (active=false), jangan dihapus")
     res = await db[cfg["col"]].update_one(
         {"id": id_, "deleted_at": None},
         {"$set": {"deleted_at": datetime.now(timezone.utc).isoformat()}},

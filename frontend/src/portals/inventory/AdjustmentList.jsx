@@ -140,8 +140,9 @@ export default function AdjustmentList({ embedded = false }) {
             { key: "outlet", label: "Outlet", render: a => outletMap[a.outlet_id]?.name || a.outlet_id },
             { key: "reason", label: "Alasan", sortable: true, render: a => <span className="capitalize">{a.reason}</span> },
             { key: "lines", label: "Lines", numeric: true, sortable: true, sortAccessor: a => a.lines?.length || 0, render: a => a.lines?.length || 0 },
-            { key: "total_value", label: "Nilai Total", numeric: true, sortable: true,
-              render: a => <span className={cn("font-semibold", a.total_value < 0 ? "text-red-700 dark:text-red-400" : "text-emerald-700 dark:text-emerald-400")}>{fmtRp(a.total_value || 0)}</span> },
+            // Nilai bersih bertanda (net_value; dokumen lama: total_value). total_value baru = Σ|nilai baris| (dasar tier).
+            { key: "total_value", label: "Nilai Total", numeric: true, sortable: true, sortAccessor: a => Number(a.net_value ?? a.total_value ?? 0),
+              render: a => { const v = Number(a.net_value ?? a.total_value ?? 0); return <span className={cn("font-semibold", v < 0 ? "text-red-700 dark:text-red-400" : "text-emerald-700 dark:text-emerald-400")}>{fmtRp(v)}</span>; } },
             { key: "status", label: "Status", render: a => <StatusPill status={a.status} /> },
           ]}
           rows={items}
@@ -243,7 +244,7 @@ function AdjustmentLines({ a }) {
                 </td>
                 <td className="py-1.5 pr-3 text-muted-foreground">{l.unit}</td>
                 <td className="py-1.5 pr-3 text-right tabular-nums">{fmtRp(l.unit_cost || 0)}</td>
-                <td className="py-1.5 pr-3 text-right tabular-nums font-medium">{fmtRp(Number(l.qty_delta || 0) * Number(l.unit_cost || 0))}</td>
+                <td className="py-1.5 pr-3 text-right tabular-nums font-medium">{fmtRp(l.total_cost ?? Number(l.qty_delta || 0) * Number(l.unit_cost || 0))}</td>
                 <td className="py-1.5 pr-3 text-muted-foreground">{l.notes || "—"}</td>
               </tr>
             ))}
@@ -277,17 +278,15 @@ function AdjustmentForm({ open, outlets, defaultOutletId, onClose, onSaved }) {
     });
   }
   function addLine() {
-    setForm(f => ({ ...f, lines: [...f.lines, { item_name: "", item_id: null, qty_delta: 0, unit: "pcs", unit_cost: 0, notes: "" }] }));
+    setForm(f => ({ ...f, lines: [...f.lines, { item_name: "", item_id: null, qty_delta: 0, unit: "", notes: "" }] }));
   }
   function removeLine(i) {
     setForm(f => ({ ...f, lines: f.lines.filter((_, idx) => idx !== i) }));
   }
 
-  const total = form.lines.reduce((s, l) => s + Number(l.qty_delta || 0) * Number(l.unit_cost || 0), 0);
-
   const submit = async () => {
     if (!form.outlet_id) { toast.error("Outlet wajib"); return; }
-    if (form.lines.some(l => !l.item_name)) { toast.error("Lengkapi line items"); return; }
+    if (form.lines.some(l => !l.item_id)) { toast.error("Pilih item dari daftar untuk setiap baris"); return; }
     setSaving(true);
     try {
       await api.post("/inventory/adjustments", {
@@ -297,7 +296,7 @@ function AdjustmentForm({ open, outlets, defaultOutletId, onClose, onSaved }) {
         lines: form.lines.map(l => ({
           item_id: l.item_id, item_name: l.item_name,
           qty_delta: Number(l.qty_delta || 0),
-          unit: l.unit, unit_cost: Number(l.unit_cost || 0),
+          unit: l.unit || undefined,
           notes: l.notes,
         })),
         notes: form.notes,
@@ -314,7 +313,7 @@ function AdjustmentForm({ open, outlets, defaultOutletId, onClose, onSaved }) {
       <DialogContent className="glass-card max-w-3xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Adjustment Baru</DialogTitle>
-          <DialogDescription>Status awal submitted, perlu approval untuk update stok &amp; jurnal.</DialogDescription>
+          <DialogDescription>Status awal submitted, perlu approval untuk update stok &amp; jurnal. Nilai dihitung sistem dari biaya rata-rata (moving average) toko — tidak diisi manual.</DialogDescription>
         </DialogHeader>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
@@ -357,14 +356,14 @@ function AdjustmentForm({ open, outlets, defaultOutletId, onClose, onSaved }) {
           </div>
           {form.lines.map((ln, i) => (
             <div key={i} className="grid grid-cols-12 gap-2 items-center mb-2">
-              <div className="col-span-5">
+              <div className="col-span-7">
                 <ItemAutocomplete
                   value={ln.item_name}
                   onChange={v => setLine(i, "item_name", v)}
                   onSelect={(it) => {
                     setForm(f => {
                       const lines = [...f.lines];
-                      lines[i] = { ...lines[i], item_name: it.name, item_id: it.id, unit: it.unit || lines[i].unit, unit_cost: it.last_price ?? lines[i].unit_cost };
+                      lines[i] = { ...lines[i], item_name: it.name, item_id: it.id, unit: it.unit || "" };
                       return { ...f, lines };
                     });
                   }}
@@ -374,19 +373,13 @@ function AdjustmentForm({ open, outlets, defaultOutletId, onClose, onSaved }) {
               <Input type="number" value={ln.qty_delta}
                 onChange={e => setLine(i, "qty_delta", e.target.value)}
                 className="glass-input col-span-2 text-right tabular-nums" placeholder="±Qty" aria-label={`±Qty baris ${i + 1}`} data-testid={`adj-line-qty-${i}`} />
-              <Input value={ln.unit} onChange={e => setLine(i, "unit", e.target.value)} className="glass-input col-span-1" placeholder="Unit" aria-label={`Unit baris ${i + 1}`} />
-              <Input type="number" min="0" value={ln.unit_cost} onChange={e => setLine(i, "unit_cost", e.target.value)} className="glass-input col-span-2 text-right tabular-nums" placeholder="Harga" aria-label={`Harga satuan baris ${i + 1}`} />
-              <div className="col-span-1 text-right text-xs tabular-nums">{fmtRp(Number(ln.qty_delta || 0) * Number(ln.unit_cost || 0))}</div>
+              <Input value={ln.unit} onChange={e => setLine(i, "unit", e.target.value)} className="glass-input col-span-2" placeholder="Unit" aria-label={`Unit baris ${i + 1}`} />
               <Button type="button" variant="ghost" size="icon" onClick={() => removeLine(i)} disabled={form.lines.length <= 1}
                 className="col-span-1 hover:bg-destructive/10 hover:text-destructive" aria-label={`Hapus baris ${i + 1}`} data-testid={`adj-line-remove-${i}`}>
                 <Trash2 />
               </Button>
             </div>
           ))}
-          <div className="flex justify-between pt-2 border-t border-border/50 text-sm font-semibold">
-            <span>Total nilai</span>
-            <span className={cn("tabular-nums", total < 0 ? "text-red-700 dark:text-red-400" : "")}>{fmtRp(total)}</span>
-          </div>
         </div>
 
         <div>
@@ -407,7 +400,7 @@ function emptyForm() {
   return {
     outlet_id: "", reason: "waste",
     adjustment_date: todayJakartaISO(),
-    lines: [{ item_name: "", item_id: null, qty_delta: 0, unit: "pcs", unit_cost: 0, notes: "" }],
+    lines: [{ item_name: "", item_id: null, qty_delta: 0, unit: "", notes: "" }],
     notes: "",
   };
 }

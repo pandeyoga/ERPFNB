@@ -9,9 +9,13 @@ from core.audit import log as audit_log
 from core.claims import claim_transition, release_claim
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, NotFoundError, ValidationError, AuroraException
+from core import outbox
 from core.tx import run_in_transaction, tx_active
 from pymongo.errors import DuplicateKeyError
 from services import approval_service, journal_service, outlet_budget_service
+from services._inventory import movement_types as MT
+from services._inventory import valuation as inv_valuation
+from services._inventory.units import validate_line_units
 from utils.invoice_no import AP_ACTIVE_STATUSES, GR_ACTIVE_STATUSES, normalize_invoice_no
 from utils.number_series import next_doc_no
 
@@ -590,7 +594,8 @@ async def approve_match_variance(gr_id: str, *, user: dict, note: str) -> dict:
 # =================== GR REVERSAL (P1-17) ===================
 
 async def reverse_gr(gr_id: str, *, user: dict, reason: str, reverse_date: Optional[str] = None) -> dict:
-    """Batalkan GR terposting: stok keluar lagi (movement `receipt_reversal`), hutang dibatalkan, jurnal GR dibalik,
+    """Batalkan GR terposting: mutasi terima dibatalkan lewat `valuation.reverse_movements` (saldo biaya dikembalikan
+    tepat sebesar nilai terima), hutang dibatalkan, jurnal GR dibalik,
     status PO dihitung ulang — SATU transaksi (`core/tx`), klaim GR `posted → reversing` di luar transaksi.
     Hanya bila hutangnya belum dibayar/dipotong (tanpa payment, Payment Request terbuka, atau nota debit) dan stok
     hasil terima masih ada. P1-17 (audit 2026-12-12; R2-03 butir 4: GR terposting tidak punya jalur pembalikan)."""
@@ -620,6 +625,8 @@ async def reverse_gr(gr_id: str, *, user: dict, reason: str, reverse_date: Optio
     outlet_id = gr["outlet_id"]
     recv = [ln for ln in gr.get("lines", []) if float(ln.get("qty_received") or 0) > 0]
     item_ids = [ln.get("item_id") for ln in recv if ln.get("item_id")]
+    from services._inventory.units import load_items, to_base
+    units_items = await load_items(item_ids)
 
     async with stock_lock(db, "po", [gr["po_id"]] if gr.get("po_id") else []), stock_lock(db, outlet_id, item_ids):
         await claim_transition("goods_receipts", gr_id, "posted", "reversing",
@@ -636,19 +643,14 @@ async def reverse_gr(gr_id: str, *, user: dict, reason: str, reverse_date: Optio
                 raise ConflictError("Ada Payment Request terbuka untuk GR ini — batalkan dulu", code="GR_AP_SETTLED")
             if await credit_note_service.active_notes_for_gr(gr_id):
                 raise ConflictError("Ada nota debit/kredit untuk GR ini — batalkan dulu", code="GR_AP_SETTLED")
-            await _assert_can_decrement(db, outlet_id, [(ln.get("item_id"), ln.get("item_name"),
-                                                         float(ln.get("qty_received") or 0)) for ln in recv])
-            movements = [{
-                "id": str(uuid.uuid4()), "item_id": ln.get("item_id"), "item_name": ln.get("item_name"),
-                "outlet_id": outlet_id, "movement_date": date, "movement_type": "receipt_reversal",
-                "qty": -float(ln["qty_received"]), "unit": ln.get("unit"), "unit_cost": ln.get("unit_cost"),
-                "total_cost": -float(ln.get("total_cost") or 0), "ref_type": "goods_receipt_reversal", "ref_id": gr_id,
-                "created_at": _now(), "updated_at": _now(), "deleted_at": None, "created_by": user["id"],
-            } for ln in recv]
+            # stok hasil terima masih ada (qty dalam satuan dasar item — sama dengan mutasi yang dicatat post_gr)
+            need: dict[str, list] = {}
+            for ln in recv:
+                q = to_base(units_items.get(ln.get("item_id")), float(ln["qty_received"]), ln.get("unit") or None)[0]
+                need.setdefault(ln.get("item_id"), [ln.get("item_id"), ln.get("item_name"), 0.0])[2] += q
+            await _assert_can_decrement(db, outlet_id, [tuple(v) for v in need.values()])
 
             async def _write() -> None:
-                for m in movements:
-                    m.pop("_id", None)
                 if ap:
                     res = await db.ap_ledgers.update_one(
                         {"id": ap["id"], "status": "open", "payments": {"$size": 0}},
@@ -659,8 +661,8 @@ async def reverse_gr(gr_id: str, *, user: dict, reason: str, reverse_date: Optio
                                             code="GR_AP_SETTLED")
                 mov_done = False
                 try:
-                    if movements:
-                        await db.inventory_movements.insert_many(movements)
+                    # satu pintu valuasi (L-15): mutasi terima GR dibatalkan, saldo biaya dikembalikan tepat sebesar nilainya
+                    n_mov = await inv_valuation.reverse_movements(ref_type="goods_receipt", ref_id=gr_id)
                     mov_done = True
                     rev = None
                     if gr.get("journal_entry_id"):
@@ -671,7 +673,7 @@ async def reverse_gr(gr_id: str, *, user: dict, reason: str, reverse_date: Optio
                         {"$set": {"status": "reversed", "reversed_at": _now(), "reversed_by": user["id"],
                                   "reversal_reason": reason, "reversal_date": date,
                                   "reversal_journal_entry_id": (rev or {}).get("id"),
-                                  "reversal_movement_ids": [m["id"] for m in movements], "updated_at": _now()},
+                                  "reversed_movements": n_mov, "updated_at": _now()},
                          "$unset": {"reversal_claimed_at": ""}})
                     if not res.modified_count:
                         raise ConflictError("Status GR berubah saat diproses — muat ulang halaman")
@@ -679,8 +681,10 @@ async def reverse_gr(gr_id: str, *, user: dict, reason: str, reverse_date: Optio
                         await _recompute_po_status(gr["po_id"], user=user)
                 except Exception:
                     if not tx_active():  # fallback standalone: kompensasi tulisan sebelumnya
-                        if mov_done:
-                            await db.inventory_movements.delete_many({"id": {"$in": [m["id"] for m in movements]}})
+                        if mov_done:  # catat ulang mutasi terima lewat jalur valuasi (nilai = nilai baris GR)
+                            again = await inv_valuation.record_movements(_gr_receipt_movements(gr, recv))
+                            await db.goods_receipts.update_one({"id": gr_id}, {"$set": {
+                                "inventory_movement_ids": [m["id"] for m in again]}})
                         if ap:
                             await db.ap_ledgers.update_one({"id": ap["id"], "status": "cancelled"},
                                                            {"$set": {"status": "open", "balance": ap.get("balance")},
@@ -693,6 +697,16 @@ async def reverse_gr(gr_id: str, *, user: dict, reason: str, reverse_date: Optio
             raise
     await audit_log(user_id=user["id"], entity_type="goods_receipt", entity_id=gr_id, action="reverse", reason=reason)
     return serialize(await db.goods_receipts.find_one({"id": gr_id}))
+
+
+def _gr_receipt_movements(gr: dict, lines: list[dict]) -> list[dict]:
+    """Spesifikasi mutasi terima GR untuk `valuation.record_movements` — sama dengan yang dicatat post_gr; dipakai
+    kompensasi reverse_gr (mode tanpa transaksi)."""
+    return [{"item_id": ln["item_id"], "item_name": ln.get("item_name"), "outlet_id": gr["outlet_id"],
+             "movement_date": gr.get("receive_date"), "movement_type": MT.RECEIPT, "qty": float(ln["qty_received"]),
+             "unit": ln.get("unit"), "total_cost": ln.get("total_cost"), "ref_type": "goods_receipt", "ref_id": gr["id"],
+             "journal_entry_id": gr.get("journal_entry_id"), "created_by": gr.get("created_by")}
+            for ln in lines if float(ln.get("qty_received") or 0) > 0]
 
 
 async def _recompute_po_status(po_id: str, *, user: dict) -> None:
@@ -900,6 +914,9 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
         await audit_log(user_id=user["id"], entity_type="goods_receipt", entity_id=gr_id, action="reject")
         return serialize(await db.goods_receipts.find_one({"id": gr_id}))
 
+    # L-16/R4-28: satuan baris yang tidak bisa dikonversi ke satuan dasar item ditolak SEBELUM jurnal/transaksi.
+    await validate_line_units([ln for ln in lines if ln["qty_received"] > 0])
+
     # L-19/R4-13 (audit data 2026-12-12): JE → GR → mutasi stok → AP → status PO → audit = SATU transaksi (core/tx.py).
     # Replica set: galat atau proses mati di tengah → tidak ada yang tersimpan; WriteConflict → `_write` diulang utuh.
     # Fallback standalone (instalasi lama): perilaku lama — JE dulu, tulisan berikutnya dikompensasi bila galat.
@@ -908,30 +925,22 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
         ap_id = str(uuid.uuid4())
         movement_ids: list[str] = []
         try:
-            movements = []
-            for ln in lines:
-                if ln["qty_received"] <= 0:
-                    continue  # baris ditolak seluruhnya: tidak ada pergerakan stok
-                mov_id = str(uuid.uuid4())
-                movements.append({
-                    "id": mov_id,
-                    "item_id": ln["item_id"], "item_name": ln["item_name"],
-                    "outlet_id": outlet_id, "movement_date": receive_date,
-                    "movement_type": "receipt",
-                    "qty": ln["qty_received"], "unit": ln["unit"],
-                    "unit_cost": ln["unit_cost"], "total_cost": ln["total_cost"],
-                    "ref_type": "goods_receipt", "ref_id": gr_id,
-                    "created_at": _now(), "updated_at": _now(), "deleted_at": None,
-                    "created_by": user["id"],
-                })
-                movement_ids.append(mov_id)
+            # L-15/L-16 (P1-3): mutasi stok lewat satu pintu valuasi — qty dikonversi ke satuan dasar item, nilai = nilai
+            # baris GR, rata-rata tertimbang bergerak diperbarui atomik (services/_inventory/valuation.py).
             from datetime import timedelta
-            due_date = (datetime.fromisoformat(receive_date)
-                        + timedelta(days=payment_terms_days)).strftime("%Y-%m-%d")
+            movements = await inv_valuation.record_movements([{
+                "item_id": ln["item_id"], "item_name": ln["item_name"],
+                "outlet_id": outlet_id, "movement_date": receive_date,
+                "movement_type": MT.RECEIPT,
+                "qty": ln["qty_received"], "unit": ln["unit"], "total_cost": ln["total_cost"],
+                "ref_type": "goods_receipt", "ref_id": gr_id, "journal_entry_id": je["id"], "created_by": user["id"],
+            } for ln in lines if ln["qty_received"] > 0])  # baris ditolak seluruhnya: tidak ada pergerakan stok
+            movement_ids = [m["id"] for m in movements]
             gr_doc.update({"inventory_movement_ids": movement_ids, "ap_id": ap_id, "journal_entry_id": je["id"]})
             gr_doc.pop("_id", None)  # percobaan ulang transaksi: _id dari insert yang dibatalkan tidak dipakai lagi
             await db.goods_receipts.insert_one(gr_doc)
-            await db.inventory_movements.insert_many(movements)
+            due_date = (datetime.fromisoformat(receive_date)
+                        + timedelta(days=payment_terms_days)).strftime("%Y-%m-%d")
             await db.ap_ledgers.insert_one({
                 "id": ap_id, "vendor_id": vendor_id,
                 "gr_id": gr_id,
@@ -958,7 +967,7 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
             if tx_active():
                 raise  # transaksi dibatalkan utuh oleh run_in_transaction — kompensasi tidak perlu
             await db.goods_receipts.delete_one({"id": gr_id})
-            await db.inventory_movements.delete_many({"ref_type": "goods_receipt", "ref_id": gr_id})
+            await inv_valuation.reverse_movements(ref_type="goods_receipt", ref_id=gr_id, hard=True)
             await db.ap_ledgers.delete_one({"id": ap_id})
             await db.journal_entries.update_one({"id": je["id"]}, {"$set": {"deleted_at": _now(), "status": "void"}})
             raise
@@ -977,7 +986,14 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
 
         await audit_log(user_id=user["id"], entity_type="goods_receipt",
                         entity_id=gr_id, action="post")
+        # L-33 / P1-13: hook setelah GR dicatat ATOMIK bersama GR (outbox) — dikirim setelah commit; proses mati/galat
+        # → diulang job outbox_dispatch (dulu best-effort: hilang tanpa jejak)
+        snap = {"gr": serialize(gr_doc), "user_id": user["id"]}
+        for kind, key in outbox_keys:
+            await outbox.enqueue(kind, snap, key=key, source_type="goods_receipt", source_id=gr_id)
 
+    outbox_keys = [("anomaly.gr_live", f"goods_receipt:{gr_id}:anomaly"),
+                   ("vendor_item.gr_price", f"goods_receipt:{gr_id}:vendor_item")]
     try:
         await run_in_transaction(_write)
     except DuplicateKeyError as exc:
@@ -987,20 +1003,7 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
             raise
         await assert_vendor_invoice_unique(vendor_id, inv_no, inv_norm)
         raise ConflictError(f"Invoice vendor {inv_no} sudah tercatat", field="invoice_no") from exc
-    # Setelah commit: hook best-effort (di luar transaksi — gagal tidak membatalkan GR, dan tidak diulang saat retry)
+    # Setelah commit: cek anomali vendor (Phase 7D) + harga aktual ke katalog vendor item — lewat outbox (L-33)
+    await outbox.flush([key for _, key in outbox_keys])
     fresh = await db.goods_receipts.find_one({"id": gr_id})
-    # Phase 7D — Real-time vendor anomaly check (best-effort)
-    try:
-        from services import anomaly_service
-        await anomaly_service.check_gr_live(serialize(fresh), user_id=user["id"])
-    except Exception as e:  # noqa: BLE001
-        import logging as _logging
-        _logging.getLogger("aurora.procurement").warning("vendor anomaly check failed: %s", e)
-    # Hook: update vendor item catalog with ACTUAL received price (best-effort)
-    try:
-        from services import vendor_item_service
-        await vendor_item_service.upsert_from_gr(serialize(fresh), user_id=user["id"])
-    except Exception as _e:
-        import logging as _logging2
-        _logging2.getLogger("aurora.procurement").warning("vendor_item hook from GR failed: %s", _e)
     return serialize(fresh)

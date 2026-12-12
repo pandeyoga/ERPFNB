@@ -620,52 +620,54 @@ async def _commit_opening_party(b: dict, rows: list[dict], user: dict) -> dict:
 
 async def _commit_opening_stock(b: dict, rows: list[dict], user: dict) -> dict:
     from services import gl_mapping
-    db = get_db()
     opts = b.get("options") or {}
     d = _opening_date(opts)
-    movs, seen = [], set()
+    from services._inventory import movement_types as MT
+    from services._inventory.valuation import link_journal, record_movements, reverse_movements
+    specs, seen = [], set()
     for r in rows:
         k = stock_import_key(r.get("outlet_id"), r.get("item_id"), d)
         if r["status"] != "siap" or k in seen:  # L-10: kunci alami toko + item + tanggal (juga lintas potongan pratinjau)
             continue
         seen.add(k)
-        movs.append({"id": str(uuid.uuid4()), "outlet_id": r["outlet_id"], "item_id": r["item_id"], "movement_type": "opening",
-                     "movement_date": d, "qty": float(r["qty"]), "unit_cost": float(r["unit_cost"]),
-                     "total_value": round(float(r["qty"]) * float(r["unit_cost"]), 2),
-                     "ref_doc": f"IMPOR {b.get('filename') or ''}"[:60], "notes": "Saldo awal stok (impor)",
-                     "import_batch_id": b["id"], "import_key": k, "created_at": _now(), "updated_at": _now(),
-                     "created_by": user["id"], "updated_by": user["id"], "deleted_at": None})
-    plan = []
-    if movs and opts.get("post_gl", True):
-        re_coa = await gl_mapping.resolve("retained_earnings")
-        by_o: dict[str, float] = defaultdict(float)
-        for m in movs:
-            by_o[m["outlet_id"]] += m["total_value"]
-        for oid, v in by_o.items():
-            inv = await gl_mapping.resolve("inventory", scope_outlet_id=oid)
-            plan.append((oid, [{"coa_id": inv, "dr": round(v, 2), "cr": 0, "memo": "Saldo awal persediaan", "dim_outlet": oid},
-                               {"coa_id": re_coa, "dr": 0, "cr": round(v, 2), "memo": "Saldo awal persediaan", "dim_outlet": oid}]))
+        tc = round(float(r["qty"]) * float(r["unit_cost"]), 2)
+        specs.append({"outlet_id": r["outlet_id"], "item_id": r["item_id"], "movement_type": MT.OPENING, "movement_date": d,
+                      "qty": float(r["qty"]), "total_cost": tc, "total_value": tc, "ref_type": "import_batch", "ref_id": b["id"],
+                      "ref_doc": f"IMPOR {b.get('filename') or ''}"[:60], "notes": "Saldo awal stok (impor)",
+                      "import_batch_id": b["id"], "import_key": k, "created_by": user["id"], "updated_by": user["id"]})
+    re_coa = await gl_mapping.resolve("retained_earnings") if specs and opts.get("post_gl", True) else None
+    movs: list[dict] = []
     jes: list[str] = []
 
-    async def _write() -> None:  # R4-35: mutasi + jurnal saldo awal satu transaksi
+    # R4-35: mutasi (lewat satu pintu valuasi L-15/L-40 — rata-rata tertimbang dimulai di sini) + jurnal saldo awal
+    # dalam SATU transaksi
+    async def _write() -> None:
+        movs.clear()
         jes.clear()
-        for m in movs:
-            m.pop("_id", None)
         try:
-            if movs:
-                await db.inventory_movements.insert_many(movs)
-            for oid, lines in plan:
-                je = await _post(d, f"Saldo awal persediaan per {d}", lines, user, outlet_id=oid)
-                jes.append(je["id"])
+            movs.extend(await record_movements(specs))
+            if movs and re_coa:
+                by_o: dict[str, float] = defaultdict(float)
+                for m in movs:
+                    by_o[m["outlet_id"]] += m["total_cost"]
+                for oid, v in by_o.items():
+                    inv = await gl_mapping.resolve("inventory", scope_outlet_id=oid)
+                    je = await _post(d, f"Saldo awal persediaan per {d}", [
+                        {"coa_id": inv, "dr": round(v, 2), "cr": 0, "memo": "Saldo awal persediaan", "dim_outlet": oid},
+                        {"coa_id": re_coa, "dr": 0, "cr": round(v, 2), "memo": "Saldo awal persediaan", "dim_outlet": oid}],
+                        user, outlet_id=oid)
+                    jes.append(je["id"])
+                    await link_journal([m["id"] for m in movs if m["outlet_id"] == oid], je["id"])
         except Exception:
-            if not tx_active():  # fallback standalone: kompensasi
-                await db.inventory_movements.delete_many({"id": {"$in": [m["id"] for m in movs]}})
+            if not tx_active():  # fallback standalone: kompensasi (saldo biaya ikut dikembalikan)
+                if movs:
+                    await reverse_movements(ids=[m["id"] for m in movs], hard=True)
                 for je_id in jes:
                     await _void_journal(je_id, user)
             raise
 
     await run_in_transaction(_write)
-    return {"mutasi_saldo_awal": len(movs), "nilai": round(sum(m["total_value"] for m in movs), 2),
+    return {"mutasi_saldo_awal": len(movs), "nilai": round(sum(m["total_cost"] for m in movs), 2),
             "created": {"inventory_movements": [m["id"] for m in movs], "journal_entries": jes}}
 
 
@@ -789,8 +791,8 @@ async def rollback(b: dict, user: dict) -> dict:
         r = await db.ar_invoices.update_many({"id": {"$in": created["ar_invoices"]}, "paid_amount": 0}, {"$set": {"deleted_at": now}})
         out["piutang"] = r.modified_count
     if created.get("inventory_movements"):
-        r = await db.inventory_movements.update_many({"id": {"$in": created["inventory_movements"]}}, {"$set": {"deleted_at": now}})
-        out["mutasi_stok"] = r.modified_count
+        from services._inventory.valuation import reverse_movements
+        out["mutasi_stok"] = await reverse_movements(ids=created["inventory_movements"])  # saldo biaya ikut dikembalikan
     if created.get("opname_sessions"):
         r = await db.opname_sessions.update_many({"id": {"$in": created["opname_sessions"]}, "status": "in_progress"}, {"$set": {"deleted_at": now}})
         out["opname"] = r.modified_count

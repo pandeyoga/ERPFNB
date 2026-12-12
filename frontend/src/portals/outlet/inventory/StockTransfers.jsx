@@ -26,7 +26,8 @@ import { useOutletScopeCtx } from "../OutletScopeContext";
 // Label tab filter = label kamus StatusPill (satu kamus status untuk seluruh aplikasi).
 const STATUS_META = {
   draft: { label: "Draft" },
-  sent: { label: "Terkirim" },
+  in_transit: { label: "Dalam Perjalanan" },
+  sent: { label: "Dalam Perjalanan" },
   received: { label: "Diterima" },
   cancelled: { label: "Dibatalkan" },
 };
@@ -60,12 +61,13 @@ export default function StockTransfers() {
   useEffect(() => { load(); /* eslint-disable-next-line */ }, [outletId]);
 
   const filtered = useMemo(
-    () => (statusFilter === "all" ? rows : rows.filter((r) => r.status === statusFilter)),
+    // L-35: status kanonis in_transit; "sent" = data lama (dipetakan migrasi startup)
+    () => (statusFilter === "all" ? rows : rows.filter((r) => (r.status === "sent" ? "in_transit" : r.status) === statusFilter)),
     [rows, statusFilter]);
 
   const kpis = useMemo(() => ({
     total: rows.length,
-    inTransit: rows.filter((r) => r.status === "sent").length,
+    inTransit: rows.filter((r) => r.status === "in_transit" || r.status === "sent").length,
     value: rows.reduce((s, r) => s + (Number(r.total_value) || 0), 0),
   }), [rows]);
 
@@ -83,7 +85,7 @@ export default function StockTransfers() {
     }
   }
 
-  const statuses = ["all", "draft", "sent", "received"];
+  const statuses = ["all", "draft", "in_transit", "received"];
   const columns = [
     { key: "doc_no", label: "No. Transfer", primary: true,
       render: (r) => <span className="text-xs font-medium tabular-nums">{r.doc_no}</span> },
@@ -129,7 +131,7 @@ export default function StockTransfers() {
       <Tabs value={statusFilter} onValueChange={setStatusFilter}>
         <TabsList aria-label="Filter status">
           {statuses.map((s) => (
-            <TabsTrigger key={s} value={s} data-testid={`transfers-filter-${s}`}>
+            <TabsTrigger key={s} value={s} data-testid={`transfers-filter-${s.replace("_", "-")}`}>
               {s === "all" ? "Semua" : (STATUS_META[s]?.label || s)}
             </TabsTrigger>
           ))}
@@ -187,7 +189,7 @@ export default function StockTransfers() {
                     <Send className="h-4 w-4" /> Kirim
                   </Button>
                 )}
-                {detail.status === "sent" && (
+                {(detail.status === "in_transit" || detail.status === "sent") && (
                   <Button onClick={() => doAction(detail.id, "receive")} disabled={busy} data-testid="transfer-receive">
                     <PackageCheck className="h-4 w-4" /> Terima
                   </Button>
@@ -245,7 +247,7 @@ function CreateTransferDialog({ open, onClose, outlets, onCreated }) {
         from_outlet_id: fromId, to_outlet_id: toId,
         lines: valid.map((l) => {
           const it = items.find((x) => x.id === l.item_id);
-          return { item_id: l.item_id, item_name: it?.name, qty: Number(l.qty), unit: it?.unit, unit_cost: Number(it?.cost || 0) };
+          return { item_id: l.item_id, item_name: it?.name, qty: Number(l.qty), unit: it?.unit }; // nilai = rata-rata server
         }),
       };
       await api.post("/inventory/transfers", payload);

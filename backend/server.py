@@ -93,6 +93,12 @@ async def lifespan(_: FastAPI):
     except Exception:  # noqa: BLE001
         logger.exception("audit_log_redaction_migration_failed")
 
+    try:  # P1-3 (L-15/L-40/L-35): kosakata movement_type, total_cost bertanda, transfer in_transit, saldo biaya (idempoten)
+        from services._inventory.valuation import migrate_inventory_ledger
+        await migrate_inventory_ledger()
+    except Exception:  # noqa: BLE001
+        logger.exception("inventory_ledger_migration_failed")
+
     from services.ai.agent import executor as _ai_executor
     _ai_executor.set_app(app)  # agen menjalankan aksi lewat API ini sendiri (in-process)
 
@@ -270,6 +276,7 @@ from routers import cash_bank as cash_bank_router  # noqa: E402
 from routers import gl_mapping as gl_mapping_router  # noqa: E402
 from routers import credit_notes as credit_notes_router  # noqa: E402
 from routers import recurring_journals as recurring_journals_router  # noqa: E402
+from routers import data_invariants as data_invariants_router  # noqa: E402  (P1-9)
 app.include_router(files_router.router)
 app.include_router(home_router.router)
 app.include_router(me_router.router)
@@ -277,6 +284,7 @@ app.include_router(cash_bank_router.router)
 app.include_router(gl_mapping_router.router)
 app.include_router(credit_notes_router.router)
 app.include_router(recurring_journals_router.router)
+app.include_router(data_invariants_router.router)
 app.include_router(auth.router)
 app.include_router(loyalty.router)
 app.include_router(rewards.router)
