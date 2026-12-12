@@ -102,6 +102,10 @@ async def _extract_statement(att_id: str, user: dict) -> dict:
 
 async def vendor_statement(user: dict, *, vendor_id: str, attachment_id: Optional[str] = None,
                            rows: Optional[list[dict]] = None, closing_balance: Optional[float] = None) -> dict:
+    from core.security import require_group_scope
+    # P1-16 / S-23: statement supplier mencakup hutang SEMUA toko → hanya pengguna tingkat Group (pembanding parsial
+    # untuk akun berlingkup toko akan membocorkan hutang toko lain lewat baris "hanya_buku").
+    require_group_scope(user, "Rekonsiliasi statement supplier")
     db = get_db()
     vendor = await db.vendors.find_one({"id": vendor_id, "deleted_at": None}, {"_id": 0, "id": 1, "name": 1})
     if not vendor:
@@ -174,6 +178,7 @@ async def vendor_statement(user: dict, *, vendor_id: str, attachment_id: Optiona
 
 async def three_way(user: dict, *, days: int = 60, vendor_id: Optional[str] = None, outlet_id: Optional[str] = None,
                     price_tol: float = 0.01) -> dict:
+    from core.security import scoped_query
     db = get_db()
     since = (_today() - timedelta(days=days)).isoformat()
     q: dict = {"deleted_at": None, "receive_date": {"$gte": since}}
@@ -181,7 +186,7 @@ async def three_way(user: dict, *, days: int = 60, vendor_id: Optional[str] = No
         q["vendor_id"] = vendor_id
     if outlet_id:
         q["outlet_id"] = outlet_id
-    grs = await db.goods_receipts.find(q, {"_id": 0}).to_list(5000)
+    grs = await db.goods_receipts.find(scoped_query(user, q), {"_id": 0}).to_list(5000)  # P1-16: lingkup toko
     pos = {p["id"]: p async for p in db.purchase_orders.find({"id": {"$in": [g.get("po_id") for g in grs if g.get("po_id")]}}, {"_id": 0})}
     aps = {a.get("gr_id"): a async for a in db.ap_ledgers.find({"gr_id": {"$in": [g["id"] for g in grs]}, "deleted_at": None}, {"_id": 0})}
     loose = await db.ap_ledgers.find({"deleted_at": None, "gr_id": {"$in": [None, ""]},
@@ -235,9 +240,10 @@ async def three_way(user: dict, *, days: int = 60, vendor_id: Optional[str] = No
                     "nilai_po": float((po or {}).get("grand_total") or 0) or None, "nilai_invoice": float(ap.get("amount") or 0) if ap else None,
                     "keterangan": "; ".join(issues) or "PO, GR & invoice sesuai"})
     late_cut = (_today() - timedelta(days=3)).isoformat()
-    async for po in db.purchase_orders.find({"deleted_at": None, "status": {"$in": ["sent", "approved", "partially_received"]},
-                                             "expected_delivery_date": {"$lt": late_cut}, **({"vendor_id": vendor_id} if vendor_id else {}),
-                                             **({"outlet_id": outlet_id} if outlet_id else {})}, {"_id": 0}):
+    async for po in db.purchase_orders.find(scoped_query(user, {
+            "deleted_at": None, "status": {"$in": ["sent", "approved", "partially_received"]},
+            "expected_delivery_date": {"$lt": late_cut}, **({"vendor_id": vendor_id} if vendor_id else {}),
+            **({"outlet_id": outlet_id} if outlet_id else {})}), {"_id": 0}):
         if any(r.get("po") == po.get("doc_no") for r in out):
             continue
         out.append({"status": "terlambat", "gr": None, "po": po.get("doc_no"), "vendor": (await _names("vendors", [po.get("vendor_id")])).get(po.get("vendor_id")),
@@ -274,12 +280,16 @@ async def inventory_vs_gl(user: dict, *, as_of: Optional[str] = None) -> dict:
     """L-15 (E-21): nilai kartu stok = satu fungsi valuasi (`_inventory.valuation.stock_rows`, rata-rata tertimbang
     bergerak = Σ total_cost) per tanggal `as_of` — dulu saldo hari ini dibandingkan dengan GL per tanggal lain dan rincian
     per jenis memakai qty × unit_cost. Kosakata jenis mutasi kanonis (L-40) + alias data lama."""
+    from core.security import scope_clause, scoped_outlet_ids
     from services import gl_mapping
     from services._inventory import movement_types as MT
     from services._inventory import valuation as inv_val
     db = get_db()
     until = as_of or _today().isoformat()
-    outlets = {o["id"]: o["name"] async for o in db.outlets.find({"deleted_at": None}, {"_id": 0, "id": 1, "name": 1})}
+    # P1-16 / S-23: akun berlingkup toko hanya melihat baris tokonya; baris "(tanpa toko)" & saldo transit GL = Group
+    scope = scoped_outlet_ids(user)
+    outlets = {o["id"]: o["name"] async for o in db.outlets.find(
+        {"deleted_at": None, **({"id": {"$in": scope}} if scope is not None else {})}, {"_id": 0, "id": 1, "name": 1})}
     coa: dict[str, str] = {}
     for oid in outlets:
         try:
@@ -287,6 +297,8 @@ async def inventory_vs_gl(user: dict, *, as_of: Optional[str] = None) -> dict:
         except Exception:  # noqa: BLE001
             pass
     gl = await _gl_by_outlet(set(coa.values()), until)
+    if scope is not None:
+        gl = {k: v for k, v in gl.items() if k in outlets}
     src = await _gl_sources(set(coa.values()), until)
     mv: dict = defaultdict(lambda: defaultdict(float))
     for oid_, by_type in (await inv_val.value_by_outlet_type(until=until)).items():
@@ -298,7 +310,8 @@ async def inventory_vs_gl(user: dict, *, as_of: Optional[str] = None) -> dict:
             mv[oid_][t_] = round(mv[oid_][t_] + v_, 2)
     sub: dict[str, float] = defaultdict(float)
     for r in await inv_val.stock_rows(as_of=until):
-        sub[r["outlet_id"]] += float(r["value"] or 0)
+        if scope is None or r["outlet_id"] in outlets:
+            sub[r["outlet_id"]] += float(r["value"] or 0)
     out = []
     for oid, name in outlets.items():
         s, g = round(sub.get(oid, 0.0), 2), gl.get(oid, 0.0)
@@ -329,14 +342,18 @@ async def inventory_vs_gl(user: dict, *, as_of: Optional[str] = None) -> dict:
     # mutasi tanpa jurnal (GR/penyesuaian/transfer punya journal_entry_id di dokumen sumber)
     no_je = await db.inventory_movements.count_documents({
         "deleted_at": None, "movement_date": {"$lte": until + "\uffff"},
-        "movement_type": {"$in": MT.aliases(MT.ADJUSTMENT)}, "journal_entry_id": None})
-    try:
-        transit_coa = await gl_mapping.resolve("inventory_in_transit")
-        transit_gl = sum((await _gl_by_outlet({transit_coa}, until)).values())
-    except Exception:  # noqa: BLE001
-        transit_gl = None
+        "movement_type": {"$in": MT.aliases(MT.ADJUSTMENT)}, "journal_entry_id": None,
+        **(scope_clause(user) or {})})
+    transit_gl = None
+    if scope is None:
+        try:
+            transit_coa = await gl_mapping.resolve("inventory_in_transit")
+            transit_gl = sum((await _gl_by_outlet({transit_coa}, until)).values())
+        except Exception:  # noqa: BLE001
+            transit_gl = None
     transit_sub = sum(float(t.get("total_value") or 0) for t in await db.transfers.find(
-        {"deleted_at": None, "status": {"$in": ["in_transit", "sent"]}}, {"total_value": 1}).to_list(10000))  # L-35
+        {"deleted_at": None, "status": {"$in": ["in_transit", "sent"]},
+         **(scope_clause(user, ("from_outlet_id", "to_outlet_id")) or {})}, {"total_value": 1}).to_list(10000))  # L-35
     return {"jenis": "stok_vs_gl", "judul": f"Persediaan: kartu stok vs GL per {until}", "rows": out,
             "ringkasan": {**_summary(out), "total_kartu_stok": round(sum(sub.values()), 2), "total_gl": round(sum(gl.values()), 2),
                           "dalam_perjalanan_buku": round(transit_sub, 2), "dalam_perjalanan_gl": round(transit_gl, 2) if transit_gl is not None else None,
@@ -454,7 +471,12 @@ async def _extract_settlement(att_id: str, user: dict) -> list[dict]:
 
 async def non_cash(user: dict, *, attachment_id: Optional[str] = None, rows: Optional[list[dict]] = None,
                    outlet_id: Optional[str] = None, mdr_max_pct: float = 3.0) -> dict:
+    from core.security import enforce_outlet_scope, require_group_scope
     from services.ai_finance.recon import _sales_series
+    if outlet_id:   # P1-16 / S-23: total POS per toko hanya untuk toko dalam lingkup; total semua toko = Group
+        enforce_outlet_scope(user, outlet_id)
+    else:
+        require_group_scope(user, "Rekonsiliasi settlement semua toko")
     if rows is None:
         if not attachment_id:
             raise ValidationError("Kirim attachment_id laporan settlement atau rows")

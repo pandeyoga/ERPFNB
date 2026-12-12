@@ -8,8 +8,9 @@ from services._outlet_budget.actuals import compute_actuals, compute_pace
 async def monitor_overview(
     *, period_type: str, period_key: str,
     brand_id: Optional[str] = None,
+    outlet_ids: Optional[list[str]] = None,
 ) -> dict:
-    """Aggregate budget vs actual across all outlets in a period."""
+    """Aggregate budget vs actual across all outlets in a period. `outlet_ids` = lingkup pemanggil (None = Group)."""
     db = get_db()
     q: dict = {
         "period_type": period_type, "period_key": period_key,
@@ -17,6 +18,8 @@ async def monitor_overview(
     }
     if brand_id:
         q["brand_id"] = brand_id
+    if outlet_ids is not None:  # P1-16
+        q["outlet_id"] = {"$in": list(outlet_ids)}
     docs = await db.outlet_budgets.find(q).to_list(None)
     items = []
     totals = {"kdo": 0.0, "fdo": 0.0, "bdo": 0.0, "combined": 0.0, "total": 0.0,

@@ -21,7 +21,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from core.exceptions import ok_envelope
-from core.security import current_user, require_any_perm
+from core.security import current_user, require_any_perm, scoped_outlet_ids
 from core.validators import (
     validate_date_range,
     validate_id_list,
@@ -460,6 +460,7 @@ async def po_summary_excel(
         date_to=date_to,
         vendor_ids=v_ids,
         status=status,
+        outlet_ids=scoped_outlet_ids(user),   # P1-16
     )
     
     file_bytes = workbook_to_bytes(wb)
@@ -489,6 +490,7 @@ async def gr_summary_excel(
         date_to=date_to,
         vendor_ids=v_ids,
         po_ids=p_ids,
+        outlet_ids=scoped_outlet_ids(user),   # P1-16
     )
     
     file_bytes = workbook_to_bytes(wb)
@@ -515,6 +517,7 @@ async def vendor_performance_excel(
         date_from=date_from,
         date_to=date_to,
         vendor_ids=v_ids,
+        outlet_ids=scoped_outlet_ids(user),   # P1-16
     )
     
     file_bytes = workbook_to_bytes(wb)
@@ -606,6 +609,7 @@ async def ap_aging_excel(
     wb = await reports_service.generate_ap_aging_excel(
         as_of_date=as_of_date,
         vendor_ids=v_ids,
+        outlet_ids=scoped_outlet_ids(user),   # P1-16
     )
     
     file_bytes = workbook_to_bytes(wb)

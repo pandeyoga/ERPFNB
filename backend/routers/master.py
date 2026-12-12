@@ -12,7 +12,8 @@ from pymongo.errors import DuplicateKeyError
 from core.audit import log as audit_log
 from core.db import get_db, serialize
 from core.exceptions import ForbiddenError, ConflictError, NotFoundError, ok_envelope, ValidationError
-from core.security import current_user, require_any_perm, require_perm
+from core.security import (current_user, enforce_outlet_scope, ensure_doc_scope, load_scoped, require_any_perm,
+                           scoped_query)
 
 router = APIRouter(prefix="/api/master", tags=["master"])
 
@@ -214,6 +215,11 @@ async def _guard_item_change(db, item_id: str, before: dict, patch: dict) -> Non
             "Tambahkan konversi satuan (conversion_units) atau buat item baru.", field="unit_default")
 
 
+# P1-16 / S-09: master per toko (karyawan: identitas & gaji) dibaca sesuai lingkup toko pengguna. Master referensi
+# (vendor, item, COA, toko, …) tetap terbuka untuk semua pengguna login.
+_OUTLET_SCOPED = frozenset({"employees"})
+
+
 def _get_entity(slug: str) -> dict:
     cfg = _ENTITIES.get(slug)
     if not cfg:
@@ -245,6 +251,8 @@ async def list_entity(
         if cfg["uniq"]:
             or_clauses.append({cfg["uniq"]: rx})
         query["$or"] = or_clauses
+    if entity in _OUTLET_SCOPED:
+        query = scoped_query(user, query)  # P1-16 / S-09: karyawan toko lain tidak terlihat oleh akun berlingkup toko
     skip = (page - 1) * per_page
     sort_field = _NAME_FIELDS.get(cfg["col"], "name")
     cursor = db[cfg["col"]].find(query).sort(sort_field, 1).skip(skip).limit(per_page)
@@ -264,6 +272,8 @@ async def get_entity(entity: str, id_: str,
     d = await db[cfg["col"]].find_one({"id": id_, "deleted_at": None})
     if not d:
         raise NotFoundError(entity)
+    if entity in _OUTLET_SCOPED:
+        ensure_doc_scope(user, d, label=entity)  # P1-16: di luar lingkup toko = 404
     return ok_envelope((await _with_salary(entity, [_mask(entity, serialize(d), user)], user))[0])
 
 
@@ -276,6 +286,7 @@ async def create_entity(entity: str, payload: dict,
     if entity == "employees":
         _clean_employee_payload(payload)
         await _check_employee_outlet(db, payload.get("outlet_id"), required=True)
+        enforce_outlet_scope(user, payload.get("outlet_id"))  # P1-16: HR berlingkup toko hanya untuk tokonya
         await _check_employee_identity(db, payload)
         payload.setdefault("status", "active")
     payload = _whitelisted(cfg, payload)
@@ -314,10 +325,13 @@ async def update_entity(entity: str, id_: str, payload: dict,
     before = await db[cfg["col"]].find_one({"id": id_, "deleted_at": None})
     if not before:
         raise NotFoundError(entity)
+    if entity in _OUTLET_SCOPED:
+        ensure_doc_scope(user, before, label=entity)  # P1-16: karyawan toko lain = 404
     if entity == "employees":
         _clean_employee_payload(payload)
         if "outlet_id" in payload:
             await _check_employee_outlet(db, payload.get("outlet_id"), required=True)
+            enforce_outlet_scope(user, payload.get("outlet_id"))
         await _check_employee_identity(db, payload, exclude_id=id_)   # L-46: email ternormalisasi & tautan unik
     patch = _whitelisted(cfg, payload, before)  # S-21: id/jejak audit/field tak dikenal tidak pernah di-$set
     if cfg["col"] == "items":
@@ -359,6 +373,8 @@ async def delete_entity(entity: str, id_: str,
     db = get_db()
     if entity == "number-series":
         raise ForbiddenError("Number series tidak boleh dihapus")
+    if entity in _OUTLET_SCOPED:  # P1-16: karyawan toko lain = 404
+        await load_scoped(cfg["col"], id_, user, label=entity, projection={"_id": 0, "outlet_id": 1})
     if cfg["col"] == "chart_of_accounts" and await _coa_has_postings(db, id_):
         raise ValidationError("COA sudah punya jurnal — nonaktifkan (active=false), jangan dihapus")
     if cfg["col"] == "vendors":  # R2-04: RESTRICT — hutang terbuka / PO aktif tidak boleh kehilangan vendornya

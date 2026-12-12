@@ -32,12 +32,15 @@ from fastapi.responses import StreamingResponse
 
 from core import idempotency
 from core.exceptions import ok_envelope, AuroraException
-from core.security import current_user, require_perm
+from core.security import current_user, group_scope_dep, require_perm
 from services import _ar as ar_service
 from models.ar import AR_CHANNELS
 from models.money_in import ArInvoiceCreateIn, ArInvoiceUpdateIn, ArReceiptIn, ArWriteOffIn  # P1-10: body bermodel
 
-router = APIRouter(prefix="/api/ar", tags=["ar_ledger"])
+# P1-16: Piutang (pelanggan B2B, aging, rekonsiliasi, write-off) dikelola pusat lintas toko → hanya pengguna tingkat
+# Group (akun berlingkup toko → 403; dulu daftar/aging/detail invoice semua toko terbuka).
+router = APIRouter(prefix="/api/ar", tags=["ar_ledger"],
+                   dependencies=[Depends(group_scope_dep("Piutang (AR)"))])
 logger = logging.getLogger("aurora.ar_router")
 
 

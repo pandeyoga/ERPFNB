@@ -5,20 +5,22 @@ from core.db import get_db
 from services.hr_constants import _period_now
 
 
-async def hr_dashboard() -> dict:
+async def hr_dashboard(*, outlet_ids: list[str] | None = None) -> dict:
+    """`outlet_ids` = lingkup toko pemanggil (None = Group). P1-16: akun berlingkup toko hanya menghitung tokonya."""
     db = get_db()
     period = _period_now()
-    active_emp = await db.employees.count_documents({"deleted_at": None, "status": "active"})
+    sc: dict = {} if outlet_ids is None else {"outlet_id": {"$in": list(outlet_ids)}}
+    active_emp = await db.employees.count_documents({**sc, "deleted_at": None, "status": "active"})
     # "Open advances" = advances still in-flight (being approved OR being repaid).
     # This stays consistent with the "Tindakan Tertunda" card which also surfaces
     # pending (draft/awaiting) kasbon — previously only `repaying` was counted, so
     # a single draft kasbon made the KPI read 0 while the pending card showed 1.
     open_advances = await db.employee_advances.count_documents(
-        {"deleted_at": None, "status": {"$in": ["awaiting_approval", "repaying"]}})
+        {**sc, "deleted_at": None, "status": {"$in": ["awaiting_approval", "repaying"]}})
     pending_adv = await db.employee_advances.count_documents(
-        {"deleted_at": None, "status": {"$in": ["draft", "awaiting_approval"]}})
+        {**sc, "deleted_at": None, "status": {"$in": ["draft", "awaiting_approval"]}})
     advances = await db.employee_advances.find(
-        {"deleted_at": None, "status": {"$in": ["awaiting_approval", "repaying"]}}).to_list(None)
+        {**sc, "deleted_at": None, "status": {"$in": ["awaiting_approval", "repaying"]}}).to_list(None)
     outstanding = 0.0
     for a in advances:
         sched = a.get("schedule") or []
@@ -30,15 +32,15 @@ async def hr_dashboard() -> dict:
         else:
             # No schedule yet (e.g. awaiting approval) → full principal is outstanding.
             outstanding += float(a.get("principal", 0) or 0)
-    sc_pending = await db.service_charge_periods.count_documents({"deleted_at": None, "period": period, "status": {"$in": ["calculated", "approved"]}})
-    issued_unredeemed = await db.vouchers.count_documents({"deleted_at": None, "status": "issued"})
-    voucher_liab_cursor = db.vouchers.aggregate([{"$match": {"deleted_at": None, "status": "issued"}}, {"$group": {"_id": None, "total": {"$sum": "$value"}}}])
+    sc_pending = await db.service_charge_periods.count_documents({**sc, "deleted_at": None, "period": period, "status": {"$in": ["calculated", "approved"]}})
+    issued_unredeemed = await db.vouchers.count_documents({**sc, "deleted_at": None, "status": "issued"})
+    voucher_liab_cursor = db.vouchers.aggregate([{"$match": {**sc, "deleted_at": None, "status": "issued"}}, {"$group": {"_id": None, "total": {"$sum": "$value"}}}])
     res = await voucher_liab_cursor.to_list(1)
     voucher_liability = float(res[0]["total"]) if res else 0.0
-    cursor = db.lb_fund_ledger.aggregate([{"$match": {"deleted_at": None}}, {"$group": {"_id": None, "balance": {"$sum": {"$cond": [{"$eq": ["$direction", "in"]}, "$amount", {"$multiply": ["$amount", -1]}]}}}}])
+    cursor = db.lb_fund_ledger.aggregate([{"$match": {**sc, "deleted_at": None}}, {"$group": {"_id": None, "balance": {"$sum": {"$cond": [{"$eq": ["$direction", "in"]}, "$amount", {"$multiply": ["$amount", -1]}]}}}}])
     res2 = await cursor.to_list(1)
     lb_balance = float(res2[0]["balance"]) if res2 else 0.0
-    inc_pending = await db.incentive_runs.count_documents({"deleted_at": None, "period": period, "status": {"$in": ["calculated", "approved"]}})
+    inc_pending = await db.incentive_runs.count_documents({**sc, "deleted_at": None, "period": period, "status": {"$in": ["calculated", "approved"]}})
     return {
         "period": period, "active_employees": active_emp, "open_advances": open_advances,
         "pending_advance_approval": pending_adv, "advance_outstanding": round(outstanding, 2),

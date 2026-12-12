@@ -31,10 +31,13 @@ async def list_payment_requests(
     date_to: Optional[str] = None,
     page: int = 1,
     per_page: int = 20,
+    outlet_ids: Optional[list[str]] = None,
 ):
-    """List PRs with filters."""
+    """List PRs with filters. `outlet_ids` = lingkup toko pemanggil (None = Group; P1-16)."""
     db = get_db()
     q = {"deleted_at": None}
+    if outlet_ids is not None:
+        q["$and"] = [{"outlet_id": {"$in": list(outlet_ids)}}]
     
     if status:
         q["status"] = status

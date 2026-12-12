@@ -14,8 +14,8 @@ from core.audit import log as audit_log
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError, ok_envelope
 from core.perms_catalog import PERMISSIONS_CATALOG
-from core.security import (USER_SAFE_PROJECTION, current_user, get_user_permissions, hash_password_async,
-                           require_perm, scoped_outlet_ids)
+from core.security import (USER_SAFE_PROJECTION, get_user_permissions, hash_password_async,
+                           require_any_perm, require_perm, scoped_outlet_ids)
 from core.validators import validate_password_strength
 from repositories.base import Repo
 from services import approval_service, business_rules_service
@@ -532,7 +532,8 @@ async def user_effective_permissions(user_id: str, user: dict = Depends(require_
 
 # ---------- PERMISSIONS CATALOG ----------
 @router.get("/permissions")
-async def permissions_catalog(grouped: bool = False, user: dict = Depends(current_user)):
+async def permissions_catalog(grouped: bool = False, user: dict = Depends(require_any_perm(
+        "admin.role.manage", "admin.user.read", "admin.user.create", "admin.user.update"))):  # S-33: dulu cukup login
     """Datar (kompatibel) atau `?grouped=true`: portal → modul → izin (label ID, aksi, sensitif, dependensi)."""
     if grouped:
         from core.perms_registry import grouped as _grouped
@@ -604,6 +605,11 @@ def _rule_perm(rule_type: Optional[str]) -> str:
     return "admin.workflow.manage" if (rule_type == "approval_workflow") else "admin.business_rules.manage"
 
 
+# G3 / S-33 (audit data 2026-12-12): gerbang izin di route (salah satu izin aturan); izin per rule_type tetap dicek di
+# handler. Dulu cukup login — pengguna tanpa peran mencapai handler & memuat dokumen sebelum 403.
+_RULES_DEP = require_any_perm("admin.workflow.manage", "admin.business_rules.manage")
+
+
 @router.get("/business-rules")
 async def list_business_rules(
     rule_type: Optional[str] = "approval_workflow",
@@ -612,7 +618,7 @@ async def list_business_rules(
     scope_id: Optional[str] = None,
     active: Optional[bool] = None,
     effective_on: Optional[str] = None,
-    user: dict = Depends(current_user),
+    user: dict = Depends(_RULES_DEP),
 ):
     # permission gating per rule_type (single endpoint, dual-perm dispatch)
     perms = await _user_perms(user)
@@ -656,7 +662,7 @@ async def business_rules_timeline(
     rule_type: Optional[str] = None,
     scope_type: Optional[str] = None,
     scope_id: Optional[str] = None,
-    user: dict = Depends(current_user),
+    user: dict = Depends(_RULES_DEP),
 ):
     """Return all versions for selected scope/rule_type with overlap flags.
     Mostly used by the configuration timeline page (non-approval rule types).
@@ -673,7 +679,7 @@ async def business_rules_timeline(
 
 
 @router.get("/business-rules/{rule_id}")
-async def get_business_rule(rule_id: str, user: dict = Depends(current_user)):
+async def get_business_rule(rule_id: str, user: dict = Depends(_RULES_DEP)):
     db = get_db()
     doc = await db.business_rules.find_one({"id": rule_id, "deleted_at": None})
     if not doc:
@@ -688,7 +694,7 @@ async def get_business_rule(rule_id: str, user: dict = Depends(current_user)):
 
 @router.post("/business-rules")
 async def create_business_rule(payload: dict = Body(...),
-                                user: dict = Depends(current_user)):
+                                user: dict = Depends(_RULES_DEP)):
     rt = payload.get("rule_type", "approval_workflow")
     perms = await _user_perms(user)
     needed = _rule_perm(rt)
@@ -703,7 +709,7 @@ async def create_business_rule(payload: dict = Body(...),
 
 @router.patch("/business-rules/{rule_id}")
 async def update_business_rule(rule_id: str, payload: dict = Body(...),
-                                user: dict = Depends(current_user)):
+                                user: dict = Depends(_RULES_DEP)):
     db = get_db()
     existing = await db.business_rules.find_one({"id": rule_id, "deleted_at": None})
     if not existing:
@@ -722,7 +728,7 @@ async def update_business_rule(rule_id: str, payload: dict = Body(...),
 
 @router.post("/business-rules/{rule_id}/duplicate")
 async def duplicate_business_rule(rule_id: str, payload: dict = Body(default={}),
-                                   user: dict = Depends(current_user)):
+                                   user: dict = Depends(_RULES_DEP)):
     db = get_db()
     existing = await db.business_rules.find_one({"id": rule_id, "deleted_at": None})
     if not existing:
@@ -739,7 +745,7 @@ async def duplicate_business_rule(rule_id: str, payload: dict = Body(default={})
 
 
 @router.post("/business-rules/{rule_id}/archive")
-async def archive_business_rule(rule_id: str, user: dict = Depends(current_user)):
+async def archive_business_rule(rule_id: str, user: dict = Depends(_RULES_DEP)):
     db = get_db()
     existing = await db.business_rules.find_one({"id": rule_id, "deleted_at": None})
     if not existing:
@@ -757,7 +763,7 @@ async def archive_business_rule(rule_id: str, user: dict = Depends(current_user)
 
 
 @router.post("/business-rules/{rule_id}/activate")
-async def activate_business_rule(rule_id: str, user: dict = Depends(current_user)):
+async def activate_business_rule(rule_id: str, user: dict = Depends(_RULES_DEP)):
     db = get_db()
     existing = await db.business_rules.find_one({"id": rule_id, "deleted_at": None})
     if not existing:
@@ -774,7 +780,7 @@ async def activate_business_rule(rule_id: str, user: dict = Depends(current_user
 
 
 @router.delete("/business-rules/{rule_id}")
-async def delete_business_rule(rule_id: str, user: dict = Depends(current_user)):
+async def delete_business_rule(rule_id: str, user: dict = Depends(_RULES_DEP)):
     db = get_db()
     existing = await db.business_rules.find_one({"id": rule_id, "deleted_at": None})
     if not existing:
@@ -794,7 +800,7 @@ async def delete_business_rule(rule_id: str, user: dict = Depends(current_user))
 
 @router.post("/business-rules/seed-defaults")
 async def seed_default_workflows(payload: dict = Body(default={}),
-                                  user: dict = Depends(current_user)):
+                                  user: dict = Depends(_RULES_DEP)):
     """Seed defaults. By default (no `rule_type` in payload), seeds approval_workflow.
     Pass {"rule_type": "config"} to seed the 4 self-service config rule types.
     """

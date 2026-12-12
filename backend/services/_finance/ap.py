@@ -8,7 +8,7 @@ from core.db import get_db
 from core.clock import today_local
 
 
-async def ap_aging(*, as_of: Optional[str] = None) -> dict:
+async def ap_aging(*, as_of: Optional[str] = None, outlet_ids: Optional[list[str]] = None) -> dict:
     """AP Aging report (vendor-level) dari ap_ledgers (SSOT per ENGINEERING_GUARDRAILS).
 
     ap_ledgers adalah koleksi kanonik AP — bukan goods_receipts.
@@ -33,7 +33,10 @@ async def ap_aging(*, as_of: Optional[str] = None) -> dict:
     async for v in db.vendors.find({"deleted_at": None}):
         vendor_names[v["id"]] = v.get("name", v["id"])
 
-    async for ap in db.ap_ledgers.find({"deleted_at": None}):
+    q: dict = {"deleted_at": None}
+    if outlet_ids is not None:   # P1-16: lingkup toko pembaca (None = Group); hutang tanpa toko = tingkat Group
+        q["outlet_id"] = {"$in": list(outlet_ids)}
+    async for ap in db.ap_ledgers.find(q):
         # Hanya baris yang masih outstanding (balance > 0, status bukan paid)
         balance = float(ap.get("balance") or 0)
         if balance <= 0:

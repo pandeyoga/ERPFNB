@@ -32,16 +32,18 @@ async def global_search(query: str, *, limit_per_type: int = 5, user: dict | Non
     perms = set((user or {}).get("permissions") or [])
     is_super = "*" in perms
 
-    async def search(col: str, name_field: str = "name", extra_fields: list[str] = None) -> list[dict]:
+    async def search(col: str, name_field: str = "name", extra_fields: list[str] = None,
+                     outlet_scoped: bool = False) -> list[dict]:
         extra_fields = extra_fields or []
         or_clauses = [{name_field: rx}, {"code": rx}]
         for f in extra_fields:
             or_clauses.append({f: rx})
         proj = {"_id": 0, **{f: 1 for f in _FIELDS[col]}}
-        cursor = db[col].find({
-            "deleted_at": None,
-            "$or": or_clauses,
-        }, proj).limit(limit_per_type)
+        q: dict = {"deleted_at": None, "$or": or_clauses}
+        if outlet_scoped and user is not None:
+            from core.security import scoped_query
+            q = scoped_query(user, q)  # P1-16: karyawan toko lain tidak muncul bagi akun berlingkup toko
+        cursor = db[col].find(q, proj).limit(limit_per_type)
         return [serialize(d) async for d in cursor]
 
     users: list[dict] = []
@@ -52,7 +54,7 @@ async def global_search(query: str, *, limit_per_type: int = 5, user: dict | Non
     return {
         "items": await search("items", extra_fields=["sku"]),
         "vendors": await search("vendors"),
-        "employees": await search("employees", name_field="full_name"),
+        "employees": await search("employees", name_field="full_name", outlet_scoped=True),
         "outlets": await search("outlets"),
         "brands": await search("brands"),
         "coa": await search("chart_of_accounts"),

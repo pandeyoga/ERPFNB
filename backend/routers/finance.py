@@ -4,10 +4,11 @@ from fastapi import APIRouter, Body, Depends, Query
 
 from core.db import get_db, serialize
 from core.exceptions import NotFoundError, ok_envelope
-from core.security import current_user, require_perm, resolve_outlet_filter
+from core.security import (perms_under, require_any_perm, require_perm, resolve_outlet_filter, scoped_outlet_ids,
+                           scoped_query)
 from models.money_in import ManualJournalIn  # P1-10: body bermodel (validasi di batas)
 from services import balance_sheet_service, cashflow_service, finance_service
-from services._finance.scope import ledger_scope
+from services._finance.scope import journal_in_scope, ledger_scope
 from services._period import (
     list_periods as svc_list_periods,
     get_period as svc_get_period,
@@ -61,8 +62,7 @@ async def list_je(
 
 @router.get("/journals/{je_id}")
 async def get_je(je_id: str, user: dict = Depends(require_perm("finance.journal_entry.read"))):
-    scope = await ledger_scope(user)
-    if not scope.is_all and not await get_db().journal_entries.count_documents({"id": je_id, **scope.entry_match()}):
+    if not await journal_in_scope(je_id, await ledger_scope(user)):
         raise NotFoundError("Journal entry tidak ditemukan")
     return ok_envelope(await finance_service.get_journal(je_id))
 
@@ -76,6 +76,8 @@ async def post_manual(body: ManualJournalIn,
 @router.post("/journals/{je_id}/reverse")
 async def reverse_je(je_id: str, payload: dict = Body(...),
                        user: dict = Depends(require_perm("finance.journal_entry.reverse"))):
+    if not await journal_in_scope(je_id, await ledger_scope(user)):  # P1-16: sama dengan baca detail — di luar lingkup = 404
+        raise NotFoundError("Journal entry tidak ditemukan")
     return ok_envelope(await finance_service.reverse_journal(
         je_id, user=user, reason=payload.get("reason", "")))
 
@@ -127,7 +129,7 @@ async def ap_aging(
     as_of: Optional[str] = None,
     user: dict = Depends(require_perm("finance.ap.read")),
 ):
-    return ok_envelope(await finance_service.ap_aging(as_of=as_of))
+    return ok_envelope(await finance_service.ap_aging(as_of=as_of, outlet_ids=scoped_outlet_ids(user)))  # P1-16
 
 
 @router.get("/ap-aging/export/xlsx")
@@ -139,7 +141,7 @@ async def ap_aging_export_xlsx(
     from fastapi.responses import Response
     from services.reports_excel_service import generate_ap_aging_excel
     from services.excel_export_service import workbook_to_bytes
-    workbook = await generate_ap_aging_excel(as_of_date=as_of)
+    workbook = await generate_ap_aging_excel(as_of_date=as_of, outlet_ids=scoped_outlet_ids(user))  # P1-16
     file_bytes = workbook_to_bytes(workbook)
     fname = f"ap_aging_{as_of or 'today'}.xlsx"
     return Response(
@@ -166,6 +168,7 @@ async def ap_ledger_list(
         q["status"] = status
     if vendor_id:
         q["vendor_id"] = vendor_id
+    q = scoped_query(user, q)   # P1-16: hutang toko lain / tanpa toko tidak terlihat oleh akun berlingkup toko
     total = await db.ap_ledgers.count_documents(q)
     skip = (page - 1) * per_page
     items = await db.ap_ledgers.find(q, {"_id": 0}).sort("invoice_date", -1).skip(skip).limit(per_page).to_list(per_page)
@@ -188,6 +191,7 @@ async def ap_invoices_alias(
         q["status"] = status
     if vendor_id:
         q["vendor_id"] = vendor_id
+    q = scoped_query(user, q)   # P1-16: hutang toko lain / tanpa toko tidak terlihat oleh akun berlingkup toko
     total = await db.ap_ledgers.count_documents(q)
     skip = (page - 1) * per_page
     items = await db.ap_ledgers.find(q, {"_id": 0}).sort("invoice_date", -1).skip(skip).limit(per_page).to_list(per_page)
@@ -369,11 +373,15 @@ async def unlock_period(
     ))
 
 
-# Phase 3 — quick lock-check endpoint (no permission required beyond auth)
+# Phase 3 — quick lock-check endpoint. G3 (audit 2026-12-12): izin = guard halaman pemanggil PeriodLockBanner
+# (Daily Sales, GR, Manual JE, Payment, Period Closing) — dulu cukup login.
+_LOCK_STATUS_PERMS = perms_under("finance", "outlet.daily_sales", "procurement.gr")
+
+
 @router.get("/periods/{period}/lock-status")
 async def period_lock_status(
     period: str,
-    user: dict = Depends(current_user),
+    user: dict = Depends(require_any_perm(*_LOCK_STATUS_PERMS)),
 ):
     """Lightweight status check for UI banners: locked/closed/open + reason.
 

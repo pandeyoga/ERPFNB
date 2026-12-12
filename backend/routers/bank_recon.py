@@ -4,10 +4,12 @@ from typing import Optional
 from fastapi import APIRouter, Body, Depends, File, Form, UploadFile
 
 from core.exceptions import ok_envelope, ValidationError
-from core.security import require_perm
+from core.security import group_scope_dep, require_perm
 from services import bank_recon_service
 
-router = APIRouter(prefix="/api/finance/bank-recon", tags=["finance-bank-recon"])
+# P1-16: sesi rekonsiliasi & kandidat cocok mencakup rekening/jurnal semua toko → hanya pengguna tingkat Group
+router = APIRouter(prefix="/api/finance/bank-recon", tags=["finance-bank-recon"],
+                   dependencies=[Depends(group_scope_dep("Rekonsiliasi bank"))])
 
 
 @router.get("/sessions")

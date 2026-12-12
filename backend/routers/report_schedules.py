@@ -15,14 +15,16 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Query
 
 from core.exceptions import ok_envelope, AuroraException
-from core.security import current_user, require_perm
+from core.security import group_scope_dep, require_perm
 from services import report_schedule_service as svc
 
-router = APIRouter(prefix="/api/report-schedules", tags=["report-schedules"])
+# P1-16: laporan terjadwal merangkum semua toko (penjualan, anomali) → hanya pengguna tingkat Group
+router = APIRouter(prefix="/api/report-schedules", tags=["report-schedules"],
+                   dependencies=[Depends(group_scope_dep("Laporan terjadwal"))])
 
 
 @router.get("/types")
-async def list_report_types(user: dict = Depends(current_user)):
+async def list_report_types(user: dict = Depends(require_perm("report_schedules.manage"))):  # S-33
     return ok_envelope(svc.REPORT_TYPES)
 
 

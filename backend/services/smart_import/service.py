@@ -859,8 +859,17 @@ async def list_recipes(user: dict) -> list[dict]:
 
 
 async def delete_recipe(recipe_id: str, user: dict) -> None:
+    """S-33: resep dipakai bersama — hanya pembuatnya (atau admin `*` / `admin.system_settings.manage`) yang boleh
+    menghapus; dulu siapa pun pemegang `import.smart.use` bisa menghapus resep orang lain."""
     _need(user, "import.smart.use")
-    await get_db().import_recipes.update_one({"id": recipe_id}, {"$set": {"deleted_at": _now()}})
+    db = get_db()
+    rec = await db.import_recipes.find_one({"id": recipe_id, "deleted_at": None}, {"_id": 0, "created_by": 1})
+    if not rec:
+        raise NotFoundError("Resep impor")
+    p = _perms(user)
+    if rec.get("created_by") != user["id"] and "*" not in p and "admin.system_settings.manage" not in p:
+        raise ForbiddenError("Hanya pembuat resep atau admin yang boleh menghapus resep impor")
+    await db.import_recipes.update_one({"id": recipe_id, "deleted_at": None}, {"$set": {"deleted_at": _now()}})
 
 
 async def list_batches(user: dict, limit: int = 50) -> list[dict]:
