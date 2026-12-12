@@ -282,6 +282,13 @@ const financeBankReconTour = {
       variant: "hero",
     },
     {
+      target: "[data-testid='br-rules']",
+      title: "Aturan rekonsiliasi",
+      content: "Atur kata kunci mutasi (mis. **biaya adm**, **bunga**) → akun. Di sesi, **Jalankan aturan** membuat jurnal & mencocokkan baris itu otomatis.",
+      placement: "bottom",
+      variant: "tip",
+    },
+    {
       target: "[data-testid='br-new-upload']",
       title: "Upload Mutasi",
       content: "Upload file **CSV mutasi rekening** dari internet banking. Sistem auto-parse format standar bank Indonesia.",
@@ -469,10 +476,39 @@ const financeCOATour = {
       placement: "top",
     },
     {
-      target: "[data-testid='coa-edit-link']",
-      title: "Edit COA",
-      content: "Untuk tambah atau edit akun COA, klik link **Edit di Master Data**. Perubahan COA harus dikonsultasikan dengan Finance Manager — salah COA bisa merusak laporan.",
+      target: "[data-testid='coa-glmap-link']",
+      title: "Kelola akun & pemetaan",
+      content: "Finance Manager bisa **Tambah Akun** / **Ubah** langsung di sini. Akun yang dipakai **jurnal otomatis** (kas, penjualan, PPN, payroll…) diatur di **Pemetaan Akun**.",
       placement: "bottom",
+      variant: "tip",
+    },
+  ],
+};
+
+// ─── Pemetaan Akun (audit 30 Nov F3b) ─────────────────────────────
+const financeGLMappingTour = {
+  name: "Pemetaan Akun",
+  description: "Akun COA yang dipakai jurnal otomatis — status, validasi & isi otomatis.",
+  steps: [
+    {
+      target: "[data-testid='gl-mapping-page']",
+      title: "Pemetaan Akun",
+      content: "Jurnal otomatis dari penjualan, pembelian, payroll, kas & bank, dan pajak memakai akun yang dipetakan di sini.",
+      placement: "center",
+      disableBeacon: true,
+      variant: "hero",
+    },
+    {
+      target: "[data-testid='glmap-kpi']",
+      title: "Status pemetaan",
+      content: "**Wajib belum diisi** atau **Bermasalah** (akun header/nonaktif/jenis salah) membuat jurnal otomatis gagal — perbaiki dulu.",
+      placement: "bottom",
+    },
+    {
+      target: "[data-testid='glmap-group-kas-bank']",
+      title: "Pilih akun",
+      content: "Pilih akun untuk tiap kegunaan — hanya akun dengan **jenis yang cocok** yang ditawarkan. **Isi Otomatis** mengisi yang kosong dari kode COA standar.",
+      placement: "top",
       variant: "tip",
     },
   ],
@@ -637,13 +673,13 @@ const financePeriodClosingHubTour = {
 
 // ─── Finance Payments Hub (consolidated) ──────────────────────────────
 const financePaymentsHubTour = {
-  name: "Payments Hub",
-  description: "Hutang (AP), Kas & Bank, dan Piutang (AR) dalam satu workspace berkelompok.",
+  name: "Hutang (AP)",
+  description: "AP aging, payments, payment run & template dalam satu tempat.",
   steps: [
     {
       target: "[data-testid='finance-payments-hub']",
-      title: "Payments Hub",
-      content: "Semua alur pembayaran & piutang **digabung jadi tabs** — tidak lagi menu terpisah di sidebar.",
+      title: "Hutang (AP)",
+      content: "Semua alur **hutang & pembayaran keluar** ada di sini. Rekening, voucher & rekonsiliasi ada di **Kas & Bank**; invoice customer di **Piutang (AR)**.",
       placement: "center",
       disableBeacon: true,
       variant: "hero",
@@ -661,9 +697,96 @@ const financePaymentsHubTour = {
       placement: "bottom",
     },
     {
-      target: "[data-testid='payments-group-cash']",
+      target: "[data-testid='payments-tab-payment-runs']",
+      title: "Payment runs",
+      content: "Bayar banyak tagihan sekaligus dalam satu **payment run** (bisa dari template terjadwal).",
+      placement: "bottom",
+      variant: "tip",
+    },
+  ],
+};
+
+// ─── Kas & Bank (audit 30 Nov F3a) ────────────────────────────────────
+// ─── Jurnal Berulang (F3d) ───────────────────────────────────────
+const financeRecurringJournalsTour = {
+  name: "Jurnal Berulang",
+  description: "Template jurnal rutin (sewa, amortisasi, langganan) yang diposting otomatis.",
+  steps: [
+    {
+      target: "[data-testid='recurring-journals-page']",
+      title: "Jurnal Berulang",
+      content: "Jurnal yang sama tiap bulan/kuartal/tahun — **sewa, amortisasi prabayar, langganan, akrual**. Diposting otomatis pukul 00:10 sesuai jadwal atas nama pembuatnya.",
+      placement: "center",
+      disableBeacon: true,
+      variant: "hero",
+    },
+    {
+      target: "[data-testid='rj-card']",
+      title: "Jadwal & kontrol",
+      content: "Lihat **posting berikutnya**, **Posting sekarang** bila perlu lebih awal, **Jeda** sementara, atau atur batas tanggal/jumlah posting. Galat posting (mis. periode terkunci) tampil di baris.",
+      placement: "top",
+      variant: "tip",
+    },
+  ],
+};
+
+// ─── Nota & Refund (F3c) ─────────────────────────────────────────
+const financeRefundsTour = {
+  name: "Nota & Refund",
+  description: "Credit note pelanggan, retur & debit note supplier, refund penjualan toko.",
+  steps: [
+    {
+      target: "[data-testid='credit-notes-page']",
+      title: "Nota & Refund",
+      content: "Satu alur untuk **credit note pelanggan** (Piutang), **retur & debit note supplier** (Hutang), dan **refund penjualan toko** (Penjualan). Nomor otomatis: CN-, DN-, RFD-.",
+      placement: "center",
+      disableBeacon: true,
+      variant: "hero",
+    },
+    {
+      target: "[data-testid='credit-notes-toolbar']",
+      title: "Persetujuan",
+      content: "**Potong tagihan** mengurangi sisa piutang/hutang; **Refund** mengeluarkan/menerima uang lewat rekening Kas & Bank. Di atas ambang perlu **Finance Manager**; disetujui → jurnal otomatis, retur barang mengurangi stok.",
+      placement: "bottom",
+      variant: "tip",
+    },
+  ],
+};
+
+const financeCashBankTour = {
+  name: "Kas & Bank",
+  description: "Rekening, voucher BKM/BKK/BBM/BBK, pemindahan dana, rekonsiliasi bank & posisi kas.",
+  steps: [
+    {
+      target: "[data-testid='finance-cash-bank']",
       title: "Kas & Bank",
-      content: "**Cash position** dan **Bank reconciliation** (cocokkan mutasi rekening dengan jurnal). Kelompok **Piutang (AR)** untuk invoice customer & deposit reservasi.",
+      content: "Semua uang perusahaan: **rekening**, kas masuk/keluar bernomor, **pemindahan dana**, dan **rekonsiliasi bank**.",
+      placement: "center",
+      disableBeacon: true,
+      variant: "hero",
+    },
+    {
+      target: "[data-testid='payments-tab-accounts']",
+      title: "Rekening",
+      content: "Daftarkan rekening **kas, kas kecil, bank & e-wallet** dan tautkan ke akun COA — saldo buku diambil dari jurnal.",
+      placement: "bottom",
+    },
+    {
+      target: "[data-testid='payments-tab-vouchers']",
+      title: "Voucher",
+      content: "**BKM/BKK** untuk kas, **BBM/BBK** untuk bank. Nomor otomatis (mis. BKK-2612-0001); di atas ambang perlu **Finance Manager**; disetujui → jurnal otomatis. Reimburse karyawan dibayar dari sini.",
+      placement: "bottom",
+    },
+    {
+      target: "[data-testid='payments-tab-transfers']",
+      title: "Pemindahan dana",
+      content: "Setor kas ke bank, antar-bank, atau isi ulang kas kecil — biaya transfer dibukukan otomatis.",
+      placement: "bottom",
+    },
+    {
+      target: "[data-testid='payments-tab-bank-recon']",
+      title: "Bank reconciliation",
+      content: "Cocokkan **mutasi bank** dengan jurnal (bisa otomatis dengan AI).",
       placement: "bottom",
       variant: "tip",
     },
@@ -916,6 +1039,10 @@ export {
   financePeriodsLockingTour,
   financePeriodClosingHubTour,
   financePaymentsHubTour,
+  financeCashBankTour,
+  financeGLMappingTour,
+  financeRefundsTour,
+  financeRecurringJournalsTour,
   financeReportsHubTour,
   financeTaxHubTour,
   financeBudgetHubTour,

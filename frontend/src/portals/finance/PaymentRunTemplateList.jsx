@@ -105,7 +105,7 @@ export default function PaymentRunTemplateList({ embedded = false }) {
           onApplied={(result) => {
             setApplyTarget(null);
             if (result.run_id) navigate(`/finance/payment-runs/${result.run_id}`);
-            else navigate("/finance/payments-hub?tab=payments");
+            else navigate("/finance/ap?tab=payments");
           }} />
       )}
 

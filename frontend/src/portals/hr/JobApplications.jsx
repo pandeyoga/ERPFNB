@@ -65,6 +65,7 @@ export default function JobApplications() {
 
   // Filters
   const [statusFilter, setStatusFilter] = useState("all");
+  const [statusCounts, setStatusCounts] = useState({});
   const [deptFilter, setDeptFilter] = useState("all");
   const [searchQ, setSearchQ] = useState("");
   const [searchInput, setSearchInput] = useState("");
@@ -86,6 +87,7 @@ export default function JobApplications() {
       const data = unwrap(res);
       setApps(data?.items || []);
       setTotal(data?.total || 0);
+      setStatusCounts(data?.status_counts || {});
     } catch (err) {
       toast.error("Gagal memuat data lamaran: " + (err?.message || ""));
     } finally {
@@ -179,19 +181,6 @@ export default function JobApplications() {
           </Button>
         </form>
 
-        {/* Status Filter */}
-        <Select value={statusFilter} onValueChange={(v) => { setStatusFilter(v); setPage(1); }}>
-          <SelectTrigger className="w-40" aria-label="Filter status" data-testid="status-filter">
-            <SelectValue placeholder="Status" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">Semua status</SelectItem>
-            {Object.entries(STATUS_CONFIG).map(([k, v]) => (
-              <SelectItem key={k} value={k}>{v.label}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-
         {/* Department Filter */}
         <Select value={deptFilter} onValueChange={(v) => { setDeptFilter(v); setPage(1); }}>
           <SelectTrigger className="w-48" aria-label="Filter departemen" data-testid="dept-filter">
@@ -206,12 +195,13 @@ export default function JobApplications() {
         </Select>
       </div>
 
-      {/* Quick status filter — segmented pills (gaya sama dengan Tabs: h-8, 13px, aktif = pill-active) */}
+      {/* Filter status = chip (satu-satunya; dropdown status dihapus — audit 30 Nov UI-7). Hitungan dari server.
+          Pembungkus memakai testid "status-filter" (target tour HR). */}
+      <div data-testid="status-filter">
       <div className="inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-[calc(var(--radius)-2px)] bg-white/35 dark:bg-white/5 border border-border/60 p-1"
            role="group" aria-label="Filter cepat status lamaran" data-testid="job-applications-status-chips">
         {Object.entries(STATUS_CONFIG).map(([k, v]) => {
-          const count = apps.filter((a) => a.status === k).length;
-          if (count === 0 && statusFilter !== "all" && statusFilter !== k) return null;
+          const count = statusCounts[k] || 0;
           const active = statusFilter === k;
           return (
             <button
@@ -230,6 +220,7 @@ export default function JobApplications() {
             </button>
           );
         })}
+      </div>
       </div>
 
       {/* Table */}

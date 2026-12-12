@@ -1,4 +1,10 @@
-"""Outlet-level drilldown."""
+"""Outlet-level drilldown.
+
+Angka domain lain dibaca lewat fungsi resmi pemiliknya (audit skema 11 Des 2026, AK1): order KDO/BDO →
+kdo_bdo_service.count_orders, insentif → _hr.incentive.outlet_period_totals, service charge →
+hr_service.list_service_charge. Query langsung ke koleksi domain lain yang tersisa di sini adalah utang lama
+(tests/collection_access_baseline.json).
+"""
 from __future__ import annotations
 
 from core.clock import period_now as _biz_period, today_str as _biz_today  # SSOT-11: WIB business date
@@ -27,17 +33,15 @@ async def outlet_drilldown(*, outlet_id: str, period: Optional[str] = None) -> d
 
     # Daily ops
     today_sales_doc = await db.daily_sales.find_one({"outlet_id": outlet_id, "sales_date": today_str, "deleted_at": None})
-    pc_balance = 0.0
-    pc_pending = 0
-    async for pc in db.petty_cash_transactions.find({"outlet_id": outlet_id, "deleted_at": None}).sort([("txn_date", -1)]).limit(200):
-        if pc.get("status") == "draft":
-            pc_pending += 1
-        if "balance_after" in pc and pc.get("balance_after") is not None:
-            pc_balance = float(pc.get("balance_after", 0))
-            break
+    # Petty cash lewat fungsi resmi modul outlet. Dulu menghitung status "draft" (tidak pernah ditulis → selalu 0)
+    # dan saldo dari balance_after transaksi terbaru, bukan dari fungsi saldo pemiliknya.
+    from services import outlet_service
+    pc_balance = await outlet_service.petty_cash_balance(outlet_id)
+    pc_pending = await outlet_service.petty_cash_pending_count(outlet_id)
     opname_active = await db.opname_sessions.count_documents({"outlet_id": outlet_id, "status": "in_progress", "deleted_at": None})
-    kdo_pending = await db.purchase_requests.count_documents({"outlet_id": outlet_id, "source": "kdo", "status": "draft", "deleted_at": None})
-    bdo_pending = await db.purchase_requests.count_documents({"outlet_id": outlet_id, "source": "bdo", "status": "draft", "deleted_at": None})
+    from services import kdo_bdo_service
+    kdo_pending = await kdo_bdo_service.count_orders(kinds=["kdo"], outlet_ids=[outlet_id], status="draft")
+    bdo_pending = await kdo_bdo_service.count_orders(kinds=["bdo"], outlet_ids=[outlet_id], status="draft")
     last_close = await db.daily_close_records.find_one({"outlet_id": outlet_id, "deleted_at": None}, sort=[("close_date", -1)])
     daily_ops = {"today_sales_status": (today_sales_doc or {}).get("status"), "today_grand_total": float((today_sales_doc or {}).get("grand_total", 0) or 0), "petty_cash_balance": pc_balance, "petty_cash_pending": pc_pending, "opname_active": opname_active, "kdo_pending": kdo_pending, "bdo_pending": bdo_pending, "last_close_date": (last_close or {}).get("close_date")}
 
@@ -49,8 +53,6 @@ async def outlet_drilldown(*, outlet_id: str, period: Optional[str] = None) -> d
         days_count += 1
         service_total += float(ds.get("service_charge", 0) or 0)
         tax_total += float(ds.get("tax_amount", 0) or 0)
-    async for gr in db.goods_receipts.find({"outlet_id": outlet_id, "deleted_at": None, "receive_date": {"$gte": period_start, "$lt": next_start}}):
-        cogs += float(gr.get("grand_total", 0) or 0)
     async for pc in db.petty_cash_transactions.find({"outlet_id": outlet_id, "deleted_at": None, "txn_date": {"$gte": period_start, "$lt": next_start}, "status": {"$in": ["approved", "posted", "submitted"]}}):
         if pc.get("type") in ("purchase", "expense") or pc.get("type") is None:
             pc_expense += float(pc.get("amount", 0) or 0)
@@ -79,11 +81,14 @@ async def outlet_drilldown(*, outlet_id: str, period: Optional[str] = None) -> d
 
     # Staff
     employee_count = await db.employees.count_documents({"outlet_id": outlet_id, "deleted_at": None})
-    incentive_total = 0.0
-    async for inc in db.incentives.find({"outlet_id": outlet_id, "period": period, "deleted_at": None}):
-        incentive_total += float(inc.get("incentive_amount", 0) or 0)
-    service_period = await db.service_charge_periods.find_one({"outlet_id": outlet_id, "period": period, "deleted_at": None})
-    staff = {"employee_count": employee_count, "incentive_period_total": round(incentive_total, 2), "service_charge_distributed": round(float((service_period or {}).get("distributable_amount", 0) or 0), 2), "service_charge_status": (service_period or {}).get("status", "not_calculated")}
+    # Dulu membaca koleksi `incentives` (tidak pernah ada) → selalu 0 (audit B8); field SC dulu `distributable_amount`
+    # (yang ditulis modul SC: `distributable`) → selalu 0.
+    from services import hr_service
+    from services._hr.incentive import outlet_period_totals
+    incentive_total = (await outlet_period_totals(period=period, outlet_ids=[outlet_id])).get(outlet_id, 0.0)
+    sc_rows, _ = await hr_service.list_service_charge(period=period, outlet_id=outlet_id, per_page=1)
+    service_period = sc_rows[0] if sc_rows else None
+    staff = {"employee_count": employee_count, "incentive_period_total": round(incentive_total, 2), "service_charge_distributed": round(float((service_period or {}).get("distributable", 0) or 0), 2), "service_charge_status": (service_period or {}).get("status", "not_calculated")}
 
     # Sales trend (30d)
     today = datetime.now(timezone.utc).date()

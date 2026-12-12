@@ -438,9 +438,14 @@ async def list_job_applications(
     skip = (page - 1) * per_page
     cursor = db.job_applications.find(query, {"_id": 0}).sort("applied_at", -1).skip(skip).limit(per_page)
     apps = await cursor.to_list(length=per_page)
+    # Hitungan per status untuk chip filter: filter lain sama, status diabaikan (bukan hanya halaman ini)
+    base = {k: v for k, v in query.items() if k != "status"}
+    status_counts = {r["_id"]: r["count"] async for r in db.job_applications.aggregate(
+        [{"$match": base}, {"$group": {"_id": "$status", "count": {"$sum": 1}}}]) if r.get("_id")}
     from core.db import serialize
     return ok_envelope({
         "items": [serialize(a) for a in apps],
+        "status_counts": status_counts,
         "total": total,
         "page": page,
         "per_page": per_page,

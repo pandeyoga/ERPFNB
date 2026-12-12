@@ -21,6 +21,7 @@ from typing import Any, Optional
 from core.db import get_db
 from core.exceptions import ForbiddenError, ValidationError
 from core.security import scoped_outlet_ids
+from services import kdo_bdo_service
 
 WIB = timezone(timedelta(hours=7))
 FETCH_CAP = 200_000          # baris maksimum yang diambil untuk agregasi
@@ -51,6 +52,7 @@ class Dataset:
     unwind: Optional[str] = None
     base: dict = field(default_factory=lambda: {"deleted_at": None})
     computed: dict = field(default_factory=dict)   # nama → (fungsi baris, label)
+    computed_needs: dict = field(default_factory=dict)  # nama turunan → field sumber yang ikut diambil
     datetime_dates: bool = False                   # field tanggal disimpan sebagai datetime (bukan string)
 
     def allowed_for(self, perms: set[str]) -> bool:
@@ -188,11 +190,21 @@ DATASETS: dict[str, Dataset] = {d.id: d for d in [
         "item_id": F("lines.item_id", "str", "Item", "items"), "qty": F("lines.qty", "num", "Qty"),
         "total_cost": F("lines.total_cost", "num", "Nilai"),
     }, "", "transfer_date", "from_outlet_id", unwind="lines"),
-    Dataset("kitchen_orders", "Order KDO/BDO (dapur/bar) per item", "kdo_bdo_orders", ["outlet.daily_sales.read", "inventory.view", "outlet_budget.read"], {
-        "req_date": F("req_date", "date", "Tanggal"), "doc_no": F("doc_no", label="No. dokumen"), "kind": F("kind", label="KDO/BDO"),
-        "outlet_id": _o(), "status": F("status"), "item_id": F("lines.item_id", "str", "Item", "items"),
-        "qty": F("lines.qty", "num", "Qty"), "subtotal": F("lines.subtotal", "num", "Nilai"),
-    }, "", "req_date", "outlet_id", unwind="lines"),
+    # Order KDO/BDO/FDO disimpan domain KDO sebagai purchase_requests ber-`source` (kdo_bdo_service.STORAGE); filter
+    # dasarnya dari domain itu. Dulu membaca `kdo_bdo_orders` (koleksi seed lama) → AI tak melihat order nyata (audit B2).
+    # Nama field dataset (req_date, kind, subtotal) dipertahankan agar spesifikasi query/otomasi lama tetap jalan.
+    Dataset("kitchen_orders", "Order KDO/BDO/FDO (dapur/bar/floor) per item", "purchase_requests", ["outlet.daily_sales.read", "inventory.view", "outlet_budget.read"], {
+        "req_date": F("request_date", "date", "Tanggal"), "doc_no": F("doc_no", label="No. dokumen"),
+        "kind": F("source", label="KDO/BDO/FDO"), "outlet_id": _o(), "status": F("status"),
+        "item_id": F("lines.item_id", "str", "Item", "items"), "item_name": F("lines.name", label="Nama item"),
+        "qty": F("lines.qty", "num", "Qty"), "unit": F("lines.unit", label="Satuan"),
+        "unit_cost": F("lines.unit_cost", "num", "Harga satuan (estimasi)"),
+        "subtotal": F("_subtotal", "num", "Nilai (qty × harga satuan)"),
+    }, "Order harian dapur (kdo), bar (bdo), floor (fdo). Status mengikuti alur PR (draft/submitted/approved/…; "
+       "closed = riwayat lama hasil migrasi).", "request_date", "outlet_id", unwind="lines",
+        base=kdo_bdo_service.storage_filter(),
+        computed={"subtotal": (lambda r: float(r.get("qty") or 0) * float(r.get("unit_cost") or 0), "Nilai (qty × harga satuan)")},
+        computed_needs={"subtotal": ("qty", "unit_cost")}),
     Dataset("reservations", "Reservasi", "reservations", ["reservations.read", "crm.view"], {
         "reservation_date": F("reservation_date", "date", "Tanggal"), "reservation_time": F("reservation_time", label="Jam"),
         "outlet_id": _o(), "status": F("status"), "pax": F("pax", "num", "Jumlah tamu"),
@@ -208,6 +220,32 @@ DATASETS: dict[str, Dataset] = {d.id: d for d in [
         "employee_id": F("employee_id", "str", "Karyawan", "employees"), "outlet_id": _o(),
         "leave_type": F("leave_type", label="Jenis"), "days_count": F("days_count", "num", "Hari"), "status": F("status"),
     }, "", "start_date", "outlet_id"),
+    Dataset("reimbursements", "Reimburse karyawan (Pengajuan Saya)", "reimbursements", ["hr.reimburse.approve", "hr.read"], {
+        "date": F("date", "date", "Tanggal"), "employee_id": F("employee_id", "str", "Karyawan", "employees"),
+        "outlet_id": _o(), "category": F("category", label="Kategori"), "amount": F("amount", "num", "Nominal"),
+        "status": F("status"), "doc_no": F("doc_no", label="No. dokumen"),
+    }, "", "date", "outlet_id"),
+    Dataset("overtime", "Lembur karyawan (Pengajuan Saya)", "overtime_requests", ["hr.overtime.approve", "hr.read"], {
+        "date": F("date", "date", "Tanggal"), "employee_id": F("employee_id", "str", "Karyawan", "employees"),
+        "outlet_id": _o(), "hours": F("hours", "num", "Jam"), "status": F("status"), "doc_no": F("doc_no", label="No. dokumen"),
+    }, "", "date", "outlet_id"),
+    Dataset("cash_vouchers", "Voucher kas/bank (BKM/BKK/BBM/BBK)", "cash_vouchers", ["finance.cash_bank.read", "finance.voucher.create"], {
+        "date": F("date", "date", "Tanggal"), "doc_no": F("doc_no", label="No. voucher"), "kind": F("kind", label="Jenis"),
+        "account_name": F("account_name", label="Rekening"), "counterparty": F("counterparty", label="Pihak"),
+        "description": F("description", label="Keterangan"), "total": F("total", "num", "Nominal"),
+        "outlet_id": _o(), "status": F("status"),
+    }, "", "date", "outlet_id"),
+    Dataset("fund_transfers", "Pemindahan dana antar rekening", "fund_transfers", ["finance.cash_bank.read", "finance.voucher.create"], {
+        "date": F("date", "date", "Tanggal"), "doc_no": F("doc_no", label="No. dokumen"),
+        "from_account_name": F("from_account_name", label="Dari"), "to_account_name": F("to_account_name", label="Ke"),
+        "amount": F("amount", "num", "Nominal"), "fee": F("fee", "num", "Biaya"), "status": F("status"),
+    }, "", "date"),
+    Dataset("credit_notes", "Credit note, retur/debit note & refund penjualan", "credit_notes", ["finance.refund.read", "finance.refund.create"], {
+        "date": F("date", "date", "Tanggal"), "doc_no": F("doc_no", label="No. dokumen"), "kind": F("kind", label="Jenis"),
+        "settlement": F("settlement", label="Penyelesaian"), "counterparty": F("counterparty", label="Pihak"),
+        "reason": F("reason", label="Alasan"), "total": F("total", "num", "Nominal"), "tax_amount": F("tax_amount", "num", "Pajak"),
+        "outlet_id": _o(), "status": F("status"),
+    }, "Retur & refund: kind ar_credit_note (CN), ap_debit_note (DN), sales_refund (RFD).", "date", "outlet_id"),
     Dataset("payroll", "Payroll per karyawan per periode", "payroll_cycles", ["hr.payroll.read"], {
         "period": F("period", label="Periode"), "payroll_date": F("payroll_date", "date", "Tanggal payroll"),
         "outlet_id": _o(), "status": F("status"), "employee_id": F("employees.employee_id", "str", "Karyawan", "employees"),
@@ -407,7 +445,7 @@ async def _outlets_of_brands(brand_ids: list[str]) -> list[str]:
 
 async def _build_match(d: Dataset, user: dict, spec: dict) -> tuple[dict, dict, dict]:
     """→ (match sebelum unwind, match setelah unwind, ringkasan filter untuk ditampilkan)."""
-    pre: dict = dict(d.base)
+    pre: dict = {}
     post: dict = {}
     applied: dict = {}
     unwound = (lambda path: bool(d.unwind) and path.startswith(d.unwind + "."))
@@ -456,6 +494,10 @@ async def _build_match(d: Dataset, user: dict, spec: dict) -> tuple[dict, dict, 
             raise ValidationError(f"Field filter tidak dikenal untuk {d.id}: {name}")
         put(f.path, _cond(f, flt.get("op") or "eq", flt.get("value")))
         applied.setdefault("filter", []).append(f"{name} {flt.get('op') or 'eq'} {flt.get('value')}")
+    # Filter dasar dataset tidak boleh tertimpa filter pengguna (mis. kind = "manual" pada kitchen_orders akan
+    # membuka PR biasa yang butuh izin lain) → bila kuncinya bertabrakan, gabungkan dengan $and.
+    base = dict(d.base)
+    pre = {"$and": [base, pre]} if set(base) & set(pre) else {**base, **pre}
     return pre, post, applied
 
 
@@ -495,7 +537,7 @@ async def run(user: dict, spec: dict, *, max_rows: int = ROWS_TO_MODEL, for_expo
     metrics = list(spec.get("metrics") or [])[:8]
     raw_fields = [str(x) for x in (spec.get("fields") or [])]
     if not group_by and not metrics and not raw_fields:
-        raw_fields = [k for k in d.fields if not d.fields[k].path.startswith("_")][:12]
+        raw_fields = [k for k, f in d.fields.items() if not f.path.startswith("_") or k in d.computed][:12]
 
     # field yang dibutuhkan
     date_key = next((k for k, f in d.fields.items() if f.path == d.date_field), None)
@@ -516,6 +558,9 @@ async def run(user: dict, spec: dict, *, max_rows: int = ROWS_TO_MODEL, for_expo
         needed.add("time")
     if needed & {"coa_type", "coa_code"}:
         needed.add("coa_id")
+    for k, deps in d.computed_needs.items():
+        if k in needed:
+            needed |= set(deps)
 
     proj = {"_id": 0}
     for n in needed:

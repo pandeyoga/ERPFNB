@@ -4,7 +4,7 @@ import { LayoutDashboard, ClipboardList, ShoppingCart, Truck, Store, BarChart3 }
 
 export const procurementNav = {
   id: "procurement",
-  name: "Procurement Portal",
+  name: "Pembelian",
   // Urutan = alur dokumen: PR → RFQ → PO → GR, lalu vendor & analitik harga.
   sections: [
     {

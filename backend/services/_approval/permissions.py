@@ -20,15 +20,21 @@ async def _user_has_any_perm(user: dict, any_of_perms: list[str], *,
 
 
 async def _user_matches_step(user: dict, step: dict, *,
-                              entity_type: Optional[str] = None) -> bool:
+                              entity_type: Optional[str] = None,
+                              perms: Optional[set] = None,
+                              check_delegation: bool = True) -> bool:
     """Check if user is eligible to take this step.
 
     Backwards compatible:
       - If step has only `any_of_perms` (no match_mode), behaves as legacy.
       - If `match_mode` is set, uses that mode primarily; legacy perm check
         is still applied as fallback for "*" superusers.
+
+    Satu aturan kelayakan untuk menyetujui DAN untuk antrean (`_approval/queue.py`). `perms` = izin yang sudah
+    dihitung (hindari query per dokumen); `check_delegation=False` bila pengguna pasti tidak punya delegasi aktif.
     """
-    perms = await get_user_permissions(user)
+    if perms is None:
+        perms = await get_user_permissions(user)
     if "*" in perms:
         return True
 
@@ -53,4 +59,6 @@ async def _user_matches_step(user: dict, step: dict, *,
         return True
     if any(p in perms for p in required):
         return True
+    if not check_delegation:
+        return False
     return await _check_delegation(user["id"], required, entity_type=entity_type)

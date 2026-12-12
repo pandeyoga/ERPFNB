@@ -26,10 +26,11 @@ import PWAInstallBanner from "@/components/shared/PWAInstallBanner";
 // ERP Pages (eagerly loaded — small, critical path)
 import AppShell from "@/components/layout/AppShell";
 import Login from "@/pages/Login";
-import HomeRedirect from "@/pages/HomeRedirect";
+import Home from "@/pages/Home";
 import NoAccess from "@/pages/NoAccess";
 import NotFound from "@/pages/NotFound";
 import MyApprovals from "@/pages/MyApprovals";
+import MyRequests from "@/pages/MyRequests";
 import { REPORT_CENTER_PERMS } from "@/lib/portals";
 import { ConfirmDialogHost } from "@/components/shared/confirmDialog";
 import { UnsavedChangesGuard } from "@/components/shared/UnsavedChanges";
@@ -244,7 +245,7 @@ export default function App() {
                       </RequireAuth>
                     }
                   >
-                    <Route path="/erp" element={<HomeRedirect />} />
+                    <Route path="/erp" element={<Home />} />
                     {/* IA v3 (2026-07): halaman "Pilih Portal" dihapus — semua modul ada di
                         sidebar terpadu. Alias dipertahankan untuk bookmark lama. */}
                     <Route path="/portal-select" element={<Navigate to="/erp" replace />} />
@@ -252,6 +253,8 @@ export default function App() {
                         Path lama per portal di-redirect agar tidak ada 8 URL untuk halaman
                         yang sama (bookmark & link lama tetap jalan). */}
                     <Route path="/my-approvals" element={<MyApprovals />} />
+                    {/* Pengajuan Saya: cuti, kasbon, reimburse, lembur, slip gaji (audit 30 Nov F2). */}
+                    <Route path="/me" element={<MyRequests />} />
                     <Route path="/approvals" element={<Navigate to="/my-approvals" replace />} />
                     <Route path="/hr/approvals" element={<Navigate to="/my-approvals" replace />} />
                     <Route path="/finance/approvals" element={<Navigate to="/my-approvals" replace />} />

@@ -565,6 +565,22 @@ CI GitHub Actions (tes offline, audit UI/tour/IA, build frontend) tiap push/PR.
 Kumpulan uji: 37 kasus (termasuk lampiran file & persona) — `python3 scripts/ai_eval.py ... [--save gagal.json]`.
 Uji penuh dengan Claude Opus di data demo (25 Nov 2026): putaran awal 33/37 lulus; 4 kegagalan ditelusuri — 1 bug produk (penjelasan yang ditulis sebelum memanggil alat hilang dari jawaban akhir → kini digabung ke jawaban, `agent/runtime.py`), 3 kasus uji terlalu sempit/ambigu (sumber data alternatif yang sah, akun admin tanpa data karyawan, "harga standar" yang tidak ada di master item; pencocokan path usulan yang sudah terisi). Setelah perbaikan: 37/37. Biaya total uji ±$8,8 (rata-rata ±$0,2 per pertanyaan).
 
+### 13.2 AI-native (audit 30 Nov — F1, 11 Des 2026)
+
+- **Beranda (`/erp`) = ruang kerja AI** untuk semua peran (`pages/Home.jsx` → `portals/ai/AIChatPage.jsx`): chat +
+  saran "Briefing hari ini" (agen, dijalankan saat diklik — tanpa biaya saat halaman dibuka) + **Perlu tindakan**
+  (persetujuan, usulan AI, temuan) + checklist **Siapkan perusahaan** untuk admin di instalasi baru
+  (`GET /api/home/summary`, `services/home_service.py`, tanpa panggilan model). Tanpa izin AI → Beranda ringan.
+- **Panel "Hasil"** di kanan Beranda: Dashboard (grafik tersemat), File (laporan & kotak masuk), Usulan — halaman
+  `AIDashboardPage`/`AIDocumentsPage`/`AIActionsPage` mode `embedded`; terbuka otomatis saat grafik disematkan
+  (event `aurora-ai-results`). `/ai`, `/ai/dashboard`, `/ai/documents` dialihkan ke Beranda (`?panel=`).
+- **Satu mesin chat**: Executive Q&A & `ConversationalQA` dihapus; `/executive/ai-qa`, `/owner/briefing`,
+  `/owner/ai-assistant` → Beranda. Halaman modul memakai `components/ai/AskAIBar.jsx` (membuka panel Asisten AI).
+- **Satu Pusat Persetujuan**: tab "Usulan AI" (`/my-approvals?view=ai`); `/ai/approvals` dialihkan.
+- **Menu**: grup "Asisten AI" dihapus dari sidebar (portal `ai` tetap untuk routing); Pengaturan AI, Otomasi,
+  Pengetahuan, WhatsApp, Impor Cerdas, Kualitas Data → **Admin › Asisten AI & Data** + pintasan di Beranda.
+  `resolveNavContext` mencocokkan item lintas portal (breadcrumb & menu aktif benar untuk `/ai/settings` di Admin).
+
 ## 14. Risiko & mitigasi
 
 | Risiko | Mitigasi |

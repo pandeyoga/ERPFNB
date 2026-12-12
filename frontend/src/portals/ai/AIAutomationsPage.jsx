@@ -133,7 +133,7 @@ function RunsDialog({ automation, onClose }) {
             { key: "status", label: "Hasil", render: (r) => <StatusPill status={(RUN_STATUS[r.status] || ["draft"])[0]} label={(RUN_STATUS[r.status] || [r.status, r.status])[1]} /> },
             { key: "ringkasan", label: "Ringkasan", primary: true, render: (r) => (
               <span className="text-xs line-clamp-3 whitespace-pre-wrap">{r.ringkasan}{r.session_id ? " " : ""}
-                {r.session_id && <Link to={`/ai?session=${r.session_id}`} className="underline">Buka percakapan</Link>}</span>) },
+                {r.session_id && <Link to={`/erp?session=${r.session_id}`} className="underline">Buka percakapan</Link>}</span>) },
             { key: "terkirim", label: "Terkirim", hideOnMobile: true, render: (r) => (r.terkirim || []).join(", ") || "—" },
           ]}
           empty={<EmptyState icon={History} title="Belum pernah jalan" description="Klik Jalankan untuk mencoba sekarang." />} />

@@ -77,7 +77,7 @@ async def closing_checks(period: str) -> dict:
         "id": "ap_open", "label": "AP terbuka (info)",
         "status": "info", "value": ap_open_count,
         "detail": f"{ap_open_count} GR open di AP ledger",
-        "fix_link": "/finance/payments-hub?tab=ap-aging", "blocker": False,
+        "fix_link": "/finance/ap?tab=ap-aging", "blocker": False,
     })
 
     # 5) Negative stock balance

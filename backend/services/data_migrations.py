@@ -79,7 +79,90 @@ async def legacy_seed_field_names() -> dict:
     a = 0
     for old_sev, new_sev in (("critical", "severe"), ("high", "severe"), ("medium", "mild"), ("low", "mild")):
         a += (await db.anomaly_events.update_many({"severity": old_sev}, {"$set": {"severity": new_sev}})).modified_count
-    res = {"reservations": n, "purchase_requests": p.modified_count, "anomaly_events": a}
+    # order KDO/BDO seed lama (kdo_bdo_orders) → penyimpanan layanan KDO; ikut jalan saat startup lewat fungsi ini
+    k = (await kdo_bdo_orders_to_purchase_requests())["migrated"]
+    res = {"reservations": n, "purchase_requests": p.modified_count, "anomaly_events": a, "kdo_bdo_orders": k}
     if any(res.values()):
         logger.info("legacy seed field names normalized: %s", res)
+    return res
+
+
+_KDO_LEGACY = "kdo_bdo_orders"
+
+
+async def kdo_bdo_orders_to_purchase_requests() -> dict:
+    """B2/AK5: order KDO/BDO/FDO lama di `kdo_bdo_orders` (hanya pernah diisi seed) → `purchase_requests` ber-`source`,
+    penyimpanan yang ditulis & dibaca layanan KDO (kdo_bdo_service). Idempoten: id PR deterministik dari id lama +
+    penanda `migrated_from`/`legacy_id`; dokumen lama TIDAK dihapus, hanya ditandai `migrated_to`/`migrated_at`.
+
+    Status: order KDO asli sengaja masuk alur PR (persetujuan → PO, realisasi budget toko). Dokumen lama sudah
+    selesai di luar mesin itu (tanpa approval_chain/PO), jadi diberi status `closed` (status asli di `legacy_status`)
+    agar tidak muncul sebagai PR menunggu persetujuan, PR siap jadi PO, draft KDO "menunggu", atau realisasi budget.
+    """
+    import uuid
+    from datetime import datetime, timezone
+    from services import kdo_bdo_service
+
+    db = get_db()
+    now = datetime.now(timezone.utc).isoformat()
+    items: dict[str, str] = {}
+    outlets: dict[str, str | None] = {}
+    migrated = skipped = 0
+    async for old in db[_KDO_LEGACY].find({"migrated_to": {"$exists": False}, "migration_skipped": {"$exists": False}}):
+        lid = str(old.get("id") or old["_id"])
+        kind = str(old.get("kind") or old.get("source") or "").strip().lower()
+        if kind not in kdo_bdo_service.KINDS:  # ditandai agar tidak dicatat ulang tiap startup
+            logger.warning("kdo_bdo_orders %s: jenis %r tidak dikenal — dilewati", lid, old.get("kind"))
+            await db[_KDO_LEGACY].update_one({"_id": old["_id"]}, {"$set": {"migration_skipped": f"jenis {old.get('kind')!r}"}})
+            skipped += 1
+            continue
+        oid = old.get("outlet_id")
+        if oid and oid not in outlets:
+            o = await db.outlets.find_one({"id": oid}, {"brand_id": 1})
+            outlets[oid] = (o or {}).get("brand_id")
+        lines = []
+        for ln in old.get("lines") or []:
+            iid = ln.get("item_id")
+            if iid and iid not in items:
+                it = await db.items.find_one({"id": iid}, {"name": 1})
+                items[iid] = (it or {}).get("name") or ""
+            cost = float(ln.get("unit_cost") or ln.get("unit_price") or ln.get("est_cost") or 0)
+            lines.append({"item_id": iid, "name": ln.get("name") or ln.get("item_name") or items.get(iid, ""),
+                          "qty": float(ln.get("qty") or 0), "unit": ln.get("unit") or "pcs",
+                          "unit_cost": cost, "est_cost": cost, "note": ln.get("note") or ln.get("notes") or None})
+        req_date = old.get("req_date") or old.get("request_date") or str(old.get("created_at") or now)[:10]
+        pr_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{_KDO_LEGACY}:{lid}"))
+        doc = {
+            "id": pr_id,
+            "doc_no": old.get("doc_no") or f"{kind.upper()}-{lid[:8]}",
+            "requester_user_id": old.get("requested_by") or old.get("created_by"),
+            "outlet_id": oid,
+            "brand_id": old.get("brand_id") or outlets.get(oid),
+            "request_date": req_date,
+            "needed_by": old.get("needed_by"),
+            "source": kind,
+            "lines": lines,
+            "notes": old.get("notes"),
+            "status": "closed",
+            "legacy_status": old.get("status"),
+            "approval_chain": [],
+            "approved_by": old.get("approved_by"),
+            "approved_at": old.get("approved_at"),
+            "submitted_at": old.get("submitted_at"),
+            "converted_to_po_ids": [],
+            "created_at": old.get("created_at") or now,
+            "updated_at": now,
+            "deleted_at": old.get("deleted_at"),
+            "created_by": old.get("created_by") or "system:data_migrations",
+            "migrated_from": _KDO_LEGACY,
+            "legacy_id": lid,
+            "migrated_at": now,
+        }
+        res = await db.purchase_requests.update_one({"id": pr_id}, {"$setOnInsert": doc}, upsert=True)
+        if res.upserted_id is not None:
+            migrated += 1
+        await db[_KDO_LEGACY].update_one({"_id": old["_id"]}, {"$set": {"migrated_to": pr_id, "migrated_at": now}})
+    res = {"migrated": migrated, "skipped": skipped}
+    if migrated or skipped:
+        logger.info("kdo_bdo_orders → purchase_requests: %s", res)
     return res

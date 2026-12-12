@@ -105,9 +105,13 @@ async def auto_match(session_id: str, *, user: dict) -> dict:
     )
     cands = [c for c in cands if not c["reconciled"]]
     matched = 0
-    used_target_ids: set[str] = set()
+    # Pasangan manual & hasil aturan rekonsiliasi (F3d) dipertahankan; target-nya tidak boleh dipakai baris lain.
+    keep = ("manual", "rule")
+    used_target_ids: set[str] = {r["match_target_id"] for r in session["rows"]
+                                 if r.get("matched") and r.get("match_type") in keep and r.get("match_target_id")}
     for row in session["rows"]:
-        if row.get("matched") and row.get("match_type") == "manual":
+        if row.get("matched") and row.get("match_type") in keep:
+            matched += 1
             continue
         best: Optional[dict] = None
         best_score = -1.0
@@ -170,7 +174,9 @@ async def unmatch_row(session_id: str, row_id: str, *, user: dict) -> dict:
     found = False
     for row in session["rows"]:
         if row["id"] == row_id:
-            row.update({"matched": False, "match_type": None, "match_target_type": None, "match_target_id": None, "match_target_doc_no": None, "match_confidence": None, "match_reason": None})
+            from services._bank_recon.rules import reverse_rule_journal
+            await reverse_rule_journal(row, user=user)  # baris hasil aturan: jurnalnya dibalik
+            row.update({"matched": False, "match_type": None, "match_target_type": None, "match_target_id": None, "match_target_doc_no": None, "match_confidence": None, "match_reason": None, "rule_id": None})
             found = True
             break
     if not found:

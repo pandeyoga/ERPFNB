@@ -59,7 +59,12 @@ for (const f of fs.readdirSync(new URL('./lib/navigationSchema/', import.meta.ur
   const mod = await import('./lib/navigationSchema/' + f);
   for (const v of Object.values(mod)) if (v && v.sections) navs[v.id || f] = v;
 }
-const pages = [];
+// Zona Kerja Saya (lib/unifiedNav.js — bukan navigationSchema): selalu terlihat untuk semua pengguna.
+const pages = [
+  { path: '/erp', label: 'Beranda (Asisten AI)', section: 'Kerja Saya', portal: 'Kerja Saya' },
+  { path: '/my-approvals', label: 'Pusat Persetujuan', section: 'Kerja Saya', portal: 'Kerja Saya' },
+  { path: '/me', label: 'Pengajuan Saya — cuti, kasbon, reimburse, lembur, slip gaji', section: 'Kerja Saya', portal: 'Kerja Saya' },
+];
 for (const [portal, nav] of Object.entries(navs)) {
   for (const s of nav.sections || []) for (const it of s.items || []) {
     const walk = (x, section) => {

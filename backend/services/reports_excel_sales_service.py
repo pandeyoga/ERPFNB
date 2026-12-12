@@ -271,8 +271,8 @@ async def generate_fdo_history_excel(
     outlet_ids: Optional[list[str]] = None,
     status: Optional[str] = None,
 ):
-    """Generate FDO History Excel report.
-    
+    """Generate FDO History Excel report (riwayat order harian KDO/BDO/FDO).
+
     Columns: Doc No, Date, Outlet, Items Summary, Status, Approved By
     Features: Status color coding
     """
@@ -287,27 +287,15 @@ async def generate_fdo_history_excel(
         format_datetime,
     )
     from openpyxl.styles import PatternFill
-    
+    from services import kdo_bdo_service
+
     db = get_db()
-    
-    # Build query — canonical store is `kdo_bdo_orders` (date field: req_date, type field: kind)
-    match_filter: dict = {"deleted_at": None}
-    if date_from or date_to:
-        match_filter["req_date"] = {}
-        if date_from:
-            match_filter["req_date"]["$gte"] = date_from
-        if date_to:
-            match_filter["req_date"]["$lte"] = date_to
-    if outlet_ids:
-        match_filter["outlet_id"] = {"$in": outlet_ids}
-    if status:
-        match_filter["status"] = status
-    
-    # Load data
-    fdo_docs = []
-    async for doc in db.kdo_bdo_orders.find(match_filter).sort([("req_date", -1)]):
-        fdo_docs.append(doc)
-    
+
+    # Data dari fungsi baca resmi domain KDO (order tersimpan di purchase_requests, source kdo/bdo/fdo).
+    # Dulu membaca `kdo_bdo_orders` (koleksi seed lama) sehingga order nyata tidak pernah muncul (audit B2).
+    fdo_docs = [row async for row in kdo_bdo_service.iter_orders(
+        outlet_ids=outlet_ids, status=status, date_from=date_from, date_to=date_to)]
+
     # Load lookups
     outlet_map = {}
     async for o in db.outlets.find({"deleted_at": None}):
@@ -315,7 +303,7 @@ async def generate_fdo_history_excel(
     
     user_map = {}
     async for u in db.users.find({"deleted_at": None}):
-        user_map[u["id"]] = u.get("name", u.get("email", u["id"]))
+        user_map[u["id"]] = u.get("full_name") or u.get("name") or u.get("email") or u["id"]  # users menyimpan full_name
     
     # Create workbook
     wb = create_workbook("FDO History")
@@ -337,14 +325,14 @@ async def generate_fdo_history_excel(
     # Data rows
     for doc in fdo_docs:
         outlet_name = outlet_map.get(doc.get("outlet_id"), doc.get("outlet_id") or "")
-        items_count = len(doc.get("lines", []))
-        status_val = doc.get("status", "draft")
+        items_count = doc["items_count"]
+        status_val = doc.get("status") or "draft"
         approved_by_name = user_map.get(doc.get("approved_by"), "") if doc.get("approved_by") else ""
         approved_at = format_datetime(doc.get("approved_at")) if doc.get("approved_at") else ""
-        
+
         row_data = [
-            doc.get("doc_no", ""),
-            format_date(doc.get("req_date")),
+            doc.get("doc_no") or "",
+            format_date(doc.get("request_date")),
             outlet_name,
             items_count,
             status_val,

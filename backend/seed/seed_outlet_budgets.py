@@ -34,12 +34,10 @@ async def seed():
     await db.outlet_budgets.delete_many({})
     await db.budget_increase_requests.delete_many({})
 
-    # Find first executive user as 'set_by'
-    exec_user = await db.users.find_one({
-        "$or": [{"permissions": "*"}, {"permissions": "executive.dashboard.read"}],
-        "deleted_at": None,
-    })
-    exec_id = exec_user["id"] if exec_user else "system"
+    # Eksekutif pertama sebagai 'set_by' — izin diturunkan dari peran, bukan field users.permissions (audit B10)
+    from core.security import users_with_any_perm
+    execs = await users_with_any_perm(["executive.dashboard.read"], projection={"_id": 0, "id": 1})
+    exec_id = execs[0]["id"] if execs else "system"
 
     today = datetime.now(timezone.utc).date()
     # Current week (Mon–Sun) and current month

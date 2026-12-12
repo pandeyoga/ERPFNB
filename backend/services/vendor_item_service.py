@@ -329,6 +329,35 @@ async def get_price_history(
     return [serialize(d) for d in docs]
 
 
+async def latest_prices(item_ids: list[str]) -> dict[str, dict]:
+    """Harga vendor terakhir per item (semua vendor), dari riwayat harga vendor item (PO, GR, manual).
+
+    Fungsi baca resmi domain vendor item untuk modul lain — satu query untuk banyak item (bukan N+1).
+    Returns {item_id: {"price", "vendor_id", "unit", "valid_from", "source"}}; item tanpa harga > 0 tidak ada
+    di hasil. `unit` ikut dikembalikan: jangan membandingkan harga beda satuan.
+    """
+    ids = [i for i in dict.fromkeys(item_ids or []) if i]
+    if not ids:
+        return {}
+    db = get_db()
+    pipeline = [
+        {"$match": {"item_id": {"$in": ids}, "new_price": {"$gt": 0}}},
+        {"$sort": {"effective_date": -1, "created_at": -1}},
+        {"$group": {
+            "_id": "$item_id",
+            "price": {"$first": "$new_price"},
+            "vendor_id": {"$first": "$vendor_id"},
+            "unit": {"$first": "$unit"},
+            "valid_from": {"$first": "$effective_date"},
+            "source": {"$first": "$source"},
+        }},
+    ]
+    out: dict[str, dict] = {}
+    async for row in db.vendor_item_price_history.aggregate(pipeline):
+        out[row["_id"]] = {k: row.get(k) for k in ("price", "vendor_id", "unit", "valid_from", "source")}
+    return out
+
+
 async def mark_unavailable(vendor_id: str, item_id: str, *, user: dict) -> dict:
     """Mark item as unavailable from a vendor."""
     db = get_db()

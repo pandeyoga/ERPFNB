@@ -1,0 +1,242 @@
+"""Pengajuan Saya (employee self-service, audit 30 Nov F2 / K5): cuti, kasbon, reimburse, lembur, slip gaji.
+
+Semua untuk karyawan yang tertaut ke akun pengguna (employees.user_id atau email sama). Pengajuan masuk ke alur
+persetujuan: kasbon → approval engine yang sudah ada; reimburse → HR/Finance (`hr.reimburse.approve`); lembur →
+atasan/HR (`hr.overtime.approve`). Reimburse yang disetujui dibayar Finance (status "paid"). Cuti memakai
+/api/hr/leaves (pengguna non-HR otomatis hanya melihat cutinya sendiri).
+"""
+from __future__ import annotations
+
+import re
+import uuid
+from datetime import datetime, timezone
+from typing import Optional
+
+from core.audit import log as audit_log
+from core.db import get_db, serialize
+from core.exceptions import ForbiddenError, NotFoundError, ValidationError
+from utils.number_series import next_doc_no
+
+REIMBURSE_CATEGORIES = {
+    "transport": "Transport & parkir", "makan": "Makan & konsumsi", "belanja": "Belanja operasional",
+    "kesehatan": "Kesehatan", "komunikasi": "Pulsa & komunikasi", "lainnya": "Lainnya",
+}
+MAX_REIMBURSE = 50_000_000
+TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+async def employee_of(user: dict) -> Optional[dict]:
+    """Data karyawan milik pengguna ini (tautan user_id, atau email sama)."""
+    ors = [{"user_id": user["id"]}]
+    if user.get("email"):
+        ors.append({"email": {"$regex": f"^{re.escape(user['email'])}$", "$options": "i"}})
+    return await get_db().employees.find_one({"deleted_at": None, "$or": ors}, {"_id": 0})
+
+
+async def _require_employee(user: dict) -> dict:
+    emp = await employee_of(user)
+    if not emp:
+        raise ValidationError("Akun Anda belum tertaut ke data karyawan — minta HR menautkan (email karyawan = email login).",
+                              code="EMPLOYEE_NOT_LINKED")
+    return emp
+
+
+async def profile(user: dict) -> dict:
+    emp = await employee_of(user)
+    if not emp:
+        return {"tertaut": False, "karyawan": None}
+    keep = ("id", "code", "full_name", "position", "outlet_id", "brand_id", "join_date", "status")
+    return {"tertaut": True, "karyawan": {k: emp.get(k) for k in keep}}
+
+
+# ---------------- kasbon (employee advances — layanan HR yang sudah ada) ----------------
+
+async def my_advances(user: dict) -> list[dict]:
+    emp = await employee_of(user)
+    if not emp:
+        return []
+    rows = await get_db().employee_advances.find({"employee_id": emp["id"], "deleted_at": None}, {"_id": 0}) \
+        .sort([("advance_date", -1), ("created_at", -1)]).to_list(100)
+    return [serialize(r) for r in rows]
+
+
+async def request_advance(user: dict, *, principal: float, terms_months: int, reason: str) -> dict:
+    from services import hr_service
+    emp = await _require_employee(user)
+    if not (reason or "").strip():
+        raise ValidationError("Alasan kasbon wajib diisi", field="reason")
+    doc = await hr_service.create_advance({"employee_id": emp["id"], "principal": principal, "terms_months": terms_months,
+                                           "reason": reason.strip()}, user=user)
+    return await hr_service.submit_advance_for_approval(doc["id"], user=user)
+
+
+# ---------------- reimburse ----------------
+
+async def request_reimbursement(user: dict, *, date: str, category: str, amount: float, description: str,
+                                attachment_ids: list[str] | None = None) -> dict:
+    emp = await _require_employee(user)
+    if category not in REIMBURSE_CATEGORIES:
+        raise ValidationError(f"Kategori tidak dikenal: {category}", field="category")
+    if not amount or amount <= 0 or amount > MAX_REIMBURSE:
+        raise ValidationError(f"Nominal harus > 0 dan ≤ Rp{MAX_REIMBURSE:,.0f}".replace(",", "."), field="amount")
+    if not (description or "").strip():
+        raise ValidationError("Keterangan wajib diisi", field="description")
+    try:
+        datetime.strptime(date, "%Y-%m-%d")
+    except (TypeError, ValueError):
+        raise ValidationError("Tanggal harus YYYY-MM-DD", field="date")
+    doc = {"id": str(uuid.uuid4()), "doc_no": await next_doc_no("RB"), "employee_id": emp["id"],
+           "employee_name": emp.get("full_name"), "user_id": user["id"], "outlet_id": emp.get("outlet_id"),
+           "date": date, "category": category, "amount": round(float(amount), 2), "description": description.strip(),
+           "attachment_ids": list(attachment_ids or []), "status": "submitted", "submitted_at": _now(),
+           "decided_by": None, "decided_at": None, "decision_note": None, "paid_at": None,
+           "created_at": _now(), "updated_at": _now(), "deleted_at": None}
+    await get_db().reimbursements.insert_one(doc)
+    await audit_log(user_id=user["id"], entity_type="reimbursement", entity_id=doc["id"], action="submit")
+    return serialize(doc)
+
+
+async def list_reimbursements(*, user_id: str | None = None, status: str | None = None, limit: int = 200) -> list[dict]:
+    q: dict = {"deleted_at": None}
+    if user_id:
+        q["user_id"] = user_id
+    if status:
+        q["status"] = {"$in": status.split(",")}
+    rows = await get_db().reimbursements.find(q, {"_id": 0}).sort("created_at", -1).to_list(limit)
+    return [serialize(r) for r in rows]
+
+
+async def decide_reimbursement(rid: str, *, user: dict, approve: bool, note: str | None = None) -> dict:
+    db = get_db()
+    d = await db.reimbursements.find_one({"id": rid, "deleted_at": None})
+    if not d:
+        raise NotFoundError("Reimburse")
+    if d["status"] != "submitted":
+        raise ValidationError(f"Hanya pengajuan berstatus submitted yang bisa diputuskan (sekarang {d['status']})")
+    if d.get("user_id") == user["id"]:
+        raise ForbiddenError("Tidak boleh menyetujui pengajuan sendiri", code="SELF_APPROVAL")
+    if not approve and not (note or "").strip():
+        raise ValidationError("Alasan penolakan wajib diisi", field="note")
+    status = "approved" if approve else "rejected"
+    await db.reimbursements.update_one({"id": rid}, {"$set": {"status": status, "decided_by": user["id"],
+                                                              "decided_at": _now(), "decision_note": note, "updated_at": _now()}})
+    await audit_log(user_id=user["id"], entity_type="reimbursement", entity_id=rid, action=status)
+    return serialize(await db.reimbursements.find_one({"id": rid}, {"_id": 0}))
+
+
+async def cancel_my(collection: str, rid: str, *, user: dict) -> dict:
+    db = get_db()
+    d = await db[collection].find_one({"id": rid, "deleted_at": None})
+    if not d or d.get("user_id") != user["id"]:
+        raise NotFoundError("Pengajuan")
+    if d["status"] != "submitted":
+        raise ValidationError("Hanya pengajuan yang belum diputuskan yang bisa dibatalkan")
+    await db[collection].update_one({"id": rid}, {"$set": {"status": "cancelled", "updated_at": _now()}})
+    return serialize(await db[collection].find_one({"id": rid}, {"_id": 0}))
+
+
+# ---------------- lembur ----------------
+
+def _hours(start: str, end: str) -> float:
+    if not TIME_RE.match(start or "") or not TIME_RE.match(end or ""):
+        raise ValidationError("Jam harus HH:MM", field="start_time")
+    s = int(start[:2]) * 60 + int(start[3:])
+    e = int(end[:2]) * 60 + int(end[3:])
+    if e <= s:
+        e += 24 * 60                                   # lewat tengah malam
+    h = round((e - s) / 60, 2)
+    if h > 12:
+        raise ValidationError("Lembur maksimal 12 jam per pengajuan", field="end_time")
+    return h
+
+
+async def request_overtime(user: dict, *, date: str, start_time: str, end_time: str, reason: str) -> dict:
+    emp = await _require_employee(user)
+    if not (reason or "").strip():
+        raise ValidationError("Alasan lembur wajib diisi", field="reason")
+    try:
+        datetime.strptime(date, "%Y-%m-%d")
+    except (TypeError, ValueError):
+        raise ValidationError("Tanggal harus YYYY-MM-DD", field="date")
+    doc = {"id": str(uuid.uuid4()), "doc_no": await next_doc_no("OT"), "employee_id": emp["id"],
+           "employee_name": emp.get("full_name"), "user_id": user["id"], "outlet_id": emp.get("outlet_id"),
+           "date": date, "start_time": start_time, "end_time": end_time, "hours": _hours(start_time, end_time),
+           "reason": reason.strip(), "status": "submitted", "submitted_at": _now(), "decided_by": None,
+           "decided_at": None, "decision_note": None, "created_at": _now(), "updated_at": _now(), "deleted_at": None}
+    await get_db().overtime_requests.insert_one(doc)
+    await audit_log(user_id=user["id"], entity_type="overtime", entity_id=doc["id"], action="submit")
+    return serialize(doc)
+
+
+async def list_overtime(*, user_id: str | None = None, status: str | None = None, period: str | None = None,
+                        limit: int = 300) -> list[dict]:
+    q: dict = {"deleted_at": None}
+    if user_id:
+        q["user_id"] = user_id
+    if status:
+        q["status"] = {"$in": status.split(",")}
+    if period:
+        q["date"] = {"$regex": f"^{re.escape(period)}"}
+    rows = await get_db().overtime_requests.find(q, {"_id": 0}).sort("date", -1).to_list(limit)
+    return [serialize(r) for r in rows]
+
+
+async def decide_overtime(oid: str, *, user: dict, approve: bool, note: str | None = None) -> dict:
+    db = get_db()
+    d = await db.overtime_requests.find_one({"id": oid, "deleted_at": None})
+    if not d:
+        raise NotFoundError("Lembur")
+    if d["status"] != "submitted":
+        raise ValidationError(f"Hanya pengajuan berstatus submitted yang bisa diputuskan (sekarang {d['status']})")
+    if d.get("user_id") == user["id"]:
+        raise ForbiddenError("Tidak boleh menyetujui lembur sendiri", code="SELF_APPROVAL")
+    if not approve and not (note or "").strip():
+        raise ValidationError("Alasan penolakan wajib diisi", field="note")
+    status = "approved" if approve else "rejected"
+    await db.overtime_requests.update_one({"id": oid}, {"$set": {"status": status, "decided_by": user["id"],
+                                                                 "decided_at": _now(), "decision_note": note, "updated_at": _now()}})
+    await audit_log(user_id=user["id"], entity_type="overtime", entity_id=oid, action=status)
+    return serialize(await db.overtime_requests.find_one({"id": oid}, {"_id": 0}))
+
+
+async def overtime_summary(period: str) -> list[dict]:
+    """Jam lembur disetujui per karyawan untuk periode (YYYY-MM) — masukan penggajian."""
+    out: dict[str, dict] = {}
+    for r in await list_overtime(status="approved", period=period, limit=5000):
+        e = out.setdefault(r["employee_id"], {"employee_id": r["employee_id"], "employee_name": r.get("employee_name"),
+                                              "jam": 0.0, "jumlah": 0})
+        e["jam"] = round(e["jam"] + r["hours"], 2)
+        e["jumlah"] += 1
+    return sorted(out.values(), key=lambda x: -x["jam"])
+
+
+# ---------------- slip gaji ----------------
+
+async def my_payslips(user: dict) -> list[dict]:
+    emp = await employee_of(user)
+    if not emp:
+        return []
+    out = []
+    async for c in get_db().payroll_cycles.find({"deleted_at": None, "employees.employee_id": emp["id"],
+                                                 "status": {"$in": ["approved", "posted", "paid"]}},
+                                                {"_id": 0, "id": 1, "doc_no": 1, "period": 1, "payroll_date": 1,
+                                                 "status": 1, "employees": 1}).sort("period", -1):
+        e = next((x for x in c.get("employees", []) if x.get("employee_id") == emp["id"]), {})
+        out.append({"cycle_id": c["id"], "doc_no": c.get("doc_no"), "period": c.get("period"),
+                    "payroll_date": c.get("payroll_date"), "status": c.get("status"),
+                    "net_pay": e.get("take_home") or e.get("net_pay") or e.get("take_home_pay")})
+    return out
+
+
+async def my_payslip(user: dict, cycle_id: str) -> dict:
+    from services._hr_payroll.payslip import get_payroll_payslip_data
+    emp = await _require_employee(user)
+    data = await get_payroll_payslip_data(cycle_id, emp["id"])
+    oid = (data.get("employee") or {}).get("outlet_id") or emp.get("outlet_id")
+    outlet = await get_db().outlets.find_one({"id": oid}, {"_id": 0, "name": 1}) if oid else None
+    data["outlet_name"] = (outlet or {}).get("name")
+    return data

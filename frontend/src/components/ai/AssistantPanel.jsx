@@ -80,7 +80,7 @@ function Panel({ user }) {
             </Button>
             {canOpenPath(user, "/ai") && (
               <Button asChild size="icon-sm" variant="ghost" aria-label="Buka di halaman Asisten AI" data-testid="ai-panel-expand">
-                <Link to={chat.sessionId ? `/ai?session=${chat.sessionId}` : "/ai"} onClick={() => setOpen(false)}>
+                <Link to={chat.sessionId ? `/erp?session=${chat.sessionId}` : "/erp"} onClick={() => setOpen(false)}>
                   <Maximize2 className="h-4 w-4" />
                 </Link>
               </Button>

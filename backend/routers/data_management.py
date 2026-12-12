@@ -20,6 +20,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, 
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+from core import collections as collections_registry
 from core.db import get_db
 from core.exceptions import ok_envelope
 from core.security import current_user, get_user_permissions
@@ -51,97 +52,45 @@ logger = logging.getLogger("aurora")
 router = APIRouter(prefix="/api/admin/data", tags=["data-management"])
 
 
-# ── Collection Categories (for delete options) ──────────────────────────────
-CATEGORIES: Dict[str, Dict[str, Any]] = {
-    "master": {
-        "label": "Master Data",
-        "description": "COA, Items, Vendors, Payment Methods, Employees, Roles, Bank Accounts, Tax Codes, Categories",
-        "color": "blue",
-        "collections": ["chart_of_accounts", "items", "vendors", "payment_methods",
-                         "bank_accounts", "tax_codes", "categories",
-                         "business_rules", "company_profile"],  # SEC-11: number_series never wiped
-    },
-    "employees": {
-        "label": "HR & Karyawan",
-        "description": "Data karyawan, kasbon, payroll, service charge, incentive",
-        "color": "purple",
-        "collections": ["employees", "salary_masters", "employee_advances", "payroll_cycles",
-                         "service_charge_periods", "incentive_runs", "leave_requests", "lb_fund_ledger"],
-    },
-    "finance": {
-        "label": "Data Finance",
-        "description": "Journal entries, AP invoices, payment runs, bank recon, fixed assets",
-        "color": "green",
-        "collections": ["journal_entries", "ap_ledgers", "payments",
-                         "payment_runs", "bank_recon_sessions", "fixed_assets",
-                         "accounting_periods", "ar_invoices", "ar_receipts", "forecast_snapshots"],
-    },
-    "outlet": {
-        "label": "Data Outlet",
-        "description": "Daily sales, petty cash, urgent purchase, daily close records",
-        "color": "orange",
-        "collections": ["daily_sales", "petty_cash_transactions", "urgent_purchases",
-                         "daily_close_records", "cash_balance_snapshots", "foc_logs"],
-    },
-    "procurement": {
-        "label": "Data Procurement",
-        "description": "PR, PO, GR, RFQ, vendor scoring",
-        "color": "yellow",
-        "collections": ["purchase_requests", "purchase_orders", "goods_receipts",
-                         "rfq_sessions", "vendor_scorecards", "payment_requests"],
-    },
-    "inventory": {
-        "label": "Data Inventori",
-        "description": "Stock balances, movements, transfers, adjustments, opname",
-        "color": "cyan",
-        "collections": ["inventory_movements", "stock_balances", "stock_movements",
-                         "transfers", "adjustments", "opname_sessions"],
-    },
-    "crm": {
-        "label": "CRM & Loyalty",
-        "description": "Loyalty customers, rewards, redemptions, vouchers, reservations",
-        "color": "pink",
-        "collections": ["customers", "loyalty_transactions", "vouchers",
-                         "reservations", "kdo_bdo_orders"],
-    },
-    "cms": {
-        "label": "CMS & Content",
-        "description": "Brands, outlets, articles, careers, menus, media",
-        "color": "indigo",
-        "collections": ["brands", "outlets", "groups", "cms_articles", "cms_careers",
-                         "cms_pages", "cms_media"],
-    },
-    "system": {
-        "label": "Data Sistem",
-        "description": "Audit log, notifikasi, scheduler, refresh tokens, anomaly events",
-        "color": "gray",
-        "collections": ["audit_log", "notifications", "scheduler_runs", "refresh_tokens",
-                         "anomaly_events", "digest_logs", "ai_categorize_history"],
-    },
+# ── Kategori koleksi (ekspor & hapus) — isi diturunkan dari registri core/collections.py ─────────────────────
+# Dulu daftar ini ditulis tangan: 19 nama hantu & 105 koleksi nyata tertinggal (audit skema 11 Des 2026, B1).
+_CATEGORY_META: Dict[str, Dict[str, str]] = {
+    "master": {"label": "Master Data", "color": "blue",
+               "description": "Grup, brand, outlet, COA, item, vendor, metode bayar, rekening, pajak, kategori"},
+    "employees": {"label": "HR & Karyawan", "color": "purple",
+                  "description": "Karyawan, gaji, payroll, kasbon, cuti, lembur, service charge, insentif, rekrutmen"},
+    "finance": {"label": "Data Finance", "color": "green",
+                "description": "Jurnal, hutang, piutang, payment, kas & bank, nota, rekonsiliasi, aset, pajak"},
+    "outlet": {"label": "Data Outlet", "color": "orange",
+               "description": "Daily sales, transaksi POS, petty cash, urgent purchase, daily close, budget outlet, FOC"},
+    "procurement": {"label": "Data Procurement", "color": "yellow",
+                    "description": "PR, PO, GR, RFQ, harga supplier & market list"},
+    "inventory": {"label": "Data Inventori", "color": "cyan",
+                  "description": "Pergerakan stok, transfer, penyesuaian, opname, menu & resep"},
+    "crm": {"label": "CRM & Loyalty", "color": "pink",
+            "description": "Pelanggan, poin loyalty, reward, redemption, reservasi"},
+    "cms": {"label": "CMS & Konten", "color": "indigo",
+            "description": "Konten website, e-menu, berita, halaman, media"},
+    "ai": {"label": "Data AI", "color": "violet",
+           "description": "Percakapan & run AI, memori, pengetahuan, otomasi, anomali, WhatsApp"},
+    "system": {"label": "Data Sistem", "color": "gray",
+               "description": "Audit log, notifikasi, scheduler, token, laporan terjadwal, lampiran"},
 }
 
-# All individual collections for export
-ALL_COLLECTIONS = [
-    "brands", "groups", "outlets", "users", "roles",
-    "chart_of_accounts", "items", "vendors", "employees",
-    "payment_methods", "bank_accounts", "tax_codes", "categories",
-    "number_series", "business_rules", "company_profile",
-    "journal_entries", "journal_lines", "ap_invoices",
-    "payment_runs", "fixed_assets", "periods", "forecast_snapshots",
-    "daily_sales", "petty_cash", "urgent_purchases",
-    "daily_close_records", "cash_balance_snapshots", "foc_logs",
-    "purchase_requests", "purchase_orders", "goods_receipts",
-    "rfq_sessions", "payment_requests",
-    "inventory_movements", "stock_balances", "stock_movements",
-    "stock_transfers", "stock_adjustments", "opname_sessions",
-    "loyalty_users", "loyalty_transactions", "vouchers",
-    "reservations", "kdo_bdo_orders",
-    "cms_articles", "cms_careers", "cms_pages", "cms_media",
-    "employee_advances", "payroll_runs", "service_charge_runs",
-    "incentive_runs", "leave_requests",
-    "audit_log", "notifications", "scheduler_runs",
-    "anomaly_events", "system_settings",
-]
+
+def _build_categories() -> Dict[str, Dict[str, Any]]:
+    out: Dict[str, Dict[str, Any]] = {}
+    for cat in collections_registry.backup_categories():
+        meta = _CATEGORY_META.get(cat, {"label": cat, "color": "gray", "description": ""})
+        out[cat] = {**meta, "collections": collections_registry.names_in_backup(cat)}
+    return out
+
+
+CATEGORIES: Dict[str, Dict[str, Any]] = _build_categories()
+# Koleksi yang tidak pernah dihapus lewat Data Management (SEC-11: termasuk number_series).
+PROTECTED = {c.name for c in collections_registry.COLLECTIONS.values() if c.protected}
+# Ekspor "semua" = semua koleksi aktif yang terdaftar (cache tidak ikut).
+ALL_COLLECTIONS = [c.name for c in collections_registry.COLLECTIONS.values() if c.status == "active"]
 
 
 def serialize_doc(doc: dict) -> dict:
@@ -369,7 +318,9 @@ async def import_data(
     db=Depends(get_db),
     current_user=Depends(require_role(["SUPER_ADMIN"]))
 ):
-    """Import JSON data into a collection.
+    """
+    if not collections_registry.is_registered(collection):
+        raise HTTPException(400, f"Koleksi '{collection}' tidak dikenal (tidak terdaftar di registri)")Import JSON data into a collection.
     mode='merge': upsert by 'id' field
     mode='replace': drop collection then insert all
     """
@@ -448,8 +399,12 @@ async def import_full_backup(
         raise HTTPException(400, "Full backup must be a JSON object")
 
     results = {}
+    skipped: list[str] = []  # nama koleksi tak terdaftar di registri → tidak diimpor
     for coll_name, records in data.items():
         if coll_name.startswith("_") or not isinstance(records, list):
+            continue
+        if not collections_registry.is_registered(coll_name):
+            skipped.append(coll_name)
             continue
         # Clean _id
         for r in records:
@@ -473,7 +428,7 @@ async def import_full_backup(
 
     total = sum(results.values())
     logger.info(f"full_backup_import mode={mode} total={total} by={current_user.get('email')}")
-    return ok_envelope({"results": results, "total_records": total})
+    return ok_envelope({"results": results, "total_records": total, "skipped": skipped})
 
 
 # ── POST /api/admin/data/delete ───────────────────────────────────────────────
@@ -492,8 +447,7 @@ async def delete_data(
     categories_to_delete = request.categories
 
     if "ALL" in categories_to_delete:
-        # Delete everything except users, roles, number_series, system_settings
-        PROTECTED = {"users", "roles", "number_series", "system_settings"}
+        # Delete everything except protected collections (registry: users, roles, number_series, system_settings)
         db_colls = await db.list_collection_names()
         for coll in db_colls:
             if coll in PROTECTED or coll.startswith("system."):
@@ -506,7 +460,7 @@ async def delete_data(
                 continue
             for coll_name in CATEGORIES[cat_id]["collections"]:
                 # Never delete protected collections
-                if coll_name in {"users", "roles", "system_settings"}:
+                if coll_name in PROTECTED:
                     continue
                 res = await db[coll_name].delete_many({})
                 results[coll_name] = res.deleted_count

@@ -38,75 +38,52 @@ async def suggest_items(query: str, limit: int = 8, outlet_id: Optional[str] = N
     item_ids = [it["id"] for it in items]
 
     # ---------------- Phase 9C: last GR vendor + price hint ----------------
-    # Collection list lookup is potentially expensive — fetch once.
-    try:
-        coll_names = await db.list_collection_names()
-    except Exception:  # noqa: BLE001
-        coll_names = []
-    has_gr = "goods_receipts" in coll_names
-
     last_gr_by_item: dict[str, dict] = {}
-    if has_gr:
+    try:
+        gr_match: dict = {
+            "deleted_at": None,
+            "status": "posted",
+            "lines.item_id": {"$in": item_ids},
+        }
+        if outlet_id:
+            gr_match["outlet_id"] = outlet_id
+        pipeline = [
+            {"$match": gr_match},
+            {"$unwind": "$lines"},
+            {"$match": {"lines.item_id": {"$in": item_ids}}},
+            {"$sort": {"receive_date": -1, "created_at": -1}},
+            {"$group": {
+                "_id": "$lines.item_id",
+                "vendor_id": {"$first": "$vendor_id"},
+                "unit_cost": {"$first": "$lines.unit_cost"},
+                "qty": {"$first": "$lines.qty_received"},
+                "received_date": {"$first": "$receive_date"},
+                "po_id": {"$first": "$po_id"},
+            }},
+        ]
+        async for row in db.goods_receipts.aggregate(pipeline):
+            last_gr_by_item[row["_id"]] = row
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"Last-GR aggregation failed: {e}")
+
+    # Item tanpa GR posted: harga vendor terakhir dari domain vendor item (PO/GR/manual) — fungsi baca resmi,
+    # satu panggilan untuk semua item (dulu membaca koleksi `item_price_history` yang tidak pernah ditulis).
+    no_gr_item_ids = [it["id"] for it in items if it["id"] not in last_gr_by_item]
+    vendor_price_by_item: dict[str, dict] = {}
+    if no_gr_item_ids:
         try:
-            gr_match: dict = {
-                "deleted_at": None,
-                "status": "posted",
-                "lines.item_id": {"$in": item_ids},
-            }
-            if outlet_id:
-                gr_match["outlet_id"] = outlet_id
-            pipeline = [
-                {"$match": gr_match},
-                {"$unwind": "$lines"},
-                {"$match": {"lines.item_id": {"$in": item_ids}}},
-                {"$sort": {"receive_date": -1, "created_at": -1}},
-                {"$group": {
-                    "_id": "$lines.item_id",
-                    "vendor_id": {"$first": "$vendor_id"},
-                    "unit_cost": {"$first": "$lines.unit_cost"},
-                    "qty": {"$first": "$lines.qty_received"},
-                    "received_date": {"$first": "$receive_date"},
-                    "po_id": {"$first": "$po_id"},
-                }},
-            ]
-            async for row in db.goods_receipts.aggregate(pipeline):
-                last_gr_by_item[row["_id"]] = row
+            from services import vendor_item_service
+            vendor_price_by_item = await vendor_item_service.latest_prices(no_gr_item_ids)
         except Exception as e:  # noqa: BLE001
-            logger.warning(f"Last-GR aggregation failed: {e}")
+            logger.warning(f"Vendor item price lookup failed: {e}")
 
     # Resolve vendor names in 1 batch
-    vendor_ids = sorted({r.get("vendor_id") for r in last_gr_by_item.values() if r.get("vendor_id")})
+    vendor_ids = sorted({r.get("vendor_id") for r in (*last_gr_by_item.values(), *vendor_price_by_item.values())
+                         if r.get("vendor_id")})
     vendor_name_by_id: dict[str, str] = {}
     if vendor_ids:
-        async for v in db.vendors.find({"id": {"$in": list(vendor_ids)}}, {"id": 1, "name": 1}):
+        async for v in db.vendors.find({"id": {"$in": vendor_ids}}, {"id": 1, "name": 1}):
             vendor_name_by_id[v["id"]] = v.get("name", "")
-
-    # Fallback: item_price_history (legacy)
-    has_iph = "item_price_history" in coll_names
-
-    # B7 fix: pre-fetch item_price_history for items without GR hit (was N+1 find_one per item)
-    no_gr_item_ids = [it["id"] for it in items if it["id"] not in last_gr_by_item]
-    iph_fallback: dict[str, dict] = {}
-    if has_iph and no_gr_item_ids:
-        try:
-            # Aggregate latest price per item
-            iph_pipeline = [
-                {"$match": {"item_id": {"$in": no_gr_item_ids}}},
-                {"$sort": {"valid_from": -1}},
-                {"$group": {"_id": "$item_id", "price": {"$first": "$price"},
-                            "vendor_id": {"$first": "$vendor_id"},
-                            "valid_from": {"$first": "$valid_from"}}},
-            ]
-            async for row in db.item_price_history.aggregate(iph_pipeline):
-                iph_fallback[row["_id"]] = row
-            # Batch-load any new vendor names not yet in vendor_name_by_id
-            new_vendor_ids = [r["vendor_id"] for r in iph_fallback.values()
-                              if r.get("vendor_id") and r["vendor_id"] not in vendor_name_by_id]
-            if new_vendor_ids:
-                async for v in db.vendors.find({"id": {"$in": new_vendor_ids}}, {"id": 1, "name": 1}):
-                    vendor_name_by_id[v["id"]] = v.get("name", "")
-        except Exception:  # noqa: BLE001
-            pass
 
     results = []
     from datetime import datetime, timezone
@@ -134,17 +111,13 @@ async def suggest_items(query: str, limit: int = 8, outlet_id: Optional[str] = N
                 except Exception:  # noqa: BLE001
                     pass
 
-        # Legacy fallback for items with no GR yet — use pre-fetched iph_fallback map
-        if last_price is None and has_iph:
-            try:
-                ph = iph_fallback.get(it["id"])
-                if ph:
-                    last_price = ph.get("price")
-                    last_vendor_id = ph.get("vendor_id")
-                    last_vendor_name = vendor_name_by_id.get(last_vendor_id) if last_vendor_id else None
-                    last_purchase_date = ph.get("valid_from")
-            except Exception:  # noqa: BLE001
-                pass
+        # Belum ada GR posted → harga vendor terakhir (vendor_item_service.latest_prices)
+        vp = vendor_price_by_item.get(it["id"]) if last_price is None else None
+        if vp:
+            last_price = vp.get("price")
+            last_vendor_id = vp.get("vendor_id")
+            last_vendor_name = vendor_name_by_id.get(last_vendor_id) if last_vendor_id else None
+            last_purchase_date = vp.get("valid_from")
 
         results.append({
             "id": it["id"], "code": it.get("code"),

@@ -15,7 +15,7 @@ async def ar_aging() -> dict:
     bucket_items: dict[str, list] = {k: [] for k in buckets}
     total_outstanding = 0.0
 
-    async for inv in db.ar_invoices.find({"status": {"$nin": ["paid", "cancelled"]}, "deleted_at": None}):
+    async for inv in db.ar_invoices.find({"status": {"$nin": ["paid", "cancelled", "credited"]}, "deleted_at": None}):
         outstanding = float(inv.get("outstanding", 0))
         if outstanding <= 0:
             continue
@@ -67,7 +67,7 @@ async def aging_report(as_of: Optional[str] = None, customer_id: Optional[str] =
     total_outstanding = 0.0
     by_customer: dict[str, dict] = {}
 
-    q: dict = {"status": {"$nin": ["paid", "cancelled"]}, "deleted_at": None}
+    q: dict = {"status": {"$nin": ["paid", "cancelled", "credited"]}, "deleted_at": None}
     if customer_id:
         q["customer_id"] = customer_id
 

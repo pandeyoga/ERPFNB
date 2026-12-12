@@ -4,7 +4,7 @@ import { LayoutDashboard, Boxes, Package } from "lucide-react";
 
 export const inventoryNav = {
   id: "inventory",
-  name: "Inventory Portal",
+  name: "Persediaan",
   sections: [
     {
       id: "dashboard",

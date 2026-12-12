@@ -67,6 +67,52 @@ BODY_HINTS: dict[str, str] = {
     "POST /api/inventory/transfers": (
         '{"from_outlet_id": "", "to_outlet_id": "", "transfer_date": "YYYY-MM-DD", "notes": "",'
         ' "lines": [{"item_id": "", "qty": 0}]}'),
+    # ---- Kas & Bank ----
+    "POST /api/finance/cash-bank/vouchers": (
+        '{"direction": "in|out", "account_id": "<id rekening Kas & Bank>", "date": "YYYY-MM-DD", "counterparty": "",'
+        ' "description": "", "lines": [{"coa_id": "<akun lawan>", "amount": 0, "memo": "", "outlet_id": null}],'
+        ' "attachment_ids": [], "source": {"type": "reimbursement", "id": "<opsional>"}} — kas/kas kecil → BKM/BKK,'
+        ' bank/e-wallet → BBM/BBK; nominal > ambang perlu Finance Manager.'),
+    "POST /api/finance/cash-bank/transfers": (
+        '{"from_account_id": "", "to_account_id": "", "amount": 0, "fee": 0, "date": "YYYY-MM-DD",'
+        ' "description": "", "reference": ""}'),
+    "POST /api/finance/cash-bank/vouchers/{vid}/approve": '{"note": "<opsional>"}',
+    "POST /api/finance/cash-bank/vouchers/{vid}/reject": '{"reason": "<wajib>"}',
+    "POST /api/finance/cash-bank/vouchers/{vid}/void": '{"reason": "<wajib>"} — yang sudah terposting dibalik dengan jurnal pembalik',
+    "POST /api/finance/cash-bank/transfers/{tid}/approve": '{"note": "<opsional>"}',
+    "POST /api/finance/cash-bank/transfers/{tid}/reject": '{"reason": "<wajib>"}',
+    "POST /api/finance/cash-bank/transfers/{tid}/void": '{"reason": "<wajib>"} — yang sudah terposting dibalik dengan jurnal pembalik',
+    "PUT /api/finance/gl-mapping": (
+        '{"mapping": {"<kunci mis. cash_on_hand / output_vat>": "<coa_id akun postable>"}} — lihat GET /api/finance/gl-mapping'
+        ' untuk daftar kunci & jenis akun yang diterima'),
+    # ---- Nota & Refund (F3c) ----
+    "POST /api/finance/credit-notes": (
+        '{"kind": "ar_credit_note|ap_debit_note|sales_refund", "reason": "<wajib>", "date": "YYYY-MM-DD",'
+        ' "settlement": "offset|refund", "amount": 0, "refund_account_id": "<rekening Kas & Bank, wajib bila refund>",'
+        ' "invoice_id": "<ar_credit_note>", "ap_id": "<ap_debit_note>", "lines": [{"line_index": 0, "qty": 0}],'
+        ' "outlet_id": "<sales_refund>", "daily_sales_id": "<opsional>", "tax_amount": 0, "post_now": false}'
+        ' — cari dokumen sumber lewat GET /api/finance/credit-notes/sources?kind=…; debit note dengan lines = retur'
+        ' barang (nominal dihitung dari GR), tanpa lines = koreksi harga (isi amount).'),
+    "POST /api/finance/credit-notes/{nid}/approve": '{"note": "<opsional>"}',
+    "POST /api/finance/credit-notes/{nid}/reject": '{"reason": "<wajib>"}',
+    "POST /api/finance/credit-notes/{nid}/void": '{"reason": "<wajib>"} — yang terposting dibalik jurnalnya, saldo & stok dikembalikan',
+    # ---- Jurnal berulang & aturan rekonsiliasi (F3d) ----
+    "POST /api/finance/recurring-journals": (
+        '{"name": "Sewa toko", "description": "", "lines": [{"coa_id": "<beban>", "dr": 0, "cr": 0, "memo": ""},'
+        ' {"coa_id": "<kas/hutang/prabayar>", "dr": 0, "cr": 0}], "frequency": "monthly|quarterly|yearly",'
+        ' "day": 1, "start_date": "YYYY-MM-DD", "end_date": null, "max_runs": null, "outlet_id": null,'
+        ' "auto_reverse": false} — day 0 = akhir bulan; diposting otomatis atas nama pembuat'),
+    "PATCH /api/finance/recurring-journals/{tid}": '{"name": "", "lines": [...], "day": 1, "end_date": null} — field yang diubah saja',
+    "POST /api/finance/bank-recon/rules": (
+        '{"name": "Biaya administrasi", "keywords": "biaya adm|adm bank", "direction": "out|in|any",'
+        ' "coa_id": "<akun lawan>", "bank_account_id": null, "min_amount": null, "max_amount": null, "memo": "",'
+        ' "priority": 100}'),
+    "PATCH /api/finance/bank-recon/rules/{rule_id}": '{"active": false} atau field aturan lain yang diubah',
+    "POST /api/finance/bank-recon/sessions/{session_id}/apply-rules": '{"dry_run": true} — false = buat jurnal & cocokkan',
+    "POST /api/finance/gl-mapping/autofill": '{"apply": true} — false = pratinjau saja',
+    "POST /api/finance/cash-bank/accounts": (
+        '{"code": "", "name": "", "type": "bank|cash|petty_cash|ewallet", "bank": "", "account_number": "",'
+        ' "account_holder": "", "gl_account_id": "<akun aset>", "outlet_id": null, "currency": "IDR"}'),
     # ---- HR ----
     "POST /api/hr/leaves": (
         '{"employee_id": "", "leave_type": "annual|sick|unpaid|…", "start_date": "YYYY-MM-DD", "end_date":'

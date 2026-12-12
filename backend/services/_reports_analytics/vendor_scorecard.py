@@ -9,6 +9,7 @@ from core.db import get_db
 async def vendor_scorecard(
     *,
     vendor_id: Optional[str] = None,
+    vendor_ids: Optional[list[str]] = None,
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
     top: int = 20,
@@ -26,7 +27,8 @@ async def vendor_scorecard(
       - late_delivery_count
 
     If vendor_id given → returns single vendor detail with per-PO breakdown.
-    Else → returns list ranked by total_spend.
+    Else → returns list ranked by total_spend (limited to `vendor_ids` when given — batch lookup for other
+    modules, e.g. AI vendor recommendation; pass top=len(vendor_ids)).
     """
     db = get_db()
 
@@ -42,6 +44,8 @@ async def vendor_scorecard(
         po_match["order_date"] = date_filter
     if vendor_id:
         po_match["vendor_id"] = vendor_id
+    elif vendor_ids is not None:
+        po_match["vendor_id"] = {"$in": list(vendor_ids)}
 
     # Load all relevant POs
     pos: list[dict] = []

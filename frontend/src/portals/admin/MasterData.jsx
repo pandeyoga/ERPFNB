@@ -19,6 +19,8 @@ import DataTable from "@/components/shared/DataTable";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { confirmDialog } from "@/components/shared/confirmDialog";
+import { useAuth } from "@/lib/auth";
+import { permitted } from "@/lib/portalGate";
 
 import { fetchAll } from "@/lib/api";
 import { fmtRp } from "@/lib/format";
@@ -56,7 +58,7 @@ const SCHEMA = {
     columns: ["code", "name", "phone", "default_payment_terms_days", "active"],
   },
   employees: {
-    label: "Employees", singular: "Employee", uniq: "code", nameField: "full_name",
+    label: "Karyawan", singular: "Karyawan", uniq: "code", nameField: "full_name",
     fields: [
       { key: "code", label: "Kode", required: true },
       { key: "full_name", label: "Nama Lengkap", required: true },
@@ -201,8 +203,13 @@ const ENTITY_TABS = [
  *  - Satu <h1> lewat PageHeader ("Master Data") dengan aksi utama "Tambah <entitas>".
  *  - `tabs`: baris tab entitas dari MasterDataHub (dirender tepat di bawah header).
  *    Tanpa `tabs` dan tanpa `hideEntityTabs`, halaman merender tab entitasnya sendiri. */
-export default function MasterData({ hideEntityTabs = false, tabs = null } = {}) {
-  const { entity } = useParams();
+export default function MasterData({ hideEntityTabs = false, tabs = null, entity: entityProp, title = "Master Data", subtitle } = {}) {
+  const params = useParams();
+  // `entity` lewat prop: halaman modul yang memakai satu entitas (mis. SDM › Karyawan di /hr/employees).
+  const entity = entityProp || params.entity;
+  const { user } = useAuth();
+  // Tombol tulis hanya bila API tulis akan lolos (backend routers/master.py::_guard_write).
+  const canWrite = permitted(user, "admin.master_data.manage") || (entity === "employees" && permitted(user, "hr.write"));
   const navigate = useNavigate();
   const schema = SCHEMA[entity];
 
@@ -253,11 +260,11 @@ export default function MasterData({ hideEntityTabs = false, tabs = null } = {})
   const header = (
     <PageHeader
       icon={Package}
-      title="Master Data"
-      subtitle={schema
+      title={title}
+      subtitle={subtitle || (schema
         ? `${schema.label} — data master yang dipakai di seluruh modul ERP.`
-        : "Kelola semua data master dalam satu tempat."}
-      actions={schema && (
+        : "Kelola semua data master dalam satu tempat.")}
+      actions={schema && canWrite && (
         <Button onClick={() => setEditing({ ...defaultsFor(schema) })} data-testid="master-new">
           <Plus /> Tambah {schema.singular}
         </Button>
@@ -325,7 +332,7 @@ export default function MasterData({ hideEntityTabs = false, tabs = null } = {})
               {entity === "employees" && <div className="sm:col-span-2 pt-2"><SalaryReadOnly summary={row.salary_summary} /></div>}
             </div>
           )}
-          rowAction={(row) => {
+          rowAction={canWrite ? (row) => {
             const name = row[schema.nameField] || row.code;
             return (
               <div className="flex items-center gap-1 justify-end">
@@ -342,7 +349,7 @@ export default function MasterData({ hideEntityTabs = false, tabs = null } = {})
                 </Button>
               </div>
             );
-          }}
+          } : undefined}
           rowTestIdPrefix="master-row"
         />
         {totalPages > 1 && (

@@ -53,7 +53,8 @@ python3 scripts/audit_ui_ia.py         # OK
 
 Audit ukuran runtime (opsional, butuh app berjalan): `scripts/ui_metrics/README.md`.
 CI (`.github/workflows/ci.yml`) menjalankan audit di atas, tes backend offline (daftar di bagian AI + `test_scheduler_lock.py`)
-dan build frontend tiap push/PR. Tes baru yang tanpa jaringan/DB → tambahkan ke daftar CI.
+dan build frontend tiap push/PR, plus uji `deploy/install.sh` ujung-ke-ujung (`.github/scripts/deploy-e2e.sh`).
+Tes baru yang tanpa jaringan/DB → tambahkan ke daftar CI.
 
 ## AI (Asisten AI — `docs/ai/AGENTIC_AI_PLAN_2026-11-25.md`)
 
@@ -86,13 +87,25 @@ dan build frontend tiap push/PR. Tes baru yang tanpa jaringan/DB → tambahkan k
   tests/test_ai_finance.py tests/test_ai_purchasing_audit.py tests/test_menu_recipe.py tests/test_ai_steward.py
   tests/test_ai_knowledge.py tests/test_ai_automations.py tests/test_ai_quality.py tests/test_ai_action_coverage.py
   tests/test_ai_reconcile.py tests/test_ai_auditor_more.py tests/test_ai_domain.py tests/test_smart_import_records.py
-  tests/test_scheduler_lock.py`
-  (tanpa jaringan).
+  tests/test_scheduler_lock.py tests/test_seed_production.py tests/test_home.py tests/test_self_service.py
+  tests/test_cash_bank.py tests/test_gl_mapping_admin.py tests/test_credit_notes.py tests/test_recurring_recon_rules.py
+  tests/test_collection_registry.py tests/test_contract_approvals_anomaly.py tests/test_contract_domain_reads.py
+  tests/test_contract_vendor_pricing.py tests/test_contract_cms_schedule.py tests/test_schema_diagnose.py` (tanpa jaringan).
 
 ## Backend
 
 - Konfigurasi dari `backend/.env` (template lokal: `backend/env.local.example`). Jangan commit secret.
 - Tes: `cd backend && python -m pytest -q tests/<file>`.
+- **Data (audit skema `docs/audit/AUDIT_DATA_SCHEMA_2026-12-11.md`)** — MongoDB tidak error untuk koleksi/field yang
+  salah (hasilnya kosong), jadi:
+  - Koleksi baru wajib didaftarkan di `core/collections.py` (domain, kategori Data Management, `owners`). Di tes,
+    `get_db()` menolak nama tak terdaftar; `tests/test_collection_registry.py` memeriksa seluruh kode.
+  - Satu angka, satu fungsi: baca data domain lain lewat fungsi modul pemiliknya (mis. antrean persetujuan
+    `services/_approval/`, anomali `services/_anomaly/queries.py`, order KDO/BDO `kdo_bdo_service`), bukan query sendiri.
+    Akses lintas domain lama tercatat di `tests/collection_access_baseline.json` — hanya boleh berkurang.
+  - Tes kontrak: buat data lewat fungsi produsen yang asli, lalu pastikan konsumen menampilkannya. Jangan menyisipkan
+    dokumen fixture berbentuk sesuai asumsi konsumen, dan jangan cukup mengecek "status 200".
+  - Diagnosa data produksi (baca-saja, tanpa isi data): `backend/scripts/schema_diagnose.py`.
 - Izin baru: kode di `core/perms_catalog.py` → otomatis masuk layar Peran (`core/perms_registry.py`: label portal/modul,
   `LABEL_OVERRIDES`); default untuk peran bawaan lewat `GRANTS` di `services/rbac_sync.py` (`DESIGN_SYSTEM.md` §10.11).
 - Harga sourcing (acuan per wilayah & periode, penawaran supplier, skor): `services/sourcing_service.py`.

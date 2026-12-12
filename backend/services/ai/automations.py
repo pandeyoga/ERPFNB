@@ -260,7 +260,7 @@ async def _run_agent(a: dict, user: dict) -> tuple[bool, str, Optional[str]]:
 async def _deliver(a: dict, user: dict, text: str, session_id: Optional[str], run_id: Optional[str]) -> list[str]:
     from services import notification_service
     sent = []
-    link = f"/ai?session={session_id}" if session_id else "/ai/automations"
+    link = f"/erp?session={session_id}" if session_id else "/ai/automations"
     if "app" in a["channels"]:
         await notification_service.push(user_id=user["id"], type="ai_automation", title=f"Otomasi: {a['name']}",
                                         body=text[:500], link=link, source_type="ai_automation", source_id=a["id"])

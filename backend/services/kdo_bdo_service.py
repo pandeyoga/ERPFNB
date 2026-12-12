@@ -6,6 +6,11 @@ Thin wrapper around `procurement_service.create_pr` that:
 - Provides helpers: list_kdo_bdo (filtered to source), favorite items per outlet.
 - New items not in market list are auto-created as pending_review.
 
+Kepemilikan data (audit skema 11 Des 2026, AK1/AK5): order KDO/BDO/FDO disimpan di `purchase_requests` dengan
+`source` = kdo/bdo/fdo — BUKAN di `kdo_bdo_orders` (koleksi seed lama, dimigrasi oleh
+`data_migrations.kdo_bdo_orders_to_purchase_requests`). Modul lain (laporan, dataset AI, drilldown) membaca lewat
+fungsi baca resmi di sini: `iter_orders` / `count_orders` / `storage_filter`, bukan query sendiri.
+
 Favorites are computed dynamically from the last 30 days of KDO/BDO/FDO submissions
 for the outlet (most-frequent items, latest unit cost, latest unit) so that
 repeat-orders can be one-tap on the mobile form.
@@ -13,11 +18,80 @@ repeat-orders can be one-tap on the mobile form.
 FDO = Floor Daily Order (for floor/service staff).
 """
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import AsyncIterator, Iterable, Optional
 
 from core.db import get_db, serialize
 from core.exceptions import ForbiddenError, ValidationError
 from services import procurement_service
+
+KINDS: tuple[str, ...] = ("kdo", "bdo", "fdo")
+STORAGE = "purchase_requests"  # order KDO/BDO/FDO = purchase request dengan field `source`
+_SORT = [("request_date", -1), ("created_at", -1)]
+
+
+def storage_filter(kinds: Optional[Iterable[str]] = None) -> dict:
+    """Filter dasar dokumen order KDO/BDO/FDO di `STORAGE` (dipakai juga oleh dataset AI `kitchen_orders`)."""
+    ks = _kinds(kinds)
+    return {"deleted_at": None, "source": ks[0] if len(ks) == 1 else {"$in": list(ks)}}
+
+
+def _kinds(kinds: Optional[Iterable[str]]) -> tuple[str, ...]:
+    ks = tuple(KINDS if kinds is None else kinds)
+    if not ks or any(k not in KINDS for k in ks):
+        raise ValidationError("kind harus kdo, bdo, atau fdo")
+    return ks
+
+
+def _order_query(*, kinds: Optional[Iterable[str]] = None, outlet_ids: Optional[list[str]] = None,
+                 status: Optional[str] = None, date_from: Optional[str] = None,
+                 date_to: Optional[str] = None) -> dict:
+    q = storage_filter(kinds)
+    if outlet_ids is not None:  # CTL-12: [] means "no outlets", not "all outlets"
+        q["outlet_id"] = {"$in": list(outlet_ids)}
+    if status:
+        q["status"] = status
+    if date_from:
+        q.setdefault("request_date", {})["$gte"] = date_from
+    if date_to:
+        q.setdefault("request_date", {})["$lte"] = date_to
+    return q
+
+
+def normalize(doc: dict) -> dict:
+    """Baris order baku untuk konsumen (laporan, ekspor): penyetuju diambil dari `approval_chain` mesin persetujuan."""
+    lines = doc.get("lines") or []
+    approved = [c for c in (doc.get("approval_chain") or []) if c.get("action") == "approved"]
+    last = approved[-1] if approved else {}
+    return {
+        "id": doc.get("id"), "doc_no": doc.get("doc_no"), "kind": doc.get("source"),
+        "outlet_id": doc.get("outlet_id"), "brand_id": doc.get("brand_id"),
+        "request_date": doc.get("request_date"), "needed_by": doc.get("needed_by"),
+        "status": doc.get("status"), "legacy_status": doc.get("legacy_status"),
+        "requester_user_id": doc.get("requester_user_id"), "notes": doc.get("notes"),
+        "lines": lines, "items_count": len(lines),
+        "est_total": round(sum(float(ln.get("qty") or 0) * float(ln.get("unit_cost") or ln.get("est_cost") or 0)
+                               for ln in lines), 2),
+        "approved_by": doc.get("approved_by") or last.get("approver_id"),
+        "approved_at": doc.get("approved_at") or last.get("at"),
+        "created_at": doc.get("created_at"),
+    }
+
+
+async def iter_orders(*, kinds: Optional[Iterable[str]] = None, outlet_ids: Optional[list[str]] = None,
+                      status: Optional[str] = None, date_from: Optional[str] = None,
+                      date_to: Optional[str] = None) -> AsyncIterator[dict]:
+    """Fungsi baca resmi order KDO/BDO/FDO (terbaru dulu) → baris `normalize`. outlet_ids None = semua toko,
+    [] = tidak ada toko (CTL-12)."""
+    q = _order_query(kinds=kinds, outlet_ids=outlet_ids, status=status, date_from=date_from, date_to=date_to)
+    async for d in get_db()[STORAGE].find(q).sort(_SORT):
+        yield normalize(d)
+
+
+async def count_orders(*, kinds: Optional[Iterable[str]] = None, outlet_ids: Optional[list[str]] = None,
+                       status: Optional[str] = None, date_from: Optional[str] = None,
+                       date_to: Optional[str] = None) -> int:
+    q = _order_query(kinds=kinds, outlet_ids=outlet_ids, status=status, date_from=date_from, date_to=date_to)
+    return await get_db()[STORAGE].count_documents(q)
 
 
 async def list_kdo_bdo(
@@ -28,26 +102,15 @@ async def list_kdo_bdo(
     page: int = 1, per_page: int = 20,
 ):
     db = get_db()
-    if kind not in ("kdo", "bdo", "fdo"):
-        raise ValidationError("kind harus kdo, bdo, atau fdo")
-    q: dict = {"deleted_at": None, "source": kind}
-    if outlet_ids is not None:  # CTL-12: [] means "no outlets", not "all outlets"
-        q["outlet_id"] = {"$in": outlet_ids}
-    if status:
-        q["status"] = status
-    if date_from:
-        q.setdefault("request_date", {})["$gte"] = date_from
-    if date_to:
-        q.setdefault("request_date", {})["$lte"] = date_to
+    q = _order_query(kinds=[kind], outlet_ids=outlet_ids, status=status, date_from=date_from, date_to=date_to)
     skip = max(0, (page - 1) * per_page)
-    items = await db.purchase_requests.find(q).sort([("request_date", -1), ("created_at", -1)]).skip(skip).limit(per_page).to_list(per_page)
-    total = await db.purchase_requests.count_documents(q)
+    items = await db[STORAGE].find(q).sort(_SORT).skip(skip).limit(per_page).to_list(per_page)
+    total = await db[STORAGE].count_documents(q)
     return [serialize(d) for d in items], {"page": page, "per_page": per_page, "total": total}
 
 
 async def create(payload: dict, *, kind: str, user: dict) -> dict:
-    if kind not in ("kdo", "bdo", "fdo"):
-        raise ValidationError("kind harus kdo, bdo, atau fdo")
+    _kinds([kind])
     outlet_id = payload.get("outlet_id")
     if not outlet_id:
         raise ValidationError("outlet_id wajib", field="outlet_id")
@@ -157,20 +220,13 @@ async def _enrich_lines_with_market_list(lines: list[dict], *, user: dict, outle
             # Notify admin/master_data managers about new pending item
             try:
                 from services import notification_service
-                # B4 fix: batch-load mgmt_roles + users once (was N+1 inside loop)
-                mgmt_roles = await db.roles.find({
-                    "$or": [
-                        {"permissions": "*"},
-                        {"permissions": "admin.master_data.manage"},
-                        {"permissions": "inventory.market_list.manage"},
-                    ]
-                }).to_list(50)
-                role_ids = [r["id"] for r in mgmt_roles]
-                if role_ids:
-                    mgmt_users = await db.users.find(
-                        {"role_ids": {"$in": role_ids}, "active": True},
-                    ).limit(10).to_list(10)
-                    for u in mgmt_users:
+                from core.security import users_with_any_perm
+                # Penerima lewat fungsi resmi (izin dari peran, pengguna `status: active`). Dulu memfilter
+                # `users.active: True` — field yang tidak dimiliki pengguna, jadi notifikasi tidak sampai (audit B13).
+                mgmt_users = await users_with_any_perm(
+                    ["admin.master_data.manage", "inventory.market_list.manage"], projection={"_id": 0, "id": 1})
+                if mgmt_users:
+                    for u in mgmt_users[:10]:
                         await notification_service.push(
                             user_id=u["id"],
                             type="market_list_pending",
@@ -190,14 +246,11 @@ async def _enrich_lines_with_market_list(lines: list[dict], *, user: dict, outle
 
 async def favorites(*, outlet_id: str, kind: str, limit: int = 12) -> list[dict]:
     """Compute the most-frequent items used in this outlet's KDO/BDO/FDO PRs in the last 30 days."""
-    if kind not in ("kdo", "bdo", "fdo"):
-        raise ValidationError("kind harus kdo, bdo, atau fdo")
     db = get_db()
     cutoff = (datetime.now(timezone.utc) - timedelta(days=30)).strftime("%Y-%m-%d")
-    cursor = db.purchase_requests.find({
-        "outlet_id": outlet_id, "source": kind, "deleted_at": None,
-        "request_date": {"$gte": cutoff},
-    }).sort("request_date", -1).limit(200)
+    cursor = db[STORAGE].find(
+        _order_query(kinds=[kind], outlet_ids=[outlet_id], date_from=cutoff),
+    ).sort("request_date", -1).limit(200)
 
     counts: dict[str, dict] = {}
     async for pr in cursor:

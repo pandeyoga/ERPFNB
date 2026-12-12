@@ -198,20 +198,33 @@ async def post_manual_journal(payload: dict, *, user: dict) -> dict:
                                         "updated_at": datetime.now(timezone.utc).isoformat()},
                                "$setOnInsert": {"id": str(uuid.uuid4()), "hit_count": 0,
                                                 "created_at": datetime.now(timezone.utc).isoformat()}}, upsert=True)
+    if payload.get("auto_reverse"):
+        # Jurnal pembalik otomatis (accrual/estimasi): dibalik tanggal 1 periode berikut (audit 30 Nov F3).
+        y, m = int(entry_date[:4]), int(entry_date[5:7])
+        nxt = f"{y + (m == 12):04d}-{(m % 12) + 1:02d}-01"
+        rev = await reverse_journal(je["id"], user=user, reason="Auto-reverse (jurnal pembalik otomatis)", entry_date=nxt)
+        await db.journal_entries.update_one({"id": je["id"]}, {"$set": {"auto_reverse": True}})
+        je.update({"auto_reverse": True, "reversed": True, "reversal_je_id": rev["id"], "reversal_doc_no": rev.get("doc_no")})
     return serialize(je)
 
 
-async def reverse_journal(je_id: str, *, user: dict, reason: str = "") -> dict:
-    """Create reversing journal entry."""
+async def reverse_journal(je_id: str, *, user: dict, reason: str = "", allow_sources: tuple = (),
+                          entry_date: Optional[str] = None) -> dict:
+    """Create reversing journal entry.
+
+    Bawaan hanya JE manual (dokumen sumber lain dibatalkan lewat modulnya). `allow_sources` dipakai modul pemilik
+    dokumen (mis. Kas & Bank: cash_voucher/fund_transfer). `entry_date` = tanggal jurnal pembalik (auto-reverse:
+    tanggal 1 periode berikut); bawaan hari ini."""
     db = get_db()
     original = await db.journal_entries.find_one({"id": je_id, "deleted_at": None})
     if not original:
         raise NotFoundError("Journal entry tidak ditemukan")
     if original.get("reversed"):
         raise ConflictError("JE sudah pernah di-reverse")
-    if original.get("source_type") not in ("manual", None):
+    if original.get("source_type") not in ("manual", None, *allow_sources):
         raise ValidationError("Hanya manual JE yang bisa di-reverse")
-    entry_date = _biz_today()
+    from services._journal._common import normalize_entry_date
+    entry_date = normalize_entry_date(entry_date) if entry_date else _biz_today()
     period = entry_date[:7]
     await assert_period_unlocked(period, action="reversal")
     reversed_lines = []

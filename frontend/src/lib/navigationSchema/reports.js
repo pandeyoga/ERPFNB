@@ -4,7 +4,7 @@ import { FileSpreadsheet } from "lucide-react";
 
 export const reportsNav = {
   id: "reports",
-  name: "Report Center",
+  name: "Laporan",
   sections: [
     {
       id: "catalog",

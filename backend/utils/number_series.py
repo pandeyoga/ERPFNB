@@ -52,6 +52,18 @@ DEDICATED_SERIES = [
     {"code": "PAYR", "prefix": "PAYR", "format": "PAYR-{YY}{MM}-{0000}", "padding": 4, "reset": "monthly"},
     {"code": "UP", "prefix": "UP", "format": "UP-{YY}{MM}-{0000}", "padding": 4, "reset": "monthly"},
     {"code": "LR", "prefix": "LR", "format": "LR-{YYYY}-{0000}", "padding": 4, "reset": "yearly"},
+    {"code": "RB", "prefix": "RB", "format": "RB-{YY}{MM}-{0000}", "padding": 4, "reset": "monthly"},   # reimburse
+    {"code": "OT", "prefix": "OT", "format": "OT-{YY}{MM}-{0000}", "padding": 4, "reset": "monthly"},   # lembur
+    # Kas & Bank (audit 30 Nov F3a, K6): voucher kas/bank & pemindahan dana
+    {"code": "BKM", "prefix": "BKM", "format": "BKM-{YY}{MM}-{0000}", "padding": 4, "reset": "monthly"},
+    {"code": "BKK", "prefix": "BKK", "format": "BKK-{YY}{MM}-{0000}", "padding": 4, "reset": "monthly"},
+    {"code": "BBM", "prefix": "BBM", "format": "BBM-{YY}{MM}-{0000}", "padding": 4, "reset": "monthly"},
+    {"code": "BBK", "prefix": "BBK", "format": "BBK-{YY}{MM}-{0000}", "padding": 4, "reset": "monthly"},
+    {"code": "TRF", "prefix": "TRF", "format": "TRF-{YY}{MM}-{0000}", "padding": 4, "reset": "monthly"},
+    # Nota & refund (F3c): credit note AR, debit note/retur AP, refund penjualan toko
+    {"code": "CN", "prefix": "CN", "format": "CN-{YY}{MM}-{0000}", "padding": 4, "reset": "monthly"},
+    {"code": "DN", "prefix": "DN", "format": "DN-{YY}{MM}-{0000}", "padding": 4, "reset": "monthly"},
+    {"code": "RFD", "prefix": "RFD", "format": "RFD-{YY}{MM}-{0000}", "padding": 4, "reset": "monthly"},
 ]
 
 

@@ -69,3 +69,11 @@ export const formatCurrency = fmtRp;
 export const formatDateID = fmtDate;
 
 export { dayjs };
+
+/** Nilai item antrean persetujuan: uang (Rp) kecuali profil bersatuan non-uang (lembur = jam, cuti = hari;
+ *  `amount_label` dari backend routers/approvals.py). */
+const NON_MONEY_UNITS = { Jam: "jam", Hari: "hari" };
+export function fmtApprovalAmount(item) {
+  const unit = NON_MONEY_UNITS[item?.amount_label];
+  return unit ? `${Number(item.amount || 0).toLocaleString("id-ID")} ${unit}` : fmtRp(item?.amount || 0);
+}

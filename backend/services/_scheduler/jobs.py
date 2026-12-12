@@ -44,6 +44,14 @@ async def job_ai_inbox() -> None:
         logger.info("ai_inbox: %d email baru", n)
 
 
+async def job_recurring_journals() -> None:
+    """F3d: posting jurnal berulang yang jatuh tempo."""
+    from services.recurring_journal_service import run_due
+    res = await run_due()
+    if res.get("posted") or res.get("failed"):
+        logger.info("recurring_journals: %s", res)
+
+
 async def job_ai_retention() -> None:
     from services.ai.privacy import apply_retention
     res = await apply_retention()
@@ -194,7 +202,7 @@ async def job_cms_schedule_publish() -> dict:
     db = get_db()
     now = datetime.now(timezone.utc)
     out: dict = {}
-    for col in ("public_brands", "public_news", "public_menu_items", "public_outlets", "public_pages"):
+    for col in ("public_brands", "public_news", "public_menu_items", "public_outlets", "custom_pages"):
         pub = await db[col].update_many(
             {"status": "draft", "publish_at": {"$ne": None, "$lte": now}, "deleted_at": None},
             {"$set": {"status": "published", "updated_at": now}})

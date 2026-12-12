@@ -70,7 +70,14 @@ REPORT_TYPE_IDS = {rt["id"] for rt in REPORT_TYPES}
 # ──────────────────────────────────────────
 
 async def _build_owner_daily_digest() -> dict:
-    """Build owner daily digest payload."""
+    """Build owner daily digest payload.
+
+    Angka diambil dari fungsi baca resmi domain pemiliknya (satu angka, satu fungsi):
+    - Persetujuan tertunda = `approval_service.pending_count(None)` — GLOBAL, semua dokumen yang masih menunggu
+      persetujuan siapa pun. Penerima jadwal berupa alamat email/chat id/nomor WA (bukan pengguna ERP), jadi tidak ada
+      antrean per pengguna; untuk Owner/Super Admin angka ini sama dengan antreannya di Pusat Persetujuan.
+    - Anomali terbuka = `services._anomaly.queries.open_summary` (status open/acknowledged/investigating).
+    """
     db = get_db()
     from core.clock import today_local
     yesterday = (today_local() - timedelta(days=1)).isoformat()
@@ -88,12 +95,14 @@ async def _build_owner_daily_digest() -> dict:
     sales_agg = await db["daily_sales"].aggregate(sales_pipeline).to_list(None)
     total_sales = sum(s["total"] for s in sales_agg)
 
-    # Active anomalies
-    open_anomalies = await db["anomaly_events"].count_documents({"status": "open"})
-    severe_anomalies = await db["anomaly_events"].count_documents({"status": "open", "severity": "severe"})
+    # Anomali terbuka — fungsi resmi domain anomali
+    from services._anomaly.queries import open_summary
+    found = await open_summary(limit=0)
+    open_anomalies, severe_anomalies = found["count"], found["severe"]
 
-    # Pending approvals
-    pending = await db["approval_steps"].count_documents({"status": "pending"})
+    # Persetujuan tertunda — GLOBAL (penerima jadwal bukan pengguna ERP), lihat docstring
+    from services import approval_service
+    pending = await approval_service.pending_count(None)
 
     # Format outlet summary
     outlet_lines = []
@@ -124,7 +133,8 @@ async def _build_owner_daily_digest() -> dict:
         "subject": f"FnB ERP Daily Digest — {yesterday}",
         "text": text,
         "html": html,
-        "stats": {"total_sales": total_sales, "outlets": len(sales_agg), "anomalies": open_anomalies},
+        "stats": {"total_sales": total_sales, "outlets": len(sales_agg), "anomalies": open_anomalies,
+                  "severe_anomalies": severe_anomalies, "pending_approvals": pending},
     }
 
 
@@ -196,7 +206,7 @@ async def _build_finance_ap_aging_weekly() -> dict:
 <tr><td>61–90 hari</td><td>Rp {buckets['90']:,.0f}</td></tr>
 <tr><td>&gt;90 hari</td><td style='color:red'>Rp {buckets['120plus']:,.0f}</td></tr>
 </table>
-<p><a href='/finance/payments-hub?tab=ap-aging'>Buka FnB ERP Finance → AP Aging →</a></p>
+<p><a href='/finance/ap?tab=ap-aging'>Buka FnB ERP Finance → AP Aging →</a></p>
 </div>"""
     return {
         "subject": f"AP Aging Weekly — {today}",
@@ -230,8 +240,9 @@ async def _build_exec_weekly_performance() -> dict:
     change_pct = ((this_week_sales - last_week_sales) / last_week_sales * 100) if last_week_sales > 0 else 0
     direction = "▲" if change_pct >= 0 else "▼"
 
-    # Open anomalies
-    open_anomalies = await db["anomaly_events"].count_documents({"status": "open", "severity": "severe"})
+    # Anomali severe terbuka — fungsi resmi domain anomali
+    from services._anomaly.queries import open_summary
+    open_anomalies = (await open_summary(severity="severe", limit=0))["count"]
 
     text = (
         f"📊 *Executive Weekly — Pekan {week_start.strftime('%d %b')} – {today_dt.strftime('%d %b %Y')}*\n\n"

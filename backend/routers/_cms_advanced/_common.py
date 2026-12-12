@@ -31,6 +31,25 @@ def NOW():
     return datetime.now(timezone.utc)
 
 
+def parse_schedule_dt(value):
+    """publish_at/unpublish_at → datetime UTC (atau None).
+
+    Job publish terjadwal membandingkan dengan datetime; string ISO tidak pernah
+    cocok di MongoDB (perbandingan beda tipe), jadi simpan selalu sebagai datetime.
+    """
+    from core.exceptions import ValidationError
+    if value in (None, ""):
+        return None
+    if isinstance(value, datetime):
+        dt = value
+    else:
+        try:
+            dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        except ValueError:
+            raise ValidationError(f"Format tanggal tidak valid: {value!r}")
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
 async def create_version_snapshot(content_type, item_id, data, saved_by):
     """Create a version snapshot of a CMS item before it is updated."""
     db = get_db()

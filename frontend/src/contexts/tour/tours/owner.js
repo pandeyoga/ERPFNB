@@ -95,34 +95,6 @@ const ownerApprovalsTour = {
   ],
 };
 
-// ─── Owner Daily Briefing ─────────────────────────────────────────────────
-const ownerBriefingTour = {
-  name: "AI Daily Briefing",
-  description: "Ringkasan bisnis harian otomatis dengan AI analysis.",
-  steps: [
-    {
-      target: "[data-testid='daily-briefing-page']",
-      title: "Daily Briefing",
-      content: "**Ringkasan bisnis harian** yang di-generate AI setiap pagi. Mencakup: sales kemarin, anomali, pending approvals, dan rekomendasi tindakan.",
-      placement: "top",
-      disableBeacon: true,
-      variant: "hero",
-    },
-    {
-      target: "[data-testid='briefing-hero']",
-      title: "Isi Briefing",
-      content: "\u2022 **Sales Summary** — total sales per brand/outlet\n\u2022 **Key Highlights** — performa terbaik dan terburuk\n\u2022 **Anomali** — hal-hal yang perlu perhatian\n\u2022 **Approvals Pending** — yang harus diselesaikan hari ini",
-      placement: "bottom",
-    },
-    {
-      target: "[data-testid='briefing-text']",
-      title: "Delivery via Telegram",
-      content: "Briefing otomatis dikirim ke **Telegram** setiap jam 07.00 WIB. Konfigurasi di Admin > Integrations > Telegram.",
-      placement: "top",
-      variant: "tip",
-    },
-  ],
-};
 
 
 // ─── Owner Digest Settings ────────────────────────────────────────────
@@ -164,6 +136,5 @@ export {
   ownerHomeTour,
   ownerCashPositionTour,
   ownerApprovalsTour,
-  ownerBriefingTour,
   ownerDigestSettingsTour,
 };

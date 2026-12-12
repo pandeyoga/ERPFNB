@@ -72,7 +72,7 @@ async def collect_metrics() -> dict[str, Any]:
     collections_to_count = [
         "users", "roles", "audit_log", "notifications", "log_entries",
         "daily_sales", "purchase_requests", "purchase_orders", "goods_receipts",
-        "journal_entries", "journal_lines", "ap_ledgers",
+        "journal_entries", "ap_ledgers",
         "inventory_movements", "anomaly_events", "refresh_tokens",
     ]
     coll_counts: dict[str, int] = {}

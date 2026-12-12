@@ -33,60 +33,12 @@ ROUTERS = BACKEND / "routers"
 SERVICES = BACKEND / "services"
 SEEDS = BACKEND / "seed"
 
-# Koleksi kanonik FnB Group — daftar ini HARUS konsisten dengan ENGINEERING_GUARDRAILS.md
-CANONICAL_COLLECTIONS = {
-    # Master
-    "users", "roles", "groups", "brands", "outlets", "items", "categories",
-    "vendors", "employees", "chart_of_accounts", "tax_codes", "payment_methods",
-    "bank_accounts", "number_series", "business_rules",
-    # Operations
-    "daily_sales", "petty_cash", "urgent_purchases",
-    # Procurement
-    "purchase_requests", "purchase_orders", "goods_receipts",
-    # Inventory (canonical data collections)
-    "inventory_movements", "adjustments", "transfers", "stock_transfers",
-    "opname_sessions",
-    # Finance (journal lines are EMBEDDED in journal_entries; AP store is ap_ledgers;
-    # periods stored in accounting_periods)
-    "journal_entries", "ap_ledgers", "accounting_periods",
-    "payment_runs", "payment_run_templates", "kdo_bdo_orders",
-    # HR
-    "employee_advances", "incentive_runs", "payroll_runs",
-    "vouchers", "foc_logs", "leave_requests", "leave_balances",
-    # AI / Analytics
-    "forecast_snapshots", "anomaly_events", "ai_categorize_history",
-    # Approvals
-    "approval_steps", "approval_matrices",
-    # System
-    "audit_log", "notifications", "refresh_tokens", "log_entries",
-    "scheduler_runs", "report_templates", "attachments", "daily_close_records",
-    # Cash & Budget
-    "cash_accounts", "cash_balance_snapshots", "digest_subscriptions",
-    "digest_logs", "outlet_budgets", "budget_increase_requests",
-    # Other
-    "reservations", "ocr_receipt_cache",
-    # CRM / Loyalty
-    "customers", "loyalty_transactions", "redemptions",
-    # AR
-    "ar_customers", "ar_invoices",
-    # HR Recruitment
-    "job_applications", "job_listings",
-    # Menu / CMS
-    "brand_menu_pdfs", "brand_menu_categories", "brand_menu_items",
-    "custom_pages", "public_brands", "public_outlets", "public_news",
-    "public_menu_items", "content_analytics_daily", "brand_instagram_posts",
-    # Tax
-    "efaktur_export_jobs",
-    # System / Settings
-    "system_settings", "system_configs", "seo_settings",
-    # Additional verified domain collections (post-audit 2026-06)
-    "budgets", "ar_receipts", "bank_recon_sessions", "payment_requests",
-    "payment_run_templates", "incentive_schemes", "foc_entries", "lb_fund_ledger",
-    "market_list_prices", "saved_reports", "notification_queue", "approval_delegations",
-    "categorization_rules", "rewards", "payroll_cycles", "salary_masters",
-    "service_charge_periods", "petty_cash_transactions", "inventory_movements",
-    "adjustments", "transfers",
-}
+# Koleksi kanonik = registri `backend/core/collections.py` (satu sumber; audit skema data 2026-12-11).
+# Koleksi berstatus "deprecated" tidak dianggap kanonik.
+sys.path.insert(0, str(BACKEND))
+from core.collections import COLLECTIONS as _REGISTRY  # noqa: E402
+
+CANONICAL_COLLECTIONS = {name for name, c in _REGISTRY.items() if c.status != "deprecated"}
 
 # Alias berbahaya — nama koleksi yang SALAH dan pernah menyebabkan bug
 DANGEROUS_ALIASES = {
@@ -113,12 +65,14 @@ DANGEROUS_ALIASES = {
     "stock_movements": "inventory_movements",
     "stock_adjustments": "adjustments",
     "movements": "inventory_movements",
-    "kdo_bdo_requests": "kdo_bdo_orders",
+    "kdo_bdo_requests": "purchase_requests (source KDO/BDO/FDO)",
+    "kdo_bdo_orders": "purchase_requests (source KDO/BDO/FDO)",
     "coa": "chart_of_accounts",
     "accounts": "chart_of_accounts",
     "counters": "number_series",
     "sequences": "number_series",
-    "payroll": "payroll_runs",
+    "payroll": "payroll_cycles",
+    "payroll_runs": "payroll_cycles",
     # 'service_charge' / 'service_charge_runs' are LEGACY — the live store the app
     # reads is `service_charge_periods` (services/_hr/service_charge.py). The old map
     # here pointed at the WRONG collection, so the verifier itself was drifted.
@@ -128,6 +82,16 @@ DANGEROUS_ALIASES = {
     "anomalies": "anomaly_events",
     "audit_logs": "audit_log",
     "audits": "audit_log",
+    # Ditemukan audit skema data 2026-12-11 (koleksi hantu → koleksi asli)
+    "approval_steps": "approval_chain (tertanam per dokumen; baca lewat services/_approval/queue.py)",
+    "public_pages": "custom_pages",
+    "loyalty_users": "customers",
+    "item_price_history": "vendor_item_price_history",
+    "vendor_scorecards": "_reports_analytics/vendor_scorecard.py (dihitung, tidak disimpan)",
+    "jobs": "job_listings",
+    "incentives": "incentive_runs",
+    "foc_logs": "foc_entries",
+    "reward_redemptions": "redemptions",
 }
 
 

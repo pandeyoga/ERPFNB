@@ -9,7 +9,7 @@ from core.db import get_db
 from core.exceptions import ok_envelope, NotFoundError, ValidationError
 from core.security import require_perm
 
-from routers._cms_advanced._common import NOW, _serialize_doc
+from routers._cms_advanced._common import NOW, _serialize_doc, parse_schedule_dt
 
 router = APIRouter()
 
@@ -60,8 +60,8 @@ async def create_page(
         "seo_title": payload.get("seo_title", ""),
         "seo_description": payload.get("seo_description", ""),
         "seo_og_image": payload.get("seo_og_image", ""),
-        "publish_at": payload.get("publish_at"),
-        "unpublish_at": payload.get("unpublish_at"),
+        "publish_at": parse_schedule_dt(payload.get("publish_at")),
+        "unpublish_at": parse_schedule_dt(payload.get("unpublish_at")),
         "created_by": user.get("email", "unknown"),
         "created_at": now,
         "updated_at": now,
@@ -105,6 +105,9 @@ async def update_page(
 
     allowed = {"title", "slug", "description", "status", "blocks", "seo_title", "seo_description", "seo_og_image", "publish_at", "unpublish_at"}
     update_data = {k: v for k, v in payload.items() if k in allowed}
+    for k in ("publish_at", "unpublish_at"):
+        if k in update_data:
+            update_data[k] = parse_schedule_dt(update_data[k])
     update_data["updated_at"] = NOW()
     await db.custom_pages.update_one({"id": page_id}, {"$set": update_data})
     updated = await db.custom_pages.find_one({"id": page_id}, {"_id": 0})

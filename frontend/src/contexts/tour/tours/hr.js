@@ -97,7 +97,7 @@ const hrAdvancesTour = {
 
 // ─── Leaves ────────────────────────────────────────────────────
 const hrLeavesTour = {
-  name: "Leave Requests — Kelola Cuti",
+  name: "Cuti Karyawan — Kelola Cuti",
   description: "Kelola cuti dan absensi karyawan dengan saldo otomatis.",
   steps: [
     {
@@ -109,9 +109,9 @@ const hrLeavesTour = {
       variant: "hero",
     },
     {
-      target: "[data-testid='leave-summary']",
-      title: "Jenis Cuti",
-      content: "\u2022 **Tahunan** — 12 hari/tahun (pro-rata)\n\u2022 **Sakit** — tanpa batas (surat dokter >2 hari)\n\u2022 **Khusus** — pernikahan, duka, dll\n\nSaldo otomatis dipotong saat cuti disetujui.",
+      target: "[data-testid='tab-all-leaves']",
+      title: "Riwayat Cuti",
+      content: "Semua cuti karyawan:\n\u2022 **Tahunan** — 12 hari/tahun (pro-rata)\n\u2022 **Sakit** — surat dokter >2 hari\n\u2022 **Khusus** — pernikahan, duka, dll\n\nCuti Anda sendiri diajukan dari **Pengajuan Saya**.",
       placement: "bottom",
     },
     {
@@ -302,6 +302,25 @@ const hrLBFundTour = {
   ],
 };
 
+// Audit 30 Nov F2: hal pribadi → Kerja Saya › Pengajuan Saya (/me); HR meninjau reimburse & lembur di /hr/requests.
+const myRequestsTour = {
+  name: "Pengajuan Saya",
+  description: "Ajukan cuti, kasbon, reimburse & lembur, dan unduh slip gaji Anda.",
+  steps: [
+    { target: "[data-testid='my-requests']", title: "Pengajuan Saya", content: "Semua pengajuan **pribadi** Anda di satu tempat. Keputusannya diproses atasan/HR lewat **Pusat Persetujuan**.", placement: "center", disableBeacon: true, variant: "hero" },
+    { target: "[data-testid='my-requests-tabs']", title: "Jenis pengajuan", content: "\u2022 **Cuti** — kuota & riwayat\n\u2022 **Kasbon** — dipotong dari gaji\n\u2022 **Reimburse** — lampirkan struk\n\u2022 **Lembur** — masuk payroll bila disetujui\n\u2022 **Slip Gaji** — unduh PDF", placement: "bottom" },
+  ],
+};
+
+const hrEmployeeRequestsTour = {
+  name: "Reimburse & Lembur Karyawan",
+  description: "Tinjau reimburse & lembur yang diajukan karyawan dari Pengajuan Saya.",
+  steps: [
+    { target: "[data-testid='employee-requests']", title: "Pengajuan Karyawan", content: "Reimburse & lembur dari **Pengajuan Saya** karyawan. Keputusan di sini sama dengan di **Pusat Persetujuan**.", placement: "center", disableBeacon: true, variant: "hero" },
+    { target: "[data-testid='employee-requests-tabs']", title: "Reimburse | Lembur", content: "Filter **Menunggu** untuk antrean. Reimburse yang disetujui dibayar Finance; tab Lembur memuat **rekap jam per periode** untuk payroll.", placement: "bottom" },
+  ],
+};
+
 export {
   hrHomeTour,
   hrPayrollTour,
@@ -315,4 +334,6 @@ export {
   hrVoucherTour,
   hrFOCTour,
   hrLBFundTour,
+  myRequestsTour,
+  hrEmployeeRequestsTour,
 };

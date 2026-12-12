@@ -1,10 +1,10 @@
 /** navigationSchema/admin.js — Admin portal navigation. */
 
-import { LayoutDashboard, Users, Package, Shield, Star, FileText, Sparkles, Activity, Settings } from "lucide-react";
+import { LayoutDashboard, Users, Package, Shield, Star, FileText, Sparkles, Activity, Settings, Bot } from "lucide-react";
 
 export const adminNav = {
   id: "admin",
-  name: "Admin Portal",
+  name: "Admin",
   sections: [
     {
       id: "dashboard",
@@ -45,6 +45,21 @@ export const adminNav = {
         { id: "integrations", name: "Integrations", path: "/admin/integrations", matchPaths: ["/admin/integrations"] },
         { id: "setup", name: "Setup & Numbering", path: "/admin/setup" },
         // Number Series · Tax Config · Bulk Excel Import are in-page TABS of /admin/setup.
+      ],
+    },
+    {
+      // Pengaturan & data Asisten AI (dulu grup menu "Asisten AI" sendiri — audit 30 Nov F1). Path /ai/* tetap;
+      // tiap item tampil hanya bila guard route-nya lolos.
+      id: "ai-data",
+      name: "Asisten AI & Data",
+      icon: Bot,
+      items: [
+        { id: "ai-settings", name: "Pengaturan AI", path: "/ai/settings" },
+        { id: "ai-automations", name: "Monitor & Otomasi", path: "/ai/automations" },
+        { id: "ai-knowledge", name: "Memori & Pengetahuan", path: "/ai/knowledge" },
+        { id: "ai-whatsapp", name: "WhatsApp", path: "/ai/whatsapp" },
+        { id: "ai-import", name: "Impor Cerdas", path: "/ai/import" },
+        { id: "ai-data-quality", name: "Kualitas Data", path: "/ai/data-quality" },
       ],
     },
     {

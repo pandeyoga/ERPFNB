@@ -39,6 +39,13 @@ class ChangePwdIn(BaseModel):
     new_password: str
 
 
+@router.get("/login-options")
+async def login_options():
+    """Publik: apakah halaman login boleh menampilkan panel "Akun demo" — hanya bila akun demo bawaan masih memakai
+    password publik Demo@2026 (data demo lokal). Instalasi produksi (tanpa akun demo / password sudah diacak) → false."""
+    return ok_envelope({"demo_accounts": await auth_service.demo_accounts_active()})
+
+
 @router.post("/login")
 async def login(payload: LoginIn, response: Response):
     data = await auth_service.login(payload.email, payload.password)

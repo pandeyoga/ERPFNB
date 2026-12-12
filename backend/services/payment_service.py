@@ -220,7 +220,7 @@ async def _validate_gr_link(db, *, gr_id, amount: float, gl_debit_id, payee_type
         q["id"] = {"$ne": exclude_pay_id}
     open_pays = await db.payment_requests.find(q).to_list(None)
     outstanding = float(gr.get("grand_total", 0) or 0) - float(gr.get("paid_amount", 0) or 0) \
-        - sum(float(p.get("amount", 0) or 0) for p in open_pays)
+        - float(gr.get("credited_amount", 0) or 0) - sum(float(p.get("amount", 0) or 0) for p in open_pays)
     if amount > round(outstanding, 2) + 0.01:
         raise ValidationError(f"Jumlah melebihi sisa hutang GR (Rp {max(outstanding, 0):,.0f})", field="amount")
     from services import gl_mapping as _glm
@@ -524,7 +524,7 @@ async def list_unpaid_grs() -> list[dict]:
     for g in grs:
         total = float(g.get("grand_total", 0) or 0)
         paid = float(g.get("paid_amount", 0) or 0)
-        out_bal = total - paid
+        out_bal = total - paid - float(g.get("credited_amount", 0) or 0)  # F3c: debit note potong hutang
         if out_bal <= 0:
             continue
         out.append({

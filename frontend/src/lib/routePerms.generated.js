@@ -98,9 +98,6 @@ export const ROUTE_PERMS = {
   "/ai/whatsapp": [
     "ai.wa.use"
   ],
-  "/executive/ai-qa": [
-    "ai.exec_qa.use"
-  ],
   "/executive/budget-approvals": [
     "executive.budget.approve"
   ],
@@ -113,6 +110,13 @@ export const ROUTE_PERMS = {
   "/executive/outlet-budgets": [
     "outlet_budget.read"
   ],
+  "/finance/ap": [
+    "finance.ap.read",
+    "finance.payment"
+  ],
+  "/finance/ar": [
+    "finance.ar"
+  ],
   "/finance/assets": [
     "finance.asset"
   ],
@@ -122,7 +126,17 @@ export const ROUTE_PERMS = {
   "/finance/budget-hub": [
     "finance.budget"
   ],
+  "/finance/cash-bank": [
+    "finance.bank_reconciliation",
+    "finance.cash.read",
+    "finance.cash_bank.read",
+    "finance.voucher"
+  ],
   "/finance/coa": [
+    "finance.journal_entry.read"
+  ],
+  "/finance/gl-mapping": [
+    "finance.coa.manage",
     "finance.journal_entry.read"
   ],
   "/finance/journals": [
@@ -138,13 +152,6 @@ export const ROUTE_PERMS = {
     "finance.payment"
   ],
   "/finance/payment-runs/:id": [
-    "finance.payment"
-  ],
-  "/finance/payments-hub": [
-    "finance.ap.read",
-    "finance.ar",
-    "finance.bank_reconciliation",
-    "finance.cash.read",
     "finance.payment"
   ],
   "/finance/payments/:id": [
@@ -165,8 +172,16 @@ export const ROUTE_PERMS = {
     "finance.bank_reconciliation",
     "finance.journal_entry.read"
   ],
+  "/finance/recurring-journals": [
+    "finance.journal_entry.create",
+    "finance.journal_entry.read"
+  ],
   "/finance/reports": [
     "finance.report"
+  ],
+  "/finance/sales-refunds": [
+    "finance.refund.create",
+    "finance.refund.read"
   ],
   "/finance/tax": [
     "finance.journal_entry",
@@ -188,6 +203,12 @@ export const ROUTE_PERMS = {
     "hr.voucher",
     "hr.write"
   ],
+  "/hr/employees": [
+    "admin.master_data",
+    "hr.employee.read",
+    "hr.payroll.read",
+    "hr.write"
+  ],
   "/hr/job-applications": [
     "hr.read",
     "hr.write"
@@ -195,6 +216,17 @@ export const ROUTE_PERMS = {
   "/hr/job-listings": [
     "hr.read",
     "hr.write"
+  ],
+  "/hr/leaves": [
+    "hr.employee.read",
+    "hr.leave.approve",
+    "hr.leave.read",
+    "hr.read"
+  ],
+  "/hr/requests": [
+    "hr.overtime.approve",
+    "hr.read",
+    "hr.reimburse.approve"
   ],
   "/inventory/balance": [
     "inventory.balance.read",
@@ -273,9 +305,6 @@ export const ROUTE_PERMS = {
     "procurement.pr.create"
   ],
   "/owner": [
-    "owner.cockpit.access"
-  ],
-  "/owner/briefing": [
     "owner.cockpit.access"
   ],
   "/owner/cash": [

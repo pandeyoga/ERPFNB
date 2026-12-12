@@ -103,11 +103,24 @@ PERMISSIONS_CATALOG: list[dict] = [
     {"code": "finance.ar.update", "category": "Finance", "label": "Update AR invoice"},
     {"code": "finance.ar.send", "category": "Finance", "label": "Send AR invoice"},
     {"code": "finance.ar.receive", "category": "Finance", "label": "Record AR receipt"},
+    # Kas & Bank (audit 30 Nov F3a)
+    {"code": "finance.cash_bank.read", "category": "Finance", "label": "Lihat rekening, voucher & pemindahan dana"},
+    {"code": "finance.cash_bank.manage", "category": "Finance", "label": "Kelola rekening kas/bank (akun GL)"},
+    {"code": "finance.voucher.create", "category": "Finance", "label": "Buat voucher kas/bank & pemindahan dana"},
+    {"code": "finance.voucher.approve", "category": "Finance", "label": "Setujui voucher kas/bank (s.d. ambang)"},
+    {"code": "finance.voucher.approve_high", "category": "Finance", "label": "Setujui voucher kas/bank di atas ambang"},
+    # Buku Besar (audit 30 Nov F3b)
+    {"code": "finance.coa.manage", "category": "Finance", "label": "Kelola Chart of Accounts & pemetaan akun"},
+    # Nota & Refund (audit 30 Nov F3c) — persetujuan memakai izin voucher (ambang yang sama)
+    {"code": "finance.refund.read", "category": "Finance", "label": "Lihat credit note, debit note & refund"},
+    {"code": "finance.refund.create", "category": "Finance", "label": "Buat credit note, retur/debit note & refund"},
 
     # HR
     {"code": "hr.advance.read", "category": "HR", "label": "Read advances"},
     {"code": "hr.advance.create", "category": "HR", "label": "Create advance"},
     {"code": "hr.advance.approve", "category": "HR", "label": "Approve advance"},
+    {"code": "hr.reimburse.approve", "category": "HR", "label": "Setujui reimburse karyawan"},
+    {"code": "hr.overtime.approve", "category": "HR", "label": "Setujui lembur karyawan"},
     {"code": "hr.service_charge.calculate", "category": "HR", "label": "Calculate service"},
     {"code": "hr.service_charge.post", "category": "HR", "label": "Post service"},
     {"code": "hr.incentive.calculate", "category": "HR", "label": "Calculate incentive"},

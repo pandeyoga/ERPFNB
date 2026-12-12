@@ -22,7 +22,8 @@ const DOC_TYPE = { price_list: "Price list", invoice: "Invoice/struk", mutasi_ba
 const INBOX_STATUS = { baru: ["new", "Baru"], diproses: ["confirmed", "Diproses"], diabaikan: ["draft", "Diabaikan"] };
 const kb = (n) => (n ? `${(n / 1024).toFixed(n > 102400 ? 0 : 1)} KB` : "—");
 
-export default function AIDocumentsPage() {
+/** embedded: tab "File" di panel hasil Beranda (tanpa header halaman; dimuat ulang saat AI membuat file baru). */
+export default function AIDocumentsPage({ embedded = false }) {
   const [tab, setTab] = useState("laporan");
   const [files, setFiles] = useState(null);
   const [inbox, setInbox] = useState(null);
@@ -32,6 +33,11 @@ export default function AIDocumentsPage() {
     api.get("/ai/inbox", { scope: false }).then((r) => setInbox(unwrap(r))).catch(() => setInbox({ rows: [], info: {} }));
   }, []);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (!embedded) return undefined;
+    window.addEventListener("aurora-ai-results", load);
+    return () => window.removeEventListener("aurora-ai-results", load);
+  }, [embedded, load]);
 
   const removeFile = async (f) => {
     if (!(await confirmDialog({ title: "Hapus file?", description: f.filename, confirmText: "Hapus", destructive: true }))) return;
@@ -51,7 +57,7 @@ export default function AIDocumentsPage() {
 
   return (
     <div className="space-y-3 md:space-y-4" data-testid="ai-documents-page">
-      <PageHeader icon={FolderOpen} title="Dokumen AI" subtitle="Laporan yang dibuat Asisten AI dan dokumen yang masuk lewat email" />
+      {!embedded && <PageHeader icon={FolderOpen} title="Dokumen AI" subtitle="Laporan yang dibuat Asisten AI dan dokumen yang masuk lewat email" />}
       <SegmentedFilter value={tab} onChange={setTab} ariaLabel="Bagian" testId="docs-tabs"
         options={[{ value: "laporan", label: "Pustaka laporan" }, { value: "masuk", label: pending ? `Kotak masuk (${pending})` : "Kotak masuk" }]} />
       {tab === "laporan" ? (

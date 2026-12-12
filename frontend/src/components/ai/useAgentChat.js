@@ -68,6 +68,7 @@ export function useAgentChat(initialSessionId = null) {
         await loadSession(sid);
         if (!alive.current) return;
         setRunId(null); setSteps([]); setPending(null);
+        window.dispatchEvent(new CustomEvent("aurora-ai-results", { detail: { refresh: true } }));
       } catch (e) {
         if (!alive.current) return;
         const st = e?.response?.status;

@@ -49,6 +49,54 @@ async def list_events(
     return items, {"page": page, "per_page": per_page, "total": total}
 
 
+# Status "terbuka" = belum selesai ditangani (sama dengan counts["open"] di `summary`). resolved/false_positive = selesai.
+OPEN_STATUSES = ("open", "acknowledged", "investigating")
+
+
+def _brief(d: dict) -> dict:
+    """Bentuk ringkas satu anomali untuk konsumen lintas domain (digest, briefing, laporan)."""
+    t = d.get("type")
+    return {
+        "id": d.get("id"),
+        "type": t,
+        "type_label": ANOMALY_TYPE_LABELS.get(t, t),
+        "severity": d.get("severity"),
+        "status": d.get("status"),
+        "title": d.get("title") or ANOMALY_TYPE_LABELS.get(t, t),
+        "message": d.get("message"),
+        # detektor menulis `message`, AI Auditor menulis `description`
+        "description": d.get("message") or d.get("description") or d.get("title") or "",
+        "outlet_id": d.get("outlet_id"),
+        "outlet_name": d.get("outlet_name"),
+        "created_at": d.get("created_at"),
+        "updated_at": d.get("updated_at"),
+        "scan_date": d.get("scan_date"),
+        "link": f"/finance/period-closing?phase=1&id={d.get('id')}",
+    }
+
+
+async def open_summary(*, since: Optional[str] = None, severity: Optional[str] = None, limit: int = 5) -> dict:
+    """Fungsi baca RESMI anomali terbuka (satu angka, satu fungsi) → {"count", "severe", "items"}.
+
+    - Terbuka = status di `OPEN_STATUSES`, tidak terhapus.
+    - `since` (ISO UTC) = hanya anomali BARU sejak waktu itu, menurut `created_at` (saat pertama terdeteksi).
+      `updated_at` sengaja tidak dipakai: `upsert_event` memperbaruinya setiap scan ulang sumber yang sama, sehingga
+      anomali lama akan terus terlihat "baru". Field `detected_at` tidak pernah ditulis (audit B3).
+    - `severity` menyaring jenis tingkat (mis. "severe"); `items` = `limit` anomali terbaru (urut `created_at`).
+    """
+    db = get_db()
+    q: dict = {"deleted_at": None, "status": {"$in": list(OPEN_STATUSES)}}
+    if since:
+        q["created_at"] = {"$gte": since}
+    if severity:
+        q["severity"] = severity
+    count = await db.anomaly_events.count_documents(q)
+    severe = count if severity == "severe" else await db.anomaly_events.count_documents({**q, "severity": "severe"})
+    items = [_brief(d) async for d in db.anomaly_events.find(q, {"_id": 0}).sort([("created_at", -1)]).limit(limit)
+             ] if limit > 0 else []                                  # Mongo: limit(0) = tanpa batas
+    return {"count": count, "severe": severe, "items": items}
+
+
 async def get_event(event_id: str) -> Optional[dict]:
     db = get_db()
     d = await db.anomaly_events.find_one({"id": event_id, "deleted_at": None})

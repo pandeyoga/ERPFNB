@@ -51,7 +51,7 @@ async def seed():
     for col in (
         "daily_sales", "purchase_requests", "purchase_orders",
         "goods_receipts", "inventory_movements", "journal_entries",
-        "accounting_periods", "ap_ledger",
+        "accounting_periods", "ap_ledgers",
     ):
         await db[col].delete_many({})
 

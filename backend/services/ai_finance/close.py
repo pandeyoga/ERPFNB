@@ -63,13 +63,13 @@ async def checklist(period: str, user: dict, *, use_ai: bool = False) -> dict:
     ap = await db.ap_ledgers.find({"due_date": {"$lte": end}, "balance": {"$gt": 0}, "deleted_at": None,
                                    "status": {"$ne": "paid"}}, {"_id": 0, "balance": 1}).to_list(5000)
     add("ap_due", "Hutang jatuh tempo belum dibayar", len(ap), "", round(sum(float(a.get("balance") or 0) for a in ap), 2),
-        severity="info", path="/finance/payments-hub?tab=payments")
+        severity="info", path="/finance/ap?tab=payments")
     sess = await db.bank_recon_sessions.find({"deleted_at": None, "start_date": {"$lte": end}, "end_date": {"$gte": start}},
                                              {"_id": 0, "status": 1, "rows": 1}).to_list(200)
     unmatched = sum(1 for s in sess for r in s.get("rows") or [] if not r.get("matched"))
     add("bank_recon", "Rekonsiliasi bank belum selesai", sum(1 for s in sess if s.get("status") != "committed"),
         f"{unmatched} mutasi belum cocok · {len(sess)} sesi" if sess else "belum ada mutasi bank diunggah untuk periode ini",
-        severity="kritis" if not sess else "warning", path="/finance/payments-hub?tab=bank-recon")
+        severity="kritis" if not sess else "warning", path="/finance/cash-bank?tab=bank-recon")
     if not sess:
         items[-1]["jumlah"] = 1
         items[-1]["status"] = "warning"

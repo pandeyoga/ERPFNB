@@ -22,7 +22,7 @@ import StatusPill from "@/components/shared/StatusPill";
 import EmptyState from "@/components/shared/EmptyState";
 import KeyFacts from "@/components/shared/KeyFacts";
 
-const BACK_PATH = "/finance/payments-hub?tab=payment-runs";
+const BACK_PATH = "/finance/ap?tab=payment-runs";
 
 export default function PaymentRunDetail() {
   const { id } = useParams();

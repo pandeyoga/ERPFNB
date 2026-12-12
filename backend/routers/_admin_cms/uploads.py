@@ -6,7 +6,6 @@ import re
 from fastapi import APIRouter, Depends, Query, HTTPException, UploadFile, File
 from pydantic import BaseModel
 from typing import Optional
-import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -172,18 +171,8 @@ async def create_job_listing(
     user: dict = Depends(require_perm("admin", "cms")),
 ):
     """Create a new job listing."""
-    db = get_db()
-    now = datetime.now(timezone.utc)
-    job = {
-        "id": str(uuid.uuid4()),
-        **payload.dict(),
-        "created_at": now,
-        "updated_at": now,
-        "created_by": user.get("id"),
-    }
-    await db.job_listings.insert_one(job)
-    job.pop("_id", None)
-    return ok_envelope(job)
+    from services import job_listing_service
+    return ok_envelope(await job_listing_service.create_listing(payload.dict(), user=user))
 
 
 @router.put("/jobs/{job_id}")
@@ -196,7 +185,8 @@ async def update_job_listing(
     db = get_db()
     update_data = {k: v for k, v in payload.dict(exclude_unset=True).items()}
     if not update_data:
-        existing = await db.job_listings.find_one({"id": job_id}, {"_id": 0})
+        from services import job_listing_service
+        existing = await job_listing_service.get_listing(job_id)
         if not existing:
             raise HTTPException(status_code=404, detail="Job listing not found")
         return ok_envelope(existing)

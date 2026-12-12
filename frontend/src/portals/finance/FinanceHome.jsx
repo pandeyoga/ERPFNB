@@ -2,7 +2,7 @@
 import { Link, useNavigate } from "react-router-dom";
 import {
   ClipboardCheck, BookOpenCheck, FileBarChart, Receipt, Scale,
-  PenSquare, ArrowRight, LayoutDashboard, CalendarCheck, CreditCard,
+  PenSquare, ArrowRight, LayoutDashboard, CalendarCheck, CreditCard, Wallet,
 } from "lucide-react";
 import { useFinanceHome } from "@/hooks/useFinanceDashboard";
 import PageHeader from "@/components/shared/PageHeader";
@@ -36,7 +36,7 @@ export default function FinanceHome() {
           onClick={() => navigate("/finance/journals")} testId="kpi-journal-this-period" />
         <CompactStatCard label="AP exposure" value={fmtRp(home?.ap_exposure ?? 0)}
           sub="GR belum dibayar" icon={Receipt} color="aurora-4"
-          onClick={() => navigate("/finance/payments-hub?tab=ap-aging")} testId="kpi-ap-exposure" />
+          onClick={() => navigate("/finance/ap?tab=ap-aging")} testId="kpi-ap-exposure" />
         <CompactStatCard label="Rejected DS" value={home?.rejected_count ?? 0}
           sub="Outlet perlu memperbaiki" icon={Scale} color="aurora-5"
           tone={(home?.rejected_count ?? 0) > 0 ? "danger" : "default"} testId="kpi-rejected-ds" />
@@ -49,9 +49,9 @@ export default function FinanceHome() {
         <h2 className="text-base md:text-lg font-semibold">Quick actions</h2>
         <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
           <ActionTile to="/finance/validation" icon={ClipboardCheck} label="Sales Validation" testId="fin-qa-validate" />
-          <ActionTile to="/finance/manual-journal" icon={PenSquare} label="Manual Journal" testId="fin-qa-manual" />
-          <ActionTile to="/finance/payments-hub" icon={CreditCard} label="Payments" testId="fin-qa-payments" />
-          <ActionTile to="/finance/reports?tab=trial-balance" icon={Scale} label="Trial Balance" testId="fin-qa-tb" />
+          <ActionTile to="/finance/manual-journal" icon={PenSquare} label="Buat Jurnal" testId="fin-qa-manual" />
+          <ActionTile to="/finance/cash-bank" icon={Wallet} label="Kas & Bank" testId="fin-qa-cash-bank" />
+          <ActionTile to="/finance/ap" icon={CreditCard} label="Hutang (AP)" testId="fin-qa-payments" />
           <ActionTile to="/finance/reports?tab=profit-loss" icon={FileBarChart} label="Profit & Loss" testId="fin-qa-pl" />
           <ActionTile to="/finance/period-closing" icon={CalendarCheck} label="Period Closing" testId="fin-qa-period-closing" />
         </div>

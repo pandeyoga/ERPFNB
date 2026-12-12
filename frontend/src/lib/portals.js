@@ -29,7 +29,7 @@ export const PORTALS = [
   },
   {
     id: "executive",
-    name: "Executive",
+    name: "Eksekutif",
     path: "/executive",
     icon: LayoutDashboard,
     perms: ["executive.dashboard.read"],
@@ -43,21 +43,21 @@ export const PORTALS = [
   },
   {
     id: "procurement",
-    name: "Procurement",
+    name: "Pembelian",
     path: "/procurement",
     icon: ShoppingCart,
     perms: ["procurement.pr.read"],
   },
   {
     id: "inventory",
-    name: "Inventory",
+    name: "Persediaan",
     path: "/inventory",
     icon: Package,
     perms: ["inventory.balance.read"],
   },
   {
     id: "finance",
-    name: "Finance",
+    name: "Keuangan",
     path: "/finance",
     icon: Banknote,
     perms: ["finance.ap.read", "finance.sales.validate", "finance.journal_entry.read"],
@@ -66,7 +66,7 @@ export const PORTALS = [
     // Katalog laporan Excel lintas modul. Sebelumnya tidak ada di navigasi sama sekali
     // (hanya bisa dibuka lewat URL) dan diblokir untuk semua role selain Super Admin.
     id: "reports",
-    name: "Report Center",
+    name: "Laporan",
     path: "/reports",
     icon: FileSpreadsheet,
     perms: REPORT_CENTER_PERMS,
@@ -81,7 +81,7 @@ export const PORTALS = [
   },
   {
     id: "hr",
-    name: "HR",
+    name: "SDM",
     path: "/hr",
     icon: UsersIcon,
     perms: ["hr.advance.read"],

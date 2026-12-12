@@ -358,7 +358,7 @@ function ExportTab({ collections }) {
           <h3 className="text-sm md:text-base font-semibold">Ekspor Cepat</h3>
           <div className="space-y-2">
             {[
-              { id: "full", label: "Full Backup (semua data)", collections: ["all"], format: "zip_json" },
+              { id: "full", label: "Ekspor semua data (JSON)", collections: ["all"], format: "zip_json" },
               { id: "master", label: "Master Data Only", collections: Object.values(collections?.categories?.master?.collections || []).map(c => c.name), format: "json" },
               { id: "finance", label: "Finance Data", collections: Object.values(collections?.categories?.finance?.collections || []).map(c => c.name), format: "xlsx" },
               { id: "outlet", label: "Outlet Data", collections: Object.values(collections?.categories?.outlet?.collections || []).map(c => c.name), format: "json" },

@@ -2,10 +2,40 @@
  "_generated_by": "scripts/gen_ai_guide.py — jangan edit manual",
  "pages": [
   {
+   "label": "Beranda (Asisten AI)",
+   "path": "/erp",
+   "perms": [],
+   "portal": "Kerja Saya",
+   "section": "Kerja Saya",
+   "tours": [
+    "ai-assistant"
+   ]
+  },
+  {
+   "label": "Pusat Persetujuan",
+   "path": "/my-approvals",
+   "perms": [],
+   "portal": "Kerja Saya",
+   "section": "Kerja Saya",
+   "tours": [
+    "my-approvals"
+   ]
+  },
+  {
+   "label": "Pengajuan Saya — cuti, kasbon, reimburse, lembur, slip gaji",
+   "path": "/me",
+   "perms": [],
+   "portal": "Kerja Saya",
+   "section": "Kerja Saya",
+   "tours": [
+    "my-requests"
+   ]
+  },
+  {
    "label": "Overview",
    "path": "/admin",
    "perms": [],
-   "portal": "Admin Portal",
+   "portal": "Admin",
    "section": "Overview",
    "tours": [
     "admin-home"
@@ -18,7 +48,7 @@
     "admin.audit_log",
     "admin.user"
    ],
-   "portal": "Admin Portal",
+   "portal": "Admin",
    "section": "Users & Roles",
    "tours": [
     "admin-user-management"
@@ -28,7 +58,7 @@
    "label": "Master Data",
    "path": "/admin/master-data",
    "perms": [],
-   "portal": "Admin Portal",
+   "portal": "Admin",
    "section": "Master Data",
    "tours": []
   },
@@ -38,7 +68,7 @@
    "perms": [
     "admin.business_rules"
    ],
-   "portal": "Admin Portal",
+   "portal": "Admin",
    "section": "Configuration",
    "tours": [
     "admin-configuration"
@@ -50,7 +80,7 @@
    "perms": [
     "admin.business_rules"
    ],
-   "portal": "Admin Portal",
+   "portal": "Admin",
    "section": "Configuration",
    "tours": [
     "admin-approval-builder"
@@ -62,7 +92,7 @@
    "perms": [
     "admin.business_rules"
    ],
-   "portal": "Admin Portal",
+   "portal": "Admin",
    "section": "Configuration",
    "tours": [
     "admin-integrations"
@@ -74,11 +104,73 @@
    "perms": [
     "admin.business_rules"
    ],
-   "portal": "Admin Portal",
+   "portal": "Admin",
    "section": "Configuration",
    "tours": [
     "admin-setup"
    ]
+  },
+  {
+   "label": "Pengaturan AI",
+   "path": "/ai/settings",
+   "perms": [
+    "ai.agent.admin"
+   ],
+   "portal": "Admin",
+   "section": "Asisten AI & Data",
+   "tours": []
+  },
+  {
+   "label": "Monitor & Otomasi",
+   "path": "/ai/automations",
+   "perms": [
+    "ai.agent.automate"
+   ],
+   "portal": "Admin",
+   "section": "Asisten AI & Data",
+   "tours": []
+  },
+  {
+   "label": "Memori & Pengetahuan",
+   "path": "/ai/knowledge",
+   "perms": [
+    "ai.agent.use"
+   ],
+   "portal": "Admin",
+   "section": "Asisten AI & Data",
+   "tours": []
+  },
+  {
+   "label": "WhatsApp",
+   "path": "/ai/whatsapp",
+   "perms": [
+    "ai.wa.use"
+   ],
+   "portal": "Admin",
+   "section": "Asisten AI & Data",
+   "tours": []
+  },
+  {
+   "label": "Impor Cerdas",
+   "path": "/ai/import",
+   "perms": [
+    "import.smart.use"
+   ],
+   "portal": "Admin",
+   "section": "Asisten AI & Data",
+   "tours": []
+  },
+  {
+   "label": "Kualitas Data",
+   "path": "/ai/data-quality",
+   "perms": [
+    "admin.master_data.manage",
+    "inventory.view",
+    "procurement.vendor.read"
+   ],
+   "portal": "Admin",
+   "section": "Asisten AI & Data",
+   "tours": []
   },
   {
    "label": "Loyalty Program",
@@ -86,7 +178,7 @@
    "perms": [
     "admin.loyalty"
    ],
-   "portal": "Admin Portal",
+   "portal": "Admin",
    "section": "Loyalty Program",
    "tours": [
     "admin-loyalty-overview"
@@ -98,7 +190,7 @@
    "perms": [
     "admin.cms"
    ],
-   "portal": "Admin Portal",
+   "portal": "Admin",
    "section": "CMS Studio",
    "tours": [
     "admin-cms-studio"
@@ -110,7 +202,7 @@
    "perms": [
     "admin.cms"
    ],
-   "portal": "Admin Portal",
+   "portal": "Admin",
    "section": "Smart SEO",
    "tours": [
     "admin-smart-seo"
@@ -120,7 +212,7 @@
    "label": "Monitoring",
    "path": "/admin/operations",
    "perms": [],
-   "portal": "Admin Portal",
+   "portal": "Admin",
    "section": "Monitoring",
    "tours": [
     "admin-operations"
@@ -132,121 +224,17 @@
    "perms": [
     "admin.system_settings"
    ],
-   "portal": "Admin Portal",
+   "portal": "Admin",
    "section": "System Settings",
    "tours": [
     "admin-settings"
    ]
   },
   {
-   "label": "Percakapan",
-   "path": "/ai",
-   "perms": [
-    "ai.agent.use"
-   ],
-   "portal": "Asisten AI",
-   "section": "Percakapan",
-   "tours": [
-    "ai-assistant"
-   ]
-  },
-  {
-   "label": "Persetujuan AI",
-   "path": "/ai/approvals",
-   "perms": [
-    "ai.agent.use"
-   ],
-   "portal": "Asisten AI",
-   "section": "Percakapan",
-   "tours": []
-  },
-  {
-   "label": "Dashboard AI",
-   "path": "/ai/dashboard",
-   "perms": [
-    "ai.agent.use"
-   ],
-   "portal": "Asisten AI",
-   "section": "Analisis & Laporan",
-   "tours": []
-  },
-  {
-   "label": "Dokumen AI",
-   "path": "/ai/documents",
-   "perms": [
-    "ai.agent.use"
-   ],
-   "portal": "Asisten AI",
-   "section": "Analisis & Laporan",
-   "tours": []
-  },
-  {
-   "label": "Impor Cerdas",
-   "path": "/ai/import",
-   "perms": [
-    "import.smart.use"
-   ],
-   "portal": "Asisten AI",
-   "section": "Data Masuk",
-   "tours": []
-  },
-  {
-   "label": "Kualitas Data",
-   "path": "/ai/data-quality",
-   "perms": [
-    "admin.master_data.manage",
-    "inventory.view",
-    "procurement.vendor.read"
-   ],
-   "portal": "Asisten AI",
-   "section": "Data Masuk",
-   "tours": []
-  },
-  {
-   "label": "Monitor & Otomasi",
-   "path": "/ai/automations",
-   "perms": [
-    "ai.agent.automate"
-   ],
-   "portal": "Asisten AI",
-   "section": "Otomasi",
-   "tours": []
-  },
-  {
-   "label": "WhatsApp",
-   "path": "/ai/whatsapp",
-   "perms": [
-    "ai.wa.use"
-   ],
-   "portal": "Asisten AI",
-   "section": "Otomasi",
-   "tours": []
-  },
-  {
-   "label": "Memori & Pengetahuan",
-   "path": "/ai/knowledge",
-   "perms": [
-    "ai.agent.use"
-   ],
-   "portal": "Asisten AI",
-   "section": "Memori & Pengetahuan",
-   "tours": []
-  },
-  {
-   "label": "Pemakaian & Pengaturan",
-   "path": "/ai/settings",
-   "perms": [
-    "ai.agent.admin"
-   ],
-   "portal": "Asisten AI",
-   "section": "Pemakaian & Pengaturan",
-   "tours": []
-  },
-  {
    "label": "Overview",
    "path": "/executive",
    "perms": [],
-   "portal": "Executive Portal",
+   "portal": "Eksekutif",
    "section": "Overview",
    "tours": [
     "executive-owner-home"
@@ -256,7 +244,7 @@
    "label": "Sales Analytics",
    "path": "/executive/analytics",
    "perms": [],
-   "portal": "Executive Portal",
+   "portal": "Eksekutif",
    "section": "Analytics",
    "tours": [
     "executive-home"
@@ -266,7 +254,7 @@
    "label": "Performance Analytics",
    "path": "/executive/analytics-hub",
    "perms": [],
-   "portal": "Executive Portal",
+   "portal": "Eksekutif",
    "section": "Analytics",
    "tours": [
     "executive-analytics-hub"
@@ -278,7 +266,7 @@
    "perms": [
     "outlet_budget.read"
    ],
-   "portal": "Executive Portal",
+   "portal": "Eksekutif",
    "section": "Outlet Budget",
    "tours": [
     "executive-outlet-budgets"
@@ -290,7 +278,7 @@
    "perms": [
     "outlet_budget.monitor"
    ],
-   "portal": "Executive Portal",
+   "portal": "Eksekutif",
    "section": "Outlet Budget",
    "tours": [
     "executive-budget-monitor"
@@ -302,7 +290,7 @@
    "perms": [
     "executive.budget.approve"
    ],
-   "portal": "Executive Portal",
+   "portal": "Eksekutif",
    "section": "Outlet Budget",
    "tours": [
     "executive-budget-approvals"
@@ -314,30 +302,18 @@
    "perms": [
     "executive.budget.approve"
    ],
-   "portal": "Executive Portal",
+   "portal": "Eksekutif",
    "section": "Outlet Budget",
    "tours": [
     "executive-budget-increase"
    ]
   },
   {
-   "label": "Executive Q&A",
-   "path": "/executive/ai-qa",
-   "perms": [
-    "ai.exec_qa.use"
-   ],
-   "portal": "Executive Portal",
-   "section": "AI Insights",
-   "tours": [
-    "executive-ai-qa"
-   ]
-  },
-  {
-   "label": "Anomaly Detection",
+   "label": "Temuan & Anomali",
    "path": "/executive/anomaly",
    "perms": [],
-   "portal": "Executive Portal",
-   "section": "AI Insights",
+   "portal": "Eksekutif",
+   "section": "Temuan",
    "tours": [
     "executive-anomaly"
    ]
@@ -346,20 +322,60 @@
    "label": "Reservations",
    "path": "/executive/reservations",
    "perms": [],
-   "portal": "Executive Portal",
+   "portal": "Eksekutif",
    "section": "Reservations",
    "tours": [
     "executive-reservations"
    ]
   },
   {
-   "label": "Overview",
+   "label": "Ringkasan",
    "path": "/finance",
    "perms": [],
-   "portal": "Finance Portal",
-   "section": "Overview",
+   "portal": "Keuangan",
+   "section": "Ringkasan",
    "tours": [
     "finance-home"
+   ]
+  },
+  {
+   "label": "Kas & Bank",
+   "path": "/finance/cash-bank",
+   "perms": [
+    "finance.bank_reconciliation",
+    "finance.cash.read",
+    "finance.cash_bank.read",
+    "finance.voucher"
+   ],
+   "portal": "Keuangan",
+   "section": "Kas & Bank",
+   "tours": [
+    "finance-cash-bank"
+   ]
+  },
+  {
+   "label": "Piutang (AR)",
+   "path": "/finance/ar",
+   "perms": [
+    "finance.ar"
+   ],
+   "portal": "Keuangan",
+   "section": "Piutang",
+   "tours": [
+    "finance-ar"
+   ]
+  },
+  {
+   "label": "Hutang (AP)",
+   "path": "/finance/ap",
+   "perms": [
+    "finance.ap.read",
+    "finance.payment"
+   ],
+   "portal": "Keuangan",
+   "section": "Hutang",
+   "tours": [
+    "finance-payments-hub"
    ]
   },
   {
@@ -368,50 +384,60 @@
    "perms": [
     "finance.sales.validate"
    ],
-   "portal": "Finance Portal",
-   "section": "Transactions",
+   "portal": "Keuangan",
+   "section": "Penjualan",
    "tours": [
     "finance-validation"
    ]
   },
   {
-   "label": "Journals",
+   "label": "Refund penjualan",
+   "path": "/finance/sales-refunds",
+   "perms": [
+    "finance.refund.create",
+    "finance.refund.read"
+   ],
+   "portal": "Keuangan",
+   "section": "Penjualan",
+   "tours": [
+    "finance-refunds"
+   ]
+  },
+  {
+   "label": "Jurnal",
    "path": "/finance/journals",
    "perms": [
     "finance.journal_entry"
    ],
-   "portal": "Finance Portal",
-   "section": "Transactions",
+   "portal": "Keuangan",
+   "section": "Buku Besar",
    "tours": [
     "finance-journals"
    ]
   },
   {
-   "label": "Manual Journal",
-   "path": "/finance/manual-journal",
+   "label": "Chart of Accounts",
+   "path": "/finance/coa",
    "perms": [
-    "finance.journal_entry.create"
+    "finance.journal_entry.read"
    ],
-   "portal": "Finance Portal",
-   "section": "Transactions",
+   "portal": "Keuangan",
+   "section": "Buku Besar",
    "tours": [
-    "finance-manual-journal"
+    "finance-coa"
    ]
   },
   {
-   "label": "Payments",
-   "path": "/finance/payments-hub",
+   "label": "Pemetaan Akun",
+   "path": "/finance/gl-mapping",
    "perms": [
-    "finance.ap.read",
-    "finance.ar",
-    "finance.bank_reconciliation",
-    "finance.cash.read",
-    "finance.payment"
+    "finance.coa.manage",
+    "finance.journal_entry.read"
    ],
-   "portal": "Finance Portal",
-   "section": "Payments",
+   "portal": "Keuangan",
+   "section": "Buku Besar",
    "tours": [
-    "finance-payments-hub"
+    "finance-gl-mapping"
    ]
   },
   {
@@ -420,8 +446,8 @@
    "perms": [
     "finance.asset"
    ],
-   "portal": "Finance Portal",
-   "section": "Assets & Budget",
+   "portal": "Keuangan",
+   "section": "Aset & Anggaran",
    "tours": [
     "finance-assets"
    ]
@@ -432,8 +458,8 @@
    "perms": [
     "finance.budget"
    ],
-   "portal": "Finance Portal",
-   "section": "Assets & Budget",
+   "portal": "Keuangan",
+   "section": "Aset & Anggaran",
    "tours": [
     "finance-budget-hub"
    ]
@@ -445,8 +471,8 @@
     "finance.journal_entry",
     "finance.report"
    ],
-   "portal": "Finance Portal",
-   "section": "Tax & Compliance",
+   "portal": "Keuangan",
+   "section": "Pajak",
    "tours": [
     "finance-tax-hub"
    ]
@@ -458,8 +484,8 @@
     "finance.journal_entry.read",
     "finance.period.lock"
    ],
-   "portal": "Finance Portal",
-   "section": "Period Closing",
+   "portal": "Keuangan",
+   "section": "Tutup Buku",
    "tours": [
     "finance-period-closing"
    ]
@@ -472,52 +498,72 @@
     "finance.bank_reconciliation",
     "finance.journal_entry.read"
    ],
-   "portal": "Finance Portal",
-   "section": "Period Closing",
+   "portal": "Keuangan",
+   "section": "Tutup Buku",
    "tours": []
   },
   {
-   "label": "Reports",
+   "label": "Laporan Keuangan",
    "path": "/finance/reports",
    "perms": [
     "finance.report"
    ],
-   "portal": "Finance Portal",
-   "section": "Reports",
+   "portal": "Keuangan",
+   "section": "Laporan",
    "tours": [
     "finance-reports-hub"
-   ]
-  },
-  {
-   "label": "Chart of Accounts",
-   "path": "/finance/coa",
-   "perms": [
-    "finance.journal_entry.read"
-   ],
-   "portal": "Finance Portal",
-   "section": "Chart of Accounts",
-   "tours": [
-    "finance-coa"
    ]
   },
   {
    "label": "Overview",
    "path": "/hr",
    "perms": [],
-   "portal": "HR Portal",
+   "portal": "SDM",
    "section": "Overview",
    "tours": [
     "hr-home"
    ]
   },
   {
-   "label": "Leave Requests",
+   "label": "Karyawan",
+   "path": "/hr/employees",
+   "perms": [
+    "admin.master_data",
+    "hr.employee.read",
+    "hr.payroll.read",
+    "hr.write"
+   ],
+   "portal": "SDM",
+   "section": "Karyawan",
+   "tours": []
+  },
+  {
+   "label": "Cuti Karyawan",
    "path": "/hr/leaves",
-   "perms": [],
-   "portal": "HR Portal",
-   "section": "Leave Requests",
+   "perms": [
+    "hr.employee.read",
+    "hr.leave.approve",
+    "hr.leave.read",
+    "hr.read"
+   ],
+   "portal": "SDM",
+   "section": "Cuti & Pengajuan",
    "tours": [
     "hr-leaves"
+   ]
+  },
+  {
+   "label": "Reimburse & Lembur",
+   "path": "/hr/requests",
+   "perms": [
+    "hr.overtime.approve",
+    "hr.read",
+    "hr.reimburse.approve"
+   ],
+   "portal": "SDM",
+   "section": "Cuti & Pengajuan",
+   "tours": [
+    "hr-requests"
    ]
   },
   {
@@ -533,7 +579,7 @@
     "hr.voucher",
     "hr.write"
    ],
-   "portal": "HR Portal",
+   "portal": "SDM",
    "section": "Compensation",
    "tours": [
     "hr-compensation"
@@ -546,8 +592,8 @@
     "hr.read",
     "hr.write"
    ],
-   "portal": "HR Portal",
-   "section": "Recruitment",
+   "portal": "SDM",
+   "section": "Rekrutmen",
    "tours": [
     "hr-job-listings"
    ]
@@ -559,8 +605,8 @@
     "hr.read",
     "hr.write"
    ],
-   "portal": "HR Portal",
-   "section": "Recruitment",
+   "portal": "SDM",
+   "section": "Rekrutmen",
    "tours": [
     "hr-job-applications"
    ]
@@ -569,7 +615,7 @@
    "label": "Overview",
    "path": "/inventory",
    "perms": [],
-   "portal": "Inventory Portal",
+   "portal": "Persediaan",
    "section": "Overview",
    "tours": [
     "inventory-home"
@@ -582,7 +628,7 @@
     "inventory.balance.read",
     "inventory.view"
    ],
-   "portal": "Inventory Portal",
+   "portal": "Persediaan",
    "section": "Stock",
    "tours": [
     "inventory-balance"
@@ -597,7 +643,7 @@
     "inventory.transfer",
     "inventory.view"
    ],
-   "portal": "Inventory Portal",
+   "portal": "Persediaan",
    "section": "Stock",
    "tours": [
     "inventory-movements-hub"
@@ -610,7 +656,7 @@
     "inventory.balance.read",
     "inventory.view"
    ],
-   "portal": "Inventory Portal",
+   "portal": "Persediaan",
    "section": "Stock",
    "tours": [
     "inventory-low-stock"
@@ -622,7 +668,7 @@
    "perms": [
     "inventory.opname"
    ],
-   "portal": "Inventory Portal",
+   "portal": "Persediaan",
    "section": "Stock",
    "tours": [
     "inventory-opname"
@@ -634,7 +680,7 @@
    "perms": [
     "inventory.valuation.read"
    ],
-   "portal": "Inventory Portal",
+   "portal": "Persediaan",
    "section": "Stock",
    "tours": [
     "inventory-valuation"
@@ -647,7 +693,7 @@
     "inventory.balance.read",
     "inventory.view"
    ],
-   "portal": "Inventory Portal",
+   "portal": "Persediaan",
    "section": "Stock",
    "tours": []
   },
@@ -655,7 +701,7 @@
    "label": "Item Catalog",
    "path": "/admin/master/items",
    "perms": [],
-   "portal": "Inventory Portal",
+   "portal": "Persediaan",
    "section": "Item Catalog",
    "tours": []
   },
@@ -663,7 +709,7 @@
    "label": "Overview",
    "path": "/outlet",
    "perms": [],
-   "portal": "Outlet Portal",
+   "portal": "Outlet",
    "section": "Overview",
    "tours": [
     "outlet-home"
@@ -675,7 +721,7 @@
    "perms": [
     "outlet.daily_sales.read"
    ],
-   "portal": "Outlet Portal",
+   "portal": "Outlet",
    "section": "Daily Operations",
    "tours": [
     "outlet-daily-sales"
@@ -689,7 +735,7 @@
     "outlet.fdo.create",
     "outlet.kdo.create"
    ],
-   "portal": "Outlet Portal",
+   "portal": "Outlet",
    "section": "Daily Operations",
    "tours": [
     "outlet-daily-orders"
@@ -703,7 +749,7 @@
     "finance.cash.update",
     "outlet.daily_close.execute"
    ],
-   "portal": "Outlet Portal",
+   "portal": "Outlet",
    "section": "Daily Operations",
    "tours": [
     "outlet-petty-cash"
@@ -715,7 +761,7 @@
    "perms": [
     "procurement.pr.create"
    ],
-   "portal": "Outlet Portal",
+   "portal": "Outlet",
    "section": "Daily Operations",
    "tours": [
     "outlet-urgent-purchase"
@@ -727,7 +773,7 @@
    "perms": [
     "outlet.daily_close.execute"
    ],
-   "portal": "Outlet Portal",
+   "portal": "Outlet",
    "section": "End of Day",
    "tours": [
     "outlet-end-of-day"
@@ -737,7 +783,7 @@
    "label": "Outlet Budget",
    "path": "/outlet/budget",
    "perms": [],
-   "portal": "Outlet Portal",
+   "portal": "Outlet",
    "section": "Outlet Budget",
    "tours": [
     "outlet-budget-tracker"
@@ -750,7 +796,7 @@
     "crm.view",
     "reservations.read"
    ],
-   "portal": "Outlet Portal",
+   "portal": "Outlet",
    "section": "CRM & Reservations",
    "tours": [
     "outlet-crm-hub"
@@ -762,7 +808,7 @@
    "perms": [
     "menu.item.read"
    ],
-   "portal": "Outlet Portal",
+   "portal": "Outlet",
    "section": "Menu & Resep",
    "tours": []
   },
@@ -773,7 +819,7 @@
     "inventory.balance.read",
     "inventory.view"
    ],
-   "portal": "Outlet Portal",
+   "portal": "Outlet",
    "section": "Outlet Inventory",
    "tours": [
     "outlet-stock-check"
@@ -785,7 +831,7 @@
    "perms": [
     "inventory.transfer"
    ],
-   "portal": "Outlet Portal",
+   "portal": "Outlet",
    "section": "Outlet Inventory",
    "tours": [
     "outlet-stock-transfers"
@@ -798,34 +844,22 @@
     "inventory.movement.read",
     "inventory.view"
    ],
-   "portal": "Outlet Portal",
+   "portal": "Outlet",
    "section": "Outlet Inventory",
    "tours": [
     "outlet-usage-log"
    ]
   },
   {
-   "label": "Overview",
+   "label": "Owner Cockpit",
    "path": "/owner",
    "perms": [
     "owner.cockpit.access"
    ],
-   "portal": "Owner Portal",
-   "section": "Cockpit",
+   "portal": "Eksekutif (Owner)",
+   "section": "Owner Cockpit",
    "tours": [
     "owner-home"
-   ]
-  },
-  {
-   "label": "AI Daily Briefing",
-   "path": "/owner/briefing",
-   "perms": [
-    "owner.cockpit.access"
-   ],
-   "portal": "Owner Portal",
-   "section": "Cockpit",
-   "tours": [
-    "owner-briefing"
    ]
   },
   {
@@ -835,7 +869,7 @@
     "finance.cash.read",
     "owner.cockpit.access"
    ],
-   "portal": "Owner Portal",
+   "portal": "Eksekutif (Owner)",
    "section": "Cash Position",
    "tours": [
     "owner-cash"
@@ -847,7 +881,7 @@
    "perms": [
     "owner.digest.manage"
    ],
-   "portal": "Owner Portal",
+   "portal": "Eksekutif (Owner)",
    "section": "Alert Settings",
    "tours": [
     "owner-digest-settings"
@@ -857,7 +891,7 @@
    "label": "Overview",
    "path": "/procurement",
    "perms": [],
-   "portal": "Procurement Portal",
+   "portal": "Pembelian",
    "section": "Overview",
    "tours": [
     "procurement-home"
@@ -869,7 +903,7 @@
    "perms": [
     "procurement.pr"
    ],
-   "portal": "Procurement Portal",
+   "portal": "Pembelian",
    "section": "Requests",
    "tours": [
     "procurement-pr-list"
@@ -881,7 +915,7 @@
    "perms": [
     "procurement.pr"
    ],
-   "portal": "Procurement Portal",
+   "portal": "Pembelian",
    "section": "Requests",
    "tours": [
     "procurement-consolidation"
@@ -893,7 +927,7 @@
    "perms": [
     "procurement.rfq"
    ],
-   "portal": "Procurement Portal",
+   "portal": "Pembelian",
    "section": "Requests",
    "tours": [
     "procurement-rfq"
@@ -905,7 +939,7 @@
    "perms": [
     "procurement.po"
    ],
-   "portal": "Procurement Portal",
+   "portal": "Pembelian",
    "section": "Orders",
    "tours": [
     "procurement-po-list"
@@ -919,7 +953,7 @@
     "procurement.pr",
     "procurement.view"
    ],
-   "portal": "Procurement Portal",
+   "portal": "Pembelian",
    "section": "Orders",
    "tours": [
     "procurement-kanban"
@@ -933,7 +967,7 @@
     "procurement.vendor.read",
     "procurement.view"
    ],
-   "portal": "Procurement Portal",
+   "portal": "Pembelian",
    "section": "Orders",
    "tours": [
     "procurement-vendor-compare"
@@ -945,7 +979,7 @@
    "perms": [
     "procurement.gr"
    ],
-   "portal": "Procurement Portal",
+   "portal": "Pembelian",
    "section": "Goods Receipt",
    "tours": [
     "procurement-gr"
@@ -958,7 +992,7 @@
     "procurement.vendor.read",
     "procurement.view"
    ],
-   "portal": "Procurement Portal",
+   "portal": "Pembelian",
    "section": "Vendors",
    "tours": [
     "procurement-vendors"
@@ -970,7 +1004,7 @@
    "perms": [
     "procurement.sourcing.read"
    ],
-   "portal": "Procurement Portal",
+   "portal": "Pembelian",
    "section": "Sourcing",
    "tours": [
     "procurement-sourcing"
@@ -980,7 +1014,7 @@
    "label": "Report Center",
    "path": "/reports",
    "perms": [],
-   "portal": "Report Center",
+   "portal": "Laporan",
    "section": "Report Center",
    "tours": []
   }
@@ -1082,9 +1116,6 @@
   "/ai/whatsapp": [
    "ai.wa.use"
   ],
-  "/executive/ai-qa": [
-   "ai.exec_qa.use"
-  ],
   "/executive/budget-approvals": [
    "executive.budget.approve"
   ],
@@ -1097,6 +1128,13 @@
   "/executive/outlet-budgets": [
    "outlet_budget.read"
   ],
+  "/finance/ap": [
+   "finance.ap.read",
+   "finance.payment"
+  ],
+  "/finance/ar": [
+   "finance.ar"
+  ],
   "/finance/assets": [
    "finance.asset"
   ],
@@ -1106,7 +1144,17 @@
   "/finance/budget-hub": [
    "finance.budget"
   ],
+  "/finance/cash-bank": [
+   "finance.bank_reconciliation",
+   "finance.cash.read",
+   "finance.cash_bank.read",
+   "finance.voucher"
+  ],
   "/finance/coa": [
+   "finance.journal_entry.read"
+  ],
+  "/finance/gl-mapping": [
+   "finance.coa.manage",
    "finance.journal_entry.read"
   ],
   "/finance/journals": [
@@ -1122,13 +1170,6 @@
    "finance.payment"
   ],
   "/finance/payment-runs/:id": [
-   "finance.payment"
-  ],
-  "/finance/payments-hub": [
-   "finance.ap.read",
-   "finance.ar",
-   "finance.bank_reconciliation",
-   "finance.cash.read",
    "finance.payment"
   ],
   "/finance/payments/:id": [
@@ -1149,8 +1190,16 @@
    "finance.bank_reconciliation",
    "finance.journal_entry.read"
   ],
+  "/finance/recurring-journals": [
+   "finance.journal_entry.create",
+   "finance.journal_entry.read"
+  ],
   "/finance/reports": [
    "finance.report"
+  ],
+  "/finance/sales-refunds": [
+   "finance.refund.create",
+   "finance.refund.read"
   ],
   "/finance/tax": [
    "finance.journal_entry",
@@ -1172,6 +1221,12 @@
    "hr.voucher",
    "hr.write"
   ],
+  "/hr/employees": [
+   "admin.master_data",
+   "hr.employee.read",
+   "hr.payroll.read",
+   "hr.write"
+  ],
   "/hr/job-applications": [
    "hr.read",
    "hr.write"
@@ -1179,6 +1234,17 @@
   "/hr/job-listings": [
    "hr.read",
    "hr.write"
+  ],
+  "/hr/leaves": [
+   "hr.employee.read",
+   "hr.leave.approve",
+   "hr.leave.read",
+   "hr.read"
+  ],
+  "/hr/requests": [
+   "hr.overtime.approve",
+   "hr.read",
+   "hr.reimburse.approve"
   ],
   "/inventory/balance": [
    "inventory.balance.read",
@@ -1257,9 +1323,6 @@
    "procurement.pr.create"
   ],
   "/owner": [
-   "owner.cockpit.access"
-  ],
-  "/owner/briefing": [
    "owner.cockpit.access"
   ],
   "/owner/cash": [
@@ -2754,6 +2817,10 @@
      "title": "Bank Reconciliation"
     },
     {
+     "content": "Atur kata kunci mutasi (mis. biaya adm, bunga) → akun. Di sesi, Jalankan aturan membuat jurnal & mencocokkan baris itu otomatis.",
+     "title": "Aturan rekonsiliasi"
+    },
+    {
      "content": "Upload file CSV mutasi rekening dari internet banking. Sistem auto-parse format standar bank Indonesia.",
      "title": "Upload Mutasi"
     },
@@ -2877,8 +2944,8 @@
      "title": "Struktur COA"
     },
     {
-     "content": "Untuk tambah atau edit akun COA, klik link Edit di Master Data. Perubahan COA harus dikonsultasikan dengan Finance Manager — salah COA bisa merusak laporan.",
-     "title": "Edit COA"
+     "content": "Finance Manager bisa Tambah Akun / Ubah langsung di sini. Akun yang dipakai jurnal otomatis (kas, penjualan, PPN, payroll…) diatur di Pemetaan Akun.",
+     "title": "Kelola akun & pemetaan"
     }
    ]
   },
@@ -2986,13 +3053,13 @@
    ]
   },
   {
-   "description": "Hutang (AP), Kas & Bank, dan Piutang (AR) dalam satu workspace berkelompok.",
+   "description": "AP aging, payments, payment run & template dalam satu tempat.",
    "id": "finance-payments-hub",
-   "name": "Payments Hub",
+   "name": "Hutang (AP)",
    "steps": [
     {
-     "content": "Semua alur pembayaran & piutang digabung jadi tabs — tidak lagi menu terpisah di sidebar.",
-     "title": "Payments Hub"
+     "content": "Semua alur hutang & pembayaran keluar ada di sini. Rekening, voucher & rekonsiliasi ada di Kas & Bank; invoice customer di Piutang (AR).",
+     "title": "Hutang (AP)"
     },
     {
      "content": "Mulai dari pengajuan pembayaran → approve → bayar. Titik awal workflow kas keluar.",
@@ -3003,8 +3070,84 @@
      "title": "AP aging"
     },
     {
-     "content": "Cash position dan Bank reconciliation (cocokkan mutasi rekening dengan jurnal). Kelompok Piutang (AR) untuk invoice customer & deposit reservasi.",
+     "content": "Bayar banyak tagihan sekaligus dalam satu payment run (bisa dari template terjadwal).",
+     "title": "Payment runs"
+    }
+   ]
+  },
+  {
+   "description": "Rekening, voucher BKM/BKK/BBM/BBK, pemindahan dana, rekonsiliasi bank & posisi kas.",
+   "id": "finance-cash-bank",
+   "name": "Kas & Bank",
+   "steps": [
+    {
+     "content": "Semua uang perusahaan: rekening, kas masuk/keluar bernomor, pemindahan dana, dan rekonsiliasi bank.",
      "title": "Kas & Bank"
+    },
+    {
+     "content": "Daftarkan rekening kas, kas kecil, bank & e-wallet dan tautkan ke akun COA — saldo buku diambil dari jurnal.",
+     "title": "Rekening"
+    },
+    {
+     "content": "BKM/BKK untuk kas, BBM/BBK untuk bank. Nomor otomatis (mis. BKK-2612-0001); di atas ambang perlu Finance Manager; disetujui → jurnal otomatis. Reimburse karyawan dibayar dari sini.",
+     "title": "Voucher"
+    },
+    {
+     "content": "Setor kas ke bank, antar-bank, atau isi ulang kas kecil — biaya transfer dibukukan otomatis.",
+     "title": "Pemindahan dana"
+    },
+    {
+     "content": "Cocokkan mutasi bank dengan jurnal (bisa otomatis dengan AI).",
+     "title": "Bank reconciliation"
+    }
+   ]
+  },
+  {
+   "description": "Akun COA yang dipakai jurnal otomatis — status, validasi & isi otomatis.",
+   "id": "finance-gl-mapping",
+   "name": "Pemetaan Akun",
+   "steps": [
+    {
+     "content": "Jurnal otomatis dari penjualan, pembelian, payroll, kas & bank, dan pajak memakai akun yang dipetakan di sini.",
+     "title": "Pemetaan Akun"
+    },
+    {
+     "content": "Wajib belum diisi atau Bermasalah (akun header/nonaktif/jenis salah) membuat jurnal otomatis gagal — perbaiki dulu.",
+     "title": "Status pemetaan"
+    },
+    {
+     "content": "Pilih akun untuk tiap kegunaan — hanya akun dengan jenis yang cocok yang ditawarkan. Isi Otomatis mengisi yang kosong dari kode COA standar.",
+     "title": "Pilih akun"
+    }
+   ]
+  },
+  {
+   "description": "Credit note pelanggan, retur & debit note supplier, refund penjualan toko.",
+   "id": "finance-refunds",
+   "name": "Nota & Refund",
+   "steps": [
+    {
+     "content": "Satu alur untuk credit note pelanggan (Piutang), retur & debit note supplier (Hutang), dan refund penjualan toko (Penjualan). Nomor otomatis: CN-, DN-, RFD-.",
+     "title": "Nota & Refund"
+    },
+    {
+     "content": "Potong tagihan mengurangi sisa piutang/hutang; Refund mengeluarkan/menerima uang lewat rekening Kas & Bank. Di atas ambang perlu Finance Manager; disetujui → jurnal otomatis, retur barang mengurangi stok.",
+     "title": "Persetujuan"
+    }
+   ]
+  },
+  {
+   "description": "Template jurnal rutin (sewa, amortisasi, langganan) yang diposting otomatis.",
+   "id": "finance-recurring-journals",
+   "name": "Jurnal Berulang",
+   "steps": [
+    {
+     "content": "Jurnal yang sama tiap bulan/kuartal/tahun — sewa, amortisasi prabayar, langganan, akrual. Diposting otomatis pukul 00:10 sesuai jadwal atas nama pembuatnya.",
+     "title": "Jurnal Berulang"
+    },
+    {
+     "content": "Lihat posting berikutnya, Posting sekarang bila perlu lebih awal, Jeda sementara, atau atur batas tanggal/jumlah posting. Galat posting (mis. periode terkunci) tampil di baris.",
+     "title": "Jadwal & kontrol"
     }
    ]
   },
@@ -3563,25 +3706,6 @@
    ]
   },
   {
-   "description": "Satu halaman tanya-jawab AI tentang performa bisnis dalam Bahasa Indonesia.",
-   "id": "executive-ai-qa",
-   "name": "Executive AI Q&A",
-   "steps": [
-    {
-     "content": "Tanya pertanyaan bisnis dalam Bahasa Indonesia — lewat teks atau suara — dan AI menjawab dari data aktual ERP. Panel Asisten AI di Sales Analytics memakai percakapan yang sama.",
-     "title": "AI Business Q&A"
-    },
-    {
-     "content": "• 'Sales The Coffeeshop bulan ini berapa?'\n• 'Vendor mana yang paling sering terlambat?'\n• 'Cash aman gak?'\n• 'Berapa AP yang jatuh tempo minggu ini?'",
-     "title": "Contoh Pertanyaan"
-    },
-    {
-     "content": "AI memilih tool yang tepat (sales, inventory, finance, procurement) dan mengambil data real-time. Pertanyaan lanjutan memakai konteks jawaban sebelumnya.",
-     "title": "AI Tool Calling"
-    }
-   ]
-  },
-  {
    "description": "AI mendeteksi pola anomali di data bisnis dan keuangan.",
    "id": "executive-anomaly",
    "name": "Anomaly Detection",
@@ -3853,25 +3977,6 @@
    ]
   },
   {
-   "description": "Ringkasan bisnis harian otomatis dengan AI analysis.",
-   "id": "owner-briefing",
-   "name": "AI Daily Briefing",
-   "steps": [
-    {
-     "content": "Ringkasan bisnis harian yang di-generate AI setiap pagi. Mencakup: sales kemarin, anomali, pending approvals, dan rekomendasi tindakan.",
-     "title": "Daily Briefing"
-    },
-    {
-     "content": "• Sales Summary — total sales per brand/outlet\n• Key Highlights — performa terbaik dan terburuk\n• Anomali — hal-hal yang perlu perhatian\n• Approvals Pending — yang harus diselesaikan hari ini",
-     "title": "Isi Briefing"
-    },
-    {
-     "content": "Briefing otomatis dikirim ke Telegram setiap jam 07.00 WIB. Konfigurasi di Admin > Integrations > Telegram.",
-     "title": "Delivery via Telegram"
-    }
-   ]
-  },
-  {
    "description": "Atur pengiriman ringkasan harian via Telegram & kelola langganan.",
    "id": "owner-digest-settings",
    "name": "Pengaturan Daily Briefing",
@@ -3958,19 +4063,49 @@
   {
    "description": "Kelola cuti dan absensi karyawan dengan saldo otomatis.",
    "id": "hr-leaves",
-   "name": "Leave Requests — Kelola Cuti",
+   "name": "Cuti Karyawan — Kelola Cuti",
    "steps": [
     {
      "content": "Kelola cuti tahunan, sakit, dan khusus semua karyawan. Saldo cuti otomatis dihitung dari tanggal bergabung.",
      "title": "Leave Requests"
     },
     {
-     "content": "• Tahunan — 12 hari/tahun (pro-rata)\n• Sakit — tanpa batas (surat dokter >2 hari)\n• Khusus — pernikahan, duka, dll\n\nSaldo otomatis dipotong saat cuti disetujui.",
-     "title": "Jenis Cuti"
+     "content": "Semua cuti karyawan:\n• Tahunan — 12 hari/tahun (pro-rata)\n• Sakit — surat dokter >2 hari\n• Khusus — pernikahan, duka, dll\n\nCuti Anda sendiri diajukan dari Pengajuan Saya.",
+     "title": "Riwayat Cuti"
     },
     {
      "content": "Karyawan mengajukan → HR Manager approve → Notifikasi ke karyawan.\n\nCuti yang di-reject otomatis mengembalikan saldo.",
      "title": "Alur Approve"
+    }
+   ]
+  },
+  {
+   "description": "Ajukan cuti, kasbon, reimburse & lembur, dan unduh slip gaji Anda.",
+   "id": "my-requests",
+   "name": "Pengajuan Saya",
+   "steps": [
+    {
+     "content": "Semua pengajuan pribadi Anda di satu tempat. Keputusannya diproses atasan/HR lewat Pusat Persetujuan.",
+     "title": "Pengajuan Saya"
+    },
+    {
+     "content": "• Cuti — kuota & riwayat\n• Kasbon — dipotong dari gaji\n• Reimburse — lampirkan struk\n• Lembur — masuk payroll bila disetujui\n• Slip Gaji — unduh PDF",
+     "title": "Jenis pengajuan"
+    }
+   ]
+  },
+  {
+   "description": "Tinjau reimburse & lembur yang diajukan karyawan dari Pengajuan Saya.",
+   "id": "hr-requests",
+   "name": "Reimburse & Lembur Karyawan",
+   "steps": [
+    {
+     "content": "Reimburse & lembur dari Pengajuan Saya karyawan. Keputusan di sini sama dengan di Pusat Persetujuan.",
+     "title": "Pengajuan Karyawan"
+    },
+    {
+     "content": "Filter Menunggu untuk antrean. Reimburse yang disetujui dibayar Finance; tab Lembur memuat rekap jam per periode untuk payroll.",
+     "title": "Reimburse | Lembur"
     }
    ]
   },
