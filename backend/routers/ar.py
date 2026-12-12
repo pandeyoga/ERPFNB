@@ -32,11 +32,15 @@ from fastapi.responses import StreamingResponse
 
 from core import idempotency
 from core.exceptions import ok_envelope, AuroraException
-from core.security import current_user, require_perm
+from core.security import current_user, group_scope_dep, require_perm
 from services import _ar as ar_service
 from models.ar import AR_CHANNELS
+from models.money_in import ArInvoiceCreateIn, ArInvoiceUpdateIn, ArReceiptIn, ArWriteOffIn  # P1-10: body bermodel
 
-router = APIRouter(prefix="/api/ar", tags=["ar_ledger"])
+# P1-16: Piutang (pelanggan B2B, aging, rekonsiliasi, write-off) dikelola pusat lintas toko → hanya pengguna tingkat
+# Group (akun berlingkup toko → 403; dulu daftar/aging/detail invoice semua toko terbuka).
+router = APIRouter(prefix="/api/ar", tags=["ar_ledger"],
+                   dependencies=[Depends(group_scope_dep("Piutang (AR)"))])
 logger = logging.getLogger("aurora.ar_router")
 
 
@@ -135,7 +139,7 @@ async def list_invoices(
 
 @router.post("/invoices")
 async def create_invoice(
-    payload: dict,
+    body: ArInvoiceCreateIn,
     user: dict = Depends(require_perm("finance.ar.create")),
 ):
     """Create AR invoice.
@@ -146,7 +150,7 @@ async def create_invoice(
       lines: [{description, qty, unit_price, discount, include_ppn, ppn_rate}],
       outlet_id, notes, auto_post (bool)
     """
-    invoice = await ar_service.create_invoice(payload, user_id=user["id"])
+    invoice = await ar_service.create_invoice(body.to_payload(), user_id=user["id"])
     return ok_envelope(invoice)
 
 
@@ -165,12 +169,12 @@ async def get_invoice(
 @router.put("/invoices/{invoice_id}")
 async def update_invoice(
     invoice_id: str,
-    payload: dict,
+    body: ArInvoiceUpdateIn,
     user: dict = Depends(require_perm("finance.ar.update")),
 ):
     """Update invoice (draft only)."""
     try:
-        invoice = await ar_service.update_invoice(invoice_id, payload, user_id=user["id"])
+        invoice = await ar_service.update_invoice(invoice_id, body.to_payload(), user_id=user["id"])
     except ValueError as e:
         raise AuroraException(str(e), code='INVALID_STATUS', field='status')
     if not invoice:
@@ -248,7 +252,7 @@ async def send_reminder(
 @router.post("/invoices/{invoice_id}/receipt")
 async def record_receipt(
     invoice_id: str,
-    payload: dict,
+    body: ArReceiptIn,
     request: Request,
     user: dict = Depends(require_perm("finance.ar.receive")),
 ):
@@ -262,10 +266,11 @@ async def record_receipt(
     if not invoice:
         raise AuroraException('Invoice not found', code='INVOICE_NOT_FOUND', field='invoice_id')
     
+    payload = body.to_payload()
     receipt = await ar_service.record_receipt(
         invoice_id=invoice_id,
         receipt_date=payload.get("receipt_date"),
-        amount=float(payload.get("amount", 0) or 0),
+        amount=body.amount,
         payment_method=payload.get("payment_method", "bank_transfer"),
         reference=payload.get("reference"),
         bank_account_id=payload.get("bank_account_id"),
@@ -280,7 +285,7 @@ async def record_receipt(
 @router.post("/invoices/{invoice_id}/write-off")
 async def write_off_invoice(
     invoice_id: str,
-    payload: dict,
+    body: ArWriteOffIn,
     user: dict = Depends(require_perm("finance.ar.receive")),
 ):
     """Write off an uncollectible AR invoice.
@@ -294,8 +299,8 @@ async def write_off_invoice(
     from services._ar.write_off import write_off_invoice as _write_off
     result = await _write_off(
         invoice_id,
-        reason=payload.get("reason", ""),
-        write_off_date=payload.get("write_off_date"),
+        reason=body.reason,
+        write_off_date=body.write_off_date,
         user_id=user["id"],
     )
     return ok_envelope(result)

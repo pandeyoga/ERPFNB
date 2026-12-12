@@ -33,7 +33,9 @@ from services._approval import (  # noqa: F401
     # evaluator
     compute_amount,
     evaluate,
-    # permissions
+    # permissions (G3: gerbang route approve/reject)
+    may_approve_type,
+    require_approver,
     # notifications
     notify_pending_approvers,
     notify_creator,

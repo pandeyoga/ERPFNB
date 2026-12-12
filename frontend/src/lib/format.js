@@ -57,6 +57,12 @@ export function todayJakartaISO() {
   return dayjs().tz(TZ).format("YYYY-MM-DD");
 }
 
+/** Tanggal bisnis WIB "YYYY-MM-DD" dari Date/ISO (pengganti `d.toISOString().slice(0, 10)` yang memakai tanggal UTC
+ *  dan mundur sehari pukul 00:00–07:00 WIB — L-37). */
+export function isoDateJakarta(d = new Date()) {
+  return dayjs(d).tz(TZ).format("YYYY-MM-DD");
+}
+
 export function initials(name) {
   if (!name) return "??";
   const parts = name.trim().split(/\s+/);

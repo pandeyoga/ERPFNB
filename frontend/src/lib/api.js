@@ -2,6 +2,7 @@ import axios from "axios";
 import { requestQueue } from "./requestQueue";
 import { perfMonitor } from "./perfMonitor";
 import { logger } from "./logger";
+import { attachMoneyIdempotencyKey, settleMoneyIdempotencyKey } from "./idempotency";
 
 // Kosong = same-origin (/api diteruskan proxy ke backend). Jangan biarkan undefined → "undefined/api".
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || "";
@@ -50,6 +51,8 @@ function withScope(config) {
 api.interceptors.request.use((config) => {
   // Track request start time for performance monitoring
   config.metadata = { startTime: Date.now() };
+  // P1-15: mutasi uang otomatis membawa Idempotency-Key per aksi pengguna (lib/idempotency.js)
+  attachMoneyIdempotencyKey(config);
   return withScope(config);
 });
 
@@ -63,6 +66,7 @@ api.interceptors.response.use(
       const endpoint = `${response.config.method.toUpperCase()} ${response.config.url}`;
       perfMonitor.trackAPI(endpoint, duration, 'success');
     }
+    settleMoneyIdempotencyKey(response.config, response.status);
     return response;
   },
   async (error) => {
@@ -76,6 +80,8 @@ api.interceptors.response.use(
     const original = error.config;
     const status = error.response?.status;
     const code = error.response?.data?.errors?.[0]?.code;
+    // 401/429 diulang di bawah dengan kunci yang sama; jawaban lain menutup aksi (timeout/5xx → kunci tetap untuk retry)
+    if (status !== 401 && status !== 429) settleMoneyIdempotencyKey(original, status, code);
 
     // 429 Too Many Requests — Rate limit exceeded
     if (status === 429 && !original._retryCount) {

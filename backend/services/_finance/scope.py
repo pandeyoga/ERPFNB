@@ -132,3 +132,10 @@ def coerce_scope(scope: Optional[LedgerScope], outlet_id: Optional[str] = None) 
     if scope is not None:
         return scope
     return LedgerScope(outlet_ids=[outlet_id], unallocated=False, label="outlet") if outlet_id else LedgerScope()
+
+
+async def journal_in_scope(je_id: str, scope: "LedgerScope") -> bool:
+    """P1-16: jurnal per-id hanya terlihat/bisa dibalik bila barisnya masuk lingkup buku besar pengguna."""
+    if scope.is_all:
+        return True
+    return bool(await get_db().journal_entries.count_documents({"id": je_id, **scope.entry_match()}, limit=1))

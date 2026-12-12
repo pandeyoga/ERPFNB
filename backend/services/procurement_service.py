@@ -969,7 +969,8 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
             await db.goods_receipts.delete_one({"id": gr_id})
             await inv_valuation.reverse_movements(ref_type="goods_receipt", ref_id=gr_id, hard=True)
             await db.ap_ledgers.delete_one({"id": ap_id})
-            await db.journal_entries.update_one({"id": je["id"]}, {"$set": {"deleted_at": _now(), "status": "void"}})
+            await db.journal_entries.update_one({"id": je["id"], "status": "posted"},
+                                                {"$set": {"deleted_at": _now(), "status": "void"}})
             raise
 
         # PO status per line (A2): received only when every line fully received

@@ -3,7 +3,7 @@ from typing import Optional
 from fastapi import APIRouter, Body, Depends, Query
 
 from core.exceptions import AuroraException, ok_envelope
-from core.security import require_perm
+from core.security import load_scoped, require_perm, scoped_outlet_ids
 from services import payment_request_service
 
 router = APIRouter(prefix="/api/finance/payment-requests", tags=["finance-payment-requests"])
@@ -48,6 +48,7 @@ async def list_prs(
         date_to=date_to,
         page=page,
         per_page=per_page,
+        outlet_ids=scoped_outlet_ids(user),   # P1-16
     )
     return ok_envelope(items, meta)
 
@@ -58,6 +59,7 @@ async def get_pr(
     user: dict = Depends(require_perm("finance.payment_request.read")),
 ):
     """Get PR detail."""
+    await load_scoped("payment_requests", pr_id, user, label="Payment Request")  # P1-16: di luar lingkup = 404
     return ok_envelope(await payment_request_service.get_payment_request(pr_id))
 
 

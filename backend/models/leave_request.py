@@ -21,13 +21,6 @@ LEAVE_TYPES = [
 _COUNTERS: dict[str, int] = {}
 
 
-async def _next_doc_no(db) -> str:
-    year = datetime.now(timezone.utc).year
-    key = f"LR-{year}"
-    existing = await db.leave_requests.count_documents({"doc_no": {"$regex": f"^{key}"}})
-    return f"{key}-{existing + 1:04d}"
-
-
 def make_leave_request(
     *,
     employee_id: str,

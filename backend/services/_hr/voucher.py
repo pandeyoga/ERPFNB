@@ -21,10 +21,12 @@ from utils.number_series import next_doc_no
 async def list_vouchers(
     *, status: Optional[str] = None, batch_id: Optional[str] = None,
     search: Optional[str] = None,
-    page: int = 1, per_page: int = 50,
+    page: int = 1, per_page: int = 50, outlet_ids: Optional[list[str]] = None,
 ):
     db = get_db()
     q: dict = {"deleted_at": None}
+    if outlet_ids is not None:  # P1-16: lingkup toko pemanggil (None = Group)
+        q["outlet_id"] = {"$in": list(outlet_ids)}
     if status:
         q["status"] = status
     if batch_id:

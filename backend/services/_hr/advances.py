@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from core.audit import log as audit_log
+from core.claims import claim_transition, claimed
 from core.scope import outlet_condition, and_outlet_scope
 from core.db import get_db, serialize
 from core.exceptions import (
@@ -155,10 +156,9 @@ async def submit_advance_for_approval(adv_id: str, *, user: dict) -> dict:
         raise NotFoundError("Employee advance tidak ditemukan")
     if d["status"] != "draft":
         raise ValidationError(f"Hanya draft yang bisa di-submit. Status saat ini: {d['status']}")
-    await db.employee_advances.update_one(
-        {"id": adv_id},
-        {"$set": {"status": "awaiting_approval", "submitted_at": _now(), "updated_at": _now()}},
-    )
+    # P1-7 (audit data 2026-12-12, L-27): transisi atomik — submit ganda tidak memberi notifikasi ganda
+    await claim_transition("employee_advances", adv_id, "draft", "awaiting_approval",
+                           set_fields={"submitted_at": _now()})
     await audit_log(user_id=user["id"], entity_type="employee_advance",
                     entity_id=adv_id, action="submit")
     fresh = await db.employee_advances.find_one({"id": adv_id})
@@ -197,19 +197,7 @@ async def approve_advance(adv_id: str, *, user: dict, note: str | None = None) -
 
     if not has_wf:
         # No workflow configured: single-step approval by hr.advance.approve holder (checked above)
-        je = await journal_service.post_for_employee_advance(
-            {**d, "disbursed_at": _now()}, user_id=user["id"],
-        )
-        await db.employee_advances.update_one(
-            {"id": adv_id},
-            {"$set": {
-                "status": "repaying",
-                "approved_at": _now(), "approved_by": user["id"],
-                "disbursed_at": _now(),
-                "journal_entry_id": je["id"] if je else None,
-                "updated_at": _now(),
-            }},
-        )
+        await _disburse(adv_id, ("submitted", "awaiting_approval"), user=user)
         await audit_log(user_id=user["id"], entity_type="employee_advance",
                         entity_id=adv_id, action="approve")
         return await get_advance(adv_id)
@@ -218,22 +206,23 @@ async def approve_advance(adv_id: str, *, user: dict, note: str | None = None) -
     res = await approval_service.approve("employee_advance", adv_id, user=user, note=note)
     entity = res["entity"]
     if entity.get("status") == "approved" and not entity.get("journal_entry_id"):
-        je = await journal_service.post_for_employee_advance(
-            {**entity, "disbursed_at": _now()}, user_id=user["id"],
-        )
-        await db.employee_advances.update_one(
-            {"id": adv_id},
-            {"$set": {
-                "status": "repaying",
-                "approved_at": _now(), "approved_by": user["id"],
-                "disbursed_at": _now(),
-                "journal_entry_id": je["id"] if je else None,
-                "updated_at": _now(),
-            }},
-        )
+        await _disburse(adv_id, "approved", user=user)
     await audit_log(user_id=user["id"], entity_type="employee_advance",
                     entity_id=adv_id, action="approve_step")
     return await get_advance(adv_id)
+
+
+async def _disburse(adv_id: str, from_status, *, user: dict) -> None:
+    """Pencairan kasbon: klaim `from_status → disbursing` → jurnal → `repaying` (P1-7 / L-27, audit data 2026-12-12).
+
+    Dulu jurnal diposting lalu status ditulis `update_one({"id"})` tanpa syarat: approve ganda / dua penyetuju sama-sama
+    mencairkan (jurnal idempoten menutupi GL, tetapi status & jejak saling timpa). Jurnal gagal → status kembali ke asal."""
+    now = _now()
+    done: dict = {"approved_at": now, "approved_by": user["id"], "disbursed_at": now}
+    async with claimed("employee_advances", adv_id, from_status, "disbursing", "repaying", done_fields=done,
+                       message="Kasbon sedang/sudah dicairkan pengguna lain — muat ulang halaman") as doc:
+        je = await journal_service.post_for_employee_advance({**doc, "disbursed_at": now}, user_id=user["id"])
+        done["journal_entry_id"] = je["id"] if je else None
 
 
 async def reject_advance(adv_id: str, *, user: dict, reason: str) -> dict:

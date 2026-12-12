@@ -3,8 +3,9 @@ from typing import Optional
 
 from fastapi import APIRouter, Body, Depends, Query
 
+from core.claims import claim_transition
 from core.db import get_db
-from core.exceptions import ok_envelope, NotFoundError, ValidationError
+from core.exceptions import ok_envelope, ConflictError, NotFoundError, ValidationError
 from core.security import require_perm
 
 from routers._cms_advanced._common import (
@@ -66,10 +67,11 @@ async def submit_for_review(
         raise ValidationError("Item sudah dalam antrian review")
 
     actor = user.get("email", "unknown")
-    await coll.update_one(
-        {"id": item_id},
-        {"$set": {"workflow_status": "pending_review", "submitted_by": actor, "submitted_at": NOW(), "updated_at": NOW()}},
-    )
+    # P1-7 (audit data 2026-12-12, L-27): transisi atomik dari status yang dibaca — klik ganda / dua admin → satu menang
+    await claim_transition(CONTENT_COLLECTION_MAP[content_type], item_id, item.get("workflow_status"), "pending_review",
+                           field="workflow_status", set_fields={"submitted_by": actor, "submitted_at": NOW(),
+                                                                "updated_at": NOW()},
+                           message="Status konten sudah berubah (diproses admin lain) — muat ulang halaman")
     await _append_workflow_history(db, content_type, item_id, old_status, "pending_review", actor, "Submitted for review")
     return ok_envelope({"workflow_status": "pending_review", "message": "Berhasil dikirim untuk review"})
 
@@ -91,21 +93,21 @@ async def approve_content(
         raise NotFoundError("Item tidak ditemukan")
 
     old_status = item.get("workflow_status", "draft")
+    if old_status != "pending_review":
+        raise ConflictError("Hanya konten yang menunggu review yang bisa disetujui", code="INVALID_STATE")
     actor = user.get("email", "unknown")
     comment = payload.get("comment", "Approved")
 
-    await coll.update_one(
-        {"id": item_id},
-        {"$set": {
-            "workflow_status": "published",
-            "status": "published",
-            "reviewed_by": actor,
-            "reviewed_at": NOW(),
-            "review_comment": comment,
-            "published_by": actor,
-            "updated_at": NOW(),
-        }},
-    )
+    # P1-7 (L-27): approve ∥ reject / approve ganda → satu keputusan yang menang, sisanya 409 (dulu last-writer-wins)
+    await claim_transition(CONTENT_COLLECTION_MAP[content_type], item_id, "pending_review", "published",
+                           field="workflow_status", set_fields={
+                               "status": "published",
+                               "reviewed_by": actor,
+                               "reviewed_at": NOW(),
+                               "review_comment": comment,
+                               "published_by": actor,
+                               "updated_at": NOW(),
+                           }, message="Konten sudah diputuskan admin lain — muat ulang halaman")
     await _append_workflow_history(db, content_type, item_id, old_status, "published", actor, comment or "Approved and published")
     return ok_envelope({"workflow_status": "published", "status": "published", "message": "Konten disetujui dan dipublish"})
 
@@ -126,20 +128,19 @@ async def reject_content(
     if not item:
         raise NotFoundError("Item tidak ditemukan")
 
-    old_status = item.get("workflow_status", "pending_review")
+    old_status = item.get("workflow_status") or "draft"
+    if old_status != "pending_review":
+        raise ConflictError("Hanya konten yang menunggu review yang bisa ditolak", code="INVALID_STATE")
     actor = user.get("email", "unknown")
     comment = payload.get("comment", "Rejected")
 
-    await coll.update_one(
-        {"id": item_id},
-        {"$set": {
-            "workflow_status": "rejected",
-            "reviewed_by": actor,
-            "reviewed_at": NOW(),
-            "review_comment": comment,
-            "updated_at": NOW(),
-        }},
-    )
+    await claim_transition(CONTENT_COLLECTION_MAP[content_type], item_id, "pending_review", "rejected",
+                           field="workflow_status", set_fields={
+                               "reviewed_by": actor,
+                               "reviewed_at": NOW(),
+                               "review_comment": comment,
+                               "updated_at": NOW(),
+                           }, message="Konten sudah diputuskan admin lain — muat ulang halaman")
     await _append_workflow_history(db, content_type, item_id, old_status, "rejected", actor, comment)
     return ok_envelope({"workflow_status": "rejected", "message": "Konten ditolak"})
 

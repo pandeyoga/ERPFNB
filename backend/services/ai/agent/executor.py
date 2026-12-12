@@ -72,6 +72,11 @@ async def call(op: Op, user: dict, *, path_params: Optional[dict] = None, query:
     token = create_access_token(user["id"], {"email": user.get("email"), "name": user.get("full_name"),
                                              "via": "ai_agent", **session_claims(tv or {})})
     headers = {"Authorization": f"Bearer {token}", "X-Request-ID": str(uuid.uuid4()), "X-AI-Agent": "1"}
+    # P1-15 / R1-04: aksi tulis SELALU berkunci — usulan yang disetujui memakai kunci tetap per usulan (ulangan = respons
+    # tersimpan, dihormati `core.idempotency.IdempotencyMiddleware`); panggilan tulis lain mendapat kunci sekali pakai.
+    # Route uang tanpa kunci dari agen ditolak middleware (IDEMPOTENCY_REQUIRED=ai).
+    if not idempotency_key and op.kind == "write":
+        idempotency_key = str(uuid.uuid4())
     if idempotency_key:
         headers["Idempotency-Key"] = idempotency_key
     transport = httpx.ASGITransport(app=get_app())

@@ -7,23 +7,25 @@ from pydantic import BaseModel, Field
 
 from core.exceptions import ok_envelope
 from core.security import current_user, require_any_perm, resolve_outlet_filter
+from models.money_in import BodyIn, Id, IsoDate, PosMoney, ReqText, Short
 from services import self_service as ss
 
 router = APIRouter(tags=["self-service"])
 
 
-class AdvanceIn(BaseModel):
-    principal: float = Field(..., gt=0, description="Nominal kasbon (Rp)")
-    terms_months: int = Field(1, ge=1, le=24, description="Lama cicilan (bulan)")
-    reason: str = Field(..., min_length=1, description="Alasan kasbon")
+# P1-10 (L-37/L-38/S-21): nominal angka hingga (bukan teks/NaN), tanggal YYYY-MM-DD valid, field asing → 422.
+class AdvanceIn(BodyIn):
+    principal: PosMoney = Field(..., description="Nominal kasbon (Rp)")
+    terms_months: int = Field(1, strict=True, ge=1, le=24, description="Lama cicilan (bulan)")
+    reason: ReqText = Field(..., description="Alasan kasbon")
 
 
-class ReimburseIn(BaseModel):
-    date: str = Field(..., description="Tanggal pengeluaran YYYY-MM-DD")
-    category: str = Field(..., description="transport | makan | belanja | kesehatan | komunikasi | lainnya")
-    amount: float = Field(..., gt=0, description="Nominal (Rp)")
-    description: str = Field(..., min_length=1, description="Keterangan pengeluaran")
-    attachment_ids: list[str] = Field(default_factory=list, description="ID lampiran bukti (unggahan)")
+class ReimburseIn(BodyIn):
+    date: IsoDate = Field(..., description="Tanggal pengeluaran YYYY-MM-DD")
+    category: Short = Field(..., description="transport | makan | belanja | kesehatan | komunikasi | lainnya")
+    amount: PosMoney = Field(..., description="Nominal (Rp)")
+    description: ReqText = Field(..., description="Keterangan pengeluaran")
+    attachment_ids: list[Id] = Field(default_factory=list, max_length=10, description="ID lampiran bukti (unggahan)")
 
 
 class OvertimeIn(BaseModel):

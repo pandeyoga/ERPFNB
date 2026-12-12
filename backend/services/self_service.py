@@ -145,8 +145,11 @@ async def decide_reimbursement(rid: str, *, user: dict, approve: bool, note: str
     if not approve and not (note or "").strip():
         raise ValidationError("Alasan penolakan wajib diisi", field="note")
     status = "approved" if approve else "rejected"
-    await db.reimbursements.update_one({"id": rid}, {"$set": {"status": status, "decided_by": user["id"],
-                                                              "decided_at": _now(), "decision_note": note, "updated_at": _now()}})
+    # P1-7 (G1): putusan atomik dari `submitted` — dulu setujui ∥ tolak ∥ batal oleh karyawan sama-sama lolos cek,
+    # putusan terakhir menimpa (reimburse "disetujui" lalu berubah "ditolak"/"dibatalkan" setelah dibayar Finance).
+    await claim_transition("reimbursements", rid, "submitted", status,
+                           set_fields={"decided_by": user["id"], "decided_at": _now(), "decision_note": note},
+                           message="Pengajuan sudah diputuskan/dibatalkan pengguna lain — muat ulang", code="INVALID_STATE")
     await audit_log(user_id=user["id"], entity_type="reimbursement", entity_id=rid, action=status)
     return serialize(await db.reimbursements.find_one({"id": rid}, {"_id": 0}))
 
@@ -158,7 +161,8 @@ async def cancel_my(collection: str, rid: str, *, user: dict) -> dict:
         raise NotFoundError("Pengajuan")
     if d["status"] != "submitted":
         raise ValidationError("Hanya pengajuan yang belum diputuskan yang bisa dibatalkan")
-    await db[collection].update_one({"id": rid}, {"$set": {"status": "cancelled", "updated_at": _now()}})
+    await claim_transition(collection, rid, "submitted", "cancelled", extra_filter={"user_id": user["id"]},
+                           message="Pengajuan sudah diputuskan — tidak bisa dibatalkan", code="INVALID_STATE")
     return serialize(await db[collection].find_one({"id": rid}, {"_id": 0}))
 
 

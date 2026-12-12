@@ -183,7 +183,6 @@
   "services/_hr_payroll/dashboard.py"
  ],
  "leave_requests": [
-  "models/leave_request.py",
   "services/ai_domain/outlet_hr.py"
  ],
  "loyalty_transactions": [

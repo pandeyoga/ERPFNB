@@ -21,6 +21,7 @@ import { useScope } from "@/contexts/ScopeContext";
 import { useAuth } from "@/lib/auth";
 import api, { fetchAll, unwrap, unwrapError } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { isoDateJakarta } from "@/lib/format";
 
 const rp = (v) => (v == null ? "—" : `Rp ${Number(v).toLocaleString("id-ID", { maximumFractionDigits: 0 })}`);
 const UNITS = ["g", "kg", "ml", "l", "pcs"].map((u) => ({ value: u, label: u }));
@@ -210,8 +211,8 @@ function MenuEngineering({ brandId }) {
   const [data, setData] = useState(null);
   useEffect(() => {
     setData(null);
-    const end = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
-    const start = new Date(Date.now() - Number(days) * 86400000).toISOString().slice(0, 10);
+    const end = isoDateJakarta(new Date(Date.now() - 86400000));
+    const start = isoDateJakarta(new Date(Date.now() - Number(days) * 86400000));
     api.get("/menu/engineering", { params: { start, end, ...(brandId ? { brand_id: brandId } : {}) }, scope: false })
       .then((r) => setData(unwrap(r))).catch((e) => { toast.error(unwrapError(e)); setData({ rows: [], ringkasan: {} }); });
   }, [brandId, days]);

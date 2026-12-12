@@ -19,6 +19,8 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
+from pymongo import ReturnDocument
+
 from core.db import get_db
 from core.exceptions import NotFoundError, ValidationError
 from core.runtime_config import get_setting
@@ -158,10 +160,40 @@ async def list_links() -> list[dict]:
 
 
 async def revoke(link_id: str, admin: dict) -> None:
-    r = await get_db().wa_links.update_one({"id": link_id}, {"$set": {"status": "revoked", "revoked_at": _iso(), "revoked_by": admin["id"]}})
-    if not r.matched_count:
-        raise NotFoundError("Tautan WhatsApp")
+    db = get_db()
+    # P1-7 (G1): cabut hanya tautan aktif/menunggu. Dulu tanpa syarat status — cabut ∥ "LINK 123456" bisa
+    # menimpa urutan (tautan yang baru dicabut aktif lagi, atau tautan "replaced" tercatat dicabut dua kali).
+    r = await db.wa_links.update_one({"id": link_id, "status": {"$in": ["active", "pending"]}},
+                                     {"$set": {"status": "revoked", "revoked_at": _iso(), "revoked_by": admin["id"]}})
+    if not r.modified_count:
+        if not await db.wa_links.find_one({"id": link_id}, {"_id": 1}):
+            raise NotFoundError("Tautan WhatsApp")
+        return                                                  # sudah dicabut/diganti — tidak ada yang berubah
     await _audit(admin["id"], link_id, "wa_revoke")
+
+
+async def _activate_link(code: str, jid: str, phone: Optional[str]) -> Optional[dict]:
+    """Tukar kode 6 digit → tautan aktif secara atomik (P1-7/G1). Dulu baca → `update_many(replaced)` → `update_one(active)`
+    tanpa syarat: kode yang sama dikirim dua kali / dari dua nomor bersamaan sama-sama lolos (satu kode, dua nomor),
+    atau dua tautan saling mengganti sehingga keduanya "replaced". Sekarang: klaim pending→active dengan syarat kode &
+    masa berlaku, lalu normalisasi "yang terbaru menang" — tautan aktif lain untuk nomor/akun yang sama diganti."""
+    db = get_db()
+    now = _iso()
+    link = await db.wa_links.find_one_and_update(
+        {"status": "pending", "code_hash": _code_hash(code), "code_expires_at": {"$gt": now}},
+        {"$set": {"status": "active", "jid": jid, "phone": phone, "linked_at": now, "code_hash": None}},
+        return_document=ReturnDocument.AFTER)
+    if not link:
+        return None
+    link.pop("_id", None)
+    flt = {"status": "active", "$or": [{"jid": jid}, {"user_id": link["user_id"]}]}
+    actives = await db.wa_links.find(flt, {"_id": 0, "id": 1, "linked_at": 1}).to_list(50)
+    newest = max(actives, key=lambda x: (str(x.get("linked_at") or ""), x["id"]))["id"] if actives else link["id"]
+    others = [a["id"] for a in actives if a["id"] != newest]
+    if others:
+        await db.wa_links.update_many({"id": {"$in": others}, "status": "active"},
+                                      {"$set": {"status": "replaced", "revoked_at": now}})
+    return link if newest == link["id"] else None
 
 
 # ---------------------------------------------------------------- kirim
@@ -270,15 +302,10 @@ async def _process(link: Optional[dict], jid: str, phone: Optional[str], msg: di
     db = get_db()
     m = re.match(r"^\s*(link|hubungkan|tautkan)\s+(\d{6})\s*$", text or "", re.I)
     if m:
-        pend = await db.wa_links.find_one({"status": "pending", "code_hash": _code_hash(m.group(2)),
-                                           "code_expires_at": {"$gt": _iso()}}, {"_id": 0})
+        pend = await _activate_link(m.group(2), jid, phone)
         if not pend:
             await send_text(None, jid, "Kode tidak valid atau sudah kedaluwarsa. Buat kode baru di aplikasi: Asisten AI → WhatsApp.")
             return
-        await db.wa_links.update_many({"status": "active", "$or": [{"jid": jid}, {"user_id": pend["user_id"]}]},
-                                      {"$set": {"status": "replaced", "revoked_at": _iso()}})
-        await db.wa_links.update_one({"id": pend["id"]}, {"$set": {"status": "active", "jid": jid, "phone": phone,
-                                                                   "linked_at": _iso(), "code_hash": None}})
         await _audit(pend["user_id"], pend["id"], "wa_link", phone=_mask(phone))
         user = await _load_user(pend["user_id"])
         await send_text({**pend, "status": "active"}, jid,

@@ -5,6 +5,7 @@ import { useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Card } from "@/components/ui/card";
 import PageHeader from "@/components/shared/PageHeader";
 import { cn } from "@/lib/utils";
@@ -109,6 +110,9 @@ function ConfirmPhase({ customer, rawPhone, wasNew, onConfirm, onReset, loading 
   const [rawAmount, setRawAmount] = useState("");
   const [note, setNote] = useState("");
   const [orderRef, setOrderRef] = useState("");
+  // UU PDP (KP-23): member baru hanya dibuat bila pelanggan menyetujui keanggotaan; promosi WA = persetujuan terpisah
+  const [consentMember, setConsentMember] = useState(false);
+  const [consentPromo, setConsentPromo] = useState(false);
   const tier = TIER_CONFIG[customer?.loyalty_tier] || TIER_CONFIG.bronze;
   const amount = Number(String(rawAmount).replace(/\D/g, ""));
   const points = calcPoints(amount, customer?.multiplier ?? 1.0);
@@ -123,7 +127,12 @@ function ConfirmPhase({ customer, rawPhone, wasNew, onConfirm, onReset, loading 
     if (amount < 10000) { toast.error("Nominal minimal Rp 10.000"); return; }
     // Backend requires the receipt number: one receipt can earn points only once (idempotent)
     if (!orderRef.trim()) { toast.error("Nomor struk wajib diisi"); return; }
-    onConfirm({ phone: rawPhone, amount_idr: amount, note: note || undefined, order_ref: orderRef.trim() });
+    if (wasNew && !consentMember) { toast.error("Minta persetujuan keanggotaan pelanggan terlebih dahulu"); return; }
+    onConfirm({
+      phone: rawPhone, amount_idr: amount, note: note || undefined, order_ref: orderRef.trim(),
+      ...(wasNew ? { consent_membership: consentMember } : {}),
+      ...(consentPromo ? { consent_marketing_whatsapp: true } : {}),
+    });
   };
 
   return (
@@ -169,6 +178,35 @@ function ConfirmPhase({ customer, rawPhone, wasNew, onConfirm, onReset, loading 
           Ganti
         </Button>
       </div>
+
+      {/* Consent (new member only) — UU 27/2022 PDP */}
+      {wasNew && (
+        <div className="space-y-2 rounded-lg border border-border p-3" data-testid="cashier-consent">
+          <p className="text-xs text-muted-foreground">
+            Tanyakan ke pelanggan dan centang hanya bila pelanggan menyetujui. Persetujuan dicatat beserta nomor struk.
+          </p>
+          <label htmlFor="cashier-consent-membership" className="flex items-start gap-2 text-sm">
+            <Checkbox
+              id="cashier-consent-membership"
+              checked={consentMember}
+              onCheckedChange={(v) => setConsentMember(!!v)}
+              className="mt-0.5"
+              data-testid="cashier-consent-membership"
+            />
+            <span>Pelanggan setuju menjadi member loyalty (nomor HP dipakai untuk akun & poin) *</span>
+          </label>
+          <label htmlFor="cashier-consent-marketing-wa" className="flex items-start gap-2 text-sm">
+            <Checkbox
+              id="cashier-consent-marketing-wa"
+              checked={consentPromo}
+              onCheckedChange={(v) => setConsentPromo(!!v)}
+              className="mt-0.5"
+              data-testid="cashier-consent-marketing-wa"
+            />
+            <span>Pelanggan setuju menerima promo via WhatsApp (opsional, bisa ditarik kapan saja)</span>
+          </label>
+        </div>
+      )}
 
       {/* Amount */}
       <div className="space-y-1.5">
@@ -256,7 +294,7 @@ function ConfirmPhase({ customer, rawPhone, wasNew, onConfirm, onReset, loading 
         <Button
           type="submit"
           className="sm:flex-1"
-          disabled={loading || amount < 10000 || !orderRef.trim()}
+          disabled={loading || amount < 10000 || !orderRef.trim() || (wasNew && !consentMember)}
           data-testid="cashier-add-points-button"
         >
           {loading ? (
@@ -321,7 +359,7 @@ function SuccessPhase({ result, onNext }) {
         </div>
         {result.was_created && (
           <p className="text-xs text-muted-foreground mt-2 pt-2 border-t border-border/50">
-            Akun dibuat otomatis. Password = nomor HP. Customer bisa ubah setelah login.
+            Akun dibuat dengan persetujuan pelanggan. Aktifkan akun lewat "Lupa password" dengan nomor HP ini.
           </p>
         )}
       </div>
@@ -378,13 +416,14 @@ export default function LoyaltyPointsEntry() {
     setResult(null);
   };
 
-  const handleConfirm = async ({ phone, amount_idr, note, order_ref }) => {
+  const handleConfirm = async ({ phone, amount_idr, note, order_ref, consent_membership, consent_marketing_whatsapp }) => {
     setLoading(true);
     try {
       const { data } = await api.post(
         "/outlet/loyalty/cashier/add-points",
         // receipt numbers are unique per outlet → send the outlet currently in view (if any)
-        { phone, amount_idr, note, order_ref, outlet_id: outletScope?.outletId || undefined },
+        { phone, amount_idr, note, order_ref, outlet_id: outletScope?.outletId || undefined,
+          consent_membership, consent_marketing_whatsapp },
       );
       if (data?.success) {
         setResult(data.data);
@@ -469,7 +508,7 @@ export default function LoyaltyPointsEntry() {
             <div className="flex gap-2">
               <AlertCircle className="h-4 w-4 text-muted-foreground flex-shrink-0 mt-0.5" />
               <div className="text-muted-foreground space-y-1 text-xs">
-                <p><b>Belum terdaftar?</b> Akun dibuat otomatis. Password awal = nomor HP.</p>
+                <p><b>Belum terdaftar?</b> Akun dibuat bila pelanggan menyetujui keanggotaan (UU PDP).</p>
                 <p><b>Poin:</b> Rp 10.000 = 1 poin × multiplier tier (Bronze ×1.0, Silver ×1.2, Gold ×1.5)</p>
               </div>
             </div>

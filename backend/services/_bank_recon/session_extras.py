@@ -14,10 +14,17 @@ from services._bank_recon.session import get_session
 
 async def mark_exception(session_id: str, row_id: str, note: str, *, user: dict) -> dict:
     db = get_db()
-    await db.bank_recon_sessions.update_one(
-        {"id": session_id, "rows.id": row_id},
-        {"$set": {"rows.$.exception": True, "rows.$.exception_note": note, "rows.$.matched": False, "rows.$.match_target_type": None, "rows.$.match_target_id": None, "updated_at": _now()}},
+    # P1-7 / L-43: hanya sesi `pending` (dulu sesi committed pun bisa diubah); `rev` dinaikkan agar penulis `rows`
+    # lain yang membaca sebelum ini mendapat 409, bukan menimpa tanda pengecualian.
+    res = await db.bank_recon_sessions.update_one(
+        {"id": session_id, "rows.id": row_id, "status": "pending", "deleted_at": None},
+        {"$set": {"rows.$.exception": True, "rows.$.exception_note": note, "rows.$.matched": False, "rows.$.match_target_type": None, "rows.$.match_target_id": None, "updated_at": _now()},
+         "$inc": {"rev": 1}},
     )
+    if not res.matched_count:
+        await get_session(session_id)   # 404 bila sesi tidak ada
+        raise ConflictError("Sesi sudah di-commit atau baris tidak ditemukan — muat ulang halaman",
+                            code="RECON_SESSION_CHANGED")
     await audit_log(user_id=user["id"], entity_type="bank_recon_row", entity_id=row_id, action="exception", after={"note": note})
     return await get_session(session_id)
 
@@ -33,7 +40,6 @@ async def bulk_auto_accept(session_id: str, min_score: float, *, user: dict) -> 
     - Validate session not already committed
     - Update entire rows array at once
     """
-    db = get_db()
     session = await get_session(session_id)
     if session["status"] == "committed":
         raise ConflictError("Session sudah committed, tidak bisa bulk accept")
@@ -85,12 +91,9 @@ async def bulk_auto_accept(session_id: str, min_score: float, *, user: dict) -> 
             used_target_ids.add(best["target_id"])
             accepted += 1
 
-    # Update entire rows array at once (same pattern as auto_match)
-    matched_total = sum(1 for r in session["rows"] if r.get("matched"))
-    await db.bank_recon_sessions.update_one(
-        {"id": session_id},
-        {"$set": {"rows": session["rows"], "matched_count": matched_total, "updated_at": _now()}},
-    )
+    # Update entire rows array at once (same pattern as auto_match) — optimistic lock `rev` (P1-7 / L-43)
+    from services._bank_recon.session import save_rows
+    await save_rows(session)
     await audit_log(
         user_id=user["id"], entity_type="bank_recon_session", entity_id=session_id,
         action="bulk_accept", after={"accepted": accepted, "min_score": min_score},

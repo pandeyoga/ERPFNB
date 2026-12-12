@@ -1,5 +1,7 @@
-"""Samaran PII bawaan untuk daftar & ekspor (P1-11 / S-20, keputusan pemilik KP-05; UU PDP 27/2022 — perlu
-dikonfirmasi konsultan).
+"""Samaran PII bawaan untuk daftar & ekspor (P1-11 / S-20, keputusan pemilik KP-05). Dasar: UU 27/2022 (PDP) Pasal 16
+ayat (2) huruf a & e (pemrosesan terbatas & melindungi keamanan data) — naskah resmi; cakupan field & siapa yang boleh
+melihat tanpa samaran = keputusan pemilik, tafsirannya perlu dikonfirmasi konsultan. Persetujuan & hapus data subjek:
+`services/consent_service.py` (KP-23).
 
 Aturan: data pribadi (telepon, email, NIK/KTP, NPWP, nomor rekening, alamat, BPJS, tanggal lahir) DISAMARKAN di daftar
 dan ekspor yang terbuka untuk peran umum. Tampil utuh hanya untuk pengguna `*` atau pemegang `admin.pii.read` (atau izin

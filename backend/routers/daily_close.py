@@ -4,7 +4,7 @@ from typing import Optional
 from fastapi import APIRouter, Body, Depends, Query
 
 from core.exceptions import ok_envelope
-from core.security import current_user, enforce_outlet_scope, require_perm, resolve_outlet_filter
+from core.security import enforce_outlet_scope, load_scoped, require_perm, resolve_outlet_filter
 from services import daily_close_service
 
 router = APIRouter(prefix="/api/outlet/daily-close", tags=["daily-close"])
@@ -66,7 +66,9 @@ async def detail(record_id: str,
 
 @router.post("/{record_id}/reopen")
 async def reopen(record_id: str, payload: dict = Body(...),
-                 user: dict = Depends(current_user)):
+                 user: dict = Depends(require_perm("admin.system_settings.manage"))):
+    # G3 (audit 2026-12-12): izin yang sama dengan cek di service, kini di gerbang route + lingkup toko (404 di luar)
+    await load_scoped("daily_close_records", record_id, user, label="Daily close")
     return ok_envelope(await daily_close_service.reopen(
         record_id, reason=payload.get("reason", ""), user=user,
     ))

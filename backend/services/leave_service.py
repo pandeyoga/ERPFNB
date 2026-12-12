@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from core.audit import log as audit_log
+from core.claims import claim_transition
 from core.scope import outlet_condition, and_outlet_scope
 from core.db import get_db, serialize
 from core.clock import now_local
@@ -282,7 +283,11 @@ async def update_leave_request(leave_id: str, payload: dict, *, user_id: str) ->
         await _assert_within_quota(db, employee_id=doc["employee_id"], leave_type=upd.get("leave_type") or doc.get("leave_type"),
                                    start_date=start, days_count=upd["days_count"], exclude_id=leave_id)
     upd["updated_at"] = _now()
-    await db.leave_requests.update_one({"id": leave_id}, {"$set": upd})
+    # P1-7: edit hanya selama masih draft (edit ∥ ajukan tidak mengubah cuti yang sudah diajukan)
+    res = await db.leave_requests.update_one({"id": leave_id, "deleted_at": None, "status": "draft"}, {"$set": upd})
+    if not res.matched_count:
+        from core.exceptions import ConflictError
+        raise ConflictError("Cuti sudah diajukan/berubah — muat ulang halaman")
     return await get_leave_request(leave_id)
 
 
@@ -294,9 +299,13 @@ async def delete_leave_request(leave_id: str, *, user_id: str) -> bool:
     await _assert_can_manage_leave(user_id, doc)
     if doc.get("status") not in ("draft", "rejected"):
         raise ValidationError("Hanya leave request draft/rejected yang bisa dihapus")
-    await db.leave_requests.update_one(
-        {"id": leave_id}, {"$set": {"deleted_at": _now(), "updated_at": _now()}}
+    res = await db.leave_requests.update_one(
+        {"id": leave_id, "deleted_at": None, "status": {"$in": ["draft", "rejected"]}},
+        {"$set": {"deleted_at": _now(), "updated_at": _now()}}
     )
+    if not res.modified_count:
+        from core.exceptions import ConflictError
+        raise ConflictError("Cuti sudah berubah (diajukan/dihapus pengguna lain) — muat ulang halaman")
     return True
 
 
@@ -309,11 +318,9 @@ async def submit_leave_request(leave_id: str, *, user_id: str) -> dict:
     if doc.get("status") != "draft":
         raise ValidationError(f"Status saat ini tidak dapat diajukan: {doc.get('status')}")
     now = _now()
-    await db.leave_requests.update_one(
-        {"id": leave_id},
-        {"$set": {"status": "submitted", "submitted_at": now, "updated_at": now,
-                  "approval_chain": []}},
-    )
+    # P1-7 (audit data 2026-12-12, L-27): ajukan ganda → satu yang menang (notifikasi penyetuju sekali)
+    await claim_transition("leave_requests", leave_id, "draft", "submitted",
+                           set_fields={"submitted_at": now, "updated_at": now, "approval_chain": []})
     entity = serialize(await db.leave_requests.find_one({"id": leave_id}))
     # Notify approvers
     try:
@@ -332,10 +339,11 @@ async def cancel_leave_request(leave_id: str, *, user_id: str) -> dict:
     await _assert_can_manage_leave(user_id, doc)
     if doc.get("status") in ("approved",):
         raise ValidationError("Leave request yang sudah disetujui tidak dapat dibatalkan")
-    await db.leave_requests.update_one(
-        {"id": leave_id},
-        {"$set": {"status": "cancelled", "updated_at": _now()}},
-    )
+    if doc.get("status") == "cancelled":
+        return serialize(doc)
+    # P1-7 (G1): batal ∥ setujui → satu menang; cuti yang baru disetujui tidak ikut "dibatalkan" (dulu tanpa syarat)
+    await claim_transition("leave_requests", leave_id, doc.get("status"), "cancelled", set_fields={"updated_at": _now()},
+                           message="Status cuti sudah berubah (diproses penyetuju) — muat ulang halaman")
     return serialize(await db.leave_requests.find_one({"id": leave_id}))
 
 

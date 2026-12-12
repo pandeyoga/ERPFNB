@@ -18,6 +18,8 @@ from services._budget import (  # noqa: F401
     get_budget,
     update_budget,
     delete_budget,
+    access_match,
+    in_access,
     # Approval workflow
     submit_for_approval,
     approve_budget,

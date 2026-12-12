@@ -5,7 +5,6 @@ from fastapi import APIRouter, Body, Depends, Query
 from core.exceptions import ok_envelope, require_fields
 from core.scope import narrow_to_brand
 from core.security import (
-    current_user,
     enforce_outlet_scope,
     ensure_doc_scope,
     load_scoped,
@@ -13,7 +12,8 @@ from core.security import (
     require_perm,
     resolve_outlet_filter,
 )
-from services import inventory_service, inventory_matrix_service
+from models.money_in import StockTransferIn, StockTransferReceiveIn  # P1-10: body bermodel (validasi di batas)
+from services import approval_service, inventory_service, inventory_matrix_service
 
 router = APIRouter(prefix="/api/inventory", tags=["inventory"])
 
@@ -102,8 +102,9 @@ async def get_t(id_: str, user: dict = Depends(require_perm("inventory.balance.r
 
 
 @router.post("/transfers")
-async def create_t(payload: dict = Body(...),
+async def create_t(body: StockTransferIn,
                     user: dict = Depends(require_perm("inventory.transfer.create"))):
+    payload = body.to_payload()
     require_fields(payload, "from_outlet_id", "to_outlet_id")
     enforce_outlet_scope(user, payload["from_outlet_id"])  # stok toko asal yang akan berkurang
     return ok_envelope(await inventory_service.create_transfer(payload, user=user))
@@ -116,12 +117,12 @@ async def send_t(id_: str, user: dict = Depends(require_perm("inventory.transfer
 
 
 @router.post("/transfers/{id_}/receive")
-async def receive_t(id_: str, payload: dict = Body(default={}),
+async def receive_t(id_: str, body: Optional[StockTransferReceiveIn] = Body(None),
                     user: dict = Depends(require_perm("inventory.transfer.receive"))):
     """Terima transfer dalam perjalanan. Body opsional: {"lines": [{"line_index"|"item_id", "qty_received"}], "notes"}
     — qty diterima < qty kirim = selisih (susut di jalan) dicatat & dijurnal (L-35)."""
     await _transfer(id_, user, ("to_outlet_id",))
-    payload = payload if isinstance(payload, dict) else {}
+    payload = body.to_payload() if body else {}
     return ok_envelope(await inventory_service.receive_transfer(
         id_, user=user, lines=payload.get("lines") or None, notes=payload.get("notes")))
 
@@ -160,7 +161,7 @@ async def create_a(payload: dict = Body(...),
 
 @router.post("/adjustments/{id_}/approve")
 async def approve_a(id_: str, payload: dict = Body(default={}),
-                     user: dict = Depends(current_user)):
+                     user: dict = Depends(approval_service.require_approver("stock_adjustment"))):
     # Permission enforced by approval engine (multi-tier) — fall back to legacy check if no workflow
     await _adjustment(id_, user)
     return ok_envelope(await inventory_service.approve_adjustment(
@@ -169,7 +170,7 @@ async def approve_a(id_: str, payload: dict = Body(default={}),
 
 @router.post("/adjustments/{id_}/reject")
 async def reject_a(id_: str, payload: dict = Body(...),
-                    user: dict = Depends(current_user)):
+                    user: dict = Depends(approval_service.require_approver("stock_adjustment"))):
     await _adjustment(id_, user)
     return ok_envelope(await inventory_service.reject_adjustment(
         id_, user=user, reason=payload.get("reason", "")))

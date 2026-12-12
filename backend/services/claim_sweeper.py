@@ -227,6 +227,12 @@ SPECS: tuple[Spec, ...] = (
     # P1-17 / L-10 (A4): klaim antara pembatalan GR & rollback impor — hanya alarm (efek stok/AP/jurnal diputuskan manual)
     Spec("goods_receipts", "reversing", "GR (pembatalan)", link="/procurement/gr", audience="ops"),
     Spec("import_batches", "rolling_back", "Impor Cerdas (pembatalan)", link="/ai/import", audience="ops"),
+    # P1-7 (G1): status antara klaim dua fase baru — hanya alarm (efek diputuskan pemilik modul)
+    Spec("bank_recon_sessions", "committing", "Rekonsiliasi bank (commit)", link="/finance/cash-bank?tab=bank-recon"),
+    Spec("bank_recon_sessions", "reversing", "Rekonsiliasi bank (batal commit)", link="/finance/cash-bank?tab=bank-recon"),
+    Spec("employee_advances", "disbursing", "Kasbon (pencairan)", link="/hr/compensation?tab=advances"),
+    Spec("budget_increase_requests", "approving", "Kenaikan budget outlet", link="/executive/budget-increase-requests"),
+    Spec("rfqs", "accepting", "RFQ (terima penawaran)", link="/procurement/rfq", audience="ops"),
 )
 
 

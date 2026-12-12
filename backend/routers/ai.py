@@ -174,7 +174,8 @@ async def explain_opname_variance(
 
     db = get_db()
     sess = await db.opname_sessions.find_one({"id": session_id})
-    if not sess:
+    from core.security import doc_in_scope
+    if not sess or not doc_in_scope(user, sess):  # P1-16: opname toko lain = tidak ditemukan
         return ok_envelope({"error": "Sesi opname tidak ditemukan"})
 
     # Try to enrich session with outlet_name for the prompt

@@ -22,12 +22,29 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, Query, UploadFile, File
 
-from core.exceptions import ForbiddenError, ok_envelope, AuroraException
+from core.exceptions import ForbiddenError, NotFoundError, ok_envelope, AuroraException
 from core.security import current_user, require_perm
 from services import budget_service
+from services._finance.scope import ledger_scope
 from models.budget import BUDGET_CATEGORIES
 
 router = APIRouter(prefix="/api/budget", tags=["budget"])
+
+
+async def _scoped_budget(user: dict, budget_id: str) -> Optional[dict]:
+    """P1-16: budget di luar lingkup akses user → 404 (seolah tidak ada); id tak dikenal → perilaku lama."""
+    budget = await budget_service.get_budget(budget_id)
+    if budget and not budget_service.in_access(await ledger_scope(user), budget):
+        raise NotFoundError("Budget tidak ditemukan")
+    return budget
+
+
+async def _ensure_budget_target(user: dict, *, outlet_id: Optional[str], brand_id: Optional[str], scope: str) -> None:
+    """P1-16: budget baru/impor hanya untuk toko/brand/Group dalam akses user."""
+    eff = scope if outlet_id else ("brand" if brand_id else "group")
+    target = {"outlet_id": outlet_id, "brand_id": brand_id, "scope": eff}
+    if not budget_service.in_access(await ledger_scope(user), target):
+        raise ForbiddenError("Cakupan budget di luar akses Anda", code="OUTLET_OUT_OF_SCOPE")
 
 
 @router.get("/categories")
@@ -56,6 +73,7 @@ async def list_budgets(
         approval_status=approval_status,
         period_type=period_type,
         year=year,
+        access=await ledger_scope(user),
     )
     return ok_envelope({"items": items})
 
@@ -72,6 +90,8 @@ async def create_budget(
       scope (outlet|brand|group), outlet_id (optional), brand_id (optional),
       lines: [{coa_id, amount, category (optional), monthly_amounts (optional for annual_monthly)}], notes
     """
+    await _ensure_budget_target(user, outlet_id=payload.get("outlet_id"), brand_id=payload.get("brand_id"),
+                                scope=payload.get("scope") or "outlet")
     budget = await budget_service.create_budget(payload, user_id=user["id"])
     return ok_envelope(budget)
 
@@ -82,7 +102,7 @@ async def get_budget(
     user: dict = Depends(require_perm("finance.budget.read")),
 ):
     """Get budget detail."""
-    budget = await budget_service.get_budget(budget_id)
+    budget = await _scoped_budget(user, budget_id)
     if not budget:
         raise AuroraException('Budget not found', code='BUDGET_NOT_FOUND', field='budget_id')
     return ok_envelope(budget)
@@ -95,6 +115,7 @@ async def update_budget(
     user: dict = Depends(require_perm("finance.budget.update")),
 ):
     """Update budget lines."""
+    await _scoped_budget(user, budget_id)
     budget = await budget_service.update_budget(budget_id, payload, user_id=user["id"])
     if not budget:
         raise AuroraException('Budget not found', code='BUDGET_NOT_FOUND', field='budget_id')
@@ -107,6 +128,7 @@ async def delete_budget(
     user: dict = Depends(require_perm("finance.budget.delete")),
 ):
     """Archive budget."""
+    await _scoped_budget(user, budget_id)
     await budget_service.delete_budget(budget_id, user_id=user["id"])
     return ok_envelope({"message": "Budget deleted"})
 
@@ -121,6 +143,7 @@ async def submit_budget(
     user: dict = Depends(require_perm("finance.budget.create")),
 ):
     """Submit budget for approval (Draft → Submitted)."""
+    await _scoped_budget(user, budget_id)
     try:
         budget = await budget_service.submit_for_approval(budget_id, user_id=user["id"])
         return ok_envelope(budget)
@@ -134,6 +157,7 @@ async def approve_budget(
     user: dict = Depends(require_perm("executive.budget.approve")),
 ):
     """Approve budget (Submitted → Approved). Executive role required."""
+    await _scoped_budget(user, budget_id)
     try:
         budget = await budget_service.approve_budget(budget_id, user_id=user["id"])
         return ok_envelope(budget)
@@ -153,6 +177,7 @@ async def reject_budget(
       reason: str (rejection reason)
     """
     reason = payload.get("reason", "No reason provided")
+    await _scoped_budget(user, budget_id)
     try:
         budget = await budget_service.reject_budget(budget_id, reason, user_id=user["id"])
         return ok_envelope(budget)
@@ -166,6 +191,7 @@ async def lock_budget(
     user: dict = Depends(require_perm("executive.budget.approve")),
 ):
     """Lock budget (Approved → Locked). Executive role required."""
+    await _scoped_budget(user, budget_id)
     try:
         budget = await budget_service.lock_budget(budget_id, user_id=user["id"])
         return ok_envelope(budget)
@@ -179,6 +205,7 @@ async def unlock_budget(
     user: dict = Depends(require_perm("admin")),
 ):
     """Unlock budget (Locked → Approved). Admin only."""
+    await _scoped_budget(user, budget_id)
     budget = await budget_service.unlock_budget(budget_id, user_id=user["id"])
     return ok_envelope(budget)
 
@@ -250,6 +277,7 @@ async def import_budget_csv(
     CSV format:
       coa_code, amount, category (optional)
     """
+    await _ensure_budget_target(user, outlet_id=outlet_id, brand_id=None, scope=scope)
     content = await file.read()
     result = await budget_service.import_csv(
         csv_content=content.decode("utf-8"),
@@ -277,6 +305,7 @@ async def import_budget_excel(
       Simple: coa_code | coa_name | amount | category (optional)
       Monthly: coa_code | coa_name | jan | feb | ... | dec | total | category
     """
+    await _ensure_budget_target(user, outlet_id=outlet_id, brand_id=brand_id, scope=scope)
     content = await file.read()
     result = await budget_service.import_excel(
         file_bytes=content,

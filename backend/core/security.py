@@ -273,6 +273,17 @@ def require_any_perm(*perms: str):
     return dep
 
 
+def perms_under(*prefixes: str) -> tuple[str, ...]:
+    """Kode izin katalog yang SAMA dengan atau DI BAWAH prefiks (padanan `hasPerm` frontend untuk guard `g(...)`).
+
+    Dipakai untuk `require_any_perm(*perms_under("finance.report", ...))` pada route bantu (S-33) yang dipanggil beberapa
+    halaman: siapa pun yang lolos guard halaman pemanggil juga lolos route ini, tanpa menyalin daftar izin per halaman."""
+    from core.perms_catalog import PERMISSIONS_CATALOG
+    out = [p["code"] for p in PERMISSIONS_CATALOG if p["code"] != "*"
+           and any(p["code"] == x or p["code"].startswith(x + ".") for x in prefixes)]
+    return tuple(dict.fromkeys(out))
+
+
 async def is_super(user: dict) -> bool:
     perms = await get_user_permissions(user)
     return "*" in perms
@@ -362,6 +373,16 @@ def require_group_scope(user: dict, what: str = "Fitur ini") -> None:
                              code="OUTLET_OUT_OF_SCOPE")
 
 
+def group_scope_dep(what: str):
+    """Dependency router (`APIRouter(dependencies=[Depends(group_scope_dep(...))])`) untuk modul tingkat Group yang
+    dokumennya tidak punya toko (rekonsiliasi bank, e-Faktur entitas, laporan terjadwal) — P1-16: akun berlingkup toko
+    → 403. Izin per route tetap lewat `require_perm` di route (katalog agen & gerbang G3 membacanya)."""
+    async def dep(user: dict = Depends(current_user)) -> dict:
+        require_group_scope(user, what)
+        return user
+    return dep
+
+
 def doc_in_scope(user: dict, doc: dict, fields: tuple[str, ...] = ("outlet_id",)) -> bool:
     """Dokumen dalam lingkup bila SALAH SATU field toko-nya (mis. from/to transfer) ada di lingkup pengguna.
     Dokumen tanpa nilai toko sama sekali hanya untuk pengguna Group (fail-closed)."""
@@ -378,6 +399,46 @@ def ensure_doc_scope(user: dict, doc: Optional[dict], fields: tuple[str, ...] = 
     if not doc or not doc_in_scope(user, doc, fields):
         raise NotFoundError(f"{label} tidak ditemukan")
     return doc
+
+
+def scope_clause(user: dict, fields: str | tuple[str, ...] = "outlet_id",
+                 outlet_id: Optional[str] = None) -> Optional[dict]:
+    """Syarat Mongo lingkup toko pembaca (P1-16 / S-09, S-23): None = tanpa batas (Group, tanpa konteks brand/toko).
+
+    Terbatas → `{field: {"$in": tokoSaya}}`; beberapa field (transfer: asal/tujuan) → `$or` (cukup SALAH SATU sisi).
+    Dokumen tanpa toko (tingkat Group) tidak pernah cocok untuk pengguna terbatas (fail-closed). `outlet_id` yang diminta
+    di luar lingkup → daftar kosong (tidak pernah diperluas). Hanya lingkup AKSES pengguna; konteks brand request
+    (`resolve_outlet_filter`) sengaja tidak ikut agar daftar pengguna Group tidak berubah (dokumen pusat tetap tampil)."""
+    scope = scoped_outlet_ids(user)
+    if outlet_id:
+        ids = [outlet_id] if scope is None or outlet_id in scope else []
+    elif scope is None:
+        return None
+    else:
+        ids = scope
+    fs = (fields,) if isinstance(fields, str) else tuple(fields)
+    conds = [{f: {"$in": list(ids)}} for f in fs]
+    return conds[0] if len(conds) == 1 else {"$or": conds}
+
+
+def scoped_query(user: dict, base: Optional[dict] = None, fields: str | tuple[str, ...] = "outlet_id", *,
+                 outlet_id: Optional[str] = None) -> dict:
+    """Query daftar/ekspor/agregat + syarat lingkup toko dirangkai TERAKHIR lewat `$and` (P1-16 / S-09, S-23).
+
+    Filter pemanggil (termasuk `outlet_id` dari query string) tidak bisa menimpa lingkup: keduanya harus cocok. Pengguna
+    Group (izin '*', toko '*', atau daftar toko yang mencakup semua toko aktif) → `base` apa adanya."""
+    q = dict(base or {})
+    clause = scope_clause(user, fields, outlet_id)
+    if clause is not None:
+        q = {"$and": [q, clause]} if q else clause
+    return q
+
+
+def filter_in_scope(user: dict, rows: list[dict], fields: tuple[str, ...] = ("outlet_id",)) -> list[dict]:
+    """Saring baris hasil (agregat per toko yang sudah jadi) ke lingkup pengguna; baris tanpa toko = tingkat Group."""
+    if scoped_outlet_ids(user) is None:
+        return rows
+    return [r for r in rows if doc_in_scope(user, r, fields)]
 
 
 async def load_scoped(coll: str, id_: str, user: dict, *, fields: tuple[str, ...] = ("outlet_id",),

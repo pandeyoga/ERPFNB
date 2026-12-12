@@ -1,5 +1,5 @@
 /** Helpers shared by /admin/configuration/* pages. */
-import { fmtDate } from "@/lib/format";
+import { fmtDate, todayJakartaISO } from "@/lib/format";
 
 // Nama jenis aturan = nama tab di /admin/configuration (istilah ERP berbahasa Inggris).
 export const RULE_LABELS = {
@@ -13,7 +13,7 @@ export const RULE_LABELS = {
 export function ruleStatus(rule) {
   if (!rule) return "disabled";
   if (!rule.active) return "disabled";
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayJakartaISO();
   if (rule.effective_from && rule.effective_from > today) return "draft";
   if (rule.effective_to && rule.effective_to < today) return "closed";
   return "active";

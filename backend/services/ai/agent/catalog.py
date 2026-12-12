@@ -27,6 +27,8 @@ EXCLUDED_PREFIXES = (
     "/api/admin/menu/public", "/api/wa", "/api/ai/knowledge", "/api/ai/inbox", "/api/ai/retention",
     # D5: backup/impor/hapus massal seluruh data (khusus Super Admin, lewat layar Data Management)
     "/api/admin/data",
+    # KP-23: hapus data pribadi subjek (UU PDP) tidak dapat dibatalkan — hanya langsung oleh pemegang crm.data_subject.erase
+    "/api/privacy/subjects",
     # telemetri & endpoint akun pelanggan loyalty (bukan aksi staf)
     "/api/errors", "/api/admin/cms/analytics/track", "/api/loyalty/register", "/api/loyalty/login",
     "/api/loyalty/logout",
@@ -174,8 +176,10 @@ def _params(fields) -> list[dict]:
     out = []
     for f in fields:
         info = f.field_info
-        default = None if f.required else getattr(info, "default", None)
-        out.append({"name": f.alias or f.name, "type": _type_name(f), "required": bool(f.required),
+        # FieldInfo.is_required() (pydantic v2): ModelField.required tidak ada lagi di FastAPI baru (P1-19)
+        required = bool(info.is_required())
+        default = None if required else getattr(info, "default", None)
+        out.append({"name": f.alias or f.name, "type": _type_name(f), "required": required,
                     "default": default if isinstance(default, (str, int, float, bool)) else None,
                     "desc": getattr(info, "description", None)})
     return out

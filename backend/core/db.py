@@ -488,6 +488,14 @@ async def ensure_indexes() -> None:
         for _g in await _mig.duplicate_groups(db, _coll, _stat):
             logger.error("invoice vendor kembar di %s (index %s tidak terpasang sampai dirapikan): vendor=%s ids=%s",
                          _coll, _name, _g["vendor_id"], _g["ids"])
+    # L-36 / A1-23 (E-39): nomor invoice AR unik (ternormalisasi seperti invoice vendor; nomor invoice batal tidak dipakai
+    # ulang). `invoice_no_norm` data lama diisi dulu (backfill); kembar lama → INDEX_FAILURES (health degraded), tidak fatal.
+    try:
+        await _mig.backfill_ar_invoice_no_norm(db)
+    except Exception:  # noqa: BLE001
+        logger.exception("backfill ar_invoices.invoice_no_norm gagal")
+    await _unique_or_warn(db.ar_invoices, [("invoice_no_norm", 1)], "ar_invoice_no_norm_unique",
+                          {"invoice_no_norm": {"$type": "string"}, "deleted_at": None})
     # Inventory
     # Inventory movements — canonical collection is `inventory_movements`
     await db.inventory_movements.create_index([("outlet_id", 1), ("item_id", 1), ("movement_date", -1)])

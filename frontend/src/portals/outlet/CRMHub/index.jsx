@@ -24,7 +24,7 @@ import EmptyState from "@/components/shared/EmptyState";
 import { toast } from "sonner";
 import { promptDialog } from "@/components/shared/confirmDialog";
 import api, { unwrap } from "@/lib/api";
-import { fmtDate, fmtRp } from "@/lib/format";
+import { fmtDate, fmtRp, todayJakartaISO } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
 
 // ===================== CONSTANTS =====================
@@ -171,7 +171,7 @@ export default function CRMHub() {
   const [recentMembers, setRecentMembers] = useState([]);
 
   // Today
-  const today = new Date().toISOString().split("T")[0];
+  const today = todayJakartaISO();
   const todayLabel = new Date().toLocaleDateString("id-ID", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 
   // Load today's reservations

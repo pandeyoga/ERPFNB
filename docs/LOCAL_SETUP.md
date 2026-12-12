@@ -17,7 +17,7 @@ Hasil akhirnya: frontend di **http://localhost:3000**, backend di **http://local
 |---|---|---|
 | Git | apa saja | |
 | Python | **3.11 – 3.13** | numpy 2.4 / pandas 3.0 butuh minimal 3.11 |
-| Node.js | 18 atau 20 LTS | |
+| Node.js | **22 LTS** | sama dengan CI & Docker; 18/20 sudah EOL (serialize-javascript 7 di rantai build butuh ≥ 20) |
 | Yarn | 1.22 | `corepack enable` atau `npm i -g yarn` |
 | MongoDB | 6 atau 7 | paling mudah lewat Docker |
 
@@ -46,7 +46,7 @@ python3 -m venv .venv
 source .venv/bin/activate            # Windows PowerShell: .venv\Scripts\Activate.ps1
 pip install --upgrade pip
 
-pip install -r requirements.txt
+pip install --require-hashes -r requirements.lock   # versi + hash sama persis dengan CI & Docker
 
 cp env.local.example .env
 ```
@@ -85,9 +85,13 @@ Cek: http://localhost:8001/api/health harus menjawab `"success": true`.
 ```bash
 cd frontend
 cp env.local.example .env            # REACT_APP_BACKEND_URL sengaja kosong
-yarn install
+yarn install --frozen-lockfile       # sesuai yarn.lock (sama dengan CI & Docker)
 yarn start
 ```
+
+Menambah/menaikkan paket: backend → ubah `backend/requirements.txt` lalu `pip-compile` (perintah di kepala berkas itu);
+frontend → `yarn add`/`yarn upgrade` lalu commit `yarn.lock`. CI menjalankan `pip-audit` & `yarn audit`
+(`scripts/deps_audit.py`).
 
 Browser terbuka di http://localhost:3000. Login ERP: http://localhost:3000/login
 

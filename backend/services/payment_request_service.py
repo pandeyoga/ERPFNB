@@ -1,85 +1,15 @@
-"""Payment Request Service — weekly payment approval workflow.
+"""Payment Request lama (`/api/finance/payment-requests`) — hanya BACA.
 
-Workflow:
-1. Finance create PR (draft) → pilih invoices dari AP Ledger
-2. Submit PR → masuk approval chain
-3. Manager/CFO approve → status jadi 'approved'
-4. Finance eksekusi payment → mark as 'paid'
+Modul alur Payment Request mingguan lama sudah dipensiunkan (P0-04/SSOT-02: semua route tulisnya 410
+`ENDPOINT_RETIRED`); satu-satunya mesin status Payment ada di `services/payment_service.py` (+ mesin approval).
+Fungsi tulis lama (buat/ajukan/setujui/tolak/tandai lunas) dihapus pada P1-7 (audit data 2026-12-12, G1): tidak ada
+pemanggil, dan semuanya menulis status koleksi `payment_requests` yang sama TANPA syarat status asal — termasuk
+"tandai lunas" tanpa jurnal & tanpa pelunasan hutang yang bisa menimpa Payment yang sedang dibayar.
 """
-import logging
-from datetime import datetime, timezone
 from typing import Optional
 
 from core.db import get_db, serialize
-from core.exceptions import NotFoundError, ValidationError
-from models.payment_request import payment_request_doc, generate_pr_no
-
-logger = logging.getLogger("aurora.payment_request")
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
-
-
-async def create_payment_request(payload: dict, *, user: dict) -> dict:
-    """Create new Payment Request (draft status)."""
-    db = get_db()
-    
-    # Validations
-    request_date = payload.get("request_date")
-    period_week = payload.get("period_week")  # YYYY-WW
-    items = payload.get("items", [])
-    
-    if not request_date:
-        raise ValidationError("request_date wajib diisi (YYYY-MM-DD)")
-    if not period_week:
-        raise ValidationError("period_week wajib diisi (YYYY-WW)")
-    if not items or len(items) == 0:
-        raise ValidationError("items tidak boleh kosong")
-    
-    # Validate items
-    for idx, item in enumerate(items):
-        if not item.get("vendor_id"):
-            raise ValidationError(f"Item #{idx+1}: vendor_id wajib")
-        if not item.get("amount") or float(item["amount"]) <= 0:
-            raise ValidationError(f"Item #{idx+1}: amount harus > 0")
-    
-    # Enrich vendor names
-    vendor_ids = [item["vendor_id"] for item in items if item.get("vendor_id")]
-    vendors = {}
-    if vendor_ids:
-        async for v in db.vendors.find({"id": {"$in": vendor_ids}}):
-            vendors[v["id"]] = v.get("name", "Unknown Vendor")
-    
-    enriched_items = []
-    for item in items:
-        enriched_items.append({
-            **item,
-            "vendor_name": vendors.get(item["vendor_id"], item.get("vendor_name")),
-        })
-    
-    # Generate doc_no
-    doc_no = generate_pr_no("PR")
-    
-    # Create document
-    doc = payment_request_doc(
-        doc_no=doc_no,
-        request_date=request_date,
-        period_week=period_week,
-        brand_id=payload.get("brand_id"),
-        outlet_id=payload.get("outlet_id"),
-        items=enriched_items,
-        requested_by=user["id"],
-        requested_by_name=user.get("name", user.get("email")),
-        status="draft",
-        notes=payload.get("notes"),
-        created_by=user["id"],
-    )
-    
-    await db.payment_requests.insert_one(doc)
-    logger.info(f"PR created: {doc_no} by {user['email']}")
-    
-    return serialize(doc)
+from core.exceptions import NotFoundError
 
 
 async def get_payment_request(pr_id: str) -> dict:
@@ -101,10 +31,13 @@ async def list_payment_requests(
     date_to: Optional[str] = None,
     page: int = 1,
     per_page: int = 20,
+    outlet_ids: Optional[list[str]] = None,
 ):
-    """List PRs with filters."""
+    """List PRs with filters. `outlet_ids` = lingkup toko pemanggil (None = Group; P1-16)."""
     db = get_db()
     q = {"deleted_at": None}
+    if outlet_ids is not None:
+        q["$and"] = [{"outlet_id": {"$in": list(outlet_ids)}}]
     
     if status:
         q["status"] = status
@@ -125,151 +58,3 @@ async def list_payment_requests(
     total = await db.payment_requests.count_documents(q)
     
     return [serialize(d) for d in items], {"page": page, "per_page": per_page, "total": total}
-
-
-async def submit_payment_request(pr_id: str, *, user: dict) -> dict:
-    """Submit PR untuk approval."""
-    db = get_db()
-    pr = await db.payment_requests.find_one({"id": pr_id, "deleted_at": None})
-    if not pr:
-        raise NotFoundError("Payment Request tidak ditemukan")
-    
-    if pr["status"] != "draft":
-        raise ValidationError(f"Hanya PR dengan status 'draft' yang bisa di-submit (current: {pr['status']})")
-    
-    # TODO: In production, define approval chain based on amount/brand/outlet
-    # For MVP, simple 1-level approval (Finance Manager or CFO)
-    approval_chain = [
-        {
-            "user_id": "_auto_approve_",  # Placeholder: in production, lookup approver
-            "user_name": "Finance Manager",
-            "role": "Finance Manager",
-            "status": "pending",
-            "action_at": None,
-            "notes": None,
-        }
-    ]
-    
-    await db.payment_requests.update_one(
-        {"id": pr_id},
-        {
-            "$set": {
-                "status": "submitted",
-                "approval_chain": approval_chain,
-                "current_approver": "_auto_approve_",  # First in chain
-                "updated_at": _now(),
-            }
-        }
-    )
-    
-    logger.info(f"PR {pr['doc_no']} submitted by {user['email']}")
-    return await get_payment_request(pr_id)
-
-
-async def approve_payment_request(pr_id: str, *, user: dict, notes: Optional[str] = None) -> dict:
-    """Approve PR."""
-    db = get_db()
-    pr = await db.payment_requests.find_one({"id": pr_id, "deleted_at": None})
-    if not pr:
-        raise NotFoundError("Payment Request tidak ditemukan")
-    
-    if pr["status"] != "submitted":
-        raise ValidationError(f"Hanya PR dengan status 'submitted' yang bisa di-approve (current: {pr['status']})")
-    
-    # Update approval chain
-    approval_chain = pr.get("approval_chain", [])
-    for step in approval_chain:
-        if step.get("status") == "pending":
-            step["status"] = "approved"
-            step["action_at"] = _now()
-            step["notes"] = notes
-            step["user_id"] = user["id"]
-            step["user_name"] = user.get("name", user.get("email"))
-            break
-    
-    await db.payment_requests.update_one(
-        {"id": pr_id},
-        {
-            "$set": {
-                "status": "approved",
-                "approval_chain": approval_chain,
-                "approved_by": user["id"],
-                "approved_at": _now(),
-                "current_approver": None,
-                "updated_at": _now(),
-            }
-        }
-    )
-    
-    logger.info(f"PR {pr['doc_no']} approved by {user['email']}")
-    return await get_payment_request(pr_id)
-
-
-async def reject_payment_request(pr_id: str, *, user: dict, reason: str) -> dict:
-    """Reject PR."""
-    db = get_db()
-    pr = await db.payment_requests.find_one({"id": pr_id, "deleted_at": None})
-    if not pr:
-        raise NotFoundError("Payment Request tidak ditemukan")
-    
-    if pr["status"] != "submitted":
-        raise ValidationError(f"Hanya PR dengan status 'submitted' yang bisa di-reject (current: {pr['status']})")
-    
-    if not reason or not reason.strip():
-        raise ValidationError("Reason wajib diisi untuk rejection")
-    
-    # Update approval chain
-    approval_chain = pr.get("approval_chain", [])
-    for step in approval_chain:
-        if step.get("status") == "pending":
-            step["status"] = "rejected"
-            step["action_at"] = _now()
-            step["notes"] = reason
-            step["user_id"] = user["id"]
-            step["user_name"] = user.get("name", user.get("email"))
-            break
-    
-    await db.payment_requests.update_one(
-        {"id": pr_id},
-        {
-            "$set": {
-                "status": "rejected",
-                "approval_chain": approval_chain,
-                "rejected_by": user["id"],
-                "rejected_at": _now(),
-                "rejection_reason": reason,
-                "current_approver": None,
-                "updated_at": _now(),
-            }
-        }
-    )
-    
-    logger.info(f"PR {pr['doc_no']} rejected by {user['email']}: {reason}")
-    return await get_payment_request(pr_id)
-
-
-async def mark_payment_request_paid(pr_id: str, *, user: dict) -> dict:
-    """Mark PR as paid after payment execution."""
-    db = get_db()
-    pr = await db.payment_requests.find_one({"id": pr_id, "deleted_at": None})
-    if not pr:
-        raise NotFoundError("Payment Request tidak ditemukan")
-    
-    if pr["status"] != "approved":
-        raise ValidationError(f"Hanya PR dengan status 'approved' yang bisa di-mark paid (current: {pr['status']})")
-    
-    await db.payment_requests.update_one(
-        {"id": pr_id},
-        {
-            "$set": {
-                "status": "paid",
-                "paid_at": _now(),
-                "updated_at": _now(),
-            }
-        }
-    )
-    
-    logger.info(f"PR {pr['doc_no']} marked as paid by {user['email']}")
-    return await get_payment_request(pr_id)
-
-

@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import LoadingState from "@/components/shared/LoadingState";
 import DataTable from "@/components/shared/DataTable";
 import EmptyState from "@/components/shared/EmptyState";
-import { fmtRp, fmtNumber, todayJakartaISO } from "@/lib/format";
+import { fmtRp, fmtNumber, todayJakartaISO, isoDateJakarta } from "@/lib/format";
 import { toast } from "sonner";
 
 const LABEL = "text-xs font-medium text-muted-foreground";
@@ -22,7 +22,7 @@ export default function PivotReport() {
   const [metric, setMetric] = useState("sales");
   const [periodFrom, setPeriodFrom] = useState(() => {
     const d = new Date(); d.setDate(d.getDate() - 90);
-    return d.toISOString().slice(0, 10);
+    return isoDateJakarta(d);
   });
   const [periodTo, setPeriodTo] = useState(todayJakartaISO());
   const [data, setData] = useState(null);

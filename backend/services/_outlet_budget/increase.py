@@ -3,6 +3,7 @@ import logging
 import uuid
 from typing import Optional
 
+from core.claims import claim_transition, claimed
 from services._outlet_budget._common import (
     _now, audit_log, get_db, serialize, NotFoundError, ValidationError, BUCKETS,
 )
@@ -127,37 +128,20 @@ async def approve_increase_request(
         raise NotFoundError("OutletBudget")
 
     mode = (budget.get("budget_mode") or "per_bucket").lower()
-    set_dict = {"updated_at": _now()}
     if bucket == "combined" or mode == "combined":
-        new_combined = float(budget.get("combined_budget", 0) or 0) + add_amount
-        set_dict["combined_budget"] = new_combined
-        set_dict["total_budget"] = new_combined
+        inc = {"combined_budget": add_amount, "total_budget": add_amount}
     else:
-        bf = f"{bucket}_budget"
-        new_bucket = float(budget.get(bf, 0) or 0) + add_amount
-        new_total = (
-            float(budget.get("kdo_budget", 0) or 0)
-            + float(budget.get("fdo_budget", 0) or 0)
-            + float(budget.get("bdo_budget", 0) or 0)
-            + add_amount
-        )
-        set_dict[bf] = new_bucket
-        set_dict["total_budget"] = new_total
-    await db.outlet_budgets.update_one(
-        {"id": req["budget_id"]},
-        {"$set": set_dict},
-    )
-    await db.budget_increase_requests.update_one(
-        {"id": req_id},
-        {"$set": {
-            "status": "approved",
-            "approved_amount": add_amount,
-            "decided_by": user["id"],
-            "decided_at": _now(),
-            "decision_note": note,
-            "updated_at": _now(),
-        }},
-    )
+        inc = {f"{bucket}_budget": add_amount, "total_budget": add_amount}
+    # P1-7 (audit data 2026-12-12, L-27): klaim `pending → approving → approved` sebelum menambah budget — dulu cek status
+    # lalu tulis tanpa syarat: approve ganda / dua approver menambah budget 2× (dan angka budget dihitung dari snapshot,
+    # menimpa tambahan lain yang berjalan bersamaan). Tambahan = `$inc` atomik; gagal → permintaan kembali `pending`.
+    done = {"approved_amount": add_amount, "decided_by": user["id"], "decided_at": _now(), "decision_note": note}
+    async with claimed("budget_increase_requests", req_id, "pending", "approving", "approved", done_fields=done,
+                       message="Permintaan sudah diputuskan pengguna lain — muat ulang halaman"):
+        res = await db.outlet_budgets.update_one({"id": req["budget_id"], "deleted_at": None},
+                                                 {"$inc": inc, "$set": {"updated_at": _now()}})
+        if not res.modified_count:
+            raise NotFoundError("OutletBudget")
     await audit_log(user_id=user["id"], entity_type="budget_increase_request",
                     entity_id=req_id, action="approve")
     # Notify requester
@@ -187,16 +171,12 @@ async def reject_increase_request(
         raise NotFoundError("BudgetIncreaseRequest")
     if req["status"] != "pending":
         raise ValidationError(f"Request sudah {req['status']}")
-    await db.budget_increase_requests.update_one(
-        {"id": req_id},
-        {"$set": {
-            "status": "rejected",
-            "decided_by": user["id"],
-            "decided_at": _now(),
-            "decision_note": note,
-            "updated_at": _now(),
-        }},
-    )
+    # P1-7: approve ∥ reject → satu keputusan yang menang (409 untuk yang kalah)
+    await claim_transition("budget_increase_requests", req_id, "pending", "rejected", set_fields={
+        "decided_by": user["id"],
+        "decided_at": _now(),
+        "decision_note": note,
+    }, message="Permintaan sudah diputuskan pengguna lain — muat ulang halaman")
     await audit_log(user_id=user["id"], entity_type="budget_increase_request",
                     entity_id=req_id, action="reject")
     try:

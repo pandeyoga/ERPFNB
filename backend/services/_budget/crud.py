@@ -37,6 +37,33 @@ async def create_budget(payload: dict, *, user_id: str) -> dict:
     return serialize(doc)
 
 
+def access_match(access) -> dict:
+    """P1-16: filter Mongo budget dalam akses user (`LedgerScope` dari `services._finance.scope.ledger_scope`).
+
+    Budget toko → `outlet_id` dalam akses; budget brand → hanya bila user memegang semua toko brand itu;
+    budget Group → hanya user tingkat Group. `{}` = tanpa batas.
+    """
+    if access is None or access.is_all:
+        return {}
+    ors: list[dict] = []
+    if access.outlet_ids:
+        ors.append({"outlet_id": {"$in": access.outlet_ids}})
+    if access.brand_ids:
+        ors.append({"scope": "brand", "outlet_id": {"$in": [None, ""]}, "brand_id": {"$in": access.brand_ids}})
+    return {"$or": ors} if ors else {"id": {"$in": []}}
+
+
+def in_access(access, doc: dict) -> bool:
+    """Versi Python dari `access_match` untuk satu dokumen budget (atau target budget baru)."""
+    if access is None or access.is_all:
+        return True
+    if doc.get("outlet_id"):
+        return doc["outlet_id"] in (access.outlet_ids or [])
+    if doc.get("scope") == "brand" and doc.get("brand_id"):
+        return doc["brand_id"] in access.brand_ids
+    return False
+
+
 async def list_budgets(
     period: Optional[str] = None,
     outlet_id: Optional[str] = None,
@@ -45,6 +72,7 @@ async def list_budgets(
     approval_status: Optional[str] = None,
     period_type: Optional[str] = None,
     year: Optional[str] = None,
+    access=None,
 ) -> list[dict]:
     db = get_db()
     q: dict = {"deleted_at": None, "status": "active"}
@@ -67,6 +95,8 @@ async def list_budgets(
     if year:
         # Filter by year prefix (works for YYYY, YYYY-MM, YYYY-QN)
         q["period"] = prefix_match(year)  # S-22
+    if m := access_match(access):  # P1-16: lingkup akses ditambahkan terakhir
+        q = {"$and": [q, m]}
     items = await db.budgets.find(q).sort([("period", -1), ("scope", 1)]).to_list(200)
     # B3 fix: batch lookup outlets+brands (was N+1 find_one per item)
     out_ids = list({i["outlet_id"] for i in items if i.get("outlet_id")})
@@ -116,7 +146,13 @@ async def update_budget(budget_id: str, payload: dict, *, user_id: str) -> Optio
     if "lines" in payload:
         updates["lines"] = await _enrich_lines(payload["lines"])
     if updates:
-        await db.budgets.update_one({"id": budget_id}, {"$set": updates})
+        # P1-7: tulis hanya bila budget masih bisa diedit (dulu cek lalu tulis: edit ∥ approve/lock → budget terkunci
+        # ikut berubah)
+        res = await db.budgets.update_one(
+            {"id": budget_id, "deleted_at": None, "approval_status": {"$nin": ["approved", "locked"]}},
+            {"$set": updates})
+        if not res.matched_count:
+            raise ValueError("Budget sudah di-approve/di-lock atau dihapus — muat ulang halaman")
     return await get_budget(budget_id)
 
 
@@ -126,8 +162,13 @@ async def delete_budget(budget_id: str, *, user_id: str) -> bool:
     if b and (b.get("approval_status") in ("approved", "locked") or b.get("locked_at")):
         from core.exceptions import ValidationError
         raise ValidationError("Budget yang sudah approved/locked tidak bisa dihapus (CTL-07)")
-    await db.budgets.update_one(
-        {"id": budget_id},
+    # P1-7 (G1): arsip atomik dengan syarat yang sama dengan cek di atas — hapus ∥ approve/lock tidak menghapus budget
+    # yang baru saja disetujui
+    res = await db.budgets.update_one(
+        {"id": budget_id, "deleted_at": None, "approval_status": {"$nin": ["approved", "locked"]}, "locked_at": None},
         {"$set": {"status": "archived", "deleted_at": _now(), "updated_by": user_id}}
     )
+    if b and not res.modified_count:
+        from core.exceptions import ConflictError
+        raise ConflictError("Budget berubah (di-approve/di-lock/dihapus pengguna lain) — muat ulang halaman")
     return True

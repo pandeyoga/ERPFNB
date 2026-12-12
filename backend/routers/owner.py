@@ -2,15 +2,20 @@
 from fastapi import APIRouter, Body, Depends
 
 from core.exceptions import ok_envelope, ValidationError
-from core.security import require_perm
+from core.security import require_group_scope, require_perm
 from services import owner_digest_service, cash_position_service, telegram_service, daily_briefing_service
 
 router = APIRouter(prefix="/api/owner", tags=["owner"])
+
+# P1-16 (audit data 2026-12-12): cockpit, briefing & digest menghitung kas, penjualan & anomali SEMUA toko → hanya
+# pengguna tingkat Group. Akun owner yang dibatasi per toko dulu tetap menerima angka seluruh grup.
+_GROUP_ONLY = "Owner Cockpit & digest"
 
 
 @router.get("/cockpit")
 async def cockpit(user: dict = Depends(require_perm("owner.cockpit.access"))):
     """Top-level cockpit payload — cash + digest preview + counters."""
+    require_group_scope(user, _GROUP_ONLY)
     payload = await owner_digest_service.build_digest_payload(user)
     cash_position = await cash_position_service.compute_position()
     return ok_envelope({
@@ -23,11 +28,13 @@ async def cockpit(user: dict = Depends(require_perm("owner.cockpit.access"))):
 @router.get("/daily-briefing")
 async def daily_briefing(user: dict = Depends(require_perm("owner.cockpit.access"))):
     """AI-narrated daily briefing — greeting, summary text, urgent actions, voice text."""
+    require_group_scope(user, _GROUP_ONLY)
     return ok_envelope(await daily_briefing_service.generate_daily_briefing(user))
 
 
 @router.get("/digest/preview")
 async def digest_preview(user: dict = Depends(require_perm("owner.digest.manage"))):
+    require_group_scope(user, _GROUP_ONLY)
     payload = await owner_digest_service.build_digest_payload(user)
     return ok_envelope({
         "payload": payload,
@@ -38,6 +45,7 @@ async def digest_preview(user: dict = Depends(require_perm("owner.digest.manage"
 
 @router.post("/digest/send-now")
 async def digest_send_now(user: dict = Depends(require_perm("owner.digest.manage"))):
+    require_group_scope(user, _GROUP_ONLY)
     return ok_envelope(await owner_digest_service.send_digest_to_user(user))
 
 

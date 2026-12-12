@@ -11,6 +11,7 @@ import {
   CheckCircle2, AlertCircle, Loader2, MessageCircle,
   ArrowLeft
 } from "lucide-react";
+import { isoDateJakarta } from "@/lib/format";
 
 const SPECIAL_REQUEST_TYPES = [
   { id: "anniversary", label: "Anniversari / Ulang Tahun Pernikahan", icon: Heart },
@@ -51,7 +52,7 @@ export default function Reservation() {
   // Min date = tomorrow
   const minDate = new Date();
   minDate.setDate(minDate.getDate() + 1);
-  const minDateStr = minDate.toISOString().split("T")[0];
+  const minDateStr = isoDateJakarta(minDate);
 
   useEffect(() => {
     // Use relative URL - works via Kubernetes ingress routing /api/* to backend

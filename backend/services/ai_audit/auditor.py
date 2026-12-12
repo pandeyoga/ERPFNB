@@ -312,7 +312,8 @@ async def _vendor_risk(since: str) -> list[dict]:
 async def _invoice_mismatch(since: str) -> list[dict]:
     from services.ai_finance import reconcile
     days = max(1, (datetime.now(WIB).date() - datetime.fromisoformat(since).date()).days)
-    res = await reconcile.three_way({"id": "ai_auditor"}, days=days)
+    # Job sistem tingkat Group: lingkup semua toko (P1-16 — reconcile kini menegakkan lingkup toko pemanggil)
+    res = await reconcile.three_way({"id": "ai_auditor", "outlet_ids": ["*"]}, days=days)
     out = []
     for r in res["rows"]:
         if r["status"] != "selisih" or not r.get("gr_id"):

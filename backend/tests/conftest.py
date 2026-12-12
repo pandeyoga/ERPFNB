@@ -31,6 +31,10 @@ try:
 except Exception:  # noqa: BLE001 — tes HTTP live tetap jalan walau modul backend tak bisa diimpor
     pass
 
+# mongomock 4.3 belum mengenal argumen bulk `sort=` dari PyMongo ≥ 4.11 (P1-19) — lihat tests/mongomock_compat.py
+from tests.mongomock_compat import install as _install_mongomock_compat  # noqa: E402
+_install_mongomock_compat()
+
 BASE_URL = os.environ.get("TEST_BACKEND_URL", "http://localhost:8001")
 API = f"{BASE_URL}/api"
 

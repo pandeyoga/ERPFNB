@@ -13,6 +13,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { RULE_LABELS, ruleStatus, effectiveText } from "./configHelpers";
 import { cn } from "@/lib/utils";
+import { isoDateJakarta } from "@/lib/format";
 
 // Semua jenis aturan yang punya tab di /admin/configuration (anomaly threshold sebelumnya tidak tampil).
 const RULE_TYPES = [
@@ -34,7 +35,7 @@ function monthRange(now = new Date()) {
   return list;
 }
 
-function iso(d) { return d.toISOString().slice(0, 10); }
+function iso(d) { return isoDateJakarta(d); }
 function monthKey(d) { return d.toISOString().slice(0, 7); }
 
 function barOffsetWidth(rule, axis) {

@@ -30,6 +30,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { toast } from "sonner";
+import { todayJakartaISO } from "@/lib/format";
 
 const PAGE_SIZE = 50;
 
@@ -157,7 +158,7 @@ export default function LoyaltyAdminRedemptions({ embedded = false }) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `redemptions_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `redemptions_${todayJakartaISO()}.csv`;
     a.click();
     URL.revokeObjectURL(url);
     toast.success(`Diekspor ${items.length} baris`);

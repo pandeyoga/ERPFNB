@@ -48,6 +48,13 @@ GRANTS: dict[str, list[str]] = {
                        "hr.overtime.approve"],
 }
 
+# KP-23 (UU 27/2022 PDP): ledger persetujuan — pemilik memegang hapus data subjek (tak dapat dibatalkan); GM & manajer
+# toko mencatat persetujuan/penarikan atas permintaan pelanggan; pimpinan membaca.
+for _role, _perms in {"OWNER": ["crm.consent.read", "crm.consent.manage", "crm.data_subject.erase"],
+                      "EXECUTIVE": ["crm.consent.read"], "GM": ["crm.consent.read", "crm.consent.manage"],
+                      "OUTLET_MANAGER": ["crm.consent.read", "crm.consent.manage"]}.items():
+    GRANTS.setdefault(_role, []).extend(p for p in _perms if p not in GRANTS.get(_role, []))
+
 # P1-9 / KP-15 (audit data 2026-12-12): kontrol invarian data keuangan — Finance Lead (peran terdekat: FINANCE_MANAGER)
 # menjalankan & menerima alarm; pimpinan membaca hasilnya.
 for _role, _perms in {"FINANCE_MANAGER": ["finance.invariants.read", "finance.invariants.run"],

@@ -133,9 +133,10 @@ async def validate_voucher(
             else:
                 expiry_dt = datetime.fromisoformat(str(expires_at).replace("Z", "+00:00"))
             if datetime.now(timezone.utc) > expiry_dt:
-                # Auto-mark as expired
+                # Auto-mark as expired — P1-7 (G1): hanya dari `pending` (voucher yang baru saja dipakai kasir
+                # di permintaan lain tidak ditimpa menjadi "expired")
                 await db.redemptions.update_one(
-                    {"id": redemption["id"]},
+                    {"id": redemption["id"], "status": "pending"},
                     {"$set": {"status": "expired", "updated_at": datetime.now(timezone.utc)}},
                 )
                 return {
@@ -238,9 +239,10 @@ async def consume_voucher(
         logger.warning("consume_voucher: code %s has status %s, cannot consume", code_clean, redemption.get("status"))
         return False
     
-    # Mark as claimed
-    await db.redemptions.update_one(
-        {"id": redemption["id"]},
+    # Mark as claimed — P1-7 (G1): compare-and-set dari `pending`. Dulu dua penjualan harian yang memakai kode sama
+    # bersamaan sama-sama lolos cek lalu sama-sama "berhasil" (diskon voucher sekali-pakai terpakai dua kali).
+    res = await db.redemptions.update_one(
+        {"id": redemption["id"], "status": "pending"},
         {
             "$set": {
                 "status": "claimed",
@@ -251,5 +253,12 @@ async def consume_voucher(
             }
         },
     )
+    if not res.modified_count:
+        now_doc = await db.redemptions.find_one({"id": redemption["id"]}, {"_id": 0, "status": 1,
+                                                                          "claimed_reference_id": 1})
+        same = bool(now_doc and now_doc.get("status") == "claimed"
+                    and now_doc.get("claimed_reference_id") == daily_sales_id)
+        logger.warning("consume_voucher: code %s sudah dipakai bersamaan (sama=%s)", code_clean, same)
+        return same
     logger.info("consume_voucher: code %s claimed for daily_sales %s", code_clean, daily_sales_id)
     return True

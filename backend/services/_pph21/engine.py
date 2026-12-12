@@ -26,7 +26,11 @@ def _dec(x) -> Decimal:
 # ── Status PTKP & kategori ─────────────────────────────────────────────────────────────────────────────────────
 def withholding_status(status) -> tuple[str, list[str]]:
     """Status PTKP untuk PEMOTONGAN. `K/I/n` (istri digabung) hanya relevan di SPT Tahunan suami → dipotong sebagai
-    `K/n` dengan catatan. Status tak dikenal → ValueError."""
+    `K/n` dengan catatan. Status tak dikenal → ValueError.
+
+    Sebagian terverifikasi: referensi status PTKP converter BPMP/BPA1 resmi DJP hanya memuat TK/0-3, K/0-3, HB/0-3
+    (tidak ada K/I), dan PMK 168/2023 Pasal 9 ayat (4) memakai keadaan awal tahun. Pemetaan K/I/n → K/n sendiri tidak
+    ditulis eksplisit di peraturan — tetap perlu konsultan."""
     s = str(status or "TK/0").strip().upper().replace(" ", "")
     notes: list[str] = []
     if s.startswith("K/I/"):

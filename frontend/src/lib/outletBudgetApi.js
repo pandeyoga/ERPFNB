@@ -5,6 +5,7 @@
  * Executive-set cost control for outlet KDO/FDO/BDO procurement.
  */
 import api from "@/lib/api";
+import { isoDateJakarta } from "@/lib/format";
 
 export const BUCKETS = ["kdo", "fdo", "bdo"];
 export const BUCKET_LABELS = {
@@ -54,7 +55,7 @@ export function monthRange(date = new Date()) {
 }
 
 export function isoDate(d) {
-  return d.toISOString().slice(0, 10);
+  return isoDateJakarta(d);
 }
 
 export function prevPeriod(periodType, periodKey) {

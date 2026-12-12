@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 import { useOutletScopeCtx } from "./OutletScopeContext";
 
-import { fmtNumber } from "@/lib/format";
+import { fmtNumber, todayJakartaISO } from "@/lib/format";
 const fmt = (n) => fmtNumber(n); // DUP-10: shared formatter
 
 export default function FdoPage() {
@@ -40,7 +40,7 @@ export default function FdoPage() {
   const [loading, setLoading] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [lines, setLines] = useState([]);
-  const [reqDate, setReqDate] = useState(new Date().toISOString().slice(0, 10));
+  const [reqDate, setReqDate] = useState(todayJakartaISO());
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
   const [favorites, setFavorites] = useState([]);

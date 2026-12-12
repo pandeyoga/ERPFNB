@@ -302,6 +302,39 @@ Semua migrasi berjalan otomatis & idempoten saat backend start. Setelah update, 
     terisi. Lembur yang disetujui masuk payroll sekali; cicilan kasbon jatuh tempo dipotong otomatis. Pembulatan, pemetaan
     komponen BPA1, dan aturan lembur **perlu verifikasi konsultan pajak** sebelum dipakai lapor.
 
+## 4e. Update dengan perbaikan audit data P1 gelombang 2
+
+Migrasi & index tetap otomatis saat backend start. Yang berubah bagi operator:
+
+1. **Image dibangun ulang** — dependensi kini dikunci (`backend/requirements.lock` dengan hash, `frontend/yarn.lock`
+   `--frozen-lockfile`, Node 22). Build pertama lebih lama; jangan melewati `--require-hashes`. Rollback = checkout
+   commit sebelumnya lalu build ulang (lockfile ikut mundur).
+2. **Idempotency-Key** — tombol simpan uang mengirim kunci; ulangan yang sama memutar ulang respons
+   (`Idempotent-Replayed: true`), isi beda → 422 `IDEMPOTENCY_KEY_REUSED`, masih berjalan → 409. Env:
+   `IDEMPOTENCY_REQUIRED` = `ai` (bawaan: agen AI wajib berkunci) / `all` / `off`; `IDEMPOTENCY_LEASE_SECONDS` (600).
+   Setelah frontend baru tersebar, cari log `IDEMPOTENCY_KEY_MISSING`; bila sudah tidak muncul, ubah ke `all`.
+   Reverse proxy harus meneruskan header `Idempotency-Key` (Caddy bawaan sudah). Koleksi `idempotency_keys` menyimpan
+   body respons 2 hari (`RETENTION_IDEMPOTENCY_KEYS_DAYS` ≥ 1).
+3. **Validasi body uang** — 25 route uang menolak field tak dikenal & nilai tidak valid dengan 422 (amplop standar).
+   Index baru `ar_invoice_no_norm_unique` (nomor invoice AR ternormalisasi, di-backfill otomatis); nomor kembar lama
+   → `INDEX_FAILURES` + `/api/health` `degraded` → bereskan lalu restart.
+4. **Lingkup outlet lebih ketat** — akun yang bukan tingkat Group kini 403 di AR, rekonsiliasi bank, e-Faktur, laporan
+   terjadwal, Owner Cockpit, anggaran Group, dan rekonsiliasi statement vendor; akun berlingkup outlet tidak lagi melihat
+   rekening bank pusat atau karyawan tanpa outlet. Periksa peran Finance/Area Manager: beri lingkup `*` bila memang
+   mengurus tingkat Group.
+5. **Transisi status atomik** — status antara baru (mis. sedang diposting) dipantau penyapu klaim; alarm "klaim macet"
+   berarti proses terputus, cek log. CMS: setujui/tolak hanya dari `pending_review`; RFQ yang sudah dikirim tidak bisa
+   diubah bebas; dua orang mengubah rekonsiliasi bank yang sama → yang kedua 409 (muat ulang).
+6. **Persetujuan & hapus data subjek (UU PDP)** — isi `PII_HASH_KEY` (acak panjang) di `.env` **sebelum** start pertama
+   dan jangan pernah diganti (kunci ledger persetujuan; bawaan memakai `JWT_SECRET`, jadi jangan rotasi `JWT_SECRET`
+   tanpa mengisi `PII_HASH_KEY` dulu). Ledger `consent_ledger` disimpan 5 tahun (`RETENTION_CONSENT_LEDGER_DAYS`).
+   Daftar member di kasir/aplikasi wajib centang persetujuan (409 `CONSENT_REQUIRED`); WA/email pemasaran hanya ke
+   subjek yang setuju (pesan transaksional tetap terkirim). Hapus data subjek hanya OWNER (`crm.data_subject.erase`);
+   dokumen uang & pajak tetap disimpan. Masa simpan & teks persetujuan **perlu verifikasi konsultan**.
+7. **Pajak** — aturan diverifikasi ke sumber resmi (`docs/tax/VERIFIKASI_PAJAK_2026-12.md`: 15 sesuai, 5 diperbaiki,
+   9 belum pasti). XML Coretax berubah (struktur & kode) dan ada ekspor faktur digunggung; uji impor di Coretax
+   dengan satu dokumen dulu sebelum massal.
+
 ## 5. Backup
 
 `install.sh` memasang backup harian `fnb-erp-backup` (cron 02:30, log `/var/log/fnb-erp-backup.log`) ke

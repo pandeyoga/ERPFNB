@@ -7,10 +7,11 @@ Group" bila kosong, nomor bukti potong urut ad-hoc per ekspor (berubah tiap eksp
 
 Sumber data: `withholding_transactions` resmi (dibaca lewat `tax_service`, pemilik koleksi) yang diproduksi pembayaran
 ber-PPh (`payment_service` / payment run). Identitas pemotong = Profil Pajak / Master Group (409 TAX_IDENTITY_MISSING bila
-NPWP kosong). Kode objek pajak: `kop_map` Profil Pajak > data bersumber `tax_rules_id.KOP_DEFAULTS` (belum terverifikasi →
-peringatan) > kosong (baris DITAHAN, tidak ditebak). Baris dengan masalah wajib (NPWP/NIK terpotong, nama, KOP) tidak masuk
-berkas dan dilaporkan di `skipped`. Format berkas impor BPPU Coretax belum terverifikasi → CSV kerja (PERLU VERIFIKASI
-KONSULTAN PAJAK).
+NPWP kosong). Kode objek pajak: `kop_map` Profil Pajak > `tax_rules_id.KOP_DEFAULTS` (terverifikasi: sheet REF converter
+BPPU resmi DJP; tarif berbeda dari referensi → peringatan) > kosong (baris DITAHAN, tidak ditebak). Baris dengan masalah
+wajib (NPWP/NIK terpotong, nama, KOP) tidak masuk berkas dan dilaporkan di `skipped`. Berkas = CSV kerja; struktur XML
+impor BPPU resmi (BpuBulk) sudah diketahui (docs/tax/VERIFIKASI_PAJAK_2026-12.md) tetapi pemetaan jenis dokumen referensi
+(Document) & fasilitas (TaxCertificate) dari data ERP masih PERLU VERIFIKASI KONSULTAN PAJAK — generator XML ditunda.
 """
 from __future__ import annotations
 
@@ -78,6 +79,10 @@ async def build_ebupot_dataset(period: str, wh_type: Optional[str] = None) -> tu
             issues.append("DPP (bruto) nol")
         rate_pct = float(tx.get("wh_rate") or 0)
         rate_pct = rate_pct * 100 if 0 < rate_pct < 1 else rate_pct   # SSOT-18: tarif lama tersimpan pecahan
+        ref = rules.KOP_DEFAULTS.get(kop_key) if kop_key not in (pemotong.get("kop_map") or {}) else None
+        if ref and abs(rate_pct - float(ref["tarif_pct"])) > 1e-9:
+            # Converter BPPU resmi DJP: "Tarif diisi dengan tarif yang sesuai dengan referensi kode objek pajak"
+            warnings.append(f"Tarif {rate_pct:g}% ≠ tarif referensi KOP {kop} ({ref['tarif_pct']}%) — periksa")
         date = str(tx.get("wh_date") or "")[:10]
         if not date:
             date = f"{period}-01" if not str(tx.get("created_at") or "").startswith(period) else str(tx["created_at"])[:10]

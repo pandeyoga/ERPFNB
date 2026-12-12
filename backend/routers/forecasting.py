@@ -10,8 +10,16 @@ Endpoints:
 from typing import Optional
 from fastapi import APIRouter, Body, Depends, Query
 
-from core.exceptions import ok_envelope
-from core.security import current_user, require_any_perm
+from core.exceptions import NotFoundError, ok_envelope
+from core.security import (
+    enforce_outlet_scope,
+    ensure_doc_scope,
+    filter_in_scope,
+    has_group_scope,
+    require_any_perm,
+    require_group_scope,
+    scoped_outlet_ids,
+)
 from services import forecast_guard_service, forecasting_service
 
 router = APIRouter(prefix="/api/forecasting", tags=["forecasting"])
@@ -22,8 +30,21 @@ _FORECAST_PERMS = (
 )
 
 
+# Pemanggil ForecastGuardBanner (Manual JE, Urgent Purchase) — S-33: dulu cukup login
+_GUARD_CHECK_PERMS = (*_FORECAST_PERMS, "ai.forecast.read", "finance.journal_entry.create", "finance.payment.create",
+                      "outlet.urgent_purchase.create", "procurement.pr.create")
+
+
+def _forecast_scope(user: dict, outlet_id: Optional[str], what: str) -> None:
+    """P1-16: ramalan satu toko hanya untuk toko dalam lingkup; tanpa toko (brand/konsolidasi) = tingkat Group."""
+    if outlet_id:
+        enforce_outlet_scope(user, outlet_id)
+    else:
+        require_group_scope(user, what)
+
+
 @router.get("/methods")
-async def methods(user: dict = Depends(current_user)):
+async def methods(user: dict = Depends(require_any_perm(*_FORECAST_PERMS))):
     return ok_envelope(forecasting_service.get_methods_catalog())
 
 
@@ -36,6 +57,7 @@ async def forecast_sales(
     history_days: int = Query(90, ge=14, le=365),
     user: dict = Depends(require_any_perm(*_FORECAST_PERMS)),
 ):
+    _forecast_scope(user, outlet_id, "Ramalan penjualan brand/konsolidasi")
     return ok_envelope(await forecasting_service.forecast_series(
         target="sales", outlet_id=outlet_id, brand_id=brand_id,
         months=months, method=method, history_days=history_days,
@@ -67,15 +89,16 @@ async def forecast_dashboard(
     method: str = Query("hybrid"),
     user: dict = Depends(require_any_perm(*_FORECAST_PERMS)),
 ):
-    return ok_envelope(await forecasting_service.forecast_dashboard(
-        months=months, method=method,
-    ))
+    res = await forecasting_service.forecast_dashboard(months=months, method=method)
+    if not has_group_scope(user):   # P1-16: hasil tercache untuk semua toko → salinan yang dipotong ke lingkup
+        res = {**res, "consolidated": None, "outlets": filter_in_scope(user, list(res.get("outlets") or []))}
+    return ok_envelope(res)
 
 
 @router.post("/guard/check")
 async def guard_check(
     payload: dict = Body(...),
-    user: dict = Depends(current_user),
+    user: dict = Depends(require_any_perm(*_GUARD_CHECK_PERMS)),
 ):
     """Pre-submit forecast guard. Lightweight — auth required but no specific perm gate.
 
@@ -89,6 +112,7 @@ async def guard_check(
         "method": "hybrid"          # forecast method
       }
     """
+    _forecast_scope(user, payload.get("outlet_id"), "Forecast guard brand/konsolidasi")
     return ok_envelope(await forecast_guard_service.check_expense(
         amount=payload.get("amount", 0),
         outlet_id=payload.get("outlet_id"),
@@ -103,10 +127,16 @@ async def guard_check(
 async def guard_for_source(
     source_type: str,
     source_id: str,
-    user: dict = Depends(current_user),
+    user: dict = Depends(require_any_perm(*_GUARD_CHECK_PERMS)),
 ):
     """Look up a previously-persisted guard verdict for a given entity (e.g., on approval detail)."""
-    return ok_envelope(await forecast_guard_service.get_verdict_for_source(source_type, source_id))
+    v = await forecast_guard_service.get_verdict_for_source(source_type, source_id)
+    if v is not None:   # G3 / P1-16: verdict toko lain (atau tingkat Group) = tidak ditemukan
+        try:
+            ensure_doc_scope(user, v, label="Verdict")
+        except NotFoundError:
+            v = None
+    return ok_envelope(v)
 
 
 @router.get("/guard/logs")
@@ -117,8 +147,10 @@ async def guard_logs(
     limit: int = Query(100, ge=1, le=500),
     user: dict = Depends(require_any_perm(*_FORECAST_PERMS)),
 ):
+    if outlet_id:
+        enforce_outlet_scope(user, outlet_id)
     return ok_envelope(await forecast_guard_service.list_logs(
-        days=days, severity=severity, outlet_id=outlet_id, limit=limit,
+        days=days, severity=severity, outlet_id=outlet_id, limit=limit, outlet_ids=scoped_outlet_ids(user),
     ))
 
 
@@ -128,4 +160,4 @@ async def guard_activity(
     user: dict = Depends(require_any_perm(*_FORECAST_PERMS)),
 ):
     """Aggregated forecast-guard activity for the executive dashboard widget."""
-    return ok_envelope(await forecast_guard_service.activity_summary(days=days))
+    return ok_envelope(await forecast_guard_service.activity_summary(days=days, outlet_ids=scoped_outlet_ids(user)))

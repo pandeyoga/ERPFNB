@@ -100,11 +100,15 @@ async def gl_balances(coa_ids: list[str]) -> dict[str, float]:
     return {k: round(v, 2) for k, v in out.items()}
 
 
-async def list_accounts(*, include_inactive: bool = False) -> list[dict]:
+async def list_accounts(*, include_inactive: bool = False, outlet_ids: Optional[list[str]] = None) -> list[dict]:
+    """`outlet_ids` = lingkup toko pemanggil (None = Group). P1-16: rekening pusat (tanpa toko) & rekening toko lain
+    tidak terlihat oleh akun berlingkup toko (saldo GL rekening = data tingkat Group)."""
     db = get_db()
     q: dict = {"deleted_at": None}
     if not include_inactive:
         q["active"] = {"$ne": False}
+    if outlet_ids is not None:
+        q["outlet_id"] = {"$in": list(outlet_ids)}
     rows = [serialize(r) for r in await db.bank_accounts.find(q, {"_id": 0}).sort("code", 1).to_list(500)]
     gl_ids = [r["gl_account_id"] for r in rows if r.get("gl_account_id")]
     bal = await gl_balances(gl_ids)
@@ -520,22 +524,49 @@ async def void_transfer(tid: str, *, user: dict, reason: Optional[str]) -> dict:
     return serialize(await db.fund_transfers.find_one({"id": tid}, {"_id": 0}))
 
 
-async def list_transfers(*, status: Optional[str] = None, period: Optional[str] = None, limit: int = 300) -> list[dict]:
+async def scoped_account_ids(outlet_ids: Optional[list[str]]) -> Optional[list[str]]:
+    """Rekening milik toko dalam lingkup (None = Group/semua). Pemindahan dana tidak punya `outlet_id`; lingkupnya
+    = rekening asal/tujuan (P1-16)."""
+    if outlet_ids is None:
+        return None
+    return [a["id"] async for a in get_db().bank_accounts.find(
+        {"deleted_at": None, "outlet_id": {"$in": list(outlet_ids)}}, {"_id": 0, "id": 1})]
+
+
+async def transfer_in_scope(tid: str, outlet_ids: Optional[list[str]]) -> None:
+    """P1-16: pemindahan dana yang rekening asal & tujuannya di luar lingkup toko pemanggil → 404."""
+    if outlet_ids is None:
+        return
+    t = await get_db().fund_transfers.find_one({"id": tid, "deleted_at": None},
+                                               {"_id": 0, "from_account_id": 1, "to_account_id": 1})
+    accs = set(await scoped_account_ids(outlet_ids))
+    if not t or not ({t.get("from_account_id"), t.get("to_account_id")} & accs):
+        raise NotFoundError("Pemindahan dana tidak ditemukan")
+
+
+async def list_transfers(*, status: Optional[str] = None, period: Optional[str] = None, limit: int = 300,
+                         outlet_ids: Optional[list[str]] = None) -> list[dict]:
     q: dict = {"deleted_at": None}
     if status:
         q["status"] = {"$in": status.split(",")}
     if period:
         q["date"] = prefix_match(period[:7])  # S-22
+    accs = await scoped_account_ids(outlet_ids)
+    if accs is not None:  # P1-16: hanya pemindahan yang menyentuh rekening toko dalam lingkup
+        q["$or"] = [{"from_account_id": {"$in": accs}}, {"to_account_id": {"$in": accs}}]
     rows = await get_db().fund_transfers.find(q, {"_id": 0}).sort([("date", -1), ("doc_no", -1)]).to_list(limit)
     return [serialize(r) for r in rows]
 
 
-async def payable_reimbursements() -> list[dict]:
-    """Reimburse yang disetujui dan belum dibayar (belum punya voucher aktif)."""
+async def payable_reimbursements(*, outlet_ids: Optional[list[str]] = None) -> list[dict]:
+    """Reimburse yang disetujui dan belum dibayar (belum punya voucher aktif). `outlet_ids` = lingkup (P1-16)."""
     db = get_db()
     busy = {v["source"]["id"] async for v in db.cash_vouchers.find(
         {"source.type": "reimbursement", "status": {"$nin": ["void", "rejected"]}, "deleted_at": None},
         {"_id": 0, "source": 1})}
-    rows = await db.reimbursements.find({"status": "approved", "deleted_at": None}, {"_id": 0}) \
+    rq: dict = {"status": "approved", "deleted_at": None}
+    if outlet_ids is not None:
+        rq["outlet_id"] = {"$in": list(outlet_ids)}
+    rows = await db.reimbursements.find(rq, {"_id": 0}) \
         .sort("date", 1).to_list(300)
     return [serialize(r) for r in rows if r["id"] not in busy]

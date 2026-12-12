@@ -16,7 +16,7 @@ import CompactStatCard from "@/components/shared/CompactStatCard";
 import LoadingState from "@/components/shared/LoadingState";
 import StatusPill from "@/components/shared/StatusPill";
 import EmptyState from "@/components/shared/EmptyState";
-import { fmtNumber } from "@/lib/format";
+import { fmtNumber, todayJakartaISO, isoDateJakarta } from "@/lib/format";
 import api from "@/lib/api";
 import { toast } from "sonner";
 
@@ -35,9 +35,9 @@ export default function ReservationSummary() {
   const [dateFrom, setDateFrom] = useState(() => {
     const d = new Date();
     d.setDate(1);
-    return d.toISOString().split("T")[0];
+    return isoDateJakarta(d);
   });
-  const [dateTo, setDateTo] = useState(new Date().toISOString().split("T")[0]);
+  const [dateTo, setDateTo] = useState(todayJakartaISO());
 
   async function load() {
     setLoading(true);

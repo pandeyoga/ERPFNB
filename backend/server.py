@@ -180,6 +180,11 @@ app = FastAPI(
     dependencies=[Depends(brand_scope)],
 )
 
+# P1-15 / L-09: `Idempotency-Key` umum untuk semua mutasi (core/idempotency.py). Ditambahkan PERTAMA = paling dalam:
+# 429 rate limit tidak mengklaim kunci, galat tak tertangani tetap dibungkus 500 oleh RequestIDMiddleware.
+from core.idempotency import IdempotencyMiddleware  # noqa: E402
+app.add_middleware(IdempotencyMiddleware)
+
 # Order matters: outermost first.
 # CORS must wrap the rate-limit + request-id middlewares so preflight isn't rate-limited.
 app.add_middleware(
@@ -251,14 +256,8 @@ async def http_exception_handler(_, exc: StarletteHTTPException):
 
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(_, exc: RequestValidationError):
-    errs = [
-        {
-            "code": "VALIDATION_ERROR",
-            "field": ".".join(str(p) for p in e.get("loc", []) if p != "body"),
-            "message": e.get("msg", "invalid"),
-        }
-        for e in exc.errors()
-    ]
+    from core.exceptions import pydantic_errors   # P1-10: field + pesan Bahasa Indonesia
+    errs = pydantic_errors(exc.errors())
     return JSONResponse(
         status_code=422,
         content={"success": False, "data": None, "errors": errs, "meta": None},
@@ -288,6 +287,7 @@ from routers import gl_mapping as gl_mapping_router  # noqa: E402
 from routers import credit_notes as credit_notes_router  # noqa: E402
 from routers import recurring_journals as recurring_journals_router  # noqa: E402
 from routers import data_invariants as data_invariants_router  # noqa: E402  (P1-9)
+from routers import privacy as privacy_router  # noqa: E402  (KP-23 UU PDP)
 app.include_router(files_router.router)
 app.include_router(home_router.router)
 app.include_router(me_router.router)
@@ -296,6 +296,7 @@ app.include_router(gl_mapping_router.router)
 app.include_router(credit_notes_router.router)
 app.include_router(recurring_journals_router.router)
 app.include_router(data_invariants_router.router)
+app.include_router(privacy_router.router)
 app.include_router(auth.router)
 app.include_router(loyalty.router)
 app.include_router(rewards.router)

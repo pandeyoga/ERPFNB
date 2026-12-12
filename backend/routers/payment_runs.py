@@ -5,6 +5,7 @@ from fastapi import APIRouter, Body, Depends, Query
 
 from core.exceptions import ok_envelope
 from core.security import require_perm, require_any_perm
+from models.money_in import PaymentRunCreateIn, PaymentRunUpdateIn  # P1-10: body bermodel (validasi di batas)
 from services import payment_runs_service
 
 router = APIRouter(prefix="/api/finance/payment-runs", tags=["finance-payment-runs"])
@@ -38,10 +39,10 @@ async def list_runs(
 
 @router.post("")
 async def create_run(
-    payload: dict = Body(...),
+    body: PaymentRunCreateIn,
     user: dict = Depends(require_perm(WRITE_PERM)),
 ):
-    run = await payment_runs_service.create_payment_run(payload, user=user)
+    run = await payment_runs_service.create_payment_run(body.to_payload(), user=user)
     return ok_envelope(run)
 
 
@@ -57,10 +58,10 @@ async def get_run(
 @router.patch("/{run_id}")
 async def update_run(
     run_id: str,
-    payload: dict = Body(...),
+    body: PaymentRunUpdateIn,
     user: dict = Depends(require_perm(WRITE_PERM)),
 ):
-    run = await payment_runs_service.update_payment_run(run_id, payload, user=user)
+    run = await payment_runs_service.update_payment_run(run_id, body.to_payload(), user=user)
     return ok_envelope(run)
 
 

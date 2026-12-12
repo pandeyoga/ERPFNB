@@ -318,6 +318,8 @@ async def preview(b: dict, ex: dict, user: dict) -> dict:
                 if kind == "vendor":  # L-12: bandingkan nomor ternormalisasi (varian huruf/spasi/tanda baca)
                     q = {"invoice_no_norm": normalize_invoice_no(r["invoice_no"]), "vendor_id": p["id"],
                          "status": {"$in": AP_ACTIVE_STATUSES}, "deleted_at": None}
+                else:  # L-36: nomor invoice AR unik lintas pelanggan (index ar_invoice_no_norm_unique)
+                    q = {"invoice_no_norm": normalize_invoice_no(r["invoice_no"]), "deleted_at": None}
                 if await coll.find_one(q, {"_id": 1}):
                     st, issues = "duplikat", ["invoice sudah ada"]
             if p and not issues and st == "siap":
@@ -572,7 +574,9 @@ async def _commit_opening_party(b: dict, rows: list[dict], user: dict) -> dict:
                    "opening": True, "import_batch_id": b["id"], "import_key": ik, "posted_at": _now(), "created_at": _now(),
                    "updated_at": _now(), "deleted_at": None, "created_by": user["id"]}
         else:
-            doc = {"id": str(uuid.uuid4()), "invoice_no": r.get("invoice_no") or f"OB-{uuid.uuid4().hex[:6].upper()}", "customer_id": r["party_id"],
+            inv_no = r.get("invoice_no") or f"OB-{uuid.uuid4().hex[:6].upper()}"
+            doc = {"id": str(uuid.uuid4()), "invoice_no": inv_no, "invoice_no_norm": normalize_invoice_no(inv_no),  # L-36
+                   "customer_id": r["party_id"],
                    "customer_name": r.get("party_name"), "channel": "b2b", "invoice_date": inv_date, "due_date": due, "period": inv_date[:7],
                    "lines": [{"description": "Saldo awal piutang", "qty": 1, "unit_price": amt, "discount": 0, "dpp": amt, "ppn_rate": 0, "ppn": 0}],
                    "subtotal": amt, "tax_amount": 0, "total_amount": amt, "paid_amount": 0.0, "outstanding": amt, "status": "sent",

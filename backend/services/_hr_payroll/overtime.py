@@ -5,8 +5,9 @@ Lembur DISETUJUI (manajer toko berlingkup, `services/self_service.py`) dibayar l
 upah sejam = 1/173 × upah sebulan (Pasal 32). Upah sebulan = gaji pokok + tunjangan Salary Master (semua komponen
 Salary Master dianggap tunjangan tetap). Batas 4 jam/hari & 18 jam/minggu (Pasal 26) → peringatan, bukan blokir.
 
-PERLU VERIFIKASI KONSULTAN KETENAGAKERJAAN: naskah resmi PP 35/2021 tidak bisa diunduh saat riset (sumber sekunder
-di bawah); lembur hari istirahat mingguan/libur resmi (pengali 2×/3×/4×) BELUM didukung — pengajuan lembur tidak
+PERLU VERIFIKASI KONSULTAN KETENAGAKERJAAN: naskah resmi PP 35/2021 tidak bisa diunduh saat riset (verifikasi ulang
+12 Des 2026: peraturan.go.id memutus koneksi, peraturan.bpk.go.id menampilkan tantangan Cloudflare, JDIH Kemnaker tidak
+terjangkau — lihat docs/tax/VERIFIKASI_PAJAK_2026-12.md; sumber sekunder di bawah); lembur hari istirahat mingguan/libur resmi (pengali 2×/3×/4×) BELUM didukung — pengajuan lembur tidak
 mencatat jenis hari.
 """
 from __future__ import annotations

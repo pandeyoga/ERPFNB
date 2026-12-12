@@ -4,7 +4,8 @@ from typing import Optional
 from fastapi import APIRouter, Body, Depends, Query
 
 from core.exceptions import ok_envelope
-from core.security import current_user, require_perm
+from core.security import require_perm
+from models.money_in import PaymentCreateIn, PaymentMarkPaidIn, PaymentUpdateIn  # P1-10: body bermodel (validasi di batas)
 from services import approval_service, payment_service
 
 router = APIRouter(prefix="/api/finance/payments", tags=["finance-payments"])
@@ -45,15 +46,15 @@ async def get_payment(pay_id: str, user: dict = Depends(require_perm("finance.ap
 
 
 @router.post("")
-async def create_payment(payload: dict = Body(...),
+async def create_payment(body: PaymentCreateIn,
                         user: dict = Depends(require_perm("finance.payment.create"))):
-    return ok_envelope(await payment_service.create_payment(payload, user=user))
+    return ok_envelope(await payment_service.create_payment(body.to_payload(), user=user))
 
 
 @router.patch("/{pay_id}")
-async def update_payment(pay_id: str, payload: dict = Body(...),
+async def update_payment(pay_id: str, body: PaymentUpdateIn,
                          user: dict = Depends(require_perm("finance.payment.create"))):
-    return ok_envelope(await payment_service.update_payment(pay_id, payload, user=user))
+    return ok_envelope(await payment_service.update_payment(pay_id, body.to_payload(), user=user))
 
 
 @router.post("/{pay_id}/submit")
@@ -64,7 +65,7 @@ async def submit_payment(pay_id: str,
 
 @router.post("/{pay_id}/approve")
 async def approve_payment(pay_id: str, payload: dict = Body(default={}),
-                           user: dict = Depends(current_user)):
+                           user: dict = Depends(approval_service.require_approver("payment_request"))):
     return ok_envelope(await approval_service.approve(
         "payment_request", pay_id, user=user, note=payload.get("note"),
     ))
@@ -72,16 +73,16 @@ async def approve_payment(pay_id: str, payload: dict = Body(default={}),
 
 @router.post("/{pay_id}/reject")
 async def reject_payment(pay_id: str, payload: dict = Body(...),
-                          user: dict = Depends(current_user)):
+                          user: dict = Depends(approval_service.require_approver("payment_request"))):
     return ok_envelope(await approval_service.reject(
         "payment_request", pay_id, user=user, reason=payload.get("reason", ""),
     ))
 
 
 @router.post("/{pay_id}/mark-paid")
-async def mark_paid(pay_id: str, payload: dict = Body(default={}),
+async def mark_paid(pay_id: str, body: Optional[PaymentMarkPaidIn] = Body(None),
                      user: dict = Depends(require_perm("finance.payment.mark_paid"))):
-    return ok_envelope(await payment_service.mark_paid(pay_id, payload, user=user))
+    return ok_envelope(await payment_service.mark_paid(pay_id, body.to_payload() if body else {}, user=user))
 
 
 @router.post("/{pay_id}/cancel")

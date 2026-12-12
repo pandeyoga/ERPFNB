@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Optional
 
+from core.claims import claim_transition
 from core.db import get_db, serialize as _ser
 
 from services._budget._common import _now
@@ -20,15 +21,12 @@ async def submit_for_approval(budget_id: str, *, user_id: str) -> Optional[dict]
             f"Hanya budget berstatus 'draft' yang bisa diajukan. Status saat ini: '{doc.get('approval_status')}'"
         )
     now = _now()
-    await db.budgets.update_one(
-        {"id": budget_id},
-        {"$set": {
-            "approval_status": "submitted",
-            "submitted_at": now, "submitted_by": user_id,
-            "approval_chain": [],
-            "updated_at": now, "updated_by": user_id,
-        }},
-    )
+    # P1-7 (audit data 2026-12-12): transisi atomik — ajukan ganda / ajukan ∥ edit → satu menang, sisanya 409
+    await claim_transition("budgets", budget_id, "draft", "submitted", field="approval_status", set_fields={
+        "submitted_at": now, "submitted_by": user_id,
+        "approval_chain": [],
+        "updated_at": now, "updated_by": user_id,
+    })
     entity = await get_budget(budget_id)
     try:
         from services import approval_service as _appsvc
@@ -83,16 +81,12 @@ async def lock_budget(budget_id: str, *, user_id: str) -> Optional[dict]:
         raise ValueError("Budget not found")
     if doc.get("approval_status") != "approved":
         raise ValueError("Hanya budget berstatus 'approved' yang bisa di-lock")
-    await db.budgets.update_one(
-        {"id": budget_id},
-        {"$set": {
-            "approval_status": "locked",
-            "locked_at": _now(),
-            "locked_by": user_id,
-            "updated_at": _now(),
-            "updated_by": user_id,
-        }}
-    )
+    await claim_transition("budgets", budget_id, "approved", "locked", field="approval_status", set_fields={
+        "locked_at": _now(),
+        "locked_by": user_id,
+        "updated_at": _now(),
+        "updated_by": user_id,
+    })
     return await get_budget(budget_id)
 
 
@@ -103,14 +97,10 @@ async def unlock_budget(budget_id: str, *, user_id: str) -> Optional[dict]:
     if not b or b.get("approval_status") != "locked":
         from core.exceptions import ValidationError
         raise ValidationError("Hanya budget berstatus locked yang bisa di-unlock")
-    await db.budgets.update_one(
-        {"id": budget_id},
-        {"$set": {
-            "approval_status": "approved",
-            "locked_at": None,
-            "locked_by": None,
-            "updated_at": _now(),
-            "updated_by": user_id,
-        }}
-    )
+    await claim_transition("budgets", budget_id, "locked", "approved", field="approval_status", set_fields={
+        "locked_at": None,
+        "locked_by": None,
+        "updated_at": _now(),
+        "updated_by": user_id,
+    })
     return await get_budget(budget_id)

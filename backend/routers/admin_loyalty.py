@@ -76,6 +76,7 @@ class CustomerDetailResponse(BaseModel):
     transaction_count: int
     redemption_count: int
     is_active: bool
+    consents: dict = {}   # KP-23: status persetujuan per tujuan (tanpa PII) dari ledger persetujuan
 
 
 class AdjustPointsRequest(BaseModel):
@@ -197,11 +198,14 @@ async def get_loyalty_customer(
             status_code=status.HTTP_404_NOT_FOUND, detail="Customer not found"
         )
     customer = data["customer"]
+    from services import consent_service
+    consents = (await consent_service.subject_status("customer", customer_id, history=False))["status"]
     return CustomerDetailResponse(
         customer=CustomerResponse(**customer.dict()),
         transaction_count=data["transaction_count"],
         redemption_count=data["redemption_count"],
         is_active=customer.is_active,
+        consents=consents,
     )
 
 

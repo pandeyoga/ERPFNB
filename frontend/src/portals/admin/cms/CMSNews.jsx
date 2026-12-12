@@ -36,10 +36,11 @@ import CMSWorkflow, { WorkflowBadge } from "./CMSWorkflow";
 import SegmentedFilter from "@/components/shared/SegmentedFilter";
 import EmptyState from "@/components/shared/EmptyState";
 import RowActions from "@/components/shared/RowActions";
+import { todayJakartaISO } from "@/lib/format";
 
 const CATEGORIES = ["Opening", "Events", "Award", "Story", "Announcement", "Promo"];
 const EMPTY_FORM = {
-  title: "", excerpt: "", content: "", date: new Date().toISOString().slice(0,10),
+  title: "", excerpt: "", content: "", date: todayJakartaISO(),
   category: "Announcement", brand_id: "", image: "", status: "draft",
   seo_title: "", seo_description: "", seo_og_image: "", seo_slug: "",
   publish_at: null, unpublish_at: null, workflow_status: "draft",

@@ -188,6 +188,12 @@ _ALL: tuple[Coll, ...] = (
     Coll("rewards", "crm", "crm", owners=("services/reward_service.py",)),
     Coll("redemptions", "crm", "crm", owners=("routers/outlet.py", "services/outlet_service.py", "services/reward_service.py", "services/voucher_service.py")),
     Coll("reservations", "crm", "crm", owners=("services/_reservation/",)),
+    # KP-23 / S-20 (UU 27/2022 PDP Pasal 20-24): ledger persetujuan & penarikan per subjek/tujuan, append-only (hanya
+    # insert di services/consent_service.py). Kontak disimpan sebagai HMAC, bukan teks polos. Retensi 5 tahun sejak
+    # dicatat lalu dihapus (RETENTION_CONSENT_LEDGER_DAYS) — persetujuan yang lebih tua ikut hilang → tidak aktif
+    # (fail-closed, minta persetujuan ulang). Durasi final perlu dikonfirmasi konsultan UU PDP.
+    Coll("consent_ledger", "crm", "crm", owners=("services/consent_service.py",),
+         retention=Retention("recorded_at", 1825, action="delete")),
     # ── web ─────────────────────────────────────────────────────────────────────────────────────────────────
     Coll("public_brands", "web", "cms", owners=("routers/_admin_cms/",)),
     Coll("public_outlets", "web", "cms", owners=("routers/_admin_cms/",)),
@@ -244,7 +250,8 @@ _ALL: tuple[Coll, ...] = (
          note="Transactional outbox: efek samping dicatat atomik bersama tulisan bisnis, dikirim job outbox_dispatch "
               "(core/outbox.py; audit P1-13 / L-33). Retensi hanya entri `done` (punya done_at); pending/dead disimpan."),
     Coll("idempotency_keys", "system", "system", shared=True, retention=Retention("created_at", 2, action="delete"),
-         note="Kunci Idempotency-Key POST uang (core/idempotency.py; audit P0-15/L-09)."),
+         note="Kunci Idempotency-Key: run_once 4 alur uang (P0-15) + middleware semua mutasi (P1-15: status & body "
+              "respons ≤ 512 KB untuk diputar ulang). Retensi ≥ 24 jam (core/idempotency.py; L-09)."),
     Coll("digest_subscriptions", "system", "system", shared=True),
     Coll("telegram_webhook_updates", "system", "system", status="cache", owners=("routers/telegram.py",),
          retention=Retention("created_at", 7, action="delete"),
@@ -269,6 +276,8 @@ _H_PROC = "Dokumen pembelian (PO, GR) — bukti transaksi hutang & persediaan"
 _H_INV = "Mutasi persediaan & stok — dasar HPP dan saldo persediaan di neraca"
 _H_SALES = "Catatan penjualan & kas toko — dasar pendapatan, PPN keluaran, dan setoran"
 _H_AUDIT = "Jejak audit — bukti kendali internal; tidak boleh dihapus manual (retensi lewat job data_retention)"
+_H_CONSENT = ("Bukti persetujuan & penarikan (UU 27/2022 Pasal 24) — tidak boleh dihapus/ditimpa manual; umur lewat job "
+              "data_retention")
 LEGAL_HOLD: dict[str, str] = {
     **{n: _H_FIN for n in (
         "journal_entries", "accounting_periods", "ap_ledgers", "payment_requests", "payment_runs", "ar_invoices",
@@ -283,6 +292,7 @@ LEGAL_HOLD: dict[str, str] = {
     **{n: _H_SALES for n in ("daily_sales", "sales_transactions", "daily_close_records", "petty_cash_transactions",
                              "petty_cash_balances", "reservations")},
     "audit_log": _H_AUDIT,
+    "consent_ledger": _H_CONSENT,
 }
 _ALL = tuple(replace(c, legal_hold=LEGAL_HOLD[c.name]) if c.name in LEGAL_HOLD else c for c in _ALL)
 

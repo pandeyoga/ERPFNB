@@ -95,11 +95,14 @@ Tes baru yang tanpa jaringan/DB → tambahkan ke daftar CI.
   tests/test_audit_gates.py tests/audit_regression tests/test_vendor_invoice_unique.py tests/test_data_management_hold.py tests/test_file_serving_security.py tests/test_audit_redaction.py tests/test_public_forms_and_bot_channels.py
   tests/test_money_claims.py tests/test_money_idempotency.py tests/test_p0_coa_mapping.py tests/test_p0_fixed_asset_gl.py tests/test_p0_ar_write_off.py tests/test_p0_tax_withholding.py tests/test_tx.py tests/test_tx_goods_receipt.py tests/test_scope_authz.py
   tests/test_tx_money_flows.py tests/test_p1_auth_hardening.py tests/test_p1_claim_sweeper.py tests/test_p1_data_invariants.py tests/test_p1_identity.py tests/test_p1_import_idempotent.py tests/test_p1_index_health.py tests/test_p1_input_codes.py tests/test_p1_inventory_valuation.py
-  tests/test_p1_outbox.py tests/test_p1_output_tax.py tests/test_p1_period_lock.py tests/test_p1_pii_export.py tests/test_p1_procurement_lifecycle.py tests/test_p1_payroll_overtime_kasbon.py tests/test_p1_pph21_ter.py tests/test_p1_reservation_deposit.py tests/test_p1_restore_drill.py tests/test_p1_time_wib.py` (tanpa jaringan).
+  tests/test_p1_outbox.py tests/test_p1_output_tax.py tests/test_p1_period_lock.py tests/test_p1_pii_export.py tests/test_p1_procurement_lifecycle.py tests/test_p1_payroll_overtime_kasbon.py tests/test_p1_pph21_ter.py tests/test_p1_reservation_deposit.py tests/test_p1_restore_drill.py tests/test_p1_time_wib.py tests/test_p1_idempotency_middleware.py tests/test_p1_gates_g5_g15.py tests/test_p1_boundary_validation.py tests/test_p1_status_claims.py tests/test_p1_status_claims_ops.py tests/test_p1_dependencies.py tests/test_p1_scope_data_layer.py tests/test_p1_tax_verified.py tests/test_p1_consent_ledger.py` (tanpa jaringan).
 
 ## Backend
 
 - Konfigurasi dari `backend/.env` (template lokal: `backend/env.local.example`). Jangan commit secret.
+- Dependensi: ubah `backend/requirements.txt` → `pip-compile` (perintah di kepala berkas) → commit `requirements.lock`
+  (CI & image memasang `--require-hashes`); frontend → commit `yarn.lock` (`--frozen-lockfile`). Pengecualian audit
+  dependensi beralasan di `scripts/deps_audit.py` (job CI `deps`).
 - Tes: `cd backend && python -m pytest -q tests/<file>`.
 - **Data (audit skema `docs/audit/AUDIT_DATA_SCHEMA_2026-12-11.md`)** — MongoDB tidak error untuk koleksi/field yang
   salah (hasilnya kosong), jadi:
@@ -124,6 +127,8 @@ Tes baru yang tanpa jaringan/DB → tambahkan ke daftar CI.
   - Lingkup outlet fail-closed (`core/security.py`): route per-id pakai `load_scoped(coll, id, user)` (404 di luar lingkup);
     `enforce_outlet_scope` hanya bila nilai diberikan; dataset AI menambah lingkup terakhir (`$and`). Grup = `'*'` atau
     `outlet_ids` mencakup semua outlet aktif. Pengguna dimuat lewat `load_active_user` (nonaktif/terhapus ditolak).
+    Daftar/ekspor/agregat per toko → `scoped_query(user, base)` (lingkup digabung terakhir); modul tingkat Group →
+    `group_scope_dep`/`require_group_scope`; setujui/tolak dokumen → `require_approver` (`services/_approval/permissions.py`).
   - Koleksi uang/pajak/audit baru → `LEGAL_HOLD` di `core/collections.py` (Data Management tidak bisa hapus/impor).
     Nomor invoice vendor → `utils/invoice_no.normalize_invoice_no` (unik per vendor). Index unik baru → `_unique_or_warn`
     (data lama kembar dilaporkan di `INDEX_FAILURES`, tidak menggagalkan startup).
@@ -138,9 +143,16 @@ Tes baru yang tanpa jaringan/DB → tambahkan ke daftar CI.
   - Waktu bisnis WIB lewat `core/clock.py` (tahun nomor dokumen, periode). Periode lebih lama dari periode tertutup terakhir
     dianggap tertutup; tutup/buka ulang berurutan. Regex dari input → `utils/mongo_regex` (`prefix_match`/`exact_ci`);
     kode voucher/referral → `utils/codes`. Ekspor CSV/XLSX → `core/export_safe.py` (anti formula injection).
-  - Gerbang audit G1–G4 (`scripts/audit_data/gates.py`, baseline `tests/audit_gates_baseline.json`) hanya boleh turun —
+  - Gerbang audit G1–G15 (`scripts/audit_data/gates.py --list Gn`, baseline `tests/audit_gates_baseline.json`) hanya boleh turun —
     setelah memperbaiki, `python3 scripts/audit_data/gates.py --update-baseline`. Bug P1/P2 yang belum diperbaiki dicatat
     sebagai `xfail(strict=True)` di `tests/audit_regression/`; setelah diperbaiki hapus tanda xfail-nya.
+  - Keputusan arsitektur → ADR di `docs/adr/` (templat & indeks `docs/adr/README.md`, ≤ 1 halaman); modul inti uang
+    (`MODUL_INTI_UANG` di gates.py, G13) wajib tercakup ADR dan disebut di deskripsi PR. PPh 21 TER: `services/_pph21/` (ADR-0006).
+  - PR jalur uang ≤ 50 berkas / 2.000 baris (`scripts/audit_data/pr_size.py`, CI pull_request, G14); lebih besar → pecah PR
+    atau label `ukuran-pr-disetujui` + alasan. Detektor gerbang diuji di `tests/test_p1_gates_g5_g15.py`.
+  - Body route uang = model di `models/money_in.py` (`BodyIn`, tipe `Money`/`Qty`/`IsoDate`, field asing ditolak), bukan `dict`.
+  - Route uang (mutasi) terdaftar di `core/money_routes.py` → `python3 scripts/gen_money_routes.py`; middleware
+    `Idempotency-Key` (`core/idempotency.py`) memutar ulang respons, agen AI wajib mengirim kunci.
   - `id` unik otomatis untuk semua koleksi aktif & `doc_no` untuk dokumen bernomor (`core/db.py`); koleksi yang sengaja
     menyalin `id` (arsip versi) → `_ID_NOT_UNIQUE` beralasan. Umur data → `retention=` di registri (job `data_retention`),
     bukan TTL/job sendiri. Backup/pulihkan lossless lewat `services/backup_service.py` (BSON), bukan ekspor JSON.

@@ -33,6 +33,8 @@ from services._approval.evaluator import (  # noqa: F401
 from services._approval.permissions import (  # noqa: F401
     _user_has_any_perm,
     _user_matches_step,
+    may_approve_type,
+    require_approver,
 )
 from services._approval.notifications import (  # noqa: F401
     notify_pending_approvers,
