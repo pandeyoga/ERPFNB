@@ -210,7 +210,6 @@
   "services/ai_audit/auditor.py"
  ],
  "payroll_cycles": [
-  "routers/tax.py",
   "services/_hr/advances.py",
   "services/_scheduler/jobs.py",
   "services/ai_domain/outlet_hr.py",

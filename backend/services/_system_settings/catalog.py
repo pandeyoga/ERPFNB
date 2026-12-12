@@ -47,7 +47,7 @@ KNOWN_SETTINGS: dict[str, dict] = {
     # Tax
     "TAX_PPN_ENABLED": {"label": "PPN Aktif", "description": "Toggle PPN.", "is_secret": False, "category": "tax", "placeholder": "true", "value_type": "bool"},
     "TAX_PPN_RATE": {"label": "Tarif PPN", "description": "Tarif PPN dalam desimal. Default 0.12.", "is_secret": False, "category": "tax", "placeholder": "0.12", "value_type": "number"},
-    "TAX_PPH21_ENABLED": {"label": "PPh 21 Aktif", "description": "Toggle PPh Pasal 21.", "is_secret": False, "category": "tax", "placeholder": "false", "value_type": "bool"},
+    "TAX_PPH21_ENABLED": {"label": "PPh 21 Aktif", "description": "PPh Pasal 21 karyawan dihitung di payroll (metode TER). Kosong = aktif.", "is_secret": False, "category": "tax", "placeholder": "true", "value_type": "bool"},
     "TAX_PPH21_METHOD": {"label": "Metode PPh 21", "description": "gross atau gross_up.", "is_secret": False, "category": "tax", "placeholder": "gross", "value_type": "select"},
     "TAX_PPH23_ENABLED": {"label": "PPh 23 Aktif", "description": "Toggle PPh Pasal 23.", "is_secret": False, "category": "tax", "placeholder": "false", "value_type": "bool"},
     "TAX_PPH23_RATE": {"label": "Tarif PPh 23 Default", "description": "Tarif default PPh 23. Default 0.02.", "is_secret": False, "category": "tax", "placeholder": "0.02", "value_type": "number"},

@@ -11,7 +11,7 @@
 > `backend/tests/audit_regression/`.
 >
 > **P1 gelombang 1 (12 Desember 2026, cabang yang sama).** P1-1 pajak keluaran (profil PKP/non-PKP, `tax_invoices`, Coretax,
-> e-Bupot) ✔ · P1-2 PPh 21 TER & payroll — dalam pengerjaan · P1-3 valuasi rata-rata bergerak, satuan, `movement_type` ✔ ·
+> e-Bupot) ✔ · P1-2 PPh 21 TER, lembur ke payroll, cicilan kasbon, posting idempoten, e-Bupot 21 ✔ · P1-3 valuasi rata-rata bergerak, satuan, `movement_type` ✔ ·
 > P1-4 identitas karyawan ✔ · P1-5 DP reservasi sebagai kewajiban, AP pembuka, impor idempoten ✔ · P1-6 health `degraded` bila
 > index unik gagal ✔ · P1-8 auth ✔ · P1-9 `data_invariants` harian + alarm ✔ · P1-10 sebagian: waktu WIB, regex & kode aman
 > (validasi Pydantic route uang belum) · P1-11 sebagian: masking bawaan, arsip terdaftar, ekspor anti formula (ledger

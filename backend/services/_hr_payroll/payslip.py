@@ -22,4 +22,5 @@ async def get_payroll_payslip_data(cycle_id: str, employee_id: str) -> dict:
         "payroll_date": cycle.get("payroll_date"), "company_name": company_name,
         "company_npwp": company_npwp, "employee": emp_data,
         "pph21_enabled": cycle.get("pph21_enabled", False),
+        "pph21_method": cycle.get("pph21_method"),   # "ter" (PP 58/2023) | "none" | None = siklus lama
     }

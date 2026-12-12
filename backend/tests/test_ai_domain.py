@@ -1,15 +1,16 @@
 """Agen domain: Inventory (teoretis vs aktual, waste, saran transfer), Outlet (briefing), HR (labor cost, cakupan cuti),
 menu engineering, persona chat. Tanpa jaringan (mongomock)."""
 import asyncio
-from datetime import date, timedelta
+from datetime import timedelta
 
 import mongomock_motor
 import pytest
 
 from core import db as core_db
+from core.clock import today_local
 
 USER = {"id": "u1", "permissions": ["*"], "outlet_ids": ["*"]}
-T = date.today()
+T = today_local()   # layanan memakai tanggal bisnis WIB; date.today() (UTC di CI) beda hari pukul 17:00–24:00 UTC
 
 
 def d(n):

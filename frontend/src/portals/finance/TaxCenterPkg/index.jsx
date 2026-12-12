@@ -19,6 +19,7 @@ import { cn } from "@/lib/utils";
 import LoadingState from "@/components/shared/LoadingState";
 import PageHeader from "@/components/shared/PageHeader";
 import CompactStatCard from "@/components/shared/CompactStatCard";
+import SimpleSelect from "@/components/shared/SimpleSelect";
 
 // ───── helpers ────────────────────────────────────────────────────────
 import { TABS, PPH_LABELS, TONE_TEXT, NOTE_TONE, RateInput } from "./constants";
@@ -271,7 +272,8 @@ export default function TaxCenter({ embedded = false, section }) {
                 </div>
               </div>
               <InfoNote color="purple" title="PPh 21 dipotong dari payroll">
-                <p>Saat payroll diproses, sistem otomatis menghitung PPh 21 per karyawan berdasarkan status PTKP dan gaji pokok.</p>
+                <p>Saat payroll dibuat, PPh 21 dihitung per karyawan dengan tarif efektif (TER, PP 58/2023) untuk Januari–November, lalu dihitung ulang setahun dengan tarif Pasal 17 di masa pajak terakhir (Desember atau bulan keluar).</p>
+                <p>Bruto = gaji, tunjangan, lembur, service charge, insentif + premi JKK/JKM/BPJS Kesehatan yang dibayar perusahaan. Perlu verifikasi konsultan pajak.</p>
                 <p>JE: Dr Beban Gaji / Cr Gaji Bersih + Cr Utang PPh 21</p>
               </InfoNote>
             </div>
@@ -378,9 +380,16 @@ export default function TaxCenter({ embedded = false, section }) {
 }
 
 
-// ── PPh21 e-SPT Export Panel (Sprint G) ───────────────────────────────────────
+// ── PPh21 e-Bupot 21 Export Panel (Sprint G → P1-2 Coretax) ─────────────────────────────
+const SPT_FORMATS = [
+  { value: "bpmp_xml", label: "BPMP XML (Jan–Nov)", ext: "xml" },
+  { value: "bpa1_xml", label: "BPA1 XML (masa terakhir)", ext: "xml" },
+  { value: "csv", label: "CSV rekap", ext: "csv" },
+];
+
 function PPh21SPTExport() {
   const [period, setPeriod] = useState(new Date().toISOString().slice(0, 7));
+  const [format, setFormat] = useState("bpmp_xml");
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -397,13 +406,16 @@ function PPh21SPTExport() {
     setDownloading(true);
     try {
       const r = await api.get(`/tax/pph21/spt-export`, {
-        params: { period },
+        params: { period, format },
         responseType: "blob",
       });
+      const fmt = SPT_FORMATS.find(f => f.value === format) || SPT_FORMATS[0];
+      const disp = r.headers?.["content-disposition"] || "";
+      const named = /filename="?([^";]+)"?/.exec(disp);
       const url = URL.createObjectURL(r.data);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `SPT_PPh21_Masa_${period}.csv`;
+      a.download = named ? named[1] : `PPh21_${format}_${period}.${fmt.ext}`;
       a.click();
       URL.revokeObjectURL(url);
     } catch (e) {
@@ -420,11 +432,12 @@ function PPh21SPTExport() {
   return (
     <div data-testid="pph21-spt-export" className="glass-card p-4">
       <h3 className="text-sm md:text-base font-semibold flex items-center gap-2 mb-1">
-        <FileDown className="h-4 w-4 text-violet-700 dark:text-violet-300" /> Ekspor SPT Masa PPh 21
+        <FileDown className="h-4 w-4 text-violet-700 dark:text-violet-300" /> Ekspor e-Bupot PPh 21 (Coretax)
       </h3>
       <p className="text-xs md:text-sm text-muted-foreground mb-3">
-        Ekspor data pemotongan PPh 21 dari payroll cycle dalam format CSV (kompatibel e-SPT DJP). Sementara dibekukan:
-        perhitungan PPh 21 belum memakai metode TER (PP 58/2023).
+        Bukti potong dari payroll yang sudah diposting dengan metode TER: BPMP untuk masa Januari–November, BPA1 untuk masa
+        pajak terakhir (Desember atau bulan keluar). Payroll lama (sebelum metode TER) tetap tidak bisa diekspor. Periksa
+        hasilnya bersama konsultan pajak sebelum diunggah.
       </p>
       <div className="flex items-end gap-2 flex-wrap">
         <div className="space-y-1">
@@ -438,21 +451,39 @@ function PPh21SPTExport() {
             className="w-44"
           />
         </div>
+        <div className="space-y-1">
+          <Label htmlFor="spt-format-select" className="text-xs md:text-sm font-medium">Format</Label>
+          <SimpleSelect
+            id="spt-format-select"
+            value={format} onValueChange={setFormat}
+            ariaLabel="Format ekspor"
+            className="w-52"
+            testId="spt-format-select"
+            options={SPT_FORMATS.map(f => ({ value: f.value, label: f.label }))}
+          />
+        </div>
         <Button data-testid="spt-load-summary" variant="outline" onClick={loadSummary} disabled={loading}>
           {loading && <RefreshCw className="animate-spin" />}
           Lihat ringkasan
         </Button>
         <Button data-testid="spt-download-csv" onClick={handleDownload} disabled={downloading}>
           {downloading ? <RefreshCw className="animate-spin" /> : <FileDown />}
-          Unduh CSV
+          Unduh
         </Button>
       </div>
       {summary && (
-        <div data-testid="spt-summary-stats" className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <CompactStatCard size="sm" label="Total karyawan" value={summary.total_employees} icon={Users} color="aurora-2" testId="spt-stat-employees" />
-          <CompactStatCard size="sm" label="Wajib potong PPh 21" value={summary.employees_with_pph21} icon={UserCheck} color="aurora-1" testId="spt-stat-withheld" />
-          <CompactStatCard size="sm" label="Total PPh 21 setor" value={fmtRp(summary.total_pph21)} icon={Wallet} color="aurora-5" testId="spt-stat-total" />
-        </div>
+        <>
+          <div data-testid="spt-summary-stats" className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <CompactStatCard size="sm" label="Total karyawan" value={summary.total_employees} icon={Users} color="aurora-2" testId="spt-stat-employees" />
+            <CompactStatCard size="sm" label="Wajib potong PPh 21" value={summary.employees_with_pph21} icon={UserCheck} color="aurora-1" testId="spt-stat-withheld" />
+            <CompactStatCard size="sm" label="Total PPh 21 setor" value={fmtRp(summary.total_pph21)} icon={Wallet} color="aurora-5" testId="spt-stat-total" />
+          </div>
+          {(summary.blocked_reason || summary.missing_tin?.length > 0) && (
+            <p data-testid="spt-blocked-reason" className="mt-2 text-xs md:text-sm text-amber-800 dark:text-amber-400">
+              {summary.blocked_reason || `NIK/NPWP belum diisi: ${summary.missing_tin.join(", ")}`}
+            </p>
+          )}
+        </>
       )}
     </div>
   );

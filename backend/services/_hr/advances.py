@@ -10,8 +10,9 @@ from core.audit import log as audit_log
 from core.scope import outlet_condition, and_outlet_scope
 from core.db import get_db, serialize
 from core.exceptions import (
-    NotFoundError, ValidationError,
+    ConflictError, NotFoundError, ValidationError,
 )
+from core.tx import run_in_transaction, tx_active
 from services import approval_service, journal_service
 from services.hr_constants import _now, _today
 from utils.number_series import next_doc_no
@@ -271,33 +272,55 @@ async def mark_advance_installment_paid(adv_id: str, period: str, *, user: dict)
             f"Cicilan {period} sudah dijadwalkan dipotong di payroll {pay.get('doc_no')} ({pay.get('status')}). "
             "Batalkan payroll tersebut dulu jika ingin dibayar tunai.")
     amount = float(found.get("amount", 0) or 0)
-    je = None
-    if amount > 0:
-        from services import gl_mapping
-        from services._journal._common import _post_journal
-        je = await _post_journal(
-            entry_date=_now()[:10],
-            description=f"Cicilan kasbon {d.get('doc_no', '')} {period} (manual)",
-            source_type="employee_advance_repayment",
-            source_id=f"{adv_id}:{period}",
-            lines=[
-                {"coa_id": await gl_mapping.resolve("cash_on_hand"), "dr": amount, "cr": 0, "memo": "Cicilan kasbon"},
-                {"coa_id": await gl_mapping.resolve("employee_advance_receivable"), "dr": 0, "cr": amount,
-                 "memo": "Pelunasan piutang kasbon", "dim_employee": d.get("employee_id")},
-            ],
-            user_id=user["id"],
-            dim_outlet=d.get("outlet_id"),
-        )
-    found["paid"] = True
-    found["paid_at"] = _now()
-    found["paid_via"] = "manual"
-    found["journal_entry_id"] = je["id"] if je else None
-    all_paid = all(item.get("paid") for item in schedule)
-    update: dict = {"schedule": schedule, "updated_at": _now()}
-    if all_paid:
-        update["status"] = "settled"
-        update["settled_at"] = _now()
-    await db.employee_advances.update_one({"id": adv_id}, {"$set": update})
+
+    async def _write() -> None:
+        # A3-14 (P1-2): baris jadwal diklaim per elemen dengan compare-and-set (`$elemMatch` belum paid) SEBELUM jurnal
+        # — dulu seluruh array `schedule` ditimpa tanpa CAS (pelunasan payroll bersamaan bisa hilang / ditagih 2×).
+        # Klaim + JE + status = satu transaksi; tanpa replica set klaim dikembalikan bila jurnal gagal.
+        now = _now()
+        line = {"period": period, "paid": {"$ne": True}}
+        res = await db.employee_advances.update_one(
+            {"id": adv_id, "schedule": {"$elemMatch": line}},
+            {"$set": {"schedule.$.paid": True, "schedule.$.paid_at": now, "schedule.$.paid_via": "manual",
+                      "updated_at": now}})
+        if not res.modified_count:
+            raise ConflictError(f"Cicilan {period} sudah dibayar oleh proses lain — muat ulang data")
+        je = None
+        if amount > 0:
+            from services import gl_mapping
+            from services._journal._common import _post_journal
+            try:
+                je = await _post_journal(
+                    entry_date=_now()[:10],
+                    description=f"Cicilan kasbon {d.get('doc_no', '')} {period} (manual)",
+                    source_type="employee_advance_repayment",
+                    source_id=f"{adv_id}:{period}",
+                    lines=[
+                        {"coa_id": await gl_mapping.resolve("cash_on_hand"), "dr": amount, "cr": 0,
+                         "memo": "Cicilan kasbon"},
+                        {"coa_id": await gl_mapping.resolve("employee_advance_receivable"), "dr": 0, "cr": amount,
+                         "memo": "Pelunasan piutang kasbon", "dim_employee": d.get("employee_id")},
+                    ],
+                    user_id=user["id"],
+                    dim_outlet=d.get("outlet_id"),
+                )
+            except Exception:
+                if not tx_active():   # fallback standalone: kembalikan klaim baris
+                    await db.employee_advances.update_one(
+                        {"id": adv_id, "schedule": {"$elemMatch": {"period": period, "paid_via": "manual",
+                                                                   "paid_at": now}}},
+                        {"$set": {"schedule.$.paid": False, "schedule.$.paid_at": None, "schedule.$.paid_via": None}})
+                raise
+        if je and je.get("id"):
+            await db.employee_advances.update_one(
+                {"id": adv_id, "schedule": {"$elemMatch": {"period": period, "paid_via": "manual", "paid_at": now}}},
+                {"$set": {"schedule.$.journal_entry_id": je["id"]}})
+        cur = await db.employee_advances.find_one({"id": adv_id})
+        if cur and cur.get("status") == "repaying" and all(item.get("paid") for item in cur.get("schedule", [])):
+            await db.employee_advances.update_one({"id": adv_id, "status": "repaying"},
+                                                  {"$set": {"status": "settled", "settled_at": now, "updated_at": now}})
+
+    await run_in_transaction(_write)
     await audit_log(user_id=user["id"], entity_type="employee_advance",
                     entity_id=adv_id, action="mark_paid",
                     after={"period": period})

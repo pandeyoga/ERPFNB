@@ -45,7 +45,8 @@ async def get_tax_config() -> dict:
             "label": f"PPN {round(float(raw_ppn_rate)*100)}%",
         },
         "pph21": {
-            "enabled": (await get_value("TAX_PPH21_ENABLED") or "false").lower() in ("true", "1", "yes"),
+            # P1-2 (L-03): kosong = aktif — sama dengan payroll (`_hr_payroll/cycle._pph21_settings`, metode TER)
+            "enabled": (await get_value("TAX_PPH21_ENABLED") or "true").lower() in ("true", "1", "yes"),
             "method": await get_value("TAX_PPH21_METHOD") or "gross",
             "brackets": [
                 {"lower": b[0], "upper": None if b[1] == float("inf") else b[1], "rate": b[2], "rate_pct": round(b[2]*100, 0)}
@@ -87,7 +88,8 @@ async def is_pph_enabled(pph_type: str) -> bool:
     if not key:
         return False
     v = await get_value(key)
-    return (v or "false").lower() in ("true", "1", "yes")
+    default = "true" if pph_type == "pph21" else "false"   # P1-2 (L-03): PPh 21 bawaan aktif, sama dengan payroll
+    return (v or default).lower() in ("true", "1", "yes")
 
 
 # ─────────────────────────────────────────

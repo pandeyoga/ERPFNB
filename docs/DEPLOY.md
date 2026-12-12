@@ -295,6 +295,12 @@ Semua migrasi berjalan otomatis & idempoten saat backend start. Setelah update, 
 10. **IP klien** — `X-Forwarded-For` kini hanya dipercaya bila koneksi langsung ke backend datang dari jaringan privat
     (bawaan `TRUSTED_PROXY_CIDRS` = 10/8, 172.16/12, 192.168/16 — Caddy di Docker sudah tercakup). Backend dijalankan
     tanpa Docker di belakang proxy host → `TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128`. `TRUSTED_PROXY_HOPS` tetap berlaku.
+11. **PPh 21 (TER PP 58/2023)** — payroll kini menghitung PPh 21 dengan TER (Jan–Nov) dan Pasal 17 setahun di masa terakhir
+    (Desember/bulan keluar; kelebihan potong dikembalikan). Database lama yang berisi `TAX_PPH21_ENABLED=false` tetap
+    mati: ubah ke `true` di Pengaturan Sistem › Pajak bila PPh 21 dihitung di ERP. Ekspor e-Bupot 21 (BPMP/BPA1) hanya
+    untuk siklus payroll baru yang sudah diposting; siklus lama tetap 409 `SPT_PPH21_FROZEN`. NIK/NPWP karyawan wajib
+    terisi. Lembur yang disetujui masuk payroll sekali; cicilan kasbon jatuh tempo dipotong otomatis. Pembulatan, pemetaan
+    komponen BPA1, dan aturan lembur **perlu verifikasi konsultan pajak** sebelum dipakai lapor.
 
 ## 5. Backup
 

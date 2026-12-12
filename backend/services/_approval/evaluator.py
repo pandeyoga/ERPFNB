@@ -24,7 +24,9 @@ def compute_amount(entity_type: str, entity: dict, amount_field: Optional[str] =
     if entity_type == "payment_request":
         return float(entity.get("amount", 0) or 0)
     if entity_type == "employee_advance":
-        return float(entity.get("amount", 0) or 0)
+        # L-45 / A3-09 (E-28): kasbon menyimpan nominal di `principal` (`amount` tidak pernah diisi) → dulu tier
+        # persetujuan selalu tier terendah. `amount` hanya cadangan untuk dokumen lama.
+        return float(entity.get("principal") or entity.get("amount") or 0)
     return 0.0
 
 
