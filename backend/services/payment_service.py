@@ -153,19 +153,12 @@ async def create_payment(payload: dict, *, user: dict) -> dict:
     await _validate_gr_link(db, gr_id=gr_id, amount=amount, gl_debit_id=gl_debit_id,
                             payee_type=payee_type, payee_id=payee_id)
 
-    wh_amount_in = round(float(payload.get("wh_amount", 0) or 0), 2)
-    if wh_amount_in < 0 or wh_amount_in >= amount:
-        raise ValidationError("wh_amount harus ≥ 0 dan < amount", field="wh_amount")
+    wh = await _withholding_fields(payload, amount)
 
     doc_no = await next_doc_no("PAY")
     now = _now()
-    # Sprint 1: withholding fields (PPh 23, PPh 4(2))
-    wh_type = payload.get("wh_type") or None        # pph23 | pph42 | None
-    wh_subtype = payload.get("wh_subtype") or None  # e.g. jasa, sewa_bangunan
-    wh_rate = float(payload.get("wh_rate", 0) or 0)
-    wh_rate = wh_rate / 100 if wh_rate > 1 else wh_rate  # SSOT-18: fraction
-    wh_amount = wh_amount_in or (round(amount * wh_rate, 2) if wh_type else 0.0)
-    wh_coa_id = payload.get("wh_coa_id") or None
+    wh_type, wh_subtype, wh_rate, wh_amount, wh_coa_id = (wh["wh_type"], wh["wh_subtype"], wh["wh_rate"],
+                                                          wh["wh_amount"], wh["wh_coa_id"])
 
     doc = {
         "id": str(uuid.uuid4()),
@@ -200,6 +193,46 @@ async def create_payment(payload: dict, *, user: dict) -> dict:
     await audit_log(user_id=user["id"], entity_type="payment_request",
                     entity_id=doc["id"], action="create", after=serialize(doc))
     return await _enrich(serialize(doc))
+
+
+async def _withholding_fields(payload: dict, amount: float) -> dict:
+    """P0-6 (L-04; E-07/E-08/A1-03): field PPh potong Payment Request.
+
+    - `wh_rate` di API = PERSEN 0–100 (`tax_service.wh_rate_fraction`), disimpan sebagai pecahan (SSOT-18) — tidak ada lagi
+      tebakan "≤ 1 berarti pecahan".
+    - `wh_amount` boleh diisi (DPP ≠ nominal), tapi tidak boleh melebihi tarif × nominal (+Rp 1 pembulatan) → klien yang
+      masih mengirim pecahan (0,02) dengan nominal 2 % ditolak, bukan dipotong salah.
+    - PPh dipotong (> 0) wajib punya jenis PPh dan akun Utang PPh: pilihan pengguna (harus akun kewajiban) atau bawaan
+      `gl_mapping.withholding_<jenis>`; kosong → 409 (dulu jurnal bruto & utang PPh hilang).
+    """
+    from services import tax_service
+    try:
+        wh_amount_in = round(float(payload.get("wh_amount", 0) or 0), 2)
+    except (TypeError, ValueError):
+        raise ValidationError("wh_amount harus angka", field="wh_amount")
+    if wh_amount_in < 0 or wh_amount_in >= amount:
+        raise ValidationError("wh_amount harus ≥ 0 dan < amount", field="wh_amount")
+    wh_type = payload.get("wh_type") or None        # pph23 | pph42 | None
+    wh_subtype = payload.get("wh_subtype") or None  # e.g. jasa, sewa_bangunan
+    frac = tax_service.wh_rate_fraction(payload.get("wh_rate"))
+    if not wh_type:
+        if wh_amount_in > 0 or frac > 0:
+            raise ValidationError("Jenis PPh (wh_type) wajib bila ada PPh dipotong", field="wh_type")
+        return {"wh_type": None, "wh_subtype": None, "wh_rate": 0.0, "wh_amount": 0.0, "wh_coa_id": None}
+    if wh_type not in tax_service.WH_TYPES:
+        raise ValidationError(f"Jenis PPh tidak dikenal: {wh_type!r}", field="wh_type")
+    if frac > 0 and wh_amount_in > round(amount * frac, 2) + 1:
+        raise ValidationError(f"Nominal PPh {wh_amount_in:,.0f} melebihi tarif {frac * 100:g}% × {amount:,.0f} — "
+                              "tarif dikirim dalam persen (2 = 2%)", field="wh_amount")
+    wh_amount = wh_amount_in or round(amount * frac, 2)
+    if wh_amount >= amount:
+        raise ValidationError("PPh dipotong harus < nominal", field="wh_amount")
+    wh_coa_id = None
+    if wh_amount > 0:
+        wh_coa_id = (await tax_service.check_wh_account(payload["wh_coa_id"]) if payload.get("wh_coa_id")
+                     else await tax_service.resolve_wh_coa_id(wh_type))
+    return {"wh_type": wh_type, "wh_subtype": wh_subtype, "wh_rate": frac, "wh_amount": wh_amount,
+            "wh_coa_id": wh_coa_id}
 
 
 async def _validate_gr_link(db, *, gr_id, amount: float, gl_debit_id, payee_type, payee_id,
@@ -370,6 +403,16 @@ async def mark_paid(pay_id: str, payload: dict, *, user: dict) -> dict:
 
     amount = float(doc.get("amount", 0) or 0)
     description = doc.get("description") or f"Payment {doc['doc_no']}"
+    # P0-6 (E-08): PAY ber-PPh tanpa akun Utang PPh (dibuat sebelum perbaikan) → akun dari mapping; kosong → 409
+    # SEBELUM klaim (status tetap approved). Dulu jatuh ke jurnal bruto dan utang PPh hilang.
+    if float(doc.get("wh_amount", 0) or 0) > 0 and not doc.get("wh_coa_id"):
+        from services import tax_service
+        if not doc.get("wh_type"):
+            raise ValidationError("Payment ber-PPh tanpa jenis PPh (wh_type) — perbaiki data Payment dulu",
+                                  field="wh_type")
+        doc["wh_coa_id"] = await tax_service.resolve_wh_coa_id(doc["wh_type"])
+        await db.payment_requests.update_one({"id": pay_id, "status": "approved"},
+                                             {"$set": {"wh_coa_id": doc["wh_coa_id"], "updated_at": _now()}})
 
     # FIN-08: claim the doc atomically so a double-click cannot settle AP twice
     claim = await db.payment_requests.update_one(
@@ -413,46 +456,45 @@ async def _post_payment_je_and_finish(db, doc, pay_id, payment_date, payment_ref
     wh_amount = float(doc.get("wh_amount", 0) or 0)
     wh_coa_id = doc.get("wh_coa_id")
 
-    # Use withholding-aware JE builder if withholding is present, else fall back to standard
-    if wh_type and wh_amount > 0 and wh_coa_id:
-        enriched_doc = {
-            **serialize(doc),
-            "payment_date": payment_date,
-            "wh_coa_id": wh_coa_id,
-        }
-        je = await journal_service.post_for_withholding_payment(
-            enriched_doc,
-            cr_coa_id=cr_coa_id,
-            user_id=user["id"],
-        )
-        # Record withholding transaction
+    # P0-6: SATU predikat "ber-PPh" = wh_amount > 0 (dulu juga butuh wh_coa_id → tanpa akun jatuh ke jurnal bruto).
+    if wh_amount > 0:
+        if not wh_type or not wh_coa_id:
+            raise ValidationError("Payment ber-PPh wajib punya jenis PPh dan akun Utang PPh", field="wh_coa_id")
+        from models.tax import make_withholding_doc
+        from services import tax_service
+        vendor_name = None
+        if doc.get("payee_id"):
+            vendor = await db.vendors.find_one({"id": doc["payee_id"]})
+            vendor_name = vendor["name"] if vendor else None
+        # catat dulu (sementara/tersembunyi) — gagal = galat sebelum ada jurnal; lalu jurnal; lalu diresmikan
+        wh_rec = await tax_service.record_withholding(make_withholding_doc(
+            source_type="payment_request",
+            source_id=pay_id,
+            wh_type=wh_type,
+            wh_subtype=doc.get("wh_subtype"),
+            gross_amount=amount,
+            wh_rate=wh_rate,
+            wh_amount=wh_amount,
+            period=payment_date[:7],
+            payee_type=doc.get("payee_type", "vendor"),
+            payee_id=doc.get("payee_id"),
+            payee_name=vendor_name or doc.get("payee_text"),
+            gl_withholding_id=wh_coa_id,
+            journal_entry_id=None,
+            created_by=user["id"],
+        ))
         try:
-            from models.tax import make_withholding_doc
-            from services import tax_service
-            period_str = payment_date[:7]
-            vendor_name = None
-            if doc.get("payee_id"):
-                vendor = await db.vendors.find_one({"id": doc["payee_id"]})
-                vendor_name = vendor["name"] if vendor else None
-            wh_doc = make_withholding_doc(
-                source_type="payment_request",
-                source_id=pay_id,
-                wh_type=wh_type,
-                wh_subtype=doc.get("wh_subtype"),
-                gross_amount=amount,
-                wh_rate=wh_rate,
-                wh_amount=wh_amount,
-                period=period_str,
-                payee_type=doc.get("payee_type", "vendor"),
-                payee_id=doc.get("payee_id"),
-                payee_name=vendor_name or doc.get("payee_text"),
-                gl_withholding_id=wh_coa_id,
-                journal_entry_id=je["id"] if je else None,
-                created_by=user["id"],
+            je = await journal_service.post_for_withholding_payment(
+                {**serialize(doc), "payment_date": payment_date, "wh_coa_id": wh_coa_id},
+                cr_coa_id=cr_coa_id,
+                user_id=user["id"],
             )
-            await tax_service.record_withholding(wh_doc)
-        except Exception as _wh_err:  # noqa: BLE001
-            logger.warning("withholding record failed: %s", _wh_err)
+            if not je or not je.get("id"):
+                raise ValidationError("Jurnal pembayaran ber-PPh tidak terbentuk")
+            await tax_service.finalize_withholding(wh_rec["id"], journal_entry_id=je["id"])
+        except BaseException:
+            await tax_service.discard_withholding(wh_rec["id"])
+            raise
     else:
         # Standard payment journal: Dr gl_debit (amount), Cr Bank (amount)
         coa_dbt = await db.chart_of_accounts.find_one({"id": doc["gl_debit_id"]})

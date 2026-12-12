@@ -1,22 +1,32 @@
 """AR Bad Debt Write-off service.
 
-JE:
-  Dr  6500 Beban Piutang Tak Tertagih  (bad debt expense)
-  Cr  1201 Piutang Usaha               (reduce AR)
+JE (akun dari Pemetaan Akun, bukan kode literal):
+  Dr  bad_debt_expense   Beban Piutang Tak Tertagih
+  Cr  ar_receivable      Piutang Usaha
+
+P0-5 (audit data 2026-12-12; L-02 / E-06 / R4-15 / R4-16): dulu galat JE ditelan (dan akun 6500 tidak ada di COA standar)
+sehingga invoice menjadi `written_off` dengan outstanding 0 tanpa jurnal — piutang di GL tetap ada selamanya. Sekarang:
+- hanya invoice sent/partial/overdue; tanggal write-off dicek terhadap kunci periode;
+- akun di-resolve SEBELUM ada perubahan (kosong → 409 GL_MAPPING_MISSING);
+- klaim atomik + `$inc outstanding` bersyarat (pola `receipt`): write-off/pembayaran bersamaan → tepat satu yang menang;
+- JE wajib; gagal → saldo & status dikembalikan, galat diteruskan (UI tidak menampilkan "berhasil").
 """
 from __future__ import annotations
 
 import logging
-from core.clock import period_now as _biz_period, today_str as _biz_today  # SSOT-11: WIB business date
+from core.clock import today_str as _biz_today  # SSOT-11: WIB business date
 from datetime import datetime, timezone
+
+from pymongo import ReturnDocument
 
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 
 logger = logging.getLogger("aurora.ar.write_off")
 
-_COA_AR = "1201"      # Piutang Usaha
-_COA_BAD_DEBT = "6500"  # Beban Piutang Tak Tertagih
+SOURCE_TYPE = "ar_write_off"
+WRITABLE_STATUSES = ("sent", "partial", "overdue")
+_VIA = "writing_off"
 
 
 async def write_off_invoice(
@@ -28,86 +38,100 @@ async def write_off_invoice(
 ) -> dict:
     """Write off an overdue/unpaid AR invoice.
 
-    Creates a JE: Dr Bad Debt Expense / Cr AR Receivable.
-    Sets invoice status → 'written_off'.
+    Creates a JE: Dr Bad Debt Expense / Cr AR Receivable (wajib). Sets invoice status → 'written_off'.
     """
+    from services import gl_mapping, journal_service
+    from services._ar.journal import resolve_ar_accounts
+    from services._journal._common import normalize_entry_date
+    from services._period import assert_period_unlocked
+
+    if not isinstance(reason, str) or not reason.strip():
+        raise ValidationError("Alasan write-off wajib diisi", field="reason")
+    reason = reason.strip()
     db = get_db()
 
     invoice = await db.ar_invoices.find_one({"id": invoice_id, "deleted_at": None})
     if not invoice:
         raise NotFoundError("Invoice tidak ditemukan")
-
-    current_status = invoice.get("status", "")
-    if current_status in ("paid", "cancelled", "written_off"):
-        raise ConflictError(f"Invoice dengan status '{current_status}' tidak dapat di-write off")
-
-    outstanding = float(invoice.get("outstanding", 0) or 0)
+    current_status = invoice.get("status") or ""
+    if current_status not in WRITABLE_STATUSES:
+        raise ConflictError(f"Invoice dengan status '{current_status}' tidak dapat di-write off "
+                            "(hanya invoice terkirim/overdue/terbayar sebagian)")
+    outstanding = round(float(invoice.get("outstanding", 0) or 0), 2)
     if outstanding <= 0:
         raise ValidationError("Invoice sudah lunas, tidak perlu di-write off")
 
-    if not reason or not reason.strip():
-        raise ValidationError("Alasan write-off wajib diisi")
+    wo_date = normalize_entry_date(write_off_date or _biz_today())
+    await assert_period_unlocked(wo_date[:7], action="write-off piutang")
 
-    wo_date = write_off_date or _biz_today()
+    ar_coa_id, _rev, _ppn = await resolve_ar_accounts()
+    bd_coa_id = await gl_mapping.resolve("bad_debt_expense")
+    bd = await db.chart_of_accounts.find_one({"id": bd_coa_id, "deleted_at": None})
+    if not bd or bd.get("is_postable") is False or bd.get("active") is False:
+        raise ValidationError("Akun Beban Piutang Tak Tertagih (bad_debt_expense) di Pemetaan Akun tidak aktif / "
+                              "bukan akun posting — perbaiki di Keuangan › Buku Besar › Pemetaan Akun",
+                              field="bad_debt_expense")
 
-    # Post JE
-    je = None
-    try:
-        from services import journal_service
-        from services import gl_mapping  # SSOT-14: resolve via mapping, code only as fallback
-        m = await gl_mapping.get_mapping()
-        ar_coa = ({"id": m["ar_receivable"]} if m.get("ar_receivable") else
-                  await db.chart_of_accounts.find_one({"code": _COA_AR, "deleted_at": None}))
-        bd_coa = ({"id": m["bad_debt_expense"]} if m.get("bad_debt_expense") else
-                  await db.chart_of_accounts.find_one({"code": _COA_BAD_DEBT, "deleted_at": None}))
-        if ar_coa and bd_coa:
-            je = await journal_service._post_journal(
-                entry_date=wo_date,
-                description=f"Write-off AR {invoice.get('invoice_no', invoice_id)} — {reason[:80]}",
-                source_type="ar_write_off",
-                source_id=invoice_id,
-                lines=[
-                    {
-                        "coa_id": bd_coa["id"],
-                        "dr": outstanding,
-                        "cr": 0.0,
-                        "memo": f"Bad debt write-off {invoice.get('invoice_no', '')}",
-                    },
-                    {
-                        "coa_id": ar_coa["id"],
-                        "dr": 0.0,
-                        "cr": outstanding,
-                        "memo": f"Clear AR {invoice.get('invoice_no', '')} (write-off)",
-                    },
-                ],
-                user_id=user_id,
-            )
-        else:
-            logger.warning("write_off: COA 1201 or 6500 not found — JE skipped")
-    except Exception as e:
-        logger.error("write_off JE failed: %s", e)
-
+    # Klaim atomik: status asal + saldo yang dibaca harus masih sama; outstanding dikurangi di filter yang sama.
     now = datetime.now(timezone.utc).isoformat()
+    claimed = await db.ar_invoices.find_one_and_update(
+        {"id": invoice_id, "deleted_at": None, "status": current_status,
+         "outstanding": {"$gte": round(outstanding - 0.01, 2), "$lte": round(outstanding + 0.01, 2)}},
+        {"$inc": {"outstanding": -outstanding},
+         "$set": {"status": _VIA, "claim_from": current_status, "claimed_at": now, "updated_at": now}},
+        return_document=ReturnDocument.AFTER,
+    )
+    if not claimed:
+        raise ConflictError("Saldo/status invoice berubah (pembayaran atau write-off lain sedang/sudah diproses) — "
+                            "muat ulang data")
+
+    try:
+        je = await journal_service._post_journal(
+            entry_date=wo_date,
+            description=f"Write-off AR {invoice.get('invoice_no', invoice_id)} — {reason[:80]}",
+            source_type=SOURCE_TYPE,
+            source_id=invoice_id,
+            lines=[
+                {"coa_id": bd_coa_id, "dr": outstanding, "cr": 0.0,
+                 "memo": f"Bad debt write-off {invoice.get('invoice_no', '')}"},
+                {"coa_id": ar_coa_id, "dr": 0.0, "cr": outstanding,
+                 "memo": f"Clear AR {invoice.get('invoice_no', '')} (write-off)"},
+            ],
+            user_id=user_id,
+        )
+        if not je or not je.get("id"):
+            raise ValidationError("Jurnal write-off tidak terbentuk — write-off dibatalkan")
+    except BaseException:
+        await db.ar_invoices.update_one(
+            {"id": invoice_id, "status": _VIA},
+            {"$inc": {"outstanding": outstanding},
+             "$set": {"status": current_status, "updated_at": datetime.now(timezone.utc).isoformat()},
+             "$unset": {"claim_from": "", "claimed_at": ""}},
+        )
+        raise
+
     await db.ar_invoices.update_one(
-        {"id": invoice_id},
+        {"id": invoice_id, "status": _VIA},
         {
             "$set": {
                 "status": "written_off",
                 "outstanding": 0.0,
+                "written_off_amount": outstanding,
                 "write_off_date": wo_date,
                 "write_off_reason": reason,
-                "write_off_je_id": je["id"] if je else None,
+                "write_off_je_id": je["id"],
                 "write_off_by": user_id,
-                "updated_at": now,
-            }
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            },
+            "$unset": {"claim_from": "", "claimed_at": ""},
         },
     )
 
-    return {
+    return serialize({
         "invoice_id": invoice_id,
         "invoice_no": invoice.get("invoice_no", ""),
         "written_off_amount": outstanding,
         "write_off_date": wo_date,
-        "je_id": je["id"] if je else None,
+        "je_id": je["id"],
         "status": "written_off",
-    }
+    })

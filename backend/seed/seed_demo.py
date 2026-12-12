@@ -247,6 +247,18 @@ COA_TREE = [
     ("1401", "Input VAT (PPN Masukan)", "asset", "Dr", True, "1400"),
     ("1500", "Aset Tetap", "asset", "Dr", False, "1000"),
     ("1501", "Peralatan", "asset", "Dr", True, "1500"),
+    # P0-12 (audit 2026-12-12, L-01): akun per kategori aset (models/fixed_asset.ASSET_CATEGORIES.coa_code)
+    ("1510", "Tanah", "asset", "Dr", True, "1500"),
+    ("1511", "Bangunan", "asset", "Dr", True, "1500"),
+    ("1512", "Kendaraan", "asset", "Dr", True, "1500"),
+    ("1513", "Mesin & Peralatan Dapur", "asset", "Dr", True, "1500"),
+    ("1514", "Furnitur & Inventaris", "asset", "Dr", True, "1500"),
+    ("1515", "Peralatan IT", "asset", "Dr", True, "1500"),
+    ("1519", "Aset Tetap Lainnya", "asset", "Dr", True, "1500"),
+    ("1520", "Aset Tak Berwujud", "asset", "Dr", True, "1500"),
+    # Kontra-aset: saldo normal mengikuti induknya (pola 4010 Discount) → neraca menampilkannya negatif & mengurangi aset
+    ("1600", "Akumulasi Penyusutan", "asset", "Dr", False, "1000"),
+    ("1601", "Akumulasi Penyusutan Aset Tetap", "asset", "Dr", True, "1600"),
     # Liability
     ("2000", "Kewajiban", "liability", "Cr", False, None),
     ("2100", "Kewajiban Lancar", "liability", "Cr", False, "2000"),
@@ -254,6 +266,10 @@ COA_TREE = [
     ("2102", "Goods Received Not Invoiced", "liability", "Cr", True, "2100"),
     ("2110", "Output VAT (PPN Keluaran)", "liability", "Cr", True, "2100"),
     ("2111", "VAT Payable", "liability", "Cr", True, "2100"),
+    # P0-12 (L-04): utang PPh potong (dulu hanya dibuat seed_sprint1_tax yang tidak dijalankan installer)
+    ("2112", "Utang PPh 21 (Karyawan)", "liability", "Cr", True, "2100"),
+    ("2113", "Utang PPh 23 (Jasa/Royalti)", "liability", "Cr", True, "2100"),
+    ("2114", "Utang PPh 4(2) (Sewa/Konstruksi)", "liability", "Cr", True, "2100"),
     ("2120", "Service Charge Liability", "liability", "Cr", True, "2100"),
     ("2121", "L&B Fund Liability", "liability", "Cr", True, "2100"),
     ("2122", "L&D Fund Liability", "liability", "Cr", True, "2100"),
@@ -266,6 +282,7 @@ COA_TREE = [
     ("3001", "Modal Disetor", "equity", "Cr", True, "3000"),
     ("3002", "Retained Earnings", "equity", "Cr", True, "3000"),
     ("3003", "Income Summary", "equity", "Cr", True, "3000"),
+    ("3004", "Surplus Revaluasi Aset Tetap", "equity", "Cr", True, "3000"),
     # Revenue
     ("4000", "Pendapatan", "revenue", "Cr", False, None),
     ("4001", "Revenue - Food", "revenue", "Cr", True, "4000"),
@@ -274,6 +291,7 @@ COA_TREE = [
     ("4010", "Discount Expense", "revenue", "Dr", True, "4000"),
     ("4020", "Other Income - Voucher Breakage", "revenue", "Cr", True, "4000"),
     ("4030", "Adjustment Income", "revenue", "Cr", True, "4000"),
+    ("4040", "Laba Pelepasan Aset Tetap", "revenue", "Cr", True, "4000"),
     # COGS
     ("5000", "Cost of Goods Sold", "cogs", "Dr", False, None),
     ("5001", "COGS", "cogs", "Dr", True, "5000"),
@@ -296,6 +314,11 @@ COA_TREE = [
     ("5421", "Customer Compensation", "expense", "Dr", True, "5400"),
     ("5430", "Card Processing Fee", "expense", "Dr", True, "5400"),
     ("5440", "Tax Penalty Expense", "expense", "Dr", True, "5400"),
+    # P0-12 (L-01, L-02): beban penyusutan, kerugian piutang & pelepasan aset
+    ("6000", "Beban Umum & Administrasi", "expense", "Dr", False, None),
+    ("6101", "Beban Penyusutan", "expense", "Dr", True, "6000"),
+    ("6500", "Beban Piutang Tak Tertagih", "expense", "Dr", True, "6000"),
+    ("6510", "Rugi Pelepasan Aset Tetap", "expense", "Dr", True, "6000"),
 ]
 
 
@@ -372,6 +395,17 @@ def build_gl_mapping(coa_by_code: dict[str, str], outlet_ids: list[str]) -> dict
         "salary_expense": coa_by_code["5410"],
         "incentive_expense": coa_by_code["5411"],
         "travel_incentive_expense": coa_by_code["5412"],
+        # P0-12 (audit 2026-12-12): aset tetap, write-off piutang, PPh potong — dulu tidak ada sehingga jurnalnya gagal
+        "fixed_asset": coa_by_code["1501"],
+        "accumulated_depreciation": coa_by_code["1601"],
+        "depreciation_expense": coa_by_code["6101"],
+        "asset_disposal_gain": coa_by_code["4040"],
+        "asset_disposal_loss": coa_by_code["6510"],
+        "revaluation_surplus": coa_by_code["3004"],
+        "bad_debt_expense": coa_by_code["6500"],
+        "withholding_pph21": coa_by_code["2112"],
+        "withholding_pph23": coa_by_code["2113"],
+        "withholding_pph42": coa_by_code["2114"],
     }
 
 

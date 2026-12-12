@@ -1,5 +1,5 @@
 /** Payment Request create/edit form — Sprint 1 PPh withholding support. */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Banknote, Info, Save, Calculator, ChevronDown, ChevronRight } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
@@ -16,24 +16,24 @@ import { toast } from "sonner";
 
 // PPh service types (match backend models/tax.py)
 const PPH23_TYPES = [
-  { code: "jasa",       label: "Jasa (Umum)",           rate: 0.02 },
-  { code: "royalti",    label: "Royalti",                rate: 0.15 },
-  { code: "bunga",      label: "Bunga / Hadiah",         rate: 0.15 },
-  { code: "dividen",    label: "Dividen ke WP Badan",    rate: 0.15 },
-  { code: "sewa",       label: "Sewa Selain Tanah/Bangunan", rate: 0.02 },
-  { code: "konsultan",  label: "Jasa Konsultan",         rate: 0.02 },
-  { code: "teknik",     label: "Jasa Teknik",            rate: 0.02 },
-  { code: "manajemen",  label: "Jasa Manajemen",         rate: 0.02 },
+  { code: "jasa",       label: "Jasa (Umum)",           rate: 2 },
+  { code: "royalti",    label: "Royalti",                rate: 15 },
+  { code: "bunga",      label: "Bunga / Hadiah",         rate: 15 },
+  { code: "dividen",    label: "Dividen ke WP Badan",    rate: 15 },
+  { code: "sewa",       label: "Sewa Selain Tanah/Bangunan", rate: 2 },
+  { code: "konsultan",  label: "Jasa Konsultan",         rate: 2 },
+  { code: "teknik",     label: "Jasa Teknik",            rate: 2 },
+  { code: "manajemen",  label: "Jasa Manajemen",         rate: 2 },
 ];
 
 const PPH42_TYPES = [
-  { code: "sewa_bangunan",             label: "Sewa Tanah/Bangunan",        rate: 0.10 },
-  { code: "konstruksi_kecil",          label: "Jasa Konstruksi (Kecil)",    rate: 0.02 },
-  { code: "konstruksi_menengah",       label: "Jasa Konstruksi (Menengah)", rate: 0.03 },
-  { code: "konstruksi_besar",          label: "Jasa Konstruksi (Besar)",    rate: 0.04 },
-  { code: "konstruksi_perencanaan",    label: "Perencanaan Konstruksi Kecil", rate: 0.04 },
-  { code: "konstruksi_perencanaan_besar", label: "Perencanaan Konstruksi Besar", rate: 0.06 },
-  { code: "hak_tanah",                 label: "Pengalihan Hak Tanah/Bangunan", rate: 0.025 },
+  { code: "sewa_bangunan",             label: "Sewa Tanah/Bangunan",        rate: 10 },
+  { code: "konstruksi_kecil",          label: "Jasa Konstruksi (Kecil)",    rate: 2 },
+  { code: "konstruksi_menengah",       label: "Jasa Konstruksi (Menengah)", rate: 3 },
+  { code: "konstruksi_besar",          label: "Jasa Konstruksi (Besar)",    rate: 4 },
+  { code: "konstruksi_perencanaan",    label: "Perencanaan Konstruksi Kecil", rate: 4 },
+  { code: "konstruksi_perencanaan_besar", label: "Perencanaan Konstruksi Besar", rate: 6 },
+  { code: "hak_tanah",                 label: "Pengalihan Hak Tanah/Bangunan", rate: 2.5 },
 ];
 
 const BACK_PATH = "/finance/ap?tab=payments";
@@ -97,15 +97,12 @@ export default function PaymentForm() {
     })();
   }, []);
 
-  // Compute withholding COA id from coas list
-  const whCoaIds = useMemo(() => {
-    const find = code => coas.find(c => c.code === code)?.id || "";
-    return { pph23: find("2113"), pph42: find("2114") };
-  }, [coas]);
+  // Akun Utang PPh tidak ditebak dari kode COA (P0-6): wh_coa_id kosong → backend memakai Pemetaan Akun
+  // withholding_pph23 / withholding_pph42 (belum dipetakan → ditolak dengan pesan jelas).
 
   // Compute withholding amount automatically
   const gross = parseFloat(form.amount) || 0;
-  const whAmount = gross > 0 && form.wh_rate > 0 ? Math.round(gross * form.wh_rate) : 0;
+  const whAmount = gross > 0 && form.wh_rate > 0 ? Math.round(gross * form.wh_rate / 100) : 0; // wh_rate = persen (P0-6)
   const netToPay = gross - whAmount;
 
   function setField(k, v) { setForm(f => ({ ...f, [k]: v })); }
@@ -115,13 +112,12 @@ export default function PaymentForm() {
       setForm(f => ({ ...f, wh_type: "", wh_subtype: "", wh_rate: 0, wh_amount: 0, wh_coa_id: "" }));
       return;
     }
-    const coaId = whCoaIds[whType] || "";
     if (whType === "pph23") {
       const dflt = PPH23_TYPES[0];
-      setForm(f => ({ ...f, wh_type: whType, wh_subtype: dflt.code, wh_rate: dflt.rate, wh_coa_id: coaId }));
+      setForm(f => ({ ...f, wh_type: whType, wh_subtype: dflt.code, wh_rate: dflt.rate, wh_coa_id: "" }));
     } else if (whType === "pph42") {
       const dflt = PPH42_TYPES[0];
-      setForm(f => ({ ...f, wh_type: whType, wh_subtype: dflt.code, wh_rate: dflt.rate, wh_coa_id: coaId }));
+      setForm(f => ({ ...f, wh_type: whType, wh_subtype: dflt.code, wh_rate: dflt.rate, wh_coa_id: "" }));
     }
   }
 
@@ -322,7 +318,7 @@ export default function PaymentForm() {
                   PPh Withholding
                   {form.wh_type && (
                     <span className="ml-2 px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-800 dark:text-amber-300 text-xs font-semibold">
-                      {form.wh_type.toUpperCase()} — {(form.wh_rate * 100).toFixed(0)}% → Potong {fmtRp(whAmount)}
+                      {form.wh_type.toUpperCase()} — {form.wh_rate}% → Potong {fmtRp(whAmount)}
                     </span>
                   )}
                   {!anyPphActive && !form.wh_type && (
@@ -364,7 +360,7 @@ export default function PaymentForm() {
                         <SelectContent>
                           {(form.wh_type === "pph23" ? PPH23_TYPES : PPH42_TYPES).map(t => (
                             <SelectItem key={t.code} value={t.code}>
-                              {t.label} — {(t.rate * 100).toFixed(0)}%
+                              {t.label} — {t.rate}%
                             </SelectItem>
                           ))}
                         </SelectContent>
@@ -380,7 +376,7 @@ export default function PaymentForm() {
                       <div className="font-semibold tabular-nums" data-testid="pay-wh-gross">{fmtRp(gross)}</div>
                     </div>
                     <div>
-                      <div className="text-red-700 dark:text-red-400 text-xs mb-1">PPh Dipotong ({(form.wh_rate*100).toFixed(0)}%)</div>
+                      <div className="text-red-700 dark:text-red-400 text-xs mb-1">PPh Dipotong ({form.wh_rate}%)</div>
                       <div className="font-semibold tabular-nums text-red-700 dark:text-red-400" data-testid="pay-wh-amount">— {fmtRp(whAmount)}</div>
                     </div>
                     <div>

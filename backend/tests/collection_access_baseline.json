@@ -128,9 +128,6 @@
   "services/ai_audit/auditor.py",
   "services/self_service.py"
  ],
- "fixed_assets": [
-  "services/ai_finance/close.py"
- ],
  "goods_receipts": [
   "services/_anomaly/batch.py",
   "services/_anomaly/detectors.py",

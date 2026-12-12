@@ -417,6 +417,9 @@ async def ensure_indexes() -> None:
         partialFilterExpression={"source.id": {"$type": "string"}, "deleted_at": None,
                                  "status": {"$in": ["draft", "submitted", "posting", "posted", "voiding"]}},
         name="cv_source_live_unique")
+    # P0-4 (R4-17/E-02): satu penyusutan per aset per periode — penyusutan bersamaan/ulang tidak dobel di register
+    await _unique_or_warn(db.depreciation_entries, [("asset_id", 1), ("period", 1)], "dep_asset_period_unique",
+                          {"asset_id": {"$type": "string"}, "period": {"$type": "string"}})
     # Periods — canonical collection is `accounting_periods`; unique on period prevents duplicates
     await db.accounting_periods.create_index([("period", 1)], unique=True)
     # HR

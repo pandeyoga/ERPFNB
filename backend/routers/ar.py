@@ -285,8 +285,9 @@ async def write_off_invoice(
 ):
     """Write off an uncollectible AR invoice.
 
-    Creates JE: Dr 6500 Beban Piutang Tak Tertagih / Cr 1201 Piutang Usaha.
-    Sets invoice status → 'written_off'.
+    Creates JE (wajib): Dr Beban Piutang Tak Tertagih / Cr Piutang Usaha — akun dari Pemetaan Akun
+    (bad_debt_expense / ar_receivable). Hanya invoice sent/partial/overdue di periode terbuka; JE gagal → 4xx, invoice
+    tidak berubah (P0-5). Sets invoice status → 'written_off'.
 
     Payload: { reason: str, write_off_date?: YYYY-MM-DD }
     """

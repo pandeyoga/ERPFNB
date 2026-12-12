@@ -211,3 +211,57 @@ async def redact_audit_log_secrets() -> dict:
     if res.modified_count:
         logger.warning("audit_log: %d entri lama berisi hash/rahasia dibersihkan (S-02)", res.modified_count)
     return out
+
+
+_UNPAID_PAY = ["draft", "submitted", "awaiting_approval", "approved"]
+
+
+async def withholding_rate_units() -> dict:
+    """P0-6 (L-04; A1-03/R4-25/E-07): satu satuan tarif PPh potong — item template = PERSEN, Payment Request = pecahan.
+
+    Dulu satuan ditebak dari besarnya angka (≤ 1 → pecahan): item template 0,5 % / 1 % (diketik persen di UI) menjadi PAY
+    50 % / 100 %. Migrasi idempoten (nilai lama disimpan di `*_legacy`):
+    - item template ber-PPh tanpa `wh_rate_unit` dengan 0 < tarif < 0,2 → ditulis klien sebagai pecahan (0,02) → ×100
+      (tidak ada tarif PPh 23/4(2) < 0,2 %); semua item ditandai `wh_rate_unit="percent"`;
+    - PAY dari template yang BELUM dibayar dengan tarif tersimpan 0,2–1 dan `wh_amount == amount × tarif` (hasil tebakan
+      lama) → tarif/100 dan nominal PPh dihitung ulang. PAY yang sudah dibayar TIDAK diubah (sudah berjurnal) — diukur
+      oleh `scripts/audit_impact.py` E-07 untuk koreksi manual.
+    """
+    db = get_db()
+    items_fixed = tmpl_marked = 0
+    async for t in db.payment_run_templates.find({"items": {"$elemMatch": {"wh_rate_unit": {"$exists": False}}}},
+                                                 {"_id": 0, "id": 1, "items": 1}):
+        items = []
+        for it in t.get("items") or []:
+            it = dict(it)
+            if "wh_rate_unit" not in it:
+                try:
+                    r = float(it.get("wh_rate") or 0)
+                except (TypeError, ValueError):
+                    r = 0.0
+                if it.get("wh_type") and 0 < r < 0.2:
+                    it["wh_rate_legacy"] = it.get("wh_rate")
+                    it["wh_rate"] = round(r * 100, 4)
+                    items_fixed += 1
+                it["wh_rate_unit"] = "percent"
+            items.append(it)
+        await db.payment_run_templates.update_one({"id": t["id"]}, {"$set": {"items": items}})
+        tmpl_marked += 1
+    pays_fixed = 0
+    async for p in db.payment_requests.find({"deleted_at": None, "template_id": {"$nin": [None, ""]},
+                                             "status": {"$in": _UNPAID_PAY}, "wh_type": {"$nin": [None, ""]},
+                                             "wh_rate": {"$gte": 0.2, "$lte": 1},
+                                             "wh_rate_legacy": {"$exists": False}},
+                                            {"_id": 0, "id": 1, "amount": 1, "wh_rate": 1, "wh_amount": 1}):
+        amount, r = float(p.get("amount") or 0), float(p.get("wh_rate") or 0)
+        if abs(float(p.get("wh_amount") or 0) - round(amount * r, 2)) > 0.01:
+            continue  # nominal diisi manual → bukan hasil tebakan; biarkan untuk ditinjau
+        await db.payment_requests.update_one({"id": p["id"], "wh_rate_legacy": {"$exists": False}}, {"$set": {
+            "wh_rate_legacy": p.get("wh_rate"), "wh_amount_legacy": p.get("wh_amount"),
+            "wh_rate": round(r / 100, 6), "wh_amount": round(amount * r / 100, 2)}})
+        pays_fixed += 1
+    res = {"template_items_converted": items_fixed, "templates_marked": tmpl_marked,
+           "payment_requests_fixed": pays_fixed}
+    if items_fixed or pays_fixed:
+        logger.warning("withholding rate units migrated: %s", res)
+    return res
