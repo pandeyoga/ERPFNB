@@ -10,11 +10,16 @@ import uuid
 from datetime import datetime, timezone, date, timedelta
 from typing import Optional
 
+from core.claims import claim_transition, claimed
 from core.db import get_db, serialize
+from core.exceptions import ConflictError, ValidationError
 
 logger = logging.getLogger("aurora.rfq")
 
 RFQ_STATUSES = ["draft", "sent", "quotes_received", "accepted", "cancelled"]
+_OPEN = ["draft", "sent", "quotes_received"]
+# P1-7 (G1): transisi status lewat PUT/kirim/batal — asal yang sah (diterima hanya lewat accept_quote, yang membuat PO)
+_STATUS_FROM = {"sent": ["draft"], "cancelled": _OPEN}
 
 
 async def create_rfq(data: dict, user: dict) -> dict:
@@ -121,16 +126,31 @@ async def get_rfq(rfq_id: str) -> Optional[dict]:
 
 
 async def update_rfq(rfq_id: str, data: dict) -> Optional[dict]:
+    """Ubah RFQ terbuka. Perubahan status atomik dari status asal yang sah (P1-7/G1): dulu `status` dari payload ditulis
+    apa adanya — kirim/batal ∥ terima penawaran bisa membatalkan RFQ yang sudah punya PO, atau membuka lagi RFQ diterima."""
     db = get_db()
     allowed = {"title", "items", "vendor_ids", "deadline", "notes", "status", "pr_ids", "outlet_id", "brand_id"}
     updates = {k: v for k, v in data.items() if k in allowed}
     updates["updated_at"] = datetime.now(timezone.utc).isoformat()
+    cur = await db.rfqs.find_one({"id": rfq_id}, {"_id": 0, "status": 1})
+    if not cur:
+        return None
+    target = updates.pop("status", None)
+    if target is not None and target != cur.get("status"):
+        if target not in _STATUS_FROM:
+            raise ValidationError(f"Status RFQ '{target}' tidak bisa diatur langsung", field="status")
+        res = await claim_transition("rfqs", rfq_id, _STATUS_FROM[target], target, set_fields=updates,
+                                     message=f"RFQ berstatus {cur.get('status')} — tidak bisa diubah ke {target}",
+                                     code="INVALID_STATE")
+        return serialize(res)
     res = await db.rfqs.find_one_and_update(
-        {"id": rfq_id},
+        {"id": rfq_id, "status": {"$nin": ["accepted", "cancelled"]}},
         {"$set": updates},
         return_document=True,
     )
-    return serialize(res) if res else None
+    if not res:
+        raise ConflictError(f"RFQ berstatus {cur.get('status')} — tidak bisa diubah", code="INVALID_STATE")
+    return serialize(res)
 
 
 async def upsert_quote(rfq_id: str, vendor_id: str, quote_data: dict) -> Optional[dict]:
@@ -170,14 +190,18 @@ async def upsert_quote(rfq_id: str, vendor_id: str, quote_data: dict) -> Optiona
     }
 
     # Remove existing quote for this vendor
-    existing_quotes = [q for q in rfq.get("quotes", []) if q.get("vendor_id") != vendor_id]
+    existing_quotes = [q for q in (rfq.get("quotes") or []) if q.get("vendor_id") != vendor_id]
     existing_quotes.append(new_quote)
 
-    new_status = "quotes_received" if existing_quotes else rfq.get("status", "sent")
-    await db.rfqs.update_one(
-        {"id": rfq_id},
-        {"$set": {"quotes": existing_quotes, "status": new_status, "updated_at": datetime.now(timezone.utc).isoformat()}},
-    )
+    # P1-7 (G1): hanya RFQ terbuka, dan daftar penawaran belum berubah sejak dibaca — dulu `$set` dari snapshot:
+    # dua supplier yang menawar bersamaan saling menimpa (satu penawaran hilang), dan penawaran yang masuk setelah
+    # RFQ diterima/dibatalkan mengembalikan status ke "quotes_received".
+    if rfq.get("status") not in _OPEN:
+        raise ConflictError(f"RFQ berstatus {rfq.get('status')} — penawaran tidak bisa diubah", code="INVALID_STATE")
+    await claim_transition("rfqs", rfq_id, rfq.get("status"), "quotes_received",
+                           set_fields={"quotes": existing_quotes},
+                           extra_filter={"quotes": rfq.get("quotes")},
+                           message="Penawaran RFQ berubah bersamaan — muat ulang lalu simpan lagi")
     return serialize(await db.rfqs.find_one({"id": rfq_id}))
 
 
@@ -191,7 +215,23 @@ async def accept_quote(rfq_id: str, vendor_id: str, user: dict) -> Optional[dict
     quote = next((q for q in rfq.get("quotes", []) if q.get("vendor_id") == vendor_id), None)
     if not quote:
         return None
+    if rfq.get("status") not in _OPEN:
+        raise ConflictError(f"RFQ sudah berstatus {rfq.get('status')}", code=f"ALREADY_{str(rfq.get('status')).upper()}")
 
+    # P1-7 (G1): klaim dua fase — dulu dua klik "Terima" sama-sama membuat PO (PO kembar dari satu RFQ)
+    done: dict = {"accepted_vendor_id": vendor_id}
+    async with claimed("rfqs", rfq_id, _OPEN, "accepting", "accepted", done_fields=done,
+                       message="RFQ sedang/sudah diterima atau berubah — muat ulang halaman",
+                       code="ALREADY_ACCEPTED") as rfq:
+        quote = next((q for q in rfq.get("quotes", []) if q.get("vendor_id") == vendor_id), None)
+        if not quote:
+            raise ValidationError("Penawaran supplier ini sudah tidak ada", field="vendor_id")
+        po = await _po_from_quote(rfq, rfq_id, vendor_id, quote, user)
+        done["po_id"] = po.get("id")
+    return {"rfq": serialize(await db.rfqs.find_one({"id": rfq_id})), "po": po}
+
+
+async def _po_from_quote(rfq: dict, rfq_id: str, vendor_id: str, quote: dict, user: dict) -> dict:
     # Build PO doc
     from services.procurement_service import create_po
     po_lines = []
@@ -211,7 +251,6 @@ async def accept_quote(rfq_id: str, vendor_id: str, user: dict) -> Optional[dict
                 "tax_rate": ppn_rate,
             })
 
-    now = datetime.now(timezone.utc).isoformat()
     po_data = {
         "vendor_id": vendor_id,
         "outlet_id": rfq.get("outlet_id"),
@@ -222,19 +261,7 @@ async def accept_quote(rfq_id: str, vendor_id: str, user: dict) -> Optional[dict
         "notes": f"Auto-created from RFQ {rfq.get('rfq_no')} — accepted vendor: {quote.get('vendor_name')}",
         "expected_delivery_date": (date.today() + timedelta(days=max(ln.get("lead_time_days", 3) for ln in quote.get("lines", [{"lead_time_days": 3}])))).isoformat(),
     }
-    po = await create_po(po_data, user=user)
-
-    # Mark RFQ accepted
-    await db.rfqs.update_one(
-        {"id": rfq_id},
-        {"$set": {
-            "status": "accepted",
-            "accepted_vendor_id": vendor_id,
-            "po_id": po.get("id"),
-            "updated_at": now,
-        }}
-    )
-    return {"rfq": serialize(await db.rfqs.find_one({"id": rfq_id})), "po": po}
+    return await create_po(po_data, user=user)
 
 
 async def get_compare_matrix(rfq_id: str) -> Optional[dict]:

@@ -389,8 +389,11 @@ async def post_depreciation(asset_id: str, period: str, *, user_id: str) -> Opti
             ],
             user_id=user_id,
         ), "penyusutan")
-        await db.depreciation_entries.update_one({"id": entry["id"]},
-                                                 {"$set": {"je_id": je["id"], "status": "posted"}})
+        # P1-7 (G1): entri yang baru disisipkan proses ini (`pending_je`) → `posted` dengan syarat status asal
+        res = await db.depreciation_entries.update_one({"id": entry["id"], "status": "pending_je"},
+                                                       {"$set": {"je_id": je["id"], "status": "posted"}})
+        if not res.modified_count:
+            raise ConflictError(f"Entri penyusutan {period} berubah saat diposting — muat ulang lalu periksa")
     except BaseException:
         if entry is not None:
             await db.depreciation_entries.delete_one({"id": entry["id"], "status": "pending_je"})

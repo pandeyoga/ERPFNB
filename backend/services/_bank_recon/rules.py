@@ -149,8 +149,19 @@ def _row_match(session: dict, rules: list[dict]) -> list[tuple[dict, dict]]:
     return out
 
 
+async def _rule_source_id(session_id: str, row_id: str) -> str:
+    """Kunci idempotensi jurnal aturan per baris. Baris yang dilepas (jurnalnya dibalik) lalu diterapkan ulang butuh
+    kunci BARU — dulu `_post_journal` mengembalikan jurnal lama yang sudah dibalik sehingga baris "cocok" ke jurnal
+    yang efeknya nol (L-43 / A1-12)."""
+    base = f"{session_id}:{row_id}"
+    keys = [base] + [f"{base}:{i}" for i in range(1, 50)]
+    used = await get_db().journal_entries.count_documents(
+        {"source_type": SOURCE, "source_id": {"$in": keys}, "reversed": True, "deleted_at": None})
+    return keys[min(used, len(keys) - 1)]
+
+
 async def apply_rules(session_id: str, *, user: dict, dry_run: bool = False) -> dict:
-    from services._bank_recon.session import get_session
+    from services._bank_recon.session import get_session, save_rows
     from services._journal._common import _post_journal
     db = get_db()
     session = await get_session(session_id)
@@ -177,16 +188,16 @@ async def apply_rules(session_id: str, *, user: dict, dry_run: bool = False) -> 
                  if float(row["amount"]) < 0 else
                  [{"coa_id": bank_gl, "dr": amt, "memo": memo}, {"coa_id": rule["coa_id"], "cr": amt, "memo": memo}])
         je = await _post_journal(entry_date=row["date"], description=f"Mutasi bank — {rule['name']}",
-                                 source_type=SOURCE, source_id=f"{session_id}:{row['id']}", lines=lines,
-                                 user_id=user["id"])
+                                 source_type=SOURCE, source_id=await _rule_source_id(session_id, row["id"]),
+                                 lines=lines, user_id=user["id"])
         row.update({"matched": True, "match_type": "rule", "match_target_type": "journal_entry",
                     "match_target_id": je["id"], "match_target_doc_no": je.get("doc_no"), "match_confidence": 1.0,
                     "match_reason": f"aturan: {rule['name']}", "rule_id": rule["id"]})
         hits[rule["id"]] = hits.get(rule["id"], 0) + 1
         applied += 1
-    matched = sum(1 for r in session["rows"] if r.get("matched"))
-    await db.bank_recon_sessions.update_one({"id": session_id}, {"$set": {
-        "rows": session["rows"], "matched_count": matched, "updated_at": _now()}})
+    # P1-7 / L-43: optimistic lock — sesi yang berubah sejak dibaca → 409 (jurnal di atas idempoten per baris: terapkan
+    # ulang memakai jurnal yang sama, tidak dobel)
+    await save_rows(session)
     for rid, n in hits.items():
         await db.bank_recon_rules.update_one({"id": rid}, {"$inc": {"hit_count": n}, "$set": {"last_hit_at": _now()}})
     await audit_log(user_id=user["id"], entity_type="bank_recon_session", entity_id=session_id, action="apply_rules",

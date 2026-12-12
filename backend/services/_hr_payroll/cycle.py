@@ -359,8 +359,9 @@ async def create_payroll(payload: dict, *, user: dict) -> dict:
 
     async def _discard(reason: str) -> None:
         await self_service.release_overtime_for_payroll(doc["id"])
-        await db.payroll_cycles.update_one({"id": doc["id"]}, {"$set": {
-            "status": "cancelled", "deleted_at": _now(), "cancel_reason": reason, "updated_at": _now()}})
+        # P1-7 (G1): siklus milik permintaan ini, masih `draft` → `cancelled` (transisi bersyarat, bukan tulis buta)
+        await claim_transition("payroll_cycles", doc["id"], "draft", "cancelled",
+                               set_fields={"deleted_at": _now(), "cancel_reason": reason})
 
     try:
         await _lock_employees(db, doc)

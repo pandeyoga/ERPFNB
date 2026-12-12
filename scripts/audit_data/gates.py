@@ -10,7 +10,8 @@ Metrik (semua dihitung dengan AST/regex lokal, tanpa impor kode aplikasi — kec
 `core/collections.py`; offline, deterministik, < 10 detik total):
   G1  situs tulis transisi `status` tanpa CAS: update_one/update_many/find_one_and_update dengan `$set.status`
       (literal) yang filternya hanya id/_id/deleted_at/doc_no (tanpa kondisi status/qty/saldo). Pakai
-      core.claims.claim_transition / `$inc` bersyarat sebagai gantinya.  [services/ + routers/]
+      core.claims.claim_transition / `$inc` bersyarat sebagai gantinya. Arsip `{deleted_at: None}` + `$set.deleted_at`
+      dihitung CAS (klaim hapus atomik).  [services/ + routers/]
   G2  `except Exception` (atau bare) yang MENELAN galat posting jurnal: blok try memanggil fungsi posting jurnal
       (`*post*journal*`, `post_for_*`, `_post_*je*`) dan handler tidak me-raise (pola R1-08).  [services/]
   G3  route ber-path-param yang hanya `Depends(current_user)` tanpa require_perm/require_any_perm (di dekorator,
@@ -130,6 +131,19 @@ def _sets_status(upd) -> bool:
     return False
 
 
+def _soft_delete_cas(flt, upd) -> bool:
+    """Filter `deleted_at: None` + `$set.deleted_at` = klaim arsip atomik (hanya satu penghapus yang cocok), bukan
+    transisi status tanpa CAS — status ikut ditulis hanya sebagai label arsip (P1-7: perbaikan sempit positif palsu G1)."""
+    if not isinstance(flt, ast.Dict) or not isinstance(upd, ast.Dict):
+        return False
+    pinned = any(isinstance(k, ast.Constant) and k.value == "deleted_at" and isinstance(v, ast.Constant) and v.value is None
+                 for k, v in zip(flt.keys, flt.values))
+    if not pinned:
+        return False
+    return any(isinstance(k, ast.Constant) and k.value == "$set" and "deleted_at" in (_dict_keys(v) or set())
+               for k, v in zip(upd.keys, upd.values))
+
+
 def g1() -> list[str]:
     out = []
     for sub in ("services", "routers"):
@@ -142,7 +156,7 @@ def g1() -> list[str]:
                     keys = _dict_keys(n.args[0])
                     if keys is None or not keys or not keys <= _NON_CAS_KEYS:
                         continue
-                    if _sets_status(n.args[1]):
+                    if _sets_status(n.args[1]) and not _soft_delete_cas(n.args[0], n.args[1]):
                         out.append(f"{_rel(p)}:{n.lineno}")
     return sorted(out)
 

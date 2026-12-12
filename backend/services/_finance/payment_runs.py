@@ -20,6 +20,7 @@ from typing import Optional
 from pymongo.errors import PyMongoError
 
 from core.audit import log as audit_log
+from core.claims import claim_transition
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.tx import run_in_transaction, tx_active
@@ -120,7 +121,7 @@ async def create_payment_run(payload: dict, *, user: dict) -> dict:
     bank_account_id = (payload.get("bank_account_id") or "").strip()
     if not bank_account_id:
         raise ValidationError("bank_account_id wajib diisi")
-    pay_ids = payload.get("pay_ids") or []
+    pay_ids = _unique_ids(payload.get("pay_ids") or [])
     if not pay_ids:
         raise ValidationError("pay_ids tidak boleh kosong")
 
@@ -207,7 +208,7 @@ async def update_payment_run(run_id: str, payload: dict, *, user: dict) -> dict:
     if "notes" in payload:
         upd["notes"] = (payload.get("notes") or "").strip() or None
     if "pay_ids" in payload:
-        pay_ids = payload["pay_ids"] or []
+        pay_ids = _unique_ids(payload["pay_ids"] or [])
         if not pay_ids:
             raise ValidationError("pay_ids tidak boleh kosong")
         pays = await db.payment_requests.find(
@@ -225,6 +226,9 @@ async def update_payment_run(run_id: str, payload: dict, *, user: dict) -> dict:
             raise ValidationError("Validasi: " + "; ".join(errors))
         upd["pay_ids"] = list(pay_ids)
         upd["total_amount"] = round(sum(float(p.get("amount", 0) or 0) for p in pays), 2)
+        # L-30 / A1-02: net dihitung ulang bersama total (dulu tetap nilai lama → pratinjau run ≠ jurnal)
+        upd["net_amount"] = round(upd["total_amount"] - sum(float(p.get("wh_amount", 0) or 0)
+                                                            for p in pays if _has_wht(p)), 2)
 
     if "bank_account_id" in payload:
         ba = await db.bank_accounts.find_one({"id": payload["bank_account_id"], "deleted_at": None})
@@ -232,9 +236,20 @@ async def update_payment_run(run_id: str, payload: dict, *, user: dict) -> dict:
             raise ValidationError("bank_account_id tidak valid")
         upd["bank_account_id"] = payload["bank_account_id"]
 
-    await db.payment_runs.update_one({"id": run_id}, {"$set": upd})
+    # P1-7: ubah hanya selama masih draft (ubah ∥ konfirmasi/eksekusi tidak mengganti isi run yang sedang dieksekusi)
+    res = await db.payment_runs.update_one({"id": run_id, "status": "draft", "deleted_at": None}, {"$set": upd})
+    if not res.matched_count:
+        raise ConflictError("Payment run sudah dikonfirmasi/berubah — muat ulang halaman")
     fresh = await db.payment_runs.find_one({"id": run_id})
     return await _enrich_detail(serialize(fresh))
+
+
+def _unique_ids(ids) -> list[str]:
+    """L-30 / A1-02 (E-09): `pay_ids` dari klien dinormalisasi — id ganda dulu masuk dua kali ke baris debit jurnal batch
+    (bank terkredit 2× untuk satu Payment) sementara klaim `paying` hanya menghitung id unik."""
+    if not isinstance(ids, (list, tuple)):
+        raise ValidationError("pay_ids harus berupa daftar id", field="pay_ids")
+    return list(dict.fromkeys(str(i) for i in ids if i))
 
 
 async def confirm_payment_run(run_id: str, *, user: dict) -> dict:
@@ -247,12 +262,12 @@ async def confirm_payment_run(run_id: str, *, user: dict) -> dict:
         raise ConflictError(f"Hanya status 'draft' yang bisa dikonfirmasi (saat ini: {doc['status']})")
 
     now = _now()
-    await db.payment_runs.update_one({"id": run_id}, {"$set": {
-        "status": "confirmed",
+    # P1-7 (G1): konfirmasi ganda / konfirmasi ∥ batal → satu menang, sisanya 409
+    await claim_transition("payment_runs", run_id, "draft", "confirmed", set_fields={
         "confirmed_at": now,
         "confirmed_by": user["id"],
         "updated_at": now,
-    }})
+    }, message="Payment run sudah berubah (dikonfirmasi/dibatalkan pengguna lain) — muat ulang halaman")
     await audit_log(user_id=user["id"], entity_type="payment_run", entity_id=run_id,
                     action="confirm", after={"status": "confirmed"})
     fresh = await db.payment_runs.find_one({"id": run_id})
@@ -273,7 +288,7 @@ async def post_payment_run(run_id: str, payload: dict, *, user: dict) -> dict:
 
     payment_date = doc["payment_date"]
     bank_account_id = doc["bank_account_id"]
-    pay_ids: list[str] = doc.get("pay_ids") or []
+    pay_ids: list[str] = _unique_ids(doc.get("pay_ids") or [])   # L-30: run lama dengan id ganda
 
     # Period lock check
     from services._period import derive_period_from_date, assert_period_unlocked
@@ -520,7 +535,7 @@ async def _post_run_jes(db, run_id: str, doc: dict, ba: dict, cr_coa_id: str, pa
             raise ValidationError(f"Eksekusi payment run gagal: {e}. Tidak ada payment yang ditandai paid.") from e
         if all_je_ids:
             await db.journal_entries.update_many(
-                {"id": {"$in": all_je_ids}},
+                {"id": {"$in": all_je_ids}, "status": "posted"},
                 {"$set": {"status": "void", "deleted_at": _now(), "void_reason": f"payment run {doc['doc_no']} aborted"}})
         for wh_id in reserved.values():
             await tax_service.discard_withholding(wh_id)
@@ -540,21 +555,26 @@ async def _post_run_jes(db, run_id: str, doc: dict, ba: dict, cr_coa_id: str, pa
         p = pay_map[pid]
         # Use WHT-specific JE if this pay has WHT, otherwise batch JE
         pay_je_id = je_by_pay.get(p["id"]) if p["id"] in wht_pay_ids else batch_je_id
-        await db.payment_requests.update_one({"id": pid}, {"$set": {
-            "status": "paid",
-            "paid_at": now,
-            "paid_by": user["id"],
-            "payment_date": payment_date,
-            "payment_ref": doc["doc_no"],
-            "bank_account_id": bank_account_id,
-            "journal_entry_id": pay_je_id or primary_je_id,
-            "updated_at": now,
-        }})
+        # P1-7 (G1): hanya PAY yang diklaim run INI (`paying` + payment_run_id) yang ditandai lunas (CAS; gagal →
+        # transaksi dibatalkan utuh)
+        res = await db.payment_requests.update_one(
+            {"id": pid, "status": "paying", "payment_run_id": run_id, "deleted_at": None}, {"$set": {
+                "status": "paid",
+                "paid_at": now,
+                "paid_by": user["id"],
+                "payment_date": payment_date,
+                "payment_ref": doc["doc_no"],
+                "bank_account_id": bank_account_id,
+                "journal_entry_id": pay_je_id or primary_je_id,
+                "updated_at": now,
+            }})
+        if not res.modified_count:
+            raise ConflictError(f"{p.get('doc_no') or pid} tidak lagi diklaim payment run ini — eksekusi dibatalkan")
         # (AP on the linked GR was settled before the JE in _execute_claimed_run)
     # (notifikasi dikirim post_payment_run SETELAH transaksi commit)
 
-    # Update run doc
-    await db.payment_runs.update_one({"id": run_id}, {"$set": {
+    # Update run doc — P1-7 (G1): `posting` (klaim run ini) → `posted` (CAS)
+    res = await db.payment_runs.update_one({"id": run_id, "status": "posting"}, {"$set": {
         "status": "posted",
         "posted_at": now,
         "posted_by": user["id"],
@@ -565,6 +585,8 @@ async def _post_run_jes(db, run_id: str, doc: dict, ba: dict, cr_coa_id: str, pa
         "total_wht": total_wht,
         "updated_at": now,
     }})
+    if not res.modified_count:
+        raise ConflictError("Payment run tidak lagi berstatus posting — eksekusi dibatalkan")
 
     await audit_log(user_id=user["id"], entity_type="payment_run", entity_id=run_id,
                     action="post", after={"je_ids": all_je_ids, "pay_count": len(pay_ids),
@@ -590,13 +612,13 @@ async def cancel_payment_run(run_id: str, payload: dict, *, user: dict) -> dict:
 
     reason = (payload.get("reason") or "").strip() or None
     now = _now()
-    await db.payment_runs.update_one({"id": run_id}, {"$set": {
-        "status": "cancelled",
+    # P1-7 (G1): batal ∥ eksekusi → satu menang (dulu batal bisa menimpa run yang sedang `posting`)
+    await claim_transition("payment_runs", run_id, ["draft", "confirmed"], "cancelled", set_fields={
         "cancelled_at": now,
         "cancelled_by": user["id"],
         "cancel_reason": reason,
         "updated_at": now,
-    }})
+    }, message="Payment run sedang/sudah dieksekusi atau dibatalkan — muat ulang halaman")
     await audit_log(user_id=user["id"], entity_type="payment_run", entity_id=run_id,
                     action="cancel", after={"reason": reason})
     fresh = await db.payment_runs.find_one({"id": run_id})

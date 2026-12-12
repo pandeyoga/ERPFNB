@@ -220,9 +220,14 @@ async def reverse_journal(je_id: str, *, user: dict, reason: str = "", allow_sou
     if not original:
         raise NotFoundError("Journal entry tidak ditemukan")
     if original.get("reversed"):
-        raise ConflictError("JE sudah pernah di-reverse")
+        raise ConflictError("JE sudah pernah di-reverse", code="ALREADY_REVERSED")
     if original.get("source_type") not in ("manual", None, *allow_sources):
         raise ValidationError("Hanya manual JE yang bisa di-reverse")
+    if original.get("reconciled_at"):
+        # R4-29 / L-43: jurnal yang sudah dicocokkan ke mutasi rekening koran tidak boleh dibalik diam-diam (dulu void
+        # voucher terekonsiliasi → mutasi bank tanpa pasangan). Batalkan commit rekonsiliasinya dulu.
+        raise ConflictError(f"{original.get('doc_no') or je_id} sudah direkonsiliasi dengan mutasi bank — batalkan "
+                            "commit sesi rekonsiliasinya dulu", code="JE_RECONCILED")
     from services._journal._common import normalize_entry_date
     entry_date = normalize_entry_date(entry_date) if entry_date else _biz_today()
     period = entry_date[:7]
@@ -231,9 +236,21 @@ async def reverse_journal(je_id: str, *, user: dict, reason: str = "", allow_sou
     for ln in original.get("lines", []):
         reversed_lines.append({**ln, "dr": ln.get("cr", 0), "cr": ln.get("dr", 0), "memo": f"REVERSAL: {ln.get('memo', '')}"})
     from utils.number_series import next_doc_no
-    je_no = await next_doc_no("JER")
+    rev_id = str(uuid.uuid4())
+    # P1-7 (L-27/L-43): klaim `reversed` atomik SEBELUM pembalik dibuat — dua pembatalan bersamaan dulu sama-sama lolos
+    # cek di atas dan membuat dua jurnal pembalik; commit rekonsiliasi ∥ pembalikan → satu yang menang.
+    claim = await db.journal_entries.update_one(
+        {"id": je_id, "deleted_at": None, "reversed": {"$ne": True}, "reconciled_at": None},
+        {"$set": {"reversed": True, "reversal_je_id": rev_id, "updated_at": datetime.now(timezone.utc).isoformat()}})
+    if not claim.modified_count:
+        raise ConflictError("JE sudah/sedang di-reverse atau baru saja direkonsiliasi — muat ulang", code="ALREADY_REVERSED")
+    try:
+        je_no = await next_doc_no("JER")
+    except BaseException:
+        await _release_reversal(db, je_id, rev_id)
+        raise
     rev_je = {
-        "id": str(uuid.uuid4()), "je_number": je_no, "doc_no": je_no, "entry_date": entry_date, "period": period,
+        "id": rev_id, "je_number": je_no, "doc_no": je_no, "entry_date": entry_date, "period": period,
         "description": f"REVERSAL of {original.get('je_number', je_id)}: {reason}",
         "source_type": "reversal", "source_id": je_id, "outlet_id": original.get("outlet_id"),
         "lines": reversed_lines, "total_dr": original.get("total_cr"), "total_cr": original.get("total_dr"),
@@ -242,9 +259,20 @@ async def reverse_journal(je_id: str, *, user: dict, reason: str = "", allow_sou
         "created_by": user["id"], "updated_at": datetime.now(timezone.utc).isoformat(), "deleted_at": None,
         "is_reversal": True, "reversal_of": je_id,
     }
-    await db.journal_entries.insert_one(rev_je)
-    await db.journal_entries.update_one({"id": je_id}, {"$set": {"reversed": True, "reversal_je_id": rev_je["id"], "updated_at": datetime.now(timezone.utc).isoformat()}})
+    try:
+        await db.journal_entries.insert_one(rev_je)
+    except BaseException:
+        await _release_reversal(db, je_id, rev_id)
+        raise
     return serialize(rev_je)
+
+
+async def _release_reversal(db, je_id: str, rev_id: str) -> None:
+    """Pembalik gagal dibuat → lepas klaim `reversed` (hanya di luar transaksi; di dalam transaksi abort yang membereskan)."""
+    from core.tx import tx_active
+    if not tx_active():
+        await db.journal_entries.update_one({"id": je_id, "reversal_je_id": rev_id},
+                                            {"$set": {"reversed": False}, "$unset": {"reversal_je_id": ""}})
 
 
 async def assert_period_unlocked(period: str, *, action: str = "posting") -> None:

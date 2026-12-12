@@ -1,7 +1,7 @@
 {
   "_catatan": "Ratchet audit data (T2). Angka hanya boleh turun. Perbarui: python3 scripts/audit_data/gates.py --update-baseline. G5–G15 dari P1-18 (baseline awal 2026-12-12); G11/G12 memakai core/money_routes.py bila ada (perubahan sumber = perbarui baseline sekali).",
   "metrics": {
-    "G1": 52,
+    "G1": 0,
     "G2": 1,
     "G3": 35,
     "G4": 0,

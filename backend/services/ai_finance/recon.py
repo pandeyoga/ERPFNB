@@ -295,10 +295,16 @@ async def analyze(session_id: str, user: dict, *, use_ai: bool = True) -> dict:
 
 async def apply(session_id: str, user: dict, *, row_ids: list[str], analysis_id: Optional[str] = None,
                 learn: bool = True, entry_date: Optional[str] = None) -> dict:
-    """Bukukan jurnal penyesuaian untuk usulan terpilih & tandai baris mutasi cocok dengan jurnal itu."""
+    """Bukukan jurnal penyesuaian untuk usulan terpilih & tandai baris mutasi cocok dengan jurnal itu.
+
+    L-43 / A1-13 (audit data 2026-12-12): setiap baris diklaim atomik di sesi (`rows.$.ai_apply_claim`, hanya baris yang
+    belum cocok) SEBELUM jurnal diposting — terapkan ulang / retry / klik ganda tidak lagi membuat jurnal penyesuaian
+    ganda. Jurnal yang sudah terposting tetapi gagal dicocokkan dibalik (tidak ditinggal yatim)."""
     from services import finance_service
     from services._bank_recon.session import set_manual_match
+    from services._finance.journals import reverse_journal
     db = get_db()
+    stale = (datetime.now(timezone.utc) - timedelta(minutes=15)).isoformat()
     q = {"session_id": session_id, **({"id": analysis_id} if analysis_id else {})}
     an = await db.recon_analyses.find_one(q, {"_id": 0}, sort=[("created_at", -1)])
     if not an:
@@ -310,6 +316,15 @@ async def apply(session_id: str, user: dict, *, row_ids: list[str], analysis_id:
         if not r or r.get("status") != "usulan" or not r.get("lines"):
             failed.append({"row_id": rid, "error": "tidak ada usulan untuk baris ini"})
             continue
+        mark = datetime.now(timezone.utc).isoformat()
+        got = await db.bank_recon_sessions.update_one(
+            {"id": session_id, "status": "pending", "deleted_at": None,
+             "rows": {"$elemMatch": {"id": rid, "matched": {"$ne": True}, "ai_apply_claim": {"$not": {"$gt": stale}}}}},
+            {"$set": {"rows.$.ai_apply_claim": mark}, "$inc": {"rev": 1}})
+        if not got.modified_count:
+            failed.append({"row_id": rid, "error": "baris sudah cocok / sedang diproses, atau sesi sudah di-commit"})
+            continue
+        je = None
         try:
             je = await finance_service.post_manual_journal({
                 "entry_date": entry_date or r["date"], "description": f"Rekonsiliasi bank: {r.get('explanation') or r['description']}"[:200],
@@ -327,7 +342,18 @@ async def apply(session_id: str, user: dict, *, row_ids: list[str], analysis_id:
             elif r.get("rule"):
                 await db.recon_rules.update_one({"pattern": r["rule"]}, {"$inc": {"hits": 1}})
         except Exception as e:  # noqa: BLE001 — satu baris gagal tidak menghentikan yang lain
+            matched_now = await db.bank_recon_sessions.find_one(
+                {"id": session_id, "rows": {"$elemMatch": {"id": rid, "match_target_id": (je or {}).get("id")}}}, {"_id": 1})
+            if je and je.get("id") and not matched_now:
+                try:   # jurnal terposting tapi baris tidak tercocokkan → balik, jangan tinggalkan jurnal yatim
+                    await reverse_journal(je["id"], user=user, reason="Rekonsiliasi AI gagal mencocokkan baris mutasi")
+                except Exception:  # noqa: BLE001
+                    logger.exception("rekon AI: gagal membalik jurnal yatim %s", je.get("id"))
             failed.append({"row_id": rid, "error": str(e)[:300]})
+        finally:
+            await db.bank_recon_sessions.update_one(
+                {"id": session_id, "rows": {"$elemMatch": {"id": rid, "ai_apply_claim": mark}}},
+                {"$set": {"rows.$.ai_apply_claim": None}, "$inc": {"rev": 1}})
     return {"posted": done, "failed": failed}
 
 

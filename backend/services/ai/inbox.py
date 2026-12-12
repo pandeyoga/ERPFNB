@@ -168,7 +168,10 @@ async def set_status(item_id: str, status: str, user: dict) -> dict:
     if it["owner_id"] != user["id"]:
         raise ForbiddenError("Bukan kotak masuk Anda")
     status = status if status in ("baru", "diproses", "diabaikan") else "baru"
-    await db.ai_inbox_items.update_one({"id": item_id}, {"$set": {"status": status}})
+    # P1-7 (G1): compare-and-set pada status yang dibaca + pemilik di filter — perubahan bersamaan tidak saling timpa
+    from core.claims import claim_transition
+    await claim_transition("ai_inbox_items", item_id, it.get("status"), status, extra_filter={"owner_id": user["id"]},
+                           message="Status item sudah diubah (tab lain) — muat ulang")
     return {**it, "status": status}
 
 

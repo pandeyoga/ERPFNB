@@ -26,6 +26,54 @@ async def open_ap_without_gr(db) -> list[dict]:
                                      "balance": {"$gt": 0.01}}, {"_id": 0}).sort("invoice_date", 1).to_list(None)
 
 
+async def refresh_ap_status(db, ap_id: str, *, now: str) -> None:
+    """Turunkan `status`/`paid_at` hutang dari saldo & pembayaran TERKINI dengan update bersyarat (P1-7 / L-32).
+
+    Dulu: `$inc` atomik lalu `$set {"balance": <snapshot>, "status": ...}` dengan filter hanya `id` — pembayaran/nota
+    paralel yang selesai belakangan menimpa saldo yang sudah dikurangi pihak lain (lost update) dan status bisa mundur.
+    Sekarang saldo HANYA diubah `$inc`; status = transisi bersyarat (status asal + kondisi saldo di filter); pembulatan
+    saldo memakai compare-and-set pada nilai saldo yang dibaca."""
+    await db.ap_ledgers.update_one(
+        {"id": ap_id, "status": {"$in": ["open", "partial"]}, "balance": {"$lte": 0.01}},
+        {"$set": {"status": "paid", "paid_at": now}})
+    await db.ap_ledgers.update_one(
+        {"id": ap_id, "status": {"$in": ["open", "paid"]}, "balance": {"$gt": 0.01}, "payments.0": {"$exists": True}},
+        {"$set": {"status": "partial", "paid_at": None}})
+    await db.ap_ledgers.update_one(
+        {"id": ap_id, "status": {"$in": ["partial", "paid"]}, "balance": {"$gt": 0.01}, "payments.0": {"$exists": False}},
+        {"$set": {"status": "open", "paid_at": None}})
+    await _round_cas(db, "ap_ledgers", {"id": ap_id}, "balance")
+
+
+async def _round_cas(db, coll: str, flt: dict, field: str) -> None:
+    """Rapikan drift float (`$inc` berulang) dengan compare-and-set pada nilai yang dibaca — tidak menimpa `$inc` lain."""
+    doc = await db[coll].find_one(flt, {field: 1, "id": 1})
+    raw = (doc or {}).get(field)
+    if isinstance(raw, (int, float)) and round(raw, 2) != raw:
+        await db[coll].update_one({"id": doc["id"], field: raw}, {"$set": {field: round(raw, 2)}})
+
+
+async def refresh_gr_payment_status(db, gr_id: str, *, now: str) -> None:
+    """`payment_status` GR = f(paid_amount + credited_amount, grand_total) TERKINI, lewat update bersyarat (P1-7 / L-32).
+    Satu aturan untuk pembayaran, pembatalan pembayaran, dan nota debit (dulu tiga salinan, masing-masing men-`$set`
+    angka dari snapshot sendiri → lost update saat paralel)."""
+    settled = {"$add": [{"$ifNull": ["$paid_amount", 0]}, {"$ifNull": ["$credited_amount", 0]}]}
+    due = {"$subtract": [{"$ifNull": ["$grand_total", 0]}, 0.01]}
+    await db.goods_receipts.update_one(
+        {"id": gr_id, "paid_amount": {"$lt": 0}}, {"$set": {"paid_amount": 0.0}})
+    await db.goods_receipts.update_one(
+        {"id": gr_id, "payment_status": {"$ne": "paid"}, "$expr": {"$gte": [settled, due]}},
+        {"$set": {"payment_status": "paid", "paid_at": now}})
+    await db.goods_receipts.update_one(
+        {"id": gr_id, "payment_status": {"$ne": "partial"},
+         "$expr": {"$and": [{"$lt": [settled, due]}, {"$gt": [settled, 0.01]}]}},
+        {"$set": {"payment_status": "partial", "paid_at": None}})
+    await db.goods_receipts.update_one(
+        {"id": gr_id, "payment_status": {"$ne": "unpaid"}, "$expr": {"$lte": [settled, 0.01]}},
+        {"$set": {"payment_status": "unpaid", "paid_at": None}})
+    await _round_cas(db, "goods_receipts", {"id": gr_id}, "paid_amount")
+
+
 async def _settle_ap(db, ap: dict, *, amount: float, payment_ref, payment_id, payment_date, now: str) -> bool:
     """$inc bersyarat di AP (FIN-07). False = pembayaran ini sudah tercatat (idempoten)."""
     if payment_id and any(p.get("payment_id") == payment_id for p in ap.get("payments", [])):
@@ -46,11 +94,7 @@ async def _settle_ap(db, ap: dict, *, amount: float, payment_ref, payment_id, pa
             raise ConflictError(f"Hutang berstatus {(fresh or {}).get('status')} — tidak bisa dibayar")
         raise ValidationError(
             f"Pembayaran {amount} melebihi saldo AP {float((fresh or {}).get('balance', 0)):.2f}")
-    fresh = await db.ap_ledgers.find_one({"id": ap["id"]})
-    bal = round(float(fresh.get("balance", 0) or 0), 2)
-    await db.ap_ledgers.update_one({"id": ap["id"]}, {"$set": {
-        "balance": bal, "status": "paid" if bal <= 0.01 else "partial",
-        "paid_at": now if bal <= 0.01 else fresh.get("paid_at")}})
+    await refresh_ap_status(db, ap["id"], now=now)
     return True
 
 
@@ -80,10 +124,7 @@ async def revert_ap_payment(db, *, ap_ledger_id: str, amount: float, payment_id:
         {"$inc": {"balance": amount}, "$pull": {"payments": {"payment_id": payment_id}},
          "$set": {"updated_at": now}})
     if res.modified_count:
-        ap = await db.ap_ledgers.find_one({"id": ap_ledger_id})
-        bal = round(float((ap or {}).get("balance", 0) or 0), 2)
-        await db.ap_ledgers.update_one({"id": ap_ledger_id}, {"$set": {
-            "balance": bal, "status": "open" if not (ap or {}).get("payments") else "partial", "paid_at": None}})
+        await refresh_ap_status(db, ap_ledger_id, now=now)
 
 
 async def apply_gr_payment(db, *, gr_id: str, amount: float, payment_ref: str | None = None,
@@ -105,13 +146,7 @@ async def apply_gr_payment(db, *, gr_id: str, amount: float, payment_ref: str | 
 
     if gr:
         await db.goods_receipts.update_one({"id": gr_id}, {"$inc": {"paid_amount": amount}, "$set": {"updated_at": now}})
-        gr = await db.goods_receipts.find_one({"id": gr_id})
-        paid = round(float(gr.get("paid_amount", 0) or 0), 2)
-        credited = float(gr.get("credited_amount", 0) or 0)  # F3c: debit note yang memotong hutang
-        status = "paid" if paid + credited >= float(gr.get("grand_total", 0) or 0) - 0.01 else "partial"
-        await db.goods_receipts.update_one({"id": gr_id}, {"$set": {
-            "paid_amount": paid, "payment_status": status,
-            "paid_at": now if status == "paid" else gr.get("paid_at")}})
+        await refresh_gr_payment_status(db, gr_id, now=now)   # F3c: debit note (credited_amount) ikut dihitung
 
 
 async def revert_gr_payment(db, *, gr_id: str, amount: float, payment_id: str) -> None:
@@ -123,16 +158,13 @@ async def revert_gr_payment(db, *, gr_id: str, amount: float, payment_id: str) -
         {"$inc": {"balance": amount}, "$pull": {"payments": {"payment_id": payment_id}},
          "$set": {"updated_at": now}})
     if res.modified_count:
-        ap = await db.ap_ledgers.find_one({"gr_id": gr_id, "deleted_at": None})
-        bal = round(float((ap or {}).get("balance", 0) or 0), 2)
-        await db.ap_ledgers.update_one({"gr_id": gr_id, "deleted_at": None}, {"$set": {
-            "balance": bal, "status": "open" if not (ap or {}).get("payments") else "partial", "paid_at": None}})
-        gr = await db.goods_receipts.find_one({"id": gr_id})
-        if gr:
-            paid = round(float(gr.get("paid_amount", 0) or 0) - amount, 2)
-            await db.goods_receipts.update_one({"id": gr_id}, {"$set": {
-                "paid_amount": max(paid, 0.0), "payment_status": "partial" if paid > 0.01 else "unpaid",
-                "paid_at": None, "updated_at": now}})
+        ap = await db.ap_ledgers.find_one({"gr_id": gr_id, "deleted_at": None}, {"id": 1})
+        if ap:
+            await refresh_ap_status(db, ap["id"], now=now)
+        res_gr = await db.goods_receipts.update_one({"id": gr_id}, {"$inc": {"paid_amount": -amount},
+                                                                     "$set": {"updated_at": now}})
+        if res_gr.matched_count:
+            await refresh_gr_payment_status(db, gr_id, now=now)
 
 
 async def payment_applied(db, payment_id: str) -> bool:

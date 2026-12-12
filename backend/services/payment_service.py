@@ -618,7 +618,11 @@ async def _post_payment_je_and_finish(db, doc, pay_id, payment_date, payment_ref
         "journal_entry_id": je["id"],
         "updated_at": _now(),
     }
-    await db.payment_requests.update_one({"id": pay_id}, {"$set": update})
+    # P1-7 / L-27: status akhir hanya dari klaim `paying` milik alur ini (penyapu klaim yang sudah melepas klaim basi →
+    # 409, transaksi dibatalkan utuh) — dulu `{"id"}` saja menimpa status apa pun menjadi `paid`
+    res = await db.payment_requests.update_one({"id": pay_id, "status": "paying"}, {"$set": update})
+    if not res.modified_count:
+        raise ConflictError("Payment tidak lagi berstatus paying — pembayaran dibatalkan, muat ulang halaman")
     # (AP on the linked GR was already settled in _finish_mark_paid, before the JE)
 
     await audit_log(user_id=user["id"], entity_type="payment_request",

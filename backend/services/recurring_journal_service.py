@@ -18,8 +18,9 @@ from datetime import date, datetime, timezone
 from typing import Optional
 
 from core.audit import log as audit_log
+from core.claims import claim_transition
 from core.db import get_db, serialize
-from core.exceptions import NotFoundError, ValidationError
+from core.exceptions import ConflictError, NotFoundError, ValidationError
 
 logger = logging.getLogger("aurora.recurring_journal")
 FREQUENCIES = {"monthly": ("Bulanan", 1), "quarterly": ("Kuartalan", 3), "yearly": ("Tahunan", 12)}
@@ -151,7 +152,9 @@ async def set_status(tid: str, status: str, *, user: dict) -> dict:
     t = await get_template(tid)
     if t["status"] == "ended":
         raise ValidationError("Jurnal berulang sudah berakhir — ubah tanggal akhir/maks. posting dulu")
-    await get_db().recurring_journals.update_one({"id": tid}, {"$set": {"status": status, "updated_at": _now()}})
+    # P1-7 (G1): aktif ↔ jeda hanya dari aktif/jeda — jeda ∥ job yang mengakhiri template tidak menghidupkannya lagi
+    await claim_transition("recurring_journals", tid, ["active", "paused"], status, set_fields={"updated_at": _now()},
+                           message="Jurnal berulang sudah berakhir/berubah — muat ulang halaman")
     await audit_log(user_id=user["id"], entity_type="recurring_journal", entity_id=tid, action=status)
     return await get_template(tid)
 
@@ -203,14 +206,28 @@ async def _run_one(t: dict, *, actor: Optional[dict] = None) -> dict:
             "last_error_at": _now()}})
         raise
     await db.journal_entries.update_one({"id": je["id"]}, {"$set": {"recurring_id": t["id"]}})
-    count = int(t.get("run_count") or 0) + 1
-    ended = (t.get("max_runs") and count >= int(t["max_runs"])) or (t.get("end_date") and nxt > t["end_date"])
-    await db.recurring_journals.update_one({"id": t["id"]}, {
-        "$set": {"last_run_date": run_date, "run_count": count, "last_error": None, "last_je_id": je["id"],
-                 "last_je_doc_no": je.get("doc_no"), "status": "ended" if ended else "active", "updated_at": _now()},
+    # P1-7 (G1): hitungan = `$inc` atomik (dulu snapshot + 1 → dua posting berdekatan menghitung sekali); status hanya
+    # diubah bila memang berakhir, dengan syarat status asal (dulu selalu ditulis `active` → template yang dijeda
+    # pengguna saat posting berjalan hidup lagi).
+    after = await db.recurring_journals.find_one_and_update({"id": t["id"]}, {
+        "$set": {"last_run_date": run_date, "last_error": None, "last_je_id": je["id"],
+                 "last_je_doc_no": je.get("doc_no"), "updated_at": _now()},
+        "$inc": {"run_count": 1},
         "$push": {"runs": {"$each": [{"date": run_date, "je_id": je["id"], "doc_no": je.get("doc_no"), "at": _now()}],
-                           "$slice": -60}}})
+                           "$slice": -60}}}, return_document=True)
+    count = int((after or {}).get("run_count") or 0)
+    ended = (t.get("max_runs") and count >= int(t["max_runs"])) or (t.get("end_date") and nxt > t["end_date"])
+    if ended:
+        await _end(t["id"])
     return {"je_id": je["id"], "doc_no": je.get("doc_no"), "date": run_date}
+
+
+async def _end(tid: str) -> None:
+    """Template mencapai maks. posting / tanggal akhir → `ended` (dari aktif/jeda; sudah berakhir/dihapus → diam)."""
+    try:
+        await claim_transition("recurring_journals", tid, ["active", "paused"], "ended")
+    except ConflictError:
+        pass
 
 
 async def run_now(tid: str, *, user: dict) -> dict:
@@ -240,7 +257,7 @@ async def run_due(today: Optional[str] = None) -> dict:
             if not t.get("next_run_date") or t["next_run_date"] > today or t.get("status") != "active":
                 break
             if t.get("end_date") and t["next_run_date"] > t["end_date"]:
-                await db.recurring_journals.update_one({"id": t["id"]}, {"$set": {"status": "ended"}})
+                await _end(t["id"])
                 break
             try:
                 res = await _run_one(t)

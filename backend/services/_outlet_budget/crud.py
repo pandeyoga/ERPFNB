@@ -171,9 +171,12 @@ async def delete_budget(budget_id: str, *, user: dict) -> dict:
     doc = await db.outlet_budgets.find_one({"id": budget_id, "deleted_at": None})
     if not doc:
         raise NotFoundError("OutletBudget")
-    await db.outlet_budgets.update_one(
-        {"id": budget_id}, {"$set": {"deleted_at": _now(), "status": "archived"}},
+    # P1-7 (G1): arsip = klaim atomik `deleted_at: None → terisi` (hapus ganda → satu audit, sisanya 404)
+    res = await db.outlet_budgets.update_one(
+        {"id": budget_id, "deleted_at": None}, {"$set": {"deleted_at": _now(), "status": "archived"}},
     )
+    if not res.modified_count:
+        raise NotFoundError("OutletBudget")
     await audit_log(user_id=user["id"], entity_type="outlet_budget",
                     entity_id=budget_id, action="delete")
     return {"id": budget_id, "deleted": True}

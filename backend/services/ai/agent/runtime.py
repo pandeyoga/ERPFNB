@@ -391,8 +391,13 @@ async def _run(run_id: str, session_id: str, user: dict, message: str, attachmen
         "$set": {"messages": messages, "updated_at": _now()}, "$push": {"display": display},
         "$inc": {"usage.input_tokens": usage["input_tokens"], "usage.output_tokens": usage["output_tokens"],
                  "usage.cost_usd": round(usage["cost_usd"], 6)}})
-    await db.ai_runs.update_one({"id": run_id}, {"$set": {"status": status, "finished_at": _now(), "error": err,
-                                                         "answer": display, "usage": usage}})
+    # P1-7 (G1): hanya run yang masih berjalan (atau yang keburu ditandai `interrupted` oleh reap_if_stale padahal masih
+    # hidup) yang ditutup — status akhir lain tidak ditimpa.
+    res = await db.ai_runs.update_one({"id": run_id, "status": {"$in": ["running", "interrupted"]}},
+                                      {"$set": {"status": status, "finished_at": _now(), "error": err,
+                                                "answer": display, "usage": usage}})
+    if not res.modified_count:
+        logger.warning("run %s sudah berstatus akhir — hasil tidak menimpa", run_id)
 
 
 async def _call_model(ai_client, user: dict, session: dict, messages: list[dict], effort: str):
