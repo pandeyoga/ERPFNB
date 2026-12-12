@@ -39,7 +39,6 @@ def test_cuti_employee_id_harus_karyawan_nyata(db):
     run(go())
 
 
-@pytest.mark.xfail(strict=True, reason="L-39 / A2-12 (E-44) — opname menerima hitungan fisik negatif")
 def test_opname_counted_qty_negatif_ditolak(db, series):
     from core.exceptions import AuroraException
     from services import inventory_service as inv

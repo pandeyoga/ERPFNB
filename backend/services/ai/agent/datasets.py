@@ -22,6 +22,7 @@ from core.db import get_db
 from core.exceptions import ForbiddenError, ValidationError
 from core.security import scoped_outlet_ids
 from services import kdo_bdo_service
+from services._inventory import movement_types as _MT
 
 WIB = timezone(timedelta(hours=7))
 FETCH_CAP = 200_000          # baris maksimum yang diambil untuk agregasi
@@ -179,10 +180,17 @@ DATASETS: dict[str, Dataset] = {d.id: d for d in [
     Dataset("inventory_movements", "Mutasi stok", "inventory_movements", INV_PERMS, {
         "movement_date": F("movement_date", "date", "Tanggal"), "outlet_id": _o(),
         "item_id": F("item_id", "str", "Item", "items"),
-        "movement_type": F("movement_type", label="Jenis (purchase_receive/sale/wastage/transfer_out/adjustment/opening)"),
-        "qty": F("qty", "num", "Qty"), "unit_cost": F("unit_cost", "num", "Harga satuan"),
-        "total_value": F("total_value", "num", "Nilai"), "ref_doc": F("ref_doc", label="Dokumen"),
-    }, "Saldo stok resmi: endpoint inventory/balance & valuation.", "movement_date", "outlet_id"),
+        # L-40: kosakata dari satu konstanta (sama dengan penulis); waste = adjustment beralasan waste/damage
+        "movement_type": F("movement_type", label=f"Jenis ({_MT.describe_for_ai()})"),
+        "reason": F("reason", label="Alasan penyesuaian (waste/damage/correction/other)"),
+        "qty": F("qty", "num", "Qty (satuan dasar item)"), "unit": F("unit", label="Satuan dasar"),
+        "unit_cost": F("unit_cost", "num", "Biaya rata-rata per satuan"),
+        "total_cost": F("total_cost", "num", "Nilai bertanda (rata-rata tertimbang bergerak)"),
+        "total_value": F("total_value", "num", "Nilai absolut"),
+        "ref_type": F("ref_type", label="Jenis dokumen sumber"), "ref_id": F("ref_id", label="Id dokumen sumber"),
+        "ref_doc": F("ref_doc", label="Dokumen"),
+    }, "Saldo & nilai stok resmi: endpoint inventory/balance & valuation (rata-rata tertimbang bergerak).",
+        "movement_date", "outlet_id"),
     Dataset("transfers", "Transfer stok antar toko (per item)", "transfers", INV_PERMS, {
         "transfer_date": F("transfer_date", "date", "Tanggal"), "doc_no": F("doc_no", label="No. transfer"),
         "outlet_id": F("from_outlet_id", "str", "Toko asal", "outlets"),
@@ -333,7 +341,8 @@ METRICS = [
     {"id": "ar_outstanding", "label": "Piutang belum diterima", "dataset": "ar_invoices", "rumus": "sum(outstanding)"},
     {"id": "labor_cost", "label": "Biaya tenaga kerja", "dataset": "payroll", "rumus": "sum(gross) + sum(bpjs_employer)"},
     {"id": "labor_pct", "label": "Labor cost %", "dataset": "payroll + sales_daily", "rumus": "labor_cost ÷ revenue periode yang sama"},
-    {"id": "wastage", "label": "Wastage", "dataset": "inventory_movements", "rumus": "sum(total_value) movement_type = wastage"},
+    {"id": "wastage", "label": "Wastage", "dataset": "inventory_movements",
+     "rumus": "sum(total_value) movement_type = adjustment, reason in (waste, damage), qty < 0"},
     {"id": "petty_spend", "label": "Belanja kas kecil", "dataset": "petty_cash", "rumus": "sum(amount) type = purchase"},
 ]
 

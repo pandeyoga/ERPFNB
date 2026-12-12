@@ -208,6 +208,9 @@ async def _unique_or_warn(col, keys: list, name: str, partial: dict | None = Non
         kw = {"partialFilterExpression": partial} if partial else {}
         await col.create_index(keys, unique=True, name=name, **kw)
     except Exception as e:  # noqa: BLE001 — duplicates must be cleaned before the guard can exist
+        # L-36 / R1-07: dipanggil di luar ensure_indexes juga harus terlihat di /api/health & Admin › Monitoring
+        if not any(f["collection"] == col.name and f["index"] == name for f in INDEX_FAILURES):
+            INDEX_FAILURES.append({"collection": col.name, "index": name, "error": str(e)[:300]})
         logger.error("unique index %s on %s NOT created (clean duplicates first): %s", name, col.name, e)
 
 
@@ -261,7 +264,8 @@ _STALE_INDEXES = {
 }
 
 # Gagal membuat index (mis. data lama duplikat menghalangi index unik) dicatat di sini & di log — startup tidak boleh
-# berhenti karena satu index. Dilihat lewat log / scripts/schema_diagnose.py (cek duplikat id & doc_no).
+# berhenti karena satu index. Terlihat di /api/health (`status: "degraded"`, L-36 / R1-07 — dulu hanya di-log), Admin ›
+# Monitoring › Metrics, dan scripts/schema_diagnose.py (cek duplikat id & doc_no).
 INDEX_FAILURES: list[dict] = []
 
 
@@ -611,6 +615,11 @@ async def ensure_indexes() -> None:
     await db.scheduler_runs.create_index([("job_id", 1), ("ran_at", -1)])
     # Kunci per tick job terjadwal (multi worker/instance → sekali jalan); dibuang otomatis setelah 2 hari
     await db.scheduler_locks.create_index("at", expireAfterSeconds=60 * 60 * 24 * 2)
+    # Transactional outbox (core/outbox.py; audit data 2026-12-12 P1-13 / L-33): kunci idempotensi unik + antrean
+    from core import outbox as _outbox
+    await _outbox.ensure_indexes(db)
+    # Riwayat data_invariants (services/data_invariants.py; P1-9 / L-25): hasil terbaru dibaca checklist & health
+    await db.invariant_runs.create_index([("ran_at", -1)], name="inv_ran_at")
 
     # Reservations — Booking Management
     await db.reservations.create_index("id", unique=True)

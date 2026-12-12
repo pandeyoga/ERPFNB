@@ -271,8 +271,12 @@ async def _gl_by_outlet(coa_ids: set[str], until: str) -> dict[Optional[str], fl
 
 
 async def inventory_vs_gl(user: dict, *, as_of: Optional[str] = None) -> dict:
+    """L-15 (E-21): nilai kartu stok = satu fungsi valuasi (`_inventory.valuation.stock_rows`, rata-rata tertimbang
+    bergerak = Σ total_cost) per tanggal `as_of` — dulu saldo hari ini dibandingkan dengan GL per tanggal lain dan rincian
+    per jenis memakai qty × unit_cost. Kosakata jenis mutasi kanonis (L-40) + alias data lama."""
     from services import gl_mapping
-    from services.inventory_service import stock_balance
+    from services._inventory import movement_types as MT
+    from services._inventory import valuation as inv_val
     db = get_db()
     until = as_of or _today().isoformat()
     outlets = {o["id"]: o["name"] async for o in db.outlets.find({"deleted_at": None}, {"_id": 0, "id": 1, "name": 1})}
@@ -285,14 +289,16 @@ async def inventory_vs_gl(user: dict, *, as_of: Optional[str] = None) -> dict:
     gl = await _gl_by_outlet(set(coa.values()), until)
     src = await _gl_sources(set(coa.values()), until)
     mv: dict = defaultdict(lambda: defaultdict(float))
-    async for m in db.inventory_movements.aggregate([{"$match": {"deleted_at": None, "movement_date": {"$lte": until}}},
-                                                     {"$group": {"_id": {"o": "$outlet_id", "t": "$movement_type"},
-                                                                 "v": {"$sum": {"$multiply": ["$qty", {"$ifNull": ["$unit_cost", 0]}]}}}}]):
-        mv[m["_id"]["o"]][m["_id"]["t"]] = round(float(m["v"] or 0), 2)
-    rows_stock, _ = await stock_balance(per_page=100000)
+    for oid_, by_type in (await inv_val.value_by_outlet_type(until=until)).items():
+        for t_, v_ in by_type.items():
+            try:
+                t_ = MT.normalize(t_)
+            except ValueError:
+                pass
+            mv[oid_][t_] = round(mv[oid_][t_] + v_, 2)
     sub: dict[str, float] = defaultdict(float)
-    for r in rows_stock:
-        sub[r["outlet_id"]] += float(r["total_value"] or 0)
+    for r in await inv_val.stock_rows(as_of=until):
+        sub[r["outlet_id"]] += float(r["value"] or 0)
     out = []
     for oid, name in outlets.items():
         s, g = round(sub.get(oid, 0.0), 2), gl.get(oid, 0.0)
@@ -301,15 +307,15 @@ async def inventory_vs_gl(user: dict, *, as_of: Optional[str] = None) -> dict:
         diff = round(s - g, 2)
         ok = abs(diff) <= max(TOL, abs(g) * 0.005)
         gl_txt = ", ".join(f"{k} {_rp(v)}" for k, v in sorted((src.get(oid) or {}).items(), key=lambda x: x[1]))
-        mv_txt = ", ".join(f"{k} {_rp(v)}" for k, v in sorted((mv.get(oid) or {}).items(), key=lambda x: x[1]))
+        mv_txt = ", ".join(f"{MT.label(k)} {_rp(v)}" for k, v in sorted((mv.get(oid) or {}).items(), key=lambda x: x[1]))
         why = []
         if not ok:
             manual = (src.get(oid) or {}).get("manual", 0.0)
             if manual < 0 and abs(manual) > abs(diff) * 0.5:
                 why.append(f"jurnal manual mengkredit persediaan {_rp(-manual)} (mis. HPP dicatat manual) tanpa mutasi stok keluar")
-            if not (src.get(oid) or {}).get("goods_receipt") and (mv.get(oid) or {}).get("purchase_receive"):
+            if not (src.get(oid) or {}).get("goods_receipt") and (mv.get(oid) or {}).get(MT.RECEIPT):
                 why.append("penerimaan barang tercatat di stok tetapi tidak ada jurnal GR ke akun persediaan")
-            if (mv.get(oid) or {}).get("sale") is None and (src.get(oid) or {}).get("daily_sales"):
+            if (mv.get(oid) or {}).get(MT.ISSUE) is None and (src.get(oid) or {}).get("daily_sales"):
                 why.append("HPP penjualan dijurnal tetapi stok tidak berkurang saat penjualan")
             if not why:
                 why.append("kartu stok > GL: mutasi tanpa jurnal" if diff > 0 else "GL > kartu stok: jurnal persediaan tanpa mutasi stok")
@@ -321,15 +327,16 @@ async def inventory_vs_gl(user: dict, *, as_of: Optional[str] = None) -> dict:
         out.append({"status": "selisih", "toko": "(tanpa toko)", "outlet_id": None, "nilai_kartu_stok": 0, "saldo_gl": unassigned,
                     "selisih": -unassigned, "keterangan": "jurnal persediaan tanpa dimensi toko — lengkapi toko di jurnal"})
     # mutasi tanpa jurnal (GR/penyesuaian/transfer punya journal_entry_id di dokumen sumber)
-    no_je = await db.inventory_movements.count_documents({"deleted_at": None, "movement_date": {"$lte": until},
-                                                          "movement_type": {"$in": ["adjustment", "wastage"]}, "journal_entry_id": None})
+    no_je = await db.inventory_movements.count_documents({
+        "deleted_at": None, "movement_date": {"$lte": until + "\uffff"},
+        "movement_type": {"$in": MT.aliases(MT.ADJUSTMENT)}, "journal_entry_id": None})
     try:
         transit_coa = await gl_mapping.resolve("inventory_in_transit")
         transit_gl = sum((await _gl_by_outlet({transit_coa}, until)).values())
     except Exception:  # noqa: BLE001
         transit_gl = None
     transit_sub = sum(float(t.get("total_value") or 0) for t in await db.transfers.find(
-        {"deleted_at": None, "status": "sent"}, {"total_value": 1}).to_list(10000))
+        {"deleted_at": None, "status": {"$in": ["in_transit", "sent"]}}, {"total_value": 1}).to_list(10000))  # L-35
     return {"jenis": "stok_vs_gl", "judul": f"Persediaan: kartu stok vs GL per {until}", "rows": out,
             "ringkasan": {**_summary(out), "total_kartu_stok": round(sum(sub.values()), 2), "total_gl": round(sum(gl.values()), 2),
                           "dalam_perjalanan_buku": round(transit_sub, 2), "dalam_perjalanan_gl": round(transit_gl, 2) if transit_gl is not None else None,
@@ -395,7 +402,7 @@ async def transfers(user: dict, *, days: int = 60, stale_days: int = 2) -> dict:
         q["$or"] = [{"from_outlet_id": {"$in": scope}}, {"to_outlet_id": {"$in": scope}}]
     async for t in db.transfers.find(q, {"_id": 0}):
         issues = []
-        if t.get("status") in ("sent", "sending"):
+        if t.get("status") in ("in_transit", "sent", "sending"):  # L-35: status kanonis in_transit (sent = data lama)
             age = (_today() - (_d(t.get("transfer_date")) or _today())).days
             if age > stale_days:
                 issues.append(f"terkirim {age} hari lalu, belum diterima toko tujuan")

@@ -25,8 +25,16 @@ def _now() -> str:
 
 
 async def item_costs(item_ids: list[str]) -> dict[str, dict]:
-    """→ {item_id: {cost, unit, source, date}} per satuan item."""
+    """→ {item_id: {cost, unit, source, date}} per satuan item.
+
+    L-15 (E-21/A2-04): sumber utama = biaya rata-rata tertimbang bergerak persediaan (`_inventory.valuation`, satu fungsi
+    yang sama dengan nilai stok & GL), per satuan dasar item. Item tanpa riwayat stok → rata-rata GR 90 hari (data lama),
+    lalu penawaran supplier / katalog vendor."""
+    from services._inventory.valuation import item_avg_costs
     db = get_db()
+    out: dict[str, dict] = {k: {"cost": round(v["cost"], 2), "unit": v.get("unit"), "source": "rata-rata persediaan",
+                                "date": None} for k, v in (await item_avg_costs(item_ids)).items()}
+    item_ids = [i for i in item_ids if i not in out]
     since = (datetime.now(timezone.utc) - timedelta(days=90)).date().isoformat()
     agg: dict[str, dict] = {}
     async for g in db.goods_receipts.find({"deleted_at": None, "lines.item_id": {"$in": item_ids}},
@@ -41,8 +49,8 @@ async def item_costs(item_ids: list[str]) -> dict[str, dict]:
                 q = float(ln.get("qty_received") or ln.get("qty") or 0)
                 a["qty"] += q
                 a["val"] += q * float(ln["unit_cost"])
-    out = {k: {"cost": round(v["val"] / v["qty"], 2) if v["qty"] else v["last"], "unit": v["unit"],
-               "source": "GR rata-rata 90 hari" if v["qty"] else "GR terakhir", "date": v["date"]} for k, v in agg.items()}
+    out.update({k: {"cost": round(v["val"] / v["qty"], 2) if v["qty"] else v["last"], "unit": v["unit"],
+                    "source": "GR rata-rata 90 hari" if v["qty"] else "GR terakhir", "date": v["date"]} for k, v in agg.items()})
     missing = [i for i in item_ids if i not in out]
     if missing:
         async for o in db.supplier_prices.find({"item_id": {"$in": missing}, "deleted_at": None}, {"_id": 0}).sort("price", 1):

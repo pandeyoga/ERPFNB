@@ -77,6 +77,9 @@ PERMISSIONS_CATALOG: list[dict] = [
     # Phase 11B — Cash Position
     {"code": "finance.cash.read", "category": "Finance", "label": "Read cash accounts & position"},
     {"code": "finance.cash.update", "category": "Finance", "label": "Update cash account balance"},
+    # P1-9 (audit data 2026-12-12) — kontrol invarian data keuangan (subledger vs GL, TB/JE seimbang)
+    {"code": "finance.invariants.read", "category": "Finance", "label": "Read data invariants"},
+    {"code": "finance.invariants.run", "category": "Finance", "label": "Run data invariants"},
     
     # Sprint 1b — e-Faktur / Coretax
     {"code": "tax.efaktur.read", "category": "Tax", "label": "Read e-Faktur exports"},

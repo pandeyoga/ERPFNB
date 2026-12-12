@@ -124,7 +124,7 @@ export default function TransferList({ embedded = false }) {
                   <Send /> Kirim
                 </AsyncButton>
               )}
-              {t.status === "sent" && can("inventory.transfer.receive") && (
+              {["in_transit", "sent"].includes(t.status) && can("inventory.transfer.receive") && (
                 <AsyncButton onClick={async (e) => { e.stopPropagation(); await receive(t); }} size="sm" variant="outline" busyText="Menerima…" data-testid={`trf-receive-${t.id}`}>
                   <Inbox /> Terima
                 </AsyncButton>
@@ -186,7 +186,7 @@ function TransferLines({ t }) {
                 <td className="py-1.5 pr-3 text-right tabular-nums">{l.qty}</td>
                 <td className="py-1.5 pr-3 text-muted-foreground">{l.unit}</td>
                 <td className="py-1.5 pr-3 text-right tabular-nums">{fmtRp(l.unit_cost || 0)}</td>
-                <td className="py-1.5 pr-3 text-right tabular-nums font-medium">{fmtRp(Number(l.qty || 0) * Number(l.unit_cost || 0))}</td>
+                <td className="py-1.5 pr-3 text-right tabular-nums font-medium">{fmtRp(l.total_cost ?? Number(l.qty || 0) * Number(l.unit_cost || 0))}</td>
               </tr>
             ))}
           </tbody>
@@ -219,18 +219,16 @@ function TransferForm({ open, fromOutlets, toOutlets, defaultFromOutletId, onClo
     });
   }
   function addLine() {
-    setForm(f => ({ ...f, lines: [...f.lines, { item_name: "", item_id: null, qty: 1, unit: "pcs", unit_cost: 0 }] }));
+    setForm(f => ({ ...f, lines: [...f.lines, { item_name: "", item_id: null, qty: 1, unit: "" }] }));
   }
   function removeLine(i) {
     setForm(f => ({ ...f, lines: f.lines.filter((_, idx) => idx !== i) }));
   }
 
-  const total = form.lines.reduce((s, l) => s + Number(l.qty || 0) * Number(l.unit_cost || 0), 0);
-
   const submit = async () => {
     if (!form.from_outlet_id || !form.to_outlet_id) { toast.error("Outlet asal & tujuan wajib"); return; }
     if (form.from_outlet_id === form.to_outlet_id) { toast.error("Outlet asal & tujuan harus berbeda"); return; }
-    if (form.lines.some(l => !l.item_name || !l.qty)) { toast.error("Lengkapi line items"); return; }
+    if (form.lines.some(l => !l.item_id || !l.qty)) { toast.error("Pilih item dari daftar & isi qty setiap baris"); return; }
     setSaving(true);
     try {
       await api.post("/inventory/transfers", {
@@ -239,8 +237,7 @@ function TransferForm({ open, fromOutlets, toOutlets, defaultFromOutletId, onClo
         transfer_date: form.transfer_date,
         lines: form.lines.map(l => ({
           item_id: l.item_id, item_name: l.item_name,
-          qty: Number(l.qty), unit: l.unit,
-          unit_cost: Number(l.unit_cost || 0),
+          qty: Number(l.qty), unit: l.unit || undefined,
         })),
         notes: form.notes,
       });
@@ -256,7 +253,7 @@ function TransferForm({ open, fromOutlets, toOutlets, defaultFromOutletId, onClo
       <DialogContent data-testid="trf-form-dialog" className="glass-card max-w-3xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Transfer Baru</DialogTitle>
-          <DialogDescription>Status awal akan draft. Klik Kirim untuk mengurangi stok asal.</DialogDescription>
+          <DialogDescription>Status awal draft. Kirim → stok asal berkurang & barang Dalam Perjalanan sampai diterima. Nilai = biaya rata-rata (moving average) toko asal saat dikirim.</DialogDescription>
         </DialogHeader>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
@@ -300,14 +297,14 @@ function TransferForm({ open, fromOutlets, toOutlets, defaultFromOutletId, onClo
           </div>
           {form.lines.map((ln, i) => (
             <div key={i} className="grid grid-cols-12 gap-2 items-center mb-2">
-              <div className="col-span-5">
+              <div className="col-span-7">
                 <ItemAutocomplete
                   value={ln.item_name}
                   onChange={v => setLine(i, "item_name", v)}
                   onSelect={(it) => {
                     setForm(f => {
                       const lines = [...f.lines];
-                      lines[i] = { ...lines[i], item_name: it.name, item_id: it.id, unit: it.unit || lines[i].unit, unit_cost: it.last_price ?? lines[i].unit_cost };
+                      lines[i] = { ...lines[i], item_name: it.name, item_id: it.id, unit: it.unit || "" };
                       return { ...f, lines };
                     });
                   }}
@@ -318,21 +315,13 @@ function TransferForm({ open, fromOutlets, toOutlets, defaultFromOutletId, onClo
                 onChange={e => setLine(i, "qty", e.target.value)}
                 className="glass-input col-span-2 text-right tabular-nums"
                 placeholder="Qty" aria-label={`Qty baris ${i + 1}`} data-testid={`trf-line-qty-${i}`} />
-              <Input value={ln.unit} onChange={e => setLine(i, "unit", e.target.value)} className="glass-input col-span-1" placeholder="Unit" aria-label={`Unit baris ${i + 1}`} />
-              <Input type="number" min="0" value={ln.unit_cost}
-                onChange={e => setLine(i, "unit_cost", e.target.value)}
-                className="glass-input col-span-2 text-right tabular-nums" placeholder="Harga" aria-label={`Harga satuan baris ${i + 1}`} />
-              <div className="col-span-1 text-right text-xs tabular-nums">{fmtRp(Number(ln.qty || 0) * Number(ln.unit_cost || 0))}</div>
+              <Input value={ln.unit} onChange={e => setLine(i, "unit", e.target.value)} className="glass-input col-span-2" placeholder="Unit" aria-label={`Unit baris ${i + 1}`} />
               <Button type="button" variant="ghost" size="icon" onClick={() => removeLine(i)} disabled={form.lines.length <= 1}
                 className="col-span-1 hover:bg-destructive/10 hover:text-destructive" aria-label={`Hapus baris ${i + 1}`} data-testid={`trf-line-remove-${i}`}>
                 <Trash2 />
               </Button>
             </div>
           ))}
-          <div className="flex justify-between pt-2 border-t border-border/50 text-sm font-semibold">
-            <span>Total nilai</span>
-            <span className="tabular-nums">{fmtRp(total)}</span>
-          </div>
         </div>
 
         <div>
@@ -353,7 +342,7 @@ function emptyForm() {
   return {
     from_outlet_id: "", to_outlet_id: "",
     transfer_date: todayJakartaISO(),
-    lines: [{ item_name: "", item_id: null, qty: 1, unit: "pcs", unit_cost: 0 }],
+    lines: [{ item_name: "", item_id: null, qty: 1, unit: "" }],
     notes: "",
   };
 }
