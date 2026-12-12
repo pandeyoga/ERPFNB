@@ -173,6 +173,9 @@ async def post_depreciation_single(
         period=period,
         user_id=user["id"],
     )
+    if result is None:  # P0-4: jangan tampilkan "berhasil" bila tidak ada jurnal penyusutan
+        raise AuroraException(f"Tidak ada penyusutan untuk aset ini pada {period} (aset tidak aktif atau nilai buku "
+                              "sudah = nilai residu)", code="NO_DEPRECIATION", status_code=409, field="period")
     return ok_envelope(result)
 
 
@@ -187,16 +190,15 @@ async def dispose_asset(
     Payload:
       disposal_date: str (YYYY-MM-DD)
       disposal_proceeds (or disposal_amount): float (proceeds from sale, 0 if scrapped)
+      bank_account_id: str (opsional — rekening penerima hasil; default akun bank_default di Pemetaan Akun)
       notes: str
     """
-    proceeds = float(
-        payload.get("disposal_proceeds", payload.get("disposal_amount", 0)) or 0
-    )
     result = await fixed_asset_service.dispose_asset(
         asset_id=asset_id,
         payload={
             "disposal_date": payload.get("disposal_date"),
-            "disposal_proceeds": proceeds,
+            "disposal_proceeds": payload.get("disposal_proceeds", payload.get("disposal_amount", 0)),
+            "bank_account_id": payload.get("bank_account_id"),
             "notes": payload.get("notes"),
         },
         user_id=user["id"],
@@ -217,14 +219,11 @@ async def revalue_asset(
       new_fair_value (or new_cost): float
       notes: str
     """
-    new_value = float(
-        payload.get("new_fair_value", payload.get("new_cost", 0)) or 0
-    )
     result = await fixed_asset_service.revalue_asset(
         asset_id=asset_id,
         payload={
             "revaluation_date": payload.get("revaluation_date"),
-            "new_fair_value": new_value,
+            "new_fair_value": payload.get("new_fair_value", payload.get("new_cost", 0)),
             "notes": payload.get("notes"),
         },
         user_id=user["id"],

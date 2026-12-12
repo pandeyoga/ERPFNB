@@ -83,11 +83,14 @@ async def checklist(period: str, user: dict, *, use_ai: bool = False) -> dict:
         "" if pay else "belum ada payroll untuk periode ini", severity="warning", path="/hr/compensation?tab=payroll")
     if not pay:
         items[-1].update({"jumlah": 1, "status": "warning"})
-    assets = await db.fixed_assets.count_documents({"deleted_at": None, "status": {"$in": ["active", None]}})
-    dep = await db.journal_entries.count_documents({"period": period, "source_type": {"$in": ["depreciation", "asset_depreciation"]},
-                                                    "deleted_at": None})
-    add("depreciation", "Penyusutan aset belum dijalankan", 1 if assets and not dep else 0,
-        f"{assets} aset aktif" if assets else "", severity="warning", path="/finance/assets")
+    # P0-4 (R4-17/A1-04): dulu menghitung JE source_type "depreciation"/"asset_depreciation" padahal produsen menulis
+    # "fixed_asset_dep" → selalu "belum dijalankan". Sekarang satu fungsi milik modul aset (satu angka, satu fungsi).
+    from services.fixed_asset_service import depreciation_status
+    dst = await depreciation_status(period)
+    add("depreciation", "Penyusutan aset belum dijalankan", dst["pending"],
+        (f"{dst['posted']}/{dst['due']} aset sudah disusutkan" if dst["due"] else "")
+        + (f" · {dst['entries_without_je']} entri tanpa jurnal" if dst["entries_without_je"] else ""),
+        severity="warning", path="/finance/assets")
     per = await db.accounting_periods.find_one({"period": period}, {"_id": 0, "status": 1})
     lock = (per or {}).get("status") or "open"
 

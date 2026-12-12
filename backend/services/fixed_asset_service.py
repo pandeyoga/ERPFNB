@@ -6,18 +6,110 @@ Handles:
 - Monthly depreciation posting (auto + manual)
 - Disposal flow (with gain/loss JE)
 - Revaluation flow (with JE)
+
+P0-4 (audit data 2026-12-12; L-01 / E-02 / A1-04 / R4-17): register aset = buku besar.
+- Akun dari `gl_mapping` (accumulated_depreciation, depreciation_expense, fixed_asset, asset_disposal_gain/loss,
+  revaluation_surplus) atau akun kategori di COA — tidak ada lagi kode literal 1601/6101/1001/8001/7001/3300.
+  Kunci kosong → 409 (transaksi ditolak), bukan JE dilewati.
+- Penyusutan/pelepasan/revaluasi: aset diklaim atomik (status antara, `core.claims`), JE WAJIB; galat JE → galat 4xx
+  dan status/akumulasi/nilai buku TIDAK berubah (dulu galat ditelan lalu register tetap berubah).
+- Satu entri penyusutan per (aset, periode): diperiksa di dalam klaim + index unik `dep_asset_period_unique` (core/db).
+- `SOURCE_DEP` = kontrak nama sumber jurnal; checklist tutup buku memakai `depreciation_status()` (satu angka, satu fungsi).
 """
 from __future__ import annotations
 
 import logging
+import re
+from calendar import monthrange
 from core.clock import period_now as _biz_period, today_str as _biz_today  # SSOT-11: WIB business date
 from datetime import datetime, timezone
 from typing import Optional
 
+from pymongo.errors import DuplicateKeyError
+
 from core.db import get_db, serialize
+from core.exceptions import ConflictError, NotFoundError, ValidationError
 from models.fixed_asset import make_asset_doc, make_dep_entry, make_asset_event, ASSET_CATEGORIES
+from services import gl_mapping
 
 logger = logging.getLogger("aurora.fixed_asset")
+
+SOURCE_DEP = "fixed_asset_dep"                     # source_type JE penyusutan (dibaca juga oleh laporan/checklist)
+SOURCE_DISPOSAL = "fixed_asset_disposal"
+SOURCE_REVALUATION = "fixed_asset_revaluation"
+DEPRECIABLE = ("active", "revalued")               # status yang boleh disusutkan
+DISPOSABLE = ("active", "revalued", "fully_depreciated")
+_IN_PROGRESS = ("depreciating", "disposing", "revaluing")   # status antara selama klaim
+_PERIOD_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+_BUSY = "Aset sedang diproses (penyusutan/pelepasan/revaluasi) oleh proses lain — muat ulang lalu coba lagi"
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+async def _category_account(category: Optional[str]) -> Optional[str]:
+    """Akun aset bawaan per kategori (ASSET_CATEGORIES.coa_code) bila ada & bisa diposting di COA."""
+    info = next((c for c in ASSET_CATEGORIES if c["code"] == category), None)
+    if not info or not info.get("coa_code"):
+        return None
+    c = await get_db().chart_of_accounts.find_one({"code": info["coa_code"], "deleted_at": None,
+                                                   "is_postable": {"$ne": False}, "active": {"$ne": False}})
+    return c["id"] if c else None
+
+
+async def _check_account(coa_id: str, label: str) -> str:
+    c = await get_db().chart_of_accounts.find_one({"id": coa_id, "deleted_at": None})
+    if not c or c.get("is_postable") is False or c.get("active") is False:
+        raise ValidationError(f"Akun {label} tidak valid (harus akun COA aktif yang bisa diposting)", field=label)
+    return coa_id
+
+
+async def _asset_account(asset: dict) -> str:
+    return (asset.get("coa_asset_id") or await _category_account(asset.get("category"))
+            or await gl_mapping.resolve("fixed_asset"))
+
+
+async def _accum_account(asset: dict) -> str:
+    return asset.get("coa_accum_dep_id") or await gl_mapping.resolve("accumulated_depreciation")
+
+
+async def _dep_expense_account(asset: dict) -> str:
+    return asset.get("coa_dep_exp_id") or await gl_mapping.resolve("depreciation_expense")
+
+
+async def _claim(asset_id: str, origins: tuple, via: str) -> tuple[dict, str]:
+    """Klaim aset atomik (status asal → status antara). Hanya satu proses per aset; pemenang membaca nilai terbaru."""
+    from core.claims import claim_transition
+    for i, origin in enumerate(origins):
+        try:
+            doc = await claim_transition("fixed_assets", asset_id, origin, via,
+                                         set_fields={"claimed_at": _now(), "claim_from": origin}, message=_BUSY)
+            return doc, origin
+        except ConflictError:
+            if i == len(origins) - 1:
+                raise
+    raise ConflictError(_BUSY)  # pragma: no cover
+
+
+async def _release(asset_id: str, via: str, origin: str) -> None:
+    from core.claims import release_claim
+    await release_claim("fixed_assets", asset_id, via, origin, unset=["claimed_at", "claim_from"])
+
+
+async def _finish(asset_id: str, via: str, fields: dict, push: Optional[dict] = None) -> None:
+    upd: dict = {"$set": {**fields, "updated_at": _now()}, "$unset": {"claimed_at": "", "claim_from": ""}}
+    if push:
+        upd["$push"] = push
+    res = await get_db().fixed_assets.update_one({"id": asset_id, "status": via}, upd)
+    if not res.modified_count:
+        raise ConflictError("Status aset berubah saat diproses — muat ulang lalu periksa hasilnya")
+
+
+def _require_je(je: Optional[dict], what: str) -> dict:
+    if not je or not je.get("id"):
+        raise ValidationError(f"Jurnal {what} tidak terbentuk (nominal 0?) — transaksi dibatalkan")
+    return je
 
 
 # ────────────────────────────────────────────────
@@ -37,27 +129,31 @@ async def next_asset_code(category: str) -> str:
 
 async def create_asset(payload: dict, *, user_id: str) -> dict:
     from core.exceptions import require_fields
-    require_fields(payload, "name", "purchase_date")
+    require_fields(payload, "name", "purchase_date", "purchase_cost")
     db = get_db()
     category = payload.get("category", "OTHER")
     code = payload.get("asset_code") or await next_asset_code(category)
 
-    # Resolve COA ids by code
-    async def coa_id(code_str: str) -> Optional[str]:
-        c = await db.chart_of_accounts.find_one({"code": code_str, "deleted_at": None})
-        return c["id"] if c else None
+    # P0-4/L-01: akun dari pilihan pengguna → akun kategori di COA → gl_mapping (kosong → 409, aset tidak dibuat)
+    coa_asset = (await _check_account(payload["coa_asset_id"], "coa_asset_id") if payload.get("coa_asset_id")
+                 else await _asset_account({"category": category}))
+    coa_accum = (await _check_account(payload["coa_accum_dep_id"], "coa_accum_dep_id")
+                 if payload.get("coa_accum_dep_id") else await gl_mapping.resolve("accumulated_depreciation"))
+    coa_dep_exp = (await _check_account(payload["coa_dep_exp_id"], "coa_dep_exp_id")
+                   if payload.get("coa_dep_exp_id") else await gl_mapping.resolve("depreciation_expense"))
 
-    cat_info = next((c for c in ASSET_CATEGORIES if c["code"] == category), ASSET_CATEGORIES[-1])
-    coa_asset   = payload.get("coa_asset_id") or await coa_id(cat_info.get("coa_code", "1501"))
-    coa_accum   = payload.get("coa_accum_dep_id") or await coa_id("1601")
-    coa_dep_exp = payload.get("coa_dep_exp_id")   or await coa_id("6101")
-
+    try:
+        purchase_cost = float(payload["purchase_cost"])
+    except (TypeError, ValueError):
+        raise ValidationError("Harga perolehan tidak valid", field="purchase_cost")
+    if purchase_cost <= 0:
+        raise ValidationError("Harga perolehan harus > 0", field="purchase_cost")
     doc = make_asset_doc(
         asset_code=code,
         name=payload["name"],
         category=category,
         purchase_date=payload["purchase_date"],
-        purchase_cost=float(payload["purchase_cost"]),
+        purchase_cost=purchase_cost,
         salvage_value=float(payload.get("salvage_value", 0) or 0),
         useful_life_years=int(payload.get("useful_life_years", 5) or 5),
         dep_method=payload.get("dep_method", "straight_line"),
@@ -117,12 +213,22 @@ async def update_asset(asset_id: str, payload: dict, *, user_id: str) -> Optiona
 
 
 async def delete_asset(asset_id: str) -> bool:
-    """Soft delete asset."""
+    """Soft delete asset. L-01: aset yang sudah punya jurnal (penyusutan/pelepasan/revaluasi) tidak boleh dihapus —
+    register akan hilang sementara saldo GL-nya tetap; gunakan pelepasan (disposal)."""
     db = get_db()
-    await db.fixed_assets.update_one(
-        {"id": asset_id},
+    asset = await db.fixed_assets.find_one({"id": asset_id, "deleted_at": None})
+    if not asset:
+        raise NotFoundError("Aset tidak ditemukan")
+    if (await db.depreciation_entries.find_one({"asset_id": asset_id}, {"_id": 1})
+            or await db.asset_events.find_one({"asset_id": asset_id, "je_id": {"$nin": [None, ""]}}, {"_id": 1})):
+        raise ConflictError("Aset sudah berjurnal (penyusutan/pelepasan/revaluasi) — tidak bisa dihapus; "
+                            "gunakan Pelepasan Aset")
+    res = await db.fixed_assets.update_one(
+        {"id": asset_id, "deleted_at": None, "status": {"$in": [*DISPOSABLE, "disposed", None]}},
         {"$set": {"deleted_at": datetime.now(timezone.utc).isoformat()}},
     )
+    if not res.modified_count:
+        raise ConflictError(_BUSY)
     return True
 
 
@@ -229,156 +335,233 @@ def build_depreciation_schedule(asset: dict, months: int = 60) -> list[dict]:
 
 
 async def post_depreciation(asset_id: str, period: str, *, user_id: str) -> Optional[dict]:
-    """Post monthly depreciation JE for an asset."""
+    """Posting penyusutan bulanan satu aset (idempoten per periode).
+
+    Kembali: entri penyusutan (baru atau yang sudah ada), atau None bila aset tidak perlu disusutkan (bukan aktif,
+    nilai buku sudah = residu). Galat (periode tidak valid/ditutup, akun belum dipetakan, JE gagal) → 4xx dan TIDAK
+    ada perubahan pada aset maupun entri (L-01/R4-17)."""
+    from services._period import assert_period_unlocked
+    period = str(period or "").strip()
+    if not _PERIOD_RE.match(period):
+        raise ValidationError(f"Periode tidak valid: {period!r} (format YYYY-MM)", field="period")
+    await assert_period_unlocked(period, action="posting penyusutan")
     db = get_db()
     asset = await db.fixed_assets.find_one({"id": asset_id, "deleted_at": None})
-    if not asset or asset.get("status") not in ("active", "revalued"):
+    if not asset or asset.get("status") not in DEPRECIABLE:
+        if asset and asset.get("status") in _IN_PROGRESS:
+            raise ConflictError(_BUSY)
         return None
-
-    # Skip if already posted for this period
     existing = await db.depreciation_entries.find_one({"asset_id": asset_id, "period": period})
     if existing:
         return serialize(existing)
-
-    dep_amount = calc_monthly_dep(asset)
-    if dep_amount <= 0:
+    if calc_monthly_dep(asset) <= 0:
         return None
+    accum_id = await _accum_account(asset)        # mapping kosong → 409 sebelum ada perubahan
+    exp_id = await _dep_expense_account(asset)
 
-    new_accum = round(float(asset.get("accumulated_dep", 0)) + dep_amount, 2)
-    new_book  = round(float(asset.get("current_cost", asset.get("purchase_cost", 0))) - new_accum, 2)
-
-    # Post JE
-    je = None
+    doc, origin = await _claim(asset_id, DEPRECIABLE, "depreciating")
+    entry = None
     try:
+        existing = await db.depreciation_entries.find_one({"asset_id": asset_id, "period": period})
+        dep_amount = calc_monthly_dep(doc)
+        if existing or dep_amount <= 0:
+            await _release(asset_id, "depreciating", origin)
+            return serialize(existing) if existing else None
+        new_accum = round(float(doc.get("accumulated_dep", 0) or 0) + dep_amount, 2)
+        new_book = round(float(doc.get("current_cost", doc.get("purchase_cost", 0)) or 0) - new_accum, 2)
+        # entri dulu (status pending_je) → index unik (asset_id, period) menolak duplikat; lalu JE wajib
+        entry = {**make_dep_entry(asset_id=asset_id, period=period, dep_amount=dep_amount, accumulated_dep=new_accum,
+                                  book_value_after=new_book, je_id=None, created_by=user_id), "status": "pending_je"}
+        try:
+            await db.depreciation_entries.insert_one(entry)
+        except DuplicateKeyError:
+            entry = None
+            raise ConflictError(f"Penyusutan {period} untuk aset ini sudah tercatat")
         from services import journal_service
-        je = await journal_service._post_journal(
+        je = _require_je(await journal_service._post_journal(
             entry_date=period + "-01",
-            description=f"Penyusutan {asset['name']} [{period}]",
-            source_type="fixed_asset_dep",
+            description=f"Penyusutan {doc['name']} [{period}]",
+            source_type=SOURCE_DEP,
             source_id=f"{asset_id}:{period}",
             lines=[
-                {"coa_id": asset["coa_dep_exp_id"], "dr": dep_amount, "cr": 0.0, "memo": f"Dep {asset['asset_code']}"},
-                {"coa_id": asset["coa_accum_dep_id"], "dr": 0.0, "cr": dep_amount, "memo": f"Accum dep {asset['asset_code']}"},
+                {"coa_id": exp_id, "dr": dep_amount, "cr": 0.0, "memo": f"Dep {doc['asset_code']}"},
+                {"coa_id": accum_id, "dr": 0.0, "cr": dep_amount, "memo": f"Accum dep {doc['asset_code']}"},
             ],
             user_id=user_id,
-        )
-    except Exception as e:
-        logger.warning("dep JE failed: %s", e)
-
-    entry = make_dep_entry(
-        asset_id=asset_id,
-        period=period,
-        dep_amount=dep_amount,
-        accumulated_dep=new_accum,
-        book_value_after=new_book,
-        je_id=je["id"] if je else None,
-        created_by=user_id,
-    )
-    await db.depreciation_entries.insert_one(entry)
-
-    # Update asset
-    await db.fixed_assets.update_one(
-        {"id": asset_id},
-        {"$set": {
-            "accumulated_dep": new_accum,
-            "book_value": new_book,
-            "last_dep_period": period,
-            "status": "fully_depreciated" if new_book <= float(asset.get("salvage_value", 0)) else asset.get("status", "active"),
-            "updated_at": datetime.now(timezone.utc).isoformat(),
-        }}
-    )
-    return serialize(entry)
+        ), "penyusutan")
+        await db.depreciation_entries.update_one({"id": entry["id"]},
+                                                 {"$set": {"je_id": je["id"], "status": "posted"}})
+    except BaseException:
+        if entry is not None:
+            await db.depreciation_entries.delete_one({"id": entry["id"], "status": "pending_je"})
+        await _release(asset_id, "depreciating", origin)
+        raise
+    final = "fully_depreciated" if new_book <= float(doc.get("salvage_value", 0) or 0) else origin
+    await _finish(asset_id, "depreciating", {
+        "accumulated_dep": new_accum, "book_value": new_book, "last_dep_period": period, "status": final,
+        "coa_accum_dep_id": accum_id, "coa_dep_exp_id": exp_id,
+    }, push={"dep_entries": entry["id"]})
+    return serialize({**entry, "je_id": je["id"], "status": "posted"})
 
 
 async def post_all_depreciation(period: str, *, user_id: str) -> dict:
-    """Post depreciation for ALL active assets for given period."""
+    """Post depreciation for ALL active assets for given period.
+
+    Tiap aset atomik (lihat post_depreciation). Bila ada aset yang gagal → 409 berisi rincian (aset yang berhasil tetap
+    terposting; menjalankan ulang aman karena idempoten per periode) — tidak ada "sukses" palsu."""
+    from services._period import assert_period_unlocked
+    period = str(period or "").strip()
+    if not _PERIOD_RE.match(period):
+        raise ValidationError(f"Periode tidak valid: {period!r} (format YYYY-MM)", field="period")
+    await assert_period_unlocked(period, action="posting penyusutan")
     db = get_db()
-    assets = await db.fixed_assets.find({"status": {"$in": ["active", "revalued"]}, "deleted_at": None}).to_list(None)
+    assets = await db.fixed_assets.find({"status": {"$in": list(DEPRECIABLE)}, "deleted_at": None}).to_list(None)
+    if any(not a.get("coa_accum_dep_id") or not a.get("coa_dep_exp_id") for a in assets):
+        await gl_mapping.resolve("accumulated_depreciation")      # mapping kosong → 409 sebelum aset mana pun diproses
+        await gl_mapping.resolve("depreciation_expense")
     posted = 0
     skipped = 0
+    failed: list[dict] = []
     for a in assets:
         if int(a.get("useful_life_years", 0) or 0) <= 0:
             skipped += 1
             continue
-        result = await post_depreciation(a["id"], period, user_id=user_id)
+        try:
+            result = await post_depreciation(a["id"], period, user_id=user_id)
+        except Exception as e:  # noqa: BLE001 — dilaporkan per aset di bawah
+            failed.append({"asset_id": a["id"], "asset_code": a.get("asset_code"),
+                           "error": getattr(e, "message", None) or str(e)[:200]})
+            continue
         if result:
             posted += 1
         else:
             skipped += 1
+    if failed:
+        detail = "; ".join(f"{f['asset_code']}: {f['error']}" for f in failed[:5])
+        raise ConflictError(f"Penyusutan {period}: {posted} aset diposting, {len(failed)} gagal — {detail}",
+                            code="DEPRECIATION_PARTIAL")
     return {"period": period, "posted": posted, "skipped": skipped}
+
+
+async def depreciation_status(period: str) -> dict:
+    """Satu fungsi untuk "penyusutan periode X sudah dijalankan?" (checklist tutup buku, R4-17).
+
+    `due` = aset yang disusutkan (umur > 0, dibeli ≤ periode); `posted` = punya entri berjurnal untuk periode itu;
+    `pending` = due yang belum berjurnal dan masih punya nilai untuk disusutkan; `entries_without_je` = entri lama tanpa
+    jurnal (sebelum P0-4)."""
+    try:
+        y, m = int(period[:4]), int(period[5:7])
+        end = f"{period}-{monthrange(y, m)[1]:02d}"
+    except (TypeError, ValueError):
+        raise ValidationError("period harus YYYY-MM")
+    db = get_db()
+    entries = [e async for e in db.depreciation_entries.find({"period": period}, {"_id": 0, "asset_id": 1, "je_id": 1})]
+    with_je = {e["asset_id"] for e in entries if e.get("je_id")}
+    without_je = sum(1 for e in entries if not e.get("je_id"))
+    due = pending = done = 0
+    async for a in db.fixed_assets.find({"deleted_at": None, "status": {"$nin": ["disposed"]}}, {"_id": 0}):
+        if int(a.get("useful_life_years", 0) or 0) <= 0 or str(a.get("purchase_date") or "")[:10] > end:
+            continue
+        if a["id"] in with_je:
+            due += 1
+            done += 1
+        elif a.get("status") in (*DEPRECIABLE, "depreciating") and calc_monthly_dep(a) > 0:
+            due += 1
+            pending += 1
+    return {"period": period, "due": due, "posted": done, "pending": pending, "entries_without_je": without_je}
 
 
 # ────────────────────────────────────────────────
 # 4. DISPOSAL
 # ────────────────────────────────────────────────
 
+async def _proceeds_account(bank_account_id: Optional[str]) -> str:
+    if bank_account_id:
+        ba = await get_db().bank_accounts.find_one({"id": bank_account_id, "deleted_at": None})
+        if not ba or not ba.get("gl_account_id"):
+            raise ValidationError("Rekening penerima hasil pelepasan tidak valid / belum terhubung ke akun GL",
+                                  field="bank_account_id")
+        return ba["gl_account_id"]
+    return await gl_mapping.resolve("bank_default")
+
+
 async def dispose_asset(asset_id: str, payload: dict, *, user_id: str) -> dict:
-    """Dispose an asset. JE: Dr Accum Dep + Dr Cash(proceeds) + Dr/Cr Gain/Loss, Cr Asset."""
+    """Dispose an asset. JE: Dr Accum Dep + Dr Cash(proceeds) + Dr/Cr Gain/Loss, Cr Asset.
+
+    L-01: JE wajib — akun dari aset/kategori/gl_mapping (bank_default atau rekening `bank_account_id` untuk hasil
+    penjualan, asset_disposal_gain/loss); gagal → galat, aset tetap aktif dengan nilai buku semula."""
+    from services._journal._common import normalize_entry_date
+    from services._period import assert_period_unlocked
     db = get_db()
     asset = await db.fixed_assets.find_one({"id": asset_id, "deleted_at": None})
     if not asset:
-        raise ValueError("Asset not found")
+        raise NotFoundError("Aset tidak ditemukan")
     if asset.get("status") == "disposed":
-        raise ValueError("Asset already disposed")
+        raise ConflictError("Aset sudah dilepas (disposed)")
+    if asset.get("status") not in DISPOSABLE:
+        raise ConflictError(_BUSY if asset.get("status") in _IN_PROGRESS
+                            else f"Aset berstatus '{asset.get('status')}' tidak bisa dilepas")
 
-    disposal_date  = payload.get("disposal_date", _biz_today())
-    proceeds       = float(payload.get("disposal_proceeds", 0) or 0)
-    cost           = float(asset.get("current_cost", asset.get("purchase_cost", 0)))
-    accum_dep      = float(asset.get("accumulated_dep", 0))
-    book_value     = float(asset.get("book_value", cost - accum_dep))
-    gain_loss      = proceeds - book_value
-
-    # Build JE lines
-    lines = [
-        {"coa_id": asset["coa_accum_dep_id"], "dr": accum_dep, "cr": 0.0, "memo": "Clear accum dep"},
-        {"coa_id": asset["coa_asset_id"], "dr": 0.0, "cr": cost, "memo": "Remove asset"},
-    ]
-    if proceeds > 0:
-        db2 = get_db()
-        cash_coa = await db2.chart_of_accounts.find_one({"code": "1001", "deleted_at": None})
-        if cash_coa:
-            lines.append({"coa_id": cash_coa["id"], "dr": proceeds, "cr": 0.0, "memo": "Disposal proceeds"})
-    if abs(gain_loss) > 0.01:
-        # Gain: Cr 8001 (Other Income); Loss: Dr 7001 (Other Expense)
-        gain_loss_coa = await db.chart_of_accounts.find_one({"code": "8001" if gain_loss > 0 else "7001", "deleted_at": None})
-        if gain_loss_coa:
-            if gain_loss > 0:
-                lines.append({"coa_id": gain_loss_coa["id"], "dr": 0.0, "cr": round(gain_loss, 2), "memo": "Gain on disposal"})
-            else:
-                lines.append({"coa_id": gain_loss_coa["id"], "dr": round(abs(gain_loss), 2), "cr": 0.0, "memo": "Loss on disposal"})
-
-    je = None
+    disposal_date = normalize_entry_date(payload.get("disposal_date") or _biz_today())
+    await assert_period_unlocked(disposal_date[:7], action="pelepasan aset")
     try:
+        proceeds = round(float(payload.get("disposal_proceeds", 0) or 0), 2)
+    except (TypeError, ValueError):
+        raise ValidationError("Nilai pelepasan tidak valid", field="disposal_proceeds")
+    if proceeds < 0:
+        raise ValidationError("Nilai pelepasan tidak boleh negatif", field="disposal_proceeds")
+    asset_acc = await _asset_account(asset)
+    accum_acc = await _accum_account(asset)
+    cash_acc = await _proceeds_account(payload.get("bank_account_id")) if proceeds > 0 else None
+
+    doc, origin = await _claim(asset_id, DISPOSABLE, "disposing")
+    try:
+        cost = round(float(doc.get("current_cost", doc.get("purchase_cost", 0)) or 0), 2)
+        accum_dep = round(float(doc.get("accumulated_dep", 0) or 0), 2)
+        book_value = round(cost - accum_dep, 2)
+        gain_loss = round(proceeds - book_value, 2)
+        lines = [
+            {"coa_id": accum_acc, "dr": accum_dep, "cr": 0.0, "memo": "Clear accum dep"},
+            {"coa_id": asset_acc, "dr": 0.0, "cr": cost, "memo": "Remove asset"},
+        ]
+        if proceeds > 0:
+            lines.append({"coa_id": cash_acc, "dr": proceeds, "cr": 0.0, "memo": "Disposal proceeds"})
+        if gain_loss > 0.005:
+            lines.append({"coa_id": await gl_mapping.resolve("asset_disposal_gain"), "dr": 0.0, "cr": gain_loss,
+                          "memo": "Gain on disposal"})
+        elif gain_loss < -0.005:
+            lines.append({"coa_id": await gl_mapping.resolve("asset_disposal_loss"), "dr": abs(gain_loss), "cr": 0.0,
+                          "memo": "Loss on disposal"})
         from services import journal_service
-        je = await journal_service._post_journal(
+        je = _require_je(await journal_service._post_journal(
             entry_date=disposal_date,
-            description=f"Disposal aset {asset['name']} [{asset['asset_code']}]",
-            source_type="fixed_asset_disposal",
+            description=f"Disposal aset {doc['name']} [{doc['asset_code']}]",
+            source_type=SOURCE_DISPOSAL,
             source_id=f"{asset_id}:disposal",
             lines=lines,
             user_id=user_id,
+        ), "pelepasan aset")
+        event = make_asset_event(
+            asset_id=asset_id,
+            event_type="disposal",
+            event_date=disposal_date,
+            description=payload.get("notes") or "Asset disposal",
+            amount_before=book_value,
+            amount_after=0.0,
+            gain_loss=gain_loss,
+            je_id=je["id"],
+            metadata={"proceeds": proceeds, "bank_account_id": payload.get("bank_account_id")},
+            created_by=user_id,
         )
-    except Exception as e:
-        logger.warning("disposal JE failed: %s", e)
-
-    event = make_asset_event(
-        asset_id=asset_id,
-        event_type="disposal",
-        event_date=disposal_date,
-        description=payload.get("notes") or "Asset disposal",
-        amount_before=book_value,
-        amount_after=0.0,
-        gain_loss=gain_loss,
-        je_id=je["id"] if je else None,
-        metadata={"proceeds": proceeds},
-        created_by=user_id,
-    )
-    await db.asset_events.insert_one(event)
-    await db.fixed_assets.update_one(
-        {"id": asset_id},
-        {"$set": {"status": "disposed", "book_value": 0.0, "updated_at": datetime.now(timezone.utc).isoformat()}}
-    )
-    return {**serialize(asset), "disposal": serialize(event), "gain_loss": gain_loss, "je_id": je["id"] if je else None}
+        await db.asset_events.insert_one(event)
+    except BaseException:
+        await _release(asset_id, "disposing", origin)
+        raise
+    await _finish(asset_id, "disposing", {"status": "disposed", "book_value": 0.0, "disposal_date": disposal_date,
+                                          "disposal_proceeds": proceeds, "coa_asset_id": asset_acc,
+                                          "coa_accum_dep_id": accum_acc}, push={"events": event["id"]})
+    return {**serialize(doc), "status": "disposed", "book_value": 0.0, "disposal": serialize(event),
+            "gain_loss": gain_loss, "je_id": je["id"]}
 
 
 # ────────────────────────────────────────────────
@@ -386,70 +569,79 @@ async def dispose_asset(asset_id: str, payload: dict, *, user_id: str) -> dict:
 # ────────────────────────────────────────────────
 
 async def revalue_asset(asset_id: str, payload: dict, *, user_id: str) -> dict:
-    """Revalue an asset. JE adjusts the asset cost and accumulated dep."""
+    """Revalue an asset (model revaluasi, metode eliminasi akumulasi).
+
+    JE: Dr akumulasi (dieliminasi), Dr/Cr aset (biaya → nilai wajar), Cr/Dr surplus revaluasi (nilai wajar − nilai
+    buku) — sehingga register (current_cost = nilai wajar, akumulasi 0) sama dengan GL. L-01: JE wajib; akun surplus dari
+    gl_mapping `revaluation_surplus` (dulu kode 3300/3200 yang tidak ada → galat ditelan, register tetap berubah)."""
+    from services._journal._common import normalize_entry_date
+    from services._period import assert_period_unlocked
     db = get_db()
     asset = await db.fixed_assets.find_one({"id": asset_id, "deleted_at": None})
     if not asset:
-        raise ValueError("Asset not found")
-
-    new_fair_value = float(payload["new_fair_value"])
-    revaluation_date = payload.get("revaluation_date", _biz_today())
-    old_book_value  = float(asset.get("book_value", 0))
-    adjustment = new_fair_value - old_book_value
-
-    je = None
+        raise NotFoundError("Aset tidak ditemukan")
+    if asset.get("status") not in DISPOSABLE:
+        raise ConflictError(_BUSY if asset.get("status") in _IN_PROGRESS
+                            else f"Aset berstatus '{asset.get('status')}' tidak bisa direvaluasi")
     try:
-        from services import journal_service
-        revaluation_reserve_coa = await db.chart_of_accounts.find_one({"code": "3300", "deleted_at": None})
-        if not revaluation_reserve_coa:
-            revaluation_reserve_coa = await db.chart_of_accounts.find_one({"code": "3200", "deleted_at": None})
-        lines = []
-        if adjustment > 0:
-            lines = [
-                {"coa_id": asset["coa_asset_id"], "dr": adjustment, "cr": 0.0, "memo": "Asset revaluation increase"},
-                {"coa_id": (revaluation_reserve_coa or {}).get("id"), "dr": 0.0, "cr": adjustment, "memo": "Revaluation surplus"},
-            ]
-        else:
-            lines = [
-                {"coa_id": (revaluation_reserve_coa or {}).get("id"), "dr": abs(adjustment), "cr": 0.0, "memo": "Revaluation decrease"},
-                {"coa_id": asset["coa_asset_id"], "dr": 0.0, "cr": abs(adjustment), "memo": "Asset revaluation decrease"},
-            ]
-        if lines and all(l.get("coa_id") for l in lines):
-            je = await journal_service._post_journal(
-                entry_date=revaluation_date,
-                description=f"Revaluasi {asset['name']} [{asset['asset_code']}]",
-                source_type="fixed_asset_revaluation",
-                source_id=f"{asset_id}:reval:{revaluation_date}:{new_fair_value}",
-                lines=lines,
-                user_id=user_id,
-            )
-    except Exception as e:
-        logger.warning("revalue JE failed: %s", e)
+        new_fair_value = round(float(payload.get("new_fair_value") or 0), 2)
+    except (TypeError, ValueError):
+        raise ValidationError("Nilai wajar tidak valid", field="new_fair_value")
+    if new_fair_value <= 0:
+        raise ValidationError("Nilai wajar baru wajib diisi (> 0)", field="new_fair_value")
+    revaluation_date = normalize_entry_date(payload.get("revaluation_date") or _biz_today())
+    await assert_period_unlocked(revaluation_date[:7], action="revaluasi aset")
+    asset_acc = await _asset_account(asset)
+    accum_acc = await _accum_account(asset)
+    surplus_acc = await gl_mapping.resolve("revaluation_surplus")
 
-    event = make_asset_event(
-        asset_id=asset_id,
-        event_type="revaluation",
-        event_date=revaluation_date,
-        description=payload.get("notes") or "Asset revaluation",
-        amount_before=old_book_value,
-        amount_after=new_fair_value,
-        gain_loss=adjustment,
-        je_id=je["id"] if je else None,
-        metadata={"new_fair_value": new_fair_value},
-        created_by=user_id,
-    )
-    await db.asset_events.insert_one(event)
-    await db.fixed_assets.update_one(
-        {"id": asset_id},
-        {"$set": {
-            "current_cost": new_fair_value,
-            "book_value": new_fair_value,
-            "accumulated_dep": 0.0,
-            "status": "revalued",
-            "updated_at": datetime.now(timezone.utc).isoformat(),
-        }}
-    )
-    return {**serialize(asset), "adjustment": adjustment, "je_id": je["id"] if je else None}
+    doc, origin = await _claim(asset_id, DISPOSABLE, "revaluing")
+    try:
+        cost = round(float(doc.get("current_cost", doc.get("purchase_cost", 0)) or 0), 2)
+        accum_dep = round(float(doc.get("accumulated_dep", 0) or 0), 2)
+        old_book_value = round(cost - accum_dep, 2)
+        adjustment = round(new_fair_value - old_book_value, 2)
+        if abs(adjustment) < 0.005:
+            raise ValidationError("Nilai wajar sama dengan nilai buku — tidak ada revaluasi", field="new_fair_value")
+        d_cost = round(new_fair_value - cost, 2)
+        lines = [{"coa_id": accum_acc, "dr": accum_dep, "cr": 0.0, "memo": "Eliminate accum dep (revaluation)"}]
+        if d_cost > 0:
+            lines.append({"coa_id": asset_acc, "dr": d_cost, "cr": 0.0, "memo": "Asset revaluation increase"})
+        elif d_cost < 0:
+            lines.append({"coa_id": asset_acc, "dr": 0.0, "cr": abs(d_cost), "memo": "Asset revaluation decrease"})
+        if adjustment > 0:
+            lines.append({"coa_id": surplus_acc, "dr": 0.0, "cr": adjustment, "memo": "Revaluation surplus"})
+        else:
+            lines.append({"coa_id": surplus_acc, "dr": abs(adjustment), "cr": 0.0, "memo": "Revaluation decrease"})
+        from services import journal_service
+        je = _require_je(await journal_service._post_journal(
+            entry_date=revaluation_date,
+            description=f"Revaluasi {doc['name']} [{doc['asset_code']}]",
+            source_type=SOURCE_REVALUATION,
+            source_id=f"{asset_id}:reval:{revaluation_date}:{new_fair_value}",
+            lines=lines,
+            user_id=user_id,
+        ), "revaluasi")
+        event = make_asset_event(
+            asset_id=asset_id,
+            event_type="revaluation",
+            event_date=revaluation_date,
+            description=payload.get("notes") or "Asset revaluation",
+            amount_before=old_book_value,
+            amount_after=new_fair_value,
+            gain_loss=adjustment,
+            je_id=je["id"],
+            metadata={"new_fair_value": new_fair_value, "cost_before": cost, "accumulated_dep_before": accum_dep},
+            created_by=user_id,
+        )
+        await db.asset_events.insert_one(event)
+    except BaseException:
+        await _release(asset_id, "revaluing", origin)
+        raise
+    await _finish(asset_id, "revaluing", {"current_cost": new_fair_value, "book_value": new_fair_value,
+                                          "accumulated_dep": 0.0, "status": "revalued", "coa_asset_id": asset_acc,
+                                          "coa_accum_dep_id": accum_acc}, push={"events": event["id"]})
+    return {**serialize(doc), "status": "revalued", "adjustment": adjustment, "je_id": je["id"]}
 
 
 async def get_asset_register(outlet_id: Optional[str] = None, outlet_ids: Optional[list[str]] = None) -> dict:
