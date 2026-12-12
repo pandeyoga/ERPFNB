@@ -4,7 +4,8 @@ Membuat konfigurasi dasar yang dibutuhkan aplikasi agar langsung bisa dipakai:
 - 1 Group (nama perusahaan), peran bawaan (Super Admin, Owner, Finance, Outlet Manager, …)
 - COA standar F&B Indonesia (bisa diubah di Admin › Master), kode pajak PPN 11%
 - metode bayar dasar (Tunai, QRIS, Debit/Kredit, Petty Cash), penomoran dokumen, kategori dasar
-- GL mapping (akun per toko memakai kunci "default" sehingga toko baru otomatis terpetakan)
+- GL mapping (akun per toko memakai kunci "default" sehingga toko baru otomatis terpetakan), lengkap untuk semua kunci
+  wajib termasuk aset tetap, beban piutang tak tertagih & utang PPh 21/23/4(2) (audit 2026-12-12 P0-12)
 - 1 Super Admin
 
 Brand, toko, item, supplier, karyawan & saldo awal dibuat sendiri lewat aplikasi atau Impor Cerdas.
@@ -101,6 +102,10 @@ async def init_production(*, email: str, password: str, full_name: str = "Admini
     if not await db.system_settings.find_one({"key": "gl_mapping"}):
         await db.system_settings.insert_one({**doc(), "key": "gl_mapping",
                                              "value": build_gl_mapping(coa_by_code, []), "updated_at": now()})
+    # P0-12 (audit 2026-12-12): akun BPJS/PB1/AR + kunci standar (aset, piutang tak tertagih, PPh potong) langsung
+    # lengkap — layar Pemetaan Akun `missing_required = 0` sejak instalasi, tidak menunggu restart backend.
+    from services.gl_mapping import ensure_default_accounts
+    await ensure_default_accounts()
 
     admin = doc({"email": email.strip().lower(), "password_hash": hash_password(password), "full_name": full_name,
                  "status": "active", "role_ids": [role_ids["SUPER_ADMIN"]], "outlet_ids": ["*"], "brand_ids": [],
