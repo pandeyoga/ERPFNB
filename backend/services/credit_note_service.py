@@ -283,13 +283,29 @@ async def _get(nid: str) -> dict:
 
 # ---------------- posting ----------------
 
-async def _ar_status(inv: dict) -> str:
-    out = float(inv.get("outstanding") or 0)
-    if out <= 0.01:
-        return "paid" if float(inv.get("paid_amount") or 0) > 0.01 else "credited"
-    if float(inv.get("paid_amount") or 0) > 0.01:
-        return "partial"
-    return "overdue" if (inv.get("due_date") or "9999") < today_str() else "sent"
+_AR_OPEN = ("sent", "partial", "overdue", "paid", "credited")
+
+
+async def _refresh_ar_status(db, inv_id: str, *, now: str) -> None:
+    """Status invoice AR dari `outstanding`/`paid_amount` TERKINI dengan update bersyarat (P1-7 / L-32) — dulu
+    `$set {"outstanding": <snapshot>, "status": ...}` hanya berfilter `id` menimpa receipt yang berjalan bersamaan.
+    Aturan: lunas → paid (ada pembayaran) / credited; sisa → partial (ada pembayaran) / overdue (lewat jatuh tempo) / sent."""
+    base = {"id": inv_id, "deleted_at": None}
+    paid = {"paid_amount": {"$gt": 0.01}}
+    unpaid = {"paid_amount": {"$not": {"$gt": 0.01}}}
+    others = lambda st: {"$in": [x for x in _AR_OPEN if x != st]}  # noqa: E731
+    await db.ar_invoices.update_one({**base, **paid, "status": others("paid"), "outstanding": {"$lte": 0.01}},
+                                    {"$set": {"status": "paid", "outstanding": 0.0, "updated_at": now}})
+    await db.ar_invoices.update_one({**base, **unpaid, "status": others("credited"), "outstanding": {"$lte": 0.01}},
+                                    {"$set": {"status": "credited", "outstanding": 0.0, "updated_at": now}})
+    await db.ar_invoices.update_one({**base, **paid, "status": others("partial"), "outstanding": {"$gt": 0.01}},
+                                    {"$set": {"status": "partial", "updated_at": now}})
+    today = today_str()
+    await db.ar_invoices.update_one({**base, **unpaid, "status": others("overdue"), "outstanding": {"$gt": 0.01},
+                                     "due_date": {"$lt": today}}, {"$set": {"status": "overdue", "updated_at": now}})
+    await db.ar_invoices.update_one({**base, **unpaid, "status": others("sent"), "outstanding": {"$gt": 0.01},
+                                     "$or": [{"due_date": None}, {"due_date": {"$gte": today}}]},
+                                    {"$set": {"status": "sent", "updated_at": now}})
 
 
 async def _claim(n: dict, sign: int) -> None:
@@ -306,8 +322,7 @@ async def _claim(n: dict, sign: int) -> None:
                  "$set": {"updated_at": now}}, return_document=ReturnDocument.AFTER)
             if not inv:
                 raise ConflictError("Sisa tagihan invoice berubah — muat ulang lalu cek nominal credit note")
-            await db.ar_invoices.update_one({"id": inv["id"]}, {"$set": {
-                "outstanding": max(_r(inv["outstanding"]), 0.0), "status": await _ar_status(inv)}})
+            await _refresh_ar_status(db, inv["id"], now=now)
         else:
             await db.ar_invoices.update_one({"id": n["ref"]["id"]}, {
                 "$inc": {"credited_amount": amt, "refunded_amount": amt}, "$set": {"updated_at": now}})
@@ -320,22 +335,18 @@ async def _claim(n: dict, sign: int) -> None:
                 return_document=ReturnDocument.AFTER)
             if not ap:
                 raise ConflictError("Saldo hutang berubah (ada pembayaran) — muat ulang lalu cek nominal debit note")
-            bal = max(_r(ap["balance"]), 0.0)
-            await db.ap_ledgers.update_one({"id": ap["id"]}, {"$set": {
-                "balance": bal, "status": "paid" if bal <= 0.01 else ("partial" if ap.get("payments") else "open")}})
+            from services._finance.ap_settlement import refresh_ap_status
+            await refresh_ap_status(db, ap["id"], now=now)
         else:
             await db.ap_ledgers.update_one({"id": n["ref"]["id"]}, {
                 "$inc": {"refunded_amount": amt}, "$set": {"updated_at": now}})
         gr_id = n["ref"].get("gr_id")
         if gr_id and n["settlement"] == "offset":
             # Sisa hutang GR (pembayaran/payment run) = grand_total − paid_amount − credited_amount
-            gr = await db.goods_receipts.find_one_and_update({"id": gr_id}, {"$inc": {"credited_amount": amt}},
-                                                             return_document=ReturnDocument.AFTER)
-            if gr:
-                settled = float(gr.get("paid_amount") or 0) + float(gr.get("credited_amount") or 0)
-                status = ("paid" if settled >= float(gr.get("grand_total") or 0) - 0.01
-                          else "partial" if settled > 0.01 else "unpaid")
-                await db.goods_receipts.update_one({"id": gr_id}, {"$set": {"payment_status": status}})
+            res = await db.goods_receipts.update_one({"id": gr_id}, {"$inc": {"credited_amount": amt}})
+            if res.matched_count:
+                from services._finance.ap_settlement import refresh_gr_payment_status
+                await refresh_gr_payment_status(db, gr_id, now=now)
 
 
 async def _journal_lines(n: dict) -> list[dict]:

@@ -6,7 +6,7 @@ from typing import Optional
 
 from core import idempotency
 from core.audit import log as audit_log
-from core.claims import claimed
+from core.claims import claim_transition, claimed
 from core.db import get_db, serialize
 from core.tx import run_in_transaction, tx_active
 from pymongo.errors import DuplicateKeyError
@@ -314,12 +314,12 @@ async def validate_daily_sales(id_: str, *, user: dict) -> dict:
             await db.daily_sales.update_one({"id": id_, "status": "validating"},
                                             {"$set": {"status": "submitted", "validating_at": None}})
         raise
-    await db.daily_sales.update_one(
-        {"id": id_},
-        {"$set": {"status": "validated", "validated_at": _now(),
-                 "validated_by": user["id"], "validating_at": None,
-                 "journal_entry_id": je["id"], "updated_at": _now()}},
-    )
+    # P1-7 (G1): selesaikan klaim MILIK permintaan ini (`validating` + cap waktu klaimnya) — klaim basi yang diambil alih
+    # proses lain tidak ditimpa diam-diam
+    await claim_transition("daily_sales", id_, "validating", "validated", set_fields={
+        "validated_at": _now(), "validated_by": user["id"], "validating_at": None,
+        "journal_entry_id": je["id"]}, extra_filter={"validating_at": s["validating_at"]},
+        message="Daily sales sedang divalidasi proses lain (klaim diambil alih) — muat ulang lalu periksa")
     await audit_log(user_id=user["id"], entity_type="daily_sales", entity_id=id_, action="validate")
     # Phase 7D — Real-time sales anomaly check (best-effort, non-blocking)
     try:

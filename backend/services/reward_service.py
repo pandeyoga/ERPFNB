@@ -5,6 +5,8 @@ from typing import List, Optional
 from motor.motor_asyncio import AsyncIOMotorDatabase
 import uuid
 
+from core.exceptions import ConflictError
+
 from models.reward import (
     RewardCreate,
     RewardInDB,
@@ -196,7 +198,12 @@ async def update_redemption_status(
     if updated_by:
         update["updated_by"] = updated_by
 
-    await db.redemptions.update_one({"id": redemption_id}, {"$set": update})
+    # P1-7 / L-27 (A2-18): compare-and-set pada status yang dibaca — dulu `update_one({"id"})` tanpa syarat: admin
+    # menandai "expired" ∥ kasir mengklaim voucher → klaim tertimpa (voucher terpakai tapi tercatat kedaluwarsa).
+    res = await db.redemptions.update_one({"id": redemption_id, "status": current}, {"$set": update})
+    if not res.matched_count:
+        raise ConflictError("Status redemption sudah berubah (mis. baru saja diklaim di outlet) — muat ulang halaman",
+                            code="INVALID_STATE")
     return await db.redemptions.find_one({"id": redemption_id})
 
 

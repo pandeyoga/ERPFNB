@@ -2,7 +2,7 @@
 from fastapi import APIRouter, Body, Depends
 
 from core.db import get_db
-from core.exceptions import ok_envelope, ValidationError
+from core.exceptions import ok_envelope, NotFoundError, ValidationError
 from core.security import require_perm
 
 from routers._cms_advanced._common import CONTENT_COLLECTION_MAP, NOW
@@ -32,16 +32,17 @@ async def bulk_action(
 
     for item_id in ids:
         try:
-            if action == "publish":
-                await coll.update_one(
-                    {"id": item_id, "deleted_at": None},
-                    {"$set": {"status": "published", "workflow_status": "published", "updated_at": NOW()}},
+            if action in ("publish", "unpublish"):
+                # P1-7 (audit data 2026-12-12, G1): transisi bersyarat — hanya item yang BELUM di status tujuan yang
+                # ditulis (aksi bersamaan/klik ganda tidak saling timpa); id tak dikenal → gagal, bukan "sukses".
+                target = "published" if action == "publish" else "draft"
+                res = await coll.update_one(
+                    {"id": item_id, "deleted_at": None, "status": {"$ne": target}},
+                    {"$set": {"status": target, "workflow_status": target, "updated_at": NOW()}},
                 )
-            elif action == "unpublish":
-                await coll.update_one(
-                    {"id": item_id, "deleted_at": None},
-                    {"$set": {"status": "draft", "workflow_status": "draft", "updated_at": NOW()}},
-                )
+                if not res.modified_count and not await coll.find_one(
+                        {"id": item_id, "deleted_at": None, "status": target}, {"_id": 1}):
+                    raise NotFoundError("Item tidak ditemukan")
             elif action == "delete":
                 await coll.update_one(
                     {"id": item_id, "deleted_at": None},

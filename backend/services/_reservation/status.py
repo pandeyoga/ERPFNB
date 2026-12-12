@@ -135,21 +135,19 @@ async def reschedule_reservation(
         "changed_at": now,
         "changed_by": user_id,
     }
-    existing_history = doc.get("reschedule_history", []) or []
-    await db.reservations.update_one(
-        {"id": reservation_id},
-        {"$set": {
-            "reservation_date": new_date,
-            "reservation_time": new_time,
-            "status": "rescheduled",
-            "rescheduled_at": now,
-            "rescheduled_by": user_id,
-            "reschedule_reason": reason,
-            "reschedule_history": existing_history + [history_entry],
-            "updated_at": now,
-            "updated_by": user_id,
-        }},
-    )
+    # P1-7 (audit data 2026-12-12, G1): transisi atomik dari status yang dibaca + riwayat lewat `$push` (dulu daftar
+    # riwayat ditulis ulang dari snapshot dan status tanpa syarat → jadwal ulang ∥ batal/selesai saling timpa).
+    from core.claims import claim_transition
+    await claim_transition("reservations", reservation_id, doc.get("status"), "rescheduled", set_fields={
+        "reservation_date": new_date,
+        "reservation_time": new_time,
+        "rescheduled_at": now,
+        "rescheduled_by": user_id,
+        "reschedule_reason": reason,
+        "updated_at": now,
+        "updated_by": user_id,
+    }, push={"reschedule_history": history_entry},
+        message="Status reservasi sudah berubah (diproses pengguna lain) — muat ulang halaman")
     return await get_reservation(reservation_id)
 
 

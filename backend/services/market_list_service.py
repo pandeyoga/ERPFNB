@@ -77,16 +77,23 @@ async def activate_quarter(quarter_id: str, *, user: dict) -> dict:
     doc = await db.market_list_quarters.find_one({"id": quarter_id})
     if not doc:
         raise NotFoundError("Quarter tidak ditemukan")
-    # Close current active quarter
-    await db.market_list_quarters.update_many(
-        {"status": "active"},
-        {"$set": {"status": "closed", "updated_at": _now()}}
-    )
-    # Activate this one
-    await db.market_list_quarters.update_one(
-        {"id": quarter_id},
-        {"$set": {"status": "active", "updated_at": _now()}}
-    )
+    if doc.get("status") != "active":
+        # P1-7 (audit data 2026-12-12, G1): aktifkan = transisi atomik dari status yang dibaca, bercap waktu; sesudahnya
+        # semua kuartal aktif selain yang PALING BARU diaktifkan ditutup (bersyarat `status: active`). Dulu "tutup semua →
+        # aktifkan" tanpa syarat: dua aktivasi bersamaan bisa menyisakan dua kuartal aktif. Setiap aktivator menjalankan
+        # penormalan setelah tulisannya sendiri, jadi keadaan akhir selalu satu kuartal aktif (aktivasi terbaru).
+        from core.claims import claim_transition
+        await claim_transition("market_list_quarters", quarter_id, doc.get("status"), "active",
+                               set_fields={"activated_at": _now()},
+                               message="Status kuartal sudah berubah — muat ulang halaman")
+        actives = await db.market_list_quarters.find({"status": "active"}, {"_id": 0, "id": 1, "activated_at": 1}) \
+            .to_list(None)
+        if len(actives) > 1:
+            newest = max(actives, key=lambda d: (d.get("activated_at") or "", d["id"]))
+            await db.market_list_quarters.update_many(
+                {"status": "active", "id": {"$in": [d["id"] for d in actives if d["id"] != newest["id"]]}},
+                {"$set": {"status": "closed", "updated_at": _now()}}
+            )
     logger.info(f"Activated quarter {doc['label']} by {user['id']}")
     fresh = await db.market_list_quarters.find_one({"id": quarter_id})
     return serialize(fresh)

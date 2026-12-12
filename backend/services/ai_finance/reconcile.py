@@ -360,15 +360,19 @@ async def petty_cash(user: dict, *, outlet_id: Optional[str] = None, receipt_min
     out = []
     for oid, lst in by.items():
         approved = [t for t in lst if t.get("status") in ("approved", "posted", "paid", None)]
-        signed = sum((float(t.get("amount") or 0) if t.get("type") in ("replenish", "topup", "opening") else -float(t.get("amount") or 0))
+        # L-29 / R4-05: saldo buku = Σ transaksi yang disahkan (arah sama dengan outlet_service.petty_cash_balance:
+        # penyesuaian masuk menambah). Dulu `balance_after` baris terakhir urut tanggal — nilai basi/hasil balapan.
+        signed = sum((float(t.get("amount") or 0)
+                      if t.get("type") in ("replenish", "topup", "opening")
+                      or (t.get("type") == "adjustment" and t.get("direction") != "out")
+                      else -float(t.get("amount") or 0))
                      for t in approved)
-        last = next((float(t["balance_after"]) for t in reversed(lst) if t.get("balance_after") is not None), None)
         try:
             coa = await gl_mapping.resolve("petty_cash", scope_outlet_id=oid)
             g = (await _gl_by_outlet({coa}, _today().isoformat())).get(oid, 0.0)
         except Exception:  # noqa: BLE001
             g = None
-        book = last if last is not None else round(signed, 2)
+        book = round(signed, 2)
         no_je = [t.get("doc_no") for t in approved if not t.get("journal_entry_id") and t.get("type") not in ("opening",)]
         no_rcpt = [t.get("doc_no") for t in lst if t.get("type") == "purchase" and float(t.get("amount") or 0) >= receipt_min and not t.get("receipt_url")]
         pending = sum(1 for t in lst if t.get("status") in ("pending", "submitted", "draft"))

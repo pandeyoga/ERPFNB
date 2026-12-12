@@ -18,6 +18,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Any, Optional
 
+from core.claims import claim_transition
 from core.db import get_db
 from core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from pymongo.errors import BulkWriteError, DuplicateKeyError
@@ -523,9 +524,11 @@ async def commit(batch_id: str, user: dict, *, save_recipe: bool = True, recipe_
         await db.import_batches.update_one({"id": batch_id, "status": "committing"},
                                            {"$set": {"status": "draft", "updated_at": _now()}, "$unset": {"commit_lock": ""}})
         raise
-    await db.import_batches.update_one({"id": batch_id}, {"$set": {"status": "committed", "result": result,
-                                                                    "committed_at": _now(), "updated_at": _now()},
-                                                           "$unset": {"commit_lock": ""}})
+    # P1-7 (G1): status akhir dengan syarat asal. Efeknya sudah tertulis, jadi batch yang sempat dikembalikan ke `draft`
+    # oleh penyapu commit-basi tetap ditandai `committed` (mencegah impor ulang); status lain (dibatalkan) tidak ditimpa.
+    await claim_transition("import_batches", batch_id, ["committing", "draft"], "committed",
+                           set_fields={"result": result, "committed_at": _now()}, unset=["commit_lock"],
+                           message="Status batch berubah saat impor berjalan — periksa hasil impor")
     if save_recipe:
         await _save_recipe(b, prof, user, recipe_name)
     await audit_log(user_id=user["id"], entity_type="import_batch", entity_id=batch_id, action="commit",
@@ -722,8 +725,9 @@ async def rollback(batch_id: str, user: dict) -> dict:
         await db.import_batches.update_one({"id": batch_id, "status": "rolling_back"},
                                            {"$set": {"status": "committed", "updated_at": _now()}})
         raise
-    await db.import_batches.update_one({"id": batch_id}, {"$set": {"status": "rolled_back", "rolled_back_at": now,
-                                                                    "rollback": out, "updated_at": now}})
+    await claim_transition("import_batches", batch_id, "rolling_back", "rolled_back",  # P1-7 (G1)
+                           set_fields={"rolled_back_at": now, "rollback": out},
+                           message="Status batch berubah saat pembatalan berjalan — periksa hasilnya")
     await audit_log(user_id=user["id"], entity_type="import_batch", entity_id=batch_id, action="rollback", after=out)
     return {**await _get(batch_id, user)}
 

@@ -116,7 +116,13 @@ async def update_budget(budget_id: str, payload: dict, *, user_id: str) -> Optio
     if "lines" in payload:
         updates["lines"] = await _enrich_lines(payload["lines"])
     if updates:
-        await db.budgets.update_one({"id": budget_id}, {"$set": updates})
+        # P1-7: tulis hanya bila budget masih bisa diedit (dulu cek lalu tulis: edit ∥ approve/lock → budget terkunci
+        # ikut berubah)
+        res = await db.budgets.update_one(
+            {"id": budget_id, "deleted_at": None, "approval_status": {"$nin": ["approved", "locked"]}},
+            {"$set": updates})
+        if not res.matched_count:
+            raise ValueError("Budget sudah di-approve/di-lock atau dihapus — muat ulang halaman")
     return await get_budget(budget_id)
 
 
@@ -126,8 +132,13 @@ async def delete_budget(budget_id: str, *, user_id: str) -> bool:
     if b and (b.get("approval_status") in ("approved", "locked") or b.get("locked_at")):
         from core.exceptions import ValidationError
         raise ValidationError("Budget yang sudah approved/locked tidak bisa dihapus (CTL-07)")
-    await db.budgets.update_one(
-        {"id": budget_id},
+    # P1-7 (G1): arsip atomik dengan syarat yang sama dengan cek di atas — hapus ∥ approve/lock tidak menghapus budget
+    # yang baru saja disetujui
+    res = await db.budgets.update_one(
+        {"id": budget_id, "deleted_at": None, "approval_status": {"$nin": ["approved", "locked"]}, "locked_at": None},
         {"$set": {"status": "archived", "deleted_at": _now(), "updated_by": user_id}}
     )
+    if b and not res.modified_count:
+        from core.exceptions import ConflictError
+        raise ConflictError("Budget berubah (di-approve/di-lock/dihapus pengguna lain) — muat ulang halaman")
     return True

@@ -409,10 +409,15 @@ async def claim_voucher_at_outlet(
     # Check expiry (auto-expire)
     expires = _parse_dt(redemption.get("expires_at"))
     if expires and now > expires:
+        # P1-7 (audit data 2026-12-12, G1): hanya voucher yang masih `pending` yang ditandai kedaluwarsa — dulu tanpa syarat
+        # status, sehingga voucher yang sudah diklaim kasir (atau sedang diklaim bersamaan) ikut tertimpa `expired`.
         await db.redemptions.update_one(
-            {"id": redemption["id"]},
+            {"id": redemption["id"], "status": "pending"},
             {"$set": {"status": "expired", "updated_at": now}},
         )
+        if redemption.get("status") == "claimed":
+            return ok_envelope({"success": False, "message": "Voucher sudah diklaim sebelumnya",
+                                "status": "already_claimed", "reference_id": redemption.get("claimed_reference_id", "")})
         return ok_envelope({"success": False, "message": "Voucher sudah kadaluarsa", "status": "expired"})
 
     current_status = redemption.get("status")

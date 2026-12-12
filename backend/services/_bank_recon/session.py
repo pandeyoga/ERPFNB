@@ -1,12 +1,23 @@
-"""Bank recon session CRUD (upload, auto_match, manual_match, commit)."""
+"""Bank recon session CRUD (upload, auto_match, manual_match, commit).
+
+Konkurensi (audit data 2026-12-12, P1-7 / L-43 / A1-12):
+- `rows` ditulis ulang utuh dari salinan yang dibaca → setiap tulis memakai optimistic lock `rev` (`save_rows`): aksi
+  paralel (auto-match ∥ cocok manual ∥ aturan) tidak lagi saling menimpa diam-diam; yang kalah 409
+  `RECON_SESSION_CHANGED`.
+- commit/batal commit = klaim status atomik (`core/claims.claimed`); target (Payment/JE) ditandai terekonsiliasi dengan
+  syarat `reconciled_at` kosong atau milik sesi ini → satu Payment/JE tidak bisa menutup dua mutasi (409
+  `RECON_TARGET_USED`), juga lintas sesi.
+"""
 from __future__ import annotations
 
 import uuid
 from typing import Optional
 
 from core.audit import log as audit_log
+from core.claims import claimed
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, NotFoundError, ValidationError
+from core.tx import run_in_transaction, tx_active
 from services._bank_recon._common import DEFAULT_DATE_TOL_DAYS, DEFAULT_AMOUNT_TOL, _now
 from services._bank_recon.parser import parse_statement_csv
 from services._bank_recon.matcher import match_score, _build_candidates
@@ -24,6 +35,34 @@ async def get_session(session_id: str) -> dict:
     if not s:
         raise NotFoundError("Bank recon session tidak ditemukan")
     return serialize(s)
+
+
+_CHANGED = "Sesi rekonsiliasi berubah (diproses pengguna lain) atau sudah di-commit — muat ulang halaman"
+
+
+async def save_rows(session: dict, *, extra: Optional[dict] = None) -> None:
+    """Tulis `rows` (+ `matched_count`) hanya bila sesi masih `pending` dan belum diubah sejak dibaca (`rev` sama).
+
+    L-43 / A1-12: dulu `update_one({"id"}, {"$set": {"rows": ...}})` — dua aksi paralel saling menimpa (pasangan manual
+    hilang, baris aturan tanpa jurnal). Kalah balapan → 409 `RECON_SESSION_CHANGED`, tidak ada yang berubah."""
+    matched = sum(1 for r in session["rows"] if r.get("matched"))
+    res = await get_db().bank_recon_sessions.update_one(
+        {"id": session["id"], "status": "pending", "deleted_at": None, "rev": session.get("rev")},
+        {"$set": {"rows": session["rows"], "matched_count": matched, "updated_at": _now(), **(extra or {})},
+         "$inc": {"rev": 1}})
+    if not res.modified_count:
+        raise ConflictError(_CHANGED, code="RECON_SESSION_CHANGED")
+
+
+def _target_coll(target_type: str) -> str:
+    return "payment_requests" if target_type == "payment_request" else "journal_entries"
+
+
+def _live_target_filter(target_type: str) -> dict:
+    """Target yang sah untuk dicocokkan: belum dihapus; JE juga harus terposting dan belum dibalik (A1-12)."""
+    if target_type == "journal_entry":
+        return {"deleted_at": None, "status": "posted", "reversed": {"$ne": True}}
+    return {"deleted_at": None}
 
 
 def parse_statement_any(content: bytes, filename: str) -> list[dict]:
@@ -92,7 +131,6 @@ async def upload_statement(
 
 
 async def auto_match(session_id: str, *, user: dict) -> dict:
-    db = get_db()
     session = await get_session(session_id)
     if session["status"] == "committed":
         raise ConflictError("Session sudah committed, tidak bisa re-match")
@@ -134,7 +172,7 @@ async def auto_match(session_id: str, *, user: dict) -> dict:
             matched += 1
         else:
             row.update({"matched": False, "match_type": None, "match_target_type": None, "match_target_id": None, "match_target_doc_no": None, "match_confidence": None, "match_reason": None})
-    await db.bank_recon_sessions.update_one({"id": session_id}, {"$set": {"rows": session["rows"], "matched_count": matched, "updated_at": _now(), "status": "pending"}})
+    await save_rows(session)   # P1-7: dulu juga `$set status pending` tanpa syarat (sesi committed bisa "dibuka" lagi)
     await audit_log(user_id=user["id"], entity_type="bank_recon_session", entity_id=session_id, action="auto_match", after={"matched": matched, "total": len(session["rows"])})
     return await get_session(session_id)
 
@@ -146,12 +184,16 @@ async def set_manual_match(session_id: str, row_id: str, target_type: str, targe
         raise ConflictError("Session sudah committed")
     if target_type not in ("payment_request", "journal_entry"):
         raise ValidationError("target_type harus 'payment_request' atau 'journal_entry'")
-    if target_type == "payment_request":
-        tdoc = await db.payment_requests.find_one({"id": target_id, "deleted_at": None})
-    else:
-        tdoc = await db.journal_entries.find_one({"id": target_id, "deleted_at": None})
+    tdoc = await db[_target_coll(target_type)].find_one({"id": target_id, **_live_target_filter(target_type)})
     if not tdoc:
-        raise NotFoundError("Target tidak ditemukan")
+        raise NotFoundError("Target tidak ditemukan (atau jurnalnya sudah dibalik/dihapus)")
+    # L-43 / A1-12: satu Payment/JE hanya boleh menutup SATU mutasi — dulu target apa pun diterima
+    if tdoc.get("reconciled_at") and tdoc.get("reconciled_session_id") != session_id:
+        raise ConflictError(f"{tdoc.get('doc_no') or target_id} sudah direkonsiliasi di sesi lain",
+                            code="RECON_TARGET_USED")
+    if any(r["id"] != row_id and r.get("matched") and r.get("match_target_id") == target_id for r in session["rows"]):
+        raise ConflictError(f"{tdoc.get('doc_no') or target_id} sudah dipasangkan ke baris mutasi lain di sesi ini",
+                            code="RECON_TARGET_USED")
     found = False
     for row in session["rows"]:
         if row["id"] == row_id:
@@ -160,50 +202,82 @@ async def set_manual_match(session_id: str, row_id: str, target_type: str, targe
             break
     if not found:
         raise NotFoundError("Row ID tidak ditemukan di session")
-    matched = sum(1 for r in session["rows"] if r.get("matched"))
-    await db.bank_recon_sessions.update_one({"id": session_id}, {"$set": {"rows": session["rows"], "matched_count": matched, "updated_at": _now()}})
+    await save_rows(session)
     await audit_log(user_id=user["id"], entity_type="bank_recon_session", entity_id=session_id, action="manual_match", after={"row_id": row_id, "target_type": target_type, "target_id": target_id})
     return await get_session(session_id)
 
 
 async def unmatch_row(session_id: str, row_id: str, *, user: dict) -> dict:
-    db = get_db()
     session = await get_session(session_id)
     if session["status"] == "committed":
         raise ConflictError("Session sudah committed")
-    found = False
+    before = None
     for row in session["rows"]:
         if row["id"] == row_id:
-            from services._bank_recon.rules import reverse_rule_journal
-            await reverse_rule_journal(row, user=user)  # baris hasil aturan: jurnalnya dibalik
+            before = dict(row)
             row.update({"matched": False, "match_type": None, "match_target_type": None, "match_target_id": None, "match_target_doc_no": None, "match_confidence": None, "match_reason": None, "rule_id": None})
-            found = True
             break
-    if not found:
+    if before is None:
         raise NotFoundError("Row ID tidak ditemukan")
-    matched = sum(1 for r in session["rows"] if r.get("matched"))
-    await db.bank_recon_sessions.update_one({"id": session_id}, {"$set": {"rows": session["rows"], "matched_count": matched, "updated_at": _now()}})
+    # P1-7 / L-43: baris dilepas DULU (optimistic lock) baru jurnal aturannya dibalik — lepas ganda/bersamaan tidak
+    # membalik jurnal dua kali, dan sesi yang berubah (409) tidak meninggalkan baris "cocok" ke jurnal yang sudah dibalik.
+    await save_rows(session)
+    from services._bank_recon.rules import reverse_rule_journal
+    await reverse_rule_journal(before, user=user)  # baris hasil aturan: jurnalnya dibalik
     return await get_session(session_id)
 
 
 async def commit_session(session_id: str, *, user: dict) -> dict:
-    db = get_db()
+    """Klaim sesi `pending → committing → committed` (P1-7, dulu tanpa syarat status: commit ganda/commit ∥ cocok
+    manual), lalu tandai setiap target terekonsiliasi dengan syarat belum dipakai sesi lain (L-43 / A1-12) — dalam SATU
+    transaksi (core/tx.py). Target sudah dipakai → 409 `RECON_TARGET_USED`, sesi kembali `pending`, tidak ada target
+    yang tertandai."""
     session = await get_session(session_id)
     if session["status"] == "committed":
         raise ConflictError("Session sudah committed")
-    matched_rows = [r for r in session["rows"] if r.get("matched")]
-    if not matched_rows:
+    if not [r for r in session["rows"] if r.get("matched")]:
         raise ValidationError("Tidak ada baris yang di-match, tidak bisa commit")
-    for row in matched_rows:
-        ttype = row["match_target_type"]
-        tid = row["match_target_id"]
-        if ttype == "payment_request":
-            await db.payment_requests.update_one({"id": tid}, {"$set": {"reconciled_at": _now(), "reconciled_session_id": session_id, "reconciled_row_id": row["id"], "updated_at": _now()}})
-        elif ttype == "journal_entry":
-            await db.journal_entries.update_one({"id": tid}, {"$set": {"reconciled_at": _now(), "reconciled_session_id": session_id, "updated_at": _now()}})
-    await db.bank_recon_sessions.update_one({"id": session_id}, {"$set": {"status": "committed", "committed_at": _now(), "committed_by": user["id"], "updated_at": _now()}})
+    done: dict = {"committed_by": user["id"]}
+    async with claimed("bank_recon_sessions", session_id, "pending", "committing", "committed", done_fields=done,
+                       extra_filter={"rev": session.get("rev")}, message=_CHANGED, code="RECON_SESSION_CHANGED") as s:
+        matched_rows = [r for r in s["rows"] if r.get("matched") and r.get("match_target_id")]
+        seen: dict[str, str] = {}
+        for r in matched_rows:
+            if r["match_target_id"] in seen:
+                raise ConflictError(f"{r.get('match_target_doc_no') or r['match_target_id']} dipasangkan ke dua baris "
+                                    "mutasi — lepas salah satu", code="RECON_TARGET_USED")
+            seen[r["match_target_id"]] = r["id"]
+        now = _now()
+        await run_in_transaction(_mark_targets, session_id, matched_rows, now)
+        done["committed_at"] = now
     await audit_log(user_id=user["id"], entity_type="bank_recon_session", entity_id=session_id, action="commit", after={"matched": len(matched_rows)})
     return await get_session(session_id)
+
+
+async def _mark_targets(session_id: str, rows: list[dict], now: str) -> None:
+    db = get_db()
+    marked: list[tuple[str, str]] = []
+    try:
+        for row in rows:
+            coll, tid = _target_coll(row["match_target_type"]), row["match_target_id"]
+            fields = {"reconciled_at": now, "reconciled_session_id": session_id, "updated_at": now}
+            if coll == "payment_requests":
+                fields["reconciled_row_id"] = row["id"]
+            res = await db[coll].update_one(
+                {"id": tid, **_live_target_filter(row["match_target_type"]),
+                 "$or": [{"reconciled_at": None}, {"reconciled_session_id": session_id}]},
+                {"$set": fields})
+            if not res.matched_count:
+                raise ConflictError(f"{row.get('match_target_doc_no') or tid} sudah direkonsiliasi di sesi lain atau "
+                                    "jurnalnya dibalik/dihapus — lepas pasangan baris itu", code="RECON_TARGET_USED")
+            marked.append((coll, tid))
+    except BaseException:
+        if not tx_active():   # fallback tanpa transaksi: lepas tanda yang sempat ditulis percobaan ini
+            for coll, tid in marked:
+                await db[coll].update_one({"id": tid, "reconciled_session_id": session_id, "reconciled_at": now},
+                                          {"$unset": {"reconciled_at": "", "reconciled_session_id": "",
+                                                      "reconciled_row_id": ""}})
+        raise
 
 
 async def reverse_commit(session_id: str, *, user: dict) -> dict:
@@ -214,46 +288,42 @@ async def reverse_commit(session_id: str, *, user: dict) -> dict:
       unsets records whose reconciled_session_id matches this session).
     - Preserves all row match data so the user can review and re-commit.
     - Creates an audit log entry.
+    - P1-7: klaim atomik `committed → reversing → pending` (batal ganda / batal ∥ commit → satu menang, 409).
     """
-    db = get_db()
     session = await get_session(session_id)
     if session["status"] != "committed":
         raise ConflictError("Session belum committed, tidak ada yang perlu di-reverse")
+    out = {"reversed": 0}
+    async with claimed("bank_recon_sessions", session_id, "committed", "reversing", "pending",
+                       done_fields={"committed_at": None, "committed_by": None}, message=_CHANGED,
+                       code="RECON_SESSION_CHANGED") as s:
+        matched_rows = [r for r in s["rows"] if r.get("matched")]
+        out["reversed"] = await run_in_transaction(_unmark_targets, session_id, matched_rows)
+    await audit_log(
+        user_id=user["id"], entity_type="bank_recon_session", entity_id=session_id,
+        action="reverse_commit", after={"reversed": out["reversed"], "total_matched": len(matched_rows)},
+    )
+    return await get_session(session_id)
 
-    matched_rows = [r for r in session["rows"] if r.get("matched")]
+
+async def _unmark_targets(session_id: str, rows: list[dict]) -> int:
+    db = get_db()
     reversed_count = 0
-    for row in matched_rows:
+    for row in rows:
         ttype = row.get("match_target_type")
         tid = row.get("match_target_id")
         if not ttype or not tid:
             continue
         # Only unset if this session is the one that set reconciled_session_id
         # (prevents undoing a re-reconciliation done by a newer session)
-        if ttype == "payment_request":
-            result = await db.payment_requests.update_one(
-                {"id": tid, "reconciled_session_id": session_id},
-                {"$unset": {"reconciled_at": "", "reconciled_session_id": "", "reconciled_row_id": ""}, "$set": {"updated_at": _now()}},
-            )
-            if result.modified_count:
-                reversed_count += 1
-        elif ttype == "journal_entry":
-            result = await db.journal_entries.update_one(
-                {"id": tid, "reconciled_session_id": session_id},
-                {"$unset": {"reconciled_at": "", "reconciled_session_id": ""}, "$set": {"updated_at": _now()}},
-            )
-            if result.modified_count:
-                reversed_count += 1
-
-    await db.bank_recon_sessions.update_one(
-        {"id": session_id},
-        {"$set": {"status": "pending", "updated_at": _now()},
-         "$unset": {"committed_at": "", "committed_by": ""}},
-    )
-    await audit_log(
-        user_id=user["id"], entity_type="bank_recon_session", entity_id=session_id,
-        action="reverse_commit", after={"reversed": reversed_count, "total_matched": len(matched_rows)},
-    )
-    return await get_session(session_id)
+        result = await db[_target_coll(ttype)].update_one(
+            {"id": tid, "reconciled_session_id": session_id},
+            {"$unset": {"reconciled_at": "", "reconciled_session_id": "", "reconciled_row_id": ""},
+             "$set": {"updated_at": _now()}},
+        )
+        if result.modified_count:
+            reversed_count += 1
+    return reversed_count
 
 
 async def get_match_candidates(session_id: str, row_id: str) -> list[dict]:
