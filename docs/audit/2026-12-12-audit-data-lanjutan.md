@@ -20,6 +20,13 @@
 > ✔. Belum: P1-7 (G1 = 0), P1-15 (middleware idempotensi umum), P1-16 (lingkup di lapisan data), P1-18 (ADR, G5–G15),
 > P1-19 (dependensi). Langkah deploy: `docs/DEPLOY.md` §4d, §5b. Aturan pajak yang belum bersumber resmi ditandai
 > **perlu verifikasi konsultan** di kode dan dokumen.
+>
+> **P1 gelombang 2 (12 Desember 2026, cabang yang sama).** P1-7 transisi status atomik (G1 52 → 0, G11 116 → 0) ✔ ·
+> P1-10 validasi Pydantic body route uang (25 route, G9 223 → 200) + tanggal WIB di frontend ✔ · P1-11 ledger persetujuan &
+> hapus data subjek (KP-23) ✔ · P1-15 middleware `Idempotency-Key` untuk 94 route uang ✔ · P1-16 lingkup outlet di lapisan
+> data, modul tingkat Group (G3 35 → 0, G8 334 → 333) ✔ · P1-18 ADR 0001–0011, gerbang G5–G15, batas ukuran PR ✔ ·
+> P1-19 dependensi dikunci dengan hash + job audit `deps` ✔. Verifikasi pajak ke sumber resmi
+> (`docs/tax/VERIFIKASI_PAJAK_2026-12.md`): 15 sesuai, 5 diperbaiki, 9 belum pasti. Langkah deploy: `docs/DEPLOY.md` §4e.
 
 Kode yang diaudit: HEAD `e89753d` (12 Desember 2026). Laporan ini menggabungkan putaran 1 ([2026-12-12-audit-data.md](2026-12-12-audit-data.md)),
 enam jalur putaran 2 (R1–R6), dua verifikasi adversarial (V1, V2), dan pemeriksaan ulang kode oleh penyusun konsolidasi.
