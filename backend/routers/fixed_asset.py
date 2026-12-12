@@ -22,7 +22,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Query
 
 from core.exceptions import ok_envelope, AuroraException
-from core.security import current_user, require_perm, resolve_outlet_filter
+from core.security import current_user, enforce_outlet_scope, load_scoped, require_perm, resolve_outlet_filter
 from services import fixed_asset_service
 from models.fixed_asset import ASSET_CATEGORIES, DEP_METHODS
 
@@ -102,12 +102,18 @@ async def create_asset(
 
 # ── Asset-level endpoints (dynamic — keep after static routes) ─────────────────────────
 
+async def _asset_in_scope(asset_id: str, user: dict) -> None:
+    """S-09: aset toko di luar lingkup → 404 (aset tanpa toko = tingkat Group). Hanya cek lingkup (area W1)."""
+    await load_scoped("fixed_assets", asset_id, user, label="Aset")
+
+
 @router.get("/{asset_id}")
 async def get_asset(
     asset_id: str,
     user: dict = Depends(require_perm("finance.asset.read")),
 ):
     """Get asset detail."""
+    await _asset_in_scope(asset_id, user)
     asset = await fixed_asset_service.get_asset(asset_id)
     if not asset:
         raise AuroraException('Asset not found', code='ASSET_NOT_FOUND', field='asset_id')
@@ -121,6 +127,9 @@ async def update_asset(
     user: dict = Depends(require_perm("finance.asset.update")),
 ):
     """Update asset metadata (name, location, outlet, notes)."""
+    await _asset_in_scope(asset_id, user)
+    if payload.get("outlet_id"):
+        enforce_outlet_scope(user, payload["outlet_id"])
     asset = await fixed_asset_service.update_asset(asset_id, payload, user_id=user["id"])
     if not asset:
         raise AuroraException('Asset not found', code='ASSET_NOT_FOUND', field='asset_id')
@@ -133,6 +142,7 @@ async def delete_asset(
     user: dict = Depends(require_perm("finance.asset.delete")),
 ):
     """Soft delete asset."""
+    await _asset_in_scope(asset_id, user)
     await fixed_asset_service.delete_asset(asset_id)
     return ok_envelope({"message": "Asset deleted"})
 
@@ -144,6 +154,7 @@ async def get_depreciation_schedule(
     user: dict = Depends(require_perm("finance.asset.read")),
 ):
     """Get depreciation schedule for asset."""
+    await _asset_in_scope(asset_id, user)
     asset = await fixed_asset_service.get_asset(asset_id)
     if not asset:
         raise AuroraException('Asset not found', code='ASSET_NOT_FOUND', field='asset_id')
@@ -165,6 +176,7 @@ async def post_depreciation_single(
     period = payload.get("period")
     if not period:
         raise AuroraException('Period is required', code='MISSING_PERIOD', field='period')
+    await _asset_in_scope(asset_id, user)
     asset = await fixed_asset_service.get_asset(asset_id)
     if not asset:
         raise AuroraException('Asset not found', code='ASSET_NOT_FOUND', field='asset_id')
@@ -189,6 +201,7 @@ async def dispose_asset(
       disposal_proceeds (or disposal_amount): float (proceeds from sale, 0 if scrapped)
       notes: str
     """
+    await _asset_in_scope(asset_id, user)
     proceeds = float(
         payload.get("disposal_proceeds", payload.get("disposal_amount", 0)) or 0
     )
@@ -217,6 +230,7 @@ async def revalue_asset(
       new_fair_value (or new_cost): float
       notes: str
     """
+    await _asset_in_scope(asset_id, user)
     new_value = float(
         payload.get("new_fair_value", payload.get("new_cost", 0)) or 0
     )

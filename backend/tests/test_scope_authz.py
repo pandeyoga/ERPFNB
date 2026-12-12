@@ -360,3 +360,33 @@ def test_pr_export_and_ai_reconcile_are_scoped(db, app):
         assert tr["rows"] and {r["dari"] for r in tr["rows"]} == {"Toko A"}
         assert len((await reconcile.petty_cash(owner))["rows"]) == 2           # Group tetap melihat semua
     run(go())
+
+
+# ── S-09: aset tetap (cek lingkup di router; logika aset = area W1) ──────────────────────────────────────────────
+def test_fixed_asset_by_id_hides_other_outlets(db, app):
+    """S-09: GET/PUT/DELETE/schedule/revalue aset dulu membuka & mengubah aset toko lain bagi staf keuangan toko A."""
+    from services import fixed_asset_service
+
+    async def go():
+        ids = await _setup(db, app)
+        await db.roles.insert_one({"id": "r-aset", "code": "ASET_TOKO", "name": "Aset Toko", "deleted_at": None,
+                                   "permissions": ["finance.asset.read", "finance.asset.update", "finance.asset.delete",
+                                                   "finance.asset.revalue"]})
+        await db.users.update_one({"id": "kas_a"}, {"$push": {"role_ids": "r-aset"}})
+        a = {k: (await fixed_asset_service.create_asset(
+            {"name": f"Oven {k}", "purchase_date": "2026-01-10", "purchase_cost": 12_000_000, "category": "MACH",
+             "outlet_id": ids[k]}, user_id=ids["owner"]))["id"] for k in ("A", "B")}
+        h = _h("kas_a")
+        async with _client(app) as c:
+            assert (await c.get(f"/api/assets/{a['A']}", headers=h)).status_code == 200
+            assert (await c.get(f"/api/assets/{a['B']}", headers=h)).status_code == 404
+            assert (await c.get(f"/api/assets/{a['B']}/schedule", headers=h)).status_code == 404
+            assert (await c.put(f"/api/assets/{a['B']}", json={"name": "Dibajak"}, headers=h)).status_code == 404
+            assert (await c.put(f"/api/assets/{a['A']}", json={"outlet_id": ids["B"]}, headers=h)).status_code == 403
+            r = await c.post(f"/api/assets/{a['B']}/revalue", json={"revaluation_date": "2026-12-01",
+                                                                    "new_fair_value": 1}, headers=h)
+            assert r.status_code == 404, r.text
+            assert (await c.delete(f"/api/assets/{a['B']}", headers=h)).status_code == 404
+        b = await db.fixed_assets.find_one({"id": a["B"]})
+        assert b["name"] == "Oven B" and b["deleted_at"] is None
+    run(go())
