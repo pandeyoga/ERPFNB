@@ -352,7 +352,8 @@ pernah ditimpa — lalu memverifikasi hasilnya dengan `backend/scripts/restore_d
 1. log `mongorestore`: 0 dokumen gagal, dan **jumlah dokumen per koleksi** di arsip = jumlah di database hasil pulih
    (arsip aplikasi `.tar.gz`: dibandingkan dengan `manifest.json`);
 2. pembanding database aktif: koleksi yang berisi di DB aktif tetapi kosong di hasil pulih → peringatan;
-3. **jurnal posted seimbang** (tiap jurnal Dr = Cr, toleransi 0,01) dan total Dr = Cr;
+3. **jurnal posted seimbang** (tiap jurnal Dr = Cr dengan toleransi 0,01 dan ≥ 2 baris — kontrol yang sama dengan invarian
+   data harian);
 4. ada pengguna aktif (bisa login);
 5. ringkasan `schema_diagnose` (§5a; kunci kembar, referensi yatim, tipe campur) → peringatan.
 

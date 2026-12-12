@@ -10,7 +10,7 @@ aktif: `restore` hanya mengisi database baru yang kosong, `verify` hanya membaca
 `verify` memeriksa (lihat `services.backup_service.verify_database`):
   1. log mongorestore: 0 dokumen gagal; jumlah dokumen per koleksi di arsip = jumlah di database hasil pulih;
   2. pembanding database aktif (`--compare-db`): koleksi yang berisi di DB aktif tetapi kosong di hasil pulih → peringatan;
-  3. jurnal posted seimbang & total Dr = Cr;  4. ada pengguna aktif;
+  3. jurnal posted seimbang & ≥ 2 baris (`_finance.balances.unbalanced_journals`);  4. ada pengguna aktif;
   5. ringkasan `schema_diagnose` (baca-saja; kunci kembar, referensi yatim, tipe campur) → peringatan.
 Laporan hanya berisi nama koleksi & angka (tanpa isi dokumen). Exit: 0 lulus · 1 gagal · 2 galat koneksi/argumen.
 """

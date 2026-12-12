@@ -77,7 +77,7 @@ def test_pulih_ke_db_baru_lulus_verifikasi_dan_db_aktif_tak_tersentuh(env):
         by = {c["id"]: c for c in rep["checks"]}
         assert by["counts"]["status"] == by["journal_balance"]["status"] == by["users"]["status"] == "ok"
         assert by["reference"]["status"] == "ok"
-        assert rep["je"]["journals"] == 3 and rep["je"]["difference"] == 0
+        assert rep["je"]["journals"] == 3 and rep["je"]["unbalanced"] == 0 and rep["je"]["diff_total"] == 0
         after = {n: await live[n].count_documents({}) for n in await live.list_collection_names()}
         assert {k: v for k, v in after.items() if k in before} == {k: v for k, v in before.items()}
         assert "LULUS" in rd.render(rep)
