@@ -505,6 +505,7 @@ async def _post_payment_je_and_finish(db, doc, pay_id, payment_date, payment_ref
             gl_withholding_id=wh_coa_id,
             journal_entry_id=None,
             created_by=user["id"],
+            wh_date=payment_date, source_no=doc.get("doc_no"),
         ))
         try:
             je = await journal_service.post_for_withholding_payment(

@@ -14,7 +14,7 @@ const TABS = [
 ];
 
 const PPH_LABELS = {
-  ppn:   { full: "PPN (Pajak Pertambahan Nilai)",         law: "Perpu 2/2024 — efektif 2025" },
+  ppn:   { full: "PPN (Pajak Pertambahan Nilai)",         law: "UU HPP Pasal 7 · PMK 131/2024" },
   pph21: { full: "PPh Pasal 21 (Karyawan)",               law: "UU HPP No. 7/2021" },
   pph23: { full: "PPh Pasal 23 (Jasa/Royalti)",           law: "UU PPh" },
   pph42: { full: "PPh Pasal 4 Ayat 2 (Final)",            law: "UU PPh" },

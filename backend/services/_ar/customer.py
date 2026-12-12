@@ -9,6 +9,7 @@ from core.db import get_db, serialize
 from models.ar import make_ar_customer
 
 logger = logging.getLogger("aurora.ar")
+_TAX_ID_FIELDS = ("nik", "passport", "nitku")
 
 
 async def create_customer(payload: dict, *, user_id: str) -> dict:
@@ -28,6 +29,8 @@ async def create_customer(payload: dict, *, user_id: str) -> dict:
         notes=payload.get("notes"),
         created_by=user_id,
     )
+    # P1-1 (L-14): identitas Faktur Pajak bila pelanggan tanpa NPWP (NIK/paspor) + NITKU cabang
+    doc.update({k: payload.get(k) for k in _TAX_ID_FIELDS if payload.get(k)})
     await db.ar_customers.insert_one(doc)
     return serialize(doc)
 
@@ -40,7 +43,8 @@ async def list_customers() -> list[dict]:
 
 async def update_customer(customer_id: str, payload: dict, *, user_id: str) -> Optional[dict]:
     db = get_db()
-    allowed = ["name", "channel", "npwp", "address", "contact_person", "phone", "email", "credit_terms_days", "notes"]
+    allowed = ["name", "channel", "npwp", "address", "contact_person", "phone", "email", "credit_terms_days", "notes",
+               *_TAX_ID_FIELDS]
     upd = {k: v for k, v in payload.items() if k in allowed}
     upd["updated_at"] = datetime.now(timezone.utc).isoformat()
     await db.ar_customers.update_one({"id": customer_id}, {"$set": upd})

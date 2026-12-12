@@ -612,6 +612,14 @@ case("E-74", bad=[("journal_entries", [je([{"coa_id": "a", "coa_code": None, "dr
      clean=[("journal_entries", [je([{"coa_id": "a", "coa_code": "1101", "dr": 1, "cr": 0}])])], expect_bad={"jumlah": 1})
 case("E-19", bad=[("ar_invoices", [D(status="sent", tax_amount=120000, customer_npwp=None), D(status="draft", tax_amount=500), D(status="sent", tax_amount=0)]), ("efaktur_export_jobs", [D()])],
      clean=[("ar_invoices", [D(status="sent", tax_amount=0)])], expect_bad={"jumlah": 1, "nominal": 120000.0})
+# P1-1 (L-14): bentuk data kode baru — invoice ber-PPN terbit + satu dokumen tax_invoices → bersih; tanpa dokumen → temuan
+_INV_FK = D(status="sent", tax_amount=110000, customer_npwp="0012345678901000")
+case("E-19", label="tax_invoices",
+     bad=[("ar_invoices", [_INV_FK, D(status="sent", tax_amount=1320000, customer_npwp=None, customer_nik=None)]),
+          ("tax_invoices", [D(source_type="ar_invoice", source_id=_INV_FK["id"], status="exported")])],
+     clean=[("ar_invoices", [_INV_FK]), ("tax_invoices", [D(source_type="ar_invoice", source_id=_INV_FK["id"], status="draft")])],
+     expect_bad={"jumlah": 1, "nominal": 1320000.0},
+     extra=lambda r: [("E-19 tanpa faktur & tanpa identitas 1", r["rincian"]["tanpa_faktur_dan_tanpa_identitas_pembeli"] == 1)])
 case("E-17", bad=[("overtime_requests", [D(status="approved", hours=2, outlet_id="o1"), D(status="approved", hours=3, outlet_id=None), D(status="submitted", hours=1)])],
      clean=[("overtime_requests", [D(status="submitted", hours=1)])], expect_bad={"jumlah": 2},
      extra=lambda r: [("E-17 jam disetujui 5", r["rincian"]["per_status"]["approved"]["jam"] == 5.0)])
@@ -621,6 +629,14 @@ case("E-40", bad=[("payment_requests", [D(gl_debit_id=None, payee_type="vendor",
 case("E-41", bad=[("ar_invoices", [D(status="sent", lines=[{"dpp": 1000000, "ppn_rate": 0.12, "ppn": 120000}, {"dpp": 1000, "ppn_rate": 0.11, "ppn": 110}]),
                                    D(status="draft", lines=[{"dpp": 1, "ppn_rate": 0.12, "ppn": 5}])])],
      clean=[("ar_invoices", [D(status="sent", lines=[{"dpp": 1000, "ppn_rate": 0.11, "ppn": 110}])])], expect_bad={"jumlah": 1, "nominal": 10000.0})
+# P1-1 (L-13): baris kode baru menyimpan dpp_method (11/12 → PPN 110.000 untuk 1 jt) → bersih
+case("E-41", label="dpp_method",
+     bad=[("ar_invoices", [D(status="sent", lines=[{"dpp": 1000000, "ppn_rate": 0.12, "ppn": 120000},
+                                                   {"dpp": 1000000, "ppn_rate": 0.12, "dpp_method": "nilai_lain_11_12", "ppn": 110000}])])],
+     clean=[("ar_invoices", [D(status="sent", lines=[{"dpp": 1000000, "ppn_rate": 0.12, "dpp_method": "nilai_lain_11_12",
+                                                      "dpp_nilai_lain": 916667, "ppn": 110000},
+                                                     {"dpp": 1000000, "ppn_rate": 0.12, "dpp_method": "harga_jual", "ppn": 120000}])])],
+     expect_bad={"jumlah": 1, "nominal": 10000.0})
 case("E-71", bad=[("ar_invoices", [D(status="draft", invoice_no="INV-1", created_at="2020-01-01T00:00:00+00:00", je_id=None, total_amount=500),
                                    D(status="draft", invoice_no="INV-2", created_at="2020-01-01T00:00:00+00:00", je_id="je", total_amount=500),
                                    D(status="draft", invoice_no="INV-3", created_at=iso(0, "+00:00").replace("2026", "2999"), je_id=None, total_amount=500),

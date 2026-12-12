@@ -1612,24 +1612,47 @@ def q_e74(c: Ctx) -> R:
     return R(jumlah=n, nominal=None, catatan="Jurnal yang punya ≥1 baris dengan coa_code null/hilang (pelaporan per kode harus lewat coa_id).")
 
 
-@query("E-19", "Paparan e-Faktur/e-Bupot: invoice AR ber-PPN, job ekspor, withholding", asal=["A1-08", "A1-22"],
-       koleksi=["ar_invoices", "efaktur_export_jobs", "ebupot_export_jobs", "withholding_transactions"], biaya="scan ar_invoices (kecil)")
+@query("E-19", "Invoice AR ber-PPN terbit tanpa dokumen Faktur Pajak (tax_invoices) — e-Faktur/e-Bupot", asal=["A1-08", "A1-22"],
+       koleksi=["ar_invoices", "tax_invoices", "efaktur_export_jobs", "ebupot_export_jobs", "withholding_transactions"],
+       biaya="scan ar_invoices + $lookup tax_invoices (kecil)")
 def q_e19(c: Ctx) -> R:
+    """P1-1 (L-14): sejak perbaikan, invoice ber-PPN yang terbit saat entitas PKP SELALU punya satu dokumen tax_invoices
+    (identitas pembeli divalidasi sebelum terbit). Yang tidak punya = data lama / sebelum Profil Pajak diatur."""
     if not c.has("ar_invoices"):
         return R(status="tidak_berlaku", catatan="ar_invoices tidak ada")
-    r = c.agg("ar_invoices", [{"$match": {"deleted_at": None, "status": {"$nin": ["draft", "cancelled", "void"]},
-                                          "$expr": {"$gt": [NUM("tax_amount"), 0]}}},
-                              {"$group": {"_id": None, "n": {"$sum": 1}, "ppn": {"$sum": NUM("tax_amount")},
-                                          "tanpa_npwp": {"$sum": {"$cond": [{"$in": [{"$type": "$customer_npwp"}, ["missing", "null"]]}, 1, 0]}}}}])
-    r = r[0] if r else {"n": 0, "ppn": 0, "tanpa_npwp": 0}
+    base = [{"$match": {"deleted_at": None, "status": {"$nin": ["draft", "cancelled", "void"]},
+                        "$expr": {"$gt": [NUM("tax_amount"), 0]}}}]
+    no_id = {"$cond": [{"$and": [{"$in": [{"$ifNull": ["$customer_npwp", ""]}, [""]]},
+                                 {"$in": [{"$ifNull": ["$customer_nik", ""]}, [""]]},
+                                 {"$in": [{"$ifNull": ["$customer_passport", ""]}, [""]]}]}, 1, 0]}
+    grp = {"$group": {"_id": None, "n": {"$sum": 1}, "ppn": {"$sum": NUM("tax_amount")}, "tanpa_identitas": {"$sum": no_id}}}
+    if c.has("tax_invoices"):
+        pipe = base + [{"$lookup": {"from": "tax_invoices", "localField": "id", "foreignField": "source_id", "as": "fk"}},
+                       {"$match": {"fk.0": {"$exists": False}}}, grp]
+    else:
+        pipe = base + [grp]
+    r = c.agg("ar_invoices", pipe)
+    r = r[0] if r else {"n": 0, "ppn": 0, "tanpa_identitas": 0}
+    semua = c.agg("ar_invoices", base + [{"$group": {"_id": None, "n": {"$sum": 1}}}])
+    ti = c.agg("tax_invoices", [{"$group": {"_id": {"$ifNull": ["$status", "(kosong)"]}, "n": {"$sum": 1}}}]) \
+        if c.has("tax_invoices") else []
     ef = c.est("efaktur_export_jobs") if c.has("efaktur_export_jobs") else 0
     eb = c.est("ebupot_export_jobs") if c.has("ebupot_export_jobs") else 0
-    wt = c.agg("withholding_transactions", [{"$group": {"_id": {"$ifNull": ["$wh_type", "(kosong)"]}, "n": {"$sum": 1}, "nom": {"$sum": NUM("wh_amount")}}}]) \
+    wt = c.agg("withholding_transactions", [{"$match": {"deleted_at": None}}, {"$group": {
+        "_id": {"$ifNull": ["$wh_type", "(kosong)"]}, "n": {"$sum": 1}, "nom": {"$sum": NUM("wh_amount")},
+        "tanpa_rujukan_bupot": {"$sum": {"$cond": [{"$in": [{"$ifNull": ["$bupot_ref", ""]}, [""]]}, 1, 0]}}}}]) \
         if c.has("withholding_transactions") else []
     return R(jumlah=int(r["n"]), nominal=r2(r["ppn"]),
-             catatan="Jumlah/nominal = invoice AR ber-PPN (tidak ikut ekspor e-Faktur menurut A1-08) & total PPN-nya. Perlu konsultan pajak.",
-             rincian={"invoice_ppn_tanpa_npwp_pelanggan": int(r["tanpa_npwp"]), "efaktur_export_jobs": ef, "ebupot_export_jobs": eb,
-                      "withholding_per_jenis": {str(x["_id"]): {"n": int(x["n"]), "nominal": r2(x["nom"])} for x in wt}})
+             catatan="Jumlah/nominal = invoice AR ber-PPN terbit TANPA dokumen Faktur Pajak (tax_invoices) & PPN-nya — tidak "
+                     "akan masuk berkas e-Faktur Coretax. Ekspor e-Faktur masa tsb membuatkan dokumennya bila identitas pembeli "
+                     "lengkap; invoice lama tanpa ketentuan PPN (E-41) perlu koreksi. Perlu konsultan pajak.",
+             rincian={"invoice_ppn_terbit": int(semua[0]["n"]) if semua else 0,
+                      "tanpa_faktur_dan_tanpa_identitas_pembeli": int(r["tanpa_identitas"]),
+                      "tax_invoices_per_status": {str(x["_id"]): int(x["n"]) for x in ti},
+                      "efaktur_export_jobs": ef, "ebupot_export_jobs": eb,
+                      "withholding_per_jenis": {str(x["_id"]): {"n": int(x["n"]), "nominal": r2(x["nom"]),
+                                                                "tanpa_rujukan_bupot": int(x["tanpa_rujukan_bupot"])}
+                                                for x in wt}})
 
 
 @query("E-40", "payment_requests: dua skema dokumen (tanpa gl_debit_id / payee_type / request_date)", asal=["A1-24"],
@@ -1648,19 +1671,27 @@ def q_e40(c: Ctx) -> R:
                      "pada dokumen tanpa gl_debit_id. Nominal = Σ amount dokumen itu.", rincian={"field_kosong": out})
 
 
-@query("E-41", "Paparan PPN 12% × DPP penuh (bukan DPP nilai lain 11/12) pada invoice AR", asal=["A1-25", "R4-26"], koleksi=["ar_invoices"],
-       biaya="scan ar_invoices + $unwind lines (kecil)")
+@query("E-41", "PPN 12% × DPP penuh tanpa metode DPP (bukan DPP nilai lain 11/12) pada invoice AR", asal=["A1-25", "R4-26"],
+       koleksi=["ar_invoices"], biaya="scan ar_invoices + $unwind lines (kecil)")
 def q_e41(c: Ctx) -> R:
+    """P1-1 (L-13): baris ber-PPN dari kode yang sudah diperbaiki selalu menyimpan `dpp_method` (nilai_lain_11_12 atau
+    harga_jual yang dipilih di Profil Pajak). Tarif 12 % tanpa `dpp_method` = hitungan lama 12 % × harga penuh."""
     if not c.has("ar_invoices"):
         return R(status="tidak_berlaku", catatan="ar_invoices tidak ada")
-    r = c.agg("ar_invoices", [{"$match": {"deleted_at": None, "status": {"$nin": ["draft", "cancelled", "void"]}}}, {"$unwind": "$lines"},
-                              {"$match": {"lines.ppn_rate": {"$gte": 0.119, "$lte": 0.121}}},
-                              {"$group": {"_id": None, "baris": {"$sum": 1}, "ppn": {"$sum": NUM("lines.ppn")}, "dpp": {"$sum": NUM("lines.dpp")}}}])
+    base = [{"$match": {"deleted_at": None, "status": {"$nin": ["draft", "cancelled", "void"]}}}, {"$unwind": "$lines"},
+            {"$match": {"lines.ppn_rate": {"$gte": 0.119, "$lte": 0.121}}}]
+    r = c.agg("ar_invoices", base + [{"$match": {"lines.dpp_method": {"$in": [None, ""]}}},
+                                     {"$group": {"_id": None, "baris": {"$sum": 1}, "ppn": {"$sum": NUM("lines.ppn")},
+                                                 "dpp": {"$sum": NUM("lines.dpp")}}}])
     r = r[0] if r else {"baris": 0, "ppn": 0, "dpp": 0}
+    per_metode = c.agg("ar_invoices", base + [{"$group": {"_id": {"$ifNull": ["$lines.dpp_method", "(tanpa metode)"]},
+                                                          "baris": {"$sum": 1}}}])
     return R(jumlah=int(r["baris"]), nominal=r2(float(r["ppn"]) / 12.0),
-             catatan="Jumlah = baris invoice ber-tarif PPN 12%. Nominal = PERKIRAAN selisih bila dasar pengenaan 11/12 DPP (PPN × 1/12). "
-                     "Berlaku-tidaknya DPP nilai lain bergantung jenis barang/jasa & status PKP — PERLU KONSULTAN PAJAK; angka ini hanya paparan.",
-             rincian={"dpp_total": r2(r["dpp"]), "ppn_total": r2(r["ppn"])})
+             catatan="Jumlah = baris invoice ber-tarif PPN 12% yang dihitung TANPA metode DPP (12% × harga penuh, kode lama). "
+                     "Nominal = PERKIRAAN kelebihan PPN bila seharusnya DPP nilai lain 11/12 (PPN × 1/12). Baris "
+                     "`harga_jual` (barang mewah, pilihan Profil Pajak) tidak dihitung — lihat rincian. PERLU KONSULTAN PAJAK.",
+             rincian={"dpp_total": r2(r["dpp"]), "ppn_total": r2(r["ppn"]),
+                      "baris_12_per_metode_dpp": {str(x["_id"]): int(x["baris"]) for x in per_metode}})
 
 
 @query("E-71", "Invoice AR draft yang menggantung (nomor sudah terpakai, jurnal tak pernah terbentuk)", asal=["B-15"], koleksi=["ar_invoices"],
