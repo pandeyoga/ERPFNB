@@ -266,6 +266,36 @@ perlu dicek sekali setelah `install.sh`/`docker compose up -d --build`:
    outlet aktif (atau `*`). Outlet baru → tambahkan ke daftar pengguna grup, kalau tidak dokumen tanpa outlet/toko baru
    tidak terlihat olehnya.
 
+## 4d. Update dengan perbaikan audit data P1 gelombang 1
+
+Semua migrasi berjalan otomatis & idempoten saat backend start. Setelah update, cek sekali:
+
+1. **Semua pengguna login ulang satu kali** — token akses kini 15 menit (`JWT_ACCESS_MINUTES`) dengan refresh otomatis;
+   logout, ganti/reset password, dan menonaktifkan pengguna mencabut semua sesinya.
+2. **Kunci enkripsi wajib ada** — bila database berisi rahasia terenkripsi tetapi `SECRETS_ENCRYPTION_KEY` / volume
+   `secrets` (`.app_secret`) hilang, backend **menolak start** (dulu diam-diam membuat kunci baru dan rahasia lama hilang).
+   Simpan salinan kunci itu terpisah dari backup (§5).
+3. **Profil Pajak** — Finance › Tax & Compliance › PPN: pilih PKP atau non-PKP (+ NPWP/NITKU bila PKP). Sebelum diisi,
+   e-Faktur ditolak 409 `TAX_PROFILE_MISSING`; entitas non-PKP tidak bisa memungut PPN di invoice. Format Coretax, kode,
+   dan pembulatan **perlu diverifikasi konsultan pajak** sebelum dipakai lapor.
+4. **DP reservasi** dicatat sebagai kewajiban (akun 2170 `customer_deposit`, dibuat otomatis). Pastikan metode bayar
+   `DPRSV` (tipe deposit) ada di Master › Metode Bayar.
+5. **Persediaan** — buku persediaan dimigrasi ke valuasi rata-rata bergerak (`inventory_cost_balances`) dan kosakata
+   `movement_type` baru; selisih nilai lama terlihat di `backend/scripts/audit_impact.py` (E-21).
+6. **Periode** — bulan tak terdaftar yang lebih lama dari periode tertutup terakhir otomatis dianggap tertutup; tutup
+   buku harus berurutan; buka ulang hanya periode tertutup terakhir (dengan alasan).
+7. **Pengadaan** — GR ke Payment memeriksa kecocokan PO–GR–invoice (toleransi `PROCUREMENT_MATCH_TOLERANCE_PCT`,
+   default 2 % + Rp 100); selisih perlu disetujui (izin `procurement.gr.match_approve`). GR yang belum dibayar bisa
+   dibatalkan (`procurement.gr.reverse`).
+8. **Index unik baru** (impor, struk penjualan, karyawan, kode voucher/referral, faktur pajak): duplikat lama tidak
+   menggagalkan start, tetapi `/api/health` kini melapor `"status": "degraded"` + daftar index → bereskan lalu restart.
+9. **Job baru** (jalan sendiri): `outbox_dispatch` (tiap menit), penyapu klaim macet (tiap 10 menit, ambang
+   `CLAIM_SWEEP_STALE_MINUTES`=15), `data_invariants` (harian 04:40 WIB, alarm ke peran `ALERT_FINANCE_ROLES`,
+   default FINANCE_MANAGER), latihan pulih backup triwulanan (§5b).
+10. **IP klien** — `X-Forwarded-For` kini hanya dipercaya bila koneksi langsung ke backend datang dari jaringan privat
+    (bawaan `TRUSTED_PROXY_CIDRS` = 10/8, 172.16/12, 192.168/16 — Caddy di Docker sudah tercakup). Backend dijalankan
+    tanpa Docker di belakang proxy host → `TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128`. `TRUSTED_PROXY_HOPS` tetap berlaku.
+
 ## 5. Backup
 
 `install.sh` memasang backup harian `fnb-erp-backup` (cron 02:30, log `/var/log/fnb-erp-backup.log`) ke
