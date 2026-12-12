@@ -1,11 +1,12 @@
-"""Gerbang ratchet audit data (T2): metrik statis G1..G4 tidak boleh NAIK dibanding backend/tests/audit_gates_baseline.json.
+"""Gerbang ratchet audit data (T2): metrik statis G1..G15 tidak boleh NAIK dibanding backend/tests/audit_gates_baseline.json.
 
 Skrip: scripts/audit_data/gates.py (`--list G1` untuk daftar situs, `--update-baseline` setelah angka TURUN).
-Offline, deterministik, beberapa detik.
+Offline, deterministik, beberapa detik. Detektor G5–G15 diuji terpisah di tests/test_p1_gates_g5_g15.py.
 """
 import importlib.util
 import os
 import textwrap
+import time
 
 import pytest
 
@@ -20,12 +21,29 @@ def gates():
     return mod
 
 
+_SEMUA = [f"G{i}" for i in range(1, 16)]
+_DURASI: dict = {}
+
+
 @pytest.fixture(scope="module")
 def hasil(gates):
-    return gates.compute()
+    t0 = time.monotonic()
+    res = gates.compute()
+    _DURASI["compute"] = time.monotonic() - t0
+    return res
 
 
-@pytest.mark.parametrize("gate", ["G1", "G2", "G3", "G4"])
+def test_daftar_gerbang_lengkap(gates):
+    assert list(gates.GATES) == _SEMUA
+    assert set(gates.load_baseline()) == set(_SEMUA), "baseline harus memuat G1..G15 (jalankan --update-baseline)"
+
+
+def test_gerbang_cepat(hasil):
+    """Gerbang dijalankan di CI & lokal tiap commit: harus cepat (target < 10 dtk; batas longgar untuk mesin CI)."""
+    assert _DURASI["compute"] < 30, f"gates.compute() {_DURASI['compute']:.1f} dtk"
+
+
+@pytest.mark.parametrize("gate", _SEMUA)
 def test_gerbang_tidak_naik(gates, hasil, gate):
     base = gates.load_baseline()
     n, b = len(hasil[gate]), base[gate]
@@ -34,7 +52,7 @@ def test_gerbang_tidak_naik(gates, hasil, gate):
         f"`python3 scripts/audit_data/gates.py --list {gate}` (jangan menaikkan baseline tanpa keputusan tertulis).")
 
 
-@pytest.mark.parametrize("gate", ["G1", "G2", "G3", "G4"])
+@pytest.mark.parametrize("gate", _SEMUA)
 def test_baseline_tidak_basi(gates, hasil, gate):
     """Bila angka turun, baseline harus ikut diturunkan supaya perbaikan terkunci (ratchet)."""
     base = gates.load_baseline()
@@ -45,8 +63,13 @@ def test_baseline_tidak_basi(gates, hasil, gate):
 
 def test_compare_mendeteksi_kenaikan(gates):
     res = {k: ["x"] * 3 for k in gates.GATES}
-    naik, turun = gates.compare(res, {"G1": 2, "G2": 3, "G3": 4, "G4": 3})
+    base = {k: 3 for k in gates.GATES}
+    base.update({"G1": 2, "G3": 4})
+    naik, turun = gates.compare(res, base)
     assert len(naik) == 1 and naik[0].startswith("G1") and len(turun) == 1 and turun[0].startswith("G3")
+    del base["G15"]
+    naik, _ = gates.compare(res, base)
+    assert any(m.startswith("G15: tidak ada di baseline") for m in naik)
 
 
 def test_pemindai_mendeteksi_pola(gates, tmp_path, monkeypatch):
