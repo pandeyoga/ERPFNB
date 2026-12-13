@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from core.db import get_db
+from core.money import cents_to_float
 from core.exceptions import ValidationError
 
 logger = logging.getLogger("aurora.cashflow")
@@ -138,11 +139,11 @@ async def cashflow(*, period: str, dim_outlet: Optional[str] = None, scope=None)
     if line_match:
         opening_pipe.append({"$match": line_match})
     opening_pipe.append({
-        "$group": {"_id": None, "dr": {"$sum": "$lines.dr"}, "cr": {"$sum": "$lines.cr"}},
+        "$group": {"_id": None, "dr": {"$sum": "$lines.dr_sen"}, "cr": {"$sum": "$lines.cr_sen"}},   # P3/F1: Σ sen
     })
     opening = 0.0
     async for d in db.journal_entries.aggregate(opening_pipe):
-        opening = float(d.get("dr", 0)) - float(d.get("cr", 0))
+        opening = cents_to_float(d.get("dr", 0)) - cents_to_float(d.get("cr", 0))
 
     # Period JE lines touching cash
     match = {"deleted_at": None, "status": "posted",

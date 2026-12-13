@@ -714,7 +714,8 @@ def serialize(doc: Any) -> Any:
     """Recursively strip Mongo's _id and convert datetime to ISO.
 
     P2-1 (L-37): pymongo mengembalikan BSON Date sebagai datetime NAIF ber-UTC → ditulis dengan offset `+00:00`
-    (dulu tanpa offset: browser membacanya sebagai waktu lokal, tampilan bergeser 7 jam di WIB)."""
+    (dulu tanpa offset: browser membacanya sebagai waktu lokal, tampilan bergeser 7 jam di WIB).
+    P3/F1 (ADR-0012, RENCANA_INTEGER_SEN §6): `<field>_sen` & `_money_v` internal — tidak dikirim ke respons s.d. F8."""
     from datetime import datetime, timezone
     if doc is None:
         return None
@@ -723,7 +724,7 @@ def serialize(doc: Any) -> Any:
     if isinstance(doc, dict):
         out = {}
         for k, v in doc.items():
-            if k == "_id":
+            if k == "_id" or (isinstance(k, str) and (k.endswith("_sen") or k == "_money_v")):
                 continue
             out[k] = serialize(v)
         return out

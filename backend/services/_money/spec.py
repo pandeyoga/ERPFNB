@@ -1,0 +1,48 @@
+"""Spesifikasi field uang per koleksi yang sudah dikonversi ke integer sen (ADR-0012; rencana §2.1, §3).
+
+KONTRAK (dibaca gerbang G17/G18 dan mesin migrasi — nama & bentuk jangan diubah):
+- `MONEY_SPEC: dict[str, CollSpec]` — kunci = nama koleksi (`core/collections.py`).
+- `CollSpec.version`  — versi migrasi `money_sen.<koleksi>` (naikkan → backfill/repair dijalankan ulang sekali).
+- `CollSpec.scalars`  — field rupiah tingkat dokumen (`total_dr` → `total_dr_sen`).
+- `CollSpec.arrays`   — larik baris → field rupiah per baris, mis. `{"lines": ("dr", "cr")}` (`lines[].dr_sen`).
+- `CollSpec.zero_default` — field yang memang berawal 0: kosong/None dibaca 0 (bukan "tak terbaca"). Skalar ditulis
+  nama field (`accumulated_dep`), field larik ditulis `<larik>.<field>` (`lines.dr`). Field lain yang kosong dibiarkan
+  tanpa `_sen` (pembaca memakai cadangan `money.read_cents`); teks bebas/NaN = tak terbaca → migrasi gagal.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+MARK = "_money_v"     # tanda dokumen sudah dikonversi ke versi spesifikasi koleksinya
+
+
+@dataclass(frozen=True)
+class CollSpec:
+    version: int
+    scalars: tuple[str, ...]
+    arrays: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    zero_default: tuple[str, ...] = ()
+
+    def fields(self) -> list[str]:
+        """Semua path field rupiah: skalar lalu `<larik>.<field>`."""
+        return [*self.scalars, *(f"{a}.{f}" for a, fs in self.arrays.items() for f in fs)]
+
+
+# F1 — GL/jurnal & aset tetap (rencana §6). Fase berikut menambah koleksinya di sini. Ditulis sebagai literal
+# (argumen kata kunci) agar bisa dibaca statis oleh gerbang.
+MONEY_SPEC: dict[str, CollSpec] = {
+    "journal_entries": CollSpec(version=1, scalars=("total_dr", "total_cr"), arrays={"lines": ("dr", "cr")},
+                                zero_default=("lines.dr", "lines.cr")),
+    "recurring_journals": CollSpec(version=1, scalars=("amount",), arrays={"lines": ("dr", "cr")},
+                                   zero_default=("lines.dr", "lines.cr")),
+    "manual_journal_requests": CollSpec(version=1, scalars=("total",), arrays={"lines": ("dr", "cr")},
+                                        zero_default=("lines.dr", "lines.cr")),
+    "fixed_assets": CollSpec(version=1, scalars=("purchase_cost", "current_cost", "salvage_value", "accumulated_dep",
+                                                 "book_value"),
+                             zero_default=("salvage_value", "accumulated_dep")),
+}
+
+
+def mark(coll: str) -> dict:
+    """Fragmen dokumen untuk penulis koleksi sen: `{_money_v: versi}` (dokumen baru langsung bertanda)."""
+    return {MARK: MONEY_SPEC[coll].version}

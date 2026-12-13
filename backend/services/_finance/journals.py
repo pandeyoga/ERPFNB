@@ -11,6 +11,8 @@ from typing import Optional
 from core.audit import log as audit_log
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, NotFoundError, ValidationError
+from core.money import dual, read_cents
+from services._money.spec import mark as money_mark
 
 logger = logging.getLogger("aurora.finance")
 
@@ -200,7 +202,7 @@ async def prepare_manual_journal(payload: dict, *, user: dict, allow_control_acc
         coa = coa_map[ln["coa_id"]]
         cleaned_lines.append({
             "coa_id": ln["coa_id"], "coa_code": coa.get("code"), "coa_name": coa.get("name"),
-            "dr": dr / 100, "cr": cr / 100,
+            **dual("dr", dr), **dual("cr", cr),  # P3/F1: sen + cermin rupiah
             "memo": ln.get("memo", ""),
             # dimensi tetap terbawa (sebelumnya hilang → jurnal manual tidak muncul di Laba Rugi per toko/brand)
             "dim_outlet": ln.get("dim_outlet") or payload.get("outlet_id") or None,
@@ -253,7 +255,8 @@ async def post_manual_journal(payload: dict, *, user: dict, source_key: Optional
         "id": str(uuid.uuid4()), "entry_date": entry_date, "period": period,
         "description": payload.get("description", ""), "source_type": "manual",
         "source_id": source_key or None, "outlet_id": payload.get("outlet_id"),
-        "lines": cleaned_lines, "total_dr": prep["dr_sen"] / 100, "total_cr": prep["cr_sen"] / 100,
+        "lines": cleaned_lines, **dual("total_dr", prep["dr_sen"]), **dual("total_cr", prep["cr_sen"]),
+        **money_mark("journal_entries"),
         "status": "posted", "posted_at": now, "posted_by": user["id"], "created_at": now,
         "created_by": user["id"], "updated_at": now,
         "deleted_at": None, "reference": prep["reference"], "attachment_ids": attachment_ids,
@@ -335,9 +338,9 @@ async def reverse_journal(je_id: str, *, user: dict, reason: str = "", allow_sou
     entry_date = normalize_entry_date(entry_date) if entry_date else _biz_today()
     period = entry_date[:7]
     await assert_period_unlocked(period, action="reversal")
-    reversed_lines = []
-    for ln in original.get("lines", []):
-        reversed_lines.append({**ln, "dr": ln.get("cr", 0), "cr": ln.get("dr", 0), "memo": f"REVERSAL: {ln.get('memo', '')}"})
+    # P3/F1: sisi ditukar dalam sen (`read_cents`: field `_sen`, atau nilai lama bila belum dimigrasi)
+    reversed_lines = [{**ln, **dual("dr", read_cents(ln, "cr")), **dual("cr", read_cents(ln, "dr")),
+                       "memo": f"REVERSAL: {ln.get('memo', '')}"} for ln in original.get("lines", [])]
     from utils.number_series import next_doc_no
     rev_id = str(uuid.uuid4())
     # P1-7 (L-27/L-43): klaim `reversed` atomik SEBELUM pembalik dibuat — dua pembatalan bersamaan dulu sama-sama lolos
@@ -356,7 +359,8 @@ async def reverse_journal(je_id: str, *, user: dict, reason: str = "", allow_sou
         "id": rev_id, "je_number": je_no, "doc_no": je_no, "entry_date": entry_date, "period": period,
         "description": f"REVERSAL of {original.get('je_number', je_id)}: {reason}",
         "source_type": "reversal", "source_id": je_id, "outlet_id": original.get("outlet_id"),
-        "lines": reversed_lines, "total_dr": original.get("total_cr"), "total_cr": original.get("total_dr"),
+        "lines": reversed_lines, **dual("total_dr", sum(ln["dr_sen"] for ln in reversed_lines)),
+        **dual("total_cr", sum(ln["cr_sen"] for ln in reversed_lines)), **money_mark("journal_entries"),
         "status": "posted", "posted_at": datetime.now(timezone.utc).isoformat(),
         "posted_by": user["id"], "created_at": datetime.now(timezone.utc).isoformat(),
         "created_by": user["id"], "updated_at": datetime.now(timezone.utc).isoformat(), "deleted_at": None,

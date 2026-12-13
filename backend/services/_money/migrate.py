@@ -1,0 +1,282 @@
+"""Mesin migrasi uang → integer sen (ADR-0012; docs/money/RENCANA_INTEGER_SEN.md §3), dibangun di F1, dipakai F2–F6.
+
+`migrate_all()` dipanggil `server.lifespan` SEBELUM aplikasi melayani dan TIDAK dibungkus try/except-lanjut: tiap
+koleksi di `spec.MONEY_SPEC` dijalankan sebagai `run_migration("money_sen.<koleksi>", mode=ONCE, version=…)`
+(buku `schema_migrations`, kunci antar-proses). Galat → dicatat `failed` lalu dilempar → server tidak start.
+
+`backfill(coll, spec)`:
+- dokumen dipilih bila `_money_v ≠ versi` (urut `_id`, batch 500); sen = `money.legacy_to_cents(cermin)` (HALF_UP);
+  update bersyarat CAS `{_id, _money_v ≠ v, <field/larik lama = nilai yang dibaca>}` → `$set` semua `*_sen` + tanda.
+  Dokumen yang berubah di tengah jalan dilewati lalu dicoba ulang (maks. 3 putaran). Cermin rupiah TIDAK diubah.
+- nilai tak terbaca (teks bebas, NaN, bool) TIDAK menjadi 0: dihitung + contoh `id` (tanpa nilai), dokumen tidak
+  bertanda → migrasi gagal (fail-closed). Kosong → 0 hanya untuk `zero_default`; selain itu field dibiarkan tanpa `_sen`.
+- cek akhir sebelum `applied`: per dokumen & per field Σ `legacy_to_cents(cermin)` = Σ `*_sen`; 0 dokumen tanpa tanda;
+  `journal_entries`: tiap JE Σ `dr_sen` = Σ `cr_sen` (JE lama tak seimbang yang sudah diperiksa bagian keuangan boleh
+  dikecualikan eksplisit lewat env `MONEY_SEN_ACCEPT_UNBALANCED_JE=<id,id>` — tetap dilaporkan).
+- `repair=True`: semua dokumen (bertanda atau tidak) yang `*_sen`-nya ≠ cermin dihitung ulang dari cermin — dipakai
+  setelah rollback lalu maju lagi (versi spesifikasi dinaikkan menjalankan backfill penuh dengan hasil yang sama).
+- `preview()` (`python -m services._money.migrate --check`): uji kering baca-saja sebelum rilis; `mirror_report()`:
+  invarian harian `money_mirror` (`services/data_invariants.py`).
+"""
+from __future__ import annotations
+
+import logging
+import os
+from functools import partial
+from typing import Any, Optional
+
+from pymongo import UpdateOne
+
+from core.db import get_db
+from core.money import MoneyError, legacy_to_cents, sen_field
+from services._money.spec import MARK, MONEY_SPEC, CollSpec
+
+logger = logging.getLogger("aurora.money_migrate")
+
+BATCH = 500
+ROUNDS = 3
+SAMPLE = 10
+
+
+class MoneyMigrationError(RuntimeError):
+    """Backfill/verifikasi sen gagal — startup dihentikan (pesan tanpa nilai uang, hanya jumlah & contoh id)."""
+
+
+class _Unreadable(Exception):
+    def __init__(self, path: str):
+        super().__init__(path)
+        self.path = path
+
+
+def _cents(value: Any, path: str, spec: CollSpec) -> Optional[int]:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return 0 if path in spec.zero_default else None
+    try:
+        return legacy_to_cents(value)
+    except (MoneyError, TypeError, ValueError):
+        raise _Unreadable(path) from None
+
+
+def converted(doc: dict, spec: CollSpec) -> tuple[dict, dict[str, int]]:
+    """(`$set` sen untuk dokumen, {path: sen}) dari cermin rupiah dokumen. `_Unreadable` bila ada nilai tak terbaca."""
+    upd: dict = {}
+    vals: dict[str, int] = {}
+    for f in spec.scalars:
+        c = _cents(doc.get(f), f, spec)
+        if c is not None:
+            upd[sen_field(f)] = vals[f] = c
+    for arr, fs in spec.arrays.items():
+        rows = doc.get(arr)
+        if rows is None:
+            continue
+        if not isinstance(rows, list):
+            raise _Unreadable(arr)
+        for f in fs:
+            vals[f"{arr}.{f}"] = 0
+        new_rows = []
+        for row in rows:
+            if not isinstance(row, dict):
+                raise _Unreadable(arr)
+            row = dict(row)
+            for f in fs:
+                path = f"{arr}.{f}"
+                c = _cents(row.get(f), path, spec)
+                if c is not None:
+                    row[sen_field(f)] = c
+                    vals[path] = vals.get(path, 0) + c
+            new_rows.append(row)
+        upd[arr] = new_rows
+    return upd, vals
+
+
+def _stored(doc: dict, spec: CollSpec) -> dict[str, Optional[int]]:
+    """{path: Σ *_sen tersimpan} (None = field sen tidak ada)."""
+    out: dict[str, Optional[int]] = {f: doc.get(sen_field(f)) for f in spec.scalars}
+    for arr, fs in spec.arrays.items():
+        rows = doc.get(arr)
+        for f in fs:
+            vs = [r.get(sen_field(f)) for r in rows if isinstance(r, dict)] if isinstance(rows, list) else None
+            out[f"{arr}.{f}"] = None if vs is None or any(v is None for v in vs) else sum(vs)
+    return out
+
+
+def _cas_filter(doc: dict, spec: CollSpec, *, repair: bool) -> dict:
+    flt: dict = {"_id": doc["_id"], **{f: doc.get(f) for f in spec.scalars}, **{a: doc.get(a) for a in spec.arrays}}
+    if not repair:
+        flt[MARK] = {"$ne": spec.version}
+    return flt
+
+
+async def backfill(coll: str, spec: CollSpec, *, repair: bool = False) -> dict:
+    db = get_db()[coll]
+    proj = {"_id": 1, "id": 1, MARK: 1, **{f: 1 for f in spec.scalars}, **{a: 1 for a in spec.arrays},
+            **{sen_field(f): 1 for f in spec.scalars}}
+    unreadable: dict[Any, str] = {}
+    changed = 0
+    for _round in range(ROUNDS):
+        retry = 0
+        last = None
+        while True:
+            q: dict = {} if repair else {MARK: {"$ne": spec.version}}
+            if last is not None:
+                q["_id"] = {"$gt": last}
+            batch = await db.find(q, proj).sort("_id", 1).limit(BATCH).to_list(BATCH)
+            if not batch:
+                break
+            ops = []
+            for doc in batch:
+                last = doc["_id"]
+                if doc["_id"] in unreadable:
+                    continue
+                try:
+                    upd, vals = converted(doc, spec)
+                except _Unreadable as e:
+                    unreadable[doc["_id"]] = f"{doc.get('id') or doc['_id']} ({e.path})"
+                    continue
+                if repair and doc.get(MARK) == spec.version and _stored(doc, spec) == {
+                        p: vals.get(p) for p in spec.fields()}:
+                    continue
+                ops.append(UpdateOne(_cas_filter(doc, spec, repair=repair), {"$set": {**upd, MARK: spec.version}}))
+            if ops:                     # satu round-trip per batch; update bersyarat (CAS) per dokumen
+                res = await db.bulk_write(ops, ordered=False)
+                changed += res.modified_count
+                retry += len(ops) - res.matched_count      # dokumen berubah sejak dibaca → putaran berikut
+        if not retry:
+            break
+    report = await verify(coll, spec)
+    report.update({"changed": changed, "repair": repair})
+    if unreadable:
+        report["unreadable"] = len(unreadable)
+        report["unreadable_ids"] = list(unreadable.values())[:SAMPLE]
+    problems = [f"{k}={report[k]}" for k in ("unreadable", "unmarked", "mismatch", "unbalanced") if report.get(k)]
+    if problems:
+        ids = report.get("unreadable_ids") or report.get("mismatch_ids") or report.get("unbalanced_ids") or []
+        raise MoneyMigrationError(f"money_sen.{coll}: {', '.join(problems)} — contoh id: {', '.join(map(str, ids))}. "
+                                  "Perbaiki data (nilai harus angka rupiah) lalu jalankan ulang; lihat ADR-0012.")
+    logger.info("money_sen.%s: %s", coll, report)
+    return report
+
+
+async def verify(coll: str, spec: CollSpec) -> dict:
+    """Cek akhir: tanda versi, Σ cermin (sen) = Σ `*_sen` per field & per dokumen, JE seimbang dalam sen."""
+    db = get_db()[coll]
+    accepted = {x.strip() for x in os.environ.get("MONEY_SEN_ACCEPT_UNBALANCED_JE", "").split(",") if x.strip()}
+    legacy_sum: dict[str, int] = {p: 0 for p in spec.fields()}
+    sen_sum: dict[str, int] = {p: 0 for p in spec.fields()}
+    out: dict = {"scanned": 0, "unmarked": 0, "mismatch": 0, "unbalanced": 0}
+    mismatch_ids: list = []
+    unmarked_ids: list = []
+    unbalanced_ids: list = []
+    accepted_hit: list = []
+    async for doc in db.find({}, {"_id": 1, "id": 1, MARK: 1, **{f: 1 for f in spec.scalars},
+                                  **{sen_field(f): 1 for f in spec.scalars}, **{a: 1 for a in spec.arrays}}):
+        out["scanned"] += 1
+        if doc.get(MARK) != spec.version:
+            out["unmarked"] += 1
+            if len(unmarked_ids) < SAMPLE:
+                unmarked_ids.append(doc.get("id") or str(doc["_id"]))
+            continue
+        try:
+            _upd, vals = converted(doc, spec)
+        except _Unreadable:
+            out["mismatch"] += 1
+            continue
+        stored = _stored(doc, spec)
+        bad = False
+        for p in spec.fields():
+            if vals.get(p) != stored.get(p):
+                bad = True
+            legacy_sum[p] += vals.get(p) or 0
+            sen_sum[p] += stored.get(p) or 0
+        if bad:
+            out["mismatch"] += 1
+            if len(mismatch_ids) < SAMPLE:
+                mismatch_ids.append(doc.get("id") or str(doc["_id"]))
+        if coll == "journal_entries" and (stored.get("lines.dr") or 0) != (stored.get("lines.cr") or 0):
+            if doc.get("id") in accepted:
+                accepted_hit.append(doc["id"])
+            else:
+                out["unbalanced"] += 1
+                if len(unbalanced_ids) < SAMPLE:
+                    unbalanced_ids.append(doc.get("id") or str(doc["_id"]))
+    if legacy_sum != sen_sum:
+        out["mismatch"] = out["mismatch"] or 1
+    out["sum_sen"] = sen_sum
+    if mismatch_ids:
+        out["mismatch_ids"] = mismatch_ids
+    if unmarked_ids:
+        out["unmarked_ids"] = unmarked_ids
+    if unbalanced_ids:
+        out["unbalanced_ids"] = unbalanced_ids
+    if accepted_hit:
+        out["unbalanced_accepted"] = accepted_hit[:SAMPLE]
+    return out
+
+
+async def mirror_report() -> dict[str, dict]:
+    """Invarian harian `money_mirror` (`services/data_invariants.py`): per koleksi `MONEY_SPEC` jumlah dokumen tanpa tanda
+    (penulis yang tidak menulis sen), `*_sen` ≠ cermin, JE tak seimbang dalam sen (toleransi 0) + contoh id. {} per
+    koleksi = cocok."""
+    out: dict[str, dict] = {}
+    for coll, spec in MONEY_SPEC.items():
+        r = await verify(coll, spec)
+        bad = {k: r[k] for k in ("unmarked", "mismatch", "unbalanced") if r.get(k)}
+        if bad:
+            bad["ids"] = (r.get("unmarked_ids") or r.get("mismatch_ids") or r.get("unbalanced_ids") or [])[:5]
+        out[coll] = bad
+    return out
+
+
+async def preview() -> dict[str, dict]:
+    """Uji kering SEBELUM rilis (tanpa menulis): dokumen yang akan membuat migrasi gagal — nilai tak terbaca, JE tak
+    seimbang dalam sen (di luar `MONEY_SEN_ACCEPT_UNBALANCED_JE`). `python -m services._money.migrate --check`."""
+    accepted = {x.strip() for x in os.environ.get("MONEY_SEN_ACCEPT_UNBALANCED_JE", "").split(",") if x.strip()}
+    out: dict[str, dict] = {}
+    for coll, spec in MONEY_SPEC.items():
+        r: dict = {"scanned": 0, "unreadable": 0, "unbalanced": 0, "ids": []}
+        async for doc in get_db()[coll].find({}, {"_id": 1, "id": 1, **{f: 1 for f in spec.scalars},
+                                                  **{a: 1 for a in spec.arrays}}):
+            r["scanned"] += 1
+            try:
+                _upd, vals = converted(doc, spec)
+            except _Unreadable as e:
+                r["unreadable"] += 1
+                r["ids"].append(f"{doc.get('id') or doc['_id']} ({e.path})")
+                continue
+            if coll == "journal_entries" and vals.get("lines.dr", 0) != vals.get("lines.cr", 0) and \
+                    doc.get("id") not in accepted:
+                r["unbalanced"] += 1
+                r["ids"].append(str(doc.get("id") or doc["_id"]))
+        r["ids"] = r["ids"][:SAMPLE]
+        out[coll] = r
+    return out
+
+
+async def migrate_all() -> dict:
+    """Semua koleksi `MONEY_SPEC`, berurutan — dipanggil `server.lifespan` sebelum melayani (tanpa try/except)."""
+    from core.migrations import ONCE, run_migration
+    out = {}
+    for coll, spec in MONEY_SPEC.items():
+        out[coll] = await run_migration(f"money_sen.{coll}", partial(backfill, coll, spec), mode=ONCE,
+                                        version=spec.version, title=f"ADR-0012: {coll} → integer sen")
+    return out
+
+
+if __name__ == "__main__":      # cek sebelum rilis: python -m services._money.migrate --check (baca-saja)
+    import asyncio
+    import json
+    import sys
+
+    async def _main() -> int:
+        from core.db import close_db, init_db
+        await init_db()
+        try:
+            rep = await preview()
+        finally:
+            await close_db()
+        print(json.dumps(rep, indent=1, default=str))
+        return 1 if any(r["unreadable"] or r["unbalanced"] for r in rep.values()) else 0
+
+    if sys.argv[1:] != ["--check"]:
+        sys.exit("pemakaian: python -m services._money.migrate --check")
+    sys.exit(asyncio.run(_main()))

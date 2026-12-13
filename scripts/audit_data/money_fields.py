@@ -472,6 +472,10 @@ class FileScan:
                         yield from self.fields(kw.value, sc, prefix, depth + 1, seen, env)
                 for a in e.args:
                     yield from self.fields(a, sc, prefix, depth + 1, seen, env)
+            elif (getattr(f, "id", None) == "dual" or getattr(f, "attr", None) == "dual") and e.args and _str(e.args[0]):
+                # P3/F1 (ADR-0012): `money.dual("f", sen)` menulis `f_sen` + cermin rupiah `f`
+                yield prefix + _str(e.args[0]), e
+                yield prefix + _str(e.args[0]) + "_sen", e
             elif isinstance(f, ast.Name) and f.id in self.funcs:
                 yield from self._returns(self.funcs[f.id], e, sc, env, prefix, depth, seen)
             elif isinstance(f, ast.Attribute) and f.attr in ("copy", "model_dump", "dict"):
@@ -883,12 +887,15 @@ def build(collections: list[str] | None = None, phase: str | None = None) -> dic
             if f["ai_dataset"]:
                 cats.add("ai")
             app_writers = [r for r in f["writers"] if not r.startswith(TOOLING + ("seed/",))]
+            sen_writers = {r for p, by in writes.get(coll, {}).items() if norm_path(p) == path + "_sen" for r in by}
             out_fields[path] = {
                 "jenis": money_kind(path),
                 # hanya ditulis seed demo (bukan kode aplikasi) & tidak dirujuk agregasi/AI/index: cek manual
                 "hanya_seed": bool(f["writers"]) and not app_writers and not (f["sum"] or f["inc"] or f["index"]
                                                                               or f["cond"] or f["ai_dataset"]),
                 "penulis": {r: sorted(ops) for r, ops in sorted(f["writers"].items())},
+                # penulis cermin rupiah yang TIDAK (terlacak) menulis `<field>_sen` — kosong = semua tulis-ganda
+                "penulis_tanpa_sen": sorted(set(f["writers"]) - sen_writers),
                 "pembaca": sorted(readers),
                 "sum": sorted(set(f["sum"])), "inc": sorted(set(f["inc"])), "kondisi": sorted(f["cond"]),
                 "index": sorted(f["index"]), "ai_dataset": f["ai_dataset"], "kategori": sorted(cats),
@@ -971,10 +978,11 @@ def to_markdown(data: dict) -> str:
         if c["dokumen_tak_terlacak"]:
             L += [f"Dokumen tulis yang isinya tidak terlacak (spread parameter/impor — periksa manual): "
                   f"{_short(c['dokumen_tak_terlacak'], 6)}", ""]
-        L += ["| Field | Jenis | Penulis | Pembaca lain | `$sum` | `$inc` | Kondisi | Index | AI dataset | Kategori | FE |",
-              "|---|---|---|---|---|---|---|---|---|---|---|"]
+        L += ["| Field | Jenis | Penulis | Penulis tanpa `_sen` | Pembaca lain | `$sum` | `$inc` | Kondisi | Index | "
+              "AI dataset | Kategori | FE |", "|---|---|---|---|---|---|---|---|---|---|---|---|"]
         for path, f in c["fields"].items():
             L.append(f"| `{path}`{' (seed)' if f['hanya_seed'] else ''} | {f['jenis']} | {_short(f['penulis'], 3)} | "
+                     f"{_short(f['penulis_tanpa_sen'], 3)} | "
                      f"{_short(f['pembaca'], 3)} | "
                      f"{len(f['sum']) or '–'} | {len(f['inc']) or '–'} | {len(f['kondisi']) or '–'} | "
                      f"{len(f['index']) or '–'} | {', '.join(f['ai_dataset']) or '–'} | "

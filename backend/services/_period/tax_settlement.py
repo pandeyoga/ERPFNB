@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import Optional
 
 from core.db import get_db, serialize
+from core.money import cents_to_float
 from services._period._common import logger
 
 
@@ -23,12 +24,12 @@ async def _gl_period_net(db, coa_id: str, period: str, *, credit_normal: bool) -
                     "source_type": {"$ne": "tax_settlement"}}},
         {"$unwind": "$lines"},
         {"$match": {"lines.coa_id": coa_id}},
-        {"$group": {"_id": None, "dr": {"$sum": "$lines.dr"}, "cr": {"$sum": "$lines.cr"}}},
+        {"$group": {"_id": None, "dr": {"$sum": "$lines.dr_sen"}, "cr": {"$sum": "$lines.cr_sen"}}},   # P3/F1: Σ sen
     ]).to_list(1)
     if not rows:
         return 0.0
-    net = float(rows[0]["cr"]) - float(rows[0]["dr"])
-    return round(net if credit_normal else -net, 2)
+    net = rows[0]["cr"] - rows[0]["dr"]
+    return cents_to_float(net if credit_normal else -net)
 
 
 async def _ppn_out_for_period(db, period: str) -> float:

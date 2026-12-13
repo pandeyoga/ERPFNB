@@ -23,6 +23,8 @@ from core.audit import log as audit_log
 from core.claims import claim_transition, claimed
 from core.db import get_db, serialize
 from core.exceptions import ForbiddenError, ValidationError
+from core.money import dual
+from services._money.spec import mark as money_mark
 
 COLL = "manual_journal_requests"
 SUBMITTED, POSTING, POSTED, REJECTED = "submitted", "posting", "posted", "rejected"
@@ -49,7 +51,7 @@ async def submit_request(payload: dict, *, user: dict) -> dict:
     doc = {
         "id": str(uuid.uuid4()), "status": SUBMITTED, "payload": clean, "entry_date": prep["entry_date"],
         "period": prep["period"], "description": payload.get("description", ""), "outlet_id": payload.get("outlet_id"),
-        "lines": prep["lines"], "total": prep["dr_sen"] / 100, "auto_reverse": bool(payload.get("auto_reverse")),
+        "lines": prep["lines"], **dual("total", prep["dr_sen"]), **money_mark(COLL), "auto_reverse": bool(payload.get("auto_reverse")),
         "created_by": user["id"], "created_by_name": _name(user), "created_at": _now(), "updated_at": _now(),
         "deleted_at": None,
     }

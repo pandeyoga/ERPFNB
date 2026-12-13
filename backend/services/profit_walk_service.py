@@ -9,6 +9,7 @@ from datetime import date, timedelta
 from typing import Optional
 
 from core.db import get_db
+from core.money import cents_to_float
 from core.clock import today_local
 from services.cache_service import cache_or_compute
 
@@ -83,16 +84,16 @@ async def _aggregate_stages(start: date, end: date) -> dict[str, float]:
         {"$unwind": {"path": "$coa", "preserveNullAndEmptyArrays": True}},
         {"$group": {
             "_id": "$coa.type",
-            "debit": {"$sum": {"$ifNull": ["$lines.dr", 0]}},
-            "credit": {"$sum": {"$ifNull": ["$lines.cr", 0]}},
+            "debit": {"$sum": {"$ifNull": ["$lines.dr_sen", 0]}},     # P3/F1: Σ sen
+            "credit": {"$sum": {"$ifNull": ["$lines.cr_sen", 0]}},
         }},
     ]
     rows = await db.journal_entries.aggregate(pipeline).to_list(50)
     out: dict[str, float] = {}
     for r in rows:
         atype = (r.get("_id") or "unknown").lower()
-        cr = float(r.get("credit") or 0)
-        dr = float(r.get("debit") or 0)
+        cr = cents_to_float(r.get("credit") or 0)
+        dr = cents_to_float(r.get("debit") or 0)
         if atype in ("revenue", "other_income"):
             out[atype] = out.get(atype, 0) + (cr - dr)
         else:
@@ -122,8 +123,8 @@ async def _aggregate_accounts(start: date, end: date) -> dict[str, dict]:
         {"$unwind": {"path": "$coa", "preserveNullAndEmptyArrays": True}},
         {"$group": {
             "_id": {"coa_id": "$coa.id", "name": "$coa.name", "type": "$coa.type"},
-            "debit": {"$sum": {"$ifNull": ["$lines.dr", 0]}},
-            "credit": {"$sum": {"$ifNull": ["$lines.cr", 0]}},
+            "debit": {"$sum": {"$ifNull": ["$lines.dr_sen", 0]}},     # P3/F1: Σ sen
+            "credit": {"$sum": {"$ifNull": ["$lines.cr_sen", 0]}},
         }},
     ]
     rows = await db.journal_entries.aggregate(pipeline).to_list(None)
@@ -132,8 +133,8 @@ async def _aggregate_accounts(start: date, end: date) -> dict[str, dict]:
         gid = r.get("_id") or {}
         coa_id = gid.get("coa_id") or gid.get("name") or "unknown"
         atype = (gid.get("type") or "unknown").lower()
-        cr = float(r.get("credit") or 0)
-        dr = float(r.get("debit") or 0)
+        cr = cents_to_float(r.get("credit") or 0)
+        dr = cents_to_float(r.get("debit") or 0)
         val = (cr - dr) if atype in ("revenue", "other_income") else (dr - cr)
         out[coa_id] = {
             "coa_id": coa_id,

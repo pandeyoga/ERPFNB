@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Optional
 
 from core.db import get_db
+from core.money import cents_to_float
 from services._finance.balances import _aggregate_balance, _prev_period, is_debit_normal
 
 
@@ -217,7 +218,7 @@ async def profit_loss_breakdown(*, period: str, by: str = "brand", scope=None) -
         pipeline.append({"$match": scope.line_match()})
     pipeline.append({"$group": {
         "_id": {"coa": "$lines.coa_id", "o": "$lines.dim_outlet", "ho": "$outlet_id", "b": "$lines.dim_brand"},
-        "dr": {"$sum": "$lines.dr"}, "cr": {"$sum": "$lines.cr"},
+        "dr": {"$sum": "$lines.dr_sen"}, "cr": {"$sum": "$lines.cr_sen"},     # P3/F1: Σ sen
     }})
 
     cells: dict[tuple[str, str], float] = {}
@@ -231,7 +232,8 @@ async def profit_loss_breakdown(*, period: str, by: str = "brand", scope=None) -
             key = outlet or PUSAT
         else:
             key = (outlet_brand.get(outlet) if outlet else g["_id"].get("b")) or PUSAT
-        net = float(g["cr"]) - float(g["dr"]) if section == "revenue" else float(g["dr"]) - float(g["cr"])
+        dr, cr = cents_to_float(g["dr"]), cents_to_float(g["cr"])
+        net = cr - dr if section == "revenue" else dr - cr
         cells[(coa["id"], key)] = cells.get((coa["id"], key), 0.0) + net
 
     # Kolom: semua brand/toko dalam cakupan (juga yang nol), lalu Pusat bila ada isinya.

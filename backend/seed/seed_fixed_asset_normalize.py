@@ -26,6 +26,8 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from core.db import init_db, close_db, get_db
+from core.money import HALF_UP, dual, to_cents
+from services._money.spec import mark
 
 
 def _f(v, default=0.0):
@@ -44,15 +46,15 @@ async def normalize_fixed_assets() -> dict:
         accum = _f(a.get("accumulated_depreciation", a.get("accumulated_dep", 0)))
         book = a.get("book_value")
         book = _f(book) if book is not None else round(acq_val - accum, 2)
+        money = {"purchase_cost": acq_val, "current_cost": _f(a.get("current_cost", acq_val)) or acq_val,
+                 "accumulated_dep": accum, "book_value": book, "salvage_value": _f(a.get("salvage_value", 0))}
         upd = {
             "asset_code": a.get("asset_code") or a.get("asset_number"),
-            "purchase_cost": acq_val,
-            "current_cost": _f(a.get("current_cost", acq_val)) or acq_val,
             "purchase_date": a.get("purchase_date") or a.get("acquisition_date"),
             "dep_method": a.get("dep_method") or a.get("depreciation_method") or "straight_line",
-            "accumulated_dep": accum,
-            "book_value": book,
-            "salvage_value": _f(a.get("salvage_value", 0)),
+            # P3/F1 (ADR-0012): tulis ganda `<field>_sen` + cermin rupiah
+            **{k2: v2 for k, v in money.items() for k2, v2 in dual(k, to_cents(v, rounding=HALF_UP)).items()},
+            **mark("fixed_assets"),
         }
         # Only write if something actually differs (keeps it idempotent / no churn)
         if any(a.get(k) != v for k, v in upd.items()):

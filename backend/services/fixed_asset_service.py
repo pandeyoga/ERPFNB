@@ -25,6 +25,8 @@ from __future__ import annotations
 import logging
 import re
 from calendar import monthrange
+from fractions import Fraction
+from itertools import accumulate
 from core.clock import period_now as _biz_period, today_str as _biz_today  # SSOT-11: WIB business date
 from datetime import datetime, timezone
 from typing import Optional
@@ -33,6 +35,7 @@ from pymongo.errors import DuplicateKeyError
 
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, NotFoundError, ValidationError
+from core.money import HALF_UP, cents_to_float, dual, read_cents, round_sen, split_even, to_cents
 from models.fixed_asset import make_asset_doc, make_dep_entry, make_asset_event, ASSET_CATEGORIES
 from services import gl_mapping
 
@@ -219,9 +222,9 @@ async def _insert_with_acquisition(doc: dict, credit_acc: str, acq_date: str, *,
         je = _require_je(await journal_service._post_journal(
             entry_date=acq_date, description=f"Perolehan aset {doc['name']} [{doc['asset_code']}]",
             source_type=SOURCE_ACQUISITION, source_id=doc["id"], user_id=user_id, dim_outlet=doc.get("outlet_id"),
-            lines=[{"coa_id": doc["coa_asset_id"], "dr": doc["purchase_cost"], "cr": 0.0,
+            lines=[{"coa_id": doc["coa_asset_id"], "dr_sen": doc["purchase_cost_sen"],
                     "memo": f"Perolehan {doc['asset_code']}"},
-                   {"coa_id": credit_acc, "dr": 0.0, "cr": doc["purchase_cost"], "memo": f"Perolehan {doc['asset_code']}"}],
+                   {"coa_id": credit_acc, "cr_sen": doc["purchase_cost_sen"], "memo": f"Perolehan {doc['asset_code']}"}],
         ), "perolehan aset")
         await db.fixed_assets.update_one({"id": doc["id"]}, {"$set": {
             "acquisition_je_id": je["id"], "acquisition_credit_id": credit_acc}})
@@ -317,85 +320,68 @@ def _months_elapsed_since_purchase(asset: dict) -> int:
         return 0
 
 
-def _syd_dep_for_period(cost: float, salvage: float, life_years: int, period_idx: int) -> float:
-    """Sum-of-years'-digits monthly depreciation for the given 0-based period index.
-
-    Distributes annual SYD evenly across 12 months of that year.
-    """
-    if life_years <= 0:
-        return 0.0
-    year_idx = period_idx // 12  # 0-based year
-    if year_idx >= life_years:
-        return 0.0
-    sum_digits = life_years * (life_years + 1) / 2
-    factor = (life_years - year_idx) / sum_digits  # 1st year highest, last year lowest
-    annual = (cost - salvage) * factor
-    return round(annual / 12, 2)
+def _asset_cents(asset: dict) -> tuple[int, int, int, int]:
+    """(biaya kini, residu, akumulasi, nilai buku) dalam sen — `<field>_sen` bila ada, selain itu cermin lama (P3/F1)."""
+    cost = read_cents(asset, "current_cost", default=None)
+    cost = read_cents(asset, "purchase_cost") if cost is None else cost
+    return (cost, read_cents(asset, "salvage_value"), read_cents(asset, "accumulated_dep"),
+            read_cents(asset, "book_value", default=cost))
 
 
-def calc_monthly_dep(asset: dict) -> float:
-    """Calculate monthly depreciation amount (not yet considering accumulated)."""
-    cost = float(asset.get("current_cost", asset.get("purchase_cost", 0)))
-    salvage = float(asset.get("salvage_value", 0))
+def _sl_share(base: int, n: int, accum: int, remaining: int) -> int:
+    """Garis lurus eksak (P3/F1, ADR-0012): bulan berikut = bagian `split_even(base, n)` sesudah akumulasi; Σ n bulan =
+    base PERSIS (dulu round(base/n) per bulan → selisih sen menumpuk jadi bulan ke-n+1). Bulan terakhir = sisa."""
+    if base <= 0:
+        return 0
+    shares = split_even(base, n)
+    i = next((i for i, c in enumerate(accumulate(shares)) if c > accum), n - 1)
+    return remaining if i == n - 1 else min(shares[i], remaining)
+
+
+def calc_monthly_dep_sen(asset: dict) -> int:
+    """Penyusutan bulan berikut (sen), dibatasi nilai buku − residu."""
+    cost, salvage, accum, book = _asset_cents(asset)
     life = int(asset.get("useful_life_years", 1) or 1)
+    remaining = book - salvage
+    if life <= 0 or remaining <= 0:
+        return 0
     method = asset.get("dep_method", "straight_line")
-    book = float(asset.get("book_value", cost))
-
-    if life <= 0 or book <= salvage:
-        return 0.0
-
     if method == "straight_line":
-        annual = (cost - salvage) / life
-        return round(min(annual / 12, book - salvage), 2)
-    elif method == "sum_of_years_digits":
-        period_idx = _months_elapsed_since_purchase(asset)
-        dep = _syd_dep_for_period(cost, salvage, life, period_idx)
-        # Cap so book doesn't go below salvage
-        return round(min(dep, max(book - salvage, 0)), 2)
+        return _sl_share(cost - salvage, life * 12, accum, remaining)
+    if method == "sum_of_years_digits":
+        # SYD: porsi tahunan (sisa umur / jumlah angka tahun) dibagi rata 12 bulan
+        year_idx = _months_elapsed_since_purchase(asset) // 12
+        dep = 0 if year_idx >= life else round_sen(
+            Fraction((cost - salvage) * (life - year_idx) * 2, life * (life + 1) * 12))
     else:  # declining_balance (double declining)
-        rate = 2.0 / life  # double declining rate
-        annual = book * rate
-        # Cap so book doesn't go below salvage
-        max_dep = book - salvage
-        return round(min(annual / 12, max_dep / 12), 2)
+        dep = round_sen(min(Fraction(book * 2, life * 12), Fraction(remaining, 12)))
+    return min(dep, remaining)
 
 
 def build_depreciation_schedule(asset: dict, months: int = 60) -> list[dict]:
-    """Build full depreciation schedule for display."""
-    cost = float(asset.get("current_cost", asset.get("purchase_cost", 0)))
-    salvage = float(asset.get("salvage_value", 0))
+    """Jadwal tampilan — angka sama dengan posting (`calc_monthly_dep_sen` bulan demi bulan dari aset baru)."""
+    cost, salvage, _accum, _book = _asset_cents(asset)
     life = int(asset.get("useful_life_years", 1) or 1)
-    method = asset.get("dep_method", "straight_line")
-    start = asset.get("purchase_date", "")[:7]  # YYYY-MM
-    total_months = min(life * 12, months)
-
-    schedule = []
-    book = cost
-    accum = 0.0
+    start = (asset.get("purchase_date") or "")[:7]  # YYYY-MM
     try:
         y, m = int(start[:4]), int(start[5:7])
-    except Exception:
+    except ValueError:
         return []
-
-    for i in range(total_months):
-        if book <= salvage:
+    sim = {"current_cost_sen": cost, "salvage_value_sen": salvage, "accumulated_dep_sen": 0, "book_value_sen": cost,
+           "useful_life_years": life, "dep_method": asset.get("dep_method", "straight_line"),
+           "purchase_date": asset.get("purchase_date"), "last_dep_period": None}
+    schedule = []
+    for _ in range(min(life * 12, months)):
+        dep = calc_monthly_dep_sen(sim)
+        if dep <= 0:
             break
-        if method == "straight_line":
-            dep = round((cost - salvage) / (life * 12), 2)
-        elif method == "sum_of_years_digits":
-            dep = _syd_dep_for_period(cost, salvage, life, i)
-        else:
-            rate = 2.0 / life
-            dep = round(book * rate / 12, 2)
-        dep = min(dep, book - salvage)
-        accum += dep
-        book -= dep
-        period = f"{y}-{str(m).zfill(2)}"
-        schedule.append({"period": period, "dep_amount": dep, "accumulated_dep": round(accum, 2), "book_value": round(book, 2)})
-        m += 1
-        if m > 12:
-            m = 1
-            y += 1
+        period = f"{y}-{m:02d}"
+        sim.update({"accumulated_dep_sen": sim["accumulated_dep_sen"] + dep, "book_value_sen": sim["book_value_sen"] - dep,
+                    "last_dep_period": period})
+        schedule.append({"period": period, "dep_amount": cents_to_float(dep),
+                         "accumulated_dep": cents_to_float(sim["accumulated_dep_sen"]),
+                         "book_value": cents_to_float(sim["book_value_sen"])})
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
     return schedule
 
 
@@ -419,7 +405,7 @@ async def post_depreciation(asset_id: str, period: str, *, user_id: str) -> Opti
     existing = await db.depreciation_entries.find_one({"asset_id": asset_id, "period": period})
     if existing:
         return serialize(existing)
-    if calc_monthly_dep(asset) <= 0:
+    if calc_monthly_dep_sen(asset) <= 0:
         return None
     accum_id = await _accum_account(asset)        # mapping kosong → 409 sebelum ada perubahan
     exp_id = await _dep_expense_account(asset)
@@ -428,15 +414,16 @@ async def post_depreciation(asset_id: str, period: str, *, user_id: str) -> Opti
     entry = None
     try:
         existing = await db.depreciation_entries.find_one({"asset_id": asset_id, "period": period})
-        dep_amount = calc_monthly_dep(doc)
-        if existing or dep_amount <= 0:
+        dep = calc_monthly_dep_sen(doc)
+        if existing or dep <= 0:
             await _release(asset_id, "depreciating", origin)
             return serialize(existing) if existing else None
-        new_accum = round(float(doc.get("accumulated_dep", 0) or 0) + dep_amount, 2)
-        new_book = round(float(doc.get("current_cost", doc.get("purchase_cost", 0)) or 0) - new_accum, 2)
+        cost, salvage, accum, _book = _asset_cents(doc)
+        new_accum, new_book = accum + dep, cost - accum - dep
         # entri dulu (status pending_je) → index unik (asset_id, period) menolak duplikat; lalu JE wajib
-        entry = {**make_dep_entry(asset_id=asset_id, period=period, dep_amount=dep_amount, accumulated_dep=new_accum,
-                                  book_value_after=new_book, je_id=None, created_by=user_id), "status": "pending_je"}
+        entry = {**make_dep_entry(asset_id=asset_id, period=period, dep_amount=cents_to_float(dep),
+                                  accumulated_dep=cents_to_float(new_accum), book_value_after=cents_to_float(new_book),
+                                  je_id=None, created_by=user_id), "status": "pending_je"}
         try:
             await db.depreciation_entries.insert_one(entry)
         except DuplicateKeyError:
@@ -449,8 +436,8 @@ async def post_depreciation(asset_id: str, period: str, *, user_id: str) -> Opti
             source_type=SOURCE_DEP,
             source_id=f"{asset_id}:{period}",
             lines=[
-                {"coa_id": exp_id, "dr": dep_amount, "cr": 0.0, "memo": f"Dep {doc['asset_code']}"},
-                {"coa_id": accum_id, "dr": 0.0, "cr": dep_amount, "memo": f"Accum dep {doc['asset_code']}"},
+                {"coa_id": exp_id, "dr_sen": dep, "memo": f"Dep {doc['asset_code']}"},
+                {"coa_id": accum_id, "cr_sen": dep, "memo": f"Accum dep {doc['asset_code']}"},
             ],
             user_id=user_id,
         ), "penyusutan")
@@ -464,9 +451,9 @@ async def post_depreciation(asset_id: str, period: str, *, user_id: str) -> Opti
             await db.depreciation_entries.delete_one({"id": entry["id"], "status": "pending_je"})
         await _release(asset_id, "depreciating", origin)
         raise
-    final = "fully_depreciated" if new_book <= float(doc.get("salvage_value", 0) or 0) else origin
+    final = "fully_depreciated" if new_book <= salvage else origin
     await _finish(asset_id, "depreciating", {
-        "accumulated_dep": new_accum, "book_value": new_book, "last_dep_period": period, "status": final,
+        **dual("accumulated_dep", new_accum), **dual("book_value", new_book), "last_dep_period": period, "status": final,
         "coa_accum_dep_id": accum_id, "coa_dep_exp_id": exp_id,
     }, push={"dep_entries": entry["id"]})
     return serialize({**entry, "je_id": je["id"], "status": "posted"})
@@ -533,7 +520,7 @@ async def depreciation_status(period: str) -> dict:
         if a["id"] in with_je:
             due += 1
             done += 1
-        elif a.get("status") in (*DEPRECIABLE, "depreciating") and calc_monthly_dep(a) > 0:
+        elif a.get("status") in (*DEPRECIABLE, "depreciating") and calc_monthly_dep_sen(a) > 0:
             due += 1
             pending += 1
     return {"period": period, "due": due, "posted": done, "pending": pending, "entries_without_je": without_je}
@@ -584,21 +571,21 @@ async def dispose_asset(asset_id: str, payload: dict, *, user_id: str) -> dict:
 
     doc, origin = await _claim(asset_id, DISPOSABLE, "disposing")
     try:
-        cost = round(float(doc.get("current_cost", doc.get("purchase_cost", 0)) or 0), 2)
-        accum_dep = round(float(doc.get("accumulated_dep", 0) or 0), 2)
-        book_value = round(cost - accum_dep, 2)
-        gain_loss = round(proceeds - book_value, 2)
+        cost, _salvage, accum_dep, _book = _asset_cents(doc)   # P3/F1: sen
+        book_sen = cost - accum_dep
+        gl_sen = to_cents(proceeds, rounding=HALF_UP) - book_sen
+        book_value, gain_loss = cents_to_float(book_sen), cents_to_float(gl_sen)
         lines = [
-            {"coa_id": accum_acc, "dr": accum_dep, "cr": 0.0, "memo": "Clear accum dep"},
-            {"coa_id": asset_acc, "dr": 0.0, "cr": cost, "memo": "Remove asset"},
+            {"coa_id": accum_acc, "dr_sen": accum_dep, "memo": "Clear accum dep"},
+            {"coa_id": asset_acc, "cr_sen": cost, "memo": "Remove asset"},
         ]
         if proceeds > 0:
-            lines.append({"coa_id": cash_acc, "dr": proceeds, "cr": 0.0, "memo": "Disposal proceeds"})
-        if gain_loss > 0.005:
-            lines.append({"coa_id": await gl_mapping.resolve("asset_disposal_gain"), "dr": 0.0, "cr": gain_loss,
+            lines.append({"coa_id": cash_acc, "dr_sen": to_cents(proceeds, rounding=HALF_UP), "memo": "Disposal proceeds"})
+        if gl_sen > 0:
+            lines.append({"coa_id": await gl_mapping.resolve("asset_disposal_gain"), "cr_sen": gl_sen,
                           "memo": "Gain on disposal"})
-        elif gain_loss < -0.005:
-            lines.append({"coa_id": await gl_mapping.resolve("asset_disposal_loss"), "dr": abs(gain_loss), "cr": 0.0,
+        elif gl_sen < 0:
+            lines.append({"coa_id": await gl_mapping.resolve("asset_disposal_loss"), "dr_sen": -gl_sen,
                           "memo": "Loss on disposal"})
         from services import journal_service
         je = _require_je(await journal_service._post_journal(
@@ -625,7 +612,7 @@ async def dispose_asset(asset_id: str, payload: dict, *, user_id: str) -> dict:
     except BaseException:
         await _release(asset_id, "disposing", origin)
         raise
-    await _finish(asset_id, "disposing", {"status": "disposed", "book_value": 0.0, "disposal_date": disposal_date,
+    await _finish(asset_id, "disposing", {"status": "disposed", **dual("book_value", 0), "disposal_date": disposal_date,
                                           "disposal_proceeds": proceeds, "coa_asset_id": asset_acc,
                                           "coa_accum_dep_id": accum_acc}, push={"events": event["id"]})
     return {**serialize(doc), "status": "disposed", "book_value": 0.0, "disposal": serialize(event),
@@ -665,22 +652,22 @@ async def revalue_asset(asset_id: str, payload: dict, *, user_id: str) -> dict:
 
     doc, origin = await _claim(asset_id, DISPOSABLE, "revaluing")
     try:
-        cost = round(float(doc.get("current_cost", doc.get("purchase_cost", 0)) or 0), 2)
-        accum_dep = round(float(doc.get("accumulated_dep", 0) or 0), 2)
-        old_book_value = round(cost - accum_dep, 2)
-        adjustment = round(new_fair_value - old_book_value, 2)
-        if abs(adjustment) < 0.005:
+        fair = to_cents(new_fair_value, rounding=HALF_UP)          # P3/F1: sen
+        cost_sen, _salvage, accum_sen, _book = _asset_cents(doc)
+        adj_sen, d_cost = fair - (cost_sen - accum_sen), fair - cost_sen
+        if not adj_sen:
             raise ValidationError("Nilai wajar sama dengan nilai buku — tidak ada revaluasi", field="new_fair_value")
-        d_cost = round(new_fair_value - cost, 2)
-        lines = [{"coa_id": accum_acc, "dr": accum_dep, "cr": 0.0, "memo": "Eliminate accum dep (revaluation)"}]
+        cost, accum_dep = cents_to_float(cost_sen), cents_to_float(accum_sen)
+        old_book_value, adjustment = cents_to_float(cost_sen - accum_sen), cents_to_float(adj_sen)
+        lines = [{"coa_id": accum_acc, "dr_sen": accum_sen, "memo": "Eliminate accum dep (revaluation)"}]
         if d_cost > 0:
-            lines.append({"coa_id": asset_acc, "dr": d_cost, "cr": 0.0, "memo": "Asset revaluation increase"})
+            lines.append({"coa_id": asset_acc, "dr_sen": d_cost, "memo": "Asset revaluation increase"})
         elif d_cost < 0:
-            lines.append({"coa_id": asset_acc, "dr": 0.0, "cr": abs(d_cost), "memo": "Asset revaluation decrease"})
-        if adjustment > 0:
-            lines.append({"coa_id": surplus_acc, "dr": 0.0, "cr": adjustment, "memo": "Revaluation surplus"})
+            lines.append({"coa_id": asset_acc, "cr_sen": -d_cost, "memo": "Asset revaluation decrease"})
+        if adj_sen > 0:
+            lines.append({"coa_id": surplus_acc, "cr_sen": adj_sen, "memo": "Revaluation surplus"})
         else:
-            lines.append({"coa_id": surplus_acc, "dr": abs(adjustment), "cr": 0.0, "memo": "Revaluation decrease"})
+            lines.append({"coa_id": surplus_acc, "dr_sen": -adj_sen, "memo": "Revaluation decrease"})
         from services import journal_service
         je = _require_je(await journal_service._post_journal(
             entry_date=revaluation_date,
@@ -706,8 +693,8 @@ async def revalue_asset(asset_id: str, payload: dict, *, user_id: str) -> dict:
     except BaseException:
         await _release(asset_id, "revaluing", origin)
         raise
-    await _finish(asset_id, "revaluing", {"current_cost": new_fair_value, "book_value": new_fair_value,
-                                          "accumulated_dep": 0.0, "status": "revalued", "coa_asset_id": asset_acc,
+    await _finish(asset_id, "revaluing", {**dual("current_cost", fair), **dual("book_value", fair),
+                                          **dual("accumulated_dep", 0), "status": "revalued", "coa_asset_id": asset_acc,
                                           "coa_accum_dep_id": accum_acc}, push={"events": event["id"]})
     return {**serialize(doc), "status": "revalued", "adjustment": adjustment, "je_id": je["id"]}
 
@@ -725,9 +712,9 @@ async def get_asset_register(outlet_id: Optional[str] = None, outlet_ids: Option
         {"$group": {
             "_id": "$category",
             "count": {"$sum": 1},
-            "total_cost": {"$sum": "$purchase_cost"},
-            "total_book_value": {"$sum": "$book_value"},
-            "total_accum_dep": {"$sum": "$accumulated_dep"},
+            "total_cost": {"$sum": "$purchase_cost_sen"},       # P3/F1: Σ sen → rupiah
+            "total_book_value": {"$sum": "$book_value_sen"},
+            "total_accum_dep": {"$sum": "$accumulated_dep_sen"},
         }}
     ]
     rows = []
@@ -735,9 +722,9 @@ async def get_asset_register(outlet_id: Optional[str] = None, outlet_ids: Option
         rows.append({
             "category": r["_id"],
             "count": r["count"],
-            "total_cost": round(r["total_cost"], 2),
-            "total_book_value": round(r["total_book_value"], 2),
-            "total_accum_dep": round(r["total_accum_dep"], 2),
+            "total_cost": cents_to_float(r["total_cost"]),
+            "total_book_value": cents_to_float(r["total_book_value"]),
+            "total_accum_dep": cents_to_float(r["total_accum_dep"]),
         })
     return {"by_category": sorted(rows, key=lambda x: x["category"])}
 
