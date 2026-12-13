@@ -9,10 +9,9 @@ from pathlib import PurePosixPath
 
 from fastapi import APIRouter
 
-from core.db import get_db
 from core.exceptions import NotFoundError
 from core.file_safety import safe_file_response
-from core.object_storage import PUBLIC_PREFIX, get_object
+from core.object_storage import PUBLIC_PREFIX, get_object, public_file_record
 
 router = APIRouter(prefix="/api/files", tags=["files"])
 legacy_router = APIRouter(tags=["files"])
@@ -22,8 +21,7 @@ async def _serve_public(path: str):
     parts = PurePosixPath(path).parts
     if not path.startswith(PUBLIC_PREFIX) or ".." in parts or "\\" in path or path.endswith("/"):
         raise NotFoundError("File")
-    rec = await get_db().files.find_one({"storage_path": path, "is_deleted": False})
-    if not rec:
+    if not await public_file_record(path):
         raise NotFoundError("File")
     data, _ct = await get_object(path)
     return safe_file_response(data, cache_control="public, max-age=86400")

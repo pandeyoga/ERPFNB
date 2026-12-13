@@ -506,6 +506,8 @@ async def cancel_payroll(p_id: str, reason: str, *, user: dict) -> dict:
         d = await db.payroll_cycles.find_one({"id": p_id, "deleted_at": None})
         if not d:
             raise NotFoundError("Payroll cycle tidak ditemukan")
+        if d["status"] == "cancelled":  # P3 / G12: batal ganda/bersamaan → 409 (dulu 400), efek tetap satu
+            raise ConflictError("Payroll sudah dibatalkan (mungkin oleh pengguna lain) — muat ulang halaman")
         raise ValidationError(f"Hanya payroll draft/approved yang bisa dibatalkan. Status saat ini: {d['status']}")
     await _release_employees(db, p_id)  # karyawannya bisa masuk payroll lain periode ini (generate ulang)
     await self_service.release_overtime_for_payroll(p_id)  # S-08: lembur kembali bebas untuk payroll berikutnya

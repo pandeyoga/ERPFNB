@@ -43,3 +43,6 @@ from services._hr.lb_fund import (  # noqa: F401
     list_lb_fund,
     _lb_ledger_add,
 )
+from services._hr.employees import (  # noqa: F401
+    list_employees,
+)

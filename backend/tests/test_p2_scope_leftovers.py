@@ -172,6 +172,7 @@ def test_email_hr_lamaran_terkirim_dengan_isi_di_escape(db, mails):
 
 
 def test_lamaran_kerja_tingkat_group_tidak_terlihat_hr_toko(db, mails):
+    from models.hr_in import ApplicationStatusIn, JobApplicationUpdateIn   # P3 / G9: body bermodel
     from routers import hr as hr_router
     from services import job_application_service as jas
 
@@ -186,15 +187,17 @@ def test_lamaran_kerja_tingkat_group_tidak_terlihat_hr_toko(db, mails):
         assert (await hr_router.get_application_stats(user=hr_a))["data"]["total"] == 0
         for call in (hr_router.get_job_application(app["id"], user=hr_a),
                      hr_router.get_application(app["id"], user=hr_a),
-                     hr_router.update_job_application(app["id"], {"status": "rejected", "notes": "x"}, user=hr_a),
-                     hr_router.update_application(app["id"], {"status": "hired"}, user=hr_a)):
+                     hr_router.update_job_application(app["id"], JobApplicationUpdateIn(status="rejected", notes="x"),
+                                                      user=hr_a),
+                     hr_router.update_application(app["id"], ApplicationStatusIn(status="hired"), user=hr_a)):
             with pytest.raises(NotFoundError):
                 await call
         assert (await db.job_applications.find_one({"id": app["id"]}))["status"] == "new"
         lst = await hr_router.list_job_applications(status=None, job_id=None, department=None, q="sari", page=1,
                                                     per_page=20, user=hr_g)
         assert [a["id"] for a in lst["data"]["items"]] == [app["id"]] and lst["data"]["status_counts"] == {"new": 1}
-        out = await hr_router.update_job_application(app["id"], {"status": "reviewed", "notes": "ok"}, user=hr_g)
+        out = await hr_router.update_job_application(app["id"], JobApplicationUpdateIn(status="reviewed", notes="ok"),
+                                                     user=hr_g)
         assert out["data"]["status"] == "reviewed" and out["data"]["reviewed_by"] == "u-hr-g"
     run(go())
 

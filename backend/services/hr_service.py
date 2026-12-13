@@ -44,6 +44,8 @@ from services._hr import (  # noqa: F401
     # LB Fund
     list_lb_fund,
     _lb_ledger_add,
+    # Karyawan (daftar layar SDM)
+    list_employees,
 )
 
 # Payroll (already separate)

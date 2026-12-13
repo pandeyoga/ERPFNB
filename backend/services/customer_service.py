@@ -371,6 +371,27 @@ async def get_customer_identity(db: AsyncIOMotorDatabase, customer_id: str) -> O
     return doc
 
 
+async def search_customer_docs(db: AsyncIOMotorDatabase, term: str, *, limit: int) -> list[dict]:
+    """Cari pelanggan loyalty (dokumen mentah) dari nomor HP (varian 08/62/+62 & awalan) atau nama — pencarian kasir
+    `GET /api/outlet/loyalty/lookup`. P3 / G8: dulu query langsung di `routers/outlet.py`."""
+    normalized = _normalize_phone(term)
+    cursor = db.customers.find({"$or": [
+        {"phone": {"$in": list(_phone_variants(normalized))}},
+        {"phone": {"$regex": f"^{re.escape(normalized)}", "$options": "i"}},
+        {"full_name": {"$regex": re.escape(term), "$options": "i"}},
+    ]}).limit(limit)
+    return await cursor.to_list(limit)
+
+
+async def customer_docs_by_ids(db: AsyncIOMotorDatabase, customer_ids: list[str],
+                               projection: Optional[dict] = None) -> dict[str, dict]:
+    """{id: dokumen pelanggan} untuk memperkaya daftar (voucher, riwayat). P3 / G8: dulu query di `routers/outlet.py`."""
+    ids = [c for c in dict.fromkeys(customer_ids) if c]
+    if not ids:
+        return {}
+    return {c["id"]: c async for c in db.customers.find({"id": {"$in": ids}}, projection)}
+
+
 async def anonymize_customer(db: AsyncIOMotorDatabase, customer_id: str, *, erased_by: str) -> Optional[dict]:
     """Anonimkan PII pelanggan (atomik bersyarat `erased_at` kosong — penghapusan ganda tidak menulis ulang).
     Return {"fields": [...]} bila berhasil, None bila sudah terhapus sebelumnya / tidak ada."""

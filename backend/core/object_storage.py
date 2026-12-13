@@ -161,3 +161,10 @@ async def store_public(data: bytes, *, folder: str, ext: str, content_type: str,
         "created_at": datetime.now(timezone.utc).isoformat(),
     })
     return f"/api/files/{result['path']}"
+
+
+async def public_file_record(path: str) -> dict | None:
+    """Catatan `files` aktif untuk aset publik `path` (ditulis `store_public`); None = bukan aset publik terdaftar /
+    sudah dihapus → 404 di `routers/files.py` (P0-1 / S-01). P3 / G8: dulu query langsung di router."""
+    from core.db import get_db
+    return await get_db().files.find_one({"storage_path": path, "is_deleted": False})

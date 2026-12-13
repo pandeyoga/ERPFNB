@@ -1,23 +1,25 @@
 """/api/executive router — KPIs, trends, drill-down hooks (Phase 9A polish)."""
 from typing import Optional
-from fastapi import APIRouter, Body, Depends, Query
+from fastapi import APIRouter, Depends, Query
 
 from core.exceptions import ok_envelope
 from core.security import require_perm
+from models.money_in import BodyIn, Text
 from services import executive_service, ai_insights_service, executive_drilldown_service, profit_walk_service
+
+
+class QaIn(BodyIn):
+    """POST /api/executive/qa — pertanyaan bebas (P3 / G9: dulu dict mentah). Kosong/pendek dijawab service."""
+    question: Optional[Text] = None
 
 async def _require_group_scope(user: dict, brand_id: str | None = None) -> None:
     """CTL-02: group/brand-wide executive views only when the user's outlet scope covers every outlet shown."""
-    from core.db import get_db
     from core.exceptions import ForbiddenError
     from core.security import scoped_outlet_ids
     scope = scoped_outlet_ids(user)
     if scope is None:
         return
-    q: dict = {"deleted_at": None, "active": {"$ne": False}}
-    if brand_id:
-        q["brand_id"] = brand_id
-    needed = {o["id"] async for o in get_db().outlets.find(q, {"id": 1})}
+    needed = await executive_service.shown_outlet_ids(brand_id)
     if needed - set(scope):
         raise ForbiddenError("Data ini mencakup outlet di luar akses Anda", code="OUTLET_OUT_OF_SCOPE")
 
@@ -130,11 +132,10 @@ async def insights(
 
 @router.post("/qa")
 async def conversational_qa(
-    payload: dict = Body(...),
+    body: QaIn,
     user: dict = Depends(require_perm("ai.chat.use")),
 ):
-    return ok_envelope(await ai_insights_service.conversational_qa(
-        payload.get("question", ""), user=user))
+    return ok_envelope(await ai_insights_service.conversational_qa(body.question or "", user=user))
 
 
 # ====================== Phase 9A — Drilldown & widgets ======================

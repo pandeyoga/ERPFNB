@@ -2,9 +2,9 @@
 from typing import Optional
 from fastapi import APIRouter, Body, Depends, Query
 
-from core.db import get_db
 from core.exceptions import ForbiddenError, NotFoundError, ok_envelope, ValidationError
 from core.security import current_user, ensure_doc_scope, get_user_permissions, load_scoped, require_perm, scoped_outlet_ids
+from models.hr_in import LeaveCreateIn, LeaveUpdateIn, NoteIn, ReasonIn  # P3 / G9: body bermodel
 from models.leave_request import LEAVE_TYPES
 from services import approval_service, leave_service
 
@@ -62,7 +62,8 @@ async def list_leaves(
 
 
 @router.post("")
-async def create_leave(payload: dict = Body(...), user: dict = Depends(current_user)):
+async def create_leave(body: LeaveCreateIn, user: dict = Depends(current_user)):
+    payload = body.to_payload()
     # SEC-10: filing leave for another employee requires HR/approver permission
     emp_id = payload.get("employee_id")
     if emp_id and emp_id != user["id"]:
@@ -84,8 +85,8 @@ async def leave_types(_: dict = Depends(current_user)):
 
 @router.get("/summary/{employee_id}")
 async def leave_summary(employee_id: str, user: dict = Depends(current_user)):
-    emp = await get_db().employees.find_one({"id": employee_id, "deleted_at": None}, {"_id": 0, "outlet_id": 1})
-    await _assert_can_view_employee_leave(user, employee_id, scope_doc=emp or {})
+    emp = await leave_service.employee_scope_doc(employee_id)
+    await _assert_can_view_employee_leave(user, employee_id, scope_doc=emp)
     return ok_envelope(await leave_service.get_leave_summary(employee_id))
 
 
@@ -99,8 +100,8 @@ async def get_leave(leave_id: str, user: dict = Depends(current_user)):
 
 
 @router.patch("/{leave_id}")
-async def update_leave(leave_id: str, payload: dict = Body(...), user: dict = Depends(current_user)):
-    doc = await leave_service.update_leave_request(leave_id, payload, user_id=user["id"])
+async def update_leave(leave_id: str, body: LeaveUpdateIn, user: dict = Depends(current_user)):
+    doc = await leave_service.update_leave_request(leave_id, body.to_payload(), user_id=user["id"])
     return ok_envelope(doc)
 
 
@@ -125,12 +126,12 @@ async def cancel_leave(leave_id: str, user: dict = Depends(current_user)):
 @router.post("/{leave_id}/approve")
 async def approve_leave(
     leave_id: str,
-    payload: dict = Body(default={}),
+    body: NoteIn = Body(default=NoteIn()),
     user: dict = Depends(require_perm("hr.leave.approve")),
 ):
     await load_scoped("leave_requests", leave_id, user, label="Cuti")  # S-09
     result = await approval_service.approve(
-        "leave_request", leave_id, user=user, note=payload.get("note")
+        "leave_request", leave_id, user=user, note=body.note
     )
     return ok_envelope(result)
 
@@ -138,10 +139,10 @@ async def approve_leave(
 @router.post("/{leave_id}/reject")
 async def reject_leave(
     leave_id: str,
-    payload: dict = Body(...),
+    body: ReasonIn,
     user: dict = Depends(require_perm("hr.leave.approve")),
 ):
-    reason = payload.get("reason", "").strip()
+    reason = (body.reason or "").strip()
     if not reason:
         raise ValidationError("reason wajib", field="reason")
     await load_scoped("leave_requests", leave_id, user, label="Cuti")  # S-09
