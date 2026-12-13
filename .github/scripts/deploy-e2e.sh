@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Uji ujung-ke-ujung deploy/install.sh di runner CI (Docker asli, MongoDB asli, tanpa domain → http://localhost):
-#   1. instal baru: database kosong + Super Admin → login & /api/auth/me; MongoDB replica set rs0 + transaksi aktif
+#   1. instal baru: database kosong + Super Admin → login & /api/auth/me; MongoDB replica set rs0 + transaksi aktif;
+#      validator *_sen (ADR-0015) menolak float
 #   2. jalankan ulang (update): .env/secret tidak berubah, data tetap, login tetap jalan
 #   3. backup harian (fnb-erp-backup, mongodump --oplog, tanpa .env) → pulihkan ke instalasi baru → login akun lama
 #   3b. latihan pulih (fnb-erp-restore-drill → DB sementara, verifikasi, dihapus) → pulihkan ke DB BARU + swap DB_NAME
@@ -50,6 +51,16 @@ if curl -fsS http://localhost/ | grep -qi 'emergent\|posthog'; then echo "index.
 [ "$(rs_state)" = "rs0 true" ]
 [ "$(health_tx)" = True ]
 pass "instal baru: Super Admin bisa login, hanya 1 pengguna, halaman tersaji tanpa skrip pihak ketiga, MongoDB replica set rs0 (transaksi aktif)"
+# ADR-0015: validator $jsonSchema *_sen (int/long) dipasang saat boot setelah migrasi uang — float di *_sen DITOLAK server
+mq() { sudo docker compose exec -T mongo mongosh --quiet fnb_erp --eval "$1" | tr -d '\r'; }
+[ "$(mq 'const o = (db.getCollectionInfos({name: "journal_entries"})[0] || {}).options || {}; const v = o.validator || {};
+  const s = v.$jsonSchema || ((v.$and || []).find(x => x.$jsonSchema) || {}).$jsonSchema;
+  print([o.validationAction, o.validationLevel, !!(s && s.properties && s.properties.total_dr_sen)].join(" "))')" = "error moderate true" ]
+res="$(mq 'try { db.journal_entries.insertOne({id: "e2e-sen-float", total_dr_sen: 1.5}); print("DITERIMA") } catch (e) { print("DITOLAK " + e.code) }')"
+mq 'db.journal_entries.deleteMany({id: {$in: ["e2e-sen-float", "e2e-sen-int"]}})' >/dev/null    # bersihkan bila lolos
+[ "$res" = "DITOLAK 121" ] || { echo "validator *_sen tidak menolak float: $res"; exit 1; }
+[ "$(mq 'db.journal_entries.insertOne({id: "e2e-sen-int", total_dr_sen: NumberInt(150)}); print(db.journal_entries.deleteOne({id: "e2e-sen-int"}).deletedCount)')" = 1 ]
+pass "validator *_sen (ADR-0015): journal_entries jsonSchema error/moderate; float di total_dr_sen ditolak (121), int diterima"
 echo "::endgroup::"
 
 echo "::group::2. Update (jalankan ulang sebagai user biasa → script naik ke root sendiri lewat sudo)"

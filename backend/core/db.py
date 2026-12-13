@@ -1,12 +1,15 @@
 """Mongo client + collection helpers."""
 import asyncio
 import logging
+import re
 from contextvars import ContextVar
 from typing import Any, Optional
 
 from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
 
 from .config import settings
+from .money import MoneyError, cents_to_float
+from .money_guard import wrap as _money_wrap
 
 logger = logging.getLogger("aurora.db")
 
@@ -144,11 +147,15 @@ class _SessionCollection:
 
 
 def _bind(col):
+    """Koleksi dari get_db(): diikat ke sesi transaksi aktif (bila ada), lalu — untuk koleksi uang `MONEY_SPEC` —
+    dibungkus `core.money_guard.MoneyCollection` (F8 bertahap, ADR-0015: baca dari `_sen`, tulis cermin ↔ sen dicek).
+    Pembungkus uang di LUAR sesi: operasi tetap dikirim lewat sesi transaksi yang sama."""
     v = _TX_SESSION.get()
-    if v is None:
-        return col
-    session = current_session()
-    return col if session is None else _SessionCollection(col, session, v[1])
+    if v is not None:
+        session = current_session()
+        if session is not None:
+            col = _SessionCollection(col, session, v[1])
+    return _money_wrap(col)
 
 
 class _CheckedDb:
@@ -733,7 +740,11 @@ def serialize(doc: Any) -> Any:
 
     P2-1 (L-37): pymongo mengembalikan BSON Date sebagai datetime NAIF ber-UTC → ditulis dengan offset `+00:00`
     (dulu tanpa offset: browser membacanya sebagai waktu lokal, tampilan bergeser 7 jam di WIB).
-    P3/F1 (ADR-0012, RENCANA_INTEGER_SEN §6): `<field>_sen` & `_money_v` internal — tidak dikirim ke respons s.d. F8."""
+    P3/F1 (ADR-0012, RENCANA_INTEGER_SEN §6): `<field>_sen` & `_money_v` internal — tidak dikirim ke respons.
+    F8 bertahap (ADR-0015): sebelum `<k>_sen` (int) dibuang, cermin `<k>` di dict yang sama diganti
+    `cents_to_float(<k>_sen)` — respons selalu dari sen, juga untuk dokumen in-memory sebelum insert. Hanya bila `<k>`
+    ADA dan berupa angka/kosong/teks angka (bentuk respons tetap; kunci non-uang yang kebetulan bernama sama tidak
+    tersentuh — di kode saat ini semua kunci `*_sen` adalah uang)."""
     from datetime import datetime, timezone
     if doc is None:
         return None
@@ -741,11 +752,30 @@ def serialize(doc: Any) -> Any:
         return [serialize(d) for d in doc]
     if isinstance(doc, dict):
         out = {}
+        sen: list = []
         for k, v in doc.items():
             if k == "_id" or (isinstance(k, str) and (k.endswith("_sen") or k == "_money_v")):
+                if k != "_id" and k != "_money_v" and isinstance(v, int) and not isinstance(v, bool):
+                    sen.append((k[:-4], v))
                 continue
             out[k] = serialize(v)
+        for base, v in sen:
+            if base in out and _mirror_like(out[base]):
+                try:
+                    out[base] = cents_to_float(v)
+                except MoneyError:      # > Rp 10 triliun: cermin apa adanya
+                    pass
         return out
     if isinstance(doc, datetime):
         return (doc if doc.tzinfo else doc.replace(tzinfo=timezone.utc)).isoformat()
     return doc
+
+
+_NUMERIC_TEXT = re.compile(r"^\s*[+-]?\d+(\.\d+)?\s*$")
+
+
+def _mirror_like(v: Any) -> bool:
+    """Nilai yang boleh diganti nilai sen di `serialize`: angka (bukan bool), kosong, atau teks angka kanonik lama."""
+    if v is None or (isinstance(v, (int, float)) and not isinstance(v, bool)):
+        return True
+    return isinstance(v, str) and (not v.strip() or bool(_NUMERIC_TEXT.match(v)))

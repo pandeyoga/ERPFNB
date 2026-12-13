@@ -66,3 +66,4 @@ Yang menjadi lebih baik, biaya/risiko yang diterima, pekerjaan lanjutan.
 | ADR-0012 | [Uang di ledger & buku pembantu = integer sen (int64)](0012-uang-integer-sen.md) | Diterima |
 | ADR-0013 | [Batch & kedaluwarsa persediaan (FEFO, sub-buku qty) + PPN masukan non-PKP](0013-batch-dan-kedaluwarsa-persediaan.md) | Diterima |
 | ADR-0014 | [Stempel waktu kanonik, BSON Date hanya koleksi baru, buku migrasi data](0014-stempel-waktu-kanonik-dan-buku-migrasi.md) | Diterima |
+| ADR-0015 | [F8 bertahap: uang dibaca dari `_sen`, cermin tetap ditulis, selisih ditolak](0015-baca-dari-sen-f8-bertahap.md) | Diterima |
