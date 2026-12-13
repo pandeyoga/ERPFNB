@@ -67,8 +67,9 @@ bash scripts/seed_reset.sh
 ```
 
 Script meminta konfirmasi — tekan **Enter** untuk lanjut. Prosesnya beberapa menit.
-**Perhatian:** script ini menghapus lalu mengisi ulang data di database `DB_NAME`
-(default `fnb_erp_local`). Jangan arahkan ke database yang berisi data asli.
+**Perhatian:** script ini men-drop seluruh database `DB_NAME` (default `fnb_erp_local`) lalu mengisinya ulang
+lewat alur transaksi asli (buku demo seimbang). Database berisi pengguna non-demo ditolak kecuali `SEED_RESET_FORCE=1`.
+Jangan arahkan ke database yang berisi data asli.
 
 ## 6. Jalankan backend
 

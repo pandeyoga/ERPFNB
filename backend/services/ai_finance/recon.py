@@ -299,8 +299,12 @@ async def apply(session_id: str, user: dict, *, row_ids: list[str], analysis_id:
 
     L-43 / A1-13 (audit data 2026-12-12): setiap baris diklaim atomik di sesi (`rows.$.ai_apply_claim`, hanya baris yang
     belum cocok) SEBELUM jurnal diposting — terapkan ulang / retry / klik ganda tidak lagi membuat jurnal penyesuaian
-    ganda. Jurnal yang sudah terposting tetapi gagal dicocokkan dibalik (tidak ditinggal yatim)."""
+    ganda. Jurnal yang sudah terposting tetapi gagal dicocokkan dibalik (tidak ditinggal yatim).
+
+    P2-5 / L-43: baris fisik yang sama di sesi lain (rekening koran tumpang tindih) yang sudah dicocokkan/direkonsiliasi
+    dilewati — dulu sesi kedua memposting jurnal penyesuaian yang sama sekali lagi."""
     from services import finance_service
+    from services._bank_recon.row_keys import in_use_elsewhere
     from services._bank_recon.session import set_manual_match
     from services._finance.journals import reverse_journal
     db = get_db()
@@ -310,11 +314,17 @@ async def apply(session_id: str, user: dict, *, row_ids: list[str], analysis_id:
     if not an:
         raise ValidationError("Jalankan analisis dulu")
     rows = {r["row_id"]: r for r in an["rows"]}
+    sess = await db.bank_recon_sessions.find_one({"id": session_id, "deleted_at": None}, {"_id": 0}) or {}
+    srows = {sr["id"]: sr for sr in sess.get("rows") or []}
     done, failed = [], []
     for rid in row_ids:
         r = rows.get(rid)
         if not r or r.get("status") != "usulan" or not r.get("lines"):
             failed.append({"row_id": rid, "error": "tidak ada usulan untuk baris ini"})
+            continue
+        if rid in srows and await in_use_elsewhere(sess, srows[rid]):
+            failed.append({"row_id": rid, "error": "baris mutasi ini sudah dicocokkan di sesi lain (rekening koran "
+                                                   "tumpang tindih) — tidak dijurnal ulang"})
             continue
         mark = datetime.now(timezone.utc).isoformat()
         got = await db.bank_recon_sessions.update_one(

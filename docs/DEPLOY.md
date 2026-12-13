@@ -133,9 +133,10 @@ Impor Cerdas. Aman dijalankan ulang (dilewati bila sudah ada pengguna).
 docker compose exec backend bash -c "cd /srv/erp && bash scripts/seed_reset.sh"
 ```
 
-Tekan Enter untuk konfirmasi. **Script ini menghapus data di database `DB_NAME`** — jangan jalankan pada data
-asli. Akun demo memakai password publik `Demo@2026` (daftar di `docs/LOCAL_SETUP.md` §8) — di server yang bisa
-diakses publik segera ganti dengan password acak untuk semua akun (dicetak sekali):
+Tekan Enter untuk konfirmasi. **Script ini men-drop seluruh database `DB_NAME`** (lalu membuat ulang index) dan
+menolak database yang berisi pengguna non-demo kecuali `SEED_RESET_FORCE=1` — jangan jalankan pada data asli. Akun demo memakai password publik `Demo@2026` (daftar di `docs/LOCAL_SETUP.md` §8) — di server yang bisa
+diakses publik segera ganti: tiap akun mendapat password acak **berbeda** (dicetak sekali; installer mode demo
+menyimpannya di berkas kredensial root):
 
 ```bash
 docker compose exec backend python -m seed.seed_production --reset-all-passwords
@@ -334,6 +335,43 @@ Migrasi & index tetap otomatis saat backend start. Yang berubah bagi operator:
 7. **Pajak** — aturan diverifikasi ke sumber resmi (`docs/tax/VERIFIKASI_PAJAK_2026-12.md`: 15 sesuai, 5 diperbaiki,
    9 belum pasti). XML Coretax berubah (struktur & kode) dan ada ekspor faktur digunggung; uji impor di Coretax
    dengan satu dokumen dulu sebelum massal.
+
+## 4f. Update dengan perbaikan audit data P2 (Desember 2026)
+
+Migrasi tetap otomatis & idempoten saat backend start, kini tercatat di koleksi `schema_migrations` (cek:
+`db.schema_migrations.find({}, {history: 0})`; nilai yang dilewati ada di `last_result`). Sebelum update: backup (§5).
+
+1. **`CORS_ORIGINS` wajib** — produksi menolak start bila kosong atau `*` (isi domain, mis. `https://erp.contoh.com`;
+   `install.sh` mengisinya otomatis saat update). Setelan penyimpanan berkas/S3 yang dulu disimpan di Admin ›
+   Integrations kini **hanya dari `.env`** — log startup menyebut baris lama yang diabaikan; pindahkan nilainya ke `.env`.
+2. **Waktu** — boot pertama menjalankan sekali `normalize_time_formats` (stempel → UTC ber-offset, tanggal bisnis →
+   `YYYY-MM-DD` WIB; periode tertutup dilewati) dan `journal_coa_codes`.
+3. **Metode bayar** — isi **Akun GL** untuk metode bertipe Lainnya/Voucher; tanpa itu Daily Sales/DP ditolak 409
+   `PAYMENT_METHOD_UNMAPPED` (dulu diam-diam masuk Kas). Metode QRIS/kartu yang menunjuk akun GL rekening bank: kosongkan
+   — penerimaannya masuk Piutang kartu (1120) dan diselesaikan saat settlement/rekonsiliasi. PR mingguan lama ditandai
+   `legacy_weekly_pr` (hanya-baca).
+4. **COA & master** — akun lama diberi jenis/saldo normal dari kode standar; cek log `klasifikasi COA: N akun tanpa jenis
+   yang sah` lalu lengkapi di Master › COA (jurnal ke akun itu ditolak `COA_UNCLASSIFIED`). Master yang masih dipakai
+   dokumen tidak bisa dihapus (409 `MASTER_IN_USE`) — nonaktifkan saja. Jurnal manual: ≥ 2 baris, seimbang, akun aktif &
+   bisa diposting; ke akun kontrol (piutang/hutang/persediaan) butuh izin `finance.journal_entry.control_account`
+   (bawaan FINANCE_MANAGER).
+5. **Pemisahan tugas (SoD)** — pembuat voucher kas, transfer dana, credit/debit note, payment run, invoice AR (terbit),
+   write-off, dan selisih invoice vendor **tidak bisa** menyetujui/memposting dokumennya sendiri (403
+   `APPROVAL_SOD_VIOLATION`); berlaku juga untuk Super Admin (`*`). Usaha dengan satu orang keuangan: beri peran OWNER
+   atau izin `finance.sod.override` (setiap pemakaian tercatat di audit log; berlaku setelah restart).
+6. **Rekonsiliasi bank** — satu baris mutasi bank hanya bisa dipakai satu sesi (409 `RECON_ROW_USED`). Settlement PPN
+   periode yang dibuka ulang lalu ditutup lagi dibalik dan dibuat ulang otomatis.
+7. **Batch & kedaluwarsa** (opsional per item) — Master › Item Catalog: nyalakan *Lacak batch* / *Lacak kedaluwarsa*;
+   GR item itu wajib nomor batch/tanggal kedaluwarsa, pengeluaran otomatis FEFO, menu Persediaan › Hampir Kedaluwarsa,
+   job `inventory_batch_expiry` 05:25 (ambang `BATCH_EXPIRY_WARN_DAYS`, bawaan 7). Stok lama menjadi batch "tanpa nomor".
+   Entitas non-PKP: PPN masukan GR dibukukan sebagai biaya perolehan persediaan.
+8. **Login & WA** — semua kegagalan login memberi pesan yang sama (`INVALID_CREDENTIALS`; alasan asli di audit log).
+   Kode tautan WhatsApp 8 karakter, berlaku 10 menit, terikat nomor, terkunci setelah 5 kali salah.
+9. **Lain-lain** — AR terbit langsung di periode terkunci → 400 `PERIOD_LOCKED` tanpa draft tersisa; voucher HR kedaluwarsa
+   ditandai tiap hari 00:10 WIB; reservasi bersamaan tidak melebihi kapasitas; email lamaran kerja ke HR kini terkirim;
+   `scripts/seed_reset.sh` men-drop seluruh database (lihat §3C), `backfill_ap_opening.py` dihapus.
+10. **Uang integer sen (ADR-0012)** — baru desain + modul `core/money.py`; konversi data menyusul per fase dengan PR
+    terpisah, masing-masing dengan langkah deploy sendiri. Sebelum tiap fase: backup BSON.
 
 ## 5. Backup
 

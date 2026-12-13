@@ -1,6 +1,7 @@
 """/api/ai/knowledge — memori Asisten AI, basis pengetahuan (SOP/kontrak/kebijakan) & catatan riset.
 
-Baca: semua pemakai Asisten AI. Memori perusahaan & dokumen: ai.knowledge.manage. Memori pribadi: pemiliknya.
+Baca: semua pemakai Asisten AI, dibatasi lingkup toko (`knowledge.visible_to`; di luar lingkup = 404). Memori perusahaan &
+dokumen: ai.knowledge.manage. Memori pribadi: pemiliknya.
 Agen memakai alat khusus (remember/forget/search_knowledge/save_research_note) — prefix ini tidak masuk katalog aksi.
 """
 from fastapi import APIRouter, Body, Depends, Query
@@ -39,7 +40,7 @@ async def remove_memory(memory_id: str, user: dict = Depends(_USE)):
 
 @router.get("/docs", summary="Dokumen basis pengetahuan")
 async def docs(user: dict = Depends(_USE)):
-    return ok_envelope({"rows": await kb.list_documents(), "boleh_kelola": kb.can_manage(user)})
+    return ok_envelope({"rows": await kb.list_documents(user), "boleh_kelola": kb.can_manage(user)})
 
 
 @router.post("/docs", summary="Tambah dokumen (SOP, kontrak, kebijakan) dari lampiran")
@@ -51,7 +52,7 @@ async def add_doc(payload: dict = Body(...), user: dict = Depends(require_perm("
 
 @router.get("/docs/{doc_id}", summary="Isi dokumen per bagian")
 async def get_doc(doc_id: str, user: dict = Depends(_USE)):
-    return ok_envelope(await kb.get_document(doc_id))
+    return ok_envelope(await kb.get_document(user, doc_id))
 
 
 @router.delete("/docs/{doc_id}", summary="Hapus dokumen")
@@ -62,7 +63,7 @@ async def delete_doc(doc_id: str, user: dict = Depends(require_perm("ai.knowledg
 
 @router.get("/research", summary="Catatan riset (sumber luar)")
 async def research(user: dict = Depends(_USE)):
-    return ok_envelope(await kb.list_research())
+    return ok_envelope(await kb.list_research(user))
 
 
 @router.delete("/research/{note_id}", summary="Hapus catatan riset")
@@ -73,4 +74,4 @@ async def delete_research(note_id: str, user: dict = Depends(_USE)):
 
 @router.get("/search", summary="Cari di basis pengetahuan & catatan riset")
 async def search(q: str = Query(..., min_length=2), user: dict = Depends(_USE)):
-    return ok_envelope(await kb.search(q))
+    return ok_envelope(await kb.search(q, user=user))

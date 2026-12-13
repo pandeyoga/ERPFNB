@@ -552,6 +552,10 @@ async def ensure_indexes() -> None:
         partialFilterExpression={"source.id": {"$type": "string"}, "deleted_at": None,
                                  "status": {"$in": ["draft", "submitted", "posting", "posted", "voiding"]}},
         name="cv_source_live_unique")
+    # P2-5 / L-43: satu baris mutasi bank fisik hanya terekonsiliasi di satu sesi (rekening koran tumpang tindih)
+    await _unique_or_warn(db.bank_recon_row_claims, [("bank_account_id", 1), ("row_key", 1)],
+                          "recon_row_claim_unique")
+    await db.bank_recon_row_claims.create_index([("session_id", 1)])
     # P0-4 (R4-17/E-02): satu penyusutan per aset per periode — penyusutan bersamaan/ulang tidak dobel di register
     await _unique_or_warn(db.depreciation_entries, [("asset_id", 1), ("period", 1)], "dep_asset_period_unique",
                           {"asset_id": {"$type": "string"}, "period": {"$type": "string"}})

@@ -309,8 +309,7 @@
   "services/ai_finance/close.py"
  ],
  "vouchers": [
-  "services/_hr_payroll/dashboard.py",
-  "services/_scheduler/jobs.py"
+  "services/_hr_payroll/dashboard.py"
  ],
  "wa_links": [
   "services/ai/automations.py",

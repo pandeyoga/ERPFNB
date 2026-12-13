@@ -67,6 +67,38 @@ function PinDialog({ open, onOpenChange, onSaved }) {
   );
 }
 
+/** Nomor WA pengguna sebelum kode dibuat: kode hanya berlaku dari nomor ini (audit S-28). Kosong = nomor tersembunyi. */
+function LinkDialog({ open, onOpenChange, onCreated }) {
+  const [phone, setPhone] = useState("");
+  const [saving, setSaving] = useState(false);
+  useEffect(() => { if (open) setPhone(""); }, [open]);
+  const create = async () => {
+    setSaving(true);
+    try { onCreated(unwrap(await api.post("/wa/link", phone.trim() ? { phone: phone.trim() } : {}))); onOpenChange(false); }
+    catch (e) { toast.error(unwrapError(e)); } finally { setSaving(false); }
+  };
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-sm">
+        <DialogHeader>
+          <DialogTitle>Hubungkan WhatsApp</DialogTitle>
+          <DialogDescription>Kode tautan hanya berlaku dari nomor ini selama 10 menit.</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-1">
+          <Label htmlFor="wa-link-phone">Nomor WhatsApp Anda</Label>
+          <Input id="wa-link-phone" type="tel" inputMode="tel" autoComplete="tel" placeholder="0812xxxxxxx" value={phone}
+            onChange={(e) => setPhone(e.target.value.replace(/[^\d+\s-]/g, ""))} data-testid="wa-link-phone" />
+          <p className="text-xs text-muted-foreground">Kosongkan hanya bila nomor Anda tersembunyi di WhatsApp.</p>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>Batal</Button>
+          <Button onClick={create} disabled={saving} data-testid="wa-link-create">{saving ? "Membuat…" : "Buat kode"}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function AdminLinks() {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -101,6 +133,7 @@ export default function AIWhatsAppPage() {
   const [st, setSt] = useState(null);
   const [code, setCode] = useState(null);
   const [pinOpen, setPinOpen] = useState(false);
+  const [linkOpen, setLinkOpen] = useState(false);
   const timer = useRef(null);
 
   const load = useCallback(async () => {
@@ -122,9 +155,7 @@ export default function AIWhatsAppPage() {
     return () => clearInterval(timer.current);
   }, [code]);
 
-  const startLink = async () => {
-    try { setCode(unwrap(await api.post("/wa/link"))); } catch (e) { toast.error(unwrapError(e)); }
-  };
+  const startLink = () => setLinkOpen(true);
   const unlink = async () => {
     if (!(await confirmDialog({ title: "Putuskan WhatsApp?", description: "Nomor Anda tidak bisa lagi memakai bot sampai dihubungkan ulang.", confirmText: "Putuskan", destructive: true }))) return;
     try { await api.delete("/wa/me"); setCode(null); load(); } catch (e) { toast.error(unwrapError(e)); }
@@ -165,7 +196,8 @@ export default function AIWhatsAppPage() {
           <CardContent className="p-0 space-y-2">
             <p className="text-3xl font-semibold tracking-[0.3em] tabular-nums" data-testid="wa-code">LINK {code.code}</p>
             <p className="text-sm text-muted-foreground">
-              Kirim pesan <strong>LINK {code.code}</strong> {code.bot_number ? <>ke nomor <strong>{code.bot_number}</strong></> : "ke nomor bot"} —
+              Kirim pesan <strong>LINK {code.code}</strong> {code.bot_number ? <>ke nomor <strong>{code.bot_number}</strong></> : "ke nomor bot"}
+              {code.bind_phone ? <> dari nomor <strong>{code.bind_phone}</strong></> : null} —
               berlaku sampai {fmtDateTime(code.expires_at)}. Halaman ini memperbarui otomatis.
             </p>
           </CardContent>
@@ -206,6 +238,7 @@ export default function AIWhatsAppPage() {
 
       {can("ai.agent.admin") && <AdminLinks />}
       <PinDialog open={pinOpen} onOpenChange={setPinOpen} onSaved={setSt} />
+      <LinkDialog open={linkOpen} onOpenChange={setLinkOpen} onCreated={setCode} />
     </div>
   );
 }

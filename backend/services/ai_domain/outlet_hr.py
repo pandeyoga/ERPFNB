@@ -159,7 +159,10 @@ async def leave_coverage(user: dict, *, start: Optional[str] = None, end: Option
         names[emp["id"]] = emp.get("full_name")
     off: dict[tuple, list] = defaultdict(list)
     pending = []
-    async for lv in db.leave_requests.find({"deleted_at": None, "status": {"$in": ["approved", "pending", "submitted"]},
+    # L-59 / A3-21: status cuti yang benar-benar ditulis leave_service (`pending` tidak pernah ada; `awaiting_approval`
+    # = persetujuan bertingkat yang dulu terlewat)
+    async for lv in db.leave_requests.find({"deleted_at": None,
+                                            "status": {"$in": ["approved", "submitted", "awaiting_approval"]},
                                             "start_date": {"$lte": e.isoformat()}, "end_date": {"$gte": s.isoformat()}}, {"_id": 0}):
         if lv.get("outlet_id") and lv["outlet_id"] not in outlets:
             continue

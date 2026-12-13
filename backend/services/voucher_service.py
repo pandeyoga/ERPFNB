@@ -201,64 +201,6 @@ async def validate_voucher(
     }
 
 
-async def consume_voucher(
-    code: str,
-    daily_sales_id: str,
-    *,
-    customer_phone: Optional[str] = None,
-) -> bool:
-    """Mark voucher as used (claim redemption).
-    
-    Idempotent: jika sudah claimed dengan reference_id sama, skip.
-    
-    Args:
-        code: Voucher code
-        daily_sales_id: Daily sales ID sebagai reference
-        customer_phone: Optional customer phone
-    
-    Returns:
-        True jika berhasil claimed, False jika sudah claimed sebelumnya
-    """
-    db = get_db()
-    code_clean = (code or "").strip().upper()
-    if not code_clean:
-        return False
-    
-    redemption = await db.redemptions.find_one({"voucher_code": code_clean})
-    if not redemption:
-        logger.warning("consume_voucher: code %s not found", code_clean)
-        return False
-    
-    # Idempotency guard: jika sudah claimed dengan reference_id yang sama, skip
-    if redemption.get("status") == "claimed" and redemption.get("claimed_reference_id") == daily_sales_id:
-        logger.info("consume_voucher: code %s already claimed for daily_sales %s", code_clean, daily_sales_id)
-        return True
-    
-    # Jika status bukan pending, tidak bisa consume
-    if redemption.get("status") != "pending":
-        logger.warning("consume_voucher: code %s has status %s, cannot consume", code_clean, redemption.get("status"))
-        return False
-    
-    # Mark as claimed — P1-7 (G1): compare-and-set dari `pending`. Dulu dua penjualan harian yang memakai kode sama
-    # bersamaan sama-sama lolos cek lalu sama-sama "berhasil" (diskon voucher sekali-pakai terpakai dua kali).
-    res = await db.redemptions.update_one(
-        {"id": redemption["id"], "status": "pending"},
-        {
-            "$set": {
-                "status": "claimed",
-                "claimed_at": datetime.now(timezone.utc).isoformat(),
-                "claimed_reference_type": "daily_sales",
-                "claimed_reference_id": daily_sales_id,
-                "updated_at": datetime.now(timezone.utc),
-            }
-        },
-    )
-    if not res.modified_count:
-        now_doc = await db.redemptions.find_one({"id": redemption["id"]}, {"_id": 0, "status": 1,
-                                                                          "claimed_reference_id": 1})
-        same = bool(now_doc and now_doc.get("status") == "claimed"
-                    and now_doc.get("claimed_reference_id") == daily_sales_id)
-        logger.warning("consume_voucher: code %s sudah dipakai bersamaan (sama=%s)", code_clean, same)
-        return same
-    logger.info("consume_voucher: code %s claimed for daily_sales %s", code_clean, daily_sales_id)
-    return True
+# L-54 / E-75 (audit data 2026-12-12): `consume_voucher` dihapus — kode mati tanpa pemanggil (backend, frontend, agen AI).
+# Klaim voucher penjualan harian = `outlet_service._claim_voucher` (CAS `pending → claimed`); voucher HR =
+# `services/_hr/voucher.redeem_voucher` (klaim atomik `core/claims`).

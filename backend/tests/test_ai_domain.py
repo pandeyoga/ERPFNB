@@ -111,8 +111,9 @@ def test_menu_engineering_outlet_hr_personas(db):
         assert r["biaya_tenaga_kerja"] == 2_100_000 and r["karyawan"] == 2
 
         await db.employees.insert_many([{"id": f"e{i}", "outlet_id": "o2", "full_name": f"Staf {i}", "status": "active", "deleted_at": None} for i in range(3)])
+        # L-59: status menunggu yang benar-benar ditulis leave_service (`pending` tidak pernah ada)
         await db.leave_requests.insert_many([
-            {"id": f"l{i}", "doc_no": f"LV-{i}", "employee_id": f"e{i}", "outlet_id": "o2", "status": "approved" if i else "pending",
+            {"id": f"l{i}", "doc_no": f"LV-{i}", "employee_id": f"e{i}", "outlet_id": "o2", "status": "approved" if i else "awaiting_approval",
              "start_date": (T + timedelta(days=2)).isoformat(), "end_date": (T + timedelta(days=3)).isoformat(), "deleted_at": None} for i in range(2)])
         lv = await outlet_hr.leave_coverage(USER)
         assert lv["ringkasan"]["hari_kurang_orang"] == 2 and lv["ringkasan"]["cuti_menunggu"] == 1

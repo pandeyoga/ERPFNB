@@ -48,8 +48,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 os.makedirs(_WORK, exist_ok=True)
 SNAPSHOT = str(_WORK / "snapshot_head.pkl")   # env AUDIT_WORK_DIR; dibuat otomatis bila belum ada
 
-SEEDS = ["seed.seed_demo", "seed.seed_phase7b_demo", "seed.seed_transactions", "seed.seed_missing_demo",
-         "seed.seed_hr_demo", "seed.seed_inventory_opening", "@scripts/backfill_ap_opening.py", "seed.seed_phase11_demo",
+SEEDS = ["seed.seed_demo", "seed.seed_ledger_demo", "seed.seed_transactions", "seed.seed_missing_demo",   # = seed_reset.sh
+         "seed.seed_hr_demo", "seed.seed_phase11_demo",
          "seed.seed_crm_demo", "seed.seed_rewards", "seed.seed_outlet_budgets", "seed.seed_cms_content",
          "seed.seed_public_content", "seed.seed_emenu", "seed.seed_job_listings", "seed.seed_sprint1_tax",
          "seed.seed_finish_extras", "seed.seed_fixed_asset_normalize", "seed.seed_opex_demo", "seed.seed_ar_demo"]

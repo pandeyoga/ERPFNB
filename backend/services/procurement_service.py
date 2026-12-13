@@ -1,4 +1,5 @@
 """Procurement portal services: PR, PO, GR."""
+import logging
 import re
 import uuid
 from core.clock import period_now as _biz_period, today_str as _biz_today  # SSOT-11: WIB business date
@@ -19,6 +20,8 @@ from services._inventory import valuation as inv_valuation
 from services._inventory.units import validate_line_units
 from utils.invoice_no import AP_ACTIVE_STATUSES, GR_ACTIVE_STATUSES, normalize_invoice_no
 from utils.number_series import next_doc_no
+
+logger = logging.getLogger("aurora.procurement")
 
 # Alasan barang ditolak saat GR (Tahap 2 sourcing: kualitas terukur). Label tampil di UI (GRForm / GRList).
 GR_REJECT_REASONS: dict[str, str] = {
@@ -600,9 +603,14 @@ async def approve_match_variance(gr_id: str, *, user: dict, note: str) -> dict:
     if gr.get("match_status") != "variance":
         raise ValidationError(f"GR tidak memiliki selisih yang menunggu persetujuan (status: {gr.get('match_status')})",
                               field="match_status")
-    ap = await db.ap_ledgers.find_one({"gr_id": gr_id, "deleted_at": None}, {"id": 1})
+    ap = await db.ap_ledgers.find_one({"gr_id": gr_id, "deleted_at": None}, {"id": 1, "created_by": 1})
     if not ap:
         raise NotFoundError("AP GR")
+    # P2-5 / L-42: pencatat GR/invoice vendor (pembuat AP) tidak menyetujui selisih invoicenya sendiri (SoD;
+    # izin eksplisit finance.sod.override → audit log)
+    from services.approval_service import enforce_sod, log_sod_override
+    ap_doc = {"id": gr_id, "doc_no": gr.get("doc_no"), "created_by": ap.get("created_by") or gr.get("created_by")}
+    sod_override = await enforce_sod("ap_invoice", ap_doc, user, log=False)
     fields = {"match_approved_by": user["id"], "match_approved_at": _now(), "match_approval_note": note}
     await claim_transition("ap_ledgers", ap["id"], "variance", "variance_approved", field="match_status",
                            set_fields=fields, message="Selisih sudah disetujui pengguna lain — muat ulang halaman")
@@ -620,6 +628,8 @@ async def approve_match_variance(gr_id: str, *, user: dict, note: str) -> dict:
         raise
     await audit_log(user_id=user["id"], entity_type="goods_receipt", entity_id=gr_id, action="approve_match_variance",
                     reason=note)
+    if sod_override:
+        await log_sod_override("ap_invoice", ap_doc, user, action="approve")
     return serialize(await db.goods_receipts.find_one({"id": gr_id}))
 
 
@@ -769,6 +779,22 @@ async def _recompute_po_status(po_id: str, *, user: dict) -> None:
     if new != po["status"]:
         await db.purchase_orders.update_one({"id": po_id, "status": po["status"]},
                                             {"$set": {"status": new, "updated_at": _now(), "updated_by": user["id"]}})
+
+
+async def _reverse_compensated_journal(je: Optional[dict], *, user: dict, doc_no: str) -> None:
+    """Kompensasi mode fallback (tanpa replica set): jurnal GR yang sudah terposting DIBALIK dengan jurnal pembalik
+    bertanggal sama (`_finance.journals.reverse_journal`), bukan di-void diam-diam — nomor jurnal tetap berurutan dan
+    jejak audit lengkap (JE asli `reversed` + JE pembalik `source_type=reversal`). Audit data 2026-12-12 L-51 / E-66 /
+    A1-32 (invarian I3: JE terposting tidak berubah). Gagal membalik tidak menutupi galat asli (dicatat; selisih hutang
+    vs GL terlihat di kontrol harian `data_invariants`)."""
+    if not (je or {}).get("id"):
+        return  # jurnal dilewati (nilai nol) — tidak ada yang perlu dibalik
+    from services._finance.journals import reverse_journal
+    try:
+        await reverse_journal(je["id"], user=user, reason=f"Kompensasi posting GR {doc_no} gagal",
+                              allow_sources=("goods_receipt",), entry_date=je.get("entry_date"))
+    except Exception:  # noqa: BLE001 — galat asli posting GR yang diteruskan pemanggil
+        logger.exception("jurnal pembalik kompensasi GR %s (JE %s) gagal dibuat", doc_no, je.get("doc_no"))
 
 
 async def post_gr(payload: dict, *, user: dict) -> dict:
@@ -1014,8 +1040,7 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
             await db.goods_receipts.delete_one({"id": gr_id})
             await inv_valuation.reverse_movements(ref_type="goods_receipt", ref_id=gr_id, hard=True)
             await db.ap_ledgers.delete_one({"id": ap_id})
-            await db.journal_entries.update_one({"id": je["id"], "status": "posted"},
-                                                {"$set": {"deleted_at": _now(), "status": "void"}})
+            await _reverse_compensated_journal(je, user=user, doc_no=doc_no)
             raise
 
         # PO status per line (A2): received only when every line fully received

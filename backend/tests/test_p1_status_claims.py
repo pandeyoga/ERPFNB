@@ -170,8 +170,11 @@ async def _je(ctx: dict, amount: float, date: str = "2026-12-01") -> dict:
 
 
 async def _session(ctx: dict, n: int = 1, amount: float = -250_000) -> dict:
+    """Sesi baru = mutasi rekening koran BERBEDA (keterangan unik). Baris identik di dua sesi kini dianggap baris fisik
+    yang sama (rekening koran tumpang tindih) dan ditolak `RECON_ROW_USED` — diuji di test_p2_finance_controls."""
     from services._bank_recon.session import create_session_from_rows
-    rows = [{"id": f"r{i}", "date": "2026-12-02", "description": f"TRF KELUAR {i}", "amount": amount}
+    tag = uuid.uuid4().hex[:6]
+    rows = [{"id": f"r{i}", "date": "2026-12-02", "description": f"TRF KELUAR {tag}-{i}", "amount": amount}
             for i in range(1, n + 1)]
     return await create_session_from_rows(bank_account_id=ctx["bank"]["id"], filename="mutasi.csv", rows=rows, user=A)
 

@@ -23,6 +23,10 @@ from typing import Optional
 import httpx
 import pytest
 
+# S-26: backend menolak start tanpa daftar origin CORS (tanpa bawaan "*") — proses tes (CI tanpa COOKIE_SECURE) memakai
+# origin dev lokal. Nilai dari env tetap diutamakan.
+os.environ.setdefault("CORS_ORIGINS", "http://localhost:3000")
+
 # Mode ketat registri koleksi (core/collections.py): di tes, akses ke koleksi yang tidak terdaftar langsung error —
 # MongoDB sendiri tidak error untuk koleksi hantu/salah ketik (hasilnya kosong), sehingga bug semacam itu lolos diam-diam.
 try:

@@ -40,4 +40,17 @@ async def encrypt_legacy_plaintext_secrets() -> dict:
             error_count += 1
     if encrypted_count:
         logger.info("system_settings migration: encrypted=%d skipped=%d errors=%d", encrypted_count, skipped_count, error_count)
-    return {"encrypted": encrypted_count, "skipped": skipped_count, "errors": error_count}
+    ignored = await report_env_only_rows()
+    return {"encrypted": encrypted_count, "skipped": skipped_count, "errors": error_count, "env_only_ignored": ignored}
+
+
+async def report_env_only_rows() -> list[str]:
+    """S-29: kunci penyimpanan berkas yang masih tersimpan di DB (dulu bisa diisi lewat Admin → Integrations) kini
+    DIABAIKAN — dilaporkan saat start agar operator memindahkannya ke .env (bila memakai S3) lalu menghapus barisnya."""
+    from services._system_settings.catalog import ENV_ONLY_SETTINGS
+    keys = sorted({r["key"] async for r in get_db().system_settings.find(
+        {"key": {"$in": sorted(ENV_ONLY_SETTINGS)}, "value": {"$nin": [None, ""]}}, {"_id": 0, "key": 1})})
+    if keys:
+        logger.warning("Pengaturan penyimpanan berkas di database diabaikan (hanya dari env, audit S-29): %s — "
+                       "pindahkan nilainya ke .env bila masih dipakai", ", ".join(keys))
+    return keys

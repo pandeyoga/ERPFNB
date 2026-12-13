@@ -53,10 +53,13 @@ async def _setup(db):
 
 
 async def _invoice(amount=1_000_000, *, auto_post=True):
-    from services._ar.invoice import create_invoice
-    return await create_invoice({"customer_name": "PT Katering", "invoice_date": _today(), "auto_post": auto_post,
-                                 "lines": [{"description": "Katering", "qty": 1, "unit_price": amount,
-                                            "include_ppn": False}]}, user_id="u-fm")
+    """Invoice dibuat staf penjualan (`u-sales`); terbit (berjurnal) oleh finance — SoD P2-5 / L-42: pembuat invoice
+    tidak menerbitkan / me-write-off invoicenya sendiri."""
+    from services._ar.invoice import create_invoice, mark_sent
+    inv = await create_invoice({"customer_name": "PT Katering", "invoice_date": _today(),
+                                "lines": [{"description": "Katering", "qty": 1, "unit_price": amount,
+                                           "include_ppn": False}]}, user_id="u-sales")
+    return await mark_sent(inv["id"], user_id="u-fm") if auto_post else inv
 
 
 async def _gl_ar(db, coa_ar, invoice_id) -> float:
