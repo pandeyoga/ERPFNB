@@ -188,6 +188,13 @@ TARGETS.update({
         "unit": ("Satuan", {"text"}, ["satuan", "unit", "uom", "sat"]),
         "unit_cost": ("Harga pokok satuan", {"number"}, ["harga", "harga satuan", "unit cost", "cost", "hpp", "harga pokok", "nilai satuan", "avg cost"]),
         "total": ("Nilai", {"number"}, ["nilai", "total", "value", "nilai persediaan", "nilai stok", "amount"]),
+        # ADR-0013: saldo awal per batch untuk item terlacak (kosong = batch tanpa nomor)
+        "batch_no": ("No. batch", {"text", "number"}, ["batch", "no batch", "nomor batch", "no. batch", "batch no", "lot",
+                                                       "no lot", "nomor lot", "kode batch"]),
+        "expiry_date": ("Tanggal kedaluwarsa", {"date", "datetime", "text"}, ["kedaluwarsa", "tanggal kedaluwarsa",
+                                                                              "tgl kedaluwarsa", "expired", "exp date",
+                                                                              "expiry", "expiry date", "tgl expired",
+                                                                              "best before", "ed"]),
     },
     "budget": {
         "period": ("Periode", {"date", "datetime", "text"}, ["periode", "bulan", "period", "month", "tahun-bulan", "tanggal"]),

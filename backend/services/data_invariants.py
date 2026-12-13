@@ -13,14 +13,16 @@ Setiap angka dibaca lewat fungsi modul pemiliknya (satu angka, satu fungsi):
 - `je_balanced`      — tiap jurnal posted seimbang & ≥ 2 baris (`_finance.balances.unbalanced_journals`, KTR-JE-SEIMBANG);
 - `ar_control`       — Σ outstanding invoice AR = saldo akun kontrol `ar_receivable` (`_ar.aging.ar_subledger_balance`, E-35);
 - `ap_control`       — Σ balance ap_ledgers = saldo kredit akun `accounts_payable` (`_finance.ap.ap_subledger_balance`, E-37);
-- `inventory_control`— nilai persediaan (`inventory_service.valuation`) = saldo akun `inventory` (semua toko);
+- `inventory_control`— nilai buku persediaan (Σ `total_cost_sen` seluruh mutasi aktif, `_inventory.valuation.total_value_sen`)
+                       = saldo akun `inventory` (semua toko), dalam sen, toleransi 0 (P3/F4, ADR-0012);
 - `fixed_asset_dep`  — register penyusutan = Σ jurnal `fixed_asset_dep`, tanpa entri tak berjurnal (E-02 / R4-17);
 - `vat_settlement`   — settlement PPN tidak basi (`_period.tax_settlement.settlement_drift`, L-44 / E-34).
 - `money_mirror`     — P3/F1 (ADR-0012): `<field>_sen` = cermin rupiah, semua dokumen bertanda, JE seimbang dalam sen
                        (toleransi 0) di koleksi `services/_money/spec.MONEY_SPEC` (`_money.migrate.mirror_report`).
 Status per cek: ok | fail | skip (prasyarat tidak ada, mis. pemetaan akun kosong) | error (cek gagal dihitung).
-Toleransi selisih: env `INVARIANT_TOLERANCE` (Rp, bawaan 1) dan `INVARIANT_INVENTORY_TOLERANCE` (Rp, bawaan 1.000 —
-nilai persediaan = qty × harga rata-rata, pembulatan per item).
+Toleransi selisih: env `INVARIANT_TOLERANCE` (Rp, bawaan 1). `inventory_control` tanpa toleransi (dulu
+`INVARIANT_INVENTORY_TOLERANCE` Rp 1.000 untuk pembulatan float per item; sejak nilai stok & jurnal persediaan sama-sama
+integer sen, selisih 1 sen pun berarti ada jurnal persediaan tanpa mutasi stok atau sebaliknya).
 """
 from __future__ import annotations
 
@@ -128,19 +130,24 @@ async def _check_ap() -> dict:
                    accounts=len(ids))
 
 
+def _rp_sen(cents: int) -> str:
+    from core.money import from_cents
+    return "Rp " + f"{from_cents(cents):,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
+
+
 async def _check_inventory() -> dict:
-    from services import inventory_service
+    from core.money import HALF_UP, cents_to_float, to_cents
     from services._finance.balances import gl_net
+    from services._inventory.valuation import total_value_sen
     ids = await _mapped_ids("inventory")
     if not ids:
         return _result("skip", "Pemetaan akun 'inventory' belum diisi")
-    val = await inventory_service.valuation()
-    stock = round(float(val.get("total_value") or 0), 2)
-    gl = await gl_net(ids)
-    diff = round(gl - stock, 2)
-    status = "ok" if abs(diff) <= _tol("INVARIANT_INVENTORY_TOLERANCE", 1000.0) else "fail"
-    return _result(status, f"GL persediaan {_rp(gl)} vs nilai stok {_rp(stock)} (selisih {_rp(diff)})",
-                   gl=gl, subledger=stock, diff=diff, accounts=len(ids))
+    stock = await total_value_sen()
+    gl = to_cents(await gl_net(ids), rounding=HALF_UP)
+    diff = gl - stock
+    return _result("ok" if diff == 0 else "fail",
+                   f"GL persediaan {_rp_sen(gl)} vs nilai stok {_rp_sen(stock)} (selisih {_rp_sen(diff)})",
+                   gl=cents_to_float(gl), subledger=cents_to_float(stock), diff=cents_to_float(diff), accounts=len(ids))
 
 
 async def _check_fixed_asset() -> dict:

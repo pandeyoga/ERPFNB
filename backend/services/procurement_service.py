@@ -11,8 +11,7 @@ from core.claims import claim_transition, release_claim
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, NotFoundError, ValidationError, AuroraException
 from core import outbox
-from core.money import HALF_UP, dual, read_cents, to_cents
-from services._money.spec import mark
+from core.money import HALF_UP, allocate, apply_rate, cents_to_float, dual, prorate, read_cents, to_cents
 from core.tx import run_in_transaction, tx_active
 from pymongo.errors import DuplicateKeyError
 from services import approval_service, journal_service, outlet_budget_service, tax_profile_service
@@ -20,6 +19,7 @@ from services._inventory import batches as inv_batches
 from services._inventory import movement_types as MT
 from services._inventory import valuation as inv_valuation
 from services._inventory.units import validate_line_units
+from services._money.spec import mark
 from utils.invoice_no import AP_ACTIVE_STATUSES, GR_ACTIVE_STATUSES, normalize_invoice_no
 from utils.number_series import next_doc_no
 
@@ -205,33 +205,30 @@ async def create_po(payload: dict, *, user: dict) -> dict:
         if bad or await db.purchase_requests.count_documents({"id": {"$in": pr_ids}}) != len(set(pr_ids)):
             raise ValidationError("Hanya PR berstatus approved yang bisa dikonversi ke PO", field="pr_ids")
     doc_no = await next_doc_no("PO")
-    lines = []
-    subtotal = 0.0
-    tax_total = 0.0
+    rows = []          # sen (P3/F4, ADR-0012): nominal baris dibulatkan sekali, total = Σ baris
     for i, ln in enumerate(payload["lines"]):
         qty = float(ln.get("qty", 0) or 0)
-        unit_cost = float(ln.get("unit_cost", 0) or 0)
-        discount = float(ln.get("discount", 0) or 0)
+        unit_cost = float(ln.get("unit_cost", 0) or 0)   # tarif per satuan (desimal), bukan nominal
+        discount = to_cents(ln.get("discount") or 0, rounding=HALF_UP)
         tax_rate = float(ln.get("tax_rate", 0) or 0)
         # FIN-14: PO lines must be economically valid (qty>0, no negative price/discount, sane tax)
         if qty <= 0:
             raise ValidationError(f"Baris {i + 1}: qty harus > 0", field=f"lines[{i}].qty")
         if unit_cost < 0 or discount < 0:
             raise ValidationError(f"Baris {i + 1}: harga/diskon tidak boleh negatif", field=f"lines[{i}]")
-        if discount > qty * unit_cost:
+        gross = inv_valuation.amount_sen(qty, unit_cost)
+        if discount > gross:
             raise ValidationError(f"Baris {i + 1}: diskon melebihi nilai baris", field=f"lines[{i}].discount")
         if tax_rate > 1:
             tax_rate = tax_rate / 100  # "11" (percent) → 0.11 fraction, like payments do
         if not 0 <= tax_rate <= 0.5:
             raise ValidationError(f"Baris {i + 1}: tarif pajak tidak wajar", field=f"lines[{i}].tax_rate")
-        line_subtotal = qty * unit_cost - discount
-        line_tax = line_subtotal * tax_rate
-        total = line_subtotal + line_tax
-        lines.append({**ln, "qty": qty, "unit_cost": unit_cost,
-                      "discount": discount, "tax_rate": tax_rate, "total": total})
-        subtotal += line_subtotal
-        tax_total += line_tax
-    grand = subtotal + tax_total
+        rows.append((ln, qty, unit_cost, discount, tax_rate, gross - discount))
+    taxes = doc_tax([r[5] for r in rows], [r[4] for r in rows])
+    lines = [{**ln, "qty": qty, "unit_cost": unit_cost, **dual("discount", discount), "tax_rate": tax_rate,
+              **dual("total", net + tax)}
+             for (ln, qty, unit_cost, discount, tax_rate, net), tax in zip(rows, taxes)]
+    subtotal, tax_total = sum(r[5] for r in rows), sum(taxes)
     doc = {
         "id": str(uuid.uuid4()),
         "doc_no": doc_no,
@@ -242,16 +239,16 @@ async def create_po(payload: dict, *, user: dict) -> dict:
             or _biz_today(),
         "expected_delivery_date": payload.get("expected_delivery_date"),
         "lines": lines,
-        "subtotal": round(subtotal, 2),
-        "tax_total": round(tax_total, 2),
-        "discount_total": round(sum(ln["discount"] for ln in lines), 2),
-        "grand_total": round(grand, 2),
+        **dual("subtotal", subtotal),
+        **dual("tax_total", tax_total),
+        **dual("discount_total", sum(ln["discount_sen"] for ln in lines)),
+        **dual("grand_total", subtotal + tax_total),
         "payment_terms_days": int(payload.get("payment_terms_days", 30)),
         "status": "draft",
         "approval_chain": [],
         "notes": payload.get("notes"),
         "created_at": _now(), "updated_at": _now(), "deleted_at": None,
-        "created_by": user["id"],
+        "created_by": user["id"], **mark("purchase_orders"),
     }
     # R2-06 (audit 2026-12-12): PR approved → converted lewat klaim atomik (CAS) — dua PO dari PR yang sama bersamaan:
     # satu menang, sisanya 409 (dulu keduanya lolos cek lalu sama-sama mengonversi). PO + tautan PR satu transaksi.
@@ -759,16 +756,32 @@ def _gr_receipt_movements(gr: dict, lines: list[dict]) -> list[dict]:
     kompensasi reverse_gr (mode tanpa transaksi)."""
     return [{"item_id": ln["item_id"], "item_name": ln.get("item_name"), "outlet_id": gr["outlet_id"],
              "movement_date": gr.get("receive_date"), "movement_type": MT.RECEIPT, "qty": float(ln["qty_received"]),
-             "unit": ln.get("unit"), "total_cost": _receipt_cost(gr, ln), "ref_type": "goods_receipt", "ref_id": gr["id"],
+             "unit": ln.get("unit"), "total_cost_sen": _receipt_cost(gr, ln), "ref_type": "goods_receipt",
+             "ref_id": gr["id"],
              "journal_entry_id": gr.get("journal_entry_id"), "created_by": gr.get("created_by"),
              **inv_batches.line_fields(ln)}
             for ln in lines if float(ln.get("qty_received") or 0) > 0]
 
 
-def _receipt_cost(gr: dict, ln: dict) -> float:
-    """Nilai persediaan baris GR: DPP baris; + PPN baris bila PPN masukan dikapitalisasi (entitas non-PKP, L-48)."""
-    tax = float(ln.get("tax_amount") or 0) if gr.get("input_vat_capitalized") else 0.0
-    return round(float(ln.get("total_cost") or 0) + tax, 2)
+def doc_tax(nets: list[int], rates: list[float]) -> list[int]:
+    """PPN dokumen pembelian per tarif (ADR-0012 §3 "PPN tingkat dokumen lalu dibagi"): Σ DPP baris bertarif sama ×
+    tarif, dibulatkan SEKALI ke sen (HALF_UP, sama dengan header PO/GR sebelumnya), lalu dibagi ke baris sebanding DPP
+    (`allocate`) — Σ PPN baris = PPN dokumen = PPN jurnal/hutang persis. Pembulatan sen (bukan rupiah penuh) tidak
+    berubah dari perilaku lama; faktur pajak vendor tetap acuan (perlu verifikasi konsultan pajak)."""
+    out = [0] * len(nets)
+    for rate in sorted({r for r in rates if r}):
+        idx = [i for i, r in enumerate(rates) if r == rate]
+        total = apply_rate(sum(nets[i] for i in idx), rate)
+        for i, v in zip(idx, allocate(total, [nets[i] for i in idx])):
+            out[i] = v
+    return out
+
+
+def _receipt_cost(gr: dict, ln: dict) -> int:
+    """Nilai persediaan baris GR (sen): DPP baris; + PPN baris bila PPN masukan dikapitalisasi (entitas non-PKP, L-48).
+    Σ baris = debit persediaan jurnal GR (`post_for_gr`) persis."""
+    tax = read_cents(ln, "tax_amount") if gr.get("input_vat_capitalized") else 0
+    return read_cents(ln, "total_cost") + tax
 
 
 async def _recompute_po_status(po_id: str, *, user: dict) -> None:
@@ -884,9 +897,6 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
         raise ValidationError(f"Item {ln.get('item_name') or ln.get('item_id')} tidak ada di PO", field="lines")
 
     lines: list[dict] = []
-    subtotal = 0.0
-    tax_total = 0.0
-    discount_total = 0.0
     header_tax_rate = float(payload.get("tax_rate", 0) or 0)
     for ln in payload["lines"]:
         qty = float(ln.get("qty_received", 0) or 0)
@@ -910,7 +920,7 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
             received_before[idx] = received_before.get(idx, 0.0) + qty
             unit_cost = float(pl.get("unit_cost", 0) or 0)
             tax_rate = float(pl.get("tax_rate", 0) or 0)
-            discount = float(pl.get("discount", 0) or 0) * (qty / ordered if ordered else 0)
+            discount = prorate(read_cents(pl, "discount"), qty, ordered) if ordered else 0   # sen, sebanding qty
             item_id, item_name, unit = pl.get("item_id"), pl.get("item_name", ln.get("item_name", "")), pl.get("unit", ln.get("unit", "pcs"))
         else:
             ordered = float(ln.get("qty_ordered", 0) or 0)
@@ -918,10 +928,10 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
             if unit_cost < 0:
                 raise ValidationError("unit_cost tidak boleh negatif", field="unit_cost")
             tax_rate = header_tax_rate
-            discount = 0.0
+            discount = 0
             item_id, item_name, unit = ln.get("item_id"), ln.get("item_name", ""), ln.get("unit", "pcs")
-        line_net = qty * unit_cost - discount
-        line_tax = line_net * tax_rate
+        # P3/F4 (ADR-0012): nominal baris dalam sen, dibulatkan sekali; PPN tingkat dokumen dibagi ke baris (di bawah)
+        line_net = inv_valuation.amount_sen(qty, unit_cost) - discount
         lines.append({
             "po_line_index": idx if idx is not None else ln.get("po_line_index"),
             "item_id": item_id,
@@ -934,10 +944,9 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
             # harga di invoice vendor (form GR mengirim `unit_cost`; `invoice_unit_cost` eksplisit didahulukan) —
             # dibandingkan dengan harga PO pada three-way match (P1-17); hutang tetap dibukukan dengan harga PO
             "invoice_unit_cost": float(ln.get("invoice_unit_cost", ln.get("unit_cost", unit_cost)) or unit_cost),
-            "discount": round(discount, 2),
+            **dual("discount", discount),
             "tax_rate": tax_rate,
-            "tax_amount": round(line_tax, 2),
-            "total_cost": round(line_net, 2),
+            **dual("total_cost", line_net),
             "condition_note": ln.get("condition_note"),
             # Kualitas: qty ditolak di tempat (tidak masuk stok/AP, tidak mengurangi sisa PO) + alasan + foto bukti.
             # `inspected` = form mengirim data kualitas → baris ini dihitung di skor kualitas supplier.
@@ -947,10 +956,13 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
             "photo_id": (ln.get("photo_id") or None) if rejected > 0 else None,
             **inv_batches.gr_line_fields(ln),  # L-48 / ADR-0013: nomor batch & tanggal kedaluwarsa
         })
-        subtotal += line_net
-        tax_total += line_tax
-        discount_total += discount
-    grand = subtotal + tax_total
+    for ln, tax in zip(lines, doc_tax([ln["total_cost_sen"] for ln in lines], [ln["tax_rate"] for ln in lines])):
+        ln.update(dual("tax_amount", tax))
+    # total dokumen = Σ nominal baris (sen); cermin rupiah untuk pembaca lama di bawah (match, hutang)
+    subtotal_sen = sum(ln["total_cost_sen"] for ln in lines)
+    tax_sen = sum(ln["tax_amount_sen"] for ln in lines)
+    grand_sen = subtotal_sen + tax_sen
+    subtotal, tax_total, grand = cents_to_float(subtotal_sen), cents_to_float(tax_sen), cents_to_float(grand_sen)
     # P1-17 / R2-09: three-way match PO–GR–invoice vendor (harga invoice per baris & total invoice bila dikirim)
     match = _three_way_match(po, lines, _invoice_total(payload), round(grand, 2), await _match_tolerance_pct())
 
@@ -970,10 +982,10 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
         "invoice_date": payload.get("invoice_date"),
         "invoice_url": payload.get("invoice_url"),
         "lines": lines,
-        "subtotal": round(subtotal, 2),
-        "discount_total": round(discount_total, 2),
-        "tax_total": round(tax_total, 2),
-        "grand_total": round(grand, 2),
+        **dual("subtotal", subtotal_sen),
+        **dual("discount_total", sum(ln["discount_sen"] for ln in lines)),
+        **dual("tax_total", tax_sen),
+        **dual("grand_total", grand_sen),
         "notes": payload.get("notes"),
         "match": match,
         "match_status": match["status"],
@@ -983,7 +995,7 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
         "inventory_movement_ids": [],
         "ap_id": None, "journal_entry_id": None,
         "created_at": _now(), "updated_at": _now(), "deleted_at": None,
-        "created_by": user["id"],
+        "created_by": user["id"], **mark("goods_receipts"),
     }
 
     if not any(ln["qty_received"] > 0 for ln in lines):
@@ -1015,7 +1027,7 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
                 "item_id": ln["item_id"], "item_name": ln["item_name"],
                 "outlet_id": outlet_id, "movement_date": receive_date,
                 "movement_type": MT.RECEIPT,
-                "qty": ln["qty_received"], "unit": ln["unit"], "total_cost": _receipt_cost(gr_doc, ln),
+                "qty": ln["qty_received"], "unit": ln["unit"], "total_cost_sen": _receipt_cost(gr_doc, ln),
                 "ref_type": "goods_receipt", "ref_id": gr_id, "journal_entry_id": je["id"], "created_by": user["id"],
                 **inv_batches.line_fields(ln),
             } for ln in lines if ln["qty_received"] > 0])  # baris ditolak seluruhnya: tidak ada pergerakan stok

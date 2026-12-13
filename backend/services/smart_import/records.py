@@ -74,9 +74,21 @@ def party_import_key(party_id: Optional[str], invoice_no: Any, inv_date: Optiona
     return f"{party_id}|{inv_date or ''}|{amt}"
 
 
-def stock_import_key(outlet_id: Optional[str], item_id: Optional[str], d: str) -> str:
-    """Kunci alami saldo awal stok: toko + item + tanggal saldo awal."""
-    return f"{outlet_id}|{item_id}|{d}"
+def stock_import_key(outlet_id: Optional[str], item_id: Optional[str], d: str, batch_no: Optional[str] = None,
+                     expiry_date: Optional[str] = None) -> str:
+    """Kunci alami saldo awal stok: toko + item + tanggal saldo awal (+ batch & kedaluwarsa bila baris per batch —
+    ADR-0013: satu item terlacak boleh beberapa baris, satu per batch)."""
+    base = f"{outlet_id}|{item_id}|{d}"
+    if not (batch_no or expiry_date):
+        return base
+    from services._inventory.batches import batch_key
+    return f"{base}|{batch_key(batch_no, expiry_date)}"
+
+
+def _stock_batch(r: dict) -> tuple[Optional[str], Optional[str]]:
+    """(nomor batch, kedaluwarsa) baris saldo awal stok, dinormalisasi (format salah → ValidationError)."""
+    from services._inventory.batches import norm_batch_no, norm_expiry
+    return norm_batch_no(r.get("batch_no")), norm_expiry(r.get("expiry_date"))
 
 
 def _need(user: dict, target: str) -> None:
@@ -92,7 +104,7 @@ def _need(user: dict, target: str) -> None:
 
 NUMERIC = {"cost", "min_stock", "qty", "unit_cost", "total", "counted_qty", "debit", "credit", "balance", "amount", "credit_limit",
            "payment_terms_days"}
-DATES = {"date", "due_date"}
+DATES = {"date", "due_date", "expiry_date"}
 
 
 def extract(prof: dict, fields: dict[str, int], order: str, yh: int, decimal: str, opts: dict) -> dict:
@@ -272,6 +284,10 @@ async def preview(b: dict, ex: dict, user: dict) -> dict:
             if target == "opening_stock":
                 if r.get("unit_cost") is None and r.get("total") is not None and r.get("qty"):
                     r["unit_cost"] = round(r["total"] / r["qty"], 2)
+                try:
+                    _stock_batch(r)
+                except ValidationError as e:
+                    issues.append(e.message)
                 if r.get("unit_cost") is None:
                     issues.append("harga pokok kosong (isi kolom harga atau nilai)")
             if it and r.get("unit") and it.get("unit_default") and _unit(r["unit"]) != _unit(it["unit_default"]):
@@ -295,12 +311,17 @@ async def preview(b: dict, ex: dict, user: dict) -> dict:
             for r in out:
                 if r["status"] != "siap":
                     continue
-                k = stock_import_key(r.get("outlet_id"), r.get("item_id"), d0)
+                bno, exp = _stock_batch(r)
+                k = stock_import_key(r.get("outlet_id"), r.get("item_id"), d0, bno, exp)
+                q = {"movement_type": "opening", "outlet_id": r.get("outlet_id"), "item_id": r.get("item_id"),
+                     "movement_date": d0, "deleted_at": None}
+                if k != stock_import_key(r.get("outlet_id"), r.get("item_id"), d0):
+                    # baris per batch: ganda bila batch yang sama, atau saldo awal item tanpa batch, sudah diimpor
+                    q["$or"] = [{"import_key": {"$in": [k, stock_import_key(r.get("outlet_id"), r.get("item_id"), d0)]}},
+                                {"import_key": {"$exists": False}}]
                 if k in seen_s:
-                    r["status"], r["keterangan"] = "duplikat", "item & toko sama dengan baris lain di file"
-                elif await db.inventory_movements.find_one({"movement_type": "opening", "outlet_id": r.get("outlet_id"),
-                                                            "item_id": r.get("item_id"), "movement_date": d0,
-                                                            "deleted_at": None}, {"_id": 1}):
+                    r["status"], r["keterangan"] = "duplikat", "item, toko & batch sama dengan baris lain di file"
+                elif await db.inventory_movements.find_one(q, {"_id": 1}):
                     r["status"], r["keterangan"] = "duplikat", f"saldo awal item ini per {d0} sudah diimpor"
                 seen_s.add(k)
     elif target in ("opening_ap", "opening_ar"):
@@ -643,16 +664,21 @@ async def _commit_opening_stock(b: dict, rows: list[dict], user: dict) -> dict:
     opts = b.get("options") or {}
     d = _opening_date(opts)
     from services._inventory import movement_types as MT
-    from services._inventory.valuation import link_journal, record_movements, reverse_movements
+    from services._inventory.valuation import amount_sen, link_journal, record_movements, reverse_movements
     specs, seen = [], set()
     for r in rows:
-        k = stock_import_key(r.get("outlet_id"), r.get("item_id"), d)
-        if r["status"] != "siap" or k in seen:  # L-10: kunci alami toko + item + tanggal (juga lintas potongan pratinjau)
+        if r["status"] != "siap":
+            continue
+        bno, exp = _stock_batch(r)
+        k = stock_import_key(r.get("outlet_id"), r.get("item_id"), d, bno, exp)
+        if k in seen:  # L-10: kunci alami toko + item + tanggal (+ batch) — juga lintas potongan pratinjau
             continue
         seen.add(k)
-        tc = round(float(r["qty"]) * float(r["unit_cost"]), 2)
+        # ADR-0013: item terlacak → batch & kedaluwarsa dari file (kosong = batch tanpa nomor, seperti dulu)
         specs.append({"outlet_id": r["outlet_id"], "item_id": r["item_id"], "movement_type": MT.OPENING, "movement_date": d,
-                      "qty": float(r["qty"]), "total_cost": tc, "total_value": tc, "ref_type": "import_batch", "ref_id": b["id"],
+                      "qty": float(r["qty"]), "total_cost_sen": amount_sen(r["qty"], r["unit_cost"]),
+                      **({"batch_no": bno} if bno else {}), **({"expiry_date": exp} if exp else {}),
+                      "ref_type": "import_batch", "ref_id": b["id"],
                       "ref_doc": f"IMPOR {b.get('filename') or ''}"[:60], "notes": "Saldo awal stok (impor)",
                       "import_batch_id": b["id"], "import_key": k, "created_by": user["id"], "updated_by": user["id"]})
     re_coa = await gl_mapping.resolve("retained_earnings") if specs and opts.get("post_gl", True) else None
@@ -667,14 +693,14 @@ async def _commit_opening_stock(b: dict, rows: list[dict], user: dict) -> dict:
         try:
             movs.extend(await record_movements(specs))
             if movs and re_coa:
-                by_o: dict[str, float] = defaultdict(float)
+                by_o: dict[str, int] = defaultdict(int)       # sen (ADR-0012): jurnal = Σ nilai mutasi persis
                 for m in movs:
-                    by_o[m["outlet_id"]] += m["total_cost"]
+                    by_o[m["outlet_id"]] += m["total_cost_sen"]
                 for oid, v in by_o.items():
                     inv = await gl_mapping.resolve("inventory", scope_outlet_id=oid)
                     je = await _post(d, f"Saldo awal persediaan per {d}", [
-                        {"coa_id": inv, "dr": round(v, 2), "cr": 0, "memo": "Saldo awal persediaan", "dim_outlet": oid},
-                        {"coa_id": re_coa, "dr": 0, "cr": round(v, 2), "memo": "Saldo awal persediaan", "dim_outlet": oid}],
+                        {"coa_id": inv, "dr": cents_to_float(v), "cr": 0, "memo": "Saldo awal persediaan", "dim_outlet": oid},
+                        {"coa_id": re_coa, "dr": 0, "cr": cents_to_float(v), "memo": "Saldo awal persediaan", "dim_outlet": oid}],
                         user, outlet_id=oid, with_subledger=True)
                     jes.append(je["id"])
                     await link_journal([m["id"] for m in movs if m["outlet_id"] == oid], je["id"])
@@ -687,7 +713,7 @@ async def _commit_opening_stock(b: dict, rows: list[dict], user: dict) -> dict:
             raise
 
     await run_in_transaction(_write)
-    return {"mutasi_saldo_awal": len(movs), "nilai": round(sum(m["total_cost"] for m in movs), 2),
+    return {"mutasi_saldo_awal": len(movs), "nilai": cents_to_float(sum(m["total_cost_sen"] for m in movs)),
             "created": {"inventory_movements": [m["id"] for m in movs], "journal_entries": jes}}
 
 

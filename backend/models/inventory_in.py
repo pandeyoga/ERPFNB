@@ -48,6 +48,11 @@ class OpnameLineIn(BodyIn):
     item_id: ReqId
     counted_qty: Optional[NonNegQty] = None      # L-39 / A2-12: hitungan fisik ≥ 0 (kosong = belum dihitung)
     notes: Optional[Text] = None
+    # ADR-0013 (F4-B): item terlacak dihitung per batch — `batch_id` dari snapshot sesi, atau nomor + kedaluwarsa
+    # untuk batch yang baru ditemukan saat hitung
+    batch_id: Optional[Id] = None
+    batch_no: Optional[Code] = None
+    expiry_date: OptDate = None
 
 
 class OpnameLinesIn(BodyIn):

@@ -128,6 +128,24 @@ MONEY_SPEC: dict[str, CollSpec] = {
     "payment_requests": CollSpec(version=1, scalars=("amount", "wh_amount"), zero_default=("wh_amount",)),
     "payment_runs": CollSpec(version=1, scalars=("total_amount", "net_amount", "total_wht"), zero_default=("total_wht",)),
     "payment_run_templates": CollSpec(version=1, scalars=("total_amount",), arrays={"items": ("amount",)}),
+    # F4 — persediaan & pengadaan (rencana §6). Harga/biaya PER SATUAN (`unit_cost`, `avg_cost`, `invoice_unit_cost`,
+    # `est_cost`/`est_unit_price`) tetap tarif desimal (ADR-0012 §4, ADR-0004: tidak pernah dijumlahkan; harga per gram
+    # bisa < 1 sen). Field larik hanya yang selalu ada di SETIAP baris sejak dokumen dibuat (cek Σ per baris);
+    # nominal yang baru muncul kemudian (transfer `received_value`/`short_value`) tetap ditulis-ganda lewat `dual`.
+    # `goods_receipts.paid_amount`/`credited_amount` ditulis modul F2 (`$inc`) → masuk spesifikasi di fase F2.
+    "inventory_movements": CollSpec(version=1, scalars=("total_cost", "total_value")),
+    "inventory_cost_balances": CollSpec(version=1, scalars=("value",), zero_default=("value",)),
+    "goods_receipts": CollSpec(version=1, scalars=("subtotal", "discount_total", "tax_total", "grand_total"),
+                               arrays={"lines": ("discount", "tax_amount", "total_cost")},
+                               zero_default=("lines.discount", "lines.tax_amount")),
+    "purchase_orders": CollSpec(version=1, scalars=("subtotal", "discount_total", "tax_total", "grand_total"),
+                                arrays={"lines": ("discount", "total")}, zero_default=("lines.discount",)),
+    "transfers": CollSpec(version=1, scalars=("total_value", "shortage_value"), arrays={"lines": ("total_cost",)}),
+    "adjustments": CollSpec(version=1, scalars=("total_value", "net_value", "gain_value", "loss_value", "posted_value"),
+                            arrays={"lines": ("total_cost",)}),
+    "opname_sessions": CollSpec(version=1, scalars=("total_variance_value", "variance_gain_value",
+                                                    "variance_loss_value"),
+                                arrays={"lines": ("variance_value",)}, zero_default=("lines.variance_value",)),
 }
 
 

@@ -38,7 +38,8 @@ export default function OpnameSession() {
   const [saving, setSaving] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [q, setQ] = useState("");
-  const [counts, setCounts] = useState({}); // { item_id: { counted_qty, notes } }
+  // { item_id: { counted_qty, notes, batches?: { batch_key: counted_qty } } } — item ber-batch dihitung per batch (ADR-0013)
+  const [counts, setCounts] = useState({});
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -47,7 +48,11 @@ export default function OpnameSession() {
       setSess(found || null);
       const init = {};
       (found?.lines || []).forEach(ln => {
-        if (ln.counted_qty != null) {
+        if (ln.batches?.length) {
+          const b = {};
+          ln.batches.forEach((r) => { if (r.counted_qty != null) b[batchKey(r)] = r.counted_qty; });
+          if (Object.keys(b).length) init[ln.item_id] = { batches: b, notes: ln.notes || "" };
+        } else if (ln.counted_qty != null) {
           init[ln.item_id] = { counted_qty: ln.counted_qty, notes: ln.notes || "" };
         }
       });
@@ -76,16 +81,25 @@ export default function OpnameSession() {
   const setNote = useCallback((itemId, val) => {
     setCounts((c) => ({ ...c, [itemId]: { ...(c[itemId] || {}), notes: val } }));
   }, []);
+  const setBatchCount = useCallback((itemId, key, val) => {
+    setCounts((c) => ({ ...c, [itemId]: { ...(c[itemId] || {}), batches: { ...(c[itemId]?.batches || {}), [key]: val } } }));
+  }, []);
 
   async function saveProgress() {
     if (!sess) return;
-    const updates = Object.entries(counts)
-      .filter(([_, v]) => v.counted_qty !== "" && v.counted_qty != null)
-      .map(([item_id, v]) => ({
-        item_id,
-        counted_qty: Number(v.counted_qty),
-        notes: v.notes,
-      }));
+    const byItem = Object.fromEntries((sess.lines || []).map((ln) => [ln.item_id, ln]));
+    const updates = Object.entries(counts).flatMap(([item_id, v]) => {
+      const rows = byItem[item_id]?.batches || [];
+      if (rows.length) {
+        // item ber-batch: satu baris per batch terhitung → selisih dibukukan ke batch itu (bukan FEFO)
+        const out = rows
+          .filter((r) => filled(v.batches?.[batchKey(r)]))
+          .map((r) => ({ item_id, ...batchRef(r), counted_qty: Number(v.batches[batchKey(r)]) }));
+        return v.notes != null ? [...out, { item_id, notes: v.notes }] : out;
+      }
+      if (!filled(v.counted_qty)) return [];
+      return [{ item_id, counted_qty: Number(v.counted_qty), notes: v.notes }];
+    });
     if (updates.length === 0) { toast.info("Belum ada perubahan"); return; }
     setSaving(true);
     try {
@@ -116,6 +130,7 @@ export default function OpnameSession() {
     if (!sess) return false;
     return (sess.lines || []).some((ln) => {
       if (ln.counted_qty == null) return false;
+      if (ln.batches?.length) return Number(ln.variance || 0) !== 0;
       return Number(ln.counted_qty) !== Number(ln.system_qty || 0);
     });
   }, [sess]);
@@ -198,6 +213,31 @@ export default function OpnameSession() {
               { key: "system_qty", label: "Sistem", numeric: true,
                 render: (ln) => fmtNumber(ln.system_qty || 0, 2) },
               { key: "counted", label: "Fisik", numeric: true, render: (ln) => {
+                if (ln.batches?.length) {
+                  return (
+                    <div className="flex flex-col items-end gap-1.5">
+                      {ln.batches.map((r) => {
+                        const k = batchKey(r);
+                        const label = `${r.batch_no || "Tanpa nomor"}${r.expiry_date ? ` · exp ${fmtDate(r.expiry_date)}` : ""}`;
+                        return (
+                          <label key={k} className="flex items-center gap-2 text-xs text-muted-foreground">
+                            <span className="text-right">{label} · sistem {fmtNumber(r.system_qty || 0, 2)}</span>
+                            <Input
+                              type="number" step="0.01"
+                              value={counts[ln.item_id]?.batches?.[k] ?? ""}
+                              onChange={(e) => setBatchCount(ln.item_id, k, e.target.value)}
+                              disabled={!editable}
+                              placeholder="—"
+                              aria-label={`Qty fisik ${ln.item_name || ""} batch ${r.batch_no || "tanpa nomor"}`}
+                              className="glass-input w-28 text-right tabular-nums"
+                              data-testid={`opn-count-${ln.item_id}-${k}`}
+                            />
+                          </label>
+                        );
+                      })}
+                    </div>
+                  );
+                }
                 const cur = counts[ln.item_id]?.counted_qty;
                 return (
                   <div className="flex justify-end">
@@ -215,9 +255,7 @@ export default function OpnameSession() {
                 );
               } },
               { key: "variance", label: "Variance", numeric: true, render: (ln) => {
-                const cur = counts[ln.item_id]?.counted_qty;
-                const counted = cur !== "" && cur != null ? Number(cur) : null;
-                const variance = counted != null ? counted - Number(ln.system_qty || 0) : null;
+                const variance = lineVariance(ln, counts[ln.item_id]);
                 return (
                   <span className={cn("font-semibold",
                     variance == null ? "text-muted-foreground" :
@@ -228,9 +266,7 @@ export default function OpnameSession() {
                 );
               } },
               { key: "variance_value", label: "Nilai variance", numeric: true, render: (ln) => {
-                const cur = counts[ln.item_id]?.counted_qty;
-                const counted = cur !== "" && cur != null ? Number(cur) : null;
-                const variance = counted != null ? counted - Number(ln.system_qty || 0) : null;
+                const variance = lineVariance(ln, counts[ln.item_id]);
                 const varValue = variance != null ? variance * Number(ln.unit_cost || 0) : 0;
                 return (
                   <span className={cn(variance != null && variance < 0 ? "text-red-700 dark:text-red-400" : "")}>
@@ -272,6 +308,23 @@ export default function OpnameSession() {
       )}
     </div>
   );
+}
+
+const filled = (v) => v !== "" && v != null;
+// kunci baris batch: id batch (snapshot sesi) atau nomor|kedaluwarsa (batch yang ditemukan saat hitung)
+const batchKey = (r) => r.batch_id || `${r.batch_no || ""}|${r.expiry_date || ""}`;
+const batchRef = (r) => (r.batch_id ? { batch_id: r.batch_id }
+  : { ...(r.batch_no ? { batch_no: r.batch_no } : {}), ...(r.expiry_date ? { expiry_date: r.expiry_date } : {}) });
+
+/** Selisih qty baris: item ber-batch = Σ (fisik − sistem) batch yang sudah diisi; null = belum dihitung. */
+function lineVariance(ln, c) {
+  if (ln.batches?.length) {
+    const rows = ln.batches.filter((r) => filled(c?.batches?.[batchKey(r)]));
+    if (!rows.length) return null;
+    return rows.reduce((s, r) => s + Number(c.batches[batchKey(r)]) - Number(r.system_qty || 0), 0);
+  }
+  const cur = c?.counted_qty;
+  return filled(cur) ? Number(cur) - Number(ln.system_qty || 0) : null;
 }
 
 function Field({ label, value }) {
