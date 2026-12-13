@@ -353,3 +353,33 @@ async def employee_identity() -> dict:
     if any(res.values()):
         logger.info("employee identity migration: %s", res)
     return res
+
+
+async def payment_request_schema() -> dict:
+    """P2-2 / L-40 (audit data 2026-12-12; E-40 / A1-24): satu skema `payment_requests` (idempoten).
+
+    - Bentuk lama mingguan (`period_week` + `items[]`, modul dipensiunkan P0-04) → `kind="legacy_weekly_pr"`. TIDAK
+      dikonversi menjadi Payment: tidak punya akun debit (`gl_debit_id`) & rekening, banyak vendor dalam satu dokumen, dan
+      "paid"-nya dulu tanpa jurnal — membuat Payment otomatis berisiko pembayaran ganda. Dokumen itu hanya-baca di
+      /api/finance/payment-requests; alur Payment, antrean approval & payment run menolaknya (`core.enums.payment_only`).
+    - Payment tanpa `kind` (dibuat sebelum P2-2; dari template dulu tanpa `ap_ledger_id`/`invoice_date`/`notes`/
+      `attachments`/`tax_detail_id`) → `kind="payment"` + field kanonis yang hilang diisi nilai bawaan
+      (`payment_service.PAY_DEFAULTS`). Nilai yang sudah ada tidak diubah; status tidak disentuh.
+    """
+    from core.enums import PayKind
+    from services.payment_service import PAY_DEFAULTS
+    db = get_db()
+    legacy = await db.payment_requests.update_many(
+        {"kind": {"$exists": False},
+         "$or": [{"period_week": {"$exists": True}}, {"items": {"$exists": True}, "gl_debit_id": {"$exists": False}}]},
+        {"$set": {"kind": PayKind.LEGACY_WEEKLY}})
+    pays = 0
+    async for p in db.payment_requests.find({"kind": {"$exists": False}}, {"_id": 0}):
+        missing = {k: (list(v) if isinstance(v, list) else v) for k, v in PAY_DEFAULTS.items() if k not in p}
+        missing["kind"] = PayKind.PAYMENT
+        res = await db.payment_requests.update_one({"id": p["id"], "kind": {"$exists": False}}, {"$set": missing})
+        pays += res.modified_count
+    out = {"legacy_weekly_marked": legacy.modified_count, "payments_normalized": pays}
+    if any(out.values()):
+        logger.info("payment_requests schema migration: %s", out)
+    return out

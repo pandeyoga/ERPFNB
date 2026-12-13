@@ -16,6 +16,7 @@ from core.security import get_user_permissions
 
 from services._approval.constants import (
     ENTITY_COLLECTIONS,
+    ENTITY_FILTERS,
     ENTITY_STATUS_FIELD,
     _now,
 )
@@ -53,7 +54,7 @@ async def _write_decision(entity_type: str, entity_id: str, *, from_status: str,
 async def _get_entity(entity_type: str, entity_id: str) -> dict:
     db = get_db()
     col = _collection_for(entity_type)
-    doc = await db[col].find_one({"id": entity_id, "deleted_at": None})
+    doc = await db[col].find_one({**ENTITY_FILTERS.get(entity_type, {}), "id": entity_id, "deleted_at": None})
     if not doc:
         raise NotFoundError(f"{entity_type} tidak ditemukan")
     return serialize(doc)

@@ -19,7 +19,9 @@ from typing import Optional
 
 from core.audit import log as audit_log
 from core.db import get_db, serialize
+from core.enums import PayStatus
 from core.exceptions import ConflictError, NotFoundError, ValidationError
+from services.payment_service import new_payment_doc
 from utils.number_series import next_doc_no
 
 logger = logging.getLogger("aurora.payment_run_template")
@@ -226,42 +228,31 @@ async def apply_template(tmpl_id: str, payload: dict, *, user: dict) -> dict:
     for item, (wh_frac, wh_amount, wh_coa_id) in zip(items, wh_plan):
 
         doc_no = await next_doc_no("PAY")
-        pr_doc = {
-            "id": str(uuid.uuid4()),
-            "doc_no": doc_no,
-            "request_date": request_date,
-            "payee_type": item["payee_type"],
-            "payee_id": item.get("payee_id") or None,
-            "payee_text": item.get("payee_name") or None,
-            "description": item["description"],
-            "amount": round(float(item["amount"]), 2),
-            "gl_debit_id": item["gl_debit_id"],
-            "bank_account_id": bank_account_id,
-            "payment_method_id": None,
-            "invoice_no": None,
-            "gr_id": None,
+        # L-40 (E-40 / A1-24): bentuk dokumen = Payment dari form (satu pembangun `payment_service.new_payment_doc`)
+        pr_doc = new_payment_doc(
+            doc_no=doc_no, created_by=user["id"],
+            request_date=request_date,
+            payee_type=item["payee_type"],
+            payee_id=item.get("payee_id") or None,
+            payee_text=item.get("payee_name") or None,
+            description=item["description"],
+            amount=round(float(item["amount"]), 2),
+            gl_debit_id=item["gl_debit_id"],
+            bank_account_id=bank_account_id,
             # WHT fields
-            "wh_type": item.get("wh_type") or None,
-            "wh_subtype": item.get("wh_subtype") or None,
-            "wh_rate": wh_frac,
-            "wh_amount": wh_amount,
-            "wh_coa_id": wh_coa_id,
+            wh_type=item.get("wh_type") or None,
+            wh_subtype=item.get("wh_subtype") or None,
+            wh_rate=wh_frac,
+            wh_amount=wh_amount,
+            wh_coa_id=wh_coa_id,
             # Status
-            "status": "approved" if auto_approve else "submitted",
-            "approval_chain": [],
-            "submitted_at": now,
-            "submitted_by": user["id"],
-            "approved_at": now if auto_approve else None,
-            "approved_by": user["id"] if auto_approve else None,
-            "paid_at": None, "paid_by": None,
-            "payment_date": None, "payment_ref": None,
-            "journal_entry_id": None,
-            "template_id": tmpl_id,  # link back
-            "created_by": user["id"],
-            "created_at": now,
-            "updated_at": now,
-            "deleted_at": None,
-        }
+            status=PayStatus.APPROVED if auto_approve else PayStatus.SUBMITTED,
+            submitted_at=now,
+            submitted_by=user["id"],
+            approved_at=now if auto_approve else None,
+            approved_by=user["id"] if auto_approve else None,
+            template_id=tmpl_id,  # link back
+        )
         await db.payment_requests.insert_one(pr_doc)
         pr_ids.append(pr_doc["id"])
         pr_doc_nos.append(doc_no)

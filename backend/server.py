@@ -109,6 +109,12 @@ async def lifespan(_: FastAPI):
     except Exception:  # noqa: BLE001
         logger.exception("inventory_ledger_migration_failed")
 
+    try:  # P2-2 (L-40 / E-40): satu skema payment_requests — `kind` + field kanonis Payment, PR mingguan lama ditandai
+        from services.data_migrations import payment_request_schema
+        await payment_request_schema()
+    except Exception:  # noqa: BLE001
+        logger.exception("payment_request_schema_migration_failed")
+
     from services.ai.agent import executor as _ai_executor
     _ai_executor.set_app(app)  # agen menjalankan aksi lewat API ini sendiri (in-process)
 
