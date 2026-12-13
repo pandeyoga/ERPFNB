@@ -21,6 +21,8 @@ from typing import Any, Optional
 from core.claims import claim_transition
 from core.db import get_db
 from core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
+from core.money import HALF_UP, dual, sen_field, to_cents
+from services._money.spec import mark as money_mark
 from pymongo.errors import BulkWriteError, DuplicateKeyError
 from core.security import scoped_outlet_ids
 from core.audit import log as audit_log
@@ -579,19 +581,19 @@ async def _commit_sales(b: dict, ex: dict, user: dict) -> dict:
             "outlet_id": t["outlet_id"], "brand_id": brand_of.get(t["outlet_id"]), "date": t["date"], "time": t.get("time"),
             "business_date": t["business_date"], "receipt_no": t.get("receipt_no"), "channel": t["channel"],
             "payment_raw": t.get("payment_raw") or None, "payment_method_id": t.get("payment_method_id"),
-            **{k: t.get(k) for k in ("gross", "discount", "net", "service_charge", "tax", "total", "refund", "commission", "payout")},
+            **_money_opt(t, ("gross", "discount", "net", "service_charge", "tax", "total", "refund", "commission", "payout")),
             "void": t["void"], "status_raw": t.get("status") or None, "customer": t.get("customer"), "cashier": t.get("cashier"),
             "trx_count": t.get("trx_count"), "item_count": len(t.get("items") or []),
             "channel_split": t.get("channel_split") or None, "payment_split": t.get("payment_split") or None,
-            "created_at": now, "created_by": user["id"], "deleted_at": None})
+            "created_at": now, "created_by": user["id"], "deleted_at": None, **money_mark("sales_transactions")})
         for it in t.get("items") or []:
             mid = await _menu_item(menu_cache, brand_of.get(t["outlet_id"]), it, b.get("source"), user)
             line_docs.append({"id": str(uuid.uuid4()), "transaction_id": tid, "batch_id": b["id"], "outlet_id": t["outlet_id"],
                               "brand_id": brand_of.get(t["outlet_id"]), "business_date": t["business_date"],
                               "channel": t["channel"], "menu_item_id": mid, "name": it["name"], "variant": it.get("variant"),
                               "category": it.get("category"), "bucket": engine.bucket_of(it["name"], it.get("category") or ""),
-                              "qty": it["qty"], "price": it.get("price"), "amount": it["amount"], "void": t["void"],
-                              "created_at": now, "deleted_at": None})
+                              "qty": it["qty"], **_money_opt(it, ("price", "amount")), "void": t["void"],
+                              "created_at": now, "deleted_at": None, **money_mark("sales_lines")})
     dup_fp = 0
     if tx_docs:
         try:
@@ -625,6 +627,16 @@ async def _commit_sales(b: dict, ex: dict, user: dict) -> dict:
             "skipped_day_transactions": skipped_days_tx,
             "void": sum(1 for t in txs if t["void"]), "menu_items_created": sum(1 for v in menu_cache.values() if v.startswith("new:")),
             "days": days_out}
+
+
+def _money_opt(src: dict, fields: tuple[str, ...]) -> dict:
+    """Nominal hasil impor → `{f_sen, f}` (integer sen HALF_UP + cermin rupiah, ADR-0012 F3). Kolom yang tidak ada di
+    berkas tetap None (bukan 0) — sama dengan aturan migrasi untuk field di luar `zero_default`."""
+    out: dict = {}
+    for f in fields:
+        v = src.get(f)
+        out.update({f: None, sen_field(f): None} if v is None or v == "" else dual(f, to_cents(v, rounding=HALF_UP)))
+    return out
 
 
 async def _menu_item(cache: dict, brand_id: Optional[str], it: dict, source: Optional[str], user: dict) -> Optional[str]:

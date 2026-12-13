@@ -26,6 +26,7 @@ except Exception:
     pass
 
 from core.db import init_db, close_db, get_db
+from core.money import HALF_UP, apply_rate, dual, read_cents, round_to_unit, to_cents
 from services.hr_constants import _period_now
 
 
@@ -102,12 +103,12 @@ async def backfill_daily_sales_service_charge(db) -> int:
         "deleted_at": None, "status": "validated",
         "$or": [{"service_charge": {"$in": [None, 0]}}, {"service_charge": {"$exists": False}}],
     }
-    async for ds in db.daily_sales.find(q, {"id": 1, "grand_total": 1, "total_revenue": 1}):
-        base = float(ds.get("grand_total") or ds.get("total_revenue") or 0)
-        if base <= 0:
+    async for ds in db.daily_sales.find(q, {"id": 1, "grand_total": 1, "grand_total_sen": 1, "total_revenue": 1}):
+        base_c = read_cents(ds, "grand_total") or to_cents(ds.get("total_revenue") or 0, rounding=HALF_UP)
+        if base_c <= 0:
             continue
-        sc = round(base * 0.05)
-        await db.daily_sales.update_one({"id": ds["id"]}, {"$set": {"service_charge": sc}})
+        sc_c = round_to_unit(apply_rate(base_c, "0.05"))   # 5%, dibulatkan ke rupiah penuh (ADR-0012 F3)
+        await db.daily_sales.update_one({"id": ds["id"]}, {"$set": dual("service_charge", sc_c)})
         updated += 1
     if updated:
         print(f"  → backfilled service_charge on {updated} validated daily_sales.")

@@ -2,7 +2,9 @@
 
 Banyak lampiran sekaligus → OCR (Claude) → cek bukti ganda (hash gambar, vendor + no. struk, vendor + total + tanggal di
 jurnal & kas kecil) → usul akun beban (aturan yang dipelajari dulu, lalu AI) → payload jurnal manual siap posting:
-Dr beban (+ Dr PPN Masukan bila ber-NPWP & PPN), Cr kas / kas kecil toko / bank / hutang. Foto dilampirkan ke jurnal.
+Dr beban (+ Dr PPN Masukan bila ber-NPWP & PPN dan entitas PKP pada tanggal struk), Cr kas / kas kecil toko / bank / hutang.
+Entitas non-PKP (Profil Pajak, `tax_profile_service.input_vat_creditable`): PPN struk masuk beban, bukan PPN Masukan.
+Foto dilampirkan ke jurnal.
 Tidak menulis apa pun — agen mengusulkan setiap jurnal untuk disetujui (dan bisa diubah) pengguna; akun yang akhirnya
 dipakai dipelajari untuk vendor itu.
 """
@@ -15,6 +17,7 @@ from typing import Any, Optional
 
 from core.db import get_db
 from core.exceptions import ValidationError
+from core.money import cents_to_float, legacy_to_cents
 
 PAYMENTS = {"cash": ("cash_on_hand", "Kas"), "petty": ("petty_cash", "Kas kecil toko"), "bank": ("bank_default", "Bank"),
             "ap": ("accounts_payable", "Hutang usaha")}
@@ -108,7 +111,7 @@ async def _duplicate(h: str, ocr: dict, batch: dict) -> Optional[str]:
 
 async def analyze(user: dict, attachment_ids: list[str], *, payment: str = "cash", outlet_id: Optional[str] = None,
                   creditable_vat: Optional[bool] = None) -> dict:
-    from services import ai_service, gl_mapping
+    from services import ai_service, gl_mapping, tax_profile_service
     if not attachment_ids:
         raise ValidationError("attachment_ids kosong")
     db = get_db()
@@ -131,23 +134,30 @@ async def analyze(user: dict, attachment_ids: list[str], *, payment: str = "cash
             items.append({**base, "status": "gagal", "pesan": "Total tidak terbaca", "ocr": ocr})
             continue
         tax = float(ocr.get("tax") or 0)
-        vat = tax if tax > 0 and (creditable_vat if creditable_vat is not None else bool(ocr.get("vendor_npwp"))) else 0.0
         d = _parse_date(ocr.get("receipt_date")) or today
         warn = []
         if d > today:
             warn.append(f"tanggal struk {d.isoformat()} di masa depan — diganti hari ini")
             d = today
+        vat = tax if tax > 0 and (creditable_vat if creditable_vat is not None else bool(ocr.get("vendor_npwp"))) else 0.0
+        vat_to_expense = 0.0
+        # P2 sisa (L-48 / L-13): entitas non-PKP pada tanggal struk tidak boleh mengkreditkan PPN masukan → PPN jadi
+        # bagian beban (sama dengan GR `input_vat_capitalized`). Profil belum diatur / PKP → perilaku lama.
+        if vat and not await tax_profile_service.input_vat_creditable(d.isoformat()):
+            vat_to_expense, vat = vat, 0.0
+            if creditable_vat:
+                warn.append("entitas non-PKP pada tanggal struk — PPN tidak dapat dikreditkan, dibukukan ke beban")
         vendor = (ocr.get("vendor_name") or "").strip()
         desc = " ".join([vendor] + [str(i.get("name") or "") for i in (ocr.get("items") or [])[:6]]).strip()
         sug = await ai_service.categorize_expense(desc or "pembelian", total, outlet_id) or {}
         exp_coa = sug.get("gl_id")
         if not exp_coa:
             warn.append("akun beban belum bisa ditebak — pilih akun sebelum posting")
-        expense = round(total - vat, 2)
-        lines = [{"coa_id": exp_coa, "dr": expense, "cr": 0, "memo": (desc or vendor)[:120]}]
-        if vat:
-            lines.append({"coa_id": vat_coa, "dr": round(vat, 2), "cr": 0, "memo": f"PPN Masukan {vendor}"[:120]})
-        lines.append({"coa_id": pay_coa, "dr": 0, "cr": round(total, 2), "memo": f"Bayar {vendor}"[:120]})
+        total_sen, vat_sen = legacy_to_cents(total), legacy_to_cents(vat)     # sen: Dr beban + Dr PPN = Cr bayar persis
+        lines = [{"coa_id": exp_coa, "dr": cents_to_float(total_sen - vat_sen), "cr": 0, "memo": (desc or vendor)[:120]}]
+        if vat_sen:
+            lines.append({"coa_id": vat_coa, "dr": cents_to_float(vat_sen), "cr": 0, "memo": f"PPN Masukan {vendor}"[:120]})
+        lines.append({"coa_id": pay_coa, "dr": 0, "cr": cents_to_float(total_sen), "memo": f"Bayar {vendor}"[:120]})
         journal = {"entry_date": d.isoformat(),
                    "description": f"{vendor or 'Struk'}{' · ' + str(ocr['receipt_no']) if ocr.get('receipt_no') else ''}"[:200],
                    "outlet_id": outlet_id, "lines": lines, "attachment_ids": [att],
@@ -156,7 +166,7 @@ async def analyze(user: dict, attachment_ids: list[str], *, payment: str = "cash
                    "learn": {"pattern": _norm(vendor), "coa_id": exp_coa} if vendor and exp_coa else None}
         items.append({**base, "status": "duplikat" if dup else ("perlu_cek" if warn or float(ocr.get("confidence_overall") or 1) < 0.7 else "siap"),
                       "duplikat": dup, "peringatan": warn, "vendor": vendor, "tanggal": d.isoformat(), "total": total,
-                      "ppn_dikreditkan": vat, "akun_beban": coa_names.get(exp_coa), "akun_bayar": coa_names.get(pay_coa, pay_label),
+                      "ppn_dikreditkan": vat, "ppn_ke_beban": vat_to_expense, "akun_beban": coa_names.get(exp_coa), "akun_bayar": coa_names.get(pay_coa, pay_label),
                       "sumber_akun": sug.get("source"), "alasan_akun": sug.get("reason"),
                       "keyakinan_ocr": ocr.get("confidence_overall"), "items": (ocr.get("items") or [])[:15],
                       "journal": journal})

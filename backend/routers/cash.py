@@ -1,9 +1,10 @@
 """Phase 11B — /api/finance/cash router (Cash Position Dashboard backend)."""
 from typing import Optional
-from fastapi import APIRouter, Body, Depends, File, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Query, UploadFile
 
 from core.exceptions import ok_envelope, ValidationError
 from core.security import enforce_outlet_scope, load_scoped, require_group_scope, require_perm, scoped_outlet_ids
+from models.cash_in import CashAccountIn, CashAccountUpdateIn  # P3 / G9
 from models.money_in import CashBalanceIn  # P1-10: body bermodel (validasi di batas)
 from services import cash_position_service
 
@@ -39,9 +40,10 @@ async def get_account(account_id: str,
 
 @router.post("/accounts")
 async def create_account(
-    payload: dict = Body(...),
+    body: CashAccountIn,
     user: dict = Depends(require_perm("finance.cash.update")),
 ):
+    payload = body.to_payload()
     enforce_outlet_scope(user, payload.get("outlet_id"))
     return ok_envelope(await cash_position_service.create_account(payload, user=user))
 
@@ -49,10 +51,11 @@ async def create_account(
 @router.patch("/accounts/{account_id}")
 async def update_account(
     account_id: str,
-    payload: dict = Body(...),
+    body: CashAccountUpdateIn,
     user: dict = Depends(require_perm("finance.cash.update")),
 ):
     await _account(account_id, user)
+    payload = body.to_payload()
     if "outlet_id" in payload:  # tidak boleh memindah rekening ke toko di luar lingkup
         enforce_outlet_scope(user, payload.get("outlet_id"))
     return ok_envelope(await cash_position_service.update_account(account_id, payload, user=user))

@@ -5,12 +5,13 @@ Sprint A: Add all outlet operational CRUD endpoints that were missing from the A
 These complement the existing outlet.py (home, loyalty/lookup, vouchers).
 """
 from typing import Optional
-from fastapi import APIRouter, Body, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 
 from core import idempotency
 from core.exceptions import ok_envelope
 from core.security import enforce_outlet_scope, require_any_perm, require_perm, resolve_outlet_filter
-from models.money_in import PettyCashIn, UrgentPurchaseIn  # P1-10: body bermodel (validasi di batas)
+from models.money_in import (  # P1-10 / P3 B-11: body bermodel (validasi di batas)
+    DailySalesDraftIn, PettyCashIn, ReasonIn, UrgentPurchaseIn)
 from services import outlet_service
 
 router = APIRouter(prefix="/api/outlet", tags=["outlet-ops"])
@@ -55,14 +56,14 @@ async def get_daily_sales(
 
 @router.post("/daily-sales/draft")
 async def upsert_daily_sales_draft(
-    payload: dict = Body(...),
+    body: DailySalesDraftIn,
     user: dict = Depends(require_any_perm("outlet.daily_sales.create", "outlet.daily_sales.update")),
 ):
     """Create or update a DRAFT daily sales record (one per outlet+date).
 
-    Idempotent: if a draft already exists for the same outlet+date, it is updated.
+    Idempotent: if a draft already exists for the same outlet+date, it is updated. B-11: angka-teks form dinormalkan.
     """
-    return ok_envelope(await outlet_service.upsert_daily_sales_draft(payload, user=user))
+    return ok_envelope(await outlet_service.upsert_daily_sales_draft(body.to_payload(), user=user))
 
 
 @router.post("/daily-sales/{id_}/submit")
@@ -86,11 +87,11 @@ async def validate_daily_sales(
 @router.post("/daily-sales/{id_}/reject")
 async def reject_daily_sales(
     id_: str,
-    payload: dict = Body(default={}),
+    body: Optional[ReasonIn] = None,
     user: dict = Depends(require_perm("finance.sales.validate")),
 ):
     """Finance rejects daily sales with a reason."""
-    reason = payload.get("reason", "")
+    reason = (body.reason if body else None) or ""
     return ok_envelope(await outlet_service.reject_daily_sales(id_, user=user, reason=reason))
 
 

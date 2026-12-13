@@ -13,34 +13,43 @@ PERLU VERIFIKASI KONSULTAN PAJAK.
 """
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Optional
 
 from core.exceptions import ValidationError
+from core.money import cents_to_float, from_cents, legacy_to_cents, read_cents
 from services._pph21 import engine, rules
 
 ACTIVE_CYCLE_STATUSES = ["draft", "approved", "posting", "posted"]
 
 
 def line_components(line: dict) -> dict:
-    """Komponen penghasilan satu baris slip (untuk BPA1 & akumulasi setahun) — baris TER atau baris lama."""
+    """Komponen penghasilan satu baris slip (untuk BPA1 & akumulasi setahun) — baris TER (snapshot rupiah
+    `pph21_components`) atau baris lama (dari nominal sen baris, P3/F5)."""
     comp = line.get("pph21_components")
     if comp:
         return comp
     d = line.get("bpjs_detail") or {}
     return {
-        "gaji": float(line.get("basic", 0) or 0) + float(line.get("allowances_total", 0) or 0),
-        "lembur": float(line.get("overtime_pay", 0) or 0),
-        "service_charge": float(line.get("service_share", 0) or 0),
-        "insentif": float(line.get("incentive_share", 0) or 0),
+        "gaji": cents_to_float(read_cents(line, "basic") + read_cents(line, "allowances_total")),
+        "lembur": cents_to_float(read_cents(line, "overtime_pay")),
+        "service_charge": cents_to_float(read_cents(line, "service_share")),
+        "insentif": cents_to_float(read_cents(line, "incentive_share")),
         "premi_bpjs_pemberi_kerja": float(engine.bruto_with_bpjs(0, d)),
         "iuran_pensiun_pegawai": float(engine.iuran_pensiun_pegawai(d)),
     }
 
 
+def line_bruto_cents(line: dict) -> int:
+    """Bruto PPh 21 satu baris slip dalam sen: `pph21_bruto` (baris TER) atau gross + premi BPJS pemberi kerja."""
+    b = read_cents(line, "pph21_bruto", default=None)
+    if b is not None:
+        return b
+    return legacy_to_cents(engine.bruto_with_bpjs(from_cents(read_cents(line, "gross")), line.get("bpjs_detail"))) or 0
+
+
 def line_bruto(line: dict) -> float:
-    if line.get("pph21_bruto") is not None:
-        return float(line["pph21_bruto"])
-    return float(engine.bruto_with_bpjs(line.get("gross", 0) or 0, line.get("bpjs_detail")))
+    return cents_to_float(line_bruto_cents(line))
 
 
 async def year_history(db, employee_ids: list[str], period: str, *, exclude_cycle: Optional[str] = None) -> dict:
@@ -64,11 +73,11 @@ async def year_history(db, employee_ids: list[str], period: str, *, exclude_cycl
             h = out.setdefault(eid, _empty())
             comp = line_components(ln)
             h["periods"].append(c["period"])
-            h["bruto"] += line_bruto(ln)
-            h["pph21"] += float(ln.get("pph21", 0) or 0)
-            h["iuran_pensiun"] += float(comp.get("iuran_pensiun_pegawai", 0) or 0)
+            h["bruto"] += from_cents(line_bruto_cents(ln))       # Decimal rupiah tepat dari sen (P3/F5)
+            h["pph21"] += from_cents(read_cents(ln, "pph21"))
+            h["iuran_pensiun"] += from_cents(legacy_to_cents(comp.get("iuran_pensiun_pegawai")) or 0)
             for k, v in comp.items():
-                h["components"][k] = h["components"].get(k, 0.0) + float(v or 0)
+                h["components"][k] = h["components"].get(k, Decimal(0)) + from_cents(legacy_to_cents(v) or 0)
             if h["status_awal"] is None and ln.get("ptkp_status"):
                 h["status_awal"] = ln["ptkp_status"]
             if c.get("status") != "posted":
@@ -79,8 +88,8 @@ async def year_history(db, employee_ids: list[str], period: str, *, exclude_cycl
 
 
 def _empty() -> dict:
-    return {"periods": [], "bruto": 0.0, "pph21": 0.0, "iuran_pensiun": 0.0, "components": {}, "status_awal": None,
-            "unposted": []}
+    return {"periods": [], "bruto": Decimal(0), "pph21": Decimal(0), "iuran_pensiun": Decimal(0), "components": {},
+            "status_awal": None, "unposted": []}
 
 
 def is_final_period(period: str, emp: dict, forced: set) -> bool:
@@ -123,7 +132,8 @@ def compute_line(*, period: str, emp: dict, sm: dict, cash: dict, bpjs: dict, hi
             status=status, pph21_dipotong_sebelumnya=h["pph21"],
             iuran_pensiun=engine.sum_dec([h["iuran_pensiun"], comp["iuran_pensiun_pegawai"]]), tax_id=tax_id)
         pph = r["pph21_masa_terakhir"]
-        r["komponen_setahun"] = {k: round(h["components"].get(k, 0.0) + comp.get(k, 0.0), 2) for k in comp}
+        r["komponen_setahun"] = {k: float(h["components"].get(k, Decimal(0)) + from_cents(legacy_to_cents(comp[k]) or 0))
+                                 for k in comp}
         r["bulan"] = sorted(set(h["periods"]) | {period})
     r["catatan"] = notes + [n for n in r.get("catatan", []) if n not in notes]
     return {"pph21": float(pph), "pph21_bruto": float(bruto), "pph21_components": comp, "ptkp_status": status,

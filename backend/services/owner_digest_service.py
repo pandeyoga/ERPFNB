@@ -14,6 +14,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Optional
 
 from core.db import get_db, serialize
+from core.money import cents_to_float
 from core.enums import ApStatus  # L-40 (E-64): AP jatuh tempo dihitung dari due_date, bukan status
 from services import telegram_service, whatsapp_service, email_service
 from services.cache_service import cache_or_compute
@@ -133,10 +134,11 @@ async def build_digest_payload(user: dict | None = None) -> dict:
     sales_pipeline = [
         {"$match": {"sales_date": yesterday.isoformat(), "status": "validated", "deleted_at": None}},
         {"$group": {"_id": "$outlet_id",
-                     "revenue": {"$sum": "$grand_total"},
+                     "revenue": {"$sum": "$grand_total_sen"},   # ADR-0012 F3: Σ integer sen
                      "transactions": {"$sum": "$transaction_count"}}},  # field daily_sales = transaction_count
     ]
-    yesterday_rows = await db.daily_sales.aggregate(sales_pipeline).to_list(100)
+    yesterday_rows = [{**r, "revenue": cents_to_float(int(r.get("revenue") or 0))}
+                      for r in await db.daily_sales.aggregate(sales_pipeline).to_list(100)]
     yesterday_total = sum(float(r["revenue"] or 0) for r in yesterday_rows)
     outlet_map = {}
     async for o in db.outlets.find({"deleted_at": None}, {"name": 1, "id": 1}):
@@ -156,9 +158,9 @@ async def build_digest_payload(user: dict | None = None) -> dict:
         {"$match": {"sales_date": {"$gte": month_start.isoformat(),
                                      "$lte": today.isoformat()},
                      "status": "validated"}},
-        {"$group": {"_id": None, "revenue": {"$sum": "$grand_total"}}}
+        {"$group": {"_id": None, "revenue": {"$sum": "$grand_total_sen"}}}
     ]).to_list(1)
-    mtd_revenue = float(mtd_rows[0]["revenue"]) if mtd_rows else 0
+    mtd_revenue = cents_to_float(int(mtd_rows[0]["revenue"] or 0)) if mtd_rows else 0
 
     # 3) AP due this week — canonical store is `ap_ledgers` (field: balance)
     ap_due_rows = await db.ap_ledgers.find({

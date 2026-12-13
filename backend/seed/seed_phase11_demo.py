@@ -16,6 +16,8 @@ sys.path.insert(0, str(ROOT_DIR))
 load_dotenv(ROOT_DIR / ".env")
 
 from core.db import init_db, get_db, close_db  # noqa: E402
+from core.money import HALF_UP, dual, to_cents  # noqa: E402
+from services._money.spec import mark as money_mark  # noqa: E402
 from core.security import hash_password  # noqa: E402
 
 
@@ -188,8 +190,9 @@ async def seed():
             "bank_name": spec.get("bank_name"),
             "bank_account_no": spec.get("bank_account_no"),
             "currency": "IDR",
-            "current_balance": float(spec["current_balance"]),
-            "opening_balance": float(spec["opening_balance"]),
+            **dual("current_balance", to_cents(spec["current_balance"], rounding=HALF_UP)),
+            **dual("opening_balance", to_cents(spec["opening_balance"], rounding=HALF_UP)),
+            **money_mark("cash_accounts"),
             "linked_coa_id": coa_id,
             "last_updated_at": now(),
             "last_updated_by": "system-seed",

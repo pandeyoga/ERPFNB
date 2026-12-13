@@ -6,6 +6,8 @@ Covers:
 """
 from datetime import datetime, timezone
 from typing import Optional
+
+from core.money import HALF_UP, dual, to_cents
 import uuid
 
 
@@ -92,6 +94,8 @@ def make_withholding_doc(
     source_no: Optional[str] = None,    # nomor dokumen sumber (dokumen dasar pemotongan di e-Bupot)
 ) -> dict:
     now = _now()
+    # P3/F5 (ADR-0012): nominal dalam integer sen (HALF_UP) + cermin rupiah; neto = bruto − PPh dalam sen
+    gross_sen, wh_sen = to_cents(gross_amount, rounding=HALF_UP), to_cents(wh_amount, rounding=HALF_UP)
     return {
         "id": str(uuid.uuid4()),
         "source_type": source_type,
@@ -100,10 +104,10 @@ def make_withholding_doc(
         "wh_date": (wh_date or "")[:10] or None,
         "wh_type": wh_type,
         "wh_subtype": wh_subtype,
-        "gross_amount": round(gross_amount, 2),
+        **dual("gross_amount", gross_sen),
         "wh_rate": wh_rate,
-        "wh_amount": round(wh_amount, 2),
-        "net_amount": round(gross_amount - wh_amount, 2),
+        **dual("wh_amount", wh_sen),
+        **dual("net_amount", gross_sen - wh_sen),
         "period": period,
         "payee_type": payee_type,
         "payee_id": payee_id,
