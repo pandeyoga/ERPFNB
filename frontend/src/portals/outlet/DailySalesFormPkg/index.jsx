@@ -147,7 +147,8 @@ export default function DailySalesForm() {
     [revenueTotal, form.service_charge, form.tax_amount, form.voucher_discount_amount],
   );
   const paymentTotal = useMemo(() => form.payment_breakdown.reduce((s, p) => s + Number(p.amount || 0), 0), [form.payment_breakdown]);
-  const balanced = Math.abs(grandTotal - paymentTotal) < 1;
+  // Server menolak submit bila Σ pembayaran ≠ grand total persis ke sen (ADR-0012 F3; dulu toleransi Rp 1).
+  const balanced = Math.abs(grandTotal - paymentTotal) < 0.005;
   const channelNetVsRevenue = Math.abs(netTotal - revenueTotal);
   const channelRevenueAligned = channelNetVsRevenue < 1 || revenueTotal === 0;
 

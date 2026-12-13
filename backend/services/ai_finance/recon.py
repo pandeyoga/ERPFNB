@@ -302,9 +302,13 @@ async def apply(session_id: str, user: dict, *, row_ids: list[str], analysis_id:
     ganda. Jurnal yang sudah terposting tetapi gagal dicocokkan dibalik (tidak ditinggal yatim).
 
     P2-5 / L-43: baris fisik yang sama di sesi lain (rekening koran tumpang tindih) yang sudah dicocokkan/direkonsiliasi
-    dilewati — dulu sesi kedua memposting jurnal penyesuaian yang sama sekali lagi."""
+    dilewati — dulu sesi kedua memposting jurnal penyesuaian yang sama sekali lagi.
+
+    P3 (sisa temuan): pengecekan lintas sesi dulu hanya query (`in_use_elsewhere`) — dua sesi tumpang tindih yang
+    menerapkan usulan BERSAMAAN sama-sama lolos. Kini baris fisik diklaim atomik (`row_keys.claim_for_apply`, index unik
+    `bank_recon_row_claims`) sebelum jurnal diposting; kalah klaim = gagal per baris (`RECON_ROW_USED`), tanpa jurnal."""
     from services import finance_service
-    from services._bank_recon.row_keys import in_use_elsewhere
+    from services._bank_recon.row_keys import claim_for_apply, in_use_elsewhere, release_rows
     from services._bank_recon.session import set_manual_match
     from services._finance.journals import reverse_journal
     db = get_db()
@@ -335,7 +339,10 @@ async def apply(session_id: str, user: dict, *, row_ids: list[str], analysis_id:
             failed.append({"row_id": rid, "error": "baris sudah cocok / sedang diproses, atau sesi sudah di-commit"})
             continue
         je = None
+        row_claim = None
         try:
+            if rid in srows:
+                row_claim = await claim_for_apply(sess, srows[rid], mark)
             je = await finance_service.post_manual_journal({
                 "entry_date": entry_date or r["date"], "description": f"Rekonsiliasi bank: {r.get('explanation') or r['description']}"[:200],
                 "lines": r["lines"], "outlet_id": r.get("outlet_id"),
@@ -348,6 +355,8 @@ async def apply(session_id: str, user: dict, *, row_ids: list[str], analysis_id:
             # menjadi teks "failed" tanpa log. Keduanya: jurnal yang sudah terposting tetapi barisnya tidak tercocokkan
             # dibalik dulu; bila pembalikan gagal, jurnal yatim dilaporkan di respons (bukan hanya di log).
             orphan = await _reverse_orphan_journal(db, session_id, rid, je, user=user, reverse_journal=reverse_journal)
+            if row_claim and not orphan:   # jurnal yatim tetap ada → klaim baris dipertahankan (cegah jurnal ganda)
+                await release_rows(session_id, [row_claim])
             if not isinstance(e, (AuroraException, ValueError)):
                 logger.exception("rekon AI: posting/pencocokan jurnal baris %s sesi %s gagal", rid, session_id)
                 raise

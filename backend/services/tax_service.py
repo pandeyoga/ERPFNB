@@ -18,6 +18,8 @@ from typing import Optional
 
 from core.constants import PPN_DEFAULT_RATE
 from core.db import get_db, serialize
+from core.money import cents_to_float, dual, read_cents
+from services._money.spec import mark as money_mark
 from utils.mongo_regex import prefix_match
 from models.tax import (
     PPH21_BRACKETS, PPH23_SERVICE_TYPES, PPH42_SERVICE_TYPES,
@@ -26,6 +28,7 @@ from models.tax import (
 from services.system_settings_service import get_value
 
 logger = logging.getLogger("aurora.tax")
+WH_MONEY = ("gross_amount", "wh_amount", "net_amount")   # nominal `withholding_transactions` (MONEY_SPEC, ADR-0012)
 
 
 # ─────────────────────────────────────────
@@ -264,8 +267,10 @@ async def record_withholding(doc: dict) -> dict:
     await db.withholding_transactions.delete_many({"source_type": doc.get("source_type"),
                                                    "source_id": doc.get("source_id"),
                                                    "provisional": True, "status": "pending"})
-    pending = {**doc, "status": "pending", "provisional": True, "journal_entry_id": None,
-               "deleted_at": doc.get("created_at") or "pending"}
+    # P3/F5 (ADR-0012): nominal ditulis ganda sen + cermin rupiah apa pun bentuk `doc` pemanggil (models.tax)
+    pending = {**doc, **{k: v for f in WH_MONEY for k, v in dual(f, read_cents(doc, f)).items()},
+               "status": "pending", "provisional": True, "journal_entry_id": None,
+               "deleted_at": doc.get("created_at") or "pending", **money_mark("withholding_transactions")}
     await db.withholding_transactions.insert_one(pending)
     return serialize(pending)
 
@@ -319,9 +324,9 @@ async def withholding_summary(*, year: Optional[str] = None) -> list[dict]:
         {"$group": {
             "_id": {"period": "$period", "wh_type": "$wh_type"},
             "count": {"$sum": 1},
-            "gross_total": {"$sum": "$gross_amount"},
-            "wh_total": {"$sum": "$wh_amount"},
-            "net_total": {"$sum": "$net_amount"},
+            "gross_total": {"$sum": "$gross_amount_sen"},      # P3/F5: Σ sen (ADR-0012)
+            "wh_total": {"$sum": "$wh_amount_sen"},
+            "net_total": {"$sum": "$net_amount_sen"},
         }},
         {"$sort": {"_id.period": -1, "_id.wh_type": 1}},
     ]
@@ -332,9 +337,9 @@ async def withholding_summary(*, year: Optional[str] = None) -> list[dict]:
             "wh_type": row["_id"]["wh_type"],
             "wh_type_label": PPH_TYPES.get(row["_id"]["wh_type"], {}).get("name", row["_id"]["wh_type"]),
             "count": row["count"],
-            "gross_total": round(row["gross_total"], 2),
-            "wh_total": round(row["wh_total"], 2),
-            "net_total": round(row["net_total"], 2),
+            "gross_total": cents_to_float(int(row["gross_total"] or 0)),
+            "wh_total": cents_to_float(int(row["wh_total"] or 0)),
+            "net_total": cents_to_float(int(row["net_total"] or 0)),
         })
     return result
 

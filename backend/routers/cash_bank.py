@@ -2,12 +2,13 @@
 reimburse siap bayar. Lihat services/cash_bank_service.py (audit 30 Nov F3a)."""
 from typing import Optional
 
-from fastapi import APIRouter, Body, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 
 from core import idempotency
 from core.exceptions import ok_envelope
 from core.security import enforce_outlet_scope, load_scoped, require_any_perm, scoped_outlet_ids
-from models.money_in import CashVoucherIn, FundTransferIn  # P1-10: body bermodel (validasi di batas)
+from models.cash_in import BankAccountIn  # P3 / G9: body bermodel
+from models.money_in import CashVoucherIn, FundTransferIn, NoteIn, ReasonIn  # P1-10: body bermodel (validasi di batas)
 from services import cash_bank_service as cb
 
 router = APIRouter(prefix="/api/finance/cash-bank", tags=["cash-bank"])
@@ -39,17 +40,18 @@ async def accounts(include_inactive: bool = Query(False), user: dict = Depends(_
 
 
 @router.post("/accounts")
-async def create_account(payload: dict = Body(...), user: dict = Depends(_MANAGE)):
+async def create_account(body: BankAccountIn, user: dict = Depends(_MANAGE)):
     """Tambah rekening (wajib akun GL aset)."""
-    enforce_outlet_scope(user, (payload or {}).get("outlet_id"))  # P1-16: rekening pusat/toko lain = Group saja
+    payload = body.to_payload()
+    enforce_outlet_scope(user, payload.get("outlet_id"))  # P1-16: rekening pusat/toko lain = Group saja
     return ok_envelope(await cb.save_account(payload, user=user))
 
 
 @router.patch("/accounts/{account_id}")
-async def update_account(account_id: str, payload: dict = Body(...), user: dict = Depends(_MANAGE)):
+async def update_account(account_id: str, body: BankAccountIn, user: dict = Depends(_MANAGE)):
     """Ubah rekening (termasuk menautkan akun GL / menonaktifkan)."""
     await load_scoped("bank_accounts", account_id, user, label="Rekening")  # P1-16: rekening di luar lingkup = 404
-    return ok_envelope(await cb.save_account(payload, user=user, account_id=account_id))
+    return ok_envelope(await cb.save_account(body.to_payload(), user=user, account_id=account_id))
 
 
 @router.get("/vouchers")
@@ -85,24 +87,24 @@ async def submit_voucher(vid: str, user: dict = Depends(_CREATE)):
 
 
 @router.post("/vouchers/{vid}/approve")
-async def approve_voucher(vid: str, payload: dict = Body(default={}), user: dict = Depends(_DECIDE)):
+async def approve_voucher(vid: str, body: Optional[NoteIn] = None, user: dict = Depends(_DECIDE)):
     """Setujui & posting voucher (jurnal otomatis)."""
     await _voucher_in_scope(vid, user)
-    return ok_envelope(await cb.approve_voucher(vid, user=user, note=(payload or {}).get("note")))
+    return ok_envelope(await cb.approve_voucher(vid, user=user, note=(body.text if body else None)))
 
 
 @router.post("/vouchers/{vid}/reject")
-async def reject_voucher(vid: str, payload: dict = Body(default={}), user: dict = Depends(_DECIDE)):
+async def reject_voucher(vid: str, body: Optional[ReasonIn] = None, user: dict = Depends(_DECIDE)):
     """Tolak voucher (alasan wajib)."""
     await _voucher_in_scope(vid, user)
-    return ok_envelope(await cb.reject_voucher(vid, user=user, reason=(payload or {}).get("reason")))
+    return ok_envelope(await cb.reject_voucher(vid, user=user, reason=(body.reason if body else None)))
 
 
 @router.post("/vouchers/{vid}/void")
-async def void_voucher(vid: str, payload: dict = Body(default={}), user: dict = Depends(_VOID)):
+async def void_voucher(vid: str, body: Optional[ReasonIn] = None, user: dict = Depends(_VOID)):
     """Batalkan voucher (yang terposting dibalik dengan jurnal pembalik)."""
     await _voucher_in_scope(vid, user)
-    return ok_envelope(await cb.void_voucher(vid, user=user, reason=(payload or {}).get("reason")))
+    return ok_envelope(await cb.void_voucher(vid, user=user, reason=(body.reason if body else None)))
 
 
 @router.get("/transfers")
@@ -119,24 +121,24 @@ async def create_transfer(body: FundTransferIn, user: dict = Depends(_CREATE)):
 
 
 @router.post("/transfers/{tid}/approve")
-async def approve_transfer(tid: str, payload: dict = Body(default={}), user: dict = Depends(_DECIDE)):
+async def approve_transfer(tid: str, body: Optional[NoteIn] = None, user: dict = Depends(_DECIDE)):
     """Setujui & posting pemindahan dana."""
     await cb.transfer_in_scope(tid, scoped_outlet_ids(user))  # P1-16
-    return ok_envelope(await cb.approve_transfer(tid, user=user, note=(payload or {}).get("note")))
+    return ok_envelope(await cb.approve_transfer(tid, user=user, note=(body.text if body else None)))
 
 
 @router.post("/transfers/{tid}/reject")
-async def reject_transfer(tid: str, payload: dict = Body(default={}), user: dict = Depends(_DECIDE)):
+async def reject_transfer(tid: str, body: Optional[ReasonIn] = None, user: dict = Depends(_DECIDE)):
     """Tolak pemindahan dana (alasan wajib)."""
     await cb.transfer_in_scope(tid, scoped_outlet_ids(user))  # P1-16
-    return ok_envelope(await cb.reject_transfer(tid, user=user, reason=(payload or {}).get("reason")))
+    return ok_envelope(await cb.reject_transfer(tid, user=user, reason=(body.reason if body else None)))
 
 
 @router.post("/transfers/{tid}/void")
-async def void_transfer(tid: str, payload: dict = Body(default={}), user: dict = Depends(_VOID)):
+async def void_transfer(tid: str, body: Optional[ReasonIn] = None, user: dict = Depends(_VOID)):
     """Batalkan pemindahan dana."""
     await cb.transfer_in_scope(tid, scoped_outlet_ids(user))  # P1-16
-    return ok_envelope(await cb.void_transfer(tid, user=user, reason=(payload or {}).get("reason")))
+    return ok_envelope(await cb.void_transfer(tid, user=user, reason=(body.reason if body else None)))
 
 
 @router.get("/reimbursements-payable")

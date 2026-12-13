@@ -1,7 +1,7 @@
 """Payslip data generation."""
 from __future__ import annotations
 
-from core.db import get_db
+from core.db import get_db, serialize
 from core.exceptions import NotFoundError
 
 
@@ -20,7 +20,7 @@ async def get_payroll_payslip_data(cycle_id: str, employee_id: str) -> dict:
     return {
         "cycle_id": cycle_id, "doc_no": cycle.get("doc_no"), "period": cycle.get("period"),
         "payroll_date": cycle.get("payroll_date"), "company_name": company_name,
-        "company_npwp": company_npwp, "employee": emp_data,
+        "company_npwp": company_npwp, "employee": serialize(emp_data),   # P3/F5: tanpa `*_sen` (API tetap rupiah)
         "pph21_enabled": cycle.get("pph21_enabled", False),
         "pph21_method": cycle.get("pph21_method"),   # "ter" (PP 58/2023) | "none" | None = siklus lama
     }

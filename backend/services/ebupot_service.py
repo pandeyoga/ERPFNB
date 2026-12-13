@@ -25,6 +25,8 @@ from typing import Optional
 from core.db import get_db, serialize
 from core.clock import local_date_str
 from core.exceptions import ValidationError
+from core.money import cents_to_float, dual, legacy_to_cents, read_cents
+from services._money.spec import mark as money_mark
 from services import tax_profile_service as tps
 from services import tax_rules_id as rules
 from services import tax_service
@@ -75,7 +77,7 @@ async def build_ebupot_dataset(period: str, wh_type: Optional[str] = None) -> tu
                           "konsultan pajak")
         elif kop_key not in (pemotong.get("kop_map") or {}) and not rules.KOP_DEFAULTS.get(kop_key, {}).get("terverifikasi"):
             warnings.append(f"KOP {kop} dari sumber sekunder — konfirmasi lewat Profil Pajak (kop_map)")
-        gross = float(tx.get("gross_amount") or 0)
+        gross = read_cents(tx, "gross_amount")        # P3/F5: sen (ADR-0012); baris tetap rupiah
         if gross <= 0:
             issues.append("DPP (bruto) nol")
         rate_pct = float(tx.get("wh_rate") or 0)
@@ -94,8 +96,8 @@ async def build_ebupot_dataset(period: str, wh_type: Optional[str] = None) -> tu
             "wh_subtype": subtype, "masa_pajak": int(period[5:7]), "tahun_pajak": period[:4],
             "npwp_pemotong": pemotong["npwp"], "nitku_pemotong": pemotong.get("nitku") or "",
             "npwp_terpotong": tin or "", "nitku_terpotong": f"{tin}{rules.NITKU_PUSAT_SUFFIX}" if tin else "",
-            "nama_terpotong": name, "kode_objek": kop or "", "dpp": round(gross, 2), "tarif": rate_pct,
-            "pph_dipotong": round(float(tx.get("wh_amount") or 0), 2),
+            "nama_terpotong": name, "kode_objek": kop or "", "dpp": cents_to_float(gross), "tarif": rate_pct,
+            "pph_dipotong": cents_to_float(read_cents(tx, "wh_amount")),
             "dokumen_dasar": tx.get("source_no") or tx.get("source_id") or "", "tanggal": date,
             "bukti_potong_no": tx.get("bupot_ref"), "validation_issues": issues, "warnings": warnings,
         })
@@ -117,12 +119,18 @@ def generate_ebupot_csv(rows: list[dict]) -> str:
     return buf.getvalue()
 
 
+def _totals_cents(ok: list[dict]) -> tuple[int, int]:
+    """(Σ DPP, Σ PPh dipotong) baris lengkap dalam sen (P3/F5)."""
+    return (sum(legacy_to_cents(r["dpp"]) or 0 for r in ok), sum(legacy_to_cents(r["pph_dipotong"]) or 0 for r in ok))
+
+
 def _summary(rows: list[dict]) -> dict:
     ok = [r for r in rows if not r["validation_issues"]]
     by_type = {t: {"count": sum(1 for r in ok if r["wh_type"] == t),
-                   "pph": round(sum(r["pph_dipotong"] for r in ok if r["wh_type"] == t), 2)} for t in WH_TYPES}
+                   "pph": cents_to_float(_totals_cents([r for r in ok if r["wh_type"] == t])[1])} for t in WH_TYPES}
+    dpp, pph = _totals_cents(ok)
     return {"row_count": len(ok), "skipped_count": len(rows) - len(ok),
-            "total_dpp": round(sum(r["dpp"] for r in ok), 2), "total_pph": round(sum(r["pph_dipotong"] for r in ok), 2),
+            "total_dpp": cents_to_float(dpp), "total_pph": cents_to_float(pph),
             "by_type": by_type, "warning_count": sum(1 for r in rows if r["validation_issues"] or r["warnings"])}
 
 
@@ -147,13 +155,14 @@ async def export_ebupot(period: str, user_id: str, wh_type: Optional[str] = None
         r["bukti_potong_no"] = await tax_service.assign_bupot_ref(r["source_id"])
     content = generate_ebupot_csv(ok)
     summary = _summary(rows)
+    total_dpp, total_pph = _totals_cents(ok)
     job = {
         "id": str(uuid.uuid4()), "period": period, "wh_types": list(_types(wh_type)),
-        "row_count": summary["row_count"], "skipped": skipped, "total_dpp": summary["total_dpp"],
-        "total_pph": summary["total_pph"], "by_type": summary["by_type"], "npwp_pemotong": pemotong["npwp"],
+        "row_count": summary["row_count"], "skipped": skipped, **dual("total_dpp", total_dpp),
+        **dual("total_pph", total_pph), "by_type": summary["by_type"], "npwp_pemotong": pemotong["npwp"],
         "withholding_ids": [r["source_id"] for r in ok], "bukti_potong_refs": [r["bukti_potong_no"] for r in ok],
         "format": "csv_kerja", "csv": content, "created_by": user_id,
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": datetime.now(timezone.utc).isoformat(), **money_mark("ebupot_export_jobs"),
     }
     await get_db().ebupot_export_jobs.insert_one(job)
     return serialize(job)

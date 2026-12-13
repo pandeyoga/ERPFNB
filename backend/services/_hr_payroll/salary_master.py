@@ -8,8 +8,10 @@ from core.audit import log as audit_log
 from core.scope import outlet_condition, and_outlet_scope
 from core.db import get_db, serialize
 from core.exceptions import NotFoundError, ValidationError
+from core.money import MoneyError, cents_to_float, dual, from_cents, legacy_to_cents, read_cents
+from services._money.spec import mark as money_mark
 from services._pph21 import engine as pph_engine
-from services.hr_constants import _calc_bpjs, _now, PTKP_BY_STATUS
+from services.hr_constants import _now, PTKP_BY_STATUS, bpjs_cents, bpjs_detail
 
 STANDARD_COMPONENTS = [
     {"code": "TUNJ_JABATAN",   "name": "Tunjangan Jabatan",    "amount": 0.0},
@@ -22,12 +24,12 @@ LEGACY_EMPLOYEE_SALARY_FIELDS = ("basic_salary", "gross_salary", "salary")
 PAYROLL_EMPLOYEE_STATUSES = ["active", "leave"]
 
 
-def _ter_preview(fixed_pay: float, bpjs: dict, ptkp_status: str) -> float:
+def _ter_preview(fixed_pay_sen: int, bpjs: dict, ptkp_status: str) -> float:
     """Perkiraan PPh 21 bulan biasa (TER PP 58/2023) dari gaji tetap + premi BPJS pemberi kerja (L-03). Desember /
     bulan keluar dihitung ulang setahun di payroll — angka ini hanya pratinjau."""
     try:
-        bruto = pph_engine.bruto_with_bpjs(fixed_pay, bpjs.get("detail"))
-        return float(pph_engine.monthly_ter(bruto, ptkp_status)["pph21"])
+        bruto = pph_engine.bruto_with_bpjs(from_cents(fixed_pay_sen), bpjs_detail(bpjs))
+        return cents_to_float(legacy_to_cents(pph_engine.monthly_ter(bruto, ptkp_status)["pph21"]))
     except ValueError:
         return 0.0
 
@@ -36,12 +38,17 @@ def standard_components() -> list[dict]:
     return [dict(c) for c in STANDARD_COMPONENTS]
 
 
+def _fixed_cents(sm: dict | None) -> tuple[int, int]:
+    """(gaji pokok, Σ tunjangan) Salary Master dalam sen (P3/F5)."""
+    sm = sm or {}
+    return read_cents(sm, "basic_salary"), sum(read_cents(c, "amount") for c in sm.get("components", []))
+
+
 def _summary(sm: dict | None) -> dict:
-    basic = float((sm or {}).get("basic_salary", 0) or 0)
-    allowances_total = round(sum(float(c.get("amount", 0) or 0) for c in (sm or {}).get("components", [])), 2)
+    basic, allowances_total = _fixed_cents(sm)
     return {
-        "has_master": sm is not None, "basic_salary": basic, "allowances_total": allowances_total,
-        "total_fixed_pay": round(basic + allowances_total, 2),
+        "has_master": sm is not None, "basic_salary": cents_to_float(basic),
+        "allowances_total": cents_to_float(allowances_total), "total_fixed_pay": cents_to_float(basic + allowances_total),
         "bpjs_enrolled": (sm or {}).get("bpjs_enrolled", True), "ptkp_status": (sm or {}).get("ptkp_status", "TK/0"),
         "updated_at": (sm or {}).get("updated_at"),
     }
@@ -72,20 +79,23 @@ async def get_salary_master(employee_id: str) -> dict:
 
 
 def _clean_payload(payload: dict, prev: dict) -> dict:
+    """P3/F5 (ADR-0012): gaji pokok & tunjangan ditulis ganda sen + cermin rupiah (`dual`); nilai lama dibaca `_sen`."""
     try:
-        basic = float(payload.get("basic_salary", prev.get("basic_salary", 0)) or 0)
-        comps = [{"code": (c.get("code") or "MISC").strip(), "name": c.get("name", ""), "amount": float(c.get("amount", 0) or 0)}
+        basic = (legacy_to_cents(payload["basic_salary"]) or 0) if "basic_salary" in payload \
+            else read_cents(prev, "basic_salary")
+        comps = [{"code": (c.get("code") or "MISC").strip(), "name": c.get("name", ""),
+                  **dual("amount", read_cents(c, "amount"))}
                  for c in payload.get("components", prev.get("components", []))]
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, MoneyError):
         raise ValidationError("Nominal gaji/tunjangan harus berupa angka")
-    if basic < 0 or any(c["amount"] < 0 for c in comps):
+    if basic < 0 or any(c["amount_sen"] < 0 for c in comps):
         raise ValidationError("Gaji pokok dan tunjangan tidak boleh negatif")
     if len({c["code"] for c in comps}) != len(comps):
         raise ValidationError("Kode komponen tunjangan tidak boleh duplikat")
     ptkp = str(payload.get("ptkp_status", prev.get("ptkp_status", "TK/0")) or "TK/0").upper()
     if ptkp not in PTKP_BY_STATUS:
         raise ValidationError(f"Status PTKP tidak valid: {ptkp}", field="ptkp_status")
-    return {"basic_salary": round(basic, 2), "components": comps,
+    return {**dual("basic_salary", basic), "components": comps,
             "bpjs_enrolled": bool(payload.get("bpjs_enrolled", prev.get("bpjs_enrolled", True))),
             "ptkp_status": ptkp, "notes": payload.get("notes", prev.get("notes", "")) or ""}
 
@@ -99,7 +109,7 @@ async def set_salary_master(employee_id: str, payload: dict, *, user: dict) -> d
     now = _now()
     doc = {**_clean_payload(payload, prev),
            "npwp": (payload.get("npwp") or prev.get("npwp") or emp.get("npwp") or "").strip(),
-           "updated_at": now, "updated_by": user["id"]}
+           "updated_at": now, "updated_by": user["id"], **money_mark("salary_masters")}
     await db.salary_masters.update_one(
         {"employee_id": employee_id, "deleted_at": None},
         {"$set": doc, "$setOnInsert": {"id": str(uuid.uuid4()), "employee_id": employee_id,
@@ -108,8 +118,9 @@ async def set_salary_master(employee_id: str, payload: dict, *, user: dict) -> d
     updated = await db.salary_masters.find_one({"employee_id": employee_id, "deleted_at": None})
     await audit_log(user_id=user["id"], entity_type="salary_master", entity_id=updated["id"],
                     action="update" if prev else "create",
-                    before={k: prev.get(k) for k in ("basic_salary", "components", "ptkp_status", "bpjs_enrolled")} if prev else None,
-                    after={k: doc.get(k) for k in ("basic_salary", "components", "ptkp_status", "bpjs_enrolled")})
+                    before=serialize({k: prev.get(k) for k in ("basic_salary", "components", "ptkp_status", "bpjs_enrolled")})
+                    if prev else None,
+                    after=serialize({k: doc.get(k) for k in ("basic_salary", "components", "ptkp_status", "bpjs_enrolled")}))
     return serialize(updated)
 
 
@@ -127,13 +138,14 @@ async def list_salary_masters(outlet_id: str | None = None, per_page: int = 100,
     for emp in emps:
         sm = sm_map.get(emp["id"])
         s = _summary(sm)
-        bpjs = _calc_bpjs(s["total_fixed_pay"], s["bpjs_enrolled"])
-        pph21_monthly = _ter_preview(s["total_fixed_pay"], bpjs, s["ptkp_status"])
+        fixed = sum(_fixed_cents(sm))
+        bpjs = bpjs_cents(fixed, s["bpjs_enrolled"])
+        pph21_monthly = _ter_preview(fixed, bpjs, s["ptkp_status"])
         result.append({
             "employee_id": emp["id"], "employee_name": emp.get("full_name"),
             "employee_code": emp.get("code"), "outlet_id": emp.get("outlet_id"),
             "position": emp.get("position"), "employee_status": emp.get("status"),
-            **s, "bpjs_employee": bpjs["employee"], "bpjs_employer": bpjs["employer"],
+            **s, "bpjs_employee": cents_to_float(bpjs["employee_sen"]), "bpjs_employer": cents_to_float(bpjs["employer_sen"]),
             "pph21_monthly": pph21_monthly,
             "npwp": (sm or {}).get("npwp") or emp.get("npwp", ""),
         })
@@ -189,24 +201,25 @@ async def import_salary_excel(file_bytes: bytes, *, user: dict) -> dict:
             errors.append(f"Row {rn}: Employee not found")
             continue
 
-        def _float(key, default=0.0):
+        def _cents(key, default: int) -> int:
+            """Sel nominal → sen (HALF_UP); kosong/tak terbaca → `default` (P3/F5)."""
             v = row.get(key)
             try:
-                return float(str(v).replace(",", "").strip()) if v not in (None, "") else default
+                return legacy_to_cents(str(v).replace(",", "").strip()) if v not in (None, "") else default
             except Exception:
                 return default
         # INV-02: an empty cell keeps the existing value instead of overwriting with 0
         prev = await db.salary_masters.find_one({"employee_id": emp["id"], "deleted_at": None}) or {}
-        prev_basic = float(prev.get("basic_salary", 0) or 0)
-        basic = _float("basic_salary", _float("gaji_pokok", prev_basic))
-        prev_amt = {c.get("code"): float(c.get("amount", 0) or 0) for c in prev.get("components", [])}
-        components = [{"code": code, "name": name, "amount": _float(col, prev_amt.get(code, 0.0))} for code, name, col in [
+        basic = _cents("basic_salary", _cents("gaji_pokok", read_cents(prev, "basic_salary")))
+        prev_amt = {c.get("code"): read_cents(c, "amount") for c in prev.get("components", [])}
+        components = [{"code": code, "name": name, **dual("amount", _cents(col, prev_amt.get(code, 0)))}
+                      for code, name, col in [
             ("TUNJ_JABATAN", "Tunjangan Jabatan", "tunjangan_jabatan"),
             ("TUNJ_MAKAN", "Tunjangan Makan", "tunjangan_makan"),
             ("TUNJ_TRANSPORT", "Tunjangan Transport", "tunjangan_transport"),
             ("TUNJ_KESEHATAN", "Tunjangan Kesehatan", "tunjangan_kesehatan"),
         ]]
-        if basic < 0 or any(c["amount"] < 0 for c in components):
+        if basic < 0 or any(c["amount_sen"] < 0 for c in components):
             errors.append(f"Row {rn}: nominal negatif tidak diizinkan")
             continue
         bpjs_val = str(row.get("bpjs_enrolled", "true") or "true").lower().strip()
@@ -219,8 +232,9 @@ async def import_salary_excel(file_bytes: bytes, *, user: dict) -> dict:
         now = _now()
         await db.salary_masters.update_one(
             {"employee_id": emp["id"], "deleted_at": None},
-            {"$set": {"basic_salary": basic, "components": components, "bpjs_enrolled": bpjs_enrolled,
-                      "ptkp_status": ptkp_status, "npwp": npwp, "updated_at": now, "updated_by": user["id"]},
+            {"$set": {**dual("basic_salary", basic), "components": components, "bpjs_enrolled": bpjs_enrolled,
+                      "ptkp_status": ptkp_status, "npwp": npwp, "updated_at": now, "updated_by": user["id"],
+                      **money_mark("salary_masters")},
              "$setOnInsert": {"id": str(uuid.uuid4()), "employee_id": emp["id"], "notes": "",
                               "created_at": now, "created_by": user["id"]}},
             upsert=True)
@@ -228,7 +242,9 @@ async def import_salary_excel(file_bytes: bytes, *, user: dict) -> dict:
             updated += 1
         else:
             imported += 1
-        preview.append({"employee_name": emp.get("full_name"), "employee_id": emp["id"], "basic_salary": basic, "allowances_total": sum(c["amount"] for c in components), "ptkp_status": ptkp_status, "bpjs_enrolled": bpjs_enrolled})
+        preview.append({"employee_name": emp.get("full_name"), "employee_id": emp["id"], "basic_salary": cents_to_float(basic),
+                        "allowances_total": cents_to_float(sum(c["amount_sen"] for c in components)),
+                        "ptkp_status": ptkp_status, "bpjs_enrolled": bpjs_enrolled})
     if imported or updated:
         await audit_log(user_id=user["id"], entity_type="salary_master", entity_id=None, action="import",
                         after={"imported": imported, "updated": updated, "errors": len(errors)})

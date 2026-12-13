@@ -31,6 +31,8 @@ load_dotenv(ROOT_DIR / ".env")
 
 from core.db import init_db, get_db, close_db  # noqa: E402
 from core.security import hash_password  # noqa: E402
+from core.money import dual, to_cents  # noqa: E402
+from services._money.spec import mark as money_mark  # noqa: E402
 
 
 def now() -> str:
@@ -613,16 +615,17 @@ async def seed():
             })
             await db.employees.insert_one(emp_doc)
             # CTL-10: salary master is the single source of pay
-            await db.salary_masters.insert_one(doc({
+            await db.salary_masters.insert_one(doc({     # P3/F5: tulis ganda sen (ADR-0012)
                 "employee_id": emp_doc["id"],
-                "basic_salary": 4_000_000 if "Manager" in role_pos else 3_000_000,
+                **dual("basic_salary", to_cents(4_000_000 if "Manager" in role_pos else 3_000_000)),
                 "components": [
-                    {"code": "TUNJ_JABATAN", "name": "Tunjangan Jabatan", "amount": 500_000 if "Manager" in role_pos else 0},
-                    {"code": "TUNJ_MAKAN", "name": "Tunjangan Makan", "amount": 300_000},
-                    {"code": "TUNJ_TRANSPORT", "name": "Tunjangan Transport", "amount": 200_000},
-                    {"code": "TUNJ_KESEHATAN", "name": "Tunjangan Kesehatan", "amount": 0},
+                    {"code": "TUNJ_JABATAN", "name": "Tunjangan Jabatan",
+                     **dual("amount", to_cents(500_000 if "Manager" in role_pos else 0))},
+                    {"code": "TUNJ_MAKAN", "name": "Tunjangan Makan", **dual("amount", to_cents(300_000))},
+                    {"code": "TUNJ_TRANSPORT", "name": "Tunjangan Transport", **dual("amount", to_cents(200_000))},
+                    {"code": "TUNJ_KESEHATAN", "name": "Tunjangan Kesehatan", **dual("amount", 0)},
                 ],
-                "bpjs_enrolled": True, "ptkp_status": "TK/0", "npwp": "", "notes": "",
+                "bpjs_enrolled": True, "ptkp_status": "TK/0", "npwp": "", "notes": "", **money_mark("salary_masters"),
             }))
             emp_idx += 1
 
