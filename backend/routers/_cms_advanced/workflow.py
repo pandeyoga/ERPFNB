@@ -13,8 +13,9 @@ from models.cms_in import CmsReviewDecisionIn
 from services.cms import content as cms_content
 from services.cms.versions import append_workflow_history, list_workflow_history
 
+from services.cms._common import CONTENT_COLLECTION_MAP
 from routers._cms_advanced._common import (
-    CONTENT_COLLECTION_MAP, NOW,
+    NOW,
     _serialize_doc,
 )
 
