@@ -82,8 +82,10 @@ async def _check_tb() -> dict:
     from services import finance_service
     tb = await finance_service.trial_balance(period=period_now())
     t = tb.get("totals") or {}
-    diff = round(float(t.get("cumulative_dr") or 0) - float(t.get("cumulative_cr") or 0), 2)
-    if t.get("is_balanced_cumul", abs(diff) < 0.01):
+    diff_c = (to_cents(t.get("cumulative_dr") or 0, rounding=HALF_UP)
+              - to_cents(t.get("cumulative_cr") or 0, rounding=HALF_UP))   # selisih dalam sen (ADR-0012)
+    diff = cents_to_float(diff_c)
+    if t.get("is_balanced_cumul", diff_c == 0):
         return _result("ok", "Trial Balance kumulatif seimbang (Dr = Cr)", diff=diff)
     return _result("fail", f"Trial Balance kumulatif tidak seimbang: selisih Dr − Cr {_rp(diff)}", diff=diff,
                    dr=t.get("cumulative_dr"), cr=t.get("cumulative_cr"))
@@ -155,8 +157,9 @@ async def _check_fixed_asset() -> dict:
     from services.fixed_asset_service import depreciation_register_summary
     reg = await depreciation_register_summary()
     je = await journal_total_by_source(reg["source_type"])
-    diff = round(je["amount"] - reg["amount_with_je"], 2)
-    ok = abs(diff) <= _tol("INVARIANT_TOLERANCE", 1.0) and not reg["entries_without_je"]
+    diff_c = to_cents(je["amount"], rounding=HALF_UP) - to_cents(reg["amount_with_je"], rounding=HALF_UP)   # sen
+    diff = cents_to_float(diff_c)
+    ok = abs(diff_c) <= to_cents(_tol("INVARIANT_TOLERANCE", 1.0), rounding=HALF_UP) and not reg["entries_without_je"]
     detail = (f"Register penyusutan {_rp(reg['amount_with_je'])} vs jurnal {reg['source_type']} {_rp(je['amount'])} "
               f"(selisih {_rp(diff)})")
     if reg["entries_without_je"]:

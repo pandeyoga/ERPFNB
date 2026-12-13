@@ -427,7 +427,7 @@ def _run_totals(pays: list[dict]) -> tuple[int, int]:
 
 def _has_wht(p: dict) -> bool:
     """P0-6: SATU predikat "PAY ber-PPh" untuk net run, pemisahan JE, dan pencatatan withholding."""
-    return float(p.get("wh_amount", 0) or 0) > 0
+    return read_cents(p, "wh_amount") > 0          # P3/F7a: dalam sen
 
 
 async def _post_run_jes(db, run_id: str, doc: dict, ba: dict, cr_coa_id: str, pays: list,
@@ -497,9 +497,9 @@ async def _post_run_jes(db, run_id: str, doc: dict, ba: dict, cr_coa_id: str, pa
             rec = await tax_service.record_withholding(make_withholding_doc(
                 source_type="payment_request", source_id=pay["id"],
                 wh_type=pay.get("wh_type"), wh_subtype=pay.get("wh_subtype"),
-                gross_amount=float(pay.get("amount", 0) or 0),
+                gross_amount=cents_to_float(read_cents(pay, "amount")),       # P3/F7a: rupiah tepat dari sen
                 wh_rate=float(pay.get("wh_rate", 0) or 0),
-                wh_amount=float(pay.get("wh_amount", 0) or 0),
+                wh_amount=cents_to_float(read_cents(pay, "wh_amount")),
                 period=payment_date[:7],
                 payee_type=pay.get("payee_type", "vendor"), payee_id=pay.get("payee_id"),
                 payee_name=vendor_name or pay.get("payee_text"),

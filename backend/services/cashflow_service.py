@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from core.db import get_db
-from core.money import cents_to_float
+from core.money import cents_to_float, read_cents, require_cents
 from core.exceptions import ValidationError
 
 logger = logging.getLogger("aurora.cashflow")
@@ -141,9 +141,11 @@ async def cashflow(*, period: str, dim_outlet: Optional[str] = None, scope=None)
     opening_pipe.append({
         "$group": {"_id": None, "dr": {"$sum": "$lines.dr_sen"}, "cr": {"$sum": "$lines.cr_sen"}},   # P3/F1: Σ sen
     })
-    opening = 0.0
+    # P3/F7a (ADR-0012): arus kas dihitung dalam integer sen; rupiah hanya di respons (cents_to_float)
+    rp = cents_to_float
+    opening = 0
     async for d in db.journal_entries.aggregate(opening_pipe):
-        opening = cents_to_float(d.get("dr", 0)) - cents_to_float(d.get("cr", 0))
+        opening = require_cents(d.get("dr", 0)) - require_cents(d.get("cr", 0))
 
     # Period JE lines touching cash
     match = {"deleted_at": None, "status": "posted",
@@ -151,7 +153,7 @@ async def cashflow(*, period: str, dim_outlet: Optional[str] = None, scope=None)
     jes = await db.journal_entries.find(match).sort("entry_date", 1).to_list(20000)
 
     by_cat: dict[str, dict] = {
-        k: {"label": v, "inflow": 0.0, "outflow": 0.0, "net": 0.0, "rows": []}
+        k: {"label": v, "inflow": 0, "outflow": 0, "net": 0, "rows": []}
         for k, v in CATEGORY_LABELS.items()
     }
     daily: dict[str, dict] = {}
@@ -159,17 +161,14 @@ async def cashflow(*, period: str, dim_outlet: Optional[str] = None, scope=None)
     for je in jes:
         src = je.get("source_type") or "manual"
         cat = CATEGORY_MAP.get(src, "other")
-        je_in = 0.0
-        je_out = 0.0
+        je_in = je_out = 0
         for ln in je.get("lines", []):
             if ln.get("coa_id") not in cash_coas:
                 continue
             if not scope.has_line(je, ln):
                 continue
-            dr = float(ln.get("dr", 0) or 0)
-            cr = float(ln.get("cr", 0) or 0)
-            je_in += dr
-            je_out += cr
+            je_in += read_cents(ln, "dr")
+            je_out += read_cents(ln, "cr")
         if je_in == 0 and je_out == 0:
             continue
         by_cat[cat]["inflow"] += je_in
@@ -180,20 +179,20 @@ async def cashflow(*, period: str, dim_outlet: Optional[str] = None, scope=None)
             "entry_date": je.get("entry_date"),
             "description": je.get("description"),
             "source_type": src,
-            "inflow": round(je_in, 2), "outflow": round(je_out, 2),
-            "net": round(je_in - je_out, 2),
+            "inflow": rp(je_in), "outflow": rp(je_out),
+            "net": rp(je_in - je_out),
         })
         # Daily buckets
         d = je.get("entry_date", "")
-        bucket = daily.setdefault(d, {"date": d, "inflow": 0.0, "outflow": 0.0, "balance": 0.0})
+        bucket = daily.setdefault(d, {"date": d, "inflow": 0, "outflow": 0, "balance": 0})
         bucket["inflow"] += je_in
         bucket["outflow"] += je_out
         txns.append({
             "je_id": je["id"], "doc_no": je.get("doc_no"),
             "entry_date": d, "description": je.get("description"),
             "source_type": src, "category": cat,
-            "inflow": round(je_in, 2), "outflow": round(je_out, 2),
-            "net": round(je_in - je_out, 2),
+            "inflow": rp(je_in), "outflow": rp(je_out),
+            "net": rp(je_in - je_out),
         })
 
     # Build daily list with running balance
@@ -201,27 +200,27 @@ async def cashflow(*, period: str, dim_outlet: Optional[str] = None, scope=None)
     running = opening
     for bucket in daily_list:
         running += bucket["inflow"] - bucket["outflow"]
-        bucket["balance"] = round(running, 2)
-        bucket["inflow"] = round(bucket["inflow"], 2)
-        bucket["outflow"] = round(bucket["outflow"], 2)
+        bucket["balance"] = rp(running)
+        bucket["inflow"] = rp(bucket["inflow"])
+        bucket["outflow"] = rp(bucket["outflow"])
 
     closing = running
     net_flow = closing - opening
 
-    # Round
+    # Rupiah untuk respons
     for k, v in by_cat.items():
-        v["inflow"] = round(v["inflow"], 2)
-        v["outflow"] = round(v["outflow"], 2)
-        v["net"] = round(v["net"], 2)
+        v["inflow"] = rp(v["inflow"])
+        v["outflow"] = rp(v["outflow"])
+        v["net"] = rp(v["net"])
         v["rows"].sort(key=lambda r: r["entry_date"], reverse=True)
 
     return {
         "period": period,
         "start_date": start, "end_date": end,
         "dim_outlet": dim_outlet,
-        "opening_balance": round(opening, 2),
-        "closing_balance": round(closing, 2),
-        "net_flow": round(net_flow, 2),
+        "opening_balance": rp(opening),
+        "closing_balance": rp(closing),
+        "net_flow": rp(net_flow),
         "by_category": by_cat,
         "daily": daily_list,
         "transactions": sorted(txns, key=lambda r: (r["entry_date"], r.get("doc_no") or ""), reverse=True)[:500],

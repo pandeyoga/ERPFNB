@@ -20,7 +20,7 @@ from core.audit import log as audit_log
 from core.claims import claimed
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, NotFoundError, ValidationError
-from core.money import HALF_UP, dual, to_cents
+from core.money import HALF_UP, dual, read_cents, to_cents
 from core.tx import run_in_transaction, tx_active
 from services._bank_recon._common import DEFAULT_DATE_TOL_DAYS, DEFAULT_AMOUNT_TOL, _now
 from services._bank_recon.parser import parse_statement_csv
@@ -402,14 +402,14 @@ async def get_match_candidates(session_id: str, row_id: str) -> list[dict]:
             scored.append({**c, "score": round(float(s), 3)})
     import math
     loose_cands = []
-    amt = abs(float(row["amount"]))
+    amt = abs(read_cents(row, "amount"))   # integer sen
     for c in cands:
         if c in scored:
             continue
-        ca = abs(float(c.get("amount", 0)))
+        ca = abs(read_cents(c, "amount"))
         if ca == 0:
             continue
-        if math.isclose(ca, amt, rel_tol=0.05, abs_tol=5000):
+        if math.isclose(ca, amt, rel_tol=0.05, abs_tol=500_000):   # ±5% atau ±Rp 5.000 (dalam sen)
             loose_cands.append({**c, "score": None, "loose": True})
     scored.sort(key=lambda x: -x["score"])
     loose_cands.sort(key=lambda x: x["date"])

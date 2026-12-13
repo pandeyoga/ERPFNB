@@ -169,10 +169,10 @@ async def create_asset(payload: dict, *, user_id: str) -> dict:
                    if payload.get("coa_dep_exp_id") else await gl_mapping.resolve("depreciation_expense"))
 
     try:
-        purchase_cost = float(payload["purchase_cost"])
-    except (TypeError, ValueError):
+        cost = to_cents(payload["purchase_cost"], rounding=HALF_UP)   # P3/F7a: validasi langsung dalam sen
+    except (TypeError, ValueError):                                     # MoneyError ⊂ ValueError
         raise ValidationError("Harga perolehan tidak valid", field="purchase_cost")
-    if purchase_cost <= 0:
+    if cost <= 0:
         raise ValidationError("Harga perolehan harus > 0", field="purchase_cost")
     credit_acc = None
     if payload.get("acquisition_credit_id"):
@@ -184,7 +184,6 @@ async def create_asset(payload: dict, *, user_id: str) -> dict:
         acq_date = normalize_entry_date(payload["purchase_date"])
         await assert_period_unlocked(acq_date[:7], action="perolehan aset")
     # P3/F1 (ADR-0012): nilai uang ditulis ganda di sini — `<field>_sen` integer + cermin rupiah (`money.dual`)
-    cost = to_cents(purchase_cost, rounding=HALF_UP)
     doc = {**make_asset_doc(
         asset_code=code,
         name=payload["name"],
@@ -643,10 +642,11 @@ async def revalue_asset(asset_id: str, payload: dict, *, user_id: str) -> dict:
         raise ConflictError(_BUSY if asset.get("status") in _IN_PROGRESS
                             else f"Aset berstatus '{asset.get('status')}' tidak bisa direvaluasi")
     try:
-        new_fair_value = round(float(payload.get("new_fair_value") or 0), 2)
-    except (TypeError, ValueError):
+        fair = to_cents(payload.get("new_fair_value") or 0, rounding=HALF_UP)   # P3/F7a: sen sejak validasi
+    except (TypeError, ValueError):                                           # MoneyError ⊂ ValueError
         raise ValidationError("Nilai wajar tidak valid", field="new_fair_value")
-    if new_fair_value <= 0:
+    new_fair_value = cents_to_float(fair)
+    if fair <= 0:
         raise ValidationError("Nilai wajar baru wajib diisi (> 0)", field="new_fair_value")
     revaluation_date = normalize_entry_date(payload.get("revaluation_date") or _biz_today())
     await assert_period_unlocked(revaluation_date[:7], action="revaluasi aset")
@@ -656,7 +656,6 @@ async def revalue_asset(asset_id: str, payload: dict, *, user_id: str) -> dict:
 
     doc, origin = await _claim(asset_id, DISPOSABLE, "revaluing")
     try:
-        fair = to_cents(new_fair_value, rounding=HALF_UP)          # P3/F1: sen
         cost_sen, _salvage, accum_sen, _book = _asset_cents(doc)
         adj_sen, d_cost = fair - (cost_sen - accum_sen), fair - cost_sen
         if not adj_sen:
@@ -741,14 +740,14 @@ async def asset_register_summary() -> dict:
 async def depreciation_register_summary() -> dict:
     """Register penyusutan untuk rekonsiliasi GL (data_invariants, P1-9 / L-25; bandingkan E-02 audit_impact):
     Σ penyusutan berjurnal, jumlah entri tanpa jurnal, dan sumber JE (`source_type`) yang dipakai posting penyusutan."""
-    total, with_je, without_je, amount_without_je = 0.0, 0, 0, 0.0
-    async for e in get_db().depreciation_entries.find({}, {"_id": 0, "dep_amount": 1, "je_id": 1}):
-        amt = float(e.get("dep_amount") or 0)
+    total, with_je, without_je, amount_without_je = 0, 0, 0, 0   # nominal dalam integer sen (ADR-0012)
+    async for e in get_db().depreciation_entries.find({}, {"_id": 0, "dep_amount": 1, "dep_amount_sen": 1, "je_id": 1}):
+        amt = read_cents(e, "dep_amount")
         if e.get("je_id"):
             with_je += 1
             total += amt
         else:
             without_je += 1
             amount_without_je += amt
-    return {"source_type": SOURCE_DEP, "amount_with_je": round(total, 2), "entries_with_je": with_je,
-            "entries_without_je": without_je, "amount_without_je": round(amount_without_je, 2)}
+    return {"source_type": SOURCE_DEP, "amount_with_je": cents_to_float(total), "entries_with_je": with_je,
+            "entries_without_je": without_je, "amount_without_je": cents_to_float(amount_without_je)}

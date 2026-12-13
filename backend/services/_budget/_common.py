@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 
 from core.db import get_db
+from core.money import HALF_UP, cents_to_float, legacy_to_cents, to_cents
 
 # ─────────────────────────────────────────────────────────────
 # Constants
@@ -15,6 +17,33 @@ MONTH_IDX = {m: f"{i+1:02d}" for i, m in enumerate(MONTH_COLS)}
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+# ─────────────────────────────────────────────────────────────
+# Nominal anggaran (ADR-0012): `budgets` adalah dokumen perencanaan (kunci `monthly_amounts` dinamis) — disimpan
+# rupiah 2 desimal; aritmetika (Σ, selisih) di integer sen lewat `budget_sen`.
+# ─────────────────────────────────────────────────────────────
+
+def budget_sen(value) -> int:
+    """Nominal anggaran tersimpan (float/int/teks lama) → integer sen (HALF_UP); kosong → 0."""
+    return legacy_to_cents(value) or 0
+
+
+def norm_rp(value) -> float:
+    """Normalisasi nominal anggaran ke rupiah 2 desimal (HALF_UP) — pengganti `round(float(x), 2)`."""
+    return cents_to_float(budget_sen(value))
+
+
+def parse_rp(text) -> float:
+    """Teks nominal dari CSV/Excel impor ("1,250,000" / 1250000.5) → rupiah 2 desimal (HALF_UP).
+
+    ValueError (termasuk MoneyError) bila bukan angka hingga — baris impor dilaporkan, tidak diam-diam dipakai."""
+    raw = str(text).replace(",", "").strip()
+    try:
+        dec = Decimal(raw)
+    except InvalidOperation as e:
+        raise ValueError(f"bukan angka: {raw[:40]!r}") from e
+    return cents_to_float(to_cents(dec, rounding=HALF_UP))
 
 
 # ─────────────────────────────────────────────────────────────
@@ -95,11 +124,11 @@ async def _enrich_lines(raw_lines: list) -> list:
             "coa_code": (coa or {}).get("code"),
             "coa_name": (coa or {}).get("name"),
             "category": line.get("category") or guess_category((coa or {}).get("code", "")),
-            "amount": round(float(line.get("amount", 0)), 2),
+            "amount": norm_rp(line.get("amount", 0)),
         }
         # annual_monthly support: monthly_amounts dict {YYYY-MM: amount}
         if "monthly_amounts" in line:
-            entry["monthly_amounts"] = {k: round(float(v), 2) for k, v in (line["monthly_amounts"] or {}).items()}
+            entry["monthly_amounts"] = {k: norm_rp(v) for k, v in (line["monthly_amounts"] or {}).items()}
         lines.append(entry)
     return lines
 

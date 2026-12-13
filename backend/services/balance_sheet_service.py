@@ -10,7 +10,7 @@ from datetime import datetime
 from typing import Optional
 
 from core.db import get_db
-from core.money import cents_to_float
+from core.money import cents_to_float, require_cents
 from core.clock import today_str
 from core.exceptions import ValidationError
 
@@ -57,7 +57,7 @@ async def balance_sheet(*, as_of: Optional[str] = None, dim_outlet: Optional[str
         coa_id = d["_id"]
         if not coa_id:
             continue
-        by_coa[coa_id] = {"dr": cents_to_float(d["dr"]), "cr": cents_to_float(d["cr"])}  # P3/F1: Σ sen
+        by_coa[coa_id] = {"dr": require_cents(d["dr"]), "cr": require_cents(d["cr"])}  # P3/F1/F7a: Σ sen (int)
 
     # Load COAs (asset/liability/equity only)
     coas: list[dict] = []
@@ -68,7 +68,7 @@ async def balance_sheet(*, as_of: Optional[str] = None, dim_outlet: Optional[str
         coas.append(c)
 
     # Net income — must be added to equity (current period retained earnings)
-    ni_dr = ni_cr = 0.0
+    ni_dr = ni_cr = 0      # P3/F7a (ADR-0012): laba berjalan & saldo neraca dalam integer sen
     async for d in db.journal_entries.aggregate([
         {"$match": {**base_match}},
         {"$unwind": "$lines"},
@@ -86,32 +86,32 @@ async def balance_sheet(*, as_of: Optional[str] = None, dim_outlet: Optional[str
         }},
     ]):
         t = d["_id"]
-        dr, cr = cents_to_float(d["dr"]), cents_to_float(d["cr"])
+        dr, cr = require_cents(d["dr"]), require_cents(d["cr"])
         if t == "revenue":
             ni_cr += cr - dr
         else:  # cogs, expense (Dr-normal)
             ni_dr += dr - cr
-    net_income = round(ni_cr - ni_dr, 2)  # Revenue - (COGS + Expense)
+    net_income = ni_cr - ni_dr  # Revenue - (COGS + Expense), sen
+    rp = cents_to_float
 
     sections: dict = {"asset": [], "liability": [], "equity": []}
-    totals: dict = {"asset": 0.0, "liability": 0.0, "equity": 0.0}
+    totals: dict = {"asset": 0, "liability": 0, "equity": 0}
     for coa in coas:
         t = coa["type"]
-        bal = by_coa.get(coa["id"], {"dr": 0.0, "cr": 0.0})
+        bal = by_coa.get(coa["id"], {"dr": 0, "cr": 0})
         normal = coa.get("normal_balance", "Dr" if t == "asset" else "Cr")
         from services._finance.balances import is_debit_normal
         if is_debit_normal(normal):
             amount = bal["dr"] - bal["cr"]
         else:
             amount = bal["cr"] - bal["dr"]
-        amount = round(amount, 2)
         if amount == 0:
             continue
         sections[t].append({
             "coa_id": coa["id"],
             "code": coa["code"],
             "name": coa["name"],
-            "amount": amount,
+            "amount": rp(amount),
         })
         totals[t] += amount
     for k in sections:
@@ -123,26 +123,26 @@ async def balance_sheet(*, as_of: Optional[str] = None, dim_outlet: Optional[str
             "coa_id": "__ni__",
             "code": "NI",
             "name": "Net Income (current period)",
-            "amount": net_income,
+            "amount": rp(net_income),
             "pseudo": True,
         })
         totals["equity"] += net_income
 
-    total_assets = round(totals["asset"], 2)
-    total_liab_equity = round(totals["liability"] + totals["equity"], 2)
-    diff = round(total_assets - total_liab_equity, 2)
+    total_assets = totals["asset"]
+    total_liab_equity = totals["liability"] + totals["equity"]
+    diff = total_assets - total_liab_equity
 
     return {
         "as_of": as_of,
         "dim_outlet": dim_outlet,
         "sections": sections,
         "totals": {
-            "assets": total_assets,
-            "liabilities": round(totals["liability"], 2),
-            "equity": round(totals["equity"], 2),
-            "liabilities_plus_equity": total_liab_equity,
-            "net_income": net_income,
-            "diff": diff,
-            "is_balanced": abs(diff) < 0.01,
+            "assets": rp(total_assets),
+            "liabilities": rp(totals["liability"]),
+            "equity": rp(totals["equity"]),
+            "liabilities_plus_equity": rp(total_liab_equity),
+            "net_income": rp(net_income),
+            "diff": rp(diff),
+            "is_balanced": diff == 0,          # dulu |selisih| < 0,01 (float)
         },
     }

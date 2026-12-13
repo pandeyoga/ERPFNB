@@ -11,12 +11,24 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from core.db import get_db, serialize
+from core.money import cents_to_float, read_cents
 from core.security import SCOPE_ALL_KEY, attach_outlet_scope, doc_in_scope, get_user_permissions
 
 from services._approval.constants import ENTITY_FILTERS
 from services._approval.delegations import _check_delegation
 from services._approval.evaluator import evaluate
 from services._approval.permissions import FINANCE_SOD_TYPES, SOD_OVERRIDE_PERM, _user_matches_step, maker_of
+from services._outlet_budget._common import pr_estimate_sen
+
+# Field nominal per jenis dokumen tanpa workflow (dibaca dalam sen — ADR-0012; `overtime` memakai jam, bukan uang)
+_LEGACY_AMOUNT_FIELD = {
+    "purchase_order": "grand_total",
+    "employee_advance": "principal",
+    "reimbursement": "amount",
+    "cash_voucher": "total",
+    "fund_transfer": "amount",
+    "credit_note": "total",
+}
 
 # Pengajuan Saya (self-service): penyetuju tidak boleh menyetujui pengajuannya sendiri
 SELF_SERVICE_TYPES = ("reimbursement", "overtime")
@@ -199,29 +211,16 @@ def default_required_perms(entity_type: str) -> list[str]:
 
 
 def legacy_amount(entity_type: str, entity: dict) -> float:
-    """Nominal dokumen bila workflow tidak menghitungnya (dokumen tanpa workflow)."""
+    """Nominal dokumen bila workflow tidak menghitungnya (dokumen tanpa workflow) — rupiah dari integer sen.
+    Lembur (`overtime`) memakai jumlah jam (label antrean "jam"), bukan nominal."""
     if entity_type == "purchase_request":
-        return sum(
-            float(ln.get("qty", 0) or 0) * float(ln.get("est_cost", 0) or 0)
-            for ln in (entity.get("lines") or [])
-        )
-    if entity_type == "purchase_order":
-        return float(entity.get("grand_total", 0) or 0)
+        return cents_to_float(pr_estimate_sen(entity.get("lines"), price_keys=("est_cost",)))
     if entity_type == "stock_adjustment":
-        return abs(float(entity.get("total_value", 0) or 0))
-    if entity_type == "employee_advance":
-        return float(entity.get("principal", 0) or 0)
-    if entity_type == "reimbursement":
-        return float(entity.get("amount", 0) or 0)
+        return cents_to_float(abs(read_cents(entity, "total_value")))
     if entity_type == "overtime":
         return float(entity.get("hours", 0) or 0)
-    if entity_type == "cash_voucher":
-        return float(entity.get("total", 0) or 0)
-    if entity_type == "fund_transfer":
-        return float(entity.get("amount", 0) or 0)
-    if entity_type == "credit_note":
-        return float(entity.get("total", 0) or 0)
-    return 0.0
+    field = _LEGACY_AMOUNT_FIELD.get(entity_type)
+    return cents_to_float(read_cents(entity, field)) if field else 0.0
 
 
 def _deadline(step: dict, entity: dict) -> tuple[Optional[float], Optional[float], bool]:
@@ -319,8 +318,9 @@ async def build_queue(
             if not eligible:
                 continue
 
-            entity_amount = float(state.get("amount") or legacy_amount(et, entity) or 0)
-            if min_amount is not None and entity_amount < float(min_amount):
+            # nominal sudah rupiah tepat (cermin sen dari evaluate/legacy_amount); lembur = jam
+            entity_amount = state.get("amount") or legacy_amount(et, entity) or 0
+            if min_amount is not None and entity_amount < min_amount:
                 continue
             if outlet_only and user_outlets:
                 ent_outlet = entity.get("outlet_id")

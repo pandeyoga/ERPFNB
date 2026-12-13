@@ -21,9 +21,11 @@ from datetime import datetime, timedelta, timezone
 from typing import AsyncIterator, Iterable, Optional
 
 from core.db import get_db, serialize
+from core.money import cents_to_float
 from utils.mongo_regex import exact_ci
 from core.exceptions import ForbiddenError, ValidationError
 from services import procurement_service
+from services._outlet_budget._common import pr_estimate_sen
 
 KINDS: tuple[str, ...] = ("kdo", "bdo", "fdo")
 STORAGE = "purchase_requests"  # order KDO/BDO/FDO = purchase request dengan field `source`
@@ -70,8 +72,7 @@ def normalize(doc: dict) -> dict:
         "status": doc.get("status"), "legacy_status": doc.get("legacy_status"),
         "requester_user_id": doc.get("requester_user_id"), "notes": doc.get("notes"),
         "lines": lines, "items_count": len(lines),
-        "est_total": round(sum(float(ln.get("qty") or 0) * float(ln.get("unit_cost") or ln.get("est_cost") or 0)
-                               for ln in lines), 2),
+        "est_total": cents_to_float(pr_estimate_sen(lines)),  # SSOT-07, Σ eksak → sen sekali (ADR-0012)
         "approved_by": doc.get("approved_by") or last.get("approver_id"),
         "approved_at": doc.get("approved_at") or last.get("at"),
         "created_at": doc.get("created_at"),
@@ -150,10 +151,10 @@ async def _enrich_lines_with_market_list(lines: list[dict], *, user: dict, outle
         unit = unit or item.get("unit_default")
         bm = await sourcing_service.benchmark_for(item, unit, region_id)
         if bm and bm.get("ref_price"):
-            return float(bm["ref_price"])
+            return float(bm["ref_price"])  # money-ok: harga acuan per satuan (tarif ADR-0004), bukan nominal
         offers = [o for o in await sourcing_service.active_offers([item_id], region_id)
                   if o.get("unit_norm") == (unit or "").strip().lower()]
-        return float(min(o["price"] for o in offers)) if offers else 0.0
+        return float(min(o["price"] for o in offers)) if offers else 0.0  # money-ok: harga penawaran per satuan (tarif)
 
     async def _resolve_unit_cost(ln: dict) -> float:
         # Caller-provided unit_cost wins

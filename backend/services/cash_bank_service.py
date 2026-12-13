@@ -68,9 +68,9 @@ async def approval_threshold() -> float:
 
 
 async def required_perm(amount: float) -> str:
-    # Bandingkan dalam sen (ambang dari pengaturan masih rupiah)
-    over = to_cents(amount, rounding=HALF_UP) > to_cents(await approval_threshold(), rounding=HALF_UP)
-    return APPROVE_HIGH if over else APPROVE
+    """Izin penyetuju menurut nominal vs ambang (setelan rupiah) — dibandingkan dalam sen (ADR-0012)."""
+    threshold = to_cents(await approval_threshold(), rounding=HALF_UP)
+    return APPROVE_HIGH if to_cents(amount, rounding=HALF_UP) > threshold else APPROVE
 
 
 async def _assert_can_approve(user: dict, amount: float) -> None:
@@ -110,7 +110,7 @@ async def gl_balances(coa_ids: list[str]) -> dict[str, float]:
     """Saldo buku (Dr − Cr) per akun dari jurnal terposting."""
     if not coa_ids:
         return {}
-    out = {c: 0 for c in coa_ids}   # sen
+    out = {c: 0 for c in coa_ids}   # integer sen (ADR-0012)
     async for je in get_db().journal_entries.find(
             {"status": "posted", "deleted_at": None, "lines.coa_id": {"$in": coa_ids}}, {"_id": 0, "lines": 1}):
         for ln in je.get("lines") or []:

@@ -6,7 +6,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Optional
 
 from core.db import get_db
-from core.money import cents_to_float
+from core.money import HALF_UP, cents_to_float, prorate, to_cents
 from services import executive_service as _self_module  # noqa: F401  # for self ref
 from services import inventory_service
 from services.cache_service import cache_or_compute
@@ -100,19 +100,20 @@ async def kpis(
         {"$sort": {"total": -1}},
     ]
     by_outlet: list[dict] = []
+    sales_mtd = 0      # P3/F7a (ADR-0012): total KPI dalam integer sen, rupiah hanya di respons
     async for d in db.daily_sales.aggregate(pipeline):
+        sales_mtd += int(d["total"])
         by_outlet.append({
             "outlet_id": d["_id"],
             "total": cents_to_float(int(d["total"])),   # ADR-0012 F3: Σ integer sen → rupiah tepat
             "trx": d["trx"], "days": d["days"],
         })
-    sales_mtd = sum(r["total"] for r in by_outlet)
 
     # Sales WTD (Mon–today)
     weekday = today.weekday()  # 0=Mon
     week_start = (today - timedelta(days=weekday)).isoformat()
     week_end = today.isoformat()
-    wtd_total = 0.0
+    wtd_total = 0
     wtd_match: dict = {
         "deleted_at": None, "status": "validated",
         "sales_date": {"$gte": week_start, "$lte": week_end},
@@ -123,10 +124,10 @@ async def kpis(
         {"$match": wtd_match},
         {"$group": {"_id": None, "total": {"$sum": {"$ifNull": ["$grand_total_sen", 0]}}}},
     ]):
-        wtd_total = cents_to_float(int(d["total"]))
+        wtd_total = int(d["total"])
 
     # Today
-    today_total = 0.0
+    today_total = 0
     today_match: dict = {
         "deleted_at": None, "status": "validated",
         "sales_date": today.isoformat(),
@@ -137,11 +138,11 @@ async def kpis(
         {"$match": today_match},
         {"$group": {"_id": None, "total": {"$sum": {"$ifNull": ["$grand_total_sen", 0]}}}},
     ]):
-        today_total = cents_to_float(int(d["total"]))
+        today_total = int(d["total"])
 
     # Inventory value — satu fungsi valuasi (L-15); lingkup = toko efektif (dulu >1 toko → nilai seluruh grup, E-21)
     val = await inventory_service.valuation(outlet_ids=effective_outlets)
-    inv_value = float(val.get("total_value", 0))
+    inv_value = to_cents(val.get("total_value", 0) or 0, rounding=HALF_UP)   # rupiah valuasi (Σ sen F4) → sen
     inv_count = int(val.get("item_count", 0))
 
     # AP exposure
@@ -152,7 +153,7 @@ async def kpis(
     gr_filter["balance_sen"] = {"$gt": 0}   # P3/F2 (ADR-0012): saldo hutang dalam sen
     agg = await db.ap_ledgers.aggregate([{"$match": gr_filter},
                                          {"$group": {"_id": None, "t": {"$sum": "$balance_sen"}}}]).to_list(1)
-    ap_total = cents_to_float(int(agg[0]["t"])) if agg else 0.0
+    ap_total = int(agg[0]["t"]) if agg else 0
 
     # Pending sales validation
     pv_filter: dict = {"deleted_at": None, "status": "submitted"}
@@ -182,13 +183,13 @@ async def kpis(
         "period": period,
         "today_iso": today.isoformat(),
         "week_start": week_start,
-        "sales_today": round(today_total, 2),
-        "sales_wtd": round(wtd_total, 2),
-        "sales_mtd": round(sales_mtd, 2),
+        "sales_today": cents_to_float(today_total),
+        "sales_wtd": cents_to_float(wtd_total),
+        "sales_mtd": cents_to_float(sales_mtd),
         "top_outlets": by_outlet[:5],
-        "inventory_value": round(inv_value, 2),
+        "inventory_value": cents_to_float(inv_value),
         "inventory_item_count": inv_count,
-        "ap_exposure": round(ap_total, 2),
+        "ap_exposure": cents_to_float(ap_total),
         "pending_validations": pending_validations,
         "opname_pending": opname_pending,
     }
@@ -248,23 +249,23 @@ async def sales_trend(
     ]
     by_date = {}
     async for d in db.daily_sales.aggregate(pipeline):
-        by_date[d["_id"]] = {"total": cents_to_float(int(d["total"])), "trx": int(d["trx"] or 0)}
+        by_date[d["_id"]] = {"total": int(d["total"]), "trx": int(d["trx"] or 0)}
     series = []
+    total = 0      # P3/F7a (ADR-0012): Σ integer sen; rata-rata harian dibulatkan sekali (HALF_UP)
     cursor_date = start
     while cursor_date <= today:
         iso = cursor_date.isoformat()
-        rec = by_date.get(iso, {"total": 0.0, "trx": 0})
-        series.append({"date": iso, "total": rec["total"], "trx": rec["trx"]})
+        rec = by_date.get(iso, {"total": 0, "trx": 0})
+        total += rec["total"]
+        series.append({"date": iso, "total": cents_to_float(rec["total"]), "trx": rec["trx"]})
         cursor_date += timedelta(days=1)
-    total = sum(s["total"] for s in series)
-    avg = total / len(series) if series else 0
     return {
         "days": days,
         "start": start.isoformat(),
         "end": today.isoformat(),
         "series": series,
-        "total": round(total, 2),
-        "avg_daily": round(avg, 2),
+        "total": cents_to_float(total),
+        "avg_daily": cents_to_float(prorate(total, 1, len(series))) if series else 0.0,
     }
 
 

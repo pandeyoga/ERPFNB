@@ -21,6 +21,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from core.exceptions import ok_envelope
+from core.money import HALF_UP, cents_to_float, to_cents
 from core.security import current_user, require_any_perm, scoped_outlet_ids
 from core.validators import (
     validate_date_range,
@@ -245,7 +246,7 @@ async def daily_sales_preview(
     return ok_envelope(rows[:limit], {
         "total": len(rows),
         "limit": limit,
-        "grand_total": round(sum(r["grand_total"] for r in rows), 2),
+        "grand_total": cents_to_float(sum(to_cents(r["grand_total"], rounding=HALF_UP) for r in rows)),   # Σ sen
         "transaction_count": sum(r["transaction_count"] for r in rows),
     })
 

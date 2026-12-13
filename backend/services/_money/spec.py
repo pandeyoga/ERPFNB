@@ -152,6 +152,9 @@ MONEY_SPEC: dict[str, CollSpec] = {
     # dibaca ulang lewat to_cents), pricelist_analyses (harga satuan), anomaly_events (salinan tampilan temuan),
     # system_configs (konfigurasi).
     "forecast_guard_logs": CollSpec(version=1, scalars=("amount", "mtd_amount", "projected")),
+    # F7a — turunan keuangan yang dibaca ulang sebagai angka (riwayat saldo rekening kas, delta antar-snapshot).
+    # Snapshot pertama rekening tanpa delta = 0.
+    "cash_balance_snapshots": CollSpec(version=1, scalars=("balance", "delta"), zero_default=("delta",)),
 }
 
 

@@ -19,6 +19,8 @@ from datetime import datetime, timezone, timedelta
 from typing import Optional
 
 from core.db import get_db
+from core.money import cents_to_float, read_cents
+from services._outlet_budget._common import pr_estimate_sen
 
 
 def _now() -> str:
@@ -111,11 +113,8 @@ async def get_workboard(
             continue
         outlet = outlets_by_id.get(pr.get("outlet_id"), {})
         line_count = len(pr.get("lines", []) or [])
-        # Estimate total
-        est_total = sum(
-            float(ln.get("qty", 0) or 0) * float(ln.get("est_cost", 0) or 0)
-            for ln in (pr.get("lines") or [])
-        )
+        # Estimate total — Σ qty × est_cost eksak, dibulatkan sekali ke sen (ADR-0012)
+        est_total = pr_estimate_sen(pr.get("lines"), price_keys=("est_cost",))
         cards[col].append({
             "type": "pr",
             "id": pr["id"],
@@ -130,7 +129,7 @@ async def get_workboard(
             "date": pr.get("request_date"),
             "needed_by": pr.get("needed_by"),
             "line_count": line_count,
-            "total": round(est_total, 2),
+            "total": cents_to_float(est_total),
             "source": pr.get("source", "manual"),
             "url": f"/procurement/pr/{pr['id']}",
             "created_at": pr.get("created_at"),
@@ -157,7 +156,7 @@ async def get_workboard(
             "date": po.get("order_date"),
             "expected_delivery_date": po.get("expected_delivery_date"),
             "line_count": line_count,
-            "total": round(float(po.get("grand_total", 0) or 0), 2),
+            "total": cents_to_float(read_cents(po, "grand_total")),
             "source": "po",
             "url": f"/procurement/po/{po['id']}",
             "created_at": po.get("created_at"),

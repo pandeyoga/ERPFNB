@@ -17,8 +17,13 @@ from decimal import Decimal
 from typing import Optional
 
 from core.exceptions import ValidationError
-from core.money import cents_to_float, from_cents, legacy_to_cents, read_cents
+from core.money import HALF_UP, cents_to_float, from_cents, legacy_to_cents, read_cents, to_cents
 from services._pph21 import engine, rules
+
+
+def _rp(d) -> float:
+    """Nominal Decimal dari mesin PPh 21 (sen/rupiah penuh) → rupiah lewat integer sen (ADR-0012)."""
+    return cents_to_float(to_cents(d, rounding=HALF_UP))
 
 ACTIVE_CYCLE_STATUSES = ["draft", "approved", "posting", "posted"]
 
@@ -35,8 +40,8 @@ def line_components(line: dict) -> dict:
         "lembur": cents_to_float(read_cents(line, "overtime_pay")),
         "service_charge": cents_to_float(read_cents(line, "service_share")),
         "insentif": cents_to_float(read_cents(line, "incentive_share")),
-        "premi_bpjs_pemberi_kerja": float(engine.bruto_with_bpjs(0, d)),
-        "iuran_pensiun_pegawai": float(engine.iuran_pensiun_pegawai(d)),
+        "premi_bpjs_pemberi_kerja": _rp(engine.bruto_with_bpjs(0, d)),
+        "iuran_pensiun_pegawai": _rp(engine.iuran_pensiun_pegawai(d)),
     }
 
 
@@ -106,9 +111,9 @@ def compute_line(*, period: str, emp: dict, sm: dict, cash: dict, bpjs: dict, hi
                  final: bool, tax_id: bool) -> dict:
     """PPh 21 satu karyawan. `cash` = {gaji, lembur, service_charge, insentif} (rupiah). Return field baris slip."""
     d = bpjs.get("detail") or {}
-    comp = {**{k: float(v) for k, v in cash.items()},
-            "premi_bpjs_pemberi_kerja": float(engine.bruto_with_bpjs(0, d)),
-            "iuran_pensiun_pegawai": float(engine.iuran_pensiun_pegawai(d))}
+    comp = {**{k: _rp(v) for k, v in cash.items()},
+            "premi_bpjs_pemberi_kerja": _rp(engine.bruto_with_bpjs(0, d)),
+            "iuran_pensiun_pegawai": _rp(engine.iuran_pensiun_pegawai(d))}
     bruto = engine.bruto_with_bpjs(sum(cash.values()), d)
     h = history or _empty()
     status_src = h["status_awal"] or sm.get("ptkp_status") or "TK/0"
@@ -136,6 +141,6 @@ def compute_line(*, period: str, emp: dict, sm: dict, cash: dict, bpjs: dict, hi
                                  for k in comp}
         r["bulan"] = sorted(set(h["periods"]) | {period})
     r["catatan"] = notes + [n for n in r.get("catatan", []) if n not in notes]
-    return {"pph21": float(pph), "pph21_bruto": float(bruto), "pph21_components": comp, "ptkp_status": status,
+    return {"pph21": _rp(pph), "pph21_bruto": _rp(bruto), "pph21_components": comp, "ptkp_status": status,
             "is_final_period": final, "tax_id_ok": tax_id,
             "pph21_detail": engine.to_jsonable({**r, "engine_version": rules.ENGINE_VERSION})}

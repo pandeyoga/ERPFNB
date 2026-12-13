@@ -187,7 +187,7 @@ async def _build_finance_ap_aging_weekly() -> dict:
         else:
             buckets["120plus"] += remaining
     total_outstanding = cents_to_float(total_outstanding_sen)
-    buckets = {k: cents_to_float(v) if v else 0 for k, v in buckets.items()}
+    buckets = {k: cents_to_float(v) for k, v in buckets.items()}
 
     text = (
         f"📊 *AP Aging Summary — Minggu {today}*\n\n"

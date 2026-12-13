@@ -4,9 +4,12 @@ from __future__ import annotations
 from typing import Optional
 
 from core.db import get_db
+from core.money import cents_to_float, read_cents
 from models.budget import BUDGET_CATEGORIES
 
-from services._budget._common import pl_category
+from services._budget._common import budget_sen, pl_category
+
+rp = cents_to_float
 
 
 async def _get_outlet_ids_for_brand(brand_id: str) -> list[str]:
@@ -18,10 +21,10 @@ async def _get_outlet_ids_for_brand(brand_id: str) -> list[str]:
 async def _get_actuals_by_coa(
     period: str,
     outlet_ids: Optional[list[str]] = None,
-) -> dict[str, float]:
-    """Sum JE actuals for a period, optionally filtered by outlet(s)."""
+) -> dict[str, int]:
+    """Sum JE actuals (dr−cr, integer sen — ADR-0012) for a period, optionally filtered by outlet(s)."""
     db = get_db()
-    actual_by_coa: dict[str, float] = {}
+    actual_by_coa: dict[str, int] = {}
     q: dict = {"period": period, "status": "posted", "deleted_at": None}
     if outlet_ids is not None:
         q["outlet_id"] = {"$in": outlet_ids}
@@ -30,9 +33,14 @@ async def _get_actuals_by_coa(
             coa_id = line.get("coa_id")
             if not coa_id:
                 continue
-            net = float(line.get("dr", 0)) - float(line.get("cr", 0))
+            net = read_cents(line, "dr") - read_cents(line, "cr")
             actual_by_coa[coa_id] = actual_by_coa.get(coa_id, 0) + net
     return actual_by_coa
+
+
+def _rp_rows(rows: list[dict]) -> list[dict]:
+    """Baris budget/actual/variance (integer sen) → rupiah untuk keluaran API; bentuk baris tetap."""
+    return [{**r, "budget": rp(r["budget"]), "actual": rp(r["actual"]), "variance": rp(r["variance"])} for r in rows]
 
 
 async def vs_actual(
@@ -73,16 +81,16 @@ async def vs_actual(
     # CTL-07: one budget per scope+period — use the latest approved/locked doc only (no draft fallback)
     budget_docs = budget_docs[:1]
 
-    # Extract budget amounts
-    budget_by_coa: dict[str, float] = {}
+    # Extract budget amounts (integer sen; dokumen anggaran tersimpan rupiah)
+    budget_by_coa: dict[str, int] = {}
     for bdoc in budget_docs:
         for line in bdoc.get("lines", []):
             coa_id = line["coa_id"]
             # Use monthly_amounts if period matches
             if "monthly_amounts" in line and line["monthly_amounts"].get(period):
-                amount = float(line["monthly_amounts"][period])
+                amount = budget_sen(line["monthly_amounts"][period])
             else:
-                amount = float(line.get("amount", 0))
+                amount = budget_sen(line.get("amount", 0))
             budget_by_coa[coa_id] = budget_by_coa.get(coa_id, 0) + amount
 
     # Get actuals
@@ -115,9 +123,9 @@ async def vs_actual(
             "coa_code": coa_doc.get("code"),
             "coa_name": coa_doc.get("name"),
             "category": cat,
-            "budget": round(budget_amt, 2),
-            "actual": round(actual_amt, 2),
-            "variance": round(variance, 2),
+            "budget": budget_amt,     # sen — dikonversi ke rupiah di akhir (`_rp_rows`)
+            "actual": actual_amt,
+            "variance": variance,
             "variance_pct": round(variance_pct, 1) if variance_pct is not None else None,
             # For revenue: over means actual > budget = good; for expense: over = bad
             "achievement": round(actual_amt / budget_amt * 100, 1) if budget_amt != 0 else None,
@@ -130,7 +138,7 @@ async def vs_actual(
     for row in coa_level:
         cat = row["category"]
         if cat not in cat_rollup:
-            cat_rollup[cat] = {"category": cat, "name": cat, "budget": 0.0, "actual": 0.0}
+            cat_rollup[cat] = {"category": cat, "name": cat, "budget": 0, "actual": 0}
         cat_rollup[cat]["budget"] += row["budget"]
         cat_rollup[cat]["actual"] += row["actual"]
 
@@ -138,11 +146,9 @@ async def vs_actual(
     cat_names = {c["code"]: c["name"] for c in BUDGET_CATEGORIES if not c.get("derived")}
     for cat, row in cat_rollup.items():
         row["name"] = cat_names.get(cat, cat)
-        row["variance"] = round(row["actual"] - row["budget"], 2)
+        row["variance"] = row["actual"] - row["budget"]
         row["variance_pct"] = round(row["variance"] / row["budget"] * 100, 1) if row["budget"] != 0 else None
         row["achievement"] = round(row["actual"] / row["budget"] * 100, 1) if row["budget"] != 0 else None
-        row["budget"] = round(row["budget"], 2)
-        row["actual"] = round(row["actual"], 2)
         is_rev = cat == "REV"
         row["flag"] = "good" if (is_rev and row["actual"] >= row["budget"]) or (not is_rev and row["actual"] <= row["budget"]) else "warn"
 
@@ -158,18 +164,18 @@ async def vs_actual(
     net_actual = ebitda_actual - _d("DEP")["actual"] - _d("TAX")["actual"]
 
     derived = [
-        {"category": "GROSS", "name": "Gross Profit", "budget": round(gross_budget, 2), "actual": round(gross_actual, 2),
-         "variance": round(gross_actual - gross_budget, 2),
+        {"category": "GROSS", "name": "Gross Profit", "budget": gross_budget, "actual": gross_actual,
+         "variance": gross_actual - gross_budget,
          "variance_pct": round((gross_actual - gross_budget) / gross_budget * 100, 1) if gross_budget else None,
          "achievement": round(gross_actual / gross_budget * 100, 1) if gross_budget else None,
          "derived": True},
-        {"category": "EBITDA", "name": "EBITDA", "budget": round(ebitda_budget, 2), "actual": round(ebitda_actual, 2),
-         "variance": round(ebitda_actual - ebitda_budget, 2),
+        {"category": "EBITDA", "name": "EBITDA", "budget": ebitda_budget, "actual": ebitda_actual,
+         "variance": ebitda_actual - ebitda_budget,
          "variance_pct": round((ebitda_actual - ebitda_budget) / ebitda_budget * 100, 1) if ebitda_budget else None,
          "achievement": round(ebitda_actual / ebitda_budget * 100, 1) if ebitda_budget else None,
          "derived": True},
-        {"category": "NET", "name": "Net Income", "budget": round(net_budget, 2), "actual": round(net_actual, 2),
-         "variance": round(net_actual - net_budget, 2),
+        {"category": "NET", "name": "Net Income", "budget": net_budget, "actual": net_actual,
+         "variance": net_actual - net_budget,
          "variance_pct": round((net_actual - net_budget) / net_budget * 100, 1) if net_budget else None,
          "achievement": round(net_actual / net_budget * 100, 1) if net_budget else None,
          "derived": True},
@@ -205,11 +211,11 @@ async def vs_actual(
         "scope": scope,
         "outlet_id": outlet_id,
         "brand_id": brand_id,
-        "coa_level": coa_level if level in ("coa", "both") else [],
-        "category_rollup": final_cat if level in ("category", "both") else [],
-        "total_budget": round(sum(r["budget"] for r in coa_level), 2),
-        "total_actual": round(sum(r["actual"] for r in coa_level), 2),
-        "total_variance": round(sum(r["variance"] for r in coa_level), 2),
+        "coa_level": _rp_rows(coa_level) if level in ("coa", "both") else [],
+        "category_rollup": _rp_rows(final_cat) if level in ("category", "both") else [],
+        "total_budget": rp(sum(r["budget"] for r in coa_level)),
+        "total_actual": rp(sum(r["actual"] for r in coa_level)),
+        "total_variance": rp(sum(r["variance"] for r in coa_level)),
         "has_budget": bool(budget_docs),
     }
 

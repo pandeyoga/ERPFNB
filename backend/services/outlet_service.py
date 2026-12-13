@@ -9,7 +9,7 @@ from core import idempotency
 from core.audit import log as audit_log
 from core.claims import claim_transition, claimed
 from core.db import get_db, serialize
-from core.money import HALF_UP, apply_rate, cents_to_float, dual, inc_pipeline, read_cents, sen_ready, to_cents
+from core.money import HALF_UP, apply_rate, cents_to_float, dual, inc_pipeline, pct, read_cents, sen_ready, to_cents
 from core.tx import run_in_transaction, tx_active
 from services._money.spec import mark as money_mark
 from pymongo.errors import DuplicateKeyError
@@ -373,13 +373,16 @@ async def _server_voucher_discount(payload: dict, outlet_id: str, sales_date: st
     if other:
         raise ValidationError(f"Voucher {code} sudah dipakai di daily sales lain ({other.get('sales_date')})",
                               field="voucher_code")
-    revenue = sum(float(b.get("amount", 0) or 0) for b in payload.get("revenue_buckets", []))
-    value = float(v.get("discount_value") or 0)
-    amount = revenue * value / 100 if v.get("discount_type") == "percentage" else value
+    # ADR-0012: pendapatan, diskon & batas dalam integer sen (HALF_UP); persen voucher lewat money.pct
+    revenue = sum(read_cents(b, "amount") for b in payload.get("revenue_buckets", []))
+    if v.get("discount_type") == "percentage":
+        amount = pct(revenue, v.get("discount_value") or 0)
+    else:
+        amount = to_cents(v.get("discount_value") or 0, rounding=HALF_UP)
     cap = (await get_voucher_rules()).get("max_discount_amount")
     if cap:
-        amount = min(amount, float(cap))
-    return round(min(amount, revenue), 2)
+        amount = min(amount, to_cents(cap, rounding=HALF_UP))
+    return cents_to_float(min(amount, revenue))
 
 
 async def _claim_voucher(db, code: str, daily_sales_id: str) -> bool:
@@ -812,7 +815,7 @@ async def approve_urgent_purchase(id_: str, *, user: dict) -> dict:
     if up.get("created_by") == user["id"]:
         raise ValidationError("Pembuat urgent purchase tidak boleh meng-approve sendiri (SoD)")
     missing = [it.get("name", "?") for it in up.get("items", [])
-               if float(it.get("total", 0) or 0) and not it.get("gl_account_id")]
+               if read_cents(it, "total") and not it.get("gl_account_id")]
     if missing:
         raise ValidationError(f"Item tanpa akun GL: {', '.join(missing[:5])}")
     pm = await db.payment_methods.find_one({"id": up.get("payment_method_id")}) if up.get("payment_method_id") else None
@@ -873,13 +876,13 @@ def _sales_card(docs: list[dict], *, single: bool, with_count: bool) -> Optional
     if single:
         ds = docs[0]
         card = {"id": ds.get("id"), "outlet_id": ds.get("outlet_id"),
-                "grand_total": float(ds.get("grand_total") or 0), "status": ds.get("status") or "draft"}
+                "grand_total": cents_to_float(read_cents(ds, "grand_total")), "status": ds.get("status") or "draft"}
         if with_count:
             card["transaction_count"] = int(ds.get("transaction_count") or ds.get("covers") or 0)
         return card
     statuses = [d.get("status") for d in docs if d.get("status")]
     card = {"id": None, "outlet_id": None,  # agregat tidak punya satu id
-            "grand_total": sum(float(d.get("grand_total") or 0) for d in docs),
+            "grand_total": cents_to_float(sum(read_cents(d, "grand_total") for d in docs)),
             "status": min(statuses, key=lambda s: _DS_STATUS_RANK.get(s, 99)) if statuses else "draft"}
     if with_count:
         card["transaction_count"] = sum(int(d.get("transaction_count") or d.get("covers") or 0) for d in docs)
