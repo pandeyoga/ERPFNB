@@ -146,6 +146,12 @@ Catatan khusus per fase:
 - **F2**: hapus toleransi `0.01` @`1fe063f`: `services/_ar/receipt.py:75,118,153,156` (bayar ≤ sisa + 0,01 → R6-06),
   `services/payment_service.py:282,329`, `services/_finance/ap_settlement.py` (8 situs, 26–82); `$inc` 11 situs (receipt, write_off,
   ap_settlement, credit_note) → `inc_pipeline`. Tes R6-06: bayar 224.000,01 atas sisa 224.000 ditolak. AR/AP = GL persis.
+  *Status P3/F2: selesai* (+ `ar_receipts`; tes `backend/tests/test_p3_money_f2.py`, golden dari kode sebelum konversi).
+  Tidak dikonversi: `ar_invoices.lines.unit_price` & `credit_notes.lines.unit_cost` (tarif, ADR-0004), `ppn_terms.*` &
+  `lines.dpp_faktur/dpp_nilai_lain` (F5), `goods_receipts.paid_amount/credited_amount` (F4, toleransi GR tetap sampai F4).
+  Saldo nol yang hanya berubah lewat `inc_pipeline` (`credited_*`, `refunded_amount`, `written_off_amount`,
+  `debit_note_amount`, `total_wht`) ditulis `<f>_sen: 0` tanpa cermin — sama dengan hasil migrasi `zero_default`; cermin
+  muncul saat pertama berubah (respons API tidak berubah). Invarian `ar_control`/`ap_control` toleransi 0.
 - **F3**: tutup B-11 — body draft `routers/daily_sales.py` dari `dict` ke model `BodyIn` (`Money`), normalisasi
   `revenue_buckets[].amount` (teks lama dilaporkan migrasi, bukan dibuang), `$sum` insentif `_hr/incentive.py` &
   `_hr/service_charge.py` ke `_sen`. Toleransi invarian kas harian Rp 1 → 0. `$inc` `outlet_service.py` (2).

@@ -216,6 +216,7 @@ SPECS: tuple[Spec, ...] = (
     Spec("cash_vouchers", "voiding", "Cash voucher (void)", link="/finance/cash-bank"),
     Spec("fund_transfers", "voiding", "Pemindahan dana (void)", link="/finance/cash-bank"),
     Spec("ar_invoices", "writing_off", "Invoice AR (write-off)", link="/finance/ar"),
+    Spec("ar_invoices", "sending", "Invoice AR (terbit)", link="/finance/ar"),
     Spec("fixed_assets", "depreciating", "Aset tetap (penyusutan)", link="/finance/assets"),
     Spec("fixed_assets", "disposing", "Aset tetap (pelepasan)", link="/finance/assets"),
     Spec("fixed_assets", "revaluing", "Aset tetap (revaluasi)", link="/finance/assets"),

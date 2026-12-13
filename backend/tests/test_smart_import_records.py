@@ -131,6 +131,26 @@ def test_purchases_opname_and_budget(db):
     run(go())
 
 
+def test_opening_stock_per_batch(db):
+    """P3/F4-B (ADR-0013): saldo awal item terlacak membawa nomor batch & kedaluwarsa → masuk ke batch itu (dulu semua
+    ke batch "tanpa nomor"); dua batch item yang sama bukan duplikat, impor ulang file yang sama = duplikat."""
+    from services.smart_import import service
+    from tests.smart_import_samples import opening_stock_batch
+
+    async def go():
+        await db.items.update_one({"id": "i2"}, {"$set": {"track_batch": True, "track_expiry": True}})
+        name, data, exp = opening_stock_batch()
+        b = await _batch(name, data.decode(), target=exp["target"], post_gl=False)
+        assert [r["status"] for r in b["records_preview"]] == ["siap"] * exp["rows"], b["records_preview"]
+        await service.commit(b["id"], SUPER)
+        got = {(x["batch_no"], x["expiry_date"]): x["qty_remaining"] async for x in db.inventory_batches.find({"item_id": "i2"})}
+        assert got == {("L-01", "2027-01-31"): 6, ("L-02", "2027-02-28"): 4}
+        assert not await db.inventory_batches.find_one({"item_id": "i1"})          # item biasa: tanpa batch
+        again = await _batch("stok_awal_batch2.csv", data.decode(), target="opening_stock", post_gl=False)
+        assert {r["status"] for r in again["records_preview"]} == {"duplikat"}
+    run(go())
+
+
 def test_opening_balances_gl_ap_ar_stock(db):
     from services.smart_import import service
 

@@ -1,6 +1,6 @@
 """/api/finance/payment-requests router — weekly payment approval workflow."""
 from typing import Optional
-from fastapi import APIRouter, Body, Depends, Query
+from fastapi import APIRouter, Depends, Query
 
 from core.exceptions import AuroraException, ok_envelope
 from core.security import load_scoped, require_perm, scoped_outlet_ids
@@ -10,7 +10,8 @@ router = APIRouter(prefix="/api/finance/payment-requests", tags=["finance-paymen
 
 
 def _retired() -> None:
-    """P0-04/SSOT-02: legacy module retired — single payment state machine lives in /api/finance/payments."""
+    """P0-04/SSOT-02: legacy module retired — single payment state machine lives in /api/finance/payments.
+    Endpoint tulis yang dipensiunkan tidak membaca body (P3/G9: parameter `dict` yang tak terpakai dihapus → selalu 410)."""
     raise AuroraException(
         "Modul Payment Request lama sudah dipensiunkan. Gunakan /api/finance/payments (Payments).",
         code="ENDPOINT_RETIRED", status_code=410,
@@ -19,7 +20,6 @@ def _retired() -> None:
 
 @router.post("")
 async def create_pr(
-    payload: dict = Body(...),
     user: dict = Depends(require_perm("finance.payment_request.create")),
 ):
     """Create new Payment Request (draft)."""
@@ -75,7 +75,6 @@ async def submit_pr(
 @router.post("/{pr_id}/approve")
 async def approve_pr(
     pr_id: str,
-    payload: dict = Body(default={}),
     user: dict = Depends(require_perm("finance.payment_request.approve")),
 ):
     """Approve PR."""
@@ -85,7 +84,6 @@ async def approve_pr(
 @router.post("/{pr_id}/reject")
 async def reject_pr(
     pr_id: str,
-    payload: dict = Body(...),
     user: dict = Depends(require_perm("finance.payment_request.approve")),
 ):
     """Reject PR."""

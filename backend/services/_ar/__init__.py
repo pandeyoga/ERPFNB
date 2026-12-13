@@ -4,6 +4,7 @@ Public API is re-exported by services.ar_service (facade).
 """
 from services._ar.customer import (  # noqa: F401
     create_customer,
+    get_customer_detail,
     list_customers,
     update_customer,
 )

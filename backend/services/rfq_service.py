@@ -232,6 +232,25 @@ async def accept_quote(rfq_id: str, vendor_id: str, user: dict) -> Optional[dict
     return {"rfq": serialize(await db.rfqs.find_one({"id": rfq_id})), "po": po}
 
 
+_NON_PKP = {"non_pkp", "non-pkp", "nonpkp", "bukan_pkp", "tidak", "no", "false", "0"}
+
+
+def vendor_non_pkp(vendor: Optional[dict]) -> bool:
+    """True bila master vendor menyatakan tegas BUKAN PKP (`pkp` "non_pkp" / `is_pkp` false).
+
+    Pengusaha non-PKP tidak boleh memungut PPN (UU PPN ps. 14 — perlu verifikasi konsultan pajak), jadi PO dari
+    penawarannya tanpa PPN. Status tak diisi = tidak diketahui → perilaku lama (PPN tarif berlaku)."""
+    v = vendor or {}
+    for key in ("pkp", "is_pkp"):   # `pkp` = isian form Master Vendor, `is_pkp` = impor/API lama
+        val = v.get(key)
+        if val is None or val == "":
+            continue
+        if isinstance(val, bool):
+            return not val
+        return str(val).strip().lower() in _NON_PKP
+    return False
+
+
 async def _po_from_quote(rfq: dict, rfq_id: str, vendor_id: str, quote: dict, user: dict) -> dict:
     # Build PO doc
     from services.procurement_service import create_po
@@ -239,6 +258,9 @@ async def _po_from_quote(rfq: dict, rfq_id: str, vendor_id: str, quote: dict, us
     rfq_item_map = {it["item_id"]: it for it in rfq.get("items", [])}
     from services.tax_service import get_ppn_rate
     ppn_rate = await get_ppn_rate()  # DUP-15: PPN from the tax SSOT, not a hard-coded 0.12
+    # F4-C: penawaran vendor non-PKP → PO tanpa PPN (dulu selalu `ppn_rate`, PPN masukan fiktif di PO/GR/AP)
+    if vendor_non_pkp(await get_db().vendors.find_one({"id": vendor_id}, {"_id": 0, "is_pkp": 1, "pkp": 1})):
+        ppn_rate = 0.0
     for ln in quote.get("lines", []):
         rfq_item = rfq_item_map.get(ln["item_id"], {})
         if ln["unit_price"] > 0:

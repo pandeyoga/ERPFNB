@@ -5,6 +5,7 @@ import logging
 from typing import Optional
 
 from core.db import get_db
+from core.money import read_cents
 
 logger = logging.getLogger("aurora.ar")
 
@@ -42,14 +43,16 @@ async def resolve_ar_accounts() -> tuple[str, str, str]:
 
 
 async def _post_ar_je(invoice: dict, *, user_id: str) -> Optional[dict]:
-    """Post AR opening JE: Dr AR Receivable, Cr Revenue + Cr PPN Keluaran. Failure raises (A6)."""
+    """Post AR opening JE: Dr AR Receivable, Cr Revenue + Cr PPN Keluaran. Failure raises (A6).
+    P3/F2 (ADR-0012): baris jurnal dalam integer sen dari `*_sen` invoice — piutang di buku pembantu = GL persis."""
     ar_id, rev_id, ppn_id = await resolve_ar_accounts()
+    total, sub, tax = (read_cents(invoice, f) for f in ("total_amount", "subtotal", "tax_amount"))
     lines = [
-        {"coa_id": ar_id, "dr": invoice["total_amount"], "cr": 0.0, "memo": f"AR {invoice['invoice_no']}"},
-        {"coa_id": rev_id, "dr": 0.0, "cr": invoice["subtotal"], "memo": invoice.get("customer_name")},
+        {"coa_id": ar_id, "dr_sen": total, "cr_sen": 0, "memo": f"AR {invoice['invoice_no']}"},
+        {"coa_id": rev_id, "dr_sen": 0, "cr_sen": sub, "memo": invoice.get("customer_name")},
     ]
-    if invoice.get("tax_amount", 0) > 0:
-        lines.append({"coa_id": ppn_id, "dr": 0.0, "cr": invoice["tax_amount"], "memo": "PPN Keluaran"})
+    if tax > 0:
+        lines.append({"coa_id": ppn_id, "dr_sen": 0, "cr_sen": tax, "memo": "PPN Keluaran"})
     from services import journal_service
     je = await journal_service._post_journal(
         entry_date=invoice["invoice_date"],

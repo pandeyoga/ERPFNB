@@ -410,6 +410,34 @@ async def tracked_item_ids() -> list[str]:
         {"deleted_at": None, "$or": [{"track_batch": True}, {"track_expiry": True}]}, {"_id": 0, "id": 1})]
 
 
+# ───────────────────────────── opname per batch (baca-saja) ─────────────────────────────
+
+async def opname_snapshot(outlet_id: str, item_ids: Iterable[str]) -> dict[str, list[dict]]:
+    """Baris hitung per batch untuk item TERLACAK di toko (urut FEFO): `{item_id: [{batch_id, batch_no, expiry_date,
+    system_qty, counted_qty: None, variance: 0}]}`. Item tidak terlacak tidak muncul (opname per item seperti dulu)."""
+    items = await _items(item_ids)
+    tracked = [i for i, it in items.items() if is_tracked(it)]
+    out: dict[str, list[dict]] = {i: [] for i in tracked}
+    if not tracked:
+        return out
+    async for b in get_db()[COLL].find({"outlet_id": outlet_id, "item_id": {"$in": tracked}, "deleted_at": None,
+                                        "qty_remaining": {"$gt": EPS}}, {"_id": 0}).sort(_FEFO):
+        out[b["item_id"]].append({"batch_id": b["id"], "batch_no": b.get("batch_no"),
+                                  "expiry_date": b.get("expiry_date"), "system_qty": round(_f(b["qty_remaining"]), 6),
+                                  "counted_qty": None, "variance": 0})
+    return out
+
+
+async def opname_current(outlet_id: str, item_id: str, row: dict) -> tuple[Optional[str], float]:
+    """(batch_id, qty_remaining SAAT INI) untuk baris hitung opname: menurut `batch_id`, atau kunci nomor+kedaluwarsa
+    untuk batch yang baru ditemukan saat hitung (belum ada → (None, 0))."""
+    flt = {"outlet_id": outlet_id, "item_id": item_id, "deleted_at": None}
+    flt.update({"id": row["batch_id"]} if row.get("batch_id") else
+               {"batch_key": batch_key(row.get("batch_no"), row.get("expiry_date"))})
+    b = await get_db()[COLL].find_one(flt, {"_id": 0, "id": 1, "qty_remaining": 1})
+    return (b["id"], _f(b.get("qty_remaining"))) if b else (None, 0.0)
+
+
 # ───────────────────────────── baca ─────────────────────────────
 
 async def warn_days() -> int:

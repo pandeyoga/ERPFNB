@@ -30,6 +30,7 @@ except Exception:
     pass
 
 from core.db import init_db, close_db, get_db
+from core.money import dual, to_cents, HALF_UP
 
 # ─────────────────────────────────────────────────────────────────────
 # Mapping NPWP vendor (NPWP dummy untuk demo — format 15 digit)
@@ -119,11 +120,11 @@ async def _patch_ap_ledgers(db) -> int:
 
         await db.ap_ledgers.update_one(
             {"id": ap["id"]},
-            {"$set": {
-                "subtotal": subtotal,
-                "ppn_amount": ppn_amount,
-                "dpp": dpp,
-                "pph23_amount": pph23_amount,
+            {"$set": {   # P3/F2: nominal ditulis ganda (sen + cermin rupiah)
+                **dual("subtotal", to_cents(subtotal, rounding=HALF_UP)),
+                **dual("ppn_amount", to_cents(ppn_amount, rounding=HALF_UP)),
+                **dual("dpp", to_cents(dpp, rounding=HALF_UP)),
+                **dual("pph23_amount", to_cents(pph23_amount, rounding=HALF_UP)),
                 "pph23_rate": PPH23_RATE,
                 "service_type": service_type,
                 "period": period,

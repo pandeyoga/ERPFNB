@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from typing import Optional
 from core.db import get_db
 from core.exceptions import ValidationError
+from core.money import cents_to_float
 logger = logging.getLogger("aurora.reports")
 
 def _now():
@@ -303,7 +304,7 @@ async def generate_vendor_performance_excel(
             "$group": {
                 "_id": "$vendor_id",
                 "po_count": {"$sum": 1},
-                "total_value": {"$sum": "$grand_total"},
+                "total_value": {"$sum": "$grand_total_sen"},     # P3/F4 (ADR-0012): Σ integer sen
             }
         },
         {"$sort": {"total_value": -1}},
@@ -365,34 +366,34 @@ async def generate_vendor_performance_excel(
     # Data rows
     grand_po_count = 0
     grand_gr_count = 0
-    grand_value = 0.0
+    grand_value = 0
     
     for stat in vendor_stats:
         vendor_id = stat["_id"]
         vendor_name = vendor_map.get(vendor_id, vendor_id or "")
         po_count = int(stat.get("po_count", 0) or 0)
         gr_count = gr_stats.get(vendor_id, 0)
-        total_value = float(stat.get("total_value", 0) or 0)
+        total_value_sen = int(stat.get("total_value", 0) or 0)
         fulfillment_rate = (gr_count / po_count * 100) if po_count > 0 else 0
         
         row_data = [
             vendor_name,
             po_count,
             gr_count,
-            total_value,
+            cents_to_float(total_value_sen),
             f"{fulfillment_rate:.1f}%",
         ]
         write_data_row(ws, row_data, current_row, number_cols=[2, 3, 4])
         
         grand_po_count += po_count
         grand_gr_count += gr_count
-        grand_value += total_value
+        grand_value += total_value_sen
         current_row += 1
     
     # Total row
     if vendor_stats:
         overall_fulfillment = (grand_gr_count / grand_po_count * 100) if grand_po_count > 0 else 0
-        total_row = ["TOTAL", grand_po_count, grand_gr_count, grand_value, f"{overall_fulfillment:.1f}%"]
+        total_row = ["TOTAL", grand_po_count, grand_gr_count, cents_to_float(grand_value), f"{overall_fulfillment:.1f}%"]
         write_total_row(ws, total_row, current_row, number_cols=[2, 3, 4])
     
     # Styling
