@@ -11,6 +11,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Optional
 
 from core.db import get_db, serialize
+from core.enums import ApStatus  # L-40 (E-64): AP jatuh tempo dihitung dari due_date, bukan status
 from core.exceptions import NotFoundError, ValidationError
 from services.cache_service import cache_or_compute, cache_invalidate
 
@@ -316,7 +317,7 @@ async def compute_position(
             by_outlet[oid]["count"] += 1
 
     # AP exposure (unpaid ledger entries) — canonical store is `ap_ledgers` (field: balance)
-    ap_q: dict = {"status": {"$in": ["open", "partial", "overdue"]}, "deleted_at": None}
+    ap_q: dict = {"status": {"$in": list(ApStatus.OUTSTANDING)}, "deleted_at": None}
     ap_rows = await db.ap_ledgers.find(ap_q, {"balance": 1, "due_date": 1}).to_list(2000)
     ap_total = sum(float(r.get("balance", 0)) for r in ap_rows)
 
@@ -377,7 +378,7 @@ async def project_position(*, days: int = 30) -> dict:
     today = datetime.now(timezone.utc).date()
     horizon = today + timedelta(days=days)
     ap_rows = await db.ap_ledgers.find({
-        "status": {"$in": ["open", "partial", "overdue"]}, "deleted_at": None,
+        "status": {"$in": list(ApStatus.OUTSTANDING)}, "deleted_at": None,
         "due_date": {"$lte": horizon.isoformat()},
     }, {"balance": 1, "due_date": 1}).to_list(5000)
     ap_buckets: dict[str, float] = {}

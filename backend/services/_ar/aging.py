@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import Optional
 
 from core.db import get_db, serialize
+from core.enums import ArStatus
 from core.clock import today_local
 from utils.mongo_regex import prefix_match
 
@@ -166,7 +167,7 @@ async def reconciliation_report(period: str) -> dict:
 
 
 # Status invoice yang belum/tidak pernah dijurnal ke piutang (draft) atau sudah dibatalkan — dikecualikan dari subledger.
-SUBLEDGER_EXCLUDED_STATUSES = ("draft", "cancelled", "void")
+SUBLEDGER_EXCLUDED_STATUSES = ArStatus.NOT_IN_SUBLEDGER  # L-40: ejaan `void` tidak pernah ditulis
 
 
 async def ar_subledger_balance() -> dict:

@@ -149,7 +149,8 @@ export default function JournalDetail() {
         />
       </div>
 
-      {je.status === "reversed" && (
+      {/* L-40 / A1-28: jurnal yang dibalik tetap berstatus posted + flag `reversed` (status "reversed" tidak pernah ditulis) */}
+      {je.reversed && (
         <div className="glass-card p-4 border-l-4 border-amber-500 text-sm" data-testid="je-detail-reversed-banner">
           <strong>JE ini di-reverse.</strong> Reversal entry sudah dibuat untuk meng-counter saldo.
         </div>
