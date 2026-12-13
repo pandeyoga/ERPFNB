@@ -8,7 +8,7 @@ from core.db import get_db, serialize
 from models.reservation import make_reservation_doc
 from services._reservation._common import (
     _now, _normalize_phone, _phone_variants,
-    _get_or_create_member, _notify_created, logger,
+    _get_or_create_member, _notify_created, logger, reservation_day_lock,
 )
 
 
@@ -53,110 +53,114 @@ async def create_reservation(
     reservation_date = payload.get("reservation_date", "")
     reservation_time = payload.get("reservation_time", "")
 
-    # Duplicate prevention
-    if phone and outlet_id and reservation_date and reservation_time:
-        phone_variants = _phone_variants(phone)
-        existing_reservation = await db.reservations.find_one({
-            "customer_phone": {"$in": phone_variants},
-            "outlet_id": outlet_id,
-            "reservation_date": reservation_date,
-            "reservation_time": reservation_time,
-            "status": {"$in": ["pending", "confirmed"]},
-            "deleted_at": None
-        })
-        if existing_reservation:
-            from core.exceptions import ValidationError
-            raise ValidationError(
-                f"Duplicate reservation: Customer sudah memiliki reservasi pada {reservation_date} pukul {reservation_time} "
-                f"(ID: {existing_reservation['id'][:8]}). Silakan pilih waktu lain atau hubungi outlet untuk reschedule.",
-                field="reservation_time"
+    # L-57 / R4-38 (audit data 2026-12-12): cek duplikat + kapasitas lalu simpan dulu baca-lalu-tulis tanpa kunci → 5
+    # reservasi 8 pax bersamaan lolos di kapasitas 20 (40 pax) dan klik ganda membuat reservasi kembar. Kini satu kunci
+    # per (toko, tanggal) lintas worker selama cek → simpan; permintaan lain menunggu lalu melihat reservasi terbaru.
+    async with reservation_day_lock(outlet_id, reservation_date):
+        # Duplicate prevention
+        if phone and outlet_id and reservation_date and reservation_time:
+            phone_variants = _phone_variants(phone)
+            existing_reservation = await db.reservations.find_one({
+                "customer_phone": {"$in": phone_variants},
+                "outlet_id": outlet_id,
+                "reservation_date": reservation_date,
+                "reservation_time": reservation_time,
+                "status": {"$in": ["pending", "confirmed"]},
+                "deleted_at": None
+            })
+            if existing_reservation:
+                from core.exceptions import ValidationError
+                raise ValidationError(
+                    f"Duplicate reservation: Customer sudah memiliki reservasi pada {reservation_date} pukul {reservation_time} "
+                    f"(ID: {existing_reservation['id'][:8]}). Silakan pilih waktu lain atau hubungi outlet untuk reschedule.",
+                    field="reservation_time"
+                )
+
+        # Capacity validation (INV-04: outlet must exist; capacity counts overlapping seatings, not the exact hour only)
+        from core.exceptions import ValidationError as _VE
+        outlet = await db.outlets.find_one({"id": outlet_id, "deleted_at": None}) if outlet_id else None
+        if not outlet or outlet.get("active") is False:
+            raise _VE("Outlet tidak ditemukan / tidak aktif", field="outlet_id")
+        try:
+            hh, mm = [int(x) for x in str(reservation_time).split(":")[:2]]
+        except (ValueError, TypeError):
+            raise _VE("Format jam reservasi harus HH:MM", field="reservation_time")
+        if outlet:
+            settings = await db.system_configs.find_one({
+                "type": "reservation_settings",
+                "outlet_id": outlet_id
+            })
+            max_pax = settings.get("max_pax") if settings else 100
+            seating_min = int((settings or {}).get("seating_minutes", 120))
+            same_day = await db.reservations.find({
+                "outlet_id": outlet_id,
+                "reservation_date": reservation_date,
+                "status": {"$in": ["pending", "confirmed"]},
+                "deleted_at": None
+            }).to_list(None)
+
+            def _mins(t):
+                try:
+                    h, m = [int(x) for x in str(t).split(":")[:2]]
+                    return h * 60 + m
+                except (ValueError, TypeError):
+                    return None
+            reservations_at_slot = [r for r in same_day
+                                    if _mins(r.get("reservation_time")) is not None
+                                    and abs(_mins(r.get("reservation_time")) - (hh * 60 + mm)) < seating_min]
+            total_pax = sum(r.get("pax", 0) for r in reservations_at_slot)
+            requested_pax = int(payload.get("pax", 2))
+            if total_pax + requested_pax > max_pax:
+                from core.exceptions import ValidationError
+                raise ValidationError(
+                    f"Kapasitas penuh: Outlet hanya bisa menampung {max_pax} tamu pada waktu ini. "
+                    f"Saat ini sudah ada {total_pax} tamu terdaftar. "
+                    f"Silakan pilih waktu lain atau hubungi outlet untuk waitlist.",
+                    field="reservation_time"
+                )
+
+        # Auto-link or create member
+        member_id = payload.get("member_id")
+        member_created = False
+        if auto_link_member:
+            member_id, member_created = await _get_or_create_member(
+                customer_name=payload.get("customer_name", ""),
+                customer_phone=phone,
+                customer_email=payload.get("customer_email"),
+                source=payload.get("source", "website"),
             )
 
-    # Capacity validation (INV-04: outlet must exist; capacity counts overlapping seatings, not the exact hour only)
-    from core.exceptions import ValidationError as _VE
-    outlet = await db.outlets.find_one({"id": outlet_id, "deleted_at": None}) if outlet_id else None
-    if not outlet or outlet.get("active") is False:
-        raise _VE("Outlet tidak ditemukan / tidak aktif", field="outlet_id")
-    try:
-        hh, mm = [int(x) for x in str(reservation_time).split(":")[:2]]
-    except (ValueError, TypeError):
-        raise _VE("Format jam reservasi harus HH:MM", field="reservation_time")
-    if outlet:
-        settings = await db.system_configs.find_one({
-            "type": "reservation_settings",
-            "outlet_id": outlet_id
-        })
-        max_pax = settings.get("max_pax") if settings else 100
-        seating_min = int((settings or {}).get("seating_minutes", 120))
-        same_day = await db.reservations.find({
-            "outlet_id": outlet_id,
-            "reservation_date": reservation_date,
-            "status": {"$in": ["pending", "confirmed"]},
-            "deleted_at": None
-        }).to_list(None)
+        # Resolve outlet/brand
+        brand_id = payload.get("brand_id")
+        if outlet_id and not brand_id:
+            outlet = await db.outlets.find_one({"id": outlet_id})
+            if outlet:
+                brand_id = outlet.get("brand_id")
 
-        def _mins(t):
-            try:
-                h, m = [int(x) for x in str(t).split(":")[:2]]
-                return h * 60 + m
-            except (ValueError, TypeError):
-                return None
-        reservations_at_slot = [r for r in same_day
-                                if _mins(r.get("reservation_time")) is not None
-                                and abs(_mins(r.get("reservation_time")) - (hh * 60 + mm)) < seating_min]
-        total_pax = sum(r.get("pax", 0) for r in reservations_at_slot)
-        requested_pax = int(payload.get("pax", 2))
-        if total_pax + requested_pax > max_pax:
-            from core.exceptions import ValidationError
-            raise ValidationError(
-                f"Kapasitas penuh: Outlet hanya bisa menampung {max_pax} tamu pada waktu ini. "
-                f"Saat ini sudah ada {total_pax} tamu terdaftar. "
-                f"Silakan pilih waktu lain atau hubungi outlet untuk waitlist.",
-                field="reservation_time"
-            )
-
-    # Auto-link or create member
-    member_id = payload.get("member_id")
-    member_created = False
-    if auto_link_member:
-        member_id, member_created = await _get_or_create_member(
+        doc = make_reservation_doc(
+            outlet_id=outlet_id,
+            brand_id=brand_id,
+            reservation_date=payload.get("reservation_date", ""),
+            reservation_time=payload.get("reservation_time", ""),
+            pax=int(payload.get("pax", 2)),
             customer_name=payload.get("customer_name", ""),
             customer_phone=phone,
             customer_email=payload.get("customer_email"),
+            area_preference=payload.get("area_preference"),
+            table_preference=payload.get("table_preference"),
+            special_requests=payload.get("special_requests"),
+            deposit_amount=dep_amount,
+            deposit_status="pending" if dep_status == "paid" else dep_status,
+            dp_deadline=payload.get("dp_deadline"),
+            dp_payment_method=payload.get("dp_payment_method"),
+            dp_reference=payload.get("dp_reference"),
+            notes=payload.get("notes"),
             source=payload.get("source", "website"),
+            member_id=member_id,
+            created_by=created_by,
         )
 
-    # Resolve outlet/brand
-    brand_id = payload.get("brand_id")
-    if outlet_id and not brand_id:
-        outlet = await db.outlets.find_one({"id": outlet_id})
-        if outlet:
-            brand_id = outlet.get("brand_id")
-
-    doc = make_reservation_doc(
-        outlet_id=outlet_id,
-        brand_id=brand_id,
-        reservation_date=payload.get("reservation_date", ""),
-        reservation_time=payload.get("reservation_time", ""),
-        pax=int(payload.get("pax", 2)),
-        customer_name=payload.get("customer_name", ""),
-        customer_phone=phone,
-        customer_email=payload.get("customer_email"),
-        area_preference=payload.get("area_preference"),
-        table_preference=payload.get("table_preference"),
-        special_requests=payload.get("special_requests"),
-        deposit_amount=dep_amount,
-        deposit_status="pending" if dep_status == "paid" else dep_status,
-        dp_deadline=payload.get("dp_deadline"),
-        dp_payment_method=payload.get("dp_payment_method"),
-        dp_reference=payload.get("dp_reference"),
-        notes=payload.get("notes"),
-        source=payload.get("source", "website"),
-        member_id=member_id,
-        created_by=created_by,
-    )
-
-    await db.reservations.insert_one(doc)
+        await db.reservations.insert_one(doc)
     if dep_status == "paid":
         # gagal (mis. pemetaan akun belum diisi) → reservasi tetap tersimpan dengan DP "menunggu", galat diteruskan
         from services._reservation.deposit import receive_deposit

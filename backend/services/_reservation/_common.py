@@ -1,13 +1,15 @@
 """Shared helpers for reservation_service subpackage."""
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from pymongo.errors import DuplicateKeyError
 import re
 import uuid
-from datetime import datetime, timezone
-from typing import Optional
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+from typing import AsyncIterator, Optional
 
 from core.db import get_db
 
@@ -16,6 +18,44 @@ logger = logging.getLogger("aurora.reservation")
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+# ────────────────────────────────────────────────
+# Kunci slot reservasi (L-57)
+# ────────────────────────────────────────────────
+
+LOCK_TTL_SECONDS = 30        # kunci yatim (proses mati) kedaluwarsa sendiri
+LOCK_WAIT_SECONDS = 10.0     # lama menunggu kunci yang dipegang permintaan lain sebelum 409
+
+
+@asynccontextmanager
+async def reservation_day_lock(outlet_id: str, reservation_date: str) -> AsyncIterator[None]:
+    """Satu permintaan per (toko, tanggal) yang boleh cek duplikat + kapasitas + menyimpan reservasi (L-57 / R4-38, audit
+    data 2026-12-12). Kunci = dokumen `reservation_locks` ber-`_id` unik (lintas worker/instance, tanpa replica set);
+    kapasitas memakai jendela duduk yang tumpang tindih sehingga satu penghitung `$inc` per jam tidak cukup. Kunci yatim
+    > `LOCK_TTL_SECONDS` diambil alih; menunggu > `LOCK_WAIT_SECONDS` → 409 `RESERVATION_BUSY`."""
+    from core.exceptions import ConflictError
+    db = get_db()
+    key = f"{outlet_id}|{reservation_date}"
+    token = uuid.uuid4().hex
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + LOCK_WAIT_SECONDS
+    while True:
+        now = datetime.now(timezone.utc)
+        try:
+            await db.reservation_locks.insert_one({"_id": key, "token": token,
+                                                   "expires_at": now + timedelta(seconds=LOCK_TTL_SECONDS)})
+            break
+        except DuplicateKeyError:
+            await db.reservation_locks.delete_one({"_id": key, "expires_at": {"$lt": now}})  # kunci yatim
+            if loop.time() >= deadline:
+                raise ConflictError("Reservasi di toko & tanggal ini sedang diproses permintaan lain — coba lagi",
+                                    code="RESERVATION_BUSY", field="reservation_time")
+            await asyncio.sleep(0.02)
+    try:
+        yield
+    finally:
+        await db.reservation_locks.delete_one({"_id": key, "token": token})
 
 
 # ────────────────────────────────────────────────

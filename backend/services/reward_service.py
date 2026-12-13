@@ -207,6 +207,18 @@ async def update_redemption_status(
     return await db.redemptions.find_one({"id": redemption_id})
 
 
+async def expire_due_redemptions(db: AsyncIOMotorDatabase, *, now: Optional[datetime] = None) -> dict:
+    """Tandai voucher reward loyalty (`redemptions`) `pending` yang lewat `expires_at` menjadi `expired` — job harian
+    `voucher_expiry_check` (L-55 / R2-18, audit data 2026-12-12: dulu hanya ditandai saat voucher dibuka di kasir/daftar
+    pelanggan). Atomik per dokumen (filter `status: pending`): klaim kasir yang bersamaan tidak tertimpa. Tanpa jurnal:
+    voucher ditukar dengan poin loyalty, bukan dijual — tidak ada kewajiban kas/breakage tercatat di GL."""
+    now = now or datetime.now(timezone.utc)
+    res = await db.redemptions.update_many(
+        {"status": "pending", "expires_at": {"$type": "date", "$lt": now}},
+        {"$set": {"status": "expired", "expired_at": now, "updated_at": now}})
+    return {"expired": res.modified_count}
+
+
 async def list_all_redemptions_filtered(
     db: AsyncIOMotorDatabase,
     limit: int = 50,

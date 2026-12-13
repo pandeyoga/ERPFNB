@@ -4,7 +4,7 @@ Auto-extracted from former monolithic hr_service.py for maintainability.
 """
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Optional
 
 from core.audit import log as audit_log
@@ -121,13 +121,7 @@ async def redeem_voucher(code: str, payload: dict, *, user: dict) -> dict:
         raise ConflictError(f"Voucher {code} sudah dipakai")
     if v["status"] != "issued":
         raise ValidationError(f"Voucher status: {v['status']}, tidak bisa redeem")
-    expired = False
-    if v.get("expire_date"):
-        try:
-            expired = datetime.strptime(v["expire_date"], "%Y-%m-%d").date() < datetime.now(timezone.utc).date()
-        except ValueError:
-            expired = False
-    if expired:
+    if _is_expired(v, _today()):
         try:
             await claim_transition("vouchers", v["id"], "issued", "expired")
         except ConflictError:
@@ -150,3 +144,43 @@ async def redeem_voucher(code: str, payload: dict, *, user: dict) -> dict:
                     entity_id=v["id"], action="redeem",
                     after={"amount": redeemed_amount})
     return serialize(await db.vouchers.find_one({"id": v["id"]}))
+
+
+def _is_expired(v: dict, today: str) -> bool:
+    """Voucher lewat masa berlaku: `expire_date` (YYYY-MM-DD) < tanggal bisnis WIB hari ini (berlaku s.d. akhir hari itu)."""
+    try:
+        return datetime.strptime(str(v.get("expire_date") or "")[:10], "%Y-%m-%d").strftime("%Y-%m-%d") < today
+    except ValueError:
+        return False
+
+
+async def expire_due_vouchers(*, today: Optional[str] = None) -> dict:
+    """Tandai voucher `issued` yang lewat `expire_date` menjadi `expired` — dijalankan job harian `voucher_expiry_check`
+    (L-55 / R2-18, audit data 2026-12-12: dulu hanya ditandai saat redeem dicoba, sehingga daftar & laporan voucher
+    "beredar" memuat voucher mati). Atomik per dokumen (filter `status: issued`): voucher yang sedang/sudah di-redeem
+    tidak tersentuh, dan redeem bersamaan tetap satu pemenang (`claimed` di `redeem_voucher`).
+
+    Tanpa jurnal: semua tujuan voucher HR (marketing/customer_comp/staff/replacement) adalah voucher GRATIS — tidak ada
+    pendapatan diterima di muka, jadi tidak ada breakage (PSAK 72 hanya untuk voucher yang dijual). Akrual beban saat
+    terbit (Dr Beban / Cr Kewajiban Voucher, `post_for_voucher_issue`) untuk voucher yang kedaluwarsa masih tersisa di
+    akun kewajiban — perlakuannya (balik akrual?) perlu konfirmasi akuntan, belum diotomatiskan."""
+    from core.clock import today_str
+    today = (today or today_str())[:10]
+    db = get_db()
+    ids = [d["id"] async for d in db.vouchers.find(
+        {"status": "issued", "deleted_at": None, "expire_date": {"$type": "string", "$gt": "", "$lt": today}},
+        {"_id": 0, "id": 1, "expire_date": 1}) if _is_expired(d, today)]
+    if not ids:
+        return {"expired": 0}
+    res = await db.vouchers.update_many(
+        {"id": {"$in": ids}, "status": "issued", "deleted_at": None},
+        {"$set": {"status": "expired", "expired_at": _now(), "expired_by": "system", "updated_at": _now()}})
+    return {"expired": res.modified_count}
+
+
+async def count_expiring_vouchers(*, today: str, days: int = 7) -> int:
+    """Jumlah voucher `issued` yang kedaluwarsa dalam `days` hari ke depan (notifikasi job `voucher_expiry_check`)."""
+    from datetime import timedelta
+    until = (datetime.strptime(today[:10], "%Y-%m-%d") + timedelta(days=days)).strftime("%Y-%m-%d")
+    return await get_db().vouchers.count_documents(
+        {"status": "issued", "deleted_at": None, "expire_date": {"$type": "string", "$gte": today[:10], "$lte": until}})
