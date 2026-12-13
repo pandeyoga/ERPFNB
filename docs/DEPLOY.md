@@ -522,6 +522,27 @@ Setelah fase ini gerbang G16 (aritmetika float pada uang) = 0 di seluruh backend
    **Impor Data Management** ke koleksi sen menghitung ulang `*_sen` dari kolom rupiah (kolom `_sen` di berkas diabaikan;
    nominal tak terbaca → 422 sebelum data diubah). **Batal GR** ditolak bila sudah dibayar/dipotong ≥ 1 sen.
 
+## 4o. Update P4 — refund sebagian DP & uang dibaca dari sen (Desember 2026)
+
+Langkah sama dengan §4h (backup BSON, `migrate --check`). Tidak ada migrasi data baru.
+
+1. **Refund sebagian DP reservasi** — hanya untuk reservasi **batal / no-show**: di panel DP isi *Nominal dikembalikan*
+   (bawaan = DP penuh). Sisanya langsung dibukukan sebagai Pendapatan lain (biaya pembatalan) di jurnal yang sama, DP
+   selesai. Reservasi aktif tetap hanya pengembalian penuh. Cek Finance › Pemetaan Akun: `revenue_other` (bawaan 4003)
+   sesuai. Laporan DP: *Dikembalikan* = nominal yang benar-benar keluar; kolom baru *Ditahan*. Pajak daerah (PBJT) atas
+   porsi ditahan **perlu verifikasi konsultan** (ERP tidak menghitungnya, sama seperti DP hangus).
+2. **Uang dibaca dari `*_sen`** (ADR-0015, F8 bertahap) — layar, laporan dan API mengambil nominal dari field sen;
+   cermin rupiah tetap ditulis (rollback ke rilis sebelumnya tetap aman). Tulisan yang membuat cermin ≠ sen **ditolak**:
+   HTTP 500 `MONEY_MIRROR_VIOLATION` + log error = bug kode, laporkan. Darurat saja (fitur penting terblokir menunggu
+   perbaikan): `MONEY_MIRROR_GUARD=warn` di `.env`, lalu kosongkan lagi setelah rilis perbaikan.
+3. **Validator MongoDB** — saat boot (setelah migrasi uang) setiap koleksi uang diberi `$jsonSchema`: field `*_sen` wajib
+   bilangan bulat (`MONEY_SEN_VALIDATOR`, bawaan `error`; `warn`/`off` hanya darurat). Pulihkan dump lewat `mongorestore`
+   yang ditolak validator → tambahkan `--bypassDocumentValidation` (pulihkan dari menu Backup aplikasi tidak terdampak
+   untuk data yang ditulis aplikasi).
+4. **Sesudah update**: `sudo docker compose logs backend | grep -c MONEY_MIRROR_VIOLATION` = 0 dan invarian
+   `money_mirror` di Admin › Monitoring hijau. Selisih yang muncul setelah `warn` atau rollback: penulis hanya mengubah
+   rupiah → `MONEY_SEN_REPAIR=1` (§4h butir 4); rupiah diubah di luar aplikasi → samakan rupiah dengan sen, jangan repair.
+
 ## 5. Backup
 
 `install.sh` memasang backup harian `fnb-erp-backup` (cron 02:30, log `/var/log/fnb-erp-backup.log`) ke
