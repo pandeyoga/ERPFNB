@@ -38,6 +38,7 @@ from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.money import HALF_UP, cents_to_float, dual, read_cents, round_sen, split_even, to_cents
 from models.fixed_asset import make_asset_doc, make_dep_entry, make_asset_event, ASSET_CATEGORIES
 from services import gl_mapping
+from services._money.spec import mark as money_mark
 
 logger = logging.getLogger("aurora.fixed_asset")
 
@@ -105,10 +106,12 @@ async def _release(asset_id: str, via: str, origin: str) -> None:
     await release_claim("fixed_assets", asset_id, via, origin, unset=["claimed_at", "claim_from"])
 
 
-async def _finish(asset_id: str, via: str, fields: dict, push: Optional[dict] = None) -> None:
-    upd: dict = {"$set": {**fields, "updated_at": _now()}, "$unset": {"claimed_at": "", "claim_from": ""}}
-    if push:
-        upd["$push"] = push
+async def _finish(asset_id: str, via: str, fields: dict, *, dep_entry: Optional[str] = None,
+                  event: Optional[str] = None) -> None:
+    """Selesaikan klaim status aset; `$push` hanya menambah id entri penyusutan (`dep_entries`) atau event (`events`)."""
+    upd: dict = {"$set": {**fields, "updated_at": _now()}, "$unset": {"claimed_at": "", "claim_from": ""},
+                 **({"$push": {"dep_entries": dep_entry}} if dep_entry
+                    else {"$push": {"events": event}} if event else {})}
     res = await get_db().fixed_assets.update_one({"id": asset_id, "status": via}, upd)
     if not res.modified_count:
         raise ConflictError("Status aset berubah saat diproses — muat ulang lalu periksa hasilnya")
@@ -180,13 +183,13 @@ async def create_asset(payload: dict, *, user_id: str) -> dict:
         from services._period import assert_period_unlocked
         acq_date = normalize_entry_date(payload["purchase_date"])
         await assert_period_unlocked(acq_date[:7], action="perolehan aset")
-    doc = make_asset_doc(
+    # P3/F1 (ADR-0012): nilai uang ditulis ganda di sini — `<field>_sen` integer + cermin rupiah (`money.dual`)
+    cost = to_cents(purchase_cost, rounding=HALF_UP)
+    doc = {**make_asset_doc(
         asset_code=code,
         name=payload["name"],
         category=category,
         purchase_date=payload["purchase_date"],
-        purchase_cost=purchase_cost,
-        salvage_value=float(payload.get("salvage_value", 0) or 0),
         useful_life_years=int(payload.get("useful_life_years", 5) or 5),
         dep_method=payload.get("dep_method", "straight_line"),
         outlet_id=payload.get("outlet_id"),
@@ -199,7 +202,9 @@ async def create_asset(payload: dict, *, user_id: str) -> dict:
         coa_dep_exp_id=coa_dep_exp,
         notes=payload.get("notes"),
         created_by=user_id,
-    )
+    ), **dual("purchase_cost", cost), **dual("current_cost", cost), **dual("book_value", cost),
+        **dual("salvage_value", to_cents(payload.get("salvage_value") or 0, rounding=HALF_UP)),
+        **dual("accumulated_dep", 0), **money_mark("fixed_assets")}
     if not credit_acc:
         await db.fixed_assets.insert_one(doc)
         return serialize(doc)
@@ -273,10 +278,9 @@ async def get_asset(asset_id: str) -> Optional[dict]:
 
 async def update_asset(asset_id: str, payload: dict, *, user_id: str) -> Optional[dict]:
     db = get_db()
-    allowed = ["name", "location", "outlet_id", "notes", "vendor_id", "invoice_no"]
-    upd = {k: v for k, v in payload.items() if k in allowed}
-    upd["updated_at"] = datetime.now(timezone.utc).isoformat()
-    await db.fixed_assets.update_one({"id": asset_id}, {"$set": upd})
+    upd = {k: payload[k] for k in ("name", "location", "outlet_id", "notes", "vendor_id", "invoice_no") if k in payload}
+    await db.fixed_assets.update_one({"id": asset_id},
+                                     {"$set": {**upd, "updated_at": datetime.now(timezone.utc).isoformat()}})
     return await get_asset(asset_id)
 
 
@@ -455,7 +459,7 @@ async def post_depreciation(asset_id: str, period: str, *, user_id: str) -> Opti
     await _finish(asset_id, "depreciating", {
         **dual("accumulated_dep", new_accum), **dual("book_value", new_book), "last_dep_period": period, "status": final,
         "coa_accum_dep_id": accum_id, "coa_dep_exp_id": exp_id,
-    }, push={"dep_entries": entry["id"]})
+    }, dep_entry=entry["id"])
     return serialize({**entry, "je_id": je["id"], "status": "posted"})
 
 
@@ -614,7 +618,7 @@ async def dispose_asset(asset_id: str, payload: dict, *, user_id: str) -> dict:
         raise
     await _finish(asset_id, "disposing", {"status": "disposed", **dual("book_value", 0), "disposal_date": disposal_date,
                                           "disposal_proceeds": proceeds, "coa_asset_id": asset_acc,
-                                          "coa_accum_dep_id": accum_acc}, push={"events": event["id"]})
+                                          "coa_accum_dep_id": accum_acc}, event=event["id"])
     return {**serialize(doc), "status": "disposed", "book_value": 0.0, "disposal": serialize(event),
             "gain_loss": gain_loss, "je_id": je["id"]}
 
@@ -695,7 +699,7 @@ async def revalue_asset(asset_id: str, payload: dict, *, user_id: str) -> dict:
         raise
     await _finish(asset_id, "revaluing", {**dual("current_cost", fair), **dual("book_value", fair),
                                           **dual("accumulated_dep", 0), "status": "revalued", "coa_asset_id": asset_acc,
-                                          "coa_accum_dep_id": accum_acc}, push={"events": event["id"]})
+                                          "coa_accum_dep_id": accum_acc}, event=event["id"])
     return {**serialize(doc), "status": "revalued", "adjustment": adjustment, "je_id": je["id"]}
 
 

@@ -9,9 +9,6 @@ from datetime import datetime, timezone
 from typing import Optional
 import uuid
 
-from core.money import HALF_UP, dual, to_cents
-from services._money.spec import mark
-
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -44,8 +41,6 @@ def make_asset_doc(
     name: str,
     category: str,              # LAND, BLDG, VEH, etc.
     purchase_date: str,         # YYYY-MM-DD
-    purchase_cost: float,
-    salvage_value: float,       # nilai residu
     useful_life_years: int,     # 0 = non-depreciable
     dep_method: str,            # straight_line | declining_balance
     outlet_id: Optional[str],
@@ -59,23 +54,17 @@ def make_asset_doc(
     notes: Optional[str],
     created_by: Optional[str],
 ) -> dict:
+    """Field non-uang aset. P3/F1 (ADR-0012): purchase_cost/current_cost/salvage_value/accumulated_dep/book_value
+    ditulis ganda (`money.dual`) oleh `fixed_asset_service.create_asset` — terlihat gerbang G17."""
     now = _now()
-    # P3/F1 (ADR-0012): nilai uang ditulis ganda — `<field>_sen` integer + cermin rupiah (`money.dual`)
-    cost, salvage = to_cents(purchase_cost, rounding=HALF_UP), to_cents(salvage_value, rounding=HALF_UP)
     return {
         "id": str(uuid.uuid4()),
         "asset_code": asset_code,
         "name": name,
         "category": category,
         "purchase_date": purchase_date,
-        **dual("purchase_cost", cost),
-        **dual("salvage_value", salvage),
-        **dual("current_cost", cost),     # changes on revaluation
         "useful_life_years": useful_life_years,
         "dep_method": dep_method,
-        **dual("accumulated_dep", 0),
-        **dual("book_value", cost),
-        **mark("fixed_assets"),
         "outlet_id": outlet_id,
         "location": location,
         "vendor_id": vendor_id,

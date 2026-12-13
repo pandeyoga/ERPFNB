@@ -10,7 +10,7 @@ from core.audit import log as audit_log
 from core.db import get_db, serialize
 from core.enums import PaymentMethodType as PMT, normalize_payment_type
 from core.exceptions import AuroraException, ConflictError, ValidationError
-from core.money import MoneyError, dual, require_cents
+from core.money import MoneyError, cents_to_float, dual, from_cents, require_cents
 from core.tx import tx_active
 from services import gl_mapping
 from services._money.spec import mark as money_mark
@@ -190,10 +190,10 @@ async def _post_journal(
         # largest line of the lighter side. Anything bigger is a real imbalance. Baris sen: tanpa toleransi.
         if all_sen or abs(diff) > max(1, (len(filtered) + 1) // 2):
             raise ValidationError(
-                f"Journal tidak balance: Dr={dr_sen / 100}, Cr={cr_sen / 100} (diff={diff / 100})")
+                f"Journal tidak balance: Dr={from_cents(dr_sen)}, Cr={from_cents(cr_sen)} (diff={from_cents(diff)})")
         side = "cr" if diff > 0 else "dr"
         target = max((ln for ln in filtered if ln[f"{side}_sen"]), key=lambda ln: ln[f"{side}_sen"])
-        target.update({**dual(side, target[f"{side}_sen"] + abs(diff)), "rounding_adjustment": abs(diff) / 100})
+        target.update({**dual(side, target[f"{side}_sen"] + abs(diff)), "rounding_adjustment": cents_to_float(abs(diff))})
     total_sen = max(dr_sen, cr_sen)
 
     # FIN-22: only open/create the period once the entry itself is known to be valid

@@ -630,6 +630,7 @@ async def backfill_journal_coa_codes(*, dry_run: bool = False) -> dict:
             res["changed"] += 1
             res["lines"] += n
             continue
+        # money-ok: `sets` hanya `lines.<i>.coa_code`/`coa_name` (kode & nama akun), tidak menyentuh dr/cr maupun *_sen
         r = await db.journal_entries.update_one(flt, {"$set": sets})
         if r.modified_count:
             res["changed"] += 1

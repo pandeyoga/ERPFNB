@@ -299,6 +299,60 @@ def test_f1_straight_line_depreciation_total_is_exact(db):
     run(go())
 
 
+def test_f1_gate_fixes_dual_writes_and_exact_messages(db):
+    """Tindak lanjut gerbang G17/G18 (integrasi U2): `create_asset` menulis ganda SEMUA nilai uang (salvage ber-sen, tanpa
+    `float()`), `_finish` hanya `$push` id entri penyusutan/event, `update_asset` mengabaikan field uang, dan pesan jurnal
+    tidak seimbang + `rounding_adjustment` memakai konversi `core.money` (bukan `/ 100` manual)."""
+    from core.exceptions import ValidationError
+    from services import fixed_asset_service as fa
+    from services._finance.journals import validate_manual_lines
+    from services._journal._common import _post_journal
+    from services._money.spec import MARK, MONEY_SPEC
+
+    async def go():
+        coa = await _coa(db)
+        a = await fa.create_asset({"name": "Oven", "category": "MACH", "purchase_date": "2025-01-15",
+                                   "purchase_cost": 1_200_000.25, "salvage_value": "100000.10", "useful_life_years": 1},
+                                  user_id=OWNER["id"])
+        raw = await db.fixed_assets.find_one({"id": a["id"]})
+        sen = {f: raw[f + "_sen"] for f in MONEY_SPEC["fixed_assets"].scalars}
+        assert sen == {"purchase_cost": 120_000_025, "current_cost": 120_000_025, "book_value": 120_000_025,
+                       "salvage_value": 10_000_010, "accumulated_dep": 0}
+        assert (raw["salvage_value"], raw["book_value"], raw[MARK]) == (100_000.10, 1_200_000.25,
+                                                                         MONEY_SPEC["fixed_assets"].version)
+
+        dep = await fa.post_depreciation(a["id"], "2025-01", user_id=OWNER["id"])
+        await fa.revalue_asset(a["id"], {"revaluation_date": "2025-02-10", "new_fair_value": 1_000_000},
+                               user_id=OWNER["id"])
+        raw = await db.fixed_assets.find_one({"id": a["id"]})
+        ev = await db.asset_events.find_one({"asset_id": a["id"], "event_type": "revaluation"})
+        assert raw["dep_entries"] == [dep["id"]] and raw["events"] == [ev["id"]]
+        assert (raw["book_value_sen"], raw["book_value"], raw["status"]) == (100_000_000, 1_000_000.0, "revalued")
+
+        before = raw["updated_at"]
+        await fa.update_asset(a["id"], {"name": "Oven Besar", "book_value": 1, "book_value_sen": 1}, user_id=OWNER["id"])
+        raw = await db.fixed_assets.find_one({"id": a["id"]})
+        assert (raw["name"], raw["book_value_sen"], raw["book_value"]) == ("Oven Besar", 100_000_000, 1_000_000.0)
+        assert raw["updated_at"] >= before
+
+        with pytest.raises(ValidationError) as e:
+            await validate_manual_lines([{"coa_id": coa["5302"], "dr": 1_000.5}, {"coa_id": coa["1110"], "cr": 1_000.49}],
+                                        user=OWNER)
+        assert e.value.message == "Jurnal tidak seimbang: Dr=1,000.50 Cr=1,000.49"
+        kw = {"entry_date": _dates()["cur"], "description": "residu", "source_type": "opex", "user_id": "sys"}
+        with pytest.raises(ValidationError) as e:
+            await _post_journal(**kw, source_id="c-bad", lines=[{"coa_id": coa["5302"], "dr": 100},
+                                                               {"coa_id": coa["1110"], "cr": 99}])
+        assert e.value.message == "Journal tidak balance: Dr=100.00, Cr=99.00 (diff=1.00)"
+        je = await _post_journal(**kw, source_id="c-res", lines=[{"coa_id": coa["5302"], "dr": 0.005},
+                                                                {"coa_id": coa["5302"], "dr": 0.005},
+                                                                {"coa_id": coa["1110"], "cr": 0.01}])
+        cr = (await db.journal_entries.find_one({"id": je["id"]}))["lines"][-1]
+        assert (cr["cr_sen"], cr["cr"], cr["rounding_adjustment"]) == (2, 0.02, 0.01)
+
+    run(go())
+
+
 async def call(app, method: str, path: str, body=None):
     from core.security import create_access_token
     h = {"Authorization": f"Bearer {create_access_token(OWNER['id'], {'email': OWNER['email'], 'tv': 0})}",
