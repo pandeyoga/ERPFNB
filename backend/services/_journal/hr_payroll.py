@@ -186,8 +186,8 @@ async def post_for_withholding_payment(
     Normal payment: Dr gl_debit (gross), Cr Bank (gross)
     With withholding: Dr gl_debit (gross), Cr Bank (gross - wh), Cr Utang PPh (wh)
     """
-    gross = float(payment.get("amount", 0) or 0)
-    wh_amount = float(payment.get("wh_amount", 0) or 0)
+    gross = read_cents(payment, "amount")          # integer sen (ADR-0012); baris jurnal ber-sen, Dr = Cr eksak
+    wh_amount = read_cents(payment, "wh_amount")
     wh_coa_id = payment.get("wh_coa_id")
     net_to_bank = gross - wh_amount
     description = payment.get("description") or f"Payment {payment['doc_no']}"
@@ -201,7 +201,7 @@ async def post_for_withholding_payment(
             "coa_id": payment["gl_debit_id"],
             "coa_code": (coa_dbt or {}).get("code"),
             "coa_name": (coa_dbt or {}).get("name"),
-            "dr": round(gross, 2), "cr": 0.0,
+            "dr_sen": gross, "cr_sen": 0,
             "memo": description,
             "dim_vendor": payment.get("payee_id") if payment.get("payee_type") == "vendor" else None,
         },
@@ -209,7 +209,7 @@ async def post_for_withholding_payment(
             "coa_id": cr_coa_id,
             "coa_code": (coa_crt or {}).get("code"),
             "coa_name": (coa_crt or {}).get("name"),
-            "dr": 0.0, "cr": round(net_to_bank, 2),
+            "dr_sen": 0, "cr_sen": net_to_bank,
             "memo": f"Bank transfer (net of PPh {payment.get('wh_type','')})",
         },
     ]
@@ -222,7 +222,7 @@ async def post_for_withholding_payment(
             "coa_id": wh_coa_id,
             "coa_code": (coa_wh or {}).get("code"),
             "coa_name": (coa_wh or {}).get("name"),
-            "dr": 0.0, "cr": round(wh_amount, 2),
+            "dr_sen": 0, "cr_sen": wh_amount,
             # wh_rate tersimpan sebagai pecahan (0,005 → "0.5%"; dulu dibulatkan jadi "0%"/"1%")
             "memo": f"Withholding {payment.get('wh_type','')} ({round(float(payment.get('wh_rate') or 0) * 100, 4):g}%)",
         })

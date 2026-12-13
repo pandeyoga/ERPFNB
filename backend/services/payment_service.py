@@ -34,7 +34,8 @@ from core.db import get_db, serialize
 from core.enums import GrPaymentStatus, GrStatus, PayKind, PayStatus, payment_only
 from utils.mongo_regex import prefix_match
 from core.exceptions import ConflictError, NotFoundError, ValidationError
-from core.money import HALF_UP, MoneyError, apply_rate, cents_to_float, dual, legacy_to_cents, read_cents, to_cents
+from core.money import (HALF_UP, MoneyError, apply_rate, cents_to_float, dual, legacy_to_cents, read_cents, require_cents,
+                        to_cents)
 from core import outbox
 from core.tx import run_in_transaction, tx_active
 from services import approval_service, gl_mapping, journal_service
@@ -535,7 +536,7 @@ async def mark_paid(pay_id: str, payload: dict, *, user: dict) -> dict:
     description = doc.get("description") or f"Payment {doc['doc_no']}"
     # P0-6 (E-08): PAY ber-PPh tanpa akun Utang PPh (dibuat sebelum perbaikan) → akun dari mapping; kosong → 409
     # SEBELUM klaim (status tetap approved). Dulu jatuh ke jurnal bruto dan utang PPh hilang.
-    if float(doc.get("wh_amount", 0) or 0) > 0 and not doc.get("wh_coa_id"):
+    if read_cents(doc, "wh_amount") > 0 and not doc.get("wh_coa_id"):
         from services import tax_service
         if not doc.get("wh_type"):
             raise ValidationError("Payment ber-PPh tanpa jenis PPh (wh_type) — perbaiki data Payment dulu",
@@ -599,7 +600,7 @@ async def _post_payment_je_and_finish(db, doc, pay_id, payment_date, payment_ref
     # Sprint 1: PPh Withholding support
     wh_type = doc.get("wh_type")   # pph23 | pph42 | None
     wh_rate = float(doc.get("wh_rate", 0) or 0)
-    wh_amount = float(doc.get("wh_amount", 0) or 0)
+    wh_amount = cents_to_float(read_cents(doc, "wh_amount"))   # rupiah persis dari sen (dokumen PPh)
     wh_coa_id = doc.get("wh_coa_id")
 
     # P0-6: SATU predikat "ber-PPh" = wh_amount > 0 (dulu juga butuh wh_coa_id → tanpa akun jatuh ke jurnal bruto).
@@ -725,9 +726,9 @@ async def list_unpaid_grs() -> list[dict]:
         vendors_by_id[v["id"]] = v
     out = []
     for g in grs:
-        total = float(g.get("grand_total", 0) or 0)
-        paid = float(g.get("paid_amount", 0) or 0)
-        out_bal = total - paid - float(g.get("credited_amount", 0) or 0)  # F3c: debit note potong hutang
+        total = read_cents(g, "grand_total")   # integer sen (ADR-0012)
+        paid = read_cents(g, "paid_amount")
+        out_bal = total - paid - read_cents(g, "credited_amount")  # F3c: debit note potong hutang
         if out_bal <= 0:
             continue
         out.append({
@@ -737,9 +738,9 @@ async def list_unpaid_grs() -> list[dict]:
             "vendor_name": vendors_by_id.get(g.get("vendor_id"), {}).get("name") or g.get("vendor_id"),
             "invoice_no": g.get("invoice_no"),
             "receive_date": g.get("receive_date"),
-            "grand_total": total,
-            "paid_amount": paid,
-            "outstanding": round(out_bal, 2),
+            "grand_total": cents_to_float(total),
+            "paid_amount": cents_to_float(paid),
+            "outstanding": cents_to_float(out_bal),
             "payment_terms_days": int(g.get("payment_terms_days", 30) or 30),
             "match_status": g.get("match_status"),  # "variance" = belum bisa dibayar (P1-17)
         })
@@ -779,15 +780,15 @@ async def payments_kpi() -> dict:
         {"$match": payment_only({"deleted_at": None, "status": PayStatus.PAID, "payment_date": prefix_match(month)})},
         {"$group": {"_id": None, "sum": {"$sum": "$amount_sen"}, "cnt": {"$sum": 1}}},
     ]
-    paid_sum = 0.0
+    paid_sum = 0   # sen
     paid_cnt = 0
     async for d in db.payment_requests.aggregate(paid_this_month_agg):
-        paid_sum = cents_to_float(int(d["sum"]))
+        paid_sum = require_cents(d["sum"] or 0)
         paid_cnt = int(d["cnt"])
     return {
         "draft": draft,
         "awaiting_approval": await_appr,
         "approved": approved,
-        "paid_this_month": {"count": paid_cnt, "amount": round(paid_sum, 2)},
+        "paid_this_month": {"count": paid_cnt, "amount": cents_to_float(paid_sum)},
         "period": month,
     }
