@@ -274,11 +274,11 @@ async def withholding_rate_units() -> dict:
                                              "status": {"$in": _UNPAID_PAY}, "wh_type": {"$nin": [None, ""]},
                                              "wh_rate": {"$gte": 0.2, "$lte": 1},
                                              "wh_rate_legacy": {"$exists": False}},
-                                            {"_id": 0, "id": 1, "amount": 1, "amount_sen": 1, "wh_rate": 1, "wh_amount": 1,
-                                             "wh_amount_sen": 1}):
-        from core.money import apply_rate, pct, read_cents
-        amount_c, r = read_cents(p, "amount"), float(p.get("wh_rate") or 0)   # nominal sen; r = tarif (rasio)
-        if abs(read_cents(p, "wh_amount") - apply_rate(amount_c, repr(r))) > 1:   # > 1 sen
+                                            {"_id": 0, "id": 1, "amount": 1, "wh_rate": 1, "wh_amount": 1}):
+        from core.money import apply_rate, legacy_to_cents, pct
+        # data lama: nominal rupiah apa adanya (perilaku awal) → sen; r = tarif (rasio), bukan nominal
+        amount_c, r = legacy_to_cents(p.get("amount")) or 0, float(p.get("wh_rate") or 0)
+        if abs((legacy_to_cents(p.get("wh_amount")) or 0) - apply_rate(amount_c, repr(r))) > 1:   # > 1 sen
             continue  # nominal diisi manual → bukan hasil tebakan; biarkan untuk ditinjau
         await db.payment_requests.update_one({"id": p["id"], "wh_rate_legacy": {"$exists": False}}, {"$set": {
             "wh_rate_legacy": p.get("wh_rate"), "wh_amount_legacy": p.get("wh_amount"),
