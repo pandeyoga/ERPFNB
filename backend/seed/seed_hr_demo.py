@@ -97,13 +97,17 @@ async def seed_advances(db) -> int:
 
 async def backfill_daily_sales_service_charge(db) -> int:
     """Defensive: ensure validated daily_sales carry a service_charge (5% of revenue)
-    so the canonical calculate_service_charge has something to distribute."""
+    so the canonical calculate_service_charge has something to distribute.
+
+    P4 / G19 (ADR-0015): SC kosong dibaca dari `service_charge_sen` (`$in [None, 0]` juga cocok untuk field yang tidak
+    ada). Dokumen lama yang belum di-backfill (tanpa `_sen`) diputuskan dari nilainya lewat `read_cents` — SC lama ≠ 0
+    tidak ditimpa (sama dengan filter cermin dulu)."""
     updated = 0
-    q = {
-        "deleted_at": None, "status": "validated",
-        "$or": [{"service_charge": {"$in": [None, 0]}}, {"service_charge": {"$exists": False}}],
-    }
-    async for ds in db.daily_sales.find(q, {"id": 1, "grand_total": 1, "grand_total_sen": 1, "total_revenue": 1}):
+    q = {"deleted_at": None, "status": "validated", "service_charge_sen": {"$in": [None, 0]}}
+    async for ds in db.daily_sales.find(q, {"id": 1, "grand_total": 1, "grand_total_sen": 1, "total_revenue": 1,
+                                            "service_charge": 1, "service_charge_sen": 1}):
+        if read_cents(ds, "service_charge"):
+            continue
         base_c = read_cents(ds, "grand_total") or to_cents(ds.get("total_revenue") or 0, rounding=HALF_UP)
         if base_c <= 0:
             continue

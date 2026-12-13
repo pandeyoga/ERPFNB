@@ -26,6 +26,11 @@ def _ser(doc):
     return doc
 
 
+def _avg_rp(total_sen: int, n: int) -> float:
+    """Rata-rata rupiah dari Σ integer sen (P4 / G19: pengganti `$avg` atas cermin tersimpan)."""
+    return cents_to_float(total_sen) / n if n else 0
+
+
 def _month_start(dt: datetime) -> datetime:
     return dt.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
 
@@ -57,22 +62,24 @@ async def overview() -> dict:
     repeat_count = await db.customers.count_documents({"visit_count": {"$gte": 2}})
 
     # Avg CLV (active customers)
+    # P4 / G19 (ADR-0015): rata-rata = Σ sen / jumlah, maks = $max sen — tidak membaca cermin tersimpan
     clv_pipeline = [
         {"$match": {"last_transaction_at": {"$gte": cutoff_active}, "total_spend_sen": {"$gt": 0}}},
         {"$group": {
             "_id": None,
-            "avg_clv": {"$avg": "$total_spend"},
-            "max_clv": {"$max": "$total_spend"},
+            "sum_clv_sen": {"$sum": "$total_spend_sen"},
+            "max_clv_sen": {"$max": "$total_spend_sen"},
+            "n": {"$sum": 1},
             "avg_visits": {"$avg": "$visit_count"},
         }},
     ]
     clv_r = await db.customers.aggregate(clv_pipeline).to_list(1)
-    avg_clv = clv_r[0]["avg_clv"] if clv_r else 0
-    max_clv = clv_r[0]["max_clv"] if clv_r else 0
+    avg_clv = _avg_rp(clv_r[0]["sum_clv_sen"], clv_r[0]["n"]) if clv_r else 0
+    max_clv = cents_to_float(clv_r[0]["max_clv_sen"]) if clv_r else 0
     avg_visits = clv_r[0]["avg_visits"] if clv_r else 0
 
     # Total lifetime revenue
-    # P3/F6 (ADR-0012): Σ/filter atas integer sen (`*_sen`), rupiah sekali di akhir; $avg/$max tetap atas cermin
+    # P3/F6 (ADR-0012): Σ/filter atas integer sen (`*_sen`), rupiah sekali di akhir
     rev_r = await db.customers.aggregate([{"$group": {"_id": None, "total": {"$sum": "$total_spend_sen"}}}]).to_list(1)
     total_rev = cents_to_float(rev_r[0]["total"]) if rev_r else 0
 
@@ -83,9 +90,9 @@ async def overview() -> dict:
     # Avg transaction value
     aov_r = await db.loyalty_transactions.aggregate([
         {"$match": {"transaction_type": "earn", "amount_sen": {"$gt": 0}}},
-        {"$group": {"_id": None, "aov": {"$avg": "$amount"}, "total_txns": {"$sum": 1}}},
+        {"$group": {"_id": None, "amount_sen": {"$sum": "$amount_sen"}, "total_txns": {"$sum": 1}}},
     ]).to_list(1)
-    avg_order_value = aov_r[0]["aov"] if aov_r else 0
+    avg_order_value = _avg_rp(aov_r[0]["amount_sen"], aov_r[0]["total_txns"]) if aov_r else 0
     total_transactions = aov_r[0]["total_txns"] if aov_r else 0
 
     return {
@@ -342,12 +349,14 @@ async def top_customers(limit: int = 15, sort_by: str = "total_spend") -> list[d
     cutoff = now - timedelta(days=60)
 
     sort_field = sort_by if sort_by in ("total_spend", "visit_count", "lifetime_points") else "total_spend"
+    # P4 / G19 (ADR-0015): urut & nilai belanja dari `total_spend_sen` (proyeksi menyertakan sen → cermin dihidrasi)
+    sort_key = {"total_spend": "total_spend_sen"}.get(sort_field, sort_field)
     customers = await db.customers.find(
         {"total_spend_sen": {"$gt": 0}},
         {"_id": 0, "id": 1, "full_name": 1, "email": 1, "loyalty_tier": 1,
-         "total_spend": 1, "visit_count": 1, "lifetime_points": 1,
+         "total_spend": 1, "total_spend_sen": 1, "visit_count": 1, "lifetime_points": 1,
          "last_transaction_at": 1, "created_at": 1, "total_points": 1},
-    ).sort(sort_field, -1).limit(limit).to_list(length=limit)
+    ).sort(sort_key, -1).limit(limit).to_list(length=limit)
 
     result = []
     for c in customers:
@@ -390,24 +399,25 @@ async def clv() -> dict:
     """CLV distribution by tier and spending histogram."""
     db = get_db()
 
-    # CLV by tier
+    # CLV by tier — P4 / G19 (ADR-0015): rata-rata = Σ sen / jumlah, maks = $max sen (bukan cermin tersimpan)
     tier_pipeline = [
         {"$match": {"total_spend_sen": {"$gt": 0}}},
         {"$group": {
             "_id": "$loyalty_tier",
-            "avg_spend": {"$avg": "$total_spend"},
             "avg_visits": {"$avg": "$visit_count"},
             "count": {"$sum": 1},
             "total_spend": {"$sum": "$total_spend_sen"},
-            "max_spend": {"$max": "$total_spend"},
+            "max_spend_sen": {"$max": "$total_spend_sen"},
         }},
     ]
     tier_data = await db.customers.aggregate(tier_pipeline).to_list(10)
+    for t in tier_data:
+        t["avg_spend"] = _avg_rp(t["total_spend"], t["count"])
 
     # Spending histogram (10 buckets)
     spend_data = await db.customers.find(
         {"total_spend_sen": {"$gt": 0}},
-        {"_id": 0, "total_spend": 1},
+        {"_id": 0, "total_spend": 1, "total_spend_sen": 1},
     ).to_list(length=10000)
 
     spend_values = [d["total_spend"] for d in spend_data if d.get("total_spend")]
@@ -432,7 +442,7 @@ async def clv() -> dict:
                 "avg_visits": round(t["avg_visits"], 1),
                 "customer_count": t["count"],
                 "total_spend": round(cents_to_float(t["total_spend"]), 0),
-                "max_spend": round(t["max_spend"], 0),
+                "max_spend": round(cents_to_float(t["max_spend_sen"]), 0),
             }
             for t in sorted(tier_data, key=lambda x: x["avg_spend"])
         ],
@@ -452,7 +462,7 @@ async def rfm() -> dict:
     customers = await db.customers.find(
         {"visit_count": {"$gt": 0}},
         {"_id": 0, "id": 1, "full_name": 1, "loyalty_tier": 1,
-         "total_spend": 1, "visit_count": 1, "last_transaction_at": 1},
+         "total_spend": 1, "total_spend_sen": 1, "visit_count": 1, "last_transaction_at": 1},
     ).to_list(length=10000)
 
     if not customers:

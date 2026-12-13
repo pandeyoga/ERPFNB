@@ -178,7 +178,8 @@ Catatan khusus per fase:
   (find/find_one/find_one_and_*; `serialize` juga), menolak tulis yang memecah pasangan (cermin tanpa sen, cermin ≠ sen,
   `$inc`/`$mul` cermin/sen, `$unset` sebelah → 500 `MONEY_MIRROR_VIOLATION`; env `MONEY_MIRROR_GUARD`), validator
   `$jsonSchema` `error` (env `MONEY_SEN_VALIDATOR`), gerbang G19 (filter/sort/proyeksi/aggregate pada cermin; baseline
-  awal = situs domain yang belum pindah — hanya boleh turun). Cermin TETAP ditulis.
+  awal = situs domain yang belum pindah — hanya boleh turun; kini 0: analitik CRM, settlement GR, rekonsiliasi AI,
+  impor cerdas, payment run & migrasi membaca `_sen` — `test_p4_g19_sen_reads.py`). Cermin TETAP ditulis.
 - **F8 penuh**: hanya bila pemilik memutuskan (G19 = 0 dulu): cermin berhenti ditulis, respons dari `cents_to_float`.
 
 Kriteria selesai tiap fase: koleksi fase 0 situs G16/G17/G18 baru; `money_fields.py --phase Fn` menunjukkan semua penulis
@@ -191,7 +192,7 @@ menulis `_sen`; seluruh daftar tes CI offline lulus; verifikasi §4 hijau di sta
 | **G16** aritmetika float pada uang | `float(` atau `round(…, 2)` di `services/`+`routers/` yang argumennya/targetnya nama field uang (`money_fields.is_money`); `core/money.py` dikecualikan; pengecualian beralasan `# money-ok: alasan` | `money_fields.g16_sites` (`--g16`) | 1.101 (hanya boleh turun) |
 | **G17** tulis-ganda tidak lengkap | di koleksi yang dideklarasikan sen (usulan `Coll(..., money_sen=(...))` di `core/collections.py`), situs tulis yang mengisi `f` tanpa `f_sen` (insert/`$set`/`$inc`), atau `$inc` pada field uang tanpa `inc_pipeline` | perluasan `money_fields.analyze` (sudah memetakan penulis per field) | 0 (mulai berlaku per koleksi saat fasenya digabung) |
 | **G18** agregasi/perbandingan rupiah lama | di koleksi sen: `$sum`/`$inc`/`$gt`/`$gte`/`$lt`/`$lte` pada `f` tanpa sufiks; atau `* 100`/`/ 100`/`int(round(` pada nama uang di luar `core/money.py` | `money_fields` (`sum_sites`, `cond`) + pola AST | 0 |
-| **G19** baca cermin di sisi Mongo (P4) | di koleksi sen, di luar G18: filter kesamaan/`$in`/`$exists`/`$ne`, `sort`, proyeksi cermin tanpa `_sen`, `distinct`, `"$f"` di tahap aggregate | `money_fields.SenScan` (`--list G19`) | 18 (hanya boleh turun) |
+| **G19** baca cermin di sisi Mongo (P4) | di koleksi sen, di luar G18: filter kesamaan/`$in`/`$exists`/`$ne`, `sort`, proyeksi cermin tanpa `_sen`, `distinct`, `"$f"` di tahap aggregate | `money_fields.SenScan` (`--list G19`) | 18 → **0** (P4 G19, `test_p4_g19_sen_reads.py`; migrasi boot pra-backfill `# money-ok`) |
 
 Usulan tambahan non-gerbang: tes `test_p2_money_core.py::test_inventory_every_money_collection_has_a_phase` (sudah ada)
 memaksa koleksi uang baru dipetakan ke fase.
