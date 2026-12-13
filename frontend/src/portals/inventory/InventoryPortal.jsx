@@ -13,6 +13,7 @@ import OpnameList from "./OpnameList";
 import OpnameSession from "./OpnameSession";
 import Valuation from "./Valuation";
 import LowStockAlert from "./LowStockAlert";
+import ExpiringBatches from "./ExpiringBatches";
 import UsageAnalysisPage from "./UsageAnalysisPage";
 
 export default function InventoryPortal() {
@@ -25,6 +26,7 @@ export default function InventoryPortal() {
         <Route index element={<InventoryHome />} />
       <Route path="balance" element={g(["inventory.balance.read", "inventory.view"], <StockBalance />)} />
       <Route path="low-stock" element={g(["inventory.balance.read", "inventory.view"], <LowStockAlert />)} />
+      <Route path="batches" element={g("inventory.balance.read", <ExpiringBatches />)} />
       <Route path="movements-hub" element={g(["inventory.movement.read", "inventory.view", "inventory.transfer", "inventory.adjustment"], <StockMovementsHub />)} />
       <Route path="movements" element={<Navigate to="/inventory/movements-hub?type=history" replace />} />
       <Route path="transfers" element={<LegacyRedirect to="/inventory/movements-hub?type=transfers" />} />

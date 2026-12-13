@@ -63,3 +63,4 @@ Yang menjadi lebih baik, biaya/risiko yang diterima, pekerjaan lanjutan.
 | ADR-0009 | [Waktu bisnis WIB, stempel waktu UTC](0009-waktu-bisnis-wib.md) | Diterima |
 | ADR-0010 | [Backup BSON lossless + latihan pulih ke database baru](0010-backup-bson-dan-latihan-pulih.md) | Diterima |
 | ADR-0011 | [Legal hold koleksi uang/pajak/audit](0011-legal-hold.md) | Diterima |
+| ADR-0013 | [Batch & kedaluwarsa persediaan (FEFO, sub-buku qty) + PPN masukan non-PKP](0013-batch-dan-kedaluwarsa-persediaan.md) | Diterima |

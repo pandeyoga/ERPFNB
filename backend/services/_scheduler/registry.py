@@ -23,6 +23,7 @@ from services._scheduler.jobs import (
     job_outbox_dispatch,
     job_claim_sweeper,
     job_data_invariants,
+    job_inventory_batch_expiry,
 )
 
 
@@ -72,6 +73,10 @@ def _ensure_registered() -> None:
     _register("data_invariants", "Kontrol Data Keuangan", "40 4 * * *", job_data_invariants,
               description="Rekonsiliasi harian 04:40 WIB: TB & jurnal seimbang, AR/AP/persediaan/penyusutan vs GL, "
                           "settlement PPN; gagal → alarm Finance Manager & checklist tutup buku (P1-9).")
+    _register("inventory_batch_expiry", "Batch Kedaluwarsa", "25 5 * * *", job_inventory_batch_expiry,
+              description="Harian 05:25 WIB: selaraskan batch dengan stok buku, tandai batch lewat tanggal kedaluwarsa, "
+                          "peringatan batch hampir kedaluwarsa (ambang BATCH_EXPIRY_WARN_DAYS) & kedaluwarsa ke "
+                          "pengguna stok per toko (L-48 / ADR-0013).")
     _register("data_retention", "Retensi Data", "15 2 * * *", job_data_retention,
               description="Kebijakan retensi registri koleksi, 02:15 WIB: audit log, notifikasi, log aplikasi, riwayat "
                           "scheduler & sesi QA AI dipindah ke <koleksi>_archive (otomatis — dulu hanya manual); cache OCR "

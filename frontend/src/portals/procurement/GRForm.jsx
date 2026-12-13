@@ -116,6 +116,26 @@ export default function GRForm() {
       .finally(() => setLoadingPO(false));
   }, [fromPO]);
 
+  // L-48 / ADR-0013: item dengan pelacakan batch/kedaluwarsa (master item) wajib No. Batch / Tanggal Kedaluwarsa.
+  const [trackFlags, setTrackFlags] = useState({});
+  const lineItemIds = form.lines.map(l => l.item_id).filter(Boolean).join(",");
+  useEffect(() => {
+    const missing = [...new Set(lineItemIds.split(",").filter(id => id && !(id in trackFlags)))];
+    if (!missing.length) return undefined;
+    let alive = true;
+    Promise.all(missing.map(id => api.get(`/master/items/${encodeURIComponent(id)}`).then(unwrap).catch(() => null)))
+      .then(docs => {
+        if (!alive) return;
+        setTrackFlags(prev => {
+          const next = { ...prev };
+          missing.forEach((id, i) => { next[id] = { batch: Boolean(docs[i]?.track_batch), expiry: Boolean(docs[i]?.track_expiry) }; });
+          return next;
+        });
+      });
+    return () => { alive = false; };
+  }, [lineItemIds]); // eslint-disable-line react-hooks/exhaustive-deps
+  const anyTracked = form.lines.some(l => trackFlags[l.item_id]?.batch || trackFlags[l.item_id]?.expiry);
+
   function setLine(i, key, val) {
     setForm(f => {
       const lines = [...f.lines];
@@ -147,6 +167,11 @@ export default function GRForm() {
     }
     const noReason = form.lines.find(l => Number(l.qty_rejected) > 0 && !l.reject_reason);
     if (noReason) { toast.error(`Pilih alasan barang ditolak untuk ${noReason.item_name}`); return; }
+    const received = form.lines.filter(l => Number(l.qty_received) > 0);
+    const noBatch = received.find(l => trackFlags[l.item_id]?.batch && !String(l.batch_no || "").trim());
+    if (noBatch) { toast.error(`Isi No. Batch untuk ${noBatch.item_name}`); return; }
+    const noExpiry = received.find(l => trackFlags[l.item_id]?.expiry && !l.expiry_date);
+    if (noExpiry) { toast.error(`Isi Tanggal Kedaluwarsa untuk ${noExpiry.item_name}`); return; }
     setSaving(true);
     try {
       const payload = {
@@ -168,6 +193,8 @@ export default function GRForm() {
           qty_rejected: Number(l.qty_rejected || 0),
           reject_reason: Number(l.qty_rejected) > 0 ? l.reject_reason : null,
           photo_id: Number(l.qty_rejected) > 0 ? l.photo_id || null : null,
+          batch_no: String(l.batch_no || "").trim() || null,
+          expiry_date: l.expiry_date || null,
         })),
         notes: form.notes,
       };
@@ -351,6 +378,27 @@ export default function GRForm() {
                 const total = Number(ln.qty_received || 0) * Number(ln.po_unit_cost ?? ln.unit_cost ?? 0);
                 return <span className="font-medium" data-testid={`gr-line-total-${ln._idx}`}>{fmtRp(total)}</span>;
               } },
+            ...(anyTracked ? [{ key: "batch", label: "Batch / Kedaluwarsa",
+              render: (ln) => {
+                const t = trackFlags[ln.item_id] || {};
+                if (!t.batch && !t.expiry) return <span className="text-xs text-muted-foreground">—</span>;
+                return (
+                  <div className="flex flex-col gap-1 min-w-[150px]" data-testid={`gr-line-batch-cell-${ln._idx}`}>
+                    {t.batch && (
+                      <Input value={ln.batch_no || ""} maxLength={100} placeholder="No. Batch"
+                        aria-label={`No. Batch baris ${ln._idx + 1}`}
+                        onChange={e => setLine(ln._idx, "batch_no", e.target.value)}
+                        className="glass-input h-9" data-testid={`gr-line-batch-${ln._idx}`} />
+                    )}
+                    {t.expiry && (
+                      <Input type="date" value={ln.expiry_date || ""} min={form.receive_date || undefined}
+                        aria-label={`Tanggal kedaluwarsa baris ${ln._idx + 1}`}
+                        onChange={e => setLine(ln._idx, "expiry_date", e.target.value)}
+                        className="glass-input h-9" data-testid={`gr-line-expiry-${ln._idx}`} />
+                    )}
+                  </div>
+                );
+              } }] : []),
             { key: "condition", label: "Kondisi",
               render: (ln) => <GRConditionCell line={ln} index={ln._idx} onChange={setLine} /> },
           ]}

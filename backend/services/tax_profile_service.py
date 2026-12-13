@@ -158,6 +158,14 @@ async def resolve(on_date: str) -> Optional[dict]:
             "efaktur_format": hit.get("efaktur_format") or "coretax_xml", "kop_map": hit.get("kop_map") or {}}
 
 
+async def input_vat_creditable(on_date: str) -> bool:
+    """PPN masukan pembelian bisa dikreditkan pada tanggal itu? Entitas non-PKP → False: PPN masukan menjadi bagian biaya
+    perolehan persediaan (PSAK 202/IAS 2 ¶11; L-48 / A2-19 — perlu verifikasi konsultan pajak). PKP atau profil belum
+    diatur → True (perilaku lama: PPN masukan dibukukan sebagai aset `input_vat`)."""
+    p = await resolve(on_date)
+    return not (p is not None and not p.get("is_pkp"))
+
+
 def terms(on_date: str, profile: Optional[dict]) -> dict:
     """Ketentuan PPN (tarif, metode DPP, kode transaksi) pada tanggal; profil boleh None (tabel bawaan)."""
     try:

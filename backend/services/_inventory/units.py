@@ -67,12 +67,14 @@ def to_base(item: Optional[dict], qty: float, unit: Optional[str]) -> tuple[floa
 
 
 async def load_items(item_ids) -> dict[str, dict]:
-    """Master item (satuan dasar & konversi) per id — termasuk item yang sudah dihapus (mutasi lama tetap bisa dinilai)."""
+    """Master item (satuan dasar, konversi, flag pelacakan batch/kedaluwarsa — ADR-0013) per id — termasuk item yang sudah
+    dihapus (mutasi lama tetap bisa dinilai)."""
     ids = sorted({i for i in item_ids if i})
     if not ids:
         return {}
     cur = get_db().items.find({"id": {"$in": ids}},
-                              {"_id": 0, "id": 1, "name": 1, "unit_default": 1, "conversion_units": 1, "deleted_at": 1})
+                              {"_id": 0, "id": 1, "name": 1, "unit_default": 1, "conversion_units": 1, "deleted_at": 1,
+                               "track_batch": 1, "track_expiry": 1})
     return {d["id"]: d async for d in cur}
 
 

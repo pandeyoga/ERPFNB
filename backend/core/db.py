@@ -500,6 +500,14 @@ async def ensure_indexes() -> None:
     # Inventory movements — canonical collection is `inventory_movements`
     await db.inventory_movements.create_index([("outlet_id", 1), ("item_id", 1), ("movement_date", -1)])
     await db.inventory_movements.create_index([("movement_date", -1)])
+    await db.inventory_movements.create_index([("batches.batch_id", 1)], sparse=True)
+    # Batch & kedaluwarsa (ADR-0013 / L-48): satu dokumen per (toko, item, nomor batch|tanggal kedaluwarsa); FEFO & daftar
+    # hampir kedaluwarsa
+    await _unique_or_warn(db.inventory_batches, [("outlet_id", 1), ("item_id", 1), ("batch_key", 1)],
+                          "inv_batch_key_unique")
+    await db.inventory_batches.create_index([("outlet_id", 1), ("item_id", 1), ("expiry_sort", 1), ("first_in_date", 1)])
+    await db.inventory_batches.create_index([("status", 1), ("expiry_date", 1)])
+    await db.inventory_batches.create_index([("batch_no_key", 1)])
     await db.transfers.create_index([("status", 1), ("created_at", -1)])
     await db.adjustments.create_index([("outlet_id", 1), ("created_at", -1)])
     await db.opname_sessions.create_index([("outlet_id", 1), ("status", 1), ("started_at", -1)])

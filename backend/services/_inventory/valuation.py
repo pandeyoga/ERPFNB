@@ -31,6 +31,7 @@ from typing import Iterable, Optional
 from core.db import get_db
 from core.exceptions import ConflictError, ValidationError
 from core.tx import tx_active
+from services._inventory import batches as inv_batches
 from services._inventory import movement_types as mt
 from services._inventory.units import load_items, to_base
 
@@ -133,12 +134,17 @@ async def record_movements(movs: Iterable[dict]) -> list[dict]:
     (bertanda, dalam `unit` — kosong = satuan dasar). Jenis COST_BEARING wajib membawa nilai: `total_cost` (rupiah) atau
     `unit_cost` per `unit`. Jenis lain: `unit_cost`/`total_cost` dari pemanggil DIABAIKAN (dinilai rata-rata berjalan).
     Mengembalikan dokumen mutasi yang tersimpan (tanpa `_id`). Qty 0 dilewati.
-    Galat di tengah (mode tanpa transaksi) → saldo biaya yang sudah diubah dikembalikan; di dalam transaksi → abort."""
+    Item terlacak batch/kedaluwarsa (ADR-0013, L-48): `batches.apply_movement` menambah/mengambil (FEFO) qty batch di
+    transaksi yang sama; spesifikasi opsional `batch_no`/`expiry_date`/`batch_id`/`batches` (dibawa transfer); alokasi
+    tersimpan di mutasi (`batches`).
+    Galat di tengah (mode tanpa transaksi) → saldo biaya & batch yang sudah diubah dikembalikan; di dalam transaksi →
+    abort."""
     db = get_db()
     movs = [dict(m) for m in movs]
     items = await load_items(m.get("item_id") for m in movs)
     out: list[dict] = []
     applied: list[tuple[str, str, float, float]] = []
+    applied_batches: list[dict] = []
     try:
         for m in movs:
             try:
@@ -168,6 +174,12 @@ async def record_movements(movs: Iterable[dict]) -> list[dict]:
                 m.pop("total_cost", None)
                 uc, dv = await _apply(db, m["outlet_id"], m.get("item_id"), qty)
             applied.append((m["outlet_id"], m.get("item_id"), qty, dv))
+            allocs = await inv_batches.apply_movement(m, item, qty, kind)
+            if allocs:
+                m["batches"] = allocs
+                applied_batches.extend(allocs)
+            else:
+                m.pop("batches", None)
             now = _now()
             # nilai resmi = total_cost bertanda; total_value (nilai absolut, dibaca pembaca lama) diturunkan darinya,
             # bukan dari klien
@@ -182,6 +194,8 @@ async def record_movements(movs: Iterable[dict]) -> list[dict]:
             await db.inventory_movements.insert_many([dict(m) for m in out])
     except BaseException:
         if not tx_active():
+            if applied_batches:
+                await inv_batches.undo_allocations(reversed(applied_batches))
             for outlet_id, item_id, q, dv in reversed(applied):
                 try:
                     await _apply(db, outlet_id, item_id, -q, total_cost=-dv)
@@ -206,11 +220,14 @@ async def reverse_movements(*, ids: Optional[list[str]] = None, ref_type: Option
     if ref_type and ref_id:
         q.update({"ref_type": ref_type, "ref_id": ref_id})
     docs = await db.inventory_movements.find(q, {"_id": 0}).to_list(None)
+    reversed_batches: dict[str, list[dict]] = {}
     for d in docs:
         if d.get("outlet_id") and abs(_f(d.get("qty"))) > EPS:
             await _apply(db, d["outlet_id"], d.get("item_id"), -_f(d.get("qty")),
                          total_cost=-_f(d.get("total_cost") if d.get("total_cost") is not None
                                         else _f(d.get("qty")) * _f(d.get("unit_cost"))))
+        if d.get("batches"):  # ADR-0013: batch yang sama dikembalikan
+            reversed_batches[d["id"]] = await inv_batches.reverse_movement(d)
     got = [d["id"] for d in docs]
     if got:
         if hard:
@@ -218,6 +235,8 @@ async def reverse_movements(*, ids: Optional[list[str]] = None, ref_type: Option
         else:
             await db.inventory_movements.update_many({"id": {"$in": got}, "deleted_at": None},
                                                      {"$set": {"deleted_at": _now(), "updated_at": _now()}})
+            for mid, rb in reversed_batches.items():
+                await db.inventory_movements.update_one({"id": mid}, {"$set": {"batches_reversed": rb}})
     return len(got)
 
 
