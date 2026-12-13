@@ -7,6 +7,7 @@ from typing import Optional
 from core.db import get_db
 from core.clock import today_local
 from core.exceptions import NotFoundError
+from core.money import HALF_UP, cents_to_float, read_cents, to_cents
 from services._exec_drilldown._common import _resolve_period, _period_to_range
 
 
@@ -29,34 +30,37 @@ async def brand_drilldown(*, brand_id: str, period: Optional[str] = None) -> dic
     if not outlet_ids:
         return {"brand": brand_info, "period": period, "kpis": {"revenue_mtd": 0, "trx": 0, "outlet_count": 0, "active_outlets": 0, "cogs": 0, "gp_pct": 0, "net": 0}, "outlets": [], "cost_structure": {"revenue": 0, "cogs": 0, "opex": 0, "service": 0, "tax": 0, "net": 0}, "trends": {"dates": [], "series": []}}
 
+    # P3/F7a (ADR-0012): nominal dijumlah dalam integer sen, rupiah hanya di respons
+    rp = cents_to_float
     by_outlet: dict[str, dict] = {}
-    revenue_mtd = trx_total = service_total = tax_total = 0.0
+    revenue_mtd = trx_total = service_total = tax_total = 0
     async for ds in db.daily_sales.find({"deleted_at": None, "status": "validated", "outlet_id": {"$in": outlet_ids}, "sales_date": {"$gte": period_start, "$lt": next_start}}):
         oid = ds.get("outlet_id")
-        amount = float(ds.get("grand_total", 0) or 0)
+        amount = read_cents(ds, "grand_total")
         if amount <= 0:
             continue
         revenue_mtd += amount
         trx_total += int(ds.get("transaction_count", 0) or 0)
-        service_total += float(ds.get("service_charge", 0) or 0)
-        tax_total += float(ds.get("tax_amount", 0) or 0)
-        row = by_outlet.setdefault(oid, {"outlet_id": oid, "outlet_name": outlets_by_id[oid].get("name", oid), "code": outlets_by_id[oid].get("code", ""), "total": 0.0, "trx": 0, "days": 0})
+        service_total += read_cents(ds, "service_charge")
+        tax_total += read_cents(ds, "tax_amount")
+        row = by_outlet.setdefault(oid, {"outlet_id": oid, "outlet_name": outlets_by_id[oid].get("name", oid), "code": outlets_by_id[oid].get("code", ""), "total": 0, "trx": 0, "days": 0})
         row["total"] += amount
         row["trx"] += int(ds.get("transaction_count", 0) or 0)
         row["days"] += 1
 
-    outlets_list = [{**r, "total": round(r["total"], 2), "share_pct": round((r["total"] / revenue_mtd) * 100, 2) if revenue_mtd else 0.0} for r in sorted(by_outlet.values(), key=lambda x: x["total"], reverse=True)]
+    # money-ok: persentase (rasio dua nominal sen)
+    outlets_list = [{**r, "total": rp(r["total"]), "share_pct": round((r["total"] / revenue_mtd) * 100, 2) if revenue_mtd else 0.0} for r in sorted(by_outlet.values(), key=lambda x: x["total"], reverse=True)]
 
     # FIN-17/RPT-08 parity: brand P&L = Σ outlet GL P&L (net revenue, COGS = usage) — the same
     # source as the outlet drilldown. Previously COGS = goods receipts (purchases) and revenue =
     # gross daily sales, so a brand showed GP 95.9% while its only outlet showed 65.1%.
     from services._finance.reports import profit_loss as _gl_pl
-    gl_revenue = cogs_total = opex_total = 0.0
+    gl_revenue = cogs_total = opex_total = 0
     for oid in outlet_ids:
         gl = await _gl_pl(period=period_start[:7], compare_prev=False, outlet_id=oid)
-        gl_revenue += gl["revenue"]["total"]
-        cogs_total += gl["cogs"]["total"]
-        opex_total += gl["expense"]["total"]
+        gl_revenue += to_cents(gl["revenue"]["total"], rounding=HALF_UP)
+        cogs_total += to_cents(gl["cogs"]["total"], rounding=HALF_UP)
+        opex_total += to_cents(gl["expense"]["total"], rounding=HALF_UP)
     gross_profit = gl_revenue - cogs_total
     net = gross_profit - opex_total
     gp_pct = (gross_profit / gl_revenue * 100) if gl_revenue else 0
@@ -64,19 +68,19 @@ async def brand_drilldown(*, brand_id: str, period: Optional[str] = None) -> dic
     today = today_local()  # L-37: hari bisnis WIB, bukan tanggal UTC
     start_30 = today - timedelta(days=29)
     dates = [(start_30 + timedelta(days=i)).isoformat() for i in range(30)]
-    series_by_outlet: dict[str, dict[str, float]] = {}
+    series_by_outlet: dict[str, dict[str, int]] = {}      # sen per toko per tanggal
     async for ds in db.daily_sales.find({"deleted_at": None, "status": "validated", "outlet_id": {"$in": outlet_ids}, "sales_date": {"$gte": start_30.isoformat(), "$lte": today.isoformat()}}):
         oid = ds.get("outlet_id")
         d = ds.get("sales_date")
         if oid and d:
             bucket = series_by_outlet.setdefault(oid, {})
-            bucket[d] = bucket.get(d, 0.0) + float(ds.get("grand_total", 0) or 0)
+            bucket[d] = bucket.get(d, 0) + read_cents(ds, "grand_total")
 
-    trend_series = [{"outlet_id": o["id"], "outlet_name": o.get("name", o["id"]), "daily": [round(series_by_outlet.get(o["id"], {}).get(d, 0.0), 2) for d in dates], "total": round(sum(series_by_outlet.get(o["id"], {}).values()), 2)} for o in outlet_docs]
+    trend_series = [{"outlet_id": o["id"], "outlet_name": o.get("name", o["id"]), "daily": [rp(series_by_outlet.get(o["id"], {}).get(d, 0)) for d in dates], "total": rp(sum(series_by_outlet.get(o["id"], {}).values()))} for o in outlet_docs]
 
     return {
         "brand": brand_info, "period": period,
-        "kpis": {"revenue_mtd": round(revenue_mtd, 2), "trx": trx_total, "outlet_count": len(outlet_docs), "active_outlets": len([o for o in by_outlet.values() if o["total"] > 0]), "cogs": round(cogs_total, 2), "gp_pct": round(gp_pct, 2), "net": round(net, 2)},
-        "outlets": outlets_list, "cost_structure": {"revenue": round(gl_revenue, 2), "cogs": round(cogs_total, 2), "opex": round(opex_total, 2), "service": round(service_total, 2), "tax": round(tax_total, 2), "net": round(net, 2)},
+        "kpis": {"revenue_mtd": rp(revenue_mtd), "trx": trx_total, "outlet_count": len(outlet_docs), "active_outlets": len([o for o in by_outlet.values() if o["total"] > 0]), "cogs": rp(cogs_total), "gp_pct": round(gp_pct, 2), "net": rp(net)},
+        "outlets": outlets_list, "cost_structure": {"revenue": rp(gl_revenue), "cogs": rp(cogs_total), "opex": rp(opex_total), "service": rp(service_total), "tax": rp(tax_total), "net": rp(net)},
         "trends": {"dates": dates, "series": trend_series},
     }

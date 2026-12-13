@@ -146,6 +146,9 @@ MONEY_SPEC: dict[str, CollSpec] = {
     "opname_sessions": CollSpec(version=1, scalars=("total_variance_value", "variance_gain_value",
                                                     "variance_loss_value"),
                                 arrays={"lines": ("variance_value",)}, zero_default=("lines.variance_value",)),
+    # F7a — turunan keuangan yang dibaca ulang sebagai angka (riwayat saldo rekening kas, delta antar-snapshot).
+    # Snapshot pertama rekening tanpa delta = 0.
+    "cash_balance_snapshots": CollSpec(version=1, scalars=("balance", "delta"), zero_default=("delta",)),
 }
 
 

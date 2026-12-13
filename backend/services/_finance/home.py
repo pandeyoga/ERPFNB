@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Optional
 
 from core.db import get_db, serialize
-from core.money import cents_to_float
+from core.money import cents_to_float, read_cents
 
 
 async def sales_validation_queue(
@@ -69,14 +69,16 @@ async def finance_home(*, outlet_ids: Optional[list[str]] = None, scope=None) ->
 
     from services._finance.ap import ap_aging
     ap_data = await ap_aging()
-    ap_overdue_total = float(ap_data.get("buckets", {}).get("d_90p", 0))
+    # P3/F7a: ap_aging sudah rupiah tepat dari Σ sen (F2) — tidak dibulatkan ulang
+    ap_overdue_total = ap_data.get("buckets", {}).get("d_90p", 0)
 
     today_period = await db.accounting_periods.find_one({"period": period})
     period_status = (today_period or {}).get("status", "open")
 
-    outstanding_ar = 0.0
-    async for inv in db.ar_invoices.find({"status": {"$nin": ["paid", "cancelled"]}, "deleted_at": None}):
-        outstanding_ar += float(inv.get("outstanding", 0))
+    outstanding_ar = 0      # P3/F7a: Σ integer sen (`outstanding_sen`, cadangan cermin lama)
+    async for inv in db.ar_invoices.find({"status": {"$nin": ["paid", "cancelled"]}, "deleted_at": None},
+                                         {"_id": 0, "outstanding": 1, "outstanding_sen": 1}):
+        outstanding_ar += read_cents(inv, "outstanding")
 
     return {
         "period": period,
@@ -87,9 +89,9 @@ async def finance_home(*, outlet_ids: Optional[list[str]] = None, scope=None) ->
         "rejected_count": rejected_sales,
         "je_this_period": je_this_period,
         "je_total": je_total,
-        "revenue_mtd": round(revenue_mtd, 2),
-        "ap_overdue_90p": round(ap_overdue_total, 2),
-        "ar_outstanding": round(outstanding_ar, 2),
+        "revenue_mtd": revenue_mtd,
+        "ap_overdue_90p": ap_overdue_total,
+        "ar_outstanding": cents_to_float(outstanding_ar),
         "period_status": period_status,
-        "ap_exposure": round(ap_data.get("grand_total", 0), 2),
+        "ap_exposure": ap_data.get("grand_total", 0),
     }

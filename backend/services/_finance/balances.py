@@ -2,8 +2,48 @@
 from __future__ import annotations
 
 from core.db import get_db
-from core.money import HALF_UP, MoneyError, cents_to_float, legacy_to_cents, read_cents, to_cents
+from core.money import HALF_UP, MoneyError, cents_to_float, legacy_to_cents, read_cents, require_cents, to_cents
 from services._finance.scope import coerce_scope
+
+
+_BAL_KEYS = ("period_dr", "period_cr", "cumulative_dr", "cumulative_cr")
+
+
+async def _aggregate_balance_sen(
+    coa_ids: list[str],
+    period: str,
+    *,
+    period_only: bool = False,
+    outlet_id: str | None = None,
+    scope=None,
+) -> dict[str, dict]:
+    """Aggregate journal line totals by COA dalam integer sen (P3/F1 `$sum` `lines.*_sen`; F7a: penjumlahan di Python
+    juga dalam sen, ADR-0012). Returns {coa_id: {period_dr, period_cr, cumulative_dr, cumulative_cr}} (int sen)."""
+    db = get_db()
+    result: dict[str, dict] = {coa_id: dict.fromkeys(_BAL_KEYS, 0) for coa_id in coa_ids}
+
+    pipeline = [
+        {"$match": {"deleted_at": None, "status": "posted", "period": {"$lte": period}}},
+        {"$unwind": "$lines"},
+        {"$match": {"lines.coa_id": {"$in": coa_ids}}},
+        {"$match": coerce_scope(scope, outlet_id).line_match()},
+        {"$group": {
+            "_id": {"coa_id": "$lines.coa_id", "is_current": {"$eq": ["$period", period]}},
+            "dr": {"$sum": "$lines.dr_sen"},     # P3/F1 (ADR-0012): Σ integer sen
+            "cr": {"$sum": "$lines.cr_sen"},
+        }},
+    ]
+    async for row in db.journal_entries.aggregate(pipeline):
+        coa_id = row["_id"]["coa_id"]
+        is_current = row["_id"]["is_current"]
+        b = result.setdefault(coa_id, dict.fromkeys(_BAL_KEYS, 0))
+        dr, cr = require_cents(row["dr"]), require_cents(row["cr"])
+        b["cumulative_dr"] += dr
+        b["cumulative_cr"] += cr
+        if is_current:
+            b["period_dr"] += dr
+            b["period_cr"] += cr
+    return result
 
 
 async def _aggregate_balance(
@@ -14,35 +54,11 @@ async def _aggregate_balance(
     outlet_id: str | None = None,
     scope=None,
 ) -> dict[str, dict]:
-    """Aggregate journal line totals by COA.
+    """Aggregate journal line totals by COA (rupiah, turunan `_aggregate_balance_sen`).
     Returns {coa_id: {period_dr, period_cr, cumulative_dr, cumulative_cr}}
     """
-    db = get_db()
-    result: dict[str, dict] = {coa_id: {"period_dr": 0.0, "period_cr": 0.0, "cumulative_dr": 0.0, "cumulative_cr": 0.0} for coa_id in coa_ids}
-
-    pipeline = [
-        {"$match": {"deleted_at": None, "status": "posted", "period": {"$lte": period}}},
-        {"$unwind": "$lines"},
-        {"$match": {"lines.coa_id": {"$in": coa_ids}}},
-        {"$match": coerce_scope(scope, outlet_id).line_match()},
-        {"$group": {
-            "_id": {"coa_id": "$lines.coa_id", "is_current": {"$eq": ["$period", period]}},
-            "dr": {"$sum": "$lines.dr_sen"},     # P3/F1 (ADR-0012): Σ integer sen → rupiah
-            "cr": {"$sum": "$lines.cr_sen"},
-        }},
-    ]
-    async for row in db.journal_entries.aggregate(pipeline):
-        coa_id = row["_id"]["coa_id"]
-        is_current = row["_id"]["is_current"]
-        if coa_id not in result:
-            result[coa_id] = {"period_dr": 0.0, "period_cr": 0.0, "cumulative_dr": 0.0, "cumulative_cr": 0.0}
-        dr, cr = cents_to_float(row["dr"]), cents_to_float(row["cr"])
-        result[coa_id]["cumulative_dr"] += dr
-        result[coa_id]["cumulative_cr"] += cr
-        if is_current:
-            result[coa_id]["period_dr"] += dr
-            result[coa_id]["period_cr"] += cr
-    return result
+    sen = await _aggregate_balance_sen(coa_ids, period, period_only=period_only, outlet_id=outlet_id, scope=scope)
+    return {coa_id: {k: cents_to_float(v) for k, v in b.items()} for coa_id, b in sen.items()}
 
 
 def is_debit_normal(normal_balance: str | None) -> bool:
@@ -67,8 +83,8 @@ async def gl_net(coa_ids: list[str]) -> float:
     """Saldo Dr − Cr seluruh jurnal posted untuk akun `coa_ids` (semua periode) — sisi GL rekonsiliasi subledger."""
     if not coa_ids:
         return 0.0
-    bal = await _aggregate_balance(list(coa_ids), "9999-12")
-    return round(sum(b["cumulative_dr"] - b["cumulative_cr"] for b in bal.values()), 2)
+    bal = await _aggregate_balance_sen(list(coa_ids), "9999-12")
+    return cents_to_float(sum(b["cumulative_dr"] - b["cumulative_cr"] for b in bal.values()))   # F7a: Σ sen
 
 
 async def unbalanced_journals(*, tolerance: float = 0.0, sample: int = 5, db=None) -> dict:
