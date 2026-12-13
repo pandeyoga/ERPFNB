@@ -86,8 +86,8 @@ await run_migration(f"money_sen.{coll}", partial(backfill, coll, MONEY_SPEC[coll
   selisih dilaporkan dan dikoreksi lewat jurnal periode berjalan (aturan ADR-0014).
 - **Cek akhir** (dalam fungsi migrasi, sebelum `applied`): Σ `legacy_to_cents(f)` sebelum = Σ `f_sen` sesudah per field;
   0 dokumen tanpa tanda; untuk `journal_entries` tiap JE Σ dr_sen = Σ cr_sen.
-- **Mode `repair`** (versi dinaikkan): hitung ulang `f_sen` dari cermin untuk dokumen dengan `f_sen ≠ to_cents(f)` —
-  dipakai setelah rollback lalu maju lagi.
+- **Mode `repair`**: hitung ulang `f_sen` dari cermin untuk semua dokumen dengan `f_sen ≠ legacy_to_cents(f)` atau tanpa
+  tanda, lalu cek akhir yang sama — dipakai setelah rollback lalu maju lagi (jalur operator tanpa ubah kode: §5).
 - Backup BSON (`services/backup_service.py`, ADR-0010) wajib sebelum rilis yang membawa migrasi fase.
 
 ## 4. Verifikasi pasca-migrasi (setiap fase)
@@ -104,7 +104,17 @@ await run_migration(f"money_sen.{coll}", partial(backfill, coll, MONEY_SPEC[coll
 ## 5. Rollback
 
 - **Sebelum F8**: revert PR fase. Field rupiah tetap ditulis (cermin), jadi kode lama membaca data yang benar;
-  `_sen` yang tertinggal diabaikan. Maju lagi → versi migrasi dinaikkan, mode `repair` menyamakan `_sen` dengan cermin.
+  `_sen` yang tertinggal diabaikan. Maju lagi: kode lama sempat menulis dokumen tanpa `_sen` (tanpa `_money_v`) atau
+  mengubah cermin tanpa `_sen` (sen basi), sedangkan `money_sen.<koleksi>` (ONCE) sudah `applied` → pembaca `$sum *_sen`
+  salah dan invarian `money_mirror` gagal. Perbaiki dengan mode `repair` (`_sen` = cermin), TANPA ubah kode:
+  - env **`MONEY_SEN_REPAIR=1`** saat boot → `migrate_all()` menjalankan repair untuk semua koleksi `MONEY_SPEC` SEBELUM
+    melayani (dan sebelum langkah ONCE); cek akhir gagal → server tidak start. Hapus env setelah boot berhasil
+    (tiap boot dengan env = pindai penuh);
+  - atau CLI saat backend berhenti: **`python -m services._money.migrate --repair`**
+    (`docker compose run --rm backend python -m services._money.migrate --repair`) — sama dengan env, exit 1 bila gagal;
+    `--check` tetap uji kering baca-saja.
+  - Hasil dicatat di `schema_migrations` (`money_sen.repair.<koleksi>`, mode every_boot: `last_changed`, `history`) dan log
+    `aurora.money_migrate`. Alternatif butuh rilis: naikkan `CollSpec.version` (backfill penuh, hasil sama).
 - **Validator** `error` dilonggarkan dulu ke `warn` (rilis yang sama dengan revert).
 - **Sesudah F8** (cermin berhenti ditulis): skrip `rebuild_mirror` (cermin = `cents_to_float(f_sen)`) wajib diuji di
   latihan pulih (ADR-0010) sebelum F8 dirilis.

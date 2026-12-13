@@ -13,8 +13,16 @@ koleksi di `spec.MONEY_SPEC` dijalankan sebagai `run_migration("money_sen.<kolek
 - cek akhir sebelum `applied`: per dokumen & per field Σ `legacy_to_cents(cermin)` = Σ `*_sen`; 0 dokumen tanpa tanda;
   `journal_entries`: tiap JE Σ `dr_sen` = Σ `cr_sen` (JE lama tak seimbang yang sudah diperiksa bagian keuangan boleh
   dikecualikan eksplisit lewat env `MONEY_SEN_ACCEPT_UNBALANCED_JE=<id,id>` — tetap dilaporkan).
-- `repair=True`: semua dokumen (bertanda atau tidak) yang `*_sen`-nya ≠ cermin dihitung ulang dari cermin — dipakai
-  setelah rollback lalu maju lagi (versi spesifikasi dinaikkan menjalankan backfill penuh dengan hasil yang sama).
+- `repair=True`: semua dokumen (bertanda atau tidak) yang `*_sen`-nya ≠ cermin dihitung ulang dari cermin, lalu cek
+  akhir yang sama (gagal-tertutup). Dipakai setelah rollback lalu maju lagi: kode lama menulis JE/aset tanpa `_sen`
+  (dokumen tanpa tanda) atau mengubah cermin tanpa `_sen` (dokumen bertanda, sen basi), sedangkan `money_sen.<koleksi>`
+  (ONCE) sudah `applied` sehingga tidak jalan lagi — invarian `money_mirror` gagal dan pembaca `$sum *_sen` salah.
+  Jalur operator TANPA ubah kode (`repair_all()`, dicatat di `schema_migrations` sebagai `money_sen.repair.<koleksi>`):
+  * env `MONEY_SEN_REPAIR=1` → `migrate_all()` menjalankan repair semua koleksi SEBELUM melayani (sebelum langkah ONCE);
+    gagal → server tidak start. Hapus env setelah boot berhasil (tiap boot dengan env = pindai penuh);
+  * CLI saat backend berhenti: `python -m services._money.migrate --repair`
+    (`docker compose run --rm backend python -m services._money.migrate --repair`) — sama dengan env; exit 1 bila gagal.
+  Menaikkan `CollSpec.version` juga menjalankan backfill penuh dengan hasil yang sama (butuh rilis kode).
 - `preview()` (`python -m services._money.migrate --check`): uji kering baca-saja sebelum rilis; `mirror_report()`:
   invarian harian `money_mirror` (`services/data_invariants.py`).
 """
@@ -252,31 +260,82 @@ async def preview() -> dict[str, dict]:
     return out
 
 
-async def migrate_all() -> dict:
-    """Semua koleksi `MONEY_SPEC`, berurutan — dipanggil `server.lifespan` sebelum melayani (tanpa try/except)."""
-    from core.migrations import ONCE, run_migration
+REPAIR_ENV = "MONEY_SEN_REPAIR"
+
+
+def repair_requested() -> bool:
+    """Env `MONEY_SEN_REPAIR` = 1/true/yes/on → boot menjalankan mode repair (jalur operator setelah rollback)."""
+    return os.environ.get(REPAIR_ENV, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+async def repair_all() -> dict:
+    """Mode repair untuk semua koleksi `MONEY_SPEC` (`backfill(repair=True)` + cek akhir yang sama; gagal → dilempar).
+    Tiap koleksi dicatat di `schema_migrations` sebagai `money_sen.repair.<koleksi>` (mode every_boot: jalan tiap kali
+    diminta; `history` memuat run yang mengubah data atau gagal)."""
+    from core.migrations import EVERY_BOOT, run_migration
     out = {}
+    for coll, spec in MONEY_SPEC.items():
+        out[coll] = await run_migration(f"money_sen.repair.{coll}", partial(backfill, coll, spec, repair=True),
+                                        mode=EVERY_BOOT, version=spec.version,
+                                        title=f"ADR-0012: repair {coll} (*_sen = cermin rupiah)")
+    logger.warning("money_sen repair selesai: %s",
+                   {c: (r or {}).get("changed") for c, r in out.items()})
+    return out
+
+
+async def migrate_all(*, repair: Optional[bool] = None) -> dict:
+    """Semua koleksi `MONEY_SPEC`, berurutan — dipanggil `server.lifespan` sebelum melayani (tanpa try/except).
+
+    `repair` (bawaan: env `MONEY_SEN_REPAIR`) → `repair_all()` DULU (hasil di kunci `"repair"`), baru langkah ONCE: dokumen
+    bertanda dengan sen basi akan menggagalkan cek akhir backfill biasa bila versi baru belum diterapkan."""
+    from core.migrations import ONCE, run_migration
+    out: dict = {}
+    if repair_requested() if repair is None else repair:
+        logger.warning("%s aktif: mode repair `*_sen` dari cermin rupiah untuk %s — hapus env setelah boot berhasil",
+                       REPAIR_ENV, ", ".join(MONEY_SPEC))
+        out["repair"] = await repair_all()
     for coll, spec in MONEY_SPEC.items():
         out[coll] = await run_migration(f"money_sen.{coll}", partial(backfill, coll, spec), mode=ONCE,
                                         version=spec.version, title=f"ADR-0012: {coll} → integer sen")
     return out
 
 
-if __name__ == "__main__":      # cek sebelum rilis: python -m services._money.migrate --check (baca-saja)
+USAGE = ("pemakaian: python -m services._money.migrate --check   (uji kering baca-saja sebelum rilis)\n"
+         "           python -m services._money.migrate --repair  (backend berhenti: *_sen = cermin rupiah, setelah rollback)")
+
+
+def cli(argv: list[str]) -> int:
+    """`--check` → `preview()` (exit 1 bila ada yang akan menggagalkan migrasi); `--repair` → `migrate_all(repair=True)`
+    (sama dengan boot ber-env `MONEY_SEN_REPAIR=1`; exit 1 + pesan bila cek akhir gagal). Laporan JSON ke stdout."""
     import asyncio
     import json
     import sys
+
+    if argv not in (["--check"], ["--repair"]):
+        print(USAGE, file=sys.stderr)
+        return 2
 
     async def _main() -> int:
         from core.db import close_db, init_db
         await init_db()
         try:
-            rep = await preview()
+            if argv == ["--check"]:
+                rep = await preview()
+                code = 1 if any(r["unreadable"] or r["unbalanced"] for r in rep.values()) else 0
+            else:
+                try:
+                    rep, code = await migrate_all(repair=True), 0
+                except MoneyMigrationError as e:
+                    print(f"repair gagal: {e}", file=sys.stderr)
+                    return 1
         finally:
             await close_db()
         print(json.dumps(rep, indent=1, default=str))
-        return 1 if any(r["unreadable"] or r["unbalanced"] for r in rep.values()) else 0
+        return code
 
-    if sys.argv[1:] != ["--check"]:
-        sys.exit("pemakaian: python -m services._money.migrate --check")
-    sys.exit(asyncio.run(_main()))
+    return asyncio.run(_main())
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(cli(sys.argv[1:]))

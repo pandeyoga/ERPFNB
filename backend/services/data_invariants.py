@@ -175,7 +175,8 @@ async def _check_money_mirror() -> dict:
         return _result("ok", f"Nilai sen = cermin rupiah di {len(r)} koleksi", collections=sorted(r))
     detail = "; ".join(f"{c}: " + ", ".join(f"{k} {v[k]}" for k in ("unmarked", "mismatch", "unbalanced") if v.get(k))
                        + f" (contoh {', '.join(map(str, v['ids']))})" for c, v in bad.items())
-    return _result("fail", f"Nilai sen ≠ cermin rupiah — {detail}", **bad)
+    return _result("fail", f"Nilai sen ≠ cermin rupiah — {detail}. Perbaiki: boot dengan env MONEY_SEN_REPAIR=1 atau "
+                           "`python -m services._money.migrate --repair` saat backend berhenti", **bad)
 
 
 CHECKS: list[tuple[str, str, Callable[[], Awaitable[dict]], str]] = [

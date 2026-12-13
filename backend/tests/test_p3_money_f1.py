@@ -509,6 +509,88 @@ def test_f1_migration_cas_retries_changed_docs_and_repair_mode(db, monkeypatch):
     run(go())
 
 
+def test_f1_repair_env_and_cli_after_rollback_fail_closed(db, monkeypatch, capsys):
+    """RENCANA §5 tanpa ubah kode: rollback → kode lama menulis JE tanpa `*_sen`/`_money_v` dan mengubah cermin JE/aset
+    tanpa `_sen` → boot ulang tanpa env: `money_sen.*` (ONCE) sudah applied → pembaca `$sum lines.dr_sen` salah dan
+    `money_mirror` gagal. Env `MONEY_SEN_REPAIR=1` → boot memperbaiki semua sebelum melayani (dicatat
+    `money_sen.repair.<koleksi>`); CLI `--repair` sama; nilai tak terbaca → tetap gagal-tertutup."""
+    from core import db as cdb
+    from services import data_invariants, fixed_asset_service as fa
+    from services._finance.balances import journal_total_by_source
+    from services._journal._common import _post_journal
+    from services._money import migrate
+    from services._money.spec import MARK
+
+    async def mirror():
+        return {c["id"]: c for c in (await data_invariants.run_invariants(trigger="manual", alert=False))["checks"]
+                }["money_mirror"]
+
+    async def _noop():
+        return None
+    monkeypatch.setattr(cdb, "init_db", _noop)          # CLI memakai DB tes (mongomock), bukan koneksi baru
+    monkeypatch.setattr(cdb, "close_db", _noop)
+    monkeypatch.delenv(migrate.REPAIR_ENV, raising=False)
+
+    async def go():
+        coa = await _coa(db)
+        kw = {"entry_date": _dates()["cur"], "description": "rollback", "source_type": "opex", "user_id": "sys"}
+        j1, j2 = [await _post_journal(**kw, source_id=f"rb-{n}", lines=[{"coa_id": coa["5302"], "dr": n * 1_000},
+                                                                       {"coa_id": coa["1110"], "cr": n * 1_000}])
+                  for n in (1, 2)]
+        a = await fa.create_asset({"name": "Freezer", "category": "MACH", "purchase_date": "2025-01-01",
+                                   "purchase_cost": 1_200, "useful_life_years": 1}, user_id=OWNER["id"])
+        assert "repair" not in await migrate.migrate_all()                       # rilis F1: ONCE applied
+        assert (await journal_total_by_source("opex"))["amount"] == 3_000.0
+        # tulisan versi lama: JE tanpa *_sen/_money_v; JE & aset bertanda: cermin diubah, *_sen basi
+        await db.journal_entries.replace_one({"id": j1["id"]}, _legacy(await db.journal_entries.find_one({"id": j1["id"]})))
+        await db.journal_entries.update_one({"id": j2["id"]}, {"$set": {"lines.0.dr": 2_500.0, "lines.1.cr": 2_500.0,
+                                                                       "total_dr": 2_500.0, "total_cr": 2_500.0}})
+        await db.fixed_assets.update_one({"id": a["id"]}, {"$set": {"book_value": 1_000.0}})
+
+        out = await migrate.migrate_all()                                         # boot tanpa env: tidak berubah
+        assert "repair" not in out and all(v is None for v in out.values())
+        assert (await journal_total_by_source("opex"))["amount"] == 2_000.0     # seharusnya 3.500
+        inv = await mirror()
+        assert inv["status"] == "fail" and j1["id"] in inv["detail"] and a["id"] in inv["detail"]
+        rep = await migrate.mirror_report()
+        assert ({k: rep["journal_entries"][k] for k in ("unmarked", "mismatch")}, rep["fixed_assets"]["mismatch"]) == (
+            {"unmarked": 1, "mismatch": 1}, 1)
+        assert "MONEY_SEN_REPAIR=1" in inv["detail"] and "--repair" in inv["detail"]
+
+        monkeypatch.setenv(migrate.REPAIR_ENV, "1")                               # boot dengan env
+        out = await migrate.migrate_all()
+        assert (out["repair"]["journal_entries"]["changed"], out["repair"]["fixed_assets"]["changed"]) == (2, 1)
+        assert (await journal_total_by_source("opex"))["amount"] == 3_500.0
+        d1 = await db.journal_entries.find_one({"id": j1["id"]})
+        assert ([ln["dr_sen"] for ln in d1["lines"]], d1["total_dr_sen"], d1[MARK]) == ([100_000, 0], 100_000, 1)
+        assert (await db.fixed_assets.find_one({"id": a["id"]}))["book_value_sen"] == 100_000
+        assert (await mirror())["status"] == "ok"
+        led = await db.schema_migrations.find_one({"_id": "money_sen.repair.journal_entries"})
+        assert (led["status"], led["mode"], led["last_changed"], led["history"][-1]["changed"]) == (
+            "applied", "every_boot", 2, 2)
+        assert (await migrate.migrate_all())["repair"]["journal_entries"]["changed"] == 0     # idempoten
+
+        monkeypatch.delenv(migrate.REPAIR_ENV)                                    # CLI saat backend berhenti
+        await db.fixed_assets.update_one({"id": a["id"]}, {"$set": {"book_value": 900.0}})
+        return a
+
+    a = run(go())
+    capsys.readouterr()
+    assert migrate.cli(["--repair"]) == 0
+    assert '"changed": 1' in capsys.readouterr().out
+    assert run(db.fixed_assets.find_one({"id": a["id"]}))["book_value_sen"] == 90_000
+    assert migrate.cli(["--check"]) == 0 and migrate.cli(["--perbaiki"]) == 2
+
+    run(db.fixed_assets.update_one({"id": a["id"]}, {"$set": {"book_value": "rusak"}}))   # tak terbaca → gagal
+    assert migrate.cli(["--repair"]) == 1
+    err = capsys.readouterr().err
+    assert a["id"] in err and "rusak" not in err
+    monkeypatch.setenv(migrate.REPAIR_ENV, "1")
+    with pytest.raises(migrate.MoneyMigrationError, match="mismatch=1"):
+        run(migrate.migrate_all())
+    assert run(db.schema_migrations.find_one({"_id": "money_sen.repair.fixed_assets"}))["status"] == "failed"
+
+
 def test_f1_migration_runs_at_boot_before_serving_without_try():
     """server.lifespan memanggil `migrate_all` sebelum melayani dan TIDAK membungkusnya try/except: gagal → server tidak
     start (ADR-0012 §3)."""
