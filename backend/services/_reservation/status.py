@@ -95,7 +95,9 @@ async def update_status(
             # L-18 (audit 2026-12-12): DP lunas tetap kewajiban sampai uang benar-benar dikembalikan (atau dinyatakan
             # hangus) lewat aksi DP — dulu langsung "refunded" tanpa uang keluar & tanpa jurnal.
             updates["deposit_status"] = "refund_pending"
-            extra["deposit_status"] = "paid"
+        # P3/G12 (L-18): status DP dikunci ke nilai yang dibaca — terima DP yang menang di antara baca & tulis dulu
+        # membuat reservasi batal dengan DP `paid` (bukan refund_pending); sekarang pembatalan kalah → 409, ulangi.
+        extra["deposit_status"] = doc.get("deposit_status")
     elif new_status == "completed":
         updates["completed_at"] = now
     elif new_status == "no_show":

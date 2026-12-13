@@ -286,6 +286,16 @@ async def create_po(payload: dict, *, user: dict) -> dict:
     return serialize(doc)
 
 
+async def record_po_email(id_: str, log_entry: dict) -> None:
+    """P3/G8: catat satu pengiriman email PO (`po_pdf_service.email_po`; dulu ditulis router) — `email_log[]` +
+    `last_emailed_at`."""
+    await get_db().purchase_orders.update_one(
+        {"id": id_},
+        {"$push": {"email_log": log_entry},
+         "$set": {"last_emailed_at": log_entry["sent_at"], "updated_at": log_entry["sent_at"]}},
+    )
+
+
 async def send_po(id_: str, *, user: dict) -> dict:
     db = get_db()
     po = await db.purchase_orders.find_one({"id": id_, "deleted_at": None})

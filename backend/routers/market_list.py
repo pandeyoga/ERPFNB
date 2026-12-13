@@ -1,9 +1,11 @@
 """Market List router — quarterly reference price management + vendor catalog."""
 from typing import Optional
-from fastapi import APIRouter, Body, Depends, Query
+from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
-from core.exceptions import ok_envelope, ValidationError as AuroraException, require_fields
+from core.exceptions import ok_envelope, ValidationError as AuroraException
 from core.security import require_perm
+from models.sourcing_in import (MarketBulkApproveIn, MarketItemApproveIn, MarketPriceBulkIn,  # G9 (P3)
+                                MarketPriceIn, MarketQuarterIn)
 from services import market_list_service, vendor_item_service
 
 router = APIRouter(prefix="/api/market-list", tags=["market-list"])
@@ -26,13 +28,12 @@ async def get_active_quarter(user: dict = Depends(require_perm("inventory.view")
 
 @router.post("/quarters")
 async def create_quarter(
-    payload: dict = Body(...),
+    body: MarketQuarterIn,
     user: dict = Depends(require_perm("procurement.market_list.manage")),
 ):
-    require_fields(payload, "year", "quarter")
     return ok_envelope(await market_list_service.create_quarter(
-        year=int(payload["year"]),
-        quarter=int(payload["quarter"]),
+        year=body.year,
+        quarter=body.quarter,
         user=user,
     ))
 
@@ -107,15 +108,14 @@ async def get_item_vendors(
 @router.post("/items/{item_id}/approve")
 async def approve_pending_item(
     item_id: str,
-    payload: dict = Body(...),
+    body: MarketItemApproveIn,
     user: dict = Depends(require_perm("procurement.market_list.manage")),
 ):
     """Approve a pending_review item: assign category + optionally set ref price."""
-    require_fields(payload, "category_id")
     return ok_envelope(await market_list_service.approve_pending_item(
         item_id=item_id,
-        category_id=payload["category_id"],
-        ref_price=float(payload.get("ref_price", 0) or 0) or None,
+        category_id=body.category_id,
+        ref_price=body.ref_price or None,
         user=user,
     ))
 
@@ -124,7 +124,7 @@ async def approve_pending_item(
 # PRIORITY 3: Bulk approve pending items
 @router.post("/items/bulk-approve")
 async def bulk_approve_pending_items(
-    payload: dict = Body(...),
+    body: MarketBulkApproveIn,
     user: dict = Depends(require_perm("procurement.market_list.manage")),
 ):
     """Bulk approve multiple pending items at once.
@@ -135,7 +135,7 @@ async def bulk_approve_pending_items(
       ]
     }
     """
-    approvals = payload.get("approvals", [])
+    approvals = body.to_payload().get("approvals", [])
     if not approvals:
         raise AuroraException("No items to approve", code="VALIDATION_ERROR")
     
@@ -166,26 +166,25 @@ async def bulk_approve_pending_items(
 
 @router.post("/prices")
 async def set_ref_price(
-    payload: dict = Body(...),
+    body: MarketPriceIn,
     user: dict = Depends(require_perm("procurement.market_list.manage")),
 ):
-    require_fields(payload, "quarter_id", "item_id", "ref_price")
     return ok_envelope(await market_list_service.set_ref_price(
-        quarter_id=payload["quarter_id"],
-        item_id=payload["item_id"],
-        unit=payload.get("unit", "pcs"),
-        ref_price=float(payload["ref_price"]),
-        notes=payload.get("notes"),
+        quarter_id=body.quarter_id,
+        item_id=body.item_id,
+        unit=body.unit or "pcs",
+        ref_price=body.ref_price,
+        notes=body.notes,
         user=user,
     ))
 
 
 @router.post("/prices/bulk")
 async def bulk_set_ref_prices(
-    payload: dict = Body(...),
+    body: MarketPriceBulkIn,
     user: dict = Depends(require_perm("procurement.market_list.manage")),
 ):
-    require_fields(payload, "quarter_id")
+    payload = body.to_payload()
     return ok_envelope(await market_list_service.bulk_set_ref_prices(
         quarter_id=payload["quarter_id"],
         prices=payload.get("prices", []),

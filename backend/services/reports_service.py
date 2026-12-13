@@ -35,7 +35,18 @@ from services.reports_excel_service import (
     generate_pl_group_excel,
 )
 
+
+
+async def brand_name(brand_id):
+    """Nama brand untuk kop laporan Excel (kosong bila tanpa brand). G8 (P3): dulu dibaca langsung di router."""
+    if not brand_id:
+        return ""
+    from core.db import get_db
+    return ((await get_db().brands.find_one({"id": brand_id}, {"name": 1})) or {}).get("name", "")
+
+
 __all__ = [
+    "brand_name",
     # Analytics
     "vendor_scorecard",
     "report_builder",

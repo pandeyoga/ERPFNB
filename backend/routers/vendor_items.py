@@ -1,8 +1,9 @@
 """Vendor Items router — vendor item catalog management."""
 from typing import Optional
-from fastapi import APIRouter, Body, Depends, Query
-from core.exceptions import ok_envelope, require_fields
+from fastapi import APIRouter, Depends, Query
+from core.exceptions import ok_envelope
 from core.security import require_any_perm, require_perm
+from models.procurement_in import VendorItemManualIn  # G9 (P3)
 from services import vendor_item_service
 
 router = APIRouter(prefix="/api/vendor-items", tags=["vendor-items"])
@@ -75,18 +76,17 @@ async def mark_available(
 
 @router.post("/manual")
 async def manual_upsert(
-    payload: dict = Body(...),
+    body: VendorItemManualIn,
     user: dict = Depends(require_perm("procurement.market_list.manage")),
 ):
     """Manually add/update a vendor-item with price."""
-    require_fields(payload, "vendor_id", "item_id")
     result = await vendor_item_service.upsert_vendor_item(
-        vendor_id=payload["vendor_id"],
-        item_id=payload["item_id"],
-        unit=payload.get("unit", "pcs"),
-        new_price=float(payload.get("current_price", 0)),
+        vendor_id=body.vendor_id,
+        item_id=body.item_id,
+        unit=body.unit if body.unit is not None else "pcs",
+        new_price=body.current_price or 0.0,
         source="manual",
-        notes=payload.get("notes"),
+        notes=body.notes,
         user_id=user["id"],
     )
     return ok_envelope(result)

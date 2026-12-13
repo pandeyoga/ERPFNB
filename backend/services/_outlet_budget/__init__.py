@@ -17,6 +17,7 @@ from services._outlet_budget.actuals import (  # noqa: F401
 from services._outlet_budget.lookup import (  # noqa: F401
     find_active_budget,
     current_periods_for_outlet,
+    current_periods_for_outlets,
 )
 from services._outlet_budget.pr_check import (  # noqa: F401
     check_pr_against_budget,

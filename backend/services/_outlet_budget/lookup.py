@@ -45,3 +45,19 @@ async def current_periods_for_outlet(outlet_id: str) -> dict:
         monthly["pace"] = compute_pace(monthly, actuals)
         out["monthly"] = monthly
     return out
+
+
+async def current_periods_for_outlets(outlet_ids: list[str]) -> list[dict]:
+    """Anggaran mingguan + bulanan berjalan per toko (GET /api/outlet-budget/my-current), dengan nama toko.
+
+    G8 (P3): dulu router membaca koleksi `outlets` langsung."""
+    if not outlet_ids:
+        return []
+    db = get_db()
+    outlet_docs = await db.outlets.find({"id": {"$in": outlet_ids}, "deleted_at": None}).to_list(len(outlet_ids) + 1)
+    name_map = {o["id"]: o.get("name") for o in outlet_docs}
+    items = []
+    for oid in outlet_ids:
+        cur = await current_periods_for_outlet(oid)
+        items.append({"outlet_id": oid, "outlet_name": name_map.get(oid), **cur})
+    return items

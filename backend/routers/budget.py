@@ -27,6 +27,7 @@ from core.security import current_user, require_perm
 from services import budget_service
 from services._finance.scope import ledger_scope
 from models.budget import BUDGET_CATEGORIES
+from models.budget_in import BudgetCreateIn, BudgetRejectIn, BudgetUpdateIn  # G9 (P3)
 
 router = APIRouter(prefix="/api/budget", tags=["budget"])
 
@@ -80,7 +81,7 @@ async def list_budgets(
 
 @router.post("/budgets")
 async def create_budget(
-    payload: dict,
+    body: BudgetCreateIn,
     user: dict = Depends(require_perm("finance.budget.create")),
 ):
     """Create new budget with multi-scope support.
@@ -90,6 +91,7 @@ async def create_budget(
       scope (outlet|brand|group), outlet_id (optional), brand_id (optional),
       lines: [{coa_id, amount, category (optional), monthly_amounts (optional for annual_monthly)}], notes
     """
+    payload = body.to_payload()
     await _ensure_budget_target(user, outlet_id=payload.get("outlet_id"), brand_id=payload.get("brand_id"),
                                 scope=payload.get("scope") or "outlet")
     budget = await budget_service.create_budget(payload, user_id=user["id"])
@@ -111,12 +113,12 @@ async def get_budget(
 @router.put("/budgets/{budget_id}")
 async def update_budget(
     budget_id: str,
-    payload: dict,
+    body: BudgetUpdateIn,
     user: dict = Depends(require_perm("finance.budget.update")),
 ):
     """Update budget lines."""
     await _scoped_budget(user, budget_id)
-    budget = await budget_service.update_budget(budget_id, payload, user_id=user["id"])
+    budget = await budget_service.update_budget(budget_id, body.to_payload(), user_id=user["id"])
     if not budget:
         raise AuroraException('Budget not found', code='BUDGET_NOT_FOUND', field='budget_id')
     return ok_envelope(budget)
@@ -168,7 +170,7 @@ async def approve_budget(
 @router.post("/budgets/{budget_id}/reject")
 async def reject_budget(
     budget_id: str,
-    payload: dict,
+    body: BudgetRejectIn,
     user: dict = Depends(require_perm("executive.budget.approve")),
 ):
     """Reject budget (Submitted → Draft). Executive role required.
@@ -176,7 +178,7 @@ async def reject_budget(
     Payload:
       reason: str (rejection reason)
     """
-    reason = payload.get("reason", "No reason provided")
+    reason = body.reason if body.reason is not None else "No reason provided"
     await _scoped_budget(user, budget_id)
     try:
         budget = await budget_service.reject_budget(budget_id, reason, user_id=user["id"])

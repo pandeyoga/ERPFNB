@@ -20,15 +20,17 @@ Admin settings:
   GET  /api/reservations/settings            — get outlet reservation settings
   PUT  /api/reservations/settings/{outlet_id}— update outlet settings
 """
-from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Body, Depends, Query
 
 from core.exceptions import ok_envelope, AuroraException
 from core.security import current_user, enforce_outlet_scope, require_any_perm, resolve_outlet_filter
 from models.money_in import DepositUpdateIn  # P1-10: body bermodel (validasi di batas)
 from models.public_forms import PublicReservationIn
+from models.reservation_in import (ReservationCreateIn, ReservationNotifyIn,  # G9 (P3)
+                                   ReservationRescheduleIn, ReservationSettingsIn, ReservationStatusIn,
+                                   ReservationUpdateIn)
 from services import _reservation as reservation_service
 
 router = APIRouter(tags=["reservations"])
@@ -47,14 +49,7 @@ async def create_public_reservation(body: PublicReservationIn):
     """
     payload = body.to_payload()
     # POS-08: the website lists CMS `public_outlets`; reservations live on ERP `outlets`.
-    from core.db import get_db
-    db = get_db()
-    if not await db.outlets.find_one({"id": payload["outlet_id"], "deleted_at": None}, {"_id": 1}):
-        pub = await db.public_outlets.find_one({"id": payload["outlet_id"]}, {"_id": 0, "erp_outlet_id": 1, "name": 1})
-        if not pub or not isinstance(pub.get("erp_outlet_id"), str) or not pub["erp_outlet_id"]:
-            raise AuroraException("Outlet ini belum menerima reservasi online (belum terhubung ke ERP)",
-                                  code="OUTLET_NOT_LINKED", field="outlet_id")
-        payload["outlet_id"] = pub["erp_outlet_id"]
+    payload["outlet_id"] = await reservation_service.resolve_public_outlet(payload["outlet_id"])
     result = await reservation_service.create_reservation(payload, created_by=None, auto_link_member=False,  # INV-04
                                                           trusted=False)
     return ok_envelope({
@@ -100,9 +95,10 @@ async def list_reservations(
 
 @router.post("/api/reservations")
 async def create_reservation(
-    payload: dict,
+    body: ReservationCreateIn,
     user: dict = Depends(require_any_perm("reservations.create", "outlet.manager", "reservations.manage")),
 ):
+    payload = body.to_payload()
     payload["source"] = payload.get("source", "phone")
     enforce_outlet_scope(user, payload.get("outlet_id") or "__missing__")
     result = await reservation_service.create_reservation(payload, created_by=user["id"], auto_link_member=True)
@@ -147,44 +143,17 @@ async def get_reservation_settings(
     outlet_id: Optional[str] = Query(None),
     user: dict = Depends(current_user),
 ):
-    from core.db import get_db, serialize
-    db = get_db()
-    q = {"type": "reservation_settings"}
-    if outlet_id:
-        q["outlet_id"] = outlet_id
-    items = await db.system_configs.find(q, {"id": 1, "key": 1, "value": 1, "group": 1, "description": 1, "_id": 0}).to_list(20)
-    return ok_envelope({"items": [serialize(i) for i in items]})
+    return ok_envelope({"items": await reservation_service.list_settings(outlet_id)})
 
 
 @router.put("/api/reservations/settings/{outlet_id}")
 async def update_reservation_settings(
     outlet_id: str,
-    payload: dict,
+    body: ReservationSettingsIn,
     user: dict = Depends(require_any_perm("admin.settings", "reservations.manage")),
 ):
-    from core.db import get_db, serialize
     enforce_outlet_scope(user, outlet_id)
-    db = get_db()
-    now = datetime.now(timezone.utc).isoformat()
-    await db.system_configs.update_one(
-        {"type": "reservation_settings", "outlet_id": outlet_id},
-        {"$set": {
-            "type": "reservation_settings",
-            "outlet_id": outlet_id,
-            "time_slots": payload.get("time_slots", []),
-            "area_options": payload.get("area_options", []),
-            "deposit_required": payload.get("deposit_required", False),
-            "deposit_amount": payload.get("deposit_amount", 0),
-            "max_pax": payload.get("max_pax", 20),
-            "advance_days": payload.get("advance_days", 30),
-            "notes_template": payload.get("notes_template", ""),
-            "updated_at": now,
-            "updated_by": user["id"],
-        }},
-        upsert=True,
-    )
-    doc = await db.system_configs.find_one({"type": "reservation_settings", "outlet_id": outlet_id})
-    return ok_envelope(serialize(doc) if doc else {})
+    return ok_envelope(await reservation_service.save_settings(outlet_id, body.to_payload(), user_id=user["id"]))
 
 
 async def _scoped_reservation(reservation_id: str, user: dict) -> dict:
@@ -208,11 +177,11 @@ async def get_reservation(
 @router.put("/api/reservations/{reservation_id}")
 async def update_reservation(
     reservation_id: str,
-    payload: dict,
+    body: ReservationUpdateIn,
     user: dict = Depends(require_any_perm("reservations.manage", "outlet.manager")),
 ):
     await _scoped_reservation(reservation_id, user)
-    result = await reservation_service.update_reservation(reservation_id, payload, user_id=user["id"])
+    result = await reservation_service.update_reservation(reservation_id, body.to_payload(), user_id=user["id"])
     if not result:
         raise AuroraException("Reservasi tidak ditemukan", code="NOT_FOUND", field="reservation_id")
     return ok_envelope(result)
@@ -231,14 +200,11 @@ async def delete_reservation(
 @router.post("/api/reservations/{reservation_id}/status")
 async def update_reservation_status(
     reservation_id: str,
-    payload: dict,
+    body: ReservationStatusIn,
     user: dict = Depends(require_any_perm("reservations.manage", "outlet.manager")),
 ):
     await _scoped_reservation(reservation_id, user)
-    new_status = payload.get("status")
-    reason = payload.get("reason")
-    if not new_status:
-        raise AuroraException("Field 'status' diperlukan", code="VALIDATION_ERROR", field="status")
+    new_status, reason = body.status, body.reason
     from core.exceptions import ValidationError
     try:
         result = await reservation_service.update_status(
@@ -254,11 +220,12 @@ async def update_reservation_status(
 @router.post("/api/reservations/{reservation_id}/notify")
 async def send_notification(
     reservation_id: str,
-    payload: dict,
+    body: Optional[ReservationNotifyIn] = Body(None),
     user: dict = Depends(require_any_perm("reservations.manage", "outlet.manager")),
 ):
     await _scoped_reservation(reservation_id, user)
-    channel = payload.get("channel", "whatsapp")
+    payload = body.to_payload() if body else {}
+    channel = payload.get("channel") or "whatsapp"
     result = await reservation_service.send_confirmation(reservation_id, channel=channel)
     return ok_envelope(result)
 
@@ -266,16 +233,12 @@ async def send_notification(
 @router.post("/api/reservations/{reservation_id}/reschedule")
 async def reschedule_reservation(
     reservation_id: str,
-    payload: dict,
+    body: ReservationRescheduleIn,
     user: dict = Depends(require_any_perm("reservations.manage", "outlet.manager")),
 ):
     """Reschedule reservation to a new date/time."""
     await _scoped_reservation(reservation_id, user)
-    new_date = payload.get("new_date")
-    new_time = payload.get("new_time")
-    reason = payload.get("reason")
-    if not new_date or not new_time:
-        raise AuroraException("Field 'new_date' dan 'new_time' diperlukan", code="VALIDATION_ERROR", field="new_date")
+    new_date, new_time, reason = body.new_date, body.new_time, body.reason
     from core.exceptions import ValidationError
     try:
         result = await reservation_service.reschedule_reservation(

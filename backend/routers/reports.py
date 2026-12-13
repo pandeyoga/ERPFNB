@@ -16,7 +16,7 @@ Excel Exports (Phase 4.1):
 - GET  /api/reports/outlet/fdo-history.xlsx       — FDO History Excel
 """
 from typing import Optional
-from fastapi import APIRouter, Body, Depends, Query
+from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
@@ -28,6 +28,7 @@ from core.validators import (
     validate_iso_date,
     validate_period,
 )
+from models.reports_in import ReportBuilderRunIn, SavedReportIn  # G9 (P3)
 from services import reports_service
 from services._finance.scope import ledger_scope
 from services.excel_export_service import workbook_to_bytes
@@ -68,13 +69,6 @@ def _scope_outlets_user(user: dict, requested: Optional[list[str]]) -> Optional[
         allowed = [o for o in requested if o in user_outlet_ids]
         return allowed if allowed else user_outlet_ids
     return user_outlet_ids
-
-
-async def _brand_name(brand_id: Optional[str]) -> str:
-    if not brand_id:
-        return ""
-    from core.db import get_db
-    return ((await get_db().brands.find_one({"id": brand_id}, {"name": 1})) or {}).get("name", "")
 
 
 def _brand_narrow(outlets: Optional[list[str]]) -> Optional[list[str]]:
@@ -127,9 +121,10 @@ async def vendor_scorecard_detail(
 # -------- Report Builder --------
 @router.post("/builder/run")
 async def builder_run(
-    payload: dict = Body(...),
+    body: ReportBuilderRunIn,
     user: dict = Depends(require_any_perm(*_REPORT_READ_PERMS)),
 ):
+    payload = body.to_payload()
     return ok_envelope(await reports_service.report_builder(
         dimensions=payload.get("dimensions", []),
         metrics=payload.get("metrics", []),
@@ -192,8 +187,9 @@ async def get_saved(saved_id: str,
 
 
 @router.post("/saved")
-async def save_report(payload: dict = Body(...),
+async def save_report(body: SavedReportIn,
                        user: dict = Depends(require_any_perm(*_REPORT_READ_PERMS))):
+    payload = body.to_payload()
     return ok_envelope(await reports_service.save_report(
         user_id=user["id"],
         name=payload.get("name", ""),
@@ -205,8 +201,9 @@ async def save_report(payload: dict = Body(...),
 
 
 @router.patch("/saved/{saved_id}")
-async def update_saved(saved_id: str, payload: dict = Body(...),
+async def update_saved(saved_id: str, body: SavedReportIn,
                         user: dict = Depends(require_any_perm(*_REPORT_READ_PERMS))):
+    payload = body.to_payload()
     return ok_envelope(await reports_service.save_report(
         user_id=user["id"],
         name=payload.get("name", ""),
@@ -583,7 +580,7 @@ async def trial_balance_excel(
         period=period,
         dim_outlet=dim_outlet,
         scope=await ledger_scope(user, outlet_id=dim_outlet, brand_id=brand_id),
-        brand_name=await _brand_name(brand_id),
+        brand_name=await reports_service.brand_name(brand_id),
     )
     
     file_bytes = workbook_to_bytes(wb)
@@ -692,7 +689,7 @@ async def pl_group_excel(
         period_to=period_to,
         dim_outlet=dim_outlet,
         scope=await ledger_scope(user, outlet_id=dim_outlet, brand_id=brand_id),
-        brand_name=await _brand_name(brand_id),
+        brand_name=await reports_service.brand_name(brand_id),
     )
     
     file_bytes = workbook_to_bytes(wb)

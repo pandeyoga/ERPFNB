@@ -5,11 +5,12 @@ with fixed source.
 """
 from typing import Optional
 
-from fastapi import APIRouter, Body, Depends, Query
+from fastapi import APIRouter, Depends, Query
 
 from core.exceptions import ok_envelope
 from core.scope import narrow_to_brand
 from core.security import require_perm
+from models.procurement_in import PurchaseRequestIn  # G9 (P3): baris KDO/BDO/FDO = baris PR
 from services import kdo_bdo_service
 
 
@@ -46,9 +47,9 @@ async def list_kdo(
 
 
 @router.post("/kdo")
-async def create_kdo(payload: dict = Body(...),
+async def create_kdo(body: PurchaseRequestIn,
                      user: dict = Depends(require_perm("outlet.kdo.create"))):
-    return ok_envelope(await kdo_bdo_service.create(payload, kind="kdo", user=user))
+    return ok_envelope(await kdo_bdo_service.create(body.to_payload(), kind="kdo", user=user))
 
 
 @router.get("/kdo/favorites")
@@ -82,9 +83,9 @@ async def list_bdo(
 
 
 @router.post("/bdo")
-async def create_bdo(payload: dict = Body(...),
+async def create_bdo(body: PurchaseRequestIn,
                      user: dict = Depends(require_perm("outlet.bdo.create"))):
-    return ok_envelope(await kdo_bdo_service.create(payload, kind="bdo", user=user))
+    return ok_envelope(await kdo_bdo_service.create(body.to_payload(), kind="bdo", user=user))
 
 
 @router.get("/bdo/favorites")
@@ -118,9 +119,9 @@ async def list_fdo(
 
 
 @router.post("/fdo")
-async def create_fdo(payload: dict = Body(...),
+async def create_fdo(body: PurchaseRequestIn,
                      user: dict = Depends(require_perm("outlet.fdo.create"))):
-    return ok_envelope(await kdo_bdo_service.create(payload, kind="fdo", user=user))
+    return ok_envelope(await kdo_bdo_service.create(body.to_payload(), kind="fdo", user=user))
 
 
 @router.get("/fdo/favorites")

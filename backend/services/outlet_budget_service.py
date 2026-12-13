@@ -20,6 +20,7 @@ from services._outlet_budget import (  # noqa: F401
     # Active lookup
     find_active_budget,
     current_periods_for_outlet,
+    current_periods_for_outlets,
     # PR hook
     check_pr_against_budget,
     # Increase requests
