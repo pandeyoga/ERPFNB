@@ -11,37 +11,22 @@ Endpoints:
 - POST /api/public/analytics/track   (new Sprint K)
 - GET  /api/public/pages             (new Sprint L)
 - GET  /api/public/pages/:slug       (new Sprint L)
+
+P3 / G8: data lewat `services/cms/` (konten) dan `services/job_listing_service.py` (lowongan). Endpoint ini HANYA
+menampilkan konten terbit & dalam jadwal tayang (`services/cms/public.py`): parameter `status` selain `published`
+→ daftar kosong (dulu `?status=draft` membocorkan draft).
 """
 from fastapi import APIRouter, Query
 from typing import Optional
-from datetime import datetime, timezone
-import uuid
-from core.db import get_db
 from core.exceptions import ok_envelope, NotFoundError
 from models.public_forms import PublicJobApplicationIn, PublicPageViewIn
+from services import job_listing_service
+from services.cms import analytics as cms_analytics
+from services.cms import instagram as cms_instagram
+from services.cms import pages as cms_pages
+from services.cms import public as cms_public
 
 router = APIRouter(prefix="/api/public", tags=["public"])
-
-NOW = lambda: datetime.now(timezone.utc)  # noqa: E731
-
-
-def _schedule_filter() -> dict:
-    """Build Mongo filter that excludes future-scheduled and already-expired content."""
-    now = NOW()
-    return {
-        "$or": [
-            {"publish_at": None},
-            {"publish_at": {"$lte": now}},
-        ],
-        "$and": [
-            {
-                "$or": [
-                    {"unpublish_at": None},
-                    {"unpublish_at": {"$gt": now}},
-                ]
-            }
-        ],
-    }
 
 
 def _ser(doc):
@@ -66,21 +51,8 @@ async def track_page_view(payload: PublicPageViewIn):
     P0-14 / R3-11: skema daftar-putih (teks ketat) — operator Mongo tidak pernah masuk ke filter upsert.
     """
     try:
-        content_type = payload.content_type
-        content_id = payload.content_id
-        today = NOW().date().isoformat()
-        db = get_db()
-        await db.content_analytics_daily.update_one(
-            {"content_type": content_type, "content_id": content_id, "date": today},
-            {"$inc": {"views": 1}, "$setOnInsert": {
-                "id": str(uuid.uuid4()),
-                "content_type": content_type,
-                "content_id": content_id,
-                "date": today,
-            }},
-            upsert=True,
-        )
-    except Exception:
+        await cms_analytics.track_view(payload.content_type, payload.content_id)
+    except Exception:  # noqa: BLE001
         pass  # Tracking is best-effort
     return ok_envelope({"tracked": True})
 
@@ -91,23 +63,14 @@ async def track_page_view(payload: PublicPageViewIn):
 
 @router.get("/pages")
 async def get_public_pages():
-    """Get all published custom pages."""
-    db = get_db()
-    pages = await db.custom_pages.find(
-        {"deleted_at": None, "status": "published"},
-        {"_id": 0, "blocks": 0},  # exclude blocks from listing
-    ).sort("updated_at", -1).to_list(length=100)
-    return ok_envelope([_ser(p) for p in pages])
+    """Get all published custom pages (tanpa blocks)."""
+    return ok_envelope([_ser(p) for p in await cms_pages.list_published_pages()])
 
 
 @router.get("/pages/{slug}")
 async def get_public_page(slug: str):
     """Get a published custom page by slug."""
-    db = get_db()
-    page = await db.custom_pages.find_one(
-        {"slug": slug, "deleted_at": None, "status": "published"},
-        {"_id": 0},
-    )
+    page = await cms_pages.get_published_page(slug)
     if not page:
         raise NotFoundError("Halaman tidak ditemukan atau belum dipublish")
     return ok_envelope(_ser(page))
@@ -120,22 +83,13 @@ async def get_public_page(slug: str):
 @router.get("/brands")
 async def get_brands(status: str = Query("published")):
     """Get all published brands."""
-    db = get_db()
-    brands = await db.public_brands.find(
-        {"deleted_at": None, "status": status, **_schedule_filter()},
-        {"_id": 0},
-    ).sort("name", 1).to_list(length=100)
-    return ok_envelope(brands)
+    return ok_envelope(await cms_public.list_brands(status))
 
 
 @router.get("/brands/{brand_id}")
 async def get_brand_detail(brand_id: str):
     """Get single brand detail (by id or code)."""
-    db = get_db()
-    brand = await db.public_brands.find_one(
-        {"$or": [{"id": brand_id}, {"code": brand_id}], "deleted_at": None, "status": "published", **_schedule_filter()},
-        {"_id": 0},
-    )
+    brand = await cms_public.get_brand(brand_id)
     if not brand:
         raise NotFoundError("Brand tidak ditemukan atau belum published")
     return ok_envelope(_ser(brand))
@@ -146,32 +100,8 @@ async def get_outlets(
     status: str = Query("published"),
     brand_id: Optional[str] = Query(None),
 ):
-    """Get all published outlets (supports brand_id or brand_code)."""
-    db = get_db()
-    query = {"deleted_at": None, "status": status, **_schedule_filter()}
-    if brand_id:
-        # Support both brand_id (UUID) and brand_code
-        query["$or"] = [{"brand_id": brand_id}, {"brand_code": brand_id}]
-    outlets = await db.public_outlets.find(query, {"_id": 0}).sort("name", 1).to_list(length=200)
-    # Fallback: if no CMS outlets published, return operational outlets
-    if not outlets:
-        op_query: dict = {"deleted_at": None}
-        if brand_id:
-            op_query["$or"] = [{"brand_id": brand_id}, {"brand_code": brand_id}]
-        operational = await db.outlets.find(op_query, {"_id": 0}).sort("name", 1).to_list(length=200)
-        # Map to simplified format for public display
-        outlets = [
-            {
-                "id": o["id"],
-                "name": o.get("name", ""),
-                "address": o.get("address", ""),
-                "brand_id": o.get("brand_id", ""),
-                "phone": o.get("phone", ""),
-                "status": "published",
-            }
-            for o in operational
-        ]
-    return ok_envelope(outlets)
+    """Get all published outlets (supports brand_id or brand_code); fallback ke outlet operasional ERP."""
+    return ok_envelope(await cms_public.list_outlets(status, brand_id))
 
 
 @router.get("/news")
@@ -181,27 +111,13 @@ async def get_news(
     limit: int = Query(20, ge=1, le=100),
 ):
     """Get published news."""
-    db = get_db()
-    query = {"deleted_at": None, "status": status, **_schedule_filter()}
-    if category:
-        query["category"] = category
-    news = await db.public_news.find(query, {"_id": 0}).sort("date", -1).limit(limit).to_list(length=limit)
-    return ok_envelope(news)
+    return ok_envelope(await cms_public.list_news(status, category, limit))
 
 
 @router.get("/news/{news_id}")
 async def get_news_detail(news_id: str):
-    """Get single news article."""
-    db = get_db()
-    news = await db.public_news.find_one(
-        {"id": news_id, "deleted_at": None, "status": "published", **_schedule_filter()},
-        {"_id": 0},
-    )
-    if not news:
-        news = await db.public_news.find_one(
-            {"seo_slug": news_id, "deleted_at": None, "status": "published", **_schedule_filter()},
-            {"_id": 0},
-        )
+    """Get single news article (by id or seo_slug)."""
+    news = await cms_public.get_news(news_id)
     if not news:
         raise NotFoundError("Artikel tidak ditemukan atau belum published")
     return ok_envelope(_ser(news))
@@ -215,18 +131,7 @@ async def get_menu_items(
     available: Optional[bool] = Query(None),
 ):
     """Get menu items."""
-    db = get_db()
-    query = {"deleted_at": None, "status": status, **_schedule_filter()}
-    if brand_id:
-        query["brand_id"] = brand_id
-    if category:
-        query["category"] = category
-    if available is not None:
-        query["available"] = available
-    menu_items = await db.public_menu_items.find(query, {"_id": 0}).sort(
-        [("brand_name", 1), ("category", 1), ("name", 1)]
-    ).to_list(length=500)
-    return ok_envelope(menu_items)
+    return ok_envelope(await cms_public.list_menu_items(brand_id, category, status, available))
 
 
 # ─── Instagram Posts (public) ─────────────────────────────────────────────────
@@ -236,23 +141,14 @@ async def get_brand_instagram(
     limit: int = Query(12, ge=1, le=50),
 ):
     """Get Instagram posts for a brand (by brand id OR code)."""
-    db = get_db()
-    # Try by id first, then by code
-    query = {"$or": [{"brand_id": brand_id}, {"brand_code": brand_id}], "active": True}
-    posts = await db.brand_instagram_posts.find(query, {"_id": 0}).sort(
-        [("is_pinned", -1), ("posted_at", -1)]
-    ).limit(limit).to_list(length=limit)
+    posts = await cms_instagram.list_public_brand_posts(brand_id, limit)
     return ok_envelope([_ser(p) for p in posts])
 
 
 @router.get("/instagram/all")
 async def get_all_instagram(limit: int = Query(24, ge=1, le=100)):
     """Get latest IG posts across all brands (for home feed)."""
-    db = get_db()
-    posts = await db.brand_instagram_posts.find(
-        {"active": True}, {"_id": 0}
-    ).sort([("is_pinned", -1), ("posted_at", -1)]).limit(limit).to_list(length=limit)
-    return ok_envelope([_ser(p) for p in posts])
+    return ok_envelope([_ser(p) for p in await cms_instagram.list_public_posts(limit)])
 
 
 @router.get("/jobs")
@@ -262,14 +158,7 @@ async def get_public_jobs(
     limit: int = Query(100, ge=1, le=500),
 ):
     """Get active job listings (public, no auth required)."""
-    db = get_db()
-    query: dict = {"is_active": True}
-    if department and department != "All":
-        query["department"] = department
-    if job_type:
-        query["job_type"] = job_type
-    cursor = db.job_listings.find(query, {"_id": 0}).sort("created_at", -1).limit(limit)
-    jobs = await cursor.to_list(length=limit)
+    jobs = await job_listing_service.list_active_listings(department=department, job_type=job_type, limit=limit)
     # Serialize datetime fields
     result = []
     for j in jobs:
@@ -287,7 +176,7 @@ async def apply_for_job(payload: PublicJobApplicationIn):
     P0-14 / R3-14: skema daftar-putih — `cv_url`/`status` dari publik diabaikan, email divalidasi, operator → 422.
     """
     from services import job_application_service
-    
+
     try:
         application = await job_application_service.create_application(payload.model_dump())
         return ok_envelope({
@@ -297,4 +186,3 @@ async def apply_for_job(payload: PublicJobApplicationIn):
     except ValueError as e:
         from core.exceptions import ValidationError
         raise ValidationError(str(e))
-

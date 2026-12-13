@@ -78,6 +78,7 @@ def _bytes(docs):
 
 # ── round-trip ────────────────────────────────────────────────────────────────────────────────────────────────────
 def test_roundtrip_preserves_types_ids_and_consumer_queries(mdb, tmp_path):
+    from models.cms_in import CmsPageIn   # P3 / G9: body route = model (dulu dict)
     from routers._cms_advanced.pages import create_page
     from services._scheduler.jobs import job_cms_schedule_publish
 
@@ -87,8 +88,8 @@ def test_roundtrip_preserves_types_ids_and_consumer_queries(mdb, tmp_path):
 
     async def go():
         # produsen asli: halaman CMS terjadwal (publish_at disimpan sebagai datetime)
-        await create_page(payload={"title": "Promo", "slug": "promo", "status": "draft", "publish_at": _iso(past),
-                                   "blocks": [{"type": "hero", "props": {"title": "Hai"}}]}, user={"email": "cms@test"})
+        await create_page(payload=CmsPageIn(title="Promo", slug="promo", status="draft", publish_at=_iso(past),
+                                            blocks=[{"type": "hero", "props": {"title": "Hai"}}]), user={"email": "cms@test"})
         await mdb.journal_entries.insert_one(_exotic())
         before = {c: await _docs(mdb, c) for c in ("custom_pages", "journal_entries")}
         manifest = await bs.create_backup(db, archive)
@@ -128,6 +129,7 @@ def test_roundtrip_preserves_types_ids_and_consumer_queries(mdb, tmp_path):
 
 def test_json_export_import_turns_datetime_into_text(mdb, app):
     """Dokumentasi alasan perubahan: jalur JSON (ekspor → impor) mengubah tipe & `_id` — tidak layak jadi backup."""
+    from models.cms_in import CmsPageIn
     from routers._cms_advanced.pages import create_page
     from services._scheduler.jobs import job_cms_schedule_publish
 
@@ -135,7 +137,7 @@ def test_json_export_import_turns_datetime_into_text(mdb, app):
 
     async def go():
         headers = await _admin(mdb)
-        await create_page(payload={"title": "Promo", "slug": "promo", "status": "draft", "publish_at": _iso(past)},
+        await create_page(payload=CmsPageIn(title="Promo", slug="promo", status="draft", publish_at=_iso(past)),
                           user={"email": "cms@test"})
         original = await mdb.custom_pages.find_one({"slug": "promo"})
         async with _client(app) as c:

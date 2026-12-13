@@ -1,20 +1,21 @@
-"""Media library: list / upload / bulk-upload / update / delete."""
-import re
+"""Media library: list / upload / bulk-upload / update / delete.
+
+Berkas & varian WebP disimpan di object storage di sini; metadata lewat `services/cms/media.py` (P3 / G8).
+"""
 import asyncio
 import io
 import uuid
-from pathlib import Path
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
-from fastapi.responses import JSONResponse
 
-from core.db import get_db
-from core.exceptions import ok_envelope, NotFoundError, ValidationError
+from core.exceptions import ok_envelope, ValidationError
 from core.security import require_perm
+from models.cms_in import CmsMediaUpdateIn
+from services.cms import media as cms_media
 
 from routers._cms_advanced._common import (
-    ALLOWED_TYPES, MAX_SIZE_BYTES, NOW,
+    ALLOWED_TYPES, MAX_SIZE_BYTES,
     _serialize_doc,
 )
 
@@ -58,19 +59,7 @@ async def list_media(
     user: dict = Depends(require_perm("admin", "cms")),
 ):
     """List media library items."""
-    db = get_db()
-    query = {"deleted_at": None}
-    if search:
-        query["$or"] = [
-            {"title": {"$regex": re.escape(search), "$options": "i"}},
-            {"alt_text": {"$regex": re.escape(search), "$options": "i"}},
-            {"original_filename": {"$regex": re.escape(search), "$options": "i"}},
-        ]
-    if tag:
-        query["tags"] = {"$in": [tag]}
-    skip = (page - 1) * page_size
-    total = await db.media_library.count_documents(query)
-    items = await db.media_library.find(query, {"_id": 0}).sort("created_at", -1).skip(skip).limit(page_size).to_list(length=page_size)
+    items, total = await cms_media.list_media(search, tag, page, page_size)
     return ok_envelope({"items": [_serialize_doc(i) for i in items], "total": total, "page": page, "page_size": page_size})
 
 
@@ -94,33 +83,12 @@ async def upload_media(
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to save file: {str(e)}")
     variants = await _store_variants(content, stem)
-
-    now = NOW()
-    media_id = str(uuid.uuid4())
-    doc = {
-        "id": media_id,
-        "filename": unique_filename,
-        "original_filename": file.filename,
-        "url": stored_url,
-        "url_thumbnail": variants.get("thumbnail", {}).get("url"),
-        "url_medium": variants.get("medium", {}).get("url"),
-        "width": variants.get("original", {}).get("width"),
-        "height": variants.get("original", {}).get("height"),
-        "variants": variants,
-        "alt_text": Path(file.filename).stem,
-        "title": Path(file.filename).stem,
-        "file_size": file_size,
-        "content_type": mime,
-        "tags": [],
-        "uploaded_by": user.get("email", "unknown"),
-        "created_at": now,
-        "deleted_at": None,
-    }
-    db = get_db()
-    await db.media_library.insert_one(doc)
+    doc = await cms_media.record_upload(filename=unique_filename, original_filename=file.filename, url=stored_url,
+                                        variants=variants, file_size=file_size, content_type=mime,
+                                        uploaded_by=user.get("email", "unknown"))
 
     return ok_envelope({
-        "id": media_id,
+        "id": doc["id"],
         "url": doc["url"],
         "url_thumbnail": doc["url_thumbnail"],
         "url_medium": doc["url_medium"],
@@ -152,40 +120,21 @@ async def upload_media_bulk(
         stored_url = await store_public(content, folder="media", ext=ext,
                                         content_type=mime, original_filename=file.filename, name=stem)
         variants = await _store_variants(content, stem)
-        now = NOW()
-        media_id = str(uuid.uuid4())
-        doc = {
-            "id": media_id, "filename": fname, "original_filename": file.filename,
-            "url": stored_url,
-            "url_thumbnail": variants.get("thumbnail", {}).get("url"),
-            "url_medium": variants.get("medium", {}).get("url"),
-            "variants": variants,
-            "alt_text": Path(file.filename).stem, "title": Path(file.filename).stem,
-            "file_size": len(content), "content_type": mime,
-            "tags": [], "uploaded_by": user.get("email", "unknown"),
-            "created_at": now, "deleted_at": None,
-        }
-        db = get_db()
-        await db.media_library.insert_one(doc)
-        results.append({"id": media_id, "filename": fname, "original_filename": file.filename, "url": doc["url"]})
+        doc = await cms_media.record_upload(filename=fname, original_filename=file.filename, url=stored_url,
+                                            variants=variants, file_size=len(content), content_type=mime,
+                                            uploaded_by=user.get("email", "unknown"), with_dimensions=False)
+        results.append({"id": doc["id"], "filename": fname, "original_filename": file.filename, "url": doc["url"]})
     return ok_envelope({"uploaded": len([r for r in results if "error" not in r]), "results": results})
 
 
 @router.put("/media/{media_id}")
 async def update_media_metadata(
     media_id: str,
-    payload: dict,
+    payload: CmsMediaUpdateIn,
     user: dict = Depends(require_perm("admin", "cms")),
 ):
-    """Update media metadata."""
-    db = get_db()
-    item = await db.media_library.find_one({"id": media_id, "deleted_at": None})
-    if not item:
-        raise NotFoundError("Media tidak ditemukan")
-    allowed = {"title", "alt_text", "tags"}
-    update_data = {k: v for k, v in payload.items() if k in allowed}
-    if update_data:
-        await db.media_library.update_one({"id": media_id}, {"$set": update_data})
+    """Update media metadata (judul/alt/tag saja; G9: body model ketat)."""
+    await cms_media.update_metadata(media_id, payload.model_dump(exclude_unset=True))
     return ok_envelope({"message": "Media updated"})
 
 
@@ -195,9 +144,5 @@ async def delete_media(
     user: dict = Depends(require_perm("admin", "cms")),
 ):
     """Soft delete media library item."""
-    db = get_db()
-    item = await db.media_library.find_one({"id": media_id, "deleted_at": None})
-    if not item:
-        raise NotFoundError("Media tidak ditemukan")
-    await db.media_library.update_one({"id": media_id}, {"$set": {"deleted_at": NOW()}})
+    await cms_media.delete_media(media_id)
     return ok_envelope({"message": "Media deleted"})
