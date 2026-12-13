@@ -29,6 +29,7 @@ dalam folder upload (UPLOAD_DIR disajikan lewat HTTP di /uploads).
 from __future__ import annotations
 
 import asyncio
+import functools
 import io
 import json
 import logging
@@ -51,6 +52,7 @@ from bson.son import SON
 
 from core import collections as registry
 from core.config import settings
+from core.money_guard import money_guard_bypass
 
 logger = logging.getLogger("aurora.backup")
 
@@ -100,6 +102,18 @@ class BackupConfigError(BackupError):
 
 
 _restore_lock = asyncio.Lock()
+
+
+def _raw_money(reason: str):
+    """Backup & pulih = salinan LOSSLESS dokumen apa adanya (ADR-0010): koleksi uang dibaca tanpa hidrasi dari `_sen`
+    dan ditulis tanpa penjaga cermin ↔ sen (F8 bertahap, ADR-0015) — di operasi ini saja, dicatat di log."""
+    def deco(fn):
+        @functools.wraps(fn)
+        async def wrapper(*a, **k):
+            with money_guard_bypass(reason):
+                return await fn(*a, **k)
+        return wrapper
+    return deco
 
 
 # ── Folder ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -243,6 +257,7 @@ async def _dump_collection(db, name: str, path: Path) -> int:
     return count
 
 
+@_raw_money("backup BSON: dokumen apa adanya")
 async def create_backup(db, dest_path, collections: Iterable[str] | None = None) -> dict:
     """Tulis arsip .tar.gz bertata letak mongodump ke `dest_path`. → manifest (dict).
 
@@ -571,6 +586,7 @@ async def _restore_collection(db, tar, member, coll: str) -> tuple[int, str | No
     return inserted, err
 
 
+@_raw_money("pulihkan backup BSON: dokumen apa adanya")
 async def restore_backup(db, archive_path, *, pre_backup_dir, keep: int = PRE_RESTORE_KEEP) -> dict:
     """Pulihkan arsip (mode replace per koleksi). → {restored, expected, skipped, pre_backup, errors, …}."""
     if _restore_lock.locked():
@@ -652,6 +668,7 @@ def is_scratch_db_name(name: str, live: str) -> bool:
     return name == base + DRILL_SUFFIX or bool(re.fullmatch(re.escape(base) + r"_r\d{12}", name))
 
 
+@_raw_money("pulihkan backup BSON ke database baru: dokumen apa adanya")
 async def restore_to_new_database(target_db, archive_path) -> dict:
     """Pulihkan arsip aplikasi (.tar.gz) ke database `target_db` yang masih KOSONG (bukan database aktif).
 

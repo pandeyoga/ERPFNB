@@ -19,6 +19,7 @@ load_dotenv(ROOT_DIR / ".env")
 from core.config import cors_origins  # noqa: E402
 from core.db import close_db, init_db  # noqa: E402
 from core.exceptions import AuroraException, error_envelope  # noqa: E402
+from core.money_guard import MoneyMirrorError  # noqa: E402
 from core.logging_config import configure_logging, get_db_sink  # noqa: E402
 from core.middleware import (RateLimitMiddleware, RequestIDMiddleware, SecurityHeadersMiddleware,  # noqa: E402
                              SelectiveGZipMiddleware)
@@ -146,6 +147,10 @@ async def lifespan(_: FastAPI):
     # try/except: nilai tak terbaca / Σ sen ≠ cermin / JE tak seimbang → server tidak start (fail-closed).
     from services._money.migrate import migrate_all as _money_sen
     await _money_sen()
+    # F8 bertahap (ADR-0015): validator `$jsonSchema` *_sen = int/long SETELAH backfill (env MONEY_SEN_VALIDATOR
+    # error|warn|off). Galat per koleksi dicatat, tidak menghentikan startup (penjaga aplikasi core/money_guard tetap aktif).
+    from services._money.validator import ensure_validators as _money_validators
+    await _money_validators()
 
     from services.ai.agent import executor as _ai_executor
     _ai_executor.set_app(app)  # agen menjalankan aksi lewat API ini sendiri (in-process)
@@ -315,6 +320,16 @@ async def value_error_handler(_, exc: ValueError):
 async def duplicate_key_handler(_, exc: DuplicateKeyError):
     return JSONResponse(status_code=409, content=error_envelope(
         "CONFLICT", "Data yang sama sudah diproses (duplikat). Muat ulang lalu coba lagi."))
+
+
+# F8 bertahap (ADR-0015): tulisan yang melanggar pasangan cermin ↔ `_sen` di koleksi uang = bug kode penulis (bukan
+# input pengguna) → 500 dengan kode khusus; rincian field sudah dicatat `aurora.money_guard` (log error).
+@app.exception_handler(MoneyMirrorError)
+async def money_mirror_handler(_, exc: MoneyMirrorError):
+    logger.error("MONEY_MIRROR_VIOLATION ditolak: %s", exc)
+    return JSONResponse(status_code=500, content=error_envelope(
+        MoneyMirrorError.code, "Kesalahan internal: nilai uang tidak konsisten (cermin rupiah ≠ sen) — operasi "
+        "dihentikan. Laporkan ke admin."))
 
 
 # Routers

@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from core.exceptions import ConflictError, NotFoundError, ValidationError
-from core.money import HALF_UP, MoneyError, cents_to_float, dual, inc_pipeline, read_cents, to_cents
+from core.money import HALF_UP, SEN_PER_RUPIAH, MoneyError, cents_to_float, dual, inc_pipeline, read_cents, to_cents
 
 # P1-17 (three-way match): AP GR dengan selisih harga invoice vs PO di luar toleransi belum boleh dibayar
 MATCH_BLOCKED = ("variance",)
@@ -63,9 +63,13 @@ async def _round_cas(db, coll: str, flt: dict, field: str) -> None:
 async def refresh_gr_payment_status(db, gr_id: str, *, now: str) -> None:
     """`payment_status` GR = f(paid_amount + credited_amount, grand_total) TERKINI, lewat update bersyarat (P1-7 / L-32).
     Satu aturan untuk pembayaran, pembatalan pembayaran, dan nota debit (dulu tiga salinan, masing-masing men-`$set`
-    angka dari snapshot sendiri → lost update saat paralel)."""
+    angka dari snapshot sendiri → lost update saat paralel).
+
+    P4 / G19 (ADR-0015): `grand_total` dibaca dari `grand_total_sen` (rupiah = sen / 100 — ekspresi yang sama dengan
+    cermin `money.inc_pipeline`), bukan cermin tersimpan; `paid_amount`/`credited_amount` GR belum di MONEY_SPEC."""
     settled = {"$add": [{"$ifNull": ["$paid_amount", 0]}, {"$ifNull": ["$credited_amount", 0]}]}
-    due = {"$subtract": [{"$ifNull": ["$grand_total", 0]}, 0.01]}
+    grand_total = {"$divide": [{"$ifNull": ["$grand_total_sen", 0]}, SEN_PER_RUPIAH]}
+    due = {"$subtract": [grand_total, 0.01]}
     await db.goods_receipts.update_one(
         {"id": gr_id, "paid_amount": {"$lt": 0}}, {"$set": {"paid_amount": 0.0}})
     await db.goods_receipts.update_one(

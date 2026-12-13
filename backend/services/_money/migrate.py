@@ -36,7 +36,8 @@ from typing import Any, Optional
 from pymongo import UpdateOne
 
 from core.db import get_db
-from core.money import MoneyError, legacy_to_cents, sen_field
+from core.money import MoneyError, cents_to_float, legacy_to_cents, sen_field
+from core.money_guard import money_guard_bypass
 from services._money.spec import MARK, MONEY_SPEC, CollSpec
 
 logger = logging.getLogger("aurora.money_migrate")
@@ -146,6 +147,18 @@ def with_sen(doc: dict, spec: CollSpec, base: Optional[dict] = None) -> dict:
         upd, _vals = converted({**(base or {}), **clean}, spec)
     except _Unreadable as e:
         raise MoneyError(e.path) from None
+    # F8 bertahap (ADR-0015): cermin rupiah diturunkan dari sen yang baru dihitung (nilai > 2 desimal di berkas →
+    # dibulatkan HALF_UP sekali, sama dengan sen) — lolos penjaga tulis `core.money_guard` tanpa bypass.
+    for f in spec.scalars:
+        if upd.get(sen_field(f)) is not None:
+            upd[f] = cents_to_float(upd[sen_field(f)])
+    for arr, fs in spec.arrays.items():
+        head, *rest = arr.split(".")
+        if isinstance(upd.get(head), list):
+            for row in _leaf_rows(upd[head], rest, arr):
+                for f in fs:
+                    if isinstance(row.get(sen_field(f)), int):
+                        row[f] = cents_to_float(row[sen_field(f)])
     return {**clean, **upd, MARK: spec.version}
 
 
@@ -186,6 +199,12 @@ def _cas_filter(doc: dict, spec: CollSpec, *, repair: bool) -> dict:
 
 
 async def backfill(coll: str, spec: CollSpec, *, repair: bool = False) -> dict:
+    """Mesin migrasi membaca cermin lama apa adanya dan menulis `*_sen` saja → akses mentah (ADR-0015)."""
+    with money_guard_bypass(f"migrasi money_sen.{coll}{' (repair)' if repair else ''}: baca cermin lama, tulis *_sen"):
+        return await _backfill(coll, spec, repair=repair)
+
+
+async def _backfill(coll: str, spec: CollSpec, *, repair: bool = False) -> dict:
     db = get_db()[coll]
     proj = {"_id": 1, "id": 1, MARK: 1, **{f: 1 for f in spec.scalars}, **{a: 1 for a in _heads(spec)},
             **{sen_field(f): 1 for f in spec.scalars}}
@@ -221,7 +240,7 @@ async def backfill(coll: str, spec: CollSpec, *, repair: bool = False) -> dict:
                 retry += len(ops) - res.matched_count      # dokumen berubah sejak dibaca → putaran berikut
         if not retry:
             break
-    report = await verify(coll, spec)
+    report = await _verify(coll, spec)
     report.update({"changed": changed, "repair": repair})
     if unreadable:
         report["unreadable"] = len(unreadable)
@@ -236,7 +255,13 @@ async def backfill(coll: str, spec: CollSpec, *, repair: bool = False) -> dict:
 
 
 async def verify(coll: str, spec: CollSpec) -> dict:
-    """Cek akhir: tanda versi, Σ cermin (sen) = Σ `*_sen` per field & per dokumen, JE seimbang dalam sen."""
+    """Cek akhir: tanda versi, Σ cermin (sen) = Σ `*_sen` per field & per dokumen, JE seimbang dalam sen. Cermin
+    TERSIMPAN dibaca mentah (tanpa hidrasi dari sen — ADR-0015), kalau tidak selisih tak pernah terlihat."""
+    with money_guard_bypass(f"verifikasi money_sen.{coll}: banding cermin tersimpan vs *_sen"):
+        return await _verify(coll, spec)
+
+
+async def _verify(coll: str, spec: CollSpec) -> dict:
     db = get_db()[coll]
     accepted = {x.strip() for x in os.environ.get("MONEY_SEN_ACCEPT_UNBALANCED_JE", "").split(",") if x.strip()}
     legacy_sum: dict[str, int] = {p: 0 for p in spec.fields()}
@@ -296,8 +321,10 @@ async def mirror_report() -> dict[str, dict]:
     (penulis yang tidak menulis sen), `*_sen` ≠ cermin, JE tak seimbang dalam sen (toleransi 0) + contoh id. {} per
     koleksi = cocok."""
     out: dict[str, dict] = {}
-    for coll, spec in MONEY_SPEC.items():
-        r = await verify(coll, spec)
+    with money_guard_bypass("invarian money_mirror: banding cermin tersimpan vs *_sen semua koleksi MONEY_SPEC"):
+        for coll, spec in MONEY_SPEC.items():
+            out[coll] = await _verify(coll, spec)
+    for coll, r in list(out.items()):
         bad = {k: r[k] for k in ("unmarked", "mismatch", "unbalanced") if r.get(k)}
         if bad:
             bad["ids"] = (r.get("unmarked_ids") or r.get("mismatch_ids") or r.get("unbalanced_ids") or [])[:5]
@@ -308,6 +335,11 @@ async def mirror_report() -> dict[str, dict]:
 async def preview() -> dict[str, dict]:
     """Uji kering SEBELUM rilis (tanpa menulis): dokumen yang akan membuat migrasi gagal — nilai tak terbaca, JE tak
     seimbang dalam sen (di luar `MONEY_SEN_ACCEPT_UNBALANCED_JE`). `python -m services._money.migrate --check`."""
+    with money_guard_bypass("uji kering money_sen --check: baca cermin lama apa adanya"):
+        return await _preview()
+
+
+async def _preview() -> dict[str, dict]:
     accepted = {x.strip() for x in os.environ.get("MONEY_SEN_ACCEPT_UNBALANCED_JE", "").split(",") if x.strip()}
     out: dict[str, dict] = {}
     for coll, spec in MONEY_SPEC.items():

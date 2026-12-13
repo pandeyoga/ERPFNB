@@ -245,7 +245,12 @@ DATASETS: dict[str, Dataset] = {d.id: d for d in [
         "outlet_id": _o(), "status": F("status"), "pax": F("pax", "num", "Jumlah tamu"),
         "deposit_amount": F("deposit_amount", "money", "DP"), "occasion": F("occasion", label="Acara"),
         "customer_name": F("customer_name", label="Nama tamu"),
-    }, "", "reservation_date", "outlet_id"),
+        "deposit_status": F("deposit_status", label="Status DP (none/pending/paid/applied/refund_pending/refunded/"
+                                                    "forfeited)"),
+        "dp_refund_amount": F("dp_refund_amount", "money", "DP dikembalikan"),
+        "dp_retained_amount": F("dp_retained_amount", "money", "DP ditahan (biaya pembatalan)"),
+    }, "DP refunded tanpa dp_refund_amount = data sebelum pengembalian sebagian: dikembalikan penuh (= deposit_amount).",
+        "reservation_date", "outlet_id"),
     Dataset("employees", "Karyawan", "employees", HR_PERMS, {
         "code": F("code", label="NIK"), "full_name": F("full_name", label="Nama"), "position": F("position", label="Jabatan"),
         "outlet_id": _o(), "brand_id": _b(), "status": F("status"), "join_date": F("join_date", "date", "Tanggal masuk"),

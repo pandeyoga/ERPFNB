@@ -1,5 +1,5 @@
 {
-  "_catatan": "Ratchet audit data (T2). Angka hanya boleh turun. Perbarui: python3 scripts/audit_data/gates.py --update-baseline. G5–G15 dari P1-18 (baseline awal 2026-12-12); G11/G12 memakai core/money_routes.py bila ada (perubahan sumber = perbarui baseline sekali). G16–G18 dari P3 (ADR-0012 integer sen; G17/G18 berlaku per koleksi di services/_money/spec.py MONEY_SPEC).",
+  "_catatan": "Ratchet audit data (T2). Angka hanya boleh turun. Perbarui: python3 scripts/audit_data/gates.py --update-baseline. G5–G15 dari P1-18 (baseline awal 2026-12-12); G11/G12 memakai core/money_routes.py bila ada (perubahan sumber = perbarui baseline sekali). G16–G18 dari P3 (ADR-0012 integer sen; G17/G18 berlaku per koleksi di services/_money/spec.py MONEY_SPEC). G19 dari P4 (ADR-0015 F8 bertahap; baseline awal = situs domain yang belum pindah ke _sen).",
   "metrics": {
     "G1": 0,
     "G2": 0,
@@ -18,7 +18,8 @@
     "G15": 0,
     "G16": 0,
     "G17": 0,
-    "G18": 0
+    "G18": 0,
+    "G19": 0
   },
   "deskripsi": {
     "G1": "transisi status tanpa CAS",
@@ -38,6 +39,7 @@
     "G15": "CLAUDE.md: path tidak ada / aturan data inti hilang",
     "G16": "aritmetika float (float/round 2) pada field uang",
     "G17": "tulis-ganda rupiah/_sen tidak lengkap di koleksi sen",
-    "G18": "$sum/perbandingan rupiah lama di koleksi sen + konversi sen manual"
+    "G18": "$sum/perbandingan rupiah lama di koleksi sen + konversi sen manual",
+    "G19": "filter/sort/proyeksi/referensi aggregate pada cermin rupiah koleksi sen (baca dari _sen)"
   }
 }

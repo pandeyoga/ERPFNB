@@ -95,7 +95,12 @@ async def finance_deposit_summary(
     period: Optional[str] = None,
     outlet_id: Optional[str] = None,
 ) -> dict:
-    """Deposit summary for Finance Portal."""
+    """Deposit summary for Finance Portal.
+
+    `totals`/`by_outlet` per status DP (rupiah). P4 (pengembalian sebagian): `refunded` = nominal yang BENAR-BENAR
+    dikembalikan (`dp_refund_amount`; DP refunded lama tanpa field = DP penuh); kunci baru `retained` = porsi DP yang
+    ditahan sebagai biaya pembatalan (pendapatan lain). `total_amount` = Σ DP semua status (refunded + retained = DP
+    yang dikembalikan); `liability_outstanding` tetap DP paid + refund_pending (DP refunded selesai, bukan kewajiban)."""
     db = get_db()
     q: dict = {"deleted_at": None}
     if isinstance(outlet_id, list):  # outlet scope list from the router (SEC: POS-07)
@@ -116,25 +121,31 @@ async def finance_deposit_summary(
             "count": {"$sum": 1},
             # P3/F6 (ADR-0012): Σ integer sen (dulu Σ float rupiah), dikonversi ke rupiah sekali di bawah
             "total_deposit": {"$sum": {"$ifNull": ["$deposit_amount_sen", 0]}},
+            # P4: nominal benar-benar dikembalikan (DP refunded lama tanpa field = DP penuh) & porsi ditahan
+            "total_refund": {"$sum": {"$ifNull": ["$dp_refund_amount_sen", {"$ifNull": ["$deposit_amount_sen", 0]}]}},
+            "total_retained": {"$sum": {"$ifNull": ["$dp_retained_amount_sen", 0]}},
         }},
     ]
     rows = await db.reservations.aggregate(pipeline).to_list(100)
 
-    totals_sen = dict.fromkeys(("paid", "pending", "applied", "refund_pending", "refunded", "forfeited", "none"), 0)
+    totals_sen = dict.fromkeys(("paid", "pending", "applied", "refund_pending", "refunded", "forfeited", "none",
+                                "retained"), 0)
     by_outlet: dict[str, dict] = {}
     outlet_sen: dict[str, dict] = {}
     outlet_ids = set()
     for r in rows:
         oid = r["_id"]["outlet_id"]
         ds = r["_id"]["deposit_status"]
-        amt = r["total_deposit"]
-        totals_sen[ds] = totals_sen.get(ds, 0) + amt
+        amt = r["total_refund"] if ds == "refunded" else r["total_deposit"]
+        parts = {ds: amt, "retained": r["total_retained"]} if ds == "refunded" else {ds: amt}
         outlet_ids.add(oid)
         if oid not in by_outlet:
             by_outlet[oid] = {"outlet_id": oid, "outlet_name": oid, "paid": 0, "pending": 0, "applied": 0,
-                              "refund_pending": 0, "refunded": 0, "forfeited": 0, "count": 0}
-        outlet_sen.setdefault(oid, {})[ds] = outlet_sen.get(oid, {}).get(ds, 0) + amt
-        by_outlet[oid][ds] = cents_to_float(outlet_sen[oid][ds])
+                              "refund_pending": 0, "refunded": 0, "forfeited": 0, "retained": 0, "count": 0}
+        for key, val in parts.items():
+            totals_sen[key] = totals_sen.get(key, 0) + val
+            outlet_sen.setdefault(oid, {})[key] = outlet_sen.get(oid, {}).get(key, 0) + val
+            by_outlet[oid][key] = cents_to_float(outlet_sen[oid][key])
         by_outlet[oid]["count"] += r["count"]
     totals = {k: cents_to_float(v) for k, v in totals_sen.items()}
 
