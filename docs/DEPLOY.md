@@ -429,6 +429,25 @@ lb_fund_ledger, outlet_budgets, budget_increase_requests}`. Poin loyalty bukan u
 - **Tambahan budget toko** — persetujuan yang bersamaan semuanya masuk persis (`$inc` sen atomik). Dokumen yang belum
   termigrasi ditolak (404/409), tidak dianggap 0 — artinya migrasi boot harus sukses dulu.
 
+## 4j. Update P3 — uang integer sen F3: kas/bank, kas kecil & penjualan harian (Desember 2026)
+
+Langkah sama dengan §4h (backup BSON, `migrate --check`, boot gagal-tertutup, `MONEY_SEN_REPAIR=1` setelah rollback).
+Koleksi yang dimigrasi saat boot: `money_sen.{daily_sales, sales_transactions, sales_lines, cash_accounts, cash_vouchers,
+fund_transfers, petty_cash_balances, petty_cash_transactions, bank_recon_sessions, bank_recon_row_claims,
+daily_close_records, urgent_purchases}`.
+
+- **Nominal teks lama di Daily Sales** (`revenue_buckets`/`payment_breakdown`): angka berbentuk teks (`"250000"`)
+  dikonversi dan kini ikut basis insentif/service charge (dulu diam-diam 0). Teks bukan angka (`"Rp 250.000"`)
+  **menghentikan start** dengan daftar id dokumennya — betulkan nilainya, lalu start ulang. `migrate --check` menunjukkannya
+  lebih dulu.
+- **Daily Sales submit** — total pembayaran wajib sama persis dengan grand total (dulu toleransi Rp 1). Pecahan > 2
+  desimal dari form lama dibulatkan HALF_UP per baris.
+- **Kas kecil & voucher kas** — cek saldo dan reimburse persis per sen (dulu toleransi Rp 0,5–1). Saldo yang belum
+  termigrasi → 409, tidak dianggap 0.
+- **Rekening kas** — saldo tidak bisa diubah lewat edit rekening (hanya lewat transaksi). Body dengan field asing → 422.
+- **Rekonsiliasi bank AI** — satu baris mutasi tidak bisa diterapkan dua sesi rekon (AI atau manual) → 409
+  `RECON_ROW_USED`.
+
 ## 5. Backup
 
 `install.sh` memasang backup harian `fnb-erp-backup` (cron 02:30, log `/var/log/fnb-erp-backup.log`) ke
