@@ -7,55 +7,31 @@ Processes incoming Telegram updates. Currently supports:
 """
 import hmac
 import logging
-from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Body, Header
-from pymongo.errors import DuplicateKeyError
+from fastapi import APIRouter, Header
 
 from core.exceptions import ForbiddenError, ok_envelope
-from core.db import get_db
 from core.runtime_config import get_setting
 from core.security import load_active_user
+from models.analytics_in import TelegramUpdateIn
 from services import telegram_service, owner_digest_service
 
 logger = logging.getLogger("aurora.telegram.webhook")
 
 router = APIRouter(prefix="/api/telegram", tags=["telegram"])
 
-# S-18 / R3-12: `/digest` manual per langganan dibatasi (agregasi berat; dulu bisa dipicu tanpa batas).
-DIGEST_COOLDOWN_MIN = 10
-
-
-async def _first_delivery(update_id) -> bool:
-    """S-18 / E-70: Telegram mengirim ulang update yang sama (retry) — proses tiap `update_id` sekali saja."""
-    if not isinstance(update_id, int):
-        return True
-    try:
-        await get_db().telegram_webhook_updates.insert_one(
-            {"update_id": update_id, "created_at": datetime.now(timezone.utc).isoformat()})
-        return True
-    except DuplicateKeyError:
-        return False
-
-
-async def _claim_digest_slot(sub_id: str) -> bool:
-    """Klaim atomik jatah `/digest` manual (1× per DIGEST_COOLDOWN_MIN menit per langganan)."""
-    now = datetime.now(timezone.utc)
-    cutoff = (now - timedelta(minutes=DIGEST_COOLDOWN_MIN)).isoformat()
-    res = await get_db().digest_subscriptions.update_one(
-        {"id": sub_id, "$or": [{"last_manual_digest_at": None}, {"last_manual_digest_at": {"$lte": cutoff}}]},
-        {"$set": {"last_manual_digest_at": now.isoformat()}})
-    return bool(res.modified_count)
-
 
 @router.post("/webhook")
-async def webhook(payload: dict = Body(...),
+async def webhook(payload: TelegramUpdateIn,
                    x_telegram_bot_api_secret_token: str | None = Header(None)):
     """Telegram webhook endpoint.
 
     S-12 / R3-12 (audit data 2026-12-12): rahasia webhook WAJIB. Tanpa `TELEGRAM_WEBHOOK_SECRET` (Admin → Integrations
     atau env) semua update ditolak 403 — dulu opsional, sehingga siapa pun bisa memicu `/digest`. Rahasia didaftarkan
     ke Telegram oleh `telegram_service.set_webhook` (parameter `secret_token`).
+
+    Body = Update Telegram (bentuk milik provider): hanya field yang dipakai dideklarasikan (`TelegramUpdateIn`,
+    field lain dibuang). Ulangan `update_id` diproses sekali (`telegram_service.first_delivery`).
     """
     expected = (await get_setting("TELEGRAM_WEBHOOK_SECRET") or "").strip()
     if not expected:
@@ -64,9 +40,9 @@ async def webhook(payload: dict = Body(...),
     if not hmac.compare_digest(str(x_telegram_bot_api_secret_token or ""), expected):  # SEC-14
         logger.warning("telegram webhook rejected: bad secret token")
         raise ForbiddenError("Token webhook Telegram salah")
-    if not await _first_delivery(payload.get("update_id")):
+    if not await telegram_service.first_delivery(payload.update_id):
         return ok_envelope({"duplicate": True})
-    parsed = telegram_service.parse_webhook_update(payload)
+    parsed = telegram_service.parse_webhook_update(payload.as_update())
     if not parsed:
         return ok_envelope({"ignored": True})
     chat_id = parsed["chat_id"]
@@ -92,12 +68,7 @@ async def webhook(payload: dict = Body(...),
         )
         await telegram_service.send_message(chat_id, msg)
     elif cmd == "/digest":
-        # Look up subscription by target chat_id
-        db = get_db()
-        sub = await db.digest_subscriptions.find_one({
-            "channel": "telegram", "target": str(chat_id),
-            "enabled": True, "deleted_at": None,
-        })
+        sub = await owner_digest_service.find_telegram_subscription(chat_id)
         if not sub:
             await telegram_service.send_message(
                 chat_id,
@@ -108,11 +79,12 @@ async def webhook(payload: dict = Body(...),
             user = await load_active_user(sub.get("user_id"))
             perms = set((user or {}).get("permissions") or [])
             if user and ("*" in perms or "owner.digest.manage" in perms):
-                if await _claim_digest_slot(sub["id"]):
+                if await owner_digest_service.claim_manual_digest_slot(sub["id"]):
                     await owner_digest_service.send_digest_to_user(user)
                 else:
                     await telegram_service.send_message(
-                        chat_id, f"⏳ Digest baru saja dikirim. Coba lagi dalam {DIGEST_COOLDOWN_MIN} menit.")
+                        chat_id, "⏳ Digest baru saja dikirim. Coba lagi dalam "
+                                 f"{owner_digest_service.MANUAL_DIGEST_COOLDOWN_MIN} menit.")
             else:
                 await telegram_service.send_message(chat_id, "❌ Akun Anda tidak lagi punya akses digest. Hubungi admin.")
     else:

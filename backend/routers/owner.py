@@ -1,8 +1,9 @@
 """Phase 11C — /api/owner router (cockpit + digest subscriptions)."""
-from fastapi import APIRouter, Body, Depends
+from fastapi import APIRouter, Depends
 
-from core.exceptions import ok_envelope, ValidationError
+from core.exceptions import ok_envelope
 from core.security import require_group_scope, require_perm
+from models.analytics_in import DigestSubscriptionIn
 from services import owner_digest_service, cash_position_service, telegram_service, daily_briefing_service
 
 router = APIRouter(prefix="/api/owner", tags=["owner"])
@@ -56,17 +57,16 @@ async def list_subscriptions(user: dict = Depends(require_perm("owner.digest.man
 
 @router.post("/digest/subscriptions")
 async def upsert_subscription(
-    payload: dict = Body(...),
+    payload: DigestSubscriptionIn,
     user: dict = Depends(require_perm("owner.digest.manage")),
 ):
-    if "channel" not in payload or "target" not in payload:
-        raise ValidationError("channel & target wajib", field="payload")
+    """{channel: telegram|whatsapp|email|inapp, target, enabled?, schedule_cron?} — channel & target wajib (422)."""
     return ok_envelope(await owner_digest_service.upsert_subscription(
         user["id"],
-        channel=payload["channel"],
-        target=payload["target"],
-        enabled=bool(payload.get("enabled", True)),
-        schedule_cron=payload.get("schedule_cron", "0 6 * * *"),
+        channel=payload.channel,
+        target=payload.target,
+        enabled=bool(payload.enabled),
+        schedule_cron=payload.schedule_cron,
     ))
 
 

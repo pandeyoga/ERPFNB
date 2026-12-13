@@ -42,4 +42,8 @@ from services._anomaly import (  # noqa: F401
     triage_event,
     summary,
     export_to_csv,  # Phase 5C.3
+    last_scan_info,
+    list_assignees,
+    # Ambang per lingkup
+    upsert_threshold_rule,
 )

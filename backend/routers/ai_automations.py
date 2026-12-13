@@ -3,10 +3,11 @@
 Dibuat dari layar Monitor & Otomasi atau diusulkan Asisten AI (POST lewat persetujuan pengguna). Berjalan dengan izin
 pembuatnya; lihat services/ai/automations.py.
 """
-from fastapi import APIRouter, Body, Depends, Query
+from fastapi import APIRouter, Depends, Query
 
 from core.exceptions import ok_envelope
 from core.security import require_perm
+from models.ai_in import AutomationIn, InboxStatusIn, dump_set
 from services.ai import automations as auto
 
 router = APIRouter(prefix="/api/ai/automations", tags=["ai-automations"])
@@ -26,17 +27,18 @@ async def templates(user: dict = Depends(_AUTO)):
 
 
 @router.post("", summary="Buat monitor/otomasi")
-async def create_automation(payload: dict = Body(...), user: dict = Depends(_AUTO)):
+async def create_automation(payload: AutomationIn, user: dict = Depends(_AUTO)):
     """{name, kind: agen|kondisi, schedule: {freq: hourly|daily|weekly|monthly, time: "HH:MM", weekday?: 0=Senin, day?: 1-28},
     channels: ["app","whatsapp"], instruction? (agen), monitor?: bool (agen: kirim hanya bila ada temuan),
     condition? (kondisi): {template: sales_low|anomaly_new|opname_loss|purchases_high|petty_high | spec: <query_data>,
     op: < <= > >=, threshold, value_key?: "nilai"}}"""
-    return ok_envelope(await auto.create(payload, user))
+    return ok_envelope(await auto.create(dump_set(payload), user))
 
 
 @router.patch("/{automation_id}", summary="Ubah / aktifkan / nonaktifkan otomasi")
-async def update_automation(automation_id: str, payload: dict = Body(...), user: dict = Depends(_AUTO)):
-    return ok_envelope(await auto.update(automation_id, payload, user))
+async def update_automation(automation_id: str, payload: AutomationIn, user: dict = Depends(_AUTO)):
+    """Body seperti POST; hanya `{enabled}` = aktif/nonaktif. Field yang tidak dikirim tetap seperti semula."""
+    return ok_envelope(await auto.update(automation_id, dump_set(payload), user))
 
 
 @router.delete("/{automation_id}", summary="Hapus otomasi")
@@ -68,8 +70,8 @@ async def inbox_items(status: str = Query(None), user: dict = Depends(_USE)):
 
 
 @inbox_router.patch("/{item_id}", summary="Tandai item kotak masuk (baru | diproses | diabaikan)")
-async def inbox_status(item_id: str, payload: dict = Body(...), user: dict = Depends(_USE)):
-    return ok_envelope(await inbox.set_status(item_id, str(payload.get("status") or ""), user))
+async def inbox_status(item_id: str, payload: InboxStatusIn, user: dict = Depends(_USE)):
+    return ok_envelope(await inbox.set_status(item_id, payload.status or "", user))
 
 
 @inbox_router.post("/poll", summary="Periksa kotak masuk sekarang")

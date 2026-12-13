@@ -98,6 +98,7 @@ def test_pii_masking_in_tools(app_catalog, mockdb, monkeypatch):
 
 def test_retention_export_delete_feedback_quality(mockdb, monkeypatch):
     from routers import ai as ai_router
+    from models.ai_in import AgentFeedbackIn
     from routers import ai_agent
     from services.ai import privacy
     old = (datetime.now(timezone.utc) - timedelta(days=400)).isoformat()
@@ -116,10 +117,10 @@ def test_retention_export_delete_feedback_quality(mockdb, monkeypatch):
         assert res["percakapan"] == 1 and res["run"] == 1 and res["pesan_wa"] == 1
         assert await mockdb.ai_sessions.count_documents({}) == 1
 
-        fb = await ai_agent.feedback({"run_id": "r-new", "rating": "down", "comment": "angka salah"}, user=USER)
+        fb = await ai_agent.feedback(AgentFeedbackIn(run_id="r-new", rating="down", comment="angka salah"), user=USER)
         assert fb.get("success", True)
         with pytest.raises(Exception):
-            await ai_agent.feedback({"run_id": "r-new", "rating": "down"}, user={**USER, "id": "u2"})   # bukan miliknya
+            await ai_agent.feedback(AgentFeedbackIn(run_id="r-new", rating="down"), user={**USER, "id": "u2"})   # bukan miliknya
         q = (await ai_router.ai_quality(days=30, user={"id": "admin", "permissions": ["*"]}))["data"]
         assert q["run"]["total"] == 1 and q["umpan_balik"]["tidak_suka"] == 1 and q["umpan_balik"]["keluhan_terbaru"][0]["comment"] == "angka salah"
 

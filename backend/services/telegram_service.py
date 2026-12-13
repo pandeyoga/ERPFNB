@@ -11,10 +11,13 @@ Token priority (Phase 12C unified):
 """
 import asyncio
 import logging
+from datetime import datetime, timezone
 from typing import Optional
 
 import aiohttp
+from pymongo.errors import DuplicateKeyError
 
+from core.db import get_db
 from core.runtime_config import get_setting
 
 logger = logging.getLogger("aurora.telegram")
@@ -122,3 +125,18 @@ def parse_webhook_update(update: dict) -> Optional[dict]:
         "from_user": msg.get("from") or {},
         "chat": msg.get("chat") or {},
     }
+
+
+async def first_delivery(update_id) -> bool:
+    """S-18 / E-70: Telegram mengirim ulang update yang sama (retry) — proses tiap `update_id` sekali saja.
+
+    Klaim lewat index unik `telegram_webhook_updates.update_id` (`core/db.py`); id bukan bilangan bulat = selalu
+    diproses (tidak bisa dideduplikasi)."""
+    if not isinstance(update_id, int):
+        return True
+    try:
+        await get_db().telegram_webhook_updates.insert_one(
+            {"update_id": update_id, "created_at": datetime.now(timezone.utc).isoformat()})
+        return True
+    except DuplicateKeyError:
+        return False
