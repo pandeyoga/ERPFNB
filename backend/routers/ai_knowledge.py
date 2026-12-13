@@ -4,10 +4,11 @@ Baca: semua pemakai Asisten AI, dibatasi lingkup toko (`knowledge.visible_to`; d
 dokumen: ai.knowledge.manage. Memori pribadi: pemiliknya.
 Agen memakai alat khusus (remember/forget/search_knowledge/save_research_note) — prefix ini tidak masuk katalog aksi.
 """
-from fastapi import APIRouter, Body, Depends, Query
+from fastapi import APIRouter, Depends, Query
 
 from core.exceptions import ok_envelope
 from core.security import require_perm
+from models.ai_in import KnowledgeDocIn, MemoryIn
 from services.ai import knowledge as kb
 
 router = APIRouter(prefix="/api/ai/knowledge", tags=["ai-knowledge"])
@@ -20,16 +21,16 @@ async def memories(user: dict = Depends(_USE)):
 
 
 @router.post("/memories", summary="Tambah memori")
-async def add_memory(payload: dict = Body(...), user: dict = Depends(_USE)):
+async def add_memory(payload: MemoryIn, user: dict = Depends(_USE)):
     """{content, kind: preferensi|aturan|target|koreksi|fakta, scope: pribadi|perusahaan}"""
-    return ok_envelope(await kb.save_memory(user, content=str(payload.get("content") or ""), kind=str(payload.get("kind") or "fakta"),
-                                            scope=str(payload.get("scope") or "pribadi")))
+    return ok_envelope(await kb.save_memory(user, content=payload.content or "", kind=payload.kind or "fakta",
+                                            scope=payload.scope or "pribadi"))
 
 
 @router.patch("/memories/{memory_id}", summary="Ubah memori")
-async def edit_memory(memory_id: str, payload: dict = Body(...), user: dict = Depends(_USE)):
-    return ok_envelope(await kb.save_memory(user, memory_id=memory_id, content=str(payload.get("content") or ""),
-                                            kind=str(payload.get("kind") or "fakta"), scope=str(payload.get("scope") or "pribadi")))
+async def edit_memory(memory_id: str, payload: MemoryIn, user: dict = Depends(_USE)):
+    return ok_envelope(await kb.save_memory(user, memory_id=memory_id, content=payload.content or "",
+                                            kind=payload.kind or "fakta", scope=payload.scope or "pribadi"))
 
 
 @router.delete("/memories/{memory_id}", summary="Hapus memori")
@@ -44,10 +45,10 @@ async def docs(user: dict = Depends(_USE)):
 
 
 @router.post("/docs", summary="Tambah dokumen (SOP, kontrak, kebijakan) dari lampiran")
-async def add_doc(payload: dict = Body(...), user: dict = Depends(require_perm("ai.knowledge.manage"))):
+async def add_doc(payload: KnowledgeDocIn, user: dict = Depends(require_perm("ai.knowledge.manage"))):
     """{attachment_id, title?, category?: SOP|kontrak|kebijakan|resep|lainnya}"""
-    return ok_envelope(await kb.add_document(user, attachment_id=str(payload.get("attachment_id") or ""),
-                                             title=payload.get("title"), category=str(payload.get("category") or "lainnya")))
+    return ok_envelope(await kb.add_document(user, attachment_id=payload.attachment_id or "", title=payload.title,
+                                             category=payload.category or "lainnya"))
 
 
 @router.get("/docs/{doc_id}", summary="Isi dokumen per bagian")

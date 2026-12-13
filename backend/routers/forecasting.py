@@ -8,7 +8,7 @@ Endpoints:
 - POST /api/forecasting/guard/check       — pre-submit guardrail (forecast vs proposed amount)
 """
 from typing import Optional
-from fastapi import APIRouter, Body, Depends, Query
+from fastapi import APIRouter, Depends, Query
 
 from core.exceptions import NotFoundError, ok_envelope
 from core.security import (
@@ -20,6 +20,7 @@ from core.security import (
     require_group_scope,
     scoped_outlet_ids,
 )
+from models.analytics_in import GuardCheckIn
 from services import forecast_guard_service, forecasting_service
 
 router = APIRouter(prefix="/api/forecasting", tags=["forecasting"])
@@ -97,7 +98,7 @@ async def forecast_dashboard(
 
 @router.post("/guard/check")
 async def guard_check(
-    payload: dict = Body(...),
+    payload: GuardCheckIn,
     user: dict = Depends(require_any_perm(*_GUARD_CHECK_PERMS)),
 ):
     """Pre-submit forecast guard. Lightweight — auth required but no specific perm gate.
@@ -112,14 +113,14 @@ async def guard_check(
         "method": "hybrid"          # forecast method
       }
     """
-    _forecast_scope(user, payload.get("outlet_id"), "Forecast guard brand/konsolidasi")
+    _forecast_scope(user, payload.outlet_id, "Forecast guard brand/konsolidasi")
     return ok_envelope(await forecast_guard_service.check_expense(
-        amount=payload.get("amount", 0),
-        outlet_id=payload.get("outlet_id"),
-        brand_id=payload.get("brand_id"),
-        kind=payload.get("kind", "expense"),
-        period=payload.get("period"),
-        method=payload.get("method", "hybrid"),
+        amount=payload.amount,
+        outlet_id=payload.outlet_id,
+        brand_id=payload.brand_id,
+        kind=payload.kind,
+        period=payload.period,
+        method=payload.method,
     ))
 
 

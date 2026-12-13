@@ -100,6 +100,34 @@ async def open_summary(*, since: Optional[str] = None, severity: Optional[str] =
     return {"count": count, "severe": severe, "items": items}
 
 
+async def _last_scan_doc() -> Optional[dict]:
+    """Catatan scan anomali terakhir (ditulis `batch.scan_all`) — satu pembaca untuk summary & /last-scan."""
+    return await get_db().system_settings.find_one({"key": "last_anomaly_scan"}, {"_id": 0})
+
+
+async def last_scan_info() -> Optional[dict]:
+    """GET /api/anomalies/last-scan: waktu & jumlah scan terakhir (None bila belum pernah)."""
+    doc = await _last_scan_doc()
+    if not doc:
+        return None
+    return {"last_scan_at": doc.get("value"), "counts": doc.get("counts", {}), "updated_at": doc.get("updated_at")}
+
+
+async def list_assignees() -> list[dict]:
+    """UI-04: pengguna aktif yang bisa menangani feed anomali (peran ber-izin `*` / `anomaly.feed.read` /
+    `finance.sales.validate`) — untuk pemilih penanggung jawab (staf finance tidak punya akses /admin/users)."""
+    db = get_db()
+    roles = await db.roles.find({}, {"_id": 0, "id": 1, "code": 1, "permissions": 1}).to_list(200)
+    ok_roles = {r["id"]: r.get("code") for r in roles
+                if {"*", "anomaly.feed.read", "finance.sales.validate"} & set(r.get("permissions") or [])}
+    users = await db.users.find(
+        {"deleted_at": None, "status": "active", "role_ids": {"$in": list(ok_roles)}},
+        {"_id": 0, "id": 1, "full_name": 1, "email": 1, "role_ids": 1},
+    ).sort("full_name", 1).to_list(500)
+    return [{"id": u["id"], "full_name": u.get("full_name"), "email": u.get("email"),
+             "roles": [ok_roles[r] for r in u.get("role_ids", []) if r in ok_roles]} for u in users]
+
+
 async def get_event(event_id: str) -> Optional[dict]:
     db = get_db()
     d = await db.anomaly_events.find_one({"id": event_id, "deleted_at": None})
@@ -236,7 +264,7 @@ async def summary(days: int = 7, outlet_ids: Optional[list[str]] = None) -> dict
             })
 
     # Last scan metadata
-    last_scan_doc = await db.system_settings.find_one({"key": "last_anomaly_scan"})
+    last_scan_doc = await _last_scan_doc()
     last_scan = None
     if last_scan_doc:
         last_scan = {

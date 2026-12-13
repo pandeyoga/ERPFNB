@@ -8,12 +8,13 @@ import hmac
 
 from typing import Optional
 
-from fastapi import APIRouter, Body, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import Field
 
 from core.exceptions import ForbiddenError, ValidationError, ok_envelope
 from core.runtime_config import get_setting
 from core.security import require_perm
+from models.ai_in import WaMeIn, WaPinIn, WaTestIn
 from models.money_in import BodyIn, Short
 from services.wa_bot import service as wa
 
@@ -51,13 +52,13 @@ async def link(payload: Optional[WaLinkIn] = None, user: dict = Depends(require_
 
 
 @router.post("/pin", summary="Atur PIN persetujuan lewat WhatsApp")
-async def pin(payload: dict = Body(...), user: dict = Depends(require_perm(USE))):
-    return ok_envelope(await wa.set_pin(user, str(payload.get("pin") or "")))
+async def pin(payload: WaPinIn, user: dict = Depends(require_perm(USE))):
+    return ok_envelope(await wa.set_pin(user, payload.pin or ""))
 
 
 @router.patch("/me", summary="Ubah pengaturan WhatsApp saya")
-async def update_me(payload: dict = Body(...), user: dict = Depends(require_perm(USE))):
-    return ok_envelope(await wa.update_me(user, notify=payload.get("notify")))
+async def update_me(payload: WaMeIn, user: dict = Depends(require_perm(USE))):
+    return ok_envelope(await wa.update_me(user, notify=payload.notify))
 
 
 @router.delete("/me", summary="Putuskan WhatsApp saya")
@@ -78,9 +79,9 @@ async def revoke(link_id: str, user: dict = Depends(require_perm(ADMIN))):
 
 
 @router.post("/test", summary="Kirim pesan uji WhatsApp (admin)")
-async def test(payload: dict = Body(...), user: dict = Depends(require_perm(ADMIN))):
+async def test(payload: WaTestIn, user: dict = Depends(require_perm(ADMIN))):
     from services import whatsapp_service
-    to, text = str(payload.get("to") or ""), str(payload.get("text") or "Tes dari FnB Group ERP ✅")
+    to, text = payload.to or "", payload.text or "Tes dari FnB Group ERP ✅"
     if not to:
         raise ValidationError("Nomor tujuan wajib diisi")
     return ok_envelope(await whatsapp_service.send_message(to, text))

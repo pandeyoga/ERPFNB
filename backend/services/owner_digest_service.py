@@ -90,6 +90,27 @@ async def delete_subscription(sub_id: str, user_id: str) -> bool:
     return res.modified_count > 0
 
 
+# S-18 / R3-12: `/digest` manual lewat bot Telegram per langganan dibatasi (agregasi berat; dulu tanpa batas).
+MANUAL_DIGEST_COOLDOWN_MIN = 10
+
+
+async def find_telegram_subscription(chat_id) -> Optional[dict]:
+    """Langganan digest Telegram yang aktif untuk chat ini (perintah `/digest` dari bot)."""
+    return await get_db().digest_subscriptions.find_one({
+        "channel": "telegram", "target": str(chat_id), "enabled": True, "deleted_at": None,
+    }, {"_id": 0})
+
+
+async def claim_manual_digest_slot(sub_id: str) -> bool:
+    """Klaim atomik jatah `/digest` manual (1× per MANUAL_DIGEST_COOLDOWN_MIN menit per langganan)."""
+    now = datetime.now(timezone.utc)
+    cutoff = (now - timedelta(minutes=MANUAL_DIGEST_COOLDOWN_MIN)).isoformat()
+    res = await get_db().digest_subscriptions.update_one(
+        {"id": sub_id, "$or": [{"last_manual_digest_at": None}, {"last_manual_digest_at": {"$lte": cutoff}}]},
+        {"$set": {"last_manual_digest_at": now.isoformat()}})
+    return bool(res.modified_count)
+
+
 # ====================== DIGEST BUILDER ======================
 
 @cache_or_compute("owner_digest_payload", ttl_sec=45)
