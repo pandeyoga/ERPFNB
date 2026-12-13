@@ -82,11 +82,11 @@ def _to_sen(value) -> int:
         raise ValidationError("Nilai debit/kredit jurnal tidak valid")
 
 
-async def _assert_postable_accounts(coa_ids: set) -> None:
-    """FIN-11: every line must hit an existing, active, postable (non-header) account."""
+async def _assert_postable_accounts(coa_ids: set) -> dict:
+    """FIN-11: every line must hit an existing, active, postable (non-header) account. Mengembalikan {coa_id: akun}."""
     docs = await get_db().chart_of_accounts.find(
         {"id": {"$in": list(coa_ids)}},
-        {"_id": 0, "id": 1, "code": 1, "is_postable": 1, "active": 1, "deleted_at": 1},
+        {"_id": 0, "id": 1, "code": 1, "name": 1, "is_postable": 1, "active": 1, "deleted_at": 1},
     ).to_list(len(coa_ids) + 1)
     found = {d["id"]: d for d in docs}
     for cid in coa_ids:
@@ -98,6 +98,7 @@ async def _assert_postable_accounts(coa_ids: set) -> None:
                                   code="COA_NOT_POSTABLE")
         if d.get("active") is False:
             raise ValidationError(f"Akun {d.get('code')} tidak aktif", code="COA_INACTIVE")
+    return found
 
 
 async def _post_journal(
@@ -154,7 +155,13 @@ async def _post_journal(
         return {"id": None, "doc_no": None, "entry_date": entry_date, "period": period,
                 "source_type": source_type, "source_id": source_id, "lines": [],
                 "total_dr": 0.0, "total_cr": 0.0, "skipped": "no_amount"}
-    await _assert_postable_accounts({ln["coa_id"] for ln in filtered})
+    accounts = await _assert_postable_accounts({ln["coa_id"] for ln in filtered})
+    # L-40 / E-74 (B-19): baris jurnal otomatis selalu membawa kode & nama akun (dulu None bila pemanggil hanya mengirim
+    # coa_id → laporan/ekspor per kode akun kehilangan baris itu). Data lama: data_migrations.backfill_journal_coa_codes.
+    for ln in filtered:
+        acc = accounts.get(ln["coa_id"]) or {}
+        ln["coa_code"] = ln["coa_code"] or acc.get("code")
+        ln["coa_name"] = ln["coa_name"] or acc.get("name")
 
     diff = sum(ln["dr"] for ln in filtered) - sum(ln["cr"] for ln in filtered)
     if diff:

@@ -20,6 +20,7 @@ from typing import Optional
 
 from core.db import get_db
 from core.enums import ApStatus  # L-40 (E-64): AP jatuh tempo dihitung dari due_date, bukan status
+from core.clock import today_local
 
 logger = logging.getLogger("aurora.daily_briefing")
 
@@ -63,7 +64,7 @@ async def _aggregate_briefing_data(user: Optional[dict] = None) -> dict:
     terbuka, terbaru dulu menurut `created_at`).
     """
     db = get_db()
-    today = datetime.now(timezone.utc).date()
+    today = today_local()  # L-37: hari bisnis WIB, bukan tanggal UTC
     yesterday = today - timedelta(days=1)
     week_ago = yesterday - timedelta(days=7)
     month_start = today.replace(day=1)

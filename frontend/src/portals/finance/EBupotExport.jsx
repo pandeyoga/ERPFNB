@@ -20,7 +20,7 @@ import PageHeader from "@/components/shared/PageHeader";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { toast } from "sonner";
 import api from "@/lib/api";
-import { formatCurrency } from "@/lib/format";
+import { formatCurrency, periodJakarta } from "@/lib/format";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 
 const WH_OPTIONS = [
@@ -48,7 +48,7 @@ function getPeriodOptions() {
 }
 
 export default function EBupotExport({ embedded = false }) {
-  const [period, setPeriod] = useState(new Date().toISOString().slice(0, 7));
+  const [period, setPeriod] = useState(periodJakarta());
   const [whType, setWhType] = useState("");
   const [preview, setPreview] = useState(null);
   const [exports, setExports] = useState([]);

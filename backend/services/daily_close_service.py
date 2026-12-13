@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from core.audit import log as audit_log
+from core.clock import local_date_str
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from services import notification_service, outlet_service, upload_service
@@ -191,7 +192,8 @@ async def submit(
     if await db.daily_close_records.find_one({"deposit_slip_attachment_id": deposit_slip_attachment_id,
                                               "status": {"$ne": "reopened"}, "deleted_at": None}):
         raise ValidationError("Slip setoran ini sudah dipakai daily close lain", field="deposit_slip_attachment_id")
-    if str(att.get("created_at") or "")[:10] < date_str:
+    # L-37: tanggal unggah = tanggal bisnis WIB (slip yang diunggah 00:30 WIB dulu dianggap "kemarin" → ditolak)
+    if (local_date_str(att.get("created_at")) or "") < date_str:
         raise ValidationError("Slip setoran harus diunggah pada/after tanggal penjualan", field="deposit_slip_attachment_id")
 
     # Check existing

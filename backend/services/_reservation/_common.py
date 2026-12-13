@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from core.db import get_db
+from core.clock import now_utc
 
 logger = logging.getLogger("aurora.reservation")
 
@@ -68,8 +69,9 @@ async def _get_or_create_member(
         if existing:
             return existing["id"], False
 
-    # Create new member (CRM customer)
-    now = _now()
+    # Create new member (CRM customer). P2-1 (L-37): koleksi customers memakai BSON Date (customer_service, kueri CRM
+    # `$gte datetime`/`$dateToString`) — teks ISO di sini membuat member reservasi hilang dari hitungan CRM.
+    now = now_utc()
     member_id = str(uuid.uuid4())
     name_parts = customer_name.strip().split(" ", 1)
     first_name = name_parts[0]

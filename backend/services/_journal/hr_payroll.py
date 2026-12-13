@@ -1,5 +1,6 @@
 """_journal/hr_payroll.py — HR payroll & compensation journal postings."""
 from core.clock import period_now as _biz_period, today_str as _biz_today  # SSOT-11: WIB business date
+from core.clock import local_date_str
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -33,7 +34,7 @@ async def post_for_employee_advance(adv: dict, *, user_id: str) -> Optional[dict
     target = await resolve_payment_target(pm, adv.get("outlet_id"))
 
     return await _post_journal(
-        entry_date=adv.get("disbursed_at", "")[:10] or adv.get("advance_date"),
+        entry_date=local_date_str(adv.get("disbursed_at")) or adv.get("advance_date"),  # L-37: WIB, bukan UTC[:10]
         description=f"EA disbursement {adv.get('doc_no','')}",
         source_type="employee_advance",
         source_id=adv["id"],

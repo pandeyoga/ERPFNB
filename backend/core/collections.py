@@ -249,6 +249,9 @@ _ALL: tuple[Coll, ...] = (
     Coll("outbox", "system", "system", owners=("core/outbox.py",), retention=Retention("done_at", 30, action="delete"),
          note="Transactional outbox: efek samping dicatat atomik bersama tulisan bisnis, dikirim job outbox_dispatch "
               "(core/outbox.py; audit P1-13 / L-33). Retensi hanya entri `done` (punya done_at); pending/dead disimpan."),
+    Coll("schema_migrations", "system", "system", owners=("core/migrations.py",),
+         note="Buku migrasi data: satu dokumen per migrasi boot (versi, waktu, hasil, jumlah berubah, kunci antar-proses, "
+              "riwayat run yang mengubah data). core/migrations.py; audit L-58 / R1-18. Waktu = BSON Date (KP-27)."),
     Coll("idempotency_keys", "system", "system", shared=True, retention=Retention("created_at", 2, action="delete"),
          note="Kunci Idempotency-Key: run_once 4 alur uang (P0-15) + middleware semua mutasi (P1-15: status & body "
               "respons ≤ 512 KB untuk diputar ulang). Retensi ≥ 24 jam (core/idempotency.py; L-09)."),
@@ -276,6 +279,8 @@ _H_PROC = "Dokumen pembelian (PO, GR) — bukti transaksi hutang & persediaan"
 _H_INV = "Mutasi persediaan & stok — dasar HPP dan saldo persediaan di neraca"
 _H_SALES = "Catatan penjualan & kas toko — dasar pendapatan, PPN keluaran, dan setoran"
 _H_AUDIT = "Jejak audit — bukti kendali internal; tidak boleh dihapus manual (retensi lewat job data_retention)"
+_H_MIGRATION = ("Jejak migrasi data (kapan & berapa dokumen buku besar/master diubah migrasi boot) — bukti audit "
+                "perubahan data; tidak boleh dihapus/ditimpa manual")
 _H_CONSENT = ("Bukti persetujuan & penarikan (UU 27/2022 Pasal 24) — tidak boleh dihapus/ditimpa manual; umur lewat job "
               "data_retention")
 LEGAL_HOLD: dict[str, str] = {
@@ -292,6 +297,7 @@ LEGAL_HOLD: dict[str, str] = {
     **{n: _H_SALES for n in ("daily_sales", "sales_transactions", "daily_close_records", "petty_cash_transactions",
                              "petty_cash_balances", "reservations")},
     "audit_log": _H_AUDIT,
+    "schema_migrations": _H_MIGRATION,
     "consent_ledger": _H_CONSENT,
 }
 _ALL = tuple(replace(c, legal_hold=LEGAL_HOLD[c.name]) if c.name in LEGAL_HOLD else c for c in _ALL)

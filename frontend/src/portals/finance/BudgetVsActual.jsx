@@ -14,7 +14,7 @@ import CompactStatCard from "@/components/shared/CompactStatCard";
 import EmptyState from "@/components/shared/EmptyState";
 import api from "@/lib/api";
 import { toast } from "sonner";
-import { formatCurrency } from "@/lib/format";
+import { formatCurrency, periodJakarta } from "@/lib/format";
 import useOutletScope from "@/hooks/useOutletScope";
 import { useScope } from "@/contexts/ScopeContext";
 import { StoreFilter } from "@/components/shared/ScopeControls";
@@ -22,7 +22,7 @@ import SegmentedFilter from "@/components/shared/SegmentedFilter";
 
 export default function BudgetVsActual({ embedded = false, onSwitchTab }) {
   const navigate = useNavigate();
-  const [period, setPeriod] = useState(new Date().toISOString().slice(0, 7));
+  const [period, setPeriod] = useState(periodJakarta());
   const [level, setLevel] = useState("both");
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);

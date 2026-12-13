@@ -19,6 +19,7 @@ from typing import Any, Optional
 
 from core.db import get_db
 from core.enums import ArStatus  # L-40 (E-64): AR batal = cancelled (bukan void)
+from core.clock import today_local
 from core.exceptions import ConflictError, ValidationError
 from core.tx import run_in_transaction, tx_active
 from pymongo.errors import BulkWriteError, DuplicateKeyError
@@ -386,7 +387,7 @@ async def _code(coll, prefix: str) -> str:
 def _opening_date(opts: dict) -> str:
     if opts.get("opening_date"):
         return str(opts["opening_date"])[:10]
-    return (date.today().replace(day=1) - timedelta(days=1)).isoformat()
+    return (today_local().replace(day=1) - timedelta(days=1)).isoformat()  # L-37: hari bisnis WIB (date.today() = jam server/UTC)
 
 
 async def commit(b: dict, ex: dict, user: dict) -> dict:

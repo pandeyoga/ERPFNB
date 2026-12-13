@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from core.db import get_db
+from core.clock import now_local
 from models.reservation import DEPOSIT_STATUSES
 from services._reservation._common import _now, logger
 from services._reservation.crud import get_reservation
@@ -54,7 +55,9 @@ async def update_status(
                 "outlet_id": outlet_id
             })
             cancellation_hours = settings.get("cancellation_deadline_hours", 2) if settings else 2
-            now_dt = datetime.now()
+            # L-37: jam reservasi = waktu lokal toko (WIB); datetime.now() = jam server (UTC di kontainer → batas
+            # pembatalan meleset 7 jam)
+            now_dt = now_local().replace(tzinfo=None)
             deadline = reservation_datetime - timedelta(hours=cancellation_hours)
             if now_dt > deadline:
                 from core.exceptions import ValidationError

@@ -36,7 +36,7 @@ function monthRange(now = new Date()) {
 }
 
 function iso(d) { return isoDateJakarta(d); }
-function monthKey(d) { return d.toISOString().slice(0, 7); }
+function monthKey(d) { return isoDateJakarta(d).slice(0, 7); }  // L-37: bulan WIB, bukan UTC
 
 function barOffsetWidth(rule, axis) {
   // axis = array of months Date[]; total grid columns = axis.length

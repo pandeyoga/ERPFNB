@@ -12,6 +12,7 @@ from typing import Callable, Optional
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
+from core.clock import now_iso
 
 try:
     import pytz
@@ -38,7 +39,7 @@ def job_id_with_aliases(job_id: str) -> list[str]:
 
 
 def _now() -> str:
-    return datetime.now().isoformat()
+    return now_iso()  # P2-1: stempel UTC kanonik (dulu datetime.now() naif = jam server)
 
 
 def _register(

@@ -23,6 +23,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from core.db import get_db, serialize
+from core.clock import local_date_str
 from core.exceptions import ValidationError
 from services import tax_profile_service as tps
 from services import tax_rules_id as rules
@@ -85,7 +86,8 @@ async def build_ebupot_dataset(period: str, wh_type: Optional[str] = None) -> tu
             warnings.append(f"Tarif {rate_pct:g}% ≠ tarif referensi KOP {kop} ({ref['tarif_pct']}%) — periksa")
         date = str(tx.get("wh_date") or "")[:10]
         if not date:
-            date = f"{period}-01" if not str(tx.get("created_at") or "").startswith(period) else str(tx["created_at"])[:10]
+            created = local_date_str(tx.get("created_at")) or ""  # L-37: tanggal WIB, bukan UTC[:10]
+            date = created if created.startswith(period) else f"{period}-01"
             warnings.append("Tanggal pemotongan tidak tercatat — memakai tanggal catatan")
         rows.append({
             "source_id": tx["id"], "wh_type": tx["wh_type"], "wh_type_label": rules.BUPOT_TYPES[tx["wh_type"]],

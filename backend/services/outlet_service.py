@@ -1,6 +1,7 @@
 """Outlet portal services: daily_sales, petty_cash, urgent_purchase."""
 import uuid
 from core.clock import period_now as _biz_period, today_str as _biz_today  # SSOT-11: WIB business date
+from core.clock import today_local
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -833,7 +834,7 @@ async def home_tasks(*, user: dict) -> dict:
     db = get_db()
     outlet_ids = user.get("outlet_ids", [])
     today = _biz_today()
-    yesterday = (datetime.now(timezone.utc).date() - __import__("datetime").timedelta(days=1)).isoformat()
+    yesterday = (today_local() - __import__("datetime").timedelta(days=1)).isoformat()  # L-37: hari bisnis WIB, bukan tanggal UTC
 
     # Daily sales status today + yesterday
     sales_today = await db.daily_sales.find_one({

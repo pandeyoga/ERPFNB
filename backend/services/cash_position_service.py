@@ -12,6 +12,7 @@ from typing import Optional
 
 from core.db import get_db, serialize
 from core.enums import ApStatus  # L-40 (E-64): AP jatuh tempo dihitung dari due_date, bukan status
+from core.clock import today_local
 from core.exceptions import NotFoundError, ValidationError
 from services.cache_service import cache_or_compute, cache_invalidate
 
@@ -375,7 +376,7 @@ async def project_position(*, days: int = 30) -> dict:
     pos = await compute_position()
     db = get_db()
     # AP outflow projection by due_date
-    today = datetime.now(timezone.utc).date()
+    today = today_local()  # L-37: hari bisnis WIB, bukan tanggal UTC
     horizon = today + timedelta(days=days)
     ap_rows = await db.ap_ledgers.find({
         "status": {"$in": list(ApStatus.OUTSTANDING)}, "deleted_at": None,

@@ -8,7 +8,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { Receipt, Calculator, AlertTriangle, Info, RefreshCw, FileDown, Users, UserCheck, Wallet } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
-import { fmtRp } from "@/lib/format";
+import { fmtRp, periodJakarta } from "@/lib/format";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -388,7 +388,7 @@ const SPT_FORMATS = [
 ];
 
 function PPh21SPTExport() {
-  const [period, setPeriod] = useState(new Date().toISOString().slice(0, 7));
+  const [period, setPeriod] = useState(periodJakarta());
   const [format, setFormat] = useState("bpmp_xml");
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(false);

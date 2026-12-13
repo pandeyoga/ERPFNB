@@ -217,7 +217,7 @@ async def _unique_or_warn(col, keys: list, name: str, partial: dict | None = Non
 _DS_RANK = {"validated": 3, "validating": 3, "submitted": 2, "draft": 1, "rejected": 1}
 
 
-async def _dedupe_daily_sales(db) -> None:
+async def _dedupe_daily_sales(db) -> dict:
     """Soft-delete duplicate *draft/rejected* daily_sales per outlet+date, keeping the most advanced
     record. Duplicates that are both submitted/validated need a finance decision → only logged."""
     from datetime import datetime, timezone
@@ -228,19 +228,23 @@ async def _dedupe_daily_sales(db) -> None:
         {"$match": {"n": {"$gt": 1}}},
     ]
     now = datetime.now(timezone.utc).isoformat()
+    res = {"soft_deleted": 0, "needs_review_groups": 0}
     async for g in db.daily_sales.aggregate(pipeline):
         docs = sorted(g["docs"], key=lambda d: (_DS_RANK.get(d.get("status"), 0), str(d.get("u") or "")),
                       reverse=True)
         keep, rest = docs[0], docs[1:]
         locked = [d for d in rest if _DS_RANK.get(d.get("status"), 0) >= 2]
         if locked:
+            res["needs_review_groups"] += 1
             logger.error("daily_sales duplicates need manual review outlet=%s date=%s ids=%s",
                          g["_id"]["o"], g["_id"]["d"], [keep["id"]] + [d["id"] for d in locked])
         drop = [d["id"] for d in rest if _DS_RANK.get(d.get("status"), 0) < 2]
         if drop:
-            await db.daily_sales.update_many(
+            r = await db.daily_sales.update_many(
                 {"id": {"$in": drop}},
                 {"$set": {"deleted_at": now, "deleted_reason": f"duplicate of {keep['id']}"}})
+            res["soft_deleted"] += r.modified_count
+    return res
 
 
 # Index yang dulu dibuat pada field/koleksi yang salah (audit skema 11 Des 2026). Dibuang agar tidak membebani tulis.
@@ -368,9 +372,12 @@ async def _drop_stale_indexes(db) -> None:
 
 
 async def ensure_indexes() -> None:
+    from core.migrations import run_migration
     db = _SafeIndexDb(get_db())
     INDEX_FAILURES.clear()
     await _drop_stale_indexes(db)
+    # L-58 / R1-18: buku migrasi (core/migrations.py) — satu dokumen per migrasi; sebelum migrasi/backfill di bawah
+    await _unique_or_warn(db.schema_migrations, [("migration_id", 1)], "schema_migrations_id_unique")
     # Partial filter so soft-deleted docs don't trigger unique violation
     not_deleted = {"deleted_at": None}
 
@@ -436,7 +443,8 @@ async def ensure_indexes() -> None:
         name="ds_outlet_status_date",
     )
     # POS-01: exactly one live daily_sales per outlet+date (concurrent draft saves used to duplicate revenue)
-    await _dedupe_daily_sales(db)
+    await run_migration("dedupe_daily_sales", lambda: _dedupe_daily_sales(db),
+                        title="POS-01: daily_sales kembar (draft/rejected) per toko+tanggal → soft delete")
     await _unique_or_warn(db.daily_sales, [("outlet_id", 1), ("sales_date", 1)], "ds_outlet_date_unique",
                           {"deleted_at": None})
     # L-10 (audit 2026-12-12): Impor Cerdas — satu commit per target sekaligus (services/smart_import/service.commit)
@@ -478,7 +486,8 @@ async def ensure_indexes() -> None:
     from utils import invoice_no as _inv
     from services import data_migrations as _mig
     try:
-        await _mig.backfill_invoice_no_norm(db)
+        await run_migration("backfill_invoice_no_norm", lambda: _mig.backfill_invoice_no_norm(db),
+                            title="L-12/E-15: invoice_no_norm goods_receipts & ap_ledgers")
     except Exception:  # noqa: BLE001
         logger.exception("backfill invoice_no_norm gagal")
     for _coll, _stat, _name in (("goods_receipts", _inv.GR_ACTIVE_STATUSES, _inv.INDEX_GR),
@@ -491,7 +500,8 @@ async def ensure_indexes() -> None:
     # L-36 / A1-23 (E-39): nomor invoice AR unik (ternormalisasi seperti invoice vendor; nomor invoice batal tidak dipakai
     # ulang). `invoice_no_norm` data lama diisi dulu (backfill); kembar lama → INDEX_FAILURES (health degraded), tidak fatal.
     try:
-        await _mig.backfill_ar_invoice_no_norm(db)
+        await run_migration("backfill_ar_invoice_no_norm", lambda: _mig.backfill_ar_invoice_no_norm(db),
+                            title="L-36/E-39: invoice_no_norm ar_invoices")
     except Exception:  # noqa: BLE001
         logger.exception("backfill ar_invoices.invoice_no_norm gagal")
     await _unique_or_warn(db.ar_invoices, [("invoice_no_norm", 1)], "ar_invoice_no_norm_unique",
@@ -682,8 +692,11 @@ async def ensure_indexes() -> None:
 
 
 def serialize(doc: Any) -> Any:
-    """Recursively strip Mongo's _id and convert datetime to ISO."""
-    from datetime import datetime
+    """Recursively strip Mongo's _id and convert datetime to ISO.
+
+    P2-1 (L-37): pymongo mengembalikan BSON Date sebagai datetime NAIF ber-UTC → ditulis dengan offset `+00:00`
+    (dulu tanpa offset: browser membacanya sebagai waktu lokal, tampilan bergeser 7 jam di WIB)."""
+    from datetime import datetime, timezone
     if doc is None:
         return None
     if isinstance(doc, list):
@@ -696,5 +709,5 @@ def serialize(doc: Any) -> Any:
             out[k] = serialize(v)
         return out
     if isinstance(doc, datetime):
-        return doc.isoformat()
+        return (doc if doc.tzinfo else doc.replace(tzinfo=timezone.utc)).isoformat()
     return doc

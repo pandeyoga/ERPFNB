@@ -10,6 +10,7 @@ from datetime import datetime
 from typing import Optional
 
 from core.db import get_db
+from core.clock import today_str
 from core.exceptions import ValidationError
 
 logger = logging.getLogger("aurora.balance_sheet")
@@ -28,7 +29,7 @@ async def balance_sheet(*, as_of: Optional[str] = None, dim_outlet: Optional[str
     from services._finance.scope import coerce_scope
 
     line_match = coerce_scope(scope, dim_outlet).line_match()
-    as_of = _parse_date(as_of) if as_of else datetime.now().strftime("%Y-%m-%d")
+    as_of = _parse_date(as_of) if as_of else today_str()  # L-37 / A1-27: tanggal WIB, bukan jam server
     db = get_db()
 
     base_match: dict = {
