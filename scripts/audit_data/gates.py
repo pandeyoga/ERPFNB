@@ -623,6 +623,157 @@ def _write_sites() -> list[dict]:
     return _memo("wsites", _write_sites_scan)
 
 
+# ── Resolusi nama koleksi lewat peta konstanta (P3 / G6) ─────────────────────────────────────────────────────────
+# Nama koleksi yang dibangun dari PETA KONSTANTA tetap bisa diperiksa statis: `MAP[x]` / `MAP.get(x)` (MAP = dict literal
+# di modul ini atau diimpor dari modul backend), variabel lokal yang di-assign dari ekspresi itu, fungsi modul yang
+# me-return-nya, dan atribut dataclass/NamedTuple (`spec.coll` dengan `spec: Spec`) = semua literal field itu di
+# konstruktor `Spec(...)` modul yang sama. Hasilnya SEMUA nilai peta (asumsi konservatif). Satu bagian tak literal →
+# tetap dinamis (fail-closed).
+_RESOLVE_DEPTH = 4
+
+
+def _module_file(mod: str, rel_from: str = "", level: int = 0) -> str | None:
+    if level:
+        base = os.path.dirname(os.path.join(BACKEND, rel_from))
+        for _ in range(level - 1):
+            base = os.path.dirname(base)
+        parts = [base] + (mod.split(".") if mod else [])
+    else:
+        parts = [BACKEND] + mod.split(".")
+    p = os.path.join(*parts)
+    for cand in (p + ".py", os.path.join(p, "__init__.py")):
+        if os.path.isfile(cand):
+            return cand
+    return None
+
+
+def _resolve_ctx(tree, rel: str) -> dict:
+    key = ("rctx", id(tree))
+    hit = _CACHE.get(key)
+    if hit is not None and hit[0] is tree:
+        return hit[1]
+    consts = dict(_module_consts(tree))
+    mods: dict = {}
+    for n in tree.body:
+        if isinstance(n, ast.ImportFrom):
+            src = _module_file(n.module or "", rel, n.level)
+            for a in n.names:
+                sub = _module_file(f"{n.module}.{a.name}" if n.module else a.name, rel, n.level)
+                if sub:                              # `from services import modul` → modul
+                    mods[a.asname or a.name] = sub
+                elif src and (t := _parse(src)) is not None:
+                    v = _module_consts(t).get(a.name)
+                    if v is not None and (a.asname or a.name) not in consts:
+                        consts[a.asname or a.name] = v
+        elif isinstance(n, ast.Import):
+            for a in n.names:
+                sub = _module_file(a.name)
+                if sub and a.asname:
+                    mods[a.asname] = sub
+    ctx = {"consts": consts, "mods": mods, "tree": tree,
+           "funcs": {n.name: n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))},
+           "classes": {n.name: n for n in tree.body if isinstance(n, ast.ClassDef)}}
+    _CACHE[key] = (tree, ctx)
+    return ctx
+
+
+def _dict_of(node, ctx) -> dict | None:
+    if isinstance(node, ast.Name):
+        v = ctx["consts"].get(node.id)
+        return v if isinstance(v, dict) else None
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in ctx["mods"]:
+        t = _parse(ctx["mods"][node.value.id])
+        v = _module_consts(t).get(node.attr) if t is not None else None
+        return v if isinstance(v, dict) else None
+    return None
+
+
+def _dict_str_values(d: dict) -> set | None:
+    vals = set(d.values())
+    return vals if vals and all(isinstance(v, str) for v in vals) else None
+
+
+def _field_literals(cls, field: str, ctx) -> set | None:
+    """Literal field `field` di semua konstruktor `Cls(...)` modul (dataclass/NamedTuple: urutan field = urutan anotasi)."""
+    order = [s.target.id for s in cls.body if isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name)]
+    if field not in order:
+        return None
+    idx, out = order.index(field), set()
+    for n in ast.walk(ctx["tree"]):
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == cls.name:
+            arg = next((k.value for k in n.keywords if k.arg == field), n.args[idx] if len(n.args) > idx else None)
+            if not (isinstance(arg, ast.Constant) and isinstance(arg.value, str)):
+                return None
+            out.add(arg.value)
+    return out or None
+
+
+def _param_annotation(scope, name: str) -> str | None:
+    if not isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return None
+    a = scope.args
+    for arg in a.posonlyargs + a.args + a.kwonlyargs:
+        if arg.arg == name and arg.annotation is not None:
+            ann = arg.annotation
+            if isinstance(ann, ast.Constant) and isinstance(ann.value, str):
+                return ann.value
+            return ann.id if isinstance(ann, ast.Name) else None
+    return None
+
+
+def _resolve_strs(node, scope, ctx, depth: int = 0) -> set | None:
+    """Himpunan nilai string yang mungkin untuk `node`; None = tidak bisa dipastikan statis."""
+    if depth > _RESOLVE_DEPTH or node is None:
+        return None
+    if isinstance(node, ast.Constant):
+        return {node.value} if isinstance(node.value, str) else None
+    if isinstance(node, ast.IfExp):
+        a, b = _resolve_strs(node.body, scope, ctx, depth + 1), _resolve_strs(node.orelse, scope, ctx, depth + 1)
+        return a | b if a is not None and b is not None else None
+    if isinstance(node, ast.Subscript):
+        d = _dict_of(node.value, ctx)
+        return _dict_str_values(d) if d is not None else None
+    if isinstance(node, ast.Call):
+        f = node.func
+        if isinstance(f, ast.Attribute) and f.attr == "get" and (d := _dict_of(f.value, ctx)) is not None:
+            vals = _dict_str_values(d)
+            default = node.args[1] if len(node.args) > 1 else None
+            if default is not None and not (isinstance(default, ast.Constant) and default.value is None):
+                extra = _resolve_strs(default, scope, ctx, depth + 1)
+                return vals | extra if vals is not None and extra is not None else None
+            return vals
+        if isinstance(f, ast.Name) and f.id in ctx["funcs"]:
+            fn = ctx["funcs"][f.id]
+            rets = [r.value for r in _own_nodes(fn) if isinstance(r, ast.Return) and r.value is not None]
+            out: set = set()
+            for r in rets:
+                got = _resolve_strs(r, fn, ctx, depth + 1)
+                if got is None:
+                    return None
+                out |= got
+            return out or None
+        return None
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+        cls = ctx["classes"].get(_param_annotation(scope, node.value.id) or "")
+        return _field_literals(cls, node.attr, ctx) if cls is not None else None
+    if isinstance(node, ast.Name):
+        v = ctx["consts"].get(node.id)
+        if isinstance(v, str):
+            return {v}
+        vals = [n.value for n in _own_nodes(scope) if isinstance(n, ast.Assign) and len(n.targets) == 1
+                and isinstance(n.targets[0], ast.Name) and n.targets[0].id == node.id] if scope is not None else []
+        if not vals:
+            return None
+        out = set()
+        for v in vals:
+            got = _resolve_strs(v, scope, ctx, depth + 1)
+            if got is None:
+                return None
+            out |= got
+        return out
+    return None
+
+
 def _write_sites_scan() -> list[dict]:
     out = []
     for p in _app_files():
@@ -632,6 +783,7 @@ def _write_sites_scan() -> list[dict]:
         tree = _parse(p)
         if not tree:
             continue
+        rctx = _resolve_ctx(tree, rel)
         for scope, env0, dassign, subk, calias, consts in _scopes(tree):
             for n, env in _walk_env(scope, env0, consts):
                 if not isinstance(n, ast.Call):
@@ -644,12 +796,15 @@ def _write_sites_scan() -> list[dict]:
                     for a in n.args[2:]:
                         v = _plit(a)
                         vals |= {x for x in (v if isinstance(v, tuple) else (v,)) if isinstance(x, str)}
-                    out.append({"file": rel, "line": n.lineno, "colls": _str_values(n.args[0], env), "op": name,
+                    colls = _str_values(n.args[0], env) or sorted(_resolve_strs(n.args[0], scope, rctx) or ())
+                    out.append({"file": rel, "line": n.lineno, "colls": colls, "op": name,
                                 "status_fields": {field}, "values": vals})
                 elif name in _WRITE_OPS and isinstance(n.func, ast.Attribute):
                     colls = _coll_names(n.func.value, env, calias)
                     if colls is None:
                         continue
+                    if not colls and isinstance(n.func.value, ast.Subscript) and _is_db(n.func.value.value):
+                        colls = sorted(_resolve_strs(n.func.value.slice, scope, rctx) or ())
                     sfields: set = set()
                     if name in _STATUS_UPD_OPS and len(n.args) >= 2:
                         for d in _resolve_dict(n.args[1], dassign):
@@ -704,8 +859,18 @@ def g5() -> list[str]:
 
 
 # ── G6 ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+# Delegasi status (registri `STATUS_DELEGATES` di core/collections.py): berkas mesin status lintas domain → koleksi yang
+# transisi status-nya SAH ia tulis walau bukan pemilik (mesin persetujuan, penyapu klaim, alur kerja CMS). Hanya berlaku
+# untuk koleksi yang TERSELESAIKAN statis (nama dinamis tetap pelanggaran) dan entri yang tidak lagi dipakai = pelanggaran
+# ("delegasi basi") — registri tidak bisa menjadi daftar putih yang melebar diam-diam.
+def _delegates(reg) -> dict:
+    return {f: set(cs) for f, cs in (getattr(reg, "STATUS_DELEGATES", None) or {}).items()}
+
+
 def g6() -> list[str]:
     reg = _registry()
+    deleg = _delegates(reg)
+    used: set = set()
     out = []
     for s in _write_sites():
         if not s["status_fields"]:
@@ -720,7 +885,14 @@ def g6() -> list[str]:
             meta = reg.COLLECTIONS.get(c)
             if meta is None or meta.shared or not meta.owners or _owned(s["file"], meta, reg):
                 continue
+            if c in deleg.get(s["file"], ()):
+                used.add((s["file"], c))
+                continue
             out.append(f"{s['file']}:{s['line']} {c}.{fields} ({s['op']}; pemilik: {', '.join(meta.owners)})")
+    for f, cs in sorted(deleg.items()):
+        for c in sorted(cs - {u[1] for u in used if u[0] == f}):
+            out.append(f"core/collections.py STATUS_DELEGATES[{f!r}] {c}: delegasi basi (berkas tidak menulis status "
+                       "koleksi itu / bukan koleksi milik modul lain) — hapus entri")
     return sorted(set(out))
 
 

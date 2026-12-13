@@ -162,16 +162,23 @@ async def decide_reimbursement(rid: str, *, user: dict, approve: bool, note: str
     return serialize(await db.reimbursements.find_one({"id": rid}, {"_id": 0}))
 
 
+# Pengajuan karyawan yang bisa dibatalkan pemiliknya (G6: nama koleksi dari peta konstanta, bukan string bebas).
+_CANCELLABLE = {"reimbursements": "reimbursements", "overtime_requests": "overtime_requests"}
+
+
 async def cancel_my(collection: str, rid: str, *, user: dict) -> dict:
     db = get_db()
-    d = await db[collection].find_one({"id": rid, "deleted_at": None})
+    coll = _CANCELLABLE.get(collection)
+    if coll is None:
+        raise ValidationError(f"Jenis pengajuan tidak dikenal: {collection}")
+    d = await db[coll].find_one({"id": rid, "deleted_at": None})
     if not d or d.get("user_id") != user["id"]:
         raise NotFoundError("Pengajuan")
     if d["status"] != "submitted":
         raise ValidationError("Hanya pengajuan yang belum diputuskan yang bisa dibatalkan")
-    await claim_transition(collection, rid, "submitted", "cancelled", extra_filter={"user_id": user["id"]},
+    await claim_transition(coll, rid, "submitted", "cancelled", extra_filter={"user_id": user["id"]},
                            message="Pengajuan sudah diputuskan — tidak bisa dibatalkan", code="INVALID_STATE")
-    return serialize(await db[collection].find_one({"id": rid}, {"_id": 0}))
+    return serialize(await db[coll].find_one({"id": rid}, {"_id": 0}))
 
 
 # ---------------- lembur ----------------

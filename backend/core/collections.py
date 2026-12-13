@@ -71,6 +71,26 @@ TOOLING_PATHS = ("seed/", "scripts/", "core/db.py", "routers/data_management.py"
 # (field whitelist + izin per dataset).
 GENERIC_READERS = ("services/_approval/queue.py", "services/ai/agent/datasets.py")
 
+# Delegasi transisi status (gerbang G6, scripts/audit_data/gates.py): mesin status lintas domain → koleksi yang status-nya
+# SAH ditulis berkas itu walau bukan pemilik — selalu lewat klaim atomik `core/claims.py`. Nama koleksi di berkas itu
+# wajib terselesaikan statis dari peta konstantanya (tes `tests/test_p3_gate_debt.py` memastikan daftar = peta itu);
+# entri yang tidak lagi dipakai = pelanggaran G6. Menambah entri = keputusan tertulis (alasan di komentar).
+STATUS_DELEGATES: dict[str, tuple[str, ...]] = {
+    # Mesin persetujuan (P0-7, require_approver/enforce_sod): submitted → approved/rejected untuk ENTITY_COLLECTIONS
+    # (services/_approval/constants.py); efek domain tetap dijalankan modul pemilik setelah keputusan.
+    "services/_approval/runtime.py": (
+        "adjustments", "ar_invoices", "budgets", "employee_advances", "leave_requests", "payment_requests",
+        "purchase_orders", "purchase_requests", "transfers"),
+    # Penyapu klaim macet (P1-13, L-33): finish/release status antara klaim berdasar bukti efek dari fungsi pemilik (SPECS).
+    "services/claim_sweeper.py": (
+        "ar_invoices", "bank_recon_sessions", "budget_increase_requests", "cash_vouchers", "credit_notes",
+        "employee_advances", "fixed_assets", "fund_transfers", "goods_receipts", "import_batches", "incentive_runs",
+        "payment_requests", "payment_runs", "payroll_cycles", "petty_cash_transactions", "rfqs",
+        "service_charge_periods", "transfers", "urgent_purchases", "vouchers"),
+    # Alur kerja CMS (review → publish) atas konten publik milik routers/_admin_cms/ (CONTENT_COLLECTION_MAP).
+    "routers/_cms_advanced/workflow.py": ("public_brands", "public_menu_items", "public_news", "public_outlets"),
+}
+
 _ALL: tuple[Coll, ...] = (
     # ── master ──────────────────────────────────────────────────────────────────────────────────────────────
     Coll("groups", "master", "master", shared=True),
