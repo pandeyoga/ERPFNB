@@ -448,6 +448,23 @@ daily_close_records, urgent_purchases}`.
 - **Rekonsiliasi bank AI** — satu baris mutasi tidak bisa diterapkan dua sesi rekon (AI atau manual) → 409
   `RECON_ROW_USED`.
 
+## 4k. Update P3 — uang integer sen F5: payroll, HR & pajak (Desember 2026)
+
+Langkah sama dengan §4h (backup BSON, `migrate --check`, boot gagal-tertutup, `MONEY_SEN_REPAIR=1` setelah rollback).
+Koleksi yang dimigrasi saat boot: `money_sen.{payroll_cycles, salary_masters, employee_advances, reimbursements,
+incentive_runs, service_charge_periods, tax_invoices, withholding_transactions, efaktur_export_jobs, ebupot_export_jobs}`.
+
+- **Angka pajak tidak berubah**: PPh 21 TER, PPN, CSV/XML e-Faktur & e-Bupot, dan slip gaji identik byte dengan versi
+  sebelumnya (diuji golden).
+- **Payroll** — JE payroll seluruhnya dalam sen (tanpa baris penyerap selisih); cicilan kasbon tanpa toleransi 0,005;
+  komponen BPJS yang jatuh tepat di ½ sen dibulatkan HALF_UP.
+- **Service charge & insentif** — pembagian service charge memakai `allocate` (Σ bagian = jumlah yang dibagikan persis);
+  bagian insentif tidak pernah negatif.
+- **Route pajak** (Pengaturan Pajak, kalkulator, profil pajak, ekspor e-Faktur/e-Bupot): field tak dikenal → 422 (dulu
+  diabaikan); `tax_type` tak dikenal → 422; nominal berupa teks → 422 (dulu 500); periode wajib `YYYY-MM`; nilai `null` di
+  pengaturan dilewati (dulu tersimpan teks "None").
+- **Struk → Jurnal (AI)** — entitas non-PKP pada tanggal struk: PPN struk masuk beban (bukan PPN masukan).
+
 ## 5. Backup
 
 `install.sh` memasang backup harian `fnb-erp-backup` (cron 02:30, log `/var/log/fnb-erp-backup.log`) ke
