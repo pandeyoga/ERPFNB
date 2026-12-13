@@ -454,10 +454,12 @@ def test_payroll_fallback_late_error_leaves_posting_as_before(standalone):
 # ── 4. AR receipt ──────────────────────────────────────────────────────────────────────────────────────────────
 
 async def _invoice(amount: int = 1_000_000) -> dict:
-    from services._ar.invoice import create_invoice
-    return await create_invoice({"customer_name": "PT Katering", "invoice_date": "2026-12-01", "auto_post": True,
-                                 "lines": [{"description": "Katering", "qty": 1, "unit_price": amount}]},
-                                user_id=A["id"])
+    """Invoice terbit (berjurnal): A membuat draft, B menerbitkan (SoD P2-5 / L-42)."""
+    from services._ar.invoice import create_invoice, mark_sent
+    draft = await create_invoice({"customer_name": "PT Katering", "invoice_date": "2026-12-01",
+                                  "lines": [{"description": "Katering", "qty": 1, "unit_price": amount}]},
+                                 user_id=A["id"])
+    return await mark_sent(draft["id"], user_id=B["id"])
 
 
 async def _ar_state(inv_id: str) -> dict:

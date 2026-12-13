@@ -24,7 +24,9 @@ import RowActions from "@/components/shared/RowActions";
 import ListToolbar, { StatusTabs } from "@/components/shared/ListToolbar";
 import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
 import { toast } from "sonner";
-import { accountOption, canApproveAmount, errMsg, periodOptions, useCashAccounts } from "./cashBankShared";
+import {
+  accountOption, canApproveAmount, canDecideOwn, errMsg, hasSodOverride, periodOptions, useCashAccounts,
+} from "./cashBankShared";
 
 const PERIODS = periodOptions();
 const STATUS_TABS = [
@@ -54,7 +56,7 @@ function TransferDialog({ open, onOpenChange, accounts, threshold, onSaved }) {
   const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v }));
   const from = accounts.find((a) => a.id === form.from_account_id);
   const amount = Number(form.amount) || 0;
-  const canPost = canApproveAmount(user, amount, threshold);
+  const canPost = canApproveAmount(user, amount, threshold) && hasSodOverride(user);   // posting sendiri = SoD
 
   const submit = async (postNow) => {
     if (!form.from_account_id || !form.to_account_id) return toast.error("Pilih rekening asal & tujuan");
@@ -214,7 +216,7 @@ export default function FundTransfers() {
     return (
       <RowActions
         testId={`cb-transfer-actions-${t.doc_no}`}
-        primary={t.status === "submitted" && canDecide
+        primary={t.status === "submitted" && canDecide && canDecideOwn(user, t)
           ? { label: "Setujui", icon: Check, onClick: () => act(t, "approve"), testId: `cb-transfer-approve-${t.doc_no}` } : null}
         items={[
           { label: "Tolak", icon: X, destructive: true, hidden: !(t.status === "submitted" && canDecide),

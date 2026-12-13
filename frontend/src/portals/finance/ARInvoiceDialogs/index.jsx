@@ -17,6 +17,8 @@ import { newIdempotencyKey, idempotencyConfig } from "@/lib/idempotency";
 import { toast } from "sonner";
 import { formatCurrency, formatDateID, todayJakartaISO } from "@/lib/format";
 import { useScope } from "@/contexts/ScopeContext";
+import { useAuth } from "@/lib/auth";
+import { canDecideOwn, hasSodOverride } from "../cashBankShared";
 
 
 // ── PPN keluaran (P1-1; audit L-13): estimasi memakai ketentuan Profil Pajak pada tanggal invoice — angka final
@@ -63,10 +65,14 @@ export function InvoiceCreateDialog({ open, onOpenChange, onCreated }) {
   const [customers, setCustomers] = useState([]);
   const [outlets, setOutlets] = useState([]);
   const { scope } = useScope(); // konteks satu toko = nilai awal field Outlet
+  const { user } = useAuth();
+  // SoD (P2-5 / L-42): terbit langsung = pembuat memposting invoicenya sendiri → hanya dengan izin pengecualian;
+  // selain itu tersimpan sebagai draft dan diterbitkan ("Kirim invoice") pengguna keuangan lain
   const [form, setForm] = useState({
     customer_id: "", customer_name: "", customer_npwp: "", customer_address: "",
     channel: "b2b", invoice_date: todayJakartaISO(),
-    credit_terms_days: 30, notes: "", outlet_id: scope.level === "outlet" ? scope.outletId : "", auto_post: true,
+    credit_terms_days: 30, notes: "", outlet_id: scope.level === "outlet" ? scope.outletId : "",
+    auto_post: hasSodOverride(user),
     lines: [{ description: "", qty: 1, unit_price: 0, discount: 0, include_ppn: true, ppn_rate: 0.12 }],
   });
   const [submitting, setSubmitting] = useState(false);
@@ -109,7 +115,8 @@ export function InvoiceCreateDialog({ open, onOpenChange, onCreated }) {
     setSubmitting(true);
     try {
       await api.post("/ar/invoices", form);
-      toast.success("Invoice berhasil dibuat");
+      toast.success(form.auto_post ? "Invoice berhasil dibuat"
+        : "Invoice tersimpan sebagai draft — diterbitkan (Kirim invoice) oleh pengguna keuangan lain");
       onCreated();
     } catch (e) {
       toast.error(e.response?.data?.errors?.[0]?.message || "Gagal membuat invoice");
@@ -507,6 +514,7 @@ export function ReceiptDialog({ invoice, onClose, onRecorded }) {
 // ── Invoice Detail Dialog ─────────────────────────────────────
 
 export function InvoiceDetailDialog({ invoice, onClose, onSend, onPayment }) {
+  const { user } = useAuth();
   return (
     <Dialog open onOpenChange={onClose}>
       <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto" data-testid="invoice-detail-dialog">
@@ -591,7 +599,7 @@ export function InvoiceDetailDialog({ invoice, onClose, onSend, onPayment }) {
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose} data-testid="invoice-detail-close">Tutup</Button>
-          {invoice.status === "draft" && (
+          {invoice.status === "draft" && canDecideOwn(user, invoice) && (
             <Button variant="outline" onClick={onSend} data-testid="invoice-detail-send">
               <Send className="h-4 w-4 mr-2" /> Kirim Invoice
             </Button>

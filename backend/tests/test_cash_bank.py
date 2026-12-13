@@ -30,6 +30,10 @@ STAFF = {"id": "u-staff", "email": "staff@contoh.com", "outlet_ids": ["*"], "rol
 FM = {"id": "u-fm", "email": "fm@contoh.com", "outlet_ids": ["*"], "role_ids": [],
       "permissions": ["finance.cash_bank.read", "finance.cash_bank.manage", "finance.voucher.create",
                       "finance.voucher.approve", "finance.voucher.approve_high"]}
+# P2-5 / L-42 (SoD): pembuat ≠ penyetuju — STAFF2 (peran sama) menyetujui dokumen STAFF; `post_now` oleh pembuat hanya
+# untuk pemegang izin eksplisit finance.sod.override (usaha kecil)
+STAFF2 = {**STAFF, "id": "u-staff2", "email": "staff2@contoh.com"}
+SOLO = {**STAFF, "id": "u-solo", "email": "solo@contoh.com", "permissions": [*STAFF["permissions"], "finance.sod.override"]}
 
 
 async def _setup(db):
@@ -68,7 +72,7 @@ def test_accounts_and_vouchers(db):
         # BKM: kas masuk (setoran modal) — Dr kas / Cr akun lawan
         bkm = await cb.create_voucher({"direction": "in", "account_id": kas["id"], "date": "2026-12-03",
                                        "counterparty": "Owner", "lines": [{"coa_id": coa["1110"], "amount": 2_000_000}],
-                                       "post_now": True}, user=STAFF)
+                                       "post_now": True}, user=SOLO)
         assert bkm["kind"] == "BKM" and bkm["doc_no"].startswith("BKM-") and bkm["status"] == "posted"
         je = await db.journal_entries.find_one({"id": bkm["journal_entry_id"]})
         assert _balanced(je) and any(x["coa_id"] == coa["1101"] and x.get("dr") == 2_000_000 for x in je["lines"])
@@ -91,7 +95,7 @@ def test_accounts_and_vouchers(db):
         small = await cb.create_voucher({"direction": "out", "account_id": kas["id"], "date": "2026-12-04",
                                          "lines": [{"coa_id": coa["5101"], "amount": 150_000}]}, user=STAFF)
         assert small["kind"] == "BKK" and small["doc_no"].endswith("-0001")
-        assert (await cb.approve_voucher(small["id"], user=STAFF))["status"] == "posted"   # di bawah ambang
+        assert (await cb.approve_voucher(small["id"], user=STAFF2))["status"] == "posted"  # di bawah ambang
 
         with pytest.raises(ValidationError):                                    # baris tanpa nominal
             await cb.create_voucher({"direction": "out", "account_id": kas["id"], "lines": []}, user=STAFF)
@@ -123,10 +127,10 @@ def test_reimbursement_payment_void_and_transfer(db):
             await cb.create_voucher(payload, user=STAFF)
         assert await cb.payable_reimbursements() == []
 
-        queue = await approvals._build_queue_for_user(STAFF, entity_types=["cash_voucher"])
+        queue = await approvals._build_queue_for_user(STAFF2, entity_types=["cash_voucher"])
         assert [q["entity_id"] for q in queue] == [v["id"]] and queue[0]["amount"] == 75_000
 
-        await cb.approve_voucher(v["id"], user=STAFF)
+        await cb.approve_voucher(v["id"], user=STAFF2)
         assert (await db.reimbursements.find_one({"id": "rb1"}))["status"] == "paid"
         with pytest.raises(ValidationError):
             await cb.void_voucher(v["id"], user=STAFF, reason="")
@@ -143,9 +147,9 @@ def test_reimbursement_payment_void_and_transfer(db):
             await cb.create_transfer({"from_account_id": bank["id"], "to_account_id": bank["id"], "amount": 1}, user=STAFF)
         big = await cb.create_transfer({"from_account_id": bank["id"], "to_account_id": kas["id"], "amount": 9_000_000},
                                        user=STAFF)
-        q_staff = {x["entity_id"] for x in await approvals._build_queue_for_user(STAFF, entity_types=["fund_transfer"])}
+        q_staff = {x["entity_id"] for x in await approvals._build_queue_for_user(STAFF2, entity_types=["fund_transfer"])}
         assert t["id"] in q_staff and big["id"] not in q_staff                # di atas ambang → hanya FM
-        posted = await cb.approve_transfer(t["id"], user=STAFF)
+        posted = await cb.approve_transfer(t["id"], user=STAFF2)
         je = await db.journal_entries.find_one({"id": posted["journal_entry_id"]})
         assert _balanced(je) and any(x["coa_id"] == coa["1110"] and x.get("cr") == 1_006_500 for x in je["lines"])
         assert (await cb.void_transfer(t["id"], user=STAFF, reason="Dobel input"))["status"] == "void"

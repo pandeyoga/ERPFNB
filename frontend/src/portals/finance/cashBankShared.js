@@ -72,3 +72,9 @@ export function canApproveAmount(user, amount, threshold) {
   if (permitted(user, "finance.voucher.approve_high")) return true;
   return permitted(user, "finance.voucher.approve") && Number(amount) <= Number(threshold || 0);
 }
+
+/** SoD (audit P2-5 / L-42): pembuat dokumen keuangan tidak menyetujui/memposting dokumennya sendiri, kecuali izin
+ *  EKSPLISIT `finance.sod.override` — `*` tidak termasuk (sama dengan server, `services/_approval/permissions.py`). */
+export const SOD_OVERRIDE = "finance.sod.override";
+export const hasSodOverride = (user) => ((user && user.permissions) || []).includes(SOD_OVERRIDE);
+export const canDecideOwn = (user, doc) => !doc || !user || doc.created_by !== user.id || hasSodOverride(user);

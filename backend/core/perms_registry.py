@@ -94,7 +94,7 @@ SENSITIVE = {
     "system.scheduler.manage", "system.archival.manage", "finance.period.unlock", "finance.period.write_to_locked",
     "finance.journal_entry.reverse", "finance.payment.mark_paid", "finance.payment_request.mark_paid",
     "admin.master_data.bulk_import", "finance.asset.delete", "admin.approval.write", "admin.workflow.manage",
-    "admin.audit_log.read_raw", "admin.pii.read", "finance.journal_entry.control_account",
+    "admin.audit_log.read_raw", "admin.pii.read", "finance.journal_entry.control_account", "finance.sod.override",
 }
 
 _VERBS = [  # label Inggris lama → kata kerja Indonesia (kata pertama)
@@ -128,6 +128,7 @@ def _action(last: str) -> str:
 # Label yang ditulis ulang (label Inggris lama terlalu singkat / ambigu)
 LABEL_OVERRIDES = {
     "finance.journal_entry.control_account": "Jurnal manual ke akun kontrol (piutang, hutang, persediaan) — koreksi khusus",
+    "finance.sod.override": "Setujui/posting dokumen keuangan buatan sendiri (pengecualian SoD, tercatat di audit log)",
     "admin.audit_log.read_raw": "Lihat isi audit log mentah (nilai sebelum/sesudah) — auditor",
     "admin.pii.read": "Lihat data pribadi tanpa samaran (telepon, email, NIK, NPWP, rekening)",
     "crm.consent.read": "Lihat ledger persetujuan pelanggan/pelamar (UU PDP)",
