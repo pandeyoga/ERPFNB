@@ -38,7 +38,7 @@ from fractions import Fraction
 
 from core.db import get_db
 from core.exceptions import ConflictError, ValidationError
-from core.money import HALF_UP, MoneyError, cents_to_float, dual, legacy_to_cents, per_unit, prorate, read_cents, \
+from core.money import HALF_UP, MoneyError, cents_to_float, dual, per_unit, prorate, read_cents, \
     require_cents, to_cents
 from core.tx import tx_active
 from services._money.spec import MARK, MONEY_SPEC, mark
@@ -462,13 +462,17 @@ async def migrate_inventory_ledger() -> dict:
                 {"movement_type": canon, "movement_type_legacy": legacy, "reason": {"$exists": False}},
                 {"$set": {"reason": reason}})
     filled = 0
+    # money-ok: migrasi boot SEBELUM backfill `money_sen.*` (server.lifespan) — mendeteksi mutasi lama yang sama sekali
+    # tanpa field `total_cost` (pra-P1-3); filter `total_cost_sen` akan ikut menimpa total_cost lama yang belum di-backfill
     async for m in db.inventory_movements.find({"total_cost": {"$exists": False}},
-                                               {"_id": 0, "id": 1, "qty": 1, "unit_cost": 1, "total_value": 1}):
+                                               {"_id": 0, "id": 1, "qty": 1, "unit_cost": 1, "total_value": 1,
+                                                "total_value_sen": 1}):
         q = _f(m.get("qty"))
         tc = _legacy_value_sen(m)
         # tanpa tanda versi: backfill sen di bawah memverifikasi & menandai dokumen lama
-        await db.inventory_movements.update_one({"id": m["id"], "total_cost": {"$exists": False}},
-                                                {"$set": dual("total_cost", abs(tc) * (1 if q >= 0 else -1))})
+        await db.inventory_movements.update_one(  # money-ok: CAS idempoten pasangan filter di atas (dokumen pra-P1-3)
+            {"id": m["id"], "total_cost": {"$exists": False}},
+            {"$set": dual("total_cost", abs(tc) * (1 if q >= 0 else -1))})
         filled += 1
     transit = (await db.transfers.update_many({"status": "sent"}, {"$set": {"status": "in_transit"}})).modified_count
     await _backfill_sen(db)
@@ -480,9 +484,10 @@ async def migrate_inventory_ledger() -> dict:
 
 
 def _legacy_value_sen(m: dict) -> int:
-    """Nilai mutasi lama tanpa total_cost: |total_value| bila terbaca, selain itu qty × unit_cost."""
+    """Nilai mutasi lama tanpa total_cost: |total_value| bila terbaca, selain itu qty × unit_cost. P4 / G19 (ADR-0015):
+    `total_value_sen` bila ada (cermin tersimpan bisa basi), selain itu cermin lama (`read_cents`)."""
     try:
-        tv = legacy_to_cents(m.get("total_value"))
+        tv = read_cents(m, "total_value", default=None)
     except MoneyError:
         tv = None
     return tv if tv is not None else amount_sen(m.get("qty"), m.get("unit_cost"))

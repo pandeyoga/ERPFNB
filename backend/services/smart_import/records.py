@@ -850,7 +850,9 @@ async def rollback(b: dict, user: dict) -> dict:
         r = await db.ap_ledgers.update_many({"id": {"$in": created["ap_ledgers"]}, "payments": {"$size": 0}}, {"$set": {"deleted_at": now}})
         out["hutang"] = r.modified_count
     if created.get("ar_invoices"):
-        r = await db.ar_invoices.update_many({"id": {"$in": created["ar_invoices"]}, "paid_amount": 0}, {"$set": {"deleted_at": now}})
+        # P4 / G19 (ADR-0015): "belum ada pelunasan" dibaca dari `paid_amount_sen` (zero_default — selalu ada sesudah backfill)
+        r = await db.ar_invoices.update_many({"id": {"$in": created["ar_invoices"]}, "paid_amount_sen": 0},
+                                             {"$set": {"deleted_at": now}})
         out["piutang"] = r.modified_count
     if created.get("inventory_movements"):
         from services._inventory.valuation import reverse_movements

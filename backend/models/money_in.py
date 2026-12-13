@@ -896,3 +896,7 @@ class DepositUpdateIn(BodyIn):
     bank_account_id: Optional[Id] = None
     reason: Optional[Text] = None
     sales_date: OptDate = None
+    refund_amount: Optional[Money] = Field(
+        None, description="P4 — hanya untuk deposit_status 'refunded': nominal DP dikembalikan (rupiah). Kosong = DP "
+                          "penuh. Kurang dari DP hanya untuk reservasi batal/no-show; sisanya dibukukan sebagai "
+                          "pendapatan lain (biaya pembatalan) di jurnal yang sama.")

@@ -170,11 +170,14 @@ async def update_deposit(
     bank_account_id: Optional[str] = None,
     reason: Optional[str] = None,
     sales_date: Optional[str] = None,
+    refund_amount: Optional[float] = None,
 ) -> Optional[dict]:
     """Ubah DP ke `deposit_status` tujuan lewat transisi berjurnal (services/_reservation/deposit.py; P1-5 / L-18).
 
     pending = minta DP (nominal > 0) · paid = terima DP (jurnal kewajiban) · applied = DP dipakai di tagihan ·
-    refunded = kembalikan DP (jurnal) · forfeited = DP hangus (jurnal; reservasi no-show/batal) · none = batal minta.
+    refunded = kembalikan DP (jurnal; `refund_amount` opsional — P4: kurang dari DP hanya untuk reservasi
+    batal/no-show, sisanya pendapatan lain/biaya pembatalan di jurnal yang sama) · forfeited = DP hangus (jurnal;
+    reservasi no-show/batal) · none = batal minta.
     Dulu field di-`$set` langsung: nominal bebas (boleh negatif), tanpa jurnal, tanpa klaim atomik."""
     from core.exceptions import ValidationError
     from services._reservation import deposit as dep
@@ -187,11 +190,18 @@ async def update_deposit(
     if deposit_amount is not None:  # nominal yang dikirim selalu divalidasi (L-18: −500.000 dulu diterima)
         amount_sen = dep.parse_amount_sen(deposit_amount)      # P3/F6: sen (ADR-0012)
     current = doc.get("deposit_status") or "none"
+    if refund_amount is not None and deposit_status != "refunded":
+        raise ValidationError("Nominal dikembalikan hanya untuk status DP 'refunded'", field="refund_amount",
+                              status_code=422)
     if deposit_status == current and deposit_status not in ("pending",):
         # hanya detail (metode/referensi/deadline) yang berubah — nominal & status DP lunas tidak bisa diubah di sini
         if deposit_amount is not None and amount_sen != read_cents(doc, "deposit_amount"):
             raise ValidationError("Nominal DP yang sudah diterima tidak bisa diubah — kembalikan DP lalu catat ulang",
                                   field="deposit_amount")
+        if refund_amount is not None and dep.parse_refund_sen(refund_amount) != read_cents(
+                doc, "dp_refund_amount", default=read_cents(doc, "deposit_amount")):   # DP refunded lama = penuh
+            raise ValidationError("Nominal DP yang sudah dikembalikan tidak bisa diubah", field="refund_amount",
+                                  status_code=422)
         info = {k: v for k, v in (("dp_reference", dp_reference), ("dp_deadline", dp_deadline)) if v is not None}
         if info:
             await db.reservations.update_one({"id": reservation_id, "deposit_status": current},
@@ -211,7 +221,8 @@ async def update_deposit(
         await dep.apply_deposit(reservation_id, user_id=user_id, sales_date=sales_date, reference=dp_reference)
     elif deposit_status == "refunded":
         await dep.refund_deposit(reservation_id, user_id=user_id, method=dp_payment_method,
-                                 bank_account_id=bank_account_id, reference=dp_reference, reason=reason)
+                                 bank_account_id=bank_account_id, reference=dp_reference, reason=reason,
+                                 amount=refund_amount)
     elif deposit_status == "forfeited":
         await dep.forfeit_deposit(reservation_id, user_id=user_id, reason=reason)
     else:  # refund_pending diatur oleh pembatalan reservasi

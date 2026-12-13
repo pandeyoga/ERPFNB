@@ -1169,6 +1169,20 @@ def _pair_issues(written: dict[str, list], paths: set[str]) -> list[str]:
     return out
 
 
+# G19 (F8 bertahap, ADR-0015): referensi sisi-Mongo ke CERMIN rupiah koleksi sen di luar G18 — server MongoDB membaca
+# cermin tersimpan (hidrasi `core/money_guard` hanya berlaku pada dokumen hasil baca di aplikasi).
+_STAGE_RESHAPE = {"$group", "$project", "$replaceRoot", "$replaceWith", "$facet", "$bucket", "$bucketAuto",
+                  "$sortByCount", "$count", "$unionWith"}
+_CURSOR_CHAIN = {"sort", "skip", "limit", "batch_size", "hint", "max_time_ms", "allow_disk_use", "collation",
+                 "comment", "where", "max", "min"}
+
+
+def _g19_base(path: str) -> str:
+    """`paid.$in` / `$and[].paid` / `lines.$elemMatch.dr` / `lines.0.dr` → path field tanpa operator/indeks."""
+    return ".".join(s.replace("[]", "") for s in path.split(".")
+                    if s and not s.startswith("$") and not s.replace("[]", "").isdigit())
+
+
 def _cmp_field(path: str) -> str | None:
     """`total.$gte` / `$and[].total.$lt` / `lines.$elemMatch.dr.$gt` → field yang dibandingkan (None bila bukan)."""
     segs = path.split(".")
@@ -1185,6 +1199,7 @@ class SenScan:
         self.spec = spec
         self.g17: dict[str, list[str]] = {}
         self.g18: dict[str, list[str]] = {}
+        self.g19: dict[str, list[str]] = {}
 
     def _add(self, gate: dict, sf: _SenFile, node, coll: str, issue: str):
         if _excused(node, sf.ok):
@@ -1284,7 +1299,7 @@ class SenScan:
         else:
             yield "doc", part
 
-    # G18: perbandingan pada field rupiah di filter/$match
+    # G18: perbandingan pada field rupiah di filter/$match (+ G19: kesamaan/$in/$exists/$ne/... pada cermin)
     def filter_site(self, sf: _SenFile, sc, node, coll, flt):
         if flt is None:
             return
@@ -1293,10 +1308,22 @@ class SenScan:
             f = _cmp_field(p)
             if f in paths:
                 self._add(self.g18, sf, node, coll, f"perbandingan {p.rsplit('.', 1)[-1]} pada {f} (pakai {f}_sen)")
+                continue
+            base = _g19_base(p)
+            if base not in paths:
+                continue
+            last = p.rsplit(".", 1)[-1]
+            if last.startswith("$"):
+                if last not in _CMP:
+                    self._add(self.g19, sf, node, coll, f"filter {last} pada {base} (pakai {base}_sen)")
+            elif not (isinstance(v, ast.Dict) and any((_str(k) or "").startswith("$") for k in v.keys)):
+                self._add(self.g19, sf, node, coll, f"filter kesamaan pada {base} (pakai {base}_sen)")
         for part in sf.fs.resolve(flt, sc):
             self._expr_cmp(sf, node, coll, part)
 
-    def _expr_cmp(self, sf, node, coll, part):
+    def _expr_cmp(self, sf, node, coll, part, where: str = "$expr", *, g19: bool = True):
+        """G18: `$sum`/perbandingan `$gt/$gte/$lt/$lte` pada `$<cermin>`. G19 (bila `g19`): referensi `$<cermin>` lain
+        di ekspresi yang sama (`$eq`, `$cond`, `$in`, ...)."""
         paths = self.spec[coll]
         for d in (n for n in ast.walk(part) if isinstance(n, ast.Dict)):
             for k, v in zip(d.keys, d.values):
@@ -1307,14 +1334,130 @@ class SenScan:
                 elif key == "$sum":
                     for r in sorted(_refs(v) & paths):
                         self._add(self.g18, sf, node, coll, f"$sum ${r} (pakai {r}_sen)")
+        if g19:
+            self._g19_refs(sf, node, coll, part, where)
+
+    def _g19_refs(self, sf, node, coll, part, where: str, shadow: frozenset = frozenset()):
+        """G19: `"$<cermin>"` di luar konteks G18 (`$sum`, `$gt/$gte/$lt/$lte` — sudah dihitung G18)."""
+        paths = self.spec[coll]
+        skip: set[int] = set()
+        for d in (n for n in ast.walk(part) if isinstance(n, ast.Dict)):
+            for k, v in zip(d.keys, d.values):
+                key = _str(k)
+                if (key in _CMP and isinstance(v, (ast.List, ast.Tuple))) or key == "$sum":
+                    skip |= {id(x) for x in ast.walk(v)}
+        for n in ast.walk(part):
+            if isinstance(n, ast.Constant) and id(n) not in skip:
+                for x in sorted((_refs(n) & paths) - shadow):
+                    self._add(self.g19, sf, node, coll, f"referensi ${x} di {where} (pakai {x}_sen)")
 
     def aggregate_site(self, sf: _SenFile, sc, node, coll, pipeline):
         for part in sf.fs.resolve(pipeline if pipeline is not None else node, sc):
-            self._expr_cmp(sf, node, coll, part)
+            self._expr_cmp(sf, node, coll, part, g19=False)
+            if isinstance(part, (ast.List, ast.Tuple)):
+                self._stages(sf, node, coll, part.elts)
+            elif isinstance(part, ast.Dict):
+                self._stages(sf, node, coll, [part])
             for d in (n for n in ast.walk(part) if isinstance(n, ast.Dict)):
                 for k, v in zip(d.keys, d.values):
                     if _str(k) == "$match":
                         self.filter_site(sf, sc, node, coll, v)
+
+    def _stages(self, sf, node, coll, stages):
+        """G19 per tahap pipeline, berurutan. Setelah tahap pembentuk ulang (`$group/$project/$replaceRoot/...`) nama
+        field adalah hasil hitung (bukan cermin tersimpan) → G19 berhenti. `$addFields/$set` mendefinisikan ulang nama
+        (mis. cermin dari `$divide` sen) → tahap sesudahnya tidak dihitung untuk nama itu. `$match` → filter_site."""
+        paths = self.spec[coll]
+        shadow: set[str] = set()
+        for st in stages:
+            st = st.value if isinstance(st, ast.Starred) else st
+            if not isinstance(st, ast.Dict):
+                continue
+            reshaped = False
+            for k, v in zip(st.keys, st.values):
+                op = _str(k) or "pipeline"
+                if op == "$match":
+                    continue
+                if op == "$sort" and isinstance(v, ast.Dict):
+                    for kk in v.keys:
+                        f = _g19_base(_str(kk) or "")
+                        if f in paths and f not in shadow:
+                            self._add(self.g19, sf, node, coll, f"$sort pada {f} (pakai {f}_sen)")
+                if op == "$project" and isinstance(v, (ast.Dict, ast.List)):
+                    self._projection(sf, node, coll, v, "$project", frozenset(shadow))
+                self._g19_refs(sf, node, coll, v, op, frozenset(shadow))
+                if op in ("$addFields", "$set") and isinstance(v, ast.Dict):
+                    shadow |= {_g19_base(_str(kk)) for kk in v.keys if _str(kk)}
+                reshaped = reshaped or op in _STAGE_RESHAPE
+            if reshaped:
+                return
+
+    # G19: proyeksi yang menyertakan cermin tanpa `_sen`-nya (hidrasi tidak bisa jalan) & sort pada cermin
+    def _projection(self, sf, node, coll, proj, where: str = "proyeksi", shadow=frozenset()):
+        paths = self.spec[coll]
+        if isinstance(proj, (ast.List, ast.Tuple)):
+            keys = {_g19_base(_str(e)) for e in proj.elts if _str(e)}
+        elif isinstance(proj, ast.Dict):
+            keys, inclusion = set(), False
+            for k, v in zip(proj.keys, proj.values):
+                key = _str(k)
+                if not key or key == "_id":
+                    continue
+                if isinstance(v, ast.Constant):
+                    if v.value not in (0, False):
+                        inclusion = True
+                        keys.add(_g19_base(key))
+                else:                       # $project: nilai hitung = field BARU (referensinya dihitung _g19_refs);
+                    inclusion = True        # find: {"lines": {"$elemMatch"/"$slice": ..}} = baris utuh (sen ikut)
+                    if where != "$project":
+                        keys.add(_g19_base(key))
+            if not inclusion:
+                return                                         # proyeksi pengecualian: pasangan ikut utuh
+        else:
+            return
+
+        def covered(p: str) -> bool:
+            parts = p.split(".")
+            return any(".".join(parts[:i]) in keys for i in range(1, len(parts))) or (p + SEN_SUFFIX) in keys
+        for p in sorted(keys & paths - set(shadow)):
+            if not covered(p):
+                self._add(self.g19, sf, node, coll, f"{where} {p} tanpa {p}{SEN_SUFFIX} (hidrasi dari sen tidak jalan)")
+
+    def _sort_keys(self, sf, node, coll, arg):
+        paths = self.spec[coll]
+        if arg is None:
+            return
+        keys = []
+        if _str(arg):
+            keys = [_str(arg)]
+        elif isinstance(arg, (ast.List, ast.Tuple)):
+            for e in arg.elts:
+                if isinstance(e, (ast.Tuple, ast.List)) and e.elts and _str(e.elts[0]):
+                    keys.append(_str(e.elts[0]))
+                elif _str(e):
+                    keys.append(_str(e))
+        for k in keys:
+            f = _g19_base(k)
+            if f in paths:
+                self._add(self.g19, sf, node, coll, f"sort pada {f} (pakai {f}_sen)")
+
+    def _cursor_coll(self, fs, e, sc, depth=0):
+        """Koleksi asal kursor: `db.x.find(...).sort(...)`, `cur = db.x.find(...); cur.sort(...)`."""
+        if depth > 6 or e is None:
+            return None
+        if isinstance(e, ast.Call) and isinstance(e.func, ast.Attribute):
+            if e.func.attr == "find":
+                return fs.coll_of(e.func.value, sc)
+            if e.func.attr in _CURSOR_CHAIN:
+                return self._cursor_coll(fs, e.func.value, sc, depth + 1)
+            return None
+        if isinstance(e, ast.Name):
+            for v in sc.lookup("assigns", e.id)[:3]:
+                if not isinstance(v, TupleItem):
+                    c = self._cursor_coll(fs, v, sc, depth + 1)
+                    if c:
+                        return c
+        return None
 
     def scan(self, fs):
         if not any(c in fs.src for c in self.spec):
@@ -1327,12 +1470,27 @@ class SenScan:
                 if not isinstance(c.func, ast.Attribute):
                     continue
                 op = c.func.attr
+                if op == "sort":                                  # G19: kursor.sort("<cermin>")
+                    coll = self._cursor_coll(fs, c.func.value, sc)
+                    if coll in self.spec:
+                        self._sort_keys(sf, c, coll, _arg(c, 0, "key_or_list"))
+                    continue
                 if op not in WRITE_DOC_OPS and op not in UPDATE_OPS and op not in _READ_OPS and \
                         op not in ("insert_many", "bulk_write", "aggregate"):
                     continue
                 coll = fs.coll_of(c.func.value, sc)
                 if coll not in self.spec:
                     continue
+                if op in ("find", "find_one", "find_one_and_delete", "find_one_and_update", "find_one_and_replace"):
+                    pi = 1 if op in ("find", "find_one", "find_one_and_delete") else 2
+                    proj = _arg(c, pi, "projection")
+                    if proj is not None:
+                        self._projection(sf, c, coll, proj)
+                    self._sort_keys(sf, c, coll, _arg(c, 99 if op in ("find", "find_one") else pi + 1, "sort"))
+                if op == "distinct":
+                    key = _str(_arg(c, 0, "key"))
+                    if key and _g19_base(key) in self.spec[coll]:
+                        self._add(self.g19, sf, c, coll, f"distinct pada {_g19_base(key)} (pakai {_g19_base(key)}_sen)")
                 if op in WRITE_DOC_OPS:
                     self.doc_site(sf, sc, c, coll,
                                   [_arg(c, WRITE_DOC_OPS[op], "document" if op == "insert_one" else "replacement")])
@@ -1362,6 +1520,9 @@ class SenScan:
     def lists(self) -> tuple[list[str], list[str]]:
         return ([f"{k}: {'; '.join(v)}" for k, v in sorted(self.g17.items())],
                 [f"{k}: {'; '.join(v)}" for k, v in sorted(self.g18.items())])
+
+    def list19(self) -> list[str]:
+        return [f"{k}: {'; '.join(v)}" for k, v in sorted(self.g19.items())]
 
 
 def _is_100(n) -> bool:
@@ -1399,11 +1560,16 @@ def sen_arith_sites(files) -> list[str]:
     return [f"{k} {v}" for k, v in sorted(out.items())]
 
 
-def sen_sites(files, spec: dict[str, set[str]], errors: list[str] | None = None) -> tuple[list[str], list[str]]:
-    """→ (G17, G18). `files`: objek ber-atribut `rel`, `tree`, `src` (+ `path`) di SEN_SCAN.
+def sen_sites(files, spec: dict[str, set[str]], errors: list[str] | None = None,
+              *, with_g19: bool = False) -> tuple[list[str], ...]:
+    """→ (G17, G18) — atau (G17, G18, G19) bila `with_g19`. `files`: objek ber-atribut `rel`, `tree`, `src` (+ `path`)
+    di SEN_SCAN.
     G17 = situs tulis koleksi sen yang tidak menulis-ganda lengkap (f tanpa f_sen, f_sen tanpa cermin f, `$inc`/`$mul`
     pada field uang tanpa money.inc_pipeline, dokumen/update/isi array tak terlacak) + galat spesifikasi.
-    G18 = `$sum`/perbandingan `$gt/$gte/$lt/$lte` pada field rupiah lama koleksi sen + konversi sen manual."""
+    G18 = `$sum`/perbandingan `$gt/$gte/$lt/$lte` pada field rupiah lama koleksi sen + konversi sen manual.
+    G19 = referensi sisi-Mongo lain ke cermin rupiah koleksi sen (F8 bertahap, ADR-0015): filter kesamaan/`$in`/`$ne`/
+    `$exists`/..., `sort` (kursor, `sort=`, `$sort`), proyeksi yang menyertakan cermin tanpa `_sen`-nya, `distinct`,
+    dan `"$<cermin>"` di tahap aggregate/`$expr` selain `$sum`/perbandingan G18."""
     scan = SenScan(spec)
     files = [f for f in files if f.rel != MONEY_CORE and f.rel.startswith(tuple(d + "/" for d in SEN_SCAN))]
     if spec:
@@ -1411,7 +1577,8 @@ def sen_sites(files, spec: dict[str, set[str]], errors: list[str] | None = None)
             if any(c in f.src for c in spec):
                 scan.scan(f if isinstance(f, FileScan) else FileScan(getattr(f, "path", f.rel), f.rel, f.src, f.tree))
     g17, g18 = scan.lists()
-    return sorted(list(errors or []) + g17), sorted(g18 + sen_arith_sites(files))
+    out = (sorted(list(errors or []) + g17), sorted(g18 + sen_arith_sites(files)))
+    return out + (scan.list19(),) if with_g19 else out
 
 
 # ── Gabungan ───────────────────────────────────────────────────────────────────────────────────────────────────────

@@ -61,7 +61,7 @@ Halaman induk template: https://www.pajak.go.id/id/kenali-coretax/spt-tahunan/te
 | 14 | Pembulatan baris digunggung | `compute_ppn_document` per penjualan harian | TPL-RT v1.2: `ROUND(11/12*harga,0)`, `ROUND(DPP lain*12%,0)`; 7 baris contoh resmi | sesuai | Tes memakai ketujuh baris contoh resmi |
 | 15 | GoodServiceOpt & BuyerName digunggung | Barang (A) bawaan, atau `goods_or_service` penjualan; nama = "PENJUALAN ECERAN <tanggal>" | TPL-RT memakai keterangan "PENJUALAN HARI PERTAMA" untuk pembeli tanpa identitas | belum pasti | Apakah penjualan outlet ber-PPN = barang atau jasa bergantung jenis usaha. Konsultan memastikan |
 | 16 | Restoran: PBJT, bukan PPN | Penjualan restoran `tax_type` pb1 tidak masuk faktur/digunggung | HKPD Pasal 50–51 (makanan/minuman objek PBJT), Pasal 58 (tarif maks. 10% per Perda) | sesuai | |
-| 17 | PBJT atas DP reservasi & DP hangus | DP = liabilitas (COA 2170); ERP tidak menghitung PBJT atas DP | HKPD Pasal 57 ayat (1) (dasar = jumlah yang dibayar konsumen), Pasal 59 ayat (3) (terutang saat pembayaran, penyerahan, **atau** konsumsi) | belum pasti | Saat terutang atas DP bergantung Perda setempat. Docstring `forfeit_deposit` diperbarui |
+| 17 | PBJT atas DP reservasi, DP hangus & porsi DP ditahan (biaya pembatalan, pengembalian sebagian P4) | DP = liabilitas (COA 2170); porsi ditahan → Pendapatan lain seperti DP hangus; ERP tidak menghitung PBJT atas DP | HKPD Pasal 57 ayat (1) (dasar = jumlah yang dibayar konsumen), Pasal 59 ayat (3) (terutang saat pembayaran, penyerahan, **atau** konsumsi) | belum pasti | Saat terutang atas DP bergantung Perda setempat. Docstring `forfeit_deposit` diperbarui |
 | 18 | KOP e-Bupot Unifikasi | Dulu hanya sewa 24-100-02 & sewa bangunan 28-403-02 (sumber sekunder) | TPL-BPPU sheet REF: 24-100-02 (2%), 24-103-01 Royalti (15%), 24-104-01 Teknik, 24-104-02 Manajemen, 24-104-03 Konsultan (2%), 28-403-02 (10%) | diperbaiki | `KOP_DEFAULTS` kini kode + tarif resmi, `terverifikasi`. Tarif transaksi ≠ tarif referensi → peringatan. Lampiran A (KOP) diganti PER-12 per 1 Okt 2026: cocokkan saat DJP memperbarui converter |
 | 19 | KOP yang sengaja tidak diisi | jasa (umum), bunga/hadiah, dividen, konstruksi, hak tanah → None (baris ditahan) | TPL-BPPU REF memuat puluhan kode jasa 24-104-xx; konstruksi 28-409-xx tarif PP 9/2022 (1,75/2,65/4/3,5/6%) | belum pasti | `models/tax.py` masih memakai tarif konstruksi PP 51/2008 (2/3/4/4/6%), di luar cakupan B7, perlu diperbarui. Label "Dividen ke WP Badan" bertentangan dengan UU HPP (UU PPh Pasal 4 ayat (3) huruf f angka 1 b): dividen dalam negeri yang diterima WP badan dalam negeri bukan objek PPh |
 | 20 | Format berkas e-Bupot Unifikasi | CSV kerja | TPL-BPPU: `BpuBulk` (urutan elemen diketahui; Document = TaxInvoice/CommercialInvoice/Contract/PaymentProof/…) | belum pasti | Generator XML ditunda: pemetaan dokumen dasar ERP (voucher pembayaran) ke `Document` & `TaxCertificate` perlu konsultan |
@@ -87,7 +87,8 @@ sebagai butir 28.
 
 1. PPN per baris di XML faktur: 2 desimal per baris atau alokasi rupiah (butir 12).
 2. GoodServiceOpt penjualan eceran outlet ber-PPN: barang atau jasa (butir 15).
-3. PBJT atas DP reservasi & DP hangus menurut Perda tiap daerah outlet (butir 17).
+3. PBJT atas DP reservasi, DP hangus & porsi DP ditahan saat pengembalian sebagian menurut Perda tiap daerah outlet
+   (butir 17).
 4. KOP untuk jasa umum, bunga/hadiah, dividen, konstruksi (PP 9/2022), dan pembaruan tarif konstruksi `models/tax.py`
    (butir 19). Isi lewat Profil Pajak `kop_map`.
 5. Pemetaan dokumen dasar & fasilitas untuk XML BPPU (butir 20).

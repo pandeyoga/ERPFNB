@@ -150,8 +150,12 @@ def test_legacy_rate_data_migration_is_idempotent(db):
         await db.payment_run_templates.update_one({"id": tmpl["id"]}, {"$set": {"items": legacy_items}})
         umkm, jasa = sorted([p async for p in db.payment_requests.find({"id": {"$in": out["pr_ids"]}})],
                             key=lambda p: p["description"] != "UMKM")
-        await db.payment_requests.update_one({"id": umkm["id"]}, {"$set": {"wh_rate": 0.5, "wh_amount": 5_000_000}})
-        await db.payment_requests.update_one({"id": jasa["id"]}, {"$set": {"wh_rate": 0.5, "wh_amount": 5_000_000,
+        # PPh tebakan lama ditulis sen + cermin (bentuk sesudah backfill `money_sen.*`; P4/G19 ADR-0015: migrasi membaca
+        # `wh_amount_sen` — dulu hanya cermin yang diubah sehingga dokumen uji cermin ≠ sen)
+        from core.money import dual
+        legacy_wh = dual("wh_amount", 500_000_000)
+        await db.payment_requests.update_one({"id": umkm["id"]}, {"$set": {"wh_rate": 0.5, **legacy_wh}})
+        await db.payment_requests.update_one({"id": jasa["id"]}, {"$set": {"wh_rate": 0.5, **legacy_wh,
                                                                            "status": "paid"}})
         first = await data_migrations.withholding_rate_units()
         assert first["template_items_converted"] == 1 and first["payment_requests_fixed"] == 1

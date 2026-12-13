@@ -94,8 +94,10 @@ async def _sales_series(kind: str, platform: Optional[str], start: date, end: da
             if ds.get("status") != "validated":
                 o["validated"] = False
     if kind == "payout" and platform:
+        # P4 / G19 (ADR-0015): "payout terisi" dibaca dari `payout_sen` (cermin tersimpan bisa basi)
         async for t in db.sales_transactions.find({"business_date": {"$gte": start.isoformat(), "$lte": end.isoformat()},
-                                                   "channel": platform, "void": False, "deleted_at": None, "payout": {"$ne": None}},
+                                                   "channel": platform, "void": False, "deleted_at": None,
+                                                   "payout_sen": {"$ne": None}},
                                                   {"_id": 0, "business_date": 1, "payout": 1, "payout_sen": 1}):
             sen[t["business_date"]]["payout"] += read_cents(t, "payout")
     out: dict[str, dict] = defaultdict(lambda: {"booked": 0.0, "payout": 0.0, "by_outlet": defaultdict(float), "validated": True})

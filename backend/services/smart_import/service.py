@@ -314,10 +314,12 @@ async def _resolve(b: dict, ex: dict, user: dict, *, exclude_batch: Optional[str
     deliveries = [t for t in txs if not t["dup"] and t["channel"] in DELIVERY and t["outlet_id"]]
     if deliveries:
         days = {(t["outlet_id"], t["business_date"]) for t in deliveries}
+        # P4 / G19 (ADR-0015): proyeksi menyertakan `*_sen` → nominal dihidrasi dari sen (cermin tersimpan bisa basi)
         others = await db.sales_transactions.find(
             {"$or": [{"outlet_id": o, "business_date": d} for o, d in days], "deleted_at": None,
              "source": {"$ne": b.get("source")}, "channel": {"$in": list(DELIVERY)}, **own},
-            {"_id": 0, "outlet_id": 1, "business_date": 1, "time": 1, "total": 1, "net": 1, "receipt_no": 1, "source": 1, "channel": 1}).to_list(20000)
+            {"_id": 0, "outlet_id": 1, "business_date": 1, "time": 1, "total": 1, "total_sen": 1, "net": 1, "net_sen": 1,
+             "receipt_no": 1, "source": 1, "channel": 1}).to_list(20000)
         for t in deliveries:
             for o in others:
                 if o["outlet_id"] != t["outlet_id"] or o["business_date"] != t["business_date"] or o["channel"] != t["channel"]:
@@ -699,8 +701,10 @@ async def _attach_items(rows: list[dict]) -> None:
     ids = [t["id"] for t in rows if t.get("item_count")]
     by_tx: dict[str, list] = defaultdict(list)
     if ids:
+        # P4 / G19 (ADR-0015): `amount_sen` ikut diproyeksikan → bobot bucket dari sen (hidrasi cermin)
         async for ln in get_db().sales_lines.find({"transaction_id": {"$in": ids}, "deleted_at": None},
-                                                  {"_id": 0, "transaction_id": 1, "name": 1, "category": 1, "amount": 1}):
+                                                  {"_id": 0, "transaction_id": 1, "name": 1, "category": 1, "amount": 1,
+                                                   "amount_sen": 1}):
             by_tx[ln["transaction_id"]].append(ln)
     for t in rows:
         t["items"] = by_tx.get(t["id"], [])

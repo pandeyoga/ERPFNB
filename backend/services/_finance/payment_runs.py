@@ -702,7 +702,9 @@ async def _enrich_detail(doc: dict) -> dict:
 
 async def run_claimed_pays(run_id: str) -> list[dict]:
     """PAY yang diklaim run `run_id` (status & field PPh) — dibaca penyapu klaim (services/claim_sweeper.py) untuk
-    memeriksa efek uang run yang macet `posting` sebelum klaimnya dilepas (audit data 2026-12-12 L-33 / R2-08)."""
+    memeriksa efek uang run yang macet `posting` sebelum klaimnya dilepas (audit data 2026-12-12 L-33 / R2-08).
+    P4 / G19 (ADR-0015): proyeksi menyertakan `wh_amount_sen` → `wh_amount` dihidrasi dari sen (`serialize` membuang
+    `_sen`, bentuk keluaran tetap)."""
     return [serialize(p) async for p in get_db().payment_requests.find(
         {"payment_run_id": run_id, "deleted_at": None},
-        {"_id": 0, "id": 1, "doc_no": 1, "status": 1, "wh_amount": 1, "gr_id": 1})]
+        {"_id": 0, "id": 1, "doc_no": 1, "status": 1, "wh_amount": 1, "wh_amount_sen": 1, "gr_id": 1})]

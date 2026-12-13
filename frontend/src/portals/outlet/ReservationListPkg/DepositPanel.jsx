@@ -34,6 +34,12 @@ import { useOutletScopeCtx } from "../OutletScopeContext";
 import { DEPOSIT_CONFIG, PAYMENT_METHODS, fmtRp, fmtDate } from "./constants";
 import StatusBadge from "./StatusBadge";
 
+// P4: pengembalian sebagian DP hanya untuk reservasi batal/no-show (backend FORFEIT_RES_STATUSES) dengan DP yang masih
+// menjadi kewajiban (HELD) dan sudah berjurnal; sisanya dibukukan server sebagai biaya pembatalan (pendapatan lain).
+const PARTIAL_REFUND_RES_STATUSES = ["cancelled", "no_show"];
+const HELD_DP_STATUSES = ["paid", "refund_pending"];
+const toSen = (v) => Math.round(Number(v) * 100);
+
 function DepositPanel({ reservation, onUpdated }) {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -44,14 +50,29 @@ function DepositPanel({ reservation, onUpdated }) {
     dp_reference: reservation.dp_reference || "",
     dp_deadline: reservation.dp_deadline || "",
   });
+  const [refundAmount, setRefundAmount] = useState(String(reservation.deposit_amount || 0));
+  useEffect(() => {
+    setRefundAmount(String(reservation.deposit_amount || 0));
+  }, [reservation.id, reservation.deposit_amount]);
 
   const ds = DEPOSIT_CONFIG[reservation.deposit_status] || DEPOSIT_CONFIG.none;
   const needsDP = reservation.deposit_amount > 0;
+  const heldSen = toSen(reservation.deposit_amount || 0);
+  const refunding = form.deposit_status === "refunded" && HELD_DP_STATUSES.includes(reservation.deposit_status);
+  const canPartialRefund = refunding && PARTIAL_REFUND_RES_STATUSES.includes(reservation.status)
+    && Boolean(reservation.dp_journal_entry_id);
+  const refundSen = refundAmount === "" ? NaN : toSen(refundAmount);
+  const refundValid = Number.isFinite(refundSen) && refundSen > 0 && refundSen <= heldSen;
+  const retainedSen = refundValid ? heldSen - refundSen : 0;
+  const refundedSen = toSen(reservation.dp_refund_amount ?? reservation.deposit_amount ?? 0);
+  const retainedDoneSen = toSen(reservation.dp_retained_amount || 0);
 
   const handleSave = async () => {
     setLoading(true);
     try {
-      const res = await api.patch(`/reservations/${reservation.id}/deposit`, form);
+      // Idempotency-Key otomatis (route uang, lib/api.js → lib/idempotency.js)
+      const body = canPartialRefund ? { ...form, refund_amount: refundSen / 100 } : form;
+      const res = await api.patch(`/reservations/${reservation.id}/deposit`, body);
       toast.success("Informasi DP diperbarui");
       onUpdated(res.data?.data);
       setOpen(false);
@@ -116,6 +137,18 @@ function DepositPanel({ reservation, onUpdated }) {
               <p className="font-medium text-xs">{fmtDate(reservation.dp_paid_at)}</p>
             </div>
           )}
+          {reservation.deposit_status === "refunded" && (
+            <div data-testid="dp-refunded-amount">
+              <p className="text-xs text-muted-foreground">Nominal Dikembalikan</p>
+              <p className="font-medium">{fmtRp(refundedSen / 100, { decimals: 2 })}</p>
+            </div>
+          )}
+          {reservation.deposit_status === "refunded" && retainedDoneSen > 0 && (
+            <div data-testid="dp-retained-amount">
+              <p className="text-xs text-muted-foreground">Ditahan (Biaya Pembatalan)</p>
+              <p className="font-medium">{fmtRp(retainedDoneSen / 100, { decimals: 2 })}</p>
+            </div>
+          )}
         </div>
 
         {/* Quick "Tandai Lunas" button */}
@@ -157,6 +190,30 @@ function DepositPanel({ reservation, onUpdated }) {
                 </SelectContent>
               </Select>
             </div>
+            {refunding && (canPartialRefund ? (
+              <div className="space-y-1">
+                <Label htmlFor="dp-refund-amount" className="text-xs md:text-sm font-medium">Nominal dikembalikan (Rp)</Label>
+                <Input id="dp-refund-amount" type="number" inputMode="decimal" min="0" step="0.01"
+                  max={heldSen / 100} value={refundAmount}
+                  onChange={e => setRefundAmount(e.target.value)} data-testid="dp-refund-amount-input" />
+                {!refundValid ? (
+                  <p className="text-xs text-red-700 dark:text-red-400" data-testid="dp-refund-amount-error">
+                    Nominal harus lebih dari 0 dan tidak melebihi DP {fmtRp(heldSen / 100, { decimals: 2 })}.
+                  </p>
+                ) : retainedSen > 0 ? (
+                  <p className="text-xs text-amber-800 dark:text-amber-400" data-testid="dp-retained-preview">
+                    Ditahan sebagai biaya pembatalan: {fmtRp(retainedSen / 100, { decimals: 2 })}
+                  </p>
+                ) : null}
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground" data-testid="dp-refund-full-note">
+                DP dikembalikan penuh: {fmtRp(heldSen / 100, { decimals: 2 })}.{" "}
+                {PARTIAL_REFUND_RES_STATUSES.includes(reservation.status)
+                  ? "DP lama tanpa jurnal penerimaan tidak bisa dikembalikan sebagian."
+                  : "Pengembalian sebagian hanya untuk reservasi batal/no-show."}
+              </p>
+            ))}
             <div className="space-y-1">
               <Label htmlFor="dp-amount" className="text-xs md:text-sm font-medium">Jumlah DP (Rp)</Label>
               <Input id="dp-amount" type="number" value={form.deposit_amount}
@@ -189,7 +246,7 @@ function DepositPanel({ reservation, onUpdated }) {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpen(false)}>Batal</Button>
-            <Button onClick={handleSave} disabled={loading} data-testid="btn-save-dp">
+            <Button onClick={handleSave} disabled={loading || (canPartialRefund && !refundValid)} data-testid="btn-save-dp">
               {loading && <Loader2 className="h-4 w-4 animate-spin" />} Simpan
             </Button>
           </DialogFooter>

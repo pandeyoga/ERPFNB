@@ -226,6 +226,19 @@ def _fingerprint(x) -> str:
     return f"{len(nums)}:{round(sum(nums), 2)}:" + hashlib.sha256(json.dumps(nums).encode()).hexdigest()[:16]
 
 
+_P4_KEYS = {"retained", "dp_refund_amount", "dp_retained_amount"}
+
+
+def _pre_p4(x):
+    """Golden diambil sebelum P4 (pengembalian sebagian DP): kunci baru P4 (`retained` di ringkasan DP,
+    `dp_refund_amount`/`dp_retained_amount` di reservasi) dibuang; kunci lama tetap harus identik."""
+    if isinstance(x, dict):
+        return {k: _pre_p4(v) for k, v in x.items() if k not in _P4_KEYS}
+    if isinstance(x, (list, tuple)):
+        return [_pre_p4(v) for v in x]
+    return x
+
+
 async def _readers(ctx) -> dict:
     from services import crm_analytics_service as crm
     from services._finance.balances import gl_net
@@ -239,9 +252,9 @@ async def _readers(ctx) -> dict:
     coa = ctx["coa"]
     pr = {"source": "kdo", "outlet_id": "o-1", "request_date": "2026-12-10"}
     out = {
-        "dep_all": await finance_deposit_summary(),
-        "dep_period": await finance_deposit_summary(period="2026-12", outlet_id=["o-1"]),
-        "resv_list": await list_reservations(per_page=50),
+        "dep_all": _pre_p4(await finance_deposit_summary()),
+        "dep_period": _pre_p4(await finance_deposit_summary(period="2026-12", outlet_id=["o-1"])),
+        "resv_list": _pre_p4(await list_reservations(per_page=50)),
         "gl_deposit": await gl_net([coa["2170"]]),
         "vouchers": await list_vouchers(),
         "vouchers_o1": await list_vouchers(outlet_ids=["o-1"]),

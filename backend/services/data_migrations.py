@@ -83,6 +83,8 @@ async def legacy_seed_field_names() -> dict:
     r = await db.reservations.update_many({"deposit_status": {"$exists": False}}, {"$set": {"deposit_status": "none"}})
     n = max(n, r.modified_count)
     # P3/F6 (ADR-0012): DP kosong = 0 ditulis ganda (sen + cermin rupiah)
+    # money-ok: migrasi boot SEBELUM backfill `money_sen.*` (server.lifespan) — reservasi seed lama yang sama sekali tanpa
+    # field DP; filter `deposit_amount_sen` akan menimpa DP lama yang belum di-backfill menjadi 0
     r = await db.reservations.update_many({"deposit_amount": {"$exists": False}}, {"$set": dual("deposit_amount", 0)})
     n = max(n, r.modified_count)
     p = await db.purchase_requests.update_many({"status": "converted_to_po"}, {"$set": {"status": "converted"}})
@@ -274,11 +276,13 @@ async def withholding_rate_units() -> dict:
                                              "status": {"$in": _UNPAID_PAY}, "wh_type": {"$nin": [None, ""]},
                                              "wh_rate": {"$gte": 0.2, "$lte": 1},
                                              "wh_rate_legacy": {"$exists": False}},
-                                            {"_id": 0, "id": 1, "amount": 1, "wh_rate": 1, "wh_amount": 1}):
-        from core.money import apply_rate, legacy_to_cents, pct
+                                            {"_id": 0, "id": 1, "amount": 1, "amount_sen": 1, "wh_rate": 1,
+                                             "wh_amount": 1, "wh_amount_sen": 1}):
+        from core.money import apply_rate, pct, read_cents
+        # nominal dari `*_sen` bila ada (P4 / G19, ADR-0015 — migrasi ini juga jalan sesudah backfill sen), selain itu
         # data lama: nominal rupiah apa adanya (perilaku awal) → sen; r = tarif (rasio), bukan nominal
-        amount_c, r = legacy_to_cents(p.get("amount")) or 0, float(p.get("wh_rate") or 0)
-        if abs((legacy_to_cents(p.get("wh_amount")) or 0) - apply_rate(amount_c, repr(r))) > 1:   # > 1 sen
+        amount_c, r = read_cents(p, "amount"), float(p.get("wh_rate") or 0)
+        if abs(read_cents(p, "wh_amount") - apply_rate(amount_c, repr(r))) > 1:   # > 1 sen
             continue  # nominal diisi manual → bukan hasil tebakan; biarkan untuk ditinjau
         await db.payment_requests.update_one({"id": p["id"], "wh_rate_legacy": {"$exists": False}}, {"$set": {
             "wh_rate_legacy": p.get("wh_rate"), "wh_amount_legacy": p.get("wh_amount"),
