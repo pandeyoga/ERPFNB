@@ -214,25 +214,6 @@ def _check_item_flags(patch: dict) -> None:
             raise ValidationError(f"{k} harus true/false", field=k)
 
 
-# S-21 / R6-03: rujukan akun GL di master (kategori, metode bayar, rekening, kode pajak, item) harus akun COA yang ada &
-# aktif — dulu id apa pun tersimpan lewat Master Data (rekening kas/bank bisa menunjuk akun beban/pendapatan, melewati
-# validasi `cash_bank_service.save_account`). Hanya nilai yang BERUBAH yang dicek (gema form tidak memblokir edit lain).
-_GL_REF_FIELDS = ("gl_account_id", "contra_account_id", "gl_account_payable_id", "gl_account_receivable_id")
-
-
-async def _check_gl_refs(db, cfg: dict, patch: dict, before: Optional[dict] = None) -> None:
-    for f in _GL_REF_FIELDS:
-        v = patch.get(f)
-        if f not in patch or v in (None, "") or (before is not None and before.get(f) == v):
-            continue
-        coa = await db.chart_of_accounts.find_one({"id": v, "deleted_at": None}, {"_id": 0, "type": 1, "active": 1}) \
-            if isinstance(v, str) else None
-        if not coa or coa.get("active") is False:
-            raise ValidationError("Akun GL tidak ditemukan atau nonaktif", field=f)
-        if cfg["col"] == "bank_accounts" and f == "gl_account_id" and coa.get("type") not in (None, "asset"):
-            raise ValidationError(f"Akun GL rekening harus akun aset (kas/bank), bukan {coa.get('type')}", field=f)
-
-
 async def _guard_item_change(db, item_id: str, before: dict, patch: dict) -> None:
     """L-34 / A2-15: satuan dasar item yang sudah bermutasi tidak boleh diganti — qty tersimpan dalam satuan dasar
     (L-16), mengganti `unit_default` membuat saldo lama terbaca dalam satuan lain."""
@@ -326,7 +307,6 @@ async def create_entity(entity: str, payload: dict,
     if cfg["col"] == "items":
         _check_item_flags(payload)
     await master_refs.check_master_refs(cfg["col"], payload)  # P2-3: rujukan ada & aktif; klasifikasi COA wajib
-    await _check_gl_refs(db, cfg, payload)
     if cfg["uniq"]:
         code = payload.get(cfg["uniq"])
         if not code:
@@ -371,7 +351,6 @@ async def update_entity(entity: str, id_: str, payload: dict,
             enforce_outlet_scope(user, payload.get("outlet_id"))
         await _check_employee_identity(db, payload, exclude_id=id_)   # L-46: email ternormalisasi & tautan unik
     patch = _whitelisted(cfg, payload, before)  # S-21: id/jejak audit/field tak dikenal tidak pernah di-$set
-    await _check_gl_refs(db, cfg, patch, before)
     if cfg["col"] == "items":
         await _guard_item_change(db, id_, before, patch)
     if cfg["col"] == "payment_methods" and any(k in patch and patch[k] != before.get(k)

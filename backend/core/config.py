@@ -38,29 +38,3 @@ class Settings:
 
 
 settings = Settings()
-
-
-# S-26 / R3-15 (audit data 2026-12-12): dulu bawaan `CORS_ORIGINS="*"` + `allow_credentials=True` — Starlette memantulkan
-# Origin peminta mana pun (situs lain bisa membaca respons API ber-cookie). Kini TANPA bawaan "*":
-# - produksi (cookie Secure/HTTPS = bawaan; `COOKIE_SECURE=false` hanya untuk stack http lokal/uji, lihat atas) →
-#   backend MENOLAK start bila `CORS_ORIGINS` kosong atau berisi "*";
-# - dev/uji http (`COOKIE_SECURE=false`) → origin dev lokal saja, dengan peringatan. Tidak pernah "*".
-DEV_CORS_ORIGINS = ("http://localhost:3000", "http://127.0.0.1:3000")
-
-
-def cors_origins() -> list[str]:
-    """Daftar origin CORS dari env `CORS_ORIGINS` (dipisah koma; garis miring akhir dibuang). Lihat S-26 di atas."""
-    raw = [o.strip().rstrip("/") for o in (os.environ.get("CORS_ORIGINS") or "").split(",") if o.strip()]
-    if raw and "*" not in raw:
-        return raw
-    why = "berisi '*'" if raw else "kosong"
-    if os.environ.get("COOKIE_SECURE", "true").lower() != "false":   # = settings.cookie_secure, dibaca saat dipanggil
-        raise RuntimeError(
-            f"CORS_ORIGINS {why}: isi daftar origin aplikasi (mis. CORS_ORIGINS=https://erp.contoh.com) di .env — "
-            "'*' dengan cookie login membuat situs mana pun bisa membaca API (audit S-26). "
-            "Untuk stack http lokal/uji set COOKIE_SECURE=false.")
-    import logging
-    logging.getLogger("aurora.config").warning(
-        "CORS_ORIGINS %s — mode dev/uji (COOKIE_SECURE=false): hanya origin %s yang diizinkan", why,
-        ", ".join(DEV_CORS_ORIGINS))
-    return list(DEV_CORS_ORIGINS)

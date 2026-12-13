@@ -134,7 +134,8 @@ class Employee(BaseDoc):
     join_date: Optional[str] = None
     bank_account: Optional[dict] = None
     npwp: Optional[str] = None
-    # L-59 / A3-21: gaji tidak lagi di dokumen karyawan — sumber tunggal `salary_masters` (CTL-10)
+    gross_salary: float = 0
+    basic_salary: float = 0
     user_id: Optional[str] = None  # link to user account if applicable
 
 

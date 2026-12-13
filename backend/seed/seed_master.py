@@ -29,21 +29,24 @@ except Exception:
 # critical=True → berhenti jika gagal
 # ─────────────────────────────────────────────────────────────────────────────
 SEED_STEPS: list[tuple[str, str, bool]] = [
-    # Step 0 — kosongkan DB demo (L-53 / B-17): seed ulang tanpa data yatim; DB berisi pengguna non-demo ditolak
-    ("Kosongkan database demo", "seed.seed_reset_db", True),
     # Step 1 — Master Data (WAJIB: semua langkah bergantung padanya)
     ("Master Data (users, brands, outlets, CoA, GL mapping, number_series)", "seed.seed_demo", True),
-    # Step 2 — Transaksi keuangan lewat produsen asli (L-53 / B-18): PO→GR+AP, transfer, Daily Sales, petty cash,
-    # payroll, opname (HPP) — menggantikan seed_phase7b_demo, seed_inventory_opening(+GL), backfill_ap_opening
-    ("Transaksi lewat service (buku seimbang)", "seed.seed_ledger_demo", False),
-    # Step 3 — Order KDO/BDO/FDO (opsional via --skip-transactions)
-    ("Order KDO/BDO/FDO demo", "seed.seed_transactions", False),
-    # Step 4 — Koleksi tambahan (PR, Leave, Anomali)
-    ("PR, Leave, Anomaly Events", "seed.seed_missing_demo", False),
+    # Step 2 — Transaksional utama
+    ("Sales, PO, GR, Journal Entries (~600 entri)", "seed.seed_phase7b_demo", False),
+    # Step 3 — Inventory movements & petty cash (opsional via --skip-transactions)
+    ("Inventory movements, petty cash, transfers", "seed.seed_transactions", False),
+    # Step 4 — Koleksi tambahan (PR, AP, Payroll, Leave, Anomali)
+    ("PR, AP Ledgers, Payroll, Leave, Anomaly Events", "seed.seed_missing_demo", False),
     # Step 5 — HR demo (kasbon + service charge)
     ("HR: Employee Advances + Service Charge periods", "seed.seed_hr_demo", False),
     # Step 6 — Item unit costs (E2 fix: harga pokok per item)
     ("Item unit costs (harga pokok per item)", "seed.seed_item_costs", False),
+    # Step 7 — Inventory opening stock (subledger coherence)
+    ("Inventory opening stock per item×outlet", "seed.seed_inventory_opening", False),
+    # Step 8 — GL inventory opening JE (E2 fix: Dr 1301/1302/1303 / Cr 3002)
+    ("GL opening JE untuk inventory (E2)", "seed.seed_inventory_gl_opening", False),
+    # Step 9 — AP tax fields: ppn_amount + pph23_amount (E3 fix)
+    ("AP Ledgers: ppn_amount + pph23_amount (E3 — e-Bupot)", "seed.seed_ap_tax_fields", False),
     # Step 10 — Cash accounts + Owner user
     ("Cash Position: cash_accounts + Owner role", "seed.seed_phase11_demo", False),
     # Step 11 — CRM / Loyalty
@@ -100,8 +103,8 @@ async def _run_module(module_name: str) -> bool:
         if hasattr(mod, "main"):
             await mod.main()
         return True
-    except SystemExit as exc:          # L-53: sys.exit(<pesan/kode ≠ 0>) = gagal (mis. seed_reset_db menolak DB)
-        return not exc.code
+    except SystemExit:
+        return True
     except Exception as exc:
         print(f"    {CROSS} Error: {exc}")
         return False
@@ -146,8 +149,19 @@ async def run_all(skip_transactions: bool = False, verify: bool = False):
     else:
         print(f"  {CHECK} {GREEN}Semua step berhasil.{RESET}")
 
-    # Integrity gate
+    # Backfill AP → GL (script terpisah, tidak melalui module)
+    print(f"\n{ARROW} Menjalankan backfill_ap_opening...")
     import subprocess
+    res = subprocess.run(
+        ["python3", (_REPO_ROOT + "/scripts/backfill_ap_opening.py")],
+        capture_output=True, text=True, cwd=(_REPO_ROOT + "/backend")
+    )
+    if res.returncode == 0:
+        print(f"  {CHECK} backfill_ap_opening OK")
+    else:
+        print(f"  {YELLOW}⚠ backfill_ap_opening warning: {res.stderr[:200]}{RESET}")
+
+    # Integrity gate
     print(f"\n{BOLD}[GATE]{RESET} Integrity gate...")
     res = subprocess.run(
         ["python3", (_REPO_ROOT + "/scripts/verify_data_integrity.py")],

@@ -288,9 +288,7 @@ async def main():
     if not user:
         print(f"{R}No user found — seed first.{B0}")
         return 1
-    # Satu pengguna membuat & mengeksekusi payment run → pengecualian SoD eksplisit (P2-5 / L-42), tercatat di audit log
-    user = {"id": user["id"], "email": user.get("email"), "name": user.get("name", "Admin"),
-            "permissions": ["finance.sod.override"]}
+    user = {"id": user["id"], "email": user.get("email"), "name": user.get("name", "Admin")}
 
     print(f"{B0}{C}╔══════════════════════════════════════════════════════════════╗")
     print(f"║  INTENT AUDIT — Fixed Assets · Tax · Payment Runs · Bank Recon ║")

@@ -169,8 +169,7 @@ export default function PeriodClosingWizard() {
               {taxPreview.will_create ? (
                 <>
                   <p className="text-xs text-muted-foreground mt-1">
-                    {/* L-44: settlement lama basi setelah periode dibuka ulang → dibalik & dihitung ulang saat tutup */}
-                    {taxPreview.stale ? `${taxPreview.reason}:` : "Saat periode ditutup, JE settlement PPN akan dibuat otomatis:"}
+                    Saat periode ditutup, JE settlement PPN akan dibuat otomatis:
                   </p>
                   <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                     <div className="rounded-lg bg-muted p-2 text-center">

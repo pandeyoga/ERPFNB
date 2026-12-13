@@ -27,16 +27,6 @@
 > data, modul tingkat Group (G3 35 → 0, G8 334 → 333) ✔ · P1-18 ADR 0001–0011, gerbang G5–G15, batas ukuran PR ✔ ·
 > P1-19 dependensi dikunci dengan hash + job audit `deps` ✔. Verifikasi pajak ke sumber resmi
 > (`docs/tax/VERIFIKASI_PAJAK_2026-12.md`): 15 sesuai, 5 diperbaiki, 9 belum pasti. Langkah deploy: `docs/DEPLOY.md` §4e.
->
-> **P2 (13 Desember 2026, cabang yang sama).** P2-1 helper stempel waktu + migrasi format lama + buku migrasi
-> `schema_migrations` (L-37, E-74, L-58; ADR-0014) ✔ · P2-2 kosakata status & metode bayar `core/enums.py`, satu skema
-> `payment_requests`, metode bayar tanpa akun ditolak (L-40, L-41) ✔ · P2-3 rujukan master + RESTRICT, klasifikasi COA,
-> JE manual ketat, jurnal berulang unik, `vendor_items` dari PO final (L-42, L-47) ✔ · P2-4 seed demo lewat produsen asli,
-> kode mati dihapus (L-53, L-54) ✔ · P2-5 SoD dokumen keuangan, klaim baris rekon bank, settlement PPN setelah buka ulang
-> (L-42, L-43, L-44) ✔ · P2-6 batch & kedaluwarsa FEFO (KP-10: tanpa halal; ADR-0013) ✔ · P2-7 L-51, L-52, L-55, L-57,
-> L-59, S-21, S-26..S-32 + sisa lingkup P1 ✔ · P2-8 uang integer sen (KP-14): desain ADR-0012 + `core/money.py` ✔,
-> konversi data fase F1–F8 berjalan dengan PR terpisah · P2-9 POS ditunda. Gerbang: G8 333 → 327, G10 3 → 0, G12 60 → 59.
-> Langkah deploy: `docs/DEPLOY.md` §4f.
 
 Kode yang diaudit: HEAD `e89753d` (12 Desember 2026). Laporan ini menggabungkan putaran 1 ([2026-12-12-audit-data.md](2026-12-12-audit-data.md)),
 enam jalur putaran 2 (R1–R6), dua verifikasi adversarial (V1, V2), dan pemeriksaan ulang kode oleh penyusun konsolidasi.

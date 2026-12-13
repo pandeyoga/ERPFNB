@@ -10,9 +10,6 @@ sehingga invoice menjadi `written_off` dengan outstanding 0 tanpa jurnal — piu
 - akun di-resolve SEBELUM ada perubahan (kosong → 409 GL_MAPPING_MISSING);
 - klaim atomik + `$inc outstanding` bersyarat (pola `receipt`): write-off/pembayaran bersamaan → tepat satu yang menang;
 - JE wajib; gagal → saldo & status dikembalikan, galat diteruskan (UI tidak menampilkan "berhasil").
-
-SoD (P2-5 / L-42): pembuat invoice tidak boleh me-write-off piutang invoicenya sendiri (menghapus tagihan buatan sendiri
-tanpa pemeriksa) — kecuali izin eksplisit `finance.sod.override`, tercatat di audit log.
 """
 from __future__ import annotations
 
@@ -38,7 +35,6 @@ async def write_off_invoice(
     reason: str,
     write_off_date: str | None = None,
     user_id: str,
-    user: dict | None = None,
 ) -> dict:
     """Write off an overdue/unpaid AR invoice.
 
@@ -67,9 +63,6 @@ async def write_off_invoice(
 
     wo_date = normalize_entry_date(write_off_date or _biz_today())
     await assert_period_unlocked(wo_date[:7], action="write-off piutang")
-    from services.approval_service import enforce_sod, load_actor, log_sod_override
-    actor = await load_actor(user_id, user)
-    sod_override = await enforce_sod("ar_write_off", serialize(invoice), actor, action="write_off", log=False)
 
     ar_coa_id, _rev, _ppn = await resolve_ar_accounts()
     bd_coa_id = await gl_mapping.resolve("bad_debt_expense")
@@ -133,8 +126,6 @@ async def write_off_invoice(
             "$unset": {"claim_from": "", "claimed_at": ""},
         },
     )
-    if sod_override:
-        await log_sod_override("ar_write_off", serialize(invoice), actor, action="write_off")
 
     return serialize({
         "invoice_id": invoice_id,

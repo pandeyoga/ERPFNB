@@ -1,9 +1,7 @@
 """Bot WhatsApp Asisten AI (owner & manager) — gateway Evolution API (keputusan D2), MVP.
 
-- Menghubungkan nomor: di aplikasi (Asisten AI → WhatsApp) pengguna menekan Hubungkan (mengisi nomor WA-nya) → kode 8
-  karakter berlaku 10 menit → kirim "LINK ABCD2345" dari WhatsApp ke nomor bot. Pengirim (JID nomor HP atau @lid)
-  ditautkan ke akun itu. S-28 / R3-18: kode terikat nomor yang diisi (nomor lain ditolak walau kodenya benar), maks.
-  5 percobaan per nomor per jam, kode dikunci setelah 5 kode salah dari nomornya, kedaluwarsa 10 menit.
+- Menghubungkan nomor: di aplikasi (Asisten AI → WhatsApp) pengguna menekan Hubungkan → kode 6 digit berlaku 10 menit →
+  kirim "LINK 123456" dari WhatsApp ke nomor bot. Pengirim (JID nomor HP atau @lid) ditautkan ke akun itu.
 - Percakapan memakai agen yang sama dengan web (izin = akun ERP); sesi channel "whatsapp" per nomor.
 - Lampiran foto/PDF/Excel diunduh dari gateway → lampiran ERP → dibaca agen (OCR, Impor Cerdas, dll.).
 - Persetujuan aksi lewat balasan: "SETUJUI 1" / "TOLAK 1" / "SETUJUI SEMUA", butuh PIN (berlaku 15 menit) — D3;
@@ -16,6 +14,7 @@ import asyncio
 import hashlib
 import logging
 import re
+import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -31,10 +30,6 @@ from . import render
 
 logger = logging.getLogger("aurora.wa_bot")
 LINK_TTL = timedelta(minutes=10)
-LINK_CODE_LEN = 8                   # S-28: 32⁸ ≈ 10¹² (dulu 6 digit = 10⁶)
-LINK_MAX_TRIES = 5                  # S-28: percobaan LINK per nomor/JID per jam, dan kode salah per tautan terikat
-LINK_TRY_WINDOW = timedelta(hours=1)
-_LINK_CMD = re.compile(r"^\s*(link|hubungkan|tautkan)\s+([A-Za-z0-9]{4,16})\s*$", re.I)
 PIN_TTL = timedelta(minutes=15)
 APPROVE_LIMIT = 10_000_000          # D3: aksi > Rp10 jt hanya lewat aplikasi
 RUN_TIMEOUT_S = 480
@@ -56,12 +51,7 @@ def _iso(dt: Optional[datetime] = None) -> str:
 
 
 def _code_hash(code: str) -> str:
-    return hashlib.sha256(code.strip().upper().encode()).hexdigest()
-
-
-def _phone_key(phone: Optional[str]) -> Optional[str]:
-    from services.customer_service import phone_key
-    return phone_key(phone)
+    return hashlib.sha256(code.encode()).hexdigest()
 
 
 def _mask(phone: Optional[str]) -> Optional[str]:
@@ -95,30 +85,19 @@ async def my_status(user: dict) -> dict:
             if (link or {}).get("status") == "pending" else None}
 
 
-async def start_link(user: dict, *, phone: Optional[str] = None) -> dict:
-    """Kode tautan baru (S-28 / R3-18): 8 karakter CSPRNG (`utils.codes`), berlaku `LINK_TTL`. `phone` (nomor WA
-    pengguna) mengikat kode ke nomor itu — kode yang sama dari nomor lain ditolak. Tanpa `phone` (nomor tersembunyi/@lid)
-    kode tidak terikat; batas percobaan per JID tetap berlaku."""
-    from utils.codes import secure_code
-    bind = None
-    if phone not in (None, ""):
-        bind = _phone_key(str(phone))
-        if not bind or not 10 <= len(bind) <= 15:
-            raise ValidationError("Nomor WhatsApp tidak valid — contoh 0812xxxxxxx atau 62812xxxxxxx", field="phone")
+async def start_link(user: dict) -> dict:
     db = get_db()
     await db.wa_links.update_many({"user_id": user["id"], "status": "pending"}, {"$set": {"status": "expired"}})
-    code = secure_code(LINK_CODE_LEN)
+    code = f"{secrets.randbelow(10**6):06d}"
     exp = _now() + LINK_TTL
     active = await db.wa_links.find_one({"user_id": user["id"], "status": "active"}, {"_id": 0, "pin_hash": 1, "notify": 1})
     await db.wa_links.insert_one({"id": str(uuid.uuid4()), "user_id": user["id"], "status": "pending",
                                   "code_hash": _code_hash(code), "code_expires_at": _iso(exp), "jid": None, "phone": None,
-                                  "bind_phone": bind, "link_fail": 0,
                                   "pin_hash": (active or {}).get("pin_hash"), "notify": (active or {}).get("notify", True),
                                   "session_id": None, "created_at": _iso(), "deleted_at": None})
     bot = await get_setting("WHATSAPP_BOT_NUMBER")
-    return {"code": code, "expires_at": _iso(exp), "bot_number": bot, "bind_phone": _mask(bind),
-            "instruction": f"Kirim pesan WhatsApp: LINK {code}" + (f" ke nomor {bot}" if bot else " ke nomor bot")
-            + (f" dari nomor {_mask(bind)}" if bind else "")}
+    return {"code": code, "expires_at": _iso(exp), "bot_number": bot,
+            "instruction": f"Kirim pesan WhatsApp: LINK {code}" + (f" ke nomor {bot}" if bot else " ke nomor bot")}
 
 
 async def set_pin(user: dict, pin: str) -> dict:
@@ -194,26 +173,17 @@ async def revoke(link_id: str, admin: dict) -> None:
 
 
 async def _activate_link(code: str, jid: str, phone: Optional[str]) -> Optional[dict]:
-    """Tukar kode tautan → tautan aktif secara atomik (P1-7/G1). Dulu baca → `update_many(replaced)` → `update_one(active)`
+    """Tukar kode 6 digit → tautan aktif secara atomik (P1-7/G1). Dulu baca → `update_many(replaced)` → `update_one(active)`
     tanpa syarat: kode yang sama dikirim dua kali / dari dua nomor bersamaan sama-sama lolos (satu kode, dua nomor),
     atau dua tautan saling mengganti sehingga keduanya "replaced". Sekarang: klaim pending→active dengan syarat kode &
     masa berlaku, lalu normalisasi "yang terbaru menang" — tautan aktif lain untuk nomor/akun yang sama diganti."""
     db = get_db()
     now = _iso()
-    pk = _phone_key(phone)
-    # S-28: kode terikat nomor → hanya nomor itu (nomor pengirim tak terbaca = tidak cocok); kode yang sudah 5× salah
-    # dari nomornya terkunci.
-    bound = [{"bind_phone": None}] + ([{"bind_phone": pk}] if pk else [])
     link = await db.wa_links.find_one_and_update(
-        {"status": "pending", "code_hash": _code_hash(code), "code_expires_at": {"$gt": now},
-         "$or": bound, "link_fail": {"$not": {"$gte": LINK_MAX_TRIES}}},
+        {"status": "pending", "code_hash": _code_hash(code), "code_expires_at": {"$gt": now}},
         {"$set": {"status": "active", "jid": jid, "phone": phone, "linked_at": now, "code_hash": None}},
         return_document=ReturnDocument.AFTER)
     if not link:
-        if pk:   # kode salah dari nomor yang punya kode terikat → hitung; ke-5 mengunci kode itu
-            await db.wa_links.update_many({"status": "pending", "bind_phone": pk}, {"$inc": {"link_fail": 1}})
-            await db.wa_links.update_many({"status": "pending", "bind_phone": pk, "link_fail": {"$gte": LINK_MAX_TRIES}},
-                                          {"$set": {"status": "expired", "expired_reason": "too_many_attempts"}})
         return None
     link.pop("_id", None)
     flt = {"status": "active", "$or": [{"jid": jid}, {"user_id": link["user_id"]}]}
@@ -321,14 +291,6 @@ async def handle_webhook(payload: dict) -> dict:
     return {"ok": True, "handled": handled}
 
 
-async def _link_tries(jid: str) -> int:
-    """Jumlah pesan LINK dari JID ini dalam `LINK_TRY_WINDOW` (pesan yang sedang diproses sudah tercatat di wa_messages)."""
-    since = _iso(_now() - LINK_TRY_WINDOW)
-    return await get_db().wa_messages.count_documents(
-        {"jid": jid, "direction": "in", "created_at": {"$gte": since},
-         "text": {"$regex": r"^\s*(link|hubungkan|tautkan)\s", "$options": "i"}})
-
-
 async def _safe(coro) -> None:
     try:
         await coro
@@ -338,12 +300,8 @@ async def _safe(coro) -> None:
 
 async def _process(link: Optional[dict], jid: str, phone: Optional[str], msg: dict, text: str, media: Optional[dict]) -> None:
     db = get_db()
-    m = _LINK_CMD.match(text or "")
+    m = re.match(r"^\s*(link|hubungkan|tautkan)\s+(\d{6})\s*$", text or "", re.I)
     if m:
-        if await _link_tries(jid) > LINK_MAX_TRIES:   # S-28: batas percobaan per nomor/JID (kode tidak diperiksa)
-            await send_text(None, jid, "Terlalu banyak percobaan kode. Coba lagi dalam 1 jam, lalu buat kode baru di "
-                                       "aplikasi: Asisten AI → WhatsApp.")
-            return
         pend = await _activate_link(m.group(2), jid, phone)
         if not pend:
             await send_text(None, jid, "Kode tidak valid atau sudah kedaluwarsa. Buat kode baru di aplikasi: Asisten AI → WhatsApp.")
@@ -363,7 +321,7 @@ async def _process(link: Optional[dict], jid: str, phone: Optional[str], msg: di
         recent = await db.wa_messages.find_one({"jid": jid, "direction": "out", "created_at": {"$gte": _iso(_now() - timedelta(hours=6))}})
         if not recent:
             await send_text(None, jid, "Nomor ini belum terhubung ke ERP. Buka aplikasi → Asisten AI → WhatsApp → Hubungkan, "
-                                       "lalu kirim kode yang muncul (LINK ABCD2345).")
+                                       "lalu kirim kode yang muncul (LINK 123456).")
         return
     user = await _load_user(link["user_id"])
     if not user or not _can(user):
@@ -409,17 +367,14 @@ async def _verify_pin(link: dict, jid: str, pin: str) -> None:
     if not link.get("pin_hash"):
         await send_text(link, jid, "PIN belum diatur. Atur di aplikasi: Asisten AI → WhatsApp.")
         return
-    # S-28 / R3-18: jatah percobaan diambil ATOMIK sebelum bcrypt — dulu `pin_fail` dibaca dari dokumen lama lalu `$inc`
-    # setelah verifikasi, sehingga tebakan paralel bisa melewati batas 5.
-    slot = await db.wa_links.find_one_and_update({"id": link["id"], "pin_fail": {"$not": {"$gte": 5}}},
-                                                 {"$inc": {"pin_fail": 1}}, return_document=ReturnDocument.AFTER)
-    if not slot:
+    if (link.get("pin_fail") or 0) >= 5:
         await send_text(link, jid, "PIN salah 5 kali — persetujuan lewat WA dikunci. Atur ulang PIN di aplikasi.")
         return
-    if await run_hash(verify_password, pin, slot.get("pin_hash") or link["pin_hash"]):
+    if await run_hash(verify_password, pin, link["pin_hash"]):
         await db.wa_links.update_one({"id": link["id"]}, {"$set": {"pin_verified_at": _iso(), "pin_fail": 0}})
         await send_text(link, jid, "🔓 PIN benar — persetujuan aktif 15 menit. Balas *SETUJUI 1* / *TOLAK 1*.")
     else:
+        await db.wa_links.update_one({"id": link["id"]}, {"$inc": {"pin_fail": 1}})
         await send_text(link, jid, "PIN salah.")
 
 

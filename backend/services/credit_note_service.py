@@ -18,9 +18,6 @@ jurnal pembalik + saldo & stok dikembalikan, tidak menghapus.
 Transisi status memakai klaim atomik `core/claims.py` (audit data 2026-12-12 L-05 / E-10 / R4-03): approve/post/void
 bersamaan (klik ganda, dua penyetuju) → hanya satu yang menjalankan efek (saldo, stok, jurnal), sisanya 409.
 Status antara: `posting` (draft/submitted → posted) dan `voiding` (posted → void).
-
-SoD (P2-5 / L-42, A1-15): pembuat nota tidak boleh menyetujui/memposting notanya sendiri (termasuk `post_now`) — kecuali
-izin eksplisit `finance.sod.override`, tercatat di audit log (`approval_service.enforce_sod`).
 """
 from __future__ import annotations
 
@@ -270,16 +267,12 @@ async def create_note(payload: dict, *, user: dict) -> dict:
         "created_at": _now(), "updated_at": _now(), "deleted_at": None,
     }
     db = get_db()
-    if payload.get("post_now"):   # sebelum insert: tanpa hak / SoD → tidak meninggalkan draft yatim
-        await cb._assert_can_approve(user, doc["total"])
-        await cb._sod("credit_note", doc, user, action="post_now")
     await db.credit_notes.insert_one(doc)
     await audit_log(user_id=user["id"], entity_type="credit_note", entity_id=doc["id"], action="create",
                     after={"doc_no": doc["doc_no"], "kind": kind, "total": doc["total"]})
     if payload.get("post_now"):
-        out = await _post(doc["id"], user=user, from_status="draft")
-        await cb._sod_log("credit_note", doc, user, action="post_now")
-        return out
+        await cb._assert_can_approve(user, doc["total"])
+        return await _post(doc["id"], user=user, from_status="draft")
     if payload.get("submit", True):
         await claim_transition("credit_notes", doc["id"], "draft", "submitted", set_fields={"submitted_at": _now()})
     return serialize(await db.credit_notes.find_one({"id": doc["id"]}, {"_id": 0}))
@@ -463,11 +456,7 @@ async def approve_note(nid: str, *, user: dict, note: Optional[str] = None) -> d
     if n["status"] not in ("submitted", "draft"):
         raise ConflictError(f"Nota berstatus {n['status']} tidak bisa disetujui")
     await cb._assert_can_approve(user, n["total"])
-    override = await cb._sod("credit_note", n, user)   # P2-5: pembuat ≠ penyetuju
-    out = await _post(nid, user=user, from_status=("submitted", "draft"), note=note)
-    if override:
-        await cb._sod_log("credit_note", n, user, action="approve")
-    return out
+    return await _post(nid, user=user, from_status=("submitted", "draft"), note=note)
 
 
 async def reject_note(nid: str, *, user: dict, reason: Optional[str]) -> dict:

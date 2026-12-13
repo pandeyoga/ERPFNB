@@ -116,12 +116,8 @@ DPW="$(cred Password)"; [ -n "$DPW" ]
 [ "$(login admin@fnbgroup.id "$DPW")" = admin@fnbgroup.id ]
 [ "$(users)" -gt 5 ]
 if login admin@fnbgroup.id 'Demo@2026' >/dev/null 2>&1; then echo "password demo publik masih berlaku"; exit 1; fi
-# S-30: password acak BERBEDA per akun (dulu satu password untuk semua akun termasuk Super Admin)
-FPW="$(sudo awk '$1 == "finance@fnbgroup.id" {print $2}' "$CRED")"; [ -n "$FPW" ]; [ "$FPW" != "$DPW" ]
-[ "$(login finance@fnbgroup.id "$FPW")" = finance@fnbgroup.id ]
-if login finance@fnbgroup.id "$DPW" >/dev/null 2>&1; then echo "password admin berlaku untuk akun demo lain"; exit 1; fi
 [ "$(curl -fsS http://localhost/api/auth/login-options | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["demo_accounts"])')" = False ]
-pass "data demo: $(users) akun, password publik Demo@2026 diganti password acak berbeda per akun"
+pass "data demo: $(users) akun, password publik Demo@2026 diganti password acak"
 echo "::endgroup::"
 
 echo "::group::4b. Upgrade instalasi lama: MongoDB standalone berisi data → replica set, data tetap"

@@ -95,7 +95,7 @@ Tes baru yang tanpa jaringan/DB → tambahkan ke daftar CI.
   tests/test_audit_gates.py tests/audit_regression tests/test_vendor_invoice_unique.py tests/test_data_management_hold.py tests/test_file_serving_security.py tests/test_audit_redaction.py tests/test_public_forms_and_bot_channels.py
   tests/test_money_claims.py tests/test_money_idempotency.py tests/test_p0_coa_mapping.py tests/test_p0_fixed_asset_gl.py tests/test_p0_ar_write_off.py tests/test_p0_tax_withholding.py tests/test_tx.py tests/test_tx_goods_receipt.py tests/test_scope_authz.py
   tests/test_tx_money_flows.py tests/test_p1_auth_hardening.py tests/test_p1_claim_sweeper.py tests/test_p1_data_invariants.py tests/test_p1_identity.py tests/test_p1_import_idempotent.py tests/test_p1_index_health.py tests/test_p1_input_codes.py tests/test_p1_inventory_valuation.py
-  tests/test_p1_outbox.py tests/test_p1_output_tax.py tests/test_p1_period_lock.py tests/test_p1_pii_export.py tests/test_p1_procurement_lifecycle.py tests/test_p1_payroll_overtime_kasbon.py tests/test_p1_pph21_ter.py tests/test_p1_reservation_deposit.py tests/test_p1_restore_drill.py tests/test_p1_time_wib.py tests/test_p1_idempotency_middleware.py tests/test_p1_gates_g5_g15.py tests/test_p1_boundary_validation.py tests/test_p1_status_claims.py tests/test_p1_status_claims_ops.py tests/test_p1_dependencies.py tests/test_p1_scope_data_layer.py tests/test_p1_tax_verified.py tests/test_p1_consent_ledger.py tests/test_p2_enums.py tests/test_p2_payment_request_schema.py tests/test_p2_payment_method_accounts.py tests/test_p2_time_migrations.py tests/test_p2_inventory_batches.py tests/test_p2_master_refs_coa.py tests/test_p2_money_core.py tests/test_p2_security_hygiene.py tests/test_p2_scope_leftovers.py tests/unit/test_ar_service.py tests/unit/test_period_service.py tests/unit/test_reservation_service.py tests/test_p2_finance_controls.py tests/test_p2_domain_hygiene.py tests/test_p2_seed_demo.py` (tanpa jaringan).
+  tests/test_p1_outbox.py tests/test_p1_output_tax.py tests/test_p1_period_lock.py tests/test_p1_pii_export.py tests/test_p1_procurement_lifecycle.py tests/test_p1_payroll_overtime_kasbon.py tests/test_p1_pph21_ter.py tests/test_p1_reservation_deposit.py tests/test_p1_restore_drill.py tests/test_p1_time_wib.py tests/test_p1_idempotency_middleware.py tests/test_p1_gates_g5_g15.py tests/test_p1_boundary_validation.py tests/test_p1_status_claims.py tests/test_p1_status_claims_ops.py tests/test_p1_dependencies.py tests/test_p1_scope_data_layer.py tests/test_p1_tax_verified.py tests/test_p1_consent_ledger.py tests/test_p2_enums.py tests/test_p2_payment_request_schema.py tests/test_p2_payment_method_accounts.py tests/test_p2_time_migrations.py tests/test_p2_inventory_batches.py tests/test_p2_master_refs_coa.py` (tanpa jaringan).
 
 ## Backend
 
@@ -128,8 +128,7 @@ Tes baru yang tanpa jaringan/DB → tambahkan ke daftar CI.
     `enforce_outlet_scope` hanya bila nilai diberikan; dataset AI menambah lingkup terakhir (`$and`). Grup = `'*'` atau
     `outlet_ids` mencakup semua outlet aktif. Pengguna dimuat lewat `load_active_user` (nonaktif/terhapus ditolak).
     Daftar/ekspor/agregat per toko → `scoped_query(user, base)` (lingkup digabung terakhir); modul tingkat Group →
-    `group_scope_dep`/`require_group_scope`; setujui/tolak dokumen → `require_approver` (`services/_approval/permissions.py`); pembuat tidak boleh
-    menyetujui/memposting dokumen keuangannya sendiri → `enforce_sod` (pengecualian hanya izin `finance.sod.override`, `*` tidak dihitung).
+    `group_scope_dep`/`require_group_scope`; setujui/tolak dokumen → `require_approver` (`services/_approval/permissions.py`).
   - Koleksi uang/pajak/audit baru → `LEGAL_HOLD` di `core/collections.py` (Data Management tidak bisa hapus/impor).
     Nomor invoice vendor → `utils/invoice_no.normalize_invoice_no` (unik per vendor). Index unik baru → `_unique_or_warn`
     (data lama kembar dilaporkan di `INDEX_FAILURES`, tidak menggagalkan startup).
@@ -159,8 +158,6 @@ Tes baru yang tanpa jaringan/DB → tambahkan ke daftar CI.
     `finance.journal_entry.control_account`; jurnal berulang unik per (template, bulan) lewat `source_id`.
   - Status dokumen & tipe metode bayar → `core/enums.py` (`STATUS_VOCAB`; `tests/test_p2_enums.py` memindai literal). Dokumen
     `payment_requests` ditulis hanya lewat `payment_service.new_payment_doc`; metode bayar tanpa akun GL → 409 `PAYMENT_METHOD_UNMAPPED`.
-  - Uang: aritmetika lewat `core/money.py`; ledger/buku pembantu menuju `<field>_sen` int (cermin rupiah via `money.dual`/
-    `inc_pipeline`), API tetap rupiah — ADR-0012, `docs/money/RENCANA_INTEGER_SEN.md`, inventaris `scripts/audit_data/money_fields.py`.
   - Body route uang = model di `models/money_in.py` (`BodyIn`, tipe `Money`/`Qty`/`IsoDate`, field asing ditolak), bukan `dict`.
   - Route uang (mutasi) terdaftar di `core/money_routes.py` → `python3 scripts/gen_money_routes.py`; middleware
     `Idempotency-Key` (`core/idempotency.py`) memutar ulang respons, agen AI wajib mengirim kunci.

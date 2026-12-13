@@ -35,7 +35,6 @@ from core.db import init_db, close_db, get_db
 from services import _ar as ar_service
 
 SEED_USER = "system-seed"
-SEED_ISSUER = "system-seed-finance"   # SoD (P2-5 / L-42): pembuat invoice tidak menerbitkan invoicenya sendiri
 
 
 def _d(days_from_today: int) -> str:
@@ -141,7 +140,7 @@ async def main():
         inv = await ar_service.create_invoice(payload, user_id=SEED_USER)
         inv_count += 1
         # Issue the invoice (status -> sent) which also posts the AR journal entry.
-        await ar_service.send_invoice(inv["id"], user_id=SEED_ISSUER)
+        await ar_service.send_invoice(inv["id"], user_id=SEED_USER)
         # Re-fetch to confirm GL posting (je_id is set on the DB doc, not the returned dict).
         fresh = await db.ar_invoices.find_one({"id": inv["id"]})
         if fresh and fresh.get("je_id"):

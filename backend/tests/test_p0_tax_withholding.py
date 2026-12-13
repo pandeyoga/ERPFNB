@@ -269,7 +269,7 @@ def test_payment_run_nets_withholding_even_for_legacy_pay_without_account(db, mo
         await db.payment_requests.update_one({"id": wh["id"]}, {"$set": {"wh_coa_id": None}})   # PAY lama
 
         run_doc = await pr.create_payment_run({"payment_date": _today(), "bank_account_id": bank["id"],
-                                               "pay_ids": [plain["id"], wh["id"]]}, user=CREATOR)   # SoD P2-5
+                                               "pay_ids": [plain["id"], wh["id"]]}, user=admin)
         assert run_doc["net_amount"] == 14_800_000
         await pr.confirm_payment_run(run_doc["id"], user=admin)
 

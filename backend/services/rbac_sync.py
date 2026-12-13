@@ -63,9 +63,6 @@ for _role, _perms in {"FINANCE_MANAGER": ["finance.invariants.read", "finance.in
 
 # L-42 (audit data 2026-12-12): JE manual ke akun kontrol buku pembantu hanya Finance Lead (koreksi beralasan)
 GRANTS.setdefault("FINANCE_MANAGER", []).append("finance.journal_entry.control_account")
-# P2-5 / L-42 (audit data 2026-12-12): pengecualian SoD dokumen keuangan hanya untuk pemilik (usaha kecil dengan satu
-# orang keuangan) — peran keuangan/manajer TIDAK mendapatkannya bawaan; admin bisa memberikannya lewat layar Peran.
-GRANTS.setdefault("OWNER", []).append("finance.sod.override")
 
 _LEDGER_KEY = "rbac_grants_applied"
 

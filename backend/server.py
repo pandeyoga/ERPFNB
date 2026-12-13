@@ -16,7 +16,6 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / ".env")
 
-from core.config import cors_origins  # noqa: E402
 from core.db import close_db, init_db  # noqa: E402
 from core.exceptions import AuroraException, error_envelope  # noqa: E402
 from core.logging_config import configure_logging, get_db_sink  # noqa: E402
@@ -224,7 +223,7 @@ app.add_middleware(IdempotencyMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
-    allow_origins=cors_origins(),  # S-26: tanpa bawaan "*" — produksi gagal start bila CORS_ORIGINS kosong/"*"
+    allow_origins=os.environ.get("CORS_ORIGINS", "*").split(","),
     allow_methods=["*"],
     allow_headers=["*"],
     expose_headers=[

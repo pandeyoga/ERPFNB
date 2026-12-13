@@ -28,8 +28,6 @@ from services._approval.notifications import (
 from services._approval.permissions import (
     _user_has_any_perm,
     _user_matches_step,
-    enforce_sod,
-    log_sod_override,
 )
 
 logger = logging.getLogger("aurora.approval")
@@ -74,10 +72,11 @@ async def approve(
         if cur_status in ("approved", "rejected", "cancelled", "paying", "paid"):
             raise ConflictError(f"Status saat ini tidak dapat di-approve: {cur_status}")
         raise ValidationError(f"Status saat ini tidak dapat di-approve: {cur_status}")
-    # SEC-04: segregation of duties — creator cannot approve; one user cannot approve two steps.
-    # P2-5 / L-42: satu aturan SoD bersama (`enforce_sod`); dokumen keuangan (Payment, invoice AR) boleh dikecualikan
-    # dengan izin eksplisit `finance.sod.override` (tercatat di audit log), jenis lain tetap ketat.
-    sod_override = await enforce_sod(entity_type, entity, user, action="approve", log=False)
+    # SEC-04: segregation of duties — creator cannot approve; one user cannot approve two steps
+    creator = entity.get("created_by") or entity.get("requester_user_id")
+    if creator and creator == user["id"]:
+        raise ForbiddenError("Pembuat dokumen tidak boleh meng-approve dokumennya sendiri (SoD)",
+                             code="APPROVAL_SOD_VIOLATION")
     if any(c.get("action") == "approved" and c.get("approver_id") == user["id"]
            for c in (entity.get("approval_chain") or [])):
         raise ForbiddenError("Anda sudah menyetujui step sebelumnya (SoD)", code="APPROVAL_SOD_VIOLATION")
@@ -148,8 +147,6 @@ async def approve(
         user_id=user["id"], entity_type=entity_type, entity_id=entity_id,
         action="approve_step", reason=note,
     )
-    if sod_override:
-        await log_sod_override(entity_type, entity, user, action="approve")
 
     after_serialized = serialize(after)
     new_eval = await evaluate(entity_type, after_serialized)

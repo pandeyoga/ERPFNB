@@ -1,6 +1,6 @@
 """Penyimpanan objek untuk upload (lampiran, foto struk, gambar CMS/menu/loyalty).
 
-Backend dipilih lewat env `STORAGE_BACKEND` (hanya env server — S-29; tidak lewat Admin → Integrations):
+Backend dipilih lewat setting `STORAGE_BACKEND` (Admin → Integrations; DB > env):
 
 - `local` (default): disk server di `UPLOAD_DIR` (default `<backend>/uploads`). Pastikan folder ini volume persisten.
   Folder ini TIDAK disajikan statis (P0-1 / S-01): berkas privat (`aurora-erpfnb/private/...`) hanya lewat
@@ -31,9 +31,11 @@ DEFAULT_UPLOAD_DIR = Path(__file__).resolve().parent.parent / "uploads"
 
 
 async def _setting(key: str, default: str | None = None) -> str | None:
-    """S-29 / R3-19: backend, folder & kredensial penyimpanan HANYA dari env server — dulu DB (Admin → Integrations) >
-    env, sehingga pemegang izin pengaturan bisa mengalihkan unggahan ke bucket lain / folder yang tidak di-mount."""
-    return os.environ.get(key) or default
+    try:
+        from core.runtime_config import get_setting
+        return await get_setting(key, default=default)
+    except Exception:  # noqa: BLE001 — DB belum siap (mis. saat startup): pakai env
+        return os.environ.get(key) or default
 
 
 async def _backend() -> str:

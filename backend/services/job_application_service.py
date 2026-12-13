@@ -3,17 +3,12 @@
 Handle job applications from public careers page.
 Store applications and notify HR team.
 """
-import html
 import logging
-import re
 import uuid
 from datetime import datetime, timezone
 from typing import Optional
 
 from core.db import get_db, serialize
-from core.exceptions import ValidationError
-from core.security import (attach_outlet_scope, get_user_permissions, has_group_scope, load_scoped,
-                           scoped_query)
 
 logger = logging.getLogger("aurora.job_application")
 
@@ -86,61 +81,30 @@ async def create_application(data: dict) -> dict:
         logger.exception("consent ledger write failed for application %s", application["id"])
     
     # Send notification to HR
-    await _notify_hr_new_application(application, job)
+    await _notify_hr_new_application(application)
     
     return serialize(application)
 
 
-_SCOPE_FIELDS = ("outlet_id",)
-STATUSES = ("new", "reviewed", "shortlisted", "rejected", "hired")
-HR_ROLE_CODES = ("HR", "HR_MANAGER")
-_EMAIL_RE = re.compile(r"^[^@\s<>\"']+@[^@\s<>\"']+\.[^@\s<>\"']+$")
-
-
-async def _hr_recipients() -> list[dict]:
-    """Pengguna HR aktif (peran HR/HR_MANAGER) yang berlingkup Group — lamaran tidak punya toko (dokumen tingkat Group),
-    jadi PII pelamar tidak dikirim ke akun HR yang dibatasi per toko (sisa BOCOR P1-16)."""
+async def _notify_hr_new_application(application: dict):
+    """Send notification to HR team about new job application."""
     db = get_db()
-    role_ids = [r["id"] async for r in db.roles.find({"code": {"$in": list(HR_ROLE_CODES)}, "deleted_at": None},
-                                                       {"_id": 0, "id": 1})]
-    if not role_ids:
-        return []
-    out = []
-    async for u in db.users.find({"role_ids": {"$in": role_ids}, "status": "active", "deleted_at": None},
-                                 {"_id": 0, "password_hash": 0}):
-        u["permissions"] = sorted(await get_user_permissions(u))
-        await attach_outlet_scope(u)
-        if has_group_scope(u):
-            out.append(u)
-    return out
-
-
-def _application_email_html(application: dict) -> str:
-    """Isi email HR — semua nilai dari form publik di-escape (nama/pesan pelamar bisa berisi HTML)."""
-    e = lambda v: html.escape(str(v or "-"))  # noqa: E731
-    msg = f"<p><strong>Pesan:</strong><br>{e(application.get('message'))}</p>" if application.get("message") else ""
-    return (
-        '<div style="font-family: Arial, sans-serif;">'
-        "<h2>Lamaran kerja baru</h2>"
-        f"<p><strong>Posisi:</strong> {e(application.get('job_title'))}</p>"
-        f"<p><strong>Pelamar:</strong> {e(application.get('name'))}</p>"
-        f"<p><strong>Email:</strong> {e(application.get('email'))}</p>"
-        f"<p><strong>Telepon:</strong> {e(application.get('phone'))}</p>"
-        f"<p><strong>Dikirim:</strong> {e(application.get('applied_at'))}</p>"
-        f"{msg}"
-        f"<p>Buka menu HR → Job Applications di ERP (ID lamaran {e(application.get('id'))}).</p>"
-        "</div>"
-    )
-
-
-async def _notify_hr_new_application(application: dict, listing: Optional[dict] = None):
-    """Notifikasi in-app + email ke HR.
-
-    Email (audit 2026-12-12, sisa P1): dulu memanggil `send_email(to="…", body_html=…, template=…)` — argumen yang tidak
-    ada (tanda tangan: `send_email(to: list[str], subject, html, *, purpose)`), jadi TypeError tertelan dan email HR tidak
-    pernah terkirim. Sekarang: alamat `application_email` lowongan, bila kosong → email pengguna HR tingkat Group."""
-    db = get_db()
-    hr_users = await _hr_recipients()
+    
+    # Find HR users
+    hr_users = []
+    async for user in db.users.find({
+        "role_ids": {"$exists": True},
+        "status": "active",
+        "deleted_at": None,
+    }):
+        # Check if user has HR role
+        for role_id in user.get("role_ids", []):
+            role = await db.roles.find_one({"id": role_id})
+            if role and role.get("code") in ["HR", "HR_MANAGER"]:
+                hr_users.append(user)
+                break
+    
+    # Create notification for each HR user
     for user in hr_users:
         await db.notifications.insert_one({
             "id": str(uuid.uuid4()),
@@ -152,104 +116,135 @@ async def _notify_hr_new_application(application: dict, listing: Optional[dict] 
             "read_at": None,
             "created_at": _now(),
         })
-    logger.info("Notified %d HR users about new application %s", len(hr_users), application["id"])
-
-    listing_email = str((listing or {}).get("application_email") or "").strip()
-    to = [listing_email] if _EMAIL_RE.match(listing_email) else \
-        sorted({u["email"] for u in hr_users if _EMAIL_RE.match(str(u.get("email") or ""))})
-    if not to:
-        logger.warning("Email HR lamaran %s tidak dikirim: tidak ada alamat penerima", application["id"])
-        return None
+    
+    logger.info(f"Notified {len(hr_users)} HR users about new application {application['id']}")
+    
+    # Optional: Send email to HR (will be MOCKED)
     try:
         from services import email_service
-        res = await email_service.send_email(
-            to, f"Lamaran kerja baru: {application['job_title']}"[:200], _application_email_html(application),
-            purpose="transactional")
-        if (res or {}).get("status") == "failed":
-            logger.error("Email HR lamaran %s gagal: %s", application["id"], (res or {}).get("error"))
-        return res
-    except Exception:  # noqa: BLE001 — email tidak boleh menggagalkan lamaran publik
-        logger.exception("Email HR lamaran %s gagal", application["id"])
-        return None
+        await email_service.send_email(
+            to="hr@fnbgroup.id",  # or get from config
+            subject=f"New Job Application: {application['job_title']}",
+            body_html=f"""
+            <html>
+            <body style="font-family: Arial, sans-serif;">
+                <h2>New Job Application Received</h2>
+                <p><strong>Position:</strong> {application['job_title']}</p>
+                <p><strong>Applicant:</strong> {application['name']}</p>
+                <p><strong>Email:</strong> {application['email']}</p>
+                <p><strong>Phone:</strong> {application.get('phone', 'N/A')}</p>
+                <p><strong>Applied:</strong> {application['applied_at']}</p>
+                {f"<p><strong>Message:</strong><br>{application.get('message', 'N/A')}</p>" if application.get('message') else ""}
+                <p><a href="https://app.fnbgroup.id/hr/job-applications?id={application['id']}">View Application</a></p>
+            </body>
+            </html>
+            """,
+            template="new_job_application",
+        )
+    except Exception as e:
+        logger.error(f"Failed to send email notification for application {application['id']}: {e}")
 
 
-# ── Baca/ubah untuk HR: satu jalur ber-lingkup (P1-16 / S-09 sisa BOCOR) ──────────────────────────────────────────
-# Lamaran tidak punya toko → dokumen tingkat Group: pengguna yang dibatasi per toko tidak melihat apa pun (daftar kosong,
-# per-id 404). Bila kelak lamaran membawa `outlet_id`, lingkup toko berlaku otomatis.
-
-def _list_query(*, status=None, job_id=None, department=None, q=None) -> dict:
-    query: dict = {}
-    if status:
-        query["status"] = str(status)
-    if job_id:
-        query["job_id"] = str(job_id)
-    if department:
-        query["job_dept"] = str(department)
-    if q:
-        rx = {"$regex": re.escape(str(q)), "$options": "i"}
-        query["$or"] = [{"name": rx}, {"email": rx}, {"job_title": rx}]
-    return query
-
-
-async def list_applications(user: dict, *, status: Optional[str] = None, job_id: Optional[str] = None,
-                            department: Optional[str] = None, q: Optional[str] = None,
-                            limit: int = 50, offset: int = 0) -> dict:
-    """Daftar lamaran (lingkup pembaca) + hitungan per status dengan filter yang sama kecuali status."""
+async def list_applications(
+    status: Optional[str] = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> dict:
+    """List job applications with filters."""
     db = get_db()
-    base = _list_query(status=status, job_id=job_id, department=department, q=q)
-    query = scoped_query(user, base, _SCOPE_FIELDS)
-    rows = await db.job_applications.find(query, {"_id": 0}).sort("applied_at", -1).skip(offset).limit(limit).to_list(limit)
+    
+    query = {}
+    if status:
+        query["status"] = status
+    
+    cursor = db.job_applications.find(query).sort("applied_at", -1).skip(offset).limit(limit)
+    applications = await cursor.to_list(limit)
     total = await db.job_applications.count_documents(query)
-    no_status = scoped_query(user, {k: v for k, v in base.items() if k != "status"}, _SCOPE_FIELDS)
-    status_counts = {r["_id"]: r["count"] async for r in db.job_applications.aggregate(
-        [{"$match": no_status}, {"$group": {"_id": "$status", "count": {"$sum": 1}}}]) if r.get("_id")}
-    return {"items": [serialize(a) for a in rows], "status_counts": status_counts, "total": total,
-            "limit": limit, "offset": offset}
+    
+    return {
+        "items": [serialize(app) for app in applications],
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+    }
 
 
-async def get_application(user: dict, application_id: str) -> dict:
-    """Satu lamaran; di luar lingkup / tidak ada → 404 (tidak membocorkan keberadaannya)."""
-    return serialize(await load_scoped("job_applications", application_id, user, fields=_SCOPE_FIELDS,
-                                       label="Lamaran", include_deleted=True))
+async def get_application(application_id: str) -> dict:
+    """Get single application by ID."""
+    db = get_db()
+    
+    application = await db.job_applications.find_one({"id": application_id})
+    if not application:
+        raise ValueError(f"Application {application_id} not found")
+    
+    return serialize(application)
 
 
-async def update_application(user: dict, application_id: str, *, status: Optional[str] = None,
-                             notes: Optional[str] = None, reviewer: Optional[str] = None) -> dict:
-    """Ubah status/catatan lamaran — lingkup dicek DULU (404), baru validasi status."""
-    await get_application(user, application_id)
-    upd: dict = {"updated_at": _now()}
-    if status is not None:
-        if status not in STATUSES:
-            raise ValidationError(f"Status tidak valid: {status}. Pilihan: {', '.join(STATUSES)}", field="status")
-        upd["status"] = status
-        if status != "new":
-            upd["reviewed_at"] = _now()
-            upd["reviewed_by"] = user.get("id")
-    if notes is not None:
-        upd["notes"] = str(notes)[:5000]
-    if reviewer is not None:
-        upd["reviewer"] = str(reviewer)[:200]
-    await get_db().job_applications.update_one({"id": application_id}, {"$set": upd})
-    logger.info("Application %s updated (status=%s)", application_id, upd.get("status", "-"))
-    return await get_application(user, application_id)
+async def update_application_status(
+    application_id: str,
+    status: str,
+    notes: Optional[str] = None,
+    user_id: Optional[str] = None,
+) -> dict:
+    """Update application status (new → reviewed → shortlisted/rejected → hired)."""
+    db = get_db()
+    
+    valid_statuses = ["new", "reviewed", "shortlisted", "rejected", "hired"]
+    if status not in valid_statuses:
+        raise ValueError(f"Invalid status. Must be one of: {valid_statuses}")
+    
+    update_doc = {
+        "status": status,
+        "updated_at": _now(),
+    }
+    
+    if notes:
+        update_doc["notes"] = notes
+    
+    if status in ["reviewed", "shortlisted", "rejected", "hired"]:
+        update_doc["reviewed_at"] = _now()
+        if user_id:
+            update_doc["reviewed_by"] = user_id
+    
+    await db.job_applications.update_one(
+        {"id": application_id},
+        {"$set": update_doc}
+    )
+    
+    logger.info(f"Application {application_id} status updated to {status}")
+    
+    return await get_application(application_id)
 
 
-async def update_application_status(user: dict, application_id: str, status: str, notes: Optional[str] = None) -> dict:
-    if not status:
-        raise ValidationError("Status wajib diisi", field="status")
-    return await update_application(user, application_id, status=status, notes=notes or None)
-
-
-async def get_application_stats(user: dict) -> dict:
-    """Statistik per status dalam lingkup pembaca."""
-    result = await get_db().job_applications.aggregate(
-        [{"$match": scoped_query(user, {}, _SCOPE_FIELDS)}, {"$group": {"_id": "$status", "count": {"$sum": 1}}}]
-    ).to_list(100)
-    stats = {s: 0 for s in STATUSES}
+async def get_application_stats() -> dict:
+    """Get application statistics by status."""
+    db = get_db()
+    
+    pipeline = [
+        {"$group": {
+            "_id": "$status",
+            "count": {"$sum": 1}
+        }}
+    ]
+    
+    # Aggregate stats - limit to 100 status groups (more than enough for enum statuses)
+    result = await db.job_applications.aggregate(pipeline).to_list(100)
+    
+    stats = {
+        "new": 0,
+        "reviewed": 0,
+        "shortlisted": 0,
+        "rejected": 0,
+        "hired": 0,
+    }
+    
     for item in result:
-        if item["_id"] in stats:
-            stats[item["_id"]] = item["count"]
+        status = item["_id"]
+        if status in stats:
+            stats[status] = item["count"]
+    
     stats["total"] = sum(stats.values())
+    
     return stats
 
 

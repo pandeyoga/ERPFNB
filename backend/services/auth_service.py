@@ -10,7 +10,6 @@ Audit data 2026-12-12 (P1-8):
 - S-19 / R3-13: login gagal & pemakaian ulang refresh token tercatat di audit_log.
 """
 import hashlib
-import re
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -35,7 +34,6 @@ from core.security import (
     run_hash,
     session_claims,
     token_revoked,
-    dummy_password_hash,
 )
 from core.validators import validate_password_strength
 
@@ -65,30 +63,17 @@ async def _user_to_safe_dict(user: dict) -> dict:
 
 DEMO_EMAIL = "admin@fnbgroup.id"
 DEMO_PASSWORD = "Demo@2026"
-DEMO_EMAIL_DOMAIN = "@fnbgroup.id"   # semua akun seed demo (seed/seed_demo.py)
-DEMO_CHECK_MAX = 30
 _demo_cache: dict = {"at": 0.0, "value": False}
 
 
 async def demo_accounts_active() -> bool:
-    """True bila ADA akun demo bawaan (domain demo) yang aktif dan masih memakai password publik.
-
-    S-30 / R3-20: dulu hanya admin yang diperiksa — instalasi yang mengganti password admin saja tetap menyimpan akun demo
-    lain berpassword publik tanpa tanda apa pun. Verifikasi bcrypt mahal → admin dulu, berhenti di kecocokan pertama,
-    maks. `DEMO_CHECK_MAX` akun; hasil di-cache 60 dtk (10 mnt bila tidak ada lagi — password acak tidak kembali sendiri)."""
+    """True bila akun demo bawaan aktif dan masih memakai password publik. Di-cache 60 dtk (verifikasi bcrypt mahal)."""
     import time
-    ttl = 60 if _demo_cache["value"] else 600
-    if _demo_cache["at"] and time.monotonic() - _demo_cache["at"] < ttl:
+    if time.monotonic() - _demo_cache["at"] < 60:
         return _demo_cache["value"]
-    rows = await get_db().users.find(
-        {"email": {"$regex": f"{re.escape(DEMO_EMAIL_DOMAIN)}$"}, "deleted_at": None, "status": "active"},
-        {"_id": 0, "email": 1, "password_hash": 1}).to_list(DEMO_CHECK_MAX)
-    rows.sort(key=lambda u: (u.get("email") != DEMO_EMAIL, str(u.get("email"))))
-    value = False
-    for u in rows:
-        if await run_hash(verify_password, DEMO_PASSWORD, u.get("password_hash") or ""):
-            value = True
-            break
+    u = await get_db().users.find_one({"email": DEMO_EMAIL, "deleted_at": None, "status": "active"},
+                                      {"_id": 0, "password_hash": 1})
+    value = bool(u and await run_hash(verify_password, DEMO_PASSWORD, u.get("password_hash", "")))
     _demo_cache.update(at=time.monotonic(), value=value)
     return value
 
@@ -158,39 +143,24 @@ async def _issue_session(user: dict, *, family: str | None = None, parent_jti: s
     return {"access_token": access, "refresh_token": refresh, "token_type": "bearer"}, jti
 
 
-# S-27 / R3-16 (CWE-204): SATU jawaban untuk semua penolakan login — email tak dikenal, sandi salah, akun terkunci,
-# akun nonaktif. Dulu `ACCOUNT_LOCKED`/`USER_DISABLED` dan waktu respons (tanpa bcrypt untuk email tak dikenal; akun
-# terkunci ditolak sebelum bcrypt) membedakan email yang terdaftar. Alasan sebenarnya tetap tercatat di audit_log.
-INVALID_LOGIN_MESSAGE = (f"Email atau password salah. Setelah {LOCK_THRESHOLD} kali gagal berturut-turut, "
-                         f"login dikunci {LOCK_MINUTES} menit.")
-
-
-def _invalid_login() -> UnauthorizedError:
-    return UnauthorizedError(INVALID_LOGIN_MESSAGE, code="INVALID_CREDENTIALS")
-
-
 async def login(email: str, password: str, *, ip: str | None = None) -> dict:
     db = get_db()
     email_lc = (email or "").lower().strip()
     user = await db.users.find_one({"email": email_lc, "deleted_at": None})
-    # S-14: thread pool; S-27: bcrypt SELALU dijalankan (akun tak dikenal → hash dummy) sebelum keputusan apa pun
-    stored_hash = (user or {}).get("password_hash") or await dummy_password_hash()
-    hash_ok = bool(await run_hash(verify_password, password or "", stored_hash))   # jangan short-circuit
-    password_ok = bool(user) and hash_ok
     if not user:
         await _audit_login_failed(email_lc, None, "unknown_email", ip)
-        raise _invalid_login()
+        raise UnauthorizedError("Email atau password salah", code="INVALID_CREDENTIALS")
     locked, lock_expired = _lock_active(user)
     if locked:
         await _audit_login_failed(email_lc, user, "locked", ip)
-        raise _invalid_login()
-    if not password_ok:
+        raise UnauthorizedError("Akun terkunci sementara, coba lagi nanti", code="ACCOUNT_LOCKED")
+    if not await run_hash(verify_password, password, user.get("password_hash", "")):   # S-14: thread pool
         await _register_failed_attempt(user, lock_expired)
         await _audit_login_failed(email_lc, user, "bad_password", ip)
-        raise _invalid_login()
+        raise UnauthorizedError("Email atau password salah", code="INVALID_CREDENTIALS")
     if not is_active_user(user):   # S-12: satu definisi pengguna aktif (core.security)
         await _audit_login_failed(email_lc, user, "disabled", ip)
-        raise _invalid_login()
+        raise UnauthorizedError("Akun dinonaktifkan", code="USER_DISABLED")
 
     # Reset hitungan gagal — bersyarat: bila percobaan paralel lain sudah mengunci akun selama bcrypt berjalan,
     # sandi benar pun ditolak (S-13: penebakan paralel tidak boleh lolos lewat percobaan yang kebetulan benar).
@@ -201,7 +171,7 @@ async def login(email: str, password: str, *, ip: str | None = None) -> dict:
     )
     if not res.matched_count:
         await _audit_login_failed(email_lc, user, "locked", ip)
-        raise _invalid_login()
+        raise UnauthorizedError("Akun terkunci sementara, coba lagi nanti", code="ACCOUNT_LOCKED")
 
     session, _jti = await _issue_session(user)
     await audit_log(user_id=user["id"], entity_type="auth", entity_id=user["id"], action="login",

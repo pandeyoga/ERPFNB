@@ -177,46 +177,15 @@ def _invoice_date(value) -> str:
     return raw
 
 
-async def create_invoice(payload: dict, *, user_id: str, user: Optional[dict] = None) -> dict:
-    """Buat invoice AR (draft), atau langsung terbit bila `auto_post` (jurnal + Faktur Pajak + status `sent`).
-
-    L-52 / E-71 / B-15 (audit data 2026-12-12): dulu `auto_post` menyimpan draft + memakai nomor lalu posting gagal
-    (mis. periode terkunci) → 409 padahal draft & nomor tertinggal; klien mengulang → draft yatim menumpuk. Kini
-    "gagal terbit = tidak ada invoice": periode & pemetaan akun dicek SEBELUM nomor diambil, lalu nomor → invoice →
-    jurnal → faktur → status ditulis dalam SATU transaksi (`core/tx.py`; nomor ikut batal). Fallback standalone: draft
-    yang gagal terbit (belum berjurnal) dihapus kembali (nomor seri tetap terpakai — butuh replica set)."""
+async def create_invoice(payload: dict, *, user_id: str) -> dict:
     from core.exceptions import ValidationError
+    db = get_db()
     if not payload.get("lines"):
         raise ValidationError("Minimal 1 line item diperlukan")
-    if payload.get("auto_post"):
-        # P2-5 / L-42: terbit langsung = pembuat memposting invoicenya sendiri → hanya dengan finance.sod.override;
-        # dicek sebelum dokumen dibuat (tanpa draft yatim)
-        await _sod_issue({"created_by": user_id}, user_id=user_id, user=user)   # dicatat oleh mark_sent
     invoice_date = _invoice_date(payload.get("invoice_date") or _biz_today())
     period = invoice_date[:7]
-    auto_post = bool(payload.get("auto_post"))
 
     lines, subtotal, tax_amount, ppn_terms = await _price_lines(payload.get("lines", []), invoice_date)
-    if auto_post:   # prasyarat posting dicek sebelum nomor diambil (sama dengan GR: periode → 400 PERIOD_LOCKED)
-        from services._ar.journal import resolve_ar_accounts
-        from services._period import assert_period_unlocked
-        await assert_period_unlocked(period, action="terbitkan AR Invoice")
-        await resolve_ar_accounts()
-    if not auto_post:
-        return await _insert_invoice(payload, invoice_date, period, lines, subtotal, tax_amount, ppn_terms,
-                                     user_id=user_id, user=user)
-
-    from core.tx import run_in_transaction
-    return await run_in_transaction(_insert_invoice, payload, invoice_date, period, lines, subtotal, tax_amount,
-                                    ppn_terms, user_id=user_id, user=user)
-
-
-async def _insert_invoice(payload: dict, invoice_date: str, period: str, lines: list, subtotal: float,
-                          tax_amount: float, ppn_terms: Optional[dict], *, user_id: str,
-                          user: Optional[dict] = None) -> dict:
-    """Nomor → dokumen invoice → (auto_post) terbit. Dijalankan di dalam transaksi untuk `auto_post` (bisa diulang)."""
-    from core.tx import tx_active
-    db = get_db()
     total = subtotal + tax_amount
     invoice_no, invoice_no_norm = await _invoice_no_for(payload)   # setelah validasi baris: galat tidak memakan nomor
 
@@ -267,21 +236,8 @@ async def _insert_invoice(payload: dict, invoice_date: str, period: str, lines: 
     if payload.get("auto_post"):
         # FIN-05: posting = issuing. Mark the invoice sent so it can no longer be edited behind
         # the GL (edits after auto_post never reached the ledger: JE 112k vs invoice 1.12M).
-        try:
-            return await mark_sent(doc["id"], user_id=user_id, user=user)
-        except BaseException:
-            if not tx_active():   # fallback standalone (L-52): draft yang gagal terbit & belum berjurnal dihapus lagi
-                await db.ar_invoices.delete_one({"id": doc["id"], "status": "draft", "je_id": None})
-            raise
+        return await mark_sent(doc["id"], user_id=user_id)
     return serialize(doc)
-
-
-async def _sod_issue(doc: dict, *, user_id: str, user: Optional[dict]) -> Optional[dict]:
-    """P2-5 / L-42 (A1-15): pembuat invoice AR tidak menerbitkan (memposting JE) invoicenya sendiri, kecuali izin
-    eksplisit `finance.sod.override` → pelaku dikembalikan agar pemakaiannya dicatat di audit log sesudah terbit."""
-    from services.approval_service import enforce_sod, load_actor
-    actor = await load_actor(user_id, user)
-    return actor if await enforce_sod("ar_invoice", doc, actor, action="send", log=False) else None
 
 
 async def list_invoices(
@@ -328,7 +284,7 @@ async def get_invoice(invoice_id: str) -> Optional[dict]:
     return d
 
 
-async def mark_sent(invoice_id: str, *, user_id: str, user: Optional[dict] = None) -> dict:
+async def mark_sent(invoice_id: str, *, user_id: str) -> dict:
     db = get_db()
     doc = await db.ar_invoices.find_one({"id": invoice_id, "deleted_at": None})
     if not doc:
@@ -336,7 +292,6 @@ async def mark_sent(invoice_id: str, *, user_id: str, user: Optional[dict] = Non
         raise NotFoundError("Invoice")
     if doc.get("status") != "draft":
         raise ValueError(f"Hanya invoice draft yang bisa dikirim (status: {doc.get('status')})")
-    sod_actor = await _sod_issue(doc, user_id=user_id, user=user)
     faktur = None
     if float(doc.get("tax_amount") or 0) > 0:
         doc = await _reprice_legacy_draft(doc)
@@ -350,9 +305,6 @@ async def mark_sent(invoice_id: str, *, user_id: str, user: Optional[dict] = Non
         await efaktur_service.ensure_ar_faktur(faktur, user_id=user_id)
     now = datetime.now(timezone.utc).isoformat()
     await db.ar_invoices.update_one({"id": invoice_id, "status": "draft"}, {"$set": {"status": "sent", "sent_at": now, "updated_at": now}})
-    if sod_actor:
-        from services.approval_service import log_sod_override
-        await log_sod_override("ar_invoice", serialize(doc), sod_actor, action="send")
     return await get_invoice(invoice_id)
 
 
@@ -416,6 +368,6 @@ async def update_invoice(invoice_id: str, payload: dict, *, user_id: str) -> Opt
     return await get_invoice(invoice_id)
 
 
-async def send_invoice(invoice_id: str, *, user_id: str, user: Optional[dict] = None) -> Optional[dict]:
+async def send_invoice(invoice_id: str, *, user_id: str) -> Optional[dict]:
     """Mark invoice as sent (alias for mark_sent)."""
-    return await mark_sent(invoice_id, user_id=user_id, user=user)
+    return await mark_sent(invoice_id, user_id=user_id)

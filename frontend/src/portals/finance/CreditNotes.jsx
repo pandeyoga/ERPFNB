@@ -27,7 +27,7 @@ import RowActions from "@/components/shared/RowActions";
 import ListToolbar, { StatusTabs } from "@/components/shared/ListToolbar";
 import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
 import { toast } from "sonner";
-import { canApproveAmount, canDecideOwn, errMsg, hasSodOverride, periodOptions } from "./cashBankShared";
+import { canApproveAmount, errMsg, periodOptions } from "./cashBankShared";
 
 const KINDS = {
   ar_credit_note: {
@@ -100,7 +100,7 @@ function NoteDialog({ open, onOpenChange, kind, meta, onSaved }) {
   const hasReturn = apLines.some((l) => num(form.qty[l.line_index]) > 0);
   const total = hasReturn ? Math.round(returnTotal) : num(form.amount);
   const threshold = meta?.approval_threshold ?? 5000000;
-  const canPost = canApproveAmount(user, total, threshold) && hasSodOverride(user);   // posting sendiri = SoD
+  const canPost = canApproveAmount(user, total, threshold);
   const accounts = (meta?.refund_accounts || [])
     .filter((a) => kind !== "sales_refund" || !a.outlet_id || !form.outlet_id || a.outlet_id === form.outlet_id);
 
@@ -325,7 +325,7 @@ export default function CreditNotes({ kind = "ar_credit_note" }) {
     return (
       <RowActions
         testId={`${tid}-actions-${r.doc_no}`}
-        primary={r.status === "submitted" && canDecide && canDecideOwn(user, r)
+        primary={r.status === "submitted" && canDecide
           ? { label: "Setujui", icon: Check, onClick: () => act(r, "approve"), testId: `${tid}-approve-${r.doc_no}` } : null}
         items={[
           { label: "Tolak", icon: X, destructive: true, hidden: !(r.status === "submitted" && canDecide),

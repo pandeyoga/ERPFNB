@@ -132,24 +132,16 @@ async def list_reimbursements(*, user_id: str | None = None, status: str | None 
     return [serialize(r) for r in rows]
 
 
-async def _load_for_decision(coll: str, doc_id: str, user: dict, *, label: str, self_msg: str) -> dict:
-    """Muat pengajuan untuk diputuskan. S-09 (sisa BOCOR P1-16): lingkup toko dicek SEBELUM status — dulu status
-    ("sekarang approved") dijawab sebelum cek lingkup, sehingga id dari toko lain membocorkan keberadaan & status
-    dokumennya; sekarang di luar lingkup = 404 yang sama dengan id tak dikenal. Pengajuan milik pemanggil sendiri tetap
-    dijawab SELF_APPROVAL (bukan kebocoran: dokumennya sendiri)."""
-    d = await get_db()[coll].find_one({"id": doc_id, "deleted_at": None}, {"_id": 0})
-    if d and d.get("user_id") == user["id"]:
-        raise ForbiddenError(self_msg, code="SELF_APPROVAL")
-    d = ensure_doc_scope(user, d, label=label)
-    if d["status"] != "submitted":
-        raise ValidationError(f"Hanya pengajuan berstatus submitted yang bisa diputuskan (sekarang {d['status']})")
-    return d
-
-
 async def decide_reimbursement(rid: str, *, user: dict, approve: bool, note: str | None = None) -> dict:
     db = get_db()
-    await _load_for_decision("reimbursements", rid, user, label="Reimburse",
-                             self_msg="Tidak boleh menyetujui pengajuan sendiri")
+    d = await db.reimbursements.find_one({"id": rid, "deleted_at": None})
+    if not d:
+        raise NotFoundError("Reimburse")
+    if d["status"] != "submitted":
+        raise ValidationError(f"Hanya pengajuan berstatus submitted yang bisa diputuskan (sekarang {d['status']})")
+    if d.get("user_id") == user["id"]:
+        raise ForbiddenError("Tidak boleh menyetujui pengajuan sendiri", code="SELF_APPROVAL")
+    ensure_doc_scope(user, d, label="Reimburse")  # S-09: hanya penyetuju berlingkup toko karyawan
     if not approve and not (note or "").strip():
         raise ValidationError("Alasan penolakan wajib diisi", field="note")
     status = "approved" if approve else "rejected"
@@ -224,8 +216,16 @@ async def list_overtime(*, user_id: str | None = None, status: str | None = None
 
 
 async def decide_overtime(oid: str, *, user: dict, approve: bool, note: str | None = None) -> dict:
+    db = get_db()
+    d = await db.overtime_requests.find_one({"id": oid, "deleted_at": None})
+    if not d:
+        raise NotFoundError("Lembur")
+    if d["status"] != "submitted":
+        raise ValidationError(f"Hanya pengajuan berstatus submitted yang bisa diputuskan (sekarang {d['status']})")
+    if d.get("user_id") == user["id"]:
+        raise ForbiddenError("Tidak boleh menyetujui lembur sendiri", code="SELF_APPROVAL")
     # S-08 (keputusan pemilik): lembur diputus manajer yang berwenang atas toko karyawan; toko lain = 404
-    await _load_for_decision("overtime_requests", oid, user, label="Lembur", self_msg="Tidak boleh menyetujui lembur sendiri")
+    ensure_doc_scope(user, d, label="Lembur")
     if not approve and not (note or "").strip():
         raise ValidationError("Alasan penolakan wajib diisi", field="note")
     status = "approved" if approve else "rejected"

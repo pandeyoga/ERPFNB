@@ -71,7 +71,7 @@ async def list_employees(
         query["$or"] = [
             {"full_name": {"$regex": re.escape(q), "$options": "i"}},
             {"email": {"$regex": re.escape(q), "$options": "i"}},
-            {"code": {"$regex": re.escape(q), "$options": "i"}},  # L-59 / A3-21: kode karyawan tersimpan di `code`
+            {"employee_code": {"$regex": re.escape(q), "$options": "i"}},
         ]
     
     skip = (page - 1) * per_page
@@ -478,13 +478,39 @@ async def list_job_applications(
     per_page: int = Query(20, ge=1, le=100),
     user: dict = Depends(require_any_perm("hr.advance.read", "hr.advance.approve", "*")),
 ):
-    """List all job applications for HR review (lingkup: tingkat Group — sisa BOCOR P1-16)."""
-    from services import job_application_service
-    res = await job_application_service.list_applications(user, status=status, job_id=job_id, department=department,
-                                                          q=q, limit=per_page, offset=(page - 1) * per_page)
-    total = res["total"]
-    return ok_envelope({"items": res["items"], "status_counts": res["status_counts"], "total": total, "page": page,
-                        "per_page": per_page, "pages": (total + per_page - 1) // per_page})
+    """List all job applications for HR review."""
+    from core.db import get_db
+    db = get_db()
+    query = {}
+    if status:
+        query["status"] = status
+    if job_id:
+        query["job_id"] = job_id
+    if department:
+        query["job_dept"] = department
+    if q:
+        query["$or"] = [
+            {"name": {"$regex": re.escape(q), "$options": "i"}},
+            {"email": {"$regex": re.escape(q), "$options": "i"}},
+            {"job_title": {"$regex": re.escape(q), "$options": "i"}},
+        ]
+    total = await db.job_applications.count_documents(query)
+    skip = (page - 1) * per_page
+    cursor = db.job_applications.find(query, {"_id": 0}).sort("applied_at", -1).skip(skip).limit(per_page)
+    apps = await cursor.to_list(length=per_page)
+    # Hitungan per status untuk chip filter: filter lain sama, status diabaikan (bukan hanya halaman ini)
+    base = {k: v for k, v in query.items() if k != "status"}
+    status_counts = {r["_id"]: r["count"] async for r in db.job_applications.aggregate(
+        [{"$match": base}, {"$group": {"_id": "$status", "count": {"$sum": 1}}}]) if r.get("_id")}
+    from core.db import serialize
+    return ok_envelope({
+        "items": [serialize(a) for a in apps],
+        "status_counts": status_counts,
+        "total": total,
+        "page": page,
+        "per_page": per_page,
+        "pages": (total + per_page - 1) // per_page,
+    })
 
 
 @router.get("/job-applications/{app_id}")
@@ -492,9 +518,14 @@ async def get_job_application(
     app_id: str,
     user: dict = Depends(require_any_perm("hr.advance.read", "hr.advance.approve", "*")),
 ):
-    """Get single job application (di luar lingkup = 404)."""
-    from services import job_application_service
-    return ok_envelope(await job_application_service.get_application(user, app_id))
+    """Get single job application."""
+    from core.db import get_db, serialize
+    db = get_db()
+    app = await db.job_applications.find_one({"id": app_id}, {"_id": 0})
+    if not app:
+        from core.exceptions import NotFoundError
+        raise NotFoundError("Lamaran tidak ditemukan.")
+    return ok_envelope(serialize(app))
 
 
 @router.patch("/job-applications/{app_id}")
@@ -503,10 +534,27 @@ async def update_job_application(
     payload: dict = Body(...),
     user: dict = Depends(require_perm("hr.advance.approve")),
 ):
-    """Update job application status and notes (lingkup dicek sebelum validasi)."""
-    from services import job_application_service
-    return ok_envelope(await job_application_service.update_application(
-        user, app_id, status=payload.get("status"), notes=payload.get("notes"), reviewer=payload.get("reviewer")))
+    """Update job application status and notes."""
+    from core.db import get_db, serialize
+    from core.clock import now_iso
+    db = get_db()
+    allowed_statuses = {"new", "reviewed", "shortlisted", "rejected", "hired"}
+    updates = {"updated_at": now_iso()}  # P2-1: job_applications berformat teks ISO (job_application_service)
+    if "status" in payload:
+        if payload["status"] not in allowed_statuses:
+            from core.exceptions import ValidationError
+            raise ValidationError(f"Status tidak valid: {payload['status']}")
+        updates["status"] = payload["status"]
+    if "notes" in payload:
+        updates["notes"] = payload["notes"]
+    if "reviewer" in payload:
+        updates["reviewer"] = payload["reviewer"]
+    result = await db.job_applications.update_one({"id": app_id}, {"$set": updates})
+    if result.matched_count == 0:
+        from core.exceptions import NotFoundError
+        raise NotFoundError("Lamaran tidak ditemukan.")
+    app = await db.job_applications.find_one({"id": app_id}, {"_id": 0})
+    return ok_envelope(serialize(app))
 
 
 @router.get("/job-listings")
@@ -586,17 +634,24 @@ async def list_applications(
     per_page: int = Query(50, ge=1, le=100),
     user: dict = Depends(require_perm("hr.read")),
 ):
-    """List all job applications with optional status filter (lingkup: tingkat Group)."""
+    """List all job applications with optional status filter."""
     from services import job_application_service
-    return ok_envelope(await job_application_service.list_applications(user, status=status, limit=per_page,
-                                                                       offset=(page - 1) * per_page))
+    
+    offset = (page - 1) * per_page
+    result = await job_application_service.list_applications(
+        status=status,
+        limit=per_page,
+        offset=offset,
+    )
+    
+    return ok_envelope(result)
 
 
 @router.get("/applications/stats")
 async def get_application_stats(user: dict = Depends(require_perm("hr.read"))):
     """Get application statistics by status."""
     from services import job_application_service
-    return ok_envelope(await job_application_service.get_application_stats(user))
+    return ok_envelope(await job_application_service.get_application_stats())
 
 
 @router.get("/applications/{application_id}")
@@ -604,9 +659,14 @@ async def get_application(
     application_id: str,
     user: dict = Depends(require_perm("hr.read")),
 ):
-    """Get single application detail (di luar lingkup = 404)."""
+    """Get single application detail."""
     from services import job_application_service
-    return ok_envelope(await job_application_service.get_application(user, application_id))
+    try:
+        application = await job_application_service.get_application(application_id)
+        return ok_envelope(application)
+    except ValueError as e:
+        from core.exceptions import NotFoundError
+        raise NotFoundError(str(e))
 
 
 @router.patch("/applications/{application_id}")
@@ -617,5 +677,22 @@ async def update_application(
 ):
     """Update application status and notes."""
     from services import job_application_service
-    return ok_envelope(await job_application_service.update_application_status(
-        user, application_id, payload.get("status"), payload.get("notes")))
+    
+    status = payload.get("status")
+    notes = payload.get("notes")
+    
+    if not status:
+        from core.exceptions import ValidationError
+        raise ValidationError("Status is required")
+    
+    try:
+        application = await job_application_service.update_application_status(
+            application_id=application_id,
+            status=status,
+            notes=notes,
+            user_id=user["id"],
+        )
+        return ok_envelope(application)
+    except ValueError as e:
+        from core.exceptions import ValidationError
+        raise ValidationError(str(e))

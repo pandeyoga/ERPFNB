@@ -6,15 +6,11 @@
 """
 import hmac
 
-from typing import Optional
-
 from fastapi import APIRouter, Body, Depends, Query, Request
-from pydantic import Field
 
 from core.exceptions import ForbiddenError, ValidationError, ok_envelope
 from core.runtime_config import get_setting
 from core.security import require_perm
-from models.money_in import BodyIn, Short
 from services.wa_bot import service as wa
 
 router = APIRouter(prefix="/api/wa", tags=["whatsapp-bot"])
@@ -40,14 +36,9 @@ async def me(user: dict = Depends(require_perm(USE))):
     return ok_envelope(await wa.my_status(user))
 
 
-class WaLinkIn(BodyIn):
-    phone: Optional[Short] = Field(None, description="Nomor WhatsApp pengguna (0812… / 62812…): kode hanya berlaku dari "
-                                                     "nomor ini (S-28). Kosong = nomor tersembunyi (@lid), kode tidak terikat")
-
-
 @router.post("/link", summary="Buat kode untuk menghubungkan nomor WhatsApp")
-async def link(payload: Optional[WaLinkIn] = None, user: dict = Depends(require_perm(USE))):
-    return ok_envelope(await wa.start_link(user, phone=(payload.phone if payload else None)))
+async def link(user: dict = Depends(require_perm(USE))):
+    return ok_envelope(await wa.start_link(user))
 
 
 @router.post("/pin", summary="Atur PIN persetujuan lewat WhatsApp")

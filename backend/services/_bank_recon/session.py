@@ -7,9 +7,6 @@ Konkurensi (audit data 2026-12-12, P1-7 / L-43 / A1-12):
 - commit/batal commit = klaim status atomik (`core/claims.claimed`); target (Payment/JE) ditandai terekonsiliasi dengan
   syarat `reconciled_at` kosong atau milik sesi ini → satu Payment/JE tidak bisa menutup dua mutasi (409
   `RECON_TARGET_USED`), juga lintas sesi.
-- P2-5 / L-43: BARIS mutasi fisik yang sama (rekening koran tumpang tindih diunggah dua kali) hanya bisa direkonsiliasi
-  di satu sesi — klaim `row_key` unik di transaksi commit (`row_keys.py`, 409 `RECON_ROW_USED`); jurnal milik Payment
-  bukan target tersendiri (Payment & jurnalnya satu kejadian, FIN-15) → tidak bisa menutup dua mutasi lewat dua pintu.
 """
 from __future__ import annotations
 
@@ -24,7 +21,6 @@ from core.tx import run_in_transaction, tx_active
 from services._bank_recon._common import DEFAULT_DATE_TOL_DAYS, DEFAULT_AMOUNT_TOL, _now
 from services._bank_recon.parser import parse_statement_csv
 from services._bank_recon.matcher import match_score, _build_candidates
-from services._bank_recon.row_keys import assign_row_keys, claim_rows, claims_elsewhere, release_rows, used_message
 
 
 async def list_sessions() -> list[dict]:
@@ -100,7 +96,6 @@ async def create_session_from_rows(
         raise ValidationError("bank_account_id tidak valid")
     if not rows:
         raise ValidationError("Tidak ada baris valid terdeteksi dari file.")
-    assign_row_keys(bank_account_id, rows)   # L-43: sidik baris fisik (deteksi rekening koran tumpang tindih)
     dates = sorted(r["date"] for r in rows)
     start_d, end_d = dates[0], dates[-1]
     total_in = round(sum(r["amount"] for r in rows if r["amount"] > 0), 2)
@@ -147,7 +142,6 @@ async def auto_match(session_id: str, *, user: dict) -> dict:
         gl_account_id=session.get("gl_account_id"),
     )
     cands = [c for c in cands if not c["reconciled"]]
-    elsewhere = await claims_elsewhere(session)   # L-43: baris yang sudah direkonsiliasi di sesi lain tidak dicocokkan
     matched = 0
     # Pasangan manual & hasil aturan rekonsiliasi (F3d) dipertahankan; target-nya tidak boleh dipakai baris lain.
     keep = ("manual", "rule")
@@ -156,12 +150,6 @@ async def auto_match(session_id: str, *, user: dict) -> dict:
     for row in session["rows"]:
         if row.get("matched") and row.get("match_type") in keep:
             matched += 1
-            continue
-        row["reconciled_elsewhere"] = elsewhere.get(row.get("row_key"))
-        if row["reconciled_elsewhere"]:
-            row.update({"matched": False, "match_type": None, "match_target_type": None, "match_target_id": None,
-                        "match_target_doc_no": None, "match_confidence": None,
-                        "match_reason": "sudah direkonsiliasi di sesi lain"})
             continue
         best: Optional[dict] = None
         best_score = -1.0
@@ -206,10 +194,6 @@ async def set_manual_match(session_id: str, row_id: str, target_type: str, targe
     if any(r["id"] != row_id and r.get("matched") and r.get("match_target_id") == target_id for r in session["rows"]):
         raise ConflictError(f"{tdoc.get('doc_no') or target_id} sudah dipasangkan ke baris mutasi lain di sesi ini",
                             code="RECON_TARGET_USED")
-    await _assert_not_payment_journal(target_type, tdoc, session)
-    row = next((r for r in session["rows"] if r["id"] == row_id), None)
-    if row is not None and (await claims_elsewhere(session, [row])):
-        raise ConflictError(used_message(row), code="RECON_ROW_USED")
     found = False
     for row in session["rows"]:
         if row["id"] == row_id:
@@ -239,7 +223,7 @@ async def unmatch_row(session_id: str, row_id: str, *, user: dict) -> dict:
     # membalik jurnal dua kali, dan sesi yang berubah (409) tidak meninggalkan baris "cocok" ke jurnal yang sudah dibalik.
     await save_rows(session)
     from services._bank_recon.rules import reverse_rule_journal
-    await reverse_rule_journal(before, user=user, session_id=session_id)  # baris hasil aturan: jurnalnya dibalik
+    await reverse_rule_journal(before, user=user)  # baris hasil aturan: jurnalnya dibalik
     return await get_session(session_id)
 
 
@@ -263,26 +247,19 @@ async def commit_session(session_id: str, *, user: dict) -> dict:
                 raise ConflictError(f"{r.get('match_target_doc_no') or r['match_target_id']} dipasangkan ke dua baris "
                                     "mutasi — lepas salah satu", code="RECON_TARGET_USED")
             seen[r["match_target_id"]] = r["id"]
-        assign_row_keys(s.get("bank_account_id"), s.get("rows") or [])   # sesi lama tanpa sidik baris
         now = _now()
-        await run_in_transaction(_mark_targets, s, matched_rows, now)
+        await run_in_transaction(_mark_targets, session_id, matched_rows, now)
         done["committed_at"] = now
-        done["rows"] = s["rows"]   # sidik baris (row_key) ikut tersimpan
     await audit_log(user_id=user["id"], entity_type="bank_recon_session", entity_id=session_id, action="commit", after={"matched": len(matched_rows)})
     return await get_session(session_id)
 
 
-async def _mark_targets(session: dict, rows: list[dict], now: str) -> None:
+async def _mark_targets(session_id: str, rows: list[dict], now: str) -> None:
     db = get_db()
-    session_id = session["id"]
     marked: list[tuple[str, str]] = []
-    claims: list[str] = []
     try:
         for row in rows:
             coll, tid = _target_coll(row["match_target_type"]), row["match_target_id"]
-            if row["match_target_type"] == "journal_entry":   # pasangan lama (sebelum P2-5) ke jurnal milik Payment
-                await _assert_not_payment_journal("journal_entry", {"id": tid, "doc_no": row.get("match_target_doc_no")},
-                                                  session, rows=rows)
             fields = {"reconciled_at": now, "reconciled_session_id": session_id, "updated_at": now}
             if coll == "payment_requests":
                 fields["reconciled_row_id"] = row["id"]
@@ -294,11 +271,8 @@ async def _mark_targets(session: dict, rows: list[dict], now: str) -> None:
                 raise ConflictError(f"{row.get('match_target_doc_no') or tid} sudah direkonsiliasi di sesi lain atau "
                                     "jurnalnya dibalik/dihapus — lepas pasangan baris itu", code="RECON_TARGET_USED")
             marked.append((coll, tid))
-        claims = await claim_rows(session, rows, now)   # L-43: satu baris fisik → satu sesi (409 RECON_ROW_USED)
     except BaseException:
         if not tx_active():   # fallback tanpa transaksi: lepas tanda yang sempat ditulis percobaan ini
-            if claims:
-                await release_rows(session_id, claims)
             for coll, tid in marked:
                 await db[coll].update_one({"id": tid, "reconciled_session_id": session_id, "reconciled_at": now},
                                           {"$unset": {"reconciled_at": "", "reconciled_session_id": "",
@@ -335,7 +309,6 @@ async def reverse_commit(session_id: str, *, user: dict) -> dict:
 async def _unmark_targets(session_id: str, rows: list[dict]) -> int:
     db = get_db()
     reversed_count = 0
-    await release_rows(session_id)   # L-43: baris fisiknya boleh direkonsiliasi lagi (sesi ini atau sesi lain)
     for row in rows:
         ttype = row.get("match_target_type")
         tid = row.get("match_target_id")
@@ -351,31 +324,6 @@ async def _unmark_targets(session_id: str, rows: list[dict]) -> int:
         if result.modified_count:
             reversed_count += 1
     return reversed_count
-
-
-async def _assert_not_payment_journal(target_type: str, tdoc: dict, session: dict, *,
-                                      rows: Optional[list[dict]] = None) -> None:
-    """L-43 (FIN-15): Payment dan jurnal pembayarannya satu kejadian kas. Dulu baris A bisa dicocokkan ke Payment dan
-    baris B ke JE-nya (atau JE dicocokkan di sesi lain) → satu pengeluaran menutup dua mutasi. Jurnal milik Payment
-    bukan target tersendiri; Payment tidak boleh dicocokkan bila jurnalnya sudah dipakai."""
-    db = get_db()
-    if rows is None:
-        rows = session.get("rows") or []
-    if target_type == "journal_entry":
-        pay = await db.payment_requests.find_one({"journal_entry_id": tdoc["id"], "deleted_at": None},
-                                                 {"_id": 0, "doc_no": 1})
-        if pay:
-            raise ConflictError(f"{tdoc.get('doc_no') or tdoc['id']} adalah jurnal pembayaran {pay.get('doc_no')} — "
-                                "cocokkan mutasi ke Payment-nya", code="RECON_TARGET_USED")
-        return
-    je_id = tdoc.get("journal_entry_id")
-    if not je_id:
-        return
-    je = await db.journal_entries.find_one({"id": je_id}, {"_id": 0, "reconciled_at": 1, "reconciled_session_id": 1})
-    if (je and je.get("reconciled_at") and je.get("reconciled_session_id") != session["id"]) or any(
-            r.get("matched") and r.get("match_target_id") == je_id for r in rows):
-        raise ConflictError(f"Jurnal pembayaran {tdoc.get('doc_no') or tdoc['id']} sudah dipakai menutup mutasi lain",
-                            code="RECON_TARGET_USED")
 
 
 async def get_match_candidates(session_id: str, row_id: str) -> list[dict]:

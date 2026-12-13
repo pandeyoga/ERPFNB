@@ -152,9 +152,8 @@ def test_gr_process_killed_mid_flow_leaves_nothing_with_transaction(rs):
 # ── fallback standalone: perilaku lama terdokumentasi ──────────────────────────────────────────────────────────
 
 def test_gr_fallback_without_replica_set_keeps_old_compensation(standalone):
-    """Tanpa replica set: tidak ada sesi sama sekali; galat setelah JE dikompensasi (GR/mutasi/AP dihapus). Sejak
-    L-51 (P2-7) JE GR tidak lagi di-void diam-diam: tetap posted + `reversed`, dibalik jurnal pembalik (rinci di
-    tests/test_p2_domain_hygiene.py)."""
+    """Tanpa replica set: tidak ada sesi sama sekali; galat setelah JE dikompensasi seperti dulu (GR/mutasi/AP
+    dihapus, JE tersisa berstatus void + deleted_at)."""
     from services import procurement_service as ps
 
     async def go():
@@ -164,10 +163,7 @@ def test_gr_fallback_without_replica_set_keeps_old_compensation(standalone):
             await ps.post_gr(_gr_payload(po), user=BUYER)
         st = await _state(po["id"])
         assert (st["gr"], st["mov"], st["ap"], st["po"]) == (0, 0, 0, "sent")
-        assert st["je"] == [("posted", False)]
-        je = await core_db.get_db().journal_entries.find_one({"source_type": "goods_receipt"})
-        assert je["reversed"] is True and await core_db.get_db().journal_entries.count_documents(
-            {"source_type": "reversal", "source_id": je["id"]}) == 1
+        assert st["je"] == [("void", True)]
 
     run(go())
     assert standalone.sessions == [] and {s for _, _, s in standalone.calls} == {None}

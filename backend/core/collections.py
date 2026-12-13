@@ -151,8 +151,6 @@ _ALL: tuple[Coll, ...] = (
     Coll("recurring_journals", "finance", "finance", owners=("services/recurring_journal_service.py",)),
     Coll("bank_recon_sessions", "finance", "finance", owners=("services/_bank_recon/", "services/smart_import/")),
     Coll("bank_recon_rules", "finance", "finance", owners=("services/_bank_recon/",)),
-    Coll("bank_recon_row_claims", "finance", "finance", owners=("services/_bank_recon/",),
-         note="P2-5 / L-43: satu baris mutasi bank fisik (row_key) terekonsiliasi di satu sesi saja"),
     Coll("recon_rules", "finance", "finance", owners=("services/ai_finance/",)),
     Coll("recon_analyses", "finance", "finance", owners=("services/ai_finance/",)),
     Coll("categorization_rules", "finance", "finance", owners=("services/_finance/", "services/ai_service.py")),
@@ -193,8 +191,6 @@ _ALL: tuple[Coll, ...] = (
     Coll("rewards", "crm", "crm", owners=("services/reward_service.py",)),
     Coll("redemptions", "crm", "crm", owners=("routers/outlet.py", "services/outlet_service.py", "services/reward_service.py", "services/voucher_service.py")),
     Coll("reservations", "crm", "crm", owners=("services/_reservation/",)),
-    Coll("reservation_locks", "crm", "crm", status="cache", owners=("services/_reservation/",),
-         note="Kunci singkat (toko, tanggal) saat cek kapasitas/duplikat + simpan reservasi (L-57 / R4-38); TTL 30 dtk."),
     # KP-23 / S-20 (UU 27/2022 PDP Pasal 20-24): ledger persetujuan & penarikan per subjek/tujuan, append-only (hanya
     # insert di services/consent_service.py). Kontak disimpan sebagai HMAC, bukan teks polos. Retensi 5 tahun sejak
     # dicatat lalu dihapus (RETENTION_CONSENT_LEDGER_DAYS) — persetujuan yang lebih tua ikut hilang → tidak aktif
@@ -294,7 +290,6 @@ LEGAL_HOLD: dict[str, str] = {
     **{n: _H_FIN for n in (
         "journal_entries", "accounting_periods", "ap_ledgers", "payment_requests", "payment_runs", "ar_invoices",
         "ar_receipts", "credit_notes", "cash_vouchers", "fund_transfers", "recurring_journals", "bank_recon_sessions",
-        "bank_recon_row_claims",
         "cash_balance_snapshots", "fixed_assets", "depreciation_entries", "asset_events", "budgets")},
     **{n: _H_TAX for n in ("withholding_transactions", "efaktur_export_jobs", "ebupot_export_jobs", "tax_invoices")},
     **{n: _H_HR for n in ("payroll_cycles", "salary_masters", "service_charge_periods", "incentive_runs",

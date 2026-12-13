@@ -9,7 +9,7 @@ from typing import Optional
 from core.db import get_db
 from core.exceptions import ValidationError
 from core.secrets import decrypt, encrypt, is_ciphertext
-from services._system_settings.catalog import KNOWN_SETTINGS, is_env_only
+from services._system_settings.catalog import KNOWN_SETTINGS
 from services._system_settings._helpers import COLLECTION, _now, _mask, _ensure_index, _meta_for, _is_secret_key
 
 logger = logging.getLogger("aurora.system_settings")
@@ -17,8 +17,6 @@ logger = logging.getLogger("aurora.system_settings")
 
 async def get_value(key: str) -> Optional[str]:
     """Internal: get plain (decrypted) value. Never expose over HTTP without masking."""
-    if is_env_only(key):   # S-29: penyimpanan berkas hanya dari env — baris lama di DB diabaikan
-        return os.environ.get(key) or None
     try:
         db = get_db()
         row = await db[COLLECTION].find_one({"key": key})
@@ -56,7 +54,7 @@ async def list_settings(*, include_unset: bool = True) -> list[dict]:
             "updated_by_email": (row or {}).get("updated_by_email"),
         })
     for key, r in rows.items():
-        if key in KNOWN_SETTINGS or is_env_only(key):
+        if key in KNOWN_SETTINGS:
             continue
         if not r.get("updated_by_email"):
             continue
@@ -83,9 +81,6 @@ async def set_value(
         raise ValidationError("Key wajib", field="key")
     if value is None:
         raise ValidationError("Value wajib", field="value")
-    if is_env_only(key):
-        raise ValidationError(f"{key.strip()} hanya bisa diatur lewat env server (.env), bukan Admin → Integrations "
-                              "— penyimpanan berkas adalah konfigurasi infrastruktur (audit S-29)", field="key")
     await _ensure_index()
     meta = KNOWN_SETTINGS.get(key, {})
     # S-18 / A3-22: kunci yang di katalog (atau dari namanya) rahasia SELALU terenkripsi — pemanggil hanya boleh

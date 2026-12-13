@@ -150,7 +150,7 @@ async def create_invoice(
       lines: [{description, qty, unit_price, discount, include_ppn, ppn_rate}],
       outlet_id, notes, auto_post (bool)
     """
-    invoice = await ar_service.create_invoice(body.to_payload(), user_id=user["id"], user=user)
+    invoice = await ar_service.create_invoice(body.to_payload(), user_id=user["id"])
     return ok_envelope(invoice)
 
 
@@ -188,7 +188,7 @@ async def send_invoice(
     user: dict = Depends(require_perm("finance.ar.send")),
 ):
     """Mark invoice as sent."""
-    invoice = await ar_service.send_invoice(invoice_id, user_id=user["id"], user=user)
+    invoice = await ar_service.send_invoice(invoice_id, user_id=user["id"])
     if not invoice:
         raise AuroraException('Invoice not found', code='INVOICE_NOT_FOUND', field='invoice_id')
     return ok_envelope(invoice)
@@ -302,7 +302,6 @@ async def write_off_invoice(
         reason=body.reason,
         write_off_date=body.write_off_date,
         user_id=user["id"],
-        user=user,
     )
     return ok_envelope(result)
 

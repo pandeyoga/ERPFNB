@@ -53,11 +53,6 @@ def _make_mock_db():
     mock_db.system_configs = MagicMock()
     mock_db.system_configs.find_one = AsyncMock(return_value=None)
 
-    # L-57: kunci singkat (toko, tanggal) saat cek kapasitas + insert
-    mock_db.reservation_locks = MagicMock()
-    mock_db.reservation_locks.insert_one = AsyncMock()
-    mock_db.reservation_locks.delete_one = AsyncMock()
-
     return mock_db
 
 
@@ -224,36 +219,24 @@ class TestReservationCRUD:
 class TestReservationStatus:
     """Test reservation status transitions."""
 
-    def test_update_status_to_confirmed(self, monkeypatch):
-        """Reservasi dibuat lewat produsen asli (`create_reservation`) lalu dikonfirmasi lewat `update_status` di mongomock.
+    @pytest.mark.asyncio
+    async def test_update_status_to_confirmed(self):
+        """Test updating reservation status to confirmed."""
+        mock_db = _make_mock_db()
 
-        Dulu tes ini menambal `status.get_db` dengan MagicMock, padahal transisi sekarang atomik lewat
-        `core.claims.claim_transition` (P1) yang memakai `core.db.get_db` → "DB not initialized" (gerbang G10)."""
-        import asyncio
-        from datetime import date, timedelta
+        existing = {"id": "res-001", "status": "pending", "customer_name": "Alice",
+                    "outlet_id": "outlet-alt-001", "deleted_at": None}
+        mock_db.reservations.find_one = AsyncMock(return_value=existing)
 
-        import mongomock_motor
+        # Actual signature: update_status(reservation_id, new_status, *, user_id: str)
+        with patch("services._reservation.status.get_db", return_value=mock_db):
+            with patch("services._reservation.status.get_reservation",
+                       new=AsyncMock(return_value=existing)):
+                result = await update_status("res-001", "confirmed", user_id="manager@fnbgroup.id")
 
-        from core import db as core_db
-        mdb = mongomock_motor.AsyncMongoMockClient()["unit_resv_status"]
-        monkeypatch.setattr(core_db, "_db", mdb)
-
-        async def go():
-            await mdb.outlets.insert_one({"id": "outlet-alt-001", "code": "ALT", "name": "The Coffeeshop",
-                                          "brand_id": "brand-alt", "active": True, "deleted_at": None})
-            res = await create_reservation({"outlet_id": "outlet-alt-001",
-                                            "reservation_date": (date.today() + timedelta(days=10)).isoformat(),
-                                            "reservation_time": "19:00", "pax": 2, "customer_name": "Alice",
-                                            "customer_phone": "081234567890"},
-                                           created_by="u-mgr", auto_link_member=False)
-            assert res["status"] == "pending"
-            await update_status(res["id"], "confirmed", user_id="u-mgr")
-            saved = await mdb.reservations.find_one({"id": res["id"]})
-            assert saved["status"] == "confirmed" and saved["confirmed_by"] == "u-mgr"
-            with pytest.raises(Exception):                       # confirmed → pending bukan transisi sah
-                await update_status(res["id"], "pending", user_id="u-mgr")
-            assert (await mdb.reservations.find_one({"id": res["id"]}))["status"] == "confirmed"
-        asyncio.run(go())
+                mock_db.reservations.update_one.assert_called_once()
+                call_args = mock_db.reservations.update_one.call_args
+                assert call_args[0][1]["$set"]["status"] == "confirmed"
 
     @pytest.mark.asyncio
     async def test_update_status_invalid_transition(self):

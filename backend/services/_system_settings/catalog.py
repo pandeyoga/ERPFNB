@@ -1,16 +1,4 @@
 """System settings catalog — known settings metadata."""
-
-# S-29 / R3-19 (audit data 2026-12-12): lokasi & backend penyimpanan berkas adalah konfigurasi INFRA — hanya dari env
-# server (.env / docker-compose), tidak bisa diubah lewat Admin → Integrations. Dulu pemegang `system.settings.manage`
-# (termasuk OWNER) bisa mengalihkan unggahan baru (struk, KTP, rekening koran) ke bucket S3 miliknya atau ke folder yang
-# tidak di-mount. Nilai lama di DB diabaikan (peringatan saat start: `migration.report_env_only_rows`).
-ENV_ONLY_SETTINGS = frozenset({"STORAGE_BACKEND", "UPLOAD_DIR", "S3_BUCKET", "S3_ENDPOINT_URL", "S3_REGION",
-                               "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY"})
-
-
-def is_env_only(key: str | None) -> bool:
-    return str(key or "").strip().upper() in ENV_ONLY_SETTINGS
-
 KNOWN_SETTINGS: dict[str, dict] = {
     # Telegram
     "TELEGRAM_BOT_TOKEN": {"label": "Telegram Bot Token", "description": "Token dari @BotFather.", "is_secret": True, "category": "telegram", "placeholder": "123456:ABC-DEF1234..."},
@@ -24,6 +12,14 @@ KNOWN_SETTINGS: dict[str, dict] = {
     # AI
     "ANTHROPIC_API_KEY": {"label": "Anthropic API Key (Claude)", "description": "Kunci API Claude untuk semua fitur AI & agen. Dari console.anthropic.com.", "is_secret": True, "category": "ai", "placeholder": "sk-ant-XXXXXXXXXXXX"},
     "AI_MODEL": {"label": "Model Claude", "description": "Model untuk semua fitur AI. Default claude-opus-5-5.", "is_secret": False, "category": "ai", "placeholder": "claude-opus-5-5"},
+    # Penyimpanan file (upload, foto struk, lampiran, gambar CMS)
+    "STORAGE_BACKEND": {"label": "Penyimpanan File", "description": "local (disk server; default) | s3 (S3-compatible: AWS S3, Cloudflare R2, MinIO, dll.).", "is_secret": False, "category": "storage", "placeholder": "local"},
+    "UPLOAD_DIR": {"label": "Folder Upload (local)", "description": "Folder di server untuk STORAGE_BACKEND=local. Pastikan volume persisten.", "is_secret": False, "category": "storage", "placeholder": "/data/uploads"},
+    "S3_BUCKET": {"label": "S3 Bucket", "description": "Nama bucket untuk STORAGE_BACKEND=s3.", "is_secret": False, "category": "storage", "placeholder": "erp-uploads"},
+    "S3_ENDPOINT_URL": {"label": "S3 Endpoint URL", "description": "Kosongkan untuk AWS; isi untuk R2/MinIO (mis. https://<akun>.r2.cloudflarestorage.com).", "is_secret": False, "category": "storage", "placeholder": "https://..."},
+    "S3_REGION": {"label": "S3 Region", "description": "Region bucket (R2: auto).", "is_secret": False, "category": "storage", "placeholder": "ap-southeast-1"},
+    "S3_ACCESS_KEY_ID": {"label": "S3 Access Key ID", "description": "Access key untuk bucket.", "is_secret": True, "category": "storage", "placeholder": "AKIA..."},
+    "S3_SECRET_ACCESS_KEY": {"label": "S3 Secret Access Key", "description": "Secret key untuk bucket.", "is_secret": True, "category": "storage", "placeholder": "..."},
     # WhatsApp
     "WHATSAPP_PROVIDER": {"label": "WhatsApp Provider", "description": "evolution (bot Asisten AI dua arah) | fonnte | twilio | meta | disabled.", "is_secret": False, "category": "whatsapp", "placeholder": "evolution"},
     "EVOLUTION_API_URL": {"label": "Evolution API URL", "description": "URL server Evolution API (self-hosted), mis. https://wa.perusahaan.com.", "is_secret": False, "category": "whatsapp", "placeholder": "https://wa.example.com"},

@@ -5,7 +5,7 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from passlib.context import CryptContext
 from pymongo.errors import DuplicateKeyError
 
-from core.security import dummy_password_hash, run_hash  # S-13: bcrypt di threadpool, bukan event loop
+from core.security import run_hash  # S-13: bcrypt di threadpool, bukan event loop
 import re
 import uuid
 
@@ -163,9 +163,9 @@ def phone_e164(phone: str | None) -> str | None:
 async def authenticate_customer(db: AsyncIOMotorDatabase, email: str, password: str) -> Optional[CustomerInDB]:
     """Authenticate customer."""
     customer = await get_customer_by_email(db, email)
-    # S-27 / R3-16: akun tak dikenal tetap menjalankan bcrypt (hash dummy) — waktu respons tidak membedakan akun
-    stored = (customer.hashed_password if customer else None) or await dummy_password_hash()
-    if not await run_hash(verify_password, password or "", stored) or not customer:
+    if not customer:
+        return None
+    if not await run_hash(verify_password, password, customer.hashed_password):
         return None
     if not customer.is_active:
         return None
@@ -177,9 +177,9 @@ async def authenticate_customer_by_phone(
 ) -> Optional[CustomerInDB]:
     """Authenticate customer by phone number + password."""
     customer = await get_customer_by_phone(db, phone)
-    # S-27 / R3-16: akun tak dikenal tetap menjalankan bcrypt (hash dummy) — waktu respons tidak membedakan akun
-    stored = (customer.hashed_password if customer else None) or await dummy_password_hash()
-    if not await run_hash(verify_password, password or "", stored) or not customer:
+    if not customer:
+        return None
+    if not await run_hash(verify_password, password, customer.hashed_password):
         return None
     if not customer.is_active:
         return None

@@ -314,9 +314,7 @@ async def _seed(db) -> dict:
     await gl_mapping.ensure_default_accounts()
     gl_mapping.invalidate_cache()
     await core_db.ensure_indexes()
-    # P2-5 / L-42: `*` tidak mencakup pengecualian SoD — peran uji "semua izin" (satu orang buat & posting) memegangnya
-    await db.roles.insert_one({"id": "r-uji", "code": "UJI_SEMUA", "permissions": ["*", "finance.sod.override"],
-                               "deleted_at": None})
+    await db.roles.insert_one({"id": "r-uji", "code": "UJI_SEMUA", "permissions": ["*"], "deleted_at": None})
     await db.users.insert_one({**A, "status": "active", "is_active": True, "deleted_at": None})
     for oid, code in (("o-1", "T1"), ("o-2", "T2")):
         await db.outlets.insert_one({"id": oid, "code": code, "name": f"Toko {code}", "brand_id": "b-1",

@@ -36,12 +36,6 @@ from services._approval import (  # noqa: F401
     # permissions (G3: gerbang route approve/reject)
     may_approve_type,
     require_approver,
-    # SoD dokumen keuangan (P2-5 / L-42): pembuat ≠ penyetuju/pemosting, kecuali izin eksplisit finance.sod.override
-    SOD_OVERRIDE_PERM,
-    FINANCE_SOD_TYPES,
-    enforce_sod,
-    load_actor,
-    log_sod_override,
     # notifications
     notify_pending_approvers,
     notify_creator,

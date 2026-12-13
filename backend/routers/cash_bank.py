@@ -70,8 +70,7 @@ async def voucher(vid: str, user: dict = Depends(_READ)):
 
 @router.post("/vouchers")
 async def create_voucher(request: Request, body: CashVoucherIn, user: dict = Depends(_CREATE)):
-    """Buat voucher (langsung diajukan; `post_now` memposting bila berhak menyetujui nominalnya DAN memegang izin
-    pengecualian SoD `finance.sod.override` — pembuat ≠ penyetuju, P2-5 / L-42).
+    """Buat voucher (langsung diajukan; `post_now` memposting bila berhak menyetujui nominalnya).
 
     Header `Idempotency-Key` (atau body `idempotency_key`) → POST ulang dengan kunci sama = voucher yang sama."""
     return ok_envelope(await cb.create_voucher(idempotency.with_request_key(body.to_payload(), request), user=user))

@@ -5,8 +5,7 @@ potongan MDR) dulu harus dijurnal manual satu per satu. Aturan = "bila keteranga
 masuk/keluar, rentang nominal opsional, rekening tertentu opsional) → bukukan ke akun Y". Menjalankan aturan pada sesi
 rekonsiliasi: baris yang belum cocok & cocok dengan aturan dibuatkan jurnal (Dr akun / Cr bank untuk uang keluar,
 Dr bank / Cr akun untuk uang masuk), lalu baris ditandai cocok dengan jurnal itu (match_type "rule"). Lepas
-pasangan baris aturan = jurnalnya dibalik. Jurnal idempoten per BARIS FISIK mutasi (P2-5 / L-43: rekening + `row_key`,
-bukan per sesi) — rekening koran tumpang tindih yang diunggah dua kali tidak membukukan biaya admin/bunga dua kali.
+pasangan baris aturan = jurnalnya dibalik. Jurnal idempoten per (sesi, baris).
 """
 from __future__ import annotations
 
@@ -139,10 +138,10 @@ async def add_defaults(*, user: dict) -> dict:
     return {"added": added}
 
 
-def _row_match(session: dict, rules: list[dict], skip_keys: frozenset = frozenset()) -> list[tuple[dict, dict]]:
+def _row_match(session: dict, rules: list[dict]) -> list[tuple[dict, dict]]:
     out = []
     for row in session.get("rows") or []:
-        if row.get("matched") or row.get("exception") or row.get("row_key") in skip_keys:
+        if row.get("matched") or row.get("exception"):
             continue
         rule = next((r for r in rules if matches(r, row, session.get("bank_account_id"))), None)
         if rule:
@@ -150,12 +149,11 @@ def _row_match(session: dict, rules: list[dict], skip_keys: frozenset = frozense
     return out
 
 
-async def _rule_source_id(session: dict, row: dict) -> str:
-    """Kunci idempotensi jurnal aturan per baris FISIK (rekening + `row_key`, P2-5 / L-43 — dulu `{sesi}:{baris}`: sesi
-    tumpang tindih membukukan mutasi yang sama dua kali). Baris yang dilepas (jurnalnya dibalik) lalu diterapkan ulang
-    butuh kunci BARU — dulu `_post_journal` mengembalikan jurnal lama yang sudah dibalik sehingga baris "cocok" ke jurnal
+async def _rule_source_id(session_id: str, row_id: str) -> str:
+    """Kunci idempotensi jurnal aturan per baris. Baris yang dilepas (jurnalnya dibalik) lalu diterapkan ulang butuh
+    kunci BARU — dulu `_post_journal` mengembalikan jurnal lama yang sudah dibalik sehingga baris "cocok" ke jurnal
     yang efeknya nol (L-43 / A1-12)."""
-    base = f"{session.get('bank_account_id')}:{row['row_key']}"
+    base = f"{session_id}:{row_id}"
     keys = [base] + [f"{base}:{i}" for i in range(1, 50)]
     used = await get_db().journal_entries.count_documents(
         {"source_type": SOURCE, "source_id": {"$in": keys}, "reversed": True, "deleted_at": None})
@@ -176,8 +174,7 @@ async def apply_rules(session_id: str, *, user: dict, dry_run: bool = False) -> 
     rules = sorted([r for r in await db.bank_recon_rules.find({"deleted_at": None, "active": {"$ne": False}},
                                                                {"_id": 0}).to_list(500)],
                    key=lambda r: (int(r.get("priority") or 100), r.get("name") or ""))
-    from services._bank_recon.row_keys import claims_elsewhere
-    pairs = _row_match(session, rules, frozenset(await claims_elsewhere(session)))
+    pairs = _row_match(session, rules)
     preview = [{"row_id": row["id"], "date": row.get("date"), "description": row.get("description"),
                 "amount": row.get("amount"), "rule_id": rule["id"], "rule_name": rule["name"],
                 "coa_code": rule.get("coa_code")} for row, rule in pairs]
@@ -191,7 +188,7 @@ async def apply_rules(session_id: str, *, user: dict, dry_run: bool = False) -> 
                  if float(row["amount"]) < 0 else
                  [{"coa_id": bank_gl, "dr": amt, "memo": memo}, {"coa_id": rule["coa_id"], "cr": amt, "memo": memo}])
         je = await _post_journal(entry_date=row["date"], description=f"Mutasi bank — {rule['name']}",
-                                 source_type=SOURCE, source_id=await _rule_source_id(session, row),
+                                 source_type=SOURCE, source_id=await _rule_source_id(session_id, row["id"]),
                                  lines=lines, user_id=user["id"])
         row.update({"matched": True, "match_type": "rule", "match_target_type": "journal_entry",
                     "match_target_id": je["id"], "match_target_doc_no": je.get("doc_no"), "match_confidence": 1.0,
@@ -208,21 +205,12 @@ async def apply_rules(session_id: str, *, user: dict, dry_run: bool = False) -> 
     return {"applied": applied, "proposals": preview}
 
 
-async def reverse_rule_journal(row: dict, *, user: dict, session_id: Optional[str] = None) -> None:
-    """Dipanggil saat baris hasil aturan dilepas: jurnal aturan dibalik agar tidak tertinggal — KECUALI jurnal itu masih
-    dipakai sesi lain (baris fisik sama di rekening koran tumpang tindih, L-43): jurnalnya milik pasangan di sesi itu."""
+async def reverse_rule_journal(row: dict, *, user: dict) -> None:
+    """Dipanggil saat baris hasil aturan dilepas: jurnal aturan dibalik agar tidak tertinggal."""
     if row.get("match_type") != "rule" or not row.get("match_target_id"):
         return
     from services._finance.journals import reverse_journal
-    db = get_db()
-    je = await db.journal_entries.find_one({"id": row["match_target_id"]},
-                                           {"reversed": 1, "reconciled_at": 1, "reconciled_session_id": 1})
-    if je and session_id and (
-            (je.get("reconciled_at") and je.get("reconciled_session_id") != session_id)
-            or await db.bank_recon_sessions.find_one(
-                {"id": {"$ne": session_id}, "deleted_at": None, "status": {"$in": ["pending", "committing", "committed"]},
-                 "rows": {"$elemMatch": {"matched": True, "match_target_id": row["match_target_id"]}}}, {"_id": 1})):
-        return
+    je = await get_db().journal_entries.find_one({"id": row["match_target_id"]}, {"reversed": 1})
     if je and not je.get("reversed"):
         await reverse_journal(row["match_target_id"], user=user, reason="Lepas pasangan mutasi (aturan rekonsiliasi)",
                               allow_sources=(SOURCE,))
