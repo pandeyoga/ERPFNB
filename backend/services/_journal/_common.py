@@ -8,6 +8,7 @@ from pymongo.errors import DuplicateKeyError
 
 from core.audit import log as audit_log
 from core.db import get_db, serialize
+from core.enums import PaymentMethodType as PMT, normalize_payment_type
 from core.exceptions import AuroraException, ConflictError, ValidationError
 from core.tx import tx_active
 from services import gl_mapping
@@ -219,42 +220,123 @@ async def _post_journal(
     return serialize(doc)
 
 
+def _pm_name(pm: dict) -> str:
+    return str(pm.get("name") or pm.get("code") or pm.get("id") or "?")
+
+
+def _unmapped(pm: dict, why: str) -> AuroraException:
+    """L-41: metode bayar tanpa akun yang jelas → transaksi ditolak (409, seperti pemetaan akun kosong), tidak ke Kas."""
+    return AuroraException(
+        f"Metode bayar '{_pm_name(pm)}' {why} — transaksi ditolak. Isi Akun GL metode bayar di Data Master › "
+        "Payment Methods (atau ganti tipenya).", code="PAYMENT_METHOD_UNMAPPED", status_code=409,
+        field="payment_method_id")
+
+
+def payment_method_kind(pm: dict) -> str:
+    """Tipe kanonis metode bayar (`core.enums.PaymentMethodType`); tipe di luar kamus → 409 (dulu ditebak Kas)."""
+    kind = normalize_payment_type(pm.get("type"))
+    if kind is None:
+        raise _unmapped(pm, f"bertipe '{pm.get('type')}' yang tidak dikenal (pilihan: {', '.join(sorted(PMT.ALL))})")
+    return kind
+
+
+async def _bank_gl(pm: dict, ba: dict | None) -> Optional[str]:
+    if not pm.get("bank_account_id"):
+        return None
+    ba = ba or await get_db().bank_accounts.find_one({"id": pm["bank_account_id"]})
+    return (ba or {}).get("gl_account_id") or None
+
+
 async def resolve_payment_target(pm: dict | None, outlet_id: str | None, ba: dict | None = None) -> str:
-    """DUP-06: one rule for 'which GL account does this payment method hit'."""
-    from services import gl_mapping
-    if pm and pm.get("code") == "PETTY":
+    """DUP-06: one rule for 'which GL account does this payment method hit' — uang KELUAR (urgent purchase, kasbon).
+
+    L-41 (audit data 2026-12-12; E-62 / C-06): akun GL eksplisit metode menang; `voucher`/`other` tanpa akun dan tipe tak
+    dikenal ditolak (dulu Kas diam-diam); `marketplace`/`deposit` hanya untuk penerimaan. Kartu/QRIS/e-wallet/transfer
+    keluar = rekening bank (dulu kartu mengkredit Piutang kartu dan QRIS/e-wallet jatuh ke Kas). Tanpa metode = tunai.
+    """
+    if not pm:
+        return await gl_mapping.resolve("cash_on_hand")
+    if pm.get("code") == "PETTY":
         return await gl_mapping.resolve("petty_cash", scope_outlet_id=outlet_id)
-    if pm and pm.get("bank_account_id"):
-        ba = ba or await get_db().bank_accounts.find_one({"id": pm["bank_account_id"]})
-        if ba and ba.get("gl_account_id"):
-            return ba["gl_account_id"]
-    if pm and pm.get("type") == "card":
-        return await gl_mapping.resolve("cards_receivable")
-    return await gl_mapping.resolve("cash_on_hand")
+    if pm.get("gl_account_id"):
+        return pm["gl_account_id"]
+    kind = payment_method_kind(pm)
+    if kind in PMT.NEEDS_ACCOUNT:
+        raise _unmapped(pm, f"bertipe '{kind}' belum dipetakan ke akun GL")
+    if kind in PMT.RECEIPT_ONLY:
+        raise _unmapped(pm, f"bertipe '{kind}' hanya untuk penerimaan, tidak untuk membayar")
+    bank_gl = await _bank_gl(pm, ba)
+    if bank_gl:
+        return bank_gl
+    if kind == PMT.CASH:
+        return await gl_mapping.resolve("cash_on_hand")
+    return await gl_mapping.resolve("bank_default")
 
 
 async def resolve_receipt_target(pm: dict | None, outlet_id: str | None, ba: dict | None = None) -> str:
-    """Akun DEBIT untuk penerimaan PENJUALAN per metode bayar (jurnal Daily Sales).
+    """Akun DEBIT untuk penerimaan PENJUALAN per metode bayar (jurnal Daily Sales, DP reservasi).
 
     Berbeda dari pembayaran keluar: uang non-tunai belum ada di kas — QRIS/e-wallet/kartu masuk piutang kartu (cair
     ke bank T+1/T+2 dikurangi MDR), penjualan aplikasi delivery (GoFood/Grab/Shopee) masuk piutang marketplace (cair
     sebagai payout setelah komisi). Sebelumnya QRIS jatuh ke Kas di Tangan sehingga kas fisik & setoran selisih.
+
+    L-41 (audit data 2026-12-12; E-62 / C-06 / A1-30), kamus `core.enums.PaymentMethodType`:
+    - akun GL eksplisit metode (`gl_account_id`) menang; `voucher`/`other` WAJIB punya akun itu, tipe tak dikenal → 409
+      (dulu keduanya jatuh ke Kas di Tangan diam-diam: kas buku > laci);
+    - QRIS/kartu/e-wallet/marketplace/DP TIDAK memakai rekening bank metode: dana cair belakangan dikurangi MDR/komisi,
+      jadi dibukukan ke piutang (bukan bruto ke bank); `bank_account_id` = rekening tujuan settlement. MDR diakui saat
+      settlement (Dr Bank neto + Dr Biaya MDR `card_processing_fee` / Cr Piutang kartu — rekonsiliasi bank/AI Finance).
+      Perlakuan MDR (saat settlement vs akrual saat penjualan) perlu konfirmasi akuntan;
+    - hanya tunai & transfer yang langsung ke rekening bank metode.
     """
-    from services import gl_mapping
-    if pm and pm.get("code") == "PETTY":
+    if not pm:
+        raise ValidationError("Metode bayar wajib untuk penerimaan", field="payment_method_id")
+    if pm.get("code") == "PETTY":
         return await gl_mapping.resolve("petty_cash", scope_outlet_id=outlet_id)
-    if pm and pm.get("bank_account_id"):
-        ba = ba or await get_db().bank_accounts.find_one({"id": pm["bank_account_id"]})
-        if ba and ba.get("gl_account_id"):
-            return ba["gl_account_id"]
-    kind = (pm or {}).get("type")
-    if kind == "deposit":
+    if pm.get("gl_account_id"):
+        return pm["gl_account_id"]
+    kind = payment_method_kind(pm)
+    if kind in PMT.NEEDS_ACCOUNT:
+        raise _unmapped(pm, f"bertipe '{kind}' belum dipetakan ke akun GL")
+    if kind == PMT.DEPOSIT:
         # P1-5 (L-18): porsi tagihan yang dibayar dengan DP reservasi melepas Uang Muka Pelanggan (bukan kas masuk)
         return await gl_mapping.resolve("customer_deposit")
-    if kind == "marketplace":
+    if kind == PMT.MARKETPLACE:
         return await gl_mapping.resolve_or("marketplace_receivable", "cards_receivable")
-    if kind in ("card", "qris", "ewallet", "e-wallet", "edc"):
+    if kind in PMT.SETTLES_LATER:
         return await gl_mapping.resolve("cards_receivable")
-    if kind == "transfer":
-        return await gl_mapping.resolve_or("bank_default", "cash_on_hand")
+    bank_gl = await _bank_gl(pm, ba)
+    if bank_gl:
+        return bank_gl
+    if kind == PMT.TRANSFER:
+        return await gl_mapping.resolve("bank_default")
     return await gl_mapping.resolve("cash_on_hand")
+
+
+async def check_payment_method_master(doc: dict) -> str:
+    """L-41: validasi data master metode bayar (create/update) → tipe kanonis `core.enums.PaymentMethodType`.
+
+    Tipe dari kamus (alias edc/e-wallet/… dinormalkan); `voucher`/`other` wajib Akun GL (dulu jatuh ke Kas); Akun GL harus
+    akun posting aktif; QRIS/kartu/e-wallet tidak boleh memakai akun GL rekening bank (A1-30: pendapatan bruto ke bank,
+    MDR hilang) — cukup kosong (→ Piutang kartu) dan isi rekening bank sebagai tujuan settlement.
+    """
+    kind = normalize_payment_type(doc.get("type"))
+    if kind is None:
+        raise ValidationError(f"Tipe metode bayar tidak dikenal: '{doc.get('type')}' (pilihan: "
+                              f"{', '.join(sorted(PMT.ALL))})", field="type")
+    db = get_db()
+    gl = doc.get("gl_account_id")
+    if gl:
+        await _assert_postable_accounts({gl})
+        if kind in PMT.SETTLES_LATER and await db.bank_accounts.find_one({"gl_account_id": gl, "deleted_at": None},
+                                                                         {"_id": 1}):
+            raise ValidationError(f"Metode {PMT.LABELS[kind]} cair belakangan dikurangi MDR — Akun GL tidak boleh akun "
+                                  "rekening bank (kosongkan → Piutang kartu; rekening bank = tujuan settlement)",
+                                  field="gl_account_id")
+    elif kind in PMT.NEEDS_ACCOUNT:
+        raise ValidationError(f"Metode bertipe '{PMT.LABELS[kind]}' wajib memilih Akun GL — tanpa akun, transaksi "
+                              "ditolak (tidak dicatat sebagai Kas)", field="gl_account_id")
+    if doc.get("bank_account_id") and not await db.bank_accounts.find_one(
+            {"id": doc["bank_account_id"], "deleted_at": None}, {"_id": 1}):
+        raise ValidationError("Rekening bank metode bayar tidak ditemukan", field="bank_account_id")
+    return kind

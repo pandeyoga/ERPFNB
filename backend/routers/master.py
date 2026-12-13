@@ -14,6 +14,7 @@ from core.db import get_db, serialize
 from core.exceptions import ForbiddenError, ConflictError, NotFoundError, ok_envelope, ValidationError
 from core.security import (current_user, enforce_outlet_scope, ensure_doc_scope, load_scoped, require_any_perm,
                            scoped_query)
+from services._journal._common import check_payment_method_master
 
 router = APIRouter(prefix="/api/master", tags=["master"])
 
@@ -290,6 +291,8 @@ async def create_entity(entity: str, payload: dict,
         await _check_employee_identity(db, payload)
         payload.setdefault("status", "active")
     payload = _whitelisted(cfg, payload)
+    if cfg["col"] == "payment_methods":   # L-41: tipe dari kamus; voucher/other wajib akun GL (bukan Kas diam-diam)
+        payload["type"] = await check_payment_method_master(payload)
     if cfg["uniq"]:
         code = payload.get(cfg["uniq"])
         if not code:
@@ -336,6 +339,9 @@ async def update_entity(entity: str, id_: str, payload: dict,
     patch = _whitelisted(cfg, payload, before)  # S-21: id/jejak audit/field tak dikenal tidak pernah di-$set
     if cfg["col"] == "items":
         await _guard_item_change(db, id_, before, patch)
+    if cfg["col"] == "payment_methods" and any(k in patch and patch[k] != before.get(k)
+                                               for k in ("type", "gl_account_id", "bank_account_id")):
+        patch["type"] = await check_payment_method_master({**before, **patch})   # L-41 (form menggemakan semua field)
     # CTL-09: number series counters are system-managed; COA type/normal_balance frozen after postings
     if entity == "number-series" and "*" not in (user.get("permissions") or []):
         raise ForbiddenError("Number series hanya bisa diubah SUPER_ADMIN")

@@ -29,15 +29,17 @@ from core.claims import claim_transition, release_claim
 from core.db import get_db
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.tx import run_in_transaction
+from models.reservation import DP_PAYMENT_METHODS
 from services._reservation._common import _now
 
 ACTIVE_RES_STATUSES = ("pending", "waitlist", "confirmed", "rescheduled")
 APPLY_RES_STATUSES = ("confirmed", "rescheduled", "completed")
 FORFEIT_RES_STATUSES = ("no_show", "cancelled")
 HELD = ("paid", "refund_pending")        # DP yang masih menjadi kewajiban
-# metode DP (models.reservation.DP_PAYMENT_METHODS) → tipe metode bayar untuk resolve_receipt_target
+# metode DP (models.reservation.DP_PAYMENT_METHODS) → tipe metode bayar untuk resolve_receipt_target. `other` TIDAK
+# dipetakan (L-41 / E-62: dulu = Kas diam-diam) — wajib memilih rekening bank / metode bayar master.
 _RECEIPT_KIND = {"cash": "cash", "transfer_bank": "transfer", "qris": "qris", "ovo": "ewallet", "gopay": "ewallet",
-                 "dana": "ewallet", "shopeepay": "ewallet", "other": "cash"}
+                 "dana": "ewallet", "shopeepay": "ewallet"}
 
 
 def parse_amount(value, field: str = "deposit_amount") -> float:
@@ -81,8 +83,12 @@ async def _cash_account(doc: dict, *, method: Optional[str], payment_method_id: 
     if outgoing:
         if (method or "cash") == "cash":
             return await gl_mapping.resolve("cash_on_hand")
-        return await gl_mapping.resolve_or("bank_default", "cash_on_hand")
-    return await resolve_receipt_target({"type": _RECEIPT_KIND.get(method or "cash", "cash")}, doc.get("outlet_id"))
+        return await gl_mapping.resolve("bank_default")   # L-41: refund non-tunai tidak jatuh ke Kas bila bank kosong
+    kind = _RECEIPT_KIND.get(method or "cash")
+    if kind is None:
+        raise ValidationError(f"Metode DP '{method}' tidak punya akun tujuan — pilih rekening bank atau metode bayar "
+                              "(Data Master › Payment Methods) agar DP tidak tercatat sebagai kas", field="bank_account_id")
+    return await resolve_receipt_target({"type": kind, "name": method}, doc.get("outlet_id"))
 
 
 async def _post(doc: dict, *, source_type: str, entry_date: str, description: str, dr: str, cr: str,
@@ -167,7 +173,7 @@ async def receive_deposit(reservation_id: str, *, user_id: str, amount=None, met
     from services import gl_mapping
     doc = await _load(reservation_id)
     amt = parse_amount(amount if amount is not None else doc.get("deposit_amount"))
-    if method is not None and method not in _RECEIPT_KIND:
+    if method is not None and method not in DP_PAYMENT_METHODS:
         raise ValidationError(f"Metode DP tidak dikenal: {method}", field="dp_payment_method")
     if doc.get("status") not in ACTIVE_RES_STATUSES:
         raise ValidationError(f"Reservasi berstatus {doc.get('status')} tidak bisa menerima DP", field="status")
@@ -211,7 +217,7 @@ async def refund_deposit(reservation_id: str, *, user_id: str, method: Optional[
     from core.clock import today_str
     from services import gl_mapping
     doc = await _load(reservation_id)
-    if method is not None and method not in _RECEIPT_KIND:
+    if method is not None and method not in DP_PAYMENT_METHODS:
         raise ValidationError(f"Metode pengembalian tidak dikenal: {method}", field="dp_payment_method")
     amt = float(doc.get("deposit_amount") or 0)
     date = (refund_date or today_str())[:10]
