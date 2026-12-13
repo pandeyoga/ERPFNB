@@ -118,6 +118,10 @@ PERMISSIONS_CATALOG: list[dict] = [
     {"code": "finance.voucher.create", "category": "Finance", "label": "Buat voucher kas/bank & pemindahan dana"},
     {"code": "finance.voucher.approve", "category": "Finance", "label": "Setujui voucher kas/bank (s.d. ambang)"},
     {"code": "finance.voucher.approve_high", "category": "Finance", "label": "Setujui voucher kas/bank di atas ambang"},
+    # P2-5 / L-42 (audit data 2026-12-12): pengecualian SoD usaha kecil — pembuat boleh menyetujui/memposting dokumen
+    # keuangannya sendiri; setiap pemakaian tercatat di audit log (`sod_override`). Wildcard `*` tidak termasuk.
+    {"code": "finance.sod.override", "category": "Finance",
+     "label": "Setujui/posting dokumen keuangan buatan sendiri (pengecualian SoD, tercatat di audit log)"},
     # Buku Besar (audit 30 Nov F3b)
     {"code": "finance.coa.manage", "category": "Finance", "label": "Kelola Chart of Accounts & pemetaan akun"},
     # Nota & Refund (audit 30 Nov F3c) — persetujuan memakai izin voucher (ambang yang sama)

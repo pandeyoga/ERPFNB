@@ -182,35 +182,8 @@ def calc_pph21_monthly(
     }
 
 
-async def calc_pph21_for_payroll(payroll: dict) -> dict:
-    """Calculate PPh 21 for an entire payroll run.
-
-    Expects payroll to have employee_lines with:
-        - employee_id, monthly_gross, ptkp_status (optional, default TK/0)
-
-    Returns {
-        total_pph21: float,
-        employee_details: [...]
-    }
-    """
-    enabled = await is_pph_enabled("pph21")
-    if not enabled:
-        return {"enabled": False, "total_pph21": 0.0, "employee_details": []}
-
-    details = []
-    total = 0.0
-    for emp in payroll.get("employee_lines", []):
-        gross = float(emp.get("gross_salary", 0) or 0)
-        ptkp = emp.get("ptkp_status", "TK/0")
-        calc = calc_pph21_monthly(gross, ptkp)
-        total += calc["monthly_tax"]
-        details.append({
-            "employee_id": emp.get("employee_id"),
-            "employee_name": emp.get("employee_name"),
-            **calc,
-        })
-
-    return {"enabled": True, "total_pph21": round(total, 2), "employee_details": details}
+# L-59 / A3-21: `calc_pph21_for_payroll` dihapus — kode mati yang membaca field `employee_lines[].gross_salary` yang
+# tidak pernah ditulis. PPh 21 payroll dihitung `services/_pph21/` (TER PP 58/2023, ADR-0006).
 
 
 # ─────────────────────────────────────────

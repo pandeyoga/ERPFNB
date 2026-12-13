@@ -16,7 +16,7 @@ from core.security import SCOPE_ALL_KEY, attach_outlet_scope, doc_in_scope, get_
 from services._approval.constants import ENTITY_FILTERS
 from services._approval.delegations import _check_delegation
 from services._approval.evaluator import evaluate
-from services._approval.permissions import _user_matches_step
+from services._approval.permissions import FINANCE_SOD_TYPES, SOD_OVERRIDE_PERM, _user_matches_step, maker_of
 
 # Pengajuan Saya (self-service): penyetuju tidak boleh menyetujui pengajuannya sendiri
 SELF_SERVICE_TYPES = ("reimbursement", "overtime")
@@ -257,7 +257,8 @@ async def build_queue(
     `core.security.get_user_permissions`) cocok; pengajuan self-service miliknya sendiri tidak ikut.
     `user=None` → antrean GLOBAL: semua dokumen yang masih menunggu siapa pun (tanpa filter izin/toko) — dipakai
     konsumen tanpa pengguna seperti jadwal laporan. Untuk Super Admin ('*') hasilnya sama dengan antrean global,
-    kecuali pengajuan self-service miliknya sendiri.
+    kecuali pengajuan self-service miliknya sendiri dan dokumen keuangan buatannya sendiri (SoD P2-5, kecuali izin
+    eksplisit `finance.sod.override`).
 
     Filter opsional: `entity_types` (default semua), `min_amount` (nominal ≥), `outlet_only` (hanya toko pengguna).
     """
@@ -271,8 +272,10 @@ async def build_queue(
         # delegasi dicek per dokumen hanya bila pengguna memang punya delegasi aktif (satu query di sini)
         has_delegation = bool(await db.approval_delegations.find_one(
             {"delegate_id": user["id"], "active": True, "deleted_at": None}, {"_id": 1}))
+        # P2-5 / L-42: dokumen keuangan buatan sendiri tidak masuk antrean (SoD), kecuali izin eksplisit override
+        sod_override = SOD_OVERRIDE_PERM in (set(user_perms) | set(user.get("permissions") or []))
     else:
-        user_perms, is_super, user_outlets, has_delegation = set(), True, [], False
+        user_perms, is_super, user_outlets, has_delegation, sod_override = set(), True, [], False, True
 
     types = entity_types or list(ENTITY_QUERY_PROFILES.keys())
     out: list[dict] = []
@@ -286,6 +289,9 @@ async def build_queue(
             entity = serialize(d)
             if user is not None and et in SELF_SERVICE_TYPES and entity.get("user_id") == user["id"]:
                 continue                                    # tidak menyetujui pengajuan sendiri
+            if (user is not None and et in FINANCE_SOD_TYPES and not sod_override
+                    and maker_of(entity) == user["id"]):
+                continue                                    # SoD: pembuat tidak memutus dokumennya sendiri
             if user is not None and not is_super and not doc_in_scope(user, entity, scope_fields(et)):
                 continue                                    # S-09: dokumen toko di luar lingkup pengguna
             try:

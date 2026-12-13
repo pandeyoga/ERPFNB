@@ -187,15 +187,24 @@ async def job_period_close_reminder() -> None:
 
 
 async def job_voucher_expiry_check() -> None:
+    """L-55 / R2-18: tandai voucher kedaluwarsa setiap hari (voucher HR `vouchers` + voucher reward loyalty
+    `redemptions`, lewat fungsi modul pemiliknya) — dulu hanya ditandai saat redeem dicoba — lalu kabari ops voucher
+    yang kedaluwarsa ≤ 7 hari ke depan. Tanpa jurnal breakage (voucher gratis/tukar poin; lihat `expire_due_vouchers`)."""
     from core.db import get_db
     from core.clock import today_str
-    db = get_db()
+    from services import reward_service
+    from services._hr.voucher import count_expiring_vouchers, expire_due_vouchers
     today = today_str()
-    expiring_soon = await db.vouchers.find({"deleted_at": None, "status": "issued", "expire_date": {"$lte": today, "$gte": today[:7] + "-01"}}).to_list(50)
-    if not expiring_soon:
+    hr = await expire_due_vouchers(today=today)
+    loyalty = await reward_service.expire_due_redemptions(get_db())
+    if hr["expired"] or loyalty["expired"]:
+        logger.info("voucher_expiry_check: %d voucher HR & %d voucher reward ditandai expired",
+                    hr["expired"], loyalty["expired"])
+    soon = await count_expiring_vouchers(today=today, days=7)
+    if not soon:
         return
     try:
-        await _notify_ops(f"🎫 *Voucher Expiry Alert*\n{len(expiring_soon)} voucher segera kadaluarsa.")
+        await _notify_ops(f"🎫 *Voucher Expiry Alert*\n{soon} voucher kedaluwarsa dalam 7 hari.")
     except Exception as e:  # noqa: BLE001
         logger.warning("voucher_expiry_check telegram failed: %s", e)
 

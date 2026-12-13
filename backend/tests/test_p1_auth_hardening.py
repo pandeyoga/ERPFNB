@@ -370,5 +370,6 @@ def test_s13_lockout_resets_only_after_expiry(db):
         return locked_code, bool(ok.get("access_token")), u["failed_login_count"], u["locked_until"], fails
 
     code, ok, count, until, fails = run(go())
-    assert code == "ACCOUNT_LOCKED" and ok and count == 0 and until is None and fails >= 6
+    # S-27 / R3-16 (P2): akun terkunci menjawab sama dengan sandi salah (dulu ACCOUNT_LOCKED = email terdaftar)
+    assert code == "INVALID_CREDENTIALS" and ok and count == 0 and until is None and fails >= 6
 

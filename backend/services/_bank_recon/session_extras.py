@@ -52,6 +52,8 @@ async def bulk_auto_accept(session_id: str, min_score: float, *, user: dict) -> 
         gl_account_id=session.get("gl_account_id"),
     )
     cands = [c for c in cands if not c["reconciled"]]
+    from services._bank_recon.row_keys import claims_elsewhere
+    elsewhere = await claims_elsewhere(session)   # L-43: baris fisik yang sudah direkonsiliasi di sesi lain dilewati
 
     accepted = 0
     used_target_ids: set[str] = set()
@@ -63,7 +65,7 @@ async def bulk_auto_accept(session_id: str, min_score: float, *, user: dict) -> 
 
     for row in session["rows"]:
         # Skip already-matched or exception rows
-        if row.get("matched") or row.get("exception"):
+        if row.get("matched") or row.get("exception") or row.get("row_key") in elsewhere:
             continue
 
         best: dict | None = None

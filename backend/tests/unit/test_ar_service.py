@@ -148,42 +148,35 @@ class TestARInvoice:
             result = await _next_invoice_no()
             assert result == f"INV-{year}-00099"
 
-    @pytest.mark.asyncio
-    async def test_create_invoice_success(self):
-        """Test creating a new AR invoice."""
-        mock_db = MagicMock()
-        mock_db.ar_invoices = MagicMock()
-        mock_db.system_settings = MagicMock()
-        mock_db.ar_customers = MagicMock()
+    def test_create_invoice_success(self, monkeypatch):
+        """Invoice AR dibuat lewat produsen asli (`create_customer` → `create_invoice`) di mongomock.
 
+        Dulu tes ini memakai MagicMock untuk `get_db`; sejak nomor invoice unik (L-36, `_invoice_no_for` memanggil
+        `ar_invoices.find_one`) mock itu tidak bisa di-`await` → gagal (gerbang G10)."""
+        import asyncio
+
+        import mongomock_motor
+
+        from core import db as core_db
+        from core import runtime_config
+        mdb = mongomock_motor.AsyncMongoMockClient()["unit_ar_invoice"]
+        monkeypatch.setattr(core_db, "_db", mdb)
+        runtime_config.invalidate()
         year = datetime.now(timezone.utc).year
-        mock_db.system_settings.find_one_and_update = AsyncMock(
-            return_value={"seq": 100}
-        )
-        mock_db.ar_invoices.insert_one = AsyncMock()
-        # create_invoice also calls db.ar_customers.find_one for customer lookup
-        mock_db.ar_customers.find_one = AsyncMock(return_value={
-            "id": "cust-001", "name": "Acme Corp", "credit_terms_days": 30
-        })
 
-        payload = {
-            "customer_id": "cust-001",
-            "invoice_date": f"{year}-06-01",
-            "due_date": f"{year}-06-30",
-            "lines": [
-                {"description": "Catering Service", "qty": 1, "unit_price": 5_000_000}
-            ],
-            "tax_rate": 11,
-        }
-
-        # Actual signature: create_invoice(payload, *, user_id: str)
-        with patch("services._ar.invoice.get_db", return_value=mock_db):
-            with patch("services._ar.journal._post_ar_je", new=AsyncMock(return_value=None)):
-                result = await create_invoice(payload, user_id="finance@fnbgroup.id")
-
-                assert result["customer_id"] == "cust-001"
-                assert "invoice_no" in result
-                mock_db.ar_invoices.insert_one.assert_called_once()
+        async def go():
+            cust = await create_customer({"name": "Acme Corp", "channel": "b2b", "credit_terms_days": 30},
+                                         user_id="u-fin")
+            inv = await create_invoice({"customer_id": cust["id"], "invoice_date": f"{year}-06-01",
+                                        "lines": [{"description": "Catering Service", "qty": 1,
+                                                   "unit_price": 5_000_000, "include_ppn": False}]},
+                                       user_id="u-fin")
+            assert inv["customer_id"] == cust["id"] and inv["customer_name"] == "Acme Corp"
+            assert inv["invoice_no"] and inv["status"] == "draft"
+            assert inv["due_date"] == f"{year}-07-01"                       # 30 hari dari tanggal invoice
+            saved = await mdb.ar_invoices.find_one({"id": inv["id"]})
+            assert saved and saved["invoice_no_norm"] and saved["created_by"] == "u-fin"
+        asyncio.run(go())
 
     @pytest.mark.asyncio
     async def test_list_invoices_with_status_filter(self):

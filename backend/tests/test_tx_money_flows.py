@@ -454,10 +454,12 @@ def test_payroll_fallback_late_error_leaves_posting_as_before(standalone):
 # ── 4. AR receipt ──────────────────────────────────────────────────────────────────────────────────────────────
 
 async def _invoice(amount: int = 1_000_000) -> dict:
-    from services._ar.invoice import create_invoice
-    return await create_invoice({"customer_name": "PT Katering", "invoice_date": "2026-12-01", "auto_post": True,
-                                 "lines": [{"description": "Katering", "qty": 1, "unit_price": amount}]},
-                                user_id=A["id"])
+    """Invoice terbit (berjurnal): A membuat draft, B menerbitkan (SoD P2-5 / L-42)."""
+    from services._ar.invoice import create_invoice, mark_sent
+    draft = await create_invoice({"customer_name": "PT Katering", "invoice_date": "2026-12-01",
+                                  "lines": [{"description": "Katering", "qty": 1, "unit_price": amount}]},
+                                 user_id=A["id"])
+    return await mark_sent(draft["id"], user_id=B["id"])
 
 
 async def _ar_state(inv_id: str) -> dict:
@@ -533,7 +535,9 @@ def test_ar_receipt_idempotent_replay_with_transaction(rs):
     assert st["inv"] == ("partial", 300_000, 700_000, 1) and st["receipts"] == st["je"] == 1
     assert r3["id"] != r1["id"] and final["inv"] == ("paid", 1_000_000, 0.0, 2) and final["je"] == 2
     assert set(rs.sessions_for("idempotency_keys", "insert_one")) == {None}
-    assert (rs.commits, rs.aborts) == (2, 0)          # r1 & r3 dalam transaksi; ulangan & 422 tidak membuka transaksi
+    # invoice diterbitkan B lewat mark_sent (SoD P2-5, bukan auto_post); r1 & r3 dalam transaksi; ulangan & 422 tidak
+    # membuka transaksi
+    assert (rs.commits, rs.aborts) == (2, 0)
 
 
 def test_ar_receipt_process_killed_mid_flow_leaves_nothing_with_transaction(rs):

@@ -278,11 +278,13 @@ def _dump(block: Any) -> dict:
     return block.model_dump(mode="json", exclude_none=True) if hasattr(block, "model_dump") else dict(block)
 
 
-async def _memory_delta(session: dict) -> str:
-    """Memori yang belum pernah dilihat sesi ini (semua pada giliran pertama, lalu hanya yang baru/diubah)."""
+async def _memory_delta(session: dict, user: Optional[dict] = None) -> str:
+    """Memori yang belum pernah dilihat sesi ini (semua pada giliran pertama, lalu hanya yang baru/diubah). `user` =
+    pengguna run (lingkup tokonya menentukan memori perusahaan yang terlihat); tanpa itu → paling sempit (fail-closed)."""
     from services.ai import knowledge as kb
     try:
-        user = {"id": session["user_id"], "permissions": []}
+        if not user or user.get("id") != session["user_id"]:
+            user = {"id": session["user_id"], "permissions": [], "outlet_ids": []}
         seen = session.get("memory_seen_at")
         mems = await kb.list_memories(user, since=seen)
         if not mems:
@@ -335,7 +337,7 @@ async def _run(run_id: str, session_id: str, user: dict, message: str, attachmen
     usage = {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0}
     try:
         content = await _build_user_content(user, message, attachments, context, scope, outcome)
-        mem = await _memory_delta(session)
+        mem = await _memory_delta(session, user)
         if mem:
             content.insert(1, {"type": "text", "text": mem})
         messages.append({"role": "user", "content": content})

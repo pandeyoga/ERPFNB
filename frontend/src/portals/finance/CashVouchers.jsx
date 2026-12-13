@@ -29,7 +29,8 @@ import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
 import { categoryLabel } from "@/pages/MyRequests";
 import { toast } from "sonner";
 import {
-  KIND_LABEL, accountOption, canApproveAmount, coaOption, errMsg, periodOptions, useCashAccounts, usePostableCoa,
+  KIND_LABEL, accountOption, canApproveAmount, canDecideOwn, coaOption, errMsg, hasSodOverride, periodOptions,
+  useCashAccounts, usePostableCoa,
 } from "./cashBankShared";
 
 const STATUS_TABS = [
@@ -70,7 +71,7 @@ function VoucherDialog({ open, onOpenChange, preset, accounts, threshold, onSave
   const kind = acc ? `${acc.type === "cash" || acc.type === "petty_cash" ? "BK" : "BB"}${form.direction === "in" ? "M" : "K"}` : null;
   const total = form.lines.reduce((s, l) => s + (Number(l.amount) || 0), 0);
   const needsHigh = total > Number(threshold || 0);
-  const canPost = canApproveAmount(user, total, threshold);
+  const canPost = canApproveAmount(user, total, threshold) && hasSodOverride(user);   // posting sendiri = SoD
   const lockedLines = form.source?.type === "reimbursement";
 
   const submit = async (postNow) => {
@@ -289,7 +290,7 @@ export default function CashVouchers() {
     return (
       <RowActions
         testId={`cb-voucher-actions-${v.doc_no}`}
-        primary={v.status === "submitted" && canDecide
+        primary={v.status === "submitted" && canDecide && canDecideOwn(user, v)
           ? (
             <AsyncButton size="sm" variant="outline" busyText="Memproses…" onClick={() => act(v, "approve")}
               data-testid={`cb-voucher-approve-${v.doc_no}`}>

@@ -15,7 +15,9 @@ Aman dijalankan ulang: tidak mengubah apa pun bila database sudah berisi penggun
   ADMIN_PASSWORD='…' python -m seed.seed_production --email owner@perusahaan.com --name "Nama" --company "PT …"
   (ADMIN_PASSWORD kosong → dibuat acak dan dicetak sekali)
 
-  python -m seed.seed_production --reset-all-passwords   # ganti password SEMUA pengguna (mis. setelah data demo)
+  python -m seed.seed_production --reset-all-passwords   # password acak BERBEDA per pengguna (mis. setelah data demo)
+  (ADMIN_PASSWORD diisi → hanya untuk akun --admin-email; baris ACCOUNT=<email> <password> dicetak sekali untuk
+   install.sh, yang menyimpannya ke berkas kredensial root)
 """
 from __future__ import annotations
 
@@ -127,12 +129,40 @@ async def reset_all_passwords(password: str) -> int:
     return res.modified_count
 
 
+DEMO_ADMIN_EMAIL = "admin@fnbgroup.id"
+
+
+async def reset_passwords_per_user(*, fixed: dict[str, str] | None = None) -> list[tuple[str, str]]:
+    """S-30 / R3-20: password acak BERBEDA untuk tiap pengguna aktif (mode demo installer). Dulu satu password untuk
+    semua akun — siapa pun yang diberi akun demo Outlet Manager juga memegang password SUPER_ADMIN. `fixed` = password
+    pilihan per email (mis. ADMIN_PASSWORD untuk admin). Sesi lama dicabut. Return [(email, password)] urut email —
+    dicetak sekali oleh CLI (install.sh menyimpannya ke berkas kredensial root, umask 077), tidak disimpan di DB."""
+    fixed = {k.strip().lower(): v for k, v in (fixed or {}).items()}
+    for v in fixed.values():
+        if len(v or "") < 8:
+            raise ValueError("Password minimal 8 karakter")
+    db = get_db()
+    out: list[tuple[str, str]] = []
+    users = await db.users.find({"deleted_at": None}, {"_id": 0, "id": 1, "email": 1}).sort("email", 1).to_list(None)
+    for u in users:
+        email = str(u.get("email") or "").strip().lower()
+        pw = fixed.get(email) or generate_password()
+        await db.users.update_one({"id": u["id"]}, {"$set": {
+            "password_hash": hash_password(pw), "failed_login_count": 0, "locked_until": None, "updated_at": now()},
+            "$inc": {"token_version": 1}})
+        out.append((email, pw))
+    await db.refresh_tokens.delete_many({})
+    return out
+
+
 async def _main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--email")
     ap.add_argument("--name", default="Administrator")
     ap.add_argument("--company", default="FnB Group")
     ap.add_argument("--reset-all-passwords", action="store_true")
+    ap.add_argument("--admin-email", default=DEMO_ADMIN_EMAIL,
+                    help="akun yang password-nya dicetak sebagai PASSWORD= (mode --reset-all-passwords)")
     a = ap.parse_args(argv)
     password = os.environ.get("ADMIN_PASSWORD") or ""
     generated = not password
@@ -141,8 +171,12 @@ async def _main(argv: list[str]) -> int:
     await init_db()
     try:
         if a.reset_all_passwords:
-            n = await reset_all_passwords(password)
-            print(f"Password {n} pengguna diganti.")
+            admin = a.admin_email.strip().lower()
+            rows = await reset_passwords_per_user(fixed=None if generated else {admin: password})
+            print(f"Password {len(rows)} pengguna diganti — acak, berbeda per akun (mode demo: jangan untuk data nyata).")
+            for email, pw in rows:
+                print(f"ACCOUNT={email} {pw}")       # dibaca install.sh → berkas kredensial root; tampil sekali
+            password = dict(rows).get(admin) or ""
         else:
             if not a.email:
                 ap.error("--email wajib diisi")
@@ -151,7 +185,7 @@ async def _main(argv: list[str]) -> int:
                 print(out["reason"])
                 return 0
             print(f"Database produksi siap: {out['roles']} peran, {out['coa']} akun COA. Super Admin: {out['email']}")
-        if generated:
+        if generated and password:
             print(f"PASSWORD={password}")          # dibaca install.sh; tampil sekali
     finally:
         await close_db()
