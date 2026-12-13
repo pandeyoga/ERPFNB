@@ -61,7 +61,8 @@ async def _prod() -> None:
     await gl_mapping.ensure_default_accounts()
     gl_mapping.invalidate_cache()
     db = core_db.get_db()
-    await db.roles.insert_one({"id": "r-uji", "code": "UJI_SEMUA", "permissions": ["*"], "deleted_at": None})
+    await db.roles.insert_one({"id": "r-uji", "code": "UJI_SEMUA", "permissions": ["*", "finance.sod.override"],
+                               "deleted_at": None})   # SoD P2-5: terbit sendiri butuh izin eksplisit
     await db.users.insert_one({**A, "status": "active", "is_active": True, "deleted_at": None})
     await db.brands.insert_one({"id": "b-1", "code": "KOP", "name": "Kopi Senja", "deleted_at": None})
     await db.outlets.insert_one({"id": "o-1", "code": "T1", "name": "Toko Satu", "brand_id": "b-1", "active": True,
