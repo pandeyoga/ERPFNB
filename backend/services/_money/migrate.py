@@ -122,6 +122,33 @@ def converted(doc: dict, spec: CollSpec) -> tuple[dict, dict[str, int]]:
     return upd, vals
 
 
+def with_sen(doc: dict, spec: CollSpec, base: Optional[dict] = None) -> dict:
+    """Penulis generik (impor Data Management, F7b): dokumen/isi `$set` siap tulis ke koleksi sen. `*_sen` & tanda
+    SELALU dihitung ulang dari cermin rupiah dokumen hasil gabung (`base` = dokumen tersimpan pada mode merge) —
+    `*_sen`/tanda bawaan berkas diabaikan (bisa basi atau diubah tangan). Nilai tak terbaca → `MoneyError(path)`
+    (fail-closed, tidak menjadi 0); pesan tanpa nilai uang."""
+    scalars_sen = {sen_field(f) for f in spec.scalars}
+    clean = {k: v for k, v in doc.items() if k != MARK and k not in scalars_sen}
+    for arr, fs in spec.arrays.items():
+        head, *rest = arr.split(".")
+        rows = clean.get(head)
+        if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+            continue                                    # bentuk salah → converted() di bawah menolak
+        clean[head] = rows = [dict(r) for r in rows]
+        try:
+            leaves = _leaf_rows(rows, rest, arr)
+        except _Unreadable as e:
+            raise MoneyError(e.path) from None
+        for row in leaves:
+            for f in fs:
+                row.pop(sen_field(f), None)
+    try:
+        upd, _vals = converted({**(base or {}), **clean}, spec)
+    except _Unreadable as e:
+        raise MoneyError(e.path) from None
+    return {**clean, **upd, MARK: spec.version}
+
+
 def _stored(doc: dict, spec: CollSpec) -> dict[str, Optional[int]]:
     """{path: Σ *_sen tersimpan} (None = field sen tidak ada). Baris larik yang cerminnya kosong (bukan `zero_default`)
     memang tanpa `_sen` — tidak dihitung (mis. `employees[].pph21_bruto` = None)."""

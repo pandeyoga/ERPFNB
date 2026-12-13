@@ -27,6 +27,7 @@ from typing import Any, Optional
 
 from core.db import get_db
 from core.clock import today_local
+from core.money import cents_to_float, read_cents, sum_cents, to_cents
 from core.exceptions import ValidationError
 from services.cache_service import cache_or_compute
 
@@ -108,11 +109,11 @@ async def _load_daily_sales(
         match["outlet_id"] = outlet_id
     if brand_id:
         match["brand_id"] = brand_id
-    out: dict[str, float] = {}
+    out: dict[str, int] = {}   # ADR-0012: Σ per hari dalam integer sen, rupiah di akhir
     async for d in db.daily_sales.find(match):
         date = d.get("sales_date")
-        out[date] = out.get(date, 0.0) + float(d.get("grand_total", 0) or 0)
-    return out
+        out[date] = out.get(date, 0) + read_cents(d, "grand_total")
+    return {k: cents_to_float(v) for k, v in out.items()}
 
 
 async def _load_daily_expense(
@@ -134,7 +135,7 @@ async def _load_daily_expense(
         "deleted_at": None, "status": "posted",
         "entry_date": {"$gte": date_from, "$lte": date_to},
     }
-    out: dict[str, float] = {}
+    out: dict[str, int] = {}   # ADR-0012: Σ (Dr − Cr) per hari dalam integer sen
     async for je in db.journal_entries.find(je_match):
         date = je.get("entry_date")
         for ln in je.get("lines", []):
@@ -145,11 +146,11 @@ async def _load_daily_expense(
                     continue
             elif outlet_id and ln.get("dim_outlet") != outlet_id:
                 continue
-            amt = float(ln.get("dr", 0) or 0) - float(ln.get("cr", 0) or 0)
+            amt = read_cents(ln, "dr") - read_cents(ln, "cr")
             if amt == 0:
                 continue
-            out[date] = out.get(date, 0.0) + amt
-    return out
+            out[date] = out.get(date, 0) + amt
+    return {k: cents_to_float(v) for k, v in out.items()}
 
 
 def _fill_missing_dates(series: dict[str, float], from_date: str, to_date: str) -> list[tuple[str, float]]:
@@ -318,9 +319,9 @@ async def forecast_series(
         "confidence_band": band,
         "accuracy_mape": accuracy_mape,
         "totals": {
-            "history_total": round(sum(values), 2),
+            "history_total": cents_to_float(sum_cents(to_cents(v) for v in values)),   # aktual: Σ sen
             "history_avg_daily": round(statistics.mean(values), 2) if values else 0.0,
-            "forecast_total": round(sum(forecast_vals), 2),
+            "forecast_total": round(sum(forecast_vals), 2),  # money-ok: estimasi forecast (statistik), bukan nominal ledger
             "forecast_avg_daily": round(statistics.mean(forecast_vals), 2) if forecast_vals else 0.0,
             "growth_pct": (
                 round((sum(forecast_vals) - sum(values)) / sum(values) * 100, 2)

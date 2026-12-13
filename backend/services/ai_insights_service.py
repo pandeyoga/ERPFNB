@@ -5,6 +5,7 @@ import json
 import logging
 from datetime import datetime, timezone
 
+from core.money import HALF_UP, cents_to_float, sum_cents, to_cents
 from services import executive_service
 
 logger = logging.getLogger("aurora.ai_insights")
@@ -46,6 +47,7 @@ async def detect_anomalies(*, days: int = 14) -> dict:
                 "date": s["date"],
                 "total": s["total"],
                 "z_score": round(z, 2),
+                # money-ok: persentase deviasi (rasio), bukan nominal
                 "deviation_pct": round((s["total"] - mean) / mean * 100, 2) if mean else 0,
                 "direction": "high" if z > 0 else "low",
             })
@@ -78,8 +80,9 @@ async def trend_summary() -> dict:
         return {"bullets": ["Data belum cukup untuk insight."], "trend": trend}
     last7 = series[-7:]
     prev7 = series[-14:-7] if len(series) >= 14 else []
-    last_total = sum(s["total"] for s in last7)
-    prev_total = sum(s["total"] for s in prev7) if prev7 else 0
+    # Σ dalam sen (deret harian dari executive_service masih rupiah float)
+    last_total = cents_to_float(sum_cents(to_cents(s["total"], rounding=HALF_UP) for s in last7))
+    prev_total = cents_to_float(sum_cents(to_cents(s["total"], rounding=HALF_UP) for s in prev7)) if prev7 else 0
     delta_pct = ((last_total - prev_total) / prev_total * 100) if prev_total else 0
     best = max(series, key=lambda s: s["total"]) if series else None
     worst = min((s for s in series if s["total"] > 0), key=lambda s: s["total"], default=None)
@@ -97,8 +100,8 @@ async def trend_summary() -> dict:
         bullets.append(f"Hari terlemah: {worst['date']} — Rp {worst['total']:,.0f}.")
     return {
         "bullets": bullets,
-        "last_7_total": round(last_total, 2),
-        "prev_7_total": round(prev_total, 2),
+        "last_7_total": last_total,
+        "prev_7_total": prev_total,
         "delta_pct": round(delta_pct, 2),
     }
 

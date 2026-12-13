@@ -20,6 +20,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from core.db import get_db
+from core.money import cents_to_float
 
 
 def _today_iso() -> str:
@@ -141,26 +142,26 @@ async def stock_balance_matrix(
     for r in await stock_rows(outlet_ids=outlet_id_set, item_ids=item_id_set):
         bal_lookup[(r["item_id"], r["outlet_id"])] = {
             "qty": r["qty"],
-            "total_value": r["value"] if r["qty"] > 0 else 0.0,
+            "value_sen": max(r["value_sen"], 0) if r["qty"] > 0 else 0,   # nilai stok dalam sen (ADR-0012)
             "last_movement_at": r.get("last_movement_at"),
             "last_unit_cost": r["avg_cost"],
         }
 
     # 4) Build rows
     rows = []
-    by_outlet_totals: dict[str, dict[str, float]] = {oid: {"qty": 0.0, "value": 0.0} for oid in outlet_id_set}
-    grand_total_value = 0.0
+    by_outlet_totals: dict[str, dict[str, float]] = {oid: {"qty": 0.0, "value": 0} for oid in outlet_id_set}
+    grand_total_sen = 0
 
     for it in items:
         cells = []
         item_qty_total = 0.0
-        item_value_total = 0.0
+        item_value_sen = 0
 
         for o in outlet_lookup:
             oid = o["id"]
             bal = bal_lookup.get((it["id"], oid))
             qty = _safe_float((bal or {}).get("qty"))
-            value = _safe_float((bal or {}).get("total_value"))
+            value_sen = int((bal or {}).get("value_sen") or 0)
 
             # Par resolution
             explicit_par, source = resolve_par_level(it, oid, computed_par=0.0)
@@ -175,21 +176,22 @@ async def stock_balance_matrix(
             cells.append({
                 "outlet_id": oid,
                 "qty": round(qty, 3),
-                "value": round(max(value, 0.0), 2),
+                "value": cents_to_float(value_sen),
                 "par_level": round(par_level, 2),
                 "par_source": source,
                 "below_par": (par_level > 0 and qty < par_level),
                 "zero": qty == 0,
                 "negative": qty < 0,
                 "last_movement_at": (bal or {}).get("last_movement_at"),
+                # money-ok: harga rata-rata per satuan (ADR-0004), bukan nominal
                 "last_unit_cost": round(_safe_float((bal or {}).get("last_unit_cost")), 2),
             })
 
             item_qty_total += qty
-            item_value_total += max(value, 0.0)
+            item_value_sen += value_sen
             by_outlet_totals[oid]["qty"] += qty
-            by_outlet_totals[oid]["value"] += max(value, 0.0)
-            grand_total_value += max(value, 0.0)
+            by_outlet_totals[oid]["value"] += value_sen
+            grand_total_sen += value_sen
 
         if not include_zero and item_qty_total == 0 and not any(c["below_par"] for c in cells):
             continue
@@ -203,21 +205,21 @@ async def stock_balance_matrix(
             "cells": cells,
             "totals": {
                 "qty": round(item_qty_total, 3),
-                "value": round(item_value_total, 2),
+                "value": cents_to_float(item_value_sen),
             },
         })
 
     # Round totals
     for oid, tots in by_outlet_totals.items():
         tots["qty"] = round(tots["qty"], 3)
-        tots["value"] = round(tots["value"], 2)
+        tots["value"] = cents_to_float(tots["value"])
 
     return {
         "outlets": outlet_lookup,
         "rows": rows,
         "totals": {
             "by_outlet": by_outlet_totals,
-            "grand_total_value": round(grand_total_value, 2),
+            "grand_total_value": cents_to_float(grand_total_sen),
         },
         "as_of": datetime.now(timezone.utc).isoformat(),
     }

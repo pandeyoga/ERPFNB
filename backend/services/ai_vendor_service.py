@@ -120,7 +120,9 @@ async def _aggregate_vendor_stats(item_id: str) -> dict[str, dict]:
         last_date = max(b["receive_dates"]) if b["receive_dates"] else None
         recency = _days_between(last_date, today_iso) if last_date else None
         out[vid] = {
+            # money-ok: harga rata-rata/terakhir per satuan (ADR-0004), bukan nominal
             "avg_cost": round(avg_cost, 2),
+            # money-ok: harga rata-rata/terakhir per satuan (ADR-0004), bukan nominal
             "last_cost": round(last_cost, 2),
             "lead_time_avg": round(lead_avg, 2) if lead_avg is not None else None,
             "recency_days": int(recency) if recency is not None else None,

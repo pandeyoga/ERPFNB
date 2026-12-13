@@ -13,6 +13,11 @@ from typing import AsyncIterator
 
 from pymongo import UpdateOne
 
+from core.exceptions import ValidationError
+from core.money import MoneyError
+from services._money.migrate import with_sen
+from services._money.spec import MONEY_SPEC
+
 
 async def count(db, coll: str) -> int:
     return await db[coll].count_documents({})
@@ -39,8 +44,23 @@ def keep_stored_types(existing: dict, incoming: dict) -> dict:
     return out
 
 
+def money_ready(coll: str, record, base: dict | None = None):
+    """F7b (ADR-0012): impor ke koleksi `MONEY_SPEC` → `*_sen` + `_money_v` dihitung ulang dari cermin rupiah (lewat
+    `_money.migrate.with_sen`, aturan yang sama dengan migrasi). Koleksi lain tidak diubah. Nominal tak terbaca → 422
+    SEBELUM data diubah (dulu dokumen tanpa `*_sen` masuk diam-diam → pembaca `$sum *_sen` menganggapnya 0)."""
+    spec = MONEY_SPEC.get(coll)
+    if spec is None or not isinstance(record, dict):
+        return record
+    try:
+        return with_sen(record, spec, base)
+    except MoneyError as e:
+        raise ValidationError(f"Koleksi '{coll}': nominal '{e}' tidak terbaca pada dokumen "
+                              f"{record.get('id') or '(tanpa id)'} — tidak ada data yang diimpor", field="file") from None
+
+
 async def replace_all(db, coll: str, records: list) -> int:
     """mode='replace': kosongkan koleksi lalu insert semua. SEC-11: delete_many (index tetap), bukan drop()."""
+    records = [money_ready(coll, r) for r in records]     # validasi uang dulu — galat tidak mengosongkan koleksi
     await db[coll].delete_many({})
     await db[coll].insert_many(records)
     return len(records)
@@ -55,7 +75,10 @@ async def merge_by_id(db, coll: str, records: list) -> int:
         if isinstance(r, dict):
             filter_key = {"id": r["id"]} if "id" in r else {"_id": str(uuid.uuid4())}
             body = keep_stored_types(stored[r["id"]], r) if r.get("id") in stored else r
-            if body:
+            base = stored.get(r.get("id"))
+            if body and (base is None or any(k not in base or base[k] != v for k, v in body.items())):
+                # baris yang identik dengan tersimpan dibiarkan (round-trip ekspor→impor = 0 perubahan)
+                body = money_ready(coll, body, base)
                 ops.append(UpdateOne(filter_key, {"$set": body}, upsert=True))
     if not ops:
         return 0

@@ -183,6 +183,7 @@ async def validate_voucher(
     if reward:
         # Jika reward memiliki field discount_type dan discount_value
         discount_type = reward.get("discount_type") or "fixed"
+        # money-ok: konfigurasi diskon katalog reward (nominal tetap atau persen) untuk validasi, tidak dibukukan
         discount_value = float(reward.get("discount_value") or 10000)
     
     # Apply max_discount_amount cap

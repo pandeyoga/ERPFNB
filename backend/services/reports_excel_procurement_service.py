@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from typing import Optional
 from core.db import get_db
 from core.exceptions import ValidationError
-from core.money import cents_to_float
+from core.money import cents_to_float, read_cents
 logger = logging.getLogger("aurora.reports")
 
 def _now():
@@ -90,12 +90,13 @@ async def generate_po_summary_excel(
     data_start_row = current_row
     
     # Data rows
-    grand_total = 0.0
+    grand_total_sen = 0
     
     for po in pos:
         vendor_name = vendor_map.get(po.get("vendor_id"), po.get("vendor_id") or "")
         items_count = len(po.get("lines", []))
-        total_amount = float(po.get("grand_total", 0) or 0)
+        total_sen = read_cents(po, "grand_total")
+        total_amount = cents_to_float(total_sen)
         status_val = po.get("status", "draft")
         
         row_data = [
@@ -118,12 +119,12 @@ async def generate_po_summary_excel(
         elif status_val == "pending":
             status_cell.fill = PatternFill(start_color="FFF3CD", end_color="FFF3CD", fill_type="solid")
         
-        grand_total += total_amount
+        grand_total_sen += total_sen
         current_row += 1
     
     # Total row
     if pos:
-        total_row = ["", "", "", "TOTAL", "", grand_total, ""]
+        total_row = ["", "", "", "TOTAL", "", cents_to_float(grand_total_sen), ""]
         write_total_row(ws, total_row, current_row, number_cols=[6])
     
     # Styling
@@ -190,7 +191,7 @@ async def generate_gr_summary_excel(
     async for po in db.purchase_orders.find({"deleted_at": None}):
         po_map[po["id"]] = {
             "po_no": po.get("doc_no", ""),
-            "total_amount": float(po.get("grand_total", 0) or 0),
+            "total_sen": read_cents(po, "grand_total"),
         }
     
     # Create workbook
@@ -211,18 +212,20 @@ async def generate_gr_summary_excel(
     data_start_row = current_row
     
     # Data rows
-    grand_gr_total = 0.0
-    grand_po_total = 0.0
+    grand_gr_sen = 0
+    grand_po_sen = 0
     
     for gr in grs:
         vendor_name = vendor_map.get(gr.get("vendor_id"), gr.get("vendor_id") or "")
         po_info = po_map.get(gr.get("po_id"), {})
         po_no = po_info.get("po_no", "")
-        po_amount = po_info.get("total_amount", 0)
+        po_sen = po_info.get("total_sen", 0)
+        po_amount = cents_to_float(po_sen)
         
         items_count = len(gr.get("lines", []))
-        gr_amount = float(gr.get("grand_total", 0) or 0)
-        variance = gr_amount - po_amount
+        gr_sen = read_cents(gr, "grand_total")
+        gr_amount = cents_to_float(gr_sen)
+        variance = cents_to_float(gr_sen - po_sen)
         
         row_data = [
             gr.get("doc_no", ""),
@@ -236,14 +239,14 @@ async def generate_gr_summary_excel(
         ]
         write_data_row(ws, row_data, current_row, number_cols=[5, 6, 7, 8])
         
-        grand_gr_total += gr_amount
-        grand_po_total += po_amount
+        grand_gr_sen += gr_sen
+        grand_po_sen += po_sen
         current_row += 1
     
     # Total row
     if grs:
-        total_variance = grand_gr_total - grand_po_total
-        total_row = ["", "", "", "TOTAL", "", grand_gr_total, grand_po_total, total_variance]
+        total_row = ["", "", "", "TOTAL", "", cents_to_float(grand_gr_sen), cents_to_float(grand_po_sen),
+                     cents_to_float(grand_gr_sen - grand_po_sen)]
         write_total_row(ws, total_row, current_row, number_cols=[6, 7, 8])
     
     # Styling

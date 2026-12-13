@@ -22,11 +22,12 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional
 
 from core.db import get_db
-from core.money import cents_to_float
+from core.money import HALF_UP, MoneyError, cents_to_float, read_cents, sum_cents, to_cents
 from core.exceptions import NotFoundError, ValidationError
 
 WIB = timezone(timedelta(hours=7))
 TOL = 1000.0           # toleransi nominal (Rp)
+TOL_SEN = to_cents(TOL)   # ADR-0012 (F7b): semua nominal dibandingkan & dijumlah dalam integer sen
 
 
 def _today() -> date:
@@ -35,6 +36,18 @@ def _today() -> date:
 
 def _rp(v: float) -> str:
     return f"Rp {v:,.0f}".replace(",", ".")
+
+
+def _sen_in(v: Any, what: str = "Nominal") -> int:
+    """Nominal dari berkas/statement/parameter (rupiah) → sen sekali di batas (HALF_UP)."""
+    try:
+        return to_cents(v or 0, rounding=HALF_UP)
+    except (MoneyError, TypeError, ValueError) as e:
+        raise ValidationError(f"{what} tidak terbaca: {v!r}") from e
+
+
+def _rp_sen(c: int) -> str:
+    return _rp(cents_to_float(c))
 
 
 def _norm_no(s: Any) -> str:
@@ -117,7 +130,9 @@ async def vendor_statement(user: dict, *, vendor_id: str, attachment_id: Optiona
         ext = await _extract_statement(attachment_id, user)
         rows, closing_balance = ext.get("rows") or [], closing_balance if closing_balance is not None else ext.get("saldo_akhir")
     st = [{"tanggal": _d(r.get("tanggal")), "no": str(r.get("no_dokumen") or ""), "jenis": r.get("jenis") or "invoice",
-           "nominal": abs(float(r.get("nominal") or 0)), "ket": str(r.get("keterangan") or "")[:120]} for r in rows]
+           "sen": abs(_sen_in(r.get("nominal"))), "ket": str(r.get("keterangan") or "")[:120]} for r in rows]
+    for r in st:
+        r["nominal"] = cents_to_float(r["sen"])
     if not st:
         raise ValidationError("Statement kosong")
     start = min((r["tanggal"] for r in st if r["tanggal"]), default=_today() - timedelta(days=90)) - timedelta(days=45)
@@ -126,30 +141,32 @@ async def vendor_statement(user: dict, *, vendor_id: str, attachment_id: Optiona
     used, pay_used = set(), set()
     out = []
     by_no = {_norm_no(a.get("invoice_no")): a for a in aps if _norm_no(a.get("invoice_no"))}
-    our_pays = [{"ap": a, "amount": float(p.get("amount") or 0), "date": _d(p.get("date") or p.get("paid_at") or p.get("payment_date")),
+    our_pays = [{"ap": a, "sen": read_cents(p, "amount"), "amount": cents_to_float(read_cents(p, "amount")),
+                 "date": _d(p.get("date") or p.get("paid_at") or p.get("payment_date")),
                  "key": f"{a['id']}#{i}"} for a in aps for i, p in enumerate(a.get("payments") or [])]
     for r in st:
         if r["jenis"] in ("invoice", "debit"):
             a = by_no.get(_norm_no(r["no"])) if r["no"] else None
             how = "nomor invoice"
             if not a:
-                a = next((x for x in aps if x["id"] not in used and abs(float(x.get("amount") or 0) - r["nominal"]) <= TOL
+                a = next((x for x in aps if x["id"] not in used and abs(read_cents(x, "amount") - r["sen"]) <= TOL_SEN
                           and r["tanggal"] and _d(x.get("invoice_date")) and abs((_d(x["invoice_date"]) - r["tanggal"]).days) <= 5), None)
                 how = "nominal & tanggal"
             if a:
                 used.add(a["id"])
-                diff = round(r["nominal"] - float(a.get("amount") or 0), 2)
-                out.append({"status": "cocok" if abs(diff) <= TOL else "selisih_nominal", "jenis": "invoice",
+                diff_sen = r["sen"] - read_cents(a, "amount")
+                out.append({"status": "cocok" if abs(diff_sen) <= TOL_SEN else "selisih_nominal", "jenis": "invoice",
                             "tanggal": str(r["tanggal"] or ""), "no_statement": r["no"], "no_buku": a.get("invoice_no"),
-                            "nominal_statement": r["nominal"], "nominal_buku": float(a.get("amount") or 0), "selisih": diff,
-                            "ap_id": a["id"], "keterangan": f"cocok via {how}" if abs(diff) <= TOL else
-                            f"selisih {_rp(diff)} — cek retur/diskon/PPN atau salah input"})
+                            "nominal_statement": r["nominal"], "nominal_buku": cents_to_float(read_cents(a, "amount")),
+                            "selisih": cents_to_float(diff_sen),
+                            "ap_id": a["id"], "keterangan": f"cocok via {how}" if abs(diff_sen) <= TOL_SEN else
+                            f"selisih {_rp_sen(diff_sen)} — cek retur/diskon/PPN atau salah input"})
             else:
                 out.append({"status": "hanya_statement", "jenis": "invoice", "tanggal": str(r["tanggal"] or ""), "no_statement": r["no"],
                             "nominal_statement": r["nominal"], "nominal_buku": None, "selisih": r["nominal"],
                             "keterangan": "tagihan supplier belum tercatat — cek GR/invoice belum diinput atau barang belum diterima"})
         elif r["jenis"] == "payment":
-            p = next((x for x in our_pays if x["key"] not in pay_used and abs(x["amount"] - r["nominal"]) <= TOL
+            p = next((x for x in our_pays if x["key"] not in pay_used and abs(x["sen"] - r["sen"]) <= TOL_SEN
                       and (not r["tanggal"] or not x["date"] or abs((x["date"] - r["tanggal"]).days) <= 5)), None)
             if p:
                 pay_used.add(p["key"])
@@ -166,12 +183,15 @@ async def vendor_statement(user: dict, *, vendor_id: str, attachment_id: Optiona
         if a["id"] in used or (st_start and (_d(a.get("invoice_date")) or _today()) < st_start):
             continue
         out.append({"status": "hanya_buku", "jenis": "invoice", "tanggal": a.get("invoice_date"), "no_buku": a.get("invoice_no"),
-                    "nominal_statement": None, "nominal_buku": float(a.get("amount") or 0), "selisih": -float(a.get("amount") or 0),
+                    "nominal_statement": None, "nominal_buku": cents_to_float(read_cents(a, "amount")),
+                    "selisih": cents_to_float(-read_cents(a, "amount")),
                     "ap_id": a["id"], "keterangan": "ada di buku, tidak ada di statement — konfirmasi ke supplier (lunas/belum ditagih)"})
-    our_balance = round(sum(float(a.get("balance") or 0) for a in aps if a.get("status") != "paid"), 2)
+    bal_sen = sum_cents(read_cents(a, "balance") for a in aps if a.get("status") != "paid")
+    our_balance = cents_to_float(bal_sen)
     res = {"jenis": "statement_vendor", "judul": f"Rekonsiliasi statement {vendor['name']}", "vendor": vendor["name"],
            "rows": out, "ringkasan": {**_summary(out), "saldo_statement": closing_balance, "saldo_buku": our_balance,
-                                      "selisih_saldo": round((closing_balance or 0) - our_balance, 2) if closing_balance is not None else None}}
+                                      "selisih_saldo": (cents_to_float(_sen_in(closing_balance, "Saldo akhir") - bal_sen)
+                                                        if closing_balance is not None else None)}}
     return res
 
 
@@ -214,31 +234,34 @@ async def three_way(user: dict, *, days: int = 60, vendor_id: Optional[str] = No
                 if not pl:
                     issues.append(f"{ln.get('item_name')}: tidak ada di PO")
                     continue
+                # money-ok: harga per satuan PO vs GR (ADR-0004 / ADR-0012 §4 — tarif desimal, tidak dijumlah)
                 pc, gc = float(pl.get("unit_cost") or 0), float(ln.get("unit_cost") or 0)
                 if pc and gc > pc * (1 + price_tol):
                     issues.append(f"{ln.get('item_name')}: harga GR {_rp(gc)} > PO {_rp(pc)} (+{(gc / pc - 1) * 100:.1f}%)")
                 if float(ln.get("qty_received") or 0) > float(pl.get("qty") or 0) + 1e-6:
                     issues.append(f"{ln.get('item_name')}: diterima {ln.get('qty_received')} > dipesan {pl.get('qty')}")
         ap = aps.get(g["id"])
-        gr_total = float(g.get("grand_total") or 0)
+        gr_sen = read_cents(g, "grand_total")
+        gr_total = cents_to_float(gr_sen)
         if not ap:   # hutang manual/impor tanpa tautan GR → cocokkan lewat no. invoice, lalu nominal & tanggal (±7 hari)
             gd = _d(g.get("receive_date"))
             ap = next((a for a in loose if a["id"] not in loose_used and a.get("vendor_id") == g.get("vendor_id") and (
                 (g.get("invoice_no") and _norm_no(a.get("invoice_no")) == _norm_no(g.get("invoice_no"))) or
-                (abs(float(a.get("amount") or 0) - gr_total) <= TOL and gd and _d(a.get("invoice_date"))
+                (abs(read_cents(a, "amount") - gr_sen) <= TOL_SEN and gd and _d(a.get("invoice_date"))
                  and abs((_d(a["invoice_date"]) - gd).days) <= 7))), None)
             if ap:
                 loose_used.add(ap["id"])
                 issues.append("hutang tidak tertaut ke GR (dicocokkan lewat nomor/nominal)")
         if not ap:
             issues.append("GR belum punya hutang/invoice")
-        elif abs(float(ap.get("amount") or 0) - gr_total) > TOL:
-            issues.append(f"invoice {_rp(float(ap.get('amount') or 0))} ≠ nilai GR {_rp(gr_total)}")
+        elif abs(read_cents(ap, "amount") - gr_sen) > TOL_SEN:
+            issues.append(f"invoice {_rp_sen(read_cents(ap, 'amount'))} ≠ nilai GR {_rp(gr_total)}")
         if ap and not ap.get("invoice_no"):
             issues.append("nomor invoice supplier belum diisi")
         out.append({"status": "cocok" if not issues else "selisih", "gr": g.get("doc_no"), "gr_id": g["id"], "po": (po or {}).get("doc_no"),
                     "vendor": vn.get(g.get("vendor_id")), "tanggal": g.get("receive_date"), "nilai_gr": gr_total,
-                    "nilai_po": float((po or {}).get("grand_total") or 0) or None, "nilai_invoice": float(ap.get("amount") or 0) if ap else None,
+                    "nilai_po": cents_to_float(read_cents(po or {}, "grand_total")) or None,
+                    "nilai_invoice": cents_to_float(read_cents(ap, "amount")) if ap else None,
                     "keterangan": "; ".join(issues) or "PO, GR & invoice sesuai"})
     late_cut = (_today() - timedelta(days=3)).isoformat()
     async for po in db.purchase_orders.find(scoped_query(user, {
@@ -248,7 +271,8 @@ async def three_way(user: dict, *, days: int = 60, vendor_id: Optional[str] = No
         if any(r.get("po") == po.get("doc_no") for r in out):
             continue
         out.append({"status": "terlambat", "gr": None, "po": po.get("doc_no"), "vendor": (await _names("vendors", [po.get("vendor_id")])).get(po.get("vendor_id")),
-                    "tanggal": po.get("expected_delivery_date"), "nilai_gr": None, "nilai_po": float(po.get("grand_total") or 0), "nilai_invoice": None,
+                    "tanggal": po.get("expected_delivery_date"), "nilai_gr": None,
+                    "nilai_po": cents_to_float(read_cents(po, "grand_total")), "nilai_invoice": None,
                     "keterangan": f"PO {po.get('status')} belum diterima, jadwal {po.get('expected_delivery_date')}"})
     out.sort(key=lambda r: (r["status"] == "cocok", str(r.get("tanggal") or "")))
     return {"jenis": "three_way", "judul": f"3-way match PO–GR–invoice {days} hari", "rows": out, "ringkasan": _summary(out)}
@@ -301,25 +325,28 @@ async def inventory_vs_gl(user: dict, *, as_of: Optional[str] = None) -> dict:
     if scope is not None:
         gl = {k: v for k, v in gl.items() if k in outlets}
     src = await _gl_sources(set(coa.values()), until)
-    mv: dict = defaultdict(lambda: defaultdict(float))
+    mv_sen: dict = defaultdict(lambda: defaultdict(int))   # nilai (rupiah dari valuasi sen) → Σ sen per jenis mutasi
     for oid_, by_type in (await inv_val.value_by_outlet_type(until=until)).items():
         for t_, v_ in by_type.items():
             try:
                 t_ = MT.normalize(t_)
             except ValueError:
                 pass
-            mv[oid_][t_] = round(mv[oid_][t_] + v_, 2)
-    sub: dict[str, float] = defaultdict(float)
+            mv_sen[oid_][t_] += _sen_in(v_)
+    mv = {o: {t: cents_to_float(c) for t, c in by.items()} for o, by in mv_sen.items()}
+    sub: dict[str, int] = defaultdict(int)
     for r in await inv_val.stock_rows(as_of=until):
         if scope is None or r["outlet_id"] in outlets:
-            sub[r["outlet_id"]] += float(r["value"] or 0)
+            sub[r["outlet_id"]] += _sen_in(r["value"])
     out = []
     for oid, name in outlets.items():
-        s, g = round(sub.get(oid, 0.0), 2), gl.get(oid, 0.0)
-        if not s and not g:
+        s_sen, g_sen = sub.get(oid, 0), _sen_in(gl.get(oid, 0.0))
+        s, g = cents_to_float(s_sen), gl.get(oid, 0.0)
+        if not s_sen and not g_sen:
             continue
-        diff = round(s - g, 2)
-        ok = abs(diff) <= max(TOL, abs(g) * 0.005)
+        diff_sen = s_sen - g_sen
+        diff = cents_to_float(diff_sen)
+        ok = abs(diff_sen) <= max(TOL_SEN, abs(g_sen) * 0.005)
         gl_txt = ", ".join(f"{k} {_rp(v)}" for k, v in sorted((src.get(oid) or {}).items(), key=lambda x: x[1]))
         mv_txt = ", ".join(f"{MT.label(k)} {_rp(v)}" for k, v in sorted((mv.get(oid) or {}).items(), key=lambda x: x[1]))
         why = []
@@ -336,7 +363,7 @@ async def inventory_vs_gl(user: dict, *, as_of: Optional[str] = None) -> dict:
         out.append({"status": "cocok" if ok else "selisih", "toko": name, "outlet_id": oid,
                     "nilai_kartu_stok": s, "saldo_gl": g, "selisih": diff,
                     "keterangan": "sesuai" if ok else "; ".join(why) + f" · GL per jenis jurnal: {gl_txt or '-'} · stok per jenis mutasi: {mv_txt or '-'}"})
-    unassigned = round(sum(v for k, v in gl.items() if k not in outlets), 2)
+    unassigned = cents_to_float(sum_cents(_sen_in(v) for k, v in gl.items() if k not in outlets))
     if abs(unassigned) > TOL:
         out.append({"status": "selisih", "toko": "(tanpa toko)", "outlet_id": None, "nilai_kartu_stok": 0, "saldo_gl": unassigned,
                     "selisih": -unassigned, "keterangan": "jurnal persediaan tanpa dimensi toko — lengkapi toko di jurnal"})
@@ -349,15 +376,17 @@ async def inventory_vs_gl(user: dict, *, as_of: Optional[str] = None) -> dict:
     if scope is None:
         try:
             transit_coa = await gl_mapping.resolve("inventory_in_transit")
-            transit_gl = sum((await _gl_by_outlet({transit_coa}, until)).values())
+            transit_gl = cents_to_float(sum_cents(_sen_in(v) for v in (await _gl_by_outlet({transit_coa}, until)).values()))
         except Exception:  # noqa: BLE001
             transit_gl = None
-    transit_sub = sum(float(t.get("total_value") or 0) for t in await db.transfers.find(
+    transit_sub = cents_to_float(sum_cents(read_cents(t, "total_value") for t in await db.transfers.find(
         {"deleted_at": None, "status": {"$in": ["in_transit", "sent"]},
-         **(scope_clause(user, ("from_outlet_id", "to_outlet_id")) or {})}, {"total_value": 1}).to_list(10000))  # L-35
+         **(scope_clause(user, ("from_outlet_id", "to_outlet_id")) or {})},
+        {"total_value": 1, "total_value_sen": 1}).to_list(10000)))  # L-35
     return {"jenis": "stok_vs_gl", "judul": f"Persediaan: kartu stok vs GL per {until}", "rows": out,
-            "ringkasan": {**_summary(out), "total_kartu_stok": round(sum(sub.values()), 2), "total_gl": round(sum(gl.values()), 2),
-                          "dalam_perjalanan_buku": round(transit_sub, 2), "dalam_perjalanan_gl": round(transit_gl, 2) if transit_gl is not None else None,
+            "ringkasan": {**_summary(out), "total_kartu_stok": cents_to_float(sum_cents(sub.values())),
+                          "total_gl": cents_to_float(sum_cents(_sen_in(v) for v in gl.values())),
+                          "dalam_perjalanan_buku": transit_sub, "dalam_perjalanan_gl": transit_gl,
                           "mutasi_penyesuaian_tanpa_jurnal": no_je}}
 
 
@@ -380,23 +409,26 @@ async def petty_cash(user: dict, *, outlet_id: Optional[str] = None, receipt_min
         approved = [t for t in lst if t.get("status") in ("approved", "posted", "paid", None)]
         # L-29 / R4-05: saldo buku = Σ transaksi yang disahkan (arah sama dengan outlet_service.petty_cash_balance:
         # penyesuaian masuk menambah). Dulu `balance_after` baris terakhir urut tanggal — nilai basi/hasil balapan.
-        signed = sum((float(t.get("amount") or 0)
-                      if t.get("type") in ("replenish", "topup", "opening")
-                      or (t.get("type") == "adjustment" and t.get("direction") != "out")
-                      else -float(t.get("amount") or 0))
-                     for t in approved)
+        book_sen = sum_cents((read_cents(t, "amount")
+                              if t.get("type") in ("replenish", "topup", "opening")
+                              or (t.get("type") == "adjustment" and t.get("direction") != "out")
+                              else -read_cents(t, "amount"))
+                             for t in approved)
         try:
             coa = await gl_mapping.resolve("petty_cash", scope_outlet_id=oid)
             g = (await _gl_by_outlet({coa}, _today().isoformat())).get(oid, 0.0)
         except Exception:  # noqa: BLE001
             g = None
-        book = round(signed, 2)
+        book = cents_to_float(book_sen)
         no_je = [t.get("doc_no") for t in approved if not t.get("journal_entry_id") and t.get("type") not in ("opening",)]
-        no_rcpt = [t.get("doc_no") for t in lst if t.get("type") == "purchase" and float(t.get("amount") or 0) >= receipt_min and not t.get("receipt_url")]
+        min_sen = _sen_in(receipt_min, "receipt_min")
+        no_rcpt = [t.get("doc_no") for t in lst if t.get("type") == "purchase" and read_cents(t, "amount") >= min_sen
+                   and not t.get("receipt_url")]
         pending = sum(1 for t in lst if t.get("status") in ("pending", "submitted", "draft"))
-        diff = round(book - g, 2) if g is not None else None
+        diff_sen = book_sen - _sen_in(g) if g is not None else None
+        diff = cents_to_float(diff_sen) if diff_sen is not None else None
         issues = []
-        if diff is not None and abs(diff) > TOL:
+        if diff_sen is not None and abs(diff_sen) > TOL_SEN:
             issues.append(f"saldo buku {_rp(book)} ≠ GL {_rp(g)}")
         if no_je:
             issues.append(f"{len(no_je)} transaksi disetujui tanpa jurnal ({', '.join(str(x) for x in no_je[:3])})")
@@ -436,7 +468,7 @@ async def transfers(user: dict, *, days: int = 60, stale_days: int = 2) -> dict:
             issues.append("penerimaan tanpa jurnal")
         out.append({"status": "cocok" if not issues else "selisih", "transfer": t.get("doc_no"), "tanggal": t.get("transfer_date"),
                     "dari": outlets.get(t.get("from_outlet_id")), "ke": outlets.get(t.get("to_outlet_id")), "status_dok": t.get("status"),
-                    "nilai": float(t.get("total_value") or 0), "keterangan": "; ".join(issues) or "sesuai"})
+                    "nilai": cents_to_float(read_cents(t, "total_value")), "keterangan": "; ".join(issues) or "sesuai"})
     out.sort(key=lambda r: (r["status"] == "cocok", str(r.get("tanggal") or "")))
     return {"jenis": "transfer", "judul": f"Transfer antar toko {days} hari", "rows": out, "ringkasan": _summary(out)}
 
@@ -482,15 +514,16 @@ async def non_cash(user: dict, *, attachment_id: Optional[str] = None, rows: Opt
         if not attachment_id:
             raise ValidationError("Kirim attachment_id laporan settlement atau rows")
         rows = await _extract_settlement(attachment_id, user)
-    rep: dict[str, dict] = defaultdict(lambda: {"kotor": 0.0, "mdr": 0.0, "bersih": 0.0})
+    rep: dict[str, dict] = defaultdict(lambda: {"kotor": 0, "mdr": 0, "bersih": 0})   # Σ sen per tanggal
     for r in rows:
         d = _d(r.get("tanggal"))
         if not d:
             continue
         x = rep[d.isoformat()]
-        x["kotor"] += float(r.get("kotor") or 0)
-        x["mdr"] += float(r.get("mdr") or 0)
-        x["bersih"] += float(r.get("bersih") or 0) or (float(r.get("kotor") or 0) - float(r.get("mdr") or 0))
+        kotor, mdr = _sen_in(r.get("kotor")), _sen_in(r.get("mdr"), "MDR")
+        x["kotor"] += kotor
+        x["mdr"] += mdr
+        x["bersih"] += _sen_in(r.get("bersih")) or (kotor - mdr)
     if not rep:
         raise ValidationError("Laporan tanpa tanggal yang terbaca")
     days = sorted(rep)
@@ -498,23 +531,26 @@ async def non_cash(user: dict, *, attachment_id: Optional[str] = None, rows: Opt
     out = []
     for d in sorted(set(days) | {k for k in series if days[0] <= k <= days[-1]}):
         r = rep.get(d)
-        pos = (series.get(d) or {}).get("booked", 0.0) if not outlet_id else (series.get(d) or {}).get("by_outlet", {}).get(outlet_id, 0.0)
+        pos_sen = _sen_in((series.get(d) or {}).get("booked", 0.0) if not outlet_id else
+                          (series.get(d) or {}).get("by_outlet", {}).get(outlet_id, 0.0))
+        pos = cents_to_float(pos_sen)
         issues = []
         if not r:
             issues.append("ada penjualan non-tunai di POS, tidak ada di laporan settlement")
-            out.append({"status": "hanya_pos", "tanggal": d, "pos": round(pos, 2), "kotor": None, "mdr": None, "bersih": None,
-                        "selisih": round(pos, 2), "mdr_pct": None, "keterangan": issues[0]})
+            out.append({"status": "hanya_pos", "tanggal": d, "pos": pos, "kotor": None, "mdr": None, "bersih": None,
+                        "selisih": pos, "mdr_pct": None, "keterangan": issues[0]})
             continue
-        diff = round(r["kotor"] - pos, 2)
-        mdr_pct = round(r["mdr"] / r["kotor"] * 100, 2) if r["kotor"] else None
-        if abs(diff) > TOL:
-            issues.append(f"kotor laporan {_rp(r['kotor'])} vs POS {_rp(pos)} (selisih {_rp(diff)}) — cek void/refund, salah metode bayar, atau tanggal cut-off")
+        diff_sen = r["kotor"] - pos_sen
+        diff = cents_to_float(diff_sen)
+        mdr_pct = round(r["mdr"] / r["kotor"] * 100, 2) if r["kotor"] else None   # rasio sen/sen = rasio rupiah
+        if abs(diff_sen) > TOL_SEN:
+            issues.append(f"kotor laporan {_rp_sen(r['kotor'])} vs POS {_rp(pos)} (selisih {_rp(diff)}) — cek void/refund, salah metode bayar, atau tanggal cut-off")
         if mdr_pct and mdr_pct > mdr_max_pct:
             issues.append(f"MDR {mdr_pct}% di atas {mdr_max_pct}%")
-        out.append({"status": "cocok" if not issues else "selisih", "tanggal": d, "pos": round(pos, 2), "kotor": round(r["kotor"], 2),
-                    "mdr": round(r["mdr"], 2), "bersih": round(r["bersih"], 2), "selisih": diff, "mdr_pct": mdr_pct,
+        out.append({"status": "cocok" if not issues else "selisih", "tanggal": d, "pos": pos, "kotor": cents_to_float(r["kotor"]),
+                    "mdr": cents_to_float(r["mdr"]), "bersih": cents_to_float(r["bersih"]), "selisih": diff, "mdr_pct": mdr_pct,
                     "keterangan": "; ".join(issues) or "sesuai"})
-    tot = {k: round(sum(rep[d][k] for d in rep), 2) for k in ("kotor", "mdr", "bersih")}
+    tot = {k: cents_to_float(sum_cents(rep[d][k] for d in rep)) for k in ("kotor", "mdr", "bersih")}
     return {"jenis": "non_tunai", "judul": f"Settlement EDC/QRIS vs POS {days[0]} s/d {days[-1]}", "rows": out,
             "ringkasan": {**_summary(out), **tot, "mdr_rata2_pct": round(tot["mdr"] / tot["kotor"] * 100, 2) if tot["kotor"] else None}}
 

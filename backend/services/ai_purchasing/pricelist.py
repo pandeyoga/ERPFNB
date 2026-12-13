@@ -114,6 +114,7 @@ async def _history(item_ids: list[str], vendor_id: str, since: date) -> tuple[di
             if iid not in item_ids:
                 continue
             if iid not in last and ln.get("unit_cost"):
+                # money-ok: harga satuan price list (ADR-0004), bukan nominal
                 last[iid] = {"price": float(ln["unit_cost"]), "unit": ln.get("unit"), "date": g.get("receive_date"), "vendor_id": g.get("vendor_id")}
             if str(g.get("receive_date") or "") >= since.isoformat():
                 qty[iid] = qty.get(iid, 0.0) + float(ln.get("qty_received") or ln.get("qty") or 0)
@@ -123,6 +124,7 @@ async def _history(item_ids: list[str], vendor_id: str, since: date) -> tuple[di
         prev.setdefault(o["item_id"], o)
     async for v in db.vendor_items.find({"vendor_id": vendor_id, "item_id": {"$in": item_ids}, "current_price": {"$gt": 0}},
                                         {"_id": 0, "item_id": 1, "current_price": 1, "unit": 1}):
+        # money-ok: harga satuan price list (ADR-0004), bukan nominal
         prev.setdefault(v["item_id"], {"price": float(v["current_price"]), "unit": v.get("unit")})   # katalog vendor
     return last, {k: v / 3 for k, v in qty.items()}, prev
 
@@ -138,6 +140,7 @@ async def analyze(user: dict, *, vendor_id: str, attachment_id: Optional[str] = 
     if not src:
         raise ValidationError("Kirim attachment_id price list atau rows")
     rows = [{"name": str(r.get("name") or "").strip(), "code": r.get("code") or "", "pack": r.get("pack") or "",
+             # money-ok: harga satuan price list (ADR-0004), bukan nominal
              "unit": r.get("unit") or "", "price": float(r.get("price") or 0), "moq": r.get("moq")} for r in src][:500]
     await _match_items(rows, vendor_id)
     ids = list({r["item"]["id"] for r in rows if r.get("item")})
@@ -199,6 +202,7 @@ async def analyze(user: dict, *, vendor_id: str, attachment_id: Optional[str] = 
         res.update({"status": "dibandingkan", "harga_lama_vendor": old, "harga_beli_terakhir": lp_price, "acuan_pasar": bm_price,
                     "termurah_vendor_lain": {"harga": best["price"], "vendor": vnames.get(best["vendor_id"])} if best else None,
                     "temuan": flags, "qty_per_bulan": round(m_qty, 2), "dampak_per_bulan": impact, "rekomendasi": rec,
+                    # money-ok: harga satuan price list (ADR-0004), bukan nominal
                     "offer": {"vendor_id": vendor_id, "item_id": it["id"], "unit": unit, "price": round(pu, 2),
                               "valid_from": today.isoformat(), "source": "import", "min_order_qty": r["moq"] or 0,
                               "notes": f"Price list {res['kemasan']} @ {_rp(r['price'])}"[:200]}})

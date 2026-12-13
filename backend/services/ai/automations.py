@@ -142,6 +142,7 @@ def _validate(payload: dict, user: dict) -> dict:
         thr = cond.get("threshold", (tpl or {}).get("threshold"))
         if not isinstance(spec, dict) or op not in OPS or thr is None:
             raise ValidationError("condition butuh template (atau spec), op (<,<=,>,>=) & threshold")
+        # money-ok: ambang kondisi monitor (konfigurasi; bisa rasio/jumlah), bukan nominal tersimpan
         doc["condition"] = {"template": cond.get("template"), "spec": spec, "op": op, "threshold": float(thr),
                             "value_key": cond.get("value_key") or "nilai", "unit": cond.get("unit") or (tpl or {}).get("unit") or "num",
                             "label": cond.get("label") or (tpl or {}).get("label") or name}

@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import Optional
 
 from core.db import get_db
+from core.money import cents_to_float, read_cents
 
 from services._anomaly.helpers import (
     _today_iso,
@@ -30,7 +31,7 @@ async def check_sales_live(daily_sales_doc: dict, *, user_id: Optional[str] = No
         outlet_id = daily_sales_doc.get("outlet_id")
         brand_id = daily_sales_doc.get("brand_id")
         sales_date = daily_sales_doc.get("sales_date")
-        amount = float(daily_sales_doc.get("grand_total", 0) or 0)
+        amount = cents_to_float(read_cents(daily_sales_doc, "grand_total"))   # ADR-0012: dari sen
         if not outlet_id or not sales_date:
             return None
 
@@ -105,7 +106,7 @@ async def check_gr_live(gr_doc: dict, *, user_id: Optional[str] = None) -> list[
         vendor = await db.vendors.find_one({"id": vendor_id}) or {}
         for idx, ln in enumerate(gr_doc.get("lines", [])):
             item_id = ln.get("item_id")
-            unit_cost = float(ln.get("unit_cost", 0) or 0)
+            unit_cost = float(ln.get("unit_cost", 0) or 0)  # money-ok: harga per satuan (ADR-0004)
             if not item_id or unit_cost <= 0:
                 continue
             d = await detect_vendor_price_spike(

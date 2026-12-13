@@ -133,6 +133,7 @@ async def set_ref_price(
     if existing:
         variance_pct = None
         if previous_ref_price and previous_ref_price > 0:
+            # money-ok: persentase selisih harga (rasio), bukan nominal
             variance_pct = round(((ref_price - previous_ref_price) / previous_ref_price) * 100, 2)
         await db.market_list_prices.update_one(
             {"id": existing["id"]},
@@ -258,6 +259,7 @@ async def bulk_set_ref_prices(
                 quarter_id=quarter_id,
                 item_id=p["item_id"],
                 unit=p.get("unit", "pcs"),
+                # money-ok: harga acuan per satuan (ADR-0004), bukan nominal
                 ref_price=float(p.get("ref_price", 0)),
                 notes=p.get("notes"),
                 user=user,
