@@ -30,6 +30,7 @@ from core.audit import log as audit_log
 from core.claims import claim_transition
 from core.db import get_db
 from core.exceptions import ConflictError
+from core.money import read_cents
 
 logger = logging.getLogger("aurora.claim_sweeper")
 
@@ -118,7 +119,7 @@ async def _resolve_payment(doc: dict) -> Decision:
     if not jes and not applied and not wh_final:
         return Decision("release", "tidak ada jurnal, pelunasan AP, maupun PPh potong", target="approved")
     complete = (len(jes) == 1 and (applied or not doc.get("gr_id"))
-                and (wh_final or float(doc.get("wh_amount") or 0) <= 0))
+                and (wh_final or read_cents(doc, "wh_amount") <= 0))
     if complete:
         je = jes[0]
         return Decision("finish", f"jurnal {je.get('doc_no') or je.get('id')} & pelunasan sudah ada", target="paid",

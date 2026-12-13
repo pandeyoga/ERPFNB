@@ -137,7 +137,7 @@ async def kdo_bdo_orders_to_purchase_requests() -> dict:
             if iid and iid not in items:
                 it = await db.items.find_one({"id": iid}, {"name": 1})
                 items[iid] = (it or {}).get("name") or ""
-            cost = float(ln.get("unit_cost") or ln.get("unit_price") or ln.get("est_cost") or 0)
+            cost = float(ln.get("unit_cost") or ln.get("unit_price") or ln.get("est_cost") or 0)  # money-ok: harga satuan (tarif ADR-0004) disalin apa adanya
             lines.append({"item_id": iid, "name": ln.get("name") or ln.get("item_name") or items.get(iid, ""),
                           "qty": float(ln.get("qty") or 0), "unit": ln.get("unit") or "pcs",
                           "unit_cost": cost, "est_cost": cost, "note": ln.get("note") or ln.get("notes") or None})
@@ -274,14 +274,15 @@ async def withholding_rate_units() -> dict:
                                              "status": {"$in": _UNPAID_PAY}, "wh_type": {"$nin": [None, ""]},
                                              "wh_rate": {"$gte": 0.2, "$lte": 1},
                                              "wh_rate_legacy": {"$exists": False}},
-                                            {"_id": 0, "id": 1, "amount": 1, "wh_rate": 1, "wh_amount": 1}):
-        amount, r = float(p.get("amount") or 0), float(p.get("wh_rate") or 0)
-        if abs(float(p.get("wh_amount") or 0) - round(amount * r, 2)) > 0.01:
+                                            {"_id": 0, "id": 1, "amount": 1, "amount_sen": 1, "wh_rate": 1, "wh_amount": 1,
+                                             "wh_amount_sen": 1}):
+        from core.money import apply_rate, pct, read_cents
+        amount_c, r = read_cents(p, "amount"), float(p.get("wh_rate") or 0)   # nominal sen; r = tarif (rasio)
+        if abs(read_cents(p, "wh_amount") - apply_rate(amount_c, repr(r))) > 1:   # > 1 sen
             continue  # nominal diisi manual → bukan hasil tebakan; biarkan untuk ditinjau
-        from core.money import dual, legacy_to_cents, pct
         await db.payment_requests.update_one({"id": p["id"], "wh_rate_legacy": {"$exists": False}}, {"$set": {
             "wh_rate_legacy": p.get("wh_rate"), "wh_amount_legacy": p.get("wh_amount"),
-            "wh_rate": round(r / 100, 6), **dual("wh_amount", pct(legacy_to_cents(amount) or 0, repr(r)))}})
+            "wh_rate": round(r / 100, 6), **dual("wh_amount", pct(amount_c, repr(r)))}})
         pays_fixed += 1
     res = {"template_items_converted": items_fixed, "templates_marked": tmpl_marked,
            "payment_requests_fixed": pays_fixed}

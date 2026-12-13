@@ -104,7 +104,7 @@ def compute_pace(budget_doc: dict, actuals: dict) -> dict:
         else:
             status = "green"
         projected = Fraction(actual_c) / elapsed if elapsed > 0 else Fraction(0)
-        projected_pct = float(projected / budget_c * 100) if budget_c > 0 else 0.0
+        projected_pct = float(projected / budget_c * 100) if budget_c > 0 else 0.0  # money-ok: persentase (rasio proyeksi/anggaran)
         return {
             "budget": cents_to_float(budget_c),
             "actual": cents_to_float(actual_c),

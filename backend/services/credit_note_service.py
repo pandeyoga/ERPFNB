@@ -187,7 +187,7 @@ async def _build_ap(payload: dict) -> dict:
         if qty > left + 1e-6:
             raise ValidationError(f"Retur {gl.get('item_name')}: maksimal {left:g} {gl.get('unit') or ''}".strip(),
                                   field="lines")
-        unit_net = float(gl.get("total_cost") or 0) / received if received else float(gl.get("unit_cost") or 0)
+        unit_net = float(gl.get("total_cost") or 0) / received if received else float(gl.get("unit_cost") or 0)  # money-ok: biaya per satuan (tarif ADR-0004) untuk tampilan; nilai retur lewat prorate sen
         if received:   # nilai retur = bagian sebanding nilai terima (tepat nilai baris bila semua diretur)
             ln_net = prorate(legacy_to_cents(gl.get("total_cost")) or 0, repr(qty), repr(received))
         else:

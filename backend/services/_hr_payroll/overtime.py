@@ -16,6 +16,7 @@ from collections import defaultdict
 from datetime import date as _date
 from decimal import Decimal
 
+from core.money import cents_to_float, to_cents
 from services.tax_rules_id import round_rupiah
 
 RISET_TANGGAL = "2026-12-12"
@@ -68,6 +69,8 @@ def overtime_pay(upah_sebulan, requests: list[dict], *, name: str = "") -> dict:
     if requests and upah <= 0:
         warnings.append(f"{name}: upah sebulan 0 — upah lembur tidak bisa dihitung")
     return {"hours": float(sum(by_date.values(), Decimal(0))), "weighted_hours": float(weighted),
-            "hourly_wage": float(round_rupiah(hourly)), "amount": float(round_rupiah(hourly * weighted)),
+            # rupiah penuh (round_rupiah, PP 35/2021) → rupiah lewat sen, tepat
+            "hourly_wage": cents_to_float(to_cents(round_rupiah(hourly))),
+            "amount": cents_to_float(to_cents(round_rupiah(hourly * weighted))),
             "request_ids": [r["id"] for r in requests], "doc_nos": [r.get("doc_no") for r in requests],
             "warnings": warnings}

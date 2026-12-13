@@ -19,7 +19,7 @@ from datetime import datetime, timezone, date, timedelta
 from typing import Optional
 
 from core.db import get_db, serialize
-from core.money import cents_to_float
+from core.money import cents_to_float, read_cents
 from core.enums import ApStatus  # L-40 (E-64): AP jatuh tempo dihitung dari due_date, bukan status
 from core.clock import today_local
 
@@ -150,8 +150,8 @@ async def _build_finance_ap_aging_weekly() -> dict:
     today = today_dt.isoformat()
 
     # AP invoices — group by aging bucket
-    buckets = {"current": 0, "30": 0, "60": 0, "90": 0, "120plus": 0}
-    total_outstanding = 0.0
+    buckets = {"current": 0, "30": 0, "60": 0, "90": 0, "120plus": 0}   # integer sen (ADR-0012)
+    total_outstanding = 0
     overdue_count = 0
 
     # AP subledger — canonical collection is `ap_ledgers` (NOT legacy `ap_invoices`,
@@ -159,10 +159,10 @@ async def _build_finance_ap_aging_weekly() -> dict:
     async for inv in db["ap_ledgers"].find(
         {"status": {"$in": list(ApStatus.OUTSTANDING)}, "deleted_at": None}
     ):
-        remaining = float(inv.get("balance", 0) or 0)
+        remaining = read_cents(inv, "balance")
         if remaining <= 0:
             # Fallback for ledgers that track amount/paid instead of a balance field.
-            remaining = float(inv.get("amount", 0) or 0) - float(inv.get("paid_amount", 0) or 0)
+            remaining = read_cents(inv, "amount") - read_cents(inv, "paid_amount")
         if remaining <= 0:
             continue
         due_date_str = inv.get("due_date") or inv.get("invoice_date")
@@ -186,6 +186,8 @@ async def _build_finance_ap_aging_weekly() -> dict:
             buckets["90"] += remaining
         else:
             buckets["120plus"] += remaining
+    total_outstanding = cents_to_float(total_outstanding)
+    buckets = {k: cents_to_float(v) for k, v in buckets.items()}
 
     text = (
         f"📊 *AP Aging Summary — Minggu {today}*\n\n"

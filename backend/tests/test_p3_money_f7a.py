@@ -428,3 +428,83 @@ def test_f7a_pr_estimate_half_sen():
     assert _tier_for_amount(wf, 999_999.99)["id"] == "a"
     assert _tier_for_amount(wf, 1_000_000)["id"] == "b"
     assert _tier_for_amount(wf, 999_999.995)["id"] == "b"    # sampel dibulatkan ke sen dulu (HALF_UP)
+
+
+def test_f7a_cash_snapshots_dual_written_and_migrated(db, frozen):
+    """`cash_balance_snapshots` (koleksi F7a): produsen (buat rekening, catat saldo, snapshot harian) menulis
+    `balance_sen`/`delta_sen` + tanda versi — `verify` bersih tanpa backfill. Dokumen lama tanpa `_sen` →
+    `migrate_all()` mengisi PERSIS; riwayat saldo & proyeksi kas identik; jalan kedua tidak mengubah apa pun."""
+    from core.money import cents_to_float
+    from services import cash_position_service as cps
+    from services._money.migrate import migrate_all, verify
+    from services._money.spec import MONEY_SPEC
+    from tests import test_p3_money_f3 as f3
+    spec = MONEY_SPEC["cash_balance_snapshots"]
+
+    async def go():
+        ctx = await f3._build(db)
+        await cps.daily_snapshot_all()
+        r = await verify("cash_balance_snapshots", spec)
+        assert r["scanned"] > 0 and (r["unmarked"], r["mismatch"]) == (0, 0), r
+        docs = await db.cash_balance_snapshots.find({}).to_list(None)
+        assert all(isinstance(d["balance_sen"], int) and d["balance"] == cents_to_float(d["balance_sen"])
+                   and isinstance(d["delta_sen"], int) for d in docs)
+        assert any(d["delta_sen"] for d in docs)                       # update_balance: delta = saldo baru − lama
+        hist = await cps.list_history(ctx["acc"]["id"], days=3)
+        proj = await cps.project_position(days=10)
+        for d in docs:
+            await db.cash_balance_snapshots.replace_one(
+                {"_id": d["_id"]}, {k: v for k, v in d.items() if not (k.endswith("_sen") or k == "_money_v")})
+        out = await migrate_all()
+        assert out["cash_balance_snapshots"]["changed"] == len(docs), out["cash_balance_snapshots"]
+        for d in docs:
+            assert await db.cash_balance_snapshots.find_one({"_id": d["_id"]}) == d
+        assert await cps.list_history(ctx["acc"]["id"], days=3) == hist
+        assert await cps.project_position(days=10) == proj
+        assert all(v is None for v in (await migrate_all()).values())   # ONCE: sudah diterapkan
+
+    run(go())
+
+
+def test_f7a_ap_aging_weekly_report_matches_ap_aging(db, frozen):
+    """Laporan terjadwal "AP Aging Weekly" (Σ sisa hutang `ap_ledgers` per bucket dalam sen) = grand total AP aging
+    resmi (`_finance.ap.ap_aging`) — data dibuat lewat produsen F2 asli."""
+    from services import report_schedule_service as rs
+    from services._exec_drilldown.ap_aging import ap_aging_summary
+    from tests import test_p3_money_f2 as f2
+
+    async def go():
+        await f2._build(db)
+        rep = await rs._build_finance_ap_aging_weekly()
+        summ = await ap_aging_summary(as_of="2026-12-13")
+        return rep, summ
+
+    rep, summ = run(go())
+    stats = rep["stats"]
+    assert all(isinstance(v, float) and round(v, 2) == v for v in stats.values())
+    assert round(sum(stats.values()), 2) == summ["grand_total"] > 0
+
+
+def test_f7a_budget_amounts_parsed_and_summed_in_sen(db):
+    """Anggaran (dokumen perencanaan, tersimpan rupiah 2 desimal): teks impor → HALF_UP ke sen; Σ bulan eksak;
+    teks bukan angka / NaN ditolak per baris (dulu `float("nan")` lolos)."""
+    from services._budget._common import budget_sen, norm_rp, parse_rp
+    from services._budget.imports import import_csv
+    assert parse_rp("1,250,000.005") == 1_250_000.01
+    assert parse_rp(1250.5) == 1250.5 and parse_rp(" 7 ") == 7.0
+    for bad in ("", "abc", "nan", "inf"):
+        with pytest.raises(ValueError):
+            parse_rp(bad)
+    assert norm_rp(None) == 0.0 and norm_rp(2.675) == 2.68     # round(2.675, 2) lama = 2.67 (biner)
+    assert budget_sen("1000.5") == 100_050 and budget_sen(None) == 0
+
+    async def go():
+        await db.chart_of_accounts.insert_one({"id": "c-6101", "code": "6101", "name": "Listrik", "type": "expense",
+                                               "deleted_at": None})
+        r = await import_csv('coa_code,amount\n6101,"1,000.555"\n6101,nan\n6101,0.1\n', "2026-12", user_id="u-1")
+        doc = await db.budgets.find_one({"id": r["budget_id"]})
+        return r, [ln["amount"] for ln in doc["lines"]]
+
+    r, amounts = run(go())
+    assert r["imported"] == 2 and len(r["errors"]) == 1 and "nan" in r["errors"][0]
+    assert amounts == [1000.56, 0.1]
