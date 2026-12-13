@@ -1,0 +1,325 @@
+"""P3 / F7b (ADR-0012, docs/money/RENCANA_INTEGER_SEN.md §6 F7): AI, impor, ekspor, digest & analisis turunan → sen.
+
+- Golden: buku kecil dibuat lewat produsen asli (penjualan harian, kas kecil, voucher & pemindahan dana, posisi kas,
+  jurnal manual, rekon bank — builder F3; PO/GR/AP lewat `procurement_service`; detail POS lewat `_money_opt` Impor
+  Cerdas), lalu pembaca F7b (dataset analis AI + ekspor CSV/XLSX, digest pemilik, forecast guard, forecasting, detektor
+  anomali, AI Auditor, AI Finance tutup buku/akrual/rekonsiliasi, laporan Excel pengadaan/penjualan, Owner Digest
+  terjadwal, briefing toko, menu engineering, e-Faktur digunggung/masukan) dibandingkan dengan sidik angka dari kode
+  SEBELUM konversi (angka dibulatkan 2 desimal: hanya drift float sub-sen yang boleh hilang).
+- Dataset AI: field uang = `F(path, "money")` membaca `<path>_sen`, agregat atas sen; penjaga: setiap field dataset
+  yang menunjuk field MONEY_SPEC bertipe "money" (dan sebaliknya).
+- Penulis generik: Impor Cerdas / Data Management / master / impor Excel tidak menulis koleksi MONEY_SPEC tanpa sen.
+- Mesin migrasi: dokumen lama tanpa `*_sen` → `migrate_all()` → pembaca = golden. Tanpa jaringan.
+"""
+import asyncio
+import csv
+import hashlib
+import io
+import json
+import os
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import mongomock_motor
+import pytest
+
+from core import db as core_db
+from tests.test_p2_finance_controls import A, B
+
+FROZEN = datetime(2026, 12, 13, 10, 0, tzinfo=ZoneInfo("Asia/Jakarta"))
+USER = {**A, "permissions": ["*"]}
+
+
+def run(c):
+    return asyncio.run(c)
+
+
+@pytest.fixture()
+def db(monkeypatch):
+    mdb = mongomock_motor.AsyncMongoMockClient()["p3_money_f7b"]
+    monkeypatch.setattr(core_db, "_db", mdb)
+    from core import runtime_config
+    from services import gl_mapping
+    runtime_config.invalidate()
+    gl_mapping.invalidate_cache()
+    return mdb
+
+
+class _Dt(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return FROZEN.astimezone(tz) if tz else FROZEN.replace(tzinfo=None)
+
+    @classmethod
+    def utcnow(cls):
+        return FROZEN.astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
+
+
+class _Date(date):
+    @classmethod
+    def today(cls):
+        return FROZEN.date()
+
+
+_FROZEN_MODULES = (
+    "services.cash_position_service", "services.forecast_guard_service", "services.owner_digest_service",
+    "services.ai_audit.auditor", "services.ai_finance.receipts", "services.ai_finance.recon",
+    "services.ai_finance.reconcile", "services._anomaly.helpers", "services._anomaly.queries",
+    "services.ai_domain.inventory", "services.ai_domain.outlet_hr", "services.sourcing_service",
+    "services.menu_recipe_service", "services.vendor_item_service", "services.vendor_comparison_service",
+    "services.inventory_matrix_service", "services.report_schedule_service", "services.ai_insights_service",
+    "services.ai_vendor_service", "services.reports_excel_inventory_service", "services.reports_excel_procurement_service",
+    "services.reports_excel_sales_service", "services.efaktur_service", "services.ai.agent.datasets",
+)
+
+
+@pytest.fixture()
+def frozen(monkeypatch):
+    """Jam dibekukan untuk semua pembaca yang memakai `datetime.now`/`date.today`/`clock` → sidik stabil di CI."""
+    import importlib
+    from core import clock
+    monkeypatch.setattr(clock, "now_local", lambda: FROZEN.astimezone(clock.TZ))
+    for name in _FROZEN_MODULES:
+        mod = importlib.import_module(name)
+        if getattr(mod, "datetime", None) is datetime:
+            monkeypatch.setattr(mod, "datetime", _Dt)
+        if getattr(mod, "date", None) is date:
+            monkeypatch.setattr(mod, "date", _Date)
+    return FROZEN
+
+
+def _d(days: int) -> str:
+    return (FROZEN.date() - timedelta(days=days)).isoformat()
+
+
+async def _build(db) -> dict:
+    """Builder F3 (penjualan, kas kecil, voucher, transfer dana, posisi kas, JE, rekon bank) + pengadaan + POS."""
+    from tests.test_p3_money_f3 import _build as build_f3
+    from services import menu_recipe_service as mrs, procurement_service as ps
+    from services._money.spec import mark
+    from services.smart_import.service import _money_opt
+    ctx = await build_f3(db)
+    await db.items.insert_one({"id": "i-2", "code": "GLA", "name": "Gula Pasir", "unit_default": "kg", "active": True,
+                               "deleted_at": None})
+    po = await ps.create_po({"vendor_id": "v-1", "outlet_id": "o-1", "expected_delivery_date": _d(9), "lines": [
+        {"item_id": "i-1", "item_name": "Tepung Terigu", "qty": 12.5, "unit": "kg", "unit_cost": 13_333.33,
+         "discount": 1_234.56, "tax_rate": 11},
+        {"item_id": "i-2", "item_name": "Gula Pasir", "qty": 7, "unit": "kg", "unit_cost": 21_999.99}]}, user=A)
+    await ps.send_po(po["id"], user=A)
+    gr1 = await ps.post_gr({"vendor_id": "v-1", "outlet_id": "o-1", "po_id": po["id"], "invoice_no": "INV-7B-1",
+                            "receive_date": _d(5), "lines": [
+                                {"po_line_index": 0, "qty_received": 10, "invoice_unit_cost": 13_400},
+                                {"po_line_index": 1, "qty_received": 7}]}, user=A)
+    gr2 = await ps.post_gr({"vendor_id": "v-2", "outlet_id": "o-2", "invoice_no": "INV-7B-2", "tax_rate": 0.11,
+                            "receive_date": _d(4), "lines": [
+                                {"item_id": "i-1", "item_name": "Tepung Terigu", "qty_received": 3.3, "unit": "kg",
+                                 "unit_cost": 14_100.07}]}, user=A)
+    po2 = await ps.create_po({"vendor_id": "v-2", "outlet_id": "o-1", "expected_delivery_date": _d(20), "lines": [
+        {"item_id": "i-2", "item_name": "Gula Pasir", "qty": 3, "unit": "kg", "unit_cost": 18_765.43}]}, user=A)
+    await ps.send_po(po2["id"], user=A)
+    # detail POS per menu (Impor Cerdas menulis lewat `_money_opt` + tanda versi)
+    m1 = await mrs.create_menu_item({"brand_id": "b-1", "name": "Nasi Goreng", "price": 35_000}, user=A)
+    m2 = await mrs.create_menu_item({"brand_id": "b-1", "name": "Es Teh", "bucket": "beverage"}, user=A)
+    for i, (mid, qty, amount, day) in enumerate([(m1["id"], 3, 105_000.0, 2), (m1["id"], 2, 69_999.99, 3),
+                                                 (m2["id"], 5, 42_500.55, 2), (m2["id"], 1, 8_500.1, 6)]):
+        await db.sales_lines.insert_one({"id": f"sl-{i}", "outlet_id": "o-1", "brand_id": "b-1", "menu_item_id": mid,
+                                         "business_date": _d(day), "qty": qty, "void": False, "deleted_at": None,
+                                         **_money_opt({"price": round(amount / qty, 2), "amount": amount},
+                                                      ("price", "amount")), **mark("sales_lines")})
+    return {**ctx, "po": po["id"], "gr": [gr1["id"], gr2["id"]]}
+
+
+_SKIP_KEYS = {"ms", "duration_ms", "generated_at", "as_of", "ran_at", "rev", "schema_version", "created_at",
+              "updated_at", "id", "_id"}
+
+
+def _numbers(x, out: list) -> list:
+    if isinstance(x, bool) or x is None:
+        return out
+    if isinstance(x, (int, float)):
+        out.append(round(float(x), 2) + 0.0)
+    elif isinstance(x, dict):
+        for k, v in x.items():
+            if k not in _SKIP_KEYS and not str(k).endswith("_sen") and k != "_money_v":
+                _numbers(v, out)
+    elif isinstance(x, (list, tuple)):
+        for v in x:
+            _numbers(v, out)
+    return out
+
+
+def _fingerprint(x) -> str:
+    nums = sorted(_numbers(x, []))
+    return f"{len(nums)}:{round(sum(nums), 2)}:" + hashlib.sha256(json.dumps(nums).encode()).hexdigest()[:16]
+
+
+def _xlsx_numbers(data) -> list:
+    import openpyxl
+    wb = openpyxl.load_workbook(io.BytesIO(data)) if isinstance(data, (bytes, bytearray)) else data
+    return [c.value for ws in wb.worksheets for row in ws.iter_rows() for c in row
+            if isinstance(c.value, (int, float)) and not isinstance(c.value, bool)]
+
+
+def _csv_numbers(data: bytes) -> list:
+    out = []
+    for row in csv.reader(io.StringIO(data.decode("utf-8-sig"))):
+        for cell in row:
+            try:
+                out.append(float(cell))
+            except ValueError:
+                pass
+    return out
+
+
+DATASET_SPECS = {
+    "ds_sales": {"dataset": "sales_daily", "group_by": ["outlet_id"], "metrics": [
+        {"fn": "sum", "field": "grand_total"}, {"fn": "avg", "field": "grand_total"}, {"fn": "count"},
+        {"fn": "min", "field": "service_charge"}, {"fn": "max", "field": "tax_amount"},
+        {"fn": "median", "field": "grand_total"}]},
+    "ds_sales_month": {"dataset": "sales_daily", "group_by": ["date:month"], "metrics": [
+        {"fn": "sum", "field": "grand_total", "as": "omzet"}]},
+    "ds_sales_eq": {"dataset": "sales_daily", "filters": [{"field": "grand_total", "op": "eq", "value": 2_000_000.33}]},
+    "ds_sales_gt": {"dataset": "sales_daily", "filters": [{"field": "grand_total", "op": "gt", "value": 1_000_000.005}],
+                    "metrics": [{"fn": "sum", "field": "grand_total"}]},
+    "ds_payments": {"dataset": "sales_payments", "group_by": ["payment_method_id"], "metrics": [
+        {"fn": "sum", "field": "amount"}, {"fn": "avg", "field": "amount"}]},
+    "ds_channels": {"dataset": "sales_channels", "fields": ["sales_date", "outlet_id", "gross", "discount", "net"]},
+    "ds_journal": {"dataset": "journal_lines", "group_by": ["coa_code"], "metrics": [
+        {"fn": "sum", "field": "dr"}, {"fn": "sum", "field": "cr"}, {"fn": "sum", "field": "net"}]},
+    "ds_journal_raw": {"dataset": "journal_lines", "fields": ["dr", "cr", "net"], "limit": 200},
+    "ds_petty": {"dataset": "petty_cash", "filters": [{"field": "amount", "op": "gte", "value": 100_000}]},
+    "ds_ap": {"dataset": "ap_invoices", "metrics": [{"fn": "sum", "field": "amount"}, {"fn": "sum", "field": "balance"},
+                                                    {"fn": "max", "field": "ppn_amount"}]},
+    "ds_po": {"dataset": "purchase_orders", "group_by": ["vendor_id"], "metrics": [
+        {"fn": "sum", "field": "grand_total"}, {"fn": "sum", "field": "tax_total"}]},
+    "ds_po_lines": {"dataset": "po_lines"},
+    "ds_gr_lines": {"dataset": "gr_lines"},
+    "ds_moves": {"dataset": "inventory_movements", "group_by": ["outlet_id"], "metrics": [
+        {"fn": "sum", "field": "total_cost"}, {"fn": "sum", "field": "qty"}]},
+    "ds_vouchers": {"dataset": "cash_vouchers"},
+    "ds_fund": {"dataset": "fund_transfers"},
+    "ds_lines": {"dataset": "sales_lines", "metrics": [{"fn": "sum", "field": "amount"}, {"fn": "avg", "field": "amount"}]},
+}
+
+
+async def _readers(db, ctx) -> dict:
+    from services import efaktur_service, forecast_guard_service as fg, forecasting_service, owner_digest_service
+    from services import menu_recipe_service, report_schedule_service as rs
+    from services import reports_excel_procurement_service as rxp, reports_excel_sales_service as rxs
+    from services._anomaly import detectors
+    from services.ai.agent import datasets
+    from services.ai_audit import auditor
+    from services.ai_domain import outlet_hr
+    from services.ai_finance import close, recon, reconcile
+    period = FROZEN.strftime("%Y-%m")
+    out: dict = {}
+    for k, spec in DATASET_SPECS.items():
+        out[k] = await datasets.run(USER, spec)
+    res = await datasets.run(USER, DATASET_SPECS["ds_sales"], for_export=True)
+    out["ds_csv"] = _csv_numbers(datasets.to_file(res, "csv", "Penjualan")[0])
+    out["ds_xlsx"] = _xlsx_numbers(datasets.to_file(res, "xlsx", "Penjualan")[0])
+    out["digest"] = await owner_digest_service.build_digest_payload(None)
+    out["fg_exp"] = await fg.check_expense(amount=7_654_321.55, outlet_id="o-1")
+    out["fg_rev"] = await fg.check_expense(amount=1_234_567.89, kind="revenue")
+    await fg.log_verdict(verdict={**out["fg_exp"], "severity": "mild"}, source_type="petty_cash", source_id="pc-1",
+                         user_id=A["id"])
+    await fg.log_verdict(verdict={**out["fg_rev"], "severity": "severe"}, source_type="journal_entry",
+                         source_id="je-1", user_id=A["id"])
+    out["fg_activity"] = await fg.activity_summary(days=7)
+    out["forecast_sales"] = await forecasting_service.forecast_series(target="sales", months=3)
+    out["forecast_exp"] = await forecasting_service.forecast_series(target="expense", months=3)
+    out["anom_sales"] = await detectors.detect_sales_deviation(outlet_id="o-1", sales_date=_d(0), amount=9_999_999.99)
+    out["anom_ap"] = await detectors.detect_ap_cash_spike(period=period)
+    out["auditor"] = await auditor.run(days=60, user_id=A["id"])
+    out["anomaly_events"] = await db.anomaly_events.find({}, {"_id": 0}).sort([("type", 1), ("title", 1)]).to_list(500)
+    out["close"] = await close.checklist(period, USER)
+    out["accrual"] = await close.accrual_proposals(period, USER)
+    out["rec_vendor"] = await reconcile.vendor_statement(USER, vendor_id="v-1", closing_balance=150_000.0, rows=[
+        {"tanggal": _d(5), "no_dokumen": "INV-7B-1", "nominal": 999_999.99},
+        {"tanggal": _d(3), "no_dokumen": "PAY-1", "jenis": "payment", "nominal": 10_000}])
+    out["rec_3way"] = await reconcile.three_way(USER, days=60)
+    out["rec_inv"] = await reconcile.inventory_vs_gl(USER)
+    out["rec_petty"] = await reconcile.petty_cash(USER)
+    out["rec_transfer"] = await reconcile.transfers(USER)
+    out["rec_noncash"] = await reconcile.non_cash(USER, rows=[
+        {"tanggal": _d(1), "kotor": 655_246.5, "mdr": 4_586.73}, {"tanggal": _d(8), "kotor": 1_990_000.01,
+                                                                  "mdr": 39_800.0, "bersih": 1_950_200.01}])
+    out["recon_ai"] = await recon.analyze(ctx["session"]["id"], USER, use_ai=False)
+    out["sched_ap"] = await rs._build_finance_ap_aging_weekly()
+    out["sched_daily"] = await rs._build_owner_daily_digest()
+    out["x_po"] = _xlsx_numbers(await rxp.generate_po_summary_excel(date_from=_d(40), date_to=_d(0)))
+    out["x_gr"] = _xlsx_numbers(await rxp.generate_gr_summary_excel(date_from=_d(40), date_to=_d(0)))
+    out["x_vendor"] = _xlsx_numbers(await rxp.generate_vendor_performance_excel(date_from=_d(40), date_to=_d(0)))
+    out["x_sales_rows"] = await rxs.daily_sales_rows(date_from=_d(40), date_to=_d(0))
+    out["x_sales"] = _xlsx_numbers(await rxs.generate_daily_sales_excel(date_from=_d(40), date_to=_d(0)))
+    out["briefing"] = await outlet_hr.outlet_briefing(USER, outlet_id="o-1", on=_d(1))
+    out["labor"] = await outlet_hr.labor_cost(USER, period=period)
+    out["menu_eng"] = await menu_recipe_service.menu_engineering(end=_d(1))
+    out["efaktur_in"] = await efaktur_service.build_masukan_dataset(period)
+    return out
+
+
+# diambil dari kode SEBELUM konversi (p3-f4 e4c5dfe, jam beku) dengan P3_GOLDEN_PRINT=1
+GOLDEN = {
+ "accrual": "1:0.0:37aed087d1cfac1a",
+ "anom_ap": "1:7586502.77:3c0f1381c1c927d9",
+ "anom_sales": "3:11485085.27:770187b784d5727a",
+ "anomaly_events": "1:250000.4:c993315c6712ef89",
+ "auditor": "3:4.0:9e6e9d7c3a787984",
+ "briefing": "11:5546947.3:3a81611e5f66516f",
+ "close": "15:10024929.16:779821342502cfe2",
+ "digest": "12:23411432.74:9fb3df55883886f9",
+ "ds_ap": "5:719664.34:f5be423ed8ee46b7",
+ "ds_channels": "20:14019419.32:20a6044984a6f7fd",
+ "ds_csv": "12:11518601.43:aab54a7ac76f2faf",
+ "ds_fund": "4:5006502.5:68666f377806b3fc",
+ "ds_gr_lines": "14:49479.19:ff87b93d52833bba",
+ "ds_journal": "50:29988635.62:16f32996bede6f32",
+ "ds_journal_raw": "122:29988683.62:2fd4f6e420255152",
+ "ds_lines": "4:282502.8:84dc36837d42d235",
+ "ds_moves": "6:332900.11:3868fe478cb74d69",
+ "ds_payments": "8:10738647.86:5c17fdc373172b4b",
+ "ds_petty": "4:2125004.65:0d515851af96762f",
+ "ds_po": "6:412127.35:69cdd57e18d1a449",
+ "ds_po_lines": "11:448053.07:9163923878b22736",
+ "ds_sales": "14:11518605.43:8be94fa9c5bb3d7c",
+ "ds_sales_eq": "6:2000009.33:42de409466138d7b",
+ "ds_sales_gt": "3:6255248.88:21b65646f1626a67",
+ "ds_sales_month": "4:7178707.66:b2175036e29b7e2e",
+ "ds_vouchers": "3:150002.75:4a113317bf6d0901",
+ "ds_xlsx": "12:11518601.43:aab54a7ac76f2faf",
+ "efaktur_in": "4:352552.16:933af5a76376482b",
+ "fg_activity": "19:26669821.12:c2515d0c8208a0ef",
+ "fg_exp": "6:16155561.76:375475da76966d64",
+ "fg_rev": "6:28073545.81:8399b7d6acae87c6",
+ "forecast_exp": "231:40828391.21:92ba54c0223a614d",
+ "forecast_sales": "231:277569048.43:eea5a000daed6e0d",
+ "labor": "12:11110524.0:6cc977ed2a20443c",
+ "menu_eng": "11:269651.0:aa501473a4536512",
+ "rec_3way": "12:1099039.14:a7b36312a8ef917a",
+ "rec_inv": "15:1331509.24:7bb0b29071eca527",
+ "rec_noncash": "21:13226242.93:2e67f24c5e76a37c",
+ "rec_petty": "7:3640001.16:5d5fc3c5e8b1b1ac",
+ "rec_transfer": "3:0.0:f73279a4a86d135a",
+ "rec_vendor": "13:2300005.98:5017664a78eeef1b",
+ "recon_ai": "13:2750107.25:fbfc0a7638961041",
+ "sched_ap": "5:352552.16:e2a3443afb8a9331",
+ "sched_daily": "5:2755250.5:48838a7f04eae4ac",
+ "x_gr": "11:1410211.64:2f8d142a25cf3e27",
+ "x_po": "5:787854.64:fce67c8a0722080d",
+ "x_sales": "12:14110563.76:a2365590f912b526",
+ "x_sales_rows": "10:7055281.88:2a711582388ab2a3",
+ "x_vendor": "9:787859.64:70f6f2e0ee1eb40d"
+}
+
+
+def test_f7b_golden_readers_identical_after_conversion(db, frozen):
+    """§6 F7b: pembaca AI/analisis/ekspor kini atas `*_sen` → angka rupiah identik dengan kode lama."""
+    async def go():
+        ctx = await _build(db)
+        return {k: _fingerprint(v) for k, v in (await _readers(db, ctx)).items()}
+
+    got = run(go())
+    if os.environ.get("P3_GOLDEN_PRINT"):
+        print("GOLDEN = " + json.dumps(got, indent=1, sort_keys=True))
+    assert got == GOLDEN
