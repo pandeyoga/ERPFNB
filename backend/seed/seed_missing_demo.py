@@ -3,10 +3,12 @@ seed_missing_demo.py — Seed 5 koleksi yang masih kosong setelah seed utama
 ==========================================================================
 Koleksi yang di-seed:
   - purchase_requests  (PR-XXXX dari number_series)
-  - ap_ledgers         (AP invoices dari GRs yang ada)
-  - payroll_cycles     (PAY-XXXX dari number_series)
   - leave_requests     (cuti karyawan)
   - anomaly_events     (event deteksi anomali)
+
+L-53 / B-18 (audit data 2026-12-12): `ap_ledgers` & `payroll_cycles` tidak lagi ditulis langsung di sini (dulu AP tanpa
+jurnal → ditambal `backfill_ap_opening`, payroll "posted" tanpa JE). Keduanya kini dibuat lewat produsen asli
+(`post_gr`, `create/approve/post_payroll`) di `seed/seed_ledger_demo.py`. PR tidak lagi berstatus `converted` tanpa PO.
 
 GUARDRAILS yang diikuti:
   - RC-1: Gunakan nama koleksi kanonik (payroll_cycles bukan payroll_runs, ap_ledgers bukan ap_invoices)
@@ -61,18 +63,14 @@ def pr_no(i: int) -> str:
     return f"PR-SEED-{i:04d}"
 
 
-def pay_no(i: int) -> str:
-    return f"PAY-SEED-{i:04d}"
-
-
 def lv_no(emp_code: str, i: int) -> str:
     return f"LV-{emp_code}-{i:04d}"
 
 
 async def seed_purchase_requests(db, outlets, vendors, items, admin_id: str) -> int:
     """Seed purchase_requests — 3-4 per outlet, berbagai status."""
-    print("\n[1/5] Seeding purchase_requests…")
-    statuses = ["submitted", "submitted", "approved", "approved", "rejected", "converted"]
+    print("\n[1/3] Seeding purchase_requests…")
+    statuses = ["submitted", "submitted", "approved", "approved", "rejected"]   # L-53: tanpa "converted" tanpa PO
     count = 0
     pr_docs = []
 
@@ -127,209 +125,9 @@ async def seed_purchase_requests(db, outlets, vendors, items, admin_id: str) -> 
     return count
 
 
-async def seed_ap_ledgers(db, vendors, outlets, admin_id: str) -> int:
-    """Seed ap_ledgers — AP invoices dari GR yang ada atau manual."""
-    print("\n[2/5] Seeding ap_ledgers…")
-
-    # Cek apakah sudah ada dari GR receipts
-    existing = await db.ap_ledgers.count_documents({"deleted_at": None})
-    if existing > 0:
-        print(f"  ✓ Sudah ada {existing} AP ledger entries dari GR. Menambahkan beberapa extra.")
-
-    # Tambahkan AP invoices ekstra (langsung tanpa GR — mis. recurring expenses)
-    ap_docs = []
-    statuses = ["open", "open", "open", "partial", "paid", "overdue"]
-    descriptions = [
-        "Tagihan sewa dapur/tempat", "Langganan POS system", "Jasa laundry linen",
-        "Listrik & utilitas", "Jasa keamanan bulanan", "Biaya konsultan",
-        "Tagihan pemasaran digital", "Kontrak pemeliharaan AC",
-    ]
-    PPN_RATE = 0.11
-    PPH23_RATE = 0.02
-    SERVICE_TYPE_MAP = {
-        "Tagihan sewa dapur/tempat": "sewa",
-        "Langganan POS system": "jasa_lain",
-        "Jasa laundry linen": "jasa_lain",
-        "Listrik & utilitas": "jasa_lain",
-        "Jasa keamanan bulanan": "jasa_lain",
-        "Biaya konsultan": "jasa_konsultan",
-        "Tagihan pemasaran digital": "jasa_manajemen",
-        "Kontrak pemeliharaan AC": "jasa_lain",
-    }
-    count = 0
-
-    for i, vendor in enumerate(vendors):
-        for j in range(3):
-            idx = i * 3 + j
-            day = random.randint(1, 60)
-            inv_date = date_str(day)
-            due_date = date_str(day - 30)  # 30 hari payment terms
-            amount = round(random.randint(500_000, 15_000_000), 2)
-            status = random.choice(statuses)
-            balance = 0 if status == "paid" else (amount // 2 if status == "partial" else amount)
-            outlet = random.choice(outlets)
-            desc = random.choice(descriptions)
-            service_type = SERVICE_TYPE_MAP.get(desc, "jasa_lain")
-            period = inv_date[:7]
-
-            # Hitung PPN masukan (11%) dan PPh23 (2%)
-            subtotal = round(amount / (1 + PPN_RATE), 2)
-            ppn_amount = round(amount - subtotal, 2)
-            dpp = subtotal
-            pph23_amount = round(dpp * PPH23_RATE, 2)
-            bukti_seq = idx + 1
-            pph23_bukti_no = f"BP-{period.replace('-', '')}-{str(bukti_seq).zfill(4)}"
-
-            ap_docs.append(base_doc({
-                "vendor_id": vendor["id"],
-                "gr_id": None,  # standalone AP (not from GR)
-                "outlet_id": outlet["id"],
-                "invoice_no": f"INV-{vendor.get('code', 'V')[:3]}-{idx + 1:04d}",
-                "invoice_date": inv_date,
-                "due_date": due_date,
-                "amount": amount,
-                "subtotal": subtotal,
-                "ppn_amount": ppn_amount,
-                "dpp": dpp,
-                "pph23_amount": pph23_amount,
-                "pph23_rate": PPH23_RATE,
-                "pph23_bukti_no": pph23_bukti_no,
-                "service_type": service_type,
-                "period": period,
-                "balance": round(balance, 2),
-                "currency": "IDR",
-                "status": status,
-                "payments": [] if status != "paid" else [{
-                    "date": date_str(day - 25),
-                    "amount": amount,
-                    "method": "transfer",
-                    "ref": f"TRF-{idx:04d}",
-                }],
-                "description": desc,
-                "posted_at": inv_date + "T10:00:00+00:00",
-                "created_by": admin_id,
-                "tax_note": f"PPh23 {PPH23_RATE*100:.0f}% dipotong pemberi kerja",
-            }))
-            count += 1
-
-    inserted = 0
-    for d in ap_docs:
-        result = await db.ap_ledgers.update_one(
-            {"invoice_no": d["invoice_no"]},
-            {"$setOnInsert": d},
-            upsert=True,
-        )
-        if result.upserted_id:
-            inserted += 1
-
-    total = await db.ap_ledgers.count_documents({"deleted_at": None})
-    print(f"  ✓ {inserted} AP ledger entries baru ditambahkan. Total sekarang: {total}")
-    return total
-
-
-async def seed_payroll_cycles(db, outlets, employees, admin_id: str) -> int:
-    """Seed payroll_cycles — 1 cycle per outlet per 3 bulan terakhir."""
-    print("\n[3/5] Seeding payroll_cycles…")
-
-    periods = []
-    for m in range(3):  # 3 bulan terakhir
-        d = TODAY.replace(day=1) - timedelta(days=m * 30)
-        periods.append(d.strftime("%Y-%m"))
-    periods.reverse()  # Kronologis
-
-    count = 0
-    pay_docs = []
-
-    # Group employees by outlet
-    emp_by_outlet: dict[str, list] = {}
-    for e in employees:
-        oid = e.get("outlet_id") or (outlets[0]["id"] if outlets else None)
-        if oid:
-            emp_by_outlet.setdefault(oid, []).append(e)
-
-    i = 0
-    for period in periods:
-        for outlet in outlets:
-            oid = outlet["id"]
-            outlet_emps = emp_by_outlet.get(oid, employees[:5])
-
-            employees_lines = []
-            total_gross = 0.0
-            total_take_home = 0.0
-
-            for emp in outlet_emps[:8]:  # Max 8 per outlet per cycle
-                gross = float(emp.get("base_salary") or random.randint(3_500_000, 12_000_000))
-                bpjs_emp = round(gross * 0.01, 2)
-                bpjs_er = round(gross * 0.02, 2)
-                pph21 = round(max(0, (gross - 5_400_000) * 0.05), 2)
-                deduction = bpjs_emp + pph21
-                take_home = gross - deduction
-
-                employees_lines.append({
-                    "employee_id": emp["id"],
-                    "employee_name": emp.get("full_name") or emp.get("name", "Karyawan"),
-                    "name": emp.get("full_name") or emp.get("name", "Karyawan"),
-                    "basic": round(gross, 2), "allowances_total": 0, "gross": round(gross, 2),
-                    "position": emp.get("position", "Staff"),
-                    "gross_salary": round(gross, 2),
-                    "bpjs_employee": bpjs_emp,
-                    "bpjs_employer": bpjs_er,
-                    "pph21": pph21,
-                    "allowances": 0,
-                    "deductions": round(deduction, 2),
-                    "take_home": round(take_home, 2),
-                    "sc_share": 0,
-                    "incentive_share": 0,
-                    "advance_repayment": 0,
-                })
-                total_gross += gross
-                total_take_home += take_home
-
-            status = "posted" if period < PERIOD_NOW else "approved"
-            pay_docs.append(base_doc({
-                "doc_no": pay_no(i + 1),
-                "period": period,
-                "outlet_id": oid,
-                "payroll_date": f"{period}-25",
-                "employees": employees_lines,
-                "total_gross": round(total_gross, 2),
-                "total_deductions": round(total_gross - total_take_home, 2),
-                "total_allowances": 0,
-                "total_bpjs_employee": round(sum(e["bpjs_employee"] for e in employees_lines), 2),
-                "total_bpjs_employer": round(sum(e["bpjs_employer"] for e in employees_lines), 2),
-                "total_pph21": round(sum(e["pph21"] for e in employees_lines), 2),
-                "total_advance_repayment": 0,
-                "total_take_home": round(total_take_home, 2),
-                "pph21_enabled": True,
-                "status": status,
-                "approved_at": now_iso() if status in ("approved", "posted") else None,
-                "approved_by": admin_id if status in ("approved", "posted") else None,
-                "posted_at": now_iso() if status == "posted" else None,
-                "posted_by": admin_id if status == "posted" else None,
-                "journal_entry_id": None,
-                "notes": f"Payroll {period} — {outlet.get('name', 'Outlet')}",
-                "created_by": admin_id,
-            }))
-            count += 1
-            i += 1
-
-    inserted = 0
-    for d in pay_docs:
-        result = await db.payroll_cycles.update_one(
-            {"doc_no": d["doc_no"]},
-            {"$setOnInsert": d},
-            upsert=True,
-        )
-        if result.upserted_id:
-            inserted += 1
-
-    print(f"  ✓ {count} payroll cycles dibuat ({inserted} baru)")
-    return count
-
-
 async def seed_leave_requests(db, employees, outlets, admin_id: str) -> int:
     """Seed leave_requests — 2-4 per karyawan, berbagai status dan tipe."""
-    print("\n[4/5] Seeding leave_requests…")
+    print("\n[2/3] Seeding leave_requests…")
 
     leave_types = ["annual", "sick", "personal", "emergency"]
     statuses = ["submitted", "submitted", "approved", "approved", "rejected"]
@@ -394,7 +192,7 @@ async def seed_leave_requests(db, employees, outlets, admin_id: str) -> int:
 
 async def seed_anomaly_events(db, outlets, vendors, admin_id: str) -> int:
     """Seed anomaly_events — berbagai tipe anomali realistis."""
-    print("\n[5/5] Seeding anomaly_events…")
+    print("\n[3/3] Seeding anomaly_events…")
 
     anomaly_templates = [
         # sales_deviation
@@ -522,13 +320,11 @@ async def sync_number_series(db) -> None:
     """RC-5: Pastikan number_series SSOT tidak bentrok dengan dokumen yang di-seed."""
     print("\n[RC-5 GUARD] Sinkronisasi number_series SSOT…")
     pr_count = await db.purchase_requests.count_documents({"doc_no": {"$regex": "^PR-SEED"}})
-    pay_count = await db.payroll_cycles.count_documents({"doc_no": {"$regex": "^PAY-SEED"}})
 
     # Nomor seed menggunakan prefix "SEED" sehingga tidak bentrok dengan generated numbers
     # Namun kita tetap ensure current_value >= N untuk safety
     series_updates = [
         ("PR", max(pr_count, 10)),
-        ("PAY", max(pay_count, 5)),
     ]
     for code, min_val in series_updates:
         await db.number_series.update_one(
@@ -560,8 +356,6 @@ async def main():
 
     # Seed semua koleksi yang masih kosong
     pr_count = await seed_purchase_requests(db, outlets, vendors, items, admin_id)
-    ap_count = await seed_ap_ledgers(db, vendors, outlets, admin_id)
-    pay_count = await seed_payroll_cycles(db, outlets, employees, admin_id)
     lv_count = await seed_leave_requests(db, employees, outlets, admin_id)
     an_count = await seed_anomaly_events(db, outlets, vendors, admin_id)
 
@@ -573,8 +367,6 @@ async def main():
     print("SEED SELESAI")
     print("=" * 60)
     print(f"  purchase_requests : {pr_count}")
-    print(f"  ap_ledgers        : {ap_count} (total termasuk dari GR)")
-    print(f"  payroll_cycles    : {pay_count}")
     print(f"  leave_requests    : {lv_count}")
     print(f"  anomaly_events    : {an_count}")
     print()
