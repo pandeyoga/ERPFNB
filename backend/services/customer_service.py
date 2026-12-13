@@ -10,6 +10,7 @@ import re
 import uuid
 
 from utils.codes import insert_with_unique_code, secure_code
+from services._money.spec import mark
 
 REFERRAL_CODE_LEN = 8
 
@@ -70,6 +71,7 @@ async def create_customer(db: AsyncIOMotorDatabase, customer_data: CustomerCreat
         "created_at": now,
         "updated_at": now,
         "deleted_at": None,
+        **mark("customers"),   # P3/F6 (ADR-0012): koleksi sen — dokumen baru langsung bertanda (tanpa total belanja)
     }
     
     try:
@@ -240,6 +242,7 @@ async def create_customer_from_phone(
         "created_at": now,
         "updated_at": now,
         "deleted_at": None,
+        **mark("customers"),   # P3/F6 (ADR-0012): koleksi sen — dokumen baru langsung bertanda (tanpa total belanja)
     }
 
     try:
@@ -272,6 +275,7 @@ async def update_customer(db: AsyncIOMotorDatabase, customer_id: str, update_dat
     update_dict["updated_at"] = datetime.now(timezone.utc)
 
     try:
+        # money-ok: CustomerUpdate hanya nama/HP/tanggal lahir/gender — tanpa field uang
         await db.customers.update_one(
             {"id": customer_id},
             {"$set": update_dict}
@@ -399,5 +403,6 @@ async def anonymize_customer(db: AsyncIOMotorDatabase, customer_id: str, *, eras
     set_fields = {f: None for f in CUSTOMER_PII_FIELDS}
     set_fields.update({"full_name": ERASED_NAME, "email": erased_email(customer_id), "is_active": False,
                        "erased_at": now, "erased_by": erased_by, "updated_at": now, "deleted_at": now})
+    # money-ok: anonimisasi PII (CUSTOMER_PII_FIELDS + nama/email/status) — tanpa field uang
     res = await db.customers.update_one({"id": customer_id, "erased_at": None}, {"$set": set_fields})
     return {"fields": list(CUSTOMER_PII_FIELDS)} if res.modified_count else None

@@ -1,4 +1,8 @@
-"""PR hook — check budget compliance before PR creation."""
+"""PR hook — check budget compliance before PR creation.
+
+P3/F6 (ADR-0012): anggaran dibaca dalam sen (`read_cents`) lalu dicerminkan ke rupiah; total PR & realisasi (data PR milik
+pengadaan) tetap rupiah, jadi perbandingan dan keluaran tidak berubah."""
+from core.money import cents_to_float, read_cents
 from services._outlet_budget._common import get_db, serialize, BUCKETS, _today
 from services._outlet_budget.actuals import compute_actuals
 from services._outlet_budget.lookup import find_active_budget
@@ -78,7 +82,7 @@ async def check_pr_against_budget(pr_payload: dict) -> dict:
 
     if mode == "combined":
         # Single pool — total of all KDO+FDO+BDO actuals against combined_budget
-        pool_budget = float(budget.get("combined_budget", 0) or 0)
+        pool_budget = cents_to_float(read_cents(budget, "combined_budget"))
         pool_used = float(actuals.get("combined", actuals.get("total", 0)) or 0)
         remaining = pool_budget - pool_used
 
@@ -120,7 +124,7 @@ async def check_pr_against_budget(pr_payload: dict) -> dict:
         }
 
     # per_bucket (default) — check the specific source bucket
-    bucket_budget = float(budget.get(f"{source}_budget", 0) or 0)
+    bucket_budget = cents_to_float(read_cents(budget, f"{source}_budget"))
     bucket_used = float(actuals.get(source, 0) or 0)
     remaining = bucket_budget - bucket_used
 

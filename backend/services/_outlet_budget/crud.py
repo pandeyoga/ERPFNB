@@ -2,10 +2,20 @@
 import uuid
 from typing import Optional
 
+from core.money import HALF_UP, MoneyError, dual, sum_cents, to_cents
+from services._money.spec import mark
 from services._outlet_budget._common import (
     _now, audit_log, get_db, serialize, NotFoundError, ValidationError,
 )
 from services._outlet_budget.actuals import compute_actuals, compute_pace
+
+
+def _budget_sen(payload: dict, field: str) -> int:
+    """Nominal budget dari payload (rupiah) → integer sen, HALF_UP sekali (P3/F6, ADR-0012)."""
+    try:
+        return to_cents(payload.get(field, 0) or 0, rounding=HALF_UP)
+    except (MoneyError, TypeError):
+        raise ValidationError(f"{field} harus berupa angka", field=field) from None
 
 
 async def set_budget(payload: dict, *, user: dict) -> dict:
@@ -31,20 +41,17 @@ async def set_budget(payload: dict, *, user: dict) -> dict:
         if ol:
             brand_id = ol.get("brand_id")
 
-    kdo = float(payload.get("kdo_budget", 0) or 0)
-    fdo = float(payload.get("fdo_budget", 0) or 0)
-    bdo = float(payload.get("bdo_budget", 0) or 0)
-    combined = float(payload.get("combined_budget", 0) or 0)
+    kdo, fdo, bdo, combined = (_budget_sen(payload, f"{b}_budget") for b in ("kdo", "fdo", "bdo", "combined"))
 
     # Normalize totals based on mode:
     # - In combined mode, the per-bucket values are reset to 0 (single pool only).
     # - In per_bucket mode, combined_budget is reset to 0.
     if budget_mode == "combined":
-        kdo = fdo = bdo = 0.0
+        kdo = fdo = bdo = 0
         total = combined
     else:
-        combined = 0.0
-        total = kdo + fdo + bdo
+        combined = 0
+        total = sum_cents((kdo, fdo, bdo))      # Σ sen persis (dulu Σ float)
 
     existing = await db.outlet_budgets.find_one({
         "outlet_id": outlet_id,
@@ -57,11 +64,12 @@ async def set_budget(payload: dict, *, user: dict) -> dict:
             {"id": existing["id"]},
             {"$set": {
                 "budget_mode": budget_mode,
-                "kdo_budget": kdo,
-                "fdo_budget": fdo,
-                "bdo_budget": bdo,
-                "combined_budget": combined,
-                "total_budget": total,
+                **dual("kdo_budget", kdo),
+                **dual("fdo_budget", fdo),
+                **dual("bdo_budget", bdo),
+                **dual("combined_budget", combined),
+                **dual("total_budget", total),
+                **mark("outlet_budgets"),
                 "alert_threshold_pct": float(payload.get("alert_threshold_pct", 80.0)),
                 "notes": payload.get("notes"),
                 "brand_id": brand_id,
@@ -85,11 +93,12 @@ async def set_budget(payload: dict, *, user: dict) -> dict:
         "period_start": payload["period_start"],
         "period_end": payload["period_end"],
         "budget_mode": budget_mode,
-        "kdo_budget": kdo,
-        "fdo_budget": fdo,
-        "bdo_budget": bdo,
-        "combined_budget": combined,
-        "total_budget": total,
+        **dual("kdo_budget", kdo),
+        **dual("fdo_budget", fdo),
+        **dual("bdo_budget", bdo),
+        **dual("combined_budget", combined),
+        **dual("total_budget", total),
+        **mark("outlet_budgets"),
         "alert_threshold_pct": float(payload.get("alert_threshold_pct", 80.0)),
         "notes": payload.get("notes"),
         "set_by": user["id"],

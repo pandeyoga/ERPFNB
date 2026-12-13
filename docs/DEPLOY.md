@@ -417,6 +417,18 @@ rupiah. API & layar tetap rupiah; laporan GL menjumlahkan sen sehingga selisih p
    akun kredit perolehan langsung mendapat JE perolehan dalam transaksi yang sama. Penyusutan garis lurus dibagi rata
    dalam sen (Σ penyusutan = biaya − residu persis, tanpa koreksi bulan terakhir).
 
+## 4i. Update P3 — uang integer sen F6: reservasi, voucher, loyalty, budget toko (Desember 2026)
+
+Langkah sama dengan §4h (backup BSON, `migrate --check`, boot gagal-tertutup, `MONEY_SEN_REPAIR=1` setelah rollback).
+Koleksi baru yang dimigrasi saat boot: `money_sen.{reservations, vouchers, customers, loyalty_transactions, foc_entries,
+lb_fund_ledger, outlet_budgets, budget_increase_requests}`. Poin loyalty bukan uang (tidak diubah).
+
+- **DP reservasi** — jurnal terima/kembalikan/hangus DP memakai nominal DP tersimpan persis (sen). Nominal pelunasan
+  dibandingkan persis per sen (dulu toleransi float 0,005).
+- **Voucher** — nominal redeem ≤ nilai voucher dicek persis per sen secara atomik saat klaim.
+- **Tambahan budget toko** — persetujuan yang bersamaan semuanya masuk persis (`$inc` sen atomik). Dokumen yang belum
+  termigrasi ditolak (404/409), tidak dianggap 0 — artinya migrasi boot harus sukses dulu.
+
 ## 5. Backup
 
 `install.sh` memasang backup harian `fnb-erp-backup` (cron 02:30, log `/var/log/fnb-erp-backup.log`) ke

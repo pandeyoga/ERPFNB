@@ -19,6 +19,8 @@ sys.path.insert(0, str(ROOT_DIR))
 load_dotenv(ROOT_DIR / ".env")
 
 from core.db import init_db, get_db, close_db  # noqa: E402
+from core.money import HALF_UP, dual, to_cents  # noqa: E402
+from services._money.spec import mark  # noqa: E402
 from models.outlet_budget import (  # noqa: E402
     iso_week_key, month_key, week_range, month_range,
 )
@@ -108,10 +110,14 @@ async def seed():
                 "period_key": pkey,
                 "period_start": pstart.strftime("%Y-%m-%d"),
                 "period_end": pend.strftime("%Y-%m-%d"),
-                "kdo_budget": float(k),
-                "fdo_budget": float(f),
-                "bdo_budget": float(b),
-                "total_budget": float(k + f + b),
+                # P3/F6 (ADR-0012): tulis ganda sen + cermin rupiah, dokumen bertanda
+                **dual("kdo_budget", to_cents(k, rounding=HALF_UP)),
+                **dual("fdo_budget", to_cents(f, rounding=HALF_UP)),
+                **dual("bdo_budget", to_cents(b, rounding=HALF_UP)),
+                **dual("combined_budget", 0),
+                **dual("total_budget", to_cents(k, rounding=HALF_UP) + to_cents(f, rounding=HALF_UP)
+                       + to_cents(b, rounding=HALF_UP)),
+                **mark("outlet_budgets"),
                 "alert_threshold_pct": 80.0,
                 "notes": note,
                 "set_by": exec_id,
@@ -137,20 +143,20 @@ async def seed():
                     "id": str(uuid.uuid4()),
                     "outlet_id": ol0["id"], "brand_id": ol0.get("brand_id"),
                     "budget_id": m_doc["id"], "bucket": "kdo",
-                    "requested_amount": 5_000_000.0,
+                    **dual("requested_amount", 500_000_000),
                     "reason": "Promo musiman, demand sayur dan daging meningkat 25% — perlu tambahan untuk procurement bahan dapur.",
-                    "related_pr_id": None, "related_pr_amount": None,
+                    "related_pr_id": None, "related_pr_amount": None, "related_pr_amount_sen": None,
                     "status": "pending",
                     "requested_by": exec_id,
                     "requested_at": _now(),
                     "decided_by": None, "decided_at": None,
-                    "decision_note": None, "approved_amount": None,
+                    "decision_note": None, "approved_amount": None, "approved_amount_sen": None,
                     "created_at": _now(), "updated_at": _now(),
                     "deleted_at": None,
+                    **mark("budget_increase_requests"),
                 },
             ]
-            for r in sample_requests:
-                await db.budget_increase_requests.insert_one(r)
+            await db.budget_increase_requests.insert_many(sample_requests)
             print(f"✅ Seeded {len(sample_requests)} sample increase request(s).")
 
     total = await db.outlet_budgets.count_documents({"deleted_at": None})

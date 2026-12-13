@@ -33,13 +33,12 @@ async def hr_dashboard(*, outlet_ids: list[str] | None = None) -> dict:
             # No schedule yet (e.g. awaiting approval) → full principal is outstanding.
             outstanding += float(a.get("principal", 0) or 0)
     sc_pending = await db.service_charge_periods.count_documents({**sc, "deleted_at": None, "period": period, "status": {"$in": ["calculated", "approved"]}})
-    issued_unredeemed = await db.vouchers.count_documents({**sc, "deleted_at": None, "status": "issued"})
-    voucher_liab_cursor = db.vouchers.aggregate([{"$match": {**sc, "deleted_at": None, "status": "issued"}}, {"$group": {"_id": None, "total": {"$sum": "$value"}}}])
-    res = await voucher_liab_cursor.to_list(1)
-    voucher_liability = float(res[0]["total"]) if res else 0.0
-    cursor = db.lb_fund_ledger.aggregate([{"$match": {**sc, "deleted_at": None}}, {"$group": {"_id": None, "balance": {"$sum": {"$cond": [{"$eq": ["$direction", "in"]}, "$amount", {"$multiply": ["$amount", -1]}]}}}}])
-    res2 = await cursor.to_list(1)
-    lb_balance = float(res2[0]["balance"]) if res2 else 0.0
+    # P3/F6: voucher & LB Fund dibaca lewat modul pemiliknya (services/_hr/, Σ integer sen) — satu angka, satu fungsi
+    from services._hr.lb_fund import lb_fund_balance
+    from services._hr.voucher import issued_voucher_summary
+    vouchers = await issued_voucher_summary(outlet_ids=outlet_ids)
+    issued_unredeemed, voucher_liability = vouchers["count"], vouchers["liability"]
+    lb_balance = await lb_fund_balance(outlet_ids=outlet_ids)
     inc_pending = await db.incentive_runs.count_documents({**sc, "deleted_at": None, "period": period, "status": {"$in": ["calculated", "approved"]}})
     return {
         "period": period, "active_employees": active_emp, "open_advances": open_advances,

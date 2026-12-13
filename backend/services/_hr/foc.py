@@ -10,7 +10,9 @@ from core.db import get_db, serialize
 from core.exceptions import (
     ValidationError,
 )
+from core.money import HALF_UP, MoneyError, cents_to_float, dual, sum_cents, to_cents
 from services import journal_service
+from services._money.spec import mark
 from services.hr_constants import _now, _today
 from utils.number_series import next_doc_no
 from services._hr.lb_fund import _lb_ledger_add
@@ -48,11 +50,14 @@ async def create_foc(payload: dict, *, user: dict) -> dict:
     foc_type = (payload.get("foc_type") or "").lower()
     if foc_type not in ("staff_meal", "marketing", "customer_comp", "other"):
         raise ValidationError("foc_type harus staff_meal/marketing/customer_comp/other")
-    amount = float(payload.get("amount", 0) or 0)
     items = payload.get("items") or []
-    if amount <= 0 and items:
-        amount = sum(float(it.get("total", 0) or 0) for it in items)
-    if amount <= 0:
+    try:                    # P3/F6 (ADR-0012): nominal FOC = integer sen; kosong/0 = Σ total item (sen)
+        amount_sen = to_cents(payload.get("amount", 0) or 0, rounding=HALF_UP)
+        if amount_sen <= 0 and items:
+            amount_sen = sum_cents(to_cents(it.get("total", 0) or 0, rounding=HALF_UP) for it in items)
+    except (MoneyError, TypeError):
+        raise ValidationError("Amount harus berupa angka") from None
+    if amount_sen <= 0:
         raise ValidationError("Amount > 0 wajib (atau items dengan total)")
 
     doc_no = await next_doc_no("FOC")
@@ -63,7 +68,7 @@ async def create_foc(payload: dict, *, user: dict) -> dict:
         "outlet_id": outlet_id,
         "brand_id": outlet.get("brand_id"),
         "foc_type": foc_type,
-        "amount": round(amount, 2),
+        **dual("amount", amount_sen),
         "items": items,
         "beneficiary": payload.get("beneficiary"),
         "gl_account_id": payload.get("gl_account_id"),
@@ -73,6 +78,7 @@ async def create_foc(payload: dict, *, user: dict) -> dict:
         "journal_entry_id": None,
         "created_at": _now(), "updated_at": _now(), "deleted_at": None,
         "created_by": user["id"],
+        **mark("foc_entries"),
     }
     await db.foc_entries.insert_one(doc)
     je = await journal_service.post_for_foc(doc, user_id=user["id"])
@@ -85,7 +91,7 @@ async def create_foc(payload: dict, *, user: dict) -> dict:
         await _lb_ledger_add(
             entry_date=doc["foc_date"],
             direction="out",
-            amount=float(doc["amount"]),
+            amount=cents_to_float(amount_sen),
             source_type="customer_compensation",
             source_id=doc["id"],
             outlet_id=outlet_id,

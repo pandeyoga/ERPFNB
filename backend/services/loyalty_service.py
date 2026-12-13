@@ -8,6 +8,7 @@ import uuid
 from pymongo.errors import DuplicateKeyError
 
 from core.exceptions import ConflictError
+from services._money.spec import mark
 
 from models.loyalty_transaction import (
     LoyaltyTransactionInDB,
@@ -50,6 +51,7 @@ async def create_transaction(
         "created_at": now,
         "created_by": created_by,
         "outlet_id": outlet_id,  # POS-04: which outlet/terminal granted or redeemed the points
+        **mark("loyalty_transactions"),   # P3/F6 (ADR-0012): koleksi sen bertanda; poin BUKAN uang
     }
     
     # POS-04: the ledger row is written FIRST — the unique (reference_type, reference_id) index makes
