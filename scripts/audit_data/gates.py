@@ -845,8 +845,45 @@ def _owned(rel: str, meta, reg) -> bool:
 # ── G5 ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 # Koleksi legal-hold yang SENGAJA tanpa kunci bisnis unik: "<koleksi>": "alasan" (ditinjau manusia; jangan diisi untuk
 # menurunkan angka tanpa analisis — dokumen sama yang tercatat dua kali adalah akar L-07/L-12/L-36).
+_G5_DOK_MANUAL = ("dokumen yang dibuat pengguna, bernomor seri (doc_no unik otomatis core/db._ensure_identity_indexes); "
+                  "tidak ada nomor eksternal/kunci alami — dua pengajuan bernilai sama sah. Anti-ganda: Idempotency-Key "
+                  "(route uang, core/idempotency.py) + klaim status atomik core/claims.py (P3 analisis penulis 2026-12-13)")
 G5_TANPA_KUNCI_BISNIS: dict[str, str] = {
     "consent_ledger": "ledger peristiwa append-only (KP-23): tiap baris = satu peristiwa grant/withdraw/erase, unik oleh id; tidak ada kunci bisnis — peristiwa terbaru per subjek+tujuan yang berlaku (keputusan 2026-12-12)",
+    # ── P3 (U2): analisis penulis tiap koleksi legal hold — kunci alami yang ada SUDAH di-index (core/db.py, G5 P3) ──
+    "audit_log": "jejak audit append-only (core/audit.log): tiap baris = satu peristiwa; peristiwa sama boleh berulang "
+                 "(dua edit identik), unik oleh id; dedup alarm memakai after.stamp di claim_sweeper",
+    "inventory_movements": "buku besar mutasi stok (satu jalur tulis _inventory/valuation.record_movements, ADR-0004): satu "
+                           "dokumen sumber menghasilkan banyak baris (item sama di beberapa baris, keluar+masuk transfer) "
+                           "tanpa nomor baris; keunikan dijaga dokumen sumber (klaim status) + reverse_movements",
+    "cash_balance_snapshots": "riwayat saldo kas append-only (cash_position_service._snapshot): tiap unggahan/rekonsiliasi "
+                              "= satu titik riwayat; saldo berlaku = snapshot terbaru per akun, bukan kunci unik",
+    "efaktur_export_jobs": "riwayat ekspor e-Faktur per masa (efaktur_service.create_export_job): ekspor ulang setelah koreksi sah & "
+                           "dicatat; keunikan faktur dijaga tax_invoices (ti_source_unique, ti_nsfp_unique)",
+    "ebupot_export_jobs": "riwayat ekspor e-Bupot per masa (ebupot_service.export_ebupot): ekspor ulang sah & dicatat; "
+                          "nomor bukti potong persisten per withholding (tax_service.assign_bupot_ref, bupot_ref sekali)",
+    "bank_recon_sessions": "sesi kerja rekonsiliasi per unggahan rekening koran; baris mutasi fisik yang sama dijaga unik "
+                           "di bank_recon_row_claims (bank_account_id,row_key) P2-5/L-43, bukan di sesi",
+    "budgets": "versi anggaran per cakupan+periode (draft/revisi/impor) sah berdampingan; laporan memakai satu dokumen "
+               "approved/locked terbaru (CTL-07, _budget/vs_actual) — bukan buku besar uang",
+    "recurring_journals": "templat jurnal berulang (definisi, nama bebas); keunikan hasil dijaga journal_entries "
+                          "source_id unik per (templat, bulan) — je_source_unique_partial",
+    "opname_sessions": "sesi hitung stok (inventory_service.start_opname / Impor Cerdas _commit_opname) = peristiwa kerja; "
+                       "sesi ulang/impor per toko sah, varians diposting sekali lewat klaim status submitting→submitted",
+    "payment_requests": "Payment manual/dari templat (payment_service.new_payment_doc): satu tagihan boleh dibayar "
+                        "bertahap (beberapa Payment), templat boleh diterapkan berulang; " + _G5_DOK_MANUAL,
+    "payment_runs": "batch pembayaran manual/dari templat (apply berulang sah, apply_count); PAY yang sama tidak bisa "
+                    "masuk dua run hidup (klaim payment_run_id) — " + _G5_DOK_MANUAL,
+    "purchase_orders": "PO manual; satu PR boleh dipecah ke beberapa PO/vendor (pr_ids) — " + _G5_DOK_MANUAL,
+    "adjustments": "penyesuaian stok manual (inventory_service.create_adjustment) — " + _G5_DOK_MANUAL,
+    "transfers": "transfer stok antar toko manual (inventory_service.create_transfer) — " + _G5_DOK_MANUAL,
+    "fund_transfers": "pemindahan dana antar rekening manual (cash_bank_service.create_transfer) — " + _G5_DOK_MANUAL,
+    "reimbursements": "pengajuan reimburse karyawan (self_service) — " + _G5_DOK_MANUAL,
+    "employee_advances": "pengajuan kasbon karyawan (_hr/advances.create_advance) — " + _G5_DOK_MANUAL,
+    "credit_notes": "nota kredit/debit/refund manual (credit_note_service.create_note); beberapa nota per invoice sah "
+                    "(parsial) — " + _G5_DOK_MANUAL,
+    "reservations": "reservasi tamu (_reservation/crud): tamu sama boleh memesan beberapa kali/slot; DP lewat "
+                    "_reservation/deposit (klaim) — " + _G5_DOK_MANUAL,
 }
 
 
