@@ -348,15 +348,20 @@ async def _proc_readers(db) -> dict:
 
 
 GOLDEN_PROC: dict = {   # sidik angka kode SEBELUM konversi F7a (p3-f4 e4c5dfe, jam beku), P3_GOLDEN_PRINT=1
-    "approval_amount": "6:896256.77:f5dce14554f626c9",
+    # PERBEDAAN DISENGAJA (drift float ≤ 1 sen per angka, lihat test_f7a_pr_estimate_half_sen): PR uji berisi
+    # 2,5 kg × 13.333,33 = 33.333,325 dan total 99.333,295 — tepat setengah sen. Float lama menyimpannya 33333.324999…
+    # / 99333.294999… sehingga round() turun (.32/.29); estimasi sen (Σ eksak → HALF_UP sekali) naik (.33/.30).
+    # Sebelum: approval_amount 6:896256.77, kdo 1:99333.29, queue 1:33333.32, workboard 12:387968.84 (+1 sen tiap
+    # nilai setengah-sen: approval 2 nilai, kdo/queue/workboard 1 nilai). Kunci lain identik.
+    "approval_amount": "6:896256.79:08c6bdc088289f47",
     "je": "54:2569701.48:b758966ba5e89825",
-    "kdo": "1:99333.29:c1c57f2f9b718f89",
+    "kdo": "1:99333.3:c41e2ccfd4a1d38d",
     "pr_xlsx": "2:3.0:96314fde454a591c",
-    "queue": "1:33333.32:0357c9c99eaafb43",
+    "queue": "1:33333.33:f77de831cae79a5b",
     "rb_proc": "13:3404343.56:9d73ea8957c5fedc",
     "scorecard": "12:953740.95:cb558f4adfdbc597",
     "scorecard_v1": "25:1696860.2:5e7bca80d8cbc963",
-    "workboard": "12:387968.84:dbb50316d2318ee2",
+    "workboard": "12:387968.85:3f323f8159822101",
 }
 
 
@@ -393,3 +398,33 @@ def test_f7a_golden_payroll_exports_identical(db, frozen):
                 "je": _fingerprint(await _je_lines(db))}
 
     _check(run(go()), GOLDEN_PAYROLL)
+
+
+def test_f7a_pr_estimate_half_sen():
+    """Estimasi PR (penjaga anggaran, tier persetujuan, KDO, workboard) = Σ qty × harga satuan EKSAK, dibulatkan sekali
+    HALF_UP — nilai tepat setengah sen naik (float lama turun karena 33333.325 tersimpan 33333.324999…)."""
+    from services._approval.evaluator import _tier_for_amount, compute_amount, compute_amount_sen
+    from services._approval.queue import legacy_amount
+    from services._outlet_budget._common import pr_estimate_sen
+    lines = [{"qty": 2.5, "est_cost": 13_333.33}, {"qty": 3, "unit_cost": 21_999.99}]
+    assert round(2.5 * 13_333.33, 2) == 33_333.32            # perilaku float lama (bukan HALF_UP)
+    assert pr_estimate_sen(lines) == 9_933_330               # 99.333,295 → 99.333,30
+    assert pr_estimate_sen(lines, price_keys=("est_cost",)) == 3_333_333
+    assert compute_amount("purchase_request", {"lines": lines}) == 99_333.30
+    assert legacy_amount("purchase_request", {"lines": lines}) == 33_333.33
+    # harga per satuan < 1 sen (per gram) tidak dibulatkan per baris
+    assert pr_estimate_sen([{"qty": 1500, "unit_cost": 0.125}, {"qty": 3, "unit_cost": 0.333}]) == 18_850
+    # cadangan harga acuan hanya untuk baris berharga 0; teks/None tidak melempar (pola `float(x or 0)` lama)
+    assert pr_estimate_sen([{"qty": 2, "item_id": "x"}, {"qty": None, "unit_cost": 5}],
+                           fallback_price=lambda ln: 1_000.5) == 200_100
+    # kasbon: principal (sen didahulukan), cadangan amount lama
+    assert compute_amount_sen("employee_advance", {"principal": 0, "amount": 1_250.5}) == 125_050
+    assert compute_amount_sen("employee_advance", {"principal_sen": 99, "principal": 0.99}) == 99
+    assert compute_amount_sen("payment_request", {"amount": 10.0}, amount_field="amount_sen") == 1_000  # field kosong
+    assert compute_amount_sen("payment_request", {"amount_sen": 7}, amount_field="amount_sen") == 7
+    # tier: batas [min, max) dibandingkan dalam sen
+    wf = {"rule_data": {"tiers": [{"id": "a", "min_amount": 0, "max_amount": 1_000_000},
+                                  {"id": "b", "min_amount": 1_000_000, "max_amount": None}]}}
+    assert _tier_for_amount(wf, 999_999.99)["id"] == "a"
+    assert _tier_for_amount(wf, 1_000_000)["id"] == "b"
+    assert _tier_for_amount(wf, 999_999.995)["id"] == "b"    # sampel dibulatkan ke sen dulu (HALF_UP)

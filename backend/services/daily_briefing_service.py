@@ -19,7 +19,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Optional
 
 from core.db import get_db
-from core.money import cents_to_float
+from core.money import cents_to_float, read_cents
 from core.enums import ApStatus  # L-40 (E-64): AP jatuh tempo dihitung dari due_date, bukan status
 from core.clock import today_local
 
@@ -57,9 +57,9 @@ def _format_idr(amount: float) -> str:
     return f"{sign}Rp {a:,.0f}".replace(",", ".")
 
 
-def _rupiah(rows: list[dict]) -> list[dict]:
-    """Baris agregat Σ `grand_total_sen` (ADR-0012 F3) → `revenue` rupiah tepat (cermin), bentuk keluaran tetap."""
-    return [{**r, "revenue": cents_to_float(int(r.get("revenue") or 0))} for r in rows]
+def _sen(row: dict) -> int:
+    """Baris agregat Σ `grand_total_sen` (ADR-0012 F3) → integer sen; rupiah hanya di keluaran (`cents_to_float`)."""
+    return int(row.get("revenue") or 0)
 
 
 async def _aggregate_briefing_data(user: Optional[dict] = None) -> dict:
@@ -84,16 +84,16 @@ async def _aggregate_briefing_data(user: Optional[dict] = None) -> dict:
                      "revenue": {"$sum": "$grand_total_sen"},
                      "transactions": {"$sum": "$transaction_count"}}},
     ]
-    y_rows = _rupiah(await db.daily_sales.aggregate(pipe_y).to_list(50))
-    y_total = sum(float(r["revenue"] or 0) for r in y_rows)
+    y_rows = await db.daily_sales.aggregate(pipe_y).to_list(50)
+    y_total = sum(_sen(r) for r in y_rows)
 
     pipe_w = [
         {"$match": {"sales_date": week_ago.isoformat(), "status": "validated", "deleted_at": None}},
         {"$group": {"_id": "$outlet_id", "revenue": {"$sum": "$grand_total_sen"}}},
     ]
-    w_rows = _rupiah(await db.daily_sales.aggregate(pipe_w).to_list(50))
-    w_total = sum(float(r["revenue"] or 0) for r in w_rows)
-    w_by_outlet = {r["_id"]: float(r["revenue"] or 0) for r in w_rows}
+    w_rows = await db.daily_sales.aggregate(pipe_w).to_list(50)
+    w_total = sum(_sen(r) for r in w_rows)
+    w_by_outlet = {r["_id"]: _sen(r) for r in w_rows}
 
     # Outlet name lookup
     outlets = {}
@@ -102,15 +102,15 @@ async def _aggregate_briefing_data(user: Optional[dict] = None) -> dict:
 
     yesterday_outlets = []
     for r in y_rows:
-        rev = float(r["revenue"] or 0)
+        rev = _sen(r)
         prev = w_by_outlet.get(r["_id"], 0)
         delta_pct = ((rev - prev) / prev * 100) if prev > 0 else None
         yesterday_outlets.append({
             "outlet_id": r["_id"],
             "outlet_name": outlets.get(r["_id"], "-"),
-            "revenue": rev,
+            "revenue": cents_to_float(rev),
             "transactions": int(r.get("transactions") or 0),
-            "vs_week_ago": prev,
+            "vs_week_ago": cents_to_float(prev),
             "delta_pct": delta_pct,
         })
     yesterday_outlets.sort(key=lambda x: x["revenue"], reverse=True)
@@ -127,8 +127,7 @@ async def _aggregate_briefing_data(user: Optional[dict] = None) -> dict:
                      "status": "validated", "deleted_at": None}},
         {"$group": {"_id": None, "revenue": {"$sum": "$grand_total_sen"}}},
     ]).to_list(1)
-    mtd_rows = _rupiah(mtd_rows)
-    mtd_revenue = float(mtd_rows[0]["revenue"]) if mtd_rows else 0
+    mtd_revenue = _sen(mtd_rows[0]) if mtd_rows else 0
 
     last_mtd_rows = await db.daily_sales.aggregate([
         {"$match": {"sales_date": {"$gte": last_month_start.isoformat(),
@@ -136,8 +135,7 @@ async def _aggregate_briefing_data(user: Optional[dict] = None) -> dict:
                      "status": "validated", "deleted_at": None}},
         {"$group": {"_id": None, "revenue": {"$sum": "$grand_total_sen"}}},
     ]).to_list(1)
-    last_mtd_rows = _rupiah(last_mtd_rows)
-    last_mtd_revenue = float(last_mtd_rows[0]["revenue"]) if last_mtd_rows else 0
+    last_mtd_revenue = _sen(last_mtd_rows[0]) if last_mtd_rows else 0
     mtd_delta_pct = ((mtd_revenue - last_mtd_revenue) / last_mtd_revenue * 100) if last_mtd_revenue > 0 else None
 
     # ---- Urgent: Low stock CRITICAL items ----
@@ -154,7 +152,7 @@ async def _aggregate_briefing_data(user: Optional[dict] = None) -> dict:
                 {"$group": {"_id": None, "balance": {"$sum": "$qty"}}},
             ]
             mv = await db.inventory_movements.aggregate(mv_pipe).to_list(1)
-            balance = float(mv[0]["balance"]) if mv else 0
+            balance = float(mv[0]["balance"]) if mv else 0  # money-ok: Σ qty stok (kuantitas), bukan nominal
             if balance < par * 0.3:  # critical: <30% of par
                 low_stock.append({
                     "item_name": it["name"],
@@ -181,15 +179,16 @@ async def _aggregate_briefing_data(user: Optional[dict] = None) -> dict:
     ap_due = await db.ap_ledgers.find({
         "status": {"$in": list(ApStatus.OUTSTANDING)}, "deleted_at": None,
         "due_date": {"$lte": week_end.isoformat()},
-    }, {"_id": 0, "vendor_id": 1, "balance": 1, "due_date": 1}).sort("due_date", 1).limit(50).to_list(50)
-    ap_due_total = sum(float(r.get("balance", 0) or 0) for r in ap_due)
-    top_ap = sorted(ap_due, key=lambda x: float(x.get("balance", 0) or 0), reverse=True)[:3]
+    }, {"_id": 0, "vendor_id": 1, "balance": 1, "balance_sen": 1, "due_date": 1}).sort("due_date", 1).limit(50).to_list(50)
+    ap_due_total = sum(read_cents(r, "balance") for r in ap_due)
+    top_ap = [{k: v for k, v in r.items() if k != "balance_sen"}
+              for r in sorted(ap_due, key=lambda x: read_cents(x, "balance"), reverse=True)[:3]]
 
     # ---- Cash Position ----
-    cash_total = 0.0
+    cash_total = 0
     async for a in db.cash_accounts.find({"deleted_at": None, "is_active": True},
-                                            {"_id": 0, "current_balance": 1}):
-        cash_total += float(a.get("current_balance", 0) or 0)
+                                            {"_id": 0, "current_balance": 1, "current_balance_sen": 1}):
+        cash_total += read_cents(a, "current_balance")
 
     # ---- Pending Approvals: antrean pengguna (sama dengan Pusat Persetujuan); tanpa pengguna → semua yang menunggu ----
     from services import approval_service
@@ -198,17 +197,17 @@ async def _aggregate_briefing_data(user: Optional[dict] = None) -> dict:
     return {
         "today": today.isoformat(),
         "yesterday": yesterday.isoformat(),
-        "yesterday_total": y_total,
-        "yesterday_vs_week_ago": w_total,
+        "yesterday_total": cents_to_float(y_total),
+        "yesterday_vs_week_ago": cents_to_float(w_total),
         "yesterday_delta_pct": ((y_total - w_total) / w_total * 100) if w_total > 0 else None,
         "yesterday_by_outlet": yesterday_outlets,
         "top_outlet": top_outlet,
         "attention_outlet": attention,
-        "mtd_revenue": mtd_revenue,
-        "last_mtd_revenue": last_mtd_revenue,
+        "mtd_revenue": cents_to_float(mtd_revenue),
+        "last_mtd_revenue": cents_to_float(last_mtd_revenue),
         "mtd_delta_pct": mtd_delta_pct,
-        "cash_total": cash_total,
-        "ap_due_total": ap_due_total,
+        "cash_total": cents_to_float(cash_total),
+        "ap_due_total": cents_to_float(ap_due_total),
         "ap_due_count": len(ap_due),
         "top_ap_due": top_ap,
         "low_stock_critical": low_stock,

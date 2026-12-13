@@ -1,44 +1,58 @@
-"""Amount computation + tier selection + state evaluation."""
+"""Amount computation + tier selection + state evaluation.
+
+P3/F7a (ADR-0012): nominal dokumen & batas tier dibandingkan dalam integer sen (`compute_amount_sen`); keluaran rupiah."""
 from typing import Optional
 
+from core.money import HALF_UP, cents_to_float, legacy_to_cents, read_cents, require_cents, to_cents
 from services._approval.workflow import get_workflow
+from services._outlet_budget._common import pr_estimate_sen
 
 
-def compute_amount(entity_type: str, entity: dict, amount_field: Optional[str] = None) -> float:
-    """Try amount_field first; fallback to standard field per entity type."""
+def compute_amount_sen(entity_type: str, entity: dict, amount_field: Optional[str] = None) -> int:
+    """Nominal dokumen untuk pemilihan tier (integer sen). Try amount_field first; fallback to standard field per
+    entity type (field `_sen` dibaca lebih dulu, dokumen lama lewat `legacy_to_cents`)."""
     if amount_field and entity.get(amount_field) is not None:
         try:
-            return float(entity[amount_field])
+            if amount_field.endswith("_sen"):
+                return require_cents(entity[amount_field])
+            return read_cents(entity, amount_field)
         except Exception:  # noqa: BLE001
             pass
     if entity_type == "purchase_request":
-        # SSOT-07: same line price as budget guard (unit_cost, est_cost legacy)
-        return sum(
-            float(ln.get("qty", 0) or 0) * float(ln.get("unit_cost") or ln.get("est_cost") or 0)
-            for ln in (entity.get("lines") or [])
-        )
+        # SSOT-07: same line price as budget guard (unit_cost, est_cost legacy) — Σ eksak, dibulatkan sekali ke sen
+        return pr_estimate_sen(entity.get("lines"))
     if entity_type == "purchase_order":
-        return float(entity.get("grand_total", 0) or 0)
+        return read_cents(entity, "grand_total")
     if entity_type == "stock_adjustment":
-        return abs(float(entity.get("total_value", 0) or 0))
+        return abs(read_cents(entity, "total_value"))
     if entity_type == "payment_request":
-        return float(entity.get("amount", 0) or 0)
+        return read_cents(entity, "amount")
     if entity_type == "employee_advance":
         # L-45 / A3-09 (E-28): kasbon menyimpan nominal di `principal` (`amount` tidak pernah diisi) → dulu tier
         # persetujuan selalu tier terendah. `amount` hanya cadangan untuk dokumen lama.
-        return float(entity.get("principal") or entity.get("amount") or 0)
-    return 0.0
+        return read_cents(entity, "principal") or read_cents(entity, "amount")
+    return 0
+
+
+def compute_amount(entity_type: str, entity: dict, amount_field: Optional[str] = None) -> float:
+    """Nominal dokumen (rupiah) — cermin `compute_amount_sen`."""
+    return cents_to_float(compute_amount_sen(entity_type, entity, amount_field))
 
 
 def _tier_for_amount(workflow: dict, amount: float, *, entity: Optional[dict] = None) -> Optional[dict]:
-    """Find best-matching tier for amount, optionally filtering by entity conditions."""
+    """Find best-matching tier for amount (rupiah; dibandingkan dalam sen), optionally filtering by entity conditions."""
+    return _tier_for_sen(workflow, to_cents(amount or 0, rounding=HALF_UP), entity=entity)
+
+
+def _tier_for_sen(workflow: dict, amount_c: int, *, entity: Optional[dict] = None) -> Optional[dict]:
+    """Tier yang cocok untuk nominal integer sen: `min_amount ≤ nominal < max_amount` (batas tier rupiah → sen)."""
     tiers = (workflow.get("rule_data") or {}).get("tiers") or []
     candidates = []  # list of (specificity, tier)
     for t in tiers:
-        lo = float(t.get("min_amount", 0) or 0)
+        lo_c = legacy_to_cents(t.get("min_amount", 0) or 0) or 0
         hi = t.get("max_amount")
-        hi_f = float(hi) if hi is not None else None
-        if not (amount >= lo and (hi_f is None or amount < hi_f)):
+        hi_c = legacy_to_cents(hi) if hi is not None else None
+        if not (amount_c >= lo_c and (hi_c is None or amount_c < hi_c)):
             continue
         # Check optional outlet/brand conditions
         cond_outlets = t.get("condition_outlet_ids") or []
@@ -83,8 +97,8 @@ async def evaluate(entity_type: str, entity: dict) -> dict:
             "executed_steps": chain,
         }
     amount_field = (wf.get("rule_data") or {}).get("amount_field")
-    amount = compute_amount(entity_type, entity, amount_field)
-    tier = _tier_for_amount(wf, amount, entity=entity)
+    amount_c = compute_amount_sen(entity_type, entity, amount_field)
+    tier = _tier_for_sen(wf, amount_c, entity=entity)
     steps = (tier or {}).get("steps") or []
     executed_count = sum(1 for s in chain if s.get("action") == "approved")
     is_complete = executed_count >= len(steps) and len(steps) > 0
@@ -93,7 +107,7 @@ async def evaluate(entity_type: str, entity: dict) -> dict:
         "has_workflow": True,
         "workflow_id": wf.get("id"),
         "tier": tier,
-        "amount": round(amount, 2),
+        "amount": cents_to_float(amount_c),
         "steps": steps,
         "current_step_idx": current_step_idx,
         "is_complete": is_complete,
