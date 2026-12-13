@@ -10,8 +10,11 @@ import uuid
 from datetime import datetime, timezone, timedelta
 from typing import Optional
 
+from pymongo import ReturnDocument
+
 from core.db import get_db, serialize
-from core.money import cents_to_float
+from core.money import HALF_UP, cents_to_float, dual, read_cents, to_cents
+from services._money.spec import mark as money_mark
 from core.enums import ApStatus  # L-40 (E-64): AP jatuh tempo dihitung dari due_date, bukan status
 from core.clock import today_local
 from core.exceptions import NotFoundError, ValidationError
@@ -122,8 +125,9 @@ async def create_account(payload: dict, *, user: dict) -> dict:
         "bank_name": payload.get("bank_name"),
         "bank_account_no": payload.get("bank_account_no"),
         "currency": payload.get("currency", "IDR"),
-        "current_balance": float(payload.get("current_balance", 0)),
-        "opening_balance": float(payload.get("opening_balance", 0)),
+        **dual("current_balance", to_cents(payload.get("current_balance") or 0, rounding=HALF_UP)),
+        **dual("opening_balance", to_cents(payload.get("opening_balance") or 0, rounding=HALF_UP)),
+        **money_mark("cash_accounts"),
         "last_updated_at": _now(),
         "last_updated_by": user.get("id"),
         "last_reconciled_at": None,
@@ -142,17 +146,13 @@ async def update_account(account_id: str, payload: dict, *, user: dict) -> dict:
     existing = await db.cash_accounts.find_one({"id": account_id, "deleted_at": None})
     if not existing:
         raise NotFoundError("Cash account tidak ditemukan")
-    update_fields = {}
-    for k in ("name", "bank_name", "bank_account_no", "currency", "notes",
-              "linked_coa_id", "is_active", "outlet_id", "brand_id"):
-        if k in payload:
-            update_fields[k] = payload[k]
-    if "type" in payload:
-        if payload["type"] not in VALID_TYPES:
-            raise ValidationError("Tipe akun invalid", field="type")
-        update_fields["type"] = payload["type"]
-    update_fields["updated_at"] = _now()
-    await db.cash_accounts.update_one({"id": account_id}, {"$set": update_fields})
+    if "type" in payload and payload["type"] not in VALID_TYPES:
+        raise ValidationError("Tipe akun invalid", field="type")
+    # Saldo tidak pernah lewat PATCH (→ update_balance); daftar kunci literal agar penulis uang terlacak (G17).
+    update_fields = {k: payload[k] for k in ("name", "bank_name", "bank_account_no", "currency", "notes",
+                                             "linked_coa_id", "is_active", "outlet_id", "brand_id", "type")
+                     if k in payload}
+    await db.cash_accounts.update_one({"id": account_id}, {"$set": {**update_fields, "updated_at": _now()}})
     await _audit(user, "cash_account.update", account_id, update_fields)
     return await get_account(account_id)
 
@@ -178,22 +178,26 @@ async def update_balance(
     attachment_id: Optional[str] = None, recorded_at: Optional[str] = None,
 ) -> dict:
     db = get_db()
-    existing = await db.cash_accounts.find_one({"id": account_id, "deleted_at": None})
-    if not existing:
-        raise NotFoundError("Cash account tidak ditemukan")
-    if balance < 0:
+    bal_c = to_cents(balance, rounding=HALF_UP)       # ADR-0012 F3: saldo & delta dalam integer sen
+    balance = cents_to_float(bal_c)
+    if bal_c < 0:
         raise ValidationError("Saldo tidak boleh negatif", field="balance")
-    prev = float(existing.get("current_balance", 0))
-    delta = balance - prev
-    await db.cash_accounts.update_one(
-        {"id": account_id},
+    # P3 (G12): saldo lama diambil ATOMIK dari dokumen sebelum $set (ReturnDocument.BEFORE). Dulu find_one → hitung
+    # delta → update_one: dua pembaruan bersamaan sama-sama membaca saldo lama yang sama → rantai delta snapshot putus.
+    existing = await db.cash_accounts.find_one_and_update(
+        {"id": account_id, "deleted_at": None},
         {"$set": {
-            "current_balance": float(balance),
+            **dual("current_balance", bal_c),
             "last_updated_at": _now(),
             "last_updated_by": user.get("id"),
             "updated_at": _now(),
         }},
+        return_document=ReturnDocument.BEFORE,
     )
+    if not existing:
+        raise NotFoundError("Cash account tidak ditemukan")
+    prev_c = read_cents(existing, "current_balance")
+    prev, delta = cents_to_float(prev_c), cents_to_float(bal_c - prev_c)
     snap = await _snapshot(
         account_id, balance, source=source, user=user,
         notes=notes, attachment_id=attachment_id, recorded_at=recorded_at,

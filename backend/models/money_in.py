@@ -36,6 +36,7 @@ from pydantic import (AfterValidator, BaseModel, BeforeValidator, ConfigDict, Fi
                       model_validator)
 from pydantic_core import PydanticCustomError
 
+from models.free_form import FreeDict
 from models.reservation import DEPOSIT_STATUSES, DP_PAYMENT_METHODS
 
 MONEY_MAX = 10_000_000_000_000.0   # Rp 10 triliun per dokumen/baris — di atas ini pasti salah ketik (sen tetap presisi)
@@ -628,6 +629,102 @@ class UrgentPurchaseIn(_IdemIn):
     suggested_gl_id: Optional[Id] = None
     suggested_gl_code: Optional[Short] = None
     suggested_cost_center_outlet_id: Optional[Id] = None
+
+
+class NoteIn(BodyIn):
+    """POST …/cash-bank/vouchers|transfers/{id}/approve — catatan persetujuan opsional (P3 / G9). `reason` diterima
+    sebagai nama lain `note` (klien/tes memakai satu body untuk approve/reject/void)."""
+    note: Optional[Text] = None
+    reason: Optional[Text] = None
+
+    @property
+    def text(self) -> Optional[str]:
+        return self.note or self.reason
+
+
+class ReconBulkAcceptIn(BodyIn):
+    """POST /api/finance/bank-recon/sessions/{id}/bulk-auto-accept — ambang skor 0–1 (kosong = 0,75)."""
+    min_score: Optional[Annotated[float, Field(ge=0, le=1, **_NUM)]] = None
+
+
+class ApplyRulesIn(BodyIn):
+    """POST /api/finance/bank-recon/sessions/{id}/apply-rules — `dry_run: true` = pratinjau tanpa jurnal."""
+    dry_run: Optional[bool] = Field(None, strict=True)
+
+
+# ───────────────────────────── Penjualan harian (B-11) ─────────────────────────────
+
+_FORM_NUM_RX = re.compile(r"^\+?\d+(\.\d+)?$")
+
+
+def _form_number(v):
+    """Angka dari form Daily Sales: `<input type=number>` mengirim TEKS (`e.target.value`). B-11 (audit 2026-12-12): dulu
+    teks itu tersimpan apa adanya (`revenue_buckets[].amount = "250000"`) dan `$sum` MongoDB mengabaikannya (dasar
+    insentif kurang). Kini teks angka kanonik dinormalkan ke angka, teks kosong = 0; teks lain ("Rp 250.000", "1e5")
+    → 422."""
+    if isinstance(v, str):
+        s = v.strip()
+        if not s:
+            return 0
+        if not _FORM_NUM_RX.match(s):
+            raise PydanticCustomError("number_text", "Harus angka (mis. 250000 atau 250000.50), bukan {value}",
+                                      {"value": s[:40]})
+        d = Decimal(s)
+        return int(d) if d == d.to_integral_value() else float(d)
+    return v
+
+
+def _form_int(v):
+    v = _form_number(v)
+    return int(v) if isinstance(v, float) and v.is_integer() else v
+
+
+FormMoney = Annotated[float, BeforeValidator(_form_number), Field(ge=0, le=MONEY_MAX, **_NUM), AfterValidator(_sen)]
+_Key = Annotated[str, StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=50)]
+
+
+class SalesChannelIn(BodyIn):
+    channel: _Key
+    label: Optional[Short] = None
+    gross: Optional[FormMoney] = None
+    discount: Optional[FormMoney] = None
+    net: Optional[FormMoney] = None
+    amount: Optional[FormMoney] = None            # bentuk lama (seed ledger) — dimuat ulang form apa adanya
+
+
+class SalesBucketIn(BodyIn):
+    bucket: Optional[_Key] = None
+    bucket_id: Optional[Id] = None
+    label: Optional[Short] = None
+    amount: Optional[FormMoney] = None
+
+
+class SalesPaymentIn(BodyIn):
+    payment_method_id: Optional[Id] = None        # wajib & harus dikenal bila nominal > 0 (dicek service)
+    payment_method_name: Optional[Short] = None
+    amount: Optional[FormMoney] = None
+
+
+class DailySalesDraftIn(BodyIn):
+    """POST /api/outlet/daily-sales/draft (DailySalesFormPkg, Impor Cerdas lewat service, petunjuk agen). B-11: dulu
+    `dict` mentah. `brand_id` (dari master toko, POS-26), `voucher_discount_amount` (dihitung server, FIN-03) &
+    `grand_total` diterima agar klien lama tetap lolos tetapi diabaikan service. `voucher_meta` = cuplikan hasil cek voucher (bebas bentuk,
+    dibatasi `FreeDict`, hanya ditampilkan ulang)."""
+    outlet_id: ReqId
+    sales_date: IsoDate
+    brand_id: Optional[Id] = None
+    channels: Optional[list[SalesChannelIn]] = Field(None, max_length=50)
+    revenue_buckets: Optional[list[SalesBucketIn]] = Field(None, max_length=50)
+    payment_breakdown: Optional[list[SalesPaymentIn]] = Field(None, max_length=50)
+    service_charge: Optional[FormMoney] = None
+    tax_amount: Optional[FormMoney] = None
+    transaction_count: Optional[Annotated[int, BeforeValidator(_form_int), Field(strict=True, ge=0, le=10_000_000)]] = None
+    notes: Optional[Text] = None
+    customer_phone: Optional[Short] = None
+    voucher_code: Optional[Short] = None
+    voucher_discount_amount: Optional[FormMoney] = None
+    voucher_meta: Optional[FreeDict] = None
+    grand_total: Optional[FormMoney] = None       # diabaikan: dihitung server (`_calc_grand_total`)
 
 
 # ───────────────────────────── SDM: kasbon & voucher ─────────────────────────────

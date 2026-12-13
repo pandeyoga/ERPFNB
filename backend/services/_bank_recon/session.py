@@ -20,11 +20,13 @@ from core.audit import log as audit_log
 from core.claims import claimed
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, NotFoundError, ValidationError
+from core.money import HALF_UP, dual, to_cents
 from core.tx import run_in_transaction, tx_active
 from services._bank_recon._common import DEFAULT_DATE_TOL_DAYS, DEFAULT_AMOUNT_TOL, _now
 from services._bank_recon.parser import parse_statement_csv
 from services._bank_recon.matcher import match_score, _build_candidates
 from services._bank_recon.row_keys import assign_row_keys, claim_rows, claims_elsewhere, release_rows, used_message
+from services._money.spec import mark as money_mark
 
 
 async def list_sessions() -> list[dict]:
@@ -44,7 +46,7 @@ async def get_session(session_id: str) -> dict:
 _CHANGED = "Sesi rekonsiliasi berubah (diproses pengguna lain) atau sudah di-commit — muat ulang halaman"
 
 
-async def save_rows(session: dict, *, extra: Optional[dict] = None) -> None:
+async def save_rows(session: dict) -> None:
     """Tulis `rows` (+ `matched_count`) hanya bila sesi masih `pending` dan belum diubah sejak dibaca (`rev` sama).
 
     L-43 / A1-12: dulu `update_one({"id"}, {"$set": {"rows": ...}})` — dua aksi paralel saling menimpa (pasangan manual
@@ -52,7 +54,7 @@ async def save_rows(session: dict, *, extra: Optional[dict] = None) -> None:
     matched = sum(1 for r in session["rows"] if r.get("matched"))
     res = await get_db().bank_recon_sessions.update_one(
         {"id": session["id"], "status": "pending", "deleted_at": None, "rev": session.get("rev")},
-        {"$set": {"rows": session["rows"], "matched_count": matched, "updated_at": _now(), **(extra or {})},
+        {"$set": {"rows": session["rows"], "matched_count": matched, "updated_at": _now()},
          "$inc": {"rev": 1}})
     if not res.modified_count:
         raise ConflictError(_CHANGED, code="RECON_SESSION_CHANGED")
@@ -103,18 +105,19 @@ async def create_session_from_rows(
     assign_row_keys(bank_account_id, rows)   # L-43: sidik baris fisik (deteksi rekening koran tumpang tindih)
     dates = sorted(r["date"] for r in rows)
     start_d, end_d = dates[0], dates[-1]
-    total_in = round(sum(r["amount"] for r in rows if r["amount"] > 0), 2)
-    total_out = round(sum(-r["amount"] for r in rows if r["amount"] < 0), 2)
+    cents = [to_cents(r["amount"], rounding=HALF_UP) for r in rows]     # ADR-0012 F3: total mutasi dalam sen
+    total_in = sum(c for c in cents if c > 0)
+    total_out = sum(-c for c in cents if c < 0)
     session = {
         "id": str(uuid.uuid4()), "bank_account_id": bank_account_id,
         "bank_account_name": f"{ba.get('bank', '')} {ba.get('account_number', '')} — {ba.get('name', '')}",
         "gl_account_id": ba.get("gl_account_id"),
         "filename": filename, "status": "pending",
         "start_date": start_d, "end_date": end_d,
-        "total_rows": len(rows), "total_inflow": total_in, "total_outflow": total_out,
-        "date_tol_days": int(date_tol_days), "amount_tol": float(amount_tol),
+        "total_rows": len(rows), **dual("total_inflow", total_in), **dual("total_outflow", total_out),
+        "date_tol_days": int(date_tol_days), **dual("amount_tol", to_cents(amount_tol, rounding=HALF_UP)),
         "rows": rows, "created_at": _now(), "updated_at": _now(), "deleted_at": None,
-        "created_by": user["id"],
+        "created_by": user["id"], **money_mark("bank_recon_sessions"),
     }
     await db.bank_recon_sessions.insert_one(session)
     await audit_log(user_id=user["id"], entity_type="bank_recon_session",
@@ -238,6 +241,8 @@ async def unmatch_row(session_id: str, row_id: str, *, user: dict) -> dict:
     # P1-7 / L-43: baris dilepas DULU (optimistic lock) baru jurnal aturannya dibalik — lepas ganda/bersamaan tidak
     # membalik jurnal dua kali, dan sesi yang berubah (409) tidak meninggalkan baris "cocok" ke jurnal yang sudah dibalik.
     await save_rows(session)
+    if before.get("row_key"):   # P3: klaim baris fisik milik sesi pending ini (rekon AI) ikut dilepas
+        await release_rows(session_id, row_keys=[before["row_key"]])
     from services._bank_recon.rules import reverse_rule_journal
     await reverse_rule_journal(before, user=user, session_id=session_id)  # baris hasil aturan: jurnalnya dibalik
     return await get_session(session_id)

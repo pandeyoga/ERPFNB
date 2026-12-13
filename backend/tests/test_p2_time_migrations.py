@@ -318,6 +318,8 @@ def test_jurnal_redeem_voucher_dan_kasbon_bertanggal_wib(db):
 def test_dashboard_eksekutif_hari_ini_wib(db, frozen):
     """A1-21: `today` dashboard dulu tanggal UTC — pukul 00:30 WIB menampilkan penjualan kemarin sebagai "hari ini"."""
     from services import executive_service, profit_walk_service
+    from services._money.migrate import backfill
+    from services._money.spec import MONEY_SPEC
 
     async def go():
         await db.daily_sales.insert_many([
@@ -325,6 +327,7 @@ def test_dashboard_eksekutif_hari_ini_wib(db, frozen):
              "deleted_at": None},
             {"id": "d0", "outlet_id": "o1", "sales_date": "2026-11-30", "status": "validated", "grand_total": 300.0,
              "deleted_at": None}])
+        await backfill("daily_sales", MONEY_SPEC["daily_sales"])   # P3/F3: data lama dimigrasi ke sen saat boot
         k = await executive_service.kpis()
         assert k["today_iso"] == "2026-12-01" and k["sales_today"] == 700.0
         start, end, label = profit_walk_service._resolve_period("mtd")

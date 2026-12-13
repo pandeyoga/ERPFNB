@@ -19,6 +19,7 @@ from datetime import datetime, timezone, date, timedelta
 from typing import Optional
 
 from core.db import get_db, serialize
+from core.money import cents_to_float
 from core.enums import ApStatus  # L-40 (E-64): AP jatuh tempo dihitung dari due_date, bukan status
 from core.clock import today_local
 
@@ -89,12 +90,13 @@ async def _build_owner_daily_digest() -> dict:
         {"$match": {"sales_date": yesterday, "status": "validated", "deleted_at": None}},
         {"$group": {
             "_id": "$outlet_id",
-            "total": {"$sum": {"$ifNull": ["$grand_total", 0]}},
+            "total": {"$sum": {"$ifNull": ["$grand_total_sen", 0]}},   # ADR-0012 F3: Σ integer sen
             "covers": {"$sum": {"$ifNull": ["$transaction_count", 0]}},
         }},
         {"$sort": {"total": -1}},
     ]
-    sales_agg = await db["daily_sales"].aggregate(sales_pipeline).to_list(None)
+    sales_agg = [{**s, "total": cents_to_float(int(s["total"]))}
+                 for s in await db["daily_sales"].aggregate(sales_pipeline).to_list(None)]
     total_sales = sum(s["total"] for s in sales_agg)
 
     # Anomali terbuka — fungsi resmi domain anomali
@@ -232,10 +234,10 @@ async def _build_exec_weekly_performance() -> dict:
         pipeline = [
             {"$match": {"sales_date": {"$gte": start.isoformat(), "$lte": end.isoformat()},
                         "status": "validated", "deleted_at": None}},
-            {"$group": {"_id": None, "total": {"$sum": {"$ifNull": ["$grand_total", 0]}}}},
+            {"$group": {"_id": None, "total": {"$sum": {"$ifNull": ["$grand_total_sen", 0]}}}},
         ]
         res = await db["daily_sales"].aggregate(pipeline).to_list(1)
-        return float((res[0] if res else {}).get("total", 0))
+        return cents_to_float(int((res[0] if res else {}).get("total") or 0))
 
     this_week_sales = await week_sales(week_start, today_dt)
     last_week_sales = await week_sales(prev_week_start, prev_week_end)

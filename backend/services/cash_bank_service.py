@@ -34,6 +34,8 @@ from core.clock import today_str
 from core.db import get_db, serialize
 from utils.mongo_regex import prefix_match
 from core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
+from core.money import HALF_UP, cents_to_float, dual, read_cents, to_cents
+from services._money.spec import mark as money_mark
 from utils.number_series import next_doc_no
 
 ACCOUNT_TYPES = {"bank": "Bank", "cash": "Kas", "petty_cash": "Kas kecil", "ewallet": "E-wallet"}
@@ -200,19 +202,20 @@ def voucher_kind(account_type: str, direction: str) -> str:
 KIND_LABEL = {"BKM": "Bukti Kas Masuk", "BKK": "Bukti Kas Keluar", "BBM": "Bukti Bank Masuk", "BBK": "Bukti Bank Keluar"}
 
 
-async def _clean_lines(lines: list[dict]) -> tuple[list[dict], float]:
+async def _clean_lines(lines: list[dict]) -> tuple[list[dict], int]:
+    """Baris voucher + total dalam integer sen (ADR-0012 F3): Σ sen tepat, cermin rupiah turunan `money.dual`."""
     if not lines:
         raise ValidationError("Minimal satu baris akun", field="lines")
-    out, total = [], 0.0
+    out, total = [], 0
     for i, ln in enumerate(lines):
-        amt = round(float(ln.get("amount") or 0), 2)
+        amt = to_cents(ln.get("amount") or 0, rounding=HALF_UP)
         if amt <= 0:
             raise ValidationError(f"Baris {i + 1}: nominal harus > 0", field="lines")
         c = await _coa(ln.get("coa_id"), field="lines")
-        out.append({"coa_id": c["id"], "coa_code": c.get("code"), "coa_name": c.get("name"), "amount": amt,
+        out.append({"coa_id": c["id"], "coa_code": c.get("code"), "coa_name": c.get("name"), **dual("amount", amt),
                     "memo": (ln.get("memo") or "").strip()[:200] or None, "outlet_id": ln.get("outlet_id") or None})
         total += amt
-    return out, round(total, 2)
+    return out, total
 
 
 async def create_voucher(payload: dict, *, user: dict) -> dict:
@@ -232,7 +235,8 @@ async def _create_voucher(payload: dict, *, user: dict) -> dict:
     if direction not in ("in", "out"):
         raise ValidationError("direction harus 'in' (masuk) atau 'out' (keluar)", field="direction")
     acc = await _account(payload.get("account_id"))
-    lines, total = await _clean_lines(payload.get("lines") or [])
+    lines, total_c = await _clean_lines(payload.get("lines") or [])
+    total = cents_to_float(total_c)
     from services._journal._common import normalize_entry_date
     date = normalize_entry_date(payload.get("date") or today_str())
     source = payload.get("source") or {}
@@ -245,7 +249,7 @@ async def _create_voucher(payload: dict, *, user: dict) -> dict:
         if await db.cash_vouchers.find_one({"source.id": rb["id"], "status": {"$nin": ["void", "rejected"]},
                                             "deleted_at": None}):
             raise ConflictError(f"Reimburse {rb.get('doc_no')} sudah punya voucher pembayaran")
-        if abs(total - float(rb.get("amount") or 0)) > 0.5:
+        if total_c != read_cents(rb, "amount"):    # tepat ke sen (dulu toleransi Rp 0,5)
             raise ValidationError("Total voucher harus sama dengan nominal reimburse", field="lines")
     if payload.get("post_now"):
         await _assert_can_approve(user, total)   # sebelum insert: tanpa hak → tidak meninggalkan draft yatim
@@ -257,12 +261,12 @@ async def _create_voucher(payload: dict, *, user: dict) -> dict:
         "gl_account_id": acc["gl_account_id"], "date": date,
         "counterparty": (payload.get("counterparty") or "").strip() or None,
         "description": (payload.get("description") or "").strip() or None,
-        "lines": lines, "total": total, "outlet_id": payload.get("outlet_id") or acc.get("outlet_id"),
+        "lines": lines, **dual("total", total_c), "outlet_id": payload.get("outlet_id") or acc.get("outlet_id"),
         "attachment_ids": [a for a in (payload.get("attachment_ids") or []) if isinstance(a, str)][:10],
         "source": {"type": source.get("type"), "id": source.get("id")} if source.get("type") else None,
         "status": "draft", "required_perms": [await required_perm(total)],
         "created_by": user["id"], "created_by_name": user.get("full_name") or user.get("name") or user.get("email"),
-        "created_at": _now(), "updated_at": _now(), "deleted_at": None,
+        "created_at": _now(), "updated_at": _now(), "deleted_at": None, **money_mark("cash_vouchers"),
     }
     try:
         await db.cash_vouchers.insert_one(doc)
@@ -446,11 +450,12 @@ async def create_transfer(payload: dict, *, user: dict) -> dict:
     dst = await _account(payload.get("to_account_id"), field="to_account_id")
     if src["id"] == dst["id"]:
         raise ValidationError("Rekening asal dan tujuan harus berbeda", field="to_account_id")
-    amount = round(float(payload.get("amount") or 0), 2)
-    fee = round(float(payload.get("fee") or 0), 2)
-    if amount <= 0:
+    amount_c = to_cents(payload.get("amount") or 0, rounding=HALF_UP)
+    fee_c = to_cents(payload.get("fee") or 0, rounding=HALF_UP)
+    amount = cents_to_float(amount_c)
+    if amount_c <= 0:
         raise ValidationError("Nominal harus > 0", field="amount")
-    if fee < 0:
+    if fee_c < 0:
         raise ValidationError("Biaya transfer tidak boleh negatif", field="fee")
     from services._journal._common import normalize_entry_date
     date = normalize_entry_date(payload.get("date") or today_str())
@@ -458,11 +463,12 @@ async def create_transfer(payload: dict, *, user: dict) -> dict:
         "id": str(uuid.uuid4()), "doc_no": await next_doc_no("TRF"), "date": date,
         "from_account_id": src["id"], "from_account_name": src.get("name"), "from_gl_account_id": src["gl_account_id"],
         "to_account_id": dst["id"], "to_account_name": dst.get("name"), "to_gl_account_id": dst["gl_account_id"],
-        "amount": amount, "fee": fee, "description": (payload.get("description") or "").strip() or None,
+        **dual("amount", amount_c), **dual("fee", fee_c),
+        "description": (payload.get("description") or "").strip() or None,
         "reference": (payload.get("reference") or "").strip() or None,
         "status": "submitted", "required_perms": [await required_perm(amount)], "submitted_at": _now(),
         "created_by": user["id"], "created_by_name": user.get("full_name") or user.get("name") or user.get("email"),
-        "created_at": _now(), "updated_at": _now(), "deleted_at": None,
+        "created_at": _now(), "updated_at": _now(), "deleted_at": None, **money_mark("fund_transfers"),
     }
     if payload.get("post_now"):   # sebelum insert: tanpa hak/SoD → tidak meninggalkan pemindahan yatim
         await _assert_can_approve(user, amount)
@@ -495,7 +501,7 @@ async def _post_transfer_journal(t: dict, *, user: dict) -> dict:
     from services import gl_mapping
     from services._journal._common import _post_journal
     lines = [{"coa_id": t["to_gl_account_id"], "dr": t["amount"], "memo": f"Dari {t['from_account_name']}"},
-             {"coa_id": t["from_gl_account_id"], "cr": round(t["amount"] + t["fee"], 2),
+             {"coa_id": t["from_gl_account_id"], "cr": cents_to_float(read_cents(t, "amount") + read_cents(t, "fee")),
               "memo": f"Ke {t['to_account_name']}"}]
     if t["fee"]:
         lines.append({"coa_id": await gl_mapping.resolve("bank_charges"), "dr": t["fee"], "memo": "Biaya transfer"})

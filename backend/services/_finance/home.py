@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Optional
 
 from core.db import get_db, serialize
+from core.money import cents_to_float
 
 
 async def sales_validation_queue(
@@ -62,9 +63,9 @@ async def finance_home(*, outlet_ids: Optional[list[str]] = None, scope=None) ->
     period_from_service_start = f"{period}-01"
     revenue_agg = await db.daily_sales.aggregate([
         {"$match": {**ds, "status": "validated", "sales_date": {"$gte": period_from_service_start}}},
-        {"$group": {"_id": None, "total": {"$sum": "$grand_total"}}},
+        {"$group": {"_id": None, "total": {"$sum": "$grand_total_sen"}}},   # ADR-0012 F3: Σ integer sen
     ]).to_list(1)
-    revenue_mtd = float(revenue_agg[0]["total"]) if revenue_agg else 0.0
+    revenue_mtd = cents_to_float(int(revenue_agg[0]["total"] or 0)) if revenue_agg else 0.0
 
     from services._finance.ap import ap_aging
     ap_data = await ap_aging()

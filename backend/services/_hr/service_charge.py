@@ -10,6 +10,7 @@ from pymongo.errors import DuplicateKeyError
 from core.audit import log as audit_log
 from core.scope import outlet_condition, and_outlet_scope
 from core.db import get_db, serialize
+from core.money import cents_to_float
 from core.exceptions import (
     ConflictError, NotFoundError, ValidationError,
 )
@@ -101,10 +102,10 @@ async def calculate_service_charge(payload: dict, *, user: dict) -> dict:
             "sales_date": {"$gte": f"{period}-01", "$lte": f"{period}-31"},
         }},
         {"$group": {"_id": None,
-                    "total": {"$sum": {"$ifNull": ["$service_charge", 0]}}}},
+                    "total": {"$sum": {"$ifNull": ["$service_charge_sen", 0]}}}},   # ADR-0012 F3: Σ sen
     ])
     res = await agg.to_list(1)
-    gross_service = float(res[0]["total"]) if res else 0.0
+    gross_service = cents_to_float(int(res[0]["total"] or 0)) if res else 0.0
     lb_amount = round(gross_service * lb_pct, 2)
     ld_amount = round(gross_service * ld_pct, 2)
     distributable = round(gross_service - lb_amount - ld_amount, 2)
