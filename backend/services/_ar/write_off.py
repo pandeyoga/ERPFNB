@@ -24,6 +24,7 @@ from pymongo import ReturnDocument
 
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, NotFoundError, ValidationError
+from core.money import cents_to_float, dual, inc_pipeline, read_cents, sen_ready
 
 logger = logging.getLogger("aurora.ar.write_off")
 
@@ -61,8 +62,9 @@ async def write_off_invoice(
     if current_status not in WRITABLE_STATUSES:
         raise ConflictError(f"Invoice dengan status '{current_status}' tidak dapat di-write off "
                             "(hanya invoice terkirim/overdue/terbayar sebagian)")
-    outstanding = round(float(invoice.get("outstanding", 0) or 0), 2)
-    if outstanding <= 0:
+    out_sen = read_cents(invoice, "outstanding")       # F2 (ADR-0012): saldo dalam sen, tanpa toleransi 0,01
+    outstanding = cents_to_float(out_sen)
+    if out_sen <= 0:
         raise ValidationError("Invoice sudah lunas, tidak perlu di-write off")
 
     wo_date = normalize_entry_date(write_off_date or _biz_today())
@@ -82,10 +84,9 @@ async def write_off_invoice(
     # Klaim atomik: status asal + saldo yang dibaca harus masih sama; outstanding dikurangi di filter yang sama.
     now = datetime.now(timezone.utc).isoformat()
     claimed = await db.ar_invoices.find_one_and_update(
-        {"id": invoice_id, "deleted_at": None, "status": current_status,
-         "outstanding": {"$gte": round(outstanding - 0.01, 2), "$lte": round(outstanding + 0.01, 2)}},
-        {"$inc": {"outstanding": -outstanding},
-         "$set": {"status": _VIA, "claim_from": current_status, "claimed_at": now, "updated_at": now}},
+        {"id": invoice_id, "deleted_at": None, "status": current_status, "outstanding_sen": out_sen},
+        [*inc_pipeline("outstanding", -out_sen),
+         {"$set": {"status": _VIA, "claim_from": current_status, "claimed_at": now, "updated_at": now}}],
         return_document=ReturnDocument.AFTER,
     )
     if not claimed:
@@ -99,9 +100,9 @@ async def write_off_invoice(
             source_type=SOURCE_TYPE,
             source_id=invoice_id,
             lines=[
-                {"coa_id": bd_coa_id, "dr": outstanding, "cr": 0.0,
+                {"coa_id": bd_coa_id, "dr_sen": out_sen, "cr_sen": 0,
                  "memo": f"Bad debt write-off {invoice.get('invoice_no', '')}"},
-                {"coa_id": ar_coa_id, "dr": 0.0, "cr": outstanding,
+                {"coa_id": ar_coa_id, "dr_sen": 0, "cr_sen": out_sen,
                  "memo": f"Clear AR {invoice.get('invoice_no', '')} (write-off)"},
             ],
             user_id=user_id,
@@ -110,10 +111,10 @@ async def write_off_invoice(
             raise ValidationError("Jurnal write-off tidak terbentuk — write-off dibatalkan")
     except BaseException:
         await db.ar_invoices.update_one(
-            {"id": invoice_id, "status": _VIA},
-            {"$inc": {"outstanding": outstanding},
-             "$set": {"status": current_status, "updated_at": datetime.now(timezone.utc).isoformat()},
-             "$unset": {"claim_from": "", "claimed_at": ""}},
+            {"id": invoice_id, "status": _VIA, **sen_ready("outstanding")},
+            [*inc_pipeline("outstanding", out_sen),
+             {"$set": {"status": current_status, "updated_at": datetime.now(timezone.utc).isoformat()}},
+             {"$project": {"claim_from": 0, "claimed_at": 0}}],
         )
         raise
 
@@ -122,8 +123,8 @@ async def write_off_invoice(
         {
             "$set": {
                 "status": "written_off",
-                "outstanding": 0.0,
-                "written_off_amount": outstanding,
+                **dual("outstanding", 0),
+                **dual("written_off_amount", out_sen),
                 "write_off_date": wo_date,
                 "write_off_reason": reason,
                 "write_off_je_id": je["id"],

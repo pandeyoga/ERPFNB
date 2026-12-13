@@ -215,21 +215,28 @@ def test_l48_buang_batch_kedaluwarsa_lewat_penyesuaian(db):
     run(go())
 
 
-def test_l48_opname_selisih_kurang_fefo_lebih_ke_batch_tanpa_nomor(db):
-    """Selisih opname kurang → FEFO; selisih lebih (tanpa info batch) → batch tanpa nomor/tanggal."""
+def test_l48_opname_selisih_per_batch_yang_dihitung(db):
+    """P3/F4-B (dulu FEFO buta): item terlacak dihitung per batch — selisih kurang diambil dari batch yang dihitung
+    kurang (bukan batch kedaluwarsa terdekat), batch yang baru ditemukan saat hitung masuk dengan nomor & tanggalnya;
+    hitungan tingkat item untuk item ber-batch ditolak."""
     from services import inventory_service as inv
 
     async def go():
         await _gr("susu", 5, 20_000, batch_no="X", expiry=_d(5))
         await _gr("susu", 5, 20_000, batch_no="Y", expiry=_d(50))
         s = await inv.start_opname({"outlet_id": "o1"}, user=A)
-        await inv.update_opname_lines(s["id"], [{"item_id": "susu", "counted_qty": 7}], user=A)
+        ids = {b["batch_no"]: b["batch_id"] for b in next(ln for ln in s["lines"] if ln["item_id"] == "susu")["batches"]}
+        with pytest.raises(ValidationError):
+            await inv.update_opname_lines(s["id"], [{"item_id": "susu", "counted_qty": 7}], user=A)
+        await inv.update_opname_lines(s["id"], [{"item_id": "susu", "batch_id": ids["X"], "counted_qty": 5},
+                                               {"item_id": "susu", "batch_id": ids["Y"], "counted_qty": 2}], user=A)
         await inv.submit_opname(s["id"], user=A)
-        assert await _batches(db, "o1", "susu") == {("X", _d(5)): 2, ("Y", _d(50)): 5}
+        assert await _batches(db, "o1", "susu") == {("X", _d(5)): 5, ("Y", _d(50)): 2}   # FEFO lama: X 2, Y 5
         s2 = await inv.start_opname({"outlet_id": "o1"}, user=A)
-        await inv.update_opname_lines(s2["id"], [{"item_id": "susu", "counted_qty": 8}], user=A)
+        await inv.update_opname_lines(s2["id"], [{"item_id": "susu", "batch_no": "Z", "expiry_date": _d(30),
+                                                  "counted_qty": 1}], user=A)
         await inv.submit_opname(s2["id"], user=A)
-        assert (await _batches(db, "o1", "susu"))[(None, None)] == 1
+        assert (await _batches(db, "o1", "susu"))[("Z", _d(30))] == 1
         await _assert_consistent(db, "o1", "susu")
     run(go())
 

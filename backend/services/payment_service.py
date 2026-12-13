@@ -17,6 +17,9 @@ L-40 (audit data 2026-12-12; E-40 / A1-24): koleksi `payment_requests` dulu beri
 jurnal. Kini SATU bentuk tulis (`new_payment_doc`, `kind="payment"`, status `core.enums.PayStatus`); semua pembaca alur
 Payment memakai `core.enums.payment_only` (dokumen mingguan lama = hanya-baca di /api/finance/payment-requests).
 Dokumen lama dilengkapi/ditandai idempoten oleh `services.data_migrations.payment_request_schema`.
+
+P3/F2 (ADR-0012): `amount`/`wh_amount` ditulis ganda integer sen (`new_payment_doc`, `update_payment`); "nominal ≤ sisa
+hutang" (GR/AP dikurangi Payment terbuka lain) dihitung dalam sen TANPA toleransi 0,01 (R6-06); jurnal & KPI dari sen.
 """
 import re
 import logging
@@ -31,6 +34,7 @@ from core.db import get_db, serialize
 from core.enums import GrPaymentStatus, GrStatus, PayKind, PayStatus, payment_only
 from utils.mongo_regex import prefix_match
 from core.exceptions import ConflictError, NotFoundError, ValidationError
+from core.money import HALF_UP, MoneyError, apply_rate, cents_to_float, dual, legacy_to_cents, read_cents, to_cents
 from core import outbox
 from core.tx import run_in_transaction, tx_active
 from services import approval_service, gl_mapping, journal_service
@@ -75,10 +79,22 @@ def new_payment_doc(*, doc_no: str, created_by: str, **fields) -> dict:
         raise ValueError(f"Field Payment di luar bentuk kanonis: {unknown}")
     if fields.get("status", PayStatus.DRAFT) not in PayStatus.ALL:
         raise ValueError(f"Status Payment tidak dikenal: {fields.get('status')!r}")
+    from services._money.spec import mark
     now = _now()
     base = {k: (list(v) if isinstance(v, list) else v) for k, v in PAY_DEFAULTS.items()}
-    return {"id": str(uuid.uuid4()), "doc_no": doc_no, **base, "created_at": now, "updated_at": now, **fields,
-            "kind": PayKind.PAYMENT, "created_by": created_by}
+    doc = {"id": str(uuid.uuid4()), "doc_no": doc_no, **base, "created_at": now, "updated_at": now, **fields,
+           "kind": PayKind.PAYMENT, "created_by": created_by}
+    # F2: nominal ditulis ganda (sen + cermin rupiah dari sen) — satu pembangun untuk form & template payment run
+    return {**doc, **dual("amount", _sen(doc["amount"])), **dual("wh_amount", _sen(doc["wh_amount"])),
+            **mark("payment_requests")}
+
+
+def _sen(v, field: str = "amount") -> int:
+    """Nominal rupiah (masukan/tersimpan) → integer sen HALF_UP; bukan angka → 400."""
+    try:
+        return to_cents(v or 0, rounding=HALF_UP)
+    except (MoneyError, TypeError, ValueError):
+        raise ValidationError(f"{field} harus angka", field=field)
 
 
 # ====================== QUERY / DETAIL ======================
@@ -163,9 +179,10 @@ async def create_payment(payload: dict, *, user: dict) -> dict:
     if payee_type not in ALLOWED_PAYEE_TYPES:
         raise ValidationError(f"payee_type harus salah satu dari {ALLOWED_PAYEE_TYPES}")
 
-    amount = float(payload.get("amount", 0) or 0)
-    if amount <= 0:
+    amount_sen = _sen(payload.get("amount"))
+    if amount_sen <= 0:
         raise ValidationError("amount harus > 0")
+    amount = cents_to_float(amount_sen)
 
     description = (payload.get("description") or "").strip()
     if not description:
@@ -193,18 +210,18 @@ async def create_payment(payload: dict, *, user: dict) -> dict:
     # Validate linked GR (optional) — used to reduce AP on mark_paid
     gr_id = payload.get("gr_id") or None
     ap_ledger_id = payload.get("ap_ledger_id") or None
-    await _validate_gr_link(db, gr_id=gr_id, amount=amount, gl_debit_id=gl_debit_id,
+    await _validate_gr_link(db, gr_id=gr_id, amount_sen=amount_sen, gl_debit_id=gl_debit_id,
                             payee_type=payee_type, payee_id=payee_id)
     # L-11: hutang tanpa GR (saldo awal hutang) bisa dilunasi lewat Payment, seperti hutang GR
-    await _validate_ap_link(db, ap_ledger_id=ap_ledger_id, gr_id=gr_id, amount=amount, gl_debit_id=gl_debit_id,
-                            payee_type=payee_type, payee_id=payee_id)
+    await _validate_ap_link(db, ap_ledger_id=ap_ledger_id, gr_id=gr_id, amount_sen=amount_sen,
+                            gl_debit_id=gl_debit_id, payee_type=payee_type, payee_id=payee_id)
 
-    wh = await _withholding_fields(payload, amount)
+    wh = await _withholding_fields(payload, amount_sen)
 
     doc = new_payment_doc(
         doc_no=await next_doc_no("PAY"), created_by=user["id"],
         request_date=request_date, payee_type=payee_type, payee_id=payee_id, payee_text=payee_text,
-        description=description, amount=round(amount, 2), gl_debit_id=gl_debit_id,
+        description=description, amount=amount, gl_debit_id=gl_debit_id,
         payment_method_id=payment_method_id, bank_account_id=bank_account_id,
         invoice_no=payload.get("invoice_no") or None, invoice_date=payload.get("invoice_date") or None,
         gr_id=gr_id, ap_ledger_id=ap_ledger_id, tax_detail_id=payload.get("tax_detail_id"),
@@ -217,7 +234,7 @@ async def create_payment(payload: dict, *, user: dict) -> dict:
     return await _enrich(serialize(doc))
 
 
-async def _withholding_fields(payload: dict, amount: float) -> dict:
+async def _withholding_fields(payload: dict, amount_sen: int) -> dict:
     """P0-6 (L-04; E-07/E-08/A1-03): field PPh potong Payment Request.
 
     - `wh_rate` di API = PERSEN 0–100 (`tax_service.wh_rate_fraction`), disimpan sebagai pecahan (SSOT-18) — tidak ada lagi
@@ -228,36 +245,36 @@ async def _withholding_fields(payload: dict, amount: float) -> dict:
       `gl_mapping.withholding_<jenis>`; kosong → 409 (dulu jurnal bruto & utang PPh hilang).
     """
     from services import tax_service
-    try:
-        wh_amount_in = round(float(payload.get("wh_amount", 0) or 0), 2)
-    except (TypeError, ValueError):
-        raise ValidationError("wh_amount harus angka", field="wh_amount")
-    if wh_amount_in < 0 or wh_amount_in >= amount:
+    wh_in = _sen(payload.get("wh_amount"), "wh_amount")
+    if wh_in < 0 or wh_in >= amount_sen:
         raise ValidationError("wh_amount harus ≥ 0 dan < amount", field="wh_amount")
     wh_type = payload.get("wh_type") or None        # pph23 | pph42 | None
     wh_subtype = payload.get("wh_subtype") or None  # e.g. jasa, sewa_bangunan
     frac = tax_service.wh_rate_fraction(payload.get("wh_rate"))
     if not wh_type:
-        if wh_amount_in > 0 or frac > 0:
+        if wh_in > 0 or frac > 0:
             raise ValidationError("Jenis PPh (wh_type) wajib bila ada PPh dipotong", field="wh_type")
         return {"wh_type": None, "wh_subtype": None, "wh_rate": 0.0, "wh_amount": 0.0, "wh_coa_id": None}
     if wh_type not in tax_service.WH_TYPES:
         raise ValidationError(f"Jenis PPh tidak dikenal: {wh_type!r}", field="wh_type")
-    if frac > 0 and wh_amount_in > round(amount * frac, 2) + 1:
-        raise ValidationError(f"Nominal PPh {wh_amount_in:,.0f} melebihi tarif {frac * 100:g}% × {amount:,.0f} — "
-                              "tarif dikirim dalam persen (2 = 2%)", field="wh_amount")
-    wh_amount = wh_amount_in or round(amount * frac, 2)
-    if wh_amount >= amount:
+    by_rate = apply_rate(amount_sen, repr(frac))
+    if frac > 0 and wh_in > by_rate + 100:   # + Rp 1 pembulatan
+        raise ValidationError(f"Nominal PPh {cents_to_float(wh_in):,.0f} melebihi tarif {frac * 100:g}% × "
+                              f"{cents_to_float(amount_sen):,.0f} — tarif dikirim dalam persen (2 = 2%)",
+                              field="wh_amount")
+    wh_sen = wh_in or by_rate
+    if wh_sen >= amount_sen:
         raise ValidationError("PPh dipotong harus < nominal", field="wh_amount")
+    wh_amount = cents_to_float(wh_sen)
     wh_coa_id = None
-    if wh_amount > 0:
+    if wh_sen > 0:
         wh_coa_id = (await tax_service.check_wh_account(payload["wh_coa_id"]) if payload.get("wh_coa_id")
                      else await tax_service.resolve_wh_coa_id(wh_type))
     return {"wh_type": wh_type, "wh_subtype": wh_subtype, "wh_rate": frac, "wh_amount": wh_amount,
             "wh_coa_id": wh_coa_id}
 
 
-async def _validate_gr_link(db, *, gr_id, amount: float, gl_debit_id, payee_type, payee_id,
+async def _validate_gr_link(db, *, gr_id, amount_sen: int, gl_debit_id, payee_type, payee_id,
                             exclude_pay_id: Optional[str] = None) -> None:
     """FIN-04: one validator for create AND update — a PATCH used to attach any GR / any amount."""
     if not gr_id:
@@ -278,10 +295,13 @@ async def _validate_gr_link(db, *, gr_id, amount: float, gl_debit_id, payee_type
     if exclude_pay_id:
         q["id"] = {"$ne": exclude_pay_id}
     open_pays = await db.payment_requests.find(q).to_list(None)
-    outstanding = float(gr.get("grand_total", 0) or 0) - float(gr.get("paid_amount", 0) or 0) \
-        - float(gr.get("credited_amount", 0) or 0) - sum(float(p.get("amount", 0) or 0) for p in open_pays)
-    if amount > round(outstanding, 2) + 0.01:
-        raise ValidationError(f"Jumlah melebihi sisa hutang GR (Rp {max(outstanding, 0):,.0f})", field="amount")
+    # R6-06 (F2): sisa dalam sen, tanpa toleransi 0,01 (GR masih rupiah sampai F4 → dibaca HALF_UP)
+    outstanding = sum((legacy_to_cents(gr.get(f)) or 0) * sign for f, sign in
+                      (("grand_total", 1), ("paid_amount", -1), ("credited_amount", -1))) \
+        - sum(read_cents(p, "amount") for p in open_pays)
+    if amount_sen > outstanding:
+        raise ValidationError(f"Jumlah melebihi sisa hutang GR (Rp {max(cents_to_float(outstanding), 0):,.2f})",
+                              field="amount")
     from services import gl_mapping as _glm
     ap_id = await _glm.resolve("accounts_payable")
     if gl_debit_id != ap_id:
@@ -327,10 +347,11 @@ async def open_payments_for(*, gr_id: Optional[str] = None, ap_ledger_id: Option
         return []
     if exclude_pay_id:
         q["id"] = {"$ne": exclude_pay_id}
-    return await get_db().payment_requests.find(q, {"_id": 0, "id": 1, "amount": 1, "status": 1}).to_list(None)
+    return await get_db().payment_requests.find(q, {"_id": 0, "id": 1, "amount": 1, "amount_sen": 1,
+                                                    "status": 1}).to_list(None)
 
 
-async def _validate_ap_link(db, *, ap_ledger_id, gr_id, amount: float, gl_debit_id, payee_type, payee_id,
+async def _validate_ap_link(db, *, ap_ledger_id, gr_id, amount_sen: int, gl_debit_id, payee_type, payee_id,
                             exclude_pay_id: Optional[str] = None) -> None:
     """L-11 (audit 2026-12-12): Payment untuk hutang TANPA GR (saldo awal hutang dari impor / AP manual).
     Aturan sama dengan `_validate_gr_link`: milik vendor payee, nominal ≤ saldo dikurangi Payment terbuka lain,
@@ -350,9 +371,10 @@ async def _validate_ap_link(db, *, ap_ledger_id, gr_id, amount: float, gl_debit_
     if payee_type != "vendor" or (payee_id and payee_id != ap.get("vendor_id")):
         raise ValidationError("Hutang bukan milik vendor/payee ini", field="ap_ledger_id")
     open_pays = await open_payments_for(ap_ledger_id=ap_ledger_id, exclude_pay_id=exclude_pay_id)
-    outstanding = float(ap.get("balance", 0) or 0) - sum(float(p.get("amount", 0) or 0) for p in open_pays)
-    if amount > round(outstanding, 2) + 0.01:
-        raise ValidationError(f"Jumlah melebihi sisa hutang (Rp {max(outstanding, 0):,.0f})", field="amount")
+    outstanding = read_cents(ap, "balance") - sum(read_cents(p, "amount") for p in open_pays)   # R6-06: sen, tanpa toleransi
+    if amount_sen > outstanding:
+        raise ValidationError(f"Jumlah melebihi sisa hutang (Rp {max(cents_to_float(outstanding), 0):,.2f})",
+                              field="amount")
     from services import gl_mapping as _glm
     if gl_debit_id != await _glm.resolve("accounts_payable"):
         raise ValidationError("Pembayaran hutang harus mendebit akun Hutang Usaha (accounts_payable)",
@@ -373,9 +395,10 @@ async def update_payment(pay_id: str, patch: dict, *, user: dict) -> dict:
     if not update:
         return serialize(before)
     if "amount" in update:
-        update["amount"] = round(float(update["amount"]), 2)
-        if update["amount"] <= 0:
+        amt = _sen(update.pop("amount"))
+        if amt <= 0:
             raise ValidationError("amount harus > 0")
+        update.update(dual("amount", amt))
     merged = {**before, **update}
     await _check_refs({k: v for k, v in update.items() if v != before.get(k)}, payee_type=merged.get("payee_type"))
     if "gl_debit_id" in update:
@@ -383,17 +406,23 @@ async def update_payment(pay_id: str, patch: dict, *, user: dict) -> dict:
         if not coa or not coa.get("is_postable"):
             raise ValidationError("gl_debit_id tidak valid (harus postable COA)")
     if update.keys() & {"gr_id", "ap_ledger_id", "amount", "gl_debit_id", "payee_id"}:
-        await _validate_gr_link(db, gr_id=merged.get("gr_id"), amount=float(merged.get("amount") or 0),
+        await _validate_gr_link(db, gr_id=merged.get("gr_id"), amount_sen=read_cents(merged, "amount"),
                                 gl_debit_id=merged.get("gl_debit_id"), payee_type=merged.get("payee_type"),
                                 payee_id=merged.get("payee_id"), exclude_pay_id=pay_id)
         await _validate_ap_link(db, ap_ledger_id=merged.get("ap_ledger_id"), gr_id=merged.get("gr_id"),
-                                amount=float(merged.get("amount") or 0), gl_debit_id=merged.get("gl_debit_id"),
+                                amount_sen=read_cents(merged, "amount"), gl_debit_id=merged.get("gl_debit_id"),
                                 payee_type=merged.get("payee_type"), payee_id=merged.get("payee_id"),
                                 exclude_pay_id=pay_id)
-        if float(merged.get("wh_amount") or 0) >= float(merged.get("amount") or 0):
+        if read_cents(merged, "wh_amount") >= read_cents(merged, "amount"):
             raise ValidationError("wh_amount harus < amount", field="wh_amount")
     update["updated_at"] = _now()
-    await db.payment_requests.update_one({"id": pay_id}, {"$set": update})
+    # P3/G12: tulis hanya selama masih draft — ubah ∥ submit tidak mengganti nominal/akun Payment yang sudah masuk
+    # persetujuan (dulu `{"id"}` saja: penyetuju menyetujui nominal lama, yang dibayar nominal baru)
+    # money-ok: `amount` di `update` ditulis lewat dual (di atas)
+    res = await db.payment_requests.update_one({"id": pay_id, "status": PayStatus.DRAFT, "deleted_at": None},
+                                               {"$set": update})
+    if not res.matched_count:
+        raise ConflictError("Payment sudah di-submit/berubah oleh pengguna lain — muat ulang halaman")
     after = await db.payment_requests.find_one({"id": pay_id})
     await audit_log(user_id=user["id"], entity_type="payment_request",
                     entity_id=pay_id, action="update",
@@ -502,7 +531,7 @@ async def mark_paid(pay_id: str, payload: dict, *, user: dict) -> dict:
         except Exception as e:  # noqa: BLE001
             raise ValidationError(f"Bank account tidak terhubung ke COA: {e}")
 
-    amount = float(doc.get("amount", 0) or 0)
+    amount = cents_to_float(read_cents(doc, "amount"))   # rupiah persis dari sen (penyelesaian AP/GR & jurnal)
     description = doc.get("description") or f"Payment {doc['doc_no']}"
     # P0-6 (E-08): PAY ber-PPh tanpa akun Utang PPh (dibuat sebelum perbaikan) → akun dari mapping; kosong → 409
     # SEBELUM klaim (status tetap approved). Dulu jatuh ke jurnal bruto dan utang PPh hilang.
@@ -624,7 +653,7 @@ async def _post_payment_je_and_finish(db, doc, pay_id, payment_date, payment_ref
                 "coa_id": doc["gl_debit_id"],
                 "coa_code": (coa_dbt or {}).get("code"),
                 "coa_name": (coa_dbt or {}).get("name"),
-                "dr": round(amount, 2), "cr": 0.0,
+                "dr_sen": read_cents(doc, "amount"), "cr_sen": 0,
                 "memo": description,
                 "dim_vendor": doc["payee_id"] if doc["payee_type"] == "vendor" else None,
                 "dim_employee": doc["payee_id"] if doc["payee_type"] == "employee" else None,
@@ -633,7 +662,7 @@ async def _post_payment_je_and_finish(db, doc, pay_id, payment_date, payment_ref
                 "coa_id": cr_coa_id,
                 "coa_code": (coa_crt or {}).get("code"),
                 "coa_name": (coa_crt or {}).get("name"),
-                "dr": 0.0, "cr": round(amount, 2),
+                "dr_sen": 0, "cr_sen": read_cents(doc, "amount"),
                 "memo": f"via {ba.get('bank', '')} {ba.get('account_number', '')}",
             },
         ]
@@ -726,9 +755,9 @@ async def list_unpaid_grs() -> list[dict]:
             "vendor_name": vendors_by_id.get(ap.get("vendor_id"), {}).get("name") or ap.get("vendor_id"),
             "invoice_no": ap.get("invoice_no"),
             "receive_date": ap.get("invoice_date"),
-            "grand_total": float(ap.get("amount", 0) or 0),
-            "paid_amount": round(float(ap.get("amount", 0) or 0) - float(ap.get("balance", 0) or 0), 2),
-            "outstanding": round(float(ap.get("balance", 0) or 0), 2),
+            "grand_total": cents_to_float(read_cents(ap, "amount")),
+            "paid_amount": cents_to_float(read_cents(ap, "amount") - read_cents(ap, "balance")),
+            "outstanding": cents_to_float(read_cents(ap, "balance")),
             "payment_terms_days": 0,
             "opening": bool(ap.get("opening")),
         })
@@ -748,12 +777,12 @@ async def payments_kpi() -> dict:
     month = _biz_period()
     paid_this_month_agg = [
         {"$match": payment_only({"deleted_at": None, "status": PayStatus.PAID, "payment_date": prefix_match(month)})},
-        {"$group": {"_id": None, "sum": {"$sum": "$amount"}, "cnt": {"$sum": 1}}},
+        {"$group": {"_id": None, "sum": {"$sum": "$amount_sen"}, "cnt": {"$sum": 1}}},
     ]
     paid_sum = 0.0
     paid_cnt = 0
     async for d in db.payment_requests.aggregate(paid_this_month_agg):
-        paid_sum = float(d["sum"])
+        paid_sum = cents_to_float(int(d["sum"]))
         paid_cnt = int(d["cnt"])
     return {
         "draft": draft,

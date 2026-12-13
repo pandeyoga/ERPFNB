@@ -5,7 +5,8 @@ from fastapi import APIRouter, Body, Depends, Query
 
 from core.exceptions import ok_envelope
 from core.security import require_perm, require_any_perm
-from models.money_in import PaymentRunCreateIn, PaymentRunUpdateIn  # P1-10: body bermodel (validasi di batas)
+from models.money_in import (PaymentRunCreateIn, PaymentRunPostIn, PaymentRunUpdateIn,  # P1-10/P3 G9: body bermodel
+                             ReasonIn)
 from services import payment_runs_service
 
 router = APIRouter(prefix="/api/finance/payment-runs", tags=["finance-payment-runs"])
@@ -78,20 +79,20 @@ async def confirm_run(
 @router.post("/{run_id}/post")
 async def post_run(
     run_id: str,
-    payload: dict = Body(default={}),
+    body: Optional[PaymentRunPostIn] = Body(None),
     user: dict = Depends(require_perm(APPROVE_PERM)),
 ):
     """Execute: post batch JE + mark all PAYs paid. Requires finance.payment.approve."""
-    run = await payment_runs_service.post_payment_run(run_id, payload, user=user)
+    run = await payment_runs_service.post_payment_run(run_id, body.to_payload() if body else {}, user=user)
     return ok_envelope(run)
 
 
 @router.post("/{run_id}/cancel")
 async def cancel_run(
     run_id: str,
-    payload: dict = Body(default={}),
+    body: Optional[ReasonIn] = Body(None),
     user: dict = Depends(require_any_perm(APPROVE_PERM, WRITE_PERM)),
 ):
     """Cancel a draft or confirmed run."""
-    run = await payment_runs_service.cancel_payment_run(run_id, payload, user=user)
+    run = await payment_runs_service.cancel_payment_run(run_id, body.to_payload() if body else {}, user=user)
     return ok_envelope(run)

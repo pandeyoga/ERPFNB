@@ -1,8 +1,10 @@
 """/api/finance/payment-run-templates router."""
-from fastapi import APIRouter, Body, Depends, Query
+from fastapi import APIRouter, Depends, Query
 
 from core.exceptions import ok_envelope
 from core.security import require_perm, require_any_perm
+from models.money_in import (PaymentRunTemplateApplyIn, PaymentRunTemplateCreateIn,  # P3/G9: body bermodel
+                             PaymentRunTemplateUpdateIn)
 from services import payment_run_templates_service
 
 router = APIRouter(prefix="/api/finance/payment-run-templates", tags=["finance-payment-run-templates"])
@@ -24,10 +26,10 @@ async def list_templates(
 
 @router.post("")
 async def create_template(
-    payload: dict = Body(...),
+    body: PaymentRunTemplateCreateIn,
     user: dict = Depends(require_perm(WRITE_PERM)),
 ):
-    tmpl = await payment_run_templates_service.create_template(payload, user=user)
+    tmpl = await payment_run_templates_service.create_template(body.to_payload(), user=user)
     return ok_envelope(tmpl)
 
 
@@ -40,10 +42,10 @@ async def get_template(tmpl_id: str, user: dict = Depends(require_perm(READ_PERM
 @router.patch("/{tmpl_id}")
 async def update_template(
     tmpl_id: str,
-    payload: dict = Body(...),
+    body: PaymentRunTemplateUpdateIn,
     user: dict = Depends(require_perm(WRITE_PERM)),
 ):
-    tmpl = await payment_run_templates_service.update_template(tmpl_id, payload, user=user)
+    tmpl = await payment_run_templates_service.update_template(tmpl_id, body.to_payload(), user=user)
     return ok_envelope(tmpl)
 
 
@@ -59,9 +61,9 @@ async def delete_template(
 @router.post("/{tmpl_id}/apply")
 async def apply_template(
     tmpl_id: str,
-    payload: dict = Body(...),
+    body: PaymentRunTemplateApplyIn,
     user: dict = Depends(require_any_perm(APPROVE_PERM, WRITE_PERM)),
 ):
     """Apply template: creates Payment Requests + draft Payment Run."""
-    result = await payment_run_templates_service.apply_template(tmpl_id, payload, user=user)
+    result = await payment_run_templates_service.apply_template(tmpl_id, body.to_payload(), user=user)
     return ok_envelope(result)

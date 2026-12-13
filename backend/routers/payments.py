@@ -5,7 +5,8 @@ from fastapi import APIRouter, Body, Depends, Query
 
 from core.exceptions import ok_envelope
 from core.security import require_perm
-from models.money_in import PaymentCreateIn, PaymentMarkPaidIn, PaymentUpdateIn  # P1-10: body bermodel (validasi di batas)
+from models.money_in import (NoteIn, PaymentCreateIn, PaymentMarkPaidIn, PaymentUpdateIn,  # P1-10/P3 G9: body bermodel
+                             ReasonIn)
 from services import approval_service, payment_service
 
 router = APIRouter(prefix="/api/finance/payments", tags=["finance-payments"])
@@ -64,18 +65,18 @@ async def submit_payment(pay_id: str,
 
 
 @router.post("/{pay_id}/approve")
-async def approve_payment(pay_id: str, payload: dict = Body(default={}),
+async def approve_payment(pay_id: str, body: Optional[NoteIn] = Body(None),
                            user: dict = Depends(approval_service.require_approver("payment_request"))):
     return ok_envelope(await approval_service.approve(
-        "payment_request", pay_id, user=user, note=payload.get("note"),
+        "payment_request", pay_id, user=user, note=body.note if body else None,
     ))
 
 
 @router.post("/{pay_id}/reject")
-async def reject_payment(pay_id: str, payload: dict = Body(...),
+async def reject_payment(pay_id: str, body: ReasonIn,
                           user: dict = Depends(approval_service.require_approver("payment_request"))):
     return ok_envelope(await approval_service.reject(
-        "payment_request", pay_id, user=user, reason=payload.get("reason", ""),
+        "payment_request", pay_id, user=user, reason=body.reason or "",
     ))
 
 
@@ -86,8 +87,8 @@ async def mark_paid(pay_id: str, body: Optional[PaymentMarkPaidIn] = Body(None),
 
 
 @router.post("/{pay_id}/cancel")
-async def cancel_payment(pay_id: str, payload: dict = Body(...),
+async def cancel_payment(pay_id: str, body: ReasonIn,
                           user: dict = Depends(require_perm("finance.payment.create"))):
     return ok_envelope(await payment_service.cancel_payment(
-        pay_id, user=user, reason=payload.get("reason", ""),
+        pay_id, user=user, reason=body.reason or "",
     ))

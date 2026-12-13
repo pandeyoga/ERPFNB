@@ -148,5 +148,15 @@ def cp1252_semicolon():
     return "penjualan_cafe.csv", text.encode("cp1252"), {"target": "sales", "rows": 2, "receipts": 1, "total": 146000}
 
 
+def opening_stock_batch():
+    """Saldo awal stok per batch (ADR-0013, P3/F4-B): item terlacak dua baris (nomor lot + kedaluwarsa d/m/Y), item biasa
+    tanpa batch. Bukan bagian ALL (target non-penjualan; dipakai tes_smart_import_records)."""
+    text = "Outlet;Kode;Nama Barang;Qty;Satuan;Harga Pokok;No Batch;Tgl Kedaluwarsa\n" \
+           "The Bistro;ITM-002;Susu Full Cream;6;l;18.500;L-01;31/01/2027\n" \
+           "The Bistro;ITM-002;Susu Full Cream;4;l;18.500;L-02;28/02/2027\n" \
+           "The Bistro;ITM-001;Bawang Putih;8;kg;35.000;;\n"
+    return "stok_awal_batch.csv", text.encode(), {"target": "opening_stock", "rows": 3}
+
+
 ALL = [moka_transactions, moka_items, majoo_detail, gofood, grabfood, klikbca, mandiri, bri, rekap_manual_wide,
        esb_html_xls, us_dates_tab, multi_sheet, cp1252_semicolon]

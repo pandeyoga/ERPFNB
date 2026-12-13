@@ -465,6 +465,42 @@ incentive_runs, service_charge_periods, tax_invoices, withholding_transactions, 
   pengaturan dilewati (dulu tersimpan teks "None").
 - **Struk → Jurnal (AI)** — entitas non-PKP pada tanggal struk: PPN struk masuk beban (bukan PPN masukan).
 
+## 4l. Update P3 — uang integer sen F2: piutang (AR), hutang (AP) & payment (Desember 2026)
+
+Langkah sama dengan §4h (backup BSON, `migrate --check`, boot gagal-tertutup, `MONEY_SEN_REPAIR=1` setelah rollback).
+Koleksi yang dimigrasi saat boot: `money_sen.{ar_invoices, ar_receipts, ap_ledgers, credit_notes, payment_requests,
+payment_runs, payment_run_templates}`. Dokumen yang belum termigrasi menolak pembayaran (409), tidak dianggap 0.
+
+- **Bayar/terima tanpa toleransi** — pembayaran melebihi sisa walau 0,01 → 400 (dulu toleransi Rp 0,01); nominal dengan
+  > 2 desimal → 400. Buku pembantu AR/AP kini sama persis dengan akun kontrol GL; invarian `ar_control`/`ap_control` tanpa
+  toleransi, jadi data lama yang selisih 1 sen akan tampil **gagal** — tinjau sebelum go-live.
+- **Penerimaan AR mengikuti metode bayar** — tunai → Kas, QRIS/kartu → Piutang kartu (diselesaikan saat
+  settlement/rekonsiliasi), metode "Lainnya" tanpa akun GL → 409 `PAYMENT_METHOD_UNMAPPED`, rekening bank tak dikenal →
+  400. Isi Akun GL metode bayar (lihat §4f butir 3).
+- **Kirim invoice AR** atomik (status baru `sending` sementara; penyapu klaim hanya memberi peringatan bila macet).
+  Invoice/Payment hanya bisa diubah selama masih draft — sesudah diajukan/dikirim → 409. Endpoint payment-request lama
+  yang sudah pensiun selalu 410.
+- Body route AR/payment/payment run/credit note dengan field asing → 422.
+
+## 4m. Update P3 — uang integer sen F4: persediaan & pengadaan (Desember 2026)
+
+Langkah sama dengan §4h (backup BSON, `migrate --check`, boot gagal-tertutup, `MONEY_SEN_REPAIR=1` setelah rollback).
+
+1. **Migrasi saat start** (sekali, ledger `schema_migrations`): `inventory_ledger` (mengisi `*_sen` mutasi & saldo biaya,
+   lalu menghitung ulang saldo), kemudian `money_sen.inventory_movements`, `money_sen.inventory_cost_balances`,
+   `money_sen.goods_receipts`, `money_sen.purchase_orders`, `money_sen.transfers`, `money_sen.adjustments`,
+   `money_sen.opname_sessions`. Nilai tak terbaca → start berhenti dengan contoh id-nya. API tetap rupiah.
+2. **Kontrol GL persediaan tanpa toleransi** — setelan `INVARIANT_INVENTORY_TOLERANCE` (Rp 1.000) dihapus; selisih 1 sen =
+   gagal. Selisih lama yang kini terlihat (mis. saldo awal impor tanpa jurnal, biaya yang menjurnal persediaan tanpa
+   mutasi stok) ditelusuri lewat Rekonsiliasi Stok vs GL.
+3. **Total PO/GR** = Σ baris (qty × harga dibulatkan sekali ke sen); PPN pembelian dihitung per tarif di tingkat dokumen
+   lalu dibagi ke baris → grand total = subtotal + PPN persis (dulu bisa beda 1 sen yang terserap ke persediaan).
+4. **Opname per batch** — item ber-batch dihitung per batch di layar Opname (hitungan per item untuk item itu ditolak
+   400); selisih masuk ke batch yang dihitung. Sesi yang dibuka sebelum update tetap per item. Impor saldo awal stok
+   menerima kolom No. batch & Tanggal kedaluwarsa.
+5. **Vendor non-PKP** — Master › Vendors › Status PKP. PO dari penawaran RFQ vendor Non-PKP dibuat tanpa PPN; kosong =
+   belum diketahui (PPN tetap seperti dulu). Isi status vendor yang memang non-PKP.
+
 ## 5. Backup
 
 `install.sh` memasang backup harian `fnb-erp-backup` (cron 02:30, log `/var/log/fnb-erp-backup.log`) ke

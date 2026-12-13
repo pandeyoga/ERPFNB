@@ -21,6 +21,8 @@ from core.audit import log as audit_log
 from core.db import get_db, serialize
 from core.enums import PayStatus
 from core.exceptions import ConflictError, NotFoundError, ValidationError
+from core.money import HALF_UP, MoneyError, apply_rate, cents_to_float, dual, read_cents, sum_cents, to_cents
+from services._money.spec import mark
 from services.payment_service import new_payment_doc
 from utils.number_series import next_doc_no
 
@@ -100,7 +102,7 @@ async def create_template(payload: dict, *, user: dict) -> dict:
 
     raw_items = payload.get("items") or []
     items = await _validate_and_build_items(raw_items, db)
-    total_amount = round(sum(float(it["amount"]) for it in items), 2)
+    total_sen = _items_total(items)
 
     doc = {
         "id": str(uuid.uuid4()),
@@ -110,7 +112,8 @@ async def create_template(payload: dict, *, user: dict) -> dict:
         "schedule_day": schedule_day,
         "auto_approve": False,  # P0-17: templates never bypass the approval engine
         "items": items,
-        "total_amount": total_amount,
+        **dual("total_amount", total_sen),
+        **mark("payment_run_templates"),
         "apply_count": 0,
         "last_applied_at": None,
         "last_applied_by": None,
@@ -121,7 +124,7 @@ async def create_template(payload: dict, *, user: dict) -> dict:
     }
     await db.payment_run_templates.insert_one(doc)
     await audit_log(user_id=user["id"], entity_type="payment_run_template", entity_id=doc["id"],
-                    action="create", after={"name": name, "items": len(items), "total": total_amount})
+                    action="create", after={"name": name, "items": len(items), "total": cents_to_float(total_sen)})
     return await _enrich(serialize(doc))
 
 
@@ -154,8 +157,7 @@ async def update_template(tmpl_id: str, payload: dict, *, user: dict) -> dict:
         upd["bank_account_id"] = payload["bank_account_id"]
     if "items" in payload:
         items = await _validate_and_build_items(payload["items"] or [], db)
-        upd["items"] = items
-        upd["total_amount"] = round(sum(float(it["amount"]) for it in items), 2)
+        upd.update({"items": items, **dual("total_amount", _items_total(items))})
 
     await db.payment_run_templates.update_one({"id": tmpl_id}, {"$set": upd})
     fresh = await db.payment_run_templates.find_one({"id": tmpl_id})
@@ -210,10 +212,10 @@ async def apply_template(tmpl_id: str, payload: dict, *, user: dict) -> dict:
     # P0-6 (E-08): tarif & akun Utang PPh semua item dicek SEBELUM PAY pertama dibuat (tidak ada apply setengah jadi);
     # item tanpa akun memakai Pemetaan Akun withholding_<jenis> (kosong → 409).
     from services import tax_service
-    wh_plan: list[tuple[float, float, Optional[str]]] = []
+    wh_plan: list[tuple[float, int, Optional[str]]] = []
     for item in items:
         frac = _wh_fraction(item.get("wh_rate", 0)) if item.get("wh_type") else 0.0
-        wh_amount = round(float(item["amount"]) * frac, 2)
+        wh_amount = apply_rate(read_cents(item, "amount"), repr(frac))   # sen (F2)
         coa = None
         if wh_amount > 0:
             coa = (await tax_service.check_wh_account(item["wh_coa_id"]) if item.get("wh_coa_id")
@@ -236,14 +238,14 @@ async def apply_template(tmpl_id: str, payload: dict, *, user: dict) -> dict:
             payee_id=item.get("payee_id") or None,
             payee_text=item.get("payee_name") or None,
             description=item["description"],
-            amount=round(float(item["amount"]), 2),
+            amount=cents_to_float(read_cents(item, "amount")),
             gl_debit_id=item["gl_debit_id"],
             bank_account_id=bank_account_id,
             # WHT fields
             wh_type=item.get("wh_type") or None,
             wh_subtype=item.get("wh_subtype") or None,
             wh_rate=wh_frac,
-            wh_amount=wh_amount,
+            wh_amount=cents_to_float(wh_amount),
             wh_coa_id=wh_coa_id,
             # Status
             status=PayStatus.APPROVED if auto_approve else PayStatus.SUBMITTED,
@@ -253,7 +255,7 @@ async def apply_template(tmpl_id: str, payload: dict, *, user: dict) -> dict:
             approved_by=user["id"] if auto_approve else None,
             template_id=tmpl_id,  # link back
         )
-        await db.payment_requests.insert_one(pr_doc)
+        await db.payment_requests.insert_one(pr_doc)  # money-ok: payment_service.new_payment_doc (dual + mark)
         pr_ids.append(pr_doc["id"])
         pr_doc_nos.append(doc_no)
         logger.info("Created PR %s from template %s", doc_no, tmpl_id)
@@ -263,8 +265,8 @@ async def apply_template(tmpl_id: str, payload: dict, *, user: dict) -> dict:
     run_doc_no: Optional[str] = None
 
     if auto_approve and pr_ids:
-        total_amount = round(sum(float(it["amount"]) for it in items), 2)
-        wht_total = round(sum(wh_amount for _f, wh_amount, _c in wh_plan), 2)
+        total_sen = _items_total(items)
+        wht_sen = sum_cents(wh_amount for _f, wh_amount, _c in wh_plan)
         run_doc_no_val = await next_doc_no("PRN")
         run_doc = {
             "id": str(uuid.uuid4()),
@@ -273,9 +275,10 @@ async def apply_template(tmpl_id: str, payload: dict, *, user: dict) -> dict:
             "payment_date": payment_date,
             "bank_account_id": bank_account_id,
             "pay_ids": pr_ids,
-            "total_amount": total_amount,
-            "net_amount": round(total_amount - wht_total, 2),
-            "total_wht": wht_total,
+            **dual("total_amount", total_sen),
+            **dual("net_amount", total_sen - wht_sen),
+            **dual("total_wht", wht_sen),
+            **mark("payment_runs"),
             "notes": notes or f"Dari template: {tmpl['name']}",
             "je_id": None,
             "je_ids": [],
@@ -334,6 +337,10 @@ async def _enrich(doc: dict) -> dict:
     return doc
 
 
+def _items_total(items: list[dict]) -> int:
+    return sum_cents(read_cents(it, "amount") for it in items)
+
+
 async def _validate_and_build_items(raw_items: list, db) -> list[dict]:
     """Validate + denormalize payee_name and COA info for each item."""
     if not raw_items:
@@ -341,7 +348,10 @@ async def _validate_and_build_items(raw_items: list, db) -> list[dict]:
     items = []
     for i, it in enumerate(raw_items):
         payee_type = it.get("payee_type", "vendor")
-        amount = float(it.get("amount", 0) or 0)
+        try:
+            amount = to_cents(it.get("amount", 0) or 0, rounding=HALF_UP)   # F2: sen
+        except (MoneyError, TypeError, ValueError):
+            raise ValidationError(f"Item {i+1}: amount harus angka", field="items")
         if amount <= 0:
             raise ValidationError(f"Item {i+1}: amount harus > 0")
         description = (it.get("description") or "").strip()
@@ -380,7 +390,7 @@ async def _validate_and_build_items(raw_items: list, db) -> list[dict]:
             "payee_type": payee_type,
             "payee_id": payee_id,
             "payee_name": payee_name,
-            "amount": round(amount, 2),
+            **dual("amount", amount),
             "description": description,
             "gl_debit_id": gl_debit_id,
             "gl_debit_code": coa.get("code"),

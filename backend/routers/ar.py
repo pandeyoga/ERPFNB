@@ -35,7 +35,8 @@ from core.exceptions import ok_envelope, AuroraException
 from core.security import current_user, group_scope_dep, require_perm
 from services import _ar as ar_service
 from models.ar import AR_CHANNELS
-from models.money_in import ArInvoiceCreateIn, ArInvoiceUpdateIn, ArReceiptIn, ArWriteOffIn  # P1-10: body bermodel
+from models.money_in import (ArCustomerCreateIn, ArCustomerUpdateIn, ArInvoiceCreateIn, ArInvoiceUpdateIn,  # P1-10/P3 G9
+                             ArReceiptIn, ArReminderIn, ArWriteOffIn)
 
 # P1-16: Piutang (pelanggan B2B, aging, rekonsiliasi, write-off) dikelola pusat lintas toko → hanya pengguna tingkat
 # Group (akun berlingkup toko → 403; dulu daftar/aging/detail invoice semua toko terbuka).
@@ -63,15 +64,15 @@ async def list_customers(user: dict = Depends(require_perm("finance.ar.read"))):
 
 @router.post("/customers")
 async def create_customer(
-    payload: dict,
+    body: ArCustomerCreateIn,
     user: dict = Depends(require_perm("finance.ar.create")),
 ):
     """Create AR customer.
     
     Payload:
-      name, channel, npwp, address, contact_person, phone, email, credit_terms_days, notes
+      name, channel, npwp, nik, passport, nitku, address, contact_person, phone, email, credit_terms_days, notes
     """
-    customer = await ar_service.create_customer(payload, user_id=user["id"])
+    customer = await ar_service.create_customer(body.to_payload(), user_id=user["id"])
     return ok_envelope(customer)
 
 
@@ -81,33 +82,20 @@ async def get_customer(
     user: dict = Depends(require_perm("finance.ar.read")),
 ):
     """Get customer detail with outstanding invoices summary."""
-    from core.db import get_db, serialize
-    db = get_db()
-    cust = await db.ar_customers.find_one({"id": customer_id})
-    if not cust:
+    detail = await ar_service.get_customer_detail(customer_id)   # P3/G8: query di service domain
+    if not detail:
         raise AuroraException('Customer not found', code='CUSTOMER_NOT_FOUND', field='customer_id')
-    
-    # Get outstanding invoices
-    invoices = await db.ar_invoices.find({
-        "customer_id": customer_id,
-        "status": {"$in": ["sent", "partial", "overdue"]},
-        "deleted_at": None,
-    }).sort("invoice_date", -1).to_list(100)
-    
-    return ok_envelope({
-        "customer": serialize(cust),
-        "outstanding_invoices": [serialize(i) for i in invoices],
-    })
+    return ok_envelope(detail)
 
 
 @router.put("/customers/{customer_id}")
 async def update_customer(
     customer_id: str,
-    payload: dict,
+    body: ArCustomerUpdateIn,
     user: dict = Depends(require_perm("finance.ar.update")),
 ):
     """Update customer."""
-    customer = await ar_service.update_customer(customer_id, payload, user_id=user["id"])
+    customer = await ar_service.update_customer(customer_id, body.to_payload(), user_id=user["id"])
     if not customer:
         raise AuroraException('Customer not found', code='CUSTOMER_NOT_FOUND', field='customer_id')
     return ok_envelope(customer)
@@ -218,7 +206,7 @@ async def generate_invoice_pdf(
 @router.post("/invoices/{invoice_id}/remind")
 async def send_reminder(
     invoice_id: str,
-    payload: dict,
+    body: ArReminderIn,
     user: dict = Depends(require_perm("finance.ar.send")),
 ):
     """Send payment reminder to customer.
@@ -233,7 +221,7 @@ async def send_reminder(
     if not invoice:
         raise AuroraException('Invoice not found', code='INVOICE_NOT_FOUND', field='invoice_id')
     
-    channel = payload.get("channel", "email")
+    channel = body.channel or "email"
     result = await ar_service.send_reminder(invoice_id, channel=channel, user_id=user["id"])
     
     logger.info(
@@ -259,7 +247,9 @@ async def record_receipt(
     """Record payment receipt for invoice.
     
     Payload:
-      receipt_date, amount, payment_method, reference, bank_account_id, notes
+      receipt_date, amount, payment_method | payment_method_id (master), reference, bank_account_id, notes
+      Akun debit per metode bayar (`resolve_receipt_target`): tunai → Kas, QRIS/kartu/e-wallet → Piutang kartu,
+      transfer → rekening bank; `other` tanpa rekening/akun → 409 PAYMENT_METHOD_UNMAPPED.
       (+ opsional `idempotency_key`/`client_request_id`, atau header `Idempotency-Key`: POST ulang = receipt sama)
     """
     invoice = await ar_service.get_invoice(invoice_id)
@@ -272,6 +262,7 @@ async def record_receipt(
         receipt_date=payload.get("receipt_date"),
         amount=body.amount,
         payment_method=payload.get("payment_method", "bank_transfer"),
+        payment_method_id=payload.get("payment_method_id"),
         reference=payload.get("reference"),
         bank_account_id=payload.get("bank_account_id"),
         notes=payload.get("notes"),

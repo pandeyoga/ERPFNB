@@ -25,6 +25,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Any, Optional
 
 from core.db import get_db
+from core.money import cents_to_float
 from utils.mongo_regex import prefix_match
 
 logger = logging.getLogger("aurora.ai_exec_qa")
@@ -146,7 +147,7 @@ async def _tool_get_top_vendors(params: dict, *, user: dict) -> Any:
         {"$match": match},
         {"$group": {
             "_id": "$vendor_id",
-            "spend": {"$sum": "$grand_total"},
+            "spend": {"$sum": "$grand_total_sen"},     # P3/F4 (ADR-0012): Σ integer sen → rupiah
             "count": {"$sum": 1},
         }},
         {"$sort": {"spend": -1}},
@@ -168,7 +169,7 @@ async def _tool_get_top_vendors(params: dict, *, user: dict) -> Any:
             {
                 "vendor_id": r["_id"],
                 "vendor_name": name_by_id.get(r["_id"], "—"),
-                "spend": float(r.get("spend") or 0),
+                "spend": cents_to_float(int(r.get("spend") or 0)),
                 "gr_count": int(r.get("count") or 0),
             }
             for r in rows

@@ -21,7 +21,12 @@ from core.db import get_db
 from core.enums import ArStatus  # L-40 (E-64): AR batal = cancelled (bukan void)
 from core.clock import today_local
 from core.exceptions import ConflictError, ValidationError
+from core.money import HALF_UP, cents_to_float, dual, to_cents
 from core.tx import run_in_transaction, tx_active
+from models.ar import ZERO_SEN as AR_ZERO_SEN
+from services._money.spec import mark
+
+_AP_ZERO = ("ppn_amount", "dpp_amount", "debit_note_amount", "refunded_amount")   # zero_default `ap_ledgers` (F2)
 from pymongo.errors import BulkWriteError, DuplicateKeyError
 from utils.invoice_no import AP_ACTIVE_STATUSES, normalize_invoice_no
 
@@ -69,9 +74,21 @@ def party_import_key(party_id: Optional[str], invoice_no: Any, inv_date: Optiona
     return f"{party_id}|{inv_date or ''}|{amt}"
 
 
-def stock_import_key(outlet_id: Optional[str], item_id: Optional[str], d: str) -> str:
-    """Kunci alami saldo awal stok: toko + item + tanggal saldo awal."""
-    return f"{outlet_id}|{item_id}|{d}"
+def stock_import_key(outlet_id: Optional[str], item_id: Optional[str], d: str, batch_no: Optional[str] = None,
+                     expiry_date: Optional[str] = None) -> str:
+    """Kunci alami saldo awal stok: toko + item + tanggal saldo awal (+ batch & kedaluwarsa bila baris per batch —
+    ADR-0013: satu item terlacak boleh beberapa baris, satu per batch)."""
+    base = f"{outlet_id}|{item_id}|{d}"
+    if not (batch_no or expiry_date):
+        return base
+    from services._inventory.batches import batch_key
+    return f"{base}|{batch_key(batch_no, expiry_date)}"
+
+
+def _stock_batch(r: dict) -> tuple[Optional[str], Optional[str]]:
+    """(nomor batch, kedaluwarsa) baris saldo awal stok, dinormalisasi (format salah → ValidationError)."""
+    from services._inventory.batches import norm_batch_no, norm_expiry
+    return norm_batch_no(r.get("batch_no")), norm_expiry(r.get("expiry_date"))
 
 
 def _need(user: dict, target: str) -> None:
@@ -87,7 +104,7 @@ def _need(user: dict, target: str) -> None:
 
 NUMERIC = {"cost", "min_stock", "qty", "unit_cost", "total", "counted_qty", "debit", "credit", "balance", "amount", "credit_limit",
            "payment_terms_days"}
-DATES = {"date", "due_date"}
+DATES = {"date", "due_date", "expiry_date"}
 
 
 def extract(prof: dict, fields: dict[str, int], order: str, yh: int, decimal: str, opts: dict) -> dict:
@@ -267,6 +284,10 @@ async def preview(b: dict, ex: dict, user: dict) -> dict:
             if target == "opening_stock":
                 if r.get("unit_cost") is None and r.get("total") is not None and r.get("qty"):
                     r["unit_cost"] = round(r["total"] / r["qty"], 2)
+                try:
+                    _stock_batch(r)
+                except ValidationError as e:
+                    issues.append(e.message)
                 if r.get("unit_cost") is None:
                     issues.append("harga pokok kosong (isi kolom harga atau nilai)")
             if it and r.get("unit") and it.get("unit_default") and _unit(r["unit"]) != _unit(it["unit_default"]):
@@ -290,12 +311,17 @@ async def preview(b: dict, ex: dict, user: dict) -> dict:
             for r in out:
                 if r["status"] != "siap":
                     continue
-                k = stock_import_key(r.get("outlet_id"), r.get("item_id"), d0)
+                bno, exp = _stock_batch(r)
+                k = stock_import_key(r.get("outlet_id"), r.get("item_id"), d0, bno, exp)
+                q = {"movement_type": "opening", "outlet_id": r.get("outlet_id"), "item_id": r.get("item_id"),
+                     "movement_date": d0, "deleted_at": None}
+                if k != stock_import_key(r.get("outlet_id"), r.get("item_id"), d0):
+                    # baris per batch: ganda bila batch yang sama, atau saldo awal item tanpa batch, sudah diimpor
+                    q["$or"] = [{"import_key": {"$in": [k, stock_import_key(r.get("outlet_id"), r.get("item_id"), d0)]}},
+                                {"import_key": {"$exists": False}}]
                 if k in seen_s:
-                    r["status"], r["keterangan"] = "duplikat", "item & toko sama dengan baris lain di file"
-                elif await db.inventory_movements.find_one({"movement_type": "opening", "outlet_id": r.get("outlet_id"),
-                                                            "item_id": r.get("item_id"), "movement_date": d0,
-                                                            "deleted_at": None}, {"_id": 1}):
+                    r["status"], r["keterangan"] = "duplikat", "item, toko & batch sama dengan baris lain di file"
+                elif await db.inventory_movements.find_one(q, {"_id": 1}):
                     r["status"], r["keterangan"] = "duplikat", f"saldo awal item ini per {d0} sudah diimpor"
                 seen_s.add(k)
     elif target in ("opening_ap", "opening_ar"):
@@ -566,7 +592,8 @@ async def _commit_opening_party(b: dict, rows: list[dict], user: dict) -> dict:
             continue
         inv_date = r.get("date") or d
         due = r.get("due_date") or inv_date
-        amt = round(float(r["amount"]), 2)
+        amt_sen = to_cents(r["amount"], rounding=HALF_UP)   # P3/F2 (ADR-0012): saldo awal ditulis ganda (sen + cermin)
+        amt = cents_to_float(amt_sen)
         ik = party_import_key(r["party_id"], r.get("invoice_no"), inv_date, amt)
         if ik in seen:  # baris kembar lintas potongan pratinjau — tidak disisipkan dua kali (L-10)
             continue
@@ -575,8 +602,8 @@ async def _commit_opening_party(b: dict, rows: list[dict], user: dict) -> dict:
             doc = {"id": str(uuid.uuid4()), "vendor_id": r["party_id"], "gr_id": None, "outlet_id": r.get("outlet_id"),
                    "invoice_no": r.get("invoice_no"), **({"invoice_no_norm": normalize_invoice_no(r.get("invoice_no"))}
                                                           if normalize_invoice_no(r.get("invoice_no")) else {}),
-                   "invoice_date": inv_date, "period": inv_date[:7], "due_date": due, "amount": amt,
-                   "balance": amt, "currency": "IDR", "status": "open", "payments": [], "description": "Saldo awal (impor)",
+                   "invoice_date": inv_date, "period": inv_date[:7], "due_date": due, **dual("amount", amt_sen),
+                   **dual("balance", amt_sen), **{f"{f}_sen": 0 for f in _AP_ZERO}, **mark("ap_ledgers"), "currency": "IDR", "status": "open", "payments": [], "description": "Saldo awal (impor)",
                    "opening": True, "import_batch_id": b["id"], "import_key": ik, "posted_at": _now(), "created_at": _now(),
                    "updated_at": _now(), "deleted_at": None, "created_by": user["id"]}
         else:
@@ -584,8 +611,11 @@ async def _commit_opening_party(b: dict, rows: list[dict], user: dict) -> dict:
             doc = {"id": str(uuid.uuid4()), "invoice_no": inv_no, "invoice_no_norm": normalize_invoice_no(inv_no),  # L-36
                    "customer_id": r["party_id"],
                    "customer_name": r.get("party_name"), "channel": "b2b", "invoice_date": inv_date, "due_date": due, "period": inv_date[:7],
-                   "lines": [{"description": "Saldo awal piutang", "qty": 1, "unit_price": amt, "discount": 0, "dpp": amt, "ppn_rate": 0, "ppn": 0}],
-                   "subtotal": amt, "tax_amount": 0, "total_amount": amt, "paid_amount": 0.0, "outstanding": amt, "status": "sent",
+                   "lines": [{"description": "Saldo awal piutang", "qty": 1, "unit_price": amt, **dual("discount", 0),
+                              **dual("dpp", amt_sen), "ppn_rate": 0, **dual("ppn", 0)}],
+                   **dual("subtotal", amt_sen), **dual("tax_amount", 0), **dual("total_amount", amt_sen),
+                   **dual("paid_amount", 0), **dual("outstanding", amt_sen), **AR_ZERO_SEN, **mark("ar_invoices"),
+                   "status": "sent",
                    "outlet_id": r.get("outlet_id"), "opening": True, "import_batch_id": b["id"], "import_key": ik, "receipts": [],
                    "created_at": _now(), "updated_at": _now(), "deleted_at": None, "created_by": user["id"]}
         docs.append(doc)
@@ -634,16 +664,21 @@ async def _commit_opening_stock(b: dict, rows: list[dict], user: dict) -> dict:
     opts = b.get("options") or {}
     d = _opening_date(opts)
     from services._inventory import movement_types as MT
-    from services._inventory.valuation import link_journal, record_movements, reverse_movements
+    from services._inventory.valuation import amount_sen, link_journal, record_movements, reverse_movements
     specs, seen = [], set()
     for r in rows:
-        k = stock_import_key(r.get("outlet_id"), r.get("item_id"), d)
-        if r["status"] != "siap" or k in seen:  # L-10: kunci alami toko + item + tanggal (juga lintas potongan pratinjau)
+        if r["status"] != "siap":
+            continue
+        bno, exp = _stock_batch(r)
+        k = stock_import_key(r.get("outlet_id"), r.get("item_id"), d, bno, exp)
+        if k in seen:  # L-10: kunci alami toko + item + tanggal (+ batch) — juga lintas potongan pratinjau
             continue
         seen.add(k)
-        tc = round(float(r["qty"]) * float(r["unit_cost"]), 2)
+        # ADR-0013: item terlacak → batch & kedaluwarsa dari file (kosong = batch tanpa nomor, seperti dulu)
         specs.append({"outlet_id": r["outlet_id"], "item_id": r["item_id"], "movement_type": MT.OPENING, "movement_date": d,
-                      "qty": float(r["qty"]), "total_cost": tc, "total_value": tc, "ref_type": "import_batch", "ref_id": b["id"],
+                      "qty": float(r["qty"]), "total_cost_sen": amount_sen(r["qty"], r["unit_cost"]),
+                      **({"batch_no": bno} if bno else {}), **({"expiry_date": exp} if exp else {}),
+                      "ref_type": "import_batch", "ref_id": b["id"],
                       "ref_doc": f"IMPOR {b.get('filename') or ''}"[:60], "notes": "Saldo awal stok (impor)",
                       "import_batch_id": b["id"], "import_key": k, "created_by": user["id"], "updated_by": user["id"]})
     re_coa = await gl_mapping.resolve("retained_earnings") if specs and opts.get("post_gl", True) else None
@@ -658,14 +693,14 @@ async def _commit_opening_stock(b: dict, rows: list[dict], user: dict) -> dict:
         try:
             movs.extend(await record_movements(specs))
             if movs and re_coa:
-                by_o: dict[str, float] = defaultdict(float)
+                by_o: dict[str, int] = defaultdict(int)       # sen (ADR-0012): jurnal = Σ nilai mutasi persis
                 for m in movs:
-                    by_o[m["outlet_id"]] += m["total_cost"]
+                    by_o[m["outlet_id"]] += m["total_cost_sen"]
                 for oid, v in by_o.items():
                     inv = await gl_mapping.resolve("inventory", scope_outlet_id=oid)
                     je = await _post(d, f"Saldo awal persediaan per {d}", [
-                        {"coa_id": inv, "dr": round(v, 2), "cr": 0, "memo": "Saldo awal persediaan", "dim_outlet": oid},
-                        {"coa_id": re_coa, "dr": 0, "cr": round(v, 2), "memo": "Saldo awal persediaan", "dim_outlet": oid}],
+                        {"coa_id": inv, "dr": cents_to_float(v), "cr": 0, "memo": "Saldo awal persediaan", "dim_outlet": oid},
+                        {"coa_id": re_coa, "dr": 0, "cr": cents_to_float(v), "memo": "Saldo awal persediaan", "dim_outlet": oid}],
                         user, outlet_id=oid, with_subledger=True)
                     jes.append(je["id"])
                     await link_journal([m["id"] for m in movs if m["outlet_id"] == oid], je["id"])
@@ -678,7 +713,7 @@ async def _commit_opening_stock(b: dict, rows: list[dict], user: dict) -> dict:
             raise
 
     await run_in_transaction(_write)
-    return {"mutasi_saldo_awal": len(movs), "nilai": round(sum(m["total_cost"] for m in movs), 2),
+    return {"mutasi_saldo_awal": len(movs), "nilai": cents_to_float(sum(m["total_cost_sen"] for m in movs)),
             "created": {"inventory_movements": [m["id"] for m in movs], "journal_entries": jes}}
 
 
@@ -734,7 +769,7 @@ async def _rollback_blockers(b: dict, created: dict) -> list[str]:
     ar_ids = created.get("ar_invoices") or []
     if ar_ids:
         n = await db.ar_invoices.count_documents({"id": {"$in": ar_ids}, "deleted_at": None,
-                                                  "$or": [{"paid_amount": {"$gt": 0}}, {"receipts.0": {"$exists": True}},
+                                                  "$or": [{"paid_amount_sen": {"$gt": 0}}, {"receipts.0": {"$exists": True}},
                                                           {"status": {"$in": [ArStatus.PAID, ArStatus.PARTIAL,
                                                                               ArStatus.WRITTEN_OFF, ArStatus.CANCELLED]}}]})
         if n:

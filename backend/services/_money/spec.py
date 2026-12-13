@@ -29,7 +29,7 @@ class CollSpec:
         return [*self.scalars, *(f"{a}.{f}" for a, fs in self.arrays.items() for f in fs)]
 
 
-# F1 — GL/jurnal & aset tetap (rencana §6). Fase berikut menambah koleksinya di sini. Ditulis sebagai literal
+# F1 — GL/jurnal & aset tetap, F2 — AP/AR/payment (rencana §6). Fase berikut menambah koleksinya di sini. Ditulis sebagai literal
 # (argumen kata kunci) agar bisa dibaca statis oleh gerbang.
 MONEY_SPEC: dict[str, CollSpec] = {
     "journal_entries": CollSpec(version=1, scalars=("total_dr", "total_cr"), arrays={"lines": ("dr", "cr")},
@@ -109,6 +109,43 @@ MONEY_SPEC: dict[str, CollSpec] = {
     "withholding_transactions": CollSpec(version=1, scalars=("gross_amount", "wh_amount", "net_amount")),
     "efaktur_export_jobs": CollSpec(version=1, scalars=("total_dpp", "total_ppn")),
     "ebupot_export_jobs": CollSpec(version=1, scalars=("total_dpp", "total_pph")),
+    # F2 — AP/AR/payment + nota kredit/debit (rencana §6 F2). Tidak dikonversi (dicatat, bukan lupa): tarif/harga
+    # satuan (`ar_invoices.lines.unit_price`, `credit_notes.lines.unit_cost` — ADR-0004), sub-dokumen pajak
+    # `ar_invoices.ppn_terms.*` & `lines.dpp_faktur/dpp_nilai_lain` (turunan `compute_ppn_document`, F5).
+    "ar_invoices": CollSpec(version=1, scalars=("subtotal", "tax_amount", "total_amount", "paid_amount", "outstanding",
+                                                "credited_amount", "credited_offset", "refunded_amount",
+                                                "written_off_amount"),
+                            arrays={"lines": ("discount", "dpp", "ppn")},
+                            zero_default=("paid_amount", "credited_amount", "credited_offset", "refunded_amount",
+                                          "written_off_amount", "lines.discount", "lines.ppn")),
+    "ar_receipts": CollSpec(version=1, scalars=("amount",)),
+    "ap_ledgers": CollSpec(version=1, scalars=("amount", "balance", "ppn_amount", "dpp_amount", "debit_note_amount",
+                                               "refunded_amount", "subtotal", "dpp", "pph23_amount"),
+                           arrays={"payments": ("amount",)},
+                           zero_default=("ppn_amount", "dpp_amount", "debit_note_amount", "refunded_amount")),
+    "credit_notes": CollSpec(version=1, scalars=("total", "tax_amount", "net_amount"),
+                             arrays={"lines": ("net", "tax")}, zero_default=("tax_amount",)),
+    "payment_requests": CollSpec(version=1, scalars=("amount", "wh_amount"), zero_default=("wh_amount",)),
+    "payment_runs": CollSpec(version=1, scalars=("total_amount", "net_amount", "total_wht"), zero_default=("total_wht",)),
+    "payment_run_templates": CollSpec(version=1, scalars=("total_amount",), arrays={"items": ("amount",)}),
+    # F4 — persediaan & pengadaan (rencana §6). Harga/biaya PER SATUAN (`unit_cost`, `avg_cost`, `invoice_unit_cost`,
+    # `est_cost`/`est_unit_price`) tetap tarif desimal (ADR-0012 §4, ADR-0004: tidak pernah dijumlahkan; harga per gram
+    # bisa < 1 sen). Field larik hanya yang selalu ada di SETIAP baris sejak dokumen dibuat (cek Σ per baris);
+    # nominal yang baru muncul kemudian (transfer `received_value`/`short_value`) tetap ditulis-ganda lewat `dual`.
+    # `goods_receipts.paid_amount`/`credited_amount` ditulis modul F2 (`$inc`) → masuk spesifikasi di fase F2.
+    "inventory_movements": CollSpec(version=1, scalars=("total_cost", "total_value")),
+    "inventory_cost_balances": CollSpec(version=1, scalars=("value",), zero_default=("value",)),
+    "goods_receipts": CollSpec(version=1, scalars=("subtotal", "discount_total", "tax_total", "grand_total"),
+                               arrays={"lines": ("discount", "tax_amount", "total_cost")},
+                               zero_default=("lines.discount", "lines.tax_amount")),
+    "purchase_orders": CollSpec(version=1, scalars=("subtotal", "discount_total", "tax_total", "grand_total"),
+                                arrays={"lines": ("discount", "total")}, zero_default=("lines.discount",)),
+    "transfers": CollSpec(version=1, scalars=("total_value", "shortage_value"), arrays={"lines": ("total_cost",)}),
+    "adjustments": CollSpec(version=1, scalars=("total_value", "net_value", "gain_value", "loss_value", "posted_value"),
+                            arrays={"lines": ("total_cost",)}),
+    "opname_sessions": CollSpec(version=1, scalars=("total_variance_value", "variance_gain_value",
+                                                    "variance_loss_value"),
+                                arrays={"lines": ("variance_value",)}, zero_default=("lines.variance_value",)),
 }
 
 

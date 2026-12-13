@@ -231,10 +231,12 @@ class ArInvoiceUpdateIn(_ArBuyerIn):
 
 
 class ArReceiptIn(_IdemIn):
-    """POST /api/ar/invoices/{id}/receipt."""
+    """POST /api/ar/invoices/{id}/receipt. Akun debit = metode bayar (`payment_method_id` master, atau tipe
+    `payment_method`) lewat `_journal._common.resolve_receipt_target` (P3/F2 temuan a)."""
     receipt_date: OptDate = None
     amount: PosMoney
     payment_method: ArReceiptMethod = None
+    payment_method_id: Optional[Id] = None
     reference: Optional[Code] = None
     bank_account_id: Optional[Id] = None
     notes: Optional[Text] = None
@@ -244,6 +246,36 @@ class ArWriteOffIn(BodyIn):
     """POST /api/ar/invoices/{id}/write-off."""
     reason: ReqText
     write_off_date: OptDate = None
+
+
+class _ArCustomerFieldsIn(BodyIn):
+    # Teks bebas seperti `_ArBuyerIn.channel` (models.ar.AR_CHANNELS hanya saran UI).
+    channel: Optional[Short] = None
+    npwp: Optional[Short] = None
+    nik: Optional[Short] = None
+    passport: Optional[Short] = None
+    nitku: Optional[Short] = None
+    address: Optional[Text] = None
+    contact_person: Optional[Short] = None
+    phone: Optional[Short] = None
+    email: Optional[Short] = None
+    credit_terms_days: Optional[Days] = None
+    notes: Optional[Text] = None
+
+
+class ArCustomerCreateIn(_ArCustomerFieldsIn):
+    """POST /api/ar/customers (ARInvoiceDialogs CustomerCreateDialog)."""
+    name: Annotated[str, StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=200)]
+
+
+class ArCustomerUpdateIn(_ArCustomerFieldsIn):
+    """PUT /api/ar/customers/{id} (CustomerEditDialog) — field yang dikirim saja yang diubah."""
+    name: Optional[Short] = None
+
+
+class ArReminderIn(BodyIn):
+    """POST /api/ar/invoices/{id}/remind (ReminderDialog) — kanal `services/_ar/reminder.py`."""
+    channel: _choice("email", "telegram", "both") = None
 
 
 # ───────────────────────────── Nota kredit/debit & refund ─────────────────────────────
@@ -372,6 +404,64 @@ class PaymentRunUpdateIn(BodyIn):
     payment_date: OptDate = None
     bank_account_id: Optional[ReqId] = None
     pay_ids: Optional[list[ReqId]] = Field(None, min_length=1, max_length=500)
+    notes: Optional[Text] = None
+
+
+class PaymentRunPostIn(BodyIn):
+    """POST /api/finance/payment-runs/{id}/post (PaymentRunDetail mengirim `{}`)."""
+    notes: Optional[Text] = None
+
+
+class NoteIn(BodyIn):
+    """Body aksi setujui berketerangan: Payment (PaymentDetail `{note}`), nota kredit/debit (`{}` / `{note}`)."""
+    note: Optional[Text] = None
+
+
+ScheduleDay = Annotated[int, Field(strict=True, ge=1, le=28)]
+TemplatePayeeType = _choice("vendor", "employee", "other")          # payment_service.ALLOWED_PAYEE_TYPES
+TemplateWhType = _choice("pph21", "pph23", "pph42")                # payment_run_templates._validate_and_build_items
+
+
+class PaymentRunTemplateItemIn(BodyIn):
+    """Item template (PaymentRunTemplateDetail mengirim ulang item tersimpan: field turunan server — kode/nama COA,
+    satuan tarif — diterima lalu diabaikan; service membangun ulang dari master)."""
+    id: Optional[Id] = None
+    payee_type: TemplatePayeeType = None
+    payee_id: Annotated[Optional[Id], BeforeValidator(_blank_none)] = None
+    payee_name: Optional[Short] = None
+    amount: PosMoney
+    description: Optional[Text] = None
+    gl_debit_id: Optional[Id] = None
+    wh_type: TemplateWhType = None
+    wh_subtype: Optional[Short] = None
+    wh_rate: Optional[Percent] = None                                 # PERSEN 0–100 (P0-6)
+    wh_coa_id: Annotated[Optional[Id], BeforeValidator(_blank_none)] = None
+    gl_debit_code: Optional[Short] = None                             # turunan server — diabaikan
+    gl_debit_name: Optional[Short] = None                             # turunan server — diabaikan
+    wh_rate_unit: Optional[Literal["percent"]] = None                 # turunan server — diabaikan
+
+
+class _PaymentRunTemplateFieldsIn(BodyIn):
+    description: Optional[Text] = None
+    bank_account_id: Optional[Id] = None
+    schedule_day: Optional[ScheduleDay] = None
+    auto_approve: Optional[bool] = Field(None, strict=True)          # diabaikan: P0-17 selalu lewat persetujuan
+    items: Optional[list[PaymentRunTemplateItemIn]] = Field(None, max_length=500)
+
+
+class PaymentRunTemplateCreateIn(_PaymentRunTemplateFieldsIn):
+    """POST /api/finance/payment-run-templates (PaymentRunTemplateList)."""
+    name: Annotated[str, StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=200)]
+
+
+class PaymentRunTemplateUpdateIn(_PaymentRunTemplateFieldsIn):
+    """PATCH /api/finance/payment-run-templates/{id} — kirim hanya field yang diubah (`{items}` dari halaman detail)."""
+    name: Optional[Short] = None
+
+
+class PaymentRunTemplateApplyIn(BodyIn):
+    """POST /api/finance/payment-run-templates/{id}/apply."""
+    payment_date: IsoDate
     notes: Optional[Text] = None
 
 

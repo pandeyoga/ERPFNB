@@ -149,6 +149,8 @@ def test_ap_debit_note_return_offset_refund(db):
                                         "invoice_no": "INV-SS-77", "invoice_date": "2026-12-02", "amount": 555_000,
                                         "ppn_amount": 55_000, "balance": 555_000, "status": "open", "payments": [],
                                         "deleted_at": None})
+        from services._money.migrate import migrate_all
+        await migrate_all()   # P3/F2: hutang berbentuk lama → integer sen, seperti saat boot produksi (ADR-0012)
         await db.inventory_movements.insert_many([
             {"id": f"m-{ln['item_id']}", "item_id": ln["item_id"], "outlet_id": "o-1", "movement_date": "2026-12-02",
              "movement_type": "receipt", "qty": ln["qty_received"], "unit_cost": ln["unit_cost"], "deleted_at": None}
@@ -179,7 +181,8 @@ def test_ap_debit_note_return_offset_refund(db):
         assert (await cn.sources("ap_debit_note"))[0]["lines"][0]["returnable"] == 6
 
         # supplier sudah dibayar penuh sisanya → refund dari supplier (koreksi harga tanpa barang) ke bank
-        await db.ap_ledgers.update_one({"id": "ap-1"}, {"$set": {"balance": 0, "status": "paid"}})
+        from services._finance.ap_settlement import apply_gr_payment   # P3/F2: lewat produsen asli (saldo sen)
+        await apply_gr_payment(db, gr_id="gr-1", amount=466_200, payment_ref="PAY-T", payment_id="pay-t")
         with pytest.raises(ValidationError):                                    # refund wajib rekening
             await cn.create_note({"kind": "ap_debit_note", "ap_id": "ap-1", "reason": "Selisih harga",
                                   "amount": 111_000, "settlement": "refund"}, user=STAFF)

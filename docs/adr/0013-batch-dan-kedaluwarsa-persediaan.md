@@ -36,6 +36,10 @@ Bagian pajak L-48: entitas non-PKP tidak bisa mengkreditkan PPN masukan, tetapi 
 ## Konsekuensi
 - Recall per nomor batch lintas toko (`GET /api/inventory/batches?batch_no=`, `…/{id}/movements`, dataset AI
   `inventory_batches`) dan halaman Persediaan › Hampir Kedaluwarsa tersedia tanpa mengubah HPP/GL.
-- FEFO hanya alokasi qty; biaya keluar tetap rata-rata (bukan biaya batch). Opname masih per item, bukan per batch.
+- FEFO hanya alokasi qty; biaya keluar tetap rata-rata (bukan biaya batch).
+- Opname per batch (P3/F4): sesi mencatat snapshot batch item terlacak; hitungan per `batch_id` (atau nomor +
+  kedaluwarsa untuk batch yang baru ditemukan) dan selisih vs qty sisa batch itu saat submit dibukukan ke batch itu
+  persis (mutasi `opname_diff` per batch, bukan FEFO); hitungan tingkat item untuk item ber-batch ditolak. Item tidak
+  terlacak tetap per item. Impor saldo awal menerima nomor batch & kedaluwarsa (kunci impor per batch).
 - Pemakaian resep/POS belum menulis mutasi (POS ditunda) — saat ditambah, otomatis FEFO lewat `record_movements`.
 - Halal (sertifikat supplier) tidak dikerjakan (KP-10). Kapitalisasi PPN **perlu verifikasi konsultan pajak**.

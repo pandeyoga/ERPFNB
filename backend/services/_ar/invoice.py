@@ -9,6 +9,7 @@ from typing import Optional
 
 from core.db import get_db, serialize
 from core.enums import ArStatus  # L-40 (E-64)
+from core.money import HALF_UP, MoneyError, dual, read_cents, sum_cents, to_cents
 from models.ar import make_ar_invoice
 from models.money_in import MONEY_MAX, QTY_MAX
 from services._ar.journal import _post_ar_je
@@ -52,11 +53,20 @@ def _raw_lines(stored: list) -> list:
             for ln in stored]
 
 
-async def _price_lines(raw_lines: list, invoice_date: str) -> tuple[list, float, float, Optional[dict]]:
-    """Hitung baris + subtotal + PPN dokumen. Return (lines, subtotal, tax_amount, ppn_terms|None)."""
+def _line_sen(qty: float, unit_price: float, discount) -> tuple[int, int, int]:
+    """(bruto, diskon, DPP) baris dalam sen — qty × harga dihitung desimal persis lalu HALF_UP (bukan float)."""
+    from decimal import Decimal
+    gross = to_cents(Decimal(repr(qty)) * Decimal(repr(unit_price)), rounding=HALF_UP)
+    disc = to_cents(discount or 0, rounding=HALF_UP)
+    return gross, disc, gross - disc
+
+
+async def _price_lines(raw_lines: list, invoice_date: str) -> tuple[list, int, int, Optional[dict]]:
+    """Hitung baris + subtotal + PPN dokumen. Return (lines, subtotal_sen, tax_amount_sen, ppn_terms|None).
+    P3/F2 (ADR-0012): diskon/DPP/PPN baris ditulis ganda (`*_sen` + cermin rupiah); subtotal = Σ DPP sen."""
     from core.exceptions import ConflictError, ValidationError
     from services import tax_profile_service as tps, tax_rules_id as rules
-    lines, subtotal = [], 0.0
+    lines: list = []
     for i, ln in enumerate(raw_lines):
         try:
             qty = float(ln.get("qty", 1))
@@ -71,18 +81,21 @@ async def _price_lines(raw_lines: list, invoice_date: str) -> tuple[list, float,
                                   field=f"lines.{i}.qty")
         if not (math.isfinite(unit_price) and 0 <= unit_price <= MONEY_MAX):
             raise ValidationError(f"Baris {i + 1}: harga satuan harus angka ≥ 0", field=f"lines.{i}.unit_price")
-        if not (math.isfinite(discount) and 0 <= discount <= round(qty * unit_price, 2) + 0.005):
+        try:
+            _gross, disc, dpp = _line_sen(qty, unit_price, discount) if math.isfinite(discount) else (0, 0, -1)
+        except MoneyError:
+            _gross, disc, dpp = 0, 0, -1
+        if not (0 <= disc and dpp >= 0):
             raise ValidationError(f"Baris {i + 1}: diskon harus ≥ 0 dan tidak melebihi qty × harga",
                                   field=f"lines.{i}.discount")
-        dpp = round(qty * unit_price - discount, 2)
-        subtotal += dpp
         kind = ln.get("goods_or_service") if ln.get("goods_or_service") in rules.CORETAX_OPT else "barang"
         lines.append({"description": ln.get("description", ""), "qty": qty, "unit_price": unit_price,
-                      "discount": discount, "dpp": dpp, "ppn_rate": 0, "ppn": 0.0, "include_ppn": bool(ln.get("include_ppn")),
-                      "goods_or_service": kind})
+                      **dual("discount", disc), **dual("dpp", dpp), "ppn_rate": 0, **dual("ppn", 0),
+                      "include_ppn": bool(ln.get("include_ppn")), "goods_or_service": kind})
+    subtotal = sum_cents(ln["dpp_sen"] for ln in lines)
     ppn_idx = [i for i, ln in enumerate(lines) if ln["include_ppn"]]
     if not ppn_idx:
-        return lines, round(subtotal, 2), 0.0, None
+        return lines, subtotal, 0, None
     invoice_date = tps.iso_date(invoice_date, "invoice_date")   # ketentuan PPN berlaku-tanggal → tanggal wajib valid
     profile = await tps.resolve(invoice_date)
     if profile and not profile.get("is_pkp"):
@@ -96,12 +109,19 @@ async def _price_lines(raw_lines: list, invoice_date: str) -> tuple[list, float,
     for i, c in zip(ppn_idx, calc["lines"]):
         lines[i].update({"ppn_rate": float(terms["rate"]), "dpp_method": terms["dpp_method"],
                          "dpp_faktur": float(c["dpp"]), "dpp_nilai_lain": float(c["dpp_nilai_lain"]),
-                         "ppn": float(c["ppn"])})
+                         **dual("ppn", to_cents(c["ppn"], rounding=HALF_UP))})
     ppn_terms = {"rate": float(terms["rate"]), "dpp_method": terms["dpp_method"],
                  "kode_transaksi": terms["kode_transaksi"], "dpp": float(calc["dpp"]),
                  "dpp_nilai_lain": float(calc["dpp_nilai_lain"]), "ppn": float(calc["ppn"]),
                  "profile_configured": bool(profile)}
-    return lines, round(subtotal, 2), float(calc["ppn"]), ppn_terms
+    return lines, subtotal, to_cents(calc["ppn"], rounding=HALF_UP), ppn_terms
+
+
+def _totals(subtotal: int, tax_amount: int, paid: int) -> dict:
+    """Subtotal/PPN/total/sisa dalam sen + cermin rupiah (F2) — satu tempat untuk buat, ubah & hitung ulang draft."""
+    total = subtotal + tax_amount
+    return {**dual("subtotal", subtotal), **dual("tax_amount", tax_amount), **dual("total_amount", total),
+            **dual("outstanding", total - paid)}
 
 
 async def buyer_identity(invoice: dict) -> dict:
@@ -121,7 +141,7 @@ async def buyer_identity(invoice: dict) -> dict:
 async def list_ppn_invoices(period: str) -> list[dict]:
     """Invoice AR terbit (bukan draft/batal) ber-PPN pada masa pajak — dipakai e-Faktur (cek dokumen faktur hilang)."""
     q = {"deleted_at": None, "period": period, "status": {"$nin": list(ArStatus.NOT_IN_SUBLEDGER)},
-         "tax_amount": {"$gt": 0}}
+         "tax_amount_sen": {"$gt": 0}}
     proj = {"_id": 0, "id": 1, "invoice_no": 1, "invoice_date": 1, "tax_amount": 1, "status": 1, "ppn_terms": 1}
     return await get_db().ar_invoices.find(q, proj).to_list(5000)
 
@@ -211,13 +231,12 @@ async def create_invoice(payload: dict, *, user_id: str, user: Optional[dict] = 
                                     ppn_terms, user_id=user_id, user=user)
 
 
-async def _insert_invoice(payload: dict, invoice_date: str, period: str, lines: list, subtotal: float,
-                          tax_amount: float, ppn_terms: Optional[dict], *, user_id: str,
+async def _insert_invoice(payload: dict, invoice_date: str, period: str, lines: list, subtotal: int,
+                          tax_amount: int, ppn_terms: Optional[dict], *, user_id: str,
                           user: Optional[dict] = None) -> dict:
     """Nomor → dokumen invoice → (auto_post) terbit. Dijalankan di dalam transaksi untuk `auto_post` (bisa diulang)."""
     from core.tx import tx_active
     db = get_db()
-    total = subtotal + tax_amount
     invoice_no, invoice_no_norm = await _invoice_no_for(payload)   # setelah validasi baris: galat tidak memakan nomor
 
     customer_id = payload.get("customer_id")
@@ -243,9 +262,9 @@ async def _insert_invoice(payload: dict, invoice_date: str, period: str, lines: 
         invoice_date=invoice_date,
         due_date=payload.get("due_date") or due_date,
         lines=lines,
-        subtotal=round(subtotal, 2),
-        tax_amount=round(tax_amount, 2),
-        total_amount=round(total, 2),
+        subtotal_sen=subtotal,
+        tax_amount_sen=tax_amount,
+        total_amount_sen=subtotal + tax_amount,
         outlet_id=payload.get("outlet_id"),
         period=period,
         notes=payload.get("notes"),
@@ -261,6 +280,7 @@ async def _insert_invoice(payload: dict, invoice_date: str, period: str, lines: 
         await efaktur_service.prepare_ar_faktur(doc, await buyer_identity(doc))
     from pymongo.errors import DuplicateKeyError
     try:
+        # money-ok: dokumen dari models/ar.make_ar_invoice (dual + mark ar_invoices)
         await db.ar_invoices.insert_one(doc)
     except DuplicateKeyError:   # nomor sama disimpan permintaan lain bersamaan (index ar_invoice_no_norm_unique)
         raise _dup_error(invoice_no)
@@ -329,27 +349,36 @@ async def get_invoice(invoice_id: str) -> Optional[dict]:
 
 
 async def mark_sent(invoice_id: str, *, user_id: str, user: Optional[dict] = None) -> dict:
+    """Terbitkan invoice draft: jurnal AR + Faktur Pajak + status `sent`.
+
+    P3/F2 temuan (b): dulu `find_one` → cek draft → jurnal → `update_one` — kirim ganda / kirim ∥ ubah sama-sama lolos
+    cek draft → jurnal AR dua kali (piutang & pendapatan ganda) atau invoice diubah setelah jurnalnya dibuat. Kini klaim
+    atomik `draft → sending → sent` (`core.claims.claimed`): satu pemenang, sisanya 409; galat di tengah → kembali
+    `draft` (macet `sending` = alarm penyapu klaim)."""
+    from core.claims import claimed
     db = get_db()
     doc = await db.ar_invoices.find_one({"id": invoice_id, "deleted_at": None})
     if not doc:
         from core.exceptions import NotFoundError
         raise NotFoundError("Invoice")
-    if doc.get("status") != "draft":
+    if doc.get("status") != ArStatus.DRAFT:
         raise ValueError(f"Hanya invoice draft yang bisa dikirim (status: {doc.get('status')})")
     sod_actor = await _sod_issue(doc, user_id=user_id, user=user)
-    faktur = None
-    if float(doc.get("tax_amount") or 0) > 0:
-        doc = await _reprice_legacy_draft(doc)
-        # P1-1 (L-14): PKP → identitas pembeli divalidasi SEBELUM jurnal; dokumen Faktur Pajak dibuat sekali per invoice
-        from services import efaktur_service
-        faktur = await efaktur_service.prepare_ar_faktur(doc, await buyer_identity(doc))
-    if not doc.get("je_id"):
-        await _post_ar_je(doc, user_id=user_id)
-    if faktur:
-        from services import efaktur_service
-        await efaktur_service.ensure_ar_faktur(faktur, user_id=user_id)
     now = datetime.now(timezone.utc).isoformat()
-    await db.ar_invoices.update_one({"id": invoice_id, "status": "draft"}, {"$set": {"status": "sent", "sent_at": now, "updated_at": now}})
+    async with claimed("ar_invoices", invoice_id, ArStatus.DRAFT, ArStatus.SENDING, ArStatus.SENT,
+                       done_fields={"sent_at": now},
+                       message="Invoice sedang/sudah diterbitkan pengguna lain — muat ulang halaman") as doc:
+        faktur = None
+        if float(doc.get("tax_amount") or 0) > 0:
+            doc = await _reprice_legacy_draft(doc)
+            # P1-1 (L-14): PKP → identitas pembeli divalidasi SEBELUM jurnal; Faktur Pajak dibuat sekali per invoice
+            from services import efaktur_service
+            faktur = await efaktur_service.prepare_ar_faktur(doc, await buyer_identity(doc))
+        if not doc.get("je_id"):
+            await _post_ar_je(doc, user_id=user_id)
+        if faktur:
+            from services import efaktur_service
+            await efaktur_service.ensure_ar_faktur(faktur, user_id=user_id)
     if sod_actor:
         from services.approval_service import log_sod_override
         await log_sod_override("ar_invoice", serialize(doc), sod_actor, action="send")
@@ -363,10 +392,9 @@ async def _reprice_legacy_draft(doc: dict) -> dict:
         return doc
     lines, subtotal, tax_amount, ppn_terms = await _price_lines(_raw_lines(doc.get("lines") or []),
                                                                 str(doc.get("invoice_date") or _biz_today()))
-    total = round(subtotal + tax_amount, 2)
-    upd = {"lines": lines, "subtotal": subtotal, "tax_amount": round(tax_amount, 2), "total_amount": total,
-           "outstanding": round(total - float(doc.get("paid_amount") or 0), 2), "ppn_terms": ppn_terms}
-    await get_db().ar_invoices.update_one({"id": doc["id"], "status": "draft", "je_id": None}, {"$set": upd})
+    upd = {"lines": lines, **_totals(subtotal, tax_amount, read_cents(doc, "paid_amount")), "ppn_terms": ppn_terms}
+    # dipanggil di dalam klaim `sending` (mark_sent) — bukan draft lagi
+    await get_db().ar_invoices.update_one({"id": doc["id"], "status": ArStatus.SENDING, "je_id": None}, {"$set": upd})
     return {**doc, **upd}
 
 
@@ -398,13 +426,8 @@ async def update_invoice(invoice_id: str, payload: dict, *, user_id: str) -> Opt
             raise ValidationError("Minimal 1 line item diperlukan")
         inv_date = str(upd.get("invoice_date") or invoice.get("invoice_date") or _biz_today())
         lines, subtotal, tax_amount, ppn_terms = await _price_lines(raw_lines, inv_date)
-        total = round(subtotal + tax_amount, 2)
-        paid = float(invoice.get("paid_amount", 0) or 0)
         upd["lines"] = lines
-        upd["subtotal"] = round(subtotal, 2)
-        upd["tax_amount"] = round(tax_amount, 2)
-        upd["total_amount"] = total
-        upd["outstanding"] = round(total - paid, 2)
+        upd.update(_totals(subtotal, tax_amount, read_cents(invoice, "paid_amount")))
         upd["ppn_terms"] = ppn_terms
 
     # Keep period in sync with invoice_date
@@ -412,7 +435,14 @@ async def update_invoice(invoice_id: str, payload: dict, *, user_id: str) -> Opt
         upd["period"] = str(upd["invoice_date"])[:7]
 
     upd["updated_at"] = datetime.now(timezone.utc).isoformat()
-    await db.ar_invoices.update_one({"id": invoice_id}, {"$set": upd})
+    # P3/G12: tulis hanya selama masih draft tanpa jurnal — ubah ∥ terbitkan tidak mengubah invoice yang jurnalnya
+    # sudah/sedang dibuat (dulu `{"id"}` saja: total invoice ≠ jurnal AR)
+    # money-ok: nominal di `upd` dari _totals/_price_lines (dual)
+    res = await db.ar_invoices.update_one({"id": invoice_id, "status": ArStatus.DRAFT, "je_id": None,
+                                           "deleted_at": None}, {"$set": upd})
+    if not res.matched_count:
+        from core.exceptions import ConflictError
+        raise ConflictError("Invoice sedang/sudah diterbitkan pengguna lain — muat ulang halaman")
     return await get_invoice(invoice_id)
 
 

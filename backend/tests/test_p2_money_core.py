@@ -413,7 +413,8 @@ def test_inventory_finds_known_money_fields(inventory):
     assert any(w.startswith("services/_journal/") for w in je["penulis"]) and "journal_lines" in je["ai_dataset"]
     assert not je["sum"], "P3/F1: agregasi GL kini atas lines.dr_sen (integer sen), bukan cermin rupiah lines.dr"
     ar = cols["ar_invoices"]["fields"]
-    assert ar["paid_amount"]["inc"] and any(w.startswith("services/_ar/") for w in ar["outstanding"]["penulis"])
+    assert any(w.startswith("services/_ar/") for w in ar["outstanding"]["penulis"])
+    assert not ar["paid_amount"]["inc"], "P3/F2: saldo invoice AR hanya lewat money.inc_pipeline (bukan $inc rupiah)"
     assert any(w.startswith("services/_inventory/") for w in cols["inventory_movements"]["fields"]["total_cost"]["penulis"])
     rb = cols["daily_sales"]["fields"]["revenue_buckets.amount"]
     assert not rb["sum"] and "services/outlet_service.py" in rb["penulis"], \

@@ -1,10 +1,14 @@
-"""AR aging and reconciliation reports."""
+"""AR aging and reconciliation reports.
+
+P3/F2 (ADR-0012): dijumlahkan dalam integer sen (`*_sen`, cermin lama bila belum dimigrasi) lalu dikirim sebagai rupiah —
+buku pembantu piutang = akun kontrol GL persis (invarian `ar_vs_gl` tanpa toleransi)."""
 from __future__ import annotations
 
 from datetime import datetime
 from typing import Optional
 
 from core.db import get_db, serialize
+from core.money import MoneyError, cents_to_float, read_cents
 from core.enums import ArStatus
 from core.clock import today_local
 from utils.mongo_regex import prefix_match
@@ -16,10 +20,10 @@ async def ar_aging() -> dict:
     today = today_local()  # L-37: WIB
     buckets = {"current": 0, "1_30": 0, "31_60": 0, "61_90": 0, "over_90": 0}
     bucket_items: dict[str, list] = {k: [] for k in buckets}
-    total_outstanding = 0.0
+    total_outstanding = 0
 
     async for inv in db.ar_invoices.find({"status": {"$nin": ["paid", "cancelled", "credited"]}, "deleted_at": None}):
-        outstanding = float(inv.get("outstanding", 0))
+        outstanding = read_cents(inv, "outstanding")
         if outstanding <= 0:
             continue
         try:
@@ -27,7 +31,7 @@ async def ar_aging() -> dict:
         except Exception:
             due = today
         days_overdue = (today - due).days
-        item = {"id": inv["id"], "invoice_no": inv.get("invoice_no"), "customer_name": inv.get("customer_name"), "outstanding": outstanding, "due_date": inv.get("due_date"), "days_overdue": days_overdue}
+        item = {"id": inv["id"], "invoice_no": inv.get("invoice_no"), "customer_name": inv.get("customer_name"), "outstanding": cents_to_float(outstanding), "due_date": inv.get("due_date"), "days_overdue": days_overdue}
         total_outstanding += outstanding
         if days_overdue <= 0:
             buckets["current"] += outstanding
@@ -47,8 +51,8 @@ async def ar_aging() -> dict:
 
     return {
         "as_of": str(today),
-        "total_outstanding": round(total_outstanding, 2),
-        "buckets": {k: round(v, 2) for k, v in buckets.items()},
+        "total_outstanding": cents_to_float(total_outstanding),
+        "buckets": {k: cents_to_float(v) for k, v in buckets.items()},
         "items": bucket_items,
     }
 
@@ -67,7 +71,7 @@ async def aging_report(as_of: Optional[str] = None, customer_id: Optional[str] =
     buckets = {"current": 0, "1_30": 0, "31_60": 0, "61_90": 0, "over_90": 0}
     bucket_labels = {"current": "Belum Jatuh Tempo", "1_30": "1-30 Hari", "31_60": "31-60 Hari", "61_90": "61-90 Hari", "over_90": ">90 Hari"}
     bucket_items: dict[str, list] = {k: [] for k in buckets}
-    total_outstanding = 0.0
+    total_outstanding = 0
     by_customer: dict[str, dict] = {}
 
     q: dict = {"status": {"$nin": ["paid", "cancelled", "credited"]}, "deleted_at": None}
@@ -75,7 +79,7 @@ async def aging_report(as_of: Optional[str] = None, customer_id: Optional[str] =
         q["customer_id"] = customer_id
 
     async for inv in db.ar_invoices.find(q):
-        outstanding = float(inv.get("outstanding", 0))
+        outstanding = read_cents(inv, "outstanding")
         if outstanding <= 0:
             continue
         try:
@@ -88,7 +92,7 @@ async def aging_report(as_of: Optional[str] = None, customer_id: Optional[str] =
             "invoice_no": inv.get("invoice_no"),
             "customer_id": inv.get("customer_id"),
             "customer_name": inv.get("customer_name"),
-            "outstanding": outstanding,
+            "outstanding": cents_to_float(outstanding),
             "due_date": inv.get("due_date"),
             "days_overdue": days_overdue,
         }
@@ -112,18 +116,21 @@ async def aging_report(as_of: Optional[str] = None, customer_id: Optional[str] =
             by_customer[cust_key] = {
                 "customer_id": inv.get("customer_id"),
                 "customer_name": inv.get("customer_name", ""),
-                "total_outstanding": 0.0,
-                "buckets": {k: 0.0 for k in buckets},
+                "total_outstanding": 0,
+                "buckets": {k: 0 for k in buckets},
                 "invoices": [],
             }
         by_customer[cust_key]["total_outstanding"] += outstanding
         by_customer[cust_key]["buckets"][key] += outstanding
         by_customer[cust_key]["invoices"].append(item)
 
+    for c in by_customer.values():
+        c["total_outstanding"] = cents_to_float(c["total_outstanding"])
+        c["buckets"] = {k: cents_to_float(v) for k, v in c["buckets"].items()}
     return {
         "as_of": str(today),
-        "total_outstanding": round(total_outstanding, 2),
-        "buckets": {k: round(v, 2) for k, v in buckets.items()},
+        "total_outstanding": cents_to_float(total_outstanding),
+        "buckets": {k: cents_to_float(v) for k, v in buckets.items()},
         "bucket_labels": bucket_labels,
         "items": bucket_items,
         "by_customer": sorted(by_customer.values(), key=lambda x: -x["total_outstanding"]),
@@ -134,22 +141,22 @@ async def reconciliation_report(period: str) -> dict:
     """AR Reconciliation for a given YYYY-MM period."""
     db = get_db()
 
-    async def _sum_outstanding_before(cutoff: str) -> float:
-        total = 0.0
+    async def _sum_outstanding_before(cutoff: str) -> int:
+        total = 0
         async for inv in db.ar_invoices.find({"deleted_at": None, "invoice_date": {"$lt": cutoff + "-01"}, "status": {"$nin": ["cancelled"]}}):
-            total += float(inv.get("outstanding", 0))
+            total += read_cents(inv, "outstanding")
         return total
 
-    async def _sum_invoices_in_period(p: str) -> float:
-        total = 0.0
+    async def _sum_invoices_in_period(p: str) -> int:
+        total = 0
         async for inv in db.ar_invoices.find({"deleted_at": None, "period": p}):
-            total += float(inv.get("total_amount", 0))
+            total += read_cents(inv, "total_amount")
         return total
 
-    async def _sum_receipts_in_period(p: str) -> float:
-        total = 0.0
+    async def _sum_receipts_in_period(p: str) -> int:
+        total = 0
         async for rec in db.ar_receipts.find({"receipt_date": prefix_match(p)}):
-            total += float(rec.get("amount", 0))
+            total += read_cents(rec, "amount")
         return total
 
     opening = await _sum_outstanding_before(period)
@@ -159,10 +166,10 @@ async def reconciliation_report(period: str) -> dict:
 
     return {
         "period": period,
-        "opening_balance": round(opening, 2),
-        "invoices_issued": round(invoiced, 2),
-        "receipts_received": round(received, 2),
-        "closing_balance": round(closing, 2),
+        "opening_balance": cents_to_float(opening),
+        "invoices_issued": cents_to_float(invoiced),
+        "receipts_received": cents_to_float(received),
+        "closing_balance": cents_to_float(closing),
     }
 
 
@@ -174,12 +181,13 @@ async def ar_subledger_balance() -> dict:
     """Saldo buku pembantu piutang = Σ `outstanding` invoice selain draft/cancelled/void (definisi sama dengan kueri
     produksi E-35 di scripts/audit_impact.py). Pembanding akun kontrol GL `ar_receivable` di job data_invariants
     (audit data 2026-12-12 P1-9 / L-25). Dibaca di Python agar `outstanding` bertipe string tetap terhitung."""
-    total, n = 0.0, 0
+    total, n = 0, 0
     async for inv in get_db().ar_invoices.find(
-            {"deleted_at": None, "status": {"$nin": list(SUBLEDGER_EXCLUDED_STATUSES)}}, {"_id": 0, "outstanding": 1}):
+            {"deleted_at": None, "status": {"$nin": list(SUBLEDGER_EXCLUDED_STATUSES)}},
+            {"_id": 0, "outstanding": 1, "outstanding_sen": 1}):
         n += 1
         try:
-            total += float(inv.get("outstanding") or 0)
-        except (TypeError, ValueError):
+            total += read_cents(inv, "outstanding")
+        except (MoneyError, TypeError, ValueError):
             pass
-    return {"balance": round(total, 2), "documents": n}
+    return {"balance": cents_to_float(total), "balance_sen": total, "documents": n}

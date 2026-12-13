@@ -103,7 +103,9 @@ def test_inventory_petty_transfers(db):
              "lines": [{"coa_id": "c1301", "dr": 50_000, "cr": 0, "dim_outlet": "o2"}, {"coa_id": "c2101", "dr": 0, "cr": 50_000}]},
             {"id": "j3", "status": "posted", "deleted_at": None, "entry_date": d(3), "period": d(3)[:7], "outlet_id": "o1",
              "lines": [{"coa_id": "c1105", "dr": 500_000, "cr": 0, "dim_outlet": "o1"}, {"coa_id": "c1101", "dr": 0, "cr": 500_000}]}])
+        from services._inventory.valuation import migrate_inventory_ledger
         from services._money.migrate import migrate_all
+        await migrate_inventory_ledger()   # P3/F4: mutasi lama tanpa total_cost → nilai + sen (urutan boot produksi)
         await migrate_all()       # P3/F1: jurnal berbentuk lama → sen, seperti saat boot produksi (ADR-0012)
         inv = await rc.inventory_vs_gl(USER)
         by = {r["toko"]: r for r in inv["rows"]}
