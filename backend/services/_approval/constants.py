@@ -1,6 +1,8 @@
 """Shared constants for approval engine (entity catalogs + default workflows)."""
 from datetime import datetime, timezone
 
+from core.enums import payment_only
+
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -18,6 +20,12 @@ ENTITY_COLLECTIONS: dict[str, str] = {
     "leave_request":     "leave_requests",
     "stock_transfer":    "transfers",
     "ar_invoice":        "ar_invoices",
+}
+
+# Filter tambahan per entity: dokumen yang BUKAN entity itu walau satu koleksi. L-40 (E-40 / A1-24): `payment_requests`
+# juga menyimpan PR mingguan lama (hanya-baca) — tidak masuk antrean & tidak bisa di-approve/reject sebagai Payment.
+ENTITY_FILTERS: dict[str, dict] = {
+    "payment_request": payment_only(),
 }
 
 # Entities that use a non-standard field name for approval status
@@ -42,7 +50,7 @@ ENTITY_LINK_BUILDERS = {
     "purchase_request":  lambda eid: f"/procurement/pr/{eid}",
     "purchase_order":    lambda eid: f"/procurement/po/{eid}",
     "stock_adjustment":  lambda _eid: "/inventory/movements-hub?type=adjustments",
-    "payment_request":   lambda eid: f"/finance/payment-requests/{eid}",
+    "payment_request":   lambda eid: f"/finance/payments/{eid}",   # L-40: satu halaman Payment
     "employee_advance":  lambda _eid: "/hr/compensation?tab=advances",
     "budget":            lambda eid: "/finance/budget-hub?tab=manage",
     "leave_request":     lambda eid: "/hr/leaves",

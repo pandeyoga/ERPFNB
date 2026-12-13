@@ -19,6 +19,7 @@ from datetime import datetime, timezone, date, timedelta
 from typing import Optional
 
 from core.db import get_db, serialize
+from core.enums import ApStatus  # L-40 (E-64): AP jatuh tempo dihitung dari due_date, bukan status
 
 logger = logging.getLogger("aurora.report_schedule")
 
@@ -153,7 +154,7 @@ async def _build_finance_ap_aging_weekly() -> dict:
     # AP subledger — canonical collection is `ap_ledgers` (NOT legacy `ap_invoices`,
     # which is empty). Remaining outstanding is the ledger `balance` field.
     async for inv in db["ap_ledgers"].find(
-        {"status": {"$in": ["open", "partial", "overdue"]}, "deleted_at": None}
+        {"status": {"$in": list(ApStatus.OUTSTANDING)}, "deleted_at": None}
     ):
         remaining = float(inv.get("balance", 0) or 0)
         if remaining <= 0:

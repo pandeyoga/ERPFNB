@@ -18,6 +18,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional
 
 from core.db import get_db
+from core.enums import ArStatus  # L-40 (E-64): AR batal = cancelled (bukan void)
 from core.exceptions import ConflictError, ValidationError
 from core.tx import run_in_transaction, tx_active
 from pymongo.errors import BulkWriteError, DuplicateKeyError
@@ -728,7 +729,8 @@ async def _rollback_blockers(b: dict, created: dict) -> list[str]:
     if ar_ids:
         n = await db.ar_invoices.count_documents({"id": {"$in": ar_ids}, "deleted_at": None,
                                                   "$or": [{"paid_amount": {"$gt": 0}}, {"receipts.0": {"$exists": True}},
-                                                          {"status": {"$in": ["paid", "partial", "written_off", "void"]}}]})
+                                                          {"status": {"$in": [ArStatus.PAID, ArStatus.PARTIAL,
+                                                                              ArStatus.WRITTEN_OFF, ArStatus.CANCELLED]}}]})
         if n:
             out.append(f"{n} piutang saldo awal sudah dibayar/dikoreksi")
         for ar_id in ar_ids:

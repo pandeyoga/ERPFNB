@@ -148,9 +148,15 @@ const SCHEMA = {
       { key: "name", label: "Nama", required: true },
       { key: "type", label: "Tipe", type: "select", required: true, options: [
         { v: "cash", l: "Cash" }, { v: "transfer", l: "Transfer" },
-        { v: "qris", l: "QRIS" }, { v: "card", l: "Card" }, { v: "deposit", l: "DP Reservasi" },
-        { v: "other", l: "Lainnya" },
+        { v: "qris", l: "QRIS" }, { v: "card", l: "Card" }, { v: "ewallet", l: "E-wallet" },
+        { v: "marketplace", l: "Marketplace" }, { v: "deposit", l: "DP Reservasi" },
+        { v: "voucher", l: "Voucher" }, { v: "other", l: "Lainnya" },
       ]},
+      // L-41: Lainnya/Voucher wajib Akun GL (tidak lagi jatuh ke Kas). QRIS/Card/E-wallet → Piutang kartu (cair dikurangi MDR).
+      { key: "gl_account_id", label: "Akun GL", type: "ref", ref: "chart-of-accounts", postableOnly: true,
+        emptyLabel: "— otomatis dari tipe —", help: "Wajib untuk tipe Lainnya & Voucher. Kosongkan untuk tipe lain." },
+      { key: "bank_account_id", label: "Rekening Bank", type: "ref", ref: "bank-accounts",
+        emptyLabel: "— tidak ada —", help: "Cash/Transfer: rekening tujuan. QRIS/Card/E-wallet: rekening settlement." },
       { key: "active", label: "Aktif", type: "bool", default: true },
     ],
     columns: ["code", "name", "type", "active"],
@@ -615,11 +621,37 @@ function OutletField({ field, value, onChange }) {
   );
 }
 
+/** Pilihan dari master lain (`field.ref`), mis. Akun GL & Rekening Bank metode bayar (L-41). */
+function RefField({ field, value, onChange }) {
+  const { data: rows = [] } = useQuery({
+    queryKey: ["master", field.ref, "picker"],
+    queryFn: async () => unwrap(await fetchAll(`/master/${field.ref}`, { active: true })) || [],
+    staleTime: 5 * 60 * 1000,
+  });
+  const opts = rows.filter((r) => !field.postableOnly || r.is_postable !== false);
+  return (
+    <div className="space-y-1.5" data-testid={`master-field-${field.key}`}>
+      <FieldLabel field={field} />
+      <SimpleSelect
+        value={value || ""}
+        onValueChange={(v) => onChange(v || null)}
+        options={[{ value: "", label: field.emptyLabel || "— tidak ada —" },
+                  ...opts.map((r) => ({ value: r.id, label: `${r.code ? r.code + " · " : ""}${r.name}` }))]}
+        className="glass-input w-full"
+        ariaLabel={field.label}
+        testId={`master-field-${field.key}-select`}
+      />
+      {field.help && <p className="text-xs text-muted-foreground">{field.help}</p>}
+    </div>
+  );
+}
+
 function FieldRender({ field, value, onChange, isNew, uniq }) {
   const disabled = !isNew && field.key === uniq;
   const id = `master-field-${field.key}`;
   if (field.type === "outlet") return <OutletField field={field} value={value} onChange={onChange} />;
   if (field.type === "region") return <RegionField field={field} value={value} onChange={onChange} />;
+  if (field.type === "ref") return <RefField field={field} value={value} onChange={onChange} />;
   if (field.type === "bool") {
     return (
       <div className="flex items-center justify-between glass-input rounded-lg px-3 h-9">

@@ -11,6 +11,12 @@ On mark_paid:
   - Reduce AP balance on linked GR (if any)
   - Notify creator + next approver removed
   - Idempotent via source_type='payment_request' + source_id=pay_id
+
+L-40 (audit data 2026-12-12; E-40 / A1-24): koleksi `payment_requests` dulu berisi dua bentuk dokumen (PR mingguan lama
+`items[]`/`period_week` dan PAY) tanpa diskriminator — PR mingguan `approved` lolos validasi payment run lalu gagal di
+jurnal. Kini SATU bentuk tulis (`new_payment_doc`, `kind="payment"`, status `core.enums.PayStatus`); semua pembaca alur
+Payment memakai `core.enums.payment_only` (dokumen mingguan lama = hanya-baca di /api/finance/payment-requests).
+Dokumen lama dilengkapi/ditandai idempoten oleh `services.data_migrations.payment_request_schema`.
 """
 import re
 import logging
@@ -22,6 +28,7 @@ from typing import Optional
 from core.audit import log as audit_log
 from core.claims import claim_transition
 from core.db import get_db, serialize
+from core.enums import GrPaymentStatus, GrStatus, PayKind, PayStatus, payment_only
 from utils.mongo_regex import prefix_match
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core import outbox
@@ -42,6 +49,37 @@ def _now() -> str:
 # other: ad-hoc (utilities, tax, one-off expenses)
 ALLOWED_PAYEE_TYPES = ("vendor", "employee", "other")
 
+# L-40 (E-40 / A1-24): bentuk dokumen Payment saat dibuat — SATU-SATUNYA bentuk tulis `payment_requests`. Produsen
+# (form Payment `create_payment`, template payment run `_finance/payment_run_templates.apply_template`) membangun dokumen
+# lewat `new_payment_doc`; migrasi `data_migrations.payment_request_schema` melengkapi dokumen lama dengan nilai ini.
+# Field siklus hidup lain (cancelled_*, payment_run_id, reconciled_*) ditambahkan transisinya.
+PAY_DEFAULTS: dict = {
+    "kind": PayKind.PAYMENT,
+    "request_date": None, "payee_type": None, "payee_id": None, "payee_text": None, "description": None,
+    "amount": 0.0, "gl_debit_id": None, "payment_method_id": None, "bank_account_id": None,
+    "invoice_no": None, "invoice_date": None, "gr_id": None, "ap_ledger_id": None, "tax_detail_id": None,
+    "wh_type": None, "wh_subtype": None, "wh_rate": 0.0, "wh_amount": 0.0, "wh_coa_id": None,
+    "notes": None, "attachments": [], "template_id": None,
+    "status": PayStatus.DRAFT, "approval_chain": [], "submitted_at": None, "submitted_by": None,
+    "approved_at": None, "approved_by": None, "paid_at": None, "paid_by": None,
+    "payment_date": None, "payment_ref": None, "journal_entry_id": None,
+    "created_by": None, "created_at": None, "updated_at": None, "deleted_at": None,
+}
+
+
+def new_payment_doc(*, doc_no: str, created_by: str, **fields) -> dict:
+    """Dokumen Payment baru dalam bentuk kanonis (`PAY_DEFAULTS` + `id`/`doc_no`). Field di luar bentuk = galat
+    pemrograman (bukan input pengguna) — produsen baru wajib menambah field di `PAY_DEFAULTS` dulu."""
+    unknown = sorted(set(fields) - set(PAY_DEFAULTS))
+    if unknown:
+        raise ValueError(f"Field Payment di luar bentuk kanonis: {unknown}")
+    if fields.get("status", PayStatus.DRAFT) not in PayStatus.ALL:
+        raise ValueError(f"Status Payment tidak dikenal: {fields.get('status')!r}")
+    now = _now()
+    base = {k: (list(v) if isinstance(v, list) else v) for k, v in PAY_DEFAULTS.items()}
+    return {"id": str(uuid.uuid4()), "doc_no": doc_no, **base, "created_at": now, "updated_at": now, **fields,
+            "kind": PayKind.PAYMENT, "created_by": created_by}
+
 
 # ====================== QUERY / DETAIL ======================
 
@@ -55,7 +93,7 @@ async def list_payments(
     page: int = 1, per_page: int = 20,
 ):
     db = get_db()
-    q: dict = {"deleted_at": None}
+    q: dict = payment_only({"deleted_at": None})   # L-40: PR mingguan lama tidak ikut daftar Payment
     if status:
         # "a,b" = salah satu dari beberapa status (tab "Menunggu Approval" = submitted + awaiting_approval)
         statuses = [x.strip() for x in status.split(",") if x.strip()]
@@ -82,7 +120,7 @@ async def list_payments(
 
 async def get_payment(pay_id: str) -> dict:
     db = get_db()
-    doc = await db.payment_requests.find_one({"id": pay_id, "deleted_at": None})
+    doc = await db.payment_requests.find_one(payment_only({"id": pay_id, "deleted_at": None}))
     if not doc:
         raise NotFoundError("Payment request tidak ditemukan")
     out = await _enrich(serialize(doc))
@@ -162,41 +200,16 @@ async def create_payment(payload: dict, *, user: dict) -> dict:
 
     wh = await _withholding_fields(payload, amount)
 
-    doc_no = await next_doc_no("PAY")
-    now = _now()
-    wh_type, wh_subtype, wh_rate, wh_amount, wh_coa_id = (wh["wh_type"], wh["wh_subtype"], wh["wh_rate"],
-                                                          wh["wh_amount"], wh["wh_coa_id"])
-
-    doc = {
-        "id": str(uuid.uuid4()),
-        "doc_no": doc_no,
-        "request_date": request_date,
-        "payee_type": payee_type,
-        "payee_id": payee_id,
-        "payee_text": payee_text,
-        "description": description,
-        "amount": round(amount, 2),
-        "gl_debit_id": gl_debit_id,
-        "payment_method_id": payment_method_id,
-        "bank_account_id": bank_account_id,
-        "invoice_no": payload.get("invoice_no") or None,
-        "invoice_date": payload.get("invoice_date") or None,
-        "gr_id": gr_id,
-        "ap_ledger_id": ap_ledger_id,
-        "tax_detail_id": payload.get("tax_detail_id"),
-        # Sprint 1: withholding
-        "wh_type": wh_type,
-        "wh_subtype": wh_subtype,
-        "wh_rate": wh_rate,
-        "wh_amount": wh_amount,
-        "wh_coa_id": wh_coa_id,
-        "notes": payload.get("notes") or None,
-        "attachments": payload.get("attachments") or [],
-        "status": "draft",
-        "approval_chain": [],
-        "created_at": now, "updated_at": now, "deleted_at": None,
-        "created_by": user["id"],
-    }
+    doc = new_payment_doc(
+        doc_no=await next_doc_no("PAY"), created_by=user["id"],
+        request_date=request_date, payee_type=payee_type, payee_id=payee_id, payee_text=payee_text,
+        description=description, amount=round(amount, 2), gl_debit_id=gl_debit_id,
+        payment_method_id=payment_method_id, bank_account_id=bank_account_id,
+        invoice_no=payload.get("invoice_no") or None, invoice_date=payload.get("invoice_date") or None,
+        gr_id=gr_id, ap_ledger_id=ap_ledger_id, tax_detail_id=payload.get("tax_detail_id"),
+        **wh,  # Sprint 1 / P0-6: wh_type, wh_subtype, wh_rate (pecahan), wh_amount, wh_coa_id
+        notes=payload.get("notes") or None, attachments=payload.get("attachments") or [],
+    )
     await db.payment_requests.insert_one(doc)
     await audit_log(user_id=user["id"], entity_type="payment_request",
                     entity_id=doc["id"], action="create", after=serialize(doc))
@@ -251,17 +264,16 @@ async def _validate_gr_link(db, *, gr_id, amount: float, gl_debit_id, payee_type
     gr = await db.goods_receipts.find_one({"id": gr_id, "deleted_at": None})
     if not gr:
         raise ValidationError("gr_id tidak ditemukan")
-    if gr.get("payment_status") == "paid" or gr.get("paid_at"):
+    if gr.get("payment_status") == GrPaymentStatus.PAID or gr.get("paid_at"):
         raise ConflictError("GR sudah dibayar")
-    if gr.get("status") not in (None, "posted"):  # P1-17: GR dibatalkan (reversed) tidak punya hutang lagi
+    if gr.get("status") not in (None, GrStatus.POSTED):  # P1-17: GR dibatalkan (reversed) tidak punya hutang lagi
         raise ConflictError(f"GR berstatus {gr.get('status')} — tidak bisa dibayar")
     from services._finance.ap_settlement import assert_payable
     assert_payable(gr)  # P1-17: selisih three-way match belum disetujui → belum bisa dibayar
     # FIN-09: GR must belong to the payee; amount ≤ outstanding (net of other open PAYs); GL = AP
     if payee_type != "vendor" or (payee_id and payee_id != gr.get("vendor_id")):
         raise ValidationError("gr_id bukan milik vendor/payee ini", field="gr_id")
-    q = {"gr_id": gr_id, "deleted_at": None,
-         "status": {"$in": ["draft", "submitted", "awaiting_approval", "approved", "paying"]}}
+    q = {"gr_id": gr_id, "deleted_at": None, "status": {"$in": list(PayStatus.OPEN)}}
     if exclude_pay_id:
         q["id"] = {"$ne": exclude_pay_id}
     open_pays = await db.payment_requests.find(q).to_list(None)
@@ -275,7 +287,7 @@ async def _validate_gr_link(db, *, gr_id, amount: float, gl_debit_id, payee_type
         raise ValidationError("Pembayaran GR harus mendebit akun Hutang Usaha (accounts_payable)", field="gl_debit_id")
 
 
-OPEN_PAY_STATUSES = ["draft", "submitted", "awaiting_approval", "approved", "paying"]
+OPEN_PAY_STATUSES = list(PayStatus.OPEN)
 
 
 async def open_payments_for(*, gr_id: Optional[str] = None, ap_ledger_id: Optional[str] = None,
@@ -324,10 +336,10 @@ async def _validate_ap_link(db, *, ap_ledger_id, gr_id, amount: float, gl_debit_
 
 async def update_payment(pay_id: str, patch: dict, *, user: dict) -> dict:
     db = get_db()
-    before = await db.payment_requests.find_one({"id": pay_id, "deleted_at": None})
+    before = await db.payment_requests.find_one(payment_only({"id": pay_id, "deleted_at": None}))
     if not before:
         raise NotFoundError("Payment request tidak ditemukan")
-    if before["status"] not in ("draft",):
+    if before["status"] != PayStatus.DRAFT:
         raise ConflictError("Hanya status 'draft' yang bisa diupdate")
     allowed = {"request_date", "description", "amount", "gl_debit_id",
                "payment_method_id", "bank_account_id", "invoice_no", "invoice_date",
@@ -366,23 +378,23 @@ async def update_payment(pay_id: str, patch: dict, *, user: dict) -> dict:
 async def submit_payment(pay_id: str, *, user: dict) -> dict:
     """Transition draft -> submitted/awaiting_approval + kick off notifications."""
     db = get_db()
-    doc = await db.payment_requests.find_one({"id": pay_id, "deleted_at": None})
+    doc = await db.payment_requests.find_one(payment_only({"id": pay_id, "deleted_at": None}))
     if not doc:
         raise NotFoundError("Payment request tidak ditemukan")
-    if doc["status"] != "draft":
+    if doc["status"] != PayStatus.DRAFT:
         raise ConflictError(f"Status saat ini '{doc['status']}' — hanya draft yang bisa di-submit")
 
     # Resolve workflow state for this amount
     state = await approval_service.evaluate("payment_request", doc)
     if state.get("is_complete"):
         # Edge-case — no workflow yet & already complete → go to approved directly
-        new_status = "approved"
+        new_status = PayStatus.APPROVED
     else:
-        new_status = "awaiting_approval" if state.get("has_workflow") else "submitted"
+        new_status = PayStatus.AWAITING_APPROVAL if state.get("has_workflow") else PayStatus.SUBMITTED
 
     # Audit 2026-12-12 R2-01/P0-7: transisi atomik draft → status baru (submit ganda = 409, bukan notifikasi 2×).
-    after = await claim_transition("payment_requests", pay_id, "draft", new_status,
-                                   set_fields={"submitted_at": _now()},
+    after = await claim_transition("payment_requests", pay_id, PayStatus.DRAFT, new_status,
+                                   set_fields={"submitted_at": _now(), "submitted_by": user["id"]},
                                    message="Payment sudah di-submit (mungkin klik ganda) — muat ulang halaman")
     after_s = serialize(after)
 
@@ -402,7 +414,7 @@ async def submit_payment(pay_id: str, *, user: dict) -> dict:
 # Status yang boleh dibatalkan. `paying` (mark-paid sedang berjalan: AP & jurnal bank sedang dibuat), `paid`,
 # `cancelled` TIDAK — audit 2026-12-12 R2-01: dulu batal saat `paying` lolos lalu mark-paid tetap memosting kas keluar,
 # hasilnya Payment `paid` yang pernah `cancelled` (atau sebaliknya) tergantung urutan tulis.
-CANCELLABLE = ("draft", "submitted", "awaiting_approval", "approved", "rejected")
+CANCELLABLE = PayStatus.CANCELLABLE
 
 
 async def cancel_payment(pay_id: str, *, user: dict, reason: str) -> dict:
@@ -413,13 +425,13 @@ async def cancel_payment(pay_id: str, *, user: dict, reason: str) -> dict:
     if not reason or not reason.strip():
         raise ValidationError("Alasan cancel wajib")
     db = get_db()
-    doc = await db.payment_requests.find_one({"id": pay_id, "deleted_at": None})
+    doc = await db.payment_requests.find_one(payment_only({"id": pay_id, "deleted_at": None}))
     if not doc:
         raise NotFoundError("Payment request tidak ditemukan")
     if doc["status"] not in CANCELLABLE:
         raise ConflictError(f"Tidak bisa cancel dari status '{doc['status']}'")
     after = await claim_transition(
-        "payment_requests", pay_id, CANCELLABLE, "cancelled",
+        "payment_requests", pay_id, CANCELLABLE, PayStatus.CANCELLED,
         set_fields={"cancelled_reason": reason.strip(), "cancelled_at": _now(), "cancelled_by": user["id"]},
         message="Payment sedang/sudah diproses (mark-paid) — tidak bisa dibatalkan; muat ulang halaman")
     await audit_log(user_id=user["id"], entity_type="payment_request",
@@ -435,10 +447,10 @@ async def mark_paid(pay_id: str, payload: dict, *, user: dict) -> dict:
     Payload: {payment_date, payment_ref, bank_account_id?}
     """
     db = get_db()
-    doc = await db.payment_requests.find_one({"id": pay_id, "deleted_at": None})
+    doc = await db.payment_requests.find_one(payment_only({"id": pay_id, "deleted_at": None}))
     if not doc:
         raise NotFoundError("Payment request tidak ditemukan")
-    if doc["status"] != "approved":
+    if doc["status"] != PayStatus.APPROVED:
         raise ConflictError(f"Status '{doc['status']}' — hanya 'approved' yang bisa mark-paid")
 
     payment_date = payload.get("payment_date") or _biz_today()
@@ -474,12 +486,12 @@ async def mark_paid(pay_id: str, payload: dict, *, user: dict) -> dict:
             raise ValidationError("Payment ber-PPh tanpa jenis PPh (wh_type) — perbaiki data Payment dulu",
                                   field="wh_type")
         doc["wh_coa_id"] = await tax_service.resolve_wh_coa_id(doc["wh_type"])
-        await db.payment_requests.update_one({"id": pay_id, "status": "approved"},
+        await db.payment_requests.update_one({"id": pay_id, "status": PayStatus.APPROVED},
                                              {"$set": {"wh_coa_id": doc["wh_coa_id"], "updated_at": _now()}})
 
     # FIN-08: claim the doc atomically so a double-click cannot settle AP twice
     claim = await db.payment_requests.update_one(
-        {"id": pay_id, "status": "approved"}, {"$set": {"status": "paying", "updated_at": _now()}})
+        {"id": pay_id, "status": PayStatus.APPROVED}, {"$set": {"status": PayStatus.PAYING, "updated_at": _now()}})
     if claim.modified_count == 0:
         raise ConflictError("Payment sedang/sudah diproses")
     # L-20 (audit data 2026-12-12): AP → PPh potong → jurnal → status paid → audit = SATU transaksi (core/tx.py).
@@ -489,7 +501,8 @@ async def mark_paid(pay_id: str, payload: dict, *, user: dict) -> dict:
         await run_in_transaction(_finish_mark_paid, db, doc, pay_id, payment_date, payment_ref, bank_account_id,
                                  ba, cr_coa_id, amount, description, user)
     except Exception:
-        await db.payment_requests.update_one({"id": pay_id, "status": "paying"}, {"$set": {"status": "approved"}})
+        await db.payment_requests.update_one({"id": pay_id, "status": PayStatus.PAYING},
+                                             {"$set": {"status": PayStatus.APPROVED}})
         raise
 
     after = await db.payment_requests.find_one({"id": pay_id})
@@ -609,7 +622,7 @@ async def _post_payment_je_and_finish(db, doc, pay_id, payment_date, payment_ref
 
     # Update payment doc
     update = {
-        "status": "paid",
+        "status": PayStatus.PAID,
         "paid_at": _now(),
         "paid_by": user["id"],
         "payment_date": payment_date,
@@ -620,7 +633,7 @@ async def _post_payment_je_and_finish(db, doc, pay_id, payment_date, payment_ref
     }
     # P1-7 / L-27: status akhir hanya dari klaim `paying` milik alur ini (penyapu klaim yang sudah melepas klaim basi →
     # 409, transaksi dibatalkan utuh) — dulu `{"id"}` saja menimpa status apa pun menjadi `paid`
-    res = await db.payment_requests.update_one({"id": pay_id, "status": "paying"}, {"$set": update})
+    res = await db.payment_requests.update_one({"id": pay_id, "status": PayStatus.PAYING}, {"$set": update})
     if not res.modified_count:
         raise ConflictError("Payment tidak lagi berstatus paying — pembayaran dibatalkan, muat ulang halaman")
     # (AP on the linked GR was already settled in _finish_mark_paid, before the JE)
@@ -649,8 +662,8 @@ async def list_unpaid_grs() -> list[dict]:
     db = get_db()
     grs = await db.goods_receipts.find({
         "deleted_at": None,
-        "payment_status": {"$nin": ["paid"]},
-        "status": {"$nin": ["reversing", "reversed", "rejected"]},  # P1-17: GR batal tidak punya hutang
+        "payment_status": {"$ne": GrPaymentStatus.PAID},
+        "status": {"$nin": list(GrStatus.VOIDED)},  # P1-17: GR batal tidak punya hutang
     }).sort("receive_date", 1).to_list(None)
     vendors_by_id: dict = {}
     async for v in db.vendors.find({}):
@@ -700,12 +713,15 @@ async def list_unpaid_grs() -> list[dict]:
 
 async def payments_kpi() -> dict:
     db = get_db()
-    draft = await db.payment_requests.count_documents({"deleted_at": None, "status": "draft"})
-    await_appr = await db.payment_requests.count_documents({"deleted_at": None, "status": {"$in": ["submitted", "awaiting_approval"]}})
-    approved = await db.payment_requests.count_documents({"deleted_at": None, "status": "approved"})
+    # L-40: hanya Payment — PR mingguan lama (hanya-baca) tidak ikut dihitung
+    draft = await db.payment_requests.count_documents(payment_only({"deleted_at": None, "status": PayStatus.DRAFT}))
+    await_appr = await db.payment_requests.count_documents(
+        payment_only({"deleted_at": None, "status": {"$in": list(PayStatus.AWAITING)}}))
+    approved = await db.payment_requests.count_documents(
+        payment_only({"deleted_at": None, "status": PayStatus.APPROVED}))
     month = _biz_period()
     paid_this_month_agg = [
-        {"$match": {"deleted_at": None, "status": "paid", "payment_date": prefix_match(month)}},
+        {"$match": payment_only({"deleted_at": None, "status": PayStatus.PAID, "payment_date": prefix_match(month)})},
         {"$group": {"_id": None, "sum": {"$sum": "$amount"}, "cnt": {"$sum": 1}}},
     ]
     paid_sum = 0.0

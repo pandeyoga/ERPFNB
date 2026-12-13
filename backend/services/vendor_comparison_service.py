@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import datetime, timezone, timedelta
 
 from core.db import get_db
+from core.enums import GrStatus  # L-40 (E-64): `completed`/`received` tidak pernah ditulis ke GR
 
 
 def _parse_date(s: str | None) -> datetime | None:
@@ -77,7 +78,7 @@ async def compare(
     # Find all GRs with status posted in window touching any item
     grs_cur = db.goods_receipts.find({
         "deleted_at": None,
-        "status": {"$in": ["posted", "completed", "received"]},
+        "status": {"$nin": list(GrStatus.VOIDED)},
         "receive_date": {"$gte": cutoff_str},
         "lines.item_id": {"$in": item_ids},
     }).sort([("receive_date", -1)]).limit(2000)
