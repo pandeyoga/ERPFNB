@@ -7,7 +7,9 @@ Tes yang menyebut "dulu ..." GAGAL di kode lama:
 - `$or` filter brand menimpa `$or` filter jadwal: detail brand dulu mengembalikan brand terbit PERTAMA apa pun id-nya,
   daftar outlet per brand dulu menampilkan outlet yang jadwal terbitnya belum tiba;
 - body dict mentah (G9): `ids`/`slug` berisi operator Mongo dulu ikut ke filter (aksi massal mengenai item acak);
-- `?db=...` di E-Menu publik dulu 500.
+- `?db=...` di E-Menu publik dulu 500;
+- respons publik dulu menyajikan dokumen utuh: email admin (`submitted_by`/`reviewed_by`/`published_by`/`created_by`),
+  `review_comment`, `workflow_status`, `erp_outlet_id`, `created_by`/`updated_by` E-Menu & lowongan.
 """
 from datetime import datetime, timedelta, timezone
 
@@ -281,3 +283,117 @@ def test_public_emenu_ignores_db_query_param(env):
             return out, [i["name"] for i in items]
 
     assert run(go()) == ([200, 200, 200], ["Espresso"])
+
+
+ADMIN_EMAIL = "penyunting.cms@contoh.test"
+REVIEW_NOTE = "Catatan internal peninjau"
+
+
+def _keys(data) -> set:
+    """Semua kunci tingkat atas di respons publik (objek tunggal atau daftar objek)."""
+    rows = data if isinstance(data, list) else [data] if isinstance(data, dict) else []
+    return {k for row in rows for k in row}
+
+
+def test_public_responses_hide_internal_workflow_fields(env):
+    """Dulu projection publik `{"_id": 0}` → email admin peninjau/pembuat, komentar review, `workflow_status`,
+    `erp_outlet_id` dan `created_by`/`updated_by` E-Menu & lowongan ikut tersaji tanpa login."""
+    from services.cms.public_fields import INTERNAL_FIELDS
+    db, application = env
+
+    async def go():
+        hdr = await make_user(db, ["*"], uid="u-cms-admin", email=ADMIN_EMAIL)
+        async with client(application) as c:
+            async def approve(ct, item_id):
+                r = await c.post(f"/api/admin/cms/{ct}/{item_id}/submit-for-review", headers=hdr)
+                assert r.status_code == 200, r.text
+                r = await c.post(f"/api/admin/cms/{ct}/{item_id}/approve", headers=hdr, json={"comment": REVIEW_NOTE})
+                assert r.status_code == 200, r.text
+
+            brand = await _brand(c, hdr, "kopi", status="draft")
+            await approve("brand", brand)
+            r = await c.post("/api/admin/cms/news", headers=hdr, json={
+                "title": "Buka", "excerpt": "e", "date": "2026-12-01", "category": "x", "image": "/i.jpg",
+                "status": "draft"})
+            news = r.json()["data"]["id"]
+            await approve("news", news)
+            r = await c.post("/api/admin/cms/menu", headers=hdr, json={
+                "brand_id": brand, "code": "m1", "category": "Kopi", "name": "Latte", "description": "d",
+                "price": 1000, "status": "draft"})
+            await approve("menu", r.json()["data"]["id"])
+            b = await c.post("/api/master/brands", headers=hdr, json={"code": "KOP", "name": "Kopi"})
+            o = await c.post("/api/master/outlets", headers=hdr, json={
+                "code": "KOP-1", "name": "Kopi Satu", "brand_id": b.json()["data"]["id"]})
+            erp_outlet = o.json()["data"]["id"]
+            r = await c.post("/api/admin/cms/outlets", headers=hdr, json={
+                "brand_id": brand, "code": "o1", "name": "Outlet", "address": "Jl", "area": "A", "phone": "1",
+                "email": "outlet@kopi.test", "lat": 0, "lng": 0, "status": "draft", "erp_outlet_id": erp_outlet})
+            outlet = r.json()["data"]["id"]
+            r = await c.put(f"/api/admin/cms/outlets/{outlet}", headers=hdr, json={"erp_outlet_id": erp_outlet})
+            assert r.status_code == 200, r.text
+            await approve("outlet", outlet)
+            r = await c.post("/api/admin/cms/pages", headers=hdr, json={
+                "title": "Tentang", "slug": "tentang", "status": "published", "blocks": [{"type": "hero"}]})
+            assert r.status_code == 200, r.text
+            r = await c.post("/api/admin/cms/menu/categories", headers=hdr, json={"brand_id": brand, "name": "Kopi"})
+            r = await c.put(f"/api/admin/cms/menu/categories/{r.json()['data']['id']}", headers=hdr,
+                            json={"sort_order": 1})
+            r = await c.post("/api/admin/cms/menu/items", headers=hdr, json={
+                "brand_id": brand, "name": "Espresso", "price": 25000, "category": "Kopi"})
+            r = await c.put(f"/api/admin/cms/menu/items/{r.json()['data']['id']}", headers=hdr,
+                            json={"sort_order": 2})
+            assert r.status_code == 200, r.text
+            r = await c.post("/api/admin/cms/jobs", headers=hdr, json={
+                "title": "Barista", "department": "Ops", "location": "Bandung", "description": "d"})
+            job = r.json()["data"]["id"]
+            r = await c.put(f"/api/admin/cms/jobs/{job}", headers=hdr, json={"title": "Barista Senior"})
+            assert r.status_code == 200, r.text
+
+            seen, counts = {}, {}
+            for path in ("/api/public/brands", f"/api/public/brands/{brand}", "/api/public/brands/kopi",
+                         "/api/public/outlets", f"/api/public/outlets?brand_id={brand}", "/api/public/news",
+                         f"/api/public/news/{news}", "/api/public/menu", "/api/public/pages",
+                         "/api/public/pages/tentang", "/api/public/menu/brands/kopi/items",
+                         "/api/public/menu/brands/kopi/categories", "/api/public/jobs"):
+                r = await c.get(path)
+                assert r.status_code == 200, (path, r.text)
+                data = r.json()["data"]
+                counts[path] = len(data) if isinstance(data, list) else 1
+                seen[path] = (ADMIN_EMAIL in r.text, REVIEW_NOTE in r.text, "u-cms-admin" in r.text,
+                              erp_outlet in r.text, sorted(_keys(data) & INTERNAL_FIELDS))
+            admin_brand = next(x for x in (await c.get("/api/admin/cms/brands", headers=hdr)).json()["data"]
+                               if x["id"] == brand)
+            admin_page = (await c.get("/api/admin/cms/pages", headers=hdr)).json()["data"]["items"][0]
+            return seen, counts, admin_brand, admin_page
+
+    seen, counts, admin_brand, admin_page = run(go())
+    assert all(n >= 1 for n in counts.values()), counts      # konten benar-benar tersaji (bukan lulus karena kosong)
+    assert {p: v for p, v in seen.items() if v != (False, False, False, False, [])} == {}
+    # admin CMS tetap melihat jejak alur kerja
+    assert (admin_brand["submitted_by"], admin_brand["reviewed_by"], admin_brand["published_by"],
+            admin_brand["review_comment"]) == (ADMIN_EMAIL, ADMIN_EMAIL, ADMIN_EMAIL, REVIEW_NOTE)
+    assert admin_page["created_by"] == ADMIN_EMAIL
+
+
+def test_public_allowlist_covers_admin_write_models():
+    """Setiap field yang bisa ditulis admin CMS/E-Menu ada di allowlist publik ATAU sengaja internal — field baru di
+    model tulis tanpa keputusan di `services/cms/public_fields.py` membuat tes ini gagal (tidak diam-diam hilang)."""
+    from models import menu, public_content
+    from models.cms_in import CmsPageIn
+    from services.cms.public_fields import INTERNAL_FIELDS, PUBLIC_FIELDS
+
+    models = {
+        "public_brands": (public_content.CreateBrandRequest, public_content.UpdateBrandRequest),
+        "public_outlets": (public_content.CreateOutletRequest, public_content.UpdateOutletRequest),
+        "public_news": (public_content.CreateNewsRequest, public_content.UpdateNewsRequest),
+        "public_menu_items": (public_content.CreateMenuItemRequest, public_content.UpdateMenuItemRequest),
+        "custom_pages": (CmsPageIn,),
+        "brand_menu_items": (menu.CreateMenuItemRequest, menu.UpdateMenuItemRequest),
+        "brand_menu_categories": (menu.CreateMenuCategoryRequest, menu.UpdateMenuCategoryRequest),
+        "brand_menu_pdfs": (menu.UploadMenuPDFRequest, menu.UpdateMenuPDFRequest),
+    }
+    missing = {coll: sorted(f for m in ms for f in m.model_fields
+                            if f not in PUBLIC_FIELDS[coll] and f not in INTERNAL_FIELDS)
+               for coll, ms in models.items()}
+    assert {k: v for k, v in missing.items() if v} == {}
+    assert not INTERNAL_FIELDS & {f for fields in PUBLIC_FIELDS.values() for f in fields}

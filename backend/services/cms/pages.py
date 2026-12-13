@@ -10,6 +10,7 @@ from typing import Optional
 from core.db import get_db
 from core.exceptions import NotFoundError, ValidationError
 from services.cms._common import NOW, PUBLISHED, parse_schedule_dt
+from services.cms.public_fields import projection
 
 # field yang boleh diubah lewat PUT (selaras dengan field CmsPageIn)
 UPDATABLE = {"title", "slug", "description", "status", "blocks", "seo_title", "seo_description", "seo_og_image",
@@ -91,12 +92,14 @@ async def delete_page(page_id: str) -> None:
 # ───────────────────────────── publik ─────────────────────────────
 
 async def list_published_pages() -> list[dict]:
-    """Halaman terbit untuk daftar publik (tanpa `blocks`)."""
+    """Halaman terbit untuk daftar publik (allowlist publik, tanpa `blocks`)."""
     return await get_db().custom_pages.find(
         {"deleted_at": None, "status": PUBLISHED},
-        {"_id": 0, "blocks": 0},
+        projection("custom_pages", exclude=("blocks",)),
     ).sort("updated_at", -1).to_list(length=100)
 
 
 async def get_published_page(slug: str) -> Optional[dict]:
-    return await get_db().custom_pages.find_one({"slug": slug, "deleted_at": None, "status": PUBLISHED}, {"_id": 0})
+    """Halaman terbit menurut slug — allowlist publik (tanpa `created_by` = email admin)."""
+    return await get_db().custom_pages.find_one({"slug": slug, "deleted_at": None, "status": PUBLISHED},
+                                                projection("custom_pages"))

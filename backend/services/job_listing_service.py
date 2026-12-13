@@ -73,13 +73,17 @@ async def deactivate_listing(listing_id: str) -> Optional[dict]:
         return_document=True, projection={"_id": 0})
 
 
+_PUBLIC_HIDDEN = {"_id": 0, "created_by": 0, "updated_by": 0, "deleted_at": 0}
+
+
 async def list_active_listings(*, department: Optional[str] = None, job_type: Optional[str] = None,
                                limit: int = 100) -> list[dict]:
-    """Halaman Karier publik: hanya lowongan aktif, terbaru dulu ("All" = semua departemen)."""
+    """Halaman Karier publik: hanya lowongan aktif, terbaru dulu ("All" = semua departemen). Field lowongan dinamis
+    (form CMS/HR), jadi yang dibuang adalah field internal pembuat/pengubah (`_PUBLIC_HIDDEN`), bukan allowlist."""
     query: dict = {"is_active": True}
     if department and department != "All":
         query["department"] = department
     if job_type:
         query["job_type"] = job_type
-    return await get_db().job_listings.find(query, {"_id": 0}).sort("created_at", -1).limit(limit).to_list(
+    return await get_db().job_listings.find(query, _PUBLIC_HIDDEN).sort("created_at", -1).limit(limit).to_list(
         length=limit)

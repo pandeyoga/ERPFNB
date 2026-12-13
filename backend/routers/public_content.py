@@ -14,7 +14,8 @@ Endpoints:
 
 P3 / G8: data lewat `services/cms/` (konten) dan `services/job_listing_service.py` (lowongan). Endpoint ini HANYA
 menampilkan konten terbit & dalam jadwal tayang (`services/cms/public.py`): parameter `status` selain `published`
-→ daftar kosong (dulu `?status=draft` membocorkan draft).
+→ daftar kosong (dulu `?status=draft` membocorkan draft). Respons hanya field allowlist `services/cms/public_fields.py`
+(dulu dokumen utuh: email admin di `submitted_by`/`reviewed_by`/`published_by`/`created_by`, `review_comment`, dst.).
 """
 from fastapi import APIRouter, Query
 from typing import Optional
