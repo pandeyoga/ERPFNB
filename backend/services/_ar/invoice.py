@@ -329,27 +329,36 @@ async def get_invoice(invoice_id: str) -> Optional[dict]:
 
 
 async def mark_sent(invoice_id: str, *, user_id: str, user: Optional[dict] = None) -> dict:
+    """Terbitkan invoice draft: jurnal AR + Faktur Pajak + status `sent`.
+
+    P3/F2 temuan (b): dulu `find_one` → cek draft → jurnal → `update_one` — kirim ganda / kirim ∥ ubah sama-sama lolos
+    cek draft → jurnal AR dua kali (piutang & pendapatan ganda) atau invoice diubah setelah jurnalnya dibuat. Kini klaim
+    atomik `draft → sending → sent` (`core.claims.claimed`): satu pemenang, sisanya 409; galat di tengah → kembali
+    `draft` (macet `sending` = alarm penyapu klaim)."""
+    from core.claims import claimed
     db = get_db()
     doc = await db.ar_invoices.find_one({"id": invoice_id, "deleted_at": None})
     if not doc:
         from core.exceptions import NotFoundError
         raise NotFoundError("Invoice")
-    if doc.get("status") != "draft":
+    if doc.get("status") != ArStatus.DRAFT:
         raise ValueError(f"Hanya invoice draft yang bisa dikirim (status: {doc.get('status')})")
     sod_actor = await _sod_issue(doc, user_id=user_id, user=user)
-    faktur = None
-    if float(doc.get("tax_amount") or 0) > 0:
-        doc = await _reprice_legacy_draft(doc)
-        # P1-1 (L-14): PKP → identitas pembeli divalidasi SEBELUM jurnal; dokumen Faktur Pajak dibuat sekali per invoice
-        from services import efaktur_service
-        faktur = await efaktur_service.prepare_ar_faktur(doc, await buyer_identity(doc))
-    if not doc.get("je_id"):
-        await _post_ar_je(doc, user_id=user_id)
-    if faktur:
-        from services import efaktur_service
-        await efaktur_service.ensure_ar_faktur(faktur, user_id=user_id)
     now = datetime.now(timezone.utc).isoformat()
-    await db.ar_invoices.update_one({"id": invoice_id, "status": "draft"}, {"$set": {"status": "sent", "sent_at": now, "updated_at": now}})
+    async with claimed("ar_invoices", invoice_id, ArStatus.DRAFT, ArStatus.SENDING, ArStatus.SENT,
+                       done_fields={"sent_at": now},
+                       message="Invoice sedang/sudah diterbitkan pengguna lain — muat ulang halaman") as doc:
+        faktur = None
+        if float(doc.get("tax_amount") or 0) > 0:
+            doc = await _reprice_legacy_draft(doc)
+            # P1-1 (L-14): PKP → identitas pembeli divalidasi SEBELUM jurnal; Faktur Pajak dibuat sekali per invoice
+            from services import efaktur_service
+            faktur = await efaktur_service.prepare_ar_faktur(doc, await buyer_identity(doc))
+        if not doc.get("je_id"):
+            await _post_ar_je(doc, user_id=user_id)
+        if faktur:
+            from services import efaktur_service
+            await efaktur_service.ensure_ar_faktur(faktur, user_id=user_id)
     if sod_actor:
         from services.approval_service import log_sod_override
         await log_sod_override("ar_invoice", serialize(doc), sod_actor, action="send")
@@ -366,7 +375,8 @@ async def _reprice_legacy_draft(doc: dict) -> dict:
     total = round(subtotal + tax_amount, 2)
     upd = {"lines": lines, "subtotal": subtotal, "tax_amount": round(tax_amount, 2), "total_amount": total,
            "outstanding": round(total - float(doc.get("paid_amount") or 0), 2), "ppn_terms": ppn_terms}
-    await get_db().ar_invoices.update_one({"id": doc["id"], "status": "draft", "je_id": None}, {"$set": upd})
+    # dipanggil di dalam klaim `sending` (mark_sent) — bukan draft lagi
+    await get_db().ar_invoices.update_one({"id": doc["id"], "status": ArStatus.SENDING, "je_id": None}, {"$set": upd})
     return {**doc, **upd}
 
 
@@ -412,7 +422,13 @@ async def update_invoice(invoice_id: str, payload: dict, *, user_id: str) -> Opt
         upd["period"] = str(upd["invoice_date"])[:7]
 
     upd["updated_at"] = datetime.now(timezone.utc).isoformat()
-    await db.ar_invoices.update_one({"id": invoice_id}, {"$set": upd})
+    # P3/G12: tulis hanya selama masih draft tanpa jurnal — ubah ∥ terbitkan tidak mengubah invoice yang jurnalnya
+    # sudah/sedang dibuat (dulu `{"id"}` saja: total invoice ≠ jurnal AR)
+    res = await db.ar_invoices.update_one({"id": invoice_id, "status": ArStatus.DRAFT, "je_id": None,
+                                           "deleted_at": None}, {"$set": upd})
+    if not res.matched_count:
+        from core.exceptions import ConflictError
+        raise ConflictError("Invoice sedang/sudah diterbitkan pengguna lain — muat ulang halaman")
     return await get_invoice(invoice_id)
 
 

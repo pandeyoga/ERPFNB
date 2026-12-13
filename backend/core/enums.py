@@ -87,6 +87,7 @@ class ArStatus:
     dibaca (status turunan — L-35). Batal = `cancelled` (ejaan `void` tidak pernah ditulis; jalur batal/void AR sendiri
     masih L-35)."""
     DRAFT = "draft"
+    SENDING = "sending"                      # klaim terbit draft → sent (`_ar/invoice.mark_sent`, P3/F2 temuan b)
     SENT = "sent"
     PARTIAL = "partial"
     OVERDUE = "overdue"
@@ -95,7 +96,7 @@ class ArStatus:
     WRITING_OFF = "writing_off"              # klaim write-off (`_ar/write_off.py`)
     WRITTEN_OFF = "written_off"
     CANCELLED = "cancelled"
-    ALL = frozenset({DRAFT, SENT, PARTIAL, OVERDUE, PAID, CREDITED, WRITING_OFF, WRITTEN_OFF, CANCELLED})
+    ALL = frozenset({DRAFT, SENDING, SENT, PARTIAL, OVERDUE, PAID, CREDITED, WRITING_OFF, WRITTEN_OFF, CANCELLED})
     RECEIVABLE = (SENT, PARTIAL, OVERDUE)    # boleh menerima pembayaran
     NOT_IN_SUBLEDGER = (DRAFT, CANCELLED)
 

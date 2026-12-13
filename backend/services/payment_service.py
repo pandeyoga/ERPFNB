@@ -393,7 +393,12 @@ async def update_payment(pay_id: str, patch: dict, *, user: dict) -> dict:
         if float(merged.get("wh_amount") or 0) >= float(merged.get("amount") or 0):
             raise ValidationError("wh_amount harus < amount", field="wh_amount")
     update["updated_at"] = _now()
-    await db.payment_requests.update_one({"id": pay_id}, {"$set": update})
+    # P3/G12: tulis hanya selama masih draft — ubah ∥ submit tidak mengganti nominal/akun Payment yang sudah masuk
+    # persetujuan (dulu `{"id"}` saja: penyetuju menyetujui nominal lama, yang dibayar nominal baru)
+    res = await db.payment_requests.update_one({"id": pay_id, "status": PayStatus.DRAFT, "deleted_at": None},
+                                               {"$set": update})
+    if not res.matched_count:
+        raise ConflictError("Payment sudah di-submit/berubah oleh pengguna lain — muat ulang halaman")
     after = await db.payment_requests.find_one({"id": pay_id})
     await audit_log(user_id=user["id"], entity_type="payment_request",
                     entity_id=pay_id, action="update",

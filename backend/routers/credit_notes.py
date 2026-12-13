@@ -6,7 +6,7 @@ from fastapi import APIRouter, Body, Depends, Query
 
 from core.exceptions import ok_envelope
 from core.security import load_scoped, require_any_perm, scoped_outlet_ids
-from models.money_in import CreditNoteIn  # P1-10: body bermodel (validasi di batas)
+from models.money_in import CreditNoteIn, NoteIn, ReasonIn  # P1-10/P3 G9: body bermodel (validasi di batas)
 from services import credit_note_service as cn
 
 router = APIRouter(prefix="/api/finance/credit-notes", tags=["credit-notes"])
@@ -72,21 +72,21 @@ async def submit(nid: str, user: dict = Depends(_CREATE)):
 
 
 @router.post("/{nid}/approve")
-async def approve(nid: str, payload: dict = Body(default={}), user: dict = Depends(_DECIDE)):
+async def approve(nid: str, body: Optional[NoteIn] = Body(None), user: dict = Depends(_DECIDE)):
     """Setujui & posting (jurnal, potong saldo invoice/hutang, stok retur keluar)."""
     await _note_in_scope(nid, user)
-    return ok_envelope(await cn.approve_note(nid, user=user, note=(payload or {}).get("note")))
+    return ok_envelope(await cn.approve_note(nid, user=user, note=body.note if body else None))
 
 
 @router.post("/{nid}/reject")
-async def reject(nid: str, payload: dict = Body(default={}), user: dict = Depends(_DECIDE)):
+async def reject(nid: str, body: Optional[ReasonIn] = Body(None), user: dict = Depends(_DECIDE)):
     """Tolak nota (alasan wajib)."""
     await _note_in_scope(nid, user)
-    return ok_envelope(await cn.reject_note(nid, user=user, reason=(payload or {}).get("reason")))
+    return ok_envelope(await cn.reject_note(nid, user=user, reason=body.reason if body else None))
 
 
 @router.post("/{nid}/void")
-async def void(nid: str, payload: dict = Body(default={}), user: dict = Depends(_VOID)):
+async def void(nid: str, body: Optional[ReasonIn] = Body(None), user: dict = Depends(_VOID)):
     """Batalkan; nota terposting dibalik jurnalnya dan saldo/stok dikembalikan."""
     await _note_in_scope(nid, user)
-    return ok_envelope(await cn.void_note(nid, user=user, reason=(payload or {}).get("reason")))
+    return ok_envelope(await cn.void_note(nid, user=user, reason=body.reason if body else None))
