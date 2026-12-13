@@ -5,14 +5,21 @@ Phase 12 enhancements:
   - /test/llm          \u2014 minimal LLM round-trip with the configured key/provider
   - /test/whatsapp     \u2014 send a test WhatsApp message via the configured provider
   - /test/* endpoints accept ephemeral tokens so admins can verify BEFORE saving
+
+P3 / G9: body = model `models.admin_in` (SettingSetIn, *TestIn) — field tetap seperti yang dikirim layar Integrations;
+body tes opsional (tanpa body = pakai setelan tersimpan). Kredensial sementara tes WhatsApp dibatasi ke variabel
+penyedia WA (dulu nama env apa pun bisa ditimpa sesaat).
 """
 import logging
 import os
+from typing import Optional
 
-from fastapi import APIRouter, Body, Depends, Request
+from fastapi import APIRouter, Depends, Request
 
 from core.exceptions import ValidationError, ok_envelope
 from core.security import require_perm
+from models.admin_in import (LlmTestIn, ResendTestIn, SettingSetIn, TelegramTestIn, TelegramWebhookIn,
+                             WhatsAppTestIn)
 from services import (
     email_service,
     system_settings_service,
@@ -49,17 +56,17 @@ async def list_categories(user: dict = Depends(require_perm("system.settings.rea
 
 @router.post("/set")
 async def set_setting(
-    payload: dict = Body(...),
+    payload: SettingSetIn,
     user: dict = Depends(require_perm("system.settings.manage")),
 ):
-    key = (payload.get("key") or "").strip()
-    value = payload.get("value")
+    key = (payload.key or "").strip()
+    value = payload.value
     if not key:
         raise ValidationError("key wajib", field="key")
     if value is None:
         raise ValidationError("value wajib", field="value")
     return ok_envelope(await system_settings_service.set_value(
-        key, str(value), user=user, description=payload.get("description"),
+        key, str(value), user=user, description=payload.description,
     ))
 
 
@@ -76,14 +83,14 @@ async def delete_setting(
 # ---------------------------------------------------------------------------
 @router.post("/test/telegram")
 async def test_telegram(
-    payload: dict = Body(default={}),
+    payload: Optional[TelegramTestIn] = None,
     user: dict = Depends(require_perm("system.settings.manage")),
 ):
     """Verify a Telegram bot token by calling getMe.
 
     Body: { token? } \u2014 if present, test that token without saving.
     """
-    test_token = (payload or {}).get("token")
+    test_token = payload.token if payload else None
     if test_token:
         old = os.environ.get("TELEGRAM_BOT_TOKEN")
         os.environ["TELEGRAM_BOT_TOKEN"] = str(test_token).strip()
@@ -109,11 +116,11 @@ async def test_telegram(
 
 @router.post("/telegram/set-webhook")
 async def telegram_set_webhook(
-    payload: dict = Body(default={}),
+    payload: Optional[TelegramWebhookIn] = None,
     request: Request = None,  # type: ignore[assignment]
     user: dict = Depends(require_perm("system.settings.manage")),
 ):
-    url = (payload or {}).get("url")
+    url = payload.url if payload else None
     if not url:
         url = await system_settings_service.get_value("TELEGRAM_WEBHOOK_URL")
     if not url:
@@ -139,14 +146,14 @@ async def telegram_set_webhook(
 # ---------------------------------------------------------------------------
 @router.post("/test/resend")
 async def test_resend(
-    payload: dict = Body(default={}),
+    payload: Optional[ResendTestIn] = None,
     user: dict = Depends(require_perm("system.settings.manage")),
 ):
     """Send a test email via Resend to current user (or specified `to`).
 
     Body: { api_key?, to?, from? } \u2014 ephemeral overrides not persisted.
     """
-    payload = payload or {}
+    payload = payload.sent() if payload else {}
     ephemeral_key = (payload.get("api_key") or "").strip()
     ephemeral_from = (payload.get("from") or "").strip()
     to = payload.get("to") or user.get("email")
@@ -214,7 +221,7 @@ async def test_resend(
 # ---------------------------------------------------------------------------
 @router.post("/test/llm")
 async def test_llm(
-    payload: dict = Body(default={}),
+    payload: Optional[LlmTestIn] = None,
     user: dict = Depends(require_perm("system.settings.manage")),
 ):
     """Kirim prompt kecil ke Claude dan laporkan hasilnya.
@@ -223,7 +230,7 @@ async def test_llm(
     Dulu override lewat os.environ: tidak berlaku bila kunci sudah ada di DB (DB > env) dan tidak aman dipakai
     bersamaan; sekarang diteruskan langsung ke klien.
     """
-    payload = payload or {}
+    payload = payload.sent() if payload else {}
     from services.ai import client as ai_client
     res = await ai_client.quick_test(
         (payload.get("prompt") or "Balas satu kata: OK").strip(),
@@ -238,14 +245,14 @@ async def test_llm(
 # ---------------------------------------------------------------------------
 @router.post("/test/whatsapp")
 async def test_whatsapp(
-    payload: dict = Body(default={}),
+    payload: Optional[WhatsAppTestIn] = None,
     user: dict = Depends(require_perm("system.settings.manage")),
 ):
     """Send a test WhatsApp message via the configured provider.
 
     Body: { to (required), message?, ephemeral_provider?, ephemeral_creds? }
     """
-    payload = payload or {}
+    payload = payload.sent() if payload else {}
     to = (payload.get("to") or "").strip()
     if not to:
         raise ValidationError("Field 'to' (nomor tujuan) wajib", field="to")

@@ -13,6 +13,7 @@ from services._business_rules.overlaps import (  # noqa: F401
 )
 from services._business_rules.query import (  # noqa: F401
     list_rules,
+    list_rules_admin,
     get_rule,
     get_active_rule,
     resolve_rule,

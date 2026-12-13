@@ -10,12 +10,15 @@ Endpoints:
   POST /api/report-schedules/{id}/run-now  — trigger immediate run
   POST /api/report-schedules/{id}/preview  — preview report payload (no send)
   GET  /api/report-schedules/runs          — run history
+
+P3 / G9: body = `models.admin_in.ReportScheduleIn` (field jadwal; field lain yang digemakan form edit dibuang).
 """
 from typing import Optional
 from fastapi import APIRouter, Depends, Query
 
 from core.exceptions import ok_envelope, AuroraException
 from core.security import group_scope_dep, require_perm
+from models.admin_in import ReportScheduleIn
 from services import report_schedule_service as svc
 
 # P1-16: laporan terjadwal merangkum semua toko (penjualan, anomali) → hanya pengguna tingkat Group
@@ -48,9 +51,10 @@ async def list_schedules(
 
 @router.post("")
 async def create_schedule(
-    payload: dict,
+    payload: ReportScheduleIn,
     user: dict = Depends(require_perm("report_schedules.manage")),
 ):
+    payload = payload.sent()
     if payload.get("report_type") not in svc.REPORT_TYPE_IDS:
         raise AuroraException(f"Valid types: {', '.join(svc.REPORT_TYPE_IDS)}", code='INVALID_REPORT_TYPE', field='report_type')
     item = await svc.create_schedule(payload, user["id"])
@@ -71,10 +75,10 @@ async def get_schedule(
 @router.put("/{schedule_id}")
 async def update_schedule(
     schedule_id: str,
-    payload: dict,
+    payload: ReportScheduleIn,
     user: dict = Depends(require_perm("report_schedules.manage")),
 ):
-    item = await svc.update_schedule(schedule_id, payload)
+    item = await svc.update_schedule(schedule_id, payload.sent())
     if not item:
         raise AuroraException('Schedule not found', code='NOT_FOUND', field='schedule_id')
     return ok_envelope(item)

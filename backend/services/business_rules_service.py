@@ -17,6 +17,7 @@ from services._business_rules import (  # noqa: F401
     detect_overlaps,
     # Read / list / timeline / resolve
     list_rules,
+    list_rules_admin,
     get_rule,
     get_active_rule,
     resolve_rule,

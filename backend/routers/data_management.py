@@ -19,6 +19,9 @@ dihapus/dikosongkan/ditimpa lewat hapus & impor (403). Setiap aksi DM (ekspor, i
 Restore "full backup" JSON (`/import/backup`) dihapus (akar AK7 audit skema): JSON mengubah datetime/ObjectId/Decimal128
 menjadi teks & membuang `_id`, sehingga query tanggal setelah "pulih" diam-diam kosong. Backup & pemulihan lossless:
 services/backup_service.py.
+
+P3 / G8: operasi koleksi (hitung, alirkan, impor merge/replace, kosongkan, contoh) di
+`services/data_management_service.py`; kode peran pengguna lewat `services/user_admin_service.role_codes_of`.
 """
 import hashlib
 import io
@@ -26,7 +29,6 @@ import json
 import logging
 import os
 import tempfile
-import uuid
 import zipfile
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -44,6 +46,8 @@ from core.exceptions import (AuroraException, ConflictError, ForbiddenError, Not
                              ok_envelope, require_fields)
 from core.security import current_user, get_user_permissions
 from services import backup_service
+from services import data_management_service as dm_svc
+from services.user_admin_service import role_codes_of
 
 
 def require_role(roles):
@@ -58,11 +62,7 @@ def require_role(roles):
         if any(r in user_roles for r in roles):
             return user
         # Check by looking up role codes from DB
-        db = get_db()
-        role_ids = user.get("role_ids", [])
-        user_role_codes = []
-        async for role in db.roles.find({"id": {"$in": role_ids}}):
-            user_role_codes.append(role.get("code", ""))
+        user_role_codes = await role_codes_of(user)
         if any(r in user_role_codes for r in roles):
             return user
         raise HTTPException(status_code=403, detail=f"Required roles: {roles}")
@@ -236,7 +236,7 @@ async def list_collections(
     for cat_id, cat_info in CATEGORIES.items():
         cat_colls = []
         for coll_name in cat_info["collections"]:
-            count = await db[coll_name].count_documents({}) if coll_name in db_colls else 0
+            count = await dm_svc.count(db, coll_name) if coll_name in db_colls else 0
             reason = locked_reason(coll_name)
             cat_colls.append({"name": coll_name, "count": count, "exists": coll_name in db_colls,
                               "locked": bool(reason), "locked_reason": reason})
@@ -251,7 +251,7 @@ async def list_collections(
     for coll_name in sorted(db_colls):
         if coll_name.startswith("system."):
             continue
-        count = await db[coll_name].count_documents({})
+        count = await dm_svc.count(db, coll_name)
         all_stats.append({"name": coll_name, "count": count, "locked": bool(locked_reason(coll_name))})
 
     return ok_envelope({"categories": result, "all_collections": all_stats})
@@ -314,7 +314,7 @@ async def _stream_collection(db, coll_name: str, emit) -> Dict[str, Any]:
     """Alirkan seluruh dokumen satu koleksi: `emit(json_text, first)` per dokumen. Kembalikan {rows, sha256}."""
     h = hashlib.sha256()
     n = 0
-    async for d in db[coll_name].find({}):
+    async for d in dm_svc.iter_docs(db, coll_name):
         doc = serialize_doc(d)
         canon = _canon(doc)
         h.update(canon.encode("utf-8"))
@@ -423,19 +423,7 @@ async def _export_xlsx(db, collections: List[str], timestamp: str, path: str):
 
 
 # ── POST /api/admin/data/import ───────────────────────────────────────────────
-def _keep_stored_types(existing: dict, incoming: dict) -> dict:
-    """Ekspor mengubah datetime BSON menjadi teks ISO. Saat merge, bila nilai tersimpan adalah datetime dan teks masuk
-    = isoformat-nya, pakai kembali nilai tersimpan (tipe utuh; round-trip ekspor→impor tidak mengubah apa pun)."""
-    out = {}
-    for k, v in incoming.items():
-        cur = existing.get(k)
-        if isinstance(cur, datetime) and isinstance(v, str) and v == cur.isoformat():
-            out[k] = cur
-        elif isinstance(cur, dict) and isinstance(v, dict):
-            out[k] = _keep_stored_types(cur, v)
-        else:
-            out[k] = v
-    return out
+_keep_stored_types = dm_svc.keep_stored_types  # kompatibel (dipindah ke service)
 
 
 @router.post("/import")
@@ -500,7 +488,7 @@ async def import_data(
                 f"{len(records)} baris) — berkas rusak atau diubah; tidak ada data yang diimpor.", field="file")
         checksum_verified = True
 
-    before = await db[collection].count_documents({})
+    before = await dm_svc.count(db, collection)
     if not records:
         await _audit_dm(current_user, "data_import", collection, {
             "collection": collection, "mode": mode, "imported": 0, "before_count": before,
@@ -508,27 +496,11 @@ async def import_data(
         return ok_envelope({"imported": 0, "collection": collection, "checksum_verified": checksum_verified})
 
     if mode == "replace":
-        await db[collection].delete_many({})  # SEC-11: keep indexes (drop() removed unique indexes)
-        await db[collection].insert_many(records)
-        count = len(records)
+        count = await dm_svc.replace_all(db, collection, records)  # SEC-11: keep indexes (delete_many, bukan drop)
     else:  # merge - upsert by id
-        from pymongo import UpdateOne
-        ids = [r["id"] for r in records if isinstance(r, dict) and "id" in r]
-        stored = {d["id"]: d async for d in db[collection].find({"id": {"$in": ids}})} if ids else {}
-        ops = []
-        for r in records:
-            if isinstance(r, dict):
-                filter_key = {"id": r["id"]} if "id" in r else {"_id": str(uuid.uuid4())}
-                body = _keep_stored_types(stored[r["id"]], r) if r.get("id") in stored else r
-                if body:
-                    ops.append(UpdateOne(filter_key, {"$set": body}, upsert=True))
-        if ops:
-            result = await db[collection].bulk_write(ops)
-            count = result.upserted_count + result.modified_count
-        else:
-            count = 0
+        count = await dm_svc.merge_by_id(db, collection, records)
 
-    after = await db[collection].count_documents({})
+    after = await dm_svc.count(db, collection)
     logger.info(f"data_import collection={collection} mode={mode} count={count} by={current_user.get('email')}")
     await _audit_dm(current_user, "data_import", collection, {
         "collection": collection, "mode": mode, "imported": count, "rows_in_file": len(records),
@@ -691,8 +663,7 @@ async def delete_data(
 
     results = {}
     for coll in deletable:
-        res = await db[coll].delete_many({})
-        results[coll] = res.deleted_count
+        results[coll] = await dm_svc.clear(db, coll)
 
     total_deleted = sum(results.values())
     logger.warning(f"data_delete categories={categories_to_delete} total={total_deleted} locked={len(locked)} "
@@ -713,7 +684,6 @@ async def preview_collection(
     current_user=Depends(require_role(["SUPER_ADMIN"]))
 ):
     """Preview first N records of a collection."""
-    docs = await db[collection].find({}).limit(limit).to_list(limit)
-    total = await db[collection].count_documents({})
+    docs, total = await dm_svc.preview(db, collection, limit)
     return ok_envelope({"records": [serialize_doc(d) for d in docs],
                      "total": total, "preview_count": len(docs)})

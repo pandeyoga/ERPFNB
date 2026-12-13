@@ -7,6 +7,7 @@ ditandai agar dilengkapi (mis. berat per butir). Food cost % = HPP / harga jual 
 """
 from __future__ import annotations
 
+import re
 import uuid
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
@@ -233,3 +234,107 @@ async def menu_engineering(brand_id: Optional[str] = None, *, start: Optional[st
     return {"periode": [start, end], "rows": rows,
             "ringkasan": {"menu": n, "rata2_margin_per_porsi": round(avg_margin, 0) if avg_margin is not None else None,
                           "batas_populer_pct": round(pop_cut * 100, 1), "per_kelas": dict(count)}}
+
+
+# ---------------- Master menu ERP (/api/menu/items) — P3 / G8: dipindah apa adanya dari routers/menu_master.py ----------------
+# Master menu per brand + alias nama per sumber (POS, GoFood, …) untuk mencocokkan baris penjualan hasil impor ke menu yang
+# sama walau namanya berbeda; item dari impor bertanda needs_review.
+BUCKETS = ("food", "beverage", "other")
+
+
+def norm_menu_name(s) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", str(s or "").lower()).strip()
+
+
+async def list_menu_items(*, brand_id: Optional[str], q: Optional[str], needs_review: Optional[bool],
+                          limit: int) -> list[dict]:
+    flt: dict = {"deleted_at": None}
+    if brand_id:
+        flt["brand_id"] = brand_id
+    if needs_review is not None:
+        flt["needs_review"] = needs_review
+    if q:
+        flt["$or"] = [{"name_norm": {"$regex": re.escape(norm_menu_name(q))}},
+                      {"aliases.name_norm": {"$regex": re.escape(norm_menu_name(q))}}]
+    return await get_db().menu_items.find(flt, {"_id": 0}).sort("name", 1).limit(limit).to_list(limit)
+
+
+async def create_menu_item(payload: dict, *, user: dict) -> dict:
+    """{brand_id, name, category?, bucket?: food|beverage|other, price?, aliases?: [nama lain]}"""
+    name = str(payload.get("name") or "").strip()
+    if not name or not payload.get("brand_id"):
+        raise ValidationError("brand_id dan name wajib diisi")
+    db = get_db()
+    if await db.menu_items.find_one({"brand_id": payload["brand_id"], "name_norm": norm_menu_name(name),
+                                     "deleted_at": None}):
+        raise ValidationError(f"Menu '{name}' sudah ada di brand ini")
+    bucket = payload.get("bucket") or "food"
+    if bucket not in BUCKETS:
+        raise ValidationError("bucket harus food / beverage / other")
+    doc = {"id": str(uuid.uuid4()), "brand_id": payload["brand_id"], "name": name, "name_norm": norm_menu_name(name),
+           "category": payload.get("category"), "bucket": bucket, "price": payload.get("price"), "active": True,
+           "aliases": [{"source": "manual", "name": a, "name_norm": norm_menu_name(a)}
+                       for a in payload.get("aliases") or [] if str(a).strip()],
+           "origin": "manual", "needs_review": False, "created_at": _now(), "created_by": user["id"], "deleted_at": None}
+    await db.menu_items.insert_one(doc)
+    doc.pop("_id", None)
+    await audit_log(user_id=user["id"], entity_type="menu_item", entity_id=doc["id"], action="create", after={"name": name})
+    return doc
+
+
+async def update_menu_item(item_id: str, payload: dict, *, user: dict) -> dict:
+    """{name?, category?, bucket?, price?, active?, needs_review?, add_aliases?: [..], remove_aliases?: [..]}"""
+    db = get_db()
+    cur = await db.menu_items.find_one({"id": item_id, "deleted_at": None}, {"_id": 0})
+    if not cur:
+        raise NotFoundError("Menu")
+    upd: dict = {"updated_at": _now(), "updated_by": user["id"]}
+    for k in ("category", "price", "active", "needs_review"):
+        if k in payload:
+            upd[k] = payload[k]
+    if "bucket" in payload:
+        if payload["bucket"] not in BUCKETS:
+            raise ValidationError("bucket harus food / beverage / other")
+        upd["bucket"] = payload["bucket"]
+    if payload.get("name"):
+        upd["name"], upd["name_norm"] = str(payload["name"]).strip(), norm_menu_name(payload["name"])
+    removed = {norm_menu_name(x) for x in payload.get("remove_aliases") or []}
+    aliases = [a for a in cur.get("aliases") or [] if a.get("name_norm") not in removed]
+    for a in payload.get("add_aliases") or []:
+        if norm_menu_name(a) and norm_menu_name(a) not in {x.get("name_norm") for x in aliases}:
+            aliases.append({"source": "manual", "name": str(a).strip(), "name_norm": norm_menu_name(a)})
+    upd["aliases"] = aliases
+    await db.menu_items.update_one({"id": item_id}, {"$set": upd})
+    await audit_log(user_id=user["id"], entity_type="menu_item", entity_id=item_id, action="update",
+                    before={k: cur.get(k) for k in upd if k in cur}, after=upd)
+    return {**cur, **upd}
+
+
+async def merge_menu_items(item_id: str, source_ids: list, *, user: dict) -> dict:
+    """Gabungkan menu duplikat ke item ini — nama & alias sumber jadi alias, baris penjualan dipindah."""
+    db = get_db()
+    target = await db.menu_items.find_one({"id": item_id, "deleted_at": None}, {"_id": 0})
+    if not target:
+        raise NotFoundError("Menu")
+    ids = [i for i in source_ids or [] if i != item_id]
+    aliases = list(target.get("aliases") or [])
+    seen = {a.get("name_norm") for a in aliases} | {target["name_norm"]}
+    merged = 0
+    async for src in db.menu_items.find({"id": {"$in": ids}, "deleted_at": None}, {"_id": 0}):
+        for a in [{"source": "gabung", "name": src["name"], "name_norm": src["name_norm"]}, *(src.get("aliases") or [])]:
+            if a.get("name_norm") not in seen:
+                aliases.append(a)
+                seen.add(a.get("name_norm"))
+        await db.sales_lines.update_many({"menu_item_id": src["id"]}, {"$set": {"menu_item_id": item_id}})
+        await db.menu_items.update_one({"id": src["id"]}, {"$set": {"deleted_at": _now(), "merged_into": item_id}})
+        merged += 1
+    await db.menu_items.update_one({"id": item_id}, {"$set": {"aliases": aliases, "updated_at": _now()}})
+    await audit_log(user_id=user["id"], entity_type="menu_item", entity_id=item_id, action="merge", after={"source_ids": ids})
+    return {"merged": merged, "aliases": len(aliases)}
+
+
+async def delete_menu_item(item_id: str, *, user: dict) -> None:
+    r = await get_db().menu_items.update_one({"id": item_id, "deleted_at": None}, {"$set": {"deleted_at": _now()}})
+    if not r.matched_count:
+        raise NotFoundError("Menu")
+    await audit_log(user_id=user["id"], entity_type="menu_item", entity_id=item_id, action="delete")
