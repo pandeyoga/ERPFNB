@@ -1,9 +1,10 @@
 """PR hook — check budget compliance before PR creation.
 
-P3/F6 (ADR-0012): anggaran dibaca dalam sen (`read_cents`) lalu dicerminkan ke rupiah; total PR & realisasi (data PR milik
-pengadaan) tetap rupiah, jadi perbandingan dan keluaran tidak berubah."""
-from core.money import cents_to_float, read_cents
-from services._outlet_budget._common import get_db, serialize, BUCKETS, _today
+P3/F6 (ADR-0012): anggaran dibaca dalam sen (`read_cents`) lalu dicerminkan ke rupiah.
+P3/F7a: total PR (`pr_estimate_sen`, dijumlah eksak lalu dibulatkan sekali), realisasi, sisa & kekurangan dihitung dan
+dibandingkan dalam integer sen; keluaran tetap rupiah."""
+from core.money import HALF_UP, cents_to_float, read_cents, to_cents
+from services._outlet_budget._common import get_db, serialize, BUCKETS, _today, pr_estimate_sen, pr_line_price
 from services._outlet_budget.actuals import compute_actuals
 from services._outlet_budget.lookup import find_active_budget
 
@@ -34,12 +35,10 @@ async def check_pr_against_budget(pr_payload: dict) -> dict:
                 "reason": "outlet_id missing"}
 
     db = get_db()
-    pr_total = 0.0
     lines = pr_payload.get("lines", []) or []
 
     # B9 fix: batch-lookup market_list_prices for all items missing unit_cost (was N+1)
-    no_cost_item_ids = list({ln["item_id"] for ln in lines
-                             if float(ln.get("unit_cost") or ln.get("est_cost") or 0) == 0 and ln.get("item_id")})
+    no_cost_item_ids = list({ln["item_id"] for ln in lines if pr_line_price(ln) == 0 and ln.get("item_id")})
     ml_price_map: dict[str, float] = {}
     if no_cost_item_ids:
         # Aggregate latest ref_price per item_id (most recent created_at)
@@ -49,15 +48,11 @@ async def check_pr_against_budget(pr_payload: dict) -> dict:
             {"$group": {"_id": "$item_id", "ref_price": {"$first": "$ref_price"}}},
         ]
         async for row in db.market_list_prices.aggregate(ml_pipeline):
-            ml_price_map[row["_id"]] = float(row.get("ref_price") or 0)
+            ml_price_map[row["_id"]] = float(row.get("ref_price") or 0)  # money-ok: harga acuan per satuan (tarif ADR-0004)
 
-    for ln in lines:
-        qty = float(ln.get("qty", 0) or 0)
-        unit_cost = float(ln.get("unit_cost") or ln.get("est_cost") or 0)  # SSOT-07
-        # Fallback: use pre-fetched map
-        if unit_cost == 0 and ln.get("item_id"):
-            unit_cost = ml_price_map.get(ln["item_id"], 0)
-        pr_total += qty * unit_cost
+    # SSOT-07: harga baris (unit_cost / est_cost), cadangan harga acuan market list; Σ eksak → sen sekali
+    pr_total_c = pr_estimate_sen(lines, fallback_price=lambda ln: ml_price_map.get(ln.get("item_id") or "", 0))
+    pr_total = cents_to_float(pr_total_c)
 
     # Use request_date to find the right active budget; fall back to today
     on_date = pr_payload.get("request_date") or _today().strftime("%Y-%m-%d")
@@ -82,11 +77,12 @@ async def check_pr_against_budget(pr_payload: dict) -> dict:
 
     if mode == "combined":
         # Single pool — total of all KDO+FDO+BDO actuals against combined_budget
-        pool_budget = cents_to_float(read_cents(budget, "combined_budget"))
-        pool_used = float(actuals.get("combined", actuals.get("total", 0)) or 0)
-        remaining = pool_budget - pool_used
+        pool_budget_c = read_cents(budget, "combined_budget")
+        pool_used_c = to_cents(actuals.get("combined", actuals.get("total", 0)) or 0, rounding=HALF_UP)
+        remaining_c = pool_budget_c - pool_used_c
+        remaining = cents_to_float(remaining_c)
 
-        if pool_budget <= 0:
+        if pool_budget_c <= 0:
             return {
                 "ok": False, "block": True, "applicable": True,
                 "bucket": source, "effective_bucket": "combined", "mode": "combined",
@@ -99,14 +95,14 @@ async def check_pr_against_budget(pr_payload: dict) -> dict:
                     "Hubungi Executive untuk set budget."
                 ),
             }
-        if pr_total > remaining:
+        if pr_total_c > remaining_c:
             return {
                 "ok": False, "block": True, "applicable": True,
                 "bucket": source, "effective_bucket": "combined", "mode": "combined",
-                "pr_total": round(pr_total, 2),
+                "pr_total": pr_total,
                 "budget": serialize(budget), "actuals": actuals,
-                "remaining": round(remaining, 2),
-                "shortfall": round(pr_total - remaining, 2),
+                "remaining": remaining,
+                "shortfall": cents_to_float(pr_total_c - remaining_c),
                 "budget_id": budget["id"], "period_type": period_type,
                 "reason": "OVER_BUDGET",
                 "message": (
@@ -117,18 +113,19 @@ async def check_pr_against_budget(pr_payload: dict) -> dict:
         return {
             "ok": True, "block": False, "applicable": True,
             "bucket": source, "effective_bucket": "combined", "mode": "combined",
-            "pr_total": round(pr_total, 2),
+            "pr_total": pr_total,
             "budget": serialize(budget), "actuals": actuals,
-            "remaining": round(remaining, 2),
+            "remaining": remaining,
             "budget_id": budget["id"], "period_type": period_type,
         }
 
     # per_bucket (default) — check the specific source bucket
-    bucket_budget = cents_to_float(read_cents(budget, f"{source}_budget"))
-    bucket_used = float(actuals.get(source, 0) or 0)
-    remaining = bucket_budget - bucket_used
+    bucket_budget_c = read_cents(budget, f"{source}_budget")
+    bucket_used_c = to_cents(actuals.get(source, 0) or 0, rounding=HALF_UP)
+    remaining_c = bucket_budget_c - bucket_used_c
+    remaining = cents_to_float(remaining_c)
 
-    if bucket_budget <= 0:
+    if bucket_budget_c <= 0:
         return {
             "ok": False, "block": True, "applicable": True,
             "bucket": source, "effective_bucket": source, "mode": "per_bucket",
@@ -139,14 +136,14 @@ async def check_pr_against_budget(pr_payload: dict) -> dict:
             "message": f"Budget {source.upper()} untuk periode ini = 0. Hubungi Executive untuk set budget.",
         }
 
-    if pr_total > remaining:
+    if pr_total_c > remaining_c:
         return {
             "ok": False, "block": True, "applicable": True,
             "bucket": source, "effective_bucket": source, "mode": "per_bucket",
-            "pr_total": round(pr_total, 2),
+            "pr_total": pr_total,
             "budget": serialize(budget), "actuals": actuals,
-            "remaining": round(remaining, 2),
-            "shortfall": round(pr_total - remaining, 2),
+            "remaining": remaining,
+            "shortfall": cents_to_float(pr_total_c - remaining_c),
             "budget_id": budget["id"], "period_type": period_type,
             "reason": "OVER_BUDGET",
             "message": (
@@ -158,8 +155,8 @@ async def check_pr_against_budget(pr_payload: dict) -> dict:
     return {
         "ok": True, "block": False, "applicable": True,
         "bucket": source, "effective_bucket": source, "mode": "per_bucket",
-        "pr_total": round(pr_total, 2),
+        "pr_total": pr_total,
         "budget": serialize(budget), "actuals": actuals,
-        "remaining": round(remaining, 2),
+        "remaining": remaining,
         "budget_id": budget["id"], "period_type": period_type,
     }

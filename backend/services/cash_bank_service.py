@@ -68,7 +68,9 @@ async def approval_threshold() -> float:
 
 
 async def required_perm(amount: float) -> str:
-    return APPROVE_HIGH if float(amount) > await approval_threshold() else APPROVE
+    """Izin penyetuju menurut nominal vs ambang (setelan rupiah) — dibandingkan dalam sen (ADR-0012)."""
+    threshold = to_cents(await approval_threshold(), rounding=HALF_UP)
+    return APPROVE_HIGH if to_cents(amount, rounding=HALF_UP) > threshold else APPROVE
 
 
 async def _assert_can_approve(user: dict, amount: float) -> None:
@@ -108,13 +110,13 @@ async def gl_balances(coa_ids: list[str]) -> dict[str, float]:
     """Saldo buku (Dr − Cr) per akun dari jurnal terposting."""
     if not coa_ids:
         return {}
-    out = {c: 0.0 for c in coa_ids}
+    out = {c: 0 for c in coa_ids}   # integer sen (ADR-0012)
     async for je in get_db().journal_entries.find(
             {"status": "posted", "deleted_at": None, "lines.coa_id": {"$in": coa_ids}}, {"_id": 0, "lines": 1}):
         for ln in je.get("lines") or []:
             if ln.get("coa_id") in out:
-                out[ln["coa_id"]] += float(ln.get("dr") or 0) - float(ln.get("cr") or 0)
-    return {k: round(v, 2) for k, v in out.items()}
+                out[ln["coa_id"]] += read_cents(ln, "dr") - read_cents(ln, "cr")
+    return {k: cents_to_float(v) for k, v in out.items()}
 
 
 async def list_accounts(*, include_inactive: bool = False, outlet_ids: Optional[list[str]] = None) -> list[dict]:

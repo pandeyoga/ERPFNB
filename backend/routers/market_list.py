@@ -147,6 +147,7 @@ async def bulk_approve_pending_items(
             result = await market_list_service.approve_pending_item(
                 item_id=item_id,
                 category_id=approval.get("category_id"),
+                # money-ok: harga acuan per satuan (ADR-0004), bukan nominal
                 ref_price=float(approval.get("ref_price", 0) or 0) or None,
                 user=user,
             )

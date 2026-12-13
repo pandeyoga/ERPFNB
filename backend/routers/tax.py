@@ -78,6 +78,7 @@ async def calculate_preview(body: TaxCalculateIn, user: dict = Depends(current_u
         date: 'YYYY-MM-DD' (for ppn) }
     """
     tax_type = body.tax_type
+    # money-ok: kalkulator pajak, golden F5
     gross = float(body.gross_amount or 0)
 
     if tax_type == "ppn":
@@ -86,6 +87,7 @@ async def calculate_preview(body: TaxCalculateIn, user: dict = Depends(current_u
         # P1-2 (L-03 / A3-02 "dua mesin"): pratinjau memakai mesin TER yang sama dengan payroll
         from core.exceptions import ValidationError
         from services._pph21 import engine as pph21_engine
+        # money-ok: kalkulator pajak, golden F5
         monthly = float(body.monthly_gross or gross)
         try:
             result = pph21_engine.preview(monthly, body.ptkp_status or "TK/0")

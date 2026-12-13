@@ -105,6 +105,7 @@ async def generate_stock_balance_excel(
         item_code = item.get("code", "")
         category_name = category_map.get(item.get("category_id"), "")
         outlet_name = outlet_map.get(outlet_id, outlet_id or "")
+        # money-ok: harga rata-rata per satuan (ADR-0004), bukan nominal
         unit_cost = float(bal["avg_cost"] or 0)
         total_value = float(bal["value"]) if qty > 0 else 0.0  # stok minus tidak bernilai (sama dengan valuasi)
         

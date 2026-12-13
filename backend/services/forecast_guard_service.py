@@ -24,8 +24,10 @@ from core.clock import period_now as _biz_period, today_str as _biz_today  # SSO
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
-from core.db import get_db
+from core.db import get_db, serialize
 from core.exceptions import ValidationError
+from core.money import HALF_UP, MoneyError, cents_to_float, dual, read_cents, to_cents
+from services._money.spec import mark
 from services import forecasting_service
 
 
@@ -74,7 +76,7 @@ async def _mtd_expense(
         "deleted_at": None, "status": "posted",
         "entry_date": {"$gte": start, "$lte": cap},
     }
-    total = 0.0
+    total = 0   # ADR-0012: Σ (Dr − Cr) dalam integer sen
     async for je in db.journal_entries.find(je_match):
         for ln in je.get("lines", []):
             if ln.get("coa_id") not in exp_ids:
@@ -83,8 +85,8 @@ async def _mtd_expense(
                 continue
             if brand_id and ln.get("dim_brand") != brand_id:
                 continue
-            total += float(ln.get("dr", 0) or 0) - float(ln.get("cr", 0) or 0)
-    return round(total, 2)
+            total += read_cents(ln, "dr") - read_cents(ln, "cr")
+    return cents_to_float(total)
 
 
 async def _mtd_revenue(
@@ -103,10 +105,10 @@ async def _mtd_revenue(
         match["outlet_id"] = outlet_id
     if brand_id:
         match["brand_id"] = brand_id
-    total = 0.0
+    total = 0   # ADR-0012: Σ grand_total dalam integer sen
     async for d in db.daily_sales.find(match):
-        total += float(d.get("grand_total", 0) or 0)
-    return round(total, 2)
+        total += read_cents(d, "grand_total")
+    return cents_to_float(total)
 
 
 async def _forecast_for_period(
@@ -212,10 +214,11 @@ async def check_expense(
     if amount is None:
         raise ValidationError("amount wajib")
     try:
-        amount = float(amount)
-    except Exception as e:
+        amount_sen = to_cents(amount, rounding=HALF_UP)   # ADR-0012: nominal dibulatkan ke sen sekali di batas
+    except (MoneyError, TypeError, ValueError) as e:
         raise ValidationError("amount harus angka") from e
-    if amount < 0:
+    amount = cents_to_float(amount_sen)
+    if amount_sen < 0:
         raise ValidationError("amount harus ≥ 0")
     if kind not in ("expense", "revenue"):
         raise ValidationError("kind harus 'expense' atau 'revenue'")
@@ -237,7 +240,7 @@ async def check_expense(
 
     # If amount alone is huge but forecast is for the full month,
     # we compare projected total (mtd + amount) vs forecast.
-    projected = round(mtd + amount, 2)
+    projected = cents_to_float(to_cents(mtd) + amount_sen)   # mtd = cents_to_float(sen) → tepat 2 desimal
     severity, deviation_pct = _classify(projected, forecast_value, ci_band)
 
     # Build human-readable message
@@ -292,13 +295,12 @@ async def log_verdict(
         "source_doc_no": source_doc_no,
         "severity": verdict.get("severity"),
         "deviation_pct": verdict.get("deviation_pct"),
-        "amount": verdict.get("amount"),
+        # ADR-0012 F7b: nominal log dibaca ulang (Σ widget) → tulis-ganda sen + tanda versi
+        **_money_fields(verdict),
         "kind": verdict.get("kind"),
         "period": verdict.get("period"),
         "outlet_id": verdict.get("outlet_id"),
         "brand_id": verdict.get("brand_id"),
-        "mtd_amount": verdict.get("mtd_amount"),
-        "projected": verdict.get("projected"),
         "forecast_value": verdict.get("forecast_value"),
         "ci_band": verdict.get("ci_band"),
         "method": verdict.get("method"),
@@ -315,8 +317,7 @@ async def log_verdict(
         await db.forecast_guard_logs.update_one(
             {"id": existing["id"]}, {"$set": payload},
         )
-        merged = {**existing, **payload}
-        return {k: v for k, v in merged.items() if k != "_id"}
+        return serialize({**existing, **payload})   # *_sen/_money_v internal (ADR-0012)
 
     import uuid as _uuid
     doc = {
@@ -327,7 +328,22 @@ async def log_verdict(
         "deleted_at": None,
     }
     await db.forecast_guard_logs.insert_one(doc)
-    return {k: v for k, v in doc.items() if k != "_id"}
+    return serialize(doc)
+
+
+def _money_fields(verdict: dict) -> dict:
+    """Nominal verdict (rupiah 2 desimal dari `check_expense`) → `dual` sen; kosong tetap None (tanpa `_sen`)."""
+    out: dict = {**mark("forecast_guard_logs")}
+    for f in ("amount", "mtd_amount", "projected"):
+        v = verdict.get(f)
+        if v is None or v == "":
+            out[f] = None
+            continue
+        try:
+            out.update(dual(f, to_cents(v, rounding=HALF_UP)))
+        except (MoneyError, TypeError, ValueError) as e:
+            raise ValidationError(f"{f} harus angka") from e
+    return out
 
 
 async def get_verdict_for_source(source_type: str, source_id: str) -> Optional[dict[str, Any]]:
@@ -338,7 +354,7 @@ async def get_verdict_for_source(source_type: str, source_id: str) -> Optional[d
     })
     if not d:
         return None
-    return {k: v for k, v in d.items() if k != "_id"}
+    return serialize(d)
 
 
 async def list_logs(
@@ -360,7 +376,7 @@ async def list_logs(
     if outlet_ids is not None:
         match = {"$and": [match, {"outlet_id": {"$in": list(outlet_ids)}}]}
     items = await db.forecast_guard_logs.find(match).sort([("created_at", -1)]).to_list(limit)
-    return [{k: v for k, v in d.items() if k != "_id"} for d in items]
+    return serialize(items)
 
 
 async def activity_summary(
@@ -380,7 +396,7 @@ async def activity_summary(
     by_outlet: dict[str, dict[str, Any]] = {}
     severe_count = 0
     mild_count = 0
-    total_amount_at_risk = 0.0
+    total_at_risk_sen = 0   # ADR-0012: Σ nominal berisiko dalam integer sen
     recent: list[dict[str, Any]] = []
 
     q: dict[str, Any] = {"deleted_at": None, "created_at": {"$gte": cutoff}}
@@ -392,8 +408,9 @@ async def activity_summary(
             severe_count += 1
         elif sev == "mild":
             mild_count += 1
-        amt = float(d.get("amount", 0) or 0)
-        total_amount_at_risk += amt
+        amt_sen = read_cents(d, "amount")
+        amt = cents_to_float(amt_sen)
+        total_at_risk_sen += amt_sen
         oid = d.get("outlet_id") or "_none"
         ot_label = outlets_map.get(d.get("outlet_id") or "", {}).get("name") if oid != "_none" else "Konsolidasi"
         ot_code = outlets_map.get(d.get("outlet_id") or "", {}).get("code") if oid != "_none" else ""
@@ -402,12 +419,12 @@ async def activity_summary(
                 "outlet_id": d.get("outlet_id"),
                 "outlet_name": ot_label or "—",
                 "outlet_code": ot_code or "",
-                "count": 0, "severe": 0, "mild": 0, "total_amount": 0.0,
+                "count": 0, "severe": 0, "mild": 0, "total_amount": 0.0, "_total_sen": 0,
                 "max_deviation_pct": 0.0,
             }
         b = by_outlet[oid]
         b["count"] += 1
-        b["total_amount"] += amt
+        b["_total_sen"] += amt_sen
         if sev == "severe":
             b["severe"] += 1
         elif sev == "mild":
@@ -436,7 +453,7 @@ async def activity_summary(
 
     # Round totals
     for b in by_outlet.values():
-        b["total_amount"] = round(b["total_amount"], 2)
+        b["total_amount"] = cents_to_float(b.pop("_total_sen"))
         b["max_deviation_pct"] = round(b["max_deviation_pct"], 2)
 
     by_outlet_list = sorted(by_outlet.values(), key=lambda x: x["count"], reverse=True)
@@ -446,7 +463,7 @@ async def activity_summary(
         "total": severe_count + mild_count,
         "severe_count": severe_count,
         "mild_count": mild_count,
-        "total_amount_at_risk": round(total_amount_at_risk, 2),
+        "total_amount_at_risk": cents_to_float(total_at_risk_sen),
         "by_outlet": by_outlet_list,
         "recent": recent,
     }

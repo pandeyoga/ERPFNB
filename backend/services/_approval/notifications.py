@@ -104,7 +104,7 @@ async def notify_pending_approvers(entity_type: str, entity: dict, *, state: dic
     title = f"Approval needed: {_doc_descriptor(entity_type, entity)}"
     body_parts = [step.get("label") or f"Step {step_idx + 1}"]
     if state.get("amount"):
-        body_parts.append(f"Rp {float(state['amount']):,.0f}".replace(",", "."))
+        body_parts.append(f"Rp {state['amount']:,.0f}".replace(",", "."))  # rupiah cermin sen dari evaluate
     if triggered_by and triggered_by.get("full_name"):
         body_parts.append(f"oleh {triggered_by['full_name']}")
     body = " · ".join(body_parts)

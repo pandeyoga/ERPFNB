@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from core.db import get_db, serialize
+from core.money import cents_to_float, read_cents
 from services.excel_export_service import (
     add_report_header,
     autosize_columns,
@@ -157,10 +158,11 @@ async def generate_payroll_xlsx(*, period: Optional[str] = None, limit: int = 50
     data_start = row
     number_cols = [4, 5, 6, 7, 8, 9]
 
-    total_gross, total_nett, total_emp = 0.0, 0.0, 0
+    # ADR-0012: nominal dijumlah dalam integer sen; sel Excel numerik = cents_to_float (rupiah tepat, format mata uang tetap)
+    total_gross, total_nett, total_emp = 0, 0, 0
     for i, d in enumerate(docs, 1):
-        gross = float(d.get("total_gross", 0) or 0)
-        nett = float(d.get("total_take_home", 0) or 0)
+        gross = read_cents(d, "total_gross")
+        nett = read_cents(d, "total_take_home")
         emp = len(d.get("employees") or [])
         total_gross += gross
         total_nett += nett
@@ -170,16 +172,17 @@ async def generate_payroll_xlsx(*, period: Optional[str] = None, limit: int = 50
             d.get("period", ""),
             outlet_map.get(d.get("outlet_id", ""), d.get("outlet_id", "")),
             emp,
-            gross,
-            float(d.get("total_bpjs_employer", 0) or 0),
-            float(d.get("total_bpjs_employee", 0) or 0),
-            float(d.get("total_pph21", 0) or 0),
-            nett,
+            cents_to_float(gross),
+            cents_to_float(read_cents(d, "total_bpjs_employer")),
+            cents_to_float(read_cents(d, "total_bpjs_employee")),
+            cents_to_float(read_cents(d, "total_pph21")),
+            cents_to_float(nett),
             d.get("status", ""),
         ], row, number_cols=number_cols)
         row += 1
 
-    write_total_row(ws, ["TOTAL", "", "", total_emp, total_gross, "", "", "", total_nett, ""], row, number_cols=number_cols)
+    write_total_row(ws, ["TOTAL", "", "", total_emp, cents_to_float(total_gross), "", "", "", cents_to_float(total_nett), ""],
+                    row, number_cols=number_cols)
     for col in number_cols:
         apply_currency_format(ws, col, data_start, row)
     freeze_header_row(ws, header_row=data_start - 1)
@@ -295,9 +298,9 @@ async def generate_ar_writeoff_xlsx(
     data_start = row
     number_cols = [1, 6]
 
-    total = 0.0
+    total = 0  # sen
     for i, d in enumerate(docs, 1):
-        amt = float(d.get("total_amount", 0) or d.get("amount", 0) or 0)
+        amt = read_cents(d, "total_amount") or read_cents(d, "amount")
         total += amt
         write_data_row(ws, [
             i,
@@ -305,13 +308,13 @@ async def generate_ar_writeoff_xlsx(
             format_date(d.get("invoice_date")),
             format_date(d.get("write_off_date")),
             customer_map.get(d.get("customer_id", ""), d.get("customer_id", "")),
-            amt,
+            cents_to_float(amt),
             (d.get("write_off_reason") or "")[:100],
             d.get("write_off_je_id", ""),
         ], row, number_cols=number_cols)
         row += 1
 
-    write_total_row(ws, [f"Total: {len(docs)} invoice", "", "", "", "", total, "", ""], row, number_cols=number_cols)
+    write_total_row(ws, [f"Total: {len(docs)} invoice", "", "", "", "", cents_to_float(total), "", ""], row, number_cols=number_cols)
     apply_currency_format(ws, 6, data_start, row)
     freeze_header_row(ws, header_row=data_start - 1)
     autosize_columns(ws)

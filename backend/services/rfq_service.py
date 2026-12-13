@@ -38,6 +38,7 @@ async def create_rfq(data: dict, user: dict) -> dict:
             "qty": float(it.get("qty", 1)),
             "uom": it.get("uom", "pcs"),
             "description": it.get("description", ""),
+            # money-ok: harga satuan penawaran (ADR-0004), bukan nominal
             "est_unit_price": float(it.get("est_unit_price") or 0),
         })
 
@@ -169,6 +170,7 @@ async def upsert_quote(rfq_id: str, vendor_id: str, quote_data: dict) -> Optiona
         lines.append({
             "item_id": ln.get("item_id"),
             "item_name": ln.get("item_name", ""),
+            # money-ok: harga satuan penawaran (ADR-0004), bukan nominal
             "unit_price": float(ln.get("unit_price") or 0),
             "moq": float(ln.get("moq") or 1),
             "lead_time_days": int(ln.get("lead_time_days") or 3),

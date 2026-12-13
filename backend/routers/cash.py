@@ -80,7 +80,7 @@ async def update_balance(
     await _account(account_id, user)
     return ok_envelope(await cash_position_service.update_balance(
         account_id,
-        balance=float(payload["balance"]),
+        balance=payload["balance"],   # Money → sen di service (to_cents HALF_UP)
         user=user,
         source=payload.get("source", "manual"),
         notes=payload.get("notes"),

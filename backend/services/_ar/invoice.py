@@ -9,7 +9,7 @@ from typing import Optional
 
 from core.db import get_db, serialize
 from core.enums import ArStatus  # L-40 (E-64)
-from core.money import HALF_UP, MoneyError, dual, read_cents, sum_cents, to_cents
+from core.money import HALF_UP, MoneyError, cents_to_float, dual, read_cents, sum_cents, to_cents
 from models.ar import make_ar_invoice
 from models.money_in import MONEY_MAX, QTY_MAX
 from services._ar.journal import _post_ar_je
@@ -49,16 +49,21 @@ def _raw_lines(stored: list) -> list:
     """Baris tersimpan → bentuk masukan (`include_ppn` dari tarif/ PPN baris) untuk dihitung ulang."""
     return [{"description": ln.get("description", ""), "qty": ln.get("qty", 1), "unit_price": ln.get("unit_price", 0),
              "discount": ln.get("discount", 0), "goods_or_service": ln.get("goods_or_service"),
-             "include_ppn": bool(ln.get("include_ppn", float(ln.get("ppn_rate") or 0) > 0 or float(ln.get("ppn") or 0) > 0))}
+             "include_ppn": bool(ln.get("include_ppn", float(ln.get("ppn_rate") or 0) > 0 or read_cents(ln, "ppn") > 0))}
             for ln in stored]
 
 
-def _line_sen(qty: float, unit_price: float, discount) -> tuple[int, int, int]:
-    """(bruto, diskon, DPP) baris dalam sen — qty × harga dihitung desimal persis lalu HALF_UP (bukan float)."""
+def _line_sen(qty: float, unit_price: float, disc: int) -> tuple[int, int, int]:
+    """(bruto, diskon, DPP) baris dalam sen — qty × harga dihitung desimal persis lalu HALF_UP (bukan float);
+    `disc` = diskon baris dalam integer sen."""
     from decimal import Decimal
     gross = to_cents(Decimal(repr(qty)) * Decimal(repr(unit_price)), rounding=HALF_UP)
-    disc = to_cents(discount or 0, rounding=HALF_UP)
     return gross, disc, gross - disc
+
+
+def _rp(d) -> float:
+    """Nilai PPN/DPP dokumen (Decimal rupiah penuh dari `compute_ppn_document`) → rupiah lewat sen (tepat)."""
+    return cents_to_float(to_cents(d))
 
 
 async def _price_lines(raw_lines: list, invoice_date: str) -> tuple[list, int, int, Optional[dict]]:
@@ -70,8 +75,8 @@ async def _price_lines(raw_lines: list, invoice_date: str) -> tuple[list, int, i
     for i, ln in enumerate(raw_lines):
         try:
             qty = float(ln.get("qty", 1))
-            unit_price = float(ln.get("unit_price", 0))
-            discount = float(ln.get("discount", 0) or 0)
+            unit_price = float(ln.get("unit_price", 0))  # money-ok: harga satuan (tarif ADR-0004); qty × harga eksak di _line_sen
+            disc_sen = to_cents(ln.get("discount", 0) or 0, rounding=HALF_UP)   # MoneyError ⊂ ValueError
         except (TypeError, ValueError, AttributeError):
             raise ValidationError("qty/unit_price/discount harus angka", field="lines")
         # L-39 / R4-24 (E-63): qty 0/negatif dulu diterima — invoice bernilai minus = credit note terselubung tanpa
@@ -82,7 +87,7 @@ async def _price_lines(raw_lines: list, invoice_date: str) -> tuple[list, int, i
         if not (math.isfinite(unit_price) and 0 <= unit_price <= MONEY_MAX):
             raise ValidationError(f"Baris {i + 1}: harga satuan harus angka ≥ 0", field=f"lines.{i}.unit_price")
         try:
-            _gross, disc, dpp = _line_sen(qty, unit_price, discount) if math.isfinite(discount) else (0, 0, -1)
+            _gross, disc, dpp = _line_sen(qty, unit_price, disc_sen)
         except MoneyError:
             _gross, disc, dpp = 0, 0, -1
         if not (0 <= disc and dpp >= 0):
@@ -108,11 +113,11 @@ async def _price_lines(raw_lines: list, invoice_date: str) -> tuple[list, int, i
         raise ValidationError(str(e), field="lines")
     for i, c in zip(ppn_idx, calc["lines"]):
         lines[i].update({"ppn_rate": float(terms["rate"]), "dpp_method": terms["dpp_method"],
-                         "dpp_faktur": float(c["dpp"]), "dpp_nilai_lain": float(c["dpp_nilai_lain"]),
+                         "dpp_faktur": _rp(c["dpp"]), "dpp_nilai_lain": _rp(c["dpp_nilai_lain"]),
                          **dual("ppn", to_cents(c["ppn"], rounding=HALF_UP))})
     ppn_terms = {"rate": float(terms["rate"]), "dpp_method": terms["dpp_method"],
-                 "kode_transaksi": terms["kode_transaksi"], "dpp": float(calc["dpp"]),
-                 "dpp_nilai_lain": float(calc["dpp_nilai_lain"]), "ppn": float(calc["ppn"]),
+                 "kode_transaksi": terms["kode_transaksi"], "dpp": _rp(calc["dpp"]),
+                 "dpp_nilai_lain": _rp(calc["dpp_nilai_lain"]), "ppn": _rp(calc["ppn"]),
                  "profile_configured": bool(profile)}
     return lines, subtotal, to_cents(calc["ppn"], rounding=HALF_UP), ppn_terms
 
@@ -142,7 +147,8 @@ async def list_ppn_invoices(period: str) -> list[dict]:
     """Invoice AR terbit (bukan draft/batal) ber-PPN pada masa pajak — dipakai e-Faktur (cek dokumen faktur hilang)."""
     q = {"deleted_at": None, "period": period, "status": {"$nin": list(ArStatus.NOT_IN_SUBLEDGER)},
          "tax_amount_sen": {"$gt": 0}}
-    proj = {"_id": 0, "id": 1, "invoice_no": 1, "invoice_date": 1, "tax_amount": 1, "status": 1, "ppn_terms": 1}
+    proj = {"_id": 0, "id": 1, "invoice_no": 1, "invoice_date": 1, "tax_amount": 1, "tax_amount_sen": 1, "status": 1,
+            "ppn_terms": 1}
     return await get_db().ar_invoices.find(q, proj).to_list(5000)
 
 
@@ -369,7 +375,7 @@ async def mark_sent(invoice_id: str, *, user_id: str, user: Optional[dict] = Non
                        done_fields={"sent_at": now},
                        message="Invoice sedang/sudah diterbitkan pengguna lain — muat ulang halaman") as doc:
         faktur = None
-        if float(doc.get("tax_amount") or 0) > 0:
+        if read_cents(doc, "tax_amount") > 0:
             doc = await _reprice_legacy_draft(doc)
             # P1-1 (L-14): PKP → identitas pembeli divalidasi SEBELUM jurnal; Faktur Pajak dibuat sekali per invoice
             from services import efaktur_service

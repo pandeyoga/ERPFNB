@@ -146,6 +146,15 @@ MONEY_SPEC: dict[str, CollSpec] = {
     "opname_sessions": CollSpec(version=1, scalars=("total_variance_value", "variance_gain_value",
                                                     "variance_loss_value"),
                                 arrays={"lines": ("variance_value",)}, zero_default=("lines.variance_value",)),
+    # F7b — turunan AI/analisis: hanya log yang nominalnya DIBACA ULANG sebagai angka (forecast guard: Σ nominal berisiko
+    # di widget eksekutif). `forecast_value`/`ci_band`/`deviation_pct` = estimasi/statistik → tetap desimal. Tetap rupiah
+    # (rencana §6 F7): digest_logs (arsip kirim, tidak dibaca ulang), recon_analyses (salinan baris mutasi bank rupiah —
+    # dibaca ulang lewat to_cents), pricelist_analyses (harga satuan), anomaly_events (salinan tampilan temuan),
+    # system_configs (konfigurasi).
+    "forecast_guard_logs": CollSpec(version=1, scalars=("amount", "mtd_amount", "projected")),
+    # F7a — turunan keuangan yang dibaca ulang sebagai angka (riwayat saldo rekening kas, delta antar-snapshot).
+    # Snapshot pertama rekening tanpa delta = 0.
+    "cash_balance_snapshots": CollSpec(version=1, scalars=("balance", "delta"), zero_default=("delta",)),
 }
 
 

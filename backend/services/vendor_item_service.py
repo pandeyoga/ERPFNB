@@ -66,6 +66,7 @@ async def upsert_vendor_item(
     except DuplicateKeyError:  # dibuat bersamaan oleh proses lain — index unik menjamin satu baris; pakai baris itu
         existing = await db.vendor_items.find_one(key)
     row = existing or await db.vendor_items.find_one(key)
+    # money-ok: harga satuan katalog vendor (ADR-0004), bukan nominal
     old_price = float((existing or {}).get("current_price") or 0.0)
 
     updates: dict = {"updated_at": _now()}
@@ -143,6 +144,7 @@ async def revert_po(po_doc: dict, *, user_id: str = "system") -> dict:
         updates: dict = {"updated_at": _now()}
         if row.get("price_source") == "po" and row.get("price_source_doc_id") == po_id:
             prev = await db.vendor_item_price_history.find_one(live, sort=[("effective_date", -1), ("created_at", -1)])
+            # money-ok: harga satuan katalog vendor (ADR-0004), bukan nominal
             updates.update(current_price=float(first["old_price"]) if first else float(row.get("current_price") or 0),
                            price_source=(prev or {}).get("source"), price_source_doc_id=(prev or {}).get("source_doc_id"),
                            price_source_doc_no=(prev or {}).get("source_doc_no"))
@@ -177,6 +179,7 @@ async def upsert_from_po(po_doc: dict, *, user_id: str = "system") -> None:
         if not item_id:
             continue
         unit = ln.get("unit", "pcs")
+        # money-ok: harga satuan katalog vendor (ADR-0004), bukan nominal
         unit_cost = float(ln.get("unit_cost", 0) or 0)
         qty = float(ln.get("qty", 0) or 0)
         try:
@@ -209,6 +212,7 @@ async def upsert_from_gr(gr_doc: dict, *, user_id: str = "system") -> None:
         if not item_id:
             continue
         unit = ln.get("unit", "pcs")
+        # money-ok: harga satuan katalog vendor (ADR-0004), bukan nominal
         unit_cost = float(ln.get("unit_cost", 0) or 0)
         qty_received = float(ln.get("qty_received", 0) or 0)
         if qty_received <= 0:
@@ -320,6 +324,7 @@ async def get_item_vendors(
         enriched["vendor_phone"] = vendor.get("phone", "")
         enriched["ref_price"] = ref_price_val
         if ref_price_val and d.get("current_price"):
+            # money-ok: persentase deviasi harga (rasio), bukan nominal
             enriched["deviation_pct"] = round(((d["current_price"] - ref_price_val) / ref_price_val) * 100, 2)
         else:
             enriched["deviation_pct"] = None

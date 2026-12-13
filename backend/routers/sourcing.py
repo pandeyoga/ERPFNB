@@ -78,6 +78,7 @@ async def worksheet(period_type: str = Query(...), on: Optional[str] = None, reg
 async def set_benchmark(body: BenchmarkIn, user: dict = Depends(require_perm("procurement.market_list.manage"))):
     payload = body.to_payload()
     return ok_envelope(await svc.set_benchmark(
+        # money-ok: harga acuan per satuan (ADR-0004), bukan nominal
         item_id=payload.get("item_id"), unit=payload.get("unit"), price=float(payload.get("price") or 0),
         region_id=payload.get("region_id") or None, period_type=payload.get("period_type"), on=payload.get("on"),
         period_id=payload.get("period_id"), source=payload.get("source") or "manual",

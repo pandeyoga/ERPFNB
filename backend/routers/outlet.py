@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 from core.db import get_db
 from core.exceptions import ok_envelope
+from core.money import HALF_UP, MoneyError, cents_to_float, to_cents
 from core.security import current_user, require_any_perm, require_perm
 from models.money_in import BodyIn, Id, Short
 from services import voucher_service
@@ -323,7 +324,9 @@ async def today_claimed_vouchers(
 # CASHIER LOYALTY POINTS ENTRY  (Sprint Loyalty-Cashier)
 # ─────────────────────────────────────────────────────────────
 
-_CASHIER_MAX_AMOUNT = float(__import__("os").environ.get("LOYALTY_CASHIER_MAX_AMOUNT", "50000000"))
+# Batas nominal per input kasir, dibandingkan dalam integer sen (ADR-0012).
+_CASHIER_MAX_AMOUNT_SEN = to_cents(__import__("os").environ.get("LOYALTY_CASHIER_MAX_AMOUNT", "50000000"),
+                                   rounding=HALF_UP)
 
 
 class CashierAddPointsRequest(BaseModel):
@@ -365,18 +368,22 @@ async def cashier_add_loyalty_points(
     import logging as _log
 
     phone = payload.phone.strip()
-    amount = float(payload.amount_idr or 0)
+    try:
+        amount_sen = to_cents(payload.amount_idr or 0, rounding=HALF_UP)
+    except MoneyError:
+        raise HTTPException(status_code=400, detail="Nominal transaksi tidak valid")
+    amount = cents_to_float(amount_sen)
 
     if not phone:
         raise HTTPException(status_code=400, detail="Nomor HP wajib diisi")
-    if amount <= 0:
+    if amount_sen <= 0:
         raise HTTPException(status_code=400, detail="Nominal transaksi harus > 0")
     # SEC-01: bound to a unique receipt/order ref (idempotent) and capped
     order_ref = (payload.order_ref or "").strip()
     if not order_ref:
         raise HTTPException(status_code=400, detail="order_ref (nomor struk) wajib diisi")
-    if amount > _CASHIER_MAX_AMOUNT:
-        raise HTTPException(status_code=400, detail=f"Nominal melebihi batas Rp {_CASHIER_MAX_AMOUNT:,.0f}")
+    if amount_sen > _CASHIER_MAX_AMOUNT_SEN:
+        raise HTTPException(status_code=400, detail=f"Nominal melebihi batas Rp {cents_to_float(_CASHIER_MAX_AMOUNT_SEN):,.0f}")
     # DUP-09/POS-04: a receipt number is unique per OUTLET (two outlets may both print "TRX-001")
     from core.security import enforce_outlet_scope, scoped_outlet_ids
     scope = scoped_outlet_ids(user)

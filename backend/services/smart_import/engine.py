@@ -11,6 +11,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional
 
 from core.exceptions import ValidationError
+from core.money import HALF_UP, cents_to_float, sum_cents, to_cents
 
 from . import mapping as mp
 from .parsing import (clean_text, dc_sign, infer_date_order, infer_decimal, is_blank, parse_date, parse_datetime,
@@ -253,6 +254,7 @@ def _extract_sales(prof, tbl, fields, wide, order, yh, decimal, opts) -> dict:
                 gross = _num(r, fields, "gross", decimal)
                 tot = _num(r, fields, "total", decimal)
                 amount = next((x for x in (net, line_total, gross, tot) if x is not None), (price or 0) * qty)
+                # money-ok: harga per satuan turunan (amount ÷ qty) untuk tampilan pratinjau (ADR-0004), tidak dijumlah
                 rec["items"].append({"name": name, "variant": _txt(r, fields, "variant") or None, "qty": qty,
                                      "price": price if price is not None else (round(amount / qty, 2) if qty else None),
                                      "amount": amount, "category": _txt(r, fields, "category") or None})
@@ -372,7 +374,8 @@ def _extract_bank(tbl, fields, order, yh, decimal, opts) -> dict:
         if not amount:
             continue
         desc = " ".join(x for x in (_txt(r, fields, "description"), _txt(r, fields, "description2")) if x)
-        rows.append({"date": d.isoformat(), "description": desc[:300], "amount": round(amount, 2),
+        rows.append({"date": d.isoformat(), "description": desc[:300],
+                     "amount": cents_to_float(to_cents(amount, rounding=HALF_UP)),   # ADR-0012: sen sekali di batas
                      "balance": _num(r, fields, "balance", decimal), "reference": _txt(r, fields, "reference") or None,
                      "branch": _txt(r, fields, "branch") or None, "row": src_row})
     if pending:
@@ -380,18 +383,23 @@ def _extract_bank(tbl, fields, order, yh, decimal, opts) -> dict:
     return {"target": "bank", "rows": rows, "issues": issues, "date_order": order, "decimal": decimal}
 
 
+def _sum_rp(values) -> float:
+    """Σ nominal rupiah berkas (kosong = 0) dalam integer sen (ADR-0012) → rupiah 2 desimal."""
+    return cents_to_float(sum_cents(to_cents(v or 0, rounding=HALF_UP) for v in values))
+
+
 def summarize_sales(txs: list[dict]) -> dict:
     valid = [t for t in txs if not t["void"]]
     return {"transaksi": len(valid), "void": len(txs) - len(valid),
-            "total": round(sum(t["total"] or 0 for t in valid), 2), "net": round(sum(t["net"] or 0 for t in valid), 2),
+            "total": _sum_rp(t["total"] for t in valid), "net": _sum_rp(t["net"] for t in valid),
             "tanggal": sorted({t["business_date"] for t in valid})[:1] + sorted({t["business_date"] for t in valid})[-1:],
             "outlet": dict(Counter(t["outlet_raw"] for t in valid)), "channel": dict(Counter(t["channel"] for t in valid)),
             "payment": dict(Counter(t["payment_raw"] or "(kosong)" for t in valid))}
 
 
 def summarize_bank(rows: list[dict]) -> dict:
-    return {"baris": len(rows), "masuk": round(sum(r["amount"] for r in rows if r["amount"] > 0), 2),
-            "keluar": round(-sum(r["amount"] for r in rows if r["amount"] < 0), 2),
+    return {"baris": len(rows), "masuk": _sum_rp(r["amount"] for r in rows if r["amount"] > 0),
+            "keluar": _sum_rp(-r["amount"] for r in rows if r["amount"] < 0),
             "tanggal": [min(r["date"] for r in rows), max(r["date"] for r in rows)] if rows else []}
 
 

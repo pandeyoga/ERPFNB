@@ -49,6 +49,7 @@ def _compute_progressive_tax(pkp: float) -> float:
         if taxable > 0:
             tax += taxable * rate
         remaining -= taxable
+    # money-ok: kalkulator pajak, golden F5
     return round(tax, 2)
 
 
@@ -96,6 +97,7 @@ def _calc_pph21(monthly_gross: float, ptkp_status: str) -> dict:
     annual_pkp = max(net_income - ptkp, 0)
     annual_pkp = int(annual_pkp / 1000) * 1000
     annual_tax = _compute_progressive_tax(annual_pkp)
+    # money-ok: kalkulator pajak, golden F5
     monthly_tax = round(annual_tax / 12, 2)
     return {
         "monthly_tax": monthly_tax,

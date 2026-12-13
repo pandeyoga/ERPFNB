@@ -32,7 +32,7 @@ from typing import Optional
 
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, NotFoundError, ValidationError, require_fields
-from core.money import cents_to_float, dual, legacy_to_cents, read_cents, sen_field
+from core.money import cents_to_float, dual, from_cents, legacy_to_cents, read_cents, sen_field, sum_cents, to_cents
 from services._money.spec import mark as money_mark
 from utils.mongo_regex import prefix_match
 from models.efaktur import make_export_job
@@ -272,7 +272,7 @@ async def _missing_faktur(period: str, docs: list[dict]) -> list[dict]:
     from services._ar.invoice import list_ppn_invoices
     have = {d.get("source_id") for d in docs if d.get("source_type") == "ar_invoice"}
     return [{"invoice_id": i["id"], "invoice_no": i.get("invoice_no"), "invoice_date": i.get("invoice_date"),
-             "ppn": float(i.get("tax_amount") or 0)}
+             "ppn": cents_to_float(read_cents(i, "tax_amount"))}
             for i in await list_ppn_invoices(period) if i["id"] not in have]
 
 
@@ -284,20 +284,24 @@ async def build_digunggung(period: str) -> list[dict]:
         # POS-02/FIN-18: restoran = PBJT daerah, bukan PPN — hanya outlet yang diatur sales_tax_type='ppn'.
         "tax_type": "ppn",
     }):
-        harga = rules.round_rupiah(sum(Decimal(str(b.get("amount", 0) or 0)) for b in sale.get("revenue_buckets", [])))
+        harga = rules.round_rupiah(from_cents(sum_cents(read_cents(b, "amount") for b in sale.get("revenue_buckets") or [])))
         if harga <= 0:
             continue
         d = str(sale.get("sales_date") or "")[:10]
         calc = rules.compute_ppn_document([harga], rules.ppn_terms(d))
-        recorded = float(sale.get("tax_amount", 0) or 0)
+        recorded_sen = read_cents(sale, "tax_amount")
+        recorded = cents_to_float(recorded_sen)
+        ppn_aturan_sen = to_cents(calc["ppn"])
         issues = []
-        if abs(recorded - float(calc["ppn"])) >= 1:
-            issues.append(f"PPN tercatat {recorded:,.0f} ≠ PPN aturan {float(calc['ppn']):,.0f} "
+        if abs(recorded_sen - ppn_aturan_sen) >= to_cents(1):   # selisih ≥ Rp 1
+            issues.append(f"PPN tercatat {recorded:,.0f} ≠ PPN aturan {cents_to_float(ppn_aturan_sen):,.0f} "
                           f"({calc['dpp_method']}, kode {calc['kode_transaksi']})")
         rows.append({"source_type": "daily_sales", "source_id": sale["id"], "tanggal": d,
                      "serial_no": sale.get("doc_no") or sale["id"],
                      "goods_service_opt": rules.CORETAX_OPT.get(sale.get("goods_or_service") or "barang", "A"),
+                     # money-ok: kalkulator pajak, golden F5 (Decimal hasil compute_ppn_document → tampilan)
                      "outlet_id": sale.get("outlet_id"), "harga_jual": float(harga),
+                     # money-ok: kalkulator pajak, golden F5 (Decimal hasil compute_ppn_document → tampilan)
                      "dpp_nilai_lain": float(calc["dpp_nilai_lain"]), "ppn_aturan": float(calc["ppn"]),
                      "ppn_tercatat": recorded, "validation_issues": issues})
     return rows
@@ -310,9 +314,9 @@ async def build_masukan_dataset(period: str) -> list[dict]:
     rows = []
     async for gr in db.goods_receipts.find({"receive_date": prefix_match(period), "status": "posted",
                                             "deleted_at": None}):
-        subtotal = float(gr.get("subtotal", 0) or 0)
-        tax_total = float(gr.get("tax_total", 0) or 0)
-        if subtotal <= 0:
+        subtotal_sen = read_cents(gr, "subtotal")
+        tax_total_sen = read_cents(gr, "tax_total")
+        if subtotal_sen <= 0:
             continue
         vendor = await db.vendors.find_one({"id": gr["vendor_id"]}) if gr.get("vendor_id") else None
         npwp = rules.normalize_npwp((vendor or {}).get("npwp"))
@@ -321,12 +325,12 @@ async def build_masukan_dataset(period: str) -> list[dict]:
             issues.append("NPWP vendor kosong/tidak valid — PPN masukan tidak dapat dikreditkan tanpa faktur ber-NPWP")
         if not gr.get("invoice_no"):
             issues.append("Nomor faktur vendor (invoice_no) belum diisi di GR")
-        if tax_total <= 0:
+        if tax_total_sen <= 0:
             issues.append("GR tanpa PPN")
         rows.append({"source_type": "gr", "source_id": gr["id"], "faktur_no": gr.get("invoice_no") or "",
                      "tanggal_faktur": gr.get("receive_date", ""), "npwp_penjual": npwp or "",
                      "nama_penjual": (vendor or {}).get("name") or "", "npwp_pembeli": company["npwp"],
-                     "dpp": round(subtotal, 2), "ppn": round(tax_total, 2), "outlet_id": gr.get("outlet_id"),
+                     "dpp": cents_to_float(subtotal_sen), "ppn": cents_to_float(tax_total_sen), "outlet_id": gr.get("outlet_id"),
                      "validation_issues": issues})
     return rows
 
@@ -455,6 +459,7 @@ def generate_legacy_csv(docs: list[dict]) -> str:
         for ln in doc.get("lines") or []:
             base = ln["other_tax_base"] if nl else ln["tax_base"]
             buf.write("|".join(["FD", str(ln["no"]), "", str(ln["name"]), _num(ln["price"]), _num(ln["qty"]),
+                                # money-ok: kalkulator pajak, golden F5 (harga satuan × qty baris CSV DJP)
                                 _num(float(ln["price"]) * float(ln["qty"])), _num(ln["discount"]),
                                 str(rules.round_rupiah(base)), str(rules.round_rupiah(ln["vat"])), "0",
                                 _num(ln["vat_rate_pct"])]) + "\n")

@@ -8,9 +8,15 @@ import logging
 from typing import Optional
 
 from core.db import get_db
+from core.money import HALF_UP, cents_to_float, to_cents
 
 
 logger = logging.getLogger("aurora.reports")
+
+
+def _sen(v) -> int:
+    """Rupiah keluaran `trial_balance` (sudah tepat dari Σ sen) → integer sen (P3/F7a, ADR-0012)."""
+    return to_cents(v or 0, rounding=HALF_UP)
 
 
 async def generate_trial_balance_excel(
@@ -108,21 +114,20 @@ async def generate_trial_balance_excel(
                 r.get("name", ""),
                 r.get("type", ""),
                 r.get("normal_balance", ""),
-                float(r.get("opening", 0)),
-                float(r.get("period_dr", 0)),
-                float(r.get("period_cr", 0)),
-                float(r.get("closing", 0)),
+                *(cents_to_float(_sen(r.get(k))) for k in ("opening", "period_dr", "period_cr", "closing")),
             ]
             write_data_row(ws, row_data, current_row, number_cols=[5, 6, 7, 8])
             current_row += 1
     
-    # Total row
+    # Total row — P3/F7a (ADR-0012): selisih Dr − Cr dalam integer sen, sel = rupiah tepat
+    t = {k: _sen(totals.get(k)) for k in ("opening_dr", "opening_cr", "period_dr", "period_cr", "closing_dr",
+                                          "closing_cr")}
     total_row = [
         "", "", "", "TOTAL",
-        float(totals.get("opening_dr", 0)) - float(totals.get("opening_cr", 0)),
-        float(totals.get("period_dr", 0)),
-        float(totals.get("period_cr", 0)),
-        float(totals.get("closing_dr", 0)) - float(totals.get("closing_cr", 0)),
+        cents_to_float(t["opening_dr"] - t["opening_cr"]),
+        cents_to_float(t["period_dr"]),
+        cents_to_float(t["period_cr"]),
+        cents_to_float(t["closing_dr"] - t["closing_cr"]),
     ]
     write_total_row(ws, total_row, current_row, number_cols=[5, 6, 7, 8])
     current_row += 1

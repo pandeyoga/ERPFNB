@@ -149,6 +149,7 @@ async def _used_leave_days(db, employee_id: str, leave_type: str, year: str,
         {"$match": match},
         {"$group": {"_id": None, "total": {"$sum": "$days_count"}}},
     ]).to_list(1)
+    # money-ok: jumlah hari cuti, bukan nominal
     return float(rows[0]["total"]) if rows else 0.0
 
 

@@ -17,7 +17,7 @@ from typing import Any, Optional
 
 from core.db import get_db
 from core.exceptions import ValidationError
-from core.money import cents_to_float, legacy_to_cents
+from core.money import MoneyError, cents_to_float, legacy_to_cents, sum_cents, to_cents
 
 PAYMENTS = {"cash": ("cash_on_hand", "Kas"), "petty": ("petty_cash", "Kas kecil toko"), "bank": ("bank_default", "Bank"),
             "ap": ("accounts_payable", "Hutang usaha")}
@@ -94,13 +94,17 @@ async def _duplicate(h: str, ocr: dict, batch: dict) -> Optional[str]:
         if je:
             return f"no. struk {ocr['receipt_no']} dari {ocr.get('vendor_name')} sudah dibukukan di {je.get('doc_no')}"
     total, d = ocr.get("total"), _parse_date(ocr.get("receipt_date"))
-    if vendor and total and d:
+    try:
+        total_sen = legacy_to_cents(total) if total else None   # ADR-0012: nominal struk → sen sekali
+    except MoneyError:
+        total_sen = None
+    if vendor and total_sen and d:
         je = await db.journal_entries.find_one({"reference.vendor": {"$regex": f"^{re.escape(vendor)}$", "$options": "i"},
-                                                "reference.total": float(total), "reference.date": d.isoformat(),
+                                                "reference.total": cents_to_float(total_sen), "reference.date": d.isoformat(),
                                                 "deleted_at": None, "reversed": {"$ne": True}}, {"doc_no": 1})
         if je:
             return f"vendor, total & tanggal sama dengan {je.get('doc_no')}"
-        pc = await db.petty_cash_transactions.find_one({"amount": float(total), "txn_date": d.isoformat(), "deleted_at": None,
+        pc = await db.petty_cash_transactions.find_one({"amount_sen": total_sen, "txn_date": d.isoformat(), "deleted_at": None,
                                                         "$or": [{"vendor_text": {"$regex": re.escape(vendor[:20]), "$options": "i"}},
                                                                 {"description": {"$regex": re.escape(vendor[:20]), "$options": "i"}}]},
                                                        {"doc_no": 1})
@@ -129,11 +133,15 @@ async def analyze(user: dict, attachment_ids: list[str], *, payment: str = "cash
             continue
         dup = await _duplicate(h, ocr, seen)
         seen.setdefault(h, n)
-        total = float(ocr.get("total") or 0)
-        if total <= 0:
+        try:   # ADR-0012: nominal OCR → sen sekali (teks tak terbaca = gagal, bukan 500)
+            total_sen, tax_sen = legacy_to_cents(ocr.get("total")) or 0, legacy_to_cents(ocr.get("tax")) or 0
+        except MoneyError:
+            total_sen, tax_sen = 0, 0
+        total = cents_to_float(total_sen)
+        if total_sen <= 0:
             items.append({**base, "status": "gagal", "pesan": "Total tidak terbaca", "ocr": ocr})
             continue
-        tax = float(ocr.get("tax") or 0)
+        tax = cents_to_float(tax_sen)
         d = _parse_date(ocr.get("receipt_date")) or today
         warn = []
         if d > today:
@@ -175,7 +183,7 @@ async def analyze(user: dict, attachment_ids: list[str], *, payment: str = "cash
                                           "perlu_cek": sum(1 for i in items if i["status"] == "perlu_cek"),
                                           "duplikat": sum(1 for i in items if i["status"] == "duplikat"),
                                           "gagal": sum(1 for i in items if i["status"] == "gagal"),
-                                          "total": round(sum(i["total"] for i in ok), 2)},
+                                          "total": cents_to_float(sum_cents(to_cents(i["total"]) for i in ok))},
             "akun_bayar": pay_label,
             "catatan": "Usulkan setiap jurnal (status siap/perlu_cek) lewat propose_actions ke POST /api/finance/journals/manual "
                        "dengan body = journal; jangan usulkan yang duplikat kecuali pengguna meminta."}

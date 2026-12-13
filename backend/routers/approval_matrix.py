@@ -27,6 +27,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Query
 
 from core.exceptions import ValidationError, ok_envelope
+from core.money import HALF_UP, cents_to_float, to_cents
 from core.perms_catalog import PERMISSIONS_CATALOG
 from core.security import require_perm
 from models.admin_in import ApprovalPreviewIn, ApprovalWorkflowIn
@@ -183,7 +184,7 @@ async def preview_workflow(
     wf = await approval_service.get_workflow(et)
     if not wf:
         return ok_envelope({"has_workflow": False})
-    amount = float(sample.get("amount", 0) or 0)
+    amount = cents_to_float(to_cents(sample.get("amount", 0) or 0, rounding=HALF_UP))  # nominal sampel → 2 desimal
     fake_entity = {
         "outlet_id": sample.get("outlet_id"),
         "brand_id": sample.get("brand_id"),

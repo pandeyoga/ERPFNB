@@ -42,7 +42,7 @@ async def upload_statement(
         bank_account_id=bank_account_id, filename=file.filename,
         content=content, user=user,
         date_tol_days=int(date_tol_days or 3),
-        amount_tol=float(amount_tol or 1000),
+        amount_tol=amount_tol or 1000,   # rupiah (Form float); disimpan ganda sen oleh service (`dual("amount_tol")`)
     )
     return ok_envelope(result)
 

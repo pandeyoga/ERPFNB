@@ -434,8 +434,18 @@ def test_inventory_every_money_collection_has_a_phase(inventory):
 
 
 def test_g16_proposal_counts_float_money_arithmetic():
+    """G16: detektor masih menangkap float/round(, 2) pada uang (contoh sintetis), dan kode backend bersih (P3/F7: 0 situs
+    — situs baru gagal di sini dan di gerbang). `core/money.py`, berkas di luar services/routers & `money-ok` tidak
+    dihitung."""
     mod = _inventory_module()
+    src = ("def f(doc):\n"
+           "    total_amount = float(doc['amount'])\n"
+           "    paid = round(doc.get('paid_amount'), 2)\n"
+           "    unit_price = float(doc['unit_price'])  # money-ok: tarif per satuan (ADR-0004)\n"
+           "    return {'outstanding': float(total_amount - paid)}\n")
+    hits = mod.g16_sites([mod.FileScan("x.py", rel="services/x.py", src=src)])
+    assert [h.split(" ")[0] for h in hits] == ["services/x.py:2", "services/x.py:3", "services/x.py:5"], hits
+    for rel in ("core/money.py", "scripts/x.py", "tests/test_x.py"):
+        assert mod.g16_sites([mod.FileScan("x.py", rel=rel, src=src)]) == []
     files = [mod.FileScan(p) for p in mod._py_files()]
-    sites = mod.g16_sites(files)
-    assert sites and all(s.startswith(("services/", "routers/")) for s in sites)
-    assert not any(s.startswith("core/money.py") for s in sites)
+    assert mod.g16_sites(files) == []

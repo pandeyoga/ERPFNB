@@ -230,6 +230,7 @@ async def set_benchmark(*, item_id: str, unit: str, price: float, region_id: Opt
                         period_type: Optional[str] = None, on: Optional[str] = None, period_id: Optional[str] = None,
                         source: str = "manual", source_note: Optional[str] = None, user: dict) -> dict:
     db = get_db()
+    # money-ok: harga acuan/penawaran/GR PER SATUAN (ADR-0004, ADR-0012 §4 — tarif desimal, tidak dibukukan)
     if price is None or float(price) <= 0:
         raise ValidationError("Harga acuan harus lebih besar dari 0", field="price")
     if source not in BENCHMARK_SOURCES:
@@ -260,8 +261,10 @@ async def set_benchmark(*, item_id: str, unit: str, price: float, region_id: Opt
     flt = {"period_id": period["id"], "item_id": item_id, "unit_norm": _u(unit), "region_id": region_id}
     now = _now()
     patch = {
+        # money-ok: harga acuan/penawaran/GR PER SATUAN (ADR-0004, ADR-0012 §4 — tarif desimal, tidak dibukukan)
         **flt, "unit": unit, "ref_price": round(float(price), 2), "period_type": period["period_type"],
         "period_label": period["label"], "quarter_label": period["label"],  # quarter_label: kompatibel UI lama
+        # money-ok: harga acuan/penawaran/GR PER SATUAN (ADR-0004, ADR-0012 §4 — tarif desimal, tidak dibukukan)
         "previous_ref_price": prev_price, "variance_pct": _pct(float(price), prev_price),
         "source": source, "source_note": source_note, "updated_at": now, "updated_by": user["id"],
     }
@@ -279,6 +282,7 @@ async def bulk_set_benchmarks(rows: list[dict], *, user: dict) -> dict:
     ok, errors = 0, []
     for i, r in enumerate(rows or []):
         try:
+            # money-ok: harga acuan/penawaran/GR PER SATUAN (ADR-0004, ADR-0012 §4 — tarif desimal, tidak dibukukan)
             await set_benchmark(item_id=r.get("item_id"), unit=r.get("unit"), price=float(r.get("price") or 0),
                                 region_id=r.get("region_id") or None, period_type=r.get("period_type"),
                                 on=r.get("on"), period_id=r.get("period_id"), source=r.get("source") or "manual",
@@ -355,6 +359,7 @@ async def upsert_offer(payload: dict, *, user: dict, offer_id: Optional[str] = N
     item = await db.items.find_one({"id": payload.get("item_id"), "deleted_at": None})
     if not item:
         raise NotFoundError("Item tidak ditemukan")
+    # money-ok: harga acuan/penawaran/GR PER SATUAN (ADR-0004, ADR-0012 §4 — tarif desimal, tidak dibukukan)
     price = float(payload.get("price") or 0)
     if price <= 0:
         raise ValidationError("Harga penawaran harus lebih besar dari 0", field="price")
@@ -377,6 +382,7 @@ async def upsert_offer(payload: dict, *, user: dict, offer_id: Optional[str] = N
         raise ValidationError("MOQ / lead time tidak boleh negatif")
     now = _now()
     fields = {
+        # money-ok: harga acuan/penawaran/GR PER SATUAN (ADR-0004, ADR-0012 §4 — tarif desimal, tidak dibukukan)
         "vendor_id": vendor["id"], "item_id": item["id"], "unit": unit, "unit_norm": _u(unit), "price": round(price, 2),
         "min_order_qty": moq, "lead_time_days": lead, "valid_from": vf.isoformat(),
         "valid_to": vt.isoformat() if vt else None, "region_id": region_id, "source": source,
@@ -483,6 +489,7 @@ async def offers_from_rfq_quote(rfq: dict, quote: dict, *, user: dict) -> int:
     region_id = await region_of_outlet(rfq.get("outlet_id"))
     n = 0
     for ln in quote.get("lines", []):
+        # money-ok: harga acuan/penawaran/GR PER SATUAN (ADR-0004, ADR-0012 §4 — tarif desimal, tidak dibukukan)
         if not ln.get("item_id") or float(ln.get("unit_price") or 0) <= 0:
             continue
         await db.supplier_prices.update_many(
@@ -526,6 +533,7 @@ async def _gr_lines(item_ids: Optional[list[str]], since: date, outlet_ids: Opti
                 "item_id": iid, "vendor_id": g.get("vendor_id"), "outlet_id": g.get("outlet_id"), "date": g.get("receive_date"),
                 "doc_no": g.get("doc_no"), "unit_norm": _u(ln.get("unit")), "unit": ln.get("unit"),
                 "po_id": g.get("po_id"), "po_line_index": ln.get("po_line_index"),
+                # money-ok: harga acuan/penawaran/GR PER SATUAN (ADR-0004, ADR-0012 §4 — tarif desimal, tidak dibukukan)
                 "price": float(ln.get("unit_cost") or 0), "qty_received": float(ln.get("qty_received") or 0),
                 "qty_ordered": float(ln.get("qty_ordered") or ln.get("qty_received") or 0),
                 "qty_rejected": float(ln.get("qty_rejected") or 0),
@@ -562,8 +570,10 @@ def _supplier_stats(lines: list[dict]) -> dict:
     return {
         "purchases": len({x["doc_no"] for x in lines}),
         "qty": round(qr, 3),
+        # money-ok: analitik sourcing — belanja/penghematan = harga satuan × qty (estimasi pembanding harga ADR-0004, bukan nominal ledger/AP)
         "spend": round(sum(x["price"] * x["qty_received"] for x in lines), 2),
         "last_price": last["price"] if last else None, "last_date": last["date"] if last else None,
+        # money-ok: analitik sourcing — belanja/penghematan = harga satuan × qty (estimasi pembanding harga ADR-0004, bukan nominal ledger/AP)
         "avg_price": round(sum(x["price"] * x["qty_received"] for x in lines) / qr, 2) if qr else None,
         "min_price": min(prices) if prices else None, "max_price": max(prices) if prices else None,
         "fill_rate_pct": round(min(qr, qo) / qo * 100, 1) if qo else None,
@@ -684,6 +694,7 @@ async def overview(*, region_id: Optional[str] = None, category_id: Optional[str
             "offers_count": len({o["vendor_id"] for o in offs}),
             "last_price": last["price"] if last else None, "last_vendor": vendors.get(last["vendor_id"]) if last else None,
             "last_date": last["date"] if last else None, "last_vs_benchmark_pct": last_vs,
+            # money-ok: analitik sourcing — belanja/penghematan = harga satuan × qty (estimasi pembanding harga ADR-0004, bukan nominal ledger/AP)
             "suppliers_count": len(supplier_ids), "spend": round(spend, 2), "potential_saving": round(saving, 2),
             "flags": flags,
         }
@@ -692,6 +703,7 @@ async def overview(*, region_id: Optional[str] = None, category_id: Optional[str
         rows.append(row)
     kpi = {
         "items": len(rows),
+        # money-ok: analitik sourcing — belanja/penghematan = harga satuan × qty (estimasi pembanding harga ADR-0004, bukan nominal ledger/AP)
         "spend": round(sum(r["spend"] for r in rows), 2),
         "potential_saving": round(sum(r["potential_saving"] for r in rows), 2),
         "above_benchmark": sum("above_benchmark" in r["flags"] for r in rows),
@@ -844,6 +856,7 @@ async def price_check(lines: list[dict], *, outlet_id: Optional[str] = None, ven
             continue
         unit = ln.get("unit") or item.get("unit_default")
         un = _u(unit)
+        # money-ok: harga acuan/penawaran/GR PER SATUAN (ADR-0004, ADR-0012 §4 — tarif desimal, tidak dibukukan)
         cost = float(ln.get("unit_cost") or 0)
         bm = await benchmark_for(item, unit, region_id, day, s)
         bm_price = (bm or {}).get("ref_price")

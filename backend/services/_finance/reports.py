@@ -4,8 +4,8 @@ from __future__ import annotations
 from typing import Optional
 
 from core.db import get_db
-from core.money import cents_to_float
-from services._finance.balances import _aggregate_balance, _prev_period, is_debit_normal
+from core.money import cents_to_float, require_cents
+from services._finance.balances import _aggregate_balance_sen, _prev_period, is_debit_normal
 
 
 _PL_CATEGORIES = {
@@ -52,37 +52,37 @@ async def trial_balance(
     db = get_db()
     all_coa = await db.chart_of_accounts.find({"deleted_at": None}).to_list(None)
     coa_ids = [c["id"] for c in all_coa]
-    balances = await _aggregate_balance(coa_ids, period, outlet_id=outlet_id, scope=scope)
+    balances = await _aggregate_balance_sen(coa_ids, period, outlet_id=outlet_id, scope=scope)
 
+    # P3/F7a (ADR-0012): semua saldo & total dihitung dalam integer sen, rupiah hanya di respons (cents_to_float).
     rows = []
-    total_period_dr = total_period_cr = total_cumul_dr = total_cumul_cr = 0.0
+    total_period_dr = total_period_cr = total_cumul_dr = total_cumul_cr = 0
+    rp = cents_to_float
 
     for coa in sorted(all_coa, key=lambda x: x.get("code", "")):
         coa_id = coa["id"]
         b = balances.get(coa_id, {})
-        period_dr = round(b.get("period_dr", 0), 2)
-        period_cr = round(b.get("period_cr", 0), 2)
-        cumul_dr = round(b.get("cumulative_dr", 0), 2)
-        cumul_cr = round(b.get("cumulative_cr", 0), 2)
+        period_dr, period_cr = b.get("period_dr", 0), b.get("period_cr", 0)
+        cumul_dr, cumul_cr = b.get("cumulative_dr", 0), b.get("cumulative_cr", 0)
         if period_dr == 0 and period_cr == 0 and cumul_dr == 0 and cumul_cr == 0:
             continue
 
         normal_balance = coa.get("normal_balance") or _default_normal(coa)  # L-42: sama dengan neraca
         if is_debit_normal(normal_balance):
-            balance_cumul = round(cumul_dr - cumul_cr, 2)
+            balance_cumul = cumul_dr - cumul_cr
         else:
-            balance_cumul = round(cumul_cr - cumul_dr, 2)
+            balance_cumul = cumul_cr - cumul_dr
 
         period_net = (period_dr - period_cr) if is_debit_normal(normal_balance) else (period_cr - period_dr)
         rows.append({
             "coa_id": coa_id, "code": coa.get("code"), "name": coa.get("name"),
             "category": coa.get("category"), "normal_balance": normal_balance,
             "type": (coa.get("type") or coa.get("category") or "other"),
-            "opening": round(balance_cumul - period_net, 2),
-            "closing": balance_cumul,
-            "period_dr": period_dr, "period_cr": period_cr,
-            "cumulative_dr": cumul_dr, "cumulative_cr": cumul_cr,
-            "balance_cumulative": balance_cumul,
+            "opening": rp(balance_cumul - period_net),
+            "closing": rp(balance_cumul),
+            "period_dr": rp(period_dr), "period_cr": rp(period_cr),
+            "cumulative_dr": rp(cumul_dr), "cumulative_cr": rp(cumul_cr),
+            "balance_cumulative": rp(balance_cumul),
         })
         total_period_dr += period_dr
         total_period_cr += period_cr
@@ -94,16 +94,16 @@ async def trial_balance(
         "outlet_id": outlet_id,
         "rows": rows,
         "totals": {
-            "period_dr": round(total_period_dr, 2),
-            "period_cr": round(total_period_cr, 2),
-            "cumulative_dr": round(total_cumul_dr, 2),
-            "cumulative_cr": round(total_cumul_cr, 2),
-            "opening_dr": round(total_cumul_dr - total_period_dr, 2),
-            "opening_cr": round(total_cumul_cr - total_period_cr, 2),
-            "closing_dr": round(total_cumul_dr, 2),
-            "closing_cr": round(total_cumul_cr, 2),
-            "is_balanced_period": abs(total_period_dr - total_period_cr) < 0.01,
-            "is_balanced_cumul": abs(total_cumul_dr - total_cumul_cr) < 0.01,
+            "period_dr": rp(total_period_dr),
+            "period_cr": rp(total_period_cr),
+            "cumulative_dr": rp(total_cumul_dr),
+            "cumulative_cr": rp(total_cumul_cr),
+            "opening_dr": rp(total_cumul_dr - total_period_dr),
+            "opening_cr": rp(total_cumul_cr - total_period_cr),
+            "closing_dr": rp(total_cumul_dr),
+            "closing_cr": rp(total_cumul_cr),
+            "is_balanced_period": total_period_dr == total_period_cr,     # dulu |selisih| < 0,01 (float)
+            "is_balanced_cumul": total_cumul_dr == total_cumul_cr,
         },
     }
 
@@ -123,56 +123,56 @@ async def profit_loss(
     all_coa = await db.chart_of_accounts.find({"deleted_at": None}).to_list(None)
     coa_ids = [c["id"] for c in all_coa]
 
-    current_balances = await _aggregate_balance(coa_ids, period, outlet_id=outlet_id, scope=scope)
+    current_balances = await _aggregate_balance_sen(coa_ids, period, outlet_id=outlet_id, scope=scope)
     prev_balances: dict = {}
     prev_period = _prev_period(period)
     if compare_prev:
-        prev_balances = await _aggregate_balance(coa_ids, prev_period, period_only=True, outlet_id=outlet_id, scope=scope)
+        prev_balances = await _aggregate_balance_sen(coa_ids, prev_period, period_only=True, outlet_id=outlet_id,
+                                                     scope=scope)
 
-    def _get_period_net(b: dict, normal: str) -> float:
+    def _get_period_net(b: dict, normal: str) -> int:
         if not is_debit_normal(normal):
             return b.get("period_cr", 0) - b.get("period_dr", 0)
         return b.get("period_dr", 0) - b.get("period_cr", 0)
 
+    # P3/F7a (ADR-0012): nilai & total dalam integer sen; respons rupiah (cents_to_float).
+    rp = cents_to_float
     revenue_rows, cogs_rows, expense_rows = [], [], []
-    total_revenue = total_revenue_prev = 0.0
-    total_cogs = total_cogs_prev = 0.0
-    total_expense = total_expense_prev = 0.0
+    tot = {sec: [0, 0] for sec in ("revenue", "cogs", "expense")}     # [periode, periode lalu] sen
 
     for coa in sorted(all_coa, key=lambda x: x.get("code", "")):
         section = pl_section(coa)
         if section is None:
             continue
-        is_revenue, is_cogs = section == "revenue", section == "cogs"
+        is_revenue = section == "revenue"
         b = current_balances.get(coa["id"], {})
         bp = prev_balances.get(coa["id"], {}) if compare_prev else {}
         # FIN-06: sign follows the P&L SECTION, not the account's normal balance — a contra-revenue
         # account (4010 Discount, normal Dr) must REDUCE revenue (cr−dr < 0), not be added to it.
         normal = "credit" if is_revenue else "debit"
-        period_net = round(_get_period_net(b, normal), 2)
-        prev_net = round(_get_period_net(bp, normal), 2) if compare_prev else None
+        period_net = _get_period_net(b, normal)
+        prev_net = _get_period_net(bp, normal) if compare_prev else None
         if period_net == 0 and (not compare_prev or prev_net == 0):
             continue
         row = {"coa_id": coa["id"], "code": coa.get("code"), "name": coa.get("name"),
-               "amount": period_net, "period": period_net, "prev_period": prev_net}
-        if is_revenue:
-            revenue_rows.append(row)
-            total_revenue += period_net
-            total_revenue_prev += prev_net or 0
-        elif is_cogs:
-            cogs_rows.append(row)
-            total_cogs += period_net
-            total_cogs_prev += prev_net or 0
-        else:
-            expense_rows.append(row)
-            total_expense += period_net
-            total_expense_prev += prev_net or 0
+               "amount": rp(period_net), "period": rp(period_net),
+               "prev_period": rp(prev_net) if compare_prev else None}
+        {"revenue": revenue_rows, "cogs": cogs_rows}.get(section, expense_rows).append(row)
+        key = section if section in ("revenue", "cogs") else "expense"
+        tot[key][0] += period_net
+        tot[key][1] += prev_net or 0
 
-    net_income = round(total_revenue - total_cogs - total_expense, 2)
-    net_prev = round(total_revenue_prev - total_cogs_prev - total_expense_prev, 2) if compare_prev else None
-    def _section(key: str, label: str, rows: list, total: float, prev: float) -> dict:
-        return {"key": key, "label": label, "rows": rows, "total": round(total, 2),
-                "prev_total": round(prev, 2) if compare_prev else None}
+    (total_revenue, total_revenue_prev), (total_cogs, total_cogs_prev), (total_expense, total_expense_prev) = (
+        tot["revenue"], tot["cogs"], tot["expense"])
+    net_income = rp(total_revenue - total_cogs - total_expense)
+    net_prev = rp(total_revenue_prev - total_cogs_prev - total_expense_prev) if compare_prev else None
+
+    def _section(key: str, label: str, rows: list, total: int, prev: int) -> dict:
+        return {"key": key, "label": label, "rows": rows, "total": rp(total),
+                "prev_total": rp(prev) if compare_prev else None}
+
+    def _legacy(rows: list, total: int, prev: int) -> dict:
+        return {"rows": rows, "total": rp(total), "prev_total": rp(prev) if compare_prev else None}
 
     return {
         "period": period,
@@ -183,9 +183,9 @@ async def profit_loss(
             _section("expense", "Beban", expense_rows, total_expense, total_expense_prev),
         ],
         "prev_period": prev_period if compare_prev else None,
-        "revenue": {"rows": revenue_rows, "total": round(total_revenue, 2), "prev_total": round(total_revenue_prev, 2) if compare_prev else None},
-        "cogs": {"rows": cogs_rows, "total": round(total_cogs, 2), "prev_total": round(total_cogs_prev, 2) if compare_prev else None},
-        "expense": {"rows": expense_rows, "total": round(total_expense, 2), "prev_total": round(total_expense_prev, 2) if compare_prev else None},
+        "revenue": _legacy(revenue_rows, total_revenue, total_revenue_prev),
+        "cogs": _legacy(cogs_rows, total_cogs, total_cogs_prev),
+        "expense": _legacy(expense_rows, total_expense, total_expense_prev),
         "net_income": net_income,
         "net_income_prev": net_prev,
     }
@@ -221,7 +221,7 @@ async def profit_loss_breakdown(*, period: str, by: str = "brand", scope=None) -
         "dr": {"$sum": "$lines.dr_sen"}, "cr": {"$sum": "$lines.cr_sen"},     # P3/F1: Σ sen
     }})
 
-    cells: dict[tuple[str, str], float] = {}
+    cells: dict[tuple[str, str], int] = {}      # P3/F7a: sel & total dalam integer sen
     for g in await db.journal_entries.aggregate(pipeline).to_list(None):
         coa = coas.get(g["_id"].get("coa"))
         section = pl_section(coa) if coa else None
@@ -232,9 +232,9 @@ async def profit_loss_breakdown(*, period: str, by: str = "brand", scope=None) -
             key = outlet or PUSAT
         else:
             key = (outlet_brand.get(outlet) if outlet else g["_id"].get("b")) or PUSAT
-        dr, cr = cents_to_float(g["dr"]), cents_to_float(g["cr"])
+        dr, cr = require_cents(g["dr"]), require_cents(g["cr"])
         net = cr - dr if section == "revenue" else dr - cr
-        cells[(coa["id"], key)] = cells.get((coa["id"], key), 0.0) + net
+        cells[(coa["id"], key)] = cells.get((coa["id"], key), 0) + net
 
     # Kolom: semua brand/toko dalam cakupan (juga yang nol), lalu Pusat bila ada isinya.
     in_scope = [o for o in outlets if scope.outlet_ids is None or o["id"] in scope.outlet_ids]
@@ -251,27 +251,28 @@ async def profit_loss_breakdown(*, period: str, by: str = "brand", scope=None) -
         keys.append(PUSAT)
 
     sections = []
-    totals = {k: {"revenue": 0.0, "cogs": 0.0, "expense": 0.0} for k in keys + ["total"]}
+    totals = {k: {"revenue": 0, "cogs": 0, "expense": 0} for k in keys + ["total"]}
+    rp = cents_to_float
     for sec in ("revenue", "cogs", "expense"):
         rows = []
         for coa in sorted((c for c in coas.values() if pl_section(c) == sec), key=lambda c: c.get("code", "")):
-            values = {k: round(cells.get((coa["id"], k), 0.0), 2) for k in keys}
-            total = round(sum(values.values()), 2)
+            values = {k: cells.get((coa["id"], k), 0) for k in keys}
+            total = sum(values.values())
             if not any(values.values()):
                 continue
             rows.append({"coa_id": coa["id"], "code": coa.get("code"), "name": coa.get("name"),
-                         "values": values, "total": total})
+                         "values": {k: rp(v) for k, v in values.items()}, "total": rp(total)})
             for k, v in values.items():
                 totals[k][sec] += v
             totals["total"][sec] += total
         sections.append({"key": sec, "label": _SECTION_LABELS[sec], "rows": rows,
-                         "totals": {k: round(totals[k][sec], 2) for k in keys + ["total"]}})
+                         "totals": {k: rp(totals[k][sec]) for k in keys + ["total"]}})
 
     def _summary(field):
         out = {}
         for k in keys + ["total"]:
             t = totals[k]
-            out[k] = round(t["revenue"] - t["cogs"] - (t["expense"] if field == "net_income" else 0), 2)
+            out[k] = rp(t["revenue"] - t["cogs"] - (t["expense"] if field == "net_income" else 0))
         return out
 
     return {"period": period, "by": by, "columns": columns, "sections": sections,

@@ -8,6 +8,7 @@ import logging
 from typing import Optional
 
 from core.db import get_db
+from core.money import cents_to_float, read_cents
 
 
 logger = logging.getLogger("aurora.reports")
@@ -99,8 +100,7 @@ async def generate_journal_ledger_excel(
     data_start_row = current_row
     
     # Data rows — flatten lines
-    grand_dr = 0.0
-    grand_cr = 0.0
+    grand_dr = grand_cr = 0      # P3/F7a (ADR-0012): Σ integer sen; sel = rupiah tepat (cents_to_float)
     line_count = 0
     
     for je in journals:
@@ -123,8 +123,7 @@ async def generate_journal_ledger_excel(
             outlet_name = outlet_map.get(line_outlet, "") if line_outlet else ""
             brand_name = brand_map.get(line.get("dim_brand"), "") if line.get("dim_brand") else ""
             
-            dr_amt = float(line.get("dr", 0) or 0)
-            cr_amt = float(line.get("cr", 0) or 0)
+            dr_amt, cr_amt = read_cents(line, "dr"), read_cents(line, "cr")
             
             row_data = [
                 format_date(je.get("entry_date")),
@@ -133,8 +132,8 @@ async def generate_journal_ledger_excel(
                 line.get("memo") or je.get("description", ""),
                 coa_code,
                 coa_name,
-                dr_amt,
-                cr_amt,
+                cents_to_float(dr_amt),
+                cents_to_float(cr_amt),
                 outlet_name,
                 brand_name,
             ]
@@ -147,7 +146,7 @@ async def generate_journal_ledger_excel(
     
     # Total row
     if line_count > 0:
-        total_row = ["", "", "", "", "", "TOTAL", grand_dr, grand_cr, "", ""]
+        total_row = ["", "", "", "", "", "TOTAL", cents_to_float(grand_dr), cents_to_float(grand_cr), "", ""]
         write_total_row(ws, total_row, current_row, number_cols=[7, 8])
     
     # Styling
