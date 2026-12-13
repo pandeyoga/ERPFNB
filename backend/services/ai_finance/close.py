@@ -13,6 +13,7 @@ from calendar import monthrange
 from collections import defaultdict
 
 from core.db import get_db
+from core.money import HALF_UP, cents_to_float, read_cents, sum_cents, to_cents
 from core.exceptions import ValidationError
 
 logger = logging.getLogger("aurora.ai_close")
@@ -32,12 +33,12 @@ def _prev(period: str) -> str:
 
 
 async def _movements(period: str) -> dict[str, float]:
-    out: dict[str, float] = defaultdict(float)
+    out: dict[str, int] = defaultdict(int)   # ADR-0012: Σ (dr − cr) dalam integer sen, rupiah di akhir
     async for je in get_db().journal_entries.find({"period": period, "status": "posted", "deleted_at": None},
                                                   {"_id": 0, "lines": 1}):
         for ln in je.get("lines") or []:
-            out[ln.get("coa_id")] += float(ln.get("dr") or 0) - float(ln.get("cr") or 0)
-    return out
+            out[ln.get("coa_id")] += read_cents(ln, "dr") - read_cents(ln, "cr")
+    return defaultdict(float, {k: cents_to_float(v) for k, v in out.items()})
 
 
 async def checklist(period: str, user: dict, *, use_ai: bool = False) -> dict:
@@ -56,11 +57,11 @@ async def checklist(period: str, user: dict, *, use_ai: bool = False) -> dict:
     add("daily_sales", "Daily Sales belum divalidasi", sum(ds.values()),
         ", ".join(f"{k}: {v}" for k, v in ds.items()), severity="kritis", path="/finance/validation")
     invoiced = {a.get("gr_id") async for a in db.ap_ledgers.find({"gr_id": {"$ne": None}, "deleted_at": None}, {"gr_id": 1})}
-    grni = [g async for g in db.goods_receipts.find({"receive_date": rng, "deleted_at": None}, {"_id": 0, "id": 1, "grand_total": 1})
+    grni = [g async for g in db.goods_receipts.find({"receive_date": rng, "deleted_at": None},
+                                                    {"_id": 0, "id": 1, "grand_total": 1, "grand_total_sen": 1})
             if g["id"] not in invoiced]
     add("grni", "GR belum ditagih vendor (GRNI)", len(grni), "pastikan invoice diterima atau diakru",
-        round(sum(float(g.get("grand_total") or 0) for g in grni), 2), severity="info")
-    from core.money import cents_to_float, read_cents
+        cents_to_float(sum_cents(read_cents(g, "grand_total") for g in grni)), severity="info")
     ap = await db.ap_ledgers.find({"due_date": {"$lte": end}, "balance_sen": {"$gt": 0}, "deleted_at": None,
                                    "status": {"$ne": "paid"}}, {"_id": 0, "balance": 1, "balance_sen": 1}).to_list(5000)
     add("ap_due", "Hutang jatuh tempo belum dibayar", len(ap), "", cents_to_float(sum(read_cents(a, "balance") for a in ap)),
@@ -146,12 +147,12 @@ _SKIP_HINT = ("penyusutan", "depresiasi", "depreciation", "hpp", "cogs", "harga 
 
 async def _movements_by(period: str) -> dict[tuple, float]:
     """(coa_id, outlet) → mutasi bersih (dr − cr) jurnal posted periode itu."""
-    out: dict[tuple, float] = defaultdict(float)
+    out: dict[tuple, int] = defaultdict(int)   # ADR-0012: Σ dalam integer sen, rupiah di akhir
     async for je in get_db().journal_entries.find({"period": period, "status": "posted", "deleted_at": None},
                                                   {"_id": 0, "lines": 1, "outlet_id": 1}):
         for ln in je.get("lines") or []:
-            out[(ln.get("coa_id"), ln.get("dim_outlet") or je.get("outlet_id"))] += float(ln.get("dr") or 0) - float(ln.get("cr") or 0)
-    return out
+            out[(ln.get("coa_id"), ln.get("dim_outlet") or je.get("outlet_id"))] += read_cents(ln, "dr") - read_cents(ln, "cr")
+    return defaultdict(float, {k: cents_to_float(v) for k, v in out.items()})
 
 
 def _next(period: str) -> str:
@@ -235,6 +236,7 @@ async def accrual_proposals(period: str, user: dict, *, months: int = 3) -> dict
         {"period": period, "deleted_at": None, "reference.source": "accrual"}, {"description": 1})}
     for pr in props:
         pr["sudah_dibukukan"] = pr["journal"]["description"] in booked
-    return {"period": period, "usulan": props, "total": round(sum(p["nominal"] for p in props if not p["sudah_dibukukan"]), 2),
+    total_sen = sum_cents(to_cents(p["nominal"], rounding=HALF_UP) for p in props if not p["sudah_dibukukan"])
+    return {"period": period, "usulan": props, "total": cents_to_float(total_sen),
             "catatan": "Bukukan tiap usulan (journal) dan jurnal baliknya (reversal) lewat POST /api/finance/journals/manual — "
                        "keduanya butuh persetujuan."}

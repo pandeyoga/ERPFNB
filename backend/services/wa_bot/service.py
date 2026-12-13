@@ -437,6 +437,7 @@ def _amount_of(action: dict) -> float:
             if isinstance(ln, dict):
                 q = ln.get("qty") or ln.get("qty_received") or 1
                 p = ln.get("unit_cost") or ln.get("unit_price") or ln.get("price") or 0
+                # money-ok: estimasi nominal usulan (body bebas, qty × harga satuan) untuk ambang PIN, tidak dibukukan
                 s += float(ln.get("total") or ln.get("amount") or (q * p) or 0)
         vals.append(s)
     return max(vals) if vals else 0.0

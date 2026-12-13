@@ -25,6 +25,7 @@ from statistics import mean, pstdev
 from typing import Optional
 
 from core.db import get_db
+from core.money import HALF_UP, cents_to_float, read_cents, sum_cents, to_cents
 
 logger = logging.getLogger("aurora.ai_audit")
 WIB = timezone(timedelta(hours=7))
@@ -47,6 +48,10 @@ TRUSTED_SOURCES = ("bank_recon", "ocr", "accrual", "accrual_reversal", "opening_
 SPLIT_LIMIT = 10_000_000
 
 
+_ROUND_MIN_SEN = to_cents(5_000_000)    # jurnal manual "angka bulat" ≥ Rp 5 jt kelipatan Rp 1 jt (ADR-0012: dalam sen)
+_ROUND_UNIT_SEN = to_cents(1_000_000)
+
+
 def _rp(v: float) -> str:
     return f"Rp {v:,.0f}".replace(",", ".")
 
@@ -64,12 +69,13 @@ def _wib(iso: Optional[str]) -> Optional[datetime]:
 async def _dup_invoices(since: str) -> list[dict]:
     db = get_db()
     rows = await db.ap_ledgers.find({"deleted_at": None, "invoice_date": {"$gte": since}},
-                                    {"_id": 0, "id": 1, "vendor_id": 1, "invoice_no": 1, "amount": 1, "invoice_date": 1, "outlet_id": 1}).to_list(20000)
+                                    {"_id": 0, "id": 1, "vendor_id": 1, "invoice_no": 1, "amount": 1, "amount_sen": 1, "invoice_date": 1,
+                                     "outlet_id": 1}).to_list(20000)
     out, by_no, by_amt = [], defaultdict(list), defaultdict(list)
     for r in rows:
         if r.get("invoice_no"):
             by_no[(r["vendor_id"], re.sub(r"[^a-z0-9]", "", str(r["invoice_no"]).lower()))].append(r)
-        by_amt[(r["vendor_id"], float(r.get("amount") or 0), r.get("invoice_date"))].append(r)
+        by_amt[(r["vendor_id"], read_cents(r, "amount"), r.get("invoice_date"))].append(r)   # ADR-0012: nominal sen
     seen = set()
     for groups, why in ((by_no, "nomor invoice sama"), (by_amt, "vendor, nominal & tanggal sama")):
         for _, g in groups.items():
@@ -82,7 +88,7 @@ async def _dup_invoices(since: str) -> list[dict]:
             out.append({"type": "duplicate_invoice", "source_type": "ap_ledger", "source_id": ids[1], "vendor_id": g[0]["vendor_id"],
                         "outlet_id": g[0].get("outlet_id"), "severity": "severe",
                         "title": f"Invoice ganda: {g[0].get('invoice_no') or ''} ({why})",
-                        "description": f"{len(g)} invoice AP dengan {why}, total {_rp(sum(float(x.get('amount') or 0) for x in g))}.",
+                        "description": f"{len(g)} invoice AP dengan {why}, total {_rp(cents_to_float(sum_cents(read_cents(x, 'amount') for x in g)))}.",
                         "details": {"ap_ids": list(ids), "invoice_no": g[0].get("invoice_no"), "amount": g[0].get("amount")},
                         "recommended_action": "Cocokkan dengan dokumen asli; batalkan salah satu sebelum dibayar."})
     return out
@@ -110,20 +116,23 @@ async def _dup_evidence() -> list[dict]:
 async def _split_purchases(since: str, limit: float) -> list[dict]:
     db = get_db()
     pos = await db.purchase_orders.find({"deleted_at": None, "order_date": {"$gte": since}, "status": {"$nin": ["cancelled", "rejected", "draft"]}},
-                                        {"_id": 0, "id": 1, "doc_no": 1, "vendor_id": 1, "outlet_id": 1, "order_date": 1, "grand_total": 1}).to_list(20000)
+                                        {"_id": 0, "id": 1, "doc_no": 1, "vendor_id": 1, "outlet_id": 1, "order_date": 1, "grand_total": 1,
+                                         "grand_total_sen": 1}).to_list(20000)
+    limit_sen = to_cents(limit, rounding=HALF_UP)   # ADR-0012: batas & total dibandingkan dalam sen
     by_v = defaultdict(list)
     for p in pos:
-        if float(p.get("grand_total") or 0) < limit:
+        if read_cents(p, "grand_total") < limit_sen:
             by_v[(p["vendor_id"], p.get("outlet_id"))].append(p)
     out = []
     for (vid, oid), g in by_v.items():
         g.sort(key=lambda p: p["order_date"])
         for i, p in enumerate(g):
             win = [q for q in g[i:] if date.fromisoformat(q["order_date"][:10]) - date.fromisoformat(p["order_date"][:10]) <= timedelta(days=3)]
-            tot = sum(float(q.get("grand_total") or 0) for q in win)
-            if len(win) >= 2 and tot >= limit:
+            tot_sen = sum_cents(read_cents(q, "grand_total") for q in win)
+            tot = cents_to_float(tot_sen)
+            if len(win) >= 2 and tot_sen >= limit_sen:
                 out.append({"type": "split_purchase", "source_type": "purchase_order", "source_id": win[0]["id"], "vendor_id": vid,
-                            "outlet_id": oid, "severity": "severe" if tot >= 2 * limit else "mild",
+                            "outlet_id": oid, "severity": "severe" if tot_sen >= 2 * limit_sen else "mild",
                             "title": f"{len(win)} PO ke vendor sama dalam 3 hari, total {_rp(tot)}",
                             "description": f"Masing-masing di bawah batas approval {_rp(limit)}: " + ", ".join(q.get("doc_no") or q["id"][:8] for q in win),
                             "details": {"po_ids": [q["id"] for q in win], "total": tot, "limit": limit},
@@ -161,15 +170,18 @@ async def _journals(since: str) -> list[dict]:
     async for j in db.journal_entries.find({"deleted_at": None, "entry_date": {"$gte": since},
                                             "source_type": {"$in": ["manual", "reversal"]}},
                                            {"_id": 0, "id": 1, "doc_no": 1, "source_type": 1, "created_at": 1, "entry_date": 1,
-                                            "total_dr": 1, "attachment_ids": 1, "reference": 1, "description": 1, "outlet_id": 1}):
+                                            "total_dr": 1, "total_dr_sen": 1, "attachment_ids": 1, "reference": 1,
+                                            "description": 1, "outlet_id": 1}):
         t = _wib(j.get("created_at"))
-        amt = float(j.get("total_dr") or 0)
+        amt_sen = read_cents(j, "total_dr")
+        amt = cents_to_float(amt_sen)
         if j["source_type"] == "manual" and t and (t.hour >= 22 or t.hour < 6 or t.weekday() == 6):
             out.append({"type": "journal_off_hours", "source_type": "journal_entry", "source_id": j["id"], "outlet_id": j.get("outlet_id"),
                         "severity": "mild", "title": f"Jurnal manual {j.get('doc_no')} dibuat {t:%a %d %b %H:%M} WIB",
                         "description": f"{j.get('description') or ''} · {_rp(amt)}", "details": {"created_at": j.get("created_at")},
                         "recommended_action": "Pastikan jurnal ini sah & didukung dokumen."})
-        if j["source_type"] == "manual" and amt >= 5_000_000 and amt % 1_000_000 == 0 and not j.get("attachment_ids") and not j.get("reference"):
+        if (j["source_type"] == "manual" and amt_sen >= _ROUND_MIN_SEN and amt_sen % _ROUND_UNIT_SEN == 0
+                and not j.get("attachment_ids") and not j.get("reference")):
             out.append({"type": "round_journal", "source_type": "journal_entry", "source_id": j["id"], "outlet_id": j.get("outlet_id"),
                         "severity": "mild", "title": f"Jurnal manual {j.get('doc_no')} {_rp(amt)} angka bulat tanpa bukti",
                         "description": j.get("description") or "", "details": {"amount": amt},
@@ -193,12 +205,14 @@ async def _petty_patterns(since: str) -> list[dict]:
     db = get_db()
     by_o = defaultdict(list)
     async for p in db.petty_cash_transactions.find({"deleted_at": None, "txn_date": {"$gte": since}, "type": "purchase"},
-                                                   {"_id": 0, "id": 1, "doc_no": 1, "outlet_id": 1, "amount": 1, "description": 1}):
-        if float(p.get("amount") or 0) > 0:
+                                                   {"_id": 0, "id": 1, "doc_no": 1, "outlet_id": 1, "amount": 1, "amount_sen": 1,
+                                                    "description": 1}):
+        p["_amt"] = cents_to_float(read_cents(p, "amount"))   # ADR-0012: rupiah dari sen (bahan statistik)
+        if p["_amt"] > 0:
             by_o[p.get("outlet_id")].append(p)
     out = []
     for oid, rows in by_o.items():
-        amts = [float(r["amount"]) for r in rows]
+        amts = [r["_amt"] for r in rows]
         if len(amts) >= 50:
             first = [int(str(int(a))[0]) for a in amts if a >= 1]
             n = len(first)
@@ -214,9 +228,9 @@ async def _petty_patterns(since: str) -> list[dict]:
         if len(amts) >= 12:
             mu, sd = mean(amts), pstdev(amts)
             for r in rows:
-                if sd and float(r["amount"]) > mu + 3 * sd:
+                if sd and r["_amt"] > mu + 3 * sd:
                     out.append({"type": "amount_outlier", "source_type": "petty_cash", "source_id": r["id"], "outlet_id": oid,
-                                "severity": "mild", "title": f"Kas kecil {r.get('doc_no')} {_rp(float(r['amount']))} jauh di atas pola toko",
+                                "severity": "mild", "title": f"Kas kecil {r.get('doc_no')} {_rp(r['_amt'])} jauh di atas pola toko",
                                 "description": f"Rata-rata {_rp(mu)}, simpangan {_rp(sd)}. {r.get('description') or ''}",
                                 "details": {"amount": r["amount"], "mean": round(mu, 0), "std": round(sd, 0)},
                                 "recommended_action": "Periksa struk & persetujuan transaksi ini."})
@@ -255,13 +269,14 @@ async def _vendor_payments(since: str) -> list[dict]:
         for p in a.get("payments") or []:
             d = str(p.get("date") or p.get("paid_at") or "")[:10]
             if d >= since:
-                out.append({"vendor_id": a["vendor_id"], "amount": float(p.get("amount") or 0), "date": d, "ref": p.get("ref"),
+                out.append({"vendor_id": a["vendor_id"], "amount": cents_to_float(read_cents(p, "amount")), "date": d, "ref": p.get("ref"),
                             "outlet_id": a.get("outlet_id")})
     async for p in db.payment_requests.find({"deleted_at": None, "status": "paid", "payee_type": "vendor"},
-                                            {"_id": 0, "payee_id": 1, "amount": 1, "paid_at": 1, "payment_date": 1, "doc_no": 1, "outlet_id": 1}):
+                                            {"_id": 0, "payee_id": 1, "amount": 1, "amount_sen": 1, "paid_at": 1, "payment_date": 1,
+                                             "doc_no": 1, "outlet_id": 1}):
         d = str(p.get("payment_date") or p.get("paid_at") or "")[:10]
         if d >= since and p.get("payee_id"):
-            out.append({"vendor_id": p["payee_id"], "amount": float(p.get("amount") or 0), "date": d, "ref": p.get("doc_no"),
+            out.append({"vendor_id": p["payee_id"], "amount": cents_to_float(read_cents(p, "amount")), "date": d, "ref": p.get("doc_no"),
                         "outlet_id": p.get("outlet_id")})
     return out
 
@@ -286,7 +301,7 @@ async def _vendor_risk(since: str) -> list[dict]:
         cdate = str(log.get("timestamp") or "")[:10]
         hits = [p for p in by_v[log["entity_id"]] if cdate <= p["date"] <= (datetime.fromisoformat(cdate) + timedelta(days=30)).date().isoformat()] if cdate else []
         if hits:
-            tot = sum(p["amount"] for p in hits)
+            tot = cents_to_float(sum_cents(to_cents(p["amount"]) for p in hits))   # Σ dalam sen
             out.append({"type": "vendor_bank_changed", "source_type": "vendor", "source_id": f"{log['entity_id']}:{cdate}",
                         "vendor_id": log["entity_id"], "severity": "severe", "amount": tot,
                         "title": f"Rekening {vendors.get(log['entity_id'], {}).get('name', 'supplier')} diubah {cdate}, lalu dibayar {_rp(tot)}",
@@ -299,7 +314,7 @@ async def _vendor_risk(since: str) -> list[dict]:
         if not created or created < since:
             continue
         early = [p for p in ps if p["date"] <= (datetime.fromisoformat(created) + timedelta(days=30)).date().isoformat()]
-        tot = sum(p["amount"] for p in early)
+        tot = cents_to_float(sum_cents(to_cents(p["amount"]) for p in early))
         if tot >= NEW_VENDOR_LIMIT:
             out.append({"type": "new_vendor_large_payment", "source_type": "vendor", "source_id": vid, "vendor_id": vid,
                         "severity": "severe" if tot >= 5 * NEW_VENDOR_LIMIT else "mild", "amount": tot,
@@ -335,13 +350,13 @@ async def _opname_recurring(since: str) -> list[dict]:
     async for sess in db.opname_sessions.find({"deleted_at": None, "opname_date": {"$gte": start},
                                                "status": {"$in": ["submitted", "approved", "posted", "completed"]}}, {"_id": 0}):
         for ln in sess.get("lines") or []:
-            vv = float(ln.get("variance_value") or 0)
+            vv = read_cents(ln, "variance_value")   # ADR-0012: selisih opname dalam sen
             if vv < 0:
                 losses[(sess.get("outlet_id"), ln.get("item_id"))].append({"doc": sess.get("doc_no"), "date": sess.get("opname_date"),
-                                                                          "qty": ln.get("variance"), "value": vv, "item": ln.get("item_name")})
+                                                                          "qty": ln.get("variance"), "sen": vv, "item": ln.get("item_name")})
     out = []
     for (oid, iid), ls in losses.items():
-        tot = -sum(x["value"] for x in ls)
+        tot = cents_to_float(-sum_cents(x["sen"] for x in ls))
         if len({x["doc"] for x in ls}) >= 2 and tot >= 100_000:
             out.append({"type": "opname_recurring_loss", "source_type": "item", "source_id": f"{oid}:{iid}", "outlet_id": oid,
                         "severity": "severe" if tot >= 1_000_000 or len(ls) >= 3 else "mild", "amount": tot,
@@ -373,14 +388,15 @@ async def _sensitive_journals(since: str) -> list[dict]:
             continue
         for ln in je.get("lines") or []:
             if ln.get("coa_id") in sens:
-                amt = max(float(ln.get("dr") or 0), float(ln.get("cr") or 0))
+                amt_sen = max(read_cents(ln, "dr"), read_cents(ln, "cr"))   # ADR-0012: dari sen
                 groups[(sens[ln["coa_id"]], ln.get("dim_outlet") or je.get("outlet_id"), str(je.get("entry_date"))[:7])].append(
-                    {"id": je["id"], "doc_no": je.get("doc_no"), "date": je.get("entry_date"), "amount": amt,
+                    {"id": je["id"], "doc_no": je.get("doc_no"), "date": je.get("entry_date"), "sen": amt_sen,
+                     "amount": cents_to_float(amt_sen),
                      "desc": (je.get("description") or "")[:80]})
     out = []
     for (acct, oid, month), js in groups.items():
-        tot = sum(x["amount"] for x in js)
-        top = sorted(js, key=lambda x: -x["amount"])
+        tot = cents_to_float(sum_cents(x["sen"] for x in js))
+        top = sorted(js, key=lambda x: -x["sen"])
         out.append({"type": "sensitive_account_journal", "source_type": "journal_group", "source_id": f"{acct}:{oid}:{month}",
                     "outlet_id": oid, "severity": "severe" if top[0]["amount"] >= 50_000_000 or len(js) >= 20 else "mild", "amount": tot,
                     "title": f"{len(js)} jurnal manual ke akun {acct} ({month}) · {_rp(tot)}",

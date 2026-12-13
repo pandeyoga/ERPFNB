@@ -335,6 +335,7 @@ async def update_entity(entity: str, id_: str, payload: MasterRecordIn,
         for k in ("current_value", "current", "counter", "next", "last_no", "seq"):
             if k in patch and float(patch[k] or 0) < float(before.get(k) or 0):
                 raise ValidationError("Counter number series tidak boleh diturunkan (nomor dokumen bentrok)")
+        # money-ok: penghitung nomor seri dokumen, bukan nominal
         if float(before.get("current_value") or 0) > 0:
             for k in ("code", "format", "prefix", "reset", "padding"):
                 if k in patch and patch[k] != before.get(k):

@@ -32,6 +32,7 @@ def _value(m: dict) -> float:
     for f in ("total_cost", "total_value"):
         if m.get(f) is not None:
             return abs(float(m[f] or 0))
+    # money-ok: estimasi nilai qty × harga satuan untuk analisis AI (tidak dibukukan)
     return abs(float(m.get("qty") or 0) * float(m.get("unit_cost") or 0))
 
 
@@ -103,6 +104,7 @@ async def usage_variance(user: dict, *, outlet_id: Optional[str] = None, start: 
         if q < 0:
             actual[(m["outlet_id"], m["item_id"])] += -q
         if m.get("unit_cost"):
+            # money-ok: harga satuan (ADR-0004), bukan nominal
             cost[(m["outlet_id"], m["item_id"])] = float(m["unit_cost"])
     method = "mutasi keluar tercatat"
     ops = {}

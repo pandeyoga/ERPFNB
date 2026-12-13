@@ -8,6 +8,7 @@ from typing import Optional
 
 from core.db import get_db
 from core.clock import today_local
+from core.money import HALF_UP, cents_to_float, read_cents, to_cents
 
 from services._anomaly.helpers import (
     DEFAULT_THRESHOLDS,
@@ -45,7 +46,7 @@ async def detect_sales_deviation(
     })
     hist: list[float] = []
     async for d in cursor:
-        hist.append(float(d.get("grand_total", 0) or 0))
+        hist.append(cents_to_float(read_cents(d, "grand_total")))   # ADR-0012: dibaca dari sen (statistik)
 
     stats = _rolling_stats(hist)
     if stats["count"] < min_points or stats["stddev"] <= 0:
@@ -62,7 +63,7 @@ async def detect_sales_deviation(
         "severity": sev,
         "z_score": round(z, 3),
         "deviation_pct": round(dev_pct, 2),
-        "observed": round(amount, 2),
+        "observed": cents_to_float(to_cents(amount, rounding=HALF_UP)),
         "baseline_mean": round(stats["mean"], 2),
         "baseline_stddev": round(stats["stddev"], 2),
         "baseline_count": stats["count"],
@@ -95,7 +96,7 @@ async def detect_vendor_price_spike(
     async for gr in cursor:
         for ln in gr.get("lines", []):
             if ln.get("item_id") == item_id:
-                uc = float(ln.get("unit_cost", 0) or 0)
+                uc = float(ln.get("unit_cost", 0) or 0)  # money-ok: harga per satuan (ADR-0004), tidak dijumlah
                 if uc > 0:
                     prices.append(uc)
 
@@ -112,6 +113,7 @@ async def detect_vendor_price_spike(
         sev = "none"
     return {
         "severity": sev, "deviation_pct": round(pct, 2),
+        # money-ok: harga per satuan & rata-ratanya (ADR-0004 / ADR-0012 §4), statistik lonjakan harga
         "observed": round(unit_cost, 2), "baseline_mean": round(avg, 2),
         "baseline_count": len(prices), "window_days": window_days,
     }
@@ -217,7 +219,7 @@ async def detect_ap_cash_spike(
         return {"severity": "none", "reason": "no_cash_accounts"}
 
     # Sum MTD cash outflow (Cr on cash accounts)
-    mtd_outflow = 0.0
+    mtd_out_sen = 0   # ADR-0012: Σ kredit akun kas dalam integer sen
     async for je in db.journal_entries.find({
         "deleted_at": None, "status": "posted",
         "entry_date": {"$gte": start, "$lte": cap},
@@ -229,7 +231,8 @@ async def detect_ap_cash_spike(
                 continue
             if brand_id and ln.get("dim_brand") != brand_id:
                 continue
-            mtd_outflow += float(ln.get("cr", 0) or 0)
+            mtd_out_sen += read_cents(ln, "cr")
+    mtd_outflow = cents_to_float(mtd_out_sen)
 
     # Baseline: avg outflow over last 3 complete months (same metric)
     baselines: list[float] = []
@@ -244,7 +247,7 @@ async def detect_ap_cash_spike(
             b_end = f"{by + 1:04d}-01-01"
         else:
             b_end = f"{by:04d}-{bm + 1:02d}-01"
-        tot = 0.0
+        tot_sen = 0
         async for je in db.journal_entries.find({
             "deleted_at": None, "status": "posted",
             "entry_date": {"$gte": b_start, "$lt": b_end},
@@ -256,7 +259,8 @@ async def detect_ap_cash_spike(
                     continue
                 if brand_id and ln.get("dim_brand") != brand_id:
                     continue
-                tot += float(ln.get("cr", 0) or 0)
+                tot_sen += read_cents(ln, "cr")
+        tot = cents_to_float(tot_sen)
         if tot > 0:
             baselines.append(tot)
 

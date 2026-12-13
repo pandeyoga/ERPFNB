@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from decimal import Decimal
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional
@@ -21,7 +22,7 @@ from core.db import get_db
 from core.enums import ArStatus  # L-40 (E-64): AR batal = cancelled (bukan void)
 from core.clock import today_local
 from core.exceptions import ConflictError, ValidationError
-from core.money import HALF_UP, cents_to_float, dual, to_cents
+from core.money import HALF_UP, cents_to_float, dual, sum_cents, to_cents
 from core.tx import run_in_transaction, tx_active
 from models.ar import ZERO_SEN as AR_ZERO_SEN
 from services._money.spec import mark
@@ -57,6 +58,18 @@ def _unit(u: Any) -> Optional[str]:
     return UNIT_ALIASES.get(s, s) or None
 
 
+def _s(v: Any) -> int:
+    """Nominal berkas impor (rupiah) → integer sen, HALF_UP sekali di batas (ADR-0012); kosong = 0."""
+    return to_cents(v or 0, rounding=HALF_UP)
+
+
+def _line_sen(r: dict, k: str) -> int:
+    """Nominal baris: kolom nominal bila terisi, selain itu qty × harga satuan dibulatkan ke sen (HALF_UP)."""
+    if r.get(k):
+        return _s(r.get(k))
+    return _s(Decimal(str(r.get("qty") or 0)) * Decimal(str(r.get("unit_cost") or 0)))
+
+
 def _key(s: Any) -> str:
     return re.sub(r"[^a-z0-9]", "", clean_text(s).lower())
 
@@ -68,6 +81,7 @@ def party_import_key(party_id: Optional[str], invoice_no: Any, inv_date: Optiona
     if norm:
         return f"{party_id}|inv:{norm}"
     try:
+        # money-ok: teks kunci idempotensi — format & pembulatan harus sama dengan kunci tersimpan (bukan aritmetika)
         amt = f"{round(float(amount or 0), 2):.2f}"
     except (TypeError, ValueError):
         amt = str(amount)
@@ -276,14 +290,14 @@ async def preview(b: dict, ex: dict, user: dict) -> dict:
                     issues.append(f"supplier '{r.get('vendor')}' tidak dikenal")
                     unres("vendor", r.get("vendor"))
                 if r.get("unit_cost") is None and r.get("total") is not None and r.get("qty"):
-                    r["unit_cost"] = round(r["total"] / r["qty"], 2)
+                    r["unit_cost"] = round(r["total"] / r["qty"], 2)  # money-ok: harga per satuan (ADR-0004)
                 if not r.get("qty") or r["qty"] <= 0:
                     issues.append("qty kosong/≤ 0")
             if target == "opname" and r.get("counted_qty") is None:
                 issues.append("qty fisik kosong")
             if target == "opening_stock":
                 if r.get("unit_cost") is None and r.get("total") is not None and r.get("qty"):
-                    r["unit_cost"] = round(r["total"] / r["qty"], 2)
+                    r["unit_cost"] = round(r["total"] / r["qty"], 2)  # money-ok: harga per satuan (ADR-0004)
                 try:
                     _stock_batch(r)
                 except ValidationError as e:
@@ -381,13 +395,13 @@ async def preview(b: dict, ex: dict, user: dict) -> dict:
         counts[r["status"]] += 1
     summary = {"baris": len(out), **counts}
     if target == "opening_gl":
-        dr = sum(float(r.get("debit") or 0) + max(float(r.get("balance") or 0), 0) for r in out if r["status"] == "siap")
-        cr = sum(float(r.get("credit") or 0) + max(-float(r.get("balance") or 0), 0) for r in out if r["status"] == "siap")
-        summary.update({"total_debit": round(dr, 2), "total_kredit": round(cr, 2), "selisih": round(dr - cr, 2)})
+        ready = [r for r in out if r["status"] == "siap"]   # ADR-0012: Σ dalam integer sen
+        dr = sum_cents(_s(r.get("debit")) + max(_s(r.get("balance")), 0) for r in ready)
+        cr = sum_cents(_s(r.get("credit")) + max(-_s(r.get("balance")), 0) for r in ready)
+        summary.update({"total_debit": cents_to_float(dr), "total_kredit": cents_to_float(cr), "selisih": cents_to_float(dr - cr)})
     elif target in ("opening_ap", "opening_ar", "purchases", "opening_stock", "budget"):
         k = {"purchases": "total", "opening_stock": "total"}.get(target, "amount")
-        summary["total"] = round(sum(float(r.get(k) or (float(r.get("qty") or 0) * float(r.get("unit_cost") or 0))) for r in out
-                                     if r["status"] == "siap"), 2)
+        summary["total"] = cents_to_float(sum_cents(_line_sen(r, k) for r in out if r["status"] == "siap"))
     issues = list(ex.get("issues") or [])
     if target == "opening_gl" and abs(summary.get("selisih") or 0) > 1:
         issues.append({"level": "warning", "pesan": f"Neraca saldo tidak seimbang (selisih {_rp(summary['selisih'])}) — "
@@ -482,7 +496,7 @@ async def _commit_master(b: dict, rows: list[dict], user: dict) -> dict:
             if r.get("payment_terms_days") is not None:
                 doc["credit_terms_days" if target == "customers" else "payment_terms_days"] = int(r["payment_terms_days"])
             if r.get("credit_limit") is not None:
-                doc["credit_limit"] = float(r["credit_limit"])
+                doc["credit_limit"] = cents_to_float(_s(r["credit_limit"]))   # master non-sen: rupiah 2 desimal
         if r["status"] == "ubah" and r.get("match_id"):
             doc["updated_at"] = _now()
             await db[coll].update_one({"id": r["match_id"]}, {"$set": doc})
@@ -527,11 +541,11 @@ async def _commit_purchases(b: dict, rows: list[dict], user: dict) -> dict:
     docs = [{"id": str(uuid.uuid4()), "batch_id": b["id"], "date": r["date"], "vendor_id": r["vendor_id"], "vendor_name": r.get("vendor"),
              "invoice_no": r.get("invoice_no"), "invoice_key": _key(r.get("invoice_no")), "outlet_id": r["outlet_id"], "item_id": r["item_id"],
              "item_name": r["item_name"], "qty": r["qty"], "unit": _unit(r.get("unit")), "unit_cost": r["unit_cost"],
-             "total": round(r.get("total") or r["qty"] * r["unit_cost"], 2), "created_at": _now(), "created_by": user["id"], "deleted_at": None}
+             "total": cents_to_float(_line_sen(r, "total")), "created_at": _now(), "created_by": user["id"], "deleted_at": None}
             for r in ok]
     if docs:
         await db.purchase_history.insert_many(docs)
-    return {"mode": mode, "baris_riwayat": len(docs), "nilai": round(sum(d["total"] for d in docs), 2),
+    return {"mode": mode, "baris_riwayat": len(docs), "nilai": cents_to_float(sum_cents(to_cents(d["total"]) for d in docs)),
             "created": {"purchase_history": [d["id"] for d in docs]}}
 
 
@@ -564,13 +578,14 @@ async def _commit_opening_gl(b: dict, rows: list[dict], user: dict) -> dict:
     from services import gl_mapping
     d = _opening_date(b.get("options") or {})
     ok = [r for r in rows if r["status"] == "siap"]
-    by: dict[str, float] = defaultdict(float)
+    by: dict[str, int] = defaultdict(int)   # ADR-0012: saldo per akun dalam integer sen
     for r in ok:
-        by[r["coa_id"]] += float(r.get("debit") or 0) - float(r.get("credit") or 0) + float(r.get("balance") or 0)
-    lines = [{"coa_id": c, "dr": round(v, 2) if v > 0 else 0, "cr": round(-v, 2) if v < 0 else 0, "memo": "Saldo awal migrasi"}
-             for c, v in by.items() if abs(v) >= 0.01]
-    diff = round(sum(ln["dr"] - ln["cr"] for ln in lines), 2)
-    if abs(diff) >= 0.01:
+        by[r["coa_id"]] += _s(r.get("debit")) - _s(r.get("credit")) + _s(r.get("balance"))
+    lines = [{"coa_id": c, "dr": cents_to_float(v) if v > 0 else 0, "cr": cents_to_float(-v) if v < 0 else 0,
+              "memo": "Saldo awal migrasi"} for c, v in by.items() if v]
+    diff_sen = sum_cents(v for v in by.values() if v)
+    diff = cents_to_float(diff_sen)
+    if diff_sen:
         re_coa = await gl_mapping.resolve("retained_earnings")
         lines.append({"coa_id": re_coa, "dr": -diff if diff < 0 else 0, "cr": diff if diff > 0 else 0, "memo": "Selisih saldo awal → Laba Ditahan"})
     if not lines:
@@ -619,7 +634,7 @@ async def _commit_opening_party(b: dict, rows: list[dict], user: dict) -> dict:
                    "outlet_id": r.get("outlet_id"), "opening": True, "import_batch_id": b["id"], "import_key": ik, "receipts": [],
                    "created_at": _now(), "updated_at": _now(), "deleted_at": None, "created_by": user["id"]}
         docs.append(doc)
-    total = round(sum(doc["amount"] if ap else doc["total_amount"] for doc in docs), 2)
+    total = cents_to_float(sum_cents(doc["amount_sen"] if ap else doc["total_amount_sen"] for doc in docs))
     lines = None
     if docs and opts.get("post_gl", True):
         re_coa = await gl_mapping.resolve("retained_earnings")
@@ -736,7 +751,7 @@ async def _commit_budget(b: dict, rows: list[dict], user: dict) -> dict:
     ids = []
     for (period, oid), ls in groups.items():
         bud = await create_budget({"name": f"Budget {period} (impor)", "period": period, "period_type": "monthly", "outlet_id": oid,
-                                   "lines": [{"coa_id": r["coa_id"], "amount": float(r["amount"])} for r in ls],
+                                   "lines": [{"coa_id": r["coa_id"], "amount": cents_to_float(_s(r["amount"]))} for r in ls],
                                    "notes": f"Impor dari {b.get('filename')}"}, user_id=user["id"])
         ids.append(bud["id"])
     return {"budget_dibuat": len(ids), "created": {"budgets": ids}}

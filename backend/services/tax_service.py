@@ -116,6 +116,7 @@ async def calc_ppn(gross_amount: float, on_date: Optional[str] = None) -> dict:
     except ValueError as e:
         from core.exceptions import ValidationError
         raise ValidationError(str(e), field="gross_amount")
+    # money-ok: kalkulator pajak, golden F5
     ppn_amount = float(calc["ppn"])
     return {
         "enabled": True,
@@ -127,9 +128,12 @@ async def calc_ppn(gross_amount: float, on_date: Optional[str] = None) -> dict:
         "dpp_method": terms["dpp_method"],
         "kode_transaksi": terms["kode_transaksi"],
         "gross_amount": gross_amount,
+        # money-ok: kalkulator pajak, golden F5
         "dpp": float(calc["dpp"]),
+        # money-ok: kalkulator pajak, golden F5
         "dpp_nilai_lain": float(calc["dpp_nilai_lain"]),
         "ppn_amount": ppn_amount,
+        # money-ok: kalkulator pajak, golden F5
         "total_with_ppn": round(float(calc["dpp"]) + ppn_amount, 2),
     }
 
@@ -152,6 +156,7 @@ def calc_pph21_annual(annual_pkp: float) -> float:
             break
         taxable_in_bracket = min(annual_pkp, upper) - lower
         tax += taxable_in_bracket * rate
+    # money-ok: kalkulator pajak, golden F5
     return round(tax, 2)
 
 
@@ -172,6 +177,7 @@ def calc_pph21_monthly(
     annual_gross = monthly_gross * 12
     annual_pkp = max(0.0, annual_gross - ptkp)
     annual_tax = calc_pph21_annual(annual_pkp)
+    # money-ok: kalkulator pajak, golden F5
     monthly_tax = round(annual_tax / 12, 2)
     return {
         "monthly_gross": monthly_gross,
@@ -181,6 +187,7 @@ def calc_pph21_monthly(
         "annual_pkp": annual_pkp,
         "annual_tax": annual_tax,
         "monthly_tax": monthly_tax,
+        # money-ok: kalkulator pajak, golden F5
         "effective_rate": round(monthly_tax / monthly_gross * 100, 2) if monthly_gross else 0,
     }
 
@@ -207,6 +214,7 @@ async def calc_pph23(gross_amount: float, service_type: str = "jasa") -> dict:
         raw = await get_value("TAX_PPH23_RATE") or "0.02"
         rate = float(raw)
 
+    # money-ok: kalkulator pajak, golden F5
     wh_amount = round(gross_amount * rate, 2)
     return {
         "enabled": True,
@@ -217,6 +225,7 @@ async def calc_pph23(gross_amount: float, service_type: str = "jasa") -> dict:
         "rate_pct": round(rate * 100, 2),
         "gross_amount": gross_amount,
         "wh_amount": wh_amount,
+        # money-ok: kalkulator pajak, golden F5
         "net_amount": round(gross_amount - wh_amount, 2),
     }
 
@@ -238,6 +247,7 @@ async def calc_pph42(gross_amount: float, service_type: str = "sewa_bangunan") -
         raw = await get_value("TAX_PPH42_RATE") or "0.10"
         rate = float(raw)
 
+    # money-ok: kalkulator pajak, golden F5
     wh_amount = round(gross_amount * rate, 2)
     return {
         "enabled": True,
@@ -248,6 +258,7 @@ async def calc_pph42(gross_amount: float, service_type: str = "sewa_bangunan") -
         "rate_pct": round(rate * 100, 2),
         "gross_amount": gross_amount,
         "wh_amount": wh_amount,
+        # money-ok: kalkulator pajak, golden F5
         "net_amount": round(gross_amount - wh_amount, 2),
     }
 

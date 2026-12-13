@@ -25,6 +25,7 @@ from openpyxl.styles import Font, PatternFill
 
 from core.db import get_db
 from core.exceptions import ValidationError
+from core.money import HALF_UP, cents_to_float, to_cents
 
 logger = logging.getLogger("aurora.excel_import")
 
@@ -452,7 +453,8 @@ def _prepare_document(entity_type: str, row_data: dict, user_id: str, is_update:
         doc["email"] = row_data.get("email")
         doc["address"] = row_data.get("address")
         doc["city"] = row_data.get("city")
-        doc["credit_limit"] = float(row_data.get("credit_limit") or 0)
+        # Plafon kredit (master, bukan MONEY_SPEC) → dinormalisasi ke sen HALF_UP; teks tak terbaca = galat baris
+        doc["credit_limit"] = cents_to_float(to_cents(row_data.get("credit_limit") or 0, rounding=HALF_UP))
         doc["payment_terms_days"] = int(row_data.get("payment_terms_days") or 14)
         if not is_update:
             doc["created_at"] = _now()

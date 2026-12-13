@@ -21,7 +21,7 @@ from typing import Any, Optional
 from core.claims import claim_transition
 from core.db import get_db
 from core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
-from core.money import HALF_UP, dual, sen_field, to_cents
+from core.money import HALF_UP, allocate, cents_to_float, dual, sen_field, sum_cents, to_cents
 from services._money.spec import mark as money_mark
 from pymongo.errors import BulkWriteError, DuplicateKeyError
 from core.security import scoped_outlet_ids
@@ -364,47 +364,55 @@ def _minutes(t: Optional[str]) -> int:
     return int(h) * 60 + int(m)
 
 
+def _sen(v) -> int:
+    """Nominal transaksi berkas (rupiah) → integer sen (HALF_UP sekali per transaksi); kosong = 0."""
+    return to_cents(v or 0, rounding=HALF_UP)
+
+
 def build_recap(txs: list[dict], opts: dict) -> dict:
-    """Transaksi satu toko/hari → payload Daily Sales (channel, pembayaran, bucket food/beverage, SC, pajak)."""
-    ch: dict[str, dict] = defaultdict(lambda: {"gross": 0.0, "discount": 0.0, "net": 0.0})
-    pay: dict[str, float] = defaultdict(float)
-    buckets: dict[str, float] = defaultdict(float)
-    sc = tax = net = 0.0
+    """Transaksi satu toko/hari → payload Daily Sales (channel, pembayaran, bucket food/beverage, SC, pajak).
+
+    ADR-0012 (F7b): dijumlah dalam integer sen; net transaksi dibagi ke bucket food/beverage lewat `allocate`
+    (Σ bucket = net persis, tanpa residu float); payload tetap rupiah 2 desimal (produsen Daily Sales menulis sen)."""
+    ch: dict[str, dict] = defaultdict(lambda: {"gross": 0, "discount": 0, "net": 0})
+    pay: dict[str, int] = defaultdict(int)
+    buckets: dict[str, int] = defaultdict(int)
+    sc = tax = net = 0
     count = 0
     for t in txs:
         split_ch = t.get("channel_split") or {}
         if split_ch:
             for name, amt in split_ch.items():
-                ch[name]["gross"] += amt
-                ch[name]["net"] += amt
+                ch[name]["gross"] += _sen(amt)
+                ch[name]["net"] += _sen(amt)
         else:
             c = ch[t["channel"]]
-            c["gross"] += t.get("gross") or 0
-            c["discount"] += t.get("discount") or 0
-            c["net"] += t.get("net") or 0
+            c["gross"] += _sen(t.get("gross"))
+            c["discount"] += _sen(t.get("discount"))
+            c["net"] += _sen(t.get("net"))
         for pid, amt in (t.get("payment_split") or {}).items():
-            pay[pid] += amt
+            pay[pid] += _sen(amt)
         if t.get("payment_method_id"):
-            pay[t["payment_method_id"]] += t.get("total") or 0
-        tnet = t.get("net") or 0
+            pay[t["payment_method_id"]] += _sen(t.get("total"))
+        tnet = _sen(t.get("net"))
         net += tnet
-        sc += t.get("service_charge") or 0
-        tax += t.get("tax") or 0
+        sc += _sen(t.get("service_charge"))
+        tax += _sen(t.get("tax"))
         count += int(t["trx_count"]) if t.get("trx_count") else 1
         items = t.get("items") or []
-        base = sum(abs(i["amount"] or 0) for i in items)
-        if items and base:
-            for i in items:
-                buckets[engine.bucket_of(i["name"], i.get("category") or "")] += tnet * abs(i["amount"] or 0) / base
+        weights = [abs(i["amount"] or 0) for i in items]
+        if items and sum(weights):
+            for i, part in zip(items, allocate(tnet, weights)):
+                buckets[engine.bucket_of(i["name"], i.get("category") or "")] += part
         else:
             buckets[opts.get("default_bucket") or "food"] += tnet
-    gt = round(net + sc + tax, 2)
-    return {"net": round(net, 2), "grand_total": gt, "paid": round(sum(pay.values()), 2), "transaction_count": count,
-            "channels": [{"channel": k, "gross": round(v["gross"], 2), "discount": round(v["discount"], 2), "net": round(v["net"], 2)}
+    f = cents_to_float
+    return {"net": f(net), "grand_total": f(net + sc + tax), "paid": f(sum_cents(pay.values())), "transaction_count": count,
+            "channels": [{"channel": k, "gross": f(v["gross"]), "discount": f(v["discount"]), "net": f(v["net"])}
                          for k, v in ch.items()],
-            "payment_breakdown": [{"payment_method_id": k, "amount": round(v, 2)} for k, v in pay.items() if v],
-            "revenue_buckets": [{"bucket": k, "amount": round(v, 2)} for k, v in buckets.items() if v],
-            "service_charge": round(sc, 2), "tax_amount": round(tax, 2)}
+            "payment_breakdown": [{"payment_method_id": k, "amount": f(v)} for k, v in pay.items() if v],
+            "revenue_buckets": [{"bucket": k, "amount": f(v)} for k, v in buckets.items() if v],
+            "service_charge": f(sc), "tax_amount": f(tax)}
 
 
 def _classify(ds: Optional[dict], recap: dict, fresh: list[dict]) -> tuple[str, str]:
@@ -700,23 +708,26 @@ async def _attach_items(rows: list[dict]) -> None:
 
 def _merge(existing: dict, recap: dict) -> dict:
     out = dict(recap)
+    # ADR-0012 (F7b): penjumlahan draft Daily Sales lama + rekap baru dalam integer sen (dokumen lama: cermin rupiah
+    # lewat `_sen`, sama dengan migrasi legacy_to_cents)
     ch = {c["channel"]: dict(c) for c in existing.get("channels") or []}
     for c in recap["channels"]:
         cur = ch.setdefault(c["channel"], {"channel": c["channel"], "gross": 0, "discount": 0, "net": 0})
         for k in ("gross", "discount", "net"):
-            cur[k] = round((cur.get(k) or 0) + c[k], 2)
-    out["channels"] = list(ch.values())
-    pay = defaultdict(float)
+            cur[k] = cents_to_float(_sen(cur.get(k)) + _sen(c[k]))
+    out["channels"] = [{k: v for k, v in c.items() if not k.endswith("_sen")} for c in ch.values()]
+    pay: dict = defaultdict(int)
     for p in (existing.get("payment_breakdown") or []) + recap["payment_breakdown"]:
         if p.get("payment_method_id"):
-            pay[p["payment_method_id"]] += float(p.get("amount") or 0)
-    out["payment_breakdown"] = [{"payment_method_id": k, "amount": round(v, 2)} for k, v in pay.items()]
-    bk = defaultdict(float)
+            pay[p["payment_method_id"]] += _sen(p.get("amount"))
+    out["payment_breakdown"] = [{"payment_method_id": k, "amount": cents_to_float(v)} for k, v in pay.items()]
+    bk: dict = defaultdict(int)
     for x in (existing.get("revenue_buckets") or []) + recap["revenue_buckets"]:
-        bk[x.get("bucket") or "other"] += float(x.get("amount") or 0)
-    out["revenue_buckets"] = [{"bucket": k, "amount": round(v, 2)} for k, v in bk.items()]
-    for k in ("service_charge", "tax_amount", "transaction_count"):
-        out[k] = (existing.get(k) or 0) + recap[k]
+        bk[x.get("bucket") or "other"] += _sen(x.get("amount"))
+    out["revenue_buckets"] = [{"bucket": k, "amount": cents_to_float(v)} for k, v in bk.items()]
+    for k in ("service_charge", "tax_amount"):
+        out[k] = cents_to_float(_sen(existing.get(k)) + _sen(recap[k]))
+    out["transaction_count"] = (existing.get("transaction_count") or 0) + recap["transaction_count"]
     return out
 
 

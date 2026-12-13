@@ -22,12 +22,14 @@ from reportlab.platypus import (
 
 from core.db import get_db
 from core.exceptions import NotFoundError
+from core.money import cents_to_float, read_cents
 
 
 def _fmt_rp(amount: float | int | None) -> str:
     if amount is None:
         return "Rp 0"
     try:
+        # money-ok: format tampilan PDF/email (dibulatkan ke rupiah penuh), bukan aritmetika
         n = int(round(float(amount)))
     except Exception:  # noqa: BLE001
         return "Rp 0"
@@ -187,9 +189,9 @@ async def build_po_pdf(po_id: str, *, user: dict | None = None) -> bytes:
         qty = ln.get("qty", 0)
         unit = ln.get("unit", "pcs")
         unit_cost = ln.get("unit_cost", 0)
-        disc = ln.get("discount", 0)
+        disc = cents_to_float(read_cents(ln, "discount"))
         tax = ln.get("tax_rate", ln.get("tax_pct", 0))
-        total = ln.get("total", 0)
+        total = cents_to_float(read_cents(ln, "total"))
         rows.append([
             str(i),
             Paragraph(f"<b>{item_name}</b>", note),
@@ -197,6 +199,7 @@ async def build_po_pdf(po_id: str, *, user: dict | None = None) -> bytes:
             unit,
             _fmt_rp(unit_cost),
             _fmt_rp(disc) if disc else "—",
+            # money-ok: tarif pajak (rasio → persen tampilan), bukan nominal
             f"{float(tax)*100:.0f}%" if (isinstance(tax, (int, float)) and tax <= 1) else f"{tax}",
             _fmt_rp(total),
         ])
@@ -231,10 +234,10 @@ async def build_po_pdf(po_id: str, *, user: dict | None = None) -> bytes:
 
     # Totals
     totals_data = [
-        ["Subtotal", _fmt_rp(po.get("subtotal", 0))],
-        ["Pajak", _fmt_rp(po.get("tax_total", 0))],
-        ["Diskon", _fmt_rp(po.get("discount_total", 0))],
-        ["Grand Total", _fmt_rp(po.get("grand_total", 0))],
+        ["Subtotal", _fmt_rp(cents_to_float(read_cents(po, "subtotal")))],
+        ["Pajak", _fmt_rp(cents_to_float(read_cents(po, "tax_total")))],
+        ["Diskon", _fmt_rp(cents_to_float(read_cents(po, "discount_total")))],
+        ["Grand Total", _fmt_rp(cents_to_float(read_cents(po, "grand_total")))],
     ]
     totals_tbl = Table(totals_data, colWidths=[40 * mm, 40 * mm], hAlign="RIGHT")
     totals_tbl.setStyle(TableStyle([
@@ -308,8 +311,7 @@ async def build_po_pdf(po_id: str, *, user: dict | None = None) -> bytes:
 def build_po_email_html(po: dict, vendor: dict | None, message: str) -> str:
     """Build a friendly Indonesian-flavored HTML body for PO email."""
     doc_no = po.get("doc_no", po.get("id", "")[:8])
-    grand = po.get("grand_total", 0)
-    rp = f"Rp {int(round(float(grand))):,}".replace(",", ".") if grand else "Rp 0"
+    rp = _fmt_rp(cents_to_float(read_cents(po, "grand_total")))
     vendor_name = (vendor or {}).get("name", "—")
     delivery = po.get("expected_delivery_date") or "—"
     user_msg = (message or "").strip()
@@ -380,7 +382,7 @@ async def email_po(po: dict, *, user: dict, to: list[str] | None = None, subject
 
     html_body = build_po_email_html(po, vendor, message)
     text_body = (
-        f"PO {po.get('doc_no','')} — Total Rp {int(round(float(po.get('grand_total',0)))):,}".replace(",", ".")
+        f"PO {po.get('doc_no','')} — Total {_fmt_rp(cents_to_float(read_cents(po, 'grand_total')))}"
         + (f"\n\n{message.strip()}" if message and message.strip() else "")
     )
     attachments = []

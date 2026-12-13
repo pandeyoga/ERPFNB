@@ -17,6 +17,7 @@ from core.audit import log as audit_log
 from core.db import get_db
 from core.clock import today_local
 from core.exceptions import NotFoundError, ValidationError
+from core.money import cents_to_float, read_cents
 from services.ai_purchasing.units import dim_of
 
 FOOD_COST_ALERT = 0.35
@@ -34,6 +35,7 @@ async def item_costs(item_ids: list[str]) -> dict[str, dict]:
     lalu penawaran supplier / katalog vendor."""
     from services._inventory.valuation import item_avg_costs
     db = get_db()
+    # money-ok: HPP resep & harga jual menu = biaya/harga PER PORSI dari harga satuan (ADR-0004, ADR-0012 §4 — estimasi costing, tidak dibukukan)
     out: dict[str, dict] = {k: {"cost": round(v["cost"], 2), "unit": v.get("unit"), "source": "rata-rata persediaan",
                                 "date": None} for k, v in (await item_avg_costs(item_ids)).items()}
     item_ids = [i for i in item_ids if i not in out]
@@ -45,20 +47,24 @@ async def item_costs(item_ids: list[str]) -> dict[str, dict]:
             iid = ln.get("item_id")
             if iid not in item_ids or not ln.get("unit_cost"):
                 continue
+            # money-ok: HPP resep & harga jual menu = biaya/harga PER PORSI dari harga satuan (ADR-0004, ADR-0012 §4 — estimasi costing, tidak dibukukan)
             a = agg.setdefault(iid, {"qty": 0.0, "val": 0.0, "last": float(ln["unit_cost"]), "unit": ln.get("unit"),
                                      "date": g.get("receive_date")})
             if str(g.get("receive_date") or "") >= since:
                 q = float(ln.get("qty_received") or ln.get("qty") or 0)
                 a["qty"] += q
+                # money-ok: HPP resep & harga jual menu = biaya/harga PER PORSI dari harga satuan (ADR-0004, ADR-0012 §4 — estimasi costing, tidak dibukukan)
                 a["val"] += q * float(ln["unit_cost"])
     out.update({k: {"cost": round(v["val"] / v["qty"], 2) if v["qty"] else v["last"], "unit": v["unit"],
                     "source": "GR rata-rata 90 hari" if v["qty"] else "GR terakhir", "date": v["date"]} for k, v in agg.items()})
     missing = [i for i in item_ids if i not in out]
     if missing:
         async for o in db.supplier_prices.find({"item_id": {"$in": missing}, "deleted_at": None}, {"_id": 0}).sort("price", 1):
+            # money-ok: HPP resep & harga jual menu = biaya/harga PER PORSI dari harga satuan (ADR-0004, ADR-0012 §4 — estimasi costing, tidak dibukukan)
             out.setdefault(o["item_id"], {"cost": float(o["price"]), "unit": o.get("unit"), "source": "penawaran supplier",
                                           "date": o.get("valid_from")})
         async for v in db.vendor_items.find({"item_id": {"$in": missing}, "current_price": {"$gt": 0}}, {"_id": 0}):
+            # money-ok: HPP resep & harga jual menu = biaya/harga PER PORSI dari harga satuan (ADR-0004, ADR-0012 §4 — estimasi costing, tidak dibukukan)
             out.setdefault(v["item_id"], {"cost": float(v["current_price"]), "unit": v.get("unit"), "source": "katalog vendor",
                                           "date": None})
     return out
@@ -93,12 +99,17 @@ async def cost_recipe(lines: list[dict], yield_qty: float, price: Optional[float
         qty_in_cost_unit = qty * rf / cf
         line_cost = qty_in_cost_unit * c["cost"] * (1 + waste)
         total += line_cost
+        # money-ok: HPP resep & harga jual menu = biaya/harga PER PORSI dari harga satuan (ADR-0004, ADR-0012 §4 — estimasi costing, tidak dibukukan)
         row.update({"biaya": round(line_cost, 2), "harga_satuan": c["cost"], "satuan_harga": c.get("unit"), "sumber_harga": c["source"]})
         out.append(row)
     yq = float(yield_qty or 1) or 1
+    # money-ok: HPP resep & harga jual menu = biaya/harga PER PORSI dari harga satuan (ADR-0004, ADR-0012 §4 — estimasi costing, tidak dibukukan)
     hpp = round(total / yq, 2)
+    # money-ok: HPP resep & harga jual menu = biaya/harga PER PORSI dari harga satuan (ADR-0004, ADR-0012 §4 — estimasi costing, tidak dibukukan)
     fc = round(hpp / float(price), 4) if price else None
+    # money-ok: HPP resep & harga jual menu = biaya/harga PER PORSI dari harga satuan (ADR-0004, ADR-0012 §4 — estimasi costing, tidak dibukukan)
     return {"lines": out, "total_bahan": round(total, 2), "porsi": yq, "hpp_per_porsi": hpp, "harga_jual": price,
+            # money-ok: HPP resep & harga jual menu = biaya/harga PER PORSI dari harga satuan (ADR-0004, ADR-0012 §4 — estimasi costing, tidak dibukukan)
             "food_cost_pct": round(fc * 100, 1) if fc is not None else None, "margin_per_porsi": round(float(price) - hpp, 2) if price else None,
             "lengkap": not issues, "masalah": issues,
             "peringatan": (f"Food cost {fc * 100:.1f}% di atas {FOOD_COST_ALERT * 100:.0f}%" if fc and fc > FOOD_COST_ALERT else None)}
@@ -144,6 +155,7 @@ async def save_recipe(menu_item_id: str, payload: dict, *, user: dict) -> dict:
         rid = str(uuid.uuid4())
         await db.recipes.insert_one({"id": rid, **doc, "created_at": _now(), "created_by": user["id"], "deleted_at": None})
     if "price" in payload and payload["price"] is not None:
+        # money-ok: HPP resep & harga jual menu = biaya/harga PER PORSI dari harga satuan (ADR-0004, ADR-0012 §4 — estimasi costing, tidak dibukukan)
         await db.menu_items.update_one({"id": menu_item_id}, {"$set": {"price": float(payload["price"])}})
     await audit_log(user_id=user["id"], entity_type="recipe", entity_id=rid, action="update" if cur else "create",
                     after={"menu": m["name"], "version": doc["version"], "lines": len(lines)})
@@ -189,10 +201,12 @@ async def menu_engineering(brand_id: Optional[str] = None, *, start: Optional[st
     if outlet_ids is not None:
         q["outlet_id"] = {"$in": outlet_ids}
     sold: dict[str, dict] = {}
-    async for ln in db.sales_lines.find(q, {"_id": 0, "menu_item_id": 1, "qty": 1, "amount": 1}):
-        x = sold.setdefault(ln["menu_item_id"], {"qty": 0.0, "omzet": 0.0})
+    async for ln in db.sales_lines.find(q, {"_id": 0, "menu_item_id": 1, "qty": 1, "amount": 1, "amount_sen": 1}):
+        x = sold.setdefault(ln["menu_item_id"], {"qty": 0.0, "omzet_sen": 0})
         x["qty"] += float(ln.get("qty") or 0)
-        x["omzet"] += float(ln.get("amount") or 0)
+        x["omzet_sen"] += read_cents(ln, "amount")   # ADR-0012 (F7b): omzet = Σ sen detail POS
+    for x in sold.values():
+        x["omzet"] = cents_to_float(x.pop("omzet_sen"))
     if not sold:
         return {"periode": [start, end], "rows": [], "ringkasan": {"menu": 0},
                 "catatan": "Belum ada detail penjualan per menu pada periode ini — impor ekspor POS per item lewat Impor Cerdas."}
@@ -201,6 +215,7 @@ async def menu_engineering(brand_id: Optional[str] = None, *, start: Optional[st
     rows = []
     for mid, s in sold.items():
         m = menus.get(mid) or {}
+        # money-ok: HPP resep & harga jual menu = biaya/harga PER PORSI dari harga satuan (ADR-0004, ADR-0012 §4 — estimasi costing, tidak dibukukan)
         price = float(m.get("price") or 0) or (s["omzet"] / s["qty"] if s["qty"] else 0)
         r = recipes.get(mid)
         c = await cost_recipe(r["lines"], r.get("yield_qty") or 1, price) if r else None
