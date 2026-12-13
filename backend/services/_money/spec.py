@@ -43,7 +43,11 @@ MONEY_SPEC: dict[str, CollSpec] = {
                              zero_default=("salvage_value", "accumulated_dep")),
     # F6 — loyalty, voucher, FOC, reservasi & budget toko. Poin loyalty (`points`, `total_points`) BUKAN uang;
     # `rewards`/`redemptions` tanpa field uang ledger. DP kosong = tidak ada DP (0); budget kosong = 0.
-    "reservations": CollSpec(version=1, scalars=("deposit_amount",), zero_default=("deposit_amount",)),
+    # P4: nominal DP dikembalikan / ditahan (biaya pembatalan) — hanya ada pada DP `refunded` sejak P4. BUKAN
+    # `zero_default` dan versi TIDAK dinaikkan: dokumen lama tanpa field ini tidak dituntut punya `_sen` (cek `verify`/
+    # `money_mirror`/`--check` tetap hijau tanpa backfill); pembaca memakai DP tersimpan sebagai nominal kembali.
+    "reservations": CollSpec(version=1, scalars=("deposit_amount", "dp_refund_amount", "dp_retained_amount"),
+                             zero_default=("deposit_amount",)),
     "vouchers": CollSpec(version=1, scalars=("value", "redeemed_amount"), zero_default=("redeemed_amount",)),
     "customers": CollSpec(version=1, scalars=("total_spend",)),
     "loyalty_transactions": CollSpec(version=1, scalars=("amount",)),

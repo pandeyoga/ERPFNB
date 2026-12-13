@@ -53,7 +53,7 @@ export default function ReservationDeposits({ embedded = false }) {
 
   useEffect(() => { load(); }, [period]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const subtitle = "Rekap deposit reservasi per periode: terkumpul, menunggu, dikembalikan, dan hangus.";
+  const subtitle = "Rekap deposit reservasi per periode: terkumpul, menunggu, dikembalikan, hangus, dan ditahan sebagai biaya pembatalan.";
   const refreshBtn = (
     <Button data-testid="deposits-refresh-btn" variant="outline" size="icon" onClick={load}
       aria-label="Muat ulang" title="Muat ulang">
@@ -90,6 +90,8 @@ export default function ReservationDeposits({ embedded = false }) {
               <CompactStatCard key={key} label={label} icon={icon} color={color}
                 tone={(data.totals?.[key] || 0) > 0 ? tone : "default"}
                 value={formatCurrency(data.totals?.[key] || 0)}
+                sub={key === "refunded" && (data.totals?.retained || 0) > 0
+                  ? `Ditahan (biaya pembatalan): ${formatCurrency(data.totals.retained)}` : undefined}
                 testId={`deposits-card-${key}`} />
             ))}
           </div>
@@ -123,6 +125,9 @@ export default function ReservationDeposits({ embedded = false }) {
                     render: (o) => <span className="text-sky-700 dark:text-sky-400">{formatCurrency(o.refunded || 0)}</span> },
                   { key: "forfeited", label: "Hangus", numeric: true,
                     render: (o) => <span className="text-rose-700 dark:text-rose-400">{formatCurrency(o.forfeited || 0)}</span> },
+                  // P4: porsi DP yang ditahan saat pengembalian sebagian (biaya pembatalan, pendapatan lain)
+                  { key: "retained", label: "Ditahan", numeric: true,
+                    render: (o) => <span className="text-rose-700 dark:text-rose-400">{formatCurrency(o.retained || 0)}</span> },
                 ]}
               />
             </CardContent>
