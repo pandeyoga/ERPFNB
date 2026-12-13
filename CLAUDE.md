@@ -147,7 +147,8 @@ Tes baru yang tanpa jaringan/DB → tambahkan ke daftar CI.
     `schema_migrations`, kunci antar-proses; `mode=ONCE` + `version` untuk migrasi sekali jalan) — ADR-0014. Periode lebih lama dari periode tertutup terakhir
     dianggap tertutup; tutup/buka ulang berurutan. Regex dari input → `utils/mongo_regex` (`prefix_match`/`exact_ci`);
     kode voucher/referral → `utils/codes`. Ekspor CSV/XLSX → `core/export_safe.py` (anti formula injection).
-  - Gerbang audit G1–G15 (`scripts/audit_data/gates.py --list Gn`, baseline `tests/audit_gates_baseline.json`) hanya boleh turun —
+  - Gerbang audit G1–G15 + G16–G18 uang sen (`scripts/audit_data/gates.py --list Gn`, baseline `tests/audit_gates_baseline.json`;
+    pengecualian `# money-ok: alasan`; penulis status lintas modul → `STATUS_DELEGATES` di `core/collections.py`) hanya boleh turun —
     setelah memperbaiki, `python3 scripts/audit_data/gates.py --update-baseline`. Bug P1/P2 yang belum diperbaiki dicatat
     sebagai `xfail(strict=True)` di `tests/audit_regression/`; setelah diperbaiki hapus tanda xfail-nya.
   - Keputusan arsitektur → ADR di `docs/adr/` (templat & indeks `docs/adr/README.md`, ≤ 1 halaman); modul inti uang
@@ -162,6 +163,8 @@ Tes baru yang tanpa jaringan/DB → tambahkan ke daftar CI.
   - Uang: aritmetika lewat `core/money.py`; ledger/buku pembantu menuju `<field>_sen` int (cermin rupiah via `money.dual`/
     `inc_pipeline`), API tetap rupiah — ADR-0012, `docs/money/RENCANA_INTEGER_SEN.md`, inventaris `scripts/audit_data/money_fields.py`.
   - Body route uang = model di `models/money_in.py` (`BodyIn`, tipe `Money`/`Qty`/`IsoDate`, field asing ditolak), bukan `dict`.
+    Route non-uang juga bermodel (`models/<domain>_in.py`); body bebas bentuk → `models/free_form.py` (dict terbatas + alasan).
+    Router tanpa akses DB langsung (G8): query di service domain (mis. CMS `services/cms/`, admin `user_admin_service`).
   - Route uang (mutasi) terdaftar di `core/money_routes.py` → `python3 scripts/gen_money_routes.py`; middleware
     `Idempotency-Key` (`core/idempotency.py`) memutar ulang respons, agen AI wajib mengirim kunci.
   - `id` unik otomatis untuk semua koleksi aktif & `doc_no` untuk dokumen bernomor (`core/db.py`); koleksi yang sengaja

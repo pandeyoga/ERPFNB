@@ -373,6 +373,21 @@ Migrasi tetap otomatis & idempoten saat backend start, kini tercatat di koleksi 
 10. **Uang integer sen (ADR-0012)** — baru desain + modul `core/money.py`; konversi data menyusul per fase dengan PR
     terpisah, masing-masing dengan langkah deploy sendiri. Sebelum tiap fase: backup BSON.
 
+## 4g. Update P3 bagian A — pelunasan utang gerbang audit (Desember 2026)
+
+Tidak ada migrasi data. Sebelum update: backup (§5).
+
+1. **Index unik baru** (G5) — saldo biaya persediaan per (outlet, item), saldo kas kecil per outlet, potong pajak per
+   sumber, JE per event aset/penerimaan AR, kode aset tetap. Data lama yang kembar **tidak** menggagalkan start: dilaporkan
+   di log startup & Admin › Monitoring (`INDEX_FAILURES`) — bereskan dulu baris kembarnya, lalu restart.
+2. **Body request lebih ketat** — field asing di body ditolak 422 (route uang, HR, pengadaan, admin, AI). Integrasi
+   eksternal yang mengirim body ke API ERP: cek tidak ada field tambahan. Jadwal laporan wajib jam `HH:MM`;
+   `ephemeral_creds` tes WhatsApp hanya untuk variabel penyedia WA; nilai setelan sistem harus skalar.
+3. **Website publik** — hanya konten berstatus terbit yang tampil (draft tidak lagi bisa dibuka lewat `?status=draft`),
+   field internal (email staf peninjau, komentar review) tidak dikirim ke publik, detail brand id yang tidak ada → 404.
+4. **Lain-lain** — pembatalan reservasi yang bersamaan dengan penerimaan DP → 409 (ulangi); DP tetap `refund_pending`.
+   Batal payroll yang sudah batal → 409. Saldo kas kecil di Beranda outlet kini sama dengan menu Kas Kecil.
+
 ## 5. Backup
 
 `install.sh` memasang backup harian `fnb-erp-backup` (cron 02:30, log `/var/log/fnb-erp-backup.log`) ke
