@@ -291,6 +291,9 @@ class GoodsReceiptLineIn(BodyIn):
     qty_rejected: Optional[NonNegQty] = None
     reject_reason: Optional[Short] = None         # kosakata GR_REJECT_REASONS dicek service
     photo_id: Optional[Id] = None
+    # L-48 / ADR-0013: wajib untuk item `track_batch` / `track_expiry` (dicek service per master item)
+    batch_no: Optional[Code] = None
+    expiry_date: OptDate = Field(None, description="Tanggal kedaluwarsa YYYY-MM-DD (kosong = tidak ada)")
 
     @model_validator(mode="after")
     def _some_qty(self):

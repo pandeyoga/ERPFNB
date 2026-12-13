@@ -189,7 +189,7 @@ DATASETS: dict[str, Dataset] = {d.id: d for d in [
         "item_id": F("item_id", "str", "Item", "items"),
         # L-40: kosakata dari satu konstanta (sama dengan penulis); waste = adjustment beralasan waste/damage
         "movement_type": F("movement_type", label=f"Jenis ({_MT.describe_for_ai()})"),
-        "reason": F("reason", label="Alasan penyesuaian (waste/damage/correction/other)"),
+        "reason": F("reason", label=f"Alasan penyesuaian ({'/'.join(_MT.WASTE_REASONS)}/correction/other)"),
         "qty": F("qty", "num", "Qty (satuan dasar item)"), "unit": F("unit", label="Satuan dasar"),
         "unit_cost": F("unit_cost", "num", "Biaya rata-rata per satuan"),
         "total_cost": F("total_cost", "num", "Nilai bertanda (rata-rata tertimbang bergerak)"),
@@ -198,6 +198,16 @@ DATASETS: dict[str, Dataset] = {d.id: d for d in [
         "ref_doc": F("ref_doc", label="Dokumen"),
     }, "Saldo & nilai stok resmi: endpoint inventory/balance & valuation (rata-rata tertimbang bergerak).",
         "movement_date", "outlet_id"),
+    # L-48 / ADR-0013: sub-buku qty per batch (item track_batch/track_expiry); nilai tetap rata-rata per item.
+    Dataset("inventory_batches", "Batch & kedaluwarsa stok (item terlacak)", "inventory_batches", INV_PERMS, {
+        "expiry_date": F("expiry_date", "date", "Tanggal kedaluwarsa"), "outlet_id": _o(),
+        "item_id": F("item_id", "str", "Item", "items"), "batch_no": F("batch_no", label="No. batch"),
+        "qty_remaining": F("qty_remaining", "num", "Sisa qty (satuan dasar)"),
+        "qty_in": F("qty_in", "num", "Total qty masuk"), "unit": F("unit", label="Satuan dasar"),
+        "status": F("status", label="Status (active/expired)"),
+        "first_in_date": F("first_in_date", "date", "Tanggal masuk pertama"),
+    }, "Batch tanpa nomor = stok sebelum pelacakan diaktifkan. Nilai stok: dataset/endpoint valuasi (bukan per batch).",
+        "expiry_date", "outlet_id"),
     Dataset("transfers", "Transfer stok antar toko (per item)", "transfers", INV_PERMS, {
         "transfer_date": F("transfer_date", "date", "Tanggal"), "doc_no": F("doc_no", label="No. transfer"),
         "outlet_id": F("from_outlet_id", "str", "Toko asal", "outlets"),
@@ -349,7 +359,7 @@ METRICS = [
     {"id": "labor_cost", "label": "Biaya tenaga kerja", "dataset": "payroll", "rumus": "sum(gross) + sum(bpjs_employer)"},
     {"id": "labor_pct", "label": "Labor cost %", "dataset": "payroll + sales_daily", "rumus": "labor_cost ÷ revenue periode yang sama"},
     {"id": "wastage", "label": "Wastage", "dataset": "inventory_movements",
-     "rumus": "sum(total_value) movement_type = adjustment, reason in (waste, damage), qty < 0"},
+     "rumus": f"sum(total_value) movement_type = adjustment, reason in ({', '.join(_MT.WASTE_REASONS)}), qty < 0"},
     {"id": "petty_spend", "label": "Belanja kas kecil", "dataset": "petty_cash", "rumus": "sum(amount) type = purchase"},
 ]
 

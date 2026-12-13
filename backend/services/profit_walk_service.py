@@ -5,10 +5,11 @@ Provides waterfall (Revenue → COGS → GP → OPEX → Service Charge → Net 
 """
 import calendar
 import logging
-from datetime import date, datetime, timezone, timedelta
+from datetime import date, timedelta
 from typing import Optional
 
 from core.db import get_db
+from core.clock import today_local
 from services.cache_service import cache_or_compute
 
 logger = logging.getLogger("aurora.profit_walk")
@@ -28,7 +29,7 @@ STAGE_MAPPING = {
 
 def _resolve_period(period_kind: str, ref: Optional[date] = None) -> tuple[date, date, str]:
     """Return (start, end, label) for a period kind."""
-    today = ref or datetime.now(timezone.utc).date()
+    today = ref or today_local()  # L-37: hari bisnis WIB, bukan tanggal UTC
     if period_kind == "mtd":
         start = today.replace(day=1)
         return start, today, today.strftime("%Y-%m")

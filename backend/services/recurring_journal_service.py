@@ -5,8 +5,12 @@ otomatis tiap periode oleh job `recurring_journals` (harian 00:10 WIB) atau manu
 - Diposting lewat post_manual_journal sebagai **pembuat template** (izin & cakupan toko pembuat berlaku), jadi aturan
   jurnal manual (seimbang, akun postable, periode terkunci) tetap berlaku. Opsi `auto_reverse` membuat jurnal pembalik
   tanggal 1 bulan berikut (accrual).
-- Idempoten: tanggal jadwal diklaim atomik (`next_run_date` compare-and-set) sebelum posting; gagal posting → klaim
-  dikembalikan dan `last_error` dicatat (dicoba lagi pada run berikutnya).
+- Idempoten per (template, periode) — L-42 / A1-16 (audit data 2026-12-12): jurnal diposting dengan kunci
+  `recurring:<template>:<YYYY-MM>` (`source_id`, index unik `je_source_unique_partial`), BARU kemudian jadwal dimajukan
+  (compare-and-set `next_run_date`). Dulu jadwal diklaim dulu lalu dikembalikan bila galat SESUDAH jurnal tersimpan →
+  dijalankan ulang → jurnal ganda; ganti tanggal posting di bulan yang sama juga memposting bulan itu dua kali. Kini
+  posting ulang/bersamaan untuk periode yang sama mengembalikan jurnal yang sudah ada. Gagal posting → `last_error`
+  dicatat, jadwal tidak maju (dicoba lagi pada run berikutnya).
 - Berakhir otomatis setelah `end_date` atau `max_runs`.
 """
 from __future__ import annotations
@@ -51,23 +55,17 @@ def next_after(run: str, frequency: str, day: int) -> str:
     return _on(idx // 12, idx % 12 + 1, day).isoformat()
 
 
-async def _validate_lines(lines: list[dict]) -> list[dict]:
-    if not lines or len(lines) < 2:
-        raise ValidationError("Minimal dua baris (debit & kredit)", field="lines")
-    db = get_db()
-    out, dr, cr = [], 0.0, 0.0
-    for i, ln in enumerate(lines):
-        d, c = round(float(ln.get("dr") or 0), 2), round(float(ln.get("cr") or 0), 2)
-        if d < 0 or c < 0 or (d and c) or (not d and not c):
-            raise ValidationError(f"Baris {i + 1}: isi debit ATAU kredit bernilai positif", field="lines")
-        coa = await db.chart_of_accounts.find_one({"id": ln.get("coa_id"), "deleted_at": None})
-        if not coa or coa.get("is_postable") is False or coa.get("active") is False:
-            raise ValidationError(f"Baris {i + 1}: akun tidak ada / akun header / nonaktif", field="lines")
-        out.append({"coa_id": coa["id"], "coa_code": coa.get("code"), "coa_name": coa.get("name"), "dr": d, "cr": c,
-                    "memo": (ln.get("memo") or "").strip()[:200]})
-        dr, cr = dr + d, cr + c
-    if abs(dr - cr) > 0.01:
-        raise ValidationError(f"Jurnal tidak seimbang: debit {dr:,.0f} ≠ kredit {cr:,.0f}".replace(",", "."), field="lines")
+async def _validate_lines(lines: list[dict], *, user: dict) -> list[dict]:
+    """Aturan baris yang SAMA dengan JE manual (`_finance.journals.validate_manual_lines`): ≥ 2 baris, seimbang dalam
+    sen, akun aktif/postable/berjenis sah, akun kontrol hanya dengan izin — template tidak bisa menyimpan baris yang
+    kelak ditolak saat diposting."""
+    from services._finance.journals import validate_manual_lines
+    amounts, coa_map = await validate_manual_lines(lines or [], user=user)
+    out = []
+    for ln, (d, c) in zip(lines, amounts):
+        coa = coa_map[ln["coa_id"]]
+        out.append({"coa_id": coa["id"], "coa_code": coa.get("code"), "coa_name": coa.get("name"), "dr": d / 100,
+                    "cr": c / 100, "memo": (ln.get("memo") or "").strip()[:200]})
     return out
 
 
@@ -103,7 +101,7 @@ async def save_template(payload: dict, *, user: dict, tid: Optional[str] = None)
     data["start_date"] = start
     data["end_date"] = data.get("end_date") or None
     data["max_runs"] = int(data["max_runs"]) if data.get("max_runs") not in (None, "", 0, "0") else None
-    data["lines"] = await _validate_lines(data.get("lines") or [])
+    data["lines"] = await _validate_lines(data.get("lines") or [], user=user)
     data["amount"] = round(sum(ln["dr"] for ln in data["lines"]), 2)
     data["auto_reverse"] = bool(data.get("auto_reverse"))
     if data.get("outlet_id"):
@@ -182,16 +180,19 @@ async def _actor(t: dict) -> dict:
     return u
 
 
+def posting_key(template_id: str, run_date: str) -> str:
+    """Kunci idempotensi jurnal berulang: satu jurnal per (template, periode YYYY-MM)."""
+    return f"recurring:{template_id}:{run_date[:7]}"
+
+
 async def _run_one(t: dict, *, actor: Optional[dict] = None) -> dict:
     from services._finance.journals import post_manual_journal
     db = get_db()
     run_date = t["next_run_date"]
     nxt = next_after(run_date, t["frequency"], int(t.get("day") or 0))
-    claimed = await db.recurring_journals.find_one_and_update(
-        {"id": t["id"], "next_run_date": run_date, "status": "active", "deleted_at": None},
-        {"$set": {"next_run_date": nxt, "running_at": _now()}})
-    if not claimed:
-        return {"skipped": True}
+    if not await db.recurring_journals.find_one({"id": t["id"], "next_run_date": run_date, "status": "active",
+                                                 "deleted_at": None}, {"_id": 1}):
+        return {"skipped": True}  # dijeda/dihapus/sudah dimajukan proses lain sejak dibaca
     try:
         user = actor or await _actor(t)
         je = await post_manual_journal({
@@ -199,27 +200,36 @@ async def _run_one(t: dict, *, actor: Optional[dict] = None) -> dict:
                 f" — {t['description']}" if t.get("description") else ""),
             "lines": [{k: ln[k] for k in ("coa_id", "dr", "cr", "memo")} for ln in t["lines"]],
             "outlet_id": t.get("outlet_id"), "auto_reverse": t.get("auto_reverse"),
-        }, user=user)
-    except Exception as e:  # noqa: BLE001 — kembalikan klaim, catat galat, coba lagi nanti
-        await db.recurring_journals.update_one({"id": t["id"], "next_run_date": nxt}, {"$set": {
-            "next_run_date": run_date, "last_error": str(getattr(e, "message", None) or e)[:300],
-            "last_error_at": _now()}})
+        }, user=user, source_key=posting_key(t["id"], run_date), extra_fields={"recurring_id": t["id"]})
+    except Exception as e:  # noqa: BLE001 — jadwal tidak maju, galat dicatat, dicoba lagi nanti
+        await db.recurring_journals.update_one({"id": t["id"], "next_run_date": run_date}, {"$set": {
+            "last_error": str(getattr(e, "message", None) or e)[:300], "last_error_at": _now()}})
         raise
-    await db.journal_entries.update_one({"id": je["id"]}, {"$set": {"recurring_id": t["id"]}})
-    # P1-7 (G1): hitungan = `$inc` atomik (dulu snapshot + 1 → dua posting berdekatan menghitung sekali); status hanya
-    # diubah bila memang berakhir, dengan syarat status asal (dulu selalu ditulis `active` → template yang dijeda
-    # pengguna saat posting berjalan hidup lagi).
-    after = await db.recurring_journals.find_one_and_update({"id": t["id"]}, {
-        "$set": {"last_run_date": run_date, "last_error": None, "last_je_id": je["id"],
-                 "last_je_doc_no": je.get("doc_no"), "updated_at": _now()},
-        "$inc": {"run_count": 1},
-        "$push": {"runs": {"$each": [{"date": run_date, "je_id": je["id"], "doc_no": je.get("doc_no"), "at": _now()}],
-                           "$slice": -60}}}, return_document=True)
-    count = int((after or {}).get("run_count") or 0)
+    # Jadwal dimajukan hanya dari tanggal yang baru diposting (CAS). P1-7 (G1): hitungan `$inc` atomik; jurnal yang
+    # sudah tercatat di `runs` (posting ulang periode yang sama) tidak dihitung dua kali.
+    adv = {"next_run_date": nxt, "last_run_date": run_date, "last_error": None, "last_je_id": je["id"],
+           "last_je_doc_no": je.get("doc_no"), "updated_at": _now()}
+    after = await db.recurring_journals.find_one_and_update(
+        {"id": t["id"], "next_run_date": run_date, "runs.je_id": {"$ne": je["id"]}},
+        {"$set": adv, "$inc": {"run_count": 1},
+         "$push": {"runs": {"$each": [{"date": run_date, "je_id": je["id"], "doc_no": je.get("doc_no"), "at": _now()}],
+                            "$slice": -60}}}, return_document=True)
+    if not after:
+        after = await db.recurring_journals.find_one_and_update({"id": t["id"], "next_run_date": run_date},
+                                                                {"$set": adv}, return_document=True)
+    if not after:
+        return {"skipped": True, "je_id": je["id"]}  # proses lain sudah memajukan jadwal ini
+    count = int(after.get("run_count") or 0)
     ended = (t.get("max_runs") and count >= int(t["max_runs"])) or (t.get("end_date") and nxt > t["end_date"])
     if ended:
         await _end(t["id"])
-    return {"je_id": je["id"], "doc_no": je.get("doc_no"), "date": run_date}
+    return {"je_id": je["id"], "doc_no": je.get("doc_no"), "date": run_date, "replayed": bool(je.get("replayed"))}
+
+
+async def templates_using_account(coa_id: str) -> int:
+    """Jumlah template jurnal berulang yang belum berakhir & memakai akun ini (RESTRICT hapus akun, P2-3)."""
+    return await get_db().recurring_journals.count_documents(
+        {"deleted_at": None, "status": {"$ne": "ended"}, "lines.coa_id": coa_id})
 
 
 async def _end(tid: str) -> None:

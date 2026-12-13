@@ -18,6 +18,8 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional
 
 from core.db import get_db
+from core.enums import ArStatus  # L-40 (E-64): AR batal = cancelled (bukan void)
+from core.clock import today_local
 from core.exceptions import ConflictError, ValidationError
 from core.tx import run_in_transaction, tx_active
 from pymongo.errors import BulkWriteError, DuplicateKeyError
@@ -385,7 +387,7 @@ async def _code(coll, prefix: str) -> str:
 def _opening_date(opts: dict) -> str:
     if opts.get("opening_date"):
         return str(opts["opening_date"])[:10]
-    return (date.today().replace(day=1) - timedelta(days=1)).isoformat()
+    return (today_local().replace(day=1) - timedelta(days=1)).isoformat()  # L-37: hari bisnis WIB (date.today() = jam server/UTC)
 
 
 async def commit(b: dict, ex: dict, user: dict) -> dict:
@@ -522,10 +524,14 @@ async def _commit_opname(b: dict, rows: list[dict], user: dict) -> dict:
             "created": {"opname_sessions": [s["id"] for s in sessions]}}
 
 
-async def _post(entry_date: str, desc: str, lines: list[dict], user: dict, outlet_id: Optional[str] = None) -> dict:
+async def _post(entry_date: str, desc: str, lines: list[dict], user: dict, outlet_id: Optional[str] = None,
+                *, with_subledger: bool = False) -> dict:
+    """L-42: saldo awal hutang/piutang/stok menulis dokumen pembantunya dalam transaksi yang sama → boleh ke akun kontrol
+    (`with_subledger`); saldo awal GL saja tunduk pada aturan JE manual (akun kontrol butuh izin khusus)."""
     from services import finance_service
     return await finance_service.post_manual_journal({"entry_date": entry_date, "description": desc[:200], "outlet_id": outlet_id,
-                                                      "lines": lines, "reference": {"source": "opening_import"}}, user=user)
+                                                      "lines": lines, "reference": {"source": "opening_import"}}, user=user,
+                                                     allow_control_accounts=with_subledger)
 
 
 async def _commit_opening_gl(b: dict, rows: list[dict], user: dict) -> dict:
@@ -604,7 +610,8 @@ async def _commit_opening_party(b: dict, rows: list[dict], user: dict) -> dict:
             if docs:
                 await coll.insert_many(docs, ordered=True)
             if lines:
-                je = await _post(d, f"Saldo awal {'hutang' if ap else 'piutang'} per {d} ({len(docs)} invoice)", lines, user)
+                je = await _post(d, f"Saldo awal {'hutang' if ap else 'piutang'} per {d} ({len(docs)} invoice)", lines, user,
+                                 with_subledger=True)
                 jes.append(je["id"])
         except Exception:
             if not tx_active():  # fallback standalone: hapus dokumen yang sempat tersisip
@@ -659,7 +666,7 @@ async def _commit_opening_stock(b: dict, rows: list[dict], user: dict) -> dict:
                     je = await _post(d, f"Saldo awal persediaan per {d}", [
                         {"coa_id": inv, "dr": round(v, 2), "cr": 0, "memo": "Saldo awal persediaan", "dim_outlet": oid},
                         {"coa_id": re_coa, "dr": 0, "cr": round(v, 2), "memo": "Saldo awal persediaan", "dim_outlet": oid}],
-                        user, outlet_id=oid)
+                        user, outlet_id=oid, with_subledger=True)
                     jes.append(je["id"])
                     await link_journal([m["id"] for m in movs if m["outlet_id"] == oid], je["id"])
         except Exception:
@@ -728,7 +735,8 @@ async def _rollback_blockers(b: dict, created: dict) -> list[str]:
     if ar_ids:
         n = await db.ar_invoices.count_documents({"id": {"$in": ar_ids}, "deleted_at": None,
                                                   "$or": [{"paid_amount": {"$gt": 0}}, {"receipts.0": {"$exists": True}},
-                                                          {"status": {"$in": ["paid", "partial", "written_off", "void"]}}]})
+                                                          {"status": {"$in": [ArStatus.PAID, ArStatus.PARTIAL,
+                                                                              ArStatus.WRITTEN_OFF, ArStatus.CANCELLED]}}]})
         if n:
             out.append(f"{n} piutang saldo awal sudah dibayar/dikoreksi")
         for ar_id in ar_ids:

@@ -24,6 +24,7 @@ from typing import Iterable, Optional
 
 from core.clock import today_local
 from core.db import get_db, serialize
+from core.enums import GrStatus  # L-40 (E-64): GR batal = reversing/reversed/rejected (bukan cancelled/void/draft)
 from core.exceptions import NotFoundError, ValidationError
 
 logger = logging.getLogger("aurora.sourcing")
@@ -505,7 +506,7 @@ async def offers_from_rfq_quote(rfq: dict, quote: dict, *, user: dict) -> int:
 async def _gr_lines(item_ids: Optional[list[str]], since: date, outlet_ids: Optional[list[str]] = None) -> list[dict]:
     """Baris GR (posted) sejak `since` + metrik pengiriman dari PO-nya."""
     db = get_db()
-    q: dict = {"deleted_at": None, "receive_date": {"$gte": since.isoformat()}, "status": {"$nin": ["cancelled", "void", "draft"]}}
+    q: dict = {"deleted_at": None, "receive_date": {"$gte": since.isoformat()}, "status": {"$nin": list(GrStatus.VOIDED)}}
     if outlet_ids is not None:
         q["outlet_id"] = {"$in": outlet_ids}
     grs = await db.goods_receipts.find(q, {"_id": 0}).to_list(20000)

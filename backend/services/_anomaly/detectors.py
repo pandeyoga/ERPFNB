@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import logging
 import statistics
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Optional
 
 from core.db import get_db
+from core.clock import today_local
 
 from services._anomaly.helpers import (
     DEFAULT_THRESHOLDS,
@@ -191,7 +192,7 @@ async def detect_ap_cash_spike(
     pct_severe = float(th.get("pct_severe", 30))
 
     db = get_db()
-    now = datetime.now(timezone.utc).date()
+    now = today_local()  # L-37: hari bisnis WIB, bukan tanggal UTC
     period = period or now.strftime("%Y-%m")
     try:
         y, m = [int(x) for x in period.split("-")]

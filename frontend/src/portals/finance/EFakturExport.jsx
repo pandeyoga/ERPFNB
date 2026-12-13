@@ -22,7 +22,7 @@ import StatusPill from "@/components/shared/StatusPill";
 import api, { unwrap, unwrapError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { toast } from "sonner";
-import { formatCurrency, formatDateID } from "@/lib/format";
+import { formatCurrency, formatDateID, periodJakarta } from "@/lib/format";
 import { logger } from "@/lib/logger";
 
 const FILE_LABELS = {
@@ -78,7 +78,7 @@ function NsfpDialog({ target, onClose, onSaved }) {
 export default function EFakturExport({ embedded = false }) {
   const { can } = useAuth();
   const canExport = can("tax.efaktur.export");
-  const [period, setPeriod] = useState(new Date().toISOString().slice(0, 7));
+  const [period, setPeriod] = useState(periodJakarta());
   const [jobType, setJobType] = useState("keluaran");
   const [company, setCompany] = useState(null);
   const [preview, setPreview] = useState(null);

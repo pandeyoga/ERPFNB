@@ -13,6 +13,7 @@ from typing import Optional
 from core.db import get_db, serialize
 from core.security import SCOPE_ALL_KEY, attach_outlet_scope, doc_in_scope, get_user_permissions
 
+from services._approval.constants import ENTITY_FILTERS
 from services._approval.delegations import _check_delegation
 from services._approval.evaluator import evaluate
 from services._approval.permissions import _user_matches_step
@@ -280,7 +281,7 @@ async def build_queue(
         if not profile:
             continue
         sf = profile.get("status_field", "status")
-        q = {"deleted_at": None, sf: {"$in": profile["statuses"]}}
+        q = {**ENTITY_FILTERS.get(et, {}), "deleted_at": None, sf: {"$in": profile["statuses"]}}
         async for d in db[profile["collection"]].find(q, {"_id": 0}).sort("created_at", -1).limit(500):
             entity = serialize(d)
             if user is not None and et in SELF_SERVICE_TYPES and entity.get("user_id") == user["id"]:

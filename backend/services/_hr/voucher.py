@@ -4,10 +4,11 @@ Auto-extracted from former monolithic hr_service.py for maintainability.
 """
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Optional
 
 from core.audit import log as audit_log
+from core.clock import today_local
 from core.claims import claim_transition, claimed
 from core.db import get_db, serialize
 from core.exceptions import (
@@ -124,7 +125,7 @@ async def redeem_voucher(code: str, payload: dict, *, user: dict) -> dict:
     expired = False
     if v.get("expire_date"):
         try:
-            expired = datetime.strptime(v["expire_date"], "%Y-%m-%d").date() < datetime.now(timezone.utc).date()
+            expired = datetime.strptime(v["expire_date"], "%Y-%m-%d").date() < today_local()  # L-37: WIB
         except ValueError:
             expired = False
     if expired:

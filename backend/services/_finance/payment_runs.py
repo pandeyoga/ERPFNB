@@ -22,11 +22,14 @@ from pymongo.errors import PyMongoError
 from core.audit import log as audit_log
 from core.claims import claim_transition
 from core.db import get_db, serialize
+from core.enums import PayStatus, is_legacy_weekly
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.tx import run_in_transaction, tx_active
 from core import outbox
 from services import gl_mapping, journal_service
 from utils.number_series import next_doc_no
+
+_LEGACY_MSG = "Payment Request mingguan lama (hanya-baca) — bukan Payment; buat Payment baru di Keuangan › Payments"
 
 logger = logging.getLogger("aurora.payment_run")
 
@@ -149,7 +152,9 @@ async def create_payment_run(payload: dict, *, user: dict) -> dict:
         p = pay_map.get(pid)
         if not p:
             errors.append(f"{pid}: tidak ditemukan")
-        elif p["status"] != "approved":
+        elif is_legacy_weekly(p):  # L-40 (A1-24): PR mingguan lama dulu lolos lalu gagal di jurnal
+            errors.append(f"{p.get('doc_no', pid)}: {_LEGACY_MSG}")
+        elif p["status"] != PayStatus.APPROVED:
             errors.append(f"{p.get('doc_no', pid)}: status '{p['status']}' — harus 'approved'")
     if errors:
         raise ValidationError("Validasi payment gagal: " + "; ".join(errors))
@@ -220,7 +225,9 @@ async def update_payment_run(run_id: str, payload: dict, *, user: dict) -> dict:
             p = pay_map.get(pid)
             if not p:
                 errors.append(f"{pid}: tidak ditemukan")
-            elif p["status"] != "approved":
+            elif is_legacy_weekly(p):
+                errors.append(f"{p.get('doc_no', pid)}: {_LEGACY_MSG}")
+            elif p["status"] != PayStatus.APPROVED:
                 errors.append(f"{p.get('doc_no', pid)}: status '{p['status']}'")
         if errors:
             raise ValidationError("Validasi: " + "; ".join(errors))
@@ -318,7 +325,9 @@ async def post_payment_run(run_id: str, payload: dict, *, user: dict) -> dict:
         p = pay_map.get(pid)
         if not p:
             issues.append(f"{pid}: tidak ditemukan")
-        elif p["status"] != "approved":
+        elif is_legacy_weekly(p):
+            issues.append(f"{p.get('doc_no', pid)}: {_LEGACY_MSG}")
+        elif p["status"] != PayStatus.APPROVED:
             issues.append(f"{p.get('doc_no', pid)}: status sudah berubah menjadi '{p['status']}'")
     if issues:
         raise ConflictError("Eksekusi gagal — beberapa payment bermasalah: " + "; ".join(issues))

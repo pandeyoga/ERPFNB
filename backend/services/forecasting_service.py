@@ -22,10 +22,11 @@ from __future__ import annotations
 
 import math
 import statistics
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Any, Optional
 
 from core.db import get_db
+from core.clock import today_local
 from core.exceptions import ValidationError
 from services.cache_service import cache_or_compute
 
@@ -202,7 +203,7 @@ async def forecast_series(
     if target not in ("sales", "expense"):
         raise ValidationError("target harus 'sales' atau 'expense'")
 
-    today = datetime.now(timezone.utc).date()
+    today = today_local()  # L-37: hari bisnis WIB, bukan tanggal UTC
     start = (today - timedelta(days=history_days)).isoformat()
     end = today.isoformat()
 

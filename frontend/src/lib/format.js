@@ -63,6 +63,12 @@ export function isoDateJakarta(d = new Date()) {
   return dayjs(d).tz(TZ).format("YYYY-MM-DD");
 }
 
+/** Periode bisnis WIB "YYYY-MM" (bulan ini, atau `monthsAgo` bulan lalu) — pengganti `new Date().toISOString().slice(0, 7)`
+ *  yang pada tanggal 1 pukul 00:00–07:00 WIB masih memberi bulan sebelumnya (L-37 / P2-1). */
+export function periodJakarta(monthsAgo = 0) {
+  return dayjs().tz(TZ).subtract(monthsAgo, "month").format("YYYY-MM");
+}
+
 export function initials(name) {
   if (!name) return "??";
   const parts = name.trim().split(/\s+/);

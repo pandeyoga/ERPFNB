@@ -14,6 +14,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Optional
 
 from core.db import get_db, serialize
+from core.enums import ApStatus  # L-40 (E-64): AP jatuh tempo dihitung dari due_date, bukan status
 from services import telegram_service, whatsapp_service, email_service
 from services.cache_service import cache_or_compute
 
@@ -140,7 +141,7 @@ async def build_digest_payload(user: dict | None = None) -> dict:
 
     # 3) AP due this week — canonical store is `ap_ledgers` (field: balance)
     ap_due_rows = await db.ap_ledgers.find({
-        "status": {"$in": ["open", "partial", "overdue"]}, "deleted_at": None,
+        "status": {"$in": list(ApStatus.OUTSTANDING)}, "deleted_at": None,
         "due_date": {"$lte": week_end.isoformat()},
     }, {"vendor_id": 1, "balance": 1, "due_date": 1}).to_list(None)
     ap_due_total = sum(float(r.get("balance", 0) or 0) for r in ap_due_rows)

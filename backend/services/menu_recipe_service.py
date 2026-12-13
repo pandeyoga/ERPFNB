@@ -14,6 +14,7 @@ from typing import Optional
 
 from core.audit import log as audit_log
 from core.db import get_db
+from core.clock import today_local
 from core.exceptions import NotFoundError, ValidationError
 from services.ai_purchasing.units import dim_of
 
@@ -179,7 +180,7 @@ async def menu_engineering(brand_id: Optional[str] = None, *, start: Optional[st
     porsi), Puzzle (margin tinggi, kurang laku → promosikan/reposisi), Dog (pertimbangkan hapus/ganti)."""
     from datetime import date, timedelta
     db = get_db()
-    end = end or (date.today() - timedelta(days=1)).isoformat()
+    end = end or (today_local() - timedelta(days=1)).isoformat()  # L-37: hari bisnis WIB (date.today() = jam server/UTC)
     start = start or (date.fromisoformat(end) - timedelta(days=29)).isoformat()
     q: dict = {"deleted_at": None, "business_date": {"$gte": start, "$lte": end}, "void": {"$ne": True}, "menu_item_id": {"$ne": None}}
     if brand_id:

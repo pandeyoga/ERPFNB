@@ -15,7 +15,14 @@ _PL_CATEGORIES = {
 
 
 def pl_section(coa: dict) -> Optional[str]:
-    """Bagian P&L sebuah akun: revenue | cogs | expense | None (bukan akun laba rugi)."""
+    """Bagian P&L sebuah akun: revenue | cogs | expense | None (bukan akun laba rugi).
+
+    L-42 / A1-19: jenis akun kanonis (`services/coa_classification.py`) menentukan MASUK-tidaknya akun ke laba rugi —
+    sama dengan neraca (laba berjalan = revenue/cogs/expense). `category` hanya memilih bagian di dalam laba rugi."""
+    from services.coa_classification import GROUP_OF, normalize_type
+    t = normalize_type(coa.get("type"))
+    if t and GROUP_OF[t] in ("asset", "liability", "equity"):
+        return None
     cat = (coa.get("category") or coa.get("type") or "").lower()
     if any(k in cat for k in _PL_CATEGORIES["revenue"]):
         return "revenue"
@@ -23,7 +30,12 @@ def pl_section(coa: dict) -> Optional[str]:
         return "cogs"
     if any(k in cat for k in _PL_CATEGORIES["expense"]):
         return "expense"
-    return None
+    return t
+
+
+def _default_normal(coa: dict) -> str:
+    from services.coa_classification import DEFAULT_NORMAL, normalize_type
+    return DEFAULT_NORMAL.get(normalize_type(coa.get("type")) or "", "Dr")
 
 
 async def trial_balance(
@@ -54,7 +66,7 @@ async def trial_balance(
         if period_dr == 0 and period_cr == 0 and cumul_dr == 0 and cumul_cr == 0:
             continue
 
-        normal_balance = coa.get("normal_balance", "debit")
+        normal_balance = coa.get("normal_balance") or _default_normal(coa)  # L-42: sama dengan neraca
         if is_debit_normal(normal_balance):
             balance_cumul = round(cumul_dr - cumul_cr, 2)
         else:

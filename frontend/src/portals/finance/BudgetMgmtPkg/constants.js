@@ -1,5 +1,7 @@
 /** BudgetManagement/constants.js */
-const EMPTY_FORM = { name: "", period: new Date().toISOString().slice(0, 7), notes: "", lines: [], scope: "outlet", outlet_id: "", brand_id: "" };
+import { periodJakarta } from "@/lib/format";
+
+const EMPTY_FORM = { name: "", period: periodJakarta(), notes: "", lines: [], scope: "outlet", outlet_id: "", brand_id: "" };
 const CATEGORIES = [
   { code: "REV", name: "Revenue" },
   { code: "COGS", name: "HPP / COGS" },

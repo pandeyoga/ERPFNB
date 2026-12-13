@@ -77,6 +77,9 @@ async def _setup(db, app) -> dict:
                                                             "outlet_id": ids[k]}, headers=oh)
             assert r.status_code == 200, r.text
             ids[f"emp{k}"] = r.json()["data"]["id"]
+    # P2-3: dokumen hanya boleh merujuk master yang ada & aktif — item "it-1" yang dipakai PR/penyesuaian di bawah
+    await db.items.insert_one({"id": "it-1", "code": "GULA", "name": "Gula", "unit_default": "kg", "active": True,
+                               "deleted_at": None})
 
     async def user(uid, role_codes, outlets, email=None):
         await db.users.insert_one({"id": uid, "email": email or f"{uid}@uji.test", "full_name": uid,

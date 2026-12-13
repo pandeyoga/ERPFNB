@@ -1,6 +1,7 @@
 """Executive services: KPI dashboards, drill-down, sales trend."""
 import logging
 from core.clock import period_now as _biz_period, today_str as _biz_today  # SSOT-11: WIB business date
+from core.clock import today_local
 from datetime import datetime, timezone, timedelta
 from typing import Optional
 
@@ -50,7 +51,7 @@ async def kpis(
     Phase 9A: optional brand_ids / outlet_ids filters.
     """
     db = get_db()
-    today = datetime.now(timezone.utc).date()
+    today = today_local()  # L-37: hari bisnis WIB, bukan tanggal UTC
     period = period or today.strftime("%Y-%m")
     period_start = f"{period}-01"
     next_period = _next_period(period)
@@ -196,7 +197,7 @@ async def sales_trend(
     Phase 9A: optional brand_ids / outlet_ids multi-select filters.
     """
     db = get_db()
-    today = datetime.now(timezone.utc).date()
+    today = today_local()  # L-37: hari bisnis WIB, bukan tanggal UTC
     start = today - timedelta(days=days - 1)
     match: dict = {
         "deleted_at": None,
@@ -291,7 +292,7 @@ async def sales_heatmap(
         }
     """
     db = get_db()
-    today = datetime.now(timezone.utc).date()
+    today = today_local()  # L-37: hari bisnis WIB, bukan tanggal UTC
     period = period or today.strftime("%Y-%m")
     period_start = f"{period}-01"
     next_period = _next_period(period)

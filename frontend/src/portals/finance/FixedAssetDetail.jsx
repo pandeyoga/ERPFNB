@@ -20,7 +20,7 @@ import EmptyState from "@/components/shared/EmptyState";
 import LoadingState from "@/components/shared/LoadingState";
 import api from "@/lib/api";
 import { toast } from "sonner";
-import { formatCurrency } from "@/lib/format";
+import { formatCurrency, periodJakarta } from "@/lib/format";
 
 export default function FixedAssetDetail() {
   const { id } = useParams();
@@ -38,7 +38,7 @@ export default function FixedAssetDetail() {
   // Forms
   const [disposeForm, setDisposeForm] = useState({ disposal_date: "", disposal_proceeds: 0, notes: "" });
   const [revalueForm, setRevalueForm] = useState({ new_fair_value: 0, revaluation_date: "", notes: "" });
-  const [postDepForm, setPostDepForm] = useState({ period: new Date().toISOString().slice(0, 7) });
+  const [postDepForm, setPostDepForm] = useState({ period: periodJakarta() });
 
   const load = useCallback(async () => {
     setLoading(true);

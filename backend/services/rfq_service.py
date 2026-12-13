@@ -7,11 +7,12 @@ from __future__ import annotations
 import re
 import logging
 import uuid
-from datetime import datetime, timezone, date, timedelta
+from datetime import datetime, timezone, timedelta
 from typing import Optional
 
 from core.claims import claim_transition, claimed
 from core.db import get_db, serialize
+from core.clock import today_local
 from core.exceptions import ConflictError, ValidationError
 
 logger = logging.getLogger("aurora.rfq")
@@ -43,13 +44,13 @@ async def create_rfq(data: dict, user: dict) -> dict:
     rfq = {
         "id": str(uuid.uuid4()),
         "rfq_no": await _next_rfq_no(),
-        "title": data.get("title", f"RFQ {date.today().isoformat()}"),
+        "title": data.get("title", f"RFQ {today_local().isoformat()}"),
         "outlet_id": data.get("outlet_id") or ((user.get("outlet_ids") or [None])[0]),
         "brand_id": data.get("brand_id"),
         "pr_ids": data.get("pr_ids", []),   # linked PR docs
         "items": items,
         "vendor_ids": data.get("vendor_ids", []),
-        "deadline": data.get("deadline") or (date.today() + timedelta(days=7)).isoformat(),
+        "deadline": data.get("deadline") or (today_local() + timedelta(days=7)).isoformat(),
         "notes": data.get("notes", ""),
         "status": "draft",
         "quotes": [],   # embedded: [{vendor_id, vendor_name, lines:[{item_id,unit_price,moq,lead_time}], total_est, notes, submitted_at}]
@@ -259,7 +260,7 @@ async def _po_from_quote(rfq: dict, rfq_id: str, vendor_id: str, quote: dict, us
         "rfq_id": rfq_id,
         "lines": po_lines,
         "notes": f"Auto-created from RFQ {rfq.get('rfq_no')} — accepted vendor: {quote.get('vendor_name')}",
-        "expected_delivery_date": (date.today() + timedelta(days=max(ln.get("lead_time_days", 3) for ln in quote.get("lines", [{"lead_time_days": 3}])))).isoformat(),
+        "expected_delivery_date": (today_local() + timedelta(days=max(ln.get("lead_time_days", 3) for ln in quote.get("lines", [{"lead_time_days": 3}])))).isoformat(),
     }
     return await create_po(po_data, user=user)
 

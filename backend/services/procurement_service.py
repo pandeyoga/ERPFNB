@@ -12,7 +12,8 @@ from core.exceptions import ConflictError, NotFoundError, ValidationError, Auror
 from core import outbox
 from core.tx import run_in_transaction, tx_active
 from pymongo.errors import DuplicateKeyError
-from services import approval_service, journal_service, outlet_budget_service
+from services import approval_service, journal_service, outlet_budget_service, tax_profile_service
+from services._inventory import batches as inv_batches
 from services._inventory import movement_types as MT
 from services._inventory import valuation as inv_valuation
 from services._inventory.units import validate_line_units
@@ -77,6 +78,10 @@ async def create_pr(payload: dict, *, user: dict) -> dict:
     # Block over-budget or no-budget PRs unless caller explicitly skips.
     # P0-11: status is server-controlled (draft|submitted only); skip_budget_check is not client-settable
     status = "draft" if payload.get("status") == "draft" else "submitted"
+    from services import master_refs  # P2-3: toko & item rujukan (bila diisi) harus ada dan aktif
+    await master_refs.require_ref("outlets", payload.get("outlet_id"), field="outlet_id")
+    await master_refs.require_refs("items", [ln.get("item_id") for ln in payload["lines"] if isinstance(ln, dict)],
+                                   field="lines.item_id")
     if status == "submitted":
         verdict = await outlet_budget_service.check_pr_against_budget(payload)
         if verdict.get("block"):
@@ -182,6 +187,12 @@ async def create_po(payload: dict, *, user: dict) -> dict:
         raise ValidationError("Vendor wajib", field="vendor_id")
     if not payload.get("outlet_id"):
         raise ValidationError("Outlet wajib untuk PO", field="outlet_id")
+    # P2-3: vendor, toko & item rujukan harus ada dan aktif (dulu id apa pun diterima)
+    from services import master_refs
+    await master_refs.require_ref("vendors", payload["vendor_id"], field="vendor_id")
+    await master_refs.require_ref("outlets", payload["outlet_id"], field="outlet_id")
+    await master_refs.require_refs("items", [ln.get("item_id") for ln in payload["lines"] if isinstance(ln, dict)],
+                                   field="lines.item_id")
     pr_ids = payload.get("pr_ids") or []
     if pr_ids:
         bad = await db.purchase_requests.count_documents(
@@ -387,6 +398,12 @@ async def cancel_po(id_: str, *, user: dict, reason: str) -> dict:
     await _release_prs(after, user=user)
     await audit_log(user_id=user["id"], entity_type="purchase_order",
                     entity_id=id_, action="cancel", reason=reason)
+    try:  # L-47: harga dari PO yang batal dikeluarkan dari katalog vendor (best-effort, bukan data uang)
+        from services import vendor_item_service
+        await vendor_item_service.revert_po(serialize(after), user_id=user["id"])
+    except Exception as _e:  # noqa: BLE001
+        import logging as _log
+        _log.getLogger("aurora.procurement").warning("vendor_item revert for cancelled PO failed: %s", _e)
     return serialize(await db.purchase_orders.find_one({"id": id_}))
 
 
@@ -449,6 +466,21 @@ async def vendor_open_obligations(vendor_id: str) -> dict:
                                                    "status": {"$in": ["draft", "awaiting_approval", "approved",
                                                                       "sent", "partial"]}})
     return {"open_ap": ap, "open_po": po}
+
+
+async def open_documents_for(*, item_id: str | None = None, outlet_id: str | None = None) -> dict:
+    """P2-3 (RESTRICT hapus master): jumlah PR terbuka & PO aktif yang memakai item / toko ini."""
+    db = get_db()
+    q: dict = {"deleted_at": None}
+    if item_id:
+        q["lines.item_id"] = item_id
+    if outlet_id:
+        q["outlet_id"] = outlet_id
+    pr = await db.purchase_requests.count_documents({**q, "status": {"$in": ["draft", "submitted", "awaiting_approval",
+                                                                             "approved"]}})
+    po = await db.purchase_orders.count_documents({**q, "status": {"$in": ["draft", "awaiting_approval", "approved",
+                                                                           "sent", "partial"]}})
+    return {"pr": pr, "po": po}
 
 
 # =================== GOODS RECEIPT ===================
@@ -704,9 +736,16 @@ def _gr_receipt_movements(gr: dict, lines: list[dict]) -> list[dict]:
     kompensasi reverse_gr (mode tanpa transaksi)."""
     return [{"item_id": ln["item_id"], "item_name": ln.get("item_name"), "outlet_id": gr["outlet_id"],
              "movement_date": gr.get("receive_date"), "movement_type": MT.RECEIPT, "qty": float(ln["qty_received"]),
-             "unit": ln.get("unit"), "total_cost": ln.get("total_cost"), "ref_type": "goods_receipt", "ref_id": gr["id"],
-             "journal_entry_id": gr.get("journal_entry_id"), "created_by": gr.get("created_by")}
+             "unit": ln.get("unit"), "total_cost": _receipt_cost(gr, ln), "ref_type": "goods_receipt", "ref_id": gr["id"],
+             "journal_entry_id": gr.get("journal_entry_id"), "created_by": gr.get("created_by"),
+             **inv_batches.line_fields(ln)}
             for ln in lines if float(ln.get("qty_received") or 0) > 0]
+
+
+def _receipt_cost(gr: dict, ln: dict) -> float:
+    """Nilai persediaan baris GR: DPP baris; + PPN baris bila PPN masukan dikapitalisasi (entitas non-PKP, L-48)."""
+    tax = float(ln.get("tax_amount") or 0) if gr.get("input_vat_capitalized") else 0.0
+    return round(float(ln.get("total_cost") or 0) + tax, 2)
 
 
 async def _recompute_po_status(po_id: str, *, user: dict) -> None:
@@ -867,6 +906,7 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
             "qty_rejected": rejected,
             "reject_reason": reject_reason if rejected > 0 else None,
             "photo_id": (ln.get("photo_id") or None) if rejected > 0 else None,
+            **inv_batches.gr_line_fields(ln),  # L-48 / ADR-0013: nomor batch & tanggal kedaluwarsa
         })
         subtotal += line_net
         tax_total += line_tax
@@ -916,6 +956,10 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
 
     # L-16/R4-28: satuan baris yang tidak bisa dikonversi ke satuan dasar item ditolak SEBELUM jurnal/transaksi.
     await validate_line_units([ln for ln in lines if ln["qty_received"] > 0])
+    # L-48 (ADR-0013): item terlacak wajib batch/kedaluwarsa; entitas non-PKP → PPN masukan = biaya perolehan
+    await inv_batches.validate_receipt_lines([ln for ln in lines if ln["qty_received"] > 0], receive_date=receive_date)
+    if tax_total and not await tax_profile_service.input_vat_creditable(receive_date):
+        gr_doc["input_vat_capitalized"] = True
 
     # L-19/R4-13 (audit data 2026-12-12): JE → GR → mutasi stok → AP → status PO → audit = SATU transaksi (core/tx.py).
     # Replica set: galat atau proses mati di tengah → tidak ada yang tersimpan; WriteConflict → `_write` diulang utuh.
@@ -932,8 +976,9 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
                 "item_id": ln["item_id"], "item_name": ln["item_name"],
                 "outlet_id": outlet_id, "movement_date": receive_date,
                 "movement_type": MT.RECEIPT,
-                "qty": ln["qty_received"], "unit": ln["unit"], "total_cost": ln["total_cost"],
+                "qty": ln["qty_received"], "unit": ln["unit"], "total_cost": _receipt_cost(gr_doc, ln),
                 "ref_type": "goods_receipt", "ref_id": gr_id, "journal_entry_id": je["id"], "created_by": user["id"],
+                **inv_batches.line_fields(ln),
             } for ln in lines if ln["qty_received"] > 0])  # baris ditolak seluruhnya: tidak ada pergerakan stok
             movement_ids = [m["id"] for m in movements]
             gr_doc.update({"inventory_movement_ids": movement_ids, "ap_id": ap_id, "journal_entry_id": je["id"]})

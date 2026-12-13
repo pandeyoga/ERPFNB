@@ -14,6 +14,8 @@ from core.db import get_db, serialize
 from core.exceptions import ForbiddenError, ConflictError, NotFoundError, ok_envelope, ValidationError
 from core.security import (current_user, enforce_outlet_scope, ensure_doc_scope, load_scoped, require_any_perm,
                            scoped_query)
+from services._journal._common import check_payment_method_master
+from services import master_refs
 
 router = APIRouter(prefix="/api/master", tags=["master"])
 
@@ -86,7 +88,8 @@ def _guard_write(entity: str, user: dict) -> None:
 
 
 async def _coa_has_postings(db, coa_id: str) -> bool:
-    return bool(await db.journal_entries.find_one({"lines.coa_id": coa_id, "deleted_at": None}, {"_id": 1}))
+    from services._finance.journals import account_has_postings  # P2-3: dibaca lewat modul pemilik jurnal
+    return await account_has_postings(coa_id)
 
 
 _SALARY_READERS = ("admin.master_data.manage", "hr.employee.read", "hr.payroll.read", "hr.advance.approve")
@@ -164,7 +167,8 @@ _FIELDS: dict[str, frozenset] = {k: frozenset(_COMMON + v) for k, v in {
                 "city", "province", "latitude", "longitude", "npwp", "timezone", "type"),
     "items": ("sku", "name_local", "category_id", "unit_default", "conversion_units", "is_direct_purchase",
               "contra_account_id", "image_url", "par_level", "par_levels", "barcode", "brand_ids", "item_type",
-              "type", "tags", "storage", "shelf_life_days", "min_order_qty", "default_vendor_id"),
+              "type", "tags", "storage", "shelf_life_days", "min_order_qty", "default_vendor_id",
+              "track_batch", "track_expiry"),
     "categories": ("type", "parent_id", "gl_account_id"),
     "vendors": ("npwp", "address", "contact_name", "phone", "email", "bank_account", "bank_name", "bank_account_no",
                 "bank_account_name", "default_payment_terms_days", "default_payment_method", "pkp", "is_pkp",
@@ -203,9 +207,17 @@ def _whitelisted(cfg: dict, payload: dict, before: Optional[dict] = None) -> dic
     return out
 
 
+def _check_item_flags(patch: dict) -> None:
+    """ADR-0013 / L-48: flag pelacakan batch/kedaluwarsa harus boolean (teks "false" dulu terbaca benar)."""
+    for k in ("track_batch", "track_expiry"):
+        if k in patch and not isinstance(patch[k], bool):
+            raise ValidationError(f"{k} harus true/false", field=k)
+
+
 async def _guard_item_change(db, item_id: str, before: dict, patch: dict) -> None:
     """L-34 / A2-15: satuan dasar item yang sudah bermutasi tidak boleh diganti — qty tersimpan dalam satuan dasar
     (L-16), mengganti `unit_default` membuat saldo lama terbaca dalam satuan lain."""
+    _check_item_flags(patch)
     from services._inventory.units import same_unit
     from services._inventory.valuation import has_stock_activity
     new = patch.get("unit_default")
@@ -290,6 +302,11 @@ async def create_entity(entity: str, payload: dict,
         await _check_employee_identity(db, payload)
         payload.setdefault("status", "active")
     payload = _whitelisted(cfg, payload)
+    if cfg["col"] == "payment_methods":   # L-41: tipe dari kamus; voucher/other wajib akun GL (bukan Kas diam-diam)
+        payload["type"] = await check_payment_method_master(payload)
+    if cfg["col"] == "items":
+        _check_item_flags(payload)
+    await master_refs.check_master_refs(cfg["col"], payload)  # P2-3: rujukan ada & aktif; klasifikasi COA wajib
     if cfg["uniq"]:
         code = payload.get(cfg["uniq"])
         if not code:
@@ -336,7 +353,12 @@ async def update_entity(entity: str, id_: str, payload: dict,
     patch = _whitelisted(cfg, payload, before)  # S-21: id/jejak audit/field tak dikenal tidak pernah di-$set
     if cfg["col"] == "items":
         await _guard_item_change(db, id_, before, patch)
-    # CTL-09: number series counters are system-managed; COA type/normal_balance frozen after postings
+    if cfg["col"] == "payment_methods" and any(k in patch and patch[k] != before.get(k)
+                                               for k in ("type", "gl_account_id", "bank_account_id")):
+        patch["type"] = await check_payment_method_master({**before, **patch})   # L-41 (form menggemakan semua field)
+    # P2-3: rujukan yang diubah & klasifikasi COA (CTL-09: jenis/saldo normal beku setelah berjurnal — di servis)
+    await master_refs.check_master_refs(cfg["col"], patch, before)
+    # CTL-09: number series counters are system-managed
     if entity == "number-series" and "*" not in (user.get("permissions") or []):
         raise ForbiddenError("Number series hanya bisa diubah SUPER_ADMIN")
     if entity == "number-series":
@@ -348,10 +370,6 @@ async def update_entity(entity: str, id_: str, payload: dict,
             for k in ("code", "format", "prefix", "reset", "padding"):
                 if k in patch and patch[k] != before.get(k):
                     raise ValidationError(f"'{k}' number series yang sudah dipakai tidak boleh diubah")
-    if cfg["col"] == "chart_of_accounts" and await _coa_has_postings(db, id_):
-        for k in ("type", "normal_balance", "category"):
-            if k in patch and patch[k] != before.get(k):
-                raise ValidationError(f"COA sudah punya jurnal — '{k}' tidak boleh diubah")
     if cfg["uniq"] and cfg["uniq"] in patch:
         new_code = patch[cfg["uniq"]]
         if new_code != before.get(cfg["uniq"]):
@@ -360,6 +378,9 @@ async def update_entity(entity: str, id_: str, payload: dict,
     patch["updated_at"] = datetime.now(timezone.utc).isoformat()
     patch["updated_by"] = user["id"]
     after = await db[cfg["col"]].find_one_and_update({"id": id_}, {"$set": patch}, return_document=True)
+    if cfg["col"] == "items" and any(after.get(k) and not before.get(k) for k in ("track_batch", "track_expiry")):
+        from services._inventory.batches import sync_item
+        await sync_item(id_)  # ADR-0013: stok yang sudah ada → batch tanpa nomor (Σ batch = stok buku)
     await audit_log(user_id=user["id"], entity_type=cfg["col"], entity_id=id_,
                     action="update", before=serialize(before), after=serialize(after))
     return ok_envelope(serialize(after))
@@ -388,6 +409,7 @@ async def delete_entity(entity: str, id_: str,
         from services._inventory.valuation import has_stock_activity
         if await has_stock_activity(id_):
             raise ConflictError("Item sudah punya mutasi stok — nonaktifkan (active=false), jangan dihapus")
+    await master_refs.ensure_deletable(cfg["col"], id_)  # P2-3: RESTRICT — master yang masih dirujuk dokumen aktif
     res = await db[cfg["col"]].update_one(
         {"id": id_, "deleted_at": None},
         {"$set": {"deleted_at": datetime.now(timezone.utc).isoformat()}},

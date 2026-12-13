@@ -76,6 +76,15 @@ async def job_data_invariants() -> None:
     logger.info("data_invariants: %s (gagal: %s)", res["status"], res["failed"])
 
 
+async def job_inventory_batch_expiry() -> None:
+    """L-48 / ADR-0013: selaraskan batch = stok buku, tandai batch kedaluwarsa, peringatan hampir/sudah kedaluwarsa per
+    toko (outbox notification.push). Lihat services/_inventory/batches.run_expiry_job."""
+    from services._inventory.batches import run_expiry_job
+    res = await run_expiry_job()
+    if res.get("expired") or res.get("near") or res.get("synced_items"):
+        logger.info("inventory_batch_expiry: %s", res)
+
+
 async def job_data_retention() -> None:
     """AK6: satu job retensi untuk semua kebijakan di registri (`core/collections.py` RETENTION) — arsip log/audit/
     notifikasi/riwayat scheduler/sesi QA, hapus cache OCR & data AI sesuai `retention_days` kebijakan AI.

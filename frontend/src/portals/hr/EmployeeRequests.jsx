@@ -10,7 +10,7 @@ import { Inbox, Receipt, Clock, Check, X } from "lucide-react";
 import api, { unwrap, unwrapError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { permitted } from "@/lib/portalGate";
-import { fmtRp, fmtDate } from "@/lib/format";
+import { fmtRp, fmtDate, periodJakarta } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
@@ -32,7 +32,7 @@ const STATUS_OPTIONS = [
   { value: "all", label: "Semua" },
 ];
 
-const thisMonth = () => new Date().toISOString().slice(0, 7);
+const thisMonth = () => periodJakarta();
 const errMsg = (e, fallback) => unwrapError(e)?.message || fallback;
 
 function useDecide(kind, reload) {

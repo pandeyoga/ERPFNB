@@ -124,6 +124,9 @@ _ALL: tuple[Coll, ...] = (
          note="Tulis HANYA lewat services/_inventory/valuation.record_movements/reverse_movements (nilai rata-rata bergerak, satuan dasar)."),
     Coll("inventory_cost_balances", "inventory", "inventory", owners=("services/_inventory/",),
          note="Saldo biaya rata-rata tertimbang bergerak per (toko, item); turunan inventory_movements (rebuild_balances)."),
+    Coll("inventory_batches", "inventory", "inventory", owners=("services/_inventory/",),
+         note="Batch & kedaluwarsa per (toko, item, batch): qty_remaining FEFO, tanpa biaya (ADR-0013); tulis HANYA "
+              "lewat services/_inventory/batches.py (dipanggil record_movements/reverse_movements)."),
     Coll("transfers", "inventory", "inventory", owners=("services/_inventory/", "services/inventory_service.py")),
     Coll("adjustments", "inventory", "inventory", owners=("services/inventory_service.py",)),
     Coll("opname_sessions", "inventory", "inventory", owners=("services/inventory_service.py", "services/smart_import/")),
@@ -249,6 +252,9 @@ _ALL: tuple[Coll, ...] = (
     Coll("outbox", "system", "system", owners=("core/outbox.py",), retention=Retention("done_at", 30, action="delete"),
          note="Transactional outbox: efek samping dicatat atomik bersama tulisan bisnis, dikirim job outbox_dispatch "
               "(core/outbox.py; audit P1-13 / L-33). Retensi hanya entri `done` (punya done_at); pending/dead disimpan."),
+    Coll("schema_migrations", "system", "system", owners=("core/migrations.py",),
+         note="Buku migrasi data: satu dokumen per migrasi boot (versi, waktu, hasil, jumlah berubah, kunci antar-proses, "
+              "riwayat run yang mengubah data). core/migrations.py; audit L-58 / R1-18. Waktu = BSON Date (KP-27)."),
     Coll("idempotency_keys", "system", "system", shared=True, retention=Retention("created_at", 2, action="delete"),
          note="Kunci Idempotency-Key: run_once 4 alur uang (P0-15) + middleware semua mutasi (P1-15: status & body "
               "respons ≤ 512 KB untuk diputar ulang). Retensi ≥ 24 jam (core/idempotency.py; L-09)."),
@@ -276,6 +282,8 @@ _H_PROC = "Dokumen pembelian (PO, GR) — bukti transaksi hutang & persediaan"
 _H_INV = "Mutasi persediaan & stok — dasar HPP dan saldo persediaan di neraca"
 _H_SALES = "Catatan penjualan & kas toko — dasar pendapatan, PPN keluaran, dan setoran"
 _H_AUDIT = "Jejak audit — bukti kendali internal; tidak boleh dihapus manual (retensi lewat job data_retention)"
+_H_MIGRATION = ("Jejak migrasi data (kapan & berapa dokumen buku besar/master diubah migrasi boot) — bukti audit "
+                "perubahan data; tidak boleh dihapus/ditimpa manual")
 _H_CONSENT = ("Bukti persetujuan & penarikan (UU 27/2022 Pasal 24) — tidak boleh dihapus/ditimpa manual; umur lewat job "
               "data_retention")
 LEGAL_HOLD: dict[str, str] = {
@@ -287,11 +295,12 @@ LEGAL_HOLD: dict[str, str] = {
     **{n: _H_HR for n in ("payroll_cycles", "salary_masters", "service_charge_periods", "incentive_runs",
                           "employee_advances", "reimbursements")},
     **{n: _H_PROC for n in ("purchase_orders", "goods_receipts")},
-    **{n: _H_INV for n in ("inventory_movements", "inventory_cost_balances", "transfers", "adjustments",
-                           "opname_sessions")},
+    **{n: _H_INV for n in ("inventory_movements", "inventory_cost_balances", "inventory_batches", "transfers",
+                           "adjustments", "opname_sessions")},
     **{n: _H_SALES for n in ("daily_sales", "sales_transactions", "daily_close_records", "petty_cash_transactions",
                              "petty_cash_balances", "reservations")},
     "audit_log": _H_AUDIT,
+    "schema_migrations": _H_MIGRATION,
     "consent_ledger": _H_CONSENT,
 }
 _ALL = tuple(replace(c, legal_hold=LEGAL_HOLD[c.name]) if c.name in LEGAL_HOLD else c for c in _ALL)

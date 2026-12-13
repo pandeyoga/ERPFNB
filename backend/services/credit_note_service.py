@@ -164,7 +164,9 @@ async def _build_ap(payload: dict) -> dict:
         ln_net = _r(unit_net * qty)
         ln_tax = _r(ln_net * float(gl.get("tax_rate") or 0))
         lines.append({"line_index": idx, "item_id": gl.get("item_id"), "item_name": gl.get("item_name"),
-                      "unit": gl.get("unit"), "qty": qty, "unit_cost": _r(unit_net), "net": ln_net, "tax": ln_tax})
+                      "unit": gl.get("unit"), "qty": qty, "unit_cost": _r(unit_net), "net": ln_net, "tax": ln_tax,
+                      # L-48 / ADR-0013: retur diambil dari batch yang diterima GR itu
+                      **{k: gl[k] for k in ("batch_no", "expiry_date") if gl.get(k)}})
         net += ln_net
         tax += ln_tax
     grand = float(ap.get("amount") or 0)
@@ -201,6 +203,8 @@ async def _build_ap(payload: dict) -> dict:
            "vendor_id": ap.get("vendor_id"), "counterparty": vendor.get("name"),
            "ref": {"type": "ap_ledger", "id": ap["id"], "gr_id": ap.get("gr_id"),
                    "doc_no": (gr or {}).get("doc_no") or ap.get("invoice_no")}}
+    if (gr or {}).get("input_vat_capitalized"):  # L-48: PPN GR non-PKP ada di nilai persediaan, bukan PPN Masukan
+        out["input_vat_capitalized"] = True
     if settlement == "refund":
         out.update(await _refund_account(payload))
     return out
@@ -374,9 +378,11 @@ async def _journal_lines(n: dict) -> list[dict]:
                  "memo": f"Debit note {n['ref'].get('doc_no')}", "dim_vendor": n.get("vendor_id")}
     else:
         first = {"coa_id": n["refund_gl_account_id"], "dr": n["total"], "memo": f"Refund supplier {memo}"}
-    lines = [first, {"coa_id": await gl_mapping.resolve("inventory", scope_outlet_id=outlet), "cr": n["net_amount"],
+    cap = bool(n.get("input_vat_capitalized"))   # L-48: PPN GR non-PKP dikapitalisasi → kembali dari persediaan
+    inv_cr = _r(n["net_amount"] + n["tax_amount"]) if cap else n["net_amount"]
+    lines = [first, {"coa_id": await gl_mapping.resolve("inventory", scope_outlet_id=outlet), "cr": inv_cr,
                      "memo": "Retur pembelian" if n.get("lines") else "Koreksi harga pembelian", "dim_outlet": outlet}]
-    if n["tax_amount"]:
+    if n["tax_amount"] and not cap:
         lines.append({"coa_id": await gl_mapping.resolve("input_vat"), "cr": n["tax_amount"], "memo": "PPN Masukan"})
     return lines
 
@@ -395,10 +401,12 @@ async def _stock_out(n: dict, *, user: dict) -> list[str]:
     await _assert_can_decrement(db, n["outlet_id"], [
         (ln["item_id"], ln["item_name"], to_base(items.get(ln["item_id"]), float(ln["qty"]), ln.get("unit"))[0])
         for ln in n["lines"]])
+    cap = bool(n.get("input_vat_capitalized"))
     movs = await record_movements([
         {"item_id": ln["item_id"], "item_name": ln["item_name"], "outlet_id": n["outlet_id"], "movement_date": n["date"],
          "movement_type": MT.RETURN_TO_VENDOR, "qty": -float(ln["qty"]), "unit": ln.get("unit"),
-         "total_cost": -ln["net"], "ref_type": "debit_note", "ref_id": n["id"], "created_by": user["id"]}
+         "total_cost": -_r(ln["net"] + ((ln.get("tax") or 0) if cap else 0)), "ref_type": "debit_note", "ref_id": n["id"],
+         "created_by": user["id"], **{k: ln[k] for k in ("batch_no", "expiry_date") if ln.get(k)}}
         for ln in n["lines"]])
     return [m["id"] for m in movs]
 
