@@ -117,6 +117,19 @@ def test_crm_analytics_reads_total_spend_and_amount_from_sen(mdb, monkeypatch):
     run(go())
 
 
+def test_crm_analytics_without_spend_returns_zero(mdb):
+    """Tanpa belanja (pelanggan baru): `$group` kosong (mongomock mengembalikan baris `n=0`, `$max` None) → 0, bukan 400."""
+    from services import crm_analytics_service as crm
+
+    async def go():
+        await mdb.customers.insert_one({"id": "c-0", "full_name": "Baru", "email": "b@x", "loyalty_tier": "bronze",
+                                        **money.dual("total_spend", 0), "visit_count": 0})
+        ov = await crm.overview()
+        assert (ov["avg_clv"], ov["max_clv"], ov["avg_order_value"]) == (0, 0, 0)
+        assert (await crm.clv())["histogram"] == []
+    run(go())
+
+
 # ── 2. status bayar GR (ap_settlement.refresh_gr_payment_status: $grand_total di $expr → grand_total_sen) ────────
 def test_gr_payment_status_compares_against_grand_total_sen(mdb):
     from services import procurement_service as ps

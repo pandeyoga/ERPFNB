@@ -75,7 +75,7 @@ async def overview() -> dict:
     ]
     clv_r = await db.customers.aggregate(clv_pipeline).to_list(1)
     avg_clv = _avg_rp(clv_r[0]["sum_clv_sen"], clv_r[0]["n"]) if clv_r else 0
-    max_clv = cents_to_float(clv_r[0]["max_clv_sen"]) if clv_r else 0
+    max_clv = cents_to_float(clv_r[0]["max_clv_sen"] or 0) if clv_r else 0     # kosong: $max None (mongomock)
     avg_visits = clv_r[0]["avg_visits"] if clv_r else 0
 
     # Total lifetime revenue
@@ -442,7 +442,7 @@ async def clv() -> dict:
                 "avg_visits": round(t["avg_visits"], 1),
                 "customer_count": t["count"],
                 "total_spend": round(cents_to_float(t["total_spend"]), 0),
-                "max_spend": round(cents_to_float(t["max_spend_sen"]), 0),
+                "max_spend": round(cents_to_float(t["max_spend_sen"] or 0), 0),
             }
             for t in sorted(tier_data, key=lambda x: x["avg_spend"])
         ],
