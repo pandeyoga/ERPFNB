@@ -6,6 +6,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Optional
 
 from core.db import get_db
+from core.money import cents_to_float
 from services import executive_service as _self_module  # noqa: F401  # for self ref
 from services import inventory_service
 from services.cache_service import cache_or_compute
@@ -148,10 +149,10 @@ async def kpis(
     if effective_outlets is not None:
         gr_filter["outlet_id"] = {"$in": effective_outlets}
     # SSOT-03: AP exposure = open balance of AP ledger (same source as AP aging)
-    gr_filter["balance"] = {"$gt": 0}
+    gr_filter["balance_sen"] = {"$gt": 0}   # P3/F2 (ADR-0012): saldo hutang dalam sen
     agg = await db.ap_ledgers.aggregate([{"$match": gr_filter},
-                                         {"$group": {"_id": None, "t": {"$sum": "$balance"}}}]).to_list(1)
-    ap_total = float(agg[0]["t"]) if agg else 0.0
+                                         {"$group": {"_id": None, "t": {"$sum": "$balance_sen"}}}]).to_list(1)
+    ap_total = cents_to_float(int(agg[0]["t"])) if agg else 0.0
 
     # Pending sales validation
     pv_filter: dict = {"deleted_at": None, "status": "submitted"}

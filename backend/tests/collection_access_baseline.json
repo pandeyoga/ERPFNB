@@ -25,13 +25,11 @@
   "services/report_schedule_service.py"
  ],
  "ar_customers": [
-  "routers/ar.py",
   "services/excel_import_service.py",
   "services/excel_reports_service.py",
   "services/smart_import/records.py"
  ],
  "ar_invoices": [
-  "routers/ar.py",
   "services/_finance/home.py",
   "services/excel_reports_service.py"
  ],

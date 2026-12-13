@@ -14,6 +14,9 @@ Audit data 2026-12-12:
   masuk bank, kas & piutang kartu selisih. Kini per metode bayar lewat `_journal._common.resolve_receipt_target`
   (satu aturan dengan Daily Sales & DP reservasi): tunai → Kas di Tangan, QRIS/kartu/e-wallet → Piutang kartu,
   transfer/giro/VA → rekening bank, `other` tanpa rekening/akun GL → 409 PAYMENT_METHOD_UNMAPPED.
+- P3/F2 R6-06 (ADR-0012): "bayar ≤ sisa" dulu bertoleransi 0,01 (224.000,01 atas sisa 224.000 diterima → terbayar >
+  total, sisa minus). Kini nominal & saldo dalam integer sen (`*_sen`), tanpa toleransi; saldo hanya berubah lewat
+  `money.inc_pipeline` (cermin rupiah diturunkan dari sen), nominal > 2 desimal → 400.
 """
 from __future__ import annotations
 
@@ -22,6 +25,7 @@ from core.clock import period_now as _biz_period, today_str as _biz_today  # SSO
 from datetime import datetime, timezone
 
 from core.db import get_db, serialize
+from core.money import MoneyError, cents_to_float, inc_pipeline, read_cents, sen_ready, to_cents
 from core.tx import run_in_transaction, tx_active
 from models.ar import make_ar_receipt
 
@@ -102,15 +106,19 @@ async def _record_receipt(
         from core.exceptions import NotFoundError
         raise NotFoundError("Invoice")
 
-    amount = float(amount)
-    if amount <= 0:
-        from core.exceptions import ValidationError
+    from core.exceptions import ValidationError
+    try:
+        amount_sen = to_cents(amount)
+    except (MoneyError, TypeError):
+        raise ValidationError("Amount harus angka dengan maksimal 2 desimal", field="amount")
+    if amount_sen <= 0:
         raise ValidationError("Amount harus lebih dari 0")
+    amount = cents_to_float(amount_sen)
 
-    outstanding = float(invoice.get("outstanding", 0))
-    if amount > outstanding + 0.01:
-        from core.exceptions import ValidationError
-        raise ValidationError(f"Nominal ({amount:,.0f}) melebihi sisa tagihan ({outstanding:,.0f})", field="amount")
+    out_sen = read_cents(invoice, "outstanding")
+    if amount_sen > out_sen:   # R6-06: tanpa toleransi 0,01
+        raise ValidationError(f"Nominal ({amount:,.2f}) melebihi sisa tagihan ({cents_to_float(out_sen):,.2f})",
+                              field="amount")
 
     receipt_date = receipt_date or _biz_today()
 
@@ -130,7 +138,7 @@ async def _record_receipt(
     receipt = make_ar_receipt(
         invoice_id=invoice_id,
         receipt_date=receipt_date,
-        amount=amount,
+        amount_sen=amount_sen,
         payment_method=payment_method,
         reference=reference,
         bank_account_id=bank_account_id,
@@ -148,8 +156,9 @@ async def _record_receipt(
         # dengan saldo terkini; proses mati sebelum commit tidak meninggalkan saldo terpotong tanpa receipt/JE.)
         claimed = await db.ar_invoices.find_one_and_update(
             {"id": invoice_id, "deleted_at": None, "status": {"$in": ["sent", "partial", "overdue"]},
-             "outstanding": {"$gte": round(amount - 0.01, 2)}},
-            {"$inc": {"paid_amount": amount, "outstanding": -amount}, "$set": {"updated_at": now}},
+             "outstanding_sen": {"$gte": amount_sen}, **sen_ready("paid_amount")},
+            [*inc_pipeline("paid_amount", amount_sen), *inc_pipeline("outstanding", -amount_sen),
+             {"$set": {"updated_at": now}}],
             return_document=ReturnDocument.AFTER,
         )
         if not claimed:
@@ -163,30 +172,32 @@ async def _record_receipt(
                 source_type="ar_receipt",
                 source_id=receipt["id"],
                 lines=[
-                    {"coa_id": bank_coa_id, "dr": amount, "cr": 0.0, "memo": f"Receipt {invoice['invoice_no']}"},
-                    {"coa_id": ar_coa_id, "dr": 0.0, "cr": amount, "memo": f"Clear AR {invoice['invoice_no']}"},
+                    {"coa_id": bank_coa_id, "dr_sen": amount_sen, "cr_sen": 0,
+                     "memo": f"Receipt {invoice['invoice_no']}"},
+                    {"coa_id": ar_coa_id, "dr_sen": 0, "cr_sen": amount_sen, "memo": f"Clear AR {invoice['invoice_no']}"},
                 ],
                 user_id=user_id,
             )
         except Exception:
             if tx_active():
                 raise  # transaksi dibatalkan utuh oleh run_in_transaction — kompensasi tidak perlu
-            await db.ar_invoices.update_one({"id": invoice_id},
-                                            {"$inc": {"paid_amount": -amount, "outstanding": amount}})
+            await db.ar_invoices.update_one({"id": invoice_id, **sen_ready("paid_amount"), **sen_ready("outstanding")},
+                                            [*inc_pipeline("paid_amount", -amount_sen),
+                                             *inc_pipeline("outstanding", amount_sen)])
             raise
         receipt["je_id"] = je["id"]
         receipt.pop("_id", None)  # percobaan ulang transaksi: _id dari insert yang dibatalkan tidak dipakai lagi
-        await db.ar_receipts.insert_one(receipt)
+        await db.ar_receipts.insert_one(receipt)  # money-ok: models/ar.make_ar_receipt (dual + mark)
 
         # L-32: JANGAN $set paid_amount/outstanding dari snapshot `claimed` — receipt lain yang berjalan bersamaan
         # sudah meng-$inc nilai itu dan akan tertimpa. Status diturunkan dari nilai TERKINI dengan update bersyarat.
         await db.ar_invoices.update_one({"id": invoice_id},
                                         {"$set": {"updated_at": now}, "$push": {"receipts": receipt["id"]}})
         await db.ar_invoices.update_one(
-            {"id": invoice_id, "outstanding": {"$lte": 0.01}, "status": {"$in": ["sent", "partial", "overdue"]}},
-            {"$set": {"status": "paid", "outstanding": 0.0, "updated_at": now}})
+            {"id": invoice_id, "outstanding_sen": {"$lte": 0}, "status": {"$in": ["sent", "partial", "overdue"]}},
+            {"$set": {"status": "paid", "updated_at": now}})
         await db.ar_invoices.update_one(
-            {"id": invoice_id, "outstanding": {"$gt": 0.01}, "status": {"$in": ["sent", "overdue"]}},
+            {"id": invoice_id, "outstanding_sen": {"$gt": 0}, "status": {"$in": ["sent", "overdue"]}},
             {"$set": {"status": "partial", "updated_at": now}})
 
     await run_in_transaction(_write)

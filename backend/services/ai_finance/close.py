@@ -60,9 +60,10 @@ async def checklist(period: str, user: dict, *, use_ai: bool = False) -> dict:
             if g["id"] not in invoiced]
     add("grni", "GR belum ditagih vendor (GRNI)", len(grni), "pastikan invoice diterima atau diakru",
         round(sum(float(g.get("grand_total") or 0) for g in grni), 2), severity="info")
-    ap = await db.ap_ledgers.find({"due_date": {"$lte": end}, "balance": {"$gt": 0}, "deleted_at": None,
-                                   "status": {"$ne": "paid"}}, {"_id": 0, "balance": 1}).to_list(5000)
-    add("ap_due", "Hutang jatuh tempo belum dibayar", len(ap), "", round(sum(float(a.get("balance") or 0) for a in ap), 2),
+    from core.money import cents_to_float, read_cents
+    ap = await db.ap_ledgers.find({"due_date": {"$lte": end}, "balance_sen": {"$gt": 0}, "deleted_at": None,
+                                   "status": {"$ne": "paid"}}, {"_id": 0, "balance": 1, "balance_sen": 1}).to_list(5000)
+    add("ap_due", "Hutang jatuh tempo belum dibayar", len(ap), "", cents_to_float(sum(read_cents(a, "balance") for a in ap)),
         severity="info", path="/finance/ap?tab=payments")
     sess = await db.bank_recon_sessions.find({"deleted_at": None, "start_date": {"$lte": end}, "end_date": {"$gte": start}},
                                              {"_id": 0, "status": 1, "rows": 1}).to_list(200)

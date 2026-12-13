@@ -82,6 +82,10 @@ async def _legacy_weekly(db, *, status: str) -> dict:
     return doc
 
 
+# P3/F2 (ADR-0012): cermin integer sen + tanda versi — internal (core/db.serialize tidak mengirimnya ke API)
+_SEN_KEYS = ("amount_sen", "wh_amount_sen", "_money_v")
+
+
 def test_both_producers_write_one_canonical_shape(db):
     """E-40: Payment dari form dan dari template payment run = bentuk dokumen yang sama (`kind="payment"`)."""
     from core.enums import PayKind, PayStatus
@@ -93,7 +97,7 @@ def test_both_producers_write_one_canonical_shape(db):
         tmpl_id = await _template_payment(coa, bank)
         a = await db.payment_requests.find_one({"id": form["id"]}, {"_id": 0})
         b = await db.payment_requests.find_one({"id": tmpl_id}, {"_id": 0})
-        canonical = {"id", "doc_no", *PAY_DEFAULTS}
+        canonical = {"id", "doc_no", *PAY_DEFAULTS, *_SEN_KEYS}
         assert set(a) == canonical and set(b) == canonical
         assert a["kind"] == b["kind"] == PayKind.PAYMENT
         assert a["status"] == PayStatus.DRAFT and b["status"] == PayStatus.SUBMITTED
@@ -180,7 +184,7 @@ def test_schema_migration_is_idempotent(db):
         first = await payment_request_schema()
         assert first == {"legacy_weekly_marked": 1, "payments_normalized": 1}
         after = await db.payment_requests.find_one({"id": tmpl_id}, {"_id": 0})
-        assert set(after) == {"id", "doc_no", *PAY_DEFAULTS} and after["kind"] == PayKind.PAYMENT
+        assert set(after) == {"id", "doc_no", *PAY_DEFAULTS, *_SEN_KEYS} and after["kind"] == PayKind.PAYMENT
         assert all(after[k] == v for k, v in before.items())                 # nilai lama & status tidak berubah
         leg = await db.payment_requests.find_one({"id": old["id"]}, {"_id": 0})
         assert leg["kind"] == PayKind.LEGACY_WEEKLY and leg["status"] == "paid" and "amount" not in leg

@@ -19,6 +19,10 @@ Transisi status memakai klaim atomik `core/claims.py` (audit data 2026-12-12 L-0
 bersamaan (klik ganda, dua penyetuju) → hanya satu yang menjalankan efek (saldo, stok, jurnal), sisanya 409.
 Status antara: `posting` (draft/submitted → posted) dan `voiding` (posted → void).
 
+P3/F2 (ADR-0012): nominal nota (`total`/`tax_amount`/`net_amount`, baris `net`/`tax`) dan saldo sumber yang diubahnya
+(invoice AR `outstanding`/`credited_*`/`refunded_amount`, hutang `balance`/`debit_note_amount`/`refunded_amount`) dalam
+integer sen (`*_sen` + cermin rupiah); batas "≤ sisa" tanpa toleransi 0,01; jurnal dari sen (buku pembantu = GL persis).
+
 SoD (P2-5 / L-42, A1-15): pembuat nota tidak boleh menyetujui/memposting notanya sendiri (termasuk `post_now`) — kecuali
 izin eksplisit `finance.sod.override`, tercatat di audit log (`approval_service.enforce_sod`).
 """
@@ -34,6 +38,9 @@ from core.audit import log as audit_log
 from core.clock import today_str
 from core.claims import claim_transition, claimed
 from core.db import get_db, serialize
+from core.money import (HALF_UP, MoneyError, apply_rate, cents_to_float, dual, inc_pipeline, legacy_to_cents,
+                        prorate, read_cents, round_sen, sen_ready, to_cents)
+from services._money.spec import mark
 from utils.mongo_regex import prefix_match
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from services import cash_bank_service as cb
@@ -59,12 +66,25 @@ def _r(x) -> float:
     return round(float(x or 0), 2)
 
 
-async def _sum_open(q: dict, field: str = "total") -> float:
-    tot = 0.0
+def _sen_in(v, field: str = "amount") -> int:
+    """Nominal masukan → sen (HALF_UP, seperti `_r` dulu); bukan angka → 400."""
+    try:
+        return to_cents(v or 0, rounding=HALF_UP)
+    except (MoneyError, TypeError, ValueError):
+        raise ValidationError("Nominal harus angka", field=field)
+
+
+def _rp(sen: int) -> str:
+    return f"{max(cents_to_float(sen), 0):,.0f}".replace(",", ".")
+
+
+async def _sum_open(q: dict, field: str = "total") -> int:
+    """Σ nota yang masih memakan saldo sumber, dalam sen."""
+    tot = 0
     async for d in get_db().credit_notes.find({**q, "status": {"$in": list(_OPEN)}, "deleted_at": None},
-                                              {"_id": 0, field: 1}):
-        tot += float(d.get(field) or 0)
-    return _r(tot)
+                                              {"_id": 0, field: 1, f"{field}_sen": 1}):
+        tot += read_cents(d, field)
+    return tot
 
 
 async def _refund_account(payload: dict) -> dict:
@@ -82,36 +102,40 @@ async def _build_ar(payload: dict) -> dict:
         raise ValidationError("Pilih AR invoice", field="invoice_id")
     if inv.get("status") not in _AR_OK:
         raise ValidationError(f"Invoice berstatus {inv.get('status')} tidak bisa dibuatkan credit note", field="invoice_id")
-    amount = _r(payload.get("amount"))
+    amount = _sen_in(payload.get("amount"))
     if amount <= 0:
         raise ValidationError("Nominal harus > 0", field="amount")
-    total = float(inv.get("total_amount") or 0)
-    outstanding = float(inv.get("outstanding") or 0)
-    settlement = payload.get("settlement") or ("offset" if outstanding > 0.01 else "refund")
+    total = read_cents(inv, "total_amount")
+    outstanding = read_cents(inv, "outstanding")
+    settlement = payload.get("settlement") or ("offset" if outstanding > 0 else "refund")
     if settlement not in SETTLEMENTS:
         raise ValidationError("settlement: offset (potong tagihan) atau refund", field="settlement")
     credited = await _sum_open({"kind": "ar_credit_note", "ref.id": inv["id"]})
-    if amount > total - credited + 0.01:
-        raise ValidationError(f"Melebihi nilai invoice yang belum di-credit (sisa Rp {max(total - credited, 0):,.0f})"
-                              .replace(",", "."), field="amount")
+    if amount > total - credited:
+        raise ValidationError(f"Melebihi nilai invoice yang belum di-credit (sisa Rp {_rp(total - credited)})",
+                              field="amount")
     if settlement == "offset":
         pending = await _sum_open({"kind": "ar_credit_note", "ref.id": inv["id"], "settlement": "offset"})
-        if amount > outstanding - (pending - float(inv.get("credited_offset") or 0)) + 0.01:
-            raise ValidationError(f"Melebihi sisa tagihan invoice (Rp {outstanding:,.0f}) — gunakan refund untuk "
-                                  f"bagian yang sudah dibayar".replace(",", "."), field="amount")
+        if amount > outstanding - (pending - read_cents(inv, "credited_offset")):
+            raise ValidationError(f"Melebihi sisa tagihan invoice (Rp {_rp(outstanding)}) — gunakan refund untuk "
+                                  f"bagian yang sudah dibayar", field="amount")
     else:
         refunded = await _sum_open({"kind": "ar_credit_note", "ref.id": inv["id"], "settlement": "refund"})
-        paid = float(inv.get("paid_amount") or 0)
-        if amount > paid - refunded + 0.01:
-            raise ValidationError(f"Refund melebihi pembayaran yang diterima (Rp {max(paid - refunded, 0):,.0f})"
-                                  .replace(",", "."), field="amount")
-    tax = _r(amount * float(inv.get("tax_amount") or 0) / total) if total else 0.0
-    out = {"settlement": settlement, "total": amount, "tax_amount": tax, "net_amount": _r(amount - tax),
+        paid = read_cents(inv, "paid_amount")
+        if amount > paid - refunded:
+            raise ValidationError(f"Refund melebihi pembayaran yang diterima (Rp {_rp(paid - refunded)})",
+                                  field="amount")
+    tax = prorate(amount, read_cents(inv, "tax_amount"), total) if total else 0
+    out = {"settlement": settlement, **_amounts(amount, tax),
            "tax_type": "ppn", "outlet_id": inv.get("outlet_id"), "counterparty": inv.get("customer_name"),
            "ref": {"type": "ar_invoice", "id": inv["id"], "doc_no": inv.get("invoice_no")}}
     if settlement == "refund":
         out.update(await _refund_account(payload))
     return out
+
+
+def _amounts(total: int, tax: int) -> dict:
+    return {**dual("total", total), **dual("tax_amount", tax), **dual("net_amount", total - tax)}
 
 
 async def active_notes_for_ref(ref_id: str) -> int:
@@ -147,7 +171,7 @@ async def _build_ap(payload: dict) -> dict:
         raise ValidationError("Pilih tagihan supplier (AP)", field="ap_id")
     gr = await db.goods_receipts.find_one({"id": ap.get("gr_id")}) if ap.get("gr_id") else None
     returned = await _returned_qty(gr["id"]) if gr else {}
-    lines, net, tax = [], 0.0, 0.0
+    lines, net, tax = [], 0, 0
     for raw in payload.get("lines") or []:
         qty = float(raw.get("qty") or 0)
         if qty <= 0:
@@ -164,44 +188,48 @@ async def _build_ap(payload: dict) -> dict:
             raise ValidationError(f"Retur {gl.get('item_name')}: maksimal {left:g} {gl.get('unit') or ''}".strip(),
                                   field="lines")
         unit_net = float(gl.get("total_cost") or 0) / received if received else float(gl.get("unit_cost") or 0)
-        ln_net = _r(unit_net * qty)
-        ln_tax = _r(ln_net * float(gl.get("tax_rate") or 0))
+        if received:   # nilai retur = bagian sebanding nilai terima (tepat nilai baris bila semua diretur)
+            ln_net = prorate(legacy_to_cents(gl.get("total_cost")) or 0, repr(qty), repr(received))
+        else:
+            from decimal import Decimal
+            ln_net = round_sen(Decimal(repr(unit_net)) * Decimal(repr(qty)) * 100)
+        ln_tax = apply_rate(ln_net, repr(float(gl.get("tax_rate") or 0)))
         lines.append({"line_index": idx, "item_id": gl.get("item_id"), "item_name": gl.get("item_name"),
-                      "unit": gl.get("unit"), "qty": qty, "unit_cost": _r(unit_net), "net": ln_net, "tax": ln_tax,
+                      "unit": gl.get("unit"), "qty": qty, "unit_cost": _r(unit_net), **dual("net", ln_net),
+                      **dual("tax", ln_tax),
                       # L-48 / ADR-0013: retur diambil dari batch yang diterima GR itu
                       **{k: gl[k] for k in ("batch_no", "expiry_date") if gl.get(k)}})
         net += ln_net
         tax += ln_tax
-    grand = float(ap.get("amount") or 0)
+    grand = read_cents(ap, "amount")
     if lines:
-        amount = _r(net + tax)
+        amount = net + tax
     else:  # koreksi harga / potongan tanpa barang kembali
-        amount = _r(payload.get("amount"))
+        amount = _sen_in(payload.get("amount"))
         if amount <= 0:
             raise ValidationError("Isi baris barang yang diretur atau nominal koreksi", field="amount")
-        tax = _r(amount * float(ap.get("ppn_amount") or 0) / grand) if grand else 0.0
-        net = amount - tax
-    balance = float(ap.get("balance") or 0)
-    settlement = payload.get("settlement") or ("offset" if balance > 0.01 else "refund")
+        tax = prorate(amount, read_cents(ap, "ppn_amount"), grand) if grand else 0
+    balance = read_cents(ap, "balance")
+    settlement = payload.get("settlement") or ("offset" if balance > 0 else "refund")
     if settlement not in SETTLEMENTS:
         raise ValidationError("settlement: offset (potong hutang) atau refund", field="settlement")
     noted = await _sum_open({"kind": "ap_debit_note", "ref.id": ap["id"]})
-    if amount > grand - noted + 0.01:
-        raise ValidationError(f"Melebihi nilai tagihan yang belum di-debit note (sisa Rp {max(grand - noted, 0):,.0f})"
-                              .replace(",", "."), field="amount")
+    if amount > grand - noted:
+        raise ValidationError(f"Melebihi nilai tagihan yang belum di-debit note (sisa Rp {_rp(grand - noted)})",
+                              field="amount")
     if settlement == "offset":
         pending = await _sum_open({"kind": "ap_debit_note", "ref.id": ap["id"], "settlement": "offset"})
-        if amount > balance - (pending - float(ap.get("debit_note_amount") or 0)) + 0.01:
-            raise ValidationError(f"Melebihi saldo hutang (Rp {balance:,.0f}) — pilih refund bila tagihan sudah "
-                                  f"dibayar".replace(",", "."), field="amount")
+        if amount > balance - (pending - read_cents(ap, "debit_note_amount")):
+            raise ValidationError(f"Melebihi saldo hutang (Rp {_rp(balance)}) — pilih refund bila tagihan sudah "
+                                  f"dibayar", field="amount")
     else:
         refunded = await _sum_open({"kind": "ap_debit_note", "ref.id": ap["id"], "settlement": "refund"})
-        paid = grand - balance - float(ap.get("debit_note_amount") or 0)
-        if amount > paid - refunded + 0.01:
-            raise ValidationError(f"Refund melebihi yang sudah dibayar ke supplier (Rp {max(paid - refunded, 0):,.0f})"
-                                  .replace(",", "."), field="amount")
+        paid = grand - balance - read_cents(ap, "debit_note_amount")
+        if amount > paid - refunded:
+            raise ValidationError(f"Refund melebihi yang sudah dibayar ke supplier (Rp {_rp(paid - refunded)})",
+                                  field="amount")
     vendor = await db.vendors.find_one({"id": ap.get("vendor_id")}, {"_id": 0, "name": 1}) or {}
-    out = {"settlement": settlement, "total": amount, "tax_amount": _r(tax), "net_amount": _r(net), "tax_type": "ppn",
+    out = {"settlement": settlement, **_amounts(amount, tax), "tax_type": "ppn",
            "lines": lines, "outlet_id": ap.get("outlet_id") or (gr or {}).get("outlet_id"),
            "vendor_id": ap.get("vendor_id"), "counterparty": vendor.get("name"),
            "ref": {"type": "ap_ledger", "id": ap["id"], "gr_id": ap.get("gr_id"),
@@ -215,7 +243,7 @@ async def _build_ap(payload: dict) -> dict:
 
 async def _build_sales(payload: dict) -> dict:
     db = get_db()
-    amount = _r(payload.get("amount"))
+    amount = _sen_in(payload.get("amount"))
     if amount <= 0:
         raise ValidationError("Nominal refund harus > 0", field="amount")
     ref, tax_type = None, payload.get("tax_type") or "pb1"
@@ -226,22 +254,22 @@ async def _build_sales(payload: dict) -> dict:
             raise ValidationError("Penjualan harian tidak ditemukan", field="daily_sales_id")
         outlet_id, sales_date, tax_type = ds["outlet_id"], ds.get("sales_date"), ds.get("tax_type") or "pb1"
         done = await _sum_open({"kind": "sales_refund", "ref.id": ds["id"]})
-        gt = float(ds.get("grand_total") or 0)
-        if amount > gt - done + 0.01:
-            raise ValidationError(f"Melebihi total penjualan hari itu yang belum di-refund (Rp {max(gt - done, 0):,.0f})"
-                                  .replace(",", "."), field="amount")
-        tax = _r(amount * float(ds.get("tax_amount") or 0) / gt) if gt else 0.0
+        gt = legacy_to_cents(ds.get("grand_total")) or 0
+        if amount > gt - done:
+            raise ValidationError(f"Melebihi total penjualan hari itu yang belum di-refund (Rp {_rp(gt - done)})",
+                                  field="amount")
+        tax = prorate(amount, legacy_to_cents(ds.get("tax_amount")) or 0, gt) if gt else 0
         outlet = await db.outlets.find_one({"id": outlet_id}, {"_id": 0, "name": 1}) or {}
         ref = {"type": "daily_sales", "id": ds["id"], "doc_no": f"{outlet.get('name') or 'Penjualan'} {sales_date}"}
     else:
-        tax = _r(payload.get("tax_amount"))
+        tax = _sen_in(payload.get("tax_amount"), "tax_amount")
     if not outlet_id or not await db.outlets.find_one({"id": outlet_id}, {"_id": 1}):
         raise ValidationError("Pilih toko", field="outlet_id")
     if tax < 0 or tax >= amount:
         raise ValidationError("Pajak harus ≥ 0 dan lebih kecil dari nominal refund", field="tax_amount")
     if tax_type not in ("pb1", "ppn"):
         raise ValidationError("tax_type: pb1 atau ppn", field="tax_type")
-    return {"settlement": "refund", "total": amount, "tax_amount": tax, "net_amount": _r(amount - tax),
+    return {"settlement": "refund", **_amounts(amount, tax),
             "tax_type": tax_type, "outlet_id": outlet_id, "sales_date": sales_date,
             "counterparty": (payload.get("counterparty") or "").strip() or None,
             "payment_channel": (payload.get("payment_channel") or "").strip() or None, "ref": ref,
@@ -267,7 +295,7 @@ async def create_note(payload: dict, *, user: dict) -> dict:
         "attachment_ids": [a for a in (payload.get("attachment_ids") or []) if isinstance(a, str)][:10],
         "status": "draft", "required_perms": [await cb.required_perm(body["total"])],
         "created_by": user["id"], "created_by_name": user.get("full_name") or user.get("name") or user.get("email"),
-        "created_at": _now(), "updated_at": _now(), "deleted_at": None,
+        "created_at": _now(), "updated_at": _now(), "deleted_at": None, **mark("credit_notes"),
     }
     db = get_db()
     if payload.get("post_now"):   # sebelum insert: tanpa hak / SoD → tidak meninggalkan draft yatim
@@ -302,19 +330,19 @@ async def _refresh_ar_status(db, inv_id: str, *, now: str) -> None:
     `$set {"outstanding": <snapshot>, "status": ...}` hanya berfilter `id` menimpa receipt yang berjalan bersamaan.
     Aturan: lunas → paid (ada pembayaran) / credited; sisa → partial (ada pembayaran) / overdue (lewat jatuh tempo) / sent."""
     base = {"id": inv_id, "deleted_at": None}
-    paid = {"paid_amount": {"$gt": 0.01}}
-    unpaid = {"paid_amount": {"$not": {"$gt": 0.01}}}
+    paid = {"paid_amount_sen": {"$gt": 0}}
+    unpaid = {"paid_amount_sen": {"$not": {"$gt": 0}}}
     others = lambda st: {"$in": [x for x in _AR_OPEN if x != st]}  # noqa: E731
-    await db.ar_invoices.update_one({**base, **paid, "status": others("paid"), "outstanding": {"$lte": 0.01}},
-                                    {"$set": {"status": "paid", "outstanding": 0.0, "updated_at": now}})
-    await db.ar_invoices.update_one({**base, **unpaid, "status": others("credited"), "outstanding": {"$lte": 0.01}},
-                                    {"$set": {"status": "credited", "outstanding": 0.0, "updated_at": now}})
-    await db.ar_invoices.update_one({**base, **paid, "status": others("partial"), "outstanding": {"$gt": 0.01}},
+    await db.ar_invoices.update_one({**base, **paid, "status": others("paid"), "outstanding_sen": {"$lte": 0}},
+                                    {"$set": {"status": "paid", "updated_at": now}})
+    await db.ar_invoices.update_one({**base, **unpaid, "status": others("credited"), "outstanding_sen": {"$lte": 0}},
+                                    {"$set": {"status": "credited", "updated_at": now}})
+    await db.ar_invoices.update_one({**base, **paid, "status": others("partial"), "outstanding_sen": {"$gt": 0}},
                                     {"$set": {"status": "partial", "updated_at": now}})
     today = today_str()
-    await db.ar_invoices.update_one({**base, **unpaid, "status": others("overdue"), "outstanding": {"$gt": 0.01},
+    await db.ar_invoices.update_one({**base, **unpaid, "status": others("overdue"), "outstanding_sen": {"$gt": 0},
                                      "due_date": {"$lt": today}}, {"$set": {"status": "overdue", "updated_at": now}})
-    await db.ar_invoices.update_one({**base, **unpaid, "status": others("sent"), "outstanding": {"$gt": 0.01},
+    await db.ar_invoices.update_one({**base, **unpaid, "status": others("sent"), "outstanding_sen": {"$gt": 0},
                                      "$or": [{"due_date": None}, {"due_date": {"$gte": today}}]},
                                     {"$set": {"status": "sent", "updated_at": now}})
 
@@ -322,39 +350,50 @@ async def _refresh_ar_status(db, inv_id: str, *, now: str) -> None:
 async def _claim(n: dict, sign: int) -> None:
     """Terapkan (sign=+1) atau kembalikan (sign=-1) dampak nota ke saldo invoice/hutang secara atomik."""
     db = get_db()
-    amt = n["total"] * sign
+    amt = read_cents(n, "total") * sign
     now = _now()
+
     if n["kind"] == "ar_credit_note":
-        if n["settlement"] == "offset":
-            cond = {"outstanding": {"$gte": round(amt - 0.01, 2)}} if sign > 0 else {}
+        if n["settlement"] == "offset":   # sisa tagihan cukup (sen, tanpa toleransi) diperiksa di filter yang sama
+            cond = {"outstanding_sen": {"$gte": amt}} if sign > 0 else {}
             inv = await db.ar_invoices.find_one_and_update(
-                {"id": n["ref"]["id"], "deleted_at": None, **cond},
-                {"$inc": {"outstanding": -amt, "credited_amount": amt, "credited_offset": amt},
-                 "$set": {"updated_at": now}}, return_document=ReturnDocument.AFTER)
+                {"id": n["ref"]["id"], "deleted_at": None, **cond, **sen_ready("outstanding"),
+                 **sen_ready("credited_amount"), **sen_ready("credited_offset")},
+                [*inc_pipeline("outstanding", -amt), *inc_pipeline("credited_amount", amt),
+                 *inc_pipeline("credited_offset", amt), {"$set": {"updated_at": now}}],
+                return_document=ReturnDocument.AFTER)
             if not inv:
                 raise ConflictError("Sisa tagihan invoice berubah — muat ulang lalu cek nominal credit note")
             await _refresh_ar_status(db, inv["id"], now=now)
         else:
-            await db.ar_invoices.update_one({"id": n["ref"]["id"]}, {
-                "$inc": {"credited_amount": amt, "refunded_amount": amt}, "$set": {"updated_at": now}})
+            res = await db.ar_invoices.update_one(
+                {"id": n["ref"]["id"], **sen_ready("credited_amount"), **sen_ready("refunded_amount")},
+                [*inc_pipeline("credited_amount", amt), *inc_pipeline("refunded_amount", amt),
+                 {"$set": {"updated_at": now}}])
+            if not res.matched_count:
+                raise ConflictError("Invoice sumber tidak ditemukan / belum dimigrasi ke sen")
     elif n["kind"] == "ap_debit_note":
         if n["settlement"] == "offset":
-            cond = {"balance": {"$gte": round(amt - 0.01, 2)}} if sign > 0 else {}
+            cond = {"balance_sen": {"$gte": amt}} if sign > 0 else {}
             ap = await db.ap_ledgers.find_one_and_update(
-                {"id": n["ref"]["id"], "deleted_at": None, **cond},
-                {"$inc": {"balance": -amt, "debit_note_amount": amt}, "$set": {"updated_at": now}},
-                return_document=ReturnDocument.AFTER)
+                {"id": n["ref"]["id"], "deleted_at": None, **cond, **sen_ready("balance"),
+                 **sen_ready("debit_note_amount")},
+                [*inc_pipeline("balance", -amt), *inc_pipeline("debit_note_amount", amt),
+                 {"$set": {"updated_at": now}}], return_document=ReturnDocument.AFTER)
             if not ap:
                 raise ConflictError("Saldo hutang berubah (ada pembayaran) — muat ulang lalu cek nominal debit note")
             from services._finance.ap_settlement import refresh_ap_status
             await refresh_ap_status(db, ap["id"], now=now)
         else:
-            await db.ap_ledgers.update_one({"id": n["ref"]["id"]}, {
-                "$inc": {"refunded_amount": amt}, "$set": {"updated_at": now}})
+            res = await db.ap_ledgers.update_one(
+                {"id": n["ref"]["id"], **sen_ready("refunded_amount")},
+                [*inc_pipeline("refunded_amount", amt), {"$set": {"updated_at": now}}])
+            if not res.matched_count:
+                raise ConflictError("Hutang sumber tidak ditemukan / belum dimigrasi ke sen")
         gr_id = n["ref"].get("gr_id")
         if gr_id and n["settlement"] == "offset":
-            # Sisa hutang GR (pembayaran/payment run) = grand_total − paid_amount − credited_amount
-            res = await db.goods_receipts.update_one({"id": gr_id}, {"$inc": {"credited_amount": amt}})
+            # Sisa hutang GR (pembayaran/payment run) = grand_total − paid_amount − credited_amount (GR = F4, rupiah)
+            res = await db.goods_receipts.update_one({"id": gr_id}, {"$inc": {"credited_amount": cents_to_float(amt)}})
             if res.matched_count:
                 from services._finance.ap_settlement import refresh_gr_payment_status
                 await refresh_gr_payment_status(db, gr_id, now=now)
@@ -365,32 +404,35 @@ async def _journal_lines(n: dict) -> list[dict]:
     tax_key = "output_vat" if n.get("tax_type") == "ppn" else "pb1_payable"
     memo = f"{n['doc_no']} {n.get('counterparty') or ''}".strip()
     outlet = n.get("outlet_id")
+    total, tax, net = read_cents(n, "total"), read_cents(n, "tax_amount"), read_cents(n, "net_amount")
+    dr = lambda v: {"dr_sen": v, "cr_sen": 0}  # noqa: E731 — baris jurnal dalam sen (F2)
+    cr = lambda v: {"dr_sen": 0, "cr_sen": v}  # noqa: E731
     if n["kind"] in ("ar_credit_note", "sales_refund"):
         ret = await gl_mapping.resolve_or("sales_returns", "ar_revenue" if n["kind"] == "ar_credit_note" else "revenue_other")
-        lines = [{"coa_id": ret, "dr": n["net_amount"], "memo": f"Retur/refund {memo}", "dim_outlet": outlet}]
-        if n["tax_amount"]:
-            lines.append({"coa_id": await gl_mapping.resolve(tax_key), "dr": n["tax_amount"],
+        lines = [{"coa_id": ret, **dr(net), "memo": f"Retur/refund {memo}", "dim_outlet": outlet}]
+        if tax:
+            lines.append({"coa_id": await gl_mapping.resolve(tax_key), **dr(tax),
                           "memo": "PPN Keluaran" if tax_key == "output_vat" else "PB1/PBJT"})
         if n["settlement"] == "offset":
             from services._ar.journal import resolve_ar_accounts
             ar_id, _rev, _ppn = await resolve_ar_accounts()
-            lines.append({"coa_id": ar_id, "cr": n["total"], "memo": f"Credit note {n['ref'].get('doc_no')}"})
+            lines.append({"coa_id": ar_id, **cr(total), "memo": f"Credit note {n['ref'].get('doc_no')}"})
         else:
-            lines.append({"coa_id": n["refund_gl_account_id"], "cr": n["total"], "memo": f"Refund {memo}",
+            lines.append({"coa_id": n["refund_gl_account_id"], **cr(total), "memo": f"Refund {memo}",
                           "dim_outlet": outlet})
         return lines
     # ap_debit_note
     if n["settlement"] == "offset":
-        first = {"coa_id": await gl_mapping.resolve("accounts_payable"), "dr": n["total"],
+        first = {"coa_id": await gl_mapping.resolve("accounts_payable"), **dr(total),
                  "memo": f"Debit note {n['ref'].get('doc_no')}", "dim_vendor": n.get("vendor_id")}
     else:
-        first = {"coa_id": n["refund_gl_account_id"], "dr": n["total"], "memo": f"Refund supplier {memo}"}
+        first = {"coa_id": n["refund_gl_account_id"], **dr(total), "memo": f"Refund supplier {memo}"}
     cap = bool(n.get("input_vat_capitalized"))   # L-48: PPN GR non-PKP dikapitalisasi → kembali dari persediaan
-    inv_cr = _r(n["net_amount"] + n["tax_amount"]) if cap else n["net_amount"]
-    lines = [first, {"coa_id": await gl_mapping.resolve("inventory", scope_outlet_id=outlet), "cr": inv_cr,
+    inv_cr = net + tax if cap else net
+    lines = [first, {"coa_id": await gl_mapping.resolve("inventory", scope_outlet_id=outlet), **cr(inv_cr),
                      "memo": "Retur pembelian" if n.get("lines") else "Koreksi harga pembelian", "dim_outlet": outlet}]
-    if n["tax_amount"] and not cap:
-        lines.append({"coa_id": await gl_mapping.resolve("input_vat"), "cr": n["tax_amount"], "memo": "PPN Masukan"})
+    if tax and not cap:
+        lines.append({"coa_id": await gl_mapping.resolve("input_vat"), **cr(tax), "memo": "PPN Masukan"})
     return lines
 
 
@@ -412,7 +454,8 @@ async def _stock_out(n: dict, *, user: dict) -> list[str]:
     movs = await record_movements([
         {"item_id": ln["item_id"], "item_name": ln["item_name"], "outlet_id": n["outlet_id"], "movement_date": n["date"],
          "movement_type": MT.RETURN_TO_VENDOR, "qty": -float(ln["qty"]), "unit": ln.get("unit"),
-         "total_cost": -_r(ln["net"] + ((ln.get("tax") or 0) if cap else 0)), "ref_type": "debit_note", "ref_id": n["id"],
+         "total_cost": -cents_to_float(read_cents(ln, "net") + (read_cents(ln, "tax") if cap else 0)),
+         "ref_type": "debit_note", "ref_id": n["id"],
          "created_by": user["id"], **{k: ln[k] for k in ("batch_no", "expiry_date") if ln.get(k)}}
         for ln in n["lines"]])
     return [m["id"] for m in movs]
@@ -550,8 +593,9 @@ async def sources(kind: str, *, search: Optional[str] = None, outlet_id: Optiona
             if s and s not in f"{inv.get('invoice_no')} {inv.get('customer_name')}".lower():
                 continue
             credited = await _sum_open({"kind": "ar_credit_note", "ref.id": inv["id"]})
-            room = _r(float(inv.get("total_amount") or 0) - credited)
-            if room > 0.01:
+            room_sen = read_cents(inv, "total_amount") - credited
+            room = cents_to_float(room_sen)
+            if room_sen > 0:
                 out.append({"id": inv["id"], "doc_no": inv.get("invoice_no"), "party": inv.get("customer_name"),
                             "date": inv.get("invoice_date"), "total": inv.get("total_amount"),
                             "outstanding": inv.get("outstanding"), "paid": inv.get("paid_amount") or 0,
@@ -564,8 +608,9 @@ async def sources(kind: str, *, search: Optional[str] = None, outlet_id: Optiona
             if s and s not in label.lower():
                 continue
             noted = await _sum_open({"kind": "ap_debit_note", "ref.id": ap["id"]})
-            room = _r(float(ap.get("amount") or 0) - noted)
-            if room <= 0.01:
+            room_sen = read_cents(ap, "amount") - noted
+            room = cents_to_float(room_sen)
+            if room_sen <= 0:
                 continue
             returned = await _returned_qty(gr["id"]) if gr else {}
             lines = [{"line_index": i, "item_name": gl.get("item_name"), "unit": gl.get("unit"),
@@ -588,7 +633,7 @@ async def sources(kind: str, *, search: Optional[str] = None, outlet_id: Optiona
             out.append({"id": ds["id"], "doc_no": f"{outlets.get(ds['outlet_id']) or ''} {ds.get('sales_date')}".strip(),
                         "party": outlets.get(ds["outlet_id"]), "date": ds.get("sales_date"),
                         "outlet_id": ds["outlet_id"], "total": ds.get("grand_total"), "tax_type": ds.get("tax_type"),
-                        "creditable": _r(float(ds.get("grand_total") or 0) - done)})
+                        "creditable": cents_to_float((legacy_to_cents(ds.get("grand_total")) or 0) - done)})
     else:
         raise ValidationError(f"kind: {', '.join(KINDS)}", field="kind")
     return out[:150]
