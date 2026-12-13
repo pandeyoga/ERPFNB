@@ -239,11 +239,51 @@ GOLDEN: dict = json.loads(r"""
 """)
 
 
+# Perubahan SAH (dinyatakan; selain ini angka wajib identik). Semuanya berasal dari dua aturan ADR-0012 §3:
+#  (a) nominal baris = qty × harga dibulatkan SEKALI ke sen, total dokumen = Σ baris (dulu Σ float tak dibulatkan);
+#  (b) PPN dokumen pembelian dihitung per tarif di tingkat dokumen lalu dibagi ke baris (`allocate`) — Σ PPN baris =
+#      PPN header = PPN jurnal/hutang (dulu header ≠ Σ baris).
+# Akibatnya grand_total GR = subtotal + PPN persis; dulu GR1 317.843,60 ≠ 286.345,58 + 31.498,01 dan `_post_journal`
+# menyerap selisih 1 sen ke debit persediaan → GL persediaan 1 sen di atas kartu stok (kontrol persediaan selisih).
+_SESUDAH = {
+    "docs.goods_receipts.0.grand_total": 317843.59,          # = subtotal + PPN (dulu +1 sen)
+    "docs.goods_receipts.1.lines.0.tax_amount": 41283.94,    # (b): Σ baris 46.402,27 = header (dulu Σ baris ,28)
+    "docs.purchase_orders.0.lines.0.total": 183629.6,        # (a): 183.629,5899… dibulatkan sekali
+    "docs.purchase_orders.0.subtotal": 319432.0,             # (a): Σ baris
+    "docs.purchase_orders.0.grand_total": 354569.52,
+    "je.goods_receipt:1301": 773184.36,                      # debit persediaan GR = Σ nilai mutasi terima persis
+    "je.goods_receipt:2101": -851084.64,                     # hutang GR1 = grand_total baru
+    "inv_control.gl": 692344.5,
+    "inv_control.diff": 49452.29,                            # selisih sisa = mutasi tanpa jurnal di skenario ini
+    "recon.0.3": 586947.09,
+    "recon.0.4": -142952.84,
+    "top_vendors.1.spend": 317843.59,
+    "vendor_perf.0.1": 354569.52,
+    "vendor_perf.1.1": 354569.52,
+}
+
+
+def _expected() -> dict:
+    exp = json.loads(json.dumps(GOLDEN))
+    for path, val in _SESUDAH.items():
+        *head, last = path.split(".")
+        node = exp
+        for k in head:
+            node = node[int(k)] if isinstance(node, list) else node[k]
+        if isinstance(node, list):
+            node[int(last)] = val
+        else:
+            node[last] = val
+    return exp
+
+
 def test_golden_pembaca_f4_sama_dengan_sebelum_konversi(db):
-    """Angka respons rupiah (dibulatkan ke sen) = sidik angka kode SEBELUM konversi F4 (data lewat produsen asli)."""
+    """Angka respons rupiah (dibulatkan ke sen) = sidik angka kode SEBELUM konversi F4 (data lewat produsen asli),
+    kecuali perubahan sah `_SESUDAH` yang dinyatakan."""
     async def go():
         ids = await _build(db)
         return await _fingerprint(db, ids)
     fp = run(go())
-    for key in sorted(set(GOLDEN) | set(fp)):
-        assert fp.get(key) == GOLDEN.get(key), key
+    exp = _expected()
+    for key in sorted(set(exp) | set(fp)):
+        assert fp.get(key) == exp.get(key), key

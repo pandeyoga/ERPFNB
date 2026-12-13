@@ -24,6 +24,9 @@ from pathlib import Path
 load_dotenv(Path(__file__).parent.parent / ".env")
 
 from core.db import init_db, get_db, close_db
+from core.money import dual
+from services._inventory.valuation import amount_sen
+from services._money.spec import mark
 
 
 def _now() -> str:
@@ -113,7 +116,8 @@ async def seed():
                 "qty": qty,
                 "unit": ln.get("unit"),
                 "unit_cost": unit_cost,
-                "total_cost": round(qty * unit_cost, 2),
+                **dual("total_cost", amount_sen(qty, unit_cost)),   # ADR-0012: integer sen + cermin rupiah
+                **mark("inventory_movements"),
                 "source_type": "seed_9c",
                 "source_id": gr.get("id"),
                 "source_doc_no": gr.get("doc_no"),
@@ -160,7 +164,8 @@ async def seed():
                     "qty": -qty,  # negative for outflow
                     "unit": it.get("unit_default"),
                     "unit_cost": unit_cost,
-                    "total_cost": round(-qty * unit_cost, 2),
+                    **dual("total_cost", amount_sen(-qty, unit_cost)),
+                    **mark("inventory_movements"),
                     "source_type": "seed_9c",
                     "source_id": None,
                     "source_doc_no": None,
@@ -171,10 +176,7 @@ async def seed():
     print(f"  Generated {issue_count} consumption movements")
 
     if new_movements:
-        # Insert in batches
-        BATCH = 500
-        for i in range(0, len(new_movements), BATCH):
-            await db.inventory_movements.insert_many(new_movements[i:i + BATCH])
+        await db.inventory_movements.insert_many(new_movements)   # driver membagi batch sendiri
 
     print()
     print("=" * 60)

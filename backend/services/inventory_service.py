@@ -15,12 +15,14 @@ from core.audit import log as audit_log
 from core.claims import claim_transition, claimed
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, NotFoundError, ValidationError, require_fields
+from core.money import cents_to_float, dual, prorate, read_cents
 from core.tx import run_in_transaction, tx_active
 from services import approval_service, journal_service
 from services._inventory import batches as inv_batches
 from services._inventory import movement_types as MT
 from services._inventory import valuation as inv_val
 from services._inventory.units import load_items, to_base
+from services._money.spec import mark
 from utils.number_series import next_doc_no
 
 EPS = 1e-6
@@ -174,8 +176,8 @@ def _is_waste(m: dict) -> bool:
 
 
 async def _usage_summary(db, base_q: dict) -> dict:
-    """KPI Usage Log atas seluruh hasil (bukan hanya halaman): jumlah, nilai, waste, per tipe."""
-    value = {"$abs": inv_val.VALUE_EXPR}
+    """KPI Usage Log atas seluruh hasil (bukan hanya halaman): jumlah, nilai, waste, per tipe (Σ sen → rupiah)."""
+    value = {"$abs": inv_val.VALUE_SEN}
     rows = await db.inventory_movements.aggregate([
         {"$match": base_q},
         {"$group": {"_id": {"t": "$movement_type", "r": "$reason"}, "count": {"$sum": 1}, "value": {"$sum": value}}},
@@ -187,10 +189,10 @@ async def _usage_summary(db, base_q: dict) -> dict:
             types[t] = types.get(t, 0) + r["count"]
     return {
         "count": sum(r["count"] for r in rows),
-        "usage_value": round(sum(r["value"] for r in rows), 2),
-        "waste_value": round(sum(r["value"] for r in rows
-                                 if _is_waste({"movement_type": (r["_id"] or {}).get("t"),
-                                               "reason": (r["_id"] or {}).get("r")})), 2),
+        "usage_value": cents_to_float(sum(int(r["value"] or 0) for r in rows)),
+        "waste_value": cents_to_float(sum(int(r["value"] or 0) for r in rows
+                                          if _is_waste({"movement_type": (r["_id"] or {}).get("t"),
+                                                        "reason": (r["_id"] or {}).get("r")}))),
         "type_counts": types,
     }
 
@@ -243,19 +245,18 @@ async def list_movements(
 
 
 async def valuation(*, outlet_id: Optional[str] = None, outlet_ids: Optional[list[str]] = None) -> dict:
-    """Nilai persediaan (rata-rata tertimbang bergerak) — dipakai /valuation, eksekutif, laporan."""
-    rows, _ = await stock_balance(outlet_id=outlet_id, outlet_ids=outlet_ids, per_page=10 ** 7)
-    total_value = sum(r["total_value"] for r in rows if r["qty"] > 0)
-    by_outlet: dict[str, float] = {}
+    """Nilai persediaan (rata-rata tertimbang bergerak; Σ `value_sen` baris stok positif) — dipakai /valuation,
+    eksekutif, laporan."""
+    rows = [r for r in await inv_val.stock_rows(outlet_id=outlet_id, outlet_ids=outlet_ids) if r["qty"] > 0]
+    by_outlet: dict[str, int] = {}
     for r in rows:
-        if r["qty"] > 0:
-            by_outlet[r["outlet_id"]] = by_outlet.get(r["outlet_id"], 0) + r["total_value"]
+        by_outlet[r["outlet_id"]] = by_outlet.get(r["outlet_id"], 0) + r["value_sen"]
     return {
         "as_of": datetime.now(timezone.utc).isoformat(),
         "method": "moving_weighted_average",
-        "total_value": round(total_value, 2),
-        "item_count": len([r for r in rows if r["qty"] > 0]),
-        "by_outlet": {k: round(v, 2) for k, v in by_outlet.items()},
+        "total_value": cents_to_float(sum(r["value_sen"] for r in rows)),
+        "item_count": len(rows),
+        "by_outlet": {k: cents_to_float(v) for k, v in by_outlet.items()},
     }
 
 
@@ -299,12 +300,10 @@ async def create_transfer(payload: dict, *, user: dict) -> dict:
     if payload.get("from_outlet_id") == payload.get("to_outlet_id"):
         raise ValidationError("From dan To outlet harus berbeda")
     lines = await _base_lines(payload["lines"], qty_field="qty")
-    total = 0.0
     for ln in lines:
         # P0-08/L-15: nilai dari server (estimasi = rata-rata toko asal); nilai final ditetapkan saat kirim
         ln["unit_cost"] = await inv_val.unit_cost(payload["from_outlet_id"], ln["item_id"])
-        ln["total_cost"] = round(ln["qty"] * ln["unit_cost"], 2)
-        total += ln["total_cost"]
+        ln.update(dual("total_cost", inv_val.amount_sen(ln["qty"], ln["unit_cost"])))
     doc_no = await next_doc_no("TRF")
     doc = {
         "id": str(uuid.uuid4()), "doc_no": doc_no,
@@ -313,12 +312,12 @@ async def create_transfer(payload: dict, *, user: dict) -> dict:
         "transfer_date": payload.get("transfer_date")
             or _biz_today(),
         "lines": lines,
-        "total_value": round(total, 2),
+        **dual("total_value", sum(ln["total_cost_sen"] for ln in lines)),
         "notes": payload.get("notes"),
         "status": "draft",
         "movement_out_ids": [], "movement_in_ids": [],
         "created_at": _now(), "updated_at": _now(), "deleted_at": None,
-        "created_by": user["id"],
+        "created_by": user["id"], **mark("transfers"),
     }
     await db.transfers.insert_one(doc)
     await audit_log(user_id=user["id"], entity_type="transfer",
@@ -359,9 +358,9 @@ async def _send_transfer_locked(id_: str, *, user: dict) -> dict:
             lines = []
             for ln, m in zip(cur["lines"], movs):
                 # ADR-0013: alokasi batch FEFO toko asal dibawa ke tujuan saat diterima / ke asal saat batal
-                lines.append({**ln, "unit_cost": m["unit_cost"], "total_cost": -m["total_cost"],
+                lines.append({**ln, "unit_cost": m["unit_cost"], **dual("total_cost", -m["total_cost_sen"]),
                               **({"batches": m["batches"]} if m.get("batches") else {})})
-            sent = {**cur, "lines": lines, "total_value": round(sum(ln["total_cost"] for ln in lines), 2)}
+            sent = {**cur, "lines": lines, **dual("total_value", sum(ln["total_cost_sen"] for ln in lines))}
             try:
                 je = await journal_service.post_for_transfer(sent, stage="send", user_id=user["id"])
             except BaseException:
@@ -371,7 +370,8 @@ async def _send_transfer_locked(id_: str, *, user: dict) -> dict:
             await inv_val.link_journal([m["id"] for m in movs], (je or {}).get("id"))
             return movs, sent, je
         movs, sent, je = await run_in_transaction(_write)
-        done.update({"sent_at": _now(), "sent_by": user["id"], "lines": sent["lines"], "total_value": sent["total_value"],
+        done.update({"sent_at": _now(), "sent_by": user["id"], "lines": sent["lines"],
+                     **dual("total_value", sent["total_value_sen"]),
                      "journal_entry_send_id": (je or {}).get("id"), "movement_out_ids": [m["id"] for m in movs]})
     await audit_log(user_id=user["id"], entity_type="transfer", entity_id=id_, action="send")
     return serialize(await db.transfers.find_one({"id": id_}))
@@ -421,18 +421,18 @@ async def receive_transfer(id_: str, *, user: dict, lines: Optional[list[dict]] 
                        message="Transfer sedang/sudah diterima — muat ulang halaman") as cur:
         new_lines = []
         for ln, q in zip(cur["lines"], got):
-            sent_val = float(ln.get("total_cost") or 0)
+            sent_val = read_cents(ln, "total_cost")
             sent_qty = float(ln.get("qty") or 0)
-            recv_val = sent_val if abs(q - sent_qty) <= EPS else round(sent_val * (q / sent_qty), 2) if sent_qty else 0.0
+            recv_val = sent_val if abs(q - sent_qty) <= EPS else prorate(sent_val, q, sent_qty) if sent_qty else 0
             new_lines.append({**ln, "qty_received": q, "qty_short": round(sent_qty - q, 6),
-                              "received_value": recv_val, "short_value": round(sent_val - recv_val, 2)})
+                              **dual("received_value", recv_val), **dual("short_value", sent_val - recv_val)})
         recv = {**cur, "lines": new_lines}
 
         async def _write():
             movs = await inv_val.record_movements([{
                 "item_id": ln["item_id"], "item_name": ln.get("item_name"), "outlet_id": cur["to_outlet_id"],
                 "movement_date": cur["transfer_date"], "movement_type": MT.TRANSFER_IN,
-                "qty": ln["qty_received"], "unit": ln.get("unit"), "total_cost": ln["received_value"],
+                "qty": ln["qty_received"], "unit": ln.get("unit"), "total_cost_sen": ln["received_value_sen"],
                 "ref_type": "transfer", "ref_id": id_, "created_by": user["id"],
                 **inv_batches.carry_spec(ln.get("batches"), ln["qty_received"])}
                 for ln in new_lines if ln["qty_received"] > EPS])
@@ -446,7 +446,7 @@ async def receive_transfer(id_: str, *, user: dict, lines: Optional[list[dict]] 
             return movs, je
         movs, je = await run_in_transaction(_write)
         done.update({"received_at": _now(), "received_by": user["id"], "lines": new_lines,
-                     "shortage_value": round(sum(ln["short_value"] for ln in new_lines), 2),
+                     **dual("shortage_value", sum(ln["short_value_sen"] for ln in new_lines)),
                      "journal_entry_receive_id": (je or {}).get("id"), "movement_in_ids": [m["id"] for m in movs],
                      **({"receive_notes": notes} if notes else {})})
     await audit_log(user_id=user["id"], entity_type="transfer", entity_id=id_, action="receive")
@@ -474,7 +474,7 @@ async def cancel_transfer(id_: str, *, user: dict, reason: Optional[str] = None)
                 movs = await inv_val.record_movements([{
                     "item_id": ln["item_id"], "item_name": ln.get("item_name"), "outlet_id": cur["from_outlet_id"],
                     "movement_date": _biz_today(), "movement_type": MT.TRANSFER_IN, "qty": float(ln.get("qty") or 0),
-                    "unit": ln.get("unit"), "total_cost": float(ln.get("total_cost") or 0), "note": "Batal transfer",
+                    "unit": ln.get("unit"), "total_cost_sen": read_cents(ln, "total_cost"), "note": "Batal transfer",
                     "ref_type": "transfer", "ref_id": id_, "created_by": user["id"],
                     **inv_batches.carry_spec(ln.get("batches"), float(ln.get("qty") or 0))} for ln in cur["lines"]])
                 try:
@@ -495,6 +495,12 @@ async def cancel_transfer(id_: str, *, user: dict, reason: Optional[str] = None)
 
 
 # =================== ADJUSTMENT ===================
+
+def _gain_loss(values_sen) -> tuple[int, int]:
+    """(Σ nilai positif, Σ |nilai negatif|) dalam sen — dasar jurnal per arah & tier persetujuan."""
+    vals = list(values_sen)
+    return sum(v for v in vals if v > 0), -sum(v for v in vals if v < 0)
+
 
 async def list_adjustments(
     *, outlet_ids: Optional[list[str]] = None, status: Optional[str] = None,
@@ -525,10 +531,9 @@ async def create_adjustment(payload: dict, *, user: dict, auto_approve: bool = F
     await inv_batches.check_lines(payload["outlet_id"], lines)  # L-48: batch yang ditunjuk (mis. buang kedaluwarsa)
     for ln in lines:
         ln["unit_cost"] = await inv_val.unit_cost(payload["outlet_id"], ln["item_id"])  # estimasi; final saat posting
-        ln["total_cost"] = round(ln["qty_delta"] * ln["unit_cost"], 2)
+        ln.update(dual("total_cost", inv_val.amount_sen(ln["qty_delta"], ln["unit_cost"])))
     doc_no = await next_doc_no("ADJ")
-    gain = round(sum(ln["total_cost"] for ln in lines if ln["total_cost"] > 0), 2)
-    loss = round(-sum(ln["total_cost"] for ln in lines if ln["total_cost"] < 0), 2)
+    gain, loss = _gain_loss(ln["total_cost_sen"] for ln in lines)
     doc = {
         "id": str(uuid.uuid4()), "doc_no": doc_no,
         "outlet_id": payload["outlet_id"],
@@ -536,9 +541,9 @@ async def create_adjustment(payload: dict, *, user: dict, auto_approve: bool = F
             or _biz_today(),
         "reason": payload["reason"],
         "lines": lines,
-        "total_value": round(gain + loss, 2),
-        "net_value": round(gain - loss, 2),
-        "gain_value": gain, "loss_value": loss,
+        **dual("total_value", gain + loss),
+        **dual("net_value", gain - loss),
+        **dual("gain_value", gain), **dual("loss_value", loss),
         "valuation_method": "moving_weighted_average",
         "notes": payload.get("notes"),
         "status": "approved" if auto_approve else "submitted",
@@ -546,7 +551,7 @@ async def create_adjustment(payload: dict, *, user: dict, auto_approve: bool = F
         "approved_at": _now() if auto_approve else None,
         "journal_entry_id": None, "movement_ids": [], "posted_at": None,
         "created_at": _now(), "updated_at": _now(), "deleted_at": None,
-        "created_by": user["id"],
+        "created_by": user["id"], **mark("adjustments"),
     }
     await db.adjustments.insert_one(doc)
     if auto_approve:
@@ -635,11 +640,10 @@ async def _post_adjustment_movements_locked(adj: dict, *, user: dict) -> dict:
                         lines.append(ln)
                         continue
                     m = next(by_item)
-                    lines.append({**ln, "unit_cost": m["unit_cost"], "total_cost": m["total_cost"]})
-                gain = round(sum(ln["total_cost"] for ln in lines if ln.get("total_cost", 0) > 0), 2)
-                loss = round(-sum(ln["total_cost"] for ln in lines if ln.get("total_cost", 0) < 0), 2)
-                posted = {**cur, "lines": lines, "gain_value": gain, "loss_value": loss,
-                          "net_value": round(gain - loss, 2)}
+                    lines.append({**ln, "unit_cost": m["unit_cost"], **dual("total_cost", m["total_cost_sen"])})
+                gain, loss = _gain_loss(read_cents(ln, "total_cost") for ln in lines)
+                posted = {**cur, "lines": lines, **dual("gain_value", gain), **dual("loss_value", loss),
+                          **dual("net_value", gain - loss)}
                 try:
                     je = await journal_service.post_for_adjustment(posted, user_id=user["id"])
                 except BaseException:
@@ -651,8 +655,9 @@ async def _post_adjustment_movements_locked(adj: dict, *, user: dict) -> dict:
             movs, posted, je = await run_in_transaction(_write)
             done.update({"approved_by": cur.get("approved_by") or user["id"], "approved_at": cur.get("approved_at") or _now(),
                          "movement_ids": [m["id"] for m in movs], "lines": posted["lines"],
-                         "gain_value": posted["gain_value"], "loss_value": posted["loss_value"],
-                         "net_value": posted["net_value"], "posted_value": round(posted["gain_value"] + posted["loss_value"], 2),
+                         **dual("gain_value", posted["gain_value_sen"]), **dual("loss_value", posted["loss_value_sen"]),
+                         **dual("net_value", posted["net_value_sen"]),
+                         **dual("posted_value", posted["gain_value_sen"] + posted["loss_value_sen"]),
                          "journal_entry_id": (je or {}).get("id"), "posted_at": _now()})
     except ConflictError:
         cur = await db.adjustments.find_one({"id": adj["id"]})
@@ -704,7 +709,7 @@ async def start_opname(payload: dict, *, user: dict) -> dict:
             "system_qty": r["qty"], "counted_qty": None,
             "variance": 0, "unit": r.get("unit"),
             "unit_cost": r.get("avg_cost") or 0,
-            "variance_value": 0, "notes": None, "counted_at": None,
+            **dual("variance_value", 0), "notes": None, "counted_at": None,
         })
     doc_no = await next_doc_no("OPN")
     doc = {
@@ -714,14 +719,14 @@ async def start_opname(payload: dict, *, user: dict) -> dict:
         "status": "in_progress",
         "counted_by_user_ids": [user["id"]],
         "lines": lines,
-        "total_variance_value": 0,
+        **dual("total_variance_value", 0),
         "total_items": len(lines), "counted_items": 0,
         "notes": payload.get("notes"),
         "submitted_at": None, "submitted_by": None,
         "approved_at": None, "approved_by": None,
         "journal_entry_id": None, "movement_ids": [],
         "created_at": _now(), "updated_at": _now(), "deleted_at": None,
-        "created_by": user["id"],
+        "created_by": user["id"], **mark("opname_sessions"),
     }
     await db.opname_sessions.insert_one(doc)
     await audit_log(user_id=user["id"], entity_type="opname",
@@ -768,23 +773,23 @@ async def update_opname_lines(id_: str, lines: list[dict], *, user: dict) -> dic
                 "item_id": it["id"], "item_name": it.get("name"), "system_qty": 0.0,
                 "counted_qty": None, "variance": 0, "unit": it.get("unit_default"),
                 "unit_cost": await inv_val.unit_cost(sess["outlet_id"], it["id"]),
-                "variance_value": 0, "notes": None, "counted_at": None,
+                **dual("variance_value", 0), "notes": None, "counted_at": None,
             }
         cur = by_item[upd["item_id"]]
         if counted is not None:
             cur["counted_qty"] = counted
             cur["variance"] = cur["counted_qty"] - float(cur["system_qty"])
-            cur["variance_value"] = round(cur["variance"] * float(cur.get("unit_cost") or 0), 2)
+            cur.update(dual("variance_value", inv_val.amount_sen(cur["variance"], cur.get("unit_cost"))))
             cur["counted_at"] = _now()
         if "notes" in upd:
             cur["notes"] = upd["notes"]
     new_lines = list(by_item.values())
     counted = sum(1 for ln in new_lines if ln.get("counted_qty") is not None)
-    total_var_value = round(sum(ln.get("variance_value", 0) for ln in new_lines), 2)
+    total_var_value = sum(read_cents(ln, "variance_value") for ln in new_lines)
     res = await db.opname_sessions.update_one(
         {"id": id_, "status": "in_progress", "deleted_at": None},   # A2-12: tidak menimpa sesi yang sudah disubmit
         {"$set": {"lines": new_lines, "counted_items": counted,
-                  "total_variance_value": total_var_value, "updated_at": _now()}},
+                  **dual("total_variance_value", total_var_value), "updated_at": _now()}},
     )
     if not res.matched_count:
         raise ConflictError("Sesi opname sudah disubmit/berubah — muat ulang halaman")
@@ -828,14 +833,13 @@ async def submit_opname(id_: str, *, user: dict) -> dict:
                 for ln in lines:
                     m = by_id.get(ln["item_id"])
                     if m:
-                        ln = {**ln, "unit_cost": m["unit_cost"], "variance_value": m["total_cost"]}
+                        ln = {**ln, "unit_cost": m["unit_cost"], **dual("variance_value", m["total_cost_sen"])}
                     elif ln.get("counted_qty") is not None:
-                        ln = {**ln, "variance_value": 0.0}
+                        ln = {**ln, **dual("variance_value", 0)}
                     out_lines.append(ln)
-                gain = round(sum(ln.get("variance_value", 0) or 0 for ln in out_lines if (ln.get("variance_value") or 0) > 0), 2)
-                loss = round(-sum(ln.get("variance_value", 0) or 0 for ln in out_lines if (ln.get("variance_value") or 0) < 0), 2)
-                posted = {**cur, "lines": out_lines, "total_variance_value": round(gain - loss, 2),
-                          "variance_gain_value": gain, "variance_loss_value": loss}
+                gain, loss = _gain_loss(read_cents(ln, "variance_value") for ln in out_lines)
+                posted = {**cur, "lines": out_lines, **dual("total_variance_value", gain - loss),
+                          **dual("variance_gain_value", gain), **dual("variance_loss_value", loss)}
                 try:
                     je = await journal_service.post_for_opname(posted, user_id=user["id"])
                 except BaseException:
@@ -846,9 +850,9 @@ async def submit_opname(id_: str, *, user: dict) -> dict:
                 return movs, posted, je
             movs, posted, je = await run_in_transaction(_write)
             done.update({"submitted_at": _now(), "submitted_by": user["id"], "lines": posted["lines"],
-                         "total_variance_value": posted["total_variance_value"],
-                         "variance_gain_value": posted["variance_gain_value"],
-                         "variance_loss_value": posted["variance_loss_value"],
+                         **dual("total_variance_value", posted["total_variance_value_sen"]),
+                         **dual("variance_gain_value", posted["variance_gain_value_sen"]),
+                         **dual("variance_loss_value", posted["variance_loss_value_sen"]),
                          "journal_entry_id": (je or {}).get("id"), "movement_ids": [m["id"] for m in movs]})
     await audit_log(user_id=user["id"], entity_type="opname", entity_id=id_, action="submit")
     return serialize(await db.opname_sessions.find_one({"id": id_}))
