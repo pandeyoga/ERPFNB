@@ -58,82 +58,175 @@ async def _resolve_vat_accounts() -> Optional[dict]:
 
 
 # ── public API ─────────────────────────────────────────────────────────────────
+#
+# L-44 / A1-17 / E-34 (audit data 2026-12-12, P2-5): settlement dulu idempoten per `reference_key` saja — periode dibuka
+# ulang, PPN baru diposting, lalu ditutup lagi → close memakai JE settlement LAMA diam-diam; PPN setelah reopen tetap di
+# akun PPN Keluaran/Masukan dan tidak dipindah ke Utang PPN periode itu. Sekarang setiap close/kunci menghitung ulang
+# mutasi PPN periode: settlement yang masih sesuai dipakai ulang (idempoten); yang basi DIBALIK di periodenya sendiri
+# (jurnal pembalik, bukan hapus) dan diganti settlement versi baru (`source_id` `{periode}:v{n}`) — dalam satu transaksi.
+
+_SOURCE = "tax_settlement"
+_TOL = 1.0
+
+
+def _reference_key(period: str) -> str:
+    return f"tax_settlement_{period}"
+
+
+def _source_id(period: str, version: int) -> str:
+    return period if version <= 1 else f"{period}:v{version}"
+
+
+async def _live_settlement(db, period: str) -> Optional[dict]:
+    """Settlement PPN yang berlaku untuk periode (terposting, belum dibalik/diganti, bukan jurnal pembalik)."""
+    rows = await db.journal_entries.find(
+        {"source_type": _SOURCE, "period": period, "deleted_at": None, "status": "posted",
+         "reversed": {"$ne": True}, "is_reversal": {"$ne": True}}).sort("created_at", -1).to_list(5)
+    return rows[0] if rows else None
+
+
+def _settled_amounts(je: dict, acc: dict) -> tuple[float, float]:
+    lines = je.get("lines") or []
+    out_ = sum(float(ln.get("dr") or 0) - float(ln.get("cr") or 0) for ln in lines if ln.get("coa_id") == acc["output_vat"])
+    in_ = sum(float(ln.get("cr") or 0) - float(ln.get("dr") or 0) for ln in lines if ln.get("coa_id") == acc["input_vat"])
+    return round(out_, 2), round(in_, 2)
+
+
+def _is_stale(je: dict, acc: dict, ppn_out: float, ppn_in: float, tol: float = _TOL) -> bool:
+    s_out, s_in = _settled_amounts(je, acc)
+    return abs(ppn_out - s_out) > tol or abs(ppn_in - s_in) > tol
+
+
+def _settlement_lines(period: str, acc: dict, ppn_out: float, ppn_in: float) -> list[dict]:
+    # Dr Output VAT (clear liability collected), Cr Input VAT (clear asset), net to VAT Payable (Cr owed / Dr overpaid).
+    ppn_payable = ppn_out - ppn_in
+    lines = []
+    if ppn_out > 0:
+        lines.append({"coa_id": acc["output_vat"], "dr": ppn_out, "cr": 0, "memo": f"Settlement PPN Keluaran {period}"})
+    if ppn_in > 0:
+        lines.append({"coa_id": acc["input_vat"], "dr": 0, "cr": ppn_in, "memo": f"Settlement PPN Masukan {period}"})
+    if ppn_payable > 0:
+        lines.append({"coa_id": acc["vat_payable"], "dr": 0, "cr": ppn_payable, "memo": f"PPN yang harus dibayar {period}"})
+    elif ppn_payable < 0:
+        lines.append({"coa_id": acc["vat_payable"], "dr": abs(ppn_payable), "cr": 0, "memo": f"Lebih bayar PPN {period}"})
+    return lines
+
+
+async def _next_version(db, period: str) -> int:
+    best = 0
+    async for je in db.journal_entries.find({"source_type": _SOURCE, "period": period, "is_reversal": {"$ne": True}},
+                                            {"_id": 0, "settlement_version": 1}):
+        best = max(best, int(je.get("settlement_version") or 1))
+    return best + 1
+
+
+async def _supersede(db, old: dict, *, user: dict, reason: str) -> dict:
+    """Balik settlement basi DI PERIODENYA SENDIRI (tanggal sama, sumber `tax_settlement` → tidak ikut dihitung sebagai
+    mutasi PPN). Klaim `reversed` atomik dulu: dua close bersamaan → satu pembalik, sisanya 409."""
+    from core.exceptions import ConflictError
+    from core.tx import tx_active
+    from services._journal._common import _post_journal
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc).isoformat()
+    period = old["period"]
+    claim = await db.journal_entries.update_one(
+        {"id": old["id"], "reversed": {"$ne": True}, "deleted_at": None},
+        {"$set": {"reversed": True, "superseded_at": now, "reference_key": f"{_reference_key(period)}:superseded",
+                  "updated_at": now}})
+    if not claim.modified_count:
+        raise ConflictError(f"Settlement PPN {period} sedang dihitung ulang pengguna lain — muat ulang",
+                            code="TAX_SETTLEMENT_BUSY")
+    try:
+        rev = await _post_journal(
+            entry_date=old["entry_date"], description=f"Pembalik settlement PPN {old.get('doc_no')} — {reason}",
+            source_type=_SOURCE, source_id=f"{period}:rev:{old['id']}", user_id=user["id"],
+            lines=[{"coa_id": ln["coa_id"], "dr": ln.get("cr") or 0, "cr": ln.get("dr") or 0,
+                    "memo": f"Pembalik: {ln.get('memo') or ''}"} for ln in old.get("lines") or []])
+        await db.journal_entries.update_one({"id": rev["id"]}, {"$set": {"is_reversal": True, "reversal_of": old["id"]}})
+        await db.journal_entries.update_one({"id": old["id"]}, {"$set": {"reversal_je_id": rev["id"]}})
+    except BaseException:
+        if not tx_active():
+            await db.journal_entries.update_one({"id": old["id"], "superseded_at": now}, {
+                "$set": {"reversed": False, "reference_key": _reference_key(period)},
+                "$unset": {"superseded_at": ""}})
+        raise
+    return rev
+
 
 async def generate_tax_settlement_je(period: str, *, user: dict) -> Optional[dict]:
-    """Auto-generate tax settlement JE for the period. Idempotent (by reference_key)."""
-    from services._journal._common import _post_journal
+    """Settlement PPN periode (dipanggil saat close/kunci). Idempoten bila settlement yang ada masih sesuai mutasi PPN;
+    basi (mis. posting setelah periode dibuka ulang) → dibalik + versi baru (L-44)."""
+    from core.audit import log as audit_log
     from core.db import serialize
+    from core.tx import run_in_transaction
+    from services._journal._common import _post_journal
     db = get_db()
-    reference_key = f"tax_settlement_{period}"
-
-    existing = await db.journal_entries.find_one({"reference_key": reference_key, "deleted_at": None})
-    if existing:
-        logger.info(f"Tax settlement JE already exists for period {period}: {existing.get('doc_no')}")
-        return serialize(existing)
+    reference_key = _reference_key(period)
+    current = await _live_settlement(db, period)
 
     try:
         from services import tax_service
         config = await tax_service.get_tax_config()
         if not config.get("ppn", {}).get("enabled"):
             logger.info(f"PPN not enabled, skipping tax settlement for period {period}")
-            return None
+            return serialize(current) if current else None
     except Exception as e:
         logger.error(f"Failed to get tax config: {e}")
-        return None
-
-    ppn_out = await _ppn_out_for_period(db, period)
-    ppn_in = await _ppn_in_for_period(db, period)
-    ppn_payable = ppn_out - ppn_in
-    if abs(ppn_payable) < 1:
-        logger.info(f"PPN payable too small for period {period}: Rp {ppn_payable:.2f}, skipping")
-        return None
+        return serialize(current) if current else None
 
     acc = await _resolve_vat_accounts()
     if not acc:
         logger.error(f"Tax settlement skipped for {period}: VAT GL mapping incomplete")
+        return serialize(current) if current else None
+
+    ppn_out = await _ppn_out_for_period(db, period)
+    ppn_in = await _ppn_in_for_period(db, period)
+    ppn_payable = ppn_out - ppn_in
+    if current and not _is_stale(current, acc, ppn_out, ppn_in):
+        logger.info(f"Tax settlement JE already exists for period {period}: {current.get('doc_no')}")
+        return serialize(current)
+    post_new = abs(ppn_payable) >= 1
+    if not current and not post_new:
+        logger.info(f"PPN payable too small for period {period}: Rp {ppn_payable:.2f}, skipping")
         return None
+    version = await _next_version(db, period)
 
-    # Dr Output VAT (clear liability collected), Cr Input VAT (clear asset),
-    # net to VAT Payable (Cr if owed, Dr if overpaid).
-    lines = []
-    if ppn_out > 0:
-        lines.append({"coa_id": acc["output_vat"], "dr": ppn_out, "cr": 0,
-                      "memo": f"Settlement PPN Keluaran {period}"})
-    if ppn_in > 0:
-        lines.append({"coa_id": acc["input_vat"], "dr": 0, "cr": ppn_in,
-                      "memo": f"Settlement PPN Masukan {period}"})
-    if ppn_payable > 0:
-        lines.append({"coa_id": acc["vat_payable"], "dr": 0, "cr": ppn_payable,
-                      "memo": f"PPN yang harus dibayar {period}"})
-    elif ppn_payable < 0:
-        lines.append({"coa_id": acc["vat_payable"], "dr": abs(ppn_payable), "cr": 0,
-                      "memo": f"Lebih bayar PPN {period}"})
+    async def _write() -> Optional[dict]:
+        rev = None
+        if current:
+            rev = await _supersede(db, current, user=user, reason="mutasi PPN berubah setelah periode dibuka ulang")
+        je = None
+        if post_new:
+            je = await _post_journal(entry_date=f"{period}-28", description=f"Tax Settlement PPN periode {period}"
+                                     + (f" (versi {version})" if version > 1 else ""),
+                                     source_type=_SOURCE, source_id=_source_id(period, version),
+                                     lines=_settlement_lines(period, acc, ppn_out, ppn_in), user_id=user["id"])
+            # reference_key: dicari layar tutup periode (GET /periods/{p}/tax-settlement)
+            extra = {"reference_key": reference_key, "settlement_version": version}
+            if current:
+                extra["supersedes"] = current["id"]
+            await db.journal_entries.update_one({"id": je["id"]}, {"$set": extra})
+            je.update(extra)
+        return {"je": je, "rev": rev}
 
-    je = await _post_journal(
-        entry_date=f"{period}-28",
-        description=f"Tax Settlement PPN periode {period}",
-        source_type="tax_settlement",
-        source_id=period,
-        lines=lines,
-        user_id=user["id"],
-    )
-    # Tag with reference_key so the period-close lookup can find it.
-    await db.journal_entries.update_one({"id": je["id"]}, {"$set": {"reference_key": reference_key}})
-    je["reference_key"] = reference_key
-    logger.info(f"Tax settlement JE {je.get('doc_no')} created for {period}: "
-                f"Out=Rp{ppn_out:.0f} In=Rp{ppn_in:.0f} Payable=Rp{ppn_payable:.0f}")
+    res = await run_in_transaction(_write)
+    je = res["je"]
+    if current:
+        await audit_log(user_id=user["id"], entity_type="tax_settlement", entity_id=current["id"], action="resettle",
+                        before={"doc_no": current.get("doc_no"), "settled": _settled_amounts(current, acc)},
+                        after={"reversal": (res["rev"] or {}).get("doc_no"), "new": (je or {}).get("doc_no"),
+                               "ppn_out": ppn_out, "ppn_in": ppn_in},
+                        reason=f"Settlement PPN {period} basi (mutasi PPN berubah) — dibalik & dihitung ulang")
+    if je:
+        logger.info(f"Tax settlement JE {je.get('doc_no')} created for {period}: "
+                    f"Out=Rp{ppn_out:.0f} In=Rp{ppn_in:.0f} Payable=Rp{ppn_payable:.0f}")
     return je
 
 
 async def preview_tax_settlement(period: str) -> dict:
-    """Preview tax settlement without creating JE."""
+    """Preview tax settlement without creating JE. Settlement yang ada tapi basi (L-44) → `stale` + angka baru."""
     db = get_db()
-    reference_key = f"tax_settlement_{period}"
-
-    existing = await db.journal_entries.find_one({"reference_key": reference_key, "deleted_at": None})
-    if existing:
-        return {"already_exists": True, "doc_no": existing.get("doc_no"),
-                "status": existing.get("status"), "ppn_out": None, "ppn_in": None, "ppn_payable": None}
+    existing = await _live_settlement(db, period)
 
     try:
         from services import tax_service
@@ -145,6 +238,10 @@ async def preview_tax_settlement(period: str) -> dict:
         ppn_enabled = False
         ppn_rate = None
 
+    acc = await _resolve_vat_accounts()
+    if existing and not (ppn_enabled and acc):
+        return {"already_exists": True, "doc_no": existing.get("doc_no"), "status": existing.get("status"),
+                "stale": False, "will_create": False, "ppn_out": None, "ppn_in": None, "ppn_payable": None}
     if not ppn_enabled:
         return {"already_exists": False, "ppn_enabled": False, "ppn_out": 0, "ppn_in": 0,
                 "ppn_payable": 0, "will_create": False, "reason": "PPN tidak aktif"}
@@ -153,7 +250,20 @@ async def preview_tax_settlement(period: str) -> dict:
     ppn_in = await _ppn_in_for_period(db, period)
     ppn_payable = ppn_out - ppn_in
 
-    coa_complete = await _resolve_vat_accounts() is not None
+    if existing:
+        stale = _is_stale(existing, acc, ppn_out, ppn_in)
+        s_out, s_in = _settled_amounts(existing, acc)
+        return {
+            "already_exists": True, "doc_no": existing.get("doc_no"), "status": existing.get("status"),
+            "stale": stale, "ppn_enabled": True, "ppn_rate": ppn_rate, "coa_complete": True,
+            "ppn_out": ppn_out, "ppn_in": ppn_in, "ppn_payable": ppn_payable,
+            "ppn_out_settled": s_out, "ppn_in_settled": s_in, "will_create": stale,
+            "reason": (f"Settlement {existing.get('doc_no')} basi (mutasi PPN berubah setelah periode dibuka ulang) — "
+                       "saat periode ditutup, settlement lama dibalik dan dihitung ulang" if stale
+                       else f"Settlement {existing.get('doc_no')} sudah sesuai mutasi PPN periode ini"),
+        }
+
+    coa_complete = acc is not None
     will_create = abs(ppn_payable) >= 1 and coa_complete
 
     return {
@@ -183,14 +293,15 @@ async def settlement_drift(*, tolerance: float = 1.0) -> dict:
         return {"checked": 0, "stale": [], "note": "pemetaan akun PPN belum lengkap"}
     stale: list[dict] = []
     checked = 0
-    async for je in db.journal_entries.find({"source_type": "tax_settlement", "deleted_at": None, "status": "posted"},
+    # hanya settlement yang berlaku (versi lama yang sudah dibalik & jurnal pembaliknya bukan settlement aktif — L-44)
+    async for je in db.journal_entries.find({"source_type": _SOURCE, "deleted_at": None, "status": "posted",
+                                             "reversed": {"$ne": True}, "is_reversal": {"$ne": True}},
                                             {"_id": 0, "id": 1, "doc_no": 1, "source_id": 1, "period": 1, "lines": 1}):
-        period = je.get("source_id") or je.get("period")
+        period = je.get("period") or (je.get("source_id") or "")[:7]
         if not period:
             continue
         checked += 1
-        settled_out = sum(float(ln.get("dr") or 0) for ln in je.get("lines") or [] if ln.get("coa_id") == acc["output_vat"])
-        settled_in = sum(float(ln.get("cr") or 0) for ln in je.get("lines") or [] if ln.get("coa_id") == acc["input_vat"])
+        settled_out, settled_in = _settled_amounts(je, acc)
         cur_out, cur_in = await _ppn_out_for_period(db, period), await _ppn_in_for_period(db, period)
         if abs(cur_out - settled_out) > tolerance or abs(cur_in - settled_in) > tolerance:
             stale.append({"period": period, "settlement": je.get("doc_no") or je.get("id"),

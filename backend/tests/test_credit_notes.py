@@ -29,6 +29,11 @@ STAFF = {"id": "u-staff", "email": "staff@contoh.com", "outlet_ids": ["*"], "rol
 FM = {"id": "u-fm", "email": "fm@contoh.com", "outlet_ids": ["*"], "role_ids": [],
       "permissions": ["finance.refund.read", "finance.refund.create", "finance.voucher.approve",
                       "finance.voucher.approve_high", "finance.cash_bank.manage"]}
+# P2-5 / L-42 (SoD): pembuat ≠ penyetuju — STAFF2 (peran sama) menyetujui dokumen STAFF; posting langsung (`post_now`) /
+# terbit langsung oleh pembuat hanya dengan izin eksplisit finance.sod.override (usaha kecil)
+STAFF2 = {**STAFF, "id": "u-staff2", "email": "staff2@contoh.com"}
+SOLO = {**STAFF, "id": "u-solo", "email": "solo@contoh.com", "permissions": [*STAFF["permissions"], "finance.sod.override"]}
+FM_SOLO = {**FM, "permissions": [*FM["permissions"], "finance.sod.override"]}
 
 
 async def _setup(db):
@@ -68,7 +73,7 @@ def test_ar_credit_note_offset_refund_and_void(db):
         await db.system_settings.update_one({"key": "PPN_RATE"}, {"$set": {"value": 0.11}}, upsert=True)
         inv = await create_invoice({"customer_name": "PT Katering", "invoice_date": "2026-12-01", "auto_post": True,
                                     "lines": [{"description": "Katering", "qty": 1, "unit_price": 10_000_000,
-                                               "include_ppn": True}]}, user_id="u-fm")
+                                               "include_ppn": True}]}, user_id="u-fm", user=FM_SOLO)
         total = inv["total_amount"]
         assert inv["status"] == "sent" and total > 10_000_000
         tax_ratio = inv["tax_amount"] / total
@@ -79,9 +84,9 @@ def test_ar_credit_note_offset_refund_and_void(db):
             await cn.create_note({"kind": "ar_credit_note", "invoice_id": inv["id"], "amount": 1_000_000,
                                   "settlement": "refund", "refund_account_id": bank["id"], "reason": "x"}, user=STAFF)
 
-        # CN potong tagihan 1.11 jt (kecil) → staf boleh posting langsung
+        # CN potong tagihan 1.11 jt (kecil) → staf berizin pengecualian SoD boleh posting langsung
         c1 = await cn.create_note({"kind": "ar_credit_note", "invoice_id": inv["id"], "amount": 1_110_000,
-                                   "reason": "Porsi kurang", "date": "2026-12-05", "post_now": True}, user=STAFF)
+                                   "reason": "Porsi kurang", "date": "2026-12-05", "post_now": True}, user=SOLO)
         assert c1["doc_no"].startswith("CN-") and c1["status"] == "posted" and c1["settlement"] == "offset"
         je = await db.journal_entries.find_one({"id": c1["journal_entry_id"]})
         ar_id = await gl_mapping.resolve("ar_receivable")
@@ -157,7 +162,7 @@ def test_ap_debit_note_return_offset_refund(db):
                                   "lines": [{"line_index": 0, "qty": 11}]}, user=STAFF)
         dn = await cn.create_note({"kind": "ap_debit_note", "ap_id": "ap-1", "reason": "Tomat busuk",
                                    "date": "2026-12-03", "lines": [{"line_index": 0, "qty": 4}], "post_now": True},
-                                  user=STAFF)
+                                  user=SOLO)
         assert dn["doc_no"].startswith("DN-") and dn["status"] == "posted" and dn["settlement"] == "offset"
         assert dn["net_amount"] == 80_000 and dn["tax_amount"] == 8_800 and dn["total"] == 88_800
         je = await db.journal_entries.find_one({"id": dn["journal_entry_id"]})
@@ -179,7 +184,7 @@ def test_ap_debit_note_return_offset_refund(db):
             await cn.create_note({"kind": "ap_debit_note", "ap_id": "ap-1", "reason": "Selisih harga",
                                   "amount": 111_000, "settlement": "refund"}, user=STAFF)
         rf = await cn.create_note({"kind": "ap_debit_note", "ap_id": "ap-1", "reason": "Selisih harga cabai",
-                                   "amount": 111_000, "refund_account_id": bank["id"], "post_now": True}, user=STAFF)
+                                   "amount": 111_000, "refund_account_id": bank["id"], "post_now": True}, user=SOLO)
         assert rf["settlement"] == "refund" and rf["lines"] == [] and rf["tax_amount"] == 11_000
         je = await db.journal_entries.find_one({"id": rf["journal_entry_id"]})
         assert _balanced(je) and _amt(je, coa["1110"], "dr") == 111_000
@@ -213,11 +218,11 @@ def test_sales_refund_and_approval_queue(db):
 
         # muncul di Pusat Persetujuan (izin approve biasa cukup, di bawah ambang)
         from routers.approvals import _build_queue_for_user
-        q = await _build_queue_for_user(STAFF, entity_types=["credit_note"])
+        q = await _build_queue_for_user(STAFF2, entity_types=["credit_note"])
         items = q[0] if isinstance(q, tuple) else q
         assert any(x["entity_id"] == r["id"] for x in items)
 
-        r = await cn.approve_note(r["id"], user=STAFF)
+        r = await cn.approve_note(r["id"], user=STAFF2)
         je = await db.journal_entries.find_one({"id": r["journal_entry_id"]})
         pb1 = await gl_mapping.resolve("pb1_payable")
         assert _balanced(je) and _amt(je, coa["1101"], "cr") == 110_000 and _amt(je, pb1, "dr") == 10_000

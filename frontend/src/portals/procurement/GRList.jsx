@@ -25,6 +25,7 @@ import ListToolbar from "@/components/shared/ListToolbar";
 import RowActions from "@/components/shared/RowActions";
 import { promptDialog } from "@/components/shared/confirmDialog";
 import { GRLineCondition } from "./GRCondition";
+import { canDecideOwn } from "@/portals/finance/cashBankShared";
 
 export default function GRList() {
   const { user } = useAuth();
@@ -137,7 +138,8 @@ export default function GRList() {
   const rowAction = (gr) => (
     <RowActions testId={`gr-actions-${gr.id}`} items={[
       { label: "Setujui selisih", icon: CheckCircle2, disabled: acting, testId: `gr-approve-match-${gr.id}`,
-        hidden: !(canApproveMatch && gr.status === "posted" && gr.match_status === "variance"),
+        // SoD (P2-5 / L-42): pencatat GR/invoice vendor tidak menyetujui selisihnya sendiri
+        hidden: !(canApproveMatch && canDecideOwn(user, gr) && gr.status === "posted" && gr.match_status === "variance"),
         onSelect: () => approveMatch(gr) },
       { label: "Batalkan GR", icon: Undo2, destructive: true, disabled: acting, testId: `gr-reverse-${gr.id}`,
         hidden: !(canReverse && gr.status === "posted" && !(gr.paid_amount > 0)),

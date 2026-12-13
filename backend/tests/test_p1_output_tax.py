@@ -48,6 +48,11 @@ async def _setup(db, *, profile: dict | None = None):
     await sp.init_production(email="owner@contoh.com", password=sp.generate_password())
     await gl_mapping.ensure_default_accounts()
     gl_mapping.invalidate_cache()
+    # P2-5 / L-42: FM membuat & menerbitkan invoice sendiri (usaha kecil) → peran berizin eksplisit pengecualian SoD
+    await db.roles.insert_one({"id": "r-fm-solo", "code": "UJI_FM_SOLO", "permissions": ["finance.sod.override"],
+                               "deleted_at": None})
+    await db.users.insert_one({**FM, "permissions": None, "role_ids": ["r-fm-solo"], "status": "active",
+                               "deleted_at": None})
     coa = {c["code"]: c["id"] async for c in db.chart_of_accounts.find({"deleted_at": None}, {"code": 1, "id": 1})}
     bank = await cb.save_account({"code": "BCA-1", "name": "BCA Operasional", "type": "bank", "bank": "BCA",
                                   "account_number": "123", "gl_account_id": coa["1110"]}, user=FM)

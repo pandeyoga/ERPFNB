@@ -568,9 +568,14 @@ async def approve_match_variance(gr_id: str, *, user: dict, note: str) -> dict:
     if gr.get("match_status") != "variance":
         raise ValidationError(f"GR tidak memiliki selisih yang menunggu persetujuan (status: {gr.get('match_status')})",
                               field="match_status")
-    ap = await db.ap_ledgers.find_one({"gr_id": gr_id, "deleted_at": None}, {"id": 1})
+    ap = await db.ap_ledgers.find_one({"gr_id": gr_id, "deleted_at": None}, {"id": 1, "created_by": 1})
     if not ap:
         raise NotFoundError("AP GR")
+    # P2-5 / L-42: pencatat GR/invoice vendor (pembuat AP) tidak menyetujui selisih invoicenya sendiri (SoD;
+    # izin eksplisit finance.sod.override → audit log)
+    from services.approval_service import enforce_sod, log_sod_override
+    ap_doc = {"id": gr_id, "doc_no": gr.get("doc_no"), "created_by": ap.get("created_by") or gr.get("created_by")}
+    sod_override = await enforce_sod("ap_invoice", ap_doc, user, log=False)
     fields = {"match_approved_by": user["id"], "match_approved_at": _now(), "match_approval_note": note}
     await claim_transition("ap_ledgers", ap["id"], "variance", "variance_approved", field="match_status",
                            set_fields=fields, message="Selisih sudah disetujui pengguna lain — muat ulang halaman")
@@ -588,6 +593,8 @@ async def approve_match_variance(gr_id: str, *, user: dict, note: str) -> dict:
         raise
     await audit_log(user_id=user["id"], entity_type="goods_receipt", entity_id=gr_id, action="approve_match_variance",
                     reason=note)
+    if sod_override:
+        await log_sod_override("ap_invoice", ap_doc, user, action="approve")
     return serialize(await db.goods_receipts.find_one({"id": gr_id}))
 
 

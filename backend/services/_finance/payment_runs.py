@@ -285,6 +285,9 @@ async def post_payment_run(run_id: str, payload: dict, *, user: dict) -> dict:
         raise NotFoundError("Payment run tidak ditemukan")
     if doc["status"] != "confirmed":
         raise ConflictError(f"Hanya status 'confirmed' yang bisa dieksekusi (saat ini: {doc['status']})")
+    # P2-5 / L-42 (A1-15): pembuat run tidak mengeksekusi run-nya sendiri (izin eksplisit finance.sod.override → audit)
+    from services.approval_service import enforce_sod, log_sod_override
+    sod_override = await enforce_sod("payment_run", doc, user, action="execute", log=False)
 
     payment_date = doc["payment_date"]
     bank_account_id = doc["bank_account_id"]
@@ -357,6 +360,8 @@ async def post_payment_run(run_id: str, payload: dict, *, user: dict) -> dict:
 
     # Setelah commit: notifikasi ke pembuat run (outbox, dicatat di transaksi — L-33)
     await outbox.flush([_posted_notice_key(run_id)])
+    if sod_override:
+        await log_sod_override("payment_run", doc, user, action="execute")
     fresh = await db.payment_runs.find_one({"id": run_id})
     return await _enrich_detail(serialize(fresh))
 

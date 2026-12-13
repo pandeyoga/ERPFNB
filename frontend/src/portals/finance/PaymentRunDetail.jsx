@@ -7,6 +7,8 @@ import {
 import { toast } from "sonner";
 
 import api, { unwrap } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { canDecideOwn } from "./cashBankShared";
 import { fmtRp, fmtDate, fmtDateTime } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -28,6 +30,7 @@ export default function PaymentRunDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
   const [run, setRun] = useState(null);
+  const { user } = useAuth();
   const [loading, setLoading] = useState(true);
   const [acting, setActing] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
@@ -73,7 +76,7 @@ export default function PaymentRunDetail() {
   );
 
   const canConfirm = run.status === "draft";
-  const canPost = run.status === "confirmed";
+  const canPost = run.status === "confirmed" && canDecideOwn(user, run);   // SoD P2-5: pembuat run ≠ eksekutor
   const canCancel = ["draft", "confirmed"].includes(run.status);
 
   return (

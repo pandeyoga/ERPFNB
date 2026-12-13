@@ -148,6 +148,8 @@ _ALL: tuple[Coll, ...] = (
     Coll("recurring_journals", "finance", "finance", owners=("services/recurring_journal_service.py",)),
     Coll("bank_recon_sessions", "finance", "finance", owners=("services/_bank_recon/", "services/smart_import/")),
     Coll("bank_recon_rules", "finance", "finance", owners=("services/_bank_recon/",)),
+    Coll("bank_recon_row_claims", "finance", "finance", owners=("services/_bank_recon/",),
+         note="P2-5 / L-43: satu baris mutasi bank fisik (row_key) terekonsiliasi di satu sesi saja"),
     Coll("recon_rules", "finance", "finance", owners=("services/ai_finance/",)),
     Coll("recon_analyses", "finance", "finance", owners=("services/ai_finance/",)),
     Coll("categorization_rules", "finance", "finance", owners=("services/_finance/", "services/ai_service.py")),
@@ -282,6 +284,7 @@ LEGAL_HOLD: dict[str, str] = {
     **{n: _H_FIN for n in (
         "journal_entries", "accounting_periods", "ap_ledgers", "payment_requests", "payment_runs", "ar_invoices",
         "ar_receipts", "credit_notes", "cash_vouchers", "fund_transfers", "recurring_journals", "bank_recon_sessions",
+        "bank_recon_row_claims",
         "cash_balance_snapshots", "fixed_assets", "depreciation_entries", "asset_events", "budgets")},
     **{n: _H_TAX for n in ("withholding_transactions", "efaktur_export_jobs", "ebupot_export_jobs", "tax_invoices")},
     **{n: _H_HR for n in ("payroll_cycles", "salary_masters", "service_charge_periods", "incentive_runs",

@@ -16,6 +16,8 @@ BKM/BKK/BBM/BBK bernomor dengan persetujuan berjenjang + jurnal otomatis.
   `approved → paid` pada reimburse).
 - Idempotensi (P0-15 / L-09): `create_voucher` (termasuk `post_now`) menghormati `Idempotency-Key` /
   `idempotency_key` / `client_request_id` (`core/idempotency.py`) — retry/klik ganda = satu voucher, satu jurnal.
+- SoD (P2-5 / L-42, A1-15): pembuat voucher/pemindahan dana tidak boleh menyetujuinya, termasuk `post_now` — kecuali
+  izin eksplisit `finance.sod.override` (tercatat di audit log). Helper bersama `approval_service.enforce_sod`.
 """
 from __future__ import annotations
 
@@ -74,6 +76,19 @@ async def _assert_can_approve(user: dict, amount: float) -> None:
         msg = (f"Nominal di atas Rp {limit:,.0f} perlu persetujuan Finance Manager" if need == APPROVE_HIGH
                else "Tidak punya izin menyetujui voucher kas/bank")
         raise ForbiddenError(msg.replace(",", "."), code="VOUCHER_APPROVAL_REQUIRED")
+
+
+async def _sod(entity_type: str, doc: dict, user: dict, *, action: str = "approve", log: bool = False) -> bool:
+    """SoD P2-5: pembuat ≠ penyetuju (403) → True bila pengecualian dipakai; dicatat lewat `_sod_log` sesudah posting."""
+    from services.approval_service import enforce_sod
+    return await enforce_sod(entity_type, doc, user, action=action, log=log)
+
+
+async def _sod_log(entity_type: str, doc: dict, user: dict, *, action: str) -> None:
+    """Pembuat menyetujui/memposting sendiri (hanya lolos dengan `finance.sod.override`) → catat pemakaian pengecualian
+    SoD sesudah posting berhasil."""
+    from services.approval_service import log_sod_override
+    await log_sod_override(entity_type, doc, user, action=action)
 
 
 # ---------------- rekening ----------------
@@ -234,6 +249,7 @@ async def _create_voucher(payload: dict, *, user: dict) -> dict:
             raise ValidationError("Total voucher harus sama dengan nominal reimburse", field="lines")
     if payload.get("post_now"):
         await _assert_can_approve(user, total)   # sebelum insert: tanpa hak → tidak meninggalkan draft yatim
+        await _sod("cash_voucher", {"created_by": user["id"]}, user, action="post_now")
     kind = voucher_kind(acc.get("type") or "bank", direction)
     doc = {
         "id": str(uuid.uuid4()), "doc_no": await next_doc_no(kind), "kind": kind, "direction": direction,
@@ -256,7 +272,9 @@ async def _create_voucher(payload: dict, *, user: dict) -> dict:
                     after={"doc_no": doc["doc_no"], "total": total})
     if payload.get("post_now"):
         try:
-            return await _post_voucher(doc["id"], user=user, from_status="draft")
+            out = await _post_voucher(doc["id"], user=user, from_status="draft")
+            await _sod_log("cash_voucher", doc, user, action="post_now")
+            return out
         except BaseException:
             # Semua-atau-tidak: draft yang gagal diposting tidak dibiarkan (bisa disetujui lagi = bayar ganda saat retry)
             await db.cash_vouchers.update_one({"id": doc["id"], "status": "draft"},
@@ -342,7 +360,11 @@ async def approve_voucher(vid: str, *, user: dict, note: Optional[str] = None) -
     if v["status"] not in ("submitted", "draft"):
         raise ValidationError(f"Voucher berstatus {v['status']} tidak bisa disetujui")
     await _assert_can_approve(user, v["total"])
-    return await _post_voucher(vid, user=user, note=note)
+    override = await _sod("cash_voucher", v, user)   # P2-5: pembuat ≠ penyetuju
+    out = await _post_voucher(vid, user=user, note=note)
+    if override:
+        await _sod_log("cash_voucher", v, user, action="approve")
+    return out
 
 
 async def reject_voucher(vid: str, *, user: dict, reason: Optional[str]) -> dict:
@@ -442,12 +464,16 @@ async def create_transfer(payload: dict, *, user: dict) -> dict:
         "created_by": user["id"], "created_by_name": user.get("full_name") or user.get("name") or user.get("email"),
         "created_at": _now(), "updated_at": _now(), "deleted_at": None,
     }
+    if payload.get("post_now"):   # sebelum insert: tanpa hak/SoD → tidak meninggalkan pemindahan yatim
+        await _assert_can_approve(user, amount)
+        await _sod("fund_transfer", doc, user, action="post_now")
     await db.fund_transfers.insert_one(doc)
     await audit_log(user_id=user["id"], entity_type="fund_transfer", entity_id=doc["id"], action="create",
                     after={"doc_no": doc["doc_no"], "amount": amount})
     if payload.get("post_now"):
-        await _assert_can_approve(user, amount)
-        return await _post_transfer(doc["id"], user=user)
+        out = await _post_transfer(doc["id"], user=user)
+        await _sod_log("fund_transfer", doc, user, action="post_now")
+        return out
     return serialize(doc)
 
 
@@ -485,7 +511,11 @@ async def approve_transfer(tid: str, *, user: dict, note: Optional[str] = None) 
     if t["status"] != "submitted":
         raise ValidationError(f"Pemindahan dana berstatus {t['status']} tidak bisa disetujui")
     await _assert_can_approve(user, t["amount"])
-    return await _post_transfer(tid, user=user)
+    override = await _sod("fund_transfer", t, user)   # P2-5: pembuat ≠ penyetuju
+    out = await _post_transfer(tid, user=user)
+    if override:
+        await _sod_log("fund_transfer", t, user, action="approve")
+    return out
 
 
 async def reject_transfer(tid: str, *, user: dict, reason: Optional[str]) -> dict:

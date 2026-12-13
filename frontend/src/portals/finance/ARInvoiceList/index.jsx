@@ -30,6 +30,8 @@ import { formatCurrency, formatDateID } from "@/lib/format";
 import { InvoiceCreateDialog, CustomerCreateDialog, ReceiptDialog, InvoiceDetailDialog, CustomerEditDialog, InvoiceEditDialog, ReminderDialog } from "../ARInvoiceDialogs";
 import useExcelExport from "@/hooks/useExcelExport";
 import { confirmDialog } from "@/components/shared/confirmDialog";
+import { useAuth } from "@/lib/auth";
+import { canDecideOwn } from "../cashBankShared";
 
 // ── Status helpers ──────────────────────────────
 
@@ -40,6 +42,7 @@ const AR_STATUSES = ["draft", "sent", "partial", "paid", "overdue", "cancelled",
 
 export default function ARInvoiceList({ embedded = false }) {
   const [activeTab, setActiveTab] = useState("invoices");
+  const { user } = useAuth();
 
   // filters
   const [filterPeriod, setFilterPeriod] = useState("");
@@ -277,13 +280,16 @@ export default function ARInvoiceList({ embedded = false }) {
                 ]}
                 rowAction={(inv) => {
                   const canRemind = inv.outstanding > 0 && inv.status !== "draft";
-                  const canWriteOff = ["sent", "partial", "overdue"].includes(inv.status) && inv.outstanding > 0; // sama dengan backend (P0-5)
+                  // SoD (P2-5 / L-42): pembuat invoice tidak menerbitkan / me-write-off invoicenya sendiri
+                  const mayDecide = canDecideOwn(user, inv);
+                  const canWriteOff = ["sent", "partial", "overdue"].includes(inv.status) && inv.outstanding > 0 && mayDecide; // sama dengan backend (P0-5)
                   // Maks. 1 aksi terlihat + "⋯" (DESIGN_SYSTEM §10.1): aksi utama mengikuti status invoice.
+                  const view = { label: "Lihat detail invoice", icon: Eye, onClick: () => setDetailDialog(inv), testId: `view-invoice-${inv.invoice_no}` };
                   const main = inv.status === "draft"
-                    ? { label: "Kirim invoice", icon: Send, onClick: () => handleSendInvoice(inv), testId: `send-invoice-${inv.invoice_no}` }
+                    ? (mayDecide ? { label: "Kirim invoice", icon: Send, onClick: () => handleSendInvoice(inv), testId: `send-invoice-${inv.invoice_no}` } : view)
                     : inv.outstanding > 0
                       ? { label: "Catat pembayaran", icon: DollarSign, onClick: () => setReceiptDialog(inv), testId: `record-payment-${inv.invoice_no}`, className: "text-emerald-700 dark:text-emerald-400" }
-                      : { label: "Lihat detail invoice", icon: Eye, onClick: () => setDetailDialog(inv), testId: `view-invoice-${inv.invoice_no}` };
+                      : view;
                   const MainIcon = main.icon;
                   return (
                     <RowActions testId={`invoice-actions-${inv.invoice_no}`} label="Aksi lain"

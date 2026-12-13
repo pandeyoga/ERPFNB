@@ -61,6 +61,10 @@ for _role, _perms in {"FINANCE_MANAGER": ["finance.invariants.read", "finance.in
                       "OWNER": ["finance.invariants.read"], "EXECUTIVE": ["finance.invariants.read"]}.items():
     GRANTS.setdefault(_role, []).extend(p for p in _perms if p not in GRANTS.get(_role, []))
 
+# P2-5 / L-42 (audit data 2026-12-12): pengecualian SoD dokumen keuangan hanya untuk pemilik (usaha kecil dengan satu
+# orang keuangan) — peran keuangan/manajer TIDAK mendapatkannya bawaan; admin bisa memberikannya lewat layar Peran.
+GRANTS.setdefault("OWNER", []).append("finance.sod.override")
+
 _LEDGER_KEY = "rbac_grants_applied"
 
 

@@ -6,6 +6,10 @@ L-31 / P1-12 (audit data 2026-12-12) — kunci periode tanpa celah:
 - buka kembali hanya periode tertutup TERBARU (izin `finance.period.unlock` di router + jejak audit), sehingga periode
   tertutup selalu membentuk awalan tanpa lubang;
 - transisi status atomik (`core.claims.claim_transition`): dua permintaan bersamaan tidak sama-sama menang.
+
+L-44 / A1-17 (P2-5): setiap close — dan kunci langsung dari `open` (dulu melewati settlement sama sekali) — menghitung
+ulang settlement PPN periode; settlement lama yang basi setelah periode dibuka ulang dibalik & diganti versi baru
+(`tax_settlement.generate_tax_settlement_je`), tidak dipakai diam-diam.
 """
 from __future__ import annotations
 
@@ -94,7 +98,7 @@ async def close_period(period: str, *, user: dict, reason: Optional[str] = None)
     await _assert_close_order(period, "tutup")
     settlement_je = await generate_tax_settlement_je(period, user=user)
     if settlement_je:
-        logger.info(f"Tax settlement JE generated: {settlement_je.get('je_number')}")
+        logger.info(f"Tax settlement JE for {period}: {settlement_je.get('doc_no')}")
     return await _transition(period, to_status="closed", user=user, reason=reason, allowed_from=("open",))
 
 
@@ -109,6 +113,8 @@ async def lock_period(period: str, *, user: dict, reason: Optional[str] = None) 
         raise ValidationError(f"Tidak dapat lock: blocker check gagal — {names}", code="LOCKING_BLOCKED")
     if (await get_period(period)).get("status", "open") == "open":
         await _assert_close_order(period, "kunci")
+        # L-44: kunci langsung dari open juga menutup buku pajak periode — settlement dihitung (ulang) dulu
+        await generate_tax_settlement_je(period, user=user)
     return await _transition(period, to_status="locked", user=user, reason=reason, allowed_from=("open", "closed"))
 
 
