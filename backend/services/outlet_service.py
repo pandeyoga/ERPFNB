@@ -46,12 +46,16 @@ async def list_daily_sales(
     items = await db.daily_sales.find(q).sort([("sales_date", -1), ("created_at", -1)]).skip(skip).limit(per_page).to_list(per_page)
     total = await db.daily_sales.count_documents(q)
     
-    # Build outlet lookup map for enrichment
+    # Build outlet lookup map for enrichment. L-59 / E-67 / A2-23: outlet menyimpan `brand_id` (field `brand` tidak
+    # pernah ditulis — dulu kolom brand selalu kosong); nama brand dibaca dari master `brands`, `brand` lama tetap
+    # dihormati bila ada (pembaca toleran, tanpa migrasi).
     outlets_map = {}
-    async for outlet_doc in db.outlets.find({"deleted_at": None}, {"id": 1, "name": 1, "brand": 1}):
+    brand_names = {b.get("id"): b.get("name") or "" async for b in db.brands.find({}, {"_id": 0, "id": 1, "name": 1})}
+    async for outlet_doc in db.outlets.find({"deleted_at": None}, {"id": 1, "name": 1, "brand_id": 1, "brand": 1}):
         outlets_map[outlet_doc["id"]] = {
             "name": outlet_doc.get("name", "(Unknown Outlet)"),
-            "brand": outlet_doc.get("brand", "")
+            "brand": brand_names.get(outlet_doc.get("brand_id")) or outlet_doc.get("brand") or "",
+            "brand_id": outlet_doc.get("brand_id"),
         }
     
     # Enrich each daily sales entry with outlet_name
@@ -62,6 +66,7 @@ async def list_daily_sales(
         if outlet_id and outlet_id in outlets_map:
             item["outlet_name"] = outlets_map[outlet_id]["name"]
             item["outlet_brand"] = outlets_map[outlet_id]["brand"]
+            item.setdefault("brand_id", outlets_map[outlet_id]["brand_id"])
         else:
             item["outlet_name"] = "(Unknown Outlet)"
             item["outlet_brand"] = ""

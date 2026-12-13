@@ -71,7 +71,7 @@ async def list_employees(
         query["$or"] = [
             {"full_name": {"$regex": re.escape(q), "$options": "i"}},
             {"email": {"$regex": re.escape(q), "$options": "i"}},
-            {"employee_code": {"$regex": re.escape(q), "$options": "i"}},
+            {"code": {"$regex": re.escape(q), "$options": "i"}},  # L-59 / A3-21: kode karyawan tersimpan di `code`
         ]
     
     skip = (page - 1) * per_page

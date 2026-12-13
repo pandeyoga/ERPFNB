@@ -193,6 +193,8 @@ _ALL: tuple[Coll, ...] = (
     Coll("rewards", "crm", "crm", owners=("services/reward_service.py",)),
     Coll("redemptions", "crm", "crm", owners=("routers/outlet.py", "services/outlet_service.py", "services/reward_service.py", "services/voucher_service.py")),
     Coll("reservations", "crm", "crm", owners=("services/_reservation/",)),
+    Coll("reservation_locks", "crm", "crm", status="cache", owners=("services/_reservation/",),
+         note="Kunci singkat (toko, tanggal) saat cek kapasitas/duplikat + simpan reservasi (L-57 / R4-38); TTL 30 dtk."),
     # KP-23 / S-20 (UU 27/2022 PDP Pasal 20-24): ledger persetujuan & penarikan per subjek/tujuan, append-only (hanya
     # insert di services/consent_service.py). Kontak disimpan sebagai HMAC, bukan teks polos. Retensi 5 tahun sejak
     # dicatat lalu dihapus (RETENTION_CONSENT_LEDGER_DAYS) — persetujuan yang lebih tua ikut hilang → tidak aktif

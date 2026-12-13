@@ -43,8 +43,9 @@ def _ensure_registered() -> None:
                description="Pengingat payroll setiap tgl 20 & 25.")
     _register("period_close_reminder", "Period Close Reminder", "0 9 27-31,1-3 * *", job_period_close_reminder,
                description="Pengingat close period akhir/awal bulan.")
-    _register("voucher_expiry_check", "Voucher Expiry Check", "0 8 * * *", job_voucher_expiry_check,
-               description="Cek voucher yang segera kadaluarsa.")
+    _register("voucher_expiry_check", "Voucher Expiry Check", "10 0 * * *", job_voucher_expiry_check,
+               description="00:10 WIB: tandai voucher HR & voucher reward yang lewat masa berlaku menjadi expired "
+                           "(L-55), lalu kabari voucher yang kedaluwarsa ≤ 7 hari.")
     _register("service_charge_reminder", "Service Charge Reminder", "0 9 25 * *", job_service_charge_reminder,
                description="Pengingat service charge belum didistribusi, tgl 25.")
     _register("flush_logs", "Flush Logs", "*/10 * * * *", job_flush_logs,

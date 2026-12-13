@@ -16,9 +16,12 @@
 #   # Dengan opsi --verify (jalankan health check setelah selesai):
 #   bash scripts/seed_reset.sh --verify
 #
-#   # Skip seed tertentu:
+#   # Skip order KDO/BDO/FDO demo:
 #   bash scripts/seed_reset.sh --skip-transactions
 #
+# L-53 (audit data 2026-12-12): langkah 0 MENGOSONGKAN database (drop semua koleksi; DB berisi pengguna non-demo
+# ditolak kecuali SEED_RESET_FORCE=1) sehingga seed ulang tidak meninggalkan data yatim (B-17). Transaksi keuangan
+# demo dibuat lewat fungsi produsen asli (seed.seed_ledger_demo) → buku seimbang & subledger = GL (B-18).
 # =============================================================================
 set -euo pipefail
 
@@ -43,7 +46,7 @@ for arg in "$@"; do
         --help|-h)
             echo "Usage: bash scripts/seed_reset.sh [--verify] [--skip-transactions]"
             echo "  --verify             Jalankan health check setelah seed selesai"
-            echo "  --skip-transactions  Skip seed_transactions (inventory, petty cash)"
+            echo "  --skip-transactions  Skip seed_transactions (order KDO/BDO/FDO demo)"
             exit 0
             ;;
     esac
@@ -103,19 +106,22 @@ if [ "$VERIFY" = true ]; then
     echo -e "  Mode   : Seed + Health Check"
 fi
 echo ""
-echo -e "${YELLOW}⚠  PERINGATAN: seed_demo.py akan menghapus data master yang ada!${RESET}"
+echo -e "${YELLOW}⚠  PERINGATAN: seluruh isi database ${DB_NAME:-dari backend/.env} akan DIHAPUS lalu diisi data demo!${RESET}"
 echo -e "   Lanjutkan? (Ctrl+C untuk batal, Enter untuk lanjut)"
 read -r
 
 # ── Hitung total steps ────────────────────────────────────────────────────────
-TOTAL=20
-if [ "$SKIP_TRANSACTIONS" = true ]; then
-    TOTAL=19
-fi
+TOTAL=18
 
 # ── Jalankan seed berurutan ───────────────────────────────────────────────────
 FAILED_STEPS=()
 OVERALL_START=$SECONDS
+
+# Step 0: kosongkan DB (L-53 / B-17) — WAJIB; berhenti bila DB bukan DB demo
+if ! run_seed 0 "seed.seed_reset_db" "Kosongkan database (drop semua koleksi + buat ulang index)" "${TOTAL}"; then
+    echo -e "  ${CROSS} ${RED}Database tidak dikosongkan — seed dihentikan (lihat pesan di atas).${RESET}"
+    exit 1
+fi
 
 # Step 1: Master Data (WAJIB pertama)
 if run_seed 1 "seed.seed_demo" \
@@ -127,46 +133,42 @@ else
     exit 1
 fi
 
-# Step 2: Sales, PO, GR, Journal Entries
-if run_seed 2 "seed.seed_phase7b_demo" \
-    "Transaksional: Daily Sales, Purchase Orders, Goods Receipts, Journal Entries (600)" \
+# Step 2: transaksi keuangan lewat produsen asli (L-53) — PO→GR, transfer, Daily Sales, petty cash, payroll, opname
+if run_seed 2 "seed.seed_ledger_demo" \
+    "Transaksi (lewat service): PO/GR + AP, Transfer, Daily Sales, Petty Cash, Payroll, Opname (HPP)" \
     "${TOTAL}"; then
-    echo -e "    ${CHECKMARK} daily_sales, purchase_orders, goods_receipts, journal_entries"
+    echo -e "    ${CHECKMARK} goods_receipts, ap_ledgers, daily_sales, payroll_cycles, journal_entries (seimbang)"
 else
-    FAILED_STEPS+=("seed_phase7b_demo")
+    FAILED_STEPS+=("seed_ledger_demo")
     echo -e "  ${YELLOW}Step 2 gagal, melanjutkan...${RESET}"
 fi
 
-# Step 3: Inventory, Petty Cash (opsional)
+# Step 3: order KDO/BDO/FDO demo (opsional; tanpa efek buku besar)
 if [ "$SKIP_TRANSACTIONS" = false ]; then
-    if run_seed 3 "seed.seed_transactions" \
-        "Inventory: Stock movements, Petty cash, Transfers" \
-        "${TOTAL}"; then
-        echo -e "    ${CHECKMARK} inventory_movements, petty_cash, stock_transfers"
+    if run_seed 3 "seed.seed_transactions" "Order KDO/BDO/FDO demo" "${TOTAL}"; then
+        echo -e "    ${CHECKMARK} purchase_requests (kdo/bdo/fdo)"
     else
         FAILED_STEPS+=("seed_transactions")
         echo -e "  ${YELLOW}Step 3 gagal, melanjutkan...${RESET}"
     fi
-    MISSING_STEP=4
 else
     echo ""
     echo -e "  ${YELLOW}[SKIP]${RESET} seed_transactions (--skip-transactions)"
-    MISSING_STEP=3
 fi
 
-# Step 4: Missing collections (PR, AP, Payroll, Leave, Anomalies)
-if run_seed ${MISSING_STEP} "seed.seed_missing_demo" \
-    "Collections tambahan: PRs, AP Ledgers, Payroll Cycles, Leave Requests, Anomaly Events" \
+# Step 4: Missing collections (PR, Leave, Anomalies)
+if run_seed 4 "seed.seed_missing_demo" \
+    "Collections tambahan: PRs, Leave Requests, Anomaly Events" \
     "${TOTAL}"; then
-    echo -e "    ${CHECKMARK} purchase_requests, ap_ledgers, payroll_cycles, leave_requests, anomaly_events"
+    echo -e "    ${CHECKMARK} purchase_requests, leave_requests, anomaly_events"
 else
     FAILED_STEPS+=("seed_missing_demo")
-    echo -e "  ${YELLOW}Step ${MISSING_STEP} gagal, melanjutkan...${RESET}"
+    echo -e "  ${YELLOW}Step 4 gagal, melanjutkan...${RESET}"
 fi
 
 # Step 5: HR demo (advances + service charge) — fills employee_advances & service_charge_periods
 if run_seed 5 "seed.seed_hr_demo" \
-    "HR: Employee Advances (kasbon) + Service Charge periods" \
+    "HR: Employee Advances (kasbon, lewat service + jurnal) + Service Charge periods" \
     "${TOTAL}"; then
     echo -e "    ${CHECKMARK} employee_advances, service_charge_periods"
 else
@@ -174,119 +176,103 @@ else
     echo -e "  ${YELLOW}Step 5 gagal, melanjutkan...${RESET}"
 fi
 
-# Step 6: Inventory opening stock (D3) — keeps stock_balance non-negative
-if run_seed 6 "seed.seed_inventory_opening" \
-    "Inventory: opening stock per item×outlet (subledger coherence)" \
-    "${TOTAL}"; then
-    echo -e "    ${CHECKMARK} inventory_movements (opening)"
-else
-    FAILED_STEPS+=("seed_inventory_opening")
-    echo -e "  ${YELLOW}Step 6 gagal, melanjutkan...${RESET}"
-fi
+# (Dulu Step 6–7: seed_inventory_opening + backfill_ap_opening menambal persediaan/AP tanpa jurnal — tidak perlu lagi,
+#  L-53: stok & AP kini lahir dari GR lewat produsen.)
 
-# Step 7: AP -> GL opening backfill (D1) — Balance Sheet liabilities reconcile
-echo -e "  ${ARROW} Menjalankan: ${BOLD}backfill_ap_opening${RESET}"
-if cd "${BACKEND_DIR}" && ${PYTHON} "${ROOT_DIR}/scripts/backfill_ap_opening.py"; then
-    echo -e "    ${CHECKMARK} AP opening JE posted (or idempotent skip)"
-else
-    FAILED_STEPS+=("backfill_ap_opening")
-    echo -e "  ${YELLOW}Step 7 gagal, melanjutkan...${RESET}"
-fi
-
-# ── Steps 8+: Feature datasets (additive; do NOT touch the financial core) ─────
+# ── Steps 6+: Feature datasets (additive; do NOT touch the financial core) ─────
 # These power feature pages that were previously empty (Owner cash position,
 # CRM, loyalty, rewards, outlet budgets, public/CMS content, e-menu, careers,
 # fixed assets, reservations, tax). Each writes only to its own collection(s).
 
-# Step 8: Cash accounts + Owner role/user (fixes Owner Cockpit "Cash Position Rp 0")
-if run_seed 8 "seed.seed_phase11_demo" \
+# Step 6: Cash accounts + Owner role/user (fixes Owner Cockpit "Cash Position Rp 0")
+if run_seed 6 "seed.seed_phase11_demo" \
     "Cash Position: cash_accounts + snapshots + Owner role/user" "${TOTAL}"; then
     echo -e "    ${CHECKMARK} cash_accounts, cash_balance_snapshots"
 else
-    FAILED_STEPS+=("seed_phase11_demo"); echo -e "  ${YELLOW}Step 8 gagal, melanjutkan...${RESET}"
+    FAILED_STEPS+=("seed_phase11_demo"); echo -e "  ${YELLOW}Step 6 gagal, melanjutkan...${RESET}"
 fi
 
-# Step 9: CRM / Loyalty demo (customers + loyalty_transactions)
-if run_seed 9 "seed.seed_crm_demo" \
+# Step 7: CRM / Loyalty demo (customers + loyalty_transactions)
+if run_seed 7 "seed.seed_crm_demo" \
     "CRM / Loyalty: customers + loyalty_transactions" "${TOTAL}"; then
     echo -e "    ${CHECKMARK} customers, loyalty_transactions"
 else
-    FAILED_STEPS+=("seed_crm_demo"); echo -e "  ${YELLOW}Step 9 gagal, melanjutkan...${RESET}"
+    FAILED_STEPS+=("seed_crm_demo"); echo -e "  ${YELLOW}Step 7 gagal, melanjutkan...${RESET}"
 fi
 
-# Step 10: Rewards catalog
-if run_seed 10 "seed.seed_rewards" "Loyalty rewards catalog" "${TOTAL}"; then
+# Step 8: Rewards catalog
+if run_seed 8 "seed.seed_rewards" "Loyalty rewards catalog" "${TOTAL}"; then
     echo -e "    ${CHECKMARK} rewards"
 else
-    FAILED_STEPS+=("seed_rewards"); echo -e "  ${YELLOW}Step 10 gagal, melanjutkan...${RESET}"
+    FAILED_STEPS+=("seed_rewards"); echo -e "  ${YELLOW}Step 8 gagal, melanjutkan...${RESET}"
 fi
 
-# Step 11: Outlet operational budgets (KDO/FDO/BDO)
-if run_seed 11 "seed.seed_outlet_budgets" "Outlet budgets + increase requests" "${TOTAL}"; then
+# Step 9: Outlet operational budgets (KDO/FDO/BDO)
+if run_seed 9 "seed.seed_outlet_budgets" "Outlet budgets + increase requests" "${TOTAL}"; then
     echo -e "    ${CHECKMARK} outlet_budgets, budget_increase_requests"
 else
-    FAILED_STEPS+=("seed_outlet_budgets"); echo -e "  ${YELLOW}Step 11 gagal, melanjutkan...${RESET}"
+    FAILED_STEPS+=("seed_outlet_budgets"); echo -e "  ${YELLOW}Step 9 gagal, melanjutkan...${RESET}"
 fi
 
-# Step 12: Public/CMS content (brands, outlets, news, menu items)
-if run_seed 12 "seed.seed_cms_content" "Public CMS content: brands/outlets/news/menu" "${TOTAL}"; then
+# Step 10: Public/CMS content (brands, outlets, news, menu items)
+if run_seed 10 "seed.seed_cms_content" "Public CMS content: brands/outlets/news/menu" "${TOTAL}"; then
     echo -e "    ${CHECKMARK} public_brands, public_outlets, public_news, public_menu_items"
 else
-    FAILED_STEPS+=("seed_cms_content"); echo -e "  ${YELLOW}Step 12 gagal, melanjutkan...${RESET}"
+    FAILED_STEPS+=("seed_cms_content"); echo -e "  ${YELLOW}Step 10 gagal, melanjutkan...${RESET}"
 fi
 
-# Step 13: Public content extras (Instagram posts) — run AFTER cms_content
-if run_seed 13 "seed.seed_public_content" "Public content: instagram posts + brands/outlets" "${TOTAL}"; then
+# Step 11: Public content extras (Instagram posts) — run AFTER cms_content
+if run_seed 11 "seed.seed_public_content" "Public content: instagram posts + brands/outlets" "${TOTAL}"; then
     echo -e "    ${CHECKMARK} brand_instagram_posts"
 else
-    FAILED_STEPS+=("seed_public_content"); echo -e "  ${YELLOW}Step 13 gagal, melanjutkan...${RESET}"
+    FAILED_STEPS+=("seed_public_content"); echo -e "  ${YELLOW}Step 11 gagal, melanjutkan...${RESET}"
 fi
 
-# Step 14: E-Menu (brand_menu_categories/items) — needs public_brands first
-if run_seed 14 "seed.seed_emenu" "E-Menu: categories + items per brand" "${TOTAL}"; then
+# Step 12: E-Menu (brand_menu_categories/items) — needs public_brands first
+if run_seed 12 "seed.seed_emenu" "E-Menu: categories + items per brand" "${TOTAL}"; then
     echo -e "    ${CHECKMARK} brand_menu_categories, brand_menu_items"
 else
-    FAILED_STEPS+=("seed_emenu"); echo -e "  ${YELLOW}Step 14 gagal, melanjutkan...${RESET}"
+    FAILED_STEPS+=("seed_emenu"); echo -e "  ${YELLOW}Step 12 gagal, melanjutkan...${RESET}"
 fi
 
-# Step 15: Careers / job listings
-if run_seed 15 "seed.seed_job_listings" "Careers: job listings" "${TOTAL}"; then
+# Step 13: Careers / job listings
+if run_seed 13 "seed.seed_job_listings" "Careers: job listings" "${TOTAL}"; then
     echo -e "    ${CHECKMARK} job_listings"
 else
-    FAILED_STEPS+=("seed_job_listings"); echo -e "  ${YELLOW}Step 15 gagal, melanjutkan...${RESET}"
+    FAILED_STEPS+=("seed_job_listings"); echo -e "  ${YELLOW}Step 13 gagal, melanjutkan...${RESET}"
 fi
 
-# Step 16: Tax codes + tax COA + tax settings (PPN/PPh)
-if run_seed 16 "seed.seed_sprint1_tax" "Tax: codes + COA (PPh) + settings" "${TOTAL}"; then
+# Step 14: Tax codes + tax COA + tax settings (PPN/PPh)
+if run_seed 14 "seed.seed_sprint1_tax" "Tax: codes + COA (PPh) + settings" "${TOTAL}"; then
     echo -e "    ${CHECKMARK} tax_codes, chart_of_accounts (PPh), system_settings"
 else
-    FAILED_STEPS+=("seed_sprint1_tax"); echo -e "  ${YELLOW}Step 16 gagal, melanjutkan...${RESET}"
+    FAILED_STEPS+=("seed_sprint1_tax"); echo -e "  ${YELLOW}Step 14 gagal, melanjutkan...${RESET}"
 fi
 
-# Step 17: Fixed assets + reservations (safe subset of seed_compro)
-if run_seed 17 "seed.seed_finish_extras" "Fixed assets + reservations" "${TOTAL}"; then
+# Step 15: Fixed assets + reservations (safe subset of seed_compro)
+if run_seed 15 "seed.seed_finish_extras" "Fixed assets + reservations" "${TOTAL}"; then
     echo -e "    ${CHECKMARK} fixed_assets, reservations"
 else
-    FAILED_STEPS+=("seed_finish_extras"); echo -e "  ${YELLOW}Step 17 gagal, melanjutkan...${RESET}"
+    FAILED_STEPS+=("seed_finish_extras"); echo -e "  ${YELLOW}Step 15 gagal, melanjutkan...${RESET}"
 fi
 
-# Step 18: Normalize fixed assets to canonical schema (purchase_cost/accumulated_dep/
+# Step 16: Normalize fixed assets to canonical schema (purchase_cost/accumulated_dep/
 # asset_code/dep_method) so FixedAssetList "Total Cost" + asset register are coherent
 # (fixes RC-2 field drift: source uses acquisition_value/accumulated_depreciation).
-if run_seed 18 "seed.seed_fixed_asset_normalize" "Fixed assets: normalize to canonical schema" "${TOTAL}"; then
+if run_seed 16 "seed.seed_fixed_asset_normalize" "Fixed assets: normalize to canonical schema" "${TOTAL}"; then
     echo -e "    ${CHECKMARK} fixed_assets canonical fields (register Total Cost coherent)"
 else
-    FAILED_STEPS+=("seed_fixed_asset_normalize"); echo -e "  ${YELLOW}Step 18 gagal, melanjutkan...${RESET}"
+    FAILED_STEPS+=("seed_fixed_asset_normalize"); echo -e "  ${YELLOW}Step 16 gagal, melanjutkan...${RESET}"
 fi
 
-# Step 19: Operating-expense JEs (OPEX) — makes burn_30d / cash runway meaningful
-if run_seed 19 "seed.seed_opex_demo" "Finance: operating-expense journal entries (burn rate)" "${TOTAL}"; then
+# Step 17: Operating-expense JEs (OPEX) — makes burn_30d / cash runway meaningful
+if run_seed 17 "seed.seed_opex_demo" "Finance: operating-expense journal entries (burn rate)" "${TOTAL}"; then
     echo -e "    ${CHECKMARK} journal_entries (opex; Dr Expense / Cr Bank, balanced)"
 else
-    FAILED_STEPS+=("seed_opex_demo"); echo -e "  ${YELLOW}Step 19 gagal, melanjutkan...${RESET}"
+    FAILED_STEPS+=("seed_opex_demo"); echo -e "  ${YELLOW}Step 17 gagal, melanjutkan...${RESET}"
 fi
 
-# Step 20: AR demo (customers + invoices + receipts) — fills Finance > AR Invoices pages
+# Step 18: AR demo (customers + invoices + receipts) — fills Finance > AR Invoices pages
 # (Customers tab, Aging Report Per Customer, Reconciliation). Auto-posts balanced AR JEs.
 if run_seed "${TOTAL}" "seed.seed_ar_demo" \
     "Finance AR: customers + invoices (sent/partial/paid) + receipts (GL-posted)" "${TOTAL}"; then
@@ -352,7 +338,7 @@ cd - > /dev/null
 if [ "$VERIFY" = true ]; then
     echo ""
     echo -e "${BOLD}[VERIFY]${RESET} Menjalankan health check..."
-    cd "$(pwd)/.." 2>/dev/null || true
+    cd "${ROOT_DIR}"
     if [ -f "scripts/health_check.py" ]; then
         ${PYTHON} scripts/health_check.py
     else

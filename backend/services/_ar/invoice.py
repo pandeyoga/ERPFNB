@@ -178,8 +178,14 @@ def _invoice_date(value) -> str:
 
 
 async def create_invoice(payload: dict, *, user_id: str, user: Optional[dict] = None) -> dict:
+    """Buat invoice AR (draft), atau langsung terbit bila `auto_post` (jurnal + Faktur Pajak + status `sent`).
+
+    L-52 / E-71 / B-15 (audit data 2026-12-12): dulu `auto_post` menyimpan draft + memakai nomor lalu posting gagal
+    (mis. periode terkunci) → 409 padahal draft & nomor tertinggal; klien mengulang → draft yatim menumpuk. Kini
+    "gagal terbit = tidak ada invoice": periode & pemetaan akun dicek SEBELUM nomor diambil, lalu nomor → invoice →
+    jurnal → faktur → status ditulis dalam SATU transaksi (`core/tx.py`; nomor ikut batal). Fallback standalone: draft
+    yang gagal terbit (belum berjurnal) dihapus kembali (nomor seri tetap terpakai — butuh replica set)."""
     from core.exceptions import ValidationError
-    db = get_db()
     if not payload.get("lines"):
         raise ValidationError("Minimal 1 line item diperlukan")
     if payload.get("auto_post"):
@@ -188,8 +194,29 @@ async def create_invoice(payload: dict, *, user_id: str, user: Optional[dict] = 
         await _sod_issue({"created_by": user_id}, user_id=user_id, user=user)   # dicatat oleh mark_sent
     invoice_date = _invoice_date(payload.get("invoice_date") or _biz_today())
     period = invoice_date[:7]
+    auto_post = bool(payload.get("auto_post"))
 
     lines, subtotal, tax_amount, ppn_terms = await _price_lines(payload.get("lines", []), invoice_date)
+    if auto_post:   # prasyarat posting dicek sebelum nomor diambil (sama dengan GR: periode → 400 PERIOD_LOCKED)
+        from services._ar.journal import resolve_ar_accounts
+        from services._period import assert_period_unlocked
+        await assert_period_unlocked(period, action="terbitkan AR Invoice")
+        await resolve_ar_accounts()
+    if not auto_post:
+        return await _insert_invoice(payload, invoice_date, period, lines, subtotal, tax_amount, ppn_terms,
+                                     user_id=user_id, user=user)
+
+    from core.tx import run_in_transaction
+    return await run_in_transaction(_insert_invoice, payload, invoice_date, period, lines, subtotal, tax_amount,
+                                    ppn_terms, user_id=user_id, user=user)
+
+
+async def _insert_invoice(payload: dict, invoice_date: str, period: str, lines: list, subtotal: float,
+                          tax_amount: float, ppn_terms: Optional[dict], *, user_id: str,
+                          user: Optional[dict] = None) -> dict:
+    """Nomor → dokumen invoice → (auto_post) terbit. Dijalankan di dalam transaksi untuk `auto_post` (bisa diulang)."""
+    from core.tx import tx_active
+    db = get_db()
     total = subtotal + tax_amount
     invoice_no, invoice_no_norm = await _invoice_no_for(payload)   # setelah validasi baris: galat tidak memakan nomor
 
@@ -240,7 +267,12 @@ async def create_invoice(payload: dict, *, user_id: str, user: Optional[dict] = 
     if payload.get("auto_post"):
         # FIN-05: posting = issuing. Mark the invoice sent so it can no longer be edited behind
         # the GL (edits after auto_post never reached the ledger: JE 112k vs invoice 1.12M).
-        return await mark_sent(doc["id"], user_id=user_id, user=user)
+        try:
+            return await mark_sent(doc["id"], user_id=user_id, user=user)
+        except BaseException:
+            if not tx_active():   # fallback standalone (L-52): draft yang gagal terbit & belum berjurnal dihapus lagi
+                await db.ar_invoices.delete_one({"id": doc["id"], "status": "draft", "je_id": None})
+            raise
     return serialize(doc)
 
 
