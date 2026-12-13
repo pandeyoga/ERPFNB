@@ -1,4 +1,4 @@
-"""Gerbang ratchet audit data (T2): metrik statis G1..G15 tidak boleh NAIK dibanding backend/tests/audit_gates_baseline.json.
+"""Gerbang ratchet audit data (T2): metrik statis G1..G18 tidak boleh NAIK dibanding backend/tests/audit_gates_baseline.json.
 
 Skrip: scripts/audit_data/gates.py (`--list G1` untuk daftar situs, `--update-baseline` setelah angka TURUN).
 Offline, deterministik, beberapa detik. Detektor G5–G15 diuji terpisah di tests/test_p1_gates_g5_g15.py.
@@ -21,7 +21,7 @@ def gates():
     return mod
 
 
-_SEMUA = [f"G{i}" for i in range(1, 16)]
+_SEMUA = [f"G{i}" for i in range(1, 19)]
 _DURASI: dict = {}
 
 
@@ -35,7 +35,7 @@ def hasil(gates):
 
 def test_daftar_gerbang_lengkap(gates):
     assert list(gates.GATES) == _SEMUA
-    assert set(gates.load_baseline()) == set(_SEMUA), "baseline harus memuat G1..G15 (jalankan --update-baseline)"
+    assert set(gates.load_baseline()) == set(_SEMUA), "baseline harus memuat G1..G18 (jalankan --update-baseline)"
 
 
 def test_gerbang_cepat(hasil):

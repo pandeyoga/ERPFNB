@@ -696,6 +696,24 @@ async def ensure_indexes() -> None:
     # S-18 / E-70: tiap update Telegram diproses sekali (retry webhook)
     await _unique_or_warn(db.telegram_webhook_updates, [("update_id", 1)], "tg_update_id_unique")
 
+    # G5 (P3 / L-36, R1-07): kunci bisnis unik koleksi legal hold — tiap kunci SELALU ditulis produsennya (lihat
+    # tests/test_p3_gate_debt.py); kembar lama → INDEX_FAILURES (health degraded), tidak fatal. Koleksi tanpa kunci bisnis
+    # alami: pengecualian beralasan G5_TANPA_KUNCI_BISNIS di scripts/audit_data/gates.py.
+    # Saldo biaya per (toko, item) — _inventory/valuation._ensure_balance (id = "toko:item", upsert $setOnInsert)
+    await _unique_or_warn(db.inventory_cost_balances, [("outlet_id", 1), ("item_id", 1)], "icb_outlet_item_unique")
+    # Saldo kas kecil satu dokumen per toko — outlet_service._ensure_pc_balance (_id = "pcb:toko")
+    await _unique_or_warn(db.petty_cash_balances, [("outlet_id", 1)], "pcb_outlet_unique")
+    # Satu bukti potong PPh resmi per dokumen sumber (payment) — tax_service.record/finalize_withholding; catatan sementara
+    # (`deleted_at` terisi, provisional) tidak ikut
+    await _unique_or_warn(db.withholding_transactions, [("source_type", 1), ("source_id", 1)], "wh_source_live_unique",
+                          {"source_id": {"$type": "string"}, "deleted_at": None})
+    # Buku pembantu = cermin satu jurnal: satu peristiwa aset / satu penerimaan AR per JE (fixed_asset_service, _ar/receipt)
+    await _unique_or_warn(db.asset_events, [("je_id", 1)], "asset_event_je_unique", {"je_id": {"$type": "string"}})
+    await _unique_or_warn(db.ar_receipts, [("je_id", 1)], "ar_receipt_je_unique", {"je_id": {"$type": "string"}})
+    # Kode aset (tag register aset) unik di antara aset hidup — fixed_asset_service.create_asset
+    await _unique_or_warn(db.fixed_assets, [("asset_code", 1)], "fa_asset_code_unique",
+                          {"asset_code": {"$type": "string"}, "deleted_at": None})
+
     # Field umur kebijakan retensi (core.collections.RETENTION) — job harian data_retention memfilter field ini
     await _ensure_retention_indexes(db)
     # Terakhir: index unik id & doc_no (melewati koleksi yang sudah punya index pada field itu)

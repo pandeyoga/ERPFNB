@@ -131,6 +131,85 @@ def test_g6_variabel_loop_dan_alias(gates_mod, repo):
     assert sorted(x.split()[1].split(".")[0] for x in out) == ["invoices", "orders"], out
 
 
+def test_g6_peta_konstanta_terselesaikan_dan_delegasi(gates_mod, repo, monkeypatch):
+    """P3 (U2): nama koleksi dari peta konstanta (impor/lokal), fungsi modul, atau atribut dataclass terselesaikan statis
+    lalu diperiksa pemilik / STATUS_DELEGATES. Tetap dinamis bila ada bagian tak literal (fail-closed)."""
+    _w(repo, "backend/services/maps.py", '''
+        ENTITY = {"inv": "invoices", "ord": "orders"}
+    ''')
+    _w(repo, "backend/services/engine.py", '''
+        from dataclasses import dataclass
+        from services.maps import ENTITY
+
+        LOCAL = {"a": "orders"}
+
+
+        def _coll_for(t):
+            col = ENTITY.get(t)
+            return col
+
+
+        @dataclass(frozen=True)
+        class Spec:
+            coll: str
+            via: str
+
+
+        SPECS = (Spec("invoices", "posting"), Spec(coll="orders", via="paying"))
+
+
+        async def decide(t, i):
+            await claim_transition(_coll_for(t), i, "submitted", "approved")      # fungsi → peta impor
+
+
+        async def cms(t, i):
+            await claim_transition(ENTITY[t], i, "draft", "published")             # subscript peta impor
+
+
+        async def sweep(spec: Spec, i):
+            await claim_transition(spec.coll, i, spec.via, "posted")                # atribut dataclass
+
+
+        async def local(t, i):
+            c = LOCAL.get(t)
+            await claim_transition(c, i, "x", "y")                                  # variabel lokal dari .get
+
+
+        async def free(name, i):
+            await claim_transition(name, i, "x", "y")                               # parameter bebas: dinamis
+    ''')
+    out = gates_mod.g6()
+    dyn = [x for x in out if "<dinamis>" in x]
+    assert len(dyn) == 1, out
+    resolved = sorted({x.split()[1].split(".")[0] for x in out if "<dinamis>" not in x})
+    assert resolved == ["invoices", "orders"], out                                 # bukan pemilik keduanya
+    assert sum("engine.py" in x for x in out) == 1 + 2 + 2 + 2 + 1, out   # dinamis + decide/cms/sweep (2) + local
+
+    # delegasi: hanya koleksi yang terdaftar untuk berkas itu; entri yang tidak dipakai = basi
+    reg_txt = (repo / "backend/core/collections.py").read_text()
+    _w(repo, "backend/core/collections.py", reg_txt + '''
+STATUS_DELEGATES = {"services/engine.py": ("invoices", "orders"), "services/maps.py": ("orders",)}
+''')
+    monkeypatch.setattr(gates_mod, "_CACHE", {})
+    out = gates_mod.g6()
+    assert [x for x in out if "<dinamis>" not in x and "basi" not in x] == [], out
+    assert any("delegasi basi" in x and "services/maps.py" in x for x in out), out
+    assert len([x for x in out if "<dinamis>" in x]) == 1
+
+
+def test_g6_peta_dengan_nilai_tak_literal_tetap_dinamis(gates_mod, repo):
+    _w(repo, "backend/services/other.py", '''
+        import os
+        MAP = {"a": "orders", "b": os.environ.get("X")}
+
+
+        async def f(t, i):
+            await claim_transition(MAP[t], i, "x", "y")
+    ''')
+    out = gates_mod.g6()
+    assert len(out) == 1 and "<dinamis>" in out[0], out
+
+
 # ── G7 ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 def test_g7_index_unik_parsial_dekoratif(gates_mod, repo):
     _w(repo, "backend/core/db.py", '''
