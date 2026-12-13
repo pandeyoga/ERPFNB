@@ -1365,7 +1365,7 @@ MODUL_INTI_UANG = (
     "backend/core/security.py", "backend/core/clock.py", "backend/core/collections.py", "backend/core/db.py",
     "backend/services/_inventory/valuation.py", "backend/services/tax_profile_service.py",
     "backend/services/tax_rules_id.py", "backend/services/_pph21/*.py", "backend/services/backup_service.py",
-    "backend/scripts/restore_drill.py", "backend/core/money.py",
+    "backend/scripts/restore_drill.py", "backend/core/money.py", "backend/services/_money/*.py",
 )
 ADR_DIR = ("docs", "adr")
 ADR_MAKS_BARIS = 60
@@ -1456,7 +1456,7 @@ PR_UANG_PATHS = (
     "backend/services/efaktur_service.py", "backend/services/ebupot_service.py", "backend/services/outlet_service.py",
     "backend/services/recurring_journal_service.py", "backend/services/journal_service.py",
     "backend/core/tx.py", "backend/core/claims.py", "backend/core/idempotency.py", "backend/core/outbox.py",
-    "backend/core/money.py",
+    "backend/core/money.py", "backend/services/_money/",
     "backend/routers/payments.py", "backend/routers/payment_runs.py", "backend/routers/payment_requests.py",
     "backend/routers/cash_bank.py", "backend/routers/ar.py", "backend/routers/finance.py", "backend/routers/tax.py",
     "backend/routers/credit_notes.py", "backend/routers/fixed_asset.py",
