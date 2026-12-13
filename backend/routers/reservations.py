@@ -260,7 +260,8 @@ async def update_deposit(
     """Ubah DP ke status tujuan lewat transisi berjurnal (P1-5 / L-18): pending (minta, nominal > 0) · paid (terima:
     Dr kas/bank, Cr uang muka pelanggan) · applied (dipakai di tagihan) · refunded (kembalikan) · forfeited (hangus,
     reservasi no-show/batal) · none. Field opsional: deposit_amount, dp_payment_method, payment_method_id,
-    bank_account_id, dp_reference, dp_deadline, reason, sales_date."""
+    bank_account_id, dp_reference, dp_deadline, reason, sales_date, refund_amount (P4: nominal dikembalikan saat
+    refunded; kosong = DP penuh; kurang dari DP hanya untuk reservasi batal/no-show → sisanya biaya pembatalan)."""
     await _scoped_reservation(reservation_id, user)
     payload = body.to_payload()
     deposit_status = payload.get("deposit_status")
@@ -280,9 +281,11 @@ async def update_deposit(
             bank_account_id=payload.get("bank_account_id"),
             reason=payload.get("reason"),
             sales_date=payload.get("sales_date"),
+            refund_amount=payload.get("refund_amount"),
         )
-    except ValidationError as e:
-        raise AuroraException(str(e), code="VALIDATION_ERROR", field=getattr(e, "field", None) or "deposit_status")
+    except ValidationError as e:   # P4: kode status dipertahankan (refund_amount tidak valid → 422)
+        raise AuroraException(str(e), code="VALIDATION_ERROR", status_code=e.status_code,
+                              field=getattr(e, "field", None) or "deposit_status")
     if not result:
         raise AuroraException("Reservasi tidak ditemukan", code="NOT_FOUND", field="reservation_id")
     return ok_envelope(result)

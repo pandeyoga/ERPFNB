@@ -12,17 +12,31 @@ Siklus `deposit_status` (status antara *-ing = klaim atomik `core/claims`, terli
     paid ─▶ applied            DP dipakai membayar tagihan. Jurnalnya = Daily Sales hari itu: porsi DP dicatat dengan
                                metode bayar ber-tipe `deposit` ("DP Reservasi") yang mendebit Uang Muka Pelanggan
                                (`_journal/_common.resolve_receipt_target`). Aksi ini menandai buku pembantu (sekali pakai).
-    paid/refund_pending ─▶ refunded   Dr Uang Muka Pelanggan   Cr kas/bank
+    paid/refund_pending ─▶ refunded   penuh:    Dr Uang Muka Pelanggan (DP)   Cr kas/bank (DP)
+                                      sebagian (P4, hanya reservasi batal/no-show): SATU jurnal
+                                                Dr Uang Muka Pelanggan (DP tersimpan)
+                                                Cr kas/bank (nominal dikembalikan)
+                                                Cr Pendapatan lain (sisa = biaya pembatalan)
     paid/refund_pending ─▶ forfeited  Dr Uang Muka Pelanggan   Cr Pendapatan lain (hangus; reservasi no-show/batal)
     reservasi dibatalkan saat DP paid ─▶ refund_pending (menunggu pengembalian nyata atau keputusan hangus)
+
+Pengembalian sebagian (P4, keputusan pemilik 2026-12): hanya untuk reservasi berstatus batal/no-show
+(`FORFEIT_RES_STATUSES`) dengan DP `paid`/`refund_pending`; sisa DP yang tidak dikembalikan langsung menjadi Pendapatan
+lain (biaya pembatalan) di jurnal yang sama dan DP selesai (`refunded`). Reservasi aktif → hanya pengembalian penuh.
+Tanpa persetujuan tambahan (izin & alur sama dengan pengembalian penuh); nominal kembali & ditahan dicatat di dokumen
+(`dp_refund_amount`/`dp_retained_amount`, tulis-ganda sen) dan di audit log. DP lunas lama tanpa jurnal penerimaan
+(`legacy_no_journal`) hanya bisa dikembalikan penuh atau dinyatakan hangus. DP `refunded` lama (sebelum P4) tidak punya
+`dp_refund_amount` → pembaca memakai DP tersimpan sebagai nominal kembali (penuh) dan 0 sebagai porsi ditahan.
+Perlakuan pajak (PBJT) atas porsi ditahan = sama dengan DP hangus: PERLU VERIFIKASI KONSULTAN PAJAK
+(lihat `forfeit_deposit`; docs/tax/VERIFIKASI_PAJAK_2026-12.md butir 17) — ERP tidak menghitung PBJT atasnya.
 
 Jurnal + status akhir ditulis dalam SATU transaksi (`core/tx.run_in_transaction`); klaim di luar transaksi dan
 dikembalikan bila gagal. DP lunas data lama (sebelum perbaikan, tanpa jurnal penerimaan) dilepas tanpa jurnal agar
 akun kewajiban tidak minus (`legacy_no_journal`).
 
 P3/F6 (ADR-0012): nominal DP = integer sen (`deposit_amount_sen` + cermin rupiah lewat `money.dual`). Jurnal terima /
-kembalikan / hangus dibukukan dengan baris `dr_sen`/`cr_sen` = DP sen tersimpan PERSIS — pengembalian tidak pernah
-melebihi (atau kurang dari) DP; tidak ada pengembalian sebagian (keputusan bisnis terpisah bila dibutuhkan).
+kembalikan / hangus dibukukan dengan baris `dr_sen`/`cr_sen` dari DP sen tersimpan PERSIS — pengembalian tidak pernah
+melebihi DP; pengembalian sebagian (P4) memecah DP persis dalam sen: kembali + ditahan = DP tersimpan.
 """
 from __future__ import annotations
 
@@ -32,7 +46,7 @@ from typing import Optional
 from core.claims import claim_transition, release_claim
 from core.db import get_db
 from core.exceptions import ConflictError, NotFoundError, ValidationError
-from core.money import HALF_UP, MoneyError, dual, read_cents, to_cents
+from core.money import HALF_UP, MoneyError, dual, from_cents, read_cents, to_cents
 from core.tx import run_in_transaction
 from models.reservation import DP_PAYMENT_METHODS
 from services._reservation._common import _now
@@ -113,12 +127,18 @@ async def _cash_account(doc: dict, *, method: Optional[str], payment_method_id: 
 
 
 async def _post(doc: dict, *, source_type: str, entry_date: str, description: str, dr: str, cr: str,
-                amount_sen: int, user_id: str) -> dict:
+                amount_sen: int, user_id: str, extra_cr: tuple = ()) -> dict:
+    """Satu jurnal DP: Dr `dr` = `amount_sen`; Cr `cr` = `amount_sen` − Σ `extra_cr`, plus baris kredit tambahan
+    `extra_cr` = ((akun, sen, memo), …) — P4: porsi DP ditahan (biaya pembatalan). Seimbang persis dalam sen."""
     from services._journal._common import _post_journal
+    rest = amount_sen - sum(c for _a, c, _m in extra_cr)
+    if rest < 0 or any(c <= 0 for _a, c, _m in extra_cr):
+        raise ValidationError("Rincian jurnal DP tidak valid")
     je = await _post_journal(
         entry_date=entry_date, description=description, source_type=source_type, source_id=doc["id"],
         lines=[{"coa_id": dr, "dr_sen": amount_sen, "memo": description},
-               {"coa_id": cr, "cr_sen": amount_sen, "memo": description}],
+               {"coa_id": cr, "cr_sen": rest, "memo": description},
+               *({"coa_id": a, "cr_sen": c, "memo": m} for a, c, m in extra_cr)],
         user_id=user_id, dim_outlet=doc.get("outlet_id"), dim_brand=doc.get("brand_id"))
     if not je or not je.get("id"):
         raise ValidationError("Jurnal DP tidak terbentuk")
@@ -233,10 +253,59 @@ async def apply_deposit(reservation_id: str, *, user_id: str, sales_date: Option
                              message="DP tidak berstatus lunas / reservasi belum dikonfirmasi — tidak bisa dipakai")
 
 
+def _rp(cents: int) -> str:
+    """Rp 1.234.567,89 (pesan galat)."""
+    return "Rp " + f"{from_cents(cents):,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
+
+
+def parse_refund_sen(amount) -> int:
+    """Nominal dikembalikan dari klien (rupiah) → sen SEKALI (HALF_UP, = `parse_amount_sen`); ≤ 0 / bukan angka → 422."""
+    try:
+        return parse_amount_sen(amount, "refund_amount")
+    except ValidationError:
+        raise ValidationError("Nominal dikembalikan harus angka lebih dari 0", field="refund_amount",
+                              status_code=422) from None
+
+
+def refund_split(doc: dict, amount=None) -> tuple[int, int]:
+    """(nominal dikembalikan, nominal ditahan) dalam sen untuk pengembalian DP `doc` — P4.
+
+    `amount` = nominal dari klien (rupiah → sen SEKALI, HALF_UP seperti `parse_amount_sen`); None atau = DP tersimpan →
+    penuh (ditahan 0). 0 < amount < DP → sebagian: hanya reservasi batal/no-show dengan DP berjurnal. amount ≤ 0, > DP,
+    reservasi aktif, DP lama tanpa jurnal penerimaan → `ValidationError` 422 (field `refund_amount`)."""
+    legacy = not doc.get("dp_journal_entry_id")
+    if legacy:                       # DP lama tanpa jurnal: nominal hanya catatan, boleh kosong (L-18: dulu boleh < 0)
+        try:
+            held = max(read_cents(doc, "deposit_amount") or 0, 0)
+        except MoneyError:
+            raise ValidationError("Nominal DP harus berupa angka", field="deposit_amount") from None
+    else:
+        held = held_sen(doc)
+    if amount is None:
+        return held, 0
+    refund = parse_refund_sen(amount)
+    if refund > held:
+        raise ValidationError(f"Nominal dikembalikan ({_rp(refund)}) melebihi DP tersimpan ({_rp(held)})",
+                              field="refund_amount", status_code=422)
+    if refund == held:
+        return held, 0
+    if legacy:
+        raise ValidationError("DP lama tanpa jurnal penerimaan hanya bisa dikembalikan penuh atau dinyatakan hangus",
+                              field="refund_amount", status_code=422)
+    if doc.get("status") not in FORFEIT_RES_STATUSES:
+        raise ValidationError("Pengembalian sebagian hanya untuk reservasi batal/no-show — reservasi aktif "
+                              f"dikembalikan penuh ({_rp(held)})", field="refund_amount", status_code=422)
+    return refund, held - refund
+
+
 async def refund_deposit(reservation_id: str, *, user_id: str, method: Optional[str] = None,
                          bank_account_id: Optional[str] = None, reference: Optional[str] = None,
-                         refund_date: Optional[str] = None, reason: Optional[str] = None) -> dict:
-    """paid/refund_pending → refunded. Jurnal: Dr Uang Muka Pelanggan, Cr kas/bank (uang benar-benar keluar)."""
+                         refund_date: Optional[str] = None, reason: Optional[str] = None, amount=None) -> dict:
+    """paid/refund_pending → refunded. Penuh: Dr Uang Muka Pelanggan, Cr kas/bank (uang benar-benar keluar).
+
+    P4 — `amount` < DP (hanya reservasi batal/no-show, `refund_split`): SATU jurnal Dr Uang Muka Pelanggan = DP
+    tersimpan, Cr kas/bank = nominal dikembalikan, Cr Pendapatan lain = sisa (biaya pembatalan); DP selesai. Pajak
+    (PBJT) atas porsi ditahan: perlu verifikasi konsultan pajak (sama dengan DP hangus, `forfeit_deposit`)."""
     from core.clock import today_str
     from services import gl_mapping
     doc = await _load(reservation_id)
@@ -244,21 +313,30 @@ async def refund_deposit(reservation_id: str, *, user_id: str, method: Optional[
         raise ValidationError(f"Metode pengembalian tidak dikenal: {method}", field="dp_payment_method")
     date = (refund_date or today_str())[:10]
     legacy = not doc.get("dp_journal_entry_id")
+    refund, retained = refund_split(doc, amount)
     effect = None
     if not legacy:
-        amt = held_sen(doc)          # pengembalian = DP tersimpan, sen persis (tidak lebih, tidak kurang)
+        held = refund + retained     # = DP tersimpan, sen persis (tidak lebih, tidak kurang)
         cr = await _cash_account(doc, method=method or doc.get("dp_payment_method"), payment_method_id=None,
                                  bank_account_id=bank_account_id, outgoing=True)
         dr = await gl_mapping.resolve("customer_deposit")
+        name = doc.get("customer_name") or ""
+        extra = ()
+        if retained:
+            fee = f"Biaya pembatalan reservasi {name} {doc.get('reservation_date') or ''}".strip()
+            extra = ((await gl_mapping.resolve("revenue_other"), retained, fee),)
 
         async def effect() -> tuple[str, str]:
-            je = await _post(doc, source_type="reservation_deposit_refund", entry_date=date, amount_sen=amt,
-                             user_id=user_id, dr=dr, cr=cr,
-                             description=f"Pengembalian DP reservasi {doc.get('customer_name') or ''}".strip())
+            je = await _post(doc, source_type="reservation_deposit_refund", entry_date=date, amount_sen=held,
+                             user_id=user_id, dr=dr, cr=cr, extra_cr=extra,
+                             description=(f"Pengembalian sebagian DP reservasi {name}" if retained
+                                          else f"Pengembalian DP reservasi {name}").strip())
             return "dp_refund_journal_entry_id", je["id"]
 
     return await _transition(doc, HELD, "refunding", "refunded", user_id=user_id, effect=effect,
+                             res_statuses=FORFEIT_RES_STATUSES if retained else None,
                              set_fields={"dp_refunded_at": _now(), "dp_refunded_by": user_id, "dp_refund_date": date,
+                                         **dual("dp_refund_amount", refund), **dual("dp_retained_amount", retained),
                                          **({"dp_refund_reference": reference} if reference else {}),
                                          **({"dp_refund_reason": reason} if reason else {}),
                                          **({"legacy_no_journal": True} if legacy else {})},
