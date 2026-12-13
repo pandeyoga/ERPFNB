@@ -1,10 +1,12 @@
 """/api/finance/bank-recon router."""
 from typing import Optional
 
-from fastapi import APIRouter, Body, Depends, File, Form, UploadFile
+from fastapi import APIRouter, Depends, File, Form, UploadFile
 
 from core.exceptions import ok_envelope, ValidationError
 from core.security import group_scope_dep, require_perm
+from models.cash_in import ReconExceptionIn, ReconMatchIn, ReconRuleIn  # P3 / G9
+from models.money_in import ApplyRulesIn, ReconBulkAcceptIn
 from services import bank_recon_service
 
 # P1-16: sesi rekonsiliasi & kandidat cocok mencakup rekening/jurnal semua toko → hanya pengguna tingkat Group
@@ -61,13 +63,13 @@ async def row_candidates(
 
 @router.post("/sessions/{session_id}/rows/{row_id}/match")
 async def manual_match(
-    session_id: str, row_id: str, payload: dict = Body(...),
+    session_id: str, row_id: str, body: ReconMatchIn,
     user: dict = Depends(require_perm("finance.bank_reconciliation")),
 ):
     return ok_envelope(await bank_recon_service.set_manual_match(
         session_id, row_id,
-        target_type=payload.get("target_type", ""),
-        target_id=payload.get("target_id", ""),
+        target_type=body.target_type,
+        target_id=body.target_id,
         user=user,
     ))
 
@@ -123,22 +125,22 @@ async def session_summary(
 async def mark_exception(
     session_id: str,
     row_id: str,
-    payload: dict,
+    body: ReconExceptionIn,
     user: dict = Depends(require_perm("finance.bank_reconciliation")),
 ):
     """Mark a row as exceptional (unreconcilable)."""
-    note = payload.get("note", "")
+    note = body.note or ""
     return ok_envelope(await bank_recon_service.mark_exception(session_id, row_id, note, user=user))
 
 
 @router.post("/sessions/{session_id}/bulk-auto-accept")
 async def bulk_auto_accept(
     session_id: str,
-    payload: dict,
+    body: Optional[ReconBulkAcceptIn] = None,
     user: dict = Depends(require_perm("finance.bank_reconciliation")),
 ):
     """Bulk-accept all rows whose best match meets min_score threshold."""
-    min_score = float(payload.get("min_score", 0.75))
+    min_score = body.min_score if body and body.min_score is not None else 0.75
     result = await bank_recon_service.bulk_auto_accept(session_id, min_score, user=user)
     return ok_envelope(result)
 
@@ -173,11 +175,11 @@ async def list_rules(user: dict = Depends(_RECON)):
 
 
 @router.post("/rules")
-async def create_rule(payload: dict = Body(...), user: dict = Depends(_RECON)):
+async def create_rule(body: ReconRuleIn, user: dict = Depends(_RECON)):
     """Tambah aturan: name, keywords ("biaya adm|adm bank"), direction out|in|any, coa_id, opsional bank_account_id,
     min_amount, max_amount, memo, priority."""
     from services._bank_recon import rules
-    return ok_envelope(await rules.save_rule(payload, user=user))
+    return ok_envelope(await rules.save_rule(body.to_payload(), user=user))
 
 
 @router.post("/rules/defaults")
@@ -188,10 +190,10 @@ async def add_default_rules(user: dict = Depends(_RECON)):
 
 
 @router.patch("/rules/{rule_id}")
-async def update_rule(rule_id: str, payload: dict = Body(...), user: dict = Depends(_RECON)):
+async def update_rule(rule_id: str, body: ReconRuleIn, user: dict = Depends(_RECON)):
     """Ubah aturan (termasuk menonaktifkan: active=false)."""
     from services._bank_recon import rules
-    return ok_envelope(await rules.save_rule(payload, user=user, rule_id=rule_id))
+    return ok_envelope(await rules.save_rule(body.to_payload(), user=user, rule_id=rule_id))
 
 
 @router.delete("/rules/{rule_id}")
@@ -202,7 +204,7 @@ async def delete_rule(rule_id: str, user: dict = Depends(_RECON)):
 
 
 @router.post("/sessions/{session_id}/apply-rules")
-async def apply_rules(session_id: str, payload: dict = Body(default={}), user: dict = Depends(_RECON)):
+async def apply_rules(session_id: str, body: Optional[ApplyRulesIn] = None, user: dict = Depends(_RECON)):
     """Jalankan aturan pada baris yang belum cocok: buat jurnal & cocokkan. dry_run=true → pratinjau saja."""
     from services._bank_recon import rules
-    return ok_envelope(await rules.apply_rules(session_id, user=user, dry_run=bool((payload or {}).get("dry_run"))))
+    return ok_envelope(await rules.apply_rules(session_id, user=user, dry_run=bool(body and body.dry_run)))

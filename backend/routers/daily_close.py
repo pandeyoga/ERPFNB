@@ -1,10 +1,12 @@
 """/api/outlet/daily-close router."""
 from typing import Optional
 
-from fastapi import APIRouter, Body, Depends, Query
+from fastapi import APIRouter, Depends, Query
 
 from core.exceptions import ok_envelope
 from core.security import enforce_outlet_scope, load_scoped, require_perm, resolve_outlet_filter
+from models.cash_in import DailyCloseSubmitIn  # P3 / G9
+from models.money_in import ReasonIn
 from services import daily_close_service
 
 router = APIRouter(prefix="/api/outlet/daily-close", tags=["daily-close"])
@@ -44,14 +46,14 @@ async def list_records(
 
 @router.post("/submit")
 async def submit(
-    payload: dict = Body(...),
+    body: DailyCloseSubmitIn,
     user: dict = Depends(require_perm("outlet.daily_close.execute")),
 ):
     return ok_envelope(await daily_close_service.submit(
-        outlet_id=payload.get("outlet_id"),
-        date_str=payload.get("date") or payload.get("close_date"),
-        deposit_slip_attachment_id=payload.get("deposit_slip_attachment_id"),
-        notes=payload.get("notes"),
+        outlet_id=body.outlet_id,
+        date_str=body.date or body.close_date,
+        deposit_slip_attachment_id=body.deposit_slip_attachment_id,
+        notes=body.notes,
         user=user,
     ))
 
@@ -65,10 +67,10 @@ async def detail(record_id: str,
 
 
 @router.post("/{record_id}/reopen")
-async def reopen(record_id: str, payload: dict = Body(...),
+async def reopen(record_id: str, body: ReasonIn,
                  user: dict = Depends(require_perm("admin.system_settings.manage"))):
     # G3 (audit 2026-12-12): izin yang sama dengan cek di service, kini di gerbang route + lingkup toko (404 di luar)
     await load_scoped("daily_close_records", record_id, user, label="Daily close")
     return ok_envelope(await daily_close_service.reopen(
-        record_id, reason=payload.get("reason", ""), user=user,
+        record_id, reason=body.reason or "", user=user,
     ))

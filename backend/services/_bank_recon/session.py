@@ -238,6 +238,8 @@ async def unmatch_row(session_id: str, row_id: str, *, user: dict) -> dict:
     # P1-7 / L-43: baris dilepas DULU (optimistic lock) baru jurnal aturannya dibalik — lepas ganda/bersamaan tidak
     # membalik jurnal dua kali, dan sesi yang berubah (409) tidak meninggalkan baris "cocok" ke jurnal yang sudah dibalik.
     await save_rows(session)
+    if before.get("row_key"):   # P3: klaim baris fisik milik sesi pending ini (rekon AI) ikut dilepas
+        await release_rows(session_id, row_keys=[before["row_key"]])
     from services._bank_recon.rules import reverse_rule_journal
     await reverse_rule_journal(before, user=user, session_id=session_id)  # baris hasil aturan: jurnalnya dibalik
     return await get_session(session_id)

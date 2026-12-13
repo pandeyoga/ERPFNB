@@ -10,6 +10,10 @@ baris kembar di sesi kedua lalu "memakan" target lain bernominal sama, atau atur
 - Klaim `bank_recon_row_claims` (index unik `(bank_account_id, row_key)`) ditulis di transaksi commit sesi dan dihapus
   saat commit dibatalkan → satu baris fisik hanya terekonsiliasi di SATU sesi (409 `RECON_ROW_USED`), juga bila dua
   sesi tumpang tindih di-commit bersamaan.
+- P3 (sisa temuan P2-5): rekon AI mengklaim baris fisik SEBELUM memposting jurnal penyesuaian (`claim_for_apply`, sesi
+  masih pending) — dulu hanya query `in_use_elsewhere`, sehingga dua sesi tumpang tindih yang menerapkan usulan
+  bersamaan sama-sama lolos dan jurnalnya ganda. Klaim itu dipakai lagi saat commit sesi yang sama dan dilepas saat
+  barisnya dilepas (`unmatch_row`) atau jurnal/pencocokannya gagal.
 """
 from __future__ import annotations
 
@@ -71,8 +75,14 @@ async def claim_rows(session: dict, rows: list[dict], now: str) -> list[str]:
     → id klaim yang ditulis (untuk kompensasi tanpa transaksi)."""
     db = get_db()
     assign_row_keys(session.get("bank_account_id"), session.get("rows") or [])
+    # baris yang sudah diklaim SESI INI (rekon AI sebelum commit) tidak diklaim ulang — dibaca dulu, bukan
+    # menangkap DuplicateKeyError di dalam transaksi
+    own = {c["row_key"] async for c in db[COLL].find(
+        {"session_id": session["id"], "row_key": {"$in": [r["row_key"] for r in rows]}}, {"_id": 0, "row_key": 1})}
     written: list[str] = []
     for row in rows:
+        if row["row_key"] in own:
+            continue
         doc = {"id": str(uuid.uuid4()), "bank_account_id": session.get("bank_account_id"), "row_key": row["row_key"],
                "session_id": session["id"], "row_id": row["id"], "date": row.get("date"), "amount": row.get("amount"),
                "target_type": row.get("match_target_type"), "target_id": row.get("match_target_id"),
@@ -86,11 +96,34 @@ async def claim_rows(session: dict, rows: list[dict], now: str) -> list[str]:
     return written
 
 
-async def release_rows(session_id: str, ids: list[str] | None = None) -> int:
+async def release_rows(session_id: str, ids: list[str] | None = None, *, row_keys: list[str] | None = None) -> int:
     q: dict = {"session_id": session_id}
     if ids is not None:
         q["id"] = {"$in": ids}
+    if row_keys is not None:
+        q["row_key"] = {"$in": row_keys}
     return (await get_db()[COLL].delete_many(q)).deleted_count
+
+
+async def claim_for_apply(session: dict, row: dict, now: str) -> str | None:
+    """Klaim ATOMIK baris fisik untuk rekon AI sebelum jurnal penyesuaian diposting (P3, sisa temuan P2-5 / L-43).
+
+    → id klaim baru (pemanggil melepasnya bila posting/pencocokan gagal), None bila sesi ini sudah memegangnya.
+    Dipegang sesi lain (pending atau committed) → 409 `RECON_ROW_USED`; index unik menjamin satu pemenang."""
+    db = get_db()
+    assign_row_keys(session.get("bank_account_id"), session.get("rows") or [])
+    doc = {"id": str(uuid.uuid4()), "bank_account_id": session.get("bank_account_id"), "row_key": row["row_key"],
+           "session_id": session["id"], "row_id": row["id"], "date": row.get("date"), "amount": row.get("amount"),
+           "target_type": None, "target_id": None, "source": "ai_apply", "created_at": now}
+    try:
+        await db[COLL].insert_one(doc)   # di luar transaksi (rekon AI tidak berjalan dalam run_in_transaction)
+        return doc["id"]
+    except DuplicateKeyError:
+        cur = await db[COLL].find_one({"bank_account_id": doc["bank_account_id"], "row_key": doc["row_key"]},
+                                      {"_id": 0, "session_id": 1})
+        if cur and cur.get("session_id") == session["id"]:
+            return None
+        raise ConflictError(used_message(row), code="RECON_ROW_USED")
 
 
 async def in_use_elsewhere(session: dict, row: dict) -> str | None:

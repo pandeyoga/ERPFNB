@@ -10,6 +10,8 @@ import uuid
 from datetime import datetime, timezone, timedelta
 from typing import Optional
 
+from pymongo import ReturnDocument
+
 from core.db import get_db, serialize
 from core.money import cents_to_float
 from core.enums import ApStatus  # L-40 (E-64): AP jatuh tempo dihitung dari due_date, bukan status
@@ -178,22 +180,24 @@ async def update_balance(
     attachment_id: Optional[str] = None, recorded_at: Optional[str] = None,
 ) -> dict:
     db = get_db()
-    existing = await db.cash_accounts.find_one({"id": account_id, "deleted_at": None})
-    if not existing:
-        raise NotFoundError("Cash account tidak ditemukan")
     if balance < 0:
         raise ValidationError("Saldo tidak boleh negatif", field="balance")
-    prev = float(existing.get("current_balance", 0))
-    delta = balance - prev
-    await db.cash_accounts.update_one(
-        {"id": account_id},
+    # P3 (G12): saldo lama diambil ATOMIK dari dokumen sebelum $set (ReturnDocument.BEFORE). Dulu find_one → hitung
+    # delta → update_one: dua pembaruan bersamaan sama-sama membaca saldo lama yang sama → rantai delta snapshot putus.
+    existing = await db.cash_accounts.find_one_and_update(
+        {"id": account_id, "deleted_at": None},
         {"$set": {
             "current_balance": float(balance),
             "last_updated_at": _now(),
             "last_updated_by": user.get("id"),
             "updated_at": _now(),
         }},
+        return_document=ReturnDocument.BEFORE,
     )
+    if not existing:
+        raise NotFoundError("Cash account tidak ditemukan")
+    prev = float(existing.get("current_balance", 0))
+    delta = balance - prev
     snap = await _snapshot(
         account_id, balance, source=source, user=user,
         notes=notes, attachment_id=attachment_id, recorded_at=recorded_at,

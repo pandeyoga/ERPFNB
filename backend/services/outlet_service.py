@@ -104,9 +104,13 @@ async def _validate_draft_payload(payload: dict) -> None:
         if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
             raise ValidationError(f"{fld} harus berupa list objek", field=fld)
         for i, r in enumerate(rows):
-            _num(r.get("amount"), f"{fld}[{i}].amount")
+            # B-11: angka-teks dari form ("250000") disimpan sebagai ANGKA — dulu tersimpan teks & `$sum` mengabaikannya
+            for k in ("amount", "gross", "discount", "net"):
+                if r.get(k) is not None:
+                    r[k] = _num(r[k], f"{fld}[{i}].{k}")
     for fld in ("service_charge", "tax_amount"):
-        _num(payload.get(fld), fld)
+        if payload.get(fld) is not None:
+            payload[fld] = _num(payload[fld], fld)
     try:
         if int(payload.get("transaction_count") or 0) < 0:
             raise ValueError
