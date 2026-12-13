@@ -41,6 +41,22 @@ async def list_customers() -> list[dict]:
     return [serialize(i) for i in items]
 
 
+async def get_customer_detail(customer_id: str) -> Optional[dict]:
+    """Pelanggan + invoice yang masih terbuka (GET /api/ar/customers/{id}); None bila tidak ada (P3/G8: dulu query
+    langsung di router)."""
+    from core.enums import ArStatus
+    db = get_db()
+    cust = await db.ar_customers.find_one({"id": customer_id})
+    if not cust:
+        return None
+    invoices = await db.ar_invoices.find({
+        "customer_id": customer_id,
+        "status": {"$in": list(ArStatus.RECEIVABLE)},
+        "deleted_at": None,
+    }).sort("invoice_date", -1).to_list(100)
+    return {"customer": serialize(cust), "outstanding_invoices": [serialize(i) for i in invoices]}
+
+
 async def update_customer(customer_id: str, payload: dict, *, user_id: str) -> Optional[dict]:
     db = get_db()
     allowed = ["name", "channel", "npwp", "address", "contact_person", "phone", "email", "credit_terms_days", "notes",

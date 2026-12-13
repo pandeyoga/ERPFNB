@@ -21,7 +21,12 @@ from core.db import get_db
 from core.enums import ArStatus  # L-40 (E-64): AR batal = cancelled (bukan void)
 from core.clock import today_local
 from core.exceptions import ConflictError, ValidationError
+from core.money import HALF_UP, cents_to_float, dual, to_cents
 from core.tx import run_in_transaction, tx_active
+from models.ar import ZERO_SEN as AR_ZERO_SEN
+from services._money.spec import mark
+
+_AP_ZERO = ("ppn_amount", "dpp_amount", "debit_note_amount", "refunded_amount")   # zero_default `ap_ledgers` (F2)
 from pymongo.errors import BulkWriteError, DuplicateKeyError
 from utils.invoice_no import AP_ACTIVE_STATUSES, normalize_invoice_no
 
@@ -566,7 +571,8 @@ async def _commit_opening_party(b: dict, rows: list[dict], user: dict) -> dict:
             continue
         inv_date = r.get("date") or d
         due = r.get("due_date") or inv_date
-        amt = round(float(r["amount"]), 2)
+        amt_sen = to_cents(r["amount"], rounding=HALF_UP)   # P3/F2 (ADR-0012): saldo awal ditulis ganda (sen + cermin)
+        amt = cents_to_float(amt_sen)
         ik = party_import_key(r["party_id"], r.get("invoice_no"), inv_date, amt)
         if ik in seen:  # baris kembar lintas potongan pratinjau — tidak disisipkan dua kali (L-10)
             continue
@@ -575,8 +581,8 @@ async def _commit_opening_party(b: dict, rows: list[dict], user: dict) -> dict:
             doc = {"id": str(uuid.uuid4()), "vendor_id": r["party_id"], "gr_id": None, "outlet_id": r.get("outlet_id"),
                    "invoice_no": r.get("invoice_no"), **({"invoice_no_norm": normalize_invoice_no(r.get("invoice_no"))}
                                                           if normalize_invoice_no(r.get("invoice_no")) else {}),
-                   "invoice_date": inv_date, "period": inv_date[:7], "due_date": due, "amount": amt,
-                   "balance": amt, "currency": "IDR", "status": "open", "payments": [], "description": "Saldo awal (impor)",
+                   "invoice_date": inv_date, "period": inv_date[:7], "due_date": due, **dual("amount", amt_sen),
+                   **dual("balance", amt_sen), **{f"{f}_sen": 0 for f in _AP_ZERO}, **mark("ap_ledgers"), "currency": "IDR", "status": "open", "payments": [], "description": "Saldo awal (impor)",
                    "opening": True, "import_batch_id": b["id"], "import_key": ik, "posted_at": _now(), "created_at": _now(),
                    "updated_at": _now(), "deleted_at": None, "created_by": user["id"]}
         else:
@@ -584,8 +590,11 @@ async def _commit_opening_party(b: dict, rows: list[dict], user: dict) -> dict:
             doc = {"id": str(uuid.uuid4()), "invoice_no": inv_no, "invoice_no_norm": normalize_invoice_no(inv_no),  # L-36
                    "customer_id": r["party_id"],
                    "customer_name": r.get("party_name"), "channel": "b2b", "invoice_date": inv_date, "due_date": due, "period": inv_date[:7],
-                   "lines": [{"description": "Saldo awal piutang", "qty": 1, "unit_price": amt, "discount": 0, "dpp": amt, "ppn_rate": 0, "ppn": 0}],
-                   "subtotal": amt, "tax_amount": 0, "total_amount": amt, "paid_amount": 0.0, "outstanding": amt, "status": "sent",
+                   "lines": [{"description": "Saldo awal piutang", "qty": 1, "unit_price": amt, **dual("discount", 0),
+                              **dual("dpp", amt_sen), "ppn_rate": 0, **dual("ppn", 0)}],
+                   **dual("subtotal", amt_sen), **dual("tax_amount", 0), **dual("total_amount", amt_sen),
+                   **dual("paid_amount", 0), **dual("outstanding", amt_sen), **AR_ZERO_SEN, **mark("ar_invoices"),
+                   "status": "sent",
                    "outlet_id": r.get("outlet_id"), "opening": True, "import_batch_id": b["id"], "import_key": ik, "receipts": [],
                    "created_at": _now(), "updated_at": _now(), "deleted_at": None, "created_by": user["id"]}
         docs.append(doc)
@@ -734,7 +743,7 @@ async def _rollback_blockers(b: dict, created: dict) -> list[str]:
     ar_ids = created.get("ar_invoices") or []
     if ar_ids:
         n = await db.ar_invoices.count_documents({"id": {"$in": ar_ids}, "deleted_at": None,
-                                                  "$or": [{"paid_amount": {"$gt": 0}}, {"receipts.0": {"$exists": True}},
+                                                  "$or": [{"paid_amount_sen": {"$gt": 0}}, {"receipts.0": {"$exists": True}},
                                                           {"status": {"$in": [ArStatus.PAID, ArStatus.PARTIAL,
                                                                               ArStatus.WRITTEN_OFF, ArStatus.CANCELLED]}}]})
         if n:

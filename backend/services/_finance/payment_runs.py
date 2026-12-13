@@ -24,9 +24,11 @@ from core.claims import claim_transition
 from core.db import get_db, serialize
 from core.enums import PayStatus, is_legacy_weekly
 from core.exceptions import ConflictError, NotFoundError, ValidationError
+from core.money import cents_to_float, dual, read_cents, sum_cents
 from core.tx import run_in_transaction, tx_active
 from core import outbox
 from services import gl_mapping, journal_service
+from services._money.spec import mark
 from utils.number_series import next_doc_no
 
 _LEGACY_MSG = "Payment Request mingguan lama (hanya-baca) — bukan Payment; buat Payment baru di Keuangan › Payments"
@@ -93,8 +95,8 @@ async def kpi() -> dict:
     posted_docs = await db.payment_runs.find({
         **base_q, "status": "posted",
         "payment_date": {"$gte": start, "$lte": cap},
-    }, {"total_amount": 1}).to_list(None)
-    posted_amount = sum(float(d.get("total_amount", 0) or 0) for d in posted_docs)
+    }, {"total_amount": 1, "total_amount_sen": 1}).to_list(None)
+    posted_amount = cents_to_float(sum_cents(read_cents(d, "total_amount") for d in posted_docs))
     posted_count = len(posted_docs)
 
     return {
@@ -159,9 +161,8 @@ async def create_payment_run(payload: dict, *, user: dict) -> dict:
     if errors:
         raise ValidationError("Validasi payment gagal: " + "; ".join(errors))
 
-    total_amount = sum(float(p.get("amount", 0) or 0) for p in pays)
-    wht_total = sum(float(p.get("wh_amount", 0) or 0) for p in pays if _has_wht(p))
-    net_amount = round(total_amount - wht_total, 2)
+    total_sen, net_sen = _run_totals(pays)
+    total_amount = cents_to_float(total_sen)
     doc_no = await next_doc_no("PRN")
 
     doc = {
@@ -171,8 +172,10 @@ async def create_payment_run(payload: dict, *, user: dict) -> dict:
         "payment_date": payment_date,
         "bank_account_id": bank_account_id,
         "pay_ids": list(pay_ids),
-        "total_amount": round(total_amount, 2),
-        "net_amount": net_amount,
+        **dual("total_amount", total_sen),
+        **dual("net_amount", net_sen),
+        "total_wht_sen": 0,   # F2: zero_default (cermin `total_wht` muncul saat posting)
+        **mark("payment_runs"),
         "notes": (payload.get("notes") or "").strip() or None,
         "je_id": None,
         "je_ids": [],
@@ -232,10 +235,9 @@ async def update_payment_run(run_id: str, payload: dict, *, user: dict) -> dict:
         if errors:
             raise ValidationError("Validasi: " + "; ".join(errors))
         upd["pay_ids"] = list(pay_ids)
-        upd["total_amount"] = round(sum(float(p.get("amount", 0) or 0) for p in pays), 2)
         # L-30 / A1-02: net dihitung ulang bersama total (dulu tetap nilai lama → pratinjau run ≠ jurnal)
-        upd["net_amount"] = round(upd["total_amount"] - sum(float(p.get("wh_amount", 0) or 0)
-                                                            for p in pays if _has_wht(p)), 2)
+        total_sen, net_sen = _run_totals(pays)
+        upd.update({**dual("total_amount", total_sen), **dual("net_amount", net_sen)})
 
     if "bank_account_id" in payload:
         ba = await db.bank_accounts.find_one({"id": payload["bank_account_id"], "deleted_at": None})
@@ -396,11 +398,11 @@ async def _execute_claimed_run(db, run_id: str, doc: dict, ba: dict, cr_coa_id: 
         for pid in pay_ids:
             p = pay_map[pid]
             if p.get("gr_id"):
-                await apply_gr_payment(db, gr_id=p["gr_id"], amount=float(p.get("amount", 0) or 0),
+                await apply_gr_payment(db, gr_id=p["gr_id"], amount=cents_to_float(read_cents(p, "amount")),
                                        payment_ref=doc["doc_no"], payment_id=pid, payment_date=payment_date)
                 applied.append(p)
             elif p.get("ap_ledger_id"):  # L-11: hutang saldo awal / tanpa GR
-                await apply_ap_payment(db, ap_ledger_id=p["ap_ledger_id"], amount=float(p.get("amount", 0) or 0),
+                await apply_ap_payment(db, ap_ledger_id=p["ap_ledger_id"], amount=cents_to_float(read_cents(p, "amount")),
                                        payment_ref=doc["doc_no"], payment_id=pid, payment_date=payment_date)
                 applied.append(p)
         await _post_run_jes(db, run_id, doc, ba, cr_coa_id, pays, pay_map, pay_ids, payment_date, user=user)
@@ -409,12 +411,18 @@ async def _execute_claimed_run(db, run_id: str, doc: dict, ba: dict, cr_coa_id: 
             raise  # transaksi dibatalkan utuh oleh run_in_transaction — kompensasi tidak perlu
         for p in applied:
             if p.get("gr_id"):
-                await revert_gr_payment(db, gr_id=p["gr_id"], amount=float(p.get("amount", 0) or 0),
+                await revert_gr_payment(db, gr_id=p["gr_id"], amount=cents_to_float(read_cents(p, "amount")),
                                         payment_id=p["id"])
             else:
-                await revert_ap_payment(db, ap_ledger_id=p["ap_ledger_id"], amount=float(p.get("amount", 0) or 0),
+                await revert_ap_payment(db, ap_ledger_id=p["ap_ledger_id"], amount=cents_to_float(read_cents(p, "amount")),
                                         payment_id=p["id"])
         raise
+
+
+def _run_totals(pays: list[dict]) -> tuple[int, int]:
+    """(total, neto) run dalam sen = Σ nominal Payment − Σ PPh dipotong (F2, ADR-0012)."""
+    total = sum_cents(read_cents(p, "amount") for p in pays)
+    return total, total - sum_cents(read_cents(p, "wh_amount") for p in pays if _has_wht(p))
 
 
 def _has_wht(p: dict) -> bool:
@@ -440,14 +448,14 @@ async def _post_run_jes(db, run_id: str, doc: dict, ba: dict, cr_coa_id: str, pa
             coa = await db.chart_of_accounts.find_one({"id": dr_coa_id})
             coa_cache[dr_coa_id] = coa or {}
         coa = coa_cache[dr_coa_id]
-        amount = round(float(p.get("amount", 0) or 0), 2)
+        amount = read_cents(p, "amount")
         desc_short = (p.get("description") or p.get("doc_no") or "")[:60]
         je_lines.append({
             "_pay_id": p["id"],  # internal tag for split logic
             "coa_id": dr_coa_id,
             "coa_code": coa.get("code"),
             "coa_name": coa.get("name"),
-            "dr": amount, "cr": 0.0,
+            "dr_sen": amount, "cr_sen": 0,
             "memo": f"{p['doc_no']}: {desc_short}",
             "dim_vendor": p["payee_id"] if p.get("payee_type") == "vendor" else None,
             "dim_employee": p["payee_id"] if p.get("payee_type") == "employee" else None,
@@ -504,12 +512,13 @@ async def _post_run_jes(db, run_id: str, doc: dict, ba: dict, cr_coa_id: str, pa
 
         # ── 1. Batch JE for non-WHT payments ──────────────────────────────────
         if non_wht_lines:
-            batch_total = round(sum(ln["dr"] for ln in non_wht_lines), 2)
+            batch_sen = sum_cents(ln["dr_sen"] for ln in non_wht_lines)
+            batch_total = cents_to_float(batch_sen)
             non_wht_lines.append({
                 "coa_id": cr_coa_id,
                 "coa_code": coa_cr.get("code"),
                 "coa_name": coa_cr.get("name"),
-                "dr": 0.0, "cr": batch_total,
+                "dr_sen": 0, "cr_sen": batch_sen,
                 "memo": f"Payment Run {doc['doc_no']} (batch) via {ba.get('bank','')} {ba.get('account_number','')}".strip(),
             })
             batch_je = await journal_service._post_journal(  # type: ignore[attr-defined]
@@ -558,9 +567,8 @@ async def _post_run_jes(db, run_id: str, doc: dict, ba: dict, cr_coa_id: str, pa
         raise ValidationError(f"Eksekusi payment run gagal: {e}. Tidak ada payment yang ditandai paid.")
 
     # Totals
-    total_amount = round(sum(float(p.get("amount", 0) or 0) for p in pays), 2)
-    total_wht = round(sum(float(p.get("wh_amount", 0) or 0) for p in wht_pays), 2)
-    net_amount = round(total_amount - total_wht, 2)
+    total_sen, net_sen = _run_totals(pays)
+    total_amount, total_wht = cents_to_float(total_sen), cents_to_float(total_sen - net_sen)
     primary_je_id = batch_je_id or (all_je_ids[0] if all_je_ids else None)
 
     # Mark each PAY as paid
@@ -594,9 +602,9 @@ async def _post_run_jes(db, run_id: str, doc: dict, ba: dict, cr_coa_id: str, pa
         "posted_by": user["id"],
         "je_id": primary_je_id,
         "je_ids": all_je_ids,
-        "total_amount": total_amount,
-        "net_amount": net_amount,
-        "total_wht": total_wht,
+        **dual("total_amount", total_sen),
+        **dual("net_amount", net_sen),
+        **dual("total_wht", total_sen - net_sen),
         "updated_at": now,
     }})
     if not res.modified_count:

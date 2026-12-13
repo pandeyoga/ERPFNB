@@ -32,6 +32,7 @@ from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Optional
 
 from core.db import get_db, serialize
+from core.money import HALF_UP, cents_to_float, to_cents
 
 logger = logging.getLogger("aurora.data_invariants")
 
@@ -102,8 +103,10 @@ async def _check_ar() -> dict:
     if not ids:
         return _result("skip", "Pemetaan akun 'ar_receivable' belum diisi")
     sub, gl = await ar_subledger_balance(), await gl_net(ids)
-    diff = round(gl - sub["balance"], 2)
-    status = "ok" if abs(diff) <= _tol("INVARIANT_TOLERANCE", 1.0) else "fail"
+    # P3/F2 (ADR-0012): buku pembantu & jurnal AR dalam integer sen → harus sama PERSIS (dulu toleransi Rp 1)
+    diff_sen = to_cents(gl, rounding=HALF_UP) - sub["balance_sen"]
+    diff = cents_to_float(diff_sen)
+    status = "ok" if diff_sen == 0 else "fail"
     return _result(status, f"GL piutang {_rp(gl)} vs Σ outstanding invoice {_rp(sub['balance'])} (selisih {_rp(diff)})",
                    gl=gl, subledger=sub["balance"], diff=diff, documents=sub["documents"], accounts=len(ids))
 
@@ -116,8 +119,9 @@ async def _check_ap() -> dict:
         return _result("skip", "Pemetaan akun 'accounts_payable' belum diisi")
     sub, gl_dr_cr = await ap_subledger_balance(), await gl_net(ids)
     gl = round(-gl_dr_cr, 2)                     # hutang bersaldo kredit
-    diff = round(gl - sub["balance"], 2)
-    status = "ok" if abs(diff) <= _tol("INVARIANT_TOLERANCE", 1.0) and not sub["negative"] else "fail"
+    diff_sen = to_cents(gl, rounding=HALF_UP) - sub["balance_sen"]   # P3/F2: persis (dulu toleransi Rp 1)
+    diff = cents_to_float(diff_sen)
+    status = "ok" if diff_sen == 0 and not sub["negative"] else "fail"
     extra = f"; {sub['negative']} ledger bersaldo negatif" if sub["negative"] else ""
     return _result(status, f"GL hutang {_rp(gl)} vs Σ saldo AP ledger {_rp(sub['balance'])} (selisih {_rp(diff)}){extra}",
                    gl=gl, subledger=sub["balance"], diff=diff, documents=sub["documents"], negative=sub["negative"],

@@ -29,7 +29,7 @@ class CollSpec:
         return [*self.scalars, *(f"{a}.{f}" for a, fs in self.arrays.items() for f in fs)]
 
 
-# F1 — GL/jurnal & aset tetap (rencana §6). Fase berikut menambah koleksinya di sini. Ditulis sebagai literal
+# F1 — GL/jurnal & aset tetap, F2 — AP/AR/payment (rencana §6). Fase berikut menambah koleksinya di sini. Ditulis sebagai literal
 # (argumen kata kunci) agar bisa dibaca statis oleh gerbang.
 MONEY_SPEC: dict[str, CollSpec] = {
     "journal_entries": CollSpec(version=1, scalars=("total_dr", "total_cr"), arrays={"lines": ("dr", "cr")},
@@ -109,6 +109,25 @@ MONEY_SPEC: dict[str, CollSpec] = {
     "withholding_transactions": CollSpec(version=1, scalars=("gross_amount", "wh_amount", "net_amount")),
     "efaktur_export_jobs": CollSpec(version=1, scalars=("total_dpp", "total_ppn")),
     "ebupot_export_jobs": CollSpec(version=1, scalars=("total_dpp", "total_pph")),
+    # F2 — AP/AR/payment + nota kredit/debit (rencana §6 F2). Tidak dikonversi (dicatat, bukan lupa): tarif/harga
+    # satuan (`ar_invoices.lines.unit_price`, `credit_notes.lines.unit_cost` — ADR-0004), sub-dokumen pajak
+    # `ar_invoices.ppn_terms.*` & `lines.dpp_faktur/dpp_nilai_lain` (turunan `compute_ppn_document`, F5).
+    "ar_invoices": CollSpec(version=1, scalars=("subtotal", "tax_amount", "total_amount", "paid_amount", "outstanding",
+                                                "credited_amount", "credited_offset", "refunded_amount",
+                                                "written_off_amount"),
+                            arrays={"lines": ("discount", "dpp", "ppn")},
+                            zero_default=("paid_amount", "credited_amount", "credited_offset", "refunded_amount",
+                                          "written_off_amount", "lines.discount", "lines.ppn")),
+    "ar_receipts": CollSpec(version=1, scalars=("amount",)),
+    "ap_ledgers": CollSpec(version=1, scalars=("amount", "balance", "ppn_amount", "dpp_amount", "debit_note_amount",
+                                               "refunded_amount", "subtotal", "dpp", "pph23_amount"),
+                           arrays={"payments": ("amount",)},
+                           zero_default=("ppn_amount", "dpp_amount", "debit_note_amount", "refunded_amount")),
+    "credit_notes": CollSpec(version=1, scalars=("total", "tax_amount", "net_amount"),
+                             arrays={"lines": ("net", "tax")}, zero_default=("tax_amount",)),
+    "payment_requests": CollSpec(version=1, scalars=("amount", "wh_amount"), zero_default=("wh_amount",)),
+    "payment_runs": CollSpec(version=1, scalars=("total_amount", "net_amount", "total_wht"), zero_default=("total_wht",)),
+    "payment_run_templates": CollSpec(version=1, scalars=("total_amount",), arrays={"items": ("amount",)}),
 }
 
 

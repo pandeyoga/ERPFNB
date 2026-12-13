@@ -10,6 +10,9 @@ from datetime import datetime, timezone
 from typing import Optional
 import uuid
 
+from core.money import dual
+from services._money.spec import mark
+
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -25,6 +28,9 @@ AR_CHANNELS = [
     {"code": "other",      "name": "Lainnya"},
 ]
 
+# Saldo turunan yang hanya berubah lewat `money.inc_pipeline` (perlu `<f>_sen` ada) — tanpa cermin sampai berubah.
+ZERO_SEN = {"credited_amount_sen": 0, "credited_offset_sen": 0, "refunded_amount_sen": 0, "written_off_amount_sen": 0}
+
 INVOICE_STATUSES = ["draft", "sent", "partial", "paid", "overdue", "cancelled"]
 
 
@@ -38,10 +44,10 @@ def make_ar_invoice(
     channel: str,
     invoice_date: str,          # YYYY-MM-DD
     due_date: str,              # YYYY-MM-DD
-    lines: list,                # [{description, qty, unit_price, discount, dpp, ppn}]
-    subtotal: float,
-    tax_amount: float,
-    total_amount: float,
+    lines: list,                # [{description, qty, unit_price, discount(+_sen), dpp(+_sen), ppn(+_sen)}]
+    subtotal_sen: int,
+    tax_amount_sen: int,
+    total_amount_sen: int,
     outlet_id: Optional[str],
     period: str,                # YYYY-MM
     notes: Optional[str],
@@ -59,11 +65,15 @@ def make_ar_invoice(
         "invoice_date": invoice_date,
         "due_date": due_date,
         "lines": lines,
-        "subtotal": round(subtotal, 2),
-        "tax_amount": round(tax_amount, 2),
-        "total_amount": round(total_amount, 2),
-        "paid_amount": 0.0,
-        "outstanding": round(total_amount, 2),
+        # P3/F2 (ADR-0012): integer sen + cermin rupiah; saldo nol yang di-`$inc` (nota kredit/write-off) hanya `_sen`
+        # — sama dengan hasil migrasi `zero_default`, cermin muncul saat pertama berubah (respons tetap sama).
+        **dual("subtotal", subtotal_sen),
+        **dual("tax_amount", tax_amount_sen),
+        **dual("total_amount", total_amount_sen),
+        **dual("paid_amount", 0),
+        **dual("outstanding", total_amount_sen),
+        **ZERO_SEN,
+        **mark("ar_invoices"),
         "outlet_id": outlet_id,
         "period": period,
         "status": "draft",
@@ -84,7 +94,7 @@ def make_ar_receipt(
     *,
     invoice_id: str,
     receipt_date: str,          # YYYY-MM-DD
-    amount: float,
+    amount_sen: int,
     payment_method: str,
     reference: Optional[str],
     bank_account_id: Optional[str],
@@ -97,7 +107,8 @@ def make_ar_receipt(
         "id": str(uuid.uuid4()),
         "invoice_id": invoice_id,
         "receipt_date": receipt_date,
-        "amount": round(amount, 2),
+        **dual("amount", amount_sen),
+        **mark("ar_receipts"),
         "payment_method": payment_method,
         "reference": reference,
         "bank_account_id": bank_account_id,

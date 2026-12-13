@@ -278,9 +278,10 @@ async def withholding_rate_units() -> dict:
         amount, r = float(p.get("amount") or 0), float(p.get("wh_rate") or 0)
         if abs(float(p.get("wh_amount") or 0) - round(amount * r, 2)) > 0.01:
             continue  # nominal diisi manual → bukan hasil tebakan; biarkan untuk ditinjau
+        from core.money import dual, legacy_to_cents, pct
         await db.payment_requests.update_one({"id": p["id"], "wh_rate_legacy": {"$exists": False}}, {"$set": {
             "wh_rate_legacy": p.get("wh_rate"), "wh_amount_legacy": p.get("wh_amount"),
-            "wh_rate": round(r / 100, 6), "wh_amount": round(amount * r / 100, 2)}})
+            "wh_rate": round(r / 100, 6), **dual("wh_amount", pct(legacy_to_cents(amount) or 0, repr(r)))}})
         pays_fixed += 1
     res = {"template_items_converted": items_fixed, "templates_marked": tmpl_marked,
            "payment_requests_fixed": pays_fixed}
@@ -387,6 +388,11 @@ async def payment_request_schema() -> dict:
     async for p in db.payment_requests.find({"kind": {"$exists": False}}, {"_id": 0}):
         missing = {k: (list(v) if isinstance(v, list) else v) for k, v in PAY_DEFAULTS.items() if k not in p}
         missing["kind"] = PayKind.PAYMENT
+        from core.money import dual
+        for f in ("amount", "wh_amount"):   # P3/F2: nominal bawaan 0 ditulis ganda (sen + cermin)
+            if f in missing:
+                missing.update(dual(f, 0))
+        # money-ok: nominal bawaan (amount/wh_amount = 0) ditulis lewat dual di atas
         res = await db.payment_requests.update_one({"id": p["id"], "kind": {"$exists": False}}, {"$set": missing})
         pays += res.modified_count
     out = {"legacy_weekly_marked": legacy.modified_count, "payments_normalized": pays}

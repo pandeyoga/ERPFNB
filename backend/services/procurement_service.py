@@ -11,6 +11,8 @@ from core.claims import claim_transition, release_claim
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, NotFoundError, ValidationError, AuroraException
 from core import outbox
+from core.money import HALF_UP, dual, read_cents, to_cents
+from services._money.spec import mark
 from core.tx import run_in_transaction, tx_active
 from pymongo.errors import DuplicateKeyError
 from services import approval_service, journal_service, outlet_budget_service, tax_profile_service
@@ -474,7 +476,7 @@ async def vendor_open_obligations(vendor_id: str) -> dict:
     (dulu vendor dengan AP terbuka terhapus; hutang kehilangan pemilik)."""
     db = get_db()
     ap = await db.ap_ledgers.count_documents({"vendor_id": vendor_id, "deleted_at": None,
-                                              "status": {"$in": ["open", "partial"]}, "balance": {"$gt": 0.01}})
+                                              "status": {"$in": ["open", "partial"]}, "balance_sen": {"$gt": 0}})
     po = await db.purchase_orders.count_documents({"vendor_id": vendor_id, "deleted_at": None,
                                                    "status": {"$in": ["draft", "awaiting_approval", "approved",
                                                                       "sent", "partial"]}})
@@ -706,7 +708,7 @@ async def reverse_gr(gr_id: str, *, user: dict, reason: str, reverse_date: Optio
                 if ap:
                     res = await db.ap_ledgers.update_one(
                         {"id": ap["id"], "status": "open", "payments": {"$size": 0}},
-                        {"$set": {"status": "cancelled", "balance": 0.0, "cancelled_at": _now(),
+                        {"$set": {"status": "cancelled", **dual("balance", 0), "cancelled_at": _now(),
                                   "cancel_reason": f"GR dibatalkan: {reason}", "updated_at": _now()}})
                     if not res.modified_count:
                         raise ConflictError("Hutang GR berubah saat diproses (mungkin dibayar) — muat ulang halaman",
@@ -739,7 +741,8 @@ async def reverse_gr(gr_id: str, *, user: dict, reason: str, reverse_date: Optio
                                 "inventory_movement_ids": [m["id"] for m in again]}})
                         if ap:
                             await db.ap_ledgers.update_one({"id": ap["id"], "status": "cancelled"},
-                                                           {"$set": {"status": "open", "balance": ap.get("balance")},
+                                                           {"$set": {"status": "open",
+                                                                     **dual("balance", read_cents(ap, "balance"))},
                                                             "$unset": {"cancelled_at": "", "cancel_reason": ""}})
                     raise
 
@@ -1031,10 +1034,12 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
                 "invoice_date": payload.get("invoice_date") or receive_date,
                 "period": receive_date[:7],
                 "due_date": due_date,
-                "amount": round(grand, 2),
-                "dpp_amount": round(subtotal, 2),
-                "ppn_amount": round(tax_total, 2),
-                "balance": round(grand, 2),
+                # P3/F2 (ADR-0012): hutang dalam integer sen + cermin rupiah; saldo nol yang di-`$inc` hanya `_sen`
+                **dual("amount", to_cents(grand, rounding=HALF_UP)),
+                **dual("dpp_amount", to_cents(subtotal, rounding=HALF_UP)),
+                **dual("ppn_amount", to_cents(tax_total, rounding=HALF_UP)),
+                **dual("balance", to_cents(grand, rounding=HALF_UP)),
+                "debit_note_amount_sen": 0, "refunded_amount_sen": 0, **mark("ap_ledgers"),
                 "currency": "IDR",
                 "status": "open",
                 # P1-17: "variance" = selisih harga invoice vs PO di luar toleransi → belum bisa dibayar sampai disetujui

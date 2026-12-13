@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Optional
 
-from core.db import get_db
+from core.db import get_db, serialize
 from core.clock import today_local
 
 
@@ -24,10 +24,11 @@ async def ap_aging(*, as_of: Optional[str] = None, outlet_ids: Optional[list[str
     else:
         today = today_local()  # L-37: WIB
 
+    from core.money import cents_to_float, read_cents
     bucket_keys = ["current", "d_30", "d_60", "d_90", "d_90p"]
-    buckets: dict[str, float] = {k: 0.0 for k in bucket_keys}
+    buckets: dict[str, int] = {k: 0 for k in bucket_keys}   # P3/F2: dijumlahkan dalam integer sen
     rows: dict[str, dict] = {}
-    grand_total = 0.0
+    grand_total = 0
 
     vendor_names: dict[str, str] = {}
     async for v in db.vendors.find({"deleted_at": None}):
@@ -38,7 +39,7 @@ async def ap_aging(*, as_of: Optional[str] = None, outlet_ids: Optional[list[str
         q["outlet_id"] = {"$in": list(outlet_ids)}
     async for ap in db.ap_ledgers.find(q):
         # Hanya baris yang masih outstanding (balance > 0, status bukan paid)
-        balance = float(ap.get("balance") or 0)
+        balance = read_cents(ap, "balance")
         if balance <= 0:
             continue
         if ap.get("status") == "paid":
@@ -77,7 +78,7 @@ async def ap_aging(*, as_of: Optional[str] = None, outlet_ids: Optional[list[str
         else:
             b_key = "d_90p"
 
-        buckets[b_key] = round(buckets[b_key] + balance, 2)
+        buckets[b_key] += balance
         grand_total += balance
 
         item_entry = {
@@ -85,7 +86,7 @@ async def ap_aging(*, as_of: Optional[str] = None, outlet_ids: Optional[list[str
             "invoice_no": ap.get("invoice_no"),
             "invoice_date": ap.get("invoice_date"),
             "due_date": due_date_str,
-            "outstanding": balance,
+            "outstanding": cents_to_float(balance),
             "days_overdue": days_overdue,
             "bucket": b_key,
             "description": ap.get("description"),
@@ -95,22 +96,24 @@ async def ap_aging(*, as_of: Optional[str] = None, outlet_ids: Optional[list[str
             rows[vendor_id] = {
                 "vendor_id": vendor_id,
                 "vendor_name": vendor_name,
-                "total": 0.0,
-                "current": 0.0,
-                "d_30": 0.0,
-                "d_60": 0.0,
-                "d_90": 0.0,
-                "d_90p": 0.0,
+                "total": 0,
+                "current": 0,
+                "d_30": 0,
+                "d_60": 0,
+                "d_90": 0,
+                "d_90p": 0,
                 "items": [],
             }
-        rows[vendor_id]["total"] = round(rows[vendor_id]["total"] + balance, 2)
-        rows[vendor_id][b_key] = round(rows[vendor_id][b_key] + balance, 2)
+        rows[vendor_id]["total"] += balance
+        rows[vendor_id][b_key] += balance
         rows[vendor_id]["items"].append(item_entry)
 
+    for r in rows.values():
+        r.update({k: cents_to_float(r[k]) for k in ("total", *bucket_keys)})
     return {
         "as_of": str(today),
-        "grand_total": round(grand_total, 2),
-        "buckets": {k: round(v, 2) for k, v in buckets.items()},
+        "grand_total": cents_to_float(grand_total),
+        "buckets": {k: cents_to_float(v) for k, v in buckets.items()},
         "rows": sorted(rows.values(), key=lambda r: -r["total"]),
         "vendor_count": len(rows),
         "source": "ap_ledgers",  # dokumen audit trail
@@ -133,19 +136,21 @@ async def list_ap_ledgers(*, status: Optional[str] = None, vendor_id: Optional[s
     total = await db.ap_ledgers.count_documents(q)
     items = await db.ap_ledgers.find(q, {"_id": 0}).sort("invoice_date", -1).skip((page - 1) * per_page) \
         .limit(per_page).to_list(per_page)
-    return items, {"page": page, "per_page": per_page, "total": total}
+    # P3/F2: `*_sen`/`_money_v` internal — tidak dikirim ke respons (core/db.serialize)
+    return [serialize(x) for x in items], {"page": page, "per_page": per_page, "total": total}
 
 
 async def ap_subledger_balance() -> dict:
     """Saldo buku pembantu hutang = Σ `balance` seluruh ap_ledgers hidup (definisi sama dengan kueri produksi E-37 di
     scripts/audit_impact.py). Pembanding akun kontrol GL `accounts_payable` di job data_invariants (P1-9 / L-25)."""
-    total, n, negative = 0.0, 0, 0
-    async for ap in get_db().ap_ledgers.find({"deleted_at": None}, {"_id": 0, "balance": 1}):
+    from core.money import MoneyError, cents_to_float, read_cents
+    total, n, negative = 0, 0, 0   # P3/F2: integer sen — buku pembantu = GL persis, saldo minus 1 sen pun terlihat
+    async for ap in get_db().ap_ledgers.find({"deleted_at": None}, {"_id": 0, "balance": 1, "balance_sen": 1}):
         n += 1
         try:
-            bal = float(ap.get("balance") or 0)
-        except (TypeError, ValueError):
-            bal = 0.0
+            bal = read_cents(ap, "balance")
+        except (MoneyError, TypeError, ValueError):
+            bal = 0
         total += bal
-        negative += bal < -0.01
-    return {"balance": round(total, 2), "documents": n, "negative": negative}
+        negative += bal < 0
+    return {"balance": cents_to_float(total), "balance_sen": total, "documents": n, "negative": negative}
