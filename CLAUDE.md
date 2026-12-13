@@ -157,11 +157,14 @@ Tes baru yang tanpa jaringan/DB → tambahkan ke daftar CI.
     atau label `ukuran-pr-disetujui` + alasan. Detektor gerbang diuji di `tests/test_p1_gates_g5_g15.py`.
   - Rujukan master di dokumen/master → `services/master_refs.py` (`require_refs`: ada & aktif; hapus master terpakai → 409
     `MASTER_IN_USE`). Akun COA wajib jenis + saldo normal (`services/coa_classification.py`); JE manual ke akun kontrol butuh
-    `finance.journal_entry.control_account`; jurnal berulang unik per (template, bulan) lewat `source_id`.
+    `finance.journal_entry.control_account`; JE manual diajukan (`manual_journal_requests`) lalu diposting pengguna lain
+    (langsung hanya dengan `finance.sod.override`); jurnal berulang unik per (template, bulan) lewat `source_id`.
   - Status dokumen & tipe metode bayar → `core/enums.py` (`STATUS_VOCAB`; `tests/test_p2_enums.py` memindai literal). Dokumen
     `payment_requests` ditulis hanya lewat `payment_service.new_payment_doc`; metode bayar tanpa akun GL → 409 `PAYMENT_METHOD_UNMAPPED`.
   - Uang: aritmetika lewat `core/money.py`; ledger/buku pembantu menuju `<field>_sen` int (cermin rupiah via `money.dual`/
     `inc_pipeline`), API tetap rupiah — ADR-0012, `docs/money/RENCANA_INTEGER_SEN.md`, inventaris `scripts/audit_data/money_fields.py`.
+    Koleksi sen terdaftar di `services/_money/spec.py` (`MONEY_SPEC`; backfill boot `money_sen.<koleksi>`, cek `python -m
+    services._money.migrate --check`); penulis koleksi itu wajib `dual`, pembaca `$sum` field `_sen` → `cents_to_float`.
   - Body route uang = model di `models/money_in.py` (`BodyIn`, tipe `Money`/`Qty`/`IsoDate`, field asing ditolak), bukan `dict`.
     Route non-uang juga bermodel (`models/<domain>_in.py`); body bebas bentuk → `models/free_form.py` (dict terbatas + alasan).
     Router tanpa akses DB langsung (G8): query di service domain (mis. CMS `services/cms/`, admin `user_admin_service`).
