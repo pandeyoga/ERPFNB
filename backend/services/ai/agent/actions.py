@@ -143,8 +143,24 @@ async def approve(action_id: str, user: dict, *, body: Any = None) -> dict:
 
 
 async def practice_on(user_id: str) -> bool:
-    p = await get_db().ai_user_prefs.find_one({"user_id": user_id}, {"_id": 0, "practice": 1})
-    return bool((p or {}).get("practice"))
+    from services.ai import prefs
+    return await prefs.practice_on(user_id)
+
+
+async def list_for_user(user: dict, *, status: Optional[str] = None, limit: int = 50) -> list[dict]:
+    """Usulan aksi milik pengguna (terbaru dulu); `status` = daftar dipisah koma (pending,executing)."""
+    q: dict = {"user_id": user["id"]}
+    if status:
+        q["status"] = {"$in": status.split(",")}
+    return await get_db().ai_actions.find(q, {"_id": 0}).sort("created_at", -1).limit(limit).to_list(limit)
+
+
+async def get_for_user(action_id: str, user: dict) -> dict:
+    """Satu usulan milik pengguna — usulan orang lain = tidak ditemukan."""
+    a = await get_db().ai_actions.find_one({"id": action_id, "user_id": user["id"]}, {"_id": 0})
+    if not a:
+        raise NotFoundError("Usulan aksi")
+    return a
 
 
 async def reject(action_id: str, user: dict, *, reason: str = "") -> dict:

@@ -32,6 +32,7 @@ from models.outlet_budget import (
     OutletBudgetCreate, OutletBudgetBulkSet,
     BudgetIncreaseRequestCreate, BudgetIncreaseDecision,
 )
+from models.procurement_in import PrecheckPrIn  # G9 (P3)
 from services import outlet_budget_service as svc
 
 router = APIRouter(prefix="/api/outlet-budget", tags=["outlet-budget"])
@@ -112,16 +113,7 @@ async def my_current_budgets(user: dict = Depends(current_user)):
     outlet_ids = user.get("outlet_ids") or []
     if not outlet_ids:
         return ok_envelope({"items": []})
-    db = svc.get_db() if hasattr(svc, "get_db") else None
-    items = []
-    # Lookup outlet names for friendlier UI
-    from core.db import get_db as _get_db
-    db = _get_db()
-    outlet_docs = await db.outlets.find({"id": {"$in": outlet_ids}, "deleted_at": None}).to_list(len(outlet_ids) + 1)
-    name_map = {o["id"]: o.get("name") for o in outlet_docs}
-    for oid in outlet_ids:
-        cur = await svc.current_periods_for_outlet(oid)
-        items.append({"outlet_id": oid, "outlet_name": name_map.get(oid), **cur})
+    items = await svc.current_periods_for_outlets(outlet_ids)  # G8: nama toko dibaca di service
     return ok_envelope({"items": items})
 
 
@@ -137,13 +129,14 @@ async def current_by_outlet(
 
 @router.post("/precheck-pr")
 async def precheck_pr(
-    payload: dict,
+    body: PrecheckPrIn,
     user: dict = Depends(current_user),
 ):
     """Dry-run a PR payload against budget without creating it.
 
     Body: { outlet_id, source: kdo|fdo|bdo, lines: [{qty, unit_cost}], request_date? }
     """
+    payload = body.to_payload()
     enforce_outlet_scope(user, payload.get("outlet_id") or "__missing__")
     res = await svc.check_pr_against_budget(payload)
     return ok_envelope(res)

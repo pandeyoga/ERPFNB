@@ -270,14 +270,14 @@ def test_l57_concurrent_reservations_respect_capacity_and_no_duplicates(standalo
     """R4-38 (nh1b K25): `max_pax` 20, 5 × 8 pax bersamaan → dulu 5 × sukses (40 pax). Kini maksimal 16 pax tersimpan
     (2 sukses), sisanya 400 kapasitas penuh. Klik ganda 5× nomor sama → 1 reservasi. Kunci dilepas setelah selesai."""
     from core.exceptions import AuroraException
-    from routers.reservations import update_reservation_settings
     from services._reservation.crud import create_reservation
+    from services._reservation.outlet_config import save_settings   # G8 (P3): dulu query di router
 
     async def go():
         db = core_db.get_db()
         await db.outlets.insert_one({"id": "o-1", "code": "T1", "name": "Toko Satu", "brand_id": "b-1",
                                      "active": True, "deleted_at": None})
-        await update_reservation_settings("o-1", {"max_pax": 20}, user=A)
+        await save_settings("o-1", {"max_pax": 20}, user_id=A["id"])
         yield_db_ops(monkeypatch)
         ok, errs = await race(*[create_reservation(_rsv(f"0812000000{i}"), created_by=A["id"],
                                                    auto_link_member=False) for i in range(5)])

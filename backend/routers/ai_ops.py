@@ -3,10 +3,13 @@
 Analisis tidak menulis data bisnis; penyimpanan penawaran / PR / PO tetap lewat endpoint domainnya (dan persetujuan bila
 dari Asisten AI). Temuan Auditor masuk feed Anomali (/api/anomalies) untuk triase.
 """
-from fastapi import APIRouter, Body, Depends, Query
+from typing import Optional
+
+from fastapi import APIRouter, Depends, Query
 
 from core.exceptions import ok_envelope
 from core.security import require_any_perm, require_perm
+from models.ai_in import AuditRunIn, PricelistAnalyzeIn, StewardDeactivateIn
 from services.ai_audit import auditor
 from services.ai_purchasing import pricelist, restock
 
@@ -14,13 +17,13 @@ router = APIRouter(tags=["ai-purchasing-audit"])
 
 
 @router.post("/api/ai/purchasing/pricelist/analyze", summary="Analisis price list supplier (foto/PDF/Excel atau baris) vs harga lama, pasar & vendor lain")
-async def analyze_pricelist(payload: dict = Body(...),
+async def analyze_pricelist(payload: PricelistAnalyzeIn,
                             user: dict = Depends(require_any_perm("procurement.sourcing.read", "procurement.price_list.manage",
                                                                   "procurement.po.create"))):
     """{vendor_id, attachment_id? | rows?: [{name, code?, pack?, unit?, price, moq?}], outlet_id?}"""
-    return ok_envelope(await pricelist.analyze(user, vendor_id=str(payload.get("vendor_id") or ""),
-                                               attachment_id=payload.get("attachment_id"), rows=payload.get("rows"),
-                                               outlet_id=payload.get("outlet_id")))
+    rows = None if payload.rows is None else [r.model_dump() for r in payload.rows]
+    return ok_envelope(await pricelist.analyze(user, vendor_id=payload.vendor_id or "", attachment_id=payload.attachment_id,
+                                               rows=rows, outlet_id=payload.outlet_id))
 
 
 @router.get("/api/ai/purchasing/restock", summary="Saran restock: item di bawah par → draf PR per toko & saran PO per supplier")
@@ -29,11 +32,11 @@ async def restock_suggest(outlet_id: str = Query(None), user: dict = Depends(req
 
 
 @router.post("/api/ai/audit/run", summary="Jalankan AI Auditor sekarang (temuan → feed Anomali)")
-async def run_audit(payload: dict = Body(default={}), user: dict = Depends(require_perm("anomaly.scan.trigger"))):
+async def run_audit(payload: Optional[AuditRunIn] = None, user: dict = Depends(require_perm("anomaly.scan.trigger"))):
     """{days?: 60, split_limit?: 10000000}"""
-    payload = payload or {}
-    return ok_envelope(await auditor.run(days=int(payload.get("days") or 60), user_id=user["id"],
-                                         split_limit=float(payload.get("split_limit") or auditor.SPLIT_LIMIT)))
+    payload = payload or AuditRunIn()
+    return ok_envelope(await auditor.run(days=int(payload.days or 60), user_id=user["id"],
+                                         split_limit=float(payload.split_limit or auditor.SPLIT_LIMIT)))
 
 
 @router.get("/api/ai/audit/types", summary="Jenis pemeriksaan AI Auditor")
@@ -64,10 +67,9 @@ async def steward_completeness(entity: str = Query("items"), user: dict = Depend
 
 
 @router.post("/api/ai/steward/deactivate", summary="Nonaktifkan duplikat yang belum dipakai transaksi")
-async def steward_deactivate(payload: dict = Body(...), user: dict = Depends(require_perm("admin.master_data.manage"))):
+async def steward_deactivate(payload: StewardDeactivateIn, user: dict = Depends(require_perm("admin.master_data.manage"))):
     """{entity: items|vendors, id: <duplikat>, keep_id: <yang dipertahankan>}"""
-    return ok_envelope(await steward.deactivate(str(payload.get("entity") or ""), str(payload.get("id") or ""),
-                                                str(payload.get("keep_id") or ""), user=user))
+    return ok_envelope(await steward.deactivate(payload.entity or "", payload.id or "", payload.keep_id or "", user=user))
 
 
 # ── Agen domain: Inventory, Outlet, HR ─────────────────────────────────────────

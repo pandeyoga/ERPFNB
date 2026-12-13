@@ -1,21 +1,24 @@
 {
-  "_catatan": "Ratchet audit data (T2). Angka hanya boleh turun. Perbarui: python3 scripts/audit_data/gates.py --update-baseline. G5–G15 dari P1-18 (baseline awal 2026-12-12); G11/G12 memakai core/money_routes.py bila ada (perubahan sumber = perbarui baseline sekali).",
+  "_catatan": "Ratchet audit data (T2). Angka hanya boleh turun. Perbarui: python3 scripts/audit_data/gates.py --update-baseline. G5–G15 dari P1-18 (baseline awal 2026-12-12); G11/G12 memakai core/money_routes.py bila ada (perubahan sumber = perbarui baseline sekali). G16–G18 dari P3 (ADR-0012 integer sen; G17/G18 berlaku per koleksi di services/_money/spec.py MONEY_SPEC).",
   "metrics": {
     "G1": 0,
-    "G2": 1,
+    "G2": 0,
     "G3": 0,
     "G4": 0,
-    "G5": 25,
-    "G6": 16,
+    "G5": 0,
+    "G6": 0,
     "G7": 0,
-    "G8": 327,
-    "G9": 200,
+    "G8": 8,
+    "G9": 57,
     "G10": 0,
     "G11": 0,
-    "G12": 59,
+    "G12": 29,
     "G13": 0,
     "G14": 0,
-    "G15": 0
+    "G15": 0,
+    "G16": 1089,
+    "G17": 0,
+    "G18": 2
   },
   "deskripsi": {
     "G1": "transisi status tanpa CAS",
@@ -32,6 +35,9 @@
     "G12": "route POST uang tanpa tes konkurensi",
     "G13": "ADR: modul inti uang tanpa ADR / ADR tidak lengkap",
     "G14": "pemeriksa ukuran PR jalur uang tidak terpasang / path basi",
-    "G15": "CLAUDE.md: path tidak ada / aturan data inti hilang"
+    "G15": "CLAUDE.md: path tidak ada / aturan data inti hilang",
+    "G16": "aritmetika float (float/round 2) pada field uang",
+    "G17": "tulis-ganda rupiah/_sen tidak lengkap di koleksi sen",
+    "G18": "$sum/perbandingan rupiah lama di koleksi sen + konversi sen manual"
   }
 }

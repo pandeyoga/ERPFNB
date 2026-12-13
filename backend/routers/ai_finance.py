@@ -3,42 +3,44 @@
 Analisis tidak menulis data (dipakai Asisten AI & layar); pembukuan tetap lewat jurnal manual / apply yang dijalankan
 sebagai pengguna dengan izinnya (dan lewat persetujuan bila dari Asisten AI).
 """
-from fastapi import APIRouter, Body, Depends, Query
+from typing import Optional
+
+from fastapi import APIRouter, Depends, Query
 
 from core.exceptions import ok_envelope
 from core.security import require_any_perm, require_perm
+from models.ai_in import (NonCashIn, ReceiptsAnalyzeIn, ReconAnalyzeIn, ReconApplyIn, ReconExportIn, ReconRuleIn,
+                          VendorStatementIn)
 from services.ai_finance import close, receipts, recon
 
 router = APIRouter(prefix="/api/ai/finance", tags=["ai-finance"])
 
 
 @router.post("/receipts/analyze", summary="Baca foto/PDF struk & invoice → usulan jurnal (belum memposting)")
-async def analyze_receipts(payload: dict = Body(...),
+async def analyze_receipts(payload: ReceiptsAnalyzeIn,
                            user: dict = Depends(require_any_perm("finance.journal_entry.create", "outlet.petty_cash.create"))):
     """{attachment_ids: [...], payment: cash|petty|bank|ap|<coa_id>, outlet_id?, creditable_vat?} → per lampiran: status
     (siap/perlu_cek/duplikat/gagal), hasil OCR, akun usulan & alasan, journal (body POST /api/finance/journals/manual)."""
-    return ok_envelope(await receipts.analyze(user, [a for a in payload.get("attachment_ids") or [] if isinstance(a, str)],
-                                              payment=str(payload.get("payment") or "cash"), outlet_id=payload.get("outlet_id"),
-                                              creditable_vat=payload.get("creditable_vat")))
+    return ok_envelope(await receipts.analyze(user, list(payload.attachment_ids), payment=payload.payment or "cash",
+                                              outlet_id=payload.outlet_id, creditable_vat=payload.creditable_vat))
 
 
 @router.post("/recon/{session_id}/analyze", summary="Analisis AI sesi rekonsiliasi bank (usulan cocok & jurnal penyesuaian)")
-async def analyze_recon(session_id: str, payload: dict = Body(default={}),
+async def analyze_recon(session_id: str, payload: Optional[ReconAnalyzeIn] = None,
                         user: dict = Depends(require_perm("finance.bank_reconciliation"))):
-    return ok_envelope(await recon.analyze(session_id, user, use_ai=(payload or {}).get("use_ai", True)))
+    return ok_envelope(await recon.analyze(session_id, user, use_ai=payload.use_ai if payload else True))
 
 
 @router.post("/recon/{session_id}/apply", summary="Bukukan usulan rekonsiliasi terpilih & tandai mutasi cocok")
-async def apply_recon(session_id: str, payload: dict = Body(...),
+async def apply_recon(session_id: str, payload: ReconApplyIn,
                       user: dict = Depends(require_perm("finance.bank_reconciliation"))):
     """{row_ids: [...], analysis_id?, learn?: true, entry_date?}"""
     perms = set(user.get("permissions") or [])
     if "*" not in perms and "finance.journal_entry.create" not in perms:
         from core.exceptions import ForbiddenError
         raise ForbiddenError("Butuh izin finance.journal_entry.create untuk membukukan jurnal penyesuaian")
-    return ok_envelope(await recon.apply(session_id, user, row_ids=[r for r in payload.get("row_ids") or [] if isinstance(r, str)],
-                                         analysis_id=payload.get("analysis_id"), learn=payload.get("learn", True),
-                                         entry_date=payload.get("entry_date")))
+    return ok_envelope(await recon.apply(session_id, user, row_ids=list(payload.row_ids), analysis_id=payload.analysis_id,
+                                         learn=payload.learn, entry_date=payload.entry_date))
 
 
 @router.get("/recon-rules", summary="Aturan rekonsiliasi yang dipelajari")
@@ -47,10 +49,10 @@ async def rules(user: dict = Depends(require_perm("finance.bank_reconciliation")
 
 
 @router.post("/recon-rules", summary="Tambah/ubah aturan rekonsiliasi")
-async def save_rule(payload: dict = Body(...), user: dict = Depends(require_perm("finance.bank_reconciliation"))):
+async def save_rule(payload: ReconRuleIn, user: dict = Depends(require_perm("finance.bank_reconciliation"))):
     """{pattern: regex kata kunci keterangan mutasi, kind: payout|settlement|cash_deposit|bank_fee|interest|interest_tax|other,
     platform?: GoFood|GrabFood|ShopeeFood}"""
-    return ok_envelope(await recon.save_rule(payload, user))
+    return ok_envelope(await recon.save_rule(payload.model_dump(), user))
 
 
 @router.delete("/recon-rules/{rule_id}", summary="Hapus aturan rekonsiliasi")
@@ -74,6 +76,11 @@ _AP_RECON = require_any_perm("finance.ap.read", "finance.bank_reconciliation", "
 _INV_RECON = require_any_perm("finance.journal_entry.read", "finance.bank_reconciliation")
 
 
+def _rows(rows) -> list[dict] | None:
+    """Baris yang dikirim klien → dict untuk service (None = baca dari lampiran; [] tetap kosong)."""
+    return None if rows is None else [r.model_dump() for r in rows]
+
+
 def _out(result: dict, export: str | None):
     if export in ("pdf", "xlsx"):
         data, fname, ct = reconcile.to_report(result, export)
@@ -82,12 +89,11 @@ def _out(result: dict, export: str | None):
 
 
 @router.post("/reconcile/vendor-statement", summary="Rekonsiliasi statement supplier vs buku hutang (foto/PDF/Excel atau baris)")
-async def recon_vendor_statement(payload: dict = Body(...), export: str = Query(None), user: dict = Depends(_AP_RECON)):
+async def recon_vendor_statement(payload: VendorStatementIn, export: str = Query(None), user: dict = Depends(_AP_RECON)):
     """{vendor_id, attachment_id? | rows?: [{tanggal, no_dokumen, jenis: invoice|payment|credit|debit, nominal, keterangan}],
     closing_balance?}"""
-    return _out(await reconcile.vendor_statement(user, vendor_id=str(payload.get("vendor_id") or ""),
-                                                 attachment_id=payload.get("attachment_id"), rows=payload.get("rows"),
-                                                 closing_balance=payload.get("closing_balance")), export)
+    return _out(await reconcile.vendor_statement(user, vendor_id=payload.vendor_id or "", attachment_id=payload.attachment_id,
+                                                 rows=_rows(payload.rows), closing_balance=payload.closing_balance), export)
 
 
 @router.get("/reconcile/three-way", summary="3-way match PO ↔ GR ↔ invoice")
@@ -114,11 +120,11 @@ async def recon_transfers(days: int = Query(60, ge=1, le=366), export: str = Que
 
 
 @router.post("/reconcile/non-cash", summary="Settlement EDC/QRIS (laporan bank/penyedia) vs penjualan POS per tanggal")
-async def recon_non_cash(payload: dict = Body(...), export: str = Query(None),
+async def recon_non_cash(payload: NonCashIn, export: str = Query(None),
                          user: dict = Depends(require_any_perm("finance.bank_reconciliation", "finance.sales.validate"))):
     """{attachment_id? | rows?: [{tanggal, kotor, mdr, bersih, jenis}], outlet_id?}"""
-    return _out(await reconcile.non_cash(user, attachment_id=payload.get("attachment_id"), rows=payload.get("rows"),
-                                         outlet_id=payload.get("outlet_id")), export)
+    return _out(await reconcile.non_cash(user, attachment_id=payload.attachment_id, rows=_rows(payload.rows),
+                                         outlet_id=payload.outlet_id), export)
 
 
 @router.get("/close/{period}/accruals", summary="Usulan jurnal accrual (beban rutin & gaji yang belum dicatat) + jurnal balik")
@@ -127,10 +133,10 @@ async def close_accruals(period: str, user: dict = Depends(require_any_perm("fin
 
 
 @router.post("/reconcile/export", summary="Ekspor hasil rekonsiliasi (PDF/Excel) dari hasil yang sudah ada — tanpa menghitung ulang")
-async def recon_export(payload: dict = Body(...), user: dict = Depends(_AP_RECON)):
+async def recon_export(payload: ReconExportIn, user: dict = Depends(_AP_RECON)):
     """{format: pdf|xlsx, result: <objek hasil rekonsiliasi>}"""
     from core.exceptions import ValidationError
-    fmt, result = payload.get("format"), payload.get("result")
+    fmt, result = payload.format, payload.result
     if fmt not in ("pdf", "xlsx") or not isinstance(result, dict) or not isinstance(result.get("rows"), list):
         raise ValidationError("format pdf|xlsx dan result {judul, ringkasan, rows} wajib")
     return _out(result, fmt)

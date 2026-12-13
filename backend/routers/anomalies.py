@@ -1,10 +1,11 @@
 """/api/anomalies router — Phase 7D Real-Time Anomaly Detection."""
 from typing import Optional
 
-from fastapi import APIRouter, Body, Depends, Query
+from fastapi import APIRouter, Depends, Query
 
 from core.exceptions import NotFoundError, ok_envelope
 from core.security import load_scoped, require_any_perm, scoped_outlet_ids
+from models.analytics_in import AnomalyScanIn, AnomalyTriageIn, ThresholdUpsertIn
 from services import anomaly_service
 
 router = APIRouter(prefix="/api/anomalies", tags=["anomalies"])
@@ -34,17 +35,7 @@ TRIAGE_PERMS = [
 async def list_assignees(user: dict = Depends(require_any_perm("anomaly.feed.read", "finance.sales.validate"))):
     """UI-04: assignee picker for the anomaly feed. Finance staff got 403 from /admin/users, so the
     dropdown was always empty. Returns only active users that can work the feed (id, name, email)."""
-    from core.db import get_db
-    db = get_db()
-    roles = await db.roles.find({}, {"_id": 0, "id": 1, "code": 1, "permissions": 1}).to_list(200)
-    ok_roles = {r["id"]: r.get("code") for r in roles
-                if {"*", "anomaly.feed.read", "finance.sales.validate"} & set(r.get("permissions") or [])}
-    users = await db.users.find(
-        {"deleted_at": None, "status": "active", "role_ids": {"$in": list(ok_roles)}},
-        {"_id": 0, "id": 1, "full_name": 1, "email": 1, "role_ids": 1},
-    ).sort("full_name", 1).to_list(500)
-    return ok_envelope([{"id": u["id"], "full_name": u.get("full_name"), "email": u.get("email"),
-                         "roles": [ok_roles[r] for r in u.get("role_ids", []) if r in ok_roles]} for u in users])
+    return ok_envelope(await anomaly_service.list_assignees())
 
 
 @router.get("")
@@ -81,16 +72,7 @@ async def anomaly_summary(
 @router.get("/last-scan")
 async def last_scan_info(user: dict = Depends(require_any_perm(*READ_PERMS))):
     """Return metadata about the last completed anomaly scan."""
-    from core.db import get_db
-    db = get_db()
-    doc = await db.system_settings.find_one({"key": "last_anomaly_scan"})
-    if not doc:
-        return ok_envelope(None)
-    return ok_envelope({
-        "last_scan_at": doc.get("value"),
-        "counts": doc.get("counts", {}),
-        "updated_at": doc.get("updated_at"),
-    })
+    return ok_envelope(await anomaly_service.last_scan_info())
 
 
 @router.get("/types")
@@ -130,7 +112,7 @@ async def list_threshold_rules(
 
 @router.post("/thresholds")
 async def upsert_threshold_rule(
-    payload: dict = Body(...),
+    payload: ThresholdUpsertIn,
     user: dict = Depends(require_any_perm("admin.business_rules.manage")),
 ):
     """Create or update an anomaly threshold override for a scope.
@@ -143,40 +125,9 @@ async def upsert_threshold_rule(
     }
     Updates an existing active rule if one exists for this scope, else creates new.
     """
-    from services import business_rules_service
-    from core.db import get_db
-    db = get_db()
-    scope_type = payload.get("scope_type", "group")
-    scope_id = payload.get("scope_id", "*")
-    rule_data = payload.get("rule_data", {})
-
-    # Check if active rule exists for this scope
-    existing = await db.business_rules.find_one({
-        "rule_type": "anomaly_threshold_policy",
-        "scope_type": scope_type,
-        "scope_id": scope_id,
-        "active": True,
-        "deleted_at": None,
-    })
-    if existing:
-        rule = await business_rules_service.update_rule(
-            existing["id"],
-            {"rule_data": rule_data, "name": payload.get("name")},
-            user=user,
-        )
-    else:
-        rule = await business_rules_service.create_rule(
-            {
-                "rule_type": "anomaly_threshold_policy",
-                "scope_type": scope_type,
-                "scope_id": scope_id,
-                "rule_data": rule_data,
-                "active": True,
-                "name": payload.get("name") or f"Anomaly Threshold ({scope_type}/{scope_id})",
-            },
-            user=user,
-        )
-    return ok_envelope(rule)
+    rule_data = payload.rule_data.model_dump(exclude_unset=True) if payload.rule_data is not None else {}
+    return ok_envelope(await anomaly_service.upsert_threshold_rule(
+        scope_type=payload.scope_type, scope_id=payload.scope_id, rule_data=rule_data, name=payload.name, user=user))
 
 
 @router.delete("/thresholds/{rule_id}")
@@ -192,7 +143,7 @@ async def delete_threshold_rule(
 
 @router.post("/scan")
 async def manual_scan(
-    payload: dict = Body(default={}),
+    payload: Optional[AnomalyScanIn] = None,
     user: dict = Depends(require_any_perm(
         "anomaly.scan.trigger",
         "admin.business_rules.manage",
@@ -203,17 +154,19 @@ async def manual_scan(
     """Trigger a full anomaly scan (admin/finance manager only).
     Body: { as_of_date?: "YYYY-MM-DD", days?: 7, period?: "YYYY-MM" }
     """
+    payload = payload or AnomalyScanIn()
+    days = payload.days if payload.days is not None else 7
     res = await anomaly_service.scan_all(
-        as_of_date=payload.get("as_of_date"),
-        days=int(payload.get("days", 7)),
-        period=payload.get("period"),
+        as_of_date=payload.as_of_date,
+        days=days,
+        period=payload.period,
         user_id=user["id"],
     )
     # Tombol "Scan" juga menjalankan AI Auditor (pemeriksaan pengendalian internal) — temuan masuk feed yang sama
     audit = None
     try:
         from services.ai_audit.auditor import run as run_auditor
-        audit = await run_auditor(days=max(30, int(payload.get("days", 7))), user_id=user["id"])
+        audit = await run_auditor(days=max(30, days), user_id=user["id"])
     except Exception:  # noqa: BLE001 — auditor gagal tidak menggagalkan scan anomali
         audit = {"error": "AI Auditor gagal dijalankan"}
     # Don't dump all events in response (could be huge) — only return counts + scan meta
@@ -241,7 +194,7 @@ async def get_anomaly(
 @router.post("/{anomaly_id}/triage")
 async def triage_anomaly(
     anomaly_id: str,
-    payload: dict = Body(...),
+    payload: AnomalyTriageIn,
     user: dict = Depends(require_any_perm(*TRIAGE_PERMS)),
 ):
     """Acknowledge / mark investigating / resolve / mark false-positive.
@@ -254,9 +207,9 @@ async def triage_anomaly(
     await load_scoped("anomaly_events", anomaly_id, user, label="Anomaly event")  # S-09
     ev = await anomaly_service.triage_event(
         anomaly_id,
-        new_status=payload.get("status", "acknowledged"),
-        note=payload.get("note"),
-        assigned_to=payload.get("assigned_to"),  # Phase 5C.3
+        new_status=payload.status,
+        note=payload.note,
+        assigned_to=payload.assigned_to,  # Phase 5C.3
         user=user,
     )
     return ok_envelope(ev)

@@ -12,6 +12,8 @@ Rencana: docs/ai/AGENTIC_AI_PLAN_2026-11-25.md §6.4.
 from __future__ import annotations
 
 import re
+import types
+import typing
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
@@ -190,6 +192,10 @@ def _body_schema(route: APIRoute) -> Optional[dict]:
     if bf is None:
         return None
     ann = getattr(bf.field_info, "annotation", None) or getattr(bf, "type_", None)
+    # Body opsional (`Optional[Model] = None`) tetap punya skema: buka Union[Model, None].
+    args = [a for a in typing.get_args(ann) if a is not type(None)] if typing.get_origin(ann) in (typing.Union, types.UnionType) else []
+    if len(args) == 1:
+        ann = args[0]
     try:
         from pydantic import BaseModel
         if isinstance(ann, type) and issubclass(ann, BaseModel):

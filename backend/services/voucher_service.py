@@ -7,6 +7,7 @@ Configurable rules via System Settings:
   - voucher.ui.accepted_formats_hint
 """
 import logging
+import uuid
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -204,3 +205,105 @@ async def validate_voucher(
 # L-54 / E-75 (audit data 2026-12-12): `consume_voucher` dihapus — kode mati tanpa pemanggil (backend, frontend, agen AI).
 # Klaim voucher penjualan harian = `outlet_service._claim_voucher` (CAS `pending → claimed`); voucher HR =
 # `services/_hr/voucher.redeem_voucher` (klaim atomik `core/claims`).
+
+
+# ── Voucher Redemption Station (Sprint CRM-B) — P3 / G8 (audit data 2026-12-12, De3) ──────────────────────────────
+# Query & klaim `redemptions` dulu ditulis langsung di `routers/outlet.py`; dipindah ke modul pemilik ini tanpa
+# mengubah bentuk respons. Router tetap memegang izin & lingkup toko (`enforce_outlet_scope`/`scoped_outlet_ids`).
+
+def parse_dt(val) -> Optional[datetime]:
+    """Datetime aware (UTC) dari nilai tersimpan (objek datetime atau teks ISO); None bila kosong/tidak terbaca."""
+    if val is None:
+        return None
+    if isinstance(val, datetime):
+        return val if val.tzinfo else val.replace(tzinfo=timezone.utc)
+    try:
+        return datetime.fromisoformat(str(val).replace("Z", "+00:00"))
+    except Exception:  # noqa: BLE001 — nilai lama tak terbaca = tanpa kedaluwarsa
+        return None
+
+
+async def pending_customer_vouchers(customer_id: str, *, now: datetime, limit: int = 50) -> list[dict]:
+    """Voucher `pending` milik pelanggan (terbaru dulu). Yang lewat `expires_at` ditandai `expired` dulu — atomik per
+    dokumen (filter `status: pending`), klaim kasir yang bersamaan tidak tertimpa."""
+    db = get_db()
+    await db.redemptions.update_many(
+        {"customer_id": customer_id, "status": "pending", "expires_at": {"$lt": now}},
+        {"$set": {"status": "expired", "updated_at": now}},
+    )
+    return await db.redemptions.find({"customer_id": customer_id, "status": "pending"}).sort(
+        "created_at", -1).to_list(limit)
+
+
+async def redemption_by_code(code: str) -> Optional[dict]:
+    """Dokumen redemption untuk kode voucher (sudah dinormalkan huruf besar); None bila tidak ada."""
+    return await get_db().redemptions.find_one({"voucher_code": code})
+
+
+async def claim_at_outlet(code: str, *, outlet_id: Optional[str], staff_id: Optional[str],
+                          staff_note: Optional[str]) -> dict:
+    """Klaim voucher loyalty di kasir (`POST /api/outlet/vouchers/claim`) — `pending → claimed` compare-and-set
+    (SEC-02): klaim bersamaan → satu yang menang, sisanya "already_claimed". Voucher kedaluwarsa ditandai `expired`
+    hanya dari `pending` (P1-7 / G1: klaim yang sudah/sedang terjadi tidak tertimpa). Mengembalikan isi respons."""
+    db = get_db()
+    now = datetime.now(timezone.utc)
+    redemption = await redemption_by_code(code)
+    if not redemption:
+        return {"success": False, "message": f"Voucher '{code}' tidak ditemukan"}
+
+    expires = parse_dt(redemption.get("expires_at"))
+    if expires and now > expires:
+        await db.redemptions.update_one(
+            {"id": redemption["id"], "status": "pending"},
+            {"$set": {"status": "expired", "updated_at": now}},
+        )
+        if redemption.get("status") == "claimed":
+            return {"success": False, "message": "Voucher sudah diklaim sebelumnya",
+                    "status": "already_claimed", "reference_id": redemption.get("claimed_reference_id", "")}
+        return {"success": False, "message": "Voucher sudah kadaluarsa", "status": "expired"}
+
+    current_status = redemption.get("status")
+    if current_status == "claimed":   # idempoten: kode yang sama sudah diklaim
+        return {"success": False, "message": "Voucher sudah diklaim sebelumnya", "status": "already_claimed",
+                "reference_id": redemption.get("claimed_reference_id", "")}
+    if current_status == "expired":
+        return {"success": False, "message": "Voucher sudah kadaluarsa", "status": "expired"}
+    if current_status != "pending":
+        return {"success": False, "message": f"Status voucher tidak valid: {current_status}"}
+
+    reference_id = str(uuid.uuid4())
+    res = await db.redemptions.update_one(
+        {"id": redemption["id"], "status": "pending"},  # SEC-02: atomic claim (no double claim)
+        {"$set": {
+            "status": "claimed",
+            "claimed_at": now,
+            "claimed_by_user_id": staff_id,
+            "claimed_outlet_id": outlet_id,
+            "claimed_reference_type": "outlet_redeem",
+            "claimed_reference_id": reference_id,
+            "staff_note": staff_note or "",
+            "updated_at": now,
+        }},
+    )
+    if res.modified_count == 0:
+        return {"success": False, "message": "Voucher sudah diklaim sebelumnya", "status": "already_claimed"}
+    return {
+        "success": True,
+        "message": "Voucher berhasil diklaim!",
+        "reference_id": reference_id,
+        "reward_name": redemption.get("reward_name"),
+        "voucher_code": code,
+        "claimed_at": now.isoformat(),
+    }
+
+
+async def claimed_since(since: datetime, *, outlet_ids: Optional[list[str]], limit: int) -> list[dict]:
+    """Voucher yang diklaim (kasir/penjualan harian) sejak `since`, terbaru dulu; `outlet_ids` None = semua toko."""
+    query: dict = {
+        "status": "claimed",
+        "claimed_reference_type": {"$in": ["outlet_redeem", "daily_sales"]},
+        "$or": [{"claimed_at": {"$gte": since}}, {"claimed_at": {"$gte": since.isoformat()}}],
+    }
+    if outlet_ids is not None:
+        query["claimed_outlet_id"] = {"$in": outlet_ids}
+    return await get_db().redemptions.find(query).sort("claimed_at", -1).limit(limit).to_list(limit)

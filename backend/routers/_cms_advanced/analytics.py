@@ -1,18 +1,12 @@
-"""Analytics tracking + admin overview/popular endpoints."""
-import uuid
-from datetime import timedelta
+"""Analytics tracking + admin overview/popular endpoints. Data lewat `services/cms/analytics.py` (P3 / G8)."""
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
 
-from core.db import get_db
 from core.exceptions import ok_envelope
 from core.security import require_perm
 from models.public_forms import PublicPageViewIn
-
-from routers._cms_advanced._common import (
-    CONTENT_COLLECTION_MAP, NOW,
-)
+from services.cms import analytics as cms_analytics
 
 router = APIRouter()
 
@@ -23,20 +17,7 @@ async def track_page_view_admin(payload: PublicPageViewIn):
 
     P0-14 / R3-11: skema daftar-putih (teks ketat) — operator Mongo tidak pernah masuk ke filter upsert.
     """
-    content_type = payload.content_type
-    content_id = payload.content_id
-    today = NOW().date().isoformat()
-    db = get_db()
-    await db.content_analytics_daily.update_one(
-        {"content_type": content_type, "content_id": content_id, "date": today},
-        {"$inc": {"views": 1}, "$setOnInsert": {
-            "id": str(uuid.uuid4()),
-            "content_type": content_type,
-            "content_id": content_id,
-            "date": today,
-        }},
-        upsert=True,
-    )
+    await cms_analytics.track_view(payload.content_type, payload.content_id)
     return ok_envelope({"tracked": True})
 
 
@@ -46,39 +27,7 @@ async def analytics_overview(
     user: dict = Depends(require_perm("admin", "cms")),
 ):
     """Analytics overview: total views, daily trend, top content."""
-    db = get_db()
-    since = (NOW() - timedelta(days=days)).date().isoformat()
-
-    # Daily trend aggregation
-    pipeline = [
-        {"$match": {"date": {"$gte": since}}},
-        {"$group": {"_id": "$date", "views": {"$sum": "$views"}}},
-        {"$sort": {"_id": 1}},
-    ]
-    daily = await db.content_analytics_daily.aggregate(pipeline).to_list(length=400)
-    daily_trend = [{"date": d["_id"], "views": d["views"]} for d in daily]
-
-    # Total views
-    total_views_all = sum(d["views"] for d in daily)
-    since_7 = (NOW() - timedelta(days=7)).date().isoformat()
-    total_views_7d = sum(d["views"] for d in daily if d["_id"] >= since_7)
-
-    # By content type
-    by_type_pipeline = [
-        {"$match": {"date": {"$gte": since}}},
-        {"$group": {"_id": "$content_type", "views": {"$sum": "$views"}}},
-        {"$sort": {"views": -1}},
-    ]
-    by_type = await db.content_analytics_daily.aggregate(by_type_pipeline).to_list(length=20)
-    by_type_map = {b["_id"]: b["views"] for b in by_type}
-
-    return ok_envelope({
-        "total_views": total_views_all,
-        "views_7d": total_views_7d,
-        "daily_trend": daily_trend,
-        "by_type": by_type_map,
-        "period_days": days,
-    })
+    return ok_envelope(await cms_analytics.overview(days))
 
 
 @router.get("/analytics/popular")
@@ -89,31 +38,4 @@ async def analytics_popular(
     user: dict = Depends(require_perm("admin", "cms")),
 ):
     """Top content by page views."""
-    db = get_db()
-    since = (NOW() - timedelta(days=days)).date().isoformat()
-    match = {"date": {"$gte": since}}
-    if content_type:
-        match["content_type"] = content_type
-
-    pipeline = [
-        {"$match": match},
-        {"$group": {"_id": {"content_type": "$content_type", "content_id": "$content_id"}, "views": {"$sum": "$views"}}},
-        {"$sort": {"views": -1}},
-        {"$limit": limit},
-    ]
-    results = await db.content_analytics_daily.aggregate(pipeline).to_list(length=limit)
-
-    # Enrich with content titles
-    enriched = []
-    for r in results:
-        ct = r["_id"]["content_type"]
-        cid = r["_id"]["content_id"]
-        coll = CONTENT_COLLECTION_MAP.get(ct)
-        title = cid
-        if coll:
-            doc = await getattr(db, coll).find_one({"id": cid}, {"name": 1, "title": 1, "_id": 0})
-            if doc:
-                title = doc.get("name") or doc.get("title") or cid
-        enriched.append({"content_type": ct, "content_id": cid, "title": title, "views": r["views"]})
-
-    return ok_envelope(enriched)
+    return ok_envelope(await cms_analytics.popular(days, content_type, limit))

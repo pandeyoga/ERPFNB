@@ -197,3 +197,54 @@ async def explain_opname_variance(
         ],
         "confidence": float(parsed.get("confidence") or 0.5),
     }
+
+
+async def explain_for_session(session_id: str, user: dict, *, top_n: Optional[int] = None) -> dict:
+    """Penjelasan AI untuk satu sesi opname (POST /api/ai/opname/{id}/explain-variance).
+
+    Sesi dibaca lewat pemiliknya (`inventory_service.get_opname`, P3 / G8 — dulu query langsung di router); sesi toko
+    di luar lingkup pengguna = tidak ditemukan (P1-16). Selisih dihitung ulang dari baris server (otoritatif).
+    """
+    from core.db import get_db
+    from core.exceptions import NotFoundError
+    from core.security import doc_in_scope
+    from services import inventory_service
+    try:
+        sess = await inventory_service.get_opname(session_id)
+    except NotFoundError:
+        sess = None
+    if not sess or not doc_in_scope(user, sess):
+        return {"error": "Sesi opname tidak ditemukan"}
+    outlet_name = None
+    if sess.get("outlet_id"):
+        o = await get_db().outlets.find_one({"id": sess["outlet_id"]}, {"_id": 0, "name": 1})
+        outlet_name = (o or {}).get("name")
+    session_info = {
+        "id": sess.get("id"),
+        "outlet_id": sess.get("outlet_id"),
+        "outlet_name": outlet_name or sess.get("outlet_id"),
+        "opname_date": sess.get("opname_date"),
+        "period": sess.get("period"),
+        "counted_items": sess.get("counted_items") or 0,
+        "total_items": sess.get("total_items") or 0,
+        "total_variance_value": sess.get("total_variance_value") or 0,
+    }
+    lines = []
+    for ln in sess.get("lines") or []:
+        if ln.get("counted_qty") is None:
+            continue
+        system_qty = float(ln.get("system_qty") or 0)
+        counted_qty = float(ln.get("counted_qty") or 0)
+        variance = counted_qty - system_qty
+        unit_cost = float(ln.get("unit_cost") or 0)
+        lines.append({
+            "item_id": ln.get("item_id"),
+            "item_name": ln.get("item_name") or "-",
+            "unit": ln.get("unit") or "",
+            "system_qty": system_qty,
+            "counted_qty": counted_qty,
+            "variance": variance,
+            "variance_value": variance * unit_cost,
+        })
+    n = max(3, min(int(top_n or 10), 25))
+    return await explain_opname_variance(session=session_info, lines=lines, top_n=n)

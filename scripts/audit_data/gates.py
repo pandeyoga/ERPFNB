@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gerbang CI "ratchet" audit data (T2) — metrik statis G1..G15 vs baseline ter-commit.
+"""Gerbang CI "ratchet" audit data (T2) — metrik statis G1..G18 vs baseline ter-commit.
 
 Pemakaian (dari akar repo):
     python3 scripts/audit_data/gates.py                    # cetak metrik + banding baseline (exit 1 bila ada yang NAIK)
@@ -42,6 +42,19 @@ Metrik (semua dihitung dengan AST/regex lokal, tanpa impor kode aplikasi — kec
   G14 ukuran PR jalur uang: pemeriksaan PR (scripts/audit_data/pr_size.py, CI pull_request) terpasang & daftar path
       uangnya (PR_UANG_PATHS) tidak basi. Angka = masalah konfigurasi. Batas: PR_BATAS_BERKAS / PR_BATAS_BARIS. (L-23)
   G15 CLAUDE.md: semua path/berkas yang disebut ada, dan aturan data inti (ATURAN_INTI_CLAUDE) tercantum. (L-23, Pr1)
+  --- P3 (ADR-0012 integer sen, docs/money/RENCANA_INTEGER_SEN.md §7; detektor di scripts/audit_data/money_fields.py) ---
+  G16 aritmetika float pada uang: `float(` / `round(…, 2)` yang argumennya atau targetnya nama field uang
+      (`money_fields.is_money`) [services/ + routers/]; `core/money.py` dikecualikan. (money_fields.g16_sites)
+  G17 tulis-ganda tidak lengkap di koleksi sen (kunci `MONEY_SPEC` di backend/services/_money/spec.py; berkas tidak ada
+      = belum ada koleksi sen = 0; tidak terbaca = pelanggaran): situs tulis yang mengisi `f` tanpa `f_sen` atau
+      sebaliknya (insert/replace/`$set`/`$setOnInsert`/`$push`/pipeline/bulk), `$inc`/`$mul` pada field uang (pakai
+      money.inc_pipeline), dokumen/update/isi array tak terlacak (spread parameter, fungsi modul lain). Pembungkus dari
+      core.money / services._money dipercaya. [core services routers utils repositories seed]
+  G18 baca rupiah lama di koleksi sen: `$sum` dan perbandingan `$gt/$gte/$lt/$lte` (filter, `$match`, `$expr`/`$cond`)
+      pada `f` tanpa sufiks `_sen`; plus konversi sen manual di luar core/money.py (`x_sen / 100`, `… * 100` ke
+      `*_sen`, `int(round(uang * 100))`). `$inc` pada field rupiah dihitung di G17 saja (tidak ganda). Persentase
+      `nominal * tarif / 100` bukan konversi sen (G16/money.pct). (money_fields.sen_sites)
+      Pengecualian G16–G18 beralasan: komentar `# money-ok: alasan` di baris itu / tepat di atas pernyataannya.
 
 Aturan ratchet: angka NAIK = gagal. Angka TURUN = lulus tetapi baseline harus diperbarui (jalankan --update-baseline
 lalu commit) supaya perbaikan tidak bisa mundur lagi. Mengubah DEFINISI gerbang (mis. core/money_routes.py baru)
@@ -623,6 +636,157 @@ def _write_sites() -> list[dict]:
     return _memo("wsites", _write_sites_scan)
 
 
+# ── Resolusi nama koleksi lewat peta konstanta (P3 / G6) ─────────────────────────────────────────────────────────
+# Nama koleksi yang dibangun dari PETA KONSTANTA tetap bisa diperiksa statis: `MAP[x]` / `MAP.get(x)` (MAP = dict literal
+# di modul ini atau diimpor dari modul backend), variabel lokal yang di-assign dari ekspresi itu, fungsi modul yang
+# me-return-nya, dan atribut dataclass/NamedTuple (`spec.coll` dengan `spec: Spec`) = semua literal field itu di
+# konstruktor `Spec(...)` modul yang sama. Hasilnya SEMUA nilai peta (asumsi konservatif). Satu bagian tak literal →
+# tetap dinamis (fail-closed).
+_RESOLVE_DEPTH = 4
+
+
+def _module_file(mod: str, rel_from: str = "", level: int = 0) -> str | None:
+    if level:
+        base = os.path.dirname(os.path.join(BACKEND, rel_from))
+        for _ in range(level - 1):
+            base = os.path.dirname(base)
+        parts = [base] + (mod.split(".") if mod else [])
+    else:
+        parts = [BACKEND] + mod.split(".")
+    p = os.path.join(*parts)
+    for cand in (p + ".py", os.path.join(p, "__init__.py")):
+        if os.path.isfile(cand):
+            return cand
+    return None
+
+
+def _resolve_ctx(tree, rel: str) -> dict:
+    key = ("rctx", id(tree))
+    hit = _CACHE.get(key)
+    if hit is not None and hit[0] is tree:
+        return hit[1]
+    consts = dict(_module_consts(tree))
+    mods: dict = {}
+    for n in tree.body:
+        if isinstance(n, ast.ImportFrom):
+            src = _module_file(n.module or "", rel, n.level)
+            for a in n.names:
+                sub = _module_file(f"{n.module}.{a.name}" if n.module else a.name, rel, n.level)
+                if sub:                              # `from services import modul` → modul
+                    mods[a.asname or a.name] = sub
+                elif src and (t := _parse(src)) is not None:
+                    v = _module_consts(t).get(a.name)
+                    if v is not None and (a.asname or a.name) not in consts:
+                        consts[a.asname or a.name] = v
+        elif isinstance(n, ast.Import):
+            for a in n.names:
+                sub = _module_file(a.name)
+                if sub and a.asname:
+                    mods[a.asname] = sub
+    ctx = {"consts": consts, "mods": mods, "tree": tree,
+           "funcs": {n.name: n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))},
+           "classes": {n.name: n for n in tree.body if isinstance(n, ast.ClassDef)}}
+    _CACHE[key] = (tree, ctx)
+    return ctx
+
+
+def _dict_of(node, ctx) -> dict | None:
+    if isinstance(node, ast.Name):
+        v = ctx["consts"].get(node.id)
+        return v if isinstance(v, dict) else None
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in ctx["mods"]:
+        t = _parse(ctx["mods"][node.value.id])
+        v = _module_consts(t).get(node.attr) if t is not None else None
+        return v if isinstance(v, dict) else None
+    return None
+
+
+def _dict_str_values(d: dict) -> set | None:
+    vals = set(d.values())
+    return vals if vals and all(isinstance(v, str) for v in vals) else None
+
+
+def _field_literals(cls, field: str, ctx) -> set | None:
+    """Literal field `field` di semua konstruktor `Cls(...)` modul (dataclass/NamedTuple: urutan field = urutan anotasi)."""
+    order = [s.target.id for s in cls.body if isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name)]
+    if field not in order:
+        return None
+    idx, out = order.index(field), set()
+    for n in ast.walk(ctx["tree"]):
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == cls.name:
+            arg = next((k.value for k in n.keywords if k.arg == field), n.args[idx] if len(n.args) > idx else None)
+            if not (isinstance(arg, ast.Constant) and isinstance(arg.value, str)):
+                return None
+            out.add(arg.value)
+    return out or None
+
+
+def _param_annotation(scope, name: str) -> str | None:
+    if not isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return None
+    a = scope.args
+    for arg in a.posonlyargs + a.args + a.kwonlyargs:
+        if arg.arg == name and arg.annotation is not None:
+            ann = arg.annotation
+            if isinstance(ann, ast.Constant) and isinstance(ann.value, str):
+                return ann.value
+            return ann.id if isinstance(ann, ast.Name) else None
+    return None
+
+
+def _resolve_strs(node, scope, ctx, depth: int = 0) -> set | None:
+    """Himpunan nilai string yang mungkin untuk `node`; None = tidak bisa dipastikan statis."""
+    if depth > _RESOLVE_DEPTH or node is None:
+        return None
+    if isinstance(node, ast.Constant):
+        return {node.value} if isinstance(node.value, str) else None
+    if isinstance(node, ast.IfExp):
+        a, b = _resolve_strs(node.body, scope, ctx, depth + 1), _resolve_strs(node.orelse, scope, ctx, depth + 1)
+        return a | b if a is not None and b is not None else None
+    if isinstance(node, ast.Subscript):
+        d = _dict_of(node.value, ctx)
+        return _dict_str_values(d) if d is not None else None
+    if isinstance(node, ast.Call):
+        f = node.func
+        if isinstance(f, ast.Attribute) and f.attr == "get" and (d := _dict_of(f.value, ctx)) is not None:
+            vals = _dict_str_values(d)
+            default = node.args[1] if len(node.args) > 1 else None
+            if default is not None and not (isinstance(default, ast.Constant) and default.value is None):
+                extra = _resolve_strs(default, scope, ctx, depth + 1)
+                return vals | extra if vals is not None and extra is not None else None
+            return vals
+        if isinstance(f, ast.Name) and f.id in ctx["funcs"]:
+            fn = ctx["funcs"][f.id]
+            rets = [r.value for r in _own_nodes(fn) if isinstance(r, ast.Return) and r.value is not None]
+            out: set = set()
+            for r in rets:
+                got = _resolve_strs(r, fn, ctx, depth + 1)
+                if got is None:
+                    return None
+                out |= got
+            return out or None
+        return None
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+        cls = ctx["classes"].get(_param_annotation(scope, node.value.id) or "")
+        return _field_literals(cls, node.attr, ctx) if cls is not None else None
+    if isinstance(node, ast.Name):
+        v = ctx["consts"].get(node.id)
+        if isinstance(v, str):
+            return {v}
+        vals = [n.value for n in _own_nodes(scope) if isinstance(n, ast.Assign) and len(n.targets) == 1
+                and isinstance(n.targets[0], ast.Name) and n.targets[0].id == node.id] if scope is not None else []
+        if not vals:
+            return None
+        out = set()
+        for v in vals:
+            got = _resolve_strs(v, scope, ctx, depth + 1)
+            if got is None:
+                return None
+            out |= got
+        return out
+    return None
+
+
 def _write_sites_scan() -> list[dict]:
     out = []
     for p in _app_files():
@@ -632,6 +796,7 @@ def _write_sites_scan() -> list[dict]:
         tree = _parse(p)
         if not tree:
             continue
+        rctx = _resolve_ctx(tree, rel)
         for scope, env0, dassign, subk, calias, consts in _scopes(tree):
             for n, env in _walk_env(scope, env0, consts):
                 if not isinstance(n, ast.Call):
@@ -644,12 +809,15 @@ def _write_sites_scan() -> list[dict]:
                     for a in n.args[2:]:
                         v = _plit(a)
                         vals |= {x for x in (v if isinstance(v, tuple) else (v,)) if isinstance(x, str)}
-                    out.append({"file": rel, "line": n.lineno, "colls": _str_values(n.args[0], env), "op": name,
+                    colls = _str_values(n.args[0], env) or sorted(_resolve_strs(n.args[0], scope, rctx) or ())
+                    out.append({"file": rel, "line": n.lineno, "colls": colls, "op": name,
                                 "status_fields": {field}, "values": vals})
                 elif name in _WRITE_OPS and isinstance(n.func, ast.Attribute):
                     colls = _coll_names(n.func.value, env, calias)
                     if colls is None:
                         continue
+                    if not colls and isinstance(n.func.value, ast.Subscript) and _is_db(n.func.value.value):
+                        colls = sorted(_resolve_strs(n.func.value.slice, scope, rctx) or ())
                     sfields: set = set()
                     if name in _STATUS_UPD_OPS and len(n.args) >= 2:
                         for d in _resolve_dict(n.args[1], dassign):
@@ -690,8 +858,45 @@ def _owned(rel: str, meta, reg) -> bool:
 # ── G5 ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 # Koleksi legal-hold yang SENGAJA tanpa kunci bisnis unik: "<koleksi>": "alasan" (ditinjau manusia; jangan diisi untuk
 # menurunkan angka tanpa analisis — dokumen sama yang tercatat dua kali adalah akar L-07/L-12/L-36).
+_G5_DOK_MANUAL = ("dokumen yang dibuat pengguna, bernomor seri (doc_no unik otomatis core/db._ensure_identity_indexes); "
+                  "tidak ada nomor eksternal/kunci alami — dua pengajuan bernilai sama sah. Anti-ganda: Idempotency-Key "
+                  "(route uang, core/idempotency.py) + klaim status atomik core/claims.py (P3 analisis penulis 2026-12-13)")
 G5_TANPA_KUNCI_BISNIS: dict[str, str] = {
     "consent_ledger": "ledger peristiwa append-only (KP-23): tiap baris = satu peristiwa grant/withdraw/erase, unik oleh id; tidak ada kunci bisnis — peristiwa terbaru per subjek+tujuan yang berlaku (keputusan 2026-12-12)",
+    # ── P3 (U2): analisis penulis tiap koleksi legal hold — kunci alami yang ada SUDAH di-index (core/db.py, G5 P3) ──
+    "audit_log": "jejak audit append-only (core/audit.log): tiap baris = satu peristiwa; peristiwa sama boleh berulang "
+                 "(dua edit identik), unik oleh id; dedup alarm memakai after.stamp di claim_sweeper",
+    "inventory_movements": "buku besar mutasi stok (satu jalur tulis _inventory/valuation.record_movements, ADR-0004): satu "
+                           "dokumen sumber menghasilkan banyak baris (item sama di beberapa baris, keluar+masuk transfer) "
+                           "tanpa nomor baris; keunikan dijaga dokumen sumber (klaim status) + reverse_movements",
+    "cash_balance_snapshots": "riwayat saldo kas append-only (cash_position_service._snapshot): tiap unggahan/rekonsiliasi "
+                              "= satu titik riwayat; saldo berlaku = snapshot terbaru per akun, bukan kunci unik",
+    "efaktur_export_jobs": "riwayat ekspor e-Faktur per masa (efaktur_service.create_export_job): ekspor ulang setelah koreksi sah & "
+                           "dicatat; keunikan faktur dijaga tax_invoices (ti_source_unique, ti_nsfp_unique)",
+    "ebupot_export_jobs": "riwayat ekspor e-Bupot per masa (ebupot_service.export_ebupot): ekspor ulang sah & dicatat; "
+                          "nomor bukti potong persisten per withholding (tax_service.assign_bupot_ref, bupot_ref sekali)",
+    "bank_recon_sessions": "sesi kerja rekonsiliasi per unggahan rekening koran; baris mutasi fisik yang sama dijaga unik "
+                           "di bank_recon_row_claims (bank_account_id,row_key) P2-5/L-43, bukan di sesi",
+    "budgets": "versi anggaran per cakupan+periode (draft/revisi/impor) sah berdampingan; laporan memakai satu dokumen "
+               "approved/locked terbaru (CTL-07, _budget/vs_actual) — bukan buku besar uang",
+    "recurring_journals": "templat jurnal berulang (definisi, nama bebas); keunikan hasil dijaga journal_entries "
+                          "source_id unik per (templat, bulan) — je_source_unique_partial",
+    "opname_sessions": "sesi hitung stok (inventory_service.start_opname / Impor Cerdas _commit_opname) = peristiwa kerja; "
+                       "sesi ulang/impor per toko sah, varians diposting sekali lewat klaim status submitting→submitted",
+    "payment_requests": "Payment manual/dari templat (payment_service.new_payment_doc): satu tagihan boleh dibayar "
+                        "bertahap (beberapa Payment), templat boleh diterapkan berulang; " + _G5_DOK_MANUAL,
+    "payment_runs": "batch pembayaran manual/dari templat (apply berulang sah, apply_count); PAY yang sama tidak bisa "
+                    "masuk dua run hidup (klaim payment_run_id) — " + _G5_DOK_MANUAL,
+    "purchase_orders": "PO manual; satu PR boleh dipecah ke beberapa PO/vendor (pr_ids) — " + _G5_DOK_MANUAL,
+    "adjustments": "penyesuaian stok manual (inventory_service.create_adjustment) — " + _G5_DOK_MANUAL,
+    "transfers": "transfer stok antar toko manual (inventory_service.create_transfer) — " + _G5_DOK_MANUAL,
+    "fund_transfers": "pemindahan dana antar rekening manual (cash_bank_service.create_transfer) — " + _G5_DOK_MANUAL,
+    "reimbursements": "pengajuan reimburse karyawan (self_service) — " + _G5_DOK_MANUAL,
+    "employee_advances": "pengajuan kasbon karyawan (_hr/advances.create_advance) — " + _G5_DOK_MANUAL,
+    "credit_notes": "nota kredit/debit/refund manual (credit_note_service.create_note); beberapa nota per invoice sah "
+                    "(parsial) — " + _G5_DOK_MANUAL,
+    "reservations": "reservasi tamu (_reservation/crud): tamu sama boleh memesan beberapa kali/slot; DP lewat "
+                    "_reservation/deposit (klaim) — " + _G5_DOK_MANUAL,
 }
 
 
@@ -704,8 +909,18 @@ def g5() -> list[str]:
 
 
 # ── G6 ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+# Delegasi status (registri `STATUS_DELEGATES` di core/collections.py): berkas mesin status lintas domain → koleksi yang
+# transisi status-nya SAH ia tulis walau bukan pemilik (mesin persetujuan, penyapu klaim, alur kerja CMS). Hanya berlaku
+# untuk koleksi yang TERSELESAIKAN statis (nama dinamis tetap pelanggaran) dan entri yang tidak lagi dipakai = pelanggaran
+# ("delegasi basi") — registri tidak bisa menjadi daftar putih yang melebar diam-diam.
+def _delegates(reg) -> dict:
+    return {f: set(cs) for f, cs in (getattr(reg, "STATUS_DELEGATES", None) or {}).items()}
+
+
 def g6() -> list[str]:
     reg = _registry()
+    deleg = _delegates(reg)
+    used: set = set()
     out = []
     for s in _write_sites():
         if not s["status_fields"]:
@@ -720,7 +935,14 @@ def g6() -> list[str]:
             meta = reg.COLLECTIONS.get(c)
             if meta is None or meta.shared or not meta.owners or _owned(s["file"], meta, reg):
                 continue
+            if c in deleg.get(s["file"], ()):
+                used.add((s["file"], c))
+                continue
             out.append(f"{s['file']}:{s['line']} {c}.{fields} ({s['op']}; pemilik: {', '.join(meta.owners)})")
+    for f, cs in sorted(deleg.items()):
+        for c in sorted(cs - {u[1] for u in used if u[0] == f}):
+            out.append(f"core/collections.py STATUS_DELEGATES[{f!r}] {c}: delegasi basi (berkas tidak menulis status "
+                       "koleksi itu / bukan koleksi milik modul lain) — hapus entri")
     return sorted(set(out))
 
 
@@ -1143,7 +1365,7 @@ MODUL_INTI_UANG = (
     "backend/core/security.py", "backend/core/clock.py", "backend/core/collections.py", "backend/core/db.py",
     "backend/services/_inventory/valuation.py", "backend/services/tax_profile_service.py",
     "backend/services/tax_rules_id.py", "backend/services/_pph21/*.py", "backend/services/backup_service.py",
-    "backend/scripts/restore_drill.py",
+    "backend/scripts/restore_drill.py", "backend/core/money.py",
 )
 ADR_DIR = ("docs", "adr")
 ADR_MAKS_BARIS = 60
@@ -1234,6 +1456,7 @@ PR_UANG_PATHS = (
     "backend/services/efaktur_service.py", "backend/services/ebupot_service.py", "backend/services/outlet_service.py",
     "backend/services/recurring_journal_service.py", "backend/services/journal_service.py",
     "backend/core/tx.py", "backend/core/claims.py", "backend/core/idempotency.py", "backend/core/outbox.py",
+    "backend/core/money.py",
     "backend/routers/payments.py", "backend/routers/payment_runs.py", "backend/routers/payment_requests.py",
     "backend/routers/cash_bank.py", "backend/routers/ar.py", "backend/routers/finance.py", "backend/routers/tax.py",
     "backend/routers/credit_notes.py", "backend/routers/fixed_asset.py",
@@ -1361,6 +1584,66 @@ def g15() -> list[str]:
     return sorted(out)
 
 
+# ── G16–G18: uang integer sen (detektor di money_fields.py, dimuat per path — skrip audit, bukan kode aplikasi) ──
+_MF = None
+_SEN_SCAN = _SCAN_APP + ("seed",)
+
+
+def money_fields_mod():
+    global _MF
+    if _MF is None:
+        import importlib.util
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "money_fields.py")
+        spec = importlib.util.spec_from_file_location("_gates_money_fields", path)
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = mod
+        spec.loader.exec_module(mod)
+        _MF = mod
+    return _MF
+
+
+def _parsed(subs) -> list:
+    """Berkas ter-parse (cache gates) sebagai objek ber-atribut path/rel/src/tree untuk detektor money_fields."""
+    from types import SimpleNamespace
+    out = []
+    for sub in subs:
+        for p in _files(sub):
+            tree = _parse(p)
+            if tree is not None:
+                out.append(SimpleNamespace(path=p, rel=_rel_b(p), src=_src(p), tree=tree))
+    return out
+
+
+def g16() -> list[str]:
+    return sorted(money_fields_mod().g16_sites(_parsed(("services", "routers"))))
+
+
+def _sen_scan() -> tuple[list[str], list[str]]:
+    mf = money_fields_mod()
+    spec_path = os.path.join(BACKEND, *mf.SPEC_REL.split("/"))
+    fp = []
+    for sub in _SEN_SCAN:
+        for p in _files(sub):
+            st = os.stat(p)
+            fp.append((p, st.st_mtime_ns, st.st_size))
+    if os.path.exists(spec_path):
+        st = os.stat(spec_path)
+        fp.append((spec_path, st.st_mtime_ns, st.st_size))
+    key = ("sen", BACKEND, tuple(fp))
+    if key not in _CACHE:
+        spec, errors = mf.load_money_spec(BACKEND)
+        _CACHE[key] = mf.sen_sites(_parsed(_SEN_SCAN), spec, errors)
+    return _CACHE[key]
+
+
+def g17() -> list[str]:
+    return _sen_scan()[0]
+
+
+def g18() -> list[str]:
+    return _sen_scan()[1]
+
+
 GATES = {
     "G1": ("transisi status tanpa CAS", g1),
     "G2": ("except Exception menelan galat posting jurnal", g2),
@@ -1377,6 +1660,9 @@ GATES = {
     "G13": ("ADR: modul inti uang tanpa ADR / ADR tidak lengkap", g13),
     "G14": ("pemeriksa ukuran PR jalur uang tidak terpasang / path basi", g14),
     "G15": ("CLAUDE.md: path tidak ada / aturan data inti hilang", g15),
+    "G16": ("aritmetika float (float/round 2) pada field uang", g16),
+    "G17": ("tulis-ganda rupiah/_sen tidak lengkap di koleksi sen", g17),
+    "G18": ("$sum/perbandingan rupiah lama di koleksi sen + konversi sen manual", g18),
 }
 
 
@@ -1393,7 +1679,8 @@ def write_baseline(res: dict) -> None:
     data = {
         "_catatan": "Ratchet audit data (T2). Angka hanya boleh turun. Perbarui: python3 scripts/audit_data/gates.py "
                     "--update-baseline. G5–G15 dari P1-18 (baseline awal 2026-12-12); G11/G12 memakai "
-                    "core/money_routes.py bila ada (perubahan sumber = perbarui baseline sekali).",
+                    "core/money_routes.py bila ada (perubahan sumber = perbarui baseline sekali). G16–G18 dari P3 "
+                    "(ADR-0012 integer sen; G17/G18 berlaku per koleksi di services/_money/spec.py MONEY_SPEC).",
         "metrics": {k: len(v) for k, v in res.items()},
         "deskripsi": {k: GATES[k][0] for k in GATES},
     }
@@ -1422,7 +1709,7 @@ def compare(res: dict, base: dict) -> tuple[list[str], list[str]]:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--update-baseline", action="store_true")
-    ap.add_argument("--list", metavar="G", help="cetak daftar situs untuk satu gerbang (G1..G15)")
+    ap.add_argument("--list", metavar="G", help="cetak daftar situs untuk satu gerbang (G1..G18)")
     a = ap.parse_args()
     if a.list:
         g = a.list.upper()

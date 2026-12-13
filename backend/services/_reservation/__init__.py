@@ -25,3 +25,8 @@ from services._reservation.reports import (  # noqa: F401
     executive_summary,
     finance_deposit_summary,
 )
+from services._reservation.outlet_config import (  # noqa: F401
+    resolve_public_outlet,
+    list_settings,
+    save_settings,
+)

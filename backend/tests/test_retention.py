@@ -150,9 +150,9 @@ async def _produce(coll: str, tag: str) -> None:
         from routers.public_content import track_page_view
         await track_page_view(PublicPageViewIn(content_type="page", content_id=f"hal-{tag}"))
     elif coll == "telegram_webhook_updates":
-        from routers.telegram import _first_delivery
+        from services.telegram_service import first_delivery
         db = core_db.get_db()
-        assert await _first_delivery(await db.telegram_webhook_updates.count_documents({}) + 1000)
+        assert await first_delivery(await db.telegram_webhook_updates.count_documents({}) + 1000)
     else:  # pragma: no cover
         raise AssertionError(f"tidak ada produsen untuk {coll}")
 

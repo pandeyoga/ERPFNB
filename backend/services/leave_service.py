@@ -62,6 +62,13 @@ async def resolve_employee(ref: Optional[str]) -> dict:
     return emp
 
 
+async def employee_scope_doc(employee_id: str) -> dict:
+    """`{"outlet_id": ...}` karyawan (untuk cek lingkup toko pembaca cuti, S-09); `{}` bila karyawan tidak ada.
+    P3 / G8: dulu query langsung di `routers/leave.py`."""
+    emp = await get_db().employees.find_one({"id": employee_id, "deleted_at": None}, {"_id": 0, "outlet_id": 1})
+    return emp or {}
+
+
 def compute_days(start_date: str, end_date: Optional[str]) -> float:
     """L-17 / A3-07 (E-24): jumlah hari cuti dihitung server dari tanggal (hari kalender, inklusif — operasional F&B
     buka 7 hari, aturan yang sama dengan kode lama); `days_count` kiriman klien diabaikan."""

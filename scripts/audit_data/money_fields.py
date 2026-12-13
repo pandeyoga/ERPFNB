@@ -6,7 +6,9 @@ Pemakaian (dari akar repo; offline, tanpa data produksi, tanpa impor kode aplika
     python3 scripts/audit_data/money_fields.py --format json         # mesin-terbaca (untuk skrip/agen fase berikut)
     python3 scripts/audit_data/money_fields.py --collection ap_ledgers --collection ar_invoices
     python3 scripts/audit_data/money_fields.py --phase F2            # hanya koleksi satu fase
-    python3 scripts/audit_data/money_fields.py --g16                 # usulan gerbang G16: situs aritmetika float uang
+    python3 scripts/audit_data/money_fields.py --g16                 # gerbang G16: situs aritmetika float uang
+    python3 scripts/audit_data/gates.py --list G17                   # G16–G18 terpasang di gates.py (detektor di sini:
+                                                                     #   g16_sites, load_money_spec, sen_sites)
 
 Sumber: registri `backend/core/collections.py` (domain, legal hold, pemilik) + pemindaian AST/regex kode backend
 (`core services routers utils seed scripts models`), dataset AI (`services/ai/agent/datasets.py`) dan teks frontend.
@@ -309,12 +311,25 @@ def _str(node):
     return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
 
 
+SEN_SUFFIX = "_sen"
+
+
+def _helper_arg(node, name: str):
+    """`name("f", ...)` / `money.name("f", ...)` (pembantu core/money) → "f"; selain itu None."""
+    if isinstance(node, ast.Call) and node.args and (
+            (isinstance(node.func, ast.Name) and node.func.id == name)
+            or (isinstance(node.func, ast.Attribute) and node.func.attr == name)):
+        return _str(node.args[0])
+    return None
+
+
 class FileScan:
-    def __init__(self, path: str):
-        self.rel = _rel(path)
-        self.src = open(path, encoding="utf-8", errors="replace").read()
+    def __init__(self, path: str, rel: str | None = None, src: str | None = None, tree=None):
+        """`src`/`tree` opsional: pemanggil yang sudah mem-parse berkas (gates.py) memakai ulang hasilnya."""
+        self.rel = rel or _rel(path)
+        self.src = src if src is not None else open(path, encoding="utf-8", errors="replace").read()
         try:
-            self.tree = ast.parse(self.src)
+            self.tree = tree if tree is not None else ast.parse(self.src)
         except SyntaxError:
             self.tree = ast.Module(body=[], type_ignores=[])
         self.consts = {}
@@ -432,6 +447,8 @@ class FileScan:
                     name = prefix + _str(k)
                     yield name, v
                     yield from self._nested(v, sc, name, depth + 1, seen, env)
+                elif _helper_arg(k, "sen_field") is not None:          # {money.sen_field("total"): c}
+                    yield prefix + _helper_arg(k, "sen_field") + SEN_SUFFIX, v
         elif isinstance(e, ast.DictComp):
             g = e.generators[0] if e.generators else None
             if g and isinstance(e.key, ast.Name) and isinstance(g.target, ast.Name) and e.key.id == g.target.id and \
@@ -462,7 +479,10 @@ class FileScan:
                     self.miss = True      # dokumen/spread dari luar modul (parameter, impor) — tidak terlacak
         elif isinstance(e, ast.Call):
             f = e.func
-            if isinstance(f, ast.Name) and f.id == "dict":
+            if _helper_arg(e, "dual") is not None:                      # money.dual("total", c) → {total_sen, total}
+                yield prefix + _helper_arg(e, "dual") + SEN_SUFFIX, e
+                yield prefix + _helper_arg(e, "dual"), e
+            elif isinstance(f, ast.Name) and f.id == "dict":
                 for kw in e.keywords:
                     if kw.arg:
                         yield prefix + kw.arg, kw.value
@@ -717,8 +737,59 @@ def ai_datasets() -> dict:
     return out
 
 
-# ── G16 (usulan): aritmetika float pada field uang ────────────────────────────────────────────────────────────────
+# ── Gerbang G16–G18 (dipasang di scripts/audit_data/gates.py; rencana §7) ─────────────────────────────────────────
+MONEY_CORE = "core/money.py"     # satu-satunya tempat konversi rupiah↔sen & aritmetika uang mentah (tidak dihitung)
+MONEY_OK = re.compile(r"#\s*money-ok\s*:\s*\S")
+SPEC_REL = "services/_money/spec.py"
+SEN_SCAN = ("core", "services", "routers", "utils", "repositories", "seed")
+
+
+def ok_lines(src: str, tree=None) -> set[int]:
+    """Baris yang dikecualikan `# money-ok: alasan` (alasan wajib): baris yang memuat komentar itu; komentar-saja
+    di atas pernyataan → seluruh pernyataan sederhana itu (pernyataan majemuk: hanya baris kepalanya)."""
+    lines = src.splitlines()
+    out: set[int] = set()
+    above: set[int] = set()
+    for i, ln in enumerate(lines, 1):
+        if not MONEY_OK.search(ln):
+            continue
+        out.add(i)
+        if ln.lstrip().startswith("#"):
+            j = i + 1
+            while j <= len(lines) and (not lines[j - 1].strip() or lines[j - 1].lstrip().startswith("#")):
+                j += 1
+            out.add(j)
+            above.add(j)
+    if above and tree is not None:
+        for n in ast.walk(tree):
+            if isinstance(n, ast.stmt) and n.lineno in above:
+                body = getattr(n, "body", None)
+                end = (body[0].lineno - 1) if isinstance(body, list) and body and isinstance(body[0], ast.AST) \
+                    else (n.end_lineno or n.lineno)
+                out.update(range(n.lineno, max(end, n.lineno) + 1))
+    return out
+
+
+def _excused(node, ok: set[int]) -> bool:
+    a = getattr(node, "lineno", 0)
+    return any(x in ok for x in range(a, (getattr(node, "end_lineno", None) or a) + 1))
+
+
+def _parents(tree) -> dict:
+    parent = {}
+    for p in ast.walk(tree):
+        for ch in ast.iter_child_nodes(p):
+            parent[id(ch)] = p
+    return parent
+
+
+# ── G16: aritmetika float pada field uang ────────────────────────────────────────────────────────────────────────
 def _money_ref(node) -> bool:
+    return any(is_money(s) for s in _names(node))
+
+
+def _names(node):
+    """Nama field/variabel yang disentuh ekspresi: `x`, `o.x`, `d["x"]`, `d.get("x")`."""
     for n in ast.walk(node):
         s = None
         if isinstance(n, ast.Subscript):
@@ -729,22 +800,33 @@ def _money_ref(node) -> bool:
             s = n.attr
         elif isinstance(n, ast.Name):
             s = n.id
-        if s and is_money(s):
-            return True
-    return False
+        if s:
+            yield s
+
+
+def _target_names(node, parent) -> list[str]:
+    """Kunci dict / nama variabel yang menerima hasil `node` (`{"total": node}`, `total = node`)."""
+    p = parent.get(id(node))
+    if isinstance(p, ast.Dict):
+        i = next((j for j, v in enumerate(p.values) if v is node), None)
+        return [_str(p.keys[i])] if i is not None and _str(p.keys[i]) is not None else []
+    if isinstance(p, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+        tg = p.targets if isinstance(p, ast.Assign) else [p.target]
+        return [s for t in tg for s in _names(t)]
+    return []
 
 
 def g16_sites(files) -> list[str]:
-    """Usulan G16: `float(...)` atau `round(..., 2)` yang argumennya menyentuh field/variabel uang, atau hasilnya
-    ditaruh di kunci/variabel uang. [services/ + routers/]. `core/money.py` & tes tidak dihitung."""
+    """G16: `float(...)` atau `round(..., 2)` yang argumennya menyentuh field/variabel uang, atau hasilnya ditaruh di
+    kunci/variabel uang. [services/ + routers/]. `core/money.py` & tes tidak dihitung; `# money-ok: alasan`
+    mengecualikan.
+    `files`: objek ber-atribut `rel`, `tree`, `src` (FileScan atau hasil parse gates.py)."""
     out = []
     for fs in files:
-        if not fs.rel.startswith(("services/", "routers/")):
+        if not fs.rel.startswith(("services/", "routers/")) or fs.rel == MONEY_CORE:
             continue
-        parent = {}
-        for p in ast.walk(fs.tree):
-            for ch in ast.iter_child_nodes(p):
-                parent[id(ch)] = p
+        parent: dict | None = None
+        ok = ok_lines(fs.src, fs.tree) if "money-ok" in fs.src else set()
         for n in ast.walk(fs.tree):
             if not (isinstance(n, ast.Call) and isinstance(n.func, ast.Name)):
                 continue
@@ -755,15 +837,575 @@ def g16_sites(files) -> list[str]:
                 continue
             hit = _money_ref(n.args[0])
             if not hit:
+                parent = _parents(fs.tree) if parent is None else parent
                 p = parent.get(id(n))
                 if isinstance(p, ast.Dict):
-                    i = next((j for j, v in enumerate(p.values) if v is n), None)
-                    hit = i is not None and _str(p.keys[i]) is not None and is_money(_str(p.keys[i]))
+                    hit = any(is_money(t) for t in _target_names(n, parent))
                 elif isinstance(p, ast.Assign):
                     hit = any(isinstance(t, ast.Name) and is_money(t.id) for t in p.targets)
-            if hit:
+            if hit and not _excused(n, ok):
                 out.append(f"{fs.rel}:{n.lineno} {'float(' if is_float else 'round(, 2)'}")
     return out
+
+
+# ── Spesifikasi koleksi sen (services/_money/spec.py → MONEY_SPEC: {koleksi: CollSpec}) ─────────────────────────
+_SPEC_ORDER = ("version", "scalars", "arrays", "zero_default")
+
+
+class SpecDynamic(Exception):
+    """MONEY_SPEC tidak bisa dibaca statis (dibangun dinamis) → coba impor."""
+
+
+def _callee(f) -> str:
+    return f.attr if isinstance(f, ast.Attribute) else (f.id if isinstance(f, ast.Name) else "")
+
+
+def _base_field(name: str) -> str:
+    return name[:-len(SEN_SUFFIX)] if name.endswith(SEN_SUFFIX) else name
+
+
+def spec_static(src: str) -> dict[str, set[str]]:
+    """MONEY_SPEC dibaca dari AST: dict literal (boleh `**` gabungan & nama konstanta modul) berisi
+    `CollSpec(version, scalars, arrays, zero_default)` (posisional mengikuti urutan field kelas CollSpec bila
+    didefinisikan di modul, atau kata kunci). → {koleksi: {path rupiah}} — skalar `f`, array `arr.f`."""
+    tree = ast.parse(src)
+    top: dict[str, ast.AST] = {}
+    order = list(_SPEC_ORDER)
+    for n in tree.body:
+        if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
+            top[n.targets[0].id] = n.value
+        elif isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name) and n.value is not None:
+            top[n.target.id] = n.value
+        elif isinstance(n, ast.ClassDef) and n.name == "CollSpec":
+            got = [s.target.id for s in n.body if isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name)]
+            order = got or order
+    if "MONEY_SPEC" not in top:
+        raise SpecDynamic("MONEY_SPEC bukan penugasan tingkat modul")
+
+    def val(node, depth=0):
+        while isinstance(node, ast.Name) and node.id in top and depth < 8:
+            node, depth = top[node.id], depth + 1
+        return node
+
+    def strs(node, depth=0) -> tuple:
+        node = val(node)
+        if depth > 8:
+            raise SpecDynamic("terlalu dalam")
+        if isinstance(node, ast.Constant) and node.value is None:
+            return ()
+        if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+            out = []
+            for e in node.elts:
+                if isinstance(e, ast.Starred):
+                    out.extend(strs(e.value, depth + 1))
+                elif _str(val(e)) is not None:
+                    out.append(_str(val(e)))
+                else:
+                    raise SpecDynamic(f"nama field tak literal (baris {e.lineno})")
+            return tuple(out)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.BitOr)):
+            return strs(node.left, depth + 1) + strs(node.right, depth + 1)
+        if isinstance(node, ast.Call) and _callee(node.func) in ("tuple", "list", "set", "frozenset") and \
+                len(node.args) <= 1 and not node.keywords:
+            return strs(node.args[0], depth + 1) if node.args else ()
+        raise SpecDynamic(f"daftar field tak literal (baris {getattr(node, 'lineno', '?')})")
+
+    def arrays(node, depth=0) -> dict:
+        node = val(node)
+        if depth > 8:
+            raise SpecDynamic("terlalu dalam")
+        if isinstance(node, ast.Constant) and node.value is None:
+            return {}
+        if isinstance(node, ast.Dict):
+            out = {}
+            for k, v in zip(node.keys, node.values):
+                if k is None:
+                    out.update(arrays(v, depth + 1))
+                elif _str(val(k)) is not None:
+                    out[_str(val(k))] = strs(v)
+                else:
+                    raise SpecDynamic(f"nama array tak literal (baris {k.lineno})")
+            return out
+        if isinstance(node, ast.Call) and _callee(node.func) in ("dict", "MappingProxyType") and \
+                all(kw.arg for kw in node.keywords) and len(node.args) <= 1:
+            out = arrays(node.args[0], depth + 1) if node.args else {}
+            out.update({kw.arg: strs(kw.value) for kw in node.keywords})
+            return out
+        raise SpecDynamic(f"arrays tak literal (baris {getattr(node, 'lineno', '?')})")
+
+    def coll_spec(node) -> set[str]:
+        node = val(node)
+        if not (isinstance(node, ast.Call) and _callee(node.func) == "CollSpec"):
+            raise SpecDynamic(f"nilai MONEY_SPEC bukan CollSpec(...) (baris {getattr(node, 'lineno', '?')})")
+        args = {}
+        for i, a in enumerate(node.args):
+            if isinstance(a, ast.Starred) or i >= len(order):
+                raise SpecDynamic("argumen CollSpec tak dikenali")
+            args[order[i]] = a
+        for kw in node.keywords:
+            if kw.arg is None:
+                raise SpecDynamic("argumen CollSpec **dinamis")
+            args[kw.arg] = kw.value
+        paths = {_base_field(f) for f in (strs(args["scalars"]) if "scalars" in args else ())}
+        for arr, subs in (arrays(args["arrays"]) if "arrays" in args else {}).items():
+            paths |= {f"{arr}.{_base_field(s)}" for s in subs}
+        return paths
+
+    def spec_dict(node, depth=0) -> dict:
+        node = val(node)
+        if depth > 8:
+            raise SpecDynamic("terlalu dalam")
+        if isinstance(node, ast.Dict):
+            out = {}
+            for k, v in zip(node.keys, node.values):
+                if k is None:
+                    out.update(spec_dict(v, depth + 1))
+                elif _str(val(k)) is not None:
+                    out[_str(val(k))] = coll_spec(v)
+                else:
+                    raise SpecDynamic(f"nama koleksi tak literal (baris {k.lineno})")
+            return out
+        if isinstance(node, ast.Call) and _callee(node.func) in ("dict", "MappingProxyType") and \
+                len(node.args) <= 1 and all(kw.arg for kw in node.keywords):
+            out = spec_dict(node.args[0], depth + 1) if node.args else {}
+            out.update({kw.arg: coll_spec(kw.value) for kw in node.keywords})
+            return out
+        raise SpecDynamic(f"MONEY_SPEC tak literal (baris {getattr(node, 'lineno', '?')})")
+
+    return spec_dict(top["MONEY_SPEC"])
+
+
+_SPEC_IMPORT = """import json, sys
+sys.path.insert(0, sys.argv[1])
+from services._money.spec import MONEY_SPEC
+out = {}
+for coll, s in dict(MONEY_SPEC).items():
+    p = set(getattr(s, "scalars", ()) or ())
+    for arr, subs in dict(getattr(s, "arrays", {}) or {}).items():
+        p |= {arr + "." + x for x in subs}
+    out[coll] = sorted(p)
+print(json.dumps(out))
+"""
+
+
+def spec_import(backend: str) -> dict[str, set[str]]:
+    """Cadangan bila MONEY_SPEC dibangun dinamis: impor modulnya di proses terpisah (efek samping impor terisolasi)."""
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+    env.pop("PYTHONPATH", None)          # hanya backend yang diperiksa (bukan paket `services` lain di path)
+    r = subprocess.run([sys.executable, "-c", _SPEC_IMPORT, backend], cwd=backend, capture_output=True, text=True,
+                       timeout=60, env=env)
+    if r.returncode != 0:
+        raise RuntimeError((r.stderr.strip().splitlines() or ["impor gagal"])[-1][:200])
+    raw = json.loads(r.stdout.strip().splitlines()[-1])
+    return {c: {".".join(_base_field(x) for x in p.split(".")) for p in ps} for c, ps in raw.items()}
+
+
+def load_money_spec(backend: str | None = None) -> tuple[dict[str, set[str]], list[str]]:
+    """→ ({koleksi sen: {path rupiah}}, galat). Berkas tidak ada → ({}, []) (belum ada koleksi sen → G17/G18 = 0).
+    Berkas ada tetapi tidak terbaca (statis maupun impor) → galat dilaporkan sebagai pelanggaran (fail-closed)."""
+    backend = backend or BACKEND
+    path = os.path.join(backend, *SPEC_REL.split("/"))
+    if not os.path.exists(path):
+        return {}, []
+    try:
+        src = open(path, encoding="utf-8", errors="replace").read()
+        return spec_static(src), []
+    except (SpecDynamic, SyntaxError) as e:
+        why = str(e)
+    try:
+        return spec_import(backend), []
+    except Exception as e:  # noqa: BLE001 — galat apa pun = spesifikasi tak terbaca → pelanggaran, bukan 0 diam-diam
+        return {}, [f"{SPEC_REL}: MONEY_SPEC tidak terbaca (statis: {why}; impor: {e})"]
+
+
+# ── G17 / G18: situs tulis & baca koleksi sen ────────────────────────────────────────────────────────────────────
+_CMP = ("$gt", "$gte", "$lt", "$lte")
+_SEN_WRITE_KEYS = ("$set", "$setOnInsert", "$max", "$min", "$push", "$addToSet")
+_SEN_INC_KEYS = ("$inc", "$mul")
+_READ_OPS = {"find", "find_one", "count_documents", "distinct", "delete_one", "delete_many", "find_one_and_delete"}
+_PRECISE_HELPERS = {"dual", "sen_field", "inc_pipeline"}   # dilacak tepat oleh pemindai (bukan pembungkus tepercaya)
+_DOC_PASS = {"dict", "copy", "deepcopy", "model_dump", "list", "sorted"}   # dokumen diteruskan dari argumennya
+_DB_READS = {"find_one", "find_one_and_update", "find_one_and_replace", "find_one_and_delete", "to_list", "find",
+             "load_scoped"}       # dokumen tersimpan (sudah berpasangan) yang dimodifikasi lalu ditulis ulang
+
+
+def _np(path: str) -> str:
+    """Path normal tanpa operator posisional/indeks: `lines.$.dr` / `lines.0.dr` / `lines[].dr` → `lines.dr`."""
+    return ".".join(p for p in norm_path(path).split(".") if p and not p.isdigit())
+
+
+def _money_imports(tree) -> tuple[set[str], set[str]]:
+    """Nama yang diimpor dari `core.money` / `services._money*` (fungsi) dan alias modulnya."""
+    funcs, mods = set(), set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.ImportFrom) and n.module and not n.level:
+            if n.module == "core.money" or n.module.startswith("services._money"):
+                funcs |= {a.asname or a.name for a in n.names}
+            elif n.module == "core":
+                mods |= {a.asname or a.name for a in n.names if a.name == "money"}
+            elif n.module == "services":
+                mods |= {a.asname or a.name for a in n.names if a.name == "_money"}
+        elif isinstance(n, ast.Import):
+            for a in n.names:
+                if a.asname and (a.name == "core.money" or a.name.startswith("services._money")):
+                    mods.add(a.asname)       # `import core.money` tanpa alias → dikenali dari nama bertitik
+    return funcs, mods
+
+
+def _dotted(f) -> str:
+    parts = []
+    while isinstance(f, ast.Attribute):
+        parts.append(f.attr)
+        f = f.value
+    if isinstance(f, ast.Name):
+        parts.append(f.id)
+        return ".".join(reversed(parts))
+    return ""
+
+
+class _SenFile:
+    """Satu berkas yang menyentuh koleksi sen: FileScan + konteks pembantu uang & pengecualian."""
+
+    def __init__(self, fs):
+        self.fs = fs
+        self.funcs, self.mods = _money_imports(fs.tree)
+        self.ok = ok_lines(fs.src, fs.tree) if "money-ok" in fs.src else set()
+
+    def trusted(self, call) -> bool:
+        """Panggilan pembungkus tulis-ganda dari core.money / services._money (selain pembantu yang dilacak tepat)."""
+        f = call.func
+        name = _callee(f)
+        if name in _PRECISE_HELPERS:
+            return False
+        if isinstance(f, ast.Name):
+            return f.id in self.funcs
+        dotted = _dotted(f)
+        return bool(dotted) and (dotted.startswith(("core.money.", "services._money.")) or
+                                 dotted.split(".")[0] in self.mods | self.funcs)
+
+    def doc_calls(self, e, sc, depth=0):
+        """Panggilan di POSISI DOKUMEN (dokumen itu sendiri, `**spread`, nilai operator update, elemen pipeline/list,
+        nilai yang ditugaskan ke variabel dokumen) — bukan nilai field."""
+        if e is None or depth > 6:
+            return
+        if isinstance(e, ast.Await):
+            yield from self.doc_calls(e.value, sc, depth + 1)
+        elif isinstance(e, ast.Call):
+            yield e
+            if _callee(e.func) in _DOC_PASS:
+                for a in list(e.args) + [kw.value for kw in e.keywords if kw.arg is None]:
+                    yield from self.doc_calls(a, sc, depth + 1)
+                if isinstance(e.func, ast.Attribute):
+                    yield from self.doc_calls(e.func.value, sc, depth + 1)
+        elif isinstance(e, ast.Dict):
+            for k, v in zip(e.keys, e.values):
+                if k is None or (_str(k) or "").startswith("$"):
+                    yield from self.doc_calls(v, sc, depth + 1)
+        elif isinstance(e, (ast.List, ast.Tuple)):
+            for x in e.elts:
+                yield from self.doc_calls(x.value if isinstance(x, ast.Starred) else x, sc, depth + 1)
+        elif isinstance(e, (ast.ListComp, ast.GeneratorExp)):
+            yield from self.doc_calls(e.elt, sc, depth + 1)
+        elif isinstance(e, ast.BinOp):
+            yield from self.doc_calls(e.left, sc, depth + 1)
+            yield from self.doc_calls(e.right, sc, depth + 1)
+        elif isinstance(e, ast.IfExp):
+            yield from self.doc_calls(e.body, sc, depth + 1)
+            yield from self.doc_calls(e.orelse, sc, depth + 1)
+        elif isinstance(e, ast.BoolOp):                # `**(extra or {})`
+            for v in e.values:
+                yield from self.doc_calls(v, sc, depth + 1)
+        elif isinstance(e, ast.Name):
+            assigned = sc.lookup("assigns", e.id)
+            vals = [v for v in assigned + sc.lookup("updates", e.id) if not isinstance(v, TupleItem)]
+            for v in vals:
+                yield from self.doc_calls(v, sc, depth + 1)
+            if not assigned and not vals and not sc.lookup("subkeys", e.id):
+                args = list(self.fs._param_args(e.id, sc))
+                for a, csc in args:
+                    yield from self.doc_calls(a, csc, depth + 1)
+                if not args:
+                    yield e           # parameter/impor/variabel loop: isi dokumen tak terlacak
+
+    def opaque(self, e, sc) -> tuple[bool, list[str]]:
+        """(ada pembungkus tepercaya, [fungsi luar modul / nama tak terlacak di posisi dokumen])."""
+        trusted, outside = False, []
+        for c in self.doc_calls(e, sc):
+            if isinstance(c, ast.Name):
+                outside.append(c.id)
+                continue
+            name = _callee(c.func)
+            if self.trusted(c):
+                trusted = True
+            elif name in _PRECISE_HELPERS or name in _DOC_PASS or name in _DB_READS or \
+                    (isinstance(c.func, ast.Name) and c.func.id in self.fs.funcs) or \
+                    (isinstance(c.func, ast.Subscript)):
+                continue      # dilacak fields() / salinan dokumen tersimpan (pasangan f & f_sen ikut tersalin)
+            else:
+                outside.append(name or "?")
+        return trusted, outside
+
+
+def _pair_issues(written: dict[str, list], paths: set[str]) -> list[str]:
+    out = []
+    containers = {p.rsplit(".", 1)[0] for p in paths if "." in p}
+    for p in sorted(paths):
+        s = p + SEN_SUFFIX
+        if p in written and s not in written:
+            out.append(f"{p} tanpa {s}")
+        elif s in written and p not in written:
+            out.append(f"{s} tanpa cermin {p}")
+    for c in sorted(containers):
+        if c in written and not any(w.startswith(c + ".") for w in written):
+            vals = written[c]
+            if not all(isinstance(v, (ast.List, ast.Tuple)) and not v.elts for v in vals):
+                out.append(f"isi array {c} tak terlacak")
+    return out
+
+
+def _cmp_field(path: str) -> str | None:
+    """`total.$gte` / `$and[].total.$lt` / `lines.$elemMatch.dr.$gt` → field yang dibandingkan (None bila bukan)."""
+    segs = path.split(".")
+    idx = next((i for i, s in enumerate(segs) if s in _CMP), None)
+    if idx is None:
+        return None
+    return ".".join(s.replace("[]", "") for s in segs[:idx] if s and not s.startswith("$") and not s.isdigit()) or None
+
+
+class SenScan:
+    """Pemindai G17/G18 untuk koleksi di MONEY_SPEC."""
+
+    def __init__(self, spec: dict[str, set[str]]):
+        self.spec = spec
+        self.g17: dict[str, list[str]] = {}
+        self.g18: dict[str, list[str]] = {}
+
+    def _add(self, gate: dict, sf: _SenFile, node, coll: str, issue: str):
+        if _excused(node, sf.ok):
+            return
+        key = f"{sf.fs.rel}:{node.lineno} {coll}"
+        if issue not in gate.setdefault(key, []):
+            gate[key].append(issue)
+
+    # tulis dokumen utuh (insert/replace/bulk InsertOne/ReplaceOne)
+    def doc_site(self, sf: _SenFile, sc, node, coll, docs):
+        fs, paths = sf.fs, self.spec[coll]
+        written: dict[str, list] = defaultdict(list)
+        issues = []
+        for d in docs:
+            if d is None:
+                issues.append("dokumen tak terlacak")
+                continue
+            trusted, outside = sf.opaque(d, sc)
+            if trusted:
+                return
+            got = 0
+            for p, v in fs.fields(d, sc):
+                written[_np(p)].append(v)
+                got += 1
+            if outside or not got:
+                issues.append("dokumen tak terlacak" + (f" ({', '.join(sorted(set(outside)))})" if outside else ""))
+        for i in issues + _pair_issues(written, paths):
+            self._add(self.g17, sf, node, coll, i)
+
+    # update (dokumen operator atau pipeline)
+    def update_site(self, sf: _SenFile, sc, node, coll, upd):
+        fs, paths = sf.fs, self.spec[coll]
+        if upd is None:
+            return
+        trusted, outside = sf.opaque(upd, sc)
+        if trusted:
+            return
+        written: dict[str, list] = defaultdict(list)
+        issues = [f"update tak terlacak ({', '.join(sorted(set(outside)))})"] if outside else []
+        sen_paths = paths | {p + SEN_SUFFIX for p in paths}
+        parts = [upd.value if isinstance(upd, ast.Await) else upd]
+        if isinstance(upd, ast.Name):
+            assigned = [v for v in sc.lookup("assigns", upd.id) if not isinstance(v, TupleItem)]
+            if any(isinstance(v, (ast.List, ast.Tuple, ast.BinOp)) or _helper_arg(v, "inc_pipeline") is not None
+                   for v in assigned):
+                parts = assigned          # pipeline update yang dibangun di variabel
+        for part in parts:
+            for kind, item in self._update_items(part):
+                if kind == "helper":           # inc_pipeline("f", d) → menulis f & f_sen bersamaan
+                    f = _np(_helper_arg(item, "inc_pipeline") or "")
+                    written[f].append(item)
+                    written[f + SEN_SUFFIX].append(item)
+                    continue
+                ops: dict[str, ast.AST] = {}
+                subs: list[tuple[str, str, ast.AST]] = []
+                for p, v in fs.fields(item, sc):
+                    op, _, rest = p.partition(".")
+                    if not op.startswith("$"):
+                        continue
+                    if rest:
+                        subs.append((op, rest, v))
+                    else:
+                        ops[op] = v
+                for op, v in ops.items():      # nilai operator berupa panggilan (`{"$set": money.dual(...)}`)
+                    if not any(o == op for o, _r, _v in subs) and isinstance(v, (ast.Call, ast.Await)):
+                        subs.extend((op, p2, v2) for p2, v2 in fs.fields(v, sc))
+                for op, rest, v in subs:
+                    f = _np(rest)
+                    if op in _SEN_INC_KEYS and f in sen_paths:
+                        issues.append(f"{op} pada {f} (pakai money.inc_pipeline)")
+                    elif op in _SEN_WRITE_KEYS or (kind == "pipe" and op == "$addFields"):
+                        written[f].append(v)
+                for op, v in ops.items():
+                    if any(o == op for o, _r, _v in subs) or op not in _SEN_WRITE_KEYS + _SEN_INC_KEYS + ("$addFields",):
+                        continue
+                    if not (isinstance(v, ast.Dict) and not v.keys):
+                        issues.append(f"update tak terlacak ({op})")
+        for i in issues + _pair_issues(written, paths):
+            self._add(self.g17, sf, node, coll, i)
+
+    @staticmethod
+    def _update_items(part):
+        if isinstance(part, (ast.List, ast.Tuple)):
+            for s in part.elts:
+                s = s.value if isinstance(s, ast.Starred) else s
+                if _helper_arg(s, "inc_pipeline") is not None:
+                    yield "helper", s
+                elif isinstance(s, (ast.List, ast.Tuple, ast.BinOp)):
+                    yield from SenScan._update_items(s)
+                else:
+                    yield "pipe", s
+        elif isinstance(part, ast.BinOp) and isinstance(part.op, ast.Add):
+            yield from SenScan._update_items(part.left)
+            yield from SenScan._update_items(part.right)
+        elif _helper_arg(part, "inc_pipeline") is not None:
+            yield "helper", part
+        else:
+            yield "doc", part
+
+    # G18: perbandingan pada field rupiah di filter/$match
+    def filter_site(self, sf: _SenFile, sc, node, coll, flt):
+        if flt is None:
+            return
+        paths = self.spec[coll]
+        for p, v in sf.fs.fields(flt, sc):
+            f = _cmp_field(p)
+            if f in paths:
+                self._add(self.g18, sf, node, coll, f"perbandingan {p.rsplit('.', 1)[-1]} pada {f} (pakai {f}_sen)")
+        for part in sf.fs.resolve(flt, sc):
+            self._expr_cmp(sf, node, coll, part)
+
+    def _expr_cmp(self, sf, node, coll, part):
+        paths = self.spec[coll]
+        for d in (n for n in ast.walk(part) if isinstance(n, ast.Dict)):
+            for k, v in zip(d.keys, d.values):
+                key = _str(k)
+                if key in _CMP and isinstance(v, (ast.List, ast.Tuple)):
+                    for r in sorted(_refs(v) & paths):
+                        self._add(self.g18, sf, node, coll, f"perbandingan {key} pada ${r} (pakai {r}_sen)")
+                elif key == "$sum":
+                    for r in sorted(_refs(v) & paths):
+                        self._add(self.g18, sf, node, coll, f"$sum ${r} (pakai {r}_sen)")
+
+    def aggregate_site(self, sf: _SenFile, sc, node, coll, pipeline):
+        for part in sf.fs.resolve(pipeline if pipeline is not None else node, sc):
+            self._expr_cmp(sf, node, coll, part)
+            for d in (n for n in ast.walk(part) if isinstance(n, ast.Dict)):
+                for k, v in zip(d.keys, d.values):
+                    if _str(k) == "$match":
+                        self.filter_site(sf, sc, node, coll, v)
+
+    def scan(self, fs):
+        if not any(c in fs.src for c in self.spec):
+            return
+        sf = _SenFile(fs)
+        for fn, sc in fs.scopes:
+            calls = [n for n in ast.walk(fn) if isinstance(n, ast.Call)]
+            bulk = set()
+            for c in calls:
+                if not isinstance(c.func, ast.Attribute):
+                    continue
+                op = c.func.attr
+                if op not in WRITE_DOC_OPS and op not in UPDATE_OPS and op not in _READ_OPS and \
+                        op not in ("insert_many", "bulk_write", "aggregate"):
+                    continue
+                coll = fs.coll_of(c.func.value, sc)
+                if coll not in self.spec:
+                    continue
+                if op in WRITE_DOC_OPS:
+                    self.doc_site(sf, sc, c, coll,
+                                  [_arg(c, WRITE_DOC_OPS[op], "document" if op == "insert_one" else "replacement")])
+                elif op == "insert_many":
+                    docs = list(fs.docs_of(_arg(c, 0, "documents"), sc))
+                    self.doc_site(sf, sc, c, coll, docs or [None])
+                elif op in UPDATE_OPS:
+                    self.filter_site(sf, sc, c, coll, _arg(c, 0, "filter"))
+                    self.update_site(sf, sc, c, coll, _arg(c, 1, "update"))
+                elif op == "bulk_write":
+                    bulk.add(coll)
+                elif op == "aggregate":
+                    self.aggregate_site(sf, sc, c, coll, _arg(c, 0, "pipeline"))
+                else:
+                    self.filter_site(sf, sc, c, coll, _arg(c, 1, "filter") if op == "distinct" else _arg(c, 0, "filter"))
+            for c in calls:
+                if not (bulk and isinstance(c.func, ast.Name) and c.func.id in BULK_CTORS):
+                    continue
+                for coll in sorted(bulk):
+                    if BULK_CTORS[c.func.id] == "update":
+                        self.filter_site(sf, sc, c, coll, _arg(c, 0, "filter"))
+                        self.update_site(sf, sc, c, coll, _arg(c, 1, "update"))
+                    else:
+                        self.doc_site(sf, sc, c, coll,
+                                      [_arg(c, 0 if BULK_CTORS[c.func.id] == "doc" else 1, "document")])
+
+    def lists(self) -> tuple[list[str], list[str]]:
+        return ([f"{k}: {'; '.join(v)}" for k, v in sorted(self.g17.items())],
+                [f"{k}: {'; '.join(v)}" for k, v in sorted(self.g18.items())])
+
+
+def _is_100(n) -> bool:
+    return isinstance(n, ast.Constant) and type(n.value) in (int, float) and n.value == 100
+
+
+def sen_arith_sites(files) -> list[str]:
+    """G18 (konversi manual): `x_sen / 100`, `x * 100` ke `*_sen`, `int(round(uang * 100))` di luar core/money.py —
+    pakai money.from_cents / to_cents / cents_to_float. Persentase `nominal * tarif / 100` bukan konversi sen (G16 /
+    money.pct). Satu entri per baris."""
+    out = {}
+    for fs in files:
+        if fs.rel == MONEY_CORE or not fs.rel.startswith(tuple(d + "/" for d in SEN_SCAN)) or "100" not in fs.src:
+            continue
+        parent: dict | None = None
+        ok = ok_lines(fs.src, fs.tree) if "money-ok" in fs.src else set()
+        for n in ast.walk(fs.tree):
+            why = None
+            if isinstance(n, ast.BinOp) and isinstance(n.op, (ast.Mult, ast.Div, ast.FloorDiv)):
+                other = n.left if _is_100(n.right) else (n.right if isinstance(n.op, ast.Mult) and _is_100(n.left)
+                                                         else None)
+                if other is not None:
+                    parent = _parents(fs.tree) if parent is None else parent
+                if other is not None and any(s.endswith(SEN_SUFFIX) for s in list(_names(other)) +
+                                             _target_names(n, parent)):
+                    why = "konversi sen manual (pakai money.from_cents/to_cents)"
+            elif isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "int" and n.args and \
+                    isinstance(n.args[0], ast.Call) and _callee(n.args[0].func) == "round":
+                inner = n.args[0]
+                if any(isinstance(x, ast.BinOp) and isinstance(x.op, ast.Mult) and (_is_100(x.left) or _is_100(x.right))
+                       for x in ast.walk(inner)) and _money_ref(inner):
+                    why = "int(round(uang * 100)) (pakai money.to_cents)"
+            if why and not _excused(n, ok):
+                out.setdefault(f"{fs.rel}:{n.lineno}", why)
+    return [f"{k} {v}" for k, v in sorted(out.items())]
+
+
+def sen_sites(files, spec: dict[str, set[str]], errors: list[str] | None = None) -> tuple[list[str], list[str]]:
+    """→ (G17, G18). `files`: objek ber-atribut `rel`, `tree`, `src` (+ `path`) di SEN_SCAN.
+    G17 = situs tulis koleksi sen yang tidak menulis-ganda lengkap (f tanpa f_sen, f_sen tanpa cermin f, `$inc`/`$mul`
+    pada field uang tanpa money.inc_pipeline, dokumen/update/isi array tak terlacak) + galat spesifikasi.
+    G18 = `$sum`/perbandingan `$gt/$gte/$lt/$lte` pada field rupiah lama koleksi sen + konversi sen manual."""
+    scan = SenScan(spec)
+    files = [f for f in files if f.rel != MONEY_CORE and f.rel.startswith(tuple(d + "/" for d in SEN_SCAN))]
+    if spec:
+        for f in files:
+            if any(c in f.src for c in spec):
+                scan.scan(f if isinstance(f, FileScan) else FileScan(getattr(f, "path", f.rel), f.rel, f.src, f.tree))
+    g17, g18 = scan.lists()
+    return sorted(list(errors or []) + g17), sorted(g18 + sen_arith_sites(files))
 
 
 # ── Gabungan ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -1004,11 +1646,11 @@ def _main(argv=None) -> int:
     ap.add_argument("--format", choices=("md", "json"), default="md")
     ap.add_argument("--collection", action="append", help="batasi ke koleksi (boleh berulang)")
     ap.add_argument("--phase", choices=sorted(PHASES), help="batasi ke satu fase")
-    ap.add_argument("--g16", action="store_true", help="usulan gerbang G16: daftar situs aritmetika float uang")
+    ap.add_argument("--g16", action="store_true", help="gerbang G16: daftar situs aritmetika float uang")
     a = ap.parse_args(argv)
     if a.g16:
         sites = g16_sites([FileScan(p) for p in _py_files()])
-        print(f"G16 (usulan) aritmetika float pada field uang [services/ + routers/]: {len(sites)}")
+        print(f"G16 aritmetika float pada field uang [services/ + routers/]: {len(sites)}")
         for s in sites:
             print("  " + s)
         return 0

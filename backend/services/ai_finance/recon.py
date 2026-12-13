@@ -23,7 +23,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
 from core.db import get_db
-from core.exceptions import NotFoundError, ValidationError
+from core.exceptions import AuroraException, NotFoundError, ValidationError
 
 logger = logging.getLogger("aurora.ai_recon")
 BUILTIN = [
@@ -342,29 +342,58 @@ async def apply(session_id: str, user: dict, *, row_ids: list[str], analysis_id:
                 "reference": {"source": "bank_recon", "receipt_no": rid, "total": abs(float(r["amount"])), "date": r["date"]}},
                 user=user)
             await set_manual_match(session_id, rid, "journal_entry", je["id"], user=user)
+        except Exception as e:
+            # G2 (P3): galat posting/pencocokan TIDAK ditelan. Galat domain (validasi, 409, periode tertutup) = gagal per
+            # baris (baris lain tetap diproses); galat tak terduga (bug, DB) dicatat lalu DITERUSKAN (500), dulu hanya
+            # menjadi teks "failed" tanpa log. Keduanya: jurnal yang sudah terposting tetapi barisnya tidak tercocokkan
+            # dibalik dulu; bila pembalikan gagal, jurnal yatim dilaporkan di respons (bukan hanya di log).
+            orphan = await _reverse_orphan_journal(db, session_id, rid, je, user=user, reverse_journal=reverse_journal)
+            if not isinstance(e, (AuroraException, ValueError)):
+                logger.exception("rekon AI: posting/pencocokan jurnal baris %s sesi %s gagal", rid, session_id)
+                raise
+            failed.append({"row_id": rid, "error": str(e)[:300], **({"jurnal_yatim": orphan} if orphan else {})})
+        else:
             done.append({"row_id": rid, "journal": je.get("doc_no")})
-            pat = (r.get("ai") or {}).get("pola") if r.get("source") == "ai" else None
-            if learn and pat and len(pat) >= 3:
-                await db.recon_rules.update_one({"pattern": re.escape(pat.lower())}, {"$set": {
-                    "kind": (r.get("ai") or {}).get("jenis") or r.get("kind") or "other", "platform": r.get("platform"),
-                    "updated_at": datetime.now(timezone.utc).isoformat(), "deleted_at": None},
-                    "$setOnInsert": {"id": str(uuid.uuid4()), "hits": 0, "created_by": user["id"]}}, upsert=True)
-            elif r.get("rule"):
-                await db.recon_rules.update_one({"pattern": r["rule"]}, {"$inc": {"hits": 1}})
-        except Exception as e:  # noqa: BLE001 — satu baris gagal tidak menghentikan yang lain
-            matched_now = await db.bank_recon_sessions.find_one(
-                {"id": session_id, "rows": {"$elemMatch": {"id": rid, "match_target_id": (je or {}).get("id")}}}, {"_id": 1})
-            if je and je.get("id") and not matched_now:
-                try:   # jurnal terposting tapi baris tidak tercocokkan → balik, jangan tinggalkan jurnal yatim
-                    await reverse_journal(je["id"], user=user, reason="Rekonsiliasi AI gagal mencocokkan baris mutasi")
-                except Exception:  # noqa: BLE001
-                    logger.exception("rekon AI: gagal membalik jurnal yatim %s", je.get("id"))
-            failed.append({"row_id": rid, "error": str(e)[:300]})
+            await _learn_rule(db, r, user, learn=learn)
         finally:
             await db.bank_recon_sessions.update_one(
                 {"id": session_id, "rows": {"$elemMatch": {"id": rid, "ai_apply_claim": mark}}},
                 {"$set": {"rows.$.ai_apply_claim": None}, "$inc": {"rev": 1}})
     return {"posted": done, "failed": failed}
+
+
+async def _reverse_orphan_journal(db, session_id: str, rid: str, je: Optional[dict], *, user: dict,
+                                  reverse_journal) -> Optional[str]:
+    """Jurnal penyesuaian yang terposting tetapi barisnya tidak tercocokkan → dibalik (tidak ditinggal yatim).
+
+    → nomor/ID jurnal yang TETAP yatim karena pembalikan gagal (dilaporkan ke pemanggil), None bila tidak ada."""
+    if not (je and je.get("id")):
+        return None
+    if await db.bank_recon_sessions.find_one(
+            {"id": session_id, "rows": {"$elemMatch": {"id": rid, "match_target_id": je["id"]}}}, {"_id": 1}):
+        return None
+    try:
+        await reverse_journal(je["id"], user=user, reason="Rekonsiliasi AI gagal mencocokkan baris mutasi")
+        return None
+    except Exception:  # noqa: BLE001 — dilaporkan di respons (`jurnal_yatim`) + log; galat aslinya tetap diteruskan
+        logger.exception("rekon AI: gagal membalik jurnal yatim %s", je["id"])
+        return je.get("doc_no") or je["id"]
+
+
+async def _learn_rule(db, r: dict, user: dict, *, learn: bool) -> None:
+    """Pelajari pola dari baris yang SUDAH terposting & cocok. Gagal = hanya log: jurnal & pencocokan sudah sah, jadi
+    baris tidak boleh dilaporkan gagal (dulu masuk `failed` sekaligus `posted`)."""
+    pat = (r.get("ai") or {}).get("pola") if r.get("source") == "ai" else None
+    try:
+        if learn and pat and len(pat) >= 3:
+            await db.recon_rules.update_one({"pattern": re.escape(pat.lower())}, {"$set": {
+                "kind": (r.get("ai") or {}).get("jenis") or r.get("kind") or "other", "platform": r.get("platform"),
+                "updated_at": datetime.now(timezone.utc).isoformat(), "deleted_at": None},
+                "$setOnInsert": {"id": str(uuid.uuid4()), "hits": 0, "created_by": user["id"]}}, upsert=True)
+        elif r.get("rule"):
+            await db.recon_rules.update_one({"pattern": r["rule"]}, {"$inc": {"hits": 1}})
+    except Exception:  # noqa: BLE001 — aturan pembelajaran opsional; jurnal sudah sah
+        logger.exception("rekon AI: gagal menyimpan aturan rekonsiliasi untuk baris %s", r.get("row_id"))
 
 
 async def list_rules() -> list[dict]:

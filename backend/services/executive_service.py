@@ -33,6 +33,15 @@ def _today() -> str:
     return _biz_today()
 
 
+async def shown_outlet_ids(brand_id: Optional[str] = None) -> set[str]:
+    """Toko aktif yang tercakup tampilan eksekutif tingkat Group (atau satu brand) — dasar cek CTL-02 di
+    `routers/executive.py` (lingkup pengguna harus mencakup semuanya). P3 / G8: dulu query langsung di router."""
+    q: dict = {"deleted_at": None, "active": {"$ne": False}}
+    if brand_id:
+        q["brand_id"] = brand_id
+    return {o["id"] async for o in get_db().outlets.find(q, {"id": 1})}
+
+
 @cache_or_compute("exec_kpis", ttl_sec=60)
 async def kpis(
     *,

@@ -11,16 +11,14 @@ Endpoints:
 """
 import asyncio
 import logging
-import uuid
-from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from core.db import get_db
 from core.exceptions import ok_envelope
-from core.security import current_user, require_perm
+from core.security import require_perm
+from services.cms import seo as seo_service
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/seo", tags=["seo"])
@@ -30,9 +28,7 @@ router = APIRouter(prefix="/api/seo", tags=["seo"])
 LLM_CALL_TIMEOUT_SEC = 60
 
 # ─── Helpers ───────────────────────────────────────────────────────────────────
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+# Data `seo_settings` lewat services/cms/seo.py (P3 / G8).
 
 def _serialize(doc: dict) -> dict:
     """Convert ObjectId → str and datetime → ISO."""
@@ -101,8 +97,7 @@ async def get_public_seo(path: str = Query(...)):
     Public (no auth) — return SEO override for a given route path.
     Used by frontend PageSEO component to fetch live overrides.
     """
-    db = get_db()
-    doc = await db.seo_settings.find_one({"path": path, "deleted_at": None})
+    doc = await seo_service.get_by_path(path)
     if not doc:
         return ok_envelope(None)
     return ok_envelope(_serialize(doc))
@@ -111,61 +106,25 @@ async def get_public_seo(path: str = Query(...)):
 
 @router.get("/pages")
 async def list_seo_pages(user=Depends(require_perm("admin.cms.read"))):
-    db = get_db()
-    cursor = db.seo_settings.find({"deleted_at": None}, {"_id": 0}).sort("path", 1)
-    docs = [_serialize(d) async for d in cursor]
+    docs = [_serialize(d) for d in await seo_service.list_settings()]
     return ok_envelope(docs, meta={"total": len(docs)})
 
 @router.post("/pages")
 async def upsert_seo_page(body: SeoPageIn, user=Depends(require_perm("admin.cms.write"))):
-    db = get_db()
-    now = _now()
-    # Upsert by path
-    existing = await db.seo_settings.find_one({"path": body.path, "deleted_at": None})
-    payload = body.model_dump()
-    if existing:
-        payload["updated_at"] = now
-        payload["updated_by"] = user["id"]
-        await db.seo_settings.update_one(
-            {"_id": existing["_id"]},
-            {"$set": payload}
-        )
-        return ok_envelope(_serialize({**existing, **payload}))
-    else:
-        doc = {
-            "id": str(uuid.uuid4()),
-            "created_at": now,
-            "updated_at": now,
-            "created_by": user["id"],
-            "updated_by": user["id"],
-            "deleted_at": None,
-            **payload,
-        }
-        await db.seo_settings.insert_one(doc)
-        return ok_envelope(_serialize(doc))
+    """Upsert by path."""
+    return ok_envelope(_serialize(await seo_service.upsert_by_path(body.model_dump(), user_id=user["id"])))
 
 @router.put("/pages/{seo_id}")
 async def update_seo_page(seo_id: str, body: SeoPageIn, user=Depends(require_perm("admin.cms.write"))):
-    db = get_db()
-    now = _now()
-    existing = await db.seo_settings.find_one({"id": seo_id, "deleted_at": None})
-    if not existing:
+    doc = await seo_service.update(seo_id, body.model_dump(), user_id=user["id"])
+    if not doc:
         raise HTTPException(404, "SEO setting not found")
-    payload = {**body.model_dump(), "updated_at": now, "updated_by": user["id"]}
-    await db.seo_settings.update_one({"id": seo_id}, {"$set": payload})
-    return ok_envelope(_serialize({**existing, **payload}))
+    return ok_envelope(_serialize(doc))
 
 @router.delete("/pages/{seo_id}")
 async def delete_seo_page(seo_id: str, user=Depends(require_perm("admin.cms.write"))):
-    db = get_db()
-    now = _now()
-    existing = await db.seo_settings.find_one({"id": seo_id, "deleted_at": None})
-    if not existing:
+    if not await seo_service.soft_delete(seo_id, user_id=user["id"]):
         raise HTTPException(404, "SEO setting not found")
-    await db.seo_settings.update_one(
-        {"id": seo_id},
-        {"$set": {"deleted_at": now, "updated_by": user["id"]}}
-    )
     return ok_envelope({"deleted": True})
 
 # ─── AI Endpoints ───────────────────────────────────────────────────────────────
@@ -187,8 +146,7 @@ async def _seo_llm(prompt: str, *, user_id: str | None = None) -> str | None:
 
 async def _company_context() -> str:
     """Nama grup & brand dari master data (dulu ditulis tetap di prompt)."""
-    db = get_db()
-    brands = [b.get("name") async for b in db.brands.find({"deleted_at": None}, {"name": 1}) if b.get("name")]
+    brands = await seo_service.brand_names()
     return f"FnB Group = grup F&B multi-brand ({', '.join(brands) or 'beberapa brand'}). Target: konsumen kuliner Indonesia."
 
 
@@ -224,12 +182,7 @@ Kembalikan JSON saja (no markdown):
         data = json.loads(clean.strip())
 
         # Save analysis to DB
-        db = get_db()
-        await db.seo_settings.update_one(
-            {"path": body.path, "deleted_at": None},
-            {"$set": {"ai_analysis": data, "updated_at": _now()}},
-            upsert=False
-        )
+        await seo_service.save_ai_analysis(body.path, data)
 
         return ok_envelope(data, meta={"ai_powered": True})
     except asyncio.TimeoutError:

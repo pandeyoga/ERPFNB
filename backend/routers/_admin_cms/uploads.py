@@ -1,17 +1,15 @@
 """Admin CMS sub-router: image upload + schedule + jobs.
 
-Auto-extracted from former monolithic admin_cms.py.
+Auto-extracted from former monolithic admin_cms.py. Lowongan lewat `services/job_listing_service.py` (pemilik
+`job_listings`), publish terjadwal lewat job `cms_schedule_publish` → `services/cms/schedule.py` (P3 / G8).
 """
-import re
 from fastapi import APIRouter, Depends, Query, HTTPException, UploadFile, File
 from pydantic import BaseModel
 from typing import Optional
-from datetime import datetime, timezone
-from pathlib import Path
 
-from core.db import get_db
 from core.exceptions import ok_envelope, ValidationError
 from core.security import require_perm
+from services import job_listing_service
 
 from routers._admin_cms._common import (
     UPLOAD_DIR,
@@ -132,21 +130,8 @@ async def list_job_listings(
     user: dict = Depends(require_perm("admin", "cms")),
 ):
     """List all job listings (admin view, includes inactive)."""
-    db = get_db()
-    query: dict = {}
-    if department:
-        query["department"] = department
-    if is_active is not None:
-        query["is_active"] = is_active
-    if search:
-        query["$or"] = [
-            {"title": {"$regex": re.escape(search), "$options": "i"}},
-            {"department": {"$regex": re.escape(search), "$options": "i"}},
-            {"location": {"$regex": re.escape(search), "$options": "i"}},
-        ]
-    cursor = db.job_listings.find(query, {"_id": 0}).sort("created_at", -1).skip(skip).limit(limit)
-    jobs = await cursor.to_list(length=limit)
-    total = await db.job_listings.count_documents(query)
+    jobs, total = await job_listing_service.list_listings(department=department, is_active=is_active, search=search,
+                                                          limit=limit, skip=skip)
     return ok_envelope({"items": jobs, "total": total})
 
 
@@ -156,7 +141,6 @@ async def create_job_listing(
     user: dict = Depends(require_perm("admin", "cms")),
 ):
     """Create a new job listing."""
-    from services import job_listing_service
     return ok_envelope(await job_listing_service.create_listing(payload.dict(), user=user))
 
 
@@ -167,21 +151,13 @@ async def update_job_listing(
     user: dict = Depends(require_perm("admin", "cms")),
 ):
     """Update an existing job listing."""
-    db = get_db()
-    update_data = {k: v for k, v in payload.dict(exclude_unset=True).items()}
+    update_data = payload.dict(exclude_unset=True)
     if not update_data:
-        from services import job_listing_service
         existing = await job_listing_service.get_listing(job_id)
         if not existing:
             raise HTTPException(status_code=404, detail="Job listing not found")
         return ok_envelope(existing)
-    update_data["updated_at"] = datetime.now(timezone.utc)
-    result = await db.job_listings.find_one_and_update(
-        {"id": job_id},
-        {"$set": update_data},
-        return_document=True,
-        projection={"_id": 0},
-    )
+    result = await job_listing_service.update_listing(job_id, update_data)
     if not result:
         raise HTTPException(status_code=404, detail="Job listing not found")
     return ok_envelope(result)
@@ -193,13 +169,7 @@ async def delete_job_listing(
     user: dict = Depends(require_perm("admin", "cms")),
 ):
     """Soft-delete (deactivate) a job listing."""
-    db = get_db()
-    result = await db.job_listings.find_one_and_update(
-        {"id": job_id},
-        {"$set": {"is_active": False, "updated_at": datetime.now(timezone.utc)}},
-        return_document=True,
-        projection={"_id": 0},
-    )
+    result = await job_listing_service.deactivate_listing(job_id)
     if not result:
         raise HTTPException(status_code=404, detail="Job listing not found")
     return ok_envelope({"success": True, "id": job_id})

@@ -1,19 +1,32 @@
-"""Approval workflow endpoints (submit / approve / reject / pending / history)."""
+"""Approval workflow endpoints (submit / approve / reject / pending / history).
+
+Baca item & riwayat lewat `services/cms/` (P3 / G8); body keputusan = `CmsReviewDecisionIn` (G9).
+"""
 from typing import Optional
 
-from fastapi import APIRouter, Body, Depends, Query
+from fastapi import APIRouter, Depends, Query
 
 from core.claims import claim_transition
-from core.db import get_db
 from core.exceptions import ok_envelope, ConflictError, NotFoundError, ValidationError
 from core.security import require_perm
+from models.cms_in import CmsReviewDecisionIn
+from services.cms import content as cms_content
+from services.cms.versions import append_workflow_history, list_workflow_history
 
+from services.cms._common import CONTENT_COLLECTION_MAP
 from routers._cms_advanced._common import (
-    CONTENT_COLLECTION_MAP, NOW,
-    _serialize_doc, _append_workflow_history,
+    NOW,
+    _serialize_doc,
 )
 
 router = APIRouter()
+
+
+def _comment(payload: Optional[CmsReviewDecisionIn], default: str):
+    """Komentar peninjau: field tidak dikirim → `default` (perilaku lama `payload.get("comment", default)`)."""
+    if payload is None or "comment" not in payload.model_fields_set:
+        return default
+    return payload.comment
 
 
 @router.get("/pending-reviews")
@@ -24,23 +37,7 @@ async def list_pending_reviews(
     user: dict = Depends(require_perm("admin", "cms")),
 ):
     """List all CMS items awaiting review across all content types."""
-    db = get_db()
-    results = []
-
-    types_to_check = [content_type] if content_type else list(CONTENT_COLLECTION_MAP.keys())
-    for ct in types_to_check:
-        coll_name = CONTENT_COLLECTION_MAP.get(ct)
-        if not coll_name:
-            continue
-        coll = getattr(db, coll_name)
-        docs = await coll.find(
-            {"deleted_at": None, "workflow_status": "pending_review"},
-            {"_id": 0},
-        ).sort("updated_at", 1).to_list(length=100)
-        for doc in docs:
-            doc["_content_type"] = ct
-            results.append(_serialize_doc(doc))
-
+    results = [_serialize_doc(doc) for doc in await cms_content.list_pending_reviews(content_type)]
     total = len(results)
     start = (page - 1) * page_size
     paginated = results[start:start + page_size]
@@ -56,9 +53,7 @@ async def submit_for_review(
     """Submit a CMS item for review (changes workflow_status to pending_review)."""
     if content_type not in CONTENT_COLLECTION_MAP:
         raise ValidationError(f"Invalid content type: {content_type}")
-    db = get_db()
-    coll = getattr(db, CONTENT_COLLECTION_MAP[content_type])
-    item = await coll.find_one({"id": item_id, "deleted_at": None})
+    item = await cms_content.get_item(content_type, item_id)
     if not item:
         raise NotFoundError("Item tidak ditemukan")
 
@@ -72,7 +67,7 @@ async def submit_for_review(
                            field="workflow_status", set_fields={"submitted_by": actor, "submitted_at": NOW(),
                                                                 "updated_at": NOW()},
                            message="Status konten sudah berubah (diproses admin lain) — muat ulang halaman")
-    await _append_workflow_history(db, content_type, item_id, old_status, "pending_review", actor, "Submitted for review")
+    await append_workflow_history(content_type, item_id, old_status, "pending_review", actor, "Submitted for review")
     return ok_envelope({"workflow_status": "pending_review", "message": "Berhasil dikirim untuk review"})
 
 
@@ -80,15 +75,13 @@ async def submit_for_review(
 async def approve_content(
     content_type: str,
     item_id: str,
-    payload: dict = Body(default={}),
+    payload: Optional[CmsReviewDecisionIn] = None,
     user: dict = Depends(require_perm("admin", "cms")),
 ):
     """Approve a CMS item and publish it."""
     if content_type not in CONTENT_COLLECTION_MAP:
         raise ValidationError(f"Invalid content type: {content_type}")
-    db = get_db()
-    coll = getattr(db, CONTENT_COLLECTION_MAP[content_type])
-    item = await coll.find_one({"id": item_id, "deleted_at": None})
+    item = await cms_content.get_item(content_type, item_id)
     if not item:
         raise NotFoundError("Item tidak ditemukan")
 
@@ -96,7 +89,7 @@ async def approve_content(
     if old_status != "pending_review":
         raise ConflictError("Hanya konten yang menunggu review yang bisa disetujui", code="INVALID_STATE")
     actor = user.get("email", "unknown")
-    comment = payload.get("comment", "Approved")
+    comment = _comment(payload, "Approved")
 
     # P1-7 (L-27): approve ∥ reject / approve ganda → satu keputusan yang menang, sisanya 409 (dulu last-writer-wins)
     await claim_transition(CONTENT_COLLECTION_MAP[content_type], item_id, "pending_review", "published",
@@ -108,7 +101,7 @@ async def approve_content(
                                "published_by": actor,
                                "updated_at": NOW(),
                            }, message="Konten sudah diputuskan admin lain — muat ulang halaman")
-    await _append_workflow_history(db, content_type, item_id, old_status, "published", actor, comment or "Approved and published")
+    await append_workflow_history(content_type, item_id, old_status, "published", actor, comment or "Approved and published")
     return ok_envelope({"workflow_status": "published", "status": "published", "message": "Konten disetujui dan dipublish"})
 
 
@@ -116,15 +109,13 @@ async def approve_content(
 async def reject_content(
     content_type: str,
     item_id: str,
-    payload: dict = Body(default={}),
+    payload: Optional[CmsReviewDecisionIn] = None,
     user: dict = Depends(require_perm("admin", "cms")),
 ):
     """Reject a CMS item with a comment. Returns to draft state."""
     if content_type not in CONTENT_COLLECTION_MAP:
         raise ValidationError(f"Invalid content type: {content_type}")
-    db = get_db()
-    coll = getattr(db, CONTENT_COLLECTION_MAP[content_type])
-    item = await coll.find_one({"id": item_id, "deleted_at": None})
+    item = await cms_content.get_item(content_type, item_id)
     if not item:
         raise NotFoundError("Item tidak ditemukan")
 
@@ -132,7 +123,7 @@ async def reject_content(
     if old_status != "pending_review":
         raise ConflictError("Hanya konten yang menunggu review yang bisa ditolak", code="INVALID_STATE")
     actor = user.get("email", "unknown")
-    comment = payload.get("comment", "Rejected")
+    comment = _comment(payload, "Rejected")
 
     await claim_transition(CONTENT_COLLECTION_MAP[content_type], item_id, "pending_review", "rejected",
                            field="workflow_status", set_fields={
@@ -141,7 +132,7 @@ async def reject_content(
                                "review_comment": comment,
                                "updated_at": NOW(),
                            }, message="Konten sudah diputuskan admin lain — muat ulang halaman")
-    await _append_workflow_history(db, content_type, item_id, old_status, "rejected", actor, comment)
+    await append_workflow_history(content_type, item_id, old_status, "rejected", actor, comment)
     return ok_envelope({"workflow_status": "rejected", "message": "Konten ditolak"})
 
 
@@ -154,10 +145,5 @@ async def get_workflow_history(
     """Get workflow history for a CMS item."""
     if content_type not in CONTENT_COLLECTION_MAP:
         raise ValidationError(f"Invalid content type: {content_type}")
-    db = get_db()
-    docs = await db.cms_workflow_history.find(
-        {"content_type": content_type, "item_id": item_id},
-        {"_id": 0},
-        sort=[("created_at", -1)],
-    ).to_list(length=50)
+    docs = await list_workflow_history(content_type, item_id)
     return ok_envelope([_serialize_doc(d) for d in docs])

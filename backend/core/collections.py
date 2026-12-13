@@ -63,13 +63,34 @@ class Coll:
 
 
 # File perkakas yang boleh menyentuh koleksi mana pun yang terdaftar (index, ekspor/hapus, arsip, migrasi, seed).
-TOOLING_PATHS = ("seed/", "scripts/", "core/db.py", "routers/data_management.py", "services/data_migrations.py",
-                 "services/archival_service.py", "services/metrics_service.py", "services/backup_service.py")
+TOOLING_PATHS = ("seed/", "scripts/", "core/db.py", "routers/data_management.py", "services/data_management_service.py",
+                 "services/data_migrations.py", "services/archival_service.py", "services/metrics_service.py",
+                 "services/backup_service.py")
 
 # Pembaca generik: membaca banyak domain lewat profil deklaratif, bukan logika bisnis sendiri — hanya BACA
 # (tulis & koleksi deprecated tetap diperiksa). Antrean persetujuan (ENTITY_QUERY_PROFILES) & katalog dataset AI
 # (field whitelist + izin per dataset).
 GENERIC_READERS = ("services/_approval/queue.py", "services/ai/agent/datasets.py")
+
+# Delegasi transisi status (gerbang G6, scripts/audit_data/gates.py): mesin status lintas domain → koleksi yang status-nya
+# SAH ditulis berkas itu walau bukan pemilik — selalu lewat klaim atomik `core/claims.py`. Nama koleksi di berkas itu
+# wajib terselesaikan statis dari peta konstantanya (tes `tests/test_p3_gate_debt.py` memastikan daftar = peta itu);
+# entri yang tidak lagi dipakai = pelanggaran G6. Menambah entri = keputusan tertulis (alasan di komentar).
+STATUS_DELEGATES: dict[str, tuple[str, ...]] = {
+    # Mesin persetujuan (P0-7, require_approver/enforce_sod): submitted → approved/rejected untuk ENTITY_COLLECTIONS
+    # (services/_approval/constants.py); efek domain tetap dijalankan modul pemilik setelah keputusan.
+    "services/_approval/runtime.py": (
+        "adjustments", "ar_invoices", "budgets", "employee_advances", "leave_requests", "payment_requests",
+        "purchase_orders", "purchase_requests", "transfers"),
+    # Penyapu klaim macet (P1-13, L-33): finish/release status antara klaim berdasar bukti efek dari fungsi pemilik (SPECS).
+    "services/claim_sweeper.py": (
+        "ar_invoices", "bank_recon_sessions", "budget_increase_requests", "cash_vouchers", "credit_notes",
+        "employee_advances", "fixed_assets", "fund_transfers", "goods_receipts", "import_batches", "incentive_runs",
+        "payment_requests", "payment_runs", "payroll_cycles", "petty_cash_transactions", "rfqs",
+        "service_charge_periods", "transfers", "urgent_purchases", "vouchers"),
+    # Alur kerja CMS (review → publish) atas konten publik milik routers/_admin_cms/ (CONTENT_COLLECTION_MAP).
+    "routers/_cms_advanced/workflow.py": ("public_brands", "public_menu_items", "public_news", "public_outlets"),
+}
 
 _ALL: tuple[Coll, ...] = (
     # ── master ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -188,8 +209,9 @@ _ALL: tuple[Coll, ...] = (
     Coll("job_applications", "hr", "employees", owners=("routers/hr.py", "services/job_application_service.py"),
          retention=Retention("applied_at", 365, action="delete")),
     # ── crm ─────────────────────────────────────────────────────────────────────────────────────────────────
-    Coll("customers", "crm", "crm", owners=("routers/loyalty.py", "services/_reservation/", "services/admin_loyalty_service.py", "services/customer_service.py")),
-    Coll("loyalty_transactions", "crm", "crm", owners=("services/loyalty_service.py",)),
+    Coll("customers", "crm", "crm", owners=("routers/loyalty.py", "services/_reservation/", "services/admin_loyalty_service.py", "services/customer_service.py",
+                                           "services/crm_analytics_service.py")),  # analitik CRM baca-saja (P3 / G8)
+    Coll("loyalty_transactions", "crm", "crm", owners=("services/loyalty_service.py", "services/crm_analytics_service.py")),
     Coll("rewards", "crm", "crm", owners=("services/reward_service.py",)),
     Coll("redemptions", "crm", "crm", owners=("routers/outlet.py", "services/outlet_service.py", "services/reward_service.py", "services/voucher_service.py")),
     Coll("reservations", "crm", "crm", owners=("services/_reservation/",)),
@@ -202,38 +224,40 @@ _ALL: tuple[Coll, ...] = (
     Coll("consent_ledger", "crm", "crm", owners=("services/consent_service.py",),
          retention=Retention("recorded_at", 1825, action="delete")),
     # ── web ─────────────────────────────────────────────────────────────────────────────────────────────────
-    Coll("public_brands", "web", "cms", owners=("routers/_admin_cms/",)),
-    Coll("public_outlets", "web", "cms", owners=("routers/_admin_cms/",)),
-    Coll("public_menu_items", "web", "cms", owners=("routers/_admin_cms/",)),
-    Coll("public_news", "web", "cms", owners=("routers/_admin_cms/",)),
-    Coll("custom_pages", "web", "cms", owners=("routers/_cms_advanced/",)),
-    Coll("brand_menu_items", "web", "cms", owners=("routers/admin_menu.py",)),
-    Coll("brand_menu_categories", "web", "cms", owners=("routers/admin_menu.py",)),
-    Coll("brand_menu_pdfs", "web", "cms", owners=("routers/admin_menu.py",)),
-    Coll("brand_instagram_posts", "web", "cms", owners=("routers/_admin_cms/",)),
-    Coll("media_library", "web", "cms", owners=("routers/_cms_advanced/",)),
-    Coll("seo_settings", "web", "cms", owners=("routers/seo.py",)),
-    Coll("content_versions", "web", "cms", owners=("routers/_cms_advanced/",)),
-    Coll("content_analytics_daily", "web", "cms", owners=("routers/_cms_advanced/", "routers/public_content.py"),
+    # P3 / G8: akses data CMS di services/cms/ (router hanya memanggil service); job terjadwal → services/cms/schedule.py
+    Coll("public_brands", "web", "cms", owners=("routers/_admin_cms/", "services/cms/")),
+    Coll("public_outlets", "web", "cms", owners=("routers/_admin_cms/", "services/cms/")),
+    Coll("public_menu_items", "web", "cms", owners=("routers/_admin_cms/", "services/cms/")),
+    Coll("public_news", "web", "cms", owners=("routers/_admin_cms/", "services/cms/")),
+    Coll("custom_pages", "web", "cms", owners=("routers/_cms_advanced/", "services/cms/")),
+    Coll("brand_menu_items", "web", "cms", owners=("routers/admin_menu.py", "services/emenu_admin_service.py")),
+    Coll("brand_menu_categories", "web", "cms", owners=("routers/admin_menu.py", "services/emenu_admin_service.py")),
+    Coll("brand_menu_pdfs", "web", "cms", owners=("routers/admin_menu.py", "services/emenu_admin_service.py")),
+    Coll("brand_instagram_posts", "web", "cms", owners=("routers/_admin_cms/", "services/cms/")),
+    Coll("media_library", "web", "cms", owners=("routers/_cms_advanced/", "services/cms/")),
+    Coll("seo_settings", "web", "cms", owners=("routers/seo.py", "services/cms/")),
+    Coll("content_versions", "web", "cms", owners=("routers/_cms_advanced/", "services/cms/")),
+    Coll("content_analytics_daily", "web", "cms", owners=("routers/_cms_advanced/", "routers/public_content.py",
+                                                         "services/cms/"),
          retention=Retention("date", 400, action="delete")),  # S-17 / R3-11: agregat analitik publik
-    Coll("cms_workflow_history", "web", "cms", owners=("routers/_cms_advanced/",)),
+    Coll("cms_workflow_history", "web", "cms", owners=("routers/_cms_advanced/", "services/cms/")),
     # ── ai ──────────────────────────────────────────────────────────────────────────────────────────────────
     Coll("ai_actions", "ai", "ai", owners=("services/ai/",)),
     Coll("ai_sessions", "ai", "ai", owners=("services/ai/",), retention=Retention("updated_at", **_AI_RETENTION)),
     Coll("ai_runs", "ai", "ai", owners=("services/ai/",), retention=Retention("created_at", **_AI_RETENTION)),
     Coll("ai_usage", "ai", "ai", owners=("services/ai/",)),
-    Coll("ai_feedback", "ai", "ai", owners=("routers/ai_agent.py", "services/ai/")),
-    Coll("ai_files", "ai", "ai", owners=("routers/ai_agent.py", "services/ai/"),
+    Coll("ai_feedback", "ai", "ai", owners=("services/ai/",)),
+    Coll("ai_files", "ai", "ai", owners=("services/ai/",),
          retention=Retention("created_at", **_AI_RETENTION, on_delete="services.ai.privacy:delete_file_objects")),
     Coll("ai_memories", "ai", "ai", owners=("services/ai/",)),
     Coll("ai_knowledge_docs", "ai", "ai", owners=("services/ai/",)),
     Coll("ai_knowledge_chunks", "ai", "ai", owners=("services/ai/",)),
     Coll("ai_research_notes", "ai", "ai", owners=("services/ai/",)),
-    Coll("ai_pins", "ai", "ai", owners=("routers/ai_agent.py",)),
+    Coll("ai_pins", "ai", "ai", owners=("services/ai/",)),
     Coll("ai_inbox_items", "ai", "ai", owners=("services/ai/",)),
     Coll("ai_automations", "ai", "ai", owners=("services/ai/",)),
     Coll("ai_automation_runs", "ai", "ai", owners=("services/ai/",), retention=Retention("started_at", **_AI_RETENTION)),
-    Coll("ai_user_prefs", "ai", "ai", owners=("routers/ai_agent.py",)),
+    Coll("ai_user_prefs", "ai", "ai", owners=("services/ai/",)),
     Coll("ai_qa_sessions", "ai", "ai", owners=("services/ai_executive_qa_service.py",), retention=Retention("updated_at", 30)),
     Coll("forecast_guard_logs", "ai", "ai", owners=("services/forecast_guard_service.py",)),
     Coll("anomaly_events", "ai", "ai", owners=("services/_anomaly/",)),
@@ -263,7 +287,7 @@ _ALL: tuple[Coll, ...] = (
          note="Kunci Idempotency-Key: run_once 4 alur uang (P0-15) + middleware semua mutasi (P1-15: status & body "
               "respons ≤ 512 KB untuk diputar ulang). Retensi ≥ 24 jam (core/idempotency.py; L-09)."),
     Coll("digest_subscriptions", "system", "system", shared=True),
-    Coll("telegram_webhook_updates", "system", "system", status="cache", owners=("routers/telegram.py",),
+    Coll("telegram_webhook_updates", "system", "system", status="cache", owners=("services/telegram_service.py",),
          retention=Retention("created_at", 7, action="delete"),
          note="update_id Telegram yang sudah diproses (dedup retry webhook; S-18 / E-70)."),
     Coll("digest_logs", "system", "system", shared=True),

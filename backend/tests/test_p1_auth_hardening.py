@@ -255,7 +255,8 @@ def test_s18_telegram_webhook_rate_limited_and_deduplicated(db):
     from core import db as core_db
     from core.rate_limiter import limiter
     from core.middleware import RateLimitMiddleware
-    from routers.telegram import _claim_digest_slot, _first_delivery
+    from services.owner_digest_service import claim_manual_digest_slot as _claim_digest_slot
+    from services.telegram_service import first_delivery as _first_delivery
 
     async def go():
         await core_db._unique_or_warn(db.telegram_webhook_updates, [("update_id", 1)], "tg_update_id_unique")

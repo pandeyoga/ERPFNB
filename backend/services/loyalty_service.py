@@ -76,10 +76,23 @@ async def get_customer_transactions(
     skip: int = 0
 ) -> List[LoyaltyTransactionResponse]:
     """Get customer transaction history."""
-    cursor = db.loyalty_transactions.find({"customer_id": customer_id}).sort("created_at", -1).skip(skip).limit(limit)
-    transactions = await cursor.to_list(length=limit)
-    
+    transactions = await customer_transaction_docs(db, customer_id, limit=limit, skip=skip)
     return [LoyaltyTransactionResponse(**t) for t in transactions]
+
+
+async def customer_transaction_docs(db: AsyncIOMotorDatabase, customer_id: str, *, limit: int = 50,
+                                    skip: int = 0) -> list[dict]:
+    """Riwayat poin pelanggan (dokumen mentah, terbaru dulu) — satu query untuk riwayat & ringkasan dasbor loyalty
+    (`routers/loyalty.py` /me/stats; P3 / G8: dulu query langsung di router)."""
+    cursor = db.loyalty_transactions.find({"customer_id": customer_id}).sort("created_at", -1).skip(skip).limit(limit)
+    return await cursor.to_list(length=limit)
+
+
+async def has_transaction_for_refs(db: AsyncIOMotorDatabase, reference_type: str, reference_ids: list[str]) -> bool:
+    """Sudah ada transaksi poin untuk salah satu referensi ini? (struk kasir: kunci `outlet:struk` + format lama
+    `struk`, SEC-01 / DUP-09). P3 / G8: dulu query langsung di `routers/outlet.py`."""
+    return bool(await db.loyalty_transactions.find_one(
+        {"reference_type": reference_type, "reference_id": {"$in": list(reference_ids)}}, {"_id": 1}))
 
 
 def calculate_points_from_amount(amount: float, tier_multiplier: float = 1.0) -> int:

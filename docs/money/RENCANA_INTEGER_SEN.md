@@ -156,7 +156,7 @@ Catatan khusus per fase:
 Kriteria selesai tiap fase: koleksi fase 0 situs G16/G17/G18 baru; `money_fields.py --phase Fn` menunjukkan semua penulis
 menulis `_sen`; seluruh daftar tes CI offline lulus; verifikasi §4 hijau di staging (data salinan produksi).
 
-## 7. Gerbang ratchet yang diusulkan (belum dipasang di `gates.py`)
+## 7. Gerbang ratchet (terpasang di `gates.py` sejak P3; baseline di `tests/audit_gates_baseline.json`)
 
 | Gerbang | Definisi | Detektor | Baseline @`1fe063f` |
 |---|---|---|---|
