@@ -319,6 +319,12 @@ else
   [ -z "$ANTHROPIC_API_KEY" ] || [ -n "$(get_env ANTHROPIC_API_KEY)" ] || { set_env ANTHROPIC_API_KEY "$ANTHROPIC_API_KEY"; ok "ANTHROPIC_API_KEY ditambahkan"; }
   DOMAIN="$(get_env ERP_DOMAIN)"; [ -n "$DOMAIN" ] || { DOMAIN="$(get_env SITE_ADDRESS)"; [[ "$DOMAIN" == :* ]] && DOMAIN=""; }
   BEHIND_NGINX=0; [ "$(get_env DEPLOY_MODE)" = nginx ] && BEHIND_NGINX=1
+  # Audit S-26: backend menolak start bila CORS_ORIGINS kosong atau "*" (dulu bawaan "*" + cookie) → isi dari domain
+  _cors="$(get_env CORS_ORIGINS)"
+  if [ -z "$_cors" ] || [[ "$_cors" == *"*"* ]]; then
+    if [ -n "$DOMAIN" ]; then set_env CORS_ORIGINS "https://$DOMAIN"; else set_env CORS_ORIGINS "http://${PUBLIC_IP}"; fi
+    ok "CORS_ORIGINS diisi: $(get_env CORS_ORIGINS) (tanpa '*')"
+  fi
   DATA_MODE=""
 fi
 DB_NAME="$(get_env DB_NAME)"; DB_NAME="${DB_NAME:-fnb_erp}"
@@ -492,10 +498,13 @@ case "$DATA_MODE" in
     printf '\n' | docker compose exec -T backend bash -c "cd /srv/erp && bash scripts/seed_reset.sh" \
       | grep -E "✓|✗|GAGAL|SELESAI|step" | tail -25 | sed 's/^/    /' || true
     [ "$(mongo_eval 'db.users.countDocuments({})' | tr -dc '0-9')" -gt 0 ] || die "Seed data demo gagal (lihat output di atas)"
-    # Akun demo memakai password publik Demo@2026 → ganti semua dengan password acak
+    # Akun demo memakai password publik → ganti dengan password acak BERBEDA per akun (audit S-30: dulu satu password
+    # untuk semua akun, termasuk Super Admin). Tabel akun hanya ditulis ke berkas kredensial root, tidak ke layar/log.
     out="$(docker compose exec -T "${pw_env[@]}" backend python -m seed.seed_production --reset-all-passwords)"
-    echo "$out" | grep -v '^PASSWORD=' | sed 's/^/    /'
-    ADMIN_LOGIN="admin@fnbgroup.id (dan semua akun demo)"; ADMIN_PW="${ADMIN_PASSWORD:-$(echo "$out" | pw_from)}"
+    echo "$out" | grep -vE '^(PASSWORD|ACCOUNT)=' | sed 's/^/    /'
+    ADMIN_LOGIN="admin@fnbgroup.id"; ADMIN_PW="${ADMIN_PASSWORD:-$(echo "$out" | pw_from)}"
+    DEMO_ACCOUNTS="$(echo "$out" | sed -n 's/^ACCOUNT=//p')"
+    warn "Mode demo: hanya untuk uji coba — jangan dipakai untuk data nyata. Password akun demo lain: ${CRED_FILE}"
     ;;
   restore)
     step "Memulihkan database dari $(basename "$RESTORE_FILE")"
@@ -514,7 +523,11 @@ if [ -n "$ADMIN_PW" ]; then
   umask 077
   { echo "FnB Group ERP — akun awal ($(date '+%F %T'))"; echo "URL      : ${DOMAIN:+https://$DOMAIN}${DOMAIN:-http://$PUBLIC_IP}";
     echo "Login    : $ADMIN_LOGIN"; echo "Password : $ADMIN_PW";
-    echo "Segera ganti password setelah login, simpan di password manager, lalu hapus file ini."; } > "$CRED_FILE"
+    echo "Segera ganti password setelah login, simpan di password manager, lalu hapus file ini.";
+    if [ -n "${DEMO_ACCOUNTS:-}" ]; then
+      echo; echo "Semua akun demo — password acak, berbeda per akun (mode demo: jangan untuk data nyata):"
+      echo "$DEMO_ACCOUNTS" | awk '{printf "  %-42s %s\n", $1, $2}'
+    fi; } > "$CRED_FILE"
 fi
 
 # ── 7. backup harian ─────────────────────────────────────────────────────────

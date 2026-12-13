@@ -495,7 +495,7 @@ async def _knowledge_tool(name: str, args: dict, ctx: ToolContext) -> tuple[Any,
         return json.dumps({"dihapus": hit[0]["content"][:120]}, ensure_ascii=False), False
     if name == "search_knowledge":
         ctx.steps.append({"tool": name, "label": f"Mencari di basis pengetahuan: {args.get('query', '')}"})
-        return json.dumps(await kb.search(str(args.get("query") or ""), k=min(int(args.get("k") or 6), 12)),
+        return json.dumps(await kb.search(str(args.get("query") or ""), user=ctx.user, k=min(int(args.get("k") or 6), 12)),
                           ensure_ascii=False)[:40_000], False
     n = await kb.save_research(ctx.user, topic=str(args.get("topic") or ""), summary=str(args.get("summary") or ""),
                                sources=args.get("sources"), tags=args.get("tags"), session_id=ctx.session["id"])

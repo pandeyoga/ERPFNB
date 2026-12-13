@@ -60,6 +60,24 @@ async def verify_password_async(password: str, hashed: str) -> bool:
     return bool(await run_hash(verify_password, password, hashed))
 
 
+# S-27 / R3-16 (CWE-204): akun yang tidak ada dulu ditolak TANPA bcrypt (±200 ms lebih cepat) → selisih waktu membuka
+# enumerasi email karyawan/pelanggan. Pemeriksaan untuk akun tak dikenal memakai hash dummy berbiaya sama.
+_DUMMY_HASH: list[str] = []
+
+
+def _make_dummy_hash() -> str:
+    if not _DUMMY_HASH:
+        import secrets as _secrets
+        _DUMMY_HASH.append(hash_password(_secrets.token_urlsafe(24)))
+    return _DUMMY_HASH[0]
+
+
+async def dummy_password_hash() -> str:
+    """Hash bcrypt acak (biaya = hash pengguna) untuk memverifikasi sandi akun yang tidak ada: `verify_password(sandi,
+    dummy)` selalu False tetapi memakan waktu yang sama dengan akun sungguhan. Dibuat sekali per proses (thread pool)."""
+    return _DUMMY_HASH[0] if _DUMMY_HASH else await run_hash(_make_dummy_hash)
+
+
 # ---------- JWT ----------
 def _now() -> datetime:
     return datetime.now(timezone.utc)

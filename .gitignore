@@ -120,3 +120,8 @@ scripts/ui_metrics/out/*.log
 
 # Kunci enkripsi pengaturan yang dibuat otomatis saat boot (core/secrets.py) — rahasia, jangan di-commit
 /.app_secret
+
+# Keluaran tes (junit xml, laporan json) — artefak, bisa memuat token/PII akun uji (audit S-31 / R6-07). Folder tetap ada.
+/test_reports/**
+!/test_reports/**/
+!/test_reports/**/.gitkeep

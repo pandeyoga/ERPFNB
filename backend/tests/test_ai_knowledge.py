@@ -104,22 +104,22 @@ def test_documents_search_with_citations_and_research(db):
         d2 = await kb.add_document(ADMIN, attachment_id="a-docx", title="Kontrak CV Sayur", category="kontrak")
         d3 = await kb.add_document(ADMIN, attachment_id="a-pdf", category="kebijakan")
         assert d1["chunks"] >= 1 and d2["chunks"] >= 1 and d3["chunks"] >= 1
-        r = await kb.search("berapa modal kas awal saat opening")
+        r = await kb.search("berapa modal kas awal saat opening", user=ADMIN)
         top = r["hasil"][0]
         assert top["dokumen"] == "sop" and "500.000" in top["kutipan"]
-        r = await kb.search("tempo pembayaran supplier sayur")
+        r = await kb.search("tempo pembayaran supplier sayur", user=ADMIN)
         assert r["hasil"][0]["dokumen"] == "Kontrak CV Sayur" and "14 hari" in r["hasil"][0]["kutipan"]
         assert "Kontrak Supplier Sayur" in r["hasil"][0]["bagian"]
-        r = await kb.search("kapan setoran tunai disetor ke bank")
+        r = await kb.search("kapan setoran tunai disetor ke bank", user=ADMIN)
         assert r["hasil"][0]["bagian"].startswith("SOP Closing") and "H+1" in r["hasil"][0]["cuplikan"]
-        r = await kb.search("diskon karyawan")
+        r = await kb.search("diskon karyawan", user=ADMIN)
         assert r["hasil"][0]["kategori"] == "kebijakan" and "hal. 1" in r["hasil"][0]["bagian"]
         await kb.save_research(STAFF, topic="Harga cabai rawit Jakarta Nov 2026", summary="Rata-rata Rp 62.000/kg (PIHPS)",
                                sources=[{"title": "PIHPS BI", "url": "https://www.bi.go.id/hargapangan", "tanggal": "2026-11-24"}])
-        r = await kb.search("harga cabai rawit")
+        r = await kb.search("harga cabai rawit", user=ADMIN)
         assert r["hasil"][0]["jenis"] == "catatan_riset" and r["hasil"][0]["sumber"][0]["title"] == "PIHPS BI"
         await kb.delete_document(ADMIN, d1["id"])
-        assert all(h.get("dokumen") != "sop" for h in (await kb.search("modal kas awal"))["hasil"])
+        assert all(h.get("dokumen") != "sop" for h in (await kb.search("modal kas awal", user=ADMIN))["hasil"])
     asyncio.run(go())
 
 
