@@ -9,8 +9,9 @@ PPh 21/26 → e-Bupot 21 di modul payroll.
 from typing import Optional
 from fastapi import APIRouter, Depends, Query
 
-from core.exceptions import ok_envelope, require_fields
+from core.exceptions import ok_envelope
 from core.security import require_perm
+from models.tax_in import EbupotExportIn
 from services import ebupot_service as svc
 
 router = APIRouter(prefix="/api/ebupot", tags=["ebupot"])
@@ -26,10 +27,9 @@ async def preview(
 
 
 @router.post("/export")
-async def export(payload: dict, user: dict = Depends(require_perm("tax.ebupot.export"))):
+async def export(body: EbupotExportIn, user: dict = Depends(require_perm("tax.ebupot.export"))):
     """Payload: { period: "YYYY-MM", wh_type?: "pph23" | "pph42" | "all" }."""
-    require_fields(payload, "period")
-    return ok_envelope(await svc.export_ebupot(str(payload["period"]), user["id"], payload.get("wh_type")))
+    return ok_envelope(await svc.export_ebupot(body.period, user["id"], body.wh_type))
 
 
 @router.get("/exports")

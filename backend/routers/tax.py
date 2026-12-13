@@ -20,6 +20,7 @@ from fastapi import APIRouter, Depends, Query
 from core.exceptions import ok_envelope
 from core.security import current_user, require_perm, require_any_perm
 from models.tax import PPH21_BRACKETS, PPH23_SERVICE_TYPES, PPH42_SERVICE_TYPES, PPH_TYPES
+from models.tax_in import TaxCalculateIn, TaxConfigIn, TaxProfileIn
 from services import tax_service
 from services.system_settings_service import set_value
 
@@ -35,10 +36,10 @@ async def get_tax_config(user: dict = Depends(current_user)):
 
 @router.put("/config")
 async def update_tax_config(
-    payload: dict,
+    body: TaxConfigIn,
     user: dict = Depends(require_perm("system.settings.manage")),
 ):
-    """Update tax configuration keys. Payload is a flat dict of key→value.
+    """Update tax configuration keys (daftar-putih `TaxConfigIn`; kunci lain → 422, dulu diabaikan diam-diam).
 
     Supported keys:
       TAX_PPN_ENABLED, TAX_PPN_RATE,
@@ -46,16 +47,8 @@ async def update_tax_config(
       TAX_PPH23_ENABLED, TAX_PPH23_RATE,
       TAX_PPH42_ENABLED, TAX_PPH42_RATE
     """
-    ALLOWED_KEYS = {
-        "TAX_PPN_ENABLED", "TAX_PPN_RATE",
-        "TAX_PPH21_ENABLED", "TAX_PPH21_METHOD",
-        "TAX_PPH23_ENABLED", "TAX_PPH23_RATE",
-        "TAX_PPH42_ENABLED", "TAX_PPH42_RATE",
-    }
     updated = []
-    for k, v in payload.items():
-        if k not in ALLOWED_KEYS:
-            continue
+    for k, v in body.to_payload().items():     # null dilewati (dulu tersimpan sebagai teks "None")
         await set_value(k, str(v), user=user)
         updated.append(k)
     config = await tax_service.get_tax_config()
@@ -73,38 +66,35 @@ async def get_tax_types(user: dict = Depends(current_user)):
 
 
 @router.post("/calculate")
-async def calculate_preview(payload: dict, user: dict = Depends(current_user)):
+async def calculate_preview(body: TaxCalculateIn, user: dict = Depends(current_user)):
     """Preview tax calculation — no side effects.
 
-    Payload:
+    Payload (`TaxCalculateIn`):
       { tax_type: 'ppn'|'pph21'|'pph23'|'pph42',
         gross_amount: float,
         service_type: str (for pph23/pph42),
         monthly_gross: float (for pph21),
-        ptkp_status: str (for pph21, default 'TK/0') }
+        ptkp_status: str (for pph21, default 'TK/0'),
+        date: 'YYYY-MM-DD' (for ppn) }
     """
-    tax_type = payload.get("tax_type", "ppn")
-    gross = float(payload.get("gross_amount", 0) or 0)
+    tax_type = body.tax_type
+    gross = float(body.gross_amount or 0)
 
     if tax_type == "ppn":
-        result = await tax_service.calc_ppn(gross, payload.get("date"))
+        result = await tax_service.calc_ppn(gross, body.date)
     elif tax_type == "pph21":
         # P1-2 (L-03 / A3-02 "dua mesin"): pratinjau memakai mesin TER yang sama dengan payroll
         from core.exceptions import ValidationError
         from services._pph21 import engine as pph21_engine
-        monthly = float(payload.get("monthly_gross", gross) or gross)
+        monthly = float(body.monthly_gross or gross)
         try:
-            result = pph21_engine.preview(monthly, payload.get("ptkp_status") or "TK/0")
+            result = pph21_engine.preview(monthly, body.ptkp_status or "TK/0")
         except ValueError as e:
             raise ValidationError(str(e), field="ptkp_status")
     elif tax_type == "pph23":
-        st = payload.get("service_type", "jasa")
-        result = await tax_service.calc_pph23(gross, st)
-    elif tax_type == "pph42":
-        st = payload.get("service_type", "sewa_bangunan")
-        result = await tax_service.calc_pph42(gross, st)
-    else:
-        result = {"error": f"Unknown tax_type: {tax_type}"}
+        result = await tax_service.calc_pph23(gross, body.service_type or "jasa")
+    else:   # pph42 (tax_type lain ditolak model → 422)
+        result = await tax_service.calc_pph42(gross, body.service_type or "sewa_bangunan")
 
     return ok_envelope(result)
 
@@ -120,12 +110,12 @@ async def get_tax_profile(user: dict = Depends(require_any_perm(*_PROFILE_READ))
 
 
 @router.post("/profile")
-async def save_tax_profile(payload: dict,
+async def save_tax_profile(body: TaxProfileIn,
                            user: dict = Depends(require_any_perm("finance.tax.manage", "system.settings.manage"))):
     """Tambah/ganti versi Profil Pajak. Payload: { effective_from: "YYYY-MM-DD", is_pkp: bool, npwp?, nitku?,
     pkp_name?, pkp_address?, ppn_rate?, dpp_method?, efaktur_format?, kop_map?, note? }."""
     from services import tax_profile_service
-    return ok_envelope(await tax_profile_service.save_version(payload, user=user))
+    return ok_envelope(await tax_profile_service.save_version(body.to_payload(), user=user))
 
 
 @router.get("/profile/terms")
