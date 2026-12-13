@@ -8,6 +8,13 @@
   → jawaban dengan kutipan dokumen & bagian. PDF hasil scan dibaca lewat Claude bila tersedia.
 - **Catatan riset** (`ai_research_notes`): hasil riset sumber luar (harga pasar, regulasi, supplier) dengan sumber &
   tanggal, ikut dicari oleh `search`.
+
+Lingkup toko (audit 2026-12-12, sisa BOCOR P1-16/S-09): memori perusahaan, dokumen, dan catatan riset menyimpan
+`outlet_scope` = lingkup toko pembuatnya (`["*"]` = tingkat Group). Pembaca hanya melihat baris yang lingkupnya TERCAKUP
+lingkupnya sendiri (pembuat & pengguna Group selalu boleh). Memori perusahaan/dokumen `["*"]` sengaja diterbitkan pengelola
+tingkat Group untuk semua orang; catatan riset `["*"]` hanya untuk pengguna Group (bisa memuat data lintas toko). Baris lama
+tanpa `outlet_scope`: memori perusahaan & dokumen = seluruh perusahaan (perilaku lama), catatan riset = fail-closed
+(pembuat + Group). Baris yang tidak boleh dilihat dijawab 404 (tidak membocorkan keberadaannya).
 """
 from __future__ import annotations
 
@@ -22,6 +29,7 @@ from typing import Optional
 
 from core.db import get_db
 from core.exceptions import ForbiddenError, NotFoundError, ValidationError
+from core.security import scoped_outlet_ids
 
 KINDS = ("preferensi", "aturan", "target", "koreksi", "fakta")
 DOC_CATEGORIES = ("SOP", "kontrak", "kebijakan", "resep", "lainnya")
@@ -45,13 +53,61 @@ def can_manage(user: dict) -> bool:
     return "*" in p or "ai.knowledge.manage" in p
 
 
+# ───────────────────────────── lingkup toko ─────────────────────────────
+
+def owner_scope(user: dict) -> list[str]:
+    """Lingkup toko yang dicap pada baris baru: `["*"]` untuk pengguna Group, selain itu daftar tokonya."""
+    s = scoped_outlet_ids(user)
+    return ["*"] if s is None else sorted({o for o in s if o})
+
+
+def _row_scope(row: dict, legacy_all: bool) -> list[str]:
+    sc = row.get("outlet_scope")
+    if sc is None:
+        return ["*"] if legacy_all else []
+    return list(sc)
+
+
+def visible_to(user: dict, row: dict, *, owner_field: str = "created_by", star_public: bool = True,
+               legacy_all: bool = True) -> bool:
+    """Boleh `user` melihat baris pengetahuan ini? Pembuat & pengguna Group selalu; selain itu lingkup baris harus
+    tercakup lingkup pembaca. `["*"]` → semua orang bila `star_public` (memori perusahaan/dokumen yang diterbitkan),
+    selain itu hanya Group. Baris lama tanpa `outlet_scope` → `legacy_all` (True = seluruh perusahaan, False = fail-closed)."""
+    if row.get(owner_field) and row.get(owner_field) == user.get("id"):
+        return True
+    reader = scoped_outlet_ids(user)
+    if reader is None:
+        return True
+    sc = _row_scope(row, legacy_all)
+    if "*" in sc:
+        return star_public
+    return bool(sc) and set(sc) <= set(reader)
+
+
+def _can_write(user: dict, row: dict, *, legacy_all: bool = True) -> bool:
+    """Ubah/hapus baris bersama (memori perusahaan, dokumen): pengguna Group, atau lingkup baris (bukan `*`) tercakup
+    lingkup penulis — pengelola satu toko tidak bisa mengubah pengetahuan tingkat Group/toko lain."""
+    reader = scoped_outlet_ids(user)
+    if reader is None:
+        return True
+    sc = _row_scope(row, legacy_all)
+    return bool(sc) and "*" not in sc and set(sc) <= set(reader)
+
+
+def _memory_visible(mem: dict, user: dict) -> bool:
+    if mem.get("scope") == "perusahaan":
+        return visible_to(user, mem)
+    return mem.get("user_id") == user.get("id")
+
+
 # ───────────────────────────── memori ─────────────────────────────
 
 async def list_memories(user: dict, *, since: Optional[str] = None) -> list[dict]:
     q: dict = {"deleted_at": None, "$or": [{"scope": "perusahaan"}, {"scope": "pribadi", "user_id": user["id"]}]}
     if since:
         q["updated_at"] = {"$gt": since}
-    return await get_db().ai_memories.find(q, {"_id": 0}).sort("updated_at", -1).to_list(300)
+    rows = await get_db().ai_memories.find(q, {"_id": 0}).sort("updated_at", -1).to_list(1000)
+    return [m for m in rows if _memory_visible(m, user)][:300]
 
 
 async def save_memory(user: dict, *, content: str, kind: str = "fakta", scope: str = "pribadi",
@@ -68,38 +124,43 @@ async def save_memory(user: dict, *, content: str, kind: str = "fakta", scope: s
     db = get_db()
     if memory_id:
         cur = await db.ai_memories.find_one({"id": memory_id, "deleted_at": None})
-        if not cur:
-            raise NotFoundError("Memori")
         _check_owner(cur, user)
-        await db.ai_memories.update_one({"id": memory_id}, {"$set": {"content": content, "kind": kind, "scope": scope,
-                                                                    "updated_at": _now(), "updated_by": user["id"]}})
+        upd = {"content": content, "kind": kind, "scope": scope, "updated_at": _now(), "updated_by": user["id"]}
+        if scope == "perusahaan" and cur.get("scope") != "perusahaan":
+            upd["outlet_scope"] = owner_scope(user)          # pribadi → perusahaan: berlaku di lingkup pengubahnya
+        await db.ai_memories.update_one({"id": memory_id}, {"$set": upd})
         return await db.ai_memories.find_one({"id": memory_id}, {"_id": 0})
-    # hindari duplikat persis
-    dup = await db.ai_memories.find_one({"content": content, "deleted_at": None, "scope": scope,
-                                         **({"user_id": user["id"]} if scope == "pribadi" else {})}, {"_id": 0})
-    if dup:
-        return dup
+    # hindari duplikat persis — hanya yang memang terlihat oleh pengguna ini (jangan bocorkan id memori toko lain)
+    async for dup in db.ai_memories.find({"content": content, "deleted_at": None, "scope": scope,
+                                          **({"user_id": user["id"]} if scope == "pribadi" else {})}, {"_id": 0}):
+        if _memory_visible(dup, user) and (scope == "pribadi" or dup.get("outlet_scope", ["*"]) == owner_scope(user)):
+            return dup
     doc = {"id": str(uuid.uuid4()), "scope": scope, "user_id": user["id"], "kind": kind, "content": content,
            "source": source, "session_id": session_id, "created_by": user["id"], "created_at": _now(),
            "updated_at": _now(), "deleted_at": None}
+    if scope == "perusahaan":
+        doc["outlet_scope"] = owner_scope(user)
     await db.ai_memories.insert_one(doc)
     doc.pop("_id", None)
     return doc
 
 
-def _check_owner(mem: dict, user: dict) -> None:
+def _check_owner(mem: Optional[dict], user: dict) -> None:
+    """Memori yang tidak terlihat (pribadi orang lain / perusahaan toko lain) → 404, bukan 403 (tidak membocorkan
+    keberadaannya). Memori perusahaan: pengelola yang lingkupnya mencakup lingkup memori."""
+    if not mem or not _memory_visible(mem, user):
+        raise NotFoundError("Memori")
     if mem.get("scope") == "perusahaan":
         if not can_manage(user):
             raise ForbiddenError("Memori perusahaan hanya bisa diubah pengelola (ai.knowledge.manage)")
-    elif mem.get("user_id") != user["id"]:
-        raise ForbiddenError("Memori pribadi milik pengguna lain")
+        if not _can_write(user, mem):
+            raise ForbiddenError("Memori perusahaan ini berlaku di luar lingkup toko Anda — hanya bisa diubah pengelola "
+                                 "tingkat Group", code="OUTLET_OUT_OF_SCOPE")
 
 
 async def delete_memory(user: dict, memory_id: str) -> None:
     db = get_db()
     cur = await db.ai_memories.find_one({"id": memory_id, "deleted_at": None})
-    if not cur:
-        raise NotFoundError("Memori")
     _check_owner(cur, user)
     await db.ai_memories.update_one({"id": memory_id}, {"$set": {"deleted_at": _now(), "deleted_by": user["id"]}})
 
@@ -234,7 +295,7 @@ async def add_document(user: dict, *, attachment_id: str, title: Optional[str] =
     doc = {"id": str(uuid.uuid4()), "title": (title or fname.rsplit(".", 1)[0])[:160],
            "category": category if category in DOC_CATEGORIES else "lainnya", "attachment_id": attachment_id,
            "filename": fname, "chunks": len(chunks), "chars": len(text), "note": note, "created_by": user["id"],
-           "created_at": _now(), "updated_at": _now(), "deleted_at": None}
+           "outlet_scope": owner_scope(user), "created_at": _now(), "updated_at": _now(), "deleted_at": None}
     await db.ai_knowledge_docs.insert_one(doc)
     await db.ai_knowledge_chunks.insert_many([{"id": str(uuid.uuid4()), "doc_id": doc["id"], "idx": i, **c,
                                                "tokens": _toks(f"{c['heading']} {c['text']}"), "deleted_at": None}
@@ -252,14 +313,15 @@ async def _ocr_pdf(data: bytes, user: dict) -> str:
                                user_id=user["id"], files=[data], max_tokens=16000)
 
 
-async def list_documents() -> list[dict]:
-    return await get_db().ai_knowledge_docs.find({"deleted_at": None}, {"_id": 0}).sort("created_at", -1).to_list(500)
+async def list_documents(user: dict) -> list[dict]:
+    rows = await get_db().ai_knowledge_docs.find({"deleted_at": None}, {"_id": 0}).sort("created_at", -1).to_list(2000)
+    return [d for d in rows if visible_to(user, d)][:500]
 
 
-async def get_document(doc_id: str) -> dict:
+async def get_document(user: dict, doc_id: str) -> dict:
     db = get_db()
     d = await db.ai_knowledge_docs.find_one({"id": doc_id, "deleted_at": None}, {"_id": 0})
-    if not d:
+    if not d or not visible_to(user, d):
         raise NotFoundError("Dokumen")
     d["bagian"] = await db.ai_knowledge_chunks.find({"doc_id": doc_id, "deleted_at": None},
                                                     {"_id": 0, "idx": 1, "heading": 1, "page": 1, "text": 1}).sort("idx", 1).to_list(2000)
@@ -270,8 +332,12 @@ async def delete_document(user: dict, doc_id: str) -> None:
     if not can_manage(user):
         raise ForbiddenError("Butuh izin ai.knowledge.manage")
     db = get_db()
-    if not await db.ai_knowledge_docs.find_one({"id": doc_id, "deleted_at": None}):
+    d = await db.ai_knowledge_docs.find_one({"id": doc_id, "deleted_at": None})
+    if not d or not visible_to(user, d):
         raise NotFoundError("Dokumen")
+    if not _can_write(user, d):
+        raise ForbiddenError("Dokumen ini berlaku di luar lingkup toko Anda — hanya bisa dihapus pengelola tingkat Group",
+                             code="OUTLET_OUT_OF_SCOPE")
     now = _now()
     await db.ai_knowledge_docs.update_one({"id": doc_id}, {"$set": {"deleted_at": now, "deleted_by": user["id"]}})
     await db.ai_knowledge_chunks.update_many({"doc_id": doc_id}, {"$set": {"deleted_at": now}})
@@ -287,6 +353,7 @@ async def save_research(user: dict, *, topic: str, summary: str, sources: Option
             for s in (sources or []) if isinstance(s, dict) and (s.get("url") or s.get("title"))][:20]
     doc = {"id": str(uuid.uuid4()), "topic": topic.strip()[:200], "summary": summary.strip()[:6000], "sources": srcs,
            "tags": [str(t)[:40] for t in (tags or [])][:10], "created_by": user["id"], "session_id": session_id,
+           "outlet_scope": owner_scope(user),
            "tokens": _toks(f"{topic} {summary} {' '.join(map(str, tags or []))}"), "created_at": _now(), "deleted_at": None}
     await get_db().ai_research_notes.insert_one(doc)
     doc.pop("_id", None)
@@ -294,14 +361,20 @@ async def save_research(user: dict, *, topic: str, summary: str, sources: Option
     return doc
 
 
-async def list_research() -> list[dict]:
-    return await get_db().ai_research_notes.find({"deleted_at": None}, {"_id": 0, "tokens": 0}).sort("created_at", -1).to_list(500)
+def _note_visible(user: dict, note: dict) -> bool:
+    """Catatan riset disimpan otomatis dari obrolan siapa pun → `*` hanya untuk Group, baris lama fail-closed."""
+    return visible_to(user, note, star_public=False, legacy_all=False)
+
+
+async def list_research(user: dict) -> list[dict]:
+    rows = await get_db().ai_research_notes.find({"deleted_at": None}, {"_id": 0, "tokens": 0}).sort("created_at", -1).to_list(2000)
+    return [n for n in rows if _note_visible(user, n)][:500]
 
 
 async def delete_research(user: dict, note_id: str) -> None:
     db = get_db()
     n = await db.ai_research_notes.find_one({"id": note_id, "deleted_at": None})
-    if not n:
+    if not n or not _note_visible(user, n):
         raise NotFoundError("Catatan riset")
     if n.get("created_by") != user["id"] and not can_manage(user):
         raise ForbiddenError("Hanya pembuat atau pengelola pengetahuan yang bisa menghapus")
@@ -329,16 +402,20 @@ def _bm25(query: list[str], docs: list[list[str]], k1: float = 1.4, b: float = 0
     return out
 
 
-async def search(query: str, *, k: int = 6) -> dict:
-    """Cari di dokumen pengetahuan + catatan riset. Hasil membawa kutipan (judul dokumen, bagian/halaman)."""
+async def search(query: str, *, user: dict, k: int = 6) -> dict:
+    """Cari di dokumen pengetahuan + catatan riset yang terlihat oleh `user` (lingkup toko). Hasil membawa kutipan
+    (judul dokumen, bagian/halaman)."""
     q = _toks(query)
     if not q:
         raise ValidationError("Kata kunci kosong")
     db = get_db()
-    docs = {d["id"]: d async for d in db.ai_knowledge_docs.find({"deleted_at": None}, {"_id": 0, "id": 1, "title": 1, "category": 1})}
+    docs = {d["id"]: d async for d in db.ai_knowledge_docs.find(
+        {"deleted_at": None}, {"_id": 0, "id": 1, "title": 1, "category": 1, "created_by": 1, "outlet_scope": 1})
+        if visible_to(user, d)}
     chunks = await db.ai_knowledge_chunks.find({"deleted_at": None, "tokens": {"$in": q}},
                                                {"_id": 0, "doc_id": 1, "idx": 1, "heading": 1, "page": 1, "text": 1, "tokens": 1}).to_list(5000)
-    notes = await db.ai_research_notes.find({"deleted_at": None, "tokens": {"$in": q}}, {"_id": 0}).to_list(1000)
+    notes = [n for n in await db.ai_research_notes.find({"deleted_at": None, "tokens": {"$in": q}}, {"_id": 0}).to_list(2000)
+             if _note_visible(user, n)]
     items = [("doc", c) for c in chunks if c["doc_id"] in docs] + [("note", n) for n in notes]
     scores = _bm25(q, [it[1]["tokens"] for it in items])
     ranked = sorted(zip(scores, items), key=lambda x: -x[0])[:k]
