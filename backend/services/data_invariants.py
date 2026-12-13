@@ -189,8 +189,12 @@ async def _check_money_mirror() -> dict:
         return _result("ok", f"Nilai sen = cermin rupiah di {len(r)} koleksi", collections=sorted(r))
     detail = "; ".join(f"{c}: " + ", ".join(f"{k} {v[k]}" for k in ("unmarked", "mismatch", "unbalanced") if v.get(k))
                        + f" (contoh {', '.join(map(str, v['ids']))})" for c, v in bad.items())
-    return _result("fail", f"Nilai sen ≠ cermin rupiah — {detail}. Perbaiki: boot dengan env MONEY_SEN_REPAIR=1 atau "
-                           "`python -m services._money.migrate --repair` saat backend berhenti", **bad)
+    return _result("fail", f"Nilai sen ≠ cermin rupiah — {detail}. Sejak ADR-0015 aplikasi membaca *_sen (cermin hanya "
+                           "salinan; penulis aplikasi dijaga MONEY_MIRROR_GUARD) → selisih berarti ada penulis di luar "
+                           "aplikasi atau kode lama tanpa *_sen (rollback). Perbaiki: setelah rollback → boot dengan env "
+                           "MONEY_SEN_REPAIR=1 atau `python -m services._money.migrate --repair` saat backend berhenti "
+                           "(*_sen dihitung ulang DARI cermin); cermin diubah di luar aplikasi → kembalikan cermin = "
+                           "*_sen/100 (jangan repair)", **bad)
 
 
 CHECKS: list[tuple[str, str, Callable[[], Awaitable[dict]], str]] = [
