@@ -388,6 +388,25 @@ Tidak ada migrasi data. Sebelum update: backup (§5).
 4. **Lain-lain** — pembatalan reservasi yang bersamaan dengan penerimaan DP → 409 (ulangi); DP tetap `refund_pending`.
    Batal payroll yang sudah batal → 409. Saldo kas kecil di Beranda outlet kini sama dengan menu Kas Kecil.
 
+## 4h. Update P3/F4 — persediaan & pengadaan ke integer sen (ADR-0012)
+
+Sebelum update: backup BSON (§5) dan uji kering baca-saja `cd backend && python -m services._money.migrate --check`.
+
+1. **Migrasi saat start** (sekali, ledger `schema_migrations`): `inventory_ledger` (mengisi `*_sen` mutasi & saldo biaya,
+   lalu menghitung ulang saldo), kemudian `money_sen.inventory_movements`, `money_sen.inventory_cost_balances`,
+   `money_sen.goods_receipts`, `money_sen.purchase_orders`, `money_sen.transfers`, `money_sen.adjustments`,
+   `money_sen.opname_sessions`. Nilai tak terbaca → start berhenti dengan contoh id-nya. API tetap rupiah.
+2. **Kontrol GL persediaan tanpa toleransi** — setelan `INVARIANT_INVENTORY_TOLERANCE` (Rp 1.000) dihapus; selisih 1 sen =
+   gagal. Selisih lama yang kini terlihat (mis. saldo awal impor tanpa jurnal, biaya yang menjurnal persediaan tanpa
+   mutasi stok) ditelusuri lewat Rekonsiliasi Stok vs GL.
+3. **Total PO/GR** = Σ baris (qty × harga dibulatkan sekali ke sen); PPN pembelian dihitung per tarif di tingkat dokumen
+   lalu dibagi ke baris → grand total = subtotal + PPN persis (dulu bisa beda 1 sen yang terserap ke persediaan).
+4. **Opname per batch** — item ber-batch dihitung per batch di layar Opname (hitungan per item untuk item itu ditolak
+   400); selisih masuk ke batch yang dihitung. Sesi yang dibuka sebelum update tetap per item. Impor saldo awal stok
+   menerima kolom No. batch & Tanggal kedaluwarsa.
+5. **Vendor non-PKP** — Master › Vendors › Status PKP. PO dari penawaran RFQ vendor Non-PKP dibuat tanpa PPN; kosong =
+   belum diketahui (PPN tetap seperti dulu). Isi status vendor yang memang non-PKP.
+
 ## 5. Backup
 
 `install.sh` memasang backup harian `fnb-erp-backup` (cron 02:30, log `/var/log/fnb-erp-backup.log`) ke
