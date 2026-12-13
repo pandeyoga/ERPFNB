@@ -158,29 +158,20 @@ def gen_transactions_for_segment(customer_id: str, customer_created: datetime, s
     return txns
 
 
-async def run():
-    client = motor.motor_asyncio.AsyncIOMotorClient(MONGO_URL)
-    db = client[DB_NAME]
-
-    # Clear existing demo data idempotently. loyalty_transactions are demo-only
-    # (seeded exclusively here); clearing all avoids orphan accumulation across
-    # re-runs (customers get fresh UUIDs each run).
-    await db.loyalty_transactions.delete_many({})
-    deleted = (await db.customers.delete_many({"email": {"$regex": "@example.com$"}})).deleted_count
-    print(f"Cleared {deleted} existing demo customers + all loyalty_transactions")
-
+def build_demo(n: int = 250) -> tuple[list, list]:
+    """Dokumen demo (pelanggan, transaksi) — tanpa DB; dipakai `run()` dan tes golden P3/F6."""
     all_customers = []
     all_transactions = []
 
     segment_list = []
     for seg, (weight, *_) in SEGMENTS.items():
-        count = int(250 * weight)
+        count = int(n * weight)
         segment_list.extend([seg] * count)
     random.shuffle(segment_list)
-    # Ensure exactly 250
-    while len(segment_list) < 250:
+    # Ensure exactly n
+    while len(segment_list) < n:
         segment_list.append("active")
-    segment_list = segment_list[:250]
+    segment_list = segment_list[:n]
 
     for idx, segment in enumerate(segment_list):
         _, (age_min, age_max), _ = SEGMENTS[segment]
@@ -205,6 +196,21 @@ async def run():
 
         all_customers.append(cust)
         all_transactions.extend(txns)
+    return all_customers, all_transactions
+
+
+async def run():
+    client = motor.motor_asyncio.AsyncIOMotorClient(MONGO_URL)
+    db = client[DB_NAME]
+
+    # Clear existing demo data idempotently. loyalty_transactions are demo-only
+    # (seeded exclusively here); clearing all avoids orphan accumulation across
+    # re-runs (customers get fresh UUIDs each run).
+    await db.loyalty_transactions.delete_many({})
+    deleted = (await db.customers.delete_many({"email": {"$regex": "@example.com$"}})).deleted_count
+    print(f"Cleared {deleted} existing demo customers + all loyalty_transactions")
+
+    all_customers, all_transactions = build_demo()
 
     # Insert customers
     if all_customers:
