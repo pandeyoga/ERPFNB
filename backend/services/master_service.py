@@ -1,0 +1,129 @@
+"""Data master generik (`/api/master/{entity}`) — akses data & validasi yang membaca DB (P3 / G8: dipindah apa adanya dari
+routers/master.py).
+
+Router tetap memegang konfigurasi & aturan tanpa DB (peta entitas `_ENTITIES`, daftar putih field `_FIELDS` + aturan
+gema S-21, izin baca/tulis per entitas, penyamaran karyawan, pembersihan payload gaji CTL-10, flag item ADR-0013) dan
+urutan validasinya; modul ini menyediakan langkah yang menyentuh DB: daftar/detail, cek toko & identitas karyawan
+(L-46), rujukan akun GL (S-21 / R6-03), keunikan kode, simpan/ubah/hapus-lunak.
+"""
+from __future__ import annotations
+
+import re
+import uuid
+from datetime import datetime, timezone
+from typing import Optional
+
+from pymongo.errors import DuplicateKeyError
+
+from core.db import get_db, serialize
+from core.exceptions import ConflictError, ValidationError
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+async def list_records(col: str, query: dict, *, sort_field: str, skip: int, limit: int) -> tuple[list[dict], int]:
+    db = get_db()
+    items = await db[col].find(query).sort(sort_field, 1).skip(skip).limit(limit).to_list(limit)
+    total = await db[col].count_documents(query)
+    return [serialize(d) for d in items], total
+
+
+async def get_record(col: str, id_: str) -> Optional[dict]:
+    """Dokumen aktif (belum dihapus) mentah, atau None."""
+    return await get_db()[col].find_one({"id": id_, "deleted_at": None})
+
+
+async def check_employee_outlet(outlet_id, *, required: bool) -> None:
+    """CTL-10: employees must belong to an existing outlet (per-outlet payroll & SC allocation)."""
+    if not outlet_id:
+        if required:
+            raise ValidationError("Outlet wajib diisi untuk karyawan", field="outlet_id")
+        return
+    if not await get_db().outlets.find_one({"id": outlet_id, "deleted_at": None}, {"_id": 1}):
+        raise ValidationError("Outlet tidak ditemukan", field="outlet_id")
+
+
+async def check_employee_identity(payload: dict, *, exclude_id: str | None = None) -> None:
+    """L-46 / A3-11 (E-52): satu akun ↔ satu karyawan. Email dinormalkan (huruf kecil, tanpa spasi) & unik;
+    `user_id` harus akun yang ada dan belum tertaut ke karyawan lain (dulu tautan ganda → slip/kasbon tampil ke orang lain).
+    Menormalkan `payload["email"]` / `payload["user_id"]` di tempat."""
+    db = get_db()
+    others = {"deleted_at": None, **({"id": {"$ne": exclude_id}} if exclude_id else {})}
+    if "email" in payload:
+        email = (payload.get("email") or "").strip().lower() or None
+        payload["email"] = email
+        if email and await db.employees.find_one(
+                {**others, "email": {"$regex": f"^{re.escape(email)}$", "$options": "i"}}, {"_id": 1}):
+            raise ConflictError(f"Email '{email}' sudah dipakai karyawan lain", field="email")
+    if "user_id" in payload:
+        uid = payload.get("user_id") or None
+        payload["user_id"] = uid
+        if uid is not None:
+            if not isinstance(uid, str) or not await db.users.find_one({"id": uid, "deleted_at": None}, {"_id": 1}):
+                raise ValidationError("Akun pengguna untuk karyawan tidak ditemukan", field="user_id")
+            if await db.employees.find_one({**others, "user_id": uid}, {"_id": 1}):
+                raise ConflictError("Akun ini sudah tertaut ke karyawan lain", field="user_id")
+
+
+# S-21 / R6-03: rujukan akun GL di master (kategori, metode bayar, rekening, kode pajak, item) harus akun COA yang ada &
+# aktif — dulu id apa pun tersimpan lewat Master Data (rekening kas/bank bisa menunjuk akun beban/pendapatan, melewati
+# validasi `cash_bank_service.save_account`). Hanya nilai yang BERUBAH yang dicek (gema form tidak memblokir edit lain).
+GL_REF_FIELDS = ("gl_account_id", "contra_account_id", "gl_account_payable_id", "gl_account_receivable_id")
+
+
+async def check_gl_refs(col: str, patch: dict, before: Optional[dict] = None) -> None:
+    db = get_db()
+    for f in GL_REF_FIELDS:
+        v = patch.get(f)
+        if f not in patch or v in (None, "") or (before is not None and before.get(f) == v):
+            continue
+        coa = await db.chart_of_accounts.find_one({"id": v, "deleted_at": None}, {"_id": 0, "type": 1, "active": 1}) \
+            if isinstance(v, str) else None
+        if not coa or coa.get("active") is False:
+            raise ValidationError("Akun GL tidak ditemukan atau nonaktif", field=f)
+        if col == "bank_accounts" and f == "gl_account_id" and coa.get("type") not in (None, "asset"):
+            raise ValidationError(f"Akun GL rekening harus akun aset (kas/bank), bukan {coa.get('type')}", field=f)
+
+
+async def ensure_code_unique(col: str, field: str, code, *, exclude_id: Optional[str] = None) -> None:
+    q: dict = {field: code, "deleted_at": None}
+    if exclude_id:
+        q["id"] = {"$ne": exclude_id}
+    if await get_db()[col].find_one(q):
+        raise ConflictError(f"{field} '{code}' sudah ada", field=field)
+
+
+async def insert_record(col: str, payload: dict, *, user_id: str, uniq: Optional[str]) -> dict:
+    """Simpan dokumen baru (id, jejak audit, `active` bawaan True). Index unik kode menolak duplikat → 409."""
+    doc = dict(payload)
+    doc["id"] = str(uuid.uuid4())
+    doc["created_at"] = _now()
+    doc["updated_at"] = _now()
+    doc["deleted_at"] = None
+    doc["created_by"] = user_id
+    doc.setdefault("active", True)
+    try:
+        await get_db()[col].insert_one(doc)
+    except DuplicateKeyError as e:
+        # Belt-and-suspenders: index might still be non-partial in older deployments
+        raise ConflictError(
+            f"Duplicate key on {col}: {e.details.get('keyValue', {})}",
+            field=uniq,
+        )
+    return doc
+
+
+async def update_record(col: str, id_: str, patch: dict, *, user_id: str) -> dict:
+    patch["updated_at"] = _now()
+    patch["updated_by"] = user_id
+    return await get_db()[col].find_one_and_update({"id": id_}, {"$set": patch}, return_document=True)
+
+
+async def soft_delete_record(col: str, id_: str) -> bool:
+    res = await get_db()[col].update_one(
+        {"id": id_, "deleted_at": None},
+        {"$set": {"deleted_at": _now()}},
+    )
+    return bool(res.matched_count)

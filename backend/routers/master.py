@@ -1,21 +1,23 @@
 """/api/master — master data CRUD per entity.
 Generic pattern but each has its own validation.
+
+P3 / G8 + G9: router memegang konfigurasi & aturan tanpa DB (peta entitas, daftar putih `_FIELDS` + aturan gema S-21,
+izin baca/tulis, penyamaran, pembersihan payload) dan URUTAN validasi; langkah yang menyentuh DB ada di
+`services/master_service.py`. Body = `models.master_in.MasterRecordIn` (dict terbatas — alasan di modul model).
 """
 import re
-import uuid
-from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
-from pymongo.errors import DuplicateKeyError
 
 from core.audit import log as audit_log
-from core.db import get_db, serialize
+from core.db import serialize
 from core.exceptions import ForbiddenError, ConflictError, NotFoundError, ok_envelope, ValidationError
 from core.security import (current_user, enforce_outlet_scope, ensure_doc_scope, load_scoped, require_any_perm,
                            scoped_query)
+from models.master_in import MasterRecordIn
 from services._journal._common import check_payment_method_master
-from services import master_refs
+from services import master_refs, master_service
 
 router = APIRouter(prefix="/api/master", tags=["master"])
 
@@ -87,7 +89,7 @@ def _guard_write(entity: str, user: dict) -> None:
         raise ForbiddenError(f"Tidak punya akses ubah {entity}", code="INSUFFICIENT_PERMISSION")
 
 
-async def _coa_has_postings(db, coa_id: str) -> bool:
+async def _coa_has_postings(coa_id: str) -> bool:
     from services._finance.journals import account_has_postings  # P2-3: dibaca lewat modul pemilik jurnal
     return await account_has_postings(coa_id)
 
@@ -120,35 +122,9 @@ async def _with_salary(entity: str, docs: list[dict], user: dict) -> list[dict]:
     return docs
 
 
-async def _check_employee_outlet(db, outlet_id, *, required: bool) -> None:
-    """CTL-10: employees must belong to an existing outlet (per-outlet payroll & SC allocation)."""
-    if not outlet_id:
-        if required:
-            raise ValidationError("Outlet wajib diisi untuk karyawan", field="outlet_id")
-        return
-    if not await db.outlets.find_one({"id": outlet_id, "deleted_at": None}, {"_id": 1}):
-        raise ValidationError("Outlet tidak ditemukan", field="outlet_id")
-
-
-async def _check_employee_identity(db, payload: dict, *, exclude_id: str | None = None) -> None:
-    """L-46 / A3-11 (E-52): satu akun ↔ satu karyawan. Email dinormalkan (huruf kecil, tanpa spasi) & unik;
-    `user_id` harus akun yang ada dan belum tertaut ke karyawan lain (dulu tautan ganda → slip/kasbon tampil ke orang lain)."""
-    import re as _re
-    others = {"deleted_at": None, **({"id": {"$ne": exclude_id}} if exclude_id else {})}
-    if "email" in payload:
-        email = (payload.get("email") or "").strip().lower() or None
-        payload["email"] = email
-        if email and await db.employees.find_one(
-                {**others, "email": {"$regex": f"^{_re.escape(email)}$", "$options": "i"}}, {"_id": 1}):
-            raise ConflictError(f"Email '{email}' sudah dipakai karyawan lain", field="email")
-    if "user_id" in payload:
-        uid = payload.get("user_id") or None
-        payload["user_id"] = uid
-        if uid is not None:
-            if not isinstance(uid, str) or not await db.users.find_one({"id": uid, "deleted_at": None}, {"_id": 1}):
-                raise ValidationError("Akun pengguna untuk karyawan tidak ditemukan", field="user_id")
-            if await db.employees.find_one({**others, "user_id": uid}, {"_id": 1}):
-                raise ConflictError("Akun ini sudah tertaut ke karyawan lain", field="user_id")
+# CTL-10 (toko karyawan wajib ada) & L-46 / A3-11 (email unik ternormalisasi, satu akun ↔ satu karyawan): DB → service
+_check_employee_outlet = master_service.check_employee_outlet
+_check_employee_identity = master_service.check_employee_identity
 
 
 # S-21 / R6-03 (E-47): daftar putih field per koleksi — dulu body PATCH/POST di-`$set` utuh (mass assignment: field
@@ -214,26 +190,16 @@ def _check_item_flags(patch: dict) -> None:
             raise ValidationError(f"{k} harus true/false", field=k)
 
 
-# S-21 / R6-03: rujukan akun GL di master (kategori, metode bayar, rekening, kode pajak, item) harus akun COA yang ada &
-# aktif — dulu id apa pun tersimpan lewat Master Data (rekening kas/bank bisa menunjuk akun beban/pendapatan, melewati
-# validasi `cash_bank_service.save_account`). Hanya nilai yang BERUBAH yang dicek (gema form tidak memblokir edit lain).
-_GL_REF_FIELDS = ("gl_account_id", "contra_account_id", "gl_account_payable_id", "gl_account_receivable_id")
+# S-21 / R6-03: rujukan akun GL master harus akun COA yang ada & aktif (rekening kas/bank → akun aset); hanya nilai yang
+# BERUBAH yang dicek — `master_service.check_gl_refs`.
+_GL_REF_FIELDS = master_service.GL_REF_FIELDS
 
 
-async def _check_gl_refs(db, cfg: dict, patch: dict, before: Optional[dict] = None) -> None:
-    for f in _GL_REF_FIELDS:
-        v = patch.get(f)
-        if f not in patch or v in (None, "") or (before is not None and before.get(f) == v):
-            continue
-        coa = await db.chart_of_accounts.find_one({"id": v, "deleted_at": None}, {"_id": 0, "type": 1, "active": 1}) \
-            if isinstance(v, str) else None
-        if not coa or coa.get("active") is False:
-            raise ValidationError("Akun GL tidak ditemukan atau nonaktif", field=f)
-        if cfg["col"] == "bank_accounts" and f == "gl_account_id" and coa.get("type") not in (None, "asset"):
-            raise ValidationError(f"Akun GL rekening harus akun aset (kas/bank), bukan {coa.get('type')}", field=f)
+async def _check_gl_refs(cfg: dict, patch: dict, before: Optional[dict] = None) -> None:
+    await master_service.check_gl_refs(cfg["col"], patch, before)
 
 
-async def _guard_item_change(db, item_id: str, before: dict, patch: dict) -> None:
+async def _guard_item_change(item_id: str, before: dict, patch: dict) -> None:
     """L-34 / A2-15: satuan dasar item yang sudah bermutasi tidak boleh diganti — qty tersimpan dalam satuan dasar
     (L-16), mengganti `unit_default` membuat saldo lama terbaca dalam satuan lain."""
     _check_item_flags(patch)
@@ -271,7 +237,6 @@ async def list_entity(
     Outlet managers etc. need to see vendors, items, GL accounts, etc."""
     cfg = _get_entity(entity)
     _guard_read(entity, user)
-    db = get_db()
     query: dict = {"deleted_at": None}
     if active is not None:
         query["active"] = active
@@ -286,10 +251,9 @@ async def list_entity(
         query = scoped_query(user, query)  # P1-16 / S-09: karyawan toko lain tidak terlihat oleh akun berlingkup toko
     skip = (page - 1) * per_page
     sort_field = _NAME_FIELDS.get(cfg["col"], "name")
-    cursor = db[cfg["col"]].find(query).sort(sort_field, 1).skip(skip).limit(per_page)
-    items = await cursor.to_list(per_page)
-    total = await db[cfg["col"]].count_documents(query)
-    docs = await _with_salary(entity, [_mask(entity, serialize(d), user) for d in items], user)
+    items, total = await master_service.list_records(cfg["col"], query, sort_field=sort_field, skip=skip,
+                                                     limit=per_page)
+    docs = await _with_salary(entity, [_mask(entity, d, user) for d in items], user)
     return ok_envelope(docs, {"page": page, "per_page": per_page, "total": total})
 
 
@@ -299,8 +263,7 @@ async def get_entity(entity: str, id_: str,
     """Master data detail — readable by any authenticated user."""
     cfg = _get_entity(entity)
     _guard_read(entity, user)
-    db = get_db()
-    d = await db[cfg["col"]].find_one({"id": id_, "deleted_at": None})
+    d = await master_service.get_record(cfg["col"], id_)
     if not d:
         raise NotFoundError(entity)
     if entity in _OUTLET_SCOPED:
@@ -309,16 +272,16 @@ async def get_entity(entity: str, id_: str,
 
 
 @router.post("/{entity}")
-async def create_entity(entity: str, payload: dict,
+async def create_entity(entity: str, payload: MasterRecordIn,
                          user: dict = Depends(_WRITE_DEP)):
     _guard_write(entity, user)
     cfg = _get_entity(entity)
-    db = get_db()
+    payload = MasterRecordIn.coerce(payload)
     if entity == "employees":
         _clean_employee_payload(payload)
-        await _check_employee_outlet(db, payload.get("outlet_id"), required=True)
+        await _check_employee_outlet(payload.get("outlet_id"), required=True)
         enforce_outlet_scope(user, payload.get("outlet_id"))  # P1-16: HR berlingkup toko hanya untuk tokonya
-        await _check_employee_identity(db, payload)
+        await _check_employee_identity(payload)
         payload.setdefault("status", "active")
     payload = _whitelisted(cfg, payload)
     if cfg["col"] == "payment_methods":   # L-41: tipe dari kamus; voucher/other wajib akun GL (bukan Kas diam-diam)
@@ -326,40 +289,25 @@ async def create_entity(entity: str, payload: dict,
     if cfg["col"] == "items":
         _check_item_flags(payload)
     await master_refs.check_master_refs(cfg["col"], payload)  # P2-3: rujukan ada & aktif; klasifikasi COA wajib
-    await _check_gl_refs(db, cfg, payload)
+    await _check_gl_refs(cfg, payload)
     if cfg["uniq"]:
         code = payload.get(cfg["uniq"])
         if not code:
             raise ValidationError(f"Field '{cfg['uniq']}' wajib diisi", field=cfg["uniq"])
-        if await db[cfg["col"]].find_one({cfg["uniq"]: code, "deleted_at": None}):
-            raise ConflictError(f"{cfg['uniq']} '{code}' sudah ada", field=cfg["uniq"])
-    doc = dict(payload)
-    doc["id"] = str(uuid.uuid4())
-    doc["created_at"] = datetime.now(timezone.utc).isoformat()
-    doc["updated_at"] = datetime.now(timezone.utc).isoformat()
-    doc["deleted_at"] = None
-    doc["created_by"] = user["id"]
-    doc.setdefault("active", True)
-    try:
-        await db[cfg["col"]].insert_one(doc)
-    except DuplicateKeyError as e:
-        # Belt-and-suspenders: index might still be non-partial in older deployments
-        raise ConflictError(
-            f"Duplicate key on {cfg['col']}: {e.details.get('keyValue', {})}",
-            field=cfg["uniq"],
-        )
+        await master_service.ensure_code_unique(cfg["col"], cfg["uniq"], code)
+    doc = await master_service.insert_record(cfg["col"], payload, user_id=user["id"], uniq=cfg["uniq"])
     await audit_log(user_id=user["id"], entity_type=cfg["col"], entity_id=doc["id"],
                     action="create", after=serialize(doc))
     return ok_envelope(serialize(doc))
 
 
 @router.patch("/{entity}/{id_}")
-async def update_entity(entity: str, id_: str, payload: dict,
+async def update_entity(entity: str, id_: str, payload: MasterRecordIn,
                          user: dict = Depends(_WRITE_DEP)):
     _guard_write(entity, user)
     cfg = _get_entity(entity)
-    db = get_db()
-    before = await db[cfg["col"]].find_one({"id": id_, "deleted_at": None})
+    payload = MasterRecordIn.coerce(payload)
+    before = await master_service.get_record(cfg["col"], id_)
     if not before:
         raise NotFoundError(entity)
     if entity in _OUTLET_SCOPED:
@@ -367,13 +315,13 @@ async def update_entity(entity: str, id_: str, payload: dict,
     if entity == "employees":
         _clean_employee_payload(payload)
         if "outlet_id" in payload:
-            await _check_employee_outlet(db, payload.get("outlet_id"), required=True)
+            await _check_employee_outlet(payload.get("outlet_id"), required=True)
             enforce_outlet_scope(user, payload.get("outlet_id"))
-        await _check_employee_identity(db, payload, exclude_id=id_)   # L-46: email ternormalisasi & tautan unik
+        await _check_employee_identity(payload, exclude_id=id_)   # L-46: email ternormalisasi & tautan unik
     patch = _whitelisted(cfg, payload, before)  # S-21: id/jejak audit/field tak dikenal tidak pernah di-$set
-    await _check_gl_refs(db, cfg, patch, before)
+    await _check_gl_refs(cfg, patch, before)
     if cfg["col"] == "items":
-        await _guard_item_change(db, id_, before, patch)
+        await _guard_item_change(id_, before, patch)
     if cfg["col"] == "payment_methods" and any(k in patch and patch[k] != before.get(k)
                                                for k in ("type", "gl_account_id", "bank_account_id")):
         patch["type"] = await check_payment_method_master({**before, **patch})   # L-41 (form menggemakan semua field)
@@ -394,11 +342,8 @@ async def update_entity(entity: str, id_: str, payload: dict,
     if cfg["uniq"] and cfg["uniq"] in patch:
         new_code = patch[cfg["uniq"]]
         if new_code != before.get(cfg["uniq"]):
-            if await db[cfg["col"]].find_one({cfg["uniq"]: new_code, "deleted_at": None, "id": {"$ne": id_}}):
-                raise ConflictError(f"{cfg['uniq']} '{new_code}' sudah ada", field=cfg["uniq"])
-    patch["updated_at"] = datetime.now(timezone.utc).isoformat()
-    patch["updated_by"] = user["id"]
-    after = await db[cfg["col"]].find_one_and_update({"id": id_}, {"$set": patch}, return_document=True)
+            await master_service.ensure_code_unique(cfg["col"], cfg["uniq"], new_code, exclude_id=id_)
+    after = await master_service.update_record(cfg["col"], id_, patch, user_id=user["id"])
     if cfg["col"] == "items" and any(after.get(k) and not before.get(k) for k in ("track_batch", "track_expiry")):
         from services._inventory.batches import sync_item
         await sync_item(id_)  # ADR-0013: stok yang sudah ada → batch tanpa nomor (Σ batch = stok buku)
@@ -412,12 +357,11 @@ async def delete_entity(entity: str, id_: str,
                           user: dict = Depends(_WRITE_DEP)):
     _guard_write(entity, user)
     cfg = _get_entity(entity)
-    db = get_db()
     if entity == "number-series":
         raise ForbiddenError("Number series tidak boleh dihapus")
     if entity in _OUTLET_SCOPED:  # P1-16: karyawan toko lain = 404
         await load_scoped(cfg["col"], id_, user, label=entity, projection={"_id": 0, "outlet_id": 1})
-    if cfg["col"] == "chart_of_accounts" and await _coa_has_postings(db, id_):
+    if cfg["col"] == "chart_of_accounts" and await _coa_has_postings(id_):
         raise ValidationError("COA sudah punya jurnal — nonaktifkan (active=false), jangan dihapus")
     if cfg["col"] == "vendors":  # R2-04: RESTRICT — hutang terbuka / PO aktif tidak boleh kehilangan vendornya
         from services.procurement_service import vendor_open_obligations
@@ -431,11 +375,7 @@ async def delete_entity(entity: str, id_: str,
         if await has_stock_activity(id_):
             raise ConflictError("Item sudah punya mutasi stok — nonaktifkan (active=false), jangan dihapus")
     await master_refs.ensure_deletable(cfg["col"], id_)  # P2-3: RESTRICT — master yang masih dirujuk dokumen aktif
-    res = await db[cfg["col"]].update_one(
-        {"id": id_, "deleted_at": None},
-        {"$set": {"deleted_at": datetime.now(timezone.utc).isoformat()}},
-    )
-    if not res.matched_count:
+    if not await master_service.soft_delete_record(cfg["col"], id_):
         raise NotFoundError(entity)
     await audit_log(user_id=user["id"], entity_type=cfg["col"], entity_id=id_, action="delete")
     return ok_envelope({"message": "Deleted"})

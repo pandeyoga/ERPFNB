@@ -43,6 +43,50 @@ async def list_rules(
     return out
 
 
+_ADMIN_LIST_FIELDS = {
+    "id": 1, "rule_type": 1, "scope_type": 1, "scope_id": 1,
+    "active": 1, "version": 1, "effective_from": 1, "effective_to": 1,
+    "rule_data": 1, "description": 1, "_id": 0,
+}
+
+
+async def list_rules_admin(
+    *,
+    rule_type: Optional[str] = None,
+    entity_type: Optional[str] = None,
+    scope_type: Optional[str] = None,
+    scope_id: Optional[str] = None,
+    active: Optional[bool] = None,
+    effective_on: Optional[str] = None,
+) -> list[dict]:
+    """Daftar layar Admin › Business Rules (GET /api/admin/business-rules): field ringkas, filter `entity_type`
+    (workflow persetujuan), aktif di atas, maks. 500 baris. P3 / G8: dipindah dari routers/admin.py tanpa perubahan."""
+    db = get_db()
+    q: dict = {"deleted_at": None}
+    if rule_type:
+        q["rule_type"] = rule_type
+    if entity_type:
+        q["rule_data.entity_type"] = entity_type
+    if scope_type:
+        q["scope_type"] = scope_type
+    if scope_id:
+        q["scope_id"] = scope_id
+    if active is not None:
+        q["active"] = bool(active)
+    items = await db.business_rules.find(q, _ADMIN_LIST_FIELDS).sort(
+        [("scope_type", 1), ("scope_id", 1), ("rule_type", 1), ("active", -1), ("version", -1)]
+    ).to_list(500)
+    out = [serialize(d) for d in items]
+    if effective_on:
+        out = [
+            r
+            for r in out
+            if (not r.get("effective_from") or r["effective_from"] <= effective_on)
+            and (not r.get("effective_to") or r["effective_to"] >= effective_on)
+        ]
+    return out
+
+
 async def get_rule(rule_id: str) -> dict:
     db = get_db()
     doc = await db.business_rules.find_one({"id": rule_id, "deleted_at": None})

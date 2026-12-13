@@ -63,8 +63,9 @@ class Coll:
 
 
 # File perkakas yang boleh menyentuh koleksi mana pun yang terdaftar (index, ekspor/hapus, arsip, migrasi, seed).
-TOOLING_PATHS = ("seed/", "scripts/", "core/db.py", "routers/data_management.py", "services/data_migrations.py",
-                 "services/archival_service.py", "services/metrics_service.py", "services/backup_service.py")
+TOOLING_PATHS = ("seed/", "scripts/", "core/db.py", "routers/data_management.py", "services/data_management_service.py",
+                 "services/data_migrations.py", "services/archival_service.py", "services/metrics_service.py",
+                 "services/backup_service.py")
 
 # Pembaca generik: membaca banyak domain lewat profil deklaratif, bukan logika bisnis sendiri — hanya BACA
 # (tulis & koleksi deprecated tetap diperiksa). Antrean persetujuan (ENTITY_QUERY_PROFILES) & katalog dataset AI
@@ -208,9 +209,9 @@ _ALL: tuple[Coll, ...] = (
     Coll("public_menu_items", "web", "cms", owners=("routers/_admin_cms/",)),
     Coll("public_news", "web", "cms", owners=("routers/_admin_cms/",)),
     Coll("custom_pages", "web", "cms", owners=("routers/_cms_advanced/",)),
-    Coll("brand_menu_items", "web", "cms", owners=("routers/admin_menu.py",)),
-    Coll("brand_menu_categories", "web", "cms", owners=("routers/admin_menu.py",)),
-    Coll("brand_menu_pdfs", "web", "cms", owners=("routers/admin_menu.py",)),
+    Coll("brand_menu_items", "web", "cms", owners=("routers/admin_menu.py", "services/emenu_admin_service.py")),
+    Coll("brand_menu_categories", "web", "cms", owners=("routers/admin_menu.py", "services/emenu_admin_service.py")),
+    Coll("brand_menu_pdfs", "web", "cms", owners=("routers/admin_menu.py", "services/emenu_admin_service.py")),
     Coll("brand_instagram_posts", "web", "cms", owners=("routers/_admin_cms/",)),
     Coll("media_library", "web", "cms", owners=("routers/_cms_advanced/",)),
     Coll("seo_settings", "web", "cms", owners=("routers/seo.py",)),

@@ -5,10 +5,13 @@ Endpoints:
   PUT  /api/preferences/me          — bulk-update preferences
   GET  /api/preferences/presets/{portal}        — list available preset definitions
   POST /api/preferences/dashboard-preset        — save chosen preset
+
+P3 / G9: body = `models.admin_in.PreferencesIn` (kunci preferensi berbatas) / `DashboardPresetIn`.
 """
 from fastapi import APIRouter, Depends
 from core.exceptions import ok_envelope, NotFoundError, ValidationError
 from core.security import current_user
+from models.admin_in import DashboardPresetIn, PreferencesIn
 from services import user_preferences_service as svc
 
 router = APIRouter(prefix="/api/preferences", tags=["preferences"])
@@ -21,9 +24,9 @@ async def get_my_prefs(user: dict = Depends(current_user)):
 
 
 @router.put("/me")
-async def update_my_prefs(payload: dict, user: dict = Depends(current_user)):
+async def update_my_prefs(payload: PreferencesIn, user: dict = Depends(current_user)):
     try:
-        prefs = await svc.set_preferences_bulk(user["id"], payload)
+        prefs = await svc.set_preferences_bulk(user["id"], payload.sent())
     except ValueError as e:
         raise ValidationError(str(e), code="INVALID_PREFERENCE", field="payload")
     return ok_envelope(prefs)
@@ -38,9 +41,9 @@ async def list_presets(portal: str, user: dict = Depends(current_user)):
 
 
 @router.post("/dashboard-preset")
-async def save_dashboard_preset(payload: dict, user: dict = Depends(current_user)):
-    portal = payload.get("portal")
-    preset_id = payload.get("preset_id")
+async def save_dashboard_preset(payload: DashboardPresetIn, user: dict = Depends(current_user)):
+    portal = payload.portal
+    preset_id = payload.preset_id
     if not portal or not preset_id:
         raise ValidationError("portal and preset_id are required",
                               code="MISSING_FIELDS", field="portal")
