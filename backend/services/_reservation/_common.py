@@ -13,6 +13,7 @@ from typing import AsyncIterator, Optional
 
 from core.db import get_db
 from core.clock import now_utc
+from services._money.spec import mark
 
 logger = logging.getLogger("aurora.reservation")
 
@@ -141,6 +142,7 @@ async def _get_or_create_member(
         "created_at": now,
         "updated_at": now,
         "deleted_at": None,
+        **mark("customers"),   # P3/F6 (ADR-0012): koleksi sen — dokumen baru langsung bertanda (tanpa total belanja)
     }
     try:
         await db.customers.insert_one(customer_doc)

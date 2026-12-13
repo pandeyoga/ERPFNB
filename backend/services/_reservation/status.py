@@ -6,6 +6,7 @@ from typing import Optional
 
 from core.db import get_db
 from core.clock import now_local
+from core.money import read_cents
 from models.reservation import DEPOSIT_STATUSES
 from services._reservation._common import _now, logger
 from services._reservation.crud import get_reservation
@@ -184,11 +185,11 @@ async def update_deposit(
     if deposit_status not in DEPOSIT_STATUSES:
         raise ValidationError(f"Status deposit tidak valid: {deposit_status}", field="deposit_status")
     if deposit_amount is not None:  # nominal yang dikirim selalu divalidasi (L-18: −500.000 dulu diterima)
-        deposit_amount = dep.parse_amount(deposit_amount)
+        amount_sen = dep.parse_amount_sen(deposit_amount)      # P3/F6: sen (ADR-0012)
     current = doc.get("deposit_status") or "none"
     if deposit_status == current and deposit_status not in ("pending",):
         # hanya detail (metode/referensi/deadline) yang berubah — nominal & status DP lunas tidak bisa diubah di sini
-        if deposit_amount is not None and abs(deposit_amount - float(doc.get("deposit_amount") or 0)) > 0.005:
+        if deposit_amount is not None and amount_sen != read_cents(doc, "deposit_amount"):
             raise ValidationError("Nominal DP yang sudah diterima tidak bisa diubah — kembalikan DP lalu catat ulang",
                                   field="deposit_amount")
         info = {k: v for k, v in (("dp_reference", dp_reference), ("dp_deadline", dp_deadline)) if v is not None}

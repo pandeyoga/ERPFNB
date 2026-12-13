@@ -5,7 +5,9 @@ import re
 from typing import Optional
 
 from core.db import get_db, serialize
+from core.money import cents_to_float, dual, read_cents
 from models.reservation import make_reservation_doc
+from services._money.spec import mark
 from services._reservation._common import (
     _now, _normalize_phone, _phone_variants,
     _get_or_create_member, _notify_created, logger, reservation_day_lock,
@@ -42,10 +44,10 @@ async def create_reservation(
     dep_status = payload.get("deposit_status") or "none"
     if dep_status not in ("none", "pending", "paid"):
         raise _VE0("Status DP awal hanya: tidak perlu / menunggu / lunas", field="deposit_status")
-    dep_amount = 0.0
+    dep_sen = 0                                # P3/F6: DP dalam integer sen (ADR-0012)
     if dep_status != "none" or payload.get("deposit_amount"):
-        from services._reservation.deposit import parse_amount
-        dep_amount = parse_amount(payload.get("deposit_amount"))
+        from services._reservation.deposit import parse_amount_sen
+        dep_sen = parse_amount_sen(payload.get("deposit_amount"))
         if dep_status == "none":
             dep_status = "pending"
     phone = _normalize_phone(payload.get("customer_phone", ""))
@@ -137,7 +139,7 @@ async def create_reservation(
             if outlet:
                 brand_id = outlet.get("brand_id")
 
-        doc = make_reservation_doc(
+        doc = {**make_reservation_doc(
             outlet_id=outlet_id,
             brand_id=brand_id,
             reservation_date=payload.get("reservation_date", ""),
@@ -149,7 +151,7 @@ async def create_reservation(
             area_preference=payload.get("area_preference"),
             table_preference=payload.get("table_preference"),
             special_requests=payload.get("special_requests"),
-            deposit_amount=dep_amount,
+            deposit_amount=cents_to_float(dep_sen),
             deposit_status="pending" if dep_status == "paid" else dep_status,
             dp_deadline=payload.get("dp_deadline"),
             dp_payment_method=payload.get("dp_payment_method"),
@@ -158,13 +160,13 @@ async def create_reservation(
             source=payload.get("source", "website"),
             member_id=member_id,
             created_by=created_by,
-        )
+        ), **dual("deposit_amount", dep_sen), **mark("reservations")}
 
         await db.reservations.insert_one(doc)
     if dep_status == "paid":
         # gagal (mis. pemetaan akun belum diisi) → reservasi tetap tersimpan dengan DP "menunggu", galat diteruskan
         from services._reservation.deposit import receive_deposit
-        await receive_deposit(doc["id"], user_id=created_by or "system", amount=dep_amount,
+        await receive_deposit(doc["id"], user_id=created_by or "system", amount=cents_to_float(dep_sen),
                               method=payload.get("dp_payment_method") or None,
                               reference=payload.get("dp_reference"))
         doc = await db.reservations.find_one({"id": doc["id"]}, {"_id": 0})
@@ -248,17 +250,12 @@ async def update_reservation(reservation_id: str, payload: dict, *, user_id: str
         return None
     cur_dep = cur.get("deposit_status") or "none"
     want_dep = payload.get("deposit_status")
+    from services._reservation.deposit import parse_amount_sen, require_positive_sen
     want_amt = payload.get("deposit_amount")
-    if want_amt is not None:
-        try:
-            want_amt = float(want_amt or 0)
-        except (TypeError, ValueError):
-            raise ValidationError("Nominal DP harus berupa angka", field="deposit_amount")
-        import math
-        if not math.isfinite(want_amt) or want_amt < 0:
-            raise ValidationError("Nominal DP harus lebih dari 0", field="deposit_amount")
-    dep_changes = (want_dep not in (None, cur_dep)) or \
-        (want_amt is not None and abs(want_amt - float(cur.get("deposit_amount") or 0)) > 0.005)
+    if want_amt is not None:      # P3/F6: dibandingkan dalam sen persis (dulu float ± 0,005)
+        want_amt = parse_amount_sen(want_amt or 0, allow_zero=True)
+    cur_amt = read_cents(cur, "deposit_amount")
+    dep_changes = (want_dep not in (None, cur_dep)) or (want_amt is not None and want_amt != cur_amt)
     if dep_changes:
         if cur_dep not in ("none", "pending"):
             raise ValidationError("DP yang sudah diterima diubah lewat panel DP (pakai / kembalikan / hangus)",
@@ -267,12 +264,11 @@ async def update_reservation(reservation_id: str, payload: dict, *, user_id: str
         if target not in ("none", "pending"):
             raise ValidationError("Status DP diubah lewat panel DP (terima / pakai / kembalikan / hangus)",
                                   field="deposit_status")
-        amt = want_amt if want_amt is not None else float(cur.get("deposit_amount") or 0)
+        amt = want_amt if want_amt is not None else cur_amt
         if target == "pending" or amt:
-            from services._reservation.deposit import parse_amount
-            updates.update({"deposit_amount": parse_amount(amt), "deposit_status": "pending"})
+            updates.update({**dual("deposit_amount", require_positive_sen(amt)), "deposit_status": "pending"})
         else:
-            updates.update({"deposit_amount": 0.0, "deposit_status": "none"})
+            updates.update({**dual("deposit_amount", 0), "deposit_status": "none"})
         updates["_dep_from"] = cur_dep
     if not updates:
         return await get_reservation(reservation_id)
@@ -282,6 +278,7 @@ async def update_reservation(reservation_id: str, payload: dict, *, user_id: str
     dep_from = updates.pop("_dep_from", None)
     if dep_from is not None:
         flt["deposit_status"] = dep_from  # DP tidak berubah (diterima) di antara baca & tulis
+    # money-ok: field umum daftar-putih tanpa uang; DP hanya lewat money.dual di atas (deposit_amount + _sen)
     res = await db.reservations.update_one(flt, {"$set": updates})
     if dep_from is not None and not res.matched_count:
         from core.exceptions import ConflictError

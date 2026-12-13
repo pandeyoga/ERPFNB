@@ -1,6 +1,10 @@
-"""Multi-outlet aggregation for Executive dashboards (overview + heatmap)."""
+"""Multi-outlet aggregation for Executive dashboards (overview + heatmap).
+
+P3/F6 (ADR-0012): anggaran dibaca dalam sen (`read_cents`) dan dijumlah sebagai int; keluaran tetap rupiah.
+Realisasi (`compute_actuals`, data PR milik pengadaan) tetap rupiah float."""
 from typing import Optional
 
+from core.money import cents_to_float, read_cents
 from services._outlet_budget._common import get_db, serialize
 from services._outlet_budget.actuals import compute_actuals, compute_pace
 
@@ -22,8 +26,8 @@ async def monitor_overview(
         q["outlet_id"] = {"$in": list(outlet_ids)}
     docs = await db.outlet_budgets.find(q).to_list(None)
     items = []
-    totals = {"kdo": 0.0, "fdo": 0.0, "bdo": 0.0, "combined": 0.0, "total": 0.0,
-              "actual_kdo": 0.0, "actual_fdo": 0.0, "actual_bdo": 0.0, "actual_total": 0.0,
+    budget_sen = {"kdo": 0, "fdo": 0, "bdo": 0, "combined": 0, "total": 0}
+    totals = {"actual_kdo": 0.0, "actual_fdo": 0.0, "actual_bdo": 0.0, "actual_total": 0.0,
               "per_bucket_count": 0, "combined_count": 0}
     for d in docs:
         actuals = await compute_actuals(d["outlet_id"], d["period_start"], d["period_end"])
@@ -31,14 +35,14 @@ async def monitor_overview(
         items.append({**serialize(d), "actuals": actuals, "pace": pace})
         mode = (d.get("budget_mode") or "per_bucket").lower()
         if mode == "combined":
-            totals["combined"] += float(d.get("combined_budget", 0) or 0)
-            totals["total"] += float(d.get("combined_budget", 0) or 0)
+            budget_sen["combined"] += read_cents(d, "combined_budget")
+            budget_sen["total"] += read_cents(d, "combined_budget")
             totals["combined_count"] += 1
         else:
-            totals["kdo"] += float(d.get("kdo_budget", 0) or 0)
-            totals["fdo"] += float(d.get("fdo_budget", 0) or 0)
-            totals["bdo"] += float(d.get("bdo_budget", 0) or 0)
-            totals["total"] += float(d.get("total_budget", 0) or 0)
+            budget_sen["kdo"] += read_cents(d, "kdo_budget")
+            budget_sen["fdo"] += read_cents(d, "fdo_budget")
+            budget_sen["bdo"] += read_cents(d, "bdo_budget")
+            budget_sen["total"] += read_cents(d, "total_budget")
             totals["per_bucket_count"] += 1
         totals["actual_kdo"] += float(actuals.get("kdo", 0) or 0)
         totals["actual_fdo"] += float(actuals.get("fdo", 0) or 0)
@@ -49,7 +53,8 @@ async def monitor_overview(
     return {
         "period_type": period_type, "period_key": period_key,
         "items": items,
-        "totals": {k: round(v, 2) for k, v in totals.items()},
+        "totals": {**{k: cents_to_float(v) for k, v in budget_sen.items()},
+                   **{k: round(v, 2) for k, v in totals.items()}},
         "over_budget_count": over_count,
         "warning_count": warn_count,
         "total_outlets": len(items),
@@ -77,7 +82,7 @@ async def heatmap(
         if cell_key not in matrix:
             matrix[cell_key] = {}
         # Overall pct_used (total)
-        total_budget = float(d.get("total_budget", 0) or 0)
+        total_budget = cents_to_float(read_cents(d, "total_budget"))
         total_actual = float(actuals.get("total", 0) or 0)
         pct = (total_actual / total_budget * 100.0) if total_budget > 0 else 0.0
         any_red = pace.get("summary", {}).get("any_red", False) if pace else False
