@@ -61,6 +61,9 @@ for _role, _perms in {"FINANCE_MANAGER": ["finance.invariants.read", "finance.in
                       "OWNER": ["finance.invariants.read"], "EXECUTIVE": ["finance.invariants.read"]}.items():
     GRANTS.setdefault(_role, []).extend(p for p in _perms if p not in GRANTS.get(_role, []))
 
+# L-42 (audit data 2026-12-12): JE manual ke akun kontrol buku pembantu hanya Finance Lead (koreksi beralasan)
+GRANTS.setdefault("FINANCE_MANAGER", []).append("finance.journal_entry.control_account")
+
 _LEDGER_KEY = "rbac_grants_applied"
 
 

@@ -78,6 +78,10 @@ async def create_pr(payload: dict, *, user: dict) -> dict:
     # Block over-budget or no-budget PRs unless caller explicitly skips.
     # P0-11: status is server-controlled (draft|submitted only); skip_budget_check is not client-settable
     status = "draft" if payload.get("status") == "draft" else "submitted"
+    from services import master_refs  # P2-3: toko & item rujukan (bila diisi) harus ada dan aktif
+    await master_refs.require_ref("outlets", payload.get("outlet_id"), field="outlet_id")
+    await master_refs.require_refs("items", [ln.get("item_id") for ln in payload["lines"] if isinstance(ln, dict)],
+                                   field="lines.item_id")
     if status == "submitted":
         verdict = await outlet_budget_service.check_pr_against_budget(payload)
         if verdict.get("block"):
@@ -183,6 +187,12 @@ async def create_po(payload: dict, *, user: dict) -> dict:
         raise ValidationError("Vendor wajib", field="vendor_id")
     if not payload.get("outlet_id"):
         raise ValidationError("Outlet wajib untuk PO", field="outlet_id")
+    # P2-3: vendor, toko & item rujukan harus ada dan aktif (dulu id apa pun diterima)
+    from services import master_refs
+    await master_refs.require_ref("vendors", payload["vendor_id"], field="vendor_id")
+    await master_refs.require_ref("outlets", payload["outlet_id"], field="outlet_id")
+    await master_refs.require_refs("items", [ln.get("item_id") for ln in payload["lines"] if isinstance(ln, dict)],
+                                   field="lines.item_id")
     pr_ids = payload.get("pr_ids") or []
     if pr_ids:
         bad = await db.purchase_requests.count_documents(
@@ -388,6 +398,12 @@ async def cancel_po(id_: str, *, user: dict, reason: str) -> dict:
     await _release_prs(after, user=user)
     await audit_log(user_id=user["id"], entity_type="purchase_order",
                     entity_id=id_, action="cancel", reason=reason)
+    try:  # L-47: harga dari PO yang batal dikeluarkan dari katalog vendor (best-effort, bukan data uang)
+        from services import vendor_item_service
+        await vendor_item_service.revert_po(serialize(after), user_id=user["id"])
+    except Exception as _e:  # noqa: BLE001
+        import logging as _log
+        _log.getLogger("aurora.procurement").warning("vendor_item revert for cancelled PO failed: %s", _e)
     return serialize(await db.purchase_orders.find_one({"id": id_}))
 
 
@@ -450,6 +466,21 @@ async def vendor_open_obligations(vendor_id: str) -> dict:
                                                    "status": {"$in": ["draft", "awaiting_approval", "approved",
                                                                       "sent", "partial"]}})
     return {"open_ap": ap, "open_po": po}
+
+
+async def open_documents_for(*, item_id: str | None = None, outlet_id: str | None = None) -> dict:
+    """P2-3 (RESTRICT hapus master): jumlah PR terbuka & PO aktif yang memakai item / toko ini."""
+    db = get_db()
+    q: dict = {"deleted_at": None}
+    if item_id:
+        q["lines.item_id"] = item_id
+    if outlet_id:
+        q["outlet_id"] = outlet_id
+    pr = await db.purchase_requests.count_documents({**q, "status": {"$in": ["draft", "submitted", "awaiting_approval",
+                                                                             "approved"]}})
+    po = await db.purchase_orders.count_documents({**q, "status": {"$in": ["draft", "awaiting_approval", "approved",
+                                                                           "sent", "partial"]}})
+    return {"pr": pr, "po": po}
 
 
 # =================== GOODS RECEIPT ===================

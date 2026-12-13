@@ -161,7 +161,6 @@
  ],
  "journal_entries": [
   "routers/finance.py",
-  "routers/master.py",
   "services/_anomaly/detectors.py",
   "services/_budget/vs_actual.py",
   "services/_reports_analytics/report_builder.py",

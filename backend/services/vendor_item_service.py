@@ -1,7 +1,7 @@
 """Vendor Item Service — manage vendor's actual item catalog.
 
 Vendor Item = harga aktual yang dibayar ke vendor.
-Auto-updated dari PO (saat create) dan GR (saat posting/receiving).
+Auto-updated dari PO (saat DIKIRIM — L-47, bukan draft; dibatalkan → `revert_po`) dan GR (saat posting/receiving).
 Beda dari Market List Reference Price yang adalah benchmark kuartalan.
 """
 import re
@@ -9,6 +9,9 @@ import logging
 from core.clock import period_now as _biz_period, today_str as _biz_today  # SSOT-11: WIB business date
 from datetime import datetime, timezone
 from typing import Optional
+
+from pymongo import ReturnDocument
+from pymongo.errors import DuplicateKeyError
 
 from core.db import get_db, serialize
 from core.exceptions import NotFoundError
@@ -36,93 +39,56 @@ async def upsert_vendor_item(
     notes: Optional[str] = None,
     skip_if_same_price: bool = True,
 ) -> dict:
-    """Upsert vendor item record and write price history if price changed."""
+    """Upsert vendor item record and write price history if price changed.
+
+    L-47 / A2-21 (E-51, audit data 2026-12-12): satu baris per (vendor, item, satuan) lewat upsert atomik + index unik
+    `vendor_items_key_unique` (dulu cari-lalu-sisip → baris ganda bila bersamaan); hitungan qty `$inc`; asal harga
+    ditandai (`price_source`, `price_source_doc_id/_no`) agar harga dari PO bisa dibedakan & dibatalkan (`revert_po`).
+    Harga dari PO hanya masuk saat PO dikirim (procurement_service.send_po), bukan saat draft."""
     db = get_db()
     today = date or _biz_today()
-
-    existing = await db.vendor_items.find_one({"vendor_id": vendor_id, "item_id": item_id, "unit": unit})
-
-    if not existing:
-        # First time this vendor-item-unit combo is seen
-        doc = {
-            "id": _new_id(),
-            "vendor_id": vendor_id,
-            "item_id": item_id,
-            "unit": unit,
-            "current_price": new_price,
-            "min_order_qty": 0.0,
-            "lead_time_days": 0,
-            "is_preferred": False,
-            "availability_status": "available",
-            "unavailable_since": None,
-            "unavailable_count": 0,
-            "last_available_date": today,
-            "last_po_date": today if source == "po" else None,
-            "last_po_no": source_doc_no if source == "po" else None,
-            "last_gr_date": today if source == "gr" else None,
-            "last_gr_no": source_doc_no if source == "gr" else None,
-            "total_po_qty": qty if source == "po" else 0.0,
-            "total_gr_qty": qty if source == "gr" else 0.0,
-            "notes": notes,
-            "created_at": _now(),
-            "updated_at": _now(),
-            "created_by": user_id,
-        }
-        await db.vendor_items.insert_one(doc)
-        # Write initial price history
-        if new_price > 0:
-            ph = make_price_history(
-                vendor_item_id=doc["id"],
-                vendor_id=vendor_id,
-                item_id=item_id,
-                unit=unit,
-                old_price=0.0,
-                new_price=new_price,
-                effective_date=today,
-                source=source,
-                source_doc_id=source_doc_id,
-                source_doc_no=source_doc_no,
-                notes=f"Pertama kali tercatat dari {source.upper()} {source_doc_no or ''}",
-                changed_by=user_id,
-            )
-            await db.vendor_item_price_history.insert_one(ph)
-        logger.info(f"Created vendor_item {vendor_id}/{item_id} price={new_price} source={source}")
-        return serialize(doc)
-
-    # Existing record — update
-    old_price = existing.get("current_price", 0.0)
+    if source == "manual":  # P2-3: rujukan master harus ada & aktif (PO/GR sudah divalidasi di dokumennya)
+        from services import master_refs
+        await master_refs.require_ref("vendors", vendor_id, field="vendor_id")
+        await master_refs.require_ref("items", item_id, field="item_id")
+    key = {"vendor_id": vendor_id, "item_id": item_id, "unit": unit}
+    base = {
+        "id": _new_id(), "vendor_id": vendor_id, "item_id": item_id, "unit": unit, "current_price": 0.0,
+        "min_order_qty": 0.0, "lead_time_days": 0, "is_preferred": False, "availability_status": "available",
+        "unavailable_since": None, "unavailable_count": 0, "last_available_date": today,
+        "last_po_date": None, "last_po_no": None, "last_gr_date": None, "last_gr_no": None,
+        "total_po_qty": 0.0, "total_gr_qty": 0.0, "notes": notes, "created_at": _now(), "created_by": user_id,
+        "created_from": {"source": source, "doc_id": source_doc_id},
+    }
+    try:
+        existing = await db.vendor_items.find_one_and_update(key, {"$setOnInsert": base}, upsert=True,
+                                                             return_document=ReturnDocument.BEFORE)
+    except DuplicateKeyError:  # dibuat bersamaan oleh proses lain — index unik menjamin satu baris; pakai baris itu
+        existing = await db.vendor_items.find_one(key)
+    row = existing or await db.vendor_items.find_one(key)
+    old_price = float((existing or {}).get("current_price") or 0.0)
 
     updates: dict = {"updated_at": _now()}
-
+    inc: dict = {}
     if source == "po":
-        updates["last_po_date"] = today
-        updates["last_po_no"] = source_doc_no
-        updates["total_po_qty"] = float(existing.get("total_po_qty", 0)) + qty
+        updates.update(last_po_date=today, last_po_no=source_doc_no)
+        inc["total_po_qty"] = float(qty or 0)
     elif source == "gr":
-        updates["last_gr_date"] = today
-        updates["last_gr_no"] = source_doc_no
-        updates["total_gr_qty"] = float(existing.get("total_gr_qty", 0)) + qty
-        # GR is the most accurate price source — always update from GR
-        if new_price > 0:
-            updates["current_price"] = new_price
-            updates["availability_status"] = "available"
-            updates["last_available_date"] = today
-
-    # For PO: only update price if item doesn't have a GR price yet
-    if source == "po" and new_price > 0 and not existing.get("last_gr_date"):
-        updates["current_price"] = new_price
-
-    # Manual always updates price
-    if source == "manual" and new_price > 0:
-        updates["current_price"] = new_price
-
-    await db.vendor_items.update_one({"id": existing["id"]}, {"$set": updates})
+        updates.update(last_gr_date=today, last_gr_no=source_doc_no)
+        inc["total_gr_qty"] = float(qty or 0)
+    # GR = harga aktual (selalu); PO hanya bila belum ada harga GR; manual selalu
+    if new_price > 0 and (source in ("gr", "manual") or (source == "po" and not row.get("last_gr_date"))):
+        updates.update(current_price=new_price, price_source=source, price_source_doc_id=source_doc_id,
+                       price_source_doc_no=source_doc_no, price_date=today)
+        if source == "gr":
+            updates.update(availability_status="available", last_available_date=today)
+    await db.vendor_items.update_one({"id": row["id"]}, {"$set": updates, **({"$inc": inc} if inc else {})})
 
     # Write price history if price actually changed
     final_new_price = updates.get("current_price", old_price)
     if abs(final_new_price - old_price) > 0.01:
         ph = make_price_history(
-            vendor_item_id=existing["id"],
+            vendor_item_id=row["id"],
             vendor_id=vendor_id,
             item_id=item_id,
             unit=unit,
@@ -132,14 +98,65 @@ async def upsert_vendor_item(
             source=source,
             source_doc_id=source_doc_id,
             source_doc_no=source_doc_no,
-            notes=notes,
+            notes=notes or (f"Pertama kali tercatat dari {source.upper()} {source_doc_no or ''}" if not existing else None),
             changed_by=user_id,
         )
         await db.vendor_item_price_history.insert_one(ph)
         logger.info(f"Price history: {vendor_id}/{item_id} {old_price}→{final_new_price} ({source})")
 
-    fresh = await db.vendor_items.find_one({"id": existing["id"]})
+    fresh = await db.vendor_items.find_one({"id": row["id"]})
     return serialize(fresh)
+
+
+async def revert_po(po_doc: dict, *, user_id: str = "system") -> dict:
+    """L-47: PO yang dibatalkan tidak meninggalkan harga palsu di katalog vendor.
+
+    Riwayat harga dari PO itu ditandai `voided` (tidak lagi dipakai `latest_prices`); harga baris yang masih berasal
+    dari PO itu dikembalikan ke harga sebelum PO; qty PO dikurangi; baris yang lahir dari PO itu tanpa dasar lain
+    (belum ada GR/PO lain) dihapus. Dipanggil sesudah pembatalan (best-effort, katalog bukan data uang)."""
+    db = get_db()
+    po_id, vendor_id = po_doc.get("id"), po_doc.get("vendor_id")
+    if not po_id or not vendor_id:
+        return {"reverted": 0, "removed": 0}
+    qty_by_key: dict[tuple, float] = {}
+    for ln in po_doc.get("lines") or []:
+        if ln.get("item_id"):
+            k = (ln["item_id"], ln.get("unit", "pcs"))
+            qty_by_key[k] = qty_by_key.get(k, 0.0) + float(ln.get("qty", 0) or 0)
+    reverted = removed = 0
+    for (item_id, unit), qty in qty_by_key.items():
+        row = await db.vendor_items.find_one({"vendor_id": vendor_id, "item_id": item_id, "unit": unit})
+        if not row:
+            continue
+        mine = {"vendor_item_id": row["id"], "source_doc_id": po_id}
+        first = await db.vendor_item_price_history.find_one({**mine, "voided": {"$ne": True}}, sort=[("created_at", 1)])
+        await db.vendor_item_price_history.update_many(mine, {"$set": {"voided": True, "voided_at": _now(),
+                                                                       "void_reason": "PO dibatalkan"}})
+        gone = await db.vendor_items.delete_one({"id": row["id"], "created_from.doc_id": po_id,
+                                                 "total_gr_qty": {"$in": [0, 0.0, None]},
+                                                 "total_po_qty": {"$lte": qty + 1e-6},
+                                                 "price_source_doc_id": {"$in": [po_id, None]}})
+        if gone.deleted_count:
+            removed += 1
+            continue
+        live = {"vendor_item_id": row["id"], "voided": {"$ne": True}}
+        updates: dict = {"updated_at": _now()}
+        if row.get("price_source") == "po" and row.get("price_source_doc_id") == po_id:
+            prev = await db.vendor_item_price_history.find_one(live, sort=[("effective_date", -1), ("created_at", -1)])
+            updates.update(current_price=float(first["old_price"]) if first else float(row.get("current_price") or 0),
+                           price_source=(prev or {}).get("source"), price_source_doc_id=(prev or {}).get("source_doc_id"),
+                           price_source_doc_no=(prev or {}).get("source_doc_no"))
+            reverted += 1
+        if po_doc.get("doc_no") and row.get("last_po_no") == po_doc.get("doc_no"):
+            prev_po = await db.vendor_item_price_history.find_one({**live, "source": "po"},
+                                                                  sort=[("effective_date", -1), ("created_at", -1)])
+            updates.update(last_po_no=(prev_po or {}).get("source_doc_no"),
+                           last_po_date=(prev_po or {}).get("effective_date"))
+        await db.vendor_items.update_one({"id": row["id"]}, {"$set": updates, "$inc": {"total_po_qty": -qty}})
+    if reverted or removed:
+        logger.info("vendor_items: PO %s dibatalkan — %d harga dikembalikan, %d baris dihapus (oleh %s)",
+                    po_doc.get("doc_no") or po_id, reverted, removed, user_id)
+    return {"reverted": reverted, "removed": removed}
 
 
 def _new_id() -> str:
@@ -148,7 +165,7 @@ def _new_id() -> str:
 
 
 async def upsert_from_po(po_doc: dict, *, user_id: str = "system") -> None:
-    """Hook: called after PO is created. Updates vendor_items for each PO line."""
+    """Hook: dipanggil saat PO DIKIRIM (L-47 — bukan saat draft dibuat). Updates vendor_items for each PO line."""
     vendor_id = po_doc.get("vendor_id")
     if not vendor_id:
         return
@@ -341,7 +358,7 @@ async def latest_prices(item_ids: list[str]) -> dict[str, dict]:
         return {}
     db = get_db()
     pipeline = [
-        {"$match": {"item_id": {"$in": ids}, "new_price": {"$gt": 0}}},
+        {"$match": {"item_id": {"$in": ids}, "new_price": {"$gt": 0}, "voided": {"$ne": True}}},  # L-47: PO batal
         {"$sort": {"effective_date": -1, "created_at": -1}},
         {"$group": {
             "_id": "$item_id",
@@ -358,38 +375,25 @@ async def latest_prices(item_ids: list[str]) -> dict[str, dict]:
     return out
 
 
-async def mark_unavailable(vendor_id: str, item_id: str, *, user: dict) -> dict:
+async def _set_availability(vendor_id: str, item_id: str, unit: Optional[str], update: dict) -> dict:
+    """A2-21: tanpa `unit` berlaku untuk SEMUA satuan vendor-item itu (dulu hanya satu baris acak yang berubah)."""
+    db = get_db()
+    q = {"vendor_id": vendor_id, "item_id": item_id, **({"unit": unit} if unit else {})}
+    res = await db.vendor_items.update_many(q, update)
+    if not res.matched_count:
+        raise NotFoundError("Vendor item tidak ditemukan")
+    return serialize(await db.vendor_items.find_one(q, sort=[("updated_at", -1)]))
+
+
+async def mark_unavailable(vendor_id: str, item_id: str, *, user: dict, unit: Optional[str] = None) -> dict:
     """Mark item as unavailable from a vendor."""
-    db = get_db()
-    today = _biz_today()
-    result = await db.vendor_items.find_one_and_update(
-        {"vendor_id": vendor_id, "item_id": item_id},
-        {"$set": {
-            "availability_status": "unavailable",
-            "unavailable_since": today,
-            "updated_at": _now(),
-        }, "$inc": {"unavailable_count": 1}},
-        return_document=True,
-    )
-    if not result:
-        raise NotFoundError("Vendor item tidak ditemukan")
-    return serialize(result)
+    return await _set_availability(vendor_id, item_id, unit, {
+        "$set": {"availability_status": "unavailable", "unavailable_since": _biz_today(), "updated_at": _now()},
+        "$inc": {"unavailable_count": 1}})
 
 
-async def mark_available(vendor_id: str, item_id: str, *, user: dict) -> dict:
+async def mark_available(vendor_id: str, item_id: str, *, user: dict, unit: Optional[str] = None) -> dict:
     """Mark item as available again from a vendor."""
-    db = get_db()
-    today = _biz_today()
-    result = await db.vendor_items.find_one_and_update(
-        {"vendor_id": vendor_id, "item_id": item_id},
-        {"$set": {
-            "availability_status": "available",
-            "last_available_date": today,
-            "unavailable_since": None,
-            "updated_at": _now(),
-        }},
-        return_document=True,
-    )
-    if not result:
-        raise NotFoundError("Vendor item tidak ditemukan")
-    return serialize(result)
+    return await _set_availability(vendor_id, item_id, unit, {
+        "$set": {"availability_status": "available", "last_available_date": _biz_today(), "unavailable_since": None,
+                 "updated_at": _now()}})
