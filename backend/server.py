@@ -103,6 +103,12 @@ async def lifespan(_: FastAPI):
     except Exception:  # noqa: BLE001
         logger.exception("audit_log_redaction_migration_failed")
 
+    try:  # P2-3 (L-42 / A1-19): jenis & saldo normal akun lama dari kode standar/induk; sisanya dilaporkan (idempoten)
+        from services.coa_classification import classify_legacy_accounts
+        await classify_legacy_accounts()
+    except Exception:  # noqa: BLE001
+        logger.exception("coa_classification_migration_failed")
+
     try:  # P1-3 (L-15/L-40/L-35): kosakata movement_type, total_cost bertanda, transfer in_transit, saldo biaya (idempoten)
         from services._inventory.valuation import migrate_inventory_ledger
         await migrate_inventory_ledger()

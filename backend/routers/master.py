@@ -14,6 +14,7 @@ from core.db import get_db, serialize
 from core.exceptions import ForbiddenError, ConflictError, NotFoundError, ok_envelope, ValidationError
 from core.security import (current_user, enforce_outlet_scope, ensure_doc_scope, load_scoped, require_any_perm,
                            scoped_query)
+from services import master_refs
 
 router = APIRouter(prefix="/api/master", tags=["master"])
 
@@ -86,7 +87,8 @@ def _guard_write(entity: str, user: dict) -> None:
 
 
 async def _coa_has_postings(db, coa_id: str) -> bool:
-    return bool(await db.journal_entries.find_one({"lines.coa_id": coa_id, "deleted_at": None}, {"_id": 1}))
+    from services._finance.journals import account_has_postings  # P2-3: dibaca lewat modul pemilik jurnal
+    return await account_has_postings(coa_id)
 
 
 _SALARY_READERS = ("admin.master_data.manage", "hr.employee.read", "hr.payroll.read", "hr.advance.approve")
@@ -290,6 +292,7 @@ async def create_entity(entity: str, payload: dict,
         await _check_employee_identity(db, payload)
         payload.setdefault("status", "active")
     payload = _whitelisted(cfg, payload)
+    await master_refs.check_master_refs(cfg["col"], payload)  # P2-3: rujukan ada & aktif; klasifikasi COA wajib
     if cfg["uniq"]:
         code = payload.get(cfg["uniq"])
         if not code:
@@ -336,7 +339,9 @@ async def update_entity(entity: str, id_: str, payload: dict,
     patch = _whitelisted(cfg, payload, before)  # S-21: id/jejak audit/field tak dikenal tidak pernah di-$set
     if cfg["col"] == "items":
         await _guard_item_change(db, id_, before, patch)
-    # CTL-09: number series counters are system-managed; COA type/normal_balance frozen after postings
+    # P2-3: rujukan yang diubah & klasifikasi COA (CTL-09: jenis/saldo normal beku setelah berjurnal — di servis)
+    await master_refs.check_master_refs(cfg["col"], patch, before)
+    # CTL-09: number series counters are system-managed
     if entity == "number-series" and "*" not in (user.get("permissions") or []):
         raise ForbiddenError("Number series hanya bisa diubah SUPER_ADMIN")
     if entity == "number-series":
@@ -348,10 +353,6 @@ async def update_entity(entity: str, id_: str, payload: dict,
             for k in ("code", "format", "prefix", "reset", "padding"):
                 if k in patch and patch[k] != before.get(k):
                     raise ValidationError(f"'{k}' number series yang sudah dipakai tidak boleh diubah")
-    if cfg["col"] == "chart_of_accounts" and await _coa_has_postings(db, id_):
-        for k in ("type", "normal_balance", "category"):
-            if k in patch and patch[k] != before.get(k):
-                raise ValidationError(f"COA sudah punya jurnal — '{k}' tidak boleh diubah")
     if cfg["uniq"] and cfg["uniq"] in patch:
         new_code = patch[cfg["uniq"]]
         if new_code != before.get(cfg["uniq"]):
@@ -388,6 +389,7 @@ async def delete_entity(entity: str, id_: str,
         from services._inventory.valuation import has_stock_activity
         if await has_stock_activity(id_):
             raise ConflictError("Item sudah punya mutasi stok — nonaktifkan (active=false), jangan dihapus")
+    await master_refs.ensure_deletable(cfg["col"], id_)  # P2-3: RESTRICT — master yang masih dirujuk dokumen aktif
     res = await db[cfg["col"]].update_one(
         {"id": id_, "deleted_at": None},
         {"$set": {"deleted_at": datetime.now(timezone.utc).isoformat()}},

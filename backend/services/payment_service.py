@@ -144,6 +144,7 @@ async def create_payment(payload: dict, *, user: dict) -> dict:
     bank_account_id = payload.get("bank_account_id")
     if not bank_account_id and not payment_method_id:
         raise ValidationError("bank_account_id atau payment_method_id wajib")
+    await _check_refs(payload)
 
     request_date = payload.get("request_date") or _biz_today()
     payee_id = payload.get("payee_id") or None
@@ -278,6 +279,30 @@ async def _validate_gr_link(db, *, gr_id, amount: float, gl_debit_id, payee_type
 OPEN_PAY_STATUSES = ["draft", "submitted", "awaiting_approval", "approved", "paying"]
 
 
+async def _check_refs(fields: dict, *, payee_type: Optional[str] = None) -> None:
+    """P2-3 (audit data 2026-12-12): akun debit aktif & berjenis sah, metode bayar/rekening/vendor penerima ada & aktif
+    (dulu hanya `is_postable` akun yang dicek; id lain disimpan apa adanya)."""
+    from services import master_refs
+    await master_refs.require_ref("chart_of_accounts", fields.get("gl_debit_id"), field="gl_debit_id", postable=True)
+    await master_refs.require_ref("payment_methods", fields.get("payment_method_id"), field="payment_method_id")
+    await master_refs.require_ref("bank_accounts", fields.get("bank_account_id"), field="bank_account_id")
+    if (payee_type or fields.get("payee_type")) == "vendor":
+        await master_refs.require_ref("vendors", fields.get("payee_id"), field="payee_id")
+
+
+async def open_payments_using(*, payment_method_id: Optional[str] = None, bank_account_id: Optional[str] = None,
+                              gl_account_id: Optional[str] = None) -> int:
+    """P2-3 (RESTRICT hapus master): jumlah payment terbuka yang memakai metode bayar / rekening / akun debit ini."""
+    q: dict = {"deleted_at": None, "status": {"$in": OPEN_PAY_STATUSES}}
+    for f, v in (("payment_method_id", payment_method_id), ("bank_account_id", bank_account_id),
+                 ("gl_debit_id", gl_account_id)):
+        if v:
+            q[f] = v
+    if len(q) == 2:
+        return 0
+    return await get_db().payment_requests.count_documents(q)
+
+
 async def open_payments_for(*, gr_id: Optional[str] = None, ap_ledger_id: Optional[str] = None,
                             exclude_pay_id: Optional[str] = None) -> list[dict]:
     """Payment Request yang masih terbuka (belum paid/rejected/cancelled) untuk satu GR atau satu hutang."""
@@ -340,6 +365,7 @@ async def update_payment(pay_id: str, patch: dict, *, user: dict) -> dict:
         if update["amount"] <= 0:
             raise ValidationError("amount harus > 0")
     merged = {**before, **update}
+    await _check_refs({k: v for k, v in update.items() if v != before.get(k)}, payee_type=merged.get("payee_type"))
     if "gl_debit_id" in update:
         coa = await db.chart_of_accounts.find_one({"id": merged["gl_debit_id"], "deleted_at": None})
         if not coa or not coa.get("is_postable"):

@@ -470,6 +470,10 @@ async def ensure_indexes() -> None:
     await db.purchase_requests.create_index([("outlet_id", 1), ("status", 1)])
     await db.purchase_orders.create_index([("status", 1), ("created_at", -1)])
     await db.purchase_orders.create_index([("vendor_id", 1), ("created_at", -1)])
+    # L-47 / A2-21 (E-51): satu baris katalog harga per (vendor, item, satuan) — upsert atomik di vendor_item_service;
+    # baris kembar lama → INDEX_FAILURES (tidak fatal), rapikan dulu
+    await _unique_or_warn(db.vendor_items, [("vendor_id", 1), ("item_id", 1), ("unit", 1)], "vendor_items_key_unique",
+                          {"vendor_id": {"$type": "string"}, "item_id": {"$type": "string"}})
     # Field tanggal GR = receive_date (index lama memakai received_at yang tidak pernah ditulis — audit B5)
     await db.goods_receipts.create_index([("po_id", 1), ("receive_date", -1)])
     await db.goods_receipts.create_index([("outlet_id", 1), ("receive_date", -1)])

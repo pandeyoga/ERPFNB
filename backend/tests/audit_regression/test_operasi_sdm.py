@@ -110,6 +110,10 @@ def test_po_draft_tidak_mengubah_katalog_vendor(db, series):
     from services import procurement_service as ps
 
     async def go():
+        # P2-3: PO hanya menerima vendor/toko/item yang ada & aktif — master dibuat dulu
+        await db.vendors.insert_one({"id": "v1", "code": "V1", "name": "PT V", "active": True, "deleted_at": None})
+        await db.outlets.insert_one({"id": "o1", "code": "O1", "name": "Toko", "active": True, "deleted_at": None})
+        await db.items.insert_one({"id": "i1", "code": "I1", "name": "Beras", "unit_default": "kg", "deleted_at": None})
         await ps.create_po({"vendor_id": "v1", "outlet_id": "o1",
                             "lines": [{"item_id": "i1", "qty": 1, "unit": "kg", "unit_cost": 999999}]}, user=ADMIN)
         assert await db.vendor_items.count_documents({}) == 0

@@ -68,6 +68,9 @@ PERMISSIONS_CATALOG: list[dict] = [
     {"code": "finance.journal_entry.create", "category": "Finance", "label": "Create journal"},
     {"code": "finance.journal_entry.post", "category": "Finance", "label": "Post journal"},
     {"code": "finance.journal_entry.reverse", "category": "Finance", "label": "Reverse journal"},
+    # L-42 (audit data 2026-12-12): JE manual ke akun kontrol buku pembantu (piutang/hutang/persediaan) — koreksi khusus
+    {"code": "finance.journal_entry.control_account", "category": "Finance",
+     "label": "Manual journal to control accounts (AR/AP/Inventory)"},
     {"code": "finance.tax.manage", "category": "Finance", "label": "Manage tax"},
     {"code": "finance.period.close_step", "category": "Finance", "label": "Period close step"},
     {"code": "finance.period.lock", "category": "Finance", "label": "Lock period"},

@@ -275,6 +275,10 @@ def test_queue_uses_same_eligibility_as_approve(db):
         buyer = await make_user("buyer", ["procurement.pr.read", "procurement.pr.approve"])
         asisten = await make_user("asisten", ["procurement.pr.read"])
         requester = await make_user("peminta", ["procurement.pr.read", "procurement.pr.create"])
+        # P2-3: PR hanya boleh merujuk toko & item yang ada dan aktif
+        await db.outlets.insert_one({"id": "o-1", "code": "TK1", "name": "Toko Uji", "active": True, "deleted_at": None})
+        await db.items.insert_one({"id": "it-1", "code": "BRS", "name": "Beras", "unit_default": "kg", "active": True,
+                                   "deleted_at": None})
         line = [{"item_id": "it-1", "name": "Beras", "qty": 5, "unit": "kg", "unit_cost": 12_000}]
 
         # A. Langkah mode ROLE: hanya peran Head Chef
@@ -322,6 +326,8 @@ def test_kdo_new_item_notifies_market_list_managers(db):
               "deleted_at": None, "outlet_ids": ["*"], "role_ids": ["r-ml"]}
         await db.users.insert_one(dict(ml))
         await db.users.insert_one({**ml, "id": "u-ml-off", "email": "off@contoh.com", "status": "inactive"})
+        await db.outlets.insert_one({"id": "o-1", "code": "TK1", "name": "Toko Uji", "active": True,  # P2-3
+                                     "deleted_at": None})
         pr = await kdo_bdo_service.create({"outlet_id": "o-1", "status": "draft",
                                            "lines": [{"name": "Daun Kemangi Organik", "qty": 2, "unit": "ikat"}]},
                                           kind="kdo", user=owner)

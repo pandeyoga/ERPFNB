@@ -522,10 +522,14 @@ async def _commit_opname(b: dict, rows: list[dict], user: dict) -> dict:
             "created": {"opname_sessions": [s["id"] for s in sessions]}}
 
 
-async def _post(entry_date: str, desc: str, lines: list[dict], user: dict, outlet_id: Optional[str] = None) -> dict:
+async def _post(entry_date: str, desc: str, lines: list[dict], user: dict, outlet_id: Optional[str] = None,
+                *, with_subledger: bool = False) -> dict:
+    """L-42: saldo awal hutang/piutang/stok menulis dokumen pembantunya dalam transaksi yang sama → boleh ke akun kontrol
+    (`with_subledger`); saldo awal GL saja tunduk pada aturan JE manual (akun kontrol butuh izin khusus)."""
     from services import finance_service
     return await finance_service.post_manual_journal({"entry_date": entry_date, "description": desc[:200], "outlet_id": outlet_id,
-                                                      "lines": lines, "reference": {"source": "opening_import"}}, user=user)
+                                                      "lines": lines, "reference": {"source": "opening_import"}}, user=user,
+                                                     allow_control_accounts=with_subledger)
 
 
 async def _commit_opening_gl(b: dict, rows: list[dict], user: dict) -> dict:
@@ -604,7 +608,8 @@ async def _commit_opening_party(b: dict, rows: list[dict], user: dict) -> dict:
             if docs:
                 await coll.insert_many(docs, ordered=True)
             if lines:
-                je = await _post(d, f"Saldo awal {'hutang' if ap else 'piutang'} per {d} ({len(docs)} invoice)", lines, user)
+                je = await _post(d, f"Saldo awal {'hutang' if ap else 'piutang'} per {d} ({len(docs)} invoice)", lines, user,
+                                 with_subledger=True)
                 jes.append(je["id"])
         except Exception:
             if not tx_active():  # fallback standalone: hapus dokumen yang sempat tersisip
@@ -659,7 +664,7 @@ async def _commit_opening_stock(b: dict, rows: list[dict], user: dict) -> dict:
                     je = await _post(d, f"Saldo awal persediaan per {d}", [
                         {"coa_id": inv, "dr": round(v, 2), "cr": 0, "memo": "Saldo awal persediaan", "dim_outlet": oid},
                         {"coa_id": re_coa, "dr": 0, "cr": round(v, 2), "memo": "Saldo awal persediaan", "dim_outlet": oid}],
-                        user, outlet_id=oid)
+                        user, outlet_id=oid, with_subledger=True)
                     jes.append(je["id"])
                     await link_journal([m["id"] for m in movs if m["outlet_id"] == oid], je["id"])
         except Exception:

@@ -56,6 +56,8 @@ async def _setup(qty: float = 10, unit_cost: float = 12_000, send: bool = True) 
                                  "deleted_at": None})
     await db.items.insert_one({"id": "i-1", "code": "TPG", "name": "Tepung Terigu", "unit_default": "kg",
                                "active": True, "deleted_at": None})
+    # P2-3: Payment hanya boleh merujuk rekening bank yang ada & aktif (dulu "ba-x" fiktif diterima)
+    await db.bank_accounts.insert_one({"id": "ba-x", "name": "Bank Uji", "active": True, "deleted_at": None})
     po = await ps.create_po({"vendor_id": "v-1", "outlet_id": "o-1", "lines": [
         {"item_id": "i-1", "item_name": "Tepung Terigu", "unit": "kg", "qty": qty, "unit_cost": unit_cost,
          "tax_rate": 0.11}]}, user=BUYER)
