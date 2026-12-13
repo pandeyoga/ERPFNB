@@ -3,7 +3,7 @@
 - Status: Diterima
 - Tanggal: 2026-12-13
 - Pemilik: pemilik (KP-14) + backend · Temuan: L-38 (E-61, B-11, R1-14, R6-06), P2-8
-- Kode: `backend/core/money.py`, `scripts/audit_data/money_fields.py`, `backend/core/migrations.py`
+- Kode: `backend/core/money.py`, `backend/services/_money/*.py`, `scripts/audit_data/money_fields.py`, `backend/core/migrations.py`
 - Rencana fase, migrasi, gerbang: `docs/money/RENCANA_INTEGER_SEN.md` · inventaris: `python3 scripts/audit_data/money_fields.py`
 
 ## Konteks

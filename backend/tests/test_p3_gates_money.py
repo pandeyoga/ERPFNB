@@ -67,6 +67,8 @@ def test_gerbang_p3_terdaftar_dan_modul_inti(gates_mod):
     base = gates_mod.load_baseline()
     assert {"G16", "G17", "G18"} <= set(base)
     assert "backend/core/money.py" in gates_mod.PR_UANG_PATHS and "backend/core/money.py" in gates_mod.MODUL_INTI_UANG
+    assert "backend/services/_money/" in gates_mod.PR_UANG_PATHS
+    assert "backend/services/_money/*.py" in gates_mod.MODUL_INTI_UANG
 
 
 # ── G16 ──────────────────────────────────────────────────────────────────────────────────────────────────────────
