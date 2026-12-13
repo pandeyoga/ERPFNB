@@ -1,5 +1,4 @@
 """/api/hr router — Phase 5 + Sprint G: advances, service charge, incentive, voucher, FOC, LB fund, payroll, salary master."""
-import re
 from typing import Optional
 from fastapi import APIRouter, Body, Depends, Query, UploadFile, File
 
@@ -14,6 +13,10 @@ from core.security import (
     scoped_outlet_ids,
 )
 from models.money_in import AdvanceCreateIn, VoucherIssueIn, VoucherRedeemIn  # P1-10: body bermodel (validasi di batas)
+from models.hr_in import (  # P3 / G9: body bermodel (daftar-putih bertipe)
+    ApplicationStatusIn, FocIn, IncentiveCalcIn, IncentiveSchemeIn, JobApplicationUpdateIn, JobListingIn, NoteIn,
+    PayrollCreateIn, ReasonIn, SalaryMasterIn, ServiceChargeCalcIn,
+)
 from services import hr_service
 
 router = APIRouter(prefix="/api/hr", tags=["hr"])
@@ -59,32 +62,10 @@ async def list_employees(
     per_page: int = Query(20, ge=1, le=100),
     user: dict = Depends(require_perm("hr.read")),
 ):
-    """List employees with search and filters."""
-    from core.db import get_db
-    db = get_db()
-    
-    from core.scope import and_outlet_scope
-    query = and_outlet_scope({"deleted_at": None}, scoped_outlet_ids(user))  # A3-13: hanya karyawan toko dalam lingkup
-    if status:
-        query["status"] = status
-    if q:
-        query["$or"] = [
-            {"full_name": {"$regex": re.escape(q), "$options": "i"}},
-            {"email": {"$regex": re.escape(q), "$options": "i"}},
-            {"code": {"$regex": re.escape(q), "$options": "i"}},  # L-59 / A3-21: kode karyawan tersimpan di `code`
-        ]
-    
-    skip = (page - 1) * per_page
-    employees = await db.employees.find(query).sort("full_name", 1).skip(skip).limit(per_page).to_list(per_page)
-    total = await db.employees.count_documents(query)
-    
-    # Serialize
-    result = []
-    for emp in employees:
-        emp.pop("_id", None)
-        result.append(emp)
-    
-    return ok_envelope(result, {"page": page, "per_page": per_page, "total": total})
+    """List employees with search and filters (A3-13: hanya karyawan toko dalam lingkup)."""
+    items, meta = await hr_service.list_employees(q=q, status=status, page=page, per_page=per_page,
+                                                  outlet_ids=scoped_outlet_ids(user))
+    return ok_envelope(items, meta)
 
 
 
@@ -141,19 +122,19 @@ async def submit_advance(adv_id: str,
 
 
 @router.post("/advances/{adv_id}/approve")
-async def approve_advance(adv_id: str, payload: dict = Body(default={}),
+async def approve_advance(adv_id: str, body: NoteIn = Body(default=NoteIn()),
                           user: dict = Depends(require_perm("hr.advance.approve"))):
     await _advance(adv_id, user)
     return ok_envelope(await hr_service.approve_advance(
-        adv_id, user=user, note=payload.get("note")))
+        adv_id, user=user, note=body.note))
 
 
 @router.post("/advances/{adv_id}/reject")
-async def reject_advance(adv_id: str, payload: dict = Body(...),
+async def reject_advance(adv_id: str, body: ReasonIn,
                          user: dict = Depends(require_perm("hr.advance.approve"))):
     await _advance(adv_id, user)
     return ok_envelope(await hr_service.reject_advance(
-        adv_id, user=user, reason=payload.get("reason", "")))
+        adv_id, user=user, reason=body.reason or ""))
 
 
 @router.get("/advances/{adv_id}/approval-state")
@@ -197,11 +178,11 @@ async def get_service_charge(sc_id: str,
 
 
 @router.post("/service-charges/calculate")
-async def calculate_service_charge(payload: dict = Body(...),
+async def calculate_service_charge(body: ServiceChargeCalcIn,
                                     user: dict = Depends(require_perm("hr.service_charge.calculate"))):
-    if payload.get("outlet_id"):  # wajib & divalidasi di servis
-        enforce_outlet_scope(user, payload["outlet_id"])
-    return ok_envelope(await hr_service.calculate_service_charge(payload, user=user))
+    if body.outlet_id:  # wajib & divalidasi di servis
+        enforce_outlet_scope(user, body.outlet_id)
+    return ok_envelope(await hr_service.calculate_service_charge(body.to_payload(), user=user))
 
 
 @router.post("/service-charges/{sc_id}/approve")
@@ -231,9 +212,9 @@ async def list_schemes(
 
 
 @router.post("/incentive-schemes")
-async def create_scheme(payload: dict = Body(...),
+async def create_scheme(body: IncentiveSchemeIn,
                          user: dict = Depends(require_perm("hr.incentive.calculate"))):
-    return ok_envelope(await hr_service.create_scheme(payload, user=user))
+    return ok_envelope(await hr_service.create_scheme(body.to_payload(), user=user))
 
 
 @router.get("/incentive-runs")
@@ -258,9 +239,9 @@ async def get_run(run_id: str,
 
 
 @router.post("/incentive-runs/calculate")
-async def calculate_incentive(payload: dict = Body(...),
+async def calculate_incentive(body: IncentiveCalcIn,
                                 user: dict = Depends(require_perm("hr.incentive.calculate"))):
-    return ok_envelope(await hr_service.calculate_incentive(payload, user=user))
+    return ok_envelope(await hr_service.calculate_incentive(body.to_payload(), user=user))
 
 
 @router.post("/incentive-runs/{run_id}/approve")
@@ -326,9 +307,9 @@ async def list_foc(
 
 
 @router.post("/foc")
-async def create_foc(payload: dict = Body(...),
+async def create_foc(body: FocIn,
                       user: dict = Depends(require_perm("hr.foc.create"))):
-    return ok_envelope(await hr_service.create_foc(payload, user=user))
+    return ok_envelope(await hr_service.create_foc(body.to_payload(), user=user))
 
 
 # ============================================================
@@ -384,10 +365,10 @@ async def get_payroll(p_id: str,
 
 
 @router.post("/payroll")
-async def create_payroll(payload: dict = Body(...),
+async def create_payroll(body: PayrollCreateIn,
                           user: dict = Depends(require_any_perm("hr.payroll.manage", "hr.advance.approve"))):
-    enforce_outlet_scope(user, payload.get("outlet_id"))  # payroll semua toko (tanpa outlet) = tingkat Group
-    return ok_envelope(await hr_service.create_payroll(payload, user=user))
+    enforce_outlet_scope(user, body.outlet_id)  # payroll semua toko (tanpa outlet) = tingkat Group
+    return ok_envelope(await hr_service.create_payroll(body.to_payload(), user=user))
 
 
 @router.post("/payroll/{p_id}/approve")
@@ -405,10 +386,10 @@ async def post_payroll(p_id: str,
 
 
 @router.post("/payroll/{p_id}/cancel")
-async def cancel_payroll(p_id: str, payload: dict = Body(default={}),
+async def cancel_payroll(p_id: str, body: ReasonIn = Body(default=ReasonIn()),
                          user: dict = Depends(require_any_perm("hr.payroll.manage", "hr.payroll.approve", "hr.advance.approve"))):
     await _payroll(p_id, user)
-    return ok_envelope(await hr_service.cancel_payroll(p_id, payload.get("reason", ""), user=user))
+    return ok_envelope(await hr_service.cancel_payroll(p_id, body.reason or "", user=user))
 
 
 
@@ -436,10 +417,10 @@ async def get_salary_master(employee_id: str,
 
 @router.put("/salary-master/{employee_id}")
 async def set_salary_master(employee_id: str,
-                             payload: dict = Body(...),
+                             body: SalaryMasterIn,
                              user: dict = Depends(require_any_perm("hr.payroll.manage", "hr.advance.approve"))):
     await _employee(employee_id, user)
-    return ok_envelope(await hr_service.set_salary_master(employee_id, payload, user=user))
+    return ok_envelope(await hr_service.set_salary_master(employee_id, body.to_payload(), user=user))
 
 
 @router.post("/salary-master/import")
@@ -500,13 +481,13 @@ async def get_job_application(
 @router.patch("/job-applications/{app_id}")
 async def update_job_application(
     app_id: str,
-    payload: dict = Body(...),
+    body: JobApplicationUpdateIn,
     user: dict = Depends(require_perm("hr.advance.approve")),
 ):
     """Update job application status and notes (lingkup dicek sebelum validasi)."""
     from services import job_application_service
     return ok_envelope(await job_application_service.update_application(
-        user, app_id, status=payload.get("status"), notes=payload.get("notes"), reviewer=payload.get("reviewer")))
+        user, app_id, status=body.status, notes=body.notes, reviewer=body.reviewer))
 
 
 @router.get("/job-listings")
@@ -514,63 +495,47 @@ async def list_job_listings_hr(
     user: dict = Depends(require_any_perm("hr.advance.read", "hr.advance.approve", "*")),
 ):
     """List all job listings (HR view — includes inactive)."""
-    from core.db import get_db, serialize
-    db = get_db()
-    cursor = db.job_listings.find({}, {"_id": 0}).sort("created_at", -1)
-    jobs = await cursor.to_list(length=200)
-    return ok_envelope([serialize(j) for j in jobs])
+    from core.db import serialize
+    from services import job_listing_service
+    return ok_envelope([serialize(j) for j in await job_listing_service.list_all_listings(limit=200)])
 
 
 @router.post("/job-listings")
 async def create_job_listing(
-    payload: dict = Body(...),
+    body: JobListingIn,
     user: dict = Depends(require_perm("hr.advance.approve")),
 ):
     """Create a new job listing."""
     from core.exceptions import require_fields
-    require_fields(payload, "title")
-    from core.db import get_db
-    from datetime import datetime, timezone
-    import uuid
-    db = get_db()
-    now = datetime.now(timezone.utc)
+    from services import job_listing_service
+    require_fields(body.to_payload(), "title")
     job = {
-        "id": str(uuid.uuid4()),
-        "title": payload.get("title", "").strip(),
-        "department": payload.get("department", "").strip(),
-        "brand": payload.get("brand", "").strip(),
-        "location": payload.get("location", "").strip(),
-        "job_type": payload.get("job_type", "Full-time"),
-        "description": payload.get("description", "").strip(),
-        "requirements": payload.get("requirements", "").strip(),
-        "application_email": payload.get("application_email", "hr@fnbgroup.id"),
-        "is_active": payload.get("is_active", True),
-        "created_at": now,
-        "updated_at": now,
-        "created_by": user.get("id"),
+        "title": body.title,
+        "department": body.department or "",
+        "brand": body.brand or "",
+        "location": body.location or "",
+        "job_type": body.job_type if body.job_type is not None else "Full-time",
+        "description": body.description or "",
+        "requirements": body.requirements or "",
+        "application_email": body.application_email if body.application_email is not None else "hr@fnbgroup.id",
+        "is_active": body.is_active if body.is_active is not None else True,
     }
-    await db.job_listings.insert_one(job)
-    job.pop("_id", None)
-    return ok_envelope(job)
+    return ok_envelope(await job_listing_service.create_listing(job, user=user))
 
 
 @router.patch("/job-listings/{job_id}")
 async def update_job_listing(
     job_id: str,
-    payload: dict = Body(...),
+    body: JobListingIn,
     user: dict = Depends(require_perm("hr.advance.approve")),
 ):
-    """Update a job listing (e.g., toggle is_active)."""
-    from core.db import get_db, serialize
-    from datetime import datetime, timezone
-    db = get_db()
-    updates = {k: v for k, v in payload.items() if k not in {"id", "_id", "created_at", "created_by"}}
-    updates["updated_at"] = datetime.now(timezone.utc)
-    result = await db.job_listings.update_one({"id": job_id}, {"$set": updates})
-    if result.matched_count == 0:
-        from core.exceptions import NotFoundError
+    """Update a job listing (e.g., toggle is_active) — hanya field form lowongan (P3 / G9: dulu field apa pun)."""
+    from core.db import serialize
+    from core.exceptions import NotFoundError
+    from services import job_listing_service
+    job = await job_listing_service.update_listing(job_id, body.model_dump(exclude_unset=True))
+    if job is None:
         raise NotFoundError("Lowongan tidak ditemukan.")
-    job = await db.job_listings.find_one({"id": job_id}, {"_id": 0})
     return ok_envelope(serialize(job))
 
 
@@ -612,10 +577,10 @@ async def get_application(
 @router.patch("/applications/{application_id}")
 async def update_application(
     application_id: str,
-    payload: dict = Body(...),
+    body: ApplicationStatusIn,
     user: dict = Depends(require_perm("hr.write")),
 ):
     """Update application status and notes."""
     from services import job_application_service
     return ok_envelope(await job_application_service.update_application_status(
-        user, application_id, payload.get("status"), payload.get("notes")))
+        user, application_id, body.status, body.notes))

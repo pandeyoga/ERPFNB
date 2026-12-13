@@ -86,14 +86,12 @@
  ],
  "customers": [
   "routers/crm_analytics.py",
-  "routers/outlet.py",
   "services/reward_service.py"
  ],
  "daily_close_records": [
   "services/_exec_drilldown/outlet_drilldown.py"
  ],
  "daily_sales": [
-  "routers/outlet.py",
   "services/_anomaly/batch.py",
   "services/_anomaly/detectors.py",
   "services/_exec_drilldown/brand_drilldown.py",
@@ -186,8 +184,6 @@
  ],
  "loyalty_transactions": [
   "routers/crm_analytics.py",
-  "routers/loyalty.py",
-  "routers/outlet.py",
   "services/admin_loyalty_service.py"
  ],
  "market_list_prices": [
@@ -216,7 +212,6 @@
   "services/self_service.py"
  ],
  "petty_cash_transactions": [
-  "routers/outlet.py",
   "services/_exec_drilldown/outlet_drilldown.py",
   "services/ai_audit/auditor.py",
   "services/ai_domain/outlet_hr.py",
@@ -259,7 +254,6 @@
   "services/vendor_comparison_service.py"
  ],
  "purchase_requests": [
-  "routers/outlet.py",
   "services/_outlet_budget/actuals.py",
   "services/_period/checks.py",
   "services/ai_audit/auditor.py",
@@ -303,7 +297,6 @@
   "services/ai_finance/reconcile.py"
  ],
  "urgent_purchases": [
-  "routers/outlet.py",
   "services/_exec_drilldown/outlet_drilldown.py",
   "services/ai_domain/outlet_hr.py",
   "services/ai_finance/close.py"

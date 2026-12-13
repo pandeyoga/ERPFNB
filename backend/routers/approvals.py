@@ -1,12 +1,34 @@
 """/api/approvals router — cross-portal "My Approvals" queue + counts."""
 from typing import Optional
-from fastapi import APIRouter, Body, Depends, Query
+from fastapi import APIRouter, Depends, Query
+from pydantic import Field
 
 from core.exceptions import ok_envelope
 from core.security import current_user, get_user_permissions, load_scoped
+from models.money_in import BodyIn, Id, OptDate, Short, Text
 from services import approval_service
 
 router = APIRouter(prefix="/api/approvals", tags=["approvals"])
+
+
+# P3 / G9 (audit data 2026-12-12 L-39 / S-21): body bermodel — field asing → 422, teks/id dibatasi & bukan objek.
+# Kosakata (entity_type, action) tetap divalidasi di handler agar galat & kodenya sama dengan sebelumnya (400 + field).
+class QuickActionIn(BodyIn):
+    """POST /api/approvals/quick-action (MyApprovals, OwnerCockpit)."""
+    entity_type: Optional[Short] = None
+    entity_id: Optional[Id] = None
+    action: Optional[Short] = Field(None, description="approve | reject")
+    note: Optional[Text] = None
+    reason: Optional[Text] = None
+
+
+class DelegationIn(BodyIn):
+    """POST /api/approvals/delegations (ApprovalDelegations). Tanggal kosong = tidak dibatasi."""
+    delegate_id: Optional[Id] = None
+    entity_types: Optional[list[Short]] = Field(None, max_length=50, description="kosong = semua jenis dokumen")
+    reason: Optional[Text] = None
+    from_date: OptDate = None
+    to_date: OptDate = None
 
 
 # Logika antrean ada di services/_approval/queue.py (fungsi baca resmi, dipakai juga Beranda/Briefing/Digest/
@@ -91,16 +113,16 @@ _QUICK_ACTION_PERMS = {
 
 
 @router.post("/quick-action")
-async def quick_action(payload: dict = Body(...),
+async def quick_action(body: QuickActionIn,
                         user: dict = Depends(current_user)):
     """Phase 11F \u2014 unified one-click approve/reject for any approval entity.
 
     Body: { entity_type, entity_id, action: 'approve'|'reject', note?, reason? }
     """
     from core.exceptions import ValidationError
-    et = payload.get("entity_type")
-    eid = payload.get("entity_id")
-    action = payload.get("action")
+    et, eid, action = body.entity_type, body.entity_id, body.action
+    note = body.note
+    reason = body.reason if body.reason is not None else ""
     if et not in ENTITY_QUERY_PROFILES:
         raise ValidationError(f"entity_type tidak dikenal: {et}", field="entity_type")
     if not eid:
@@ -122,65 +144,66 @@ async def quick_action(payload: dict = Body(...),
     if et == "purchase_request":
         from services import procurement_service
         if action == "approve":
-            res = await procurement_service.approve_pr(eid, user=user, note=payload.get("note"))
+            res = await procurement_service.approve_pr(eid, user=user, note=note)
         else:
-            res = await procurement_service.reject_pr(eid, user=user, reason=payload.get("reason", ""))
+            res = await procurement_service.reject_pr(eid, user=user, reason=reason)
     elif et == "purchase_order":
         from services import procurement_service
         if action == "approve":
-            res = await procurement_service.approve_po(eid, user=user, note=payload.get("note"))
+            res = await procurement_service.approve_po(eid, user=user, note=note)
         else:
-            res = await procurement_service.reject_po(eid, user=user, reason=payload.get("reason", ""))
+            res = await procurement_service.reject_po(eid, user=user, reason=reason)
     elif et == "stock_adjustment":
         from services import inventory_service
         if action == "approve":
-            res = await inventory_service.approve_adjustment(eid, user=user, note=payload.get("note"))
+            res = await inventory_service.approve_adjustment(eid, user=user, note=note)
         else:
-            res = await inventory_service.reject_adjustment(eid, user=user, reason=payload.get("reason", ""))
+            res = await inventory_service.reject_adjustment(eid, user=user, reason=reason)
     elif et == "employee_advance":
         from services import hr_service
         if action == "approve":
-            res = await hr_service.approve_advance(eid, user=user, note=payload.get("note"))
+            res = await hr_service.approve_advance(eid, user=user, note=note)
         else:
-            res = await hr_service.reject_advance(eid, user=user, reason=payload.get("reason", ""))
+            res = await hr_service.reject_advance(eid, user=user, reason=reason)
     elif et == "payment_request":
         if action == "approve":
-            res = await approval_service.approve("payment_request", eid, user=user, note=payload.get("note"))
+            res = await approval_service.approve("payment_request", eid, user=user, note=note)
         else:
-            res = await approval_service.reject("payment_request", eid, user=user, reason=payload.get("reason", ""))
+            res = await approval_service.reject("payment_request", eid, user=user, reason=reason)
     elif et == "budget":
         from services import budget_service
         if action == "approve":
             res = await budget_service.approve_budget(eid, user_id=user["id"])
         else:
-            res = await budget_service.reject_budget(eid, payload.get("reason", "Ditolak"), user_id=user["id"])
+            res = await budget_service.reject_budget(eid, body.reason if body.reason is not None else "Ditolak",
+                                                     user_id=user["id"])
     elif et == "leave_request":
         if action == "approve":
-            res = await approval_service.approve("leave_request", eid, user=user, note=payload.get("note"))
+            res = await approval_service.approve("leave_request", eid, user=user, note=note)
         else:
-            res = await approval_service.reject("leave_request", eid, user=user, reason=payload.get("reason", ""))
+            res = await approval_service.reject("leave_request", eid, user=user, reason=reason)
     elif et in _SELF_SERVICE_TYPES:
         from services import self_service
         decide = self_service.decide_reimbursement if et == "reimbursement" else self_service.decide_overtime
         res = await decide(eid, user=user, approve=action == "approve",
-                           note=payload.get("note") if action == "approve" else payload.get("reason"))
+                           note=note if action == "approve" else body.reason)
     elif et in ("cash_voucher", "fund_transfer"):
         from services import cash_bank_service as cb
         if et == "cash_voucher":
-            res = await (cb.approve_voucher(eid, user=user, note=payload.get("note")) if action == "approve"
-                         else cb.reject_voucher(eid, user=user, reason=payload.get("reason")))
+            res = await (cb.approve_voucher(eid, user=user, note=note) if action == "approve"
+                         else cb.reject_voucher(eid, user=user, reason=body.reason))
         else:
-            res = await (cb.approve_transfer(eid, user=user, note=payload.get("note")) if action == "approve"
-                         else cb.reject_transfer(eid, user=user, reason=payload.get("reason")))
+            res = await (cb.approve_transfer(eid, user=user, note=note) if action == "approve"
+                         else cb.reject_transfer(eid, user=user, reason=body.reason))
     elif et == "credit_note":
         from services import credit_note_service as cns
-        res = await (cns.approve_note(eid, user=user, note=payload.get("note")) if action == "approve"
-                     else cns.reject_note(eid, user=user, reason=payload.get("reason")))
+        res = await (cns.approve_note(eid, user=user, note=note) if action == "approve"
+                     else cns.reject_note(eid, user=user, reason=body.reason))
     elif et in ("stock_transfer", "ar_invoice"):
         if action == "approve":
-            res = await approval_service.approve(et, eid, user=user, note=payload.get("note"))
+            res = await approval_service.approve(et, eid, user=user, note=note)
         else:
-            res = await approval_service.reject(et, eid, user=user, reason=payload.get("reason", ""))
+            res = await approval_service.reject(et, eid, user=user, reason=reason)
     else:
         raise ValidationError(f"Quick action belum support {et}", field="entity_type")
     return ok_envelope({"action": action, "entity_type": et, "entity_id": eid, "result": res})
@@ -205,10 +228,10 @@ async def list_my_delegations(
 
 @router.post("/delegations")
 async def create_delegation(
-    payload: dict = Body(...),
+    body: DelegationIn,
     user: dict = Depends(current_user),
 ):
-    doc = await approval_service.create_delegation(payload, user_id=user["id"])
+    doc = await approval_service.create_delegation(body.to_payload(), user_id=user["id"])
     return ok_envelope(doc)
 
 

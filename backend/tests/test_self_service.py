@@ -93,9 +93,10 @@ def test_self_service_in_approval_center(db):
         q = await approvals._build_queue_for_user(HR_USER, entity_types=["reimbursement", "overtime"])
         assert {(i["entity_type"], i["entity_id"]) for i in q} == {("reimbursement", rb["id"]), ("overtime", ot["id"])}
         assert not await approvals._build_queue_for_user(EMP_USER, entity_types=["reimbursement", "overtime"])
-        await approvals.quick_action({"entity_type": "reimbursement", "entity_id": rb["id"], "action": "approve"}, user=HR_USER)
-        await approvals.quick_action({"entity_type": "overtime", "entity_id": ot["id"], "action": "reject",
-                                      "reason": "Tidak ada perintah lembur"}, user=HR_USER)
+        qa = approvals.QuickActionIn   # P3 / G9: body bermodel
+        await approvals.quick_action(qa(entity_type="reimbursement", entity_id=rb["id"], action="approve"), user=HR_USER)
+        await approvals.quick_action(qa(entity_type="overtime", entity_id=ot["id"], action="reject",
+                                        reason="Tidak ada perintah lembur"), user=HR_USER)
         assert (await db.reimbursements.find_one({"id": rb["id"]}))["status"] == "approved"
         assert (await db.overtime_requests.find_one({"id": ot["id"]}))["status"] == "rejected"
     run(go())

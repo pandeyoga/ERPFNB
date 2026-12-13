@@ -430,24 +430,36 @@ async def list_petty_cash(
     return [serialize(d) for d in items], {"page": page, "per_page": per_page, "total": total}
 
 
+# Nominal bertanda transaksi kas kecil posted: isi ulang & penyesuaian masuk = +, lainnya (belanja, penyesuaian keluar) = −.
+# Satu rumus untuk saldo per toko (`petty_cash_balance`) dan ringkasan beranda toko (`petty_cash_balance_by_outlet`).
+_PC_SIGNED_AMOUNT = {"$cond": [
+    {"$or": [{"$eq": ["$type", "replenish"]},
+             {"$and": [{"$eq": ["$type", "adjustment"]}, {"$ne": ["$direction", "out"]}]}]},
+    "$amount",
+    {"$multiply": ["$amount", -1]},
+]}
+
+
 async def petty_cash_balance(outlet_id: str) -> float:
     db = get_db()
     cursor = db.petty_cash_transactions.aggregate([
         {"$match": {"outlet_id": outlet_id, "deleted_at": None, "status": "posted"}},
-        {"$group": {
-            "_id": None,
-            "total": {"$sum": {
-                "$cond": [
-                    {"$or": [{"$eq": ["$type", "replenish"]},
-                             {"$and": [{"$eq": ["$type", "adjustment"]}, {"$ne": ["$direction", "out"]}]}]},
-                    "$amount",
-                    {"$multiply": ["$amount", -1]},
-                ]
-            }},
-        }}
+        {"$group": {"_id": None, "total": {"$sum": _PC_SIGNED_AMOUNT}}},
     ])
     res = await cursor.to_list(1)
     return float(res[0]["total"]) if res else 0.0
+
+
+async def petty_cash_balance_by_outlet(scope_filter: dict) -> dict[str, float]:
+    """Saldo kas kecil per toko {outlet_id: saldo} untuk filter lingkup `scope_filter` ({} = semua toko).
+
+    P3 / G8: dulu agregat sendiri di `routers/outlet.py` (/outlet/home) dengan rumus yang berbeda — penyesuaian KELUAR
+    dihitung sebagai tambahan saldo, sehingga beranda toko tidak sama dengan halaman Kas Kecil. Kini satu rumus."""
+    cursor = get_db().petty_cash_transactions.aggregate([
+        {"$match": {**scope_filter, "deleted_at": None, "status": "posted"}},
+        {"$group": {"_id": "$outlet_id", "balance": {"$sum": _PC_SIGNED_AMOUNT}}},
+    ])
+    return {d["_id"]: float(d["balance"] or 0) for d in await cursor.to_list(50) if d.get("_id")}
 
 
 # ── Saldo kas kecil atomik (L-29 / A2-13 / R4-05, audit data 2026-12-12) ─────────────────────────────────────────
@@ -833,6 +845,51 @@ async def approve_urgent_purchase(id_: str, *, user: dict) -> dict:
 
 
 # =================== HOME / TASKS ===================
+
+_DS_STATUS_RANK = {"draft": 0, "pending_validation": 1, "validated": 2}   # status terburuk = yang terkecil
+
+
+def _sales_card(docs: list[dict], *, single: bool, with_count: bool) -> Optional[dict]:
+    """Kartu penjualan beranda: satu toko → dokumen itu; agregat → jumlah grand total + status terburuk."""
+    if not docs:
+        return None
+    if single:
+        ds = docs[0]
+        card = {"id": ds.get("id"), "outlet_id": ds.get("outlet_id"),
+                "grand_total": float(ds.get("grand_total") or 0), "status": ds.get("status") or "draft"}
+        if with_count:
+            card["transaction_count"] = int(ds.get("transaction_count") or ds.get("covers") or 0)
+        return card
+    statuses = [d.get("status") for d in docs if d.get("status")]
+    card = {"id": None, "outlet_id": None,  # agregat tidak punya satu id
+            "grand_total": sum(float(d.get("grand_total") or 0) for d in docs),
+            "status": min(statuses, key=lambda s: _DS_STATUS_RANK.get(s, 99)) if statuses else "draft"}
+    if with_count:
+        card["transaction_count"] = sum(int(d.get("transaction_count") or d.get("covers") or 0) for d in docs)
+    card.update({"is_aggregate": True, "outlet_count": len(docs)})
+    return card
+
+
+async def home_summary(scope_filter: dict, *, single: bool, today: str, yesterday: str) -> dict:
+    """Angka beranda Portal Outlet (`GET /api/outlet/home`) untuk lingkup `scope_filter` ({} = semua toko,
+    `{"outlet_id": x}` satu toko, `{"outlet_id": {"$in": [...]}}`) — lingkup ditentukan router dari akses pengguna.
+
+    P3 / G8 (audit data 2026-12-12, De3): dulu query langsung di `routers/outlet.py`; bentuk respons tidak berubah."""
+    db = get_db()
+    ds_today = await db.daily_sales.find({"sales_date": today, "deleted_at": None, **scope_filter}).to_list(50)
+    ds_yest = await db.daily_sales.find({"sales_date": yesterday, "deleted_at": None, **scope_filter}).to_list(50)
+    pending_pr = await db.purchase_requests.count_documents(
+        {"status": {"$in": ["draft", "submitted", "pending_approval"]}, "deleted_at": None, **scope_filter})
+    urgent = await db.urgent_purchases.count_documents(
+        {"status": {"$in": ["open", "submitted", "draft", "pending_approval"]}, "deleted_at": None, **scope_filter})
+    return {
+        "sales_today": _sales_card(ds_today, single=single, with_count=True),
+        "sales_yesterday": _sales_card(ds_yest, single=single, with_count=False),
+        "petty_cash_balance": await petty_cash_balance_by_outlet(scope_filter),
+        "pending_pr_count": pending_pr,
+        "open_urgent_purchase_count": urgent,
+    }
+
 
 async def home_tasks(*, user: dict) -> dict:
     """Return today's tasks for outlet user."""

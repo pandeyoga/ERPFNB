@@ -5,7 +5,6 @@ Sprint D fix: /outlet/home dashboard.
 """
 from datetime import datetime, timezone, timedelta
 from typing import Optional
-import uuid
 
 from fastapi import APIRouter, Depends, Query, HTTPException
 from pydantic import BaseModel
@@ -13,6 +12,8 @@ from pydantic import BaseModel
 from core.db import get_db
 from core.exceptions import ok_envelope
 from core.security import current_user, require_any_perm, require_perm
+from models.money_in import BodyIn, Id, Short
+from services import voucher_service
 from services.voucher_service import validate_voucher, get_voucher_rules
 
 router = APIRouter(prefix="/api/outlet", tags=["outlet"])
@@ -31,20 +32,18 @@ def _fmt_dt(val) -> Optional[str]:
         return None
 
 
-def _parse_dt(val) -> Optional[datetime]:
-    """Safely parse datetime from stored MongoDB value (datetime obj or ISO str)."""
-    if val is None:
-        return None
-    if isinstance(val, datetime):
-        return val if val.tzinfo else val.replace(tzinfo=timezone.utc)
-    try:
-        s = str(val).replace("Z", "+00:00")
-        return datetime.fromisoformat(s)
-    except Exception:
-        return None
+_parse_dt = voucher_service.parse_dt  # satu pembaca tanggal tersimpan (voucher_service)
 
 
 # ── Schemas ─────────────────────────────────────────────────
+class VoucherValidateIn(BodyIn):
+    """POST /api/outlet/vouchers/validate (DailySalesFormPkg) — P3 / G9: dulu `dict` mentah."""
+    code: Optional[Short] = None
+    outlet_id: Optional[Id] = None
+    sales_date: Optional[Short] = None
+    customer_phone: Optional[Short] = None
+
+
 class ClaimVoucherRequest(BaseModel):
     code: str
     customer_phone: Optional[str] = None
@@ -57,7 +56,6 @@ class ClaimVoucherRequest(BaseModel):
 async def outlet_home_summary(
     outlet_id: Optional[str] = Query(None, description="Filter to single outlet; empty=aggregate over user's scope"),
     user: dict = Depends(current_user),
-    db=Depends(get_db),
 ):
     """Dashboard summary for Outlet Portal home screen.
 
@@ -101,94 +99,9 @@ async def outlet_home_summary(
             scope_filter = {"outlet_id": {"$in": brand_scope}}
             scope_outlet_ids = brand_scope
 
-    # ── Sales today ─────────────────────────────────────────
-    # Fetch the most-recent daily_sales doc for today within scope (one per outlet
-    # in restricted case; for single-outlet scope we get the unique doc).
-    ds_today_filter = {"sales_date": today_str, "deleted_at": None, **scope_filter}
-    ds_today_docs = await db["daily_sales"].find(ds_today_filter).to_list(50)
-    if requested and ds_today_docs:
-        ds = ds_today_docs[0]
-        sales_today = {
-            "id": ds.get("id"),
-            "outlet_id": ds.get("outlet_id"),
-            "grand_total": float(ds.get("grand_total") or 0),
-            "status": ds.get("status") or "draft",
-            "transaction_count": int(ds.get("transaction_count") or ds.get("covers") or 0),
-        }
-    elif ds_today_docs:
-        # Aggregate view: sum across docs and pick worst status
-        grand_total = sum(float(d.get("grand_total") or 0) for d in ds_today_docs)
-        statuses = [d.get("status") for d in ds_today_docs if d.get("status")]
-        # Worst-status precedence (draft > pending_validation > validated)
-        status_rank = {"draft": 0, "pending_validation": 1, "validated": 2}
-        agg_status = min(statuses, key=lambda s: status_rank.get(s, 99)) if statuses else "draft"
-        trx_count = sum(int(d.get("transaction_count") or d.get("covers") or 0) for d in ds_today_docs)
-        sales_today = {
-            "id": None,  # aggregate has no single id
-            "outlet_id": None,
-            "grand_total": grand_total,
-            "status": agg_status,
-            "transaction_count": trx_count,
-            "is_aggregate": True,
-            "outlet_count": len(ds_today_docs),
-        }
-    else:
-        sales_today = None
-
-    # ── Sales yesterday ─────────────────────────────────────
-    ds_yest_filter = {"sales_date": yesterday_str, "deleted_at": None, **scope_filter}
-    ds_yest_docs = await db["daily_sales"].find(ds_yest_filter).to_list(50)
-    if requested and ds_yest_docs:
-        ds = ds_yest_docs[0]
-        sales_yesterday = {
-            "id": ds.get("id"),
-            "outlet_id": ds.get("outlet_id"),
-            "grand_total": float(ds.get("grand_total") or 0),
-            "status": ds.get("status") or "draft",
-        }
-    elif ds_yest_docs:
-        grand_total = sum(float(d.get("grand_total") or 0) for d in ds_yest_docs)
-        statuses = [d.get("status") for d in ds_yest_docs if d.get("status")]
-        status_rank = {"draft": 0, "pending_validation": 1, "validated": 2}
-        agg_status = min(statuses, key=lambda s: status_rank.get(s, 99)) if statuses else "draft"
-        sales_yesterday = {
-            "id": None,
-            "outlet_id": None,
-            "grand_total": grand_total,
-            "status": agg_status,
-            "is_aggregate": True,
-            "outlet_count": len(ds_yest_docs),
-        }
-    else:
-        sales_yesterday = None
-
-    # ── Petty cash balance per outlet (always grouped) ──────
-    # Use the SAME collection + signed logic as services.outlet_service.petty_cash_balance
-    pc_match = {**scope_filter, "deleted_at": None, "status": "posted"} if scope_filter else {"deleted_at": None, "status": "posted"}
-    pc_docs = await db["petty_cash_transactions"].aggregate([
-        {"$match": pc_match},
-        {"$group": {
-            "_id": "$outlet_id",
-            "balance": {"$sum": {
-                "$cond": [
-                    {"$in": ["$type", ["replenish", "adjustment"]]},
-                    "$amount",
-                    {"$multiply": ["$amount", -1]},
-                ]
-            }},
-        }},
-    ]).to_list(50)
-    pc_balances = {doc["_id"]: float(doc["balance"] or 0) for doc in pc_docs if doc.get("_id")}
-
-    # ── Pending PR count ────────────────────────────────────
-    pr_match = {"status": {"$in": ["draft", "submitted", "pending_approval"]}, "deleted_at": None}
-    pr_match.update(scope_filter)
-    pending_pr = await db["purchase_requests"].count_documents(pr_match)
-
-    # ── Urgent purchase open count ──────────────────────────
-    up_match = {"status": {"$in": ["open", "submitted", "draft", "pending_approval"]}, "deleted_at": None}
-    up_match.update(scope_filter)
-    urgent_count = await db["urgent_purchases"].count_documents(up_match)
+    from services import outlet_service
+    figures = await outlet_service.home_summary(scope_filter, single=bool(requested), today=today_str,
+                                                yesterday=yesterday_str)
 
     return ok_envelope({
         "today": today_str,
@@ -199,15 +112,11 @@ async def outlet_home_summary(
             "user_outlet_ids": user_outlet_ids,    # raw user assignment
             "is_aggregate": not requested,
         },
-        "sales_today": sales_today,
-        "sales_yesterday": sales_yesterday,
-        "petty_cash_balance": pc_balances,
-        "pending_pr_count": pending_pr,
-        "open_urgent_purchase_count": urgent_count,
+        **figures,
         # Backward-compat keys (older clients)
         "outlet_ids": user_outlet_ids,
-        "pending_approvals": pending_pr,
-        "urgent_purchases": urgent_count,
+        "pending_approvals": figures["pending_pr_count"],
+        "urgent_purchases": figures["open_urgent_purchase_count"],
     })
 
 
@@ -221,8 +130,7 @@ async def loyalty_customer_lookup(
     db=Depends(get_db),
 ):
     """Look up loyalty customers by phone or name (SEC-02: loyalty permission required)."""
-    import re
-    from services.customer_service import _normalize_phone, _phone_variants
+    from services.customer_service import search_customer_docs
 
     results = []
     search_term = (phone or query or "").strip()
@@ -230,21 +138,7 @@ async def loyalty_customer_lookup(
         return ok_envelope([])
 
     try:
-        normalized = _normalize_phone(search_term)
-        phone_vars = _phone_variants(normalized)
-        name_regex = {"$regex": re.escape(search_term), "$options": "i"}
-
-        cursor = db.customers.find(
-            {
-                "$or": [
-                    {"phone": {"$in": phone_vars}},
-                    {"phone": {"$regex": f"^{re.escape(normalized)}", "$options": "i"}},
-                    {"full_name": name_regex},
-                ]
-            }
-        ).limit(limit)
-
-        docs = await cursor.to_list(limit)
+        docs = await search_customer_docs(db, search_term, limit=limit)
         for d in docs:
             results.append({
                 "id": d.get("id") or str(d.get("_id", "")),
@@ -266,20 +160,15 @@ async def loyalty_customer_lookup(
 # ── Voucher Validation (Daily Sales) ───────────────────────────────
 @router.post("/vouchers/validate")
 async def validate_voucher_endpoint(
-    payload: dict,
+    body: VoucherValidateIn,
     user: dict = Depends(require_perm("outlet.daily_sales.create", "loyalty.redemption.create", "loyalty.read")),
 ):
     """Validasi voucher untuk Daily Sales."""
-    code = payload.get("code", "")
-    outlet_id = payload.get("outlet_id")
-    sales_date = payload.get("sales_date")
-    customer_phone = payload.get("customer_phone")
-
     result = await validate_voucher(
-        code,
-        outlet_id=outlet_id,
-        sales_date=sales_date,
-        customer_phone=customer_phone,
+        body.code or "",
+        outlet_id=body.outlet_id,
+        sales_date=body.sales_date,
+        customer_phone=body.customer_phone,
     )
     return ok_envelope(result)
 
@@ -298,29 +187,14 @@ async def get_voucher_rules_endpoint(
 async def list_customer_vouchers(
     customer_id: str,
     user: dict = Depends(require_perm("loyalty.redemption.create", "loyalty.read")),  # SEC-02
-    db=Depends(get_db),
 ):
     """List pending (active) voucher redemptions for a specific customer.
 
     Returns only vouchers that are pending + not yet expired.
     Used by Voucher Redemption Station to show a customer's available rewards.
     """
-    now = datetime.now(timezone.utc)
-
-    # Auto-expire overdue vouchers first
-    await db.redemptions.update_many(
-        {
-            "customer_id": customer_id,
-            "status": "pending",
-            "expires_at": {"$lt": now},
-        },
-        {"$set": {"status": "expired", "updated_at": now}},
-    )
-
-    cursor = db.redemptions.find(
-        {"customer_id": customer_id, "status": "pending"}
-    ).sort("created_at", -1)
-    docs = await cursor.to_list(50)
+    # Auto-expire overdue vouchers first (atomik per dokumen, di voucher_service)
+    docs = await voucher_service.pending_customer_vouchers(customer_id, now=datetime.now(timezone.utc))
 
     results = []
     for d in docs:
@@ -356,12 +230,13 @@ async def verify_voucher_endpoint(
     result = await validate_voucher(code_clean)
 
     # Enrich with customer info if valid or found
-    redemption = await db.redemptions.find_one({"voucher_code": code_clean})
+    redemption = await voucher_service.redemption_by_code(code_clean)
     customer_info = None
     if redemption:
         cid = redemption.get("customer_id")
         if cid:
-            c = await db.customers.find_one({"id": cid})
+            from services.customer_service import customer_docs_by_ids
+            c = (await customer_docs_by_ids(db, [cid])).get(cid)
             if c:
                 customer_info = {
                     "id": c.get("id"),
@@ -384,7 +259,6 @@ async def verify_voucher_endpoint(
 async def claim_voucher_at_outlet(
     payload: ClaimVoucherRequest,
     user: dict = Depends(require_perm("loyalty.redemption.create", "loyalty.transaction.create")),
-    db=Depends(get_db),
 ):
     """Claim a loyalty voucher at the outlet — Sprint CRM-B.
 
@@ -399,72 +273,8 @@ async def claim_voucher_at_outlet(
     outlet_id = payload.outlet_id or ((user.get("outlet_ids") or [None])[0])
     from core.security import enforce_outlet_scope
     enforce_outlet_scope(user, outlet_id)
-    staff_id = user.get("id")
-    now = datetime.now(timezone.utc)
-
-    redemption = await db.redemptions.find_one({"voucher_code": code_clean})
-    if not redemption:
-        return ok_envelope({"success": False, "message": f"Voucher '{code_clean}' tidak ditemukan"})
-
-    # Check expiry (auto-expire)
-    expires = _parse_dt(redemption.get("expires_at"))
-    if expires and now > expires:
-        # P1-7 (audit data 2026-12-12, G1): hanya voucher yang masih `pending` yang ditandai kedaluwarsa — dulu tanpa syarat
-        # status, sehingga voucher yang sudah diklaim kasir (atau sedang diklaim bersamaan) ikut tertimpa `expired`.
-        await db.redemptions.update_one(
-            {"id": redemption["id"], "status": "pending"},
-            {"$set": {"status": "expired", "updated_at": now}},
-        )
-        if redemption.get("status") == "claimed":
-            return ok_envelope({"success": False, "message": "Voucher sudah diklaim sebelumnya",
-                                "status": "already_claimed", "reference_id": redemption.get("claimed_reference_id", "")})
-        return ok_envelope({"success": False, "message": "Voucher sudah kadaluarsa", "status": "expired"})
-
-    current_status = redemption.get("status")
-
-    # Idempotency: already claimed by same code
-    if current_status == "claimed":
-        ref = redemption.get("claimed_reference_id", "")
-        return ok_envelope({
-            "success": False,
-            "message": "Voucher sudah diklaim sebelumnya",
-            "status": "already_claimed",
-            "reference_id": ref,
-        })
-
-    if current_status == "expired":
-        return ok_envelope({"success": False, "message": "Voucher sudah kadaluarsa", "status": "expired"})
-
-    if current_status != "pending":
-        return ok_envelope({"success": False, "message": f"Status voucher tidak valid: {current_status}"})
-
-    reference_id = str(uuid.uuid4())
-    res = await db.redemptions.update_one(
-        {"id": redemption["id"], "status": "pending"},  # SEC-02: atomic claim (no double claim)
-        {
-            "$set": {
-                "status": "claimed",
-                "claimed_at": now,
-                "claimed_by_user_id": staff_id,
-                "claimed_outlet_id": outlet_id,
-                "claimed_reference_type": "outlet_redeem",
-                "claimed_reference_id": reference_id,
-                "staff_note": payload.staff_note or "",
-                "updated_at": now,
-            }
-        },
-    )
-
-    if res.modified_count == 0:
-        return ok_envelope({"success": False, "message": "Voucher sudah diklaim sebelumnya", "status": "already_claimed"})
-    return ok_envelope({
-        "success": True,
-        "message": "Voucher berhasil diklaim!",
-        "reference_id": reference_id,
-        "reward_name": redemption.get("reward_name"),
-        "voucher_code": code_clean,
-        "claimed_at": _fmt_dt(now),
-    })
+    return ok_envelope(await voucher_service.claim_at_outlet(
+        code_clean, outlet_id=outlet_id, staff_id=user.get("id"), staff_note=payload.staff_note))
 
 
 @router.get("/vouchers/today")
@@ -478,33 +288,17 @@ async def today_claimed_vouchers(
     SEC-02: scoped to the user's outlet_ids (unrestricted only for '*' scope).
     """
     from core.security import scoped_outlet_ids
-    scope = scoped_outlet_ids(user)
-    outlet_id = {"$in": scope} if scope is not None else None
     from core.clock import TZ, today_local
+    from services.customer_service import customer_docs_by_ids
     # business day starts at 00:00 Asia/Jakarta (POS-24), expressed in UTC for the stored timestamps
     today_start = datetime.combine(today_local(), datetime.min.time()).replace(tzinfo=TZ).astimezone(timezone.utc)
-
-    query = {
-        "status": "claimed",
-        "claimed_reference_type": {"$in": ["outlet_redeem", "daily_sales"]},
-        "$or": [{"claimed_at": {"$gte": today_start}}, {"claimed_at": {"$gte": today_start.isoformat()}}],
-    }
-    if outlet_id:
-        query["claimed_outlet_id"] = outlet_id
-
-    cursor = db.redemptions.find(query).sort("claimed_at", -1).limit(limit)
-    docs = await cursor.to_list(limit)
+    docs = await voucher_service.claimed_since(today_start, outlet_ids=scoped_outlet_ids(user), limit=limit)
 
     # Enrich with customer info
-    cids = list({d.get("customer_id") for d in docs if d.get("customer_id")})
-    customer_map = {}
-    if cids:
-        async for c in db.customers.find({"id": {"$in": cids}}, {"id": 1, "full_name": 1, "phone": 1, "loyalty_tier": 1}):
-            customer_map[c["id"]] = {
-                "full_name": c.get("full_name"),
-                "phone": c.get("phone"),
-                "loyalty_tier": c.get("loyalty_tier"),
-            }
+    customers = await customer_docs_by_ids(db, [d.get("customer_id") for d in docs],
+                                           {"id": 1, "full_name": 1, "phone": 1, "loyalty_tier": 1})
+    customer_map = {cid: {"full_name": c.get("full_name"), "phone": c.get("phone"),
+                          "loyalty_tier": c.get("loyalty_tier")} for cid, c in customers.items()}
 
     results = []
     for d in docs:
@@ -591,8 +385,8 @@ async def cashier_add_loyalty_points(
         raise HTTPException(status_code=400, detail="outlet_id wajib diisi (akses lebih dari satu outlet)")
     enforce_outlet_scope(user, outlet_id)
     ref_key = f"{outlet_id}:{order_ref}"
-    if await db.loyalty_transactions.find_one({"reference_type": "cashier_entry",
-                                               "reference_id": {"$in": [ref_key, order_ref]}}):
+    from services.loyalty_service import has_transaction_for_refs
+    if await has_transaction_for_refs(db, "cashier_entry", [ref_key, order_ref]):
         raise HTTPException(status_code=409, detail=f"Poin untuk struk {order_ref} sudah pernah diberikan")
 
     # 1. Lookup or create customer (new member requires recorded consent — KP-23)

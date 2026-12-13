@@ -30,6 +30,7 @@ from services.customer_service import (
     update_customer,
 )
 from services.loyalty_service import (
+    customer_transaction_docs,
     get_customer_transactions,
     create_transaction,
 )
@@ -308,10 +309,7 @@ async def get_customer_stats(
             pass
 
     # Recent 5 transactions
-    txn_cursor = db.loyalty_transactions.find(
-        {"customer_id": customer.id}
-    ).sort("created_at", -1).limit(5)
-    raw_txns = await txn_cursor.to_list(5)
+    raw_txns = await customer_transaction_docs(db, customer.id, limit=5)
     recent_txns = []
     for t in raw_txns:
         recent_txns.append({
