@@ -287,3 +287,158 @@ def test_golden_pembaca_f4_sama_dengan_sebelum_konversi(db):
     exp = _expected()
     for key in sorted(set(exp) | set(fp)):
         assert fp.get(key) == exp.get(key), key
+
+
+_F4_COLLS = ("inventory_movements", "inventory_cost_balances", "goods_receipts", "purchase_orders", "transfers",
+             "adjustments", "opname_sessions")
+
+
+def _strip_sen(d):
+    if isinstance(d, dict):
+        return {k: _strip_sen(v) for k, v in d.items() if not (str(k).endswith("_sen") or k == "_money_v")}
+    if isinstance(d, list):
+        return [_strip_sen(x) for x in d]
+    return d
+
+
+def test_migrasi_dokumen_lama_tanpa_sen_pembaca_sama(db):
+    """Dokumen lama (hanya rupiah, tanpa `_sen`/tanda versi) → migrasi boot (`inventory_ledger` lalu `money_sen.*`)
+    → semua pembaca sama persis dengan sebelum dilucuti; cermin `money_mirror` bersih untuk koleksi F4."""
+    from services._inventory.valuation import migrate_inventory_ledger
+    from services._money.migrate import migrate_all, mirror_report
+
+    async def go():
+        ids = await _build(db)
+        before = await _fingerprint(db, ids)
+        for coll in _F4_COLLS:
+            async for d in db[coll].find({}):
+                await db[coll].replace_one({"_id": d["_id"]}, _strip_sen(d))
+        assert not await db.inventory_movements.find_one({"total_cost_sen": {"$exists": True}})
+        await migrate_inventory_ledger()          # urutan server.lifespan: ledger persediaan dulu, lalu money_sen.*
+        await migrate_all()
+        rep = await mirror_report()
+        assert {c: rep[c] for c in _F4_COLLS} == {c: {} for c in _F4_COLLS}
+        return before, await _fingerprint(db, ids)
+    before, after = run(go())
+    for key in sorted(set(before) | set(after)):
+        assert after.get(key) == before.get(key), key
+
+
+def test_stok_habis_nilai_nol_dan_keluar_prorata(db):
+    """Nilai keluar = prorate(value_sen, qty keluar, qty) — sisa sen tidak hilang; stok habis → nilai 0 persis."""
+    from services._inventory import movement_types as MT
+    from services._inventory.valuation import record_movements
+
+    async def go():
+        base = {"outlet_id": "o1", "item_id": "beras", "movement_date": _d(), "ref_type": "test"}
+        await record_movements([{**base, "movement_type": MT.OPENING, "qty": 3, "total_cost": 100, "ref_id": "a"}])
+        m1 = (await record_movements([{**base, "movement_type": MT.ISSUE, "qty": -1, "ref_id": "b"}]))[0]
+        bal = await db.inventory_cost_balances.find_one({"outlet_id": "o1", "item_id": "beras"})
+        assert (m1["total_cost_sen"], bal["value_sen"]) == (-3333, 6667)
+        m2 = (await record_movements([{**base, "movement_type": MT.ISSUE, "qty": -2, "ref_id": "c"}]))[0]
+        bal = await db.inventory_cost_balances.find_one({"outlet_id": "o1", "item_id": "beras"})
+        assert m2["total_cost_sen"] == -6667 and bal["value_sen"] == 0 and bal["value"] == 0.0 and bal["qty"] == 0
+    run(go())
+
+
+def test_gr_total_ppn_dan_jurnal_persediaan_sama_mutasi(db):
+    """GR: grand_total = subtotal + PPN persis (PPN tingkat dokumen dibagi ke baris), debit persediaan jurnal = Σ nilai
+    mutasi terima — dulu GR 317.843,60 ≠ 286.345,58 + 31.498,01 dan 1 sen terserap ke debit persediaan."""
+    from services import gl_mapping, procurement_service as ps
+
+    async def go():
+        gr = await ps.post_gr({"vendor_id": "v1", "outlet_id": "o1", "invoice_no": "INV-T1", "tax_rate": 0.11, "lines": [
+            {"item_id": "beras", "qty_received": 10, "unit": "kg", "unit_cost": 13_400, "discount": 1_234.56},
+            {"item_id": "minyak", "qty_received": 7, "unit": "l", "unit_cost": 21_999.99}]}, user=A)
+        doc = await db.goods_receipts.find_one({"id": gr["id"]})
+        assert doc["grand_total_sen"] == doc["subtotal_sen"] + doc["tax_total_sen"]
+        assert sum(ln["tax_amount_sen"] for ln in doc["lines"]) == doc["tax_total_sen"]
+        movs = await db.inventory_movements.find({"ref_id": gr["id"]}).to_list(None)
+        je = await db.journal_entries.find_one({"source_type": "goods_receipt", "source_id": gr["id"]})
+        inv = await gl_mapping.resolve("inventory", scope_outlet_id="o1")
+        assert sum(ln["dr_sen"] for ln in je["lines"] if ln["coa_id"] == inv) == \
+            sum(m["total_cost_sen"] for m in movs) == doc["subtotal_sen"]
+    run(go())
+
+
+def test_kontrol_persediaan_tanpa_toleransi(db):
+    """Kontrol GL persediaan vs Σ nilai mutasi: selisih 1 sen = gagal (dulu lolos sampai Rp 1.000)."""
+    from services import data_invariants, gl_mapping, procurement_service as ps
+    from services._journal._common import _post_journal
+
+    async def go():
+        await ps.post_gr({"vendor_id": "v1", "outlet_id": "o1", "invoice_no": "INV-T2", "lines": [
+            {"item_id": "beras", "qty_received": 3.3, "unit": "kg", "unit_cost": 14_100.07}]}, user=A)
+        ok = await data_invariants._check_inventory()
+        assert ok["status"] == "ok" and ok["values"]["diff"] == 0
+        inv = await gl_mapping.resolve("inventory", scope_outlet_id="o1")
+        other = await gl_mapping.resolve_or("inventory_variance", "cogs")
+        await _post_journal(entry_date=_d(), description="uji 1 sen", source_type="test", source_id="sen-1",
+                            lines=[{"coa_id": inv, "dr_sen": 1, "cr_sen": 0}, {"coa_id": other, "dr_sen": 0, "cr_sen": 1}])
+        bad = await data_invariants._check_inventory()
+        assert bad["status"] == "fail" and bad["values"]["diff"] == 0.01
+    run(go())
+
+
+def test_c_po_dari_penawaran_vendor_non_pkp_tanpa_ppn(db):
+    """F4-C: PO dari penawaran RFQ vendor non-PKP tanpa PPN (dulu selalu tarif PPN berlaku → PPN masukan fiktif);
+    vendor PKP / status belum diisi → PPN tetap."""
+    from services import rfq_service as rs
+
+    async def go():
+        await db.vendors.update_one({"id": "v2"}, {"$set": {"pkp": "non_pkp"}})
+        out = {}
+        for vid in ("v1", "v2"):
+            rfq = await rs.create_rfq({"outlet_id": "o1", "vendor_ids": ["v1", "v2"],
+                                       "items": [{"item_id": "beras", "item_name": "Beras", "qty": 10, "uom": "kg"}]}, A)
+            for v in ("v1", "v2"):
+                await rs.upsert_quote(rfq["id"], v, {"lines": [{"item_id": "beras", "unit_price": 13_000}]})
+            out[vid] = (await rs.accept_quote(rfq["id"], vid, A))["po"]
+        assert out["v2"]["tax_total"] == 0 and out["v2"]["grand_total"] == 130_000
+        assert [ln["tax_rate"] for ln in out["v2"]["lines"]] == [0]
+        assert out["v1"]["tax_total"] > 0
+    run(go())
+    # isian form (`pkp`) diutamakan atas `is_pkp` lama; kosong/tidak ada = belum diketahui → PPN tetap
+    assert [rs.vendor_non_pkp(v) for v in ({"is_pkp": False}, {"pkp": "Non-PKP"}, {"pkp": "pkp", "is_pkp": False},
+                                           {"is_pkp": True}, {}, None, {"pkp": ""})] == \
+        [True, True, False, False, False, False, False]
+
+
+def test_b_opname_per_batch_selisih_ke_batch_itu_vs_qty_saat_submit(db):
+    """F4-B (ADR-0013): selisih per batch dibukukan ke batch yang dihitung, terhadap qty sisa batch SAAT submit (mutasi
+    selama hitung sudah di stok); +/− pada item yang sama → dua mutasi & dua arah jurnal; validasi batch."""
+    from core.exceptions import ValidationError
+    from services import inventory_service as inv, procurement_service as ps
+    from services._inventory import movement_types as MT
+    from services._inventory.valuation import record_movements
+
+    async def go():
+        for bno, days in (("A", 10), ("B", 90)):
+            await ps.post_gr({"vendor_id": "v1", "outlet_id": "o1", "invoice_no": "INV-B" + bno, "lines": [
+                {"item_id": "susu", "qty_received": 10, "unit": "l", "unit_cost": 18_000, "batch_no": bno,
+                 "expiry_date": _d(days)}]}, user=A)
+        await record_movements([{"outlet_id": "o1", "item_id": "beras", "movement_type": MT.OPENING, "qty": 5,
+                                 "total_cost": 60_000, "movement_date": _d(), "ref_type": "test", "ref_id": "o"}])
+        s = await inv.start_opname({"outlet_id": "o1"}, user=A)
+        rows = {b["batch_no"]: b for b in next(ln for ln in s["lines"] if ln["item_id"] == "susu")["batches"]}
+        assert {k: r["system_qty"] for k, r in rows.items()} == {"A": 10, "B": 10}
+        with pytest.raises(ValidationError):      # item tidak terlacak tidak punya batch
+            await inv.update_opname_lines(s["id"], [{"item_id": "beras", "batch_no": "X", "counted_qty": 1}], user=A)
+        with pytest.raises(ValidationError):      # batch baru item track_expiry wajib bertanggal
+            await inv.update_opname_lines(s["id"], [{"item_id": "susu", "batch_no": "C", "counted_qty": 1}], user=A)
+        await inv.update_opname_lines(s["id"], [
+            {"item_id": "susu", "batch_id": rows["A"]["batch_id"], "counted_qty": 12},
+            {"item_id": "susu", "batch_id": rows["B"]["batch_id"], "counted_qty": 7}], user=A)
+        # selama hitung: 2 l keluar dari batch B (menunjuk batch) → qty sistem B saat submit 8, selisih B = −1
+        await record_movements([{"outlet_id": "o1", "item_id": "susu", "movement_type": MT.ISSUE, "qty": -2,
+                                 "batch_id": rows["B"]["batch_id"], "movement_date": _d(), "ref_type": "test",
+                                 "ref_id": "pakai"}])
+        done = await inv.submit_opname(s["id"], user=A)
+        got = {b["batch_no"]: b["qty_remaining"] async for b in db.inventory_batches.find({"item_id": "susu"})}
+        assert got == {"A": 12, "B": 7}
+        movs = await db.inventory_movements.find({"ref_id": s["id"]}).to_list(None)
+        assert sorted((m["batches"][0]["batch_no"], m["qty"]) for m in movs) == [("A", 2), ("B", -1)]
+        assert (done["variance_gain_value"], done["variance_loss_value"]) == (36_000, 18_000)
+        ln = next(x for x in done["lines"] if x["item_id"] == "susu")
+        assert ln["variance"] == 1 and ln["variance_value"] == 18_000
+    run(go())

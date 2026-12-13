@@ -51,6 +51,10 @@ const SCHEMA = {
       { key: "code", label: "Kode", required: true },
       { key: "name", label: "Nama Vendor", required: true },
       { key: "npwp", label: "NPWP" },
+      // PO dari penawaran RFQ vendor Non-PKP tanpa PPN (rfq_service.vendor_non_pkp); kosong = belum diketahui
+      { key: "pkp", label: "Status PKP", type: "select", options: [
+        { v: "pkp", l: "PKP" }, { v: "non_pkp", l: "Non-PKP" },
+      ] },
       { key: "address", label: "Alamat", type: "textarea" },
       { key: "phone", label: "Telepon" },
       { key: "email", label: "Email", type: "email" },

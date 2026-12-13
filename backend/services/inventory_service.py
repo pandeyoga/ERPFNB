@@ -700,16 +700,18 @@ async def start_opname(payload: dict, *, user: dict) -> dict:
     period = payload.get("period") or today[:7]
     # Snapshot system stock for this outlet
     rows, _ = await stock_balance(outlet_id=outlet_id, per_page=10 ** 7)
+    rows = [r for r in rows if r["item_id"]]
+    # ADR-0013 (F4-B): item terlacak dihitung per batch — snapshot qty sisa tiap batch toko ini
+    snap = await inv_batches.opname_snapshot(outlet_id, [r["item_id"] for r in rows])
     lines = []
     for r in rows:
-        if not r["item_id"]:
-            continue
         lines.append({
             "item_id": r["item_id"], "item_name": r.get("item_name"),
             "system_qty": r["qty"], "counted_qty": None,
             "variance": 0, "unit": r.get("unit"),
             "unit_cost": r.get("avg_cost") or 0,
             **dual("variance_value", 0), "notes": None, "counted_at": None,
+            **({"batches": snap[r["item_id"]]} if r["item_id"] in snap else {}),
         })
     doc_no = await next_doc_no("OPN")
     doc = {
@@ -748,7 +750,52 @@ def _counted(upd: dict) -> Optional[float]:
     return q
 
 
+def _batch_row(cur: dict, upd: dict, item: Optional[dict]) -> dict:
+    """Baris batch sesi opname yang ditunjuk `upd` (`batch_id`, atau nomor batch + kedaluwarsa). Batch yang baru
+    ditemukan saat hitung (belum ada di snapshot) ditambahkan dengan qty sistem 0 — wajib nomor/tanggal sesuai flag
+    pelacakan item (seperti GR)."""
+    if not inv_batches.is_tracked(item):
+        raise ValidationError(f"Item {cur.get('item_name') or cur['item_id']} tidak dilacak per batch — "
+                              "hitung per item (tanpa batch)", field="batch_id")
+    rows = cur.setdefault("batches", [])
+    bid = inv_batches.norm_batch_id(upd.get("batch_id"))
+    bno, exp = inv_batches.norm_batch_no(upd.get("batch_no")), inv_batches.norm_expiry(upd.get("expiry_date"))
+    if bid:
+        hit = next((b for b in rows if b.get("batch_id") == bid), None)
+        if not hit:
+            raise ValidationError("Batch tidak ada di sesi opname ini", field="batch_id")
+        return hit
+    key = inv_batches.batch_key(bno, exp)
+    hit = next((b for b in rows if inv_batches.batch_key(b.get("batch_no"), b.get("expiry_date")) == key), None)
+    if hit:
+        return hit
+    name = item.get("name") or item["id"]
+    if item.get("track_batch") and not bno:
+        raise ValidationError(f"Nomor batch {name} wajib diisi (item dilacak per batch)", field="batch_no")
+    if item.get("track_expiry") and not exp:
+        raise ValidationError(f"Tanggal kedaluwarsa {name} wajib diisi (item dilacak kedaluwarsa)", field="expiry_date")
+    hit = {"batch_id": None, "batch_no": bno, "expiry_date": exp, "system_qty": 0.0, "counted_qty": None, "variance": 0}
+    rows.append(hit)
+    return hit
+
+
+def _roll_up_batches(cur: dict) -> None:
+    """Hitungan item terlacak = Σ batch (batch belum dihitung dianggap sama dengan sistem); selisih = Σ selisih batch."""
+    rows = cur.get("batches") or []
+    if not any(b.get("counted_qty") is not None for b in rows):
+        cur.update({"counted_qty": None, "variance": 0})
+        return
+    for b in rows:
+        b["variance"] = round(float(b["counted_qty"]) - float(b.get("system_qty") or 0), 6) \
+            if b.get("counted_qty") is not None else 0
+    cur["variance"] = round(sum(float(b["variance"]) for b in rows), 6)
+    cur["counted_qty"] = round(float(cur.get("system_qty") or 0) + cur["variance"], 6)
+
+
 async def update_opname_lines(id_: str, lines: list[dict], *, user: dict) -> dict:
+    """Simpan progres hitung. Item terlacak (ADR-0013): baris membawa `batch_id` (dari snapshot) atau `batch_no`
+    [+ `expiry_date`] (batch yang baru ditemukan) — qty per batch; hitungan item = Σ batch. Hitungan tingkat item
+    untuk item yang punya baris batch ditolak (selisih harus jatuh ke batch yang dihitung, bukan FEFO buta)."""
     db = get_db()
     if not isinstance(lines, list):
         raise ValidationError("lines harus berupa daftar", field="lines")
@@ -759,9 +806,10 @@ async def update_opname_lines(id_: str, lines: list[dict], *, user: dict) -> dic
     if sess["status"] != "in_progress":
         raise ConflictError(f"Status: {sess['status']}")
     by_item = {ln["item_id"]: ln for ln in sess["lines"]}
-    new_ids = [u.get("item_id") for u in lines if isinstance(u, dict) and u.get("item_id") and u["item_id"] not in by_item]
-    items = {d["id"]: d async for d in db.items.find({"id": {"$in": new_ids}, "deleted_at": None},
-                                                    {"_id": 0, "id": 1, "name": 1, "unit_default": 1})} if new_ids else {}
+    upd_ids = {u.get("item_id") for u in lines if isinstance(u, dict) and u.get("item_id")}
+    items = {d["id"]: d async for d in db.items.find(
+        {"id": {"$in": list(upd_ids)}, "deleted_at": None},
+        {"_id": 0, "id": 1, "name": 1, "unit_default": 1, "track_batch": 1, "track_expiry": 1})} if upd_ids else {}
     for upd, counted in zip(lines, counted_in):
         if not isinstance(upd, dict) or not upd.get("item_id"):
             continue
@@ -776,16 +824,25 @@ async def update_opname_lines(id_: str, lines: list[dict], *, user: dict) -> dic
                 **dual("variance_value", 0), "notes": None, "counted_at": None,
             }
         cur = by_item[upd["item_id"]]
-        if counted is not None:
+        if any(upd.get(f) for f in inv_batches.LINE_FIELDS):
+            row = _batch_row(cur, upd, items.get(upd["item_id"]))
+            if "counted_qty" in upd:
+                row["counted_qty"] = counted
+                _roll_up_batches(cur)
+                cur["counted_at"] = _now()
+        elif counted is not None:
+            if cur.get("batches"):
+                raise ValidationError(f"Item {cur.get('item_name') or cur['item_id']} dilacak per batch — isi "
+                                      "hitungan per batch", field="batch_id")
             cur["counted_qty"] = counted
             cur["variance"] = cur["counted_qty"] - float(cur["system_qty"])
-            cur.update(dual("variance_value", inv_val.amount_sen(cur["variance"], cur.get("unit_cost"))))
             cur["counted_at"] = _now()
         if "notes" in upd:
             cur["notes"] = upd["notes"]
-    new_lines = list(by_item.values())
+    new_lines = [{**ln, **dual("variance_value", inv_val.amount_sen(ln.get("variance") or 0, ln.get("unit_cost")))}
+                 for ln in by_item.values()]
     counted = sum(1 for ln in new_lines if ln.get("counted_qty") is not None)
-    total_var_value = sum(read_cents(ln, "variance_value") for ln in new_lines)
+    total_var_value = sum(ln["variance_value_sen"] for ln in new_lines)
     res = await db.opname_sessions.update_one(
         {"id": id_, "status": "in_progress", "deleted_at": None},   # A2-12: tidak menimpa sesi yang sudah disubmit
         {"$set": {"lines": new_lines, "counted_items": counted,
@@ -794,6 +851,34 @@ async def update_opname_lines(id_: str, lines: list[dict], *, user: dict) -> dic
     if not res.matched_count:
         raise ConflictError("Sesi opname sudah disubmit/berubah — muat ulang halaman")
     return serialize(await db.opname_sessions.find_one({"id": id_}))
+
+
+async def _batch_at_submit(outlet_id: str, item_id: str, row: dict) -> dict:
+    """Baris batch terhitung → selisih terhadap qty sisa batch itu SAAT submit (P0-10, per batch)."""
+    if row.get("counted_qty") is None:
+        return row
+    bid, now = await inv_batches.opname_current(outlet_id, item_id, row)
+    return {**row, "batch_id": bid, "system_qty_at_submit": now, "variance": round(float(row["counted_qty"]) - now, 4)}
+
+
+def _opname_specs(sess: dict, lines: list[dict], user: dict) -> list[tuple[str, dict]]:
+    """Spesifikasi mutasi `opname_diff`: satu per item (tidak terlacak), atau satu per BATCH terhitung yang berselisih
+    dengan `batch_id` (batch baru: nomor + kedaluwarsa) — `record_movements` mengambil/menambah batch itu persis."""
+    out = []
+    for ln in lines:
+        if ln.get("counted_qty") is None:
+            continue
+        base = {"item_id": ln["item_id"], "item_name": ln.get("item_name"), "outlet_id": sess["outlet_id"],
+                "movement_date": sess["opname_date"], "movement_type": MT.OPNAME_DIFF, "unit": ln.get("unit"),
+                "ref_type": "opname", "ref_id": sess["id"], "created_by": user["id"]}
+        rows = [b for b in ln.get("batches") or [] if b.get("counted_qty") is not None]
+        if rows:
+            out += [(ln["item_id"], {**base, "qty": b["variance"],
+                                     **({"batch_id": b["batch_id"]} if b.get("batch_id") else inv_batches.line_fields(b))})
+                    for b in rows if abs(float(b.get("variance") or 0)) >= 0.001]
+        elif abs(ln.get("variance", 0)) >= 0.001:
+            out.append((ln["item_id"], {**base, "qty": ln["variance"]}))
+    return out
 
 
 async def submit_opname(id_: str, *, user: dict) -> dict:
@@ -812,32 +897,37 @@ async def submit_opname(id_: str, *, user: dict) -> dict:
         done: dict = {}
         async with claimed("opname_sessions", id_, "in_progress", "submitting", "submitted", done_fields=done,
                            message="Opname sudah disubmit oleh proses lain") as cur:
-            # P0-10: variance vs CURRENT on-hand at submit (movements during counting are already in stock)
+            # P0-10: variance vs CURRENT on-hand at submit (movements during counting are already in stock);
+            # item terlacak (ADR-0013, F4-B): per batch vs qty sisa batch itu saat submit
             lines = []
             for ln in cur["lines"]:
                 ln = dict(ln)
                 if ln.get("counted_qty") is not None:
                     ln["system_qty_at_submit"] = await _on_hand_qty(db, cur["outlet_id"], ln["item_id"])
-                    ln["variance"] = round(float(ln["counted_qty"]) - ln["system_qty_at_submit"], 4)
+                    if any(b.get("counted_qty") is not None for b in ln.get("batches") or []):
+                        ln["batches"] = [await _batch_at_submit(cur["outlet_id"], ln["item_id"], b)
+                                         for b in ln["batches"]]
+                        ln["variance"] = round(sum(float(b.get("variance") or 0) for b in ln["batches"]), 4)
+                    else:
+                        ln["variance"] = round(float(ln["counted_qty"]) - ln["system_qty_at_submit"], 4)
                 lines.append(ln)
+            specs = _opname_specs(cur, lines, user)
 
             async def _write():
-                diffs = [ln for ln in lines if ln.get("counted_qty") is not None and abs(ln.get("variance", 0)) >= 0.001]
-                movs = await inv_val.record_movements([{
-                    "item_id": ln["item_id"], "item_name": ln.get("item_name"), "outlet_id": cur["outlet_id"],
-                    "movement_date": cur["opname_date"], "movement_type": MT.OPNAME_DIFF, "qty": ln["variance"],
-                    "unit": ln.get("unit"), "ref_type": "opname", "ref_id": id_, "created_by": user["id"]}
-                    for ln in diffs])
-                by_id = {ln["item_id"]: m for ln, m in zip(diffs, movs)}
+                movs = await inv_val.record_movements([sp for _, sp in specs])
+                val: dict = {}
+                for (iid, _), m in zip(specs, movs):
+                    val[iid] = (val.get(iid, (0, 0))[0] + m["total_cost_sen"], m["unit_cost"])
                 out_lines = []
                 for ln in lines:
-                    m = by_id.get(ln["item_id"])
-                    if m:
-                        ln = {**ln, "unit_cost": m["unit_cost"], **dual("variance_value", m["total_cost_sen"])}
+                    if ln["item_id"] in val:
+                        v, uc = val[ln["item_id"]]
+                        ln = {**ln, "unit_cost": uc, **dual("variance_value", v)}
                     elif ln.get("counted_qty") is not None:
                         ln = {**ln, **dual("variance_value", 0)}
                     out_lines.append(ln)
-                gain, loss = _gain_loss(read_cents(ln, "variance_value") for ln in out_lines)
+                # per mutasi: batch +/− pada item yang sama tetap muncul di dua arah jurnal
+                gain, loss = _gain_loss(m["total_cost_sen"] for m in movs)
                 posted = {**cur, "lines": out_lines, **dual("total_variance_value", gain - loss),
                           **dual("variance_gain_value", gain), **dual("variance_loss_value", loss)}
                 try:
