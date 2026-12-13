@@ -11,6 +11,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Optional
 
 from core.db import get_db, serialize
+from core.money import cents_to_float
 from core.enums import ApStatus  # L-40 (E-64): AP jatuh tempo dihitung dari due_date, bukan status
 from core.clock import today_local
 from core.exceptions import NotFoundError, ValidationError
@@ -330,10 +331,10 @@ async def compute_position(
         {"$lookup": {"from": "chart_of_accounts", "localField": "lines.coa_id",
                      "foreignField": "id", "as": "coa"}},
         {"$match": {"coa.type": "expense"}},
-        {"$group": {"_id": None, "total": {"$sum": "$lines.dr"}}},
+        {"$group": {"_id": None, "total": {"$sum": "$lines.dr_sen"}}},     # P3/F1: Σ sen
     ]
     burn_rows = await db.journal_entries.aggregate(pipeline).to_list(1)
-    burn_30d = float(burn_rows[0]["total"]) if burn_rows else 0
+    burn_30d = cents_to_float(burn_rows[0]["total"]) if burn_rows else 0
     daily_burn = burn_30d / 30 if burn_30d else 0
     days_runway = round(total / daily_burn, 1) if daily_burn > 0 else None
 
@@ -350,8 +351,8 @@ async def compute_position(
     gl_rows = await db.journal_entries.aggregate([
         {"$match": {"status": "posted", "deleted_at": None}}, {"$unwind": "$lines"},
         {"$match": {"lines.coa_id": {"$in": gl_ids}}},
-        {"$group": {"_id": None, "dr": {"$sum": "$lines.dr"}, "cr": {"$sum": "$lines.cr"}}}]).to_list(1)
-    gl_cash = round(float(gl_rows[0]["dr"]) - float(gl_rows[0]["cr"]), 2) if gl_rows else 0.0
+        {"$group": {"_id": None, "dr": {"$sum": "$lines.dr_sen"}, "cr": {"$sum": "$lines.cr_sen"}}}]).to_list(1)
+    gl_cash = cents_to_float(gl_rows[0]["dr"] - gl_rows[0]["cr"]) if gl_rows else 0.0
     return {
         "gl_cash_balance": gl_cash,
         "variance_manual_vs_gl": round(total - gl_cash, 2),

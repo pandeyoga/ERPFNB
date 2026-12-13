@@ -1,7 +1,7 @@
 /** Journal List with filters: period, source_type, search, COA, dim_outlet. (7E mobile-card polish) */
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { Plus, BookOpenCheck, Search, Eye, Download, ChevronLeft, ChevronRight, ScanText, Repeat } from "lucide-react";
+import { Plus, BookOpenCheck, Search, Eye, Download, ChevronLeft, ChevronRight, ScanText, Repeat, Send, X } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/lib/auth";
 import ReceiptJournalDialog from "./ReceiptJournalDialog";
@@ -21,6 +21,12 @@ import useOutletScope from "@/hooks/useOutletScope";
 import { useScope } from "@/contexts/ScopeContext";
 import { InlineHelp } from "@/components/shared/InlineHelp";
 import ListToolbar from "@/components/shared/ListToolbar";
+import RowActions from "@/components/shared/RowActions";
+import AsyncButton from "@/components/shared/AsyncButton";
+import { CardTitle } from "@/components/ui/card";
+import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
+import { toast } from "sonner";
+import { canDecideOwn } from "./cashBankShared";
 
 const SOURCE_TYPES = [
   { v: "",                l: "Semua sumber" },
@@ -137,6 +143,8 @@ export default function JournalList() {
         }
       />
 
+      <JournalRequestsCard onPosted={() => qc.invalidateQueries({ queryKey: ["/finance/journals"] })} />
+
       <div data-testid="je-list-card" className="glass-card">
         {/* Filter menempel pada tabel yang difilternya (DESIGN_SYSTEM §10.3). */}
         <ListToolbar testId="je-filter-card">
@@ -230,6 +238,71 @@ export default function JournalList() {
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+/** Pengajuan JE manual menunggu posting (SoD P3 / L-42): pembuat ≠ pemosting. Disembunyikan bila tidak ada pengajuan. */
+function JournalRequestsCard({ onPosted }) {
+  const { user, can } = useAuth();
+  const [rows, setRows] = useState([]);
+  const canPost = can("finance.journal_entry.post");
+  const load = () => api.get("/finance/journals/requests", { scope: false })
+    .then(r => setRows(unwrap(r) || [])).catch(() => setRows([]));
+  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const errText = (e) => e?.response?.data?.errors?.[0]?.message || "Gagal memproses pengajuan";
+  const post = async (r) => {
+    const ok = await confirmDialog({ title: "Posting jurnal ini?", description: `${r.description || "Jurnal manual"} — ${fmtRp(r.total)}`,
+      confirmText: "Posting", testId: "je-req-post-confirm" });
+    if (!ok) return;
+    try {
+      const out = unwrap(await api.post(`/finance/journals/requests/${r.id}/post`, {}));
+      toast.success(`Jurnal ${out?.journal?.doc_no || ""} diposting`);
+      load(); onPosted?.();
+    } catch (e) { toast.error(errText(e)); }
+  };
+  const reject = async (r) => {
+    const own = r.created_by === user?.id;
+    const reason = await promptDialog({ title: own ? "Tarik pengajuan?" : "Tolak pengajuan?", description: r.description,
+      label: "Alasan", required: true, multiline: true, destructive: true, confirmText: own ? "Tarik" : "Tolak",
+      testId: "je-req-reject" });
+    if (reason == null) return;
+    try {
+      await api.post(`/finance/journals/requests/${r.id}/reject`, { reason });
+      toast.success(own ? "Pengajuan ditarik" : "Pengajuan ditolak");
+      load();
+    } catch (e) { toast.error(errText(e)); }
+  };
+
+  if (!rows.length) return null;
+  return (
+    <div className="glass-card p-4 space-y-3" data-testid="je-requests-card">
+      <CardTitle className="text-base">Pengajuan jurnal menunggu posting</CardTitle>
+      <DataTable
+        columns={[
+          { key: "entry_date", label: "Tanggal", render: r => fmtDate(r.entry_date) },
+          { key: "description", label: "Deskripsi", primary: true,
+            render: r => <span className="line-clamp-2 max-w-[280px] block">{r.description || "—"}</span> },
+          { key: "created_by_name", label: "Diajukan oleh", render: r => r.created_by_name || "—" },
+          { key: "total", label: "Nominal", numeric: true, render: r => fmtRp(r.total || 0) },
+          { key: "status", label: "Status", render: r => <StatusPill status={r.status} /> },
+        ]}
+        rows={rows}
+        rowTestIdPrefix="je-req"
+        rowAction={(r) => (
+          <RowActions
+            primary={canPost && canDecideOwn(user, r) ? (
+              <AsyncButton size="sm" variant="outline" onClick={() => post(r)} data-testid={`je-req-post-${r.id}`}>
+                <Send className="h-3.5 w-3.5" /> Posting
+              </AsyncButton>
+            ) : null}
+            items={[{ label: r.created_by === user?.id ? "Tarik" : "Tolak", icon: X, destructive: true,
+              hidden: !(canPost || r.created_by === user?.id), onSelect: () => reject(r), testId: `je-req-reject-${r.id}` }]}
+            promote={false}
+          />
+        )}
+      />
     </div>
   );
 }

@@ -41,8 +41,6 @@ def make_asset_doc(
     name: str,
     category: str,              # LAND, BLDG, VEH, etc.
     purchase_date: str,         # YYYY-MM-DD
-    purchase_cost: float,
-    salvage_value: float,       # nilai residu
     useful_life_years: int,     # 0 = non-depreciable
     dep_method: str,            # straight_line | declining_balance
     outlet_id: Optional[str],
@@ -56,6 +54,8 @@ def make_asset_doc(
     notes: Optional[str],
     created_by: Optional[str],
 ) -> dict:
+    """Field non-uang aset. P3/F1 (ADR-0012): purchase_cost/current_cost/salvage_value/accumulated_dep/book_value
+    ditulis ganda (`money.dual`) oleh `fixed_asset_service.create_asset` — terlihat gerbang G17."""
     now = _now()
     return {
         "id": str(uuid.uuid4()),
@@ -63,13 +63,8 @@ def make_asset_doc(
         "name": name,
         "category": category,
         "purchase_date": purchase_date,
-        "purchase_cost": round(purchase_cost, 2),
-        "salvage_value": round(salvage_value, 2),
-        "current_cost": round(purchase_cost, 2),     # changes on revaluation
         "useful_life_years": useful_life_years,
         "dep_method": dep_method,
-        "accumulated_dep": 0.0,
-        "book_value": round(purchase_cost, 2),
         "outlet_id": outlet_id,
         "location": location,
         "vendor_id": vendor_id,

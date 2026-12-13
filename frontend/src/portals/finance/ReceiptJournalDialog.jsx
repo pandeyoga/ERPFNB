@@ -15,7 +15,9 @@ import SimpleSelect from "@/components/shared/SimpleSelect";
 import EmptyState from "@/components/shared/EmptyState";
 import api, { fetchAll, unwrap, unwrapError } from "@/lib/api";
 import useOutletScope from "@/hooks/useOutletScope";
+import { useAuth } from "@/lib/auth";
 import { fmtRp, fmtDate } from "@/lib/format";
+import { hasSodOverride } from "./cashBankShared";
 
 const STATUS = { siap: ["confirmed", "Siap"], perlu_cek: ["pending", "Perlu dicek"], duplikat: ["rejected", "Duplikat"], gagal: ["draft", "Gagal"] };
 const PAYMENTS = [
@@ -32,6 +34,8 @@ async function upload(file) {
 
 export default function ReceiptJournalDialog({ open, onOpenChange, onPosted }) {
   const { scopedOutlets } = useOutletScope("", { form: true });
+  const { user } = useAuth();
+  const postNow = hasSodOverride(user);   // SoD P3 / L-42: tanpa override jurnal diajukan, diposting pengguna lain
   const [outletId, setOutletId] = useState("");
   const [payment, setPayment] = useState("cash");
   const [files, setFiles] = useState([]);
@@ -69,13 +73,14 @@ export default function ReceiptJournalDialog({ open, onOpenChange, onPosted }) {
     for (const it of res.items.filter((i) => picked.has(i.no) && !posted[i.no])) {
       const coa = acct[it.no] || it.journal.lines[0].coa_id;
       const lines = it.journal.lines.map((ln, k) => (k === 0 ? { ...ln, coa_id: coa } : ln));
-      const body = { ...it.journal, lines, learn: it.journal.learn ? { ...it.journal.learn, coa_id: coa } : null };
+      const body = { ...it.journal, lines, learn: it.journal.learn ? { ...it.journal.learn, coa_id: coa } : null,
+        ...(postNow ? {} : { submit: true }) };
       try {
         const je = unwrap(await api.post("/finance/journals/manual", body));
-        setPosted((p) => ({ ...p, [it.no]: je.doc_no })); ok += 1;
+        setPosted((p) => ({ ...p, [it.no]: je.submitted ? "Diajukan" : je.doc_no })); ok += 1;
       } catch (e) { toast.error(`Struk #${it.no}: ${unwrapError(e)}`); }
     }
-    if (ok) { toast.success(`${ok} jurnal dibukukan`); onPosted?.(); }
+    if (ok) { toast.success(postNow ? `${ok} jurnal dibukukan` : `${ok} jurnal diajukan — menunggu diposting`); onPosted?.(); }
     setPicked(new Set()); setBusy("");
   };
 
@@ -140,7 +145,7 @@ export default function ReceiptJournalDialog({ open, onOpenChange, onPosted }) {
           {!res ? (
             <Button onClick={analyze} disabled={!!busy} data-testid="receipt-analyze">{busy ? "Membaca struk…" : "Baca struk"}</Button>
           ) : (
-            <Button onClick={post} disabled={!!busy || !picked.size} data-testid="receipt-post">{busy === "post" ? "Membukukan…" : `Bukukan ${picked.size} jurnal`}</Button>
+            <Button onClick={post} disabled={!!busy || !picked.size} data-testid="receipt-post">{busy === "post" ? "Menyimpan…" : `${postNow ? "Bukukan" : "Ajukan"} ${picked.size} jurnal`}</Button>
           )}
         </DialogFooter>
       </DialogContent>

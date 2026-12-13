@@ -388,6 +388,35 @@ Tidak ada migrasi data. Sebelum update: backup (§5).
 4. **Lain-lain** — pembatalan reservasi yang bersamaan dengan penerimaan DP → 409 (ulangi); DP tetap `refund_pending`.
    Batal payroll yang sudah batal → 409. Saldo kas kecil di Beranda outlet kini sama dengan menu Kas Kecil.
 
+## 4h. Update P3 bagian B — uang integer sen F1: jurnal & aset tetap (Desember 2026)
+
+Fase pertama konversi uang ke integer sen (ADR-0012, `docs/money/RENCANA_INTEGER_SEN.md`): `journal_entries`,
+`recurring_journals`, `manual_journal_requests`, `fixed_assets` kini menyimpan `<field>_sen` (int) di samping nilai
+rupiah. API & layar tetap rupiah; laporan GL menjumlahkan sen sehingga selisih pembulatan float hilang.
+
+1. **Backup BSON dulu** (§5) — wajib untuk fase ini.
+2. **Cek kering sebelum update** (baca-saja, dari kode baru):
+   `sudo docker compose exec -T backend python -m services._money.migrate --check`. Laporan menyebut jumlah dokumen yang
+   akan diisi `_sen`, nilai yang tak terbaca, dan JE yang tidak seimbang dalam sen (tanpa isi data).
+3. **Boot pertama** menjalankan migrasi `money_sen.<koleksi>` (tercatat di `schema_migrations`) **sebelum** server
+   melayani. Bila ada nilai tak terbaca atau JE tidak seimbang, **server tidak start** (gagal-tertutup) — perbaiki data
+   itu, atau, untuk JE lama yang sudah ditinjau dan memang tidak seimbang, isi
+   `MONEY_SEN_ACCEPT_UNBALANCED_JE=<id,id>` di `.env` (tetap dilaporkan), lalu start ulang. Jangan rolling deploy: hentikan
+   backend lama dulu agar tidak ada penulis versi lama saat migrasi.
+4. **Rollback** ke rilis sebelumnya aman (nilai rupiah utuh, `_sen` diabaikan kode lama). **Saat naik lagi** setelah
+   rollback, dokumen yang ditulis versi lama belum punya `_sen` yang benar — jalankan sekali mode repair sebelum dipakai:
+   isi `MONEY_SEN_REPAIR=1` di `.env`, start backend (repair jalan sebelum melayani; gagal → tidak start), lalu **hapus
+   env itu** dan restart (tiap boot dengan env = pindai penuh). Alternatif saat backend berhenti:
+   `sudo docker compose run --rm backend python -m services._money.migrate --repair`. Lupa? Invarian harian baru
+   `money_mirror` (Admin › Monitoring) melaporkan rupiah ≠ sen dan menyebut langkah ini.
+5. **Jurnal manual (SoD)** — pembuat tidak lagi memposting JE manualnya sendiri: tombol **Ajukan jurnal** membuat
+   pengajuan, lalu pengguna lain dengan izin `finance.journal_entry.post` memposting/menolaknya di daftar jurnal. Posting
+   langsung hanya dengan izin `finance.sod.override` (tercatat di audit log; `*` Super Admin tidak dihitung) — tanpa itu
+   403 `APPROVAL_SOD_VIOLATION`. Usaha satu orang keuangan: beri izin override (lihat §4f butir 5).
+6. **Aset tetap** — kode aset dari seri nomor atomik `FA-<kategori>` (kode kembar → 409 `ASSET_CODE_EXISTS`); aset dengan
+   akun kredit perolehan langsung mendapat JE perolehan dalam transaksi yang sama. Penyusutan garis lurus dibagi rata
+   dalam sen (Σ penyusutan = biaya − residu persis, tanpa koreksi bulan terakhir).
+
 ## 5. Backup
 
 `install.sh` memasang backup harian `fnb-erp-backup` (cron 02:30, log `/var/log/fnb-erp-backup.log`) ke

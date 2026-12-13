@@ -22,6 +22,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional
 
 from core.db import get_db
+from core.money import cents_to_float
 from core.exceptions import NotFoundError, ValidationError
 
 WIB = timezone(timedelta(hours=7))
@@ -260,10 +261,10 @@ async def _gl_sources(coa_ids: set[str], until: str) -> dict[Optional[str], dict
     pipe = [{"$match": {"status": "posted", "deleted_at": None, "entry_date": {"$lte": until}}},
             {"$unwind": "$lines"}, {"$match": {"lines.coa_id": {"$in": list(coa_ids)}}},
             {"$group": {"_id": {"o": {"$ifNull": ["$lines.dim_outlet", "$outlet_id"]}, "s": {"$ifNull": ["$source_type", "manual"]}},
-                        "net": {"$sum": {"$subtract": [{"$ifNull": ["$lines.dr", 0]}, {"$ifNull": ["$lines.cr", 0]}]}}}}]
+                        "net": {"$sum": {"$subtract": [{"$ifNull": ["$lines.dr_sen", 0]}, {"$ifNull": ["$lines.cr_sen", 0]}]}}}}]
     out: dict = defaultdict(dict)
     async for r in get_db().journal_entries.aggregate(pipe):
-        out[r["_id"]["o"]][r["_id"]["s"]] = round(float(r["net"] or 0), 2)
+        out[r["_id"]["o"]][r["_id"]["s"]] = cents_to_float(r["net"] or 0)   # P3/F1: Σ sen
     return out
 
 
@@ -272,8 +273,8 @@ async def _gl_by_outlet(coa_ids: set[str], until: str) -> dict[Optional[str], fl
     pipe = [{"$match": {"status": "posted", "deleted_at": None, "entry_date": {"$lte": until}}},
             {"$unwind": "$lines"}, {"$match": {"lines.coa_id": {"$in": list(coa_ids)}}},
             {"$group": {"_id": {"$ifNull": ["$lines.dim_outlet", "$outlet_id"]},
-                        "net": {"$sum": {"$subtract": [{"$ifNull": ["$lines.dr", 0]}, {"$ifNull": ["$lines.cr", 0]}]}}}}]
-    return {r["_id"]: round(float(r["net"] or 0), 2) async for r in db.journal_entries.aggregate(pipe)}
+                        "net": {"$sum": {"$subtract": [{"$ifNull": ["$lines.dr_sen", 0]}, {"$ifNull": ["$lines.cr_sen", 0]}]}}}}]
+    return {r["_id"]: cents_to_float(r["net"] or 0) async for r in db.journal_entries.aggregate(pipe)}
 
 
 async def inventory_vs_gl(user: dict, *, as_of: Optional[str] = None) -> dict:

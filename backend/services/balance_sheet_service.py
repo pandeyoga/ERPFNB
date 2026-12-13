@@ -10,6 +10,7 @@ from datetime import datetime
 from typing import Optional
 
 from core.db import get_db
+from core.money import cents_to_float
 from core.clock import today_str
 from core.exceptions import ValidationError
 
@@ -47,8 +48,8 @@ async def balance_sheet(*, as_of: Optional[str] = None, dim_outlet: Optional[str
     pipeline.append({
         "$group": {
             "_id": "$lines.coa_id",
-            "dr": {"$sum": {"$ifNull": ["$lines.dr", 0]}},
-            "cr": {"$sum": {"$ifNull": ["$lines.cr", 0]}},
+            "dr": {"$sum": {"$ifNull": ["$lines.dr_sen", 0]}},
+            "cr": {"$sum": {"$ifNull": ["$lines.cr_sen", 0]}},
         },
     })
     by_coa: dict = {}
@@ -56,7 +57,7 @@ async def balance_sheet(*, as_of: Optional[str] = None, dim_outlet: Optional[str
         coa_id = d["_id"]
         if not coa_id:
             continue
-        by_coa[coa_id] = {"dr": float(d["dr"]), "cr": float(d["cr"])}
+        by_coa[coa_id] = {"dr": cents_to_float(d["dr"]), "cr": cents_to_float(d["cr"])}  # P3/F1: Σ sen
 
     # Load COAs (asset/liability/equity only)
     coas: list[dict] = []
@@ -80,15 +81,16 @@ async def balance_sheet(*, as_of: Optional[str] = None, dim_outlet: Optional[str
         {"$match": {"coa.type": {"$in": ["revenue", "cogs", "expense"]}}},
         {"$group": {
             "_id": "$coa.type",
-            "dr": {"$sum": {"$ifNull": ["$lines.dr", 0]}},
-            "cr": {"$sum": {"$ifNull": ["$lines.cr", 0]}},
+            "dr": {"$sum": {"$ifNull": ["$lines.dr_sen", 0]}},
+            "cr": {"$sum": {"$ifNull": ["$lines.cr_sen", 0]}},
         }},
     ]):
         t = d["_id"]
+        dr, cr = cents_to_float(d["dr"]), cents_to_float(d["cr"])
         if t == "revenue":
-            ni_cr += float(d["cr"]) - float(d["dr"])
+            ni_cr += cr - dr
         else:  # cogs, expense (Dr-normal)
-            ni_dr += float(d["dr"]) - float(d["cr"])
+            ni_dr += dr - cr
     net_income = round(ni_cr - ni_dr, 2)  # Revenue - (COGS + Expense)
 
     sections: dict = {"asset": [], "liability": [], "equity": []}

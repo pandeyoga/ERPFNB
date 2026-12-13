@@ -11,6 +11,8 @@ from typing import Optional
 from core.audit import log as audit_log
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, NotFoundError, ValidationError
+from core.money import dual, from_cents, read_cents
+from services._money.spec import mark as money_mark
 
 logger = logging.getLogger("aurora.finance")
 
@@ -140,7 +142,7 @@ async def validate_manual_lines(lines, *, user: dict,
         amounts.append((dr, cr))
     dr_sen, cr_sen = sum(a[0] for a in amounts), sum(a[1] for a in amounts)
     if dr_sen != cr_sen:  # sen integer, tanpa toleransi float (dulu ± 0,01)
-        raise ValidationError(f"Jurnal tidak seimbang: Dr={dr_sen / 100:,.2f} Cr={cr_sen / 100:,.2f}", field="lines",
+        raise ValidationError(f"Jurnal tidak seimbang: Dr={from_cents(dr_sen):,.2f} Cr={from_cents(cr_sen):,.2f}", field="lines",
                               code="JE_UNBALANCED")
     coa_map = await master_refs.require_refs("chart_of_accounts", [ln["coa_id"] for ln in lines], field="lines",
                                              postable=True)
@@ -155,45 +157,26 @@ async def validate_manual_lines(lines, *, user: dict,
     return amounts, coa_map
 
 
-async def post_manual_journal(payload: dict, *, user: dict, source_key: Optional[str] = None,
-                              extra_fields: Optional[dict] = None, allow_control_accounts: bool = False) -> dict:
-    """Create and post a manual journal entry.
-
-    L-42 / A1-16 (audit data 2026-12-12) — aturan JE manual setara jalur otomatis (`_journal/_common._post_journal`):
-    - ≥ 2 baris, tiap baris debit XOR kredit > 0, seimbang PERSIS dalam sen integer (dulu float ± 0,01);
-    - akun ada, aktif, postable (bukan header) & berjenis sah (`master_refs.require_refs`, dulu akun nonaktif lolos);
-    - tidak ke akun kontrol buku pembantu (piutang/hutang/persediaan, `coa_classification.control_accounts`) kecuali izin
-      `finance.journal_entry.control_account` atau pemanggil internal yang menulis buku pembantunya sekaligus
-      (`allow_control_accounts`, mis. impor saldo awal) — dulu GL kontrol bisa digeser tanpa dokumen pembantu;
-    - periode terbuka; auto-reverse divalidasi SEBELUM menulis (tanggal pembalik > 1 bulan ke depan dulu membuat jurnal
-      asli tersimpan tanpa pembalik), jurnal + pembalik dalam satu transaksi; tercatat di audit_log.
-    `source_key` (internal, mis. jurnal berulang per template+periode) = kunci idempotensi: disimpan sebagai `source_id`
-    (index unik `je_source_unique_partial`); posting kedua dengan kunci sama mengembalikan jurnal yang sudah ada
-    (`replayed: True`), tidak membuat jurnal ganda."""
-    from core.tx import run_in_transaction, tx_active
-    from pymongo.errors import DuplicateKeyError
+async def prepare_manual_journal(payload: dict, *, user: dict, allow_control_accounts: bool = False) -> dict:
+    """Validasi & normalisasi JE manual TANPA menulis apa pun — dipakai posting langsung dan pengajuan jurnal
+    (`_finance/journal_requests.py`): baris, akun, periode terbuka (+ periode pembalik otomatis), toko dalam lingkup,
+    vendor, bukti ganda, lampiran yang bisa diakses `user`. Aturan lengkap di `post_manual_journal`."""
     from services import master_refs
     from services._journal._common import normalize_entry_date
+    from services._period import assert_period_unlocked as _unlocked
     db = get_db()
-    if source_key:
-        existing = await db.journal_entries.find_one({"source_type": "manual", "source_id": source_key,
-                                                      "deleted_at": None})
-        if existing:
-            return {**serialize(existing), "replayed": True}
     lines = payload.get("lines") or []
     amounts, coa_map = await validate_manual_lines(lines, user=user, allow_control_accounts=allow_control_accounts)
-    dr_sen, cr_sen = sum(a[0] for a in amounts), sum(a[1] for a in amounts)
     entry_date = normalize_entry_date(payload.get("entry_date") or _biz_today())  # FIN-10: "2019-1-15" bypassed locks
     period = entry_date[:7]  # FIN-01: period is derived from entry_date, never from payload
-    from services._period import assert_period_unlocked
-    await assert_period_unlocked(period, action="manual journal posting")
+    await _unlocked(period, action="manual journal posting")
     rev_date = None
     if payload.get("auto_reverse"):
         # Jurnal pembalik otomatis (accrual/estimasi): tanggal 1 periode berikut (audit 30 Nov F3). A1-16: divalidasi
         # dulu — tanggal terlalu jauh / periode tertutup → ditolak tanpa jurnal apa pun tersimpan.
         y, m = int(entry_date[:4]), int(entry_date[5:7])
         rev_date = normalize_entry_date(f"{y + (m == 12):04d}-{(m % 12) + 1:02d}-01")
-        await assert_period_unlocked(rev_date[:7], action="auto-reverse")
+        await _unlocked(rev_date[:7], action="auto-reverse")
     outlet = await master_refs.require_ref("outlets", payload.get("outlet_id"), field="outlet_id")
     if outlet:
         from core.security import enforce_outlet_scope
@@ -219,7 +202,7 @@ async def post_manual_journal(payload: dict, *, user: dict, source_key: Optional
         coa = coa_map[ln["coa_id"]]
         cleaned_lines.append({
             "coa_id": ln["coa_id"], "coa_code": coa.get("code"), "coa_name": coa.get("name"),
-            "dr": dr / 100, "cr": cr / 100,
+            **dual("dr", dr), **dual("cr", cr),  # P3/F1: sen + cermin rupiah
             "memo": ln.get("memo", ""),
             # dimensi tetap terbawa (sebelumnya hilang → jurnal manual tidak muncul di Laba Rugi per toko/brand)
             "dim_outlet": ln.get("dim_outlet") or payload.get("outlet_id") or None,
@@ -227,15 +210,56 @@ async def post_manual_journal(payload: dict, *, user: dict, source_key: Optional
             "dim_vendor": ln.get("dim_vendor") or payload.get("vendor_id") or None,
             "dim_employee": ln.get("dim_employee") or None,
         })
+    return {"entry_date": entry_date, "period": period, "rev_date": rev_date, "reference": ref or None,
+            "attachment_ids": attachment_ids, "lines": cleaned_lines,
+            "dr_sen": sum(a[0] for a in amounts), "cr_sen": sum(a[1] for a in amounts)}
+
+
+async def post_manual_journal(payload: dict, *, user: dict, source_key: Optional[str] = None,
+                              extra_fields: Optional[dict] = None, allow_control_accounts: bool = False,
+                              sod: bool = False) -> dict:
+    """Create and post a manual journal entry.
+
+    L-42 / A1-16 (audit data 2026-12-12) — aturan JE manual setara jalur otomatis (`_journal/_common._post_journal`):
+    - ≥ 2 baris, tiap baris debit XOR kredit > 0, seimbang PERSIS dalam sen integer (dulu float ± 0,01);
+    - akun ada, aktif, postable (bukan header) & berjenis sah (`master_refs.require_refs`, dulu akun nonaktif lolos);
+    - tidak ke akun kontrol buku pembantu (piutang/hutang/persediaan, `coa_classification.control_accounts`) kecuali izin
+      `finance.journal_entry.control_account` atau pemanggil internal yang menulis buku pembantunya sekaligus
+      (`allow_control_accounts`, mis. impor saldo awal) — dulu GL kontrol bisa digeser tanpa dokumen pembantu;
+    - periode terbuka; auto-reverse divalidasi SEBELUM menulis (tanggal pembalik > 1 bulan ke depan dulu membuat jurnal
+      asli tersimpan tanpa pembalik), jurnal + pembalik dalam satu transaksi; tercatat di audit_log.
+    `source_key` (internal, mis. jurnal berulang per template+periode) = kunci idempotensi: disimpan sebagai `source_id`
+    (index unik `je_source_unique_partial`); posting kedua dengan kunci sama mengembalikan jurnal yang sudah ada
+    (`replayed: True`), tidak membuat jurnal ganda.
+    `sod=True` (route posting langsung, P3 / L-42 sisa A1-15): pembuat = pemosting → `enforce_sod(action="post_now")`,
+    403 `APPROVAL_SOD_VIOLATION` kecuali izin eksplisit `finance.sod.override` (dicatat audit `sod_override`); tanpa
+    izin itu jurnal diajukan lewat `_finance/journal_requests.py`."""
+    from core.tx import run_in_transaction, tx_active
+    from pymongo.errors import DuplicateKeyError
+    db = get_db()
+    if source_key:
+        existing = await db.journal_entries.find_one({"source_type": "manual", "source_id": source_key,
+                                                      "deleted_at": None})
+        if existing:
+            return {**serialize(existing), "replayed": True}
+    sod_override = False
+    if sod:
+        from services._approval.permissions import enforce_sod
+        sod_override = await enforce_sod("journal_entry", {"created_by": user["id"]}, user, action="post_now",
+                                         log=False)
+    prep = await prepare_manual_journal(payload, user=user, allow_control_accounts=allow_control_accounts)
+    entry_date, period, rev_date = prep["entry_date"], prep["period"], prep["rev_date"]
+    attachment_ids, cleaned_lines = prep["attachment_ids"], prep["lines"]
     now = datetime.now(timezone.utc).isoformat()
     je = {
         "id": str(uuid.uuid4()), "entry_date": entry_date, "period": period,
         "description": payload.get("description", ""), "source_type": "manual",
         "source_id": source_key or None, "outlet_id": payload.get("outlet_id"),
-        "lines": cleaned_lines, "total_dr": dr_sen / 100, "total_cr": cr_sen / 100,
+        "lines": cleaned_lines, **dual("total_dr", prep["dr_sen"]), **dual("total_cr", prep["cr_sen"]),
+        **money_mark("journal_entries"),
         "status": "posted", "posted_at": now, "posted_by": user["id"], "created_at": now,
         "created_by": user["id"], "updated_at": now,
-        "deleted_at": None, "reference": ref or None, "attachment_ids": attachment_ids,
+        "deleted_at": None, "reference": prep["reference"], "attachment_ids": attachment_ids,
         **(extra_fields or {}),
     }
     out: dict = {}
@@ -284,6 +308,9 @@ async def post_manual_journal(payload: dict, *, user: dict, source_key: Optional
                     after={"doc_no": je["doc_no"], "entry_date": entry_date, "total": je["total_dr"],
                            "lines": len(cleaned_lines), "source_id": je["source_id"],
                            "reversal_doc_no": (rev or {}).get("doc_no")})
+    if sod_override:
+        from services._approval.permissions import log_sod_override
+        await log_sod_override("journal_entry", je, user, action="post_now")
     return serialize(je)
 
 
@@ -311,9 +338,9 @@ async def reverse_journal(je_id: str, *, user: dict, reason: str = "", allow_sou
     entry_date = normalize_entry_date(entry_date) if entry_date else _biz_today()
     period = entry_date[:7]
     await assert_period_unlocked(period, action="reversal")
-    reversed_lines = []
-    for ln in original.get("lines", []):
-        reversed_lines.append({**ln, "dr": ln.get("cr", 0), "cr": ln.get("dr", 0), "memo": f"REVERSAL: {ln.get('memo', '')}"})
+    # P3/F1: sisi ditukar dalam sen (`read_cents`: field `_sen`, atau nilai lama bila belum dimigrasi)
+    reversed_lines = [{**ln, **dual("dr", read_cents(ln, "cr")), **dual("cr", read_cents(ln, "dr")),
+                       "memo": f"REVERSAL: {ln.get('memo', '')}"} for ln in original.get("lines", [])]
     from utils.number_series import next_doc_no
     rev_id = str(uuid.uuid4())
     # P1-7 (L-27/L-43): klaim `reversed` atomik SEBELUM pembalik dibuat — dua pembatalan bersamaan dulu sama-sama lolos
@@ -332,7 +359,8 @@ async def reverse_journal(je_id: str, *, user: dict, reason: str = "", allow_sou
         "id": rev_id, "je_number": je_no, "doc_no": je_no, "entry_date": entry_date, "period": period,
         "description": f"REVERSAL of {original.get('je_number', je_id)}: {reason}",
         "source_type": "reversal", "source_id": je_id, "outlet_id": original.get("outlet_id"),
-        "lines": reversed_lines, "total_dr": original.get("total_cr"), "total_cr": original.get("total_dr"),
+        "lines": reversed_lines, **dual("total_dr", sum(ln["dr_sen"] for ln in reversed_lines)),
+        **dual("total_cr", sum(ln["cr_sen"] for ln in reversed_lines)), **money_mark("journal_entries"),
         "status": "posted", "posted_at": datetime.now(timezone.utc).isoformat(),
         "posted_by": user["id"], "created_at": datetime.now(timezone.utc).isoformat(),
         "created_by": user["id"], "updated_at": datetime.now(timezone.utc).isoformat(), "deleted_at": None,

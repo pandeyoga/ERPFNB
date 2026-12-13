@@ -58,7 +58,8 @@ def test_clean_books_pass_all_invariants(db):
         r = await data_invariants.run_invariants(trigger="schedule")
         assert r["status"] == "ok", [(c["id"], c["status"], c["detail"]) for c in r["checks"]]
         assert {c["id"] for c in r["checks"]} == {"tb_balanced", "je_balanced", "ar_control", "ap_control",
-                                                  "inventory_control", "fixed_asset_dep", "vat_settlement"}
+                                                  "inventory_control", "fixed_asset_dep", "vat_settlement",
+                                                  "money_mirror"}
         ap = _check(r, "ap_control")
         assert ap["values"]["gl"] == ap["values"]["subledger"] == 133_200
         inv = _check(r, "inventory_control")
@@ -119,6 +120,7 @@ def test_legacy_unbalanced_journal_and_depreciation_without_journal_are_detected
         assert je, "jurnal GR tidak ditemukan"
         lines = je["lines"]
         lines[0]["dr"] = float(lines[0].get("dr") or 0) + 1_000      # data lama: satu baris tidak lagi seimbang
+        lines[0]["dr_sen"] += 100_000                                # P3/F1: setelah migrasi sen-nya ikut (cermin = sen)
         await db.journal_entries.update_one({"id": je["id"]}, {"$set": {"lines": lines}})
 
         asset = await fa.create_asset({"name": "Oven Deck", "category": "EQP", "purchase_date": f"{_today()[:7]}-01",

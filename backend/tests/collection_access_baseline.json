@@ -15,7 +15,6 @@
   "services/excel_reports_service.py"
  ],
  "ap_ledgers": [
-  "routers/finance.py",
   "services/ai_audit/auditor.py",
   "services/ai_finance/close.py",
   "services/ai_finance/reconcile.py",
@@ -126,7 +125,6 @@
   "services/reports_excel_inventory_service.py"
  ],
  "journal_entries": [
-  "routers/finance.py",
   "services/_anomaly/detectors.py",
   "services/_budget/vs_actual.py",
   "services/_reports_analytics/report_builder.py",

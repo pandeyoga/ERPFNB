@@ -10,7 +10,8 @@ from __future__ import annotations
 
 from typing import Optional
 
-from core.db import get_db
+from core.db import get_db, serialize
+from core.money import cents_to_float
 from services._period._common import logger
 
 
@@ -23,12 +24,12 @@ async def _gl_period_net(db, coa_id: str, period: str, *, credit_normal: bool) -
                     "source_type": {"$ne": "tax_settlement"}}},
         {"$unwind": "$lines"},
         {"$match": {"lines.coa_id": coa_id}},
-        {"$group": {"_id": None, "dr": {"$sum": "$lines.dr"}, "cr": {"$sum": "$lines.cr"}}},
+        {"$group": {"_id": None, "dr": {"$sum": "$lines.dr_sen"}, "cr": {"$sum": "$lines.cr_sen"}}},   # P3/F1: Σ sen
     ]).to_list(1)
     if not rows:
         return 0.0
-    net = float(rows[0]["cr"]) - float(rows[0]["dr"])
-    return round(net if credit_normal else -net, 2)
+    net = rows[0]["cr"] - rows[0]["dr"]
+    return cents_to_float(net if credit_normal else -net)
 
 
 async def _ppn_out_for_period(db, period: str) -> float:
@@ -157,7 +158,6 @@ async def generate_tax_settlement_je(period: str, *, user: dict) -> Optional[dic
     """Settlement PPN periode (dipanggil saat close/kunci). Idempoten bila settlement yang ada masih sesuai mutasi PPN;
     basi (mis. posting setelah periode dibuka ulang) → dibalik + versi baru (L-44)."""
     from core.audit import log as audit_log
-    from core.db import serialize
     from core.tx import run_in_transaction
     from services._journal._common import _post_journal
     db = get_db()
@@ -221,6 +221,13 @@ async def generate_tax_settlement_je(period: str, *, user: dict) -> Optional[dic
         logger.info(f"Tax settlement JE {je.get('doc_no')} created for {period}: "
                     f"Out=Rp{ppn_out:.0f} In=Rp{ppn_in:.0f} Payable=Rp{ppn_payable:.0f}")
     return je
+
+
+async def get_tax_settlement(period: str) -> Optional[dict]:
+    """JE settlement PPN yang berlaku untuk periode (dicari layar tutup periode lewat `reference_key`), atau None —
+    GET /api/finance/periods/{p}/tax-settlement (G8: dulu query di router)."""
+    je = await get_db().journal_entries.find_one({"reference_key": _reference_key(period), "deleted_at": None})
+    return serialize(je) if je else None
 
 
 async def preview_tax_settlement(period: str) -> dict:

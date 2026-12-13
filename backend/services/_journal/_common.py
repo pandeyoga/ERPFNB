@@ -10,8 +10,10 @@ from core.audit import log as audit_log
 from core.db import get_db, serialize
 from core.enums import PaymentMethodType as PMT, normalize_payment_type
 from core.exceptions import AuroraException, ConflictError, ValidationError
+from core.money import MoneyError, cents_to_float, dual, from_cents, require_cents
 from core.tx import tx_active
 from services import gl_mapping
+from services._money.spec import mark as money_mark
 from utils.number_series import next_doc_no
 
 logger = logging.getLogger("aurora.journal")
@@ -82,6 +84,20 @@ def _to_sen(value) -> int:
         raise ValidationError("Nilai debit/kredit jurnal tidak valid")
 
 
+def _has_sen(ln: dict) -> bool:
+    return ln.get("dr_sen") is not None or ln.get("cr_sen") is not None
+
+
+def _line_sen(ln: dict, side: str) -> int:
+    """Nominal baris dalam sen: `<side>_sen` (integer, P3/F1) bila baris ber-sen, selain itu rupiah → HALF_UP."""
+    if not _has_sen(ln):
+        return _to_sen(ln.get(side))
+    try:
+        return require_cents(ln.get(f"{side}_sen") or 0, f"{side}_sen")
+    except MoneyError as e:
+        raise ValidationError(f"Nilai {side}_sen baris jurnal tidak valid: {e}")
+
+
 async def _assert_postable_accounts(coa_ids: set) -> dict:
     """FIN-11: every line must hit an existing, active, postable (non-header) account. Mengembalikan {coa_id: akun}."""
     docs = await get_db().chart_of_accounts.find(
@@ -112,7 +128,11 @@ async def _post_journal(
     dim_outlet: Optional[str] = None,
     dim_brand: Optional[str] = None,
 ) -> dict:
-    """Generic JE poster. Validates Dr=Cr, opens period, idempotent."""
+    """Generic JE poster. Validates Dr=Cr, opens period, idempotent.
+
+    P3/F1 (ADR-0012): baris boleh membawa `dr_sen`/`cr_sen` (integer sen, `require_cents`) — bila SEMUA baris ber-sen,
+    residu harus 0 (tidak ada penyerapan); baris rupiah tetap dibulatkan HALF_UP + residu ≤ ½ sen/baris diserap.
+    Ditulis ganda: `lines.dr_sen`/`lines.cr_sen`, `total_dr_sen`/`total_cr_sen` + cermin rupiah (`money.dual`)."""
     db = get_db()
     entry_date = normalize_entry_date(entry_date)
     period = _period_of(entry_date)
@@ -128,9 +148,9 @@ async def _post_journal(
     # Filter zero-amount lines, total — amounts are handled in integer sen (FIN-09: float sums of
     # individually rounded lines produced rejected or 1-sen-unbalanced JEs that blocked period close)
     filtered = []
+    all_sen = bool(lines) and all(_has_sen(ln) for ln in lines)
     for ln in lines:
-        dr = _to_sen(ln.get("dr"))
-        cr = _to_sen(ln.get("cr"))
+        dr, cr = _line_sen(ln, "dr"), _line_sen(ln, "cr")
         if dr == 0 and cr == 0:
             continue
         if dr < 0 or cr < 0 or (dr and cr):
@@ -141,8 +161,8 @@ async def _post_journal(
             "coa_id": ln["coa_id"],
             "coa_code": ln.get("coa_code"),
             "coa_name": ln.get("coa_name"),
-            "dr": dr,
-            "cr": cr,
+            **dual("dr", dr),
+            **dual("cr", cr),
             "memo": ln.get("memo"),
             "dim_outlet": ln.get("dim_outlet") or dim_outlet,
             "dim_brand": ln.get("dim_brand") or dim_brand,
@@ -163,23 +183,18 @@ async def _post_journal(
         ln["coa_code"] = ln["coa_code"] or acc.get("code")
         ln["coa_name"] = ln["coa_name"] or acc.get("name")
 
-    diff = sum(ln["dr"] for ln in filtered) - sum(ln["cr"] for ln in filtered)
+    dr_sen, cr_sen = sum(ln["dr_sen"] for ln in filtered), sum(ln["cr_sen"] for ln in filtered)
+    diff = dr_sen - cr_sen
     if diff:
         # Each caller-side rounding can leave at most half a sen per line; absorb that residue on the
-        # largest line of the lighter side. Anything bigger is a real imbalance.
-        if abs(diff) > max(1, (len(filtered) + 1) // 2):
+        # largest line of the lighter side. Anything bigger is a real imbalance. Baris sen: tanpa toleransi.
+        if all_sen or abs(diff) > max(1, (len(filtered) + 1) // 2):
             raise ValidationError(
-                f"Journal tidak balance: Dr={sum(ln['dr'] for ln in filtered) / 100}, "
-                f"Cr={sum(ln['cr'] for ln in filtered) / 100} (diff={diff / 100})")
+                f"Journal tidak balance: Dr={from_cents(dr_sen)}, Cr={from_cents(cr_sen)} (diff={from_cents(diff)})")
         side = "cr" if diff > 0 else "dr"
-        target = max((ln for ln in filtered if ln[side]), key=lambda ln: ln[side])
-        target[side] += abs(diff)
-        target["rounding_adjustment"] = abs(diff) / 100
-    for ln in filtered:
-        ln["dr"] = ln["dr"] / 100
-        ln["cr"] = ln["cr"] / 100
-    total_dr = sum(ln["dr"] for ln in filtered)
-    total_cr = total_dr
+        target = max((ln for ln in filtered if ln[f"{side}_sen"]), key=lambda ln: ln[f"{side}_sen"])
+        target.update({**dual(side, target[f"{side}_sen"] + abs(diff)), "rounding_adjustment": cents_to_float(abs(diff))})
+    total_sen = max(dr_sen, cr_sen)
 
     # FIN-22: only open/create the period once the entry itself is known to be valid
     await _ensure_period_open(period)
@@ -197,8 +212,9 @@ async def _post_journal(
         "description": description,
         "status": "posted",
         "lines": filtered,
-        "total_dr": round(total_dr, 2),
-        "total_cr": round(total_cr, 2),
+        **dual("total_dr", total_sen),
+        **dual("total_cr", total_sen),
+        **money_mark("journal_entries"),
         "posted_by": user_id,
         "posted_at": now,
         "reversal_of": None,

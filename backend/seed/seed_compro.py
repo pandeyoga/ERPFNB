@@ -1,7 +1,7 @@
 """Seed demo lama (era company profile) — sekarang hanya sisa yang masih dipakai.
 
 Dipakai: `seed_fixed_assets` dan `seed_reservations`, diimpor oleh `seed/seed_finish_extras.py`
-(langkah 17 `scripts/seed_reset.sh`).
+(langkah 17 `scripts/seed_reset.sh`). Aset tetap dibuat lewat `fixed_asset_service.create_asset` (P3: jurnal perolehan).
 
 Dihapus (audit skema data 2026-12-11 §1A): fungsi yang menulis koleksi yang tidak pernah dibaca aplikasi —
 `company_profile`, `cms_pages`, `cms_articles`, `cms_careers`, `ap_invoices`, `loyalty_users`.
@@ -86,11 +86,38 @@ async def seed_reservations(db):
     print(f"  → {len(reservations)} reservations")
 
 
+# Kategori demo lama → kode kategori aset (`models.fixed_asset.ASSET_CATEGORIES`, akun aset per kategori)
+_DEMO_ASSET_CATEGORY = {"Peralatan Dapur": "MACH", "Peralatan IT": "IT", "Peralatan Keamanan": "OTHER",
+                        "Inventaris": "FURN", "Peralatan Gedung": "MACH", "Peralatan Hiburan": "OTHER"}
+SEED_USER = "seed"
+
+
+def _prev_period() -> str:
+    first = date.today().replace(day=1)
+    return (first - timedelta(days=1)).strftime("%Y-%m")
+
+
 async def seed_fixed_assets(db):
+    """Aset tetap demo lewat produsen asli (P3, sisa E-02 / L-01): `fixed_asset_service.create_asset` dengan jurnal
+    perolehan (Dr akun aset kategori / Cr laba ditahan = saldo awal demo), lalu penyusutan bulan lalu lewat
+    `post_all_depreciation` — dulu `delete_many` + `insert_many` dokumen skema lama TANPA jurnal sehingga register aset
+    ≠ buku besar dan akumulasi penyusutan hanya angka karangan. Idempoten: bila aset demo sudah ada, tidak dibuat
+    ulang (aset & jurnalnya berstatus legal hold — tidak dihapus)."""
+    from core.exceptions import AuroraException
+    from services import fixed_asset_service, gl_mapping
+
     print("Seeding fixed assets...")
     outlets = await db["outlets"].find({"active": True}).to_list(None)
     if not outlets:
         print("  ⚠ No outlets, skipping fixed assets")
+        return
+    if await db["fixed_assets"].count_documents({"created_by": SEED_USER, "deleted_at": None}):
+        print("  → aset demo sudah ada, dilewati")
+        return
+    try:
+        opening_equity = await gl_mapping.resolve("retained_earnings")
+    except AuroraException as e:
+        print(f"  ⚠ Akun laba ditahan belum dipetakan ({e}) — aset demo tidak dibuat")
         return
 
     ASSET_TYPES = [
@@ -106,39 +133,29 @@ async def seed_fixed_assets(db):
         {"name": "Laptop & Komputer", "category": "Peralatan IT", "value": 16_000_000, "life": 5},
     ]
 
-    assets = []
-    for i, outlet in enumerate(outlets):
-        asset_types_for_outlet = random.sample(ASSET_TYPES, min(len(ASSET_TYPES), random.randint(4, 8)))
-        for at in asset_types_for_outlet:
-            acq_date = date_ago(random.randint(180, 1095))  # 6 months to 3 years ago
-            acq_value = at["value"]
-            useful_life = at["life"]
-            dep_per_year = acq_value / useful_life
-            dep_per_month = dep_per_year / 12
-            months_elapsed = random.randint(6, min(36, useful_life * 12))
-            accum_dep = dep_per_month * months_elapsed
-            book_value = max(0, acq_value - accum_dep)
-
-            assets.append(doc({
-                "asset_number": f"FA-{outlet.get('name', '')[:3].upper()}-{str(len(assets)+1).zfill(4)}",
-                "name": f"{at['name']}",
-                "category": at["category"],
-                "outlet_id": outlet["id"], "outlet_name": outlet.get("name"),
-                "acquisition_date": acq_date,
-                "acquisition_value": acq_value,
-                "useful_life_years": useful_life,
-                "depreciation_method": "straight_line",
-                "depreciation_per_month": round(dep_per_month),
-                "accumulated_depreciation": round(accum_dep),
-                "book_value": round(book_value),
-                "status": "active" if book_value > 0 else "fully_depreciated",
-                "notes": f"Aset {at['category']} untuk {outlet.get('name')}",
-                "condition": random.choice(["excellent", "good", "good", "fair"]),
-            }))
-
-    await db["fixed_assets"].delete_many({})
-    await db["fixed_assets"].insert_many(assets)
-    print(f"  → {len(assets)} fixed assets")
+    created = skipped = 0
+    for outlet in outlets:
+        for at in random.sample(ASSET_TYPES, min(len(ASSET_TYPES), random.randint(4, 8))):
+            payload = {
+                "name": at["name"], "category": _DEMO_ASSET_CATEGORY.get(at["category"], "OTHER"),
+                "purchase_date": date_ago(random.randint(180, 1095)),  # 6 bulan – 3 tahun lalu
+                "purchase_cost": at["value"], "useful_life_years": at["life"], "dep_method": "straight_line",
+                "outlet_id": outlet["id"], "location": outlet.get("name"),
+                "notes": f"Aset {at['category']} untuk {outlet.get('name')} (saldo awal demo)",
+                "acquisition_credit_id": opening_equity,
+            }
+            try:
+                await fixed_asset_service.create_asset(payload, user_id=SEED_USER)
+                created += 1
+            except AuroraException as e:   # periode ditutup / akun belum dipetakan → lewati, jangan sisipkan mentah
+                skipped += 1
+                print(f"    ⚠ skip {at['name']} ({outlet.get('name')}): {e}")
+    print(f"  → {created} fixed assets (jurnal perolehan), {skipped} dilewati")
+    try:
+        dep = await fixed_asset_service.post_all_depreciation(_prev_period(), user_id=SEED_USER)
+        print(f"  → penyusutan {dep['period']}: {dep['posted']} aset")
+    except AuroraException as e:
+        print(f"    ⚠ penyusutan demo dilewati: {e}")
 
 
 async def main():

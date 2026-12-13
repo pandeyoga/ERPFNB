@@ -15,6 +15,7 @@ import api, { unwrap, unwrapError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { canOpenPath } from "@/lib/unifiedNav";
 import { fmtRp } from "@/lib/format";
+import { hasSodOverride } from "./cashBankShared";
 
 const PILL = { beres: ["confirmed", "Beres"], info: ["submitted", "Info"], warning: ["pending", "Perlu dicek"], kritis: ["rejected", "Wajib"] };
 
@@ -51,9 +52,11 @@ export default function CloseAssistantCard() {
   const book = async (p) => {
     setPosting(p.journal.description);
     try {
-      await api.post("/finance/journals/manual", p.journal);
-      await api.post("/finance/journals/manual", p.reversal);
-      toast.success("Accrual & jurnal balik dibukukan");
+      // SoD P3 / L-42: tanpa izin override, jurnal diajukan dan diposting pengguna lain
+      const extra = hasSodOverride(user) ? {} : { submit: true };
+      await api.post("/finance/journals/manual", { ...p.journal, ...extra });
+      await api.post("/finance/journals/manual", { ...p.reversal, ...extra });
+      toast.success(extra.submit ? "Accrual & jurnal balik diajukan — menunggu diposting" : "Accrual & jurnal balik dibukukan");
       setAccr((a) => ({ ...a, usulan: a.usulan.map((x) => (x === p ? { ...x, sudah_dibukukan: true } : x)) }));
     } catch (e) { toast.error(unwrapError(e)); } finally { setPosting(""); }
   };

@@ -20,5 +20,6 @@ from services._period.guards import (  # noqa: F401
 )
 from services._period.tax_settlement import (  # noqa: F401
     generate_tax_settlement_je,
+    get_tax_settlement,
     preview_tax_settlement,
 )

@@ -26,6 +26,7 @@ export const MONEY_ROUTES = [
   ["POST", "/api/finance/payment-run-templates/{tmpl_id}/apply"],
   ["POST", "/api/finance/journals/manual"],
   ["POST", "/api/finance/journals/{je_id}/reverse"],
+  ["POST", "/api/finance/journals/requests/{rid}/post"],
   ["POST", "/api/finance/recurring-journals/{tid}/run"],
   ["POST", "/api/finance/cash-bank/vouchers"],
   ["POST", "/api/finance/cash-bank/vouchers/{vid}/submit"],

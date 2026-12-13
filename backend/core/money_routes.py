@@ -50,6 +50,7 @@ MONEY_ROUTES: tuple[tuple[str, str, str], ...] = (
     # ── jurnal ──
     ("POST", "/api/finance/journals/manual", "journal"),
     ("POST", "/api/finance/journals/{je_id}/reverse", "journal"),
+    ("POST", "/api/finance/journals/requests/{rid}/post", "journal"),
     ("POST", "/api/finance/recurring-journals/{tid}/run", "journal"),
     # ── kas & bank ──
     ("POST", "/api/finance/cash-bank/vouchers", "cash_bank"),
@@ -158,6 +159,7 @@ NOT_MONEY: dict[tuple[str, str], str] = {
     ("POST", "/api/finance/recurring-journals/{tid}/resume"): _CFG,
     ("DELETE", "/api/finance/recurring-journals/{tid}"): _CFG,
     ("POST", "/api/finance/invariants/run"): "kontrol buku besar baca-saja",
+    ("POST", "/api/finance/journals/requests/{rid}/reject"): "tolak pengajuan jurnal (belum ada jurnal), " + _STATE,
     ("POST", "/api/finance/periods/{period}/close"): "langkah tutup buku (transisi status periode, cakupan B1)",
     ("POST", "/api/finance/periods/{period}/lock"): "transisi status periode",
     ("POST", "/api/finance/periods/{period}/unlock"): "transisi status periode",

@@ -72,7 +72,9 @@ def _token(user: dict, *, agent: bool = False, tv: int = 0) -> str:
 
 async def _users(db, *users) -> None:
     if not await db.roles.find_one({"id": "r-uji"}):
-        await db.roles.insert_one({"id": "r-uji", "code": "UJI_SEMUA", "permissions": ["*"], "deleted_at": None})
+        # P3 / L-42: JE manual langsung oleh pembuatnya butuh izin eksplisit SoD override (`*` tidak dihitung)
+        await db.roles.insert_one({"id": "r-uji", "code": "UJI_SEMUA", "permissions": ["*", "finance.sod.override"],
+                                   "deleted_at": None})
     for u in users:
         await db.users.insert_one({**u, "status": "active", "is_active": True, "deleted_at": None})
 
@@ -242,11 +244,11 @@ def test_l09_server_error_is_not_locked(app, db, monkeypatch):
         real = journals.post_manual_journal
         calls = {"n": 0}
 
-        async def flaky(payload, *, user):
+        async def flaky(payload, *, user, **kw):   # kw: sod=True dari route (P3 / L-42)
             calls["n"] += 1
             if calls["n"] == 1:
                 raise RuntimeError("koneksi DB putus")
-            return await real(payload, user=user)
+            return await real(payload, user=user, **kw)
         monkeypatch.setattr(journals, "post_manual_journal", flaky)
         from services import finance_service
         monkeypatch.setattr(finance_service, "post_manual_journal", flaky, raising=False)

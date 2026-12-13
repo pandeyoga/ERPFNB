@@ -25,6 +25,8 @@ from core.audit import log as audit_log
 from core.claims import claim_transition
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, NotFoundError, ValidationError
+from core.money import dual
+from services._money.spec import mark as money_mark
 
 logger = logging.getLogger("aurora.recurring_journal")
 FREQUENCIES = {"monthly": ("Bulanan", 1), "quarterly": ("Kuartalan", 3), "yearly": ("Tahunan", 12)}
@@ -64,8 +66,8 @@ async def _validate_lines(lines: list[dict], *, user: dict) -> list[dict]:
     out = []
     for ln, (d, c) in zip(lines, amounts):
         coa = coa_map[ln["coa_id"]]
-        out.append({"coa_id": coa["id"], "coa_code": coa.get("code"), "coa_name": coa.get("name"), "dr": d / 100,
-                    "cr": c / 100, "memo": (ln.get("memo") or "").strip()[:200]})
+        out.append({"coa_id": coa["id"], "coa_code": coa.get("code"), "coa_name": coa.get("name"), **dual("dr", d),
+                    **dual("cr", c), "memo": (ln.get("memo") or "").strip()[:200]})  # P3/F1: sen + cermin
     return out
 
 
@@ -102,7 +104,7 @@ async def save_template(payload: dict, *, user: dict, tid: Optional[str] = None)
     data["end_date"] = data.get("end_date") or None
     data["max_runs"] = int(data["max_runs"]) if data.get("max_runs") not in (None, "", 0, "0") else None
     data["lines"] = await _validate_lines(data.get("lines") or [], user=user)
-    data["amount"] = round(sum(ln["dr"] for ln in data["lines"]), 2)
+    data.update({**dual("amount", sum(ln["dr_sen"] for ln in data["lines"])), **money_mark("recurring_journals")})
     data["auto_reverse"] = bool(data.get("auto_reverse"))
     if data.get("outlet_id"):
         from core.security import enforce_outlet_scope
