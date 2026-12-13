@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gerbang CI "ratchet" audit data (T2) — metrik statis G1..G15 vs baseline ter-commit.
+"""Gerbang CI "ratchet" audit data (T2) — metrik statis G1..G18 vs baseline ter-commit.
 
 Pemakaian (dari akar repo):
     python3 scripts/audit_data/gates.py                    # cetak metrik + banding baseline (exit 1 bila ada yang NAIK)
@@ -42,6 +42,19 @@ Metrik (semua dihitung dengan AST/regex lokal, tanpa impor kode aplikasi — kec
   G14 ukuran PR jalur uang: pemeriksaan PR (scripts/audit_data/pr_size.py, CI pull_request) terpasang & daftar path
       uangnya (PR_UANG_PATHS) tidak basi. Angka = masalah konfigurasi. Batas: PR_BATAS_BERKAS / PR_BATAS_BARIS. (L-23)
   G15 CLAUDE.md: semua path/berkas yang disebut ada, dan aturan data inti (ATURAN_INTI_CLAUDE) tercantum. (L-23, Pr1)
+  --- P3 (ADR-0012 integer sen, docs/money/RENCANA_INTEGER_SEN.md §7; detektor di scripts/audit_data/money_fields.py) ---
+  G16 aritmetika float pada uang: `float(` / `round(…, 2)` yang argumennya atau targetnya nama field uang
+      (`money_fields.is_money`) [services/ + routers/]; `core/money.py` dikecualikan. (money_fields.g16_sites)
+  G17 tulis-ganda tidak lengkap di koleksi sen (kunci `MONEY_SPEC` di backend/services/_money/spec.py; berkas tidak ada
+      = belum ada koleksi sen = 0; tidak terbaca = pelanggaran): situs tulis yang mengisi `f` tanpa `f_sen` atau
+      sebaliknya (insert/replace/`$set`/`$setOnInsert`/`$push`/pipeline/bulk), `$inc`/`$mul` pada field uang (pakai
+      money.inc_pipeline), dokumen/update/isi array tak terlacak (spread parameter, fungsi modul lain). Pembungkus dari
+      core.money / services._money dipercaya. [core services routers utils repositories seed]
+  G18 baca rupiah lama di koleksi sen: `$sum` dan perbandingan `$gt/$gte/$lt/$lte` (filter, `$match`, `$expr`/`$cond`)
+      pada `f` tanpa sufiks `_sen`; plus konversi sen manual di luar core/money.py (`x_sen / 100`, `… * 100` ke
+      `*_sen`, `int(round(uang * 100))`). `$inc` pada field rupiah dihitung di G17 saja (tidak ganda). Persentase
+      `nominal * tarif / 100` bukan konversi sen (G16/money.pct). (money_fields.sen_sites)
+      Pengecualian G16–G18 beralasan: komentar `# money-ok: alasan` di baris itu / tepat di atas pernyataannya.
 
 Aturan ratchet: angka NAIK = gagal. Angka TURUN = lulus tetapi baseline harus diperbarui (jalankan --update-baseline
 lalu commit) supaya perbaikan tidak bisa mundur lagi. Mengubah DEFINISI gerbang (mis. core/money_routes.py baru)
@@ -1352,7 +1365,7 @@ MODUL_INTI_UANG = (
     "backend/core/security.py", "backend/core/clock.py", "backend/core/collections.py", "backend/core/db.py",
     "backend/services/_inventory/valuation.py", "backend/services/tax_profile_service.py",
     "backend/services/tax_rules_id.py", "backend/services/_pph21/*.py", "backend/services/backup_service.py",
-    "backend/scripts/restore_drill.py",
+    "backend/scripts/restore_drill.py", "backend/core/money.py",
 )
 ADR_DIR = ("docs", "adr")
 ADR_MAKS_BARIS = 60
@@ -1443,6 +1456,7 @@ PR_UANG_PATHS = (
     "backend/services/efaktur_service.py", "backend/services/ebupot_service.py", "backend/services/outlet_service.py",
     "backend/services/recurring_journal_service.py", "backend/services/journal_service.py",
     "backend/core/tx.py", "backend/core/claims.py", "backend/core/idempotency.py", "backend/core/outbox.py",
+    "backend/core/money.py",
     "backend/routers/payments.py", "backend/routers/payment_runs.py", "backend/routers/payment_requests.py",
     "backend/routers/cash_bank.py", "backend/routers/ar.py", "backend/routers/finance.py", "backend/routers/tax.py",
     "backend/routers/credit_notes.py", "backend/routers/fixed_asset.py",
@@ -1570,6 +1584,66 @@ def g15() -> list[str]:
     return sorted(out)
 
 
+# ── G16–G18: uang integer sen (detektor di money_fields.py, dimuat per path — skrip audit, bukan kode aplikasi) ──
+_MF = None
+_SEN_SCAN = _SCAN_APP + ("seed",)
+
+
+def money_fields_mod():
+    global _MF
+    if _MF is None:
+        import importlib.util
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "money_fields.py")
+        spec = importlib.util.spec_from_file_location("_gates_money_fields", path)
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = mod
+        spec.loader.exec_module(mod)
+        _MF = mod
+    return _MF
+
+
+def _parsed(subs) -> list:
+    """Berkas ter-parse (cache gates) sebagai objek ber-atribut path/rel/src/tree untuk detektor money_fields."""
+    from types import SimpleNamespace
+    out = []
+    for sub in subs:
+        for p in _files(sub):
+            tree = _parse(p)
+            if tree is not None:
+                out.append(SimpleNamespace(path=p, rel=_rel_b(p), src=_src(p), tree=tree))
+    return out
+
+
+def g16() -> list[str]:
+    return sorted(money_fields_mod().g16_sites(_parsed(("services", "routers"))))
+
+
+def _sen_scan() -> tuple[list[str], list[str]]:
+    mf = money_fields_mod()
+    spec_path = os.path.join(BACKEND, *mf.SPEC_REL.split("/"))
+    fp = []
+    for sub in _SEN_SCAN:
+        for p in _files(sub):
+            st = os.stat(p)
+            fp.append((p, st.st_mtime_ns, st.st_size))
+    if os.path.exists(spec_path):
+        st = os.stat(spec_path)
+        fp.append((spec_path, st.st_mtime_ns, st.st_size))
+    key = ("sen", BACKEND, tuple(fp))
+    if key not in _CACHE:
+        spec, errors = mf.load_money_spec(BACKEND)
+        _CACHE[key] = mf.sen_sites(_parsed(_SEN_SCAN), spec, errors)
+    return _CACHE[key]
+
+
+def g17() -> list[str]:
+    return _sen_scan()[0]
+
+
+def g18() -> list[str]:
+    return _sen_scan()[1]
+
+
 GATES = {
     "G1": ("transisi status tanpa CAS", g1),
     "G2": ("except Exception menelan galat posting jurnal", g2),
@@ -1586,6 +1660,9 @@ GATES = {
     "G13": ("ADR: modul inti uang tanpa ADR / ADR tidak lengkap", g13),
     "G14": ("pemeriksa ukuran PR jalur uang tidak terpasang / path basi", g14),
     "G15": ("CLAUDE.md: path tidak ada / aturan data inti hilang", g15),
+    "G16": ("aritmetika float (float/round 2) pada field uang", g16),
+    "G17": ("tulis-ganda rupiah/_sen tidak lengkap di koleksi sen", g17),
+    "G18": ("$sum/perbandingan rupiah lama di koleksi sen + konversi sen manual", g18),
 }
 
 
@@ -1602,7 +1679,8 @@ def write_baseline(res: dict) -> None:
     data = {
         "_catatan": "Ratchet audit data (T2). Angka hanya boleh turun. Perbarui: python3 scripts/audit_data/gates.py "
                     "--update-baseline. G5–G15 dari P1-18 (baseline awal 2026-12-12); G11/G12 memakai "
-                    "core/money_routes.py bila ada (perubahan sumber = perbarui baseline sekali).",
+                    "core/money_routes.py bila ada (perubahan sumber = perbarui baseline sekali). G16–G18 dari P3 "
+                    "(ADR-0012 integer sen; G17/G18 berlaku per koleksi di services/_money/spec.py MONEY_SPEC).",
         "metrics": {k: len(v) for k, v in res.items()},
         "deskripsi": {k: GATES[k][0] for k in GATES},
     }
@@ -1631,7 +1709,7 @@ def compare(res: dict, base: dict) -> tuple[list[str], list[str]]:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--update-baseline", action="store_true")
-    ap.add_argument("--list", metavar="G", help="cetak daftar situs untuk satu gerbang (G1..G15)")
+    ap.add_argument("--list", metavar="G", help="cetak daftar situs untuk satu gerbang (G1..G18)")
     a = ap.parse_args()
     if a.list:
         g = a.list.upper()
