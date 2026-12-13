@@ -16,7 +16,7 @@ import { InlineHelp } from "@/components/shared/InlineHelp";
 import EmptyState from "@/components/shared/EmptyState";
 import { FormActionBar } from "@/components/shared/UnsavedChanges";
 import api, { unwrap, unwrapError } from "@/lib/api";
-import { fmtNumber } from "@/lib/format";
+import { fmtNumber, periodJakarta } from "@/lib/format";
 
 export const FEATURE_LABELS = {
   agent: "Asisten AI (agen)",
@@ -40,7 +40,7 @@ const EFFORTS = [
 ];
 
 const usd = (v) => `$${Number(v || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const thisMonth = () => new Date().toISOString().slice(0, 7);
+const thisMonth = () => periodJakarta();
 
 function toForm(p) {
   return {

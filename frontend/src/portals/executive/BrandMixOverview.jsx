@@ -27,7 +27,7 @@ import CompactStatCard from "@/components/shared/CompactStatCard";
 import LoadingState from "@/components/shared/LoadingState";
 import EmptyState from "@/components/shared/EmptyState";
 import SimpleSelect from "@/components/shared/SimpleSelect";
-import { fmtRp, fmtPct } from "@/lib/format";
+import { fmtRp, fmtPct, periodJakarta } from "@/lib/format";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 /** Warna teks yang terbaca di atas warna brand (hex): putih untuk warna gelap, gelap untuk warna terang. */
@@ -55,7 +55,7 @@ const COLORS = ["#7C3AED", "#3B82F6", "#10B981", "#F59E0B", "#EC4899", "#06B6D4"
 export default function BrandMixOverview({ embedded = false }) {
   const navigate = useNavigate();
   const [data, setData] = useState(null);
-  const [period, setPeriod] = useState(() => new Date().toISOString().slice(0, 7));
+  const [period, setPeriod] = useState(() => periodJakarta());
   const [loading, setLoading] = useState(true);
   const [sortBy, setSortBy] = useState("revenue"); // revenue | gp_pct
 
@@ -75,9 +75,7 @@ export default function BrandMixOverview({ embedded = false }) {
   // Generate last 6 months for picker
   const periodOptions = [];
   for (let i = 0; i < 6; i++) {
-    const d = new Date();
-    d.setMonth(d.getMonth() - i);
-    periodOptions.push(d.toISOString().slice(0, 7));
+    periodOptions.push(periodJakarta(i));
   }
 
   const brands = useMemo(() => (

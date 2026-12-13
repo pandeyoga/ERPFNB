@@ -1,10 +1,11 @@
 """Brand-level drilldown."""
 from __future__ import annotations
 
-from datetime import datetime, timezone, timedelta
+from datetime import timedelta
 from typing import Optional
 
 from core.db import get_db
+from core.clock import today_local
 from core.exceptions import NotFoundError
 from services._exec_drilldown._common import _resolve_period, _period_to_range
 
@@ -60,7 +61,7 @@ async def brand_drilldown(*, brand_id: str, period: Optional[str] = None) -> dic
     net = gross_profit - opex_total
     gp_pct = (gross_profit / gl_revenue * 100) if gl_revenue else 0
 
-    today = datetime.now(timezone.utc).date()
+    today = today_local()  # L-37: hari bisnis WIB, bukan tanggal UTC
     start_30 = today - timedelta(days=29)
     dates = [(start_30 + timedelta(days=i)).isoformat() for i in range(30)]
     series_by_outlet: dict[str, dict[str, float]] = {}

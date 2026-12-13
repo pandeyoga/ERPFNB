@@ -19,6 +19,7 @@ from datetime import datetime, timezone, date, timedelta
 from typing import Optional
 
 from core.db import get_db, serialize
+from core.clock import today_local
 
 logger = logging.getLogger("aurora.report_schedule")
 
@@ -219,7 +220,7 @@ async def _build_finance_ap_aging_weekly() -> dict:
 async def _build_exec_weekly_performance() -> dict:
     """Build executive weekly performance summary (this week vs last week)."""
     db = get_db()
-    today_dt = date.today()
+    today_dt = today_local()  # L-37: hari bisnis WIB (date.today() = jam server/UTC)
     # This week: Mon–today
     days_since_monday = today_dt.weekday()
     week_start = today_dt - timedelta(days=days_since_monday)
@@ -273,7 +274,7 @@ async def _build_finance_daily_validation() -> dict:
     """Build daily validation reminder for Finance team."""
     db = get_db()
     pending_sales = await db["daily_sales"].count_documents({"status": "pending_validation", "deleted_at": None})
-    today = date.today().isoformat()
+    today = today_local().isoformat()  # L-37: hari bisnis WIB (date.today() = jam server/UTC)
     text = (
         f"📋 *Validation Reminder — {today}*\n\n"
         f"Ada {pending_sales} Daily Sales yang menunggu validasi.\n\n"

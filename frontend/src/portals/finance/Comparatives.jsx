@@ -7,7 +7,7 @@ import { Label } from "@/components/ui/label";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import LoadingState from "@/components/shared/LoadingState";
 import CompactStatCard from "@/components/shared/CompactStatCard";
-import { fmtRp, fmtNumber } from "@/lib/format";
+import { fmtRp, fmtNumber, periodJakarta } from "@/lib/format";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import useOutletScope from "@/hooks/useOutletScope";
@@ -26,7 +26,7 @@ export default function Comparatives() {
   const [catalog, setCatalog] = useState(null);
 
   const [metric, setMetric] = useState("sales");
-  const [period, setPeriod] = useState(() => new Date().toISOString().slice(0, 7));
+  const [period, setPeriod] = useState(() => periodJakarta());
   const [compareTo, setCompareTo] = useState("mom");
   // Brand mengikuti konteks TopNav (dikirim otomatis); di sini hanya filter Toko lokal.
   const { outletId, storeFilter } = useOutletScope();

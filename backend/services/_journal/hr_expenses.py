@@ -1,6 +1,6 @@
 """_journal/hr_expenses.py — HR expense & voucher journal postings."""
-from datetime import datetime, timezone
 from typing import Optional
+from core.clock import local_date_str, today_str
 
 from services import gl_mapping
 from services._journal._common import _post_journal
@@ -45,7 +45,8 @@ async def post_for_voucher_redeem(voucher: dict, *, user_id: str) -> Optional[di
     voucher_liab = await gl_mapping.resolve("voucher_liability")
     breakage = await gl_mapping.resolve("voucher_breakage_income")
     return await _post_journal(
-        entry_date=(voucher.get("redeemed_at") or datetime.now(timezone.utc).isoformat())[:10],
+        # L-37: tanggal bisnis WIB dari stempel redeem (UTC dipotong 10 karakter = hari sebelumnya 00:00–06:59 WIB)
+        entry_date=local_date_str(voucher.get("redeemed_at")) or today_str(),
         description=f"Voucher redeem {voucher.get('code')}",
         source_type="voucher_redeem",
         source_id=voucher["id"],

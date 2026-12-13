@@ -11,6 +11,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Optional
 
 from core.db import get_db, serialize
+from core.clock import today_local
 from core.exceptions import NotFoundError, ValidationError
 from services.cache_service import cache_or_compute, cache_invalidate
 
@@ -374,7 +375,7 @@ async def project_position(*, days: int = 30) -> dict:
     pos = await compute_position()
     db = get_db()
     # AP outflow projection by due_date
-    today = datetime.now(timezone.utc).date()
+    today = today_local()  # L-37: hari bisnis WIB, bukan tanggal UTC
     horizon = today + timedelta(days=days)
     ap_rows = await db.ap_ledgers.find({
         "status": {"$in": ["open", "partial", "overdue"]}, "deleted_at": None,

@@ -536,10 +536,10 @@ async def update_job_application(
 ):
     """Update job application status and notes."""
     from core.db import get_db, serialize
-    from datetime import datetime, timezone
+    from core.clock import now_iso
     db = get_db()
     allowed_statuses = {"new", "reviewed", "shortlisted", "rejected", "hired"}
-    updates = {"updated_at": datetime.now(timezone.utc)}
+    updates = {"updated_at": now_iso()}  # P2-1: job_applications berformat teks ISO (job_application_service)
     if "status" in payload:
         if payload["status"] not in allowed_statuses:
             from core.exceptions import ValidationError

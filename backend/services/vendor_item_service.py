@@ -152,7 +152,7 @@ async def upsert_from_po(po_doc: dict, *, user_id: str = "system") -> None:
     vendor_id = po_doc.get("vendor_id")
     if not vendor_id:
         return
-    po_date = po_doc.get("order_date", _now()[:10])
+    po_date = po_doc.get("order_date") or _biz_today()  # L-37: WIB
     doc_no = po_doc.get("doc_no", "")
     doc_id = po_doc.get("id", "")
     for ln in po_doc.get("lines") or []:
@@ -184,7 +184,7 @@ async def upsert_from_gr(gr_doc: dict, *, user_id: str = "system") -> None:
     vendor_id = gr_doc.get("vendor_id")
     if not vendor_id:
         return
-    gr_date = gr_doc.get("receive_date", _now()[:10])
+    gr_date = gr_doc.get("receive_date") or _biz_today()  # L-37: WIB
     doc_no = gr_doc.get("doc_no", "")
     doc_id = gr_doc.get("id", "")
     for ln in gr_doc.get("lines") or []:

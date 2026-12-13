@@ -1,10 +1,10 @@
 """Reservation reports for Executive and Finance portals."""
 from __future__ import annotations
 
-from datetime import date
 from typing import Optional
 
 from core.db import get_db
+from core.clock import today_local
 
 
 async def executive_summary(
@@ -41,7 +41,7 @@ async def executive_summary(
     total = sum(v["count"] for v in by_status.values())
     total_pax = sum(v["total_pax"] for v in by_status.values())
 
-    today = date.today().isoformat()
+    today = today_local().isoformat()  # L-37: hari bisnis WIB (date.today() = jam server/UTC)
     upcoming_q = {
         **q,
         "status": {"$in": ["pending", "confirmed"]},

@@ -8,7 +8,8 @@ hr_service.list_service_charge. Query langsung ke koleksi domain lain yang tersi
 from __future__ import annotations
 
 from core.clock import period_now as _biz_period, today_str as _biz_today  # SSOT-11: WIB business date
-from datetime import datetime, timezone, timedelta
+from core.clock import today_local
+from datetime import timedelta
 from typing import Optional
 
 from core.db import get_db
@@ -91,7 +92,7 @@ async def outlet_drilldown(*, outlet_id: str, period: Optional[str] = None) -> d
     staff = {"employee_count": employee_count, "incentive_period_total": round(incentive_total, 2), "service_charge_distributed": round(float((service_period or {}).get("distributable", 0) or 0), 2), "service_charge_status": (service_period or {}).get("status", "not_calculated")}
 
     # Sales trend (30d)
-    today = datetime.now(timezone.utc).date()
+    today = today_local()  # L-37: hari bisnis WIB, bukan tanggal UTC
     start_30 = today - timedelta(days=29)
     dates = [(start_30 + timedelta(days=i)).isoformat() for i in range(30)]
     series_map: dict[str, float] = {}

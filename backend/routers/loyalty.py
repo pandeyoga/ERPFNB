@@ -12,6 +12,7 @@ from core.exceptions import ok_envelope
 
 from core.config import settings
 from core.db import get_db
+from core.clock import today_local
 from models.customer import (
     CustomerCreate,
     CustomerResponse,
@@ -266,7 +267,6 @@ async def get_customer_stats(
     - recent_transactions: last 5 transactions
     - referral_code: customer's referral code
     """
-    from datetime import date as dt_date
     from services.reward_service import get_all_rewards
 
     # Count redeemable rewards
@@ -297,7 +297,7 @@ async def get_customer_stats(
     birthday_bonus = 0
     if customer.date_of_birth:
         try:
-            today = dt_date.today()
+            today = today_local()  # L-37: bulan ulang tahun menurut WIB
             bday_month = int(customer.date_of_birth.split("-")[1])
             if today.month == bday_month:
                 is_birthday_month = True

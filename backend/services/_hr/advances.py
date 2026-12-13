@@ -8,6 +8,7 @@ from typing import Optional
 
 from core.audit import log as audit_log
 from core.claims import claim_transition, claimed
+from core.clock import today_str
 from core.scope import outlet_condition, and_outlet_scope
 from core.db import get_db, serialize
 from core.exceptions import (
@@ -280,7 +281,7 @@ async def mark_advance_installment_paid(adv_id: str, period: str, *, user: dict)
             from services._journal._common import _post_journal
             try:
                 je = await _post_journal(
-                    entry_date=_now()[:10],
+                    entry_date=today_str(),  # L-37: hari bisnis WIB, bukan tanggal UTC
                     description=f"Cicilan kasbon {d.get('doc_no', '')} {period} (manual)",
                     source_type="employee_advance_repayment",
                     source_id=f"{adv_id}:{period}",

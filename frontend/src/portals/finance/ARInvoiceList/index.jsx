@@ -26,7 +26,7 @@ import EmptyState from "@/components/shared/EmptyState";
 import StatusPill, { statusLabel } from "@/components/shared/StatusPill";
 import api from "@/lib/api";
 import { toast } from "sonner";
-import { formatCurrency, formatDateID } from "@/lib/format";
+import { formatCurrency, formatDateID, periodJakarta } from "@/lib/format";
 import { InvoiceCreateDialog, CustomerCreateDialog, ReceiptDialog, InvoiceDetailDialog, CustomerEditDialog, InvoiceEditDialog, ReminderDialog } from "../ARInvoiceDialogs";
 import useExcelExport from "@/hooks/useExcelExport";
 import { confirmDialog } from "@/components/shared/confirmDialog";
@@ -44,7 +44,7 @@ export default function ARInvoiceList({ embedded = false }) {
   // filters
   const [filterPeriod, setFilterPeriod] = useState("");
   const [filterStatus, setFilterStatus] = useState("");
-  const [reconPeriod, setReconPeriod] = useState(new Date().toISOString().slice(0, 7));
+  const [reconPeriod, setReconPeriod] = useState(periodJakarta());
 
   // dialogs
   const [invoiceDialog, setInvoiceDialog] = useState(false);

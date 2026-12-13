@@ -37,6 +37,9 @@ logger = logging.getLogger("aurora")
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     await init_db()
+    # L-58 / R1-18: setiap migrasi data saat boot tercatat di buku `schema_migrations` (core/migrations.py) — versi,
+    # waktu, jumlah dokumen berubah; kunci antar-proses saat beberapa worker start bersamaan. Logika & urutan tetap.
+    from core.migrations import ONCE, run_migration
     # Attach DB log sink (logs persist to log_entries collection)
     try:
         get_db_sink()
@@ -59,7 +62,8 @@ async def lifespan(_: FastAPI):
     # Phase 12B \u2014 encrypt any legacy plaintext is_secret values in system_settings
     try:
         from services.system_settings_service import encrypt_legacy_plaintext_secrets
-        result = await encrypt_legacy_plaintext_secrets()
+        result = await run_migration("encrypt_legacy_plaintext_secrets", encrypt_legacy_plaintext_secrets,
+                                     title="Phase 12B: enkripsi nilai rahasia lama di system_settings") or {}
         if result.get("encrypted"):
             logger.info(
                 "system_settings encryption migration: encrypted=%d skipped=%d errors=%d",
@@ -71,7 +75,8 @@ async def lifespan(_: FastAPI):
     # Audit Phase 2 — idempotent GL account migration (BPJS payable/expense, AR mapping)
     try:
         from services.gl_mapping import ensure_default_accounts
-        added = await ensure_default_accounts()
+        added = await run_migration("gl_mapping_default_accounts", ensure_default_accounts,
+                                    title="Akun GL bawaan (BPJS, piutang) & pemetaan")
         if added:
             logger.info("gl_mapping defaults added: %s", added)
     except Exception:  # noqa: BLE001
@@ -80,34 +85,49 @@ async def lifespan(_: FastAPI):
     try:
         from services._hr_payroll.salary_migration import migrate_employee_salary_to_master
         from utils.number_series import ensure_dedicated_series
-        await migrate_employee_salary_to_master()
-        await ensure_dedicated_series()
+        await run_migration("employee_salary_to_master", migrate_employee_salary_to_master,
+                            title="Gaji karyawan → salary_masters")
+        await run_migration("dedicated_number_series", ensure_dedicated_series, title="Deret nomor dokumen khusus")
         from services.data_migrations import (customer_identity_keys, legacy_seed_field_names, unify_journal_schema,
                                               withholding_rate_units)
-        await unify_journal_schema()
-        await customer_identity_keys()
-        await legacy_seed_field_names()
-        await withholding_rate_units()
+        await run_migration("unify_journal_schema", unify_journal_schema,
+                            title="B1/SSOT-05: doc_no ↔ je_number, outlet_id jurnal satu toko")
+        await run_migration("customer_identity_keys", customer_identity_keys, title="POS-05: phone_key pelanggan")
+        await run_migration("legacy_seed_field_names", legacy_seed_field_names,
+                            title="UI-DATA-01..03: nama field seed lama, order KDO/BDO lama")
+        await run_migration("withholding_rate_units", withholding_rate_units, title="P0-6 (L-04): satuan tarif PPh potong")
     except Exception:  # noqa: BLE001
         logger.exception("salary_migration_failed")
 
     try:  # P1-4 (L-17/L-46): email ternormalisasi, unik employees.user_id/email, cuti lama → employees.id
         from services.data_migrations import employee_identity
-        await employee_identity()
+        await run_migration("employee_identity", employee_identity,
+                            title="P1-4: email ternormalisasi, unik employees.user_id/email, cuti → employees.id")
     except Exception:  # noqa: BLE001
         logger.exception("employee_identity_migration_failed")
 
     try:  # P0-2 (S-02): hash/rahasia di entri audit lama → $unset (idempoten)
         from services.data_migrations import redact_audit_log_secrets
-        await redact_audit_log_secrets()
+        await run_migration("redact_audit_log_secrets", redact_audit_log_secrets, title="P0-2 (S-02): rahasia di audit_log lama")
     except Exception:  # noqa: BLE001
         logger.exception("audit_log_redaction_migration_failed")
 
     try:  # P1-3 (L-15/L-40/L-35): kosakata movement_type, total_cost bertanda, transfer in_transit, saldo biaya (idempoten)
         from services._inventory.valuation import migrate_inventory_ledger
-        await migrate_inventory_ledger()
+        await run_migration("inventory_ledger", migrate_inventory_ledger,
+                            title="P1-3: movement_type, total_cost bertanda, transfer in_transit, saldo biaya")
     except Exception:  # noqa: BLE001
         logger.exception("inventory_ledger_migration_failed")
+
+    try:  # P2-1 (L-37/E-59, L-40/E-74): format waktu kanonik & kode akun baris jurnal — sekali per versi
+        from services.data_migrations import (JOURNAL_COA_CODES_VERSION, TIME_FORMATS_VERSION, backfill_journal_coa_codes,
+                                              normalize_time_formats)
+        await run_migration("normalize_time_formats", normalize_time_formats, mode=ONCE, version=TIME_FORMATS_VERSION,
+                            title="P2-1: stempel UTC ISO ber-offset & tanggal bisnis YYYY-MM-DD (periode tutup dilewati)")
+        await run_migration("journal_coa_codes", backfill_journal_coa_codes, mode=ONCE, version=JOURNAL_COA_CODES_VERSION,
+                            title="E-74: coa_code/coa_name baris jurnal dari COA (periode tutup dilewati)")
+    except Exception:  # noqa: BLE001
+        logger.exception("time_format_migration_failed")
 
     from services.ai.agent import executor as _ai_executor
     _ai_executor.set_app(app)  # agen menjalankan aksi lewat API ini sendiri (in-process)
@@ -123,7 +143,8 @@ async def lifespan(_: FastAPI):
         # Sourcing: kuartal Market List lama → price_periods + indeks koleksi harga
         from services.sourcing_service import ensure_indexes as _sourcing_indexes, migrate_legacy_quarters
         await _sourcing_indexes()
-        m = await migrate_legacy_quarters()
+        m = await run_migration("sourcing_legacy_quarters", migrate_legacy_quarters,
+                                title="Sourcing: kuartal Market List lama → price_periods")
         if m:
             logger.info("sourcing legacy quarter migration: %d", m)
     except Exception:  # noqa: BLE001
