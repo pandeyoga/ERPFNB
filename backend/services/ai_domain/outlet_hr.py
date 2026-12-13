@@ -15,6 +15,7 @@ from statistics import mean
 from typing import Optional
 
 from core.db import get_db
+from core.money import cents_to_float, read_cents, round_to_unit
 from utils.mongo_regex import prefix_match
 from core.security import scoped_outlet_ids
 
@@ -117,16 +118,17 @@ async def labor_cost(user: dict, *, period: Optional[str] = None, alert_pct: flo
     db = get_db()
     period = period or (_today().replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
     outlets = await _outlets(user)
-    pay: dict[Optional[str], float] = defaultdict(float)
+    pay: dict[Optional[str], int] = defaultdict(int)          # biaya tenaga kerja dalam sen (P3/F5, ADR-0012)
     heads: dict[Optional[str], int] = defaultdict(int)
     async for pc in db.payroll_cycles.find({"period": period, "deleted_at": None, "status": {"$nin": ["cancelled", "draft"]}}, {"_id": 0}):
         emps = pc.get("employees") or []
         if emps and any(e.get("outlet_id") for e in emps):
             for e in emps:
-                pay[e.get("outlet_id") or pc.get("outlet_id")] += float(e.get("gross") or e.get("total_gross") or 0) + float(e.get("bpjs_employer") or 0)
+                pay[e.get("outlet_id") or pc.get("outlet_id")] += (read_cents(e, "gross") or read_cents(e, "total_gross")) + \
+                    read_cents(e, "bpjs_employer")
                 heads[e.get("outlet_id") or pc.get("outlet_id")] += 1
         else:
-            pay[pc.get("outlet_id")] += float(pc.get("total_gross") or 0) + float(pc.get("total_bpjs_employer") or 0)
+            pay[pc.get("outlet_id")] += read_cents(pc, "total_gross") + read_cents(pc, "total_bpjs_employer")
             heads[pc.get("outlet_id")] += len(emps)
     rev: dict[str, float] = defaultdict(float)
     async for ds in db.daily_sales.find({"sales_date": prefix_match(period), "status": "validated", "deleted_at": None},
@@ -136,7 +138,7 @@ async def labor_cost(user: dict, *, period: Optional[str] = None, alert_pct: flo
     for oid in set(pay) | set(rev):
         if oid is not None and oid not in outlets:
             continue
-        p, r = round(pay.get(oid, 0.0), 0), round(rev.get(oid, 0.0), 0)
+        p, r = cents_to_float(round_to_unit(pay.get(oid, 0))), round(rev.get(oid, 0.0), 0)
         pct = round(p / r * 100, 1) if r else None
         rows.append({"toko": outlets.get(oid, "(kantor pusat / tanpa toko)"), "outlet_id": oid, "biaya_tenaga_kerja": p, "penjualan": r,
                      "labor_cost_pct": pct, "karyawan": heads.get(oid, 0),

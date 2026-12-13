@@ -26,7 +26,9 @@ from services._hr_payroll import overtime as overtime_mod
 from services._hr_payroll import pph21 as pph21_payroll
 from services._pph21 import engine as pph_engine
 from services._pph21 import rules as pph_rules
-from services.hr_constants import _calc_bpjs, _now, _period_now
+from core.money import dual, from_cents, legacy_to_cents, read_cents, to_cents
+from services._money.spec import mark as money_mark
+from services.hr_constants import _now, _period_now, bpjs_cents, bpjs_detail
 
 # CTL-10: employees on leave ("Cuti") stay on payroll; only terminated are excluded
 PAYROLL_EMPLOYEE_STATUSES = ["active", "leave"]
@@ -116,7 +118,8 @@ async def get_payroll(p_id: str) -> dict:
 
 
 async def _variable_sources(db, period: str, outlet_id: Optional[str], emp_ids: set) -> tuple[dict, dict, list, list]:
-    """Posted SC/incentive allocations relevant to this payroll → (sc_by_emp, inc_by_emp, sc_ids, inc_ids)."""
+    """Posted SC/incentive allocations relevant to this payroll → (sc_by_emp, inc_by_emp, sc_ids, inc_ids); porsi per
+    karyawan dalam integer sen (P3/F5, ADR-0012)."""
     sc_q: dict = {"period": period, "status": "posted", "deleted_at": None}
     if outlet_id:
         sc_q["outlet_id"] = outlet_id
@@ -126,7 +129,7 @@ async def _variable_sources(db, period: str, outlet_id: Optional[str], emp_ids: 
         hit = False
         for a in sc.get("allocations", []):
             if a.get("employee_id") in emp_ids:
-                sc_by_emp[a["employee_id"]] = sc_by_emp.get(a["employee_id"], 0.0) + float(a.get("amount", 0) or 0)
+                sc_by_emp[a["employee_id"]] = sc_by_emp.get(a["employee_id"], 0) + read_cents(a, "amount")
                 hit = True
         if hit:
             sc_ids.append(sc["id"])
@@ -136,7 +139,7 @@ async def _variable_sources(db, period: str, outlet_id: Optional[str], emp_ids: 
         hit = False
         for a in r.get("allocations", []):
             if a.get("employee_id") in emp_ids:
-                inc_by_emp[a["employee_id"]] = inc_by_emp.get(a["employee_id"], 0.0) + float(a.get("amount", 0) or 0)
+                inc_by_emp[a["employee_id"]] = inc_by_emp.get(a["employee_id"], 0) + read_cents(a, "amount")
                 hit = True
         if hit:
             inc_ids.append(r["id"])
@@ -242,8 +245,7 @@ async def create_payroll(payload: dict, *, user: dict) -> dict:
             lp = str(line.get("period") or "")
             if lp and lp <= period and not line.get("paid"):
                 adv_by_emp.setdefault(a["employee_id"], []).append(
-                    {"advance_id": a["id"], "doc_no": a.get("doc_no"), "period": lp,
-                     "amount": float(line.get("amount", 0) or 0)})
+                    {"advance_id": a["id"], "doc_no": a.get("doc_no"), "period": lp, "amount_sen": read_cents(line, "amount")})
     for lines in adv_by_emp.values():
         lines.sort(key=lambda x: (x["period"], x.get("doc_no") or "", x["advance_id"]))
     # S-08: lembur disetujui yang belum dibayar (≤ akhir periode) → komponen payroll
@@ -253,85 +255,93 @@ async def create_payroll(payload: dict, *, user: dict) -> dict:
     history = await pph21_payroll.year_history(db, emp_ids, period) if pph21_method == pph_rules.METHOD_TER else {}
     forced = set(forced_final)
 
+    # P3/F5 (ADR-0012): semua nominal baris dalam integer sen; total = Σ komponen/baris (tanpa pembulatan ulang),
+    # cermin rupiah diturunkan lewat `dual`. Rincian hitung pajak/BPJS (`pph21_detail`, `pph21_components`,
+    # `bpjs_detail`) tetap snapshot rupiah (masukan & keluaran mesin `services/_pph21`, ekspor e-Bupot 21).
     employees: list[dict] = []
     warnings: list[str] = list(skipped_warnings) + pph21_warnings
-    totals = dict.fromkeys(("gross", "bpjs_emp", "bpjs_er", "pph21", "ded", "var", "adv", "th", "ot"), 0.0)
+    totals = dict.fromkeys(("gross", "bpjs_emp", "bpjs_er", "pph21", "ded", "var", "adv", "th", "ot"), 0)
     for e in emps:
         sm = sm_by_emp[e["id"]]
         name = e.get("full_name") or e.get("code") or e["id"]
-        basic = float(sm.get("basic_salary", 0) or 0)
-        allowances_list = [{"code": c.get("code", ""), "name": c.get("name", ""), "amount": float(c.get("amount", 0) or 0)}
+        basic = read_cents(sm, "basic_salary")
+        allowances_list = [{"code": c.get("code", ""), "name": c.get("name", ""), **dual("amount", read_cents(c, "amount"))}
                            for c in sm.get("components", [])]
-        allowances_total = round(sum(c["amount"] for c in allowances_list), 2)
-        sc_share = round(sc_by_emp.get(e["id"], 0.0), 2)
-        inc_share = round(inc_by_emp.get(e["id"], 0.0), 2)
+        allowances_total = sum(c["amount_sen"] for c in allowances_list)
+        fixed = basic + allowances_total
+        sc_share = sc_by_emp.get(e["id"], 0)
+        inc_share = inc_by_emp.get(e["id"], 0)
         ot_rows = ot_by_emp.get(e["id"], [])
-        ot = overtime_mod.overtime_pay(basic + allowances_total, ot_rows, name=name) if ot_rows else None
-        ot_pay = float(ot["amount"]) if ot else 0.0
+        ot = overtime_mod.overtime_pay(from_cents(fixed), ot_rows, name=name) if ot_rows else None
+        ot_pay = to_cents(ot["amount"]) if ot else 0          # rupiah penuh (round_rupiah) → sen tepat
         if ot:
             warnings.extend(ot["warnings"])
-        gross_total = round(basic + allowances_total + sc_share + inc_share + ot_pay, 2)
-        bpjs = _calc_bpjs(basic + allowances_total, sm.get("bpjs_enrolled", True))
-        tax: dict = {"pph21": 0.0, "pph21_bruto": None, "pph21_components": None,
+        gross_total = fixed + sc_share + inc_share + ot_pay
+        bpjs_sen = bpjs_cents(fixed, sm.get("bpjs_enrolled", True))
+        bpjs = {"detail": bpjs_detail(bpjs_sen)}
+        tax: dict = {"pph21": 0, "pph21_bruto": None, "pph21_components": None,
                      "ptkp_status": sm.get("ptkp_status", "TK/0"), "is_final_period": False, "tax_id_ok": None,
                      "pph21_detail": {}}
         if pph21_method == pph_rules.METHOD_TER:
             tax_id = pph_engine.has_tax_id(npwp=sm.get("npwp") or e.get("npwp"), nik=e.get("nik"))
             tax = pph21_payroll.compute_line(
                 period=period, emp=e, sm=sm, bpjs=bpjs, history=history.get(e["id"]),
-                cash={"gaji": round(basic + allowances_total, 2), "lembur": ot_pay, "service_charge": sc_share,
-                      "insentif": inc_share},
+                cash={"gaji": from_cents(fixed), "lembur": from_cents(ot_pay), "service_charge": from_cents(sc_share),
+                      "insentif": from_cents(inc_share)},
                 final=pph21_payroll.is_final_period(period, e, forced), tax_id=tax_id)
             if not tax_id:
                 warnings.append(f"{name}: NIK/NPWP belum valid di Master Karyawan — PPh 21 dipotong 20% lebih tinggi "
                                 "dan bukti potong e-Bupot 21 tidak bisa dibuat")
             warnings.extend(f"{name}: {n}" for n in tax["pph21_detail"].get("catatan", []) if "K/I" in n or "berbeda" in n)
-        pph21_amount = round(float(tax["pph21"]), 2)
-        deductions = round(bpjs["employee"] + pph21_amount, 2)
+        pph21_amount = legacy_to_cents(tax["pph21"])            # rupiah penuh dari mesin (round_rupiah) → sen tepat
+        bruto_sen = legacy_to_cents(tax["pph21_bruto"])
+        deductions = bpjs_sen["employee_sen"] + pph21_amount
         net_before = gross_total - deductions
         advance_lines: list = []
-        repay_amount = 0.0
+        repay_amount = 0
         pending = adv_by_emp.get(e["id"], [])
-        for x in pending:   # tertua dulu; berhenti di cicilan pertama yang melebihi sisa gaji bersih
-            if repay_amount + x["amount"] > net_before + 0.005:
+        for x in pending:   # tertua dulu; berhenti di cicilan pertama yang melebihi sisa gaji bersih (sen, tanpa toleransi)
+            if repay_amount + x["amount_sen"] > net_before:
                 break
-            advance_lines.append(x)
-            repay_amount = round(repay_amount + x["amount"], 2)
+            advance_lines.append({"advance_id": x["advance_id"], "doc_no": x["doc_no"], "period": x["period"],
+                                  **dual("amount", x["amount_sen"])})
+            repay_amount += x["amount_sen"]
         if len(advance_lines) < len(pending):
             left = pending[len(advance_lines):]
-            warnings.append(f"{name}: {len(left)} cicilan kasbon ({sum(x['amount'] for x in left):,.0f}) melebihi gaji "
-                            "bersih — tidak dipotong periode ini")
+            warnings.append(f"{name}: {len(left)} cicilan kasbon ({from_cents(sum(x['amount_sen'] for x in left)):,.0f}) "
+                            "melebihi gaji bersih — tidak dipotong periode ini")
         late = [x for x in advance_lines if x["period"] < period]
         if late:
             warnings.append(f"{name}: {len(late)} cicilan kasbon jatuh tempo bulan sebelumnya ikut dipotong")
-        take_home = round(gross_total - deductions - repay_amount, 2)
+        take_home = gross_total - deductions - repay_amount
         employees.append({
             "employee_id": e["id"], "name": e.get("full_name"), "code": e.get("code"), "outlet_id": e.get("outlet_id"),
             "employment_status": e.get("status"), "position": e.get("position") or e.get("job_title"),
-            "basic": basic, "allowances_total": allowances_total, "allowances": allowances_list,
-            "service_share": sc_share, "incentive_share": inc_share,
-            "overtime_hours": float(ot["hours"]) if ot else 0.0, "overtime_pay": ot_pay,
-            "overtime_ids": list(ot["request_ids"]) if ot else [], "gross": gross_total,
-            "bpjs_employee": bpjs["employee"], "bpjs_employer": bpjs["employer"],
-            "bpjs_detail": bpjs.get("detail", {}), "pph21": pph21_amount, "pph21_detail": tax["pph21_detail"],
-            "pph21_bruto": tax["pph21_bruto"], "pph21_components": tax["pph21_components"],
+            **dual("basic", basic), **dual("allowances_total", allowances_total), "allowances": allowances_list,
+            **dual("service_share", sc_share), **dual("incentive_share", inc_share),
+            "overtime_hours": float(ot["hours"]) if ot else 0.0, **dual("overtime_pay", ot_pay),
+            "overtime_ids": list(ot["request_ids"]) if ot else [], **dual("gross", gross_total),
+            **dual("bpjs_employee", bpjs_sen["employee_sen"]), **dual("bpjs_employer", bpjs_sen["employer_sen"]),
+            "bpjs_detail": bpjs["detail"], **dual("pph21", pph21_amount), "pph21_detail": tax["pph21_detail"],
+            **(dual("pph21_bruto", bruto_sen) if bruto_sen is not None else {"pph21_bruto": None}),
+            "pph21_components": tax["pph21_components"],
             "is_final_period": tax["is_final_period"], "tax_id_ok": tax["tax_id_ok"],
-            "deductions": deductions, "variable_pay": round(sc_share + inc_share, 2),
-            "advance_repayment": repay_amount, "advance_lines": advance_lines, "take_home": take_home,
+            **dual("deductions", deductions), **dual("variable_pay", sc_share + inc_share),
+            **dual("advance_repayment", repay_amount), "advance_lines": advance_lines, **dual("take_home", take_home),
             "ptkp_status": tax["ptkp_status"],
         })
         if e.get("status") == "leave":
             warnings.append(f"{e.get('full_name')}: berstatus Cuti — tetap digaji penuh")
         totals["gross"] += gross_total
-        totals["bpjs_emp"] += bpjs["employee"]
-        totals["bpjs_er"] += bpjs["employer"]
+        totals["bpjs_emp"] += bpjs_sen["employee_sen"]
+        totals["bpjs_er"] += bpjs_sen["employer_sen"]
         totals["pph21"] += pph21_amount
         totals["ded"] += deductions
         totals["var"] += sc_share + inc_share
         totals["adv"] += repay_amount
         totals["th"] += take_home
         totals["ot"] += ot_pay
-    if round(totals["gross"], 2) <= 0:   # E-55: payroll tanpa nominal → "posted" tanpa jurnal
+    if totals["gross"] <= 0:   # E-55: payroll tanpa nominal → "posted" tanpa jurnal
         raise ValidationError("Total bruto payroll 0 — periksa gaji pokok/tunjangan di Salary Master")
 
     doc_no = await next_doc_no("PAYR")
@@ -340,11 +350,11 @@ async def create_payroll(payload: dict, *, user: dict) -> dict:
         "payroll_date": payload.get("payroll_date") or f"{period}-25",
         "employees": employees, "warnings": warnings,
         "source_refs": {"service_charge_ids": sc_ids, "incentive_run_ids": inc_ids},
-        "total_gross": round(totals["gross"], 2), "total_deductions": round(totals["ded"], 2),
-        "total_allowances": round(totals["var"], 2), "total_bpjs_employee": round(totals["bpjs_emp"], 2),
-        "total_bpjs_employer": round(totals["bpjs_er"], 2), "total_pph21": round(totals["pph21"], 2),
-        "total_advance_repayment": round(totals["adv"], 2), "total_take_home": round(totals["th"], 2),
-        "total_overtime": round(totals["ot"], 2),
+        **dual("total_gross", totals["gross"]), **dual("total_deductions", totals["ded"]),
+        **dual("total_allowances", totals["var"]), **dual("total_bpjs_employee", totals["bpjs_emp"]),
+        **dual("total_bpjs_employer", totals["bpjs_er"]), **dual("total_pph21", totals["pph21"]),
+        **dual("total_advance_repayment", totals["adv"]), **dual("total_take_home", totals["th"]),
+        **dual("total_overtime", totals["ot"]), **money_mark("payroll_cycles"),
         "pph21_enabled": pph21_method == pph_rules.METHOD_TER, "pph21_method": pph21_method,
         "pph21_engine_version": pph_rules.ENGINE_VERSION if pph21_method == pph_rules.METHOD_TER else None,
         "status": "draft",
@@ -417,7 +427,7 @@ async def _settle_advances(db, d: dict, p_id: str) -> None:
     period = d.get("period")
     for emp in d.get("employees", []):
         lines = emp.get("advance_lines")
-        if lines is None and float(emp.get("advance_repayment", 0) or 0) > 0:  # legacy cycle
+        if lines is None and read_cents(emp, "advance_repayment") > 0:  # legacy cycle
             lines = [{"advance_id": a["id"], "period": period} async for a in db.employee_advances.find(
                 {"employee_id": emp["employee_id"], "status": "repaying", "deleted_at": None})]
         for line in lines or []:
@@ -444,7 +454,7 @@ async def post_payroll(p_id: str, *, user: dict) -> dict:
         raise ConflictError(f"Payroll sedang/sudah di-post (status {d['status']})")
     if d["status"] != "approved":
         raise ValidationError(f"Payroll harus di-approve dulu. Status saat ini: {d['status']}")
-    if float(d.get("total_gross", 0) or 0) <= 0:
+    if read_cents(d, "total_gross") <= 0:
         raise ValidationError("Total bruto payroll 0 — tidak ada yang dijurnal. Batalkan payroll ini.")
     await _assert_sources_unchanged(db, d)
     await _assert_employees_exclusive(db, d)

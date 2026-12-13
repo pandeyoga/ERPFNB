@@ -4,7 +4,8 @@ KONTRAK (dibaca gerbang G17/G18 dan mesin migrasi — nama & bentuk jangan diuba
 - `MONEY_SPEC: dict[str, CollSpec]` — kunci = nama koleksi (`core/collections.py`).
 - `CollSpec.version`  — versi migrasi `money_sen.<koleksi>` (naikkan → backfill/repair dijalankan ulang sekali).
 - `CollSpec.scalars`  — field rupiah tingkat dokumen (`total_dr` → `total_dr_sen`).
-- `CollSpec.arrays`   — larik baris → field rupiah per baris, mis. `{"lines": ("dr", "cr")}` (`lines[].dr_sen`).
+- `CollSpec.arrays`   — larik baris → field rupiah per baris, mis. `{"lines": ("dr", "cr")}` (`lines[].dr_sen`);
+  larik bersarang dengan titik (F5): `{"employees.allowances": ("amount",)}` (`employees[].allowances[].amount_sen`).
 - `CollSpec.zero_default` — field yang memang berawal 0: kosong/None dibaca 0 (bukan "tak terbaca"). Skalar ditulis
   nama field (`accumulated_dep`), field larik ditulis `<larik>.<field>` (`lines.dr`). Field lain yang kosong dibiarkan
   tanpa `_sen` (pembaca memakai cadangan `money.read_cents`); teks bebas/NaN = tak terbaca → migrasi gagal.
@@ -40,6 +41,37 @@ MONEY_SPEC: dict[str, CollSpec] = {
     "fixed_assets": CollSpec(version=1, scalars=("purchase_cost", "current_cost", "salvage_value", "accumulated_dep",
                                                  "book_value"),
                              zero_default=("salvage_value", "accumulated_dep")),
+    # F5 — payroll, HR & pajak. Larik bersarang ditulis `<larik>.<larik anak>` (`employees.allowances`). Rincian hitung
+    # pajak/BPJS (`pph21_detail`, `pph21_components`, `bpjs_detail`, `by_type`) tetap rupiah: keluaran mesin
+    # `_pph21` / tarif BPJS (kunci dinamis), dibaca ekspor e-Bupot 21 apa adanya.
+    "payroll_cycles": CollSpec(
+        version=1,
+        scalars=("total_gross", "total_deductions", "total_allowances", "total_bpjs_employee", "total_bpjs_employer",
+                 "total_pph21", "total_advance_repayment", "total_take_home", "total_overtime"),
+        arrays={"employees": ("basic", "allowances_total", "service_share", "incentive_share", "overtime_pay", "gross",
+                              "bpjs_employee", "bpjs_employer", "pph21", "pph21_bruto", "deductions", "variable_pay",
+                              "advance_repayment", "take_home"),
+                "employees.allowances": ("amount",), "employees.advance_lines": ("amount",)},
+        zero_default=("total_overtime", "total_advance_repayment", "employees.overtime_pay",
+                      "employees.advance_repayment", "employees.service_share", "employees.incentive_share",
+                      "employees.variable_pay")),
+    "salary_masters": CollSpec(version=1, scalars=("basic_salary",), arrays={"components": ("amount",)},
+                               zero_default=("basic_salary", "components.amount")),
+    "employee_advances": CollSpec(version=1, scalars=("principal", "monthly_installment"),
+                                  arrays={"schedule": ("amount",)}),
+    "reimbursements": CollSpec(version=1, scalars=("amount",)),
+    "incentive_runs": CollSpec(version=1, scalars=("base_sales", "total_amount"),
+                               arrays={"allocations": ("amount", "base_amount")},
+                               zero_default=("total_amount", "allocations.amount")),
+    "service_charge_periods": CollSpec(version=1, scalars=("gross_service", "lb_amount", "ld_amount", "distributable"),
+                                       arrays={"allocations": ("amount",)},
+                                       zero_default=("lb_amount", "ld_amount", "allocations.amount")),
+    "tax_invoices": CollSpec(version=1, scalars=("dpp", "dpp_nilai_lain", "ppn", "ppnbm", "total"),
+                             arrays={"lines": ("price", "discount", "tax_base", "other_tax_base", "vat")},
+                             zero_default=("ppnbm", "lines.discount")),
+    "withholding_transactions": CollSpec(version=1, scalars=("gross_amount", "wh_amount", "net_amount")),
+    "efaktur_export_jobs": CollSpec(version=1, scalars=("total_dpp", "total_ppn")),
+    "ebupot_export_jobs": CollSpec(version=1, scalars=("total_dpp", "total_pph")),
 }
 
 

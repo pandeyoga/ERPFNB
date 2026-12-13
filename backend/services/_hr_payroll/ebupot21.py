@@ -31,6 +31,7 @@ from core.db import get_db
 from core.exceptions import AuroraException, ConflictError, ValidationError
 from core.export_safe import safe_rows
 from services._pph21 import rules
+from core.money import cents_to_float, read_cents
 from services._hr_payroll.pph21 import line_bruto, line_components
 from services.tax_rules_id import normalize_npwp, round_rupiah, valid_nik
 
@@ -113,13 +114,14 @@ async def summary(period: str) -> dict:
     gate = _gate(cycles)
     rows = _rows(cycles)
     ids = await _identities([r["line"] for r in rows]) if rows else {}
-    breakdown, total, withheld, final_n = [], 0.0, 0, 0
+    breakdown, total, withheld, final_n = [], 0, 0, 0      # total dalam sen (P3/F5, ADR-0012)
     missing_tin = []
     for r in rows:
         ln, c = r["line"], r["cycle"]
-        pph = float(ln.get("pph21", 0) or 0)
-        total += pph
-        withheld += 1 if pph > 0 else 0
+        pph_sen = read_cents(ln, "pph21")
+        pph = cents_to_float(pph_sen)
+        total += pph_sen
+        withheld += 1 if pph_sen > 0 else 0
         final_n += 1 if ln.get("is_final_period") else 0
         if not (ids.get(ln.get("employee_id")) or {}).get("tin"):
             missing_tin.append(ln.get("name") or ln.get("employee_id"))
@@ -129,7 +131,7 @@ async def summary(period: str) -> dict:
                           "ter_rate_pct": (ln.get("pph21_detail") or {}).get("tarif_persen"),
                           "is_final_period": bool(ln.get("is_final_period")), "doc_no": c.get("doc_no"),
                           "cycle_status": c.get("status"), "pph21_method": c.get("pph21_method")})
-    return {"period": period, "total_pph21": round(total, 2), "total_employees": len(rows),
+    return {"period": period, "total_pph21": cents_to_float(total), "total_employees": len(rows),
             "employees_with_pph21": withheld, "employees_final_period": final_n, "breakdown": breakdown,
             "cycles": [{"doc_no": c.get("doc_no"), "status": c.get("status"), "pph21_method": c.get("pph21_method"),
                         "pph21_engine_version": c.get("pph21_engine_version")} for c in cycles],
@@ -209,7 +211,7 @@ def _csv(rows: list[dict], ids: dict) -> str:
             "Status PTKP": ln.get("ptkp_status"), "Kategori TER": det.get("kategori") or "",
             "Masa Terakhir": "Ya" if ln.get("is_final_period") else "Tidak", "Bruto PPh21": line_bruto(ln),
             "Tarif TER %": det.get("tarif_persen") if not ln.get("is_final_period") else "",
-            "PPh 21": float(ln.get("pph21", 0) or 0), "Gaji+Tunjangan": comp.get("gaji"),
+            "PPh 21": cents_to_float(read_cents(ln, "pph21")), "Gaji+Tunjangan": comp.get("gaji"),
             "Lembur": comp.get("lembur"), "Service Charge": comp.get("service_charge"),
             "Insentif": comp.get("insentif"), "Premi BPJS Pemberi Kerja": comp.get("premi_bpjs_pemberi_kerja"),
             "Iuran JHT+JP Karyawan": comp.get("iuran_pensiun_pegawai")})

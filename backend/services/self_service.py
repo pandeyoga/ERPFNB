@@ -17,6 +17,8 @@ from core.audit import log as audit_log
 from core.claims import claim_transition
 from core.db import get_db, serialize
 from core.exceptions import ForbiddenError, NotFoundError, ValidationError
+from core.money import HALF_UP, dual, to_cents
+from services._money.spec import mark as money_mark
 from core.security import ensure_doc_scope
 from utils.number_series import next_doc_no
 
@@ -109,10 +111,11 @@ async def request_reimbursement(user: dict, *, date: str, category: str, amount:
         raise ValidationError("Tanggal harus YYYY-MM-DD", field="date")
     doc = {"id": str(uuid.uuid4()), "doc_no": await next_doc_no("RB"), "employee_id": emp["id"],
            "employee_name": emp.get("full_name"), "user_id": user["id"], "outlet_id": emp.get("outlet_id"),
-           "date": date, "category": category, "amount": round(float(amount), 2), "description": description.strip(),
+           "date": date, "category": category, **dual("amount", to_cents(amount, rounding=HALF_UP)),   # P3/F5: sen
+           "description": description.strip(),
            "attachment_ids": list(attachment_ids or []), "status": "submitted", "submitted_at": _now(),
            "decided_by": None, "decided_at": None, "decision_note": None, "paid_at": None,
-           "created_at": _now(), "updated_at": _now(), "deleted_at": None}
+           "created_at": _now(), "updated_at": _now(), "deleted_at": None, **money_mark("reimbursements")}
     await get_db().reimbursements.insert_one(doc)
     await audit_log(user_id=user["id"], entity_type="reimbursement", entity_id=doc["id"], action="submit")
     return serialize(doc)

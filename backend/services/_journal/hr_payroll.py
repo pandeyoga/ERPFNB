@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from core.db import get_db
+from core.money import read_cents
 from services import gl_mapping
 from services._journal._common import _post_journal, resolve_payment_target
 
@@ -22,10 +23,10 @@ def _period_end(period: Optional[str]) -> str:
 async def post_for_employee_advance(adv: dict, *, user_id: str) -> Optional[dict]:
     """Disbursement kasbon: Dr Employee Advance Receivable (1210), Cr Cash/Petty/Bank.
 
-    Idempotent — keyed by (source_type=employee_advance, source_id=adv.id).
+    Idempotent — keyed by (source_type=employee_advance, source_id=adv.id). P3/F5: baris dalam integer sen.
     """
     db = get_db()
-    amount = float(adv.get("principal", 0) or 0)
+    amount = read_cents(adv, "principal")
     if amount <= 0:
         return None
     ar_acc = await gl_mapping.resolve("employee_advance_receivable")
@@ -39,9 +40,9 @@ async def post_for_employee_advance(adv: dict, *, user_id: str) -> Optional[dict
         source_type="employee_advance",
         source_id=adv["id"],
         lines=[
-            {"coa_id": ar_acc, "dr": amount, "cr": 0,
+            {"coa_id": ar_acc, "dr_sen": amount, "cr_sen": 0,
              "memo": f"EA {adv.get('doc_no','')}", "dim_employee": adv.get("employee_id")},
-            {"coa_id": target, "dr": 0, "cr": amount, "memo": "EA cash out"},
+            {"coa_id": target, "dr_sen": 0, "cr_sen": amount, "memo": "EA cash out"},
         ],
         user_id=user_id,
         dim_outlet=adv.get("outlet_id"),
@@ -54,29 +55,30 @@ async def post_for_service_charge(sc: dict, *, user_id: str) -> Optional[dict]:
     Cr Salary Payable (2130) for distributable
     Cr LB Fund Liability (2121) for lb_amount
     Cr LD Fund Liability (2122) for ld_amount
+    P3/F5: baris dalam integer sen.
     """
-    distributable = float(sc.get("distributable", 0) or 0)
-    lb_amount = float(sc.get("lb_amount", 0) or 0)
-    ld_amount = float(sc.get("ld_amount", 0) or 0)
+    distributable = read_cents(sc, "distributable")
+    lb_amount = read_cents(sc, "lb_amount")
+    ld_amount = read_cents(sc, "ld_amount")
     total = distributable + lb_amount + ld_amount
     if total <= 0:
         return None
     sc_liab = await gl_mapping.resolve("service_charge_liability")
     salary_payable = await gl_mapping.resolve("salary_payable")
     lines: list[dict] = [
-        {"coa_id": sc_liab, "dr": total, "cr": 0,
+        {"coa_id": sc_liab, "dr_sen": total, "cr_sen": 0,
          "memo": f"Service charge release {sc.get('period')}"},
     ]
     if distributable > 0:
-        lines.append({"coa_id": salary_payable, "dr": 0, "cr": distributable,
+        lines.append({"coa_id": salary_payable, "dr_sen": 0, "cr_sen": distributable,
                       "memo": "Service share to employees"})
     if lb_amount > 0:
         lb_fund = await gl_mapping.resolve("lb_fund_liability")
-        lines.append({"coa_id": lb_fund, "dr": 0, "cr": lb_amount,
+        lines.append({"coa_id": lb_fund, "dr_sen": 0, "cr_sen": lb_amount,
                       "memo": "L&B fund deduction"})
     if ld_amount > 0:
         ld_fund = await gl_mapping.resolve("ld_fund_liability")
-        lines.append({"coa_id": ld_fund, "dr": 0, "cr": ld_amount,
+        lines.append({"coa_id": ld_fund, "dr_sen": 0, "cr_sen": ld_amount,
                       "memo": "L&D fund deduction"})
     return await _post_journal(
         entry_date=_period_end(sc.get("period")),
@@ -91,8 +93,8 @@ async def post_for_service_charge(sc: dict, *, user_id: str) -> Optional[dict]:
 
 
 async def post_for_incentive(run: dict, *, user_id: str) -> Optional[dict]:
-    """Incentive posting: Dr Incentive Expense (5411), Cr Salary Payable (2130)."""
-    total = float(run.get("total_amount", 0) or 0)
+    """Incentive posting: Dr Incentive Expense (5411), Cr Salary Payable (2130). P3/F5: baris dalam integer sen."""
+    total = read_cents(run, "total_amount")
     if total <= 0:
         return None
     inc_acc = await gl_mapping.resolve("incentive_expense")
@@ -103,9 +105,9 @@ async def post_for_incentive(run: dict, *, user_id: str) -> Optional[dict]:
         source_type="incentive",
         source_id=run["id"],
         lines=[
-            {"coa_id": inc_acc, "dr": total, "cr": 0,
+            {"coa_id": inc_acc, "dr_sen": total, "cr_sen": 0,
              "memo": f"Incentive {run.get('period')}"},
-            {"coa_id": payable, "dr": 0, "cr": total,
+            {"coa_id": payable, "dr_sen": 0, "cr_sen": total,
              "memo": "Incentive payable to employees"},
         ],
         user_id=user_id,
@@ -120,45 +122,46 @@ async def post_for_payroll(payroll: dict, *, user_id: str) -> Optional[dict]:
     so only the base (basic + allowances) is expensed here.
       Dr Salary Expense (base) · Dr BPJS Employer Expense
       Cr Salary Payable (take_home − variable) · Cr Utang PPh21 · Cr Utang BPJS (emp+er) · Cr EA Receivable
+    P3/F5 (ADR-0012): semua baris dalam integer sen → JE seimbang tepat (tanpa penyerapan residu).
     """
-    total_gross = float(payroll.get("total_gross", 0) or 0)
-    advance_repay = float(payroll.get("total_advance_repayment", 0) or 0)
-    take_home = float(payroll.get("total_take_home", 0) or 0)
-    total_pph21 = float(payroll.get("total_pph21", 0) or 0)
-    bpjs_emp = float(payroll.get("total_bpjs_employee", 0) or 0)
-    bpjs_er = float(payroll.get("total_bpjs_employer", 0) or 0)
-    variable = sum(float(e.get("variable_pay", 0) or 0) for e in payroll.get("employees", []))
+    total_gross = read_cents(payroll, "total_gross")
+    advance_repay = read_cents(payroll, "total_advance_repayment")
+    take_home = read_cents(payroll, "total_take_home")
+    total_pph21 = read_cents(payroll, "total_pph21")
+    bpjs_emp = read_cents(payroll, "total_bpjs_employee")
+    bpjs_er = read_cents(payroll, "total_bpjs_employer")
+    variable = sum(read_cents(e, "variable_pay") for e in payroll.get("employees", []))
     if total_gross <= 0:
         return None
     salary_expense = await gl_mapping.resolve("salary_expense")
     salary_payable = await gl_mapping.resolve("salary_payable")
 
-    base_expense = round(total_gross - variable, 2)
-    net_payable = round(take_home - variable, 2)
+    base_expense = total_gross - variable
+    net_payable = take_home - variable
     lines: list[dict] = [
-        {"coa_id": salary_expense, "dr": base_expense, "cr": 0,
+        {"coa_id": salary_expense, "dr_sen": base_expense, "cr_sen": 0,
          "memo": f"Payroll {payroll.get('period')}"},
-        {"coa_id": salary_payable, "dr": max(-net_payable, 0), "cr": max(net_payable, 0),
+        {"coa_id": salary_payable, "dr_sen": max(-net_payable, 0), "cr_sen": max(net_payable, 0),
          "memo": "Net payable to employees (SC/incentive already accrued)"},
     ]
     if bpjs_er > 0:
         bpjs_exp = await gl_mapping.resolve_or("bpjs_employer_expense", "salary_expense")
-        lines.append({"coa_id": bpjs_exp, "dr": bpjs_er, "cr": 0, "memo": "BPJS porsi perusahaan"})
+        lines.append({"coa_id": bpjs_exp, "dr_sen": bpjs_er, "cr_sen": 0, "memo": "BPJS porsi perusahaan"})
     if bpjs_emp + bpjs_er > 0:
         bpjs_pay = await gl_mapping.resolve_or("bpjs_payable", "accrued_expenses")
-        lines.append({"coa_id": bpjs_pay, "dr": 0, "cr": round(bpjs_emp + bpjs_er, 2),
+        lines.append({"coa_id": bpjs_pay, "dr_sen": 0, "cr_sen": bpjs_emp + bpjs_er,
                       "memo": "Utang BPJS (karyawan + perusahaan)"})
     if total_pph21:
         # P1-2 (L-03): masa pajak terakhir (Desember/keluar) bisa NEGATIF = lebih potong dikembalikan ke karyawan
         # (PMK 168/2023 Lampiran I.2) → mengurangi Utang PPh 21 (Dr) dan menambah gaji bersih.
         pph21_acc = await gl_mapping.resolve("withholding_pph21")
-        lines.append({"coa_id": pph21_acc, "dr": round(max(-total_pph21, 0), 2), "cr": round(max(total_pph21, 0), 2),
+        lines.append({"coa_id": pph21_acc, "dr_sen": max(-total_pph21, 0), "cr_sen": max(total_pph21, 0),
                       "memo": "PPh 21 withheld \u2014 payable ke DJP" if total_pph21 > 0
                       else "PPh 21 lebih potong dikembalikan ke karyawan (masa pajak terakhir)"})
     if advance_repay > 0:
         ea_acc = await gl_mapping.resolve("employee_advance_receivable")
         lines.append({
-            "coa_id": ea_acc, "dr": 0, "cr": advance_repay,
+            "coa_id": ea_acc, "dr_sen": 0, "cr_sen": advance_repay,
             "memo": "Advance repayment offset",
         })
     return await _post_journal(

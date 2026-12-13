@@ -57,6 +57,33 @@ def _cents(value: Any, path: str, spec: CollSpec) -> Optional[int]:
         raise _Unreadable(path) from None
 
 
+def _heads(spec: CollSpec) -> list[str]:
+    """Field larik tingkat atas (`employees` untuk `employees` dan `employees.allowances`) — untuk proyeksi & CAS."""
+    return list(dict.fromkeys(a.split(".")[0] for a in spec.arrays))
+
+
+def _empty(v: Any) -> bool:
+    return v is None or (isinstance(v, str) and not v.strip())
+
+
+def _leaf_rows(rows: list, parts: list[str], arr: str) -> list[dict]:
+    """Baris pada larik bersarang `parts` di bawah `rows` (F5: `employees.allowances`). Larik anak disalin (dokumen
+    asli tidak diubah) lalu dipasang kembali pada baris induk yang sudah berupa salinan."""
+    out = rows
+    for part in parts:
+        nxt: list = []
+        for row in out:
+            child = row.get(part)
+            if child is None:
+                continue
+            if not isinstance(child, list) or not all(isinstance(r, dict) for r in child):
+                raise _Unreadable(arr)
+            row[part] = [dict(r) for r in child]
+            nxt.extend(row[part])
+        out = nxt
+    return out
+
+
 def converted(doc: dict, spec: CollSpec) -> tuple[dict, dict[str, int]]:
     """(`$set` sen untuk dokumen, {path: sen}) dari cermin rupiah dokumen. `_Unreadable` bila ada nilai tak terbaca."""
     upd: dict = {}
@@ -65,43 +92,55 @@ def converted(doc: dict, spec: CollSpec) -> tuple[dict, dict[str, int]]:
         c = _cents(doc.get(f), f, spec)
         if c is not None:
             upd[sen_field(f)] = vals[f] = c
-    for arr, fs in spec.arrays.items():
-        rows = doc.get(arr)
-        if rows is None:
-            continue
-        if not isinstance(rows, list):
-            raise _Unreadable(arr)
+    for arr in sorted(spec.arrays, key=lambda a: a.count(".")):    # induk dulu, larik bersarang sesudahnya
+        fs = spec.arrays[arr]
+        head, *rest = arr.split(".")
+        if head not in upd:
+            rows = doc.get(head)
+            if rows is None:
+                continue
+            if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+                raise _Unreadable(head)
+            upd[head] = [dict(r) for r in rows]
         for f in fs:
             vals[f"{arr}.{f}"] = 0
-        new_rows = []
-        for row in rows:
-            if not isinstance(row, dict):
-                raise _Unreadable(arr)
-            row = dict(row)
+        for row in _leaf_rows(upd[head], rest, arr):
             for f in fs:
                 path = f"{arr}.{f}"
                 c = _cents(row.get(f), path, spec)
                 if c is not None:
                     row[sen_field(f)] = c
-                    vals[path] = vals.get(path, 0) + c
-            new_rows.append(row)
-        upd[arr] = new_rows
+                    vals[path] += c
     return upd, vals
 
 
 def _stored(doc: dict, spec: CollSpec) -> dict[str, Optional[int]]:
-    """{path: Σ *_sen tersimpan} (None = field sen tidak ada)."""
+    """{path: Σ *_sen tersimpan} (None = field sen tidak ada). Baris larik yang cerminnya kosong (bukan `zero_default`)
+    memang tanpa `_sen` — tidak dihitung (mis. `employees[].pph21_bruto` = None)."""
     out: dict[str, Optional[int]] = {f: doc.get(sen_field(f)) for f in spec.scalars}
     for arr, fs in spec.arrays.items():
-        rows = doc.get(arr)
+        head, *rest = arr.split(".")
+        rows = doc.get(head)
+        if not isinstance(rows, list):
+            for f in fs:
+                out[f"{arr}.{f}"] = None
+            continue
+        try:
+            leaf = _leaf_rows([dict(r) for r in rows if isinstance(r, dict)], rest, arr)
+        except _Unreadable:
+            leaf = None
         for f in fs:
-            vs = [r.get(sen_field(f)) for r in rows if isinstance(r, dict)] if isinstance(rows, list) else None
-            out[f"{arr}.{f}"] = None if vs is None or any(v is None for v in vs) else sum(vs)
+            path = f"{arr}.{f}"
+            if leaf is None:
+                out[path] = None
+                continue
+            vs = [r.get(sen_field(f)) for r in leaf if path in spec.zero_default or not _empty(r.get(f))]
+            out[path] = None if any(v is None for v in vs) else sum(vs)
     return out
 
 
 def _cas_filter(doc: dict, spec: CollSpec, *, repair: bool) -> dict:
-    flt: dict = {"_id": doc["_id"], **{f: doc.get(f) for f in spec.scalars}, **{a: doc.get(a) for a in spec.arrays}}
+    flt: dict = {"_id": doc["_id"], **{f: doc.get(f) for f in spec.scalars}, **{a: doc.get(a) for a in _heads(spec)}}
     if not repair:
         flt[MARK] = {"$ne": spec.version}
     return flt
@@ -109,7 +148,7 @@ def _cas_filter(doc: dict, spec: CollSpec, *, repair: bool) -> dict:
 
 async def backfill(coll: str, spec: CollSpec, *, repair: bool = False) -> dict:
     db = get_db()[coll]
-    proj = {"_id": 1, "id": 1, MARK: 1, **{f: 1 for f in spec.scalars}, **{a: 1 for a in spec.arrays},
+    proj = {"_id": 1, "id": 1, MARK: 1, **{f: 1 for f in spec.scalars}, **{a: 1 for a in _heads(spec)},
             **{sen_field(f): 1 for f in spec.scalars}}
     unreadable: dict[Any, str] = {}
     changed = 0
@@ -169,7 +208,7 @@ async def verify(coll: str, spec: CollSpec) -> dict:
     unbalanced_ids: list = []
     accepted_hit: list = []
     async for doc in db.find({}, {"_id": 1, "id": 1, MARK: 1, **{f: 1 for f in spec.scalars},
-                                  **{sen_field(f): 1 for f in spec.scalars}, **{a: 1 for a in spec.arrays}}):
+                                  **{sen_field(f): 1 for f in spec.scalars}, **{a: 1 for a in _heads(spec)}}):
         out["scanned"] += 1
         if doc.get(MARK) != spec.version:
             out["unmarked"] += 1
@@ -235,7 +274,7 @@ async def preview() -> dict[str, dict]:
     for coll, spec in MONEY_SPEC.items():
         r: dict = {"scanned": 0, "unreadable": 0, "unbalanced": 0, "ids": []}
         async for doc in get_db()[coll].find({}, {"_id": 1, "id": 1, **{f: 1 for f in spec.scalars},
-                                                  **{a: 1 for a in spec.arrays}}):
+                                                  **{a: 1 for a in _heads(spec)}}):
             r["scanned"] += 1
             try:
                 _upd, vals = converted(doc, spec)
