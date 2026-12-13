@@ -245,19 +245,10 @@ async def job_report_schedules() -> None:
 
 
 async def job_cms_schedule_publish() -> dict:
-    """DUP-01: publish CMS drafts whose publish_at has passed and retract items past unpublish_at."""
-    from datetime import datetime, timezone
-    from core.db import get_db
-    db = get_db()
-    now = datetime.now(timezone.utc)
-    out: dict = {}
-    for col in ("public_brands", "public_news", "public_menu_items", "public_outlets", "custom_pages"):
-        pub = await db[col].update_many(
-            {"status": "draft", "publish_at": {"$ne": None, "$lte": now}, "deleted_at": None},
-            {"$set": {"status": "published", "updated_at": now}})
-        unpub = await db[col].update_many(
-            {"status": "published", "unpublish_at": {"$ne": None, "$lte": now}, "deleted_at": None},
-            {"$set": {"status": "draft", "updated_at": now}})
-        out[col] = {"published": pub.modified_count, "unpublished": unpub.modified_count}
+    """DUP-01: publish CMS drafts whose publish_at has passed and retract items past unpublish_at.
+
+    G6 (P3): status ditulis pemilik koleksi CMS (`services/cms/schedule.py`), bukan job ini."""
+    from services.cms.schedule import publish_due
+    out = await publish_due()
     logger.info("cms_schedule_publish: %s", out)
     return out

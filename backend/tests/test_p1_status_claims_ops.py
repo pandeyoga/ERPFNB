@@ -195,6 +195,7 @@ def test_a210_rfq_parallel_quotes_are_not_lost(db, monkeypatch):
 def test_l27_cms_approve_vs_reject_one_decision(db, monkeypatch):
     """L-27 / A3-12: setujui ∥ tolak konten CMS dulu sama-sama berhasil (konten "published" lalu ditimpa "rejected",
     riwayat dua keputusan). Sekarang satu keputusan, sisanya 409."""
+    from models.cms_in import CmsReviewDecisionIn   # P3 / G9: body keputusan = model (dulu dict)
     from models.public_content import CreateNewsRequest
     from routers._admin_cms.news import admin_create_news
     from routers._cms_advanced import workflow as wf
@@ -206,8 +207,8 @@ def test_l27_cms_approve_vs_reject_one_decision(db, monkeypatch):
         nid = res["data"]["id"]
         await wf.submit_for_review("news", nid, user=A)
         yield_db_ops(monkeypatch)
-        ok, errs = await race(wf.approve_content("news", nid, payload={}, user=B),
-                              wf.reject_content("news", nid, payload={"comment": "Foto buram"}, user=C))
+        ok, errs = await race(wf.approve_content("news", nid, payload=CmsReviewDecisionIn(), user=B),
+                              wf.reject_content("news", nid, payload=CmsReviewDecisionIn(comment="Foto buram"), user=C))
         doc = await db.public_news.find_one({"id": nid})
         return ok, errs, doc
 

@@ -40,17 +40,14 @@
   "services/ai_finance/close.py",
   "services/ai_finance/recon.py"
  ],
- "brand_instagram_posts": [
-  "routers/public_content.py"
- ],
  "brand_menu_categories": [
-  "routers/public_menu.py"
+  "services/cms/public_menu.py"
  ],
  "brand_menu_items": [
-  "routers/public_menu.py"
+  "services/cms/public_menu.py"
  ],
  "brand_menu_pdfs": [
-  "routers/public_menu.py"
+  "services/cms/public_menu.py"
  ],
  "budgets": [
   "services/smart_import/records.py"
@@ -58,10 +55,6 @@
  "cash_accounts": [
   "services/daily_briefing_service.py",
   "services/owner_digest_service.py"
- ],
- "custom_pages": [
-  "routers/public_content.py",
-  "services/_scheduler/jobs.py"
  ],
  "customers": [
   "services/reward_service.py"
@@ -132,9 +125,6 @@
   "services/inventory_matrix_service.py",
   "services/reports_excel_inventory_service.py"
  ],
- "job_listings": [
-  "routers/public_content.py"
- ],
  "journal_entries": [
   "routers/finance.py",
   "services/_anomaly/detectors.py",
@@ -196,23 +186,8 @@
   "services/ai_finance/reconcile.py",
   "services/daily_close_service.py"
  ],
- "public_brands": [
-  "routers/public_content.py",
-  "routers/public_menu.py",
-  "services/_scheduler/jobs.py"
- ],
- "public_menu_items": [
-  "routers/public_content.py",
-  "services/_scheduler/jobs.py"
- ],
- "public_news": [
-  "routers/public_content.py",
-  "services/_scheduler/jobs.py"
- ],
  "public_outlets": [
-  "routers/public_content.py",
-  "services/_reservation/outlet_config.py",
-  "services/_scheduler/jobs.py"
+  "services/_reservation/outlet_config.py"
  ],
  "purchase_orders": [
   "services/_anomaly/detectors.py",
