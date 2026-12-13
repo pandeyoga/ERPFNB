@@ -93,15 +93,15 @@ def test_s21_rujukan_akun_gl_master_harus_coa_aktif_dan_rekening_aset(db):
         with pytest.raises(ValidationError):
             await master.update_entity("bank-accounts", bk["id"], {"gl_account_id": beban}, user=ADMIN)
         assert (await db.bank_accounts.find_one({"id": bk["id"]}))["gl_account_id"] == kas
-        pm = (await master.create_entity("payment-methods", {"code": "QRIS", "name": "QRIS", "gl_account_id": kas},
-                                         user=ADMIN))["data"]
+        pm = (await master.create_entity("payment-methods", {"code": "TRF", "name": "Transfer", "type": "transfer",
+                                                             "gl_account_id": kas}, user=ADMIN))["data"]   # tipe wajib (L-41)
         with pytest.raises(ValidationError):
             await master.update_entity("payment-methods", pm["id"], {"gl_account_id": "coa-tidak-ada"}, user=ADMIN)
         # gema nilai lama (form mengirim ulang seluruh dokumen) tidak memblokir edit field lain
         await db.payment_methods.update_one({"id": pm["id"]}, {"$set": {"gl_account_id": "coa-lama-hilang"}})
-        out = await master.update_entity("payment-methods", pm["id"], {"name": "QRIS BCA",
+        out = await master.update_entity("payment-methods", pm["id"], {"name": "Transfer BCA",
                                                                        "gl_account_id": "coa-lama-hilang"}, user=ADMIN)
-        assert out["data"]["name"] == "QRIS BCA"
+        assert out["data"]["name"] == "Transfer BCA"
     run(go())
 
 
