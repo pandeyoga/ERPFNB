@@ -45,7 +45,9 @@ SIGNED = frozenset({ADJUSTMENT, OPNAME_DIFF})                   # qty ±
 # Usage Log / pemakaian: jenis keluar operasional (+ penyesuaian/opname bernilai negatif — difilter qty < 0).
 USAGE_TYPES = (ISSUE, TRANSFER_OUT, OPNAME_DIFF, ADJUSTMENT)
 # Alasan penyesuaian yang dihitung sebagai waste (KPI waste; dulu mencari movement_type `wastage` yang tak pernah ditulis).
-WASTE_REASONS = ("waste", "damage")
+# `expired` = buang barang kedaluwarsa (ADR-0013 / L-48; baris penyesuaian boleh menunjuk `batch_id`).
+EXPIRED_REASON = "expired"
+WASTE_REASONS = ("waste", "damage", EXPIRED_REASON)
 
 # Nilai lama → (jenis kanonis, alasan). Hanya untuk migrasi data lama/seed; kode baru wajib konstanta di atas.
 LEGACY_MAP: dict[str, tuple[str, Optional[str]]] = {

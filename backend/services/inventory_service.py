@@ -17,6 +17,7 @@ from core.db import get_db, serialize
 from core.exceptions import ConflictError, NotFoundError, ValidationError, require_fields
 from core.tx import run_in_transaction, tx_active
 from services import approval_service, journal_service
+from services._inventory import batches as inv_batches
 from services._inventory import movement_types as MT
 from services._inventory import valuation as inv_val
 from services._inventory.units import load_items, to_base
@@ -357,7 +358,9 @@ async def _send_transfer_locked(id_: str, *, user: dict) -> dict:
                 "ref_type": "transfer", "ref_id": id_, "created_by": user["id"]} for ln in cur["lines"]])
             lines = []
             for ln, m in zip(cur["lines"], movs):
-                lines.append({**ln, "unit_cost": m["unit_cost"], "total_cost": -m["total_cost"]})
+                # ADR-0013: alokasi batch FEFO toko asal dibawa ke tujuan saat diterima / ke asal saat batal
+                lines.append({**ln, "unit_cost": m["unit_cost"], "total_cost": -m["total_cost"],
+                              **({"batches": m["batches"]} if m.get("batches") else {})})
             sent = {**cur, "lines": lines, "total_value": round(sum(ln["total_cost"] for ln in lines), 2)}
             try:
                 je = await journal_service.post_for_transfer(sent, stage="send", user_id=user["id"])
@@ -430,7 +433,8 @@ async def receive_transfer(id_: str, *, user: dict, lines: Optional[list[dict]] 
                 "item_id": ln["item_id"], "item_name": ln.get("item_name"), "outlet_id": cur["to_outlet_id"],
                 "movement_date": cur["transfer_date"], "movement_type": MT.TRANSFER_IN,
                 "qty": ln["qty_received"], "unit": ln.get("unit"), "total_cost": ln["received_value"],
-                "ref_type": "transfer", "ref_id": id_, "created_by": user["id"]}
+                "ref_type": "transfer", "ref_id": id_, "created_by": user["id"],
+                **inv_batches.carry_spec(ln.get("batches"), ln["qty_received"])}
                 for ln in new_lines if ln["qty_received"] > EPS])
             try:
                 je = await journal_service.post_for_transfer(recv, stage="receive", user_id=user["id"])
@@ -471,7 +475,8 @@ async def cancel_transfer(id_: str, *, user: dict, reason: Optional[str] = None)
                     "item_id": ln["item_id"], "item_name": ln.get("item_name"), "outlet_id": cur["from_outlet_id"],
                     "movement_date": _biz_today(), "movement_type": MT.TRANSFER_IN, "qty": float(ln.get("qty") or 0),
                     "unit": ln.get("unit"), "total_cost": float(ln.get("total_cost") or 0), "note": "Batal transfer",
-                    "ref_type": "transfer", "ref_id": id_, "created_by": user["id"]} for ln in cur["lines"]])
+                    "ref_type": "transfer", "ref_id": id_, "created_by": user["id"],
+                    **inv_batches.carry_spec(ln.get("batches"), float(ln.get("qty") or 0))} for ln in cur["lines"]])
                 try:
                     je = await journal_service.post_for_transfer({**cur, "transfer_date": _biz_today()}, stage="cancel",
                                                                  user_id=user["id"])
@@ -517,6 +522,7 @@ async def create_adjustment(payload: dict, *, user: dict, auto_approve: bool = F
     if not payload.get("reason"):
         raise ValidationError("Reason wajib", field="reason")
     lines = await _base_lines(payload["lines"], qty_field="qty_delta", allow_negative=True)
+    await inv_batches.check_lines(payload["outlet_id"], lines)  # L-48: batch yang ditunjuk (mis. buang kedaluwarsa)
     for ln in lines:
         ln["unit_cost"] = await inv_val.unit_cost(payload["outlet_id"], ln["item_id"])  # estimasi; final saat posting
         ln["total_cost"] = round(ln["qty_delta"] * ln["unit_cost"], 2)
@@ -620,7 +626,8 @@ async def _post_adjustment_movements_locked(adj: dict, *, user: dict) -> dict:
                     "item_id": ln["item_id"], "item_name": ln.get("item_name"), "outlet_id": cur["outlet_id"],
                     "movement_date": cur["adjustment_date"], "movement_type": MT.ADJUSTMENT,
                     "qty": float(ln.get("qty_delta", 0) or 0), "unit": ln.get("unit"), "reason": cur.get("reason"),
-                    "ref_type": "adjustment", "ref_id": cur["id"], "created_by": user["id"]} for ln in cur["lines"]])
+                    "ref_type": "adjustment", "ref_id": cur["id"], "created_by": user["id"],
+                    **inv_batches.line_fields(ln)} for ln in cur["lines"]])  # ADR-0013: baris boleh menunjuk batch
                 by_item = iter(movs)
                 lines = []
                 for ln in cur["lines"]:

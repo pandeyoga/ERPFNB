@@ -232,6 +232,9 @@ export const ROUTE_PERMS = {
     "inventory.balance.read",
     "inventory.view"
   ],
+  "/inventory/batches": [
+    "inventory.balance.read"
+  ],
   "/inventory/low-stock": [
     "inventory.balance.read",
     "inventory.view"

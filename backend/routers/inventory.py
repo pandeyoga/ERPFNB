@@ -14,6 +14,7 @@ from core.security import (
 )
 from models.money_in import StockTransferIn, StockTransferReceiveIn  # P1-10: body bermodel (validasi di batas)
 from services import approval_service, inventory_service, inventory_matrix_service
+from services._inventory import batches as inv_batches
 
 router = APIRouter(prefix="/api/inventory", tags=["inventory"])
 
@@ -293,3 +294,44 @@ async def low_stock(
         days_for_par=days_for_par, par_buffer_days=par_buffer_days,
         limit=limit,
     ))
+
+
+# =================== BATCH & KEDALUWARSA (ADR-0013 / L-48) ===================
+
+@router.get("/batches/expiring")
+async def batches_expiring(
+    outlet_id: Optional[str] = None,
+    item_id: Optional[str] = Query(None, max_length=100),
+    days: Optional[int] = Query(None, ge=0, le=365,
+                                description="Ambang hari ke depan (kosong = setelan BATCH_EXPIRY_WARN_DAYS, bawaan 7)"),
+    include_expired: bool = Query(True, description="Sertakan batch yang sudah lewat tanggal kedaluwarsa"),
+    limit: int = Query(200, ge=1, le=500),
+    user: dict = Depends(require_perm("inventory.balance.read")),
+):
+    """Batch bersisa yang hampir/sudah kedaluwarsa (item terlacak), urut kedaluwarsa terdekat — lingkup toko pengguna."""
+    return ok_envelope(await inv_batches.expiring(
+        outlet_ids=resolve_outlet_filter(user, outlet_id), days=days, include_expired=include_expired,
+        item_id=item_id, limit=limit))
+
+
+@router.get("/batches")
+async def list_batches(
+    outlet_id: Optional[str] = None,
+    item_id: Optional[str] = Query(None, max_length=100),
+    batch_no: Optional[str] = Query(None, max_length=100, description="Cari nomor batch lintas toko (recall)"),
+    include_empty: bool = Query(False, description="Sertakan batch yang sudah habis"),
+    page: int = Query(1, ge=1), per_page: int = Query(50, ge=1, le=200),
+    user: dict = Depends(require_perm("inventory.balance.read")),
+):
+    """Daftar batch per (toko, item) — sisa qty, tanggal kedaluwarsa, urut FEFO."""
+    items, meta = await inv_batches.list_batches(
+        outlet_ids=resolve_outlet_filter(user, outlet_id), item_id=item_id, batch_no=batch_no,
+        include_empty=include_empty, page=page, per_page=per_page)
+    return ok_envelope(items, meta)
+
+
+@router.get("/batches/{batch_id}/movements")
+async def batch_trace(batch_id: str, user: dict = Depends(require_perm("inventory.movement.read"))):
+    """Penelusuran satu batch (recall): mutasi yang menyentuh batch itu. Batch di luar lingkup toko = 404."""
+    batch = ensure_doc_scope(user, await inv_batches.get_batch(batch_id), label="Batch")
+    return ok_envelope({"batch": batch, "movements": await inv_batches.trace(batch_id)})

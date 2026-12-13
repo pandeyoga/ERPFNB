@@ -30,6 +30,7 @@ import RowActions from "@/components/shared/RowActions";
 const REASONS = [
   { v: "waste", l: "Waste / Buang" },
   { v: "damage", l: "Damage / Rusak" },
+  { v: "expired", l: "Expired / Kedaluwarsa" },
   { v: "correction", l: "Correction / Koreksi" },
   { v: "other", l: "Other" },
 ];

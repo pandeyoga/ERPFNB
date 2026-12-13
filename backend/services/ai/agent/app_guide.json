@@ -663,6 +663,16 @@
    ]
   },
   {
+   "label": "Hampir Kedaluwarsa",
+   "path": "/inventory/batches",
+   "perms": [
+    "inventory.balance.read"
+   ],
+   "portal": "Persediaan",
+   "section": "Stock",
+   "tours": []
+  },
+  {
    "label": "Stock Opname",
    "path": "/inventory/opname",
    "perms": [
@@ -1249,6 +1259,9 @@
   "/inventory/balance": [
    "inventory.balance.read",
    "inventory.view"
+  ],
+  "/inventory/batches": [
+   "inventory.balance.read"
   ],
   "/inventory/low-stock": [
    "inventory.balance.read",

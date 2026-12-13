@@ -37,6 +37,9 @@ const SCHEMA = {
       { key: "sku", label: "SKU" },
       { key: "unit_default", label: "Satuan", required: true, default: "pcs" },
       { key: "is_direct_purchase", label: "Pembelian Langsung", type: "bool" },
+      // L-48 / ADR-0013: GR wajib No. Batch / Tanggal Kedaluwarsa; keluar stok otomatis FEFO.
+      { key: "track_batch", label: "Lacak No. Batch", type: "bool" },
+      { key: "track_expiry", label: "Lacak Kedaluwarsa", type: "bool" },
       { key: "notes", label: "Catatan", type: "textarea" },
       { key: "active", label: "Aktif", type: "bool", default: true },
     ],

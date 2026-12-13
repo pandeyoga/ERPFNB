@@ -103,6 +103,9 @@ class Item(BaseDoc):
     image_url: Optional[str] = None
     notes: Optional[str] = None
     par_levels: dict = Field(default_factory=dict)  # {outlet_id: par_qty}
+    # ADR-0013 / L-48: pelacakan opsional (bawaan mati) — GR wajib nomor batch / tanggal kedaluwarsa, keluar FEFO
+    track_batch: bool = False
+    track_expiry: bool = False
 
 
 class Vendor(BaseDoc):
