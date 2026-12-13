@@ -8,10 +8,12 @@ Izin (core/perms_catalog.py, modul "Sourcing"):
 """
 from typing import Optional
 
-from fastapi import APIRouter, Body, Depends, Query
+from fastapi import APIRouter, Depends, Query
 
 from core.exceptions import ok_envelope
 from core.security import require_any_perm, require_perm, resolve_outlet_filter
+from models.sourcing_in import (BenchmarkBulkIn, BenchmarkIn, OfferBulkIn, OfferIn, PriceCheckIn,  # G9 (P3)
+                                SourcingSettingsIn)
 from services import sourcing_service as svc
 
 router = APIRouter(prefix="/api/sourcing", tags=["sourcing"])
@@ -30,8 +32,9 @@ async def get_settings(user: dict = Depends(require_perm(READ))):
 
 
 @router.put("/settings")
-async def update_settings(payload: dict = Body(...), user: dict = Depends(require_perm("procurement.sourcing.settings"))):
-    return ok_envelope(await svc.update_settings(payload, user=user))
+async def update_settings(body: SourcingSettingsIn,
+                          user: dict = Depends(require_perm("procurement.sourcing.settings"))):
+    return ok_envelope(await svc.update_settings(body.to_payload(), user=user))
 
 
 @router.get("/periods")
@@ -53,10 +56,11 @@ async def item_detail(item_id: str, region_id: Optional[str] = None, user: dict 
 
 
 @router.post("/price-check")
-async def price_check(payload: dict = Body(...),
+async def price_check(body: PriceCheckIn,
                       user: dict = Depends(require_any_perm(READ, "procurement.po.create", "procurement.po.approve"))):
     """Cek harga baris PO terhadap acuan & penawaran: {lines:[{item_id, unit, unit_cost}], outlet_id?, vendor_id?, on?}.
     Terbuka untuk pembuat & penyetuju PO walau tanpa akses halaman Sourcing."""
+    payload = body.to_payload()
     lines = (payload.get("lines") or [])[:200]
     return ok_envelope(await svc.price_check(lines, outlet_id=payload.get("outlet_id"), vendor_id=payload.get("vendor_id"),
                                              on=payload.get("on")))
@@ -71,7 +75,8 @@ async def worksheet(period_type: str = Query(...), on: Optional[str] = None, reg
 
 
 @router.post("/benchmarks")
-async def set_benchmark(payload: dict = Body(...), user: dict = Depends(require_perm("procurement.market_list.manage"))):
+async def set_benchmark(body: BenchmarkIn, user: dict = Depends(require_perm("procurement.market_list.manage"))):
+    payload = body.to_payload()
     return ok_envelope(await svc.set_benchmark(
         item_id=payload.get("item_id"), unit=payload.get("unit"), price=float(payload.get("price") or 0),
         region_id=payload.get("region_id") or None, period_type=payload.get("period_type"), on=payload.get("on"),
@@ -80,8 +85,8 @@ async def set_benchmark(payload: dict = Body(...), user: dict = Depends(require_
 
 
 @router.post("/benchmarks/bulk")
-async def bulk_benchmarks(payload: dict = Body(...), user: dict = Depends(require_perm("procurement.market_list.manage"))):
-    return ok_envelope(await svc.bulk_set_benchmarks(payload.get("rows") or [], user=user))
+async def bulk_benchmarks(body: BenchmarkBulkIn, user: dict = Depends(require_perm("procurement.market_list.manage"))):
+    return ok_envelope(await svc.bulk_set_benchmarks(body.to_payload().get("rows") or [], user=user))
 
 
 # ---------- Penawaran supplier ----------
@@ -96,14 +101,14 @@ async def list_offers(vendor_id: Optional[str] = None, item_id: Optional[str] = 
 
 
 @router.post("/offers")
-async def create_offer(payload: dict = Body(...), user: dict = Depends(require_perm("procurement.price_list.manage"))):
-    return ok_envelope(await svc.upsert_offer(payload, user=user))
+async def create_offer(body: OfferIn, user: dict = Depends(require_perm("procurement.price_list.manage"))):
+    return ok_envelope(await svc.upsert_offer(body.to_payload(), user=user))
 
 
 @router.put("/offers/{offer_id}")
-async def update_offer(offer_id: str, payload: dict = Body(...),
+async def update_offer(offer_id: str, body: OfferIn,
                        user: dict = Depends(require_perm("procurement.price_list.manage"))):
-    return ok_envelope(await svc.upsert_offer(payload, user=user, offer_id=offer_id))
+    return ok_envelope(await svc.upsert_offer(body.to_payload(), user=user, offer_id=offer_id))
 
 
 @router.delete("/offers/{offer_id}")
@@ -112,5 +117,5 @@ async def delete_offer(offer_id: str, user: dict = Depends(require_perm("procure
 
 
 @router.post("/offers/bulk")
-async def bulk_offers(payload: dict = Body(...), user: dict = Depends(require_perm("procurement.price_list.manage"))):
-    return ok_envelope(await svc.bulk_upsert_offers(payload.get("rows") or [], user=user))
+async def bulk_offers(body: OfferBulkIn, user: dict = Depends(require_perm("procurement.price_list.manage"))):
+    return ok_envelope(await svc.bulk_upsert_offers(body.to_payload().get("rows") or [], user=user))

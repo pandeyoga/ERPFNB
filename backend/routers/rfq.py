@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, Query
 
 from core.exceptions import ok_envelope, AuroraException
 from core.security import enforce_outlet_scope, load_scoped, require_perm, scoped_outlet_ids
+from models.procurement_in import RfqCreateIn, RfqQuoteIn, RfqUpdateIn  # G9 (P3)
 from services import rfq_service as svc
 
 router = APIRouter(prefix="/api/rfq", tags=["rfq"])
@@ -43,9 +44,12 @@ async def list_rfqs(
 
 @router.post("")
 async def create_rfq(
-    payload: dict,
+    body: RfqCreateIn,
     user: dict = Depends(require_perm("procurement.rfq.create")),
 ):
+    payload = body.to_payload()
+    if payload.get("outlet_id"):
+        enforce_outlet_scope(user, payload["outlet_id"])  # S-09: sama dengan PUT
     rfq = await svc.create_rfq(payload, user)
     return ok_envelope(rfq)
 
@@ -65,10 +69,11 @@ async def get_rfq(
 @router.put("/{rfq_id}")
 async def update_rfq(
     rfq_id: str,
-    payload: dict,
+    body: RfqUpdateIn,
     user: dict = Depends(require_perm("procurement.rfq.create")),
 ):
     await _rfq_in_scope(rfq_id, user)
+    payload = body.to_payload()
     if payload.get("outlet_id"):
         enforce_outlet_scope(user, payload["outlet_id"])
     rfq = await svc.update_rfq(rfq_id, payload)
@@ -93,11 +98,11 @@ async def send_rfq(
 async def upsert_quote(
     rfq_id: str,
     vendor_id: str,
-    payload: dict,
+    body: RfqQuoteIn,
     user: dict = Depends(require_perm("procurement.rfq.create")),
 ):
     await _rfq_in_scope(rfq_id, user)
-    rfq = await svc.upsert_quote(rfq_id, vendor_id, payload)
+    rfq = await svc.upsert_quote(rfq_id, vendor_id, body.to_payload())
     if not rfq:
         raise AuroraException('RFQ not found', code='NOT_FOUND', field='rfq_id')
     # Penawaran RFQ = penawaran supplier yang berlaku (Sourcing) — dibandingkan dengan acuan & supplier lain

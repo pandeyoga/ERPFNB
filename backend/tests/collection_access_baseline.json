@@ -240,7 +240,7 @@
  ],
  "public_outlets": [
   "routers/public_content.py",
-  "routers/reservations.py",
+  "services/_reservation/outlet_config.py",
   "services/_scheduler/jobs.py"
  ],
  "purchase_orders": [

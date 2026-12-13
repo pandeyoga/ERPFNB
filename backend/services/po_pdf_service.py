@@ -1,10 +1,11 @@
-"""PO PDF generation service (Phase 9B).
+"""PO PDF generation service (Phase 9B) + kirim PO lewat email.
 
 Pure-Python (reportlab) — no system deps. Generates a clean,
 print-ready Purchase Order PDF in Indonesian.
 
 Usage:
   pdf_bytes = await build_po_pdf(po_id, user=...)
+  result = await email_po(po, user=..., to=[...], subject=..., message=...)
 """
 from __future__ import annotations
 
@@ -300,3 +301,133 @@ async def build_po_pdf(po_id: str, *, user: dict | None = None) -> bytes:
 
     doc.build(flow)
     return buf.getvalue()
+
+
+# =================== EMAIL PO (G8/P3: dulu di routers/procurement.py) ===================
+
+def build_po_email_html(po: dict, vendor: dict | None, message: str) -> str:
+    """Build a friendly Indonesian-flavored HTML body for PO email."""
+    doc_no = po.get("doc_no", po.get("id", "")[:8])
+    grand = po.get("grand_total", 0)
+    rp = f"Rp {int(round(float(grand))):,}".replace(",", ".") if grand else "Rp 0"
+    vendor_name = (vendor or {}).get("name", "—")
+    delivery = po.get("expected_delivery_date") or "—"
+    user_msg = (message or "").strip()
+    user_msg_html = f'<p style="white-space:pre-wrap;color:#374151;">{user_msg}</p>' if user_msg else ""
+    return f"""<!doctype html>
+<html><body style="font-family:Arial,Helvetica,sans-serif;background:#f9fafb;margin:0;padding:24px;color:#111827;">
+  <div style="max-width:640px;margin:0 auto;background:#ffffff;border-radius:14px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,.06);">
+    <div style="background:linear-gradient(135deg,#4f46e5,#7c3aed);padding:24px;color:#ffffff;">
+      <h1 style="margin:0;font-size:20px;letter-spacing:.2px;">Purchase Order — {doc_no}</h1>
+      <p style="margin:4px 0 0;font-size:13px;opacity:.9;">FnB Group · FnB Group</p>
+    </div>
+    <div style="padding:24px;">
+      <p>Yth. {vendor_name},</p>
+      <p>Terlampir Purchase Order kami dengan rincian sebagai berikut:</p>
+      <table style="width:100%;border-collapse:collapse;margin:14px 0;font-size:14px;">
+        <tr><td style="padding:6px 0;color:#6b7280;">No. PO</td><td style="padding:6px 0;font-weight:600;">{doc_no}</td></tr>
+        <tr><td style="padding:6px 0;color:#6b7280;">Total</td><td style="padding:6px 0;font-weight:600;">{rp}</td></tr>
+        <tr><td style="padding:6px 0;color:#6b7280;">Tanggal Kirim</td><td style="padding:6px 0;">{delivery}</td></tr>
+      </table>
+      {user_msg_html}
+      <p style="margin-top:18px;">Mohon konfirmasi penerimaan PO ini. Untuk pertanyaan, silakan balas email ini.</p>
+      <p>Terima kasih,<br/><b>Tim Procurement</b><br/>FnB Group</p>
+    </div>
+    <div style="padding:14px 24px;background:#f3f4f6;color:#6b7280;font-size:12px;text-align:center;">
+      Email ini dikirim otomatis oleh FnB Group ERP. Lampiran PDF berisi PO resmi.
+    </div>
+  </div>
+</body></html>"""
+
+
+PO_EMAIL_NOTIFY_ROLES = ("PROCUREMENT_MGR", "PROC_MGR")
+
+
+async def email_po(po: dict, *, user: dict, to: list[str] | None = None, subject: str | None = None,
+                   message: str | None = None) -> dict:
+    """Kirim PO (dokumen yang sudah lolos lingkup toko di router) ke supplier lewat email (Resend) + lampiran PDF.
+
+    - PDF dibuat `build_po_pdf`; gagal PDF tidak menggagalkan kirim (dicatat `pdf_error`).
+    - Tanpa RESEND_API_KEY → mode MOCKED (tetap dicatat).
+    - Log disimpan di PO (`procurement_service.record_po_email`), audit, notifikasi tim procurement (best-effort).
+    """
+    from core.audit import log as audit_log
+    from services import email_service, notification_service, procurement_service
+
+    db = get_db()
+    id_ = po["id"]
+    to_emails: list[str] = [e.strip() for e in (to or []) if isinstance(e, str) and e.strip()]
+    subject = (subject or f"Purchase Order {po.get('doc_no', id_[:8])}").strip()
+    message = message or ""
+
+    # Vendor lookup (for fallback recipient + body context)
+    vendor = None
+    if po.get("vendor_id"):
+        vendor = await db.vendors.find_one({"id": po["vendor_id"]})
+    if not to_emails and vendor and vendor.get("email"):
+        to_emails = [vendor["email"]]
+
+    sent_at_iso = datetime.now(timezone.utc).isoformat()
+
+    # Build PDF for attachment
+    attachment_filename = f"PO-{po.get('doc_no', id_[:8])}.pdf"
+    pdf_error: str | None = None
+    pdf_bytes: bytes | None = None
+    try:
+        pdf_bytes = await build_po_pdf(id_, user=user)
+    except Exception as e:  # noqa: BLE001
+        pdf_error = str(e)[:300]
+
+    html_body = build_po_email_html(po, vendor, message)
+    text_body = (
+        f"PO {po.get('doc_no','')} — Total Rp {int(round(float(po.get('grand_total',0)))):,}".replace(",", ".")
+        + (f"\n\n{message.strip()}" if message and message.strip() else "")
+    )
+    attachments = []
+    if pdf_bytes:
+        attachments.append({"filename": attachment_filename, "content": pdf_bytes, "content_type": "application/pdf"})
+
+    send_result = await email_service.send_email(
+        to=to_emails, subject=subject, html=html_body, text=text_body, attachments=attachments,
+    )
+    log_entry = {
+        "to": to_emails,
+        "subject": subject,
+        "message": message,
+        "sent_by": user["id"],
+        "sent_at": sent_at_iso,
+        "channel": "email",
+        "status": send_result.get("status", "failed"),
+        "provider": send_result.get("provider", "resend"),
+        "provider_message_id": send_result.get("provider_message_id"),
+        "error": send_result.get("error"),
+        "pdf_attached": bool(pdf_bytes),
+        "pdf_error": pdf_error,
+    }
+    await procurement_service.record_po_email(id_, log_entry)
+    await audit_log(user_id=user["id"], entity_type="purchase_order", entity_id=id_, action="email",
+                    reason=f"to={','.join(to_emails)} status={log_entry['status']}")
+
+    # Best-effort: notify procurement team users
+    try:
+        roles = await db.roles.find({"code": {"$in": list(PO_EMAIL_NOTIFY_ROLES)}}).to_list(20)
+        role_ids = [r["id"] for r in roles]
+        if role_ids:
+            target_users = await db.users.find({"role_ids": {"$in": role_ids}}).to_list(50)
+            for u in target_users:
+                await notification_service.push(
+                    user_id=u["id"], type="info",
+                    title=f"PO {po.get('doc_no','')} emailed ({log_entry['status']})",
+                    body=f"Sent to {', '.join(to_emails) or 'vendor'}",
+                    link=f"/procurement/po/{id_}",
+                    source_type="purchase_order", source_id=id_,
+                )
+    except Exception:  # noqa: BLE001
+        pass
+
+    return {
+        "sent": log_entry["status"] in ("sent", "mocked"),
+        "to": to_emails,
+        "log": log_entry,
+        "provider_real": email_service.is_real_provider_configured(),
+    }

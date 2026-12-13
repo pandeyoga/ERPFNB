@@ -12,7 +12,9 @@ from core.security import (
     require_perm,
     resolve_outlet_filter,
 )
+from models.inventory_in import AdjustmentIn, OpnameLinesIn, OpnameStartIn  # G9 (P3)
 from models.money_in import StockTransferIn, StockTransferReceiveIn  # P1-10: body bermodel (validasi di batas)
+from models.procurement_in import NoteIn, ReasonIn
 from services import approval_service, inventory_service, inventory_matrix_service
 from services._inventory import batches as inv_batches
 
@@ -129,12 +131,11 @@ async def receive_t(id_: str, body: Optional[StockTransferReceiveIn] = Body(None
 
 
 @router.post("/transfers/{id_}/cancel")
-async def cancel_t(id_: str, payload: dict = Body(default={}),
+async def cancel_t(id_: str, body: Optional[ReasonIn] = Body(None),
                    user: dict = Depends(require_any_perm("inventory.transfer.create", "inventory.transfer.send"))):
     """Batalkan transfer (L-35 / R2-15): draft → batal; dalam perjalanan → barang kembali ke toko asal."""
     await _transfer(id_, user, ("from_outlet_id",))
-    payload = payload if isinstance(payload, dict) else {}
-    return ok_envelope(await inventory_service.cancel_transfer(id_, user=user, reason=payload.get("reason")))
+    return ok_envelope(await inventory_service.cancel_transfer(id_, user=user, reason=body.reason if body else None))
 
 
 # Adjustment
@@ -153,28 +154,28 @@ async def list_a(
 
 
 @router.post("/adjustments")
-async def create_a(payload: dict = Body(...),
+async def create_a(body: AdjustmentIn,
                     user: dict = Depends(require_perm("inventory.adjustment.create"))):
-    require_fields(payload, "outlet_id")
+    payload = body.to_payload()
     enforce_outlet_scope(user, payload["outlet_id"])
     return ok_envelope(await inventory_service.create_adjustment(payload, user=user))
 
 
 @router.post("/adjustments/{id_}/approve")
-async def approve_a(id_: str, payload: dict = Body(default={}),
+async def approve_a(id_: str, body: Optional[NoteIn] = Body(None),
                      user: dict = Depends(approval_service.require_approver("stock_adjustment"))):
     # Permission enforced by approval engine (multi-tier) — fall back to legacy check if no workflow
     await _adjustment(id_, user)
-    return ok_envelope(await inventory_service.approve_adjustment(
-        id_, user=user, note=payload.get("note")))
+    payload = body.to_payload() if body else {}
+    return ok_envelope(await inventory_service.approve_adjustment(id_, user=user, note=payload.get("note")))
 
 
 @router.post("/adjustments/{id_}/reject")
-async def reject_a(id_: str, payload: dict = Body(...),
+async def reject_a(id_: str, body: ReasonIn,
                     user: dict = Depends(approval_service.require_approver("stock_adjustment"))):
     await _adjustment(id_, user)
     return ok_envelope(await inventory_service.reject_adjustment(
-        id_, user=user, reason=payload.get("reason", "")))
+        id_, user=user, reason=body.reason or ""))
 
 
 @router.get("/adjustments/{id_}/approval-state")
@@ -207,19 +208,20 @@ async def get_o(id_: str, user: dict = Depends(require_perm("inventory.balance.r
 
 
 @router.post("/opname/start")
-async def start_o(payload: dict = Body(...),
+async def start_o(body: OpnameStartIn,
                    user: dict = Depends(require_perm("outlet.opname.execute"))):
-    require_fields(payload, "outlet_id")
+    payload = body.to_payload()
     enforce_outlet_scope(user, payload["outlet_id"])
     return ok_envelope(await inventory_service.start_opname(payload, user=user))
 
 
 @router.patch("/opname/{id_}/lines")
-async def update_o_lines(id_: str, payload: dict = Body(...),
+async def update_o_lines(id_: str, body: OpnameLinesIn,
                           user: dict = Depends(require_perm("outlet.opname.execute"))):
     await _opname(id_, user)
-    return ok_envelope(await inventory_service.update_opname_lines(
-        id_, payload.get("lines", []), user=user))
+    # exclude_unset (bukan to_payload): `notes: null` tetap mengosongkan catatan baris seperti sebelumnya
+    lines = body.model_dump(exclude_unset=True).get("lines", [])
+    return ok_envelope(await inventory_service.update_opname_lines(id_, lines, user=user))
 
 
 @router.post("/opname/{id_}/submit")
