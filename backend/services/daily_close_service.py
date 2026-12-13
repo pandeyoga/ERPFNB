@@ -19,8 +19,10 @@ from typing import Optional
 from core.audit import log as audit_log
 from core.clock import local_date_str
 from core.db import get_db, serialize
+from core.money import cents_to_float, dual, read_cents, to_cents
 from core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from services import notification_service, outlet_service, upload_service
+from services._money.spec import mark as money_mark
 
 
 def _now_iso() -> str:
@@ -45,7 +47,7 @@ async def _sales_check(outlet_id: str, date_str: str) -> dict:
             f"Status: {sub_status} — minta finance validate"
         ),
         "sales_id": s.get("id"),
-        "grand_total": s.get("grand_total", 0),
+        "grand_total": cents_to_float(read_cents(s, "grand_total")),
         "sales_status": sub_status,
     }
 
@@ -57,7 +59,7 @@ async def _petty_cash_check(outlet_id: str, date_str: str) -> dict:
     }
     txns = await db.petty_cash_transactions.find(q).to_list(None)
     drafts = [t for t in txns if t.get("status") == "draft"]
-    bal = await outlet_service.petty_cash_balance(outlet_id)
+    bal = cents_to_float(await outlet_service.petty_cash_balance_cents(outlet_id))
     ok = (len(drafts) == 0) and (bal >= 0)
     return {
         "ok": ok,
@@ -219,17 +221,18 @@ async def submit(
         "id": rec_id,
         "outlet_id": outlet_id,
         "close_date": date_str,
+        # P3/F3: nominal butir checklist (penjualan, saldo kas kecil) ditulis-ganda sen + cermin rupiah
         "checklist": [
-            {k: it.get(k) for k in ("key", "title", "ok", "label", "status",
-                                     "sales_id", "grand_total", "txn_count",
-                                     "balance", "pr_count", "draft_count",
-                                     "attachment_id")
-             if k in it}
+            {**{k: it.get(k) for k in ("key", "title", "ok", "label", "status", "sales_id", "txn_count",
+                                       "pr_count", "draft_count", "attachment_id") if k in it},
+             **(dual("grand_total", to_cents(it["grand_total"])) if "grand_total" in it else {}),
+             **(dual("balance", to_cents(it["balance"])) if "balance" in it else {})}
             for it in status["items"]
         ],
         "sales_id": status["items"][0].get("sales_id"),
-        "sales_total": status["items"][0].get("grand_total", 0),
-        "petty_cash_balance": status["items"][1].get("balance", 0),
+        **dual("sales_total", to_cents(status["items"][0].get("grand_total", 0))),
+        **dual("petty_cash_balance", to_cents(status["items"][1].get("balance", 0))),
+        **money_mark("daily_close_records"),
         "deposit_slip_attachment_id": deposit_slip_attachment_id,
         "deposit_slip_url": att.get("url"),
         "deposit_slip_filename": att.get("filename"),

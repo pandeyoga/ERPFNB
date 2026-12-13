@@ -49,7 +49,7 @@ class _Unreadable(Exception):
 
 
 def _cents(value: Any, path: str, spec: CollSpec) -> Optional[int]:
-    if value is None or (isinstance(value, str) and not value.strip()):
+    if _blank(value):
         return 0 if path in spec.zero_default else None
     try:
         return legacy_to_cents(value)
@@ -90,14 +90,21 @@ def converted(doc: dict, spec: CollSpec) -> tuple[dict, dict[str, int]]:
 
 
 def _stored(doc: dict, spec: CollSpec) -> dict[str, Optional[int]]:
-    """{path: Σ *_sen tersimpan} (None = field sen tidak ada)."""
+    """{path: Σ *_sen tersimpan} (None = field sen tidak ada). Baris larik yang tidak punya field itu sama sekali
+    (cermin kosong dan tanpa `_sen`, mis. checklist tutup harian yang barisnya berlainan jenis) dihitung 0 — sama
+    dengan `converted`, yang juga tidak memberi `_sen` pada cermin kosong di luar `zero_default`."""
     out: dict[str, Optional[int]] = {f: doc.get(sen_field(f)) for f in spec.scalars}
     for arr, fs in spec.arrays.items():
         rows = doc.get(arr)
         for f in fs:
-            vs = [r.get(sen_field(f)) for r in rows if isinstance(r, dict)] if isinstance(rows, list) else None
+            vs = [r.get(sen_field(f)) for r in rows if isinstance(r, dict) and not (
+                r.get(sen_field(f)) is None and _blank(r.get(f)))] if isinstance(rows, list) else None
             out[f"{arr}.{f}"] = None if vs is None or any(v is None for v in vs) else sum(vs)
     return out
+
+
+def _blank(value: Any) -> bool:
+    return value is None or (isinstance(value, str) and not value.strip())
 
 
 def _cas_filter(doc: dict, spec: CollSpec, *, repair: bool) -> dict:

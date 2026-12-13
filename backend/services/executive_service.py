@@ -6,6 +6,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Optional
 
 from core.db import get_db
+from core.money import cents_to_float
 from services import executive_service as _self_module  # noqa: F401  # for self ref
 from services import inventory_service
 from services.cache_service import cache_or_compute
@@ -92,7 +93,7 @@ async def kpis(
         {"$match": sales_match},
         {"$group": {
             "_id": "$outlet_id",
-            "total": {"$sum": {"$ifNull": ["$grand_total", 0]}},
+            "total": {"$sum": {"$ifNull": ["$grand_total_sen", 0]}},
             "trx": {"$sum": {"$ifNull": ["$transaction_count", 0]}},
             "days": {"$sum": 1},
         }},
@@ -102,7 +103,7 @@ async def kpis(
     async for d in db.daily_sales.aggregate(pipeline):
         by_outlet.append({
             "outlet_id": d["_id"],
-            "total": round(d["total"], 2),
+            "total": cents_to_float(int(d["total"])),   # ADR-0012 F3: Σ integer sen → rupiah tepat
             "trx": d["trx"], "days": d["days"],
         })
     sales_mtd = sum(r["total"] for r in by_outlet)
@@ -120,9 +121,9 @@ async def kpis(
         wtd_match["outlet_id"] = {"$in": effective_outlets}
     async for d in db.daily_sales.aggregate([
         {"$match": wtd_match},
-        {"$group": {"_id": None, "total": {"$sum": {"$ifNull": ["$grand_total", 0]}}}},
+        {"$group": {"_id": None, "total": {"$sum": {"$ifNull": ["$grand_total_sen", 0]}}}},
     ]):
-        wtd_total = float(d["total"])
+        wtd_total = cents_to_float(int(d["total"]))
 
     # Today
     today_total = 0.0
@@ -134,9 +135,9 @@ async def kpis(
         today_match["outlet_id"] = {"$in": effective_outlets}
     async for d in db.daily_sales.aggregate([
         {"$match": today_match},
-        {"$group": {"_id": None, "total": {"$sum": {"$ifNull": ["$grand_total", 0]}}}},
+        {"$group": {"_id": None, "total": {"$sum": {"$ifNull": ["$grand_total_sen", 0]}}}},
     ]):
-        today_total = float(d["total"])
+        today_total = cents_to_float(int(d["total"]))
 
     # Inventory value — satu fungsi valuasi (L-15); lingkup = toko efektif (dulu >1 toko → nilai seluruh grup, E-21)
     val = await inventory_service.valuation(outlet_ids=effective_outlets)
@@ -240,14 +241,14 @@ async def sales_trend(
         {"$match": match},
         {"$group": {
             "_id": "$sales_date",
-            "total": {"$sum": {"$ifNull": ["$grand_total", 0]}},
+            "total": {"$sum": {"$ifNull": ["$grand_total_sen", 0]}},
             "trx": {"$sum": {"$ifNull": ["$transaction_count", 0]}},
         }},
         {"$sort": {"_id": 1}},
     ]
     by_date = {}
     async for d in db.daily_sales.aggregate(pipeline):
-        by_date[d["_id"]] = {"total": round(float(d["total"]), 2), "trx": int(d["trx"] or 0)}
+        by_date[d["_id"]] = {"total": cents_to_float(int(d["total"])), "trx": int(d["trx"] or 0)}
     series = []
     cursor_date = start
     while cursor_date <= today:
@@ -335,7 +336,7 @@ async def sales_heatmap(
         {
             "$group": {
                 "_id": "$sales_date",
-                "revenue": {"$sum": {"$ifNull": ["$grand_total", 0]}},
+                "revenue": {"$sum": {"$ifNull": ["$grand_total_sen", 0]}},
                 "trx": {"$sum": {"$ifNull": ["$transaction_count", 0]}},
             }
         },
@@ -346,7 +347,7 @@ async def sales_heatmap(
     async for d in db.daily_sales.aggregate(pipeline):
         date_str = d["_id"]
         daily_data[date_str] = {
-            "revenue": round(d["revenue"], 2),
+            "revenue": cents_to_float(int(d["revenue"])),
             "trx": d["trx"],
         }
 

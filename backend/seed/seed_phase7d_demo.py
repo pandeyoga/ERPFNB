@@ -19,6 +19,8 @@ sys.path.insert(0, str(ROOT_DIR))
 load_dotenv(ROOT_DIR / ".env")
 
 from core.db import init_db, get_db, close_db  # noqa: E402
+from core.money import HALF_UP, apply_rate, cents_to_float, dual, to_cents  # noqa: E402
+from services._money.spec import mark as money_mark  # noqa: E402
 from services import anomaly_service, business_rules_service  # noqa: E402
 
 
@@ -64,17 +66,21 @@ async def seed():
         })
         if not existing:
             ds_id = str(uuid.uuid4())
+            spike_c = to_cents(spike, rounding=HALF_UP)     # ADR-0012 F3: nominal dalam sen, Σ bucket = grand total
+            food_c = apply_rate(spike_c, "0.6")
             await db.daily_sales.insert_one({
                 "id": ds_id,
                 "doc_no": f"DS-DEMO-{inject_date}",
                 "outlet_id": alt["id"], "brand_id": alt.get("brand_id"),
                 "sales_date": inject_date,
                 "status": "validated",
-                "channels": [{"channel": "DINEIN", "gross": spike, "discount": 0, "net": spike}],
-                "payment_breakdown": [{"payment_method_id": "cash", "amount": spike}],
-                "revenue_buckets": [{"bucket": "FOOD", "amount": spike * 0.6},
-                                   {"bucket": "BEVERAGE", "amount": spike * 0.4}],
-                "service_charge": 0, "tax_amount": 0, "grand_total": round(spike, 2),
+                "channels": [{"channel": "DINEIN", **dual("gross", spike_c), **dual("discount", 0),
+                              **dual("net", spike_c)}],
+                "payment_breakdown": [{"payment_method_id": "cash", **dual("amount", spike_c)}],
+                "revenue_buckets": [{"bucket": "FOOD", **dual("amount", food_c)},
+                                    {"bucket": "BEVERAGE", **dual("amount", spike_c - food_c)}],
+                **dual("service_charge", 0), **dual("tax_amount", 0), **dual("grand_total", spike_c),
+                **money_mark("daily_sales"),
                 "transaction_count": 120,
                 "validated_at": now_iso(), "validated_by": admin["id"],
                 "submitted_at": now_iso(), "submitted_by": admin["id"],
@@ -82,7 +88,8 @@ async def seed():
                 "created_at": now_iso(), "updated_at": now_iso(), "deleted_at": None,
                 "created_by": admin["id"], "notes": "Phase 7D demo — injected anomalous spike",
             })
-            print(f"  Injected anomalous sales for The Coffeeshop on {inject_date}: {spike:,.0f} (baseline {mean:,.0f})")
+            print(f"  Injected anomalous sales for The Coffeeshop on {inject_date}: {cents_to_float(spike_c):,.0f} "
+                  f"(baseline {mean:,.0f})")
         else:
             print(f"  Sales entry for The Coffeeshop on {inject_date} already exists — skipping injection")
 

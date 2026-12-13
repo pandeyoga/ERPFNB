@@ -9,6 +9,7 @@ from pymongo.errors import DuplicateKeyError
 
 from core.audit import log as audit_log
 from core.db import get_db, serialize
+from core.money import cents_to_float
 from core.scope import and_outlet_scope
 from core.exceptions import (
     ConflictError, NotFoundError, ValidationError,
@@ -135,10 +136,10 @@ async def calculate_incentive(payload: dict, *, user: dict) -> dict:
         {"$match": sales_match},
         # FIN-12: basis = net revenue (revenue buckets), excluding tax & service charge
         {"$unwind": {"path": "$revenue_buckets", "preserveNullAndEmptyArrays": False}},
-        {"$group": {"_id": None, "total": {"$sum": {"$ifNull": ["$revenue_buckets.amount", 0]}}}},
+        {"$group": {"_id": None, "total": {"$sum": {"$ifNull": ["$revenue_buckets.amount_sen", 0]}}}},   # F3: sen
     ])
     res = await agg.to_list(1)
-    base_sales = float(res[0]["total"]) if res else 0.0
+    base_sales = cents_to_float(int(res[0]["total"] or 0)) if res else 0.0
 
     rule_type = scheme.get("rule_type", "pct_of_sales")
     rule_data = scheme.get("rule_data") or {}

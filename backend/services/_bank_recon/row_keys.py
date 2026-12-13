@@ -26,6 +26,8 @@ from pymongo.errors import DuplicateKeyError
 
 from core.db import get_db
 from core.exceptions import ConflictError
+from core.money import HALF_UP, dual, to_cents
+from services._money.spec import mark as money_mark
 
 COLL = "bank_recon_row_claims"
 
@@ -70,6 +72,11 @@ def used_message(row: dict) -> str:
             "direkonsiliasi di sesi lain (rekening koran tumpang tindih) — tandai pengecualian atau lepas pasangannya")
 
 
+def _amount_sen(row: dict) -> dict:
+    """Nominal baris pada klaim: integer sen + cermin rupiah (ADR-0012 F3)."""
+    return dual("amount", to_cents(row.get("amount") or 0, rounding=HALF_UP))
+
+
 async def claim_rows(session: dict, rows: list[dict], now: str) -> list[str]:
     """Klaim baris fisik untuk sesi ini (dipanggil di transaksi commit). Sudah diklaim sesi lain → 409 `RECON_ROW_USED`.
     → id klaim yang ditulis (untuk kompensasi tanpa transaksi)."""
@@ -84,9 +91,9 @@ async def claim_rows(session: dict, rows: list[dict], now: str) -> list[str]:
         if row["row_key"] in own:
             continue
         doc = {"id": str(uuid.uuid4()), "bank_account_id": session.get("bank_account_id"), "row_key": row["row_key"],
-               "session_id": session["id"], "row_id": row["id"], "date": row.get("date"), "amount": row.get("amount"),
+               "session_id": session["id"], "row_id": row["id"], "date": row.get("date"), **_amount_sen(row),
                "target_type": row.get("match_target_type"), "target_id": row.get("match_target_id"),
-               "created_at": now}
+               "created_at": now, **money_mark(COLL)}
         try:
             await db[COLL].insert_one(doc)
         except DuplicateKeyError:
@@ -113,8 +120,8 @@ async def claim_for_apply(session: dict, row: dict, now: str) -> str | None:
     db = get_db()
     assign_row_keys(session.get("bank_account_id"), session.get("rows") or [])
     doc = {"id": str(uuid.uuid4()), "bank_account_id": session.get("bank_account_id"), "row_key": row["row_key"],
-           "session_id": session["id"], "row_id": row["id"], "date": row.get("date"), "amount": row.get("amount"),
-           "target_type": None, "target_id": None, "source": "ai_apply", "created_at": now}
+           "session_id": session["id"], "row_id": row["id"], "date": row.get("date"), **_amount_sen(row),
+           "target_type": None, "target_id": None, "source": "ai_apply", "created_at": now, **money_mark(COLL)}
     try:
         await db[COLL].insert_one(doc)   # di luar transaksi (rekon AI tidak berjalan dalam run_in_transaction)
         return doc["id"]

@@ -4,6 +4,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Optional
 from core.db import get_db
+from core.money import cents_to_float
 from core.exceptions import ValidationError
 logger = logging.getLogger("aurora.reports")
 
@@ -185,7 +186,7 @@ async def generate_outlet_performance_excel(
         {
             "$group": {
                 "_id": "$outlet_id",
-                "total_sales": {"$sum": "$grand_total"},
+                "total_sales": {"$sum": "$grand_total_sen"},   # ADR-0012 F3: Σ integer sen
                 "trx_count": {"$sum": "$transaction_count"},
                 "days_count": {"$sum": 1},
             }
@@ -195,7 +196,7 @@ async def generate_outlet_performance_excel(
     
     results = []
     async for doc in db.daily_sales.aggregate(pipeline):
-        results.append(doc)
+        results.append({**doc, "total_sales": cents_to_float(int(doc.get("total_sales") or 0))})
     
     # Load outlet names
     outlet_map = {}

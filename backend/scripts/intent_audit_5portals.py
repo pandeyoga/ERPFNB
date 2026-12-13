@@ -22,6 +22,7 @@ ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
 load_dotenv(ROOT / ".env")
 from motor.motor_asyncio import AsyncIOMotorClient  # noqa: E402
+from core.money import cents_to_float  # noqa: E402
 
 BASE = "http://localhost:8001/api"
 ADMIN = {"email": "admin@fnbgroup.id", "password": "Demo@2026"}
@@ -96,9 +97,9 @@ async def main():
         cash = cp.get("cash_position", {}) or {}
         db_cash = await db.cash_accounts.aggregate([
             {"$match": {"$or": [{"deleted_at": None}, {"deleted_at": {"$exists": False}}]}},
-            {"$group": {"_id": None, "bal": {"$sum": "$current_balance"}, "n": {"$sum": 1}}},
+            {"$group": {"_id": None, "bal": {"$sum": "$current_balance_sen"}, "n": {"$sum": 1}}},   # ADR-0012 F3
         ]).to_list(1)
-        db_bal = db_cash[0]["bal"] if db_cash else 0
+        db_bal = cents_to_float(int(db_cash[0]["bal"] or 0)) if db_cash else 0
         db_n = db_cash[0]["n"] if db_cash else 0
         _check("Owner cash net_liquid == Σ cash_accounts", _close(cash.get("net_liquid_cash"), db_bal, 1000),
                f"api={cash.get('net_liquid_cash')} db={db_bal}")
@@ -127,9 +128,9 @@ async def main():
         db_rev = await db.daily_sales.aggregate([
             {"$match": {"sales_date": {"$gte": f"{cur_month}-01", "$lte": now.strftime("%Y-%m-%d")},
                         "status": "validated"}},
-            {"$group": {"_id": None, "v": {"$sum": "$grand_total"}}},
+            {"$group": {"_id": None, "v": {"$sum": "$grand_total_sen"}}},
         ]).to_list(1)
-        db_rev_v = db_rev[0]["v"] if db_rev else 0
+        db_rev_v = cents_to_float(int(db_rev[0]["v"] or 0)) if db_rev else 0
         if rev_card is not None:
             _check("Owner Revenue MTD == daily_sales(grand_total, validated, MTD)", _close(rev_card, db_rev_v, 1.0),
                    f"card={rev_card} db={db_rev_v}")

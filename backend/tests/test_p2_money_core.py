@@ -415,7 +415,9 @@ def test_inventory_finds_known_money_fields(inventory):
     ar = cols["ar_invoices"]["fields"]
     assert ar["paid_amount"]["inc"] and any(w.startswith("services/_ar/") for w in ar["outstanding"]["penulis"])
     assert any(w.startswith("services/_inventory/") for w in cols["inventory_movements"]["fields"]["total_cost"]["penulis"])
-    assert any(s.startswith("services/_hr/incentive.py") for s in cols["daily_sales"]["fields"]["revenue_buckets.amount"]["sum"])
+    rb = cols["daily_sales"]["fields"]["revenue_buckets.amount"]
+    assert not rb["sum"] and "services/outlet_service.py" in rb["penulis"], \
+        "P3/F3: insentif menjumlah revenue_buckets.amount_sen (integer sen), bukan cermin rupiah revenue_buckets.amount"
     assert cols["ar_invoices"]["legal_hold"] and cols["ar_invoices"]["fase"] == "F2"
     assert "revenue_buckets" not in cols["daily_sales"]["fields"]          # kontainer, bukan nilai
     md = mod.to_markdown(data)
