@@ -9,6 +9,8 @@ from datetime import datetime, timezone
 from typing import Optional
 import uuid
 
+from core.money import dual
+
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -108,8 +110,8 @@ def make_export_job(
     period: str,            # YYYY-MM
     formats: list,          # ["csv", "xml"]
     faktur_count: int,
-    total_dpp: float,
-    total_ppn: float,
+    total_dpp_sen: int,     # P3/F5 (ADR-0012): integer sen → `total_dpp_sen` + cermin rupiah
+    total_ppn_sen: int,
     files: dict,            # {"csv_keluaran": "...", "xml_keluaran": "...", ...}
     created_by: Optional[str],
 ) -> dict:
@@ -120,8 +122,8 @@ def make_export_job(
         "period": period,
         "formats": formats,
         "faktur_count": faktur_count,
-        "total_dpp": round(total_dpp, 2),
-        "total_ppn": round(total_ppn, 2),
+        **dual("total_dpp", total_dpp_sen),
+        **dual("total_ppn", total_ppn_sen),
         "files": files,
         "status": "done",
         "created_at": now,

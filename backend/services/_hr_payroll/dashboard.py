@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from core.db import get_db
+from core.money import cents_to_float, read_cents
 from services.hr_constants import _period_now
 
 
@@ -21,17 +22,17 @@ async def hr_dashboard(*, outlet_ids: list[str] | None = None) -> dict:
         {**sc, "deleted_at": None, "status": {"$in": ["draft", "awaiting_approval"]}})
     advances = await db.employee_advances.find(
         {**sc, "deleted_at": None, "status": {"$in": ["awaiting_approval", "repaying"]}}).to_list(None)
-    outstanding = 0.0
+    outstanding = 0          # sen (P3/F5, ADR-0012)
     for a in advances:
         sched = a.get("schedule") or []
         if sched:
             # Sum unpaid scheduled installments (true remaining principal).
             for line in sched:
                 if not line.get("paid"):
-                    outstanding += float(line.get("amount", 0) or 0)
+                    outstanding += read_cents(line, "amount")
         else:
             # No schedule yet (e.g. awaiting approval) → full principal is outstanding.
-            outstanding += float(a.get("principal", 0) or 0)
+            outstanding += read_cents(a, "principal")
     sc_pending = await db.service_charge_periods.count_documents({**sc, "deleted_at": None, "period": period, "status": {"$in": ["calculated", "approved"]}})
     # P3/F6: voucher & LB Fund dibaca lewat modul pemiliknya (services/_hr/, Σ integer sen) — satu angka, satu fungsi
     from services._hr.lb_fund import lb_fund_balance
@@ -42,7 +43,7 @@ async def hr_dashboard(*, outlet_ids: list[str] | None = None) -> dict:
     inc_pending = await db.incentive_runs.count_documents({**sc, "deleted_at": None, "period": period, "status": {"$in": ["calculated", "approved"]}})
     return {
         "period": period, "active_employees": active_emp, "open_advances": open_advances,
-        "pending_advance_approval": pending_adv, "advance_outstanding": round(outstanding, 2),
+        "pending_advance_approval": pending_adv, "advance_outstanding": cents_to_float(outstanding),
         "service_charge_pending": sc_pending, "incentive_pending": inc_pending,
         "voucher_unredeemed_count": issued_unredeemed, "voucher_liability": round(voucher_liability, 2),
         "lb_fund_balance": round(lb_balance, 2),

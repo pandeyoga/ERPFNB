@@ -10,11 +10,12 @@ from pymongo.errors import DuplicateKeyError
 from core.audit import log as audit_log
 from core.scope import outlet_condition, and_outlet_scope
 from core.db import get_db, serialize
-from core.money import cents_to_float
 from core.exceptions import (
     ConflictError, NotFoundError, ValidationError,
 )
+from core.money import allocate, apply_rate, cents_to_float, dual, read_cents
 from services import journal_service
+from services._money.spec import mark as money_mark
 from services.hr_constants import _now, _today, _period_now
 from services._hr.lb_fund import _lb_ledger_add
 
@@ -105,10 +106,11 @@ async def calculate_service_charge(payload: dict, *, user: dict) -> dict:
                     "total": {"$sum": {"$ifNull": ["$service_charge_sen", 0]}}}},   # ADR-0012 F3: Σ sen
     ])
     res = await agg.to_list(1)
-    gross_service = cents_to_float(int(res[0]["total"] or 0)) if res else 0.0
-    lb_amount = round(gross_service * lb_pct, 2)
-    ld_amount = round(gross_service * ld_pct, 2)
-    distributable = round(gross_service - lb_amount - ld_amount, 2)
+    # F3: Σ SC dalam sen; P3/F5 (ADR-0012): L&B/L&D = gross × tarif (HALF_UP), sisanya dibagikan
+    gross_sen = int(res[0]["total"] or 0) if res else 0
+    lb_amount = apply_rate(gross_sen, lb_pct)
+    ld_amount = apply_rate(gross_sen, ld_pct)
+    distributable = gross_sen - lb_amount - ld_amount
 
     # Employees in outlet: assume 22 working days each by default; allow override via payload.allocations[]
     employees: list[dict] = []
@@ -127,19 +129,20 @@ async def calculate_service_charge(payload: dict, *, user: dict) -> dict:
                 "employee_name": e.get("full_name"),
                 "days_worked": days_overrides.get(e["id"], default_days),
                 "share_pct": 0,
-                "amount": 0,
+                **dual("amount", 0),
             })
     else:
-        for e in employees:
-            d_w = days_overrides.get(e["id"], default_days)
+        # P3/F5: porsi per karyawan sebanding hari kerja lewat `money.allocate` (sisa terbesar) → Σ porsi = distributable
+        # tepat. Dulu tiap porsi dibulatkan sendiri (round(…, 2)) sehingga Σ bisa selisih beberapa sen dari jurnal.
+        days = [days_overrides.get(e["id"], default_days) for e in employees]
+        for e, d_w, amount in zip(employees, days, allocate(distributable, days)):
             share = d_w / total_days
-            amount = round(distributable * share, 2)
             allocations.append({
                 "employee_id": e["id"],
                 "employee_name": e.get("full_name"),
                 "days_worked": d_w,
                 "share_pct": round(share * 100, 2),
-                "amount": amount,
+                **dual("amount", amount),
             })
 
     # Upsert (one per period+outlet) — keep status flow safe
@@ -149,11 +152,11 @@ async def calculate_service_charge(payload: dict, *, user: dict) -> dict:
     common = {
         "period": period, "outlet_id": outlet_id,
         "brand_id": outlet.get("brand_id"),
-        "gross_service": round(gross_service, 2),
+        **dual("gross_service", gross_sen),
         "lb_pct": lb_pct, "ld_pct": ld_pct,
-        "lb_amount": lb_amount, "ld_amount": ld_amount,
-        "distributable": distributable,
-        "allocations": allocations,
+        **dual("lb_amount", lb_amount), **dual("ld_amount", ld_amount),
+        **dual("distributable", distributable),
+        "allocations": allocations, **money_mark("service_charge_periods"),
         "status": "calculated",
         "calculated_at": _now(), "calculated_by": user["id"],
         "updated_at": _now(),
@@ -242,12 +245,12 @@ async def post_service_charge(sc_id: str, *, user: dict) -> dict:
     try:
         je = await journal_service.post_for_service_charge(d, user_id=user["id"])
         # LB Fund ledger entry (in)
-        if d.get("lb_amount", 0) > 0 and not await db.lb_fund_ledger.find_one(
+        if read_cents(d, "lb_amount") > 0 and not await db.lb_fund_ledger.find_one(
                 {"source_type": "service_charge", "source_id": sc_id}, {"_id": 1}):
             await _lb_ledger_add(
                 entry_date=_today(),
                 direction="in",
-                amount=float(d["lb_amount"]),
+                amount=cents_to_float(read_cents(d, "lb_amount")),
                 source_type="service_charge",
                 source_id=sc_id,
                 outlet_id=d.get("outlet_id"),

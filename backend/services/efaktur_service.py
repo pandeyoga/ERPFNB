@@ -32,6 +32,8 @@ from typing import Optional
 
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, NotFoundError, ValidationError, require_fields
+from core.money import cents_to_float, dual, legacy_to_cents, read_cents, sen_field
+from services._money.spec import mark as money_mark
 from utils.mongo_regex import prefix_match
 from models.efaktur import make_export_job
 from services import tax_profile_service as tps
@@ -111,19 +113,28 @@ def buyer_block(buyer: dict) -> tuple[dict, list[str]]:
 # 2. DOKUMEN FAKTUR KELUARAN (per AR invoice)
 # ──────────────────────────────────────────
 
+def _ln_cents(ln: dict, field: str, fallback: Optional[str] = None) -> int:
+    """Nominal baris invoice dalam sen (`<field>_sen` atau rupiah lama); `fallback` bila field tidak ada di baris."""
+    if fallback and field not in ln and sen_field(field) not in ln:
+        field = fallback
+    return read_cents(ln, field)
+
+
 def _faktur_lines(invoice: dict) -> list[dict]:
+    """Baris faktur dari baris AR invoice ber-PPN. P3/F5 (ADR-0012): nominal ditulis ganda sen + cermin rupiah; angka
+    pajak (DPP, DPP nilai lain, PPN per baris) apa adanya dari `tax_rules_id.compute_ppn_document` di invoice."""
     out = []
     for ln in invoice.get("lines") or []:
-        if float(ln.get("ppn") or 0) <= 0 and not ln.get("dpp_method"):
+        if _ln_cents(ln, "ppn") <= 0 and not ln.get("dpp_method"):
             continue   # baris tanpa PPN (bukan BKP/JKP) tidak masuk faktur
         out.append({
             "no": len(out) + 1, "opt": rules.CORETAX_OPT.get(ln.get("goods_or_service") or "barang", "A"),
             "code": rules.CORETAX_DEFAULT_GOODS_CODE, "name": str(ln.get("description") or "Barang/Jasa")[:500],
-            "unit": rules.CORETAX_DEFAULT_UNIT, "price": float(ln.get("unit_price") or 0),
-            "qty": float(ln.get("qty") or 0), "discount": float(ln.get("discount") or 0),
-            "tax_base": float(ln.get("dpp_faktur", ln.get("dpp")) or 0),
-            "other_tax_base": float(ln.get("dpp_nilai_lain", ln.get("dpp")) or 0),
-            "vat_rate_pct": round(float(ln.get("ppn_rate") or 0) * 100, 4), "vat": float(ln.get("ppn") or 0),
+            "unit": rules.CORETAX_DEFAULT_UNIT, **dual("price", _ln_cents(ln, "unit_price")),
+            "qty": float(ln.get("qty") or 0), **dual("discount", _ln_cents(ln, "discount")),
+            **dual("tax_base", _ln_cents(ln, "dpp_faktur", "dpp")),
+            **dual("other_tax_base", _ln_cents(ln, "dpp_nilai_lain", "dpp")),
+            "vat_rate_pct": round(float(ln.get("ppn_rate") or 0) * 100, 4), **dual("vat", _ln_cents(ln, "ppn")),
         })
     return out
 
@@ -150,9 +161,10 @@ async def prepare_ar_faktur(invoice: dict, buyer: dict) -> Optional[dict]:
     if issues:
         raise ValidationError("Faktur Pajak: " + "; ".join(issues), field="customer_npwp")
     lines = _faktur_lines(invoice)
-    dpp = float(terms.get("dpp", sum(ln["tax_base"] for ln in lines)))
-    dpp_nl = float(terms.get("dpp_nilai_lain", sum(ln["other_tax_base"] for ln in lines)))
-    ppn = float(invoice.get("tax_amount") or 0)
+    dpp = legacy_to_cents(terms["dpp"]) if "dpp" in terms else sum(ln["tax_base_sen"] for ln in lines)
+    dpp_nl = legacy_to_cents(terms["dpp_nilai_lain"]) if "dpp_nilai_lain" in terms \
+        else sum(ln["other_tax_base_sen"] for ln in lines)
+    ppn = read_cents(invoice, "tax_amount")
     return {
         "faktur_type": "keluaran", "source_type": "ar_invoice", "source_id": invoice["id"],
         "source_no": invoice.get("invoice_no"), "tanggal_faktur": d, "period": d[:7],
@@ -160,8 +172,9 @@ async def prepare_ar_faktur(invoice: dict, buyer: dict) -> Optional[dict]:
         "dpp_method": terms.get("dpp_method"), "ppn_rate": terms.get("rate"),
         "seller": {"npwp": profile["npwp"], "nitku": profile.get("nitku"), "name": profile.get("pkp_name"),
                    "address": profile.get("pkp_address")},
-        "buyer": blk, "lines": lines, "dpp": dpp, "dpp_nilai_lain": dpp_nl, "ppn": ppn, "ppnbm": 0.0,
-        "total": round(dpp + ppn, 2), "outlet_id": invoice.get("outlet_id"), "customer_id": invoice.get("customer_id"),
+        "buyer": blk, "lines": lines, **dual("dpp", dpp), **dual("dpp_nilai_lain", dpp_nl), **dual("ppn", ppn),
+        **dual("ppnbm", 0), **dual("total", dpp + ppn), "outlet_id": invoice.get("outlet_id"),
+        "customer_id": invoice.get("customer_id"), **money_mark("tax_invoices"),
     }
 
 
@@ -183,7 +196,7 @@ async def ensure_ar_faktur(faktur: dict, *, user_id: Optional[str]) -> dict:
     now = _now()
     doc = {**faktur, "id": str(uuid.uuid4()), "doc_no": await next_doc_no(FK_SERIES["code"]), "nsfp": None,
            "status": "draft", "export_jobs": [], "created_at": now, "updated_at": now, "deleted_at": None,
-           "created_by": user_id}
+           "created_by": user_id, **money_mark("tax_invoices")}   # `faktur` dari prepare_ar_faktur: sudah ber-sen
     try:
         await db.tax_invoices.insert_one(doc)
     except DuplicateKeyError:   # klik ganda menerbitkan invoice yang sama — dokumen pemenang dipakai
@@ -244,8 +257,8 @@ def _row(doc: dict) -> dict:
             "status": doc.get("status"), "tanggal_faktur": doc.get("tanggal_faktur"),
             "kode_transaksi": doc.get("kode_transaksi"), "npwp_pembeli": b.get("buyer_tin"),
             "buyer_document": b.get("buyer_document"), "nama_pembeli": b.get("buyer_name"),
-            "dpp": float(doc.get("dpp") or 0), "dpp_nilai_lain": float(doc.get("dpp_nilai_lain") or 0),
-            "ppn": float(doc.get("ppn") or 0), "validation_issues": []}
+            "dpp": cents_to_float(read_cents(doc, "dpp")), "dpp_nilai_lain": cents_to_float(read_cents(doc, "dpp_nilai_lain")),
+            "ppn": cents_to_float(read_cents(doc, "ppn")), "validation_issues": []}
 
 
 async def _keluaran_docs(period: str) -> list[dict]:
@@ -334,8 +347,8 @@ async def preview_dataset(period: str, job_type: str) -> dict:
         "profile": {"npwp": profile["npwp"], "nitku": profile.get("nitku"), "name": profile.get("pkp_name"),
                     "efaktur_format": profile.get("efaktur_format"), "is_pkp": True},
         "keluaran": kel, "missing_faktur": missing, "digunggung": dig, "masukan": mas,
-        "total_dpp": round(sum(r["dpp"] for r in kel + mas), 2),
-        "total_ppn": round(sum(r["ppn"] for r in kel + mas), 2),
+        "total_dpp": cents_to_float(sum(legacy_to_cents(r["dpp"]) or 0 for r in kel + mas)),   # P3/F5: Σ sen
+        "total_ppn": cents_to_float(sum(legacy_to_cents(r["ppn"]) or 0 for r in kel + mas)),
         "warning_count": len(missing) + sum(len(r.get("validation_issues", [])) for r in kel + dig + mas),
         "notes": ["Nomor seri faktur pajak (NSFP) diberikan Coretax DJP setelah faktur diunggah — catat kembali di sini.",
                   "Struktur XML sesuai template resmi DJP; butir yang masih perlu konsultan pajak: "
@@ -524,14 +537,16 @@ async def create_export_job(*, period: str, job_type: str, user_id: str) -> dict
         raise ValidationError(f"Tidak ada data faktur untuk masa {period}", code="EFAKTUR_EMPTY", field="period")
     job = make_export_job(job_type=jt, period=period, formats=sorted({k.split("_", 1)[0] for k in files}),
                           faktur_count=len(kel_docs) + len(mas),
-                          total_dpp=sum(float(d.get("dpp") or 0) for d in kel_docs) + sum(r["dpp"] for r in mas),
-                          total_ppn=sum(float(d.get("ppn") or 0) for d in kel_docs) + sum(r["ppn"] for r in mas),
+                          total_dpp_sen=sum(read_cents(d, "dpp") for d in kel_docs)
+                          + sum(legacy_to_cents(r["dpp"]) or 0 for r in mas),
+                          total_ppn_sen=sum(read_cents(d, "ppn") for d in kel_docs)
+                          + sum(legacy_to_cents(r["ppn"]) or 0 for r in mas),
                           files=files, created_by=user_id)
     job.update({"efaktur_format": fmt, "file_names": sorted(files), "tax_invoice_ids": [d["id"] for d in kel_docs],
                 "tax_invoice_refs": [d.get("doc_no") for d in kel_docs], "skipped": skipped,
                 "digunggung_count": len(dig), "seller_npwp": seller["npwp"]})
     db = get_db()
-    await db.efaktur_export_jobs.insert_one(job)
+    await db.efaktur_export_jobs.insert_one({**job, **money_mark("efaktur_export_jobs")})
     if kel_docs:
         ids = [d["id"] for d in kel_docs]
         now = _now()

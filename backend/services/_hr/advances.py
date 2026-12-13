@@ -4,6 +4,7 @@ Auto-extracted from former monolithic hr_service.py for maintainability.
 """
 import uuid
 from datetime import datetime, timezone
+from fractions import Fraction
 from typing import Optional
 
 from core.audit import log as audit_log
@@ -14,17 +15,20 @@ from core.db import get_db, serialize
 from core.exceptions import (
     ConflictError, NotFoundError, ValidationError,
 )
+from core.money import MoneyError, dual, legacy_to_cents, read_cents, require_cents, round_sen
+from services._money.spec import mark as money_mark
 from core.tx import run_in_transaction, tx_active
 from services import approval_service, journal_service
 from services.hr_constants import _now, _today
 from utils.number_series import next_doc_no
 
 
-def _build_schedule(principal: float, terms_months: int, start_date: str) -> tuple[float, list[dict]]:
-    """Build flat amortization schedule (equal installments)."""
+def _build_schedule(principal: int, terms_months: int, start_date: str) -> tuple[int, list[dict]]:
+    """Build flat amortization schedule (equal installments). P3/F5 (ADR-0012): `principal` & cicilan dalam integer sen
+    (cicilan = pokok/bulan HALF_UP; cicilan terakhir menyerap selisih → Σ jadwal = pokok tepat)."""
     if terms_months <= 0:
         terms_months = 1
-    monthly = round(principal / terms_months, 2)
+    monthly = round_sen(Fraction(require_cents(principal, "Pokok kasbon"), terms_months))
     # Last installment absorbs rounding diff
     schedule: list[dict] = []
     remaining = principal
@@ -49,12 +53,12 @@ def _build_schedule(principal: float, terms_months: int, start_date: str) -> tup
             due = datetime(y, m, d).strftime("%Y-%m-%d")
         except Exception:
             due = f"{y:04d}-{m:02d}-28"
-        amount = monthly if i < terms_months - 1 else round(remaining, 2)
+        amount = monthly if i < terms_months - 1 else remaining
         remaining -= amount
         schedule.append({
             "period": f"{y:04d}-{m:02d}",
             "due_date": due,
-            "amount": amount,
+            **dual("amount", amount),
             "paid": False,
             "paid_at": None,
         })
@@ -113,7 +117,10 @@ async def create_advance(payload: dict, *, user: dict) -> dict:
     if not emp:
         raise ValidationError("Employee tidak ditemukan")
 
-    principal = float(payload.get("principal", 0) or 0)
+    try:
+        principal = legacy_to_cents(payload.get("principal")) or 0
+    except MoneyError:
+        raise ValidationError("principal harus berupa angka", field="principal")
     if principal <= 0:
         raise ValidationError("principal harus > 0")
     terms_months = int(payload.get("terms_months", 1) or 1)
@@ -128,9 +135,9 @@ async def create_advance(payload: dict, *, user: dict) -> dict:
         "employee_id": employee_id,
         "outlet_id": payload.get("outlet_id") or emp.get("outlet_id"),
         "advance_date": advance_date,
-        "principal": principal,
+        **dual("principal", principal),
         "terms_months": terms_months,
-        "monthly_installment": monthly,
+        **dual("monthly_installment", monthly),
         "schedule": schedule,
         "status": "draft",
         "reason": payload.get("reason"),
@@ -141,7 +148,7 @@ async def create_advance(payload: dict, *, user: dict) -> dict:
         "settled_at": None,
         "notes": payload.get("notes"),
         "created_at": _now(), "updated_at": _now(), "deleted_at": None,
-        "created_by": user["id"],
+        "created_by": user["id"], **money_mark("employee_advances"),
     }
     await db.employee_advances.insert_one(doc)
     await audit_log(user_id=user["id"], entity_type="employee_advance",
@@ -261,7 +268,7 @@ async def mark_advance_installment_paid(adv_id: str, period: str, *, user: dict)
         raise ValidationError(
             f"Cicilan {period} sudah dijadwalkan dipotong di payroll {pay.get('doc_no')} ({pay.get('status')}). "
             "Batalkan payroll tersebut dulu jika ingin dibayar tunai.")
-    amount = float(found.get("amount", 0) or 0)
+    amount = read_cents(found, "amount")
 
     async def _write() -> None:
         # A3-14 (P1-2): baris jadwal diklaim per elemen dengan compare-and-set (`$elemMatch` belum paid) SEBELUM jurnal
@@ -286,9 +293,9 @@ async def mark_advance_installment_paid(adv_id: str, period: str, *, user: dict)
                     source_type="employee_advance_repayment",
                     source_id=f"{adv_id}:{period}",
                     lines=[
-                        {"coa_id": await gl_mapping.resolve("cash_on_hand"), "dr": amount, "cr": 0,
+                        {"coa_id": await gl_mapping.resolve("cash_on_hand"), "dr_sen": amount, "cr_sen": 0,
                          "memo": "Cicilan kasbon"},
-                        {"coa_id": await gl_mapping.resolve("employee_advance_receivable"), "dr": 0, "cr": amount,
+                        {"coa_id": await gl_mapping.resolve("employee_advance_receivable"), "dr_sen": 0, "cr_sen": amount,
                          "memo": "Pelunasan piutang kasbon", "dim_employee": d.get("employee_id")},
                     ],
                     user_id=user["id"],

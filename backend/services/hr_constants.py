@@ -4,6 +4,9 @@ Extracted from hr_service.py to avoid circular imports when split into sub-modul
 """
 from core.clock import period_now as _biz_period, today_str as _biz_today  # SSOT-11: WIB business date
 from datetime import datetime, timezone
+from fractions import Fraction
+
+from core.money import cents_to_float, legacy_to_cents, require_cents, round_sen, to_cents
 
 # ── Sprint G: BPJS & PPh21 constants ──────────────────────────────────────────
 BPJS_RATES = {
@@ -49,39 +52,38 @@ def _compute_progressive_tax(pkp: float) -> float:
     return round(tax, 2)
 
 
-def _calc_bpjs(gross: float, enrolled: bool) -> dict:
-    if not enrolled or gross <= 0:
-        return {"employee": 0.0, "employer": 0.0, "detail": {}}
+_BPJS_EMPLOYEE = ("jht_employee", "jp_employee", "jkes_employee")
+_BPJS_EMPLOYER = ("jkk_employer", "jkm_employer", "jht_employer", "jp_employer", "jkes_employer")
+
+
+def bpjs_cents(base_cents: int, enrolled: bool) -> dict:
+    """Iuran BPJS sebulan dalam integer sen (ADR-0012; P3/F5). Dasar JP/JKes dibatasi `*_base_cap`. Tiap komponen
+    `detail` dibulatkan HALF_UP dari hasil kali eksak; total pegawai/pemberi kerja = pembulatan Σ hasil kali eksak (aturan
+    lama `round(Σ, 2)`, bukan Σ komponen yang sudah dibulatkan). Seri ½ sen persis dulu ikut biner float (kadang turun),
+    sekarang selalu naik (HALF_UP). Return {"employee_sen", "employer_sen", "detail_sen": {komponen: sen}}."""
+    base = require_cents(base_cents, "Dasar BPJS")
+    if not enrolled or base <= 0:
+        return {"employee_sen": 0, "employer_sen": 0, "detail_sen": {}}
     r = BPJS_RATES
-    jp_base   = min(gross, r["jp_base_cap"])
-    jkes_base = min(gross, r["jkes_base_cap"])
-    emp = round(
-        gross     * r["jht_employee"] +
-        jp_base   * r["jp_employee"]  +
-        jkes_base * r["jkes_employee"],
-        2,
-    )
-    er = round(
-        gross     * r["jkk_employer"] +
-        gross     * r["jkm_employer"] +
-        gross     * r["jht_employer"] +
-        jp_base   * r["jp_employer"]  +
-        jkes_base * r["jkes_employer"],
-        2,
-    )
-    return {
-        "employee": emp, "employer": er,
-        "detail": {
-            "jht_employee":  round(gross * r["jht_employee"], 2),
-            "jp_employee":   round(jp_base * r["jp_employee"], 2),
-            "jkes_employee": round(jkes_base * r["jkes_employee"], 2),
-            "jkk_employer":  round(gross * r["jkk_employer"], 2),
-            "jkm_employer":  round(gross * r["jkm_employer"], 2),
-            "jht_employer":  round(gross * r["jht_employer"], 2),
-            "jp_employer":   round(jp_base * r["jp_employer"], 2),
-            "jkes_employer": round(jkes_base * r["jkes_employer"], 2),
-        },
-    }
+    jp_base = min(base, to_cents(r["jp_base_cap"]))
+    jkes_base = min(base, to_cents(r["jkes_base_cap"]))
+    basis = {"jp_employee": jp_base, "jp_employer": jp_base, "jkes_employee": jkes_base, "jkes_employer": jkes_base}
+    exact = {k: basis.get(k, base) * Fraction(str(r[k])) for k in _BPJS_EMPLOYEE + _BPJS_EMPLOYER}
+    return {"employee_sen": round_sen(sum((exact[k] for k in _BPJS_EMPLOYEE), Fraction(0))),
+            "employer_sen": round_sen(sum((exact[k] for k in _BPJS_EMPLOYER), Fraction(0))),
+            "detail_sen": {k: round_sen(exact[k]) for k in _BPJS_EMPLOYEE + _BPJS_EMPLOYER}}
+
+
+def bpjs_detail(b: dict) -> dict:
+    """`detail_sen` → rincian rupiah (snapshot `bpjs_detail` slip & masukan mesin PPh 21 `services/_pph21`)."""
+    return {k: cents_to_float(v) for k, v in b["detail_sen"].items()}
+
+
+def _calc_bpjs(gross, enrolled: bool) -> dict:
+    """Pembungkus rupiah `bpjs_cents` (pratinjau Salary Master, tes lama): {"employee", "employer", "detail"}."""
+    b = bpjs_cents(legacy_to_cents(gross) or 0, enrolled)
+    return {"employee": cents_to_float(b["employee_sen"]), "employer": cents_to_float(b["employer_sen"]),
+            "detail": bpjs_detail(b)}
 
 
 def _calc_pph21(monthly_gross: float, ptkp_status: str) -> dict:

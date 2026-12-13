@@ -3,18 +3,20 @@
 Auto-extracted from former monolithic hr_service.py for maintainability.
 """
 import uuid
+from fractions import Fraction
 from typing import Optional
 
 from pymongo.errors import DuplicateKeyError
 
 from core.audit import log as audit_log
 from core.db import get_db, serialize
-from core.money import cents_to_float
 from core.scope import and_outlet_scope
 from core.exceptions import (
     ConflictError, NotFoundError, ValidationError,
 )
+from core.money import MoneyError, apply_rate, cents_to_float, dual, legacy_to_cents, round_sen, split_even
 from services import journal_service
+from services._money.spec import mark as money_mark
 from services.hr_constants import _now, _period_now
 
 
@@ -90,9 +92,9 @@ async def outlet_period_totals(*, period: str, outlet_ids: Optional[list[str]] =
     out: dict[str, float] = {}
     async for r in db.incentive_runs.aggregate([
         {"$match": match},
-        {"$group": {"_id": "$outlet_id", "total": {"$sum": {"$ifNull": ["$total_amount", 0]}}}},
+        {"$group": {"_id": "$outlet_id", "total": {"$sum": {"$ifNull": ["$total_amount_sen", 0]}}}},
     ]):
-        out[r["_id"]] = round(float(r["total"] or 0), 2)
+        out[r["_id"]] = cents_to_float(int(r["total"] or 0))     # P3/F5: Σ sen (ADR-0012), API tetap rupiah
     return out
 
 
@@ -139,28 +141,31 @@ async def calculate_incentive(payload: dict, *, user: dict) -> dict:
         {"$group": {"_id": None, "total": {"$sum": {"$ifNull": ["$revenue_buckets.amount_sen", 0]}}}},   # F3: sen
     ])
     res = await agg.to_list(1)
-    base_sales = cents_to_float(int(res[0]["total"] or 0)) if res else 0.0
+    # F3: Σ basis dalam sen; P3/F5 (ADR-0012): nominal run dalam integer sen; insentif = basis × tarif (HALF_UP) + flat
+    base_sen = int(res[0]["total"] or 0) if res else 0
+    base_sales = cents_to_float(base_sen)
 
     rule_type = scheme.get("rule_type", "pct_of_sales")
     rule_data = scheme.get("rule_data") or {}
-    if rule_type == "pct_of_sales":
-        pct = float(rule_data.get("pct", 0) or 0)
-        total_amount = round(base_sales * pct, 2)
-    elif rule_type == "flat_per_target":
-        target = float(rule_data.get("target_sales", 0) or 0)
-        flat = float(rule_data.get("flat_amount", 0) or 0)
-        total_amount = flat if base_sales >= target else 0
-    elif rule_type == "tiered_sales":
-        total_amount = 0
-        for tier in rule_data.get("tiers", []):
-            mn = float(tier.get("min_sales", 0) or 0)
-            mx = float(tier.get("max_sales", 9e18) or 9e18)
-            if mn <= base_sales <= mx:
-                total_amount = round(base_sales * float(tier.get("pct", 0) or 0)
-                                     + float(tier.get("flat", 0) or 0), 2)
-                break
-    else:
-        total_amount = 0
+    try:
+        if rule_type == "pct_of_sales":
+            total_amount = apply_rate(base_sen, rule_data.get("pct", 0) or 0)
+        elif rule_type == "flat_per_target":
+            target = legacy_to_cents(rule_data.get("target_sales", 0) or 0)
+            total_amount = (legacy_to_cents(rule_data.get("flat_amount", 0) or 0) or 0) if base_sen >= target else 0
+        elif rule_type == "tiered_sales":
+            total_amount = 0
+            for tier in rule_data.get("tiers", []):
+                mn = float(tier.get("min_sales", 0) or 0)
+                mx = float(tier.get("max_sales", 9e18) or 9e18)
+                if mn <= base_sales <= mx:
+                    total_amount = apply_rate(base_sen, tier.get("pct", 0) or 0) + \
+                        (legacy_to_cents(tier.get("flat", 0) or 0) or 0)
+                    break
+        else:
+            total_amount = 0
+    except MoneyError as e:
+        raise ValidationError(f"Aturan skema insentif tidak valid: {e}")
 
     # Distribute equally among eligible scheme employees (terminated/deleted would never be paid by payroll)
     scheme_emp_ids = scheme.get("employee_ids") or []
@@ -172,15 +177,18 @@ async def calculate_incentive(payload: dict, *, user: dict) -> dict:
     excluded = [eid for eid in scheme_emp_ids if eid not in emp_map]
     allocations: list[dict] = []
     if emp_ids and total_amount > 0:
-        per_head = round(total_amount / len(emp_ids), 2)
-        last = round(total_amount - per_head * (len(emp_ids) - 1), 2)
-        for i, eid in enumerate(emp_ids):
+        # bagi rata HALF_UP, karyawan terakhir menyerap selisih (aturan lama); Σ porsi = total tepat
+        per_head = round_sen(Fraction(total_amount, len(emp_ids)))
+        shares = [per_head] * (len(emp_ids) - 1) + [total_amount - per_head * (len(emp_ids) - 1)]
+        if shares[-1] < 0:      # total amat kecil (mis. 2 sen untuk 4 orang): bagi rata tanpa porsi negatif
+            shares = split_even(total_amount, len(emp_ids))
+        for eid, share in zip(emp_ids, shares):
             allocations.append({
                 "employee_id": eid,
                 "employee_name": emp_map.get(eid, eid),
-                "base_amount": base_sales,
+                **dual("base_amount", base_sen),
                 "formula_detail": f"{rule_type}",
-                "amount": last if i == len(emp_ids) - 1 else per_head,
+                **dual("amount", share),
             })
 
     # Upsert run for (scheme, period, outlet)
@@ -194,9 +202,9 @@ async def calculate_incentive(payload: dict, *, user: dict) -> dict:
         "period": period,
         "outlet_id": outlet_id,
         "brand_id": payload.get("brand_id"),
-        "base_sales": round(base_sales, 2),
+        **dual("base_sales", base_sen),
         "allocations": allocations,
-        "total_amount": round(total_amount, 2),
+        **dual("total_amount", total_amount), **money_mark("incentive_runs"),
         "excluded_employee_ids": excluded,
         "status": "calculated",
         "calculated_at": _now(), "calculated_by": user["id"],

@@ -14,8 +14,9 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
 
-from core.exceptions import ok_envelope, require_fields
+from core.exceptions import ok_envelope
 from core.security import group_scope_dep, perms_under, require_any_perm, require_perm
+from models.tax_in import EfakturExportIn, NsfpIn
 from services import efaktur_service
 
 # P1-16: e-Faktur = dokumen tingkat entitas (semua toko, tanpa field toko) → hanya pengguna tingkat Group
@@ -43,11 +44,10 @@ async def preview_dataset(
 
 
 @router.post("/export")
-async def create_export_job(payload: dict, user: dict = Depends(require_perm("tax.efaktur.export"))):
+async def create_export_job(body: EfakturExportIn, user: dict = Depends(require_perm("tax.efaktur.export"))):
     """Buat berkas impor masa pajak. Payload: { period: "YYYY-MM", job_type: "keluaran" | "masukan" | "all" }."""
-    require_fields(payload, "period")
-    result = await efaktur_service.create_export_job(period=str(payload["period"]),
-                                                     job_type=payload.get("job_type") or "keluaran",
+    result = await efaktur_service.create_export_job(period=body.period,
+                                                     job_type=body.job_type or "keluaran",
                                                      user_id=user["id"])
     return ok_envelope(result)
 
@@ -84,6 +84,6 @@ async def list_tax_invoices(
 
 
 @router.post("/tax-invoices/{tax_invoice_id}/nsfp")
-async def record_nsfp(tax_invoice_id: str, payload: dict, user: dict = Depends(require_perm("tax.efaktur.export"))):
+async def record_nsfp(tax_invoice_id: str, body: NsfpIn, user: dict = Depends(require_perm("tax.efaktur.export"))):
     """Catat NSFP 17 digit yang diberikan Coretax. Payload: { nsfp: "<NSFP 17 digit>", approved_date?: "YYYY-MM-DD" }."""
-    return ok_envelope(await efaktur_service.record_nsfp(tax_invoice_id, payload, user=user))
+    return ok_envelope(await efaktur_service.record_nsfp(tax_invoice_id, body.to_payload(), user=user))
