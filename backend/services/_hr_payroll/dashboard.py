@@ -45,6 +45,7 @@ async def hr_dashboard(*, outlet_ids: list[str] | None = None) -> dict:
         "period": period, "active_employees": active_emp, "open_advances": open_advances,
         "pending_advance_approval": pending_adv, "advance_outstanding": cents_to_float(outstanding),
         "service_charge_pending": sc_pending, "incentive_pending": inc_pending,
-        "voucher_unredeemed_count": issued_unredeemed, "voucher_liability": round(voucher_liability, 2),
-        "lb_fund_balance": round(lb_balance, 2),
+        # rupiah tepat dari Σ sen modul pemiliknya (services/_hr) — tidak dibulatkan ulang
+        "voucher_unredeemed_count": issued_unredeemed, "voucher_liability": voucher_liability,
+        "lb_fund_balance": lb_balance,
     }

@@ -11,7 +11,7 @@ from core.claims import claim_transition, release_claim
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, NotFoundError, ValidationError, AuroraException
 from core import outbox
-from core.money import HALF_UP, allocate, apply_rate, cents_to_float, dual, prorate, read_cents, to_cents
+from core.money import HALF_UP, allocate, apply_rate, cents_to_float, dual, legacy_to_cents, prorate, read_cents, to_cents
 from core.tx import run_in_transaction, tx_active
 from pymongo.errors import DuplicateKeyError
 from services import approval_service, journal_service, outlet_budget_service, tax_profile_service
@@ -208,6 +208,7 @@ async def create_po(payload: dict, *, user: dict) -> dict:
     rows = []          # sen (P3/F4, ADR-0012): nominal baris dibulatkan sekali, total = Σ baris
     for i, ln in enumerate(payload["lines"]):
         qty = float(ln.get("qty", 0) or 0)
+        # money-ok: harga satuan (ADR-0004), bukan nominal
         unit_cost = float(ln.get("unit_cost", 0) or 0)   # tarif per satuan (desimal), bukan nominal
         discount = to_cents(ln.get("discount") or 0, rounding=HALF_UP)
         tax_rate = float(ln.get("tax_rate", 0) or 0)
@@ -585,7 +586,9 @@ def _three_way_match(po: Optional[dict], lines: list[dict], invoice_total: Optio
         q = float(ln.get("qty_received") or 0)
         if q <= 0:
             continue
+        # money-ok: three-way match per baris: qty × harga satuan (ADR-0004) sebagai pembanding toleransi
         po_amt = q * float(ln.get("unit_cost") or 0)
+        # money-ok: three-way match per baris: qty × harga satuan (ADR-0004) sebagai pembanding toleransi
         inv_amt = q * float(ln.get("invoice_unit_cost") or 0)
         if _over(inv_amt - po_amt, po_amt, tol_pct):
             variances.append({"po_line_index": ln.get("po_line_index"), "item_id": ln.get("item_id"),
@@ -593,7 +596,8 @@ def _three_way_match(po: Optional[dict], lines: list[dict], invoice_total: Optio
                               "invoice_unit_cost": ln.get("invoice_unit_cost"), "diff": round(inv_amt - po_amt, 2)})
     out: dict = {"tolerance_pct": tol_pct, "lines": variances}
     if invoice_total is not None:
-        out.update({"invoice_total": invoice_total, "gr_total": grand, "diff_total": round(invoice_total - grand, 2),
+        diff_sen = to_cents(invoice_total, rounding=HALF_UP) - to_cents(grand, rounding=HALF_UP)
+        out.update({"invoice_total": invoice_total, "gr_total": grand, "diff_total": cents_to_float(diff_sen),
                     "total_variance": _over(invoice_total - grand, grand, tol_pct)})
     out["status"] = "variance" if variances or out.get("total_variance") else "matched"
     return out
@@ -685,7 +689,8 @@ async def reverse_gr(gr_id: str, *, user: dict, reason: str, reverse_date: Optio
                                message="GR sedang/sudah dibatalkan pengguna lain — muat ulang halaman")
         try:
             ap = await db.ap_ledgers.find_one({"gr_id": gr_id, "deleted_at": None})
-            if float(gr.get("paid_amount") or 0) > 0.009 or float(gr.get("credited_amount") or 0) > 0.009 or (
+            # paid_amount/credited_amount GR = field lama rupiah (tidak di MONEY_SPEC) → sen HALF_UP
+            if (legacy_to_cents(gr.get("paid_amount")) or 0) > 0 or (legacy_to_cents(gr.get("credited_amount")) or 0) > 0 or (
                     ap and (ap.get("payments") or ap.get("status") not in ("open",))):
                 raise ConflictError("Hutang GR sudah dibayar / dipotong nota debit — batalkan pembayaran/nota dulu",
                                     code="GR_AP_SETTLED")
@@ -918,12 +923,14 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
                     f"Over-receipt {pl.get('item_name') or pl.get('item_id')}: sisa {remaining}, diterima {qty}",
                     field="qty_received")
             received_before[idx] = received_before.get(idx, 0.0) + qty
+            # money-ok: harga satuan (ADR-0004), bukan nominal
             unit_cost = float(pl.get("unit_cost", 0) or 0)
             tax_rate = float(pl.get("tax_rate", 0) or 0)
             discount = prorate(read_cents(pl, "discount"), qty, ordered) if ordered else 0   # sen, sebanding qty
             item_id, item_name, unit = pl.get("item_id"), pl.get("item_name", ln.get("item_name", "")), pl.get("unit", ln.get("unit", "pcs"))
         else:
             ordered = float(ln.get("qty_ordered", 0) or 0)
+            # money-ok: harga satuan (ADR-0004), bukan nominal
             unit_cost = float(ln.get("unit_cost", 0) or 0)
             if unit_cost < 0:
                 raise ValidationError("unit_cost tidak boleh negatif", field="unit_cost")
@@ -943,6 +950,7 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
             "unit_cost": unit_cost,
             # harga di invoice vendor (form GR mengirim `unit_cost`; `invoice_unit_cost` eksplisit didahulukan) —
             # dibandingkan dengan harga PO pada three-way match (P1-17); hutang tetap dibukukan dengan harga PO
+            # money-ok: harga satuan (ADR-0004), bukan nominal
             "invoice_unit_cost": float(ln.get("invoice_unit_cost", ln.get("unit_cost", unit_cost)) or unit_cost),
             **dual("discount", discount),
             "tax_rate": tax_rate,

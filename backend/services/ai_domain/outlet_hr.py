@@ -51,7 +51,8 @@ async def outlet_briefing(user: dict, *, outlet_id: Optional[str] = None, on: Op
     same = [(day - timedelta(days=7 * k)).isoformat() for k in range(1, 5)]
     sales: dict[tuple, dict] = {}
     async for ds in db.daily_sales.find({"outlet_id": {"$in": ids}, "deleted_at": None, "sales_date": {"$in": [day.isoformat(), *same]}},
-                                        {"_id": 0, "outlet_id": 1, "sales_date": 1, "status": 1, "grand_total": 1, "transaction_count": 1}):
+                                        {"_id": 0, "outlet_id": 1, "sales_date": 1, "status": 1, "grand_total": 1, "grand_total_sen": 1,
+                                         "transaction_count": 1}):
         sales[(ds["outlet_id"], ds["sales_date"])] = ds
     today = _today().isoformat()
     pc_pending = defaultdict(int)
@@ -82,9 +83,9 @@ async def outlet_briefing(user: dict, *, outlet_id: Optional[str] = None, on: Op
     rows = []
     for oid, name in outlets.items():
         cur = sales.get((oid, day.isoformat()))
-        base = [float(sales[(oid, d)]["grand_total"] or 0) for d in same if (oid, d) in sales and sales[(oid, d)].get("status") != "draft"]
+        base = [cents_to_float(read_cents(sales[(oid, d)], "grand_total") or 0) for d in same if (oid, d) in sales and sales[(oid, d)].get("status") != "draft"]
         avg = mean(base) if base else None
-        rev = float((cur or {}).get("grand_total") or 0)
+        rev = cents_to_float(read_cents(cur or {}, "grand_total") or 0)
         chg = round((rev - avg) / avg * 100, 1) if avg and cur else None
         notes, score = [], 0
         if not cur:
@@ -130,15 +131,15 @@ async def labor_cost(user: dict, *, period: Optional[str] = None, alert_pct: flo
         else:
             pay[pc.get("outlet_id")] += read_cents(pc, "total_gross") + read_cents(pc, "total_bpjs_employer")
             heads[pc.get("outlet_id")] += len(emps)
-    rev: dict[str, float] = defaultdict(float)
+    rev: dict[str, int] = defaultdict(int)  # sen
     async for ds in db.daily_sales.find({"sales_date": prefix_match(period), "status": "validated", "deleted_at": None},
-                                        {"_id": 0, "outlet_id": 1, "grand_total": 1}):
-        rev[ds["outlet_id"]] += float(ds.get("grand_total") or 0)
+                                        {"_id": 0, "outlet_id": 1, "grand_total": 1, "grand_total_sen": 1}):
+        rev[ds["outlet_id"]] += read_cents(ds, "grand_total") or 0
     rows = []
     for oid in set(pay) | set(rev):
         if oid is not None and oid not in outlets:
             continue
-        p, r = cents_to_float(round_to_unit(pay.get(oid, 0))), round(rev.get(oid, 0.0), 0)
+        p, r = cents_to_float(round_to_unit(pay.get(oid, 0))), cents_to_float(round_to_unit(rev.get(oid, 0)))
         pct = round(p / r * 100, 1) if r else None
         rows.append({"toko": outlets.get(oid, "(kantor pusat / tanpa toko)"), "outlet_id": oid, "biaya_tenaga_kerja": p, "penjualan": r,
                      "labor_cost_pct": pct, "karyawan": heads.get(oid, 0),

@@ -35,6 +35,7 @@ async def vendors_suggest(q: str = Query(..., min_length=1),
 async def categorize(payload: CategorizeIn,
                       user: dict = Depends(require_perm("ai.categorize.use"))):
     desc = payload.description or ""
+    # money-ok: konteks prompt kategorisasi AI (tidak dijumlah/dibukukan)
     amount = float(payload.amount or 0)
     outlet_id = payload.outlet_id
     suggestion = await ai_service.categorize_expense(desc, amount, outlet_id)

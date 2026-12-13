@@ -4,7 +4,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Optional
 from core.db import get_db
-from core.money import cents_to_float
+from core.money import cents_to_float, read_cents, to_cents
 from core.exceptions import ValidationError
 logger = logging.getLogger("aurora.reports")
 
@@ -57,7 +57,7 @@ async def daily_sales_rows(
             "outlet_name": outlet_map.get(doc.get("outlet_id"), doc.get("outlet_id") or ""),
             "brand_id": doc.get("brand_id"),
             "brand_name": brand_map.get(doc.get("brand_id"), doc.get("brand_id") or ""),
-            "grand_total": float(doc.get("grand_total", 0) or 0),
+            "grand_total": cents_to_float(read_cents(doc, "grand_total")),
             "transaction_count": int(doc.get("transaction_count", 0) or 0),
             "status": doc.get("status", ""),
         })
@@ -109,7 +109,7 @@ async def generate_daily_sales_excel(
     current_row = write_table_headers(ws, headers, current_row)
     
     # Data rows
-    grand_total = 0.0
+    grand_total_sen = 0   # Σ dalam sen (baris sudah rupiah dari sen → to_cents eksak)
     grand_trx_count = 0
     
     for r in sales_rows:
@@ -126,13 +126,13 @@ async def generate_daily_sales_excel(
         ]
         write_data_row(ws, row_data, current_row, number_cols=[4, 5])
         
-        grand_total += sales_total
+        grand_total_sen += to_cents(sales_total)
         grand_trx_count += trx_count
         current_row += 1
     
     # Total row
     if sales_rows:
-        total_row = ["", "", "TOTAL", grand_total, grand_trx_count, ""]
+        total_row = ["", "", "TOTAL", cents_to_float(grand_total_sen), grand_trx_count, ""]
         write_total_row(ws, total_row, current_row, number_cols=[4, 5])
     
     # Styling
@@ -196,7 +196,8 @@ async def generate_outlet_performance_excel(
     
     results = []
     async for doc in db.daily_sales.aggregate(pipeline):
-        results.append({**doc, "total_sales": cents_to_float(int(doc.get("total_sales") or 0))})
+        sen = int(doc.get("total_sales") or 0)
+        results.append({**doc, "total_sales_sen": sen, "total_sales": cents_to_float(sen)})
     
     # Load outlet names
     outlet_map = {}
@@ -221,12 +222,12 @@ async def generate_outlet_performance_excel(
     data_start_row = current_row
     
     # Data rows
-    grand_total = 0.0
+    grand_total_sen = 0
     grand_trx = 0
     
     for doc in results:
         outlet_name = outlet_map.get(doc["_id"], doc["_id"] or "Unknown")
-        total_sales = float(doc.get("total_sales", 0) or 0)
+        total_sales = cents_to_float(doc["total_sales_sen"])
         days = int(doc.get("days_count", 0) or 0)
         avg_daily = total_sales / days if days > 0 else 0
         trx_count = int(doc.get("trx_count", 0) or 0)
@@ -240,13 +241,14 @@ async def generate_outlet_performance_excel(
         ]
         write_data_row(ws, row_data, current_row, number_cols=[2, 3, 4, 5])
         
-        grand_total += total_sales
+        grand_total_sen += doc["total_sales_sen"]
         grand_trx += trx_count
         current_row += 1
     
     # Total row
     if results:
         total_days = sum(int(r.get("days_count", 0) or 0) for r in results)
+        grand_total = cents_to_float(grand_total_sen)
         total_row = ["TOTAL", grand_total, total_days, grand_total / total_days if total_days > 0 else 0, grand_trx]
         write_total_row(ws, total_row, current_row, number_cols=[2, 3, 4, 5])
     

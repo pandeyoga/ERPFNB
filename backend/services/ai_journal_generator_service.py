@@ -18,6 +18,7 @@ import re
 from typing import Optional
 
 from core.db import get_db
+from core.money import HALF_UP, MoneyError, cents_to_float, to_cents
 
 logger = logging.getLogger("aurora.ai_journal_generator")
 
@@ -269,8 +270,8 @@ def _validate_and_enrich(parsed: dict, coas: list[dict], outlets: list[dict], br
     outlet_map = {o["id"]: o for o in outlets}
     brand_map = {b["id"]: b for b in brands}
     
-    total_dr = 0.0
-    total_cr = 0.0
+    total_dr_sen = 0
+    total_cr_sen = 0
     
     for line in lines:
         coa_id = line.get("coa_id")
@@ -287,10 +288,16 @@ def _validate_and_enrich(parsed: dict, coas: list[dict], outlets: list[dict], br
             result["warnings"].append(f"COA tidak ditemukan: {coa_code or coa_id}")
             continue
         
-        dr = float(line.get("dr", 0) or 0)
-        cr = float(line.get("cr", 0) or 0)
-        total_dr += dr
-        total_cr += cr
+        # Nominal usulan LLM → sen (HALF_UP); teks tak terbaca = peringatan, bukan 500
+        try:
+            dr_sen = to_cents(line.get("dr", 0) or 0, rounding=HALF_UP)
+            cr_sen = to_cents(line.get("cr", 0) or 0, rounding=HALF_UP)
+        except MoneyError:
+            result["warnings"].append(f"Nominal tidak terbaca untuk COA {coa['code']}")
+            continue
+        dr, cr = cents_to_float(dr_sen), cents_to_float(cr_sen)
+        total_dr_sen += dr_sen
+        total_cr_sen += cr_sen
         
         # Validate outlet/brand jika ada
         dim_outlet = line.get("dim_outlet")
@@ -316,8 +323,9 @@ def _validate_and_enrich(parsed: dict, coas: list[dict], outlets: list[dict], br
         })
     
     # Check balance
-    if abs(total_dr - total_cr) > 0.01:
-        result["warnings"].append(f"Journal entry tidak balance! Dr={total_dr}, Cr={total_cr}")
+    if total_dr_sen != total_cr_sen:
+        result["warnings"].append(f"Journal entry tidak balance! Dr={cents_to_float(total_dr_sen)}, "
+                                  f"Cr={cents_to_float(total_cr_sen)}")
         result["confidence"] = min(result["confidence"], 0.3)
     
     return result

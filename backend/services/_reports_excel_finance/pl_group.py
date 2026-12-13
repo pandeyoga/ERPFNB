@@ -9,6 +9,7 @@ from typing import Optional
 
 from core.db import get_db
 from core.exceptions import ValidationError
+from core.money import HALF_UP, cents_to_float, to_cents
 
 
 logger = logging.getLogger("aurora.reports")
@@ -103,7 +104,8 @@ async def generate_pl_group_excel(
                         "coa_id": cid, "code": r["code"], "name": r["name"],
                         "amounts": {},
                     }
-                coas_by_section[sec_key][cid]["amounts"][p] = float(r.get("amount", 0) or 0)
+                # P3/F7a (ADR-0012): nilai & subtotal dalam integer sen; sel Excel = rupiah tepat (cents_to_float)
+                coas_by_section[sec_key][cid]["amounts"][p] = to_cents(r.get("amount", 0) or 0, rounding=HALF_UP)
     
     # Sort each section by COA code
     for sec_key in coas_by_section:
@@ -166,7 +168,7 @@ async def generate_pl_group_excel(
     
     def write_number(row, col, value, *, bold=False, fill_color=None, text_color="000000"):
         cell = ws.cell(row=row, column=col)
-        cell.value = float(value or 0)
+        cell.value = cents_to_float(value or 0)      # value = integer sen
         cell.font = Font(name="IBM Plex Mono", size=10, bold=bold, color=text_color)
         cell.alignment = NUM_ALIGN
         cell.number_format = '"Rp"#,##0;[Red]("Rp"#,##0)'
@@ -187,12 +189,12 @@ async def generate_pl_group_excel(
     write_section_header(current_row, "A. REVENUE")
     current_row += 1
     
-    rev_subtotal_per_month: dict[str, float] = {p: 0.0 for p in months}
+    rev_subtotal_per_month: dict[str, int] = {p: 0 for p in months}
     for r in coas_by_section["revenue"]:
         write_label(current_row, 1, r["name"], indent=1)
         write_label(current_row, 2, r["code"])
         for idx, p in enumerate(months):
-            v = r["amounts"].get(p, 0.0)
+            v = r["amounts"].get(p, 0)
             write_number(current_row, 3 + idx, v)
             rev_subtotal_per_month[p] += v
         write_number(current_row, 3 + n_months, sum(r["amounts"].values()))
@@ -212,12 +214,12 @@ async def generate_pl_group_excel(
     write_section_header(current_row, "B. COST OF GOODS SOLD")
     current_row += 1
     
-    cogs_subtotal_per_month: dict[str, float] = {p: 0.0 for p in months}
+    cogs_subtotal_per_month: dict[str, int] = {p: 0 for p in months}
     for r in coas_by_section["cogs"]:
         write_label(current_row, 1, r["name"], indent=1)
         write_label(current_row, 2, r["code"])
         for idx, p in enumerate(months):
-            v = r["amounts"].get(p, 0.0)
+            v = r["amounts"].get(p, 0)
             write_number(current_row, 3 + idx, v)
             cogs_subtotal_per_month[p] += v
         write_number(current_row, 3 + n_months, sum(r["amounts"].values()))
@@ -236,7 +238,7 @@ async def generate_pl_group_excel(
     write_section_header(current_row, "C. GROSS PROFIT (A − B)", fill_color="C9E5C5", text_color="1A4D1F")
     current_row += 1
     
-    gp_per_month: dict[str, float] = {}
+    gp_per_month: dict[str, int] = {}
     for p in months:
         gp_per_month[p] = rev_subtotal_per_month[p] - cogs_subtotal_per_month[p]
     
@@ -279,12 +281,12 @@ async def generate_pl_group_excel(
     write_section_header(current_row, "D. OPERATING EXPENSE")
     current_row += 1
     
-    exp_subtotal_per_month: dict[str, float] = {p: 0.0 for p in months}
+    exp_subtotal_per_month: dict[str, int] = {p: 0 for p in months}
     for r in coas_by_section["expense"]:
         write_label(current_row, 1, r["name"], indent=1)
         write_label(current_row, 2, r["code"])
         for idx, p in enumerate(months):
-            v = r["amounts"].get(p, 0.0)
+            v = r["amounts"].get(p, 0)
             write_number(current_row, 3 + idx, v)
             exp_subtotal_per_month[p] += v
         write_number(current_row, 3 + n_months, sum(r["amounts"].values()))
@@ -303,7 +305,7 @@ async def generate_pl_group_excel(
     write_section_header(current_row, "E. NET INCOME (C − D)", fill_color="C9E5C5", text_color="1A4D1F")
     current_row += 1
     
-    ni_per_month: dict[str, float] = {}
+    ni_per_month: dict[str, int] = {}
     for p in months:
         ni_per_month[p] = gp_per_month[p] - exp_subtotal_per_month[p]
     

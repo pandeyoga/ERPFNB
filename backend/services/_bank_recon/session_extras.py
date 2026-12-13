@@ -7,6 +7,7 @@ import io as _io
 from core.audit import log as audit_log
 from core.db import get_db
 from core.exceptions import ConflictError
+from core.money import cents_to_float as rp, read_cents
 from services._bank_recon._common import DEFAULT_DATE_TOL_DAYS, DEFAULT_AMOUNT_TOL, _now
 from services._bank_recon.matcher import match_score, _build_candidates
 from services._bank_recon.session import get_session
@@ -110,10 +111,12 @@ async def get_summary(session_id: str) -> dict:
     matched = sum(1 for r in rows if r.get("matched"))
     exceptional = sum(1 for r in rows if r.get("exception"))
     unmatched = total - matched - exceptional
-    matched_amount = sum(abs(float(r.get("amount", 0))) for r in rows if r.get("matched"))
-    unmatched_amount = sum(abs(float(r.get("amount", 0))) for r in rows if not r.get("matched") and not r.get("exception"))
-    exceptional_amount = sum(abs(float(r.get("amount", 0))) for r in rows if r.get("exception"))
-    total_amount = sum(abs(float(r.get("amount", 0))) for r in rows)
+    # ADR-0012: Σ nominal baris mutasi dalam integer sen, rupiah hanya di keluaran
+    matched_amount = rp(sum(abs(read_cents(r, "amount")) for r in rows if r.get("matched")))
+    unmatched_amount = rp(sum(abs(read_cents(r, "amount")) for r in rows
+                              if not r.get("matched") and not r.get("exception")))
+    exceptional_amount = rp(sum(abs(read_cents(r, "amount")) for r in rows if r.get("exception")))
+    total_amount = rp(sum(abs(read_cents(r, "amount")) for r in rows))
     match_pct = round(matched / total * 100, 1) if total > 0 else 0.0
     return {
         "session_id": session_id, "status": session["status"],

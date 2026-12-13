@@ -10,16 +10,23 @@ Spesifikasi query (tool `query_data`):
    filters?: [{field, op: eq|ne|in|nin|gt|gte|lt|lte|contains|exists, value}],
    group_by?: ["outlet_id", "date:month", ...], metrics?: [{fn: sum|avg|min|max|count|count_distinct|median, field?, as?}],
    fields?: [...] (mode baris mentah), sort?: [{by, dir}], limit?, export?: "xlsx"|"csv"}
+
+Uang (ADR-0012, P3/F7b): field bertipe "money" menunjuk field MONEY_SPEC — dibaca dari `<path>_sen` (dokumen lama
+belum termigrasi: cermin rupiah lewat `legacy_to_cents`), filter dibandingkan dalam sen, agregat sum/min/max dijumlah
+sebagai integer sen; hasil (baris, agregat, ekspor) tetap rupiah 2 desimal (`cents_to_float`). avg/median = angka
+analitik turunan → dibulatkan ke sen (HALF_EVEN).
 """
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
+from fractions import Fraction
 from typing import Any, Optional
 
 from core.db import get_db
 from core.exceptions import ForbiddenError, ValidationError
+from core.money import CEILING, FLOOR, HALF_EVEN, MoneyError, cents_to_float, legacy_to_cents, round_sen, sen_field, to_cents
 from core.security import scoped_outlet_ids
 from services import kdo_bdo_service
 from services._inventory import movement_types as _MT
@@ -34,7 +41,7 @@ END_OF_DAY = "\uffff"         # "2026-11-25" ≤ "2026-11-25T23:59…" ≤ "2026
 @dataclass
 class F:
     path: str
-    type: str = "str"         # str | num | date | bool
+    type: str = "str"         # str | num | money (field MONEY_SPEC → dibaca dari *_sen) | date | bool
     label: str = ""
     lookup: Optional[str] = None
 
@@ -53,6 +60,7 @@ class Dataset:
     unwind: Optional[str] = None
     base: dict = field(default_factory=lambda: {"deleted_at": None})
     computed: dict = field(default_factory=dict)   # nama → (fungsi baris, label)
+    money_computed: tuple = ()                     # turunan bernilai uang (dihitung dari field money → sen)
     computed_needs: dict = field(default_factory=dict)  # nama turunan → field sumber yang ikut diambil
     datetime_dates: bool = False                   # field tanggal disimpan sebagai datetime (bukan string)
 
@@ -80,20 +88,20 @@ DATASETS: dict[str, Dataset] = {d.id: d for d in [
     Dataset("sales_daily", "Penjualan harian per toko", "daily_sales", SALES_PERMS, {
         "sales_date": F("sales_date", "date", "Tanggal"), "outlet_id": _o(), "brand_id": _b(),
         "status": F("status", label="Status (validated = resmi)"),
-        "grand_total": F("grand_total", "num", "Penjualan (grand total)"),
+        "grand_total": F("grand_total", "money", "Penjualan (grand total)"),
         "transaction_count": F("transaction_count", "num", "Jumlah transaksi"),
-        "service_charge": F("service_charge", "num", "Service charge"), "tax_amount": F("tax_amount", "num", "Pajak"),
+        "service_charge": F("service_charge", "money", "Service charge"), "tax_amount": F("tax_amount", "money", "Pajak"),
     }, "Satu baris per toko per hari. Angka resmi: status = validated.", "sales_date", "outlet_id", "brand_id"),
     Dataset("sales_channels", "Penjualan per channel (dine-in, GoFood, …)", "daily_sales", SALES_PERMS, {
         "sales_date": F("sales_date", "date", "Tanggal"), "outlet_id": _o(), "brand_id": _b(), "status": F("status"),
-        "channel": F("channels.channel", label="Channel"), "gross": F("channels.gross", "num", "Gross"),
-        "discount": F("channels.discount", "num", "Diskon"), "net": F("channels.net", "num", "Net"),
+        "channel": F("channels.channel", label="Channel"), "gross": F("channels.gross", "money", "Gross"),
+        "discount": F("channels.discount", "money", "Diskon"), "net": F("channels.net", "money", "Net"),
     }, "Rincian channel dari laporan penjualan harian.", "sales_date", "outlet_id", "brand_id", unwind="channels"),
     Dataset("sales_payments", "Penjualan per metode bayar", "daily_sales", SALES_PERMS, {
         "sales_date": F("sales_date", "date", "Tanggal"), "outlet_id": _o(), "brand_id": _b(), "status": F("status"),
         "payment_method": F("payment_breakdown.payment_method", label="Metode bayar"),
         "payment_method_id": F("payment_breakdown.payment_method_id", label="ID metode bayar", lookup="payment_methods"),
-        "amount": F("payment_breakdown.amount", "num", "Nominal"),
+        "amount": F("payment_breakdown.amount", "money", "Nominal"),
     }, "Rincian pembayaran dari laporan penjualan harian.", "sales_date", "outlet_id", "brand_id",
         unwind="payment_breakdown"),
     Dataset("sales_transactions", "Transaksi penjualan per struk/pesanan (hasil Impor Cerdas)", "sales_transactions", SALES_PERMS, {
@@ -101,10 +109,10 @@ DATASETS: dict[str, Dataset] = {d.id: d for d in [
         "outlet_id": _o(), "brand_id": _b(), "channel": F("channel", label="Channel"), "source": F("source", label="Sumber file"),
         "receipt_no": F("receipt_no", label="No. struk/pesanan"), "payment_raw": F("payment_raw", label="Metode bayar (file)"),
         "payment_method_id": F("payment_method_id", "str", "Metode bayar", "payment_methods"),
-        "gross": F("gross", "num", "Kotor"), "discount": F("discount", "num", "Diskon"), "net": F("net", "num", "Net"),
-        "service_charge": F("service_charge", "num", "Service charge"), "tax": F("tax", "num", "Pajak"),
-        "total": F("total", "num", "Total"), "commission": F("commission", "num", "Komisi platform"),
-        "payout": F("payout", "num", "Payout"), "void": F("void", "bool", "Void/batal"),
+        "gross": F("gross", "money", "Kotor"), "discount": F("discount", "money", "Diskon"), "net": F("net", "money", "Net"),
+        "service_charge": F("service_charge", "money", "Service charge"), "tax": F("tax", "money", "Pajak"),
+        "total": F("total", "money", "Total"), "commission": F("commission", "money", "Komisi platform"),
+        "payout": F("payout", "money", "Payout"), "void": F("void", "bool", "Void/batal"),
         "hour": F("_hour", label="Jam (0–23)"),
     }, "Detail per transaksi. Analisis jam sibuk: group_by hour. Abaikan void=true untuk penjualan.",
         "business_date", "outlet_id", "brand_id",
@@ -113,15 +121,15 @@ DATASETS: dict[str, Dataset] = {d.id: d for d in [
         "business_date": F("business_date", "date", "Tanggal bisnis"), "outlet_id": _o(), "brand_id": _b(),
         "channel": F("channel", label="Channel"), "menu_item_id": F("menu_item_id", "str", "Menu", "menu_items"),
         "name": F("name", label="Nama item di file"), "category": F("category", label="Kategori"),
-        "bucket": F("bucket", label="food/beverage/other"), "qty": F("qty", "num", "Qty"), "amount": F("amount", "num", "Nominal"),
+        "bucket": F("bucket", label="food/beverage/other"), "qty": F("qty", "num", "Qty"), "amount": F("amount", "money", "Nominal"),
         "void": F("void", "bool", "Void"),
     }, "Menu terlaris, mix food/beverage, menu per channel. Abaikan void=true.", "business_date", "outlet_id", "brand_id"),
     Dataset("journal_lines", "Baris jurnal GL (semua akun)", "journal_entries", GL_PERMS, {
         "entry_date": F("entry_date", "date", "Tanggal"), "period": F("period", label="Periode"),
         "doc_no": F("doc_no", label="No. jurnal"), "status": F("status", label="Status (posted = resmi)"),
         "source_type": F("source_type", label="Sumber"), "description": F("description", label="Keterangan"),
-        "coa_id": F("lines.coa_id", label="Akun", lookup="coa"), "dr": F("lines.dr", "num", "Debit"),
-        "cr": F("lines.cr", "num", "Kredit"), "memo": F("lines.memo", label="Memo"),
+        "coa_id": F("lines.coa_id", label="Akun", lookup="coa"), "dr": F("lines.dr", "money", "Debit"),
+        "cr": F("lines.cr", "money", "Kredit"), "memo": F("lines.memo", label="Memo"),
         "outlet_id": F("lines.dim_outlet", "str", "Toko", "outlets"), "brand_id": F("lines.dim_brand", "str", "Brand", "brands"),
         "vendor_id": F("lines.dim_vendor", "str", "Vendor", "vendors"),
         "employee_id": F("lines.dim_employee", "str", "Karyawan", "employees"),
@@ -129,19 +137,20 @@ DATASETS: dict[str, Dataset] = {d.id: d for d in [
         "coa_code": F("_coa_code", label="Kode akun"),
     }, "Satu baris per baris jurnal. net = debit − kredit. Untuk Laba Rugi resmi pakai endpoint finance/profit-loss.",
         "entry_date", "lines.dim_outlet", "lines.dim_brand", unwind="lines",
-        computed={"net": (lambda r: (r.get("dr") or 0) - (r.get("cr") or 0), "Debit − Kredit")}),
+        computed={"net": (lambda r: (r.get("dr") or 0) - (r.get("cr") or 0), "Debit − Kredit")},
+        money_computed=("net",)),
     Dataset("purchase_orders", "Purchase order (header)", "purchase_orders", PO_PERMS, {
         "order_date": F("order_date", "date", "Tanggal PO"), "doc_no": F("doc_no", label="No. PO"),
         "outlet_id": _o(), "vendor_id": F("vendor_id", "str", "Vendor", "vendors"), "status": F("status"),
-        "subtotal": F("subtotal", "num", "Subtotal"), "tax_total": F("tax_total", "num", "PPN"),
-        "grand_total": F("grand_total", "num", "Total"), "payment_terms_days": F("payment_terms_days", "num", "Termin (hari)"),
+        "subtotal": F("subtotal", "money", "Subtotal"), "tax_total": F("tax_total", "money", "PPN"),
+        "grand_total": F("grand_total", "money", "Total"), "payment_terms_days": F("payment_terms_days", "num", "Termin (hari)"),
     }, "", "order_date", "outlet_id"),
     Dataset("po_lines", "Baris purchase order (per item)", "purchase_orders", PO_PERMS, {
         "order_date": F("order_date", "date", "Tanggal PO"), "doc_no": F("doc_no", label="No. PO"), "outlet_id": _o(),
         "vendor_id": F("vendor_id", "str", "Vendor", "vendors"), "status": F("status"),
         "item_id": F("lines.item_id", "str", "Item", "items"), "item_name": F("lines.item_name", label="Nama item"),
         "qty": F("lines.qty", "num", "Qty"), "unit": F("lines.unit", label="Satuan"),
-        "unit_cost": F("lines.unit_cost", "num", "Harga satuan"), "total": F("lines.total", "num", "Total baris"),
+        "unit_cost": F("lines.unit_cost", "num", "Harga satuan"), "total": F("lines.total", "money", "Total baris"),
     }, "Harga beli per item per vendor. Jangan membandingkan harga beda satuan.", "order_date", "outlet_id",
         unwind="lines"),
     Dataset("gr_lines", "Penerimaan barang (GR) per item", "goods_receipts", GR_PERMS, {
@@ -161,26 +170,26 @@ DATASETS: dict[str, Dataset] = {d.id: d for d in [
     Dataset("ap_invoices", "Hutang (AP) per invoice", "ap_ledgers", ["finance.ap.read"], {
         "invoice_date": F("invoice_date", "date", "Tanggal invoice"), "due_date": F("due_date", "date", "Jatuh tempo"),
         "invoice_no": F("invoice_no", label="No. invoice"), "vendor_id": F("vendor_id", "str", "Vendor", "vendors"),
-        "outlet_id": _o(), "status": F("status"), "amount": F("amount", "num", "Nominal"),
-        "balance": F("balance", "num", "Sisa"), "ppn_amount": F("ppn_amount", "num", "PPN"),
-        "pph23_amount": F("pph23_amount", "num", "PPh 23"),
+        "outlet_id": _o(), "status": F("status"), "amount": F("amount", "money", "Nominal"),
+        "balance": F("balance", "money", "Sisa"), "ppn_amount": F("ppn_amount", "money", "PPN"),
+        "pph23_amount": F("pph23_amount", "money", "PPh 23"),
     }, "Sisa hutang = balance (status open/partial/overdue).", "invoice_date", "outlet_id"),
     Dataset("ar_invoices", "Piutang (AR) per invoice", "ar_invoices", ["finance.ar.read"], {
         "invoice_date": F("invoice_date", "date", "Tanggal invoice"), "due_date": F("due_date", "date", "Jatuh tempo"),
         "invoice_no": F("invoice_no", label="No. invoice"), "customer_name": F("customer_name", label="Pelanggan"),
-        "channel": F("channel", label="Channel"), "status": F("status"), "total_amount": F("total_amount", "num", "Total"),
-        "paid_amount": F("paid_amount", "num", "Dibayar"), "outstanding": F("outstanding", "num", "Sisa"),
+        "channel": F("channel", label="Channel"), "status": F("status"), "total_amount": F("total_amount", "money", "Total"),
+        "paid_amount": F("paid_amount", "money", "Dibayar"), "outstanding": F("outstanding", "money", "Sisa"),
     }, "", "invoice_date", None),
     # P1-1 (L-14): Faktur Pajak keluaran per invoice (rujukan FK, NSFP dari Coretax)
     Dataset("tax_invoices", "Faktur Pajak keluaran", "tax_invoices", ["tax.efaktur.read"], {
         "tanggal_faktur": F("tanggal_faktur", "date", "Tanggal faktur"), "doc_no": F("doc_no", label="Rujukan FK"),
         "source_no": F("source_no", label="No. invoice"), "kode_transaksi": F("kode_transaksi", label="Kode transaksi"),
-        "dpp": F("dpp", "num", "DPP (harga jual)"), "dpp_nilai_lain": F("dpp_nilai_lain", "num", "DPP nilai lain"),
-        "ppn": F("ppn", "num", "PPN"), "status": F("status"), "nsfp": F("nsfp", label="NSFP"),
+        "dpp": F("dpp", "money", "DPP (harga jual)"), "dpp_nilai_lain": F("dpp_nilai_lain", "money", "DPP nilai lain"),
+        "ppn": F("ppn", "money", "PPN"), "status": F("status"), "nsfp": F("nsfp", label="NSFP"),
     }, "", "tanggal_faktur", None),
     Dataset("petty_cash", "Kas kecil (petty cash)", "petty_cash_transactions", ["outlet.petty_cash.read", "outlet.daily_sales.read", "finance.cash.read"], {
         "txn_date": F("txn_date", "date", "Tanggal"), "doc_no": F("doc_no", label="No. dokumen"), "outlet_id": _o(),
-        "type": F("type", label="Jenis (purchase/replenish/adjustment)"), "amount": F("amount", "num", "Nominal"),
+        "type": F("type", label="Jenis (purchase/replenish/adjustment)"), "amount": F("amount", "money", "Nominal"),
         "description": F("description", label="Keterangan"), "status": F("status"),
         "category_id": F("category_id", "str", "Kategori", "categories"),
     }, "", "txn_date", "outlet_id"),
@@ -192,8 +201,8 @@ DATASETS: dict[str, Dataset] = {d.id: d for d in [
         "reason": F("reason", label=f"Alasan penyesuaian ({'/'.join(_MT.WASTE_REASONS)}/correction/other)"),
         "qty": F("qty", "num", "Qty (satuan dasar item)"), "unit": F("unit", label="Satuan dasar"),
         "unit_cost": F("unit_cost", "num", "Biaya rata-rata per satuan"),
-        "total_cost": F("total_cost", "num", "Nilai bertanda (rata-rata tertimbang bergerak)"),
-        "total_value": F("total_value", "num", "Nilai absolut"),
+        "total_cost": F("total_cost", "money", "Nilai bertanda (rata-rata tertimbang bergerak)"),
+        "total_value": F("total_value", "money", "Nilai absolut"),
         "ref_type": F("ref_type", label="Jenis dokumen sumber"), "ref_id": F("ref_id", label="Id dokumen sumber"),
         "ref_doc": F("ref_doc", label="Dokumen"),
     }, "Saldo & nilai stok resmi: endpoint inventory/balance & valuation (rata-rata tertimbang bergerak).",
@@ -213,7 +222,7 @@ DATASETS: dict[str, Dataset] = {d.id: d for d in [
         "outlet_id": F("from_outlet_id", "str", "Toko asal", "outlets"),
         "to_outlet_id": F("to_outlet_id", "str", "Toko tujuan", "outlets"), "status": F("status"),
         "item_id": F("lines.item_id", "str", "Item", "items"), "qty": F("lines.qty", "num", "Qty"),
-        "total_cost": F("lines.total_cost", "num", "Nilai"),
+        "total_cost": F("lines.total_cost", "money", "Nilai"),
     }, "", "transfer_date", "from_outlet_id", unwind="lines"),
     # Order KDO/BDO/FDO disimpan domain KDO sebagai purchase_requests ber-`source` (kdo_bdo_service.STORAGE); filter
     # dasarnya dari domain itu. Dulu membaca `kdo_bdo_orders` (koleksi seed lama) → AI tak melihat order nyata (audit B2).
@@ -228,12 +237,13 @@ DATASETS: dict[str, Dataset] = {d.id: d for d in [
     }, "Order harian dapur (kdo), bar (bdo), floor (fdo). Status mengikuti alur PR (draft/submitted/approved/…; "
        "closed = riwayat lama hasil migrasi).", "request_date", "outlet_id", unwind="lines",
         base=kdo_bdo_service.storage_filter(),
+        # money-ok: estimasi qty × harga satuan PR (purchase_requests bukan koleksi sen; ADR-0004 harga per unit)
         computed={"subtotal": (lambda r: float(r.get("qty") or 0) * float(r.get("unit_cost") or 0), "Nilai (qty × harga satuan)")},
         computed_needs={"subtotal": ("qty", "unit_cost")}),
     Dataset("reservations", "Reservasi", "reservations", ["reservations.read", "crm.view"], {
         "reservation_date": F("reservation_date", "date", "Tanggal"), "reservation_time": F("reservation_time", label="Jam"),
         "outlet_id": _o(), "status": F("status"), "pax": F("pax", "num", "Jumlah tamu"),
-        "deposit_amount": F("deposit_amount", "num", "DP"), "occasion": F("occasion", label="Acara"),
+        "deposit_amount": F("deposit_amount", "money", "DP"), "occasion": F("occasion", label="Acara"),
         "customer_name": F("customer_name", label="Nama tamu"),
     }, "", "reservation_date", "outlet_id"),
     Dataset("employees", "Karyawan", "employees", HR_PERMS, {
@@ -247,7 +257,7 @@ DATASETS: dict[str, Dataset] = {d.id: d for d in [
     }, "", "start_date", "outlet_id"),
     Dataset("reimbursements", "Reimburse karyawan (Pengajuan Saya)", "reimbursements", ["hr.reimburse.approve", "hr.read"], {
         "date": F("date", "date", "Tanggal"), "employee_id": F("employee_id", "str", "Karyawan", "employees"),
-        "outlet_id": _o(), "category": F("category", label="Kategori"), "amount": F("amount", "num", "Nominal"),
+        "outlet_id": _o(), "category": F("category", label="Kategori"), "amount": F("amount", "money", "Nominal"),
         "status": F("status"), "doc_no": F("doc_no", label="No. dokumen"),
     }, "", "date", "outlet_id"),
     Dataset("overtime", "Lembur karyawan (Pengajuan Saya)", "overtime_requests", ["hr.overtime.approve", "hr.read"], {
@@ -257,59 +267,59 @@ DATASETS: dict[str, Dataset] = {d.id: d for d in [
     Dataset("cash_vouchers", "Voucher kas/bank (BKM/BKK/BBM/BBK)", "cash_vouchers", ["finance.cash_bank.read", "finance.voucher.create"], {
         "date": F("date", "date", "Tanggal"), "doc_no": F("doc_no", label="No. voucher"), "kind": F("kind", label="Jenis"),
         "account_name": F("account_name", label="Rekening"), "counterparty": F("counterparty", label="Pihak"),
-        "description": F("description", label="Keterangan"), "total": F("total", "num", "Nominal"),
+        "description": F("description", label="Keterangan"), "total": F("total", "money", "Nominal"),
         "outlet_id": _o(), "status": F("status"),
     }, "", "date", "outlet_id"),
     Dataset("fund_transfers", "Pemindahan dana antar rekening", "fund_transfers", ["finance.cash_bank.read", "finance.voucher.create"], {
         "date": F("date", "date", "Tanggal"), "doc_no": F("doc_no", label="No. dokumen"),
         "from_account_name": F("from_account_name", label="Dari"), "to_account_name": F("to_account_name", label="Ke"),
-        "amount": F("amount", "num", "Nominal"), "fee": F("fee", "num", "Biaya"), "status": F("status"),
+        "amount": F("amount", "money", "Nominal"), "fee": F("fee", "money", "Biaya"), "status": F("status"),
     }, "", "date"),
     Dataset("credit_notes", "Credit note, retur/debit note & refund penjualan", "credit_notes", ["finance.refund.read", "finance.refund.create"], {
         "date": F("date", "date", "Tanggal"), "doc_no": F("doc_no", label="No. dokumen"), "kind": F("kind", label="Jenis"),
         "settlement": F("settlement", label="Penyelesaian"), "counterparty": F("counterparty", label="Pihak"),
-        "reason": F("reason", label="Alasan"), "total": F("total", "num", "Nominal"), "tax_amount": F("tax_amount", "num", "Pajak"),
+        "reason": F("reason", label="Alasan"), "total": F("total", "money", "Nominal"), "tax_amount": F("tax_amount", "money", "Pajak"),
         "outlet_id": _o(), "status": F("status"),
     }, "Retur & refund: kind ar_credit_note (CN), ap_debit_note (DN), sales_refund (RFD).", "date", "outlet_id"),
     Dataset("payroll", "Payroll per karyawan per periode", "payroll_cycles", ["hr.payroll.read"], {
         "period": F("period", label="Periode"), "payroll_date": F("payroll_date", "date", "Tanggal payroll"),
         "outlet_id": _o(), "status": F("status"), "employee_id": F("employees.employee_id", "str", "Karyawan", "employees"),
-        "position": F("employees.position", label="Jabatan"), "gross": F("employees.gross", "num", "Gaji kotor"),
-        "bpjs_employer": F("employees.bpjs_employer", "num", "BPJS perusahaan"), "pph21": F("employees.pph21", "num", "PPh 21"),
-        "take_home": F("employees.take_home", "num", "Take home pay"),
+        "position": F("employees.position", label="Jabatan"), "gross": F("employees.gross", "money", "Gaji kotor"),
+        "bpjs_employer": F("employees.bpjs_employer", "money", "BPJS perusahaan"), "pph21": F("employees.pph21", "money", "PPh 21"),
+        "take_home": F("employees.take_home", "money", "Take home pay"),
     }, "Biaya tenaga kerja.", "payroll_date", "outlet_id", unwind="employees"),
     Dataset("employee_advances", "Kasbon karyawan", "employee_advances", ["hr.advance.read"], {
         "advance_date": F("advance_date", "date", "Tanggal"), "doc_no": F("doc_no", label="No. dokumen"),
         "employee_id": F("employee_id", "str", "Karyawan", "employees"), "outlet_id": _o(), "status": F("status"),
-        "principal": F("principal", "num", "Pokok"), "monthly_installment": F("monthly_installment", "num", "Cicilan/bulan"),
+        "principal": F("principal", "money", "Pokok"), "monthly_installment": F("monthly_installment", "money", "Cicilan/bulan"),
     }, "", "advance_date", "outlet_id"),
     Dataset("customers", "Pelanggan loyalty", "customers", ["crm.customer.read", "admin.loyalty.read", "crm.view"], {
         "loyalty_tier": F("loyalty_tier", label="Tier"), "segment": F("segment", label="Segmen"), "gender": F("gender", label="Gender"),
-        "total_spend": F("total_spend", "num", "Total belanja"), "visit_count": F("visit_count", "num", "Kunjungan"),
+        "total_spend": F("total_spend", "money", "Total belanja"), "visit_count": F("visit_count", "num", "Kunjungan"),
         "total_points": F("total_points", "num", "Poin"), "is_active": F("is_active", "bool", "Aktif"),
     }, "Tanpa data kontak pribadi (agregat saja).", None, None, base={}),
     Dataset("loyalty_transactions", "Transaksi poin loyalty", "loyalty_transactions", ["loyalty.read", "admin.loyalty.read", "crm.view"], {
         "created_at": F("created_at", "date", "Tanggal"), "outlet_id": _o(), "brand_id": _b(),
         "transaction_type": F("transaction_type", label="Jenis"), "points": F("points", "num", "Poin"),
-        "amount": F("amount", "num", "Nominal belanja"), "customer_id": F("customer_id", label="ID pelanggan"),
+        "amount": F("amount", "money", "Nominal belanja"), "customer_id": F("customer_id", label="ID pelanggan"),
     }, "", "created_at", "outlet_id", "brand_id", base={}, datetime_dates=True),
     Dataset("fixed_assets", "Aset tetap", "fixed_assets", ["finance.asset.read"], {
         "asset_code": F("asset_code", label="Kode"), "name": F("name", label="Nama"), "category": F("category", label="Kategori"),
         "outlet_id": _o(), "status": F("status"), "acquisition_date": F("acquisition_date", "date", "Tanggal perolehan"),
-        "purchase_cost": F("purchase_cost", "num", "Harga perolehan"), "book_value": F("book_value", "num", "Nilai buku"),
-        "accumulated_dep": F("accumulated_dep", "num", "Akumulasi penyusutan"),
+        "purchase_cost": F("purchase_cost", "money", "Harga perolehan"), "book_value": F("book_value", "money", "Nilai buku"),
+        "accumulated_dep": F("accumulated_dep", "money", "Akumulasi penyusutan"),
     }, "", "acquisition_date", "outlet_id"),
     Dataset("outlet_budgets", "Budget toko (KDO/FDO/BDO)", "outlet_budgets", ["outlet_budget.read", "finance.budget.read"], {
         "period_key": F("period_key", label="Periode"), "period_start": F("period_start", "date", "Mulai"),
-        "outlet_id": _o(), "brand_id": _b(), "status": F("status"), "kdo_budget": F("kdo_budget", "num", "Budget KDO"),
-        "fdo_budget": F("fdo_budget", "num", "Budget FDO"), "bdo_budget": F("bdo_budget", "num", "Budget BDO"),
-        "total_budget": F("total_budget", "num", "Total budget"),
+        "outlet_id": _o(), "brand_id": _b(), "status": F("status"), "kdo_budget": F("kdo_budget", "money", "Budget KDO"),
+        "fdo_budget": F("fdo_budget", "money", "Budget FDO"), "bdo_budget": F("bdo_budget", "money", "Budget BDO"),
+        "total_budget": F("total_budget", "money", "Total budget"),
     }, "", "period_start", "outlet_id", "brand_id"),
     Dataset("opname_lines", "Hasil stock opname per item (selisih sistem vs hitung)", "opname_sessions", INV_PERMS, {
         "opname_date": F("opname_date", "date", "Tanggal opname"), "doc_no": F("doc_no", label="No. opname"),
         "outlet_id": _o(), "status": F("status"), "item_id": F("lines.item_id", "str", "Item", "items"),
         "system_qty": F("lines.system_qty", "num", "Qty sistem"), "counted_qty": F("lines.counted_qty", "num", "Qty hitung"),
-        "variance": F("lines.variance", "num", "Selisih qty"), "variance_value": F("lines.variance_value", "num", "Nilai selisih"),
+        "variance": F("lines.variance", "num", "Selisih qty"), "variance_value": F("lines.variance_value", "money", "Nilai selisih"),
     }, "Selisih negatif = barang kurang (susut/hilang). Selisih berulang pada item yang sama patut diselidiki.",
         "opname_date", "outlet_id", unwind="lines"),
     Dataset("anomalies", "Temuan anomali & AI Auditor", "anomaly_events",
@@ -413,7 +423,9 @@ def available(perms: set[str]) -> list[Dataset]:
 def describe(perms: set[str], dataset_id: Optional[str] = None) -> dict:
     if dataset_id:
         d = _get(dataset_id, perms)
-        flds = {k: {"label": f.label or k, "tipe": f.type, **({"nama_otomatis": f"{k}_name"} if f.lookup else {})}
+        # katalog untuk model tetap "num" untuk uang (rupiah) — tipe internal "money" hanya cara baca (sen)
+        flds = {k: {"label": f.label or k, "tipe": "num" if f.type == "money" else f.type,
+                    **({"nama_otomatis": f"{k}_name"} if f.lookup else {})}
                 for k, f in d.fields.items()}
         for k, (_, label) in d.computed.items():
             flds[k] = {"label": label, "tipe": "num", "turunan": True}
@@ -440,7 +452,7 @@ def _get(dataset_id: str, perms: set[str]) -> Dataset:
 def _coerce(f: F, v: Any) -> Any:
     if isinstance(v, list):
         return [_coerce(f, x) for x in v]
-    if f.type == "num" and v is not None:
+    if f.type in ("num", "money") and v is not None:
         try:
             return float(v)
         except (TypeError, ValueError):
@@ -463,6 +475,54 @@ def _cond(f: F, op: str, v: Any) -> Any:
     if op == "exists":
         return {"$nin": [None, ""]} if v in (True, "true", 1, None) else {"$in": [None, ""]}
     raise ValidationError(f"Operator tidak dikenal: {op}")
+
+
+_NEVER = {"$in": []}          # kondisi yang tidak cocok dengan apa pun
+_ANY = {"$nin": []}           # kondisi yang cocok dengan semua dokumen
+
+
+def _sen_exact(v: Any) -> Optional[int]:
+    """Rupiah filter → sen tepat; nilai dengan > 2 desimal tidak pernah sama dengan nominal tersimpan → None."""
+    try:
+        return to_cents(v)
+    except MoneyError:
+        return None
+
+
+def _money_cond(op: str, v: Any) -> Any:
+    """Kondisi filter untuk `<path>_sen`. Batas pecahan sen dibulatkan ke arah yang menjaga makna perbandingan
+    (gt/lte → FLOOR, gte/lt → CEILING): `> 1.005` ≡ `sen > 100`, `>= 1.005` ≡ `sen >= 101`."""
+    v = _coerce(F("", "money"), v)
+    if op in ("gt", "lte"):
+        return {f"${op}": to_cents(v, rounding=FLOOR)}
+    if op in ("gte", "lt"):
+        return {f"${op}": to_cents(v, rounding=CEILING)}
+    if op == "eq":
+        c = _sen_exact(v)
+        return _NEVER if c is None else c
+    if op == "ne":
+        c = _sen_exact(v)
+        return _ANY if c is None else {"$ne": c}
+    if op in ("in", "nin"):
+        cs = [c for c in (_sen_exact(x) for x in (v if isinstance(v, list) else [v])) if c is not None]
+        return {f"${op}": cs}
+    return _cond(F("", "num"), op, v)   # exists
+
+
+def _cents_of(doc: dict, path: str) -> Optional[int]:
+    """Nilai sen field uang: `<path>_sen`, atau cermin rupiah lama (belum termigrasi) lewat `legacy_to_cents`."""
+    c = _dig(doc, sen_field(path))
+    if c is not None:
+        return c
+    try:
+        return legacy_to_cents(_dig(doc, path))
+    except MoneyError:
+        return None
+
+
+def _rupiah(v: Any) -> float:
+    """Sen hasil baca/agregat (int; pecahan untuk avg/median) → rupiah 2 desimal (cermin `cents_to_float`)."""
+    return cents_to_float(round_sen(Fraction(v), HALF_EVEN))
 
 
 async def _outlets_of_brands(brand_ids: list[str]) -> list[str]:
@@ -535,7 +595,11 @@ async def _build_match(d: Dataset, user: dict, spec: dict) -> tuple[dict, dict, 
         f = d.fields.get(name)
         if not f or f.path.startswith("_"):
             raise ValidationError(f"Field filter tidak dikenal untuk {d.id}: {name}")
-        put(f.path, _cond(f, flt.get("op") or "eq", flt.get("value")))
+        op = flt.get("op") or "eq"
+        if f.type == "money" and op != "contains":   # uang dibandingkan dalam sen (ADR-0012)
+            put(sen_field(f.path), _money_cond(op, flt.get("value")))
+        else:
+            put(f.path, _cond(f, op, flt.get("value")))
         applied.setdefault("filter", []).append(f"{name} {flt.get('op') or 'eq'} {flt.get('value')}")
     # Filter dasar dataset tidak boleh tertimpa filter pengguna (mis. kind = "manual" pada kitchen_orders akan
     # membuka PR biasa yang butuh izin lain), begitu pula lingkup → semua digabung dengan $and.
@@ -618,6 +682,8 @@ async def run(user: dict, spec: dict, *, max_rows: int = ROWS_TO_MODEL, for_expo
         f = d.fields.get(n)
         if f and not f.path.startswith("_"):
             proj[f.path] = 1
+            if f.type == "money":
+                proj[sen_field(f.path)] = 1
     pipeline: list[dict] = [{"$match": pre}]
     if d.unwind:
         pipeline.append({"$unwind": f"${d.unwind}"})
@@ -628,8 +694,10 @@ async def run(user: dict, spec: dict, *, max_rows: int = ROWS_TO_MODEL, for_expo
     truncated_fetch = len(docs) > FETCH_CAP
     docs = docs[:FETCH_CAP]
 
-    rows = [{n: _dig(doc, d.fields[n].path) for n in needed if n in d.fields and not d.fields[n].path.startswith("_")}
-            for doc in docs]
+    readable = [n for n in needed if n in d.fields and not d.fields[n].path.startswith("_")]
+    rows = [{n: (_cents_of(doc, d.fields[n].path) if d.fields[n].type == "money" else _dig(doc, d.fields[n].path))
+             for n in readable} for doc in docs]
+    money = {n for n in needed if (n in d.fields and d.fields[n].type == "money") or n in d.money_computed}
     if needed & {"coa_type", "coa_code"} and rows:
         coa = {r["id"]: r async for r in get_db().chart_of_accounts.find(
             {"id": {"$in": list({r.get("coa_id") for r in rows if r.get("coa_id")})}}, {"_id": 0, "id": 1, "type": 1, "code": 1})}
@@ -643,6 +711,7 @@ async def run(user: dict, spec: dict, *, max_rows: int = ROWS_TO_MODEL, for_expo
 
     df = pd.DataFrame(rows)
     out_cols: list[str]
+    money_cols: set[str] = set()   # kolom hasil yang bernilai sen → dikonversi ke rupiah di akhir
     if group_by or metrics:
         keys = []
         for g in group_by:
@@ -663,6 +732,8 @@ async def run(user: dict, spec: dict, *, max_rows: int = ROWS_TO_MODEL, for_expo
                     df[b] = None
                 df[b] = df[b].fillna("(kosong)") if len(df) else df[b]
                 keys.append(b)
+                if b in money:
+                    money_cols.add(b)
         aggs = {}
         for i, m in enumerate(metrics or [{"fn": "count"}]):
             fn = str(m.get("fn") or "sum").lower()
@@ -678,6 +749,8 @@ async def run(user: dict, spec: dict, *, max_rows: int = ROWS_TO_MODEL, for_expo
             else:
                 if fn not in ("count", "count_distinct") and fld:
                     df[fld] = pd.to_numeric(df[fld], errors="coerce")
+                    if fld in money:
+                        money_cols.add(name)
                 aggs[name] = (fld, {"avg": "mean", "count_distinct": "nunique"}.get(fn, fn))
         if len(df) == 0:
             res = pd.DataFrame(columns=keys + list(aggs))
@@ -691,6 +764,7 @@ async def run(user: dict, spec: dict, *, max_rows: int = ROWS_TO_MODEL, for_expo
     else:
         res = df[[c for c in raw_fields if c in df]] if len(df) else pd.DataFrame(columns=raw_fields)
         out_cols = list(res.columns)
+        money_cols = {c for c in out_cols if c in money}
         sort = spec.get("sort") or ([{"by": date_key, "dir": "desc"}] if date_key in res else [])
     sb = [s["by"] for s in sort if s.get("by") in res.columns]
     if sb and len(res):
@@ -701,7 +775,9 @@ async def run(user: dict, spec: dict, *, max_rows: int = ROWS_TO_MODEL, for_expo
     records = res.astype(object).where(res.notna(), None).to_dict("records")
     for r in records:
         for k, v in list(r.items()):
-            if isinstance(v, float):
+            if k in money_cols and isinstance(v, (int, float)) and not isinstance(v, bool):
+                r[k] = _rupiah(v)
+            elif isinstance(v, float):
                 r[k] = round(v, 2)
     # nama untuk id (outlet_id → outlet_id_name)
     for col in out_cols:

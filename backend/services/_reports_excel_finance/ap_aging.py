@@ -7,9 +7,15 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
+from core.money import HALF_UP, cents_to_float, to_cents
 
 
 logger = logging.getLogger("aurora.reports")
+
+
+def _sen(v) -> int:
+    """Rupiah keluaran `ap_aging` (sudah tepat dari Σ sen, F2) → integer sen untuk dijumlah (P3/F7a, ADR-0012)."""
+    return to_cents(v or 0, rounding=HALF_UP)
 
 
 async def generate_ap_aging_excel(
@@ -69,41 +75,33 @@ async def generate_ap_aging_excel(
     current_row = write_table_headers(ws, headers, current_row)
     data_start_row = current_row
     
-    grand = {"current": 0.0, "d_30": 0.0, "d_60": 0.0, "d_90": 0.0, "d_90p": 0.0, "total": 0.0}
+    # P3/F7a (ADR-0012): sel angka = rupiah tepat dari sen (cents_to_float — sel numerik Excel), total = Σ sen
+    keys = ("current", "d_30", "d_60", "d_90", "d_90p", "total")
+    grand = dict.fromkeys(keys, 0)
     
     for r in sorted(rows, key=lambda x: x.get("total", 0), reverse=True):
-        row_data = [
-            r.get("vendor_name", ""),
-            float(r.get("current", 0) or 0),
-            float(r.get("d_30", 0) or 0),
-            float(r.get("d_60", 0) or 0),
-            float(r.get("d_90", 0) or 0),
-            float(r.get("d_90p", 0) or 0),
-            float(r.get("total", 0) or 0),
-        ]
+        sen = {k: _sen(r.get(k)) for k in keys}
+        row_data = [r.get("vendor_name", ""), *(cents_to_float(sen[k]) for k in keys)]
         write_data_row(ws, row_data, current_row, number_cols=[2, 3, 4, 5, 6, 7])
         
         # Color code 90+ overdue (red), 61-90 (orange), 31-60 (yellow)
-        if float(r.get("d_90p", 0) or 0) > 0:
+        if sen["d_90p"] > 0:
             ws.cell(row=current_row, column=6).fill = PatternFill(
                 start_color="F8D7DA", end_color="F8D7DA", fill_type="solid")
-        if float(r.get("d_90", 0) or 0) > 0:
+        if sen["d_90"] > 0:
             ws.cell(row=current_row, column=5).fill = PatternFill(
                 start_color="FFE5CC", end_color="FFE5CC", fill_type="solid")
-        if float(r.get("d_60", 0) or 0) > 0:
+        if sen["d_60"] > 0:
             ws.cell(row=current_row, column=4).fill = PatternFill(
                 start_color="FFF3CD", end_color="FFF3CD", fill_type="solid")
         
-        for k in grand.keys():
-            grand[k] += float(r.get(k, 0) or 0)
+        for k in keys:
+            grand[k] += sen[k]
         current_row += 1
     
     # Grand total row
     if rows:
-        total_row = [
-            "TOTAL",
-            grand["current"], grand["d_30"], grand["d_60"], grand["d_90"], grand["d_90p"], grand["total"],
-        ]
+        total_row = ["TOTAL", *(cents_to_float(grand[k]) for k in keys)]
         write_total_row(ws, total_row, current_row, number_cols=[2, 3, 4, 5, 6, 7])
         current_row += 1
     
@@ -125,7 +123,7 @@ async def generate_ap_aging_excel(
     current_row = write_table_headers(ws, detail_headers, current_row)
     detail_start_row = current_row
     
-    detail_total = 0.0
+    detail_total = 0      # Σ sen
     for r in rows:
         vendor_name = r.get("vendor_name", "")
         for it in r.get("items", []):
@@ -145,7 +143,7 @@ async def generate_ap_aging_excel(
                 format_date(it.get("due_date")),
                 int(it.get("days_overdue", 0) or 0),
                 bucket_label,
-                float(it.get("amount", 0) or 0),
+                cents_to_float(_sen(it.get("amount"))),
             ]
             write_data_row(ws, row_data, current_row, number_cols=[6, 8])
             
@@ -160,12 +158,12 @@ async def generate_ap_aging_excel(
                 ws.cell(row=current_row, column=7).fill = PatternFill(
                     start_color="FFF3CD", end_color="FFF3CD", fill_type="solid")
             
-            detail_total += float(it.get("amount", 0) or 0)
+            detail_total += _sen(it.get("amount"))
             current_row += 1
     
     # Detail total row
     if detail_total > 0:
-        total_row = ["", "", "", "", "", "", "TOTAL", detail_total]
+        total_row = ["", "", "", "", "", "", "TOTAL", cents_to_float(detail_total)]
         write_total_row(ws, total_row, current_row, number_cols=[8])
         current_row += 1
     

@@ -210,8 +210,9 @@ async def seed():
             await db.cash_balance_snapshots.insert_one({
                 "id": str(uuid.uuid4()),
                 "cash_account_id": rec["id"],
-                "balance": rec["current_balance"],
-                "delta": 0,
+                **dual("balance", rec["current_balance_sen"]),      # P3/F7a: koleksi sen
+                **dual("delta", 0),
+                **money_mark("cash_balance_snapshots"),
                 "recorded_at": now(),
                 "source": "opening",
                 "uploaded_by": "system-seed",

@@ -3,10 +3,15 @@ from typing import Any, Optional
 
 from core.db import get_db
 from core.exceptions import ValidationError
+from core.money import allocate, cents_to_float, prorate, read_cents
 
 from services._reports_analytics._common import (
     SUPPORTED_DIMENSIONS, SUPPORTED_METRICS, _dim_value,
 )
+
+
+# P3/F7a (ADR-0012): metrik nominal dijumlah dalam integer sen (rupiah hanya di respons); metrik hitungan tetap angka.
+MONEY_METRICS = frozenset({"sales", "purchase_value", "ap_exposure", "cogs", "gross_profit"})
 
 
 async def report_builder(
@@ -84,7 +89,7 @@ async def report_builder(
             month = (d.get("sales_date") or "")[:7]
             dim_key = tuple(_dim_value(dim, d.get("outlet_id"), brand_id, None, None, month) for dim in dimensions)
             row = agg.setdefault(dim_key, {})
-            row["sales"] = row.get("sales", 0.0) + float(d.get("grand_total", 0) or 0)
+            row["sales"] = row.get("sales", 0) + read_cents(d, "grand_total")
             row["transaction_count"] = row.get("transaction_count", 0.0) + float(d.get("transaction_count", 0) or 0)
 
     # ---- Purchase value / PO count / GR count / AP exposure ----
@@ -109,37 +114,42 @@ async def report_builder(
                 continue
             month = (gr.get("receive_date") or "")[:7]
 
-            grand = float(gr.get("grand_total", 0) or 0)
+            grand = read_cents(gr, "grand_total")
             unpaid = not (gr.get("paid_at") or gr.get("payment_status") == "paid")
-            outstanding = max(grand - float(gr.get("paid_amount", 0) or 0), 0.0)  # RPT-06: open balance only
+            outstanding = max(grand - read_cents(gr, "paid_amount"), 0)  # RPT-06: open balance only
 
             # If category dimension requested → split by line.item.category
             if "category" in dimensions:
                 lines = gr.get("lines", [])
-                # Split grand_total weighted by line total
-                line_totals = [float(ln.get("total_cost", ln.get("total", 0)) or 0) for ln in lines]
-                line_sum = sum(line_totals) or 1
-                for ln, lt in zip(lines, line_totals):
+                # Split grand_total weighted by line total — sisa terbesar (Σ bagian = total persis, sen)
+                line_totals = [read_cents(ln, "total_cost" if ln.get("total_cost") is not None else "total")
+                               for ln in lines]
+                tot = sum(line_totals)
+                if tot > 0 and all(lt >= 0 for lt in line_totals):
+                    gv_parts, ap_parts = allocate(grand, line_totals), allocate(outstanding, line_totals)
+                else:   # bobot nol/negatif: perilaku lama (bagian sebanding; Σ bobot 0 → 0)
+                    gv_parts = [prorate(grand, lt, tot) if tot else 0 for lt in line_totals]
+                    ap_parts = [prorate(outstanding, lt, tot) if tot else 0 for lt in line_totals]
+                for ln, gv, ap in zip(lines, gv_parts, ap_parts):
                     cat_id = (items_map.get(ln.get("item_id"), {}) or {}).get("category_id")
                     if category_ids and cat_id not in category_ids:
                         continue
-                    weight = lt / line_sum
                     dim_key = tuple(_dim_value(dim, outlet_id, brand_id, vendor_id, cat_id, month) for dim in dimensions)
                     r = agg.setdefault(dim_key, {})
-                    r["purchase_value"] = r.get("purchase_value", 0.0) + grand * weight
+                    r["purchase_value"] = r.get("purchase_value", 0) + gv
                     r["po_count"] = r.get("po_count", 0.0)  # po_count is per PO - skip line split
                     r["gr_count"] = r.get("gr_count", 0.0) + (1 / max(len(lines), 1))
                     if unpaid:
-                        r["ap_exposure"] = r.get("ap_exposure", 0.0) + outstanding * weight
+                        r["ap_exposure"] = r.get("ap_exposure", 0) + ap
             else:
                 if category_ids:
                     continue  # filter doesn't apply at GR level
                 dim_key = tuple(_dim_value(dim, outlet_id, brand_id, vendor_id, None, month) for dim in dimensions)
                 r = agg.setdefault(dim_key, {})
-                r["purchase_value"] = r.get("purchase_value", 0.0) + grand
+                r["purchase_value"] = r.get("purchase_value", 0) + grand
                 r["gr_count"] = r.get("gr_count", 0.0) + 1
                 if unpaid:
-                    r["ap_exposure"] = r.get("ap_exposure", 0.0) + outstanding
+                    r["ap_exposure"] = r.get("ap_exposure", 0) + outstanding
 
         # PO count
         if "po_count" in metrics:
@@ -185,7 +195,7 @@ async def report_builder(
                 for ln in je.get("lines", []):
                     if ln.get("coa_id") not in cogs_coa_ids:
                         continue
-                    cogs_amt = float(ln.get("dr", 0) or 0) - float(ln.get("cr", 0) or 0)
+                    cogs_amt = read_cents(ln, "dr") - read_cents(ln, "cr")
                     if cogs_amt == 0:
                         continue
                     outlet_id = ln.get("dim_outlet")
@@ -197,11 +207,11 @@ async def report_builder(
                         continue
                     dim_key = tuple(_dim_value(dim, outlet_id, brand_id, None, None, month) for dim in dimensions)
                     r = agg.setdefault(dim_key, {})
-                    r["cogs"] = r.get("cogs", 0.0) + cogs_amt
+                    r["cogs"] = r.get("cogs", 0) + cogs_amt
 
     # Compute derived gross_profit & finalize
     rows_out: list[dict[str, Any]] = []
-    grand_totals: dict[str, float] = {m: 0.0 for m in metrics}
+    grand_totals: dict[str, float] = {m: 0 if m in MONEY_METRICS else 0.0 for m in metrics}
     for dim_key, vals in agg.items():
         if "gross_profit" in metrics:
             vals["gross_profit"] = vals.get("sales", 0) - vals.get("cogs", 0)
@@ -223,9 +233,14 @@ async def report_builder(
             out_row[f"dim_{dim}"] = label
             out_row[f"dim_{dim}_id"] = label_id
         for m in metrics:
-            v = round(vals.get(m, 0.0), 2)
-            out_row[m] = v
-            grand_totals[m] = grand_totals.get(m, 0.0) + v
+            if m in MONEY_METRICS:
+                c = vals.get(m, 0)
+                out_row[m] = cents_to_float(c)
+                grand_totals[m] += c
+            else:
+                v = round(vals.get(m, 0.0), 2)
+                out_row[m] = v
+                grand_totals[m] += v
         rows_out.append(out_row)
 
     # Sort
@@ -242,7 +257,8 @@ async def report_builder(
 
     return {
         "rows": rows_out,
-        "totals": {m: round(grand_totals.get(m, 0), 2) for m in metrics},
+        "totals": {m: cents_to_float(grand_totals[m]) if m in MONEY_METRICS else round(grand_totals.get(m, 0), 2)
+                   for m in metrics},
         "row_count": len(rows_out),
         "config": {
             "dimensions": dimensions,

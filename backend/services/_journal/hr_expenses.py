@@ -1,6 +1,7 @@
 """_journal/hr_expenses.py — HR expense & voucher journal postings."""
 from typing import Optional
 from core.clock import local_date_str, today_str
+from core.money import read_cents
 
 from services import gl_mapping
 from services._journal._common import _post_journal
@@ -10,7 +11,7 @@ async def post_for_voucher_issue(voucher: dict, *, user_id: str) -> Optional[dic
     """Voucher issuance (marketing/comp use):
     Dr Marketing Expense (or Customer Compensation), Cr Voucher Liability
     """
-    value = float(voucher.get("value", 0) or 0)
+    value = read_cents(voucher, "value")   # integer sen (ADR-0012); baris jurnal ber-sen
     if value <= 0:
         return None
     purpose = (voucher.get("purpose") or "marketing").lower()
@@ -27,9 +28,9 @@ async def post_for_voucher_issue(voucher: dict, *, user_id: str) -> Optional[dic
         source_type="voucher_issue",
         source_id=voucher["id"],
         lines=[
-            {"coa_id": exp_acc, "dr": value, "cr": 0,
+            {"coa_id": exp_acc, "dr_sen": value, "cr_sen": 0,
              "memo": f"Voucher {voucher.get('code')}"},
-            {"coa_id": voucher_liab, "dr": 0, "cr": value,
+            {"coa_id": voucher_liab, "dr_sen": 0, "cr_sen": value,
              "memo": "Voucher liability"},
         ],
         user_id=user_id,
@@ -39,7 +40,7 @@ async def post_for_voucher_issue(voucher: dict, *, user_id: str) -> Optional[dic
 
 async def post_for_voucher_redeem(voucher: dict, *, user_id: str) -> Optional[dict]:
     """Voucher redemption: Dr Voucher Liability, Cr Voucher Breakage Income."""
-    amount = float(voucher.get("redeemed_amount", 0) or 0)
+    amount = read_cents(voucher, "redeemed_amount")   # integer sen
     if amount <= 0:
         return None
     voucher_liab = await gl_mapping.resolve("voucher_liability")
@@ -51,9 +52,9 @@ async def post_for_voucher_redeem(voucher: dict, *, user_id: str) -> Optional[di
         source_type="voucher_redeem",
         source_id=voucher["id"],
         lines=[
-            {"coa_id": voucher_liab, "dr": amount, "cr": 0,
+            {"coa_id": voucher_liab, "dr_sen": amount, "cr_sen": 0,
              "memo": f"Redeem voucher {voucher.get('code')}"},
-            {"coa_id": breakage, "dr": 0, "cr": amount,
+            {"coa_id": breakage, "dr_sen": 0, "cr_sen": amount,
              "memo": "Voucher cleared"},
         ],
         user_id=user_id,
@@ -70,7 +71,7 @@ async def post_for_foc(foc: dict, *, user_id: str) -> Optional[dict]:
       customer_comp  → 5421 customer_compensation
       other          → use foc.gl_account_id if provided, else marketing_expense
     """
-    amount = float(foc.get("amount", 0) or 0)
+    amount = read_cents(foc, "amount")   # integer sen
     if amount <= 0:
         return None
     foc_type = (foc.get("foc_type") or "").lower()
@@ -91,9 +92,9 @@ async def post_for_foc(foc: dict, *, user_id: str) -> Optional[dict]:
         source_type="foc",
         source_id=foc["id"],
         lines=[
-            {"coa_id": exp_acc, "dr": amount, "cr": 0,
+            {"coa_id": exp_acc, "dr_sen": amount, "cr_sen": 0,
              "memo": foc.get("notes") or foc_type},
-            {"coa_id": inv_acc, "dr": 0, "cr": amount,
+            {"coa_id": inv_acc, "dr_sen": 0, "cr_sen": amount,
              "memo": "FOC inventory release"},
         ],
         user_id=user_id,

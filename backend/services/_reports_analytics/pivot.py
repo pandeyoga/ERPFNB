@@ -3,8 +3,9 @@ from typing import Any, Optional
 
 from core.constants import MAX_EXPORT_ROWS
 from core.exceptions import ValidationError
+from core.money import HALF_UP, cents_to_float, to_cents
 
-from services._reports_analytics.report_builder import report_builder
+from services._reports_analytics.report_builder import MONEY_METRICS, report_builder
 
 
 async def pivot_matrix(
@@ -27,9 +28,12 @@ async def pivot_matrix(
         limit=MAX_EXPORT_ROWS,
     )
     rows = result["rows"]
+    # P3/F7a (ADR-0012): metrik nominal (sales, cogs, …) dijumlah dalam integer sen; metrik hitungan tetap desimal.
+    money = metric in MONEY_METRICS
+    out = cents_to_float if money else (lambda v: round(v, 2))
     x_labels: list[str] = []
     y_labels: list[str] = []
-    matrix: dict[tuple[str, str], float] = {}
+    matrix: dict[tuple[str, str], Any] = {}
     for r in rows:
         xl = r.get(f"dim_{dim_x}", "(–)")
         yl = r.get(f"dim_{dim_y}", "(–)")
@@ -37,30 +41,31 @@ async def pivot_matrix(
             x_labels.append(xl)
         if yl not in y_labels:
             y_labels.append(yl)
-        matrix[(yl, xl)] = float(r.get(metric, 0) or 0)
+        v = r.get(metric, 0) or 0
+        matrix[(yl, xl)] = to_cents(v, rounding=HALF_UP) if money else float(v)
     x_labels.sort()
     y_labels.sort()
     cells: list[list[float]] = []
     row_totals: list[float] = []
-    col_totals: dict[str, float] = {x: 0.0 for x in x_labels}
-    grand: float = 0.0
+    col_totals: dict[str, Any] = {x: 0 for x in x_labels}
+    grand: Any = 0
     for yl in y_labels:
-        row: list[float] = []
-        rt = 0.0
+        row: list[Any] = []
+        rt: Any = 0
         for xl in x_labels:
-            v = round(matrix.get((yl, xl), 0.0), 2)
+            v = matrix.get((yl, xl), 0) if money else round(matrix.get((yl, xl), 0.0), 2)
             row.append(v)
             rt += v
-            col_totals[xl] = round(col_totals[xl] + v, 2)
-        cells.append(row)
-        row_totals.append(round(rt, 2))
+            col_totals[xl] = col_totals[xl] + v if money else round(col_totals[xl] + v, 2)
+        cells.append([out(v) for v in row])
+        row_totals.append(out(rt))
         grand += rt
     return {
         "dim_x": dim_x, "dim_y": dim_y, "metric": metric,
         "x_labels": x_labels, "y_labels": y_labels,
         "cells": cells,
         "row_totals": row_totals,
-        "col_totals": [col_totals[x] for x in x_labels],
-        "grand_total": round(grand, 2),
+        "col_totals": [out(col_totals[x]) if money else col_totals[x] for x in x_labels],
+        "grand_total": out(grand),
         "filters": {"period_from": period_from, "period_to": period_to},
     }

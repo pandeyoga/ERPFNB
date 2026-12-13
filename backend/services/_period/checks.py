@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from core.db import get_db
 from core.exceptions import ValidationError
+from core.money import HALF_UP, cents_to_float, read_cents, to_cents
 from services._period._common import _valid_period
 from services._period.crud import get_period
 
@@ -40,7 +41,8 @@ async def closing_checks(period: str) -> dict:
         from services import finance_service
         tb = await finance_service.trial_balance(period=period)
         balanced = bool(tb.get("totals", {}).get("is_balanced_period"))
-        diff = round(abs(tb["totals"]["period_dr"] - tb["totals"]["period_cr"]), 2)
+        diff = cents_to_float(abs(to_cents(tb["totals"]["period_dr"], rounding=HALF_UP)
+                                  - to_cents(tb["totals"]["period_cr"], rounding=HALF_UP)))   # selisih dalam sen
         checks.append({
             "id": "tb_balanced",
             "label": "Trial Balance period seimbang (Dr = Cr)",
@@ -72,7 +74,7 @@ async def closing_checks(period: str) -> dict:
 
     # 4) AP open balance
     grs = await db.goods_receipts.find({"deleted_at": None}).to_list(20000)
-    ap_open_count = sum(1 for g in grs if not g.get("paid_at") and g.get("payment_status") != "paid" and float(g.get("grand_total", 0) or 0) > 0)
+    ap_open_count = sum(1 for g in grs if not g.get("paid_at") and g.get("payment_status") != "paid" and read_cents(g, "grand_total") > 0)
     checks.append({
         "id": "ap_open", "label": "AP terbuka (info)",
         "status": "info", "value": ap_open_count,

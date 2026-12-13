@@ -8,12 +8,13 @@ import io
 import logging
 import uuid
 from datetime import datetime, timezone, timedelta
+from fractions import Fraction
 from typing import Optional
 
 from pymongo import ReturnDocument
 
 from core.db import get_db, serialize
-from core.money import HALF_UP, cents_to_float, dual, read_cents, to_cents
+from core.money import HALF_UP, cents_to_float, dual, prorate, read_cents, round_sen, to_cents
 from services._money.spec import mark as money_mark
 from core.enums import ApStatus  # L-40 (E-64): AP jatuh tempo dihitung dari due_date, bukan status
 from core.clock import today_local
@@ -136,7 +137,7 @@ async def create_account(payload: dict, *, user: dict) -> dict:
     })
     await db.cash_accounts.insert_one(rec)
     # Initial snapshot
-    await _snapshot(rec["id"], rec["current_balance"], source="opening", user=user)
+    await _snapshot(rec["id"], rec["current_balance_sen"], source="opening", user=user)
     await _audit(user, "cash_account.create", rec["id"], rec)
     return serialize(rec)
 
@@ -199,9 +200,9 @@ async def update_balance(
     prev_c = read_cents(existing, "current_balance")
     prev, delta = cents_to_float(prev_c), cents_to_float(bal_c - prev_c)
     snap = await _snapshot(
-        account_id, balance, source=source, user=user,
+        account_id, bal_c, source=source, user=user,
         notes=notes, attachment_id=attachment_id, recorded_at=recorded_at,
-        delta=delta,
+        delta_sen=bal_c - prev_c,
     )
     await _audit(user, "cash_account.balance_update", account_id, {
         "prev": prev, "new": balance, "delta": delta, "source": source,
@@ -239,16 +240,19 @@ async def reconcile_account(account_id: str, *, user: dict) -> dict:
 
 
 async def _snapshot(
-    account_id: str, balance: float, *, source: str, user: dict,
+    account_id: str, balance_sen: int, *, source: str, user: dict,
     notes: Optional[str] = None, attachment_id: Optional[str] = None,
-    recorded_at: Optional[str] = None, delta: float = 0,
+    recorded_at: Optional[str] = None, delta_sen: int = 0,
 ) -> dict:
+    """Snapshot saldo rekening kas. P3/F7a (ADR-0012): `cash_balance_snapshots` = koleksi sen (`balance_sen`,
+    `delta_sen` + cermin rupiah, tanda `_money_v`) — saldo & delta dibaca ulang sebagai angka (riwayat, tren)."""
     db = get_db()
     rec = {
         "id": str(uuid.uuid4()),
         "cash_account_id": account_id,
-        "balance": float(balance),
-        "delta": float(delta),
+        **dual("balance", balance_sen),
+        **dual("delta", delta_sen),
+        **money_mark("cash_balance_snapshots"),
         "recorded_at": recorded_at or _now(),
         "source": source,
         "uploaded_by": user.get("id"),
@@ -293,12 +297,14 @@ async def compute_position(
     _outlets_raw = await db.outlets.find({"id": {"$in": _all_oids}}, {"id": 1, "name": 1, "_id": 0}).to_list(len(_all_oids) + 1) if _all_oids else []
     _outlet_map_cache: dict = {o["id"]: o for o in _outlets_raw}
 
+    # P3/F7a (ADR-0012): saldo & total dijumlah dalam integer sen; respons rupiah (cents_to_float)
+    rp = cents_to_float
     by_type: dict = {t: {"total": 0, "count": 0, "accounts": []} for t in VALID_TYPES}
     by_outlet: dict = {}
-    total = 0.0
+    total = 0
 
     for a in accounts:
-        bal = float(a.get("current_balance", 0))
+        bal = read_cents(a, "current_balance")
         total += bal
         t = a.get("type", "other")
         if t not in by_type:
@@ -306,7 +312,7 @@ async def compute_position(
         by_type[t]["total"] += bal
         by_type[t]["count"] += 1
         by_type[t]["accounts"].append({
-            "id": a["id"], "name": a.get("name"), "balance": bal,
+            "id": a["id"], "name": a.get("name"), "balance": rp(bal),
             "last_updated_at": a.get("last_updated_at"),
         })
         oid = a.get("outlet_id")
@@ -321,11 +327,13 @@ async def compute_position(
                                   "total": 0, "count": 0}
             by_outlet[oid]["total"] += bal
             by_outlet[oid]["count"] += 1
+    for grp in (*by_type.values(), *by_outlet.values()):
+        grp["total"] = rp(grp["total"])
 
     # AP exposure (unpaid ledger entries) — canonical store is `ap_ledgers` (field: balance)
     ap_q: dict = {"status": {"$in": list(ApStatus.OUTSTANDING)}, "deleted_at": None}
-    ap_rows = await db.ap_ledgers.find(ap_q, {"balance": 1, "due_date": 1}).to_list(2000)
-    ap_total = sum(float(r.get("balance", 0)) for r in ap_rows)
+    ap_rows = await db.ap_ledgers.find(ap_q, {"balance": 1, "balance_sen": 1, "due_date": 1}).to_list(2000)
+    ap_total = sum(read_cents(r, "balance") for r in ap_rows)
 
     # 30-day burn rate (avg daily expenses from journal_entries last 30 days)
     cut = (datetime.now(timezone.utc) - timedelta(days=30)).strftime("%Y-%m-%d")
@@ -338,9 +346,10 @@ async def compute_position(
         {"$group": {"_id": None, "total": {"$sum": "$lines.dr_sen"}}},     # P3/F1: Σ sen
     ]
     burn_rows = await db.journal_entries.aggregate(pipeline).to_list(1)
-    burn_30d = cents_to_float(burn_rows[0]["total"]) if burn_rows else 0
-    daily_burn = burn_30d / 30 if burn_30d else 0
-    days_runway = round(total / daily_burn, 1) if daily_burn > 0 else None
+    burn_30d_sen = burn_rows[0]["total"] if burn_rows else 0
+    burn_30d = cents_to_float(burn_30d_sen) if burn_rows else 0
+    daily_burn = burn_30d / 30 if burn_30d else 0      # estimasi (rata-rata), bukan nominal yang dibukukan
+    days_runway = round(total * 30 / burn_30d_sen, 1) if burn_30d_sen > 0 else None
 
     health = "green"
     if days_runway is not None:
@@ -356,13 +365,13 @@ async def compute_position(
         {"$match": {"status": "posted", "deleted_at": None}}, {"$unwind": "$lines"},
         {"$match": {"lines.coa_id": {"$in": gl_ids}}},
         {"$group": {"_id": None, "dr": {"$sum": "$lines.dr_sen"}, "cr": {"$sum": "$lines.cr_sen"}}}]).to_list(1)
-    gl_cash = cents_to_float(gl_rows[0]["dr"] - gl_rows[0]["cr"]) if gl_rows else 0.0
+    gl_cash = gl_rows[0]["dr"] - gl_rows[0]["cr"] if gl_rows else 0
     return {
-        "gl_cash_balance": gl_cash,
-        "variance_manual_vs_gl": round(total - gl_cash, 2),
-        "net_liquid_cash": total,
-        "ap_exposure": ap_total,
-        "net_after_ap": total - ap_total,
+        "gl_cash_balance": rp(gl_cash),
+        "variance_manual_vs_gl": rp(total - gl_cash),
+        "net_liquid_cash": rp(total),
+        "ap_exposure": rp(ap_total),
+        "net_after_ap": rp(total - ap_total),
         "daily_burn": daily_burn,
         "burn_30d": burn_30d,
         "days_runway": days_runway,
@@ -386,41 +395,45 @@ async def project_position(*, days: int = 30) -> dict:
     ap_rows = await db.ap_ledgers.find({
         "status": {"$in": list(ApStatus.OUTSTANDING)}, "deleted_at": None,
         "due_date": {"$lte": horizon.isoformat()},
-    }, {"balance": 1, "due_date": 1}).to_list(5000)
-    ap_buckets: dict[str, float] = {}
+    }, {"balance": 1, "balance_sen": 1, "due_date": 1}).to_list(5000)
+    ap_buckets: dict[str, int] = {}      # P3/F7a: Σ sen per tanggal jatuh tempo
     for r in ap_rows:
         due = r.get("due_date")
         if not due:
             continue
-        ap_buckets[due] = ap_buckets.get(due, 0) + float(r.get("balance", 0))
+        ap_buckets[due] = ap_buckets.get(due, 0) + read_cents(r, "balance")
 
     # Burn rate flat distribution
     daily_burn = float(pos.get("daily_burn", 0))
 
+    # P3/F7a (ADR-0012): saldo awal & AP dalam sen; beban harian = Σ beban 30 hari / 30 (pecahan eksak) — saldo
+    # proyeksi tiap titik dihitung eksak lalu dibulatkan SEKALI (HALF_UP), sama dengan dulu (float lalu round 2).
     series = []
-    running = float(pos["net_liquid_cash"])
+    start_c = to_cents(pos["net_liquid_cash"], rounding=HALF_UP)
+    burn30_c = to_cents(pos.get("burn_30d", 0) or 0, rounding=HALF_UP)
+    running = start_c
+    ap_cum = 0
     for i in range(days + 1):
         d = today + timedelta(days=i)
         ap_today = ap_buckets.get(d.isoformat(), 0)
-        # apply AP outflow
-        running -= ap_today
-        # apply daily burn (smoothed)
-        running -= daily_burn
+        ap_cum += ap_today                                  # apply AP outflow
+        running = round_sen(Fraction(30 * (start_c - ap_cum) - burn30_c * (i + 1), 30))   # apply daily burn
         series.append({
             "date": d.isoformat(),
-            "balance": round(running, 2),
-            "ap_outflow": round(ap_today, 2),
-            "burn": round(daily_burn, 2),
+            "balance": cents_to_float(running),
+            "ap_outflow": cents_to_float(ap_today),
+            "burn": cents_to_float(prorate(burn30_c, 1, 30)),
         })
 
     end_balance = series[-1]["balance"] if series else pos["net_liquid_cash"]
+    end_c = running if series else start_c
     return {
         "days": days,
         "start_balance": pos["net_liquid_cash"],
         "end_balance": end_balance,
-        "end_change": end_balance - pos["net_liquid_cash"],
+        "end_change": cents_to_float(end_c - start_c),
         "daily_burn": daily_burn,
-        "ap_total": sum(ap_buckets.values()),
+        "ap_total": cents_to_float(sum(ap_buckets.values())),
         "series": series,
         "health": pos["health"],
         "days_runway": pos["days_runway"],
@@ -433,7 +446,7 @@ async def daily_snapshot_all(*, user_id: str = "system") -> dict:
     accounts = await db.cash_accounts.find({"deleted_at": None, "is_active": True}).to_list(None)
     n = 0
     for a in accounts:
-        await _snapshot(a["id"], float(a.get("current_balance", 0)),
+        await _snapshot(a["id"], read_cents(a, "current_balance"),
                         source="daily_auto",
                         user={"id": user_id})
         n += 1
@@ -460,7 +473,8 @@ async def bulk_update_via_csv(file_bytes: bytes, *, user: dict) -> dict:
             summary["errors"].append({"row": i, "reason": "empty account_code"})
             continue
         try:
-            balance = float((row.get("balance") or "0").replace(",", "").strip())
+            # P3/F7a: teks saldo → integer sen (> 2 desimal dibulatkan HALF_UP); MoneyError ⊂ ValueError
+            balance = cents_to_float(to_cents((row.get("balance") or "0").replace(",", "").strip(), rounding=HALF_UP))
         except ValueError:
             summary["skipped"] += 1
             summary["errors"].append({"row": i, "reason": "balance bukan angka"})

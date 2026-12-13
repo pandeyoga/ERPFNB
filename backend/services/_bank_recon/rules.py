@@ -17,6 +17,7 @@ from typing import Optional
 from core.audit import log as audit_log
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, NotFoundError, ValidationError
+from core.money import legacy_to_cents, read_cents
 
 DIRECTIONS = {"out": "Uang keluar (debit rekening)", "in": "Uang masuk (kredit rekening)", "any": "Keduanya"}
 SOURCE = "bank_rule"
@@ -45,13 +46,13 @@ def matches(rule: dict, row: dict, bank_account_id: Optional[str] = None) -> boo
         return False
     if rule.get("bank_account_id") and bank_account_id and rule["bank_account_id"] != bank_account_id:
         return False
-    amt = float(row.get("amount") or 0)
+    amt = read_cents(row, "amount")   # integer sen; batas aturan (rupiah) dibandingkan dalam sen
     if not amt or (rule.get("direction") == "out" and amt > 0) or (rule.get("direction") == "in" and amt < 0):
         return False
     a = abs(amt)
-    if rule.get("min_amount") not in (None, "") and a < float(rule["min_amount"]):
+    if rule.get("min_amount") not in (None, "") and a < legacy_to_cents(rule["min_amount"]):
         return False
-    if rule.get("max_amount") not in (None, "") and a > float(rule["max_amount"]):
+    if rule.get("max_amount") not in (None, "") and a > legacy_to_cents(rule["max_amount"]):
         return False
     desc = (row.get("description") or "").lower()
     return any(k in desc for k in rule.get("keywords") or [])
@@ -185,11 +186,14 @@ async def apply_rules(session_id: str, *, user: dict, dry_run: bool = False) -> 
         return {"applied": 0, "proposals": preview}
     applied, hits = 0, {}
     for row, rule in pairs:
-        amt = round(abs(float(row["amount"])), 2)
+        signed = read_cents(row, "amount")   # integer sen; baris jurnal ber-sen (Dr = Cr eksak)
+        amt = abs(signed)
         memo = (rule.get("memo") or row.get("description") or rule["name"])[:200]
-        lines = ([{"coa_id": rule["coa_id"], "dr": amt, "memo": memo}, {"coa_id": bank_gl, "cr": amt, "memo": memo}]
-                 if float(row["amount"]) < 0 else
-                 [{"coa_id": bank_gl, "dr": amt, "memo": memo}, {"coa_id": rule["coa_id"], "cr": amt, "memo": memo}])
+        lines = ([{"coa_id": rule["coa_id"], "dr_sen": amt, "cr_sen": 0, "memo": memo},
+                  {"coa_id": bank_gl, "dr_sen": 0, "cr_sen": amt, "memo": memo}]
+                 if signed < 0 else
+                 [{"coa_id": bank_gl, "dr_sen": amt, "cr_sen": 0, "memo": memo},
+                  {"coa_id": rule["coa_id"], "dr_sen": 0, "cr_sen": amt, "memo": memo}])
         je = await _post_journal(entry_date=row["date"], description=f"Mutasi bank — {rule['name']}",
                                  source_type=SOURCE, source_id=await _rule_source_id(session, row),
                                  lines=lines, user_id=user["id"])

@@ -7,7 +7,8 @@ import io
 from core.db import get_db
 from models.budget import make_budget_doc, BUDGET_CATEGORIES
 
-from services._budget._common import guess_category, MONTH_COLS, MONTH_IDX
+from core.money import HALF_UP, cents_to_float, to_cents
+from services._budget._common import guess_category, MONTH_COLS, MONTH_IDX, parse_rp
 
 
 async def import_csv(
@@ -27,7 +28,7 @@ async def import_csv(
         coa_code = (row.get("coa_code") or row.get("code") or "").strip()
         amount_str = (row.get("amount") or "0").strip().replace(",", "")
         try:
-            amount = float(amount_str)
+            amount = parse_rp(amount_str)
         except ValueError:
             errors.append(f"Row {i}: invalid amount '{amount_str}'")
             continue
@@ -109,21 +110,21 @@ async def import_excel(
             if has_monthly:
                 # Read monthly columns
                 monthly_amounts = {}
-                total = 0.0
+                total = 0  # sen — Σ bulan dijumlah eksak
                 for mname in MONTH_COLS:
                     val = row_dict.get(mname) or 0
                     try:
-                        v = float(str(val).replace(",", "").strip() or 0)
+                        v = parse_rp(val)
                     except (ValueError, TypeError):
                         v = 0.0
                     month_key = f"{year}-{MONTH_IDX[mname]}"
                     monthly_amounts[month_key] = v
-                    total += v
+                    total += to_cents(v, rounding=HALF_UP)
                 # Allow override from "total" column
                 total_col = row_dict.get("total") or row_dict.get("jumlah")
                 if total_col:
                     try:
-                        total = float(str(total_col).replace(",", "").strip())
+                        total = to_cents(parse_rp(total_col), rounding=HALF_UP)
                     except (ValueError, TypeError):
                         pass
                 lines.append({
@@ -131,14 +132,14 @@ async def import_excel(
                     "coa_code": coa_code,
                     "coa_name": coa["name"],
                     "category": category,
-                    "amount": round(total, 2),
-                    "monthly_amounts": {k: round(v, 2) for k, v in monthly_amounts.items()},
+                    "amount": cents_to_float(total),
+                    "monthly_amounts": monthly_amounts,
                 })
             else:
                 # Simple template
                 amount_raw = row_dict.get("amount") or row_dict.get("jumlah") or 0
                 try:
-                    amount = float(str(amount_raw).replace(",", "").strip())
+                    amount = parse_rp(amount_raw)
                 except (ValueError, TypeError):
                     errors.append(f"Row {i}: invalid amount")
                     continue

@@ -94,10 +94,12 @@ def _build_user_prompt(session: dict, lines: list, top_n: int = 10) -> str:
     period = session.get("period") or "-"
     counted = int(session.get("counted_items") or 0)
     total = int(session.get("total_items") or 0)
+    # money-ok: tampilan prompt AI (format Rp ,.0f) dari sesi terserialisasi, tidak dijumlah
     total_var_value = float(session.get("total_variance_value") or 0)
 
     # Filter only lines with non-zero variance (rounded), sort by abs(variance_value)
     flagged = [ln for ln in lines if (ln.get("variance") is not None and float(ln.get("variance") or 0) != 0)]
+    # money-ok: urutan baris menurut estimasi qty × harga satuan (prompt AI)
     flagged.sort(key=lambda x: abs(float(x.get("variance_value") or 0)), reverse=True)
     flagged = flagged[:top_n]
 
@@ -236,6 +238,7 @@ async def explain_for_session(session_id: str, user: dict, *, top_n: Optional[in
         system_qty = float(ln.get("system_qty") or 0)
         counted_qty = float(ln.get("counted_qty") or 0)
         variance = counted_qty - system_qty
+        # money-ok: harga satuan (ADR-0004), bukan nominal
         unit_cost = float(ln.get("unit_cost") or 0)
         lines.append({
             "item_id": ln.get("item_id"),

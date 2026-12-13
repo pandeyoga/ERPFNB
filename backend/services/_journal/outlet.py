@@ -3,6 +3,7 @@ from typing import Optional
 
 from core.db import get_db
 from core.exceptions import ValidationError
+from core.money import cents_to_float, read_cents
 from services import gl_mapping
 from services._journal._common import _post_journal, resolve_payment_target, resolve_receipt_target
 
@@ -11,7 +12,11 @@ async def post_for_daily_sales(sales: dict, *, user_id: str) -> dict:
     """On daily_sales validated:
        Dr Cash/Bank/Card per payment method, Dr Discount
        Cr Revenue per bucket, Cr Service Charge Liability, Cr Output VAT
+
+    P3/F7a (ADR-0012): nominal dibaca dalam sen (`read_cents`); baris dikirim sebagai rupiah tepat (cermin sen) supaya
+    toleransi residu ≤ ½ sen/baris `_post_journal` untuk rekap penjualan lama tetap sama (tidak menjadi tolakan).
     """
+    rp = cents_to_float
     outlet_id = sales["outlet_id"]
     lines: list[dict] = []
 
@@ -32,7 +37,7 @@ async def post_for_daily_sales(sales: dict, *, user_id: str) -> dict:
     # Debit: payment methods
     for pay in sales.get("payment_breakdown", []):
         pm_id = pay.get("payment_method_id")
-        amount = float(pay.get("amount", 0) or 0)
+        amount = read_cents(pay, "amount")
         if amount == 0 or not pm_id:
             continue
         pm = pm_lookup.get(pm_id)
@@ -40,15 +45,15 @@ async def post_for_daily_sales(sales: dict, *, user_id: str) -> dict:
             continue
         target = await resolve_receipt_target(pm, outlet_id, ba_lookup.get(pm.get("bank_account_id")))
         lines.append({
-            "coa_id": target, "dr": amount, "cr": 0,
+            "coa_id": target, "dr": rp(amount), "cr": 0,
             "memo": f"Sales {sales['sales_date']} via {pm['name']}",
         })
 
     # Debit: voucher discount (contra-revenue) so Dr payments + Dr discount = Cr revenue + svc + tax
-    disc = float(sales.get("voucher_discount_amount", 0) or 0)
+    disc = read_cents(sales, "voucher_discount_amount")
     if disc:
         coa_id = await gl_mapping.resolve("discount_expense")
-        lines.append({"coa_id": coa_id, "dr": disc, "cr": 0,
+        lines.append({"coa_id": coa_id, "dr": rp(disc), "cr": 0,
                       "memo": f"Voucher discount {sales.get('voucher_code') or ''}".strip()})
 
     # Credit: revenue buckets
@@ -59,22 +64,22 @@ async def post_for_daily_sales(sales: dict, *, user_id: str) -> dict:
     }
     for bucket in sales.get("revenue_buckets", []):
         bk = (bucket.get("bucket") or "other").lower()
-        amount = float(bucket.get("amount", 0) or 0)
+        amount = read_cents(bucket, "amount")
         if amount == 0:
             continue
         logical = bucket_to_logical.get(bk, "revenue_other")
         coa_id = await gl_mapping.resolve(logical)
-        lines.append({"coa_id": coa_id, "dr": 0, "cr": amount, "memo": f"Revenue {bk}"})
+        lines.append({"coa_id": coa_id, "dr": 0, "cr": rp(amount), "memo": f"Revenue {bk}"})
 
     # Credit: service charge liability
-    svc = float(sales.get("service_charge", 0) or 0)
+    svc = read_cents(sales, "service_charge")
     if svc:
         coa_id = await gl_mapping.resolve("service_charge_liability")
-        lines.append({"coa_id": coa_id, "dr": 0, "cr": svc, "memo": "Service charge"})
+        lines.append({"coa_id": coa_id, "dr": 0, "cr": rp(svc), "memo": "Service charge"})
 
     # Credit: sales tax. POS-02: restaurant F&B is subject to PB1/PBJT (regional tax) → its own liability
     # account, kept OUT of PPN Keluaran so the PPN settlement / e-Faktur only see real PPN.
-    tax = float(sales.get("tax_amount", 0) or 0)
+    tax = read_cents(sales, "tax_amount")
     if tax:
         if sales.get("tax_type") == "ppn":
             coa_id = await gl_mapping.resolve("output_vat")
@@ -82,7 +87,7 @@ async def post_for_daily_sales(sales: dict, *, user_id: str) -> dict:
         else:
             coa_id = await gl_mapping.resolve("pb1_payable")
             memo = "PB1/PBJT (pajak restoran)"
-        lines.append({"coa_id": coa_id, "dr": 0, "cr": tax, "memo": memo})
+        lines.append({"coa_id": coa_id, "dr": 0, "cr": rp(tax), "memo": memo})
 
     return await _post_journal(
         entry_date=sales["sales_date"],
@@ -99,7 +104,9 @@ async def post_for_daily_sales(sales: dict, *, user_id: str) -> dict:
 async def post_for_petty_cash(txn: dict, *, user_id: str) -> Optional[dict]:
     """Petty cash: purchase Dr expense/Cr PC · replenish Dr PC/Cr bank · adjustment ± vs adjustment_income."""
     petty_id = await gl_mapping.resolve("petty_cash", scope_outlet_id=txn["outlet_id"])
-    amount = float(txn["amount"])
+    amount = read_cents(txn, "amount", default=None)   # integer sen; baris ber-sen (Dr = Cr eksak)
+    if amount is None:
+        raise ValidationError("Nominal petty cash wajib diisi", field="amount")
     if txn["type"] in ("replenish", "adjustment"):
         other = (txn.get("source_coa_id") or await gl_mapping.resolve("bank_default")) if txn["type"] == "replenish" \
             else await gl_mapping.resolve("adjustment_income")
@@ -110,8 +117,10 @@ async def post_for_petty_cash(txn: dict, *, user_id: str) -> Optional[dict]:
             source_type="petty_cash",
             source_id=txn["id"],
             lines=[
-                {"coa_id": petty_id, "dr": amount if cash_in else 0, "cr": 0 if cash_in else amount, "memo": txn["type"]},
-                {"coa_id": other, "dr": 0 if cash_in else amount, "cr": amount if cash_in else 0, "memo": txn.get("description", "")},
+                {"coa_id": petty_id, "dr_sen": amount if cash_in else 0, "cr_sen": 0 if cash_in else amount,
+                 "memo": txn["type"]},
+                {"coa_id": other, "dr_sen": 0 if cash_in else amount, "cr_sen": amount if cash_in else 0,
+                 "memo": txn.get("description", "")},
             ],
             user_id=user_id,
             dim_outlet=txn["outlet_id"],
@@ -124,8 +133,8 @@ async def post_for_petty_cash(txn: dict, *, user_id: str) -> Optional[dict]:
         source_type="petty_cash",
         source_id=txn["id"],
         lines=[
-            {"coa_id": txn["gl_account_id"], "dr": amount, "cr": 0, "memo": txn["description"]},
-            {"coa_id": petty_id, "dr": 0, "cr": amount, "memo": "Petty cash out"},
+            {"coa_id": txn["gl_account_id"], "dr_sen": amount, "cr_sen": 0, "memo": txn["description"]},
+            {"coa_id": petty_id, "dr_sen": 0, "cr_sen": amount, "memo": "Petty cash out"},
         ],
         user_id=user_id,
         dim_outlet=txn["outlet_id"],
@@ -142,16 +151,16 @@ async def post_for_urgent_purchase(up: dict, *, user_id: str) -> Optional[dict]:
     lines = []
     for it in up.get("items", []):
         gl = it.get("gl_account_id")
-        amt = float(it.get("total", 0) or 0)
+        amt = read_cents(it, "total")   # integer sen per item; total = Σ item eksak (baris ber-sen)
         if amt == 0:
             continue
         if not gl:
             raise ValidationError(f"Item '{it.get('name', '')}' belum punya akun GL")
-        lines.append({"coa_id": gl, "dr": amt, "cr": 0, "memo": it.get("name", "")})
+        lines.append({"coa_id": gl, "dr_sen": amt, "cr_sen": 0, "memo": it.get("name", "")})
     if not lines:
         return None
-    total = sum(ln["dr"] for ln in lines)
-    lines.append({"coa_id": target, "dr": 0, "cr": total, "memo": "Urgent purchase pay"})
+    total = sum(ln["dr_sen"] for ln in lines)
+    lines.append({"coa_id": target, "dr_sen": 0, "cr_sen": total, "memo": "Urgent purchase pay"})
 
     return await _post_journal(
         entry_date=up["purchase_date"],

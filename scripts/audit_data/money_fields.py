@@ -718,7 +718,8 @@ def _index_keys(fs, coll, call, index, keys_idx=0):
 
 # ── Dataset AI (whitelist field per koleksi) ───────────────────────────────────────────────────────────────────────
 def ai_datasets() -> dict:
-    """→ {koleksi: {path_normal: [dataset_id, ...]}} untuk field bertipe num di services/ai/agent/datasets.py."""
+    """→ {koleksi: {path_normal: [dataset_id, ...]}} untuk field bertipe num/money di services/ai/agent/datasets.py
+    (F7b: field MONEY_SPEC bertipe "money" = dibaca dari `*_sen`)."""
     out = defaultdict(lambda: defaultdict(list))
     path = os.path.join(BACKEND, DATASETS_PY)
     if not os.path.exists(path):
@@ -737,7 +738,7 @@ def ai_datasets() -> dict:
                 for kw in v.keywords:
                     if kw.arg == "type":
                         ftype = _str(kw.value)
-                if fpath and ftype == "num":
+                if fpath and ftype in ("num", "money"):
                     out[coll][norm_path(fpath)].append(ds)
     return out
 

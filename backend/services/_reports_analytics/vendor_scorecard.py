@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 from core.db import get_db
+from core.money import cents_to_float, read_cents
 
 
 async def vendor_scorecard(
@@ -80,7 +81,7 @@ async def vendor_scorecard(
             "vendor_code": vendors_by_id.get(vid, {}).get("code", ""),
             "po_count": 0,
             "gr_count": 0,
-            "total_spend": 0.0,
+            "total_spend": 0,      # P3/F7a (ADR-0012): Σ integer sen
             "on_time_count": 0,
             "late_count": 0,
             "lead_times": [],
@@ -101,15 +102,15 @@ async def vendor_scorecard(
         # Track per-item unit cost from PO lines (price stability sample)
         for ln in po.get("lines", []):
             iid = ln.get("item_id")
-            uc = float(ln.get("unit_cost", 0) or 0)
+            uc = float(ln.get("unit_cost", 0) or 0)  # money-ok: harga per satuan (tarif ADR-0004), sampel stabilitas
             if iid and uc > 0:
                 bucket["item_costs"].setdefault(iid, []).append(uc)
 
         po_qty_received = 0.0
-        po_spend = 0.0
+        po_spend = 0      # sen
         on_time_for_po = None  # tri-state: True/False/None
         for gr in grs:
-            po_spend += float(gr.get("grand_total", 0) or 0)
+            po_spend += read_cents(gr, "grand_total")
             for gln in gr.get("lines", []):
                 po_qty_received += float(gln.get("qty_received", 0) or 0)
                 rj = float(gln.get("qty_rejected", 0) or 0)
@@ -149,10 +150,10 @@ async def vendor_scorecard(
                 "doc_no": po.get("doc_no"),
                 "order_date": po.get("order_date"),
                 "expected_delivery_date": po.get("expected_delivery_date"),
-                "grand_total": float(po.get("grand_total", 0) or 0),
+                "grand_total": cents_to_float(read_cents(po, "grand_total")),
                 "status": po.get("status"),
                 "gr_count": len(grs),
-                "received_total": po_spend,
+                "received_total": cents_to_float(po_spend),
                 "qty_ordered": po_qty_ordered,
                 "qty_received": po_qty_received,
                 "on_time": on_time_for_po,
@@ -205,8 +206,8 @@ async def vendor_scorecard(
             "vendor_code": b["vendor_code"],
             "po_count": b["po_count"],
             "gr_count": b["gr_count"],
-            "total_spend": round(b["total_spend"], 2),
-            "total_value": round(b["total_spend"], 2),  # alias for list UI (Total Value column)
+            "total_spend": cents_to_float(b["total_spend"]),
+            "total_value": cents_to_float(b["total_spend"]),  # alias for list UI (Total Value column)
             "on_time_pct": on_time_pct,
             "late_count": b["late_count"],
             "avg_lead_time_days": avg_lead,
@@ -238,7 +239,7 @@ async def vendor_scorecard(
         "filters": {"vendor_id": vendor_id, "date_from": date_from, "date_to": date_to, "top": top},
         "summary": {
             "vendor_count": len(out_rows),
-            "total_spend": round(sum(r["total_spend"] for r in out_rows), 2),
+            "total_spend": cents_to_float(sum(by_vendor[r["vendor_id"]]["total_spend"] for r in out_rows)),
             "avg_on_time_pct": round(
                 statistics.mean([r["on_time_pct"] for r in out_rows if r["on_time_pct"] is not None]), 2,
             ) if [r for r in out_rows if r["on_time_pct"] is not None] else None,

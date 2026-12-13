@@ -23,6 +23,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
 from core.db import get_db
+from core.money import HALF_UP, cents_to_float, read_cents, sum_cents, to_cents
 from core.exceptions import AuroraException, NotFoundError, ValidationError
 
 logger = logging.getLogger("aurora.ai_recon")
@@ -38,6 +39,9 @@ BUILTIN = [
 ]
 KIND_LABEL = {"payout": "Payout aplikasi delivery", "settlement": "Settlement QRIS/kartu", "cash_deposit": "Setoran tunai",
               "bank_fee": "Biaya bank", "interest": "Bunga bank", "interest_tax": "Pajak bunga", "other": "Lainnya"}
+
+
+_CASH_TOL_SEN = to_cents(1000)   # setoran tunai: nominal sama ±Rp1.000
 
 
 def _d(s: str) -> date:
@@ -77,13 +81,14 @@ async def _sales_series(kind: str, platform: Optional[str], start: date, end: da
         ids = {m["id"] for m in methods if m.get("type") in ("card", "qris", "ewallet", "edc")}
     else:
         ids = {m["id"] for m in methods if m.get("type") == "cash" and m.get("code") != "PETTY"}
-    out: dict[str, dict] = defaultdict(lambda: {"booked": 0.0, "payout": 0.0, "by_outlet": defaultdict(float), "validated": True})
+    # ADR-0012 (F7b): dijumlah dalam integer sen, dikembalikan rupiah 2 desimal tepat (cents_to_float)
+    sen: dict[str, dict] = defaultdict(lambda: {"booked": 0, "payout": 0, "by_outlet": defaultdict(int), "validated": True})
     async for ds in db.daily_sales.find({"sales_date": {"$gte": start.isoformat(), "$lte": end.isoformat()}, "deleted_at": None,
                                          "status": {"$in": ["validated", "submitted", "validating", "draft"]}},
                                         {"_id": 0, "sales_date": 1, "outlet_id": 1, "status": 1, "payment_breakdown": 1}):
-        amt = sum(float(p.get("amount") or 0) for p in ds.get("payment_breakdown") or [] if p.get("payment_method_id") in ids)
+        amt = sum_cents(read_cents(p, "amount") for p in ds.get("payment_breakdown") or [] if p.get("payment_method_id") in ids)
         if amt:
-            o = out[ds["sales_date"]]
+            o = sen[ds["sales_date"]]
             o["booked"] += amt
             o["by_outlet"][ds["outlet_id"]] += amt
             if ds.get("status") != "validated":
@@ -91,8 +96,12 @@ async def _sales_series(kind: str, platform: Optional[str], start: date, end: da
     if kind == "payout" and platform:
         async for t in db.sales_transactions.find({"business_date": {"$gte": start.isoformat(), "$lte": end.isoformat()},
                                                    "channel": platform, "void": False, "deleted_at": None, "payout": {"$ne": None}},
-                                                  {"_id": 0, "business_date": 1, "payout": 1}):
-            out[t["business_date"]]["payout"] += float(t.get("payout") or 0)
+                                                  {"_id": 0, "business_date": 1, "payout": 1, "payout_sen": 1}):
+            sen[t["business_date"]]["payout"] += read_cents(t, "payout")
+    out: dict[str, dict] = defaultdict(lambda: {"booked": 0.0, "payout": 0.0, "by_outlet": defaultdict(float), "validated": True})
+    for d, o in sen.items():
+        out[d] = {"booked": cents_to_float(o["booked"]), "payout": cents_to_float(o["payout"]), "validated": o["validated"],
+                  "by_outlet": defaultdict(float, {k: cents_to_float(v) for k, v in o["by_outlet"].items()})}
     return out
 
 
@@ -101,11 +110,14 @@ def _windows(series: dict, end: date, max_back: int, max_len: int):
         last = end - timedelta(days=back)
         for length in range(1, max_len + 1):
             days = [(last - timedelta(days=k)).isoformat() for k in range(length)]
-            yield back, days, sum(series[d]["booked"] for d in days if d in series), sum(series[d]["payout"] for d in days if d in series)
+            yield (back, days, cents_to_float(sum_cents(to_cents(series[d]["booked"]) for d in days if d in series)),
+                   cents_to_float(sum_cents(to_cents(series[d]["payout"]) for d in days if d in series)))
 
 
 async def _propose(row: dict, kind: str, platform: Optional[str], ctx: dict) -> Optional[dict]:
-    amt, rdate = float(row["amount"]), _d(row["date"])
+    # baris mutasi bank (rupiah, bank_recon_sessions.rows) → sen sekali; usulan jurnal = rupiah 2 desimal tepat
+    amt_sen, rdate = to_cents(row["amount"], rounding=HALF_UP), _d(row["date"])
+    amt = cents_to_float(amt_sen)
     bank = ctx["bank_coa"]
     gm = ctx["gl"]
     if kind == "bank_fee":
@@ -142,11 +154,12 @@ async def _propose(row: dict, kind: str, platform: Optional[str], ctx: dict) -> 
                     "lines": None}
         _, _, _, days, booked, conf, why = best
         booked = booked or amt
-        fee = round(booked - amt, 2)
+        booked_sen = to_cents(booked)
+        fee = cents_to_float(booked_sen - amt_sen)
         lines = [{"coa_id": bank, "dr": amt, "cr": 0, "memo": f"Payout {platform}"}]
         if fee > 0:
             lines.append({"coa_id": gm["platform_commission"], "dr": fee, "cr": 0, "memo": f"Komisi/promo {platform} {days[-1]}–{days[0]}"})
-        lines.append({"coa_id": gm["marketplace_receivable"], "dr": 0, "cr": round(booked, 2) if fee >= 0 else amt,
+        lines.append({"coa_id": gm["marketplace_receivable"], "dr": 0, "cr": cents_to_float(booked_sen) if fee >= 0 else amt,
                       "memo": f"Pelunasan piutang {platform} {days[-1]}–{days[0]}"})
         if fee < 0:
             return {"confidence": 0.4, "explanation": why + " — payout lebih besar dari piutang, perlu dicek", "lines": None,
@@ -163,11 +176,13 @@ async def _propose(row: dict, kind: str, platform: Optional[str], ctx: dict) -> 
             return {"explanation": "Tidak ada penjualan QRIS/kartu/e-wallet 1–4 hari sebelumnya yang cocok (settlement = 97–100% "
                                    "penjualan non-tunai). Cek metode pembayaran di Daily Sales.", "lines": None}
         _, _, _, days, booked = best
-        mdr = round(booked - amt, 2)
+        booked_sen = to_cents(booked)
+        mdr = cents_to_float(booked_sen - amt_sen)
         lines = [{"coa_id": bank, "dr": amt, "cr": 0, "memo": "Settlement QRIS/kartu"}]
         if mdr > 0:
             lines.append({"coa_id": gm["card_processing_fee"], "dr": mdr, "cr": 0, "memo": f"MDR {mdr / booked * 100:.2f}%"})
-        lines.append({"coa_id": gm["cards_receivable"], "dr": 0, "cr": round(booked, 2), "memo": f"Pelunasan non-tunai {days[-1]}–{days[0]}"})
+        lines.append({"coa_id": gm["cards_receivable"], "dr": 0, "cr": cents_to_float(booked_sen),
+                      "memo": f"Pelunasan non-tunai {days[-1]}–{days[0]}"})
         return {"confidence": 0.8 if len(days) == 1 else 0.65, "window": days,
                 "explanation": f"Settlement penjualan non-tunai {days[-1]} s/d {days[0]} {_rp(booked)} − MDR {_rp(mdr)}",
                 "lines": lines, "unvalidated": not all(series[d]["validated"] for d in days if d in series)}
@@ -175,7 +190,7 @@ async def _propose(row: dict, kind: str, platform: Optional[str], ctx: dict) -> 
     for back in range(0, 4):
         dd = (rdate - timedelta(days=back)).isoformat()
         for oid, booked in (series.get(dd) or {"by_outlet": {}})["by_outlet"].items():
-            if abs(booked - amt) <= 1000:
+            if abs(to_cents(booked) - amt_sen) <= _CASH_TOL_SEN:
                 return {"confidence": 0.85, "window": [dd], "outlet_id": oid,
                         "explanation": f"Setoran tunai penjualan {dd} toko {ctx['outlets'].get(oid, oid)} {_rp(booked)}",
                         "lines": [{"coa_id": bank, "dr": amt, "cr": 0, "memo": f"Setoran tunai {dd}", "dim_outlet": oid},
@@ -247,7 +262,7 @@ async def analyze(session_id: str, user: dict, *, use_ai: bool = True) -> dict:
             out.append({"row_id": row["id"], "status": "cocok", "date": row["date"], "description": row["description"],
                         "amount": row["amount"], "match": row.get("match_target_doc_no"), "confidence": row.get("match_confidence")})
             continue
-        kind, platform, rule = await _classify(row["description"], float(row["amount"]))
+        kind, platform, rule = await _classify(row["description"], cents_to_float(to_cents(row["amount"], rounding=HALF_UP)))
         prop = await _propose(row, kind, platform, ctx) if kind else None
         item = {"row_id": row["id"], "date": row["date"], "description": row["description"], "amount": row["amount"],
                 "kind": kind, "kind_label": KIND_LABEL.get(kind or "", None), "platform": platform,
@@ -269,7 +284,7 @@ async def analyze(session_id: str, user: dict, *, use_ai: bool = True) -> dict:
             code = (a.get("akun") or "").split(" ")[0]
             coa = ctx["coa_by_code"].get(code)
             if coa and a.get("jenis") in ("bank_fee", "interest", "interest_tax", "other") and float(a.get("yakin") or 0) >= 0.6:
-                amt = float(item["amount"])
+                amt = cents_to_float(to_cents(item["amount"], rounding=HALF_UP))
                 lines = ([{"coa_id": coa, "dr": -amt, "cr": 0, "memo": item["description"][:120]},
                           {"coa_id": ctx["bank_coa"], "dr": 0, "cr": -amt, "memo": "Rekonsiliasi bank (AI)"}] if amt < 0 else
                          [{"coa_id": ctx["bank_coa"], "dr": amt, "cr": 0, "memo": "Rekonsiliasi bank (AI)"},
@@ -284,6 +299,8 @@ async def analyze(session_id: str, user: dict, *, use_ai: bool = True) -> dict:
             ln["coa_label"] = labels.get(ln.get("coa_id"), ln.get("coa_id"))
     analysis = {"id": str(uuid.uuid4()), "session_id": session_id, "user_id": user["id"], "rows": out,
                 "created_at": datetime.now(timezone.utc).isoformat()}
+    # recon_analyses tetap rupiah (ADR-0012 §4, F7b): salinan baris mutasi bank (bank_recon_sessions.rows rupiah) +
+    # usulan jurnal rupiah 2 desimal tepat; dibaca ulang hanya lewat to_cents/_post_journal (sen) saat diterapkan.
     await db.recon_analyses.insert_one(analysis)
     analysis.pop("_id", None)
     total = len(out)
@@ -346,7 +363,8 @@ async def apply(session_id: str, user: dict, *, row_ids: list[str], analysis_id:
             je = await finance_service.post_manual_journal({
                 "entry_date": entry_date or r["date"], "description": f"Rekonsiliasi bank: {r.get('explanation') or r['description']}"[:200],
                 "lines": r["lines"], "outlet_id": r.get("outlet_id"),
-                "reference": {"source": "bank_recon", "receipt_no": rid, "total": abs(float(r["amount"])), "date": r["date"]}},
+                "reference": {"source": "bank_recon", "receipt_no": rid,
+                              "total": abs(cents_to_float(to_cents(r["amount"], rounding=HALF_UP))), "date": r["date"]}},
                 user=user)
             await set_manual_match(session_id, rid, "journal_entry", je["id"], user=user)
         except Exception as e:

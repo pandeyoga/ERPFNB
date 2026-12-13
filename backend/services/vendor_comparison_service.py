@@ -99,6 +99,7 @@ async def compare(
                 continue
             if iid not in item_ids:
                 continue
+            # money-ok: harga satuan (ADR-0004), bukan nominal
             unit_cost = float(ln.get("unit_cost", 0) or 0)
             if unit_cost <= 0:
                 continue
@@ -136,9 +137,13 @@ async def compare(
                 "vendor_id": vid,
                 "vendor_name": v.get("name", vid[:8]),
                 "vendor_code": v.get("code"),
+                # money-ok: harga satuan (ADR-0004), bukan nominal
                 "last_unit_cost": round(last["unit_cost"], 2),
+                # money-ok: harga satuan (ADR-0004), bukan nominal
                 "avg_unit_cost": round(avg_uc, 2),
+                # money-ok: harga satuan (ADR-0004), bukan nominal
                 "min_unit_cost": round(min_uc, 2),
+                # money-ok: harga satuan (ADR-0004), bukan nominal
                 "max_unit_cost": round(max_uc, 2),
                 "purchase_count": len(hist),
                 "last_purchase_date": last["date"],
@@ -238,6 +243,7 @@ async def vendor_scorecard(vendor_id: str, *, days: int = 180) -> dict:
     for g in grs:
         for ln in g.get("lines", []) or []:
             iid = ln.get("item_id")
+            # money-ok: harga satuan (ADR-0004), bukan nominal
             uc = float(ln.get("unit_cost", 0) or 0)
             if iid and uc > 0:
                 item_prices.setdefault(iid, []).append(uc)

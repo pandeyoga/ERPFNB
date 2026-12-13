@@ -14,6 +14,7 @@ from typing import Optional
 
 from core.db import get_db
 from core.exceptions import NotFoundError
+from core.money import HALF_UP, cents_to_float, prorate, read_cents, to_cents
 from services._exec_drilldown._common import _resolve_period, _period_to_range
 
 
@@ -44,34 +45,36 @@ async def outlet_drilldown(*, outlet_id: str, period: Optional[str] = None) -> d
     kdo_pending = await kdo_bdo_service.count_orders(kinds=["kdo"], outlet_ids=[outlet_id], status="draft")
     bdo_pending = await kdo_bdo_service.count_orders(kinds=["bdo"], outlet_ids=[outlet_id], status="draft")
     last_close = await db.daily_close_records.find_one({"outlet_id": outlet_id, "deleted_at": None}, sort=[("close_date", -1)])
-    daily_ops = {"today_sales_status": (today_sales_doc or {}).get("status"), "today_grand_total": float((today_sales_doc or {}).get("grand_total", 0) or 0), "petty_cash_balance": pc_balance, "petty_cash_pending": pc_pending, "opname_active": opname_active, "kdo_pending": kdo_pending, "bdo_pending": bdo_pending, "last_close_date": (last_close or {}).get("close_date")}
+    daily_ops = {"today_sales_status": (today_sales_doc or {}).get("status"), "today_grand_total": cents_to_float(read_cents(today_sales_doc or {}, "grand_total")), "petty_cash_balance": pc_balance, "petty_cash_pending": pc_pending, "opname_active": opname_active, "kdo_pending": kdo_pending, "bdo_pending": bdo_pending, "last_close_date": (last_close or {}).get("close_date")}
 
-    # P&L
-    revenue = trx = days_count = service_total = tax_total = cogs = pc_expense = up_expense = 0.0
+    # P&L — P3/F7a (ADR-0012): nominal dijumlah dalam integer sen, rupiah hanya di respons
+    rp = cents_to_float
+    trx = days_count = 0
+    service_total = tax_total = pc_expense = up_expense = 0
     async for ds in db.daily_sales.find({"outlet_id": outlet_id, "deleted_at": None, "status": "validated", "sales_date": {"$gte": period_start, "$lt": next_start}}):
-        revenue += float(ds.get("grand_total", 0) or 0)
         trx += int(ds.get("transaction_count", 0) or 0)
         days_count += 1
-        service_total += float(ds.get("service_charge", 0) or 0)
-        tax_total += float(ds.get("tax_amount", 0) or 0)
+        service_total += read_cents(ds, "service_charge")
+        tax_total += read_cents(ds, "tax_amount")
     async for pc in db.petty_cash_transactions.find({"outlet_id": outlet_id, "deleted_at": None, "txn_date": {"$gte": period_start, "$lt": next_start}, "status": {"$in": ["approved", "posted", "submitted"]}}):
         if pc.get("type") in ("purchase", "expense") or pc.get("type") is None:
-            pc_expense += float(pc.get("amount", 0) or 0)
+            pc_expense += read_cents(pc, "amount")
     async for up in db.urgent_purchases.find({"outlet_id": outlet_id, "deleted_at": None, "purchase_date": {"$gte": period_start, "$lt": next_start}, "status": {"$in": ["approved", "posted"]}}):
-        up_expense += float(up.get("total", 0) or 0)
-    opex = pc_expense + up_expense
+        up_expense += read_cents(up, "total")
     # FIN-17/RPT-08: outlet P&L = GL P&L (net revenue buckets, COGS = usage, not purchases)
     from services._finance.reports import profit_loss as _gl_pl
     gl = await _gl_pl(period=period_start[:7], compare_prev=False, outlet_id=outlet_id)
-    revenue, cogs, opex = gl["revenue"]["total"], gl["cogs"]["total"], gl["expense"]["total"]
+    revenue, cogs, opex = (to_cents(gl[k]["total"], rounding=HALF_UP) for k in ("revenue", "cogs", "expense"))
     gross_profit = revenue - cogs
     net = gross_profit - opex
-    pl = {"revenue": round(revenue, 2), "cogs": round(cogs, 2), "gross_profit": round(gross_profit, 2), "gp_pct": round((gross_profit / revenue * 100) if revenue else 0, 2), "opex": round(opex, 2), "petty_cash_expense": round(pc_expense, 2), "urgent_purchase_expense": round(up_expense, 2), "service": round(service_total, 2), "tax": round(tax_total, 2), "net": round(net, 2), "net_margin_pct": round((net / revenue * 100) if revenue else 0, 2), "transaction_count": int(trx), "days_active": int(days_count), "avg_daily_sales": round((revenue / days_count) if days_count else 0, 2)}
+    # money-ok: persentase (rasio dua nominal sen)
+    gp_pct, net_pct = (round((x / revenue * 100) if revenue else 0, 2) for x in (gross_profit, net))
+    pl = {"revenue": rp(revenue), "cogs": rp(cogs), "gross_profit": rp(gross_profit), "gp_pct": gp_pct, "opex": rp(opex), "petty_cash_expense": rp(pc_expense), "urgent_purchase_expense": rp(up_expense), "service": rp(service_total), "tax": rp(tax_total), "net": rp(net), "net_margin_pct": net_pct, "transaction_count": int(trx), "days_active": int(days_count), "avg_daily_sales": rp(prorate(revenue, 1, days_count)) if days_count else 0.0}
 
     # Inventory
     from services import inventory_service
     val = await inventory_service.valuation(outlet_id=outlet_id)
-    inv_value = float(val.get("total_value", 0) or 0)
+    inv_value = to_cents(val.get("total_value", 0) or 0, rounding=HALF_UP)     # F7a: rupiah valuasi → sen
     inv_count = int(val.get("item_count", 0) or 0)
     low_stock = 0
     try:
@@ -86,20 +89,21 @@ async def outlet_drilldown(*, outlet_id: str, period: Optional[str] = None) -> d
     # (yang ditulis modul SC: `distributable`) → selalu 0.
     from services import hr_service
     from services._hr.incentive import outlet_period_totals
-    incentive_total = (await outlet_period_totals(period=period, outlet_ids=[outlet_id])).get(outlet_id, 0.0)
+    incentive_total = to_cents((await outlet_period_totals(period=period, outlet_ids=[outlet_id])).get(outlet_id, 0),
+                               rounding=HALF_UP)
     sc_rows, _ = await hr_service.list_service_charge(period=period, outlet_id=outlet_id, per_page=1)
     service_period = sc_rows[0] if sc_rows else None
-    staff = {"employee_count": employee_count, "incentive_period_total": round(incentive_total, 2), "service_charge_distributed": round(float((service_period or {}).get("distributable", 0) or 0), 2), "service_charge_status": (service_period or {}).get("status", "not_calculated")}
+    staff = {"employee_count": employee_count, "incentive_period_total": rp(incentive_total), "service_charge_distributed": rp(read_cents(service_period or {}, "distributable")), "service_charge_status": (service_period or {}).get("status", "not_calculated")}
 
     # Sales trend (30d)
     today = today_local()  # L-37: hari bisnis WIB, bukan tanggal UTC
     start_30 = today - timedelta(days=29)
     dates = [(start_30 + timedelta(days=i)).isoformat() for i in range(30)]
-    series_map: dict[str, float] = {}
+    series_map: dict[str, int] = {}      # sen per tanggal
     async for ds in db.daily_sales.find({"outlet_id": outlet_id, "deleted_at": None, "status": "validated", "sales_date": {"$gte": start_30.isoformat(), "$lte": today.isoformat()}}):
         d = ds.get("sales_date")
         if d:
-            series_map[d] = series_map.get(d, 0.0) + float(ds.get("grand_total", 0) or 0)
-    trend_series = [{"date": d, "total": round(series_map.get(d, 0.0), 2)} for d in dates]
+            series_map[d] = series_map.get(d, 0) + read_cents(ds, "grand_total")
+    trend_series = [{"date": d, "total": rp(series_map.get(d, 0))} for d in dates]
 
-    return {"header": header, "period": period, "daily_ops": daily_ops, "pl": pl, "inventory": {"valuation": round(inv_value, 2), "item_count": inv_count, "low_stock_count": low_stock}, "staff": staff, "trend": trend_series}
+    return {"header": header, "period": period, "daily_ops": daily_ops, "pl": pl, "inventory": {"valuation": rp(inv_value), "item_count": inv_count, "low_stock_count": low_stock}, "staff": staff, "trend": trend_series}
