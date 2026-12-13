@@ -501,6 +501,27 @@ Langkah sama dengan §4h (backup BSON, `migrate --check`, boot gagal-tertutup, `
 5. **Vendor non-PKP** — Master › Vendors › Status PKP. PO dari penawaran RFQ vendor Non-PKP dibuat tanpa PPN; kosong =
    belum diketahui (PPN tetap seperti dulu). Isi status vendor yang memang non-PKP.
 
+## 4n. Update P3 — uang integer sen F7: laporan, AI, ekspor & digest (Desember 2026)
+
+Langkah sama dengan §4h (backup BSON, `migrate --check`, boot gagal-tertutup, `MONEY_SEN_REPAIR=1` setelah rollback).
+Setelah fase ini gerbang G16 (aritmetika float pada uang) = 0 di seluruh backend.
+
+1. **Migrasi saat start** (sekali): `money_sen.cash_balance_snapshots` (riwayat saldo rekening kas: `balance`, `delta`)
+   dan `money_sen.forecast_guard_logs` (`amount`, `mtd_amount`, `projected`). Koleksi turunan lain tetap rupiah
+   (alasannya dicatat di `services/_money/spec.py`). API tetap rupiah.
+2. **Laporan keuangan dihitung dalam sen** — angka TB, P&L, neraca, arus kas, posisi kas, aging AR/AP, drill-down
+   eksekutif dan Excel keuangan sama dengan sebelumnya; `is_balanced` TB/neraca kini eksak (tanpa toleransi float).
+3. **Pembulatan ½ sen kini HALF_UP** (+1 sen dibanding float lama): estimasi Purchase Request (Σ qty × harga) dan tier
+   persetujuannya, antrean persetujuan, KDO/BDO, workboard pengadaan, diskon voucher persen, input revaluasi aset,
+   parser mutasi bank, nominal forecast guard, input poin loyalty kasir (batas `LOYALTY_CASHIER_MAX_AMOUNT` dibanding
+   dalam sen; nominal < ½ sen ditolak). Median/rata-rata di Asisten AI memakai HALF_EVEN.
+4. **Validasi lebih ketat** (dulu lolos diam-diam atau 500): impor anggaran menolak `nan`/`inf`; kas kecil tanpa nominal
+   ditolak; baris mutasi bank ber-NaN dilewati; teks bukan angka di forecast guard / rekonsiliasi statement vendor → 400;
+   OCR struk tanpa total terbaca → "gagal"; usulan jurnal AI memberi peringatan tidak seimbang mulai selisih 1 sen.
+5. **Asisten AI** — filter nominal dataset memakai field `_sen` (lebih dari 2 desimal pada `=`/`in` tidak cocok apa pun).
+   **Impor Data Management** ke koleksi sen menghitung ulang `*_sen` dari kolom rupiah (kolom `_sen` di berkas diabaikan;
+   nominal tak terbaca → 422 sebelum data diubah). **Batal GR** ditolak bila sudah dibayar/dipotong ≥ 1 sen.
+
 ## 5. Backup
 
 `install.sh` memasang backup harian `fnb-erp-backup` (cron 02:30, log `/var/log/fnb-erp-backup.log`) ke

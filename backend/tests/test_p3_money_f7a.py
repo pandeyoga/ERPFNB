@@ -508,3 +508,36 @@ def test_f7a_budget_amounts_parsed_and_summed_in_sen(db):
     r, amounts = run(go())
     assert r["imported"] == 2 and len(r["errors"]) == 1 and "nan" in r["errors"][0]
     assert amounts == [1000.56, 0.1]
+
+
+def test_f7_cashier_loyalty_amount_and_cap_in_sen(monkeypatch):
+    """Kasir loyalty: nominal masuk → sen (HALF_UP); batas `LOYALTY_CASHIER_MAX_AMOUNT` dibandingkan dalam sen. Nominal
+    di bawah ½ sen = 0 → ditolak (dulu 0,004 lolos & mencatat transaksi 0 poin); ½ sen di atas batas → ditolak."""
+    from tests.inprocess_api import client, fresh_db, make_user
+
+    mdb = fresh_db(monkeypatch, "p3_f7_cashier")
+    monkeypatch.delenv("IDEMPOTENCY_REQUIRED", raising=False)
+    from routers import outlet as outlet_router
+    assert outlet_router._CASHIER_MAX_AMOUNT_SEN == 5_000_000_000          # default Rp 50 jt dalam sen
+
+    async def go():
+        await mdb.outlets.insert_one({"id": "o-1", "code": "CFS", "name": "Toko Satu", "brand_id": "b-1",
+                                      "active": True, "deleted_at": None})
+        kasir = await make_user(mdb, ["loyalty.transaction.create"], outlet_ids=["o-1"])
+        url = "/api/outlet/loyalty/cashier/add-points"
+        base = {"phone": "0812 3456 7890", "outlet_id": "o-1", "consent_membership": True}
+        out = {}
+        async with client() as c:
+            out["tiny"] = await c.post(url, headers=kasir, json={**base, "amount_idr": 0.004, "order_ref": "S-1"})
+            out["over"] = await c.post(url, headers=kasir, json={**base, "amount_idr": 50_000_000.005,
+                                                                 "order_ref": "S-2"})
+            out["cap"] = await c.post(url, headers=kasir, json={**base, "amount_idr": 50_000_000,
+                                                                "order_ref": "S-3"})
+        out["tx"] = await mdb.loyalty_transactions.count_documents({})
+        return out
+
+    out = run(go())
+    assert out["tiny"].status_code == 400 and "harus > 0" in out["tiny"].text
+    assert out["over"].status_code == 400 and "melebihi batas" in out["over"].text
+    assert out["cap"].status_code == 200, out["cap"].text
+    assert out["tx"] == 1

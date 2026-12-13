@@ -147,7 +147,8 @@ async def list_ppn_invoices(period: str) -> list[dict]:
     """Invoice AR terbit (bukan draft/batal) ber-PPN pada masa pajak — dipakai e-Faktur (cek dokumen faktur hilang)."""
     q = {"deleted_at": None, "period": period, "status": {"$nin": list(ArStatus.NOT_IN_SUBLEDGER)},
          "tax_amount_sen": {"$gt": 0}}
-    proj = {"_id": 0, "id": 1, "invoice_no": 1, "invoice_date": 1, "tax_amount": 1, "status": 1, "ppn_terms": 1}
+    proj = {"_id": 0, "id": 1, "invoice_no": 1, "invoice_date": 1, "tax_amount": 1, "tax_amount_sen": 1, "status": 1,
+            "ppn_terms": 1}
     return await get_db().ar_invoices.find(q, proj).to_list(5000)
 
 

@@ -1,6 +1,6 @@
 # Rencana implementasi: uang integer sen (ADR-0012)
 
-- Status: disetujui sebagai rencana (TAHAP 0 selesai: fondasi + inventaris + ADR) · Tanggal: 2026-12-13
+- Status: F1–F7 selesai (G16/G17/G18 = 0 di seluruh backend); F8 menunggu keputusan pemilik · Tanggal: 2026-12-13
 - Temuan: L-38 (E-61, B-11, R1-14, R6-06), P2-8, KP-14 · Dasar commit inventaris: `1fe063f`
 - Keputusan: [ADR-0012](../adr/0012-uang-integer-sen.md) · Buku migrasi: [ADR-0014](../adr/0014-stempel-waktu-kanonik-dan-buku-migrasi.md)
 - Sumber angka: `python3 scripts/audit_data/money_fields.py` (Markdown) / `--format json` / `--phase F2` / `--g16`.
@@ -167,6 +167,9 @@ Catatan khusus per fase:
   (teks tepat 2 desimal di `core/export_safe.py`); turunan (snapshot, digest) ditulis dari sen. `smart_import/records.py`
   & penulis generik (`routers/master.py`, `routers/data_management.py`, `excel_import_service`) dipastikan tidak bisa
   menulis koleksi sen tanpa `dual` (koleksi uang sudah `LEGAL_HOLD` → impor ditolak; sisanya lewat G17).
+  *Status P3/F7: selesai* (F7a laporan GL/keuangan, F7b AI/ekspor/digest; tes `test_p3_money_f7a.py`/`_f7b.py`).
+  Masuk `MONEY_SPEC`: `cash_balance_snapshots`, `forecast_guard_logs`; turunan lain tetap rupiah (alasan di spec.py).
+  Harga satuan/tarif, persen, estimasi & kalkulator pajak ditandai `# money-ok: alasan` (bukan nominal ledger).
 - **F8**: hanya bila pemilik memutuskan: respons API membaca `_sen` langsung, cermin berhenti ditulis, validator `error`.
 
 Kriteria selesai tiap fase: koleksi fase 0 situs G16/G17/G18 baru; `money_fields.py --phase Fn` menunjukkan semua penulis
