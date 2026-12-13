@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from core.db import get_db
+from core.db import get_db, serialize
 from services._period._common import logger
 
 
@@ -157,7 +157,6 @@ async def generate_tax_settlement_je(period: str, *, user: dict) -> Optional[dic
     """Settlement PPN periode (dipanggil saat close/kunci). Idempoten bila settlement yang ada masih sesuai mutasi PPN;
     basi (mis. posting setelah periode dibuka ulang) → dibalik + versi baru (L-44)."""
     from core.audit import log as audit_log
-    from core.db import serialize
     from core.tx import run_in_transaction
     from services._journal._common import _post_journal
     db = get_db()
@@ -221,6 +220,13 @@ async def generate_tax_settlement_je(period: str, *, user: dict) -> Optional[dic
         logger.info(f"Tax settlement JE {je.get('doc_no')} created for {period}: "
                     f"Out=Rp{ppn_out:.0f} In=Rp{ppn_in:.0f} Payable=Rp{ppn_payable:.0f}")
     return je
+
+
+async def get_tax_settlement(period: str) -> Optional[dict]:
+    """JE settlement PPN yang berlaku untuk periode (dicari layar tutup periode lewat `reference_key`), atau None —
+    GET /api/finance/periods/{p}/tax-settlement (G8: dulu query di router)."""
+    je = await get_db().journal_entries.find_one({"reference_key": _reference_key(period), "deleted_at": None})
+    return serialize(je) if je else None
 
 
 async def preview_tax_settlement(period: str) -> dict:

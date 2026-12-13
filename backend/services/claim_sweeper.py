@@ -208,6 +208,9 @@ SPECS: tuple[Spec, ...] = (
          _journal_or_release("cash_voucher", release_ok=_no_reimbursement), link="/finance/cash-bank"),
     Spec("fund_transfers", "posting", "Pemindahan dana", _journal_or_release("fund_transfer"),
          link="/finance/cash-bank"),
+    # P3 / L-42 (A1-15): pengajuan JE manual — jurnal (source manual, source_id = id pengajuan) = efek satu-satunya
+    Spec("manual_journal_requests", "posting", "Pengajuan jurnal manual", _journal_or_release("manual"),
+         link="/finance/journals"),
     # hanya alarm: efek tidak bisa dibuktikan aman dari luar modulnya
     Spec("credit_notes", "voiding", "Credit/debit note (void)", link="/finance/ap"),
     Spec("cash_vouchers", "voiding", "Cash voucher (void)", link="/finance/cash-bank"),

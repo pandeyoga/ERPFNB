@@ -10,7 +10,8 @@ because they write to LEGACY/WRONG collections (ap_invoices, journal_lines,
 cms_pages, ...) and would corrupt the canonical financial core.
 
 Run: python3 -m seed.seed_finish_extras
-Idempotent: each function clears its own collection then reseeds.
+Idempotent: reservations are cleared then reseeded; fixed assets are created once through
+fixed_asset_service.create_asset (acquisition journal included) and skipped when demo assets exist.
 """
 import asyncio
 import sys

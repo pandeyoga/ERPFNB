@@ -15,6 +15,10 @@ P0-4 (audit data 2026-12-12; L-01 / E-02 / A1-04 / R4-17): register aset = buku 
   dan status/akumulasi/nilai buku TIDAK berubah (dulu galat ditelan lalu register tetap berubah).
 - Satu entri penyusutan per (aset, periode): diperiksa di dalam klaim + index unik `dep_asset_period_unique` (core/db).
 - `SOURCE_DEP` = kontrak nama sumber jurnal; checklist tutup buku memakai `depreciation_status()` (satu angka, satu fungsi).
+
+P3 (L-01 sisa / E-02): aset bisa dibuat BERSAMA jurnal perolehan (`acquisition_credit_id` = akun lawan: bank/hutang/saldo
+awal) dalam satu transaksi — seed demo dulu menyisipkan aset langsung ke koleksi sehingga register ≠ GL. Kode aset
+dari seri nomor atomik per kategori (G12: dulu `count + 1` → dua aset bersamaan berkode sama).
 """
 from __future__ import annotations
 
@@ -37,6 +41,7 @@ logger = logging.getLogger("aurora.fixed_asset")
 SOURCE_DEP = "fixed_asset_dep"                     # source_type JE penyusutan (dibaca juga oleh laporan/checklist)
 SOURCE_DISPOSAL = "fixed_asset_disposal"
 SOURCE_REVALUATION = "fixed_asset_revaluation"
+SOURCE_ACQUISITION = "fixed_asset_acquisition"
 DEPRECIABLE = ("active", "revalued")               # status yang boleh disusutkan
 DISPOSABLE = ("active", "revalued", "fully_depreciated")
 _IN_PROGRESS = ("depreciating", "disposing", "revaluing")   # status antara selama klaim
@@ -117,10 +122,22 @@ def _require_je(je: Optional[dict], what: str) -> dict:
 # ────────────────────────────────────────────────
 
 async def next_asset_code(category: str) -> str:
+    """`<KATEGORI>-0001` dari seri nomor `FA-<KATEGORI>` (atomik, `utils.number_series`). Seri dibuat sekali dengan nilai
+    awal = jumlah aset kategori itu, jadi penomoran data lama berlanjut."""
+    import uuid
+    from utils.number_series import next_doc_no
     db = get_db()
     prefix = category.upper()[:4]
-    count = await db.fixed_assets.count_documents({"category": category})
-    return f"{prefix}-{str(count + 1).zfill(4)}"
+    series = f"FA-{prefix}"
+    if not await db.number_series.find_one({"code": series}, {"_id": 1}):
+        start = await db.fixed_assets.count_documents({"category": category})
+        try:
+            await db.number_series.update_one({"code": series}, {"$setOnInsert": {
+                "id": str(uuid.uuid4()), "code": series, "prefix": prefix, "format": prefix + "-{0000}", "padding": 4,
+                "reset": "never", "current_value": start, "deleted_at": None}}, upsert=True)
+        except DuplicateKeyError:
+            pass  # proses lain membuat seri yang sama bersamaan
+    return await next_doc_no(series)
 
 
 # ────────────────────────────────────────────────
@@ -132,7 +149,10 @@ async def create_asset(payload: dict, *, user_id: str) -> dict:
     require_fields(payload, "name", "purchase_date", "purchase_cost")
     db = get_db()
     category = payload.get("category", "OTHER")
-    code = payload.get("asset_code") or await next_asset_code(category)
+    code = payload.get("asset_code")
+    if code and await db.fixed_assets.find_one({"asset_code": code, "deleted_at": None}, {"_id": 1}):
+        raise ConflictError(f"Kode aset {code} sudah dipakai", code="ASSET_CODE_EXISTS")
+    code = code or await next_asset_code(category)
 
     # P0-4/L-01: akun dari pilihan pengguna → akun kategori di COA → gl_mapping (kosong → 409, aset tidak dibuat)
     coa_asset = (await _check_account(payload["coa_asset_id"], "coa_asset_id") if payload.get("coa_asset_id")
@@ -148,6 +168,15 @@ async def create_asset(payload: dict, *, user_id: str) -> dict:
         raise ValidationError("Harga perolehan tidak valid", field="purchase_cost")
     if purchase_cost <= 0:
         raise ValidationError("Harga perolehan harus > 0", field="purchase_cost")
+    credit_acc = None
+    if payload.get("acquisition_credit_id"):
+        credit_acc = await _check_account(payload["acquisition_credit_id"], "acquisition_credit_id")
+        if credit_acc == coa_asset:
+            raise ValidationError("Akun lawan perolehan tidak boleh sama dengan akun aset", field="acquisition_credit_id")
+        from services._journal._common import normalize_entry_date
+        from services._period import assert_period_unlocked
+        acq_date = normalize_entry_date(payload["purchase_date"])
+        await assert_period_unlocked(acq_date[:7], action="perolehan aset")
     doc = make_asset_doc(
         asset_code=code,
         name=payload["name"],
@@ -168,7 +197,43 @@ async def create_asset(payload: dict, *, user_id: str) -> dict:
         notes=payload.get("notes"),
         created_by=user_id,
     )
-    await db.fixed_assets.insert_one(doc)
+    if not credit_acc:
+        await db.fixed_assets.insert_one(doc)
+        return serialize(doc)
+    return await _insert_with_acquisition(doc, credit_acc, acq_date, user_id=user_id)
+
+
+async def _insert_with_acquisition(doc: dict, credit_acc: str, acq_date: str, *, user_id: str) -> dict:
+    """Aset + JE perolehan (Dr akun aset / Cr akun lawan, sumber `fixed_asset_acquisition:<id aset>`) — satu transaksi;
+    tanpa replica set: aset dihapus lagi bila jurnal gagal (kompensasi hanya di luar transaksi)."""
+    from core.tx import run_in_transaction, tx_active
+    from services import journal_service
+    db = get_db()
+    out: dict = {}
+
+    async def _write() -> None:
+        doc.pop("_id", None)
+        out.clear()
+        await db.fixed_assets.insert_one(doc)
+        out["inserted"] = True
+        je = _require_je(await journal_service._post_journal(
+            entry_date=acq_date, description=f"Perolehan aset {doc['name']} [{doc['asset_code']}]",
+            source_type=SOURCE_ACQUISITION, source_id=doc["id"], user_id=user_id, dim_outlet=doc.get("outlet_id"),
+            lines=[{"coa_id": doc["coa_asset_id"], "dr": doc["purchase_cost"], "cr": 0.0,
+                    "memo": f"Perolehan {doc['asset_code']}"},
+                   {"coa_id": credit_acc, "dr": 0.0, "cr": doc["purchase_cost"], "memo": f"Perolehan {doc['asset_code']}"}],
+        ), "perolehan aset")
+        await db.fixed_assets.update_one({"id": doc["id"]}, {"$set": {
+            "acquisition_je_id": je["id"], "acquisition_credit_id": credit_acc}})
+        out["je"] = je
+
+    try:
+        await run_in_transaction(_write)
+    except BaseException:
+        if out.get("inserted") and not tx_active():
+            await db.fixed_assets.delete_one({"id": doc["id"]})
+        raise
+    doc.update({"acquisition_je_id": out["je"]["id"], "acquisition_credit_id": credit_acc})
     return serialize(doc)
 
 

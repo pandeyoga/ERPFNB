@@ -420,6 +420,118 @@ class ManualJournalIn(BodyIn):
     learn: Optional[JournalLearnIn] = None
     auto_reverse: Optional[bool] = Field(None, strict=True)
     allow_duplicate_evidence: Optional[bool] = Field(None, strict=True)
+    # P3 / L-42 (A1-15): true = ajukan (diposting pengguna lain); tanpa izin finance.sod.override posting langsung → 403
+    submit: Optional[bool] = Field(None, strict=True)
+
+
+class ReasonIn(BodyIn):
+    """Body aksi berasalan: pembalikan JE, tutup/kunci/buka periode, tolak pengajuan jurnal. Wajib-tidaknya alasan
+    dicek service (buka kunci periode & tolak pengajuan wajib)."""
+    reason: Optional[Text] = None
+
+
+class RecurringJournalIn(BodyIn):
+    """POST/PATCH /api/finance/recurring-journals — template jurnal berulang (aturan baris = JE manual, dicek service).
+    PATCH: kirim hanya field yang diubah; `null` mengosongkan (end_date/max_runs/outlet_id) — karena itu `to_payload`
+    tetap meneruskan null yang dikirim eksplisit."""
+    name: Optional[Short] = None
+    description: Optional[Text] = None
+    lines: Optional[list[JournalLineIn]] = Field(None, min_length=2, max_length=200)
+    frequency: _choice("monthly", "quarterly", "yearly") = None     # recurring_journal_service.FREQUENCIES
+    day: Optional[Annotated[int, Field(strict=True, ge=0, le=28)]] = None
+    start_date: OptDate = None
+    end_date: OptDate = None
+    max_runs: Optional[Annotated[int, Field(strict=True, ge=0, le=1200)]] = None
+    outlet_id: Optional[Id] = None
+    auto_reverse: Optional[bool] = Field(None, strict=True)
+
+    def to_payload(self) -> dict:
+        return self.model_dump(exclude_unset=True)
+
+
+# ───────────────────────────── Aset tetap ─────────────────────────────
+
+_ASSET_CATEGORIES = ("LAND", "BLDG", "VEH", "MACH", "FURN", "IT", "INTANG", "OTHER")   # models.fixed_asset.ASSET_CATEGORIES
+_PERIOD_RX = r"^\d{4}-(0[1-9]|1[0-2])$"
+
+
+class AssetCreateIn(BodyIn):
+    """POST /api/assets (FixedAssetList). `acquisition_credit_id` = akun lawan jurnal perolehan (bank/hutang/saldo awal);
+    diisi → aset dan JE perolehan (Dr akun aset / Cr akun lawan) dibuat dalam satu transaksi."""
+    name: Annotated[str, StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=200)]
+    category: _choice(*_ASSET_CATEGORIES) = None
+    asset_code: Optional[Code] = None
+    purchase_date: IsoDate
+    purchase_cost: PosMoney
+    salvage_value: Optional[Money] = None
+    useful_life_years: Optional[Annotated[int, Field(strict=True, ge=0, le=100)]] = None
+    dep_method: _choice("straight_line", "declining_balance", "sum_of_years_digits") = None   # DEP_METHODS
+    outlet_id: Optional[Id] = None
+    location: Optional[Short] = None
+    vendor_id: Optional[Id] = None
+    invoice_no: Optional[Code] = None
+    purchase_payment_id: Optional[Id] = None
+    coa_asset_id: Optional[Id] = None
+    coa_accum_dep_id: Optional[Id] = None
+    coa_dep_exp_id: Optional[Id] = None
+    acquisition_credit_id: Optional[Id] = None
+    notes: Optional[Text] = None
+
+    @model_validator(mode="after")
+    def _salvage_lt_cost(self):
+        if self.salvage_value and self.salvage_value >= self.purchase_cost:
+            raise PydanticCustomError("salvage_ge_cost", "Nilai residu harus lebih kecil dari harga perolehan")
+        return self
+
+
+class AssetUpdateIn(BodyIn):
+    """PUT /api/assets/{id} — metadata saja (nilai/akun berubah lewat penyusutan/revaluasi/pelepasan)."""
+    name: Optional[Annotated[str, StringConstraints(strict=True, strip_whitespace=True, min_length=1,
+                                                    max_length=200)]] = None
+    location: Optional[Short] = None
+    outlet_id: Optional[Id] = None
+    notes: Optional[Text] = None
+    vendor_id: Optional[Id] = None
+    invoice_no: Optional[Code] = None
+
+
+class DepreciationPostIn(BodyIn):
+    """POST /api/assets/depreciation/post & /api/assets/{id}/depreciation/post."""
+    period: Annotated[str, StringConstraints(strict=True, strip_whitespace=True, pattern=_PERIOD_RX)]
+
+
+class AssetDisposeIn(BodyIn):
+    """POST /api/assets/{id}/dispose — `disposal_amount` = nama lama `disposal_proceeds`."""
+    disposal_date: OptDate = None
+    disposal_proceeds: Optional[Money] = None
+    disposal_amount: Optional[Money] = None
+    bank_account_id: Optional[Id] = None
+    notes: Optional[Text] = None
+
+
+class AssetRevalueIn(BodyIn):
+    """POST /api/assets/{id}/revalue — `new_cost` = nama lama `new_fair_value`; > 0 dicek service."""
+    revaluation_date: OptDate = None
+    new_fair_value: Optional[Money] = None
+    new_cost: Optional[Money] = None
+    notes: Optional[Text] = None
+
+
+# ───────────────────────────── Pemetaan akun (GL mapping) ─────────────────────────────
+
+MappingKey = Annotated[str, StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=80)]
+
+
+class GlMappingSaveIn(BodyIn):
+    """PUT /api/finance/gl-mapping. `mapping` = setelan kunci → akun: satu-satunya field bebas-kunci, dibatasi (kunci
+    teks ≤ 80, nilai id akun atau null = kosongkan, ≤ 300 entri); kunci dikenal & jenis akun dicek
+    `gl_mapping_admin.save_mapping`."""
+    mapping: dict[MappingKey, Optional[Id]] = Field(min_length=1, max_length=300)
+
+
+class GlMappingAutofillIn(BodyIn):
+    """POST /api/finance/gl-mapping/autofill — `apply: false` = pratinjau."""
+    apply: Optional[bool] = Field(None, strict=True)
 
 
 # ───────────────────────────── Kas & bank, kas kecil, pembelian mendesak ─────────────────────────────

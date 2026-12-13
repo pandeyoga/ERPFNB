@@ -25,9 +25,14 @@ import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 
 import { fetchAll } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { useScope } from "@/contexts/ScopeContext";
+import { hasSodOverride } from "./cashBankShared";
 export default function ManualJournalForm() {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  // SoD (P3 / L-42): pembuat tidak memposting jurnalnya sendiri — tanpa izin override jurnal DIAJUKAN, diposting pengguna lain
+  const postNow = hasSodOverride(user);
   // Konteks TopNav hanya mengisi nilai awal dimensi baris (DESIGN_SYSTEM §10.7, form tipe D).
   const { scope } = useScope();
   const blankLine = () => ({
@@ -166,9 +171,15 @@ export default function ManualJournalForm() {
           dim_outlet: l.dim_outlet || null,
           dim_brand: l.dim_brand || null,
         })).filter(l => l.dr > 0 || l.cr > 0),
+        ...(postNow ? {} : { submit: true }),
       };
       const res = await api.post("/finance/journals/manual", payload);
       const je = unwrap(res);
+      if (je.submitted) {
+        toast.success("Jurnal diajukan — menunggu diposting pengguna lain yang berwenang");
+        navigate("/finance/journals");
+        return;
+      }
       toast.success(je.reversal_doc_no ? `JE ${je.doc_no} dibuat · pembalik ${je.reversal_doc_no} tgl 1 bulan berikut` : `JE ${je.doc_no} dibuat`);
       navigate(`/finance/journals/${je.id}`);
     } catch (e) {
@@ -215,7 +226,9 @@ export default function ManualJournalForm() {
                 Batal
               </Button>
               <Button onClick={save} disabled={saving || periodLocked || !totals.balanced || (needsReason && !confirmReason.trim())} data-testid="mje-save">
-                <Save className="h-4 w-4" /> {saving ? "Memposting…" : (hasSevereGuard ? "Posting (dengan alasan)" : "Posting jurnal")}
+                <Save className="h-4 w-4" /> {saving ? "Menyimpan…" : (postNow
+                  ? (hasSevereGuard ? "Posting (dengan alasan)" : "Posting jurnal")
+                  : (hasSevereGuard ? "Ajukan (dengan alasan)" : "Ajukan jurnal"))}
               </Button>
             </>
           }

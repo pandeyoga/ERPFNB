@@ -136,6 +136,7 @@ FASE = {
     # F1
     "journal_entries": "F1", "recurring_journals": "F1", "accounting_periods": "F1", "budgets": "F1",
     "fixed_assets": "F1", "depreciation_entries": "F1", "asset_events": "F1", "chart_of_accounts": "F1",
+    "manual_journal_requests": "F1",
     # F2
     "ap_ledgers": "F2", "payment_requests": "F2", "payment_runs": "F2", "payment_run_templates": "F2",
     "ar_customers": "F2", "ar_invoices": "F2", "ar_receipts": "F2", "credit_notes": "F2",

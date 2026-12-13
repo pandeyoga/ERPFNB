@@ -556,6 +556,9 @@ async def ensure_indexes() -> None:
     await _unique_or_warn(db.bank_recon_row_claims, [("bank_account_id", 1), ("row_key", 1)],
                           "recon_row_claim_unique")
     await db.bank_recon_row_claims.create_index([("session_id", 1)])
+    # P3 / L-42 (A1-15): satu pengajuan JE manual → paling banyak satu jurnal
+    await _unique_or_warn(db.manual_journal_requests, [("journal_entry_id", 1)], "mjr_journal_unique",
+                          {"journal_entry_id": {"$type": "string"}})
     # P0-4 (R4-17/E-02): satu penyusutan per aset per periode — penyusutan bersamaan/ulang tidak dobel di register
     await _unique_or_warn(db.depreciation_entries, [("asset_id", 1), ("period", 1)], "dep_asset_period_unique",
                           {"asset_id": {"$type": "string"}, "period": {"$type": "string"}})

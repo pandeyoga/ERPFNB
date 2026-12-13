@@ -1,13 +1,12 @@
 """/api/finance router — JE, manual journal, reversal, TB, P&L, BS, Cashflow, AP aging, validation queue, periods."""
 from typing import Optional
-from fastapi import APIRouter, Body, Depends, Query
+from fastapi import APIRouter, Depends, Query
 
-from core.db import get_db, serialize
 from core.exceptions import NotFoundError, ok_envelope
-from core.security import (perms_under, require_any_perm, require_perm, resolve_outlet_filter, scoped_outlet_ids,
-                           scoped_query)
-from models.money_in import ManualJournalIn  # P1-10: body bermodel (validasi di batas)
-from services import balance_sheet_service, cashflow_service, finance_service
+from core.security import perms_under, require_any_perm, require_perm, resolve_outlet_filter, scoped_outlet_ids
+from models.money_in import ManualJournalIn, ReasonIn  # P1-10 / G9: body bermodel (validasi di batas)
+from services import balance_sheet_service, cashflow_service, coa_classification, finance_service
+from services._finance import journal_requests
 from services._finance.scope import journal_in_scope, ledger_scope
 from services._period import (
     list_periods as svc_list_periods,
@@ -17,7 +16,8 @@ from services._period import (
     close_period as svc_close_period,
     lock_period as svc_lock_period,
     reopen_period as svc_reopen_period,
-    is_period_locked as svc_is_period_locked
+    is_period_locked as svc_is_period_locked,
+    get_tax_settlement as svc_get_tax_settlement,
 )
 
 router = APIRouter(prefix="/api/finance", tags=["finance"])
@@ -60,6 +60,29 @@ async def list_je(
     return ok_envelope(items, meta)
 
 
+# P3 / L-42 (A1-15): pengajuan JE manual (pembuat ≠ pemosting) — path statis sebelum /journals/{je_id}
+@router.get("/journals/requests")
+async def list_journal_requests(
+    status: Optional[str] = Query("submitted", pattern="^(submitted|posting|posted|rejected)$"),
+    user: dict = Depends(require_perm("finance.journal_entry.read")),
+):
+    return ok_envelope(await journal_requests.list_requests(user=user, status=status))
+
+
+@router.post("/journals/requests/{rid}/post")
+async def post_journal_request(rid: str, user: dict = Depends(require_perm("finance.journal_entry.post"))):
+    """Posting pengajuan JE manual milik pengguna lain (pembuat sendiri → 403 SoD kecuali finance.sod.override)."""
+    return ok_envelope(await journal_requests.post_request(rid, user=user))
+
+
+@router.post("/journals/requests/{rid}/reject")
+async def reject_journal_request(rid: str, body: ReasonIn,
+                                 user: dict = Depends(require_any_perm("finance.journal_entry.post",
+                                                                       "finance.journal_entry.create"))):
+    """Tolak pengajuan (pemosting) atau tarik pengajuan sendiri (pembuat); alasan wajib."""
+    return ok_envelope(await journal_requests.reject_request(rid, user=user, reason=body.reason))
+
+
 @router.get("/journals/{je_id}")
 async def get_je(je_id: str, user: dict = Depends(require_perm("finance.journal_entry.read"))):
     if not await journal_in_scope(je_id, await ledger_scope(user)):
@@ -70,16 +93,19 @@ async def get_je(je_id: str, user: dict = Depends(require_perm("finance.journal_
 @router.post("/journals/manual")
 async def post_manual(body: ManualJournalIn,
                        user: dict = Depends(require_perm("finance.journal_entry.create"))):
-    return ok_envelope(await finance_service.post_manual_journal(body.to_payload(), user=user))
+    """`submit: true` = ajukan (diposting pengguna lain); selain itu posting langsung oleh pembuat — hanya dengan izin
+    eksplisit finance.sod.override (P3 / L-42, A1-15), tanpa izin → 403 APPROVAL_SOD_VIOLATION."""
+    if body.submit:
+        return ok_envelope(await journal_requests.submit_request(body.to_payload(), user=user))
+    return ok_envelope(await finance_service.post_manual_journal(body.to_payload(), user=user, sod=True))
 
 
 @router.post("/journals/{je_id}/reverse")
-async def reverse_je(je_id: str, payload: dict = Body(...),
+async def reverse_je(je_id: str, body: ReasonIn,
                        user: dict = Depends(require_perm("finance.journal_entry.reverse"))):
     if not await journal_in_scope(je_id, await ledger_scope(user)):  # P1-16: sama dengan baca detail — di luar lingkup = 404
         raise NotFoundError("Journal entry tidak ditemukan")
-    return ok_envelope(await finance_service.reverse_journal(
-        je_id, user=user, reason=payload.get("reason", "")))
+    return ok_envelope(await finance_service.reverse_journal(je_id, user=user, reason=body.reason or ""))
 
 
 # ---------------- REPORTS ----------------
@@ -161,18 +187,9 @@ async def ap_ledger_list(
     user: dict = Depends(require_perm("finance.ap.read")),
 ):
     """List AP ledger entries (Kontra Bon) with filtering by status / vendor."""
-    from core.db import get_db
-    db = get_db()
-    q: dict = {"deleted_at": None}
-    if status:
-        q["status"] = status
-    if vendor_id:
-        q["vendor_id"] = vendor_id
-    q = scoped_query(user, q)   # P1-16: hutang toko lain / tanpa toko tidak terlihat oleh akun berlingkup toko
-    total = await db.ap_ledgers.count_documents(q)
-    skip = (page - 1) * per_page
-    items = await db.ap_ledgers.find(q, {"_id": 0}).sort("invoice_date", -1).skip(skip).limit(per_page).to_list(per_page)
-    return ok_envelope(items, {"page": page, "per_page": per_page, "total": total})
+    items, meta = await finance_service.list_ap_ledgers(status=status, vendor_id=vendor_id, page=page,
+                                                        per_page=per_page, user=user)
+    return ok_envelope(items, meta)
 
 
 @router.get("/ap-invoices")
@@ -184,18 +201,9 @@ async def ap_invoices_alias(
     user: dict = Depends(require_perm("finance.ap.read")),
 ):
     """Alias for /ap-ledger — List AP invoices for compatibility."""
-    from core.db import get_db
-    db = get_db()
-    q: dict = {"deleted_at": None}
-    if status:
-        q["status"] = status
-    if vendor_id:
-        q["vendor_id"] = vendor_id
-    q = scoped_query(user, q)   # P1-16: hutang toko lain / tanpa toko tidak terlihat oleh akun berlingkup toko
-    total = await db.ap_ledgers.count_documents(q)
-    skip = (page - 1) * per_page
-    items = await db.ap_ledgers.find(q, {"_id": 0}).sort("invoice_date", -1).skip(skip).limit(per_page).to_list(per_page)
-    return ok_envelope(items, {"page": page, "per_page": per_page, "total": total})
+    items, meta = await finance_service.list_ap_ledgers(status=status, vendor_id=vendor_id, page=page,
+                                                        per_page=per_page, user=user)
+    return ok_envelope(items, meta)
 
 
 # ---------------- ALIASES (for legacy/UI compatibility) ----------------
@@ -232,15 +240,7 @@ async def chart_of_accounts_alias(
     user: dict = Depends(require_perm("finance.journal_entry.read")),
 ):
     """Alias for /api/master/chart-of-accounts — for finance-module convenience."""
-    from core.db import get_db
-    db = get_db()
-    q: dict = {"deleted_at": None, "active": True}
-    if type:
-        q["type"] = type
-    if is_postable is not None:
-        q["is_postable"] = is_postable
-    rows = await db.chart_of_accounts.find(q, {"_id": 0}).sort("code", 1).to_list(None)
-    return ok_envelope(rows)
+    return ok_envelope(await coa_classification.list_accounts(type=type, is_postable=is_postable))
 
 
 # ---------------- BALANCE SHEET / CASHFLOW ----------------
@@ -329,48 +329,34 @@ async def get_tax_settlement(
     user: dict = Depends(require_perm("finance.journal_entry.read")),
 ):
     """Get tax settlement JE for the period (if exists)."""
-    db = get_db()
-    reference_key = f"tax_settlement_{period}"
-    je = await db.journal_entries.find_one({
-        "reference_key": reference_key,
-        "deleted_at": None,
-    })
-    if je:
-        return ok_envelope(serialize(je))
-    return ok_envelope(None)
+    return ok_envelope(await svc_get_tax_settlement(period))
 
 
 @router.post("/periods/{period}/close")
 async def close_period(
     period: str,
-    payload: dict = Body(default={}),
+    body: Optional[ReasonIn] = None,
     user: dict = Depends(require_perm("finance.period.close_step")),
 ):
-    return ok_envelope(await svc_close_period(
-        period, user=user, reason=payload.get("reason"),
-    ))
+    return ok_envelope(await svc_close_period(period, user=user, reason=body.reason if body else None))
 
 
 @router.post("/periods/{period}/lock")
 async def lock_period(
     period: str,
-    payload: dict = Body(default={}),
+    body: Optional[ReasonIn] = None,
     user: dict = Depends(require_perm("finance.period.lock")),
 ):
-    return ok_envelope(await svc_lock_period(
-        period, user=user, reason=payload.get("reason"),
-    ))
+    return ok_envelope(await svc_lock_period(period, user=user, reason=body.reason if body else None))
 
 
 @router.post("/periods/{period}/unlock")
 async def unlock_period(
     period: str,
-    payload: dict = Body(...),
+    body: ReasonIn,
     user: dict = Depends(require_perm("finance.period.unlock")),
 ):
-    return ok_envelope(await svc_reopen_period(
-        period, user=user, reason=payload.get("reason", ""),
-    ))
+    return ok_envelope(await svc_reopen_period(period, user=user, reason=body.reason or ""))
 
 
 # Phase 3 — quick lock-check endpoint. G3 (audit 2026-12-12): izin = guard halaman pemanggil PeriodLockBanner
