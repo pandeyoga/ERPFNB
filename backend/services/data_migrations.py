@@ -9,6 +9,7 @@ from datetime import date
 from typing import Optional
 
 from core.db import get_db
+from core.money import dual
 from utils.invoice_no import normalize_invoice_no
 
 logger = logging.getLogger("aurora.migrations")
@@ -79,9 +80,11 @@ async def legacy_seed_field_names() -> dict:
         r = await db.reservations.update_many(
             {old: {"$exists": True}, new: {"$exists": False}}, {"$rename": {old: new}})
         n = max(n, r.modified_count)
-    for field, default in (("deposit_status", "none"), ("deposit_amount", 0)):
-        r = await db.reservations.update_many({field: {"$exists": False}}, {"$set": {field: default}})
-        n = max(n, r.modified_count)
+    r = await db.reservations.update_many({"deposit_status": {"$exists": False}}, {"$set": {"deposit_status": "none"}})
+    n = max(n, r.modified_count)
+    # P3/F6 (ADR-0012): DP kosong = 0 ditulis ganda (sen + cermin rupiah)
+    r = await db.reservations.update_many({"deposit_amount": {"$exists": False}}, {"$set": dual("deposit_amount", 0)})
+    n = max(n, r.modified_count)
     p = await db.purchase_requests.update_many({"status": "converted_to_po"}, {"$set": {"status": "converted"}})
     # anomaly detectors emit severe/mild; old seeds wrote high/medium/low (filters & counters saw 0)
     a = 0

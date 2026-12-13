@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from dateutil.relativedelta import relativedelta
 
 from core.db import get_db
+from core.money import cents_to_float
 
 NOW = lambda: datetime.now(timezone.utc)  # noqa
 
@@ -57,7 +58,7 @@ async def overview() -> dict:
 
     # Avg CLV (active customers)
     clv_pipeline = [
-        {"$match": {"last_transaction_at": {"$gte": cutoff_active}, "total_spend": {"$gt": 0}}},
+        {"$match": {"last_transaction_at": {"$gte": cutoff_active}, "total_spend_sen": {"$gt": 0}}},
         {"$group": {
             "_id": None,
             "avg_clv": {"$avg": "$total_spend"},
@@ -71,8 +72,9 @@ async def overview() -> dict:
     avg_visits = clv_r[0]["avg_visits"] if clv_r else 0
 
     # Total lifetime revenue
-    rev_r = await db.customers.aggregate([{"$group": {"_id": None, "total": {"$sum": "$total_spend"}}}]).to_list(1)
-    total_rev = rev_r[0]["total"] if rev_r else 0
+    # P3/F6 (ADR-0012): Σ/filter atas integer sen (`*_sen`), rupiah sekali di akhir; $avg/$max tetap atas cermin
+    rev_r = await db.customers.aggregate([{"$group": {"_id": None, "total": {"$sum": "$total_spend_sen"}}}]).to_list(1)
+    total_rev = cents_to_float(rev_r[0]["total"]) if rev_r else 0
 
     # Tier distribution
     tier_r = await db.customers.aggregate([{"$group": {"_id": "$loyalty_tier", "count": {"$sum": 1}}}]).to_list(10)
@@ -80,7 +82,7 @@ async def overview() -> dict:
 
     # Avg transaction value
     aov_r = await db.loyalty_transactions.aggregate([
-        {"$match": {"transaction_type": "earn", "amount": {"$gt": 0}}},
+        {"$match": {"transaction_type": "earn", "amount_sen": {"$gt": 0}}},
         {"$group": {"_id": None, "aov": {"$avg": "$amount"}, "total_txns": {"$sum": 1}}},
     ]).to_list(1)
     avg_order_value = aov_r[0]["aov"] if aov_r else 0
@@ -299,7 +301,7 @@ async def trends(months: int = 12) -> dict:
         {"$group": {
             "_id": {"$dateToString": {"format": "%Y-%m", "date": "$created_at"}},
             "transactions": {"$sum": 1},
-            "revenue": {"$sum": "$amount"},
+            "revenue": {"$sum": "$amount_sen"},
             "active_customers": {"$addToSet": "$customer_id"},
         }},
         {"$sort": {"_id": 1}},
@@ -308,7 +310,7 @@ async def trends(months: int = 12) -> dict:
     async for r in db.loyalty_transactions.aggregate(tx_pipeline):
         tx_by_month[r["_id"]] = {
             "transactions": r["transactions"],
-            "revenue": round(r["revenue"], 0),
+            "revenue": round(cents_to_float(r["revenue"]), 0),
             "active_customers": len(r["active_customers"]),
         }
 
@@ -341,7 +343,7 @@ async def top_customers(limit: int = 15, sort_by: str = "total_spend") -> list[d
 
     sort_field = sort_by if sort_by in ("total_spend", "visit_count", "lifetime_points") else "total_spend"
     customers = await db.customers.find(
-        {"total_spend": {"$gt": 0}},
+        {"total_spend_sen": {"$gt": 0}},
         {"_id": 0, "id": 1, "full_name": 1, "email": 1, "loyalty_tier": 1,
          "total_spend": 1, "visit_count": 1, "lifetime_points": 1,
          "last_transaction_at": 1, "created_at": 1, "total_points": 1},
@@ -390,13 +392,13 @@ async def clv() -> dict:
 
     # CLV by tier
     tier_pipeline = [
-        {"$match": {"total_spend": {"$gt": 0}}},
+        {"$match": {"total_spend_sen": {"$gt": 0}}},
         {"$group": {
             "_id": "$loyalty_tier",
             "avg_spend": {"$avg": "$total_spend"},
             "avg_visits": {"$avg": "$visit_count"},
             "count": {"$sum": 1},
-            "total_spend": {"$sum": "$total_spend"},
+            "total_spend": {"$sum": "$total_spend_sen"},
             "max_spend": {"$max": "$total_spend"},
         }},
     ]
@@ -404,7 +406,7 @@ async def clv() -> dict:
 
     # Spending histogram (10 buckets)
     spend_data = await db.customers.find(
-        {"total_spend": {"$gt": 0}},
+        {"total_spend_sen": {"$gt": 0}},
         {"_id": 0, "total_spend": 1},
     ).to_list(length=10000)
 
@@ -429,7 +431,7 @@ async def clv() -> dict:
                 "avg_spend": round(t["avg_spend"], 0),
                 "avg_visits": round(t["avg_visits"], 1),
                 "customer_count": t["count"],
-                "total_spend": round(t["total_spend"], 0),
+                "total_spend": round(cents_to_float(t["total_spend"]), 0),
                 "max_spend": round(t["max_spend"], 0),
             }
             for t in sorted(tier_data, key=lambda x: x["avg_spend"])

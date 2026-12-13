@@ -4,11 +4,21 @@ import uuid
 from typing import Optional
 
 from core.claims import claim_transition, claimed
+from core.money import HALF_UP, MoneyError, cents_to_float, dual, inc_pipeline, read_cents, sen_ready, to_cents
+from services._money.spec import mark
 from services._outlet_budget._common import (
     _now, audit_log, get_db, serialize, NotFoundError, ValidationError, BUCKETS,
 )
 
 logger = logging.getLogger("aurora.outlet_budget")
+
+
+def _sen(value, field: str) -> int:
+    """Nominal rupiah dari klien → integer sen, HALF_UP sekali (P3/F6, ADR-0012)."""
+    try:
+        return to_cents(value, rounding=HALF_UP)
+    except (MoneyError, TypeError):
+        raise ValidationError(f"{field} harus berupa angka", field=field) from None
 
 
 async def create_increase_request(payload: dict, *, user: dict) -> dict:
@@ -27,6 +37,9 @@ async def create_increase_request(payload: dict, *, user: dict) -> dict:
     else:
         if bucket not in BUCKETS:
             raise ValidationError("bucket harus kdo/fdo/bdo")
+    requested = _sen(payload["requested_amount"], "requested_amount")
+    rel = payload.get("related_pr_amount")
+    rel_sen = None if rel is None else _sen(rel, "related_pr_amount")
     doc = {
         "id": str(uuid.uuid4()),
         "outlet_id": payload["outlet_id"],
@@ -34,20 +47,21 @@ async def create_increase_request(payload: dict, *, user: dict) -> dict:
         "budget_id": payload["budget_id"],
         "bucket": bucket,
         "budget_mode": mode,
-        "requested_amount": float(payload["requested_amount"]),
+        **dual("requested_amount", requested),
         "reason": payload["reason"],
         "related_pr_id": payload.get("related_pr_id"),
-        "related_pr_amount": payload.get("related_pr_amount"),
+        "related_pr_amount": None if rel_sen is None else cents_to_float(rel_sen), "related_pr_amount_sen": rel_sen,
         "status": "pending",
         "requested_by": user["id"],
         "requested_at": _now(),
         "decided_by": None,
         "decided_at": None,
         "decision_note": None,
-        "approved_amount": None,
+        "approved_amount": None, "approved_amount_sen": None,
         "created_at": _now(),
         "updated_at": _now(),
         "deleted_at": None,
+        **mark("budget_increase_requests"),
     }
     await db.budget_increase_requests.insert_one(doc)
     await audit_log(user_id=user["id"], entity_type="budget_increase_request",
@@ -74,7 +88,7 @@ async def _notify_approvers(req: dict) -> int:
             await notification_service.push(
                 user_id=u["id"], type="warn",
                 title=f"Request Penambahan Budget {label} \u2014 {outlet_name}",
-                body=f"Rp {float(req['requested_amount']):,.0f} \u2014 {(req.get('reason') or '')[:120]}",
+                body=f"Rp {cents_to_float(read_cents(req, 'requested_amount')):,.0f} \u2014 {(req.get('reason') or '')[:120]}",
                 link="/executive/budget-increase-requests",
                 source_type="budget_increase_request", source_id=req["id"])
             sent += 1
@@ -120,7 +134,10 @@ async def approve_increase_request(
         raise NotFoundError("BudgetIncreaseRequest")
     if req["status"] != "pending":
         raise ValidationError(f"Request sudah {req['status']}")
-    add_amount = float(approved_amount) if approved_amount is not None else float(req["requested_amount"])
+    # P3/F6 (ADR-0012): tambahan dalam integer sen
+    add_sen = _sen(approved_amount, "approved_amount") if approved_amount is not None else \
+        read_cents(req, "requested_amount")
+    add_amount = cents_to_float(add_sen)
     bucket = req["bucket"]
     # Top up the budget
     budget = await db.outlet_budgets.find_one({"id": req["budget_id"], "deleted_at": None})
@@ -128,18 +145,17 @@ async def approve_increase_request(
         raise NotFoundError("OutletBudget")
 
     mode = (budget.get("budget_mode") or "per_bucket").lower()
-    if bucket == "combined" or mode == "combined":
-        inc = {"combined_budget": add_amount, "total_budget": add_amount}
-    else:
-        inc = {f"{bucket}_budget": add_amount, "total_budget": add_amount}
+    target = "combined_budget" if bucket == "combined" or mode == "combined" else f"{bucket}_budget"
     # P1-7 (audit data 2026-12-12, L-27): klaim `pending → approving → approved` sebelum menambah budget — dulu cek status
     # lalu tulis tanpa syarat: approve ganda / dua approver menambah budget 2× (dan angka budget dihitung dari snapshot,
-    # menimpa tambahan lain yang berjalan bersamaan). Tambahan = `$inc` atomik; gagal → permintaan kembali `pending`.
-    done = {"approved_amount": add_amount, "decided_by": user["id"], "decided_at": _now(), "decision_note": note}
+    # menimpa tambahan lain yang berjalan bersamaan). Tambahan atomik; gagal → permintaan kembali `pending`.
+    # P3/F6: `$inc` float → `money.inc_pipeline` (sen + cermin rupiah diturunkan atomik; dokumen belum ber-sen ditolak).
+    done = {**dual("approved_amount", add_sen), "decided_by": user["id"], "decided_at": _now(), "decision_note": note}
     async with claimed("budget_increase_requests", req_id, "pending", "approving", "approved", done_fields=done,
                        message="Permintaan sudah diputuskan pengguna lain — muat ulang halaman"):
-        res = await db.outlet_budgets.update_one({"id": req["budget_id"], "deleted_at": None},
-                                                 {"$inc": inc, "$set": {"updated_at": _now()}})
+        res = await db.outlet_budgets.update_one(
+            {"id": req["budget_id"], "deleted_at": None, **sen_ready(target), **sen_ready("total_budget")},
+            inc_pipeline(target, add_sen) + inc_pipeline("total_budget", add_sen) + [{"$set": {"updated_at": _now()}}])
         if not res.modified_count:
             raise NotFoundError("OutletBudget")
     await audit_log(user_id=user["id"], entity_type="budget_increase_request",

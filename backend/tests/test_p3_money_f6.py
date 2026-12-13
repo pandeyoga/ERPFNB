@@ -311,13 +311,259 @@ GOLDEN = {   # diambil dari kode SEBELUM konversi (jam beku) dengan P3_GOLDEN_PR
 }
 
 
+async def _f6_consistent(db) -> None:
+    """Semua dokumen koleksi sen bertanda versi & `*_sen` = cermin rupiah (invarian harian `money_mirror`)."""
+    from services._money.migrate import mirror_report
+    rep = await mirror_report()
+    assert not any(rep.values()), rep
+    for coll in F6:
+        assert await db[coll].count_documents({}) > 0, coll
+        assert await db[coll].count_documents({"_money_v": {"$ne": 1}}) == 0, coll
+
+
 def test_f6_golden_readers_identical_after_conversion(db, frozen):
-    """§6 F6: pembaca `$sum`/kondisi F6 kini atas `*_sen` → angka rupiah identik dengan kode lama."""
+    """§6 F6: pembaca `$sum`/kondisi F6 kini atas `*_sen` → angka rupiah identik dengan kode lama; semua produsen F6
+    menulis sen + tanda versi (`money_mirror` hijau)."""
     async def go():
         ctx = await _build(db)
-        return {k: _fingerprint(v) for k, v in (await _readers(ctx)).items()}
+        got = {k: _fingerprint(v) for k, v in (await _readers(ctx)).items()}
+        await _f6_consistent(db)
+        return got
 
     got = run(go())
     if os.environ.get("P3_GOLDEN_PRINT"):
         print("GOLDEN = " + json.dumps(got, indent=1, sort_keys=True))
     assert got == GOLDEN
+
+
+def _legacy(x):
+    """Bentuk dokumen sebelum F6: tanpa `*_sen` & tanda versi (rekursif)."""
+    if isinstance(x, dict):
+        return {k: _legacy(v) for k, v in x.items() if not (k.endswith("_sen") or k == "_money_v")}
+    return [_legacy(v) for v in x] if isinstance(x, list) else x
+
+
+def _no_null_sen(d: dict) -> dict:
+    """`x_sen: None` (nominal opsional kosong, mis. approved_amount sebelum disetujui) = sama dengan tidak ada."""
+    return {k: v for k, v in d.items() if not (k.endswith("_sen") and v is None)}
+
+
+def test_f6_migration_backfills_legacy_docs_exactly_and_idempotently(db, frozen):
+    """§3: dokumen produsen F6 yang dibuang `*_sen`-nya → `migrate_all()` (server.lifespan) mengisi ulang PERSIS nilai
+    yang ditulis produsen (cermin tidak diubah), float bergeser lama dibulatkan HALF_UP, nilai kosong ber-default 0
+    hanya untuk field `zero_default`; pembaca = golden; jalan kedua tidak mengubah apa pun (ONCE + `_money_v`)."""
+    from services._money.migrate import backfill, migrate_all
+    from services._money.spec import MONEY_SPEC
+
+    async def go():
+        ctx = await _build(db)
+        before = {}
+        for coll in MONEY_SPEC:
+            async for d in db[coll].find({}):
+                before[(coll, d["_id"])] = d
+                await db[coll].replace_one({"_id": d["_id"]}, _legacy(d))
+        await db.vouchers.insert_one({"id": "v-lama", "code": "VLAMA", "status": "issued", "value": 0.1 + 0.2,
+                                      "redeemed_amount": None, "deleted_at": None, "outlet_id": "o-1"})
+        await db.reservations.insert_one({"id": "r-lama", "status": "pending", "deposit_status": "none",
+                                          "deleted_at": None})
+        await db.lb_fund_ledger.insert_one({"id": "lb-lama", "direction": "in", "amount": "1.005",
+                                            "balance_after": 1.005, "deleted_at": None})
+        out = await migrate_all()
+        assert set(out) == set(MONEY_SPEC)
+        extra = {"vouchers": 1, "reservations": 1, "lb_fund_ledger": 1}
+        for coll in F6:
+            assert out[coll]["changed"] == extra.get(coll, 0) + sum(1 for c, _ in before if c == coll), coll
+        for (coll, _id), d in before.items():
+            assert _no_null_sen(await db[coll].find_one({"_id": _id})) == _no_null_sen(d), (coll, d.get("id"))
+        v = await db.vouchers.find_one({"id": "v-lama"})
+        assert (v["value_sen"], v["redeemed_amount_sen"], v["value"], v["redeemed_amount"]) == (30, 0, 0.1 + 0.2, None)
+        r = await db.reservations.find_one({"id": "r-lama"})
+        assert r["deposit_amount_sen"] == 0 and "deposit_amount" not in r
+        lb = await db.lb_fund_ledger.find_one({"id": "lb-lama"})
+        assert (lb["amount_sen"], lb["balance_after_sen"]) == (101, 101)          # HALF_UP sekali
+        for coll, i in (("vouchers", "v-lama"), ("reservations", "r-lama"), ("lb_fund_ledger", "lb-lama")):
+            await db[coll].delete_one({"id": i})
+        await _f6_consistent(db)
+        assert {k: _fingerprint(v) for k, v in (await _readers(ctx)).items()} == GOLDEN
+        assert all(v is None for v in (await migrate_all()).values())          # ONCE: sudah diterapkan
+        assert (await backfill("vouchers", MONEY_SPEC["vouchers"]))["changed"] == 0
+
+    run(go())
+
+
+async def call(app, method: str, path: str, body=None):
+    import uuid
+    from core.security import create_access_token
+    h = {"Authorization": f"Bearer {create_access_token(OWNER['id'], {'email': OWNER['email'], 'tv': 0})}",
+         "Idempotency-Key": f"f6-{uuid.uuid4().hex}"}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://erp.test") as c:
+        return await c.request(method, path, headers=h, json=body)
+
+
+def test_f6_api_responses_stay_rupiah_without_sen_fields(db, app, frozen):
+    """API tetap rupiah (bentuk sama), `*_sen`/`_money_v` tidak bocor (core/db.serialize / response_model) — reservasi,
+    laporan DP, voucher, FOC, LB fund, dasbor HR, budget toko, analitik CRM, pelanggan loyalty; tulis lewat HTTP."""
+    async def go():
+        ctx = await _build(db)
+        rid, bid = ctx["resv"]["paid"]["id"], ctx["b1"]["id"]
+        cust = await db.customers.find_one({"email": "pelanggan.f6@contoh.com"})
+        for path in ("/api/reservations", f"/api/reservations/{rid}", "/api/reservations/reports/deposits",
+                     "/api/hr/vouchers", "/api/hr/foc", "/api/hr/lb-fund", "/api/hr/dashboard",
+                     "/api/outlet-budget/budgets", f"/api/outlet-budget/budgets/{bid}",
+                     "/api/outlet-budget/increase-requests",
+                     "/api/outlet-budget/monitor/overview?period_type=monthly&period_key=2026-12",
+                     "/api/outlet-budget/monitor/heatmap?period_type=monthly&period_keys=2026-12",
+                     "/api/admin/crm/analytics/overview", "/api/admin/crm/analytics/top-customers",
+                     "/api/admin/crm/analytics/clv", "/api/admin/crm/analytics/trends",
+                     "/api/admin/loyalty/customers", f"/api/admin/loyalty/customers/{cust['id']}"):
+            r = await call(app, "GET", path)
+            assert r.status_code == 200, (path, r.text[:300])
+            assert "_sen" not in r.text and "_money_v" not in r.text, path
+        assert (await call(app, "GET", f"/api/reservations/{rid}")).json()["data"]["deposit_amount"] == 125_000.1
+
+        r = await call(app, "POST", "/api/hr/vouchers/issue", {"qty": 1, "value": 12_345.67, "outlet_id": "o-1"})
+        assert r.status_code == 200 and "_sen" not in r.text, r.text[:300]
+        code = r.json()["data"]["vouchers"][0]["code"]
+        raw = await db.vouchers.find_one({"code": code})
+        assert (raw["value_sen"], raw["value"], raw["redeemed_amount_sen"]) == (1_234_567, 12_345.67, 0)
+        r = await call(app, "POST", f"/api/hr/vouchers/{code}/redeem", {"amount": 12_345.68, "outlet_id": "o-1"})
+        assert r.status_code in (400, 422) and "melebihi" in r.text, r.text[:300]
+        r = await call(app, "POST", f"/api/hr/vouchers/{code}/redeem", {"amount": 12_345.67, "outlet_id": "o-1"})
+        assert r.status_code == 200 and r.json()["data"]["redeemed_amount"] == 12_345.67, r.text[:300]
+        assert (await db.vouchers.find_one({"code": code}))["redeemed_amount_sen"] == 1_234_567
+        await _f6_consistent(db)
+
+    run(go())
+
+
+def test_f6_deposit_journals_and_refund_are_exact_dp_sen(db, frozen):
+    """DP = kewajiban: jurnal terima, kembalikan & hangus = DP sen tersimpan PERSIS (tidak lebih/kurang); nominal DP
+    lunas tidak bisa diubah (bandingan sen persis); nominal tak valid/≤ 0 ditolak tanpa menyentuh dokumen."""
+    from core.exceptions import ValidationError
+    from services._reservation.crud import create_reservation
+    from services._reservation.status import update_deposit, update_status
+
+    async def je_sen(source_type, rid):
+        je = await db.journal_entries.find_one({"source_type": source_type, "source_id": rid})
+        dr = sum(ln["dr_sen"] for ln in je["lines"])
+        assert dr == sum(ln["cr_sen"] for ln in je["lines"]) == je["total_dr_sen"]
+        return dr
+
+    async def go():
+        await _base(db)
+        a = await create_reservation(_resv_body(1, deposit_amount=333_333.335, deposit_status="paid",
+                                                dp_payment_method="cash"), created_by=OWNER["id"],
+                                     auto_link_member=False)
+        raw = await db.reservations.find_one({"id": a["id"]})
+        assert (raw["deposit_amount_sen"], raw["deposit_amount"]) == (33_333_334, 333_333.34)     # HALF_UP sekali
+        with pytest.raises(ValidationError, match="tidak bisa diubah"):
+            await update_deposit(a["id"], user_id=OWNER["id"], deposit_status="paid", deposit_amount=333_333.33)
+        await update_deposit(a["id"], user_id=OWNER["id"], deposit_status="paid", deposit_amount=333_333.34,
+                             dp_reference="REF-SAMA")                                # nominal sama persis → diterima
+        await update_deposit(a["id"], user_id=OWNER["id"], deposit_status="refunded", dp_payment_method="cash")
+        assert await je_sen("reservation_deposit", a["id"]) == await je_sen(
+            "reservation_deposit_refund", a["id"]) == 33_333_334
+
+        b = await create_reservation(_resv_body(2, deposit_amount=0.01, deposit_status="paid",
+                                                dp_payment_method="cash"), created_by=OWNER["id"],
+                                     auto_link_member=False)
+        await update_status(b["id"], "confirmed", user_id=OWNER["id"])
+        await update_status(b["id"], "no_show", user_id=OWNER["id"])
+        await update_deposit(b["id"], user_id=OWNER["id"], deposit_status="forfeited")
+        assert await je_sen("reservation_deposit", b["id"]) == await je_sen("reservation_deposit_forfeit", b["id"]) == 1
+
+        c = await create_reservation(_resv_body(3), created_by=OWNER["id"], auto_link_member=False)
+        for bad in (0, -5, 0.004, "abc", float("nan")):
+            with pytest.raises(ValidationError):
+                await update_deposit(c["id"], user_id=OWNER["id"], deposit_status="pending", deposit_amount=bad)
+        raw = await db.reservations.find_one({"id": c["id"]})
+        assert (raw["deposit_status"], raw["deposit_amount_sen"], raw["deposit_amount"]) == ("none", 0, 0.0)
+        await _f6_consistent_partial(db, ("reservations",))
+
+    run(go())
+
+
+async def _f6_consistent_partial(db, colls) -> None:
+    from services._money.migrate import mirror_report
+    rep = await mirror_report()
+    assert not any(rep[c] for c in rep), rep
+    for coll in colls:
+        assert await db[coll].count_documents({"_money_v": {"$ne": 1}}) == 0, coll
+
+
+def test_f6_concurrent_budget_increases_all_applied_in_sen(db, monkeypatch):
+    """Dua permintaan tambahan BERBEDA pada budget & bucket yang sama disetujui bersamaan → keduanya masuk (update
+    pipeline atomik `inc_pipeline`, bukan baca-tambah-tulis), cermin rupiah = sen/100; dokumen budget lama tanpa sen
+    ditolak (tidak dianggap 0)."""
+    from core.exceptions import AuroraException
+    from tests.race import race, yield_db_ops
+    from services._outlet_budget import crud, increase
+
+    async def go():
+        await _base(db)
+        per = {"period_type": "monthly", "period_key": "2026-12", "period_start": "2026-12-01",
+               "period_end": "2026-12-31", "outlet_id": "o-1"}
+        bud = await crud.set_budget({**per, "kdo_budget": 1_000_000.01, "fdo_budget": 0.02}, user=OWNER)
+        reqs = [await increase.create_increase_request({"budget_id": bud["id"], "outlet_id": "o-1", "bucket": "kdo",
+                                                        "requested_amount": amt, "reason": "Event"}, user=OWNER)
+                for amt in (100_000.1, 200_000.2, 0.07)]
+        yield_db_ops(monkeypatch)
+        ok, errs = await race(*(increase.approve_increase_request(q["id"], user=APPROVER) for q in reqs))
+        assert len(ok) == 3 and not errs, errs
+        raw = await db.outlet_budgets.find_one({"id": bud["id"]})
+        assert (raw["kdo_budget_sen"], raw["total_budget_sen"]) == (130_000_038, 130_000_040)
+        assert (raw["kdo_budget"], raw["total_budget"]) == (1_300_000.38, 1_300_000.4)
+        await _f6_consistent_partial(db, ("outlet_budgets", "budget_increase_requests"))
+
+        old = await crud.set_budget({**per, "outlet_id": "o-2", "kdo_budget": 5}, user=OWNER)
+        await db.outlet_budgets.update_one({"id": old["id"]}, {"$unset": {"kdo_budget_sen": ""}})
+        q = await increase.create_increase_request({"budget_id": old["id"], "outlet_id": "o-2", "bucket": "kdo",
+                                                    "requested_amount": 1, "reason": "x"}, user=OWNER)
+        with pytest.raises(AuroraException):
+            await increase.approve_increase_request(q["id"], user=APPROVER)
+        assert (await db.outlet_budgets.find_one({"id": old["id"]}))["kdo_budget"] == 5.0
+        assert (await db.budget_increase_requests.find_one({"id": q["id"]}))["status"] == "pending"
+
+    run(go())
+
+
+def test_f6_voucher_redeem_bound_is_atomic_in_sen(db, monkeypatch):
+    """Terpakai ≤ nilai dalam sen persis: 1 sen di atas nilai ditolak; redeem bersamaan → satu menang, nominal sen
+    tersimpan = yang menang; lb fund saldo berjalan & FOC dari item dijumlah dalam sen."""
+    from core.exceptions import ValidationError
+    from tests.race import race, yield_db_ops
+    from services._hr.foc import create_foc
+    from services._hr.lb_fund import _lb_ledger_add, lb_fund_balance
+    from services._hr.voucher import issue_vouchers, redeem_voucher
+
+    async def go():
+        await _base(db)
+        b = await issue_vouchers({"value": 0.3, "qty": 2, "purpose": "marketing", "outlet_id": "o-1",
+                                  "post_journal": False}, user=OWNER)
+        c1, c2 = (v["code"] for v in b["vouchers"])
+        assert (await db.vouchers.find_one({"code": c1}))["value_sen"] == 30
+        with pytest.raises(ValidationError, match="melebihi"):
+            await redeem_voucher(c1, {"amount": 0.31}, user=OWNER)
+        yield_db_ops(monkeypatch)
+        ok, errs = await race(redeem_voucher(c1, {"amount": 0.1 + 0.2}, user=OWNER),
+                              redeem_voucher(c1, {"amount": 0.29}, user=OWNER))
+        assert len(ok) == 1 and len(errs) == 1, errs
+        raw = await db.vouchers.find_one({"code": c1})
+        assert raw["status"] == "redeemed" and raw["redeemed_amount_sen"] == round(ok[0]["redeemed_amount"] * 100)
+        await redeem_voucher(c2, {}, user=OWNER)                             # kosong = senilai voucher
+        assert (await db.vouchers.find_one({"code": c2}))["redeemed_amount_sen"] == 30
+
+        for amt in (0.1, 0.2, 0.3):
+            await _lb_ledger_add(entry_date="2026-12-01", direction="in", amount=amt, source_type="adjustment",
+                                 outlet_id="o-1", description="uji")
+        await _lb_ledger_add(entry_date="2026-12-02", direction="out", amount=0.6, source_type="adjustment",
+                             outlet_id="o-1", description="uji")
+        last = await db.lb_fund_ledger.find_one({"amount_sen": 60, "direction": "out"})
+        assert last["balance_after_sen"] == 0 and await lb_fund_balance() == 0.0
+        f = await create_foc({"outlet_id": "o-1", "foc_type": "staff_meal", "foc_date": "2026-12-06",
+                              "items": [{"item_name": "A", "qty": 1, "total": 0.1}, {"item_name": "B", "qty": 1,
+                                                                                     "total": 0.2}]}, user=OWNER)
+        assert (await db.foc_entries.find_one({"id": f["id"]}))["amount_sen"] == 30
+        await _f6_consistent_partial(db, ("vouchers", "lb_fund_ledger", "foc_entries"))
+
+    run(go())

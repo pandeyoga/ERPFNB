@@ -40,6 +40,20 @@ MONEY_SPEC: dict[str, CollSpec] = {
     "fixed_assets": CollSpec(version=1, scalars=("purchase_cost", "current_cost", "salvage_value", "accumulated_dep",
                                                  "book_value"),
                              zero_default=("salvage_value", "accumulated_dep")),
+    # F6 — loyalty, voucher, FOC, reservasi & budget toko. Poin loyalty (`points`, `total_points`) BUKAN uang;
+    # `rewards`/`redemptions` tanpa field uang ledger. DP kosong = tidak ada DP (0); budget kosong = 0.
+    "reservations": CollSpec(version=1, scalars=("deposit_amount",), zero_default=("deposit_amount",)),
+    "vouchers": CollSpec(version=1, scalars=("value", "redeemed_amount"), zero_default=("redeemed_amount",)),
+    "customers": CollSpec(version=1, scalars=("total_spend",)),
+    "loyalty_transactions": CollSpec(version=1, scalars=("amount",)),
+    "foc_entries": CollSpec(version=1, scalars=("amount",)),
+    "lb_fund_ledger": CollSpec(version=1, scalars=("amount", "balance_after")),
+    "outlet_budgets": CollSpec(version=1, scalars=("kdo_budget", "fdo_budget", "bdo_budget", "combined_budget",
+                                                   "total_budget"),
+                               zero_default=("kdo_budget", "fdo_budget", "bdo_budget", "combined_budget",
+                                             "total_budget")),
+    "budget_increase_requests": CollSpec(version=1, scalars=("requested_amount", "approved_amount",
+                                                             "related_pr_amount")),
 }
 
 

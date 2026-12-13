@@ -24,6 +24,8 @@ sys.path.insert(0, str(ROOT_DIR))
 load_dotenv(ROOT_DIR / ".env")
 
 from core.db import init_db, get_db, close_db  # noqa: E402
+from core.money import dual  # noqa: E402
+from services._money.spec import mark  # noqa: E402
 
 
 def now_str() -> str:
@@ -74,7 +76,7 @@ async def seed_reservations(db):
             "member_id": user.get("id") if user else None,
             "reservation_date": res_date, "reservation_time": random.choice(TIMES),
             "pax": random.randint(2, 12),
-            "deposit_amount": 0, "deposit_status": "none",
+            **dual("deposit_amount", 0), **mark("reservations"), "deposit_status": "none",
             "occasion": random.choice(OCCASIONS),
             "notes": random.choice(["Tolong siapkan kue ulang tahun", "Meja dekat jendela",
                                     "Vegetarian menu needed", "", "No pork please"]),

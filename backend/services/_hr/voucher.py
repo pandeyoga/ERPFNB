@@ -13,7 +13,9 @@ from core.db import get_db, serialize
 from core.exceptions import (
     ConflictError, NotFoundError, ValidationError,
 )
+from core.money import HALF_UP, MoneyError, cents_to_float, dual, read_cents, to_cents
 from services import journal_service
+from services._money.spec import mark
 from services.hr_constants import _now, _today
 from utils.number_series import next_doc_no
 
@@ -51,9 +53,13 @@ async def issue_vouchers(payload: dict, *, user: dict) -> dict:
     qty = int(payload.get("qty", 1) or 1)
     if qty < 1 or qty > 1000:
         raise ValidationError("qty 1..1000")
-    value = float(payload.get("value", 0) or 0)
-    if value <= 0:
+    try:                                    # P3/F6 (ADR-0012): nilai voucher dalam integer sen
+        value_sen = to_cents(payload.get("value", 0) or 0, rounding=HALF_UP)
+    except (MoneyError, TypeError):
+        raise ValidationError("value harus berupa angka") from None
+    if value_sen <= 0:
         raise ValidationError("value harus > 0")
+    value = cents_to_float(value_sen)
     purpose = (payload.get("purpose") or "marketing").strip().lower()
     if purpose not in ("marketing", "customer_comp", "staff", "replacement"):
         raise ValidationError("purpose tidak valid")
@@ -72,7 +78,7 @@ async def issue_vouchers(payload: dict, *, user: dict) -> dict:
             "id": str(uuid.uuid4()),
             "code": f"{prefix}-{seq_no}",
             "batch_id": batch_id,
-            "value": value,
+            **dual("value", value_sen),
             "issue_date": issue_date,
             "expire_date": expire_date,
             "issued_by": user["id"],
@@ -80,12 +86,13 @@ async def issue_vouchers(payload: dict, *, user: dict) -> dict:
             "purpose": purpose,
             "outlet_id": outlet_id,
             "status": "issued",
-            "redeemed_at": None, "redeemed_amount": 0,
+            "redeemed_at": None, **dual("redeemed_amount", 0),
             "redeemed_outlet_id": None, "redeemed_ref": None,
             "journal_entry_issue_id": None, "journal_entry_redeem_id": None,
             "notes": payload.get("notes"),
             "created_at": _now(), "updated_at": _now(), "deleted_at": None,
             "created_by": user["id"],
+            **mark("vouchers"),
         }
         await db.vouchers.insert_one(v)
         if post_je:
@@ -127,23 +134,45 @@ async def redeem_voucher(code: str, payload: dict, *, user: dict) -> dict:
         except ConflictError:
             pass
         raise ValidationError("Voucher sudah expired")
-    redeemed_amount = float(payload.get("amount") or v["value"])
-    if redeemed_amount <= 0:
+    # P3/F6 (ADR-0012): terpakai ≤ nilai dibandingkan dalam sen persis (dulu float); 0/kosong = senilai voucher
+    value_sen = read_cents(v, "value")
+    try:
+        redeemed_sen = to_cents(payload.get("amount"), rounding=HALF_UP) if payload.get("amount") else value_sen
+    except (MoneyError, TypeError):
+        raise ValidationError("Amount redeem harus berupa angka") from None
+    if redeemed_sen <= 0:
         raise ValidationError("Amount redeem harus > 0")
-    if redeemed_amount > float(v["value"]):
+    if redeemed_sen > value_sen:
         raise ValidationError("Amount redeem melebihi value voucher")
-    fields = {"redeemed_at": _now(), "redeemed_amount": redeemed_amount, "redeemed_outlet_id": payload.get("outlet_id"),
-              "redeemed_ref": payload.get("ref"), "redeemed_by": user["id"]}
+    fields = {"redeemed_at": _now(), **dual("redeemed_amount", redeemed_sen),
+              "redeemed_outlet_id": payload.get("outlet_id"), "redeemed_ref": payload.get("ref"),
+              "redeemed_by": user["id"]}
     done: dict = dict(fields)  # ditulis bersama status akhir — gagal jurnal tidak meninggalkan data redeem
+    # syarat atomik dalam sen di klaim: nilai voucher tersimpan ≥ nominal redeem (tanpa toleransi float)
     async with claimed("vouchers", v["id"], "issued", "redeeming", "redeemed", done_fields=done,
+                       extra_filter={"value_sen": {"$gte": redeemed_sen}},
                        message=f"Voucher {code} sudah/sedang dipakai") as cur:
         je = await journal_service.post_for_voucher_redeem({**cur, **fields}, user_id=user["id"])
         if je:
             done["journal_entry_redeem_id"] = je["id"]
     await audit_log(user_id=user["id"], entity_type="voucher",
                     entity_id=v["id"], action="redeem",
-                    after={"amount": redeemed_amount})
+                    after={"amount": cents_to_float(redeemed_sen)})
     return serialize(await db.vouchers.find_one({"id": v["id"]}))
+
+
+async def issued_voucher_summary(*, outlet_ids: Optional[list[str]] = None) -> dict:
+    """Voucher beredar (`issued`): jumlah + Σ nilai (kewajiban voucher) — satu angka untuk dasbor HR
+    (`_hr_payroll/dashboard.py`; dulu query & `$sum value` float di sana). P3/F6: Σ `value_sen` → rupiah.
+    `outlet_ids` = lingkup toko pemanggil (None = Group)."""
+    db = get_db()
+    q: dict = {"deleted_at": None, "status": "issued"}
+    if outlet_ids is not None:
+        q["outlet_id"] = {"$in": list(outlet_ids)}
+    count = await db.vouchers.count_documents(q)
+    rows = await db.vouchers.aggregate([{"$match": q}, {"$group": {"_id": None, "total": {"$sum": "$value_sen"}}}]
+                                       ).to_list(1)
+    return {"count": count, "liability": cents_to_float(rows[0]["total"]) if rows else 0.0}
 
 
 def _is_expired(v: dict, today: str) -> bool:

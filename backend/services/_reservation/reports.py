@@ -5,6 +5,7 @@ from typing import Optional
 
 from core.db import get_db
 from core.clock import today_local
+from core.money import cents_to_float
 
 
 async def executive_summary(
@@ -113,26 +114,29 @@ async def finance_deposit_summary(
             # legacy rows may lack deposit fields → bucket them as "none"
             "_id": {"outlet_id": "$outlet_id", "deposit_status": {"$ifNull": ["$deposit_status", "none"]}},
             "count": {"$sum": 1},
-            "total_deposit": {"$sum": {"$ifNull": ["$deposit_amount", 0]}},
+            # P3/F6 (ADR-0012): Σ integer sen (dulu Σ float rupiah), dikonversi ke rupiah sekali di bawah
+            "total_deposit": {"$sum": {"$ifNull": ["$deposit_amount_sen", 0]}},
         }},
     ]
     rows = await db.reservations.aggregate(pipeline).to_list(100)
 
-    totals = {"paid": 0.0, "pending": 0.0, "applied": 0.0, "refund_pending": 0.0, "refunded": 0.0, "forfeited": 0.0,
-              "none": 0.0}
+    totals_sen = dict.fromkeys(("paid", "pending", "applied", "refund_pending", "refunded", "forfeited", "none"), 0)
     by_outlet: dict[str, dict] = {}
+    outlet_sen: dict[str, dict] = {}
     outlet_ids = set()
     for r in rows:
         oid = r["_id"]["outlet_id"]
         ds = r["_id"]["deposit_status"]
         amt = r["total_deposit"]
-        totals[ds] = totals.get(ds, 0) + amt
+        totals_sen[ds] = totals_sen.get(ds, 0) + amt
         outlet_ids.add(oid)
         if oid not in by_outlet:
             by_outlet[oid] = {"outlet_id": oid, "outlet_name": oid, "paid": 0, "pending": 0, "applied": 0,
                               "refund_pending": 0, "refunded": 0, "forfeited": 0, "count": 0}
-        by_outlet[oid][ds] = by_outlet[oid].get(ds, 0) + amt
+        outlet_sen.setdefault(oid, {})[ds] = outlet_sen.get(oid, {}).get(ds, 0) + amt
+        by_outlet[oid][ds] = cents_to_float(outlet_sen[oid][ds])
         by_outlet[oid]["count"] += r["count"]
+    totals = {k: cents_to_float(v) for k, v in totals_sen.items()}
 
     async for o in db.outlets.find({"id": {"$in": list(outlet_ids)}}):
         if o["id"] in by_outlet:
@@ -142,8 +146,8 @@ async def finance_deposit_summary(
         "period": period,
         "outlet_id": outlet_id,
         "totals": totals,
-        "total_amount": sum(totals.values()),
+        "total_amount": cents_to_float(sum(totals_sen.values())),
         # P1-5 (L-18): DP yang masih menjadi kewajiban (uang muka pelanggan) — dicocokkan dengan saldo akun customer_deposit
-        "liability_outstanding": round(totals.get("paid", 0) + totals.get("refund_pending", 0), 2),
+        "liability_outstanding": cents_to_float(totals_sen.get("paid", 0) + totals_sen.get("refund_pending", 0)),
         "by_outlet": list(by_outlet.values()),
     }

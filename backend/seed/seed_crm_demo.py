@@ -13,7 +13,12 @@ import motor.motor_asyncio
 import os
 from pathlib import Path
 from dotenv import load_dotenv
+import sys
 from passlib.context import CryptContext
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # `python3 seed/seed_crm_demo.py` tetap jalan
+from core.money import HALF_UP, dual, sum_cents, to_cents  # noqa: E402
+from services._money.spec import mark  # noqa: E402
 
 # RC-1/RC-8 fix: load backend/.env so this standalone seed writes to the
 # canonical DB (test_database) instead of the wrong hardcoded default.
@@ -82,12 +87,13 @@ def make_customer(idx: int, created_at: datetime, segment: str) -> dict:
         "loyalty_tier": "bronze",          # will update after seeding transactions
         "total_points": 0,
         "lifetime_points": 0,
-        "total_spend": 0.0,
+        **dual("total_spend", 0),          # P3/F6 (ADR-0012): uang = sen + cermin rupiah
         "visit_count": 0,
         "last_transaction_at": None,
         "segment": segment,                # for analytics
         "created_at": created_at,
         "updated_at": created_at,
+        **mark("customers"),
     }
 
 
@@ -99,7 +105,7 @@ def make_transaction(customer_id: str, amount: float, created_at: datetime, bran
         "customer_id": customer_id,
         "transaction_type": "earn",
         "points": points,
-        "amount": amount,
+        **dual("amount", to_cents(amount, rounding=HALF_UP)),
         "description": f"Purchase at {brand_id.replace('brand-', '').title()} Cafe",
         "reference_type": "purchase",
         "reference_id": str(uuid.uuid4()),
@@ -107,6 +113,7 @@ def make_transaction(customer_id: str, amount: float, created_at: datetime, bran
         "outlet_id": outlet_id,
         "created_at": created_at,
         "created_by": "system_seed",
+        **mark("loyalty_transactions"),
     }
 
 
@@ -183,13 +190,13 @@ def build_demo(n: int = 250) -> tuple[list, list]:
 
         # Compute derived stats
         total_pts = sum(t["points"] for t in txns)
-        total_spend = sum(t["amount"] for t in txns)
+        total_spend = sum_cents(t["amount_sen"] for t in txns)
         visit_count = len(txns)
         last_tx = max((t["created_at"] for t in txns), default=None) if txns else None
 
         cust["total_points"] = total_pts
         cust["lifetime_points"] = total_pts
-        cust["total_spend"] = total_spend
+        cust.update(dual("total_spend", total_spend))
         cust["visit_count"] = visit_count
         cust["last_transaction_at"] = last_tx
         cust["loyalty_tier"] = tier_from_points(total_pts)
@@ -214,6 +221,7 @@ async def run():
 
     # Insert customers
     if all_customers:
+        # money-ok: dokumen dari build_demo() — total_spend lewat money.dual + tanda versi (make_customer)
         await db.customers.insert_many(all_customers)
     print(f"✅ Inserted {len(all_customers)} customers")
 
@@ -221,6 +229,7 @@ async def run():
     BATCH = 500
     for i in range(0, len(all_transactions), BATCH):
         batch = all_transactions[i:i + BATCH]
+        # money-ok: dokumen dari build_demo() — amount lewat money.dual + tanda versi (make_transaction)
         await db.loyalty_transactions.insert_many(batch)
     print(f"✅ Inserted {len(all_transactions)} transactions")
 

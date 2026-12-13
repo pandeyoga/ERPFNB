@@ -142,9 +142,6 @@
   "services/outlet_service.py",
   "services/profit_walk_service.py"
  ],
- "lb_fund_ledger": [
-  "services/_hr_payroll/dashboard.py"
- ],
  "leave_requests": [
   "services/ai_domain/outlet_hr.py"
  ],
@@ -249,9 +246,6 @@
   "services/_exec_drilldown/outlet_drilldown.py",
   "services/ai_domain/outlet_hr.py",
   "services/ai_finance/close.py"
- ],
- "vouchers": [
-  "services/_hr_payroll/dashboard.py"
  ],
  "wa_links": [
   "services/ai/automations.py",
