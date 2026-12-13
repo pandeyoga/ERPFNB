@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from core.db import get_db
+from core.money import HALF_UP, cents_to_float, read_cents, to_cents
 from services._bank_recon._common import DEFAULT_DATE_TOL_DAYS, DEFAULT_AMOUNT_TOL
 
 
@@ -13,7 +14,7 @@ def match_score(
     date_tol_days: int = DEFAULT_DATE_TOL_DAYS,
     amount_tol: float = DEFAULT_AMOUNT_TOL,
 ) -> float:
-    """Return 0..1 match score, or -1 if not a candidate."""
+    """Return 0..1 match score, or -1 if not a candidate. Nominal & toleransi (rupiah) dibandingkan dalam sen."""
     if not stmt_row.get("date") or not candidate.get("date"):
         return -1.0
     try:
@@ -25,15 +26,16 @@ def match_score(
     if dd > date_tol_days:
         return -1.0
     # FIN-15: direction must match (inflow vs outflow); compare signed amounts
-    a_stmt = float(stmt_row.get("amount", 0))
-    a_cand = float(candidate.get("amount", 0))
+    a_stmt = read_cents(stmt_row, "amount")
+    a_cand = read_cents(candidate, "amount")
     if a_stmt and a_cand and (a_stmt > 0) != (a_cand > 0):
         return -1.0
     da = abs(a_stmt - a_cand)
-    if da > amount_tol:
+    tol = to_cents(amount_tol, rounding=HALF_UP)
+    if da > tol:
         return -1.0
     date_score = 1 - (dd / max(date_tol_days, 1)) * 0.4
-    amount_score = 1 - (da / max(amount_tol, 1)) * 0.3
+    amount_score = 1 - (da / max(tol, 100)) * 0.3   # skor (rasio), bukan nominal
     ref_score = 0.0
     desc = (stmt_row.get("description") or "").lower()
     for token in (candidate.get("doc_no"), candidate.get("reference"), candidate.get("payee_name")):
@@ -80,7 +82,7 @@ async def _build_candidates(
             "doc_no": p.get("doc_no"), "reference": p.get("payment_ref"),
             # outflow, NET of withholding (bank only moves amount − wh_amount)
             "date": p.get("payment_date"),
-            "amount": -round(float(p.get("amount", 0) or 0) - float(p.get("wh_amount", 0) or 0), 2),
+            "amount": cents_to_float(-(read_cents(p, "amount") - read_cents(p, "wh_amount"))),
             "payee_name": payee_name, "description": p.get("description"),
             "reconciled": bool(p.get("reconciled_at")),
         })
@@ -101,16 +103,14 @@ async def _build_candidates(
             seen_je_ids.add(je_id)
             # Sum all lines that hit the bank GL account
             bank_lines = [l for l in je.get("lines", []) if l.get("coa_id") == gl_account_id]
-            net_amount = sum(
-                float(l.get("dr", 0)) - float(l.get("cr", 0)) for l in bank_lines
-            )
-            if abs(net_amount) < 0.01:
+            net_amount = sum(read_cents(l, "dr") - read_cents(l, "cr") for l in bank_lines)   # integer sen
+            if net_amount == 0:
                 continue  # zero-net lines don't affect the bank balance
             cands.append({
                 "target_type": "journal_entry", "target_id": je_id,
                 "doc_no": je.get("doc_no"), "reference": je.get("doc_no"),
                 "date": je.get("entry_date"),
-                "amount": round(net_amount, 2),  # positive=inflow, negative=outflow
+                "amount": cents_to_float(net_amount),  # positive=inflow, negative=outflow
                 "payee_name": None,
                 "description": je.get("description"),
                 "reconciled": bool(je.get("reconciled_at")),
