@@ -16,6 +16,8 @@ Setiap angka dibaca lewat fungsi modul pemiliknya (satu angka, satu fungsi):
 - `inventory_control`— nilai persediaan (`inventory_service.valuation`) = saldo akun `inventory` (semua toko);
 - `fixed_asset_dep`  — register penyusutan = Σ jurnal `fixed_asset_dep`, tanpa entri tak berjurnal (E-02 / R4-17);
 - `vat_settlement`   — settlement PPN tidak basi (`_period.tax_settlement.settlement_drift`, L-44 / E-34).
+- `money_mirror`     — P3/F1 (ADR-0012): `<field>_sen` = cermin rupiah, semua dokumen bertanda, JE seimbang dalam sen
+                       (toleransi 0) di koleksi `services/_money/spec.MONEY_SPEC` (`_money.migrate.mirror_report`).
 Status per cek: ok | fail | skip (prasyarat tidak ada, mis. pemetaan akun kosong) | error (cek gagal dihitung).
 Toleransi selisih: env `INVARIANT_TOLERANCE` (Rp, bawaan 1) dan `INVARIANT_INVENTORY_TOLERANCE` (Rp, bawaan 1.000 —
 nilai persediaan = qty × harga rata-rata, pembulatan per item).
@@ -165,6 +167,17 @@ async def _check_vat_settlement() -> dict:
                    checked=r["checked"], stale=r["stale"][:20])
 
 
+async def _check_money_mirror() -> dict:
+    from services._money.migrate import mirror_report
+    r = await mirror_report()
+    bad = {c: v for c, v in r.items() if v}
+    if not bad:
+        return _result("ok", f"Nilai sen = cermin rupiah di {len(r)} koleksi", collections=sorted(r))
+    detail = "; ".join(f"{c}: " + ", ".join(f"{k} {v[k]}" for k in ("unmarked", "mismatch", "unbalanced") if v.get(k))
+                       + f" (contoh {', '.join(map(str, v['ids']))})" for c, v in bad.items())
+    return _result("fail", f"Nilai sen ≠ cermin rupiah — {detail}", **bad)
+
+
 CHECKS: list[tuple[str, str, Callable[[], Awaitable[dict]], str]] = [
     ("tb_balanced", "Trial Balance seimbang", _check_tb, "/finance/reports?tab=trial-balance"),
     ("je_balanced", "Setiap jurnal seimbang", _check_je, "/finance/journals"),
@@ -173,6 +186,7 @@ CHECKS: list[tuple[str, str, Callable[[], Awaitable[dict]], str]] = [
     ("inventory_control", "Nilai persediaan = akun persediaan GL", _check_inventory, "/inventory/balance"),
     ("fixed_asset_dep", "Register penyusutan = jurnal penyusutan", _check_fixed_asset, "/finance/assets"),
     ("vat_settlement", "Settlement PPN sesuai mutasi", _check_vat_settlement, CLOSE_LINK),
+    ("money_mirror", "Nilai sen = cermin rupiah", _check_money_mirror, "/finance/journals"),
 ]
 
 

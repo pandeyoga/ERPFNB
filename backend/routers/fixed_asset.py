@@ -25,6 +25,8 @@ from core.exceptions import ok_envelope, AuroraException
 from core.security import current_user, enforce_outlet_scope, load_scoped, require_perm, resolve_outlet_filter
 from services import fixed_asset_service
 from models.fixed_asset import ASSET_CATEGORIES, DEP_METHODS
+from models.money_in import (AssetCreateIn, AssetDisposeIn, AssetRevalueIn, AssetUpdateIn,  # G9: body bermodel
+                             DepreciationPostIn)
 
 router = APIRouter(prefix="/api/assets", tags=["fixed_assets"])
 
@@ -53,18 +55,11 @@ async def get_asset_register(
 
 @router.post("/depreciation/post")
 async def post_depreciation_all(
-    payload: dict,
+    body: DepreciationPostIn,
     user: dict = Depends(require_perm("finance.asset.depreciate")),
 ):
-    """Post depreciation for ALL active depreciable assets for a given period.
-    
-    Payload:
-      period: "YYYY-MM"
-    """
-    period = payload.get("period")
-    if not period:
-        raise AuroraException('Period is required', code='MISSING_PERIOD', field='period')
-    result = await fixed_asset_service.post_all_depreciation(period, user_id=user["id"])
+    """Post depreciation for ALL active depreciable assets for a given period (`period` YYYY-MM)."""
+    result = await fixed_asset_service.post_all_depreciation(body.period, user_id=user["id"])
     return ok_envelope(result)
 
 
@@ -92,11 +87,13 @@ async def list_assets(
 
 @router.post("")
 async def create_asset(
-    payload: dict,
+    body: AssetCreateIn,
     user: dict = Depends(require_perm("finance.asset.create")),
 ):
-    """Create new fixed asset."""
-    asset = await fixed_asset_service.create_asset(payload, user_id=user["id"])
+    """Create new fixed asset (+ JE perolehan bila `acquisition_credit_id` diisi)."""
+    if body.outlet_id:
+        enforce_outlet_scope(user, body.outlet_id)
+    asset = await fixed_asset_service.create_asset(body.to_payload(), user_id=user["id"])
     return ok_envelope(asset)
 
 
@@ -123,11 +120,12 @@ async def get_asset(
 @router.put("/{asset_id}")
 async def update_asset(
     asset_id: str,
-    payload: dict,
+    body: AssetUpdateIn,
     user: dict = Depends(require_perm("finance.asset.update")),
 ):
     """Update asset metadata (name, location, outlet, notes)."""
     await _asset_in_scope(asset_id, user)
+    payload = body.to_payload()
     if payload.get("outlet_id"):
         enforce_outlet_scope(user, payload["outlet_id"])
     asset = await fixed_asset_service.update_asset(asset_id, payload, user_id=user["id"])
@@ -165,17 +163,11 @@ async def get_depreciation_schedule(
 @router.post("/{asset_id}/depreciation/post")
 async def post_depreciation_single(
     asset_id: str,
-    payload: dict,
+    body: DepreciationPostIn,
     user: dict = Depends(require_perm("finance.asset.depreciate")),
 ):
-    """Post depreciation for a SINGLE asset for a given period (idempotent).
-    
-    Payload:
-      period: "YYYY-MM"
-    """
-    period = payload.get("period")
-    if not period:
-        raise AuroraException('Period is required', code='MISSING_PERIOD', field='period')
+    """Post depreciation for a SINGLE asset for a given period (`period` YYYY-MM, idempotent)."""
+    period = body.period
     await _asset_in_scope(asset_id, user)
     asset = await fixed_asset_service.get_asset(asset_id)
     if not asset:
@@ -194,7 +186,7 @@ async def post_depreciation_single(
 @router.post("/{asset_id}/dispose")
 async def dispose_asset(
     asset_id: str,
-    payload: dict,
+    body: AssetDisposeIn,
     user: dict = Depends(require_perm("finance.asset.dispose")),
 ):
     """Dispose asset (calculate gain/loss, post JE).
@@ -206,13 +198,14 @@ async def dispose_asset(
       notes: str
     """
     await _asset_in_scope(asset_id, user)
+    proceeds = body.disposal_proceeds if body.disposal_proceeds is not None else body.disposal_amount
     result = await fixed_asset_service.dispose_asset(
         asset_id=asset_id,
         payload={
-            "disposal_date": payload.get("disposal_date"),
-            "disposal_proceeds": payload.get("disposal_proceeds", payload.get("disposal_amount", 0)),
-            "bank_account_id": payload.get("bank_account_id"),
-            "notes": payload.get("notes"),
+            "disposal_date": body.disposal_date,
+            "disposal_proceeds": proceeds or 0,
+            "bank_account_id": body.bank_account_id,
+            "notes": body.notes,
         },
         user_id=user["id"],
     )
@@ -222,7 +215,7 @@ async def dispose_asset(
 @router.post("/{asset_id}/revalue")
 async def revalue_asset(
     asset_id: str,
-    payload: dict,
+    body: AssetRevalueIn,
     user: dict = Depends(require_perm("finance.asset.revalue")),
 ):
     """Revalue asset (post revaluation JE).
@@ -236,9 +229,9 @@ async def revalue_asset(
     result = await fixed_asset_service.revalue_asset(
         asset_id=asset_id,
         payload={
-            "revaluation_date": payload.get("revaluation_date"),
-            "new_fair_value": payload.get("new_fair_value", payload.get("new_cost", 0)),
-            "notes": payload.get("notes"),
+            "revaluation_date": body.revaluation_date,
+            "new_fair_value": body.new_fair_value if body.new_fair_value is not None else (body.new_cost or 0),
+            "notes": body.notes,
         },
         user_id=user["id"],
     )

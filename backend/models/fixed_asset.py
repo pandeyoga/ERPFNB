@@ -9,6 +9,9 @@ from datetime import datetime, timezone
 from typing import Optional
 import uuid
 
+from core.money import HALF_UP, dual, to_cents
+from services._money.spec import mark
+
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -57,19 +60,22 @@ def make_asset_doc(
     created_by: Optional[str],
 ) -> dict:
     now = _now()
+    # P3/F1 (ADR-0012): nilai uang ditulis ganda — `<field>_sen` integer + cermin rupiah (`money.dual`)
+    cost, salvage = to_cents(purchase_cost, rounding=HALF_UP), to_cents(salvage_value, rounding=HALF_UP)
     return {
         "id": str(uuid.uuid4()),
         "asset_code": asset_code,
         "name": name,
         "category": category,
         "purchase_date": purchase_date,
-        "purchase_cost": round(purchase_cost, 2),
-        "salvage_value": round(salvage_value, 2),
-        "current_cost": round(purchase_cost, 2),     # changes on revaluation
+        **dual("purchase_cost", cost),
+        **dual("salvage_value", salvage),
+        **dual("current_cost", cost),     # changes on revaluation
         "useful_life_years": useful_life_years,
         "dep_method": dep_method,
-        "accumulated_dep": 0.0,
-        "book_value": round(purchase_cost, 2),
+        **dual("accumulated_dep", 0),
+        **dual("book_value", cost),
+        **mark("fixed_assets"),
         "outlet_id": outlet_id,
         "location": location,
         "vendor_id": vendor_id,

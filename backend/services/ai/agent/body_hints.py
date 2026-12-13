@@ -46,7 +46,11 @@ BODY_HINTS: dict[str, str] = {
         '"lines": [{"coa_id": "<id akun postable>", "dr": 0, "cr": 0, "memo": ""}], '
         '"attachment_ids": ["<bukti foto/PDF>"], "reference": {"vendor": "", "receipt_no": "", "total": 0, "date": "YYYY-MM-DD",'
         ' "image_hash": ""}, "learn": {"pattern": "<nama vendor>", "coa_id": "<akun beban>"}} — total debit = kredit. '
-        'Untuk foto struk: pakai body "journal" dari POST /api/ai/finance/receipts/analyze apa adanya.'),
+        'Untuk foto struk: pakai body "journal" dari POST /api/ai/finance/receipts/analyze apa adanya. '
+        'Pembuat tidak memposting jurnalnya sendiri (SoD): tanpa izin finance.sod.override kirim "submit": true → '
+        'pengajuan, diposting pengguna lain lewat POST /api/finance/journals/requests/{rid}/post.'),
+    "POST /api/finance/periods/{period}/close": '{"reason": "<opsional>"} — body boleh kosong',
+    "POST /api/finance/periods/{period}/lock": '{"reason": "<opsional>"} — body boleh kosong',
     "POST /api/ar/invoices": (
         '{"customer_id": "", "customer_name": "", "outlet_id": "", "invoice_date": "YYYY-MM-DD", "due_date":'
         ' "YYYY-MM-DD", "credit_terms_days": 30, "notes": "", "invoice_no": "<opsional, unik; kosong = otomatis>",'

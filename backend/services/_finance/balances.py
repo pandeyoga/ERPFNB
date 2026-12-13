@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from core.db import get_db
+from core.money import HALF_UP, MoneyError, cents_to_float, legacy_to_cents, read_cents, to_cents
 from services._finance.scope import coerce_scope
 
 
@@ -26,8 +27,8 @@ async def _aggregate_balance(
         {"$match": coerce_scope(scope, outlet_id).line_match()},
         {"$group": {
             "_id": {"coa_id": "$lines.coa_id", "is_current": {"$eq": ["$period", period]}},
-            "dr": {"$sum": "$lines.dr"},
-            "cr": {"$sum": "$lines.cr"},
+            "dr": {"$sum": "$lines.dr_sen"},     # P3/F1 (ADR-0012): Σ integer sen → rupiah
+            "cr": {"$sum": "$lines.cr_sen"},
         }},
     ]
     async for row in db.journal_entries.aggregate(pipeline):
@@ -35,11 +36,12 @@ async def _aggregate_balance(
         is_current = row["_id"]["is_current"]
         if coa_id not in result:
             result[coa_id] = {"period_dr": 0.0, "period_cr": 0.0, "cumulative_dr": 0.0, "cumulative_cr": 0.0}
-        result[coa_id]["cumulative_dr"] += float(row["dr"])
-        result[coa_id]["cumulative_cr"] += float(row["cr"])
+        dr, cr = cents_to_float(row["dr"]), cents_to_float(row["cr"])
+        result[coa_id]["cumulative_dr"] += dr
+        result[coa_id]["cumulative_cr"] += cr
         if is_current:
-            result[coa_id]["period_dr"] += float(row["dr"])
-            result[coa_id]["period_cr"] += float(row["cr"])
+            result[coa_id]["period_dr"] += dr
+            result[coa_id]["period_cr"] += cr
     return result
 
 
@@ -69,29 +71,33 @@ async def gl_net(coa_ids: list[str]) -> float:
     return round(sum(b["cumulative_dr"] - b["cumulative_cr"] for b in bal.values()), 2)
 
 
-async def unbalanced_journals(*, tolerance: float = 0.01, sample: int = 5, db=None) -> dict:
-    """KTR-JE-SEIMBANG: jurnal posted yang Σ Dr baris ≠ Σ Cr baris atau kurang dari 2 baris (dipindai di Python agar
-    nilai string/None terbaca sama seperti `$convert` audit_impact, bukan diabaikan `$sum`).
+async def unbalanced_journals(*, tolerance: float = 0.0, sample: int = 5, db=None) -> dict:
+    """KTR-JE-SEIMBANG: jurnal posted yang Σ Dr baris ≠ Σ Cr baris atau kurang dari 2 baris (dipindai di Python, bukan
+    `$sum` yang mengabaikan nilai teks). P3/F1 (ADR-0012): dihitung dalam integer sen (`lines.*_sen`, atau cermin lama
+    bila belum dimigrasi — mis. cadangan lama yang dipulihkan); toleransi bawaan 0 sen; nilai tak terbaca atau cermin
+    rupiah ≠ sen (dokumen rusak/diubah di luar aplikasi) = tak seimbang.
     `db`: database lain (mis. hasil latihan pulih, P1-14 `backup_service.verify_database`); bawaan database aktif."""
-    def num(v) -> float:
+    def sen(lines: list, side: str):
         try:
-            return float(v or 0)
-        except (TypeError, ValueError):
-            return 0.0
-    n = bad = 0
-    diff_total = 0.0
+            vals = [(read_cents(ln, side), legacy_to_cents(ln.get(side))) for ln in lines]
+        except (MoneyError, AttributeError):
+            return None
+        return None if any(m is not None and m != c for c, m in vals) else sum(c for c, _ in vals)
+    tol = to_cents(tolerance, rounding=HALF_UP)
+    n = bad = diff_total = 0
     examples: list[str] = []
-    async for je in (db if db is not None else get_db()).journal_entries.find({"deleted_at": None, "status": "posted"},
-                                                  {"_id": 0, "id": 1, "doc_no": 1, "lines.dr": 1, "lines.cr": 1}):
+    async for je in (db if db is not None else get_db()).journal_entries.find({"deleted_at": None, "status": "posted"}, {
+            "_id": 0, "id": 1, "doc_no": 1, "lines.dr": 1, "lines.cr": 1, "lines.dr_sen": 1, "lines.cr_sen": 1}):
         n += 1
         lines = je.get("lines") or []
-        diff = abs(sum(num(ln.get("dr")) for ln in lines) - sum(num(ln.get("cr")) for ln in lines))
-        if diff > tolerance or len(lines) < 2:
+        dr, cr = sen(lines, "dr"), sen(lines, "cr")
+        diff = abs(dr - cr) if dr is not None and cr is not None else None
+        if diff is None or diff > tol or len(lines) < 2:
             bad += 1
-            diff_total += diff
+            diff_total += diff or 0
             if len(examples) < sample:
                 examples.append(je.get("doc_no") or je.get("id"))
-    return {"journals": n, "unbalanced": bad, "diff_total": round(diff_total, 2), "examples": examples}
+    return {"journals": n, "unbalanced": bad, "diff_total": cents_to_float(diff_total), "examples": examples}
 
 
 async def journal_total_by_source(source_type: str) -> dict:
@@ -99,7 +105,7 @@ async def journal_total_by_source(source_type: str) -> dict:
     rows = await get_db().journal_entries.aggregate([
         {"$match": {"deleted_at": None, "status": "posted", "source_type": source_type}},
         {"$unwind": "$lines"},
-        {"$group": {"_id": None, "dr": {"$sum": "$lines.dr"}, "ids": {"$addToSet": "$id"}}},
+        {"$group": {"_id": None, "dr": {"$sum": "$lines.dr_sen"}, "ids": {"$addToSet": "$id"}}},
     ]).to_list(1)
     r = rows[0] if rows else {"dr": 0, "ids": []}
-    return {"amount": round(float(r.get("dr") or 0), 2), "journals": len(r.get("ids") or [])}
+    return {"amount": cents_to_float(r.get("dr") or 0), "journals": len(r.get("ids") or [])}

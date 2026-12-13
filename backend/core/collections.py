@@ -170,6 +170,8 @@ _ALL: tuple[Coll, ...] = (
     Coll("cash_vouchers", "finance", "finance", owners=("services/cash_bank_service.py",)),
     Coll("fund_transfers", "finance", "finance", owners=("services/cash_bank_service.py",)),
     Coll("recurring_journals", "finance", "finance", owners=("services/recurring_journal_service.py",)),
+    Coll("manual_journal_requests", "finance", "finance", owners=("services/_finance/",),
+         note="P3 / L-42 (A1-15): pengajuan JE manual menunggu diposting pengguna lain (SoD pembuat ≠ pemosting)"),
     Coll("bank_recon_sessions", "finance", "finance", owners=("services/_bank_recon/", "services/smart_import/")),
     Coll("bank_recon_rules", "finance", "finance", owners=("services/_bank_recon/",)),
     Coll("bank_recon_row_claims", "finance", "finance", owners=("services/_bank_recon/",),
@@ -317,7 +319,8 @@ _H_CONSENT = ("Bukti persetujuan & penarikan (UU 27/2022 Pasal 24) — tidak bol
 LEGAL_HOLD: dict[str, str] = {
     **{n: _H_FIN for n in (
         "journal_entries", "accounting_periods", "ap_ledgers", "payment_requests", "payment_runs", "ar_invoices",
-        "ar_receipts", "credit_notes", "cash_vouchers", "fund_transfers", "recurring_journals", "bank_recon_sessions",
+        "ar_receipts", "credit_notes", "cash_vouchers", "fund_transfers", "recurring_journals", "manual_journal_requests",
+        "bank_recon_sessions",
         "bank_recon_row_claims",
         "cash_balance_snapshots", "fixed_assets", "depreciation_entries", "asset_events", "budgets")},
     **{n: _H_TAX for n in ("withholding_transactions", "efaktur_export_jobs", "ebupot_export_jobs", "tax_invoices")},

@@ -63,6 +63,16 @@ def normalize_normal_balance(value: Any) -> Optional[str]:
     return _NB_ALIASES.get(value.strip().lower())
 
 
+async def list_accounts(*, type: Optional[str] = None, is_postable: Optional[bool] = None) -> list[dict]:
+    """Akun COA aktif (belum dihapus) urut kode — GET /api/finance/chart-of-accounts (G8: dulu query di router)."""
+    q: dict = {"deleted_at": None, "active": True}
+    if type:
+        q["type"] = type
+    if is_postable is not None:
+        q["is_postable"] = is_postable
+    return await get_db().chart_of_accounts.find(q, {"_id": 0}).sort("code", 1).to_list(None)
+
+
 def is_classified(coa: Optional[dict]) -> bool:
     """Akun sudah berjenis kanonis (syarat diposting lewat JE manual & tampil konsisten di semua laporan)."""
     return bool(coa) and coa.get("type") in ACCOUNT_TYPES

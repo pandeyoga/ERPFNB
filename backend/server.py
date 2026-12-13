@@ -142,6 +142,11 @@ async def lifespan(_: FastAPI):
     except Exception:  # noqa: BLE001
         logger.exception("time_format_migration_failed")
 
+    # ADR-0012 (P3 / F1): uang → integer sen (`money_sen.<koleksi>`, sekali per versi) SEBELUM melayani. Sengaja TANPA
+    # try/except: nilai tak terbaca / Σ sen ≠ cermin / JE tak seimbang → server tidak start (fail-closed).
+    from services._money.migrate import migrate_all as _money_sen
+    await _money_sen()
+
     from services.ai.agent import executor as _ai_executor
     _ai_executor.set_app(app)  # agen menjalankan aksi lewat API ini sendiri (in-process)
 

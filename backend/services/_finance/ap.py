@@ -117,6 +117,25 @@ async def ap_aging(*, as_of: Optional[str] = None, outlet_ids: Optional[list[str
     }
 
 
+async def list_ap_ledgers(*, status: Optional[str] = None, vendor_id: Optional[str] = None, page: int = 1,
+                          per_page: int = 20, user: Optional[dict] = None) -> tuple[list[dict], dict]:
+    """Daftar AP ledger (Kontra Bon) terbaru dulu — GET /api/finance/ap-ledger & alias /ap-invoices (G8: dulu query di
+    router). `user` → lingkup toko (`scoped_query`, P1-16: hutang toko lain / tanpa toko tidak terlihat)."""
+    from core.security import scoped_query
+    q: dict = {"deleted_at": None}
+    if status:
+        q["status"] = status
+    if vendor_id:
+        q["vendor_id"] = vendor_id
+    if user is not None:
+        q = scoped_query(user, q)
+    db = get_db()
+    total = await db.ap_ledgers.count_documents(q)
+    items = await db.ap_ledgers.find(q, {"_id": 0}).sort("invoice_date", -1).skip((page - 1) * per_page) \
+        .limit(per_page).to_list(per_page)
+    return items, {"page": page, "per_page": per_page, "total": total}
+
+
 async def ap_subledger_balance() -> dict:
     """Saldo buku pembantu hutang = Σ `balance` seluruh ap_ledgers hidup (definisi sama dengan kueri produksi E-37 di
     scripts/audit_impact.py). Pembanding akun kontrol GL `accounts_payable` di job data_invariants (P1-9 / L-25)."""
