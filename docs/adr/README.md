@@ -63,4 +63,5 @@ Yang menjadi lebih baik, biaya/risiko yang diterima, pekerjaan lanjutan.
 | ADR-0009 | [Waktu bisnis WIB, stempel waktu UTC](0009-waktu-bisnis-wib.md) | Diterima |
 | ADR-0010 | [Backup BSON lossless + latihan pulih ke database baru](0010-backup-bson-dan-latihan-pulih.md) | Diterima |
 | ADR-0011 | [Legal hold koleksi uang/pajak/audit](0011-legal-hold.md) | Diterima |
+| ADR-0012 | [Uang di ledger & buku pembantu = integer sen (int64)](0012-uang-integer-sen.md) | Diterima |
 | ADR-0014 | [Stempel waktu kanonik, BSON Date hanya koleksi baru, buku migrasi data](0014-stempel-waktu-kanonik-dan-buku-migrasi.md) | Diterima |
