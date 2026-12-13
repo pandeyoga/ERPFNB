@@ -19,7 +19,9 @@ from core import db as core_db
 from core.exceptions import AuroraException, ValidationError
 from tests.race import race, yield_db_ops
 
-A = {"id": "u-a", "email": "a@contoh.com", "full_name": "A", "outlet_ids": ["*"], "role_ids": [], "permissions": ["*"],
+# pengguna uji tunggal: memposting dokumen buatannya sendiri butuh izin eksplisit (SoD P2-5; `*` tidak dihitung)
+A = {"id": "u-a", "email": "a@contoh.com", "full_name": "A", "outlet_ids": ["*"], "role_ids": [],
+     "permissions": ["*", "finance.sod.override"],
      "status": "active"}
 
 

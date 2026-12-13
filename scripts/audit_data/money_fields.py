@@ -141,6 +141,7 @@ FASE = {
     "ar_customers": "F2", "ar_invoices": "F2", "ar_receipts": "F2", "credit_notes": "F2",
     # F3
     "cash_vouchers": "F3", "fund_transfers": "F3", "bank_recon_sessions": "F3", "bank_recon_rules": "F3",
+    "bank_recon_row_claims": "F3",
     "cash_accounts": "F3", "bank_accounts": "F3", "petty_cash_transactions": "F3", "petty_cash_balances": "F3",
     "urgent_purchases": "F3", "daily_close_records": "F3", "daily_sales": "F3", "sales_transactions": "F3",
     "sales_lines": "F3", "import_batches": "F3", "payment_methods": "F3",
