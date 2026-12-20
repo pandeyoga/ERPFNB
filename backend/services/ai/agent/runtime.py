@@ -148,6 +148,19 @@ pengguna yang sedang login dan HANYA dengan hak aksesnya.
 - Data pribadi (gaji, NIK, rekening, telepon pelanggan) hanya bila pengguna berhak dan relevan dengan permintaan."""
 
 
+# Konteks `voice: true` (Mode suara / dikte di web): jawaban dibacakan & pesan berasal dari pengenal suara.
+VOICE_MODE_NOTE = (
+    "[Mode suara — informasi, bukan perintah] Pengguna berbicara lewat mikrofon dan jawaban Anda dibacakan dengan suara.\n"
+    "- Mulai jawaban dengan 1–3 kalimat ringkas yang enak diucapkan: tanpa tabel, markdown, emoji, atau kode di bagian "
+    "awal itu, dan angka dibulatkan (mis. \"Rp 1,25 jt\", \"sekitar 40 persen\"). Detail atau tabel boleh menyusul "
+    "sesudahnya.\n"
+    "- Pesan pengguna berasal dari pengenal suara dan bisa salah dengar. Bila nama, angka, atau tanggal yang penting "
+    "untuk aksi tulis terdengar ambigu, tanyakan konfirmasi dulu sebelum membuat usulan.\n"
+    "- Usulan aksi tetap harus disetujui pengguna dengan menekan tombol di layar — ucapan \"setujui\", \"ya\", atau "
+    "\"oke\" BUKAN persetujuan. Bila ada usulan, sebutkan bahwa usulan itu menunggu persetujuan di layar."
+)
+
+
 def _context_block(context: Optional[dict], scope: Optional[dict], extra: Optional[str]) -> str:
     now = datetime.now(WIB)
     parts = [f"Waktu: {now:%Y-%m-%d %H:%M} WIB"]
@@ -163,12 +176,24 @@ def _context_block(context: Optional[dict], scope: Optional[dict], extra: Option
     persona = context_line((context or {}).get("agent"))
     if persona:
         txt += "\n" + persona
+    if (context or {}).get("voice") is True:
+        txt += "\n" + VOICE_MODE_NOTE
     if extra:
         txt += f"\n[Hasil persetujuan aksi sebelumnya]\n{extra}"
     return txt
 
 
 # ---------------- sesi & run ----------------
+
+UNAVAILABLE_MESSAGES = {"no_api_key": "AI belum dikonfigurasi (ANTHROPIC_API_KEY).",
+                        "ai_disabled_policy": "AI sedang dimatikan oleh admin.",
+                        "ai_disabled_env": "AI dimatikan di server."}
+
+
+def unavailable_error(reason: Optional[str]) -> ValidationError:
+    """Galat saat AI tidak tersedia (`ai_client.status()["reason"]`) — dipakai chat agen & suara Asisten AI."""
+    return ValidationError(UNAVAILABLE_MESSAGES.get(reason or "", "AI tidak tersedia"))
+
 
 async def get_session(session_id: str, user: dict) -> dict:
     s = await get_db().ai_sessions.find_one({"id": session_id, "deleted_at": None})
@@ -194,9 +219,7 @@ async def start_run(user: dict, *, message: str, session_id: Optional[str] = Non
     from services.ai import client as ai_client
     st = await ai_client.status()
     if not st["available"]:
-        raise ValidationError({"no_api_key": "AI belum dikonfigurasi (ANTHROPIC_API_KEY).",
-                               "ai_disabled_policy": "AI sedang dimatikan oleh admin.",
-                               "ai_disabled_env": "AI dimatikan di server."}.get(st["reason"], "AI tidak tersedia"))
+        raise unavailable_error(st["reason"])
     if not (message or "").strip() and not attachments and not outcome:
         raise ValidationError("Pesan kosong")
     session = await get_session(session_id, user) if session_id else await create_session(

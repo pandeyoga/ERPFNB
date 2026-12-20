@@ -1,6 +1,8 @@
 /** /ai/settings — Pemakaian & Pengaturan AI (izin ai.agent.admin): tombol darurat, aksi tulis, anggaran bulanan,
- * kedalaman berpikir agen, serta pemakaian & biaya per fitur / pengguna / hari. Backend: routers/ai.py. */
+ * kedalaman berpikir agen, status mesin suara (STT/TTS), serta pemakaian & biaya per fitur / pengguna / hari.
+ * Backend: routers/ai.py, /ai/agent/voice/config (routers/ai_agent.py). */
 import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { Settings2, Wallet, Cpu, Activity, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -14,8 +16,11 @@ import DataTable from "@/components/shared/DataTable";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import { InlineHelp } from "@/components/shared/InlineHelp";
 import EmptyState from "@/components/shared/EmptyState";
+import StatusPill from "@/components/shared/StatusPill";
 import { FormActionBar } from "@/components/shared/UnsavedChanges";
 import api, { unwrap, unwrapError } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { canOpenPath } from "@/lib/unifiedNav";
 import { fmtNumber, periodJakarta } from "@/lib/format";
 
 export const FEATURE_LABELS = {
@@ -85,6 +90,62 @@ function QualityCard() {
           { key: "tanggal", label: "Tanggal" },
         ]}
         empty={<EmptyState icon={Activity} title="Belum ada keluhan" description="Jawaban yang ditandai 👎 akan muncul di sini untuk ditinjau." />} />
+    </Card>
+  );
+}
+
+/** Status mesin suara Asisten AI (read-only): STT & TTS server bila URL-nya diisi, selain itu mesin browser. */
+function VoiceStatusCard() {
+  const { user, can } = useAuth();
+  const allowed = can("ai.agent.use"); // endpoint dijaga ai.agent.use — jangan memanggil API yang pasti 403
+  const [cfg, setCfg] = useState(null);
+  useEffect(() => {
+    if (!allowed) { setCfg({ failed: true }); return; }
+    api.get("/ai/agent/voice/config", { scope: false }).then((r) => setCfg(unwrap(r) || {})).catch(() => setCfg({ failed: true }));
+  }, [allowed]);
+  const engine = (k) => (cfg?.[k]?.engine === "server" ? "server" : "browser");
+  const rows = [
+    { key: "stt", label: "Ucapan → teks (STT)",
+      server: "Rekaman dikirim ke server STT (STT_API_URL); audio tidak disimpan.",
+      browser: "Pengenal suara bawaan browser (Chrome, Edge, Safari) — audio diproses Google/Apple." },
+    { key: "tts", label: "Membacakan jawaban (TTS)",
+      server: "Audio dari server TTS (TTS_API_URL); bila gagal memakai suara browser.",
+      browser: "Suara bawaan perangkat pengguna (speechSynthesis, bahasa Indonesia)." },
+  ];
+  return (
+    <Card className="p-4 space-y-3" data-testid="ai-voice-card">
+      <CardHeader className="p-0 flex-row items-center gap-1.5 space-y-0">
+        <CardTitle className="text-base">Suara (voice)</CardTitle>
+        <InlineHelp title="Tentang suara" content={"Claude hanya menerima teks: ucapan diubah menjadi teks dulu (STT), lalu jawaban dibacakan (TTS) oleh mesin terpisah.\nPersetujuan usulan aksi tetap lewat klik, tidak lewat suara."} />
+      </CardHeader>
+      {!cfg ? (
+        <p className="text-sm text-muted-foreground">Memuat status suara…</p>
+      ) : cfg.failed ? (
+        <p className="text-sm text-muted-foreground">
+          {allowed ? "Status suara tidak bisa dimuat — pengguna memakai mesin browser." : "Butuh izin Asisten AI (ai.agent.use) untuk melihat status suara."}
+        </p>
+      ) : (
+        <CardContent className="p-0 grid gap-4 md:grid-cols-2">
+          {rows.map((r) => (
+            <div key={r.key} className="flex items-start justify-between gap-3" data-testid={`ai-voice-${r.key}`}>
+              <div className="min-w-0">
+                <p className="text-sm font-medium">{r.label}</p>
+                <p className="text-xs text-muted-foreground">{engine(r.key) === "server" ? r.server : r.browser}</p>
+              </div>
+              <StatusPill status={engine(r.key) === "server" ? "active" : "inactive"} label={engine(r.key) === "server" ? "Server" : "Browser"} />
+            </div>
+          ))}
+        </CardContent>
+      )}
+      {cfg && !cfg.failed && cfg.enabled === false && (
+        <p className="text-xs text-amber-800 dark:text-amber-400 flex items-center gap-1.5"><AlertTriangle className="h-3.5 w-3.5" /> AI sedang dimatikan — fitur suara ikut nonaktif.</p>
+      )}
+      <p className="text-xs text-muted-foreground">
+        Mesin server: isi STT_API_URL (tab WhatsApp) / TTS_API_URL (tab AI) di Integrations.{" "}
+        {canOpenPath(user, "/admin/integrations") && (
+          <Link to="/admin/integrations" className="text-primary underline underline-offset-2" data-testid="ai-voice-settings-link">Buka Integrations</Link>
+        )}
+      </p>
     </Card>
   );
 }
@@ -228,6 +289,8 @@ export default function AISettingsPage() {
           )}
         </Card>
       )}
+
+      <VoiceStatusCard />
 
       <QualityCard />
 

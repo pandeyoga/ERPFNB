@@ -543,6 +543,31 @@ Langkah sama dengan §4h (backup BSON, `migrate --check`). Tidak ada migrasi dat
    `money_mirror` di Admin › Monitoring hijau. Selisih yang muncul setelah `warn` atau rollback: penulis hanya mengubah
    rupiah → `MONEY_SEN_REPAIR=1` (§4h butir 4); rupiah diubah di luar aplikasi → samakan rupiah dengan sen, jangan repair.
 
+## 4p. Update — suara untuk Asisten AI (Desember 2026)
+
+Tidak ada migrasi data. Claude hanya menerima teks: ucapan diubah jadi teks (STT) sebelum dikirim, jawaban dibacakan
+(TTS) oleh mesin terpisah. Audio tidak disimpan di server.
+
+1. **Langsung jalan tanpa setting** — di Asisten AI (halaman `/ai` & panel samping) muncul tombol **mic** (dikte ke kotak
+   tulis) dan **Mode suara** (bicara → terkirim otomatis saat diam → jawaban singkat dibacakan → mendengar lagi). Bawaan
+   memakai pengenal & suara bawaan browser: Chrome, Edge, Safari (termasuk HP). Firefox tidak punya pengenal suara → tombol
+   tidak tampil kecuali STT server diisi. Dengan mesin browser, ucapan diproses layanan Google/Apple — beri tahu pengguna;
+   bila kebijakan perusahaan melarang, isi STT server (butir 3).
+2. **Mikrofon hanya jalan di HTTPS** (Caddy deploy ini memasang HTTPS otomatis bila `SITE_ADDRESS` = domain; `localhost` dikecualikan). Browser meminta izin
+   mikrofon sekali per situs; bila ditolak, izinkan lagi dari ikon gembok di address bar.
+3. **Opsional — STT server** (semua browser, kualitas Whisper, audio tetap di server Anda): isi `STT_API_URL` di
+   Admin › Integrations › WhatsApp (setting yang sama dengan voice note WA) dengan endpoint kompatibel OpenAI
+   `/v1/audio/transcriptions`, mis. server self-host [Speaches](https://speaches.ai/) (faster-whisper). `STT_API_KEY`
+   (opsional) dan `STT_MODEL` mengikuti server tersebut.
+4. **Opsional — TTS server** (suara lebih natural, Admin › Integrations › AI (Claude)): `TTS_API_URL` endpoint kompatibel `/v1/audio/speech`, plus `TTS_MODEL`
+   dan `TTS_VOICE` sesuai server (bawaan `tts-1`/`alloy` = nama OpenAI; server lain memakai nama model/suara sendiri).
+   **Pastikan model punya suara bahasa Indonesia** — bila tidak, kosongkan `TTS_API_URL` (suara browser dipakai). Gagal
+   menghubungi TTS server → otomatis kembali ke suara browser.
+5. **Persetujuan aksi tetap klik** — usulan AI (buat PO, posting jurnal, dll.) tidak bisa disetujui lewat ucapan; di mode
+   suara AI hanya menyebutkan bahwa ada usulan yang menunggu di layar.
+6. **Sesudah update**: buka Asisten AI → tombol mic & Mode suara tampil (di Chrome/Edge/Safari); AI › Pengaturan → kartu
+   *Suara* menunjukkan mesin STT/TTS yang aktif (Server/Browser).
+
 ## 5. Backup
 
 `install.sh` memasang backup harian `fnb-erp-backup` (cron 02:30, log `/var/log/fnb-erp-backup.log`) ke

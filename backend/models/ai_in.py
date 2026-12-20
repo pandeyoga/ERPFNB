@@ -128,10 +128,12 @@ class AiPolicyIn(BodyIn):
 # ───────────────────────────── /api/ai/agent ─────────────────────────────
 
 class AgentContextIn(_Ignore):
-    """Halaman yang sedang dibuka pengguna (hanya informasi untuk prompt)."""
+    """Halaman yang sedang dibuka pengguna (hanya informasi untuk prompt). `voice: true` = pesan dari dikte/Mode suara
+    (jawaban dibacakan) → agen menjawab ringkas dulu & mengonfirmasi data yang mungkin salah dengar."""
     path: Optional[S1000] = None
     title: Optional[S500] = None
     agent: Optional[S100] = None
+    voice: Optional[bool] = None
 
 
 class AgentScopeIn(_Ignore):
@@ -148,6 +150,14 @@ class AgentChatIn(BodyIn):
     attachments: Optional[list[IdStr]] = Field(None, max_length=50)
     context: Optional[AgentContextIn] = None
     scope: Optional[AgentScopeIn] = None
+
+
+VOICE_SPEAK_MAX_CHARS = 1500
+
+
+class VoiceSpeakIn(BodyIn):
+    """Teks yang dibacakan server TTS (POST /api/ai/agent/voice/speak) — dipangkas, 1–1500 karakter."""
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=VOICE_SPEAK_MAX_CHARS)]
 
 
 class _Decision(BodyIn):

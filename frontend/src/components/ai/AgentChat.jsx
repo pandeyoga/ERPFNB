@@ -6,12 +6,14 @@
  *  - "panel" : panel samping TopNav — tata letak sama, ukuran lebih rapat.
  * Isi jawaban: markdown aman, jejak langkah agen, grafik (bisa disematkan), kartu usulan aksi (Setujui/Tolak/Ubah isi),
  * tombol tautan halaman (+tour), file hasil. Kotak tulis: lampiran foto/PDF/Excel, Enter kirim, Shift+Enter baris baru.
+ * Suara (./voice): tombol dikte (ucapan → teks di kotak tulis, kirim manual) & Mode suara (dengar → kirim otomatis →
+ * jawaban dibacakan → dengar lagi). Persetujuan usulan aksi tetap lewat klik di kartu usulan, tidak lewat suara.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   Bot, Paperclip, ArrowUp, X, ExternalLink, FileDown, Loader2, ListChecks, ChevronDown, ChevronRight,
-  CheckCheck, Pin, Copy, Check, FileText, ThumbsUp, ThumbsDown,
+  CheckCheck, Pin, Copy, Check, FileText, ThumbsUp, ThumbsDown, Mic, MicOff, AudioLines,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -27,6 +29,10 @@ import Markdown from "./Markdown";
 import ActionCard from "./ActionCard";
 import ChartBlock from "./ChartBlock";
 import { downloadAgentFile } from "./useAgentChat";
+import { sttEngine, useVoiceConfig } from "./voice/config";
+import { useSpeechInput, voiceErrorMessage } from "./voice/useSpeechInput";
+import { useVoiceMode } from "./voice/useVoiceMode";
+import VoiceModeBar from "./voice/VoiceModeBar";
 
 const ACCEPT = "image/jpeg,image/png,image/webp,image/gif,application/pdf,.csv,.xlsx,.xls,text/csv";
 
@@ -228,11 +234,29 @@ function usePersonas() {
   return { list, persona: valid, setPersona, current: list.find((p) => p.id === valid) };
 }
 
-function Composer({ onSubmit, busy, page, autoFocus, placeholder, personas }) {
+function Composer({ onSubmit, busy, page, autoFocus, placeholder, personas, voice }) {
   const [text, setText] = useState("");
   const [files, setFiles] = useState([]);
   const fileRef = useRef(null);
   const taRef = useRef(null);
+  // Dikte: transkrip final DITAMBAHKAN ke kotak tulis (tidak dikirim otomatis); teks sementara tampil di bawahnya
+  const dict = useSpeechInput({
+    cfg: voice?.cfg,
+    onFinal: (t) => {
+      setText((prev) => (prev.trim() ? `${prev.replace(/\s+$/, "")} ${t}` : t));
+      taRef.current?.focus();
+    },
+    onError: (code, msg) => {
+      const m = voiceErrorMessage(code, msg);
+      if (code === "stt-switched" || code === "no-speech") toast.info(m); else toast.error(m);
+    },
+  });
+  const canVoice = !!voice?.supported;
+  const toggleDictation = () => (dict.listening ? dict.stop() : dict.start({ auto: false }));
+  const toggleVoiceMode = () => {
+    dict.cancel();
+    if (voice.active) voice.exit(); else voice.start();
+  };
 
   useLayoutEffect(() => {
     const el = taRef.current;
@@ -245,6 +269,7 @@ function Composer({ onSubmit, busy, page, autoFocus, placeholder, personas }) {
   const submit = () => {
     const m = text.trim();
     if ((!m && !files.length) || busy) return;
+    if (dict.listening || dict.processing) dict.cancel(); // jangan ada transkrip yang menyusul setelah terkirim
     onSubmit(m, files);
     setText("");
     setFiles([]);
@@ -270,6 +295,12 @@ function Composer({ onSubmit, busy, page, autoFocus, placeholder, personas }) {
         className={cn("min-h-0 resize-none border-0 shadow-none bg-transparent focus-visible:ring-0 px-4",
           page ? "pt-4 pb-2 md:text-[15px] max-h-56" : "pt-3 pb-1 max-h-44")}
         aria-label="Pesan untuk Asisten AI" data-testid="ai-input" />
+      {(dict.listening || dict.processing) && (
+        <p className="px-4 pb-1 text-xs text-muted-foreground break-words" aria-live="polite" data-testid="ai-voice-interim">
+          {dict.processing ? "Mengenali ucapan…" : dict.interim
+            || (dict.engine === "server" ? "Mendengarkan… klik mikrofon lagi bila selesai." : "Mendengarkan… silakan bicara.")}
+        </p>
+      )}
       <div className="flex items-center justify-between gap-2 px-2 pb-2">
         <input ref={fileRef} type="file" multiple accept={ACCEPT} className="hidden" data-testid="ai-file-input"
           onChange={(e) => { setFiles((x) => [...x, ...Array.from(e.target.files || [])].slice(0, 10)); e.target.value = ""; }} />
@@ -277,14 +308,30 @@ function Composer({ onSubmit, busy, page, autoFocus, placeholder, personas }) {
           <Button size="icon-sm" variant="ghost" onClick={() => fileRef.current?.click()} aria-label="Lampirkan file (foto, PDF, Excel)" title="Lampirkan foto, PDF, atau Excel" data-testid="ai-attach">
             <Paperclip className="h-4 w-4" />
           </Button>
+          {canVoice && (
+            <Button size="icon-sm" variant="ghost" onClick={toggleDictation} aria-pressed={dict.listening}
+              disabled={voice.active || dict.processing}
+              aria-label={dict.listening ? "Berhenti dikte" : "Dikte — ucapkan pesan"} title={dict.listening ? "Berhenti dikte" : "Dikte — ucapkan pesan"}
+              data-testid="ai-voice-dictate">
+              {dict.processing ? <Loader2 className="h-4 w-4 animate-spin" />
+                : dict.listening ? <MicOff className="h-4 w-4 animate-pulse" /> : <Mic className="h-4 w-4" />}
+            </Button>
+          )}
           {personas?.list?.length > 1 && (
             <SimpleSelect value={personas.persona} onValueChange={personas.setPersona} ariaLabel="Pilih agen" testId="ai-persona"
-              className="w-40 sm:w-44 border-0 shadow-none bg-transparent text-xs text-muted-foreground"
+              className="w-36 sm:w-44 min-w-0 border-0 shadow-none bg-transparent text-xs text-muted-foreground"
               options={personas.list.map((p) => ({ value: p.id, label: p.nama }))} />
           )}
         </div>
         <div className="flex items-center gap-2">
           {page && <span className="hidden md:inline text-xs text-muted-foreground">Enter kirim · Shift+Enter baris baru</span>}
+          {canVoice && (
+            <Button size="icon-sm" variant="ghost" onClick={toggleVoiceMode} aria-pressed={voice.active}
+              aria-label="Mode suara" title={voice.active ? "Akhiri mode suara" : "Mode suara — bicara langsung dengan AI"}
+              data-testid="ai-voice-mode">
+              <AudioLines className="h-4 w-4" />
+            </Button>
+          )}
           <Button size="icon-sm" onClick={submit} disabled={busy || (!text.trim() && !files.length)} aria-label="Kirim" data-testid="ai-send">
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
           </Button>
@@ -317,11 +364,18 @@ export default function AgentChat({ chat, variant, compact = false, onNavigated,
 
   const go = (path) => { navigate(path); onNavigated?.(path); };
 
-  const submit = async (m, fs = []) => {
+  // opts.voice → pesan dari Mode suara (context.voice = true: agen menjawab singkat untuk dibacakan)
+  const submit = async (m, fs = [], opts = {}) => {
     const sp = scope.outlet ? { outlet_id: scope.outlet.id, outlet_name: scope.outlet.name }
       : scope.brand ? { brand_id: scope.brand.id, brand_name: scope.brand.name } : null;
-    await send({ message: m, files: fs, context: { path: location.pathname + location.search, title: document.title, agent: personas.persona }, scope: sp });
+    return send({ message: m, files: fs, context: { path: location.pathname + location.search, title: document.title, agent: personas.persona },
+      scope: sp, voice: !!opts.voice });
   };
+
+  // Suara: mesin dari /ai/agent/voice/config; tidak didukung / AI mati → tombol mic & Mode suara disembunyikan
+  const voiceCfg = useVoiceConfig();
+  const vm = useVoiceMode({ chat, cfg: voiceCfg, onSubmit: (t) => submit(t, [], { voice: true }) });
+  const voice = { cfg: voiceCfg, supported: !!sttEngine(voiceCfg), active: vm.active, start: vm.start, exit: vm.exit };
 
   const fileNames = (d) => ((d.attachments || []).length ? [`${d.attachments.length} lampiran`] : []);
   const col = page ? "w-full max-w-3xl mx-auto px-4" : "w-full px-4";
@@ -341,7 +395,8 @@ export default function AgentChat({ chat, variant, compact = false, onNavigated,
               <p className="text-sm text-muted-foreground">Apa yang bisa saya bantu hari ini?</p>
             </div>
           </div>
-          <Composer onSubmit={submit} busy={busy} page={page} autoFocus={page} personas={personas} />
+          <VoiceModeBar vm={vm} />
+          <Composer onSubmit={submit} busy={busy} page={page} autoFocus={page} personas={personas} voice={voice} />
           <div className={cn("flex flex-wrap gap-2", page ? "justify-center" : "")}>
             {suggestions.slice(0, page ? 6 : 4).map((s) => (
               <Button key={s.label} size="sm" variant="outline" onClick={() => submit(s.prompt || s.label)} disabled={busy} data-testid="ai-suggestion">
@@ -386,7 +441,8 @@ export default function AgentChat({ chat, variant, compact = false, onNavigated,
         </div>
       </div>
       <div className={cn(col, page ? "pb-4 pt-2 space-y-2" : "pb-3 pt-2 space-y-1.5")}>
-        <Composer onSubmit={submit} busy={busy} page={page} placeholder="Balas Asisten AI…" personas={personas} />
+        <VoiceModeBar vm={vm} />
+        <Composer onSubmit={submit} busy={busy} page={page} placeholder="Balas Asisten AI…" personas={personas} voice={voice} />
         {disclaimer}
       </div>
     </div>
