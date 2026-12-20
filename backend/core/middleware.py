@@ -68,6 +68,7 @@ _CSP = (
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
     "font-src 'self' https://fonts.gstatic.com data:; "
     "img-src 'self' data: blob: https:; "
+    "media-src 'self' blob:; "  # audio jawaban TTS server (objectURL)
     "connect-src 'self' wss:; "
     "frame-ancestors 'none'; "
     "base-uri 'self'; "
@@ -87,7 +88,8 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         resp.headers["X-Frame-Options"] = "DENY"
         resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         resp.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
-        resp.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+        # microphone=(self): dikte & Mode suara Asisten AI (components/ai/voice) di origin sendiri saja
+        resp.headers["Permissions-Policy"] = "camera=(), microphone=(self), geolocation=()"
         # Response berkas (core/file_safety.py) membawa CSP sandbox sendiri — jangan ditimpa CSP SPA (S-05 / R3-03).
         resp.headers.setdefault("Content-Security-Policy", _CSP)
         return resp

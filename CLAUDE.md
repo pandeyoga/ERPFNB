@@ -81,6 +81,9 @@ Tes baru yang tanpa jaringan/DB → tambahkan ke daftar CI.
   TARGETS/REQUIRED/RECORD_TARGETS + preview/commit/rollback di records.py).
 - Endpoint baru wajib lolos `tests/test_ai_action_coverage.py` (tidak boleh 500 lewat agen dengan body kosong/id tak dikenal —
   validasi field wajib pakai `core.exceptions.require_fields`).
+- Suara Asisten AI (Claude hanya teks): `services/ai/voice.py` (`/api/ai/agent/voice/*`; STT `stt.py`, TTS `tts.py`, audio tidak
+  disimpan), UI `components/ai/voice/` (dikte + Mode suara; mesin server bila URL diisi, selain itu browser). Usulan aksi tidak
+  pernah disetujui lewat suara.
 - WhatsApp: kirim lewat `services/whatsapp_service.py` (provider evolution/fonnte/twilio/meta); bot dua arah di
   `services/wa_bot/` (aksi tetap lewat usulan + PIN).
 - Tes: `cd backend && python -m pytest -q tests/test_ai_agent.py tests/test_ai_client.py tests/test_smart_import.py tests/test_wa_bot.py
