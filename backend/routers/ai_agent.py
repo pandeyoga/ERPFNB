@@ -3,16 +3,16 @@
 Semua butuh `ai.agent.use`. Aksi yang dijalankan agen tetap dicek izinnya oleh route domain masing-masing.
 Rencana: docs/ai/AGENTIC_AI_PLAN_2026-11-25.md.
 """
-from typing import Optional
+from typing import Optional, Union
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, File, Query, UploadFile
 from fastapi.responses import Response
 
 from core.exceptions import ok_envelope
 from core.security import require_perm
 from models.ai_in import (ActionApproveIn, ActionBatchIn, ActionRejectIn, AgentChatIn, AgentFeedbackIn, AgentPrefsIn,
-                          PinCreateIn)
-from services.ai import library, pins, prefs
+                          PinCreateIn, VoiceSpeakIn)
+from services.ai import library, pins, prefs, voice
 from services.ai.agent import actions, catalog, runtime
 
 router = APIRouter(prefix="/api/ai/agent", tags=["ai-agent"])
@@ -21,13 +21,36 @@ USE = "ai.agent.use"
 
 @router.post("/chat")
 async def chat(payload: AgentChatIn, user: dict = Depends(require_perm(USE))):
-    """{message, session_id?, attachments?: [attachment_id], context?: {path, title}, scope?: {brand_id, outlet_id,
-    brand_name, outlet_name}} → {session_id, run_id}. Poll GET /runs/{run_id} untuk langkah & jawaban."""
+    """{message, session_id?, attachments?: [attachment_id], context?: {path, title, agent, voice}, scope?: {brand_id,
+    outlet_id, brand_name, outlet_name}} → {session_id, run_id}. Poll GET /runs/{run_id} untuk langkah & jawaban.
+    `context.voice: true` = pesan dari dikte/Mode suara (agen menjawab ringkas dulu; persetujuan tetap lewat tombol)."""
     return ok_envelope(await runtime.start_run(
         user, message=payload.message or "", session_id=payload.session_id or None,
         attachments=list(payload.attachments or [])[:10],
         context=(payload.context.model_dump(exclude_none=True) if payload.context else None) or None,
         scope=(payload.scope.model_dump(exclude_none=True) if payload.scope else None) or None))
+
+
+# ---------------- suara: dikte & Mode suara (audio tidak disimpan) ----------------
+
+@router.get("/voice/config", summary="Konfigurasi suara Asisten AI (engine STT/TTS server atau browser, batas)")
+async def voice_config(user: dict = Depends(require_perm(USE))):
+    return ok_envelope(await voice.config())
+
+
+@router.post("/voice/transcribe", summary="Ucapan → teks lewat server STT (audio tidak disimpan)")
+async def voice_transcribe(file: Union[UploadFile, str, None] = File(None), user: dict = Depends(require_perm(USE))):
+    """Multipart field `file` (audio/webm, ogg, mp4, mpeg, wav, x-wav, aac; maks. 10 MB) → {text}. Galat: 409
+    VOICE_STT_NOT_CONFIGURED · 413 VOICE_AUDIO_TOO_LARGE · 422 VOICE_AUDIO_INVALID (juga tanpa field / field teks) ·
+    502 VOICE_STT_FAILED."""
+    return ok_envelope(await voice.transcribe(file, user))
+
+
+@router.post("/voice/speak", summary="Teks → audio lewat server TTS (tidak disimpan)")
+async def voice_speak(payload: VoiceSpeakIn, user: dict = Depends(require_perm(USE))):
+    """{text} (1–1500 karakter) → audio biner. Galat: 409 VOICE_TTS_NOT_CONFIGURED · 502 VOICE_TTS_FAILED."""
+    audio, media_type = await voice.speak(payload.text, user)
+    return Response(content=audio, media_type=media_type, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/personas", summary="Agen domain yang bisa dipilih pengguna (sesuai izin) + saran pertanyaan")
