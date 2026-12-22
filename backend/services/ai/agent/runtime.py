@@ -24,6 +24,7 @@ from core.db import get_db, serialize
 from core.exceptions import ForbiddenError, NotFoundError, ValidationError
 
 from . import actions, catalog, live, tools
+from core.clock import now_iso as _now
 
 logger = logging.getLogger("aurora.ai.agent")
 
@@ -35,10 +36,6 @@ HEARTBEAT_S = 30
 STALE_S = 180
 INTERRUPTED_TEXT = ("Permintaan ini terhenti karena server dimulai ulang sebelum selesai. "
                     "Tidak ada aksi yang dijalankan tanpa persetujuan — silakan kirim ulang permintaannya.")
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 # ---------------- system prompt (dibekukan per sesi) ----------------

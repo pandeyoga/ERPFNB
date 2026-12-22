@@ -7,8 +7,9 @@ posted Goods Receipts (actual paid prices). Used in:
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timedelta, timezone
 
+from core.clock import days_ago_str
 from core.db import get_db
 from core.enums import GrStatus  # L-40 (E-64): `completed`/`received` tidak pernah ditulis ke GR
 
@@ -64,8 +65,7 @@ async def compare(
         return {"items": [], "period_days": days, "as_of": datetime.now(timezone.utc).isoformat()}
 
     db = get_db()
-    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
-    cutoff_str = cutoff.strftime("%Y-%m-%d")
+    cutoff_str = days_ago_str(days)  # receive_date = tanggal bisnis WIB (ADR-0014)
 
     # Fetch the items (for names + units)
     items_docs = await db.items.find(
@@ -194,7 +194,7 @@ async def vendor_scorecard(vendor_id: str, *, days: int = 180) -> dict:
     price_stability — sourced from POs + GRs. Returns dict for UI scorecard.
     """
     db = get_db()
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+    cutoff = days_ago_str(days)  # order_date/receive_date = tanggal bisnis WIB (ADR-0014)
     pos = await db.purchase_orders.find({
         "vendor_id": vendor_id, "deleted_at": None,
         "order_date": {"$gte": cutoff},

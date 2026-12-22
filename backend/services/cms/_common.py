@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 
 from core.db import get_db
 from core.exceptions import ValidationError
+from core.clock import now_utc as NOW  # noqa: F401 — re-ekspor untuk modul paket ini (CMS = BSON Date)
 
 # content_type (path API) → koleksi konten CMS yang punya workflow/versi/aksi massal
 CONTENT_COLLECTION_MAP = {
@@ -16,10 +17,6 @@ WORKFLOW_STATUSES = ["draft", "pending_review", "approved", "rejected", "publish
 
 PUBLISHED = "published"
 DRAFT = "draft"
-
-
-def NOW():
-    return datetime.now(timezone.utc)
 
 
 def content_collection(content_type: str):

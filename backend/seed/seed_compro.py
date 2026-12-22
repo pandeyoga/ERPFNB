@@ -14,7 +14,7 @@ import asyncio
 import sys
 import uuid
 import random
-from datetime import datetime, timezone, timedelta, date
+from datetime import timedelta
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -26,14 +26,11 @@ load_dotenv(ROOT_DIR / ".env")
 from core.db import init_db, get_db, close_db  # noqa: E402
 from core.money import dual  # noqa: E402
 from services._money.spec import mark  # noqa: E402
-
-
-def now_str() -> str:
-    return datetime.now(timezone.utc).isoformat()
+from core.clock import now_iso as now_str, today_local  # noqa: E402
 
 
 def date_ago(n: int) -> str:
-    return (date.today() - timedelta(days=n)).isoformat()
+    return (today_local() - timedelta(days=n)).isoformat()
 
 
 def uid() -> str:
@@ -63,7 +60,7 @@ async def seed_reservations(db):
     for i in range(30):
         outlet = random.choice(outlets)
         days_offset = random.randint(-7, 14)  # past and future
-        res_date = (date.today() + timedelta(days=days_offset)).isoformat()
+        res_date = (today_local() + timedelta(days=days_offset)).isoformat()
         user = random.choice(members) if members else None
         status = "confirmed" if days_offset > 0 else "completed"
 
@@ -95,7 +92,7 @@ SEED_USER = "seed"
 
 
 def _prev_period() -> str:
-    first = date.today().replace(day=1)
+    first = today_local().replace(day=1)
     return (first - timedelta(days=1)).strftime("%Y-%m")
 
 

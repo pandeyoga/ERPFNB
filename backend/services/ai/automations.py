@@ -24,6 +24,7 @@ from typing import Optional
 
 from core.db import get_db
 from core.exceptions import ForbiddenError, NotFoundError, ValidationError
+from core.clock import now_utc as _now
 
 logger = logging.getLogger("aurora.ai.automations")
 WIB = timezone(timedelta(hours=7))
@@ -53,10 +54,6 @@ TEMPLATES = {
                    "spec": {"dataset": "petty_cash", "period": "yesterday",
                             "metrics": [{"fn": "sum", "field": "amount", "as": "nilai"}]}},
 }
-
-
-def _now() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 def _perms(user: dict) -> set[str]:

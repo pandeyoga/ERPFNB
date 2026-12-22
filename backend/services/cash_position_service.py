@@ -17,17 +17,14 @@ from core.db import get_db, serialize
 from core.money import HALF_UP, cents_to_float, dual, prorate, read_cents, round_sen, to_cents
 from services._money.spec import mark as money_mark
 from core.enums import ApStatus  # L-40 (E-64): AP jatuh tempo dihitung dari due_date, bukan status
-from core.clock import today_local
+from core.clock import days_ago_str, today_local
 from core.exceptions import NotFoundError, ValidationError
 from services.cache_service import cache_or_compute, cache_invalidate
+from core.clock import now_iso as _now
 
 logger = logging.getLogger("aurora.cash_position")
 
 VALID_TYPES = ("bank", "petty_cash", "ewallet", "other")
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def _doc(extra: dict | None = None) -> dict:
@@ -336,7 +333,7 @@ async def compute_position(
     ap_total = sum(read_cents(r, "balance") for r in ap_rows)
 
     # 30-day burn rate (avg daily expenses from journal_entries last 30 days)
-    cut = (datetime.now(timezone.utc) - timedelta(days=30)).strftime("%Y-%m-%d")
+    cut = days_ago_str(30)  # entry_date = tanggal bisnis WIB (ADR-0014)
     pipeline = [
         {"$match": {"status": "posted", "deleted_at": None, "entry_date": {"$gte": cut}}},
         {"$unwind": "$lines"},

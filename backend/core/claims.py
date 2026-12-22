@@ -15,19 +15,15 @@ Aturan pakai:
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
 from typing import Any, AsyncIterator, Iterable, Optional, Union
 
 from pymongo import ReturnDocument
 
 from core.db import get_db
 from core.exceptions import ConflictError
+from core.clock import now_iso as _now
 
 Statuses = Union[str, Iterable[Optional[str]]]
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def _as_list(s: Statuses) -> list:

@@ -22,13 +22,9 @@ from core.db import get_db
 from core.money import cents_to_float, read_cents
 from core.enums import ApStatus  # L-40 (E-64): AP jatuh tempo dihitung dari due_date, bukan status
 from core.clock import today_local
+from core.clock import now_iso as _now
 
 logger = logging.getLogger("aurora.daily_briefing")
-
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def _greeting_for_hour(h: int, name: str) -> str:

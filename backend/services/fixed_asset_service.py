@@ -39,6 +39,7 @@ from core.money import HALF_UP, cents_to_float, dual, read_cents, round_sen, spl
 from models.fixed_asset import make_asset_doc, make_dep_entry, make_asset_event, ASSET_CATEGORIES
 from services import gl_mapping
 from services._money.spec import mark as money_mark
+from core.clock import now_iso as _now
 
 logger = logging.getLogger("aurora.fixed_asset")
 
@@ -51,10 +52,6 @@ DISPOSABLE = ("active", "revalued", "fully_depreciated")
 _IN_PROGRESS = ("depreciating", "disposing", "revaluing")   # status antara selama klaim
 _PERIOD_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 _BUSY = "Aset sedang diproses (penyusutan/pelepasan/revaluasi) oleh proses lain — muat ulang lalu coba lagi"
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 async def _category_account(category: Optional[str]) -> Optional[str]:

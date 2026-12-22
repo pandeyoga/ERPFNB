@@ -12,7 +12,7 @@ from typing import Callable, Optional
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
-from core.clock import now_iso
+from core.clock import now_iso as _now
 
 try:
     import pytz
@@ -36,10 +36,6 @@ def job_id_with_aliases(job_id: str) -> list[str]:
     """Id job + id lama yang sudah diganti namanya (untuk riwayat run)."""
     job_id = resolve_job_id(job_id)
     return [job_id, *sorted(old for old, new in JOB_ALIASES.items() if new == job_id)]
-
-
-def _now() -> str:
-    return now_iso()  # P2-1: stempel UTC kanonik (dulu datetime.now() naif = jam server)
 
 
 def _register(

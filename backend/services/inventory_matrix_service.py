@@ -15,8 +15,8 @@ Par level resolution priority:
 from __future__ import annotations
 
 import re
-from core.clock import period_now as _biz_period, today_str as _biz_today  # SSOT-11: WIB business date
-from datetime import datetime, timedelta, timezone
+from core.clock import days_ago_str, period_now as _biz_period, today_str as _biz_today  # SSOT-11: WIB business date
+from datetime import datetime, timezone
 from typing import Optional
 
 from core.db import get_db
@@ -61,7 +61,7 @@ async def _compute_par_from_outflow(
     Returns 0 if no outflow history.
     """
     db = get_db()
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).date().isoformat()
+    cutoff = days_ago_str(days)  # movement_date = tanggal bisnis WIB (ADR-0014)
     pipeline = [
         {"$match": {
             "deleted_at": None,

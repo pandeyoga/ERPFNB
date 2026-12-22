@@ -16,7 +16,6 @@ pembuatnya: satu orang bisa merekayasa jurnal tanpa pemeriksa. Sekarang:
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
 from typing import Optional
 
 from core.audit import log as audit_log
@@ -25,6 +24,7 @@ from core.db import get_db, serialize
 from core.exceptions import ForbiddenError, ValidationError
 from core.money import dual
 from services._money.spec import mark as money_mark
+from core.clock import now_iso as _now
 
 COLL = "manual_journal_requests"
 SUBMITTED, POSTING, POSTED, REJECTED = "submitted", "posting", "posted", "rejected"
@@ -32,10 +32,6 @@ STATUSES = (SUBMITTED, POSTING, POSTED, REJECTED)
 _PAYLOAD_KEYS = ("entry_date", "description", "outlet_id", "vendor_id", "lines", "attachment_ids", "reference", "learn",
                  "auto_reverse", "allow_duplicate_evidence")
 _BUSY = "Pengajuan jurnal sudah diposting/ditolak/sedang diproses pengguna lain — muat ulang halaman"
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def _name(user: dict) -> Optional[str]:

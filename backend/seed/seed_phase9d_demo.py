@@ -14,10 +14,7 @@ from dotenv import load_dotenv
 load_dotenv(Path(__file__).parent.parent / ".env")
 
 from core.db import init_db, get_db, close_db
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+from core.clock import now_iso as _now
 
 
 async def seed():

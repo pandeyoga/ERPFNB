@@ -18,12 +18,9 @@ from core.money import cents_to_float, read_cents, sum_cents
 from core.enums import ApStatus  # L-40 (E-64): AP jatuh tempo dihitung dari due_date, bukan status
 from services import telegram_service, whatsapp_service, email_service
 from services.cache_service import cache_or_compute
+from core.clock import now_iso as _now
 
 logger = logging.getLogger("aurora.owner_digest")
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 # ====================== SUBSCRIPTION CRUD ======================

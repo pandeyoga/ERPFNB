@@ -10,17 +10,13 @@ from __future__ import annotations
 
 import re
 import uuid
-from datetime import datetime, timezone
 from typing import Optional
 
 from pymongo.errors import DuplicateKeyError
 
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, ValidationError
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+from core.clock import now_iso as _now
 
 
 async def list_records(col: str, query: dict, *, sort_field: str, skip: int, limit: int) -> tuple[list[dict], int]:

@@ -17,9 +17,9 @@ repeat-orders can be one-tap on the mobile form.
 
 FDO = Floor Daily Order (for floor/service staff).
 """
-from datetime import datetime, timedelta, timezone
 from typing import AsyncIterator, Iterable, Optional
 
+from core.clock import days_ago_str
 from core.db import get_db, serialize
 from core.money import cents_to_float
 from utils.mongo_regex import exact_ci
@@ -249,7 +249,7 @@ async def _enrich_lines_with_market_list(lines: list[dict], *, user: dict, outle
 async def favorites(*, outlet_id: str, kind: str, limit: int = 12) -> list[dict]:
     """Compute the most-frequent items used in this outlet's KDO/BDO/FDO PRs in the last 30 days."""
     db = get_db()
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=30)).strftime("%Y-%m-%d")
+    cutoff = days_ago_str(30)  # request_date = tanggal bisnis WIB (ADR-0014)
     cursor = db[STORAGE].find(
         _order_query(kinds=[kind], outlet_ids=[outlet_id], date_from=cutoff),
     ).sort("request_date", -1).limit(200)

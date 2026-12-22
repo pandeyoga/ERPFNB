@@ -7,19 +7,15 @@ import html
 import logging
 import re
 import uuid
-from datetime import datetime, timezone
 from typing import Optional
 
 from core.db import get_db, serialize
 from core.exceptions import ValidationError
 from core.security import (attach_outlet_scope, get_user_permissions, has_group_scope, load_scoped,
                            scoped_query)
+from core.clock import now_iso as _now
 
 logger = logging.getLogger("aurora.job_application")
-
-
-def _now():
-    return datetime.now(timezone.utc).isoformat()
 
 
 async def create_application(data: dict) -> dict:

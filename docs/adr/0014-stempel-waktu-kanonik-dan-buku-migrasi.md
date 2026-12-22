@@ -29,5 +29,6 @@ besar tanpa catatan kapan dan berapa dokumen (R1-18), tanpa kunci saat beberapa 
 ## Konsekuensi
 - Kueri rentang/urut teks benar lintas penulis; jejak audit perubahan data oleh migrasi tersedia (legal hold).
 - Boot pertama setelah rilis memindai koleksi di `TIME_FORMAT_SPEC` sekali (regex di server); boot berikutnya tidak.
-- Sisa utang: ±90 helper `_now()` lokal masih ada (semua sudah kanonik atau BSON konsisten); penggantian massal ke
-  `core/clock` bertahap, bukan refactor sekaligus. Batas jendela "N hari terakhir" dari UTC (selisih ≤ 1 hari) belum.
+- Utang dilunasi (2026-12-22): 93 helper jam lokal (`_now()`, `_now_iso()`, `NOW()` …) diganti impor `core/clock`
+  (`now_iso as _now` / `now_utc`; nilai identik, tipe tersimpan tidak berubah). Jendela "N hari terakhir" atas tanggal
+  bisnis = `days_ago_str(N)` (WIB). Penjaga: `tests/test_p4_clock_helpers.py` (helper lokal, jendela UTC, jam naif).

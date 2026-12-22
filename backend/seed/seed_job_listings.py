@@ -9,7 +9,6 @@ Run: python -m seed.seed_job_listings
 import asyncio
 import sys
 import uuid
-from datetime import datetime, timezone
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -19,10 +18,7 @@ sys.path.insert(0, str(ROOT_DIR))
 load_dotenv(ROOT_DIR / ".env")
 
 from core.db import init_db, get_db, close_db  # noqa: E402
-
-
-def now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+from core.clock import now_iso as now  # noqa: E402
 
 
 JOBS = [

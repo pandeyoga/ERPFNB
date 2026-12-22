@@ -1,5 +1,5 @@
 """Leave Request service."""
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Optional
 
 from core.audit import log as audit_log
@@ -11,6 +11,7 @@ from utils.mongo_regex import prefix_match
 from core.exceptions import ForbiddenError, NotFoundError, ValidationError
 from models.leave_request import LEAVE_TYPES, make_leave_request
 from services import approval_service
+from core.clock import now_iso as _now
 
 
 # HR/manager perms that MAY act on any employee's leave record (not just their own).
@@ -115,10 +116,6 @@ async def _assert_can_manage_leave(user_id: str, leave_doc: dict) -> None:
         "Tidak boleh mengubah/menghapus data cuti karyawan lain",
         code="LEAVE_OWNERSHIP_REQUIRED",
     )
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 # Annual leave entitlement per type (days/year). Single source of truth shared by

@@ -29,6 +29,7 @@ from core.audit import log as audit_log
 
 from . import engine
 from . import mapping as mp
+from core.clock import now_iso as _now
 
 PREVIEW_TX = 50
 LOCKED = ("submitted", "validating", "validated")
@@ -36,10 +37,6 @@ LOCKED = ("submitted", "validating", "validated")
 # commit yang mati di tengah dilepas setelah batas ini (R2-08) dan bisa di-commit ulang (kunci alami mencegah ganda).
 COMMIT_STALE_MINUTES = 30
 DELIVERY = ("GoFood", "GrabFood", "ShopeeFood")
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def _rp(v: Any) -> str:

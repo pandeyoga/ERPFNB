@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import re
 import uuid
-from datetime import datetime, timezone
 from typing import Optional
 
 from pymongo.errors import DuplicateKeyError
@@ -23,12 +22,9 @@ from core.exceptions import ConflictError, ForbiddenError, NotFoundError, Valida
 from core.security import USER_SAFE_PROJECTION, get_user_permissions, hash_password_async, scoped_outlet_ids
 from core.validators import validate_password_strength
 from repositories.base import Repo
+from core.clock import now_iso as _now
 
 roles_repo = Repo("roles")
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 # ───────────────────────────── pengguna ─────────────────────────────

@@ -26,7 +26,7 @@ import logging
 import re
 import uuid
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
+from datetime import datetime
 from decimal import Decimal
 from typing import Optional
 
@@ -38,16 +38,13 @@ from utils.mongo_regex import prefix_match
 from models.efaktur import make_export_job
 from services import tax_profile_service as tps
 from services import tax_rules_id as rules
+from core.clock import now_iso as _now
 
 logger = logging.getLogger("aurora.efaktur")
 
 FK_SERIES = {"code": "FK", "prefix": "FK", "format": "FK-{YYYY}-{0000}", "padding": 5, "reset": "yearly"}
 JOB_TYPES = ("keluaran", "masukan", "all")
 _NSFP_RE = re.compile(r"^\d{16,17}$")   # 17 digit Coretax; 16 digit faktur e-Faktur lama (010.000-26.00000001)
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def _job_type(job_type: Optional[str]) -> str:

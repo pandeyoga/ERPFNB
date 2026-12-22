@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import datetime, timezone
 from typing import Optional
 
 from core.audit import log as audit_log
@@ -25,12 +24,9 @@ from core.money import HALF_UP, MoneyError, apply_rate, cents_to_float, dual, re
 from services._money.spec import mark
 from services.payment_service import new_payment_doc
 from utils.number_series import next_doc_no
+from core.clock import now_iso as _now
 
 logger = logging.getLogger("aurora.payment_run_template")
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 # ====================== QUERY ======================

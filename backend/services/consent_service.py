@@ -31,11 +31,11 @@ import logging
 import os
 import time
 import uuid
-from datetime import datetime, timezone
 from typing import Iterable, Optional
 
 from core.db import get_db
 from core.exceptions import ConflictError, NotFoundError, ValidationError, require_fields
+from core.clock import now_iso as _now
 
 logger = logging.getLogger("aurora.consent")
 
@@ -78,10 +78,6 @@ PURPOSES: dict[str, dict] = {
 }
 ALL_PURPOSES = "all"                      # dipakai peristiwa `erase` (berlaku untuk semua tujuan)
 MARKETING_PURPOSE = {"whatsapp": "marketing_whatsapp", "email": "marketing_email"}
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 # ── kunci subjek (tanpa PII polos) ─────────────────────────────────────────────────────────────────────────────

@@ -8,8 +8,6 @@ from core.exceptions import ValidationError
 from core.money import cents_to_float, read_cents
 logger = logging.getLogger("aurora.reports")
 
-def _now():
-    return datetime.now(timezone.utc).isoformat()
 
 def _parse_date(s, *, fallback_today=False):
     if not s:

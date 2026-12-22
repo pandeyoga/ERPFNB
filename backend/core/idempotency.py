@@ -42,15 +42,12 @@ from pymongo.errors import DuplicateKeyError
 
 from core.db import get_db
 from core.exceptions import ConflictError, ValidationError
+from core.clock import now_iso as _now
 
 HEADER = "Idempotency-Key"
 BODY_FIELDS = ("idempotency_key", "client_request_id")
 COLLECTION = "idempotency_keys"
 MAX_LEN = 200
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def key_from(payload: Optional[dict] = None, request: Any = None) -> Optional[str]:

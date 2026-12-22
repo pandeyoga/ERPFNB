@@ -1,11 +1,11 @@
 """Shared helpers, constants, and guards for budget service."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 
 from core.db import get_db
 from core.money import HALF_UP, cents_to_float, legacy_to_cents, to_cents
+from core.clock import now_iso as _now  # noqa: F401 — re-ekspor untuk modul paket ini
 
 # ─────────────────────────────────────────────────────────────
 # Constants
@@ -13,10 +13,6 @@ from core.money import HALF_UP, cents_to_float, legacy_to_cents, to_cents
 
 MONTH_COLS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 MONTH_IDX = {m: f"{i+1:02d}" for i, m in enumerate(MONTH_COLS)}
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 # ─────────────────────────────────────────────────────────────

@@ -25,7 +25,6 @@ import re
 import logging
 import uuid
 from core.clock import period_now as _biz_period, today_str as _biz_today  # SSOT-11: WIB business date
-from datetime import datetime, timezone
 from typing import Optional
 
 from core.audit import log as audit_log
@@ -40,12 +39,9 @@ from core import outbox
 from core.tx import run_in_transaction, tx_active
 from services import approval_service, gl_mapping, journal_service
 from utils.number_series import next_doc_no
+from core.clock import now_iso as _now
 
 logger = logging.getLogger("aurora.payment")
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 # ---------------- PAY TYPES ----------------

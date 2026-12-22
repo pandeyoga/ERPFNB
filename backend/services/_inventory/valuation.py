@@ -30,7 +30,6 @@ import asyncio
 import logging
 import random
 import uuid
-from datetime import datetime, timezone
 from typing import Iterable, Optional
 
 from decimal import Decimal
@@ -45,6 +44,7 @@ from services._money.spec import MARK, MONEY_SPEC, mark
 from services._inventory import batches as inv_batches
 from services._inventory import movement_types as mt
 from services._inventory.units import load_items, to_base
+from core.clock import now_iso as _now
 
 logger = logging.getLogger("aurora.inventory.valuation")
 
@@ -55,10 +55,6 @@ _MAX_RETRY = 60
 # Nilai mutasi: total_cost_sen (bertanda, integer sen). Data lama tanpa total_cost diisi `migrate_inventory_ledger`
 # (qty × unit_cost) lalu di-backfill ke sen SEBELUM saldo dihitung ulang — pembaca hanya menjumlahkan sen.
 VALUE_SEN = "$total_cost_sen"
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def balance_id(outlet_id: Optional[str], item_id: Optional[str]) -> str:

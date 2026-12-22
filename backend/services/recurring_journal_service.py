@@ -18,7 +18,7 @@ from __future__ import annotations
 import calendar
 import logging
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date
 from typing import Optional
 
 from core.audit import log as audit_log
@@ -27,13 +27,10 @@ from core.db import get_db, serialize
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.money import dual
 from services._money.spec import mark as money_mark
+from core.clock import now_iso as _now
 
 logger = logging.getLogger("aurora.recurring_journal")
 FREQUENCIES = {"monthly": ("Bulanan", 1), "quarterly": ("Kuartalan", 3), "yearly": ("Tahunan", 12)}
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def _on(y: int, m: int, day: int) -> date:

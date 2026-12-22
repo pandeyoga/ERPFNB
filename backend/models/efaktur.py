@@ -5,15 +5,11 @@ Covers:
 - FakturLine: detail baris barang/jasa
 - ExportJob: audit trail of every CSV/XML export
 """
-from datetime import datetime, timezone
 from typing import Optional
 import uuid
 
 from core.money import dual
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+from core.clock import now_iso as _now
 
 
 # Kode Jenis Transaksi (KTR) per DJP

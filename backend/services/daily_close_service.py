@@ -13,7 +13,6 @@ close event in `daily_close_records` with notification to finance.
 import uuid
 
 from pymongo.errors import DuplicateKeyError
-from datetime import datetime, timezone
 from typing import Optional
 
 from core.audit import log as audit_log
@@ -23,10 +22,7 @@ from core.money import cents_to_float, dual, read_cents, to_cents
 from core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from services import notification_service, outlet_service, upload_service
 from services._money.spec import mark as money_mark
-
-
-def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+from core.clock import now_iso as _now_iso
 
 
 async def _sales_check(outlet_id: str, date_str: str) -> dict:

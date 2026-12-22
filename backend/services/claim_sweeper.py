@@ -31,6 +31,7 @@ from core.claims import claim_transition
 from core.db import get_db
 from core.exceptions import ConflictError
 from core.money import read_cents
+from core.clock import now_utc as _now
 
 logger = logging.getLogger("aurora.claim_sweeper")
 
@@ -62,10 +63,6 @@ def stale_minutes() -> int:
         return max(1, int(os.environ.get("CLAIM_SWEEP_STALE_MINUTES") or 15))
     except ValueError:
         return 15
-
-
-def _now() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 def _parse(v: Any) -> Optional[datetime]:

@@ -1,11 +1,7 @@
 """Budget vs Actual models — Sprint 2 Enhanced (v0.3.5)."""
-from datetime import datetime, timezone
 from typing import Optional
 import uuid
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+from core.clock import now_iso as _now
 
 
 # Standard F&B P&L categories for rollup

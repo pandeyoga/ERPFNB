@@ -7,7 +7,6 @@ dicek oleh route yang dipanggil. Semua tercatat di audit log (usulan asli, perub
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
 from typing import Any, Optional
 
 from core.audit import log as audit_log
@@ -15,12 +14,9 @@ from core.db import get_db, serialize
 from core.exceptions import ForbiddenError, NotFoundError, ValidationError
 
 from . import catalog, executor
+from core.clock import now_iso as _now
 
 RISK_LABEL = {"rendah": "Rendah", "sedang": "Sedang", "tinggi": "Tinggi", "kritis": "Kritis"}
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 async def _preview(op: catalog.Op, user: dict, path_params: dict, body: Any, scope: Optional[dict]) -> Optional[dict]:

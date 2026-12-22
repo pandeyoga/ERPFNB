@@ -29,7 +29,6 @@ izin eksplisit `finance.sod.override`, tercatat di audit log (`approval_service.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
 from typing import Optional
 
 from pymongo import ReturnDocument
@@ -45,6 +44,7 @@ from utils.mongo_regex import prefix_match
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from services import cash_bank_service as cb
 from utils.number_series import next_doc_no
+from core.clock import now_iso as _now
 
 KINDS = {
     "ar_credit_note": {"series": "CN", "label": "Credit note pelanggan"},
@@ -56,10 +56,6 @@ SETTLEMENTS = {"offset": "Potong tagihan", "refund": "Refund tunai/transfer"}
 _OPEN = ("draft", "submitted", "posting", "posted", "voiding")
 _AR_OK = ("sent", "partial", "overdue", "paid", "credited")
 _SOURCE = "credit_note"
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def _r(x) -> float:

@@ -24,12 +24,9 @@ from services._inventory import valuation as inv_val
 from services._inventory.units import load_items, to_base
 from services._money.spec import mark
 from utils.number_series import next_doc_no
+from core.clock import now_iso as _now
 
 EPS = 1e-6
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 async def _on_hand_qty(db, outlet_id: str, item_id: str) -> float:

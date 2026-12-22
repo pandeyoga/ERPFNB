@@ -30,14 +30,11 @@ from core import outbox
 from services import gl_mapping, journal_service
 from services._money.spec import mark
 from utils.number_series import next_doc_no
+from core.clock import now_iso as _now
 
 _LEGACY_MSG = "Payment Request mingguan lama (hanya-baca) — bukan Payment; buat Payment baru di Keuangan › Payments"
 
 logger = logging.getLogger("aurora.payment_run")
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 # ====================== QUERY ======================

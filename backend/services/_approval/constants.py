@@ -1,11 +1,7 @@
 """Shared constants for approval engine (entity catalogs + default workflows)."""
-from datetime import datetime, timezone
 
 from core.enums import payment_only
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+from core.clock import now_iso as _now  # noqa: F401 — re-ekspor untuk modul paket ini
 
 
 # Map entity_type → mongo collection

@@ -7,7 +7,6 @@ Beda dari Market List Reference Price yang adalah benchmark kuartalan.
 import re
 import logging
 from core.clock import period_now as _biz_period, today_str as _biz_today  # SSOT-11: WIB business date
-from datetime import datetime, timezone
 from typing import Optional
 
 from pymongo import ReturnDocument
@@ -16,12 +15,9 @@ from pymongo.errors import DuplicateKeyError
 from core.db import get_db, serialize
 from core.exceptions import NotFoundError
 from models.market_list import make_price_history
+from core.clock import now_iso as _now
 
 logger = logging.getLogger("aurora.vendor_item")
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 async def upsert_vendor_item(

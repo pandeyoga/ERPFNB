@@ -7,14 +7,11 @@ from __future__ import annotations
 
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Optional
 
 from core.exceptions import NotFoundError
-
-
-def _now() -> datetime:
-    return datetime.now(timezone.utc)
+from core.clock import now_utc as _now
 
 
 def ser(doc):

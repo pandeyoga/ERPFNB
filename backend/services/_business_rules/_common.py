@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from core.clock import now_iso as _now  # noqa: F401 — re-ekspor untuk modul paket ini
 
 logger = logging.getLogger("aurora.business_rules")
 
@@ -25,7 +25,3 @@ RULE_TYPE_LABELS: dict[str, str] = {
 }
 
 VALID_SCOPE_TYPES: tuple[str, ...] = ("group", "brand", "outlet")
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()

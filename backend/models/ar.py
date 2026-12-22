@@ -6,16 +6,12 @@ Covers:
 - ARInvoiceLine: invoice line items
 - ARReceipt: payment received against invoice
 """
-from datetime import datetime, timezone
 from typing import Optional
 import uuid
 
 from core.money import dual
 from services._money.spec import mark
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+from core.clock import now_iso as _now
 
 
 AR_CHANNELS = [

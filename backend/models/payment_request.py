@@ -7,10 +7,7 @@ from datetime import datetime, timezone
 from typing import Optional
 from pydantic import BaseModel
 import uuid
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+from core.clock import now_iso as _now
 
 
 class PaymentRequestItem(BaseModel):

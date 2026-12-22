@@ -7,18 +7,14 @@ Digunakan sebagai referensi/benchmark di KDO/BDO/FDO.
 import re
 import io
 import logging
-from datetime import datetime, timezone
 from typing import Optional
 
 from core.db import get_db, serialize
 from core.exceptions import NotFoundError, ValidationError
 from models.market_list import make_quarter, make_ml_price
+from core.clock import now_iso as _now, now_local
 
 logger = logging.getLogger("aurora.market_list")
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 # =================== QUARTERS ===================
@@ -500,7 +496,7 @@ async def export_market_list_excel(year: int) -> bytes:
     # Subtitle
     ws.merge_cells(f"A2:{get_column_letter(len(all_cols))}2")
     sub_cell = ws["A2"]
-    sub_cell.value = f"Generated: {datetime.now().strftime('%d %B %Y')} | FnB Group ERP v0.3.0"
+    sub_cell.value = f"Generated: {now_local().strftime('%d %B %Y')} | FnB Group ERP v0.3.0"
     sub_cell.font = Font(italic=True, size=9, color="666666")
     sub_cell.alignment = center_align
 

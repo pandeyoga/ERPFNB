@@ -44,7 +44,7 @@ def db(monkeypatch):
 @pytest.fixture()
 def frozen(monkeypatch):
     from core import clock
-    from services import cash_position_service, procurement_workboard_service
+    from services import cash_position_service
 
     class _Dt(datetime):
         @classmethod
@@ -53,7 +53,7 @@ def frozen(monkeypatch):
 
     monkeypatch.setattr(clock, "now_local", lambda: FROZEN.astimezone(clock.TZ))
     monkeypatch.setattr(cash_position_service, "datetime", _Dt)
-    monkeypatch.setattr(procurement_workboard_service, "datetime", _Dt)
+    # procurement_workboard_service: jendela hari kini dari core.clock.days_ago_str (now_local dibekukan di atas)
     return FROZEN
 
 

@@ -1,12 +1,8 @@
 """Market List models — quarterly reference pricing + vendor item catalog."""
 import uuid
-from datetime import datetime, timezone
 from typing import Optional
 from pydantic import BaseModel, Field
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+from core.clock import now_iso as _now
 
 
 # ---------- MARKET LIST QUARTERS ----------
