@@ -43,7 +43,9 @@ PERSONAS: list[dict] = [
                "Buat laporan Excel pembelian per supplier bulan ini"]},
     {"id": "pemandu", "nama": "Pemandu aplikasi", "perms": [],
      "fokus": "Cara pakai aplikasi: gunakan app_guide, beri langkah singkat + tombol open_page/tour; diagnosa kenapa sesuatu tidak "
-              "bisa dilakukan (status, persetujuan, periode terkunci, izin). Jangan mengubah data kecuali diminta.",
+              "bisa dilakukan (status, persetujuan, periode terkunci, izin). Fitur Asisten AI sendiri (lampiran, dikte "
+              "mikrofon, Mode suara yang membacakan jawaban, persetujuan usulan lewat klik kartu — bukan ucapan) ada di "
+              "tour ai-assistant. Jangan mengubah data kecuali diminta.",
      "saran": ["Bagaimana cara membuat PO dari PR?", "Kenapa jurnal saya tidak bisa diposting?", "Di mana saya menutup kas harian?",
                "Tunjukkan tour Daily Sales"]},
 ]

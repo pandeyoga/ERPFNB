@@ -4340,7 +4340,7 @@
    ]
   },
   {
-   "description": "Tanya, analisis, baca foto/PDF/Excel, dan minta AI menyiapkan aksi yang Anda setujui.",
+   "description": "Tanya lewat ketik atau suara (dikte, Mode suara), analisis, baca foto/PDF/Excel, dan minta AI menyiapkan aksi yang Anda setujui.",
    "id": "ai-assistant",
    "name": "Asisten AI",
    "steps": [
@@ -4355,6 +4355,14 @@
     {
      "content": "Lampirkan foto struk/invoice, PDF, atau Excel/CSV — AI membaca isinya (OCR) lalu bisa menyiapkan jurnal atau entri data.",
      "title": "Lampiran"
+    },
+    {
+     "content": "Klik mikrofon lalu bicara — ucapan Anda menjadi teks di kotak tulis. Periksa dulu, lalu kirim seperti biasa.",
+     "title": "Dikte dengan mikrofon"
+    },
+    {
+     "content": "Percakapan tanpa mengetik: AI mendengarkan, menjawab, dan membacakan jawaban begitu kalimat pertamanya siap, lalu mendengarkan lagi. Usulan aksi tetap disetujui dengan klik di kartu usulan — ucapan \"ya\" bukan persetujuan.",
+     "title": "Mode suara"
     },
     {
      "content": "Percakapan tersimpan di sini dan sama dengan panel Asisten AI (ikon robot di kanan atas) yang bisa dibuka dari halaman mana pun.",

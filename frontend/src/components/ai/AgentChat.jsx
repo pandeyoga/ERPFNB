@@ -5,7 +5,9 @@
  *              di tengah + saran, jawaban AI tanpa gelembung (avatar + teks), pesan pengguna dalam gelembung.
  *  - "panel" : panel samping TopNav — tata letak sama, ukuran lebih rapat.
  * Isi jawaban: markdown aman, jejak langkah agen, grafik (bisa disematkan), kartu usulan aksi (Setujui/Tolak/Ubah isi),
- * tombol tautan halaman (+tour), file hasil. Kotak tulis: lampiran foto/PDF/Excel, Enter kirim, Shift+Enter baris baru.
+ * tombol tautan halaman (+tour), file hasil. Selama AI bekerja: langkah terakhir + teks jawaban yang sedang ditulis
+ * (`chat.draft`, streaming) — diganti jawaban final saat run selesai. Kotak tulis: lampiran foto/PDF/Excel, Enter kirim,
+ * Shift+Enter baris baru.
  * Suara (./voice): tombol dikte (ucapan → teks di kotak tulis, kirim manual) & Mode suara (dengar → kirim otomatis →
  * jawaban dibacakan → dengar lagi). Persetujuan usulan aksi tetap lewat klik di kartu usulan, tidak lewat suara.
  */
@@ -350,7 +352,7 @@ export default function AgentChat({ chat, variant, compact = false, onNavigated,
   const scope = useScope();
   const { user } = useAuth();
   const scrollRef = useRef(null);
-  const { session, busy, steps, pending, error, send, decide, decideBatch, loading } = chat;
+  const { session, busy, steps, draft, pending, error, send, decide, decideBatch, loading } = chat;
   const personas = usePersonas();
   const suggestions = [...extraSuggestions, ...(personas.current && personas.current.id !== "umum"
     ? personas.current.saran.map((label) => ({ label, icon: "💡" })) : SUGGESTIONS)];
@@ -361,6 +363,11 @@ export default function AgentChat({ chat, variant, compact = false, onNavigated,
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [display.length, steps.length, pending, busy]);
+  // Teks mengalir: ikut turun hanya bila pengguna sedang di dekat bawah (tidak menarik saat membaca ke atas)
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el && draft && el.scrollHeight - el.scrollTop - el.clientHeight < 160) el.scrollTop = el.scrollHeight;
+  }, [draft]);
 
   const go = (path) => { navigate(path); onNavigated?.(path); };
 
@@ -431,9 +438,19 @@ export default function AgentChat({ chat, variant, compact = false, onNavigated,
           {busy && (
             <div className="flex gap-3" data-testid="ai-working">
               <Avatar small={!page} />
-              <div className="space-y-1 text-sm text-muted-foreground pt-0.5">
-                <p className="flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> AI sedang bekerja…</p>
-                {steps.slice(-4).map((s, i) => <p key={i} className="text-xs pl-6">{s}</p>)}
+              <div className="flex-1 min-w-0 space-y-2">
+                <div className="space-y-1 text-sm text-muted-foreground pt-0.5">
+                  <p className="flex items-center gap-2">
+                    <Loader2 className="h-4 w-4 animate-spin" /> {draft ? "AI sedang menulis…" : "AI sedang bekerja…"}
+                  </p>
+                  {steps.slice(draft ? -2 : -4).map((s, i) => <p key={i} className="text-xs pl-6">{s}</p>)}
+                </div>
+                {/* draf mengalir tidak diumumkan pembaca layar per potongan — jawaban final yang diumumkan */}
+                {draft && (
+                  <div data-testid="ai-draft" aria-hidden="true">
+                    <Markdown text={draft} onNavigate={go} className={page ? "text-[15px] leading-7 space-y-3" : "leading-6"} />
+                  </div>
+                )}
               </div>
             </div>
           )}

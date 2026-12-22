@@ -80,6 +80,8 @@ SYNONYMS: dict[str, list[str]] = {
     "ubah": ["update", "patch"], "buat": ["create"], "tambah": ["create", "add"], "posting": ["post"],
     "ramalan": ["forecast"], "perkiraan": ["forecast"], "notifikasi": ["notification"], "website": ["cms", "seo"],
     "tutup": ["close", "period"], "periode": ["period"], "kategori": ["category"], "wilayah": ["region"],
+    # fitur suara Asisten AI (Pemandu: tour ai-assistant — dikte & Mode suara)
+    "voice": ["suara", "dikte"], "mikrofon": ["suara", "dikte"], "mic": ["suara", "dikte"], "bicara": ["suara"],
 }
 
 
