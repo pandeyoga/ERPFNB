@@ -185,8 +185,9 @@ grep -rn "from services\." backend/routers/<handler>.py                         
 **(B) Probe pasca-seed (deteksi kosong/404/500)**
 ```bash
 API=$(grep REACT_APP_BACKEND_URL frontend/.env | cut -d= -f2)
+# ERP_EMAIL / ERP_PASSWORD = akun uji Anda (lihat .env / pengaturan seed) — jangan tulis password di dokumen/skrip
 TOKEN=$(curl -s -X POST "$API/api/auth/login" -H "Content-Type: application/json" \
-  -d '{"email":"admin@fnbgroup.id","password":"Demo@2026"}' \
+  -d "{\"email\":\"$ERP_EMAIL\",\"password\":\"$ERP_PASSWORD\"}" \
   | python3 -c "import sys,json;d=json.load(sys.stdin);print((d.get('data') or d)['access_token'])")
 for ep in /api/procurement/prs /api/inventory/balance /api/finance/journal-entries /api/anomalies; do
   curl -s -o /dev/null -w "[%{http_code}] $ep\n" "$API$ep" -H "Authorization: Bearer $TOKEN"; done
@@ -328,7 +329,7 @@ cd backend && python -m pytest -q                 # 215 passed
 - ⚠️ **Wrong-DB seed bug (RC-1):** script standalone yang `import core.*` **sebelum** `load_dotenv` akan baca default `DB_NAME="aurora_fnb"` → nulis ke DB salah (data "hilang" dari app). Dicegah di `core/config.py` (load `.env` saat import, `override=False`). Seed baru: tetap `load_dotenv("/app/backend/.env")` di paling atas, sebelum import `core`.
 - Restart hanya setelah ubah `.env`/deps: `sudo supervisorctl restart backend|frontend`.
 - Rate-limit `/api/auth/login` ~10 req/60s/IP — beri jeda antar batch login.
-- Login demo/bypass: `admin@torado.id / Torado@2026` (SUPER_ADMIN). Token key FE = `aurora_access_token`.
+- Login uji: akun & password lihat .env / pengaturan seed (jangan tulis kredensial di dokumen). Token key FE = `aurora_access_token`.
 
 ---
 

@@ -42,7 +42,7 @@ class IGPostUpdate(BaseModel):
 @router.get("/brands/{brand_id}/instagram")
 async def get_brand_ig_posts(
     brand_id: str,
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.read")),
 ):
     """Get all IG posts for a brand (admin view, includes inactive)."""
     posts = await cms_instagram.list_brand_posts(brand_id)
@@ -53,7 +53,7 @@ async def get_brand_ig_posts(
 async def add_ig_post(
     brand_id: str,
     payload: IGPostCreate,
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.write")),
 ):
     """Add a new IG post for a brand (brand id atau kode)."""
     post = await cms_instagram.add_post(brand_id, payload.dict())
@@ -67,7 +67,7 @@ async def update_ig_post(
     brand_id: str,
     post_id: str,
     payload: IGPostUpdate,
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.write")),
 ):
     """Update an IG post."""
     result = await cms_instagram.update_post(post_id, payload.dict(exclude_unset=True))
@@ -80,7 +80,7 @@ async def update_ig_post(
 async def delete_ig_post(
     brand_id: str,
     post_id: str,
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.write")),
 ):
     """Delete an IG post (nonaktifkan)."""
     if not await cms_instagram.deactivate_post(post_id):
@@ -92,7 +92,7 @@ async def delete_ig_post(
 async def toggle_pin_ig_post(
     brand_id: str,
     post_id: str,
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.write")),
 ):
     """Toggle pin status of an IG post."""
     result = await cms_instagram.toggle_pin(post_id)

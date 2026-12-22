@@ -20,7 +20,7 @@ router = APIRouter()
 @router.get("/news")
 async def admin_list_news(
     status: Optional[str] = Query(None),
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.read")),
 ):
     """Admin: List all news articles."""
     return ok_envelope(await cms_content.list_news(status))
@@ -29,7 +29,7 @@ async def admin_list_news(
 @router.post("/news")
 async def admin_create_news(
     payload: CreateNewsRequest,
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.write")),
 ):
     """Admin: Create new news article."""
     news_id = await cms_content.create_news(payload.dict())
@@ -40,7 +40,7 @@ async def admin_create_news(
 async def admin_update_news(
     news_id: str,
     payload: UpdateNewsRequest,
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.write")),
 ):
     """Admin: Update news article (snapshot versi dibuat sebelum diubah)."""
     changed = await cms_content.update_news(news_id, payload.dict(exclude_unset=True),
@@ -53,7 +53,7 @@ async def admin_update_news(
 @router.delete("/news/{news_id}")
 async def admin_delete_news(
     news_id: str,
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.write")),
 ):
     """Admin: Soft delete news article."""
     await cms_content.delete_news(news_id)
@@ -63,7 +63,7 @@ async def admin_delete_news(
 @router.post("/news/{news_id}/clone")
 async def admin_clone_news(
     news_id: str,
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.write")),
 ):
     """Admin: Clone news article as new draft."""
     cloned = await cms_content.clone_news(news_id)

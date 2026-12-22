@@ -15,7 +15,7 @@
 #      — VPS bersama (port 80/443 dipakai nginx situs lain): ERP di port lokal 127.0.0.1:8090, blok server nginx
 #        baru untuk domain ERP + HTTPS via certbot; konfigurasi situs lain tidak diubah (nginx -t sebelum & sesudah)
 #   5. isi database: kosong + Super Admin (produksi) | data demo | pulihkan arsip mongodump
-#   6. pasang backup harian (database + upload; .env TIDAK ikut) ke /var/backups/fnb-erp, simpan 14 hari
+#   6. pasang backup harian (database + upload; .env TIDAK ikut) ke /var/backups/fnb-erp, simpan harian 14 · mingguan 8 · bulanan 6
 #
 # Jalankan ulang script yang sama untuk UPDATE: tarik kode terbaru, build ulang, data & secret tetap. Instalasi lama
 # (MongoDB standalone) di-upgrade sekali ke replica set: backup penuh dulu, aplikasi berhenti ±1–5 menit (§4a DEPLOY.md).
@@ -534,32 +534,12 @@ fi
 if [ "$NO_BACKUP" != 1 ]; then
   step "Memasang backup harian"
   install -d -m 700 "$BACKUP_DIR"
+  # Logika backup, retensi bertingkat (harian 14 · mingguan 8 · bulanan 6), cek sisa disk & alarm gagal/ping pemantau
+  # luar: deploy/backup.sh (ikut ter-update bersama kode). Bantuan: sudo fnb-erp-backup --help
   cat > /usr/local/bin/fnb-erp-backup <<EOF
 #!/usr/bin/env bash
-# Backup harian FnB Group ERP (dipasang oleh deploy/install.sh): database + upload → $BACKUP_DIR, simpan 14 hari.
-# .env (JWT_SECRET, SECRETS_ENCRYPTION_KEY) sengaja TIDAK ikut (audit S-24): simpan salinannya terpisah (password
-# manager/brankas), bukan di folder yang sama dengan arsip data.
-# Replica set → mongodump --oplog: arsip konsisten titik-waktu (tulisan selama dump ikut terekam; pulihkan dengan
-# --oplogReplay, docs/DEPLOY.md §5). --oplog mensyaratkan dump seluruh instance — container mongo ERP hanya berisi
-# database ERP (sesudah swap pemulihan sementara juga database sebelumnya, sampai --drop-old). Masih standalone
-# (belum di-upgrade) → dump per database seperti dulu. DB_NAME dibaca dari .env saat jalan: berubah setelah
-# pemulihan ke database baru (deploy/restore-drill.sh --swap).
-set -euo pipefail
-cd "$APP_DIR"
-db_name=\$(sed -n 's/^DB_NAME=//p' "$APP_DIR/.env" | tail -1)
-db_name="\${db_name:-fnb_erp}"
-ts=\$(date +%F-%H%M)
-umask 077
-out="$BACKUP_DIR/db-\$ts.archive.gz"
-if [ "\$(docker compose exec -T mongo mongosh --quiet --eval 'db.hello().setName || ""' | tr -d '\r\n')" = rs0 ]; then
-  mode=oplog; docker compose exec -T mongo mongodump --quiet --archive --gzip --oplog > "\$out.part"
-else
-  mode=db; docker compose exec -T mongo mongodump --quiet --archive --gzip --db "\$db_name" > "\$out.part"
-fi
-mv "\$out.part" "\$out"
-docker compose exec -T backend tar czf - -C /data uploads > "$BACKUP_DIR/uploads-\$ts.tar.gz"
-find "$BACKUP_DIR" -type f -mtime +14 -delete
-echo "\$(date '+%F %T') backup OK: \$(basename "\$out") (\$mode) + uploads-\$ts.tar.gz"
+# Backup harian FnB Group ERP (dipasang oleh deploy/install.sh) — database + upload → $BACKUP_DIR. Bantuan: --help
+exec bash "$APP_DIR/deploy/backup.sh" --app-dir "$APP_DIR" --backup-dir "$BACKUP_DIR" "\$@"
 EOF
   chmod 700 /usr/local/bin/fnb-erp-backup
   echo "30 2 * * * root /usr/local/bin/fnb-erp-backup >> /var/log/fnb-erp-backup.log 2>&1" > /etc/cron.d/fnb-erp-backup
@@ -570,7 +550,11 @@ EOF
     find "$BACKUP_DIR" -maxdepth 1 -type f -name 'env-*' -delete
     ok "$old_env salinan .env lama dihapus dari $BACKUP_DIR (secret tidak disimpan bersama arsip data)"
   fi
-  ok "Tiap hari 02:30 → $BACKUP_DIR (database + upload, 14 hari; .env tidak ikut). Salin juga ke luar server secara berkala."
+  ok "Tiap hari 02:30 → $BACKUP_DIR (database + upload; simpan harian 14 · mingguan 8 · bulanan 6; .env tidak ikut). Salin juga ke luar server secara berkala."
+  if ! grep -qE '^(BACKUP_PING_URL|HEALTHCHECK_PING_URL)=.+' "$ENV_FILE" 2>/dev/null; then
+    info "Alarm backup: gagal → log + notifikasi Super Admin. Tambah pemantau luar (mis. healthchecks.io): isi"
+    info "  HEALTHCHECK_PING_URL / BACKUP_PING_URL di $ENV_FILE (docs/RUNBOOK.md)."
+  fi
   # P1-14 / L-21: latihan pulih triwulanan — backup terbaru dipulihkan ke database sementara, diverifikasi, lalu
   # dihapus (database aktif tidak disentuh). Hasil: /var/log/fnb-erp-restore-drill.log (+ laporan per latihan).
   cat > /usr/local/bin/fnb-erp-restore-drill <<EOF

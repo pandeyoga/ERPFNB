@@ -24,7 +24,7 @@ router = APIRouter()
 @router.post("/upload-image")
 async def upload_image(
     file: UploadFile = File(...),
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.write")),
 ):
     """
     Upload an image file for CMS content.
@@ -61,7 +61,7 @@ async def upload_image(
 @router.delete("/delete-image")
 async def delete_image(
     filename: str,
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.write")),
 ):
     """
     Delete an uploaded image file.
@@ -87,7 +87,7 @@ async def delete_image(
 
 @router.post("/schedule/trigger")
 async def trigger_cms_schedule_publish(
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.write")),
 ):
     """Manually trigger the CMS auto-publish/unpublish job (for testing / on-demand)."""
     from services._scheduler.jobs import job_cms_schedule_publish
@@ -127,7 +127,7 @@ async def list_job_listings(
     search: Optional[str] = Query(None),
     limit: int = Query(100, ge=1, le=500),
     skip: int = Query(0, ge=0),
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.read")),
 ):
     """List all job listings (admin view, includes inactive)."""
     jobs, total = await job_listing_service.list_listings(department=department, is_active=is_active, search=search,
@@ -138,7 +138,7 @@ async def list_job_listings(
 @router.post("/jobs", status_code=201)
 async def create_job_listing(
     payload: JobListingCreate,
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.write")),
 ):
     """Create a new job listing."""
     return ok_envelope(await job_listing_service.create_listing(payload.dict(), user=user))
@@ -148,7 +148,7 @@ async def create_job_listing(
 async def update_job_listing(
     job_id: str,
     payload: JobListingUpdate,
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.write")),
 ):
     """Update an existing job listing."""
     update_data = payload.dict(exclude_unset=True)
@@ -166,7 +166,7 @@ async def update_job_listing(
 @router.delete("/jobs/{job_id}")
 async def delete_job_listing(
     job_id: str,
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.write")),
 ):
     """Soft-delete (deactivate) a job listing."""
     result = await job_listing_service.deactivate_listing(job_id)

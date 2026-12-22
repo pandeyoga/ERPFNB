@@ -1,5 +1,7 @@
 # Deploy FnB Group ERP ke server sendiri
 
+Insiden di produksi (server mati, pulihkan data, secret bocor, biaya AI, rollback, disk penuh, HTTPS): **`docs/RUNBOOK.md`**.
+
 Aplikasi tidak lagi bergantung pada platform Emergent. Deploy standar memakai **Docker Compose** di satu server
 Linux (VPS) dengan tiga container:
 

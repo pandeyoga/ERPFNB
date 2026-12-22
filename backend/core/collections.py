@@ -280,6 +280,9 @@ _ALL: tuple[Coll, ...] = (
     Coll("refresh_tokens", "system", "system", shared=True),
     Coll("scheduler_runs", "system", "system", shared=True, retention=Retention("ran_at", 60)),
     Coll("scheduler_locks", "system", "system", status="cache", shared=True),
+    Coll("ops_alert_state", "system", "system", status="cache", owners=("services/ops_alerts.py",),
+         note="Throttle alarm ops (1 per key per 6 jam: job terjadwal gagal, backup host gagal) — `_id` = key; boleh "
+              "hilang (paling buruk satu alarm tambahan)."),
     Coll("outbox", "system", "system", owners=("core/outbox.py",), retention=Retention("done_at", 30, action="delete"),
          note="Transactional outbox: efek samping dicatat atomik bersama tulisan bisnis, dikirim job outbox_dispatch "
               "(core/outbox.py; audit P1-13 / L-33). Retensi hanya entri `done` (punya done_at); pending/dead disimpan."),

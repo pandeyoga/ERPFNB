@@ -223,6 +223,14 @@ async def job_service_charge_reminder() -> None:
         logger.warning("service_charge_reminder telegram failed: %s", e)
 
 
+async def job_ops_heartbeat() -> None:
+    """W1-SEC: heartbeat ke pemantau luar (HEALTHCHECK_PING_URL) — tidak melakukan apa pun bila kosong."""
+    from services.ops_alerts import heartbeat
+    res = await heartbeat()
+    if res.get("configured") and not (res.get("db_ok") and res.get("pinged")):
+        logger.warning("ops_heartbeat: %s", res)
+
+
 async def job_flush_logs() -> None:
     """Persist buffered in-memory application logs into the log_entries collection."""
     from core.logging_config import get_db_sink

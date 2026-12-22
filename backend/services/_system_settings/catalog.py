@@ -4,8 +4,12 @@
 # server (.env / docker-compose), tidak bisa diubah lewat Admin → Integrations. Dulu pemegang `system.settings.manage`
 # (termasuk OWNER) bisa mengalihkan unggahan baru (struk, KTP, rekening koran) ke bucket S3 miliknya atau ke folder yang
 # tidak di-mount. Nilai lama di DB diabaikan (peringatan saat start: `migration.report_env_only_rows`).
+# W1-SEC: URL ping pemantau luar (healthchecks.io dsb.) juga infra & env saja — dibaca backend (job `ops_heartbeat`) DAN
+# skrip backup di host (deploy/backup.sh, dari .env, tanpa DB); dari Admin UI = server mem-ping URL pilihan pengguna.
+#   HEALTHCHECK_PING_URL  heartbeat backend tiap 5 menit (DB menjawab → <url>, tidak → <url>/fail)
+#   BACKUP_PING_URL       backup harian sukses → <url>, gagal → <url>/fail (kosong = pakai HEALTHCHECK_PING_URL)
 ENV_ONLY_SETTINGS = frozenset({"STORAGE_BACKEND", "UPLOAD_DIR", "S3_BUCKET", "S3_ENDPOINT_URL", "S3_REGION",
-                               "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY"})
+                               "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY", "HEALTHCHECK_PING_URL", "BACKUP_PING_URL"})
 
 
 def is_env_only(key: str | None) -> bool:

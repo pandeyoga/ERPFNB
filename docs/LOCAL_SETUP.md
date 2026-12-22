@@ -100,7 +100,9 @@ Bila `yarn start` kehabisan memori: `NODE_OPTIONS=--max-old-space-size=4096 yarn
 
 ## 8. Akun demo
 
-Semua akun memakai password **`Demo@2026`**.
+Semua akun memakai password demo bawaan seed (lihat `backend/seed/seed_demo.py`; tampil juga di halaman Login selama
+akun demo masih aktif). Password itu publik — hanya untuk data demo lokal; `deploy/install.sh` menggantinya dengan
+password acak per akun.
 
 | Email | Peran |
 |---|---|
@@ -122,3 +124,29 @@ Akun peran lain (HR, outlet, inventory) bisa dilihat di Admin › Users & Roles.
 | Backend gagal start: `ServerSelectionTimeoutError` | MongoDB belum berjalan atau `MONGO_URL` salah. |
 | Port 3000 / 8001 dipakai aplikasi lain | Frontend: `PORT=3001 yarn start`. Backend di port lain: jalankan uvicorn dengan `--port 8002` dan isi `LOCAL_BACKEND_URL=http://localhost:8002` di `frontend/.env`. |
 | Fitur AI menjawab "AI tidak aktif" | Isi `ANTHROPIC_API_KEY` di `backend/.env` atau Admin → Integrations → AI (Claude). |
+
+## 10. Menjalankan tes & audit
+
+Sama dengan CI (`.github/workflows/ci.yml`). Tes backend offline (tanpa jaringan/MongoDB — mongomock); daftar lengkap
+berkas tes ada di `CLAUDE.md` bagian AI dan di job "Tes offline" CI:
+
+```bash
+cd backend
+export JWT_SECRET=ci-test-secret-not-used-in-production-0123456789 MONGO_URL=mongodb://localhost:27017 \
+       DB_NAME=ci_test SCHEDULER_ENABLED=false
+python -m pytest -q tests/test_ai_agent.py tests/test_ai_action_coverage.py   # satu/beberapa berkas
+python -m pytest -q tests/<berkas>.py -k <nama_tes>                           # satu tes
+```
+
+Audit dari root repo (wajib lulus sebelum PR):
+
+```bash
+python3 scripts/ux_audit.py --strict      # usability + aturan design system — 0 ERROR
+python3 scripts/audit_tours.py --strict   # 0 target tour hilang
+python3 scripts/audit_ui_ia.py            # IA/izin route OK
+python3 scripts/audit_data/gates.py       # gerbang audit data G1–G19 (angka tidak boleh naik)
+```
+
+Setelah mengubah route guard `g(...)`: `python3 scripts/gen_route_perms.py`; tour/navigasi: `python3 scripts/gen_ai_guide.py`.
+Build frontend produksi: `cd frontend && CI=false REACT_APP_BACKEND_URL="" yarn build`.
+Uji deploy ujung-ke-ujung (`deploy/install.sh`, butuh Docker & sudo — biasanya hanya di CI): `.github/scripts/deploy-e2e.sh`.

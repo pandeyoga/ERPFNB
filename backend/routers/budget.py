@@ -204,9 +204,9 @@ async def lock_budget(
 @router.post("/budgets/{budget_id}/unlock")
 async def unlock_budget(
     budget_id: str,
-    user: dict = Depends(require_perm("admin")),
+    user: dict = Depends(require_perm("finance.budget.unlock")),
 ):
-    """Unlock budget (Locked → Approved). Admin only."""
+    """Unlock budget (Locked → Approved). Izin `finance.budget.unlock` (tanpa grant bawaan)."""
     await _scoped_budget(user, budget_id)
     budget = await budget_service.unlock_budget(budget_id, user_id=user["id"])
     return ok_envelope(budget)

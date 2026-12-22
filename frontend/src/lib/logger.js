@@ -4,7 +4,8 @@
  * Provides structured logging for FnB Group ERP with:
  * - Configurable log levels via LOG_LEVEL env variable
  * - Log sampling for high-frequency events
- * - Production service integration (Sentry, LogRocket)
+ * - Produksi: logger.error dilaporkan ke server (/api/errors/client lewat lib/errorReporter.js — dibatasi, tanpa PII;
+ *   hanya pesan + meta.scope/errorRef/error, bukan seluruh meta). Opsi `{ report: false }` = jangan dilaporkan.
  * 
  * Usage:
  *   import { logger } from '@/lib/logger';
@@ -15,6 +16,8 @@
  *   // High-frequency events with sampling
  *   logger.debug('API request', { endpoint: '/api/data' }, { sample: 0.1 }); // 10% sampling
  */
+
+import { reportClientError } from './errorReporter';
 
 const isDevelopment = process.env.NODE_ENV === 'development';
 const isProduction = process.env.NODE_ENV === 'production';
@@ -95,7 +98,7 @@ class Logger {
   error(message, meta = {}, options = {}) {
     if (!this._shouldLog('error')) return;
 
-    const { sample = 1.0 } = options;
+    const { sample = 1.0, report = true } = options;
     const key = `error:${message}`;
     if (!this._shouldSample(key, sample)) return;
 
@@ -112,13 +115,19 @@ class Logger {
       console.error(`[Error] ${message}`, meta);
     }
 
-    // In production, send to error tracking service
+    // Produksi: konsol + laporan ke server (dibatasi & disamarkan di errorReporter; meta lain tidak dikirim)
     if (isProduction) {
-      // TODO: Send to Sentry/LogRocket/CloudWatch
-      // Example: window.Sentry?.captureException(new Error(message), { extra: logData });
-      
-      // For now, still log critical errors to console for debugging
       console.error(`[Error] ${message}`, meta);
+      if (report) {
+        const err = meta?.error;
+        reportClientError({
+          source: 'logger',
+          scope: meta?.scope,
+          errorRef: meta?.errorRef,
+          message: err ? `${message}: ${err?.message || err}` : message,
+          stack: err?.stack,
+        });
+      }
     }
 
     return logData;
