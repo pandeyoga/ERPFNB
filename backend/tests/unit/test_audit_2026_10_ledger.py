@@ -1,26 +1,25 @@
-"""Audit 2026-10 — ledger / classification regressions (in-process, isolated throw-away DB).
+"""Audit 2026-10 — ledger / classification regressions (in-process, tanpa jaringan: mongomock per tes).
 
-Each test runs against its own temporary MongoDB database (dropped afterwards), so nothing here
-touches the seeded demo data. Covers:
+Tiap tes memakai DB mongomock sendiri (mode ketat registri koleksi), jadi tidak menyentuh data demo. Dulu memakai
+MongoDB sungguhan (MONGO_URL) sehingga tidak bisa ikut CI. Covers:
   FIN-09  money summed in integer sen; per-line rounding residue absorbed, real imbalance rejected
   FIN-11  posting to header / unknown accounts is rejected
   FIN-10  malformed / far-future entry dates are rejected (no lock bypass)
-  FIN-28  concurrent posting of the same source returns the existing JE (no 500)
+  FIN-28  concurrent posting of the same source returns the existing JE (no 500) — operasi DB berselang-seling
+          (`tests/race.yield_db_ops`) agar balapan nyata terjadi
   FIN-06  contra-revenue (4010 Discount, normal Dr) reduces revenue in the P&L
   UI-01   budget vs actual: revenue positive, balance-sheet accounts excluded
   POS-05  one canonical phone key for every Indonesian number format
 """
 import asyncio
-import os
 import uuid
 
+import mongomock_motor
 import pytest
-from motor.motor_asyncio import AsyncIOMotorClient
 
 import core.db as core_db
 from core.exceptions import ValidationError
-
-MONGO_URL = os.environ.get("MONGO_URL", "mongodb://127.0.0.1:27017")
+from tests.race import yield_db_ops
 
 
 def _coa(code, name, typ, normal, postable=True):
@@ -29,12 +28,12 @@ def _coa(code, name, typ, normal, postable=True):
 
 
 @pytest.fixture
-async def isolated_db():
-    client = AsyncIOMotorClient(MONGO_URL, uuidRepresentation="standard")
-    name = f"audit_unit_{uuid.uuid4().hex[:10]}"
-    db = client[name]
-    prev = core_db._db
-    core_db._db = db
+async def isolated_db(monkeypatch):
+    db = mongomock_motor.AsyncMongoMockClient()[f"audit_unit_{uuid.uuid4().hex[:10]}"]
+    monkeypatch.setattr(core_db, "_db", db)
+    monkeypatch.setattr(core_db, "STRICT_COLLECTIONS", True)
+    from core import runtime_config
+    runtime_config.invalidate()
     await db.chart_of_accounts.insert_many([
         _coa("1000", "Aset", "asset", "Dr", postable=False),
         _coa("1101", "Kas", "asset", "Dr"),
@@ -54,12 +53,7 @@ async def isolated_db():
         partialFilterExpression={"source_type": {"$exists": True, "$type": "string"},
                                  "source_id": {"$exists": True, "$type": "string"}, "deleted_at": None},
         name="je_source_unique_partial")
-    try:
-        yield db
-    finally:
-        core_db._db = prev
-        await client.drop_database(name)
-        client.close()
+    yield db
 
 
 def _today():
@@ -106,7 +100,8 @@ async def test_malformed_or_far_future_dates_rejected(isolated_db, bad):
     assert await isolated_db.accounting_periods.count_documents({}) == 0
 
 
-async def test_concurrent_same_source_returns_one_je(isolated_db):
+async def test_concurrent_same_source_returns_one_je(isolated_db, monkeypatch):
+    yield_db_ops(monkeypatch)
     lines = [{"coa_id": "coa-1101", "dr": 5000}, {"coa_id": "coa-4001", "cr": 5000}]
     res = await asyncio.gather(*[_post(lines, source_id="same-src") for _ in range(6)],
                                return_exceptions=True)

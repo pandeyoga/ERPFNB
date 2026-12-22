@@ -15,7 +15,7 @@ from datetime import datetime
 
 from .conftest import api_get
 
-pytestmark = pytest.mark.period
+pytestmark = [pytest.mark.live, pytest.mark.period]
 
 
 CURRENT_PERIOD = datetime.now().strftime("%Y-%m")

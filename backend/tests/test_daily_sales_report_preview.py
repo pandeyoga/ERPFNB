@@ -3,11 +3,14 @@
 The preview endpoint and the Excel export share `daily_sales_rows`, so the preview totals
 must equal the TOTAL row of the workbook for the same filters.
 """
+import pytest
 import io
 
 from openpyxl import load_workbook
 
 from .conftest import api_get
+
+pytestmark = pytest.mark.live  # butuh stack hidup + data demo (tests/LIVE_TESTS.md)
 
 RANGE = "date_from=2026-01-01&date_to=2026-12-31"
 

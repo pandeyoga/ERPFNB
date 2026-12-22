@@ -12,6 +12,8 @@ from core.perms_registry import grouped, known_codes
 
 from .conftest import DEMO_PASSWORD, _load_backend_env, _login, api_get, api_post
 
+pytestmark = pytest.mark.live  # butuh stack hidup + data demo (tests/LIVE_TESTS.md)
+
 
 def _ok(r):
     j = r.json()

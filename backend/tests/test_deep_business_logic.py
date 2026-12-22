@@ -8,26 +8,19 @@ Based on test request: focus on real fixed bug verification - manual journal
 creation (JE/JER number series seeded) and end-to-end daily sales -> JE flow.
 """
 _REPO_ROOT = str(__import__("pathlib").Path(__file__).resolve().parents[2])  # root repo
-import os
 import pytest
 import requests
 from datetime import datetime, date, timezone
+from tests.live_env import base_url as live_base_url
 
-BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "").rstrip("/")
-if not BASE_URL:
-    # Fallback - read from frontend env
-    with open((_REPO_ROOT + "/frontend/.env")) as f:
-        for line in f:
-            if line.startswith("REACT_APP_BACKEND_URL="):
-                BASE_URL = line.split("=", 1)[1].strip().rstrip("/")
-                break
+BASE_URL = live_base_url()
 
 ADMIN_EMAIL = "admin@fnbgroup.id"
 ADMIN_PASS = "Demo@2026"
 
 # Mark EVERY test in this module as part of the deploy-gate E2E smoke pipeline.
 # Run via `pytest -m e2e` or `bash scripts/e2e_smoke.sh` before each deploy.
-pytestmark = pytest.mark.e2e
+pytestmark = [pytest.mark.live, pytest.mark.e2e]
 
 
 def _unwrap(resp):

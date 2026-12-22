@@ -5,15 +5,13 @@ into private sub-packages with facade re-exports.
 """
 import pytest
 import requests
-from pathlib import Path
+from tests.live_env import base_url as live_base_url
+
+pytestmark = pytest.mark.live  # butuh stack hidup + data demo (tests/LIVE_TESTS.md)
 
 
 def _api_url() -> str:
-    env = Path(__file__).parent.parent.parent / "frontend" / ".env"
-    for line in env.read_text().splitlines():
-        if line.startswith("REACT_APP_BACKEND_URL="):
-            return line.split("=", 1)[1].strip().rstrip("/")
-    raise RuntimeError("REACT_APP_BACKEND_URL tidak ditemukan")
+    return live_base_url()
 
 
 BASE_URL = _api_url()

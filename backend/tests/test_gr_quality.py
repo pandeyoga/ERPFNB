@@ -12,6 +12,8 @@ from services.sourcing_service import _supplier_stats
 
 from .conftest import _load_backend_env, api_get, api_post
 
+pytestmark = pytest.mark.live  # butuh stack hidup + data demo (tests/LIVE_TESTS.md)
+
 
 def _line(**kw):
     base = {"item_id": "i1", "vendor_id": "v1", "outlet_id": "o1", "date": "2026-11-01", "doc_no": "GR-1",
