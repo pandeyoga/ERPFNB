@@ -24,6 +24,11 @@ MANAGER = "manager.uji@contoh.com"
 @pytest.fixture()
 def db(monkeypatch):
     mdb = fresh_db(monkeypatch, "auth_basic")
+    import server  # noqa: F401 — server.py mengonfigurasi ulang bucket rate limit saat diimpor
+    from core.rate_limiter import limiter
+    # limiter login (in-memory, satu instance per proses) bukan yang diuji di sini: tes lain di sesi pytest yang sama
+    # (mis. test_mfa_totp, test_p1_auth_hardening) bisa sudah menghabiskan kuota 10/menit per IP "testclient".
+    monkeypatch.setitem(limiter.buckets, "login", (10_000, 60))
 
     async def users():
         await make_user(mdb, ["*"], email=ADMIN, uid="u-admin")
