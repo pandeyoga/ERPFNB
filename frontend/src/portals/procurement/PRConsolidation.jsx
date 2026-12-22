@@ -25,7 +25,6 @@ export default function PRConsolidation() {
   const navigate = useNavigate();
   const { scopedOutlets: outlets, allLabel } = useOutletScope(); // toko dalam konteks TopNav
   const [prs, setPrs] = useState([]);
-  const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [filters, setFilters] = useState({ status: "approved", outlet_id: "" });
   const [selectedIds, setSelectedIds] = useState(new Set());

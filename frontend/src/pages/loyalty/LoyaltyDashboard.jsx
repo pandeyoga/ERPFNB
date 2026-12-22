@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
 import {
   CreditCard, Gift, History, User, Zap, TrendingUp, TrendingDown,
@@ -48,7 +48,6 @@ const fadeUp = {
 
 export default function LoyaltyDashboard() {
   const { customer, token } = useLoyaltyAuth();
-  const navigate = useNavigate();
   const [transactions, setTransactions] = useState([]);
   const [txLoading, setTxLoading] = useState(true);
   const [copied, setCopied] = useState(false);
@@ -94,7 +93,6 @@ export default function LoyaltyDashboard() {
   const points = customer.total_points || 0;
   const progressPct = tierConf.threshold ? Math.min(100, Math.round((points / tierConf.threshold) * 100)) : 100;
 
-  const isToday = (d) => { const now = new Date(); const dd = new Date(d); return dd.toDateString() === now.toDateString(); };
   const birthday = customer.date_of_birth
     ? new Date(customer.date_of_birth).toDateString().slice(4, 9) === new Date().toDateString().slice(4, 9)
     : false;

@@ -229,7 +229,6 @@ export default function PaymentRunTemplateDetail() {
 function ItemFormDialog({ item, onClose, onSave, saving }) {
   const [vendors, setVendors] = useState([]);
   const [coas, setCoas] = useState([]);
-  const [whtCoas, setWhtCoas] = useState([]);
   const [form, setForm] = useState({
     id: item?.id || crypto.randomUUID?.() || Math.random().toString(36).slice(2),
     payee_type: item?.payee_type || "vendor",
@@ -252,8 +251,6 @@ function ItemFormDialog({ item, onClose, onSave, saving }) {
     api.get("/master/chart-of-accounts?page=1&per_page=500").then(r => {
       const d = (r.data?.data || (Array.isArray(r.data) ? r.data : [])).filter(c => c.is_postable !== false);
       setCoas(d);
-      const whCoas = d.filter(c => /withholding|pph|pajak/i.test(c.name || "") || /21[0-9]{3}/.test(c.code || ""));
-      setWhtCoas(whCoas.length > 0 ? whCoas : d);
     }).catch(() => {});
   }, []);
 

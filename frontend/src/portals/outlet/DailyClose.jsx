@@ -22,7 +22,6 @@ import DataTable from "@/components/shared/DataTable";
 import PageHeader from "@/components/shared/PageHeader";
 import FileDropZone from "@/components/shared/FileDropZone";
 import { fmtDate, fmtDateTime, fmtRp, todayJakartaISO } from "@/lib/format";
-import { useAuth } from "@/lib/auth";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { useOutletScopeCtx } from "./OutletScopeContext";
@@ -35,7 +34,6 @@ const CHECKLIST_ICONS = {
 };
 
 export default function DailyClose({ embedded = false }) {
-  const { user } = useAuth();
   const { outletId, scopedOutlets: outlets, currentOutlet } = useOutletScopeCtx();
   const [date, setDate] = useState(todayJakartaISO());
   const [status, setStatus] = useState(null);

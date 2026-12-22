@@ -28,7 +28,6 @@ import { MODE_META } from "./constants";
 
 function StepEditor({ tierIdx, idx, step, users, roles, perms, onChange, onRemove }) {
   const mode = step.match_mode || "permission";
-  const ModeIcon = MODE_META[mode]?.icon || Shield;
   return (
     <div className="rounded-lg border border-border/40 p-3 space-y-3" data-testid={`tier-${tierIdx}-step-${idx}`}>
       <div className="flex items-center gap-2">

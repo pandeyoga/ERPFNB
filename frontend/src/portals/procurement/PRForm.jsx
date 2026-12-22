@@ -36,7 +36,7 @@ export default function PRForm() {
   const [searchParams] = useSearchParams();
   const { user, can } = useAuth();
   // form: daftar = semua toko dalam akses; nilai awal = toko konteks TopNav bila konteksnya satu toko
-  const { scopedOutlets, allOutlets, loaded, outletId: contextOutletId } = useOutletScope("", { form: true });
+  const { allOutlets, loaded, outletId: contextOutletId } = useOutletScope("", { form: true });
   const outlets = allOutlets; // FIX: Get outlets from hook
   const [brands, setBrands] = useState([]);
   const [saving, setSaving] = useState(false);

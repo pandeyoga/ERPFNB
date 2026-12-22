@@ -28,7 +28,7 @@ import ListHeader from "./ListHeader";
 /** `embedded` = dirender sebagai tab di Stock Movements hub (tanpa <h1> sendiri). */
 export default function TransferList({ embedded = false }) {
   const { can } = useAuth();
-  const { outletId, setOutletId, scopedOutlets, allOutlets, isFullAccess, currentOutlet, allLabel } = useOutletScope();
+  const { outletId, setOutletId, scopedOutlets, allOutlets, currentOutlet, allLabel } = useOutletScope();
   const [showForm, setShowForm] = useState(false);
   const [page, setPage] = useState(1);
 

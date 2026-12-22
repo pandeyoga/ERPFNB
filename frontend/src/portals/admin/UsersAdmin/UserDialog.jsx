@@ -131,7 +131,6 @@ function UserDialog({ editing, roles, outlets, brands, onClose, onSaved }) {
   })).filter((g) => g.outlets.length > 0);
 
   const selectedOutletCount = (form.outlet_ids || []).length;
-  const selectedBrandCount = (form.brand_ids || []).length;
 
   return (
     <Dialog open={!!editing} onOpenChange={(o) => !o && onClose()}>

@@ -44,7 +44,6 @@ export default function BudgetManagement({ embedded = false }) {
   // COA search for line items
   const [coaSearch, setCoaSearch] = useState("");
   const [coaResults, setCoaResults] = useState([]);
-  const [coaSearching, setCoaSearching] = useState(false);
 
   // Load outlets and brands
   useEffect(() => {
@@ -81,11 +80,10 @@ export default function BudgetManagement({ embedded = false }) {
 
   async function searchCOA(q) {
     if (!q || q.length < 2) { setCoaResults([]); return; }
-    setCoaSearching(true);
     try {
       const res = await api.get("/master/chart-of-accounts", { params: { q, limit: 10 } });
       setCoaResults(res.data?.data?.items || []);
-    } catch {} finally { setCoaSearching(false); }
+    } catch {}
   }
 
   function addLine(coa) {

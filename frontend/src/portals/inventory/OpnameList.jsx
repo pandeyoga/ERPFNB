@@ -25,7 +25,7 @@ import PageHeader from "@/components/shared/PageHeader";
 export default function OpnameList() {
   const navigate = useNavigate();
   const { can } = useAuth();
-  const { outletId, setOutletId, scopedOutlets, allOutlets, isFullAccess, currentOutlet, allLabel } = useOutletScope();
+  const { outletId, setOutletId, scopedOutlets, allOutlets, currentOutlet, allLabel } = useOutletScope();
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showStart, setShowStart] = useState(false);

@@ -7,7 +7,6 @@ import { toast } from "sonner";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 
 const BG_IMAGE = "https://images.unsplash.com/photo-1579708776106-eeb62aa0af7b?w=800&q=85";
-const API = process.env.REACT_APP_BACKEND_URL || "";
 
 const BENEFITS = [
   { icon: Zap, text: "Earn 1 poin setiap Rp 10.000 transaksi" },

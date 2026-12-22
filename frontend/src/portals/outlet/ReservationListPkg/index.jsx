@@ -25,7 +25,6 @@ import EmptyState from "@/components/shared/EmptyState";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import api from "@/lib/api";
 import { toast } from "sonner";
-import { useAuth } from "@/lib/auth";
 import { useOutletScopeCtx } from "../OutletScopeContext";
 
 // ─── STATUS CONFIG ──────────────────────────────────────────────
@@ -40,10 +39,9 @@ import { todayJakartaISO } from "@/lib/format";
 export default function ReservationList() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { user } = useAuth();
 
   // ── Outlet Scope ──
-  const { outletId, setOutletId, scopedOutlets, isFullAccess, currentOutlet, allowAllOption } = useOutletScopeCtx();
+  const { outletId, scopedOutlets, isFullAccess, currentOutlet } = useOutletScopeCtx();
 
   const [reservations, setReservations] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -162,7 +160,6 @@ export default function ReservationList() {
   const waitlistCount   = statusCounts.waitlist ?? 0;
   const confirmedCount  = statusCounts.confirmed ?? 0;
   const rescheduledCount = statusCounts.rescheduled ?? 0;
-  const todayCount      = reservations.filter(r => r.reservation_date === today).length;
 
   return (
     <div className="space-y-3 lg:space-y-4" data-testid="reservation-list-page">

@@ -22,7 +22,6 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import api from "@/lib/api";
-import { useAuth } from "@/lib/auth";
 import { fmtRp } from "@/lib/format";
 import DataTable from "@/components/shared/DataTable";
 import PageHeader from "@/components/shared/PageHeader";
@@ -37,11 +36,9 @@ import dayjs from "dayjs";
 import { useOutletScopeCtx } from "./OutletScopeContext";
 
 export default function OutletBudgetTracker() {
-  const { user } = useAuth();
-  const { outletId: scopeOutletId, scopedOutlets } = useOutletScopeCtx();
+  const { outletId: scopeOutletId } = useOutletScopeCtx();
   const [view, setView] = useState("monthly");
   const [data, setData] = useState(null); // { outlet_id, weekly, monthly }
-  const [allOutletsData, setAllOutletsData] = useState([]); // items from my-current
   const [loading, setLoading] = useState(true);
   const [recentPRs, setRecentPRs] = useState([]);
   const [myRequests, setMyRequests] = useState([]);
@@ -55,7 +52,6 @@ export default function OutletBudgetTracker() {
     try {
       const res = await fetchMyCurrent();
       const items = res.items || [];
-      setAllOutletsData(items);
       // Pick the budget data for the scope-selected outlet, fallback to first
       let target = null;
       if (scopeOutletId) {

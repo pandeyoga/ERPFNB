@@ -33,7 +33,6 @@ export default function PeriodClosingWizard() {
   const [acting, setActing] = useState(false);
   const [taxSettlement, setTaxSettlement] = useState(null);
   const [taxPreview, setTaxPreview] = useState(null);
-  const [loadingTax, setLoadingTax] = useState(false);
 
   async function load() {
     setLoading(true);
@@ -48,23 +47,21 @@ export default function PeriodClosingWizard() {
   async function loadTaxSettlement() {
     if (data?.current_status === "open") {
       // Load preview (what WILL be settled)
-      setLoadingTax(true);
       try {
         const res = await api.get(`/finance/periods/${period}/tax-settlement/preview`);
         setTaxPreview(unwrap(res));
       } catch {
         // Silent fail
-      } finally { setLoadingTax(false); }
+      }
       return;
     }
     // Already closed/locked — load actual settlement JE
-    setLoadingTax(true);
     try {
       const res = await api.get(`/finance/periods/${period}/tax-settlement`);
       setTaxSettlement(unwrap(res));
     } catch {
       // Silent fail - tax settlement may not exist
-    } finally { setLoadingTax(false); }
+    }
   }
   
   useEffect(() => { load(); /* eslint-disable-next-line */ }, [period]);

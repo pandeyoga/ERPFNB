@@ -4,7 +4,7 @@
  * Routes: /outlet/crm
  */
 import { useState, useEffect, useCallback } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Calendar, Clock, Users, Phone, Plus, RefreshCw, CheckCircle2,
@@ -23,7 +23,6 @@ import { toast } from "sonner";
 import { promptDialog } from "@/components/shared/confirmDialog";
 import api from "@/lib/api";
 import { todayJakartaISO } from "@/lib/format";
-import { useAuth } from "@/lib/auth";
 
 // ===================== CONSTANTS =====================
 const STATUS_CONFIG = {
@@ -154,8 +153,6 @@ function ReservationRow({ r, onAction, loading }) {
 
 // ===================== MAIN COMPONENT =====================
 export default function CRMHub() {
-  const { user } = useAuth();
-  const navigate = useNavigate();
 
   // Reservation state
   const [reservations, setReservations] = useState([]);
@@ -251,7 +248,6 @@ export default function CRMHub() {
   const totalToday = reservations.length;
   const pendingCount = reservations.filter(r => r.status === "pending").length;
   const confirmedCount = reservations.filter(r => r.status === "confirmed").length;
-  const completedCount = reservations.filter(r => r.status === "completed").length;
   const totalPax = reservations.filter(r => ["pending","confirmed"].includes(r.status)).reduce((s,r) => s + (r.pax || 0), 0);
 
   return (

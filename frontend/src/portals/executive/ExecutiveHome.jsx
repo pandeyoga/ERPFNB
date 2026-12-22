@@ -6,7 +6,6 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { useQueryClient } from "@tanstack/react-query";
 import {
   BarChart3, ArrowRight, TrendingUp, Wallet, ClipboardCheck,
   Receipt, Building2, Layers, Activity, Pause, Play, FileText,
@@ -55,11 +54,6 @@ const RANGES = [
   { v: 60, l: "60d" },
 ];
 
-const BRAND_PALETTE = [
-  "#5B5FE3", "#10B981", "#F59E0B", "#EF4444",
-  "#8B5CF6", "#06B6D4", "#EC4899", "#84CC16",
-];
-
 // Phase F3 — preset → which sections to render
 const PRESET_SECTIONS = {
   kpi_overview:      { ai: true,  cash: true,  filters: true, kpiRow: true,  trend: true,  brandMix: true,  apAging: true,  guard: true,  anomaly: true  },
@@ -73,7 +67,6 @@ export default function ExecutiveHome() {
   const { user, can } = useAuth();
   const navigate = useNavigate();
   const exportRef = useRef(null);
-  const queryClient = useQueryClient();
 
   const [periodMeta, setPeriodMeta] = useState({ preset: "month", period: null });
   const [brandIds, setBrandIds] = useState([]);
@@ -86,8 +79,8 @@ export default function ExecutiveHome() {
   const [activePreset, setActivePreset] = useState(DEFAULT_EXEC_PRESET);
 
   // React Query hooks - replaces manual useState + useEffect
-  const { data: brandList = [], isLoading: loadingBrands } = useBrands();
-  const { data: outletList = [], isLoading: loadingOutlets } = useOutlets();
+  const { data: brandList = [] } = useBrands();
+  const { data: outletList = [] } = useOutlets();
   const { data: presetData } = useDashboardPreset("dashboard_preset_executive");
 
   // Load saved preset from user preferences

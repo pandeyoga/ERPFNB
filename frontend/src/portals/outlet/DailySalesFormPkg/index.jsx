@@ -72,7 +72,7 @@ export default function DailySalesForm() {
   const [voucherInput, setVoucherInput] = useState("");
   const [voucherValidating, setVoucherValidating] = useState(false);
   const [voucherStatus, setVoucherStatus] = useState(null); // null | { valid, status, discount_value, message, ... }
-  const [voucherRules, setVoucherRules] = useState(null);
+  const [voucherRules] = useState(null);
 
   // ----- Load masters -----
   // Outlets datang dari OutletScopeContext. Brand & metode pembayaran sebelumnya tidak

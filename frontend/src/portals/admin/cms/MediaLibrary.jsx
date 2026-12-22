@@ -111,7 +111,6 @@ export default function MediaLibrary() {
   const [uploading, setUploading] = useState(false);
   const [deleteId, setDeleteId] = useState(null);
   const [viewMode, setViewMode] = useState("grid");
-  const [copiedUrl, setCopiedUrl] = useState(null);
 
   const PAGE_SIZE = 20;
 
@@ -171,9 +170,7 @@ export default function MediaLibrary() {
   const handleCopy = (url) => {
     const fullUrl = url?.startsWith("/") ? `${BACKEND_URL}${url}` : url;
     navigator.clipboard?.writeText(fullUrl).then(() => {
-      setCopiedUrl(url);
       toast.success("URL disalin ke clipboard");
-      setTimeout(() => setCopiedUrl(null), 2000);
     });
   };
 

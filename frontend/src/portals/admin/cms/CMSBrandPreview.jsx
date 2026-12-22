@@ -25,7 +25,6 @@ export default function CMSBrandPreview({ open, onClose, form }) {
   if (!form) return null;
 
   const heroImg = resolveUrl(form.hero_image);
-  const cardImg = resolveUrl(form.card_image);
   const brandColor = form.color || "#C8A96E";
   const dishes = (form.signature_dishes || []).filter(d => d?.name?.trim());
   const tags = typeof form.tags === "string"

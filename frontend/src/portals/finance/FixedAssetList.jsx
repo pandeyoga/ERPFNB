@@ -35,7 +35,7 @@ export default function FixedAssetList() {
   const [loading, setLoading] = useState(true);
   const [categories, setCategories] = useState([]);
   const [filter, setFilter] = useState({ category: "all", status: "all" });
-  const [summary, setSummary] = useState(null);
+  const [, setSummary] = useState(null); // register aset belum ditampilkan
 
   // Add form dialog
   const [addOpen, setAddOpen] = useState(false);

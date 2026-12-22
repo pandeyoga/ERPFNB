@@ -1,6 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import api from "@/lib/api";
-import { useAuth } from "@/lib/auth";
 import BudgetBlockDialog from "@/components/shared/BudgetBlockDialog";
 import { toast } from "sonner";
 import { Button } from "../../components/ui/button";
@@ -28,7 +27,6 @@ import { fmtNumber, todayJakartaISO } from "@/lib/format";
 const fmt = (n) => fmtNumber(n); // DUP-10: shared formatter
 
 export default function FdoPage() {
-  const { user } = useAuth();
   // Bug fix 2026-05-26: `setSelectedOutlet` was not destructured from context.
   // Context exposes `setOutletId` — alias it to match the variable name used below.
   const { outletId: selectedOutlet, setOutletId: setSelectedOutlet, scopedOutlets: outlets } = useOutletScopeCtx();
@@ -48,9 +46,7 @@ export default function FdoPage() {
   // Item search
   const [itemSearch, setItemSearch] = useState("");
   const [searchResults, setSearchResults] = useState([]);
-  const [searchLoading, setSearchLoading] = useState(false);
   const [showDropdown, setShowDropdown] = useState(false);
-  const [activeLineIdx, setActiveLineIdx] = useState(null);
   const searchRef = useRef(null);
 
   const fetchFdoList = useCallback(async () => {
@@ -78,24 +74,21 @@ export default function FdoPage() {
 
   const searchItems = useCallback(async (q) => {
     if (!q || q.length < 2) { setSearchResults([]); return; }
-    setSearchLoading(true);
-    try {
-      const res = await api.get(`/search?q=${encodeURIComponent(q)}&per_page=8`);
-      const resultItems = (res.data.data?.items || res.data.data || []);
-      // Fetch market ref prices for found items
-      if (resultItems.length > 0) {
-        const itemIds = resultItems.map(i => i.id).join(",");
-        try {
-          const refRes = await api.get(`/market-list/ref-prices/bulk?item_ids=${itemIds}`);
-          const refMap = refRes.data.data || {};
-          resultItems.forEach(item => {
-            item._ref_price = refMap[item.id];
-          });
-        } catch (_) {}
-      }
-      setSearchResults(resultItems);
-      setShowDropdown(true);
-    } finally { setSearchLoading(false); }
+    const res = await api.get(`/search?q=${encodeURIComponent(q)}&per_page=8`);
+    const resultItems = (res.data.data?.items || res.data.data || []);
+    // Fetch market ref prices for found items
+    if (resultItems.length > 0) {
+      const itemIds = resultItems.map(i => i.id).join(",");
+      try {
+        const refRes = await api.get(`/market-list/ref-prices/bulk?item_ids=${itemIds}`);
+        const refMap = refRes.data.data || {};
+        resultItems.forEach(item => {
+          item._ref_price = refMap[item.id];
+        });
+      } catch (_) {}
+    }
+    setSearchResults(resultItems);
+    setShowDropdown(true);
   }, []);
 
   useEffect(() => {

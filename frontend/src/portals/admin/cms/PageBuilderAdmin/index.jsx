@@ -35,7 +35,6 @@ import BlockCard from "./BlockCard";
 
 export default function PageBuilder() {
   const [pages, setPages] = useState([]);
-  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState(null);
@@ -44,14 +43,12 @@ export default function PageBuilder() {
   const [deleteId, setDeleteId] = useState(null);
   const [addBlockOpen, setAddBlockOpen] = useState(false);
   const [slugManual, setSlugManual] = useState(false);
-  const backendUrl = process.env.REACT_APP_BACKEND_URL || "";
 
   const load = async () => {
     setLoading(true);
     try {
       const r = await api.get("/admin/cms/pages");
       setPages(r.data?.data?.items || []);
-      setTotal(r.data?.data?.total || 0);
     } catch { toast.error("Gagal memuat pages"); }
     finally { setLoading(false); }
   };
@@ -146,8 +143,6 @@ export default function PageBuilder() {
   };
 
   const handleSEOChange = (field, value) => setForm(f => ({ ...f, [field]: value }));
-
-  const previewUrl = `${backendUrl.replace("/api", "").replace("8001", "3000")}/pages/${form.slug}`;
 
   return (
     <div className="space-y-3" data-testid="cms-page-builder">

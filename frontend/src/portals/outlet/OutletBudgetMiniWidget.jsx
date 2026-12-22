@@ -18,7 +18,7 @@ import {
 import { useOutletScopeCtx } from "./OutletScopeContext";
 
 export default function OutletBudgetMiniWidget({ scope = "monthly" }) {
-  const { outletId: scopeOutletId, currentOutlet } = useOutletScopeCtx();
+  const { outletId: scopeOutletId } = useOutletScopeCtx();
   const [data, setData] = useState(null);
   const [allItems, setAllItems] = useState([]);
   const [loading, setLoading] = useState(true);

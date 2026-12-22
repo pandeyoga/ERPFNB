@@ -14,7 +14,6 @@ import StatusPill from "@/components/shared/StatusPill";
 import EmptyState from "@/components/shared/EmptyState";
 import DataTable from "@/components/shared/DataTable";
 import { toast } from "sonner";
-import { useAuth } from "@/lib/auth";
 import { useOutletScopeCtx } from "./OutletScopeContext";
 
 const STATUS_TABS = [
@@ -27,7 +26,6 @@ const STATUS_TABS = [
 
 export default function DailySalesList({ embedded = false }) {
   const navigate = useNavigate();
-  const { user } = useAuth();
   const { outletId, scopedOutlets } = useOutletScopeCtx();
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);

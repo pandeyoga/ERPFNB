@@ -10,7 +10,6 @@ import {
   AccordionItem,
   AccordionTrigger,
 } from "@/components/ui/accordion";
-import DOMPurify from "dompurify";
 import api from "@/lib/api";
 import axios from "axios";
 
@@ -40,19 +39,6 @@ function Reveal({ children, delay = 0 }) {
     >
       {children}
     </motion.div>
-  );
-}
-
-function SafeHTML({ html, className = "" }) {
-  if (!html) return null;
-  const clean = DOMPurify.sanitize(html, { USE_PROFILES: { html: true } });
-  const isPlain = !/<[a-z][\s\S]*>/i.test(clean);
-  if (isPlain) return <p className={className || "text-[#1C1510]/55 text-sm leading-relaxed mb-6"}>{html}</p>;
-  return (
-    <div
-      className={className || "prose prose-sm prose-neutral max-w-none text-[#1C1510]/70 leading-relaxed mb-6"}
-      dangerouslySetInnerHTML={{ __html: clean }}
-    />
   );
 }
 

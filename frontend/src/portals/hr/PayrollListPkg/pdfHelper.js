@@ -9,15 +9,6 @@ import { fmtRp } from "@/lib/format";
 
 
 
-function currentPeriod() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-}
-
-function fmtPct(v) {
-  return `${(v * 100).toFixed(2)}%`;
-}
-
 // ── Payslip PDF generator ──────────────────────────────────────────────────────
 
 function generatePayslipPDF(cycle, empData, companyName, outlets) {

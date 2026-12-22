@@ -58,7 +58,7 @@ function sourceLabel(v) {
 export default function JournalList() {
   const [period, setPeriod] = useState(() => todayJakartaISO().slice(0, 7));
   const [sourceType, setSourceType] = useState("");
-  const { outletId, setOutletId, scopedOutlets, allOutlets, params: scopeParams, isFullAccess, allLabel } = useOutletScope();
+  const { outletId, setOutletId, scopedOutlets, params: scopeParams, isFullAccess, allLabel } = useOutletScope();
   const { scope } = useScope();
   const { can } = useAuth();
   const qc = useQueryClient();

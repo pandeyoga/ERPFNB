@@ -68,7 +68,6 @@ export default function SmartSEO() {
   });
   const [inputKeywords, setInputKeywords] = useState("");
   const [analysis, setAnalysis] = useState(null);
-  const [generated, setGenerated] = useState(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -134,7 +133,6 @@ export default function SmartSEO() {
       });
       setAnalysis(null);
     }
-    setGenerated(null);
     setInputKeywords("");
     setFormFor(selected.path);
   }, [selected.path, seoMap]); // eslint-disable-line
@@ -190,7 +188,6 @@ export default function SmartSEO() {
         page_context: selected.context,
       }, { timeout: 45000 });
       const data = r.data?.data;
-      setGenerated(data);
       setAiPowered(r.data?.meta?.ai_powered === true);
       // Auto-fill form with generated content
       setForm(f => ({
@@ -232,19 +229,6 @@ export default function SmartSEO() {
       toast.error("Gagal menyimpan SEO settings");
     } finally { setSaving(false); }
   }, [selected, form, analysis, markSaved]);
-
-  const handleApplyGenerated = () => {
-    if (!generated) return;
-    setForm(f => ({
-      ...f,
-      title: generated.title || f.title,
-      description: generated.description || f.description,
-      og_title: generated.og_title || f.og_title,
-      og_description: generated.og_description || f.og_description,
-      focus_keywords: generated.focus_keywords || f.focus_keywords,
-    }));
-    toast.success("AI suggestions diterapkan ke form!");
-  };
 
   const hasSeoSaved = !!seoMap[selected.path];
 

@@ -25,7 +25,6 @@ import PageHeader from "@/components/shared/PageHeader";
 export default function PaymentRunTemplateList({ embedded = false }) {
   const navigate = useNavigate();
   const [templates, setTemplates] = useState([]);
-  const [meta, setMeta] = useState({ total: 0 });
   const [loading, setLoading] = useState(true);
   const [showCreate, setShowCreate] = useState(false);
   const [applyTarget, setApplyTarget] = useState(null); // template to apply
@@ -35,9 +34,8 @@ export default function PaymentRunTemplateList({ embedded = false }) {
     setLoading(true);
     try {
       const res = await api.get("/finance/payment-run-templates");
-      const { data, meta: m } = unwrapWithMeta(res);
+      const { data } = unwrapWithMeta(res);
       setTemplates(data || []);
-      setMeta(m || {});
     } catch { toast.error("Gagal memuat template"); }
     finally { setLoading(false); }
   }

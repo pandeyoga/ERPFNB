@@ -27,7 +27,7 @@ const SEVERITY_STYLES = {
 
 export default function AnomalyDetection() {
   const [items, setItems] = useState([]);
-  const [summary, setSummary] = useState(null);
+  const [, setSummary] = useState(null); // ringkasan belum ditampilkan (permintaan tetap ikut Promise.all)
   const [types, setTypes] = useState([]);
   const [filters, setFilters] = useState({ severity: "", status: "open", type: "", days: 7 });
   const [loading, setLoading] = useState(true);
