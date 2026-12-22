@@ -26,7 +26,7 @@ import logging
 import re
 import uuid
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
+from datetime import datetime
 from decimal import Decimal
 from typing import Optional
 
@@ -34,20 +34,16 @@ from core.db import get_db, serialize
 from core.exceptions import ConflictError, NotFoundError, ValidationError, require_fields
 from core.money import cents_to_float, dual, from_cents, legacy_to_cents, read_cents, sen_field, sum_cents, to_cents
 from services._money.spec import mark as money_mark
-from utils.mongo_regex import prefix_match
 from models.efaktur import make_export_job
 from services import tax_profile_service as tps
 from services import tax_rules_id as rules
+from core.clock import now_iso as _now
 
 logger = logging.getLogger("aurora.efaktur")
 
 FK_SERIES = {"code": "FK", "prefix": "FK", "format": "FK-{YYYY}-{0000}", "padding": 5, "reset": "yearly"}
 JOB_TYPES = ("keluaran", "masukan", "all")
 _NSFP_RE = re.compile(r"^\d{16,17}$")   # 17 digit Coretax; 16 digit faktur e-Faktur lama (010.000-26.00000001)
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def _job_type(job_type: Optional[str]) -> str:
@@ -279,11 +275,9 @@ async def _missing_faktur(period: str, docs: list[dict]) -> list[dict]:
 async def build_digunggung(period: str) -> list[dict]:
     """Penjualan toko ber-PPN (pedagang eceran) — rekap tanpa nomor/identitas pembeli; PPN tercatat vs hitung aturan."""
     rows = []
-    async for sale in get_db().daily_sales.find({
-        "sales_date": prefix_match(period), "status": "validated", "deleted_at": None,
-        # POS-02/FIN-18: restoran = PBJT daerah, bukan PPN — hanya outlet yang diatur sales_tax_type='ppn'.
-        "tax_type": "ppn",
-    }):
+    from services import outlet_reads
+    # POS-02/FIN-18: restoran = PBJT daerah, bukan PPN — hanya outlet yang diatur sales_tax_type='ppn'.
+    for sale in await outlet_reads.find_sales(prefix=period, status=outlet_reads.SALES_VALIDATED, tax_type="ppn"):
         harga = rules.round_rupiah(from_cents(sum_cents(read_cents(b, "amount") for b in sale.get("revenue_buckets") or [])))
         if harga <= 0:
             continue
@@ -312,8 +306,8 @@ async def build_masukan_dataset(period: str) -> list[dict]:
     db = get_db()
     company = await get_company_tax_info()
     rows = []
-    async for gr in db.goods_receipts.find({"receive_date": prefix_match(period), "status": "posted",
-                                            "deleted_at": None}):
+    from services import procurement_reads
+    for gr in await procurement_reads.find_grs(prefix=period, status="posted"):
         subtotal_sen = read_cents(gr, "subtotal")
         tax_total_sen = read_cents(gr, "tax_total")
         if subtotal_sen <= 0:

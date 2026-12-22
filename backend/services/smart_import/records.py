@@ -15,7 +15,7 @@ import re
 import uuid
 from decimal import Decimal
 from collections import defaultdict
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from typing import Any, Optional
 
 from core.db import get_db
@@ -33,6 +33,7 @@ from utils.invoice_no import AP_ACTIVE_STATUSES, normalize_invoice_no
 
 from . import mapping as mp
 from .parsing import clean_text, is_blank, parse_date, parse_number
+from core.clock import now_iso as _now
 
 PREVIEW = 200
 PERMS = {"items": ("admin.master_data.manage",), "vendors": ("admin.master_data.manage",), "customers": ("finance.ar.create", "admin.master_data.manage"),
@@ -43,10 +44,6 @@ PERMS = {"items": ("admin.master_data.manage",), "vendors": ("admin.master_data.
 UNIT_ALIASES = {"gram": "g", "gr": "g", "grm": "g", "kilogram": "kg", "kilo": "kg", "liter": "l", "litre": "l", "lt": "l", "ltr": "l",
                 "mililiter": "ml", "pieces": "pcs", "piece": "pcs", "pc": "pcs", "buah": "pcs", "bh": "pcs", "biji": "pcs", "butir": "pcs",
                 "botol": "btl", "bottle": "btl", "kaleng": "klg", "bungkus": "pack", "pak": "pack", "pck": "pack", "karton": "dus", "box": "dus"}
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def _rp(v: float) -> str:

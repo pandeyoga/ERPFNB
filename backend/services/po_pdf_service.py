@@ -53,7 +53,8 @@ def _fmt_date_id(s: str | None) -> str:
 
 async def _load_context(po_id: str) -> dict:
     db = get_db()
-    po = await db.purchase_orders.find_one({"id": po_id, "deleted_at": None})
+    from services import procurement_reads
+    po = await procurement_reads.get_po(po_id=po_id)
     if not po:
         raise NotFoundError("PO")
     vendor = await db.vendors.find_one({"id": po.get("vendor_id"), "deleted_at": None}) if po.get("vendor_id") else None

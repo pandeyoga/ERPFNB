@@ -22,10 +22,7 @@ from core.db import init_db, get_db, close_db  # noqa: E402
 from core.money import HALF_UP, apply_rate, cents_to_float, dual, to_cents  # noqa: E402
 from services._money.spec import mark as money_mark  # noqa: E402
 from services import anomaly_service, business_rules_service  # noqa: E402
-
-
-def now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+from core.clock import now_iso  # noqa: E402
 
 
 async def seed():

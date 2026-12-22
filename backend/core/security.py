@@ -3,7 +3,7 @@ import asyncio
 import os
 import uuid
 import weakref
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Any, Callable, Optional
 
 import bcrypt
@@ -15,6 +15,7 @@ from fastapi import Depends, Header, Request
 from .config import settings
 from .db import get_db
 from .exceptions import ForbiddenError, NotFoundError, UnauthorizedError
+from core.clock import now_utc as _now
 
 
 # ---------- Password hashing ----------
@@ -79,8 +80,6 @@ async def dummy_password_hash() -> str:
 
 
 # ---------- JWT ----------
-def _now() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 def create_access_token(user_id: str, claims: dict) -> str:

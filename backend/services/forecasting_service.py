@@ -100,17 +100,10 @@ async def _load_daily_sales(
     date_from: str, date_to: str,
 ) -> dict[str, float]:
     """Return {date_iso: total_sales} for the given filters, only validated."""
-    db = get_db()
-    match: dict[str, Any] = {
-        "deleted_at": None, "status": "validated",
-        "sales_date": {"$gte": date_from, "$lte": date_to},
-    }
-    if outlet_id:
-        match["outlet_id"] = outlet_id
-    if brand_id:
-        match["brand_id"] = brand_id
+    from services import outlet_reads
     out: dict[str, int] = {}   # ADR-0012: Σ per hari dalam integer sen, rupiah di akhir
-    async for d in db.daily_sales.find(match):
+    for d in await outlet_reads.find_sales(status=outlet_reads.SALES_VALIDATED, date_from=date_from, date_to=date_to,
+                                           outlet=outlet_id or None, brand=brand_id or None):
         date = d.get("sales_date")
         out[date] = out.get(date, 0) + read_cents(d, "grand_total")
     return {k: cents_to_float(v) for k, v in out.items()}
@@ -131,12 +124,9 @@ async def _load_daily_expense(
             coa_ids.append(c["id"])
     if not coa_ids:
         return {}
-    je_match: dict[str, Any] = {
-        "deleted_at": None, "status": "posted",
-        "entry_date": {"$gte": date_from, "$lte": date_to},
-    }
+    from services._finance import reads as finance_reads
     out: dict[str, int] = {}   # ADR-0012: Σ (Dr − Cr) per hari dalam integer sen
-    async for je in db.journal_entries.find(je_match):
+    for je in await finance_reads.find_posted_journals(date_from=date_from, date_to=date_to):
         date = je.get("entry_date")
         for ln in je.get("lines", []):
             if ln.get("coa_id") not in coa_ids:

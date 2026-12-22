@@ -18,7 +18,7 @@ Pengguna yang wajib 2FA (MFA_REQUIRED_ROLES) tetapi belum enrol mendapat token a
 import hashlib
 import re
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
 from pymongo import ReturnDocument
 
@@ -47,6 +47,7 @@ from core.security import (
 )
 from core.validators import validate_password_strength
 from services import mfa_service
+from core.clock import now_utc as _now
 
 LOCK_THRESHOLD = 5          # gagal berturut-turut sebelum akun dikunci
 LOCK_MINUTES = 15
@@ -100,10 +101,6 @@ async def demo_accounts_active() -> bool:
             break
     _demo_cache.update(at=time.monotonic(), value=value)
     return value
-
-
-def _now() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 def _lock_active(user: dict) -> tuple[bool, bool]:

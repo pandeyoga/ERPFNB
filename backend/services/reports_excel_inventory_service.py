@@ -7,8 +7,6 @@ from core.db import get_db
 from core.exceptions import ValidationError
 logger = logging.getLogger("aurora.reports")
 
-def _now():
-    return datetime.now(timezone.utc).isoformat()
 
 def _parse_date(s, *, fallback_today=False):
     if not s:

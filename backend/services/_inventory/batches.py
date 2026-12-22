@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, timedelta
 from typing import Iterable, Optional
 
 from pymongo import ReturnDocument
@@ -33,6 +33,7 @@ from pymongo.errors import DuplicateKeyError
 from core.db import get_db
 from core.exceptions import ConflictError, ValidationError
 from core.tx import tx_active
+from core.clock import now_iso as _now
 
 logger = logging.getLogger("aurora.inventory.batches")
 
@@ -46,10 +47,6 @@ SHORT_CODE = "BATCH_STOCK_SHORT"
 LINE_FIELDS = ("batch_id", "batch_no", "expiry_date")
 _ROUNDS = 25
 _FEFO = [("expiry_sort", 1), ("first_in_date", 1), ("created_at", 1)]
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def _today() -> str:

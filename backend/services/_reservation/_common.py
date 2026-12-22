@@ -14,12 +14,9 @@ from typing import AsyncIterator, Optional
 from core.db import get_db
 from core.clock import now_utc
 from services._money.spec import mark
+from core.clock import now_iso as _now
 
 logger = logging.getLogger("aurora.reservation")
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 # ────────────────────────────────────────────────

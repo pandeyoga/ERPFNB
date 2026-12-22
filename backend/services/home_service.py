@@ -6,6 +6,7 @@ Briefing naratif dibuat agen hanya bila diminta dari Beranda.
 from __future__ import annotations
 
 from core.db import get_db
+from services import outlet_reads
 from core.security import get_user_permissions
 
 FINDING_PERMS = ("anomaly.feed.read", "finance.sales.validate", "finance.report.profit_loss", "finance.report.cashflow",
@@ -36,7 +37,7 @@ async def _setup_steps(perms: set[str]) -> list[dict]:
         ("ai", "Aktifkan Asisten AI", "Isi kunci Claude (ANTHROPIC_API_KEY) di pengaturan AI", "/ai/settings",
          bool((await ai_client.status()).get("available"))),
         ("data", "Impor data awal", "Saldo awal, item, supplier, atau penjualan — cukup unggah file di chat",
-         "/ai/import", await db.items.count_documents(nd) > 0 or await db.daily_sales.count_documents({}) > 0),
+         "/ai/import", await db.items.count_documents(nd) > 0 or await outlet_reads.has_any_sales()),
     ]
     return [{"id": i, "label": label, "hint": hint, "path": path, "done": bool(done)}
             for i, label, hint, path, done in steps]
@@ -44,7 +45,6 @@ async def _setup_steps(perms: set[str]) -> list[dict]:
 
 async def summary(user: dict) -> dict:
     perms = set(await get_user_permissions(user))
-    db = get_db()
     items: list[dict] = []
 
     by_entity: dict[str, int] = {}
@@ -60,7 +60,8 @@ async def summary(user: dict) -> dict:
 
     ai_ok = _has(perms, "ai.agent.use")
     if ai_ok:
-        n = await db.ai_actions.count_documents({"user_id": user["id"], "status": {"$in": ["pending", "executing"]}})
+        from services.ai.agent.actions import count_open_for_user
+        n = await count_open_for_user(user["id"])
         if n:
             items.append({"id": "ai_proposals", "label": f"{n} usulan AI menunggu persetujuan", "count": n,
                           "path": "/my-approvals?view=ai", "tone": "info"})

@@ -18,9 +18,25 @@ def test_no_registered_route_ends_with_slash():
     assert application.router.redirect_slashes is False
     paths = [r.path for r in application.routes if isinstance(r, (APIRoute, APIWebSocketRoute))]
     assert len(paths) > 300  # seluruh router ikut terdaftar
-    # "/api/" (server.root) tidak pernah tercapai — middleware menolaknya lebih dulu (400). Route mati lama, dibiarkan.
-    bad = sorted(p for p in paths if p not in ("/", "/api/") and p.endswith("/"))
+    bad = sorted(p for p in paths if p != "/" and p.endswith("/"))
     assert not bad, f"route berakhiran '/': {bad}"
+
+
+def test_api_root_with_slash_is_rejected_not_dead_route(monkeypatch):
+    """Route mati `GET /api/` (server.root) dihapus: middleware menolak "/" akhir sebelum routing, jadi route itu tidak
+    pernah tercapai. Permintaan ke `/api/` tetap 400 TRAILING_SLASH; probe hidup = `/api/health`."""
+    fresh_db(monkeypatch, "api_structure_root")
+    application = app()
+    assert "/api/" not in {r.path for r in application.routes if isinstance(r, APIRoute)}
+
+    async def go():
+        async with client() as c:
+            r = await c.get("/api/")
+            assert r.status_code == 400 and r.json()["code"] == "TRAILING_SLASH"
+            h = await c.get("/api/health")
+            assert h.status_code == 200, h.text[:200]
+
+    run(go())
 
 
 @pytest.mark.parametrize("method,path", [

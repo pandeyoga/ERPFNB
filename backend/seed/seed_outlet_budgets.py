@@ -24,10 +24,7 @@ from services._money.spec import mark  # noqa: E402
 from models.outlet_budget import (  # noqa: E402
     iso_week_key, month_key, week_range, month_range,
 )
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+from core.clock import now_iso as _now
 
 
 async def seed():

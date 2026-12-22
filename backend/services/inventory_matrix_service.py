@@ -15,8 +15,8 @@ Par level resolution priority:
 from __future__ import annotations
 
 import re
-from core.clock import period_now as _biz_period, today_str as _biz_today  # SSOT-11: WIB business date
-from datetime import datetime, timedelta, timezone
+from core.clock import days_ago_str, period_now as _biz_period, today_str as _biz_today  # SSOT-11: WIB business date
+from datetime import datetime, timezone
 from typing import Optional
 
 from core.db import get_db
@@ -60,29 +60,16 @@ async def _compute_par_from_outflow(
     Outflow = absolute sum of negative-qty movements (issues, transfers out, opname-down).
     Returns 0 if no outflow history.
     """
-    db = get_db()
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).date().isoformat()
-    pipeline = [
-        {"$match": {
-            "deleted_at": None,
-            "item_id": item_id,
-            "outlet_id": outlet_id,
-            "qty": {"$lt": 0},
-            "movement_date": {"$gte": cutoff},
-        }},
-        {"$group": {
-            "_id": None,
-            "total_outflow": {"$sum": "$qty"},
-            "count": {"$sum": 1},
-        }},
-    ]
-    async for r in db.inventory_movements.aggregate(pipeline):
-        total = abs(_safe_float(r.get("total_outflow")))
-        if total <= 0:
-            return 0.0
-        avg_daily = total / max(days, 1)
-        return round(avg_daily * buffer_days, 2)
-    return 0.0
+    from services._inventory import reads as inventory_reads
+    cutoff = days_ago_str(days)  # movement_date = tanggal bisnis WIB (ADR-0014)
+    outflow = await inventory_reads.outflow_since(item_id, outlet_id, cutoff)
+    if outflow is None:
+        return 0.0
+    total = abs(_safe_float(outflow))
+    if total <= 0:
+        return 0.0
+    avg_daily = total / max(days, 1)
+    return round(avg_daily * buffer_days, 2)
 
 
 # =================== STOCK BALANCE MATRIX ===================
@@ -231,14 +218,10 @@ async def movements_by_cell(
     *, item_id: str, outlet_id: str, limit: int = 30,
 ) -> list[dict]:
     """Recent movements for a single (item, outlet) cell."""
-    db = get_db()
-    cursor = db.inventory_movements.find({
-        "deleted_at": None,
-        "item_id": item_id,
-        "outlet_id": outlet_id,
-    }).sort([("movement_date", -1), ("created_at", -1)]).limit(max(1, min(limit, 200)))
+    from services._inventory import reads as inventory_reads
     out = []
-    async for m in cursor:
+    for m in await inventory_reads.find_movements(item=item_id, outlet=outlet_id, limit=max(1, min(limit, 200)),
+                                                  sort=[("movement_date", -1), ("created_at", -1)]):
         out.append({
             "id": m.get("id"),
             "movement_date": m.get("movement_date"),
@@ -295,23 +278,8 @@ async def low_stock(
     last_gr_by_item: dict[str, dict] = {}
     if item_ids:
         try:
-            gr_pipeline = [
-                {"$match": {
-                    "deleted_at": None,
-                    "status": "posted",
-                    "lines.item_id": {"$in": item_ids},
-                }},
-                {"$unwind": "$lines"},
-                {"$match": {"lines.item_id": {"$in": item_ids}}},
-                {"$sort": {"receive_date": -1, "created_at": -1}},
-                {"$group": {
-                    "_id": "$lines.item_id",
-                    "vendor_id": {"$first": "$vendor_id"},
-                    "unit_cost": {"$first": "$lines.unit_cost"},
-                    "received_date": {"$first": "$receive_date"},
-                }},
-            ]
-            async for r in db.goods_receipts.aggregate(gr_pipeline):
+            from services import procurement_reads
+            for r in (await procurement_reads.last_posted_gr_line_by_item(item_ids)).values():
                 last_gr_by_item[r["_id"]] = r
                 if r.get("vendor_id"):
                     vendor_lookup_ids.add(r["vendor_id"])

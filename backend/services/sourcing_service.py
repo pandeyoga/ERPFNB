@@ -19,13 +19,14 @@ from __future__ import annotations
 import logging
 import statistics
 import uuid
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from typing import Iterable, Optional
 
 from core.clock import today_local
 from core.db import get_db, serialize
 from core.enums import GrStatus  # L-40 (E-64): GR batal = reversing/reversed/rejected (bukan cancelled/void/draft)
 from core.exceptions import NotFoundError, ValidationError
+from core.clock import now_iso as _now
 
 logger = logging.getLogger("aurora.sourcing")
 
@@ -43,10 +44,6 @@ DEFAULT_SETTINGS = {
     "expiring_days": 7,              # penawaran yang habis ≤ x hari ditandai
     "analysis_days": 90,             # jendela riwayat GR untuk analisis
 }
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def _u(unit: Optional[str]) -> str:

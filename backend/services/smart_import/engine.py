@@ -7,9 +7,10 @@ from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Any, Optional
 
+from core.clock import now_local, today_local
 from core.exceptions import ValidationError
 from core.money import HALF_UP, cents_to_float, sum_cents, to_cents
 
@@ -161,7 +162,7 @@ def extract(prof: dict, *, options: Optional[dict] = None) -> dict:
         else:
             fields[f] = i
     col = lambda f: [r[fields[f]] if fields[f] < len(r) else None for r in tbl.rows] if f in fields else None  # noqa: E731
-    yh = opts.get("year_hint") or _year_hint(tbl.meta) or date.today().year
+    yh = opts.get("year_hint") or _year_hint(tbl.meta) or today_local().year  # tahun bisnis WIB (ADR-0009)
     date_vals = col("date") or []
     order = opts.get("date_order") or infer_date_order(date_vals[:500])
     num_cols = [i for i, t in enumerate(prof["types"]) if t == "number"]
@@ -321,7 +322,7 @@ def _extract_sales(prof, tbl, fields, wide, order, yh, decimal, opts) -> dict:
     if bad_dates > 5:
         issues.append({"level": "error", "row": None, "pesan": f"{bad_dates} baris tanpa tanggal terbaca"})
     # transaksi "di masa depan" (jam/tanggal setelah sekarang, WIB) → hampir pasti tanggal/zona waktu file salah
-    now = datetime.now(timezone(timedelta(hours=7))).replace(tzinfo=None)
+    now = now_local().replace(tzinfo=None)
     future = [t for t in txs if not t["void"] and datetime.fromisoformat(f"{t['date']}T{t.get('time') or '00:00:00'}") > now]
     if future:
         issues.append({"level": "warning", "row": future[0]["rows"][0],
@@ -402,6 +403,3 @@ def summarize_bank(rows: list[dict]) -> dict:
             "keluar": _sum_rp(-r["amount"] for r in rows if r["amount"] < 0),
             "tanggal": [min(r["date"] for r in rows), max(r["date"] for r in rows)] if rows else []}
 
-
-def _datetime_now() -> datetime:
-    return datetime.now()

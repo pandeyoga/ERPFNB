@@ -33,14 +33,16 @@ async def hr_dashboard(*, outlet_ids: list[str] | None = None) -> dict:
         else:
             # No schedule yet (e.g. awaiting approval) → full principal is outstanding.
             outstanding += read_cents(a, "principal")
-    sc_pending = await db.service_charge_periods.count_documents({**sc, "deleted_at": None, "period": period, "status": {"$in": ["calculated", "approved"]}})
+    from services._hr.incentive import count_pending_runs
+    from services._hr.service_charge import count_pending_service_charge
+    sc_pending = await count_pending_service_charge(period, outlet_ids=outlet_ids)
     # P3/F6: voucher & LB Fund dibaca lewat modul pemiliknya (services/_hr/, Σ integer sen) — satu angka, satu fungsi
     from services._hr.lb_fund import lb_fund_balance
     from services._hr.voucher import issued_voucher_summary
     vouchers = await issued_voucher_summary(outlet_ids=outlet_ids)
     issued_unredeemed, voucher_liability = vouchers["count"], vouchers["liability"]
     lb_balance = await lb_fund_balance(outlet_ids=outlet_ids)
-    inc_pending = await db.incentive_runs.count_documents({**sc, "deleted_at": None, "period": period, "status": {"$in": ["calculated", "approved"]}})
+    inc_pending = await count_pending_runs(period, outlet_ids=outlet_ids)
     return {
         "period": period, "active_employees": active_emp, "open_advances": open_advances,
         "pending_advance_approval": pending_adv, "advance_outstanding": cents_to_float(outstanding),

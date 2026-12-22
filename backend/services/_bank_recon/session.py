@@ -43,6 +43,13 @@ async def get_session(session_id: str) -> dict:
     return serialize(s)
 
 
+async def sessions_overlapping(start: str, end: str) -> list[dict]:
+    """Sesi (status & baris) yang rentang mutasinya bersinggungan dengan `[start, end]` — checklist tutup buku."""
+    return await get_db().bank_recon_sessions.find(
+        {"deleted_at": None, "start_date": {"$lte": end}, "end_date": {"$gte": start}},
+        {"_id": 0, "status": 1, "rows": 1}).to_list(200)
+
+
 _CHANGED = "Sesi rekonsiliasi berubah (diproses pengguna lain) atau sudah di-commit — muat ulang halaman"
 
 

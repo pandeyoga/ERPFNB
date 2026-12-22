@@ -26,7 +26,7 @@ import hashlib
 import hmac
 import secrets
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
 import jwt
 
@@ -37,6 +37,7 @@ from core.db import get_db
 from core.exceptions import ConflictError, UnauthorizedError, ValidationError
 from core.secrets import decrypt, derive_key, encrypt
 from core.security import MFA_PRIVATE_FIELDS, token_version
+from core.clock import now_utc as _now
 
 SETTING_KEY = "MFA_REQUIRED_ROLES"
 MFA_TOKEN_MINUTES = 5
@@ -47,10 +48,6 @@ DEFAULT_ISSUER = "FnB Group ERP"
 # Tanpa huruf/angka mirip (I/1, O/0) — 10 karakter × 5 bit = 50 bit per kode, ditampilkan "XXXXX-XXXXX".
 _RECOVERY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 _RECOVERY_LEN = 10
-
-
-def _now() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 # ───────────────────────────── kebijakan ─────────────────────────────

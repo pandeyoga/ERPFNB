@@ -4,15 +4,11 @@ Covers:
 - WithholdingTransaction: records every PPh withholding event
 - TaxConfig snapshot (transient, not stored — comes from system settings)
 """
-from datetime import datetime, timezone
 from typing import Optional
 
 from core.money import HALF_UP, dual, to_cents
 import uuid
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+from core.clock import now_iso as _now
 
 
 # PPh type constants

@@ -8,7 +8,9 @@ from typing import Optional
 from core.db import get_db
 from core.money import HALF_UP, cents_to_float, prorate, to_cents
 from services import executive_service as _self_module  # noqa: F401  # for self ref
-from services import inventory_service
+from services import inventory_service, outlet_reads
+from services._finance import reads as finance_reads
+from services._inventory import reads as inventory_reads
 from services.cache_service import cache_or_compute
 
 logger = logging.getLogger("aurora.executive")
@@ -81,27 +83,11 @@ async def kpis(
         effective_outlets = outlet_ids
 
     # Sales MTD (validated)
-    sales_match: dict = {
-        "deleted_at": None,
-        "status": "validated",
-        "sales_date": {"$gte": period_start, "$lt": next_start},
-    }
-    if effective_outlets is not None:
-        sales_match["outlet_id"] = {"$in": effective_outlets}
-
-    pipeline = [
-        {"$match": sales_match},
-        {"$group": {
-            "_id": "$outlet_id",
-            "total": {"$sum": {"$ifNull": ["$grand_total_sen", 0]}},
-            "trx": {"$sum": {"$ifNull": ["$transaction_count", 0]}},
-            "days": {"$sum": 1},
-        }},
-        {"$sort": {"total": -1}},
-    ]
+    validated = {"status": outlet_reads.SALES_VALIDATED, "outlet": effective_outlets}
     by_outlet: list[dict] = []
     sales_mtd = 0      # P3/F7a (ADR-0012): total KPI dalam integer sen, rupiah hanya di respons
-    async for d in db.daily_sales.aggregate(pipeline):
+    for d in await outlet_reads.sales_totals(group_by="outlet_id", order="total_desc", date_from=period_start,
+                                             date_before=next_start, **validated):
         sales_mtd += int(d["total"])
         by_outlet.append({
             "outlet_id": d["_id"],
@@ -113,32 +99,10 @@ async def kpis(
     weekday = today.weekday()  # 0=Mon
     week_start = (today - timedelta(days=weekday)).isoformat()
     week_end = today.isoformat()
-    wtd_total = 0
-    wtd_match: dict = {
-        "deleted_at": None, "status": "validated",
-        "sales_date": {"$gte": week_start, "$lte": week_end},
-    }
-    if effective_outlets is not None:
-        wtd_match["outlet_id"] = {"$in": effective_outlets}
-    async for d in db.daily_sales.aggregate([
-        {"$match": wtd_match},
-        {"$group": {"_id": None, "total": {"$sum": {"$ifNull": ["$grand_total_sen", 0]}}}},
-    ]):
-        wtd_total = int(d["total"])
+    wtd_total = await outlet_reads.total_sales_sen(date_from=week_start, date_to=week_end, **validated)
 
     # Today
-    today_total = 0
-    today_match: dict = {
-        "deleted_at": None, "status": "validated",
-        "sales_date": today.isoformat(),
-    }
-    if effective_outlets is not None:
-        today_match["outlet_id"] = {"$in": effective_outlets}
-    async for d in db.daily_sales.aggregate([
-        {"$match": today_match},
-        {"$group": {"_id": None, "total": {"$sum": {"$ifNull": ["$grand_total_sen", 0]}}}},
-    ]):
-        today_total = int(d["total"])
+    today_total = await outlet_reads.total_sales_sen(on=today.isoformat(), **validated)
 
     # Inventory value — satu fungsi valuasi (L-15); lingkup = toko efektif (dulu >1 toko → nilai seluruh grup, E-21)
     val = await inventory_service.valuation(outlet_ids=effective_outlets)
@@ -146,30 +110,14 @@ async def kpis(
     inv_count = int(val.get("item_count", 0))
 
     # AP exposure
-    gr_filter: dict = {"deleted_at": None}
-    if effective_outlets is not None:
-        gr_filter["outlet_id"] = {"$in": effective_outlets}
-    # SSOT-03: AP exposure = open balance of AP ledger (same source as AP aging)
-    gr_filter["balance_sen"] = {"$gt": 0}   # P3/F2 (ADR-0012): saldo hutang dalam sen
-    agg = await db.ap_ledgers.aggregate([{"$match": gr_filter},
-                                         {"$group": {"_id": None, "t": {"$sum": "$balance_sen"}}}]).to_list(1)
-    ap_total = int(agg[0]["t"]) if agg else 0
+    # SSOT-03: AP exposure = open balance of AP ledger (same source as AP aging); P3/F2: saldo dalam sen
+    ap_total = await finance_reads.ap_open_balance_sen(outlet=effective_outlets)
 
-    # Pending sales validation
-    pv_filter: dict = {"deleted_at": None, "status": "submitted"}
-    if effective_outlets is not None:
-        pv_filter["outlet_id"] = {"$in": effective_outlets}
-
-    # Opname pending
-    op_filter: dict = {"deleted_at": None, "status": "in_progress"}
-    if effective_outlets is not None:
-        op_filter["outlet_id"] = {"$in": effective_outlets}
-
-    # B13 fix: asyncio.gather for independent count queries (was sequential)
+    # B13 fix: asyncio.gather for independent count queries (was sequential) — antrean validasi & opname berjalan
     import asyncio as _aio
     pending_validations, opname_pending = await _aio.gather(
-        db.daily_sales.count_documents(pv_filter),
-        db.opname_sessions.count_documents(op_filter),
+        outlet_reads.count_awaiting_validation(outlet=effective_outlets),
+        inventory_reads.count_opname(status="in_progress", outlet=effective_outlets),
     )
 
     # Outlet name resolve — batch from DB (already 1 query, improve projection)
@@ -210,23 +158,19 @@ async def sales_trend(
     db = get_db()
     today = today_local()  # L-37: hari bisnis WIB, bukan tanggal UTC
     start = today - timedelta(days=days - 1)
-    match: dict = {
-        "deleted_at": None,
-        "status": "validated",
-        "sales_date": {"$gte": start.isoformat(), "$lte": today.isoformat()},
-    }
+    match: dict = {"status": outlet_reads.SALES_VALIDATED, "date_from": start.isoformat(), "date_to": today.isoformat()}
     # Resolve filters: dim_outlet (legacy single) > outlet_ids > brand_ids
     if dim_outlet:
-        match["outlet_id"] = dim_outlet
+        match["outlet"] = dim_outlet
     elif outlet_ids:
-        match["outlet_id"] = {"$in": outlet_ids}
+        match["outlet"] = list(outlet_ids)
     elif brand_ids:
         # Expand brands to outlets
         outlet_ids_from_brand = []
         async for o in db.outlets.find({"brand_id": {"$in": brand_ids}, "deleted_at": None}):
             outlet_ids_from_brand.append(o["id"])
         if outlet_ids_from_brand:
-            match["outlet_id"] = {"$in": outlet_ids_from_brand}
+            match["outlet"] = outlet_ids_from_brand
         else:
             # No outlet for these brands → empty
             return {
@@ -238,17 +182,8 @@ async def sales_trend(
                 "total": 0.0,
                 "avg_daily": 0.0,
             }
-    pipeline = [
-        {"$match": match},
-        {"$group": {
-            "_id": "$sales_date",
-            "total": {"$sum": {"$ifNull": ["$grand_total_sen", 0]}},
-            "trx": {"$sum": {"$ifNull": ["$transaction_count", 0]}},
-        }},
-        {"$sort": {"_id": 1}},
-    ]
     by_date = {}
-    async for d in db.daily_sales.aggregate(pipeline):
+    for d in await outlet_reads.sales_totals(group_by="sales_date", order="key", **match):
         by_date[d["_id"]] = {"total": int(d["total"]), "trx": int(d["trx"] or 0)}
     series = []
     total = 0      # P3/F7a (ADR-0012): Σ integer sen; rata-rata harian dibulatkan sekali (HALF_UP)
@@ -323,32 +258,13 @@ async def sales_heatmap(
         effective_outlets = outlet_ids
 
     # Build match query
-    sales_match: dict = {
-        "deleted_at": None,
-        "status": "validated",
-        "sales_date": {"$gte": period_start, "$lt": next_start},
-    }
-    if effective_outlets is not None:
-        sales_match["outlet_id"] = {"$in": effective_outlets}
-
     # Aggregate by date
-    pipeline = [
-        {"$match": sales_match},
-        {
-            "$group": {
-                "_id": "$sales_date",
-                "revenue": {"$sum": {"$ifNull": ["$grand_total_sen", 0]}},
-                "trx": {"$sum": {"$ifNull": ["$transaction_count", 0]}},
-            }
-        },
-        {"$sort": {"_id": 1}},
-    ]
-
     daily_data = {}
-    async for d in db.daily_sales.aggregate(pipeline):
+    for d in await outlet_reads.sales_totals(group_by="sales_date", order="key", status=outlet_reads.SALES_VALIDATED,
+                                             date_from=period_start, date_before=next_start, outlet=effective_outlets):
         date_str = d["_id"]
         daily_data[date_str] = {
-            "revenue": cents_to_float(int(d["revenue"])),
+            "revenue": cents_to_float(int(d["total"])),
             "trx": d["trx"],
         }
 

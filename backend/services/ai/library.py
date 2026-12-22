@@ -16,6 +16,11 @@ async def list_files(user: dict) -> list[dict]:
                                         {"_id": 0, "storage_path": 0}).sort("created_at", -1).to_list(500)
 
 
+async def get_file_record(file_id: str) -> dict | None:
+    """Metadata satu berkas AI (path storage, nama, tipe) — kanal yang mengirim berkas hasil jawaban agen."""
+    return await get_db().ai_files.find_one({"id": file_id})
+
+
 async def delete_file(user: dict, file_id: str) -> None:
     res = await get_db().ai_files.update_one({"id": file_id, "user_id": user["id"]},
                                              {"$set": {"deleted_at": datetime.now(timezone.utc).isoformat()}})

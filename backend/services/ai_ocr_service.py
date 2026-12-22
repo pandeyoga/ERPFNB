@@ -16,10 +16,10 @@ import json
 import logging
 import re
 import uuid
-from datetime import datetime, timezone
 from typing import Optional
 
 from core.db import get_db
+from core.clock import now_iso as _now_iso
 
 logger = logging.getLogger("aurora.ai_ocr")
 
@@ -53,10 +53,6 @@ Notes:
 """
 
 ALLOWED_MIME = ("image/jpeg", "image/jpg", "image/png", "image/webp")
-
-
-def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def _f(v) -> float:

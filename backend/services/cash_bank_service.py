@@ -22,7 +22,6 @@ BKM/BKK/BBM/BBK bernomor dengan persetujuan berjenjang + jurnal otomatis.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
 from typing import Optional
 
 from pymongo.errors import DuplicateKeyError
@@ -37,16 +36,13 @@ from core.exceptions import ConflictError, ForbiddenError, NotFoundError, Valida
 from core.money import HALF_UP, cents_to_float, dual, read_cents, to_cents
 from services._money.spec import mark as money_mark
 from utils.number_series import next_doc_no
+from core.clock import now_iso as _now
 
 ACCOUNT_TYPES = {"bank": "Bank", "cash": "Kas", "petty_cash": "Kas kecil", "ewallet": "E-wallet"}
 _CASH_TYPES = ("cash", "petty_cash")
 DEFAULT_THRESHOLD = 5_000_000
 APPROVE = "finance.voucher.approve"
 APPROVE_HIGH = "finance.voucher.approve_high"
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def _perms(user: dict) -> set:

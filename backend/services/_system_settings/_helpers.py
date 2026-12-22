@@ -2,19 +2,15 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
 from typing import Optional
 
 from core.db import get_db
 from services._system_settings.catalog import KNOWN_SETTINGS
+from core.clock import now_iso as _now  # noqa: F401 — re-ekspor untuk modul paket ini
 
 logger = logging.getLogger("aurora.system_settings")
 
 COLLECTION = "system_settings"
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def _mask(value: str | None, *, is_secret: bool = True) -> Optional[str]:

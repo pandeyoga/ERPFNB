@@ -27,10 +27,7 @@ from core.db import init_db, get_db, close_db
 from core.money import dual
 from services._inventory.valuation import amount_sen
 from services._money.spec import mark
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+from core.clock import now_iso as _now
 
 
 # Deterministic per-item par defaults (qty to keep on hand per outlet)

@@ -5,15 +5,11 @@ Pemilik koleksi `ai_user_prefs` & `ai_feedback` (paket `services/ai/`, registri 
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from typing import Optional
 
 from core.db import get_db
 from core.exceptions import NotFoundError, ValidationError
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+from core.clock import now_iso as _now
 
 
 async def practice_on(user_id: str) -> bool:

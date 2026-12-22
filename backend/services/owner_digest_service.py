@@ -15,15 +15,12 @@ from typing import Optional
 
 from core.db import get_db, serialize
 from core.money import cents_to_float, read_cents, sum_cents
-from core.enums import ApStatus  # L-40 (E-64): AP jatuh tempo dihitung dari due_date, bukan status
-from services import telegram_service, whatsapp_service, email_service
+from services import outlet_reads, telegram_service, whatsapp_service, email_service
+from services._finance import reads as finance_reads
 from services.cache_service import cache_or_compute
+from core.clock import now_iso as _now
 
 logger = logging.getLogger("aurora.owner_digest")
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 # ====================== SUBSCRIPTION CRUD ======================
@@ -140,14 +137,9 @@ async def build_digest_payload(user: dict | None = None) -> dict:
     week_end = today + timedelta(days=7)
 
     # 1) Yesterday revenue per outlet
-    sales_pipeline = [
-        {"$match": {"sales_date": yesterday.isoformat(), "status": "validated", "deleted_at": None}},
-        {"$group": {"_id": "$outlet_id",
-                     "revenue": {"$sum": "$grand_total_sen"},   # ADR-0012 F3: Σ integer sen
-                     "transactions": {"$sum": "$transaction_count"}}},  # field daily_sales = transaction_count
-    ]
-    yesterday_rows = [{**r, "revenue_sen": int(r.get("revenue") or 0)}
-                      for r in await db.daily_sales.aggregate(sales_pipeline).to_list(100)]
+    yesterday_rows = [{**r, "revenue_sen": int(r.get("total") or 0)}   # ADR-0012 F3: Σ integer sen
+                      for r in await outlet_reads.sales_totals(group_by="outlet_id", on=yesterday.isoformat(),
+                                                               status=outlet_reads.SALES_VALIDATED, limit=100)]
     yesterday_total = cents_to_float(sum_cents(r["revenue_sen"] for r in yesterday_rows))
     outlet_map = {}
     async for o in db.outlets.find({"deleted_at": None}, {"name": 1, "id": 1}):
@@ -158,24 +150,19 @@ async def build_digest_payload(user: dict | None = None) -> dict:
             "outlet_id": r["_id"],
             "outlet_name": outlet_map.get(r["_id"], "-"),
             "revenue": cents_to_float(r["revenue_sen"]),
-            "transactions": int(r.get("transactions", 0) or 0),
+            "transactions": int(r.get("trx", 0) or 0),
         })
     yesterday_by_outlet.sort(key=lambda x: x["revenue"], reverse=True)
 
     # 2) MTD
-    mtd_rows = await db.daily_sales.aggregate([
-        {"$match": {"sales_date": {"$gte": month_start.isoformat(),
-                                     "$lte": today.isoformat()},
-                     "status": "validated"}},
-        {"$group": {"_id": None, "revenue": {"$sum": "$grand_total_sen"}}}
-    ]).to_list(1)
-    mtd_revenue = cents_to_float(int(mtd_rows[0]["revenue"] or 0)) if mtd_rows else 0
+    # Dulu tanpa filter `deleted_at` → penjualan terhapus ikut MTD (berbeda dari briefing/eksekutif). Satu fungsi kini.
+    mtd_sen = await outlet_reads.total_sales_sen(date_from=month_start.isoformat(), date_to=today.isoformat(),
+                                                 status=outlet_reads.SALES_VALIDATED)
+    mtd_revenue = cents_to_float(mtd_sen) if mtd_sen else 0
 
     # 3) AP due this week — canonical store is `ap_ledgers` (field: balance)
-    ap_due_rows = await db.ap_ledgers.find({
-        "status": {"$in": list(ApStatus.OUTSTANDING)}, "deleted_at": None,
-        "due_date": {"$lte": week_end.isoformat()},
-    }, {"vendor_id": 1, "balance": 1, "balance_sen": 1, "due_date": 1}).to_list(None)
+    ap_due_rows = await finance_reads.find_ap(outstanding=True, due_to=week_end.isoformat(),
+                                              projection={"vendor_id": 1, "balance": 1, "balance_sen": 1, "due_date": 1})
     ap_due_total = cents_to_float(sum_cents(read_cents(r, "balance") for r in ap_due_rows))   # ADR-0012: Σ sen
 
     # 4) Anomali terbuka yang BARU terdeteksi 24 jam terakhir (created_at) — fungsi resmi domain anomali
@@ -188,11 +175,8 @@ async def build_digest_payload(user: dict | None = None) -> dict:
     pending_count = await approval_service.pending_count(user if user and user.get("id") else None)
 
     # 6) Cash position snapshot
-    cash_sen = 0
-    async for a in db.cash_accounts.find({"deleted_at": None, "is_active": True},
-                                            {"current_balance": 1, "current_balance_sen": 1}):
-        cash_sen += read_cents(a, "current_balance")
-    cash_total = cents_to_float(cash_sen)
+    from services.cash_position_service import active_cash_balance_sen
+    cash_total = cents_to_float(await active_cash_balance_sen())
 
     return {
         "date": today.isoformat(),

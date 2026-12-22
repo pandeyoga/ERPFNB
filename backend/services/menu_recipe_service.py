@@ -10,21 +10,17 @@ from __future__ import annotations
 import re
 import uuid
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from core.audit import log as audit_log
 from core.db import get_db
-from core.clock import today_local
+from core.clock import days_ago_str, today_local
 from core.exceptions import NotFoundError, ValidationError
 from core.money import cents_to_float, read_cents
 from services.ai_purchasing.units import dim_of
+from core.clock import now_iso as _now
 
 FOOD_COST_ALERT = 0.35
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 async def item_costs(item_ids: list[str]) -> dict[str, dict]:
@@ -39,10 +35,11 @@ async def item_costs(item_ids: list[str]) -> dict[str, dict]:
     out: dict[str, dict] = {k: {"cost": round(v["cost"], 2), "unit": v.get("unit"), "source": "rata-rata persediaan",
                                 "date": None} for k, v in (await item_avg_costs(item_ids)).items()}
     item_ids = [i for i in item_ids if i not in out]
-    since = (datetime.now(timezone.utc) - timedelta(days=90)).date().isoformat()
+    since = days_ago_str(90)  # receive_date = tanggal bisnis WIB (ADR-0014)
     agg: dict[str, dict] = {}
-    async for g in db.goods_receipts.find({"deleted_at": None, "lines.item_id": {"$in": item_ids}},
-                                          {"_id": 0, "receive_date": 1, "lines": 1}).sort("receive_date", -1):
+    from services import procurement_reads
+    for g in await procurement_reads.find_grs(item=list(item_ids), projection={"_id": 0, "receive_date": 1, "lines": 1},
+                                              sort=[("receive_date", -1)]):
         for ln in g.get("lines") or []:
             iid = ln.get("item_id")
             if iid not in item_ids or not ln.get("unit_cost"):

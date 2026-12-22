@@ -29,7 +29,6 @@ izin eksplisit `finance.sod.override`, tercatat di audit log (`approval_service.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
 from typing import Optional
 
 from pymongo import ReturnDocument
@@ -45,6 +44,7 @@ from utils.mongo_regex import prefix_match
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from services import cash_bank_service as cb
 from utils.number_series import next_doc_no
+from core.clock import now_iso as _now
 
 KINDS = {
     "ar_credit_note": {"series": "CN", "label": "Credit note pelanggan"},
@@ -56,10 +56,6 @@ SETTLEMENTS = {"offset": "Potong tagihan", "refund": "Refund tunai/transfer"}
 _OPEN = ("draft", "submitted", "posting", "posted", "voiding")
 _AR_OK = ("sent", "partial", "overdue", "paid", "credited")
 _SOURCE = "credit_note"
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def _r(x) -> float:
@@ -250,7 +246,8 @@ async def _build_sales(payload: dict) -> dict:
     ref, tax_type = None, payload.get("tax_type") or "pb1"
     outlet_id, sales_date = payload.get("outlet_id"), payload.get("sales_date")
     if payload.get("daily_sales_id"):
-        ds = await db.daily_sales.find_one({"id": payload["daily_sales_id"], "deleted_at": None})
+        from services import outlet_reads
+        ds = await outlet_reads.get_sales(sales_id=payload["daily_sales_id"])
         if not ds:
             raise ValidationError("Penjualan harian tidak ditemukan", field="daily_sales_id")
         outlet_id, sales_date, tax_type = ds["outlet_id"], ds.get("sales_date"), ds.get("tax_type") or "pb1"
@@ -625,11 +622,10 @@ async def sources(kind: str, *, search: Optional[str] = None, outlet_id: Optiona
                         "creditable": room, "status": ap.get("status"), "outlet_id": ap.get("outlet_id"),
                         "lines": lines})
     elif kind == "sales_refund":
-        q: dict = {"deleted_at": None, "status": "validated"}
-        if outlet_id:
-            q["outlet_id"] = outlet_id
+        from services import outlet_reads
         outlets = {o["id"]: o.get("name") async for o in db.outlets.find({}, {"_id": 0, "id": 1, "name": 1})}
-        async for ds in db.daily_sales.find(q, {"_id": 0}).sort("sales_date", -1).limit(120):
+        for ds in await outlet_reads.find_sales(status=outlet_reads.SALES_VALIDATED, outlet=outlet_id or None,
+                                                projection={"_id": 0}, sort=[("sales_date", -1)], limit=120):
             done = await _sum_open({"kind": "sales_refund", "ref.id": ds["id"]})
             out.append({"id": ds["id"], "doc_no": f"{outlets.get(ds['outlet_id']) or ''} {ds.get('sales_date')}".strip(),
                         "party": outlets.get(ds["outlet_id"]), "date": ds.get("sales_date"),

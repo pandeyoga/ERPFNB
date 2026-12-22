@@ -16,6 +16,8 @@ from core.db import get_db
 from core.exceptions import NotFoundError
 from core.money import HALF_UP, cents_to_float, prorate, read_cents, to_cents
 from services._exec_drilldown._common import _resolve_period, _period_to_range
+from services import outlet_reads
+from services._inventory import reads as inventory_reads
 
 
 async def outlet_drilldown(*, outlet_id: str, period: Optional[str] = None) -> dict:
@@ -34,32 +36,35 @@ async def outlet_drilldown(*, outlet_id: str, period: Optional[str] = None) -> d
     header = {"outlet_id": outlet["id"], "outlet_name": outlet.get("name", outlet["id"]), "outlet_code": outlet.get("code", ""), "brand_id": outlet.get("brand_id"), "brand_name": (brand or {}).get("name") if brand else None, "address": outlet.get("address"), "open_time": outlet.get("open_time"), "close_time": outlet.get("close_time")}
 
     # Daily ops
-    today_sales_doc = await db.daily_sales.find_one({"outlet_id": outlet_id, "sales_date": today_str, "deleted_at": None})
+    today_sales_doc = await outlet_reads.get_sales(outlet=outlet_id, on=today_str)
     # Petty cash lewat fungsi resmi modul outlet. Dulu menghitung status "draft" (tidak pernah ditulis → selalu 0)
     # dan saldo dari balance_after transaksi terbaru, bukan dari fungsi saldo pemiliknya.
     from services import outlet_service
     pc_balance = await outlet_service.petty_cash_balance(outlet_id)
     pc_pending = await outlet_service.petty_cash_pending_count(outlet_id)
-    opname_active = await db.opname_sessions.count_documents({"outlet_id": outlet_id, "status": "in_progress", "deleted_at": None})
+    opname_active = await inventory_reads.count_opname(outlet=outlet_id, status="in_progress")
     from services import kdo_bdo_service
     kdo_pending = await kdo_bdo_service.count_orders(kinds=["kdo"], outlet_ids=[outlet_id], status="draft")
     bdo_pending = await kdo_bdo_service.count_orders(kinds=["bdo"], outlet_ids=[outlet_id], status="draft")
-    last_close = await db.daily_close_records.find_one({"outlet_id": outlet_id, "deleted_at": None}, sort=[("close_date", -1)])
-    daily_ops = {"today_sales_status": (today_sales_doc or {}).get("status"), "today_grand_total": cents_to_float(read_cents(today_sales_doc or {}, "grand_total")), "petty_cash_balance": pc_balance, "petty_cash_pending": pc_pending, "opname_active": opname_active, "kdo_pending": kdo_pending, "bdo_pending": bdo_pending, "last_close_date": (last_close or {}).get("close_date")}
+    from services.daily_close_service import last_close_date
+    daily_ops = {"today_sales_status": (today_sales_doc or {}).get("status"), "today_grand_total": cents_to_float(read_cents(today_sales_doc or {}, "grand_total")), "petty_cash_balance": pc_balance, "petty_cash_pending": pc_pending, "opname_active": opname_active, "kdo_pending": kdo_pending, "bdo_pending": bdo_pending, "last_close_date": await last_close_date(outlet_id)}
 
     # P&L — P3/F7a (ADR-0012): nominal dijumlah dalam integer sen, rupiah hanya di respons
     rp = cents_to_float
     trx = days_count = 0
     service_total = tax_total = pc_expense = up_expense = 0
-    async for ds in db.daily_sales.find({"outlet_id": outlet_id, "deleted_at": None, "status": "validated", "sales_date": {"$gte": period_start, "$lt": next_start}}):
+    for ds in await outlet_reads.find_sales(outlet=outlet_id, status=outlet_reads.SALES_VALIDATED, date_from=period_start,
+                                            date_before=next_start):
         trx += int(ds.get("transaction_count", 0) or 0)
         days_count += 1
         service_total += read_cents(ds, "service_charge")
         tax_total += read_cents(ds, "tax_amount")
-    async for pc in db.petty_cash_transactions.find({"outlet_id": outlet_id, "deleted_at": None, "txn_date": {"$gte": period_start, "$lt": next_start}, "status": {"$in": ["approved", "posted", "submitted"]}}):
+    for pc in await outlet_reads.find_petty_cash(outlet=outlet_id, date_from=period_start, date_before=next_start,
+                                                 status=["approved", "posted", "submitted"]):
         if pc.get("type") in ("purchase", "expense") or pc.get("type") is None:
             pc_expense += read_cents(pc, "amount")
-    async for up in db.urgent_purchases.find({"outlet_id": outlet_id, "deleted_at": None, "purchase_date": {"$gte": period_start, "$lt": next_start}, "status": {"$in": ["approved", "posted"]}}):
+    for up in await outlet_reads.find_urgent_purchases(outlet=outlet_id, date_from=period_start, date_before=next_start,
+                                                       status=["approved", "posted"]):
         up_expense += read_cents(up, "total")
     # FIN-17/RPT-08: outlet P&L = GL P&L (net revenue buckets, COGS = usage, not purchases)
     from services._finance.reports import profit_loss as _gl_pl
@@ -100,7 +105,8 @@ async def outlet_drilldown(*, outlet_id: str, period: Optional[str] = None) -> d
     start_30 = today - timedelta(days=29)
     dates = [(start_30 + timedelta(days=i)).isoformat() for i in range(30)]
     series_map: dict[str, int] = {}      # sen per tanggal
-    async for ds in db.daily_sales.find({"outlet_id": outlet_id, "deleted_at": None, "status": "validated", "sales_date": {"$gte": start_30.isoformat(), "$lte": today.isoformat()}}):
+    for ds in await outlet_reads.find_sales(outlet=outlet_id, status=outlet_reads.SALES_VALIDATED,
+                                            date_from=start_30.isoformat(), date_to=today.isoformat()):
         d = ds.get("sales_date")
         if d:
             series_map[d] = series_map.get(d, 0) + read_cents(ds, "grand_total")

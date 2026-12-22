@@ -19,11 +19,11 @@ Aturan (dipakai Master Data, JE manual, jurnal berulang & migrasi):
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
 from typing import Any, Optional
 
 from core.db import get_db
 from core.exceptions import ValidationError
+from core.clock import now_iso as _now
 
 logger = logging.getLogger("aurora.coa")
 
@@ -81,10 +81,6 @@ def is_classified(coa: Optional[dict]) -> bool:
 def group_of(coa: Optional[dict]) -> Optional[str]:
     t = normalize_type((coa or {}).get("type"))
     return GROUP_OF.get(t) if t else None
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 async def check_coa_write(payload: dict, *, before: Optional[dict] = None, account_id: Optional[str] = None) -> dict:

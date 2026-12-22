@@ -40,29 +40,8 @@ async def suggest_items(query: str, limit: int = 8, outlet_id: Optional[str] = N
     # ---------------- Phase 9C: last GR vendor + price hint ----------------
     last_gr_by_item: dict[str, dict] = {}
     try:
-        gr_match: dict = {
-            "deleted_at": None,
-            "status": "posted",
-            "lines.item_id": {"$in": item_ids},
-        }
-        if outlet_id:
-            gr_match["outlet_id"] = outlet_id
-        pipeline = [
-            {"$match": gr_match},
-            {"$unwind": "$lines"},
-            {"$match": {"lines.item_id": {"$in": item_ids}}},
-            {"$sort": {"receive_date": -1, "created_at": -1}},
-            {"$group": {
-                "_id": "$lines.item_id",
-                "vendor_id": {"$first": "$vendor_id"},
-                "unit_cost": {"$first": "$lines.unit_cost"},
-                "qty": {"$first": "$lines.qty_received"},
-                "received_date": {"$first": "$receive_date"},
-                "po_id": {"$first": "$po_id"},
-            }},
-        ]
-        async for row in db.goods_receipts.aggregate(pipeline):
-            last_gr_by_item[row["_id"]] = row
+        from services import procurement_reads
+        last_gr_by_item.update(await procurement_reads.last_posted_gr_line_by_item(item_ids, outlet=outlet_id))
     except Exception as e:  # noqa: BLE001
         logger.warning(f"Last-GR aggregation failed: {e}")
 

@@ -5,12 +5,9 @@ from typing import Optional
 
 from core.db import get_db
 from services.cms.content import find_brand_by_ref
+from core.clock import now_iso as _now_iso
 
 _FEED_SORT = [("is_pinned", -1), ("posted_at", -1)]
-
-
-def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def _brand_ref_query(brand_ref: str) -> dict:

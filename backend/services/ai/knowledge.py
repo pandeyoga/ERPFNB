@@ -24,12 +24,12 @@ import re
 import uuid
 import zipfile
 from collections import Counter
-from datetime import datetime, timezone
 from typing import Optional
 
 from core.db import get_db
 from core.exceptions import ForbiddenError, NotFoundError, ValidationError
 from core.security import scoped_outlet_ids
+from core.clock import now_iso as _now
 
 KINDS = ("preferensi", "aturan", "target", "koreksi", "fakta")
 DOC_CATEGORIES = ("SOP", "kontrak", "kebijakan", "resep", "lainnya")
@@ -38,10 +38,6 @@ MAX_MEMORY_CHARS = 600
 _WORD = re.compile(r"[a-z0-9]+")
 _STOP = set("yang dan di ke dari untuk dengan pada ini itu atau adalah dalam akan oleh juga tidak bisa harus agar the of to and "
             "a in for is are be".split())
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def _perms(user: dict) -> set[str]:

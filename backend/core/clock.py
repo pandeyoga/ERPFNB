@@ -39,6 +39,14 @@ def period_now() -> str:
     return today_str()[:7]
 
 
+def days_ago_str(days: int) -> str:
+    """`YYYY-MM-DD` hari bisnis `days` hari sebelum hari ini (zona bisnis) — batas bawah jendela "N hari terakhir" atas
+    field TANGGAL bisnis (`sales_date`, `request_date`, `order_date`, `receive_date`, `entry_date`, `movement_date`, …).
+    ADR-0014 sisa utang: dulu `(datetime.now(UTC) - N hari).date()` → 00:00–06:59 WIB batasnya mundur sehari.
+    Jendela atas stempel waktu (`created_at`) tetap instan UTC: `(now_utc() - timedelta(days=N)).isoformat()`."""
+    return (today_local() - timedelta(days=days)).isoformat()
+
+
 def now_utc() -> datetime:
     """Instan sekarang (UTC, ber-zona). Disimpan apa adanya hanya di koleksi BARU (BSON Date, KP-27)."""
     return datetime.now(UTC)

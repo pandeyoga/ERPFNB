@@ -9,6 +9,7 @@ from core.clock import today_local
 from core.exceptions import NotFoundError
 from core.money import HALF_UP, cents_to_float, read_cents, to_cents
 from services._exec_drilldown._common import _resolve_period, _period_to_range
+from services import outlet_reads
 
 
 async def brand_drilldown(*, brand_id: str, period: Optional[str] = None) -> dict:
@@ -34,7 +35,8 @@ async def brand_drilldown(*, brand_id: str, period: Optional[str] = None) -> dic
     rp = cents_to_float
     by_outlet: dict[str, dict] = {}
     revenue_mtd = trx_total = service_total = tax_total = 0
-    async for ds in db.daily_sales.find({"deleted_at": None, "status": "validated", "outlet_id": {"$in": outlet_ids}, "sales_date": {"$gte": period_start, "$lt": next_start}}):
+    for ds in await outlet_reads.find_sales(status=outlet_reads.SALES_VALIDATED, outlet=list(outlet_ids),
+                                            date_from=period_start, date_before=next_start):
         oid = ds.get("outlet_id")
         amount = read_cents(ds, "grand_total")
         if amount <= 0:
@@ -69,7 +71,8 @@ async def brand_drilldown(*, brand_id: str, period: Optional[str] = None) -> dic
     start_30 = today - timedelta(days=29)
     dates = [(start_30 + timedelta(days=i)).isoformat() for i in range(30)]
     series_by_outlet: dict[str, dict[str, int]] = {}      # sen per toko per tanggal
-    async for ds in db.daily_sales.find({"deleted_at": None, "status": "validated", "outlet_id": {"$in": outlet_ids}, "sales_date": {"$gte": start_30.isoformat(), "$lte": today.isoformat()}}):
+    for ds in await outlet_reads.find_sales(status=outlet_reads.SALES_VALIDATED, outlet=list(outlet_ids),
+                                            date_from=start_30.isoformat(), date_to=today.isoformat()):
         oid = ds.get("outlet_id")
         d = ds.get("sales_date")
         if oid and d:

@@ -5,6 +5,7 @@ from typing import Any, Optional
 
 from core.db import get_db
 from core.money import cents_to_float, read_cents
+from services import procurement_reads
 
 
 async def vendor_scorecard(
@@ -33,25 +34,10 @@ async def vendor_scorecard(
     """
     db = get_db()
 
-    # Build common date filter on PO order_date
-    date_filter: dict[str, Any] = {}
-    if date_from:
-        date_filter["$gte"] = date_from
-    if date_to:
-        date_filter["$lte"] = date_to
-
-    po_match: dict[str, Any] = {"deleted_at": None}
-    if date_filter:
-        po_match["order_date"] = date_filter
-    if vendor_id:
-        po_match["vendor_id"] = vendor_id
-    elif vendor_ids is not None:
-        po_match["vendor_id"] = {"$in": list(vendor_ids)}
-
-    # Load all relevant POs
-    pos: list[dict] = []
-    async for po in db.purchase_orders.find(po_match):
-        pos.append(po)
+    # Load all relevant POs (filter tanggal = PO order_date)
+    pos: list[dict] = await procurement_reads.find_pos(
+        date_from=date_from or None, date_to=date_to or None,
+        vendor=vendor_id if vendor_id else (list(vendor_ids) if vendor_ids is not None else None))
 
     if not pos:
         return {
@@ -62,7 +48,7 @@ async def vendor_scorecard(
     # Load all related GRs in one go
     po_ids = [p["id"] for p in pos]
     grs_by_po: dict[str, list[dict]] = {}
-    async for gr in db.goods_receipts.find({"deleted_at": None, "po_id": {"$in": po_ids}}):
+    for gr in await procurement_reads.find_grs(po=po_ids):
         grs_by_po.setdefault(gr["po_id"], []).append(gr)
 
     # Load vendor names
