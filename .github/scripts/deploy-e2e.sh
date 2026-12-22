@@ -106,7 +106,8 @@ for t in weekly monthly; do
 done
 # Disk kurang → backup gagal (exit 1), tanpa arsip baru/.part, baris "backup GAGAL" + alarm ops ke Super Admin
 n_before="$(sudo find /var/backups/fnb-erp -maxdepth 1 -name 'db-*.archive.gz' | wc -l)"
-if sudo env BACKUP_MIN_FREE_MB=99999999 fnb-erp-backup > /tmp/backup-fail.log 2>&1; then echo "backup tidak gagal saat disk kurang"; exit 1; fi
+if fail_out="$(sudo env BACKUP_MIN_FREE_MB=99999999 fnb-erp-backup 2>&1)"; then echo "backup tidak gagal saat disk kurang"; exit 1; fi
+printf '%s\n' "$fail_out" > /tmp/backup-fail.log
 grep -q 'backup GAGAL: langkah .cek sisa disk.' /tmp/backup-fail.log || { cat /tmp/backup-fail.log; exit 1; }
 [ "$(sudo find /var/backups/fnb-erp -maxdepth 1 -name 'db-*.archive.gz' | wc -l)" = "$n_before" ]
 [ -z "$(sudo find /var/backups/fnb-erp -maxdepth 1 -name '*.part')" ]
