@@ -55,7 +55,7 @@ export default function LoyaltyAdminCustomers({ embedded = false }) {
 
   useEffect(() => {
     load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- search dimuat lewat efek debounce di bawah
   }, [tier, status, page]);
 
   useEffect(() => {
@@ -64,7 +64,7 @@ export default function LoyaltyAdminCustomers({ embedded = false }) {
       load();
     }, 300);
     return () => clearTimeout(id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- debounce hanya saat search berubah
   }, [search]);
 
   async function toggleActive(customer) {

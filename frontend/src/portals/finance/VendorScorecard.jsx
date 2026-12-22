@@ -75,7 +75,8 @@ export default function VendorScorecard() {
   // Deep link dari Procurement › Vendor Scorecard ("Detail di Finance"): ?vendor_id=<id>
   const [searchParams] = useSearchParams();
   const deepVendorId = searchParams.get("vendor_id");
-  useEffect(() => { if (deepVendorId) loadDetail(deepVendorId); }, [deepVendorId]); // eslint-disable-line
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- deep link dibuka sekali per vendor_id
+  useEffect(() => { if (deepVendorId) loadDetail(deepVendorId); }, [deepVendorId]);
 
   async function loadDetail(vendorId) {
     setSelectedVendor(vendorId);

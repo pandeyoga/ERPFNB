@@ -32,9 +32,10 @@ export function OutletScopeProvider({ children }) {
   const [picked, setPicked] = useState(() => read(key));
   useEffect(() => setPicked(read(key)), [key]);
 
+  const { brandName } = g; // useCallback di ScopeContext → aman dipanggil tanpa `g.`
   const scopedOutlets = useMemo(
-    () => g.contextOutlets.map((o) => ({ ...o, brand_name: g.brandName(o.brand_id) })),
-    [g.contextOutlets, g.brandName],
+    () => g.contextOutlets.map((o) => ({ ...o, brand_name: brandName(o.brand_id) })),
+    [g.contextOutlets, brandName],
   );
   const locked = scopedOutlets.length === 1;
   const outletId = locked ? scopedOutlets[0].id : scopedOutlets.some((o) => o.id === picked) ? picked : "";

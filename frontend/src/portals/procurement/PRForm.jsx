@@ -85,11 +85,10 @@ export default function PRForm() {
   }, []);
 
   useEffect(() => {
-    if (form.outlet_id) return;
     const userOutlets = user?.outlet_ids || [];
     const initial = contextOutletId || (userOutlets.length === 1 ? userOutlets[0] : "");
-    if (initial) setForm(f => ({ ...f, outlet_id: initial }));
-  }, [user, contextOutletId]); // eslint-disable-line
+    if (initial) setForm(f => (f.outlet_id ? f : { ...f, outlet_id: initial }));
+  }, [user, contextOutletId]);
 
   const userOutlets = useMemo(() => {
     if ((user?.permissions || []).includes("*")) return outlets;

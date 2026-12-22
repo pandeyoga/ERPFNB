@@ -54,14 +54,16 @@ export default function MediaPickerModal({ open, onClose, onSelect }) {
     if (open) { setSearch(""); setPage(1); setSelected(null); load(1, ""); }
   }, [open, load]);
 
-  useEffect(() => { if (open) load(page, search); }, [page]); // eslint-disable-line
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- pemicu = page; search lewat efek debounce, open dicek saat jalan
+  useEffect(() => { if (open) load(page, search); }, [page]);
 
   // Debounced search
   useEffect(() => {
     if (!open) return;
     const t = setTimeout(() => { setPage(1); load(1, search); }, 300);
     return () => clearTimeout(t);
-  }, [search]); // eslint-disable-line
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- debounce hanya saat search berubah
+  }, [search]);
 
   const handleQuickUpload = async (e) => {
     const files = Array.from(e.target.files || []);

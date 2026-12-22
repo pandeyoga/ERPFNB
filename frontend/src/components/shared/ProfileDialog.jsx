@@ -28,7 +28,7 @@ export default function ProfileDialog({ open, onOpenChange }) {
 
   useEffect(() => {
     if (open) refreshMe?.();
-  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open, refreshMe]);
 
   if (!user) return null;
 

@@ -259,7 +259,7 @@ export default function MasterData({ hideEntityTabs = false, tabs = null, entity
   useEffect(() => {
     const id = setTimeout(() => { setPage(1); load(); }, 300);
     return () => clearTimeout(id);
-    // eslint-disable-next-line
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- debounce hanya saat q berubah
   }, [q]);
 
   const entityTabs = tabs || (!hideEntityTabs && (

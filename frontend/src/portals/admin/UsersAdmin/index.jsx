@@ -59,11 +59,12 @@ export default function Users({ embedded = false } = {}) {
     }
   }
 
-  useEffect(() => { load(); }, [page]); // eslint-disable-line
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- q dimuat lewat efek debounce di bawah
+  useEffect(() => { load(); }, [page]);
   useEffect(() => {
     const id = setTimeout(() => { setPage(1); load(); }, 300);
     return () => clearTimeout(id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- debounce hanya saat q berubah
   }, [q]);
 
   useEffect(() => {

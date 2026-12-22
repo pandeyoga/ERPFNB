@@ -45,7 +45,7 @@ export default function AppShell() {
       next.delete("outlet_id");
       setSearchParams(next, { replace: true });
     }
-  }, [location.pathname, location.search, user, loading]); // eslint-disable-line
+  }, [location.pathname, location.search, user, loading, searchParams, setSearchParams]);
 
   // ⌘K / Ctrl+K opens global search; komponen lain bisa memicu event "aurora-open-search"
   useEffect(() => {

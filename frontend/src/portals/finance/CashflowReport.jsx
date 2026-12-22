@@ -36,7 +36,8 @@ export default function CashflowReport() {
       toast.error("Gagal memuat Cashflow");
     } finally { setLoading(false); }
   }
-  useEffect(() => { load(); }, [period, outletId]); // eslint-disable-line
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- scopeParams objek baru tiap render; outletId = pemicu
+  useEffect(() => { load(); }, [period, outletId]);
 
   function exportCsv() {
     if (!data) return;

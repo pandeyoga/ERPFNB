@@ -2,7 +2,7 @@
  *
  * Reused for /outlet/kdo and /outlet/bdo via the `kind` prop.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { Plus, ChefHat, Wine, Trash2, Star, Send, Save } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -65,7 +65,7 @@ export default function KdoBdoList({ kind = "kdo" }) {
   const [page, setPage] = useState(1);
   const [pageMeta, setPageMeta] = useState({ total: 0, per_page: 20 });
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const params = { page, per_page: 20 };
@@ -79,8 +79,8 @@ export default function KdoBdoList({ kind = "kdo" }) {
     } finally {
       setLoading(false);
     }
-  }
-  useEffect(() => { load(); }, [page, outletId, status]); // eslint-disable-line
+  }, [page, outletId, status, meta.apiPath]);
+  useEffect(() => { load(); }, [load]);
 
   const totalPages = Math.max(1, Math.ceil((pageMeta.total || 0) / (pageMeta.per_page || 20)));
 

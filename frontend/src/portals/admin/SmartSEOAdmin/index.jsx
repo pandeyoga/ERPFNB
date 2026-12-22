@@ -135,7 +135,7 @@ export default function SmartSEO() {
     }
     setInputKeywords("");
     setFormFor(selected.path);
-  }, [selected.path, seoMap]); // eslint-disable-line
+  }, [selected.path, seoMap]);
 
   const handleAnalyze = useCallback(async () => {
     if (!inputKeywords.trim()) {

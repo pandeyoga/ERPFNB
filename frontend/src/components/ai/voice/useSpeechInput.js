@@ -90,7 +90,7 @@ export function useSpeechInput({ cfg, onFinal, onError } = {}) {
       try { s?.cancel(); } catch { /* abaikan */ }
       closeShared();
     };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
 
   // ── Mesin browser (Web Speech API) ────────────────────────────────────────────────────────────────────
   const startBrowser = (id, c) => {
@@ -310,7 +310,8 @@ export function useSpeechInput({ cfg, onFinal, onError } = {}) {
     setState("listening");
     if (engine === "server") startServer(id, c, auto);
     else startBrowser(id, c);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- start stabil; startServer/startBrowser hanya membaca ref
+  }, []);
 
   const stop = useCallback(() => { try { sess.current?.stop(); } catch { /* abaikan */ } }, []);
 
@@ -320,7 +321,7 @@ export function useSpeechInput({ cfg, onFinal, onError } = {}) {
     try { s?.cancel(); } catch { /* abaikan */ }
     setInterim("");
     setState("idle");
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
 
   /** Panggil di handler klik sebelum percakapan suara: AudioContext yang dibuat di gestur tetap "running" di
    *  Safari iOS sehingga deteksi hening bekerja pada giliran berikutnya. Ditutup oleh dispose()/unmount. */
@@ -335,7 +336,7 @@ export function useSpeechInput({ cfg, onFinal, onError } = {}) {
   }, []);
 
   /** Batalkan sesi & tutup AudioContext bersama (keluar mode suara). */
-  const dispose = useCallback(() => { cancel(); closeShared(); }, [cancel]); // eslint-disable-line react-hooks/exhaustive-deps
+  const dispose = useCallback(() => { cancel(); closeShared(); }, [cancel]);
 
   return { state, interim, start, stop, cancel, prime, dispose, engine: sttEngine(cfg), listening: state === "listening", processing: state === "processing" };
 }

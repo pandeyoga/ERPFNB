@@ -65,7 +65,8 @@ export default function PeriodClosingWizard() {
   }
   
   useEffect(() => { load(); }, [load]);
-  useEffect(() => { if (data) loadTaxSettlement(); /* eslint-disable-next-line */ }, [data?.current_status]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- muat pajak saat status periode berubah, bukan tiap muat ulang checklist
+  useEffect(() => { if (data) loadTaxSettlement(); }, [data?.current_status]);
 
   async function doAction(kind) {
     const isLock = kind === "lock";

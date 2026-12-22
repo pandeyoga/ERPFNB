@@ -90,7 +90,8 @@ export default function DailySalesForm() {
     const userOutlets = user?.outlet_ids || [];
     if (userOutlets.length === 1) setForm(f => ({ ...f, outlet_id: userOutlets[0] }));
     else if (scopedOutlets.length === 1) setForm(f => ({ ...f, outlet_id: scopedOutlets[0].id }));
-  }, [user, scopeOutletId, scopedOutlets.length]); // eslint-disable-line
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- isi default toko selama form.outlet_id kosong; daftar dibaca saat itu
+  }, [user, scopeOutletId, scopedOutlets.length]);
 
   // ----- Load existing -----
   useEffect(() => {
@@ -328,12 +329,13 @@ export default function DailySalesForm() {
       saveDraftCore({ silent: true });
     }, 5000);
     return () => { if (autosaveTimer.current) clearTimeout(autosaveTimer.current); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- autosave dipicu field form yang terdaftar; saveDraftCore dibuat ulang tiap render
   }, [
     form.outlet_id, form.brand_id, form.sales_date, form.channels,
     form.revenue_buckets, form.payment_breakdown, form.service_charge,
     form.tax_amount, form.transaction_count, form.notes, form.voucher_code,
     form.voucher_discount_amount, editable,
-  ]); // eslint-disable-line
+  ]);
 
   // ----- Step gating -----
   function canGoNext() {

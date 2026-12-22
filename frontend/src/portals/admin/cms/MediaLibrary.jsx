@@ -130,8 +130,9 @@ export default function MediaLibrary() {
     }
   }, []);
 
-  useEffect(() => { load(1, search); setPage(1); }, [search]); // eslint-disable-line
-  useEffect(() => { load(page, search); }, [page]); // eslint-disable-line
+  useEffect(() => { load(1, search); setPage(1); }, [search, load]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- pemicu = page; search lewat efek di atas
+  useEffect(() => { load(page, search); }, [page]);
 
   const handleUpload = async (e) => {
     const files = Array.from(e.target.files || []);

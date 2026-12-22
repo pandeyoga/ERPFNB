@@ -1,7 +1,7 @@
 /** Matriks izin: portal (accordion) → modul (baris) → izin (chip). Tingkat cepat per portal & per modul
  *  (Tidak ada / Lihat / Penuh), pencarian, filter "aktif saja / sensitif", dependensi otomatis.
  *  Pola mengikuti DAHOST RoleManagementModule (satu layar konfigurasi akses). */
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Check, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -34,20 +34,20 @@ export default function PermissionMatrix({ catalog, value, onChange, readOnly = 
   const [open, setOpen] = useState([]);
   const set = value;
 
-  const match = (p) => {
+  const match = useCallback((p) => {
     if (show === "on" && !set.has(p.code)) return false;
     if (show === "sensitive" && !p.sensitive) return false;
     if (!q) return true;
     const s = q.toLowerCase();
     return p.code.toLowerCase().includes(s) || p.label.toLowerCase().includes(s);
-  };
+  }, [show, set, q]);
   const portals = useMemo(() => (catalog?.portals || []).map((portal) => ({
     ...portal,
     modules: portal.modules.map((m) => ({
       ...m,
       visible: m.permissions.filter((p) => match(p) || (q && m.label.toLowerCase().includes(q.toLowerCase()))),
     })).filter((m) => m.visible.length),
-  })).filter((p) => p.modules.length), [catalog, q, show, set]); // eslint-disable-line react-hooks/exhaustive-deps
+  })).filter((p) => p.modules.length), [catalog, q, match]);
   const openIds = q || show !== "all" ? portals.map((p) => p.id) : open;
 
   const toggle = (perm, m) => {

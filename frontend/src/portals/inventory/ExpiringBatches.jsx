@@ -48,7 +48,8 @@ export default function ExpiringBatches() {
     } catch (e) {
       toast.error("Gagal memuat batch hampir kedaluwarsa");
     } finally { setLoading(false); }
-  }, [days, outletId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- scopeParams objek baru tiap render; outletId = pemicu
+  }, [days, outletId]);
   useEffect(() => { load(); }, [load]);
 
   const rows = data.rows || [];

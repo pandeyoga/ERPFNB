@@ -274,8 +274,7 @@ function RedeemDialog({ voucher, open, onOpenChange, outlets, onRedeemed }) {
       setOutletId(voucher.outlet_id || "");
       setRef("");
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [voucher]);
+  }, [voucher, setOutletId]);
 
   const handleSubmit = async () => {
     setBusy(true);

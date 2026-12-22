@@ -122,7 +122,7 @@ export default function ExecutiveHome() {
     if (!liveMode) return;
     const id = setInterval(() => reloadAll(), 60_000);
     return () => clearInterval(id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- interval dipasang ulang hanya saat liveMode berubah
   }, [liveMode]);
 
   // Filter lokal di DALAM konteks TopNav (DESIGN_SYSTEM §10.7): Brand hanya saat konteks Semua brand,

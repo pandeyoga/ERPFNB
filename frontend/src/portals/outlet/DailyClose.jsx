@@ -44,12 +44,13 @@ export default function DailyClose({ embedded = false }) {
   const [depositSlip, setDepositSlip] = useState(null); // attachment object
   const [notes, setNotes] = useState("");
 
-  async function loadStatus() {
+  const depositSlipId = depositSlip?.id;
+  const loadStatus = useCallback(async () => {
     if (!outletId || !date) return;
     setLoading(true);
     try {
       const params = { outlet_id: outletId, date };
-      if (depositSlip) params.deposit_slip_attachment_id = depositSlip.id;
+      if (depositSlipId) params.deposit_slip_attachment_id = depositSlipId;
       const res = await api.get("/outlet/daily-close/status", { params });
       setStatus(unwrap(res) || null);
     } catch (e) {
@@ -57,7 +58,7 @@ export default function DailyClose({ embedded = false }) {
     } finally {
       setLoading(false);
     }
-  }
+  }, [outletId, date, depositSlipId]);
 
   const loadHistory = useCallback(async () => {
     setHistoryLoading(true);
@@ -73,7 +74,7 @@ export default function DailyClose({ embedded = false }) {
     }
   }, [outletId]);
 
-  useEffect(() => { loadStatus(); }, [outletId, date, depositSlip?.id]); // eslint-disable-line
+  useEffect(() => { loadStatus(); }, [loadStatus]);
   useEffect(() => { loadHistory(); }, [loadHistory]);
 
   async function handleSubmit() {

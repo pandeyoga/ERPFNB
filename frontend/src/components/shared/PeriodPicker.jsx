@@ -76,7 +76,7 @@ export default function PeriodPicker({ value = "month", onChange, className }) {
         }
       }
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- terapkan hanya saat preset berubah; onChange dari induk
   }, [preset]);
 
   function applyCustom() {

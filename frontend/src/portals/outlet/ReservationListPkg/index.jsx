@@ -101,7 +101,8 @@ export default function ReservationList() {
       .then(r => { if (r.data?.success) { setSelected(r.data.data); setDetailOpen(true); } })
       .catch(() => toast.error("Gagal memuat detail reservasi"))
       .finally(() => navigate(location.pathname, { replace: true, state: null }));
-  }, [location.state]); // eslint-disable-line
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- deep link hanya saat state navigasi berubah
+  }, [location.state]);
 
   // ── Status Change ──
   const handleStatusChange = async (id, status, reason) => {

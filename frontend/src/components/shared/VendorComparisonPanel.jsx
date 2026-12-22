@@ -30,14 +30,16 @@ export default function VendorComparisonPanel({
     [itemIds],
   );
 
+  // Kunci isi array (bukan identitas); ID tak kosong (filter(Boolean)) → kunci kosong ⟺ tidak ada ID.
+  const idsCsv = validIds.join(",");
   useEffect(() => {
-    if (validIds.length === 0) { setData(null); return; }
+    if (!idsCsv) { setData(null); return; }
     let cancelled = false;
     async function load() {
       setLoading(true); setError(null);
       try {
         const params = {
-          item_ids: validIds.join(","),
+          item_ids: idsCsv,
           days,
           top_vendors_per_item: compact ? 5 : 8,
         };
@@ -51,7 +53,7 @@ export default function VendorComparisonPanel({
     }
     load();
     return () => { cancelled = true; };
-  }, [validIds.join("|"), days, compact]); // eslint-disable-line
+  }, [idsCsv, days, compact]);
 
   if (validIds.length === 0) {
     return (

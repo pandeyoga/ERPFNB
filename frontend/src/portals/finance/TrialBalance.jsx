@@ -38,7 +38,8 @@ export default function TrialBalance() {
       toast.error("Gagal memuat Trial Balance");
     } finally { setLoading(false); }
   }
-  useEffect(() => { load(); }, [period, outletId]); // eslint-disable-line
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- scopeParams objek baru tiap render; outletId = pemicu
+  useEffect(() => { load(); }, [period, outletId]);
 
   const filtered = useMemo(() => {
     if (!data) return [];

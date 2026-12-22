@@ -85,7 +85,7 @@ export default function ReservationForm() {
         });
       }
     }
-  }, [scopedOutlets, scopeOutletId, isEdit]); // eslint-disable-line
+  }, [scopedOutlets, scopeOutletId, isEdit]);
 
   useEffect(() => {
     if (!isEdit) return;

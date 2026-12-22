@@ -58,7 +58,8 @@ export default function PeriodLockBanner({
         onLockState?.({ locked: false, closed: false, info: null });
       });
     return () => { cancelled = true; };
-  }, [date]); // eslint-disable-line
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- onLockState dari induk bukan pemicu cek ulang
+  }, [date]);
 
   if (!info || info.status === "open") return null;
   const blocked = info.locked || (blockOnClosed && info.closed);

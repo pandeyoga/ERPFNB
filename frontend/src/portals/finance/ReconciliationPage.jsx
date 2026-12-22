@@ -71,7 +71,8 @@ export default function ReconciliationPage() {
   useEffect(() => { setRes(null); setFile(null); }, [kind]);
   useEffect(() => {
     if (kind === "vendor" && !vendors.length) fetchAll("/master/vendors").then((r) => setVendors(unwrap(r) || [])).catch(() => {});
-  }, [kind]); // eslint-disable-line react-hooks/exhaustive-deps
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- vendor dimuat sekali saat jenis vendor dipilih
+  }, [kind]);
 
   const run = async () => {
     setBusy(true); setRes(null);

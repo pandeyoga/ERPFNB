@@ -74,7 +74,7 @@ export default function ScopePicker({ className, onChange }) {
     } else {
       onChange?.({ scope_type: scopeType, scope_id: scopeId });
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- koreksi scope hanya saat tipe/ID/opsi berubah; params & onChange dibaca saat itu
   }, [scopeType, scopeId, options.length, loadingScopes]);
 
   function setType(nt) {

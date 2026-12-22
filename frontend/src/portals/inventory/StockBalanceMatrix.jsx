@@ -139,10 +139,10 @@ export default function StockBalanceMatrix() {
   useEffect(() => { setOutletList(allOutlets); }, [allOutlets]);
 
   useEffect(() => {
-    if (isRestricted && scopedOutlets.length > 0 && selectedOutlets.length === 0) {
-      setSelectedOutlets(scopedOutlets.map(o => o.id));
+    if (isRestricted && scopedOutlets.length > 0) {
+      setSelectedOutlets(cur => (cur.length === 0 ? scopedOutlets.map(o => o.id) : cur));
     }
-  }, [isRestricted, scopedOutlets]); // eslint-disable-line
+  }, [isRestricted, scopedOutlets]);
 
   const load = useCallback(async (q) => {
     setLoading(true);
@@ -158,13 +158,15 @@ export default function StockBalanceMatrix() {
   }, [selectedOutlets, includeZero]);
 
   // Initial load when filters change
-  useEffect(() => { load(search); }, [selectedOutlets, includeZero]); // eslint-disable-line
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- search lewat efek debounce di bawah
+  useEffect(() => { load(search); }, [selectedOutlets, includeZero]);
 
   // Debounced search (350ms)
   useEffect(() => {
     const t = setTimeout(() => { load(search); }, 350);
     return () => clearTimeout(t);
-  }, [search]); // eslint-disable-line
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- debounce hanya saat search berubah
+  }, [search]);
 
   function toggleOutlet(id) {
     setSelectedOutlets((cur) =>
