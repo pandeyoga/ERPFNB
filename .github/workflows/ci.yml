@@ -2,12 +2,15 @@ name: CI
 
 # Pemeriksaan otomatis tiap push & pull request:
 # - backend: tes tanpa jaringan/DB (mongomock) — Asisten AI, Impor Cerdas, WhatsApp, Menu & Resep, kunci scheduler
-# - audit: aturan design system (ux_audit --strict), target tour, IA/izin route, pengetahuan Pemandu tidak basi
-# - frontend: build produksi (galat kompilasi/impor)
+# - audit: aturan design system (ux_audit --strict), target tour, IA/izin route, pengetahuan Pemandu tidak basi,
+#   daftar tes CI lengkap (scripts/check_ci_tests.py: test_*.py baru wajib masuk daftar "Tes offline" atau bermarker live)
+# - frontend: build produksi (galat kompilasi/impor) → artefak build untuk E2E
+# - frontend unit: ESLint (lint:no-undef 0 error; lint dengan ambang --max-warnings) + Jest (craco test)
+# - e2e: Playwright (Chromium) terhadap build statis, API dipalsukan page.route — frontend/e2e/
 # - dependensi: instal dari lockfile (backend/requirements.lock ber-hash, frontend/yarn.lock --frozen-lockfile);
 #   pip-audit & yarn audit → scripts/deps_audit.py (gagal bila ada advisori berperbaikan / high-critical tak dikecualikan)
 # - docker: deploy/install.sh di runner (Docker & MongoDB asli): instal baru + login, update, backup → pulihkan, data demo
-# Tes integrasi lain di backend/tests butuh backend berjalan + MongoDB + data demo — belum di CI.
+# Tes `live` di backend/tests butuh backend berjalan + MongoDB + data demo — tidak di CI (backend/tests/LIVE_TESTS.md).
 
 on:
   push:
@@ -56,6 +59,7 @@ jobs:
           tests/test_audit_gates.py tests/audit_regression
           tests/test_vendor_invoice_unique.py tests/test_data_management_hold.py tests/test_file_serving_security.py tests/test_audit_redaction.py tests/test_public_forms_and_bot_channels.py tests/test_money_claims.py tests/test_money_idempotency.py tests/test_p0_coa_mapping.py tests/test_p0_fixed_asset_gl.py tests/test_p0_ar_write_off.py tests/test_p0_tax_withholding.py tests/test_tx.py tests/test_tx_goods_receipt.py tests/test_scope_authz.py tests/test_tx_money_flows.py
           tests/test_p1_auth_hardening.py tests/test_p1_claim_sweeper.py tests/test_p1_data_invariants.py tests/test_p1_identity.py tests/test_p1_import_idempotent.py tests/test_p1_index_health.py tests/test_p1_input_codes.py tests/test_p1_inventory_valuation.py tests/test_p1_outbox.py tests/test_p1_output_tax.py tests/test_p1_period_lock.py tests/test_p1_pii_export.py tests/test_p1_procurement_lifecycle.py tests/test_p1_payroll_overtime_kasbon.py tests/test_p1_pph21_ter.py tests/test_p1_reservation_deposit.py tests/test_p1_restore_drill.py tests/test_p1_time_wib.py tests/test_p1_idempotency_middleware.py tests/test_p1_gates_g5_g15.py tests/test_p1_boundary_validation.py tests/test_p1_status_claims.py tests/test_p1_status_claims_ops.py tests/test_p1_dependencies.py tests/test_p1_scope_data_layer.py tests/test_p1_tax_verified.py tests/test_p1_consent_ledger.py tests/test_p2_enums.py tests/test_p2_payment_request_schema.py tests/test_p2_payment_method_accounts.py tests/test_p2_time_migrations.py tests/test_p2_inventory_batches.py tests/test_p2_master_refs_coa.py tests/test_p2_money_core.py tests/test_p2_security_hygiene.py tests/test_p2_scope_leftovers.py tests/unit/test_ar_service.py tests/unit/test_period_service.py tests/unit/test_reservation_service.py tests/test_p2_finance_controls.py tests/test_p2_domain_hygiene.py tests/test_p2_seed_demo.py tests/test_p3_hr_races.py tests/test_p3_hr_outlet_boundaries.py tests/test_p3_ai_routers.py tests/test_p3_u7_race.py tests/test_p3_admin_master_routers.py tests/test_p3_cms_public_content.py tests/test_p3_gate_debt.py tests/test_p3_gates_money.py tests/test_p3_journal_asset_controls.py tests/test_p3_money_f1.py tests/test_p3_money_f6.py tests/test_p3_f3_cash_races.py tests/test_p3_money_f3.py tests/test_p3_money_f5.py tests/test_p3_tax_bodies.py tests/test_p3_receipt_ppn.py tests/test_p3_f2_routers.py tests/test_p3_money_f2.py tests/test_p3_money_f4.py tests/test_p3_money_f7b.py tests/test_p3_money_f7a.py tests/test_p4_dp_partial_refund.py tests/test_p4_f8_read_from_sen.py tests/test_p4_g19_sen_reads.py tests/test_ai_voice.py
+          tests/test_api_structure.py tests/test_auth.py tests/test_payment_list_status_multi.py tests/test_reservation_deposits_report.py tests/unit/test_audit_2026_10_ledger.py tests/test_check_ci_tests.py
 
   audit:
     name: Audit UI, tour & navigasi
@@ -72,6 +76,8 @@ jobs:
       - run: python3 scripts/ux_audit.py --strict
       - run: python3 scripts/audit_tours.py --strict
       - run: python3 scripts/audit_ui_ia.py
+      - name: Daftar tes backend CI lengkap (tes baru tidak terlewat)
+        run: python3 scripts/check_ci_tests.py
       - name: Pengetahuan Pemandu AI tidak basi
         run: |
           python3 scripts/gen_ai_guide.py
@@ -111,6 +117,74 @@ jobs:
           REACT_APP_BACKEND_URL: ""
           NODE_OPTIONS: --max-old-space-size=4096
         run: yarn build
+      - name: Simpan build untuk E2E
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-build
+          path: frontend/build
+          retention-days: 3
+          if-no-files-found: error
+
+  frontend-unit:
+    name: Frontend (unit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: yarn
+          cache-dependency-path: frontend/yarn.lock
+      - run: yarn install --frozen-lockfile --non-interactive --network-timeout 600000
+      # Impor/komponen tak terdefinisi & aturan hooks → crash saat runtime (build CRA hanya memberi peringatan)
+      - name: ESLint no-undef (0 error)
+        run: yarn lint:no-undef
+      # Ambang = jumlah peringatan lama (package.json "lint"); peringatan BARU menggagalkan job. Setelah membereskan
+      # peringatan lama, turunkan angka --max-warnings di package.json.
+      - name: ESLint (ambang peringatan)
+        run: yarn lint
+      - name: Jest (craco test)
+        env:
+          CI: "true"
+        run: yarn test --watchAll=false
+
+  e2e:
+    name: E2E (Playwright)
+    needs: frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: yarn
+          cache-dependency-path: frontend/yarn.lock
+      - run: yarn install --frozen-lockfile --non-interactive --network-timeout 600000
+      - uses: actions/download-artifact@v4
+        with:
+          name: frontend-build
+          path: frontend/build
+      # Versi Chromium mengikuti @playwright/test di yarn.lock
+      - run: npx playwright install --with-deps chromium
+      - name: Playwright (build statis + API palsu, tanpa backend)
+        env:
+          CI: "true"
+        run: yarn e2e --trace off
+      - name: Laporan bila gagal
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-results
+          path: frontend/test-results
+          retention-days: 7
 
   deps:
     name: Audit dependensi (pip-audit & yarn audit)
