@@ -11,6 +11,8 @@ import {
 import { useAuth } from "@/lib/auth";
 import api from "@/lib/api";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
 import StatusPill from "@/components/shared/StatusPill";
 
 // \u2500\u2500 Category config (mirrors backend) \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
@@ -177,17 +179,19 @@ function DeleteTab({ collections, onSuccess }) {
             <label htmlFor="delete-confirm-input" className="text-xs font-medium text-muted-foreground">
               Ketik <strong>{REQUIRED_PHRASE}</strong> untuk konfirmasi:
             </label>
-            <input
+            {/* Input primitive + token warna (dulu input mentah dengan ring abu/merah tetap yang tidak ikut mode gelap) */}
+            <Input
               id="delete-confirm-input"
               type="text"
               value={confirmPhrase}
               onChange={(e) => setConfirmPhrase(e.target.value)}
               placeholder={REQUIRED_PHRASE}
-              className={`w-full border rounded-lg px-3 py-2 text-sm font-medium tabular-nums focus:outline-none focus:ring-2 transition-all ${
-                confirmPhrase === REQUIRED_PHRASE
-                  ? "border-destructive focus:ring-red-200 bg-destructive/10"
-                  : "border-border focus:ring-gray-200"
-              }`}
+              autoComplete="off"
+              spellCheck={false}
+              className={cn(
+                "font-medium tabular-nums",
+                confirmPhrase === REQUIRED_PHRASE && "border-destructive bg-destructive/10 focus-visible:ring-destructive",
+              )}
               data-testid="delete-confirm-input"
             />
           </div>

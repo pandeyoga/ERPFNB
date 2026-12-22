@@ -286,7 +286,8 @@ export default function OutletBudgetMonitor() {
                     } },
                     ...BUCKETS.map((bk) => ({
                       key: `bucket_${bk}`,
-                      label: <span style={{ color: BUCKET_COLORS[bk] }}>{bk.toUpperCase()} Budget / Actual / %</span>,
+                      // Warna bucket hanya pada titik (DESIGN_SYSTEM §7) — teks berwarna seri < 4,5:1
+                      label: <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: BUCKET_COLORS[bk] }} aria-hidden="true" />{bk.toUpperCase()} Budget / Actual / %</span>,
                       numeric: true, // nominal rata kanan (DESIGN_SYSTEM: angka uang selalu rata kanan)
                       render: (it) => {
                         const cell = it.pace?.[bk] || {};

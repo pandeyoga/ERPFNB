@@ -5,7 +5,7 @@
  */
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
-import { MapPin, Clock, Phone, X } from "lucide-react";
+import { MapPin, Clock, Phone, X, Eye } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import DOMPurify from "dompurify";
 
@@ -36,9 +36,10 @@ export default function CMSBrandPreview({ open, onClose, form }) {
     <Dialog open={open} onOpenChange={onClose}>
       <DialogContent className="max-w-4xl w-full max-h-[90vh] overflow-y-auto p-0">
         {/* Preview banner */}
-        <div className="sticky top-0 z-50 flex items-center justify-between px-4 py-2 bg-amber-500 text-white text-sm font-medium">
-          <span>👁 Preview — Tampilan publik (belum disimpan/dipublikasi)</span>
-          <Button variant="ghost" size="icon-sm" aria-label="Tutup preview" className="text-white hover:bg-amber-600" onClick={onClose}>
+        {/* Latar opak (sticky di atas konten) + teks gelap: dulu putih di atas amber-500 (2,2:1) & emoji sebagai ikon */}
+        <div className="sticky top-0 z-50 flex items-center justify-between px-4 py-2 bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200 text-sm font-medium">
+          <span className="inline-flex items-center gap-1.5"><Eye className="h-4 w-4" aria-hidden="true" /> Preview — Tampilan publik (belum disimpan/dipublikasi)</span>
+          <Button variant="ghost" size="icon-sm" aria-label="Tutup preview" className="text-amber-900 hover:bg-amber-200 dark:text-amber-200 dark:hover:bg-amber-900" onClick={onClose}>
             <X className="h-4 w-4" />
           </Button>
         </div>
@@ -93,6 +94,7 @@ export default function CMSBrandPreview({ open, onClose, form }) {
                   <div key={i} className="border border-border rounded-lg p-4">
                     <p className="font-semibold">{d.name}</p>
                     {d.desc && <p className="text-sm text-muted-foreground mt-1">{d.desc}</p>}
+                    {/* ds-ok: pratinjau meniru halaman brand publik (warna brand di harga) */}
                     {d.price && <p className="text-sm font-medium mt-2" style={{ color: brandColor }}>{d.price}</p>}
                   </div>
                 ))}

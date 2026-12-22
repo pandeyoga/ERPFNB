@@ -116,6 +116,58 @@ def _class_strings(text: str):
             yield text.count("\n", 0, m.start()) + 1, s
 
 
+_ICON_ONLY = re.compile(r"(?<![\w:-])(?:h|w|size)-(?:2\.5|3|3\.5|4|5|6|7|8|9|10|12)\b")
+_TEXT_SIZE = re.compile(r"(?<![\w:-])text-(?:xs|sm|base|lg|xl|[2-9]xl|\[\d)")
+# Latar solid yang SELALU < 4.5:1 dengan teks putih (palet Tailwind v3): shade ≤ 500, dan -600 hue terang.
+_WHITE_FAILS_BG = re.compile(
+    r"(?<![\w:/\-])bg-(?:(?:" + _HUES + r")-(?:50|100|200|300|400|500)"
+    r"|(?:orange|amber|yellow|lime|green|emerald|teal|cyan|sky)-600)\b(?!/)")
+
+
+def _contrast_rules(s: str):
+    """Pola kontras yang bisa dideteksi statis per string class (DESIGN_SYSTEM §7–§8). Ikon (ukuran h-/w- tanpa
+    ukuran teks) cukup 3:1, jadi aturan redup/putih tidak berlaku untuknya."""
+    icon = bool(_ICON_ONLY.search(s)) and not _TEXT_SIZE.search(s)
+    # 1) warna status tanpa varian gelap: -700/-800/-900 di atas kartu gelap ±2–3:1. Tidak berlaku bila teks berada di
+    #    atas latar solid terang yang sama di kedua tema (mis. badge bg-yellow-400 text-yellow-900).
+    solid_light_bg = (re.search(r"(?<![\w:/\-])bg-(?:" + _HUES + r")-(?:50|100|200|300|400)\b(?!/)", s)
+                      and not re.search(r"(?<![\w-])dark:bg-", s))
+    if (re.search(r"(?<![\w:/\-\[])text-(?:" + _HUES + r")-(?:700|800|900)\b", s)
+            and not re.search(r"(?<![\w-])dark:text-", s) and not solid_light_bg):
+        yield "ds.contrast-dark", "warna status tanpa varian gelap — tambah dark:text-*-400 (heatmap -900 → dark:-100)"
+    if icon:
+        return
+    # 2) teks diredupkan dengan alfa: muted-foreground/NN selalu < 4.5:1; foreground/NN < 4.5:1 di bawah /70
+    m = re.search(r"(?<![\w:/\-])text-(muted-foreground|foreground)/(\d{1,3})\b", s)
+    if m and (m.group(1) == "muted-foreground" or int(m.group(2)) < 70):
+        yield "ds.contrast-dim", f"teks {m.group(0)} < 4.5:1 — pakai text-muted-foreground (tanpa /alfa)"
+    # 3) teks putih di atas latar solid terang (amber/emerald/… -500 dst.)
+    if re.search(r"(?<![\w:/\-])text-white\b", s) and _WHITE_FAILS_BG.search(s):
+        yield "ds.contrast-solid", "teks putih di atas latar solid terang < 4.5:1 — latar -700 (merah: bg-destructive) atau tint + teks -900"
+
+
+# style={{ color: … }} pada elemen teks HTML (huruf kecil). Ikon (komponen berhuruf besar) & latar tidak dihitung;
+# warna yang dipilih menurut luminans latar (readableOn …) diizinkan.
+_STYLE_COLOR = re.compile(r"style=\{\{((?:[^{}]|\{[^{}]*\})*)\}\}")   # izinkan `${…}` di dalam
+
+
+def _inline_color_findings(text: str):
+    for m in _STYLE_COLOR.finditer(text):
+        body = m.group(1)
+        if not re.search(r"(?<![A-Za-z])color\s*:", body) or re.search(r"readableOn|contrastOn|textOn", body):
+            continue
+        before = text[max(0, m.start() - 600):m.start()]
+        tags = list(re.finditer(r"<([A-Za-z][\w.]*)", before))
+        if not tags or not tags[-1].group(1)[0].islower() or tags[-1].group(1) in ("svg", "path", "circle", "rect", "line"):
+            continue
+        opening = before[tags[-1].start():]
+        if _ICON_ONLY.search(opening) and not _TEXT_SIZE.search(opening):
+            continue   # wadah ikon (h-8 w-8 + <Icon/>): cukup 3:1, warna aksen boleh
+        if "ds-ok" in text[max(0, m.start() - 400):m.start()]:
+            continue
+        yield text.count("\n", 0, m.start()) + 1
+
+
 def design_rules(rel: str, text: str) -> list[tuple[str, str, str]]:
     out = []
     if any(x in rel for x in _DS_EXEMPT):
@@ -133,10 +185,14 @@ def design_rules(rel: str, text: str) -> list[tuple[str, str, str]]:
             add("ERROR", "ds.font-11px", f"L{ln}: text-[11px] tanpa uppercase — pakai text-xs (12px)")
         if re.search(r"(?<![\w:/\-\[])text-(?:" + _HUES + r")-(?:400|500|600)\b", s):
             add("ERROR", "ds.contrast", f"L{ln}: teks berwarna -400/-600 di mode terang < 4.5:1 — pakai -700 (amber/orange -800) + dark:-400")
+        for rule, msg in _contrast_rules(s):
+            add("ERROR", rule, f"L{ln}: {msg}")
         if re.search(r"(?<![\w:/\-])(?:text|bg|border)-(?:" + _NEUTRAL + r")-\d{2,3}\b(?!/)|(?<![\w:/\-])bg-white\b(?!/)", s):
             add("WARN", "ds.token-color", f"L{ln}: warna netral hard-coded — pakai token (text-muted-foreground, bg-muted, border-border)")
         if re.search(r"\bglass-card(?:-hover)?\b", s) and re.search(r"(?<![\w:-])p-(?:5|6|8|10|12)\b", s):
             add("WARN", "ds.card-padding", f"L{ln}: padding kartu di luar p-3/p-4")
+    for ln in _inline_color_findings(text):
+        add("ERROR", "ds.inline-color", f"L{ln}: style color pada teks (warna data/brand < 4.5:1) — teks text-foreground + titik warna style={{{{ backgroundColor }}}}")
     for m in re.finditer(r"<Button\b[^>]*?className=\"([^\"]*)\"", text):
         if "ds-ok" in text[max(0, m.start() - 160):m.start()]:
             continue  # pengecualian yang didokumentasikan di kode (komentar "ds-ok: alasan")

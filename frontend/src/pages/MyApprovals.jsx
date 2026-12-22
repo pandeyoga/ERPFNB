@@ -331,11 +331,11 @@ function SwipeRow({ item, index, guardLog, busy, onApprove, onReject }) {
             <span>
               {item.step_label ? <>menunggu <b className="text-foreground">{item.step_label}</b></> : "menunggu persetujuan"}
             </span>
-            <span className="text-muted-foreground/60">·</span>
+            <span aria-hidden="true">·</span>
             <span>{fmtRelative(item.submitted_at || item.created_at)}</span>
             {item.amount > 0 && (
               <>
-                <span className="text-muted-foreground/60">·</span>
+                <span aria-hidden="true">·</span>
                 <span className="font-semibold text-foreground tabular-nums">{fmtApprovalAmount(item)}</span>
               </>
             )}
@@ -377,7 +377,7 @@ function SwipeRow({ item, index, guardLog, busy, onApprove, onReject }) {
 
       {/* Mobile swipe hint — satu kali di baris pertama saja */}
       {index === 0 && (
-        <p className="md:hidden text-xs text-muted-foreground/60 mt-1.5 text-center italic">
+        <p className="md:hidden text-xs text-muted-foreground mt-1.5 text-center italic">
           Swipe kanan = setujui · kiri = tolak
         </p>
       )}

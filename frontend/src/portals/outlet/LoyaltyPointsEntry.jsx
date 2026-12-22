@@ -145,10 +145,10 @@ function ConfirmPhase({ customer, rawPhone, wasNew, onConfirm, onReset, loading 
       >
         <div
           className="h-9 w-9 rounded-full flex items-center justify-center flex-shrink-0"
-          style={{ background: tier.bg, color: tier.color }}
+          style={{ background: tier.bg }}
           aria-hidden="true"
         >
-          <Crown className="h-4 w-4" />
+          <Crown className="h-4 w-4" style={{ color: tier.color }} />
         </div>
         <div className="flex-1 min-w-0">
           {wasNew ? (
@@ -159,7 +159,7 @@ function ConfirmPhase({ customer, rawPhone, wasNew, onConfirm, onReset, loading 
           ) : null}
           <p className="font-semibold text-sm md:text-base truncate">{customer.full_name}</p>
           <div className="flex items-center gap-3 mt-1">
-            <span className="text-xs font-medium px-2 py-0.5 rounded-full" style={{ background: tier.bg, color: tier.color, border: `1px solid ${tier.color}30` }}>
+            <span className="text-xs font-medium px-2 py-0.5 rounded-full text-foreground" style={{ background: tier.bg, border: `1px solid ${tier.color}30` }}>
               {tier.label} {tier.multiplier}
             </span>
             <div className="flex items-center gap-1 text-xs text-muted-foreground">
@@ -347,7 +347,7 @@ function SuccessPhase({ result, onNext }) {
         <div className="flex items-center justify-between text-sm">
           <div className="flex items-center gap-1.5">
             <Crown className="h-3.5 w-3.5" style={{ color: tier.color }} />
-            <span className="font-medium" style={{ color: tier.color }}>{tier.label}</span>
+            <span className="font-medium">{tier.label}</span>
           </div>
           <div className="flex items-center gap-1.5">
             <Zap className="h-3.5 w-3.5" style={{ color: tier.color }} />

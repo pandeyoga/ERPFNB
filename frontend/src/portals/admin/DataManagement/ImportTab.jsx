@@ -120,7 +120,7 @@ function ImportTab({ collections, onSuccess }) {
           className="hidden"
           onChange={(e) => { if (e.target.files[0]) handleFile(e.target.files[0]); }}
         />
-        <Upload className="w-10 h-10 text-muted-foreground/50 mx-auto mb-3" />
+        <Upload className="w-10 h-10 text-muted-foreground mx-auto mb-3" />
         {file ? (
           <div>
             <p className="font-medium text-foreground">{file.name}</p>

@@ -66,7 +66,7 @@ export default function CompactStatCard({
   const inner = (
     <>
       {badge !== undefined && badge !== null && badge > 0 && (
-        <span className="absolute -top-1.5 -right-1.5 h-5 min-w-5 rounded-full bg-red-500 text-white text-[11px] font-semibold flex items-center justify-center px-1">
+        <span className="absolute -top-1.5 -right-1.5 h-5 min-w-5 rounded-full bg-destructive text-destructive-foreground text-[11px] font-semibold flex items-center justify-center px-1">
           {badge > 99 ? "99+" : badge}
         </span>
       )}

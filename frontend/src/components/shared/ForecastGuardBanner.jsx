@@ -131,7 +131,7 @@ export default function ForecastGuardBanner({
           <span className="text-[11px] uppercase tracking-wider">period {verdict.period}</span>
         </div>
         <div className="mt-1 leading-relaxed">{verdict.message}</div>
-        <div className="mt-2 grid grid-cols-2 lg:grid-cols-4 gap-2 text-xs tabular-nums opacity-90">
+        <div className="mt-2 grid grid-cols-2 lg:grid-cols-4 gap-2 text-xs tabular-nums">
           <Stat label="MTD" value={fmtRp(verdict.mtd_amount)} />
           <Stat label="Proposed" value={fmtRp(verdict.amount)} />
           <Stat label="Projected" value={fmtRp(verdict.projected)} bold />
@@ -148,7 +148,7 @@ function Stat({ label, value, bold, ci }) {
       <span className="text-[11px] uppercase tracking-wide">{label}</span>
       <span className={cn(bold && "font-bold")}>{value}</span>
       {ci != null && ci > 0 && (
-        <span className="text-xs opacity-50">±{fmtRp(ci)}</span>
+        <span className="text-xs">±{fmtRp(ci)}</span>
       )}
     </div>
   );

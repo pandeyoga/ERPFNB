@@ -80,11 +80,12 @@ function CohortHeatmap({ data }) {
 
   function cellColor(val) {
     if (val === undefined || val === null) return "bg-muted/30 text-muted-foreground";
-    if (val >= 80) return "bg-emerald-500 text-white";
-    if (val >= 60) return "bg-emerald-400 text-white";
-    if (val >= 40) return "bg-yellow-400 text-foreground";
-    if (val >= 20) return "bg-orange-400 text-white";
-    if (val > 0)  return "bg-red-400 text-white";
+    // Isi solid bertint + teks gelap (DESIGN_SYSTEM §8); dulu teks putih di atas -400/-500 (1,9–2,8:1).
+    if (val >= 80) return "bg-emerald-500/40 text-emerald-900 dark:text-emerald-100";
+    if (val >= 60) return "bg-emerald-500/20 text-emerald-900 dark:text-emerald-100";
+    if (val >= 40) return "bg-yellow-400/30 text-yellow-900 dark:text-yellow-100";
+    if (val >= 20) return "bg-orange-500/25 text-orange-900 dark:text-orange-100";
+    if (val > 0)  return "bg-red-500/20 text-red-900 dark:text-red-100";
     return "bg-muted/30 text-muted-foreground";
   }
 
@@ -484,9 +485,8 @@ export default function CRMAnalytics({ embedded = false }) {
                   </div>
                 ) },
                 { key: "loyalty_tier", label: "Tier", render: (c) => (
-                  <span className="px-2 py-0.5 rounded-full text-xs font-medium capitalize"
-                        style={{ backgroundColor: (TIER_COLORS[c.loyalty_tier] || "#9CA3AF") + "20",
-                                 color: TIER_COLORS[c.loyalty_tier] || "#9CA3AF" }}>
+                  <span className="px-2 py-0.5 rounded-full text-xs font-medium capitalize text-foreground"
+                        style={{ backgroundColor: (TIER_COLORS[c.loyalty_tier] || "#9CA3AF") + "20" }}>
                     {c.loyalty_tier}
                   </span>
                 ) },

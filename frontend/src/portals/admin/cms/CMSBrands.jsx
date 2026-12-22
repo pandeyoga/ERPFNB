@@ -6,7 +6,7 @@ import { useState, useEffect } from "react";
 import {
   Plus, Edit2, Trash2, Eye, EyeOff, Image, Globe,
   Loader2, History, Copy, ExternalLink,
-  CheckSquare, Square, Instagram, X,
+  CheckSquare, Square, Instagram,
 } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -23,6 +23,7 @@ import {
   AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Separator } from "@/components/ui/separator";
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { toast } from "sonner";
 import api from "@/lib/api";
 import ImageUpload from "@/components/shared/ImageUpload";
@@ -460,31 +461,27 @@ export default function CMSBrands() {
       />
       <CMSBrandPreview open={previewOpen} onClose={() => setPreviewOpen(false)} form={form} />
 
-      {/* Instagram Posts Slideover */}
-      {igBrand && (
-        <div className="fixed inset-0 z-40 flex" data-testid="ig-posts-panel">
-          <div className="flex-1 bg-black/30" onClick={() => setIgBrand(null)} />
-          <div className="w-full max-w-xl bg-background shadow-2xl flex flex-col overflow-hidden" role="dialog" aria-modal="true" aria-label={`Instagram Posts ${igBrand.name}`}>
-            <div className="flex items-center justify-between p-4 border-b bg-gradient-to-r from-purple-50 to-pink-50">
-              <div className="flex items-center gap-3">
-                <div className="w-8 h-8 rounded-full flex items-center justify-center text-white text-xs font-bold" style={{ backgroundColor: igBrand.color || "#888" }}>
+      {/* Instagram Posts — Sheet design system (fokus terkunci, Esc/klik luar menutup, tombol Tutup bawaan) */}
+      <Sheet open={!!igBrand} onOpenChange={(o) => { if (!o) setIgBrand(null); }}>
+        <SheetContent side="right" className="w-full sm:max-w-xl p-0 gap-0 flex flex-col overflow-hidden" data-testid="ig-posts-panel">
+          {igBrand && (
+            <>
+              <div className="flex items-center gap-3 p-4 pr-12 border-b bg-gradient-to-r from-purple-50 to-pink-50 dark:from-purple-500/10 dark:to-pink-500/10">
+                <div className="w-8 h-8 shrink-0 rounded-full flex items-center justify-center text-white text-xs font-bold" style={{ backgroundColor: igBrand.color || "#888" }} aria-hidden="true">
                   {igBrand.name?.slice(0, 2).toUpperCase()}
                 </div>
-                <div>
-                  <h3 className="font-semibold text-sm text-foreground">Instagram Posts</h3>
-                  <p className="text-xs text-muted-foreground">{igBrand.name} · {igBrand.instagram || `@${igBrand.code}`}</p>
+                <div className="min-w-0">
+                  <SheetTitle className="text-sm font-semibold">Instagram Posts</SheetTitle>
+                  <SheetDescription className="text-xs truncate">{igBrand.name} · {igBrand.instagram || `@${igBrand.code}`}</SheetDescription>
                 </div>
               </div>
-              <Button variant="ghost" size="icon" onClick={() => setIgBrand(null)} aria-label="Tutup panel Instagram" data-testid="ig-posts-close">
-                <X className="w-5 h-5" />
-              </Button>
-            </div>
-            <div className="flex-1 overflow-y-auto p-4">
-              <BrandInstagramPosts brand={igBrand} />
-            </div>
-          </div>
-        </div>
-      )}
+              <div className="flex-1 overflow-y-auto p-4">
+                <BrandInstagramPosts brand={igBrand} />
+              </div>
+            </>
+          )}
+        </SheetContent>
+      </Sheet>
 
       <AlertDialog open={!!deleteId} onOpenChange={() => setDeleteId(null)}>
         <AlertDialogContent>

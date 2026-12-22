@@ -62,7 +62,7 @@ function MenuImage({ src, alt, className = "" }) {
   if (!src || err) {
     return (
       <div className={`bg-muted flex items-center justify-center ${className}`}>
-        <ImageIcon className="h-6 w-6 text-muted-foreground/40" />
+        <ImageIcon className="h-6 w-6 text-muted-foreground" />
       </div>
     );
   }
