@@ -84,12 +84,15 @@ async def seed_purchase_requests(db, outlets, vendors, items, admin_id: str) -> 
             lines = []
             for item in random.sample(items, k=random.randint(2, 4)):
                 qty = random.randint(5, 50)
+                # Harga estimasi baris PR = `est_cost` (field yang ditulis PRForm & dibaca PR detail/konsolidasi).
+                # Dulu `estimated_price` → total estimasi PR demo tampil Rp 0 (UI_UX_AUDIT procurement.7).
+                est = float(random.randint(10, 100) * 1_000)
                 lines.append({
                     "item_id": item["id"],
                     "item_name": item.get("name", "Item"),
                     "qty": qty,
                     "unit": item.get("unit_default", "pcs"),
-                    "estimated_price": random.randint(10_000, 100_000),
+                    "est_cost": est,
                     "notes": "",
                 })
 

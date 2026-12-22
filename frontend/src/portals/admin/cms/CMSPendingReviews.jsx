@@ -171,7 +171,7 @@ export default function CMSPendingReviews() {
       <Dialog open={!!modalAction} onOpenChange={() => { setModalAction(null); setComment(""); }}>
         <DialogContent className="max-w-sm">
           <DialogHeader>
-            <DialogTitle className={`flex items-center gap-2 ${modalAction?.type === "approve" ? "text-green-700 dark:text-green-400" : "text-red-700"}`}>
+            <DialogTitle className={`flex items-center gap-2 ${modalAction?.type === "approve" ? "text-green-700 dark:text-green-400" : "text-red-700 dark:text-red-400"}`}>
               {modalAction?.type === "approve"
                 ? <><CheckCircle2 className="h-5 w-5" /> Setujui & Publish</>
                 : <><XCircle className="h-5 w-5" /> Tolak Konten</>}

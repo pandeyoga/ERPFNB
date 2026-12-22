@@ -200,7 +200,7 @@ export default function BulkImport({ embedded = false } = {}) {
               <div key={idx} className="flex items-center shrink-0">
                 <div className={`flex items-center justify-center w-7 h-7 rounded-full border-2 text-xs font-semibold transition-all ${
                   idx < currentStep
-                    ? "bg-green-500 border-green-500 text-white"
+                    ? "bg-emerald-700 border-emerald-700 text-white"
                     : idx === currentStep
                     ? "bg-primary border-primary text-primary-foreground"
                     : "bg-muted border-border text-muted-foreground"

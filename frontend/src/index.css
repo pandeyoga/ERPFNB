@@ -24,7 +24,7 @@
     --muted-foreground: 215 16% 40%; /* 44% → 40%: teks sekunder ≥ 4.5:1 (WCAG AA) juga di atas kartu kaca */
     --accent: 240 70% 63%;             /* aurora indigo */
     --accent-foreground: 0 0% 100%;
-    --destructive: 0 72% 48%; /* 52% → 48%: teks merah di latar terang ≥ 4.5:1 */
+    --destructive: 0 72% 43%; /* 48% → 43% (≈ red-700): teks merah ≥ 4.5:1 juga di atas tint bg-destructive/10–15 */
     --destructive-foreground: 0 0% 100%;
     --border: 220 13% 89%;
     --input: 220 13% 89%;
@@ -77,7 +77,7 @@
     --accent: 240 70% 70%;
     --accent-foreground: 222 47% 9%;
     --destructive: 0 72% 50%; /* 56% → 50%: teks putih di tombol destructive ≥ 4.5:1 */
-    --destructive-foreground: 210 40% 96%;
+    --destructive-foreground: 0 0% 100%; /* putih murni: 4.9:1 di atas --destructive gelap (96% hanya 4.45:1) */
     --border: 220 24% 18%;
     --input: 220 24% 18%;
     --ring: 240 70% 70%;
@@ -254,6 +254,11 @@
   }
   .grad-aurora-soft {
     background: linear-gradient(135deg, hsl(var(--aurora-1) / 0.12) 0%, hsl(var(--aurora-2) / 0.12) 100%);
+  }
+  /* Gradien yang sama, sedikit lebih gelap (L 58%), untuk TEKS putih di atasnya (inisial avatar): grad-aurora
+     hanya 3,5–5,0:1 dengan putih; versi ini ≥ 5:1 di kedua ujung. */
+  .grad-aurora-strong {
+    background: linear-gradient(135deg, hsl(240 70% 58%) 0%, hsl(270 80% 58%) 100%);
   }
 
   /* KPI shimmer (Bug fix RC-6 / F-6: increased contrast for visibility
@@ -490,6 +495,11 @@
    penanda warna seri tetap pada ikon legenda. Di luar @layer agar tidak dibuang Tailwind
    (class ini dibuat Recharts, tidak muncul di source). */
 .recharts-legend-item-text { color: hsl(var(--foreground)) !important; }
+/* Tick sumbu Recharts: default fill = stroke sumbu (#666 → 3.2:1 di mode gelap; stroke="#94a3b8" → 2.6:1 di terang).
+   CSS mengalahkan atribut presentasi fill, jadi semua sumbu memakai token teks sekunder (≥ 4.5:1 di kedua tema). */
+.recharts-cartesian-axis-tick-value, .recharts-polar-angle-axis-tick-value, .recharts-polar-radius-axis-tick-value {
+  fill: hsl(var(--muted-foreground));
+}
 /* Maks. 2 lapis bingkai (DESIGN_SYSTEM §10.3): TabsList di dalam kartu tampil sebagai segmented tanpa border. */
 .glass-card [role="tablist"], .glass-card-hover [role="tablist"] { border-color: transparent; background-color: hsl(var(--muted) / 0.7); }
 .glass-card [role="tablist"][data-variant="line"], .glass-card-hover [role="tablist"][data-variant="line"] { background-color: transparent; border-color: hsl(var(--border)); }

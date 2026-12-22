@@ -3,7 +3,8 @@ import {
   ArrowRight, Activity, Plug, BarChart3, FileSpreadsheet,
 } from "lucide-react";
 import { Link } from "react-router-dom";
-import { useAdminHome, MASTER_TILES } from "@/hooks/useAdminDashboard";
+import { useAdminHome, visibleMasterTiles } from "@/hooks/useAdminDashboard";
+import { canOpenPath } from "@/lib/unifiedNav";
 import PageHeader from "@/components/shared/PageHeader";
 import CompactStatCard from "@/components/shared/CompactStatCard";
 import { fmtNumber } from "@/lib/format";
@@ -42,10 +43,17 @@ export default function AdminHome() {
   // Tiap KPI sesuai izin API-nya sendiri (users: admin.user.read, roles: admin.role.manage, audit: admin.audit_log.read)
   // — dulu satu flag gabungan membuat pemegang audit log memanggil /admin/users & /admin/roles (403).
   const has = (p) => isFullAdmin || perms.includes(p);
-  const access = { users: has("admin.user.read"), roles: has("admin.role.manage"), audit: has("admin.audit_log.read") };
-  const canBulkImport = isFullAdmin || perms.includes("admin.master_data.write");
-  const canSeeOps = isFullAdmin || perms.includes("system.metrics.read");
-  const canSeeIntegrations = isFullAdmin || perms.includes("system.settings.read");
+  // Tile & tautan hanya bila guard route tujuan meloloskan user (menu/tautan = izin route) dan API-nya tidak pasti 403.
+  const masterTiles = canOpenPath(user, "/admin/master/items") ? visibleMasterTiles(perms) : [];
+  const access = {
+    users: has("admin.user.read"), roles: has("admin.role.manage"), audit: has("admin.audit_log.read"),
+    masterTiles: masterTiles.map((t) => t.entity),
+  };
+  const canBulkImport = (isFullAdmin || perms.includes("admin.master_data.write")) && canOpenPath(user, "/admin/setup");
+  const canSeeOps = (isFullAdmin || perms.includes("system.metrics.read")) && canOpenPath(user, "/admin/operations");
+  const canSeeIntegrations = (isFullAdmin || perms.includes("system.settings.read")) && canOpenPath(user, "/admin/integrations");
+  // Grid tile tanpa item yatim (DESIGN_SYSTEM §10.6): 10 → 5 kolom, 9 → 3 kolom, selain itu 4.
+  const tileCols = masterTiles.length % 5 === 0 ? "md:grid-cols-5" : masterTiles.length % 3 === 0 ? "md:grid-cols-3" : "md:grid-cols-4";
 
   const { data: stats = {}, isLoading: loading } = useAdminHome(access);
   const firstName = user?.full_name?.split(" ")[0];
@@ -83,12 +91,15 @@ export default function AdminHome() {
           <CompactStatCard label="Audit Log" value={fmtNumber(stats.audit || 0)} loading={loading}
             sub="Event tercatat" icon={ScrollText} color="aurora-3" testId="kpi-audit-log" />
         )}
-        <CompactStatCard label="Master Records" loading={loading}
-          value={fmtNumber(MASTER_TILES.reduce((sum, t) => sum + (stats[t.entity] || 0), 0))}
-          sub="Semua master data" icon={Database} color="aurora-4" testId="kpi-master-records" />
+        {masterTiles.length > 0 && (
+          <CompactStatCard label="Master Records" loading={loading}
+            value={fmtNumber(masterTiles.reduce((sum, t) => sum + (stats[t.entity] || 0), 0))}
+            sub="Semua master data" icon={Database} color="aurora-4" testId="kpi-master-records" />
+        )}
       </div>
 
       {/* Master tiles */}
+      {masterTiles.length > 0 && (
       <section className="space-y-2" data-testid="admin-master-tiles">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-base md:text-lg font-semibold">Master Data</h2>
@@ -96,8 +107,8 @@ export default function AdminHome() {
             Lihat semua
           </Link>
         </div>
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-          {MASTER_TILES.map((t) => (
+        <div className={`grid grid-cols-2 ${tileCols} gap-3`}>
+          {masterTiles.map((t) => (
             <Link
               key={t.entity}
               to={`/admin/master/${t.entity}`}
@@ -117,6 +128,7 @@ export default function AdminHome() {
           ))}
         </div>
       </section>
+      )}
 
       {/* Shortcuts: import + operasi sistem dalam satu grid kartu tautan yang seragam */}
       {(canBulkImport || canSeeOps) && (

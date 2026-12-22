@@ -144,7 +144,7 @@ function SummaryTile({ label, count, valueText, variant, testid }) {
   };
   return (
     <div className={cn("rounded-xl p-3 border", styles[variant])} data-testid={testid}>
-      <div className="text-[11px] uppercase tracking-wider opacity-80 font-semibold">{label}</div>
+      <div className="text-[11px] uppercase tracking-wider font-semibold">{label}</div>
       <div className="text-xl font-bold tabular-nums mt-0.5 truncate">
         {valueText !== undefined ? valueText : (count ?? 0)}
       </div>
@@ -180,10 +180,10 @@ function RecentRow({ row }) {
           isSevere ? "text-red-700 dark:text-red-400" : "text-amber-800 dark:text-amber-400")} />
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-1.5 text-xs">
-          <span className="font-mono opacity-80">{row.source_doc_no || row.source_id?.slice(0, 8)}</span>
+          <span className="font-mono text-muted-foreground">{row.source_doc_no || row.source_id?.slice(0, 8)}</span>
           <span className="text-[11px] uppercase tracking-wider">{row.source_type?.replace("_", " ")}</span>
-          <span className="text-xs opacity-60">·</span>
-          <span className="text-xs truncate opacity-80">{row.outlet_name}</span>
+          <span className="text-xs text-muted-foreground" aria-hidden="true">·</span>
+          <span className="text-xs truncate text-muted-foreground">{row.outlet_name}</span>
         </div>
         <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5">
           <span className="tabular-nums font-semibold text-foreground">{fmtRp(row.amount)}</span>

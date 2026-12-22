@@ -36,7 +36,7 @@ function renderContent(text) {
     );
     // bullet list
     if (line.startsWith("• ")) {
-      return <li key={i} className="ml-3 list-none flex gap-1"><span className="text-foreground/40">•</span><span>{rendered}</span></li>;
+      return <li key={i} className="ml-3 list-none flex gap-1"><span className="text-muted-foreground" aria-hidden="true">•</span><span>{rendered}</span></li>;
     }
     if (line.trim() === "") return <div key={i} className="h-2" />;
     return <p key={i}>{rendered}</p>;
@@ -127,7 +127,7 @@ export function InlineHelp({
               )}
               <button
                 onClick={() => setOpen(false)}
-                className="shrink-0 h-4 w-4 rounded-full text-foreground/40 hover:text-foreground/70 hover:bg-foreground/10 transition-colors"
+                className="shrink-0 h-4 w-4 rounded-full text-muted-foreground hover:text-foreground hover:bg-foreground/10 transition-colors"
                 aria-label="Tutup bantuan"
               >
                 <X className="h-3 w-3" />

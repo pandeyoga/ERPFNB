@@ -290,7 +290,8 @@ function RequestCard({ req, outletsById, usersById, onApprove, onReject }) {
             </CardDescription>
           </div>
           <div className="text-right">
-            <div className="text-lg font-semibold tabular-nums" style={{ color: req.bucket === "combined" ? "#0ea5e9" : BUCKET_COLORS[req.bucket] }}>
+            <div className="text-lg font-semibold tabular-nums inline-flex items-center gap-2">
+              <span className="h-2.5 w-2.5 rounded-full shrink-0" style={{ backgroundColor: req.bucket === "combined" ? "#0ea5e9" : BUCKET_COLORS[req.bucket] }} aria-hidden="true" />
               {fmtRp(req.requested_amount)}
             </div>
             <div className="mt-1">{statusBadge}</div>

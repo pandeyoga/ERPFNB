@@ -57,7 +57,7 @@ export default function UserMenu() {
           className="flex items-center gap-2 h-9 pl-1.5 pr-2.5 rounded-full glass-input hover:bg-foreground/5 transition-colors"
           data-testid="user-menu-trigger"
         >
-          <div className="h-7 w-7 rounded-full grad-aurora flex items-center justify-center text-white text-xs font-bold">
+          <div className="h-7 w-7 rounded-full grad-aurora-strong flex items-center justify-center text-white text-xs font-bold">
             {initials(user.full_name)}
           </div>
           <span className="hidden md:block text-sm font-medium max-w-[120px] truncate">

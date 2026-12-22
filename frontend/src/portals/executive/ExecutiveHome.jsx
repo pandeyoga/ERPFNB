@@ -195,7 +195,7 @@ export default function ExecutiveHome() {
               >
                 {liveMode ? <Pause /> : <Play />}
                 {liveMode ? "Live aktif" : "Live mati"}
-                {liveMode && <Activity className="text-emerald-300 animate-pulse" />}
+                {liveMode && <Activity className="text-emerald-300 dark:text-emerald-700 animate-pulse" />}
               </Button>
               <Button
                 onClick={exportPdf}

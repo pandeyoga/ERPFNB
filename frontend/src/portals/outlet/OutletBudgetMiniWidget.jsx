@@ -88,7 +88,8 @@ export default function OutletBudgetMiniWidget({ scope = "monthly" }) {
               return (
                 <div key={bk}>
                   <div className="flex items-center justify-between mb-1">
-                    <span className="text-[11px] uppercase tracking-wide font-semibold" style={{ color: BUCKET_COLORS[bk] }}>
+                    <span className="text-[11px] uppercase tracking-wide font-semibold text-muted-foreground inline-flex items-center gap-1.5">
+                      <span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: BUCKET_COLORS[bk] }} aria-hidden="true" />
                       {bk}
                     </span>
                     <span className={`text-xs font-semibold ${paceColor(cell.status)}`}>

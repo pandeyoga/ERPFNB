@@ -182,7 +182,7 @@ export default function TaxConfig({ embedded = false } = {}) {
                 {enabled ? (
                   <CheckCircle2 className={cn("h-4 w-4", accent)} aria-hidden />
                 ) : (
-                  <XCircle className="h-4 w-4 text-muted-foreground/50" aria-hidden />
+                  <XCircle className="h-4 w-4 text-muted-foreground" aria-hidden />
                 )}
               </div>
             </div>

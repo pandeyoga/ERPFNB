@@ -13,7 +13,7 @@ import OtpCodeInput, { OTP_LENGTH } from "@/components/account/OtpCodeInput";
 // font display situs publik (Cormorant/Azeret) tidak dimuat di app ERP.
 const INK = "#2A231D";               // cokelat gelap lembut (dulu #1C1510 hampir hitam)
 const PAPER = "#F8F5EF";
-const inkA = (a) => `rgba(42,35,29,${a})`;
+const inkA = (a) => `rgba(42,35,29,${a})`;   // teks: alfa ≥ 0.65 (4,7:1 di atas PAPER); 0.45–0.55 hanya 2,7–3,5:1
 
 /** Tujuan setelah login: sesi yang wajib enrol 2FA (MFA_REQUIRED_ROLES) hanya boleh ke layar aktivasi. */
 const afterLoginPath = (u) => (u?.mfa_enroll_required ? MFA_ENROLL_PATH : "/erp");
@@ -111,7 +111,7 @@ export default function Login() {
         <Link
           to="/"
           className="text-xs font-medium uppercase tracking-[0.1em] hover:underline transition-colors"
-          style={{ color: inkA(0.45) }}
+          style={{ color: inkA(0.65) }}
           data-testid="login-back-to-website"
         >
           &larr; fnbgroup.id
@@ -125,13 +125,13 @@ export default function Login() {
       >
         {/* Header — minimal */}
         <div className="mb-5">
-          <p className="text-[11px] font-medium uppercase tracking-[0.2em] mb-2" style={{ color: inkA(0.45) }}>
+          <p className="text-[11px] font-medium uppercase tracking-[0.2em] mb-2" style={{ color: inkA(0.65) }}>
             FnB Group ERP — Staff Portal
           </p>
           <h1 className="text-xl md:text-2xl font-semibold leading-tight" style={{ color: INK }}>
             {mfa ? "Verifikasi 2 langkah" : "Masuk"}
           </h1>
-          <p className="text-xs md:text-sm mt-0.5" style={{ color: inkA(0.55) }}>
+          <p className="text-xs md:text-sm mt-0.5" style={{ color: inkA(0.65) }}>
             {mfa
               ? (useRecovery
                 ? "Masukkan salah satu kode pemulihan yang Anda simpan saat mengaktifkan 2FA."
@@ -160,7 +160,7 @@ export default function Login() {
                   data-testid="login-mfa-recovery-input"
                   autoFocus
                 />
-                <p className="text-xs" style={{ color: inkA(0.55) }}>Setiap kode pemulihan hanya bisa dipakai sekali.</p>
+                <p className="text-xs" style={{ color: inkA(0.65) }}>Setiap kode pemulihan hanya bisa dipakai sekali.</p>
               </div>
             ) : (
               <div className="space-y-1">
@@ -213,7 +213,7 @@ export default function Login() {
                 {useRecovery ? "Pakai kode aplikasi" : "Pakai kode pemulihan"}
               </Button>
             </div>
-            <p className="text-xs" style={{ color: inkA(0.5) }}>
+            <p className="text-xs" style={{ color: inkA(0.65) }}>
               HP hilang dan kode pemulihan habis? Hubungi admin untuk reset 2FA.
             </p>
           </form>
@@ -255,7 +255,7 @@ export default function Login() {
                 size="icon-sm"
                 onClick={() => setShow((v) => !v)}
                 className="absolute right-0.5 top-1/2 -translate-y-1/2 hover:bg-black/5"
-                style={{ color: inkA(0.5) }}
+                style={{ color: inkA(0.65) }}
                 aria-label={show ? "Sembunyikan password" : "Tampilkan password"}
                 aria-pressed={show}
                 data-testid="login-toggle-password"
@@ -281,7 +281,7 @@ export default function Login() {
         {/* Demo accounts — hanya bila data demo (lihat showDemo) */}
         {showDemo && !mfa && (
           <div className="mt-4 pt-4" style={{ borderTop: `1px solid ${inkA(0.07)}` }}>
-            <p className="text-[11px] font-medium uppercase tracking-[0.08em] mb-2" style={{ color: inkA(0.45) }}>
+            <p className="text-[11px] font-medium uppercase tracking-[0.08em] mb-2" style={{ color: inkA(0.65) }}>
               Akun demo — password: Demo@2026
             </p>
             <div className="flex flex-wrap gap-1.5">
@@ -313,7 +313,7 @@ export default function Login() {
 
       {/* Customer loyalty link */}
       <div className="mt-5 text-center">
-        <p className="text-xs" style={{ color: inkA(0.5) }}>Pelanggan FnB Group?</p>
+        <p className="text-xs" style={{ color: inkA(0.65) }}>Pelanggan FnB Group?</p>
         <Link
           to="/loyalty/login"
           className="text-sm font-medium hover:underline mt-0.5 inline-block"

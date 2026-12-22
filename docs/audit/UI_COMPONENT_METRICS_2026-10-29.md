@@ -73,6 +73,15 @@ ke warna `--background`. Teks di atas gambar/gradien dapat terukur kurang akurat
 
 - **Tombol teks 16px (117)** — tombol berbentuk link inline (`variant="link"`, mis. "Update saldo" di Cash Position); secara visual teks link, bukan tombol.
 - **Kontras: 9 (terang) / 30 (gelap) elemen tersisa** — pratinjau SERP Google di Smart SEO (sengaja meniru tampilan Google), legenda kustom di beberapa chart budget, dan beberapa angka berwarna data. Tercatat untuk putaran berikut.
+  **Status 22 Des 2026 (W2-POLISH):** diperbaiki — legenda/nominal bucket budget & tooltip Period Compare (warna seri → titik
+  warna + teks token), tier loyalty, heatmap cohort CRM (tint + teks -900), badge putih di atas amber/red-500, banner pratinjau
+  CMS, label grup sidebar `/80`, teks redup `/40–/70`, opacity pada teks, `text-red-700` tanpa varian gelap, tick sumbu
+  Recharts (CSS → `--muted-foreground`), token `--destructive` terang 48→43% (teks di atas tint `bg-destructive/10–15` ≥ 4.5:1)
+  dan `--destructive-foreground` gelap → putih (tombol destructive 4.45 → 4.9:1), teks login alfa ≥ 0.65, inisial avatar
+  `grad-aurora-strong`. Pencegah: aturan `ds.contrast-dark|-dim|-solid`, `ds.inline-color` (ERROR). Crawl runtime ulang
+  (build statis + API kosong, ±145 halaman + tab × 2 tema): sebelum 13 unik terang / 8 gelap → sesudah 0 gelap, terang hanya
+  inisial avatar di atas gradien (positif palsu: crawler tidak membaca `background-image`; kontras nyata 5,1–6,4:1). Elemen
+  yang butuh data (chart, legenda, badge) dicek statis lewat aturan di atas.
 - **Baris tabel lebih tinggi dari 56px** — sel berisi dua baris (nama + email, nominal + keterangan). Tergantung konten, bukan gaya.
 - **H2 16px** — `h2` yang menjadi judul kartu (mis. kartu "Filter" di Report Center) memakai tier judul kartu 16px; secara semantik tetap h2.
 - **Label uppercase 11px** (label KPI, header tabel, badge angka) — tier micro label, sesuai spec.

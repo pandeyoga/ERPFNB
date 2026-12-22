@@ -266,7 +266,7 @@ export default function TaxCenter({ embedded = false, section }) {
                       )}
                     >
                       <div className="font-semibold">{m.label}</div>
-                      <div className="text-xs mt-0.5 opacity-80">{m.desc}</div>
+                      <div className="text-xs mt-0.5">{m.desc}</div>
                     </button>
                   ))}
                 </div>

@@ -185,7 +185,6 @@ export default function PeriodCompare({ embedded = false }) {
                               <div key={i} className="flex items-center justify-between gap-4">
                                 <span
                                   className="flex items-center gap-1.5 text-muted-foreground"
-                                  style={{ color: p.fill }}
                                 >
                                   <span
                                     className="h-2 w-2 rounded-full"

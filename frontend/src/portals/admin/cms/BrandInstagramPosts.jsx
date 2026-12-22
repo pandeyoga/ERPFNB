@@ -3,14 +3,24 @@
  * Used as a sub-tab inside CMSBrands.jsx
  */
 import { useState, useEffect } from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion } from "framer-motion";
 import {
   Instagram, Plus, Trash2, Pin, PinOff, Eye, EyeOff,
   ExternalLink, Heart, MessageCircle, Loader2, AlertTriangle,
-  X, RefreshCw,
+  RefreshCw,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
+  AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import api from "@/lib/api";
 
@@ -142,7 +152,7 @@ export default function BrandInstagramPosts({ brand }) {
       </div>
 
       {/* Instagram branding hint */}
-      <div className="flex items-start gap-3 p-3 bg-gradient-to-r from-purple-50 to-pink-50 border border-pink-100 rounded-xl">
+      <div className="flex items-start gap-3 p-3 bg-gradient-to-r from-purple-50 to-pink-50 dark:from-purple-500/10 dark:to-pink-500/10 border border-pink-100 dark:border-pink-500/20 rounded-xl">
         <Instagram className="w-4 h-4 text-pink-700 dark:text-pink-400 mt-0.5 flex-shrink-0" />
         <p className="text-xs text-muted-foreground">
           Tambahkan post Instagram brand ini secara manual dengan URL gambar dan caption. Posts akan tampil di halaman brand publik sebagai Instagram Feed section.
@@ -194,46 +204,51 @@ export default function BrandInstagramPosts({ brand }) {
                   onError={(e) => { e.target.src = ""; }}
                 />
 
-                {/* Badges */}
+                {/* Badges — latar solid di atas foto, teks gelap/putih ≥ 4.5:1 di kedua tema */}
                 <div className="absolute top-2 left-2 flex gap-1">
                   {post.is_pinned && (
-                    <span className="bg-yellow-400 text-yellow-900 dark:text-yellow-400 text-xs px-1.5 py-0.5 rounded-full font-bold flex items-center gap-0.5">
-                      <Pin className="w-2.5 h-2.5" /> PIN
+                    <span className="bg-yellow-400 text-yellow-900 text-xs px-1.5 py-0.5 rounded-full font-bold flex items-center gap-0.5">
+                      <Pin className="w-3 h-3" /> PIN
                     </span>
                   )}
                   {post.active === false && (
-                    <span className="bg-gray-800/80 text-white text-xs px-1.5 py-0.5 rounded-full">Hidden</span>
+                    <span className="bg-black/75 text-white text-xs px-1.5 py-0.5 rounded-full">Hidden</span>
                   )}
                 </div>
 
-                {/* Overlay actions */}
-                <div className="absolute inset-0 bg-black/0 group-hover:bg-black/50 transition-all duration-200 flex items-center justify-center gap-2 opacity-0 group-hover:opacity-100">
-                  <button
+                {/* Overlay actions — juga tampil saat fokus keyboard (focus-within) */}
+                <div className="absolute inset-0 bg-black/0 group-hover:bg-black/50 group-focus-within:bg-black/50 transition-all duration-200 flex items-center justify-center gap-2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
+                  <Button
+                    size="icon-sm"
+                    variant={post.is_pinned ? "default" : "secondary"}
                     onClick={() => handlePin(post.id)}
-                    className={`p-2 rounded-full transition-colors ${
-                      post.is_pinned ? "bg-yellow-400 text-yellow-900 dark:text-yellow-400" : "bg-white/20 text-white hover:bg-white/40"
-                    }`}
                     title={post.is_pinned ? "Unpin" : "Pin post"}
                     aria-label={post.is_pinned ? "Lepas pin post" : "Pin post"}
+                    aria-pressed={!!post.is_pinned}
+                    data-testid={`ig-post-pin-${post.id}`}
                   >
-                    {post.is_pinned ? <PinOff className="w-3.5 h-3.5" /> : <Pin className="w-3.5 h-3.5" />}
-                  </button>
-                  <button
+                    {post.is_pinned ? <PinOff /> : <Pin />}
+                  </Button>
+                  <Button
+                    size="icon-sm"
+                    variant="secondary"
                     onClick={() => handleToggleActive(post)}
-                    className="p-2 bg-white/20 text-white hover:bg-white/40 rounded-full transition-colors"
                     title={post.active !== false ? "Sembunyikan" : "Tampilkan"}
                     aria-label={post.active !== false ? "Sembunyikan post" : "Tampilkan post"}
+                    data-testid={`ig-post-toggle-${post.id}`}
                   >
-                    {post.active !== false ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                  </button>
-                  <button
+                    {post.active !== false ? <EyeOff /> : <Eye />}
+                  </Button>
+                  <Button
+                    size="icon-sm"
+                    variant="destructive"
                     onClick={() => setDeleteId(post.id)}
-                    className="p-2 bg-red-500/80 text-white hover:bg-red-600 rounded-full transition-colors"
                     title="Hapus"
                     aria-label="Hapus post"
+                    data-testid={`ig-post-delete-${post.id}`}
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                    <Trash2 />
+                  </Button>
                 </div>
               </div>
 
@@ -255,198 +270,166 @@ export default function BrandInstagramPosts({ brand }) {
         </div>
       )}
 
-      {/* Add Post Form Modal */}
-      <AnimatePresence>
-        {formOpen && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
-            onClick={() => setFormOpen(false)}
-          >
-            <motion.div
-              initial={{ scale: 0.95, y: 10 }}
-              animate={{ scale: 1, y: 0 }}
-              exit={{ scale: 0.95, y: 10 }}
-              className="w-full max-w-2xl bg-background rounded-2xl overflow-hidden shadow-2xl"
-              role="dialog" aria-modal="true"
-              onClick={(e) => e.stopPropagation()}
+      {/* Add Post — Dialog design system (fokus terkunci, Esc menutup, aria berlabel) */}
+      <Dialog open={formOpen} onOpenChange={setFormOpen}>
+        <DialogContent className="max-w-2xl p-0 gap-0 overflow-hidden" data-testid="ig-post-form-dialog">
+          <DialogHeader className="p-4 pr-12 border-b bg-gradient-to-r from-purple-50 to-pink-50 dark:from-purple-500/10 dark:to-pink-500/10">
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <Instagram className="w-5 h-5 text-pink-700 dark:text-pink-400" aria-hidden="true" />
+              Tambah Instagram Post — {brand.name}
+            </DialogTitle>
+            <DialogDescription className="sr-only">
+              Isi URL gambar dan caption post Instagram untuk ditampilkan di halaman brand publik.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="p-4 grid sm:grid-cols-2 gap-3 max-h-[70vh] overflow-y-auto">
+            {/* Image preview */}
+            <div className="sm:col-span-2 space-y-1.5">
+              <Label htmlFor="ig-post-url-gambar-utama">URL Gambar Utama *</Label>
+              <Input id="ig-post-url-gambar-utama"
+                type="url"
+                value={form.image_url}
+                onChange={(e) => setForm(f => ({ ...f, image_url: e.target.value }))}
+                onBlur={(e) => setImgPreview(e.target.value)}
+                placeholder="https://images.unsplash.com/..."
+                data-testid="ig-post-image-url"
+              />
+              {imgPreview && (
+                <div className="mt-2 relative w-32 h-32 rounded-lg overflow-hidden border">
+                  <img src={imgPreview} alt="preview" className="w-full h-full object-cover"
+                    loading="lazy" decoding="async" onError={(e) => { e.target.src = ""; setImgPreview(""); }} />
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="ig-post-url-thumbnail">URL Thumbnail (opsional)</Label>
+              <Input id="ig-post-url-thumbnail"
+                type="url"
+                value={form.thumbnail_url}
+                onChange={(e) => setForm(f => ({ ...f, thumbnail_url: e.target.value }))}
+                placeholder="Kosongkan = sama dengan gambar utama"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="ig-post-url-post-instagram">URL Post Instagram (opsional)</Label>
+              <Input id="ig-post-url-post-instagram"
+                type="url"
+                value={form.post_url}
+                onChange={(e) => setForm(f => ({ ...f, post_url: e.target.value }))}
+                placeholder="https://www.instagram.com/p/..."
+              />
+            </div>
+
+            <div className="sm:col-span-2 space-y-1.5">
+              <Label htmlFor="ig-post-caption">Caption *</Label>
+              <Textarea id="ig-post-caption"
+                value={form.caption}
+                onChange={(e) => setForm(f => ({ ...f, caption: e.target.value }))}
+                rows={4}
+                placeholder="Tulis caption Instagram di sini, lengkap dengan hashtag..."
+                className="resize-none"
+                data-testid="ig-post-caption"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="ig-post-jumlah-likes">Jumlah Likes</Label>
+              <Input id="ig-post-jumlah-likes"
+                type="number"
+                value={form.likes}
+                onChange={(e) => setForm(f => ({ ...f, likes: e.target.value }))}
+                min={0}
+                className="tabular-nums"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="ig-post-jumlah-komentar">Jumlah Komentar</Label>
+              <Input id="ig-post-jumlah-komentar"
+                type="number"
+                value={form.comments}
+                onChange={(e) => setForm(f => ({ ...f, comments: e.target.value }))}
+                min={0}
+                className="tabular-nums"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="ig-post-type">Tipe Post</Label>
+              <SimpleSelect
+                id="ig-post-type"
+                value={form.post_type}
+                onValueChange={(v) => setForm(f => ({ ...f, post_type: v }))}
+                options={POST_TYPE_OPTIONS}
+                testId="bip-post-type"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="ig-post-tanggal-post">Tanggal Post</Label>
+              <Input id="ig-post-tanggal-post"
+                type="date"
+                value={form.posted_at ? form.posted_at.slice(0, 10) : ""}
+                onChange={(e) => setForm(f => ({ ...f, posted_at: e.target.value ? new Date(e.target.value).toISOString() : "" }))}
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={form.is_pinned}
+                  onChange={(e) => setForm(f => ({ ...f, is_pinned: e.target.checked }))}
+                  className="rounded"
+                  data-testid="ig-post-pinned"
+                />
+                <span className="text-sm text-foreground">Pin post ini (tampil di urutan teratas)</span>
+              </label>
+            </div>
+          </div>
+
+          <DialogFooter className="gap-2 sm:gap-2 p-4 border-t">
+            <Button variant="outline" onClick={() => setFormOpen(false)} data-testid="ig-post-cancel">
+              Batal
+            </Button>
+            <Button onClick={handleSave} disabled={saving} data-testid="ig-post-save">
+              {saving ? <><Loader2 className="w-4 h-4 animate-spin" /> Menyimpan...</> : <><Plus className="w-4 h-4" /> Tambah Post</>}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete confirmation — tetap terbuka (spinner) selama penghapusan berjalan, seperti sebelumnya */}
+      <AlertDialog open={!!deleteId} onOpenChange={(o) => { if (!o && !deleting) setDeleteId(null); }}>
+        <AlertDialogContent className="max-w-sm" data-testid="ig-post-delete-dialog">
+          <AlertDialogHeader>
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 shrink-0 bg-red-100 dark:bg-red-500/15 rounded-full flex items-center justify-center">
+                <AlertTriangle className="w-5 h-5 text-red-700 dark:text-red-400" aria-hidden="true" />
+              </div>
+              <div className="space-y-1 text-left">
+                <AlertDialogTitle className="text-base">Hapus Post?</AlertDialogTitle>
+                <AlertDialogDescription className="text-xs">Post akan disembunyikan dari website</AlertDialogDescription>
+              </div>
+            </div>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="gap-2 sm:gap-2">
+            <AlertDialogCancel disabled={deleting} className="mt-0">Batal</AlertDialogCancel>
+            <Button
+              variant="destructive"
+              onClick={() => handleDelete(deleteId)}
+              disabled={deleting}
+              data-testid="ig-post-delete-confirm"
             >
-              <div className="flex items-center justify-between p-4 border-b bg-gradient-to-r from-purple-50 to-pink-50 dark:from-purple-500/10 dark:to-pink-500/10">
-                <div className="flex items-center gap-2">
-                  <Instagram className="w-5 h-5 text-pink-700 dark:text-pink-400" />
-                  <h3 className="font-semibold text-foreground">Tambah Instagram Post — {brand.name}</h3>
-                </div>
-                <Button variant="ghost" size="icon-sm" onClick={() => setFormOpen(false)} aria-label="Tutup">
-                  <X className="w-5 h-5" />
-                </Button>
-              </div>
-
-              <div className="p-4 grid sm:grid-cols-2 gap-3 max-h-[70vh] overflow-y-auto">
-                {/* Image preview */}
-                <div className="sm:col-span-2">
-                  <label htmlFor="ig-post-url-gambar-utama" className="block text-xs font-medium text-foreground mb-1.5">URL Gambar Utama *</label>
-                  <div className="flex gap-2">
-                    <input id="ig-post-url-gambar-utama"
-                      type="url"
-                      value={form.image_url}
-                      onChange={(e) => setForm(f => ({ ...f, image_url: e.target.value }))}
-                      onBlur={(e) => setImgPreview(e.target.value)}
-                      placeholder="https://images.unsplash.com/..."
-                      className="flex-1 border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-pink-300"
-                    />
-                  </div>
-                  {imgPreview && (
-                    <div className="mt-2 relative w-32 h-32 rounded-lg overflow-hidden border">
-                      <img src={imgPreview} alt="preview" className="w-full h-full object-cover"
-                        loading="lazy" decoding="async" onError={(e) => { e.target.src = ""; setImgPreview(""); }} />
-                    </div>
-                  )}
-                </div>
-
-                <div>
-                  <label htmlFor="ig-post-url-thumbnail" className="block text-xs font-medium text-foreground mb-1.5">URL Thumbnail (opsional)</label>
-                  <input id="ig-post-url-thumbnail"
-                    type="url"
-                    value={form.thumbnail_url}
-                    onChange={(e) => setForm(f => ({ ...f, thumbnail_url: e.target.value }))}
-                    placeholder="Kosongkan = sama dengan gambar utama"
-                    className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-pink-300"
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="ig-post-url-post-instagram" className="block text-xs font-medium text-foreground mb-1.5">URL Post Instagram (opsional)</label>
-                  <input id="ig-post-url-post-instagram"
-                    type="url"
-                    value={form.post_url}
-                    onChange={(e) => setForm(f => ({ ...f, post_url: e.target.value }))}
-                    placeholder="https://www.instagram.com/p/..."
-                    className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-pink-300"
-                  />
-                </div>
-
-                <div className="sm:col-span-2">
-                  <label htmlFor="ig-post-caption" className="block text-xs font-medium text-foreground mb-1.5">Caption *</label>
-                  <textarea id="ig-post-caption"
-                    value={form.caption}
-                    onChange={(e) => setForm(f => ({ ...f, caption: e.target.value }))}
-                    rows={4}
-                    placeholder="Tulis caption Instagram di sini, lengkap dengan hashtag..."
-                    className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-pink-300 resize-none"
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="ig-post-jumlah-likes" className="block text-xs font-medium text-foreground mb-1.5">Jumlah Likes</label>
-                  <input id="ig-post-jumlah-likes"
-                    type="number"
-                    value={form.likes}
-                    onChange={(e) => setForm(f => ({ ...f, likes: e.target.value }))}
-                    min={0}
-                    className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-pink-300"
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="ig-post-jumlah-komentar" className="block text-xs font-medium text-foreground mb-1.5">Jumlah Komentar</label>
-                  <input id="ig-post-jumlah-komentar"
-                    type="number"
-                    value={form.comments}
-                    onChange={(e) => setForm(f => ({ ...f, comments: e.target.value }))}
-                    min={0}
-                    className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-pink-300"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-foreground mb-1.5">Tipe Post</label>
-                  <SimpleSelect
-                    value={form.post_type}
-                    onValueChange={(v) => setForm(f => ({ ...f, post_type: v }))}
-                    options={POST_TYPE_OPTIONS.map(o => ({ value: o.value, label: o.label }))}
-                    className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-pink-300"
-                    testId="bip-post-type"
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="ig-post-tanggal-post" className="block text-xs font-medium text-foreground mb-1.5">Tanggal Post</label>
-                  <input id="ig-post-tanggal-post"
-                    type="date"
-                    value={form.posted_at ? form.posted_at.slice(0, 10) : ""}
-                    onChange={(e) => setForm(f => ({ ...f, posted_at: e.target.value ? new Date(e.target.value).toISOString() : "" }))}
-                    className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-pink-300"
-                  />
-                </div>
-
-                <div className="sm:col-span-2">
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={form.is_pinned}
-                      onChange={(e) => setForm(f => ({ ...f, is_pinned: e.target.checked }))}
-                      className="rounded"
-                    />
-                    <span className="text-sm text-foreground">Pin post ini (tampil di urutan teratas)</span>
-                  </label>
-                </div>
-              </div>
-
-              <div className="flex justify-end gap-2 p-4 border-t">
-                <Button variant="outline" onClick={() => setFormOpen(false)}>
-                  Batal
-                </Button>
-                <Button onClick={handleSave} disabled={saving} data-testid="ig-post-save">
-                  {saving ? <><Loader2 className="w-4 h-4 animate-spin" /> Menyimpan...</> : <><Plus className="w-4 h-4" /> Tambah Post</>}
-                </Button>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* Delete confirmation */}
-      <AnimatePresence>
-        {deleteId && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
-          >
-            <motion.div
-              initial={{ scale: 0.95 }}
-              animate={{ scale: 1 }}
-              className="bg-background rounded-2xl p-5 max-w-sm w-full shadow-2xl"
-              role="alertdialog" aria-modal="true"
-            >
-              <div className="flex items-center gap-3 mb-4">
-                <div className="w-10 h-10 bg-red-100 rounded-full flex items-center justify-center">
-                  <AlertTriangle className="w-5 h-5 text-red-700 dark:text-red-400" />
-                </div>
-                <div>
-                  <h3 className="font-semibold text-foreground">Hapus Post?</h3>
-                  <p className="text-xs text-muted-foreground">Post akan disembunyikan dari website</p>
-                </div>
-              </div>
-              <div className="flex justify-end gap-2">
-                <Button variant="outline" onClick={() => setDeleteId(null)}>Batal</Button>
-                <Button
-                  variant="destructive"
-                  onClick={() => handleDelete(deleteId)}
-                  disabled={deleting}
-                  data-testid="ig-post-delete-confirm"
-                >
-                  {deleting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
-                  Hapus
-                </Button>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+              {deleting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+              Hapus
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

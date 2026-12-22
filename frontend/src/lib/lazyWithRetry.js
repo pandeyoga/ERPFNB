@@ -64,7 +64,7 @@ function ChunkErrorFallback({ chunkName, lastError }) {
         Muat Ulang Halaman
       </button>
       {lastError ? (
-        <details className="text-xs text-muted-foreground/70 mt-2">
+        <details className="text-xs text-muted-foreground mt-2">
           <summary className="cursor-pointer">Detail teknis</summary>
           <pre className="mt-2 text-left whitespace-pre-wrap break-all max-w-md">{String(lastError)}</pre>
         </details>
