@@ -795,13 +795,13 @@ const financeCashBankTour = {
 
 // ─── Finance Reports Hub (consolidated) ───────────────────────────────
 const financeReportsHubTour = {
-  name: "Reports Hub",
+  name: "Laporan Keuangan",
   description: "Trial Balance, P&L, Balance Sheet, Cashflow & Pivot dalam satu tempat bertab.",
   steps: [
     {
       target: "[data-testid='finance-reports-hub']",
-      title: "Reports Hub",
-      content: "Semua **laporan keuangan** kini jadi tabs di satu halaman — lebih cepat berpindah antar laporan.",
+      title: "Laporan Keuangan",
+      content: "Semua **laporan keuangan** dalam tab di satu halaman — menu **Laporan**, bersama Report Center untuk ekspor Excel.",
       placement: "center",
       disableBeacon: true,
       variant: "hero",
@@ -859,7 +859,7 @@ const financeTaxHubTour = {
 
 // ─── Finance Budget Hub ───────────────────────────────────────────────
 const financeBudgetHubTour = {
-  name: "Budget Hub",
+  name: "Budget per COA",
   description: "Budget vs Actual, Budget Management, dan Forecasting dalam satu tempat.",
   steps: [
     {
@@ -1019,6 +1019,19 @@ const financeEBupotTour = {
   ],
 };
 
+
+// ─── Rekonsiliasi (/finance/reconciliation) ──────────────────────────
+const financeReconciliationTour = {
+  name: "Rekonsiliasi",
+  description: "Statement supplier, 3-way match, stok vs GL, kas kecil, transfer antar toko, dan EDC/QRIS.",
+  steps: [
+    { target: "[data-testid='reconciliation-page']", title: "Rekonsiliasi", content: "Cocokkan data buku dengan sumber lain: **statement supplier**, PO–GR–invoice, stok vs GL, kas kecil, transfer antar toko, dan settlement **EDC/QRIS**. Mutasi bank ada di Kas & Bank › Bank reconciliation.", placement: "center", disableBeacon: true, variant: "hero" },
+    { target: "[data-testid='recon-kind']", title: "Jenis rekonsiliasi", content: "Pilih jenisnya — keterangan di bawahnya menjelaskan apa yang dicocokkan.", placement: "bottom" },
+    { target: "[data-testid='recon-run']", title: "Jalankan", content: "Untuk statement supplier & EDC/QRIS, unggah file dulu (foto, PDF, atau Excel) — AI membacanya lalu mencocokkan.", placement: "bottom" },
+    { target: "[data-testid='recon-results']", title: "Hasil", content: "Baris **Perlu dicek** disorot. Klik baris untuk keterangan; ekspor Excel/PDF dari header setelah dijalankan.", placement: "top", variant: "tip" },
+  ],
+};
+
 export {
   financeHomeTour,
   financeValidationTour,
@@ -1056,4 +1069,5 @@ export {
   financeBudgetVsActualTour,
   financeEFakturTour,
   financeEBupotTour,
+  financeReconciliationTour,
 };

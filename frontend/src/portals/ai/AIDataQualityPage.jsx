@@ -79,12 +79,12 @@ export default function AIDataQualityPage() {
         <CompactStatCard label="Belum lengkap" value={comp?.belum_lengkap ?? "…"} sub={comp ? `dari ${comp.total}` : undefined} tone={comp?.belum_lengkap ? "warning" : "success"} />
         <CompactStatCard label="Lengkap" value={comp ? `${comp.total ? Math.round(((comp.total - comp.belum_lengkap) / comp.total) * 100) : 100}%` : "…"} />
       </div>
-      <Card className="p-4 space-y-3">
+      <Card className="p-4 space-y-3" data-testid="dq-duplicates">
         <CardTitle className="text-base">Data ganda</CardTitle>
         <DataTable columns={groupCols} rows={dups?.kelompok || []} keyField="pertahankan" loading={!dups} rowTestIdPrefix="dq-group"
           empty={<EmptyState icon={DatabaseZap} title="Tidak ada data ganda" description="Nama, NPWP, rekening & telepon tidak ada yang kembar." />} />
       </Card>
-      <Card className="p-4 space-y-3">
+      <Card className="p-4 space-y-3" data-testid="dq-incomplete-card">
         <div className="flex items-center gap-2">
           <CardTitle className="text-base flex-1">Belum lengkap</CardTitle>
           {openMaster && <Button size="sm" variant="outline" onClick={() => navigate(MASTER_PATH[entity])}>Buka master data</Button>}

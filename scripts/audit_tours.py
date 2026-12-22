@@ -4,8 +4,8 @@ audit_tours.py — Detect drift between tour definitions and the current fronten
 
 Checks, code-first (verify don't assume):
   1. TARGET DRIFT: every tour step `target: "[data-testid='X']"` — does testid X
-     still exist anywhere in frontend/src? (literal data-testid="X"/'X', testIds consts,
-     or as a dynamic prefix `X-...`).
+     still exist in frontend/src OUTSIDE the tour files? (literal data-testid="X"/'X', a literal inside
+     data-testid={...}, a `testId="X"` prop of a shared component, testIds consts, or a dynamic prefix `X-${…}`).
   2. ROUTE DRIFT: every tourMap pathToTours route — is it reachable in the app?
      (present in any navigationSchema or as a <Route path=...>).
   3. Orphans: registry tours never referenced by tourMap.
@@ -29,10 +29,21 @@ for p in SRC.rglob("*.js*"):
     except Exception:
         continue
     all_text[p] = txt
+    # File tour sendiri BUKAN sumber testid: target "[data-testid='x']" di tour akan "menemukan dirinya sendiri".
+    if TOURS_DIR in p.parents:
+        continue
     for m in re.finditer(r"""data-testid\s*=\s*[\"']([a-zA-Z0-9_\-:]+)[\"']""", txt):
         testid_literal.add(m.group(1))
-    # template-literal testids: data-testid={`foo-${...`}  -> prefix "foo-"
-    for m in re.finditer(r"""data-testid\s*=\s*\{`([a-zA-Z0-9_\-]+)-\$\{""", txt):
+    # ekspresi: data-testid={cond ? "a" : "b"} / data-testid={`x`} (tanpa interpolasi)
+    for m in re.finditer(r"""data-testid\s*=\s*\{([^{}]*)\}""", txt):
+        for lm in re.finditer(r"""[\"'`]([a-zA-Z0-9_\-:]+)[\"'`]""", m.group(1)):
+            testid_literal.add(lm.group(1))
+    # komponen bersama meneruskan prop testId → data-testid (SegmentedFilter, SimpleSelect, CompactStatCard, KeyFacts…)
+    for m in re.finditer(r"""\b(?:testId|dataTestId)\s*[=:]\s*[\"']([a-zA-Z0-9_\-:]+)[\"']""", txt):
+        testid_literal.add(m.group(1))
+    # template-literal testids: data-testid={`foo-${...`} atau pembuat testid (itemTestId={(id) => `foo-${id}`})
+    #  -> prefix "foo-"
+    for m in re.finditer(r"""`([a-zA-Z0-9_\-]+)-\$\{""", txt):
         testid_prefixes.add(m.group(1))
     # rowTestIdPrefix / testIdPrefix / prefix props
     for m in re.finditer(r"""(?:rowTestIdPrefix|testIdPrefix|rowTestId|idPrefix)\s*=\s*[\"']([a-zA-Z0-9_\-]+)[\"']""", txt):
@@ -101,7 +112,7 @@ for p in (list(nav_dir.rglob("*.js")) if nav_dir.exists() else []) + list(SRC.rg
         known_paths.add(m.group(1))
 # also scan whole src for any path literal under portal namespaces
 for p, txt in all_text.items():
-    for m in re.finditer(r"""[\"'](/(?:outlet|admin|finance|inventory|procurement|hr|owner|executive)/[a-zA-Z0-9_\-/:]+)[\"']""", txt):
+    for m in re.finditer(r"""[\"'](/(?:outlet|admin|finance|inventory|procurement|hr|owner|executive|reports|ai|account)/[a-zA-Z0-9_\-/:]+)[\"']""", txt):
         known_paths.add(m.group(1))
 
 def norm(path):

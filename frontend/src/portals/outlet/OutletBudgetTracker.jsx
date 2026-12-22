@@ -125,7 +125,7 @@ export default function OutletBudgetTracker() {
     <div className="space-y-3 lg:space-y-4" data-testid="outlet-budget-tracker">
       <PageHeader
         icon={Wallet}
-        title="Outlet Budget"
+        title="Budget Toko"
         subtitle={`Cost control budget dari Executive — tanpa carryover (sisa hangus).${data?.outlet_name ? ` · ${data.outlet_name}` : ""}`}
         className="mb-0 md:mb-0"
         actions={

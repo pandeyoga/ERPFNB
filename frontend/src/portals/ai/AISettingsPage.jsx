@@ -425,7 +425,7 @@ export default function AISettingsPage() {
       <PageHeader icon={Settings2} title="Pemakaian & Pengaturan AI" subtitle="Tombol darurat, anggaran & batas biaya, override per peran, jam tenang, dan kesehatan AI"
         actions={<SimpleSelect value={month} onValueChange={setMonth} options={months} ariaLabel="Bulan pemakaian" testId="ai-usage-month" className="w-44" />} />
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3" data-testid="ai-usage-kpi">
         <CompactStatCard label="Biaya bulan ini" value={usage ? usd(usage.cost_usd) : "…"} icon={Wallet}
           sub={budget ? `${pct}% dari anggaran ${usd(budget)}` : "Tanpa batas anggaran"} tone={pct >= 100 ? "danger" : pct >= (form?.alert_pct || 80) ? "warning" : "default"} />
         <CompactStatCard label="Jumlah panggilan" value={usage ? fmtNumber(usage.calls) : "…"} icon={Activity} />

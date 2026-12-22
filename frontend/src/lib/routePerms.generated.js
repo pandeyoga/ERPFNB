@@ -110,6 +110,11 @@ export const ROUTE_PERMS = {
   "/executive/outlet-budgets": [
     "outlet_budget.read"
   ],
+  "/executive/reservations": [
+    "executive.view",
+    "reservations.read",
+    "reservations.reports"
+  ],
   "/finance/ap": [
     "finance.ap.read",
     "finance.payment"
@@ -195,12 +200,9 @@ export const ROUTE_PERMS = {
   ],
   "/hr/compensation": [
     "hr.advance",
-    "hr.foc",
     "hr.incentive",
-    "hr.lb_fund",
     "hr.read",
     "hr.service_charge",
-    "hr.voucher",
     "hr.write"
   ],
   "/hr/employees": [
@@ -209,6 +211,9 @@ export const ROUTE_PERMS = {
     "hr.payroll.read",
     "hr.write"
   ],
+  "/hr/foc": [
+    "hr.foc"
+  ],
   "/hr/job-applications": [
     "hr.read",
     "hr.write"
@@ -216,6 +221,9 @@ export const ROUTE_PERMS = {
   "/hr/job-listings": [
     "hr.read",
     "hr.write"
+  ],
+  "/hr/lb-fund": [
+    "hr.lb_fund"
   ],
   "/hr/leaves": [
     "hr.employee.read",
@@ -227,6 +235,9 @@ export const ROUTE_PERMS = {
     "hr.overtime.approve",
     "hr.read",
     "hr.reimburse.approve"
+  ],
+  "/hr/voucher": [
+    "hr.voucher"
   ],
   "/inventory/balance": [
     "inventory.balance.read",

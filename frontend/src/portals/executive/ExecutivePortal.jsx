@@ -47,7 +47,8 @@ export default function ExecutivePortal() {
       <Route path="outlet/:outletId" element={<OutletDrilldown />} />
       <Route path="profit-walk" element={<LegacyRedirect to="/executive/analytics-hub?tab=profit-walk" />} />
       <Route path="period-compare" element={<LegacyRedirect to="/executive/analytics-hub?tab=period-compare" />} />
-      <Route path="reservations" element={<ReservationSummary />} />
+      {/* Menu: Outlet › CRM & Reservasi (audit IA-7). Guard = izin API ringkasan (routers/reservations.py). */}
+      <Route path="reservations" element={g(["executive.view", "reservations.read", "reservations.reports"], <ReservationSummary />)} />
       <Route path="budget-approvals" element={g("executive.budget.approve", <BudgetApprovals />)} />
 
       {/* Phase 14 — Outlet Operational Budget (KDO/FDO/BDO cost control) */}

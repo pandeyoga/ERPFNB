@@ -40,6 +40,7 @@ const pathToTours = {
   "/outlet/inventory/stock-check": ["outlet-stock-check"],
   "/outlet/inventory/transfers": ["outlet-stock-transfers"],
   "/outlet/inventory/usage": ["outlet-usage-log"],
+  "/outlet/menu": ["outlet-menu-recipe"],
 
   // ==== Admin portal ====
   "/admin": ["admin-home"],
@@ -101,6 +102,7 @@ const pathToTours = {
   "/procurement/consolidation": ["procurement-consolidation"],
   "/procurement/sourcing": ["procurement-sourcing"],
   "/procurement/vendor-catalog": ["procurement-vendor-catalog"],
+  "/procurement/sourcing/items/:id": ["procurement-sourcing-item"],
   // NOTE: `/{pr,po,gr,rfq}/new` form pages intentionally NOT mapped to their
   // list tours — the form has different testids than the list. Detail routes
   // `/{pr,po}/:id` also intentionally omitted (detail-specific tours can be
@@ -153,6 +155,7 @@ const pathToTours = {
   "/finance/payments/:id": ["finance-payments", "finance-payment-requests"],
   "/finance/journals/:id": ["finance-journals"],
   "/finance/period-closing/:period": ["finance-period-closing"],
+  "/finance/reconciliation": ["finance-reconciliation"],
 
   // ==== Inventory portal ====
   "/inventory": ["inventory-home"],
@@ -165,6 +168,8 @@ const pathToTours = {
   "/inventory/movements-hub?type=adjustments": ["inventory-adjustment"],
   "/inventory/low-stock": ["inventory-low-stock"],
   "/inventory/valuation": ["inventory-valuation"],
+  "/inventory/usage": ["inventory-usage"],
+  "/inventory/batches": ["inventory-batches"],
 
   // ==== Executive portal ====
   "/executive": ["executive-owner-home"],
@@ -191,9 +196,11 @@ const pathToTours = {
 
   // ==== HR portal ====
   "/hr": ["hr-home"],
-  "/hr/compensation?tab=voucher": ["hr-voucher"],
-  "/hr/compensation?tab=foc": ["hr-foc"],
-  "/hr/compensation?tab=lb-fund": ["hr-lb-fund"],
+  // Voucher & FOC (menu Outlet) dan LB Fund (menu Keuangan) — halaman sendiri sejak audit IA-11
+  // (?tab=voucher|foc|lb-fund lama dialihkan ke sini).
+  "/hr/voucher": ["hr-voucher"],
+  "/hr/foc": ["hr-foc"],
+  "/hr/lb-fund": ["hr-lb-fund"],
   "/hr/compensation?tab=payroll": ["hr-payroll"],
   "/hr/compensation?tab=advances": ["hr-advances"],
   "/hr/leaves": ["hr-leaves"],
@@ -204,11 +211,37 @@ const pathToTours = {
   "/hr/compensation?tab=service-charge": ["hr-service-charge"],
   "/hr/compensation?tab=incentive": ["hr-incentive"],
   "/hr/compensation": ["hr-compensation"],
+  "/hr/employees": ["hr-employees"],
+
+  // ==== Laporan (Report Center + halaman laporan Excel — satu tour untuk pola ReportPage) ====
+  "/reports": ["reports-catalog"],
+  "/reports/daily-sales": ["report-page"],
+  "/reports/outlet-performance": ["report-page"],
+  "/reports/fdo-history": ["report-page"],
+  "/reports/stock-balance": ["report-page"],
+  "/reports/stock-movement": ["report-page"],
+  "/reports/inventory-valuation": ["report-page"],
+  "/reports/po-summary": ["report-page"],
+  "/reports/gr-summary": ["report-page"],
+  "/reports/vendor-performance": ["report-page"],
+  "/reports/journal-ledger": ["report-page"],
+  "/reports/trial-balance": ["report-page"],
+  "/reports/ap-aging": ["report-page"],
+  "/reports/pl-group": ["report-page"],
+
+  // ==== Asisten AI & Data (Admin) ====
+  "/ai/import": ["ai-import"],
+  "/ai/automations": ["ai-automations"],
+  "/ai/knowledge": ["ai-knowledge"],
+  "/ai/whatsapp": ["ai-whatsapp"],
+  "/ai/data-quality": ["ai-data-quality"],
+  "/ai/settings": ["ai-settings"],
 
   // ==== Top-level (cross-portal) ====
   "/my-approvals": ["my-approvals"],
   "/erp": ["ai-assistant"],   // Beranda = ruang kerja Asisten AI (audit 30 Nov F1)
   "/ai": ["ai-assistant"],
+  "/account/security": ["account-security"],
   "/finance/reports?tab=trial-balance": ["finance-trial-balance"],
   "/finance/reports?tab=balance-sheet": ["finance-balance-sheet"],
   "/finance/reports?tab=cashflow": ["finance-cashflow"],
@@ -236,11 +269,12 @@ const tourMetadata = {
   "outlet-loyalty-scan": { title: "Input Poin Loyalty", description: "Scan struk untuk akumulasi poin member" },
   "outlet-loyalty-redeem": { title: "Redeem Voucher", description: "Tukar poin / voucher member di kasir" },
   "outlet-urgent-purchase": { title: "Urgent Purchase", description: "Pembelian mendesak di luar siklus PR normal" },
-  "outlet-budget-tracker": { title: "Budget Saya", description: "Pantau sisa budget operasional & ajukan penambahan" },
+  "outlet-budget-tracker": { title: "Budget Toko", description: "Pantau sisa budget operasional toko & ajukan penambahan" },
   "outlet-stock-check": { title: "Stock Check", description: "Cek stok outlet real-time & mulai opname" },
   "outlet-stock-transfers": { title: "Stock Transfers", description: "Kirim & terima transfer stok antar outlet" },
   "outlet-usage-log": { title: "Usage Log", description: "Catat pemakaian & waste bahan baku outlet" },
   "outlet-loyalty-points": { title: "Input Poin Loyalty", description: "Tambah poin member dari kasir berdasarkan transaksi" },
+  "outlet-menu-recipe": { title: "Menu & Resep", description: "Master menu, resep (BOM), HPP per porsi & food cost" },
 
   // ==== Admin ====
   "admin-home": { title: "Admin Home", description: "Tour cepat halaman utama admin" },
@@ -287,6 +321,7 @@ const tourMetadata = {
   "procurement-po-comparison": { title: "PO Comparison", description: "Bandingkan beberapa PO berdampingan (Vendor Comparison › Per PO)" },
   "procurement-sourcing": { title: "Sourcing", description: "Harga acuan, penawaran supplier, dan analisis harga per item" },
   "procurement-vendor-catalog": { title: "Vendor Catalog", description: "Katalog item per vendor + riwayat harga" },
+  "procurement-sourcing-item": { title: "Sourcing — Detail Item", description: "Harga acuan, penawaran supplier & tren harga satu item" },
 
   // ==== Finance ====
   "finance-home": { title: "Finance Home", description: "Validasi sales, AP, approvals" },
@@ -312,9 +347,9 @@ const tourMetadata = {
   "finance-recurring-journals": { title: "Jurnal Berulang", description: "Template jurnal rutin yang diposting otomatis" },
   "finance-refunds": { title: "Nota & Refund", description: "Credit note, retur & debit note, refund penjualan" },
   "finance-cash-bank": { title: "Kas & Bank", description: "Rekening, voucher BKM/BKK/BBM/BBK, pemindahan dana, rekonsiliasi bank" },
-  "finance-reports-hub": { title: "Reports Hub", description: "Trial Balance, P&L, Balance Sheet, Cashflow & Pivot bertab" },
+  "finance-reports-hub": { title: "Laporan Keuangan", description: "Trial Balance, P&L, Balance Sheet, Cashflow & Pivot bertab" },
   "finance-tax-hub": { title: "Tax Center Hub", description: "Tax Center, e-Faktur, dan e-Bupot dalam satu tempat" },
-  "finance-budget-hub": { title: "Budget Hub", description: "Budget vs Actual, Management, dan Forecasting" },
+  "finance-budget-hub": { title: "Budget per COA", description: "Budget vs Actual, Management, dan Forecasting" },
   "finance-assets": { title: "Fixed Assets — Aset Tetap", description: "Kelola aset tetap, nilai buku, dan penyusutan" },
   "finance-cash-position": { title: "Cash Position", description: "Posisi kas real-time, runway, dan rencana kas" },
   "finance-vendor-scorecard": { title: "Vendor Scorecard", description: "Peringkat performa vendor dari sisi finance" },
@@ -325,6 +360,7 @@ const tourMetadata = {
   "finance-budget-vs-actual": { title: "Budget vs Actual", description: "Bandingkan anggaran vs realisasi per akun/periode" },
   "finance-efaktur": { title: "e-Faktur Export", description: "Generate file e-Faktur PPN untuk DJP" },
   "finance-ebupot": { title: "e-Bupot Export", description: "Generate bukti potong PPh (e-Bupot)" },
+  "finance-reconciliation": { title: "Rekonsiliasi", description: "Statement supplier, 3-way match, stok vs GL, kas kecil, transfer & EDC/QRIS" },
 
   // ==== Inventory ====
   "inventory-home": { title: "Inventory Home", description: "Overview stock & alerts" },
@@ -336,6 +372,8 @@ const tourMetadata = {
   "inventory-adjustment": { title: "Stock Adjustment", description: "Koreksi stok: damage, expired, loss" },
   "inventory-low-stock": { title: "Low Stock Alert", description: "Monitor item di bawah par level dan buat PR otomatis" },
   "inventory-valuation": { title: "Inventory Valuation", description: "Nilai stok per outlet pada tanggal tertentu" },
+  "inventory-usage": { title: "Pemakaian & Waste", description: "Pemakaian bahan menurut resep vs kenyataan, waste & saran transfer" },
+  "inventory-batches": { title: "Hampir Kedaluwarsa", description: "Batch yang mendekati/melewati kedaluwarsa (FEFO)" },
 
   // ==== Executive ====
   "executive-home": { title: "Sales Analytics", description: "KPI strip + drilldown + insights" },
@@ -347,7 +385,7 @@ const tourMetadata = {
   "executive-profit-walk": { title: "Profit Walk — Analisis Laba", description: "Waterfall chart kontribusi tiap komponen ke laba bersih" },
   "executive-period-compare": { title: "Period Compare — Perbandingan Periode", description: "Bandingkan KPI bisnis antar periode secara visual" },
   "executive-analytics-hub": { title: "Performance Analytics Hub", description: "Brand Mix, Profit Walk & Period Compare bertab" },
-  "executive-reservations": { title: "Reservations", description: "Pantau reservasi & deposit lintas outlet" },
+  "executive-reservations": { title: "Ringkasan Reservasi", description: "Pantau reservasi & deposit lintas outlet" },
   "executive-budget-approvals": { title: "Budget Approvals", description: "Setujui/tolak pengajuan budget outlet" },
   "executive-outlet-budgets": { title: "Budget Allocation", description: "Alokasikan budget operasional per outlet & periode" },
   "executive-budget-monitor": { title: "Budget Monitor", description: "Pantau realisasi vs budget outlet (heatmap & pace)" },
@@ -370,16 +408,30 @@ const tourMetadata = {
   "hr-job-listings": { title: "Job Listings", description: "Buat dan kelola lowongan kerja di website public" },
   "hr-service-charge": { title: "Service Charge Distribution", description: "Distribusi service charge dari penjualan ke karyawan" },
   "hr-incentive": { title: "Incentive Management", description: "Kelola bonus dan insentif kinerja karyawan" },
-  "hr-compensation": { title: "Compensation Hub", description: "7 modul remunerasi karyawan dalam satu workspace" },
+  "hr-compensation": { title: "Compensation Hub", description: "Payroll, insentif, kasbon & service charge karyawan" },
   "hr-voucher": { title: "HR Voucher", description: "Terbitkan & kelola voucher karyawan" },
   "hr-foc": { title: "FOC — Free of Charge", description: "Catat & kontrol transaksi gratis (FOC)" },
   "hr-lb-fund": { title: "LB Fund Ledger", description: "Buku besar dana bersama karyawan" },
+  "hr-employees": { title: "Karyawan", description: "Data karyawan, jabatan, toko & gaji pokok" },
+
+  // ==== Laporan ====
+  "reports-catalog": { title: "Report Center", description: "Satu tempat semua laporan: ekspor Excel & laporan keuangan di layar" },
+  "report-page": { title: "Ekspor Laporan Excel", description: "Atur filter, ekspor Excel, buka data di layar" },
+
+  // ==== Asisten AI & Data ====
+  "ai-import": { title: "Impor Cerdas", description: "Unggah file mentah — AI memetakan & mengecek sebelum disimpan" },
+  "ai-automations": { title: "Monitor & Otomasi", description: "Laporan terjadwal & pemantauan kondisi oleh Asisten AI" },
+  "ai-knowledge": { title: "Memori & Pengetahuan", description: "Memori, dokumen SOP/kontrak, catatan riset & privasi" },
+  "ai-whatsapp": { title: "WhatsApp", description: "Asisten AI dari HP: tanya, kirim file, setujui dengan PIN" },
+  "ai-data-quality": { title: "Kualitas Data", description: "Data master ganda & belum lengkap (AI Data Steward)" },
+  "ai-settings": { title: "Pemakaian & Pengaturan AI", description: "Tombol darurat, anggaran, kebijakan, suara & kesehatan AI" },
 
   // ==== General ====
   "general-navigation": { title: "Navigasi Umum", description: "Cara mengelola sistem ERP secara umum" },
   "approval-center": { title: "Pusat Persetujuan", description: "Inbox persetujuan terpusat + delegasi untuk semua dokumen" },
   "my-approvals": { title: "My Approvals", description: "Inbox persetujuan personal — approve/reject cepat" },
   "ai-assistant": { title: "Asisten AI", description: "Tanya (ketik/suara), analisis, lampiran, dan aksi yang Anda setujui" },
+  "account-security": { title: "Keamanan Akun", description: "Verifikasi 2 langkah (2FA), kode pemulihan & password" },
 };
 
 // =====================================================
