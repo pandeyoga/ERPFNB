@@ -12,9 +12,7 @@ import {
   Receipt, Building2, Layers, Activity, Pause, Play, FileText,
   GitCompareArrows, X,
 } from "lucide-react";
-import html2canvas from "html2canvas";
 import { InlineHelp } from "@/components/shared/InlineHelp";
-import jsPDF from "jspdf";
 import { toast } from "sonner";
 import {
   useBrands,
@@ -150,6 +148,8 @@ export default function ExecutiveHome() {
       // `--background` is a raw HSL token ("240 20% 98%"), not a CSS colour — html2canvas threw
       // "Error parsing CSS component value" and the export silently produced nothing.
       const bg = getComputedStyle(document.body).backgroundColor || "#ffffff";
+      // html2canvas + jspdf (±170 KB gzip) baru diunduh saat ekspor, bukan saat dashboard dibuka
+      const [{ default: html2canvas }, { default: jsPDF }] = await Promise.all([import("html2canvas"), import("jspdf")]);
       const canvas = await html2canvas(node, { backgroundColor: bg, scale: 2, useCORS: true, windowWidth: node.scrollWidth });
       const imgData = canvas.toDataURL("image/png");
       const pdf = new jsPDF("p", "mm", "a4");
