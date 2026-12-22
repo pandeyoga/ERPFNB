@@ -32,6 +32,14 @@
    ]
   },
   {
+   "label": "Keamanan Akun — verifikasi 2 langkah (2FA), kode pemulihan, ubah password (menu pengguna)",
+   "path": "/account/security",
+   "perms": [],
+   "portal": "Kerja Saya",
+   "section": "Kerja Saya",
+   "tours": []
+  },
+  {
    "label": "Overview",
    "path": "/admin",
    "perms": [],

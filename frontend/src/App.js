@@ -31,6 +31,9 @@ import NoAccess from "@/pages/NoAccess";
 import NotFound from "@/pages/NotFound";
 import MyApprovals from "@/pages/MyApprovals";
 import MyRequests from "@/pages/MyRequests";
+import AccountSecurity from "@/pages/AccountSecurity";
+import MfaEnrollRequired from "@/pages/MfaEnrollRequired";
+import { MFA_ENROLL_PATH } from "@/lib/api";
 import { REPORT_CENTER_PERMS } from "@/lib/portals";
 import { ConfirmDialogHost } from "@/components/shared/confirmDialog";
 import { UnsavedChangesGuard } from "@/components/shared/UnsavedChanges";
@@ -99,11 +102,13 @@ function FullPageLoader() {
   );
 }
 
-// ERP auth guard
+// ERP auth guard — sesi yang wajib enrol 2FA (MFA_REQUIRED_ROLES) hanya boleh ke layar aktivasi (server menolak
+// route lain dengan MFA_ENROLL_REQUIRED), jadi AppShell tidak dimuat sama sekali.
 function RequireAuth({ children }) {
   const { user, loading } = useAuth();
   if (loading) return <FullPageLoader />;
   if (!user) return <Navigate to="/login" replace />;
+  if (user.mfa_enroll_required) return <Navigate to={MFA_ENROLL_PATH} replace />;
   return children;
 }
 
@@ -181,6 +186,8 @@ export default function App() {
                       ERP AUTH ROUTE
                   ================================================ */}
                   <Route path="/login" element={<Login />} />
+                  {/* Aktivasi 2FA wajib — di luar AppShell (sesi dibatasi ke /api/auth/* sampai enrol) */}
+                  <Route path={MFA_ENROLL_PATH} element={<MfaEnrollRequired />} />
                   <Route path="/no-access" element={<NoAccess />} />
 
                   {/* ================================================
@@ -255,6 +262,8 @@ export default function App() {
                     <Route path="/my-approvals" element={<MyApprovals />} />
                     {/* Pengajuan Saya: cuti, kasbon, reimburse, lembur, slip gaji (audit 30 Nov F2). */}
                     <Route path="/me" element={<MyRequests />} />
+                    {/* Keamanan Akun: 2FA TOTP & password (menu pengguna) — semua staf, tanpa izin khusus */}
+                    <Route path="/account/security" element={<AccountSecurity />} />
                     <Route path="/approvals" element={<Navigate to="/my-approvals" replace />} />
                     <Route path="/hr/approvals" element={<Navigate to="/my-approvals" replace />} />
                     <Route path="/finance/approvals" element={<Navigate to="/my-approvals" replace />} />

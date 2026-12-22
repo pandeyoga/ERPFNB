@@ -8,6 +8,12 @@ Audit data 2026-12-12 (P1-8):
   token). Logout mencabut sesinya (token akses lama 401), ganti/reset sandi & penonaktifan menaikkan `token_version`
   (semua sesi lama 401), pemakaian ulang refresh token yang sudah dirotasi mencabut seluruh keluarganya.
 - S-19 / R3-13: login gagal & pemakaian ulang refresh token tercatat di audit_log.
+
+2FA TOTP (`services/mfa_service.py`): sandi benar + 2FA aktif → `login` tidak membuat sesi, mengembalikan
+`{mfa_required, mfa_token}`; sesi baru dibuat `verify_mfa_login` setelah kode 6 digit / kode pemulihan lolos. Hitungan
+gagal login TIDAK direset sebelum faktor kedua lolos; kode salah ikut menambah hitungan (lockout yang sama).
+Pengguna yang wajib 2FA (MFA_REQUIRED_ROLES) tetapi belum enrol mendapat token akses berklaim `mfa_enroll`
+(`issue_session`) — hanya /api/auth/* yang dilayani sampai enrol.
 """
 import hashlib
 import re
@@ -21,8 +27,10 @@ from core.db import get_db, serialize
 from core.exceptions import (
     NotFoundError,
     UnauthorizedError,
+    ValidationError,
 )
 from core.security import (
+    MFA_ENROLL_CLAIM,
     REVOKED_SIDS_KEEP,
     USER_PRIVATE_FIELDS,
     create_access_token,
@@ -38,6 +46,7 @@ from core.security import (
     dummy_password_hash,
 )
 from core.validators import validate_password_strength
+from services import mfa_service
 
 LOCK_THRESHOLD = 5          # gagal berturut-turut sebelum akun dikunci
 LOCK_MINUTES = 15
@@ -110,6 +119,21 @@ def _lock_active(user: dict) -> tuple[bool, bool]:
         return False, False
 
 
+def lock_state(user: dict) -> tuple[bool, bool]:
+    """(terkunci_sekarang, kunci_lama_sudah_lewat) — dipakai juga verifikasi 2FA (`mfa_service`)."""
+    return _lock_active(user)
+
+
+def account_locked_error() -> UnauthorizedError:
+    """Akun terkunci setelah sandi/kode terbukti diketahui (langkah 2FA, konfirmasi pemilik) — boleh disebutkan."""
+    return UnauthorizedError(f"Terlalu banyak percobaan gagal — login dikunci {LOCK_MINUTES} menit. Coba lagi nanti.",
+                             code="ACCOUNT_LOCKED")
+
+
+async def register_failed_attempt(user: dict, lock_expired: bool) -> int:
+    return await _register_failed_attempt(user, lock_expired)
+
+
 async def _register_failed_attempt(user: dict, lock_expired: bool) -> int:
     """S-13: tambah hitungan gagal secara atomik; kunci akun bila mencapai ambang. Return hitungan baru."""
     db = get_db()
@@ -144,10 +168,15 @@ async def _audit_login_failed(email: str, user: dict | None, reason: str, ip: st
 
 
 async def _issue_session(user: dict, *, family: str | None = None, parent_jti: str | None = None) -> tuple[dict, str]:
-    """Token akses + refresh baru untuk satu sesi (keluarga refresh token = `sid`). Return (token, jti refresh)."""
+    """Token akses + refresh baru untuk satu sesi (keluarga refresh token = `sid`). Return (token, jti refresh).
+
+    Kebijakan 2FA dievaluasi tiap token akses dibuat (login, refresh, ganti sandi): wajib tetapi belum enrol → klaim
+    `mfa_enroll` (sesi dibatasi ke /api/auth/*); `mfa_enroll_required` ikut di hasil untuk klien."""
     sid = family or str(uuid.uuid4())
     claims = session_claims(user, sid)
-    access = create_access_token(user["id"], {"email": user["email"], "name": user.get("full_name"), **claims})
+    enroll = await mfa_service.enroll_required(user)
+    extra = {MFA_ENROLL_CLAIM: True} if enroll else {}
+    access = create_access_token(user["id"], {"email": user["email"], "name": user.get("full_name"), **claims, **extra})
     refresh, jti, exp = create_refresh_token(user["id"], claims)
     await get_db().refresh_tokens.insert_one({
         "id": str(uuid.uuid4()), "jti": jti, "family": sid, "parent_jti": parent_jti, "user_id": user["id"],
@@ -155,7 +184,13 @@ async def _issue_session(user: dict, *, family: str | None = None, parent_jti: s
         "created_at": _now().isoformat(),
         "revoked_at": None,
     })
-    return {"access_token": access, "refresh_token": refresh, "token_type": "bearer"}, jti
+    return {"access_token": access, "refresh_token": refresh, "token_type": "bearer", "mfa_enroll_required": enroll}, jti
+
+
+async def issue_session(user: dict) -> dict:
+    """Sesi baru (keluarga refresh token baru) — dipakai `mfa_service` setelah enrol/nonaktif 2FA."""
+    session, _jti = await _issue_session(user)
+    return session
 
 
 # S-27 / R3-16 (CWE-204): SATU jawaban untuk semua penolakan login — email tak dikenal, sandi salah, akun terkunci,
@@ -192,6 +227,17 @@ async def login(email: str, password: str, *, ip: str | None = None) -> dict:
         await _audit_login_failed(email_lc, user, "disabled", ip)
         raise _invalid_login()
 
+    if user.get("mfa_enabled"):
+        # 2FA: sandi benar, faktor kedua belum — tanpa sesi/cookie dan TANPA reset hitungan gagal (penebak kode yang
+        # tahu sandi tidak boleh "mengisi ulang" jatah percobaan dengan login ulang). Lanjut: POST /auth/mfa/verify.
+        challenge = await mfa_service.start_challenge(user)
+        return {"mfa_required": True, **challenge, "methods": ["totp", "recovery_code"]}
+    return await _complete_login(user, email_lc, ip, method="password")
+
+
+async def _complete_login(user: dict, email_lc: str, ip: str | None, *, method: str) -> dict:
+    """Langkah akhir login (sandi saja, atau sandi + 2FA): reset hitungan gagal bersyarat, sesi baru, audit."""
+    db = get_db()
     # Reset hitungan gagal — bersyarat: bila percobaan paralel lain sudah mengunci akun selama bcrypt berjalan,
     # sandi benar pun ditolak (S-13: penebakan paralel tidak boleh lolos lewat percobaan yang kebetulan benar).
     now_iso = _now().isoformat()
@@ -204,9 +250,58 @@ async def login(email: str, password: str, *, ip: str | None = None) -> dict:
         raise _invalid_login()
 
     session, _jti = await _issue_session(user)
+    after = {"ip": ip} if ip else {}
+    if method != "password":
+        after["mfa"] = method
     await audit_log(user_id=user["id"], entity_type="auth", entity_id=user["id"], action="login",
-                    after={"ip": ip} if ip else None)
-    return {**session, "user": await _user_to_safe_dict(user)}
+                    after=after or None)
+    safe = await _user_to_safe_dict(user)
+    safe["mfa_enroll_required"] = bool(session.get("mfa_enroll_required"))
+    return {**session, "user": safe}
+
+
+MFA_INVALID_MESSAGE = (f"Kode salah atau sudah dipakai. Setelah {LOCK_THRESHOLD} kali gagal berturut-turut, "
+                       f"login dikunci {LOCK_MINUTES} menit.")
+
+
+async def verify_mfa_login(mfa_token: str, *, code: str | None = None, recovery_code: str | None = None,
+                           ip: str | None = None) -> dict:
+    """Langkah 2 login: token sementara (sekali pakai, ±5 mnt) + kode TOTP / kode pemulihan → sesi seperti login biasa.
+
+    Kode salah / dipakai ulang → percobaan gagal (lockout login yang sama) + audit `mfa_verify_failed`; kode pemulihan
+    yang dipakai → audit `mfa_recovery_used` (sisa kode)."""
+    if not (code or recovery_code):
+        raise ValidationError("Isi kode 6 digit dari aplikasi autentikator atau kode pemulihan", field="code")
+    payload = mfa_service.decode_challenge(mfa_token)
+    db = get_db()
+    user = await db.users.find_one({"id": payload["sub"], "deleted_at": None})
+    if not is_active_user(user) or token_revoked(payload, user) or not user.get("mfa_enabled") \
+            or payload["jti"] not in (user.get("mfa_challenges") or []):
+        raise mfa_service.invalid_challenge()
+    email_lc = str(user.get("email") or "").lower()
+    locked, lock_expired = _lock_active(user)
+    if locked:
+        await _audit_login_failed(email_lc, user, "locked_mfa", ip)
+        raise account_locked_error()
+    method, reason = await mfa_service.consume_login_factor(user, payload["jti"], code=code,
+                                                            recovery_code=recovery_code)
+    if not method:
+        if reason == "token":
+            raise mfa_service.invalid_challenge()
+        await _register_failed_attempt(user, lock_expired)
+        try:
+            await audit_log(user_id=user["id"], entity_type="auth", entity_id=user["id"], action="mfa_verify_failed",
+                            after={"reason": reason, "ip": ip})
+        except Exception:  # noqa: BLE001 — audit tidak boleh menggagalkan respons 401
+            pass
+        raise UnauthorizedError(MFA_INVALID_MESSAGE, code="MFA_INVALID_CODE")
+    if method == "recovery_code":
+        await audit_log(user_id=user["id"], entity_type="auth", entity_id=user["id"], action="mfa_recovery_used",
+                        after={"context": "login", "remaining": await mfa_service.recovery_left(user["id"]), "ip": ip})
+    try:
+        return await _complete_login(user, email_lc, ip, method=method)
+    except UnauthorizedError:
+        raise account_locked_error()
 
 
 async def refresh_session(refresh_token: str, *, race_grace: bool = False) -> dict:

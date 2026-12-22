@@ -115,8 +115,12 @@ def create_refresh_token(user_id: str, claims: dict | None = None) -> tuple[str,
 # pengguna tiap request, jadi tanpa query tambahan). `users.revoked_sids`: sesi (keluarga refresh token = `sid`) yang
 # di-logout — token akses sesi itu ditolak walau belum kedaluwarsa; daftar dipangkas ke N terbaru (token akses pendek).
 REVOKED_SIDS_KEEP = 50
-# Field internal dokumen pengguna yang tidak pernah dikirim ke klien.
-USER_PRIVATE_FIELDS = ("password_hash", "token_version", "revoked_sids", "failed_login_count", "locked_until")
+# Field internal dokumen pengguna yang tidak pernah dikirim ke klien (termasuk rahasia & status 2FA TOTP —
+# `services/mfa_service.py`; yang publik hanya `mfa_enabled` / `mfa_enabled_at`).
+MFA_PRIVATE_FIELDS = ("mfa_secret", "mfa_pending_secret", "mfa_pending_at", "mfa_recovery_hashes", "mfa_last_step",
+                      "mfa_challenges")
+USER_PRIVATE_FIELDS = ("password_hash", "token_version", "revoked_sids", "failed_login_count", "locked_until",
+                       *MFA_PRIVATE_FIELDS)
 USER_SAFE_PROJECTION = {f: 0 for f in USER_PRIVATE_FIELDS}
 
 
@@ -159,6 +163,12 @@ def decode_token(token: str) -> dict:
 ACCESS_COOKIE = "aurora_at"
 REFRESH_COOKIE = "aurora_rt"
 _UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
+# 2FA wajib (setting MFA_REQUIRED_ROLES, `services/mfa_service.enroll_required`): sesi pengguna yang wajib 2FA tetapi
+# belum enrol membawa klaim ini di token akses — hanya /api/auth/* (me, logout, refresh, ganti sandi, mfa/*) yang
+# dilayani; route lain 403 MFA_ENROLL_REQUIRED sampai enrol (sesi baru tanpa klaim). Token internal agen AI/bot tidak
+# membawa klaim (tidak login lewat sandi).
+MFA_ENROLL_CLAIM = "mfa_enroll"
+MFA_ENROLL_ALLOWED_PREFIX = "/api/auth/"
 
 
 def _same_origin(request: Request) -> bool:
@@ -194,9 +204,14 @@ async def current_user(request: Request, authorization: str | None = Header(defa
         raise UnauthorizedError("User disabled")
     if token_revoked(payload, user):   # S-15: logout / ganti-reset sandi / nonaktif mencabut token akses lama
         raise UnauthorizedError("Sesi sudah berakhir — silakan login ulang", code="TOKEN_REVOKED")
+    mfa_enroll = bool(payload.get(MFA_ENROLL_CLAIM))
+    if mfa_enroll and not request.url.path.startswith(MFA_ENROLL_ALLOWED_PREFIX):
+        raise ForbiddenError("Aktifkan verifikasi 2 langkah (2FA) dulu — wajib untuk peran Anda",
+                             code="MFA_ENROLL_REQUIRED")
     try:
         request.state.session_id = payload.get("sid")
         request.state.user_id = user_id   # log akses & audit unduhan (core/middleware.py)
+        request.state.mfa_enroll = mfa_enroll
     except Exception:  # noqa: BLE001
         pass
     # CTL-01: routers read user["permissions"] — resolve once per request

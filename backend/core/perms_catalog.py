@@ -151,6 +151,7 @@ PERMISSIONS_CATALOG: list[dict] = [
     {"code": "admin.user.update", "category": "Admin", "label": "Update users"},
     {"code": "admin.user.disable", "category": "Admin", "label": "Disable users"},
     {"code": "admin.user.reset_password", "category": "Admin", "label": "Reset password"},
+    {"code": "admin.user.mfa_reset", "category": "Admin", "label": "Reset 2FA user lain"},
     {"code": "admin.user.impersonate", "category": "Admin", "label": "Impersonate user"},
     {"code": "admin.role.manage", "category": "Admin", "label": "Manage roles"},
     {"code": "admin.master_data.manage", "category": "Admin", "label": "Manage master data"},

@@ -35,6 +35,7 @@ def _default_key_file() -> Path:
     return _LEGACY_KEY_FILE if _LEGACY_KEY_FILE.exists() else _REPO_KEY_FILE
 
 _fernet: Optional[Fernet] = None
+_key_bytes: Optional[bytes] = None
 
 
 class SecretsKeyError(RuntimeError):
@@ -118,10 +119,26 @@ async def check_key_on_startup() -> None:
 
 
 def _get_fernet() -> Fernet:
-    global _fernet
+    global _fernet, _key_bytes
     if _fernet is None:
-        _fernet = Fernet(_resolve_key_bytes())
+        _key_bytes = _resolve_key_bytes()
+        _fernet = Fernet(_key_bytes)
     return _fernet
+
+
+def derive_key(context: str) -> bytes:
+    """Kunci turunan 32 byte (HMAC-SHA256 atas kunci enkripsi rahasia) untuk satu keperluan bernama `context`.
+
+    Dipakai untuk hash berkunci (mis. kode pemulihan 2FA, `services/mfa_service.py`): bocornya DB saja tidak cukup untuk
+    menebak kode secara offline. Kunci sumber sama dengan enkripsi rahasia — hilang/rotasi kunci = rahasia terenkripsi
+    DAN hash turunan tidak terbaca lagi (prosedur sama: pulihkan `SECRETS_ENCRYPTION_KEY` / `.app_secret`)."""
+    import hashlib
+    import hmac
+    global _key_bytes
+    _get_fernet()
+    if _key_bytes is None:   # Fernet dipasang dari luar (tes) tanpa melewati _get_fernet
+        _key_bytes = _resolve_key_bytes()
+    return hmac.new(_key_bytes, f"aurora-derive-v1:{context}".encode("utf-8"), hashlib.sha256).digest()
 
 
 def is_ciphertext(value: str | None) -> bool:
@@ -169,5 +186,6 @@ def rotate_key(new_key: bytes) -> None:
     undecryptable after rotation. Use `MultiFernet` if you need rotation
     without re-encrypting all rows.
     """
-    global _fernet
+    global _fernet, _key_bytes
     _fernet = Fernet(new_key)
+    _key_bytes = new_key

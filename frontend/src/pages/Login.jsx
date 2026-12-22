@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
-import api, { unwrap } from "@/lib/api";
+import api, { unwrap, MFA_ENROLL_PATH } from "@/lib/api";
 import { Navigate, useNavigate, Link } from "react-router-dom";
-import { Eye, EyeOff, Loader2 } from "lucide-react";
+import { ArrowLeft, Eye, EyeOff, Loader2, ShieldCheck } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import OtpCodeInput, { OTP_LENGTH } from "@/components/account/OtpCodeInput";
 
 // Palet hangat brand FnB Group (sama dengan situs publik). Tipografi tetap Inter —
 // font display situs publik (Cormorant/Azeret) tidak dimuat di app ERP.
@@ -14,13 +15,21 @@ const INK = "#2A231D";               // cokelat gelap lembut (dulu #1C1510 hampi
 const PAPER = "#F8F5EF";
 const inkA = (a) => `rgba(42,35,29,${a})`;
 
+/** Tujuan setelah login: sesi yang wajib enrol 2FA (MFA_REQUIRED_ROLES) hanya boleh ke layar aktivasi. */
+const afterLoginPath = (u) => (u?.mfa_enroll_required ? MFA_ENROLL_PATH : "/erp");
+
 export default function Login() {
-  const { user, login, loading } = useAuth();
+  const { user, login, verifyMfa, loading } = useAuth();
   const navigate = useNavigate();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [show, setShow] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  // Langkah 2 (2FA): token sementara dari /auth/login + kode 6 digit atau kode pemulihan
+  const [mfa, setMfa] = useState(null);
+  const [mfaCode, setMfaCode] = useState("");
+  const [useRecovery, setUseRecovery] = useState(false);
+  const [recoveryCode, setRecoveryCode] = useState("");
   // Panel akun demo hanya bila akun demo bawaan masih berpassword publik (data demo) — tidak di server produksi
   const [showDemo, setShowDemo] = useState(false);
   useEffect(() => {
@@ -30,8 +39,13 @@ export default function Login() {
   }, []);
 
   if (!loading && user) {
-    return <Navigate to="/erp" replace />;
+    return <Navigate to={afterLoginPath(user)} replace />;
   }
+
+  const welcome = (u) => {
+    toast.success(`Selamat datang, ${u.full_name}`);
+    navigate(afterLoginPath(u), { replace: true });
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -40,11 +54,42 @@ export default function Login() {
     const result = await login(email, password);
     setSubmitting(false);
     if (result.ok) {
-      toast.success(`Selamat datang, ${result.user.full_name}`);
-      navigate("/erp", { replace: true });
+      welcome(result.user);
+    } else if (result.mfa) {
+      setMfa(result.mfa);
+      setMfaCode("");
+      setRecoveryCode("");
+      setUseRecovery(false);
     } else {
       toast.error(result.error || "Login gagal");
     }
+  };
+
+  const backToPassword = () => {
+    setMfa(null);
+    setMfaCode("");
+    setRecoveryCode("");
+    setPassword("");
+  };
+
+  const handleVerify = async (e, codeOverride) => {
+    e?.preventDefault?.();
+    if (!mfa || submitting) return;
+    const code = codeOverride ?? mfaCode;
+    if (useRecovery ? !recoveryCode.trim() : code.length !== OTP_LENGTH) {
+      toast.error(useRecovery ? "Masukkan kode pemulihan" : "Masukkan 6 digit kode dari aplikasi autentikator");
+      return;
+    }
+    setSubmitting(true);
+    const result = await verifyMfa(mfa.token, useRecovery ? { recoveryCode: recoveryCode.trim() } : { code });
+    setSubmitting(false);
+    if (result.ok) {
+      welcome(result.user);
+      return;
+    }
+    toast.error(result.error || "Verifikasi gagal");
+    if (result.code === "MFA_TOKEN_EXPIRED" || result.code === "MFA_TOKEN_INVALID") backToPassword();
+    else setMfaCode("");
   };
 
   const fillDemo = (which) => {
@@ -84,13 +129,95 @@ export default function Login() {
             FnB Group ERP — Staff Portal
           </p>
           <h1 className="text-xl md:text-2xl font-semibold leading-tight" style={{ color: INK }}>
-            Masuk
+            {mfa ? "Verifikasi 2 langkah" : "Masuk"}
           </h1>
           <p className="text-xs md:text-sm mt-0.5" style={{ color: inkA(0.55) }}>
-            Akses khusus karyawan FnB Group
+            {mfa
+              ? (useRecovery
+                ? "Masukkan salah satu kode pemulihan yang Anda simpan saat mengaktifkan 2FA."
+                : "Buka aplikasi autentikator di HP Anda, lalu masukkan kode 6 digit yang tampil.")
+              : "Akses khusus karyawan FnB Group"}
           </p>
         </div>
 
+        {mfa ? (
+          <form onSubmit={handleVerify} className="space-y-3" data-testid="login-mfa-step">
+            {useRecovery ? (
+              <div className="space-y-1">
+                <Label htmlFor="login-mfa-recovery" className="text-xs md:text-sm font-medium" style={{ color: inkA(0.7) }}>
+                  Kode pemulihan *
+                </Label>
+                <Input
+                  id="login-mfa-recovery"
+                  value={recoveryCode}
+                  onChange={(e) => setRecoveryCode(e.target.value.toUpperCase())}
+                  placeholder="XXXXX-XXXXX"
+                  autoComplete="off"
+                  autoCapitalize="characters"
+                  spellCheck={false}
+                  className="font-mono tracking-wider"
+                  style={{ background: PAPER, borderColor: inkA(0.15), color: INK }}
+                  data-testid="login-mfa-recovery-input"
+                  autoFocus
+                />
+                <p className="text-xs" style={{ color: inkA(0.55) }}>Setiap kode pemulihan hanya bisa dipakai sekali.</p>
+              </div>
+            ) : (
+              <div className="space-y-1">
+                <Label htmlFor="login-mfa-code" className="text-xs md:text-sm font-medium" style={{ color: inkA(0.7) }}>
+                  Kode 6 digit *
+                </Label>
+                <OtpCodeInput
+                  id="login-mfa-code"
+                  value={mfaCode}
+                  onChange={setMfaCode}
+                  onComplete={(v) => handleVerify(null, v)}
+                  disabled={submitting}
+                  autoFocus
+                  testId="login-mfa-code"
+                />
+              </div>
+            )}
+
+            <Button
+              type="submit"
+              disabled={submitting}
+              className="w-full font-semibold hover:opacity-90"
+              style={{ background: INK, color: PAPER }}
+              data-testid="login-mfa-submit"
+            >
+              {submitting ? <Loader2 className="animate-spin" /> : <ShieldCheck />}
+              {submitting ? "Memverifikasi…" : "Verifikasi"}
+            </Button>
+            <div className="flex items-center justify-between gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={backToPassword}
+                className="hover:bg-black/5"
+                style={{ color: inkA(0.65) }}
+                data-testid="login-mfa-back"
+              >
+                <ArrowLeft /> Kembali
+              </Button>
+              <Button
+                type="button"
+                variant="link"
+                size="sm"
+                onClick={() => { setUseRecovery((v) => !v); setMfaCode(""); setRecoveryCode(""); }}
+                style={{ color: INK }}
+                aria-pressed={useRecovery}
+                data-testid="login-mfa-recovery-toggle"
+              >
+                {useRecovery ? "Pakai kode aplikasi" : "Pakai kode pemulihan"}
+              </Button>
+            </div>
+            <p className="text-xs" style={{ color: inkA(0.5) }}>
+              HP hilang dan kode pemulihan habis? Hubungi admin untuk reset 2FA.
+            </p>
+          </form>
+        ) : (
         <form onSubmit={handleSubmit} className="space-y-3">
           <div className="space-y-1">
             <Label htmlFor="login-email" className="text-xs md:text-sm font-medium" style={{ color: inkA(0.7) }}>Email *</Label>
@@ -149,9 +276,10 @@ export default function Login() {
             {submitting ? "Memproses…" : "Masuk"}
           </Button>
         </form>
+        )}
 
         {/* Demo accounts — hanya bila data demo (lihat showDemo) */}
-        {showDemo && (
+        {showDemo && !mfa && (
           <div className="mt-4 pt-4" style={{ borderTop: `1px solid ${inkA(0.07)}` }}>
             <p className="text-[11px] font-medium uppercase tracking-[0.08em] mb-2" style={{ color: inkA(0.45) }}>
               Akun demo — password: Demo@2026

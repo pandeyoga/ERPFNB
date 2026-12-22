@@ -70,6 +70,8 @@ export default function ProfileDialog({ open, onOpenChange }) {
             value={scopeValue}
           />
           <Row icon={ShieldCheck} label="Hak Akses" value={isFullAccess ? "Semua (superadmin)" : `${perms.length} hak akses`} />
+          <Row icon={ShieldCheck} label="Verifikasi 2 Langkah (2FA)"
+               value={user.mfa_enabled ? "Aktif" : "Nonaktif — aktifkan di Keamanan Akun"} />
           {user.last_login_at && (
             <Row icon={Building2} label="Login Terakhir" value={formatDateID(user.last_login_at)} />
           )}

@@ -18,6 +18,7 @@ SENSITIVE_KEYS = frozenset({
     "password", "passwd", "pwd", "new_password", "old_password", "current_password", "password_confirm",
     "password_hash", "hashed_password",
     "pin", "pin_hash", "pin_code", "otp", "otp_code", "otp_hash", "code_hash", "mfa_secret", "totp_secret",
+    "mfa_pending_secret", "mfa_recovery_hashes", "recovery_code", "recovery_codes",
     "token", "token_hash", "access_token", "refresh_token", "id_token", "session_token", "bot_token",
     "secret", "client_secret", "webhook_secret", "secret_key", "api_key", "apikey", "access_key", "private_key",
     "encryption_key", "authorization", "cookie", "set_cookie",
