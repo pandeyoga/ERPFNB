@@ -38,10 +38,16 @@ _RUL = ("postcss 7 hanya dipakai resolve-url-loader 4, yang di CRA 5 hanya aktif
 _WDS = ("webpack-dev-server 4 / webpack-dev-middleware 5 hanya untuk `yarn start` di mesin pengembang (lokal); build "
         "produksi & image Docker tidak memakainya. Perbaikan butuh webpack-dev-server 5 yang tidak didukung CRA 5")
 
+_DOMUTILS = ("domutils 2 hanya dipakai alat build react-scripts 5 — css-select di svgo (@svgr, `svgo: false`), "
+             "cssnano/postcss-svgo (minifikasi CSS milik repo) dan pretty-error (tampilan galat build); semuanya "
+             "memproses berkas repo saat build, tidak masuk bundel produksi. Advisori = DoS CPU pada dokumen "
+             "bersarang dari penyerang. Versi aman (domutils 4) tidak cocok dengan css-select 2/4")
+
 YARN_EXCEPTIONS: dict[str, dict] = {
     "GHSA-rp65-9cf3-cjxr": {"module": "nth-check", "path": "react-scripts>@svgr/webpack>", "reason": _SVGO},
     "GHSA-2p49-hgcm-8545": {"module": "svgo", "path": "react-scripts>@svgr/webpack>", "reason": _SVGO},
     "GHSA-w27v-7q3p-w38r": {"module": "svgo", "path": "react-scripts>@svgr/webpack>", "reason": _SVGO},
+    "GHSA-42h4-gpjh-8xhf": {"module": "domutils", "path": "react-scripts>", "reason": _DOMUTILS},
     "GHSA-6g55-p6wh-862q": {"module": "postcss", "path": "react-scripts>resolve-url-loader>", "reason": _RUL},
     "GHSA-r28c-9q8g-f849": {"module": "postcss", "path": "react-scripts>resolve-url-loader>", "reason": _RUL},
     "GHSA-g84c-rxfj-3j2c": {"module": "webpack-dev-middleware", "path": "react-scripts>webpack-dev-server>",
