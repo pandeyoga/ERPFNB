@@ -56,7 +56,7 @@ async def list_media(
     tag: Optional[str] = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.read")),
 ):
     """List media library items."""
     items, total = await cms_media.list_media(search, tag, page, page_size)
@@ -66,7 +66,7 @@ async def list_media(
 @router.post("/media")
 async def upload_media(
     file: UploadFile = File(...),
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.write")),
 ):
     """Upload image to media library with WebP variant generation. Tipe dari isi berkas (S-05 / R3-03)."""
     from core.file_safety import validate_public_file
@@ -102,7 +102,7 @@ async def upload_media(
 @router.post("/media/bulk")
 async def upload_media_bulk(
     files: List[UploadFile] = File(...),
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.write")),
 ):
     """Bulk upload multiple images to media library."""
     from core.file_safety import validate_public_file
@@ -131,7 +131,7 @@ async def upload_media_bulk(
 async def update_media_metadata(
     media_id: str,
     payload: CmsMediaUpdateIn,
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.write")),
 ):
     """Update media metadata (judul/alt/tag saja; G9: body model ketat)."""
     await cms_media.update_metadata(media_id, payload.model_dump(exclude_unset=True))
@@ -141,7 +141,7 @@ async def update_media_metadata(
 @router.delete("/media/{media_id}")
 async def delete_media(
     media_id: str,
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.write")),
 ):
     """Soft delete media library item."""
     await cms_media.delete_media(media_id)

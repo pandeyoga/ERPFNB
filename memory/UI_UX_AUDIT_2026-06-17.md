@@ -29,7 +29,7 @@ Target hasil refactor: sidebar tiap portal ≤ ~12 item (tanpa perlu collapse), 
 | Analisis visual | Inspeksi tiap tangkapan: density, sizing, konsistensi, IA, interaksi, rasio info/ruang. |
 | Grounding kode | Verifikasi nilai aktual di `Sidebar.jsx`, `KpiCard.jsx`, `KpiSnapshotStrip.jsx`, `PageHeader.jsx`, `PortalSubNav.jsx`, `StatusPill.jsx`, `AppShell.jsx`, `index.css`. |
 
-**Kredensial uji:** `admin@torado.id` / `Torado@2026` (Super Admin, akses `*` ke semua portal).
+**Kredensial uji:** akun Super Admin seed (lihat .env / pengaturan seed; akses `*` ke semua portal).
 
 ---
 

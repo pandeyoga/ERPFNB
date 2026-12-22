@@ -4,12 +4,14 @@ SEC-02, CTL-07/08/09, A8 inventory transfer, RBAC sync, uploads).
 Uses public REACT_APP_BACKEND_URL. Reuses tokens across tests (30/min login rate limit).
 """
 import io
-import os
 import uuid
 import pytest
 import requests
+from tests.live_env import base_url as live_base_url
 
-BASE = os.environ["REACT_APP_BACKEND_URL"].rstrip("/")
+pytestmark = pytest.mark.live  # butuh stack hidup + data demo (tests/LIVE_TESTS.md)
+
+BASE = live_base_url()
 PWD = "Demo@2026"
 
 _TOKENS: dict = {}

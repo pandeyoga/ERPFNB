@@ -123,7 +123,7 @@ const myApprovalsTour = {
 // ============================================================
 const aiAssistantTour = {
   name: "Asisten AI",
-  description: "Tanya, analisis, baca foto/PDF/Excel, dan minta AI menyiapkan aksi yang Anda setujui.",
+  description: "Tanya lewat ketik atau suara (dikte, Mode suara), analisis, baca foto/PDF/Excel, dan minta AI menyiapkan aksi yang Anda setujui.",
   steps: [
     {
       target: "[data-testid='ai-chat-page']",
@@ -145,6 +145,21 @@ const aiAssistantTour = {
       target: "[data-testid='ai-attach']",
       title: "Lampiran",
       content: "Lampirkan **foto struk/invoice, PDF, atau Excel/CSV** — AI membaca isinya (OCR) lalu bisa menyiapkan jurnal atau entri data.",
+      placement: "top",
+      variant: "tip",
+    },
+    // Dua langkah suara: tombol hanya tampil bila browser/server mendukung pengenal suara — langkah dilewati otomatis
+    // oleh tour bila elemennya tidak ada.
+    {
+      target: "[data-testid='ai-voice-dictate']",
+      title: "Dikte dengan mikrofon",
+      content: "Klik **mikrofon** lalu bicara — ucapan Anda menjadi teks di kotak tulis. Periksa dulu, lalu kirim seperti biasa.",
+      placement: "top",
+    },
+    {
+      target: "[data-testid='ai-voice-mode']",
+      title: "Mode suara",
+      content: "Percakapan tanpa mengetik: AI mendengarkan, menjawab, dan **membacakan jawaban** begitu kalimat pertamanya siap, lalu mendengarkan lagi. Usulan aksi tetap disetujui dengan **klik di kartu usulan** — ucapan \"ya\" bukan persetujuan.",
       placement: "top",
       variant: "tip",
     },

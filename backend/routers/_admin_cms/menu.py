@@ -20,7 +20,7 @@ router = APIRouter()
 async def admin_list_menu_items(
     brand_id: Optional[str] = Query(None),
     status: Optional[str] = Query(None),
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.read")),
 ):
     """Admin: List all menu items."""
     return ok_envelope(await cms_content.list_menu_items(brand_id, status))
@@ -29,7 +29,7 @@ async def admin_list_menu_items(
 @router.post("/menu")
 async def admin_create_menu_item(
     payload: CreateMenuItemRequest,
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.write")),
 ):
     """Admin: Create new menu item."""
     menu_id = await cms_content.create_menu_item(payload.dict())
@@ -40,7 +40,7 @@ async def admin_create_menu_item(
 async def admin_update_menu_item(
     menu_id: str,
     payload: UpdateMenuItemRequest,
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.write")),
 ):
     """Admin: Update menu item."""
     if not await cms_content.update_menu_item(menu_id, payload.dict(exclude_unset=True)):
@@ -51,7 +51,7 @@ async def admin_update_menu_item(
 @router.delete("/menu/{menu_id}")
 async def admin_delete_menu_item(
     menu_id: str,
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.write")),
 ):
     """Admin: Soft delete menu item."""
     await cms_content.delete_menu_item(menu_id)
@@ -61,7 +61,7 @@ async def admin_delete_menu_item(
 @router.post("/menu/{menu_id}/clone")
 async def admin_clone_menu_item(
     menu_id: str,
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.write")),
 ):
     """Admin: Clone menu item as new draft."""
     cloned = await cms_content.clone_menu_item(menu_id)

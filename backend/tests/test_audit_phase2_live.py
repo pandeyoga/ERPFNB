@@ -3,13 +3,15 @@
 Covers the 15 items from the review request. Uses the public REACT_APP_BACKEND_URL.
 Reuses tokens to avoid the 30/min login rate limit.
 """
-import os
 import uuid
 import time
 import pytest
 import requests
+from tests.live_env import base_url as live_base_url
 
-BASE = os.environ["REACT_APP_BACKEND_URL"].rstrip("/")
+pytestmark = pytest.mark.live  # butuh stack hidup + data demo (tests/LIVE_TESTS.md)
+
+BASE = live_base_url()
 PWD = "Demo@2026"
 
 # ---------- token cache ----------

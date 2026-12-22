@@ -13,7 +13,7 @@ import pytest
 
 from .conftest import api_get
 
-pytestmark = pytest.mark.approval
+pytestmark = [pytest.mark.live, pytest.mark.approval]
 
 
 class TestApprovalQueue:

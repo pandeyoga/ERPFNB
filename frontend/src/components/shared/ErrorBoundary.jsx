@@ -10,6 +10,7 @@ import React from "react";
 import { AlertTriangle, RefreshCw, Home, Bug } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { logger } from "@/lib/logger";
+import { reportClientError } from "@/lib/errorReporter";
 
 function generateErrorRef() {
   return "ERR-" + Math.random().toString(36).substring(2, 8).toUpperCase();
@@ -37,40 +38,28 @@ class ErrorBoundary extends React.Component {
     const errorRef = this.state.errorRef || generateErrorRef();
     this.setState({ error, errorInfo, errorRef });
 
-    // Log error with reference ID for debugging
+    // Log error with reference ID for debugging (laporan ke server dikirim di bawah, bukan oleh logger — tidak ganda)
     logger.error(
       `Error caught in ${this.props.scope || "unknown"}`,
-      { 
-        errorRef, 
+      {
+        errorRef,
         error: error.toString(),
         componentStack: errorInfo?.componentStack,
         scope: this.props.scope
-      }
+      },
+      { report: false }
     );
 
-    // Optional: send to backend error log endpoint
-    try {
-      const backendUrl = process.env.REACT_APP_BACKEND_URL || "";
-      if (backendUrl) {
-        fetch(`${backendUrl}/api/errors/client`, {
-          method: "POST",
-          credentials: "include",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            error_ref: errorRef,
-            scope: this.props.scope || "unknown",
-            message: error?.message || "Unknown error",
-            stack: error?.stack,
-            component_stack: errorInfo?.componentStack,
-            url: window.location.href,
-            user_agent: navigator.userAgent,
-            timestamp: new Date().toISOString(),
-          }),
-        }).catch(() => {}); // fire-and-forget, never throws
-      }
-    } catch (_) {}
+    // Laporan ke server: /api/errors/client (URL relatif bila REACT_APP_BACKEND_URL kosong = produksi satu origin).
+    // Dibatasi & tanpa PII — lib/errorReporter.js.
+    reportClientError({
+      errorRef,
+      scope: this.props.scope || "unknown",
+      source: "boundary",
+      message: error?.message || "Unknown error",
+      stack: error?.stack,
+      componentStack: errorInfo?.componentStack,
+    });
   }
 
   handleReset = () => {

@@ -4,8 +4,12 @@
 # server (.env / docker-compose), tidak bisa diubah lewat Admin → Integrations. Dulu pemegang `system.settings.manage`
 # (termasuk OWNER) bisa mengalihkan unggahan baru (struk, KTP, rekening koran) ke bucket S3 miliknya atau ke folder yang
 # tidak di-mount. Nilai lama di DB diabaikan (peringatan saat start: `migration.report_env_only_rows`).
+# W1-SEC: URL ping pemantau luar (healthchecks.io dsb.) juga infra & env saja — dibaca backend (job `ops_heartbeat`) DAN
+# skrip backup di host (deploy/backup.sh, dari .env, tanpa DB); dari Admin UI = server mem-ping URL pilihan pengguna.
+#   HEALTHCHECK_PING_URL  heartbeat backend tiap 5 menit (DB menjawab → <url>, tidak → <url>/fail)
+#   BACKUP_PING_URL       backup harian sukses → <url>, gagal → <url>/fail (kosong = pakai HEALTHCHECK_PING_URL)
 ENV_ONLY_SETTINGS = frozenset({"STORAGE_BACKEND", "UPLOAD_DIR", "S3_BUCKET", "S3_ENDPOINT_URL", "S3_REGION",
-                               "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY"})
+                               "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY", "HEALTHCHECK_PING_URL", "BACKUP_PING_URL"})
 
 
 def is_env_only(key: str | None) -> bool:
@@ -37,6 +41,8 @@ KNOWN_SETTINGS: dict[str, dict] = {
     "TWILIO_WHATSAPP_FROM": {"label": "Twilio WhatsApp From Number", "description": "Nomor WhatsApp Twilio.", "is_secret": False, "category": "whatsapp", "placeholder": "whatsapp:+14155238886"},
     "META_WHATSAPP_TOKEN": {"label": "Meta WhatsApp Cloud API Token", "description": "Permanent token dari Meta.", "is_secret": True, "category": "whatsapp", "placeholder": "EAAGxxxxxxxxxxxxxxx"},
     "META_PHONE_NUMBER_ID": {"label": "Meta WhatsApp Phone Number ID", "description": "Phone Number ID dari WhatsApp Cloud API.", "is_secret": False, "category": "whatsapp", "placeholder": "1234567890123456"},
+    "META_WEBHOOK_VERIFY_TOKEN": {"label": "Meta Webhook Verify Token", "description": "Token bebas (acak) yang sama dengan isian Verify token di Meta App → WhatsApp → Configuration. Callback URL: https://<app>/api/wa/webhook/meta.", "is_secret": True, "category": "whatsapp", "placeholder": "acak-panjang-32-karakter"},
+    "META_APP_SECRET": {"label": "Meta App Secret", "description": "App secret aplikasi Meta (App settings → Basic) untuk memverifikasi tanda tangan X-Hub-Signature-256 webhook. Kosong = webhook Meta ditolak.", "is_secret": True, "category": "whatsapp", "placeholder": ""},
     # STT dipakai voice note WA & Asisten AI — tetap di kategori "whatsapp" (tab Integrations → WhatsApp yang selama ini
     # menampilkannya); TTS hanya untuk Asisten AI → kategori "ai".
     "STT_API_URL": {"label": "Speech-to-text URL (voice note WA & Asisten AI)", "description": "Endpoint kompatibel OpenAI /v1/audio/transcriptions (mis. faster-whisper-server self-host) untuk voice note WhatsApp serta dikte & Mode suara Asisten AI. Kosong = voice note WA tidak didukung; Asisten AI memakai pengenal suara bawaan browser.", "is_secret": False, "category": "whatsapp", "placeholder": "https://stt.perusahaan.com/v1/audio/transcriptions"},
@@ -66,6 +72,9 @@ KNOWN_SETTINGS: dict[str, dict] = {
     "COMPANY_NPWP": {"label": "NPWP Perusahaan", "description": "Nomor Pokok Wajib Pajak perusahaan.", "is_secret": False, "category": "tax", "placeholder": "000000000000000"},
     "COMPANY_PKP_NAME": {"label": "Nama PKP", "description": "Nama perusahaan sesuai SPPKP.", "is_secret": False, "category": "tax", "placeholder": "PT. FnB Group"},
     "COMPANY_PKP_ADDRESS": {"label": "Alamat PKP", "description": "Alamat lengkap perusahaan PKP.", "is_secret": False, "category": "tax", "placeholder": "Jl. Sudirman No. 123, Jakarta Pusat"},
+    # Keamanan login staf — 2FA TOTP (services/mfa_service.py). Bawaan KOSONG = tidak memaksa (instalasi & tes e2e tidak
+    # terkunci); pemilik mengisinya setelah akunnya sendiri enrol. Tampil di Admin → Integrations → tab "Lainnya".
+    "MFA_REQUIRED_ROLES": {"label": "Peran wajib 2FA", "description": "Kode/nama peran (pisahkan koma) yang wajib verifikasi 2 langkah (aplikasi autentikator) saat login, mis. SUPER_ADMIN,OWNER,FINANCE_MANAGER. * = semua staf. Kosong = tidak wajib. Pengguna yang belum enrol tetap bisa login tetapi hanya bisa membuka halaman aktivasi 2FA sampai selesai. Aktifkan setelah akun Anda sendiri mengaktifkan 2FA (Keamanan Akun).", "is_secret": False, "category": "security", "placeholder": "SUPER_ADMIN,OWNER,FINANCE_MANAGER"},
     # Branding
     "APP_NAME": {"label": "Application Name", "description": "Nama aplikasi di header & email.", "is_secret": False, "category": "branding", "placeholder": "FnB Group"},
     "APP_LOGO_URL": {"label": "Application Logo URL", "description": "URL logo perusahaan.", "is_secret": False, "category": "branding", "placeholder": "https://yourdomain.com/logo.png"},

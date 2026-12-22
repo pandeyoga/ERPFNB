@@ -8,6 +8,7 @@ import pytest
 
 from core import db as core_db
 from core.config import settings
+from tests.ai_fakes import stream_from_create
 
 
 def run(coro):
@@ -126,6 +127,7 @@ def test_agent_loop_with_scripted_model(app_catalog, mockdb, monkeypatch):
         sent.append([dict(m) for m in kw["messages"]])
         return replies[len(sent) - 1]
     monkeypatch.setattr(ai, "create", fake_create)
+    monkeypatch.setattr(ai, "stream_create", stream_from_create(fake_create))  # runtime memakai stream
     run(mockdb.outlets.insert_one({"id": "o1", "name": "Toko 1", "deleted_at": None}))
 
     async def go():
@@ -165,6 +167,7 @@ def test_agent_keeps_interim_explanation(app_catalog, mockdb, monkeypatch):
         n.append(1)
         return replies[len(n) - 1]
     monkeypatch.setattr(ai, "create", fake_create)
+    monkeypatch.setattr(ai, "stream_create", stream_from_create(fake_create))  # runtime memakai stream
 
     async def go():
         out = await runtime.start_run(USER, message="kenapa jurnal tidak bisa diposting")
@@ -188,6 +191,7 @@ def test_stale_run_after_restart_unlocks_session(app_catalog, mockdb, monkeypatc
             input_tokens=10, output_tokens=5), content=[types.SimpleNamespace(
                 model_dump=lambda **k: {"type": "text", "text": "Halo lagi."})])
     monkeypatch.setattr(ai, "create", fake_create)
+    monkeypatch.setattr(ai, "stream_create", stream_from_create(fake_create))  # runtime memakai stream
 
     async def go():
         s = await runtime.create_session(USER, channel="web", title="uji")

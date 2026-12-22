@@ -117,6 +117,9 @@ async def export_my_data(user: dict) -> dict:
                                                                              "method": 1, "path": 1, "created_at": 1}).to_list(5000),
             "umpan_balik": await db.ai_feedback.find({"user_id": user["id"]}, {"_id": 0}).to_list(2000),
             "otomasi": await db.ai_automations.find({"owner_id": user["id"], "deleted_at": None}, {"_id": 0}).to_list(500),
+            "preferensi": await db.ai_user_prefs.find_one({"user_id": user["id"]}, {"_id": 0}),
+            "notifikasi_tertunda": [{**q, "deliver_at": str(q.get("deliver_at")), "created_at": str(q.get("created_at"))}
+                                    for q in await db.ai_notify_queue.find({"user_id": user["id"]}, {"_id": 0}).to_list(500)],
             "whatsapp": await db.wa_links.find({"user_id": user["id"]}, {"_id": 0, "pin_hash": 0, "code_hash": 0}).to_list(20)}
 
 
@@ -131,7 +134,8 @@ async def delete_my_data(user: dict) -> dict:
            "memori": (await db.ai_memories.update_many({"user_id": uid, "scope": "pribadi", "deleted_at": None},
                                                        {"$set": {"deleted_at": now}})).modified_count,
            "file": (await db.ai_files.update_many({"user_id": uid, "deleted_at": None}, {"$set": {"deleted_at": now}})).modified_count,
-           "umpan_balik": (await db.ai_feedback.delete_many({"user_id": uid})).deleted_count}
+           "umpan_balik": (await db.ai_feedback.delete_many({"user_id": uid})).deleted_count,
+           "notifikasi_tertunda": (await db.ai_notify_queue.delete_many({"user_id": uid})).deleted_count}
     links = [x["id"] async for x in db.wa_links.find({"user_id": uid}, {"id": 1})]
     out["pesan_wa"] = (await db.wa_messages.delete_many({"link_id": {"$in": links}})).deleted_count if links else 0
     from core.audit import log as audit_log

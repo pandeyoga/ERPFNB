@@ -9,8 +9,10 @@ Dua jenis:
   menjawab TIDAK_ADA_TEMUAN → tidak dikirim.
 
 Berjalan dengan izin PEMBUATNYA (izin dibaca ulang setiap kali jalan; akun nonaktif → otomasi berhenti). Aksi tulis
-yang diusulkan agen tetap menunggu persetujuan. Hasil dikirim ke notifikasi aplikasi dan/atau WhatsApp (bila nomor
-ditautkan). Jadwal dalam WIB; dicek scheduler tiap menit.
+yang diusulkan agen tetap menunggu persetujuan. Hasil dikirim lewat `services/ai/notify.py`: kanal aplikasi, WhatsApp,
+Telegram, email (`channels`), kanal cadangan berurutan bila ada yang gagal (`fallback`), dan jam tenang — prioritas
+`normal` ditunda ke akhir jam tenang, `kritis` selalu langsung. Jadwal dalam WIB; dicek scheduler tiap menit (tick juga
+mengirim notifikasi yang tertunda).
 """
 from __future__ import annotations
 
@@ -125,8 +127,18 @@ def _validate(payload: dict, user: dict) -> dict:
         raise ValidationError("schedule.time format HH:MM")
     sch = {"freq": sch["freq"], "time": f"{hh:02d}:{mm:02d}", "weekday": int(sch.get("weekday") or 0) % 7,
            "day": min(max(int(sch.get("day") or 1), 1), 28)}
-    channels = [c for c in (payload.get("channels") or ["app"]) if c in ("app", "whatsapp")] or ["app"]
-    doc = {"name": name, "kind": kind, "schedule": sch, "channels": channels, "enabled": bool(payload.get("enabled", True)),
+    from services.ai import notify
+    bad = [c for c in [*(payload.get("channels") or []), *(payload.get("fallback") or [])] if c not in notify.CHANNELS]
+    if bad:
+        raise ValidationError(f"Kanal tidak dikenal: {', '.join(map(str, bad))} (app | whatsapp | telegram | email)",
+                              field="channels")
+    channels = notify.clean_channels(payload.get("channels"), ["app"])
+    fallback = [c for c in notify.clean_channels(payload.get("fallback")) if c not in channels]
+    priority = payload.get("priority") or "normal"
+    if priority not in notify.PRIORITIES:
+        raise ValidationError("priority harus normal | kritis", field="priority")
+    doc = {"name": name, "kind": kind, "schedule": sch, "channels": channels, "fallback": fallback, "priority": priority,
+           "enabled": bool(payload.get("enabled", True)),
            "scope": payload.get("scope") if isinstance(payload.get("scope"), dict) else None}
     if kind == "agen":
         ins = str(payload.get("instruction") or "").strip()
@@ -258,27 +270,14 @@ async def _run_agent(a: dict, user: dict) -> tuple[bool, str, Optional[str]]:
     return True, text or "(tanpa teks)", st["session_id"]
 
 
-async def _deliver(a: dict, user: dict, text: str, session_id: Optional[str], run_id: Optional[str]) -> list[str]:
-    from services import notification_service
-    sent = []
-    link = f"/erp?session={session_id}" if session_id else "/ai/automations"
-    if "app" in a["channels"]:
-        await notification_service.push(user_id=user["id"], type="ai_automation", title=f"Otomasi: {a['name']}",
-                                        body=text[:500], link=link, source_type="ai_automation", source_id=a["id"])
-        sent.append("app")
-    if "whatsapp" in a["channels"]:
-        try:
-            from services.wa_bot import render, service as wa
-            wl = await get_db().wa_links.find_one({"user_id": user["id"], "status": "active"}, {"_id": 0})
-            if wl and wl.get("jid"):
-                if run_id and a["kind"] == "agen":
-                    await wa._deliver_run(wl, user, wl["jid"], run_id)          # teks + file laporan + grafik
-                else:
-                    await wa.send_text(wl, wl["jid"], f"🔔 *{a['name']}*\n{render.to_whatsapp(text)}")
-                sent.append("whatsapp")
-        except Exception:  # noqa: BLE001
-            logger.warning("kirim WA otomasi gagal", exc_info=True)
-    return sent
+async def _deliver(a: dict, user: dict, text: str, session_id: Optional[str], run_id: Optional[str],
+                   rec_id: Optional[str] = None) -> dict:
+    """Kirim hasil lewat notify.deliver (kanal + cadangan + jam tenang). Jawaban agen ke WA = teks + file + grafik."""
+    from services.ai import notify
+    msg = {"title": f"Otomasi: {a['name']}", "text": text, "link": f"/erp?session={session_id}" if session_id else "/ai/automations",
+           "source_type": "ai_automation", "source_id": a["id"], "run_id": run_id if a["kind"] == "agen" else None}
+    return await notify.deliver(user, msg, channels=a.get("channels") or ["app"], fallback=a.get("fallback") or [],
+                                priority=a.get("priority") or "normal", automation_run_id=rec_id)
 
 
 async def run_one(a: dict, *, manual: bool = False) -> dict:
@@ -290,6 +289,7 @@ async def run_one(a: dict, *, manual: bool = False) -> dict:
     rec = {"id": str(uuid.uuid4()), "automation_id": a["id"], "started_at": started.isoformat(), "manual": manual}
     user = await _load_user(a["owner_id"])
     status, text, sent, session_id, value = "error", "", [], None, None
+    delivery: dict = {}
     try:
         if not user:
             raise ForbiddenError("Pemilik otomasi tidak aktif")
@@ -299,7 +299,8 @@ async def run_one(a: dict, *, manual: bool = False) -> dict:
             hit, text, value = await _check_condition(a, user)
             status = "terpenuhi" if hit else "aman"
             if hit:
-                sent = await _deliver(a, user, text, None, None)
+                delivery = await _deliver(a, user, text, None, None, rec["id"])
+                sent = delivery.get("terkirim") or []
         else:
             if not await ai_client.is_available():
                 raise ValidationError("Asisten AI sedang tidak tersedia (kill switch/kunci API)")
@@ -307,12 +308,14 @@ async def run_one(a: dict, *, manual: bool = False) -> dict:
             status = "dikirim" if hit else "tidak_ada_temuan"
             if hit:
                 r = await db.ai_runs.find_one({"session_id": session_id}, {"_id": 0, "id": 1}, sort=[("created_at", -1)])
-                sent = await _deliver(a, user, text, session_id, (r or {}).get("id"))
+                delivery = await _deliver(a, user, text, session_id, (r or {}).get("id"), rec["id"])
+                sent = delivery.get("terkirim") or []
     except Exception as e:  # noqa: BLE001
         status, text = "error", str(e)[:500]
         logger.warning("otomasi %s gagal: %s", a.get("id"), e)
     rec.update({"finished_at": _now().isoformat(), "status": status, "ringkasan": text[:2000], "terkirim": sent,
-                "session_id": session_id, "nilai": value})
+                "gagal_kanal": delivery.get("gagal") or {}, "cadangan": delivery.get("cadangan") or [],
+                "ditunda_sampai": delivery.get("ditunda_sampai"), "session_id": session_id, "nilai": value})
     await db.ai_automation_runs.insert_one(rec)
     rec.pop("_id", None)
     try:   # S-19 / R3-13: aksi otomasi (bertindak atas nama pemilik) masuk jejak audit
@@ -343,7 +346,13 @@ async def run_now(automation_id: str, user: dict) -> dict:
 
 
 async def tick() -> int:
-    """Dipanggil scheduler tiap menit: jalankan otomasi yang sudah waktunya (maks. MAX_PER_TICK)."""
+    """Dipanggil scheduler tiap menit: kirim notifikasi yang jam tenangnya sudah berakhir, lalu jalankan otomasi yang
+    sudah waktunya (maks. MAX_PER_TICK)."""
+    from services.ai import notify
+    try:
+        await notify.flush_due()
+    except Exception:  # noqa: BLE001 — antrean notifikasi tidak boleh menghentikan jadwal otomasi
+        logger.warning("kirim notifikasi tertunda gagal", exc_info=True)
     db = get_db()
     now = _now().isoformat()
     due = await db.ai_automations.find({"deleted_at": None, "enabled": True, "next_run_at": {"$lte": now}},

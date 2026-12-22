@@ -161,8 +161,6 @@ export default function Brands() {
         title="Our Brands — 5 Konsep F&B Terbaik Bandung"
         description="Kenali 5 brand ikonik FnB Group Bandung: The Coffeeshop (specialty coffee), The Restaurant (fine dining), The Bistro (bistro), The Lounge (sports bar), dan The Bakery (artisan bakery)."
         path="/brands"
-        keywords="brand restoran bandung, cafe bandung, fine dining bandung, fnbgroup group brands"
-        path="/brands"
         keywords="The Coffeeshop, The Restaurant Jakarta, The Bistro café, The Bakery Bandung, brand FnB Group"
       />
       {/* Page Header */}

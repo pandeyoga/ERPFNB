@@ -67,6 +67,36 @@ def to_whatsapp(md: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
+SPEECH_MAX_CHARS = 600   # ±40 detik audio — balasan suara WA hanya ringkasan; rincian tetap di pesan teks
+
+
+def to_speech(md: str, max_chars: int = SPEECH_MAX_CHARS) -> str:
+    """Teks yang enak dibacakan dari jawaban markdown: paragraf awal saja (sebelum tabel/kode/daftar panjang), tanpa
+    simbol markdown/emoji/tautan, dipotong di akhir kalimat ≤ `max_chars`."""
+    keep: list[str] = []
+    for ln in (md or "").replace("\r\n", "\n").split("\n"):
+        st = ln.strip()
+        if st.startswith("```") or ("|" in st and st.count("|") >= 2):
+            break                                              # tabel/kode → berhenti; rincian ada di teks
+        if not st:
+            if keep:
+                keep.append("")
+            continue
+        st = re.sub(r"^#{1,6}\s+", "", st)
+        st = re.sub(r"^[-*•]\s+", "", st)
+        keep.append(st)
+    text = " ".join(p for p in "\n".join(keep).split("\n") if p).strip()
+    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
+    text = re.sub(r"[*_`~>#]", "", text)
+    text = re.sub(r"[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F]", "", text)
+    text = re.sub(r"\s{2,}", " ", text).strip()
+    if len(text) <= max_chars:
+        return text
+    cut = text[:max_chars]
+    end = max(cut.rfind(". "), cut.rfind("! "), cut.rfind("? "))
+    return (cut[:end + 1] if end >= max_chars // 3 else cut.rsplit(" ", 1)[0] + "…").strip()
+
+
 def chunks(text: str, size: int = MAX_CHUNK) -> list[str]:
     """Pecah di batas paragraf/baris agar tiap pesan ≤ size karakter."""
     if len(text) <= size:

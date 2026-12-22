@@ -6,7 +6,9 @@ resmi DJP di halaman *Kenali Coretax → Template XML*. Sumber sekunder (artikel
 menyatakan "sesuai". Bila naskah resmi tidak bisa diunduh atau tidak memastikan, status = **belum pasti** dan butir tetap
 bertanda *perlu verifikasi konsultan*.
 
-Tes: `backend/tests/test_p1_tax_verified.py`, memakai contoh angka & urutan elemen yang disalin dari dokumen resmi.
+Tes: `backend/tests/test_p1_tax_verified.py` dan `backend/tests/test_tax_withholding_rules.py` (butir 19), memakai contoh
+angka & urutan elemen yang disalin dari dokumen resmi. Butir 19 diperbarui 22 Desember 2026 (naskah PP 9/2022, PP 51/2008,
+UU PPh Pasal 23, PP 34/2017, PP 34/2016 dan sheet REF converter BPPU dibaca ulang dari JDIH Kemenkeu / pajak.go.id).
 Kode: data bersumber di `backend/services/tax_rules_id.py` (`SOURCES`, `terverifikasi=True` + URL resmi) dan
 `backend/services/_pph21/rules.py`.
 
@@ -21,13 +23,18 @@ Kode: data bersumber di `backend/services/tax_rules_id.py` (`SOURCES`, `terverif
 | PMK168 | PMK 168/2023 Pasal 9 | https://jdih.kemenkeu.go.id/api/download/e60a82e0-b218-40f5-9d18-b924aa1e11ce/2023pmkeuangan168.pdf | 1 Jan 2024 |
 | PP58 | PP 58/2023 Pasal 2 + Lampiran TER | https://jdih.kemenkeu.go.id/api/download/e47c3fc4-a912-4bf1-bcad-335fee3f71f8/2023pp058.pdf | 1 Jan 2024 |
 | UUPPh | UU 36/2008 Pasal 21 ayat (5a) (tidak diubah UU HPP) | https://jdih.kemenkeu.go.id/api/download/fulltext/2008/36TAHUN2008UU.htm | 1 Jan 2009 |
-| UUHPP | UU 7/2021 Pasal 2 ayat (1a); Pasal 4 ayat (3) huruf f (UU PPh) | https://jdih.kemenkeu.go.id/api/download/a9faab97-aca7-4f87-9fdc-faa8123d1454/7TAHUN2021UU.pdf | 29 Okt 2021 |
+| UUHPP | UU 7/2021 Pasal 2 ayat (1a); Pasal 3 angka 1 → Pasal 4 ayat (3) huruf f (UU PPh); Pasal 17 ayat (1) (PPh berlaku TP 2022) | https://jdih.kemenkeu.go.id/api/download/a9faab97-aca7-4f87-9fdc-faa8123d1454/7TAHUN2021UU.pdf | 29 Okt 2021 |
 | UUKUP | UU 28/2007 Pasal 28 ayat (11) — simpan dokumen 10 tahun | https://jdih.kemenkeu.go.id/api/download/fulltext/2007/28TAHUN2007UU.htm | 1 Jan 2008 |
 | HKPD | UU 1/2022 Pasal 50–51, 57–59 (PBJT makanan/minuman) | https://jdih.kemenkeu.go.id/api/download/770ecf1d-664b-48a1-88f4-8849b8ca7258/1TAHUN2022UU.pdf | 5 Jan 2022 (PBJT paling lambat 5 Jan 2024) |
 | TPL-FK | Sample Faktur PK Template v1.4 (XML) | https://www.pajak.go.id/media/sample-faktur-pk-template-v-1-4-xml-9f784a6c | template DJP |
 | CONV-FK | Converter e-Faktur Coretax v1.6 (22 Jul 2025): sheet REF-General, Keterangan, DetailFaktur | https://www.pajak.go.id/media/converterefakturcoretax-v1-6-9484abb8 | template DJP |
 | TPL-RT | SPT PPN digunggung XML (RetailInvoiceBulk) + Excel v1.2 (28 Okt 2025) | https://www.pajak.go.id/media/spt-ppn-digunggung-xml-165271a1 · https://www.pajak.go.id/media/retail-xml-induk-ia5-ia9-dan-ib-935faca9 | template DJP |
 | TPL-21 | BPMP & BPA1 XML + converter Excel | https://www.pajak.go.id/media/bpmp-043e3dc2 · https://www.pajak.go.id/media/bpmp-excel-to-xml-v-3-0d913cdb · https://www.pajak.go.id/media/bpa1-9e30156d · https://www.pajak.go.id/media/bpa1-excel-to-xml-182c0d0f | template DJP |
+| PP9 | PP 9/2022 (Perubahan Kedua PP 51/2008) Pasal I angka 3, Pasal II | https://jdih.kemenkeu.go.id/api/download/9f4b118b-2f73-43d0-9537-b07663657f60/9TAHUN2022PP.pdf · siaran pers DJP https://www.pajak.go.id/id/siaran-pers/tarif-pph-final-jasa-konstruksi-turun | 21 Feb 2022 |
+| PP51 | PP 51/2008 (naskah asli) Pasal 3 ayat (1), Pasal 12; PP 40/2009 (hanya Pasal 10) | https://jdih.kemenkeu.go.id/api/download/fulltext/2008/51TAHUN2008PP.htm · https://jdih.kemenkeu.go.id/api/download/f3367178-b387-4326-b3d6-1c7bd1ec6fb1/40TAHU2009PP.pdf | 1 Jan 2008 |
+| UUPPh23 | UU PPh Pasal 23 ayat (1), (1a), (4) — UU 36/2008 + Susunan Dalam Satu Naskah UU Perpajakan edisi 2023 | https://jdih.kemenkeu.go.id/api/download/fulltext/2008/36TAHUN2008UU.htm · https://jdih.kemenkeu.go.id/api/download/50e4f976-7d46-4bbc-9230-e213a1674197/6ba9bf742c1740638310f4687d17e8e4.pdf | 1 Jan 2009 |
+| PP34-17 | PP 34/2017 Pasal 4 ayat (1), Pasal 7 (sewa tanah/bangunan) | https://jdih.kemenkeu.go.id/api/download/fulltext/2017/34TAHUN2017PP.pdf | 2 Jan 2018 |
+| PP34-16 | PP 34/2016 Pasal 2–3, Pasal 12 (pengalihan hak tanah/bangunan) | https://jdih.kemenkeu.go.id/api/download/fulltext/2016/34TAHUN2016PP.pdf | 30 hari sejak 8 Agu 2016 |
 | TPL-BPPU | BPPU XML (BpuBulk) + converter (sheet REF kode objek pajak & tarif) | https://www.pajak.go.id/media/bppu-4a993562 · https://www.pajak.go.id/media/bppu-excel-to-xml-v-3-51841003 | template DJP |
 
 Halaman induk template: https://www.pajak.go.id/id/kenali-coretax/spt-tahunan/template-xml.
@@ -37,8 +44,8 @@ Halaman induk template: https://www.pajak.go.id/id/kenali-coretax/spt-tahunan/te
 | Status | Jumlah |
 |---|---|
 | sesuai | 15 |
-| diperbaiki | 5 |
-| belum pasti | 9 |
+| diperbaiki | 6 |
+| belum pasti | 8 |
 | **total butir** | **29** |
 
 ## Tabel verifikasi
@@ -63,7 +70,7 @@ Halaman induk template: https://www.pajak.go.id/id/kenali-coretax/spt-tahunan/te
 | 16 | Restoran: PBJT, bukan PPN | Penjualan restoran `tax_type` pb1 tidak masuk faktur/digunggung | HKPD Pasal 50–51 (makanan/minuman objek PBJT), Pasal 58 (tarif maks. 10% per Perda) | sesuai | |
 | 17 | PBJT atas DP reservasi, DP hangus & porsi DP ditahan (biaya pembatalan, pengembalian sebagian P4) | DP = liabilitas (COA 2170); porsi ditahan → Pendapatan lain seperti DP hangus; ERP tidak menghitung PBJT atas DP | HKPD Pasal 57 ayat (1) (dasar = jumlah yang dibayar konsumen), Pasal 59 ayat (3) (terutang saat pembayaran, penyerahan, **atau** konsumsi) | belum pasti | Saat terutang atas DP bergantung Perda setempat. Docstring `forfeit_deposit` diperbarui |
 | 18 | KOP e-Bupot Unifikasi | Dulu hanya sewa 24-100-02 & sewa bangunan 28-403-02 (sumber sekunder) | TPL-BPPU sheet REF: 24-100-02 (2%), 24-103-01 Royalti (15%), 24-104-01 Teknik, 24-104-02 Manajemen, 24-104-03 Konsultan (2%), 28-403-02 (10%) | diperbaiki | `KOP_DEFAULTS` kini kode + tarif resmi, `terverifikasi`. Tarif transaksi ≠ tarif referensi → peringatan. Lampiran A (KOP) diganti PER-12 per 1 Okt 2026: cocokkan saat DJP memperbarui converter |
-| 19 | KOP yang sengaja tidak diisi | jasa (umum), bunga/hadiah, dividen, konstruksi, hak tanah → None (baris ditahan) | TPL-BPPU REF memuat puluhan kode jasa 24-104-xx; konstruksi 28-409-xx tarif PP 9/2022 (1,75/2,65/4/3,5/6%) | belum pasti | `models/tax.py` masih memakai tarif konstruksi PP 51/2008 (2/3/4/4/6%), di luar cakupan B7, perlu diperbarui. Label "Dividen ke WP Badan" bertentangan dengan UU HPP (UU PPh Pasal 4 ayat (3) huruf f angka 1 b): dividen dalam negeri yang diterima WP badan dalam negeri bukan objek PPh |
+| 19 | Jenis PPh 23 / 4(2): tarif, label & KOP (dulu "KOP yang sengaja tidak diisi") | SATU sumber berlaku-tanggal `tax_rules_id.WITHHOLDING_OBJECTS` (Tax Center, form Pembayaran, kalkulator, e-Bupot); dulu `models/tax.py` + salinan `PaymentForm.jsx` dengan tarif konstruksi PP 51/2008 & label "Dividen ke WP Badan" | PP9 Pasal I angka 3 (Pasal 3 ayat (1) huruf a–g: 1,75/4/2,65/2,65/4/3,5/6%) & Pasal II angka 1 (menurut **tanggal pembayaran**), berlaku 21 Feb 2022; PP51 Pasal 3 ayat (1) (2/4/3/4/6%, pembayaran s.d. 20 Feb 2022); UUPPh23 Pasal 23 ayat (1) huruf a/c, ayat (4) huruf c; UUHPP Pasal 3 angka 1 (UU PPh Pasal 4 ayat (3) huruf f angka 1: dividen DN ke WP badan DN bukan objek, TP 2022); PP34-17 Pasal 4 ayat (1) (10%); PP34-16 Pasal 2–3 (2,5%, disetor sendiri penjual); TPL-BPPU REF (dibaca ulang 22 Des 2026): 28-409-22…28, 24-101-01, 28-419-01, 24-102-01, 24-100-01; sheet DATA 28-403-02 10.000 × 10% = 1.000 | diperbaiki | Kategori PP 9/2022 = kode baru ber-KOP; kode PP 51/2008 hanya untuk pembayaran ≤ 20 Feb 2022 (label lama "Besar"/"Kecil" keliru dikoreksi); kalkulator menolak kode yang tidak berlaku pada tanggal; e-Bupot menahan baris kode lama sesudah 21 Feb 2022. "Dividen ke WP Badan" → kode lama tidak ditawarkan (KOP tidak diisi), diganti `dividen_objek` (penerima yang masih objek PPh 23) + PPh 4(2) `dividen_op` 10% final; "Bunga / Hadiah" dipisah (`bunga_nonfinal`, `hadiah`). Tetap **perlu verifikasi konsultan**: KOP jasa umum (24-104-xx), siapa penerima `dividen_objek`, dokumen lama berkode `bunga`/`dividen`, evaluasi PP 9/2022 Pasal 10D, tanggal mulai PP 34/2016 (30 hari sejak 8 Agu 2016) |
 | 20 | Format berkas e-Bupot Unifikasi | CSV kerja | TPL-BPPU: `BpuBulk` (urutan elemen diketahui; Document = TaxInvoice/CommercialInvoice/Contract/PaymentProof/…) | belum pasti | Generator XML ditunda: pemetaan dokumen dasar ERP (voucher pembayaran) ke `Document` & `TaxCertificate` perlu konsultan |
 | 21 | Struktur XML BPMP (MmPayrollBulk) | `ebupot21._bpmp` | TPL-21 bpmp.xml | sesuai | Tes membandingkan urutan elemen dengan sampel resmi |
 | 22 | Struktur XML BPA1 (A1Bulk) | `ebupot21._bpa1`; Article21IncomeTax 0; StatusOfWithholding FullYear/PartialYear | TPL-21 bpa1.xml + converter: "DIISI 0"; pilihan FullYear/PartialYear/Annualized | sesuai | |
@@ -77,8 +84,8 @@ Halaman induk template: https://www.pajak.go.id/id/kenali-coretax/spt-tahunan/te
 
 Pembagian status:
 - **sesuai (15):** 1, 2, 4, 7, 8, 9, 10, 11, 14, 16, 21, 22, 23, 26, 27
-- **diperbaiki (5):** 3, 5, 6, 13, 18
-- **belum pasti (9):** 12, 15, 17, 19, 20, 24, 25, 28, 29
+- **diperbaiki (6):** 3, 5, 6, 13, 18, 19
+- **belum pasti (8):** 12, 15, 17, 20, 24, 25, 28, 29
 
 Butir 27 (rumus 20% lebih tinggi) terverifikasi; pertanyaan apakah NIK yang belum diaktivasi dianggap ber-NPWP dipisah
 sebagai butir 28.
@@ -89,8 +96,9 @@ sebagai butir 28.
 2. GoodServiceOpt penjualan eceran outlet ber-PPN: barang atau jasa (butir 15).
 3. PBJT atas DP reservasi, DP hangus & porsi DP ditahan saat pengembalian sebagian menurut Perda tiap daerah outlet
    (butir 17).
-4. KOP untuk jasa umum, bunga/hadiah, dividen, konstruksi (PP 9/2022), dan pembaruan tarif konstruksi `models/tax.py`
-   (butir 19). Isi lewat Profil Pajak `kop_map`.
+4. KOP jasa umum (24-104-xx per jenis jasa), penerima dividen yang masih objek PPh 23, dokumen lama berkode `bunga`
+   (Bunga / Hadiah) & `dividen` (Dividen ke WP Badan), dan hasil evaluasi PP 9/2022 Pasal 10D (butir 19). Isi lewat
+   Profil Pajak `kop_map`. PPh 23 tanpa NPWP (Pasal 23 ayat (1a): tarif 100% lebih tinggi) belum dihitung otomatis.
 5. Pemetaan dokumen dasar & fasilitas untuk XML BPPU (butir 20).
 6. Pemetaan service charge & insentif di BPA1. Pegawai WNA, status HB (butir 23–25).
 7. NIK belum diaktivasi dan faktor 120% (butir 28).

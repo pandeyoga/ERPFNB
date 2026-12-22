@@ -81,7 +81,7 @@ _ACTION = {
 }
 # kata kerja "jalankan" (aksi run) — dipakai juga untuk mengenali izin 2 segmen "<modul>.<aksi>"
 _RUN_VERBS = {"redeem", "reports", "execute", "calculate", "trigger", "scan", "send", "receive", "start", "consolidate",
-              "reverse", "impersonate", "reset_password", "bulk_import", "triage", "depreciate", "revalue"}
+              "reverse", "impersonate", "reset_password", "mfa_reset", "bulk_import", "triage", "depreciate", "revalue"}
 ACTION_ORDER = ["view", "use", "create", "edit", "delete", "approve", "export", "manage", "run"]
 ACTION_LABELS = {"view": "Lihat", "use": "Pakai", "create": "Buat", "edit": "Ubah", "delete": "Hapus",
                  "approve": "Approve", "export": "Ekspor", "manage": "Kelola", "run": "Jalankan"}
@@ -90,7 +90,8 @@ ACTION_LABELS = {"view": "Lihat", "use": "Pakai", "create": "Buat", "edit": "Uba
 SENSITIVE = {
     "ai.agent.admin",
     "*", "admin.role.manage", "admin.user.create", "admin.user.update", "admin.user.disable",
-    "admin.user.reset_password", "admin.user.impersonate", "admin.system_settings.manage", "system.settings.manage",
+    "admin.user.reset_password", "admin.user.mfa_reset", "admin.user.impersonate", "admin.system_settings.manage",
+    "system.settings.manage",
     "system.scheduler.manage", "system.archival.manage", "finance.period.unlock", "finance.period.write_to_locked",
     "finance.journal_entry.reverse", "finance.payment.mark_paid", "finance.payment_request.mark_paid",
     "admin.master_data.bulk_import", "finance.asset.delete", "admin.approval.write", "admin.workflow.manage",
@@ -127,6 +128,7 @@ def _action(last: str) -> str:
 
 # Label yang ditulis ulang (label Inggris lama terlalu singkat / ambigu)
 LABEL_OVERRIDES = {
+    "admin.user.mfa_reset": "Reset 2FA user lain (HP hilang) — semua sesinya berakhir, tercatat di audit log",
     "finance.journal_entry.control_account": "Jurnal manual ke akun kontrol (piutang, hutang, persediaan) — koreksi khusus",
     "finance.sod.override": "Setujui/posting dokumen keuangan buatan sendiri (pengecualian SoD, tercatat di audit log)",
     "admin.audit_log.read_raw": "Lihat isi audit log mentah (nilai sebelum/sesudah) — auditor",

@@ -5,7 +5,8 @@ from pydantic import BaseModel, EmailStr
 from core.config import settings
 from core.exceptions import UnauthorizedError, ok_envelope
 from core.security import ACCESS_COOKIE, REFRESH_COOKIE, current_user
-from services import auth_service
+from models.auth_in import MfaEnableIn, MfaFactorIn, MfaVerifyIn
+from services import auth_service, mfa_service
 
 REFRESH_COOKIE_PATH = "/api/auth"
 
@@ -48,10 +49,63 @@ async def login_options():
 
 @router.post("/login")
 async def login(payload: LoginIn, request: Request, response: Response):
+    """Langkah 1. 2FA aktif → `{mfa_required: true, mfa_token}` TANPA cookie sesi; lanjut `POST /auth/mfa/verify`."""
     from core.middleware import client_ip
     data = await auth_service.login(payload.email, payload.password, ip=client_ip(request))
+    if data.get("mfa_required"):
+        return ok_envelope(data)
     _set_session_cookies(response, data)
     return ok_envelope(data)  # body tokens kept for API/script clients; the web app ignores them
+
+
+# ---------------- 2FA TOTP (services/mfa_service.py) ----------------
+@router.post("/mfa/verify")
+async def mfa_verify(payload: MfaVerifyIn, request: Request, response: Response):
+    """Langkah 2 login: token sementara + kode 6 digit / kode pemulihan → cookie sesi seperti login biasa."""
+    from core.middleware import client_ip
+    data = await auth_service.verify_mfa_login(payload.mfa_token, code=payload.code,
+                                               recovery_code=payload.recovery_code, ip=client_ip(request))
+    _set_session_cookies(response, data)
+    return ok_envelope(data)
+
+
+@router.get("/mfa/status")
+async def mfa_status(request: Request, user: dict = Depends(current_user)):
+    return ok_envelope(await mfa_service.status(user, enroll_session=_enroll_session(request)))
+
+
+@router.post("/mfa/setup")
+async def mfa_setup(user: dict = Depends(current_user)):
+    """Rahasia TOTP baru (belum aktif) + URI otpauth untuk QR — aktif setelah `POST /mfa/enable` dengan kode benar."""
+    return ok_envelope(await mfa_service.setup(user))
+
+
+@router.post("/mfa/enable")
+async def mfa_enable(payload: MfaEnableIn, response: Response, user: dict = Depends(current_user)):
+    """Aktifkan 2FA → 10 kode pemulihan (sekali tampil). Sesi lain berakhir; sesi ini diganti baru."""
+    out = await mfa_service.enable(user, payload.code)
+    _set_session_cookies(response, out["session"])
+    return ok_envelope({"enabled": True, "recovery_codes": out["recovery_codes"], **out["session"]})
+
+
+@router.post("/mfa/disable")
+async def mfa_disable(payload: MfaFactorIn, response: Response, user: dict = Depends(current_user)):
+    """Nonaktifkan 2FA — konfirmasi password atau kode. Sesi lain berakhir; sesi ini diganti baru."""
+    out = await mfa_service.disable(user, password=payload.password, code=payload.code,
+                                    recovery_code=payload.recovery_code)
+    _set_session_cookies(response, out["session"])
+    return ok_envelope({"enabled": False, "mfa_enroll_required": out["mfa_enroll_required"], **out["session"]})
+
+
+@router.post("/mfa/recovery-codes")
+async def mfa_recovery_codes(payload: MfaFactorIn, user: dict = Depends(current_user)):
+    """Buat ulang 10 kode pemulihan (yang lama tidak berlaku) — konfirmasi password atau kode 6 digit."""
+    codes = await mfa_service.regenerate_recovery_codes(user, password=payload.password, code=payload.code)
+    return ok_envelope({"recovery_codes": codes})
+
+
+def _enroll_session(request: Request) -> bool:
+    return bool(getattr(request.state, "mfa_enroll", False))
 
 
 @router.post("/refresh")
@@ -83,8 +137,10 @@ async def logout(request: Request, response: Response, payload: RefreshIn | None
 
 
 @router.get("/me")
-async def me(user: dict = Depends(current_user)):
-    return ok_envelope(await auth_service.me(user))
+async def me(request: Request, user: dict = Depends(current_user)):
+    data = await auth_service.me(user)
+    data["mfa_enroll_required"] = _enroll_session(request)   # sesi dibatasi ke enrol 2FA (MFA_REQUIRED_ROLES)
+    return ok_envelope(data)
 
 
 @router.post("/change-password")

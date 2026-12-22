@@ -19,6 +19,9 @@ Aturan PPN (tarif, DPP 11/12, format Coretax) berubah menurut tanggal.
 - PPN/DPP dihitung HANYA lewat `tax_rules_id.compute_ppn_document`; tarif & format sebagai data berlaku-tanggal
   bersumber, bukan konstanta tersebar.
 - Faktur Pajak keluaran per dokumen di `tax_invoices` (satu per dokumen sumber; NSFP dari Coretax unik).
+- Jenis objek PPh potong (PPh 23 / PPh 4(2)) — tarif, KOP e-Bupot, dasar hukum — juga data berlaku-tanggal di
+  `tax_rules_id.WITHHOLDING_OBJECTS` (menurut tanggal pembayaran; satu sumber Tax Center, form Pembayaran, kalkulator,
+  e-Bupot). Kode `wh_subtype` tidak dipakai ulang: aturan baru = kode baru, kode lama tetap untuk dokumen lama.
 
 ## Konsekuensi
 - Entitas PKP dan non-PKP didukung lewat setelan, tanpa ubah kode; perubahan tarif = data baru + tanggal berlaku.

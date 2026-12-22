@@ -191,22 +191,21 @@ def test_tarif_tanpa_npwp_120_persen():
 
 # ── KOP e-Bupot Unifikasi (sheet REF converter BPPU resmi DJP) ───────────────────────────────────────────────
 def test_kop_defaults_match_official_reference_and_rates():
-    """Dulu hanya sewa & sewa bangunan (sumber sekunder, belum terverifikasi); kini kode + tarif dari REF resmi."""
-    from models.tax import PPH23_SERVICE_TYPES, PPH42_SERVICE_TYPES
+    """Dulu hanya sewa & sewa bangunan (sumber sekunder, belum terverifikasi); kini kode + tarif dari REF resmi.
+    Tarif jenis objek (`WITHHOLDING_OBJECTS`, satu sumber Tax Center/form Pembayaran) = tarif referensi KOP."""
     from services import tax_rules_id as rules
     official = {"pph23:sewa": ("24-100-02", 2), "pph23:royalti": ("24-103-01", 15),
                 "pph23:teknik": ("24-104-01", 2), "pph23:manajemen": ("24-104-02", 2),
                 "pph23:konsultan": ("24-104-03", 2), "pph42:sewa_bangunan": ("28-403-02", 10)}
-    model_rate = {f"pph23:{t['code']}": t["rate"] * 100 for t in PPH23_SERVICE_TYPES}
-    model_rate.update({f"pph42:{t['code']}": t["rate"] * 100 for t in PPH42_SERVICE_TYPES})
     for key, (kode, tarif) in official.items():
         d = rules.KOP_DEFAULTS[key]
         assert (d["kode"], d["tarif_pct"], d["terverifikasi"]) == (kode, tarif, True)
         assert rules.KOP_PATTERN.match(d["kode"])
-        assert abs(model_rate[key] - tarif) < 1e-9          # tarif bawaan ERP = tarif referensi DJP
         wh_type, sub = key.split(":")
+        assert rules.withholding_object(wh_type, sub)["tarif_pct"] == tarif   # tarif bawaan ERP = tarif referensi DJP
         assert rules.kop_for(wh_type, sub) == kode
-    # tidak ditebak: jasa umum, bunga/hadiah, dividen (UU HPP Pasal 4(3)f), konstruksi (PP 9/2022), hak tanah
+    # tidak ditebak: jasa umum (puluhan 24-104-xx), kode lama bunga/hadiah & dividen ke WP badan (UU HPP Pasal 4(3)f),
+    # konstruksi PP 51/2008 (REF tidak memuat kode umumnya), hak tanah (disetor sendiri penjual, PP 34/2016 Pasal 3)
     for key in ("pph23:jasa", "pph23:bunga", "pph23:dividen", "pph42:konstruksi_kecil", "pph42:hak_tanah"):
         wh_type, sub = key.split(":")
         assert rules.kop_for(wh_type, sub) is None

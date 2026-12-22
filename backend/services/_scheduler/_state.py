@@ -112,4 +112,15 @@ def _wrap_job(job_id: str, func: Callable, *, scheduled: bool = False) -> Callab
             elapsed = int((datetime.now() - start).total_seconds() * 1000)
             logger.exception("job %s FAILED (%dms): %s", job_id, elapsed, e)
             await _record_run(job_id, status="error", detail=str(e), duration_ms=elapsed)
+            if scheduled:   # "Jalankan sekarang" menampilkan galatnya langsung ke admin — alarm hanya untuk run terjadwal
+                await _alert_failure(job_id, e)
     return _inner
+
+
+async def _alert_failure(job_id: str, err: Exception) -> None:
+    """Job terjadwal gagal → alarm ops (Super Admin + Telegram ops), maks. 1 per job per 6 jam (services/ops_alerts)."""
+    try:
+        from services import ops_alerts
+        await ops_alerts.job_failed(job_id, err)
+    except Exception:  # noqa: BLE001 — alarm tidak boleh menggagalkan scheduler
+        logger.warning("alarm kegagalan job %s gagal dikirim", job_id, exc_info=True)

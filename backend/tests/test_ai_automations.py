@@ -168,8 +168,9 @@ def test_voice_note_transcribed(db, monkeypatch):
     async def send_text(link, jid, text):
         sent.append(text)
 
-    async def ask(link, user, jid, msg, text, media):
+    async def ask(link, user, jid, msg, text, media, **kw):
         asked.append(text)
+        assert kw.get("voice") is True                 # jawaban voice note → balasan suara bila TTS dikonfigurasi
     monkeypatch.setattr(stt, "configured", configured)
     monkeypatch.setattr(stt, "transcribe", transcribe)
     monkeypatch.setattr(whatsapp_service, "fetch_media", fetch)

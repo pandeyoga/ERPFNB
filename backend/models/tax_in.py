@@ -53,7 +53,7 @@ class TaxCalculateIn(BodyIn):
     monthly_gross: Optional[Money] = None      # pph21; kosong = gross_amount
     service_type: Optional[Short] = None       # pph23/pph42 (kosakata dicek service)
     ptkp_status: Optional[Short] = None        # pph21 (dicek mesin TER)
-    date: OptDate = None                       # ppn: tanggal ketentuan tarif/DPP (bawaan hari ini)
+    date: OptDate = None                       # ppn: ketentuan tarif/DPP; pph23/pph42: jenis objek berlaku (bawaan hari ini)
 
 
 class TaxProfileIn(BodyIn):

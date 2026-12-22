@@ -481,8 +481,8 @@ def test_route_suara_bukan_aksi_agen_dan_bukan_route_uang():
     assert not money_routes.match("POST", "/api/ai/agent/voice/speak")
 
 
-def test_batas_laju_suara_bucket_ai_per_pengguna():
-    """POST suara memakai bucket "ai" (30/menit per pengguna, sama dengan chat); GET config memakai bucket umum."""
+def test_batas_laju_suara_bucket_voice_per_pengguna():
+    """POST suara memakai bucket "voice" (120/menit per pengguna, terpisah dari chat); GET config memakai bucket umum."""
     from starlette.requests import Request
     from core.middleware import RateLimitMiddleware
     from core.security import ACCESS_COOKIE, create_access_token
@@ -492,8 +492,8 @@ def test_batas_laju_suara_bucket_ai_per_pengguna():
         return Request({"type": "http", "method": method, "path": path, "headers": headers, "query_string": b"",
                         "client": ("10.0.0.9", 1234), "server": ("x", 80), "scheme": "http"})
     mw = RateLimitMiddleware.__new__(RateLimitMiddleware)
-    assert mw._classify(req("POST", f"{VOICE}/transcribe")) == ("ai", "user:user-7")
-    assert mw._classify(req("POST", f"{VOICE}/speak")) == ("ai", "user:user-7")
+    assert mw._classify(req("POST", f"{VOICE}/transcribe")) == ("voice", "user:user-7")
+    assert mw._classify(req("POST", f"{VOICE}/speak")) == ("voice", "user:user-7")
     assert mw._classify(req("GET", f"{VOICE}/config")) == ("api", "user:user-7")
 
 

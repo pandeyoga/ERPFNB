@@ -66,15 +66,25 @@ async def build_ebupot_dataset(period: str, wh_type: Optional[str] = None) -> tu
         name = (vendor or {}).get("name") or tx.get("payee_name") or ""
         subtype = tx.get("wh_subtype") or ""
         kop_key = f"{tx['wh_type']}:{subtype}"
-        kop = rules.kop_for(tx["wh_type"], subtype, pemotong.get("kop_map"))
         issues, warnings = [], []
+        date = str(tx.get("wh_date") or "")[:10]
+        if not date:
+            created = local_date_str(tx.get("created_at")) or ""  # L-37: tanggal WIB, bukan UTC[:10]
+            date = created if created.startswith(period) else f"{period}-01"
+            warnings.append("Tanggal pemotongan tidak tercatat — memakai tanggal catatan")
+        # KOP dari objek yang BERLAKU pada tanggal pemotongan (VERIFIKASI_PAJAK #19: konstruksi PP 51/2008 vs PP 9/2022)
+        kop = rules.kop_for(tx["wh_type"], subtype, pemotong.get("kop_map"), on_date=date)
         if not tin:
             issues.append("NPWP/NIK terpotong kosong atau tidak 15/16 digit")
         if not name:
             issues.append("Nama terpotong kosong")
-        if not kop:
+        known = rules.withholding_object(tx["wh_type"], subtype)
+        if not kop and known and not rules.withholding_object(tx["wh_type"], subtype, date):
+            issues.append(f"Jenis {kop_key} ({known['dasar']}) tidak berlaku pada tanggal pemotongan {date} — periksa "
+                          "tarif & isi KOP di Profil Pajak (kop_map) bersama konsultan pajak")
+        elif not kop:
             issues.append(f"Kode objek pajak untuk {kop_key} belum ada — isi di Profil Pajak (kop_map) bersama "
-                          "konsultan pajak")
+                          "konsultan pajak" + (f". {known['catatan']}" if known and known.get("catatan") else ""))
         elif kop_key not in (pemotong.get("kop_map") or {}) and not rules.KOP_DEFAULTS.get(kop_key, {}).get("terverifikasi"):
             warnings.append(f"KOP {kop} dari sumber sekunder — konfirmasi lewat Profil Pajak (kop_map)")
         gross = read_cents(tx, "gross_amount")        # P3/F5: sen (ADR-0012); baris tetap rupiah
@@ -86,11 +96,6 @@ async def build_ebupot_dataset(period: str, wh_type: Optional[str] = None) -> tu
         if ref and abs(rate_pct - float(ref["tarif_pct"])) > 1e-9:
             # Converter BPPU resmi DJP: "Tarif diisi dengan tarif yang sesuai dengan referensi kode objek pajak"
             warnings.append(f"Tarif {rate_pct:g}% ≠ tarif referensi KOP {kop} ({ref['tarif_pct']}%) — periksa")
-        date = str(tx.get("wh_date") or "")[:10]
-        if not date:
-            created = local_date_str(tx.get("created_at")) or ""  # L-37: tanggal WIB, bukan UTC[:10]
-            date = created if created.startswith(period) else f"{period}-01"
-            warnings.append("Tanggal pemotongan tidak tercatat — memakai tanggal catatan")
         rows.append({
             "source_id": tx["id"], "wh_type": tx["wh_type"], "wh_type_label": rules.BUPOT_TYPES[tx["wh_type"]],
             "wh_subtype": subtype, "masa_pajak": int(period[5:7]), "tahun_pajak": period[:4],

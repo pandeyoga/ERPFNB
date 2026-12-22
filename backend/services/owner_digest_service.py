@@ -102,6 +102,15 @@ async def find_telegram_subscription(chat_id) -> Optional[dict]:
     }, {"_id": 0})
 
 
+async def telegram_chat_for(user_id: str) -> Optional[str]:
+    """Chat Telegram aktif milik pengguna (langganan digest) — kanal notifikasi/cadangan Monitor & Otomasi AI."""
+    sub = await get_db().digest_subscriptions.find_one(
+        {"user_id": user_id, "channel": "telegram", "enabled": True, "deleted_at": None}, {"_id": 0, "target": 1},
+        sort=[("updated_at", -1)])
+    target = str((sub or {}).get("target") or "").strip()
+    return target or None
+
+
 async def claim_manual_digest_slot(sub_id: str) -> bool:
     """Klaim atomik jatah `/digest` manual (1× per MANUAL_DIGEST_COOLDOWN_MIN menit per langganan)."""
     now = datetime.now(timezone.utc)

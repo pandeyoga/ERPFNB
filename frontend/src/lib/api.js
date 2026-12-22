@@ -7,6 +7,8 @@ import { attachMoneyIdempotencyKey, settleMoneyIdempotencyKey } from "./idempote
 // Kosong = same-origin (/api diteruskan proxy ke backend). Jangan biarkan undefined → "undefined/api".
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || "";
 export const API_BASE = `${BACKEND_URL}/api`;
+/** Layar aktivasi 2FA wajib (di luar AppShell) — tujuan redirect saat server menjawab MFA_ENROLL_REQUIRED. */
+export const MFA_ENROLL_PATH = "/mfa-setup";
 
 // FE-06: session rides on httpOnly cookies (aurora_at / aurora_rt) — no token in JS storage
 const api = axios.create({
@@ -58,6 +60,10 @@ api.interceptors.request.use((config) => {
 
 // Auto-refresh on 401 + 403 no-access redirect + 429 rate limit handling
 let refreshPromise = null;
+// 401 yang merupakan JAWABAN atas isi permintaan (bukan token akses kedaluwarsa) — tidak memicu refresh/ulang.
+const ANSWER_401_CODES = new Set([
+  "INVALID_CREDENTIALS", "MFA_INVALID_CODE", "ACCOUNT_LOCKED", "MFA_TOKEN_INVALID", "MFA_TOKEN_EXPIRED",
+]);
 api.interceptors.response.use(
   (response) => {
     // Track successful API call duration
@@ -103,6 +109,13 @@ api.interceptors.response.use(
       return api(original);
     }
 
+    // 403 MFA_ENROLL_REQUIRED — peran wajib 2FA (setting MFA_REQUIRED_ROLES) tetapi belum enrol: server hanya
+    // melayani /api/auth/* sampai enrol → arahkan ke layar aktivasi 2FA (pages/MfaEnrollRequired).
+    if (status === 403 && code === "MFA_ENROLL_REQUIRED") {
+      if (window.location.pathname !== MFA_ENROLL_PATH) window.location.href = MFA_ENROLL_PATH;
+      throw error;
+    }
+
     // 403 Forbidden — user doesn't have permission for this resource
     if (status === 403) {
       // Only redirect for full-page requests, not background data fetches
@@ -115,8 +128,12 @@ api.interceptors.response.use(
       throw error;
     }
 
-    const isAuthCall = /\/auth\/(login|refresh)$/.test(original?.url || "");
-    if (status === 401 && !isAuthCall && !original._retry) {
+    // login, refresh & langkah kode 2FA: 401 = jawaban (password/kode salah), bukan sesi kedaluwarsa. Begitu juga
+    // kode jawaban konfirmasi (ganti password, nonaktifkan 2FA): JANGAN refresh + kirim ulang — percobaan salah akan
+    // terhitung dua kali di lockout.
+    const isAuthCall = /\/auth\/(login|refresh|mfa\/verify)$/.test(original?.url || "");
+    const isAnswer = ANSWER_401_CODES.has(code);
+    if (status === 401 && !isAuthCall && !isAnswer && !original._retry) {
       original._retry = true;
       try {
         // expired/missing access cookie → rotate via refresh cookie (single-flight)

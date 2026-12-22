@@ -54,7 +54,7 @@ function WithholdingCalcPreview({ taxType, serviceTypes, defaultService }) {
           <Label className="text-xs md:text-sm font-medium">Jenis Transaksi</Label>
           <SimpleSelect value={stype} onValueChange={setStype} ariaLabel="Jenis transaksi"
             className="w-full"
-            options={serviceTypes.map(s => ({ value: s.code, label: `${s.label} (${(s.rate * 100).toFixed(0)}%)` }))} />
+            options={serviceTypes.map(s => ({ value: s.code, label: `${s.label} (${s.rate_pct}%)` }))} />
         </div>
       </div>
       <Button onClick={calculate} disabled={loading} size="sm" variant="outline" data-testid={`${taxType}-calc-btn`}>
@@ -172,13 +172,20 @@ function ServiceTypeList({ types, color }) {
       stickyHeader={false}
       rowTestIdPrefix="svc-type-row"
       columns={[
-        { key: "code", label: "Kode", primary: true,
-          render: (t) => <span className="text-xs font-medium tabular-nums">{t.code}</span> },
-        { key: "label", label: "Jenis", render: (t) => t.label },
-        { key: "rate", label: "Tarif", numeric: true,
+        { key: "label", label: "Jenis", primary: true,
+          render: (t) => (
+            <div>
+              <div>{t.label}</div>
+              <div className="text-xs text-muted-foreground">{t.dasar}{t.catatan ? ` — ${t.catatan}` : ""}</div>
+            </div>
+          ) },
+        { key: "kop", label: "KOP", render: (t) => (
+          <span className="text-xs tabular-nums">{t.kop || "isi kop_map"}</span>
+        ) },
+        { key: "rate_pct", label: "Tarif", numeric: true,
           render: (t) => (
             <span className={cn("px-2 py-0.5 rounded-full text-xs font-semibold", badge)}>
-              {(t.rate * 100).toFixed(0)}%
+              {t.rate_pct}%
             </span>
           ) },
       ]}

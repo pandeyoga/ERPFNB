@@ -19,7 +19,7 @@ async def list_pages(
     q: Optional[str] = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.read")),
 ):
     """List custom pages."""
     items, total = await cms_pages.list_pages(status, q, page, page_size)
@@ -29,7 +29,7 @@ async def list_pages(
 @router.post("/pages")
 async def create_page(
     payload: CmsPageIn,
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.write")),
 ):
     """Create a custom page."""
     doc = await cms_pages.create_page(payload.model_dump(exclude_unset=True), created_by=user.get("email", "unknown"))
@@ -39,7 +39,7 @@ async def create_page(
 @router.get("/pages/{page_id}")
 async def get_page(
     page_id: str,
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.read")),
 ):
     """Get a single custom page by ID."""
     doc = await cms_pages.get_page(page_id)
@@ -52,7 +52,7 @@ async def get_page(
 async def update_page(
     page_id: str,
     payload: CmsPageIn,
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.write")),
 ):
     """Update a custom page (field yang tidak dikirim tidak berubah)."""
     updated = await cms_pages.update_page(page_id, payload.model_dump(exclude_unset=True))
@@ -62,7 +62,7 @@ async def update_page(
 @router.delete("/pages/{page_id}")
 async def delete_page(
     page_id: str,
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.write")),
 ):
     """Soft delete a custom page."""
     await cms_pages.delete_page(page_id)

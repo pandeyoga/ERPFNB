@@ -20,8 +20,6 @@ export default function About() {
       <PageSEO
         title="About Us — FnB Group Bandung"
         description="FnB Group adalah hospitality group yang membangun ekosistem F&B terbaik di Bandung. 5 brand dari fine dining hingga coffee shop, menggabungkan kreativitas kuliner dengan standar internasional."
-        path="/about"
-        keywords="tentang fnbgroup group, company profile fnbgroup, restoran bandung"
         schemaType="Organization"
         path="/about"
         keywords="FnB Group about, sejarah FnB Group, F&B group Jakarta, hospitality Indonesia"

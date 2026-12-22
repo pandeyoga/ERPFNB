@@ -1,116 +1,72 @@
-"""API structure guardrail tests.
+"""Konvensi struktur API — tanpa jaringan (aplikasi FastAPI asli in-process di atas mongomock).
 
-Ensures the codebase adheres to project-wide conventions:
-- No trailing slashes on any registered route
-- Trailing-slash requests return 400 (not 404 / 307)
+- Tidak ada route terdaftar yang berakhiran "/" (dulu hanya 8 endpoint contoh lewat server hidup; kini SEMUA route).
+- `redirect_slashes=False`: permintaan berakhiran "/" → 400 TRAILING_SLASH (middleware `reject_trailing_slash`),
+  bukan 404 atau 307 (307 memutus POST/PUT karena body dikirim ulang ke URL lain).
+- Middleware tidak mengganggu path yang benar.
 """
 import pytest
+from fastapi.routing import APIRoute, APIWebSocketRoute
 
-pytestmark = pytest.mark.integration
+from tests.inprocess_api import app, client, fresh_db, make_user, run
 
-
-# ── Route-level scan ─────────────────────────────────────────────────────────
-
-def _get_app_routes():
-    """Import server app and return all registered APIRoutes."""
-    import sys, os
-    sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-    # Use the running server's registered routes via http_client is cleaner;
-    # we test behaviour via HTTP rather than introspecting the app object.
-    return []
+pytestmark = pytest.mark.structure
 
 
-@pytest.mark.structure
-def test_no_trailing_slash_on_routes(http_client, admin_token):
-    """Critical endpoints must NOT have trailing-slash definitions.
-
-    Strategy: call a known endpoint with trailing slash and assert 400 (not 200/307).
-    If the route was accidentally defined with a trailing slash, it would return 200.
-    """
-    known_routes_no_slash = [
-        ("GET",  "/finance/journals"),
-        ("GET",  "/procurement/prs"),
-        ("GET",  "/finance/bank-recon/sessions"),
-        ("GET",  "/hr/employees"),
-        ("GET",  "/anomalies"),
-        ("GET",  "/finance/periods"),
-        ("GET",  "/ar/invoices"),
-        ("GET",  "/finance/ap-aging"),
-    ]
-    violations = []
-    for method, path in known_routes_no_slash:
-        # Call WITH trailing slash — must NOT be 200
-        r = getattr(http_client, method.lower())(
-            f"{path}/",
-            headers={"Authorization": f"Bearer {admin_token}"},
-        )
-        if r.status_code == 200:
-            violations.append(f"{method} {path}/ returned 200 — route may be defined with trailing slash!")
-
-    assert not violations, "\n".join(violations)
+def test_no_registered_route_ends_with_slash():
+    application = app()
+    assert application.router.redirect_slashes is False
+    paths = [r.path for r in application.routes if isinstance(r, (APIRoute, APIWebSocketRoute))]
+    assert len(paths) > 300  # seluruh router ikut terdaftar
+    # "/api/" (server.root) tidak pernah tercapai — middleware menolaknya lebih dulu (400). Route mati lama, dibiarkan.
+    bad = sorted(p for p in paths if p not in ("/", "/api/") and p.endswith("/"))
+    assert not bad, f"route berakhiran '/': {bad}"
 
 
-# ── Middleware behaviour ──────────────────────────────────────────────────────
+@pytest.mark.parametrize("method,path", [
+    ("GET", "/api/finance/journals/"),
+    ("GET", "/api/procurement/prs/"),
+    ("GET", "/api/hr/employees/"),
+    ("GET", "/api/anomalies/"),
+    ("GET", "/api/ar/invoices/"),
+    ("POST", "/api/finance/bank-recon/sessions/fake-id/commit/"),
+    ("PATCH", "/api/finance/payments/x/"),
+])
+def test_trailing_slash_is_400_not_404_or_307(monkeypatch, method, path):
+    db = fresh_db(monkeypatch, "api_structure_slash")
 
-@pytest.mark.structure
-def test_trailing_slash_returns_400_not_404_or_307(http_client, admin_token):
-    """Trailing-slash middleware must return 400 with TRAILING_SLASH code."""
-    r = http_client.get(
-        "/finance/journals/",
-        headers={"Authorization": f"Bearer {admin_token}"},
-    )
-    assert r.status_code == 400, (
-        f"Expected 400 for trailing slash, got {r.status_code}. "
-        "Check reject_trailing_slash middleware in server.py"
-    )
-    body = r.json()
-    assert body.get("code") == "TRAILING_SLASH", f"Expected TRAILING_SLASH code, got: {body}"
-    assert "message" in body
-    # Must suggest the correct URL
-    assert "/finance/journals" in body["message"]
+    async def go():
+        hdr = await make_user(db, ["*"])
+        async with client() as c:
+            r = await c.request(method, path, headers=hdr, json={} if method != "GET" else None, follow_redirects=False)
+        assert r.status_code == 400, (r.status_code, r.text[:200])
+        body = r.json()
+        assert body["code"] == "TRAILING_SLASH" and body["success"] is False
+        assert f"Gunakan: {path.rstrip('/')}" in body["message"]
 
-
-@pytest.mark.structure
-def test_trailing_slash_no_307_redirect(http_client, admin_token):
-    """There must be ZERO 307 redirects for trailing-slash requests.
-
-    307 redirects break POST/PUT/PATCH because the body is re-sent to the redirect URL
-    but many HTTP clients don't follow 307 for non-GET methods.
-    """
-    import httpx
-    # httpx by default does NOT follow redirects — so if we get a 307, test catches it
-    r = http_client.post(
-        "/finance/bank-recon/sessions/fake-id/commit/",
-        headers={"Authorization": f"Bearer {admin_token}"},
-        json={},
-        follow_redirects=False,
-    )
-    assert r.status_code != 307, "Got 307 redirect — redirect_slashes should be False!"
-    # Should be 400 (trailing slash guard) not 307
-    assert r.status_code == 400
+    run(go())
 
 
-@pytest.mark.structure
-def test_correct_url_still_works_after_middleware(http_client, admin_token):
-    """Middleware must NOT interfere with valid (no-slash) requests."""
-    r = http_client.get(
-        "/finance/journals",
-        headers={"Authorization": f"Bearer {admin_token}"},
-    )
-    assert r.status_code == 200, (
-        f"Valid request /finance/journals returned {r.status_code} — middleware may be too aggressive"
-    )
+def test_trailing_slash_rejected_before_auth(monkeypatch):
+    """Tanpa token pun jawabannya 400 (bukan 401 lalu klien mengulang ke URL yang tetap salah)."""
+    fresh_db(monkeypatch, "api_structure_noauth")
+
+    async def go():
+        async with client() as c:
+            r = await c.get("/api/finance/journals/")
+        assert r.status_code == 400 and r.json()["code"] == "TRAILING_SLASH"
+
+    run(go())
 
 
-@pytest.mark.structure
-def test_root_path_not_affected(http_client, admin_token):
-    """A valid deep path without trailing slash must not be rejected."""
-    # The middleware allows any path that does NOT end with /.
-    # We test this via a known working endpoint.
-    r = http_client.get(
-        "/master/bank-accounts",
-        headers={"Authorization": f"Bearer {admin_token}"},
-    )
-    assert r.status_code == 200, (
-        f"Valid path /master/bank-accounts returned {r.status_code} — middleware over-blocking"
-    )
+def test_correct_paths_pass_through_middleware(monkeypatch):
+    db = fresh_db(monkeypatch, "api_structure_ok")
+
+    async def go():
+        hdr = await make_user(db, ["*"])
+        async with client() as c:
+            for path in ("/api/finance/journals", "/api/master/bank-accounts", "/api/health"):
+                r = await c.get(path, headers=hdr)
+                assert r.status_code == 200, (path, r.status_code, r.text[:200])
+
+    run(go())

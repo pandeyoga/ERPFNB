@@ -3,8 +3,11 @@ _REPO_ROOT = str(__import__("pathlib").Path(__file__).resolve().parents[2])  # r
 import os
 import pytest
 import requests
+from tests.live_env import base_url as live_base_url
 
-BASE_URL = open((_REPO_ROOT + "/frontend/.env")).read().split("REACT_APP_BACKEND_URL=")[1].split()[0].rstrip("/")
+pytestmark = pytest.mark.live  # butuh stack hidup + data demo (tests/LIVE_TESTS.md)
+
+BASE_URL = live_base_url()
 API = BASE_URL + "/api"
 PWD = "Demo@2026"
 

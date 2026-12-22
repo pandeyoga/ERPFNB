@@ -13,7 +13,7 @@ import pytest
 
 from .conftest import api_get, api_post
 
-pytestmark = pytest.mark.procurement
+pytestmark = [pytest.mark.live, pytest.mark.procurement]
 
 
 class TestListEndpoints:

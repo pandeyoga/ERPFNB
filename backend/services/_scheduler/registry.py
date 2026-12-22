@@ -24,6 +24,7 @@ from services._scheduler.jobs import (
     job_claim_sweeper,
     job_data_invariants,
     job_inventory_batch_expiry,
+    job_ops_heartbeat,
 )
 
 
@@ -78,6 +79,9 @@ def _ensure_registered() -> None:
               description="Harian 05:25 WIB: selaraskan batch dengan stok buku, tandai batch lewat tanggal kedaluwarsa, "
                           "peringatan batch hampir kedaluwarsa (ambang BATCH_EXPIRY_WARN_DAYS) & kedaluwarsa ke "
                           "pengguna stok per toko (L-48 / ADR-0013).")
+    _register("ops_heartbeat", "Heartbeat Pemantau Luar", "*/5 * * * *", job_ops_heartbeat,
+              description="Tiap 5 menit: DB menjawab → ping HEALTHCHECK_PING_URL (pemantau luar, mis. healthchecks.io), "
+                          "tidak → <url>/fail. Pemantau membunyikan alarm bila ping berhenti. Kosong = tidak aktif.")
     _register("data_retention", "Retensi Data", "15 2 * * *", job_data_retention,
               description="Kebijakan retensi registri koleksi, 02:15 WIB: audit log, notifikasi, log aplikasi, riwayat "
                           "scheduler & sesi QA AI dipindah ke <koleksi>_archive (otomatis — dulu hanya manual); cache OCR "

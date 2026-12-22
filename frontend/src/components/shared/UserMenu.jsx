@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   ChevronDown, LogOut, User as UserIcon, Settings as SettingsIcon, KeyRound,
-  Globe2, Store, Building2,
+  Globe2, Store, Building2, ShieldCheck,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { initials } from "@/lib/format";
@@ -135,6 +135,16 @@ export default function UserMenu() {
           data-testid="menu-change-password"
         >
           <KeyRound className="h-4 w-4 mr-2" /> Ubah Password
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          className="cursor-pointer"
+          onSelect={() => { setMenuOpen(false); navigate("/account/security"); }}
+          data-testid="menu-account-security"
+        >
+          <ShieldCheck className="h-4 w-4 mr-2" /> Keamanan Akun
+          {!user.mfa_enabled && (
+            <span className="ml-auto text-xs text-muted-foreground">2FA nonaktif</span>
+          )}
         </DropdownMenuItem>
         <DropdownMenuItem
           className="cursor-pointer"

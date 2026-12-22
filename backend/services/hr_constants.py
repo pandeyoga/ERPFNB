@@ -7,8 +7,9 @@ from datetime import datetime, timezone
 from fractions import Fraction
 
 from core.money import cents_to_float, legacy_to_cents, require_cents, round_sen, to_cents
+from services._pph21 import rules as _pph21_rules
 
-# ── Sprint G: BPJS & PPh21 constants ──────────────────────────────────────────
+# ── Sprint G: BPJS & PTKP ──────────────────────────────────────────
 BPJS_RATES = {
     "jkk_employer": 0.0054,
     "jkm_employer": 0.0030,
@@ -22,35 +23,22 @@ BPJS_RATES = {
     "jkes_base_cap": 12_000_000,
 }
 
-PPH21_BRACKETS = [
-    (0,            60_000_000,   0.05),
-    (60_000_000,   250_000_000,  0.15),
-    (250_000_000,  500_000_000,  0.25),
-    (500_000_000,  5_000_000_000, 0.30),
-    (5_000_000_000, float("inf"), 0.35),
-]
+# PTKP setahun per status (tampilan & validasi Salary Master) — DITURUNKAN dari data PPh 21 `services/_pph21/rules.py`
+# (UU HPP Pasal 7 ayat (1); ADR-0006), bukan angka sendiri. K/I/n = penghasilan istri digabung (SPT Tahunan suami);
+# pemotongan bulanan memakai K/n (`_pph21.engine.withholding_status`). Kalkulator PPh 21 lama metode disetahunkan
+# (`_calc_pph21`, `_compute_progressive_tax`, tabel tarif sendiri) dihapus — kode mati tanpa pemanggil; PPh 21 hanya
+# lewat mesin TER `services/_pph21/` (DUP-06).
+def _ptkp(kawin: bool, istri_digabung: bool, tanggungan: int) -> int:
+    r = _pph21_rules
+    return (r.PTKP_DIRI + (r.PTKP_KAWIN if kawin else 0) + (r.PTKP_ISTRI_DIGABUNG if istri_digabung else 0)
+            + min(tanggungan, r.PTKP_MAX_TANGGUNGAN) * r.PTKP_TANGGUNGAN)
+
 
 PTKP_BY_STATUS = {
-    "TK/0": 54_000_000, "TK/1": 58_500_000, "TK/2": 63_000_000, "TK/3": 67_500_000,
-    "K/0":  58_500_000, "K/1":  63_000_000, "K/2":  67_500_000, "K/3":  72_000_000,
-    "K/I/0": 112_500_000, "K/I/1": 117_000_000, "K/I/2": 121_500_000, "K/I/3": 126_000_000,
+    **{f"TK/{n}": _ptkp(False, False, n) for n in range(4)},
+    **{f"K/{n}": _ptkp(True, False, n) for n in range(4)},
+    **{f"K/I/{n}": _ptkp(True, True, n) for n in range(4)},
 }
-PTKP_DEFAULT = 54_000_000
-
-
-def _compute_progressive_tax(pkp: float) -> float:
-    tax = 0.0
-    remaining = pkp
-    for lower, upper, rate in PPH21_BRACKETS:
-        if remaining <= 0:
-            break
-        bracket_size = (upper - lower) if upper != float("inf") else remaining
-        taxable = min(remaining, bracket_size)
-        if taxable > 0:
-            tax += taxable * rate
-        remaining -= taxable
-    # money-ok: kalkulator pajak, golden F5
-    return round(tax, 2)
 
 
 _BPJS_EMPLOYEE = ("jht_employee", "jp_employee", "jkes_employee")
@@ -85,29 +73,6 @@ def _calc_bpjs(gross, enrolled: bool) -> dict:
     b = bpjs_cents(legacy_to_cents(gross) or 0, enrolled)
     return {"employee": cents_to_float(b["employee_sen"]), "employer": cents_to_float(b["employer_sen"]),
             "detail": bpjs_detail(b)}
-
-
-def _calc_pph21(monthly_gross: float, ptkp_status: str) -> dict:
-    if monthly_gross <= 0:
-        return {"monthly_tax": 0.0, "annual_gross": 0.0, "annual_pkp": 0.0, "annual_tax": 0.0}
-    annual_gross = monthly_gross * 12
-    biaya_jabatan = min(annual_gross * 0.05, 6_000_000)
-    net_income = annual_gross - biaya_jabatan
-    ptkp = PTKP_BY_STATUS.get(ptkp_status, PTKP_DEFAULT)
-    annual_pkp = max(net_income - ptkp, 0)
-    annual_pkp = int(annual_pkp / 1000) * 1000
-    annual_tax = _compute_progressive_tax(annual_pkp)
-    # money-ok: kalkulator pajak, golden F5
-    monthly_tax = round(annual_tax / 12, 2)
-    return {
-        "monthly_tax": monthly_tax,
-        "annual_gross": annual_gross,
-        "biaya_jabatan": biaya_jabatan,
-        "ptkp": ptkp,
-        "annual_pkp": annual_pkp,
-        "annual_tax": annual_tax,
-        "ptkp_status": ptkp_status,
-    }
 
 
 def _now() -> str:

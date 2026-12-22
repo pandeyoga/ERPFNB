@@ -19,6 +19,9 @@ export const AI_UNAVAILABLE_REASONS = {
   ai_disabled_env: "AI dimatikan di server (FEATURE_AI_ENABLED).",
   ai_disabled_policy: "AI sedang dimatikan oleh admin (Asisten AI → Pemakaian & Pengaturan).",
   no_api_key: "Kunci API Claude belum diisi (Admin → Integrations → AI (Claude)).",
+  ai_disabled_role: "Asisten AI dinonaktifkan untuk peran Anda oleh admin AI.",
+  budget_user_exceeded: "Batas pemakaian AI Anda bulan ini sudah tercapai — hubungi admin AI untuk menaikkan batas.",
+  budget_feature_exceeded: "Anggaran Asisten AI bulan ini sudah habis — hubungi admin AI.",
 };
 
 const keyOf = (user) => `aurora_ai_panel_session_${user?.id || "anon"}`;
@@ -88,7 +91,7 @@ function Panel({ user }) {
           </div>
           {status && !status.available ? (
             <div className="p-4 text-sm text-muted-foreground" data-testid="ai-unavailable">
-              {AI_UNAVAILABLE_REASONS[status.reason] || "AI tidak tersedia."}
+              {status.message || AI_UNAVAILABLE_REASONS[status.reason] || "AI tidak tersedia."}
             </div>
           ) : (
             <AgentChat chat={chat} compact onNavigated={() => setOpen(false)} />

@@ -197,6 +197,9 @@ export function resolveNavContext(pathname) {
     if (pathname === "/me") {
       return { portal: null, section: null, item: { name: "Pengajuan Saya", path: "/me" }, match: "exact" };
     }
+    if (pathname === "/account/security") {
+      return { portal: null, section: null, item: { name: "Keamanan Akun", path: pathname }, match: "exact" };
+    }
     return { portal: null, section: null, item: null, match: null };
   }
   const own = matchInPortal(portal, pathname, under);

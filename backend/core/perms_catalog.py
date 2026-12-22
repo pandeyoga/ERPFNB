@@ -105,6 +105,9 @@ PERMISSIONS_CATALOG: list[dict] = [
     {"code": "finance.budget.create", "category": "Finance", "label": "Create budget"},
     {"code": "finance.budget.update", "category": "Finance", "label": "Update budget"},
     {"code": "finance.budget.delete", "category": "Finance", "label": "Delete budget"},
+    # SEC-12: dulu `require_perm("admin")` (kode tak ada di katalog → hanya `*`). Tanpa grant bawaan: admin memberikannya
+    # lewat layar Peran bila perlu.
+    {"code": "finance.budget.unlock", "category": "Finance", "label": "Unlock locked budget"},
     
     # Sprint 2 — AR Ledger
     {"code": "finance.ar.read", "category": "Finance", "label": "Read AR invoices"},
@@ -151,6 +154,7 @@ PERMISSIONS_CATALOG: list[dict] = [
     {"code": "admin.user.update", "category": "Admin", "label": "Update users"},
     {"code": "admin.user.disable", "category": "Admin", "label": "Disable users"},
     {"code": "admin.user.reset_password", "category": "Admin", "label": "Reset password"},
+    {"code": "admin.user.mfa_reset", "category": "Admin", "label": "Reset 2FA user lain"},
     {"code": "admin.user.impersonate", "category": "Admin", "label": "Impersonate user"},
     {"code": "admin.role.manage", "category": "Admin", "label": "Manage roles"},
     {"code": "admin.master_data.manage", "category": "Admin", "label": "Manage master data"},

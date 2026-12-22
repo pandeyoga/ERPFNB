@@ -5,15 +5,15 @@ Rencana: docs/ai/AGENTIC_AI_PLAN_2026-11-25.md.
 """
 from typing import Optional, Union
 
-from fastapi import APIRouter, Depends, File, Query, UploadFile
-from fastapi.responses import Response
+from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
+from fastapi.responses import Response, StreamingResponse
 
 from core.exceptions import ok_envelope
 from core.security import require_perm
 from models.ai_in import (ActionApproveIn, ActionBatchIn, ActionRejectIn, AgentChatIn, AgentFeedbackIn, AgentPrefsIn,
                           PinCreateIn, VoiceSpeakIn)
 from services.ai import library, pins, prefs, voice
-from services.ai.agent import actions, catalog, runtime
+from services.ai.agent import actions, catalog, live, runtime
 
 router = APIRouter(prefix="/api/ai/agent", tags=["ai-agent"])
 USE = "ai.agent.use"
@@ -22,7 +22,8 @@ USE = "ai.agent.use"
 @router.post("/chat")
 async def chat(payload: AgentChatIn, user: dict = Depends(require_perm(USE))):
     """{message, session_id?, attachments?: [attachment_id], context?: {path, title, agent, voice}, scope?: {brand_id,
-    outlet_id, brand_name, outlet_name}} → {session_id, run_id}. Poll GET /runs/{run_id} untuk langkah & jawaban.
+    outlet_id, brand_name, outlet_name}} → {session_id, run_id}. Ikuti GET /runs/{run_id}/stream (SSE: langkah + teks
+    mengalir) atau poll GET /runs/{run_id} untuk langkah & jawaban.
     `context.voice: true` = pesan dari dikte/Mode suara (agen menjawab ringkas dulu; persetujuan tetap lewat tombol)."""
     return ok_envelope(await runtime.start_run(
         user, message=payload.message or "", session_id=payload.session_id or None,
@@ -61,7 +62,18 @@ async def personas(user: dict = Depends(require_perm(USE))):
 
 @router.get("/runs/{run_id}")
 async def get_run(run_id: str, user: dict = Depends(require_perm(USE))):
+    """Status run: events (langkah), `draft.text` (jawaban yang sedang ditulis, selama `running`), answer saat selesai."""
     return ok_envelope(await runtime.get_run(run_id, user))
+
+
+@router.get("/runs/{run_id}/stream", summary="Aliran langsung run agen (SSE): langkah, teks mengalir, selesai")
+async def stream_run(run_id: str, request: Request, user: dict = Depends(require_perm(USE))):
+    """`text/event-stream` — event `step` {i, label}, `text` {at, delta} (draf = draf[:at] + delta), `done` {status,
+    error} lalu ditutup, `error` {message}; komentar `: ping` tiap ±15 dtk. Hanya pemilik run (selain itu 404, juga
+    run tak dikenal). Protokol & batas: services/ai/agent/live.py. Proxy wajib tanpa buffering/kompresi untuk path ini."""
+    run = await runtime.get_run(run_id, user)
+    return StreamingResponse(live.sse(run, is_disconnected=request.is_disconnected), media_type="text/event-stream",
+                             headers=dict(live.SSE_HEADERS))
 
 
 @router.get("/sessions")
@@ -132,7 +144,9 @@ async def get_prefs(user: dict = Depends(require_perm(USE))):
 
 @router.put("/prefs", summary="Ubah preferensi Asisten AI saya")
 async def put_prefs(payload: AgentPrefsIn, user: dict = Depends(require_perm(USE))):
-    return ok_envelope(await prefs.set_prefs(user, practice=bool(payload.practice)))
+    sent = payload.model_dump(exclude_unset=True)
+    qh = sent.get("quiet_hours")
+    return ok_envelope(await prefs.set_prefs(user, practice=sent.get("practice"), quiet_hours=qh))
 
 
 @router.post("/feedback", summary="Umpan balik jawaban Asisten AI (👍/👎)")

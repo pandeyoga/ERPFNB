@@ -45,13 +45,22 @@ async def _preview(op: catalog.Op, user: dict, path_params: dict, body: Any, sco
     return None
 
 
+def _ensure_writes(policy: dict) -> None:
+    """Kebijakan efektif pengguna (tombol darurat global + override peran) mengizinkan aksi tulis AI?"""
+    if policy.get("write_actions_enabled", True):
+        return
+    if policy.get("write_role_disabled"):
+        raise ValidationError("Aksi tulis oleh AI dinonaktifkan untuk peran Anda (Pengaturan AI → Override per peran).",
+                              code="AI_WRITES_DISABLED_FOR_ROLE")
+    raise ValidationError("Aksi tulis oleh AI sedang dimatikan (AI Hub → Pengaturan).")
+
+
 async def propose(*, user: dict, session_id: str, run_id: Optional[str], summary: str, items: list[dict],
                   scope: Optional[dict] = None) -> dict:
     """Buat satu batch usulan. Mengembalikan {batch_id, actions:[...]} atau error per item."""
     from services.ai import client as ai_client
-    policy = await ai_client.get_policy()
-    if not policy.get("write_actions_enabled", True):
-        raise ValidationError("Aksi tulis oleh AI sedang dimatikan (AI Hub → Pengaturan).")
+    policy = await ai_client.effective_policy(user)
+    _ensure_writes(policy)
     if not items:
         raise ValidationError("Tidak ada aksi yang diusulkan")
     perms = set(user.get("permissions") or [])
@@ -82,6 +91,7 @@ async def propose(*, user: dict, session_id: str, run_id: Optional[str], summary
             "reason": (it.get("reason") or "")[:1000], "batch_summary": summary[:1000], "risk": op.risk,
             "scope": scope or {}, "status": "pending", "preview": None, "result": None, "error": None,
             "idempotency_key": str(uuid.uuid4()), "created_at": _now(), "decided_at": None, "decided_by": None,
+            "policy_version": policy.get("version"),     # §8 audit: versi kebijakan AI saat usulan dibuat
         }
         doc["preview"] = await _preview(op, user, doc["path_params"], doc["body"], scope)
         await get_db().ai_actions.insert_one(doc)
@@ -106,9 +116,8 @@ async def approve(action_id: str, user: dict, *, body: Any = None) -> dict:
     a = await _get_owned(action_id, user)
     if a["status"] != "pending":
         return serialize(a)
-    policy = await ai_client.get_policy()
-    if not policy.get("write_actions_enabled", True):
-        raise ValidationError("Aksi tulis oleh AI sedang dimatikan (AI Hub → Pengaturan).")
+    policy = await ai_client.effective_policy(user)
+    _ensure_writes(policy)
     db = get_db()
     upd: dict = {"status": "executing", "decided_at": _now(), "decided_by": user["id"]}
     if body is not None:

@@ -112,6 +112,23 @@ class GenerateJournalIn(BodyIn):
     context: Optional[JournalContextIn] = None
 
 
+class AiRoleOverrideIn(BodyIn):
+    """Override kebijakan AI untuk satu peran. `budget_mode`: inherit (ikut batas bawaan per pengguna) | unlimited |
+    limit (pakai `user_monthly_budget_usd`)."""
+    role_id: IdStr
+    enabled: Optional[bool] = True
+    write_actions_enabled: Optional[bool] = True
+    budget_mode: Optional[Literal["inherit", "unlimited", "limit"]] = "inherit"
+    user_monthly_budget_usd: _f(ge=0, le=100_000) = None
+
+
+class AiQuietHoursIn(BodyIn):
+    """Jam tenang notifikasi otomasi (kebijakan umum, WIB HH:MM; boleh melewati tengah malam)."""
+    enabled: Optional[bool] = None
+    start: Optional[S20] = None
+    end: Optional[S20] = None
+
+
 class AiPolicyIn(BodyIn):
     """Kebijakan AI — semua opsional; nilai dinormalkan & dibatasi di `services/ai/client.update_policy`."""
     enabled: Optional[bool] = None
@@ -123,6 +140,11 @@ class AiPolicyIn(BodyIn):
     practice_mode: Optional[bool] = None
     mask_pii: Optional[bool] = None
     retention_days: LooseFloat = None
+    user_monthly_budget_usd: _f(ge=0, le=100_000) = None
+    feature_budgets_usd: Optional[dict[S50, Annotated[float, Field(ge=0, le=100_000, allow_inf_nan=False)]]] = Field(
+        None, max_length=60, description="{fitur: batas USD/bulan}; 0 = hapus batas fitur itu")
+    role_overrides: Optional[list[AiRoleOverrideIn]] = Field(None, max_length=100)
+    quiet_hours: Optional[AiQuietHoursIn] = None
 
 
 # ───────────────────────────── /api/ai/agent ─────────────────────────────
@@ -181,8 +203,17 @@ class ActionBatchIn(_Decision):
     reason: Optional[S1000] = ""
 
 
+class QuietHoursUserIn(BodyIn):
+    """Jam tenang pribadi: ikut (kebijakan umum) | mati (selalu kirim) | atur (jendela sendiri, WIB HH:MM)."""
+    mode: Optional[Literal["ikut", "mati", "atur"]] = None
+    start: Optional[S20] = None
+    end: Optional[S20] = None
+
+
 class AgentPrefsIn(BodyIn):
-    practice: Optional[bool] = False
+    """Hanya field yang dikirim yang diubah (`practice`, `quiet_hours`)."""
+    practice: Optional[bool] = None
+    quiet_hours: Optional[QuietHoursUserIn] = None
 
 
 class AgentFeedbackIn(BodyIn):
@@ -332,6 +363,8 @@ class AutomationIn(BodyIn):
     kind: Optional[S20] = None
     schedule: Optional[AutomationScheduleIn] = None
     channels: Optional[list[S20]] = Field(None, max_length=5)
+    fallback: Optional[list[S20]] = Field(None, max_length=4, description="Kanal cadangan berurutan bila kanal utama gagal")
+    priority: Optional[Literal["normal", "kritis"]] = Field(None, description="kritis = tetap dikirim saat jam tenang")
     enabled: Optional[bool] = None
     scope: Optional[AgentScopeIn] = None
     instruction: Optional[S5000] = None

@@ -1,7 +1,8 @@
 """Aturan pajak keluaran Indonesia sebagai DATA + fungsi hitung murni (P1-1; audit data 2026-12-12: L-13, L-14).
 
 Satu tempat untuk tarif PPN berlaku-tanggal, metode DPP (harga jual vs nilai lain 11/12), kode transaksi faktur,
-pembulatan rupiah, format identitas (NPWP 16 digit, NIK, NITKU 22 digit), dan kode objek pajak e-Bupot Unifikasi.
+pembulatan rupiah, format identitas (NPWP 16 digit, NIK, NITKU 22 digit), serta objek, tarif & kode objek pajak PPh
+potong (PPh 23 / PPh 4 ayat (2), berlaku-tanggal, `WITHHOLDING_OBJECTS`) untuk Tax Center, form Pembayaran & e-Bupot.
 Kode lain TIDAK boleh menulis angka/format pajak sendiri — baca dari modul ini (De5 / AM-7: aturan pajak tak terparameter).
 
 **Verifikasi sumber resmi (12 Des 2026, `docs/tax/VERIFIKASI_PAJAK_2026-12.md`).** Butir yang dicocokkan dengan naskah
@@ -141,7 +142,9 @@ SOURCES: dict[str, dict] = {
         "judul": "Kode objek pajak e-Bupot Unifikasi beserta tarif: sheet REF converter BPPU Excel→XML resmi DJP "
                  "(mis. 24-100-02 Sewa selain tanah/bangunan 2%; 24-104-03 Jasa Konsultan 2%; 28-403-02 Persewaan "
                  "Tanah dan/atau Bangunan 10%). Lampiran A PER-11/PJ/2025 diganti PER-12/PJ/2026 (1 Okt 2026) — "
-                 "cocokkan bila DJP memperbarui converter.",
+                 "cocokkan bila DJP memperbarui converter. Dibaca ulang 2026-12-22 (berkas diubah DJP 4 Sep 2025): "
+                 "konstruksi PP 9/2022 28-409-22…28, dividen 24-101-01 (PPh 23) / 28-419-01 (OP dalam negeri, final "
+                 "10%), bunga 24-102-01, hadiah 24-100-01; sheet DATA contoh 28-403-02 DPP 10.000 × 10% = 1.000.",
         "url": ["https://www.pajak.go.id/media/bppu-excel-to-xml-v-3-51841003",
                 "https://www.pajak.go.id/en/regulations/yNdK4DJlB8-per-12-pj-2026"],
         "terverifikasi": True,
@@ -149,6 +152,66 @@ SOURCES: dict[str, dict] = {
     "UU_KUP_PSL28_11": {
         "judul": "UU 28/2007 (KUP) Pasal 28 ayat (11): buku, catatan & dokumen dasar pembukuan wajib disimpan 10 tahun.",
         "url": ["https://jdih.kemenkeu.go.id/api/download/fulltext/2007/28TAHUN2007UU.htm"],
+        "terverifikasi": True,
+    },
+    # ── PPh potong (PPh 23 / PPh 4 ayat (2)) — naskah resmi dibaca 2026-12-22 (docs/tax/VERIFIKASI_PAJAK_2026-12.md #19)
+    "UU_PPH_PSL23": {
+        "judul": "UU PPh Pasal 23 (UU 36/2008, berlaku 1 Jan 2009; susunan dalam satu naskah edisi 2023, tidak diubah "
+                 "UU HPP): ayat (1) huruf a — 15% dari bruto atas dividen (Pasal 4 ayat (1) huruf g), bunga, royalti, "
+                 "hadiah/penghargaan/bonus selain yang dipotong PPh 21; huruf c — 2% atas sewa & penggunaan harta "
+                 "(kecuali yang dikenai PPh Pasal 4 ayat (2)) serta jasa teknik, manajemen, konstruksi, konsultan & jasa "
+                 "lain; ayat (1a) tanpa NPWP tarif 100% lebih tinggi; ayat (4) huruf c TIDAK dipotong atas dividen "
+                 "Pasal 4 ayat (3) huruf f dan dividen orang pribadi Pasal 17 ayat (2c).",
+        "url": ["https://jdih.kemenkeu.go.id/api/download/fulltext/2008/36TAHUN2008UU.htm",
+                "https://jdih.kemenkeu.go.id/api/download/50e4f976-7d46-4bbc-9230-e213a1674197/"
+                "6ba9bf742c1740638310f4687d17e8e4.pdf"],
+        "terverifikasi": True,
+    },
+    "UU_HPP_DIVIDEN": {
+        "judul": "UU 7/2021 (HPP) Pasal 3 angka 1 → UU PPh Pasal 4 ayat (3) huruf f angka 1: dividen dari dalam negeri "
+                 "yang diterima WP orang pribadi dalam negeri (sepanjang diinvestasikan di Indonesia dalam jangka waktu "
+                 "tertentu) dan/atau WP BADAN dalam negeri dikecualikan dari objek PPh; berlaku Tahun Pajak 2022 "
+                 "(UU HPP Pasal 17 ayat (1)). UU PPh Pasal 17 ayat (2c)–(2d): dividen ke WP orang pribadi dalam negeri "
+                 "paling tinggi 10% dan bersifat final (besaran diatur PP).",
+        "url": ["https://jdih.kemenkeu.go.id/api/download/a9faab97-aca7-4f87-9fdc-faa8123d1454/7TAHUN2021UU.pdf"],
+        "terverifikasi": True,
+    },
+    "PP_9_2022": {
+        "judul": "PP 9/2022 (Perubahan Kedua PP 51/2008, LN 2022 No. 47) Pasal I angka 3 → Pasal 3 ayat (1): PPh final "
+                 "jasa konstruksi a. 1,75% pekerjaan konstruksi penyedia ber-SBU kualifikasi kecil / SKK perseorangan; "
+                 "b. 4% pekerjaan konstruksi tanpa SBU/SKK; c. 2,65% pekerjaan konstruksi penyedia lain (Penjelasan: "
+                 "antara lain kualifikasi menengah, besar, spesialis); d. 2,65% pekerjaan konstruksi terintegrasi "
+                 "ber-SBU; e. 4% terintegrasi tanpa SBU; f. 3,5% konsultansi konstruksi ber-SBU/SKK; g. 6% konsultansi "
+                 "tanpa SBU/SKK. Pasal II angka 1: pembayaran kontrak SEBELUM berlaku → PP 51/2008 jo PP 40/2009, "
+                 "pembayaran SEJAK berlaku → PP ini (menurut tanggal pembayaran); Pasal II angka 3: berlaku tanggal "
+                 "diundangkan, 21 Februari 2022. Pasal 10D: dievaluasi setelah 3 Tahun Pajak (JDIH 22 Des 2026: PP 9/2022 "
+                 "masih perubahan terakhir PP 51/2008).",
+        "url": ["https://jdih.kemenkeu.go.id/api/download/9f4b118b-2f73-43d0-9537-b07663657f60/9TAHUN2022PP.pdf",
+                "https://jdih.kemenkeu.go.id/dok/pp-9-tahun-2022",
+                "https://www.pajak.go.id/id/siaran-pers/tarif-pph-final-jasa-konstruksi-turun"],
+        "terverifikasi": True,
+    },
+    "PP_51_2008": {
+        "judul": "PP 51/2008 (naskah asli) Pasal 3 ayat (1): pelaksanaan konstruksi a. 2% kualifikasi usaha kecil, "
+                 "b. 4% tanpa kualifikasi usaha, c. 3% selain a & b; perencanaan/pengawasan d. 4% dengan kualifikasi "
+                 "usaha, e. 6% tanpa kualifikasi usaha; Pasal 12: berlaku 1 Januari 2008. PP 40/2009 hanya mengubah "
+                 "Pasal 10 (peralihan).",
+        "url": ["https://jdih.kemenkeu.go.id/api/download/fulltext/2008/51TAHUN2008PP.htm",
+                "https://jdih.kemenkeu.go.id/api/download/f3367178-b387-4326-b3d6-1c7bd1ec6fb1/40TAHU2009PP.pdf"],
+        "terverifikasi": True,
+    },
+    "PP_34_2017": {
+        "judul": "PP 34/2017 Pasal 4 ayat (1): PPh final atas persewaan tanah dan/atau bangunan 10% dari jumlah bruto "
+                 "nilai persewaan; Pasal 7: berlaku 2 Januari 2018.",
+        "url": ["https://jdih.kemenkeu.go.id/api/download/fulltext/2017/34TAHUN2017PP.pdf"],
+        "terverifikasi": True,
+    },
+    "PP_34_2016": {
+        "judul": "PP 34/2016 Pasal 2 ayat (1): PPh final pengalihan hak atas tanah dan/atau bangunan 2,5% (1% rumah "
+                 "sederhana oleh pengembang; 0% kepada pemerintah/BUMN/BUMD penugasan); Pasal 3 ayat (1): DISETOR "
+                 "SENDIRI oleh penerima penghasilan (penjual) sebelum akta ditandatangani — bukan dipotong pembeli; "
+                 "Pasal 12: berlaku 30 hari sejak diundangkan (8 Agustus 2016).",
+        "url": ["https://jdih.kemenkeu.go.id/api/download/fulltext/2016/34TAHUN2016PP.pdf"],
         "terverifikasi": True,
     },
 }
@@ -370,42 +433,194 @@ def compute_ppn_document(line_amounts: Iterable, terms: dict) -> dict:
             "lines": [{"dpp": a, "dpp_nilai_lain": b, "ppn": c} for a, b, c in zip(line_dpp, line_nl, line_ppn)]}
 
 
-# ── e-Bupot Unifikasi: kode objek pajak (KOP) ───────────────────────────────────────────────────────────────────────
-# kunci "<wh_type>:<wh_subtype>" (subtype dari models/tax.py PPH23/PPH42_SERVICE_TYPES). `kode=None` = belum ada sumber
-# yang bisa dicek → baris e-Bupot ditahan sampai KOP diisi di Profil Pajak (`kop_map`) oleh konsultan. JANGAN menebak.
-_KOP_SRC = "KOP_BPPU_REF"   # sheet REF converter BPPU Excel→XML resmi DJP (kode, nama, tarif) — terverifikasi
+# ── PPh potong (PPh 23 / PPh 4 ayat (2)): objek, tarif & KOP berlaku-tanggal ───────────────────────────────────────
+# SATU sumber untuk daftar jenis PPh potong (Tax Center, form Pembayaran, kalkulator `/api/tax/calculate`, e-Bupot
+# Unifikasi). Dulu tiga salinan berbeda (models/tax.py, PaymentForm.jsx, KOP_DEFAULTS) dengan tarif konstruksi PP 51/2008
+# dan label "Dividen ke WP Badan" (bertentangan UU HPP) — temuan #19 docs/tax/VERIFIKASI_PAJAK_2026-12.md.
+#
+# Kunci = (wh_type, kode `wh_subtype`). Kode TIDAK pernah dipakai ulang untuk arti lain: kategori yang berubah dasar
+# hukumnya mendapat kode baru, kode lama tetap ada (dokumen lama) dengan `berlaku_sampai`/`ditawarkan=False`.
+# Berlaku-tanggal menurut TANGGAL PEMBAYARAN/PEMOTONGAN (PP 9/2022 Pasal II angka 1). `kop` = kode objek pajak dari sheet
+# REF converter BPPU resmi DJP (`KOP_BPPU_REF`); None = tidak bisa dipastikan → baris e-Bupot ditahan sampai `kop_map`
+# Profil Pajak diisi konsultan. JANGAN menebak. Semua butir tetap PERLU VERIFIKASI KONSULTAN PAJAK.
+_KOP_SRC = "KOP_BPPU_REF"
+_PP9_MULAI = "2022-02-21"        # PP 9/2022 Pasal II angka 3 — diundangkan & berlaku 21 Februari 2022
+_PP51_SAMPAI = "2022-02-20"      # pembayaran sebelum PP 9/2022 berlaku → PP 51/2008 jo PP 40/2009 (Pasal II angka 1 a)
+_PP51_MULAI = "2008-01-01"       # PP 51/2008 Pasal 12
+_UU_PPH_2009 = "2009-01-01"      # UU 36/2008 berlaku 1 Januari 2009 (Pasal 23 ayat (1) tarif 15% / 2%)
+_HPP_TP2022 = "2022-01-01"       # UU HPP Pasal 17 ayat (1): ketentuan PPh (Pasal 3) berlaku Tahun Pajak 2022
 
 
-def _kop(kode: str, label: str, tarif) -> dict:
-    return {"kode": kode, "label": label, "tarif_pct": tarif, "sumber": _KOP_SRC, "terverifikasi": True}
+def _wh(wh_type: str, kode: str, label: str, tarif_pct: str, *, kop: Optional[str] = None, kop_nama: str = "",
+        mulai: str, sampai: Optional[str] = None, dasar: str, sumber: tuple, ditawarkan: bool = True,
+        catatan: str = "") -> dict:
+    return {"wh_type": wh_type, "code": kode, "label": label, "tarif_pct": Decimal(tarif_pct), "kop": kop,
+            "kop_nama": kop_nama, "berlaku_mulai": mulai, "berlaku_sampai": sampai, "dasar": dasar,
+            "sumber": tuple(sumber) + ((_KOP_SRC,) if kop else ()), "ditawarkan": ditawarkan, "catatan": catatan}
 
 
+_P23 = ("UU_PPH_PSL23",)
+WITHHOLDING_OBJECTS: tuple[dict, ...] = (
+    # ── PPh Pasal 23 (UU PPh Pasal 23 ayat (1)) ──
+    _wh("pph23", "jasa", "Jasa lain (umum)", "2", mulai=_UU_PPH_2009, dasar="UU PPh Pasal 23 ayat (1) huruf c angka 2",
+        sumber=_P23, catatan="KOP per jenis jasa (REF: puluhan kode 24-104-xx, mis. 24-104-36 kebersihan, 24-104-39 "
+                             "katering) — isi `kop_map` Profil Pajak; baris e-Bupot ditahan sampai diisi."),
+    _wh("pph23", "teknik", "Jasa teknik", "2", kop="24-104-01", kop_nama="Jasa Teknik", mulai=_UU_PPH_2009,
+        dasar="UU PPh Pasal 23 ayat (1) huruf c angka 2", sumber=_P23),
+    _wh("pph23", "manajemen", "Jasa manajemen", "2", kop="24-104-02", kop_nama="Jasa Manajemen", mulai=_UU_PPH_2009,
+        dasar="UU PPh Pasal 23 ayat (1) huruf c angka 2", sumber=_P23),
+    _wh("pph23", "konsultan", "Jasa konsultan", "2", kop="24-104-03", kop_nama="Jasa Konsultan", mulai=_UU_PPH_2009,
+        dasar="UU PPh Pasal 23 ayat (1) huruf c angka 2", sumber=_P23),
+    _wh("pph23", "sewa", "Sewa & penggunaan harta selain tanah/bangunan", "2", kop="24-100-02",
+        kop_nama="Sewa dan penghasilan lain sehubungan dengan penggunaan harta kecuali sewa tanah dan/atau bangunan "
+                 "yang telah dikenai PPh Pasal 4 ayat (2)",
+        mulai=_UU_PPH_2009, dasar="UU PPh Pasal 23 ayat (1) huruf c angka 1", sumber=_P23),
+    _wh("pph23", "royalti", "Royalti", "15", kop="24-103-01", kop_nama="Royalti", mulai=_UU_PPH_2009,
+        dasar="UU PPh Pasal 23 ayat (1) huruf a angka 3", sumber=_P23),
+    _wh("pph23", "bunga_nonfinal", "Bunga (selain bunga yang dikenai PPh final Pasal 4 ayat (2))", "15",
+        kop="24-102-01", kop_nama="Bunga Selain yang Dikenakan PPh Pasal 4 ayat (2)", mulai=_UU_PPH_2009,
+        dasar="UU PPh Pasal 23 ayat (1) huruf a angka 2", sumber=_P23,
+        catatan="Bunga deposito/tabungan bank dikenai PPh final Pasal 4 ayat (2); penghasilan yang dibayar ke bank "
+                "tidak dipotong (Pasal 23 ayat (4) huruf a)."),
+    _wh("pph23", "hadiah", "Hadiah, penghargaan, bonus (selain yang dipotong PPh 21)", "15", kop="24-100-01",
+        kop_nama="Hadiah, Penghargaan, Bonus dan Lainnya Selain yang Telah Dipotong PPh Pasal 21 Ayat (1) Huruf E UU PPh",
+        mulai=_UU_PPH_2009, dasar="UU PPh Pasal 23 ayat (1) huruf a angka 4", sumber=_P23),
+    _wh("pph23", "dividen_objek", "Dividen — hanya penerima yang masih objek PPh 23 (bukan WP badan/OP dalam negeri)",
+        "15", kop="24-101-01", kop_nama="Dividen", mulai=_HPP_TP2022, dasar="UU PPh Pasal 23 ayat (1) huruf a angka 1",
+        sumber=_P23 + ("UU_HPP_DIVIDEN",),
+        catatan="Dividen dalam negeri ke WP badan dalam negeri BUKAN objek PPh (UU PPh Pasal 4 ayat (3) huruf f angka 1 "
+                "huruf b, diubah UU HPP) dan tidak dipotong (Pasal 23 ayat (4) huruf c); ke WP orang pribadi dalam "
+                "negeri pakai PPh 4(2) 'Dividen ke orang pribadi'. Penerima yang tersisa (mis. bentuk usaha tetap) — "
+                "pastikan dengan konsultan."),
+    # kode lama — tetap untuk dokumen lama, tidak ditawarkan untuk transaksi baru
+    _wh("pph23", "bunga", "Bunga / Hadiah (kode lama — pilih Bunga atau Hadiah)", "15", mulai=_UU_PPH_2009,
+        dasar="UU PPh Pasal 23 ayat (1) huruf a angka 2 & 4", sumber=_P23, ditawarkan=False,
+        catatan="Label lama menggabungkan bunga (KOP 24-102-01) dan hadiah (KOP 24-100-01) — KOP tidak bisa dipastikan; "
+                "dokumen lama diisi lewat `kop_map` (pph23:bunga) setelah diperiksa."),
+    _wh("pph23", "dividen", "Dividen ke WP Badan (kode lama — umumnya bukan objek PPh)", "15", mulai=_UU_PPH_2009,
+        dasar="UU PPh Pasal 23 ayat (1) huruf a angka 1; Pasal 4 ayat (3) huruf f", sumber=_P23 + ("UU_HPP_DIVIDEN",),
+        ditawarkan=False,
+        catatan="Sejak Tahun Pajak 2022 (UU HPP) dividen dalam negeri ke WP badan dalam negeri dikecualikan dari objek "
+                "PPh (UU PPh Pasal 4 ayat (3) huruf f angka 1 huruf b) dan tidak dipotong PPh 23 (Pasal 23 ayat (4) "
+                "huruf c). Potongan lama berlabel ini perlu diperiksa konsultan; KOP tidak diisi otomatis."),
+    # ── PPh Pasal 4 ayat (2) — final ──
+    _wh("pph42", "sewa_bangunan", "Sewa tanah/bangunan", "10", kop="28-403-02",
+        kop_nama="Persewaan Tanah dan/atau Bangunan", mulai="2018-01-02", dasar="PP 34/2017 Pasal 4 ayat (1)",
+        sumber=("PP_34_2017",)),
+    _wh("pph42", "dividen_op", "Dividen ke WP orang pribadi dalam negeri (final)", "10", kop="28-419-01",
+        kop_nama="Dividen yang Diterima/Diperoleh Wajib Pajak Orang Pribadi Dalam Negeri", mulai=_UU_PPH_2009,
+        dasar="UU PPh Pasal 17 ayat (2c)", sumber=("UU_HPP_DIVIDEN",),
+        catatan="Tidak terutang bila dividen diinvestasikan di Indonesia sesuai ketentuan (UU PPh Pasal 4 ayat (3) "
+                "huruf f angka 1 huruf a, sejak Tahun Pajak 2022). Tarif 10% = REF DJP 28-419-01 (UU: paling tinggi "
+                "10%, besaran diatur PP)."),
+    # PP 9/2022 — pembayaran sejak 21 Feb 2022
+    _wh("pph42", "konstruksi_sbu_kecil",
+        "Pekerjaan konstruksi — SBU kualifikasi kecil / SKK perseorangan", "1.75", kop="28-409-22",
+        kop_nama="Pekerjaan Konstruksi yang Dilakukan oleh Penyedia Jasa yang Memiliki Sertifikat Badan Usaha "
+                 "Kualifikasi Kecil atau Sertifikat Kompetensi Kerja untuk Usaha Orang Perseorangan",
+        mulai=_PP9_MULAI, dasar="PP 51/2008 Pasal 3 ayat (1) huruf a (PP 9/2022)", sumber=("PP_9_2022",)),
+    _wh("pph42", "konstruksi_tanpa_sertifikat", "Pekerjaan konstruksi — tanpa SBU/SKK", "4", kop="28-409-23",
+        kop_nama="Pekerjaan Konstruksi yang Dilakukan oleh Penyedia Jasa yang Tidak Memiliki Sertifikat Badan Usaha "
+                 "Atau Sertifikat Kompetensi Kerja untuk Usaha Orang Perseorangan",
+        mulai=_PP9_MULAI, dasar="PP 51/2008 Pasal 3 ayat (1) huruf b (PP 9/2022)", sumber=("PP_9_2022",)),
+    _wh("pph42", "konstruksi_sbu_lain",
+        "Pekerjaan konstruksi — penyedia lain (kualifikasi menengah/besar/spesialis)", "2.65", kop="28-409-24",
+        kop_nama="Pekerjaan Konstruksi yang Dilakukan oleh Penyedia Jasa yang Memiliki Sertifikat Selain Sertifikat "
+                 "Badan Usaha Kualifikasi Kecil atau Sertifikat Kompetensi Kerja untuk Usaha Orang Perseorangan",
+        mulai=_PP9_MULAI, dasar="PP 51/2008 Pasal 3 ayat (1) huruf c (PP 9/2022)", sumber=("PP_9_2022",)),
+    _wh("pph42", "konstruksi_terintegrasi_sbu", "Pekerjaan konstruksi terintegrasi — ber-SBU", "2.65",
+        kop="28-409-25", kop_nama="Pekerjaan Konstruksi Terintegrasi yang Dilakukan oleh Penyedia Jasa yang Memiliki "
+                                  "Sertifikat Badan Usaha",
+        mulai=_PP9_MULAI, dasar="PP 51/2008 Pasal 3 ayat (1) huruf d (PP 9/2022)", sumber=("PP_9_2022",)),
+    _wh("pph42", "konstruksi_terintegrasi_tanpa_sbu", "Pekerjaan konstruksi terintegrasi — tanpa SBU", "4",
+        kop="28-409-26", kop_nama="Pekerjaan Konstruksi Terintegrasi yang Dilakukan oleh Penyedia Jasa yang Tidak "
+                                  "Memiliki Sertifikat Badan Usaha",
+        mulai=_PP9_MULAI, dasar="PP 51/2008 Pasal 3 ayat (1) huruf e (PP 9/2022)", sumber=("PP_9_2022",)),
+    _wh("pph42", "konsultansi_konstruksi_sbu", "Konsultansi konstruksi (perencanaan/pengawasan) — ber-SBU/SKK", "3.5",
+        kop="28-409-27", kop_nama="Jasa Konsultansi Konstruksi yang Dilakukan oleh Penyedia Jasa yang Memiliki "
+                                  "Sertifikat Badan Usaha atau Sertifikat Kompetensi Kerja untuk Usaha Orang Perseorangan",
+        mulai=_PP9_MULAI, dasar="PP 51/2008 Pasal 3 ayat (1) huruf f (PP 9/2022)", sumber=("PP_9_2022",)),
+    _wh("pph42", "konsultansi_konstruksi_tanpa_sertifikat",
+        "Konsultansi konstruksi (perencanaan/pengawasan) — tanpa SBU/SKK", "6", kop="28-409-28",
+        kop_nama="Jasa Konsultansi Konstruksi yang Dilakukan oleh Penyedia Jasa yang Tidak Memiliki Sertifikat Badan "
+                 "Usaha atau Sertifikat Kompetensi Kerja untuk Usaha Orang Perseorangan",
+        mulai=_PP9_MULAI, dasar="PP 51/2008 Pasal 3 ayat (1) huruf g (PP 9/2022)", sumber=("PP_9_2022",)),
+    # PP 51/2008 asli — HANYA pembayaran sebelum 21 Feb 2022 (kode lama; label lama "Besar"/"Kecil" keliru dikoreksi)
+    _wh("pph42", "konstruksi_kecil", "Pelaksanaan konstruksi — kualifikasi usaha kecil (PP 51/2008)", "2",
+        mulai=_PP51_MULAI, sampai=_PP51_SAMPAI, dasar="PP 51/2008 Pasal 3 ayat (1) huruf a", sumber=("PP_51_2008",),
+        catatan="Untuk pembayaran sejak 21 Feb 2022 pakai kategori PP 9/2022."),
+    _wh("pph42", "konstruksi_menengah", "Pelaksanaan konstruksi — kualifikasi selain kecil (PP 51/2008)", "3",
+        mulai=_PP51_MULAI, sampai=_PP51_SAMPAI, dasar="PP 51/2008 Pasal 3 ayat (1) huruf c", sumber=("PP_51_2008",),
+        catatan="Untuk pembayaran sejak 21 Feb 2022 pakai kategori PP 9/2022."),
+    _wh("pph42", "konstruksi_besar", "Pelaksanaan konstruksi — tanpa kualifikasi usaha (PP 51/2008)", "4",
+        mulai=_PP51_MULAI, sampai=_PP51_SAMPAI, dasar="PP 51/2008 Pasal 3 ayat (1) huruf b", sumber=("PP_51_2008",),
+        catatan="Label lama 'Konstruksi (Besar)' keliru: tarif 4% PP 51/2008 = penyedia tanpa kualifikasi usaha."),
+    _wh("pph42", "konstruksi_perencanaan", "Perencanaan/pengawasan konstruksi — dengan kualifikasi usaha (PP 51/2008)",
+        "4", mulai=_PP51_MULAI, sampai=_PP51_SAMPAI, dasar="PP 51/2008 Pasal 3 ayat (1) huruf d",
+        sumber=("PP_51_2008",), catatan="Label lama '… Kecil' keliru: 4% = penyedia dengan kualifikasi usaha."),
+    _wh("pph42", "konstruksi_perencanaan_besar",
+        "Perencanaan/pengawasan konstruksi — tanpa kualifikasi usaha (PP 51/2008)", "6", mulai=_PP51_MULAI,
+        sampai=_PP51_SAMPAI, dasar="PP 51/2008 Pasal 3 ayat (1) huruf e", sumber=("PP_51_2008",),
+        catatan="Label lama '… Besar' keliru: 6% = penyedia tanpa kualifikasi usaha."),
+    _wh("pph42", "hak_tanah", "Pengalihan hak atas tanah/bangunan (disetor sendiri oleh penjual)", "2.5",
+        mulai="2016-09-07", dasar="PP 34/2016 Pasal 2 ayat (1) huruf a", sumber=("PP_34_2016",), ditawarkan=False,
+        catatan="PP 34/2016 Pasal 3 ayat (1): PPh disetor sendiri oleh penjual sebelum akta ditandatangani — bukan "
+                "dipotong pembeli; tidak ditawarkan di form Pembayaran. Tanggal mulai = 30 hari sejak diundangkan "
+                "8 Agustus 2016 (perkiraan hari)."),
+)
+_WH_BY_KEY: dict[tuple, dict] = {(o["wh_type"], o["code"]): o for o in WITHHOLDING_OBJECTS}
+WH_RULE_TYPES = ("pph23", "pph42")
+
+
+def _valid_on(o: dict, d: str) -> bool:
+    return o["berlaku_mulai"] <= d and (o["berlaku_sampai"] is None or d <= o["berlaku_sampai"])
+
+
+def withholding_object(wh_type: str, code: Optional[str], on_date: Optional[str] = None) -> Optional[dict]:
+    """Objek PPh potong `(wh_type, code)`; dengan `on_date` hanya bila berlaku pada tanggal itu (selain itu None)."""
+    o = _WH_BY_KEY.get((wh_type, code or ""))
+    if o is None or (on_date is not None and not _valid_on(o, str(on_date)[:10])):
+        return None
+    return o
+
+
+def withholding_objects(wh_type: str, on_date: str, *, include_inactive: bool = False) -> list[dict]:
+    """Daftar objek untuk tanggal: bawaan = yang berlaku & ditawarkan (transaksi baru); `include_inactive` = semua kode
+    (termasuk kode lama/tidak berlaku, untuk menampilkan dokumen lama), urutan data."""
+    d = str(on_date)[:10]
+    return [o for o in WITHHOLDING_OBJECTS if o["wh_type"] == wh_type
+            and (include_inactive or (o["ditawarkan"] and _valid_on(o, d)))]
+
+
+def withholding_object_view(o: dict, on_date: Optional[str] = None) -> dict:
+    """Bentuk JSON untuk API/UI: `rate` pecahan (SSOT-18) + `rate_pct` persen (satuan `wh_rate` API, P0-6)."""
+    pct = o["tarif_pct"]
+    return {"code": o["code"], "label": o["label"], "rate": float(pct / 100), "rate_pct": float(pct),
+            "kop": o["kop"], "kop_nama": o["kop_nama"], "berlaku_mulai": o["berlaku_mulai"],
+            "berlaku_sampai": o["berlaku_sampai"], "dasar": o["dasar"], "sumber": list(o["sumber"]),
+            "ditawarkan": o["ditawarkan"], "catatan": o["catatan"],
+            "berlaku": _valid_on(o, str(on_date)[:10]) if on_date else None}
+
+
+# Kompatibel dengan pemakai lama (e-Bupot, tes): "<wh_type>:<kode>" → KOP bersumber (hanya objek ber-KOP).
 KOP_DEFAULTS: dict[str, dict] = {
-    "pph23:sewa": _kop("24-100-02", "Sewa dan penghasilan lain sehubungan dengan penggunaan harta kecuali sewa tanah "
-                       "dan/atau bangunan yang telah dikenai PPh Pasal 4 ayat (2)", 2),
-    "pph23:royalti": _kop("24-103-01", "Royalti", 15),
-    "pph23:teknik": _kop("24-104-01", "Jasa Teknik", 2),
-    "pph23:manajemen": _kop("24-104-02", "Jasa Manajemen", 2),
-    "pph23:konsultan": _kop("24-104-03", "Jasa Konsultan", 2),
-    "pph42:sewa_bangunan": _kop("28-403-02", "Persewaan Tanah dan/atau Bangunan", 10),
+    f"{o['wh_type']}:{o['code']}": {"kode": o["kop"], "label": o["kop_nama"], "tarif_pct": o["tarif_pct"],
+                                    "sumber": _KOP_SRC, "terverifikasi": True}
+    for o in WITHHOLDING_OBJECTS if o["kop"]
 }
-# Sengaja TIDAK diisi (baris ditahan sampai konsultan mengisi `kop_map`): pph23:jasa (umum — REF memuat puluhan kode jasa
-# 24-104-xx, mis. 24-104-36 kebersihan, 24-104-39 katering), pph23:bunga (REF: 24-102-01 bunga; models/tax.py memberi
-# label "Bunga/Hadiah" yang bisa juga 24-100-01 hadiah), pph23:dividen (REF: 24-101-01 Dividen 15%, tetapi label
-# models/tax.py "Dividen ke WP Badan" bertentangan dengan UU 7/2021 Pasal 4 ayat (3) huruf f angka 1 b): dividen dalam
-# negeri yang diterima WP badan dalam negeri dikecualikan dari objek PPh — perlu konsultan), pph42:konstruksi_* (kategori PP 51/2008 di models/tax.py tidak
-# sepadan dengan kode PP 9/2022 28-409-xx) dan pph42:hak_tanah (pengalihan hak — bukan bukti potong BPPU biasa).
 BUPOT_TYPES = {"pph23": "PPh Pasal 23", "pph42": "PPh Pasal 4 ayat (2)"}   # PPh 21/26 → e-Bupot 21 (modul payroll)
 
 
-def kop_for(wh_type: str, wh_subtype: Optional[str], overrides: Optional[dict] = None) -> Optional[str]:
-    """Kode objek pajak: Profil Pajak (`kop_map`, isian konsultan) > data bersumber di atas > None (ditahan)."""
+def kop_for(wh_type: str, wh_subtype: Optional[str], overrides: Optional[dict] = None,
+            on_date: Optional[str] = None) -> Optional[str]:
+    """Kode objek pajak: Profil Pajak (`kop_map`, isian konsultan) > objek bersumber di atas (yang berlaku pada
+    `on_date` bila diberikan) > None (baris ditahan)."""
     key = f"{wh_type}:{wh_subtype or ''}"
     ov = (overrides or {}).get(key)
     if ov:
         return str(ov).strip()
-    d = KOP_DEFAULTS.get(key)
-    return d["kode"] if d else None
+    o = withholding_object(wh_type, wh_subtype, on_date)
+    return o["kop"] if o else None
 
 
 KOP_PATTERN = re.compile(r"^\d{2}-\d{3}-\d{2}$")

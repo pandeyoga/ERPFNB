@@ -18,7 +18,7 @@ import pytest
 
 from .conftest import api_get, api_post
 
-pytestmark = pytest.mark.journal  # reuse 'journal' marker or add 'ar' to pytest.ini
+pytestmark = [pytest.mark.live, pytest.mark.journal]  # reuse 'journal' marker or add 'ar' to pytest.ini
 
 CURRENT_PERIOD = date.today().strftime("%Y-%m")
 TODAY = date.today().isoformat()

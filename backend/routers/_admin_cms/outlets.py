@@ -20,7 +20,7 @@ router = APIRouter()
 async def admin_list_outlets(
     status: Optional[str] = Query(None),
     brand_id: Optional[str] = Query(None),
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.read")),
 ):
     """Admin: List all outlets."""
     return ok_envelope(await cms_content.list_outlets(status, brand_id))
@@ -29,7 +29,7 @@ async def admin_list_outlets(
 @router.post("/outlets")
 async def admin_create_outlet(
     payload: CreateOutletRequest,
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.write")),
 ):
     """Admin: Create new outlet."""
     outlet_id = await cms_content.create_outlet(payload.dict())
@@ -40,7 +40,7 @@ async def admin_create_outlet(
 async def admin_update_outlet(
     outlet_id: str,
     payload: UpdateOutletRequest,
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.write")),
 ):
     """Admin: Update outlet."""
     if not await cms_content.update_outlet(outlet_id, payload.dict(exclude_unset=True)):
@@ -51,7 +51,7 @@ async def admin_update_outlet(
 @router.delete("/outlets/{outlet_id}")
 async def admin_delete_outlet(
     outlet_id: str,
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.write")),
 ):
     """Admin: Soft delete outlet."""
     await cms_content.delete_outlet(outlet_id)
@@ -61,7 +61,7 @@ async def admin_delete_outlet(
 @router.post("/outlets/{outlet_id}/clone")
 async def admin_clone_outlet(
     outlet_id: str,
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.write")),
 ):
     """Admin: Clone outlet as new draft."""
     cloned = await cms_content.clone_outlet(outlet_id)

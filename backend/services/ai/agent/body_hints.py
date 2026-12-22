@@ -62,7 +62,8 @@ BODY_HINTS: dict[str, str] = {
         ' "request_date": "YYYY-MM-DD", "invoice_no": "", "gr_id": null, "ap_ledger_id": null,'
         ' "wh_type": "pph23|pph42|null",'
         ' "wh_subtype": "jasa", "wh_rate": 2, "wh_amount": 0, "wh_coa_id": ""} — wh_rate dalam PERSEN 0–100 (2 = 2%,'
-        ' 0.5 = 0,5%); wh_amount 0 = dihitung otomatis; wh_coa_id kosong = akun Utang PPh dari Pemetaan Akun.'),
+        ' 0.5 = 0,5%); wh_amount 0 = dihitung otomatis; wh_coa_id kosong = akun Utang PPh dari Pemetaan Akun.'
+        ' wh_subtype & wh_rate (rate_pct) diambil dari GET /api/tax/types?date=<request_date> (jenis yang berlaku).'),
     # ---- Pajak keluaran (P1-1) ----
     "POST /api/tax/profile": (
         '{"effective_from": "YYYY-MM-DD", "is_pkp": true, "npwp": "<16 digit>", "nitku": "<22 digit|kosong>",'
@@ -205,6 +206,8 @@ BODY_HINTS: dict[str, str] = {
         'kind agen + "monitor": true. Kondisi tanpa biaya AI: {"name": "Sales kemarin rendah", "kind": "kondisi", '
         '"schedule": {"freq": "daily", "time": "08:00"}, "channels": ["app"], "condition": {"template": "sales_low", '
         '"op": "<", "threshold": 5000000}} — templat: sales_low, anomaly_new, opname_loss, purchases_high, petty_high; atau '
-        '"spec": <spesifikasi query_data yang menghasilkan kolom "nilai"> dengan op & threshold. weekday 0 = Senin.'),
+        '"spec": <spesifikasi query_data yang menghasilkan kolom "nilai"> dengan op & threshold. weekday 0 = Senin. '
+        'Kanal: app | whatsapp | telegram | email; "fallback": ["telegram", "email"] = kanal cadangan berurutan bila kanal '
+        'utama gagal; "priority": "kritis" = tetap dikirim saat jam tenang (bawaan "normal").'),
     "POST /api/ai/steward/deactivate": '{"entity": "items", "id": "<id duplikat>", "keep_id": "<id yang dipertahankan>"}',
 }

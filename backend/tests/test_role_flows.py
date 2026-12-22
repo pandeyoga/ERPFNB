@@ -20,7 +20,7 @@ from pymongo import MongoClient
 
 from .conftest import _load_backend_env, api_get, api_post
 
-pytestmark = pytest.mark.e2e
+pytestmark = [pytest.mark.live, pytest.mark.e2e]
 
 
 def _ok(r):

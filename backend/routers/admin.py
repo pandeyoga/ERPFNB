@@ -6,13 +6,14 @@ respons. Aturan & akses data pengguna/peran/log audit di `services/user_admin_se
 """
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Body, Depends, Query
 from pydantic import BaseModel, EmailStr, Field
 
 from core.exceptions import ValidationError, ok_envelope
 from core.perms_catalog import PERMISSIONS_CATALOG
 from core.security import require_any_perm, require_perm
 from models.admin_in import BusinessRuleIn, SeedDefaultsIn
+from models.auth_in import MfaResetIn
 from services import approval_service, business_rules_service
 from services import user_admin_service as users_svc
 
@@ -82,6 +83,14 @@ async def reset_password(user_id: str, payload: PasswordResetIn,
                           user: dict = Depends(require_perm("admin.user.reset_password"))):
     await users_svc.reset_password(user_id, payload.new_password, actor=user)
     return ok_envelope({"message": "Password reset"})
+
+
+@router.post("/users/{user_id}/mfa/reset")
+async def reset_user_mfa(user_id: str, payload: MfaResetIn | None = Body(default=None),
+                         user: dict = Depends(require_perm("admin.user.mfa_reset"))):
+    """Reset 2FA user lain (HP hilang): data 2FA dihapus & semua sesinya berakhir. Bukan untuk akun sendiri."""
+    out = await users_svc.reset_mfa(user_id, actor=user, reason=payload.reason if payload else None)
+    return ok_envelope({"message": "2FA direset", **out})
 
 
 @router.delete("/users/{user_id}")
