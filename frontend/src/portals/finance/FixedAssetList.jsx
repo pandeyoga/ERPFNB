@@ -42,8 +42,6 @@ export default function FixedAssetList() {
   const [form, setForm] = useState(EMPTY_FORM);
   const [submitting, setSubmitting] = useState(false);
 
-  useEffect(() => { loadCategories(); loadAssets(); loadSummary(); }, [loadAssets]);
-
   async function loadCategories() {
     try {
       const res = await api.get("/assets/categories");
@@ -62,6 +60,8 @@ export default function FixedAssetList() {
     } catch { toast.error("Gagal memuat aset"); }
     finally { setLoading(false); }
   }, [filter]);
+  // Setelah deklarasi loadAssets (deps dievaluasi saat render → hindari TDZ)
+  useEffect(() => { loadCategories(); loadAssets(); loadSummary(); }, [loadAssets]);
 
   async function loadSummary() {
     try {
