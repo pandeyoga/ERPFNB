@@ -1,8 +1,8 @@
-import { useRef, useState, useEffect, useCallback } from "react";
+import { useRef, useState, useEffect } from "react";
 import { useParams, Link, Navigate } from "react-router-dom";
 import PageSEO from "@/components/shared/PageSEO";
 import { motion, useInView, AnimatePresence } from "framer-motion";
-import { ArrowLeft, MapPin, Clock, Phone, Loader2, Instagram, Heart, MessageCircle, ExternalLink, X, ChevronLeft, ChevronRight, Pin } from "lucide-react";
+import { ArrowLeft, MapPin, Phone, Loader2, Instagram, Heart, MessageCircle, ExternalLink, X, ChevronLeft, ChevronRight, Pin } from "lucide-react";
 import { logger } from "@/lib/logger";
 import {
   Accordion,

@@ -23,7 +23,7 @@
  *
  * SUPER_ADMIN (`*` in perms) always passes.
  */
-import React, { useMemo } from "react";
+import { useMemo } from "react";
 import { Navigate } from "react-router-dom";
 import { useAuth } from "@/lib/auth";
 

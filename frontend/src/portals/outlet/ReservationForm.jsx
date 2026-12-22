@@ -1,12 +1,11 @@
 /**
  * Outlet Portal — Create / Edit Reservation (Staff-managed)
  */
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
-  Calendar, Clock, Users, Phone, Mail, User, MapPin,
-  Heart, Cake, Leaf, MessageSquare, ChevronLeft, Loader2,
-  CheckCircle2, AlertCircle, Save, ArrowLeft, Minus, Plus, CalendarCheck
+  Loader2,
+  AlertCircle, Save, ArrowLeft, Minus, Plus, CalendarCheck
 } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";

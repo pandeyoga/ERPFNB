@@ -4,7 +4,6 @@
  */
 import { useState } from "react";
 import { CheckCircle2, XCircle, Clock, Send, AlertCircle, MoreHorizontal } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import {

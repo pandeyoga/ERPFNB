@@ -5,19 +5,15 @@
 import PageHeader from "@/components/shared/PageHeader";
 import { useState, useEffect, useCallback, useRef } from "react";
 import {
-  Upload, Search, Trash2, Copy, CheckCircle2, Loader2,
+  Upload, Search, Trash2, Copy, Loader2,
   Image as ImageIcon, RefreshCw, Grid2x2, List, Info,
 } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import {
-  Tooltip, TooltipContent, TooltipProvider, TooltipTrigger,
-} from "@/components/ui/tooltip";
 import { toast } from "sonner";
 import EmptyState from "@/components/shared/EmptyState";
 import api from "@/lib/api";

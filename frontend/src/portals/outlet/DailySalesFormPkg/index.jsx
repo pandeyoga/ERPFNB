@@ -9,15 +9,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
-  Save, Send, ArrowLeft, ArrowRight, Plus, Trash2,
-  AlertTriangle, CheckCircle2, Wallet, Tag, Receipt,
-  Coins, ListChecks, Loader2, UserCheck, Search, X, Star,
+  Save, Send, ArrowLeft, ArrowRight,
+  AlertTriangle, CheckCircle2, Receipt,
+  Loader2, X,
 } from "lucide-react";
 import api, { unwrap, fetchAll } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import PeriodLockBanner from "@/components/shared/PeriodLockBanner";
 import { fmtRp, todayJakartaISO } from "@/lib/format";

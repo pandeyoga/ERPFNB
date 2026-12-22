@@ -1,6 +1,6 @@
 import { useRef, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { motion, useScroll, useTransform, useInView, useMotionValue, useSpring, AnimatePresence } from "framer-motion";
+import { motion, useScroll, useTransform, useInView } from "framer-motion";
 import { ArrowUpRight, ArrowRight, Loader2 } from "lucide-react";
 import PageSEO from "@/components/shared/PageSEO";
 import api from "@/lib/api";

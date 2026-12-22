@@ -1,21 +1,13 @@
 /** Users/index.jsx — Users admin page orchestrator. */
 import { useEffect, useState } from "react";
 import {
-  Plus, Edit2, Trash2, Search, KeyRound, Building2, Store, Globe2,
-  ShieldCheck, ShieldOff, Users2, UserCog,
+  Plus, Edit2, Trash2, Search, KeyRound, Store, Globe2,
+  ShieldOff, Users2,
 } from "lucide-react";
 import api, { unwrap, unwrapError } from "@/lib/api";
 import { fmtRelative } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import {
-  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription,
-} from "@/components/ui/dialog";
-import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
-} from "@/components/ui/select";
 import { InlineHelp } from "@/components/shared/InlineHelp";
 import RowActions from "@/components/shared/RowActions";
 import EffectivePermissionsButton from "../roles/EffectivePermissions";
@@ -24,12 +16,11 @@ import EmptyState from "@/components/shared/EmptyState";
 import StatusPill from "@/components/shared/StatusPill";
 import DataTable from "@/components/shared/DataTable";
 import { toast } from "sonner";
-import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
 import useOutletScope from "@/hooks/useOutletScope";
 
 /* ─── Access Level helper ──────────────────────────────────────────── */
-import { isFullAccess, resolveAccessLevel, AccessBadge } from "./helpers";
+import { AccessBadge } from "./helpers";
 import UserDialog from "./UserDialog";
 import ResetPwdDialog from "./ResetPwdDialog";
 import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";

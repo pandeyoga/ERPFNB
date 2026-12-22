@@ -4,10 +4,10 @@
  * Outlet manager view: current week + month budget vs actual,
  * with per-bucket gauge, recent KDO/BDO/FDO PRs, and request-increase CTA.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import {
-  Wallet, Calendar, TrendingUp, AlertCircle, Plus, Clock,
-  RefreshCw, FileText, History, MessageSquare, ChevronRight,
+  Wallet, AlertCircle, Plus,
+  RefreshCw, History, MessageSquare,
 } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardContent, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";

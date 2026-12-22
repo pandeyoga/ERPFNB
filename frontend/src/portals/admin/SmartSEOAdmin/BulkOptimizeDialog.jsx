@@ -15,7 +15,7 @@
 import { useMemo, useRef, useState, useCallback, useEffect } from "react";
 import {
   Sparkles, Zap, X, Check, AlertCircle, Loader2, Play,
-  RefreshCw, ListChecks, Filter, BadgeCheck, RotateCcw,
+  ListChecks, Filter, BadgeCheck, RotateCcw,
 } from "lucide-react";
 import api from "@/lib/api";
 import { toast } from "sonner";

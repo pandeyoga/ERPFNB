@@ -10,7 +10,7 @@
  *   triggerLabel (string) only used when variant=modal
  */
 import { useEffect, useState } from "react";
-import { Sparkles, Trophy, Award, Medal, Loader2, X, ChevronRight } from "lucide-react";
+import { Sparkles, Trophy, Award, Medal, Loader2, ChevronRight } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import {

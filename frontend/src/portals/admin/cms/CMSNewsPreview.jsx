@@ -5,7 +5,7 @@
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { X, Calendar, Tag, Eye } from "lucide-react";
+import { X, Calendar, Eye } from "lucide-react";
 import DOMPurify from "dompurify";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || "";

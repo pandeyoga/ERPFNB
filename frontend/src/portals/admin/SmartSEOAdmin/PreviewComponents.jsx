@@ -10,19 +10,10 @@
  * - Live Google SERP preview
  * - JSON-LD structured data overview
  */
-import { useEffect, useState, useCallback } from "react";
 import {
-  Search, Sparkles, Save, RefreshCw, Eye, Globe, Settings,
-  TrendingUp, Target, Zap, ChevronDown, ChevronUp, Check, AlertCircle,
-  Plus, Trash2, ExternalLink, BarChart3, Tag, FileText, Share2,
+  Globe,
+  BarChart3, Tag, FileText, Share2,
 } from "lucide-react";
-import api from "@/lib/api";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import { Badge } from "@/components/ui/badge";
-import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 
 // ─── Page Registry ─────────────────────────────────────────────────────────────

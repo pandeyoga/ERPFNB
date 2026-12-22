@@ -1,7 +1,5 @@
 import { createContext, useContext, useState, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
 import axios from "axios";
-import { logger } from "@/lib/logger";
 
 const LoyaltyAuthContext = createContext(null);
 

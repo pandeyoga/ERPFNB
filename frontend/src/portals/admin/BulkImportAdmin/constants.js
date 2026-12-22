@@ -15,20 +15,9 @@
  * - Max rows guardrail display
  * - Improved error display with field-level detail
  */
-import { useState, useEffect, useRef } from "react";
 import {
-  Upload, Download, FileSpreadsheet, CheckCircle2, XCircle,
-  AlertTriangle, Package, Users, Briefcase, BookOpen, UserCheck,
-  Loader2, FileText, ChevronRight, Info, RotateCcw, FileDown,
-  ArrowRight, ShieldCheck,
+  Package, Users, Briefcase, BookOpen, UserCheck,
 } from "lucide-react";
-import { Card, CardHeader, CardTitle, CardContent, CardDescription, CardFooter } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Progress } from "@/components/ui/progress";
-import { Alert, AlertDescription } from "@/components/ui/alert";
-import { toast } from "sonner";
-import api from "@/lib/api";
 import { todayJakartaISO } from "@/lib/format";
 
 

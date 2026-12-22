@@ -3,10 +3,9 @@ import { Link, useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import {
   CreditCard, Gift, History, User, Zap, TrendingUp, TrendingDown,
-  ChevronRight, Copy, CheckCheck, Crown, AlertCircle
+  ChevronRight, Copy, CheckCheck, Crown
 } from "lucide-react";
 import { useLoyaltyAuth } from "@/contexts/LoyaltyAuthContext";
-import { Progress } from "@/components/ui/progress";
 import LoyaltyUserDropdown from "@/components/loyalty/LoyaltyUserDropdown";
 import { toast } from "sonner";
 import axios from "axios";

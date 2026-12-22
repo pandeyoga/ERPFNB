@@ -2,8 +2,8 @@
  *
  * Reused for /outlet/kdo and /outlet/bdo via the `kind` prop.
  */
-import { useEffect, useMemo, useState } from "react";
-import { Plus, ChefHat, Wine, Trash2, Star, Send, Save, ArrowLeft, History, Search, Sparkles } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Plus, ChefHat, Wine, Trash2, Star, Send, Save } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import SimpleSelect from "@/components/shared/SimpleSelect";
@@ -18,11 +18,9 @@ import EmptyState from "@/components/shared/EmptyState";
 import DataTable from "@/components/shared/DataTable";
 import ItemAutocomplete from "@/components/shared/ItemAutocomplete";
 import BudgetBlockDialog from "@/components/shared/BudgetBlockDialog";
-import { fmtDate, fmtRelative, todayJakartaISO } from "@/lib/format";
-import { useAuth } from "@/lib/auth";
+import { fmtDate, todayJakartaISO } from "@/lib/format";
 import { toast } from "sonner";
 import { useOutletScopeCtx } from "./OutletScopeContext";
-import { cn } from "@/lib/utils";
 
 /** Opsi filter status daftar KDO/BDO/FDO (dipakai juga oleh FdoPage). */
 export const DAILY_ORDER_STATUS_OPTIONS = [

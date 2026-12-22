@@ -12,9 +12,9 @@
  */
 import { useEffect, useState, useCallback, useRef } from "react";
 import {
-  Search, Sparkles, Save, RefreshCw, Eye, Globe, Settings,
-  TrendingUp, Target, Zap, ChevronDown, ChevronUp, Check, AlertCircle,
-  Plus, Trash2, ExternalLink, BarChart3, Tag, FileText, Share2, Clock,
+  Sparkles, Save, RefreshCw, Eye, Globe, Settings,
+  TrendingUp, Target, Zap, ChevronDown, ChevronUp, Check,
+  Trash2, BarChart3, Tag, FileText, Share2, Clock,
 } from "lucide-react";
 import api from "@/lib/api";
 import { Button } from "@/components/ui/button";

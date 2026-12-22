@@ -13,10 +13,10 @@ import { Textarea } from "@/components/ui/textarea";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
-import api, { unwrap } from "@/lib/api";
+import api from "@/lib/api";
 import { fmtRp } from "@/lib/format";
 import { toast } from "sonner";
-import { Save, X } from "lucide-react";
+import { Save } from "lucide-react";
 
 const TYPES = [
   { v: "bank",       l: "Bank" },

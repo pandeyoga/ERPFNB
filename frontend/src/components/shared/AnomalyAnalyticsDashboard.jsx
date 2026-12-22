@@ -4,13 +4,13 @@
  */
 import { useEffect, useState } from "react";
 import {
-  BarChart, Bar, LineChart, Line, PieChart, Pie, Cell,
+  BarChart, Bar, PieChart, Pie, Cell,
   XAxis, YAxis, Tooltip, CartesianGrid, ResponsiveContainer, Legend,
 } from "recharts";
-import { TrendingUp, AlertTriangle, Clock, CheckCircle2 } from "lucide-react";
+import { AlertTriangle, Clock, CheckCircle2 } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import LoadingState from "@/components/shared/LoadingState";
-import { GlassTooltip, ChartEmpty } from "@/components/shared/charts/chartKit";
+import { GlassTooltip } from "@/components/shared/charts/chartKit";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 

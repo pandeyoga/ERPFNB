@@ -3,36 +3,12 @@
  * PageBuilder — Sprint L: Flexible content page builder
  * Block-based custom pages with multiple block types.
  */
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import {
-  Plus, Trash2, Edit2, Eye, EyeOff, Globe, Loader2, ChevronUp, ChevronDown,
-  Save, Image, Type, Megaphone, Minus, LayoutTemplate, ExternalLink, Copy, RefreshCw, X,
-  Images, UtensilsCrossed
+  Trash2, ChevronUp, ChevronDown,
+  Type
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Badge } from "@/components/ui/badge";
-import { Textarea } from "@/components/ui/textarea";
-import { Switch } from "@/components/ui/switch";
-import { Separator } from "@/components/ui/separator";
-import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
-} from "@/components/ui/select";
-import {
-  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription,
-} from "@/components/ui/dialog";
-import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel,
-  AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
-  AlertDialogHeader, AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-import { toast } from "sonner";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import api from "@/lib/api";
-import ImageUpload from "@/components/shared/ImageUpload";
-import RichTextEditor from "@/components/shared/RichTextEditor";
-import CMSSEOFields from "../CMSSEOFields";
 
 import { BLOCK_EDITORS } from "./BlockEditors";
 import { BLOCK_TYPES } from "./constants";

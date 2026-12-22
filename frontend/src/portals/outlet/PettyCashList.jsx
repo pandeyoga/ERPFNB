@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Plus, Wallet, ArrowDownCircle, ArrowUpCircle, ArrowLeftRight,
-  CheckCircle2, AlertTriangle, Store,
+  AlertTriangle, Store,
 } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { newIdempotencyKey, idempotencyConfig } from "@/lib/idempotency";
@@ -28,7 +28,6 @@ import GLSuggestion from "@/components/shared/GLSuggestion";
 import ReceiptCapture from "@/components/shared/ReceiptCapture";
 import { fmtRp, fmtDate, todayJakartaISO } from "@/lib/format";
 import { toast } from "sonner";
-import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 import { useOutletScopeCtx } from "./OutletScopeContext";
 

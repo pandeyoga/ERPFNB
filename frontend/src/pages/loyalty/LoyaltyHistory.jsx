@@ -3,7 +3,6 @@ import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
 import { ArrowLeft, TrendingUp, TrendingDown, Zap } from "lucide-react";
 import { useLoyaltyAuth } from "@/contexts/LoyaltyAuthContext";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import LoyaltyUserDropdown from "@/components/loyalty/LoyaltyUserDropdown";
 import axios from "axios";
 

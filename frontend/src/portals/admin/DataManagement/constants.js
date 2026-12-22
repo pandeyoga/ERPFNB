@@ -1,7 +1,7 @@
 /** DataManagement/constants.js — shared constants for DataManagement portal. */
 
 import {
-  Database, Upload, Trash2, Download, BarChart2, FileText, ArchiveRestore,
+  Upload, Trash2, Download, ArchiveRestore,
   Package, Users, DollarSign, BarChart3, ShoppingCart, Box as BoxIcon, Globe, Settings,
 } from "lucide-react";
 

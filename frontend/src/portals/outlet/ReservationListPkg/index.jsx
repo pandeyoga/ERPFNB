@@ -5,29 +5,24 @@
  * DP/Downpayment: amount, status, payment_method, dp_deadline, dp_reference, dp_paid_at
  */
 import { useState, useEffect, useCallback } from "react";
-import { Link, useNavigate, useLocation } from "react-router-dom";
+import { useNavigate, useLocation } from "react-router-dom";
 import {
-  Calendar, Clock, Users, Phone, Plus, Search, Filter,
-  CheckCircle2, XCircle, Eye, RefreshCw, CalendarCheck, Loader2,
-  ChevronLeft, ChevronRight, MoreVertical, MessageCircle, AlertCircle,
+  Clock, Users, Phone, Plus, Search,
+  CheckCircle2, XCircle, Eye, RefreshCw, CalendarCheck,
+  ChevronLeft, ChevronRight, MoreVertical,
   UserCheck, X, Edit2, Trash2, CalendarX, CalendarClock, ListOrdered,
-  Banknote, CreditCard, Wallet, QrCode, Clock3, CheckCheck,
-  History, ChevronDown, AlertTriangle,
+  History, AlertTriangle,
 } from "lucide-react";
-import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import DataTable from "@/components/shared/DataTable";
 import PageHeader from "@/components/shared/PageHeader";
 import CompactStatCard from "@/components/shared/CompactStatCard";
 import EmptyState from "@/components/shared/EmptyState";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import api from "@/lib/api";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";

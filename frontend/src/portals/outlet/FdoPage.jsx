@@ -1,11 +1,10 @@
-import React, { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import api from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import BudgetBlockDialog from "@/components/shared/BudgetBlockDialog";
 import { toast } from "sonner";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
-import { Badge } from "../../components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/card";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter
@@ -21,7 +20,7 @@ import { DAILY_ORDER_STATUS_OPTIONS } from "./KdoBdoList";
 import { Label } from "../../components/ui/label";
 import {
   Plus, Trash2, Search, Star, ChevronLeft, ChevronRight,
-  RefreshCw, Send, Package, Info, TrendingUp, TrendingDown, Utensils
+  RefreshCw, Send, Info, Utensils
 } from "lucide-react";
 import { useOutletScopeCtx } from "./OutletScopeContext";
 

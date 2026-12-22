@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { Link } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
-import { ArrowLeft, Zap, Search, Award, ShoppingBag, CheckCircle2, Crown } from "lucide-react";
+import { ArrowLeft, Zap, Search, Award, ShoppingBag, CheckCircle2 } from "lucide-react";
 import { useLoyaltyAuth } from "@/contexts/LoyaltyAuthContext";
 import LoyaltyUserDropdown from "@/components/loyalty/LoyaltyUserDropdown";
 import { toast } from "sonner";

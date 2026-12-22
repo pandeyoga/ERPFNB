@@ -4,41 +4,11 @@
  * Tabs: Siklus Payroll | Salary Master
  * Features: BPJS breakdown, PPh21, payslip PDF, salary Excel import
  */
-import { useEffect, useState, useRef } from "react";
-import {
-  Plus, CalendarClock, ArrowUpCircle, FileText, Download,
-  Upload, Users, ChevronDown, ChevronUp, Wallet, Shield,
-  RefreshCw, AlertCircle, CheckCircle2, FileSpreadsheet, Edit3,
-  Save, X, Info
-} from "lucide-react";
 import { jsPDF } from "jspdf";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Badge } from "@/components/ui/badge";
-import { Switch } from "@/components/ui/switch";
-import {
-  Select, SelectTrigger, SelectContent, SelectItem, SelectValue,
-} from "@/components/ui/select";
-import {
-  Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription,
-} from "@/components/ui/dialog";
-import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import StatusPill from "@/components/shared/StatusPill";
-import EmptyState from "@/components/shared/EmptyState";
-import LoadingState from "@/components/shared/LoadingState";
-import { fmtRp, fmtDate } from "@/lib/format";
-import { validateNPWP } from "@/lib/utils";
-import { toast } from "sonner";
-import { useAuth } from "@/lib/auth";
-import api, { unwrap, unwrapError } from "@/lib/api";
-import useOutletScope from "@/hooks/useOutletScope";
+import { fmtRp } from "@/lib/format";
 
 
 
-import { PTKP_OPTIONS, STD_COMPONENTS } from "@/lib/payroll";
 function currentPeriod() {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;

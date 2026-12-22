@@ -3,7 +3,7 @@
  * "no dead affordance" principle).
  */
 import { useEffect } from "react";
-import { User as UserIcon, Mail, Phone, ShieldCheck, Globe2, Store, Building2, LayoutGrid } from "lucide-react";
+import { Mail, Phone, ShieldCheck, Globe2, Store, Building2, LayoutGrid } from "lucide-react";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter,
 } from "@/components/ui/dialog";

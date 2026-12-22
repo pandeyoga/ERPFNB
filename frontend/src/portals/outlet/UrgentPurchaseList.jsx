@@ -1,7 +1,7 @@
 /** Urgent Purchase — list + create dialog + finance approve.
  *  Phase 9D: AI Categorize chip on the justification/notes field.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Plus, ShoppingBag, Trash2, CheckCircle2 } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { newIdempotencyKey, idempotencyConfig } from "@/lib/idempotency";

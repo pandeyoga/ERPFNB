@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { X, AlertCircle, CheckCircle, Gift, Sparkles } from "lucide-react";
+import { AlertCircle, CheckCircle, Gift } from "lucide-react";
 import {
   Dialog,
   DialogContent,
