@@ -95,3 +95,64 @@ async def quality_report(days: int = 30) -> dict:
         "otomasi": {"jalan": len(auto_runs), "gagal": sum(1 for r in auto_runs if r["status"] == "error"),
                     "aktif": await db.ai_automations.count_documents({"enabled": True, "deleted_at": None})},
     }
+
+
+async def policy_view() -> dict:
+    """GET /api/ai/policy: kebijakan + pemakaian bulan ini + peran (untuk override per peran) + label fitur (batas per
+    fitur; termasuk fitur yang sudah dipakai bulan ini walau belum berlabel)."""
+    from services import user_admin_service
+    from services.ai import client as ai_client
+    policy = await ai_client.get_policy()
+    usage = await ai_client.month_usage()
+    roles = [{"id": r["id"], "name": r.get("name") or r.get("code") or r["id"], "code": r.get("code"),
+              "user_count": r.get("user_count", 0)} for r in await user_admin_service.list_roles()]
+    features = dict(ai_client.FEATURE_LABELS)
+    for row in await _usage_group(usage["month"], "feature", limit=100):
+        if row.get("feature") and row["feature"] not in features and row["feature"] != "admin_test":
+            features[row["feature"]] = row["feature"]
+    return {**policy, "usage": usage, "roles": roles,
+            "features": [{"id": k, "label": v} for k, v in features.items()]}
+
+
+async def health_report(*, probe_wa: bool = False) -> dict:
+    """Kartu kesehatan AI & WA (rencana §11 observabilitas): tombol darurat & alasan, run agen 24 jam (gagal/terputus),
+    latensi model rata-rata & galat 24 jam (`ai_usage`), antrean otomasi (jatuh tempo, sedang jalan, notifikasi
+    tertunda jam tenang), WhatsApp (provider, terkonfigurasi, nomor tertaut, lalu lintas; `probe_wa` = cek gateway)."""
+    from services import whatsapp_service
+    from services.ai import client as ai_client
+    from services.ai import notify
+    from services.wa_bot import service as wa
+    db = get_db()
+    now = datetime.now(timezone.utc)
+    since = (now - timedelta(hours=24)).isoformat()
+    st = await ai_client.status()
+    runs = await db.ai_runs.find({"created_at": {"$gte": since}}, {"_id": 0, "status": 1, "channel": 1}).to_list(50000)
+    by_status: dict = {}
+    for r in runs:
+        by_status[r.get("status") or "?"] = by_status.get(r.get("status") or "?", 0) + 1
+    lat = await db.ai_usage.aggregate([
+        {"$match": {"ts": {"$gte": since}}},
+        {"$group": {"_id": None, "avg": {"$avg": "$latency_ms"}, "max": {"$max": "$latency_ms"}, "calls": {"$sum": 1},
+                    "errors": {"$sum": {"$cond": [{"$eq": ["$status", "error"]}, 1, 0]}}}},
+    ]).to_list(1)
+    lat = lat[0] if lat else {}
+    auto_err = await db.ai_automation_runs.count_documents({"started_at": {"$gte": since}, "status": "error"})
+    wa_state = (await whatsapp_service.connection_state() if probe_wa
+                else {**await whatsapp_service.get_provider_info(), "state": "not_checked"})
+    return {
+        "waktu": now.isoformat(),
+        "ai": {"available": st["available"], "reason": st["reason"], "model": st["model"],
+               "kill_switch": not st["policy"].get("enabled", True),
+               "write_actions_enabled": bool(st["policy"].get("write_actions_enabled", True))},
+        "run_24j": {"total": len(runs), "gagal": by_status.get("failed", 0), "terputus": by_status.get("interrupted", 0),
+                    "berjalan": by_status.get("running", 0)},
+        "model_24j": {"panggilan": int(lat.get("calls") or 0), "galat": int(lat.get("errors") or 0),
+                      "latensi_rata2_ms": int(lat["avg"]) if lat.get("avg") is not None else None,
+                      "latensi_maks_ms": int(lat["max"]) if lat.get("max") is not None else None},
+        "otomasi": {"aktif": await db.ai_automations.count_documents({"enabled": True, "deleted_at": None}),
+                    "jatuh_tempo": await db.ai_automations.count_documents(
+                        {"enabled": True, "deleted_at": None, "next_run_at": {"$lte": now.isoformat()}}),
+                    "berjalan": await db.ai_runs.count_documents({"status": "running", "channel": "automation"}),
+                    "gagal_24j": auto_err, **{f"notifikasi_{k}": v for k, v in (await notify.queue_summary()).items()}},
+        "whatsapp": {**wa_state, **await wa.health()},
+    }

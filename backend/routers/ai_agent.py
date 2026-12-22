@@ -144,7 +144,9 @@ async def get_prefs(user: dict = Depends(require_perm(USE))):
 
 @router.put("/prefs", summary="Ubah preferensi Asisten AI saya")
 async def put_prefs(payload: AgentPrefsIn, user: dict = Depends(require_perm(USE))):
-    return ok_envelope(await prefs.set_prefs(user, practice=bool(payload.practice)))
+    sent = payload.model_dump(exclude_unset=True)
+    qh = sent.get("quiet_hours")
+    return ok_envelope(await prefs.set_prefs(user, practice=sent.get("practice"), quiet_hours=qh))
 
 
 @router.post("/feedback", summary="Umpan balik jawaban Asisten AI (👍/👎)")

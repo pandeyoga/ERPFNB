@@ -1,9 +1,10 @@
 /** /ai/settings — Pemakaian & Pengaturan AI (izin ai.agent.admin): tombol darurat, aksi tulis, anggaran bulanan,
- * kedalaman berpikir agen, status mesin suara (STT/TTS), serta pemakaian & biaya per fitur / pengguna / hari.
- * Backend: routers/ai.py, /ai/agent/voice/config (routers/ai_agent.py). */
-import { useEffect, useMemo, useState } from "react";
+ * batas KERAS per pengguna & per fitur, override per peran, jam tenang notifikasi otomasi, riwayat versi kebijakan,
+ * kesehatan AI & WhatsApp, status mesin suara (STT/TTS), serta pemakaian & biaya per fitur / pengguna / hari.
+ * Backend: routers/ai.py (/policy, /policy/versions, /health, /usage, /quality), /ai/agent/voice/config. */
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { Settings2, Wallet, Cpu, Activity, AlertTriangle } from "lucide-react";
+import { Settings2, Wallet, Cpu, Activity, AlertTriangle, Trash2, Users, History, HeartPulse } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -21,7 +22,7 @@ import { FormActionBar } from "@/components/shared/UnsavedChanges";
 import api, { unwrap, unwrapError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { canOpenPath } from "@/lib/unifiedNav";
-import { fmtNumber, periodJakarta } from "@/lib/format";
+import { fmtDateTime, fmtNumber, periodJakarta } from "@/lib/format";
 
 export const FEATURE_LABELS = {
   agent: "Asisten AI (agen)",
@@ -34,8 +35,30 @@ export const FEATURE_LABELS = {
   vendor_recommend: "Rekomendasi vendor",
   daily_briefing: "Daily briefing",
   seo: "SEO konten",
+  ai_recon: "Rekonsiliasi bank AI",
+  close_assistant: "Asisten tutup buku",
+  knowledge_ocr: "Baca dokumen pengetahuan",
+  pricelist_read: "Baca price list supplier",
+  settlement_read: "Baca settlement EDC/QRIS",
+  smart_import_map: "Impor Cerdas (pemetaan kolom)",
+  vendor_statement_read: "Baca statement supplier",
   admin_test: "Tes koneksi",
 };
+
+// Label field kebijakan untuk riwayat versi
+const POLICY_FIELDS = {
+  enabled: "AI aktif", write_actions_enabled: "Aksi tulis AI", monthly_budget_usd: "Anggaran bulanan",
+  alert_pct: "Ambang peringatan", agent_effort: "Kedalaman berpikir", agent_max_steps: "Maks. langkah",
+  practice_mode: "Mode latihan", mask_pii: "Samarkan data pribadi", retention_days: "Retensi data AI",
+  user_monthly_budget_usd: "Batas per pengguna", feature_budgets_usd: "Batas per fitur", role_overrides: "Override per peran",
+  quiet_hours: "Jam tenang",
+};
+
+const BUDGET_MODES = [
+  { value: "inherit", label: "Ikut batas bawaan" },
+  { value: "unlimited", label: "Tanpa batas" },
+  { value: "limit", label: "Batas khusus" },
+];
 
 const EFFORTS = [
   { value: "low", label: "Rendah — cepat & hemat" },
@@ -58,7 +81,189 @@ function toForm(p) {
     practice_mode: !!p.practice_mode,
     mask_pii: !!p.mask_pii,
     retention_days: p.retention_days ?? "",
+    user_monthly_budget_usd: p.user_monthly_budget_usd ?? "",
+    feature_budgets: Object.entries(p.feature_budgets_usd || {}).map(([feature, limit]) => ({ feature, limit: String(limit) })),
+    role_overrides: (p.role_overrides || []).map((o) => ({
+      role_id: o.role_id, enabled: o.enabled !== false, write_actions_enabled: o.write_actions_enabled !== false,
+      budget_mode: o.budget_mode || "inherit", user_monthly_budget_usd: o.user_monthly_budget_usd ?? "",
+    })),
+    quiet_hours: { enabled: !!p.quiet_hours?.enabled, start: p.quiet_hours?.start || "21:00", end: p.quiet_hours?.end || "07:00" },
   };
+}
+
+const numOrNull = (v) => (v === "" || v === null || v === undefined ? null : Number(v));
+
+function toPayload(f) {
+  return {
+    enabled: f.enabled, write_actions_enabled: f.write_actions_enabled, agent_effort: f.agent_effort,
+    practice_mode: f.practice_mode, mask_pii: f.mask_pii,
+    monthly_budget_usd: numOrNull(f.monthly_budget_usd), retention_days: numOrNull(f.retention_days),
+    alert_pct: Number(f.alert_pct), agent_max_steps: Number(f.agent_max_steps),
+    user_monthly_budget_usd: numOrNull(f.user_monthly_budget_usd),
+    feature_budgets_usd: Object.fromEntries(f.feature_budgets.filter((r) => Number(r.limit) > 0).map((r) => [r.feature, Number(r.limit)])),
+    role_overrides: f.role_overrides.map((o) => ({
+      role_id: o.role_id, enabled: o.enabled, write_actions_enabled: o.write_actions_enabled, budget_mode: o.budget_mode,
+      user_monthly_budget_usd: o.budget_mode === "limit" ? numOrNull(o.user_monthly_budget_usd) : null,
+    })),
+    quiet_hours: f.quiet_hours,
+  };
+}
+
+const WA_STATE = {
+  open: ["active", "Tersambung"], ok: ["active", "Tersambung"], close: ["rejected", "Terputus"],
+  connecting: ["pending", "Menghubungkan"], error: ["error", "Gagal dicek"], not_checked: ["draft", "Belum dicek"],
+};
+const UNAVAILABLE = { ai_disabled_env: "Dimatikan di server", ai_disabled_policy: "Tombol darurat", no_api_key: "Kunci API kosong" };
+
+/** Kesehatan AI & WhatsApp (GET /ai/health): tombol darurat, run gagal & latensi 24 jam, antrean otomasi, koneksi WA. */
+function HealthCard() {
+  const [h, setH] = useState(null);
+  const [probing, setProbing] = useState(false);
+  const load = useCallback((probe) => {
+    if (probe) setProbing(true);
+    api.get("/ai/health", { params: probe ? { probe_wa: true } : {}, scope: false })
+      .then((r) => setH(unwrap(r) || {})).catch(() => setH({})).finally(() => setProbing(false));
+  }, []);
+  useEffect(() => { load(false); }, [load]);
+  const wa = h?.whatsapp;
+  const [waStatus, waLabel] = !wa ? ["draft", "…"] : !wa.configured ? ["inactive", "Belum dikonfigurasi"]
+    : (WA_STATE[wa.state] || ["draft", wa.state]);
+  const sec = (ms) => (ms == null ? "—" : `${(ms / 1000).toLocaleString("id-ID", { maximumFractionDigits: 1 })} dtk`);
+  const queue = h?.otomasi ? (h.otomasi.jatuh_tempo || 0) + (h.otomasi.berjalan || 0) + (h.otomasi.notifikasi_tertunda || 0) : null;
+  return (
+    <Card className="p-4 space-y-3" data-testid="ai-health-card">
+      <div className="flex items-center gap-2">
+        <CardTitle className="text-base flex-1">Kesehatan AI & WhatsApp</CardTitle>
+        <Button size="sm" variant="outline" onClick={() => load(true)} disabled={probing} data-testid="ai-health-probe-wa">
+          <HeartPulse /> {probing ? "Mengecek…" : "Cek koneksi WA"}
+        </Button>
+      </div>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 nested-cards">
+        <CompactStatCard label="Status AI" testId="ai-health-status" value={!h?.ai ? "…" : h.ai.available ? "Aktif" : "Nonaktif"}
+          sub={h?.ai ? (h.ai.available ? (h.ai.write_actions_enabled ? "Aksi tulis aktif" : "Aksi tulis dimatikan") : (UNAVAILABLE[h.ai.reason] || h.ai.reason)) : "…"}
+          tone={h?.ai && !h.ai.available ? "danger" : "default"} />
+        <CompactStatCard label="Run gagal 24 jam" testId="ai-health-failed" value={h?.run_24j ? fmtNumber(h.run_24j.gagal + h.run_24j.terputus) : "…"}
+          sub={h?.run_24j ? `dari ${fmtNumber(h.run_24j.total)} permintaan · ${fmtNumber(h.run_24j.terputus)} terputus` : "…"}
+          tone={h?.run_24j && h.run_24j.gagal + h.run_24j.terputus > 0 ? "warning" : "default"} />
+        <CompactStatCard label="Latensi model rata-rata" testId="ai-health-latency" value={h?.model_24j ? sec(h.model_24j.latensi_rata2_ms) : "…"}
+          sub={h?.model_24j ? `${fmtNumber(h.model_24j.panggilan)} panggilan · ${fmtNumber(h.model_24j.galat)} galat` : "…"} />
+        <CompactStatCard label="Antrean otomasi" testId="ai-health-queue" value={queue == null ? "…" : fmtNumber(queue)}
+          sub={h?.otomasi ? `${fmtNumber(h.otomasi.notifikasi_tertunda || 0)} tertunda jam tenang · ${fmtNumber(h.otomasi.gagal_24j)} gagal 24 jam` : "…"}
+          tone={h?.otomasi?.gagal_24j ? "warning" : "default"} />
+      </div>
+      <div className="flex flex-wrap items-center gap-2 text-sm" data-testid="ai-health-wa">
+        <span className="font-medium">WhatsApp</span>
+        <StatusPill status={waStatus} label={waLabel} />
+        {wa && (
+          <span className="text-xs text-muted-foreground">
+            Provider {wa.provider || "—"} · {fmtNumber(wa.tertaut || 0)} nomor tertaut · 24 jam: {fmtNumber(wa.masuk_24j || 0)} masuk, {fmtNumber(wa.keluar_24j || 0)} keluar
+          </span>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+/** Override per peran (bagian form kebijakan): AI aktif, aksi tulis AI, batas biaya per pengguna. */
+function RoleOverridesCard({ roles, rows, onChange, defaultLimit }) {
+  const used = new Set(rows.map((r) => r.role_id));
+  const nameOf = (id) => roles.find((r) => r.id === id)?.name || id;
+  const setRow = (id, patch) => onChange(rows.map((r) => (r.role_id === id ? { ...r, ...patch } : r)));
+  const add = (id) => {
+    if (!id) return;
+    onChange([...rows, { role_id: id, enabled: true, write_actions_enabled: true, budget_mode: "inherit", user_monthly_budget_usd: "" }]);
+  };
+  const inheritLabel = defaultLimit === "" || defaultLimit == null ? "Ikut bawaan (tanpa batas)" : `Ikut bawaan (${usd(defaultLimit)})`;
+  return (
+    <Card className="p-4 space-y-3" data-testid="ai-role-overrides-card">
+      <div className="flex items-center gap-2 flex-wrap">
+        <CardHeader className="p-0 flex-row items-center gap-1.5 space-y-0 flex-1">
+          <CardTitle className="text-base">Override per peran</CardTitle>
+          <InlineHelp title="Override per peran" content={"Peran tanpa override mengikuti kebijakan umum di atas.\nPengguna dengan beberapa peran mendapat nilai paling longgar (sama seperti izin).\nTombol darurat umum (AI aktif / Aksi tulis) tetap menang atas override."} />
+        </CardHeader>
+        <SimpleSelect value="" onValueChange={add} ariaLabel="Tambah override peran" testId="ai-role-override-add" className="w-56"
+          options={[{ value: "", label: "Tambah peran…" }, ...roles.filter((r) => !used.has(r.id)).map((r) => ({ value: r.id, label: r.name }))]} />
+      </div>
+      <DataTable rows={rows} keyField="role_id" rowTestIdPrefix="ai-role-override"
+        columns={[
+          { key: "role_id", label: "Peran", primary: true, render: (r) => nameOf(r.role_id) },
+          { key: "enabled", label: "AI aktif", render: (r) => (
+            <Switch checked={r.enabled} onCheckedChange={(v) => setRow(r.role_id, { enabled: v })} aria-label={`AI aktif untuk ${nameOf(r.role_id)}`} data-testid={`ai-role-override-enabled-${r.role_id}`} />) },
+          { key: "write_actions_enabled", label: "Aksi tulis AI", render: (r) => (
+            <Switch checked={r.write_actions_enabled} onCheckedChange={(v) => setRow(r.role_id, { write_actions_enabled: v })} aria-label={`Aksi tulis AI untuk ${nameOf(r.role_id)}`} data-testid={`ai-role-override-writes-${r.role_id}`} />) },
+          { key: "budget_mode", label: "Batas per pengguna", render: (r) => (
+            <div className="flex items-center gap-2 flex-wrap">
+              <SimpleSelect value={r.budget_mode} onValueChange={(v) => setRow(r.role_id, { budget_mode: v })} ariaLabel={`Batas per pengguna ${nameOf(r.role_id)}`} className="w-52"
+                options={BUDGET_MODES.map((m) => (m.value === "inherit" ? { ...m, label: inheritLabel } : m))} testId={`ai-role-override-budget-mode-${r.role_id}`} />
+              {r.budget_mode === "limit" && (
+                <Input type="number" min="0" step="1" className="w-28" value={r.user_monthly_budget_usd} placeholder="USD/bulan" aria-label={`Batas USD ${nameOf(r.role_id)}`}
+                  onChange={(e) => setRow(r.role_id, { user_monthly_budget_usd: e.target.value })} data-testid={`ai-role-override-budget-${r.role_id}`} />
+              )}
+            </div>) },
+        ]}
+        rowAction={(r) => (
+          <Button size="icon-sm" variant="ghost" aria-label={`Hapus override ${nameOf(r.role_id)}`} onClick={() => onChange(rows.filter((x) => x.role_id !== r.role_id))} data-testid={`ai-role-override-remove-${r.role_id}`}>
+            <Trash2 />
+          </Button>
+        )}
+        empty={<EmptyState icon={Users} title="Belum ada override" description="Semua peran mengikuti kebijakan umum. Tambah peran untuk mematikan AI atau aksi tulis AI, atau memberi batas biaya khusus." />} />
+    </Card>
+  );
+}
+
+/** Batas biaya per fitur (USD/bulan, semua pengguna): di 100% fitur itu berhenti sampai bulan berikutnya. */
+function FeatureBudgetCard({ features, rows, onChange, usedByFeature }) {
+  const used = new Set(rows.map((r) => r.feature));
+  const labelOf = (id) => FEATURE_LABELS[id] || features.find((f) => f.id === id)?.label || id;
+  const add = (id) => { if (id) onChange([...rows, { feature: id, limit: "" }]); };
+  return (
+    <Card className="p-4 space-y-3" data-testid="ai-feature-budget-card">
+      <div className="flex items-center gap-2 flex-wrap">
+        <CardHeader className="p-0 flex-row items-center gap-1.5 space-y-0 flex-1">
+          <CardTitle className="text-base">Batas per fitur</CardTitle>
+          <InlineHelp title="Batas per fitur" content={"Batas keras biaya Claude per bulan untuk satu fitur (semua pengguna).\nAdmin AI diberi peringatan di ambang %; di 100% fitur itu berhenti sampai awal bulan berikutnya."} />
+        </CardHeader>
+        <SimpleSelect value="" onValueChange={add} ariaLabel="Tambah batas fitur" testId="ai-feature-budget-add" className="w-56"
+          options={[{ value: "", label: "Tambah fitur…" }, ...features.filter((f) => !used.has(f.id)).map((f) => ({ value: f.id, label: labelOf(f.id) }))]} />
+      </div>
+      <DataTable rows={rows} keyField="feature" rowTestIdPrefix="ai-feature-budget"
+        columns={[
+          { key: "feature", label: "Fitur", primary: true, render: (r) => labelOf(r.feature) },
+          { key: "used", label: "Terpakai bulan ini", numeric: true, render: (r) => usd(usedByFeature[r.feature] || 0) },
+          { key: "limit", label: "Batas (USD/bulan)", render: (r) => (
+            <Input type="number" min="0" step="1" className="w-28" value={r.limit} aria-label={`Batas USD ${labelOf(r.feature)}`}
+              onChange={(e) => onChange(rows.map((x) => (x.feature === r.feature ? { ...x, limit: e.target.value } : x)))} data-testid={`ai-feature-budget-input-${r.feature}`} />) },
+        ]}
+        rowAction={(r) => (
+          <Button size="icon-sm" variant="ghost" aria-label={`Hapus batas ${labelOf(r.feature)}`} onClick={() => onChange(rows.filter((x) => x.feature !== r.feature))} data-testid={`ai-feature-budget-remove-${r.feature}`}>
+            <Trash2 />
+          </Button>
+        )}
+        empty={<EmptyState icon={Wallet} title="Tanpa batas per fitur" description="Semua fitur hanya dibatasi anggaran umum & batas per pengguna." />} />
+    </Card>
+  );
+}
+
+/** Riwayat versi kebijakan (GET /ai/policy/versions): setiap simpan yang mengubah sesuatu = satu versi. */
+function PolicyVersionsCard({ refreshKey }) {
+  const [rows, setRows] = useState(null);
+  useEffect(() => {
+    setRows(null);
+    api.get("/ai/policy/versions", { params: { limit: 30 }, scope: false }).then((r) => setRows(unwrap(r) || [])).catch(() => setRows([]));
+  }, [refreshKey]);
+  return (
+    <Card className="p-4 space-y-3" data-testid="ai-policy-versions-card">
+      <CardHeader className="p-0"><CardTitle className="text-base">Riwayat versi kebijakan</CardTitle></CardHeader>
+      <DataTable rows={rows || []} keyField="version" loading={!rows} rowTestIdPrefix="ai-policy-version"
+        columns={[
+          { key: "version", label: "Versi", render: (r) => `v${r.version}` },
+          { key: "created_at", label: "Tanggal", render: (r) => fmtDateTime(r.created_at) },
+          { key: "created_by_name", label: "Oleh", hideOnMobile: true, render: (r) => r.created_by_name || "—" },
+          { key: "changed", label: "Perubahan", primary: true, render: (r) => (r.changed || []).map((k) => POLICY_FIELDS[k] || k).join(", ") || "—" },
+        ]}
+        empty={<EmptyState icon={History} title="Belum ada versi" description="Versi pertama tercatat saat kebijakan disimpan." />} />
+    </Card>
+  );
 }
 
 /** Ringkasan kualitas: keberhasilan run, persetujuan usulan, umpan balik pengguna, otomasi (GET /ai/quality). */
@@ -156,9 +361,14 @@ export default function AISettingsPage() {
   const [usage, setUsage] = useState(null);
   const [month, setMonth] = useState(thisMonth());
   const [saving, setSaving] = useState(false);
+  const [meta, setMeta] = useState({ roles: [], features: [] });
+  const [versionKey, setVersionKey] = useState(0);
 
   useEffect(() => {
-    api.get("/ai/policy", { scope: false }).then((r) => { const p = unwrap(r); setPolicy(p); setForm(toForm(p)); });
+    api.get("/ai/policy", { scope: false }).then((r) => {
+      const p = unwrap(r);
+      setPolicy(p); setForm(toForm(p)); setMeta({ roles: p.roles || [], features: p.features || [] });
+    });
   }, []);
   useEffect(() => {
     setUsage(null);
@@ -171,12 +381,9 @@ export default function AISettingsPage() {
   const save = async () => {
     setSaving(true);
     try {
-      const payload = { ...form, monthly_budget_usd: form.monthly_budget_usd === "" ? null : Number(form.monthly_budget_usd),
-        retention_days: form.retention_days === "" ? null : Number(form.retention_days),
-        alert_pct: Number(form.alert_pct), agent_max_steps: Number(form.agent_max_steps) };
-      const p = unwrap(await api.put("/ai/policy", payload));
-      setPolicy(p); setForm(toForm(p));
-      toast.success("Pengaturan AI disimpan");
+      const p = unwrap(await api.put("/ai/policy", toPayload(form)));
+      setPolicy(p); setForm(toForm(p)); setVersionKey((k) => k + 1);
+      toast.success(`Pengaturan AI disimpan (versi ${p.version})`);
     } catch (e) {
       toast.error(unwrapError(e));
     } finally {
@@ -184,6 +391,8 @@ export default function AISettingsPage() {
     }
   };
 
+  const usedByFeature = useMemo(() => (month === thisMonth()
+    ? Object.fromEntries((usage?.by_feature || []).map((r) => [r.feature, r.cost_usd])) : {}), [usage, month]);
   const budget = usage?.budget_usd;
   const pct = budget ? Math.round(((usage?.cost_usd || 0) / budget) * 100) : null;
   const months = useMemo(() => {
@@ -213,7 +422,7 @@ export default function AISettingsPage() {
 
   return (
     <div className="space-y-3 md:space-y-4" data-testid="ai-settings-page">
-      <PageHeader icon={Settings2} title="Pemakaian & Pengaturan AI" subtitle="Tombol darurat, aksi tulis, anggaran bulanan, dan biaya Claude"
+      <PageHeader icon={Settings2} title="Pemakaian & Pengaturan AI" subtitle="Tombol darurat, anggaran & batas biaya, override per peran, jam tenang, dan kesehatan AI"
         actions={<SimpleSelect value={month} onValueChange={setMonth} options={months} ariaLabel="Bulan pemakaian" testId="ai-usage-month" className="w-44" />} />
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -224,11 +433,13 @@ export default function AISettingsPage() {
         <CompactStatCard label="Token output" value={usage ? fmtNumber(usage.output_tokens) : "…"} icon={Cpu} />
       </div>
 
+      <HealthCard />
+
       {form && (
         <Card className="p-4 space-y-4" data-testid="ai-policy-card">
           <CardHeader className="p-0 flex-row items-center gap-1.5 space-y-0">
             <CardTitle className="text-base">Kebijakan</CardTitle>
-            <InlineHelp title="Tentang biaya" content={"Model: Claude Opus 5.5 — $4 per juta token input, $20 per juta token output; token dari cache jauh lebih murah.\nPeringatan dikirim ke admin AI saat pemakaian mencapai ambang dan 100% anggaran."} />
+            <InlineHelp title="Tentang biaya" content={"Model: Claude Opus 5.5 — $4 per juta token input, $20 per juta token output; token dari cache jauh lebih murah.\nAnggaran bulanan = peringatan ke admin AI di ambang & 100% (AI tetap jalan).\nBatas per pengguna & per fitur = batas keras: di 100% permintaan baru ditolak sampai bulan berikutnya."} />
           </CardHeader>
           <CardContent className="p-0 grid gap-4 md:grid-cols-2">
             <div className="flex items-start justify-between gap-3">
@@ -246,7 +457,7 @@ export default function AISettingsPage() {
               <Switch id="ai-writes" checked={form.write_actions_enabled} onCheckedChange={set("write_actions_enabled")} data-testid="ai-policy-writes" />
             </div>
             <div className="space-y-1">
-              <Label htmlFor="ai-budget">Anggaran bulanan (USD)</Label>
+              <Label htmlFor="ai-budget">Anggaran bulanan semua pengguna (USD, peringatan)</Label>
               <Input id="ai-budget" type="number" min="0" step="1" value={form.monthly_budget_usd} placeholder="Kosong = tanpa batas"
                 onChange={(e) => set("monthly_budget_usd")(e.target.value)} data-testid="ai-policy-budget" />
             </div>
@@ -283,11 +494,46 @@ export default function AISettingsPage() {
               <Input id="ai-retention" type="number" min="30" max="3650" value={form.retention_days} placeholder="Kosong = simpan selamanya"
                 onChange={(e) => set("retention_days")(e.target.value)} data-testid="ai-policy-retention" />
             </div>
+            <div className="space-y-1">
+              <Label htmlFor="ai-user-budget">Batas per pengguna (USD/bulan)</Label>
+              <Input id="ai-user-budget" type="number" min="0" step="1" value={form.user_monthly_budget_usd} placeholder="Kosong = tanpa batas"
+                onChange={(e) => set("user_monthly_budget_usd")(e.target.value)} data-testid="ai-policy-user-budget" />
+              <p className="text-xs text-muted-foreground">Batas keras: di 100% permintaan AI pengguna itu ditolak sampai bulan berikutnya.</p>
+            </div>
+            <div className="space-y-2 md:col-span-2">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <Label htmlFor="ai-quiet">Jam tenang notifikasi otomasi (WIB)</Label>
+                  <p className="text-xs text-muted-foreground">Hasil otomasi biasa ditunda sampai jam tenang selesai; otomasi kritis tetap dikirim.</p>
+                </div>
+                <Switch id="ai-quiet" checked={form.quiet_hours.enabled} onCheckedChange={(v) => set("quiet_hours")({ ...form.quiet_hours, enabled: v })} data-testid="ai-policy-quiet-enabled" />
+              </div>
+              {form.quiet_hours.enabled && (
+                <div className="flex items-center gap-2">
+                  <Input type="time" className="w-32" value={form.quiet_hours.start} aria-label="Jam tenang mulai"
+                    onChange={(e) => set("quiet_hours")({ ...form.quiet_hours, start: e.target.value })} data-testid="ai-policy-quiet-start" />
+                  <span className="text-sm text-muted-foreground">sampai</span>
+                  <Input type="time" className="w-32" value={form.quiet_hours.end} aria-label="Jam tenang selesai"
+                    onChange={(e) => set("quiet_hours")({ ...form.quiet_hours, end: e.target.value })} data-testid="ai-policy-quiet-end" />
+                </div>
+              )}
+            </div>
           </CardContent>
           {!form.enabled && (
             <p className="text-xs text-amber-800 dark:text-amber-400 flex items-center gap-1.5"><AlertTriangle className="h-3.5 w-3.5" /> Semua fitur AI akan berhenti setelah disimpan.</p>
           )}
         </Card>
+      )}
+
+      {form && (
+        <RoleOverridesCard roles={meta.roles} rows={form.role_overrides} onChange={set("role_overrides")} defaultLimit={form.user_monthly_budget_usd} />
+      )}
+
+      {form && (
+        <div className="grid gap-3 md:gap-4 lg:grid-cols-2">
+          <FeatureBudgetCard features={meta.features} rows={form.feature_budgets} onChange={set("feature_budgets")} usedByFeature={usedByFeature} />
+          <PolicyVersionsCard refreshKey={versionKey} />
+        </div>
       )}
 
       <VoiceStatusCard />
@@ -308,7 +554,7 @@ export default function AISettingsPage() {
       </div>
 
       {form && (
-        <FormActionBar dirty={!!dirty} hint="Perubahan berlaku untuk semua pengguna.">
+        <FormActionBar dirty={!!dirty} hint="Perubahan berlaku untuk semua pengguna dan tersimpan sebagai versi baru.">
           <Button variant="outline" onClick={() => setForm(toForm(policy))} disabled={!dirty || saving}>Batal</Button>
           <Button onClick={save} disabled={!dirty || saving} data-testid="ai-policy-save">{saving ? "Menyimpan…" : "Simpan"}</Button>
         </FormActionBar>

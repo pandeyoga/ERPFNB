@@ -222,6 +222,7 @@ async def start_run(user: dict, *, message: str, session_id: Optional[str] = Non
     st = await ai_client.status()
     if not st["available"]:
         raise unavailable_error(st["reason"])
+    await ai_client.check_allowed(feature="agent", user=user)    # override peran & batas keras → 403 berkode
     if not (message or "").strip() and not attachments and not outcome:
         raise ValidationError("Pesan kosong")
     session = await get_session(session_id, user) if session_id else await create_session(
@@ -458,6 +459,9 @@ async def _run_inner(ai_client, db, run_id: str, session_id: str, user: dict, me
         else:
             final_text = ("Saya berhenti setelah batas langkah tercapai. Ringkasan sementara ada di atas; "
                           "minta saya melanjutkan bila perlu.")
+    except ai_client.AIPolicyDenied as e:      # batas anggaran tercapai di tengah run → pesan jelas, bukan "galat"
+        status, err = "failed", f"{e.code}: {e.message}"[:300]
+        final_text = "\n\n".join([*interim, e.message]).strip()
     except Exception as e:  # noqa: BLE001
         logger.exception("agent run failed")
         status, err = "failed", f"{type(e).__name__}: {str(e)[:300]}"

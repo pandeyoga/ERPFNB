@@ -4,8 +4,9 @@ Menggantikan `emergentintegrations` + `EMERGENT_LLM_KEY` (Emergent). Semua fitur
 generator jurnal, briefing, dll.) dan agen — memanggil `create()` / `ask()` di sini, sehingga:
 
 - kunci & model diatur di satu tempat: `ANTHROPIC_API_KEY`, `AI_MODEL` (Admin → Integrations; DB > env);
-- kebijakan AI (`system_settings.key = "ai_policy"`): tombol darurat `enabled`, anggaran bulanan (peringatan, bukan
-  batas keras — keputusan D6), ambang peringatan;
+- kebijakan AI (`system_settings.key = "ai_policy"`): tombol darurat `enabled`, anggaran bulanan global (peringatan, bukan
+  batas keras — keputusan D6), ambang peringatan; batas keras per pengguna & per fitur, override per peran
+  (`effective_policy`/`check_allowed`); setiap simpan = versi baru di `ai_policy_versions` (§8 "tersimpan berversi");
 - pemakaian & biaya dicatat per fitur/pengguna di `ai_usage`;
 - penolakan model (stop_reason `refusal`) memakai *server-side fallback* Anthropic (beta);
 - `stream_create()` = versi streaming `create()` (teks mengalir ke `on_text`) dengan gerbang & pencatatan yang sama.
@@ -15,15 +16,21 @@ Rencana: docs/ai/AGENTIC_AI_PLAN_2026-11-25.md §6.2.
 from __future__ import annotations
 
 import base64
+import copy
 import inspect
 import logging
+import re
 import time
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Optional, Union
 
+from pymongo import ReturnDocument
+
+from core.clock import as_utc, now_utc
 from core.config import settings
 from core.db import get_db
+from core.exceptions import AuroraException, ValidationError
 from core.runtime_config import get_setting
 
 logger = logging.getLogger("aurora.ai")
@@ -39,6 +46,9 @@ PRICES: dict[str, tuple[float, float]] = {
 }
 
 POLICY_KEY = "ai_policy"
+# Jam tenang notifikasi otomasi AI (WIB, `core.clock`): bawaan MATI — admin menyalakan di Pengaturan AI; pengguna boleh
+# mengatur sendiri (Monitor & Otomasi → Jam tenang saya, `ai_user_prefs.quiet_hours`). Lihat services/ai/quiet_hours.py.
+DEFAULT_QUIET_HOURS: dict[str, Any] = {"enabled": False, "start": "21:00", "end": "07:00"}
 DEFAULT_POLICY: dict[str, Any] = {
     "enabled": True,               # tombol darurat: False = semua fitur AI berhenti
     "write_actions_enabled": True,  # False = agen hanya boleh membaca/mengusulkan, tidak mengeksekusi
@@ -50,7 +60,28 @@ DEFAULT_POLICY: dict[str, Any] = {
     "mask_pii": True,               # samarkan data pribadi (telepon, email, NIK, NPWP, rekening, alamat) sebelum ke model
                                     # (S-20 / E-56 / KP-05: aktif bawaan; admin AI boleh mematikan)
     "retention_days": None,         # hapus percakapan/run/file AI & log WA lebih tua dari N hari (None = simpan)
+    # Tata kelola per pengguna / fitur / peran (§8–§9). Dua batas di bawah = batas KERAS: permintaan baru ditolak dengan
+    # kode galat khusus (AIPolicyDenied). `monthly_budget_usd` di atas tetap peringatan saja (D6).
+    "user_monthly_budget_usd": None,  # batas bawaan per pengguna per bulan (None = tanpa batas)
+    "feature_budgets_usd": {},        # {fitur: batas USD per bulan untuk semua pengguna}; fitur tanpa entri = tanpa batas
+    "role_overrides": [],             # [{role_id, role_name, enabled, write_actions_enabled, budget_mode, user_monthly_budget_usd}]
+    "quiet_hours": DEFAULT_QUIET_HOURS,
 }
+BUDGET_MODES = ("inherit", "unlimited", "limit")   # batas per pengguna untuk peran: ikut bawaan | tanpa batas | batas khusus
+MAX_ROLE_OVERRIDES = 100
+
+# Label fitur (`ai_usage.feature`) untuk layar anggaran per fitur. Fitur baru tetap bisa dibatasi (nama apa pun yang
+# cocok `_FEATURE_RE`); label ini hanya untuk tampilan.
+FEATURE_LABELS: dict[str, str] = {
+    "agent": "Asisten AI (agen)", "gl_categorize": "Kategori GL otomatis", "ocr_receipt": "OCR struk / invoice",
+    "journal_generator": "Generator jurnal", "exec_qa": "Executive Q&A", "exec_qa_legacy": "Insights (lama)",
+    "opname_variance": "Analisis selisih opname", "vendor_recommend": "Rekomendasi vendor",
+    "daily_briefing": "Daily briefing", "seo": "SEO konten", "ai_recon": "Rekonsiliasi bank AI",
+    "close_assistant": "Asisten tutup buku", "knowledge_ocr": "Baca dokumen pengetahuan",
+    "pricelist_read": "Baca price list supplier", "settlement_read": "Baca settlement EDC/QRIS",
+    "smart_import_map": "Impor Cerdas (pemetaan kolom)", "vendor_statement_read": "Baca statement supplier",
+}
+_FEATURE_RE = re.compile(r"^[a-z][a-z0-9_]{1,49}$")
 
 
 class AIUnavailable(Exception):
@@ -61,23 +92,89 @@ class AIUnavailable(Exception):
         self.reason = reason
 
 
+class AIPolicyDenied(AIUnavailable, AuroraException):
+    """Ditolak kebijakan per peran atau batas anggaran KERAS (per pengguna / per fitur).
+
+    Turunan `AIUnavailable` (pemanggil lama yang menangkapnya tetap aman) sekaligus `AuroraException`: bila tidak
+    ditangkap, menjadi amplop galat standar `{code, message}` (HTTP 403) — bukan 500. Kode:
+    `AI_DISABLED_FOR_ROLE`, `AI_BUDGET_USER_EXCEEDED`, `AI_BUDGET_FEATURE_EXCEEDED`."""
+
+    def __init__(self, reason: str, code: str, message: str, status_code: int = 403):
+        super().__init__(reason, message)
+        self.code, self.status_code, self.message, self.field = code, status_code, message, None
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
 # ---------------- konfigurasi ----------------
 
-async def get_policy() -> dict:
+async def _policy_doc() -> Optional[dict]:
     try:
-        doc = await get_db().system_settings.find_one({"key": POLICY_KEY}, {"_id": 0})
+        return await get_db().system_settings.find_one({"key": POLICY_KEY}, {"_id": 0})
     except Exception:  # noqa: BLE001
-        doc = None
-    return {**DEFAULT_POLICY, **((doc or {}).get("value") or {})}
+        return None
+
+
+async def get_policy() -> dict:
+    """Kebijakan global (salinan — aman diubah pemanggil) + `version` (naik setiap simpan; 0 = belum pernah disimpan)."""
+    doc = await _policy_doc()
+    out = copy.deepcopy({**DEFAULT_POLICY, **((doc or {}).get("value") or {})})
+    out["version"] = int((doc or {}).get("version") or 0)
+    return out
+
+
+def _usd_or_none(v: Any, field: str) -> Optional[float]:
+    if v in (None, "", 0):
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        raise ValidationError("Harus berupa angka USD", field=field)
+    if f < 0 or f != f or f in (float("inf"), float("-inf")):
+        raise ValidationError("Harus angka USD ≥ 0", field=field)
+    return round(f, 2) or None
+
+
+async def _normalize_role_overrides(rows: list) -> list[dict]:
+    """Validasi override per peran: peran harus ada (layar Peran), tanpa duplikat; baris yang sama dengan bawaan
+    (AI aktif, aksi tulis aktif, batas ikut bawaan) dibuang."""
+    from services import user_admin_service
+    if len(rows) > MAX_ROLE_OVERRIDES:
+        raise ValidationError(f"Maks. {MAX_ROLE_OVERRIDES} override peran", field="role_overrides")
+    roles = {r["id"]: r for r in await user_admin_service.list_roles()}
+    out, seen = [], set()
+    for i, r in enumerate(rows):
+        r = dict(r or {})
+        rid = str(r.get("role_id") or "").strip()
+        if rid not in roles:
+            raise ValidationError(f"Peran tidak dikenal: {rid or '(kosong)'}", field=f"role_overrides.{i}.role_id")
+        if rid in seen:
+            raise ValidationError("Satu peran hanya boleh punya satu override", field=f"role_overrides.{i}.role_id")
+        seen.add(rid)
+        mode = r.get("budget_mode") or "inherit"
+        if mode not in BUDGET_MODES:
+            raise ValidationError("budget_mode harus inherit | unlimited | limit", field=f"role_overrides.{i}.budget_mode")
+        limit = _usd_or_none(r.get("user_monthly_budget_usd"), f"role_overrides.{i}.user_monthly_budget_usd")
+        if mode == "limit" and not limit:
+            raise ValidationError("Isi batas USD per pengguna untuk peran ini (> 0)",
+                                  field=f"role_overrides.{i}.user_monthly_budget_usd")
+        row = {"role_id": rid, "role_name": roles[rid].get("name") or roles[rid].get("code") or rid,
+               "enabled": r.get("enabled") is not False, "write_actions_enabled": r.get("write_actions_enabled") is not False,
+               "budget_mode": mode, "user_monthly_budget_usd": limit if mode == "limit" else None}
+        if row["enabled"] and row["write_actions_enabled"] and mode == "inherit":
+            continue
+        out.append(row)
+    return out
 
 
 async def update_policy(patch: dict, *, user: dict) -> dict:
+    """Simpan kebijakan → versi baru (`ai_policy_versions`, berisi salinan lengkap + field yang berubah) & jejak audit.
+    Simpan tanpa perubahan tidak membuat versi baru."""
+    from services.ai import quiet_hours
     cur = await get_policy()
-    out = dict(cur)
+    out = {k: v for k, v in cur.items() if k != "version"}
     if "enabled" in patch:
         out["enabled"] = bool(patch["enabled"])
     if "write_actions_enabled" in patch:
@@ -97,15 +194,85 @@ async def update_policy(patch: dict, *, user: dict) -> dict:
         out["retention_days"] = None if v in (None, "", 0) else min(3650, max(30, int(v)))
     if "agent_max_steps" in patch:
         out["agent_max_steps"] = min(40, max(3, int(patch["agent_max_steps"] or 15)))
-    await get_db().system_settings.update_one(
+    if "user_monthly_budget_usd" in patch:
+        out["user_monthly_budget_usd"] = _usd_or_none(patch["user_monthly_budget_usd"], "user_monthly_budget_usd")
+    if "feature_budgets_usd" in patch:
+        fb = {}
+        for k, v in (patch["feature_budgets_usd"] or {}).items():
+            k = str(k).strip()
+            if not _FEATURE_RE.match(k):
+                raise ValidationError(f"Nama fitur tidak valid: {k}", field="feature_budgets_usd")
+            lim = _usd_or_none(v, f"feature_budgets_usd.{k}")
+            if lim:
+                fb[k] = lim
+        out["feature_budgets_usd"] = fb
+    if "role_overrides" in patch:
+        out["role_overrides"] = await _normalize_role_overrides(list(patch["role_overrides"] or []))
+    if "quiet_hours" in patch:
+        out["quiet_hours"] = quiet_hours.normalize(patch["quiet_hours"], base=cur.get("quiet_hours"),
+                                                   field="quiet_hours")
+    changed = sorted(k for k in out if out[k] != cur.get(k))
+    if not changed:
+        return cur
+    db = get_db()
+    doc = await db.system_settings.find_one_and_update(
         {"key": POLICY_KEY},
-        {"$set": {"key": POLICY_KEY, "value": out, "updated_at": _now(), "updated_by": user.get("id")}},
-        upsert=True,
-    )
+        {"$set": {"key": POLICY_KEY, "value": out, "updated_at": _now(), "updated_by": user.get("id")},
+         "$inc": {"version": 1}},
+        upsert=True, return_document=ReturnDocument.AFTER, projection={"_id": 0, "version": 1})
+    version = int((doc or {}).get("version") or 1)
+    await db.ai_policy_versions.insert_one({
+        "id": str(uuid.uuid4()), "version": version, "policy": out, "changed": changed, "created_at": now_utc(),
+        "created_by": user.get("id"), "created_by_name": user.get("full_name") or user.get("email")})
     from core.audit import log as audit_log
     await audit_log(user_id=user.get("id"), entity_type="ai_policy", entity_id=POLICY_KEY, action="update",
-                    before=cur, after=out)
-    return out
+                    before=cur, after={**out, "version": version})
+    return {**out, "version": version}
+
+
+async def policy_versions(limit: int = 50) -> list[dict]:
+    """Riwayat versi kebijakan (terbaru dulu): nomor versi, waktu, oleh siapa, field yang berubah, salinan lengkap."""
+    rows = await get_db().ai_policy_versions.find({}, {"_id": 0}).sort("version", -1).to_list(max(1, min(limit, 200)))
+    for r in rows:
+        ts = r.get("created_at")
+        r["created_at"] = as_utc(ts).isoformat() if isinstance(ts, datetime) else ts
+    return rows
+
+
+async def _role_ids_of(user: dict) -> list[str]:
+    if "role_ids" in user:
+        return list(user.get("role_ids") or [])
+    u = await get_db().users.find_one({"id": user.get("id")}, {"_id": 0, "role_ids": 1}) if user.get("id") else None
+    return list((u or {}).get("role_ids") or [])
+
+
+def apply_role_overrides(policy: dict, role_ids: list[str]) -> dict:
+    """Kebijakan efektif untuk pengguna dengan peran `role_ids`.
+
+    Pengguna dengan beberapa peran mendapat nilai PALING LONGGAR (sama dengan izin = gabungan peran); peran tanpa
+    override mengikuti kebijakan umum. Tombol darurat global (`enabled`/`write_actions_enabled` = False) tetap menang."""
+    ovr = {o.get("role_id"): o for o in policy.get("role_overrides") or []}
+    rows = [ovr.get(r) for r in role_ids] or [None]
+    role_ai = any(o is None or o.get("enabled", True) for o in rows)
+    role_write = any(o is None or o.get("write_actions_enabled", True) for o in rows)
+    limits: list[Optional[float]] = []
+    for o in rows:
+        mode = (o or {}).get("budget_mode") or "inherit"
+        limits.append(None if mode == "unlimited" else
+                      (o or {}).get("user_monthly_budget_usd") if mode == "limit" else policy.get("user_monthly_budget_usd"))
+    return {**policy,
+            "enabled": bool(policy.get("enabled")) and role_ai, "role_disabled": not role_ai,
+            "write_actions_enabled": bool(policy.get("write_actions_enabled")) and role_write,
+            "write_role_disabled": bool(policy.get("write_actions_enabled")) and not role_write,
+            "user_monthly_budget_usd": None if any(v is None for v in limits) else max(limits)}
+
+
+async def effective_policy(user: Optional[dict]) -> dict:
+    """Kebijakan yang berlaku untuk `user` (override peran diterapkan). Tanpa pengguna = kebijakan umum."""
+    policy = await get_policy()
+    if not user:
+        return {**policy, "role_disabled": False, "write_role_disabled": False}
+    return apply_role_overrides(policy, await _role_ids_of(user))
 
 
 async def api_key() -> Optional[str]:
@@ -132,6 +299,77 @@ async def status() -> dict:
 
 async def is_available() -> bool:
     return (await status())["available"]
+
+
+async def status_for(user: dict, *, feature: str = "agent") -> dict:
+    """`status()` untuk pengguna tertentu: + override peran & batas anggaran keras (alasan `ai_disabled_role` /
+    `budget_user_exceeded` / `budget_feature_exceeded`, `message` siap tampil)."""
+    st = await status()
+    if not st["available"]:
+        return st
+    try:
+        eff = await check_allowed(feature=feature, user=user)
+    except AIPolicyDenied as e:
+        return {**st, "available": False, "reason": e.reason, "code": e.code, "message": e.message}
+    return {**st, "effective": {k: eff.get(k) for k in ("write_actions_enabled", "user_monthly_budget_usd")}}
+
+
+# ---------------- batas keras per pengguna / fitur & override peran ----------------
+
+async def _month_cost(month: str, **match: Any) -> float:
+    rows = await get_db().ai_usage.aggregate([
+        {"$match": {"month": month, **match}},
+        {"$group": {"_id": None, "cost": {"$sum": "$cost_usd"}}},
+    ]).to_list(1)
+    # money-ok: biaya API Claude dalam USD (telemetri pemakaian ai_usage), bukan nominal rupiah/ledger
+    return round(float((rows[0] if rows else {}).get("cost") or 0), 6)
+
+
+async def user_month_cost(user_id: str, month: Optional[str] = None) -> float:
+    return await _month_cost(month or _now()[:7], user_id=user_id)
+
+
+async def feature_month_cost(feature: str, month: Optional[str] = None) -> float:
+    return await _month_cost(month or _now()[:7], feature=feature)
+
+
+def _needs_role_lookup(policy: dict) -> bool:
+    return bool(policy.get("role_overrides") or policy.get("user_monthly_budget_usd"))
+
+
+async def check_allowed(*, feature: str, user: Optional[dict] = None, user_id: Optional[str] = None) -> dict:
+    """Pintu kebijakan per permintaan model (dipanggil `create()`; fungsi model lain — mis. streaming — WAJIB memanggil
+    ini juga sebelum memanggil Claude). Melempar `AIPolicyDenied` bila peran pengguna dinonaktifkan atau batas
+    bulanan per pengguna / per fitur sudah tercapai. Mengembalikan kebijakan efektif.
+
+    Batas dicek SEBELUM permintaan: permintaan yang sedang berjalan boleh melewati sedikit (biaya baru diketahui setelah
+    model menjawab); permintaan berikutnya ditolak."""
+    policy = await get_policy()
+    uid = (user or {}).get("id") or user_id
+    eff: dict = {**policy, "role_disabled": False, "write_role_disabled": False}
+    month = _now()[:7]
+    if uid and _needs_role_lookup(policy):
+        eff = apply_role_overrides(policy, await _role_ids_of(user or {"id": uid}))
+        if eff["role_disabled"]:
+            raise AIPolicyDenied("ai_disabled_role", "AI_DISABLED_FOR_ROLE",
+                                 "Asisten AI dinonaktifkan untuk peran Anda oleh admin AI.")
+        limit = eff.get("user_monthly_budget_usd")
+        if limit:
+            used = await user_month_cost(uid, month)
+            if used >= limit:
+                raise AIPolicyDenied(
+                    "budget_user_exceeded", "AI_BUDGET_USER_EXCEEDED",
+                    f"Batas pemakaian AI Anda bulan ini sudah tercapai (${used:,.2f} dari ${limit:,.2f}). "
+                    "Hubungi admin AI untuk menaikkan batas — batas berlaku lagi awal bulan depan.")
+    fb = (policy.get("feature_budgets_usd") or {}).get(feature)
+    if fb:
+        used = await feature_month_cost(feature, month)
+        if used >= fb:
+            raise AIPolicyDenied(
+                "budget_feature_exceeded", "AI_BUDGET_FEATURE_EXCEEDED",
+                f"Anggaran fitur AI «{FEATURE_LABELS.get(feature, feature)}» bulan ini sudah habis "
+                f"(${used:,.2f} dari ${fb:,.2f}). Hubungi admin AI.")
+    return eff
 
 
 _clients: dict[str, Any] = {}
@@ -174,7 +412,7 @@ async def record_usage(*, feature: str, user_id: Optional[str], model: str, usag
     }
     try:
         await get_db().ai_usage.insert_one(doc)
-        await _maybe_alert_budget(doc["month"])
+        await _maybe_alert_budget(doc["month"], feature=feature, user_id=user_id)
     except Exception:  # noqa: BLE001 — pencatatan tidak boleh menggagalkan fitur
         logger.warning("ai_usage insert failed", exc_info=True)
 
@@ -196,29 +434,61 @@ async def month_usage(month: Optional[str] = None) -> dict:
             "output_tokens": r.get("output", 0)}
 
 
-async def _maybe_alert_budget(month: str) -> None:
-    policy = await get_policy()
-    budget = policy.get("monthly_budget_usd")
-    if not budget:
-        return
-    used = (await month_usage(month))["cost_usd"]
-    db = get_db()
-    for level in (100, int(policy.get("alert_pct") or 80)):
-        if used < budget * level / 100:
+async def _claim_alert(flag: str) -> bool:
+    """Tanda "peringatan ini sudah dikirim" (sekali per bulan per tingkat) — upsert atomik, True bila baru."""
+    res = await get_db().system_settings.update_one(
+        {"key": flag}, {"$setOnInsert": {"key": flag, "value": True, "created_at": _now()}}, upsert=True)
+    return res.upserted_id is not None
+
+
+async def _alert_levels(flag_prefix: str, used: float, limit: float, pct: int, *, title: str, body: str,
+                        source_id: str, also_user: Optional[str] = None) -> None:
+    """Pola peringatan anggaran: tingkat tertinggi yang tercapai (100% lalu ambang %) dikirim sekali ke admin AI."""
+    from services import notification_service
+    for level in (100, pct):
+        if used < limit * level / 100:
             continue
-        flag = f"ai_budget_alert:{month}:{level}"
-        if await db.system_settings.find_one({"key": flag}):
+        if not await _claim_alert(f"{flag_prefix}:{level}"):
             return
-        await db.system_settings.insert_one({"key": flag, "value": True, "created_at": _now()})
-        from services import notification_service
-        admins = await _ai_admin_user_ids()
-        for uid in admins:
+        for uid in await _ai_admin_user_ids():
             await notification_service.push(
-                user_id=uid, type="warn" if level < 100 else "urgent",
-                title=f"Pemakaian AI {level}% dari anggaran bulan ini",
-                body=f"Terpakai ${used:,.2f} dari ${budget:,.2f} ({month}).", link="/admin/ai?tab=usage",
-                source_type="ai_budget", source_id=month)
+                user_id=uid, type="warn" if level < 100 else "urgent", title=title.format(level=level),
+                body=body, link="/ai/settings", source_type="ai_budget", source_id=source_id)
+        if also_user and level >= 100:
+            await notification_service.push(
+                user_id=also_user, type="warn", title="Batas pemakaian AI Anda bulan ini tercapai",
+                body="Permintaan AI baru ditolak sampai awal bulan depan atau sampai admin AI menaikkan batas.",
+                link="/erp", source_type="ai_budget", source_id=source_id)
         return
+
+
+async def _maybe_alert_budget(month: str, *, feature: Optional[str] = None, user_id: Optional[str] = None) -> None:
+    policy = await get_policy()
+    pct = int(policy.get("alert_pct") or 80)
+    budget = policy.get("monthly_budget_usd")
+    if budget:
+        used = (await month_usage(month))["cost_usd"]
+        await _alert_levels(f"ai_budget_alert:{month}", used, budget, pct,
+                            title="Pemakaian AI {level}% dari anggaran bulan ini",
+                            body=f"Terpakai ${used:,.2f} dari ${budget:,.2f} ({month}).", source_id=month)
+    fb = (policy.get("feature_budgets_usd") or {}).get(feature) if feature else None
+    if fb:
+        used = await feature_month_cost(feature, month)
+        label = FEATURE_LABELS.get(feature, feature)
+        await _alert_levels(f"ai_budget_alert:{month}:feature:{feature}", used, fb, pct,
+                            title=f"Fitur AI «{label}» {{level}}% dari anggarannya",
+                            body=f"Terpakai ${used:,.2f} dari ${fb:,.2f} ({month}). Di 100% fitur ini berhenti.",
+                            source_id=f"{month}:{feature}")
+    if user_id and _needs_role_lookup(policy):
+        limit = apply_role_overrides(policy, await _role_ids_of({"id": user_id}))["user_monthly_budget_usd"]
+        if limit:
+            used = await user_month_cost(user_id, month)
+            u = await get_db().users.find_one({"id": user_id}, {"_id": 0, "full_name": 1, "email": 1})
+            name = (u or {}).get("full_name") or (u or {}).get("email") or user_id
+            await _alert_levels(f"ai_budget_alert:{month}:user:{user_id}", used, limit, pct,
+                                title=f"Pemakaian AI {name} {{level}}% dari batas per pengguna",
+                                body=f"Terpakai ${used:,.2f} dari ${limit:,.2f} ({month}). Di 100% permintaannya ditolak.",
+                                source_id=f"{month}:{user_id}", also_user=user_id)
 
 
 async def _ai_admin_user_ids() -> list[str]:
@@ -233,11 +503,14 @@ async def create(*, feature: str, user_id: Optional[str] = None, api_key_overrid
     """`messages.create` dengan kebijakan, model default, fallback penolakan, dan pencatatan biaya.
 
     `params` diteruskan apa adanya (system, messages, tools, max_tokens, output_config, ...).
-    Melempar `AIUnavailable` bila AI dimatikan/kunci kosong; error API diteruskan setelah dicatat.
+    Melempar `AIUnavailable` bila AI dimatikan/kunci kosong, `AIPolicyDenied` (turunannya) bila peran dinonaktifkan /
+    batas anggaran per pengguna atau per fitur tercapai; error API diteruskan setelah dicatat.
     """
     st = await status()
     if not api_key_override and not st["available"]:
         raise AIUnavailable(st["reason"])
+    if not api_key_override:
+        await check_allowed(feature=feature, user_id=user_id)       # override peran & batas keras → AIPolicyDenied
     client = await get_client(api_key_override)
     mdl = model or st["model"]
     params.setdefault("max_tokens", 8000)
@@ -285,6 +558,8 @@ async def stream_create(*, feature: str, on_text: Optional[TextCallback] = None,
     st = await status()
     if not api_key_override and not st["available"]:
         raise AIUnavailable(st["reason"])
+    if not api_key_override:
+        await check_allowed(feature=feature, user_id=user_id)       # override peran & batas keras → AIPolicyDenied
     client = await get_client(api_key_override)
     mdl = model or st["model"]
     params.setdefault("max_tokens", 8000)

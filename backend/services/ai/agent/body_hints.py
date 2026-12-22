@@ -206,6 +206,8 @@ BODY_HINTS: dict[str, str] = {
         'kind agen + "monitor": true. Kondisi tanpa biaya AI: {"name": "Sales kemarin rendah", "kind": "kondisi", '
         '"schedule": {"freq": "daily", "time": "08:00"}, "channels": ["app"], "condition": {"template": "sales_low", '
         '"op": "<", "threshold": 5000000}} — templat: sales_low, anomaly_new, opname_loss, purchases_high, petty_high; atau '
-        '"spec": <spesifikasi query_data yang menghasilkan kolom "nilai"> dengan op & threshold. weekday 0 = Senin.'),
+        '"spec": <spesifikasi query_data yang menghasilkan kolom "nilai"> dengan op & threshold. weekday 0 = Senin. '
+        'Kanal: app | whatsapp | telegram | email; "fallback": ["telegram", "email"] = kanal cadangan berurutan bila kanal '
+        'utama gagal; "priority": "kritis" = tetap dikirim saat jam tenang (bawaan "normal").'),
     "POST /api/ai/steward/deactivate": '{"entity": "items", "id": "<id duplikat>", "keep_id": "<id yang dipertahankan>"}',
 }

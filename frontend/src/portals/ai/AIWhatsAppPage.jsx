@@ -186,7 +186,8 @@ export default function AIWhatsAppPage() {
           <p className="text-sm flex items-start gap-2 text-amber-800 dark:text-amber-400"><ShieldAlert className="h-4 w-4 mt-0.5 shrink-0" />
             Gateway WhatsApp belum dikonfigurasi. Admin: Admin → Integrations → WhatsApp — provider <strong>evolution</strong>, isi
             Evolution API URL/Key/Instance, nomor bot, dan rahasia webhook; arahkan webhook Evolution (event MESSAGES_UPSERT) ke
-            /api/wa/webhook?token=&lt;rahasia&gt;.</p>
+            /api/wa/webhook?token=&lt;rahasia&gt;. Untuk WhatsApp Cloud API resmi: provider <strong>meta</strong>, isi token, Phone
+            Number ID, App Secret & Verify Token; callback URL Meta = /api/wa/webhook/meta (field messages).</p>
         </Card>
       )}
 
