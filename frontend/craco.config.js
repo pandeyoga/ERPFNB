@@ -45,8 +45,9 @@ let webpackConfig = {
       '@': path.resolve(__dirname, 'src'),
     },
     configure: (webpackConfig) => {
-      // Disable source maps in development to save memory
-      webpackConfig.devtool = false;
+      // Source map mati (hemat memori) — kecuali GENERATE_SOURCEMAP=true eksplisit, untuk analisis isi bundle
+      // (mis. `GENERATE_SOURCEMAP=true yarn build` lalu baca build/static/js/*.map). Default produksi tetap tanpa map.
+      webpackConfig.devtool = process.env.GENERATE_SOURCEMAP === "true" ? "source-map" : false;
 
       // Use single-thread for babel-loader to reduce memory
       webpackConfig.module?.rules?.forEach(rule => {

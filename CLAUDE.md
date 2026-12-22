@@ -60,6 +60,7 @@ Frontend (dari `frontend/`): `yarn lint:no-undef` (0 error), `yarn lint` (ambang
 peringatan baru gagal; turunkan angkanya setelah membereskan yang lama), `CI=true yarn test --watchAll=false` (Jest,
 tes di folder `__tests__` dekat komponennya, mis. `frontend/src/components/shared/__tests__/`), `yarn build && yarn e2e` (Playwright `frontend/e2e/`: build statis + API dipalsukan
 `page.route`, tanpa backend; komponen/alur baru yang penting → tambah skenario).
+Ukuran bundle: `yarn bundle:size` sesudah build (`scripts/check_bundle_size.mjs`; menaikkan ambang = keputusan sadar di PR, lihat kepala skrip).
 
 ## AI (Asisten AI — `docs/ai/AGENTIC_AI_PLAN_2026-11-25.md`)
 

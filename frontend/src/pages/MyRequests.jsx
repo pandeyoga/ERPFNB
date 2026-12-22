@@ -26,7 +26,6 @@ import SimpleSelect from "@/components/shared/SimpleSelect";
 import FileDropZone from "@/components/shared/FileDropZone";
 import { confirmDialog } from "@/components/shared/confirmDialog";
 import LeaveRequests from "@/portals/hr/LeaveRequests";
-import { generatePayslipPDF } from "@/portals/hr/PayrollListPkg/pdfHelper";
 import { toast } from "sonner";
 
 const TABS = [
@@ -387,6 +386,8 @@ function PayslipTab() {
     try {
       const d = unwrap(await api.get(`/me/payslips/${row.cycle_id}`, { scope: false }));
       const emp = d.employee || {};
+      // jspdf (±125 KB gzip) baru diunduh saat slip diunduh — halaman ini juga diimpor portal Finance
+      const { generatePayslipPDF } = await import("@/portals/hr/PayrollListPkg/pdfHelper");
       generatePayslipPDF(d, emp, d.company_name, [{ id: emp.outlet_id, name: d.outlet_name || "-" }]);
     } catch (e) { toast.error(errMsg(e, "Gagal membuat slip gaji")); }
     finally { setBusy(null); }

@@ -1,6 +1,8 @@
 /** API palsu untuk E2E (page.route "**\/api/**") — tanpa backend. Bentuk respons = envelope app
  * `{ success, data, meta }` (backend core/responses). Tiap tes menambah handler sendiri; sisanya bawaan aman:
  * GET → daftar kosong, mutasi → `{}`. Semua permintaan dicatat di `api.calls` untuk diperiksa tes.
+ * Handler mengembalikan `{ json }`, `{ body, contentType }`, `{ abort }`, atau `{ continueTo: "/__e2e/…" }` (permintaan
+ * diteruskan ke e2e/serve.mjs dengan URL lain — untuk respons yang harus mengalir bertahap, mis. SSE).
  *
  *   const api = await mockApi(page, { loggedIn: false, routes: [["POST", "/finance/payments", () => ok({ id: "p1" })]] });
  */
@@ -74,6 +76,7 @@ export async function mockApi(page, { loggedIn = true, user = E2E_USER, routes =
       const res = await fn({ ...call, params, api });
       if (res === undefined) continue;
       if (res.abort) return route.abort(res.abort);
+      if (res.continueTo) return route.continue({ url: new URL(res.continueTo, req.url()).href });
       const headers = { "access-control-allow-credentials": "true", ...(res.headers || {}) };
       if (res.json !== undefined) {
         return route.fulfill({ status: res.status || 200, contentType: "application/json", headers, body: JSON.stringify(res.json) });

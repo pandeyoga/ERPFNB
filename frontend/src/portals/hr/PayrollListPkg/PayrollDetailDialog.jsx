@@ -25,7 +25,6 @@ import CompactStatCard from "@/components/shared/CompactStatCard";
 import { fmtRp } from "@/lib/format";
 import { toast } from "sonner";
 import api, { unwrap, unwrapError } from "@/lib/api";
-import { generatePayslipPDF } from "./pdfHelper";
 
 function PayrollDetailDialog({ pid, open, onOpenChange, outlets, canApprove, onPosted, onChanged }) {
   const [data, setData] = useState(null);
@@ -66,9 +65,12 @@ function PayrollDetailDialog({ pid, open, onOpenChange, outlets, canApprove, onP
     } catch (e) { toast.error(unwrapError(e)); } finally { setBusy(false); }
   };
 
-  const downloadPayslip = (empData) => {
+  const downloadPayslip = async (empData) => {
     if (!data) return;
-    generatePayslipPDF(data, empData, undefined, outlets);
+    try {
+      const { generatePayslipPDF } = await import("./pdfHelper"); // jspdf dimuat saat slip diunduh
+      generatePayslipPDF(data, empData, undefined, outlets);
+    } catch (e) { toast.error(unwrapError(e)); }
   };
 
   return (
