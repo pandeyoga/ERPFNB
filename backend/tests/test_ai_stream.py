@@ -451,3 +451,20 @@ def test_pemandu_tahu_fitur_suara():
         assert tours and tours[0]["tour_id"] == "ai-assistant"
         steps = " ".join(tours[0]["langkah"])
         assert "Dikte dengan mikrofon" in steps and "Mode suara" in steps and "kartu usulan" in steps
+
+
+def test_jalur_stream_tidak_pernah_dikompres_termasuk_galat(monkeypatch):
+    """Respons galat jalur SSE (tanpa login → 401) juga tanpa Content-Encoding: dulu GZip backend mengompres galat JSON
+    kecil sehingga uji deploy (`deploy-e2e.sh`: curl tanpa login + Accept-Encoding) melihat 'respons SSE dikompresi'.
+    Jalur lain tetap dikompres seperti biasa."""
+    from tests.inprocess_api import client, fresh_db, run
+    fresh_db(monkeypatch, "sse_nogzip")
+
+    async def go():
+        async with client() as c:
+            s = await c.get(f"{AGENT}/runs/e2e/stream", headers={"Accept-Encoding": "gzip, zstd"})
+            o = await c.get(f"{AGENT}/runs/e2e", headers={"Accept-Encoding": "gzip, zstd"})
+            return s, o
+    s, o = run(go())
+    assert s.status_code == 401 and "content-encoding" not in s.headers
+    assert o.status_code == 401 and o.headers.get("content-encoding") == "gzip"     # kontrol: jalur biasa tetap gzip

@@ -300,6 +300,9 @@ from starlette.middleware.gzip import GZipMiddleware  # noqa: E402
 # Backup .tar.gz (Admin › Data Management) sudah gzip: dikompres ulang (level 9) hanya membakar CPU untuk file besar
 # dan menghilangkan Content-Length (progres unduhan).
 NO_GZIP_PREFIXES = ("/api/admin/data/backup",)  # /backup & /backups/{name}
+# SSE chat agen (GET /api/ai/agent/runs/{id}/stream): tidak pernah dikompres — juga respons galatnya (401/404), agar
+# jalur itu seragam "tanpa encoding" di proxy & uji deploy (Starlette sudah melewati text/event-stream, galat JSON tidak).
+_SSE_PREFIX, _SSE_SUFFIX = "/api/ai/agent/runs/", "/stream"
 
 
 class SelectiveGZipMiddleware(GZipMiddleware):
@@ -308,7 +311,9 @@ class SelectiveGZipMiddleware(GZipMiddleware):
         self.skip_prefixes = tuple(skip_prefixes)
 
     async def __call__(self, scope, receive, send):
-        if scope.get("type") == "http" and scope.get("path", "").startswith(self.skip_prefixes):
+        path = scope.get("path", "")
+        if scope.get("type") == "http" and (path.startswith(self.skip_prefixes)
+                                            or (path.startswith(_SSE_PREFIX) and path.endswith(_SSE_SUFFIX))):
             await self.app(scope, receive, send)
             return
         await super().__call__(scope, receive, send)
