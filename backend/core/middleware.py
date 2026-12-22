@@ -245,7 +245,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     def _classify(self, request: Request) -> tuple[str, str]:
         path = request.url.path
         method = request.method
-        if path.startswith("/api/auth/login"):
+        if path.startswith("/api/auth/login") or path.startswith("/api/auth/mfa/verify"):   # 2FA: kuota login per IP
             return "login", client_ip(request)
         if any(path.startswith(p) for p in ("/api/loyalty/login", "/api/loyalty/auth/login", "/api/public/loyalty/login")):
             return "login", client_ip(request)

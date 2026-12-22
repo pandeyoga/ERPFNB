@@ -34,10 +34,30 @@ export function AuthProvider({ children }) {
       _resetCollapsibleCache();
       const res = await api.post("/auth/login", { email, password });
       const data = unwrap(res);
+      // 2FA aktif: sandi benar, sesi BELUM dibuat — lanjut langkah kode (verifyMfa) dengan token sementara
+      if (data?.mfa_required) {
+        return { ok: false, mfa: { token: data.mfa_token, expiresIn: data.expires_in } };
+      }
       setUser(data.user);
       return { ok: true, user: data.user };
     } catch (e) {
       return { ok: false, error: unwrapError(e) };
+    }
+  }, []);
+
+  /** Langkah 2 login: kode 6 digit (`code`) atau kode pemulihan (`recovery_code`). */
+  const verifyMfa = useCallback(async (mfaToken, { code, recoveryCode } = {}) => {
+    try {
+      const body = { mfa_token: mfaToken };
+      if (recoveryCode) body.recovery_code = recoveryCode;
+      else body.code = code;
+      const res = await api.post("/auth/mfa/verify", body);
+      const data = unwrap(res);
+      setUser(data.user);
+      return { ok: true, user: data.user };
+    } catch (e) {
+      const code0 = e.response?.data?.errors?.[0]?.code;
+      return { ok: false, error: unwrapError(e), code: code0 };
     }
   }, []);
 
@@ -61,7 +81,7 @@ export function AuthProvider({ children }) {
   );
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout, refreshMe, can }}>
+    <AuthContext.Provider value={{ user, loading, login, verifyMfa, logout, refreshMe, can }}>
       {children}
     </AuthContext.Provider>
   );

@@ -239,6 +239,29 @@ async def reset_password(user_id: str, new_password: str, *, actor: dict) -> Non
                     action="reset_password")
 
 
+async def reset_mfa(user_id: str, *, actor: dict, reason: Optional[str] = None) -> dict:
+    """Reset 2FA akun LAIN (HP hilang / kode pemulihan habis): data 2FA dihapus, semua sesi sasaran berakhir.
+
+    Akun sendiri ditolak (pakai Keamanan Akun — butuh sandi/kode; jalur admin tidak boleh menjadi jalan pintas melewati
+    faktor kedua sendiri). Sasaran harus berhak lebih sempit dari pelaku (S-10 `guard_target`) — pemegang izin ini tidak
+    bisa mereset 2FA Super Admin/sejawat lalu masuk hanya dengan sandi curian. Bila peran sasaran wajib 2FA, login
+    berikutnya langsung diarahkan ke enrol ulang."""
+    from services import mfa_service
+    from services.auth_service import revoke_user_sessions
+    if user_id == actor["id"]:
+        raise ForbiddenError("Untuk akun sendiri pakai Keamanan Akun (butuh password atau kode 2FA)",
+                             code="PRIVILEGE_ESCALATION")
+    u = await get_db().users.find_one({"id": user_id, "deleted_at": None})
+    if not u:
+        raise NotFoundError("User")
+    await guard_target(actor, u, action="mereset 2FA")   # S-10 / E-27
+    was_enabled = await mfa_service.clear(user_id)
+    await revoke_user_sessions(user_id)
+    await audit_log(user_id=actor["id"], entity_type="user", entity_id=user_id, action="mfa_reset",
+                    after={"was_enabled": was_enabled}, reason=reason or None)
+    return {"was_enabled": was_enabled}
+
+
 async def disable_user(user_id: str, *, actor: dict) -> None:
     db = get_db()
     if user_id == actor["id"]:

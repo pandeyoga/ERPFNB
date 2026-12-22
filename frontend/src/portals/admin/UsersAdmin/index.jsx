@@ -2,9 +2,9 @@
 import { useEffect, useState } from "react";
 import {
   Plus, Edit2, Trash2, Search, KeyRound, Building2, Store, Globe2,
-  ShieldCheck, Users2, UserCog,
+  ShieldCheck, ShieldOff, Users2, UserCog,
 } from "lucide-react";
-import api, { unwrap } from "@/lib/api";
+import api, { unwrap, unwrapError } from "@/lib/api";
 import { fmtRelative } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -32,12 +32,15 @@ import useOutletScope from "@/hooks/useOutletScope";
 import { isFullAccess, resolveAccessLevel, AccessBadge } from "./helpers";
 import UserDialog from "./UserDialog";
 import ResetPwdDialog from "./ResetPwdDialog";
-import { confirmDialog } from "@/components/shared/confirmDialog";
+import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
 
 import { fetchAll } from "@/lib/api";
 export default function Users({ embedded = false } = {}) {
   const { user: me } = useAuth();
   const canSeeRoles = (me?.permissions || []).some((p) => p === "*" || p === "admin.role.manage");
+  // Reset 2FA (HP hilang): izin admin.user.mfa_reset, tidak untuk akun sendiri (server juga menolak)
+  const canResetMfa = (me?.permissions || []).some((p) => p === "*" || p === "admin.user.mfa_reset");
+  const showMfaReset = (u) => canResetMfa && u.id !== me?.id && !!u.mfa_enabled;
   const { allOutlets } = useOutletScope();
   const outlets = allOutlets;
   const [users, setUsers] = useState([]);
@@ -182,6 +185,18 @@ export default function Users({ embedded = false } = {}) {
                   <div className="text-[11px] uppercase tracking-wide text-muted-foreground mb-1.5">Akses Outlet / Brand</div>
                   <AccessBadge u={u} outlets={outlets} brands={brands} />
                 </div>
+                <div>
+                  <div className="text-[11px] uppercase tracking-wide text-muted-foreground mb-1.5">Verifikasi 2 langkah (2FA)</div>
+                  <div className="flex flex-wrap items-center gap-2" data-testid={`user-mfa-${u.id}`}>
+                    <StatusPill status={u.mfa_enabled ? "active" : "inactive"} />
+                    {showMfaReset(u) && (
+                      <Button variant="outline" size="sm" onClick={() => resetMfa(u, load)}
+                              data-testid={`user-mfa-reset-${u.id}`}>
+                        <ShieldOff /> Reset 2FA
+                      </Button>
+                    )}
+                  </div>
+                </div>
                 {canSeeRoles && (
                   <div>
                     {/* gabungan izin semua peran + asal peran per izin (Roles & permissions) */}
@@ -202,6 +217,8 @@ export default function Users({ embedded = false } = {}) {
               )}
               items={[
                 { label: "Reset password", icon: KeyRound, onSelect: () => setResetTarget(u), testId: `user-reset-${u.id}` },
+                { label: "Reset 2FA", icon: ShieldOff, hidden: !showMfaReset(u),
+                  onSelect: () => resetMfa(u, load), testId: `user-mfa-reset-menu-${u.id}` },
                 { label: "Nonaktifkan user", icon: Trash2, destructive: true, hidden: u.id === me?.id,
                   onSelect: () => disableUser(u, load), testId: `user-disable-${u.id}` },
               ]}
@@ -235,6 +252,28 @@ export default function Users({ embedded = false } = {}) {
       <ResetPwdDialog target={resetTarget} onClose={() => setResetTarget(null)} />
     </div>
   );
+}
+
+async function resetMfa(u, refresh) {
+  const reason = await promptDialog({
+    title: `Reset 2FA ${u.full_name}?`,
+    description: "Data 2FA dihapus dan semua sesi user ini berakhir. Login berikutnya cukup dengan password; bila "
+      + "perannya wajib 2FA, user langsung diminta mengaktifkan ulang. Pastikan identitas peminta sudah dicek.",
+    label: "Alasan (dicatat di audit log)",
+    placeholder: "mis. HP hilang, kode pemulihan habis",
+    multiline: false,
+    confirmText: "Reset 2FA",
+    destructive: true,
+    testId: "user-mfa-reset-dialog",
+  });
+  if (reason === null) return;
+  try {
+    await api.post(`/admin/users/${u.id}/mfa/reset`, { reason });
+    toast.success("2FA direset");
+    refresh();
+  } catch (e) {
+    toast.error(unwrapError(e));
+  }
 }
 
 async function disableUser(u, refresh) {

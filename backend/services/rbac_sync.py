@@ -66,6 +66,9 @@ GRANTS.setdefault("FINANCE_MANAGER", []).append("finance.journal_entry.control_a
 # P2-5 / L-42 (audit data 2026-12-12): pengecualian SoD dokumen keuangan hanya untuk pemilik (usaha kecil dengan satu
 # orang keuangan) — peran keuangan/manajer TIDAK mendapatkannya bawaan; admin bisa memberikannya lewat layar Peran.
 GRANTS.setdefault("OWNER", []).append("finance.sod.override")
+# 2FA TOTP: reset 2FA akun lain (HP hilang) hanya Super Admin bawaan (izin '*' sudah mencakup; dicatat eksplisit agar
+# tetap ada bila peran itu dipersempit). Admin lain bisa diberi lewat layar Peran; akun sendiri tidak pernah lewat jalur ini.
+GRANTS.setdefault("SUPER_ADMIN", []).append("admin.user.mfa_reset")
 
 _LEDGER_KEY = "rbac_grants_applied"
 
