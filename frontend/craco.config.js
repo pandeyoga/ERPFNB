@@ -19,6 +19,18 @@ if (config.enableHealthCheck) {
 }
 
 let webpackConfig = {
+  // Tes unit (craco test = Jest bawaan react-scripts): alias "@/…" sama dengan webpack. Tes ada di
+  // src/**/__tests__/*.test.js; E2E Playwright terpisah di e2e/ (yarn e2e) dan tidak ikut Jest.
+  jest: {
+    configure: {
+      moduleNameMapper: {
+        "^@/(.*)$": "<rootDir>/src/$1",
+        // Jest 27 (react-scripts 5) belum membaca subpath "exports" package.json → petakan manual.
+        "^@radix-ui/utils/is-development$": "<rootDir>/node_modules/@radix-ui/utils/dist/conditional/is-development.true.js",
+        "^@radix-ui/utils/(.+)$": "<rootDir>/node_modules/@radix-ui/utils/dist/$1.js",
+      },
+    },
+  },
   eslint: {
     configure: {
       extends: ["plugin:react-hooks/recommended"],

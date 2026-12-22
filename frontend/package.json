@@ -83,7 +83,9 @@
     "start": "craco start",
     "build": "craco build",
     "test": "craco test",
+    "lint": "eslint --config eslint.config.mjs --max-warnings=1262 'src/**/*.{js,jsx}'",
     "lint:no-undef": "eslint --config eslint.no-undef.config.mjs 'src/**/*.{js,jsx}'",
+    "e2e": "playwright test --config e2e/playwright.config.mjs",
     "precheck": "yarn lint:no-undef"
   },
   "browserslist": {
@@ -103,6 +105,10 @@
     "@babel/plugin-proposal-private-property-in-object": "^7.21.11",
     "@craco/craco": "^7.1.0",
     "@eslint/js": "9.23.0",
+    "@playwright/test": "1.63.0",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/jest-dom": "^6.10.0",
+    "@testing-library/react": "^16.3.3",
     "autoprefixer": "^10.4.20",
     "eslint": "9.23.0",
     "eslint-plugin-import": "2.31.0",
