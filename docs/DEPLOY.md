@@ -570,6 +570,43 @@ Tidak ada migrasi data. Claude hanya menerima teks: ucapan diubah jadi teks (STT
 6. **Sesudah update**: buka Asisten AI → tombol mic & Mode suara tampil (di Chrome/Edge/Safari); AI › Pengaturan → kartu
    *Suara* menunjukkan mesin STT/TTS yang aktif (Server/Browser).
 
+## 4q. Update — perbaikan gap: keamanan, 2FA, AI mengalir, tata kelola AI, pajak (Desember 2026)
+
+Langkah sama dengan §4h (backup BSON dulu). Tidak ada migrasi data. **Jalankan ulang `sudo bash deploy/install.sh`**
+(update) agar Caddyfile baru dan pembungkus backup `deploy/backup.sh` terpasang; frontend & backend dideploy bersamaan.
+
+1. **Header keamanan halaman** — Caddy kini mengirim CSP, `Permissions-Policy` (mikrofon hanya situs sendiri) dan HSTS
+   (hanya HTTPS) untuk halaman aplikasi. Jawaban Asisten AI **mengalir** lewat `/api/ai/agent/runs/*/stream` (Caddy tanpa
+   buffering untuk path itu). Di belakang nginx ("VPS bersama", §6a) header `X-Accel-Buffering: no` sudah membuat nginx tidak
+   menahan aliran; proxy lain: matikan buffering untuk path itu. Bila aliran gagal, UI otomatis kembali ke polling.
+2. **Izin CMS** — route CMS kini memakai `admin.cms.read`/`admin.cms.write` (dulu hanya Super Admin yang lolos). Belum ada
+   peran bawaan yang memegangnya: beri izin itu ke peran editor CMS di Admin › Roles bila perlu.
+3. **2FA (TOTP)** — tiap pengguna bisa mengaktifkan di menu pengguna › *Keamanan Akun* (QR + 10 kode pemulihan).
+   Untuk mewajibkan: aktifkan dulu 2FA akun Anda sendiri, lalu isi `MFA_REQUIRED_ROLES` (mis.
+   `SUPER_ADMIN,OWNER,FINANCE_MANAGER`; `*` = semua staf) di Admin › Integrations › Lainnya — pengguna peran itu yang
+   belum aktif diarahkan ke halaman aktivasi (berlaku ±15 menit). HP hilang: pakai kode pemulihan, atau admin ber-izin
+   `admin.user.mfa_reset` → Admin › Users › *Reset 2FA*. Sisakan **≥ 2 akun Super Admin**. Kunci enkripsi
+   `SECRETS_ENCRYPTION_KEY`/`.app_secret` WAJIB ikut dicadangkan (tanpanya rahasia 2FA tidak terbaca). Skrip yang login
+   dengan password (`ai_eval.py`, health check) memakai akun tanpa 2FA di luar daftar wajib.
+4. **Pemantauan & alarm** — galat browser kini terkirim ke log backend. Isi di `.env` (opsional, disarankan):
+   `HEALTHCHECK_PING_URL` (pemantau luar, mis. healthchecks.io: periode 5 menit, tenggang 10) dan `BACKUP_PING_URL`
+   (periode 1 hari, tenggang 2 jam), serta `TELEGRAM_OPS_CHAT_ID` untuk alarm backup gagal & job terjadwal gagal
+   (maks. 1 alarm per job per 6 jam). Log container dibatasi 5 × 20 MB. Retensi backup bertingkat (§5).
+   Isi kontak & RPO/RTO di `docs/RUNBOOK.md`.
+5. **Tata kelola AI** — AI › Pengaturan: batas bulanan per pengguna / per fitur, override per peran (AI & aksi tulis AI
+   boleh/tidak), riwayat versi kebijakan, jam tenang notifikasi, dan kartu *Kesehatan AI*. Bawaan tidak mengubah apa pun
+   (tanpa batas, jam tenang mati). Catatan: bulan anggaran = bulan UTC; pengguna berperan ganda mendapat nilai paling longgar.
+6. **WhatsApp** — webhook resmi Meta: `WHATSAPP_PROVIDER=meta`, isi `META_WEBHOOK_VERIFY_TOKEN` & `META_APP_SECRET`,
+   callback `https://<domain>/api/wa/webhook/meta` (field `messages`). Voice note masuk + `TTS_API_URL` terisi → jawaban
+   juga dikirim sebagai audio (Evolution). Hasil otomasi bisa jatuh ke Telegram/email bila kanal utama gagal
+   (`TELEGRAM_BOT_TOKEN`, `RESEND_API_KEY`).
+7. **Pajak** — jenis potongan PPh 23/4(2) kini satu sumber berlaku-tanggal: tarif jasa konstruksi PP 9/2022 untuk
+   pembayaran ≥ 21 Feb 2022 (kode PP 51/2008 hanya untuk tanggal sebelumnya), dividen dipisah sesuai UU HPP, bunga/hadiah
+   dipisah. Periksa template pembayaran yang memakai kode lama (`bunga`, `dividen`, konstruksi lama) dan **minta
+   konsultan pajak memverifikasi** (`docs/tax/VERIFIKASI_PAJAK_2026-12.md` butir 19).
+8. **Sesudah update**: `curl -sI https://<domain>/ | grep -i content-security-policy` ada; buka Asisten AI → jawaban
+   tampil mengalir; AI › Pengaturan → kartu Kesehatan hijau; `sudo fnb-erp-backup` sukses (cek ping/alarm).
+
 ## 5. Backup
 
 `install.sh` memasang backup harian `fnb-erp-backup` (cron 02:30, log `/var/log/fnb-erp-backup.log`) ke
