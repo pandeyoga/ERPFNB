@@ -16,7 +16,7 @@ import io
 from datetime import date, timedelta
 import pytest
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.live, pytest.mark.integration]
 
 # Seed data is generated relative to today, so JE-matching tests use recent dates.
 _RECENT = (date.today() - timedelta(days=10)).isoformat()

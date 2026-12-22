@@ -13,6 +13,8 @@ from services._finance.scope import LedgerScope
 
 from .conftest import _login, api_get, api_post
 
+pytestmark = pytest.mark.live  # butuh stack hidup + data demo (tests/LIVE_TESTS.md)
+
 PERIOD = time.strftime("%Y-%m")
 
 

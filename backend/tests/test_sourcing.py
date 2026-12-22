@@ -12,6 +12,8 @@ from services.sourcing_service import period_bounds, supplier_score
 
 from .conftest import _load_backend_env, api_get, api_post
 
+pytestmark = pytest.mark.live  # butuh stack hidup + data demo (tests/LIVE_TESTS.md)
+
 
 def _ok(r):
     j = r.json()

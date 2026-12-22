@@ -2,12 +2,14 @@
 Covers salary_summary, employee validation, salary master, payroll with leave, cancel, SC/incentive workflow.
 Uses public REACT_APP_BACKEND_URL. Cleans up created payroll/employees.
 """
-import os
 import uuid
 import pytest
 import requests
+from tests.live_env import base_url as live_base_url
 
-BASE = os.environ["REACT_APP_BACKEND_URL"].rstrip("/")
+pytestmark = pytest.mark.live  # butuh stack hidup + data demo (tests/LIVE_TESTS.md)
+
+BASE = live_base_url()
 ADMIN = ("admin@fnbgroup.id", "Demo@2026")
 HRMGR = ("hr.manager@fnbgroup.id", "Demo@2026")
 

@@ -12,7 +12,7 @@ so paths must NOT include /api prefix (it's already in base_url).
 import pytest
 import time
 
-pytestmark = pytest.mark.ar
+pytestmark = [pytest.mark.live, pytest.mark.ar]
 
 CURRENT_PERIOD = __import__("datetime").datetime.utcnow().strftime("%Y-%m")
 

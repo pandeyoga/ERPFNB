@@ -44,6 +44,29 @@ API = f"{BASE_URL}/api"
 
 
 # ---------------------------------------------------------------------------
+# Tes `live` (stack hidup + data demo) — dilewati kecuali diminta. CI hanya menjalankan daftar tes offline
+# (.github/workflows/ci.yml); scripts/check_ci_tests.py menggagalkan CI bila ada berkas test_*.py yang tidak
+# masuk daftar itu dan tidak bermarker live. Cara menjalankan: tests/LIVE_TESTS.md.
+# ---------------------------------------------------------------------------
+def pytest_addoption(parser):
+    parser.addoption("--run-live", action="store_true", default=False,
+                     help="jalankan tes bermarker live terhadap stack hidup (TEST_BACKEND_URL, data demo)")
+
+
+def _live_enabled(config) -> bool:
+    return bool(config.getoption("--run-live")) or os.environ.get("RUN_LIVE_TESTS", "").lower() in ("1", "true", "yes")
+
+
+def pytest_collection_modifyitems(config, items):
+    if _live_enabled(config):
+        return
+    skip = pytest.mark.skip(reason="tes live: butuh stack hidup + data demo — RUN_LIVE_TESTS=1 atau --run-live")
+    for item in items:
+        if "live" in item.keywords:
+            item.add_marker(skip)
+
+
+# ---------------------------------------------------------------------------
 # B8 fix — disposable / self-healing demo DB (snapshot before, restore after)
 # ---------------------------------------------------------------------------
 def _load_backend_env() -> dict:

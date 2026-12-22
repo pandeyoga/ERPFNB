@@ -19,6 +19,8 @@ from pymongo import MongoClient
 
 from tests.conftest import API, DEMO_PASSWORD
 
+pytestmark = pytest.mark.live  # butuh stack hidup + data demo (tests/LIVE_TESTS.md)
+
 MONGO_URL = os.environ.get("MONGO_URL", "mongodb://127.0.0.1:27017")
 
 

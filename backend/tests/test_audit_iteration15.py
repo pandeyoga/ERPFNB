@@ -1,11 +1,13 @@
 """Iteration 15 backend regression tests: RBAC, payroll doc_no, cash position,
 cashflow/P&L, AR PPN, public reservation, journal doc_no."""
-import os
 import pytest
 import requests
 import uuid
+from tests.live_env import base_url as live_base_url
 
-BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', 'http://localhost:8001').rstrip('/')
+pytestmark = pytest.mark.live  # butuh stack hidup + data demo (tests/LIVE_TESTS.md)
+
+BASE_URL = live_base_url()
 PWD = "Demo@2026"
 
 
