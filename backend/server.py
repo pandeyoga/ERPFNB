@@ -439,9 +439,8 @@ async def health():
     }
 
 
-@app.get("/api/")
-async def root():
-    return {"success": True, "data": {"app": "FnB Group", "version": "0.3.0"}, "errors": None, "meta": None}
+# Dulu `GET /api/` (info versi) — tidak pernah tercapai karena `reject_trailing_slash` menolak "/" akhir lebih dulu (400),
+# dan Caddy hanya meneruskan `/api/*`. Route mati dihapus; probe hidup = `GET /api/health`.
 
 
 @app.post("/api/errors/client")
