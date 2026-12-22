@@ -303,6 +303,31 @@ const inventoryValuationTour = {
   ],
 };
 
+
+// ─── Pemakaian & Waste (/inventory/usage) ────────────────────────────
+const inventoryUsageTour = {
+  name: "Pemakaian & Waste",
+  description: "Pemakaian bahan menurut resep vs kenyataan, waste, dan saran transfer antar toko.",
+  steps: [
+    { target: "[data-testid='inventory-usage-page']", title: "Pemakaian & Waste", content: "Bandingkan pemakaian bahan **menurut resep** (teoretis) dengan **kenyataan**, pantau waste, dan lihat saran transfer antar toko.", placement: "center", disableBeacon: true, variant: "hero" },
+    { target: "[data-testid='usage-tabs']", title: "Pilih analisis", content: "**Teoretis vs aktual**, **Waste**, atau **Saran transfer**.", placement: "bottom" },
+    { target: "[data-testid='usage-range']", title: "Rentang", content: "Hitung untuk 7, 30, atau 90 hari terakhir. Konteks brand/toko di TopNav ikut dipakai.", placement: "bottom" },
+    { target: "[data-testid='usage-kpi']", title: "Baca hasil", content: "**Lebih boros** = selisih aktual vs resep > 5%. Menu tanpa resep membuat hasil belum lengkap — lengkapi di Menu & Resep.", placement: "bottom", variant: "tip" },
+  ],
+};
+
+// ─── Hampir Kedaluwarsa (/inventory/batches) ─────────────────────────
+const inventoryBatchesTour = {
+  name: "Hampir Kedaluwarsa",
+  description: "Batch item terlacak yang mendekati atau melewati tanggal kedaluwarsa (FEFO).",
+  steps: [
+    { target: "[data-testid='expiring-batches-page']", title: "Hampir Kedaluwarsa", content: "Batch item terlacak yang kedaluwarsa dalam ambang hari atau sudah lewat — pakai lebih dulu (**FEFO**) atau catat sebagai waste.", placement: "center", disableBeacon: true, variant: "hero" },
+    { target: "[data-testid='exp-tile-expiring']", title: "Ringkasan", content: "Jumlah batch yang **hampir** dan **sudah** kedaluwarsa.", placement: "bottom" },
+    { target: "[data-testid='exp-days']", title: "Ambang hari", content: "Ubah ambang (7/14/30 hari) untuk melihat batch lebih awal.", placement: "bottom" },
+    { target: "[data-testid='exp-table-card']", title: "Daftar batch", content: "Saring per toko, lalu tindak lanjuti batch teratas lebih dulu.", placement: "top", variant: "tip" },
+  ],
+};
+
 export {
   inventoryHomeTour,
   inventoryBalanceTour,
@@ -313,4 +338,6 @@ export {
   inventoryMovementsHubTour,
   inventoryLowStockTour,
   inventoryValuationTour,
+  inventoryUsageTour,
+  inventoryBatchesTour,
 };

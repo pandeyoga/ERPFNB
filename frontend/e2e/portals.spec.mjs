@@ -1,9 +1,9 @@
 // Tiap modul utama di sidebar terbuka tanpa galat konsol / ErrorBoundary (API kosong dari mockApi), lalu satu
-// halaman lain di grup yang sama lewat pohon menu. Pengguna "*" → semua grup tampil (lib/unifiedNav NAV_GROUPS).
+// halaman lain di grup yang sama lewat pohon menu. Pengguna "*" → semua grup tampil (lib/navGroups.js NAV_GROUPS).
 import { expect, test } from "@playwright/test";
 import { openLoggedIn } from "./mockApi.mjs";
 
-const GROUPS = ["outlet", "procurement", "inventory", "finance", "hr", "executive", "reports", "admin", "website"];
+const GROUPS = ["outlet", "procurement", "inventory", "finance", "hr", "executive", "budget", "reports", "admin", "website"];
 
 // Endpoint yang dibaca sebagai objek (bukan daftar) — bentuk minimal seperti backend
 const SHAPES = [
@@ -56,5 +56,25 @@ for (const id of GROUPS) {
     await clickHref(group.locator(`a[href="${next}"]`).first());
     await expect(page).toHaveURL(urlRx(next));
     await expectHealthy(page, errors, next);
+  });
+}
+
+// Audit IA-5/6/7/11: halaman yang pindah grup menu tetap di URL lamanya; tab Compensation lama dialihkan ke halaman
+// barunya (bookmark/tautan lama tidak 404) dan halaman itu aktif di grup barunya.
+const MOVED = [
+  ["/hr/compensation?tab=voucher", "/hr/voucher", "outlet"],
+  ["/hr/compensation?tab=foc", "/hr/foc", "outlet"],
+  ["/hr/compensation?tab=lb-fund", "/hr/lb-fund", "finance"],
+  ["/executive/reservations", "/executive/reservations", "outlet"],
+  ["/finance/budget-hub", "/finance/budget-hub", "budget"],
+  ["/finance/reports", "/finance/reports", "reports"],
+];
+for (const [from, to, groupId] of MOVED) {
+  test(`pindah menu: ${from} → ${to} (grup ${groupId})`, async ({ page }) => {
+    const { errors } = await openLoggedIn(page, from, { routes: SHAPES });
+    await expect(page).toHaveURL(urlRx(to));
+    await expectHealthy(page, errors, to);
+    const group = page.getByTestId("main-navigation").getByTestId(`sidebar-portal-group-${groupId}`);
+    await expect(group.locator(`a[href="${to}"][aria-current="page"]`)).toHaveCount(1);
   });
 }

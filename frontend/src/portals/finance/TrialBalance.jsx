@@ -31,7 +31,9 @@ export default function TrialBalance() {
     try {
       const params = { period, ...scopeParams };
       const res = await api.get("/finance/trial-balance", { params });
-      setData(unwrap(res));
+      const d = unwrap(res);
+      // respons tanpa bentuk TB (rows + totals) = belum ada data, bukan crash halaman Laporan Keuangan
+      setData(d && d.totals && Array.isArray(d.rows) ? d : null);
     } catch (e) {
       toast.error("Gagal memuat Trial Balance");
     } finally { setLoading(false); }

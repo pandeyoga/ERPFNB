@@ -8,49 +8,18 @@
  * per-portal, dan tourMap TIDAK berubah — semua path yang dirender di sini adalah
  * path yang sama persis dengan sebelumnya, sehingga tour tetap valid.
  */
-import { Home, Inbox, Settings, ClipboardList, LayoutDashboard, Globe } from "lucide-react";
-import { PORTALS, visiblePortalsFor } from "@/lib/portals";
+import { Home, Inbox, ClipboardList } from "lucide-react";
+import { PORTALS, REPORT_CENTER_PERMS, visiblePortalsFor } from "@/lib/portals";
 import { getPortalSections } from "@/lib/navigationSchema";
 import { ROUTE_PERMS } from "@/lib/routePerms.generated";
+import { NAV_ZONES, NAV_GROUPS, navGroupOf, partHas } from "@/lib/navGroups";
 
-/** Zona sidebar — urutan tetap (audit 30 Nov §2.2: menu per fungsi kerja, bukan per portal). */
-export const NAV_ZONES = [
-  { id: "kerja", label: "Kerja Saya" },
-  { id: "operasional", label: "Operasional" },
-  { id: "manajemen", label: "Manajemen" },
-  { id: "pengaturan", label: "Pengaturan" },
-];
-
-/** Seksi Admin yang tampil sebagai grup "Website" (CMS, SEO, Loyalty). */
-const WEBSITE_SECTIONS = new Set(["cms", "seo", "loyalty-admin"]);
-
-/**
- * Grup sidebar = fungsi kerja. Satu grup memuat seksi dari satu atau beberapa portal (Owner + Executive →
- * "Eksekutif"; Admin dipecah menjadi Admin & Website). Route, guard & tour TIDAK berubah — hanya penyajian.
- * `parts`: [{ portal, only?: Set<sectionId>, exclude?: Set<sectionId> }]. Portal "ai" tidak punya grup:
- * Asisten AI ada di Beranda + Admin › Asisten AI & Data (audit 30 Nov F1).
- */
-export const NAV_GROUPS = [
-  { id: "outlet", zone: "operasional", name: "Outlet", parts: [{ portal: "outlet" }] },
-  { id: "procurement", zone: "operasional", name: "Pembelian", parts: [{ portal: "procurement" }] },
-  { id: "inventory", zone: "operasional", name: "Persediaan", parts: [{ portal: "inventory" }] },
-  { id: "finance", zone: "operasional", name: "Keuangan", parts: [{ portal: "finance" }] },
-  { id: "hr", zone: "operasional", name: "SDM", parts: [{ portal: "hr" }] },
-  { id: "executive", zone: "manajemen", name: "Eksekutif", icon: LayoutDashboard, parts: [{ portal: "executive" }, { portal: "owner" }] },
-  { id: "reports", zone: "manajemen", name: "Laporan", parts: [{ portal: "reports" }] },
-  { id: "admin", zone: "pengaturan", name: "Admin", icon: Settings, parts: [{ portal: "admin", exclude: WEBSITE_SECTIONS }] },
-  { id: "website", zone: "pengaturan", name: "Website", icon: Globe, path: "/admin/cms/brands", parts: [{ portal: "admin", only: WEBSITE_SECTIONS }] },
-];
+// Zona & grup sidebar didefinisikan di lib/navGroups.js (juga dibaca scripts/gen_ai_guide.py).
+export { NAV_ZONES, NAV_GROUPS, navGroupOf };
 
 /** Halaman awal grup (breadcrumb): `path` eksplisit atau path portal pertama. */
 export function groupPath(g) {
   return g.path || PORTALS.find((p) => p.id === g.parts[0].portal)?.path || null;
-}
-
-/** Grup sidebar tempat seksi `sectionId` dari portal `portalId` ditampilkan. */
-export function navGroupOf(portalId, sectionId) {
-  return NAV_GROUPS.find((g) => g.parts.some((pt) => pt.portal === portalId
-    && (!pt.only || pt.only.has(sectionId)) && !(pt.exclude && pt.exclude.has(sectionId)))) || null;
 }
 
 /** Returns true if `perms` grants access to `reqPerm` (sama dengan Sidebar lama). */
@@ -101,10 +70,20 @@ export function routeNeed(path) {
   return best ? ROUTE_PERMS[best] : null;
 }
 
-/** True bila guard route `path` meloloskan user — untuk tautan/kartu di halaman (sama dengan aturan menu). */
+/** Guard portal di App.js (`RequirePortal permPrefix` + `anyPerms`) per segmen URL pertama. */
+const PORTAL_GUARD = {
+  executive: ["executive"], finance: ["finance"], reports: ["reports", ...REPORT_CENTER_PERMS], ai: ["ai.agent"],
+  hr: ["hr"], inventory: ["inventory"], outlet: ["outlet"], owner: ["owner"], procurement: ["procurement"], admin: ["admin"],
+};
+
+/** True bila guard route `path` meloloskan user — untuk tautan/kartu di halaman (sama dengan aturan menu). Ikut
+ *  memeriksa guard portal (mis. crumb "Keuangan" → /finance untuk staf HR yang hanya melihat LB Fund). */
 export function canOpenPath(user, path) {
+  const perms = (user && user.permissions) || [];
+  const portal = PORTAL_GUARD[String(path || "").split(/[/?#]/)[1]];
+  if (portal && !portal.some((n) => hasPerm(perms, n))) return false;
   const need = routeNeed(path);
-  return !need || need.some((n) => hasPerm((user && user.permissions) || [], n));
+  return !need || need.some((n) => hasPerm(perms, n));
 }
 
 /** Item menu hanya tampil bila guard route-nya akan meloloskan user (tidak ada menu yang berujung /no-access). */
@@ -145,18 +124,32 @@ export function buildUnifiedNav(user) {
 function navGroup(group, perms, visible) {
   const portals = group.parts.filter((pt) => visible.has(pt.portal));
   if (!portals.length) return null;
-  const sections = portals.flatMap((pt) => getPortalSections(pt.portal)
-    .filter((s) => (!pt.only || pt.only.has(s.id)) && !(pt.exclude && pt.exclude.has(s.id)))
-    .filter((s) => hasPerm(perms, s.reqPerm))
-    .map((s) => ({ ...s, items: s.items.filter((i) => itemVisible(perms, i)) }))
-    .filter((s) => s.items.length > 0));
+  const sections = [];
+  let ownItems = 0;
+  portals.forEach((pt) => {
+    getPortalSections(pt.portal)
+      .filter((s) => partHas(pt, s.id))
+      .filter((s) => hasPerm(perms, s.reqPerm))
+      .map((s) => ({ ...s, items: s.items.filter((i) => itemVisible(perms, i)) }))
+      .filter((s) => s.items.length > 0)
+      .forEach((s) => {
+        if (!pt.borrowed) ownItems += s.items.length;
+        // Seksi ber-id sama dari portal lain digabung (mis. Ringkasan Reservasi → Outlet › CRM & Reservasi).
+        const same = sections.find((x) => x.id === s.id);
+        if (same) same.items = [...same.items, ...s.items];
+        else sections.push(s);
+      });
+  });
   const items = sections.flatMap((s) => s.items);
   if (!items.length) return null;
   const first = PORTALS.find((p) => p.id === portals[0].portal);
   const icon = group.icon || first?.icon;
-  // Grup dengan satu halaman (mis. Laporan) → link langsung, bukan grup berisi satu item bernama sama.
+  // Grup dengan satu halaman (mis. Laporan) → link langsung, bukan grup berisi satu item bernama sama. Bila satu-satunya
+  // halaman itu titipan modul lain (mis. LB Fund di Keuangan untuk staf HR), pakai nama halamannya.
   if (items.length === 1) {
-    return { type: "link", id: group.id, portalId: group.id, name: group.name, icon, path: items[0].path };
+    const own = ownItems > 0;
+    return { type: "link", id: group.id, portalId: group.id, name: own ? group.name : items[0].name,
+      icon: own ? icon : sections[0].icon || icon, path: items[0].path };
   }
   return { type: "group", id: group.id, name: group.name, icon, path: items[0].path, sections };
 }

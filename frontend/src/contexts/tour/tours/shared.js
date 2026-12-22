@@ -141,6 +141,13 @@ const aiAssistantTour = {
         "Contoh: *Bandingkan sales per toko minggu ini vs lalu*, *Buat PO dari PR-2611-0004*, *Bagaimana cara tutup buku?*. Konteks brand/toko di TopNav ikut terkirim.",
       placement: "top",
     },
+    // Pemilih agen hanya tampil bila ada > 1 persona untuk pengguna ini — langkah dilewati bila tidak ada.
+    {
+      target: "[data-testid='ai-persona']",
+      title: "Pilih agen",
+      content: "Pilih agen sesuai pekerjaan (mis. **Agen Finance**, **Agen Purchasing**, **Analis data**, **Pemandu aplikasi**) — saran pertanyaan & fokus jawaban ikut menyesuaikan. **Asisten umum** untuk semua hal.",
+      placement: "top",
+    },
     {
       target: "[data-testid='ai-attach']",
       title: "Lampiran",
@@ -164,6 +171,18 @@ const aiAssistantTour = {
       variant: "tip",
     },
     {
+      target: "[data-testid='home-todo']",
+      title: "Perlu tindakan",
+      content: "Persetujuan yang menunggu Anda, usulan AI, dan temuan — klik untuk langsung membukanya. Tampil di Beranda sebelum percakapan dimulai.",
+      placement: "top",
+    },
+    {
+      target: "[data-testid='ai-toggle-results']",
+      title: "Panel Hasil",
+      content: "**Dashboard** (grafik yang Anda pin dari chat), **File** (laporan buatan AI & unggahan), dan **Usulan** aksi — terbuka di samping tanpa pindah halaman.",
+      placement: "bottom",
+    },
+    {
       target: "[data-testid='ai-session-list']",
       title: "Riwayat percakapan",
       content: "Percakapan tersimpan di sini dan sama dengan panel **Asisten AI** (ikon robot di kanan atas) yang bisa dibuka dari halaman mana pun.",
@@ -172,4 +191,19 @@ const aiAssistantTour = {
   ],
 };
 
-export { generalNavigationTour, approvalCenterTour, myApprovalsTour, aiAssistantTour };
+// ============================================================
+// KEAMANAN AKUN (/account/security — menu pengguna)
+// ============================================================
+const accountSecurityTour = {
+  name: "Keamanan Akun",
+  description: "Verifikasi 2 langkah (2FA), kode pemulihan, dan ganti password.",
+  steps: [
+    { target: "[data-testid='account-security-page']", title: "Keamanan Akun", content: "Lindungi akun Anda dengan **verifikasi 2 langkah** dan password yang kuat.", placement: "center", disableBeacon: true, variant: "hero" },
+    { target: "[data-testid='account-security-mfa-card']", title: "Verifikasi 2 langkah (2FA)", content: "Setelah password, login meminta **kode 6 digit** dari aplikasi autentikator di HP. Beberapa peran wajib memakai 2FA.", placement: "bottom" },
+    { target: "[data-testid='account-security-enable']", title: "Aktifkan 2FA", content: "Pindai QR dengan aplikasi autentikator, masukkan kodenya, lalu **simpan 10 kode pemulihan** di tempat aman.", placement: "left" },
+    { target: "[data-testid='account-security-regen']", title: "Kode pemulihan", content: "Kode sekali pakai bila HP hilang. Buat ulang bila tinggal sedikit — kode lama tidak berlaku lagi.", placement: "left" },
+    { target: "[data-testid='account-security-password-card']", title: "Password", content: "Mengganti password **mengakhiri sesi** di perangkat lain.", placement: "top", variant: "tip" },
+  ],
+};
+
+export { generalNavigationTour, approvalCenterTour, myApprovalsTour, aiAssistantTour, accountSecurityTour };

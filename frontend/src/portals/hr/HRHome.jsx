@@ -49,12 +49,12 @@ export default function HRHome() {
           <CompactStatCard label="Voucher Liability" value={fmtRp(home?.voucher_liability ?? 0)}
             sub={`${home?.voucher_unredeemed_count ?? 0} belum ditukar`}
             icon={Ticket} color="aurora-3"
-            onClick={() => navigate("/hr/compensation?tab=voucher")} />
+            onClick={() => navigate("/hr/voucher")} />
         </div>
         <div data-testid="hr-kpi-lbfund">
           <CompactStatCard label="LB Fund Balance" value={fmtRp(home?.lb_fund_balance ?? 0)}
             sub="Loss & Breakage Fund" icon={PiggyBank} color="aurora-4"
-            onClick={() => navigate("/hr/compensation?tab=lb-fund")} />
+            onClick={() => navigate("/hr/lb-fund")} />
         </div>
       </div>
 

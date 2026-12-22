@@ -1,5 +1,5 @@
 /**
- * BudgetHub — Unified Budget workspace ("Budget" di sidebar Finance).
+ * BudgetHub — Budget per COA (sidebar: Manajemen › Anggaran, bersama Budget Outlet — audit IA-5).
  * Budget vs Actual + Budget Management + Forecasting dalam satu halaman bertab.
  * URL param: ?tab=vs-actual (default). Halaman tab dirender `embedded` (tanpa judul sendiri).
  */
@@ -44,7 +44,7 @@ export default function BudgetHub() {
       <div data-testid="finance-budget-hub">
         <PageHeader hub
           icon={Target}
-          title="Budget"
+          title="Budget per COA"
           subtitle="Bandingkan anggaran vs realisasi, kelola budget per COA, dan proyeksikan tren"
         />
 

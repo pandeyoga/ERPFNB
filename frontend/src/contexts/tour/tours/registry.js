@@ -18,6 +18,7 @@ import {
   outletStockTransfersTour,
   outletUsageLogTour,
   outletLoyaltyPointsTour,
+  outletMenuRecipeTour,
 } from './outlet';
 import {
   adminHomeTour,
@@ -62,6 +63,7 @@ import {
   procurementPOComparisonTour,
   procurementSourcingTour,
   procurementVendorCatalogTour,
+  procurementSourcingItemTour,
 } from './procurement';
 import {
   financeHomeTour,
@@ -100,6 +102,7 @@ import {
   financeBudgetVsActualTour,
   financeEFakturTour,
   financeEBupotTour,
+  financeReconciliationTour,
 } from './finance';
 import {
   inventoryHomeTour,
@@ -111,6 +114,8 @@ import {
   inventoryMovementsHubTour,
   inventoryLowStockTour,
   inventoryValuationTour,
+  inventoryUsageTour,
+  inventoryBatchesTour,
 } from './inventory';
 import {
   executiveHomeTour,
@@ -149,8 +154,13 @@ import {
   hrVoucherTour,
   hrFOCTour,
   hrLBFundTour,
+  hrEmployeesTour,
 } from './hr';
-import { generalNavigationTour, approvalCenterTour, myApprovalsTour, aiAssistantTour } from './shared';
+import { generalNavigationTour, approvalCenterTour, myApprovalsTour, aiAssistantTour, accountSecurityTour } from './shared';
+import { reportsCatalogTour, reportPageTour } from './reports';
+import {
+  aiImportTour, aiAutomationsTour, aiKnowledgeTour, aiWhatsAppTour, aiDataQualityTour, aiSettingsTour,
+} from './ai';
 
 export const tourRegistry = {
   // ==== Outlet ====
@@ -172,6 +182,7 @@ export const tourRegistry = {
   "outlet-stock-transfers": outletStockTransfersTour,
   "outlet-usage-log": outletUsageLogTour,
   "outlet-loyalty-points": outletLoyaltyPointsTour,
+  "outlet-menu-recipe": outletMenuRecipeTour,
 
   // ==== Admin ====
   "admin-home": adminHomeTour,
@@ -218,6 +229,7 @@ export const tourRegistry = {
   "procurement-po-comparison": procurementPOComparisonTour,
   "procurement-sourcing": procurementSourcingTour,
   "procurement-vendor-catalog": procurementVendorCatalogTour,
+  "procurement-sourcing-item": procurementSourcingItemTour,
 
   // ==== Finance ====
   "finance-home": financeHomeTour,
@@ -256,6 +268,7 @@ export const tourRegistry = {
   "finance-budget-vs-actual": financeBudgetVsActualTour,
   "finance-efaktur": financeEFakturTour,
   "finance-ebupot": financeEBupotTour,
+  "finance-reconciliation": financeReconciliationTour,
 
   // ==== Inventory ====
   "inventory-home": inventoryHomeTour,
@@ -267,6 +280,8 @@ export const tourRegistry = {
   "inventory-movements-hub": inventoryMovementsHubTour,
   "inventory-low-stock": inventoryLowStockTour,
   "inventory-valuation": inventoryValuationTour,
+  "inventory-usage": inventoryUsageTour,
+  "inventory-batches": inventoryBatchesTour,
 
   // ==== Executive ====
   "executive-home": executiveHomeTour,
@@ -305,12 +320,26 @@ export const tourRegistry = {
   "hr-voucher": hrVoucherTour,
   "hr-foc": hrFOCTour,
   "hr-lb-fund": hrLBFundTour,
+  "hr-employees": hrEmployeesTour,
+
+  // ==== Laporan ====
+  "reports-catalog": reportsCatalogTour,
+  "report-page": reportPageTour,
+
+  // ==== Asisten AI & Data ====
+  "ai-import": aiImportTour,
+  "ai-automations": aiAutomationsTour,
+  "ai-knowledge": aiKnowledgeTour,
+  "ai-whatsapp": aiWhatsAppTour,
+  "ai-data-quality": aiDataQualityTour,
+  "ai-settings": aiSettingsTour,
 
   // ==== General ====
   "general-navigation": generalNavigationTour,
   "approval-center": approvalCenterTour,
   "my-approvals": myApprovalsTour,
   "ai-assistant": aiAssistantTour,
+  "account-security": accountSecurityTour,
 };
 
 
@@ -318,8 +347,8 @@ export const tourRegistry = {
 // TOUR VERSIONS
 // ============================================================
 export const TOUR_VERSIONS = {
-  // Asisten AI — v2: langkah dikte & Mode suara
-  "ai-assistant": 2,
+  // Asisten AI — v2: langkah dikte & Mode suara; v3: pemilih agen, Perlu tindakan, panel Hasil
+  "ai-assistant": 3,
   // Outlet
   "outlet-home": 1,
   "outlet-daily-orders": 1,
@@ -466,7 +495,7 @@ export const TOUR_VERSIONS = {
   "hr-job-listings": 1,
   "hr-service-charge": 1,
   "hr-incentive": 1,
-  "hr-compensation": 1,
+  "hr-compensation": 2,   // v2: Voucher/FOC/LB Fund keluar dari hub (audit IA-11)
   "hr-voucher": 1,
   "hr-foc": 1,
   "hr-lb-fund": 1,

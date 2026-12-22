@@ -14,7 +14,8 @@ import { Sparkles, Search, Menu, ChevronRight } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { useNavigation } from "@/contexts/NavigationContext";
-import { resolveNavContext } from "@/lib/unifiedNav";
+import { canOpenPath, resolveNavContext } from "@/lib/unifiedNav";
+import { useAuth } from "@/lib/auth";
 import UserMenu from "@/components/shared/UserMenu";
 import ScopeSwitcher from "./ScopeSwitcher";
 import NotificationBell from "@/components/shared/NotificationBell";
@@ -49,6 +50,7 @@ export function buildCrumbs(pathname) {
 
 export default function TopNav({ onSearchOpen }) {
   const { openMobileDrawer, sidebarCollapsed } = useNavigation();
+  const { user } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const { crumbs } = buildCrumbs(location.pathname);
@@ -111,7 +113,8 @@ export default function TopNav({ onSearchOpen }) {
                 {i > 0 && <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-60" aria-hidden="true" />}
                 {last ? (
                   <span className="font-medium text-foreground truncate" aria-current="page" data-testid="page-title">{c.label}</span>
-                ) : c.path ? (
+                ) : c.path && canOpenPath(user, c.path) ? (
+                  // crumb modul hanya bertaut bila guard route-nya meloloskan user (mis. LB Fund di Keuangan untuk staf HR)
                   <Link to={c.path} className="hover:text-foreground transition-colors truncate">{c.label}</Link>
                 ) : (
                   <span className="truncate">{c.label}</span>

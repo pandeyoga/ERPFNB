@@ -20,13 +20,13 @@ const outletHomeTour = {
       placement: "bottom",
     },
     {
-      target: "[data-testid='today-tasks']",
+      target: "[data-testid='outlet-today-tasks']",
       title: "Tugas Hari Ini",
       content: "Daftar task yang perlu diselesaikan hari ini. Centang untuk mark done. **End-of-Day tidak bisa disubmit** jika ada task yang belum selesai.",
       placement: "bottom",
     },
     {
-      target: "[data-testid='quick-actions']",
+      target: "[data-testid='outlet-quick-actions']",
       title: "Quick Actions",
       content: "Akses cepat ke halaman yang sering digunakan:\n\n• **Daily Sales** — input penjualan\n• **Petty Cash** — catat pengeluaran\n• **Reservasi** — kelola tamu\n• **End-of-Day** — penutupan harian",
       placement: "top",
@@ -349,7 +349,7 @@ const outletUrgentPurchaseTour = {
 
 // ─── Outlet Budget Tracker (Budget Saya) ──────────────────────────────
 const outletBudgetTrackerTour = {
-  name: "Budget Saya",
+  name: "Budget Toko",
   description: "Pantau sisa budget operasional outlet & ajukan penambahan bila perlu.",
   steps: [
     {
@@ -468,6 +468,20 @@ const outletLoyaltyPointsTour = {
   ],
 };
 
+
+// ─── Menu & Resep (/outlet/menu) ─────────────────────────────────────
+const outletMenuRecipeTour = {
+  name: "Menu & Resep",
+  description: "Master menu, resep (BOM), HPP per porsi, dan food cost.",
+  steps: [
+    { target: "[data-testid='menu-recipe-page']", title: "Menu & Resep", content: "Master **menu**, **resep (BOM)**, dan **HPP per porsi**. Menu dari impor penjualan per item otomatis masuk ke sini.", placement: "center", disableBeacon: true, variant: "hero" },
+    { target: "[data-testid='menu-view']", title: "Dua tampilan", content: "**Menu & HPP** untuk resep & biaya; **Menu engineering** untuk melihat menu laris vs margin.", placement: "bottom" },
+    { target: "[data-testid='menu-kpi']", title: "Ringkasan food cost", content: "Jumlah menu, yang sudah punya resep, **food cost rata-rata**, dan menu di atas 35%.", placement: "bottom" },
+    { target: "[data-testid='menu-table-card']", title: "Buka resep", content: "Klik baris untuk mengisi bahan & satuan resep. HPP dihitung dari harga GR/penawaran terbaru.", placement: "top" },
+    { target: "[data-testid='menu-new']", title: "Tambah menu", content: "Buat menu baru (perlu izin kelola menu), lalu lengkapi resepnya.", placement: "left", variant: "tip" },
+  ],
+};
+
 export {
   outletHomeTour,
   outletDailyOrdersHubTour,
@@ -486,4 +500,5 @@ export {
   outletStockTransfersTour,
   outletUsageLogTour,
   outletLoyaltyPointsTour,
+  outletMenuRecipeTour,
 };

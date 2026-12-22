@@ -206,7 +206,7 @@ export default function AIWhatsAppPage() {
       )}
 
       <div className="grid gap-3 md:gap-4 lg:grid-cols-2">
-        <Card className="p-4 space-y-3">
+        <Card className="p-4 space-y-3" data-testid="wa-security-card">
           <CardHeader className="p-0 flex-row items-center justify-between space-y-0 gap-2">
             <CardTitle className="text-base">Keamanan & notifikasi</CardTitle>
             <Button size="sm" variant="outline" onClick={() => setPinOpen(true)} disabled={!st || st.status === "none"} data-testid="wa-set-pin">
@@ -225,7 +225,7 @@ export default function AIWhatsAppPage() {
             </div>
           </CardContent>
         </Card>
-        <Card className="p-4 space-y-3">
+        <Card className="p-4 space-y-3" data-testid="wa-commands">
           <CardHeader className="p-0"><CardTitle className="text-base">Perintah di WhatsApp</CardTitle></CardHeader>
           <CardContent className="p-0">
             <ul className="space-y-2">

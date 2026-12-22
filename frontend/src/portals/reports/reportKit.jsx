@@ -128,8 +128,8 @@ export function ReportPage({
             Atur filter, lalu ekspor. Filter yang dikosongkan berarti semua data.
           </p>
         </div>
-        <div className="px-4 pb-4 space-y-4">{children}</div>
-        <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2 px-4 py-3 border-t border-border/50">
+        <div className="px-4 pb-4 space-y-4" data-testid="report-filter-fields">{children}</div>
+        <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2 px-4 py-3 border-t border-border/50" data-testid="report-export-bar">
           <p className="text-xs text-muted-foreground">Laporan diunduh sebagai file Excel (.xlsx).</p>
           <Button onClick={onExport} disabled={exporting} data-testid={exportTestId}>
             <Download /> {exporting ? "Mengekspor…" : "Ekspor Excel"}

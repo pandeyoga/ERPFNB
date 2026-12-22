@@ -260,7 +260,7 @@ export default function CRMHub() {
     <div className="space-y-3 lg:space-y-4" data-testid="crm-hub-page">
       <PageHeader
         icon={Sparkles}
-        title="CRM & Reservations"
+        title="CRM & Reservasi"
         subtitle={`Reservasi hari ini & ringkasan loyalty · ${todayLabel}`}
         className="mb-0 md:mb-0"
         actions={

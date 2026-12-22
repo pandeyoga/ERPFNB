@@ -56,13 +56,13 @@ export default function UsageAnalysisPage() {
       <div className="flex flex-wrap items-center gap-2">
         <SegmentedFilter value={tab} onChange={setTab} options={TABS} ariaLabel="Analisis" testId="usage-tabs" />
         {tab !== "transfer" && (
-          <SimpleSelect value={days} onValueChange={setDays} ariaLabel="Rentang" className="w-36"
+          <SimpleSelect value={days} onValueChange={setDays} ariaLabel="Rentang" className="w-36" testId="usage-range"
             options={[{ value: "7", label: "7 hari" }, { value: "30", label: "30 hari" }, { value: "90", label: "90 hari" }]} />
         )}
       </div>
       {tab === "usage" && (
         <>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3" data-testid="usage-kpi">
             <CompactStatCard label="Item dianalisis" value={s.item ?? "…"} />
             <CompactStatCard label="Lebih boros" value={s.lebih_boros ?? "…"} tone={s.lebih_boros ? "warning" : "success"} />
             <CompactStatCard label="Nilai lebih boros" value={fmtRp(s.nilai_lebih_boros || 0)} tone={s.nilai_lebih_boros ? "danger" : "default"} />

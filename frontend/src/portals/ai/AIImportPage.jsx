@@ -102,7 +102,7 @@ function History({ onOpen, refreshKey }) {
         : Object.entries(r.result).filter(([k, v]) => typeof v === "number").map(([k, v]) => `${k.replace(/_/g, " ")} ${v}`).join(" · ")) : "—") },
   ];
   return (
-    <Card className="p-4 space-y-3">
+    <Card className="p-4 space-y-3" data-testid="import-history">
       <CardHeader className="p-0"><CardTitle className="text-base">Riwayat impor</CardTitle></CardHeader>
       <DataTable columns={cols} rows={rows} loading={loading} onRowClick={(r) => onOpen(r.id)} rowTestIdPrefix="import-batch"
         empty={<EmptyState icon={FileUp} title="Belum ada impor" description="File yang Anda unggah akan muncul di sini." />} />

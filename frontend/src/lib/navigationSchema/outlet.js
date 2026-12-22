@@ -36,19 +36,22 @@ export const outletNav = {
       ],
     },
     {
+      // IA-5: hanya tampilan budget toko aktif (konteks TopNav) + ajukan tambahan. Penyusunan, alokasi, monitor &
+      // persetujuan ada di Manajemen › Anggaran.
       id: "budget",
-      name: "Outlet Budget",
+      name: "Budget Toko",
       icon: PiggyBank,
       items: [
-        { id: "budget-tracker", name: "Outlet Budget", path: "/outlet/budget" },
+        { id: "budget-tracker", name: "Budget Toko", path: "/outlet/budget" },
       ],
     },
     {
+      // IA-7: satu tempat reservasi — Ringkasan Reservasi lintas toko (Eksekutif) digabung ke seksi ini.
       id: "crm-hub",
-      name: "CRM & Reservations",
+      name: "CRM & Reservasi",
       icon: Sparkles,
       items: [
-        { id: "crm-hub", name: "CRM & Reservations", path: "/outlet/crm", matchPaths: ["/outlet/reservations", "/outlet/voucher-redeem", "/outlet/loyalty"] },
+        { id: "crm-hub", name: "Dashboard CRM", path: "/outlet/crm", matchPaths: ["/outlet/reservations", "/outlet/voucher-redeem", "/outlet/loyalty"] },
       ],
     },
     {
