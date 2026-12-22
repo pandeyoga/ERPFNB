@@ -252,6 +252,9 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         # Bucket "ai" hanya untuk request yang memanggil model (POST/PUT/…); GET (status, polling run agen,
         # riwayat, file, pemakaian) dan Dashboard AI (pins: tanpa model) memakai bucket umum — polling run tiap
         # ~1–2 detik tidak boleh menghabiskan kuota 30/menit.
+        # Suara (STT/TTS, tanpa model Claude): Mode suara membacakan per kalimat → beberapa /voice/speak per jawaban.
+        if path.startswith("/api/ai/agent/voice/") and method != "GET":
+            return "voice", self._user_key(request)
         if (path.startswith("/api/ai/") or path.startswith("/api/executive/qa")) and method != "GET" \
                 and not path.startswith("/api/ai/agent/pins"):
             uid = self._user_key(request)
