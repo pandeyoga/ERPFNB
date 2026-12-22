@@ -5,23 +5,15 @@
  */
 import { useState, useEffect, useRef, useCallback } from "react";
 import {
-  Plus, Edit2, Trash2, UtensilsCrossed, Upload, FileText,
-  Tag, Image as ImageIcon, Loader2, X, ChevronDown, Eye, EyeOff,
-  Download, Star, AlertCircle, Search, Filter
+  Trash2, Upload, FileText,
+  Loader2, Eye,
+  Download
 } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import { Textarea } from "@/components/ui/textarea";
-import { Switch } from "@/components/ui/switch";
-import { Separator } from "@/components/ui/separator";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
-} from "@/components/ui/select";
-import {
-  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription,
+  Dialog, DialogContent, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
@@ -31,7 +23,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "sonner";
 import api from "@/lib/api";
 
-import { BACKEND_URL } from "./helpers";
 
 function PdfTab({ brands, selectedBrandId }) {
   const [pdfs, setPdfs] = useState([]);

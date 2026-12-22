@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import api, { unwrap } from "@/lib/api";
+import { unwrap } from "@/lib/api";
 import EmptyState from "@/components/shared/EmptyState";
 import PageHeader from "@/components/shared/PageHeader";
 import DataTable from "@/components/shared/DataTable";

@@ -4,7 +4,6 @@
  */
 import { useState } from "react";
 import { CheckCircle2, XCircle, Clock, Send, AlertCircle, MoreHorizontal } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -63,7 +62,7 @@ export default function CMSWorkflow({
   const doApprove = async () => {
     setLoading(true);
     try {
-      const r = await api.post(`/admin/cms/${contentType}/${itemId}/approve`, { comment: comment || "Approved" });
+      await api.post(`/admin/cms/${contentType}/${itemId}/approve`, { comment: comment || "Approved" });
       toast.success("Konten disetujui dan dipublish!");
       setApproveOpen(false);
       setComment("");

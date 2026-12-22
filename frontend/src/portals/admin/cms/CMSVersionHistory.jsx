@@ -2,7 +2,7 @@
  * CMS Version History Dialog
  * Shows version list for a CMS item + allow restore.
  */
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription,
 } from "@/components/ui/dialog";
@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
-import { History, RotateCcw, Loader2, Clock, User, ChevronRight } from "lucide-react";
+import { History, RotateCcw, Loader2, Clock, User } from "lucide-react";
 import { toast } from "sonner";
 import api from "@/lib/api";
 
@@ -19,7 +19,7 @@ export default function CMSVersionHistory({ open, onClose, contentType, itemId, 
   const [loading, setLoading] = useState(false);
   const [restoring, setRestoring] = useState(null);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     if (!open || !itemId) return;
     setLoading(true);
     try {
@@ -30,9 +30,9 @@ export default function CMSVersionHistory({ open, onClose, contentType, itemId, 
     } finally {
       setLoading(false);
     }
-  };
+  }, [open, itemId, contentType]);
 
-  useEffect(() => { load(); }, [open, itemId]); // eslint-disable-line
+  useEffect(() => { load(); }, [load]);
 
   const handleRestore = async (versionNum) => {
     setRestoring(versionNum);

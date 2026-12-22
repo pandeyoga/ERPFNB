@@ -14,7 +14,6 @@ import StatusPill from "@/components/shared/StatusPill";
 import EmptyState from "@/components/shared/EmptyState";
 import DataTable from "@/components/shared/DataTable";
 import { toast } from "sonner";
-import { useAuth } from "@/lib/auth";
 import { useOutletScopeCtx } from "./OutletScopeContext";
 
 const STATUS_TABS = [
@@ -27,7 +26,6 @@ const STATUS_TABS = [
 
 export default function DailySalesList({ embedded = false }) {
   const navigate = useNavigate();
-  const { user } = useAuth();
   const { outletId, scopedOutlets } = useOutletScopeCtx();
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -67,8 +65,10 @@ export default function DailySalesList({ embedded = false }) {
   }
 
   // Refetch when outlet context changes, page changes, or filters change
-  useEffect(() => { load(); setPage(1); /* eslint-disable-next-line */ }, [outletId]);
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, [page, status, dateFrom, dateTo]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- ganti toko → muat & reset page; filter lain lewat efek berikut
+  useEffect(() => { load(); setPage(1); }, [outletId]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- load membaca outletId terbaru; pemicu per kelompok filter
+  useEffect(() => { load(); }, [page, status, dateFrom, dateTo]);
 
   const totalPages = Math.max(1, Math.ceil((meta.total || 0) / (meta.per_page || 20)));
 

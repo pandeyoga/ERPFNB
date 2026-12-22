@@ -1,5 +1,5 @@
 /** PaymentRunList.jsx — Batch Payment Run list + create dialog */
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useCallback } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   PlayCircle, Plus, Search, CheckCircle2, Banknote, ChevronRight, Layout, Layers, FileEdit,
@@ -43,7 +43,7 @@ export default function PaymentRunList({ embedded = false }) {
   const [kpi, setKpi] = useState(null);
   const [showCreate, setShowCreate] = useState(false);
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const params = {};
@@ -55,7 +55,7 @@ export default function PaymentRunList({ embedded = false }) {
     } catch {
       toast.error("Gagal memuat daftar Payment Run");
     } finally { setLoading(false); }
-  }
+  }, [status]);
 
   async function loadKpi() {
     try {
@@ -64,7 +64,7 @@ export default function PaymentRunList({ embedded = false }) {
     } catch {}
   }
 
-  useEffect(() => { load(); }, [status]);
+  useEffect(() => { load(); }, [load]);
   useEffect(() => { loadKpi(); }, []);
 
   const subtitle = "Eksekusi beberapa payment approved sekaligus dari satu rekening bank.";

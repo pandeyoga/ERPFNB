@@ -98,7 +98,8 @@ export default function RichTextEditor({ value, onChange, placeholder = "Tulis k
     if (value !== undefined && value !== current) {
       editor.commands.setContent(value || "", false);
     }
-  }, [value]); // eslint-disable-line
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- sinkron hanya saat value dari luar berubah (bukan saat editor siap)
+  }, [value]);
 
   if (!editor) return null;
 

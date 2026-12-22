@@ -1,6 +1,5 @@
 import { useState, useRef } from "react";
 import { Upload, X, Loader2, Image as ImageIcon, Library } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import api from "@/lib/api";

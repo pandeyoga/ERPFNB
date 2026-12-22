@@ -44,7 +44,8 @@ export default function PriceListAIDialog({ open, onOpenChange, canSave, onSaved
     if (!open) return;
     setRes(null); setFile(null); setPicked(new Set());
     if (!vendors.length) fetchAll("/master/vendors").then((r) => setVendors(unwrap(r) || [])).catch(() => {});
-  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- reset saat dialog dibuka; vendor dimuat sekali
+  }, [open]);
 
   const analyze = async () => {
     if (!vendorId || !file) { toast.error("Pilih supplier & file price list"); return; }

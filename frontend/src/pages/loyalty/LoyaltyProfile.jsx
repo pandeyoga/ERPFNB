@@ -19,7 +19,7 @@ function LabelInput({ label, children }) {
 }
 
 export default function LoyaltyProfile() {
-  const { customer, token, logout, refreshCustomer } = useLoyaltyAuth();
+  const { customer, logout, refreshCustomer } = useLoyaltyAuth();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
   const [pwLoading, setPwLoading] = useState(false);

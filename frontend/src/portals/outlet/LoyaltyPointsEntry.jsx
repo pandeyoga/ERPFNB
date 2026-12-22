@@ -1,7 +1,6 @@
 import { useState, useRef, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Search, Zap, CheckCircle2, Crown, Plus, RefreshCw, Phone, Loader2, UserPlus, AlertCircle } from "lucide-react";
-import { useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -22,13 +21,6 @@ const TIER_CONFIG = {
   gold:   { label: "Gold",   color: "#C9A876", bg: "rgba(201,168,118,0.15)", multiplier: "×1.5" },
   platinum: { label: "Platinum", color: "#7F8EA3", bg: "rgba(127,142,163,0.15)", multiplier: "×2.0" },
 };
-
-function normalizePhone(raw) {
-  let p = (raw || "").replace(/[\s\-\(\)]/g, "");
-  if (p.startsWith("0")) p = "+62" + p.slice(1);
-  else if (p.startsWith("62") && !p.startsWith("+")) p = "+" + p;
-  return p;
-}
 
 function formatRupiah(v) {
   const n = Number(String(v).replace(/\D/g, ""));
@@ -379,7 +371,6 @@ function SuccessPhase({ result, onNext }) {
 // ─── Main component ──────────────────────────────────────────────
 export default function LoyaltyPointsEntry() {
   const outletScope = useOutletScopeCtx();
-  const { token } = useAuth();
   const [phase, setPhase] = useState("search"); // search | confirm | success
   const [loading, setLoading] = useState(false);
   const [customer, setCustomer] = useState(null);

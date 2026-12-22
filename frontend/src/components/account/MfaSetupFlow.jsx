@@ -57,7 +57,7 @@ export default function MfaSetupFlow({ onDone, onCancel, autoStart = false, star
   const started = useRef(false);
   useEffect(() => {
     if (autoStart && !started.current) { started.current = true; start(); }
-  }, [autoStart]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [autoStart]);
 
   const finish = async () => {
     await refreshMe?.();

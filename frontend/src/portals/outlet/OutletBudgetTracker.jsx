@@ -4,10 +4,10 @@
  * Outlet manager view: current week + month budget vs actual,
  * with per-bucket gauge, recent KDO/BDO/FDO PRs, and request-increase CTA.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import {
-  Wallet, Calendar, TrendingUp, AlertCircle, Plus, Clock,
-  RefreshCw, FileText, History, MessageSquare, ChevronRight,
+  Wallet, AlertCircle, Plus,
+  RefreshCw, History, MessageSquare,
 } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardContent, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -22,7 +22,6 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import api from "@/lib/api";
-import { useAuth } from "@/lib/auth";
 import { fmtRp } from "@/lib/format";
 import DataTable from "@/components/shared/DataTable";
 import PageHeader from "@/components/shared/PageHeader";
@@ -37,11 +36,9 @@ import dayjs from "dayjs";
 import { useOutletScopeCtx } from "./OutletScopeContext";
 
 export default function OutletBudgetTracker() {
-  const { user } = useAuth();
-  const { outletId: scopeOutletId, scopedOutlets } = useOutletScopeCtx();
+  const { outletId: scopeOutletId } = useOutletScopeCtx();
   const [view, setView] = useState("monthly");
   const [data, setData] = useState(null); // { outlet_id, weekly, monthly }
-  const [allOutletsData, setAllOutletsData] = useState([]); // items from my-current
   const [loading, setLoading] = useState(true);
   const [recentPRs, setRecentPRs] = useState([]);
   const [myRequests, setMyRequests] = useState([]);
@@ -50,12 +47,11 @@ export default function OutletBudgetTracker() {
   const [reqReason, setReqReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const res = await fetchMyCurrent();
       const items = res.items || [];
-      setAllOutletsData(items);
       // Pick the budget data for the scope-selected outlet, fallback to first
       let target = null;
       if (scopeOutletId) {
@@ -83,8 +79,8 @@ export default function OutletBudgetTracker() {
     } finally {
       setLoading(false);
     }
-  };
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, [scopeOutletId]);
+  }, [scopeOutletId]);
+  useEffect(() => { load(); }, [load]);
 
   const current = view === "weekly" ? data?.weekly : data?.monthly;
   const summary = current?.pace?.summary;

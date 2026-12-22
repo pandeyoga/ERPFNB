@@ -83,7 +83,7 @@
     "start": "craco start",
     "build": "craco build",
     "test": "craco test",
-    "lint": "eslint --config eslint.config.mjs --max-warnings=1263 'src/**/*.{js,jsx}'",
+    "lint": "eslint --config eslint.config.mjs --max-warnings=0 'src/**/*.{js,jsx}'",
     "lint:no-undef": "eslint --config eslint.no-undef.config.mjs 'src/**/*.{js,jsx}'",
     "e2e": "playwright test --config e2e/playwright.config.mjs",
     "bundle:size": "node ../scripts/check_bundle_size.mjs",

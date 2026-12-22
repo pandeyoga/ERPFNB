@@ -1,5 +1,5 @@
 /** Bank Reconciliation wizard — list, upload, review-matches, commit. Sprint F v2: summary, bulk-accept, exception, CSV export. */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 import { FileSpreadsheet, Upload, CheckCircle2, X, RefreshCw, Check, PlusCircle, ListChecks, ArrowLeft, AlertCircle, Zap, FileDown, RotateCcw, History, ChevronDown, Landmark, Rows3, Banknote, Sparkles } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -218,7 +218,7 @@ function BankReconDetail({ sessionId, onBack }) {
   const [showAI, setShowAI] = useState(false);
   const { can } = useAuth();
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const [sRes, sumRes] = await Promise.all([
@@ -229,16 +229,16 @@ function BankReconDetail({ sessionId, onBack }) {
       setSummary(sumRes.data?.data);
     } catch (e) { toast.error("Gagal load session"); }
     finally { setLoading(false); }
-  }
-  useEffect(() => { if (sessionId) load(); }, [sessionId]);
+  }, [sessionId]);
+  useEffect(() => { if (sessionId) load(); }, [sessionId, load]);
 
-  async function loadHistory() {
+  const loadHistory = useCallback(async () => {
     try {
       const r = await api.get(`/finance/bank-recon/sessions/${sessionId}/history`);
       setHistory(unwrap(r) || []);
     } catch { /* non-critical */ }
-  }
-  useEffect(() => { if (sessionId) loadHistory(); }, [sessionId]);
+  }, [sessionId]);
+  useEffect(() => { if (sessionId) loadHistory(); }, [sessionId, loadHistory]);
 
   async function rerun() {
     setActing(true);

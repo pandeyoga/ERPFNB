@@ -1,5 +1,5 @@
 /** Executive Anomaly Detection — list with summary, filters, triage actions. */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useCallback } from "react";
 import { Link } from "react-router-dom";
 import { AlertTriangle, RefreshCw, Filter, ChevronRight, Activity, ShieldAlert, AlertOctagon, Info, ListChecks } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
@@ -27,17 +27,17 @@ const SEVERITY_STYLES = {
 
 export default function AnomalyDetection() {
   const [items, setItems] = useState([]);
-  const [summary, setSummary] = useState(null);
+  const [, setSummary] = useState(null); // ringkasan belum ditampilkan (permintaan tetap ikut Promise.all)
   const [types, setTypes] = useState([]);
   const [filters, setFilters] = useState({ severity: "", status: "open", type: "", days: 7 });
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const [aRes, sRes, tRes] = await Promise.all([
-        api.get("/anomalies", { params: { ...filters, per_page: 50 } }),
+        api.get("/anomalies", { params: { severity: filters.severity, status: filters.status, type: filters.type, days: filters.days, per_page: 50 } }),
         api.get("/anomalies/summary", { params: { days: filters.days } }),
         api.get("/anomalies/types"),
       ]);
@@ -47,8 +47,8 @@ export default function AnomalyDetection() {
     } catch (e) {
       toast.error("Gagal memuat anomali");
     } finally { setLoading(false); }
-  }
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, [filters.severity, filters.status, filters.type, filters.days]);
+  }, [filters.severity, filters.status, filters.type, filters.days]);
+  useEffect(() => { load(); }, [load]);
 
   async function runScan() {
     setScanning(true);

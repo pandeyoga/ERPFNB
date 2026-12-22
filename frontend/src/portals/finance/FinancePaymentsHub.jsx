@@ -93,8 +93,8 @@ export default function FinancePaymentsHub({ area = "ap" }) {
 
   useEffect(() => {
     const p = searchParams.get("tab");
-    if (p && p !== activeTab) setActiveTab(p);
-  }, [searchParams]); // eslint-disable-line
+    if (p) setActiveTab((cur) => (p !== cur ? p : cur));
+  }, [searchParams]);
 
   function handleTabChange(id) {
     setActiveTab(id);

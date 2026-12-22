@@ -56,12 +56,13 @@ export default function PaymentList({ embedded = false }) {
     } catch {}
   }
 
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- search dimuat lewat efek debounce di bawah
   useEffect(() => { load(); }, [status]);
   useEffect(() => { loadKpi(); }, []);
   useEffect(() => {
     const t = setTimeout(() => load(), 300);
     return () => clearTimeout(t);
-    // eslint-disable-next-line
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- debounce hanya saat search berubah
   }, [search]);
 
   const subtitle = "Pembayaran ke vendor, karyawan, dan pihak lain — draft, approval, sampai dibayar & dijurnal.";

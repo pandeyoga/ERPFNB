@@ -4,7 +4,7 @@
  * Outlets submit increase requests with reason; Executive approves/rejects.
  * Approved increase amount is added to bucket immediately.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import {
   Bell, CheckCircle, XCircle, RefreshCw, ClipboardCheck,
   AlertTriangle, MessageSquare, Wallet, Inbox,
@@ -72,7 +72,7 @@ export default function BudgetIncreaseRequests() {
     })();
   }, [canListUsers]);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const res = await fetchIncreaseRequests({ status });
@@ -82,8 +82,8 @@ export default function BudgetIncreaseRequests() {
     } finally {
       setLoading(false);
     }
-  };
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, [status]);
+  }, [status]);
+  useEffect(() => { load(); }, [load]);
 
   const openApprove = (req) => {
     setDecision({ kind: "approve", req });

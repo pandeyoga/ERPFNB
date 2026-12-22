@@ -60,7 +60,6 @@ function notifyAll() {
 
 export default function CollapsibleSection({ id, title, icon: Icon, children, className, testId, defaultOpen = true }) {
   const [open, setOpen] = useState(defaultOpen);
-  const [loaded, setLoaded] = useState(false);
 
   // Subscribe to global cache changes (so multi-section state stays in sync if needed)
   useEffect(() => {
@@ -73,7 +72,6 @@ export default function CollapsibleSection({ id, title, icon: Icon, children, cl
     fetchCollapsedSet().then((set) => {
       if (!mounted) return;
       setOpen(!set.has(id));
-      setLoaded(true);
     });
     return () => {
       mounted = false;

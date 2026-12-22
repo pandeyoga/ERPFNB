@@ -3,7 +3,7 @@
  * Shows page views, top content, daily trends.
  */
 import PageHeader from "@/components/shared/PageHeader";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { BarChart2, TrendingUp, Eye, RefreshCw, Loader2, Globe, Newspaper, Tag, UtensilsCrossed } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
@@ -33,7 +33,7 @@ export default function CMSAnalytics() {
   const [loading, setLoading] = useState(true);
   const [contentTypeFilter, setContentTypeFilter] = useState("all");
 
-  const load = async (d = days) => {
+  const load = useCallback(async (d = days) => {
     setLoading(true);
     try {
       const [ovr, pop] = await Promise.all([
@@ -44,9 +44,9 @@ export default function CMSAnalytics() {
       setPopular(pop.data?.data || []);
     } catch { toast.error("Gagal memuat analytics"); }
     finally { setLoading(false); }
-  };
+  }, [days]);
 
-  useEffect(() => { load(days); }, [days]);
+  useEffect(() => { load(days); }, [days, load]);
 
   const kpiCards = overview ? [
     { label: `Total Views (${days}d)`, value: overview.total_views?.toLocaleString() || "0", icon: Eye, color: "aurora-3" },

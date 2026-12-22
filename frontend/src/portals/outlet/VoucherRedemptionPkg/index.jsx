@@ -8,13 +8,13 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  QrCode, Search, CheckCircle2, XCircle, Clock, ArrowLeft,
-  User, Gift, RefreshCw, ClipboardCheck, AlertTriangle, Loader2,
-  Ticket, ChevronRight, PhoneCall, Star, CalendarDays,
+  QrCode, Search, CheckCircle2, ArrowLeft,
+  User, Gift, ClipboardCheck, Loader2,
+  Ticket, PhoneCall,
 } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { fmtDate } from "@/lib/format";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -23,7 +23,7 @@ import PageHeader from "@/components/shared/PageHeader";
 import { toast } from "sonner";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
-import { TIER_CONFIG, STATUS_CONFIG, STEP, fmtTime, daysUntil } from "./constants";
+import { TIER_CONFIG, STEP, fmtTime, daysUntil } from "./constants";
 import { CustomerChip, VoucherCard, StatusBanner, TodayLog } from "./LookupComponents";
 
 export default function VoucherRedemption() {

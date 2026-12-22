@@ -6,21 +6,17 @@ import { motion, AnimatePresence } from "framer-motion";
 
 export default function GLSuggestion({ description, amount, outletId, onAccept, onLearn }) {
   const [sug, setSug] = useState(null);
-  const [loading, setLoading] = useState(false);
   const [dismissed, setDismissed] = useState(false);
 
   useEffect(() => {
     if (!description || description.trim().length < 5) { setSug(null); return; }
     setDismissed(false);
     const t = setTimeout(async () => {
-      setLoading(true);
-      try {
-        const res = await api.post("/ai/categorize", {
-          description, amount, outlet_id: outletId,
-        });
-        const s = unwrap(res);
-        setSug(s && s.gl_id ? s : null);
-      } finally { setLoading(false); }
+      const res = await api.post("/ai/categorize", {
+        description, amount, outlet_id: outletId,
+      });
+      const s = unwrap(res);
+      setSug(s && s.gl_id ? s : null);
     }, 800);
     return () => clearTimeout(t);
   }, [description, amount, outletId]);

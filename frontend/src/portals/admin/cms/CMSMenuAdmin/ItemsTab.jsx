@@ -5,9 +5,9 @@
  */
 import { useState, useEffect, useRef, useCallback } from "react";
 import {
-  Plus, Edit2, Trash2, UtensilsCrossed, Upload, FileText,
-  Tag, Image as ImageIcon, Loader2, X, ChevronDown, Eye, EyeOff,
-  Download, Star, AlertCircle, Search, Filter
+  Plus, Edit2, Trash2, UtensilsCrossed, Upload,
+  Loader2,
+  Star, Search
 } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,7 +16,6 @@ import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Separator } from "@/components/ui/separator";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
@@ -32,7 +31,7 @@ import { toast } from "sonner";
 import api from "@/lib/api";
 import DataTable from "@/components/shared/DataTable";
 
-import { BACKEND_URL, formatCurrency, MenuImage, EMPTY_ITEM, DIETARY_OPTIONS } from "./helpers";
+import { formatCurrency, MenuImage, EMPTY_ITEM, DIETARY_OPTIONS } from "./helpers";
 
 function ItemsTab({ brands, selectedBrandId, onBrandChange }) {
   const [items, setItems] = useState([]);

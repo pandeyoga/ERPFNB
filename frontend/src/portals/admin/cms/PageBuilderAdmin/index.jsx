@@ -6,9 +6,8 @@
 import PageHeader from "@/components/shared/PageHeader";
 import { useState, useEffect } from "react";
 import {
-  Plus, Trash2, Edit2, Eye, EyeOff, Globe, Loader2, ChevronUp, ChevronDown,
-  Save, Image, Type, Megaphone, Minus, LayoutTemplate, ExternalLink, Copy, RefreshCw, X,
-  Images, UtensilsCrossed
+  Plus, Trash2, Edit2, Eye, EyeOff, Loader2,
+  Save, LayoutTemplate, ExternalLink
 } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -17,9 +16,6 @@ import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Separator } from "@/components/ui/separator";
-import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
-} from "@/components/ui/select";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription,
 } from "@/components/ui/dialog";
@@ -32,8 +28,6 @@ import { toast } from "sonner";
 import EmptyState from "@/components/shared/EmptyState";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import api from "@/lib/api";
-import ImageUpload from "@/components/shared/ImageUpload";
-import RichTextEditor from "@/components/shared/RichTextEditor";
 import CMSSEOFields from "../CMSSEOFields";
 
 import { BLOCK_TYPES, makeBlock, slugify, EMPTY_PAGE } from "./constants";
@@ -41,7 +35,6 @@ import BlockCard from "./BlockCard";
 
 export default function PageBuilder() {
   const [pages, setPages] = useState([]);
-  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState(null);
@@ -50,14 +43,12 @@ export default function PageBuilder() {
   const [deleteId, setDeleteId] = useState(null);
   const [addBlockOpen, setAddBlockOpen] = useState(false);
   const [slugManual, setSlugManual] = useState(false);
-  const backendUrl = process.env.REACT_APP_BACKEND_URL || "";
 
   const load = async () => {
     setLoading(true);
     try {
       const r = await api.get("/admin/cms/pages");
       setPages(r.data?.data?.items || []);
-      setTotal(r.data?.data?.total || 0);
     } catch { toast.error("Gagal memuat pages"); }
     finally { setLoading(false); }
   };
@@ -152,8 +143,6 @@ export default function PageBuilder() {
   };
 
   const handleSEOChange = (field, value) => setForm(f => ({ ...f, [field]: value }));
-
-  const previewUrl = `${backendUrl.replace("/api", "").replace("8001", "3000")}/pages/${form.slug}`;
 
   return (
     <div className="space-y-3" data-testid="cms-page-builder">

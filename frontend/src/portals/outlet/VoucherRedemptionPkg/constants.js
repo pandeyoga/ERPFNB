@@ -6,19 +6,10 @@
  * Flow: Lookup Customer → See Active Vouchers / Enter Code → Verify → Confirm Claim → Success
  * Side panel: Today’s Redemption Log (live)
  */
-import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  QrCode, Search, CheckCircle2, XCircle, Clock, ArrowLeft,
-  User, Gift, RefreshCw, ClipboardCheck, AlertTriangle, Loader2,
-  Ticket, ChevronRight, PhoneCall, Star, CalendarDays,
+  CheckCircle2, XCircle,
+  AlertTriangle,
 } from "lucide-react";
-import api, { unwrap } from "@/lib/api";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
-import { Skeleton } from "@/components/ui/skeleton";
-import { toast } from "sonner";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 

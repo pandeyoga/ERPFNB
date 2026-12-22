@@ -3,33 +3,10 @@
  * CMS E-Menu — Admin CMS for managing brand menu items, categories, and PDF menus.
  * Uses new admin_menu.py API: /api/admin/cms/menu/items|categories|pdfs|upload-image|upload-pdf
  */
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState } from "react";
 import {
-  Plus, Edit2, Trash2, UtensilsCrossed, Upload, FileText,
-  Tag, Image as ImageIcon, Loader2, X, ChevronDown, Eye, EyeOff,
-  Download, Star, AlertCircle, Search, Filter
+  Image as ImageIcon
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Badge } from "@/components/ui/badge";
-import { Textarea } from "@/components/ui/textarea";
-import { Switch } from "@/components/ui/switch";
-import { Separator } from "@/components/ui/separator";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
-} from "@/components/ui/select";
-import {
-  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription,
-} from "@/components/ui/dialog";
-import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
-  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-import { Skeleton } from "@/components/ui/skeleton";
-import { toast } from "sonner";
-import api from "@/lib/api";
 
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || "";

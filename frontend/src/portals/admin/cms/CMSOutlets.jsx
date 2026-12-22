@@ -57,8 +57,6 @@ export default function CMSOutlets() {
   const [saving, setSaving] = useState(false);
   const [deleteId, setDeleteId] = useState(null);
   const [cloningId, setCloningId] = useState(null);
-  const [selected, setSelected] = useState(new Set());
-  const [bulkLoading, setBulkLoading] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -125,19 +123,6 @@ export default function CMSOutlets() {
       setDeleteId(null);
       await load();
     } catch { toast.error("Gagal menghapus"); }
-  };
-
-  const handleBulkAction = async (action) => {
-    if (selected.size === 0) return;
-    setBulkLoading(true);
-    try {
-      const r = await api.post("/admin/cms/outlet/bulk-action", { action, ids: [...selected] });
-      const res = r.data?.data;
-      toast.success(`${res?.success?.length || 0} berhasil, ${res?.failed?.length || 0} gagal`);
-      setSelected(new Set()); await load();
-    } catch (e) {
-      toast.error(e.response?.data?.errors?.[0]?.message || "Bulk action gagal");
-    } finally { setBulkLoading(false); }
   };
 
   const toggleFeature = (feat) => {

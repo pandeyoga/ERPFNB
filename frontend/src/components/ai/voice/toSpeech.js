@@ -18,9 +18,11 @@ function emojiRe() {
   if (EMOJI_RE) return EMOJI_RE;
   try {
     // Lewat RegExp agar browser lama yang belum mengenal \p{…} tidak gagal saat memuat modul.
-    EMOJI_RE = new RegExp("[\\p{Extended_Pictographic}\\u{1F1E6}-\\u{1F1FF}\\u{1F3FB}-\\u{1F3FF}\\u20E3\\uFE0F\\u200D]", "gu");
+    // Pengubah warna kulit & tanda gabung (keycap, VS16, ZWJ) di kelas terpisah: hapus per code point, sama
+    // dengan satu kelas gabungan (no-misleading-character-class).
+    EMOJI_RE = new RegExp("[\\p{Extended_Pictographic}\\u{1F1E6}-\\u{1F1FF}]|[\\u{1F3FB}-\\u{1F3FF}]|[\\u20E3\\uFE0F\\u200D]", "gu");
   } catch {
-    EMOJI_RE = /[\u2190-\u21FF\u2300-\u27BF\u2B00-\u2BFF\uFE0F\u200D\u20E3]|\uD83C[\uDC00-\uDFFF]|\uD83D[\uDC00-\uDFFF]|\uD83E[\uDC00-\uDFFF]/g;
+    EMOJI_RE = /[\u2190-\u21FF\u2300-\u27BF\u2B00-\u2BFF]|[\uFE0F\u20E3\u200D]|\uD83C[\uDC00-\uDFFF]|\uD83D[\uDC00-\uDFFF]|\uD83E[\uDC00-\uDFFF]/g;
   }
   return EMOJI_RE;
 }

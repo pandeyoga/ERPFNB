@@ -1,18 +1,14 @@
 /** DailySalesForm Step Components — extracted for maintainability.
  * Contains: Stepper, AutosaveBadge, ChannelStep, RevenueStep, TaxStep, PaymentStep, ReviewStep
  */
-import { useState } from "react";
-import { Check, ChevronRight, CheckCircle2, AlertTriangle, Plus, Trash2, Loader2 } from "lucide-react";
+import { CheckCircle2, AlertTriangle, Plus, Trash2, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { Badge } from "@/components/ui/badge";
-import { Separator } from "@/components/ui/separator";
 import DataTable from "@/components/shared/DataTable";
-import { formatCurrency, fmtRp } from "@/lib/format";
+import { fmtRp } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 export function Stepper({ steps, currentIdx, onJump }) {

@@ -3,25 +3,19 @@
  * CMS E-Menu — Admin CMS for managing brand menu items, categories, and PDF menus.
  * Uses new admin_menu.py API: /api/admin/cms/menu/items|categories|pdfs|upload-image|upload-pdf
  */
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useCallback } from "react";
 import {
-  Plus, Edit2, Trash2, UtensilsCrossed, Upload, FileText,
-  Tag, Image as ImageIcon, Loader2, X, ChevronDown, Eye, EyeOff,
-  Download, Star, AlertCircle, Search, Filter
+  Plus, Edit2, Trash2,
+  Tag, Loader2
 } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Badge } from "@/components/ui/badge";
-import { Textarea } from "@/components/ui/textarea";
-import { Switch } from "@/components/ui/switch";
-import { Separator } from "@/components/ui/separator";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import {
-  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription,
+  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from "@/components/ui/dialog";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
@@ -31,7 +25,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "sonner";
 import api from "@/lib/api";
 
-import { BACKEND_URL, MenuImage, EMPTY_CAT } from "./helpers";
+import { EMPTY_CAT } from "./helpers";
 
 function CategoriesTab({ brands, selectedBrandId }) {
   const [cats, setCats] = useState([]);

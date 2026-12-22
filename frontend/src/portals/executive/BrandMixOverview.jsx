@@ -1,7 +1,7 @@
 /** Executive → Brand Mix landing (list view + Phase 4D comparative chart).
  *  Shows all brands with KPI strip; click a brand → drilldown.
  */
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   BarChart3,
@@ -59,7 +59,7 @@ export default function BrandMixOverview({ embedded = false }) {
   const [loading, setLoading] = useState(true);
   const [sortBy, setSortBy] = useState("revenue"); // revenue | gp_pct
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const res = await api.get("/executive/brand-mix", { params: { period } });
@@ -69,8 +69,8 @@ export default function BrandMixOverview({ embedded = false }) {
     } finally {
       setLoading(false);
     }
-  }
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, [period]);
+  }, [period]);
+  useEffect(() => { load(); }, [load]);
 
   // Generate last 6 months for picker
   const periodOptions = [];

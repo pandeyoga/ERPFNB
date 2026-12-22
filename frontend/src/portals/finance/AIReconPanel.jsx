@@ -1,7 +1,7 @@
 /** Analisis AI untuk sesi Rekonsiliasi Bank: mengelompokkan mutasi yang belum cocok (payout marketplace banyak-ke-satu,
  * settlement QRIS/EDC − MDR, setoran tunai, biaya & bunga bank), menjelaskan sisanya dengan Claude, lalu membukukan
  * jurnal penyesuaian terpilih & menandai mutasi cocok. Backend: POST /ai/finance/recon/{id}/analyze | /apply. */
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Sparkles, Bot } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -47,7 +47,7 @@ export default function AIReconPanel({ sessionId, open, onOpenChange, onApplied 
   const [filter, setFilter] = useState("usulan");
   const [picked, setPicked] = useState(() => new Set());
 
-  const analyze = async () => {
+  const analyze = useCallback(async () => {
     setBusy(true); setRes(null);
     try {
       const r = unwrap(await api.post(`/ai/finance/recon/${sessionId}/analyze`, { use_ai: true }));
@@ -55,8 +55,8 @@ export default function AIReconPanel({ sessionId, open, onOpenChange, onApplied 
       setPicked(new Set(r.rows.filter((x) => x.status === "usulan" && (x.confidence ?? 0) >= 0.8).map((x) => x.row_id)));
       setFilter(r.ringkasan.usulan ? "usulan" : "belum");
     } catch (e) { toast.error(unwrapError(e)); } finally { setBusy(false); }
-  };
-  useEffect(() => { if (open && sessionId) analyze(); }, [open, sessionId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [sessionId]);
+  useEffect(() => { if (open && sessionId) analyze(); }, [open, sessionId, analyze]);
 
   const apply = async () => {
     setBusy(true);

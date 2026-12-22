@@ -1,5 +1,5 @@
 /** Outlet Stock Transfers — inter-outlet transfer workflow (list/create/send/receive). */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useCallback } from "react";
 import {
   ArrowLeftRight, ArrowRight, RefreshCw, Plus, Send, PackageCheck, Trash2, Truck, Wallet,
 } from "lucide-react";
@@ -45,7 +45,7 @@ export default function StockTransfers() {
     () => Object.fromEntries(scopedOutlets.map((o) => [o.id, o])), [scopedOutlets]);
   const oname = (id) => outletMap[id]?.name || "—";
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const params = { per_page: 100 };
@@ -57,8 +57,8 @@ export default function StockTransfers() {
     } finally {
       setLoading(false);
     }
-  }
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, [outletId]);
+  }, [outletId]);
+  useEffect(() => { load(); }, [load]);
 
   const filtered = useMemo(
     // L-35: status kanonis in_transit; "sent" = data lama (dipetakan migrasi startup)
