@@ -22,56 +22,10 @@ PPH_TYPES = {
     "pph42": {"name": "PPh Pasal 4(2)", "desc": "Pajak final atas sewa tanah/bangunan & konstruksi"},
 }
 
-# PPh 23 service types with rates
-PPH23_SERVICE_TYPES = [
-    {"code": "jasa",      "label": "Jasa (Umum)",            "rate": 0.02},
-    {"code": "royalti",   "label": "Royalti",               "rate": 0.15},
-    {"code": "bunga",     "label": "Bunga / Hadiah",        "rate": 0.15},
-    {"code": "dividen",   "label": "Dividen ke WP Badan",   "rate": 0.15},
-    {"code": "sewa",      "label": "Sewa Selain Tanah/Bangunan", "rate": 0.02},
-    {"code": "konsultan", "label": "Jasa Konsultan",        "rate": 0.02},
-    {"code": "teknik",    "label": "Jasa Teknik",           "rate": 0.02},
-    {"code": "manajemen", "label": "Jasa Manajemen",        "rate": 0.02},
-]
-
-# PPh 4(2) types with rates
-PPH42_SERVICE_TYPES = [
-    {"code": "sewa_bangunan",   "label": "Sewa Tanah/Bangunan",   "rate": 0.10},
-    {"code": "konstruksi_kecil", "label": "Jasa Konstruksi (Kecil)", "rate": 0.02},
-    {"code": "konstruksi_menengah", "label": "Jasa Konstruksi (Menengah)", "rate": 0.03},
-    {"code": "konstruksi_besar", "label": "Jasa Konstruksi (Besar)", "rate": 0.04},
-    {"code": "konstruksi_perencanaan", "label": "Perencanaan/Pengawasan Konstruksi Kecil", "rate": 0.04},
-    {"code": "konstruksi_perencanaan_besar", "label": "Perencanaan/Pengawasan Konstruksi Besar", "rate": 0.06},
-    {"code": "hak_tanah",       "label": "Pengalihan Hak Tanah/Bangunan", "rate": 0.025},
-]
-
-# PPh 21 progressive brackets (UU HPP No.7/2021)
-# (lower_bound_annual, upper_bound_annual, rate)
-PPH21_BRACKETS = [
-    (0,           60_000_000,   0.05),
-    (60_000_000,  250_000_000,  0.15),
-    (250_000_000, 500_000_000,  0.25),
-    (500_000_000, 5_000_000_000, 0.30),
-    (5_000_000_000, float('inf'), 0.35),
-]
-
-# PTKP (Penghasilan Tidak Kena Pajak) 2026
-# TK/0 = 54jt; K/0 = 58.5jt; K/1 = 63jt; K/2 = 67.5jt; K/3 = 72jt
-PTKP_BY_STATUS = {
-    "TK/0": 54_000_000,
-    "TK/1": 58_500_000,
-    "TK/2": 63_000_000,
-    "TK/3": 67_500_000,
-    "K/0":  58_500_000,
-    "K/1":  63_000_000,
-    "K/2":  67_500_000,
-    "K/3":  72_000_000,
-    "K/I/0": 112_500_000,
-    "K/I/1": 117_000_000,
-    "K/I/2": 121_500_000,
-    "K/I/3": 126_000_000,
-}
-PTKP_DEFAULT = 54_000_000  # TK/0
+# Jenis PPh potong (PPh 23 / PPh 4(2)) beserta tarif, KOP & tanggal berlaku: SATU sumber di
+# `services/tax_rules_id.WITHHOLDING_OBJECTS` (lewat `tax_service.service_types`). Tarif Pasal 17 & PTKP PPh 21: data
+# `services/_pph21/rules.py` (ADR-0006; tabel tampilan `tax_service.pph21_brackets`, `hr_constants.PTKP_BY_STATUS`).
+# Dulu daftar di sini memakai tarif konstruksi PP 51/2008 & label "Dividen ke WP Badan" (VERIFIKASI_PAJAK #19).
 
 
 def make_withholding_doc(

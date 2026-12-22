@@ -14,27 +14,8 @@ import { FormActionBar, useDirtyState, confirmDiscard } from "@/components/share
 import { fmtRp, fmtDate, todayJakartaISO } from "@/lib/format";
 import { toast } from "sonner";
 
-// PPh service types (match backend models/tax.py)
-const PPH23_TYPES = [
-  { code: "jasa",       label: "Jasa (Umum)",           rate: 2 },
-  { code: "royalti",    label: "Royalti",                rate: 15 },
-  { code: "bunga",      label: "Bunga / Hadiah",         rate: 15 },
-  { code: "dividen",    label: "Dividen ke WP Badan",    rate: 15 },
-  { code: "sewa",       label: "Sewa Selain Tanah/Bangunan", rate: 2 },
-  { code: "konsultan",  label: "Jasa Konsultan",         rate: 2 },
-  { code: "teknik",     label: "Jasa Teknik",            rate: 2 },
-  { code: "manajemen",  label: "Jasa Manajemen",         rate: 2 },
-];
-
-const PPH42_TYPES = [
-  { code: "sewa_bangunan",             label: "Sewa Tanah/Bangunan",        rate: 10 },
-  { code: "konstruksi_kecil",          label: "Jasa Konstruksi (Kecil)",    rate: 2 },
-  { code: "konstruksi_menengah",       label: "Jasa Konstruksi (Menengah)", rate: 3 },
-  { code: "konstruksi_besar",          label: "Jasa Konstruksi (Besar)",    rate: 4 },
-  { code: "konstruksi_perencanaan",    label: "Perencanaan Konstruksi Kecil", rate: 4 },
-  { code: "konstruksi_perencanaan_besar", label: "Perencanaan Konstruksi Besar", rate: 6 },
-  { code: "hak_tanah",                 label: "Pengalihan Hak Tanah/Bangunan", rate: 2.5 },
-];
+// Jenis PPh 23 / 4(2) + tarif TIDAK ditulis di sini: dari backend `GET /tax/types?date=<tanggal>` (satu sumber
+// berlaku-tanggal `services/tax_rules_id.WITHHOLDING_OBJECTS`; dulu salinan dengan tarif konstruksi PP 51/2008).
 
 const BACK_PATH = "/finance/ap?tab=payments";
 
@@ -73,6 +54,20 @@ export default function PaymentForm() {
   const [banks, setBanks] = useState([]);
   const [unpaidGrs, setUnpaidGrs] = useState([]);
   const [selectedGr, setSelectedGr] = useState(null);
+  const [whTypes, setWhTypes] = useState({ pph23: [], pph42: [] });
+
+  // Jenis objek PPh yang BERLAKU pada tanggal pembayaran (mis. tarif konstruksi PP 9/2022 sejak 21 Feb 2022).
+  useEffect(() => {
+    let alive = true;
+    const date = form.request_date || todayJakartaISO();
+    api.get(`/tax/types?date=${encodeURIComponent(date)}`)
+      .then(res => {
+        const d = unwrap(res) || {};
+        if (alive) setWhTypes({ pph23: d.pph23_service_types || [], pph42: d.pph42_service_types || [] });
+      })
+      .catch(() => { if (alive) setWhTypes({ pph23: [], pph42: [] }); });
+    return () => { alive = false; };
+  }, [form.request_date]);
 
   useEffect(() => {
     (async () => {
@@ -113,19 +108,15 @@ export default function PaymentForm() {
       setForm(f => ({ ...f, wh_type: "", wh_subtype: "", wh_rate: 0, wh_amount: 0, wh_coa_id: "" }));
       return;
     }
-    if (whType === "pph23") {
-      const dflt = PPH23_TYPES[0];
-      setForm(f => ({ ...f, wh_type: whType, wh_subtype: dflt.code, wh_rate: dflt.rate, wh_coa_id: "" }));
-    } else if (whType === "pph42") {
-      const dflt = PPH42_TYPES[0];
-      setForm(f => ({ ...f, wh_type: whType, wh_subtype: dflt.code, wh_rate: dflt.rate, wh_coa_id: "" }));
+    if (whType === "pph23" || whType === "pph42") {
+      const dflt = (whTypes[whType] || [])[0];
+      setForm(f => ({ ...f, wh_type: whType, wh_subtype: dflt?.code || "", wh_rate: dflt?.rate_pct || 0, wh_coa_id: "" }));
     }
   }
 
   function onWhSubtypeChange(subtype) {
-    const list = form.wh_type === "pph23" ? PPH23_TYPES : PPH42_TYPES;
-    const found = list.find(t => t.code === subtype);
-    if (found) setForm(f => ({ ...f, wh_subtype: subtype, wh_rate: found.rate }));
+    const found = (whTypes[form.wh_type] || []).find(t => t.code === subtype);
+    if (found) setForm(f => ({ ...f, wh_subtype: subtype, wh_rate: found.rate_pct }));
   }
 
   // Kandidat = GR belum lunas + hutang saldo awal (tanpa GR). Kunci unik: gr_id atau "ap:<id>".
@@ -365,13 +356,19 @@ export default function PaymentForm() {
                           <SelectValue placeholder="Pilih jenis..." />
                         </SelectTrigger>
                         <SelectContent>
-                          {(form.wh_type === "pph23" ? PPH23_TYPES : PPH42_TYPES).map(t => (
+                          {(whTypes[form.wh_type] || []).map(t => (
                             <SelectItem key={t.code} value={t.code}>
-                              {t.label} — {t.rate}%
+                              {t.label} — {t.rate_pct}%
                             </SelectItem>
                           ))}
                         </SelectContent>
                       </Select>
+                      {(() => {
+                        const sel = (whTypes[form.wh_type] || []).find(t => t.code === form.wh_subtype);
+                        return sel?.catatan
+                          ? <p className="mt-1 text-xs text-muted-foreground" data-testid="pay-wh-subtype-note">{sel.catatan}</p>
+                          : null;
+                      })()}
                     </Field>
                   )}
                 </div>

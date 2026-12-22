@@ -3,7 +3,7 @@
 Endpoints:
   GET  /api/tax/config              — current tax config (all types)
   PUT  /api/tax/config              — update one or more config keys
-  GET  /api/tax/types               — PPh type metadata + service subtypes
+  GET  /api/tax/types               — PPh type metadata + jenis objek PPh 23/4(2) berlaku pada `date` (satu sumber)
   POST /api/tax/calculate           — preview calculation (no side effects)
   GET  /api/tax/withholding         — list withholding transactions
   GET  /api/tax/withholding/summary — monthly rollup per type
@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, Query
 
 from core.exceptions import ok_envelope
 from core.security import current_user, require_perm, require_any_perm
-from models.tax import PPH21_BRACKETS, PPH23_SERVICE_TYPES, PPH42_SERVICE_TYPES, PPH_TYPES
+from models.tax import PPH_TYPES
 from models.tax_in import TaxCalculateIn, TaxConfigIn, TaxProfileIn
 from services import tax_service
 from services.system_settings_service import set_value
@@ -56,12 +56,19 @@ async def update_tax_config(
 
 
 @router.get("/types")
-async def get_tax_types(user: dict = Depends(current_user)):
-    """Return metadata about all PPh types and their subtypes."""
+async def get_tax_types(date: Optional[str] = Query(None, description="YYYY-MM-DD tanggal pembayaran (bawaan: hari ini)"),
+                        include_inactive: bool = Query(False, description="true = semua kode, termasuk kode lama"),
+                        user: dict = Depends(current_user)):
+    """Jenis PPh + jenis objek PPh 23 / PPh 4(2) (tarif, KOP, dasar hukum, tanggal berlaku) dari SATU sumber
+    `tax_rules_id.WITHHOLDING_OBJECTS` — dipakai Tax Center & form Pembayaran (VERIFIKASI_PAJAK #19)."""
+    from core.clock import today_str
+    from services import tax_profile_service
+    d = tax_profile_service.iso_date(date or today_str(), "date")
     return ok_envelope({
         "pph_types": PPH_TYPES,
-        "pph23_service_types": PPH23_SERVICE_TYPES,
-        "pph42_service_types": PPH42_SERVICE_TYPES,
+        "date": d,
+        "pph23_service_types": tax_service.service_types("pph23", d, include_inactive=include_inactive),
+        "pph42_service_types": tax_service.service_types("pph42", d, include_inactive=include_inactive),
     })
 
 
@@ -75,7 +82,7 @@ async def calculate_preview(body: TaxCalculateIn, user: dict = Depends(current_u
         service_type: str (for pph23/pph42),
         monthly_gross: float (for pph21),
         ptkp_status: str (for pph21, default 'TK/0'),
-        date: 'YYYY-MM-DD' (for ppn) }
+        date: 'YYYY-MM-DD' (ppn: ketentuan tarif/DPP; pph23/pph42: jenis objek yang berlaku) }
     """
     tax_type = body.tax_type
     # money-ok: kalkulator pajak, golden F5
@@ -94,9 +101,9 @@ async def calculate_preview(body: TaxCalculateIn, user: dict = Depends(current_u
         except ValueError as e:
             raise ValidationError(str(e), field="ptkp_status")
     elif tax_type == "pph23":
-        result = await tax_service.calc_pph23(gross, body.service_type or "jasa")
+        result = await tax_service.calc_pph23(gross, body.service_type or "jasa", body.date)
     else:   # pph42 (tax_type lain ditolak model → 422)
-        result = await tax_service.calc_pph42(gross, body.service_type or "sewa_bangunan")
+        result = await tax_service.calc_pph42(gross, body.service_type or "sewa_bangunan", body.date)
 
     return ok_envelope(result)
 
@@ -160,8 +167,8 @@ async def withholding_summary(
 
 @router.get("/pph21/brackets")
 async def pph21_brackets(user: dict = Depends(current_user)):
-    """Return PPh 21 progressive bracket table for UI display."""
-    from models.tax import PTKP_BY_STATUS
+    """Tabel lapisan tarif Pasal 17 & PTKP untuk tampilan — diturunkan dari data `services/_pph21/rules.py`."""
+    from services.hr_constants import PTKP_BY_STATUS
     brackets_fmt = [
         {
             "lower": lower,
@@ -170,7 +177,7 @@ async def pph21_brackets(user: dict = Depends(current_user)):
             "rate_pct": round(rate * 100, 0),
             "label": f"Rp {lower/1_000_000:.0f}jt – {'∞' if upper == float('inf') else f'Rp {upper/1_000_000:.0f}jt'}",
         }
-        for lower, upper, rate in PPH21_BRACKETS
+        for lower, upper, rate in tax_service.pph21_brackets()
     ]
     return ok_envelope({
         "brackets": brackets_fmt,

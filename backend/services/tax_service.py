@@ -2,9 +2,10 @@
 
 Handles:
 1. PPN (PPN 12%) configuration & calculation
-2. PPh 21 (progressive employee withholding)
-3. PPh 23 (vendor service withholding — 2% default)
-4. PPh 4(2) (final tax on rent/constructions — 10% default)
+2. PPh 21 — tabel tampilan tarif Pasal 17 dari `services/_pph21/rules.py` (hitung: mesin TER `services/_pph21/`, ADR-0006)
+3. PPh 23 & 4. PPh 4(2) — kalkulator per jenis objek; jenis, tarif, KOP & tanggal berlaku dari SATU sumber
+   `services/tax_rules_id.WITHHOLDING_OBJECTS` (berlaku menurut tanggal pembayaran; tarif setelan hanya bila jenis
+   tidak dikenal)
 5. Withholding transaction CRUD
 6. Monthly summary reports
 
@@ -21,10 +22,7 @@ from core.db import get_db, serialize
 from core.money import cents_to_float, dual, read_cents
 from services._money.spec import mark as money_mark
 from utils.mongo_regex import prefix_match
-from models.tax import (
-    PPH21_BRACKETS, PPH23_SERVICE_TYPES, PPH42_SERVICE_TYPES,
-    PPH_TYPES, PTKP_BY_STATUS, PTKP_DEFAULT,
-)
+from models.tax import PPH_TYPES
 from services.system_settings_service import get_value
 
 logger = logging.getLogger("aurora.tax")
@@ -37,6 +35,8 @@ WH_MONEY = ("gross_amount", "wh_amount", "net_amount")   # nominal `withholding_
 
 async def get_tax_config() -> dict:
     """Return all tax configuration from system settings."""
+    from core.clock import today_str
+    today = today_str()
     raw_ppn_rate = await get_value("TAX_PPN_RATE") or str(PPN_DEFAULT_RATE)
     raw_pph23_rate = await get_value("TAX_PPH23_RATE") or "0.02"
     raw_pph42_rate = await get_value("TAX_PPH42_RATE") or "0.10"
@@ -53,20 +53,20 @@ async def get_tax_config() -> dict:
             "method": await get_value("TAX_PPH21_METHOD") or "gross",
             "brackets": [
                 {"lower": b[0], "upper": None if b[1] == float("inf") else b[1], "rate": b[2], "rate_pct": round(b[2]*100, 0)}
-                for b in PPH21_BRACKETS
+                for b in pph21_brackets()
             ],
         },
         "pph23": {
             "enabled": (await get_value("TAX_PPH23_ENABLED") or "false").lower() in ("true", "1", "yes"),
             "rate": float(raw_pph23_rate),
             "rate_pct": round(float(raw_pph23_rate) * 100, 4),
-            "service_types": PPH23_SERVICE_TYPES,
+            "service_types": service_types("pph23", today),
         },
         "pph42": {
             "enabled": (await get_value("TAX_PPH42_ENABLED") or "false").lower() in ("true", "1", "yes"),
             "rate": float(raw_pph42_rate),
             "rate_pct": round(float(raw_pph42_rate) * 100, 4),
-            "service_types": PPH42_SERVICE_TYPES,
+            "service_types": service_types("pph42", today),
         },
     }
 
@@ -139,90 +139,75 @@ async def calc_ppn(gross_amount: float, on_date: Optional[str] = None) -> dict:
 
 
 # ─────────────────────────────────────────
-# 3. PPh 21 ENGINE
+# 3. PPh 21 — tabel tampilan (hitung: mesin TER services/_pph21)
 # ─────────────────────────────────────────
 
-def calc_pph21_annual(annual_pkp: float) -> float:
-    """Calculate annual PPh 21 on PKP using progressive brackets (UU HPP 7/2021).
-
-    annual_pkp = annual gross income - PTKP
-    Returns annual tax amount.
-    """
-    if annual_pkp <= 0:
-        return 0.0
-    tax = 0.0
-    for lower, upper, rate in PPH21_BRACKETS:
-        if annual_pkp <= lower:
-            break
-        taxable_in_bracket = min(annual_pkp, upper) - lower
-        tax += taxable_in_bracket * rate
-    # money-ok: kalkulator pajak, golden F5
-    return round(tax, 2)
+def pph21_brackets() -> list[tuple]:
+    """Lapisan tarif Pasal 17 ayat (1) huruf a untuk TAMPILAN (lower, upper | inf, tarif pecahan) — diturunkan dari data
+    `services/_pph21/rules.PASAL17_BRACKETS` (satu sumber, ADR-0006), bukan tabel sendiri."""
+    from services._pph21 import rules
+    out, lower = [], 0
+    for upper, rate in rules.PASAL17_BRACKETS:
+        out.append((lower, float("inf") if upper is None else upper, float(rate)))
+        lower = upper if upper is not None else lower
+    return out
 
 
-def calc_pph21_monthly(
-    monthly_gross: float,
-    ptkp_status: str = "TK/0",
-    months_worked: int = 12,
-) -> dict:
-    """Calculate monthly PPh 21 withholding.
-
-    Uses annual projection method:
-    1. Project annual income = monthly_gross * months_remaining
-    2. Subtract PTKP
-    3. Apply progressive brackets
-    4. Divide by 12 to get monthly amount
-    """
-    ptkp = PTKP_BY_STATUS.get(ptkp_status, PTKP_DEFAULT)
-    annual_gross = monthly_gross * 12
-    annual_pkp = max(0.0, annual_gross - ptkp)
-    annual_tax = calc_pph21_annual(annual_pkp)
-    # money-ok: kalkulator pajak, golden F5
-    monthly_tax = round(annual_tax / 12, 2)
-    return {
-        "monthly_gross": monthly_gross,
-        "ptkp_status": ptkp_status,
-        "ptkp_annual": ptkp,
-        "annual_gross": annual_gross,
-        "annual_pkp": annual_pkp,
-        "annual_tax": annual_tax,
-        "monthly_tax": monthly_tax,
-        # money-ok: kalkulator pajak, golden F5
-        "effective_rate": round(monthly_tax / monthly_gross * 100, 2) if monthly_gross else 0,
-    }
-
-
+# DUP-06: kalkulator PPh 21 lama metode disetahunkan (`calc_pph21_annual`/`calc_pph21_monthly`, tanpa biaya jabatan)
+# dihapus — kode mati tanpa pemanggil. Pratinjau & payroll memakai mesin TER `services/_pph21/engine.py` (ADR-0006).
 # L-59 / A3-21: `calc_pph21_for_payroll` dihapus — kode mati yang membaca field `employee_lines[].gross_salary` yang
 # tidak pernah ditulis. PPh 21 payroll dihitung `services/_pph21/` (TER PP 58/2023, ADR-0006).
 
 
 # ─────────────────────────────────────────
-# 4. PPh 23 ENGINE
+# 4–5. PPh 23 & PPh 4(2) — jenis objek dari SATU sumber berlaku-tanggal
 # ─────────────────────────────────────────
 
-async def calc_pph23(gross_amount: float, service_type: str = "jasa") -> dict:
-    """Calculate PPh 23 withholding."""
-    enabled = await is_pph_enabled("pph23")
-    if not enabled:
-        return {"enabled": False, "wh_type": "pph23", "wh_amount": 0, "net_amount": gross_amount}
+def service_types(wh_type: str, on_date: str, *, include_inactive: bool = False) -> list[dict]:
+    """Jenis objek PPh potong untuk Tax Center, form Pembayaran & agen AI — `tax_rules_id.WITHHOLDING_OBJECTS`.
 
-    # Find service type rate (fall back to default from settings)
-    st = next((s for s in PPH23_SERVICE_TYPES if s["code"] == service_type), None)
-    if st:
-        rate = st["rate"]
+    Bawaan: yang berlaku pada `on_date` (tanggal pembayaran) dan ditawarkan untuk transaksi baru; `include_inactive`:
+    semua kode termasuk kode lama (dokumen lama). `rate` pecahan, `rate_pct` persen (= satuan `wh_rate` API)."""
+    from services import tax_rules_id as rules
+    return [rules.withholding_object_view(o, on_date)
+            for o in rules.withholding_objects(wh_type, on_date, include_inactive=include_inactive)]
+
+
+async def _calc_withholding(wh_type: str, gross_amount: float, service_type: str,
+                            on_date: Optional[str], default_key: str, default_rate: str) -> dict:
+    """Pratinjau PPh dipotong. Tarif dari jenis objek yang BERLAKU pada tanggal (bawaan hari ini); jenis yang dikenal
+    tetapi tidak berlaku pada tanggal itu (mis. kategori konstruksi PP 51/2008 untuk pembayaran sejak 21 Feb 2022) →
+    ValidationError; jenis tak dikenal → tarif bawaan setelan (perilaku lama)."""
+    from core.clock import today_str
+    from core.exceptions import ValidationError
+    from services import tax_rules_id as rules
+    if not await is_pph_enabled(wh_type):
+        return {"enabled": False, "wh_type": wh_type, "wh_amount": 0, "net_amount": gross_amount}
+    d = str(on_date or today_str())[:10]
+    obj = rules.withholding_object(wh_type, service_type, d)
+    if obj is None and rules.withholding_object(wh_type, service_type) is not None:
+        old = rules.withholding_object(wh_type, service_type)
+        span = f"{old['berlaku_mulai']} s.d. {old['berlaku_sampai'] or 'sekarang'}"
+        raise ValidationError(f"Jenis {wh_type} {service_type!r} ({old['dasar']}) hanya berlaku untuk pembayaran "
+                              f"{span}, bukan {d} — pilih jenis yang berlaku", field="service_type")
+    if obj:
+        rate = float(obj["tarif_pct"] / 100)
     else:
-        raw = await get_value("TAX_PPH23_RATE") or "0.02"
+        raw = await get_value(default_key) or default_rate
         rate = float(raw)
-
     # money-ok: kalkulator pajak, golden F5
     wh_amount = round(gross_amount * rate, 2)
     return {
         "enabled": True,
-        "wh_type": "pph23",
+        "wh_type": wh_type,
         "service_type": service_type,
-        "service_label": (st or {}).get("label", service_type),
+        "service_label": obj["label"] if obj else service_type,
+        "date": d,
         "rate": rate,
-        "rate_pct": round(rate * 100, 2),
+        "rate_pct": float(obj["tarif_pct"]) if obj else round(rate * 100, 2),
+        "kop": obj["kop"] if obj else None,
+        "dasar": obj["dasar"] if obj else None,
+        "catatan": obj["catatan"] if obj else "Jenis tidak dikenal — tarif bawaan setelan",
         "gross_amount": gross_amount,
         "wh_amount": wh_amount,
         # money-ok: kalkulator pajak, golden F5
@@ -230,37 +215,14 @@ async def calc_pph23(gross_amount: float, service_type: str = "jasa") -> dict:
     }
 
 
-# ─────────────────────────────────────────
-# 5. PPh 4(2) ENGINE
-# ─────────────────────────────────────────
+async def calc_pph23(gross_amount: float, service_type: str = "jasa", on_date: Optional[str] = None) -> dict:
+    """Kalkulator PPh 23 (tanpa efek samping)."""
+    return await _calc_withholding("pph23", gross_amount, service_type, on_date, "TAX_PPH23_RATE", "0.02")
 
-async def calc_pph42(gross_amount: float, service_type: str = "sewa_bangunan") -> dict:
-    """Calculate PPh 4 ayat 2 withholding."""
-    enabled = await is_pph_enabled("pph42")
-    if not enabled:
-        return {"enabled": False, "wh_type": "pph42", "wh_amount": 0, "net_amount": gross_amount}
 
-    st = next((s for s in PPH42_SERVICE_TYPES if s["code"] == service_type), None)
-    if st:
-        rate = st["rate"]
-    else:
-        raw = await get_value("TAX_PPH42_RATE") or "0.10"
-        rate = float(raw)
-
-    # money-ok: kalkulator pajak, golden F5
-    wh_amount = round(gross_amount * rate, 2)
-    return {
-        "enabled": True,
-        "wh_type": "pph42",
-        "service_type": service_type,
-        "service_label": (st or {}).get("label", service_type),
-        "rate": rate,
-        "rate_pct": round(rate * 100, 2),
-        "gross_amount": gross_amount,
-        "wh_amount": wh_amount,
-        # money-ok: kalkulator pajak, golden F5
-        "net_amount": round(gross_amount - wh_amount, 2),
-    }
+async def calc_pph42(gross_amount: float, service_type: str = "sewa_bangunan", on_date: Optional[str] = None) -> dict:
+    """Kalkulator PPh 4 ayat (2) final (tanpa efek samping)."""
+    return await _calc_withholding("pph42", gross_amount, service_type, on_date, "TAX_PPH42_RATE", "0.10")
 
 
 # ─────────────────────────────────────────

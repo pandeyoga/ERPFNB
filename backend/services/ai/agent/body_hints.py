@@ -62,7 +62,8 @@ BODY_HINTS: dict[str, str] = {
         ' "request_date": "YYYY-MM-DD", "invoice_no": "", "gr_id": null, "ap_ledger_id": null,'
         ' "wh_type": "pph23|pph42|null",'
         ' "wh_subtype": "jasa", "wh_rate": 2, "wh_amount": 0, "wh_coa_id": ""} — wh_rate dalam PERSEN 0–100 (2 = 2%,'
-        ' 0.5 = 0,5%); wh_amount 0 = dihitung otomatis; wh_coa_id kosong = akun Utang PPh dari Pemetaan Akun.'),
+        ' 0.5 = 0,5%); wh_amount 0 = dihitung otomatis; wh_coa_id kosong = akun Utang PPh dari Pemetaan Akun.'
+        ' wh_subtype & wh_rate (rate_pct) diambil dari GET /api/tax/types?date=<request_date> (jenis yang berlaku).'),
     # ---- Pajak keluaran (P1-1) ----
     "POST /api/tax/profile": (
         '{"effective_from": "YYYY-MM-DD", "is_pkp": true, "npwp": "<16 digit>", "nitku": "<22 digit|kosong>",'
