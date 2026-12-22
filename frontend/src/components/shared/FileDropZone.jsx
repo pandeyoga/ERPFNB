@@ -24,7 +24,7 @@
  *   testId            — string for data-testid
  */
 import { useRef, useState, useCallback } from "react";
-import { Upload, X, Camera, FileText, Image as ImageIcon, Loader2, AlertTriangle, CheckCircle2 } from "lucide-react";
+import { Upload, X, Camera, FileText, Loader2, AlertTriangle, CheckCircle2 } from "lucide-react";
 import api, { unwrap, unwrapError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";

@@ -5,7 +5,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { queryClient } from "@/lib/queryClient"; // Use our optimized config
 import { ThemeProvider } from "@/lib/theme";
 import { Toaster } from "@/components/ui/sonner";
-import { Suspense } from "react";
+import { Suspense, useEffect } from "react";
 // Bug fix RC-2/RC-3 (2026-05-26): replace native lazy() with retry-aware version.
 import { lazyWithRetry } from "@/lib/lazyWithRetry";
 
@@ -14,39 +14,52 @@ import { AuthProvider } from "@/lib/auth";
 import { useAuth } from "@/lib/auth";
 import { LoyaltyAuthProvider } from "@/contexts/LoyaltyAuthContext";
 
-// Tour
-import { TourProvider } from "@/contexts/tour";
-
 // Error Boundary (Phase 5)
 import ErrorBoundary from "@/components/shared/ErrorBoundary";
 
 // PWA Install Banner (Sprint F)
 import PWAInstallBanner from "@/components/shared/PWAInstallBanner";
 
-// ERP Pages (eagerly loaded — small, critical path)
-import AppShell from "@/components/layout/AppShell";
-import Login from "@/pages/Login";
-import Home from "@/pages/Home";
-import NoAccess from "@/pages/NoAccess";
-import NotFound from "@/pages/NotFound";
-import MyApprovals from "@/pages/MyApprovals";
-import MyRequests from "@/pages/MyRequests";
-import AccountSecurity from "@/pages/AccountSecurity";
-import MfaEnrollRequired from "@/pages/MfaEnrollRequired";
 import { MFA_ENROLL_PATH } from "@/lib/api";
 import { REPORT_CENTER_PERMS } from "@/lib/portals";
 import { ConfirmDialogHost } from "@/components/shared/confirmDialog";
 import { UnsavedChangesGuard } from "@/components/shared/UnsavedChanges";
-
-// Loyalty Pages (eagerly loaded — lightweight)
-import LoyaltyRegister from "@/pages/loyalty/LoyaltyRegister";
-import LoyaltyLogin from "@/pages/loyalty/LoyaltyLogin";
-import LoyaltyDashboard from "@/pages/loyalty/LoyaltyDashboard";
-import LoyaltyCard from "@/pages/loyalty/LoyaltyCard";
-import LoyaltyRewards from "@/pages/loyalty/LoyaltyRewards";
-import LoyaltyHistory from "@/pages/loyalty/LoyaltyHistory";
-import LoyaltyProfile from "@/pages/loyalty/LoyaltyProfile";
 import RequireLoyaltyAuth from "@/components/loyalty/RequireLoyaltyAuth";
+
+// Bundle awal (main.js) hanya berisi provider, guard & host global. Semua halaman — termasuk kerangka ERP
+// (AppShell + TourProvider: TopNav, sidebar, definisi tour, Asisten AI), Login, Beranda & Loyalty — dimuat saat
+// rutenya dibuka, agar situs publik / loyalty / login tidak mengunduh kode ERP. Batas ukuran dijaga CI
+// (scripts/check_bundle_size.mjs). Tour hanya dipakai di dalam AppShell (HelpTourButton, InlineHelp, AgentChat).
+const preloadErpLayout = () => Promise.all([import("@/contexts/tour"), import("@/components/layout/AppShell")]);
+const ErpLayout = lazyWithRetry(
+  () => preloadErpLayout().then(([tour, shell]) => {
+    const { TourProvider } = tour;
+    const AppShell = shell.default;
+    return {
+      default: function ErpLayout() {
+        return <TourProvider><AppShell /></TourProvider>;
+      },
+    };
+  }),
+  "AppShell",
+);
+const Login = lazyWithRetry(() => import("@/pages/Login"), "Login");
+const Home = lazyWithRetry(() => import("@/pages/Home"), "Home");
+const NoAccess = lazyWithRetry(() => import("@/pages/NoAccess"), "NoAccess");
+const NotFound = lazyWithRetry(() => import("@/pages/NotFound"), "NotFound");
+const MyApprovals = lazyWithRetry(() => import("@/pages/MyApprovals"), "MyApprovals");
+const MyRequests = lazyWithRetry(() => import("@/pages/MyRequests"), "MyRequests");
+const AccountSecurity = lazyWithRetry(() => import("@/pages/AccountSecurity"), "AccountSecurity");
+const MfaEnrollRequired = lazyWithRetry(() => import("@/pages/MfaEnrollRequired"), "MfaEnrollRequired");
+
+// Loyalty Pages
+const LoyaltyRegister = lazyWithRetry(() => import("@/pages/loyalty/LoyaltyRegister"), "LoyaltyRegister");
+const LoyaltyLogin = lazyWithRetry(() => import("@/pages/loyalty/LoyaltyLogin"), "LoyaltyLogin");
+const LoyaltyDashboard = lazyWithRetry(() => import("@/pages/loyalty/LoyaltyDashboard"), "LoyaltyDashboard");
+const LoyaltyCard = lazyWithRetry(() => import("@/pages/loyalty/LoyaltyCard"), "LoyaltyCard");
+const LoyaltyRewards = lazyWithRetry(() => import("@/pages/loyalty/LoyaltyRewards"), "LoyaltyRewards");
+const LoyaltyHistory = lazyWithRetry(() => import("@/pages/loyalty/LoyaltyHistory"), "LoyaltyHistory");
+const LoyaltyProfile = lazyWithRetry(() => import("@/pages/loyalty/LoyaltyProfile"), "LoyaltyProfile");
 
 // Portals — lazy loaded for code splitting (Phase 4 performance)
 // Bug fix RC-2 (2026-05-26): use lazyWithRetry — retries failed chunks 3x
@@ -102,10 +115,18 @@ function FullPageLoader() {
   );
 }
 
+/** Halaman lazy di dalam AppShell: Suspense sendiri agar kerangka (TopNav/sidebar, panel Asisten AI) tidak ikut
+ *  diganti loader — tanpa ini Suspense terdekat adalah milik <Routes> dan AppShell ter-unmount saat chunk dimuat. */
+const inShell = (el) => <Suspense fallback={<PageLoader />}>{el}</Suspense>;
+/** Halaman lazy layar penuh (login, aktivasi 2FA, loyalty, 404). */
+const fullPage = (el) => <Suspense fallback={<FullPageLoader />}>{el}</Suspense>;
+
 // ERP auth guard — sesi yang wajib enrol 2FA (MFA_REQUIRED_ROLES) hanya boleh ke layar aktivasi (server menolak
 // route lain dengan MFA_ENROLL_REQUIRED), jadi AppShell tidak dimuat sama sekali.
 function RequireAuth({ children }) {
   const { user, loading } = useAuth();
+  // Kerangka ERP mulai diunduh bersamaan dengan cek sesi (/auth/me), bukan sesudahnya. Gagal → diulang oleh ErpLayout.
+  useEffect(() => { preloadErpLayout().catch(() => {}); }, []);
   if (loading) return <FullPageLoader />;
   if (!user) return <Navigate to="/login" replace />;
   if (user.mfa_enroll_required) return <Navigate to={MFA_ENROLL_PATH} replace />;
@@ -149,8 +170,7 @@ export default function App() {
           {/* Menahan klik menu/link saat ada perubahan form yang belum disimpan (DESIGN_SYSTEM §10.4). */}
           <UnsavedChangesGuard />
           <AuthProvider>
-            <TourProvider>
-              {/* Global top-level error boundary — catches anything that slips through */}
+            {/* Global top-level error boundary — catches anything that slips through */}
               <ErrorBoundary scope="Aplikasi FnB Group ERP">
                 <Suspense fallback={<PageLoader />}>
                 <Routes>
@@ -185,10 +205,10 @@ export default function App() {
                   {/* ================================================
                       ERP AUTH ROUTE
                   ================================================ */}
-                  <Route path="/login" element={<Login />} />
+                  <Route path="/login" element={fullPage(<Login />)} />
                   {/* Aktivasi 2FA wajib — di luar AppShell (sesi dibatasi ke /api/auth/* sampai enrol) */}
-                  <Route path={MFA_ENROLL_PATH} element={<MfaEnrollRequired />} />
-                  <Route path="/no-access" element={<NoAccess />} />
+                  <Route path={MFA_ENROLL_PATH} element={fullPage(<MfaEnrollRequired />)} />
+                  <Route path="/no-access" element={fullPage(<NoAccess />)} />
 
                   {/* ================================================
                       LOYALTY / CRM ROUTES
@@ -197,7 +217,7 @@ export default function App() {
                     path="/loyalty/register"
                     element={
                       <ErrorBoundary scope="Loyalty Register">
-                        <LoyaltyAuthProvider><LoyaltyRegister /></LoyaltyAuthProvider>
+                        <LoyaltyAuthProvider>{fullPage(<LoyaltyRegister />)}</LoyaltyAuthProvider>
                       </ErrorBoundary>
                     }
                   />
@@ -205,7 +225,7 @@ export default function App() {
                     path="/loyalty/login"
                     element={
                       <ErrorBoundary scope="Loyalty Login">
-                        <LoyaltyAuthProvider><LoyaltyLogin /></LoyaltyAuthProvider>
+                        <LoyaltyAuthProvider>{fullPage(<LoyaltyLogin />)}</LoyaltyAuthProvider>
                       </ErrorBoundary>
                     }
                   />
@@ -213,32 +233,32 @@ export default function App() {
                     path="/loyalty"
                     element={
                       <ErrorBoundary scope="Loyalty Dashboard">
-                        <LoyaltyAuthProvider><RequireLoyaltyAuth><LoyaltyDashboard /></RequireLoyaltyAuth></LoyaltyAuthProvider>
+                        <LoyaltyAuthProvider><RequireLoyaltyAuth>{fullPage(<LoyaltyDashboard />)}</RequireLoyaltyAuth></LoyaltyAuthProvider>
                       </ErrorBoundary>
                     }
                   />
                   <Route
                     path="/loyalty/card"
                     element={
-                      <LoyaltyAuthProvider><RequireLoyaltyAuth><LoyaltyCard /></RequireLoyaltyAuth></LoyaltyAuthProvider>
+                      <LoyaltyAuthProvider><RequireLoyaltyAuth>{fullPage(<LoyaltyCard />)}</RequireLoyaltyAuth></LoyaltyAuthProvider>
                     }
                   />
                   <Route
                     path="/loyalty/rewards"
                     element={
-                      <LoyaltyAuthProvider><RequireLoyaltyAuth><LoyaltyRewards /></RequireLoyaltyAuth></LoyaltyAuthProvider>
+                      <LoyaltyAuthProvider><RequireLoyaltyAuth>{fullPage(<LoyaltyRewards />)}</RequireLoyaltyAuth></LoyaltyAuthProvider>
                     }
                   />
                   <Route
                     path="/loyalty/history"
                     element={
-                      <LoyaltyAuthProvider><RequireLoyaltyAuth><LoyaltyHistory /></RequireLoyaltyAuth></LoyaltyAuthProvider>
+                      <LoyaltyAuthProvider><RequireLoyaltyAuth>{fullPage(<LoyaltyHistory />)}</RequireLoyaltyAuth></LoyaltyAuthProvider>
                     }
                   />
                   <Route
                     path="/loyalty/profile"
                     element={
-                      <LoyaltyAuthProvider><RequireLoyaltyAuth><LoyaltyProfile /></RequireLoyaltyAuth></LoyaltyAuthProvider>
+                      <LoyaltyAuthProvider><RequireLoyaltyAuth>{fullPage(<LoyaltyProfile />)}</RequireLoyaltyAuth></LoyaltyAuthProvider>
                     }
                   />
 
@@ -248,22 +268,22 @@ export default function App() {
                   <Route
                     element={
                       <RequireAuth>
-                        <AppShell />
+                        {fullPage(<ErpLayout />)}
                       </RequireAuth>
                     }
                   >
-                    <Route path="/erp" element={<Home />} />
+                    <Route path="/erp" element={inShell(<Home />)} />
                     {/* IA v3 (2026-07): halaman "Pilih Portal" dihapus — semua modul ada di
                         sidebar terpadu. Alias dipertahankan untuk bookmark lama. */}
                     <Route path="/portal-select" element={<Navigate to="/erp" replace />} />
                     {/* Satu halaman persetujuan kanonik: /my-approvals ("Pusat Persetujuan").
                         Path lama per portal di-redirect agar tidak ada 8 URL untuk halaman
                         yang sama (bookmark & link lama tetap jalan). */}
-                    <Route path="/my-approvals" element={<MyApprovals />} />
+                    <Route path="/my-approvals" element={inShell(<MyApprovals />)} />
                     {/* Pengajuan Saya: cuti, kasbon, reimburse, lembur, slip gaji (audit 30 Nov F2). */}
-                    <Route path="/me" element={<MyRequests />} />
+                    <Route path="/me" element={inShell(<MyRequests />)} />
                     {/* Keamanan Akun: 2FA TOTP & password (menu pengguna) — semua staf, tanpa izin khusus */}
-                    <Route path="/account/security" element={<AccountSecurity />} />
+                    <Route path="/account/security" element={inShell(<AccountSecurity />)} />
                     <Route path="/approvals" element={<Navigate to="/my-approvals" replace />} />
                     <Route path="/hr/approvals" element={<Navigate to="/my-approvals" replace />} />
                     <Route path="/finance/approvals" element={<Navigate to="/my-approvals" replace />} />
@@ -400,11 +420,10 @@ export default function App() {
                   </Route>
 
                   {/* 404 */}
-                  <Route path="*" element={<NotFound />} />
+                  <Route path="*" element={fullPage(<NotFound />)} />
                 </Routes>
               </Suspense>
             </ErrorBoundary>
-            </TourProvider>
           </AuthProvider>
         </BrowserRouter>
         <Toaster position="top-right" />

@@ -5,7 +5,7 @@
 import { useState, useEffect } from "react";
 import { useParams, Link, Navigate } from "react-router-dom";
 import { motion } from "framer-motion";
-import { ArrowLeft, Calendar, Tag, Loader2 } from "lucide-react";
+import { ArrowLeft, Calendar, Loader2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import PageSEO from "@/components/shared/PageSEO";
 import DOMPurify from "dompurify";

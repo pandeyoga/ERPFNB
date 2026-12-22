@@ -1,5 +1,5 @@
 /** Outlet Stock Check — live stock levels per outlet (search + low-stock flags). */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useCallback } from "react";
 import { Link } from "react-router-dom";
 import { Package, AlertTriangle, Search, RefreshCw, ArrowRight, Wallet } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
@@ -27,7 +27,7 @@ export default function StockCheck() {
   );
   const aggregateMode = !outletId;
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const params = { per_page: 500 };
@@ -40,10 +40,10 @@ export default function StockCheck() {
     } finally {
       setLoading(false);
     }
-  }
+  }, [outletId]);
 
   // Reload when the active outlet scope changes.
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, [outletId]);
+  useEffect(() => { load(); }, [load]);
 
   const filtered = useMemo(() => {
     const term = q.trim().toLowerCase();

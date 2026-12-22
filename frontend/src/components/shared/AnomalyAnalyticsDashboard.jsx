@@ -2,12 +2,12 @@
  * Phase 5C.6: Anomaly Analytics Dashboard
  * Provides visual analytics using Recharts for anomaly patterns and trends
  */
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import {
-  BarChart, Bar, LineChart, Line, PieChart, Pie, Cell,
+  BarChart, Bar, PieChart, Pie, Cell,
   XAxis, YAxis, Tooltip, CartesianGrid, ResponsiveContainer, Legend,
 } from "recharts";
-import { TrendingUp, AlertTriangle, Clock, CheckCircle2 } from "lucide-react";
+import { AlertTriangle, Clock, CheckCircle2 } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import LoadingState from "@/components/shared/LoadingState";
 import { GlassTooltip, ChartEmpty } from "@/components/shared/charts/chartKit";
@@ -26,7 +26,7 @@ export default function AnomalyAnalyticsDashboard({ days = 30 }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       // Fetch summary data (already has by_type breakdown)
@@ -67,11 +67,11 @@ export default function AnomalyAnalyticsDashboard({ days = 30 }) {
     } finally {
       setLoading(false);
     }
-  }
+  }, [days]);
 
   useEffect(() => {
     load();
-  }, [days]);
+  }, [load]);
 
   if (loading || !data) {
     return (
@@ -163,17 +163,19 @@ export default function AnomalyAnalyticsDashboard({ days = 30 }) {
             <span>Mild</span>
           </div>
         </div>
-        <ResponsiveContainer width="100%" height={280}>
-          <BarChart data={data.typeData} layout="vertical">
-            <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" opacity={0.3} />
-            <XAxis type="number" tick={{ fontSize: 12 }} />
-            <YAxis dataKey="name" type="category" tick={{ fontSize: 12 }} width={150} />
-            <Tooltip />
-            <Legend wrapperStyle={{ fontSize: 12 }} />
-            <Bar dataKey="severe" stackId="a" fill={SEVERITY_COLORS.severe} name="Severe" />
-            <Bar dataKey="mild" stackId="a" fill={SEVERITY_COLORS.mild} name="Mild" />
-          </BarChart>
-        </ResponsiveContainer>
+        {data.typeData.length ? (
+          <ResponsiveContainer width="100%" height={280}>
+            <BarChart data={data.typeData} layout="vertical">
+              <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" opacity={0.3} />
+              <XAxis type="number" tick={{ fontSize: 12 }} />
+              <YAxis dataKey="name" type="category" tick={{ fontSize: 12 }} width={150} />
+              <Tooltip />
+              <Legend wrapperStyle={{ fontSize: 12 }} />
+              <Bar dataKey="severe" stackId="a" fill={SEVERITY_COLORS.severe} name="Severe" />
+              <Bar dataKey="mild" stackId="a" fill={SEVERITY_COLORS.mild} name="Mild" />
+            </BarChart>
+          </ResponsiveContainer>
+        ) : <ChartEmpty message={`Belum ada anomali dalam ${days} hari terakhir.`} />}
       </div>
 
       {/* Charts Row 3: Top Outlets by Anomaly Count */}

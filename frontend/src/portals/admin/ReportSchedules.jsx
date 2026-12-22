@@ -6,7 +6,7 @@ import { useState, useEffect, useCallback } from "react";
 import {
   Bell, Plus, Play, Eye, Trash2, Mail, MessageCircle, Send,
   Clock, CalendarDays, CheckCircle2, AlertTriangle, RefreshCw,
-  Edit2, ToggleLeft, ToggleRight
+  Edit2
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";

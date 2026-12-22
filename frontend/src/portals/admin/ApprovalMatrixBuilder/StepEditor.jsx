@@ -8,34 +8,26 @@
  *   3. Step builder with 3 modes: user / role / permission
  *   4. Live preview simulator
  */
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
-  GitBranch, Plus, Trash2, Save, Eye, ArrowDown, AlertCircle,
-  User, Users as UsersIcon, Shield, Layers, Settings, RefreshCw,
-  CheckCircle2, ChevronRight, Search, X, FileText, ClipboardList,
+  AlertCircle,
+  Shield,
+  CheckCircle2, ChevronRight, Search, X,
 } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardContent, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
-import {
-  Select, SelectTrigger, SelectValue, SelectContent, SelectItem,
-} from "@/components/ui/select";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription,
 } from "@/components/ui/dialog";
-import { toast } from "sonner";
-import api from "@/lib/api";
 import { fmtRp } from "@/lib/format";
 import { MODE_META } from "./constants";
 
 
 function StepEditor({ tierIdx, idx, step, users, roles, perms, onChange, onRemove }) {
   const mode = step.match_mode || "permission";
-  const ModeIcon = MODE_META[mode]?.icon || Shield;
   return (
     <div className="rounded-lg border border-border/40 p-3 space-y-3" data-testid={`tier-${tierIdx}-step-${idx}`}>
       <div className="flex items-center gap-2">

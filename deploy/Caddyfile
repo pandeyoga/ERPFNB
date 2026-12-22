@@ -40,6 +40,15 @@
 		respond 404
 	}
 
+	# Aset build ber-hash (/static/*): disajikan apa adanya, cache immutable; berkas yang tidak ada → 404. Dulu jatuh ke
+	# index.html ber-cache immutable → setelah deploy browser bisa menyimpan HTML sebagai chunk JS lama (layar "Muat Ulang").
+	@static path /static/*
+	handle @static {
+		root * /srv/www
+		header Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+
 	handle {
 		# Header keamanan halaman SPA — setara `_CSP` & Permissions-Policy backend (backend/core/middleware.py); respons
 		# /api & berkas publik membawa header dari backend sendiri (berkas: CSP sandbox, core/file_safety.py), jadi CSP
@@ -55,10 +64,7 @@
 		header @https Strict-Transport-Security "max-age=31536000; includeSubDomains"
 
 		root * /srv/www
-		@immutable path /static/*
-		header @immutable Cache-Control "public, max-age=31536000, immutable"
-		@html not path /static/*
-		header @html Cache-Control "no-cache"
+		header Cache-Control "no-cache"
 		try_files {path} /index.html
 		file_server
 	}

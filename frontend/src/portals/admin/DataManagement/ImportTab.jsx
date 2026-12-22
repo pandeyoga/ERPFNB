@@ -3,21 +3,16 @@
  * Pemulihan database TIDAK lewat sini: JSON mengubah tanggal/ID menjadi teks. Restore "full backup" JSON
  * (/admin/data/import/backup) sudah dihapus — pakai tab Backup & Pulihkan (BackupTab, lossless).
  */
-import { useState, useEffect, useRef, useCallback } from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { useState, useRef } from "react";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import {
-  Download, Upload, Trash2, Database, ChevronDown, ChevronUp,
-  FileJson, FileSpreadsheet, Archive, AlertTriangle, CheckCircle,
-  Eye, RefreshCw, X, Search, Package, DollarSign, ShoppingCart,
-  BoxIcon, Users, Globe, Settings, BarChart3, Shield,
+  Upload,
+  AlertTriangle, CheckCircle,
 } from "lucide-react";
-import { useAuth } from "@/lib/auth";
-import api, { authFetch } from "@/lib/api";
+import { authFetch } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 
 // \u2500\u2500 Category config (mirrors backend) \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
-import { CATEGORY_ICONS, CATEGORY_COLORS } from "./constants";
 
 function ImportTab({ collections, onSuccess }) {
   const [file, setFile] = useState(null);

@@ -6,22 +6,18 @@
  * Flow: Lookup Customer → See Active Vouchers / Enter Code → Verify → Confirm Claim → Success
  * Side panel: Today’s Redemption Log (live)
  */
-import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  QrCode, Search, CheckCircle2, XCircle, Clock, ArrowLeft,
-  User, Gift, RefreshCw, ClipboardCheck, AlertTriangle, Loader2,
-  Ticket, ChevronRight, PhoneCall, Star, CalendarDays,
+  XCircle,
+  User, RefreshCw, ClipboardCheck,
+  Ticket, ChevronRight,
 } from "lucide-react";
-import api, { unwrap } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
-import { toast } from "sonner";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
-import { TIER_CONFIG, STATUS_CONFIG, fmtDate, fmtTime, daysUntil } from "./constants";
+import { TIER_CONFIG, STATUS_CONFIG, fmtTime, daysUntil } from "./constants";
 
 function CustomerChip({ customer, onClear, onSelect }) {
   const tier = TIER_CONFIG[customer.loyalty_tier] || TIER_CONFIG.bronze;

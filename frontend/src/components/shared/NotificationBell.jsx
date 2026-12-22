@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { Bell } from "lucide-react";
 import { motion } from "framer-motion";
-import api, { unwrap } from "@/lib/api";
+import api from "@/lib/api";
 import NotificationDrawer from "./NotificationDrawer";
 
 export default function NotificationBell() {

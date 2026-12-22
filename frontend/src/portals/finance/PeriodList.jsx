@@ -1,5 +1,5 @@
 /** PeriodList — table of accounting periods with status pills + lock/unlock/wizard actions. */
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { Link } from "react-router-dom";
 import { Lock, Unlock, ListChecks, CalendarRange, RefreshCw, CheckCircle2 } from "lucide-react";
 import PageHeader from "@/components/shared/PageHeader";
@@ -23,7 +23,7 @@ export default function PeriodList({ embedded = false }) {
   const [year, setYear] = useState(new Date().getFullYear());
   const [acting, setActing] = useState("");
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const res = await api.get("/finance/periods", { params: { year } });
@@ -31,8 +31,8 @@ export default function PeriodList({ embedded = false }) {
     } catch {
       toast.error("Gagal memuat daftar periode");
     } finally { setLoading(false); }
-  }
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, [year]);
+  }, [year]);
+  useEffect(() => { load(); }, [load]);
 
   async function lock(period) {
     if (!(await confirmDialog(`Kunci periode ${period}? Setelah dikunci, jurnal di periode ini tidak bisa diposting.`))) return;

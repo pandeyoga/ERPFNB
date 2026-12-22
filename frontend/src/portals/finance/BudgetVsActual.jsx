@@ -48,7 +48,8 @@ export default function BudgetVsActual({ embedded = false, onSwitchTab }) {
     finally { setLoading(false); }
   };
 
-  useEffect(() => { if (!needsPick) loadData(); }, [period, scope, outletId, level]); // eslint-disable-line
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- pemicu = period/scope/outletId/level; konteks brand & needsPick dibaca saat itu
+  useEffect(() => { if (!needsPick) loadData(); }, [period, scope, outletId, level]);
 
   const getVarianceColor = (pct, category) => {
     if (pct === null || pct === undefined) return "text-muted-foreground";
@@ -253,7 +254,8 @@ function BvaPerStore({ period, brandId, storeIds, onPick }) {
       .then((r) => { if (!off) setRows((r.data?.data?.outlets || []).filter((o) => storeIds.includes(o.outlet_id))); })
       .catch(() => { if (!off) { setRows([]); toast.error("Gagal memuat budget per toko"); } });
     return () => { off = true; };
-  }, [period, brandId, storeIds.join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- kunci isi array storeIds (identitas berubah tiap render induk)
+  }, [period, brandId, storeIds.join(",")]);
   if (rows === null) return <div className="skeleton h-40 w-full rounded-lg" aria-hidden />;
   const sum = (k) => rows.reduce((t, r) => t + (r[k] || 0), 0);
   return (

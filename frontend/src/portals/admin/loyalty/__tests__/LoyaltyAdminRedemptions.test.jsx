@@ -51,7 +51,7 @@ test("Berikutnya → satu GET skip 50; pencarian (debounce) → kembali ke halam
   await waitFor(() => expect(screen.getByTestId("redemptions-page")).toHaveTextContent("1/3"));
   await sleep(600);
   expect(calls()).toHaveLength(3);
-});
+}, 15000);   // jeda nyata (debounce + 600 ms): batas 5 dtk bawaan terlalu ketat saat mesin CI/lokal sibuk
 
 test("respons lama (halaman 2) yang datang belakangan tidak menimpa halaman 3", async () => {
   const pending = {};

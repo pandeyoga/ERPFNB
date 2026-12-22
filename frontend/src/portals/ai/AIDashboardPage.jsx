@@ -13,7 +13,7 @@ import LoadingState from "@/components/shared/LoadingState";
 import { confirmDialog } from "@/components/shared/confirmDialog";
 import api, { unwrap, unwrapError } from "@/lib/api";
 import { fmtRelative } from "@/lib/format";
-import ChartBlock from "@/components/ai/ChartBlock";
+import ChartBlock from "@/components/ai/LazyChartBlock"; // recharts dimuat saat grafik tampil
 
 /** embedded: tab "Dashboard" di panel hasil Beranda — tanpa header halaman, satu kolom, dimuat ulang saat chat
  *  menyematkan grafik baru (event "aurora-ai-results"). */

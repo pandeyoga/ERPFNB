@@ -50,7 +50,8 @@ export default function ReceiptJournalDialog({ open, onOpenChange, onPosted }) {
     if (!open) return;
     setRes(null); setFiles([]); setAcct({}); setPicked(new Set()); setPosted({});
     if (!coas.length) fetchAll("/master/chart-of-accounts").then((c) => setCoas((unwrap(c) || []).filter((x) => x.is_postable && x.active))).catch(() => {});
-  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- reset saat dialog dibuka; COA dimuat sekali
+  }, [open]);
 
   const coaOpts = useMemo(() => [{ value: "", label: "— Pilih akun —" },
     ...coas.filter((c) => ["expense", "cogs", "asset"].includes(c.type)).map((c) => ({ value: c.id, label: `${c.code} ${c.name}` }))], [coas]);

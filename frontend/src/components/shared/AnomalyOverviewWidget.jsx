@@ -1,7 +1,7 @@
 /** Phase 7D — Anomaly Overview Widget for Executive Dashboard.
  * Shows last N days anomaly counts by severity + type + outlet with deep-link.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { Link } from "react-router-dom";
 import { AlertTriangle, ShieldCheck, ChevronRight } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
@@ -27,7 +27,7 @@ export default function AnomalyOverviewWidget() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const res = await api.get("/anomalies/summary", { params: { days } });
@@ -37,8 +37,8 @@ export default function AnomalyOverviewWidget() {
     } finally {
       setLoading(false);
     }
-  }
-  useEffect(() => { load(); }, [days]); // eslint-disable-line
+  }, [days]);
+  useEffect(() => { load(); }, [load]);
 
   const counts = data?.counts || { total: 0, severe: 0, mild: 0, open: 0 };
   const allClean = counts.total === 0 && !loading;

@@ -8,7 +8,7 @@
  * - Tours needing attention (high skip rate / low completion)
  * - Per-tour detail drill-down dengan step-by-step drop-off
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useCallback } from "react";
 import {
   BarChart3,
   TrendingUp,
@@ -90,7 +90,7 @@ export default function TourAnalytics({ embedded = false }) {
   const [refreshing, setRefreshing] = useState(false);
   const [selectedTourId, setSelectedTourId] = useState(null);
 
-  const loadData = async (showToast = false) => {
+  const loadData = useCallback(async (showToast = false) => {
     try {
       if (showToast) setRefreshing(true);
       const res = await api.get(`/tour-analytics/summary?days=${days}`);
@@ -103,13 +103,12 @@ export default function TourAnalytics({ embedded = false }) {
       setLoading(false);
       setRefreshing(false);
     }
-  };
+  }, [days]);
 
   useEffect(() => {
     setLoading(true);
     loadData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [days]);
+  }, [loadData]);
 
   // Derived KPIs
   const tours = useMemo(() => summary?.tours || [], [summary]);

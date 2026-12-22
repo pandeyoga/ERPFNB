@@ -1,5 +1,5 @@
 import { useNavigate } from "react-router-dom";
-import { User as UserIcon, History, Gift, CreditCard, UserCog, LogOut, Home } from "lucide-react";
+import { History, Gift, CreditCard, UserCog, LogOut, Home } from "lucide-react";
 import { useLoyaltyAuth } from "@/contexts/LoyaltyAuthContext";
 import { Button } from "@/components/ui/button";
 import {

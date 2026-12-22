@@ -90,7 +90,7 @@ export default function CMSCareers() {
   useEffect(() => {
     const t = setTimeout(() => load(), 400);
     return () => clearTimeout(t);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- debounce saat search berubah (load juga berganti → efek di atas)
   }, [search]);
 
   function openCreate() {

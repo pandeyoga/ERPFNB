@@ -71,10 +71,10 @@ export default function POForm() {
 
   // Sync outletId → form.outlet_id (auto-select on load)
   useEffect(() => {
-    if (outletId && !form.outlet_id) {
-      setForm(f => ({ ...f, outlet_id: outletId }));
+    if (outletId) {
+      setForm(f => (f.outlet_id ? f : { ...f, outlet_id: outletId }));
     }
-  }, [outletId]); // eslint-disable-line
+  }, [outletId]);
 
   // Smart Procurement state
   const [vendorCatalog, setVendorCatalog] = useState({}); // {item_id: vendor_item_doc}
@@ -130,7 +130,8 @@ export default function POForm() {
         // Sync outlet picker with PR's outlet
         if (matched[0]?.outlet_id) setOutletId(matched[0].outlet_id);
       }).catch(() => {});
-  }, [fromPRIds.length]); // eslint-disable-line
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- prefill dari PR sekali (jumlah PR dari URL)
+  }, [fromPRIds.length]);
 
   // Prefill dari PR Consolidation: ?prefill=<base64 JSON {lines, pr_ids, note}>
   // (sebelumnya param ini dikirim tapi tidak pernah dibaca → form PO kosong)
@@ -153,14 +154,15 @@ export default function POForm() {
       })),
     }));
     toast.success(`Form PO diisi dari konsolidasi (${data.lines.length} item)`);
-  }, []); // eslint-disable-line
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- prefill dari URL sekali saat mount
+  }, []);
 
   // Deep-link dari Vendor Recommendation: ?vendor_id=<id> memilih vendor otomatis
   useEffect(() => {
-    if (!qVendorId || form.vendor_id) return;
+    if (!qVendorId) return;
     const v = vendors.find(x => x.id === qVendorId);
-    if (v) setForm(f => ({ ...f, vendor_id: v.id, vendor_name: v.name }));
-  }, [qVendorId, vendors]); // eslint-disable-line
+    if (v) setForm(f => (f.vendor_id ? f : { ...f, vendor_id: v.id, vendor_name: v.name }));
+  }, [qVendorId, vendors]);
 
   // Fetch vendor catalog when vendor changes
   useEffect(() => {

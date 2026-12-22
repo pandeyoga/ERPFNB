@@ -1,5 +1,5 @@
 /** Phase 11D — Period Comparison matrix page (Phase 4C enhanced with chart). */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useCallback } from "react";
 import { GitCompareArrows, RefreshCw, BarChart3 } from "lucide-react";
 import {
   ResponsiveContainer,
@@ -51,8 +51,11 @@ export default function PeriodCompare({ embedded = false }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  async function load() {
-    if (!selectedMetrics.length || !selectedPeriods.length) {
+  // Kunci isi array (bukan identitas) — elemen berupa kode tak kosong, jadi `!key` ⟺ array kosong.
+  const metricsKey = selectedMetrics.join(",");
+  const periodsKey = selectedPeriods.join(",");
+  const load = useCallback(async () => {
+    if (!metricsKey || !periodsKey) {
       toast.error("Pilih minimal 1 metric dan 1 periode");
       return;
     }
@@ -60,19 +63,19 @@ export default function PeriodCompare({ embedded = false }) {
     try {
       const r = await api.get("/executive/period-compare", {
         params: {
-          metrics: selectedMetrics.join(","),
-          period_kinds: selectedPeriods.join(","),
+          metrics: metricsKey,
+          period_kinds: periodsKey,
         },
       });
       setData(unwrap(r));
     } catch (e) {
       toast.error("Gagal memuat perbandingan periode");
     } finally { setLoading(false); }
-  }
+  }, [metricsKey, periodsKey]);
 
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, [selectedMetrics.join(","), selectedPeriods.join(",")]);
+  useEffect(() => { load(); }, [load]);
 
-  const periods = data?.periods || [];
+  const periods = useMemo(() => data?.periods || [], [data]);
 
   // Transform data for chart (Phase 4C)
   const chartData = useMemo(() => {

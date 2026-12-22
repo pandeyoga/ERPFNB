@@ -1,5 +1,5 @@
 /** Outlet Usage Log — ingredient consumption & waste from inventory movements. */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useCallback } from "react";
 import { ClipboardList, RefreshCw, Search, TrendingDown, Trash2, Wallet } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { Input } from "@/components/ui/input";
@@ -44,7 +44,7 @@ export default function UsageLog() {
     () => Object.fromEntries(scopedOutlets.map((o) => [o.id, o])), [scopedOutlets]);
   const aggregateMode = !outletId;
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       // Only outflow/consumption movements (this is a USAGE log, not receipts) — difilter &
@@ -61,9 +61,9 @@ export default function UsageLog() {
     } finally {
       setLoading(false);
     }
-  }
+  }, [outletId, typeFilter, search, page]);
 
-  useEffect(() => { load(); }, [outletId, typeFilter, search, page]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { load(); }, [load]);
   useEffect(() => { setPage(1); }, [outletId, typeFilter, search]);
 
   const summary = meta.summary || {};

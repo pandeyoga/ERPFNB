@@ -1,7 +1,7 @@
 /** Phase 11C++ — System Settings UI for runtime config (Telegram token, Resend key, etc).
  * Used as embedded card in Owner DigestSettings + standalone page.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import {
   Settings, Eye, EyeOff, Save, RefreshCw, Trash2, CheckCircle2, XCircle,
   Globe, Database, FileWarning, ExternalLink,
@@ -31,7 +31,7 @@ export default function SystemSettingsCard({ filterCategory = null, title = "Sys
   const [editing, setEditing] = useState({});  // { [key]: { value, show } }
   const [testResults, setTestResults] = useState({});
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const r = await api.get("/system-settings/list");
@@ -40,8 +40,8 @@ export default function SystemSettingsCard({ filterCategory = null, title = "Sys
     } catch (e) {
       toast.error("Gagal load system settings");
     } finally { setLoading(false); }
-  }
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, [filterCategory]);
+  }, [filterCategory]);
+  useEffect(() => { load(); }, [load]);
 
   function startEdit(key) {
     setEditing((s) => ({ ...s, [key]: { value: "", show: false } }));

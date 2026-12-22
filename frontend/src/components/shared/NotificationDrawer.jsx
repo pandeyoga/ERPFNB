@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { X, Bell, AlertTriangle, Info, CheckCircle, Mail } from "lucide-react";
@@ -35,7 +35,7 @@ export default function NotificationDrawer({ open, onClose }) {
     return () => { window.removeEventListener("keydown", onKey); clearTimeout(t); };
   }, [open, onClose]);
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const res = await api.get("/notifications", {
@@ -45,11 +45,11 @@ export default function NotificationDrawer({ open, onClose }) {
     } finally {
       setLoading(false);
     }
-  }
+  }, [filter]);
 
   useEffect(() => {
     if (open) load();
-  }, [open, filter]);
+  }, [open, load]);
 
   async function markAllRead() {
     await api.post("/notifications/mark-all-read");

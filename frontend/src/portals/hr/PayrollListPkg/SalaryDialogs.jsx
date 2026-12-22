@@ -60,6 +60,7 @@ function SalaryMasterDialog({ smData, outlets, onClose, onSaved }) {
           notes: "",
         });
       });
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- form diinisialisasi hanya saat karyawan berganti; field smData = nilai awal
   }, [smData.employee_id]);
 
   const totalAllowances = (form?.components || []).reduce((s, c) => s + parseFloat(c.amount || 0), 0);

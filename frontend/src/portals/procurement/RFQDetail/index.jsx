@@ -31,7 +31,7 @@ export function RFQForm() {
   const navigate = useNavigate();
   const [vendors, setVendors] = useState([]);
   const [vendorQuery, setVendorQuery] = useState("");
-  const [items, setItems] = useState([]);
+  const [, setItems] = useState([]); // master item belum dipakai form RFQ
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({
     title: "",

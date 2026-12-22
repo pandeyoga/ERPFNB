@@ -1,5 +1,5 @@
 /** PR Detail — view + multi-tier approve/reject + ApprovalChain + ApprovalProgress. */
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, CheckCircle2, XCircle, ArrowRight, ShoppingCart, FileText } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
@@ -36,7 +36,7 @@ export default function PRDetail() {
   const [reason, setReason] = useState("");
   const [acting, setActing] = useState(false);
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const [prRes, o, st] = await Promise.all([
@@ -48,8 +48,8 @@ export default function PRDetail() {
       setPr(unwrap(prRes) || null);
       setState(st ? unwrap(st) : null);
     } finally { setLoading(false); }
-  }
-  useEffect(() => { load(); }, [id]); // eslint-disable-line
+  }, [id]);
+  useEffect(() => { load(); }, [load]);
 
   async function approve() {
     if (!(await confirmDialog("Setujui PR ini?"))) return;

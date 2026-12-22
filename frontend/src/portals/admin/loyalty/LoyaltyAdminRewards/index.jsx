@@ -177,14 +177,14 @@ export default function LoyaltyAdminRewards({ embedded = false }) {
 
   useEffect(() => {
     load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- search dimuat lewat efek debounce di bawah
   }, [category, showInactive]);
 
   // Debounced search
   useEffect(() => {
     const t = setTimeout(() => load(), 400);
     return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- debounce hanya saat search berubah
   }, [search]);
 
   function openCreate() {

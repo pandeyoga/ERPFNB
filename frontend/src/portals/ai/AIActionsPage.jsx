@@ -39,7 +39,7 @@ export default function AIActionsPage({ embedded = false, onCount }) {
     } finally {
       setLoading(false);
     }
-  }, [status]);
+  }, [status, onCount]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
     if (!embedded) return undefined;

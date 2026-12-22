@@ -67,6 +67,7 @@ export default function KpiSnapshotStrip() {
     } finally { setRefreshing(false); }
   }
 
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- polling dipasang sekali saat mount; load dibuat ulang tiap render (can)
   useEffect(() => { load(); const t = setInterval(load, 60_000); return () => clearInterval(t); }, []);
 
   if (!data) return <div className="h-14 skeleton rounded-xl mb-3" />;

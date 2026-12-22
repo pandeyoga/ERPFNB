@@ -175,7 +175,8 @@ export default function AIChatPage() {
     const wasCollapsed = sidebarCollapsed;
     if (!wasCollapsed) setSidebarCollapsed(true);
     return () => { if (!wasCollapsed) setSidebarCollapsed(false); };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- ciutkan sidebar sekali saat masuk, pulihkan saat keluar
+  }, []);
 
   const loadSessions = useCallback(async () => {
     try { setSessions(unwrap(await api.get("/ai/agent/sessions", { scope: false })) || []); } catch { /* daftar opsional */ }
@@ -183,7 +184,8 @@ export default function AIChatPage() {
   useEffect(() => { loadSessions(); }, [loadSessions, chat.sessionId, chat.busy]);
   useEffect(() => {
     if (chat.sessionId && chat.sessionId !== params.get("session")) setParams({ session: chat.sessionId }, { replace: true });
-  }, [chat.sessionId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- sinkron URL hanya saat sesi berganti
+  }, [chat.sessionId]);
   useEffect(() => {
     try { localStorage.setItem(HISTORY_KEY, historyOpen ? "1" : "0"); } catch { /* abaikan */ }
   }, [historyOpen]);

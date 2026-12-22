@@ -32,7 +32,8 @@ export default function BalanceSheet() {
       toast.error("Gagal memuat Balance Sheet");
     } finally { setLoading(false); }
   }
-  useEffect(() => { load(); }, [asOf, outletId]); // eslint-disable-line
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- scopeParams objek baru tiap render; outletId = pemicu
+  useEffect(() => { load(); }, [asOf, outletId]);
 
   function exportCsv() {
     if (!data) return;

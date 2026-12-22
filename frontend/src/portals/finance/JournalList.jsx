@@ -58,7 +58,7 @@ function sourceLabel(v) {
 export default function JournalList() {
   const [period, setPeriod] = useState(() => todayJakartaISO().slice(0, 7));
   const [sourceType, setSourceType] = useState("");
-  const { outletId, setOutletId, scopedOutlets, allOutlets, params: scopeParams, isFullAccess, allLabel } = useOutletScope();
+  const { outletId, setOutletId, scopedOutlets, params: scopeParams, isFullAccess, allLabel } = useOutletScope();
   const { scope } = useScope();
   const { can } = useAuth();
   const qc = useQueryClient();
@@ -81,7 +81,8 @@ export default function JournalList() {
     Object.assign(f, pusat ? { unallocated: true } : scopeParams);
     if (search) f.search = search;
     return f;
-  }, [period, sourceType, outletId, pusat, search]); // eslint-disable-line react-hooks/exhaustive-deps
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- scopeParams objek baru tiap render; outletId = pemicu
+  }, [period, sourceType, outletId, pusat, search]);
 
   const { data, isLoading: loading } = usePaginatedList("/finance/journals", filters, page, 20);
   const items = data?.data || [];
@@ -249,7 +250,7 @@ function JournalRequestsCard({ onPosted }) {
   const canPost = can("finance.journal_entry.post");
   const load = () => api.get("/finance/journals/requests", { scope: false })
     .then(r => setRows(unwrap(r) || [])).catch(() => setRows([]));
-  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { load(); }, []);
 
   const errText = (e) => e?.response?.data?.errors?.[0]?.message || "Gagal memproses pengajuan";
   const post = async (r) => {

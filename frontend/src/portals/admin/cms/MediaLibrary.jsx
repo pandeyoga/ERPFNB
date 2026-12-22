@@ -5,19 +5,15 @@
 import PageHeader from "@/components/shared/PageHeader";
 import { useState, useEffect, useCallback, useRef } from "react";
 import {
-  Upload, Search, Trash2, Copy, CheckCircle2, Loader2,
+  Upload, Search, Trash2, Copy, Loader2,
   Image as ImageIcon, RefreshCw, Grid2x2, List, Info,
 } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import {
-  Tooltip, TooltipContent, TooltipProvider, TooltipTrigger,
-} from "@/components/ui/tooltip";
 import { toast } from "sonner";
 import EmptyState from "@/components/shared/EmptyState";
 import api from "@/lib/api";
@@ -115,7 +111,6 @@ export default function MediaLibrary() {
   const [uploading, setUploading] = useState(false);
   const [deleteId, setDeleteId] = useState(null);
   const [viewMode, setViewMode] = useState("grid");
-  const [copiedUrl, setCopiedUrl] = useState(null);
 
   const PAGE_SIZE = 20;
 
@@ -135,8 +130,9 @@ export default function MediaLibrary() {
     }
   }, []);
 
-  useEffect(() => { load(1, search); setPage(1); }, [search]); // eslint-disable-line
-  useEffect(() => { load(page, search); }, [page]); // eslint-disable-line
+  useEffect(() => { load(1, search); setPage(1); }, [search, load]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- pemicu = page; search lewat efek di atas
+  useEffect(() => { load(page, search); }, [page]);
 
   const handleUpload = async (e) => {
     const files = Array.from(e.target.files || []);
@@ -175,9 +171,7 @@ export default function MediaLibrary() {
   const handleCopy = (url) => {
     const fullUrl = url?.startsWith("/") ? `${BACKEND_URL}${url}` : url;
     navigator.clipboard?.writeText(fullUrl).then(() => {
-      setCopiedUrl(url);
       toast.success("URL disalin ke clipboard");
-      setTimeout(() => setCopiedUrl(null), 2000);
     });
   };
 

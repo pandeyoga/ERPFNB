@@ -10,32 +10,26 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import {
-  GitBranch, Plus, Trash2, Save, Eye, ArrowDown, AlertCircle,
-  User, Users as UsersIcon, Shield, Layers, Settings, RefreshCw,
-  CheckCircle2, ChevronRight, Search, X, FileText, ClipboardList,
+  GitBranch, Plus, Save, Eye,
+  Settings,
 } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardContent, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import {
   Select, SelectTrigger, SelectValue, SelectContent, SelectItem,
 } from "@/components/ui/select";
-import {
-  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription,
-} from "@/components/ui/dialog";
 import { toast } from "sonner";
 import api from "@/lib/api";
-import { fmtRp } from "@/lib/format";
 import PageHeader from "@/components/shared/PageHeader";
 import { FormActionBar, useDirtyState, confirmDiscard } from "@/components/shared/UnsavedChanges";
 
-import { MODE_META, emptyStep, emptyTier } from "./constants";
+import { emptyStep, emptyTier } from "./constants";
 import TierEditor from "./TierEditor";
-import StepEditor, { PreviewResult, DiagramView } from "./StepEditor";
+import { PreviewResult, DiagramView } from "./StepEditor";
 
 export default function ApprovalMatrixBuilder() {
   const [entityTypes, setEntityTypes] = useState([]);

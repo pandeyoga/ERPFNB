@@ -8,7 +8,7 @@
  * Period toggle: Mingguan / Bulanan.
  * Save propagates to outlet_budgets via /api/outlet-budget/budgets/bulk.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   ChevronLeft, ChevronRight, Save, Wallet,
@@ -66,7 +66,7 @@ export default function OutletBudgetAllocation() {
     })();
   }, []);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const res = await fetchBudgets({ periodType, periodKey });
@@ -83,13 +83,12 @@ export default function OutletBudgetAllocation() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [periodType, periodKey]);
 
   useEffect(() => {
     if (outlets.length) load();
     else if (scopeLoaded) setLoading(false);          // belum ada toko → empty state, bukan kerangka loading terus
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [periodType, periodKey, outlets.length, scopeLoaded]);
+  }, [outlets.length, scopeLoaded, load]);
 
   const setRowMode = (outletId, mode) => {
     setBudgets((prev) => ({

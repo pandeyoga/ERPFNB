@@ -1,7 +1,7 @@
 /** EffectiveDatingTimelinePage — visualises versions per rule_type for the
  * selected scope. CSS-grid based timeline (month-aware), highlights overlaps.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useCallback } from "react";
 import { CalendarDays, AlertTriangle, History as HistoryIcon } from "lucide-react";
 
 import api, { unwrap, unwrapError } from "@/lib/api";
@@ -62,7 +62,7 @@ export default function EffectiveDatingTimelinePage() {
 
   const axis = useMemo(() => monthRange(), []);
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true); setError("");
     try {
       const r = await api.get("/admin/business-rules/timeline", {
@@ -77,10 +77,9 @@ export default function EffectiveDatingTimelinePage() {
     } finally {
       setLoading(false);
     }
-  }
+  }, [scope_type, scope_id, filter]);
 
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { load(); }, [scope_type, scope_id, filter]);
+  useEffect(() => { load(); }, [load]);
 
   const grouped = useMemo(() => {
     const out = {};

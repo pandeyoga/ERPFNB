@@ -135,7 +135,8 @@ export function useVoiceMode({ chat, cfg, onSubmit }) {
     }
     if (stop) a.stop = true;
     if (a.queue.length) pump(a);
-  }, [draft]); // eslint-disable-line react-hooks/exhaustive-deps
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- bereaksi pada draf streaming saja; pump membaca ref
+  }, [draft]);
 
   // Jawaban final: sisa yang belum dibacakan + kalimat usulan aksi di akhir
   const speakAnswer = (d) => {
@@ -212,7 +213,8 @@ export function useVoiceMode({ chat, cfg, onSubmit }) {
       || (phaseRef.current === "speaking" && answer.current && !answer.current.final && answer.current.tok === token.current)) {
       onAnswer(); // juga saat masih membacakan kalimat awal (streaming) — sisanya menyusul di antrean
     }
-  }, [busy]); // eslint-disable-line react-hooks/exhaustive-deps
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- bereaksi pada transisi busy saja; handler membaca ref
+  }, [busy]);
 
   // Pindah / tutup percakapan → keluar mode suara (null → id baru = sesi dibuat oleh pesan pertama, tetap jalan)
   const sid = chat?.sessionId || null;

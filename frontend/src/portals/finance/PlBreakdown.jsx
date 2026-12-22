@@ -45,7 +45,8 @@ export default function PlBreakdown({ period, by, params }) {
       .catch(() => { if (!off) { setData(null); toast.error("Gagal memuat P&L per kolom"); } })
       .finally(() => !off && setLoading(false));
     return () => { off = true; };
-  }, [period, by, JSON.stringify(params)]); // eslint-disable-line react-hooks/exhaustive-deps
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- kunci isi objek params (induk membuat objek baru tiap render)
+  }, [period, by, JSON.stringify(params)]);
 
   if (loading) return <LoadingState rows={6} />;
   if (!data) return null;

@@ -1,12 +1,11 @@
 /**
  * Outlet Portal — Create / Edit Reservation (Staff-managed)
  */
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
-  Calendar, Clock, Users, Phone, Mail, User, MapPin,
-  Heart, Cake, Leaf, MessageSquare, ChevronLeft, Loader2,
-  CheckCircle2, AlertCircle, Save, ArrowLeft, Minus, Plus, CalendarCheck
+  Loader2,
+  AlertCircle, Save, ArrowLeft, Minus, Plus, CalendarCheck
 } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -18,7 +17,6 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import PageHeader from "@/components/shared/PageHeader";
 import api from "@/lib/api";
 import { toast } from "sonner";
-import { useAuth } from "@/lib/auth";
 import { useOutletScopeCtx } from "./OutletScopeContext";
 import { DEPOSIT_CONFIG } from "./ReservationListPkg/constants";
 
@@ -68,7 +66,6 @@ export default function ReservationForm() {
   const navigate = useNavigate();
   const { id } = useParams();
   const isEdit = Boolean(id);
-  const { user } = useAuth();
   const { outletId: scopeOutletId, scopedOutlets } = useOutletScopeCtx();
   const [form, setForm] = useState({ ...EMPTY });
   const [outlets, setOutlets] = useState([]); // outlets list for the selector
@@ -88,7 +85,7 @@ export default function ReservationForm() {
         });
       }
     }
-  }, [scopedOutlets, scopeOutletId, isEdit]); // eslint-disable-line
+  }, [scopedOutlets, scopeOutletId, isEdit]);
 
   useEffect(() => {
     if (!isEdit) return;

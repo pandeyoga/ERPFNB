@@ -1,5 +1,5 @@
 /** Comparatives — MoM/YoY metric comparison with rolling 12m sparkline. */
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { TrendingUp, TrendingDown, Minus, CalendarDays, History } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { Input } from "@/components/ui/input";
@@ -40,7 +40,7 @@ export default function Comparatives() {
     ]).catch(() => {});
   }, []);
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const params = { metric, period, compare_to: compareTo };
@@ -50,8 +50,8 @@ export default function Comparatives() {
     } catch (e) {
       toast.error("Gagal memuat perbandingan periode: " + (e.response?.data?.errors?.[0]?.message || e.message));
     } finally { setLoading(false); }
-  }
-  useEffect(() => { if (catalog) load(); }, [metric, period, compareTo, outletId, catalog]); // eslint-disable-line
+  }, [metric, period, compareTo, outletId]);
+  useEffect(() => { if (catalog) load(); }, [catalog, load]);
 
   if (!catalog) return (
     <div className="space-y-4" data-testid="comparatives-page">

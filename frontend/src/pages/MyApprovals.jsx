@@ -105,7 +105,7 @@ export default function MyApprovals() {
       toast.error("Gagal memuat queue");
     } finally { setLoading(false); }
   }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- muat ulang per tab; user hanya dibaca untuk izin badge
   useEffect(() => { load(); }, [tab]);
 
   const totalCount = useMemo(

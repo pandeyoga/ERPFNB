@@ -1,7 +1,7 @@
 /**
  * Executive Portal — Reservation Summary
  */
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import {
   CalendarCheck, Users, Clock,
   RefreshCw, UserCheck,
@@ -39,7 +39,7 @@ export default function ReservationSummary() {
   });
   const [dateTo, setDateTo] = useState(todayJakartaISO());
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const res = await api.get("/reservations/reports/executive", {
@@ -54,9 +54,9 @@ export default function ReservationSummary() {
     } finally {
       setLoading(false);
     }
-  }
+  }, [dateFrom, dateTo]);
 
-  useEffect(() => { load(); }, [dateFrom, dateTo]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { load(); }, [load]);
 
   const statuses = Object.keys(STATUS_LABELS);
 

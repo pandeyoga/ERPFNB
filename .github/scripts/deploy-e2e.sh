@@ -50,6 +50,15 @@ PW="$(cred Password)"; [ -n "$PW" ]
 curl -fsS http://localhost/ | grep -q '<div id="root">'
 [ "$(curl -fsS http://localhost/api/auth/login-options | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["demo_accounts"])')" = False ]  # login tanpa panel akun demo
 if curl -fsS http://localhost/ | grep -qi 'emergent\|posthog'; then echo "index.html memuat skrip pihak ketiga"; exit 1; fi
+# Aset /static: chunk yang ada → 200 + cache immutable; chunk yang tidak ada → 404 (bukan index.html ber-cache immutable)
+chunk="$(curl -fsS http://localhost/ | grep -o '/static/js/main\.[0-9a-f]*\.js' | head -1)"; [ -n "$chunk" ]
+[ "$(curl -s -o /dev/null -w '%{http_code}' "http://localhost$chunk")" = 200 ]
+curl -fsS -D - -o /dev/null "http://localhost$chunk" | tr -d '\r' | grep -qi '^cache-control: public, max-age=31536000, immutable$' \
+  || { echo "chunk /static tanpa cache immutable"; exit 1; }
+[ "$(curl -s -o /dev/null -w '%{http_code}' http://localhost/static/js/tidak-ada.0000.chunk.js)" = 404 ] \
+  || { echo "chunk /static yang tidak ada tidak dijawab 404"; exit 1; }
+[ "$(curl -fsS -D - -o /dev/null http://localhost/finance | tr -d '\r' | tr 'A-Z' 'a-z' | grep '^cache-control:')" = "cache-control: no-cache" ] \
+  || { echo "route SPA tidak no-cache"; exit 1; }
 # Header keamanan halaman SPA dari Caddy (setara _CSP backend) — http (SITE_ADDRESS :80) → tanpa HSTS
 hdr="$(curl -fsS -D - -o /dev/null http://localhost/ | tr -d '\r')"
 echo "$hdr" | grep -qi "^content-security-policy: default-src 'self';.*media-src 'self' blob:;.*connect-src 'self' wss:;.*frame-ancestors 'none'" \

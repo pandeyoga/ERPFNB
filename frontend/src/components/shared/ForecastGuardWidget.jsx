@@ -1,7 +1,7 @@
 /** Forecast Guard Activity Widget — governance dashboard tile.
  *  Shows count of mild/severe guards triggered in last N days, by outlet, with click-through.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { ShieldAlert, ShieldCheck, ChevronRight, AlertTriangle } from "lucide-react";
 import { Link } from "react-router-dom";
 import api, { unwrap } from "@/lib/api";
@@ -22,7 +22,7 @@ export default function ForecastGuardWidget() {
   const [loading, setLoading] = useState(true);
   const [showAll, setShowAll] = useState(false);
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const res = await api.get("/forecasting/guard/activity", { params: { days } });
@@ -30,8 +30,8 @@ export default function ForecastGuardWidget() {
     } catch {
       setData(null);
     } finally { setLoading(false); }
-  }
-  useEffect(() => { load(); }, [days]); // eslint-disable-line
+  }, [days]);
+  useEffect(() => { load(); }, [load]);
 
   const total = data?.total ?? 0;
   const allClean = total === 0 && !loading;

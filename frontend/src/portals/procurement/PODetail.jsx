@@ -1,6 +1,6 @@
 /** PO Detail — view + multi-tier approve + send/cancel + create GR shortcut.
  *  Phase 9B: Added Download PDF + Email PO buttons. */
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   ArrowLeft, Send, Ban, Truck, FileCheck, CheckCircle2, XCircle, ClipboardCheck,
@@ -52,7 +52,7 @@ export default function PODetail() {
   const { checks: priceChecks, alertPct } = usePriceCheck({ lines: po?.lines || [], outletId: po?.outlet_id, vendorId: po?.vendor_id, on: po?.order_date });
   const priceSummary = priceCheckSummary(priceChecks, alertPct);
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const [poRes, v, o, st] = await Promise.all([
@@ -66,8 +66,8 @@ export default function PODetail() {
       setPo(unwrap(poRes) || null);
       setState(st ? unwrap(st) : null);
     } finally { setLoading(false); }
-  }
-  useEffect(() => { load(); }, [id]); // eslint-disable-line
+  }, [id]);
+  useEffect(() => { load(); }, [load]);
 
   async function send() {
     if (!(await confirmDialog("Kirim PO ke vendor?"))) return;

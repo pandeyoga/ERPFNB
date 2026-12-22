@@ -67,7 +67,8 @@ export default function Forecasting({ embedded = false }) {
       toast.error("Gagal memuat forecast: " + (e.response?.data?.errors?.[0]?.message || e.message));
     } finally { setLoading(false); }
   }
-  useEffect(() => { load(); }, [target, outletId, months, method, historyDays]); // eslint-disable-line
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- scopeParams objek baru tiap render; outletId = pemicu
+  useEffect(() => { load(); }, [target, outletId, months, method, historyDays]);
 
   const header = (
     <PageHeader

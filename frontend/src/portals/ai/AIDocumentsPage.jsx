@@ -4,7 +4,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { FolderOpen, Download, Trash2, Inbox, Bot } from "lucide-react";
 import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import PageHeader from "@/components/shared/PageHeader";
 import DataTable from "@/components/shared/DataTable";

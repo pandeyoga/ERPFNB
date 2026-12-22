@@ -1,7 +1,7 @@
 /** Phase 7D — Anomaly Feed (Finance).
  * Lists anomaly_events with filter + triage actions + detail drawer.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useCallback } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useDebounce } from "@/hooks/useDebounce"; // Phase 5C.5
 import {
@@ -108,7 +108,7 @@ export default function AnomalyFeed({ embedded = false }) {
   // Phase 5C.5: Debounced search query
   const debouncedQuery = useDebounce(fQuery, 300);
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const params = {
@@ -137,7 +137,7 @@ export default function AnomalyFeed({ embedded = false }) {
     } finally {
       setLoading(false);
     }
-  }
+  }, [fType, fSeverity, fStatus, fOutlet, fPeriod, page, perPage]);
 
   useEffect(() => {
     api.get("/anomalies/types").then((r) => setTypes(unwrap(r) || [])).catch(() => {});
@@ -150,7 +150,7 @@ export default function AnomalyFeed({ embedded = false }) {
 
   useEffect(() => {
     load();
-  }, [fType, fSeverity, fStatus, fOutlet, fPeriod, page]); // eslint-disable-line
+  }, [load]);
 
   // Open detail when ?id= provided
   useEffect(() => {
@@ -776,6 +776,7 @@ function AnomalyDetail({ event, onClose, onTriage, users = [] }) {
   useEffect(() => {
     setNote("");
     setAssignedTo(event?.assigned_to || "");
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- form direset hanya saat event berganti (id), bukan saat field event diperbarui
   }, [event?.id]);
 
   if (!event) return null;

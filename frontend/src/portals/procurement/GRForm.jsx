@@ -49,10 +49,10 @@ export default function GRForm() {
 
   // Sync outletId → form.outlet_id (auto-select on load)
   useEffect(() => {
-    if (outletId && !form.outlet_id) {
-      setForm(f => ({ ...f, outlet_id: outletId }));
+    if (outletId) {
+      setForm(f => (f.outlet_id ? f : { ...f, outlet_id: outletId }));
     }
-  }, [outletId, setOutletId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [outletId, setOutletId]);
 
   // Guard: warn if pre-filled outlet (from PO) is not in user's scope
   useOutletScopeGuard({
@@ -114,7 +114,7 @@ export default function GRForm() {
       })
       .catch(() => {})
       .finally(() => setLoadingPO(false));
-  }, [fromPO]);
+  }, [fromPO, setOutletId]);
 
   // L-48 / ADR-0013: item dengan pelacakan batch/kedaluwarsa (master item) wajib No. Batch / Tanggal Kedaluwarsa.
   const [trackFlags, setTrackFlags] = useState({});
@@ -133,7 +133,8 @@ export default function GRForm() {
         });
       });
     return () => { alive = false; };
-  }, [lineItemIds]); // eslint-disable-line react-hooks/exhaustive-deps
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- hanya saat daftar item berubah; trackFlags = cache
+  }, [lineItemIds]);
   const anyTracked = form.lines.some(l => trackFlags[l.item_id]?.batch || trackFlags[l.item_id]?.expiry);
 
   function setLine(i, key, val) {

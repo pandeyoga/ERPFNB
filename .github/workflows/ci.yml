@@ -117,6 +117,10 @@ jobs:
           REACT_APP_BACKEND_URL: ""
           NODE_OPTIONS: --max-old-space-size=4096
         run: yarn build
+      # Ambang gzip main.js & JS awal (ambang + cara menaikkannya = keputusan sadar: kepala skrip). Ambang per rute
+      # (/login, /erp) diperiksa E2E e2e/bundle.spec.mjs dengan angka dari skrip yang sama.
+      - name: Ukuran bundle (ambang gzip)
+        run: yarn bundle:size
       - name: Simpan build untuk E2E
         uses: actions/upload-artifact@v4
         with:

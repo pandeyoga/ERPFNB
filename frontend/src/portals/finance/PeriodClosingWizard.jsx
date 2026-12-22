@@ -1,5 +1,5 @@
 /** PeriodClosingWizard — 8-step closing checklist with run-checks, close/lock action. */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useCallback } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   ArrowLeft, CheckCircle2, AlertTriangle, XCircle, Info, RefreshCw,
@@ -33,9 +33,8 @@ export default function PeriodClosingWizard() {
   const [acting, setActing] = useState(false);
   const [taxSettlement, setTaxSettlement] = useState(null);
   const [taxPreview, setTaxPreview] = useState(null);
-  const [loadingTax, setLoadingTax] = useState(false);
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const res = await api.get(`/finance/periods/${period}/closing-checks`);
@@ -43,32 +42,31 @@ export default function PeriodClosingWizard() {
     } catch {
       toast.error("Gagal memuat checklist closing");
     } finally { setLoading(false); }
-  }
+  }, [period]);
   
   async function loadTaxSettlement() {
     if (data?.current_status === "open") {
       // Load preview (what WILL be settled)
-      setLoadingTax(true);
       try {
         const res = await api.get(`/finance/periods/${period}/tax-settlement/preview`);
         setTaxPreview(unwrap(res));
       } catch {
         // Silent fail
-      } finally { setLoadingTax(false); }
+      }
       return;
     }
     // Already closed/locked — load actual settlement JE
-    setLoadingTax(true);
     try {
       const res = await api.get(`/finance/periods/${period}/tax-settlement`);
       setTaxSettlement(unwrap(res));
     } catch {
       // Silent fail - tax settlement may not exist
-    } finally { setLoadingTax(false); }
+    }
   }
   
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, [period]);
-  useEffect(() => { if (data) loadTaxSettlement(); /* eslint-disable-next-line */ }, [data?.current_status]);
+  useEffect(() => { load(); }, [load]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- muat pajak saat status periode berubah, bukan tiap muat ulang checklist
+  useEffect(() => { if (data) loadTaxSettlement(); }, [data?.current_status]);
 
   async function doAction(kind) {
     const isLock = kind === "lock";
@@ -94,7 +92,7 @@ export default function PeriodClosingWizard() {
     } finally { setActing(false); }
   }
 
-  const checks = data?.checks || [];
+  const checks = useMemo(() => data?.checks || [], [data]);
   const summary = data?.summary || {};
   const cur = data?.current_status || "open";
   const isLocked = cur === "locked";

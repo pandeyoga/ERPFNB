@@ -4,7 +4,7 @@
 import PageHeader from "@/components/shared/PageHeader";
 import { useState, useEffect } from "react";
 import {
-  Plus, Edit2, Trash2, Eye, EyeOff, Image, Globe,
+  Plus, Edit2, Trash2, Eye, EyeOff, Globe,
   Loader2, History, Copy, ExternalLink,
   CheckSquare, Square, Instagram,
 } from "lucide-react";

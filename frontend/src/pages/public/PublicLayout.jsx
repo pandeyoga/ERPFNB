@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Outlet, NavLink, useLocation, Link } from "react-router-dom";
 import { motion } from "framer-motion";
-import { Menu as MenuIcon, X, ExternalLink, ArrowUpRight, Zap } from "lucide-react";
+import { Menu as MenuIcon, X, ExternalLink, Zap } from "lucide-react";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
 
 const NAV_LINKS = [

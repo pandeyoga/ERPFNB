@@ -19,6 +19,7 @@ import { useMemo, useState, useEffect, useRef } from 'react';
  * );
  */
 export function useMemoizedData(factory, deps) {
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- hook pembungkus: deps diteruskan dari pemanggil
   return useMemo(factory, deps);
 }
 
@@ -180,6 +181,7 @@ export function useAutoMemo(factories, deps) {
       result[key] = factory();
     }
     return result;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- hook pembungkus: deps diteruskan dari pemanggil
   }, deps);
 }
 

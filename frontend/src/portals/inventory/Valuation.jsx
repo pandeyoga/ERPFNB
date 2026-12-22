@@ -1,5 +1,5 @@
 /** Stock Valuation — snapshot nilai persediaan per outlet. */
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { Link } from "react-router-dom";
 import api, { unwrap } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -23,7 +23,7 @@ export default function Valuation() {
   const [val, setVal] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const params = {};
@@ -33,8 +33,8 @@ export default function Valuation() {
     } catch (e) {
       toast.error("Gagal memuat valuasi stok");
     } finally { setLoading(false); }
-  }
-  useEffect(() => { load(); }, [outletId]); // eslint-disable-line
+  }, [outletId]);
+  useEffect(() => { load(); }, [load]);
 
   // Ekspor Excel ada di Report Center (/reports/inventory-valuation) — halaman ini on-screen.
   const canExport = permitted(user, REPORT_CENTER_PERMS);

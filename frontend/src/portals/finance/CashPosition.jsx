@@ -83,7 +83,8 @@ export default function CashPosition({ embedded = false }) {
     }
   }
 
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- muat penuh sekali saat mount; perubahan days hanya memuat ulang proyeksi (efek di bawah)
+  useEffect(() => { load(); }, []);
   useEffect(() => {
     api.get("/finance/cash/position/projection", { params: { days } })
       .then((r) => setProjection(unwrap(r)))

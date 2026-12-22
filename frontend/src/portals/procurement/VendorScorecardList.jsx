@@ -1,7 +1,7 @@
 /** Procurement → Vendor Scorecard (procurement-specific list view).
  * Wraps reports/vendor-scorecard endpoint. Detail goes via /procurement/vendors/{id}/scorecard.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { Link } from "react-router-dom";
 import { Award, Star, TrendingUp, TrendingDown, ExternalLink, FileSpreadsheet } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
@@ -38,7 +38,7 @@ export default function VendorScorecardList() {
   const [period, setPeriod] = useState("ytd");
   const [loading, setLoading] = useState(true);
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       // Try reports endpoint first
@@ -59,8 +59,8 @@ export default function VendorScorecardList() {
     } catch (e) {
       toast.error("Gagal memuat scorecard");
     } finally { setLoading(false); }
-  }
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, [period]);
+  }, [period]);
+  useEffect(() => { load(); }, [load]);
 
   function scoreColor(s) {
     if (s == null) return "bg-foreground/5 text-muted-foreground";

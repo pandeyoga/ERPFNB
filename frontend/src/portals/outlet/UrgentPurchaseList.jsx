@@ -1,7 +1,7 @@
 /** Urgent Purchase — list + create dialog + finance approve.
  *  Phase 9D: AI Categorize chip on the justification/notes field.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { Plus, ShoppingBag, Trash2, CheckCircle2 } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { newIdempotencyKey, idempotencyConfig } from "@/lib/idempotency";
@@ -55,7 +55,7 @@ export default function UrgentPurchaseList() {
       .then(p => setPaymentMethods(unwrap(p) || [])).catch(() => {});
   }, []);
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const params = { page, per_page: 20 };
@@ -69,8 +69,8 @@ export default function UrgentPurchaseList() {
     } finally {
       setLoading(false);
     }
-  }
-  useEffect(() => { load(); }, [page, status, outletId]); // eslint-disable-line
+  }, [page, status, outletId]);
+  useEffect(() => { load(); }, [load]);
 
   const totalPages = Math.max(1, Math.ceil((meta.total || 0) / (meta.per_page || 20)));
 

@@ -20,7 +20,6 @@ import {
 import { motion, AnimatePresence } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import useOutletScope from "@/hooks/useOutletScope";
 import { Badge } from "@/components/ui/badge";
 import { InlineHelp } from "@/components/shared/InlineHelp";
 import PageHeader from "@/components/shared/PageHeader";
@@ -99,7 +98,6 @@ function DailyOrdersStep() {
 }
 
 export default function EndOfDayWorkflow() {
-  const { allOutlets } = useOutletScope();
   const [searchParams, setSearchParams] = useSearchParams();
   const initialStep = Math.max(0, Math.min(STEPS.length - 1, Number(searchParams.get("step") || 0)));
   const [activeIdx, setActiveIdx] = useState(initialStep);

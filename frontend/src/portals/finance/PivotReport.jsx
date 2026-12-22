@@ -1,5 +1,5 @@
 /** Pivot — 2D matrix with cell heat-map + row/col totals + CSV export. */
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { Download } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { Input } from "@/components/ui/input";
@@ -32,7 +32,7 @@ export default function PivotReport() {
     api.get("/reports/catalog").then(r => setCatalog(unwrap(r))).catch(() => {});
   }, []);
 
-  async function load() {
+  const load = useCallback(async () => {
     if (dimX === dimY) { toast.error("Dimensi baris & kolom harus berbeda"); return; }
     setLoading(true);
     try {
@@ -43,8 +43,8 @@ export default function PivotReport() {
     } catch (e) {
       toast.error("Gagal memuat pivot: " + (e.response?.data?.errors?.[0]?.message || e.message));
     } finally { setLoading(false); }
-  }
-  useEffect(() => { if (catalog) load(); }, [dimX, dimY, metric, periodFrom, periodTo, catalog]); // eslint-disable-line
+  }, [dimX, dimY, metric, periodFrom, periodTo]);
+  useEffect(() => { if (catalog) load(); }, [catalog, load]);
 
   function exportCsv() {
     if (!data) return;

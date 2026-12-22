@@ -1,31 +1,20 @@
 /** UserDialog — create/edit user modal. */
 import { useEffect, useState } from "react";
 import {
-  Plus, Edit2, Trash2, Search, KeyRound, Building2, Store, Globe2,
-  ShieldCheck, Users2, UserCog,
+  Building2, Store, Globe2,
 } from "lucide-react";
-import api, { unwrap } from "@/lib/api";
-import { fmtRelative } from "@/lib/format";
+import api from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription,
 } from "@/components/ui/dialog";
 import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
-} from "@/components/ui/select";
-import EmptyState from "@/components/shared/EmptyState";
-import LoadingState from "@/components/shared/LoadingState";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
-import { useAuth } from "@/lib/auth";
-import useOutletScope from "@/hooks/useOutletScope";
 
 /* ─── Access Level helper ──────────────────────────────────────────── */
-import { isFullAccess, resolveAccessLevel, AccessBadge } from "./helpers";
 import { Section, Field } from "./ResetPwdDialog";
 
 function UserDialog({ editing, roles, outlets, brands, onClose, onSaved }) {
@@ -142,7 +131,6 @@ function UserDialog({ editing, roles, outlets, brands, onClose, onSaved }) {
   })).filter((g) => g.outlets.length > 0);
 
   const selectedOutletCount = (form.outlet_ids || []).length;
-  const selectedBrandCount = (form.brand_ids || []).length;
 
   return (
     <Dialog open={!!editing} onOpenChange={(o) => !o && onClose()}>

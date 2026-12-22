@@ -17,21 +17,24 @@ import { useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/lib/auth";
 import { useScope } from "@/contexts/ScopeContext";
 
+const withBrandName = (list, brandName) => list.map((o) => ({ ...o, brand_name: brandName(o.brand_id) }));
+
 export default function useOutletScope(initialOutletId = "", { form = false } = {}) {
   const { user } = useAuth();
   const g = useScope();
-  const withBrand = (list) => list.map((o) => ({ ...o, brand_name: g.brandName(o.brand_id) }));
+  const { brandName } = g;
   const scopedOutlets = useMemo(
-    () => withBrand(form ? g.scopedOutlets : g.contextOutlets),
-    [form, g.scopedOutlets, g.contextOutlets, g.brandName], // eslint-disable-line react-hooks/exhaustive-deps
+    () => withBrandName(form ? g.scopedOutlets : g.contextOutlets, brandName),
+    [form, g.scopedOutlets, g.contextOutlets, brandName],
   );
-  const allOutlets = useMemo(() => withBrand(g.allOutlets), [g.allOutlets, g.brandName]); // eslint-disable-line react-hooks/exhaustive-deps
+  const allOutlets = useMemo(() => withBrandName(g.allOutlets, brandName), [g.allOutlets, brandName]);
 
   const single = g.contextOutlets.length === 1 ? g.contextOutlets[0].id : "";
   const [outletId, setOutletId] = useState(initialOutletId || single);
   useEffect(() => {
     if (!initialOutletId && !outletId && single) setOutletId(single);
-  }, [single]); // eslint-disable-line react-hooks/exhaustive-deps
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- default toko tunggal hanya saat daftar konteks berubah
+  }, [single]);
 
   const currentOutlet = outletId ? allOutlets.find((o) => o.id === outletId) || null : null;
   const userOutletIds = user?.outlet_ids || [];

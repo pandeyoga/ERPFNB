@@ -5,7 +5,7 @@
  */
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
-import { MapPin, Clock, Phone, X, Eye } from "lucide-react";
+import { X, Eye } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import DOMPurify from "dompurify";
 
@@ -25,7 +25,6 @@ export default function CMSBrandPreview({ open, onClose, form }) {
   if (!form) return null;
 
   const heroImg = resolveUrl(form.hero_image);
-  const cardImg = resolveUrl(form.card_image);
   const brandColor = form.color || "#C8A96E";
   const dishes = (form.signature_dishes || []).filter(d => d?.name?.trim());
   const tags = typeof form.tags === "string"

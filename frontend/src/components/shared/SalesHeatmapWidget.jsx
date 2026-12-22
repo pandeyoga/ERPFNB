@@ -2,7 +2,7 @@
  * Phase 4B: Sales Heatmap Widget
  * Displays day-of-week × week matrix for F&B peak pattern analysis
  */
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { Activity } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import LoadingState from "@/components/shared/LoadingState";
@@ -17,13 +17,16 @@ export default function SalesHeatmapWidget({ period, brandIds, outletIds }) {
   const [loading, setLoading] = useState(true);
   const [metric, setMetric] = useState("revenue"); // revenue | trx
 
-  async function load() {
+  // Kunci isi array (bukan identitas) — sama dengan deps lama `brandIds?.join(",")`.
+  const brandKey = brandIds?.join(",");
+  const outletKey = outletIds?.join(",");
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const params = { metric };
       if (period) params.period = period;
-      if (brandIds?.length) params.brand_ids = brandIds.join(",");
-      if (outletIds?.length) params.outlet_ids = outletIds.join(",");
+      if (brandKey) params.brand_ids = brandKey;
+      if (outletKey) params.outlet_ids = outletKey;
 
       const res = await api.get("/executive/sales-heatmap", { params });
       setData(unwrap(res));
@@ -33,12 +36,11 @@ export default function SalesHeatmapWidget({ period, brandIds, outletIds }) {
     } finally {
       setLoading(false);
     }
-  }
+  }, [metric, period, brandKey, outletKey]);
 
   useEffect(() => {
     load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [period, brandIds?.join(","), outletIds?.join(","), metric]);
+  }, [load]);
 
   // Color intensity based on value
   const getHeatColor = (value, min, max) => {

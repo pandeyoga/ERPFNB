@@ -229,7 +229,8 @@ export function useAgentChat(initialSessionId = null) {
     }
   }, [loadSession, track, stopFollow, setDraft]);
 
-  useEffect(() => { if (initialSessionId) open(initialSessionId); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- buka sesi awal sekali saat mount
+  useEffect(() => { if (initialSessionId) open(initialSessionId); }, []);
 
   // fresh: true → selalu percakapan baru (mis. tombol "Tanya AI" dari halaman lain)
   // voice: true → pesan dari Mode suara; context.voice = true (agen menjawab singkat untuk dibacakan)

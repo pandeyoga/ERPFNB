@@ -6,15 +6,12 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { useQueryClient } from "@tanstack/react-query";
 import {
   BarChart3, ArrowRight, TrendingUp, Wallet, ClipboardCheck,
   Receipt, Building2, Layers, Activity, Pause, Play, FileText,
   GitCompareArrows, X,
 } from "lucide-react";
-import html2canvas from "html2canvas";
 import { InlineHelp } from "@/components/shared/InlineHelp";
-import jsPDF from "jspdf";
 import { toast } from "sonner";
 import {
   useBrands,
@@ -55,11 +52,6 @@ const RANGES = [
   { v: 60, l: "60d" },
 ];
 
-const BRAND_PALETTE = [
-  "#5B5FE3", "#10B981", "#F59E0B", "#EF4444",
-  "#8B5CF6", "#06B6D4", "#EC4899", "#84CC16",
-];
-
 // Phase F3 — preset → which sections to render
 const PRESET_SECTIONS = {
   kpi_overview:      { ai: true,  cash: true,  filters: true, kpiRow: true,  trend: true,  brandMix: true,  apAging: true,  guard: true,  anomaly: true  },
@@ -73,7 +65,6 @@ export default function ExecutiveHome() {
   const { user, can } = useAuth();
   const navigate = useNavigate();
   const exportRef = useRef(null);
-  const queryClient = useQueryClient();
 
   const [periodMeta, setPeriodMeta] = useState({ preset: "month", period: null });
   const [brandIds, setBrandIds] = useState([]);
@@ -86,8 +77,8 @@ export default function ExecutiveHome() {
   const [activePreset, setActivePreset] = useState(DEFAULT_EXEC_PRESET);
 
   // React Query hooks - replaces manual useState + useEffect
-  const { data: brandList = [], isLoading: loadingBrands } = useBrands();
-  const { data: outletList = [], isLoading: loadingOutlets } = useOutlets();
+  const { data: brandList = [] } = useBrands();
+  const { data: outletList = [] } = useOutlets();
   const { data: presetData } = useDashboardPreset("dashboard_preset_executive");
 
   // Load saved preset from user preferences
@@ -129,7 +120,7 @@ export default function ExecutiveHome() {
     if (!liveMode) return;
     const id = setInterval(() => reloadAll(), 60_000);
     return () => clearInterval(id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- interval dipasang ulang hanya saat liveMode berubah
   }, [liveMode]);
 
   // Filter lokal di DALAM konteks TopNav (DESIGN_SYSTEM §10.7): Brand hanya saat konteks Semua brand,
@@ -150,6 +141,8 @@ export default function ExecutiveHome() {
       // `--background` is a raw HSL token ("240 20% 98%"), not a CSS colour — html2canvas threw
       // "Error parsing CSS component value" and the export silently produced nothing.
       const bg = getComputedStyle(document.body).backgroundColor || "#ffffff";
+      // html2canvas + jspdf (±170 KB gzip) baru diunduh saat ekspor, bukan saat dashboard dibuka
+      const [{ default: html2canvas }, { default: jsPDF }] = await Promise.all([import("html2canvas"), import("jspdf")]);
       const canvas = await html2canvas(node, { backgroundColor: bg, scale: 2, useCORS: true, windowWidth: node.scrollWidth });
       const imgData = canvas.toDataURL("image/png");
       const pdf = new jsPDF("p", "mm", "a4");

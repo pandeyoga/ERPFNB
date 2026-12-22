@@ -1,27 +1,7 @@
 /** Users/helpers.js — pure helpers + small display components. */
-import { useEffect, useState } from "react";
 import {
-  Plus, Edit2, Trash2, Search, KeyRound, Building2, Store, Globe2,
-  ShieldCheck, Users2, UserCog,
+  Store, Globe2,
 } from "lucide-react";
-import api, { unwrap } from "@/lib/api";
-import { fmtRelative } from "@/lib/format";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import {
-  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription,
-} from "@/components/ui/dialog";
-import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
-} from "@/components/ui/select";
-import EmptyState from "@/components/shared/EmptyState";
-import LoadingState from "@/components/shared/LoadingState";
-import { toast } from "sonner";
-import { cn } from "@/lib/utils";
-import { useAuth } from "@/lib/auth";
-import useOutletScope from "@/hooks/useOutletScope";
 
 /* ─── Access Level helper ──────────────────────────────────────────── */
 

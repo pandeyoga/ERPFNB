@@ -1,5 +1,5 @@
 /** AP Aging report by vendor with bucket breakdown. */
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { Receipt, Download, Clock, AlertTriangle, AlertCircle, CheckCircle2 } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { Input } from "@/components/ui/input";
@@ -22,7 +22,7 @@ export default function APAging({ embedded = false }) {
   const [loading, setLoading] = useState(true);
   const { downloading, exportXlsx } = useExcelExport();
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const res = await api.get("/finance/ap-aging", { params: { as_of: asOf } });
@@ -30,8 +30,8 @@ export default function APAging({ embedded = false }) {
     } catch (e) {
       toast.error("Gagal memuat AP aging");
     } finally { setLoading(false); }
-  }
-  useEffect(() => { load(); }, [asOf]);
+  }, [asOf]);
+  useEffect(() => { load(); }, [load]);
 
   function exportCsv() {
     if (!data) return;

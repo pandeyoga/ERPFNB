@@ -156,7 +156,7 @@ export default function KanbanWorkboard() {
       const path = t.path.replace("{id}", card.id);
       // Map shared API path - drop /api prefix
       const apiPath = path.startsWith("/api") ? path.slice(4) : path;
-      const resp = await api.request({
+      await api.request({
         method: t.method,
         url: apiPath,
         data: t.action === "approve" ? { note: "Approved via Kanban" } : {},

@@ -88,7 +88,8 @@ export default function ForecastGuardBanner({
       }
     }, debounceMs);
     return () => debounceRef.current && clearTimeout(debounceRef.current);
-  }, [amount, outletId, brandId, kind, period, debounceMs]); // eslint-disable-line
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- onChange dari induk (sering fungsi inline) bukan pemicu cek ulang
+  }, [amount, outletId, brandId, kind, period, debounceMs]);
 
   if (!amount || Number(amount) <= 0) return null;
   if (loading && !verdict) {

@@ -1,7 +1,7 @@
 /** Stock Balance — list aggregated per item per outlet.
  *  Phase 9C: List ↔ Matrix view toggle.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useCallback } from "react";
 import { Link } from "react-router-dom";
 import { Search, List as ListIcon, Layers, Boxes, FileSpreadsheet } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
@@ -81,7 +81,7 @@ function StockBalanceList() {
     [allOutlets],
   );
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const params = { page, per_page: 100 };
@@ -93,8 +93,8 @@ function StockBalanceList() {
     } catch (e) {
       toast.error("Gagal memuat stock balance");
     } finally { setLoading(false); }
-  }
-  useEffect(() => { load(); }, [page, outletId, search]); // eslint-disable-line
+  }, [page, outletId, search]);
+  useEffect(() => { load(); }, [load]);
   useEffect(() => { setPage(1); }, [search]);
 
   const perPage = meta.per_page || 100;

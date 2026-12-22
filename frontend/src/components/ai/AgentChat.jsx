@@ -29,7 +29,7 @@ import { canOpenPath } from "@/lib/unifiedNav";
 import { useAuth } from "@/lib/auth";
 import Markdown from "./Markdown";
 import ActionCard from "./ActionCard";
-import ChartBlock from "./ChartBlock";
+import ChartBlock from "./LazyChartBlock"; // recharts dimuat saat grafik tampil
 import { downloadAgentFile } from "./useAgentChat";
 import { sttEngine, useVoiceConfig } from "./voice/config";
 import { useSpeechInput, voiceErrorMessage } from "./voice/useSpeechInput";

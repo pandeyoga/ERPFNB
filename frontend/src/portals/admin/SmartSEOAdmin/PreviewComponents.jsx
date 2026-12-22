@@ -10,46 +10,7 @@
  * - Live Google SERP preview
  * - JSON-LD structured data overview
  */
-import { useEffect, useState, useCallback } from "react";
-import {
-  Search, Sparkles, Save, RefreshCw, Eye, Globe, Settings,
-  TrendingUp, Target, Zap, ChevronDown, ChevronUp, Check, AlertCircle,
-  Plus, Trash2, ExternalLink, BarChart3, Tag, FileText, Share2,
-} from "lucide-react";
-import api from "@/lib/api";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import { Badge } from "@/components/ui/badge";
-import { toast } from "sonner";
 import { cn } from "@/lib/utils";
-
-// ─── Page Registry ─────────────────────────────────────────────────────────────
-const PUBLIC_PAGES = [
-  { path: "/",                   page_key: "home",           page_name: "Home",           icon: Globe, context: "Halaman utama website FnB Group, menampilkan brand dan tagline utama" },
-  { path: "/brands",            page_key: "brands",         page_name: "Brands",         icon: Tag,   context: "Halaman list semua brand FnB Group: The Coffeeshop, The Restaurant, The Bistro, The Lounge, The Bakery" },
-  { path: "/brands/the-coffeeshop",     page_key: "brand-the-coffeeshop",   page_name: "The Coffeeshop",         icon: Tag,   context: "The Coffeeshop - specialty coffee & all-day dining. Konsep coffeeshop premium Bandung" },
-  { path: "/brands/the-restaurant",  page_key: "brand-the-restaurant",page_name: "The Restaurant",      icon: Tag,   context: "The Restaurant - modern Latin & Mediterranean fine dining di Bandung" },
-  { path: "/brands/the-bistro",    page_key: "brand-the-bistro",  page_name: "The Bistro",        icon: Tag,   context: "The Bistro - European bistro & wine bar di Bandung" },
-  { path: "/brands/the-lounge",page_key: "brand-lounge",   page_name: "The Lounge",    icon: Tag,   context: "The Lounge - American smokehouse & sports bar di Bandung" },
-  { path: "/brands/the-bakery",    page_key: "brand-the-bakery",  page_name: "The Bakery",        icon: Tag,   context: "The Bakery - artisan bakery & café di Bandung" },
-  { path: "/menu",              page_key: "menu",           page_name: "Menu",           icon: FileText, context: "Halaman menu semua brand FnB Group" },
-  { path: "/locations",         page_key: "locations",      page_name: "Locations",      icon: Globe, context: "Lokasi semua outlet FnB Group di Bandung" },
-  { path: "/about",             page_key: "about",          page_name: "About",          icon: FileText, context: "Tentang FnB Group - cerita, visi misi, tim" },
-  { path: "/news",              page_key: "news",           page_name: "News & Events",  icon: FileText, context: "Berita, event, dan update terbaru dari FnB Group" },
-  { path: "/careers",          page_key: "careers",        page_name: "Careers",        icon: BarChart3, context: "Lowongan kerja dan karir di FnB Group" },
-  { path: "/contact",          page_key: "contact",        page_name: "Contact",        icon: Share2, context: "Halaman kontak FnB Group" },
-  { path: "/reservation",      page_key: "reservation",    page_name: "Reservasi",      icon: BarChart3, context: "Halaman reservasi meja untuk semua brand FnB Group" },
-];
-
-const CHAR_LIMITS = {
-  title: { min: 50, max: 60 },
-  description: { min: 148, max: 160 },
-  og_title: { min: 40, max: 70 },
-  og_description: { min: 100, max: 200 },
-};
-
 
 function CharCounter({ value = "", min, max }) {
   const len = value.length;

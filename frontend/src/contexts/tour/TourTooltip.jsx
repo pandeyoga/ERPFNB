@@ -158,8 +158,10 @@ function TourContent({ content }) {
     <div className="tour-tooltip__text">
       {paragraphs.map((para, pi) => {
         const lines = para.split("\n");
+        // Baris daftar = diawali bullet/emoji. Kelas emoji lama tanpa flag `u` mencocokkan surrogate tinggi
+        // U+D83C–D83E (= emoji apa pun di U+1F000–1FBFF), jadi rentang itu dipertahankan apa adanya.
         const isList = lines.every((l) =>
-          /^\s*[•✅✓→📊📋✏️🍽️🧭💡🎂🥗🎵🕯️📅👤✨💰📞📍📱📦🔍⭐❌🎉⚠️🟢🟡🔴🔵🟣🟤⚪⚫🆕🆗🆔🆖]/.test(
+          /^\s*[\uFE0F•→✓✅✏✨❌⚠⚪⚫⭐\u{1F000}-\u{1FBFF}]/u.test(
             l.trim()
           )
         );

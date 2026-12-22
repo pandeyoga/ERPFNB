@@ -5,32 +5,26 @@
  * DP/Downpayment: amount, status, payment_method, dp_deadline, dp_reference, dp_paid_at
  */
 import { useState, useEffect, useCallback } from "react";
-import { Link, useNavigate, useLocation } from "react-router-dom";
+import { useNavigate, useLocation } from "react-router-dom";
 import {
-  Calendar, Clock, Users, Phone, Plus, Search, Filter,
-  CheckCircle2, XCircle, Eye, RefreshCw, CalendarCheck, Loader2,
-  ChevronLeft, ChevronRight, MoreVertical, MessageCircle, AlertCircle,
+  Clock, Users, Phone, Plus, Search,
+  CheckCircle2, XCircle, Eye, RefreshCw, CalendarCheck,
+  ChevronLeft, ChevronRight, MoreVertical,
   UserCheck, X, Edit2, Trash2, CalendarX, CalendarClock, ListOrdered,
-  Banknote, CreditCard, Wallet, QrCode, Clock3, CheckCheck,
-  History, ChevronDown, AlertTriangle,
+  History, AlertTriangle,
 } from "lucide-react";
-import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import DataTable from "@/components/shared/DataTable";
 import PageHeader from "@/components/shared/PageHeader";
 import CompactStatCard from "@/components/shared/CompactStatCard";
 import EmptyState from "@/components/shared/EmptyState";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import api from "@/lib/api";
 import { toast } from "sonner";
-import { useAuth } from "@/lib/auth";
 import { useOutletScopeCtx } from "../OutletScopeContext";
 
 // ─── STATUS CONFIG ──────────────────────────────────────────────
@@ -45,10 +39,9 @@ import { todayJakartaISO } from "@/lib/format";
 export default function ReservationList() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { user } = useAuth();
 
   // ── Outlet Scope ──
-  const { outletId, setOutletId, scopedOutlets, isFullAccess, currentOutlet, allowAllOption } = useOutletScopeCtx();
+  const { outletId, scopedOutlets, isFullAccess, currentOutlet } = useOutletScopeCtx();
 
   const [reservations, setReservations] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -108,7 +101,8 @@ export default function ReservationList() {
       .then(r => { if (r.data?.success) { setSelected(r.data.data); setDetailOpen(true); } })
       .catch(() => toast.error("Gagal memuat detail reservasi"))
       .finally(() => navigate(location.pathname, { replace: true, state: null }));
-  }, [location.state]); // eslint-disable-line
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- deep link hanya saat state navigasi berubah
+  }, [location.state]);
 
   // ── Status Change ──
   const handleStatusChange = async (id, status, reason) => {
@@ -167,7 +161,6 @@ export default function ReservationList() {
   const waitlistCount   = statusCounts.waitlist ?? 0;
   const confirmedCount  = statusCounts.confirmed ?? 0;
   const rescheduledCount = statusCounts.rescheduled ?? 0;
-  const todayCount      = reservations.filter(r => r.reservation_date === today).length;
 
   return (
     <div className="space-y-3 lg:space-y-4" data-testid="reservation-list-page">

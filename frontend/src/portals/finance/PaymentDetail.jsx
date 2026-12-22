@@ -1,7 +1,7 @@
 /** Payment Request detail with approval chain + actions.
  *  Phase 3: PeriodLockBanner on the Mark Paid dialog blocks submit when payment_date period is locked.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { Banknote, Check, X, CreditCard, ArrowLeft, ExternalLink } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
@@ -38,7 +38,7 @@ export default function PaymentDetail() {
   const [banks, setBanks] = useState([]);
   const [payPeriodLocked, setPayPeriodLocked] = useState(false);
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const res = await api.get(`/finance/payments/${id}`);
@@ -46,15 +46,16 @@ export default function PaymentDetail() {
     } catch (e) {
       toast.error(e.response?.data?.errors?.[0]?.message || "Gagal memuat PAY");
     } finally { setLoading(false); }
-  }
+  }, [id]);
   async function loadBanks() {
     try {
       const res = await api.get("/master/bank-accounts?page=1&per_page=50");
       setBanks(unwrap(res) || []);
     } catch {}
   }
-  useEffect(() => { load(); loadBanks(); }, [id]);
-  useEffect(() => { if (doc?.bank_account_id && !payForm.bank_account_id) setPayForm(f => ({ ...f, bank_account_id: doc.bank_account_id })); }, [doc]);
+  useEffect(() => { load(); loadBanks(); }, [load]);
+  // Isi bank dari dokumen hanya bila form belum punya (dibaca dari state terbaru; tanpa perubahan → React tidak render ulang)
+  useEffect(() => { if (doc?.bank_account_id) setPayForm(f => (f.bank_account_id ? f : { ...f, bank_account_id: doc.bank_account_id })); }, [doc]);
 
   async function doAction(action, body = {}) {
     setActing(true);

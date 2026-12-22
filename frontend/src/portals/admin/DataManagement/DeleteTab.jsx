@@ -1,14 +1,11 @@
 /** DeleteTab — dangerous delete/truncate operations (per kategori, dengan frasa konfirmasi).
  * Sebelum menghapus: Backup lengkap di tab Backup & Pulihkan (BackupTab). */
-import { useState, useEffect, useRef, useCallback } from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { useState } from "react";
 import {
-  Download, Upload, Trash2, Database, ChevronDown, ChevronUp,
-  FileJson, FileSpreadsheet, Archive, AlertTriangle, CheckCircle,
-  Eye, RefreshCw, X, Search, Package, DollarSign, ShoppingCart,
-  BoxIcon, Users, Globe, Settings, BarChart3, Shield,
+  Trash2,
+  AlertTriangle, CheckCircle,
+  Package,
 } from "lucide-react";
-import { useAuth } from "@/lib/auth";
 import api from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";

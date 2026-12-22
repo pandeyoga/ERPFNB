@@ -15,7 +15,6 @@
 import { useEffect, useState, useRef } from "react";
 import { Sparkles, Check, X, BookOpen, Loader2 } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
-import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 
 export default function AICategorizeChip({

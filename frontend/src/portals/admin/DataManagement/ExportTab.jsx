@@ -3,15 +3,12 @@
  * Bukan backup: tanggal, ObjectId & Decimal128 menjadi teks dan _id dibuang. Backup lengkap yang bisa dipulihkan
  * utuh ada di tab Backup & Pulihkan (BackupTab).
  */
-import { useState, useEffect, useRef, useCallback } from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { useState } from "react";
 import {
-  Download, Upload, Trash2, Database, ChevronDown, ChevronUp,
+  Download, Database, ChevronDown, ChevronUp,
   FileJson, FileSpreadsheet, Archive, AlertTriangle, CheckCircle,
-  Eye, RefreshCw, X, Search, Package, DollarSign, ShoppingCart,
-  BoxIcon, Users, Globe, Settings, BarChart3, Shield,
+  Eye, Package,
 } from "lucide-react";
-import { useAuth } from "@/lib/auth";
 import api, { authFetch } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import DataTable from "@/components/shared/DataTable";

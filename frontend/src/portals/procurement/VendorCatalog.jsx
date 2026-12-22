@@ -98,7 +98,8 @@ export default function VendorCatalog() {
     if (!qVendor || selectedVendor?.id === qVendor) return;
     const v = vendors.find(x => x.id === qVendor);
     if (v) { setSelectedVendor(v); setCatalogPage(1); setCatalogSearch(""); }
-  }, [qVendor, vendors]); // eslint-disable-line
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- deep link saat vendor/daftar berubah; vendor terpilih dibaca saat itu
+  }, [qVendor, vendors]);
 
   const selectVendor = (v) => {
     setSelectedVendor(v); setCatalogPage(1); setCatalogSearch("");

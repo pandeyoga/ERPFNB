@@ -3,7 +3,7 @@
  *  Komponen yang sama dirender sebagai Langkah 4 di End of Day (/outlet/end-of-day,
  *  `embedded`). Rute lama /outlet/daily-close tetap ada (deprecated) dan menampilkan
  *  banner yang mengarahkan ke End of Day. */
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import {
   ClipboardCheck, CheckCircle2, AlertTriangle, FileImage, Send,
   Lock, RefreshCw, Calendar as CalendarIcon, Receipt, Wallet,
@@ -22,7 +22,6 @@ import DataTable from "@/components/shared/DataTable";
 import PageHeader from "@/components/shared/PageHeader";
 import FileDropZone from "@/components/shared/FileDropZone";
 import { fmtDate, fmtDateTime, fmtRp, todayJakartaISO } from "@/lib/format";
-import { useAuth } from "@/lib/auth";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { useOutletScopeCtx } from "./OutletScopeContext";
@@ -35,7 +34,6 @@ const CHECKLIST_ICONS = {
 };
 
 export default function DailyClose({ embedded = false }) {
-  const { user } = useAuth();
   const { outletId, scopedOutlets: outlets, currentOutlet } = useOutletScopeCtx();
   const [date, setDate] = useState(todayJakartaISO());
   const [status, setStatus] = useState(null);
@@ -46,12 +44,13 @@ export default function DailyClose({ embedded = false }) {
   const [depositSlip, setDepositSlip] = useState(null); // attachment object
   const [notes, setNotes] = useState("");
 
-  async function loadStatus() {
+  const depositSlipId = depositSlip?.id;
+  const loadStatus = useCallback(async () => {
     if (!outletId || !date) return;
     setLoading(true);
     try {
       const params = { outlet_id: outletId, date };
-      if (depositSlip) params.deposit_slip_attachment_id = depositSlip.id;
+      if (depositSlipId) params.deposit_slip_attachment_id = depositSlipId;
       const res = await api.get("/outlet/daily-close/status", { params });
       setStatus(unwrap(res) || null);
     } catch (e) {
@@ -59,9 +58,9 @@ export default function DailyClose({ embedded = false }) {
     } finally {
       setLoading(false);
     }
-  }
+  }, [outletId, date, depositSlipId]);
 
-  async function loadHistory() {
+  const loadHistory = useCallback(async () => {
     setHistoryLoading(true);
     try {
       const params = { per_page: 30 };
@@ -73,10 +72,10 @@ export default function DailyClose({ embedded = false }) {
     } finally {
       setHistoryLoading(false);
     }
-  }
+  }, [outletId]);
 
-  useEffect(() => { loadStatus(); }, [outletId, date, depositSlip?.id]); // eslint-disable-line
-  useEffect(() => { loadHistory(); }, [outletId]); // eslint-disable-line
+  useEffect(() => { loadStatus(); }, [loadStatus]);
+  useEffect(() => { loadHistory(); }, [loadHistory]);
 
   async function handleSubmit() {
     if (!status?.can_close) {
