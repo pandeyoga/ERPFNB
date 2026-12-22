@@ -246,7 +246,6 @@
   "services/ai_finance/close.py"
  ],
  "wa_links": [
-  "services/ai/automations.py",
   "services/ai/privacy.py"
  ]
 }

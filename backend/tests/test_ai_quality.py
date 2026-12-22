@@ -137,7 +137,9 @@ def test_eval_cases_are_valid(app_catalog):
     """Kumpulan uji agen (dijalankan dengan Claude sungguhan lewat scripts/ai_eval.py) mengacu ke dataset & aksi yang ada."""
     from services.ai.agent import catalog, datasets
     from tests.ai_evals import CASES
-    assert len(CASES) >= 20 and len({c["id"] for c in CASES}) == len(CASES)
+    assert len(CASES) >= 70 and len({c["id"] for c in CASES}) == len(CASES)
+    guide = [c for c in CASES if c["agen"] == "pemandu"]
+    assert len(guide) >= 30 and len(CASES) - len(guide) >= 40          # target rencana §10: 30 cara pakai + 40 analisis
     agents = {c["agen"] for c in CASES}
     assert {"pemandu", "analis", "finance", "purchasing", "inventory", "hr", "pengetahuan", "aksi", "outlet", "impor"} <= agents
     from pathlib import Path

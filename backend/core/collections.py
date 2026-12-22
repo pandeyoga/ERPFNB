@@ -261,6 +261,11 @@ _ALL: tuple[Coll, ...] = (
     Coll("ai_automations", "ai", "ai", owners=("services/ai/",)),
     Coll("ai_automation_runs", "ai", "ai", owners=("services/ai/",), retention=Retention("started_at", **_AI_RETENTION)),
     Coll("ai_user_prefs", "ai", "ai", owners=("services/ai/",)),
+    # Riwayat versi kebijakan AI (§8 "kebijakan per peran, tersimpan berversi"): salinan lengkap tiap simpan + field
+    # yang berubah; tidak ikut retensi (jejak tata kelola), tidak bisa dihapus lewat Data Management.
+    Coll("ai_policy_versions", "ai", "ai", protected=True, owners=("services/ai/",)),
+    # Notifikasi otomasi AI yang ditunda jam tenang (services/ai/notify.py) — dikirim job ai_automations, lalu dibuang.
+    Coll("ai_notify_queue", "ai", "ai", owners=("services/ai/",), retention=Retention("created_at", 30, action="delete")),
     Coll("ai_qa_sessions", "ai", "ai", owners=("services/ai_executive_qa_service.py",), retention=Retention("updated_at", 30)),
     Coll("forecast_guard_logs", "ai", "ai", owners=("services/forecast_guard_service.py",)),
     Coll("anomaly_events", "ai", "ai", owners=("services/_anomaly/",)),

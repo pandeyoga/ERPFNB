@@ -121,6 +121,14 @@ async def _produce(coll: str, tag: str) -> None:
     elif coll == "ai_automation_runs":
         from services.ai.automations import run_one
         await run_one({"id": f"auto-{tag}", "owner_id": "pemilik-hilang", "kind": "kondisi", "name": "Uji"}, manual=True)
+    elif coll == "ai_notify_queue":  # hasil otomasi yang ditunda jam tenang (services/ai/notify.py)
+        from core.clock import now_local
+        from services.ai import notify, prefs
+        loc = now_local()
+        await prefs.set_prefs(USER, quiet_hours={"mode": "atur", "start": (loc - timedelta(hours=1)).strftime("%H:%M"),
+                                                 "end": (loc + timedelta(hours=1)).strftime("%H:%M")})
+        res = await notify.deliver(USER, {"title": f"Otomasi {tag}", "text": "hasil"}, channels=["app"])
+        assert res["ditunda_sampai"], "jam tenang tidak menunda"
     elif coll == "invariant_runs":  # job data_invariants (P1-9 / L-25)
         from services.data_invariants import run_invariants
         await run_invariants(trigger="manual", alert=False)
@@ -219,7 +227,7 @@ def _stored_files() -> list[str]:
 
 def test_policy_registry_is_valid():
     assert set(reg.RETENTION) == set(ARCHIVE_COLLS) | set(AI_COLLS) | {"ocr_receipt_cache", "idempotency_keys",
-                                                                        "invariant_runs", "outbox"} \
+                                                                        "invariant_runs", "outbox", "ai_notify_queue"} \
         | set(FINAL_ARCHIVES) | set(PII_DELETE_COLLS)
     for name, pol in reg.RETENTION.items():
         assert reg.is_registered(name) and pol.age_field

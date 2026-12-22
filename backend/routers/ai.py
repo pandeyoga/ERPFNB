@@ -311,24 +311,43 @@ async def generate_journal_entry(
 
 @router.get("/status")
 async def ai_status(user: dict = Depends(current_user)):
-    """Apakah AI aktif untuk dipakai UI (tanpa membocorkan kunci)."""
+    """Apakah AI aktif untuk dipakai UI oleh pengguna INI (tombol darurat, override peran, batas anggaran keras) —
+    tanpa membocorkan kunci. `reason`: ai_disabled_env | ai_disabled_policy | no_api_key | ai_disabled_role |
+    budget_user_exceeded | budget_feature_exceeded; `message` = kalimat siap tampil untuk tiga alasan terakhir."""
     from services.ai import client as ai_client
-    st = await ai_client.status()
-    return ok_envelope({"available": st["available"], "reason": st["reason"], "model": st["model"],
-                        "write_actions_enabled": st["policy"]["write_actions_enabled"]})
+    st = await ai_client.status_for(user)
+    eff = await ai_client.effective_policy(user)
+    return ok_envelope({"available": st["available"], "reason": st["reason"], "message": st.get("message"),
+                        "model": st["model"], "write_actions_enabled": bool(eff.get("write_actions_enabled"))})
 
 
 @router.get("/policy")
 async def get_ai_policy(user: dict = Depends(require_perm("ai.agent.admin"))):
-    from services.ai import client as ai_client
-    return ok_envelope({**await ai_client.get_policy(), "usage": await ai_client.month_usage()})
+    """Kebijakan + pemakaian bulan ini + daftar peran (untuk override) + label fitur (untuk batas per fitur)."""
+    from services.ai import stats
+    return ok_envelope(await stats.policy_view())
 
 
 @router.put("/policy")
 async def update_ai_policy(payload: AiPolicyIn, user: dict = Depends(require_perm("ai.agent.admin"))):
-    """Tombol darurat (`enabled`, `write_actions_enabled`), anggaran bulanan (USD, peringatan saja), ambang %."""
+    """Tombol darurat (`enabled`, `write_actions_enabled`), anggaran bulanan global (USD, peringatan saja), ambang %,
+    batas KERAS per pengguna (`user_monthly_budget_usd`) & per fitur (`feature_budgets_usd`), override per peran
+    (`role_overrides`), jam tenang notifikasi otomasi (`quiet_hours`). Setiap simpan yang mengubah sesuatu = versi baru."""
     from services.ai import client as ai_client
     return ok_envelope(await ai_client.update_policy(dump_set(payload), user=user))
+
+
+@router.get("/policy/versions", summary="Riwayat versi kebijakan AI (terbaru dulu)")
+async def ai_policy_versions(limit: int = Query(50, ge=1, le=200), user: dict = Depends(require_perm("ai.agent.admin"))):
+    from services.ai import client as ai_client
+    return ok_envelope(await ai_client.policy_versions(limit))
+
+
+@router.get("/health", summary="Kesehatan Asisten AI & WhatsApp: tombol darurat, run gagal & latensi 24 jam, antrean")
+async def ai_health(probe_wa: bool = Query(False, description="true = cek koneksi gateway WhatsApp sekarang"),
+                    user: dict = Depends(require_perm("ai.agent.admin"))):
+    from services.ai import stats
+    return ok_envelope(await stats.health_report(probe_wa=probe_wa))
 
 
 @router.get("/usage")

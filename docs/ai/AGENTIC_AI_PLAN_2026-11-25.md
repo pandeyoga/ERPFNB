@@ -1,7 +1,9 @@
 # Rencana Pengembangan AI Agentic — FnB Group ERP (25 Nov 2026)
 
 Dokumen acuan sebelum pembangunan. Disusun dari diskusi dengan pemilik (25 Nov 2026), audit kode, dan riset
-(sumber di Lampiran). Status: **disetujui; D1–D9 diputuskan 25 Nov. R1 (T1–T3) & R2 (T4–T5) selesai — lihat §13.1.**
+(sumber di Lampiran). Status: **disetujui; D1–D9 diputuskan 25 Nov. R1–R4 (T1–T9) selesai, suara Asisten AI web selesai,
+tata kelola per peran/pengguna + jam tenang + kanal cadangan + webhook Meta resmi selesai (22 Des) — lihat §13.1–§13.3;
+yang masih terbuka di §13.3.**
 
 ---
 
@@ -580,6 +582,25 @@ Uji penuh dengan Claude Opus di data demo (25 Nov 2026): putaran awal 33/37 lulu
 - **Menu**: grup "Asisten AI" dihapus dari sidebar (portal `ai` tetap untuk routing); Pengaturan AI, Otomasi,
   Pengetahuan, WhatsApp, Impor Cerdas, Kualitas Data → **Admin › Asisten AI & Data** + pintasan di Beranda.
   `resolveNavContext` mencocokkan item lintas portal (breadcrumb & menu aktif benar untuk `/ai/settings` di Admin).
+
+### 13.3 Tata kelola, saluran & kesehatan (22 Des 2026)
+
+| Area | Yang jadi | Lokasi |
+|---|---|---|
+| Suara web | Dikte + Mode suara (STT/TTS server bila URL diisi, selain itu browser); usulan aksi tidak pernah disetujui lewat suara | `services/ai/voice.py`, `components/ai/voice/` |
+| Kebijakan per peran/pengguna (§8–§9) | Batas KERAS per pengguna/bulan (bawaan + override peran: ikut/tanpa batas/khusus) & per fitur; override per peran (AI aktif, aksi tulis AI); pengguna multi-peran = nilai paling longgar; tombol darurat global tetap menang. Ditolak → 403 berkode `AI_DISABLED_FOR_ROLE` / `AI_BUDGET_USER_EXCEEDED` / `AI_BUDGET_FEATURE_EXCEEDED` (pesan jelas di chat, panel, WA). Peringatan admin di ambang % & 100% (per pengguna/fitur; pengguna ikut diberi tahu di 100%). Anggaran global tetap peringatan (D6) | `services/ai/client.py` (`check_allowed`, `effective_policy`), `routers/ai.py` |
+| Kebijakan berversi | Setiap simpan yang mengubah sesuatu = versi baru (`ai_policy_versions`: salinan lengkap + field berubah + oleh siapa) + audit; usulan aksi mencatat `policy_version` | `client.update_policy`, GET `/api/ai/policy/versions` |
+| Jam tenang (§6.9/§11) | Umum (Pengaturan AI, bawaan mati) + pribadi (Monitor & Otomasi → Jam tenang: ikut/mati/atur), WIB, lintas tengah malam; hasil otomasi normal ditunda (`ai_notify_queue`, dikirim job tiap menit), prioritas **kritis** langsung | `services/ai/quiet_hours.py`, `notify.py` |
+| Kanal cadangan (§6.8) | Otomasi ke aplikasi/WhatsApp/Telegram/email + urutan cadangan bila kanal gagal; semua gagal → notifikasi aplikasi | `services/ai/notify.py` |
+| WhatsApp resmi | Webhook Meta Cloud API: GET verifikasi `hub.challenge`, POST wajib `X-Hub-Signature-256` (META_APP_SECRET), teks/foto/dokumen/voice note → alur bot yang sama (PIN + usulan); voice note + TTS_API_URL → balasan juga audio (Evolution `sendWhatsAppAudio`) | `routers/whatsapp_bot.py`, `services/wa_bot/service.py` |
+| Kesehatan AI/WA (§11) | Kartu: status AI/tombol darurat, run gagal & terputus 24 jam, latensi model, antrean otomasi & notifikasi tertunda, koneksi gateway WA (cek manual) | GET `/api/ai/health`, `AISettingsPage` |
+| Evaluasi (§10) | 77 kasus (33 cara pakai Pemandu + 44 analisis/aksi); struktur diuji offline | `backend/tests/ai_evals` |
+
+**Masih terbuka**: uji eval penuh dengan Claude sungguhan untuk 40 kasus baru (berbiaya, belum dijalankan); uji gateway
+nyata (Meta Cloud API, Evolution `sendWhatsAppAudio`, kirim media Meta belum didukung → teks); bulan anggaran memakai
+bulan UTC `ai_usage.month` (selisih 7 jam di pergantian bulan); peringatan anggaran 80% tidak ikut jam tenang (alarm);
+antrean pekerjaan panjang terpisah (§6.9, impor besar/riset); Batch API untuk pekerjaan malam (§9); email/folder masuk
+selain IMAP; uji beban; DPIA & persetujuan UU PDP (konsultan hukum, §8).
 
 ## 14. Risiko & mitigasi
 

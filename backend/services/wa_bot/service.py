@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
 import logging
 import re
 import uuid
@@ -39,6 +40,9 @@ PIN_TTL = timedelta(minutes=15)
 APPROVE_LIMIT = 10_000_000          # D3: aksi > Rp10 jt hanya lewat aplikasi
 RUN_TIMEOUT_S = 480
 PERM = "ai.wa.use"
+VOICE_NOTE_HINT = (" · Pesan ini dari voice note dan jawaban juga dibacakan sebagai audio: mulai dengan 1–3 kalimat ringkas "
+                   "yang enak diucapkan (tanpa tabel/emoji, angka dibulatkan); nama/angka penting yang mungkin salah "
+                   "dengar dikonfirmasi dulu sebelum mengusulkan aksi. Persetujuan tetap lewat PIN + SETUJUI, bukan suara.")
 HELP = ("*Asisten AI — WhatsApp*\n"
         "• Tanya apa saja: _sales kemarin per toko_, _PO yang menunggu persetujuan_, _buatkan laporan PDF bulan ini_\n"
         "• Kirim foto struk/invoice, PDF, atau file Excel/CSV (ekspor POS, GoFood, mutasi bank) untuk dibaca & diimpor\n"
@@ -239,12 +243,48 @@ async def _log(link: Optional[dict], jid: str, direction: str, kind: str, text: 
     return True
 
 
-async def send_text(link: Optional[dict], jid: str, text: str) -> None:
+async def send_text(link: Optional[dict], jid: str, text: str) -> bool:
+    """Kirim teks (dipecah per batas WA). True bila semua bagian diterima gateway."""
     from services import whatsapp_service
+    ok = True
     for part in render.chunks(text):
-        await whatsapp_service.send_message(jid, part)
+        res = await whatsapp_service.send_message(jid, part)
+        ok = ok and bool((res or {}).get("sent"))
         await _log(link, jid, "out", "text", part)
         await asyncio.sleep(0.4)
+    return ok
+
+
+async def send_to_user(user: dict, *, title: str, text: str, run_id: Optional[str] = None) -> tuple[bool, str]:
+    """Kirim hasil (otomasi / notifikasi Asisten AI) ke WhatsApp tertaut pengguna → (berhasil, alasan gagal).
+    `run_id` = jawaban agen lengkap (teks + file laporan + grafik)."""
+    link = await get_db().wa_links.find_one({"user_id": user["id"], "status": "active"}, {"_id": 0})
+    if not link or not link.get("jid"):
+        return False, "WhatsApp belum ditautkan"
+    if run_id:
+        ok = await _deliver_run(link, user, link["jid"], run_id)
+    else:
+        ok = await send_text(link, link["jid"], f"🔔 *{title}*\n{render.to_whatsapp(text)}")
+    return ok, "" if ok else "gateway WhatsApp gagal mengirim"
+
+
+async def _send_voice(link: dict, jid: str, answer_md: str) -> bool:
+    """Balasan suara untuk voice note (TTS_API_URL terisi): ringkasan jawaban → audio → gateway. Teks tetap terkirim
+    lebih dulu; kegagalan suara tidak mengulang teks. Audio tidak disimpan."""
+    from services import whatsapp_service
+    from services.ai import tts
+    if not await tts.configured():
+        return False
+    speech = render.to_speech(answer_md)
+    if not speech:
+        return False
+    out = await tts.synthesize(speech)
+    if not out:
+        return False
+    audio, mime = out
+    res = await whatsapp_service.send_audio(jid, audio, mimetype=mime or "audio/mpeg")
+    await _log(link, jid, "out", "audio", f"[suara] {speech[:300]}")
+    return bool(res.get("sent"))
 
 
 async def _send_file(link: dict, jid: str, data: bytes, filename: str, mimetype: str, caption: str = "") -> None:
@@ -319,6 +359,94 @@ async def handle_webhook(payload: dict) -> dict:
         handled += 1
         asyncio.create_task(_safe(_process(link, jid, phone, msg, text, media)))
     return {"ok": True, "handled": handled}
+
+
+# ---------------------------------------------------------------- Meta WhatsApp Cloud API (resmi)
+
+def verify_meta_signature(raw: bytes, header: Optional[str], app_secret: str) -> bool:
+    """`X-Hub-Signature-256: sha256=<hex>` = HMAC-SHA256(app secret, body mentah). Perbandingan waktu-konstan."""
+    if not header or not app_secret or not str(header).startswith("sha256="):
+        return False
+    want = hmac.new(app_secret.encode("utf-8"), raw or b"", hashlib.sha256).hexdigest()
+    return hmac.compare_digest(want, str(header)[7:].strip().lower())
+
+
+def _meta_inner(m: dict) -> Optional[tuple[dict, Optional[dict]]]:
+    """Pesan Meta → (isi bergaya Evolution untuk alur yang sama, info media Meta) atau None (jenis tidak didukung)."""
+    t = m.get("type")
+    if t == "text":
+        return {"conversation": (m.get("text") or {}).get("body") or ""}, None
+    if t == "interactive":                                     # balasan tombol/daftar → teks pilihannya
+        it = m.get("interactive") or {}
+        rep = it.get("button_reply") or it.get("list_reply") or {}
+        return {"conversation": rep.get("title") or rep.get("id") or ""}, None
+    if t == "button":
+        return {"conversation": (m.get("button") or {}).get("text") or ""}, None
+    node = m.get(t) if t in ("image", "document", "audio") else None
+    if not isinstance(node, dict) or not node.get("id"):
+        return None
+    media = {"media_id": str(node["id"]), "mime_type": node.get("mime_type")}
+    if t == "image":
+        return {"imageMessage": {"mimetype": node.get("mime_type"), "caption": node.get("caption")}}, media
+    if t == "document":
+        return {"documentMessage": {"mimetype": node.get("mime_type"), "fileName": node.get("filename"),
+                                    "caption": node.get("caption")}}, media
+    return {"audioMessage": {"mimetype": node.get("mime_type"), "ptt": bool(node.get("voice"))}}, media
+
+
+def meta_to_messages(payload: dict, phone_number_id: Optional[str] = None) -> list[dict]:
+    """Payload webhook Meta (`object=whatsapp_business_account`, entry[].changes[].value.messages[]) → daftar pesan
+    berbentuk Evolution (`key.remoteJid` = <wa_id>@s.whatsapp.net) agar memakai alur bot yang sama (tautan nomor, PIN,
+    usulan aksi). Status pengiriman (`value.statuses`) & nomor bisnis lain (phone_number_id berbeda) diabaikan."""
+    out: list[dict] = []
+    if not isinstance(payload, dict) or payload.get("object") != "whatsapp_business_account":
+        return out
+    for entry in payload.get("entry") or []:
+        changes = entry.get("changes") if isinstance(entry, dict) else None
+        for ch in changes or []:
+            if not isinstance(ch, dict) or ch.get("field") != "messages":
+                continue
+            val = ch.get("value") or {}
+            pid = str((val.get("metadata") or {}).get("phone_number_id") or "")
+            if phone_number_id and pid and pid != str(phone_number_id):
+                continue
+            for m in val.get("messages") or []:
+                if not isinstance(m, dict):
+                    continue
+                frm = re.sub(r"\D", "", str(m.get("from") or ""))
+                inner = _meta_inner(m)
+                if not frm or not m.get("id") or inner is None:
+                    continue
+                conv, media = inner
+                msg = {"key": {"remoteJid": f"{frm}@s.whatsapp.net", "fromMe": False, "id": str(m["id"])[:200]},
+                       "message": conv, "source": "meta"}
+                if media:
+                    msg["_meta"] = media
+                out.append(msg)
+    return out
+
+
+async def handle_meta_webhook(payload: dict) -> dict:
+    """Webhook resmi Meta (tanda tangan sudah diverifikasi router). Diproses hanya bila WHATSAPP_PROVIDER=meta — balasan
+    dikirim lewat provider aktif, jadi pesan Meta saat provider lain aktif tidak dijawab dari nomor yang salah."""
+    provider = ((await get_setting("WHATSAPP_PROVIDER")) or "").strip().lower()
+    if provider != "meta":
+        return {"ok": True, "ignored": "provider_bukan_meta"}
+    msgs = meta_to_messages(payload, await get_setting("META_PHONE_NUMBER_ID"))
+    if not msgs:
+        return {"ok": True, "handled": 0}
+    return await handle_webhook({"event": "messages.upsert", "data": msgs})
+
+
+async def health() -> dict:
+    """Ringkas untuk kartu kesehatan AI/WA: nomor tertaut & lalu lintas pesan 24 jam."""
+    db = get_db()
+    since = _iso(_now() - timedelta(hours=24))
+    last_in = await db.wa_messages.find_one({"direction": "in"}, {"_id": 0, "created_at": 1}, sort=[("created_at", -1)])
+    return {"tertaut": await db.wa_links.count_documents({"status": "active"}),
+            "masuk_24j": await db.wa_messages.count_documents({"direction": "in", "created_at": {"$gte": since}}),
+            "keluar_24j": await db.wa_messages.count_documents({"direction": "out", "created_at": {"$gte": since}}),
+            "pesan_masuk_terakhir": (last_in or {}).get("created_at")}
 
 
 async def _link_tries(jid: str) -> int:
@@ -399,7 +527,7 @@ async def _process(link: Optional[dict], jid: str, phone: Optional[str], msg: di
             await send_text(link, jid, "Maaf, pesan suara tidak terdengar jelas. Coba ulangi atau ketik pesannya.")
             return
         await send_text(link, jid, f"🎙️ _{heard[:300]}_")
-        await _ask_agent(link, user, jid, msg, heard, None)
+        await _ask_agent(link, user, jid, msg, heard, None, voice=True)
         return
     await _ask_agent(link, user, jid, msg, cmd, media)
 
@@ -489,9 +617,11 @@ async def _decide(link: dict, user: dict, jid: str, approve: bool, which: str, r
             await _deliver_run(link, user, jid, follow["run_id"])
 
 
-async def _ask_agent(link: dict, user: dict, jid: str, msg: dict, text: str, media: Optional[dict]) -> None:
+async def _ask_agent(link: dict, user: dict, jid: str, msg: dict, text: str, media: Optional[dict], *,
+                     voice: bool = False) -> None:
     from services import upload_service, whatsapp_service
     from services.ai.agent import runtime
+    from services.ai.client import AIPolicyDenied
     db = get_db()
     attachments = []
     if media:
@@ -514,18 +644,21 @@ async def _ask_agent(link: dict, user: dict, jid: str, msg: dict, text: str, med
                                       session_id=link.get("session_id"), attachments=attachments,
                                       context={"path": "WhatsApp",
                                                "title": "Chat WhatsApp di HP — jawab ringkas (≤ 15 baris), tabel kecil, "
-                                                        "tanpa tombol tautan; file & grafik dikirim terpisah"},
+                                                        "tanpa tombol tautan; file & grafik dikirim terpisah"
+                                                        + (VOICE_NOTE_HINT if voice else "")},
                                       channel="whatsapp")
-    except ValidationError as e:
+    except (ValidationError, AIPolicyDenied) as e:      # AI mati / peran dinonaktifkan / batas anggaran → pesan jelas
         await send_text(link, jid, str(e))
         return
     if out["session_id"] != link.get("session_id"):
         await db.wa_links.update_one({"id": link["id"]}, {"$set": {"session_id": out["session_id"]}})
         link["session_id"] = out["session_id"]
-    await _deliver_run(link, user, jid, out["run_id"])
+    await _deliver_run(link, user, jid, out["run_id"], voice=voice)
 
 
-async def _deliver_run(link: dict, user: dict, jid: str, run_id: str) -> None:
+async def _deliver_run(link: dict, user: dict, jid: str, run_id: str, *, voice: bool = False) -> bool:
+    """Kirim jawaban run (teks, file, grafik, daftar usulan). `voice` = pesan masuk berupa voice note → bila server TTS
+    dikonfigurasi, ringkasan jawaban juga dikirim sebagai audio. True bila teks jawaban terkirim."""
     from services.ai.agent import runtime
     t0 = _now()
     told = False
@@ -538,11 +671,17 @@ async def _deliver_run(link: dict, user: dict, jid: str, run_id: str) -> None:
             told = True
         if (_now() - t0).total_seconds() > RUN_TIMEOUT_S:
             await send_text(link, jid, "Permintaan ini lama — hasilnya bisa dilihat di aplikasi (Asisten AI → Percakapan).")
-            return
+            return False
         await asyncio.sleep(1.5)
     ans = r.get("answer") or {}
+    ok = False
     if ans.get("text"):
-        await send_text(link, jid, render.to_whatsapp(ans["text"]))
+        ok = await send_text(link, jid, render.to_whatsapp(ans["text"]))
+        if voice:
+            try:
+                await _send_voice(link, jid, ans["text"])
+            except Exception:  # noqa: BLE001 — suara hanya pelengkap teks
+                logger.warning("balasan suara WA gagal", exc_info=True)
     db = get_db()
     for u in ans.get("ui") or []:
         if u.get("type") == "file":
@@ -568,3 +707,4 @@ async def _deliver_run(link: dict, user: dict, jid: str, run_id: str) -> None:
             lines.append("Balas *PIN <6 digit>* lalu *SETUJUI 1* / *TOLAK 1* / *SETUJUI SEMUA*. "
                          "Aksi > Rp10 jt disetujui lewat aplikasi.")
             await send_text(link, jid, "\n".join(lines))
+    return ok

@@ -1,14 +1,21 @@
-"""/api/wa — bot WhatsApp Asisten AI (Evolution API).
+"""/api/wa — bot WhatsApp Asisten AI (Evolution API, atau Meta WhatsApp Cloud API resmi).
 
-- POST /api/wa/webhook?token=<WHATSAPP_WEBHOOK_SECRET> — dipanggil gateway (event MESSAGES_UPSERT); tanpa login.
+- POST /api/wa/webhook?token=<WHATSAPP_WEBHOOK_SECRET> — dipanggil gateway Evolution (event MESSAGES_UPSERT); tanpa login.
+- GET  /api/wa/webhook/meta — verifikasi langganan webhook Meta (`hub.mode=subscribe`, `hub.verify_token` =
+  META_WEBHOOK_VERIFY_TOKEN → balas `hub.challenge` apa adanya).
+- POST /api/wa/webhook/meta — pesan masuk Meta; WAJIB `X-Hub-Signature-256` = HMAC-SHA256(META_APP_SECRET, body mentah),
+  selain itu 403. Pesan teks/foto/dokumen/voice note masuk alur bot yang sama (aksi tetap usulan + PIN).
 - /api/wa/me, /link, /pin — pengguna menautkan nomornya sendiri (izin ai.wa.use).
 - /api/wa/links, /test — admin AI (ai.agent.admin): daftar nomor terhubung, cabut akses, kirim pesan uji.
 """
 import hmac
+import json
+import re
 
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import PlainTextResponse
 from pydantic import Field
 
 from core.exceptions import ForbiddenError, ValidationError, ok_envelope
@@ -34,6 +41,38 @@ async def webhook(request: Request, token: str = Query("")):
     except Exception:  # noqa: BLE001
         raise ValidationError("Body bukan JSON")
     return ok_envelope(await wa.handle_webhook(payload if isinstance(payload, dict) else {}))
+
+
+_CHALLENGE = re.compile(r"^[A-Za-z0-9_.-]{1,200}$")
+
+
+@router.get("/webhook/meta", summary="Verifikasi webhook Meta WhatsApp Cloud API (hub.challenge)",
+            response_class=PlainTextResponse)
+async def meta_verify(hub_mode: str = Query("", alias="hub.mode"), hub_verify_token: str = Query("", alias="hub.verify_token"),
+                      hub_challenge: str = Query("", alias="hub.challenge")):
+    token = await get_setting("META_WEBHOOK_VERIFY_TOKEN")
+    if not token:
+        raise ForbiddenError("Webhook Meta belum dikonfigurasi (META_WEBHOOK_VERIFY_TOKEN)")
+    if hub_mode != "subscribe" or not hmac.compare_digest(str(hub_verify_token), str(token)):
+        raise ForbiddenError("Token verifikasi webhook Meta salah")
+    if not _CHALLENGE.match(hub_challenge or ""):
+        raise ValidationError("hub.challenge tidak valid", field="hub.challenge")
+    return PlainTextResponse(hub_challenge)
+
+
+@router.post("/webhook/meta", summary="Webhook pesan masuk Meta WhatsApp Cloud API (tanda tangan X-Hub-Signature-256)")
+async def meta_webhook(request: Request):
+    secret = await get_setting("META_APP_SECRET")
+    if not secret:
+        raise ForbiddenError("Webhook Meta belum dikonfigurasi (META_APP_SECRET)")
+    raw = await request.body()
+    if not wa.verify_meta_signature(raw, request.headers.get("x-hub-signature-256"), str(secret)):
+        raise ForbiddenError("Tanda tangan webhook Meta tidak valid")
+    try:
+        payload = json.loads(raw.decode("utf-8") or "{}")
+    except (ValueError, UnicodeDecodeError):
+        raise ValidationError("Body bukan JSON")
+    return ok_envelope(await wa.handle_meta_webhook(payload if isinstance(payload, dict) else {}))
 
 
 @router.get("/me", summary="Status WhatsApp saya")
