@@ -35,7 +35,7 @@ sudo bash install.sh
 Script menanyakan domain, jenis data (kosong + Super Admin / data demo / pulihkan arsip lama), email admin dan
 `ANTHROPIC_API_KEY` (opsional), lalu mengerjakan semua langkah di bawah secara otomatis: swap bila RAM < 4 GB,
 Docker + Compose, kode di `/opt/fnb-erp`, `.env` dengan secret acak, build & jalan (MongoDB sebagai replica set
-→ transaksi, §4a), HTTPS otomatis, isi database, backup harian database + upload ke `/var/backups/fnb-erp` (14 hari;
+→ transaksi, §4a), HTTPS otomatis, isi database, backup harian database + upload ke `/var/backups/fnb-erp` (harian 14 · mingguan 8 · bulanan 6;
 `.env` tidak ikut, §5). Password Super Admin dibuat acak, ditampilkan sekali dan disimpan di `/root/fnb-erp-admin.txt`
 — ganti setelah login lalu hapus berkas itu.
 
@@ -136,7 +136,7 @@ docker compose exec backend bash -c "cd /srv/erp && bash scripts/seed_reset.sh"
 ```
 
 Tekan Enter untuk konfirmasi. **Script ini men-drop seluruh database `DB_NAME`** (lalu membuat ulang index) dan
-menolak database yang berisi pengguna non-demo kecuali `SEED_RESET_FORCE=1` — jangan jalankan pada data asli. Akun demo memakai password publik `Demo@2026` (daftar di `docs/LOCAL_SETUP.md` §8) — di server yang bisa
+menolak database yang berisi pengguna non-demo kecuali `SEED_RESET_FORCE=1` — jangan jalankan pada data asli. Akun demo memakai password publik bawaan seed (daftar akun di `docs/LOCAL_SETUP.md` §8) — di server yang bisa
 diakses publik segera ganti: tiap akun mendapat password acak **berbeda** (dicetak sekali; installer mode demo
 menyimpannya di berkas kredensial root):
 
@@ -573,7 +573,10 @@ Tidak ada migrasi data. Claude hanya menerima teks: ucapan diubah jadi teks (STT
 ## 5. Backup
 
 `install.sh` memasang backup harian `fnb-erp-backup` (cron 02:30, log `/var/log/fnb-erp-backup.log`) ke
-`/var/backups/fnb-erp`, disimpan 14 hari. Jalankan manual kapan saja: `sudo fnb-erp-backup`.
+`/var/backups/fnb-erp` (logika di `deploy/backup.sh`), retensi bertingkat: harian 14 · mingguan 8 (`weekly/`) ·
+bulanan 6 (`monthly/`, hard link — tidak memakan disk dua kali); ubah lewat `BACKUP_KEEP_DAILY/WEEKLY/MONTHLY` di `.env`.
+Sebelum dump sisa disk dicek (`BACKUP_MIN_FREE_MB`); gagal → alarm ops (Telegram `TELEGRAM_OPS_CHAT_ID`) + ping `/fail`
+ke `BACKUP_PING_URL` bila diisi. Jalankan manual kapan saja: `sudo fnb-erp-backup`.
 
 - `db-<waktu>.archive.gz` — replica set: `mongodump --archive --gzip --oplog` (seluruh instance MongoDB ERP — isinya
   database ERP; sesudah pemulihan `--swap` juga database sebelumnya sampai `--drop-old`, §5b — plus oplog selama dump).
