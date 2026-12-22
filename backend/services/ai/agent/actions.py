@@ -160,6 +160,17 @@ async def list_for_user(user: dict, *, status: Optional[str] = None, limit: int 
     return await get_db().ai_actions.find(q, {"_id": 0}).sort("created_at", -1).limit(limit).to_list(limit)
 
 
+async def count_open_for_user(user_id: str) -> int:
+    """Usulan aksi pengguna yang masih menunggu keputusan / sedang dijalankan (kartu Beranda)."""
+    return await get_db().ai_actions.count_documents({"user_id": user_id, "status": {"$in": ["pending", "executing"]}})
+
+
+async def pending_for_session(session_id: str, *, limit: int = 50) -> list[dict]:
+    """Usulan aksi menunggu keputusan dalam satu sesi percakapan (terlama dulu) — kanal WA memilih usulan nomor N."""
+    return await get_db().ai_actions.find({"session_id": session_id, "status": "pending"},
+                                          {"_id": 0}).sort("created_at", 1).to_list(limit)
+
+
 async def get_for_user(action_id: str, user: dict) -> dict:
     """Satu usulan milik pengguna — usulan orang lain = tidak ditemukan."""
     a = await get_db().ai_actions.find_one({"id": action_id, "user_id": user["id"]}, {"_id": 0})

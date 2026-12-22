@@ -215,7 +215,9 @@ GOLDEN_ARAP: dict = {   # sidik angka kode SEBELUM konversi F7a (p3-f4 e4c5dfe, 
     "approval_amount": "7:2682347.06:257f7359a8b38ea9",
     "ar_wo_xlsx": "3:300002.0:72f5ca4042d987db",
     "exec_ap": "19:917703.96:e3173eaffcc71815",
-    "home": "9:278163.18:8e3d21b63e7875a0",
+    # W2 (satu angka, satu fungsi): piutang terbuka Finance Home = saldo buku pembantu AR — invoice DRAFT INV-2026-00004
+    # (Rp 99,99, belum dijurnal ke piutang) tidak lagi ikut; dulu "9:278163.18:8e3d21b63e7875a0".
+    "home": "9:278063.19:6bb96959cd520579",
     "je": "48:4280488.58:b07e2a2833916c54",
     "rb_ap": "7:1132002.46:63fc0d485343782c",
     "scorecard": "0:0:4f53cda18c2baa0c",

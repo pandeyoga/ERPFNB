@@ -20,16 +20,13 @@ from core.clock import local_date_str
 from core.db import get_db, serialize
 from core.money import cents_to_float, dual, read_cents, to_cents
 from core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
-from services import notification_service, outlet_service, upload_service
+from services import notification_service, outlet_reads, outlet_service, procurement_reads, upload_service
 from services._money.spec import mark as money_mark
 from core.clock import now_iso as _now_iso
 
 
 async def _sales_check(outlet_id: str, date_str: str) -> dict:
-    db = get_db()
-    s = await db.daily_sales.find_one({
-        "outlet_id": outlet_id, "sales_date": date_str, "deleted_at": None,
-    })
+    s = await outlet_reads.get_sales(outlet=outlet_id, on=date_str)
     if not s:
         return {"ok": False, "status": "missing", "label": "Daily sales belum dibuat",
                 "sales_id": None, "sales_status": None}
@@ -49,11 +46,7 @@ async def _sales_check(outlet_id: str, date_str: str) -> dict:
 
 
 async def _petty_cash_check(outlet_id: str, date_str: str) -> dict:
-    db = get_db()
-    q = {
-        "outlet_id": outlet_id, "txn_date": date_str, "deleted_at": None,
-    }
-    txns = await db.petty_cash_transactions.find(q).to_list(None)
+    txns = await outlet_reads.find_petty_cash(outlet=outlet_id, on=date_str)
     drafts = [t for t in txns if t.get("status") == "draft"]
     bal = cents_to_float(await outlet_service.petty_cash_balance_cents(outlet_id))
     ok = (len(drafts) == 0) and (bal >= 0)
@@ -70,13 +63,7 @@ async def _petty_cash_check(outlet_id: str, date_str: str) -> dict:
 
 
 async def _kdo_bdo_check(outlet_id: str, date_str: str) -> dict:
-    db = get_db()
-    pr_today = await db.purchase_requests.find({
-        "outlet_id": outlet_id,
-        "deleted_at": None,
-        "request_date": date_str,
-        "source": {"$in": ["kdo", "bdo"]},
-    }).to_list(None)
+    pr_today = await procurement_reads.find_prs(outlet=outlet_id, on=date_str, source=["kdo", "bdo"])
     drafts = [p for p in pr_today if p.get("status") == "draft"]
     ok = len(drafts) == 0  # any non-draft (including "none") is OK
     return {
@@ -145,6 +132,13 @@ async def get_status(outlet_id: str, date_str: str, *, user: dict,
         "closed": bool(rec),
         "record": serialize(rec) if rec else None,
     }
+
+
+async def last_close_date(outlet_id: str) -> Optional[str]:
+    """Tanggal tutup harian terakhir satu toko (None bila belum pernah) — drilldown eksekutif."""
+    rec = await get_db().daily_close_records.find_one({"outlet_id": outlet_id, "deleted_at": None},
+                                                      sort=[("close_date", -1)])
+    return (rec or {}).get("close_date")
 
 
 async def list_records(

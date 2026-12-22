@@ -37,8 +37,9 @@ async def item_costs(item_ids: list[str]) -> dict[str, dict]:
     item_ids = [i for i in item_ids if i not in out]
     since = days_ago_str(90)  # receive_date = tanggal bisnis WIB (ADR-0014)
     agg: dict[str, dict] = {}
-    async for g in db.goods_receipts.find({"deleted_at": None, "lines.item_id": {"$in": item_ids}},
-                                          {"_id": 0, "receive_date": 1, "lines": 1}).sort("receive_date", -1):
+    from services import procurement_reads
+    for g in await procurement_reads.find_grs(item=list(item_ids), projection={"_id": 0, "receive_date": 1, "lines": 1},
+                                              sort=[("receive_date", -1)]):
         for ln in g.get("lines") or []:
             iid = ln.get("item_id")
             if iid not in item_ids or not ln.get("unit_cost"):

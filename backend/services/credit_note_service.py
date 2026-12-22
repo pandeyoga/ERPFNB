@@ -246,7 +246,8 @@ async def _build_sales(payload: dict) -> dict:
     ref, tax_type = None, payload.get("tax_type") or "pb1"
     outlet_id, sales_date = payload.get("outlet_id"), payload.get("sales_date")
     if payload.get("daily_sales_id"):
-        ds = await db.daily_sales.find_one({"id": payload["daily_sales_id"], "deleted_at": None})
+        from services import outlet_reads
+        ds = await outlet_reads.get_sales(sales_id=payload["daily_sales_id"])
         if not ds:
             raise ValidationError("Penjualan harian tidak ditemukan", field="daily_sales_id")
         outlet_id, sales_date, tax_type = ds["outlet_id"], ds.get("sales_date"), ds.get("tax_type") or "pb1"
@@ -621,11 +622,10 @@ async def sources(kind: str, *, search: Optional[str] = None, outlet_id: Optiona
                         "creditable": room, "status": ap.get("status"), "outlet_id": ap.get("outlet_id"),
                         "lines": lines})
     elif kind == "sales_refund":
-        q: dict = {"deleted_at": None, "status": "validated"}
-        if outlet_id:
-            q["outlet_id"] = outlet_id
+        from services import outlet_reads
         outlets = {o["id"]: o.get("name") async for o in db.outlets.find({}, {"_id": 0, "id": 1, "name": 1})}
-        async for ds in db.daily_sales.find(q, {"_id": 0}).sort("sales_date", -1).limit(120):
+        for ds in await outlet_reads.find_sales(status=outlet_reads.SALES_VALIDATED, outlet=outlet_id or None,
+                                                projection={"_id": 0}, sort=[("sales_date", -1)], limit=120):
             done = await _sum_open({"kind": "sales_refund", "ref.id": ds["id"]})
             out.append({"id": ds["id"], "doc_no": f"{outlets.get(ds['outlet_id']) or ''} {ds.get('sales_date')}".strip(),
                         "party": outlets.get(ds["outlet_id"]), "date": ds.get("sales_date"),

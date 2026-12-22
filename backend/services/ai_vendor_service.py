@@ -56,35 +56,17 @@ def _days_between(d1: str, d2: str) -> Optional[float]:
 
 async def _aggregate_vendor_stats(item_id: str) -> dict[str, dict]:
     """Returns map vendor_id → stats {avg_cost, last_cost, lead_time_avg, recency_days, gr_count, last_date}."""
-    db = get_db()
     # 1) Pull all GR lines for this item where parent GR is posted
-    pipeline = [
-        {"$match": {"deleted_at": None, "status": "posted", "lines.item_id": item_id}},
-        {"$unwind": "$lines"},
-        {"$match": {"lines.item_id": item_id}},
-        {"$project": {
-            "_id": 0,
-            "vendor_id": 1,
-            "po_id": 1,
-            "receive_date": 1,
-            "unit_cost": "$lines.unit_cost",
-            "qty": "$lines.qty_received",
-        }},
-    ]
-    rows: list[dict] = []
-    async for r in db.goods_receipts.aggregate(pipeline):
-        rows.append(r)
+    from services import procurement_reads
+    rows: list[dict] = await procurement_reads.posted_gr_lines(item_id)
     if not rows:
         return {}
 
     # 2) For each PO referenced, pull `created_at` (or order_date) for lead time
     po_ids = sorted({r["po_id"] for r in rows if r.get("po_id")})
     po_date_by_id: dict[str, str] = {}
-    if po_ids:
-        async for po in db.purchase_orders.find(
-            {"id": {"$in": po_ids}}, {"id": 1, "order_date": 1, "created_at": 1},
-        ):
-            po_date_by_id[po["id"]] = po.get("order_date") or po.get("created_at", "")[:10]
+    for po in (await procurement_reads.po_map(po_ids, {"id": 1, "order_date": 1, "created_at": 1})).values():
+        po_date_by_id[po["id"]] = po.get("order_date") or po.get("created_at", "")[:10]
 
     # 3) Group by vendor
     today_iso = _biz_today()
@@ -309,8 +291,8 @@ async def recommend_for_item(
 
 async def recommend_for_pr(pr_id: str, *, top_k: int = 3) -> dict:
     """Return per-line vendor recommendations for a PR's items."""
-    db = get_db()
-    pr = await db.purchase_requests.find_one({"id": pr_id, "deleted_at": None})
+    from services import procurement_reads
+    pr = await procurement_reads.get_pr(pr_id=pr_id)
     if not pr:
         return {"pr_id": pr_id, "error": "PR not found", "lines": []}
 

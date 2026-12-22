@@ -120,12 +120,11 @@ async def get_payroll(p_id: str) -> dict:
 async def _variable_sources(db, period: str, outlet_id: Optional[str], emp_ids: set) -> tuple[dict, dict, list, list]:
     """Posted SC/incentive allocations relevant to this payroll → (sc_by_emp, inc_by_emp, sc_ids, inc_ids); porsi per
     karyawan dalam integer sen (P3/F5, ADR-0012)."""
-    sc_q: dict = {"period": period, "status": "posted", "deleted_at": None}
-    if outlet_id:
-        sc_q["outlet_id"] = outlet_id
+    from services._hr.incentive import posted_runs
+    from services._hr.service_charge import posted_service_charge
     sc_by_emp: dict = {}
     sc_ids: list = []
-    async for sc in db.service_charge_periods.find(sc_q):
+    for sc in await posted_service_charge(period, outlet_id=outlet_id):
         hit = False
         for a in sc.get("allocations", []):
             if a.get("employee_id") in emp_ids:
@@ -135,7 +134,7 @@ async def _variable_sources(db, period: str, outlet_id: Optional[str], emp_ids: 
             sc_ids.append(sc["id"])
     inc_by_emp: dict = {}
     inc_ids: list = []
-    async for r in db.incentive_runs.find({"period": period, "status": "posted", "deleted_at": None}):
+    for r in await posted_runs(period):
         hit = False
         for a in r.get("allocations", []):
             if a.get("employee_id") in emp_ids:

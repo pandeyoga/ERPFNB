@@ -28,26 +28,18 @@ async def daily_sales_rows(
 
     Satu sumber untuk ekspor Excel dan pratinjau di layar (/api/reports/sales/daily-sales).
     """
+    from services import outlet_reads
     db = get_db()
-    match_filter: dict = {"deleted_at": None, "status": "validated"}
-    if date_from or date_to:
-        match_filter["sales_date"] = {}
-        if date_from:
-            match_filter["sales_date"]["$gte"] = date_from
-        if date_to:
-            match_filter["sales_date"]["$lte"] = date_to
-    if outlet_ids:
-        match_filter["outlet_id"] = {"$in": outlet_ids}
-    if brand_ids:
-        match_filter["brand_id"] = {"$in": brand_ids}
-
     outlet_map = {o["id"]: o.get("name", o["id"])
                   async for o in db.outlets.find({"deleted_at": None}, {"id": 1, "name": 1})}
     brand_map = {b["id"]: b.get("name", b["id"])
                  async for b in db.brands.find({"deleted_at": None}, {"id": 1, "name": 1})}
 
     rows = []
-    async for doc in db.daily_sales.find(match_filter).sort([("sales_date", 1), ("outlet_id", 1)]):
+    for doc in await outlet_reads.find_sales(status=outlet_reads.SALES_VALIDATED, date_from=date_from or None,
+                                             date_to=date_to or None, outlet=list(outlet_ids) if outlet_ids else None,
+                                             brand=list(brand_ids) if brand_ids else None,
+                                             sort=[("sales_date", 1), ("outlet_id", 1)]):
         rows.append({
             "id": doc.get("id"),
             "sales_date": doc.get("sales_date"),
@@ -165,37 +157,17 @@ async def generate_outlet_performance_excel(
         add_bar_chart,
     )
     
+    from services import outlet_reads
     db = get_db()
-    
-    # Build query
-    match_filter: dict = {"deleted_at": None, "status": "validated"}
-    if date_from or date_to:
-        match_filter["sales_date"] = {}
-        if date_from:
-            match_filter["sales_date"]["$gte"] = date_from
-        if date_to:
-            match_filter["sales_date"]["$lte"] = date_to
-    if outlet_ids:
-        match_filter["outlet_id"] = {"$in": outlet_ids}
-    
-    # Aggregate per outlet
-    pipeline = [
-        {"$match": match_filter},
-        {
-            "$group": {
-                "_id": "$outlet_id",
-                "total_sales": {"$sum": "$grand_total_sen"},   # ADR-0012 F3: Σ integer sen
-                "trx_count": {"$sum": "$transaction_count"},
-                "days_count": {"$sum": 1},
-            }
-        },
-        {"$sort": {"total_sales": -1}},
-    ]
-    
+
+    # Aggregate per outlet (Σ grand_total integer sen, ADR-0012 F3)
     results = []
-    async for doc in db.daily_sales.aggregate(pipeline):
-        sen = int(doc.get("total_sales") or 0)
-        results.append({**doc, "total_sales_sen": sen, "total_sales": cents_to_float(sen)})
+    for doc in await outlet_reads.sales_totals(group_by="outlet_id", order="total_desc", status=outlet_reads.SALES_VALIDATED,
+                                               date_from=date_from or None, date_to=date_to or None,
+                                               outlet=list(outlet_ids) if outlet_ids else None):
+        sen = int(doc.get("total") or 0)
+        results.append({"_id": doc["_id"], "total_sales_sen": sen, "total_sales": cents_to_float(sen),
+                        "trx_count": doc["trx"], "days_count": doc["days"]})
     
     # Load outlet names
     outlet_map = {}

@@ -95,6 +95,15 @@ async def list_accounts(
     return out
 
 
+async def active_cash_balance_sen() -> int:
+    """Σ saldo tercatat akun kas/bank aktif (sen) — snapshot posisi kas untuk briefing & digest."""
+    total = 0
+    async for a in get_db().cash_accounts.find({"deleted_at": None, "is_active": True},
+                                               {"_id": 0, "current_balance": 1, "current_balance_sen": 1}):
+        total += read_cents(a, "current_balance")
+    return total
+
+
 async def get_account(account_id: str) -> dict:
     db = get_db()
     row = await db.cash_accounts.find_one({"id": account_id, "deleted_at": None})

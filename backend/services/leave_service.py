@@ -222,6 +222,18 @@ async def create_leave_request(payload: dict, *, user_id: str) -> dict:
     return serialize(doc)
 
 
+# Status cuti yang benar-benar ditulis modul ini dan masih "berlaku" untuk cakupan (L-59 / A3-21): disetujui atau
+# menunggu persetujuan (`submitted` satu tahap, `awaiting_approval` bertingkat). `pending` tidak pernah ditulis.
+COVERAGE_STATUSES = ("approved", "submitted", "awaiting_approval")
+
+
+async def leaves_overlapping(start: str, end: str) -> list[dict]:
+    """Fungsi baca resmi: cuti (disetujui/menunggu) yang bersinggungan dengan `[start, end]` — cakupan cuti per toko."""
+    return await get_db().leave_requests.find({"deleted_at": None, "status": {"$in": list(COVERAGE_STATUSES)},
+                                               "start_date": {"$lte": end}, "end_date": {"$gte": start}},
+                                              {"_id": 0}).to_list(None)
+
+
 async def list_leave_requests(
     *,
     employee_id: Optional[str | list[str]] = None,

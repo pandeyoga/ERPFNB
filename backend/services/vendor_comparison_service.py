@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 from core.clock import days_ago_str
+from services import procurement_reads
 from core.db import get_db
 from core.enums import GrStatus  # L-40 (E-64): `completed`/`received` tidak pernah ditulis ke GR
 
@@ -76,13 +77,8 @@ async def compare(
     # Fetch vendors (for names)
     vendor_ids_seen: set[str] = set()
     # Find all GRs with status posted in window touching any item
-    grs_cur = db.goods_receipts.find({
-        "deleted_at": None,
-        "status": {"$nin": list(GrStatus.VOIDED)},
-        "receive_date": {"$gte": cutoff_str},
-        "lines.item_id": {"$in": item_ids},
-    }).sort([("receive_date", -1)]).limit(2000)
-    grs = await grs_cur.to_list(2000)
+    grs = await procurement_reads.find_grs(status_not=list(GrStatus.VOIDED), date_from=cutoff_str, item=list(item_ids),
+                                           sort=[("receive_date", -1)], limit=2000)
 
     # Aggregate: per (item_id, vendor_id) -> [(date, unit_cost, qty, doc_no), ...]
     bucket: dict[tuple, list[dict]] = {}
@@ -193,16 +189,9 @@ async def vendor_scorecard(vendor_id: str, *, days: int = 180) -> dict:
     """Compute basic vendor performance: lead_time, on_time%, defect_rate,
     price_stability — sourced from POs + GRs. Returns dict for UI scorecard.
     """
-    db = get_db()
     cutoff = days_ago_str(days)  # order_date/receive_date = tanggal bisnis WIB (ADR-0014)
-    pos = await db.purchase_orders.find({
-        "vendor_id": vendor_id, "deleted_at": None,
-        "order_date": {"$gte": cutoff},
-    }).to_list(None)
-    grs = await db.goods_receipts.find({
-        "vendor_id": vendor_id, "deleted_at": None,
-        "receive_date": {"$gte": cutoff},
-    }).to_list(None)
+    pos = await procurement_reads.find_pos(vendor=vendor_id, date_from=cutoff)
+    grs = await procurement_reads.find_grs(vendor=vendor_id, date_from=cutoff)
 
     # Lead time per matched PO -> GR
     lead_times: list[float] = []

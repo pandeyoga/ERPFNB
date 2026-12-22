@@ -15,7 +15,7 @@ from core.exceptions import (
     ConflictError, NotFoundError, ValidationError,
 )
 from core.money import MoneyError, apply_rate, cents_to_float, dual, legacy_to_cents, round_sen, split_even
-from services import journal_service
+from services import journal_service, outlet_reads
 from services._money.spec import mark as money_mark
 from services.hr_constants import _now, _period_now
 
@@ -74,6 +74,22 @@ async def list_runs(*, scheme_id: Optional[str] = None, period: Optional[str] = 
     return [serialize(d) for d in items], {"page": page, "per_page": per_page, "total": total}
 
 
+PENDING_STATUSES = ("calculated", "approved")   # run dihitung/disetujui, belum diposting
+
+
+async def count_pending_runs(period: str, *, outlet_ids: Optional[list[str]] = None) -> int:
+    """Fungsi baca resmi: run insentif menunggu posting (`outlet_ids` None = Group)."""
+    q = {"deleted_at": None, "period": period, "status": {"$in": list(PENDING_STATUSES)}}
+    if outlet_ids is not None:
+        q["outlet_id"] = {"$in": list(outlet_ids)}
+    return await get_db().incentive_runs.count_documents(q)
+
+
+async def posted_runs(period: str) -> list[dict]:
+    """Fungsi baca resmi: run insentif posted (beserta `allocations`) — sumber variabel payroll."""
+    return await get_db().incentive_runs.find({"period": period, "status": "posted", "deleted_at": None}).to_list(None)
+
+
 async def outlet_period_totals(*, period: str, outlet_ids: Optional[list[str]] = None,
                                statuses: Optional[list[str]] = None) -> dict[str, float]:
     """Fungsi baca resmi: total insentif per toko untuk satu periode (YYYY-MM) → {outlet_id: total}.
@@ -128,21 +144,10 @@ async def calculate_incentive(payload: dict, *, user: dict) -> dict:
 
     outlet_id = scheme.get("scope_id") if scheme.get("scope_type") == "outlet" else payload.get("outlet_id")
     # Compute base sales (validated daily_sales grand_total in period)
-    sales_match: dict = {
-        "deleted_at": None, "status": "validated",
-        "sales_date": {"$gte": f"{period}-01", "$lte": f"{period}-31"},
-    }
-    if outlet_id:
-        sales_match["outlet_id"] = outlet_id
-    agg = db.daily_sales.aggregate([
-        {"$match": sales_match},
-        # FIN-12: basis = net revenue (revenue buckets), excluding tax & service charge
-        {"$unwind": {"path": "$revenue_buckets", "preserveNullAndEmptyArrays": False}},
-        {"$group": {"_id": None, "total": {"$sum": {"$ifNull": ["$revenue_buckets.amount_sen", 0]}}}},   # F3: sen
-    ])
-    res = await agg.to_list(1)
+    # FIN-12: basis = net revenue (revenue buckets), excluding tax & service charge
     # F3: Σ basis dalam sen; P3/F5 (ADR-0012): nominal run dalam integer sen; insentif = basis × tarif (HALF_UP) + flat
-    base_sen = int(res[0]["total"] or 0) if res else 0
+    base_sen = await outlet_reads.sum_net_revenue_sen(status=outlet_reads.SALES_VALIDATED, month=period,
+                                                      outlet=outlet_id or None)
     base_sales = cents_to_float(base_sen)
 
     rule_type = scheme.get("rule_type", "pct_of_sales")

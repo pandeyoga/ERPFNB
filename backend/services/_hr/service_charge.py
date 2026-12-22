@@ -14,7 +14,7 @@ from core.exceptions import (
     ConflictError, NotFoundError, ValidationError,
 )
 from core.money import allocate, apply_rate, cents_to_float, dual, read_cents
-from services import journal_service
+from services import journal_service, outlet_reads
 from services._money.spec import mark as money_mark
 from services.hr_constants import _now, _today, _period_now
 from services._hr.lb_fund import _lb_ledger_add
@@ -40,6 +40,26 @@ async def list_service_charge(
     items = await db.service_charge_periods.find(q).sort([("period", -1)]).skip(skip).limit(per_page).to_list(per_page)
     total = await db.service_charge_periods.count_documents(q)
     return [serialize(d) for d in items], {"page": page, "per_page": per_page, "total": total}
+
+
+# Status service charge yang sudah dihitung/disetujui tetapi belum diposting (menunggu distribusi).
+PENDING_STATUSES = ("calculated", "approved")
+
+
+async def count_pending_service_charge(period: str, *, outlet_ids: Optional[list[str]] = None) -> int:
+    """Fungsi baca resmi: periode service charge menunggu distribusi (`outlet_ids` None = Group)."""
+    q = {"deleted_at": None, "period": period, "status": {"$in": list(PENDING_STATUSES)}}
+    if outlet_ids is not None:
+        q["outlet_id"] = {"$in": list(outlet_ids)}
+    return await get_db().service_charge_periods.count_documents(q)
+
+
+async def posted_service_charge(period: str, *, outlet_id: Optional[str] = None) -> list[dict]:
+    """Fungsi baca resmi: periode service charge posted (beserta `allocations`) — sumber variabel payroll."""
+    q: dict = {"period": period, "status": "posted", "deleted_at": None}
+    if outlet_id:
+        q["outlet_id"] = outlet_id
+    return await get_db().service_charge_periods.find(q).to_list(None)
 
 
 async def get_service_charge(sc_id: str) -> dict:
@@ -96,18 +116,9 @@ async def calculate_service_charge(payload: dict, *, user: dict) -> dict:
         raise ValidationError("ld_pct di luar batas (0..0.5)")
 
     # Aggregate validated daily_sales service_charge for outlet+period
-    agg = db.daily_sales.aggregate([
-        {"$match": {
-            "deleted_at": None, "status": "validated",
-            "outlet_id": outlet_id,
-            "sales_date": {"$gte": f"{period}-01", "$lte": f"{period}-31"},
-        }},
-        {"$group": {"_id": None,
-                    "total": {"$sum": {"$ifNull": ["$service_charge_sen", 0]}}}},   # ADR-0012 F3: Σ sen
-    ])
-    res = await agg.to_list(1)
     # F3: Σ SC dalam sen; P3/F5 (ADR-0012): L&B/L&D = gross × tarif (HALF_UP), sisanya dibagikan
-    gross_sen = int(res[0]["total"] or 0) if res else 0
+    gross_sen = await outlet_reads.sum_service_charge_sen(status=outlet_reads.SALES_VALIDATED, outlet=outlet_id,
+                                                          month=period)
     lb_amount = apply_rate(gross_sen, lb_pct)
     ld_amount = apply_rate(gross_sen, ld_pct)
     distributable = gross_sen - lb_amount - ld_amount

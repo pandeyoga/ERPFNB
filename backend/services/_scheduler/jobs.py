@@ -136,7 +136,8 @@ async def job_sales_reminder() -> None:
     outlets = await db.outlets.find({"deleted_at": None, "active": {"$ne": False}}).to_list(50)
     missing_outlets = []
     for o in outlets:
-        has_sales = await db.daily_sales.find_one({"outlet_id": o["id"], "sales_date": yesterday, "deleted_at": None})
+        from services import outlet_reads
+        has_sales = await outlet_reads.get_sales(outlet=o["id"], on=yesterday)
         if not has_sales:
             missing_outlets.append(o.get("name", o["id"]))
     if not missing_outlets:
@@ -149,14 +150,13 @@ async def job_sales_reminder() -> None:
 
 
 async def job_payroll_due_reminder() -> None:
-    from core.db import get_db
     from core.clock import today_local as _today
-    db = get_db()
     today_day = _today().day
     if today_day not in (20, 25):
         return
     period = _today().strftime("%Y-%m")
-    existing = await db.payroll_cycles.count_documents({"period": period, "deleted_at": None})
+    from services._hr_payroll import reads as payroll_reads
+    existing = await payroll_reads.count_cycles(period=period)
     if existing > 0:
         return
     try:
@@ -210,11 +210,10 @@ async def job_voucher_expiry_check() -> None:
 
 
 async def job_service_charge_reminder() -> None:
-    from core.db import get_db
     from core.clock import period_now
-    db = get_db()
+    from services._hr.service_charge import count_pending_service_charge
     period = period_now()
-    pending = await db.service_charge_periods.count_documents({"deleted_at": None, "period": period, "status": {"$in": ["calculated", "approved"]}})
+    pending = await count_pending_service_charge(period)
     if pending <= 0:
         return
     try:

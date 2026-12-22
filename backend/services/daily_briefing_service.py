@@ -20,7 +20,9 @@ from typing import Optional
 
 from core.db import get_db
 from core.money import cents_to_float, read_cents
-from core.enums import ApStatus  # L-40 (E-64): AP jatuh tempo dihitung dari due_date, bukan status
+from services import outlet_reads
+from services._finance import reads as finance_reads
+from services._inventory import reads as inventory_reads
 from core.clock import today_local
 from core.clock import now_iso as _now
 
@@ -54,8 +56,8 @@ def _format_idr(amount: float) -> str:
 
 
 def _sen(row: dict) -> int:
-    """Baris agregat Σ `grand_total_sen` (ADR-0012 F3) → integer sen; rupiah hanya di keluaran (`cents_to_float`)."""
-    return int(row.get("revenue") or 0)
+    """Baris `outlet_reads.sales_totals` (Σ `grand_total_sen`, ADR-0012 F3) → integer sen; rupiah hanya di keluaran."""
+    return int(row.get("total") or 0)
 
 
 async def _aggregate_briefing_data(user: Optional[dict] = None) -> dict:
@@ -74,20 +76,11 @@ async def _aggregate_briefing_data(user: Optional[dict] = None) -> dict:
     last_month_same_day = last_month_start + timedelta(days=today.day - 1)
 
     # ---- Sales: Yesterday vs Same day last week ----
-    pipe_y = [
-        {"$match": {"sales_date": yesterday.isoformat(), "status": "validated", "deleted_at": None}},
-        {"$group": {"_id": "$outlet_id",
-                     "revenue": {"$sum": "$grand_total_sen"},
-                     "transactions": {"$sum": "$transaction_count"}}},
-    ]
-    y_rows = await db.daily_sales.aggregate(pipe_y).to_list(50)
+    validated = outlet_reads.SALES_VALIDATED
+    y_rows = await outlet_reads.sales_totals(group_by="outlet_id", on=yesterday.isoformat(), status=validated, limit=50)
     y_total = sum(_sen(r) for r in y_rows)
 
-    pipe_w = [
-        {"$match": {"sales_date": week_ago.isoformat(), "status": "validated", "deleted_at": None}},
-        {"$group": {"_id": "$outlet_id", "revenue": {"$sum": "$grand_total_sen"}}},
-    ]
-    w_rows = await db.daily_sales.aggregate(pipe_w).to_list(50)
+    w_rows = await outlet_reads.sales_totals(group_by="outlet_id", on=week_ago.isoformat(), status=validated, limit=50)
     w_total = sum(_sen(r) for r in w_rows)
     w_by_outlet = {r["_id"]: _sen(r) for r in w_rows}
 
@@ -105,7 +98,7 @@ async def _aggregate_briefing_data(user: Optional[dict] = None) -> dict:
             "outlet_id": r["_id"],
             "outlet_name": outlets.get(r["_id"], "-"),
             "revenue": cents_to_float(rev),
-            "transactions": int(r.get("transactions") or 0),
+            "transactions": int(r.get("trx") or 0),
             "vs_week_ago": cents_to_float(prev),
             "delta_pct": delta_pct,
         })
@@ -118,20 +111,10 @@ async def _aggregate_briefing_data(user: Optional[dict] = None) -> dict:
         attention = min(drops, key=lambda x: x["delta_pct"])
 
     # ---- MTD vs Last MTD ----
-    mtd_rows = await db.daily_sales.aggregate([
-        {"$match": {"sales_date": {"$gte": month_start.isoformat(), "$lte": today.isoformat()},
-                     "status": "validated", "deleted_at": None}},
-        {"$group": {"_id": None, "revenue": {"$sum": "$grand_total_sen"}}},
-    ]).to_list(1)
-    mtd_revenue = _sen(mtd_rows[0]) if mtd_rows else 0
-
-    last_mtd_rows = await db.daily_sales.aggregate([
-        {"$match": {"sales_date": {"$gte": last_month_start.isoformat(),
-                                     "$lte": last_month_same_day.isoformat()},
-                     "status": "validated", "deleted_at": None}},
-        {"$group": {"_id": None, "revenue": {"$sum": "$grand_total_sen"}}},
-    ]).to_list(1)
-    last_mtd_revenue = _sen(last_mtd_rows[0]) if last_mtd_rows else 0
+    mtd_revenue = await outlet_reads.total_sales_sen(date_from=month_start.isoformat(), date_to=today.isoformat(),
+                                                     status=validated)
+    last_mtd_revenue = await outlet_reads.total_sales_sen(date_from=last_month_start.isoformat(),
+                                                          date_to=last_month_same_day.isoformat(), status=validated)
     mtd_delta_pct = ((mtd_revenue - last_mtd_revenue) / last_mtd_revenue * 100) if last_mtd_revenue > 0 else None
 
     # ---- Urgent: Low stock CRITICAL items ----
@@ -143,12 +126,7 @@ async def _aggregate_briefing_data(user: Optional[dict] = None) -> dict:
     # For each, compute current stock (from inventory_movements aggregation)
     for it in items_with_par[:30]:
         for outlet_id, par in it.get("par_levels", {}).items():
-            mv_pipe = [
-                {"$match": {"item_id": it["id"], "outlet_id": outlet_id, "deleted_at": None}},
-                {"$group": {"_id": None, "balance": {"$sum": "$qty"}}},
-            ]
-            mv = await db.inventory_movements.aggregate(mv_pipe).to_list(1)
-            balance = float(mv[0]["balance"]) if mv else 0  # money-ok: Σ qty stok (kuantitas), bukan nominal
+            balance = await inventory_reads.stock_qty(it["id"], outlet_id)
             if balance < par * 0.3:  # critical: <30% of par
                 low_stock.append({
                     "item_name": it["name"],
@@ -172,19 +150,15 @@ async def _aggregate_briefing_data(user: Optional[dict] = None) -> dict:
 
     # ---- AP Due in 7 days — canonical store is `ap_ledgers` (field: balance) ----
     week_end = today + timedelta(days=7)
-    ap_due = await db.ap_ledgers.find({
-        "status": {"$in": list(ApStatus.OUTSTANDING)}, "deleted_at": None,
-        "due_date": {"$lte": week_end.isoformat()},
-    }, {"_id": 0, "vendor_id": 1, "balance": 1, "balance_sen": 1, "due_date": 1}).sort("due_date", 1).limit(50).to_list(50)
+    ap_due = await finance_reads.find_ap(outstanding=True, due_to=week_end.isoformat(), sort=[("due_date", 1)], limit=50,
+                                         projection={"_id": 0, "vendor_id": 1, "balance": 1, "balance_sen": 1, "due_date": 1})
     ap_due_total = sum(read_cents(r, "balance") for r in ap_due)
     top_ap = [{k: v for k, v in r.items() if k != "balance_sen"}
               for r in sorted(ap_due, key=lambda x: read_cents(x, "balance"), reverse=True)[:3]]
 
     # ---- Cash Position ----
-    cash_total = 0
-    async for a in db.cash_accounts.find({"deleted_at": None, "is_active": True},
-                                            {"_id": 0, "current_balance": 1, "current_balance_sen": 1}):
-        cash_total += read_cents(a, "current_balance")
+    from services.cash_position_service import active_cash_balance_sen
+    cash_total = await active_cash_balance_sen()
 
     # ---- Pending Approvals: antrean pengguna (sama dengan Pusat Persetujuan); tanpa pengguna → semua yang menunggu ----
     from services import approval_service

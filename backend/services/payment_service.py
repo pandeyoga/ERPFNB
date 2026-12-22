@@ -276,7 +276,8 @@ async def _validate_gr_link(db, *, gr_id, amount_sen: int, gl_debit_id, payee_ty
     """FIN-04: one validator for create AND update — a PATCH used to attach any GR / any amount."""
     if not gr_id:
         return
-    gr = await db.goods_receipts.find_one({"id": gr_id, "deleted_at": None})
+    from services import procurement_reads
+    gr = await procurement_reads.get_gr(gr_id=gr_id)
     if not gr:
         raise ValidationError("gr_id tidak ditemukan")
     if gr.get("payment_status") == GrPaymentStatus.PAID or gr.get("paid_at"):
@@ -712,11 +713,10 @@ def _paid_notice_key(pay_id: str, je_id: Optional[str]) -> str:
 async def list_unpaid_grs() -> list[dict]:
     """Return GR records that are unpaid/partial — to populate PAY form."""
     db = get_db()
-    grs = await db.goods_receipts.find({
-        "deleted_at": None,
-        "payment_status": {"$ne": GrPaymentStatus.PAID},
-        "status": {"$nin": list(GrStatus.VOIDED)},  # P1-17: GR batal tidak punya hutang
-    }).sort("receive_date", 1).to_list(None)
+    from services import procurement_reads
+    grs = await procurement_reads.find_grs(payment_status_not=GrPaymentStatus.PAID,
+                                           status_not=list(GrStatus.VOIDED),  # P1-17: GR batal tidak punya hutang
+                                           sort=[("receive_date", 1)])
     vendors_by_id: dict = {}
     async for v in db.vendors.find({}):
         vendors_by_id[v["id"]] = v

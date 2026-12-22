@@ -4,6 +4,8 @@ from typing import Any, Optional
 from core.db import get_db
 from core.exceptions import ValidationError
 from core.money import allocate, cents_to_float, prorate, read_cents
+from services import outlet_reads, procurement_reads
+from services._finance import reads as finance_reads
 
 from services._reports_analytics._common import (
     SUPPORTED_DIMENSIONS, SUPPORTED_METRICS, _dim_value,
@@ -70,18 +72,9 @@ async def report_builder(
 
     # ---- Sales / transaction_count / gross_profit (sales side) ----
     if any(m in metrics for m in ("sales", "transaction_count", "gross_profit")):
-        sales_match: dict = {"deleted_at": None, "status": "validated"}
-        if period_from or period_to:
-            sales_match["sales_date"] = {}
-            if period_from:
-                sales_match["sales_date"]["$gte"] = period_from
-            if period_to:
-                sales_match["sales_date"]["$lte"] = period_to
-        if outlet_ids:
-            sales_match["outlet_id"] = {"$in": outlet_ids}
-        if brand_ids:
-            sales_match["brand_id"] = {"$in": brand_ids}
-        async for d in db.daily_sales.find(sales_match):
+        for d in await outlet_reads.find_sales(status=outlet_reads.SALES_VALIDATED, date_from=period_from or None,
+                                               date_to=period_to or None, outlet=list(outlet_ids) if outlet_ids else None,
+                                               brand=list(brand_ids) if brand_ids else None):
             outlet = outlets_map.get(d.get("outlet_id"))
             brand_id = (outlet or {}).get("brand_id") or d.get("brand_id")
             if brand_ids and brand_id not in brand_ids:
@@ -94,18 +87,9 @@ async def report_builder(
 
     # ---- Purchase value / PO count / GR count / AP exposure ----
     if any(m in metrics for m in ("purchase_value", "po_count", "gr_count", "ap_exposure")):
-        gr_match: dict = {"deleted_at": None}
-        if period_from or period_to:
-            gr_match["receive_date"] = {}
-            if period_from:
-                gr_match["receive_date"]["$gte"] = period_from
-            if period_to:
-                gr_match["receive_date"]["$lte"] = period_to
-        if vendor_ids:
-            gr_match["vendor_id"] = {"$in": vendor_ids}
-        if outlet_ids:
-            gr_match["outlet_id"] = {"$in": outlet_ids}
-        async for gr in db.goods_receipts.find(gr_match):
+        for gr in await procurement_reads.find_grs(date_from=period_from or None, date_to=period_to or None,
+                                                   vendor=list(vendor_ids) if vendor_ids else None,
+                                                   outlet=list(outlet_ids) if outlet_ids else None):
             vendor_id = gr.get("vendor_id")
             outlet_id = gr.get("outlet_id")
             outlet = outlets_map.get(outlet_id)
@@ -153,18 +137,9 @@ async def report_builder(
 
         # PO count
         if "po_count" in metrics:
-            po_match: dict = {"deleted_at": None}
-            if period_from or period_to:
-                po_match["order_date"] = {}
-                if period_from:
-                    po_match["order_date"]["$gte"] = period_from
-                if period_to:
-                    po_match["order_date"]["$lte"] = period_to
-            if vendor_ids:
-                po_match["vendor_id"] = {"$in": vendor_ids}
-            if outlet_ids:
-                po_match["outlet_id"] = {"$in": outlet_ids}
-            async for po in db.purchase_orders.find(po_match):
+            for po in await procurement_reads.find_pos(date_from=period_from or None, date_to=period_to or None,
+                                                       vendor=list(vendor_ids) if vendor_ids else None,
+                                                       outlet=list(outlet_ids) if outlet_ids else None):
                 vendor_id = po.get("vendor_id")
                 outlet_id = po.get("outlet_id")
                 outlet = outlets_map.get(outlet_id)
@@ -183,14 +158,7 @@ async def report_builder(
         async for c in db.chart_of_accounts.find({"type": "cogs", "is_postable": True, "deleted_at": None}):
             cogs_coa_ids.append(c["id"])
         if cogs_coa_ids:
-            je_match: dict = {"deleted_at": None, "status": "posted"}
-            if period_from or period_to:
-                je_match["entry_date"] = {}
-                if period_from:
-                    je_match["entry_date"]["$gte"] = period_from
-                if period_to:
-                    je_match["entry_date"]["$lte"] = period_to
-            async for je in db.journal_entries.find(je_match):
+            for je in await finance_reads.find_posted_journals(date_from=period_from or None, date_to=period_to or None):
                 month = (je.get("entry_date") or je.get("period") or "")[:7]
                 for ln in je.get("lines", []):
                     if ln.get("coa_id") not in cogs_coa_ids:

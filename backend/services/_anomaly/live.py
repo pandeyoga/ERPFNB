@@ -148,7 +148,8 @@ async def check_gr_live(gr_doc: dict, *, user_id: Optional[str] = None) -> list[
         # Lead time (once per GR)
         po_id = gr_doc.get("po_id")
         if po_id:
-            po = await db.purchase_orders.find_one({"id": po_id}) or {}
+            from services import procurement_reads
+            po = await procurement_reads.get_po(po_id=po_id, include_deleted=True) or {}
             order_date = po.get("order_date") or (po.get("sent_at") or "")[:10]
             if order_date:
                 try:

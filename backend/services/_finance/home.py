@@ -4,7 +4,8 @@ from __future__ import annotations
 from typing import Optional
 
 from core.db import get_db, serialize
-from core.money import cents_to_float, read_cents
+from core.money import cents_to_float
+from services import outlet_reads
 
 
 async def sales_validation_queue(
@@ -18,20 +19,11 @@ async def sales_validation_queue(
 ) -> tuple[list[dict], dict]:
     """Queue of daily sales waiting for Finance validation."""
     db = get_db()
-    q: dict = {"deleted_at": None}
-    if period:
-        q["sales_date"] = {"$gte": f"{period}-01", "$lte": f"{period}-31"}
-    if outlet_ids is not None:
-        q["outlet_id"] = {"$in": outlet_ids}
-    elif outlet_id:
-        q["outlet_id"] = outlet_id
-    if status:
-        q["status"] = status
-    else:
-        q["status"] = {"$in": ["submitted", "validated", "rejected"]}
+    crit = {"month": period or None, "outlet": outlet_ids if outlet_ids is not None else (outlet_id or None),
+            "status": status or ["submitted", "validated", "rejected"]}
     skip = (page - 1) * per_page
-    items = await db.daily_sales.find(q).sort([("sales_date", 1)]).skip(skip).limit(per_page).to_list(per_page)
-    total = await db.daily_sales.count_documents(q)
+    items = await outlet_reads.find_sales(**crit, sort=[("sales_date", 1)], skip=skip, limit=per_page)
+    total = await outlet_reads.count_sales(**crit)
     outlet_ids = list({d.get("outlet_id") for d in items if d.get("outlet_id")})
     outlet_names: dict[str, str] = {}
     async for o in db.outlets.find({"id": {"$in": outlet_ids}}):
@@ -53,32 +45,29 @@ async def finance_home(*, outlet_ids: Optional[list[str]] = None, scope=None) ->
     from services._finance.scope import coerce_scope
     db = get_db()
     period = period_now()  # SSOT-11: WIB business period, not the server's UTC date
-    ds: dict = {"deleted_at": None} if outlet_ids is None else {"deleted_at": None, "outlet_id": {"$in": outlet_ids}}
     je: dict = {"deleted_at": None, **coerce_scope(scope).entry_match()}
 
-    pending_sales = await db.daily_sales.count_documents({**ds, "status": "submitted"})
-    rejected_sales = await db.daily_sales.count_documents({**ds, "status": "rejected"})
+    pending_sales = await outlet_reads.count_awaiting_validation(outlet=outlet_ids)
+    rejected_sales = await outlet_reads.count_sales(outlet=outlet_ids, status="rejected")
     je_this_period = await db.journal_entries.count_documents({**je, "period": period})
     je_total = await db.journal_entries.count_documents(je)
     period_from_service_start = f"{period}-01"
-    revenue_agg = await db.daily_sales.aggregate([
-        {"$match": {**ds, "status": "validated", "sales_date": {"$gte": period_from_service_start}}},
-        {"$group": {"_id": None, "total": {"$sum": "$grand_total_sen"}}},   # ADR-0012 F3: Σ integer sen
-    ]).to_list(1)
-    revenue_mtd = cents_to_float(int(revenue_agg[0]["total"] or 0)) if revenue_agg else 0.0
+    revenue_mtd = cents_to_float(await outlet_reads.total_sales_sen(
+        outlet=outlet_ids, status=outlet_reads.SALES_VALIDATED, date_from=period_from_service_start))   # Σ sen
 
     from services._finance.ap import ap_aging
     ap_data = await ap_aging()
     # P3/F7a: ap_aging sudah rupiah tepat dari Σ sen (F2) — tidak dibulatkan ulang
     ap_overdue_total = ap_data.get("buckets", {}).get("d_90p", 0)
 
-    today_period = await db.accounting_periods.find_one({"period": period})
-    period_status = (today_period or {}).get("status", "open")
+    # Status periode = penjaga posting (L-31: periode belum terdaftar mengikuti periode tertutup terakhir)
+    from services._period.guards import is_period_locked
+    period_status = (await is_period_locked(period))["status"] or "open"
 
-    outstanding_ar = 0      # P3/F7a: Σ integer sen (`outstanding_sen`, cadangan cermin lama)
-    async for inv in db.ar_invoices.find({"status": {"$nin": ["paid", "cancelled"]}, "deleted_at": None},
-                                         {"_id": 0, "outstanding": 1, "outstanding_sen": 1}):
-        outstanding_ar += read_cents(inv, "outstanding")
+    # Piutang terbuka = saldo buku pembantu AR (satu angka dengan kontrol data_invariants). Dulu Σ outstanding semua
+    # invoice selain paid/cancelled — invoice DRAFT (belum dijurnal ke piutang) ikut terhitung.
+    from services._ar.aging import ar_subledger_balance
+    outstanding_ar = (await ar_subledger_balance())["balance_sen"]      # Σ integer sen
 
     return {
         "period": period,

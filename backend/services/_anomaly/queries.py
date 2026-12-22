@@ -78,6 +78,15 @@ def _brief(d: dict) -> dict:
     }
 
 
+async def open_count_by_outlet(outlet_ids: list[str]) -> dict[str, int]:
+    """Jumlah anomali terbuka (`OPEN_STATUSES`) per toko — briefing harian toko."""
+    out: dict[str, int] = {}
+    async for a in get_db().anomaly_events.find({"outlet_id": {"$in": list(outlet_ids)}, "deleted_at": None,
+                                                 "status": {"$in": list(OPEN_STATUSES)}}, {"_id": 0, "outlet_id": 1}):
+        out[a["outlet_id"]] = out.get(a["outlet_id"], 0) + 1
+    return out
+
+
 async def open_summary(*, since: Optional[str] = None, severity: Optional[str] = None, limit: int = 5) -> dict:
     """Fungsi baca RESMI anomali terbuka (satu angka, satu fungsi) → {"count", "severe", "items"}.
 

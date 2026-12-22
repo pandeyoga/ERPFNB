@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Optional
 
 from core.db import get_db
 
@@ -120,7 +120,12 @@ async def export_my_data(user: dict) -> dict:
             "preferensi": await db.ai_user_prefs.find_one({"user_id": user["id"]}, {"_id": 0}),
             "notifikasi_tertunda": [{**q, "deliver_at": str(q.get("deliver_at")), "created_at": str(q.get("created_at"))}
                                     for q in await db.ai_notify_queue.find({"user_id": user["id"]}, {"_id": 0}).to_list(500)],
-            "whatsapp": await db.wa_links.find({"user_id": user["id"]}, {"_id": 0, "pin_hash": 0, "code_hash": 0}).to_list(20)}
+            "whatsapp": await _wa_links(user["id"], {"_id": 0, "pin_hash": 0, "code_hash": 0}, limit=20)}
+
+
+async def _wa_links(user_id: str, projection: dict, *, limit: Optional[int] = None) -> list[dict]:
+    from services.wa_bot.service import links_of_user   # impor malas: bot WA memakai modul AI
+    return await links_of_user(user_id, projection=projection, limit=limit)
 
 
 async def delete_my_data(user: dict) -> dict:
@@ -136,7 +141,7 @@ async def delete_my_data(user: dict) -> dict:
            "file": (await db.ai_files.update_many({"user_id": uid, "deleted_at": None}, {"$set": {"deleted_at": now}})).modified_count,
            "umpan_balik": (await db.ai_feedback.delete_many({"user_id": uid})).deleted_count,
            "notifikasi_tertunda": (await db.ai_notify_queue.delete_many({"user_id": uid})).deleted_count}
-    links = [x["id"] async for x in db.wa_links.find({"user_id": uid}, {"id": 1})]
+    links = [x["id"] for x in await _wa_links(uid, {"id": 1})]
     out["pesan_wa"] = (await db.wa_messages.delete_many({"link_id": {"$in": links}})).deleted_count if links else 0
     from core.audit import log as audit_log
     await audit_log(user_id=uid, entity_type="ai_privacy", entity_id=uid, action="delete_my_data", after=out)
