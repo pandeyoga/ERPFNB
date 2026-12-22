@@ -4,10 +4,19 @@
 #   docker compose up -d --build
 name: fnb-erp
 
+# Log container dibatasi (W1-SEC): driver json-file bawaan Docker tanpa batas memenuhi disk VPS dalam hitungan bulan.
+# 5 berkas × 20 MB per container; lihat: docker compose logs --tail=200 <service>.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
 services:
   mongo:
     image: mongo:7
     restart: unless-stopped
+    logging: *default-logging
     # Replica set 1 node "rs0" (audit data 2026-12-12 L-20): transaksi multi-dokumen (posting GR/AP/jurnal atomik),
     # retryWrites, dan oplog untuk backup konsisten (mongodump --oplog). Tanpa auth → tidak perlu keyFile.
     command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
@@ -38,6 +47,7 @@ services:
       context: .
       dockerfile: deploy/backend.Dockerfile
     restart: unless-stopped
+    logging: *default-logging
     env_file: .env
     environment:
       # directConnection: 1 node — tidak bergantung pada nama host anggota replica set, dan URL yang sama tetap jalan
@@ -66,6 +76,7 @@ services:
       context: .
       dockerfile: deploy/web.Dockerfile
     restart: unless-stopped
+    logging: *default-logging
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:-:80}
     ports:

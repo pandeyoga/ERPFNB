@@ -207,7 +207,7 @@ Bagian dari [Laporan Audit UI/UX 2026-10-24](../UI_UX_AUDIT_2026-10-24.md). Seti
 | LOGIN-02 | form | a11y | P2 | Label Email/Password tidak terhubung ke input. Toggle password berupa ikon tanpa aria-label. Tidak ada autocomplete. | Label htmlFor/id dengan tanda *, toggle diberi aria-label + aria-pressed, autoComplete username/current-password, tombol demo diberi aria-label. | Diperbaiki |
 | LOGIN-03 | form | button | P2 | Raw <input>/<button> h-10 dan chip demo raw button text-[11px]. | Komponen Input/Button/Label (h-9, size sm/icon-sm), warna brand lewat style. Submit menampilkan "Memproses…". Semua testid tetap. | Diperbaiki |
 | LOGIN-04 | page | card | P3 | Kartu p-8 rounded-2xl, wrapper py-16 dan mb-8. | p-6 rounded-xl, py-10/mb-6. p-6 sengaja dipertahankan sebagai pengecualian kartu auth mandiri. | Diperbaiki |
-| LOGIN-05 | page | language | P3 | "DEMO — password" dan tautan "FNBGROUP.ID" bergaya mono uppercase. | "Akun demo — password: Demo@2026", tautan "← fnbgroup.id" dengan Inter uppercase tracking. | Diperbaiki |
+| LOGIN-05 | page | language | P3 | "DEMO — password" dan tautan "FNBGROUP.ID" bergaya mono uppercase. | "Akun demo — password: ‹password demo›", tautan "← fnbgroup.id" dengan Inter uppercase tracking. | Diperbaiki |
 
 ## `/no-access` — Akses Belum Tersedia
 

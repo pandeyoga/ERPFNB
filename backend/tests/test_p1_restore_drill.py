@@ -208,5 +208,8 @@ def test_install_memasang_latihan_triwulanan_dan_backup_membaca_db_name_saat_jal
     src = open(os.path.join(REPO, "deploy", "install.sh"), encoding="utf-8").read()
     assert "fnb-erp-restore-drill" in src and "1,4,7,10" in src
     assert "restore-drill.sh" in src
-    # skrip backup membaca DB_NAME dari .env saat jalan (bisa berubah setelah swap), bukan nilai saat instal
-    assert r"db_name=\$(sed -n 's/^DB_NAME=//p'" in src and '--db "\\$db_name"' in src
+    # skrip backup membaca DB_NAME dari .env saat jalan (bisa berubah setelah swap), bukan nilai saat instal.
+    # W1-SEC: logika backup pindah ke deploy/backup.sh; install.sh memasang `fnb-erp-backup` sebagai pembungkusnya.
+    assert 'exec bash "$APP_DIR/deploy/backup.sh"' in src
+    backup = open(os.path.join(REPO, "deploy", "backup.sh"), encoding="utf-8").read()
+    assert 'db_name="$(get_env DB_NAME)"' in backup and '--db "$db_name"' in backup

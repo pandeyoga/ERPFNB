@@ -85,7 +85,7 @@ async def set_value(
         raise ValidationError("Value wajib", field="value")
     if is_env_only(key):
         raise ValidationError(f"{key.strip()} hanya bisa diatur lewat env server (.env), bukan Admin → Integrations "
-                              "— penyimpanan berkas adalah konfigurasi infrastruktur (audit S-29)", field="key")
+                              "— konfigurasi infrastruktur (penyimpanan berkas, URL pemantau; audit S-29)", field="key")
     await _ensure_index()
     meta = KNOWN_SETTINGS.get(key, {})
     # S-18 / A3-22: kunci yang di katalog (atau dari namanya) rahasia SELALU terenkripsi — pemanggil hanya boleh

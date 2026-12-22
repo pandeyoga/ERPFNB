@@ -34,7 +34,7 @@ async def list_pending_reviews(
     content_type: Optional[str] = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.read")),
 ):
     """List all CMS items awaiting review across all content types."""
     results = [_serialize_doc(doc) for doc in await cms_content.list_pending_reviews(content_type)]
@@ -48,7 +48,7 @@ async def list_pending_reviews(
 async def submit_for_review(
     content_type: str,
     item_id: str,
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.write")),
 ):
     """Submit a CMS item for review (changes workflow_status to pending_review)."""
     if content_type not in CONTENT_COLLECTION_MAP:
@@ -76,7 +76,7 @@ async def approve_content(
     content_type: str,
     item_id: str,
     payload: Optional[CmsReviewDecisionIn] = None,
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.write")),
 ):
     """Approve a CMS item and publish it."""
     if content_type not in CONTENT_COLLECTION_MAP:
@@ -110,7 +110,7 @@ async def reject_content(
     content_type: str,
     item_id: str,
     payload: Optional[CmsReviewDecisionIn] = None,
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.write")),
 ):
     """Reject a CMS item with a comment. Returns to draft state."""
     if content_type not in CONTENT_COLLECTION_MAP:
@@ -140,7 +140,7 @@ async def reject_content(
 async def get_workflow_history(
     content_type: str,
     item_id: str,
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.read")),
 ):
     """Get workflow history for a CMS item."""
     if content_type not in CONTENT_COLLECTION_MAP:

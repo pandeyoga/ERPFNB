@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Uji ujung-ke-ujung deploy/install.sh di runner CI (Docker asli, MongoDB asli, tanpa domain → http://localhost):
 #   1. instal baru: database kosong + Super Admin → login & /api/auth/me; MongoDB replica set rs0 + transaksi aktif;
-#      validator *_sen (ADR-0015) menolak float
+#      validator *_sen (ADR-0015) menolak float; header keamanan halaman SPA (CSP, Permissions-Policy, tanpa HSTS di
+#      http) & jalur SSE chat agen tanpa buffering
 #   2. jalankan ulang (update): .env/secret tidak berubah, data tetap, login tetap jalan
-#   3. backup harian (fnb-erp-backup, mongodump --oplog, tanpa .env) → pulihkan ke instalasi baru → login akun lama
+#   3. backup harian (fnb-erp-backup, mongodump --oplog, tanpa .env; retensi mingguan/bulanan = hard link; disk kurang →
+#      gagal + alarm Super Admin) → pulihkan ke instalasi baru → login akun lama
 #   3b. latihan pulih (fnb-erp-restore-drill → DB sementara, verifikasi, dihapus) → pulihkan ke DB BARU + swap DB_NAME
 #       → login → rollback → hapus DB lama (P1-14)
 #   4. instal baru dengan data demo → password demo publik (Demo@2026) sudah tidak berlaku
@@ -48,9 +50,20 @@ PW="$(cred Password)"; [ -n "$PW" ]
 curl -fsS http://localhost/ | grep -q '<div id="root">'
 [ "$(curl -fsS http://localhost/api/auth/login-options | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["demo_accounts"])')" = False ]  # login tanpa panel akun demo
 if curl -fsS http://localhost/ | grep -qi 'emergent\|posthog'; then echo "index.html memuat skrip pihak ketiga"; exit 1; fi
+# Header keamanan halaman SPA dari Caddy (setara _CSP backend) — http (SITE_ADDRESS :80) → tanpa HSTS
+hdr="$(curl -fsS -D - -o /dev/null http://localhost/ | tr -d '\r')"
+echo "$hdr" | grep -qi "^content-security-policy: default-src 'self';.*media-src 'self' blob:;.*connect-src 'self' wss:;.*frame-ancestors 'none'" \
+  || { echo "CSP halaman SPA hilang/berubah:"; echo "$hdr"; exit 1; }
+echo "$hdr" | grep -qi '^permissions-policy: camera=(), microphone=(self), geolocation=()$' \
+  || { echo "Permissions-Policy halaman SPA hilang/berubah:"; echo "$hdr"; exit 1; }
+if echo "$hdr" | grep -qi '^strict-transport-security:'; then echo "HSTS terkirim lewat http"; exit 1; fi
+# SSE chat agen lewat blok @sse Caddyfile (flush_interval -1, tanpa encode): penanda X-Accel-Buffering, tanpa kompresi
+sse="$(curl -sS -D - -o /dev/null -H 'Accept-Encoding: gzip, zstd' http://localhost/api/ai/agent/runs/e2e/stream | tr -d '\r')"
+echo "$sse" | grep -qi '^x-accel-buffering: no$' || { echo "jalur SSE tidak lewat blok @sse:"; echo "$sse"; exit 1; }
+if echo "$sse" | grep -qi '^content-encoding:'; then echo "respons SSE dikompresi"; exit 1; fi
 [ "$(rs_state)" = "rs0 true" ]
 [ "$(health_tx)" = True ]
-pass "instal baru: Super Admin bisa login, hanya 1 pengguna, halaman tersaji tanpa skrip pihak ketiga, MongoDB replica set rs0 (transaksi aktif)"
+pass "instal baru: Super Admin bisa login, hanya 1 pengguna, halaman tersaji tanpa skrip pihak ketiga (CSP + Permissions-Policy, tanpa HSTS di http, SSE tanpa buffer), MongoDB replica set rs0 (transaksi aktif)"
 # ADR-0015: validator $jsonSchema *_sen (int/long) dipasang saat boot setelah migrasi uang — float di *_sen DITOLAK server
 mq() { sudo docker compose exec -T mongo mongosh --quiet fnb_erp --eval "$1" | tr -d '\r'; }
 [ "$(mq 'const o = (db.getCollectionInfos({name: "journal_entries"})[0] || {}).options || {}; const v = o.validator || {};
@@ -85,6 +98,20 @@ sudo test -s "$ARCH"
 sudo bash -c 'ls /var/backups/fnb-erp/uploads-*.tar.gz' >/dev/null
 [ -z "$(sudo find /var/backups/fnb-erp -maxdepth 1 \( -name 'env-*' -o -name '*.part' \))" ] \
   || { echo ".env / arsip setengah jadi ada di folder backup"; exit 1; }
+# Retensi bertingkat: backup pertama minggu/bulan ini → hard link (inode sama, tanpa salinan kedua) di weekly/ & monthly/
+for t in weekly monthly; do
+  L="$(sudo bash -c "ls /var/backups/fnb-erp/$t/*--db-*.archive.gz" | head -1)"; [ -n "$L" ]
+  [ "$(sudo stat -c %i "$L")" = "$(sudo stat -c %i "/var/backups/fnb-erp/$(basename "${L#*--}")")" ] \
+    || { echo "$t bukan hard link arsip harian: $L"; exit 1; }
+done
+# Disk kurang → backup gagal (exit 1), tanpa arsip baru/.part, baris "backup GAGAL" + alarm ops ke Super Admin
+n_before="$(sudo find /var/backups/fnb-erp -maxdepth 1 -name 'db-*.archive.gz' | wc -l)"
+if sudo env BACKUP_MIN_FREE_MB=99999999 fnb-erp-backup > /tmp/backup-fail.log 2>&1; then echo "backup tidak gagal saat disk kurang"; exit 1; fi
+grep -q 'backup GAGAL: langkah .cek sisa disk.' /tmp/backup-fail.log || { cat /tmp/backup-fail.log; exit 1; }
+[ "$(sudo find /var/backups/fnb-erp -maxdepth 1 -name 'db-*.archive.gz' | wc -l)" = "$n_before" ]
+[ -z "$(sudo find /var/backups/fnb-erp -maxdepth 1 -name '*.part')" ]
+[ "$(sudo docker compose exec -T mongo mongosh --quiet fnb_erp --eval 'db.notifications.countDocuments({title: "Backup harian gagal"})' | tr -dc '0-9')" -ge 1 ] \
+  || { echo "alarm backup gagal tidak sampai ke Super Admin"; exit 1; }
 KEY="$(sudo sed -n 's/^SECRETS_ENCRYPTION_KEY=//p' .env)"
 sudo cp "$ARCH" /tmp/restore.archive.gz
 fresh
@@ -92,7 +119,7 @@ inst "SECRETS_ENCRYPTION_KEY=$KEY" RESTORE_FILE=/tmp/restore.archive.gz --data r
 [ "$(sudo sed -n 's/^SECRETS_ENCRYPTION_KEY=//p' .env)" = "$KEY" ]
 [ "$(login ci.owner@contoh.com "$PW")" = ci.owner@contoh.com ]
 [ "$(rs_state)" = "rs0 true" ]
-pass "backup harian (oplog) berisi database+upload, tanpa .env; pulihkan ke instalasi baru: akun lama login, kunci enkripsi lama dipakai"
+pass "backup harian (oplog) berisi database+upload, tanpa .env, mingguan/bulanan = hard link; disk kurang → gagal + alarm Super Admin; pulihkan ke instalasi baru: akun lama login, kunci enkripsi lama dipakai"
 echo "::endgroup::"
 
 echo "::group::3b. Latihan pulih → pulihkan ke database baru (swap) → rollback → hapus database lama"

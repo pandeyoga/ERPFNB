@@ -24,7 +24,7 @@ async def track_page_view_admin(payload: PublicPageViewIn):
 @router.get("/analytics/overview")
 async def analytics_overview(
     days: int = Query(30, ge=7, le=365),
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.read")),
 ):
     """Analytics overview: total views, daily trend, top content."""
     return ok_envelope(await cms_analytics.overview(days))
@@ -35,7 +35,7 @@ async def analytics_popular(
     days: int = Query(30, ge=1, le=365),
     content_type: Optional[str] = Query(None),
     limit: int = Query(10, ge=1, le=50),
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.read")),
 ):
     """Top content by page views."""
     return ok_envelope(await cms_analytics.popular(days, content_type, limit))

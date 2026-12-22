@@ -173,8 +173,7 @@ A robust FARM-stack ERP for a multi-brand F&B group (Torado Group), covering Fin
 ---
 
 ## Credentials
-- admin@torado.id / Torado@2026 (SUPER_ADMIN)
-- finance@torado.id / Torado@2026 (Finance Manager)
+- Akun SUPER_ADMIN & Finance Manager seed — lihat .env / pengaturan seed (kredensial tidak ditulis di dokumen)
 
 ---
 
@@ -310,7 +309,7 @@ Hasil: **3 bug ASLI (FIXED)**, **19 artefak** (false-positive testing lama yg ta
 - Clone ulang repo ke /app (env files dipertahankan: MONGO_URL/DB_NAME/REACT_APP_BACKEND_URL; ditambah JWT_SECRET, TIMEZONE).
 - Install deps: pip requirements + yarn (yarn.lock frontend dibuat ulang), playwright chromium untuk tour probe.
 - Seed: `scripts/seed_reset.sh` 20/20 OK, integrity gate PASS, intent audit PASS.
-- Verifikasi: 6 user demo login OK (Demo@2026), pytest backend 229 passed, tour probe PASS=128 PARTIAL=22 FAIL=0, smoke E2E testing agent lulus (iteration_10).
+- Verifikasi: 6 user demo login OK, pytest backend 229 passed, tour probe PASS=128 PARTIAL=22 FAIL=0, smoke E2E testing agent lulus (iteration_10).
 - Fix kecil: `tests/test_bank_recon.py` pakai tanggal relatif (seed data relatif terhadap hari ini; tanggal hardcoded 2026-06 sudah drift).
 - Kredensial: lihat memory/test_credentials.md.
 - **KEPUTUSAN USER (WAJIB DIPATUHI): penyimpanan file upload TETAP di disk lokal** (`/app/uploads`, `/app/backend/uploads`).

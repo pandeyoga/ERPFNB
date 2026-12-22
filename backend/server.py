@@ -446,15 +446,13 @@ async def root():
 
 @app.post("/api/errors/client")
 async def log_client_error(request: Request):
-    """Phase 5 — Receive client-side ErrorBoundary reports. Best-effort, never 500."""
+    """Laporan galat klien (ErrorBoundary & logger.error frontend). Best-effort, never 500.
+    S-17 / R3-11: publik → bucket rate limit public_form, body ≤ 16 KB, field dipotong & PII disamarkan, hanya log
+    (services/client_errors.py)."""
+    logged = False
     try:
-        body = await request.json()
-        body = body if isinstance(body, dict) else {}
-        # S-17 / R3-11: endpoint publik — panjang field dibatasi agar log tidak bisa dibanjiri
-        def _cut(v, n):
-            return str(v)[:n] if v is not None else None
-        logger.warning(f"client_error_boundary ref={_cut(body.get('error_ref'), 64)} scope={_cut(body.get('scope'), 64)} "
-                       f"msg={_cut(body.get('message'), 500)}")
-    except Exception:
+        from services.client_errors import record
+        logged = await record(request)
+    except Exception:  # noqa: BLE001
         pass
-    return {"success": True, "data": {"logged": True}, "errors": None, "meta": None}
+    return {"success": True, "data": {"logged": logged}, "errors": None, "meta": None}

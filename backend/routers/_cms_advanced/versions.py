@@ -16,7 +16,7 @@ async def list_versions(
     content_type: str,
     item_id: str,
     limit: int = Query(20, ge=1, le=100),
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.read")),
 ):
     """List version history for a CMS item."""
     cms_content.require_content_type(content_type, list_valid=True)
@@ -29,7 +29,7 @@ async def get_version_detail(
     content_type: str,
     item_id: str,
     version_num: int,
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.read")),
 ):
     """Get full snapshot data for a specific version."""
     cms_content.require_content_type(content_type)
@@ -44,7 +44,7 @@ async def restore_version(
     content_type: str,
     item_id: str,
     version_num: int,
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.write")),
 ):
     """Restore a CMS item to a previous version snapshot."""
     cms_content.require_content_type(content_type)

@@ -105,6 +105,9 @@ PERMISSIONS_CATALOG: list[dict] = [
     {"code": "finance.budget.create", "category": "Finance", "label": "Create budget"},
     {"code": "finance.budget.update", "category": "Finance", "label": "Update budget"},
     {"code": "finance.budget.delete", "category": "Finance", "label": "Delete budget"},
+    # SEC-12: dulu `require_perm("admin")` (kode tak ada di katalog → hanya `*`). Tanpa grant bawaan: admin memberikannya
+    # lewat layar Peran bila perlu.
+    {"code": "finance.budget.unlock", "category": "Finance", "label": "Unlock locked budget"},
     
     # Sprint 2 — AR Ledger
     {"code": "finance.ar.read", "category": "Finance", "label": "Read AR invoices"},

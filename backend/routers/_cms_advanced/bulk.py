@@ -13,7 +13,7 @@ router = APIRouter()
 async def bulk_action(
     content_type: str,
     payload: CmsBulkActionIn,
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.write")),
 ):
     """Bulk publish/unpublish/delete CMS items. Body `{action, ids}` (G9: id teks ketat — operator Mongo → 422)."""
     return ok_envelope(await cms_content.bulk_action(content_type, payload.action, payload.ids))

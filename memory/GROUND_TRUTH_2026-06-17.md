@@ -325,7 +325,7 @@ Verifikasi code-first (bukan klaim dokumen):
 - **health_check 25/25 PASS** · **intent_audit_5portals 25/25 PASS** · **intent_audit_remaining 21/21 PASS**.
 - **ux_audit --strict 0 ERROR/0 WARN (381 file)** · **audit_all --strict OK** (0 orphan module).
 - **pytest 233 passed, 11 skipped** · esbuild 0 syntax error.
-- Login demo `admin@torado.id/Torado@2026` → token OK; /login page render OK; public site + API serve data nyata.
+- Login demo (akun seed) → token OK; /login page render OK; public site + API serve data nyata.
 
 > Catatan jujur (tetap berlaku): belum exhaustive UI clickthrough untuk semua ~180 fitur authenticated.
 > Screenshot tool environment ini hanya menampilkan capture awal `page_url`, jadi verifikasi render
@@ -387,11 +387,11 @@ terpasang, DB di-seed penuh. Mengikuti protokol `scripts/load_context.sh` (baca 
 - **intent_audit_5portals 25/25 PASS** · **intent_audit_remaining 21/21 PASS**.
 - **Frontend HTTP 200** (compile bersih); **/login render OK** (title "Torado Group — ERP", form Masuk +
   role quick-fill Admin/Executive/Finance/Procurement/Outlet).
-- **Login demo** `admin@torado.id/Torado@2026` → access_token OK (272 chars).
+- **Login demo** (akun seed) → access_token OK (272 chars).
 
 ### Catatan housekeeping:
 - `memory/test_credentials.md` sebelumnya **MISSING** di env ini → **dibuat ulang** (code-first dari
-  `seed/seed_demo.py` + koleksi `users`): 10 user, semua password `Torado@2026`, token key FE
+  `seed/seed_demo.py` + koleksi `users`): 10 user (password: lihat .env / pengaturan seed), token key FE
   `aurora_access_token`.
 - Tidak ada perubahan kode/tema. Tidak ada bug baru ditemukan saat restorasi ini (env clean).
 

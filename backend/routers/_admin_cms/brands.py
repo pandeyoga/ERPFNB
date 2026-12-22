@@ -19,7 +19,7 @@ router = APIRouter()
 @router.get("/brands")
 async def admin_list_brands(
     status: Optional[str] = Query(None),
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.read")),
 ):
     """Admin: List all brands (including drafts)."""
     return ok_envelope(await cms_content.list_brands(status))
@@ -28,7 +28,7 @@ async def admin_list_brands(
 @router.post("/brands")
 async def admin_create_brand(
     payload: CreateBrandRequest,
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.write")),
 ):
     """Admin: Create new brand."""
     brand_id = await cms_content.create_brand(payload.dict())
@@ -39,7 +39,7 @@ async def admin_create_brand(
 async def admin_update_brand(
     brand_id: str,
     payload: UpdateBrandRequest,
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.write")),
 ):
     """Admin: Update brand (snapshot versi dibuat sebelum diubah)."""
     changed = await cms_content.update_brand(brand_id, payload.dict(exclude_unset=True),
@@ -52,7 +52,7 @@ async def admin_update_brand(
 @router.delete("/brands/{brand_id}")
 async def admin_delete_brand(
     brand_id: str,
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.write")),
 ):
     """Admin: Soft delete brand."""
     await cms_content.delete_brand(brand_id)
@@ -62,7 +62,7 @@ async def admin_delete_brand(
 @router.post("/brands/{brand_id}/clone")
 async def admin_clone_brand(
     brand_id: str,
-    user: dict = Depends(require_perm("admin", "cms")),
+    user: dict = Depends(require_perm("admin.cms.write")),
 ):
     """Admin: Clone a brand as a new draft (copy all fields, reset status/schedule)."""
     cloned = await cms_content.clone_brand(brand_id)
