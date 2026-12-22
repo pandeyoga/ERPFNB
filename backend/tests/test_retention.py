@@ -26,6 +26,7 @@ from core import collections as reg
 from core import db as core_db
 from core.config import settings
 from services import archival_service  # diimpor saat modul dimuat (env override harus dibaca saat run)
+from tests.ai_fakes import stream_from_create
 
 USER = {"id": "u1", "email": "u1@x", "full_name": "Uji", "role_ids": [], "outlet_ids": ["*"],
         "permissions": ["ai.agent.use", "ai.agent.automate"]}
@@ -67,6 +68,7 @@ def fake_model(monkeypatch):
             input_tokens=5, output_tokens=3), content=[types.SimpleNamespace(
                 model_dump=lambda **k: {"type": "text", "text": "Siap."})])
     monkeypatch.setattr(ai, "create", fake_create)
+    monkeypatch.setattr(ai, "stream_create", stream_from_create(fake_create))  # runtime memakai stream
 
 
 # ---------------------------------------------------------------- produsen asli

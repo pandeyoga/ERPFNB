@@ -4,6 +4,10 @@
  * Tautan [label](url) → label; judul & poin daftar → kalimat. Yang dibacakan hanya bagian awal: sampai sebelum tabel
  * pertama (bila bagian itu berisi kalimat) dan maks. ±maxChars, dipotong di batas kalimat. Bila ada yang dibuang
  * atau dipotong, ditambah "Rinciannya ada di layar." (total tetap ≤ maxChars).
+ *
+ * Jawaban yang masih ditulis (streaming): speakableSentences(draf) → kalimat yang sudah aman dibacakan (baris lengkap +
+ * kalimat lengkap di baris terakhir, berhenti di tabel/blok kode pertama); remainderAfter(toSpeech(final), dibacakan)
+ * → sisa yang belum dibacakan saat jawaban final tiba.
  */
 
 export const MORE_ON_SCREEN = "Rinciannya ada di layar.";
@@ -99,6 +103,50 @@ export function toSpeech(markdown, maxChars = 1500) {
   const needsMore = dropped || text.length > max;
   const t = truncate(text, needsMore ? max - MORE_ON_SCREEN.length - 1 : max);
   return needsMore ? `${t.text} ${MORE_ON_SCREEN}` : t.text;
+}
+
+/** Teks kalimat → daftar kalimat. Batas = tanda akhir + spasi, jadi angka "Rp 1.250.000" tidak terpecah. */
+export function splitSentences(text) {
+  return String(text || "").replace(/([.!?…]+["')\]]*)\s+/g, "$1\u0000").split("\u0000").map((x) => x.trim()).filter(Boolean);
+}
+
+const isFence = (l) => /^\s*(```|~~~)/.test(l);
+
+/** Jawaban yang SEDANG DITULIS → { sentences, stop }. Hanya baris yang sudah lengkap (diakhiri baris baru) dan kalimat
+ *  lengkap (tanda akhir + spasi) di baris terakhir, sehingga kalimat yang sudah dikembalikan tidak berubah lagi saat teks
+ *  bertambah. `stop` = bertemu tabel atau blok kode: bacaan awal berhenti di situ (seperti toSpeech). */
+export function speakableSentences(markdown) {
+  const src = String(markdown || "").replace(/\r\n?/g, "\n");
+  const nl = src.lastIndexOf("\n");
+  const complete = nl >= 0 ? src.slice(0, nl).split("\n") : [];
+  const last = nl >= 0 ? src.slice(nl + 1) : src;
+  const lines = [];
+  let stop = false;
+  for (const l of complete) {
+    if (isTableLine(l) || isFence(l)) { stop = true; break; }
+    lines.push(l);
+  }
+  if (!stop) {
+    if (isTableLine(last) || isFence(last)) stop = true;
+    else if (!/^\s*[`~]/.test(last)) { // "``" bisa jadi awal blok kode yang masih ditulis → tunggu baris lengkap
+      // penanda judul/kutipan/poin ("1. ", "- ") dibuang dulu agar "1." tidak dianggap kalimat
+      const body = last.replace(/^\s*#{1,6}\s+/, "").replace(/^\s*(>\s*)+/, "")
+        .replace(/^\s*(?:[-*+•]|\d{1,3}[.)])\s+(\[[ xX]\]\s+)?/, "");
+      const m = body.match(/^[\s\S]*[.!?…]["')\]]*(?=\s)/);
+      if (m) lines.push(m[0]);
+    }
+  }
+  return { sentences: splitSentences(linesToText(lines)), stop };
+}
+
+/** Sisa `full` (hasil toSpeech jawaban final) sesudah kalimat terakhir yang sudah dibacakan. Kalimat itu tidak ada di
+ *  jawaban final (mis. teks pendek sebelum alat yang tidak ikut jawaban akhir) → seluruh `full`. */
+export function remainderAfter(full, spoken) {
+  const text = String(full || "");
+  const lastSpoken = spoken?.length ? spoken[spoken.length - 1] : "";
+  if (!lastSpoken) return text;
+  const i = text.indexOf(lastSpoken);
+  return i < 0 ? text : text.slice(i + lastSpoken.length).trim();
 }
 
 export default toSpeech;

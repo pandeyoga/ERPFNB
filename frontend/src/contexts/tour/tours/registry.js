@@ -318,6 +318,8 @@ export const tourRegistry = {
 // TOUR VERSIONS
 // ============================================================
 export const TOUR_VERSIONS = {
+  // Asisten AI — v2: langkah dikte & Mode suara
+  "ai-assistant": 2,
   // Outlet
   "outlet-home": 1,
   "outlet-daily-orders": 1,

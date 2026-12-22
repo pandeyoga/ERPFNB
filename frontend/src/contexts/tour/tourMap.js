@@ -379,7 +379,7 @@ const tourMetadata = {
   "general-navigation": { title: "Navigasi Umum", description: "Cara mengelola sistem ERP secara umum" },
   "approval-center": { title: "Pusat Persetujuan", description: "Inbox persetujuan terpusat + delegasi untuk semua dokumen" },
   "my-approvals": { title: "My Approvals", description: "Inbox persetujuan personal — approve/reject cepat" },
-  "ai-assistant": { title: "Asisten AI", description: "Tanya, analisis, lampiran, dan aksi yang Anda setujui" },
+  "ai-assistant": { title: "Asisten AI", description: "Tanya (ketik/suara), analisis, lampiran, dan aksi yang Anda setujui" },
 };
 
 // =====================================================

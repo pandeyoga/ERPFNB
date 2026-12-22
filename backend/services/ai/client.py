@@ -7,18 +7,20 @@ generator jurnal, briefing, dll.) dan agen — memanggil `create()` / `ask()` di
 - kebijakan AI (`system_settings.key = "ai_policy"`): tombol darurat `enabled`, anggaran bulanan (peringatan, bukan
   batas keras — keputusan D6), ambang peringatan;
 - pemakaian & biaya dicatat per fitur/pengguna di `ai_usage`;
-- penolakan model (stop_reason `refusal`) memakai *server-side fallback* Anthropic (beta).
+- penolakan model (stop_reason `refusal`) memakai *server-side fallback* Anthropic (beta);
+- `stream_create()` = versi streaming `create()` (teks mengalir ke `on_text`) dengan gerbang & pencatatan yang sama.
 
 Rencana: docs/ai/AGENTIC_AI_PLAN_2026-11-25.md §6.2.
 """
 from __future__ import annotations
 
 import base64
+import inspect
 import logging
 import time
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any, Awaitable, Callable, Optional, Union
 
 from core.config import settings
 from core.db import get_db
@@ -255,6 +257,80 @@ async def create(*, feature: str, user_id: Optional[str] = None, api_key_overrid
                        latency_ms=int((time.perf_counter() - t0) * 1000),
                        status_="refusal" if resp.stop_reason == "refusal" else "ok")
     return resp
+
+
+# ---------------- panggilan model: streaming ----------------
+
+TextCallback = Callable[[str], Union[None, Awaitable[None]]]
+
+
+async def stream_create(*, feature: str, on_text: Optional[TextCallback] = None, user_id: Optional[str] = None,
+                        api_key_override: Optional[str] = None, model: Optional[str] = None, fallback: bool = True,
+                        betas: Optional[list[str]] = None, **params: Any):
+    """Seperti `create()`, tetapi lewat streaming Anthropic: `on_text(delta)` (fungsi biasa atau `async`) dipanggil
+    untuk tiap potongan TEKS jawaban saat model menulis (bukan thinking/input alat). Mengembalikan pesan final dari
+    `get_final_message()` — bentuknya sama dengan hasil `create()` (content, stop_reason, usage, model).
+
+    Gerbang & pencatatan sama dengan `create()` dan memakai helper yang sama: `status()` (tombol darurat/env/kunci),
+    `get_client()`, model default `AI_MODEL`, fallback penolakan server-side (`FALLBACK_BETA`), `record_usage()`
+    (biaya + peringatan anggaran). Gerbang baru di `create()` WAJIB ikut dipanggil di sini —
+    `tests/test_ai_stream.py::test_stream_create_memanggil_gerbang_yang_sama_dengan_create` menjaganya.
+
+    Beda streaming: fallback penolakan di tengah jawaban mempertahankan potongan model pertama + blok `fallback` lalu
+    lanjut dengan model pengganti (non-streaming membuang potongan itu) — pemanggil yang mengirim ulang riwayat harus
+    membuang blok non-teks sebelum blok `fallback` terakhir (lihat `agent.runtime._echo_safe`). Galat/batal di tengah
+    stream dicatat dengan pemakaian token sebagian (bila sudah ada) agar biaya tidak hilang. Galat `on_text` dicatat
+    di log dan tidak memutus jawaban.
+    """
+    st = await status()
+    if not api_key_override and not st["available"]:
+        raise AIUnavailable(st["reason"])
+    client = await get_client(api_key_override)
+    mdl = model or st["model"]
+    params.setdefault("max_tokens", 8000)
+    t0 = time.perf_counter()
+    stream = None
+    cb_failed = False
+    try:
+        if fallback or betas:
+            extra = {"fallbacks": "default"} if fallback else {}
+            manager = client.beta.messages.stream(
+                model=mdl, betas=[*([FALLBACK_BETA] if fallback else []), *(betas or [])], **extra, **params)
+        else:
+            manager = client.messages.stream(model=mdl, **params)
+        async with manager as stream:
+            async for event in stream:
+                if on_text is None or getattr(event, "type", "") != "text" or not getattr(event, "text", ""):
+                    continue
+                try:
+                    out = on_text(event.text)
+                    if inspect.isawaitable(out):
+                        await out
+                except Exception:  # noqa: BLE001 — tampilan langsung opsional, jawaban tetap jalan
+                    if not cb_failed:
+                        logger.warning("stream_create on_text gagal (%s)", feature, exc_info=True)
+                    cb_failed = True
+            resp = await stream.get_final_message()
+    except BaseException as e:  # noqa: BLE001 — termasuk batal (CancelledError): token yang sudah keluar tetap dibayar
+        partial = _stream_snapshot(stream)
+        await record_usage(feature=feature, user_id=user_id, model=getattr(partial, "model", None) or mdl,
+                           usage=getattr(partial, "usage", None), latency_ms=int((time.perf_counter() - t0) * 1000),
+                           status_="error", error=f"{type(e).__name__}: {e}", extra={"stream": True})
+        raise
+    await record_usage(feature=feature, user_id=user_id, model=getattr(resp, "model", mdl) or mdl, usage=resp.usage,
+                       latency_ms=int((time.perf_counter() - t0) * 1000),
+                       status_="refusal" if resp.stop_reason == "refusal" else "ok", extra={"stream": True})
+    return resp
+
+
+def _stream_snapshot(stream: Any) -> Any:
+    """Pesan sebagian dari stream yang terputus (None bila `message_start` belum diterima)."""
+    if stream is None:
+        return None
+    try:
+        return stream.current_message_snapshot
+    except Exception:  # noqa: BLE001 — SDK: assert bila belum ada snapshot
+        return None
 
 
 def text_of(resp: Any) -> str:
