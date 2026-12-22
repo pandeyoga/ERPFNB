@@ -275,7 +275,7 @@ export default function AIAutomationsPage() {
             <Button onClick={() => { setEditing(null); setOpen(true); }} data-testid="automation-add"><Plus /> Buat otomasi</Button>
           </>
         )} />
-      <Card className="p-0 overflow-hidden">
+      <Card className="p-0 overflow-hidden" data-testid="automation-table-card">
         <DataTable rows={rows || []} loading={!rows} rowTestIdPrefix="automation-row"
           columns={[
             { key: "name", label: "Nama", primary: true, render: (a) => (

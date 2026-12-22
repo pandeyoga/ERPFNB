@@ -72,12 +72,9 @@ async def _mtd_expense(
     if not exp_ids:
         return 0.0
 
-    je_match: dict[str, Any] = {
-        "deleted_at": None, "status": "posted",
-        "entry_date": {"$gte": start, "$lte": cap},
-    }
+    from services._finance import reads as finance_reads
     total = 0   # ADR-0012: Σ (Dr − Cr) dalam integer sen
-    async for je in db.journal_entries.find(je_match):
+    for je in await finance_reads.find_posted_journals(date_from=start, date_to=cap):
         for ln in je.get("lines", []):
             if ln.get("coa_id") not in exp_ids:
                 continue
@@ -93,20 +90,13 @@ async def _mtd_revenue(
     outlet_id: Optional[str], brand_id: Optional[str], period: str,
 ) -> float:
     """Sum validated daily_sales grand_total for the period [start, today]."""
-    db = get_db()
+    from services import outlet_reads
     start, period_end = _period_bounds(period)
     today_iso = _biz_today()
     cap = min(today_iso, period_end)
-    match: dict[str, Any] = {
-        "deleted_at": None, "status": "validated",
-        "sales_date": {"$gte": start, "$lte": cap},
-    }
-    if outlet_id:
-        match["outlet_id"] = outlet_id
-    if brand_id:
-        match["brand_id"] = brand_id
     total = 0   # ADR-0012: Σ grand_total dalam integer sen
-    async for d in db.daily_sales.find(match):
+    for d in await outlet_reads.find_sales(status=outlet_reads.SALES_VALIDATED, date_from=start, date_to=cap,
+                                           outlet=outlet_id or None, brand=brand_id or None):
         total += read_cents(d, "grand_total")
     return cents_to_float(total)
 

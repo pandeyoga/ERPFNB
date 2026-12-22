@@ -242,21 +242,21 @@ const hrIncentiveTour = {
 
 // ─── Compensation Hub ──────────────────────────────────────────────
 const hrCompensationHubTour = {
-  name: "Compensation Hub — Remunerasi & Benefits",
-  description: "7 modul remunerasi karyawan dalam satu workspace.",
+  name: "Compensation Hub — Remunerasi",
+  description: "Payroll, insentif, kasbon, dan service charge karyawan dalam satu workspace.",
   steps: [
     {
       target: "[data-testid='compensation-hub']",
       title: "Compensation Hub",
-      content: "Semua modul **remunerasi karyawan** dalam satu tempat:\n\n\u2022 Payroll, Service Charge, Incentive\n\u2022 Advances, Vouchers, Deductions\n\u2022 Leave Balance",
+      content: "Modul **remunerasi karyawan** dalam satu tempat:\n\n\u2022 Payroll, Incentive, Advances (kasbon)\n\u2022 Service Charge\n\n**Voucher & FOC** ada di menu **Outlet**, **LB Fund** di menu **Keuangan**.",
       placement: "center",
       disableBeacon: true,
       variant: "hero",
     },
     {
       target: "[data-testid='comp-tabs']",
-      title: "7 Tab Kompensasi",
-      content: "Tab sesuai jenis kompensasi. Klik untuk beralih antar modul tanpa kehilangan context. Data di-load fresh setiap ganti tab.",
+      title: "Tab Kompensasi",
+      content: "**Penggajian** (Payroll, Incentive, Advances) dan **Service charge**. Klik untuk beralih tanpa kehilangan konteks; data dimuat ulang setiap ganti tab.",
       placement: "bottom",
     },
     {
@@ -321,6 +321,19 @@ const hrEmployeeRequestsTour = {
   ],
 };
 
+
+// ─── Karyawan (/hr/employees) ────────────────────────────────────────
+const hrEmployeesTour = {
+  name: "Karyawan",
+  description: "Data karyawan, jabatan, toko & gaji pokok — dipakai payroll, cuti & Pengajuan Saya.",
+  steps: [
+    { target: "[data-testid='master-data-page']", title: "Data Karyawan", content: "Kelola data **karyawan**: jabatan, toko, kontak, dan gaji pokok. Data ini dipakai payroll, cuti, dan Pengajuan Saya.", placement: "center", disableBeacon: true, variant: "hero" },
+    { target: "[data-testid='master-search']", title: "Cari", content: "Cari karyawan menurut nama atau kode.", placement: "bottom" },
+    { target: "[data-testid='master-table-card']", title: "Daftar karyawan", content: "Klik baris untuk melihat detail; ubah lewat tombol di baris (butuh izin tulis HR).", placement: "top" },
+    { target: "[data-testid='master-new']", title: "Tambah karyawan", content: "Tambah karyawan baru. **Salary Master** diisi di SDM › Compensation › Payroll agar payroll bisa dibuat.", placement: "left", variant: "tip" },
+  ],
+};
+
 export {
   hrHomeTour,
   hrPayrollTour,
@@ -336,4 +349,5 @@ export {
   hrLBFundTour,
   myRequestsTour,
   hrEmployeeRequestsTour,
+  hrEmployeesTour,
 };

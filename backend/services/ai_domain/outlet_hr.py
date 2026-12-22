@@ -16,8 +16,9 @@ from typing import Optional
 
 from core.db import get_db
 from core.money import cents_to_float, read_cents, round_to_unit
-from utils.mongo_regex import prefix_match
 from core.security import scoped_outlet_ids
+from services import outlet_reads
+from services._hr_payroll import reads as payroll_reads
 
 WIB = timezone(timedelta(hours=7))
 
@@ -44,34 +45,28 @@ async def _outlets(user: dict, outlet_id: Optional[str] = None) -> dict[str, str
 
 
 async def outlet_briefing(user: dict, *, outlet_id: Optional[str] = None, on: Optional[str] = None) -> dict:
-    db = get_db()
     day = date.fromisoformat(on) if on else _today() - timedelta(days=1)
     outlets = await _outlets(user, outlet_id)
     ids = list(outlets)
     same = [(day - timedelta(days=7 * k)).isoformat() for k in range(1, 5)]
     sales: dict[tuple, dict] = {}
-    async for ds in db.daily_sales.find({"outlet_id": {"$in": ids}, "deleted_at": None, "sales_date": {"$in": [day.isoformat(), *same]}},
-                                        {"_id": 0, "outlet_id": 1, "sales_date": 1, "status": 1, "grand_total": 1, "grand_total_sen": 1,
-                                         "transaction_count": 1}):
+    for ds in await outlet_reads.find_sales(outlet=ids, dates=[day.isoformat(), *same],
+                                            projection={"_id": 0, "outlet_id": 1, "sales_date": 1, "status": 1, "grand_total": 1,
+                                                        "grand_total_sen": 1, "transaction_count": 1}):
         sales[(ds["outlet_id"], ds["sales_date"])] = ds
     today = _today().isoformat()
+    # Status menunggu milik modul outlet (dulu "pending/submitted" — kas kecil tidak pernah menulisnya → selalu 0)
     pc_pending = defaultdict(int)
-    async for t in db.petty_cash_transactions.find({"outlet_id": {"$in": ids}, "deleted_at": None, "status": {"$in": ["pending", "submitted"]}},
-                                                   {"_id": 0, "outlet_id": 1}):
+    for t in await outlet_reads.find_petty_cash(outlet=ids, pending=True, projection={"_id": 0, "outlet_id": 1}):
         pc_pending[t["outlet_id"]] += 1
     up_pending = defaultdict(int)
-    async for t in db.urgent_purchases.find({"outlet_id": {"$in": ids}, "deleted_at": None, "status": {"$in": ["pending", "submitted"]}},
-                                            {"_id": 0, "outlet_id": 1}):
+    for t in await outlet_reads.find_urgent_purchases(outlet=ids, pending=True, projection={"_id": 0, "outlet_id": 1}):
         up_pending[t["outlet_id"]] += 1
-    resv = defaultdict(lambda: [0, 0])
-    async for r in db.reservations.find({"outlet_id": {"$in": ids}, "reservation_date": today, "deleted_at": None,
-                                         "status": {"$nin": ["cancelled", "no_show"]}}, {"_id": 0, "outlet_id": 1, "pax": 1}):
-        resv[r["outlet_id"]][0] += 1
-        resv[r["outlet_id"]][1] += int(r.get("pax") or 0)
-    anom = defaultdict(int)
-    async for a in db.anomaly_events.find({"outlet_id": {"$in": ids}, "status": {"$in": ["open", "investigating"]}, "deleted_at": None},
-                                          {"_id": 0, "outlet_id": 1}):
-        anom[a["outlet_id"]] += 1
+    from services._reservation.reports import active_counts_on
+    resv = defaultdict(lambda: (0, 0), await active_counts_on(today, ids))
+    # Anomali terbuka = definisi modul anomali (open/acknowledged/investigating; dulu acknowledged terlewat)
+    from services._anomaly.queries import open_count_by_outlet
+    anom = defaultdict(int, await open_count_by_outlet(ids))
     low = defaultdict(int)
     try:
         from services import inventory_matrix_service
@@ -116,12 +111,11 @@ async def outlet_briefing(user: dict, *, outlet_id: Optional[str] = None, on: Op
 
 
 async def labor_cost(user: dict, *, period: Optional[str] = None, alert_pct: float = 30.0) -> dict:
-    db = get_db()
     period = period or (_today().replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
     outlets = await _outlets(user)
     pay: dict[Optional[str], int] = defaultdict(int)          # biaya tenaga kerja dalam sen (P3/F5, ADR-0012)
     heads: dict[Optional[str], int] = defaultdict(int)
-    async for pc in db.payroll_cycles.find({"period": period, "deleted_at": None, "status": {"$nin": ["cancelled", "draft"]}}, {"_id": 0}):
+    for pc in await payroll_reads.find_cycles(period=period, status_not=["cancelled", "draft"], projection={"_id": 0}):
         emps = pc.get("employees") or []
         if emps and any(e.get("outlet_id") for e in emps):
             for e in emps:
@@ -132,8 +126,8 @@ async def labor_cost(user: dict, *, period: Optional[str] = None, alert_pct: flo
             pay[pc.get("outlet_id")] += read_cents(pc, "total_gross") + read_cents(pc, "total_bpjs_employer")
             heads[pc.get("outlet_id")] += len(emps)
     rev: dict[str, int] = defaultdict(int)  # sen
-    async for ds in db.daily_sales.find({"sales_date": prefix_match(period), "status": "validated", "deleted_at": None},
-                                        {"_id": 0, "outlet_id": 1, "grand_total": 1, "grand_total_sen": 1}):
+    for ds in await outlet_reads.find_sales(prefix=period, status=outlet_reads.SALES_VALIDATED,
+                                            projection={"_id": 0, "outlet_id": 1, "grand_total": 1, "grand_total_sen": 1}):
         rev[ds["outlet_id"]] += read_cents(ds, "grand_total") or 0
     rows = []
     for oid in set(pay) | set(rev):
@@ -164,9 +158,8 @@ async def leave_coverage(user: dict, *, start: Optional[str] = None, end: Option
     pending = []
     # L-59 / A3-21: status cuti yang benar-benar ditulis leave_service (`pending` tidak pernah ada; `awaiting_approval`
     # = persetujuan bertingkat yang dulu terlewat)
-    async for lv in db.leave_requests.find({"deleted_at": None,
-                                            "status": {"$in": ["approved", "submitted", "awaiting_approval"]},
-                                            "start_date": {"$lte": e.isoformat()}, "end_date": {"$gte": s.isoformat()}}, {"_id": 0}):
+    from services.leave_service import leaves_overlapping
+    for lv in await leaves_overlapping(s.isoformat(), e.isoformat()):
         if lv.get("outlet_id") and lv["outlet_id"] not in outlets:
             continue
         if lv.get("status") != "approved":

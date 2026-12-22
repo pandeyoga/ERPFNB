@@ -70,7 +70,7 @@ function QATile({ to, onClick, icon: Icon, label, sublabel, accent = "aurora-1",
         <p className="text-sm font-semibold leading-tight">{label}</p>
         {sublabel && <p className="text-xs text-muted-foreground mt-0.5">{sublabel}</p>}
       </div>
-      <ArrowRight className="h-4 w-4 text-muted-foreground/50 group-hover:translate-x-0.5 transition-transform flex-shrink-0" />
+      <ArrowRight className="h-4 w-4 text-muted-foreground group-hover:translate-x-0.5 transition-transform flex-shrink-0" />
     </div>
   );
 
@@ -260,7 +260,7 @@ export default function CRMHub() {
     <div className="space-y-3 lg:space-y-4" data-testid="crm-hub-page">
       <PageHeader
         icon={Sparkles}
-        title="CRM & Reservations"
+        title="CRM & Reservasi"
         subtitle={`Reservasi hari ini & ringkasan loyalty · ${todayLabel}`}
         className="mb-0 md:mb-0"
         actions={
@@ -327,7 +327,7 @@ export default function CRMHub() {
                 <TabsList aria-label="Filter status reservasi">
                   <TabsTrigger value="all" data-testid="crm-res-tab-all">{RES_TAB_LABEL.all}</TabsTrigger>
                   <TabsTrigger value="pending" data-testid="crm-res-tab-pending">
-                    {RES_TAB_LABEL.pending} {pendingCount > 0 && <span className="bg-amber-500 text-white rounded-full text-[11px] min-w-4 h-4 px-1 inline-flex items-center justify-center">{pendingCount}</span>}
+                    {RES_TAB_LABEL.pending} {pendingCount > 0 && <span className="bg-amber-700 text-white rounded-full text-[11px] min-w-4 h-4 px-1 inline-flex items-center justify-center">{pendingCount}</span>}
                   </TabsTrigger>
                   <TabsTrigger value="confirmed" data-testid="crm-res-tab-confirmed">{RES_TAB_LABEL.confirmed}</TabsTrigger>
                   <TabsTrigger value="done" data-testid="crm-res-tab-done">{RES_TAB_LABEL.done}</TabsTrigger>
@@ -490,7 +490,7 @@ export default function CRMHub() {
               <div className="space-y-2">{[...Array(3)].map((_, i) => <Skeleton key={i} className="h-9 w-full" />)}</div>
             ) : recentMembers.length === 0 ? (
               <div className="text-center py-6">
-                <Users className="h-7 w-7 mx-auto mb-2 text-muted-foreground/30" />
+                <Users className="h-7 w-7 mx-auto mb-2 text-muted-foreground" />
                 <p className="text-xs text-muted-foreground">Belum ada member terdaftar.</p>
                 <Link to="/admin/loyalty?tab=customers" className="text-xs text-muted-foreground hover:text-foreground underline mt-1 block">
                   Tambah member manual

@@ -55,7 +55,7 @@ export default function AIInsightsCard() {
             <ul className="space-y-1.5 text-sm">
               {(data.trend?.bullets || []).map((b, i) => (
                 <li key={i} className="flex gap-2">
-                  <span className="text-foreground/40 mt-0.5">•</span>
+                  <span className="text-muted-foreground mt-0.5" aria-hidden="true">•</span>
                   <span>{b}</span>
                 </li>
               ))}

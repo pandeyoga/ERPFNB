@@ -156,7 +156,7 @@ export default function ReconciliationPage() {
           {["three", "petty", "transfer"].includes(kind) && <CompactStatCard label="Kesesuaian" value={s.baris ? `${Math.round((s.cocok / s.baris) * 100)}%` : "—"} />}
         </div>
       )}
-      <Card className="p-0 overflow-hidden">
+      <Card className="p-0 overflow-hidden" data-testid="recon-results">
         <DataTable columns={cols} rows={(res?.rows || []).map((r, i) => ({ ...r, _k: i }))} keyField="_k" loading={busy} rowTestIdPrefix="recon-row"
           renderExpanded={(r) => <p className="text-sm whitespace-pre-wrap">{r.keterangan}</p>}
           empty={<EmptyState icon={Scale} title={res ? "Tidak ada baris" : "Belum dijalankan"} description={res ? "Tidak ada data pada rentang ini." : "Pilih jenis rekonsiliasi lalu klik Jalankan."} />} />

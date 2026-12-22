@@ -448,6 +448,20 @@ const procurementVendorCatalogTour = {
   ],
 };
 
+
+// ─── Sourcing — detail item (/procurement/sourcing/items/:id) ────────
+const procurementSourcingItemTour = {
+  name: "Sourcing — Detail Item",
+  description: "Harga acuan, penawaran supplier, dan tren harga satu item.",
+  steps: [
+    { target: "[data-testid='sourcing-item-page']", title: "Detail item", content: "Semua harga untuk **satu item**: acuan per wilayah, penawaran supplier, dan riwayat pembelian. Harga hanya dibandingkan dalam **satuan yang sama**.", placement: "center", disableBeacon: true, variant: "hero" },
+    { target: "[data-testid='sourcing-item-suppliers']", title: "Perbandingan supplier", content: "Supplier untuk item ini beserta harga & skornya.", placement: "top" },
+    { target: "[data-testid='sourcing-item-trend']", title: "Tren harga", content: "Pergerakan harga dari waktu ke waktu — bahan untuk negosiasi.", placement: "top" },
+    { target: "[data-testid='sourcing-item-offers']", title: "Penawaran", content: "Penawaran supplier yang tercatat. Ubah atau nonaktifkan lewat menu ⋯ di tiap baris.", placement: "top" },
+    { target: "[data-testid='sourcing-item-add-offer']", title: "Catat penawaran", content: "Tambah penawaran baru, atau minta harga lewat **RFQ**.", placement: "left", variant: "tip" },
+  ],
+};
+
 export {
   procurementHomeTour,
   procurementKanbanTour,
@@ -463,4 +477,5 @@ export {
   procurementPOComparisonTour,
   procurementSourcingTour,
   procurementVendorCatalogTour,
+  procurementSourcingItemTour,
 };

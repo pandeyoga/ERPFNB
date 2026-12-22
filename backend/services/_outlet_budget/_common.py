@@ -1,5 +1,5 @@
 """Shared imports + tiny helpers for outlet_budget package."""
-from datetime import datetime, date, timezone
+from datetime import date
 from decimal import Decimal
 from fractions import Fraction
 from typing import Callable, Iterable, Optional
@@ -10,6 +10,7 @@ from core.db import get_db, serialize  # noqa: F401
 from core.exceptions import NotFoundError, ValidationError  # noqa: F401
 from core.money import round_sen
 from models.outlet_budget import BUCKETS  # noqa: F401
+from core.clock import now_iso as _now  # noqa: F401 — re-ekspor untuk modul paket ini
 
 # SSOT-07: harga baris PR yang dipakai penjaga anggaran & tier persetujuan (`unit_cost`, cadangan lama `est_cost`).
 PR_PRICE_KEYS = ("unit_cost", "est_cost")
@@ -47,10 +48,6 @@ def pr_estimate_sen(lines: Optional[Iterable[dict]], *, price_keys: Iterable[str
             price = exact_num(fallback_price(ln))
         total += exact_num(ln.get("qty")) * price
     return round_sen(total * 100)
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def _today() -> date:

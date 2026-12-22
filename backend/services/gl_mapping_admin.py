@@ -9,13 +9,13 @@ mengubah "default" dan mempertahankan override per toko.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from typing import Optional
 
 from core.db import get_db
 from core.exceptions import ValidationError
 from services import gl_mapping
 from core.audit import log as audit_log
+from core.clock import now_iso as _now
 
 # (kunci, label, kelompok, jenis akun yang diterima, wajib, per toko)
 CATALOG: list[tuple[str, str, str, tuple[str, ...], bool, bool]] = [
@@ -111,10 +111,6 @@ def default_codes() -> dict[str, tuple[str, ...]]:
     out.setdefault("ar_revenue", ("4101", "4003", "4001"))
     out.setdefault("inventory_variance", ("5420",))
     return out
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 async def _raw_mapping() -> dict:

@@ -32,7 +32,19 @@ function useFavorites(user) {
       return next;
     });
   }, [storageKey]);
-  return { favs, toggleFav };
+  // Kunci favorit = "<grup>:<path>". Halaman yang pindah grup (mis. Budget → Anggaran) dipetakan ulang lewat path-nya
+  // agar favorit lama tidak hilang diam-diam.
+  const remapFavs = useCallback((index) => {
+    setFavs((prev) => {
+      const byPath = {};
+      Object.values(index).forEach((it) => { byPath[it.path] = it.key; });
+      const next = [...new Set(prev.map((k) => (index[k] ? k : byPath[k.slice(k.indexOf(":") + 1)] || k)))];
+      if (next.length === prev.length && next.every((k, i) => k === prev[i])) return prev;
+      try { localStorage.setItem(storageKey, JSON.stringify(next)); } catch { /* abaikan */ }
+      return next;
+    });
+  }, [storageKey]);
+  return { favs, toggleFav, remapFavs };
 }
 
 function FavStar({ active, onToggle, testId }) {
@@ -57,7 +69,7 @@ function ZoneLabel({ entry }) {
   return (
     <p
       data-testid={`nav-${entry.id}`}
-      className="mt-4 mb-1 px-2.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground/80 first:mt-0"
+      className="mt-4 mb-1 px-2.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground first:mt-0"
     >
       {entry.label}
     </p>
@@ -71,7 +83,8 @@ export default function NavTree({ onNavigate }) {
 
   const nav = useMemo(() => buildUnifiedNav(user), [user]);
   const itemIndex = useMemo(() => flattenNavItems(user), [user]);
-  const { favs, toggleFav } = useFavorites(user);
+  const { favs, toggleFav, remapFavs } = useFavorites(user);
+  useEffect(() => { remapFavs(itemIndex); }, [itemIndex, remapFavs]);
 
   // Leaf-only active: satu item aktif = hasil resolveNavContext (persis, alias hub, atau
   // induk halaman detail). `navCtx.portal` = grup sidebar (Eksekutif = Owner + Executive, Website ⊂ Admin).
@@ -147,7 +160,7 @@ export default function NavTree({ onNavigate }) {
       {/* Favorit */}
       {favItems.length > 0 && (
         <div data-testid="nav-favorites">
-          <p className="mb-1 px-2.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground/80 flex items-center gap-1">
+          <p className="mb-1 px-2.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground flex items-center gap-1">
             <Star className="h-3 w-3" /> Favorit
           </p>
           <div className="space-y-0.5 mb-2">

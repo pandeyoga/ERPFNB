@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Optional
 
 from core.audit import log as audit_log
@@ -21,6 +21,7 @@ from core.money import HALF_UP, dual, to_cents
 from services._money.spec import mark as money_mark
 from core.security import ensure_doc_scope
 from utils.number_series import next_doc_no
+from core.clock import now_iso as _now
 
 logger = logging.getLogger("aurora.self_service")
 
@@ -30,10 +31,6 @@ REIMBURSE_CATEGORIES = {
 }
 MAX_REIMBURSE = 50_000_000
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 async def employee_of(user: dict) -> Optional[dict]:

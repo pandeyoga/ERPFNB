@@ -7,7 +7,7 @@ pulihkan versi, antrean review. Bacaan publik ada di `services/cms/public.py` (h
 Pesan galat & bentuk dokumen sama dengan kode router lama (P3 / G8 hanya memindahkan akses DB).
 """
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Optional
 
 from core.db import get_db
@@ -15,12 +15,9 @@ from core.exceptions import NotFoundError, ValidationError
 from core.sanitizer import sanitize_html
 from services.cms._common import CONTENT_COLLECTION_MAP, DRAFT, NOW, content_collection
 from services.cms.versions import create_version_snapshot
+from core.clock import now_utc as _now
 
 _LIVE = {"deleted_at": None}
-
-
-def _now():
-    return datetime.now(timezone.utc)
 
 
 def _changes(data: dict) -> dict:

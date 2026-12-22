@@ -3,7 +3,7 @@ import logging
 import re
 import uuid
 from core.clock import period_now as _biz_period, today_str as _biz_today  # SSOT-11: WIB business date
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Optional
 
 from core.audit import log as audit_log
@@ -22,6 +22,7 @@ from services._inventory.units import validate_line_units
 from services._money.spec import mark
 from utils.invoice_no import AP_ACTIVE_STATUSES, GR_ACTIVE_STATUSES, normalize_invoice_no
 from utils.number_series import next_doc_no
+from core.clock import now_iso as _now
 
 logger = logging.getLogger("aurora.procurement")
 
@@ -36,10 +37,6 @@ GR_REJECT_REASONS: dict[str, str] = {
     "salah_item": "Salah item",
     "lainnya": "Lainnya",
 }
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 # =================== PURCHASE REQUEST ===================

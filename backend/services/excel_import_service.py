@@ -17,7 +17,6 @@ Features:
 import io
 import logging
 import uuid
-from datetime import datetime, timezone
 
 import pandas as pd
 from openpyxl import Workbook
@@ -26,12 +25,9 @@ from openpyxl.styles import Font, PatternFill
 from core.db import get_db
 from core.exceptions import ValidationError
 from core.money import HALF_UP, cents_to_float, to_cents
+from core.clock import now_iso as _now
 
 logger = logging.getLogger("aurora.excel_import")
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 # ============================================================================

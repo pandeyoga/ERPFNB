@@ -3,11 +3,11 @@
 Extracted from hr_service.py to avoid circular imports when split into sub-modules.
 """
 from core.clock import period_now as _biz_period, today_str as _biz_today  # SSOT-11: WIB business date
-from datetime import datetime, timezone
 from fractions import Fraction
 
 from core.money import cents_to_float, legacy_to_cents, require_cents, round_sen, to_cents
 from services._pph21 import rules as _pph21_rules
+from core.clock import now_iso as _now  # noqa: F401 — re-ekspor untuk modul paket ini
 
 # ── Sprint G: BPJS & PTKP ──────────────────────────────────────────
 BPJS_RATES = {
@@ -73,10 +73,6 @@ def _calc_bpjs(gross, enrolled: bool) -> dict:
     b = bpjs_cents(legacy_to_cents(gross) or 0, enrolled)
     return {"employee": cents_to_float(b["employee_sen"]), "employer": cents_to_float(b["employer_sen"]),
             "detail": bpjs_detail(b)}
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def _today() -> str:

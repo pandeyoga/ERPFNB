@@ -6,7 +6,7 @@ const adminHomeTour = {
   description: "Tour cepat halaman utama admin portal.",
   steps: [
     {
-      target: "[data-testid='admin-page']",
+      target: "[data-testid='admin-home-page']",
       title: "Admin Portal",
       content: "Pusat konfigurasi sistem ERP: **users, roles, master data, CMS, dan settings**. Hanya accessible oleh Super Admin.",
       placement: "center",
@@ -334,7 +334,7 @@ const adminTaxConfigTour = {
       placement: "top",
     },
     {
-      target: "[data-testid='tax-config-info-banner']",
+      target: "[data-testid='tax-full-config-card']",
       title: "Catatan Konfigurasi",
       content: "Untuk konfigurasi detail COA mapping per tax code, klik link **Full Tax Config** yang tersedia. Tax rate tidak bisa diubah jika sudah ada transaksi yang menggunakannya.",
       placement: "bottom",

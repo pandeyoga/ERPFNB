@@ -10,7 +10,7 @@
 import {
   TrendingUp, Store, Package, Banknote, Wand2,
   CalendarDays, FileText, Boxes, ArrowLeftRight, Calculator,
-  ShoppingCart, PackageCheck, Award, BookOpen, Scale, Clock, FileSpreadsheet,
+  ShoppingCart, PackageCheck, Award, BookOpen, Scale, Clock, FileSpreadsheet, BarChart3, GitCompareArrows,
 } from "lucide-react";
 
 export const REPORT_CATEGORIES = [
@@ -161,16 +161,36 @@ export const REPORT_CATEGORIES = [
     ],
   },
   {
-    id: "custom",
-    name: "Custom",
-    description: "Susun laporan sendiri dengan filter lanjutan.",
-    icon: Wand2,
+    // Satu pintu laporan (audit IA-6): laporan interaktif di Laporan › Laporan Keuangan (/finance/reports) juga
+    // dibuka dari katalog ini. Kartu hanya tampil bila guard route tujuan meloloskan user (`perms`).
+    id: "finance-screen",
+    name: "Laporan Keuangan di layar",
+    description: "Laporan interaktif dengan drill-down — dibuka di Laporan › Laporan Keuangan.",
+    icon: BarChart3,
     reports: [
+      {
+        id: "financial-statements",
+        name: "Laporan Keuangan",
+        title: "Laporan Keuangan",
+        description: "Trial Balance, Profit & Loss, Balance Sheet, dan Cashflow per periode, toko, dan brand.",
+        icon: Scale,
+        route: "/finance/reports?tab=profit-loss",
+        perms: ["finance.report"],
+      },
+      {
+        id: "financial-analysis",
+        name: "Analisis Periode & Pivot",
+        title: "Analisis Periode & Pivot",
+        description: "Bandingkan periode dan susun pivot dimensi × metrik dari buku besar.",
+        icon: GitCompareArrows,
+        route: "/finance/reports?tab=comparatives",
+        perms: ["finance.report"],
+      },
       {
         id: "report-builder",
         name: "Custom Report Builder",
         title: "Custom Report Builder",
-        description: "Pilih dimensi × metrik × filter, lalu ekspor. Dibuka di Finance › Reports.",
+        description: "Pilih dimensi × metrik × filter, lalu ekspor. Dibuka di Laporan › Laporan Keuangan.",
         icon: Wand2,
         // Langsung ke tab tujuan (dulu /finance/report-builder yang hanya me-redirect).
         route: "/finance/reports?tab=report-builder",

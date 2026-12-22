@@ -267,7 +267,7 @@ export const inlineHelpRegistry = {
   },
   "hr-compensation-hub": {
     title: "Compensation",
-    content: "Workspace terpusat untuk semua jenis kompensasi karyawan:\n\n• **Payroll** — gaji bulanan\n• **Service Charge** — distribusi SC dari penjualan\n• **Incentive** — bonus & insentif program\n• **Voucher** — voucher internal karyawan\n• **FOC** — meal allowance gratis\n• **Advances** — kasbon\n• **LB Fund** — Lebaran & bonus fund\n\nSemua komponen tercatat untuk audit & rekonsiliasi.",
+    content: "Workspace kompensasi karyawan:\n\n• **Payroll** — gaji bulanan\n• **Incentive** — bonus & insentif program\n• **Advances** — kasbon (dipotong saat payroll)\n• **Service Charge** — distribusi SC dari penjualan\n\n**Voucher & FOC** kini di menu **Outlet**, **LB Fund** di menu **Keuangan**.",
   },
   "hr-job-applications": {
     title: "Job Applications",
@@ -320,8 +320,8 @@ export const inlineHelpRegistry = {
 
   // ===================== FINANCE REPORTS HUB =====================
   "finance-reports-hub": {
-    title: "Finance Reports Hub",
-    content: "Semua laporan keuangan dalam satu workspace:\n\n• **Trial Balance** — saldo semua COA\n• **Profit & Loss** — laporan laba rugi\n• **Balance Sheet** — neraca keuangan\n• **Cashflow** — arus kas\n• **Period Compare** — perbandingan periode\n• **Custom Reports** — laporan kustom\n• **Pivot Analysis** — analisis pivot interaktif\n\nKlik tab untuk beralih antar laporan.",
+    title: "Laporan Keuangan",
+    content: "Laporan keuangan di layar (menu **Laporan**, bersama Report Center untuk ekspor Excel):\n\n• **Trial Balance** — saldo semua COA\n• **Profit & Loss** — laporan laba rugi\n• **Balance Sheet** — neraca keuangan\n• **Cashflow** — arus kas\n• **Period Compare** — perbandingan periode\n• **Custom Reports** — laporan kustom\n• **Pivot Analysis** — analisis pivot interaktif\n\nKlik tab untuk beralih antar laporan.",
   },
 
   // ===================== CMS =====================

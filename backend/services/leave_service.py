@@ -1,5 +1,5 @@
 """Leave Request service."""
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Optional
 
 from core.audit import log as audit_log
@@ -11,6 +11,7 @@ from utils.mongo_regex import prefix_match
 from core.exceptions import ForbiddenError, NotFoundError, ValidationError
 from models.leave_request import LEAVE_TYPES, make_leave_request
 from services import approval_service
+from core.clock import now_iso as _now
 
 
 # HR/manager perms that MAY act on any employee's leave record (not just their own).
@@ -117,10 +118,6 @@ async def _assert_can_manage_leave(user_id: str, leave_doc: dict) -> None:
     )
 
 
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
-
-
 # Annual leave entitlement per type (days/year). Single source of truth shared by
 # create-time enforcement and the usage-summary endpoint.
 LEAVE_QUOTAS = {
@@ -223,6 +220,18 @@ async def create_leave_request(payload: dict, *, user_id: str) -> dict:
     await db.leave_requests.insert_one(doc)
     await audit_log(user_id=user_id, entity_type="leave_request", entity_id=doc["id"], action="create")
     return serialize(doc)
+
+
+# Status cuti yang benar-benar ditulis modul ini dan masih "berlaku" untuk cakupan (L-59 / A3-21): disetujui atau
+# menunggu persetujuan (`submitted` satu tahap, `awaiting_approval` bertingkat). `pending` tidak pernah ditulis.
+COVERAGE_STATUSES = ("approved", "submitted", "awaiting_approval")
+
+
+async def leaves_overlapping(start: str, end: str) -> list[dict]:
+    """Fungsi baca resmi: cuti (disetujui/menunggu) yang bersinggungan dengan `[start, end]` — cakupan cuti per toko."""
+    return await get_db().leave_requests.find({"deleted_at": None, "status": {"$in": list(COVERAGE_STATUSES)},
+                                               "start_date": {"$lte": end}, "end_date": {"$gte": start}},
+                                              {"_id": 0}).to_list(None)
 
 
 async def list_leave_requests(

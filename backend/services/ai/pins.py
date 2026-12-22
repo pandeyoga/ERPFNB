@@ -6,17 +6,13 @@ itu (izin & field daftar-putih `agent.datasets`) — data tersemat selalu terbar
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
 from typing import Optional
 
 from core.db import get_db
 from core.exceptions import NotFoundError, ValidationError
+from core.clock import now_iso as _now
 
 MAX_PINS = 30
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 async def list_pins(user: dict) -> list[dict]:

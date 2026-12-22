@@ -64,7 +64,7 @@ export default function ReservationSummary() {
     <div className="space-y-3 lg:space-y-4" data-testid="reservation-summary-page">
       <PageHeader
         icon={CalendarCheck}
-        title="Reservations"
+        title="Ringkasan Reservasi"
         subtitle="Statistik dan performa reservasi semua outlet"
         className="mb-0 md:mb-0"
         actions={

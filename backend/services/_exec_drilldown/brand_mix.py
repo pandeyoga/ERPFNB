@@ -6,6 +6,7 @@ from typing import Optional
 from core.db import get_db
 from core.money import cents_to_float, read_cents
 from services._exec_drilldown._common import _resolve_period, _period_to_range
+from services import outlet_reads
 
 
 async def brand_mix(
@@ -26,15 +27,12 @@ async def brand_mix(
     async for o in db.outlets.find({"deleted_at": None}):
         outlets_by_id[o["id"]] = {"id": o["id"], "name": o.get("name", o["id"]), "brand_id": o.get("brand_id")}
 
-    match: dict = {"deleted_at": None, "status": "validated", "sales_date": {"$gte": period_start, "$lt": next_start}}
-    if outlet_ids:
-        match["outlet_id"] = {"$in": outlet_ids}
-    if brand_ids:
-        match["brand_id"] = {"$in": brand_ids}
 
     by_brand: dict[str, dict] = {}
     grand_total = 0      # P3/F7a (ADR-0012): Σ integer sen
-    async for ds in db.daily_sales.find(match):
+    for ds in await outlet_reads.find_sales(status=outlet_reads.SALES_VALIDATED, date_from=period_start,
+                                            date_before=next_start, outlet=list(outlet_ids) if outlet_ids else None,
+                                            brand=list(brand_ids) if brand_ids else None):
         outlet = outlets_by_id.get(ds.get("outlet_id"))
         brand_id = (outlet or {}).get("brand_id") or ds.get("brand_id")
         if not brand_id:

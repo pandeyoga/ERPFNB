@@ -4,7 +4,7 @@
 Isi: daftar halaman (path, nama menu, bagian, portal, izin route) dan isi tour interaktif (judul + langkah) per path.
 Dipakai agen untuk menjawab "bagaimana cara …", menautkan halaman yang boleh dibuka pengguna, dan menjalankan tour.
 
-Jalankan ulang setelah mengubah menu (lib/navigationSchema/*), tour (contexts/tour/*), atau guard route
+Jalankan ulang setelah mengubah menu (lib/navigationSchema/*, lib/navGroups.js), tour (contexts/tour/*), atau guard route
 (setelah scripts/gen_route_perms.py). Butuh Node.js; tidak butuh node_modules (ikon lucide diganti stub).
 
     python3 scripts/gen_ai_guide.py
@@ -22,7 +22,8 @@ SRC = ROOT / "frontend" / "src"
 OUT = ROOT / "backend" / "services" / "ai" / "agent" / "app_guide.json"
 
 FILES = sorted([*(SRC / "contexts" / "tour" / "tours").glob("*.js"), SRC / "contexts" / "tour" / "tourMap.js",
-                *(SRC / "lib" / "navigationSchema").glob("*.js"), SRC / "lib" / "routePerms.generated.js"])
+                *(SRC / "lib" / "navigationSchema").glob("*.js"), SRC / "lib" / "routePerms.generated.js",
+                SRC / "lib" / "navGroups.js"])
 
 IMPORT_RE = re.compile(r"""(from\s+['"])(\.{1,2}/[^'"]+)(['"])""")
 LUCIDE_RE = re.compile(r"""import\s*\{([^}]*)\}\s*from\s*["']lucide-react["'];?""")
@@ -53,6 +54,7 @@ def main() -> int:
 import { tourRegistry } from './contexts/tour/tours/registry.mjs';
 import { pathToTours } from './contexts/tour/tourMap.mjs';
 import { ROUTE_PERMS } from './lib/routePerms.generated.mjs';
+import { navGroupOf } from './lib/navGroups.mjs';
 import * as fs from 'node:fs';
 const navs = {};
 for (const f of fs.readdirSync(new URL('./lib/navigationSchema/', import.meta.url))) {
@@ -66,10 +68,13 @@ const pages = [
   { path: '/me', label: 'Pengajuan Saya — cuti, kasbon, reimburse, lembur, slip gaji', section: 'Kerja Saya', portal: 'Kerja Saya' },
   { path: '/account/security', label: 'Keamanan Akun — verifikasi 2 langkah (2FA), kode pemulihan, ubah password (menu pengguna)', section: 'Kerja Saya', portal: 'Kerja Saya' },
 ];
+// `portal` = grup sidebar yang dilihat pengguna (lib/navGroups.js: mis. Budget per COA di "Anggaran", LB Fund di
+// "Keuangan"), bukan portal asal URL-nya.
 for (const [portal, nav] of Object.entries(navs)) {
   for (const s of nav.sections || []) for (const it of s.items || []) {
+    const group = navGroupOf(nav.id || portal, s.id);
     const walk = (x, section) => {
-      if (x.path) pages.push({ path: x.path, label: x.name || x.label, section, portal: nav.name || portal });
+      if (x.path) pages.push({ path: x.path, label: x.name || x.label, section, portal: group ? group.name : (nav.name || portal) });
       for (const c of x.children || x.items || []) walk(c, section);
     };
     walk(it, s.name);

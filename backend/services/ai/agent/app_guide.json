@@ -37,7 +37,9 @@
    "perms": [],
    "portal": "Kerja Saya",
    "section": "Kerja Saya",
-   "tours": []
+   "tours": [
+    "account-security"
+   ]
   },
   {
    "label": "Overview",
@@ -126,7 +128,9 @@
    ],
    "portal": "Admin",
    "section": "Asisten AI & Data",
-   "tours": []
+   "tours": [
+    "ai-settings"
+   ]
   },
   {
    "label": "Monitor & Otomasi",
@@ -136,7 +140,9 @@
    ],
    "portal": "Admin",
    "section": "Asisten AI & Data",
-   "tours": []
+   "tours": [
+    "ai-automations"
+   ]
   },
   {
    "label": "Memori & Pengetahuan",
@@ -146,7 +152,9 @@
    ],
    "portal": "Admin",
    "section": "Asisten AI & Data",
-   "tours": []
+   "tours": [
+    "ai-knowledge"
+   ]
   },
   {
    "label": "WhatsApp",
@@ -156,7 +164,9 @@
    ],
    "portal": "Admin",
    "section": "Asisten AI & Data",
-   "tours": []
+   "tours": [
+    "ai-whatsapp"
+   ]
   },
   {
    "label": "Impor Cerdas",
@@ -166,7 +176,9 @@
    ],
    "portal": "Admin",
    "section": "Asisten AI & Data",
-   "tours": []
+   "tours": [
+    "ai-import"
+   ]
   },
   {
    "label": "Kualitas Data",
@@ -178,7 +190,9 @@
    ],
    "portal": "Admin",
    "section": "Asisten AI & Data",
-   "tours": []
+   "tours": [
+    "ai-data-quality"
+   ]
   },
   {
    "label": "Loyalty Program",
@@ -186,7 +200,7 @@
    "perms": [
     "admin.loyalty"
    ],
-   "portal": "Admin",
+   "portal": "Website",
    "section": "Loyalty Program",
    "tours": [
     "admin-loyalty-overview"
@@ -198,7 +212,7 @@
    "perms": [
     "admin.cms"
    ],
-   "portal": "Admin",
+   "portal": "Website",
    "section": "CMS Studio",
    "tours": [
     "admin-cms-studio"
@@ -210,7 +224,7 @@
    "perms": [
     "admin.cms"
    ],
-   "portal": "Admin",
+   "portal": "Website",
    "section": "Smart SEO",
    "tours": [
     "admin-smart-seo"
@@ -274,8 +288,8 @@
    "perms": [
     "outlet_budget.read"
    ],
-   "portal": "Eksekutif",
-   "section": "Outlet Budget",
+   "portal": "Anggaran",
+   "section": "Budget Outlet",
    "tours": [
     "executive-outlet-budgets"
    ]
@@ -286,8 +300,8 @@
    "perms": [
     "outlet_budget.monitor"
    ],
-   "portal": "Eksekutif",
-   "section": "Outlet Budget",
+   "portal": "Anggaran",
+   "section": "Budget Outlet",
    "tours": [
     "executive-budget-monitor"
    ]
@@ -298,8 +312,8 @@
    "perms": [
     "executive.budget.approve"
    ],
-   "portal": "Eksekutif",
-   "section": "Outlet Budget",
+   "portal": "Anggaran",
+   "section": "Budget Outlet",
    "tours": [
     "executive-budget-approvals"
    ]
@@ -310,8 +324,8 @@
    "perms": [
     "executive.budget.approve"
    ],
-   "portal": "Eksekutif",
-   "section": "Outlet Budget",
+   "portal": "Anggaran",
+   "section": "Budget Outlet",
    "tours": [
     "executive-budget-increase"
    ]
@@ -327,11 +341,15 @@
    ]
   },
   {
-   "label": "Reservations",
+   "label": "Ringkasan Reservasi",
    "path": "/executive/reservations",
-   "perms": [],
-   "portal": "Eksekutif",
-   "section": "Reservations",
+   "perms": [
+    "executive.view",
+    "reservations.read",
+    "reservations.reports"
+   ],
+   "portal": "Outlet",
+   "section": "CRM & Reservasi",
    "tours": [
     "executive-reservations"
    ]
@@ -455,19 +473,19 @@
     "finance.asset"
    ],
    "portal": "Keuangan",
-   "section": "Aset & Anggaran",
+   "section": "Aset Tetap",
    "tours": [
     "finance-assets"
    ]
   },
   {
-   "label": "Budget",
+   "label": "Budget per COA",
    "path": "/finance/budget-hub",
    "perms": [
     "finance.budget"
    ],
-   "portal": "Keuangan",
-   "section": "Aset & Anggaran",
+   "portal": "Anggaran",
+   "section": "Budget per COA",
    "tours": [
     "finance-budget-hub"
    ]
@@ -508,7 +526,9 @@
    ],
    "portal": "Keuangan",
    "section": "Tutup Buku",
-   "tours": []
+   "tours": [
+    "finance-reconciliation"
+   ]
   },
   {
    "label": "Laporan Keuangan",
@@ -516,8 +536,8 @@
    "perms": [
     "finance.report"
    ],
-   "portal": "Keuangan",
-   "section": "Laporan",
+   "portal": "Laporan",
+   "section": "Laporan Keuangan",
    "tours": [
     "finance-reports-hub"
    ]
@@ -543,7 +563,9 @@
    ],
    "portal": "SDM",
    "section": "Karyawan",
-   "tours": []
+   "tours": [
+    "hr-employees"
+   ]
   },
   {
    "label": "Cuti Karyawan",
@@ -579,18 +601,51 @@
    "path": "/hr/compensation",
    "perms": [
     "hr.advance",
-    "hr.foc",
     "hr.incentive",
-    "hr.lb_fund",
     "hr.read",
     "hr.service_charge",
-    "hr.voucher",
     "hr.write"
    ],
    "portal": "SDM",
    "section": "Compensation",
    "tours": [
     "hr-compensation"
+   ]
+  },
+  {
+   "label": "Voucher",
+   "path": "/hr/voucher",
+   "perms": [
+    "hr.voucher"
+   ],
+   "portal": "Outlet",
+   "section": "Voucher & FOC",
+   "tours": [
+    "hr-voucher"
+   ]
+  },
+  {
+   "label": "FOC",
+   "path": "/hr/foc",
+   "perms": [
+    "hr.foc"
+   ],
+   "portal": "Outlet",
+   "section": "Voucher & FOC",
+   "tours": [
+    "hr-foc"
+   ]
+  },
+  {
+   "label": "LB Fund",
+   "path": "/hr/lb-fund",
+   "perms": [
+    "hr.lb_fund"
+   ],
+   "portal": "Keuangan",
+   "section": "LB Fund",
+   "tours": [
+    "hr-lb-fund"
    ]
   },
   {
@@ -678,7 +733,9 @@
    ],
    "portal": "Persediaan",
    "section": "Stock",
-   "tours": []
+   "tours": [
+    "inventory-batches"
+   ]
   },
   {
    "label": "Stock Opname",
@@ -713,7 +770,9 @@
    ],
    "portal": "Persediaan",
    "section": "Stock",
-   "tours": []
+   "tours": [
+    "inventory-usage"
+   ]
   },
   {
    "label": "Item Catalog",
@@ -798,24 +857,24 @@
    ]
   },
   {
-   "label": "Outlet Budget",
+   "label": "Budget Toko",
    "path": "/outlet/budget",
    "perms": [],
    "portal": "Outlet",
-   "section": "Outlet Budget",
+   "section": "Budget Toko",
    "tours": [
     "outlet-budget-tracker"
    ]
   },
   {
-   "label": "CRM & Reservations",
+   "label": "Dashboard CRM",
    "path": "/outlet/crm",
    "perms": [
     "crm.view",
     "reservations.read"
    ],
    "portal": "Outlet",
-   "section": "CRM & Reservations",
+   "section": "CRM & Reservasi",
    "tours": [
     "outlet-crm-hub"
    ]
@@ -828,7 +887,9 @@
    ],
    "portal": "Outlet",
    "section": "Menu & Resep",
-   "tours": []
+   "tours": [
+    "outlet-menu-recipe"
+   ]
   },
   {
    "label": "Stock Check",
@@ -874,7 +935,7 @@
    "perms": [
     "owner.cockpit.access"
    ],
-   "portal": "Eksekutif (Owner)",
+   "portal": "Eksekutif",
    "section": "Owner Cockpit",
    "tours": [
     "owner-home"
@@ -887,7 +948,7 @@
     "finance.cash.read",
     "owner.cockpit.access"
    ],
-   "portal": "Eksekutif (Owner)",
+   "portal": "Eksekutif",
    "section": "Cash Position",
    "tours": [
     "owner-cash"
@@ -899,7 +960,7 @@
    "perms": [
     "owner.digest.manage"
    ],
-   "portal": "Eksekutif (Owner)",
+   "portal": "Eksekutif",
    "section": "Alert Settings",
    "tours": [
     "owner-digest-settings"
@@ -1034,7 +1095,9 @@
    "perms": [],
    "portal": "Laporan",
    "section": "Report Center",
-   "tours": []
+   "tours": [
+    "reports-catalog"
+   ]
   }
  ],
  "route_perms": {
@@ -1146,6 +1209,11 @@
   "/executive/outlet-budgets": [
    "outlet_budget.read"
   ],
+  "/executive/reservations": [
+   "executive.view",
+   "reservations.read",
+   "reservations.reports"
+  ],
   "/finance/ap": [
    "finance.ap.read",
    "finance.payment"
@@ -1231,12 +1299,9 @@
   ],
   "/hr/compensation": [
    "hr.advance",
-   "hr.foc",
    "hr.incentive",
-   "hr.lb_fund",
    "hr.read",
    "hr.service_charge",
-   "hr.voucher",
    "hr.write"
   ],
   "/hr/employees": [
@@ -1245,6 +1310,9 @@
    "hr.payroll.read",
    "hr.write"
   ],
+  "/hr/foc": [
+   "hr.foc"
+  ],
   "/hr/job-applications": [
    "hr.read",
    "hr.write"
@@ -1252,6 +1320,9 @@
   "/hr/job-listings": [
    "hr.read",
    "hr.write"
+  ],
+  "/hr/lb-fund": [
+   "hr.lb_fund"
   ],
   "/hr/leaves": [
    "hr.employee.read",
@@ -1263,6 +1334,9 @@
    "hr.overtime.approve",
    "hr.read",
    "hr.reimburse.approve"
+  ],
+  "/hr/voucher": [
+   "hr.voucher"
   ],
   "/inventory/balance": [
    "inventory.balance.read",
@@ -1665,7 +1739,7 @@
   {
    "description": "Pantau sisa budget operasional outlet & ajukan penambahan bila perlu.",
    "id": "outlet-budget-tracker",
-   "name": "Budget Saya",
+   "name": "Budget Toko",
    "steps": [
     {
      "content": "Lihat plafon vs realisasi budget operasional outlet Anda (KDO/FDO/BDO) per periode.",
@@ -1750,6 +1824,33 @@
     {
      "content": "Klik untuk akumulasi poin ke akun member. Konfirmasi sukses akan ditampilkan.",
      "title": "Tambah Poin"
+    }
+   ]
+  },
+  {
+   "description": "Master menu, resep (BOM), HPP per porsi, dan food cost.",
+   "id": "outlet-menu-recipe",
+   "name": "Menu & Resep",
+   "steps": [
+    {
+     "content": "Master menu, resep (BOM), dan HPP per porsi. Menu dari impor penjualan per item otomatis masuk ke sini.",
+     "title": "Menu & Resep"
+    },
+    {
+     "content": "Menu & HPP untuk resep & biaya; Menu engineering untuk melihat menu laris vs margin.",
+     "title": "Dua tampilan"
+    },
+    {
+     "content": "Jumlah menu, yang sudah punya resep, food cost rata-rata, dan menu di atas 35%.",
+     "title": "Ringkasan food cost"
+    },
+    {
+     "content": "Klik baris untuk mengisi bahan & satuan resep. HPP dihitung dari harga GR/penawaran terbaru.",
+     "title": "Buka resep"
+    },
+    {
+     "content": "Buat menu baru (perlu izin kelola menu), lalu lengkapi resepnya.",
+     "title": "Tambah menu"
     }
    ]
   },
@@ -2652,6 +2753,33 @@
    ]
   },
   {
+   "description": "Harga acuan, penawaran supplier, dan tren harga satu item.",
+   "id": "procurement-sourcing-item",
+   "name": "Sourcing — Detail Item",
+   "steps": [
+    {
+     "content": "Semua harga untuk satu item: acuan per wilayah, penawaran supplier, dan riwayat pembelian. Harga hanya dibandingkan dalam satuan yang sama.",
+     "title": "Detail item"
+    },
+    {
+     "content": "Supplier untuk item ini beserta harga & skornya.",
+     "title": "Perbandingan supplier"
+    },
+    {
+     "content": "Pergerakan harga dari waktu ke waktu — bahan untuk negosiasi.",
+     "title": "Tren harga"
+    },
+    {
+     "content": "Penawaran supplier yang tercatat. Ubah atau nonaktifkan lewat menu ⋯ di tiap baris.",
+     "title": "Penawaran"
+    },
+    {
+     "content": "Tambah penawaran baru, atau minta harga lewat RFQ.",
+     "title": "Catat penawaran"
+    }
+   ]
+  },
+  {
    "description": "Validasi sales, AP ledger, journals, dan approvals.",
    "id": "finance-home",
    "name": "Finance Home",
@@ -3175,11 +3303,11 @@
   {
    "description": "Trial Balance, P&L, Balance Sheet, Cashflow & Pivot dalam satu tempat bertab.",
    "id": "finance-reports-hub",
-   "name": "Reports Hub",
+   "name": "Laporan Keuangan",
    "steps": [
     {
-     "content": "Semua laporan keuangan kini jadi tabs di satu halaman — lebih cepat berpindah antar laporan.",
-     "title": "Reports Hub"
+     "content": "Semua laporan keuangan dalam tab di satu halaman — menu Laporan, bersama Report Center untuk ekspor Excel.",
+     "title": "Laporan Keuangan"
     },
     {
      "content": "Neraca saldo seluruh akun COA — titik awal verifikasi pembukuan.",
@@ -3217,7 +3345,7 @@
   {
    "description": "Budget vs Actual, Budget Management, dan Forecasting dalam satu tempat.",
    "id": "finance-budget-hub",
-   "name": "Budget Hub",
+   "name": "Budget per COA",
    "steps": [
     {
      "content": "Kelola anggaran end-to-end: bandingkan vs realisasi, atur master budget, dan forecast.",
@@ -3424,6 +3552,29 @@
    ]
   },
   {
+   "description": "Statement supplier, 3-way match, stok vs GL, kas kecil, transfer antar toko, dan EDC/QRIS.",
+   "id": "finance-reconciliation",
+   "name": "Rekonsiliasi",
+   "steps": [
+    {
+     "content": "Cocokkan data buku dengan sumber lain: statement supplier, PO–GR–invoice, stok vs GL, kas kecil, transfer antar toko, dan settlement EDC/QRIS. Mutasi bank ada di Kas & Bank › Bank reconciliation.",
+     "title": "Rekonsiliasi"
+    },
+    {
+     "content": "Pilih jenisnya — keterangan di bawahnya menjelaskan apa yang dicocokkan.",
+     "title": "Jenis rekonsiliasi"
+    },
+    {
+     "content": "Untuk statement supplier & EDC/QRIS, unggah file dulu (foto, PDF, atau Excel) — AI membacanya lalu mencocokkan.",
+     "title": "Jalankan"
+    },
+    {
+     "content": "Baris Perlu dicek disorot. Klik baris untuk keterangan; ekspor Excel/PDF dari header setelah dijalankan.",
+     "title": "Hasil"
+    }
+   ]
+  },
+  {
    "description": "Overview stok, low stock alert, transfer, dan opname.",
    "id": "inventory-home",
    "name": "Inventory Home",
@@ -3619,6 +3770,52 @@
     {
      "content": "Rincian nilai stok per outlet + kontribusi persentase. Klik untuk drill ke detail item.",
      "title": "Breakdown per Outlet"
+    }
+   ]
+  },
+  {
+   "description": "Pemakaian bahan menurut resep vs kenyataan, waste, dan saran transfer antar toko.",
+   "id": "inventory-usage",
+   "name": "Pemakaian & Waste",
+   "steps": [
+    {
+     "content": "Bandingkan pemakaian bahan menurut resep (teoretis) dengan kenyataan, pantau waste, dan lihat saran transfer antar toko.",
+     "title": "Pemakaian & Waste"
+    },
+    {
+     "content": "Teoretis vs aktual, Waste, atau Saran transfer.",
+     "title": "Pilih analisis"
+    },
+    {
+     "content": "Hitung untuk 7, 30, atau 90 hari terakhir. Konteks brand/toko di TopNav ikut dipakai.",
+     "title": "Rentang"
+    },
+    {
+     "content": "Lebih boros = selisih aktual vs resep > 5%. Menu tanpa resep membuat hasil belum lengkap — lengkapi di Menu & Resep.",
+     "title": "Baca hasil"
+    }
+   ]
+  },
+  {
+   "description": "Batch item terlacak yang mendekati atau melewati tanggal kedaluwarsa (FEFO).",
+   "id": "inventory-batches",
+   "name": "Hampir Kedaluwarsa",
+   "steps": [
+    {
+     "content": "Batch item terlacak yang kedaluwarsa dalam ambang hari atau sudah lewat — pakai lebih dulu (FEFO) atau catat sebagai waste.",
+     "title": "Hampir Kedaluwarsa"
+    },
+    {
+     "content": "Jumlah batch yang hampir dan sudah kedaluwarsa.",
+     "title": "Ringkasan"
+    },
+    {
+     "content": "Ubah ambang (7/14/30 hari) untuk melihat batch lebih awal.",
+     "title": "Ambang hari"
+    },
+    {
+     "content": "Saring per toko, lalu tindak lanjuti batch teratas lebih dulu.",
+     "title": "Daftar batch"
     }
    ]
   },
@@ -3840,7 +4037,7 @@
   {
    "description": "Pantau reservasi & deposit lintas outlet dari sudut pandang eksekutif.",
    "id": "executive-reservations",
-   "name": "Reservations",
+   "name": "Ringkasan Reservasi",
    "steps": [
     {
      "content": "Rekap reservasi semua outlet: jumlah booking, pax, dan nilai deposit dalam satu layar.",
@@ -4207,17 +4404,17 @@
    ]
   },
   {
-   "description": "7 modul remunerasi karyawan dalam satu workspace.",
+   "description": "Payroll, insentif, kasbon, dan service charge karyawan dalam satu workspace.",
    "id": "hr-compensation",
-   "name": "Compensation Hub — Remunerasi & Benefits",
+   "name": "Compensation Hub — Remunerasi",
    "steps": [
     {
-     "content": "Semua modul remunerasi karyawan dalam satu tempat:\n\n• Payroll, Service Charge, Incentive\n• Advances, Vouchers, Deductions\n• Leave Balance",
+     "content": "Modul remunerasi karyawan dalam satu tempat:\n\n• Payroll, Incentive, Advances (kasbon)\n• Service Charge\n\nVoucher & FOC ada di menu Outlet, LB Fund di menu Keuangan.",
      "title": "Compensation Hub"
     },
     {
-     "content": "Tab sesuai jenis kompensasi. Klik untuk beralih antar modul tanpa kehilangan context. Data di-load fresh setiap ganti tab.",
-     "title": "7 Tab Kompensasi"
+     "content": "Penggajian (Payroll, Incentive, Advances) dan Service charge. Klik untuk beralih tanpa kehilangan konteks; data dimuat ulang setiap ganti tab.",
+     "title": "Tab Kompensasi"
     },
     {
      "content": "Urutan bulanan yang direkomendasikan:\n\n1. Payroll — generate penggajian\n2. Service Charge — distribusikan SC\n3. Incentive — hitung bonus\n4. Deductions — rekap potongan\n5. Submit ke Finance untuk payment",
@@ -4279,6 +4476,209 @@
     {
      "content": "Daftar mutasi dana — sumber dan peruntukan tiap transaksi tercatat untuk audit.",
      "title": "Riwayat Transaksi"
+    }
+   ]
+  },
+  {
+   "description": "Data karyawan, jabatan, toko & gaji pokok — dipakai payroll, cuti & Pengajuan Saya.",
+   "id": "hr-employees",
+   "name": "Karyawan",
+   "steps": [
+    {
+     "content": "Kelola data karyawan: jabatan, toko, kontak, dan gaji pokok. Data ini dipakai payroll, cuti, dan Pengajuan Saya.",
+     "title": "Data Karyawan"
+    },
+    {
+     "content": "Cari karyawan menurut nama atau kode.",
+     "title": "Cari"
+    },
+    {
+     "content": "Klik baris untuk melihat detail; ubah lewat tombol di baris (butuh izin tulis HR).",
+     "title": "Daftar karyawan"
+    },
+    {
+     "content": "Tambah karyawan baru. Salary Master diisi di SDM › Compensation › Payroll agar payroll bisa dibuat.",
+     "title": "Tambah karyawan"
+    }
+   ]
+  },
+  {
+   "description": "Satu tempat semua laporan: ekspor Excel lintas modul dan laporan keuangan di layar.",
+   "id": "reports-catalog",
+   "name": "Report Center",
+   "steps": [
+    {
+     "content": "Satu pintu laporan: ekspor Excel penjualan, persediaan, pembelian & keuangan, plus pintasan laporan keuangan di layar. Hanya laporan yang boleh Anda buka yang tampil.",
+     "title": "Report Center"
+    },
+    {
+     "content": "Laporan dikelompokkan per area. Klik kartu → atur filter → Ekspor Excel.",
+     "title": "Pilih laporan"
+    },
+    {
+     "content": "Trial Balance, P&L, Neraca, Cashflow, analisis periode, pivot & custom report — sama dengan menu Laporan › Laporan Keuangan.",
+     "title": "Laporan keuangan di layar"
+    }
+   ]
+  },
+  {
+   "description": "Atur filter, ekspor ke Excel, dan buka data yang sama di layar.",
+   "id": "report-page",
+   "name": "Ekspor Laporan Excel",
+   "steps": [
+    {
+     "content": "Isi periode, toko, brand, atau filter lain. Filter kosong = semua data; konteks brand/toko di TopNav ikut dipakai.",
+     "title": "Atur filter"
+    },
+    {
+     "content": "Unduh laporan sebagai .xlsx — nama file membawa konteks (Group / brand / toko).",
+     "title": "Ekspor Excel"
+    },
+    {
+     "content": "Buka data yang sama langsung di modulnya (tampil bila Anda punya izinnya).",
+     "title": "Lihat di layar"
+    },
+    {
+     "content": "Kembali ke Report Center untuk memilih laporan lain.",
+     "title": "Laporan lain"
+    }
+   ]
+  },
+  {
+   "description": "Unggah ekspor POS, delivery, rekap Excel, atau mutasi bank — AI memetakan & mengecek sebelum disimpan.",
+   "id": "ai-import",
+   "name": "Impor Cerdas",
+   "steps": [
+    {
+     "content": "Unggah file apa adanya (POS, GoFood/GrabFood/ShopeeFood, rekap Excel, mutasi bank, master data, saldo awal). AI memetakan kolom menurut nama & isi, membersihkan, dan mengecek duplikasi.",
+     "title": "Impor Cerdas"
+    },
+    {
+     "content": "Pilih jenis data, lalu tarik file ke sini. Belum ada data yang disimpan sampai Anda menekan Impor di pratinjau.",
+     "title": "Unggah file"
+    },
+    {
+     "content": "Batch impor sebelumnya — buka untuk melihat hasil, atau rollback bila ada yang salah.",
+     "title": "Riwayat & rollback"
+    }
+   ]
+  },
+  {
+   "description": "Laporan terjadwal & pemantauan kondisi oleh Asisten AI.",
+   "id": "ai-automations",
+   "name": "Monitor & Otomasi",
+   "steps": [
+    {
+     "content": "Minta AI mengirim laporan terjadwal atau memantau kondisi (mis. food cost > 35%). Otomasi berjalan dengan izin Anda sebagai pembuat.",
+     "title": "Monitor & Otomasi"
+    },
+    {
+     "content": "Tulis instruksi dengan bahasa biasa dan atur jadwal & saluran kirim. Jenis Kondisi mengecek data tanpa biaya AI.",
+     "title": "Buat otomasi"
+    },
+    {
+     "content": "Status run terakhir & jadwal berikutnya. Jalankan sekarang, matikan lewat sakelar Aktif, atau buka ⋯ untuk riwayat & ubah.",
+     "title": "Daftar otomasi"
+    },
+    {
+     "content": "Tahan notifikasi non-kritis di luar jam kerja.",
+     "title": "Jam tenang"
+    }
+   ]
+  },
+  {
+   "description": "Yang diingat & dirujuk Asisten AI: memori, dokumen SOP/kontrak, catatan riset, dan privasi.",
+   "id": "ai-knowledge",
+   "name": "Memori & Pengetahuan",
+   "steps": [
+    {
+     "content": "Hal yang diingat Asisten AI dan dokumen yang dirujuknya saat menjawab.",
+     "title": "Memori & Pengetahuan"
+    },
+    {
+     "content": "Memori (preferensi, aturan, target), Dokumen (SOP, kontrak, kebijakan), Catatan riset, dan Privasi (unduh/hapus data AI Anda).",
+     "title": "Bagian"
+    },
+    {
+     "content": "Atau cukup katakan \"ingat bahwa…\" di percakapan. Memori perusahaan berlaku untuk semua pengguna.",
+     "title": "Tambah memori"
+    }
+   ]
+  },
+  {
+   "description": "Pakai Asisten AI dari HP: tanya data, kirim foto, terima laporan, setujui usulan dengan PIN.",
+   "id": "ai-whatsapp",
+   "name": "WhatsApp",
+   "steps": [
+    {
+     "content": "Tanya data, kirim foto struk/file, terima laporan, dan setujui usulan aksi dari HP.",
+     "title": "Asisten AI di WhatsApp"
+    },
+    {
+     "content": "Dapatkan kode LINK, lalu kirim dari WhatsApp Anda ke nomor bot.",
+     "title": "Hubungkan nomor"
+    },
+    {
+     "content": "PIN 6 digit wajib untuk menyetujui aksi lewat WhatsApp; aksi bernilai besar tetap lewat aplikasi.",
+     "title": "PIN & notifikasi"
+    },
+    {
+     "content": "Daftar perintah yang bisa dikirim ke bot.",
+     "title": "Perintah"
+    }
+   ]
+  },
+  {
+   "description": "Item & supplier ganda dan data master yang belum lengkap — dicek AI Data Steward.",
+   "id": "ai-data-quality",
+   "name": "Kualitas Data",
+   "steps": [
+    {
+     "content": "AI Data Steward mencari data ganda (nama, NPWP, rekening, telepon) dan data master yang belum lengkap.",
+     "title": "Kualitas Data"
+    },
+    {
+     "content": "Periksa Item atau Supplier.",
+     "title": "Jenis data"
+    },
+    {
+     "content": "Tiap kelompok berisi record kembar (yang tebal dipertahankan) beserta pemakaiannya, alasan, dan saran tindak lanjut.",
+     "title": "Data ganda"
+    },
+    {
+     "content": "Field yang belum diisi — lengkapi lewat Buka master data.",
+     "title": "Belum lengkap"
+    }
+   ]
+  },
+  {
+   "description": "Tombol darurat, anggaran & batas biaya, override per peran, suara, dan kesehatan AI.",
+   "id": "ai-settings",
+   "name": "Pemakaian & Pengaturan AI",
+   "steps": [
+    {
+     "content": "Kendali Asisten AI untuk seluruh perusahaan: biaya, kebijakan, dan kesehatan layanan.",
+     "title": "Pengaturan AI"
+    },
+    {
+     "content": "Biaya, jumlah panggilan, dan token — dibandingkan dengan anggaran bulanan.",
+     "title": "Pemakaian bulan ini"
+    },
+    {
+     "content": "Status AI, run gagal 24 jam, latensi model, dan koneksi WhatsApp.",
+     "title": "Kesehatan"
+    },
+    {
+     "content": "Tombol darurat (matikan AI), izinkan usulan aksi tulis, anggaran, mode latihan, penyamaran data pribadi, dan retensi.",
+     "title": "Kebijakan"
+    },
+    {
+     "content": "Mesin dikte & pembaca jawaban (server bila diisi, selain itu browser). Persetujuan aksi tetap lewat klik.",
+     "title": "Suara"
+    },
+    {
+     "content": "Perubahan berlaku untuk semua pengguna dan tersimpan sebagai versi baru kebijakan.",
+     "title": "Simpan"
     }
    ]
   },
@@ -4361,6 +4761,10 @@
      "title": "Tulis permintaan"
     },
     {
+     "content": "Pilih agen sesuai pekerjaan (mis. Agen Finance, Agen Purchasing, Analis data, Pemandu aplikasi) — saran pertanyaan & fokus jawaban ikut menyesuaikan. Asisten umum untuk semua hal.",
+     "title": "Pilih agen"
+    },
+    {
      "content": "Lampirkan foto struk/invoice, PDF, atau Excel/CSV — AI membaca isinya (OCR) lalu bisa menyiapkan jurnal atau entri data.",
      "title": "Lampiran"
     },
@@ -4373,8 +4777,43 @@
      "title": "Mode suara"
     },
     {
+     "content": "Persetujuan yang menunggu Anda, usulan AI, dan temuan — klik untuk langsung membukanya. Tampil di Beranda sebelum percakapan dimulai.",
+     "title": "Perlu tindakan"
+    },
+    {
+     "content": "Dashboard (grafik yang Anda pin dari chat), File (laporan buatan AI & unggahan), dan Usulan aksi — terbuka di samping tanpa pindah halaman.",
+     "title": "Panel Hasil"
+    },
+    {
      "content": "Percakapan tersimpan di sini dan sama dengan panel Asisten AI (ikon robot di kanan atas) yang bisa dibuka dari halaman mana pun.",
      "title": "Riwayat percakapan"
+    }
+   ]
+  },
+  {
+   "description": "Verifikasi 2 langkah (2FA), kode pemulihan, dan ganti password.",
+   "id": "account-security",
+   "name": "Keamanan Akun",
+   "steps": [
+    {
+     "content": "Lindungi akun Anda dengan verifikasi 2 langkah dan password yang kuat.",
+     "title": "Keamanan Akun"
+    },
+    {
+     "content": "Setelah password, login meminta kode 6 digit dari aplikasi autentikator di HP. Beberapa peran wajib memakai 2FA.",
+     "title": "Verifikasi 2 langkah (2FA)"
+    },
+    {
+     "content": "Pindai QR dengan aplikasi autentikator, masukkan kodenya, lalu simpan 10 kode pemulihan di tempat aman.",
+     "title": "Aktifkan 2FA"
+    },
+    {
+     "content": "Kode sekali pakai bila HP hilang. Buat ulang bila tinggal sedikit — kode lama tidak berlaku lagi.",
+     "title": "Kode pemulihan"
+    },
+    {
+     "content": "Mengganti password mengakhiri sesi di perangkat lain.",
+     "title": "Password"
     }
    ]
   }

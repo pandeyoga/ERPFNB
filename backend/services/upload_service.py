@@ -15,7 +15,6 @@ import logging
 import mimetypes
 import uuid
 from core.clock import period_now as _biz_period, today_str as _biz_today  # SSOT-11: WIB business date
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -27,6 +26,7 @@ logger = logging.getLogger("aurora.uploads")
 
 # Configuration
 from core.config import settings as _settings
+from core.clock import now_iso as _now_iso
 
 # File lokal lama (sebelum object storage) disimpan relatif terhadap folder upload. Dicari di
 # UPLOAD_DIR dulu, lalu /app/uploads (lokasi di platform lama) — hanya dibaca, tidak dibuat.
@@ -75,10 +75,6 @@ ALLOWED_CATEGORIES = {
     "opname_evidence",
     "general",        # catch-all
 }
-
-
-def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 # Field internal penyimpanan — tidak pernah keluar lewat API (S-01: `storage_path` dibagikan ke semua pengguna login

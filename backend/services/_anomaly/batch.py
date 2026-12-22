@@ -7,6 +7,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from core.db import get_db
+from services import outlet_reads, procurement_reads
+from core.enums import GrStatus
 
 from services._anomaly.helpers import (
     _now_iso,
@@ -32,12 +34,8 @@ async def scan_sales(as_of_date: Optional[str] = None, *, days: int = 1,
     end = datetime.strptime(as_of_date, "%Y-%m-%d").date()
     start = (end - timedelta(days=days)).isoformat()
 
-    db = get_db()
     events: list[dict] = []
-    async for ds in db.daily_sales.find({
-        "deleted_at": None, "status": "validated",
-        "sales_date": {"$gte": start, "$lte": as_of_date},
-    }):
+    for ds in await outlet_reads.find_sales(status=outlet_reads.SALES_VALIDATED, date_from=start, date_to=as_of_date):
         ev = await check_sales_live(ds, user_id=user_id)
         if ev:
             events.append(ev)
@@ -51,12 +49,8 @@ async def scan_vendors(as_of_date: Optional[str] = None, *, days: int = 1,
     end = datetime.strptime(as_of_date, "%Y-%m-%d").date()
     start = (end - timedelta(days=days)).isoformat()
 
-    db = get_db()
     events: list[dict] = []
-    async for gr in db.goods_receipts.find({
-        "deleted_at": None, "status": "posted",
-        "receive_date": {"$gte": start, "$lte": as_of_date},
-    }):
+    for gr in await procurement_reads.find_grs(status=GrStatus.POSTED, date_from=start, date_to=as_of_date):
         ev_list = await check_gr_live(gr, user_id=user_id)
         events.extend(ev_list)
     return events

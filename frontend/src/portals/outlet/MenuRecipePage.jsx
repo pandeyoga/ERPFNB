@@ -295,13 +295,13 @@ export default function MenuRecipePage() {
       <SegmentedFilter value={view} onChange={setView} ariaLabel="Tampilan" testId="menu-view"
         options={[{ value: "menu", label: "Menu & HPP" }, { value: "engineering", label: "Menu engineering" }]} />
       {view === "engineering" ? <MenuEngineering brandId={brandId} /> : (<>
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3" data-testid="menu-kpi">
         <CompactStatCard label="Menu" value={s.menu ?? "…"} sub={`${s.perlu_ditinjau ?? 0} perlu ditinjau`} />
         <CompactStatCard label="Dengan resep" value={s.dengan_resep ?? "…"} />
         <CompactStatCard label="Food cost rata-rata" value={s.food_cost_rata2 != null ? `${s.food_cost_rata2}%` : "—"} />
         <CompactStatCard label="Food cost > 35%" value={s.di_atas_batas ?? 0} tone={s.di_atas_batas ? "danger" : "default"} />
       </div>
-      <Card className="p-4 space-y-3">
+      <Card className="p-4 space-y-3" data-testid="menu-table-card">
         <div className="relative max-w-sm">
           <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" aria-hidden />
           <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cari menu" className="pl-8" aria-label="Cari menu" />

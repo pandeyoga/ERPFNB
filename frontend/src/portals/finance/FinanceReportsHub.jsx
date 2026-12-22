@@ -1,5 +1,5 @@
 /**
- * FinanceReportsHub — Unified reports workspace ("Reports" di sidebar Finance).
+ * FinanceReportsHub — Laporan Keuangan di layar (sidebar: Manajemen › Laporan, bersama Report Center — audit IA-6).
  * 8 tab laporan dalam satu halaman: TB, P&L, BS, Cashflow, Comparatives, Builder, Pivot, Procurement.
  * URL param: ?tab=trial-balance (default). Halaman tab tidak merender judul sendiri —
  * satu-satunya <h1> adalah PageHeader di sini.
@@ -63,7 +63,7 @@ export default function FinanceReportsHub() {
     <div data-testid="finance-reports-hub">
       <PageHeader hub
         icon={FileText}
-        title="Reports"
+        title="Laporan Keuangan"
         subtitle="Laporan keuangan, perbandingan periode, custom report, pivot, dan ekspor pengadaan"
         actions={<InlineHelp id="finance-reports-hub" size="xs" placement="left" />}
       />

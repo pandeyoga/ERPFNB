@@ -26,8 +26,9 @@ export const executiveNav = {
       ],
     },
     {
+      // IA-5: tampil di Manajemen › Anggaran (lib/navGroups.js) bersama Budget per COA dari Keuangan.
       id: "outlet-budget",
-      name: "Outlet Budget",
+      name: "Budget Outlet",
       icon: PiggyBank,
       items: [
         { id: "outlet-budget-set", name: "Budget Allocation", path: "/executive/outlet-budgets" },
@@ -46,11 +47,13 @@ export const executiveNav = {
       ],
     },
     {
-      id: "reservations-exec",
-      name: "Reservations",
+      // IA-7: reservasi satu tempat — id seksi sama dengan Outlet › CRM & Reservasi sehingga digabung di sana
+      // (lib/navGroups.js); halaman tetap /executive/reservations (guard & izin tidak berubah).
+      id: "crm-hub",
+      name: "CRM & Reservasi",
       icon: CalendarCheck,
       items: [
-        { id: "reservation-summary", name: "Reservations", path: "/executive/reservations" },
+        { id: "reservation-summary", name: "Ringkasan Reservasi", path: "/executive/reservations" },
       ],
     },
   ],

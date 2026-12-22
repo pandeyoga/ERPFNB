@@ -1,13 +1,15 @@
 /** navigationSchema/finance.js — Finance portal navigation.
  *
- * Struktur per fungsi (audit 30 Nov §3.2, F3a): Kas & Bank · Piutang · Hutang · Penjualan · Buku Besar · Aset &
- * Anggaran · Pajak · Tutup Buku · Laporan. Seksi berisi satu halaman tampil sebagai tautan langsung; isi tiap area ada
- * di tab hub-nya (mis. Kas & Bank: Rekening, Voucher, Pemindahan dana, Bank reconciliation, Cash position).
+ * Struktur per fungsi (audit 30 Nov §3.2, F3a): Kas & Bank · Piutang · Hutang · Penjualan · Buku Besar · Aset Tetap ·
+ * Pajak · Tutup Buku. Seksi berisi satu halaman tampil sebagai tautan langsung; isi tiap area ada di tab hub-nya
+ * (mis. Kas & Bank: Rekening, Voucher, Pemindahan dana, Bank reconciliation, Cash position).
+ * Seksi `budget` tampil di Manajemen › Anggaran (IA-5) dan `reports` di Manajemen › Laporan (IA-6) — lib/navGroups.js;
+ * URL & guard tetap /finance/*.
  */
 
 import {
   LayoutDashboard, Wallet, FileSpreadsheet, CreditCard, ClipboardCheck, BookOpen, Landmark, FileCheck, Calendar,
-  FileText,
+  FileText, Target,
 } from "lucide-react";
 
 export const financeNav = {
@@ -67,12 +69,20 @@ export const financeNav = {
       ],
     },
     {
-      id: "assets-budget",
-      name: "Aset & Anggaran",
+      id: "assets",
+      name: "Aset Tetap",
       icon: Landmark,
       items: [
         { id: "assets", name: "Fixed Assets", path: "/finance/assets" },
-        { id: "budget-hub", name: "Budget", path: "/finance/budget-hub" },
+      ],
+    },
+    {
+      // Manajemen › Anggaran (IA-5)
+      id: "budget",
+      name: "Budget per COA",
+      icon: Target,
+      items: [
+        { id: "budget-hub", name: "Budget per COA", path: "/finance/budget-hub" },
       ],
     },
     {
@@ -93,8 +103,9 @@ export const financeNav = {
       ],
     },
     {
+      // Manajemen › Laporan (IA-6)
       id: "reports",
-      name: "Laporan",
+      name: "Laporan Keuangan",
       icon: FileText,
       items: [
         { id: "reports-hub", name: "Laporan Keuangan", path: "/finance/reports" },

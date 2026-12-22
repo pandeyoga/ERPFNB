@@ -1,18 +1,14 @@
 """Shared helpers for period_service subpackage."""
 import logging
-from datetime import datetime, timezone
 from typing import Optional
 
 from core.db import get_db
+from core.clock import now_iso as _now
 
 logger = logging.getLogger("aurora.period")
 
 # Status yang menolak posting. "locked" = kunci keras (lebih kuat dari "closed").
 CLOSED_STATUSES = ("closed", "locked")
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def _valid_period(period: str) -> bool:

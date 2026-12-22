@@ -7,7 +7,6 @@ dicek oleh route yang dipanggil. Semua tercatat di audit log (usulan asli, perub
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
 from typing import Any, Optional
 
 from core.audit import log as audit_log
@@ -15,12 +14,9 @@ from core.db import get_db, serialize
 from core.exceptions import ForbiddenError, NotFoundError, ValidationError
 
 from . import catalog, executor
+from core.clock import now_iso as _now
 
 RISK_LABEL = {"rendah": "Rendah", "sedang": "Sedang", "tinggi": "Tinggi", "kritis": "Kritis"}
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 async def _preview(op: catalog.Op, user: dict, path_params: dict, body: Any, scope: Optional[dict]) -> Optional[dict]:
@@ -162,6 +158,17 @@ async def list_for_user(user: dict, *, status: Optional[str] = None, limit: int 
     if status:
         q["status"] = {"$in": status.split(",")}
     return await get_db().ai_actions.find(q, {"_id": 0}).sort("created_at", -1).limit(limit).to_list(limit)
+
+
+async def count_open_for_user(user_id: str) -> int:
+    """Usulan aksi pengguna yang masih menunggu keputusan / sedang dijalankan (kartu Beranda)."""
+    return await get_db().ai_actions.count_documents({"user_id": user_id, "status": {"$in": ["pending", "executing"]}})
+
+
+async def pending_for_session(session_id: str, *, limit: int = 50) -> list[dict]:
+    """Usulan aksi menunggu keputusan dalam satu sesi percakapan (terlama dulu) — kanal WA memilih usulan nomor N."""
+    return await get_db().ai_actions.find({"session_id": session_id, "status": "pending"},
+                                          {"_id": 0}).sort("created_at", 1).to_list(limit)
 
 
 async def get_for_user(action_id: str, user: dict) -> dict:

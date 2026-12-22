@@ -6,7 +6,6 @@ Idempotent: re-run is safe.
 import asyncio
 import sys
 import uuid
-from datetime import datetime, timezone
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -19,10 +18,7 @@ from core.db import init_db, get_db, close_db  # noqa: E402
 from core.money import HALF_UP, dual, to_cents  # noqa: E402
 from services._money.spec import mark as money_mark  # noqa: E402
 from core.security import hash_password  # noqa: E402
-
-
-def now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+from core.clock import now_iso as now  # noqa: E402
 
 
 def doc(extra: dict | None = None) -> dict:

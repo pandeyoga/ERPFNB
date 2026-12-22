@@ -15,6 +15,9 @@ from collections import defaultdict
 from core.db import get_db
 from core.money import HALF_UP, cents_to_float, read_cents, sum_cents, to_cents
 from core.exceptions import ValidationError
+from services import outlet_reads, procurement_reads
+from services._finance import reads as finance_reads
+from services._hr_payroll import reads as payroll_reads
 
 logger = logging.getLogger("aurora.ai_close")
 
@@ -34,8 +37,7 @@ def _prev(period: str) -> str:
 
 async def _movements(period: str) -> dict[str, float]:
     out: dict[str, int] = defaultdict(int)   # ADR-0012: Σ (dr − cr) dalam integer sen, rupiah di akhir
-    async for je in get_db().journal_entries.find({"period": period, "status": "posted", "deleted_at": None},
-                                                  {"_id": 0, "lines": 1}):
+    for je in await finance_reads.find_posted_journals(period=period, projection={"_id": 0, "lines": 1}):
         for ln in je.get("lines") or []:
             out[ln.get("coa_id")] += read_cents(ln, "dr") - read_cents(ln, "cr")
     return defaultdict(float, {k: cents_to_float(v) for k, v in out.items()})
@@ -44,7 +46,6 @@ async def _movements(period: str) -> dict[str, float]:
 async def checklist(period: str, user: dict, *, use_ai: bool = False) -> dict:
     db = get_db()
     start, end = _bounds(period)
-    rng = {"$gte": start, "$lte": end}
     items = []
 
     def add(key, title, count, detail="", amount=None, severity="warning", path=None):
@@ -52,22 +53,23 @@ async def checklist(period: str, user: dict, *, use_ai: bool = False) -> dict:
                       "status": "beres" if not count else severity, "halaman": path})
 
     ds = defaultdict(int)
-    async for d in db.daily_sales.find({"sales_date": rng, "deleted_at": None, "status": {"$ne": "validated"}}, {"status": 1}):
+    for d in await outlet_reads.find_sales(date_from=start, date_to=end, status_not=outlet_reads.SALES_VALIDATED,
+                                           projection={"status": 1}):
         ds[d.get("status")] += 1
     add("daily_sales", "Daily Sales belum divalidasi", sum(ds.values()),
         ", ".join(f"{k}: {v}" for k, v in ds.items()), severity="kritis", path="/finance/validation")
-    invoiced = {a.get("gr_id") async for a in db.ap_ledgers.find({"gr_id": {"$ne": None}, "deleted_at": None}, {"gr_id": 1})}
-    grni = [g async for g in db.goods_receipts.find({"receive_date": rng, "deleted_at": None},
-                                                    {"_id": 0, "id": 1, "grand_total": 1, "grand_total_sen": 1})
+    invoiced = {a.get("gr_id") for a in await finance_reads.find_ap(has_gr=True, projection={"gr_id": 1})}
+    grni = [g for g in await procurement_reads.find_grs(date_from=start, date_to=end,
+                                                        projection={"_id": 0, "id": 1, "grand_total": 1, "grand_total_sen": 1})
             if g["id"] not in invoiced]
     add("grni", "GR belum ditagih vendor (GRNI)", len(grni), "pastikan invoice diterima atau diakru",
         cents_to_float(sum_cents(read_cents(g, "grand_total") for g in grni)), severity="info")
-    ap = await db.ap_ledgers.find({"due_date": {"$lte": end}, "balance_sen": {"$gt": 0}, "deleted_at": None,
-                                   "status": {"$ne": "paid"}}, {"_id": 0, "balance": 1, "balance_sen": 1}).to_list(5000)
+    ap = await finance_reads.find_ap(due_to=end, open_balance=True, status_not="paid",
+                                     projection={"_id": 0, "balance": 1, "balance_sen": 1}, limit=5000)
     add("ap_due", "Hutang jatuh tempo belum dibayar", len(ap), "", cents_to_float(sum(read_cents(a, "balance") for a in ap)),
         severity="info", path="/finance/ap?tab=payments")
-    sess = await db.bank_recon_sessions.find({"deleted_at": None, "start_date": {"$lte": end}, "end_date": {"$gte": start}},
-                                             {"_id": 0, "status": 1, "rows": 1}).to_list(200)
+    from services._bank_recon.session import sessions_overlapping
+    sess = await sessions_overlapping(start, end)
     unmatched = sum(1 for s in sess for r in s.get("rows") or [] if not r.get("matched"))
     add("bank_recon", "Rekonsiliasi bank belum selesai", sum(1 for s in sess if s.get("status") != "committed"),
         f"{unmatched} mutasi belum cocok · {len(sess)} sesi" if sess else "belum ada mutasi bank diunggah untuk periode ini",
@@ -75,12 +77,12 @@ async def checklist(period: str, user: dict, *, use_ai: bool = False) -> dict:
     if not sess:
         items[-1]["jumlah"] = 1
         items[-1]["status"] = "warning"
-    pc = await db.petty_cash_transactions.count_documents({"txn_date": rng, "deleted_at": None, "status": {"$in": ["pending", "submitted", "draft"]}})
+    # Dulu status "pending/submitted/draft" — tidak pernah ditulis kas kecil (selalu 0); kini status menunggu milik modul outlet
+    pc = await outlet_reads.count_petty_cash(date_from=start, date_to=end, pending=True)
     add("petty_cash", "Kas kecil menunggu persetujuan", pc, path="/outlet/petty-cash")
-    up = await db.urgent_purchases.count_documents({"deleted_at": None, "status": {"$in": ["pending", "submitted"]},
-                                                    "$or": [{"purchase_date": rng}, {"created_at": {"$gte": start, "$lte": end + "T23:59:59"}}]})
+    up = await outlet_reads.count_pending_urgent_between(start, end)
     add("urgent", "Urgent purchase menunggu persetujuan", up)
-    pay = await db.payroll_cycles.find({"period": period, "deleted_at": None}, {"_id": 0, "status": 1}).to_list(100)
+    pay = await payroll_reads.find_cycles(period=period, projection={"_id": 0, "status": 1}, limit=100)
     add("payroll", "Payroll periode ini belum diposting", sum(1 for p in pay if p.get("status") != "posted"),
         "" if pay else "belum ada payroll untuk periode ini", severity="warning", path="/hr/compensation?tab=payroll")
     if not pay:
@@ -103,8 +105,9 @@ async def checklist(period: str, user: dict, *, use_ai: bool = False) -> dict:
         add("data_invariants", "Kontrol data keuangan gagal (subledger ≠ GL / TB / jurnal)", len(inv["failed"]),
             "; ".join(inv["failed_labels"]) + f" · run {str(inv['ran_at'] or '')[:16]}" if inv["failed"] else "",
             severity="warning", path="/finance/period-closing")
-    per = await db.accounting_periods.find_one({"period": period}, {"_id": 0, "status": 1})
-    lock = (per or {}).get("status") or "open"
+    # Status = penjaga posting (L-31: periode belum terdaftar yang lebih lama dari periode tertutup terakhir = closed)
+    from services._period.guards import is_period_locked
+    lock = (await is_period_locked(period))["status"] or "open"
 
     # fluktuasi akun
     cur, prev = await _movements(period), await _movements(_prev(period))
@@ -148,8 +151,7 @@ _SKIP_HINT = ("penyusutan", "depresiasi", "depreciation", "hpp", "cogs", "harga 
 async def _movements_by(period: str) -> dict[tuple, float]:
     """(coa_id, outlet) → mutasi bersih (dr − cr) jurnal posted periode itu."""
     out: dict[tuple, int] = defaultdict(int)   # ADR-0012: Σ dalam integer sen, rupiah di akhir
-    async for je in get_db().journal_entries.find({"period": period, "status": "posted", "deleted_at": None},
-                                                  {"_id": 0, "lines": 1, "outlet_id": 1}):
+    for je in await finance_reads.find_posted_journals(period=period, projection={"_id": 0, "lines": 1, "outlet_id": 1}):
         for ln in je.get("lines") or []:
             out[(ln.get("coa_id"), ln.get("dim_outlet") or je.get("outlet_id"))] += read_cents(ln, "dr") - read_cents(ln, "cr")
     return defaultdict(float, {k: cents_to_float(v) for k, v in out.items()})
@@ -211,7 +213,7 @@ async def accrual_proposals(period: str, user: dict, *, months: int = 3) -> dict
                                              {"coa_id": cid, "dr": 0, "cr": amt, "memo": f"Balik {desc}"}],
                                    "reference": {"source": "accrual_reversal", "date": next_start, "total": amt}}})
     # gaji: payroll periode belum diposting → accrual dari rata-rata beban gaji
-    posted = await db.payroll_cycles.count_documents({"period": period, "deleted_at": None, "status": {"$in": ["posted", "paid", "closed"]}})
+    posted = await payroll_reads.count_cycles(period=period, status=payroll_reads.POSTED_STATUSES)
     if not posted:
         try:
             sal, sal_pay = await gl_mapping.resolve("salary_expense"), await gl_mapping.resolve("salary_payable")
@@ -232,8 +234,8 @@ async def accrual_proposals(period: str, user: dict, *, months: int = 3) -> dict
         except Exception:  # noqa: BLE001 — mapping gaji belum ada
             pass
     # sudah pernah diusulkan & dibukukan? (reference.source=accrual pada periode ini)
-    booked = {(j.get("description") or "") async for j in db.journal_entries.find(
-        {"period": period, "deleted_at": None, "reference.source": "accrual"}, {"description": 1})}
+    booked = {(j.get("description") or "") for j in await finance_reads.find_journals(
+        period=period, ref_source="accrual", projection={"description": 1})}
     for pr in props:
         pr["sudah_dibukukan"] = pr["journal"]["description"] in booked
     total_sen = sum_cents(to_cents(p["nominal"], rounding=HALF_UP) for p in props if not p["sudah_dibukukan"])

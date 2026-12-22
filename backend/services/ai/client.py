@@ -22,7 +22,7 @@ import logging
 import re
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, Awaitable, Callable, Optional, Union
 
 from pymongo import ReturnDocument
@@ -32,6 +32,7 @@ from core.config import settings
 from core.db import get_db
 from core.exceptions import AuroraException, ValidationError
 from core.runtime_config import get_setting
+from core.clock import now_iso as _now
 
 logger = logging.getLogger("aurora.ai")
 
@@ -102,10 +103,6 @@ class AIPolicyDenied(AIUnavailable, AuroraException):
     def __init__(self, reason: str, code: str, message: str, status_code: int = 403):
         super().__init__(reason, message)
         self.code, self.status_code, self.message, self.field = code, status_code, message, None
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 # ---------------- konfigurasi ----------------

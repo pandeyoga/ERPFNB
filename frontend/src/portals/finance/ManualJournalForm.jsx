@@ -292,7 +292,7 @@ export default function ManualJournalForm() {
         </div>
       </div>
 
-      <div className="glass-card p-4">
+      <div className="glass-card p-4" data-testid="mje-lines-table">
         <div className="flex items-center justify-between mb-3">
           <h3 className="text-sm md:text-base font-semibold">Baris jurnal</h3>
           <Button onClick={addLine} variant="outline" size="sm" data-testid="mje-add-line">

@@ -15,16 +15,12 @@ Drag-and-drop in UI translates to API calls (existing approve/send/etc).
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone, timedelta
 from typing import Optional
 
 from core.db import get_db
 from core.money import cents_to_float, read_cents
 from services._outlet_budget._common import pr_estimate_sen
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+from core.clock import days_ago_str, now_iso as _now
 
 
 # Map PR status -> kanban column
@@ -65,7 +61,7 @@ async def get_workboard(
     limit_per_column: int = 50,
 ) -> dict:
     db = get_db()
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+    cutoff = days_ago_str(days)  # request_date/order_date = tanggal bisnis WIB (ADR-0014)
 
     pr_q: dict = {
         "deleted_at": None,

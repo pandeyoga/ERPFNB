@@ -20,7 +20,8 @@ from typing import Optional
 
 from core.db import get_db, serialize
 from core.money import cents_to_float, legacy_to_cents, read_cents
-from core.enums import ApStatus  # L-40 (E-64): AP jatuh tempo dihitung dari due_date, bukan status
+from services import outlet_reads
+from services._finance import reads as finance_reads
 from core.clock import today_local
 
 logger = logging.getLogger("aurora.report_schedule")
@@ -86,17 +87,9 @@ async def _build_owner_daily_digest() -> dict:
     yesterday = (today_local() - timedelta(days=1)).isoformat()
 
     # Sales yesterday
-    sales_pipeline = [
-        {"$match": {"sales_date": yesterday, "status": "validated", "deleted_at": None}},
-        {"$group": {
-            "_id": "$outlet_id",
-            "total": {"$sum": {"$ifNull": ["$grand_total_sen", 0]}},   # ADR-0012 F3: Σ integer sen
-            "covers": {"$sum": {"$ifNull": ["$transaction_count", 0]}},
-        }},
-        {"$sort": {"total": -1}},
-    ]
-    sales_agg = [{**s, "total": cents_to_float(int(s["total"]))}
-                 for s in await db["daily_sales"].aggregate(sales_pipeline).to_list(None)]
+    sales_agg = [{"_id": s["_id"], "total": cents_to_float(int(s["total"])), "covers": s["trx"]}   # Σ sen → rupiah
+                 for s in await outlet_reads.sales_totals(group_by="outlet_id", order="total_desc", on=yesterday,
+                                                          status=outlet_reads.SALES_VALIDATED)]
     total_sales = sum(s["total"] for s in sales_agg)
 
     # Anomali terbuka — fungsi resmi domain anomali
@@ -144,7 +137,6 @@ async def _build_owner_daily_digest() -> dict:
 
 async def _build_finance_ap_aging_weekly() -> dict:
     """Build finance AP aging weekly summary."""
-    db = get_db()
     from core.clock import today_local
     today_dt = today_local()
     today = today_dt.isoformat()
@@ -156,9 +148,7 @@ async def _build_finance_ap_aging_weekly() -> dict:
 
     # AP subledger — canonical collection is `ap_ledgers` (NOT legacy `ap_invoices`,
     # which is empty). Remaining outstanding is the ledger `balance` field.
-    async for inv in db["ap_ledgers"].find(
-        {"status": {"$in": list(ApStatus.OUTSTANDING)}, "deleted_at": None}
-    ):
+    for inv in await finance_reads.find_ap(outstanding=True):
         remaining = read_cents(inv, "balance")
         if remaining <= 0:
             # Fallback for ledgers that track amount/paid instead of a balance field (paid_amount lama, rupiah).
@@ -224,7 +214,6 @@ async def _build_finance_ap_aging_weekly() -> dict:
 
 async def _build_exec_weekly_performance() -> dict:
     """Build executive weekly performance summary (this week vs last week)."""
-    db = get_db()
     today_dt = today_local()  # L-37: hari bisnis WIB (date.today() = jam server/UTC)
     # This week: Mon–today
     days_since_monday = today_dt.weekday()
@@ -233,13 +222,8 @@ async def _build_exec_weekly_performance() -> dict:
     prev_week_end = week_start - timedelta(days=1)
 
     async def week_sales(start: date, end: date) -> float:
-        pipeline = [
-            {"$match": {"sales_date": {"$gte": start.isoformat(), "$lte": end.isoformat()},
-                        "status": "validated", "deleted_at": None}},
-            {"$group": {"_id": None, "total": {"$sum": {"$ifNull": ["$grand_total_sen", 0]}}}},
-        ]
-        res = await db["daily_sales"].aggregate(pipeline).to_list(1)
-        return cents_to_float(int((res[0] if res else {}).get("total") or 0))
+        return cents_to_float(await outlet_reads.total_sales_sen(date_from=start.isoformat(), date_to=end.isoformat(),
+                                                                 status=outlet_reads.SALES_VALIDATED))
 
     this_week_sales = await week_sales(week_start, today_dt)
     last_week_sales = await week_sales(prev_week_start, prev_week_end)
@@ -277,8 +261,8 @@ async def _build_exec_weekly_performance() -> dict:
 
 async def _build_finance_daily_validation() -> dict:
     """Build daily validation reminder for Finance team."""
-    db = get_db()
-    pending_sales = await db["daily_sales"].count_documents({"status": "pending_validation", "deleted_at": None})
+    # Dulu status "pending_validation" — tidak pernah ditulis (antrean selalu 0); kini angka antrean validasi yang sama
+    pending_sales = await outlet_reads.count_awaiting_validation()
     today = today_local().isoformat()  # L-37: hari bisnis WIB (date.today() = jam server/UTC)
     text = (
         f"📋 *Validation Reminder — {today}*\n\n"

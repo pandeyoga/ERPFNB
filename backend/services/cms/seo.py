@@ -3,14 +3,10 @@
 Bentuk dokumen & stempel waktu (teks ISO) sama dengan `routers/seo.py` lama.
 """
 import uuid
-from datetime import datetime, timezone
 from typing import Optional
 
 from core.db import get_db
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+from core.clock import now_iso as _now
 
 
 async def get_by_path(path: str) -> Optional[dict]:

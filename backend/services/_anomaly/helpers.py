@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import logging
 from core.clock import period_now as _biz_period, today_str as _biz_today  # SSOT-11: WIB business date
-from datetime import datetime, timezone
 from typing import Optional
 
 from services import business_rules_service
+from core.clock import now_iso as _now_iso  # noqa: F401 — re-ekspor untuk modul paket ini
 
 logger = logging.getLogger("aurora.anomaly")
 
@@ -59,10 +59,6 @@ DEFAULT_THRESHOLDS: dict[str, dict] = {
 # ============================================================
 # HELPERS
 # ============================================================
-
-
-def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def _today_iso() -> str:

@@ -138,7 +138,12 @@ python3 scripts/audit_ui_ia.py            # IA/route
 ```
 
 Aturan `ds.*` di `ux_audit.py`: `ds.font-min`, `ds.font-11px`, `ds.contrast`, `ds.button-size` (ERROR),
-`ds.token-color`, `ds.card-padding` (WARN). Pengecualian: komentar `ds-ok: alasan` tepat sebelum elemen.
+`ds.token-color`, `ds.card-padding` (WARN). Kontras (ERROR, Des 2026 — detektor diuji `backend/tests/test_ux_audit_rules.py`):
+`ds.contrast-dark` (warna status `-700/-800/-900` tanpa `dark:text-*`), `ds.contrast-dim` (`text-muted-foreground/NN`,
+`text-foreground/NN` < 70 pada teks), `ds.contrast-solid` (`text-white` di atas latar solid terang, mis. `bg-amber-500`,
+`bg-emerald-600` — pakai latar `-700`/`bg-destructive` atau tint + teks `-900`), `ds.inline-color` (`style={{ color }}` pada
+elemen teks — warna data hanya di titik/ikon; wadah ikon & `readableOn(...)` dikecualikan). Tick sumbu Recharts otomatis
+memakai `--muted-foreground` (index.css). Pengecualian: komentar `ds-ok: alasan` tepat sebelum elemen.
 
 Audit runtime (mengukur ukuran terhitung semua halaman, butuh aplikasi berjalan + Playwright) ada di
 `scripts/ui_metrics/` — lihat README di folder tersebut. Hasil terakhir:

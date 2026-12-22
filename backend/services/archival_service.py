@@ -21,20 +21,17 @@ import importlib
 import logging
 import os
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Optional
 
 from core.collections import ARCHIVE_SUFFIX, RETENTION, Retention, retention_env
 from core.db import get_db
 from core.exceptions import ValidationError
+from core.clock import now_utc as _now
 
 logger = logging.getLogger("aurora.retention")
 
 JOB_MAX_SECONDS = 600.0  # anggaran waktu job harian
-
-
-def _now() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 def cutoff_for(days: int, now: Optional[datetime] = None) -> datetime:

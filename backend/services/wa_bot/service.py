@@ -18,7 +18,7 @@ import hmac
 import logging
 import re
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Optional
 
 from pymongo import ReturnDocument
@@ -29,6 +29,7 @@ from core.runtime_config import get_setting
 from core.security import hash_password, load_active_user, run_hash, verify_password
 
 from . import render
+from core.clock import now_local, now_utc as _now
 
 logger = logging.getLogger("aurora.wa_bot")
 LINK_TTL = timedelta(minutes=10)
@@ -49,10 +50,6 @@ HELP = ("*Asisten AI — WhatsApp*\n"
         "• *PIN 123456* — buka persetujuan 15 menit\n"
         "• *SETUJUI 1* / *TOLAK 1* / *SETUJUI SEMUA* — putuskan usulan aksi\n"
         "• *BARU* — mulai percakapan baru · *BANTUAN* — pesan ini")
-
-
-def _now() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 def _iso(dt: Optional[datetime] = None) -> str:
@@ -449,6 +446,11 @@ async def health() -> dict:
             "pesan_masuk_terakhir": (last_in or {}).get("created_at")}
 
 
+async def links_of_user(user_id: str, *, projection: Optional[dict] = None, limit: Optional[int] = None) -> list[dict]:
+    """Tautan WhatsApp milik pengguna (fungsi baca resmi — ekspor & hapus "data saya", UU PDP)."""
+    return await get_db().wa_links.find({"user_id": user_id}, projection).to_list(limit)
+
+
 async def _link_tries(jid: str) -> int:
     """Jumlah pesan LINK dari JID ini dalam `LINK_TRY_WINDOW` (pesan yang sedang diproses sudah tercatat di wa_messages)."""
     since = _iso(_now() - LINK_TRY_WINDOW)
@@ -574,8 +576,8 @@ def _amount_of(action: dict) -> float:
 async def _pending(link: dict) -> list[dict]:
     if not link.get("session_id"):
         return []
-    return await get_db().ai_actions.find({"session_id": link["session_id"], "status": "pending"},
-                                          {"_id": 0}).sort("created_at", 1).to_list(50)
+    from services.ai.agent.actions import pending_for_session
+    return await pending_for_session(link["session_id"])
 
 
 async def _decide(link: dict, user: dict, jid: str, approve: bool, which: str, reason: str) -> None:
@@ -631,7 +633,7 @@ async def _ask_agent(link: dict, user: dict, jid: str, msg: dict, text: str, med
             return
         data, mime = got
         ext = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "application/pdf": ".pdf"}.get(mime, "")
-        name = media.get("filename") or f"wa-{datetime.now():%Y%m%d-%H%M%S}{ext}"
+        name = media.get("filename") or f"wa-{now_local():%Y%m%d-%H%M%S}{ext}"
         try:
             att = await upload_service.save_upload(file_bytes=data, filename=name, content_type=mime, user=user,
                                                    category="general", source_type="whatsapp")
@@ -682,10 +684,10 @@ async def _deliver_run(link: dict, user: dict, jid: str, run_id: str, *, voice: 
                 await _send_voice(link, jid, ans["text"])
             except Exception:  # noqa: BLE001 — suara hanya pelengkap teks
                 logger.warning("balasan suara WA gagal", exc_info=True)
-    db = get_db()
+    from services.ai.library import get_file_record
     for u in ans.get("ui") or []:
         if u.get("type") == "file":
-            f = await db.ai_files.find_one({"id": u.get("file_id")})
+            f = await get_file_record(u.get("file_id"))
             if f:
                 from core.object_storage import get_object
                 data, _ = await get_object(f["storage_path"])

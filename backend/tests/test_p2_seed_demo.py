@@ -87,6 +87,11 @@ def test_l53_demo_seed_books_balanced_and_subledgers_match_gl(rs, monkeypatch):
         assert await db.inventory_movements.count_documents({"journal_entry_id": None}) == 0
         assert await db.ap_ledgers.count_documents({}) == await db.goods_receipts.count_documents({})
         assert await db.journal_entries.count_documents({"source_type": "ap_opening"}) == 0   # tanpa JE tambal
+        # UI_UX_AUDIT procurement.7: baris PR demo ber-harga estimasi `est_cost` (field PRForm/PR detail), bukan
+        # `estimated_price` → total estimasi PR tidak lagi Rp 0.
+        lines = [ln async for pr in db.purchase_requests.find({}, {"lines": 1}) for ln in (pr.get("lines") or [])]
+        assert lines and all(float(ln.get("est_cost") or 0) > 0 for ln in lines)
+        assert not any("estimated_price" in ln for ln in lines)
 
     run(go())
 

@@ -4,10 +4,6 @@ from datetime import datetime, timezone
 from core.exceptions import ValidationError
 
 
-def _now():
-    return datetime.now(timezone.utc).isoformat()
-
-
 def _parse_date(s, *, fallback_today=False):
     if not s:
         return datetime.now(timezone.utc) if fallback_today else None

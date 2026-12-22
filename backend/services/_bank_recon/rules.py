@@ -11,13 +11,13 @@ bukan per sesi) — rekening koran tumpang tindih yang diunggah dua kali tidak m
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
 from typing import Optional
 
 from core.audit import log as audit_log
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.money import legacy_to_cents, read_cents
+from core.clock import now_iso as _now
 
 DIRECTIONS = {"out": "Uang keluar (debit rekening)", "in": "Uang masuk (kredit rekening)", "any": "Keduanya"}
 SOURCE = "bank_rule"
@@ -30,10 +30,6 @@ DEFAULT_RULES = [
      "direction": "out", "gl_key": "bank_charges"},
     {"name": "Bunga / jasa giro", "keywords": "bunga|jasa giro|interest", "direction": "in", "gl_key": "interest_income"},
 ]
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def _keywords(raw) -> list[str]:

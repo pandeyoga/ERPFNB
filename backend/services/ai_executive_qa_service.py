@@ -26,7 +26,6 @@ from typing import Any, Optional
 
 from core.db import get_db
 from core.money import cents_to_float
-from utils.mongo_regex import prefix_match
 
 logger = logging.getLogger("aurora.ai_exec_qa")
 
@@ -139,23 +138,10 @@ async def _tool_get_top_vendors(params: dict, *, user: dict) -> Any:
     limit = int((params or {}).get("limit", 5))
     limit = max(3, min(limit, 10))
 
-    match: dict = {"deleted_at": None, "status": "posted"}
-    if month and re.match(r"\d{4}-\d{2}", str(month)):
-        match["receive_date"] = prefix_match(month)  # S-22
-
-    pipeline = [
-        {"$match": match},
-        {"$group": {
-            "_id": "$vendor_id",
-            "spend": {"$sum": "$grand_total_sen"},     # P3/F4 (ADR-0012): Σ integer sen → rupiah
-            "count": {"$sum": 1},
-        }},
-        {"$sort": {"spend": -1}},
-        {"$limit": limit},
-    ]
-    rows = []
-    async for r in db.goods_receipts.aggregate(pipeline):
-        rows.append(r)
+    from services import procurement_reads
+    # S-22: bulan di-escape sebagai prefiks; P3/F4 (ADR-0012): Σ integer sen → rupiah
+    rows = await procurement_reads.gr_spend_by_vendor(
+        prefix=month if month and re.match(r"\d{4}-\d{2}", str(month)) else None, limit=limit)
 
     # Resolve vendor names
     ids = [r["_id"] for r in rows if r.get("_id")]

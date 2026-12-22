@@ -9,6 +9,8 @@ from typing import Optional
 from core.db import get_db
 from core.clock import today_local
 from core.money import HALF_UP, cents_to_float, read_cents, to_cents
+from services import outlet_reads, procurement_reads
+from services._finance import reads as finance_reads
 
 from services._anomaly.helpers import (
     DEFAULT_THRESHOLDS,
@@ -35,17 +37,13 @@ async def detect_sales_deviation(
     mild = float(th.get("sigma_mild", 1.5))
     severe = float(th.get("sigma_severe", 2.5))
 
-    db = get_db()
     date_obj = datetime.strptime(sales_date, "%Y-%m-%d").date()
     start = (date_obj - timedelta(days=window_days)).isoformat()
     end = (date_obj - timedelta(days=1)).isoformat()
 
-    cursor = db.daily_sales.find({
-        "deleted_at": None, "status": "validated", "outlet_id": outlet_id,
-        "sales_date": {"$gte": start, "$lte": end},
-    })
     hist: list[float] = []
-    async for d in cursor:
+    for d in await outlet_reads.find_sales(status=outlet_reads.SALES_VALIDATED, outlet=outlet_id, date_from=start,
+                                           date_to=end):
         hist.append(cents_to_float(read_cents(d, "grand_total")))   # ADR-0012: dibaca dari sen (statistik)
 
     stats = _rolling_stats(hist)
@@ -83,17 +81,12 @@ async def detect_vendor_price_spike(
     pct_mild = float(th.get("pct_mild", 15))
     pct_severe = float(th.get("pct_severe", 30))
 
-    db = get_db()
     date_obj = datetime.strptime(as_of_date, "%Y-%m-%d").date()
     start = (date_obj - timedelta(days=window_days)).isoformat()
     end = (date_obj - timedelta(days=1)).isoformat()
 
     prices: list[float] = []
-    cursor = db.goods_receipts.find({
-        "deleted_at": None, "vendor_id": vendor_id,
-        "receive_date": {"$gte": start, "$lte": end},
-    })
-    async for gr in cursor:
+    for gr in await procurement_reads.find_grs(vendor=vendor_id, date_from=start, date_to=end):
         for ln in gr.get("lines", []):
             if ln.get("item_id") == item_id:
                 uc = float(ln.get("unit_cost", 0) or 0)  # money-ok: harga per satuan (ADR-0004), tidak dijumlah
@@ -131,22 +124,15 @@ async def detect_vendor_leadtime(
     days_mild = float(th.get("days_mild", 3))
     days_severe = float(th.get("days_severe", 7))
 
-    db = get_db()
     date_obj = datetime.strptime(as_of_date, "%Y-%m-%d").date()
     start = (date_obj - timedelta(days=window_days)).isoformat()
     end = (date_obj - timedelta(days=1)).isoformat()
 
     # B10 fix: batch-load purchase_orders by po_id (was N+1 find_one in async-for cursor)
-    gr_list = await db.goods_receipts.find({
-        "deleted_at": None, "vendor_id": vendor_id,
-        "receive_date": {"$gte": start, "$lte": end},
-    }, {"po_id": 1, "receive_date": 1}).to_list(None)
+    gr_list = await procurement_reads.find_grs(vendor=vendor_id, date_from=start, date_to=end,
+                                               projection={"po_id": 1, "receive_date": 1})
     po_ids = list({gr["po_id"] for gr in gr_list if gr.get("po_id")})
-    pos_raw = await db.purchase_orders.find(
-        {"id": {"$in": po_ids}},
-        {"id": 1, "order_date": 1, "sent_at": 1, "_id": 0}
-    ).to_list(len(po_ids) + 1) if po_ids else []
-    po_map = {p["id"]: p for p in pos_raw}
+    po_map = await procurement_reads.po_map(po_ids, {"id": 1, "order_date": 1, "sent_at": 1, "_id": 0})
 
     baselines: list[float] = []
     for gr in gr_list:
@@ -220,10 +206,7 @@ async def detect_ap_cash_spike(
 
     # Sum MTD cash outflow (Cr on cash accounts)
     mtd_out_sen = 0   # ADR-0012: Σ kredit akun kas dalam integer sen
-    async for je in db.journal_entries.find({
-        "deleted_at": None, "status": "posted",
-        "entry_date": {"$gte": start, "$lte": cap},
-    }):
+    for je in await finance_reads.find_posted_journals(date_from=start, date_to=cap):
         for ln in je.get("lines", []):
             if ln.get("coa_id") not in cash_ids:
                 continue
@@ -248,10 +231,7 @@ async def detect_ap_cash_spike(
         else:
             b_end = f"{by:04d}-{bm + 1:02d}-01"
         tot_sen = 0
-        async for je in db.journal_entries.find({
-            "deleted_at": None, "status": "posted",
-            "entry_date": {"$gte": b_start, "$lt": b_end},
-        }):
+        for je in await finance_reads.find_posted_journals(date_from=b_start, date_before=b_end):
             for ln in je.get("lines", []):
                 if ln.get("coa_id") not in cash_ids:
                     continue

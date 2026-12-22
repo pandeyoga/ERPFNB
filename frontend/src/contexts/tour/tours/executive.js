@@ -264,7 +264,7 @@ const executiveAnalyticsHubTour = {
 
 // ─── Executive Reservasi Summary ──────────────────────────────────────
 const executiveReservationsTour = {
-  name: "Reservations",
+  name: "Ringkasan Reservasi",
   description: "Pantau reservasi & deposit lintas outlet dari sudut pandang eksekutif.",
   steps: [
     {

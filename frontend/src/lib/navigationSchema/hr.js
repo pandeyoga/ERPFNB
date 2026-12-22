@@ -4,7 +4,7 @@
  * slip gaji) pindah ke Kerja Saya › Pengajuan Saya (/me). Data karyawan dikelola di sini (/hr/employees).
  */
 
-import { LayoutDashboard, CalendarDays, Wallet, Briefcase, Users } from "lucide-react";
+import { LayoutDashboard, CalendarDays, Wallet, Briefcase, Users, Ticket, PiggyBank } from "lucide-react";
 
 export const hrNav = {
   id: "hr",
@@ -40,9 +40,27 @@ export const hrNav = {
       name: "Compensation",
       icon: Wallet,
       items: [
-        // Advances · Service Charge · Incentive · Voucher · FOC · LB Fund · Payroll
-        // are in-page TABS of /hr/compensation.
+        // Payroll · Incentive · Advances · Service Charge = tab di /hr/compensation.
         { id: "comp-hub", name: "Compensation", path: "/hr/compensation" },
+      ],
+    },
+    {
+      // IA-11: Voucher & FOC = operasional outlet/marketing → tampil di Outlet (lib/navGroups.js); URL & izin tetap /hr.
+      id: "voucher-foc",
+      name: "Voucher & FOC",
+      icon: Ticket,
+      items: [
+        { id: "voucher", name: "Voucher", path: "/hr/voucher" },
+        { id: "foc", name: "FOC", path: "/hr/foc" },
+      ],
+    },
+    {
+      // IA-11: LB Fund = dana (keuangan) → tampil di Keuangan; URL & izin tetap /hr.
+      id: "lb-fund",
+      name: "LB Fund",
+      icon: PiggyBank,
+      items: [
+        { id: "lb-fund", name: "LB Fund", path: "/hr/lb-fund" },
       ],
     },
     {

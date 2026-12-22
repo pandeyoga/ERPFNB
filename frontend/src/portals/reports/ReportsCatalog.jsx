@@ -6,14 +6,15 @@ import { FileSpreadsheet, ArrowRight } from "lucide-react";
 import PageHeader from "@/components/shared/PageHeader";
 import { useAuth } from "@/lib/auth";
 import { permitted } from "@/lib/portalGate";
+import { canOpenPath } from "@/lib/unifiedNav";
 import { REPORT_CATEGORIES } from "./reportCatalog";
 
 export default function ReportsCatalog() {
   const { user } = useAuth();
-  // Laporan dengan `perms` (mis. Custom Report Builder di Finance) hanya ditampilkan
-  // bila user boleh membukanya — sebelumnya kartu tetap tampil lalu berujung /no-access.
+  // Laporan dengan `perms` (mis. Laporan Keuangan di layar) hanya ditampilkan bila user boleh membukanya — guard
+  // route tujuan (canOpenPath) ikut dicek agar kartu tidak berujung /no-access.
   const categories = REPORT_CATEGORIES
-    .map((c) => ({ ...c, reports: c.reports.filter((r) => !r.perms || permitted(user, r.perms)) }))
+    .map((c) => ({ ...c, reports: c.reports.filter((r) => (!r.perms || permitted(user, r.perms)) && canOpenPath(user, r.route)) }))
     .filter((c) => c.reports.length > 0);
 
   return (
@@ -22,7 +23,7 @@ export default function ReportsCatalog() {
         <PageHeader
           icon={FileSpreadsheet}
           title={<span data-testid="reports-catalog-title">Report Center</span>}
-          subtitle="Ekspor laporan Excel lintas modul. Pilih laporan, atur filter, lalu ekspor."
+          subtitle="Semua laporan lintas modul: ekspor Excel dan laporan keuangan di layar. Pilih laporan, atur filter, lalu ekspor."
         />
       </div>
 

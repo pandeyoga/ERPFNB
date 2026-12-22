@@ -8,6 +8,18 @@ from core.clock import today_local
 from core.money import cents_to_float
 
 
+async def active_counts_on(day: str, outlet_ids: list[str]) -> dict[str, tuple[int, int]]:
+    """Fungsi baca resmi: reservasi aktif (bukan batal/no-show) per toko pada satu tanggal → {outlet_id: (jumlah, pax)}."""
+    out: dict[str, list[int]] = {}
+    async for r in get_db().reservations.find({"outlet_id": {"$in": list(outlet_ids)}, "reservation_date": day,
+                                               "deleted_at": None, "status": {"$nin": ["cancelled", "no_show"]}},
+                                              {"_id": 0, "outlet_id": 1, "pax": 1}):
+        c = out.setdefault(r["outlet_id"], [0, 0])
+        c[0] += 1
+        c[1] += int(r.get("pax") or 0)
+    return {k: (v[0], v[1]) for k, v in out.items()}
+
+
 async def executive_summary(
     *,
     date_from: Optional[str] = None,

@@ -25,7 +25,6 @@ import re
 import logging
 import uuid
 from core.clock import period_now as _biz_period, today_str as _biz_today  # SSOT-11: WIB business date
-from datetime import datetime, timezone
 from typing import Optional
 
 from core.audit import log as audit_log
@@ -40,12 +39,9 @@ from core import outbox
 from core.tx import run_in_transaction, tx_active
 from services import approval_service, gl_mapping, journal_service
 from utils.number_series import next_doc_no
+from core.clock import now_iso as _now
 
 logger = logging.getLogger("aurora.payment")
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 # ---------------- PAY TYPES ----------------
@@ -280,7 +276,8 @@ async def _validate_gr_link(db, *, gr_id, amount_sen: int, gl_debit_id, payee_ty
     """FIN-04: one validator for create AND update — a PATCH used to attach any GR / any amount."""
     if not gr_id:
         return
-    gr = await db.goods_receipts.find_one({"id": gr_id, "deleted_at": None})
+    from services import procurement_reads
+    gr = await procurement_reads.get_gr(gr_id=gr_id)
     if not gr:
         raise ValidationError("gr_id tidak ditemukan")
     if gr.get("payment_status") == GrPaymentStatus.PAID or gr.get("paid_at"):
@@ -716,11 +713,10 @@ def _paid_notice_key(pay_id: str, je_id: Optional[str]) -> str:
 async def list_unpaid_grs() -> list[dict]:
     """Return GR records that are unpaid/partial — to populate PAY form."""
     db = get_db()
-    grs = await db.goods_receipts.find({
-        "deleted_at": None,
-        "payment_status": {"$ne": GrPaymentStatus.PAID},
-        "status": {"$nin": list(GrStatus.VOIDED)},  # P1-17: GR batal tidak punya hutang
-    }).sort("receive_date", 1).to_list(None)
+    from services import procurement_reads
+    grs = await procurement_reads.find_grs(payment_status_not=GrPaymentStatus.PAID,
+                                           status_not=list(GrStatus.VOIDED),  # P1-17: GR batal tidak punya hutang
+                                           sort=[("receive_date", 1)])
     vendors_by_id: dict = {}
     async for v in db.vendors.find({}):
         vendors_by_id[v["id"]] = v

@@ -37,13 +37,14 @@ import os
 import socket
 import time
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Any, Iterable, Optional
 
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from core.db import current_session, get_db
+from core.clock import now_utc as _now
 
 logger = logging.getLogger("aurora.outbox")
 
@@ -54,10 +55,6 @@ BACKOFF_BASE_SECONDS = 30
 BACKOFF_MAX_SECONDS = 3600
 STATUSES = ("pending", "processing", "done", "dead")
 WORKER = f"{socket.gethostname()}:{os.getpid()}"
-
-
-def _now() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 def _iso(dt: datetime) -> str:

@@ -29,10 +29,10 @@ import ListToolbar from "@/components/shared/ListToolbar";
 
 function cellClasses(cell) {
   if (cell.negative) return "bg-rose-500/15 text-rose-800 dark:text-rose-300 border-rose-500/30";
-  if (cell.below_par && cell.par_level > 0) return "bg-rose-500/12 text-rose-700 dark:text-rose-300 border-rose-500/30";
-  if (cell.zero) return "bg-amber-500/12 text-amber-700 dark:text-amber-300 border-amber-500/30";
+  if (cell.below_par && cell.par_level > 0) return "bg-rose-500/12 text-rose-800 dark:text-rose-300 border-rose-500/30";
+  if (cell.zero) return "bg-amber-500/12 text-amber-800 dark:text-amber-300 border-amber-500/30";
   if (cell.par_level > 0 && cell.qty >= cell.par_level * 1.5) return "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border-emerald-500/30";
-  if (cell.par_level > 0) return "bg-emerald-500/8 text-emerald-700 dark:text-emerald-300 border-emerald-500/20";
+  if (cell.par_level > 0) return "bg-emerald-500/8 text-emerald-800 dark:text-emerald-300 border-emerald-500/20";
   return "bg-foreground/5 text-muted-foreground border-border/40";
 }
 

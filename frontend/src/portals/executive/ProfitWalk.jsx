@@ -40,7 +40,7 @@ function Delta({ value, pct }) {
     <span className={cn("inline-flex items-center justify-end gap-1 font-mono tabular-nums", positive ? "text-emerald-700 dark:text-emerald-400" : "text-rose-700 dark:text-rose-400")}>
       {positive ? <TrendingUp className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />}
       {value != null && <>{positive ? "+" : ""}{fmtRp(value)}</>}
-      {pct != null && <span className="text-xs opacity-80">({pct > 0 ? "+" : ""}{pct}%)</span>}
+      {pct != null && <span className="text-xs">({pct > 0 ? "+" : ""}{pct}%)</span>}
     </span>
   );
 }

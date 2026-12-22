@@ -87,13 +87,13 @@ Job Applications). Cakupan: arsitektur informasi (menu, sub-menu, tab), seberapa
 | IA-2 | Hub "Payments" berisi 8 tab dari 3 area | AP aging, Payments, Payment runs, Run templates, Bank reconciliation, Cash position, AR invoices, Reservation deposits | Label tidak mewakili isi; Kas & Bank dan Piutang "tersembunyi" |
 | IA-3 | Jurnal dipecah dua menu | Journals & Manual Journal (form) | Standar: daftar jurnal + tombol "Buat Jurnal" |
 | IA-4 | Rekonsiliasi di dua tempat | Payments › Bank reconciliation dan Period Closing › Rekonsiliasi (AI) | Bingung mana yang dipakai |
-| IA-5 | Budget di 3 modul | Executive › Outlet Budget (4 halaman), Finance › Budget (3 tab), Outlet › Outlet Budget | Satu konsep, tiga pintu |
-| IA-6 | Laporan di 6 tempat | Executive Sales/Performance Analytics, Finance Reports (8 tab), Report Center, Dashboard AI, Dokumen AI, tab laporan Procurement | Tidak ada "satu tempat laporan" |
-| IA-7 | Reservasi di 2 modul (+ deposit di Finance) | Executive › Reservations, Outlet › CRM & Reservations | Duplikasi |
+| IA-5 | Budget di 3 modul (✅ 22 Des: Manajemen › Anggaran) | Executive › Outlet Budget (4 halaman), Finance › Budget (3 tab), Outlet › Outlet Budget | Satu konsep, tiga pintu |
+| IA-6 | Laporan di 6 tempat (✅ 22 Des: Manajemen › Laporan) | Executive Sales/Performance Analytics, Finance Reports (8 tab), Report Center, Dashboard AI, Dokumen AI, tab laporan Procurement | Tidak ada "satu tempat laporan" |
+| IA-7 | Reservasi di 2 modul (+ deposit di Finance) (✅ 22 Des: Outlet › CRM & Reservasi) | Executive › Reservations, Outlet › CRM & Reservations | Duplikasi |
 | IA-8 | Owner vs Executive tumpang tindih | Overview di keduanya, Cash Position di Owner & Finance | Dua "kokpit" |
 | IA-9 | Data master dikelola jauh dari modulnya | Karyawan, item, supplier, COA, rekening bank di Admin › Master Data; Inventory › Item Catalog menunjuk ke `/admin/master/items`; HR tidak punya menu Karyawan | Pengguna modul harus ke Admin |
 | IA-10 | Hub dengan tab berlebih | Payments 8, Finance Reports 8, HR Compensation 7 (aturan sendiri: maks 6 per bar; sudah dikelompokkan) | Kelompok tab membantu, tetapi isi hub terlalu lebar |
-| IA-11 | Isi Compensation campur aduk | Payroll, Incentive, Advances (kasbon), Service charge, LB Fund, Voucher, FOC | Voucher/FOC = operasional outlet/marketing; LB Fund = keuangan |
+| IA-11 | Isi Compensation campur aduk (✅ 22 Des: Voucher/FOC → Outlet, LB Fund → Keuangan) | Payroll, Incentive, Advances (kasbon), Service charge, LB Fund, Voucher, FOC | Voucher/FOC = operasional outlet/marketing; LB Fund = keuangan |
 | IA-12 | Dua pusat persetujuan, dua chat AI, dua feed anomali | lihat §1.1 | — |
 
 ### 2.2 Usulan struktur menu (per fungsi kerja)
@@ -179,7 +179,27 @@ API `/api/me/*`), SDM › Reimburse & Lembur `/hr/requests` + rekap jam lembur p
 (HR `hr.write` boleh menulis entitas karyawan), cuti pribadi keluar dari modul HR, sidebar per fungsi kerja
 (Kerja Saya · Operasional · Manajemen · Pengaturan; nama modul Indonesia; Owner + Executive = **Eksekutif**; **Website**
 dipisah dari Admin) — `lib/unifiedNav.js` `NAV_GROUPS`. Dipindah ke F3: pecah hub Payments (Hutang / Kas & Bank /
-Piutang) & satu daftar Jurnal. Belum: pecah Compensation (Voucher/FOC → Outlet), satu tempat Laporan & Budget (IA-5/6/7).
+Piutang) & satu daftar Jurnal. ~~Belum: pecah Compensation (Voucher/FOC → Outlet), satu tempat Laporan & Budget
+(IA-5/6/7)~~ — selesai 22 Des 2026, lihat status di bawah.
+
+**Status IA-5/6/7/11 + tour (22 Des 2026):** selesai. Pengelompokan sidebar dipindah ke `lib/navGroups.js` (juga dibaca
+`scripts/gen_ai_guide.py`); halaman tetap di URL & guard asalnya — hanya grup menu yang berubah, jadi bookmark, tour &
+izin tidak berubah. Seksi ber-id sama dari portal lain digabung; grup yang bagi seorang pengguna hanya berisi satu
+halaman titipan memakai nama halaman itu. Crumb modul hanya bertaut bila `canOpenPath` lolos (kini ikut guard portal).
+
+| Butir | Dulu | Sekarang |
+|---|---|---|
+| IA-5 Budget | Eksekutif › Outlet Budget (4) · Keuangan › Aset & Anggaran › Budget · Outlet › Outlet Budget | **Manajemen › Anggaran**: Budget per COA (`/finance/budget-hub`) + Budget Outlet (Allocation, Monitor, Approvals, Increase Requests); Keuangan › Aset Tetap; Outlet › **Budget Toko** = tampilan budget toko aktif (konteks TopNav) + ajukan tambahan |
+| IA-6 Laporan | Keuangan › Laporan › Laporan Keuangan · Laporan › Report Center | **Manajemen › Laporan**: Report Center + Laporan Keuangan; katalog `/reports` punya kategori "Laporan Keuangan di layar" (kartu hanya bila guard tujuan lolos) |
+| IA-7 Reservasi | Eksekutif › Reservations · Outlet › CRM & Reservations | **Outlet › CRM & Reservasi**: Dashboard CRM + Ringkasan Reservasi (`/executive/reservations`, kini dijaga izin API-nya `executive.view`/`reservations.read`/`reservations.reports`) |
+| IA-11 Compensation | SDM › Compensation 7 tab (+Voucher, FOC, LB Fund) | SDM › Compensation 4 tab (Payroll, Incentive, Advances, Service Charge); **Outlet › Voucher & FOC** (`/hr/voucher`, `/hr/foc`); **Keuangan › LB Fund** (`/hr/lb-fund`); `?tab=voucher\|foc\|lb-fund` lama dialihkan |
+
+Tour baru: Report Center + satu tour pola halaman laporan Excel (`/reports/*`), Menu & Resep, Pemakaian & Waste, Hampir
+Kedaluwarsa, Rekonsiliasi, Karyawan, Sourcing detail item, Impor Cerdas, Monitor & Otomasi, Memori & Pengetahuan,
+WhatsApp, Kualitas Data, Pengaturan AI, Keamanan Akun (2FA); tour Beranda + pemilih agen, Perlu tindakan, panel Hasil.
+`scripts/audit_tours.py` tidak lagi menghitung file tour sebagai sumber testid (dulu setiap target "menemukan dirinya
+sendiri"). Catatan izin: LB Fund butuh `hr.lb_fund.*` — peran Finance bawaan belum memilikinya (beri lewat layar Peran
+bila Finance perlu melihatnya).
 
 **Status F3a (11 Des 2026):** selesai — **Kas & Bank** `/finance/cash-bank` (API `/api/finance/cash-bank/*`,
 `services/cash_bank_service.py`): Rekening (kas, kas kecil, bank, e-wallet; wajib tertaut akun COA aset, saldo buku dari

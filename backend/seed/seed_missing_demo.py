@@ -13,7 +13,7 @@ jurnal → ditambal `backfill_ap_opening`, payroll "posted" tanpa JE). Keduanya 
 GUARDRAILS yang diikuti:
   - RC-1: Gunakan nama koleksi kanonik (payroll_cycles bukan payroll_runs, ap_ledgers bukan ap_invoices)
   - RC-5: Sync number_series setelah insert dokumen bernomor
-  - RC-8: Tanggal dinamis — datetime.now(), bukan literal
+  - RC-8: Tanggal dinamis — jam sekarang (core.clock), bukan literal
   - Idempoten: upsert by natural key
 
 Run: cd backend && python3 -m seed.seed_missing_demo
@@ -34,15 +34,12 @@ sys.path.insert(0, str(ROOT_DIR))
 load_dotenv(ROOT_DIR / ".env")
 
 from core.db import init_db, get_db, close_db  # noqa: E402
+from core.clock import now_iso  # noqa: E402
 
 random.seed(99)
 
 TODAY = datetime.now(timezone.utc).date()
 PERIOD_NOW = TODAY.strftime("%Y-%m")
-
-
-def now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def date_str(days_ago: int = 0) -> str:
@@ -84,12 +81,15 @@ async def seed_purchase_requests(db, outlets, vendors, items, admin_id: str) -> 
             lines = []
             for item in random.sample(items, k=random.randint(2, 4)):
                 qty = random.randint(5, 50)
+                # Harga estimasi baris PR = `est_cost` (field yang ditulis PRForm & dibaca PR detail/konsolidasi).
+                # Dulu `estimated_price` → total estimasi PR demo tampil Rp 0 (UI_UX_AUDIT procurement.7).
+                est = float(random.randint(10, 100) * 1_000)
                 lines.append({
                     "item_id": item["id"],
                     "item_name": item.get("name", "Item"),
                     "qty": qty,
                     "unit": item.get("unit_default", "pcs"),
-                    "estimated_price": random.randint(10_000, 100_000),
+                    "est_cost": est,
                     "notes": "",
                 })
 

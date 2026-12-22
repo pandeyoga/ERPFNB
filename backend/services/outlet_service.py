@@ -18,10 +18,7 @@ from core.exceptions import (
     ConflictError, ForbiddenError, NotFoundError, ValidationError,
 )
 from services import journal_service
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+from core.clock import now_iso as _now
 
 
 def _c(value) -> int:

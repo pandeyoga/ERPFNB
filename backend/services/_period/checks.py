@@ -6,6 +6,8 @@ from core.exceptions import ValidationError
 from core.money import HALF_UP, cents_to_float, read_cents, to_cents
 from services._period._common import _valid_period
 from services._period.crud import get_period
+from services import outlet_reads, procurement_reads
+from services._inventory import reads as inventory_reads
 
 
 async def closing_checks(period: str) -> dict:
@@ -21,11 +23,7 @@ async def closing_checks(period: str) -> dict:
     checks: list[dict] = []
 
     # 1) Pending sales validations
-    pending_sales = await db.daily_sales.count_documents({
-        "deleted_at": None,
-        "status": "submitted",
-        "sales_date": {"$gte": f"{period}-01", "$lte": f"{period}-31"},
-    })
+    pending_sales = await outlet_reads.count_awaiting_validation(month=period)
     checks.append({
         "id": "pending_sales_validation",
         "label": "Sales submission yang belum divalidasi",
@@ -61,8 +59,8 @@ async def closing_checks(period: str) -> dict:
         })
 
     # 3) Pending PR/PO approvals
-    pending_pr = await db.purchase_requests.count_documents({"deleted_at": None, "status": {"$in": ["submitted", "awaiting_approval"]}})
-    pending_po = await db.purchase_orders.count_documents({"deleted_at": None, "status": {"$in": ["awaiting_approval"]}})
+    pending_pr = await procurement_reads.count_prs(status=["submitted", "awaiting_approval"])
+    pending_po = await procurement_reads.count_pos(status=["awaiting_approval"])
     pending_total = pending_pr + pending_po
     checks.append({
         "id": "pending_approvals", "label": "PR/PO menunggu approval",
@@ -73,7 +71,7 @@ async def closing_checks(period: str) -> dict:
     })
 
     # 4) AP open balance
-    grs = await db.goods_receipts.find({"deleted_at": None}).to_list(20000)
+    grs = await procurement_reads.find_grs(limit=20000)
     ap_open_count = sum(1 for g in grs if not g.get("paid_at") and g.get("payment_status") != "paid" and read_cents(g, "grand_total") > 0)
     checks.append({
         "id": "ap_open", "label": "AP terbuka (info)",
@@ -85,14 +83,7 @@ async def closing_checks(period: str) -> dict:
     # 5) Negative stock balance
     neg_count = 0
     try:
-        agg = [
-            {"$match": {"deleted_at": None}},
-            {"$group": {"_id": {"item_id": "$item_id", "outlet_id": "$outlet_id"}, "qty": {"$sum": "$qty"}}},
-            {"$match": {"qty": {"$lt": 0}}},
-            {"$count": "n"},
-        ]
-        async for d in db.inventory_movements.aggregate(agg):
-            neg_count = int(d.get("n", 0))
+        neg_count = await inventory_reads.negative_stock_pair_count()
     except Exception:  # noqa: BLE001
         pass
     checks.append({
@@ -115,7 +106,7 @@ async def closing_checks(period: str) -> dict:
     # 7) Open opname sessions
     open_opname = 0
     try:
-        open_opname = await db.opname_sessions.count_documents({"deleted_at": None, "status": {"$in": ["draft", "in_progress"]}})
+        open_opname = await inventory_reads.count_opname(status=["draft", "in_progress"])
     except Exception:  # noqa: BLE001
         pass
     checks.append({

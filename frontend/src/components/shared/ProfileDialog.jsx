@@ -51,7 +51,7 @@ export default function ProfileDialog({ open, onOpenChange }) {
         </DialogHeader>
 
         <div className="flex items-center gap-3 pb-2 border-b border-border">
-          <div className="h-12 w-12 rounded-full grad-aurora flex items-center justify-center text-white text-base font-bold">
+          <div className="h-12 w-12 rounded-full grad-aurora-strong flex items-center justify-center text-white text-base font-bold">
             {initials(user.full_name)}
           </div>
           <div className="min-w-0">

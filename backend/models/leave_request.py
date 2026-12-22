@@ -1,11 +1,7 @@
 """Leave Request model — custom approval sprint."""
-from datetime import datetime, timezone
 from typing import Optional
 import uuid
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+from core.clock import now_iso as _now
 
 
 LEAVE_TYPES = [

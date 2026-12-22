@@ -4,12 +4,9 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from core.exceptions import ValidationError
+from core.clock import now_iso as _now  # noqa: F401 — re-ekspor untuk modul paket ini
 
 logger = logging.getLogger("aurora.reports")
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def _parse_date(s: Optional[str], *, fallback_today: bool = False) -> Optional[datetime]:
