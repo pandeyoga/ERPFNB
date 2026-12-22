@@ -254,7 +254,8 @@ export default function MasterData({ hideEntityTabs = false, tabs = null, entity
     setPage(1);
     setQ("");
   }, [entity]);
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, [entity, page]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- q dimuat lewat efek debounce di bawah; schema mengikuti entity
+  useEffect(() => { load(); }, [entity, page]);
   useEffect(() => {
     const id = setTimeout(() => { setPage(1); load(); }, 300);
     return () => clearTimeout(id);

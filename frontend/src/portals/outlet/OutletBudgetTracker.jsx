@@ -4,7 +4,7 @@
  * Outlet manager view: current week + month budget vs actual,
  * with per-bucket gauge, recent KDO/BDO/FDO PRs, and request-increase CTA.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import {
   Wallet, AlertCircle, Plus,
   RefreshCw, History, MessageSquare,
@@ -47,7 +47,7 @@ export default function OutletBudgetTracker() {
   const [reqReason, setReqReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const res = await fetchMyCurrent();
@@ -79,8 +79,8 @@ export default function OutletBudgetTracker() {
     } finally {
       setLoading(false);
     }
-  };
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, [scopeOutletId]);
+  }, [scopeOutletId]);
+  useEffect(() => { load(); }, [load]);
 
   const current = view === "weekly" ? data?.weekly : data?.monthly;
   const summary = current?.pace?.summary;

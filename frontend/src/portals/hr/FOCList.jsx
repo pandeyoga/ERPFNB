@@ -1,5 +1,5 @@
 /** FOC — log list (DataTable) + create dialog by type. */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useCallback } from "react";
 import { Plus, Coffee } from "lucide-react";
 import api, { unwrap, unwrapError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -42,7 +42,7 @@ export default function FOCList({ embedded = false }) {
     [outlets],
   );
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const r = await api.get("/hr/foc", {
@@ -56,9 +56,8 @@ export default function FOCList({ embedded = false }) {
     } finally {
       setLoading(false);
     }
-  };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { load(); }, [typeFilter, outletFilter]);
+  }, [typeFilter, outletFilter]);
+  useEffect(() => { load(); }, [load]);
 
   const createBtn = (
     <Button onClick={() => setShowForm(true)} data-testid="hr-foc-create">

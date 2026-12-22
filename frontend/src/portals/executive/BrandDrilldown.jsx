@@ -2,7 +2,7 @@
  * BrandDrilldown — brand-level breakdown.
  * Tabs: Overview / Outlets / Cost Structure / Trends.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useCallback } from "react";
 import { useNavigate, useParams, Link } from "react-router-dom";
 import {
   ArrowLeft, TrendingUp, Wallet, Receipt, Layers, Building2,
@@ -29,7 +29,7 @@ export default function BrandDrilldown() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
@@ -42,12 +42,11 @@ export default function BrandDrilldown() {
     } finally {
       setLoading(false);
     }
-  }
+  }, [brandId, period]);
 
   useEffect(() => {
     load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [brandId, period]);
+  }, [load]);
 
   // Kembali ke halaman asal (Brand Mix / Sales Analytics); fallback ke Performance Analytics.
   const goBack = () => {
@@ -215,8 +214,8 @@ function CostStructureTable({ cs }) {
 
 function BrandTrendsView({ trends }) {
   // Convert per-outlet daily series → composite + per-outlet stacked
-  const dates = trends?.dates || [];
-  const series = trends?.series || [];
+  const dates = useMemo(() => trends?.dates || [], [trends?.dates]);
+  const series = useMemo(() => trends?.series || [], [trends?.series]);
   const composite = useMemo(() => {
     return dates.map((d, i) => {
       const total = series.reduce((s, srs) => s + (srs.daily?.[i] || 0), 0);

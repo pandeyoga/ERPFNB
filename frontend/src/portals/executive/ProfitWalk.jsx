@@ -1,6 +1,6 @@
 /** Executive → Profit Walk. Rebuilt on the shared usability primitives:
  *  real WaterfallChart, expandable DataTable drill-down, polished KpiCards. */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useCallback } from "react";
 import { TrendingUp, TrendingDown, RefreshCw, Sparkles, Wallet, BarChart3 } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -92,7 +92,7 @@ export default function ProfitWalk({ embedded = false }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const r = await api.get("/executive/profit-walk", { params: { period_kind: period, compare_kind: compare } });
@@ -100,8 +100,8 @@ export default function ProfitWalk({ embedded = false }) {
     } catch (e) {
       toast.error("Gagal memuat profit walk");
     } finally { setLoading(false); }
-  }
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, [period, compare]);
+  }, [period, compare]);
+  useEffect(() => { load(); }, [load]);
 
   const summary = data?.summary || {};
   const stageByLabel = useMemo(

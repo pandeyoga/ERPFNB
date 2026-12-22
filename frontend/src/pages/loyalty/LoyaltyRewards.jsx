@@ -188,6 +188,7 @@ export default function LoyaltyRewards() {
       setRewards(res.data || []);
     } catch {}
     finally { setLoading(false); }
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- token = pemicu muat ulang saat sesi loyalty berganti (permintaan memakai cookie)
   }, [token, category]);
 
   useEffect(() => { loadRewards(); }, [loadRewards]);

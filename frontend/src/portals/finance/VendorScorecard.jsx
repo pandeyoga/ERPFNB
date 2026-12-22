@@ -1,5 +1,5 @@
 /** Vendor Performance Scorecard — ranked vendors by composite score with detail drilldown. */
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { useSearchParams } from "react-router-dom";
 import { ChevronRight, Award, Clock, BadgeCheck, Download, Users, Trophy } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
@@ -41,7 +41,7 @@ export default function VendorScorecard() {
   const [detail, setDetail] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const res = await api.get("/reports/vendor-scorecard", {
@@ -70,8 +70,8 @@ export default function VendorScorecard() {
       toast.error("Gagal memuat vendor scorecard");
       setData(null);
     } finally { setLoading(false); }
-  }
-  useEffect(() => { load(); }, [from, to]); // eslint-disable-line
+  }, [from, to]);
+  useEffect(() => { load(); }, [load]);
   // Deep link dari Procurement › Vendor Scorecard ("Detail di Finance"): ?vendor_id=<id>
   const [searchParams] = useSearchParams();
   const deepVendorId = searchParams.get("vendor_id");

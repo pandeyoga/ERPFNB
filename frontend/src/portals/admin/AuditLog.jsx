@@ -30,7 +30,8 @@ export default function AuditLog({ embedded = false } = {}) {
       setMeta(res.data?.meta || {});
     } finally { setLoading(false); }
   }
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, [page]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- filter q diterapkan lewat tombol (applyFilter), bukan tiap ketikan
+  useEffect(() => { load(); }, [page]);
 
   const totalPages = Math.max(1, Math.ceil((meta.total || 0) / (meta.per_page || 50)));
 

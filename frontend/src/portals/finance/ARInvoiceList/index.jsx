@@ -77,7 +77,7 @@ export default function ARInvoiceList({ embedded = false }) {
     staleTime: 30 * 1000,
     onError: () => toast.error("Gagal memuat invoice"),
   });
-  const invoices = invoicesQuery.data || [];
+  const invoices = useMemo(() => invoicesQuery.data || [], [invoicesQuery.data]);
   const loadInvoices = () => invoicesQuery.refetch();
 
   const customersQuery = useQuery({

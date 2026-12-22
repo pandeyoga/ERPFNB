@@ -1,5 +1,5 @@
 /** Voucher — issue (bulk) + redeem + status list (DataTable). */
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Plus, Ticket, Search, BadgeCheck } from "lucide-react";
 import api, { unwrap, unwrapError } from "@/lib/api";
@@ -55,7 +55,7 @@ export default function VoucherList({ embedded = false }) {
     }
   }, [searchParams, setSearchParams]);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const r = await api.get("/hr/vouchers", {
@@ -69,9 +69,8 @@ export default function VoucherList({ embedded = false }) {
     } finally {
       setLoading(false);
     }
-  };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { load(); }, [statusFilter, search]);
+  }, [statusFilter, search]);
+  useEffect(() => { load(); }, [load]);
 
   const issueBtn = canIssue ? (
     <Button onClick={() => setShowIssue(true)} data-testid="hr-voucher-issue-btn">

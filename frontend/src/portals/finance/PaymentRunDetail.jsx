@@ -1,5 +1,5 @@
 /** PaymentRunDetail.jsx — Detail, confirm, post (execute), cancel. */
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   ArrowLeft, CheckCircle2, Play, X, AlertTriangle, FileText, Banknote, Layers, Receipt,
@@ -38,7 +38,7 @@ export default function PaymentRunDetail() {
   const [showCancel, setShowCancel] = useState(false);
   const [cancelReason, setCancelReason] = useState("");
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const res = await api.get(`/finance/payment-runs/${id}`);
@@ -46,9 +46,9 @@ export default function PaymentRunDetail() {
     } catch (e) {
       toast.error(e.response?.data?.errors?.[0]?.message || "Gagal memuat Payment Run");
     } finally { setLoading(false); }
-  }
+  }, [id]);
 
-  useEffect(() => { load(); }, [id]);
+  useEffect(() => { load(); }, [load]);
 
   async function doAction(endpoint, body = {}) {
     setActing(true);

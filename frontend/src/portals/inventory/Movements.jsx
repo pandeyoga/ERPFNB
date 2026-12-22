@@ -1,5 +1,5 @@
 /** Movements — history list with filters. */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useCallback } from "react";
 import api, { unwrap } from "@/lib/api";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
@@ -37,7 +37,7 @@ export default function Movements() {
     [allOutlets],
   );
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const params = { page, per_page: 50 };
@@ -50,8 +50,8 @@ export default function Movements() {
     } catch (e) {
       toast.error("Gagal memuat riwayat pergerakan stok");
     } finally { setLoading(false); }
-  }
-  useEffect(() => { load(); }, [page, outletId, type, dateFrom]); // eslint-disable-line
+  }, [page, outletId, type, dateFrom]);
+  useEffect(() => { load(); }, [load]);
 
   const totalPages = Math.max(1, Math.ceil((meta.total || 0) / (meta.per_page || 50)));
 

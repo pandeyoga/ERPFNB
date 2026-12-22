@@ -1,5 +1,5 @@
 /** Journal Detail with drill-down to source + reverse action. */
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, RotateCcw, ExternalLink, BookOpenCheck } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
@@ -30,7 +30,7 @@ export default function JournalDetail() {
   const [reason, setReason] = useState("");
   const [notFound, setNotFound] = useState(false);
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     setNotFound(false);
     try {
@@ -40,8 +40,8 @@ export default function JournalDetail() {
       setNotFound(true);
       toast.error("Gagal memuat journal");
     } finally { setLoading(false); }
-  }
-  useEffect(() => { load(); }, [id]); // eslint-disable-line
+  }, [id]);
+  useEffect(() => { load(); }, [load]);
 
   async function reverse() {
     if (!reason.trim()) { toast.error("Alasan wajib"); return; }

@@ -3,7 +3,7 @@
  *  Komponen yang sama dirender sebagai Langkah 4 di End of Day (/outlet/end-of-day,
  *  `embedded`). Rute lama /outlet/daily-close tetap ada (deprecated) dan menampilkan
  *  banner yang mengarahkan ke End of Day. */
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import {
   ClipboardCheck, CheckCircle2, AlertTriangle, FileImage, Send,
   Lock, RefreshCw, Calendar as CalendarIcon, Receipt, Wallet,
@@ -59,7 +59,7 @@ export default function DailyClose({ embedded = false }) {
     }
   }
 
-  async function loadHistory() {
+  const loadHistory = useCallback(async () => {
     setHistoryLoading(true);
     try {
       const params = { per_page: 30 };
@@ -71,10 +71,10 @@ export default function DailyClose({ embedded = false }) {
     } finally {
       setHistoryLoading(false);
     }
-  }
+  }, [outletId]);
 
   useEffect(() => { loadStatus(); }, [outletId, date, depositSlip?.id]); // eslint-disable-line
-  useEffect(() => { loadHistory(); }, [outletId]); // eslint-disable-line
+  useEffect(() => { loadHistory(); }, [loadHistory]);
 
   async function handleSubmit() {
     if (!status?.can_close) {

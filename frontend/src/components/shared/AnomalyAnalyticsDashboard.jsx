@@ -2,7 +2,7 @@
  * Phase 5C.6: Anomaly Analytics Dashboard
  * Provides visual analytics using Recharts for anomaly patterns and trends
  */
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import {
   BarChart, Bar, PieChart, Pie, Cell,
   XAxis, YAxis, Tooltip, CartesianGrid, ResponsiveContainer, Legend,
@@ -26,7 +26,7 @@ export default function AnomalyAnalyticsDashboard({ days = 30 }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       // Fetch summary data (already has by_type breakdown)
@@ -67,11 +67,11 @@ export default function AnomalyAnalyticsDashboard({ days = 30 }) {
     } finally {
       setLoading(false);
     }
-  }
+  }, [days]);
 
   useEffect(() => {
     load();
-  }, [days]);
+  }, [load]);
 
   if (loading || !data) {
     return (

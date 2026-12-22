@@ -38,7 +38,8 @@ export default function AllVendors() {
       toast.error("Gagal memuat vendor");
     } finally { setLoading(false); }
   }
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- muat sekali saat mount; pencarian lewat tombol Cari/Enter
+  useEffect(() => { load(); }, []);
 
   return (
     <div className="space-y-3 lg:space-y-4" data-testid="procurement-vendors-page">

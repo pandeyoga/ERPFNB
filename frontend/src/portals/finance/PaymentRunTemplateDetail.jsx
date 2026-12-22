@@ -1,5 +1,5 @@
 /** PaymentRunTemplateDetail.jsx — View + edit template items */
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
   ArrowLeft, Plus, Trash2, Play, Save, CalendarDays, CheckCircle2,
@@ -34,16 +34,16 @@ export default function PaymentRunTemplateDetail() {
   const [editItem, setEditItem] = useState(null);
   const [saving, setSaving] = useState(false);
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const res = await api.get(`/finance/payment-run-templates/${id}`);
       setTmpl(unwrap(res));
     } catch { toast.error("Gagal memuat template"); }
     finally { setLoading(false); }
-  }
+  }, [id]);
 
-  useEffect(() => { load(); }, [id]);
+  useEffect(() => { load(); }, [load]);
 
   async function removeItem(itemId) {
     const items = (tmpl.items || []).filter(it => it.id !== itemId);

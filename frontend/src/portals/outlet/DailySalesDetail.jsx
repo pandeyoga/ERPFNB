@@ -1,5 +1,5 @@
 /** Daily Sales Detail — read-only view + Validate/Reject (finance) buttons + Edit (outlet). */
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { useNavigate, useParams, Link } from "react-router-dom";
 import { ArrowLeft, Edit2, CheckCircle2, XCircle, Receipt } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
@@ -25,7 +25,7 @@ export default function DailySalesDetail() {
   const [paymentMethods, setPaymentMethods] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const [r, o, pm] = await Promise.all([
@@ -42,8 +42,8 @@ export default function DailySalesDetail() {
     } finally {
       setLoading(false);
     }
-  }
-  useEffect(() => { load(); }, [id]); // eslint-disable-line
+  }, [id]);
+  useEffect(() => { load(); }, [load]);
 
   if (loading || !ds) return <LoadingState rows={8} />;
   const outletName = outlets.find(o => o.id === ds.outlet_id)?.name || ds.outlet_id;

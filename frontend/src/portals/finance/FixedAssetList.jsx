@@ -1,5 +1,5 @@
 /** Fixed Assets List — Sprint B (complete: add form + row click + register summary) */
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { Building2, Plus, Loader2, Wallet, BookOpen, TrendingDown } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
@@ -42,7 +42,7 @@ export default function FixedAssetList() {
   const [form, setForm] = useState(EMPTY_FORM);
   const [submitting, setSubmitting] = useState(false);
 
-  useEffect(() => { loadCategories(); loadAssets(); loadSummary(); }, [filter]);
+  useEffect(() => { loadCategories(); loadAssets(); loadSummary(); }, [loadAssets]);
 
   async function loadCategories() {
     try {
@@ -51,7 +51,7 @@ export default function FixedAssetList() {
     } catch {}
   }
 
-  async function loadAssets() {
+  const loadAssets = useCallback(async () => {
     setLoading(true);
     try {
       const params = {};
@@ -61,7 +61,7 @@ export default function FixedAssetList() {
       if (res.data.success) setAssets(res.data.data.items);
     } catch { toast.error("Gagal memuat aset"); }
     finally { setLoading(false); }
-  }
+  }, [filter]);
 
   async function loadSummary() {
     try {

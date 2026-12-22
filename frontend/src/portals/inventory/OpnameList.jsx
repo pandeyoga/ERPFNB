@@ -1,5 +1,5 @@
 /** Opname List — list sessions + start new (per outlet, snapshot system stock). */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useCallback } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Plus, ClipboardCheck, Eye } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
@@ -37,7 +37,7 @@ export default function OpnameList() {
     [allOutlets],
   );
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const params = { page, per_page: 20 };
@@ -47,8 +47,8 @@ export default function OpnameList() {
       setMeta(res.data?.meta || {});
     } catch (e) { toast.error("Gagal memuat sesi opname"); }
     finally { setLoading(false); }
-  }
-  useEffect(() => { load(); }, [page, outletId]); // eslint-disable-line
+  }, [page, outletId]);
+  useEffect(() => { load(); }, [load]);
   // Reset page when outlet scope changes
   useEffect(() => { setPage(1); }, [outletId]);
 

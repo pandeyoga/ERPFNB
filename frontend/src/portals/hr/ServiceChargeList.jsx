@@ -1,5 +1,5 @@
 /** Service Charge — list periods (DataTable, row→detail) + calculate / approve / post. */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useCallback } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Receipt, Calculator, ArrowUpCircle, CheckCircle2 } from "lucide-react";
 import { InlineHelp } from "@/components/shared/InlineHelp";
@@ -61,7 +61,7 @@ export default function ServiceChargeList({ embedded = false }) {
     }
   }, [searchParams, setSearchParams]);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const r = await api.get("/hr/service-charges", { params: { period: periodFilter || undefined, per_page: 50 } });
@@ -69,9 +69,8 @@ export default function ServiceChargeList({ embedded = false }) {
     } finally {
       setLoading(false);
     }
-  };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { load(); }, [periodFilter]);
+  }, [periodFilter]);
+  useEffect(() => { load(); }, [load]);
 
   const calcBtn = (
     <Button onClick={() => setShowCalc(true)} data-testid="hr-sc-calc-btn">

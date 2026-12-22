@@ -776,6 +776,7 @@ function AnomalyDetail({ event, onClose, onTriage, users = [] }) {
   useEffect(() => {
     setNote("");
     setAssignedTo(event?.assigned_to || "");
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- form direset hanya saat event berganti (id), bukan saat field event diperbarui
   }, [event?.id]);
 
   if (!event) return null;

@@ -2,7 +2,7 @@
  * BrandInstagramPosts.jsx — Manage Instagram posts per brand
  * Used as a sub-tab inside CMSBrands.jsx
  */
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { motion } from "framer-motion";
 import {
   Instagram, Plus, Trash2, Pin, PinOff, Eye, EyeOff,
@@ -53,7 +53,7 @@ export default function BrandInstagramPosts({ brand }) {
   const [deleting, setDeleting] = useState(false);
   const [imgPreview, setImgPreview] = useState("");
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const res = await api.get(`/admin/cms/brands/${brand.id}/instagram`);
@@ -63,9 +63,9 @@ export default function BrandInstagramPosts({ brand }) {
     } finally {
       setLoading(false);
     }
-  };
+  }, [brand.id]);
 
-  useEffect(() => { load(); }, [brand.id]);
+  useEffect(() => { load(); }, [load]);
 
   const handleSave = async () => {
     if (!form.image_url) { toast.error("URL gambar wajib diisi"); return; }

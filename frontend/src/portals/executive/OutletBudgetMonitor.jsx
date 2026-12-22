@@ -4,7 +4,7 @@
  * 4 tabs: Heatmap / Stacked Bar / Pace (bar ideal vs aktual) / Detail Table.
  * Period selector (weekly|monthly) + period nav.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   BarChart3, Activity, Table as TableIcon, TrendingUp,
@@ -60,7 +60,7 @@ export default function OutletBudgetMonitor() {
     })();
   }, []);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const ov = await fetchMonitorOverview({ periodType, periodKey });
@@ -79,9 +79,9 @@ export default function OutletBudgetMonitor() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [periodType, periodKey]);
 
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, [periodType, periodKey]);
+  useEffect(() => { load(); }, [load]);
 
   // Build chart data for Stacked Bar
   const stackedBarData = useMemo(() => {

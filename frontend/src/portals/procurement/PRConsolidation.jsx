@@ -2,7 +2,7 @@
  * Multi-PR aggregation: filter PRs (status=approved, vendor, period),
  * select multiple, group by item, generate consolidated PO draft.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { ClipboardList, ShoppingCart, CheckSquare, Square, ArrowRight, Package } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
@@ -29,16 +29,16 @@ export default function PRConsolidation() {
   const [filters, setFilters] = useState({ status: "approved", outlet_id: "" });
   const [selectedIds, setSelectedIds] = useState(new Set());
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
-      const pRes = await api.get("/procurement/prs", { params: { ...filters, per_page: 100 } });
+      const pRes = await api.get("/procurement/prs", { params: { status: filters.status, outlet_id: filters.outlet_id, per_page: 100 } });
       setPrs(unwrap(pRes) || []);
     } catch (e) {
       toast.error("Gagal memuat PR");
     } finally { setLoading(false); }
-  }
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, [filters.status, filters.outlet_id]);
+  }, [filters.status, filters.outlet_id]);
+  useEffect(() => { load(); }, [load]);
 
   function toggle(id) {
     setSelectedIds((prev) => {

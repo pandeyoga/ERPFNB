@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { Link, useParams, useNavigate } from "react-router-dom";
 import { ArrowLeft, TrendingUp, TrendingDown, Gift, Save, Plus, Minus, UserRound, Coins, Award, Receipt, Ticket } from "lucide-react";
 import api from "@/lib/api";
@@ -67,7 +67,7 @@ export default function LoyaltyAdminCustomerDetail() {
   });
   const [adjusting, setAdjusting] = useState(false);
 
-  async function loadAll() {
+  const loadAll = useCallback(async () => {
     setLoading(true);
     try {
       const [detRes, txRes, redRes] = await Promise.all([
@@ -90,12 +90,11 @@ export default function LoyaltyAdminCustomerDetail() {
     } finally {
       setLoading(false);
     }
-  }
+  }, [customerId]);
 
   useEffect(() => {
     loadAll();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [customerId]);
+  }, [loadAll]);
 
   async function saveProfile() {
     setSavingProfile(true);

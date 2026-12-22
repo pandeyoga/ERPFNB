@@ -2,7 +2,7 @@
  * Perbandingan beberapa PO berdampingan. Dirender `embedded` di VendorComparison;
  * /procurement/po-comparison diarahkan ke /procurement/vendor-comparison?tab=po.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { ShoppingCart, X, Plus } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import PageHeader from "@/components/shared/PageHeader";
@@ -25,11 +25,11 @@ export default function POComparison({ embedded = false }) {
   const [filters, setFilters] = useState({ vendor_id: "", status: "" });
   const [loading, setLoading] = useState(true);
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const [pRes, vRes] = await Promise.all([
-        api.get("/procurement/pos", { params: { ...filters, per_page: 100 } }),
+        api.get("/procurement/pos", { params: { vendor_id: filters.vendor_id, status: filters.status, per_page: 100 } }),
         fetchAll("/master/vendors"),
       ]);
       setPos(unwrap(pRes) || []);
@@ -37,8 +37,8 @@ export default function POComparison({ embedded = false }) {
     } catch (e) {
       toast.error("Gagal memuat data PO");
     } finally { setLoading(false); }
-  }
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, [filters.vendor_id, filters.status]);
+  }, [filters.vendor_id, filters.status]);
+  useEffect(() => { load(); }, [load]);
 
   function addToCompare(po) {
     if (selected.length >= 4) {

@@ -56,6 +56,7 @@ export default function PaymentList({ embedded = false }) {
     } catch {}
   }
 
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- search dimuat lewat efek debounce di bawah
   useEffect(() => { load(); }, [status]);
   useEffect(() => { loadKpi(); }, []);
   useEffect(() => {

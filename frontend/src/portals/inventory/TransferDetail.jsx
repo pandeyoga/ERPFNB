@@ -51,7 +51,8 @@ export default function TransferDetail() {
       setLoading(false);
     }
   }
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, [id]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- muat ulang hanya saat id berganti (navigate berganti identitas tiap pathname)
+  useEffect(() => { load(); }, [id]);
 
   async function send() {
     if (!(await confirmDialog("Kirim transfer? Stok akan dikurangi dari outlet asal."))) return;

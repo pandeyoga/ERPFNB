@@ -1,5 +1,5 @@
 /** PeriodClosingWizard — 8-step closing checklist with run-checks, close/lock action. */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useCallback } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   ArrowLeft, CheckCircle2, AlertTriangle, XCircle, Info, RefreshCw,
@@ -34,7 +34,7 @@ export default function PeriodClosingWizard() {
   const [taxSettlement, setTaxSettlement] = useState(null);
   const [taxPreview, setTaxPreview] = useState(null);
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const res = await api.get(`/finance/periods/${period}/closing-checks`);
@@ -42,7 +42,7 @@ export default function PeriodClosingWizard() {
     } catch {
       toast.error("Gagal memuat checklist closing");
     } finally { setLoading(false); }
-  }
+  }, [period]);
   
   async function loadTaxSettlement() {
     if (data?.current_status === "open") {
@@ -64,7 +64,7 @@ export default function PeriodClosingWizard() {
     }
   }
   
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, [period]);
+  useEffect(() => { load(); }, [load]);
   useEffect(() => { if (data) loadTaxSettlement(); /* eslint-disable-next-line */ }, [data?.current_status]);
 
   async function doAction(kind) {
@@ -91,7 +91,7 @@ export default function PeriodClosingWizard() {
     } finally { setActing(false); }
   }
 
-  const checks = data?.checks || [];
+  const checks = useMemo(() => data?.checks || [], [data]);
   const summary = data?.summary || {};
   const cur = data?.current_status || "open";
   const isLocked = cur === "locked";

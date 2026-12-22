@@ -3,7 +3,7 @@
  * Standalone di /finance/reservation-deposits, juga tab "Reservation deposits" di Payments hub
  * (prop `embedded` → tanpa judul halaman kedua).
  */
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import {
   CalendarCheck, AlertCircle, CheckCircle2,
   RefreshCw, XCircle, RotateCcw,
@@ -39,7 +39,7 @@ export default function ReservationDeposits({ embedded = false }) {
   });
   const [period, setPeriod] = useState(months[0].value);
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const res = await api.get("/reservations/reports/deposits", { params: { period } });
@@ -49,9 +49,9 @@ export default function ReservationDeposits({ embedded = false }) {
     } finally {
       setLoading(false);
     }
-  }
+  }, [period]);
 
-  useEffect(() => { load(); }, [period]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { load(); }, [load]);
 
   const subtitle = "Rekap deposit reservasi per periode: terkumpul, menunggu, dikembalikan, hangus, dan ditahan sebagai biaya pembatalan.";
   const refreshBtn = (

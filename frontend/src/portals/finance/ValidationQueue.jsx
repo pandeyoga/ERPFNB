@@ -1,5 +1,5 @@
 /** Sales Validation Queue — Finance approves submitted DS → generates JE. */
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { Link } from "react-router-dom";
 import { ClipboardCheck, CheckCircle2, XCircle, Eye, Clock, ChevronLeft, ChevronRight } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
@@ -30,7 +30,7 @@ export default function ValidationQueue() {
   const [reason, setReason] = useState("");
   const [actingId, setActingId] = useState(null);
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const res = await api.get("/finance/validation-queue", { params: { page, per_page: 50, status } });
@@ -39,8 +39,8 @@ export default function ValidationQueue() {
     } catch (e) {
       toast.error("Gagal memuat antrian validasi");
     } finally { setLoading(false); }
-  }
-  useEffect(() => { load(); }, [page, status]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [page, status]);
+  useEffect(() => { load(); }, [load]);
 
   async function validate(ds) {
     if (actingId) return; // RC-12/POS-03: one in-flight action at a time (no double-posting)

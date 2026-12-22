@@ -2,7 +2,7 @@
  * OutletDrilldown — outlet-level breakdown.
  * Tabs: Daily Ops / P&L / Inventory / Staff.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { useNavigate, useParams, Link } from "react-router-dom";
 import {
   ArrowLeft, TrendingUp, Wallet, Receipt, Package, Users, Building2, ClipboardCheck, Sparkles,
@@ -30,7 +30,7 @@ export default function OutletDrilldown() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
@@ -43,12 +43,11 @@ export default function OutletDrilldown() {
     } finally {
       setLoading(false);
     }
-  }
+  }, [outletId, period]);
 
   useEffect(() => {
     load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [outletId, period]);
+  }, [load]);
 
   // Kembali ke halaman asal (brand drilldown / Sales Analytics / briefing); fallback ke Sales Analytics.
   const goBack = () => {

@@ -114,7 +114,7 @@ export default function GRForm() {
       })
       .catch(() => {})
       .finally(() => setLoadingPO(false));
-  }, [fromPO]);
+  }, [fromPO, setOutletId]);
 
   // L-48 / ADR-0013: item dengan pelacakan batch/kedaluwarsa (master item) wajib No. Batch / Tanggal Kedaluwarsa.
   const [trackFlags, setTrackFlags] = useState({});
