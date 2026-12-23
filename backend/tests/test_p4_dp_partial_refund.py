@@ -470,8 +470,11 @@ def test_receive_and_refund_at_every_offset_keep_ledger_equal_to_documents(db, m
     run(go())
 
 
-async def _killed_refund(db, monkeypatch, rid: str, *, after_journal: bool, amount=None) -> None:
-    """Proses mati mendadak di tengah `refund_deposit`: sebelum/sesudah jurnal terposting, tanpa sempat melepas klaim."""
+CLAIM_KEYS = {"deposit_claimed_at", "deposit_claim_from", "deposit_claim_fields"}
+
+
+async def _killed(db, monkeypatch, rid: str, action, via: str, *, after_journal: bool) -> None:
+    """Proses mati mendadak di tengah aksi DP (`action()`): sebelum/sesudah jurnal terposting, klaim tidak sempat dilepas."""
     from services._journal import _common
     from services._reservation import deposit as dep
     real = _common._post_journal
@@ -481,15 +484,26 @@ async def _killed_refund(db, monkeypatch, rid: str, *, after_journal: bool, amou
             await real(**kw)
         raise asyncio.CancelledError
 
-    async def dead(*_a, **_k):
+    async def not_released(*_a, **_k):
         return False
+
+    async def dies(*_a, **_k):
+        raise asyncio.CancelledError
     with monkeypatch.context() as m:
         m.setattr(_common, "_post_journal", post)
-        m.setattr(dep, "release_claim", dead)
+        m.setattr(dep, "release_claim", not_released)
+        if via == "applying":                 # tanpa jurnal: mati tepat sebelum status akhir ditulis
+            m.setattr(dep, "run_in_transaction", dies)
         with pytest.raises(asyncio.CancelledError):
-            await dep.refund_deposit(rid, user_id=A["id"], method="cash", amount=amount)
-    doc = await db.reservations.find_one({"id": rid})
-    assert doc["deposit_status"] == "refunding" and doc["deposit_claim_from"] in ("paid", "refund_pending")
+            await action()
+    assert (await db.reservations.find_one({"id": rid}))["deposit_status"] == via
+
+
+async def _killed_refund(db, monkeypatch, rid: str, *, after_journal: bool, amount=None) -> None:
+    from services._reservation.deposit import refund_deposit
+    await _killed(db, monkeypatch, rid, lambda: refund_deposit(rid, user_id=A["id"], method="cash", amount=amount),
+                  "refunding", after_journal=after_journal)
+    assert (await db.reservations.find_one({"id": rid}))["deposit_claim_from"] in ("paid", "refund_pending")
 
 
 async def _age_claim(db, rid: str) -> None:
@@ -518,7 +532,7 @@ def test_sweeper_finishes_refund_whose_journal_was_posted(db, monkeypatch, amoun
         assert (d["deposit_status"], d["status"]) == ("refunded", "cancelled")
         assert (d["dp_refund_amount_sen"], d["dp_retained_amount_sen"]) == (refund, retained)
         assert [j["id"] for j in jes] == [d["dp_refund_journal_entry_id"]] and d["dp_refunded_by"] == A["id"]
-        assert not {"deposit_claimed_at", "deposit_claim_from"} & set(d)
+        assert not CLAIM_KEYS & set(d)
         assert (await _bal(coa, today_str()[:7]))["customer_deposit"] == 0
         log = await db.audit_log.find_one({"entity_id": r["id"], "action": "claim_sweep.finish"})
         assert log["before"]["deposit_status"] == "refunding" and log["after"]["deposit_status"] == "refunded"
@@ -548,7 +562,7 @@ def test_sweeper_releases_refund_without_journal(db, monkeypatch, case):
         assert (await claim_sweeper.sweep())["released"] == 1
         d = await db.reservations.find_one({"id": r["id"]})
         assert d["deposit_status"] == ("refund_pending" if case == "dibatalkan_saat_klaim" else "paid")
-        assert not {"deposit_claimed_at", "deposit_claim_from"} & set(d) and not await _refund_jes(db, r["id"])
+        assert not CLAIM_KEYS & set(d) and not await _refund_jes(db, r["id"])
         out = await dep.refund_deposit(r["id"], user_id=A["id"], method="cash")
         assert out["deposit_status"] == "refunded" and len(await _refund_jes(db, r["id"])) == 1
         assert (await _bal(coa, today_str()[:7]))["customer_deposit"] == 0
@@ -570,5 +584,133 @@ def test_sweeper_alerts_when_refund_journal_does_not_match_the_deposit(db, monke
         assert (await claim_sweeper.sweep())["alerted"] == 1
         assert (await claim_sweeper.sweep())["alerted"] == 0
         assert (await db.reservations.find_one({"id": r["id"]}))["deposit_status"] == "refunding"
+
+    run(go())
+
+
+async def _jes(db, rid: str, source_type: str) -> list:
+    return await db.journal_entries.find({"source_type": source_type, "source_id": rid}, {"_id": 0}).to_list(None)
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+def test_sweeper_finishes_receive_whose_journal_was_posted(db, monkeypatch, cancelled):
+    """`receiving` macet SESUDAH jurnal → DP diterima sebesar jurnalnya (di sini ≠ nominal yang diminta) lengkap dengan
+    metode bayarnya, sehingga pengembalian bawaan keluar dari bank, bukan Kas. Reservasi yang batal selagi macet →
+    `refund_pending`."""
+    from services import claim_sweeper, gl_mapping
+    from services._money.migrate import mirror_report
+    from services._reservation import deposit as dep
+    from services._reservation.status import update_status
+
+    async def go():
+        coa = await _base(db)
+        rid = await _requested(300_000)
+        await _killed(db, monkeypatch, rid, lambda: dep.receive_deposit(
+            rid, user_id=B["id"], amount=350_000.5, method="transfer_bank", reference="TRF-9"), "receiving", after_journal=True)
+        if cancelled:
+            await update_status(rid, "cancelled", user_id=A["id"], reason="Tamu batal")
+        await _age_claim(db, rid)
+        assert (await claim_sweeper.sweep())["finished"] == 1
+        d = await db.reservations.find_one({"id": rid})
+        jes = await _jes(db, rid, "reservation_deposit")
+        assert (d["deposit_status"], d["deposit_amount_sen"]) == ("refund_pending" if cancelled else "paid", 35_000_050)
+        assert (d["dp_payment_method"], d["dp_reference"], d["dp_received_by"]) == ("transfer_bank", "TRF-9", B["id"])
+        assert [j["id"] for j in jes] == [d["dp_journal_entry_id"]] and not CLAIM_KEYS & set(d)
+        assert (await _bal(coa, today_str()[:7]))["customer_deposit"] == -35_000_050
+        assert not any((await mirror_report()).values())
+        await dep.refund_deposit(rid, user_id=A["id"])
+        out = (await _refund_jes(db, rid))[0]["lines"]
+        assert [ln["coa_id"] for ln in out if ln["cr_sen"]] == [await gl_mapping.resolve("bank_default")]
+
+    run(go())
+
+
+def test_sweeper_finishes_forfeit_whose_journal_was_posted(db, monkeypatch):
+    from services import claim_sweeper
+    from services._reservation import deposit as dep
+
+    async def go():
+        coa = await _base(db)
+        rid = (await _paid(then="no_show"))["id"]
+        await _killed(db, monkeypatch, rid, lambda: dep.forfeit_deposit(rid, user_id=A["id"], reason="Tidak datang"),
+                      "forfeiting", after_journal=True)
+        await _age_claim(db, rid)
+        assert (await claim_sweeper.sweep())["finished"] == 1
+        d = await db.reservations.find_one({"id": rid})
+        jes = await _jes(db, rid, "reservation_deposit_forfeit")
+        assert (d["deposit_status"], d["dp_forfeit_reason"], d["dp_forfeited_by"]) == ("forfeited", "Tidak datang", A["id"])
+        assert [j["id"] for j in jes] == [d["dp_forfeit_journal_entry_id"]] and not CLAIM_KEYS & set(d)
+        bal = await _bal(coa, today_str()[:7])
+        assert (bal["customer_deposit"], bal["revenue_other"]) == (0, -DP_SEN)
+
+    run(go())
+
+
+@pytest.mark.parametrize("via,case,back", [
+    ("receiving", "none", "none"), ("receiving", "pending", "pending"),
+    ("forfeiting", "no_show", "paid"), ("forfeiting", "cancelled", "refund_pending")])
+def test_sweeper_releases_receive_and_forfeit_without_journal(db, monkeypatch, via, case, back):
+    """Macet SEBELUM jurnal → kembali ke status asal; aksi yang sama lalu berhasil dengan tepat satu jurnal."""
+    from services import claim_sweeper
+    from services._reservation import deposit as dep
+
+    async def go():
+        coa = await _base(db)
+        if via == "receiving":
+            rid = await _requested(300_000)
+            if case == "none":
+                await dep.cancel_request(rid, user_id=A["id"])
+            done, source, saldo = "paid", "reservation_deposit", -DP_SEN
+
+            def act():
+                return dep.receive_deposit(rid, user_id=A["id"], amount=DP, method="cash")
+        else:
+            rid = (await _paid(then=case))["id"]
+            done, source, saldo = "forfeited", "reservation_deposit_forfeit", 0
+
+            def act():
+                return dep.forfeit_deposit(rid, user_id=A["id"])
+        await _killed(db, monkeypatch, rid, act, via, after_journal=False)
+        assert (await claim_sweeper.sweep())["seen"] == 0                 # klaim masih baru
+        await _age_claim(db, rid)
+        assert (await claim_sweeper.sweep())["released"] == 1
+        d = await db.reservations.find_one({"id": rid})
+        assert d["deposit_status"] == back and not CLAIM_KEYS & set(d) and not await _jes(db, rid, source)
+        assert (await act())["deposit_status"] == done and len(await _jes(db, rid, source)) == 1
+        assert (await _bal(coa, today_str()[:7]))["customer_deposit"] == saldo
+
+    run(go())
+
+
+@pytest.mark.parametrize("case", ["terima_klaim_lama_berjurnal", "terima_klaim_lama_tanpa_jurnal", "hangus_nominal_beda", "dipakai"])
+def test_sweeper_reports_deposit_claims_it_cannot_prove(db, monkeypatch, case):
+    """Tanpa bukti yang cukup → alarm sekali, dokumen tidak diubah. `applying` selalu begini: aksinya tidak menjurnal, dan
+    melepasnya ke `paid` membuka pengembalian DP yang mungkin sudah dipakai di tagihan."""
+    from core.money import dual
+    from services import claim_sweeper
+    from services._reservation import deposit as dep
+
+    async def go():
+        await _base(db)
+        if case.startswith("terima"):
+            rid, via = await _requested(300_000), "receiving"
+            await _killed(db, monkeypatch, rid, lambda: dep.receive_deposit(rid, user_id=A["id"], method="cash"), via,
+                          after_journal=case.endswith("berjurnal"))
+            await db.reservations.update_one({"id": rid}, {"$unset": {"deposit_claim_from": "", "deposit_claim_fields": ""}})
+        elif case == "dipakai":
+            rid, via = (await _paid(then="confirmed"))["id"], "applying"
+            await _killed(db, monkeypatch, rid, lambda: dep.apply_deposit(rid, user_id=A["id"], sales_date="2026-12-20"),
+                          via, after_journal=False)
+        else:
+            rid, via = (await _paid(then="no_show"))["id"], "forfeiting"
+            await _killed(db, monkeypatch, rid, lambda: dep.forfeit_deposit(rid, user_id=A["id"]), via, after_journal=True)
+            await db.reservations.update_one({"id": rid}, {"$set": dual("deposit_amount", DP_SEN + 1)})
+        await _age_claim(db, rid)
+        before = await db.reservations.find_one({"id": rid})
+        assert (await claim_sweeper.sweep())["alerted"] == 1
+        assert (await claim_sweeper.sweep())["alerted"] == 0
+        assert await db.reservations.find_one({"id": rid}) == before and before["deposit_status"] == via
+        log = await db.audit_log.find_one({"entity_id": rid, "action": "claim_sweep.alert"})
+        assert case != "dipakai" or "Daily Sales 2026-12-20" in log["reason"]
 
     run(go())

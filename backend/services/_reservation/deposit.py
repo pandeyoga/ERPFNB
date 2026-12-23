@@ -55,7 +55,9 @@ ACTIVE_RES_STATUSES = ("pending", "waitlist", "confirmed", "rescheduled")
 APPLY_RES_STATUSES = ("confirmed", "rescheduled", "completed")
 FORFEIT_RES_STATUSES = ("no_show", "cancelled")
 HELD = ("paid", "refund_pending")        # DP yang masih menjadi kewajiban
-CLAIM_FIELDS = ("deposit_claimed_at", "deposit_claim_from")   # penanda klaim `*-ing` (dilepas/dibaca claim_sweeper)
+# penanda klaim `*-ing` (dilepas/dibaca claim_sweeper): waktu, status asal, dan isian non-nominal aksi itu (metode bayar,
+# tanggal, referensi, alasan) — agar klaim macet yang jurnalnya sudah terposting diselesaikan persis, bukan ditebak
+CLAIM_FIELDS = ("deposit_claimed_at", "deposit_claim_from", "deposit_claim_fields")
 # metode DP (models.reservation.DP_PAYMENT_METHODS) → tipe metode bayar untuk resolve_receipt_target. `other` TIDAK
 # dipetakan (L-41 / E-62: dulu = Kas diam-diam) — wajib memilih rekening bank / metode bayar master.
 _RECEIPT_KIND = {"cash": "cash", "transfer_bank": "transfer", "qris": "qris", "ovo": "ewallet", "gopay": "ewallet",
@@ -162,7 +164,8 @@ async def _transition(doc: dict, from_statuses: tuple, via: str, to: str, *, use
     for st in from_statuses:
         try:
             claimed = await claim_transition("reservations", rid, st, via, field="deposit_status", extra_filter=extra,
-                                             set_fields={"deposit_claimed_at": _now(), "deposit_claim_from": st},
+                                             set_fields={"deposit_claimed_at": _now(), "deposit_claim_from": st,
+                                                         "deposit_claim_fields": dict(set_fields or {})},
                                              message=message)
             origin = st
             break
@@ -366,23 +369,43 @@ async def refund_deposit(reservation_id: str, *, user_id: str, method: Optional[
                              message="DP tidak berstatus lunas/menunggu pengembalian — muat ulang halaman")
 
 
+# ── klaim macet SETELAH jurnalnya terposting (claim_sweeper) ───────────────────────────────────────────────────────
+# `je` = `live_journals_for_source(..., with_credits=True)`; hasil None = jurnal tidak cocok → diputuskan manual.
+
+def receive_done_fields(doc: dict, je: dict) -> Optional[dict]:
+    """`receiving` → DP diterima. Nominalnya = kredit Uang Muka Pelanggan di jurnal: `receive_deposit` menulis nominal
+    yang sama ke jurnal & dokumen, dan boleh berbeda dari DP yang diminta (`deposit_amount` sebelum diterima). Tanpa
+    isian klaim (klaim versi lama) metode bayarnya tidak diketahui — pengembalian berikutnya akan salah akun — → None."""
+    credits, given = je.get("credit_cents") or [], doc.get("deposit_claim_fields")
+    if len(credits) != 1 or not given:
+        return None
+    return {**given, **dual("deposit_amount", credits[0]), "dp_journal_entry_id": je["id"]}
+
+
 def refund_done_fields(doc: dict, je: dict) -> Optional[dict]:
-    """Field status akhir `refunded` untuk klaim `refunding` yang macet SETELAH jurnalnya terposting (claim_sweeper):
-    nominal dari jurnal itu sendiri (`live_journals_for_source(..., with_credits=True)`: kredit pertama = dikembalikan,
-    kredit kedua = ditahan, lihat `_post`). None bila jurnal tidak cocok dengan DP tersimpan → diputuskan manual."""
+    """`refunding` → `refunded`: kredit pertama = dikembalikan, kredit kedua = ditahan (lihat `_post`)."""
     credits = je.get("credit_cents") or []
     if len(credits) not in (1, 2) or sum(credits) != read_cents(doc, "deposit_amount"):
         return None
     retained = credits[1] if len(credits) == 2 else 0
-    return {**dual("dp_refund_amount", credits[0]), **dual("dp_retained_amount", retained),
-            "dp_refund_journal_entry_id": je["id"], "dp_refund_date": je.get("entry_date"),
-            "dp_refunded_at": je.get("created_at") or _now(), "dp_refunded_by": je.get("posted_by")}
+    return {"dp_refund_date": je.get("entry_date"), "dp_refunded_at": je.get("created_at") or _now(),
+            "dp_refunded_by": je.get("posted_by"), **(doc.get("deposit_claim_fields") or {}),
+            **dual("dp_refund_amount", credits[0]), **dual("dp_retained_amount", retained),
+            "dp_refund_journal_entry_id": je["id"]}
 
 
-def refund_release_status(doc: dict) -> str:
-    """Status DP saat klaim `refunding` yang macet dilepas: status asal, kecuali reservasinya (kini) batal → menunggu
-    pengembalian (`refund_pending`, seperti pembatalan reservasi ber-DP lunas). Klaim lama tidak mencatat asalnya."""
-    return "refund_pending" if doc.get("status") == "cancelled" else (doc.get("deposit_claim_from") or "paid")
+def forfeit_done_fields(doc: dict, je: dict) -> Optional[dict]:
+    """`forfeiting` → `forfeited`: seluruh DP tersimpan menjadi pendapatan (satu kredit)."""
+    if (je.get("credit_cents") or []) != [read_cents(doc, "deposit_amount")]:
+        return None
+    return {"dp_forfeited_at": je.get("created_at") or _now(), "dp_forfeited_by": je.get("posted_by"),
+            **(doc.get("deposit_claim_fields") or {}), "dp_forfeit_journal_entry_id": je["id"]}
+
+
+def held_status(doc: dict, origin: Optional[str] = None) -> str:
+    """Status DP yang (masih/kini) dipegang: `origin` (bawaan `paid`; klaim lama tidak mencatat asalnya), kecuali
+    reservasinya sudah batal → `refund_pending`, seperti pembatalan reservasi ber-DP lunas."""
+    return "refund_pending" if doc.get("status") == "cancelled" else (origin or "paid")
 
 
 async def forfeit_deposit(reservation_id: str, *, user_id: str, reason: Optional[str] = None,
