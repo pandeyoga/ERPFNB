@@ -634,6 +634,20 @@ Langkah sama dengan §4h (backup BSON dulu). Tidak ada perubahan `.env`.
    sebelahnya; penjualan kotor ada di keterangan kartu. Angkanya wajar lebih kecil dari sebelumnya.
 6. **Anggaran AI** dihitung per bulan & hari WIB (dulu UTC). Pemakaian lama tidak dihitung ulang.
 
+## 4s. Update — perbaikan hasil review keamanan, AI/WhatsApp & angka keuangan (23 Desember 2026)
+
+Langkah sama dengan §4h (backup BSON dulu). Tidak ada `.env` baru yang wajib.
+
+1. **2FA** — mengaktifkan 2FA kini meminta password akun. Peran yang salah ketik di `MFA_REQUIRED_ROLES` ditolak di layar
+   pengaturan; bila diisi lewat `.env`, tercatat sebagai error di log saat startup. Terkunci karena HP hilang atau kunci
+   enkripsi berganti: `docker compose exec backend python -m scripts.mfa_reset --email <email>` (`docs/RUNBOOK.md` §3).
+2. **Kunci enkripsi** — backend menolak start bila `SECRETS_ENCRYPTION_KEY`/`.app_secret` hilang sementara masih ada akun
+   ber-2FA (dulu hanya diperiksa untuk API key integrasi).
+3. **Peran** — pengguna tidak bisa lagi mengubah, menghapus, atau mereset peran yang izinnya melebihi haknya sendiri, atau
+   mengurangi izin peran milik akun setara. Super Admin tidak terpengaruh.
+4. **Urgent Purchase** — yang menunggu muncul di *Pusat Persetujuan* GM, Finance Manager & Owner, dan kini bisa **ditolak**
+   (alasan wajib, tanpa jurnal). Dulu praktis hanya Super Admin yang bisa memutuskan: putuskan yang lama masih menunggu.
+
 ## 5. Backup
 
 `install.sh` memasang backup harian `fnb-erp-backup` (cron 02:30, log `/var/log/fnb-erp-backup.log`) ke
