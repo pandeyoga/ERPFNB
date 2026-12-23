@@ -162,8 +162,10 @@ ENTITY_QUERY_PROFILES = {
         "statuses": ["submitted"],
         "status_field": "status",
         "amount_label": "Total",
-        "describe": lambda d: " · ".join(x for x in (d.get("purchase_date"), d.get("vendor_text"), d.get("notes")) if x)
-                              or "Pembelian mendadak",
+        # isi belanja ikut tampil: GM/Owner memutuskan dari antrean (portal Outlet tidak terbuka bagi mereka)
+        "describe": lambda d: " · ".join(x for x in (
+            ", ".join(str(i.get("name")) for i in (d.get("items") or [])[:3] if i.get("name")),
+            d.get("vendor_text"), d.get("purchase_date"), d.get("notes")) if x) or "Pembelian mendadak",
         "link": lambda d: "/outlet/urgent-purchase",
         "secondary": "outlet_id",
     },
