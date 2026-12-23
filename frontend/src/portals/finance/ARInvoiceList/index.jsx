@@ -32,6 +32,7 @@ import useExcelExport from "@/hooks/useExcelExport";
 import { confirmDialog } from "@/components/shared/confirmDialog";
 import { useAuth } from "@/lib/auth";
 import { canDecideOwn } from "../cashBankShared";
+import { arOutstanding } from "./outstanding";
 
 // ── Status helpers ──────────────────────────────
 
@@ -132,7 +133,7 @@ export default function ARInvoiceList({ embedded = false }) {
   const summary = useMemo(() => {
     if (!invoices.length) return null;
     const total = invoices.reduce((s, i) => s + (i.total_amount || 0), 0);
-    const outstanding = invoices.reduce((s, i) => s + (i.outstanding || 0), 0);
+    const outstanding = arOutstanding(invoices);
     const overdue = invoices.filter(i => i.status === "overdue").length;
     return { total, outstanding, overdue, count: invoices.length };
   }, [invoices]);
