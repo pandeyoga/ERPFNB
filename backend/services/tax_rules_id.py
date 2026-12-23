@@ -570,6 +570,15 @@ WITHHOLDING_OBJECTS: tuple[dict, ...] = (
 )
 _WH_BY_KEY: dict[tuple, dict] = {(o["wh_type"], o["code"]): o for o in WITHHOLDING_OBJECTS}
 WH_RULE_TYPES = ("pph23", "pph42")
+# Kategori PP 51/2008 → padanan PP 9/2022 (Pasal 3 ayat (1), golongan penyedia yang sama) untuk pesan galat saat kode
+# dipakai di luar masa berlakunya. Hanya petunjuk: pengguna yang memilih; TIDAK mengganti kode otomatis.
+WH_PADANAN: dict[tuple, str] = {
+    ("pph42", "konstruksi_kecil"): "konstruksi_sbu_kecil",
+    ("pph42", "konstruksi_menengah"): "konstruksi_sbu_lain",
+    ("pph42", "konstruksi_besar"): "konstruksi_tanpa_sertifikat",
+    ("pph42", "konstruksi_perencanaan"): "konsultansi_konstruksi_sbu",
+    ("pph42", "konstruksi_perencanaan_besar"): "konsultansi_konstruksi_tanpa_sertifikat",
+}
 
 
 def _valid_on(o: dict, d: str) -> bool:
@@ -582,6 +591,21 @@ def withholding_object(wh_type: str, code: Optional[str], on_date: Optional[str]
     if o is None or (on_date is not None and not _valid_on(o, str(on_date)[:10])):
         return None
     return o
+
+
+def withholding_date_issue(wh_type: str, code: Optional[str], on_date: str) -> Optional[str]:
+    """Pesan bila kode yang DIKENAL tidak berlaku pada `on_date` (mis. konstruksi PP 51/2008 untuk pembayaran sejak
+    21 Feb 2022), menyebut kode padanannya; None = berlaku / kode tidak dikenal (diputuskan pemanggil)."""
+    d = str(on_date)[:10]
+    o = withholding_object(wh_type, code)
+    if o is None or _valid_on(o, d):
+        return None
+    new = [b if a == o["code"] else a for (t, a), b in WH_PADANAN.items() if t == wh_type and o["code"] in (a, b)]
+    use = [r for r in (withholding_object(wh_type, c, d) for c in new) if r]
+    hint = " / ".join(f"'{r['code']}' ({r['label']}, {r['tarif_pct']}%)" for r in use)
+    return (f"Jenis {wh_type} '{o['code']}' ({o['dasar']}) hanya berlaku untuk pembayaran {o['berlaku_mulai']} s.d. "
+            f"{o['berlaku_sampai'] or 'sekarang'}, bukan {d} — "
+            + (f"gunakan {hint}" if hint else "pilih jenis yang berlaku"))
 
 
 def withholding_objects(wh_type: str, on_date: str, *, include_inactive: bool = False) -> list[dict]:

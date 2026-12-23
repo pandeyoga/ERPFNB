@@ -24,7 +24,7 @@ from core.money import HALF_UP, MoneyError, apply_rate, cents_to_float, dual, re
 from services._money.spec import mark
 from services.payment_service import new_payment_doc
 from utils.number_series import next_doc_no
-from core.clock import now_iso as _now
+from core.clock import now_iso as _now, today_str
 
 logger = logging.getLogger("aurora.payment_run_template")
 
@@ -62,6 +62,14 @@ def _wh_fraction(rate) -> float:
     PAY menyimpan pecahan (SSOT-18). Dulu "≤ 1 = pecahan" → 0,5 % dipotong 50 %, 1 % dipotong 100 %."""
     from services.tax_service import wh_rate_fraction
     return wh_rate_fraction(rate)
+
+
+def _wh_issue(item: dict, on_date: str) -> Optional[tuple[str, str]]:
+    """(field, pesan) bila potongan PPh item (tarif persen) tidak sah untuk pembayaran pada `on_date`; None = sah."""
+    from services.tax_service import withholding_issue
+    if not item.get("wh_type"):
+        return None
+    return withholding_issue(item["wh_type"], item.get("wh_subtype"), _wh_fraction(item.get("wh_rate", 0)), on_date)
 
 
 async def create_template(payload: dict, *, user: dict) -> dict:
@@ -152,7 +160,7 @@ async def update_template(tmpl_id: str, payload: dict, *, user: dict) -> dict:
             raise ValidationError("bank_account_id tidak valid")
         upd["bank_account_id"] = payload["bank_account_id"]
     if "items" in payload:
-        items = await _validate_and_build_items(payload["items"] or [], db)
+        items = await _validate_and_build_items(payload["items"] or [], db, stored=doc.get("items") or [])
         upd.update({"items": items, **dual("total_amount", _items_total(items))})
 
     await db.payment_run_templates.update_one({"id": tmpl_id}, {"$set": upd})
@@ -209,7 +217,13 @@ async def apply_template(tmpl_id: str, payload: dict, *, user: dict) -> dict:
     # item tanpa akun memakai Pemetaan Akun withholding_<jenis> (kosong → 409).
     from services import tax_service
     wh_plan: list[tuple[float, int, Optional[str]]] = []
-    for item in items:
+    for n, item in enumerate(items, 1):
+        # kode PPh yang tidak berlaku pada tanggal bayar / tarif 0 % → seluruh apply ditolak dengan nomor item & kode
+        # padanannya (dulu PAY terbentuk dengan kode kedaluwarsa, baru ketahuan di e-Bupot)
+        issue = _wh_issue(item, payment_date)
+        if issue:
+            raise ValidationError(f"Item {n} ({item.get('description') or item.get('payee_name') or '-'}): {issue[1]}. "
+                                  "Perbaiki item di template lalu apply ulang", field=issue[0])
         frac = _wh_fraction(item.get("wh_rate", 0)) if item.get("wh_type") else 0.0
         wh_amount = apply_rate(read_cents(item, "amount"), repr(frac))   # sen (F2)
         coa = None
@@ -330,6 +344,9 @@ async def _enrich(doc: dict) -> dict:
         u = await db.users.find_one({"id": doc["last_applied_by"]})
         doc["last_applied_by_name"] = (u or {}).get("full_name") or (u or {}).get("email") or doc["last_applied_by"]
     doc["item_count"] = len(doc.get("items") or [])
+    # item yang akan ditolak saat apply hari ini (kode PPh lama/tarif 0 %) — ditampilkan di kartu & halaman template
+    doc["wh_warnings"] = [{"item_id": it.get("id"), "item_no": n, "description": it.get("description"), "message": w[1]}
+                          for n, it in enumerate(doc.get("items") or [], 1) if (w := _wh_issue(it, today_str()))]
     return doc
 
 
@@ -337,10 +354,17 @@ def _items_total(items: list[dict]) -> int:
     return sum_cents(read_cents(it, "amount") for it in items)
 
 
-async def _validate_and_build_items(raw_items: list, db) -> list[dict]:
-    """Validate + denormalize payee_name and COA info for each item."""
+async def _validate_and_build_items(raw_items: list, db, *, stored: Optional[list] = None) -> list[dict]:
+    """Validate + denormalize payee_name and COA info for each item.
+
+    Potongan PPh item baru/diubah harus sah hari ini; item tersimpan (`stored`) yang potongannya tidak diubah dibiarkan
+    agar template lama tetap bisa diperbaiki satu per satu (apply-nya tetap ditolak, lihat `wh_warnings`)."""
     if not raw_items:
         return []
+
+    def wh_key(x: dict) -> tuple:
+        return x.get("wh_type") or None, x.get("wh_subtype") or None, float(x.get("wh_rate") or 0)
+    kept = {x.get("id"): wh_key(x) for x in stored or [] if x.get("id")}
     items = []
     for i, it in enumerate(raw_items):
         payee_type = it.get("payee_type", "vendor")
@@ -378,6 +402,10 @@ async def _validate_and_build_items(raw_items: list, db) -> list[dict]:
         wh_rate = float(it.get("wh_rate", 0) or 0) if it.get("wh_type") else 0.0
         if it.get("wh_type") and it["wh_type"] not in ("pph21", "pph23", "pph42"):
             raise ValidationError(f"Item {i+1}: jenis PPh tidak dikenal", field="wh_type")
+        if kept.get(it.get("id")) != wh_key(it):
+            issue = _wh_issue(it, today_str())
+            if issue:
+                raise ValidationError(f"Item {i+1}: {issue[1]}", field=issue[0])
         if wh_rate > 0 and it.get("wh_coa_id"):
             from services.tax_service import check_wh_account
             await check_wh_account(it["wh_coa_id"])

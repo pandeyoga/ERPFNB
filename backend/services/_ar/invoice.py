@@ -310,6 +310,14 @@ async def _sod_issue(doc: dict, *, user_id: str, user: Optional[dict]) -> Option
     return actor if await enforce_sod("ar_invoice", doc, actor, action="send", log=False) else None
 
 
+def _with_overdue(d: dict, today: str) -> dict:
+    """Status turunan `overdue` saat dibaca — hanya untuk piutang yang masih bisa ditagih. Dulu draft (belum terbit),
+    credited & write-off yang lewat jatuh tempo juga tampil `overdue`: draft kehilangan tombol Edit/Kirim di daftar AR."""
+    if d["status"] in ArStatus.RECEIVABLE and (d.get("due_date") or today) < today:
+        d["status"] = ArStatus.OVERDUE
+    return d
+
+
 async def list_invoices(
     *,
     period: Optional[str] = None,
@@ -333,12 +341,7 @@ async def list_invoices(
     items = await db.ar_invoices.find(q).sort([("invoice_date", -1)]).skip(skip).limit(per_page).to_list(per_page)
     total = await db.ar_invoices.count_documents(q)
     today = _biz_today()
-    result = []
-    for inv in items:
-        d = serialize(inv)
-        if d["status"] not in ("paid", "cancelled") and d.get("due_date", today) < today:
-            d["status"] = "overdue"
-        result.append(d)
+    result = [_with_overdue(serialize(inv), today) for inv in items]
     return result, {"page": page, "per_page": per_page, "total": total}
 
 
@@ -347,11 +350,7 @@ async def get_invoice(invoice_id: str) -> Optional[dict]:
     doc = await db.ar_invoices.find_one({"id": invoice_id, "deleted_at": None})
     if not doc:
         return None
-    d = serialize(doc)
-    today = _biz_today()
-    if d["status"] not in ("paid", "cancelled") and d.get("due_date", today) < today:
-        d["status"] = "overdue"
-    return d
+    return _with_overdue(serialize(doc), _biz_today())
 
 
 async def mark_sent(invoice_id: str, *, user_id: str, user: Optional[dict] = None) -> dict:

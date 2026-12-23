@@ -13,9 +13,12 @@ import PageHeader from "@/components/shared/PageHeader";
 import { FormActionBar, useDirtyState, confirmDiscard } from "@/components/shared/UnsavedChanges";
 import { fmtRp, fmtDate, todayJakartaISO } from "@/lib/format";
 import { toast } from "sonner";
+import WithholdingNotice from "./WithholdingNotice";
+import { useWithholdingTypes, withholdingProblem } from "./withholding";
 
 // Jenis PPh 23 / 4(2) + tarif TIDAK ditulis di sini: dari backend `GET /tax/types?date=<tanggal>` (satu sumber
-// berlaku-tanggal `services/tax_rules_id.WITHHOLDING_OBJECTS`; dulu salinan dengan tarif konstruksi PP 51/2008).
+// berlaku-tanggal `services/tax_rules_id.WITHHOLDING_OBJECTS`; dulu salinan dengan tarif konstruksi PP 51/2008),
+// dimuat oleh `useWithholdingTypes`.
 
 const BACK_PATH = "/finance/ap?tab=payments";
 
@@ -42,9 +45,7 @@ export default function PaymentForm() {
     notes: "",
     // PPh withholding fields
     wh_type: "",         // pph23 | pph42 | ""
-    wh_subtype: "",      // e.g. jasa, sewa_bangunan
-    wh_rate: 0,
-    wh_amount: 0,
+    wh_subtype: "",      // e.g. jasa, sewa_bangunan — tarif selalu diturunkan dari jenis ini (whRate)
     wh_coa_id: "",
   });
 
@@ -54,20 +55,9 @@ export default function PaymentForm() {
   const [banks, setBanks] = useState([]);
   const [unpaidGrs, setUnpaidGrs] = useState([]);
   const [selectedGr, setSelectedGr] = useState(null);
-  const [whTypes, setWhTypes] = useState({ pph23: [], pph42: [] });
 
   // Jenis objek PPh yang BERLAKU pada tanggal pembayaran (mis. tarif konstruksi PP 9/2022 sejak 21 Feb 2022).
-  useEffect(() => {
-    let alive = true;
-    const date = form.request_date || todayJakartaISO();
-    api.get(`/tax/types?date=${encodeURIComponent(date)}`)
-      .then(res => {
-        const d = unwrap(res) || {};
-        if (alive) setWhTypes({ pph23: d.pph23_service_types || [], pph42: d.pph42_service_types || [] });
-      })
-      .catch(() => { if (alive) setWhTypes({ pph23: [], pph42: [] }); });
-    return () => { alive = false; };
-  }, [form.request_date]);
+  const { status: whStatus, types: whTypes, reload: reloadWhTypes } = useWithholdingTypes(form.request_date);
 
   useEffect(() => {
     (async () => {
@@ -98,25 +88,18 @@ export default function PaymentForm() {
 
   // Compute withholding amount automatically
   const gross = parseFloat(form.amount) || 0;
-  const whAmount = gross > 0 && form.wh_rate > 0 ? Math.round(gross * form.wh_rate / 100) : 0; // wh_rate = persen (P0-6)
+  const whType = form.payee_type === "vendor" ? form.wh_type : "";   // bagian PPh hanya ada untuk vendor
+  const whSelected = (whTypes[whType] || []).find(t => t.code === form.wh_subtype) || null;
+  const whRate = whSelected?.rate_pct || 0;                          // persen (P0-6)
+  const whAmount = gross > 0 && whRate > 0 ? Math.round(gross * whRate / 100) : 0;
   const netToPay = gross - whAmount;
+  const whProblem = withholdingProblem({ whType, status: whStatus, selected: whSelected, rate: whRate });
 
   function setField(k, v) { setForm(f => ({ ...f, [k]: v })); }
 
-  function onWhTypeChange(whType) {
-    if (!whType || whType === "none") {
-      setForm(f => ({ ...f, wh_type: "", wh_subtype: "", wh_rate: 0, wh_amount: 0, wh_coa_id: "" }));
-      return;
-    }
-    if (whType === "pph23" || whType === "pph42") {
-      const dflt = (whTypes[whType] || [])[0];
-      setForm(f => ({ ...f, wh_type: whType, wh_subtype: dflt?.code || "", wh_rate: dflt?.rate_pct || 0, wh_coa_id: "" }));
-    }
-  }
-
-  function onWhSubtypeChange(subtype) {
-    const found = (whTypes[form.wh_type] || []).find(t => t.code === subtype);
-    if (found) setForm(f => ({ ...f, wh_subtype: subtype, wh_rate: found.rate_pct }));
+  function onWhTypeChange(v) {
+    const next = v === "pph23" || v === "pph42" ? v : "";
+    setForm(f => ({ ...f, wh_type: next, wh_subtype: (whTypes[next] || [])[0]?.code || "", wh_coa_id: "" }));
   }
 
   // Kandidat = GR belum lunas + hutang saldo awal (tanpa GR). Kunci unik: gr_id atau "ap:<id>".
@@ -147,15 +130,16 @@ export default function PaymentForm() {
     if (form.payee_type === "vendor" && !form.payee_id && !form.payee_text) {
       toast.error("Pilih vendor atau isi nama payee"); return;
     }
+    if (whProblem) { toast.error(whProblem); return; }
     setSaving(true);
     try {
       const payload = {
         ...form,
         amount: Number(form.amount),
         wh_amount: whAmount,
-        wh_rate: form.wh_rate || 0,
+        wh_rate: whRate,
       };
-      if (!payload.wh_type) { delete payload.wh_type; delete payload.wh_subtype; delete payload.wh_rate; delete payload.wh_amount; delete payload.wh_coa_id; }
+      if (!whType) { delete payload.wh_type; delete payload.wh_subtype; delete payload.wh_rate; delete payload.wh_amount; delete payload.wh_coa_id; }
       if (form.payee_type === "other") payload.payee_id = null;
       if (!form.payee_id) delete payload.payee_id;
       if (!form.gr_id) delete payload.gr_id;
@@ -316,7 +300,7 @@ export default function PaymentForm() {
                   PPh Withholding
                   {form.wh_type && (
                     <span className="ml-2 px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-800 dark:text-amber-300 text-xs font-semibold">
-                      {form.wh_type.toUpperCase()} — {form.wh_rate}% → Potong {fmtRp(whAmount)}
+                      {form.wh_type.toUpperCase()} — {whRate}% → Potong {fmtRp(whAmount)}
                     </span>
                   )}
                   {!anyPphActive && !form.wh_type && (
@@ -326,6 +310,13 @@ export default function PaymentForm() {
               </div>
               {whOpen ? <ChevronDown size={16} className="text-amber-800 dark:text-amber-400" /> : <ChevronRight size={16} className="text-amber-800 dark:text-amber-400" />}
             </button>
+
+            {/* Terlihat juga saat bagian ini dilipat: alasan tombol simpan nonaktif. */}
+            {(whProblem || whStatus === "error") && (
+              <div className="px-4 pt-4 last:pb-4">
+                <WithholdingNotice status={whStatus} problem={whProblem} onReload={reloadWhTypes} testId="pay-wh-notice" />
+              </div>
+            )}
 
             {whOpen && (
               <div className="p-4 space-y-4">
@@ -351,7 +342,7 @@ export default function PaymentForm() {
 
                   {form.wh_type && (
                     <Field label="Jenis Transaksi" htmlFor="pay-wh-subtype">
-                      <Select value={form.wh_subtype || ""} onValueChange={onWhSubtypeChange}>
+                      <Select value={whSelected?.code || ""} onValueChange={v => setField("wh_subtype", v)} disabled={whStatus !== "ready"}>
                         <SelectTrigger id="pay-wh-subtype" className="glass-input" data-testid="pay-wh-subtype">
                           <SelectValue placeholder="Pilih jenis..." />
                         </SelectTrigger>
@@ -363,12 +354,9 @@ export default function PaymentForm() {
                           ))}
                         </SelectContent>
                       </Select>
-                      {(() => {
-                        const sel = (whTypes[form.wh_type] || []).find(t => t.code === form.wh_subtype);
-                        return sel?.catatan
-                          ? <p className="mt-1 text-xs text-muted-foreground" data-testid="pay-wh-subtype-note">{sel.catatan}</p>
-                          : null;
-                      })()}
+                      {whSelected?.catatan && (
+                        <p className="mt-1 text-xs text-muted-foreground" data-testid="pay-wh-subtype-note">{whSelected.catatan}</p>
+                      )}
                     </Field>
                   )}
                 </div>
@@ -380,7 +368,7 @@ export default function PaymentForm() {
                       <div className="font-semibold tabular-nums" data-testid="pay-wh-gross">{fmtRp(gross)}</div>
                     </div>
                     <div>
-                      <div className="text-red-700 dark:text-red-400 text-xs mb-1">PPh Dipotong ({form.wh_rate}%)</div>
+                      <div className="text-red-700 dark:text-red-400 text-xs mb-1">PPh Dipotong ({whRate}%)</div>
                       <div className="font-semibold tabular-nums text-red-700 dark:text-red-400" data-testid="pay-wh-amount">— {fmtRp(whAmount)}</div>
                     </div>
                     <div>
@@ -417,10 +405,10 @@ export default function PaymentForm() {
       {/* Simpan/Ajukan selalu terlihat di bawah form (DESIGN_SYSTEM §10.4). */}
       <FormActionBar dirty={dirty} hint="Field bertanda * wajib diisi." testId="pay-form-actions">
         <Button variant="ghost" onClick={async () => { if (await confirmDiscard()) navigate(BACK_PATH); }} data-testid="pay-cancel">Batal</Button>
-        <Button variant="outline" onClick={() => submit(false)} disabled={saving} data-testid="pay-save-draft">
+        <Button variant="outline" onClick={() => submit(false)} disabled={saving || !!whProblem} data-testid="pay-save-draft">
           <Save className="h-4 w-4" /> Simpan draft
         </Button>
-        <Button onClick={() => submit(true)} disabled={saving} data-testid="pay-save-submit">
+        <Button onClick={() => submit(true)} disabled={saving || !!whProblem} data-testid="pay-save-submit">
           {saving ? "Menyimpan..." : "Simpan & ajukan approval"}
         </Button>
       </FormActionBar>

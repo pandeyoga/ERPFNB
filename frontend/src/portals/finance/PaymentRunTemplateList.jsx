@@ -1,7 +1,7 @@
 /** PaymentRunTemplateList.jsx — Daftar template + Create + Apply dialog */
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Layout, Plus, Play, Pencil, Trash2, Clock, CheckCircle2, CalendarDays, ClipboardList } from "lucide-react";
+import { Layout, Plus, Play, Pencil, Trash2, Clock, CheckCircle2, CalendarDays, ClipboardList, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 
@@ -152,6 +152,13 @@ function TemplateCard({ template: t, onApply, onEdit, onDelete }) {
       <div className="text-xs text-muted-foreground truncate">
         Bank: {t.bank_account_name || t.bank_account_id}
       </div>
+
+      {t.wh_warnings?.length > 0 && (
+        <p className="flex items-start gap-1.5 text-xs text-amber-800 dark:text-amber-400" data-testid={`prn-tmpl-warning-${t.id}`}>
+          <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" aria-hidden />
+          PPh pada {t.wh_warnings.length} item perlu diperbaiki sebelum bisa di-apply. Buka Edit template.
+        </p>
+      )}
 
       {t.auto_approve && (
         <div className="inline-flex px-2 py-0.5 rounded-full text-xs bg-emerald-500/15 text-emerald-800 dark:text-emerald-400">

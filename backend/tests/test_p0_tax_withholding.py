@@ -85,7 +85,7 @@ def test_template_rate_is_percent_half_and_one_percent(db):
                                           "items": [
                                               {"payee_type": "vendor", "payee_id": "v-1", "amount": 10_000_000,
                                                "description": "PPh final UMKM", "gl_debit_id": coa["5304"],
-                                               "wh_type": "pph42", "wh_subtype": "konstruksi_kecil", "wh_rate": 0.5},
+                                               "wh_type": "pph42", "wh_subtype": "konstruksi_sbu_kecil", "wh_rate": 0.5},
                                               {"payee_type": "vendor", "payee_id": "v-1", "amount": 10_000_000,
                                                "description": "Jasa 1%", "gl_debit_id": coa["5304"],
                                                "wh_type": "pph23", "wh_subtype": "jasa", "wh_rate": 1},

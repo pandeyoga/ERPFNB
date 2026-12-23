@@ -55,6 +55,7 @@ ACTIVE_RES_STATUSES = ("pending", "waitlist", "confirmed", "rescheduled")
 APPLY_RES_STATUSES = ("confirmed", "rescheduled", "completed")
 FORFEIT_RES_STATUSES = ("no_show", "cancelled")
 HELD = ("paid", "refund_pending")        # DP yang masih menjadi kewajiban
+CLAIM_FIELDS = ("deposit_claimed_at", "deposit_claim_from")   # penanda klaim `*-ing` (dilepas/dibaca claim_sweeper)
 # metode DP (models.reservation.DP_PAYMENT_METHODS) → tipe metode bayar untuk resolve_receipt_target. `other` TIDAK
 # dipetakan (L-41 / E-62: dulu = Kas diam-diam) — wajib memilih rekening bank / metode bayar master.
 _RECEIPT_KIND = {"cash": "cash", "transfer_bank": "transfer", "qris": "qris", "ovo": "ewallet", "gopay": "ewallet",
@@ -145,17 +146,24 @@ async def _post(doc: dict, *, source_type: str, entry_date: str, description: st
     return je
 
 
-async def _transition(doc: dict, from_statuses: tuple, via: str, to: str, *, user_id: str, effect=None,
+async def _transition(doc: dict, from_statuses: tuple, via: str, to: str, *, user_id: str, plan=None,
                       set_fields: Optional[dict] = None, res_statuses: Optional[tuple] = None, message: str) -> dict:
-    """Klaim `deposit_status` asal → `via` (atomik), jalankan `effect` (jurnal) + tulis status akhir dalam satu
-    transaksi; gagal → klaim dikembalikan ke status asal dan galat diteruskan."""
+    """Klaim `deposit_status` asal → `via` (atomik), jalankan jurnal + tulis status akhir dalam satu transaksi; gagal →
+    klaim dikembalikan ke status asal dan galat diteruskan.
+
+    `plan(claimed)` → (effect | None, {field nominal: sen}): SEMUA yang bergantung isi reservasi (nominal DP, ada/tidaknya
+    jurnal penerimaan, akun) dihitung dari dokumen HASIL KLAIM, bukan dari `doc` yang dibaca sebelumnya — di antara baca
+    dan klaim, DP bisa diterima/diubah pengguna lain (dulu: refund ∥ terima DP → `refunded` tanpa jurnal, sisa di 2170).
+    `effect()` menulis jurnal di dalam transaksi → (nama field id jurnal, id); None = DP lama tanpa jurnal penerimaan
+    (ditandai `legacy_no_journal`). Nominalnya ditulis di sini lewat `money.dual` (sen + cermin rupiah)."""
     rid = doc["id"]
     extra = {"status": {"$in": list(res_statuses)}} if res_statuses else None
-    origin = None
+    origin = claimed = None
     for st in from_statuses:
         try:
-            await claim_transition("reservations", rid, st, via, field="deposit_status", extra_filter=extra,
-                                   set_fields={"deposit_claimed_at": _now()}, message=message)
+            claimed = await claim_transition("reservations", rid, st, via, field="deposit_status", extra_filter=extra,
+                                             set_fields={"deposit_claimed_at": _now(), "deposit_claim_from": st},
+                                             message=message)
             origin = st
             break
         except ConflictError:
@@ -163,25 +171,32 @@ async def _transition(doc: dict, from_statuses: tuple, via: str, to: str, *, use
     if origin is None:
         raise ConflictError(message)
 
-    async def _write() -> None:
-        fields = dict(set_fields or {})
-        if effect is not None:
-            je_field, je_id = await effect()      # hanya id jurnal (dp_*_journal_entry_id), tanpa nilai uang
-            fields[je_field] = je_id
-        res = await get_db().reservations.update_one(
-            {"id": rid, "deposit_status": via},
-            {"$set": {"deposit_status": to, "updated_at": _now(), "updated_by": user_id, **fields},
-             "$unset": {"deposit_claimed_at": ""}})
-        if not res.modified_count:
-            raise ConflictError("Status DP berubah saat diproses — muat ulang lalu periksa hasilnya")
-
+    done = dict(set_fields or {})
     try:
+        effect, amounts = await plan(claimed) if plan is not None else (None, {})
+        if plan is not None and effect is None:
+            done["legacy_no_journal"] = True
+        for name, cents in amounts.items():
+            done.update(dual(name, cents))
+
+        async def _write() -> None:
+            fields = dict(done)
+            if effect is not None:
+                je_field, je_id = await effect()      # hanya id jurnal (dp_*_journal_entry_id), tanpa nilai uang
+                fields[je_field] = je_id
+            res = await get_db().reservations.update_one(
+                {"id": rid, "deposit_status": via},
+                {"$set": {"deposit_status": to, "updated_at": _now(), "updated_by": user_id, **fields},
+                 "$unset": {k: "" for k in CLAIM_FIELDS}})
+            if not res.modified_count:
+                raise ConflictError("Status DP berubah saat diproses — muat ulang lalu periksa hasilnya")
+
         await run_in_transaction(_write)
     except BaseException:
-        await release_claim("reservations", rid, via, origin, field="deposit_status", unset=["deposit_claimed_at"])
+        await release_claim("reservations", rid, via, origin, field="deposit_status", unset=CLAIM_FIELDS)
         raise
     from core.audit import log as audit_log
-    after = {k: v for k, v in (set_fields or {}).items() if not k.endswith("_sen")}   # audit tetap rupiah
+    after = {k: v for k, v in done.items() if not k.endswith("_sen")}   # audit tetap rupiah
     await audit_log(user_id=user_id, entity_type="reservation", entity_id=rid, action=f"deposit_{to}",
                     before={"deposit_status": origin}, after={"deposit_status": to, **after})
     return await _load(rid)
@@ -215,24 +230,30 @@ async def receive_deposit(reservation_id: str, *, user_id: str, amount=None, met
     from core.clock import today_str
     from services import gl_mapping
     doc = await _load(reservation_id)
-    amt = parse_amount_sen(amount) if amount is not None else held_sen(doc)
+    amt_in = parse_amount_sen(amount) if amount is not None else None
+    if amt_in is None:
+        held_sen(doc)            # nominal belum pernah diminta → galat sebelum klaim
     if method is not None and method not in DP_PAYMENT_METHODS:
         raise ValidationError(f"Metode DP tidak dikenal: {method}", field="dp_payment_method")
     if doc.get("status") not in ACTIVE_RES_STATUSES:
         raise ValidationError(f"Reservasi berstatus {doc.get('status')} tidak bisa menerima DP", field="status")
     date = (received_date or today_str())[:10]
-    dr = await _cash_account(doc, method=method, payment_method_id=payment_method_id, bank_account_id=bank_account_id,
-                             outgoing=False)
-    cr = await gl_mapping.resolve("customer_deposit")
 
-    async def effect() -> tuple[str, str]:
-        je = await _post(doc, source_type="reservation_deposit", entry_date=date, amount_sen=amt, user_id=user_id,
-                         dr=dr, cr=cr, description=f"DP reservasi {doc.get('customer_name') or ''} {doc.get('reservation_date') or ''}".strip())
-        return "dp_journal_entry_id", je["id"]
+    async def plan(cur: dict):
+        amt = amt_in if amt_in is not None else held_sen(cur)
+        dr = await _cash_account(cur, method=method, payment_method_id=payment_method_id,
+                                 bank_account_id=bank_account_id, outgoing=False)
+        cr = await gl_mapping.resolve("customer_deposit")
 
-    return await _transition(doc, ("none", "pending"), "receiving", "paid", user_id=user_id, effect=effect,
+        async def effect() -> tuple[str, str]:
+            je = await _post(cur, source_type="reservation_deposit", entry_date=date, amount_sen=amt, user_id=user_id,
+                             dr=dr, cr=cr, description=f"DP reservasi {cur.get('customer_name') or ''} {cur.get('reservation_date') or ''}".strip())
+            return "dp_journal_entry_id", je["id"]
+        return effect, {"deposit_amount": amt}
+
+    return await _transition(doc, ("none", "pending"), "receiving", "paid", user_id=user_id, plan=plan,
                              res_statuses=ACTIVE_RES_STATUSES,
-                             set_fields={**dual("deposit_amount", amt), "dp_paid_at": _now(), "dp_received_date": date,
+                             set_fields={"dp_paid_at": _now(), "dp_received_date": date,
                                          "dp_received_by": user_id,
                                          **({"dp_payment_method": method} if method else {}),
                                          **({"dp_payment_method_id": payment_method_id} if payment_method_id else {}),
@@ -312,35 +333,56 @@ async def refund_deposit(reservation_id: str, *, user_id: str, method: Optional[
     if method is not None and method not in DP_PAYMENT_METHODS:
         raise ValidationError(f"Metode pengembalian tidak dikenal: {method}", field="dp_payment_method")
     date = (refund_date or today_str())[:10]
-    legacy = not doc.get("dp_journal_entry_id")
-    refund, retained = refund_split(doc, amount)
-    effect = None
-    if not legacy:
+    refund_split(doc, amount)        # masukan tidak sah → 422 sebelum klaim; angkanya dihitung ulang di `plan`
+
+    async def plan(cur: dict):
+        legacy = not cur.get("dp_journal_entry_id")
+        refund, retained = refund_split(cur, amount)
+        amounts = {"dp_refund_amount": refund, "dp_retained_amount": retained}
+        if legacy:
+            return None, amounts
         held = refund + retained     # = DP tersimpan, sen persis (tidak lebih, tidak kurang)
-        cr = await _cash_account(doc, method=method or doc.get("dp_payment_method"), payment_method_id=None,
+        cr = await _cash_account(cur, method=method or cur.get("dp_payment_method"), payment_method_id=None,
                                  bank_account_id=bank_account_id, outgoing=True)
         dr = await gl_mapping.resolve("customer_deposit")
-        name = doc.get("customer_name") or ""
+        name = cur.get("customer_name") or ""
         extra = ()
         if retained:
-            fee = f"Biaya pembatalan reservasi {name} {doc.get('reservation_date') or ''}".strip()
+            fee = f"Biaya pembatalan reservasi {name} {cur.get('reservation_date') or ''}".strip()
             extra = ((await gl_mapping.resolve("revenue_other"), retained, fee),)
 
         async def effect() -> tuple[str, str]:
-            je = await _post(doc, source_type="reservation_deposit_refund", entry_date=date, amount_sen=held,
+            je = await _post(cur, source_type="reservation_deposit_refund", entry_date=date, amount_sen=held,
                              user_id=user_id, dr=dr, cr=cr, extra_cr=extra,
                              description=(f"Pengembalian sebagian DP reservasi {name}" if retained
                                           else f"Pengembalian DP reservasi {name}").strip())
             return "dp_refund_journal_entry_id", je["id"]
+        return effect, amounts
 
-    return await _transition(doc, HELD, "refunding", "refunded", user_id=user_id, effect=effect,
-                             res_statuses=FORFEIT_RES_STATUSES if retained else None,
+    return await _transition(doc, HELD, "refunding", "refunded", user_id=user_id, plan=plan,
                              set_fields={"dp_refunded_at": _now(), "dp_refunded_by": user_id, "dp_refund_date": date,
-                                         **dual("dp_refund_amount", refund), **dual("dp_retained_amount", retained),
                                          **({"dp_refund_reference": reference} if reference else {}),
-                                         **({"dp_refund_reason": reason} if reason else {}),
-                                         **({"legacy_no_journal": True} if legacy else {})},
+                                         **({"dp_refund_reason": reason} if reason else {})},
                              message="DP tidak berstatus lunas/menunggu pengembalian — muat ulang halaman")
+
+
+def refund_done_fields(doc: dict, je: dict) -> Optional[dict]:
+    """Field status akhir `refunded` untuk klaim `refunding` yang macet SETELAH jurnalnya terposting (claim_sweeper):
+    nominal dari jurnal itu sendiri (`live_journals_for_source(..., with_credits=True)`: kredit pertama = dikembalikan,
+    kredit kedua = ditahan, lihat `_post`). None bila jurnal tidak cocok dengan DP tersimpan → diputuskan manual."""
+    credits = je.get("credit_cents") or []
+    if len(credits) not in (1, 2) or sum(credits) != read_cents(doc, "deposit_amount"):
+        return None
+    retained = credits[1] if len(credits) == 2 else 0
+    return {**dual("dp_refund_amount", credits[0]), **dual("dp_retained_amount", retained),
+            "dp_refund_journal_entry_id": je["id"], "dp_refund_date": je.get("entry_date"),
+            "dp_refunded_at": je.get("created_at") or _now(), "dp_refunded_by": je.get("posted_by")}
+
+
+def refund_release_status(doc: dict) -> str:
+    """Status DP saat klaim `refunding` yang macet dilepas: status asal, kecuali reservasinya (kini) batal → menunggu
+    pengembalian (`refund_pending`, seperti pembatalan reservasi ber-DP lunas). Klaim lama tidak mencatat asalnya."""
+    return "refund_pending" if doc.get("status") == "cancelled" else (doc.get("deposit_claim_from") or "paid")
 
 
 async def forfeit_deposit(reservation_id: str, *, user_id: str, reason: Optional[str] = None,
@@ -356,22 +398,23 @@ async def forfeit_deposit(reservation_id: str, *, user_id: str, reason: Optional
     if doc.get("status") not in FORFEIT_RES_STATUSES:
         raise ValidationError("DP hanya bisa dinyatakan hangus untuk reservasi no-show/batal", field="deposit_status")
     date = (forfeit_date or today_str())[:10]
-    legacy = not doc.get("dp_journal_entry_id")
-    effect = None
-    if not legacy:
-        amt = held_sen(doc)
+
+    async def plan(cur: dict):
+        if not cur.get("dp_journal_entry_id"):
+            return None, {}
+        amt = held_sen(cur)
         dr = await gl_mapping.resolve("customer_deposit")
         cr = await gl_mapping.resolve("revenue_other")
 
         async def effect() -> tuple[str, str]:
-            je = await _post(doc, source_type="reservation_deposit_forfeit", entry_date=date, amount_sen=amt,
+            je = await _post(cur, source_type="reservation_deposit_forfeit", entry_date=date, amount_sen=amt,
                              user_id=user_id, dr=dr, cr=cr,
-                             description=f"DP reservasi hangus {doc.get('customer_name') or ''}".strip())
+                             description=f"DP reservasi hangus {cur.get('customer_name') or ''}".strip())
             return "dp_forfeit_journal_entry_id", je["id"]
+        return effect, {}
 
-    return await _transition(doc, HELD, "forfeiting", "forfeited", user_id=user_id, effect=effect,
+    return await _transition(doc, HELD, "forfeiting", "forfeited", user_id=user_id, plan=plan,
                              res_statuses=FORFEIT_RES_STATUSES,
                              set_fields={"dp_forfeited_at": _now(), "dp_forfeited_by": user_id,
-                                         **({"dp_forfeit_reason": reason} if reason else {}),
-                                         **({"legacy_no_journal": True} if legacy else {})},
+                                         **({"dp_forfeit_reason": reason} if reason else {})},
                              message="DP tidak berstatus lunas/menunggu pengembalian — muat ulang halaman")

@@ -213,7 +213,7 @@ async def create_payment(payload: dict, *, user: dict) -> dict:
     await _validate_ap_link(db, ap_ledger_id=ap_ledger_id, gr_id=gr_id, amount_sen=amount_sen,
                             gl_debit_id=gl_debit_id, payee_type=payee_type, payee_id=payee_id)
 
-    wh = await _withholding_fields(payload, amount_sen)
+    wh = await _withholding_fields(payload, amount_sen, on_date=request_date)
 
     doc = new_payment_doc(
         doc_no=await next_doc_no("PAY"), created_by=user["id"],
@@ -231,7 +231,7 @@ async def create_payment(payload: dict, *, user: dict) -> dict:
     return await _enrich(serialize(doc))
 
 
-async def _withholding_fields(payload: dict, amount_sen: int) -> dict:
+async def _withholding_fields(payload: dict, amount_sen: int, *, on_date: str) -> dict:
     """P0-6 (L-04; E-07/E-08/A1-03): field PPh potong Payment Request.
 
     - `wh_rate` di API = PERSEN 0–100 (`tax_service.wh_rate_fraction`), disimpan sebagai pecahan (SSOT-18) — tidak ada lagi
@@ -240,6 +240,7 @@ async def _withholding_fields(payload: dict, amount_sen: int) -> dict:
       masih mengirim pecahan (0,02) dengan nominal 2 % ditolak, bukan dipotong salah.
     - PPh dipotong (> 0) wajib punya jenis PPh dan akun Utang PPh: pilihan pengguna (harus akun kewajiban) atau bawaan
       `gl_mapping.withholding_<jenis>`; kosong → 409 (dulu jurnal bruto & utang PPh hilang).
+    - Jenis objek & tarif harus sah pada tanggal pembayaran `on_date` (`tax_service.withholding_issue`).
     """
     from services import tax_service
     wh_in = _sen(payload.get("wh_amount"), "wh_amount")
@@ -254,8 +255,11 @@ async def _withholding_fields(payload: dict, amount_sen: int) -> dict:
         return {"wh_type": None, "wh_subtype": None, "wh_rate": 0.0, "wh_amount": 0.0, "wh_coa_id": None}
     if wh_type not in tax_service.WH_TYPES:
         raise ValidationError(f"Jenis PPh tidak dikenal: {wh_type!r}", field="wh_type")
+    issue = tax_service.withholding_issue(wh_type, wh_subtype, frac, on_date)
+    if issue:
+        raise ValidationError(issue[1], field=issue[0])
     by_rate = apply_rate(amount_sen, repr(frac))
-    if frac > 0 and wh_in > by_rate + 100:   # + Rp 1 pembulatan
+    if wh_in > by_rate + 100:   # + Rp 1 pembulatan
         raise ValidationError(f"Nominal PPh {cents_to_float(wh_in):,.0f} melebihi tarif {frac * 100:g}% × "
                               f"{cents_to_float(amount_sen):,.0f} — tarif dikirim dalam persen (2 = 2%)",
                               field="wh_amount")
@@ -398,6 +402,14 @@ async def update_payment(pay_id: str, patch: dict, *, user: dict) -> dict:
             raise ValidationError("amount harus > 0")
         update.update(dual("amount", amt))
     merged = {**before, **update}
+    if merged.get("wh_type"):
+        # kode PPh yang tidak berlaku pada tanggal pembayaran (draft lama, atau tanggalnya digeser): PPh tidak bisa diubah
+        # lewat PATCH → buat ulang. Dokumen yang sudah diajukan tetap bisa diproses (e-Bupot menahan barisnya).
+        from services.tax_rules_id import withholding_date_issue
+        issue = withholding_date_issue(merged["wh_type"], merged.get("wh_subtype"), merged.get("request_date") or _biz_today())
+        if issue:
+            raise ValidationError(f"{issue}. Batalkan Payment ini lalu buat ulang dengan jenis PPh yang berlaku",
+                                  field="wh_subtype")
     await _check_refs({k: v for k, v in update.items() if v != before.get(k)}, payee_type=merged.get("payee_type"))
     if "gl_debit_id" in update:
         coa = await db.chart_of_accounts.find_one({"id": merged["gl_debit_id"], "deleted_at": None})

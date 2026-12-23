@@ -199,3 +199,97 @@ def test_list_collections_marks_locked(db):
         assert master["items"]["locked"] is False
 
     run(go())
+
+
+def _importable_money() -> list[str]:
+    from services._money.spec import MONEY_SPEC
+    return sorted(c for c in MONEY_SPEC if not reg.is_legal_hold(c))
+
+
+def _money_docs(coll: str) -> list[dict]:
+    """Dua dokumen bentuk tersimpan: semua nominal terisi, dan semua nominal kosong (zero_default = 0, lainnya null)."""
+    from core.money import dual
+    from services._money.spec import MONEY_SPEC, mark
+    spec = MONEY_SPEC[coll]
+
+    def rows(fs, arr, filled):
+        return [{"nama": "baris", **{k: v for f in fs for k, v in (
+            dual(f, 12_345) if filled else dual(f, 0) if f"{arr}.{f}" in spec.zero_default else {f: None}).items()}}]
+
+    docs = []
+    for filled in (True, False):
+        d = {"id": f"{coll}-{'isi' if filled else 'kosong'}", "catatan": "lama", **mark(coll)}
+        for n, f in enumerate(spec.scalars):
+            d.update(dual(f, 1_000_050 + n) if filled else dual(f, 0) if f in spec.zero_default else {f: None})
+        for arr, fs in spec.arrays.items():
+            assert "." not in arr, "larik bersarang: perluas pembuat data tes ini"
+            d[arr] = rows(fs, arr, filled)
+        docs.append(d)
+    return docs
+
+
+@pytest.mark.parametrize("coll", _importable_money())
+def test_export_edit_import_merge_every_importable_money_collection(db, coll):
+    """Ekspor → ubah satu field non-uang → impor merge lewat router, untuk SETIAP koleksi sen yang boleh diimpor. Dulu
+    nominal null (mis. `approved_amount` permintaan yang belum disetujui) masuk `$set` tanpa `_sen` → penjaga cermin
+    menolak: 500 `MONEY_MIRROR_VIOLATION`. Sekarang `_sen: None` berpasangan; nominal lain & tanda versi tetap."""
+    from core.money import sen_field
+    from routers import data_management as dm
+    from services._money.migrate import mirror_report
+    from services._money.spec import MONEY_SPEC
+    spec = MONEY_SPEC[coll]
+
+    async def imp(records):
+        res = await dm.import_data(file=_upload(records), collection=coll, mode="merge", db=core_db.get_db(),
+                                   current_user=USER)
+        return res["data"]["imported"]
+
+    async def go():
+        before = {d["id"]: d for d in _money_docs(coll)}
+        await db[coll].insert_many([dict(d) for d in before.values()])
+        resp = await dm.export_data(dm.ExportRequest(collections=[coll], format="json"), db=core_db.get_db(),
+                                    current_user=USER)
+        records = json.loads(_body(resp))[coll]
+        assert await imp(records) == 0                                    # round-trip tanpa ubahan = 0 perubahan
+        for r in records:
+            r["catatan"] = "diperbaiki"
+        assert await imp(records) == 2
+        for d in await db[coll].find({}, {"_id": 0}).to_list(None):
+            old = before[d["id"]]
+            assert d["catatan"] == "diperbaiki" and all(d[k] == v for k, v in old.items() if k != "catatan"), d
+            for f in spec.scalars:
+                if f not in spec.zero_default and d["id"].endswith("kosong"):
+                    assert d[f] is None and sen_field(f) in d and d[sen_field(f)] is None, f
+        assert not (await mirror_report())[coll]
+
+        # nominal yang tadinya terisi dikosongkan lewat impor: sen lama tidak tertinggal (hidrasi tidak memunculkannya)
+        opt = [f for f in spec.scalars if f not in spec.zero_default]
+        if opt:
+            assert await imp([{"id": f"{coll}-isi", opt[0]: None}]) == 1
+            got = await core_db.get_db()[coll].find_one({"id": f"{coll}-isi"})
+            assert got[opt[0]] is None and got[sen_field(opt[0])] is None
+            assert not (await mirror_report())[coll]
+
+    run(go())
+
+
+def test_import_merge_pending_budget_increase_request_from_real_producer(db):
+    """Permintaan kenaikan budget `pending` dari produsen asli (nominal disetujui & PR terkait masih null): perbaiki
+    alasannya lewat ekspor → impor merge."""
+    from routers import data_management as dm
+    from services._outlet_budget import increase
+
+    async def go():
+        await db.outlet_budgets.insert_one({"id": "b1", "outlet_id": "o1", "deleted_at": None, "budget_mode": "per_bucket"})
+        req = await increase.create_increase_request({"budget_id": "b1", "outlet_id": "o1", "bucket": "kdo",
+                                                      "requested_amount": 1_000.5, "reason": "salah ketik"}, user={"id": "u1"})
+        resp = await dm.export_data(dm.ExportRequest(collections=["budget_increase_requests"], format="json"),
+                                    db=core_db.get_db(), current_user=USER)
+        rec = json.loads(_body(resp))["budget_increase_requests"][0]
+        res = await dm.import_data(file=_upload([{**rec, "reason": "acara besar"}]), collection="budget_increase_requests",
+                                   mode="merge", db=core_db.get_db(), current_user=USER)
+        assert res["data"]["imported"] == 1
+        got = await db.budget_increase_requests.find_one({"id": req["id"]})
+        assert (got["reason"], got["requested_amount_sen"], got["approved_amount"]) == ("acara besar", 100_050, None)
+
+    run(go())

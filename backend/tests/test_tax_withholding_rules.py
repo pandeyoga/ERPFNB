@@ -251,8 +251,10 @@ def test_ebupot_kop_konstruksi_menurut_tanggal_pemotongan(db):  # noqa: F811
             {"id": "v-lama", "name": "CV Kode Lama", "npwp": "02.111.222.3-444.000", "deleted_at": None}])
         paid = await _paid_withholding(db, coa, bank, vendor_id="v-kontraktor", wh_type="pph42",
                                        wh_subtype="konstruksi_sbu_kecil", rate=1.75)
+        # dokumen lama: diajukan sebelum PP 9/2022, baru dibayar sesudahnya (Payment BARU berkode lama kini ditolak,
+        # lihat test_kode_lama_ditolak_untuk_payment_baru…) — tetap bisa dibayar, barisnya ditahan e-Bupot
         await _paid_withholding(db, coa, bank, vendor_id="v-lama", wh_type="pph42", wh_subtype="konstruksi_kecil",
-                                rate=2)
+                                rate=2, requested="2022-02-10")
         return paid, await eb.preview_ebupot("2026-12", "pph42")
 
     paid, prev = run(go())
@@ -265,3 +267,158 @@ def test_ebupot_kop_konstruksi_menurut_tanggal_pemotongan(db):  # noqa: F811
     assert lama["kode_objek"] == "" and any("tidak berlaku pada tanggal pemotongan 2026-12-10" in i
                                             for i in lama["validation_issues"])
     assert prev["row_count"] == 1 and prev["skipped_count"] == 1
+
+
+# ── Payment & template: jenis objek dan tarif harus sah pada tanggal pembayaran ─────────────────────────────────
+PADANAN = {"konstruksi_kecil": "konstruksi_sbu_kecil", "konstruksi_menengah": "konstruksi_sbu_lain",
+           "konstruksi_besar": "konstruksi_tanpa_sertifikat", "konstruksi_perencanaan": "konsultansi_konstruksi_sbu",
+           "konstruksi_perencanaan_besar": "konsultansi_konstruksi_tanpa_sertifikat"}
+
+
+def _pay(coa, bank, **kw):
+    return {"payee_type": "vendor", "payee_text": "CV Bangun", "amount": 10_000_000, "description": "Renovasi",
+            "gl_debit_id": coa["5304"], "bank_account_id": bank["id"], "request_date": "2026-12-10", **kw}
+
+
+def test_padanan_kode_lama_segolongan_dan_berlaku():
+    """Padanan di pesan galat = golongan penyedia yang sama (kecil/lain/tanpa sertifikat; konsultansi ber-/tanpa SBU),
+    berlaku tepat sesudah kode lama berakhir; sebaliknya kode PP 9/2022 untuk pembayaran lama menunjuk kode lamanya."""
+    from services import tax_rules_id as rules
+    assert {a: b for (_t, a), b in rules.WH_PADANAN.items()} == PADANAN and set(PADANAN) == set(PP51)
+    for lama, baru in PADANAN.items():
+        assert rules.withholding_date_issue("pph42", lama, "2022-02-20") is None
+        assert f"'{baru}'" in rules.withholding_date_issue("pph42", lama, "2022-02-21")
+        assert f"'{lama}'" in rules.withholding_date_issue("pph42", baru, "2022-02-20")
+    assert "pilih jenis yang berlaku" in rules.withholding_date_issue("pph42", "sewa_bangunan", "2017-12-31")
+    assert rules.withholding_date_issue("pph23", "bunga", "2026-12-10") is None        # kode lama yang masih berlaku
+    assert rules.withholding_date_issue("pph23", "tidak-ada", "2026-12-10") is None
+
+
+def test_payment_pph_tarif_nol_atau_jenis_tidak_sah_ditolak(db, monkeypatch):  # noqa: F811
+    """Dulu `wh_type` + tarif 0 (daftar jenis gagal dimuat di form) → Payment "ber-PPh 23" yang dibayar penuh, tanpa
+    potongan & tanpa peringatan. Tarif 0 hanya sah bila tarif jenis objeknya memang 0."""
+    from core.exceptions import ValidationError
+    from services import payment_service as ps, tax_rules_id as rules
+
+    async def bad(field, **kw):
+        with pytest.raises(ValidationError) as e:
+            await ps.create_payment(_pay(*ctx, **kw), user={"id": "u-fm"})
+        assert e.value.field == field, (kw, e.value.message)
+        return e.value.message
+
+    async def go():
+        nonlocal ctx
+        ctx = await _setup(db)
+        await bad("wh_rate", wh_type="pph23", wh_subtype="", wh_rate=0, wh_amount=0, wh_coa_id="")
+        assert "2%" in await bad("wh_rate", wh_type="pph23", wh_subtype="jasa", wh_rate=0)
+        await bad("wh_rate", wh_type="pph23", wh_subtype="jasa", wh_rate=0, wh_amount=200_000)   # nominal tanpa tarif
+        assert "jasa_ngawur" in await bad("wh_subtype", wh_type="pph23", wh_subtype="jasa_ngawur", wh_rate=2)
+        await bad("wh_subtype", wh_type="pph23", wh_subtype="sewa_bangunan", wh_rate=10)         # kode milik pph42
+        assert await db.payment_requests.count_documents({}) == 0
+
+        ok = await ps.create_payment(_pay(*ctx, wh_type="pph23", wh_subtype="jasa", wh_rate=2), user={"id": "u-fm"})
+        assert ok["wh_amount"] == 200_000
+        polos = await ps.create_payment(_pay(*ctx, wh_type="", wh_subtype="", wh_rate=0), user={"id": "u-fm"})
+        assert (polos["wh_type"], polos["wh_amount"]) == (None, 0)
+        bebas = {**rules.withholding_object("pph23", "jasa"), "code": "bebas", "tarif_pct": Decimal("0")}
+        monkeypatch.setitem(rules._WH_BY_KEY, ("pph23", "bebas"), bebas)
+        nol = await ps.create_payment(_pay(*ctx, wh_type="pph23", wh_subtype="bebas", wh_rate=0), user={"id": "u-fm"})
+        assert (nol["wh_type"], nol["wh_rate"], nol["wh_amount"]) == ("pph23", 0.0, 0.0)
+
+    ctx = None
+    run(go())
+
+
+def test_api_payment_pph_wajib_berjenis_objek(monkeypatch):
+    """POST /api/finance/payments: `wh_type` tanpa `wh_subtype` → 422 pada field `wh_subtype` (tidak ada yang tersimpan)."""
+    mdb = fresh_db(monkeypatch, "tax_wh_subtype_req")
+    hdr = run(make_user(mdb, ["*"]))
+
+    async def go():
+        async with client() as c:
+            return [await c.post("/api/finance/payments", headers={**hdr, "Idempotency-Key": f"wh-{n}"},
+                                 json=_pay({"5304": "c-1"}, {"id": "b-1"}, wh_type="pph23", wh_rate=2, **extra))
+                    for n, extra in enumerate(({}, {"wh_subtype": ""}, {"wh_subtype": None}))]
+    for r in run(go()):
+        assert r.status_code == 422 and "wh_subtype" in r.text, r.text[:300]
+
+
+def test_kode_lama_ditolak_untuk_payment_baru_dan_draft_yang_diubah(db):  # noqa: F811
+    from core.exceptions import ValidationError
+    from services import payment_service as ps
+    u = {"id": "u-fm"}
+
+    async def go():
+        coa, bank = await _setup(db)
+        for lama, baru in PADANAN.items():
+            with pytest.raises(ValidationError) as e:
+                await ps.create_payment(_pay(coa, bank, wh_type="pph42", wh_subtype=lama, wh_rate=2), user=u)
+            assert e.value.field == "wh_subtype" and f"'{baru}'" in e.value.message, e.value.message
+        assert await db.payment_requests.count_documents({}) == 0
+
+        # pembayaran sebelum 21 Feb 2022: kode lama sah — lalu tanggalnya digeser ke 2026 → ditolak, draft tidak berubah
+        old = await ps.create_payment(_pay(coa, bank, wh_type="pph42", wh_subtype="konstruksi_kecil", wh_rate=2,
+                                           request_date="2022-02-20"), user=u)
+        with pytest.raises(ValidationError) as e:
+            await ps.update_payment(old["id"], {"request_date": "2026-12-10"}, user=u)
+        assert "'konstruksi_sbu_kecil'" in e.value.message and "buat ulang" in e.value.message
+        assert (await ps.update_payment(old["id"], {"notes": "arsip"}, user=u))["notes"] == "arsip"
+        got = await ps.get_payment(old["id"])
+        assert (got["request_date"], got["wh_subtype"], got["wh_amount"]) == ("2022-02-20", "konstruksi_kecil", 200_000)
+        with pytest.raises(ValidationError):              # kode PP 9/2022 untuk pembayaran sebelum berlaku
+            await ps.create_payment(_pay(coa, bank, wh_type="pph42", wh_subtype="konstruksi_sbu_kecil", wh_rate=1.75,
+                                         request_date="2022-02-20"), user=u)
+
+    run(go())
+
+
+def test_template_berkode_lama_terbaca_diperingatkan_dan_apply_ditolak_utuh(db):  # noqa: F811
+    """Template lama (item 2 berkode PP 51/2008, item 3 tarif 0 %): terbaca + `wh_warnings`; apply → galat menyebut
+    nomor item & kode padanan, tanpa satu PAY pun; item lain bisa diubah; setelah item diperbaiki apply berhasil."""
+    from core.exceptions import ValidationError
+    from services._finance import payment_run_templates as prt
+    u = {"id": "u-fm"}
+
+    async def go():
+        coa, bank = await _setup(db)
+
+        def item(iid, desc, **kw):
+            return {"id": iid, "payee_type": "other", "payee_name": "CV Bangun", "amount": 1_000_000,
+                    "description": desc, "gl_debit_id": coa["5304"], **kw}
+        kecil = {"wh_type": "pph42", "wh_subtype": "konstruksi_sbu_kecil", "wh_rate": 1.75}
+        t = await prt.create_template({"name": "Renovasi", "bank_account_id": bank["id"], "schedule_day": 5, "items": [
+            item("i1", "Sewa alat", wh_type="pph23", wh_subtype="sewa", wh_rate=2), item("i2", "Tukang", **kecil),
+            item("i3", "Listrik")]}, user=u)
+        assert t["wh_warnings"] == []
+        # bentuk data lama: dulu tersimpan tanpa pemeriksaan
+        await db.payment_run_templates.update_one({"id": t["id"]}, {"$set": {
+            "items.1.wh_subtype": "konstruksi_kecil", "items.1.wh_rate": 2, "items.2.wh_type": "pph23"}})
+
+        got = await prt.get_template(t["id"])
+        assert [(w["item_id"], w["item_no"]) for w in got["wh_warnings"]] == [("i2", 2), ("i3", 3)]
+        assert "'konstruksi_sbu_kecil'" in got["wh_warnings"][0]["message"]
+        listed, _meta = await prt.list_templates()
+        assert len(listed[0]["wh_warnings"]) == 2
+        with pytest.raises(ValidationError) as e:
+            await prt.apply_template(t["id"], {"payment_date": "2026-12-10"}, user=u)
+        assert "Item 2 (Tukang)" in e.value.message and "'konstruksi_sbu_kecil'" in e.value.message
+        assert e.value.field == "wh_subtype" and await db.payment_requests.count_documents({}) == 0
+        assert (await prt.get_template(t["id"]))["apply_count"] == 0
+
+        items = got["items"]
+        items[0]["description"] = "Sewa genset"                              # item lain tetap bisa diubah
+        got = await prt.update_template(t["id"], {"items": items}, user=u)
+        assert got["items"][0]["description"] == "Sewa genset" and len(got["wh_warnings"]) == 2
+        with pytest.raises(ValidationError) as e:                            # item berkode lama yang diubah/ditambah
+            await prt.update_template(t["id"], {"items": [*items, item("i4", "Tukang 2", wh_type="pph42", wh_rate=2,
+                                                                       wh_subtype="konstruksi_kecil")]}, user=u)
+        assert e.value.message.startswith("Item 4:")
+        items[1].update(kecil)
+        items[2].update(wh_type=None, wh_rate=0)
+        got = await prt.update_template(t["id"], {"items": items}, user=u)
+        assert got["wh_warnings"] == []
+        out = await prt.apply_template(t["id"], {"payment_date": "2026-12-10"}, user=u)
+        pays = {p["description"]: p async for p in db.payment_requests.find({"id": {"$in": out["pr_ids"]}})}
+        assert {k: v["wh_amount"] for k, v in pays.items()} == {"Sewa genset": 20_000, "Tukang": 17_500, "Listrik": 0}
+
+    run(go())
