@@ -48,6 +48,7 @@ const ENTITY_ICONS = {
   cash_voucher:      FileText,
   fund_transfer:     ArrowLeftRight,
   credit_note:       Undo2,
+  petty_cash:        Wallet,
   payment_request:   CreditCard,
   stock_transfer:    ArrowLeftRight,
   budget:            PiggyBank,
@@ -333,6 +334,7 @@ function SwipeRow({ item, index, guardLog, busy, onApprove, onReject }) {
             </span>
             <span aria-hidden="true">·</span>
             <span>{fmtRelative(item.submitted_at || item.created_at)}</span>
+            {item.outlet_name && (<><span aria-hidden="true">·</span><span className="truncate">{item.outlet_name}</span></>)}
             {item.amount > 0 && (
               <>
                 <span aria-hidden="true">·</span>

@@ -109,6 +109,7 @@ _QUICK_ACTION_PERMS = {
     "cash_voucher": ("finance.voucher.approve", "finance.voucher.approve_high"),
     "fund_transfer": ("finance.voucher.approve", "finance.voucher.approve_high"),
     "credit_note": ("finance.voucher.approve", "finance.voucher.approve_high"),
+    "petty_cash": ("finance.payment.approve", "outlet.daily_sales.validate"),       # keduanya (holds_required)
 }
 
 
@@ -135,8 +136,8 @@ async def quick_action(body: QuickActionIn,
         raise ValidationError(f"Quick action belum support {et}", field="entity_type")
     from core.exceptions import ForbiddenError
     perms = await get_user_permissions(user)
-    if "*" not in perms and not any(p in perms for p in required):
-        raise ForbiddenError(f"Requires any of: {', '.join(required)}", code="INSUFFICIENT_PERMISSION")
+    if not approval_service.holds_required(et, perms, required):
+        raise ForbiddenError(f"Butuh izin: {', '.join(required)}", code="INSUFFICIENT_PERMISSION")
     # S-09: lingkup toko dokumen (sama dengan antrean) — dokumen toko lain = 404
     await load_scoped(ENTITY_QUERY_PROFILES[et]["collection"], eid, user,
                       fields=approval_service.scope_fields(et), label=f"{et}")
@@ -199,6 +200,10 @@ async def quick_action(body: QuickActionIn,
         from services import credit_note_service as cns
         res = await (cns.approve_note(eid, user=user, note=note) if action == "approve"
                      else cns.reject_note(eid, user=user, reason=body.reason))
+    elif et == "petty_cash":
+        from services import outlet_service
+        res = await (outlet_service.approve_petty_cash(eid, user=user) if action == "approve"
+                     else outlet_service.reject_petty_cash(eid, reason=reason, user=user))
     elif et in ("stock_transfer", "ar_invoice"):
         if action == "approve":
             res = await approval_service.approve(et, eid, user=user, note=note)

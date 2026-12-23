@@ -621,10 +621,12 @@ Langkah sama dengan §4h (backup BSON dulu). Tidak ada perubahan `.env`.
    Bila Anda menghapus peran ini, ia tidak dibuat ulang.
 3. **LB Fund** — FINANCE_MANAGER kini bisa membaca (`hr.lb_fund.read`). FINANCE_STAFF tidak, karena izin `hr.*` apa pun ikut
    membuka portal SDM.
-4. **Tutup harian ditahan kas kecil yang menunggu persetujuan** (isi ulang/penyesuaian tanggal itu). Penyetuju menekan
-   *Setujui* atau *Tolak* (alasan wajib; tanpa jurnal) di Outlet › Kas Kecil. Sebelum update, putuskan transaksi lama yang
-   masih menunggu agar toko tidak tertahan. Setujui/tolak kas kecil & urgent purchase kini hanya untuk toko dalam lingkup
-   pengguna.
+4. **Tutup harian ditahan kas kecil yang menunggu persetujuan** (isi ulang/penyesuaian tanggal itu). Transaksi itu kini
+   muncul di *Pusat Persetujuan* penyetujunya, dengan tombol *Setujui* dan *Tolak* (alasan wajib; tanpa jurnal); tombol yang
+   sama ada di Outlet › Petty Cash. Penyetuju bawaan hanya **Finance Manager** dan Super Admin (butuh izin
+   `finance.payment.approve` **dan** `outlet.daily_sales.validate`); pembuatnya tidak bisa menyetujui sendiri kecuali memegang
+   `finance.sod.override`. Pastikan ada orang yang memegang peran itu, dan putuskan transaksi lama yang masih menunggu.
+   Setujui/tolak kas kecil & urgent purchase kini hanya untuk toko dalam lingkup pengguna.
 5. **Drilldown brand** — kartu Revenue kini revenue neto buku besar (tanpa pajak & service), sama dengan GP % dan Net di
    sebelahnya; penjualan kotor ada di keterangan kartu. Angkanya wajar lebih kecil dari sebelumnya.
 6. **Anggaran AI** dihitung per bulan & hari WIB (dulu UTC). Pemakaian lama tidak dihitung ulang.

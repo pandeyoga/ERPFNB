@@ -647,8 +647,8 @@ async def approve_petty_cash(id_: str, *, user: dict) -> dict:
         raise ConflictError(f"Transaksi sudah/sedang disetujui (status {doc.get('status')})")
     if doc.get("status") != "pending_approval":
         raise ValidationError(f"Status saat ini: {doc.get('status')}")
-    if doc.get("created_by") == user["id"]:
-        raise ValidationError("Pembuat transaksi tidak boleh meng-approve sendiri (SoD)")
+    from services._approval.permissions import enforce_sod
+    await enforce_sod("petty_cash", doc, user)          # P2-5: pengecualian hanya izin eksplisit finance.sod.override
     cash_out = doc["type"] == "adjustment" and doc.get("direction") == "out"
     amount = read_cents(doc, "amount")
     await _ensure_pc_balance(doc["outlet_id"])

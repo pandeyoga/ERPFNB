@@ -91,6 +91,58 @@ def test_kas_kecil_disetujui_juga_membebaskan(db):
     assert item["ok"] and item["txn_count"] == 1 and item["balance"] == 500_000
 
 
+def test_kas_kecil_masuk_pusat_persetujuan_untuk_penyetujunya(db):
+    """Yang menahan tutup harian harus terlihat penyetujunya. Dulu tidak ada di antrean, dan Finance Manager (satu-satunya
+    peran bawaan yang berwenang) tidak bisa membuka daftar kas kecil sama sekali."""
+    async def go():
+        roles = {r["code"]: r["permissions"] async for r in db.roles.find({})}
+        kasir = await make_user(db, ["outlet.petty_cash.create"], outlet_ids=["o-1"])
+        fm = await make_user(db, roles["FINANCE_MANAGER"], outlet_ids=["*"])
+        fm_lain = await make_user(db, roles["FINANCE_MANAGER"], outlet_ids=["o-2"])
+        owner = await make_user(db, roles["OWNER"], outlet_ids=["*"])           # hanya salah satu dari dua izin
+        async with client() as c:
+            t1, t2 = await _isi_ulang(c, kasir), await _isi_ulang(c, kasir, amount=75_000)
+
+            async def antrean(h):
+                r = await c.get("/api/approvals/queue", headers=h, params={"entity_type": "petty_cash"})
+                assert r.status_code == 200, r.text
+                return r.json()["data"]
+
+            async def putuskan(h, t, action, **x):
+                return await c.post("/api/approvals/quick-action", headers=h,
+                                    json={"entity_type": "petty_cash", "entity_id": t["id"], "action": action, **x})
+            q = await antrean(fm)
+            lain, own = await antrean(fm_lain), await antrean(owner)
+            daftar = (await c.get("/api/outlet/petty-cash", headers=fm)).status_code
+            tolak = [(await putuskan(h, t1, "approve")).status_code for h in (owner, fm_lain)]
+            ok = [(await putuskan(fm, t1, "approve")).status_code,
+                  (await putuskan(fm, t2, "reject", reason="Ganda")).status_code]
+            sisa = await antrean(fm)
+        st = {d["id"]: d["status"] async for d in db.petty_cash_transactions.find({})}
+        return q, lain, own, daftar, tolak, ok, sisa, st[t1["id"]], st[t2["id"]]
+    q, lain, own, daftar, tolak, ok, sisa, s1, s2 = run(go())
+    assert sorted(x["amount"] for x in q) == [75_000, 500_000]
+    assert {(x["outlet_name"], x["label"], x["link"]) for x in q} == {("Toko o-1", "Kas Kecil", "/outlet/petty-cash")}
+    assert lain == [] and own == [] and daftar == 200
+    assert tolak == [403, 404] and ok == [200, 200] and sisa == [] and (s1, s2) == ("posted", "rejected")
+
+
+def test_pembuat_kas_kecil_tidak_menyetujui_sendiri_kecuali_override_eksplisit(db):
+    async def go():
+        semua = [*KEPUTUSAN, "outlet.petty_cash.create"]
+        a = await make_user(db, semua, outlet_ids=["*"])
+        b = await make_user(db, [*semua, "finance.sod.override"], outlet_ids=["*"])
+        async with client() as c:
+            out = []
+            for h in (a, b):
+                t = await _isi_ulang(c, h)
+                q = (await c.get("/api/approvals/queue", headers=h, params={"entity_type": "petty_cash"})).json()["data"]
+                r = await c.post(f"/api/outlet/petty-cash/{t['id']}/approve", headers=h)
+                out.append((t["id"] in {x["entity_id"] for x in q}, r.status_code))
+        return out, await db.audit_log.count_documents({"action": "sod_override", "entity_type": "petty_cash"})
+    assert run(go()) == ([(False, 403), (True, 200)], 1)
+
+
 def test_setujui_tolak_bersamaan_hanya_satu_keputusan(db, monkeypatch):
     from tests.race import race, yield_db_ops
 

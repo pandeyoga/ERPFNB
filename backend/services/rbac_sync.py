@@ -79,6 +79,8 @@ GRANTS.setdefault("OWNER", []).extend(["admin.cms.read", "admin.cms.write"])
 # IA-11 (keputusan pemilik 2026-12-23): LB Fund kini di menu Keuangan. Hanya Finance Manager: izin `hr.*` ikut membuka
 # portal SDM & ringkasannya, yang sudah boleh dilihatnya (`finance.report.profit_loss`) tetapi belum untuk Finance Staff.
 GRANTS.setdefault("FINANCE_MANAGER", []).append("hr.lb_fund.read")
+# Penyetuju kas kecil toko (setujui/tolak menahan tutup harian) harus bisa membuka daftar yang diputuskannya.
+GRANTS.setdefault("FINANCE_MANAGER", []).append("outlet.petty_cash.read")
 
 # Peran pemilik — dipakai seed produksi & demo. Dulu hanya dibuat seed demo, sehingga di produksi semua izin khusus OWNER
 # di atas (pengecualian SoD, hapus data subjek, admin AI, …) tidak pernah berlaku untuk siapa pun.

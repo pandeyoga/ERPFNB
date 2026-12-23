@@ -58,6 +58,7 @@ from services._approval import (  # noqa: F401
     build_queue,
     counts_of,
     default_required_perms,
+    holds_required,
     legacy_amount,
     pending_count,
     pending_counts,
