@@ -647,6 +647,18 @@ Langkah sama dengan §4h (backup BSON dulu). Tidak ada `.env` baru yang wajib.
    mengurangi izin peran milik akun setara. Super Admin tidak terpengaruh.
 4. **Urgent Purchase** — yang menunggu muncul di *Pusat Persetujuan* GM, Finance Manager & Owner, dan kini bisa **ditolak**
    (alasan wajib, tanpa jurnal). Dulu praktis hanya Super Admin yang bisa memutuskan: putuskan yang lama masih menunggu.
+5. **WhatsApp** — aksi di atas Rp10 jt **atau yang nominalnya tidak bisa dipastikan** kini hanya disetujui lewat aplikasi
+   (dulu yang tidak dikenali dianggap Rp 0 dan lolos). Nomor usulan tetap dalam satu percakapan; usulan yang menunggu saat
+   update ditampilkan ulang sebelum bisa disetujui. PIN atau SETUJUI yang sampai lebih dari 15 menit terlambat tidak dijalankan.
+   **Minta pengguna mengganti PIN WhatsApp**: PIN lama pernah tersimpan polos di log pesan (disamarkan otomatis saat boot
+   pertama, tetapi backup lama masih memuatnya).
+6. **Pengaturan AI** — tab yang sudah terbuka sebelum update harus dimuat ulang sebelum menyimpan (jawaban 409); tombol
+   mematikan AI selalu berhasil. Batas per pengguna & per peran kini berlaku untuk semua fitur AI, termasuk suara.
+7. **PPh** — Payment dan template payment run menolak potongan PPh tanpa jenis, bertarif 0% tanpa dasar, atau memakai kode
+   yang sudah tidak berlaku (pesannya menyebut penggantinya). Draft lama dengan kode itu tidak bisa diedit: batalkan lalu buat
+   ulang. **Perbaiki template yang bertanda peringatan** di Keuangan › Hutang (AP) › Payment Run Templates sebelum dijalankan lagi.
+8. **Piutang (AR)** — aging, rekonsiliasi, KPI daftar, dan Asisten AI tidak lagi menghitung invoice draft, sehingga angkanya
+   sama dengan Beranda Finance dan buku besar. Total aging wajar turun sebesar nilai draft.
 
 ## 5. Backup
 
