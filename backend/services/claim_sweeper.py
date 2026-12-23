@@ -32,6 +32,7 @@ from core.db import get_db
 from core.exceptions import ConflictError
 from core.money import read_cents
 from core.clock import now_utc as _now
+from services._reservation import deposit as dp
 
 logger = logging.getLogger("aurora.claim_sweeper")
 
@@ -57,7 +58,7 @@ class Spec:
     link: str = "/admin/operations"
     audience: str = "finance"
     field: str = "status"                       # field status yang diklaim (DP reservasi: `deposit_status`)
-    claim_fields: tuple = CLAIM_FIELDS          # (waktu klaim, status asal)
+    claim_fields: tuple = CLAIM_FIELDS          # (waktu klaim, status asal, … penanda lain yang dihapus)
 
 
 def stale_minutes() -> int:
@@ -170,19 +171,37 @@ async def _resolve_payment_run(doc: dict) -> Decision:
                     target="confirmed", after=release_pays)
 
 
-async def _resolve_deposit_refund(doc: dict) -> Decision:
-    """refund_deposit (reservasi): klaim deposit_status paid/refund_pending → refunding; JE `reservation_deposit_refund`
-    = efek satu-satunya (DP lama tanpa jurnal penerimaan: tanpa efek) → refunded."""
+async def _resolve_deposit(doc: dict) -> Decision:
+    """DP reservasi (services/_reservation/deposit.py), klaim di `deposit_status`. Jurnal per aksi = efek satu-satunya
+    (DP lama tanpa jurnal penerimaan: tanpa efek): cocok → selesaikan, tidak ada → lepas ke status asal, selain itu → alarm."""
     from services._finance.journals import live_journals_for_source
-    from services._reservation.deposit import refund_done_fields, refund_release_status
-    jes = await live_journals_for_source("reservation_deposit_refund", doc["id"], with_credits=True)
+    via, origin = doc["deposit_status"], doc.get("deposit_claim_from")
+    source, name, done_fields, done = {
+        "receiving": ("reservation_deposit", "penerimaan", dp.receive_done_fields, dp.held_status(doc)),
+        "refunding": ("reservation_deposit_refund", "pengembalian", dp.refund_done_fields, "refunded"),
+        "forfeiting": ("reservation_deposit_forfeit", "hangus", dp.forfeit_done_fields, "forfeited"),
+    }[via]
+    jes = await live_journals_for_source(source, doc["id"], with_credits=True)
     if not jes:
-        return Decision("release", "jurnal pengembalian DP belum ada", target=refund_release_status(doc))
-    fields = refund_done_fields(doc, jes[0]) if len(jes) == 1 else None
+        if via == "receiving" and not origin:       # klaim lama: none atau pending tidak bisa dibedakan
+            return Decision("alert", "jurnal penerimaan DP belum ada dan status asal klaim tidak tercatat")
+        return Decision("release", f"jurnal {name} DP belum ada",
+                        target=origin if via == "receiving" else dp.held_status(doc, origin))
+    fields = done_fields(doc, jes[0]) if len(jes) == 1 else None
     if fields is None:
-        return Decision("alert", f"{len(jes)} jurnal pengembalian DP — nominalnya tidak bisa dicocokkan dengan DP tersimpan")
-    return Decision("finish", f"jurnal {jes[0].get('doc_no') or jes[0]['id']} sudah ada", target="refunded",
+        return Decision("alert", f"{len(jes)} jurnal {name} DP sudah ada tetapi tidak bisa dicocokkan dengan data "
+                                 "reservasi — periksa lalu selesaikan manual")
+    return Decision("finish", f"jurnal {jes[0].get('doc_no') or jes[0]['id']} sudah ada", target=done,
                     set_fields={**fields, "claim_swept_at": _now().isoformat()})
+
+
+async def _resolve_deposit_apply(doc: dict) -> Decision:
+    """apply_deposit: sengaja TANPA jurnal — porsi DP dilepas Daily Sales hari itu, digabung per metode bayar tanpa rujukan
+    reservasi. Tidak ada bukti yang membedakan "sudah" dari "belum" dipakai; melepas ke `paid` membuka lagi pengembalian
+    DP yang mungkin sudah dipakai di tagihan (kewajiban dilepas dua kali, uang keluar) → hanya alarm."""
+    day = (doc.get("deposit_claim_fields") or {}).get("dp_applied_sales_date")
+    return Decision("alert", "pemakaian DP tidak punya jurnal sendiri — cocokkan dengan metode bayar DP di Daily Sales"
+                             + (f" {day}" if day else ""))
 
 
 async def _resolve_payroll(doc: dict) -> Decision:
@@ -242,6 +261,10 @@ def _no_reimbursement(doc: dict) -> bool:
     return (doc.get("source") or {}).get("type") != "reimbursement"
 
 
+# DP reservasi: klaim di `deposit_status` (bukan `status`) dengan penanda sendiri
+_DEPOSIT = {"link": "/finance/ar?tab=deposits", "field": "deposit_status", "claim_fields": dp.CLAIM_FIELDS}
+
+
 SPECS: tuple[Spec, ...] = (
     # urutan penting: run dulu (melepas PAY-nya) sebelum PAY tunggal
     Spec("payment_runs", "posting", "Payment run", _resolve_payment_run, link="/finance/ap"),
@@ -259,10 +282,10 @@ SPECS: tuple[Spec, ...] = (
     # P3 / L-42 (A1-15): pengajuan JE manual — jurnal (source manual, source_id = id pengajuan) = efek satu-satunya
     Spec("manual_journal_requests", "posting", "Pengajuan jurnal manual", _journal_or_release("manual"),
          link="/finance/journals"),
-    # P4: pengembalian DP reservasi — klaim di `deposit_status` (bukan `status`), jurnal = efek satu-satunya
-    Spec("reservations", "refunding", "Pengembalian DP reservasi", _resolve_deposit_refund,
-         link="/finance/ar?tab=deposits", field="deposit_status",
-         claim_fields=("deposit_claimed_at", "deposit_claim_from")),
+    Spec("reservations", "receiving", "Penerimaan DP reservasi", _resolve_deposit, **_DEPOSIT),
+    Spec("reservations", "refunding", "Pengembalian DP reservasi", _resolve_deposit, **_DEPOSIT),
+    Spec("reservations", "forfeiting", "DP reservasi hangus", _resolve_deposit, **_DEPOSIT),
+    Spec("reservations", "applying", "Pemakaian DP reservasi", _resolve_deposit_apply, **_DEPOSIT),
     # hanya alarm: efek tidak bisa dibuktikan aman dari luar modulnya
     Spec("credit_notes", "voiding", "Credit/debit note (void)", link="/finance/ap"),
     Spec("cash_vouchers", "voiding", "Cash voucher (void)", link="/finance/cash-bank"),

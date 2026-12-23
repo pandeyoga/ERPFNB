@@ -276,12 +276,20 @@ async def _golden(db) -> dict:
 
 
 def test_ar_readers_share_one_subledger_rule(db, frozen):
-    """Piutang di Finance Home = AR Aging (ringkas & per customer) = rekonsiliasi = buku pembantu = Σ yang bisa ditagih.
+    """Piutang di Finance Home = AR Aging (ringkas & per customer) = rekonsiliasi = buku pembantu = metrik Asisten AI.
     Dulu draft ikut di aging/rekonsiliasi (belum dijurnal) → dua angka "piutang" berbeda. Draft/write-off yang lewat
     jatuh tempo juga tidak lagi tampil `overdue` (draft kehilangan tombol Edit/Kirim)."""
     from services._ar import aging, invoice as inv
     from services._ar.customer import create_customer
     from services._finance.home import finance_home
+    from services.ai.agent import datasets
+
+    async def ai_outstanding() -> float:
+        """Metrik resmi Asisten AI `ar_outstanding` dijalankan persis seperti definisinya di kamus metrik."""
+        m = next(m for m in datasets.describe({"finance.ar.read"})["kamus_metrik"] if m["id"] == "ar_outstanding")
+        res = await datasets.run({"id": A["id"], "permissions": ["finance.ar.read"], "outlet_ids": ["*"]}, {
+            "dataset": m["dataset"], "filters": m.get("filters"), "metrics": [{"fn": "sum", "field": "outstanding", "as": "x"}]})
+        return res["rows"][0]["x"]
 
     async def go():
         await _build(db)
@@ -297,7 +305,8 @@ def test_ar_readers_share_one_subledger_rule(db, frozen):
         a, rep = await aging.ar_aging(), await aging.aging_report()
         home = await finance_home()
         cust = await aging.aging_report(customer_id=cust_id)
-        assert sub > 0 and [a["total_outstanding"], rep["total_outstanding"], home["ar_outstanding"]] == [sub] * 3
+        assert sub > 0 and [a["total_outstanding"], rep["total_outstanding"], home["ar_outstanding"],
+                            await ai_outstanding()] == [sub] * 4
         assert cust["total_outstanding"] == 0 and not cust["by_customer"]
         ids = {i["id"] for rows in a["items"].values() for i in rows}
         assert not ids & {draft["id"], batal["id"]}
@@ -312,6 +321,10 @@ def test_ar_readers_share_one_subledger_rule(db, frozen):
         sent = await inv.mark_sent(draft["id"], user_id=B["id"])       # terbit → kini piutang & lewat jatuh tempo
         assert (await inv.get_invoice(sent["id"]))["status"] == "overdue"
         assert (await aging.ar_aging())["total_outstanding"] == (await aging.ar_subledger_balance())["balance"] == sub + 7_000_000
+        assert await ai_outstanding() == sub + 7_000_000
+        # yang dibaca model: aturan statusnya ada di rumus metrik & catatan dataset (ikut di tiap hasil query)
+        cat = datasets.describe({"finance.ar.read"}, "ar_invoices")
+        assert all(s in cat["catatan"] and s in cat["metrik_resmi"][0]["rumus"] for s in ("draft", "cancelled"))
         assert (await aging.aging_report(customer_id=cust_id))["total_outstanding"] == 7_000_000
     run(go())
 
