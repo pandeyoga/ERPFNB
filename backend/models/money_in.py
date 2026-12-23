@@ -32,7 +32,7 @@ from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Annotated, Literal, Optional
 
-from pydantic import (AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints,
+from pydantic import (AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, field_validator,
                       model_validator)
 from pydantic_core import PydanticCustomError
 
@@ -373,10 +373,20 @@ class PaymentCreateIn(_PaymentFieldsIn):
     amount: PosMoney
     tax_detail_id: Optional[Id] = None
     wh_type: WhType = None
-    wh_subtype: Optional[Short] = None
+    wh_subtype: Optional[Short] = Field(None, validate_default=True)   # kode dari GET /api/tax/types?date=…
     wh_rate: Optional[Percent] = None
     wh_amount: Optional[Money] = None
     wh_coa_id: Optional[Id] = None
+
+    @field_validator("wh_subtype")
+    @classmethod
+    def _subtype_with_type(cls, v, info):
+        """PPh dipotong wajib berjenis objek (KOP e-Bupot & tarif bergantung padanya) — sah/berlakunya kode dan tarif
+        diperiksa service (`tax_service.withholding_issue`)."""
+        if info.data.get("wh_type") and not v:
+            raise PydanticCustomError("wh_subtype_required", "Pilih jenis objek PPh (wh_subtype), atau kosongkan "
+                                                             "Jenis PPh bila tidak dipotong")
+        return v
 
 
 class PaymentUpdateIn(_PaymentFieldsIn):

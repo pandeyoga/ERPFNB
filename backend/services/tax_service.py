@@ -184,12 +184,10 @@ async def _calc_withholding(wh_type: str, gross_amount: float, service_type: str
     if not await is_pph_enabled(wh_type):
         return {"enabled": False, "wh_type": wh_type, "wh_amount": 0, "net_amount": gross_amount}
     d = str(on_date or today_str())[:10]
+    issue = rules.withholding_date_issue(wh_type, service_type, d)
+    if issue:
+        raise ValidationError(issue, field="service_type")
     obj = rules.withholding_object(wh_type, service_type, d)
-    if obj is None and rules.withholding_object(wh_type, service_type) is not None:
-        old = rules.withholding_object(wh_type, service_type)
-        span = f"{old['berlaku_mulai']} s.d. {old['berlaku_sampai'] or 'sekarang'}"
-        raise ValidationError(f"Jenis {wh_type} {service_type!r} ({old['dasar']}) hanya berlaku untuk pembayaran "
-                              f"{span}, bukan {d} — pilih jenis yang berlaku", field="service_type")
     if obj:
         rate = float(obj["tarif_pct"] / 100)
     else:
@@ -379,6 +377,32 @@ def wh_rate_fraction(rate_pct) -> float:
     if math.isnan(r) or r < 0 or r > 100:
         raise ValidationError("Tarif PPh harus persen 0–100 (contoh: 2 untuk 2 %, 0.5 untuk 0,5 %)", field="wh_rate")
     return round(r / 100, 6)
+
+
+def withholding_issue(wh_type: Optional[str], wh_subtype: Optional[str], rate_frac: float,
+                      on_date: str) -> Optional[tuple[str, str]]:
+    """(field, pesan) bila potongan PPh sebuah pembayaran tidak sah pada tanggal pembayarannya; None = sah.
+
+    - jenis objek (`wh_subtype`) harus dikenal dan BERLAKU pada tanggal itu (pesan menyebut kode padanannya);
+    - tarif 0 % hanya sah bila tarif jenis objeknya memang 0 % — dulu `wh_type` + tarif 0 (mis. daftar jenis gagal dimuat
+      di form) tersimpan sebagai "ada PPh" tetapi vendor dibayar penuh tanpa potongan.
+    Jenis objek boleh kosong (template & klien lama; e-Bupot menahan barisnya) selama tarifnya > 0. Tarif selain tarif
+    acuan tidak ditolak (mis. tarif lebih tinggi untuk penerima tanpa NPWP)."""
+    from services import tax_rules_id as rules
+    if not wh_type:
+        return None
+    obj = rules.withholding_object(wh_type, wh_subtype)
+    if wh_subtype and wh_type in rules.WH_RULE_TYPES:
+        if obj is None:
+            return "wh_subtype", f"Jenis objek {wh_type} tidak dikenal: {wh_subtype!r} — pilih dari daftar jenis PPh"
+        issue = rules.withholding_date_issue(wh_type, wh_subtype, on_date)
+        if issue:
+            return "wh_subtype", issue
+    if rate_frac <= 0 and (obj is None or obj["tarif_pct"] > 0):
+        ref = f" ({obj['label']}: {obj['tarif_pct']}%)" if obj else ""
+        return "wh_rate", (f"Tarif PPh wajib lebih dari 0%{ref} — isi tarifnya, atau kosongkan Jenis PPh bila "
+                           "pembayaran ini tidak dipotong PPh")
+    return None
 
 
 async def resolve_wh_coa_id(wh_type: str) -> str:

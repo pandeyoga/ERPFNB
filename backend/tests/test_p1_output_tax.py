@@ -397,11 +397,12 @@ def test_retail_ppn_sales_are_digunggung_not_fake_fakturs(db):
 
 
 # ── L-14: e-Bupot Unifikasi PPh 23 & 4(2) ────────────────────────────────────────────────────────────────────────
-async def _paid_withholding(db, coa, bank, *, vendor_id, wh_type, wh_subtype, rate, date="2026-12-10"):
+async def _paid_withholding(db, coa, bank, *, vendor_id, wh_type, wh_subtype, rate, date="2026-12-10",
+                            requested=None):
     from services import approval_service, payment_service as ps
     pay = await ps.create_payment({"payee_type": "vendor", "payee_id": vendor_id, "amount": 10_000_000,
                                    "description": f"{wh_type} {wh_subtype}", "gl_debit_id": coa["5304"],
-                                   "bank_account_id": bank["id"], "request_date": date, "wh_type": wh_type,
+                                   "bank_account_id": bank["id"], "request_date": requested or date, "wh_type": wh_type,
                                    "wh_subtype": wh_subtype, "wh_rate": rate}, user=FM)
     doc = await ps.submit_payment(pay["id"], user=FM)
     if doc["status"] != "approved":
