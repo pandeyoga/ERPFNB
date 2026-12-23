@@ -267,12 +267,12 @@ def test_policy_api_roles_versions_and_validation(env, monkeypatch):
             body = {"user_monthly_budget_usd": 4, "feature_budgets_usd": {"agent": 50},
                     "role_overrides": [{"role_id": "r-kasir", "enabled": False, "write_actions_enabled": True,
                                         "budget_mode": "inherit", "user_monthly_budget_usd": None}],
-                    "quiet_hours": {"enabled": True, "start": "22:00", "end": "06:30"}}
+                    "quiet_hours": {"enabled": True, "start": "22:00", "end": "06:30"}, "expected_version": 0}
             r = await c.put("/api/ai/policy", json=body, headers=hdr)
             assert r.status_code == 200, r.text
             assert r.json()["data"]["version"] == 1 and r.json()["data"]["quiet_hours"]["end"] == "06:30"
-            assert (await c.put("/api/ai/policy", json={"budget_per_user": 4}, headers=hdr)).status_code == 422
-            r = await c.put("/api/ai/policy", json={"quiet_hours": {"start": "25:00"}}, headers=hdr)
+            assert (await c.put("/api/ai/policy", json={"budget_per_user": 4, "expected_version": 1}, headers=hdr)).status_code == 422
+            r = await c.put("/api/ai/policy", json={"quiet_hours": {"start": "25:00"}, "expected_version": 1}, headers=hdr)
             assert r.status_code == 400 and r.json()["errors"][0]["field"] == "quiet_hours.start"
             r = await c.get("/api/ai/policy/versions", headers=hdr)
             assert r.status_code == 200 and r.json()["data"][0]["version"] == 1

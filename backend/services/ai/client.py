@@ -30,7 +30,7 @@ from pymongo import ReturnDocument
 from core.clock import as_utc, now_utc
 from core.config import settings
 from core.db import get_db
-from core.exceptions import AuroraException, ValidationError
+from core.exceptions import AuroraException, ConflictError, ValidationError
 from core.runtime_config import get_setting
 from core.clock import now_iso as _now
 
@@ -47,6 +47,10 @@ PRICES: dict[str, tuple[float, float]] = {
 }
 
 POLICY_KEY = "ai_policy"
+# Pemanggil tanpa pengguna (job terjadwal, tes koneksi admin) WAJIB menyatakannya: `user_id=SYSTEM_USER`. Dulu `user_id`
+# opsional dan yang lupa mengirimnya diam-diam melewati batas per pengguna & override peran.
+# `tests/test_ai_review_fixes.py` memindai semua pemanggil.
+SYSTEM_USER = "system"
 # Jam tenang notifikasi otomasi AI (WIB, `core.clock`): bawaan MATI — admin menyalakan di Pengaturan AI; pengguna boleh
 # mengatur sendiri (Monitor & Otomasi → Jam tenang saya, `ai_user_prefs.quiet_hours`). Lihat services/ai/quiet_hours.py.
 DEFAULT_QUIET_HOURS: dict[str, Any] = {"enabled": False, "start": "21:00", "end": "07:00"}
@@ -134,17 +138,18 @@ def _usd_or_none(v: Any, field: str) -> Optional[float]:
     return round(f, 2) or None
 
 
-async def _normalize_role_overrides(rows: list) -> list[dict]:
+async def _normalize_role_overrides(rows: list, roles: dict[str, dict], known: set[str]) -> list[dict]:
     """Validasi override per peran: peran harus ada (layar Peran), tanpa duplikat; baris yang sama dengan bawaan
-    (AI aktif, aksi tulis aktif, batas ikut bawaan) dibuang."""
-    from services import user_admin_service
+    (AI aktif, aksi tulis aktif, batas ikut bawaan) dibuang. `known` = peran yang sudah punya override: bila perannya
+    kini terhapus, barisnya dibuang (yatim) — dulu ditolak, sehingga satu peran terhapus mengunci seluruh pengaturan AI."""
     if len(rows) > MAX_ROLE_OVERRIDES:
         raise ValidationError(f"Maks. {MAX_ROLE_OVERRIDES} override peran", field="role_overrides")
-    roles = {r["id"]: r for r in await user_admin_service.list_roles()}
     out, seen = [], set()
     for i, r in enumerate(rows):
         r = dict(r or {})
         rid = str(r.get("role_id") or "").strip()
+        if rid not in roles and rid in known:
+            continue
         if rid not in roles:
             raise ValidationError(f"Peran tidak dikenal: {rid or '(kosong)'}", field=f"role_overrides.{i}.role_id")
         if rid in seen:
@@ -166,11 +171,10 @@ async def _normalize_role_overrides(rows: list) -> list[dict]:
     return out
 
 
-async def update_policy(patch: dict, *, user: dict) -> dict:
-    """Simpan kebijakan → versi baru (`ai_policy_versions`, berisi salinan lengkap + field yang berubah) & jejak audit.
-    Simpan tanpa perubahan tidak membuat versi baru."""
+async def _merge_policy(cur: dict, patch: dict) -> tuple[dict, list[dict]]:
+    """Kebijakan `cur` + `patch` yang sudah dinormalkan → (kebijakan baru tanpa `version`, override peran yatim yang dibuang)."""
+    from services import user_admin_service
     from services.ai import quiet_hours
-    cur = await get_policy()
     out = {k: v for k, v in cur.items() if k != "version"}
     if "enabled" in patch:
         out["enabled"] = bool(patch["enabled"])
@@ -203,28 +207,81 @@ async def update_policy(patch: dict, *, user: dict) -> dict:
             if lim:
                 fb[k] = lim
         out["feature_budgets_usd"] = fb
-    if "role_overrides" in patch:
-        out["role_overrides"] = await _normalize_role_overrides(list(patch["role_overrides"] or []))
+    dropped: list[dict] = []
+    before = cur.get("role_overrides") or []
+    if before or patch.get("role_overrides"):
+        roles = {r["id"]: r for r in await user_admin_service.list_roles()}
+        dropped = [{"role_id": o.get("role_id"), "role_name": o.get("role_name")} for o in before
+                   if o.get("role_id") not in roles]
+        rows = patch["role_overrides"] if "role_overrides" in patch else [o for o in before if o.get("role_id") in roles]
+        out["role_overrides"] = await _normalize_role_overrides(list(rows or []), roles, {o.get("role_id") for o in before})
+    elif "role_overrides" in patch:
+        out["role_overrides"] = []
     if "quiet_hours" in patch:
         out["quiet_hours"] = quiet_hours.normalize(patch["quiet_hours"], base=cur.get("quiet_hours"),
                                                    field="quiet_hours")
-    changed = sorted(k for k in out if out[k] != cur.get(k))
-    if not changed:
-        return cur
-    db = get_db()
-    doc = await db.system_settings.find_one_and_update(
-        {"key": POLICY_KEY},
-        {"$set": {"key": POLICY_KEY, "value": out, "updated_at": _now(), "updated_by": user.get("id")},
-         "$inc": {"version": 1}},
-        upsert=True, return_document=ReturnDocument.AFTER, projection={"_id": 0, "version": 1})
-    version = int((doc or {}).get("version") or 1)
-    await db.ai_policy_versions.insert_one({
+    return out, dropped
+
+
+async def update_policy(patch: dict, *, user: dict, expected_version: Optional[int] = None) -> dict:
+    """Simpan kebijakan → versi baru (`ai_policy_versions`, berisi salinan lengkap + field yang berubah) & jejak audit.
+    Simpan tanpa perubahan tidak membuat versi baru.
+
+    - `expected_version` = versi yang dilihat pengirim; sudah berganti → 409 `AI_POLICY_STALE` (dulu simpanan tab lama
+      menimpa seluruh kebijakan, termasuk menyalakan lagi AI yang baru dimatikan). Hanya field yang berubah yang ditulis,
+      dengan syarat versi, dalam satu operasi atomik.
+    - Tombol darurat (`enabled: false`) selalu berhasil: bila versi basi atau field lain ditolak, hanya `enabled` yang
+      diterapkan dan field lain dilaporkan di `ignored_fields`.
+    - Override milik peran yang sudah dihapus dibuang saat simpan apa pun; tercatat di versi (`dropped_roles`)."""
+    kill = patch.get("enabled") is False
+    ignored: list[str] = []
+    for _ in range(5):
+        cur = await get_policy()
+        stale = expected_version is not None and expected_version != cur["version"]
+        if stale and not kill:
+            raise ConflictError(f"Pengaturan AI sudah diubah admin lain (versi {cur['version']}, Anda membuka versi "
+                                f"{expected_version}). Muat ulang pengaturan, lalu ulangi perubahan Anda.",
+                                code="AI_POLICY_STALE")
+        try:
+            if stale:
+                raise ValidationError("versi basi")
+            out, dropped = await _merge_policy(cur, patch)
+        except ValidationError:
+            if not kill or (set(patch) == {"enabled"} and not stale):
+                raise
+            ignored = sorted(set(patch) - {"enabled"})
+            out, dropped = {**{k: v for k, v in cur.items() if k != "version"}, "enabled": False}, []
+        changed = sorted(k for k in out if out[k] != cur.get(k))
+        if not changed:
+            return {**cur, "ignored_fields": ignored} if ignored else cur
+        # Tombol darurat saja → tanpa syarat versi (satu field, tidak menimpa apa pun); selain itu CAS versi.
+        saved = await _write_policy({k: out[k] for k in changed}, None if changed == ["enabled"] and kill else cur["version"],
+                                    user)
+        if saved:
+            break
+    else:
+        raise ConflictError("Pengaturan AI sedang diubah pengguna lain — coba simpan lagi", code="AI_POLICY_STALE")
+    out = {**copy.deepcopy(DEFAULT_POLICY), **(saved.get("value") or {})}
+    version = int(saved.get("version") or 1)
+    await get_db().ai_policy_versions.insert_one({
         "id": str(uuid.uuid4()), "version": version, "policy": out, "changed": changed, "created_at": now_utc(),
-        "created_by": user.get("id"), "created_by_name": user.get("full_name") or user.get("email")})
+        "created_by": user.get("id"), "created_by_name": user.get("full_name") or user.get("email"),
+        **({"dropped_roles": dropped} if dropped else {})})
     from core.audit import log as audit_log
     await audit_log(user_id=user.get("id"), entity_type="ai_policy", entity_id=POLICY_KEY, action="update",
-                    before=cur, after={**out, "version": version})
-    return {**out, "version": version}
+                    before=cur, after={**out, "version": version, **({"dropped_roles": dropped} if dropped else {})})
+    return {**out, "version": version, **({"ignored_fields": ignored} if ignored else {})}
+
+
+async def _write_policy(fields: dict, version: Optional[int], user: dict) -> Optional[dict]:
+    """Tulis field kebijakan yang berubah & naikkan versi secara atomik; None bila `version` sudah berganti."""
+    coll = get_db().system_settings
+    await coll.update_one({"key": POLICY_KEY}, {"$setOnInsert": {"key": POLICY_KEY, "version": 0}}, upsert=True)
+    return await coll.find_one_and_update(
+        {"key": POLICY_KEY, **({} if version is None else {"version": version if version else {"$in": [0, None]}})},
+        {"$set": {**{f"value.{k}": v for k, v in fields.items()}, "updated_at": _now(), "updated_by": user.get("id")},
+         "$inc": {"version": 1}},
+        return_document=ReturnDocument.AFTER)
 
 
 async def policy_versions(limit: int = 50) -> list[dict]:
@@ -495,14 +552,25 @@ async def _ai_admin_user_ids() -> list[str]:
 
 # ---------------- panggilan model ----------------
 
-async def create(*, feature: str, user_id: Optional[str] = None, api_key_override: Optional[str] = None,
+def _caller(user_id: Optional[str]) -> Optional[str]:
+    """id pengguna untuk gerbang & pencatatan; None hanya bila pemanggil menyatakan `SYSTEM_USER`."""
+    if user_id == SYSTEM_USER:
+        return None
+    if not user_id or not isinstance(user_id, str):
+        raise ValueError("user_id wajib untuk panggilan AI (pakai SYSTEM_USER bila memang tanpa pengguna)")
+    return user_id
+
+
+async def create(*, feature: str, user_id: str, api_key_override: Optional[str] = None,
                  model: Optional[str] = None, fallback: bool = True, betas: Optional[list[str]] = None, **params: Any):
     """`messages.create` dengan kebijakan, model default, fallback penolakan, dan pencatatan biaya.
 
     `params` diteruskan apa adanya (system, messages, tools, max_tokens, output_config, ...).
     Melempar `AIUnavailable` bila AI dimatikan/kunci kosong, `AIPolicyDenied` (turunannya) bila peran dinonaktifkan /
     batas anggaran per pengguna atau per fitur tercapai; error API diteruskan setelah dicatat.
+    `user_id` wajib: id pengguna, atau `SYSTEM_USER` untuk panggilan sistem (tanpa batas per pengguna).
     """
+    user_id = _caller(user_id)
     st = await status()
     if not api_key_override and not st["available"]:
         raise AIUnavailable(st["reason"])
@@ -534,7 +602,7 @@ async def create(*, feature: str, user_id: Optional[str] = None, api_key_overrid
 TextCallback = Callable[[str], Union[None, Awaitable[None]]]
 
 
-async def stream_create(*, feature: str, on_text: Optional[TextCallback] = None, user_id: Optional[str] = None,
+async def stream_create(*, feature: str, user_id: str, on_text: Optional[TextCallback] = None,
                         api_key_override: Optional[str] = None, model: Optional[str] = None, fallback: bool = True,
                         betas: Optional[list[str]] = None, **params: Any):
     """Seperti `create()`, tetapi lewat streaming Anthropic: `on_text(delta)` (fungsi biasa atau `async`) dipanggil
@@ -552,6 +620,7 @@ async def stream_create(*, feature: str, on_text: Optional[TextCallback] = None,
     stream dicatat dengan pemakaian token sebagian (bila sudah ada) agar biaya tidak hilang. Galat `on_text` dicatat
     di log dan tidak memutus jawaban.
     """
+    user_id = _caller(user_id)
     st = await status()
     if not api_key_override and not st["available"]:
         raise AIUnavailable(st["reason"])
@@ -634,7 +703,7 @@ def file_block(data: bytes, media_type: Optional[str] = None) -> dict:
     return {"type": "image", "source": {"type": "base64", "media_type": mt, "data": b64}}
 
 
-async def ask(*, system: str, user: str, feature: str, user_id: Optional[str] = None,
+async def ask(*, system: str, user: str, feature: str, user_id: str,
               files: Optional[list[bytes]] = None, max_tokens: int = 4000, effort: str = "low",
               json_schema: Optional[dict] = None, api_key_override: Optional[str] = None) -> str:
     """Satu permintaan → teks. `files`: gambar/PDF (dibaca model). `json_schema`: keluaran JSON terjamin."""
@@ -653,13 +722,13 @@ async def ask(*, system: str, user: str, feature: str, user_id: Optional[str] = 
 
 async def quick_test(prompt: str = "Balas satu kata: OK", *, api_key_override: Optional[str] = None,
                      model: Optional[str] = None) -> dict:
-    """Tombol "Test LLM" di Admin → Integrations."""
+    """Tombol "Test LLM" di Admin → Integrations. Panggilan sistem: menguji kunci, bukan memakai jatah admin yang menekan."""
     st = await status()
     if not api_key_override and not st["available"]:
         return {"ok": False, "reason": st["reason"]}
     t0 = time.perf_counter()
     try:
-        resp = await create(feature="admin_test", api_key_override=api_key_override, model=model, max_tokens=64,
+        resp = await create(feature="admin_test", user_id=SYSTEM_USER, api_key_override=api_key_override, model=model, max_tokens=64,
                             output_config={"effort": "low"}, messages=[{"role": "user", "content": prompt}])
         return {"ok": True, "provider": "anthropic", "model": resp.model, "elapsed_ms": int((time.perf_counter() - t0) * 1000),
                 "response": text_of(resp)[:300]}

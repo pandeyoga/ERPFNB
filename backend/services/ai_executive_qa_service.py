@@ -220,12 +220,14 @@ def _tool_catalog_str() -> str:
 
 
 # =================== LLM HELPERS ===================
-async def _llm_call(system: str, user_text: str, *, session_id: str = "exec-qa") -> str:
+async def _llm_call(system: str, user_text: str, *, user_id: str, session_id: str = "exec-qa") -> str:
     from services.ai import client as ai_client
     if not await ai_client.is_available():
         return ""
     try:
-        return await ai_client.ask(system=system, user=user_text, feature="exec_qa", max_tokens=2000)
+        return await ai_client.ask(system=system, user=user_text, feature="exec_qa", user_id=user_id, max_tokens=2000)
+    except ai_client.AIPolicyDenied:      # batas biaya / peran dinonaktifkan → alasan jelas, bukan "coba ulang"
+        raise
     except Exception as e:  # noqa: BLE001
         logger.warning(f"Exec-QA LLM call failed: {e}")
         return ""
@@ -376,7 +378,7 @@ RULES:
         f"PRIOR CONVERSATION:\n{history_snapshot or '(none)'}\n\n"
         f"USER QUESTION:\n{question.strip()}\n\nOutput JSON."
     )
-    router_text = await _llm_call(router_sys, prompt, session_id=f"router-{sid[:8]}")
+    router_text = await _llm_call(router_sys, prompt, user_id=user["id"], session_id=f"router-{sid[:8]}")
     parsed = _extract_json(router_text) or {}
     tool_name = parsed.get("tool")
     tool_params = parsed.get("params") or {}
@@ -413,7 +415,7 @@ RULES:
         f"TOOL RESULT (JSON):\n{json.dumps(tool_result, ensure_ascii=False, default=str)[:4000]}\n\n"
         f"FORMULATE ANSWER:"
     )
-    answer = await _llm_call(answer_sys, answer_prompt, session_id=f"answer-{sid[:8]}")
+    answer = await _llm_call(answer_sys, answer_prompt, user_id=user["id"], session_id=f"answer-{sid[:8]}")
     answer = (answer or "Maaf, saat ini saya tidak bisa merangkum hasilnya. Coba ulang.").strip()
 
     # ---------- 4) Persist history ----------

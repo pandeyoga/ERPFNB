@@ -84,7 +84,7 @@ STATUS_DELEGATES: dict[str, tuple[str, ...]] = {
         "purchase_orders", "purchase_requests", "transfers"),
     # Penyapu klaim macet (P1-13, L-33): finish/release status antara klaim berdasar bukti efek dari fungsi pemilik (SPECS).
     "services/claim_sweeper.py": (
-        "ar_invoices", "bank_recon_sessions", "budget_increase_requests", "cash_vouchers", "credit_notes",
+        "ai_actions", "ar_invoices", "bank_recon_sessions", "budget_increase_requests", "cash_vouchers", "credit_notes",
         "employee_advances", "fixed_assets", "fund_transfers", "goods_receipts", "import_batches", "incentive_runs",
         "manual_journal_requests",   # P3/L-42: pengajuan JE `posting` macet → posted (bukti jurnal) / dilepas ke submitted
         "payment_requests", "payment_runs", "payroll_cycles", "petty_cash_transactions", "rfqs",

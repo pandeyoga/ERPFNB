@@ -96,7 +96,7 @@ async def generate_journal_entry(
     # Call LLM
     try:
         response_text = await ai_client.ask(system=system_prompt, user=user_prompt, feature="journal_generator",
-                                            user_id=user.get("id"), max_tokens=4000, effort="medium") or ""
+                                            user_id=user["id"], max_tokens=4000, effort="medium") or ""
         
         if not response_text:
             return {

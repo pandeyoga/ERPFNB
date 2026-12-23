@@ -70,7 +70,7 @@ const EFFORTS = [
 const usd = (v) => `$${Number(v || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const thisMonth = () => periodJakarta();
 
-function toForm(p) {
+export function toForm(p) {
   return {
     enabled: !!p.enabled,
     write_actions_enabled: !!p.write_actions_enabled,
@@ -93,7 +93,7 @@ function toForm(p) {
 
 const numOrNull = (v) => (v === "" || v === null || v === undefined ? null : Number(v));
 
-function toPayload(f) {
+export function toPayload(f) {
   return {
     enabled: f.enabled, write_actions_enabled: f.write_actions_enabled, agent_effort: f.agent_effort,
     practice_mode: f.practice_mode, mask_pii: f.mask_pii,
@@ -107,6 +107,15 @@ function toPayload(f) {
     })),
     quiet_hours: f.quiet_hours,
   };
+}
+
+/** Field yang berubah saja + versi yang dilihat: simpanan tab ini tidak menimpa perubahan admin lain (server menjawab 409
+ *  AI_POLICY_STALE bila versinya basi). */
+export function changedPayload(policy, form) {
+  const before = toPayload(toForm(policy));
+  const now = toPayload(form);
+  const changed = Object.entries(now).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(before[k]));
+  return { ...Object.fromEntries(changed), expected_version: policy.version ?? 0 };
 }
 
 const WA_STATE = {
@@ -363,13 +372,14 @@ export default function AISettingsPage() {
   const [saving, setSaving] = useState(false);
   const [meta, setMeta] = useState({ roles: [], features: [] });
   const [versionKey, setVersionKey] = useState(0);
+  const [stale, setStale] = useState("");
 
-  useEffect(() => {
-    api.get("/ai/policy", { scope: false }).then((r) => {
-      const p = unwrap(r);
-      setPolicy(p); setForm(toForm(p)); setMeta({ roles: p.roles || [], features: p.features || [] });
-    });
-  }, []);
+  const load = useCallback(() => api.get("/ai/policy", { scope: false }).then((r) => {
+    const p = unwrap(r);
+    setPolicy(p); setForm(toForm(p)); setMeta({ roles: p.roles || [], features: p.features || [] });
+    setStale(""); setVersionKey((k) => k + 1);
+  }).catch((e) => toast.error(unwrapError(e))), []);
+  useEffect(() => { load(); }, [load]);
   useEffect(() => {
     setUsage(null);
     api.get("/ai/usage", { params: { month }, scope: false }).then((r) => setUsage(unwrap(r))).catch(() => setUsage({}));
@@ -381,10 +391,13 @@ export default function AISettingsPage() {
   const save = async () => {
     setSaving(true);
     try {
-      const p = unwrap(await api.put("/ai/policy", toPayload(form)));
-      setPolicy(p); setForm(toForm(p)); setVersionKey((k) => k + 1);
-      toast.success(`Pengaturan AI disimpan (versi ${p.version})`);
+      const p = unwrap(await api.put("/ai/policy", changedPayload(policy, form)));
+      setPolicy(p); setForm(toForm(p)); setVersionKey((k) => k + 1); setStale("");
+      if (p.ignored_fields?.length) {
+        toast.warning(`AI dimatikan. Perubahan lain tidak disimpan: ${p.ignored_fields.map((k) => POLICY_FIELDS[k] || k).join(", ")}.`);
+      } else toast.success(`Pengaturan AI disimpan (versi ${p.version})`);
     } catch (e) {
+      if (e.response?.data?.errors?.[0]?.code === "AI_POLICY_STALE") setStale(unwrapError(e));
       toast.error(unwrapError(e));
     } finally {
       setSaving(false);
@@ -552,6 +565,13 @@ export default function AISettingsPage() {
             empty={<EmptyState icon={Activity} title="Belum ada pemakaian" />} />
         </Card>
       </div>
+
+      {stale && (
+        <Card className="p-4 flex flex-wrap items-center justify-between gap-3" role="alert" data-testid="ai-policy-stale">
+          <p className="text-sm text-amber-800 dark:text-amber-400 flex items-center gap-1.5"><AlertTriangle className="h-4 w-4 shrink-0" /> {stale}</p>
+          <Button size="sm" variant="outline" onClick={load} data-testid="ai-policy-reload">Muat ulang pengaturan</Button>
+        </Card>
+      )}
 
       {form && (
         <FormActionBar dirty={!!dirty} hint="Perubahan berlaku untuk semua pengguna dan tersimpan sebagai versi baru.">

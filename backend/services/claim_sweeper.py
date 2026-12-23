@@ -78,7 +78,8 @@ def _parse(v: Any) -> Optional[datetime]:
 
 
 def _claim_time(doc: dict) -> Optional[datetime]:
-    return _parse(doc.get("claimed_at")) or _parse(doc.get("updated_at"))
+    # `decided_at`: usulan aksi AI sebelum `claimed_at` ditulis (koleksi itu tidak punya `updated_at`)
+    return _parse(doc.get("claimed_at")) or _parse(doc.get("updated_at")) or _parse(doc.get("decided_at"))
 
 
 def _observed(doc: dict) -> dict:
@@ -188,6 +189,29 @@ def _journal_or_release(source_type: str, *, release_ok: Callable[[dict], bool] 
     return resolve
 
 
+async def _resolve_ai_action(doc: dict) -> Decision:
+    """Usulan aksi AI (`services/ai/agent/actions.approve`): pending → executing → panggil route → done/failed.
+    Bukti = catatan `Idempotency-Key` milik route: `done` → aksinya selesai; selain itu hasilnya tidak pasti → `failed`
+    dengan pesan agar diperiksa dulu. Dilepas (bukan dibiarkan) karena satu aksi macet menahan seluruh batch usulannya."""
+    from core.idempotency import http_status
+    state = await http_status(doc["user_id"], doc.get("idempotency_key"))
+    if state == "running":
+        return Decision("skip", "permintaan masih berjalan")
+    if state == "done":
+        return Decision("finish", "route sudah selesai (catatan Idempotency-Key)", target="done",
+                        set_fields={"finished_at": _now().isoformat(), "result": {"ok": True}})
+    error = ("Terhenti karena server dimulai ulang saat aksi dijalankan — hasilnya tidak pasti. Periksa datanya dulu "
+             "sebelum mengusulkan ulang.")
+
+    async def tell_owner() -> None:
+        from services import notification_service
+        await notification_service.push(user_id=doc["user_id"], type="warn", title=f"Aksi AI terhenti: {doc.get('title')}",
+                                        body=error, link=f"/erp?session={doc.get('session_id')}",
+                                        source_type="ai_action", source_id=doc["id"])
+    return Decision("release", "proses berhenti sebelum hasil aksi tercatat", target="failed",
+                    set_fields={"finished_at": _now().isoformat(), "error": error}, after=tell_owner)
+
+
 def _no_reimbursement(doc: dict) -> bool:
     return (doc.get("source") or {}).get("type") != "reimbursement"
 
@@ -235,6 +259,7 @@ SPECS: tuple[Spec, ...] = (
     Spec("employee_advances", "disbursing", "Kasbon (pencairan)", link="/hr/compensation?tab=advances"),
     Spec("budget_increase_requests", "approving", "Kenaikan budget outlet", link="/executive/budget-increase-requests"),
     Spec("rfqs", "accepting", "RFQ (terima penawaran)", link="/procurement/rfq", audience="ops"),
+    Spec("ai_actions", "executing", "Usulan aksi AI", _resolve_ai_action, link="/erp", audience="ops"),
 )
 
 

@@ -136,7 +136,7 @@ SEO_SYSTEM = (
 )
 
 
-async def _seo_llm(prompt: str, *, user_id: str | None = None) -> str | None:
+async def _seo_llm(prompt: str, *, user_id: str) -> str | None:
     """Claude (services/ai/client.py). None bila AI tidak aktif → pemanggil memakai fallback berbasis aturan."""
     from services.ai import client as ai_client
     if not await ai_client.is_available():
