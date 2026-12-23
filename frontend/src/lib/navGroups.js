@@ -69,13 +69,18 @@ export const NAV_GROUPS = [
     { portal: "finance", only: FINANCE_REPORTS },
   ] },
   { id: "admin", zone: "pengaturan", name: "Admin", icon: Settings, parts: [{ portal: "admin", exclude: WEBSITE_SECTIONS }] },
-  { id: "website", zone: "pengaturan", name: "Website", icon: Globe, path: "/admin/cms/brands", parts: [{ portal: "admin", only: WEBSITE_SECTIONS }] },
+  { id: "website", zone: "pengaturan", name: "Website", icon: Globe, path: "/admin/cms/brands", parts: [
+    { portal: "admin", only: WEBSITE_SECTIONS, byItem: true },
+  ] },
 ];
 
 /** True bila seksi `sectionId` dari part ini ikut grup. */
 export function partHas(pt, sectionId) {
   return (!pt.only || pt.only.has(sectionId)) && !(pt.exclude && pt.exclude.has(sectionId));
 }
+
+/** Seksi yang tampil mengikuti izin halamannya walau menu portal asalnya tidak tampil (sidebar & pencarian global). */
+export const isStandalone = (pt) => Boolean(pt.byItem || pt.borrowed);
 
 /** Grup sidebar tempat seksi `sectionId` dari portal `portalId` ditampilkan. */
 export function navGroupOf(portalId, sectionId) {

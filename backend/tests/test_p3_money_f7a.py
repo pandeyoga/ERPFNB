@@ -237,6 +237,15 @@ def test_f7a_golden_ar_ap_reports_identical(db, frozen):
 
 
 # ─────────────────────────── dunia penjualan & kas (builder F3) ───────────────────────────
+def _brand_lama(d: dict) -> dict:
+    """Keputusan pemilik 2026-12-23: `revenue_mtd` = revenue neto GL, penjualan kotor pindah ke `gross_sales`. Dikembalikan ke
+    bentuk lama supaya golden tetap membuktikan SEMUA angka lain (dan penjualan kotornya) tidak berubah."""
+    k = dict(d["kpis"])
+    assert k["revenue_mtd"] == d["cost_structure"]["revenue"]
+    k["revenue_mtd"] = k.pop("gross_sales")
+    return {**d, "kpis": k}
+
+
 async def _sales_readers(db, ctx) -> dict:
     from services import cash_position_service as cps, outlet_service as os_
     from services._bank_recon.session_extras import get_summary
@@ -249,8 +258,8 @@ async def _sales_readers(db, ctx) -> dict:
     prev = f"{int(period[:4]) - (period[5:] == '01'):04d}-{(int(period[5:]) - 2) % 12 + 1:02d}"
     await cps.daily_snapshot_all()
     return {
-        "brand": await brand_drilldown(brand_id="b-1", period=period),
-        "brand_prev": await brand_drilldown(brand_id="b-1", period=prev),
+        "brand": _brand_lama(await brand_drilldown(brand_id="b-1", period=period)),
+        "brand_prev": _brand_lama(await brand_drilldown(brand_id="b-1", period=prev)),
         "brand_mix": await brand_mix(period=period),
         "exec_home": await executive_home(),
         "pivot_sales": await pivot_matrix(dim_x="outlet", dim_y="month", metric="sales"),

@@ -313,7 +313,8 @@ export const ROUTE_PERMS = {
   "/outlet/petty-cash": [
     "finance.cash.read",
     "finance.cash.update",
-    "outlet.daily_close.execute"
+    "outlet.daily_close.execute",
+    "outlet.petty_cash.read"
   ],
   "/outlet/urgent-purchase": [
     "procurement.pr.create"

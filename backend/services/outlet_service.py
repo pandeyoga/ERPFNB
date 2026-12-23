@@ -533,7 +533,7 @@ async def _pc_give(outlet_id: str, cents: int) -> int:
     return doc["balance_sen"]
 
 
-# Status petty cash yang ditulis add_petty_cash/approve_petty_cash selain "posted" (tidak ada "draft").
+# Status petty cash yang menunggu keputusan. Akhir: "posted" (berjurnal) atau "rejected" (tidak ada "draft").
 PETTY_CASH_PENDING_STATUSES = ("pending_approval", "approving")
 
 
@@ -647,8 +647,8 @@ async def approve_petty_cash(id_: str, *, user: dict) -> dict:
         raise ConflictError(f"Transaksi sudah/sedang disetujui (status {doc.get('status')})")
     if doc.get("status") != "pending_approval":
         raise ValidationError(f"Status saat ini: {doc.get('status')}")
-    if doc.get("created_by") == user["id"]:
-        raise ValidationError("Pembuat transaksi tidak boleh meng-approve sendiri (SoD)")
+    from services._approval.permissions import enforce_sod
+    await enforce_sod("petty_cash", doc, user)          # P2-5: pengecualian hanya izin eksplisit finance.sod.override
     cash_out = doc["type"] == "adjustment" and doc.get("direction") == "out"
     amount = read_cents(doc, "amount")
     await _ensure_pc_balance(doc["outlet_id"])
@@ -674,6 +674,20 @@ async def approve_petty_cash(id_: str, *, user: dict) -> dict:
                      **dual("balance_after", new_bal)})
     await audit_log(user_id=user["id"], entity_type="petty_cash", entity_id=id_, action="approve")
     return serialize(await db.petty_cash_transactions.find_one({"id": id_}))
+
+
+async def reject_petty_cash(id_: str, *, reason: str, user: dict) -> dict:
+    """Tolak isi ulang/penyesuaian yang menunggu: tanpa jurnal & tanpa perubahan saldo. Jalan keluar wajib sejak transaksi
+    yang menunggu menahan tutup harian (`daily_close_service`): salah input tidak boleh membuat hari tidak bisa ditutup."""
+    if not (reason or "").strip():
+        raise ValidationError("Alasan penolakan wajib diisi", field="reason")
+    doc = await claim_transition(
+        "petty_cash_transactions", id_, "pending_approval", "rejected",
+        set_fields={"rejected_reason": reason.strip(), "rejected_by": user["id"], "rejected_at": _now()},
+        message="Transaksi kas kecil sudah diproses — muat ulang halaman")
+    await audit_log(user_id=user["id"], entity_type="petty_cash", entity_id=id_, action="reject",
+                    before={"status": "pending_approval"}, after={"status": "rejected"}, reason=reason.strip())
+    return serialize(doc)
 
 
 # =================== URGENT PURCHASE ===================

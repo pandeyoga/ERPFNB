@@ -33,6 +33,7 @@ from core.security import hash_password  # noqa: E402
 from core.money import dual, to_cents  # noqa: E402
 from services._money.spec import mark as money_mark  # noqa: E402
 from core.clock import now_iso as now  # noqa: E402
+from services.rbac_sync import OWNER_ROLE, ensure_rbac_grants, ensure_role_defaults  # noqa: E402
 
 
 def doc(extra: dict | None = None) -> dict:
@@ -219,6 +220,7 @@ ROLES = [
          "ai.chat.use", "ai.autocomplete.use", "ai.categorize.use",
          "search.global.use",
      ], "is_system": True},
+    OWNER_ROLE,     # satu definisi (services/rbac_sync.py) untuk demo & produksi
 ]
 
 
@@ -483,6 +485,8 @@ async def seed():
         rec = doc(r)
         await db.roles.insert_one(rec)
         role_ids[r["code"]] = rec["id"]
+    await ensure_rbac_grants()      # izin bawaan langsung lengkap — backend sudah menyala & tidak direstart (install.sh)
+    await ensure_role_defaults()
 
     # 4. COA
     print(f"Creating {len(COA_TREE)} COA accounts…")

@@ -28,6 +28,7 @@ _LEGACY_AMOUNT_FIELD = {
     "cash_voucher": "total",
     "fund_transfer": "amount",
     "credit_note": "total",
+    "petty_cash": "amount",
 }
 
 # Pengajuan Saya (self-service): penyetuju tidak boleh menyetujui pengajuannya sendiri
@@ -143,6 +144,18 @@ ENTITY_QUERY_PROFILES = {
                           .get(d.get("kind"), "/finance/sales-refunds"),
         "secondary": "outlet_id",
     },
+    # Kas kecil toko (isi ulang/penyesuaian) — yang menunggu menahan tutup harian, jadi harus terlihat oleh penyetujunya
+    "petty_cash": {
+        "collection": "petty_cash_transactions",
+        "statuses": ["pending_approval"],
+        "status_field": "status",
+        "amount_label": "Nominal",
+        "describe": lambda d: " · ".join(x for x in (
+            {"replenish": "Isi ulang", "adjustment": "Penyesuaian"}.get(d.get("type"), "Kas kecil"),
+            d.get("txn_date"), d.get("description")) if x),
+        "link": lambda d: "/outlet/petty-cash",
+        "secondary": "outlet_id",
+    },
     "leave_request": {
         "collection": "leave_requests",
         "statuses": ["submitted", "awaiting_approval"],
@@ -185,6 +198,7 @@ QUEUE_ENTITY_LABELS = {
     "cash_voucher":      "Voucher Kas/Bank",
     "fund_transfer":     "Pemindahan Dana",
     "credit_note":       "Nota & Refund",
+    "petty_cash":        "Kas Kecil",
     "stock_transfer":    "Stock Transfer",
     "ar_invoice":        "AR Invoice",
 }
@@ -205,9 +219,20 @@ def default_required_perms(entity_type: str) -> list[str]:
         "cash_voucher":     ["finance.voucher.approve", "finance.voucher.approve_high"],
         "fund_transfer":    ["finance.voucher.approve", "finance.voucher.approve_high"],
         "credit_note":      ["finance.voucher.approve", "finance.voucher.approve_high"],
+        "petty_cash":       ["finance.payment.approve", "outlet.daily_sales.validate"],
         "stock_transfer":   ["inventory.adjustment.approve"],
         "ar_invoice":       ["finance.ar.send"],
     }.get(entity_type, [])
+
+
+# Jenis yang mensyaratkan SEMUA izin penyetujunya (route-nya `require_perm(a, b)`); jenis lain cukup salah satu.
+ALL_PERMS_TYPES = ("petty_cash",)
+
+
+def holds_required(entity_type: str, perms, required) -> bool:
+    """Pemegang `perms` memenuhi izin penyetuju `required` jenis dokumen ini (dipakai antrean & quick-action)."""
+    need = all if entity_type in ALL_PERMS_TYPES else any
+    return "*" in perms or need(p in perms for p in required)
 
 
 def legacy_amount(entity_type: str, entity: dict) -> float:
@@ -313,7 +338,7 @@ async def build_queue(
             else:
                 # Tanpa workflow → izin bawaan per dokumen / per jenis
                 required = entity.get("required_perms") or default_required_perms(et)
-                eligible = (not required or any(p in user_perms for p in required)
+                eligible = (not required or holds_required(et, user_perms, required)
                             or (has_delegation and await _check_delegation(user["id"], required, entity_type=et)))
             if not eligible:
                 continue
@@ -353,6 +378,10 @@ async def build_queue(
                 "hours_until_deadline": hours_until_deadline,
                 "is_overdue": is_overdue,
             })
+    ids = list({x["outlet_id"] for x in out if x["outlet_id"]})
+    names = {o["id"]: o.get("name") async for o in db.outlets.find({"id": {"$in": ids}}, {"_id": 0, "id": 1, "name": 1})} if ids else {}
+    for x in out:
+        x["outlet_name"] = names.get(x["outlet_id"])
     out.sort(key=lambda x: (x.get("submitted_at") or x.get("created_at") or ""), reverse=True)
     return out
 

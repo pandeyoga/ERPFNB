@@ -128,6 +128,9 @@ async def _build(db) -> dict:
                                          "business_date": _d(day), "qty": qty, "void": False, "deleted_at": None,
                                          **_money_opt({"price": round(amount / qty, 2), "amount": amount},
                                                       ("price", "amount")), **mark("sales_lines")})
+    # Stempel jurnal mengikuti jam nyata mesin tes, sedangkan AI Auditor menilai "di luar jam kerja" darinya: golden dulu hanya
+    # cocok bila tes berjalan 22.00–06.00 WIB / Minggu. Dibekukan ke FROZEN (Minggu) = keadaan saat golden diambil.
+    await db.journal_entries.update_many({}, {"$set": {"created_at": FROZEN.astimezone(ZoneInfo("UTC")).isoformat()}})
     return {**ctx, "po": po["id"], "gr": [gr1["id"], gr2["id"]]}
 
 

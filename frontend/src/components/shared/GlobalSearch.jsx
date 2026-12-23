@@ -25,9 +25,10 @@ import api, { unwrap } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { logger } from "@/lib/logger";
 import { useAuth } from "@/lib/auth";
-import { visiblePortalsFor } from "@/lib/portals";
+import { PORTALS, visiblePortalsFor } from "@/lib/portals";
 import { getPortalSections } from "@/lib/navigationSchema";
-import { itemVisible, navGroupOf } from "@/lib/unifiedNav";
+import { isStandalone, navGroupOf, partHas } from "@/lib/navGroups";
+import { canOpenPath, itemVisible } from "@/lib/unifiedNav";
 
 const SECTIONS = [
   { key: "items",     icon: Package,   label: "Items",     name: "name",        sub: "code" },
@@ -53,16 +54,19 @@ function hasPerm(perms, reqPerm) {
 function buildNavIndex(user) {
   if (!user) return [];
   const userPerms = user.permissions || [];
-  const portals = visiblePortalsFor(user);
+  const visible = new Set(visiblePortalsFor(user).map((p) => p.id));
   const result = [];
-  for (const portal of portals) {
+  for (const portal of PORTALS) {
+    const shown = visible.has(portal.id);
     const sections = getPortalSections(portal.id);
     for (const section of sections) {
+      const group = navGroupOf(portal.id, section.id);
+      if (!shown && !group?.parts.some((pt) => pt.portal === portal.id && partHas(pt, section.id) && isStandalone(pt))) continue;
       if (section.reqPerm && !hasPerm(userPerms, section.reqPerm)) continue;
       for (const item of section.items) {
         // sama dengan sidebar: item yang guard route-nya menolak user tidak ditawarkan (lib/unifiedNav.itemVisible)
-        if (!itemVisible(userPerms, item)) continue;
-        const groupName = navGroupOf(portal.id, section.id)?.name || portal.name; // nama grup sidebar (SDM, Eksekutif, …)
+        if (!(shown ? itemVisible(userPerms, item) : canOpenPath(user, item.path))) continue;
+        const groupName = group?.name || portal.name; // nama grup sidebar (SDM, Eksekutif, …)
         result.push({
           id: `${portal.id}::${section.id}::${item.id}`,
           name: item.name,

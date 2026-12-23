@@ -73,4 +73,4 @@ async def ensure_dedicated_series() -> None:
     db = get_db()
     for s in DEDICATED_SERIES:
         await db.number_series.update_one({"code": s["code"]}, {"$setOnInsert": {
-            **s, "id": str(uuid.uuid4()), "current_value": 0, "deleted_at": None}}, upsert=True)
+            **s, "id": str(uuid.uuid4()), "current_value": 0, "active": True, "deleted_at": None}}, upsert=True)

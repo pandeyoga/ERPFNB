@@ -29,19 +29,19 @@ async def brand_drilldown(*, brand_id: str, period: Optional[str] = None) -> dic
     outlet_ids = list(outlets_by_id.keys())
 
     if not outlet_ids:
-        return {"brand": brand_info, "period": period, "kpis": {"revenue_mtd": 0, "trx": 0, "outlet_count": 0, "active_outlets": 0, "cogs": 0, "gp_pct": 0, "net": 0}, "outlets": [], "cost_structure": {"revenue": 0, "cogs": 0, "opex": 0, "service": 0, "tax": 0, "net": 0}, "trends": {"dates": [], "series": []}}
+        return {"brand": brand_info, "period": period, "kpis": {"revenue_mtd": 0, "gross_sales": 0, "trx": 0, "outlet_count": 0, "active_outlets": 0, "cogs": 0, "gp_pct": 0, "net": 0}, "outlets": [], "cost_structure": {"revenue": 0, "cogs": 0, "opex": 0, "service": 0, "tax": 0, "net": 0}, "trends": {"dates": [], "series": []}}
 
     # P3/F7a (ADR-0012): nominal dijumlah dalam integer sen, rupiah hanya di respons
     rp = cents_to_float
     by_outlet: dict[str, dict] = {}
-    revenue_mtd = trx_total = service_total = tax_total = 0
+    gross_sales = trx_total = service_total = tax_total = 0
     for ds in await outlet_reads.find_sales(status=outlet_reads.SALES_VALIDATED, outlet=list(outlet_ids),
                                             date_from=period_start, date_before=next_start):
         oid = ds.get("outlet_id")
         amount = read_cents(ds, "grand_total")
         if amount <= 0:
             continue
-        revenue_mtd += amount
+        gross_sales += amount
         trx_total += int(ds.get("transaction_count", 0) or 0)
         service_total += read_cents(ds, "service_charge")
         tax_total += read_cents(ds, "tax_amount")
@@ -51,11 +51,13 @@ async def brand_drilldown(*, brand_id: str, period: Optional[str] = None) -> dic
         row["days"] += 1
 
     # money-ok: persentase (rasio dua nominal sen)
-    outlets_list = [{**r, "total": rp(r["total"]), "share_pct": round((r["total"] / revenue_mtd) * 100, 2) if revenue_mtd else 0.0} for r in sorted(by_outlet.values(), key=lambda x: x["total"], reverse=True)]
+    outlets_list = [{**r, "total": rp(r["total"]), "share_pct": round((r["total"] / gross_sales) * 100, 2) if gross_sales else 0.0} for r in sorted(by_outlet.values(), key=lambda x: x["total"], reverse=True)]
 
     # FIN-17/RPT-08 parity: brand P&L = Σ outlet GL P&L (net revenue, COGS = usage) — the same
     # source as the outlet drilldown. Previously COGS = goods receipts (purchases) and revenue =
     # gross daily sales, so a brand showed GP 95.9% while its only outlet showed 65.1%.
+    # Keputusan pemilik 2026-12-23: KPI `revenue_mtd` ikut memakai revenue neto GL ini (dulu penjualan kotor harian, incl.
+    # pajak & service, sehingga tidak cocok dengan GP%/Net di sebelahnya); penjualan kotor tetap tersedia di `gross_sales`.
     from services._finance.reports import profit_loss as _gl_pl
     gl_revenue = cogs_total = opex_total = 0
     for oid in outlet_ids:
@@ -83,7 +85,7 @@ async def brand_drilldown(*, brand_id: str, period: Optional[str] = None) -> dic
 
     return {
         "brand": brand_info, "period": period,
-        "kpis": {"revenue_mtd": rp(revenue_mtd), "trx": trx_total, "outlet_count": len(outlet_docs), "active_outlets": len([o for o in by_outlet.values() if o["total"] > 0]), "cogs": rp(cogs_total), "gp_pct": round(gp_pct, 2), "net": rp(net)},
+        "kpis": {"revenue_mtd": rp(gl_revenue), "gross_sales": rp(gross_sales), "trx": trx_total, "outlet_count": len(outlet_docs), "active_outlets": len([o for o in by_outlet.values() if o["total"] > 0]), "cogs": rp(cogs_total), "gp_pct": round(gp_pct, 2), "net": rp(net)},
         "outlets": outlets_list, "cost_structure": {"revenue": rp(gl_revenue), "cogs": rp(cogs_total), "opex": rp(opex_total), "service": rp(service_total), "tax": rp(tax_total), "net": rp(net)},
         "trends": {"dates": dates, "series": trend_series},
     }

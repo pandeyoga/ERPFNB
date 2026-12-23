@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Query, Request
 
 from core import idempotency
 from core.exceptions import ok_envelope
-from core.security import enforce_outlet_scope, require_any_perm, require_perm, resolve_outlet_filter
+from core.security import enforce_outlet_scope, load_scoped, require_any_perm, require_perm, resolve_outlet_filter
 from models.money_in import (  # P1-10 / P3 B-11: body bermodel (validasi di batas)
     DailySalesDraftIn, PettyCashIn, ReasonIn, UrgentPurchaseIn)
 from services import outlet_service
@@ -147,8 +147,20 @@ async def approve_petty_cash(
     id_: str,
     user: dict = Depends(require_perm("finance.payment.approve", "outlet.daily_sales.validate")),
 ):
-    """FIN-05: approve replenish/adjustment → JE posted, counted in balance."""
+    """FIN-05: approve replenish/adjustment → JE posted, counted in balance. Toko di luar lingkup → 404."""
+    await load_scoped("petty_cash_transactions", id_, user, label="Petty cash")
     return ok_envelope(await outlet_service.approve_petty_cash(id_, user=user))
+
+
+@router.post("/petty-cash/{id_}/reject")
+async def reject_petty_cash(
+    id_: str,
+    body: ReasonIn,
+    user: dict = Depends(require_perm("finance.payment.approve", "outlet.daily_sales.validate")),
+):
+    """Tolak isi ulang/penyesuaian yang menunggu persetujuan (alasan wajib) — tanpa jurnal, saldo tidak berubah."""
+    await load_scoped("petty_cash_transactions", id_, user, label="Petty cash")
+    return ok_envelope(await outlet_service.reject_petty_cash(id_, reason=body.reason or "", user=user))
 
 
 # ─────────────────────────────────────────────────────────
@@ -190,7 +202,9 @@ async def approve_urgent_purchase(
     id_: str,
     user: dict = Depends(require_perm("finance.payment.approve")),
 ):
-    """Approve urgent purchase → creates journal entry (FIN-06: approval permission, SoD in service)."""
+    """Approve urgent purchase → creates journal entry (FIN-06: approval permission, SoD in service). Toko di luar
+    lingkup → 404."""
+    await load_scoped("urgent_purchases", id_, user, label="Urgent purchase")
     return ok_envelope(await outlet_service.approve_urgent_purchase(id_, user=user))
 
 

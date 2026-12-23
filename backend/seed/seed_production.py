@@ -115,6 +115,10 @@ async def init_production(*, email: str, password: str, full_name: str = "Admini
                  "status": "active", "role_ids": [role_ids["SUPER_ADMIN"]], "outlet_ids": ["*"], "brand_ids": [],
                  "default_portal": "admin", "failed_login_count": 0, "locked_until": None, "mfa_enabled": False})
     await db.users.insert_one(admin)
+    # Izin bawaan `GRANTS` langsung lengkap — backend sudah menyala sebelum seed ini (install.sh) dan tidak direstart.
+    from services.rbac_sync import ensure_rbac_grants, ensure_role_defaults
+    await ensure_rbac_grants()
+    await ensure_role_defaults()
     return {"created": True, "email": admin["email"], "roles": len(role_ids), "coa": len(coa_by_code)}
 
 

@@ -48,6 +48,7 @@ YARN_EXCEPTIONS: dict[str, dict] = {
     "GHSA-2p49-hgcm-8545": {"module": "svgo", "path": "react-scripts>@svgr/webpack>", "reason": _SVGO},
     "GHSA-w27v-7q3p-w38r": {"module": "svgo", "path": "react-scripts>@svgr/webpack>", "reason": _SVGO},
     "GHSA-42h4-gpjh-8xhf": {"module": "domutils", "path": "react-scripts>", "reason": _DOMUTILS},
+    "GHSA-67qx-9g9r-35qr": {"module": "domutils", "path": "react-scripts>", "reason": _DOMUTILS},
     "GHSA-6g55-p6wh-862q": {"module": "postcss", "path": "react-scripts>resolve-url-loader>", "reason": _RUL},
     "GHSA-r28c-9q8g-f849": {"module": "postcss", "path": "react-scripts>resolve-url-loader>", "reason": _RUL},
     "GHSA-g84c-rxfj-3j2c": {"module": "webpack-dev-middleware", "path": "react-scripts>webpack-dev-server>",

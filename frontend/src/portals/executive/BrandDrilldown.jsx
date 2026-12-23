@@ -93,14 +93,13 @@ export default function BrandDrilldown() {
 
       {/* KPI strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3" data-testid="brand-drilldown-kpi">
-        {/* Revenue MTD = penjualan kotor harian (incl. pajak & service); GP % & Net memakai revenue neto P&L GL
-            (sama dengan drilldown outlet) — lihat tab Cost structure. */}
-        <CompactStatCard testIdPrefix="kpi" label="Revenue MTD" value={fmtRp(k.revenue_mtd)} icon={Receipt} color="aurora-1"
-          sub={`${fmtNumber(k.trx)} trx · kotor (incl. pajak & service)`} />
+        {/* Revenue, GP % & Net = P&L buku besar (neto), sama dengan drilldown outlet; penjualan kotor harian di keterangan. */}
+        <CompactStatCard testIdPrefix="kpi" label="Revenue Neto" value={fmtRp(k.revenue_mtd)} icon={Receipt} color="aurora-1"
+          sub={`Penjualan kotor ${fmtRp(k.gross_sales)} · ${fmtNumber(k.trx)} trx`} />
         <CompactStatCard testIdPrefix="kpi" label="GP %" value={`${k.gp_pct?.toFixed?.(1) ?? "0"}%`}
           sub={`COGS: ${fmtRp(k.cogs)}`} icon={TrendingUp} color="aurora-2" />
         <CompactStatCard testIdPrefix="kpi" label="Net (MTD)" value={fmtRp(k.net)}
-          sub="Revenue neto (GL) − COGS − OpEx" icon={Wallet} color="aurora-4" />
+          sub="Revenue neto − COGS − OpEx" icon={Wallet} color="aurora-4" />
         <CompactStatCard testIdPrefix="kpi" label="Outlets" value={`${k.active_outlets}/${k.outlet_count}`}
           sub="aktif / total" icon={Layers} color="aurora-5" />
       </div>
@@ -138,7 +137,7 @@ export default function BrandDrilldown() {
                     <div className="h-full grad-aurora" style={{ width: `${Math.min(100, o.share_pct).toFixed(1)}%` }} />
                   </div>
                   <div className="text-xs text-muted-foreground mt-1">
-                    {(o.share_pct ?? 0).toFixed(1)}% · klik untuk detail outlet
+                    {(o.share_pct ?? 0).toFixed(1)}% penjualan kotor brand · klik untuk detail outlet
                   </div>
                 </button>
               ))}
