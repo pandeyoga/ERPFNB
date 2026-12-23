@@ -1,6 +1,7 @@
-/** MfaSetupFlow — aktivasi 2FA TOTP: (1) pindai QR / ketik kunci manual di aplikasi autentikator, (2) masukkan kode
- *  6 digit, (3) simpan 10 kode pemulihan (sekali tampil). API: POST /auth/mfa/setup → POST /auth/mfa/enable.
+/** MfaSetupFlow — aktivasi 2FA TOTP: (1) pindai QR / ketik kunci manual di aplikasi autentikator, (2) password akun,
+ *  (3) kode 6 digit, lalu simpan 10 kode pemulihan (sekali tampil). API: POST /auth/mfa/setup → POST /auth/mfa/enable.
  *
+ *  Password wajib (juga di alur wajib-enrol): sesi yang dibajak tidak boleh cukup untuk memasang autentikator orang lain.
  *  Setelah aktif server mengganti sesi ini (cookie baru) dan mengakhiri sesi lain. `onDone()` dipanggil setelah pengguna
  *  mengonfirmasi kode pemulihan sudah disimpan (profil dimuat ulang dulu lewat `refreshMe`). Dipakai di Keamanan Akun
  *  (pages/AccountSecurity) dan layar aktivasi wajib (pages/MfaEnrollRequired). */
@@ -11,6 +12,7 @@ import { toast } from "sonner";
 import api, { unwrap, unwrapError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import OtpCodeInput, { OTP_LENGTH } from "./OtpCodeInput";
 import RecoveryCodesPanel from "./RecoveryCodesPanel";
@@ -18,7 +20,9 @@ import RecoveryCodesPanel from "./RecoveryCodesPanel";
 export default function MfaSetupFlow({ onDone, onCancel, autoStart = false, startLabel = "Aktifkan 2FA", testId = "mfa-setup" }) {
   const { refreshMe } = useAuth();
   const [setup, setSetup] = useState(null);       // {secret, secret_display, otpauth_uri, issuer, account}
+  const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
+  const passwordRef = useRef(null);
   const [busy, setBusy] = useState(false);
   const [codes, setCodes] = useState(null);
 
@@ -38,15 +42,18 @@ export default function MfaSetupFlow({ onDone, onCancel, autoStart = false, star
     e?.preventDefault?.();
     const c = codeOverride ?? code;
     if (busy || c.length !== OTP_LENGTH) return;
+    if (!password) { passwordRef.current?.focus(); return; }   // kode terisi dulu: jangan kirim tanpa password
     setBusy(true);
     try {
-      const data = unwrap(await api.post("/auth/mfa/enable", { code: c }));
+      const data = unwrap(await api.post("/auth/mfa/enable", { password, code: c }));
+      setPassword("");
       setCodes(data.recovery_codes || []);
       toast.success("2FA aktif. Simpan kode pemulihan Anda.");
     } catch (err) {
       const errCode = err.response?.data?.errors?.[0]?.code;
       toast.error(unwrapError(err));
-      setCode("");
+      setCode("");   // kode hanya berlaku ±30 detik → selalu diketik ulang
+      if (errCode === "INVALID_CREDENTIALS") setPassword("");
       if (errCode === "MFA_SETUP_EXPIRED") setSetup(null);
     } finally {
       setBusy(false);
@@ -128,16 +135,23 @@ export default function MfaSetupFlow({ onDone, onCancel, autoStart = false, star
           </div>
         </li>
         <li className="space-y-2">
-          <Label htmlFor={`${testId}-code`} className="font-medium">2. Masukkan kode 6 digit yang tampil di aplikasi</Label>
+          <Label htmlFor={`${testId}-password`} className="font-medium">2. Masukkan password akun Anda</Label>
+          <Input ref={passwordRef} id={`${testId}-password`} type="password" autoComplete="current-password" value={password}
+                 onChange={(e) => setPassword(e.target.value)} disabled={busy} autoFocus className="max-w-xs"
+                 data-testid={`${testId}-password`} />
+        </li>
+        <li className="space-y-2">
+          <Label htmlFor={`${testId}-code`} className="font-medium">3. Masukkan kode 6 digit yang tampil di aplikasi</Label>
           <OtpCodeInput id={`${testId}-code`} value={code} onChange={setCode} onComplete={(v) => enable(null, v)}
-                        disabled={busy} autoFocus testId={`${testId}-code`} />
+                        disabled={busy} testId={`${testId}-code`} />
         </li>
       </ol>
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="submit" disabled={busy || code.length !== OTP_LENGTH} data-testid={`${testId}-enable`}>
+        <Button type="submit" disabled={busy || !password || code.length !== OTP_LENGTH}
+                data-testid={`${testId}-enable`}>
           {busy && <Loader2 className="animate-spin" />} Verifikasi &amp; aktifkan
         </Button>
-        <Button type="button" variant="ghost" onClick={() => { setSetup(null); onCancel?.(); }} disabled={busy}
+        <Button type="button" variant="ghost" onClick={() => { setSetup(null); setPassword(""); onCancel?.(); }} disabled={busy}
                 data-testid={`${testId}-cancel`}>
           Batal
         </Button>

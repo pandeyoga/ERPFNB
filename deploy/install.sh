@@ -42,7 +42,8 @@
 #   --port P          ERP_PORT        port lokal ERP di mode nginx (default: port bebas pertama mulai 8090)
 #   --yes             ASSUME_YES=1    tanpa pertanyaan
 #   ANTHROPIC_API_KEY                 kunci Claude untuk Asisten AI (bisa juga diisi nanti di Admin › Integrations)
-#   SECRETS_ENCRYPTION_KEY            kunci enkripsi dari server lama (mode restore, agar API key tersimpan terbaca)
+#   SECRETS_ENCRYPTION_KEY            kunci enkripsi dari server lama (mode restore; tanpa ini API key tersimpan
+#                                     tidak terbaca DAN semua akun ber-2FA tidak bisa login sampai 2FA-nya direset)
 #   ADMIN_PASSWORD                    password Super Admin (kosong = dibuat acak)
 # =============================================================================
 set -Eeuo pipefail
@@ -79,7 +80,7 @@ die()  { echo; echo "${R}${B}GAGAL:${N} $*" >&2; exit 1; }
 # shellcheck disable=SC2154  # rc diisi di dalam trap
 trap 'rc=$?; echo; echo "${R}${B}Berhenti di baris ${LINENO} (kode ${rc}).${N} Lihat log: cd ${APP_DIR:-$INSTALL_DIR} && docker compose logs --tail=100" >&2' ERR
 
-usage() { sed -n '2,46p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0; }
+usage() { sed -n '2,47p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --domain) DOMAIN="${2:-}"; shift 2 ;;
@@ -289,7 +290,8 @@ if [ "$FIRST_INSTALL" = 1 ]; then
     [ -f "$RESTORE_FILE" ] || die "Arsip tidak ditemukan: '${RESTORE_FILE}'"
     RESTORE_FILE="$(cd "$(dirname "$RESTORE_FILE")" && pwd)/$(basename "$RESTORE_FILE")"
     [ -n "$SECRETS_ENCRYPTION_KEY" ] || ask_secret SECRETS_ENCRYPTION_KEY \
-      "Kunci enkripsi server lama (isi file .app_secret lama; Enter = lewati, API key integrasi diisi ulang)"
+      "Kunci enkripsi server lama (SECRETS_ENCRYPTION_KEY di .env lama / isi file .app_secret; Enter = lewati: API key integrasi diisi ulang DAN semua akun ber-2FA tidak bisa login sampai direset)"
+    [ -n "$SECRETS_ENCRYPTION_KEY" ] || warn "Tanpa kunci enkripsi lama: kode 2FA & kode pemulihan semua akun akan ditolak (cara reset: docs/RUNBOOK.md §3)"
   fi
   [ -n "$ANTHROPIC_API_KEY" ] || ask_secret ANTHROPIC_API_KEY "ANTHROPIC_API_KEY untuk Asisten AI (Enter = isi nanti di Admin › Integrations)"
 
@@ -516,6 +518,11 @@ case "$DATA_MODE" in
       --nsFrom '$db$.$coll$' --nsTo "${DB_NAME}.\$coll\$" < "$RESTORE_FILE"
     docker compose restart backend >/dev/null && wait_backend
     ok "Database dipulihkan ($(mongo_eval 'db.users.countDocuments({})' | tr -dc '0-9') pengguna). Login dengan akun lama."
+    # check_key_on_startup mencatat baris ini bila kunci enkripsi bukan milik database yang dipulihkan (kosong/salah ketik)
+    if [ "$(docker compose logs --tail=400 backend 2>/dev/null | grep -c '2FA TIDAK BISA LOGIN' || true)" -gt 0 ]; then
+      warn "SECRETS_ENCRYPTION_KEY tidak cocok dengan database ini: akun ber-2FA TIDAK bisa login. Isi kunci lama di $ENV_FILE lalu"
+      warn "  docker compose up -d backend — atau reset satu Super Admin: docker compose exec backend python -m scripts.mfa_reset --email <email>"
+    fi
     info "Upload lama (foto/struk): docker compose cp ./uploads-lama/. backend:/data/uploads/ (lihat docs/DEPLOY.md)"
     ;;
 esac

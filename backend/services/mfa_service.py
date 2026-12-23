@@ -2,7 +2,8 @@
 
 Alur:
 - Enrol: `setup` membuat rahasia baru (disimpan TERENKRIPSI `core.secrets.encrypt` sebagai `mfa_pending_secret`, umur
-  `PENDING_MINUTES`) + URI `otpauth://` untuk QR → `enable(code)` memverifikasi kode dari aplikasi autentikator, memindah
+  `PENDING_MINUTES`) + URI `otpauth://` untuk QR → `enable(code, password)` memverifikasi SANDI akun (token akses curian
+  tidak boleh cukup untuk memasang autentikator penyerang) lalu kode dari aplikasi autentikator, memindah
   rahasia ke `mfa_secret`, membuat `RECOVERY_CODE_COUNT` kode pemulihan sekali pakai (ditampilkan SEKALI; yang disimpan
   hanya HMAC berkunci turunan kunci enkripsi, `core.secrets.derive_key`), lalu mencabut sesi lain (sesi ini diganti baru).
 - Login: sandi benar + 2FA aktif → `auth_service.login` TIDAK membuat sesi/cookie; ia memanggil `start_challenge` →
@@ -24,6 +25,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 import secrets
 import uuid
 from datetime import datetime, timedelta
@@ -38,6 +40,8 @@ from core.exceptions import ConflictError, UnauthorizedError, ValidationError
 from core.secrets import decrypt, derive_key, encrypt
 from core.security import MFA_PRIVATE_FIELDS, token_version
 from core.clock import now_utc as _now
+
+logger = logging.getLogger("aurora.mfa")
 
 SETTING_KEY = "MFA_REQUIRED_ROLES"
 MFA_TOKEN_MINUTES = 5
@@ -57,6 +61,45 @@ async def required_roles() -> set[str]:
     from core.runtime_config import get_setting
     raw = await get_setting(SETTING_KEY) or ""
     return {r.strip().upper() for r in raw.replace(";", ",").split(",") if r.strip()}
+
+
+async def _role_index() -> dict[str, str]:
+    """Kode & nama peran aktif (huruf besar) → kode peran (nama bila peran lama tanpa kode)."""
+    out: dict[str, str] = {}
+    async for r in get_db().roles.find({"deleted_at": None}, {"_id": 0, "code": 1, "name": 1}):
+        ref = str(r.get("code") or r.get("name") or "").strip().upper()
+        out.update({str(v).strip().upper(): ref for v in (r.get("name"), r.get("code")) if v})
+    return out
+
+
+async def normalize_required_roles(value: str) -> str:
+    """Nilai `MFA_REQUIRED_ROLES` dari layar pengaturan → daftar KODE peran dipisah koma; peran tak dikenal ditolak.
+
+    Dulu salah ketik (`SUPERADMIN`, pemisah `|`) tersimpan tanpa galat dan 2FA diam-diam tidak pernah dipaksakan. Nama
+    peran diubah menjadi kodenya: nama bisa diganti di layar Peran, kode tidak."""
+    wanted = [r.strip().upper() for r in str(value or "").replace(";", ",").split(",") if r.strip()]
+    if not wanted or "*" in wanted:
+        return "*" if wanted else ""
+    known = await _role_index()
+    unknown = [r for r in wanted if r not in known]
+    if unknown:
+        raise ValidationError(f"Peran tidak dikenal: {', '.join(unknown[:5])}. Pisahkan dengan koma; kode yang ada: "
+                              f"{', '.join(sorted(set(known.values())))}", code="MFA_ROLE_UNKNOWN", field="value")
+    return ",".join(dict.fromkeys(known[r] for r in wanted))
+
+
+async def check_policy_on_startup() -> list[str]:
+    """Peran di `MFA_REQUIRED_ROLES` (DB > env) yang tidak ada → log error (kebijakan untuk peran itu TIDAK berlaku).
+
+    Nilai env tidak melewati `normalize_required_roles`. Database tanpa peran (instalasi baru) dilewati."""
+    wanted = await required_roles() - {"*"}
+    known = await _role_index() if wanted else {}
+    unknown = sorted(r for r in wanted if r not in known) if known else []
+    if unknown:
+        logger.error("MFA_REQUIRED_ROLES memuat peran tak dikenal: %s — 2FA TIDAK dipaksakan untuk peran itu. "
+                     "Perbaiki di Admin › Integrations atau .env (kode yang ada: %s)",
+                     ", ".join(unknown), ", ".join(sorted(set(known.values()))))
+    return unknown
 
 
 async def required_by_policy(user: dict) -> bool:
@@ -222,9 +265,11 @@ async def setup(user: dict) -> dict:
             "expires_in": PENDING_MINUTES * 60}
 
 
-async def enable(user: dict, code: str) -> dict:
-    """Aktifkan 2FA bila `code` cocok dengan rahasia pending → kode pemulihan (sekali tampil) + sesi baru.
+async def enable(user: dict, code: str, *, password: str | None) -> dict:
+    """Aktifkan 2FA bila sandi benar dan `code` cocok dengan rahasia pending → kode pemulihan (sekali tampil) + sesi baru.
 
+    Sandi wajib (juga di alur wajib-enrol): tanpa itu token akses curian (±15 menit) bisa memasang autentikator milik
+    penyerang, mendapat refresh token, dan mengunci pemilik akun. Sandi salah = percobaan gagal lockout login.
     Sesi lain pengguna (dibuat hanya dengan sandi) dicabut; sesi ini diganti token baru tanpa klaim `mfa_enroll`."""
     from services.auth_service import issue_session, revoke_user_sessions
     db = get_db()
@@ -236,6 +281,9 @@ async def enable(user: dict, code: str) -> dict:
     if not pending or _pending_expired(u.get("mfa_pending_at")):
         raise ValidationError("Aktivasi 2FA belum dimulai atau sudah kedaluwarsa — mulai ulang dan pindai QR baru",
                               code="MFA_SETUP_EXPIRED")
+    if not password:
+        raise ValidationError("Isi password akun Anda untuk mengaktifkan 2FA", field="password")
+    await _verify_owner_factor(u, password=password, code=None, recovery_code=None, action="enable")
     step = totp.verify_step(pending, code)
     if step is None:
         raise ValidationError("Kode salah. Pastikan jam HP otomatis dan masukkan kode 6 digit yang sedang tampil.",
@@ -272,6 +320,10 @@ async def _verify_owner_factor(u: dict, *, password: str | None, code: str | Non
     if password:
         method = "password"
         ok = bool(await run_hash(verify_password, password, u.get("password_hash") or ""))
+        # S-13: tebakan paralel yang kebetulan benar setelah akun terkunci tetap ditolak (sama dengan login)
+        if ok and not await db.users.count_documents({"id": uid, "$or": [
+                {"locked_until": None}, {"locked_until": {"$lte": _now().isoformat()}}]}):
+            raise account_locked_error()
     elif recovery_code:
         method = "recovery_code"
         h = recovery_hash(uid, recovery_code)
@@ -345,3 +397,20 @@ async def clear(user_id: str) -> bool:
         {"$set": {"mfa_enabled": False, "mfa_disabled_at": now, "updated_at": now},
          "$unset": {**{f: "" for f in MFA_PRIVATE_FIELDS}, "mfa_enabled_at": "", "mfa_recovery_generated_at": ""}})
     return bool((before or {}).get("mfa_enabled"))
+
+
+async def emergency_reset(email: str, *, reason: str) -> dict | None:
+    """Reset 2FA dari server (`python -m scripts.mfa_reset`): pelakunya pemegang akses server, bukan pengguna ERP, jadi
+    tanpa `guard_target`. None = akun tidak ada; akun tanpa 2FA tidak diubah (sesinya tidak diputus)."""
+    from services.auth_service import lock_state, revoke_user_sessions
+    u = await get_db().users.find_one({"email": (email or "").strip().lower(), "deleted_at": None})
+    if not u:
+        return None
+    enabled = bool(u.get("mfa_enabled"))
+    if enabled:
+        await clear(u["id"])
+        await revoke_user_sessions(u["id"])
+        await audit_log(user_id=None, entity_type="user", entity_id=u["id"], action="mfa_reset",
+                        after={"was_enabled": True, "via": "server_cli"}, reason=(reason or "").strip()[:500] or None)
+    return {"email": u.get("email"), "was_enabled": enabled,
+            "locked_until": u.get("locked_until") if lock_state(u)[0] else None}

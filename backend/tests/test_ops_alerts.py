@@ -259,7 +259,8 @@ echo "$*" >> "$FAKE_LOG"
 args=" $* "
 case "$args" in
   *" mongosh "*) echo rs0 ;;
-  *" mongodump "*) [ -n "${FAKE_DUMP_FAIL:-}" ] && exit 3; printf 'dump-bytes' ;;
+  *" mongodump "*) [ -n "${FAKE_DUMP_FAIL:-}" ] && exit 3; printf 'dump-'
+    while [ -n "${FAKE_DUMP_GATE:-}" ] && [ ! -e "$FAKE_DUMP_GATE" ]; do sleep 0.05; done; printf 'bytes' ;;
   *" tar czf "*) printf 'tar-bytes' ;;
   *" services.ops_alerts "*) exit 0 ;;
 esac
@@ -349,6 +350,43 @@ def test_backup_script_dump_failure_cleans_partial(tmp_path):
     assert res.returncode == 1 and "langkah 'mongodump' gagal" in res.stdout
     assert not list(bdir.glob("*.part")) and not list(bdir.glob("db-*"))
     assert "/fail" in log.read_text()
+
+
+@needs_bash
+def test_backup_script_second_run_leaves_running_backup_alone(tmp_path):
+    """Cron 02:30 + backup manual bersamaan: yang tidak mendapat kunci berhenti tanpa menyentuh berkas `.part` yang sedang
+    ditulis. Dulu trap-nya menghapus SEMUA `*.part` → backup yang berjalan ikut gagal di `mv` (tidak ada backup hari itu)."""
+    gate = tmp_path / "gate"
+    app, bdir, log, env = _backup_env(tmp_path, FAKE_DUMP_GATE=str(gate))
+    cmd = ["bash", str(REPO / "deploy" / "backup.sh"), "--app-dir", str(app), "--backup-dir", str(bdir)]
+    first = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    try:
+        for _ in range(200):
+            if any(p.stat().st_size for p in bdir.glob("db-*.part")):
+                break
+            time.sleep(0.05)
+        [part] = bdir.glob("db-*.part")
+        second = _run_backup(app, bdir, env)
+        assert second.returncode == 1 and "Backup lain sedang berjalan" in second.stderr
+        assert part.exists()                                                      # kode lama: terhapus
+        assert "/fail" not in log.read_text() and "backup GAGAL" not in second.stdout      # bukan alarm palsu
+        gate.touch()
+        out, _ = first.communicate(timeout=60)
+    finally:
+        gate.touch()
+        first.kill()
+    assert first.returncode == 0, out                                             # kode lama: gagal di langkah mongodump
+    [db_file] = bdir.glob("db-*.archive.gz")
+    assert db_file.read_text() == "dump-bytes" and not list(bdir.glob("*.part"))
+
+
+@needs_bash
+def test_backup_script_cleans_stale_partial_of_dead_run(tmp_path):
+    """Sisa `.part` proses yang mati mendadak (listrik/kill -9) dibersihkan backup berikutnya setelah memegang kunci."""
+    app, bdir, _log, env = _backup_env(tmp_path)
+    (bdir / "db-2026-01-01-0230.archive.gz.part").write_text("setengah")
+    assert _run_backup(app, bdir, env).returncode == 0
+    assert not list(bdir.glob("*.part"))
 
 
 @needs_bash
