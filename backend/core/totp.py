@@ -71,7 +71,7 @@ def verify_step(secret_b32: str, code: str | None, *, at: float | None = None, w
                 digits: int = DIGITS, period: int = PERIOD) -> int | None:
     """Nomor langkah yang cocok dengan `code` dalam jendela ±`window`, atau None (kode salah/format salah)."""
     c = normalize_code(code)
-    if len(c) != digits or not c.isdigit():
+    if len(c) != digits or not (c.isascii() and c.isdigit()):   # digit Unicode ('١٢٣') membuat compare_digest melempar
         return None
     try:
         key = decode_secret(secret_b32)

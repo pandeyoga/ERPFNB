@@ -113,6 +113,7 @@ FINANCE_SOD_TYPES: dict[str, str] = {
     "cash_voucher": "voucher kas/bank",
     "fund_transfer": "pemindahan dana",
     "petty_cash": "transaksi kas kecil",
+    "urgent_purchase": "urgent purchase",
 }
 _SOD_ACTIONS = {"approve": "menyetujui", "post": "memposting", "post_now": "memposting langsung",
                 "send": "menerbitkan", "write_off": "me-write-off", "execute": "mengeksekusi"}

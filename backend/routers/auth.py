@@ -82,8 +82,8 @@ async def mfa_setup(user: dict = Depends(current_user)):
 
 @router.post("/mfa/enable")
 async def mfa_enable(payload: MfaEnableIn, response: Response, user: dict = Depends(current_user)):
-    """Aktifkan 2FA → 10 kode pemulihan (sekali tampil). Sesi lain berakhir; sesi ini diganti baru."""
-    out = await mfa_service.enable(user, payload.code)
+    """Aktifkan 2FA (password + kode) → 10 kode pemulihan (sekali tampil). Sesi lain berakhir; sesi ini diganti baru."""
+    out = await mfa_service.enable(user, payload.code, password=payload.password)
     _set_session_cookies(response, out["session"])
     return ok_envelope({"enabled": True, "recovery_codes": out["recovery_codes"], **out["session"]})
 

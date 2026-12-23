@@ -170,6 +170,10 @@ MFA_ENROLL_CLAIM = "mfa_enroll"
 MFA_ENROLL_ALLOWED_PREFIX = "/api/auth/"
 
 
+def mfa_enroll_error() -> ForbiddenError:
+    return ForbiddenError("Aktifkan verifikasi 2 langkah (2FA) dulu — wajib untuk peran Anda", code="MFA_ENROLL_REQUIRED")
+
+
 def _same_origin(request: Request) -> bool:
     origin = request.headers.get("origin") or request.headers.get("referer")
     if not origin:
@@ -205,8 +209,7 @@ async def current_user(request: Request, authorization: str | None = Header(defa
         raise UnauthorizedError("Sesi sudah berakhir — silakan login ulang", code="TOKEN_REVOKED")
     mfa_enroll = bool(payload.get(MFA_ENROLL_CLAIM))
     if mfa_enroll and not request.url.path.startswith(MFA_ENROLL_ALLOWED_PREFIX):
-        raise ForbiddenError("Aktifkan verifikasi 2 langkah (2FA) dulu — wajib untuk peran Anda",
-                             code="MFA_ENROLL_REQUIRED")
+        raise mfa_enroll_error()
     try:
         request.state.session_id = payload.get("sid")
         request.state.user_id = user_id   # log akses & audit unduhan (core/middleware.py)

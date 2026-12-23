@@ -110,6 +110,7 @@ _QUICK_ACTION_PERMS = {
     "fund_transfer": ("finance.voucher.approve", "finance.voucher.approve_high"),
     "credit_note": ("finance.voucher.approve", "finance.voucher.approve_high"),
     "petty_cash": ("finance.payment.approve", "outlet.daily_sales.validate"),       # keduanya (holds_required)
+    "urgent_purchase": ("finance.payment.approve",),
 }
 
 
@@ -204,6 +205,10 @@ async def quick_action(body: QuickActionIn,
         from services import outlet_service
         res = await (outlet_service.approve_petty_cash(eid, user=user) if action == "approve"
                      else outlet_service.reject_petty_cash(eid, reason=reason, user=user))
+    elif et == "urgent_purchase":
+        from services import outlet_service
+        res = await (outlet_service.approve_urgent_purchase(eid, user=user) if action == "approve"
+                     else outlet_service.reject_urgent_purchase(eid, reason=reason, user=user))
     elif et in ("stock_transfer", "ar_invoice"):
         if action == "approve":
             res = await approval_service.approve(et, eid, user=user, note=note)

@@ -27,7 +27,9 @@ def fresh_db(monkeypatch, name: str):
     monkeypatch.setattr(core_db, "_db", mdb)
     monkeypatch.setattr(core_db, "STRICT_COLLECTIONS", True)
     from core import runtime_config
+    from core.rate_limiter import limiter
     runtime_config.invalidate()
+    limiter._store.clear()      # kuota per menit hidup sepanjang proses: pemakaian berkas tes lain → 429 palsu
     return mdb
 
 

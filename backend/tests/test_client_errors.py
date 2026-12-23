@@ -107,3 +107,28 @@ def test_frontend_reports_with_relative_url_and_rate_limit():
     eb = (fe / "components" / "shared" / "ErrorBoundary.jsx").read_text()
     assert "reportClientError(" in eb and "if (backendUrl)" not in eb
     assert "reportClientError(" in (fe / "lib" / "logger.js").read_text()
+
+
+def test_unicode_separators_surrogates_and_tokens_are_neutralised(monkeypatch, caplines):
+    """U+2028/U+0085 dianggap baris baru oleh sebagian penampil log; surrogate sendirian membuat handler UTF-8 gagal menulis
+    (galat hilang + traceback logging); token di pesan galat tidak boleh masuk log."""
+    fresh_db(monkeypatch, "t_client_errors")
+    jwt = "eyJhbGciOiJIUzI1NiJ9." + "eyJzdWIiOiJ1LTEifQ" + "." + "c2lnbmF0dXJlLXVqaQ"
+    raw = json.dumps({"message": f"a\u2028FAKE\u0085b\u202ec {jwt} Bearer {'q' * 30} token={'z' * 12}",
+                      "stack": f"Error: {jwt[:40]}\n at x", "path": "/erp/x"})
+    raw = raw.replace("a\\u2028", "a\\ud800\\u2028")                                  # surrogate sendirian, sah di JSON
+    r = _post(raw)
+    assert r.status_code == 200 and r.json()["data"]["logged"] is True
+    [line] = caplines
+    line.encode("utf-8")                                                               # kode lama: UnicodeEncodeError
+    assert len(line.splitlines()) == 1 and "\u202e" not in line                       # kode lama: 3 baris
+    assert "FAKE" in line and "[token]" in line
+    assert "eyJ" not in line and "q" * 30 not in line and "z" * 12 not in line
+
+
+def test_ordinary_error_messages_are_not_masked():
+    """Penyamaran tidak merusak pesan galat biasa yang dibutuhkan untuk diagnosa."""
+    from services.client_errors import summarize
+    for msg in ("Unexpected token '<', \"<!DOCTYPE \"... is not valid JSON", "Cannot read properties of undefined (reading 'token')",
+                "Loading chunk 4821 failed.", "Request failed with status code 401"):
+        assert summarize({"message": msg})["msg"] == msg

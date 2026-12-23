@@ -76,6 +76,7 @@ MONEY_ROUTES: tuple[tuple[str, str, str], ...] = (
     ("POST", "/api/outlet/petty-cash/{id_}/reject", "petty_cash"),
     ("POST", "/api/outlet/urgent-purchases", "petty_cash"),
     ("POST", "/api/outlet/urgent-purchases/{id_}/approve", "petty_cash"),
+    ("POST", "/api/outlet/urgent-purchases/{id_}/reject", "petty_cash"),
     # ── penjualan → jurnal ──
     ("POST", "/api/outlet/daily-sales/{id_}/validate", "sales"),
     ("POST", "/api/imports/{batch_id}/commit", "sales"),

@@ -50,6 +50,7 @@ export const MONEY_ROUTES = [
   ["POST", "/api/outlet/petty-cash/{id_}/reject"],
   ["POST", "/api/outlet/urgent-purchases"],
   ["POST", "/api/outlet/urgent-purchases/{id_}/approve"],
+  ["POST", "/api/outlet/urgent-purchases/{id_}/reject"],
   ["POST", "/api/outlet/daily-sales/{id_}/validate"],
   ["POST", "/api/imports/{batch_id}/commit"],
   ["POST", "/api/imports/{batch_id}/rollback"],

@@ -101,14 +101,22 @@ async def check_key_on_startup() -> None:
 
     Membuat kunci baru pada kondisi itu membuat seluruh rahasia lama tak terbaca secara permanen. Kunci ada tetapi
     tidak cocok (dirotasi tanpa migrasi) → galat log keras, aplikasi tetap jalan (rahasia diisi ulang di Admin).
+
+    Dua sumber ciphertext: rahasia integrasi (`system_settings`) dan rahasia 2FA pengguna (`users.mfa_secret`). Yang
+    kedua tidak bisa "diisi ulang" oleh pemiliknya — kunci salah berarti kode TOTP DAN kode pemulihan (hash berkunci
+    turunan kunci yang sama) ditolak untuk semua akun 2FA; jalur darurat: `python -m scripts.mfa_reset`.
     """
     from core.db import get_db
     from utils.mongo_regex import prefix_match
-    sample = await get_db().system_settings.find_one({"value": prefix_match(PREFIX)}, {"_id": 0, "value": 1})
-    if sample and not has_configured_key():
+    db = get_db()
+    sample = await db.system_settings.find_one({"value": prefix_match(PREFIX)}, {"_id": 0, "value": 1})
+    mfa = [u["mfa_secret"] async for u in db.users.find(
+        {"mfa_enabled": True, "deleted_at": None, "mfa_secret": prefix_match(PREFIX)}, {"_id": 0, "mfa_secret": 1})]
+    if (sample or mfa) and not has_configured_key():
+        where = " dan ".join([*(["system_settings"] if sample else []), *([f"2FA {len(mfa)} akun"] if mfa else [])])
         raise SecretsKeyError(
-            "system_settings berisi rahasia terenkripsi tetapi SECRETS_ENCRYPTION_KEY / berkas .app_secret tidak ada. "
-            "Pulihkan kunci lama (lihat docs/DEPLOY.md) — kunci baru TIDAK dibuat otomatis.")
+            f"Database berisi rahasia terenkripsi ({where}) tetapi SECRETS_ENCRYPTION_KEY / berkas .app_secret tidak "
+            "ada. Pulihkan kunci lama (lihat docs/DEPLOY.md) — kunci baru TIDAK dibuat otomatis.")
     fernet = _get_fernet()   # memvalidasi env/berkas (SecretsKeyError bila rusak); instalasi baru → kunci dibuat
     if sample:
         try:
@@ -116,6 +124,16 @@ async def check_key_on_startup() -> None:
         except InvalidToken:
             logger.error("SECRETS_ENCRYPTION_KEY tidak cocok dengan rahasia tersimpan — isi ulang rahasia di "
                          "Admin › Integrations atau pulihkan kunci lama")
+    unreadable = 0
+    for value in mfa:
+        try:
+            fernet.decrypt(value[len(PREFIX):].encode("ascii"))
+        except InvalidToken:
+            unreadable += 1
+    if unreadable:
+        logger.error("SECRETS_ENCRYPTION_KEY tidak cocok dengan rahasia 2FA: %d dari %d akun 2FA TIDAK BISA LOGIN (kode "
+                     "autentikator maupun kode pemulihan ditolak). Pulihkan kunci lama, atau reset 2FA satu Super Admin "
+                     "di server: python -m scripts.mfa_reset --email <email> (docs/RUNBOOK.md §3)", unreadable, len(mfa))
 
 
 def _get_fernet() -> Fernet:

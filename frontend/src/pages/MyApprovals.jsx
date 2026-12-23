@@ -205,6 +205,7 @@ export default function MyApprovals() {
                     index={i}
                     guardLog={guardLogs[it.entity_id]}
                     busy={actioning?.startsWith(it.entity_id)}
+                    canOpen={canOpenPath(user, it.link)}
                     onApprove={() => quickAction(it, "approve")}
                     onReject={() => { setRejectModal({ item: it }); setRejectReason(""); }}
                   />
@@ -268,10 +269,11 @@ function Count({ n }) {
   return <span className="ml-1 rounded-full bg-foreground/10 px-1.5 text-[11px] leading-4 tabular-nums">{n}</span>;
 }
 
-function SwipeRow({ item, index, guardLog, busy, onApprove, onReject }) {
+function SwipeRow({ item, index, guardLog, busy, canOpen, onApprove, onReject }) {
   const Icon = ENTITY_ICONS[item.entity_type] || Inbox;
   const isSevere = guardLog?.severity === "severe";
   const isMild   = guardLog?.severity === "mild";
+  const title = item.title || item.describe || item.doc_no || item.entity_id?.slice(0, 8);
 
   return (
     <motion.div
@@ -305,14 +307,18 @@ function SwipeRow({ item, index, guardLog, busy, onApprove, onReject }) {
         {/* Info block */}
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-1.5 flex-wrap leading-tight">
-            <Link
-              to={item.link}
-              className="font-mono text-xs font-semibold truncate hover:underline max-w-[160px] md:max-w-[280px]"
-              data-testid={`queue-row-${item.entity_id}`}
-              onClick={e => e.stopPropagation()}
-            >
-              {item.title || item.describe || item.doc_no || item.entity_id?.slice(0,8)}
-            </Link>
+            {canOpen ? (
+              <Link
+                to={item.link}
+                className="font-mono text-xs font-semibold truncate hover:underline max-w-[160px] md:max-w-[280px]"
+                data-testid={`queue-row-${item.entity_id}`}
+                onClick={e => e.stopPropagation()}
+              >
+                {title}
+              </Link>
+            ) : (
+              <span className="font-mono text-xs font-semibold" data-testid={`queue-row-${item.entity_id}`}>{title}</span>
+            )}
             <span className="text-[11px] uppercase tracking-wide text-muted-foreground font-semibold">{item.label}</span>
             <StatusPill status={item.status} />
             {guardLog && (
@@ -369,11 +375,13 @@ function SwipeRow({ item, index, guardLog, busy, onApprove, onReject }) {
             <X className="h-3 w-3" />
             <span className="hidden sm:inline">Tolak</span>
           </Button>
-          <Link to={item.link} onClick={e => e.stopPropagation()}>
-            <Button size="icon-sm" variant="ghost" aria-label="Buka detail" data-testid={`detail-${item.entity_id}`}>
-              <ChevronRight className="h-3.5 w-3.5" />
-            </Button>
-          </Link>
+          {canOpen && (
+            <Link to={item.link} onClick={e => e.stopPropagation()}>
+              <Button size="icon-sm" variant="ghost" aria-label="Buka detail" data-testid={`detail-${item.entity_id}`}>
+                <ChevronRight className="h-3.5 w-3.5" />
+              </Button>
+            </Link>
+          )}
         </div>
       </div>
 

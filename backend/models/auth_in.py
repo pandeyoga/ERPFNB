@@ -12,7 +12,8 @@ from pydantic import BaseModel, ConfigDict, StringConstraints
 Code = Annotated[str, StringConstraints(strip_whitespace=True, max_length=16)]
 Recovery = Annotated[str, StringConstraints(strip_whitespace=True, max_length=32)]
 Token = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2048)]
-Secret = Annotated[str, StringConstraints(max_length=256)]
+# Sandi dipakai apa adanya (spasi di awal/akhir ikut di-hash saat dibuat) — jangan dipangkas seperti field lain.
+Secret = Annotated[str, StringConstraints(strip_whitespace=False, max_length=256)]
 Reason = Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)]
 
 
@@ -21,7 +22,9 @@ class _In(BaseModel):
 
 
 class MfaEnableIn(_In):
-    """Kode 6 digit dari aplikasi autentikator untuk rahasia yang baru dibuat (`POST /mfa/setup`)."""
+    """Aktifkan 2FA: password akun saat ini (sesi curian tidak cukup) + kode 6 digit dari aplikasi autentikator untuk
+    rahasia yang baru dibuat (`POST /mfa/setup`)."""
+    password: Secret
     code: Code
 
 

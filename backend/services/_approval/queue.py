@@ -29,6 +29,7 @@ _LEGACY_AMOUNT_FIELD = {
     "fund_transfer": "amount",
     "credit_note": "total",
     "petty_cash": "amount",
+    "urgent_purchase": "total",
 }
 
 # Pengajuan Saya (self-service): penyetuju tidak boleh menyetujui pengajuannya sendiri
@@ -156,6 +157,18 @@ ENTITY_QUERY_PROFILES = {
         "link": lambda d: "/outlet/petty-cash",
         "secondary": "outlet_id",
     },
+    "urgent_purchase": {
+        "collection": "urgent_purchases",
+        "statuses": ["submitted"],
+        "status_field": "status",
+        "amount_label": "Total",
+        # isi belanja ikut tampil: GM/Owner memutuskan dari antrean (portal Outlet tidak terbuka bagi mereka)
+        "describe": lambda d: " · ".join(x for x in (
+            ", ".join(str(i.get("name")) for i in (d.get("items") or [])[:3] if i.get("name")),
+            d.get("vendor_text"), d.get("purchase_date"), d.get("notes")) if x) or "Pembelian mendadak",
+        "link": lambda d: "/outlet/urgent-purchase",
+        "secondary": "outlet_id",
+    },
     "leave_request": {
         "collection": "leave_requests",
         "statuses": ["submitted", "awaiting_approval"],
@@ -199,6 +212,7 @@ QUEUE_ENTITY_LABELS = {
     "fund_transfer":     "Pemindahan Dana",
     "credit_note":       "Nota & Refund",
     "petty_cash":        "Kas Kecil",
+    "urgent_purchase":   "Urgent Purchase",
     "stock_transfer":    "Stock Transfer",
     "ar_invoice":        "AR Invoice",
 }
@@ -220,6 +234,7 @@ def default_required_perms(entity_type: str) -> list[str]:
         "fund_transfer":    ["finance.voucher.approve", "finance.voucher.approve_high"],
         "credit_note":      ["finance.voucher.approve", "finance.voucher.approve_high"],
         "petty_cash":       ["finance.payment.approve", "outlet.daily_sales.validate"],
+        "urgent_purchase":  ["finance.payment.approve"],
         "stock_transfer":   ["inventory.adjustment.approve"],
         "ar_invoice":       ["finance.ar.send"],
     }.get(entity_type, [])

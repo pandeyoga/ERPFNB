@@ -86,6 +86,9 @@ async def set_value(
     if is_env_only(key):
         raise ValidationError(f"{key.strip()} hanya bisa diatur lewat env server (.env), bukan Admin → Integrations "
                               "— konfigurasi infrastruktur (penyimpanan berkas, URL pemantau; audit S-29)", field="key")
+    from services import mfa_service
+    if key == mfa_service.SETTING_KEY:   # salah ketik peran = 2FA diam-diam tidak dipaksakan → tolak saat disimpan
+        value = await mfa_service.normalize_required_roles(value)
     await _ensure_index()
     meta = KNOWN_SETTINGS.get(key, {})
     # S-18 / A3-22: kunci yang di katalog (atau dari namanya) rahasia SELALU terenkripsi — pemanggil hanya boleh

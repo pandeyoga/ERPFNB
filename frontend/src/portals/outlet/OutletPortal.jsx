@@ -63,7 +63,7 @@ export default function OutletPortal() {
         <Route path="kdo" element={<Navigate to="/outlet/daily-orders?type=kdo" replace />} />
         <Route path="bdo" element={<Navigate to="/outlet/daily-orders?type=bdo" replace />} />
         <Route path="fdo" element={<Navigate to="/outlet/daily-orders?type=fdo" replace />} />
-        <Route path="urgent-purchase" element={g("procurement.pr.create", <UrgentPurchaseList />)} />
+        <Route path="urgent-purchase" element={g(["outlet.urgent_purchase.create", "finance.payment.approve"], <UrgentPurchaseList />)} />
         {/* Deprecated: Daily Close = Langkah 4 di End of Day (komponen yang sama). Rute dipertahankan
             untuk tautan lama; halaman menampilkan banner ke /outlet/end-of-day. */}
         <Route path="daily-close" element={<LegacyRedirect to="/outlet/end-of-day?step=3" />} />

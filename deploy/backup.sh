@@ -71,8 +71,8 @@ NO_ALARM=0
 finish() {  # trap EXIT: keluar tidak-nol (set -e di langkah mana pun) → bersihkan + alarm
   local rc=$?
   [ "$rc" -eq 0 ] && return 0
-  rm -f "$BACKUP_DIR"/*.part 2>/dev/null || true
-  [ "$NO_ALARM" = 1 ] && exit "$rc"
+  [ "$NO_ALARM" = 1 ] && exit "$rc"   # tidak memegang kunci → berkas *.part milik backup yang sedang berjalan
+  rm -f ${DB_OUT:+"$DB_OUT.part"} ${UP_OUT:+"$UP_OUT.part"} 2>/dev/null || true
   local msg="langkah '$STEP' gagal (exit $rc)"
   echo "$(date '+%F %T') backup GAGAL: $msg" || true
   log_err "backup GAGAL: $msg"
@@ -89,6 +89,7 @@ install -d -m 700 "$BACKUP_DIR"
 mkdir -p "$(dirname "$LOCK_FILE")"
 exec 9>"$LOCK_FILE"
 if ! flock -n 9; then NO_ALARM=1; echo "  ✗ Backup lain sedang berjalan ($LOCK_FILE)" >&2; exit 1; fi
+rm -f "$BACKUP_DIR"/*.part 2>/dev/null || true   # sisa proses yang mati mendadak (kunci sudah dipegang: tidak ada pemilik lain)
 
 # ── sisa disk ──────────────────────────────────────────────────────────────
 STEP="cek sisa disk"
