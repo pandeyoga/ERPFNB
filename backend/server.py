@@ -174,7 +174,9 @@ async def lifespan(_: FastAPI):
         logger.exception("sourcing_migration_failed")
 
     try:
-        from services.rbac_sync import ensure_rbac_grants, ensure_role_defaults
+        from services.rbac_sync import ensure_owner_role, ensure_rbac_grants, ensure_role_defaults
+        if await ensure_owner_role():
+            logger.info("rbac: peran OWNER dibuat (belum diberikan ke siapa pun)")
         n = await ensure_rbac_grants()
         await ensure_role_defaults()
         if n:

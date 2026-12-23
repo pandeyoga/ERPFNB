@@ -4,9 +4,10 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Plus, Wallet, ArrowDownCircle, ArrowUpCircle, ArrowLeftRight,
-  AlertTriangle, Store,
+  AlertTriangle, Store, XCircle,
 } from "lucide-react";
-import api, { unwrap } from "@/lib/api";
+import api, { unwrap, unwrapError } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { newIdempotencyKey, idempotencyConfig } from "@/lib/idempotency";
 import AsyncButton from "@/components/shared/AsyncButton";
 import { Button } from "@/components/ui/button";
@@ -21,7 +22,9 @@ import EmptyState from "@/components/shared/EmptyState";
 import PageHeader from "@/components/shared/PageHeader";
 import CompactStatCard from "@/components/shared/CompactStatCard";
 import DataTable from "@/components/shared/DataTable";
+import RowActions from "@/components/shared/RowActions";
 import StatusPill from "@/components/shared/StatusPill";
+import { promptDialog } from "@/components/shared/confirmDialog";
 import ItemAutocomplete from "@/components/shared/ItemAutocomplete";
 import VendorAutocomplete from "@/components/shared/VendorAutocomplete";
 import GLSuggestion from "@/components/shared/GLSuggestion";
@@ -37,6 +40,9 @@ export default function PettyCashList({ embedded = false }) {
   const [showForm, setShowForm] = useState(false);
   const [pickOutlet, setPickOutlet] = useState(false);
   const [page, setPage] = useState(1);
+
+  const { can } = useAuth();
+  const canDecide = can("finance.payment.approve") && can("outlet.daily_sales.validate"); // = guard approve/reject
 
   const aggregateMode = !outletId;
   const outletMap = useMemo(
@@ -109,6 +115,23 @@ export default function PettyCashList({ embedded = false }) {
   const balances = balanceQuery.data?.balances || {};
 
   const loadList = () => { listQuery.refetch(); balanceQuery.refetch(); };
+
+  const reject = async (t) => {
+    const reason = await promptDialog({
+      title: "Tolak transaksi kas kecil",
+      description: `${fmtRp(t.amount || 0)} · ${t.description || fmtDate(t.txn_date)}. Saldo dan jurnal tidak berubah.`,
+      label: "Alasan penolakan",
+      placeholder: "Mis. nominal salah input",
+      required: true,
+      multiline: true,
+      destructive: true,
+      confirmText: "Tolak",
+      testId: "pc-reject-dialog",
+    });
+    if (!reason) return;
+    try { await api.post(`/outlet/petty-cash/${t.id}/reject`, { reason }); toast.success("Transaksi ditolak"); loadList(); }
+    catch (e) { toast.error(unwrapError(e)); }
+  };
 
   const totalPages = Math.max(1, Math.ceil((meta.total || 0) / (meta.per_page || 20)));
 
@@ -200,16 +223,33 @@ export default function PettyCashList({ embedded = false }) {
             },
             {
               key: "status", label: "Status",
-              render: t => t.status === "pending_approval" ? (
-                <AsyncButton size="sm" variant="outline" busyText="Menyetujui…"
-                  data-testid={`pc-approve-${t.id}`}
-                  title="Menunggu approval — klik untuk menyetujui"
-                  onClick={async () => {
-                    try { await api.post(`/outlet/petty-cash/${t.id}/approve`); toast.success("Disetujui & dijurnal"); loadList(); }
-                    catch (e) { toast.error(e.response?.data?.errors?.[0]?.message || "Gagal approve"); }
-                  }}>Setujui</AsyncButton>
-              ) : <StatusPill status={t.status} />,
+              render: t => (
+                <div className="space-y-0.5">
+                  <StatusPill status={t.status} />
+                  {t.status === "rejected" && t.rejected_reason && (
+                    <div className="text-xs text-muted-foreground max-w-[220px]">{t.rejected_reason}</div>
+                  )}
+                </div>
+              ),
             },
+            ...(canDecide ? [{
+              key: "actions", label: "Aksi",
+              render: t => t.status !== "pending_approval" ? null : (
+                <RowActions
+                  testId={`pc-actions-${t.id}`}
+                  primary={(
+                    <AsyncButton size="sm" variant="outline" busyText="Menyetujui…"
+                      data-testid={`pc-approve-${t.id}`}
+                      onClick={async () => {
+                        try { await api.post(`/outlet/petty-cash/${t.id}/approve`); toast.success("Disetujui & dijurnal"); loadList(); }
+                        catch (e) { toast.error(unwrapError(e)); }
+                      }}>Setujui</AsyncButton>
+                  )}
+                  promote={false}
+                  items={[{ label: "Tolak", icon: XCircle, destructive: true, testId: `pc-reject-${t.id}`, onSelect: () => reject(t) }]}
+                />
+              ),
+            }] : []),
           ]}
           rows={items}
           loading={loading}

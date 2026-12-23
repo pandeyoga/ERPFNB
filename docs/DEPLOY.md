@@ -579,8 +579,8 @@ Langkah sama dengan §4h (backup BSON dulu). Tidak ada migrasi data. **Jalankan 
    (hanya HTTPS) untuk halaman aplikasi. Jawaban Asisten AI **mengalir** lewat `/api/ai/agent/runs/*/stream` (Caddy tanpa
    buffering untuk path itu). Di belakang nginx ("VPS bersama", §6a) header `X-Accel-Buffering: no` sudah membuat nginx tidak
    menahan aliran; proxy lain: matikan buffering untuk path itu. Bila aliran gagal, UI otomatis kembali ke polling.
-2. **Izin CMS** — route CMS kini memakai `admin.cms.read`/`admin.cms.write` (dulu hanya Super Admin yang lolos). Belum ada
-   peran bawaan yang memegangnya: beri izin itu ke peran editor CMS di Admin › Roles bila perlu.
+2. **Izin CMS** — route CMS kini memakai `admin.cms.read`/`admin.cms.write` (dulu hanya Super Admin yang lolos). Sejak §4r
+   peran OWNER memegangnya; beri izin itu ke peran editor CMS lain di Admin › Roles bila perlu.
 3. **2FA (TOTP)** — tiap pengguna bisa mengaktifkan di menu pengguna › *Keamanan Akun* (QR + 10 kode pemulihan).
    Untuk mewajibkan: aktifkan dulu 2FA akun Anda sendiri, lalu isi `MFA_REQUIRED_ROLES` (mis.
    `SUPER_ADMIN,OWNER,FINANCE_MANAGER`; `*` = semua staf) di Admin › Integrations › Lainnya — pengguna peran itu yang
@@ -595,7 +595,7 @@ Langkah sama dengan §4h (backup BSON dulu). Tidak ada migrasi data. **Jalankan 
    Isi kontak & RPO/RTO di `docs/RUNBOOK.md`.
 5. **Tata kelola AI** — AI › Pengaturan: batas bulanan per pengguna / per fitur, override per peran (AI & aksi tulis AI
    boleh/tidak), riwayat versi kebijakan, jam tenang notifikasi, dan kartu *Kesehatan AI*. Bawaan tidak mengubah apa pun
-   (tanpa batas, jam tenang mati). Catatan: bulan anggaran = bulan UTC; pengguna berperan ganda mendapat nilai paling longgar.
+   (tanpa batas, jam tenang mati). Bulan anggaran = bulan WIB (sejak §4r); pengguna berperan ganda mendapat nilai paling longgar.
 6. **WhatsApp** — webhook resmi Meta: `WHATSAPP_PROVIDER=meta`, isi `META_WEBHOOK_VERIFY_TOKEN` & `META_APP_SECRET`,
    callback `https://<domain>/api/wa/webhook/meta` (field `messages`). Voice note masuk + `TTS_API_URL` terisi → jawaban
    juga dikirim sebagai audio (Evolution). Hasil otomasi bisa jatuh ke Telegram/email bila kanal utama gagal
@@ -606,6 +606,28 @@ Langkah sama dengan §4h (backup BSON dulu). Tidak ada migrasi data. **Jalankan 
    konsultan pajak memverifikasi** (`docs/tax/VERIFIKASI_PAJAK_2026-12.md` butir 19).
 8. **Sesudah update**: `curl -sI https://<domain>/ | grep -i content-security-policy` ada; buka Asisten AI → jawaban
    tampil mengalir; AI › Pengaturan → kartu Kesehatan hijau; `sudo fnb-erp-backup` sukses (cek ping/alarm).
+
+## 4r. Update — izin bawaan peran, OWNER, kas kecil & revenue brand (23 Desember 2026)
+
+Langkah sama dengan §4h (backup BSON dulu). Tidak ada perubahan `.env`.
+
+1. **Izin bawaan peran dipulihkan saat boot.** Di instalasi yang dibuat dengan `deploy/install.sh`, backend menyala sebelum
+   peran dibuat sehingga izin bawaan tambahan tidak pernah diberikan (mis. FINANCE_MANAGER kurang 30 izin, OUTLET_MANAGER 12).
+   Boot pertama sesudah update melengkapinya **sekali**; izin yang tercatat sebagai bawaan lalu dicabut admin tidak dikembalikan.
+   Akibatnya pengguna bisa melihat menu/aksi baru sesuai perannya. **Periksa Admin › Roles** sesudah update dan cabut yang
+   tidak Anda inginkan. Pengguna perlu muat ulang halaman.
+2. **Peran OWNER** dibuat bila belum ada (dulu hanya di data demo). Isinya akses baca lintas modul, persetujuan, CMS
+   (`admin.cms.read`/`write`) dan `finance.sod.override`. Belum dipegang siapa pun: Super Admin memberikannya di Admin › Users.
+   Bila Anda menghapus peran ini, ia tidak dibuat ulang.
+3. **LB Fund** — FINANCE_MANAGER kini bisa membaca (`hr.lb_fund.read`). FINANCE_STAFF tidak, karena izin `hr.*` apa pun ikut
+   membuka portal SDM.
+4. **Tutup harian ditahan kas kecil yang menunggu persetujuan** (isi ulang/penyesuaian tanggal itu). Penyetuju menekan
+   *Setujui* atau *Tolak* (alasan wajib; tanpa jurnal) di Outlet › Kas Kecil. Sebelum update, putuskan transaksi lama yang
+   masih menunggu agar toko tidak tertahan. Setujui/tolak kas kecil & urgent purchase kini hanya untuk toko dalam lingkup
+   pengguna.
+5. **Drilldown brand** — kartu Revenue kini revenue neto buku besar (tanpa pajak & service), sama dengan GP % dan Net di
+   sebelahnya; penjualan kotor ada di keterangan kartu. Angkanya wajar lebih kecil dari sebelumnya.
+6. **Anggaran AI** dihitung per bulan & hari WIB (dulu UTC). Pemakaian lama tidak dihitung ulang.
 
 ## 5. Backup
 

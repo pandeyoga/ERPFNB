@@ -598,7 +598,7 @@ Uji penuh dengan Claude Opus di data demo (25 Nov 2026): putaran awal 33/37 lulu
 
 **Masih terbuka**: uji eval penuh dengan Claude sungguhan untuk 40 kasus baru (berbiaya, belum dijalankan); uji gateway
 nyata (Meta Cloud API, Evolution `sendWhatsAppAudio`, kirim media Meta belum didukung → teks); bulan anggaran memakai
-bulan UTC `ai_usage.month` (selisih 7 jam di pergantian bulan); peringatan anggaran 80% tidak ikut jam tenang (alarm);
+bulan WIB `ai_usage.month` (sejak 2026-12-23; dulu UTC); peringatan anggaran 80% tidak ikut jam tenang (alarm);
 antrean pekerjaan panjang terpisah (§6.9, impor besar/riset); Batch API untuk pekerjaan malam (§9); email/folder masuk
 selain IMAP; uji beban; DPIA & persetujuan UU PDP (konsultan hukum, §8).
 

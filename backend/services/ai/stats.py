@@ -8,6 +8,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
+from core.clock import local_date_str
 from core.db import get_db
 
 
@@ -40,13 +41,18 @@ async def usage_report(month: Optional[str] = None) -> dict:
         r["user_name"] = names.get(r["user_id"], "Sistem" if not r["user_id"] else r["user_id"])
     daily = await db.ai_usage.aggregate([
         {"$match": {"month": m}},
-        {"$group": {"_id": {"$substr": ["$ts", 0, 10]}, "cost_usd": {"$sum": "$cost_usd"}, "calls": {"$sum": 1}}},
-        {"$sort": {"_id": 1}},
-    ]).to_list(40)
+        {"$group": {"_id": {"$substr": ["$ts", 0, 13]}, "cost_usd": {"$sum": "$cost_usd"}, "calls": {"$sum": 1}}},
+    ]).to_list(800)
+    # per jam UTC → hari WIB (sama dengan `month`): 00:00–06:59 WIB tidak jatuh ke hari sebelumnya
+    per_day: dict[str, dict] = {}
+    for h in daily:
+        d = per_day.setdefault(local_date_str(f"{h['_id']}:00:00+00:00") or h["_id"][:10], {"cost_usd": 0.0, "calls": 0})
+        d["cost_usd"] += h["cost_usd"]
+        d["calls"] += h["calls"]
     policy = await ai_client.get_policy()
     return {**summary, "budget_usd": policy.get("monthly_budget_usd"),
             "by_feature": await _usage_group(m, "feature"), "by_user": by_user,
-            "daily": [{"date": d["_id"], "cost_usd": round(d["cost_usd"], 4), "calls": d["calls"]} for d in daily]}
+            "daily": [{"date": k, "cost_usd": round(d["cost_usd"], 4), "calls": d["calls"]} for k, d in sorted(per_day.items())]}
 
 
 async def quality_report(days: int = 30) -> dict:

@@ -19,6 +19,7 @@ from core.money import HALF_UP, dual, to_cents  # noqa: E402
 from services._money.spec import mark as money_mark  # noqa: E402
 from core.security import hash_password  # noqa: E402
 from core.clock import now_iso as now  # noqa: E402
+from services.rbac_sync import OWNER_ROLE  # noqa: E402 — satu definisi dengan seed produksi
 
 
 def doc(extra: dict | None = None) -> dict:
@@ -30,36 +31,6 @@ def doc(extra: dict | None = None) -> dict:
     if extra:
         base.update(extra)
     return base
-
-
-OWNER_ROLE = {
-    "code": "OWNER",
-    "name": "Owner / Founder",
-    "description": "Read-only finance + executive + cash position. Approve PR/PO/PAY. Mobile-friendly.",
-    "permissions": [
-        # Executive & dashboards
-        "executive.dashboard.read", "executive.drilldown.read", "executive.export",
-        # Cash position (Phase 11B)
-        "finance.cash.read",
-        # Finance reads
-        "finance.report.profit_loss", "finance.report.balance_sheet",
-        "finance.report.cashflow", "finance.ap.read",
-        "finance.journal_entry.read",
-        # AI
-        "ai.chat.use", "ai.exec_qa.use", "ai.forecast.read", "ai.anomaly.read",
-        "search.global.use",
-        # Approvals
-        "procurement.pr.read", "procurement.pr.approve", "procurement.po.approve",
-        "finance.payment.approve",
-        # Anomaly feed
-        "anomaly.feed.read",
-        # Owner-specific
-        "owner.digest.manage", "owner.cockpit.access",
-        # Phase 11C++: Owner can manage system settings (Telegram token, etc.)
-        "system.settings.read", "system.settings.manage",
-    ],
-    "is_system": True,
-}
 
 
 DEMO_CASH_ACCOUNTS = [
@@ -108,10 +79,9 @@ async def seed():
             {"$set": {
                 "name": OWNER_ROLE["name"],
                 "description": OWNER_ROLE["description"],
-                "permissions": OWNER_ROLE["permissions"],
                 "is_system": True,
                 "updated_at": now(),
-            }},
+            }, "$addToSet": {"permissions": {"$each": OWNER_ROLE["permissions"]}}},   # izin `GRANTS` tidak terhapus
         )
         owner_role_id = existing["id"]
         print("  OWNER role updated.")

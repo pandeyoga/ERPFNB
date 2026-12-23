@@ -27,7 +27,7 @@ from typing import Any, Awaitable, Callable, Optional, Union
 
 from pymongo import ReturnDocument
 
-from core.clock import as_utc, now_utc
+from core.clock import as_utc, now_utc, period_now
 from core.config import settings
 from core.db import get_db
 from core.exceptions import AuroraException, ValidationError
@@ -323,11 +323,11 @@ async def _month_cost(month: str, **match: Any) -> float:
 
 
 async def user_month_cost(user_id: str, month: Optional[str] = None) -> float:
-    return await _month_cost(month or _now()[:7], user_id=user_id)
+    return await _month_cost(month or period_now(), user_id=user_id)
 
 
 async def feature_month_cost(feature: str, month: Optional[str] = None) -> float:
-    return await _month_cost(month or _now()[:7], feature=feature)
+    return await _month_cost(month or period_now(), feature=feature)
 
 
 def _needs_role_lookup(policy: dict) -> bool:
@@ -344,7 +344,7 @@ async def check_allowed(*, feature: str, user: Optional[dict] = None, user_id: O
     policy = await get_policy()
     uid = (user or {}).get("id") or user_id
     eff: dict = {**policy, "role_disabled": False, "write_role_disabled": False}
-    month = _now()[:7]
+    month = period_now()
     if uid and _needs_role_lookup(policy):
         eff = apply_role_overrides(policy, await _role_ids_of(user or {"id": uid}))
         if eff["role_disabled"]:
@@ -400,7 +400,7 @@ async def record_usage(*, feature: str, user_id: Optional[str], model: str, usag
             return 0
         return int(getattr(usage, k, None) or (usage.get(k) if isinstance(usage, dict) else 0) or 0)
     doc = {
-        "id": str(uuid.uuid4()), "ts": _now(), "month": _now()[:7], "feature": feature, "user_id": user_id,
+        "id": str(uuid.uuid4()), "ts": _now(), "month": period_now(), "feature": feature, "user_id": user_id,
         "model": model, "input_tokens": g("input_tokens"), "output_tokens": g("output_tokens"),
         "cache_read_input_tokens": g("cache_read_input_tokens"),
         "cache_creation_input_tokens": g("cache_creation_input_tokens"),
@@ -415,7 +415,7 @@ async def record_usage(*, feature: str, user_id: Optional[str], model: str, usag
 
 
 async def month_usage(month: Optional[str] = None) -> dict:
-    month = month or _now()[:7]
+    month = month or period_now()
     rows = await get_db().ai_usage.aggregate([
         {"$match": {"month": month}},
         {"$group": {"_id": None, "cost": {"$sum": "$cost_usd"}, "calls": {"$sum": 1},

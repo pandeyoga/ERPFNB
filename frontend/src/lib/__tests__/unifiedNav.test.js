@@ -96,3 +96,24 @@ describe("canOpenPath memeriksa guard portal", () => {
     expect(canOpenPath(OUTLET_MANAGER, "/outlet/crm")).toBe(true);
   });
 });
+
+describe("Seksi berdiri sendiri mengikuti izin halamannya (keputusan 2026-12-23)", () => {
+  const paths = (permissions) => [...JSON.stringify(buildUnifiedNav({ permissions })).matchAll(/"path":"([^"]+)"/g)].map((m) => m[1]);
+  test("izin admin.cms.* → grup Website & halaman CMS, tanpa grup Admin", () => {
+    const cms = { permissions: ["admin.cms.read", "admin.cms.write"] };
+    ["/admin/cms/analytics", "/admin/cms/brands", "/admin/cms/careers"].forEach((p) => expect(canOpenPath(cms, p)).toBe(true));
+    expect(paths(cms.permissions)).toEqual(expect.arrayContaining(["/admin/cms/brands"]));
+    expect(buildUnifiedNav(cms).find((g) => g.id === "admin")).toBeUndefined();
+    expect(canOpenPath(cms, "/admin/user-management")).toBe(false);
+  });
+  test("Finance Manager dengan hr.lb_fund.read → LB Fund di Keuangan, tanpa grup SDM", () => {
+    const fm = ["finance.ap.read", "finance.payment.approve", "hr.lb_fund.read"];
+    const nav = buildUnifiedNav({ permissions: fm });
+    expect(JSON.stringify(nav.find((g) => g.id === "finance"))).toContain("/hr/lb-fund");
+    expect(nav.find((g) => g.id === "hr")).toBeUndefined();
+  });
+  test("tanpa izinnya → tidak ada menu titipan", () => {
+    const p = paths(["finance.ap.read", "owner.cockpit.access"]);
+    ["/hr/lb-fund", "/admin/cms/brands", "/hr/vouchers"].forEach((x) => expect(p).not.toContain(x));
+  });
+});
