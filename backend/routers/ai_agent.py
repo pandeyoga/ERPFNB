@@ -36,7 +36,7 @@ async def chat(payload: AgentChatIn, user: dict = Depends(require_perm(USE))):
 
 @router.get("/voice/config", summary="Konfigurasi suara Asisten AI (engine STT/TTS server atau browser, batas)")
 async def voice_config(user: dict = Depends(require_perm(USE))):
-    return ok_envelope(await voice.config())
+    return ok_envelope(await voice.config(user))
 
 
 @router.post("/voice/transcribe", summary="Ucapan → teks lewat server STT (audio tidak disimpan)")

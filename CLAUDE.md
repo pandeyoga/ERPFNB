@@ -66,6 +66,7 @@ Ukuran bundle: `yarn bundle:size` sesudah build (`scripts/check_bundle_size.mjs`
 
 - Semua panggilan Claude lewat `backend/services/ai/client.py` (`ask`/`create`: kebijakan, kill switch, biaya). Jangan
   memanggil SDK Anthropic langsung di modul lain. Model default `claude-opus-5-5`; kunci `ANTHROPIC_API_KEY` (setting).
+  `user_id` wajib (batas per pengguna & peran); panggilan tanpa pengguna → `client.SYSTEM_USER` eksplisit.
 - Agen bisa menjalankan **semua endpoint** lewat katalog otomatis (`services/ai/agent/catalog.py`): endpoint baru langsung
   tersedia bila dijaga `require_perm`/`require_any_perm`. Body kompleks → tambah petunjuk di `agent/body_hints.py`.
   Pengecualian (auth, pengaturan sistem, peran/pengguna tulis, hapus massal) di `EXCLUDED_PREFIXES`/`READ_ONLY_PREFIXES`.
@@ -94,8 +95,9 @@ Ukuran bundle: `yarn bundle:size` sesudah build (`scripts/check_bundle_size.mjs`
   di keduanya, dijaga `tests/test_ai_stream.py`); draf run & SSE `GET /api/ai/agent/runs/{id}/stream` di `agent/live.py`
   (proxy tanpa buffering/kompresi untuk path itu); UI `useAgentChat` jatuh ke polling bila aliran gagal.
 - WhatsApp: kirim lewat `services/whatsapp_service.py` (provider evolution/fonnte/twilio/meta); bot dua arah di
-  `services/wa_bot/` (aksi tetap lewat usulan + PIN).
-- Tes: `cd backend && python -m pytest -q tests/test_ai_agent.py tests/test_ai_client.py tests/test_smart_import.py tests/test_wa_bot.py
+  `services/wa_bot/` (aksi tetap lewat usulan + PIN). Route baru hanya bisa disetujui lewat WA bila didaftarkan di
+  `wa_bot/limits.py` (batas Rp10 jt, fail-closed).
+- Tes: `cd backend && python -m pytest -q tests/test_ai_agent.py tests/test_ai_client.py tests/test_smart_import.py tests/test_wa_bot.py tests/test_ai_review_fixes.py tests/test_wa_review_fixes.py
   tests/test_ai_finance.py tests/test_ai_purchasing_audit.py tests/test_menu_recipe.py tests/test_ai_steward.py
   tests/test_ai_knowledge.py tests/test_ai_automations.py tests/test_ai_quality.py tests/test_ai_action_coverage.py
   tests/test_ai_reconcile.py tests/test_ai_auditor_more.py tests/test_ai_domain.py tests/test_smart_import_records.py

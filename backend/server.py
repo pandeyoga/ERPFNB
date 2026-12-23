@@ -114,6 +114,12 @@ async def lifespan(_: FastAPI):
     except Exception:  # noqa: BLE001
         logger.exception("audit_log_redaction_migration_failed")
 
+    try:  # PIN persetujuan WA & kode tautan yang terlanjur tersimpan polos di log pesan/percakapan → disamarkan (sekali)
+        from services.wa_bot.redact import migrate_plaintext_pins
+        await run_migration("wa_pin_redaction", migrate_plaintext_pins, mode=ONCE, title="WA: PIN & kode tautan disamarkan")
+    except Exception:  # noqa: BLE001
+        logger.exception("wa_pin_redaction_migration_failed")
+
     try:  # P2-3 (L-42 / A1-19): jenis & saldo normal akun lama dari kode standar/induk; sisanya dilaporkan (idempoten)
         from services.coa_classification import classify_legacy_accounts
         await classify_legacy_accounts()

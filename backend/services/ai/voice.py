@@ -7,7 +7,8 @@ Engine "server" dipakai bila URL setting-nya terisi, selain itu "browser" (diput
 - Audio TIDAK disimpan (tidak ke DB/uploads) dan tidak di-log — log hanya ukuran byte, tipe, durasi & panjang teks.
   Teks hasil transkripsi dikembalikan ke klien lalu dikirim seperti pesan ketikan biasa (`POST /chat`, `voice: true`).
 - Persetujuan usulan aksi TIDAK lewat suara: tetap tombol Setujui/Tolak (lihat `runtime.VOICE_MODE_NOTE`).
-- AI dimatikan (tombol darurat `/ai/policy` atau FEATURE_AI_ENABLED=false) → galat yang sama dengan chat agen.
+- AI dimatikan (tombol darurat `/ai/policy` atau FEATURE_AI_ENABLED=false), peran dinonaktifkan, atau batas biaya habis →
+  galat yang sama dengan chat agen (gerbang yang sama: `client.check_allowed`).
 - Batas laju: POST /api/ai/agent/* masuk bucket "ai" `RateLimitMiddleware` (30/menit per pengguna, bersama chat).
 """
 from __future__ import annotations
@@ -49,16 +50,27 @@ async def _kill_switch_reason() -> Optional[str]:
     return st["reason"] if st["reason"] in ("ai_disabled_env", "ai_disabled_policy") else None
 
 
-async def ensure_enabled() -> None:
+async def ensure_enabled(user: dict) -> None:
+    """Gerbang yang sama dengan chat agen: tombol darurat, override peran, batas biaya (AIPolicyDenied 403)."""
+    from . import client as ai_client
     reason = await _kill_switch_reason()
     if reason:
         from .agent.runtime import unavailable_error
         raise unavailable_error(reason)
+    await ai_client.check_allowed(feature="agent", user=user)
 
 
-async def config() -> dict:
+async def _allowed(user: dict) -> bool:
+    try:
+        await ensure_enabled(user)
+    except AuroraException:
+        return False
+    return True
+
+
+async def config(user: dict) -> dict:
     return {
-        "enabled": await _kill_switch_reason() is None,
+        "enabled": await _allowed(user),
         "lang": LANG,
         "stt": {"engine": "server" if await stt.configured() else "browser"},
         "tts": {"engine": "server" if await tts.configured() else "browser"},
@@ -70,7 +82,7 @@ async def config() -> dict:
 
 async def transcribe(upload: Any, user: dict) -> dict:
     """`upload` = berkas multipart (UploadFile: `.content_type`, `.read(n)`, `.size`) → {"text": transkrip}."""
-    await ensure_enabled()
+    await ensure_enabled(user)
     if not await stt.configured():
         raise VoiceError(409, "VOICE_STT_NOT_CONFIGURED",
                          "Pengenal suara server belum diatur (STT_API_URL) — pakai pengenal suara browser.")
@@ -111,7 +123,7 @@ def _too_large() -> VoiceError:
 
 async def speak(text: str, user: dict) -> tuple[bytes, str]:
     """Teks (sudah divalidasi `VoiceSpeakIn`) → (audio, media_type) dari server TTS."""
-    await ensure_enabled()
+    await ensure_enabled(user)
     if not await tts.configured():
         raise VoiceError(409, "VOICE_TTS_NOT_CONFIGURED",
                          "Suara server belum diatur (TTS_API_URL) — pakai suara browser.")

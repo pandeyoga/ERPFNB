@@ -130,7 +130,9 @@ class AiQuietHoursIn(BodyIn):
 
 
 class AiPolicyIn(BodyIn):
-    """Kebijakan AI — semua opsional; nilai dinormalkan & dibatasi di `services/ai/client.update_policy`."""
+    """Kebijakan AI — semua opsional; nilai dinormalkan & dibatasi di `services/ai/client.update_policy`. Kirim hanya field
+    yang berubah + `expected_version` (dari GET); versi basi → 409 `AI_POLICY_STALE`, kecuali mematikan AI."""
+    expected_version: Optional[Annotated[int, Field(strict=True, ge=0)]] = None
     enabled: Optional[bool] = None
     write_actions_enabled: Optional[bool] = None
     monthly_budget_usd: _f(ge=0) = None

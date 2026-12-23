@@ -157,7 +157,7 @@ async def analyze(user: dict, attachment_ids: list[str], *, payment: str = "cash
                 warn.append("entitas non-PKP pada tanggal struk — PPN tidak dapat dikreditkan, dibukukan ke beban")
         vendor = (ocr.get("vendor_name") or "").strip()
         desc = " ".join([vendor] + [str(i.get("name") or "") for i in (ocr.get("items") or [])[:6]]).strip()
-        sug = await ai_service.categorize_expense(desc or "pembelian", total, outlet_id) or {}
+        sug = await ai_service.categorize_expense(desc or "pembelian", total, outlet_id, user_id=user["id"]) or {}
         exp_coa = sug.get("gl_id")
         if not exp_coa:
             warn.append("akun beban belum bisa ditebak — pilih akun sebelum posting")

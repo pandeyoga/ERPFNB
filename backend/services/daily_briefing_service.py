@@ -323,7 +323,8 @@ async def generate_daily_briefing(user: dict | None = None) -> dict:
             prompt = _build_briefing_prompt(data, owner_name, time_of_day, greeting)
             briefing_text = (await ai_client.ask(
                 system="Anda adalah asisten cerdas untuk pemilik bisnis F&B di Indonesia. Bahasa Anda ramah, ringkas, dan profesional.",
-                user=prompt, feature="daily_briefing", user_id=(user or {}).get("id"), max_tokens=1500) or "").strip()
+                user=prompt, feature="daily_briefing", user_id=user["id"] if user else ai_client.SYSTEM_USER,
+                max_tokens=1500) or "").strip()
             llm_used = bool(briefing_text)
         except Exception as e:  # noqa: BLE001
             logger.warning(f"daily_briefing_llm_failed: {e}")

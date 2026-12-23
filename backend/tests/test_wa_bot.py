@@ -83,8 +83,10 @@ def test_agent_answer_pin_and_approval_limits(env, monkeypatch):
     async def fake_start_run(user, **kw):
         await env.db.ai_actions.insert_many([
             {"id": "a1", "session_id": "s1", "status": "pending", "title": "Buat PO daging", "risk": "sedang", "created_at": "1",
+             "method": "POST", "path_template": "/api/procurement/pos",
              "body": {"lines": [{"qty": 10, "unit_cost": 120000}]}},
             {"id": "a2", "session_id": "s1", "status": "pending", "title": "Bayar AP besar", "risk": "tinggi", "created_at": "2",
+             "method": "POST", "path_template": "/api/finance/payments",
              "body": {"amount": 25_000_000}}])
         return {"session_id": "s1", "run_id": "r1"}
 
@@ -127,7 +129,7 @@ def test_agent_answer_pin_and_approval_limits(env, monkeypatch):
         await wa.handle_webhook(msg("628222@s.whatsapp.net", "SETUJUI SEMUA", "x6"))
         await settle()
         assert calls["approve"] == ["a1"]                                  # a2 > Rp10 jt → hanya lewat aplikasi
-        assert any("di atas Rp10 jt" in t for _, t in env.sent) and any("✅ Buat PO daging" in t for _, t in env.sent)
+        assert any("di atas Rp10 jt" in t for _, t in env.sent) and any("✅ 1. Buat PO daging" in t for _, t in env.sent)
         logs = await env.db.wa_messages.count_documents({})
         assert logs >= 10                                                   # semua pesan masuk/keluar tercatat
     run(go())

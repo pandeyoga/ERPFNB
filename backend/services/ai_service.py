@@ -129,7 +129,7 @@ async def suggest_vendors(query: str, limit: int = 8) -> list[dict]:
 
 
 async def categorize_expense(description: str, amount: float = 0,
-                              outlet_id: Optional[str] = None) -> dict:
+                              outlet_id: Optional[str] = None, *, user_id: str) -> dict:
     """Suggest GL account (and optional cost center) for an expense description.
 
     Uses local rules first, LLM (Gemini 2.5 Flash for Phase 9D) if no rule matches.
@@ -214,7 +214,7 @@ Output STRICT JSON ONLY (no prose, no markdown fences):
 {{"gl_code":"...","confidence":0.0-1.0,"reason":"<short Indonesian, max 12 words>","outlet_code":"<one of the outlet codes or null>"}}"""
         resp = await ai_client.ask(
             system=sys, user=f'Description: "{description}"\nAmount: Rp {amount}\n\nOutput JSON.',
-            feature="gl_categorize", max_tokens=400)
+            feature="gl_categorize", user_id=user_id, max_tokens=400)
         m = re.search(r"\{.*\}", resp, re.DOTALL)
         if not m:
             return {}

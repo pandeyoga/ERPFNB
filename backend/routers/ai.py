@@ -2,7 +2,7 @@
 from typing import Optional
 from fastapi import APIRouter, Depends, Query
 
-from core.exceptions import ok_envelope
+from core.exceptions import ConflictError, ok_envelope
 from core.security import current_user, require_perm
 from models.ai_in import (AiPolicyIn, CategorizeIn, CategorizeLearnIn, ExecQaIn, ExplainVarianceIn, GenerateJournalIn,
                           OcrReceiptIn, ReceiptImageIn, VendorRecommendIn, dump_set)
@@ -38,7 +38,7 @@ async def categorize(payload: CategorizeIn,
     # money-ok: konteks prompt kategorisasi AI (tidak dijumlah/dibukukan)
     amount = float(payload.amount or 0)
     outlet_id = payload.outlet_id
-    suggestion = await ai_service.categorize_expense(desc, amount, outlet_id)
+    suggestion = await ai_service.categorize_expense(desc, amount, outlet_id, user_id=user["id"])
     return ok_envelope(suggestion)
 
 
@@ -97,6 +97,7 @@ async def extract_receipt(payload: ReceiptImageIn,
         image_base64=image_b64,
         mime_type=mime_type,
         use_cache=payload.use_cache,
+        user_id=user["id"],
     )
     return ok_envelope(result)
 
@@ -146,6 +147,7 @@ async def ocr_receipt(payload: OcrReceiptIn,
         image_base64=image_b64,
         mime_type=mime_type,
         use_cache=use_cache,
+        user_id=user["id"],
     )
     return ok_envelope(result)
 
@@ -258,7 +260,7 @@ async def vendor_recommend(
     pr_id = (payload.pr_id or "").strip()
 
     if item_id:
-        return ok_envelope(await ai_vendor_service.recommend_for_item(item_id, top_k=top_k))
+        return ok_envelope(await ai_vendor_service.recommend_for_item(item_id, top_k=top_k, user_id=user["id"]))
     if pr_id:
         return ok_envelope(await ai_vendor_service.recommend_for_pr(pr_id, top_k=top_k))
     return ok_envelope({"error": "item_id atau pr_id wajib"})
@@ -332,9 +334,17 @@ async def get_ai_policy(user: dict = Depends(require_perm("ai.agent.admin"))):
 async def update_ai_policy(payload: AiPolicyIn, user: dict = Depends(require_perm("ai.agent.admin"))):
     """Tombol darurat (`enabled`, `write_actions_enabled`), anggaran bulanan global (USD, peringatan saja), ambang %,
     batas KERAS per pengguna (`user_monthly_budget_usd`) & per fitur (`feature_budgets_usd`), override per peran
-    (`role_overrides`), jam tenang notifikasi otomasi (`quiet_hours`). Setiap simpan yang mengubah sesuatu = versi baru."""
+    (`role_overrides`), jam tenang notifikasi otomasi (`quiet_hours`). Setiap simpan yang mengubah sesuatu = versi baru.
+    Kirim field yang berubah + `expected_version`; versi basi → 409 `AI_POLICY_STALE` (mematikan AI selalu diterima)."""
     from services.ai import client as ai_client
-    return ok_envelope(await ai_client.update_policy(dump_set(payload), user=user))
+    patch = dump_set(payload)
+    version = patch.pop("expected_version", None)
+    if version is None:      # tab lama (bundel sebelum versi dikirim) mengirim seluruh form → hanya tombol darurat diterima
+        if patch.get("enabled") is not False:
+            raise ConflictError("Halaman Pengaturan AI ini versi lama — muat ulang halaman, lalu simpan lagi",
+                                code="AI_POLICY_STALE")
+        patch = {"enabled": False}
+    return ok_envelope(await ai_client.update_policy(patch, user=user, expected_version=version))
 
 
 @router.get("/policy/versions", summary="Riwayat versi kebijakan AI (terbaru dulu)")

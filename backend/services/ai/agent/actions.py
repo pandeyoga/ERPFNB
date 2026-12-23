@@ -107,21 +107,23 @@ async def _get_owned(action_id: str, user: dict) -> dict:
 
 
 async def approve(action_id: str, user: dict, *, body: Any = None) -> dict:
-    """Setujui (opsional dengan body yang diedit) → jalankan. Idempoten: aksi yang sudah jalan tidak diulang."""
+    """Setujui (opsional dengan body yang diedit) → jalankan. Idempoten: aksi yang sudah jalan tidak diulang — hasilnya
+    dikembalikan dengan `already_decided: true` (bukan panggilan ini yang memutuskan)."""
     from services.ai import client as ai_client
     a = await _get_owned(action_id, user)
     if a["status"] != "pending":
-        return serialize(a)
+        return {**serialize(a), "already_decided": True}
     policy = await ai_client.effective_policy(user)
     _ensure_writes(policy)
     db = get_db()
-    upd: dict = {"status": "executing", "decided_at": _now(), "decided_by": user["id"]}
+    # `claimed_at`: dibaca penyapu klaim (`services/claim_sweeper.py`) — proses yang mati saat menjalankan aksi terlihat
+    upd: dict = {"status": "executing", "decided_at": _now(), "claimed_at": _now(), "decided_by": user["id"]}
     if body is not None:
         upd["body"] = body
     claimed = await db.ai_actions.find_one_and_update({"id": action_id, "status": "pending"}, {"$set": upd},
                                                       return_document=True)
     if not claimed:  # keputusan lain sudah masuk duluan
-        return serialize(await db.ai_actions.find_one({"id": action_id}))
+        return {**serialize(await db.ai_actions.find_one({"id": action_id})), "already_decided": True}
     if policy.get("practice_mode") or await practice_on(user["id"]):
         final = {"status": "simulated", "finished_at": _now(), "error": None, "errors": None,
                  "result": {"simulasi": True, "akan_dijalankan": f"{claimed['method']} {claimed['path']}"}}
@@ -171,6 +173,11 @@ async def pending_for_session(session_id: str, *, limit: int = 50) -> list[dict]
                                           {"_id": 0}).sort("created_at", 1).to_list(limit)
 
 
+async def get_many_for_user(ids: list[str], user: dict) -> list[dict]:
+    """Beberapa usulan milik pengguna menurut id (usulan orang lain tidak ikut)."""
+    return await get_db().ai_actions.find({"id": {"$in": ids}, "user_id": user["id"]}, {"_id": 0}).to_list(len(ids) or 1)
+
+
 async def get_for_user(action_id: str, user: dict) -> dict:
     """Satu usulan milik pengguna — usulan orang lain = tidak ditemukan."""
     a = await get_db().ai_actions.find_one({"id": action_id, "user_id": user["id"]}, {"_id": 0})
@@ -182,11 +189,13 @@ async def get_for_user(action_id: str, user: dict) -> dict:
 async def reject(action_id: str, user: dict, *, reason: str = "") -> dict:
     a = await _get_owned(action_id, user)
     if a["status"] != "pending":
-        return serialize(a)
+        return {**serialize(a), "already_decided": True}
     db = get_db()
-    await db.ai_actions.update_one({"id": action_id, "status": "pending"},
-                                   {"$set": {"status": "rejected", "decided_at": _now(), "decided_by": user["id"],
-                                             "reject_reason": (reason or "")[:500]}})
+    res = await db.ai_actions.update_one({"id": action_id, "status": "pending"},
+                                         {"$set": {"status": "rejected", "decided_at": _now(), "decided_by": user["id"],
+                                                   "reject_reason": (reason or "")[:500]}})
+    if not res.modified_count:       # kalah dari keputusan lain → jangan mencatat penolakan yang tidak terjadi
+        return {**serialize(await db.ai_actions.find_one({"id": action_id})), "already_decided": True}
     await audit_log(user_id=user["id"], entity_type="ai_action", entity_id=action_id, action="reject",
                     after={"reason": reason})
     return serialize(await db.ai_actions.find_one({"id": action_id}))

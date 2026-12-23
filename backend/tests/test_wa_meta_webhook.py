@@ -12,6 +12,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+import time
 import types
 
 import pytest
@@ -46,7 +47,7 @@ def meta_payload(messages, *, pnid=PNID, statuses=None):
 
 
 def text_msg(body, mid, frm="628111"):
-    return {"from": frm, "id": mid, "timestamp": "1766400000", "type": "text", "text": {"body": body}}
+    return {"from": frm, "id": mid, "timestamp": str(int(time.time())), "type": "text", "text": {"body": body}}
 
 
 @pytest.fixture()

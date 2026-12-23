@@ -98,7 +98,7 @@ def test_receipt_to_journal_learns_and_blocks_duplicates(db, monkeypatch):
         return {"vendor_name": "SPBU Pertamina 34.401", "receipt_no": "A-77", "receipt_date": "24/11/2026", "total": 222_000,
                 "tax": 0, "items": [{"name": "Pertalite"}], "confidence_overall": 0.95}, "hash-1"
 
-    async def fake_cat(desc, amount=0, outlet_id=None):
+    async def fake_cat(desc, amount=0, outlet_id=None, **_kw):
         return {"gl_id": cid("5303"), "source": "llm", "reason": "BBM"}
     monkeypatch.setattr(receipts, "_ocr", fake_ocr)
     monkeypatch.setattr(ai_service, "categorize_expense", fake_cat)

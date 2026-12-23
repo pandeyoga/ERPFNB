@@ -69,7 +69,7 @@ def test_unavailable_without_key_or_when_disabled(mockdb, monkeypatch):
     st = run(ai.status())
     assert st["available"] is False and st["reason"] == "no_api_key"
     with pytest.raises(ai.AIUnavailable):
-        run(ai.ask(system="s", user="u", feature="t"))
+        run(ai.ask(system="s", user="u", feature="t", user_id=ai.SYSTEM_USER))
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
     from core import runtime_config
     runtime_config.invalidate()
@@ -98,7 +98,7 @@ def test_ask_records_usage_and_uses_fallback(mockdb, fake_client):
 
 def test_refusal_returns_empty(mockdb, fake_client):
     fake_client.stop_reason = "refusal"
-    assert run(ai.ask(system="s", user="u", feature="t")) == ""
+    assert run(ai.ask(system="s", user="u", feature="t", user_id=ai.SYSTEM_USER)) == ""
     assert run(mockdb.ai_usage.find_one({}))["status"] == "refusal"
 
 
@@ -106,8 +106,8 @@ def test_budget_alert_once(mockdb, fake_client):
     run(mockdb.roles.insert_one({"id": "r-admin", "permissions": ["*"]}))
     run(mockdb.users.insert_one({"id": "a1", "role_ids": ["r-admin"], "deleted_at": None, "status": "active"}))
     run(ai.update_policy({"monthly_budget_usd": 0.01, "alert_pct": 50}, user={"id": "a1"}))
-    run(ai.ask(system="s", user="u", feature="t"))   # 0.008 ≥ 50% × 0.01
-    run(ai.ask(system="s", user="u", feature="t"))   # 0.016 ≥ 100%
-    run(ai.ask(system="s", user="u", feature="t"))   # tidak ada notifikasi baru
+    run(ai.ask(system="s", user="u", feature="t", user_id=ai.SYSTEM_USER))   # 0.008 ≥ 50% × 0.01
+    run(ai.ask(system="s", user="u", feature="t", user_id=ai.SYSTEM_USER))   # 0.016 ≥ 100%
+    run(ai.ask(system="s", user="u", feature="t", user_id=ai.SYSTEM_USER))   # tidak ada notifikasi baru
     notes = run(mockdb.notifications.find({"user_id": "a1"}).to_list(10))
     assert sorted(n["title"][:20] for n in notes) == ["Pemakaian AI 100% da", "Pemakaian AI 50% dar"]

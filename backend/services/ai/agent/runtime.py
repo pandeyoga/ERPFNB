@@ -20,8 +20,9 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
+from core.claims import claim_transition, release_claim
 from core.db import get_db, serialize
-from core.exceptions import ForbiddenError, NotFoundError, ValidationError
+from core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
 
 from . import actions, catalog, live, tools
 from core.clock import now_iso as _now
@@ -212,6 +213,40 @@ async def create_session(user: dict, *, channel: str = "web", title: str = "Perc
     return doc
 
 
+async def _claim_session(session_id: str, run_id: str) -> None:
+    """Satu run berjalan per percakapan: klaim atomik `ai_sessions.active_run_id` (kosong → run ini). Dulu "cek run yang
+    berjalan lalu sisipkan" — dua pesan bersamaan sama-sama lolos dan saling menimpa riwayat percakapan.
+    Pemegang klaim yang sudah selesai / prosesnya mati (`reap_if_stale`) dilepas."""
+    busy = ValidationError("AI masih mengerjakan permintaan sebelumnya di percakapan ini")
+    db = get_db()
+    for _ in range(3):
+        try:
+            await claim_transition("ai_sessions", session_id, None, run_id, field="active_run_id",
+                                   set_fields={"active_run_at": _now()})
+            break
+        except ConflictError:
+            cur = await db.ai_sessions.find_one({"id": session_id}, {"_id": 0, "active_run_id": 1, "active_run_at": 1}) or {}
+            old = cur.get("active_run_id")
+            held = await db.ai_runs.find_one({"id": old}, {"_id": 0}) if old else None
+            if held and (await reap_if_stale(held))["status"] == "running":
+                raise busy from None
+            if old and not held and _age_s(cur.get("active_run_at")) <= STALE_S:   # baru diklaim, dokumen run belum tertulis
+                raise busy from None
+            if old:
+                await release_claim("ai_sessions", session_id, old, None, field="active_run_id")
+    else:
+        raise busy
+    # run dari versi sebelum klaim ini ada (tanpa `active_run_id`)
+    legacy = await db.ai_runs.find_one({"session_id": session_id, "status": "running"}, {"_id": 0})
+    if legacy and (await reap_if_stale(legacy))["status"] == "running":
+        await _release_session(session_id, run_id)
+        raise busy
+
+
+async def _release_session(session_id: str, run_id: str) -> None:
+    await release_claim("ai_sessions", session_id, run_id, None, field="active_run_id")
+
+
 async def start_run(user: dict, *, message: str, session_id: Optional[str] = None,
                     attachments: Optional[list[str]] = None, context: Optional[dict] = None,
                     scope: Optional[dict] = None, channel: str = "web", outcome: Optional[str] = None) -> dict:
@@ -225,18 +260,21 @@ async def start_run(user: dict, *, message: str, session_id: Optional[str] = Non
     session = await get_session(session_id, user) if session_id else await create_session(
         user, channel=channel, title=(message or "Lampiran").strip()[:60] or "Percakapan baru")
     db = get_db()
-    busy = await db.ai_runs.find_one({"session_id": session["id"], "status": "running"}, {"_id": 0})
-    if busy and (await reap_if_stale(busy))["status"] == "running":
-        raise ValidationError("AI masih mengerjakan permintaan sebelumnya di percakapan ini")
+    run_id = str(uuid.uuid4())
+    await _claim_session(session["id"], run_id)
     # `voice`: pesan dari dikte/Mode suara — dibawa ke jawaban lanjutan otomatis setelah usulan diputuskan
-    run = {"id": str(uuid.uuid4()), "session_id": session["id"], "user_id": user["id"], "status": "running",
+    run = {"id": run_id, "session_id": session["id"], "user_id": user["id"], "status": "running",
            "channel": channel, "events": [], "created_at": _now(), "heartbeat_at": _now(), "finished_at": None,
            "error": None, "voice": (context or {}).get("voice") is True}
-    await db.ai_runs.insert_one(run)
-    user_display = {"role": "user", "text": message, "attachments": attachments or [], "ts": _now(),
-                    "auto": bool(outcome and not message)}
-    await db.ai_sessions.update_one({"id": session["id"]}, {"$push": {"display": user_display},
-                                                           "$set": {"updated_at": _now()}})
+    try:
+        await db.ai_runs.insert_one(run)
+        user_display = {"role": "user", "text": message, "attachments": attachments or [], "ts": _now(),
+                        "auto": bool(outcome and not message)}
+        await db.ai_sessions.update_one({"id": session["id"]}, {"$push": {"display": user_display},
+                                                               "$set": {"updated_at": _now()}})
+    except BaseException:
+        await _release_session(session["id"], run_id)
+        raise
     live_run = live.open_run(run["id"]) if channel == "web" else None     # teks mengalir → SSE /runs/{id}/stream
     task = asyncio.create_task(_run(run["id"], session["id"], user, message, attachments or [], context, scope, outcome,
                                     live_run=live_run))
@@ -325,6 +363,36 @@ def _echo_safe(content: list[dict]) -> list[dict]:
     return keep + content[last:]
 
 
+CUT_TEXT = "(jawaban terpotong)"
+
+
+def _repair(messages: list[dict]) -> list[dict]:
+    """Buang panggilan alat yang tidak pernah punya hasil (jawaban terpotong `max_tokens`, run yang galat di tengah alat).
+    `tool_use` tanpa `tool_result` di pesan berikutnya ditolak API (400), jadi satu jawaban terpotong merusak seluruh
+    percakapan. Pesan yang utuh dikembalikan apa adanya (riwayat append-only)."""
+    def blocks(m: Any) -> list[dict]:
+        c = m.get("content") if isinstance(m, dict) else None
+        return [b for b in c if isinstance(b, dict)] if isinstance(c, list) else []
+
+    served = {b.get("tool_use_id") for m in messages for b in blocks(m) if str(b.get("type", "")).endswith("_tool_result")}
+    out = []
+    for i, m in enumerate(messages):
+        if m.get("role") != "assistant" or not isinstance(m.get("content"), list):
+            out.append(m)
+            continue
+        answered = {b.get("tool_use_id") for b in blocks(messages[i + 1] if i + 1 < len(messages) else None)
+                    if b.get("type") == "tool_result"}
+        keep = [b for b in blocks(m) if not (b.get("type") == "tool_use" and b.get("id") not in answered)
+                and not (b.get("type") == "server_tool_use" and b.get("id") not in served)]
+        if len(keep) == len(m["content"]) and keep:
+            out.append(m)
+            continue
+        if not any(b.get("type") == "text" and b.get("text") for b in keep):    # pesan kosong / hanya thinking juga ditolak
+            keep.append({"type": "text", "text": CUT_TEXT})
+        out.append({**m, "content": keep})
+    return out
+
+
 def _dump(block: Any) -> dict:
     # by_alias: nama field di kabel API — blok `fallback` punya field `from` (Python: `from_`); riwayat dikirim ulang
     # apa adanya, jadi `from_` membuat permintaan berikutnya ditolak.
@@ -386,6 +454,8 @@ async def _run(run_id: str, session_id: str, user: dict, message: str, attachmen
     except BaseException:
         live.close(run_id, "failed", "Run berhenti")
         raise
+    finally:
+        await _release_session(session_id, run_id)
     live.close(run_id, status, err)
 
 
@@ -397,7 +467,7 @@ async def _run_inner(ai_client, db, run_id: str, session_id: str, user: dict, me
     max_steps = int(policy.get("agent_max_steps") or 15)
     effort = policy.get("agent_effort") or "high"
     ctx = tools.ToolContext(user=user, session=session, run_id=run_id, scope=scope)
-    messages: list[dict] = list(session.get("messages") or [])
+    messages: list[dict] = _repair(list(session.get("messages") or []))     # percakapan lama yang terlanjur rusak
     final_text, status, err = "", "done", None
     interim: list[str] = []
     usage = {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0}
@@ -454,19 +524,20 @@ async def _run_inner(ai_client, db, run_id: str, session_id: str, user: dict, me
                 results.append(res)
             messages.append({"role": "user", "content": results})
         else:
-            final_text = ("Saya berhenti setelah batas langkah tercapai. Ringkasan sementara ada di atas; "
-                          "minta saya melanjutkan bila perlu.")
+            final_text = "\n\n".join([*interim, "Saya berhenti setelah batas langkah tercapai"
+                                      + (" — hasil sementara ada di atas" if interim else "")
+                                      + ". Minta saya melanjutkan bila perlu."])
     except ai_client.AIPolicyDenied as e:      # batas anggaran tercapai di tengah run → pesan jelas, bukan "galat"
         status, err = "failed", f"{e.code}: {e.message}"[:300]
         final_text = "\n\n".join([*interim, e.message]).strip()
     except Exception as e:  # noqa: BLE001
         logger.exception("agent run failed")
         status, err = "failed", f"{type(e).__name__}: {str(e)[:300]}"
-        final_text = "Maaf, terjadi galat saat memproses permintaan. Coba lagi."
+        final_text = "\n\n".join([*interim, "Maaf, terjadi galat saat memproses permintaan. Coba lagi."])
     display = {"role": "assistant", "text": final_text, "ui": ctx.ui, "steps": ctx.steps, "ts": _now(),
                "run_id": run_id, "error": err}
     await db.ai_sessions.update_one({"id": session_id}, {
-        "$set": {"messages": messages, "updated_at": _now()}, "$push": {"display": display},
+        "$set": {"messages": _repair(messages), "updated_at": _now()}, "$push": {"display": display},
         "$inc": {"usage.input_tokens": usage["input_tokens"], "usage.output_tokens": usage["output_tokens"],
                  "usage.cost_usd": round(usage["cost_usd"], 6)}})
     # P1-7 (G1): hanya run yang masih berjalan (atau yang keburu ditandai `interrupted` oleh reap_if_stale padahal masih
@@ -526,11 +597,19 @@ async def get_run(run_id: str, user: dict) -> dict:
 
 
 async def continue_after_decisions(action: dict, user: dict) -> Optional[dict]:
-    """Bila semua aksi dalam batch sudah diputuskan, lanjutkan agen dengan ringkasan hasilnya."""
+    """Bila semua aksi dalam batch sudah diputuskan, lanjutkan agen dengan ringkasan hasilnya (sekali per batch).
+
+    Aksi sudah diputuskan & dijalankan saat fungsi ini dipanggil: AI yang mati, sibuk, atau habis anggaran berarti tanpa
+    jawaban lanjutan (None), bukan galat — supaya persetujuan yang berhasil tidak dilaporkan gagal."""
+    from services.ai.client import AIPolicyDenied
     if not await actions.batch_settled(action["batch_id"]):
         return None
-    batch = await get_db().ai_actions.find({"batch_id": action["batch_id"]}, {"_id": 0}).to_list(100)
+    batch = await get_db().ai_actions.find({"batch_id": action["batch_id"]}, {"_id": 0}).sort("id", 1).to_list(100)
     if any(a.get("continued") for a in batch):
+        return None
+    try:    # dua keputusan terakhir bersamaan sama-sama melihat batch selesai → satu yang menang (dokumen yang sama)
+        await claim_transition("ai_actions", batch[0]["id"], [None, False], True, field="continued", include_deleted=True)
+    except ConflictError:
         return None
     await get_db().ai_actions.update_many({"batch_id": action["batch_id"]}, {"$set": {"continued": True}})
     # usulan dibuat dari pesan Mode suara/dikte → jawaban lanjutan juga ringkas & enak dibacakan (VOICE_MODE_NOTE)
@@ -540,7 +619,7 @@ async def continue_after_decisions(action: dict, user: dict) -> Optional[dict]:
     try:
         return await start_run(user, message="", session_id=action["session_id"], scope=action.get("scope"),
                                outcome=actions.outcome_text(batch), context=context)
-    except ValidationError:
+    except (ValidationError, AIPolicyDenied):
         return None
 
 

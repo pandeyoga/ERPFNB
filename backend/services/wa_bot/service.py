@@ -7,8 +7,10 @@
 - Percakapan memakai agen yang sama dengan web (izin = akun ERP); sesi channel "whatsapp" per nomor.
 - Lampiran foto/PDF/Excel diunduh dari gateway → lampiran ERP → dibaca agen (OCR, Impor Cerdas, dll.).
 - Persetujuan aksi lewat balasan: "SETUJUI 1" / "TOLAK 1" / "SETUJUI SEMUA", butuh PIN (berlaku 15 menit) — D3;
-  aksi bernilai > Rp10 jt hanya disetujui lewat aplikasi.
-- Semua pesan masuk/keluar dicatat (wa_messages); admin bisa mencabut akses (wa_links).
+  aksi bernilai > Rp10 jt atau yang nominalnya tidak bisa dipastikan hanya disetujui lewat aplikasi (`limits.py`).
+- Nomor usulan mengacu daftar yang ditampilkan ke pengguna (`wa_links.shown_actions`) dan tidak pernah dipakai ulang dalam
+  satu percakapan: "SETUJUI 2" selalu usulan yang tadi ditampilkan sebagai nomor 2, atau "sudah diproses".
+- Semua pesan masuk/keluar dicatat (wa_messages) tanpa PIN/kode tautan (`redact.py`); admin bisa mencabut akses (wa_links).
 """
 from __future__ import annotations
 
@@ -18,17 +20,20 @@ import hmac
 import logging
 import re
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from pymongo import ReturnDocument
+from pymongo.errors import DuplicateKeyError
 
 from core.db import get_db
-from core.exceptions import NotFoundError, ValidationError
+from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.runtime_config import get_setting
+from core.secrets import secret_equal
 from core.security import hash_password, load_active_user, run_hash, verify_password
 
-from . import render
+from . import limits, render
+from .redact import BARE_PIN, LINK_CMD as _LINK_CMD, PIN_CMD, redact, redact_log
 from core.clock import now_local, now_utc as _now
 
 logger = logging.getLogger("aurora.wa_bot")
@@ -36,9 +41,13 @@ LINK_TTL = timedelta(minutes=10)
 LINK_CODE_LEN = 8                   # S-28: 32⁸ ≈ 10¹² (dulu 6 digit = 10⁶)
 LINK_MAX_TRIES = 5                  # S-28: percobaan LINK per nomor/JID per jam, dan kode salah per tautan terikat
 LINK_TRY_WINDOW = timedelta(hours=1)
-_LINK_CMD = re.compile(r"^\s*(link|hubungkan|tautkan)\s+([A-Za-z0-9]{4,16})\s*$", re.I)
-PIN_TTL = timedelta(minutes=15)
-APPROVE_LIMIT = 10_000_000          # D3: aksi > Rp10 jt hanya lewat aplikasi
+PIN_TTL = timedelta(minutes=15)     # juga batas umur pesan PIN/SETUJUI: yang sampai lebih lambat tidak dijalankan
+# Pesan Meta yang lebih tua dari ini ditolak (tanda tangan webhook tidak kedaluwarsa, jadi salinan lama bisa dikirim ulang).
+# Meta mengulang pengiriman webhook yang gagal sampai 7 hari → 8 hari agar kiriman resmi yang tertunda tetap diterima.
+# Di dalam jendela ini kiriman ganda dicegah id pesan (`wa_messages`, retensi minimum 30 hari; `privacy.delete_my_data`
+# menyisakan id-nya).
+REPLAY_WINDOW = timedelta(days=8)
+CLOCK_SKEW = timedelta(seconds=5)   # toleransi beda jam server dengan jam pesan WhatsApp
 RUN_TIMEOUT_S = 480
 PERM = "ai.wa.use"
 VOICE_NOTE_HINT = (" · Pesan ini dari voice note dan jawaban juga dibacakan sebagai audio: mulai dengan 1–3 kalimat ringkas "
@@ -48,7 +57,7 @@ HELP = ("*Asisten AI — WhatsApp*\n"
         "• Tanya apa saja: _sales kemarin per toko_, _PO yang menunggu persetujuan_, _buatkan laporan PDF bulan ini_\n"
         "• Kirim foto struk/invoice, PDF, atau file Excel/CSV (ekspor POS, GoFood, mutasi bank) untuk dibaca & diimpor\n"
         "• *PIN 123456* — buka persetujuan 15 menit\n"
-        "• *SETUJUI 1* / *TOLAK 1* / *SETUJUI SEMUA* — putuskan usulan aksi\n"
+        "• *SETUJUI 1* / *TOLAK 1* / *SETUJUI SEMUA* — putuskan usulan aksi (nomor sesuai daftar yang dikirim)\n"
         "• *BARU* — mulai percakapan baru · *BANTUAN* — pesan ini")
 
 
@@ -171,7 +180,7 @@ async def revoke_for_user(user_id: str, *, reason: str, by: Optional[str] = None
 async def list_links() -> list[dict]:
     db = get_db()
     rows = await db.wa_links.find({"status": {"$in": ["active", "pending"]}},
-                                  {"_id": 0, "code_hash": 0, "pin_hash": 0}).sort("created_at", -1).to_list(500)
+                                  {"_id": 0, "code_hash": 0, "pin_hash": 0, "shown_actions": 0}).sort("created_at", -1).to_list(500)
     names = {u["id"]: u.get("full_name") or u.get("email") async for u in db.users.find(
         {"id": {"$in": [r["user_id"] for r in rows]}}, {"id": 1, "full_name": 1, "email": 1})}
     for r in rows:
@@ -230,13 +239,17 @@ async def _activate_link(code: str, jid: str, phone: Optional[str]) -> Optional[
 # ---------------------------------------------------------------- kirim
 
 async def _log(link: Optional[dict], jid: str, direction: str, kind: str, text: str, msg_id: Optional[str] = None) -> bool:
-    """Catat pesan; untuk pesan masuk juga mencegah proses ganda (id pesan gateway unik)."""
+    """Catat pesan (PIN/kode tautan disamarkan); untuk pesan masuk juga mencegah proses ganda (id pesan gateway unik)."""
     db = get_db()
+    text = redact_log(text) if direction == "in" else redact(text)
     doc = {"id": msg_id or str(uuid.uuid4()), "link_id": (link or {}).get("id"), "user_id": (link or {}).get("user_id"),
            "jid": jid, "direction": direction, "type": kind, "text": (text or "")[:2000], "created_at": _iso()}
     if msg_id and await db.wa_messages.find_one({"id": msg_id}, {"_id": 1}):
         return False
-    await db.wa_messages.insert_one(doc)
+    try:
+        await db.wa_messages.insert_one(doc)
+    except DuplicateKeyError:                                   # kiriman ganda yang datang bersamaan
+        return False
     return True
 
 
@@ -317,6 +330,27 @@ def _sender(msg: dict) -> tuple[Optional[str], Optional[str]]:
     return jid, phone
 
 
+def _sent_at(msg: dict) -> Optional[datetime]:
+    """Waktu pesan dikirim menurut WhatsApp (`messageTimestamp` detik; Evolution bisa mengirim objek Long). None = tak ada."""
+    ts = msg.get("messageTimestamp")
+    if isinstance(ts, dict):
+        ts = ts.get("low")
+    try:
+        return datetime.fromtimestamp(int(ts), tz=timezone.utc)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
+def _pin_in(text: str, link: Optional[dict]) -> Optional[str]:
+    """PIN dalam pesan: "PIN 135790", atau 6 digit polos bila bot baru saja meminta PIN (pesan pertama sesudahnya)."""
+    m = PIN_CMD.match(text or "")
+    if m:
+        return m.group(1)
+    asked = (link or {}).get("pin_prompt_at")
+    m = BARE_PIN.match(text or "")
+    return m.group(1) if m and asked and datetime.fromisoformat(asked) > _now() - PIN_TTL else None
+
+
 def _text_and_media(msg: dict) -> tuple[str, Optional[dict]]:
     m = msg.get("message") or {}
     if "ephemeralMessage" in m:
@@ -365,7 +399,7 @@ def verify_meta_signature(raw: bytes, header: Optional[str], app_secret: str) ->
     if not header or not app_secret or not str(header).startswith("sha256="):
         return False
     want = hmac.new(app_secret.encode("utf-8"), raw or b"", hashlib.sha256).hexdigest()
-    return hmac.compare_digest(want, str(header)[7:].strip().lower())
+    return secret_equal(want, str(header)[7:].strip().lower())
 
 
 def _meta_inner(m: dict) -> Optional[tuple[dict, Optional[dict]]]:
@@ -416,7 +450,7 @@ def meta_to_messages(payload: dict, phone_number_id: Optional[str] = None) -> li
                     continue
                 conv, media = inner
                 msg = {"key": {"remoteJid": f"{frm}@s.whatsapp.net", "fromMe": False, "id": str(m["id"])[:200]},
-                       "message": conv, "source": "meta"}
+                       "message": conv, "source": "meta", "messageTimestamp": m.get("timestamp")}
                 if media:
                     msg["_meta"] = media
                 out.append(msg)
@@ -430,6 +464,11 @@ async def handle_meta_webhook(payload: dict) -> dict:
     if provider != "meta":
         return {"ok": True, "ignored": "provider_bukan_meta"}
     msgs = meta_to_messages(payload, await get_setting("META_PHONE_NUMBER_ID"))
+    oldest = _now() - REPLAY_WINDOW
+    fresh = [m for m in msgs if (_sent_at(m) or oldest) >= oldest]
+    if len(fresh) < len(msgs):
+        logger.warning("webhook Meta: %d pesan lebih tua dari %d hari diabaikan", len(msgs) - len(fresh), REPLAY_WINDOW.days)
+    msgs = fresh
     if not msgs:
         return {"ok": True, "handled": 0}
     return await handle_webhook({"event": "messages.upsert", "data": msgs})
@@ -499,24 +538,29 @@ async def _process(link: Optional[dict], jid: str, phone: Optional[str], msg: di
     if not user or not _can(user):
         await send_text(link, jid, "Akun Anda tidak punya akses bot WhatsApp. Hubungi admin.")
         return
-    await db.wa_links.update_one({"id": link["id"]}, {"$set": {"last_seen_at": _iso()}})
+    await db.wa_links.update_one({"id": link["id"]}, {"$set": {"last_seen_at": _iso(), "pin_prompt_at": None}})
     cmd = (text or "").strip()
     low = cmd.lower()
     if low in ("bantuan", "help", "menu", "?"):
         await send_text(link, jid, HELP)
         return
     if low in ("baru", "reset", "mulai baru"):
-        await db.wa_links.update_one({"id": link["id"]}, {"$set": {"session_id": None}})
+        await db.wa_links.update_one({"id": link["id"]}, {"$set": {"session_id": None}, "$unset": {"shown_actions": ""}})
         await send_text(link, jid, "Percakapan baru dimulai. Silakan bertanya.")
         return
-    pm = re.match(r"^pin\s+(\d{4,8})$", low)
-    if pm:
-        await _verify_pin(link, jid, pm.group(1))
+    pin = _pin_in(cmd, link)
+    am = re.match(r"^(setujui|approve|ya|tolak|reject)\s+(semua|all|\d{1,3})(?:\s+(.*))?$", low)
+    if pin or am:
+        sent_at = _sent_at(msg)
+        if sent_at and sent_at < _now() - PIN_TTL:              # kiriman tertunda: keadaan mungkin sudah berubah
+            await send_text(link, jid, "Pesan Anda terlambat sampai, jadi tidak dijalankan. Kirim ulang bila masih perlu.")
+        elif pin:
+            await _verify_pin(link, jid, pin)
+        else:
+            await _decide(link, user, jid, am.group(1) in ("setujui", "approve", "ya"), am.group(2),
+                          redact(am.group(3) or ""), sent_at=sent_at)
         return
-    am = re.match(r"^(setujui|approve|ya|tolak|reject)\s+(semua|all|\d{1,2})(?:\s+(.*))?$", low)
-    if am:
-        await _decide(link, user, jid, am.group(1) in ("setujui", "approve", "ya"), am.group(2), am.group(3) or "")
-        return
+    cmd = redact(cmd)                                           # PIN yang terselip di kalimat tidak sampai ke agen
     if media and media.get("kind") == "audioMessage":
         from services.ai import stt
         if not await stt.configured():
@@ -528,6 +572,7 @@ async def _process(link: Optional[dict], jid: str, phone: Optional[str], msg: di
         if not heard:
             await send_text(link, jid, "Maaf, pesan suara tidak terdengar jelas. Coba ulangi atau ketik pesannya.")
             return
+        heard = redact(heard)
         await send_text(link, jid, f"🎙️ _{heard[:300]}_")
         await _ask_agent(link, user, jid, msg, heard, None, voice=True)
         return
@@ -548,29 +593,9 @@ async def _verify_pin(link: dict, jid: str, pin: str) -> None:
         return
     if await run_hash(verify_password, pin, slot.get("pin_hash") or link["pin_hash"]):
         await db.wa_links.update_one({"id": link["id"]}, {"$set": {"pin_verified_at": _iso(), "pin_fail": 0}})
-        await send_text(link, jid, "🔓 PIN benar — persetujuan aktif 15 menit. Balas *SETUJUI 1* / *TOLAK 1*.")
+        await send_text(link, jid, "🔓 PIN benar — persetujuan aktif 15 menit. Balas *SETUJUI <nomor>* / *TOLAK <nomor>*.")
     else:
         await send_text(link, jid, "PIN salah.")
-
-
-def _amount_of(action: dict) -> float:
-    body = action.get("body") or {}
-    vals = []
-    for k in ("grand_total", "total", "amount", "total_amount", "nominal", "principal"):
-        v = body.get(k) if isinstance(body, dict) else None
-        if isinstance(v, (int, float)):
-            vals.append(float(v))
-    lines = body.get("lines") if isinstance(body, dict) else None
-    if isinstance(lines, list):
-        s = 0.0
-        for ln in lines:
-            if isinstance(ln, dict):
-                q = ln.get("qty") or ln.get("qty_received") or 1
-                p = ln.get("unit_cost") or ln.get("unit_price") or ln.get("price") or 0
-                # money-ok: estimasi nominal usulan (body bebas, qty × harga satuan) untuk ambang PIN, tidak dibukukan
-                s += float(ln.get("total") or ln.get("amount") or (q * p) or 0)
-        vals.append(s)
-    return max(vals) if vals else 0.0
 
 
 async def _pending(link: dict) -> list[dict]:
@@ -580,43 +605,154 @@ async def _pending(link: dict) -> list[dict]:
     return await pending_for_session(link["session_id"])
 
 
-async def _decide(link: dict, user: dict, jid: str, approve: bool, which: str, reason: str) -> None:
-    from services.ai.agent import actions, runtime
+# ---------------------------------------------------------------- nomor usulan (daftar yang ditampilkan)
+
+async def _shown_items(link_id: str, session_id: Optional[str]) -> list[dict]:
+    """Daftar bernomor yang sudah ditampilkan di percakapan ini: [{no, id, at}] (`at` = pertama kali ditampilkan)."""
+    doc = await get_db().wa_links.find_one({"id": link_id}, {"_id": 0, "shown_actions": 1})
+    cur = (doc or {}).get("shown_actions") or {}
+    return list(cur.get("items") or []) if session_id and cur.get("session_id") == session_id else []
+
+
+async def _number(link_id: str, session_id: str, pend: list[dict]) -> list[dict]:
+    """Beri nomor usulan yang belum pernah ditampilkan, simpan petanya, kembalikan seluruh daftar.
+
+    Usulan yang masih menunggu mempertahankan nomornya dan nomor yang sudah diputuskan tidak dipakai lagi dalam percakapan
+    yang sama — balasan yang dikirim sebelum daftar baru sampai tidak bisa mengenai usulan lain. Tulis dengan syarat `rev`
+    (dua daftar yang dikirim bersamaan tidak saling menimpa)."""
+    db = get_db()
+    for _ in range(5):
+        doc = await db.wa_links.find_one({"id": link_id}, {"_id": 0, "shown_actions": 1})
+        cur = (doc or {}).get("shown_actions") or {}
+        items = list(cur.get("items") or []) if cur.get("session_id") == session_id else []
+        known = {i["id"] for i in items}
+        new = [a for a in pend if a["id"] not in known]
+        if not new:
+            return items
+        last, at = max((i["no"] for i in items), default=0), _iso()
+        items += [{"no": last + n, "id": a["id"], "at": at} for n, a in enumerate(new, 1)]
+        items = items[-200:]
+        r = await db.wa_links.update_one({"id": link_id, "shown_actions.rev": cur.get("rev")},
+                                         {"$set": {"shown_actions": {"session_id": session_id, "items": items,
+                                                                     "rev": uuid.uuid4().hex}}})
+        if r.matched_count:
+            return items
+    raise ConflictError("Daftar usulan sedang berubah — coba lagi")
+
+
+def _rupiah(amount: float) -> str:
+    return f"Rp {amount:,.0f}".replace(",", ".")
+
+
+async def _send_list(link: dict, user: dict, jid: str) -> None:
+    """Kirim daftar usulan yang menunggu (bernomor) dan simpan peta nomornya."""
     pend = await _pending(link)
     if not pend:
-        await send_text(link, jid, "Tidak ada usulan yang menunggu di percakapan ini.")
         return
-    picks = pend if which in ("semua", "all") else ([pend[int(which) - 1]] if 0 < int(which) <= len(pend) else [])
+    no = {i["id"]: i["no"] for i in await _number(link["id"], link["session_id"], pend)}
+    lines = ["*Usulan menunggu persetujuan:*"]
+    for a in sorted(pend, key=lambda x: no[x["id"]]):
+        v = await limits.assess(a, user)
+        lines.append(f"{no[a['id']]}. {a['title']} — risiko {a['risk']}" + (f" (≈ {_rupiah(v.amount)})" if v.amount else "")
+                     + (" · setujui di aplikasi" if v.app_only else ""))
+    lines.append("Balas *PIN <6 digit>* lalu *SETUJUI <nomor>* / *TOLAK <nomor>* / *SETUJUI SEMUA*. "
+                 "Aksi > Rp10 jt atau yang nominalnya tidak pasti disetujui lewat aplikasi.")
+    await get_db().wa_links.update_one({"id": link["id"]}, {"$set": {"pin_prompt_at": _iso()}})
+    await send_text(link, jid, "\n".join(lines))
+
+
+_STATUS_LABEL = {"done": "sudah dijalankan", "failed": "sudah dijalankan tetapi gagal", "rejected": "sudah ditolak",
+                 "cancelled": "sudah dibatalkan", "executing": "sedang dijalankan", "simulated": "sudah disimulasikan"}
+
+
+async def _pick(link: dict, user: dict, jid: str, which: str, sent_at: Optional[datetime]) -> list[tuple[int, dict]]:
+    """Usulan yang dimaksud balasan pengguna → [(nomor, usulan)] yang masih menunggu; kosong = sudah dijawab ke pengguna."""
+    from services.ai.agent import actions
+    items = await _shown_items(link["id"], link.get("session_id"))
+    pend = await _pending(link)
+    if not items:                                               # belum pernah ada daftar → tampilkan dulu, jangan menebak
+        if pend:
+            await _send_list(link, user, jid)
+        else:
+            await send_text(link, jid, "Tidak ada usulan yang menunggu di percakapan ini.")
+        return []
+    if sent_at:                                                 # daftar yang tampil sesudah pesan dikirim tidak dihitung
+        items = [i for i in items if datetime.fromisoformat(i["at"]) <= sent_at + CLOCK_SKEW]
+    waiting = {a["id"]: a for a in pend}
+    left = [i for i in items if i["id"] in waiting]
+    if which in ("semua", "all"):
+        if left:
+            return [(i["no"], waiting[i["id"]]) for i in left]
+        await send_text(link, jid, "Semua usulan di daftar terakhir sudah diproses.")
+    else:
+        item = next((i for i in items if i["no"] == int(which)), None)
+        if item and item["id"] in waiting:
+            return [(item["no"], waiting[item["id"]])]
+        rest = f" Yang masih menunggu: {', '.join(str(i['no']) for i in left)}." if left else ""
+        if item:
+            done = next(iter(await actions.get_many_for_user([item["id"]], user)), None) or {}
+            await send_text(link, jid, f"Usulan {item['no']} ({done.get('title') or 'usulan'}) "
+                                       f"{_STATUS_LABEL.get(done.get('status'), 'sudah diproses')} — sudah diproses, "
+                                       f"tidak ada yang dijalankan.{rest}")
+        else:
+            await send_text(link, jid, f"Nomor {int(which)} tidak ada di daftar terakhir.{rest}")
+    if {a["id"] for a in pend} - {i["id"] for i in items}:      # usulan baru yang belum sempat ditampilkan
+        await _send_list(link, user, jid)
+    return []
+
+
+async def _within_limit(link: dict, user: dict, jid: str, picks: list[tuple[int, dict]]) -> list[tuple[int, dict]]:
+    """Saring usulan yang boleh disetujui lewat WA; sisanya diberitahukan harus lewat aplikasi."""
+    ok, big, unsure = [], [], []
+    for no, a in picks:
+        v = await limits.assess(a, user)
+        (ok if not v.app_only else big if v.amount else unsure).append((no, a))
+    where = "harus disetujui lewat aplikasi (Pusat Persetujuan → tab Usulan AI): "
+    for rows, why in ((big, "Aksi bernilai di atas Rp10 jt "), (unsure, "Aksi yang nominalnya tidak bisa dipastikan ")):
+        if rows:
+            await send_text(link, jid, why + where + ", ".join(f"{no}. {a['title']}" for no, a in rows))
+    return ok
+
+
+async def _decide(link: dict, user: dict, jid: str, approve: bool, which: str, reason: str, *,
+                  sent_at: Optional[datetime] = None) -> None:
+    from services.ai.agent import actions, runtime
+    link = await get_db().wa_links.find_one({"id": link["id"]}, {"_id": 0}) or link      # sesi & PIN terkini
+    picks = await _pick(link, user, jid, which, sent_at)
     if not picks:
-        await send_text(link, jid, f"Nomor tidak ada. Ada {len(pend)} usulan menunggu.")
         return
     if approve:
-        fresh = await get_db().wa_links.find_one({"id": link["id"]}, {"pin_verified_at": 1})
-        ver = (fresh or {}).get("pin_verified_at")
+        ver = link.get("pin_verified_at")
         if not ver or datetime.fromisoformat(ver) < _now() - PIN_TTL:
+            await get_db().wa_links.update_one({"id": link["id"]}, {"$set": {"pin_prompt_at": _iso()}})
             await send_text(link, jid, "Untuk menyetujui, balas *PIN <6 digit>* dulu (berlaku 15 menit).")
             return
-        big = [a for a in picks if _amount_of(a) > APPROVE_LIMIT]
-        if big:
-            await send_text(link, jid, "Aksi bernilai di atas Rp10 jt harus disetujui lewat aplikasi (Pusat Persetujuan → tab Usulan AI): "
-                                       + ", ".join(a["title"] for a in big))
-            picks = [a for a in picks if a not in big]
-            if not picks:
-                return
+        picks = await _within_limit(link, user, jid, picks)
+        if not picks:
+            return
     last = None
     lines = []
-    for a in picks:
+    for no, a in picks:
+        name = f"{no}. {a['title']}"
         try:
-            last = await (actions.approve(a["id"], user) if approve else actions.reject(a["id"], user, reason=reason or "via WhatsApp"))
-            lines.append(f"{'✅' if last['status'] == 'done' else '❌' if last['status'] == 'failed' else '⏹️'} {a['title']}"
-                         + (f" — {last.get('error')}" if last.get("status") == "failed" else ""))
+            res = await (actions.approve(a["id"], user) if approve else actions.reject(a["id"], user, reason=reason or "via WhatsApp"))
         except Exception as e:  # noqa: BLE001
-            lines.append(f"❌ {a['title']} — {str(e)[:150]}")
+            lines.append(f"❌ {name} — {str(e)[:150]}")
+            continue
+        if res.get("already_decided"):                          # keputusan lain (aplikasi / pesan bersamaan) masuk duluan
+            lines.append(f"⏹️ {name} — sudah diproses")
+            continue
+        last = res
+        lines.append(f"{'✅' if last['status'] == 'done' else '❌' if last['status'] == 'failed' else '⏹️'} {name}"
+                     + (f" — {last.get('error')}" if last.get("status") == "failed" else ""))
     await send_text(link, jid, "\n".join(lines))
-    if last:
-        follow = await runtime.continue_after_decisions(last, user)
-        if follow:
-            await _deliver_run(link, user, jid, follow["run_id"])
+    follow = await runtime.continue_after_decisions(last, user) if last else None
+    if follow:
+        await _deliver_run(link, user, jid, follow["run_id"])
+        return
+    shown = {i["id"] for i in await _shown_items(link["id"], link.get("session_id"))}
+    if any(a["id"] not in shown for a in await _pending(link)):
+        await _send_list(link, user, jid)
 
 
 async def _ask_agent(link: dict, user: dict, jid: str, msg: dict, text: str, media: Optional[dict], *,
@@ -653,7 +789,8 @@ async def _ask_agent(link: dict, user: dict, jid: str, msg: dict, text: str, med
         await send_text(link, jid, str(e))
         return
     if out["session_id"] != link.get("session_id"):
-        await db.wa_links.update_one({"id": link["id"]}, {"$set": {"session_id": out["session_id"]}})
+        await db.wa_links.update_one({"id": link["id"]}, {"$set": {"session_id": out["session_id"]},
+                                                         "$unset": {"shown_actions": ""}})
         link["session_id"] = out["session_id"]
     await _deliver_run(link, user, jid, out["run_id"], voice=voice)
 
@@ -698,15 +835,6 @@ async def _deliver_run(link: dict, user: dict, jid: str, run_id: str, *, voice: 
                 await _send_file(link, jid, png, "grafik.png", "image/png", u["spec"].get("title") or "")
             except Exception:  # noqa: BLE001
                 logger.warning("render grafik WA gagal", exc_info=True)
-    acts = [u["action_id"] for u in ans.get("ui") or [] if u.get("type") == "action"]
-    if acts:
-        pend = await _pending(link)
-        if pend:
-            lines = ["*Usulan menunggu persetujuan:*"]
-            for i, a in enumerate(pend, 1):
-                amt = _amount_of(a)
-                lines.append(f"{i}. {a['title']} — risiko {a['risk']}" + (f" (≈ Rp {amt:,.0f})".replace(",", ".") if amt else ""))
-            lines.append("Balas *PIN <6 digit>* lalu *SETUJUI 1* / *TOLAK 1* / *SETUJUI SEMUA*. "
-                         "Aksi > Rp10 jt disetujui lewat aplikasi.")
-            await send_text(link, jid, "\n".join(lines))
+    if any(u.get("type") == "action" for u in ans.get("ui") or []):
+        await _send_list(link, user, jid)
     return ok
