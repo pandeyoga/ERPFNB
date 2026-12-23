@@ -44,7 +44,8 @@ Docker + Compose, kode di `/opt/fnb-erp`, `.env` dengan secret acak, build & jal
   operasional (§4a).
 - **Tanpa pertanyaan:** `sudo bash install.sh --domain erp.contoh.com --email owner@contoh.com --yes`
 - **Pindah dari server lama:** `sudo bash install.sh --data restore --restore-file /root/erp.archive.gz`
-  (arsip dari `mongodump --archive --gzip`; isi kunci `.app_secret` lama saat ditanya agar API key integrasi terbaca).
+  (arsip dari `mongodump --archive --gzip`; isi kunci `.app_secret` lama saat ditanya agar API key integrasi terbaca
+  dan akun ber-2FA tetap bisa login).
 - Opsi lengkap: `bash install.sh --help`. Script ini diuji ujung-ke-ujung di CI (instal, update, backup → pulihkan, demo,
   upgrade MongoDB standalone berisi data → replica set).
 
@@ -77,7 +78,9 @@ Isi `.env` — minimal empat nilai ini:
 | `SECRETS_ENCRYPTION_KEY` | `python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` atau `openssl rand -base64 32 \| tr '+/' '-_'` |
 
 `SECRETS_ENCRYPTION_KEY` mengenkripsi API key yang disimpan lewat Admin → Integrations. **Simpan salinannya di
-tempat aman** — bila hilang atau berganti, key integrasi harus diisi ulang (aplikasi tetap jalan).
+tempat aman** — bila berganti, key integrasi harus diisi ulang **dan semua akun ber-2FA tidak bisa login** (kode autentikator
+maupun kode pemulihan ditolak) sampai kunci lama dikembalikan atau 2FA-nya direset (`docs/RUNBOOK.md` §3). Bila hilang sama
+sekali, backend menolak start.
 
 Lalu jalankan:
 
@@ -110,7 +113,7 @@ docker compose restart backend
 
 API key integrasi di database lama terenkripsi dengan kunci server lama. Di deployment Emergent kunci itu ada di
 berkas `/app/.app_secret`; bila masih bisa diakses, isi nilainya sebagai `SECRETS_ENCRYPTION_KEY`. Bila tidak,
-isi ulang key di Admin → Integrations.
+isi ulang key di Admin → Integrations dan reset 2FA akun yang memakainya (`docs/RUNBOOK.md` §3).
 
 Upload lama (foto, struk, PDF) ikut dipindah dengan menyalin isi folder upload lama ke volume `uploads`:
 
@@ -890,5 +893,6 @@ sudo bash check-vps.sh | tee vps-report.txt
 | Backend tidak "healthy" | `docker compose logs backend` — biasanya `.env` salah atau MongoDB belum siap. |
 | `docker compose up` berhenti: container mongo "unhealthy" | Replica set belum PRIMARY / `rs.initiate` gagal. `docker compose logs mongo`, `docker compose exec mongo mongosh --eval 'rs.status()'` — lihat §4a (rollback). |
 | Log backend: "MongoDB tanpa dukungan transaksi" · `/api/health` `db_transactions: false` | MongoDB masih standalone: alur uang berjalan tanpa atomisitas. Jalankan ulang `install.sh` (upgrade §4a). |
-| API key integrasi tiba-tiba kosong | `SECRETS_ENCRYPTION_KEY` berubah. Kembalikan nilai lama, atau isi ulang key di Admin → Integrations. |
+| API key integrasi tiba-tiba kosong, atau semua kode 2FA ditolak | `SECRETS_ENCRYPTION_KEY` berubah. Kembalikan nilai lama; bila tidak ada, isi ulang key di Admin → Integrations dan reset 2FA (`docker compose exec backend python -m scripts.mfa_reset --email <email>`, `docs/RUNBOOK.md` §3). |
+| 2FA wajib tidak berlaku, log: "MFA_REQUIRED_ROLES memuat peran tak dikenal" | Kode peran salah ketik di `.env`. Perbaiki sesuai kode yang disebut di log, atau isi di Admin → Integrations → Lainnya. |
 | Fitur AI menjawab "AI tidak aktif" | Isi `ANTHROPIC_API_KEY` di `.env` atau Admin → Integrations → AI (Claude). |

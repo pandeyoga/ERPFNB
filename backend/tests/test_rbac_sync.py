@@ -165,15 +165,44 @@ async def _isi(db) -> dict:
     return out
 
 
-def test_startup_di_db_kosong_lalu_seed_sama_dengan_seed_lalu_startup(monkeypatch):
+def _server_tanpa_mongo(monkeypatch):
+    """`server` yang lifespan-nya bisa dijalankan dengan DB palsu yang sudah terpasang."""
     import server
+    from core import object_storage
 
     async def _nihil(*_a, **_k):
         return None
-    monkeypatch.setattr(server, "init_db", _nihil)      # DB palsu sudah terpasang
+    monkeypatch.setattr(server, "init_db", _nihil)
     monkeypatch.setattr(server, "close_db", _nihil)
-    from core import object_storage
     monkeypatch.setattr(object_storage, "init_storage", lambda *a, **k: None)
+    return server
+
+
+def test_startup_mencatat_peran_wajib_2fa_yang_tak_dikenal(monkeypatch):
+    """MFA_REQUIRED_ROLES di .env salah ketik → dulu 2FA diam-diam tidak dipaksakan. Diperiksa sesudah peran dibuat."""
+    from core import runtime_config
+    from services import mfa_service
+    server = _server_tanpa_mongo(monkeypatch)
+    db = fresh_db(monkeypatch, "mfa_boot")
+    lines = []
+    monkeypatch.setattr(mfa_service.logger, "error", lambda msg, *a: lines.append(msg % a))
+    monkeypatch.setenv("MFA_REQUIRED_ROLES", "OWNER,SUPERADMIN")
+    runtime_config.invalidate()
+
+    async def go():
+        await db.roles.insert_one({"id": "r-sa", "code": "SUPER_ADMIN", "name": "Super Admin", "permissions": ["*"],
+                                   "deleted_at": None})
+        async with server.app.router.lifespan_context(server.app):
+            pass
+    try:
+        run(go())
+    finally:
+        runtime_config.invalidate()
+    assert len(lines) == 1 and "tak dikenal: SUPERADMIN " in lines[0]      # OWNER sudah dibuat boot yang sama
+
+
+def test_startup_di_db_kosong_lalu_seed_sama_dengan_seed_lalu_startup(monkeypatch):
+    server = _server_tanpa_mongo(monkeypatch)
 
     def skenario(nama, boot_dulu):
         db = fresh_db(monkeypatch, nama)

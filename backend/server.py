@@ -184,6 +184,12 @@ async def lifespan(_: FastAPI):
     except Exception:  # noqa: BLE001
         logger.exception("rbac_sync_failed")
 
+    try:    # sesudah peran siap: nilai MFA_REQUIRED_ROLES dari .env tidak melewati validasi layar pengaturan
+        from services.mfa_service import check_policy_on_startup
+        await check_policy_on_startup()
+    except Exception:  # noqa: BLE001
+        logger.exception("mfa_policy_check_failed")
+
     # Start background scheduler (Phase 10D)
     try:
         if os.environ.get("SCHEDULER_ENABLED", "true").lower() == "true":
