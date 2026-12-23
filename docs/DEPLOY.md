@@ -659,6 +659,8 @@ Langkah sama dengan §4h (backup BSON dulu). Tidak ada `.env` baru yang wajib.
    ulang. **Perbaiki template yang bertanda peringatan** di Keuangan › Hutang (AP) › Payment Run Templates sebelum dijalankan lagi.
 8. **Piutang (AR)** — aging, rekonsiliasi, KPI daftar, dan Asisten AI tidak lagi menghitung invoice draft, sehingga angkanya
    sama dengan Beranda Finance dan buku besar. Total aging wajar turun sebesar nilai draft.
+9. **DP reservasi** — DP yang macet saat diterima, dikembalikan, atau dihanguskan kini dibereskan otomatis bila jurnalnya
+   cocok. Yang tidak bisa dipastikan (termasuk pemakaian DP di tagihan) hanya dilaporkan ke Finance dan perlu dicek manual.
 
 ## 5. Backup
 
