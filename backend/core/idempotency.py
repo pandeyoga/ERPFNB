@@ -372,12 +372,15 @@ class IdempotencyMiddleware:
     @staticmethod
     async def _replay_or_deny(rec: dict, ident: dict, request):
         """Putar ulang hanya untuk sesi yang masih sah (syarat sama dengan `current_user`)."""
-        from core.security import _same_origin, is_active_user, token_revoked
+        from core.security import MFA_ENROLL_CLAIM, _same_origin, is_active_user, mfa_enroll_error, token_revoked
         if ident["via_cookie"] and not _same_origin(request):
             return _json_response(403, "CSRF_ORIGIN_MISMATCH", "Cross-origin request ditolak")
         user = await get_db().users.find_one({"id": ident["user_id"], "deleted_at": None}, {"password_hash": 0})
         if not is_active_user(user) or token_revoked(ident["payload"], user):
             return _json_response(401, "TOKEN_REVOKED", "Sesi sudah berakhir — silakan login ulang")
+        if ident["payload"].get(MFA_ENROLL_CLAIM):   # sesi wajib-enrol 2FA: hanya /api/auth/* (tidak lewat sini)
+            err = mfa_enroll_error()
+            return _json_response(err.status_code, err.code, err.message)
         return IdempotencyMiddleware._replay(rec)
 
     async def _run(self, scope, receive, send, rid: str, attempt: str) -> None:

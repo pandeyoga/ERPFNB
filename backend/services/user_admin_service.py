@@ -4,6 +4,8 @@ Router `/api/admin` hanya mem-parsing body (model Pydantic), memeriksa izin rout
 amplop respons. Aturan keamanan tidak berubah:
 - S-10 / E-27: aksi atas akun lain hanya bila hak sasaran LEBIH SEMPIT dari hak pelaku (`guard_target`);
 - SEC-09: role/outlet yang diberikan harus ada & tidak melebihi hak/lingkup pelaku (`guard_assignment`, `guard_role_perms`);
+- peran yang izinnya melebihi hak pelaku tidak bisa diubah/dihapus/dikembalikan ke bawaan (`guard_role_target`), dan izin
+  peran tidak bisa dikurangi untuk "menurunkan" pemegangnya ke bawah pelaku (`guard_role_holders`);
 - S-12 / R3-02: nonaktif = semua kanal mati (sesi, WA, otomasi AI, digest) (`deactivate_channels`);
 - anti terkunci: selalu tersisa pemegang `admin.role.manage` aktif (`ensure_not_last_admin`);
 - KP-05: isi mentah log audit hanya untuk `*` / `admin.audit_log.read_raw`; selain itu ringkasan teredaksi + lingkup toko.
@@ -122,6 +124,39 @@ async def guard_role_perms(actor: dict, perms: Optional[list]) -> None:
         return
     if "*" in perms or not set(perms) <= actor_perms:
         raise ForbiddenError("Role tidak boleh berisi permission melebihi hak Anda", code="PRIVILEGE_ESCALATION")
+
+
+async def guard_role_target(actor: dict, role: dict, *, action: str) -> None:
+    """Peran yang memuat izin yang tidak dimiliki pelaku hanya boleh disentuh pelaku yang memegang izin itu (atau `*`).
+
+    Dulu hanya izin yang DITAMBAHKAN yang diperiksa: pemegang `admin.role.manage` bisa mengosongkan peran FINANCE_MANAGER,
+    sehingga pemegangnya "lebih sempit" (lolos `guard_target`), mereset sandi + 2FA-nya, lalu memegang akun itu begitu
+    perannya dipulihkan."""
+    actor_perms = set(actor.get("permissions") or await get_user_permissions(actor))
+    if "*" not in actor_perms and not set(role.get("permissions") or []) <= actor_perms:
+        raise ForbiddenError(f"Tidak boleh {action} peran yang izinnya melebihi hak Anda", code="PRIVILEGE_ESCALATION")
+
+
+async def guard_role_holders(actor: dict, role: dict, new_perms: list) -> None:
+    """Mengurangi izin peran tidak boleh membuat pemegangnya yang semula setara/melebihi pelaku menjadi lebih sempit.
+
+    Melengkapi `guard_role_target` untuk hak SETARA: peran sejawat bisa dikurangi lalu dikembalikan sendiri oleh pelaku
+    (ia memegang izinnya), dan di antaranya sandi/2FA sejawat bisa direset (S-10: sejawat tidak boleh diambil alih)."""
+    actor_perms = set(actor.get("permissions") or await get_user_permissions(actor))
+    if "*" in actor_perms:
+        return
+    db = get_db()
+    holders = await db.users.find({"role_ids": role["id"], "deleted_at": None, "id": {"$ne": actor["id"]}},
+                                  {"_id": 0, "id": 1, "role_ids": 1}).to_list(None)
+    others = {rid for u in holders for rid in u.get("role_ids") or [] if rid != role["id"]}
+    perms_of = {r["id"]: set(r.get("permissions") or []) async for r in db.roles.find(
+        {"id": {"$in": list(others)}, "deleted_at": None}, {"_id": 0, "id": 1, "permissions": 1})}
+    for u in holders:
+        rest = set().union(*(perms_of.get(rid, set()) for rid in u.get("role_ids") or []))
+        before, after = rest | set(role.get("permissions") or []), rest | set(new_perms)
+        if not before < actor_perms and after < actor_perms:
+            raise ForbiddenError("Tidak boleh mengurangi izin peran yang dipegang akun dengan hak setara atau melebihi "
+                                 "hak Anda", code="PRIVILEGE_ESCALATION")
 
 
 async def create_user(data: dict, *, actor: dict) -> dict:
@@ -398,14 +433,14 @@ async def update_role(role_id: str, sent: dict, *, actor: dict) -> dict:
         raise NotFoundError("Role")
     if is_locked(before):
         raise ValidationError("Peran Super Admin terkunci (akses penuh) dan tidak bisa diubah", code="ROLE_LOCKED")
+    await guard_role_target(actor, before, action="mengubah")
     patch = {k: v for k, v in sent.items() if v is not None}
     if "permissions" in patch:
         perms = clean_perms(patch["permissions"])
         if "*" in perms:
             raise ValidationError("Akses penuh (*) hanya untuk peran Super Admin", field="permissions")
-        # eskalasi dicek hanya untuk izin yang DITAMBAHKAN (mencabut izin yang tidak dimiliki pengubah tetap boleh)
-        added = [p for p in perms if p not in (before.get("permissions") or [])]
-        await guard_role_perms(actor, added)
+        await guard_role_perms(actor, [p for p in perms if p not in (before.get("permissions") or [])])
+        await guard_role_holders(actor, before, perms)
         await ensure_not_last_admin(role_id, perms)
         patch["permissions"] = perms
     if "name" in patch:
@@ -430,9 +465,10 @@ async def reset_role(role_id: str, *, actor: dict) -> dict:
         raise ValidationError("Peran ini tidak punya izin bawaan (peran kustom)", code="NO_DEFAULT")
     if is_locked(before):
         raise ValidationError("Peran Super Admin terkunci", code="ROLE_LOCKED")
+    await guard_role_target(actor, before, action="mengembalikan")
     perms = list(before["default_permissions"])
-    added = [p for p in perms if p not in (before.get("permissions") or [])]
-    await guard_role_perms(actor, added)
+    await guard_role_perms(actor, [p for p in perms if p not in (before.get("permissions") or [])])
+    await guard_role_holders(actor, before, perms)
     await ensure_not_last_admin(role_id, perms)
     after = await db.roles.find_one_and_update(
         {"id": role_id}, {"$set": {"permissions": perms, "updated_at": _now(),
@@ -487,6 +523,7 @@ async def delete_role(role_id: str, *, actor: dict) -> None:
         raise NotFoundError("Role")
     if role.get("is_system"):
         raise ValidationError("Peran bawaan tidak dapat dihapus (izinnya bisa diubah atau dikembalikan ke bawaan)")
+    await guard_role_target(actor, role, action="menghapus")
     in_use = await db.users.count_documents({"role_ids": role_id, "deleted_at": None})
     if in_use:
         raise ValidationError(f"Role masih dipakai oleh {in_use} user")

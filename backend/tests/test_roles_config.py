@@ -108,9 +108,11 @@ def test_duplicate_custom_role_and_no_escalation(env):
     assert tok
     r = _patch(c, f"/admin/roles/{dup['id']}", tok, {"permissions": dup["permissions"] + ["finance.period.unlock"]})
     assert r.status_code == 403
-    # mencabut izin yang ia tidak punya tetap boleh (bukan eskalasi)
+    # peran yang memuat izin di luar haknya juga tidak bisa dikurangi/dihapus (dulu boleh: pemegangnya jadi "lebih sempit"
+    # lalu sandi/2FA-nya bisa direset — tests/test_mfa_totp.py::test_peran_melebihi_hak_pelaku_tidak_bisa_dikuras)
     keep = [p for p in dup["permissions"] if p != dup["permissions"][0]]
-    assert _patch(c, f"/admin/roles/{dup['id']}", tok, {"permissions": keep}).status_code == 200
+    assert _patch(c, f"/admin/roles/{dup['id']}", tok, {"permissions": keep}).status_code == 403
+    assert _patch(c, f"/admin/roles/{dup['id']}", t["admin"], {"permissions": keep}).status_code == 200
     # hapus peran kustom tanpa user
     assert c.delete(f"/admin/roles/{dup['id']}", headers={"Authorization": f"Bearer {t['admin']}"}).status_code == 200
 

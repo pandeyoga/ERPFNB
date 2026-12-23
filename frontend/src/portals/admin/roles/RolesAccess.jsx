@@ -4,7 +4,8 @@
  *   identitas, matriks izin (portal → modul → izin, tingkat cepat, pencarian, dependensi otomatis),
  *   pengguna, riwayat perubahan; simpan lewat FormActionBar dengan ringkasan +/−.
  * Peran bawaan bisa diubah & dikembalikan ke bawaan; Super Admin terkunci; izin yang tidak dimiliki pengubah
- * tidak bisa diberikan (anti eskalasi — juga ditegakkan backend).
+ * tidak bisa diberikan, dan peran yang izinnya melebihi hak pengubah hanya bisa dilihat (anti eskalasi — juga
+ * ditegakkan backend).
  * API: /admin/roles*, /admin/permissions?grouped=true (backend/routers/admin.py, core/perms_registry.py).
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -73,6 +74,8 @@ export default function RolesAccess() {
   const [compareOpen, setCompareOpen] = useState(false);
 
   const selected = roles.find((r) => r.id === selectedId) || null;
+  // Peran berisi izin yang tidak saya miliki → backend menolak ubah/hapus/kembalikan (PRIVILEGE_ESCALATION)
+  const beyondMe = !!selected && !selected.locked && (selected.permissions || []).some((c) => !canGrant(c));
   useEffect(() => {
     if (!selectedId && roles.length) setSelectedId((roles.find((r) => !r.locked) || roles[0]).id);
   }, [roles, selectedId]);
@@ -184,8 +187,8 @@ export default function RolesAccess() {
                   <RowActions size="default" testId="role-actions" label="Aksi peran"
                     primary={{ label: "Duplikat", icon: Copy, onClick: () => setDupOpen(true), testId: "role-duplicate" }}
                     items={[
-                      { label: "Kembalikan ke bawaan", icon: RotateCcw, onSelect: reset, hidden: !selected.has_default || !selected.modified, testId: "role-reset" },
-                      { label: "Hapus peran", icon: Trash2, destructive: true, onSelect: remove, hidden: selected.is_system || selected.user_count > 0, testId: "role-delete" },
+                      { label: "Kembalikan ke bawaan", icon: RotateCcw, onSelect: reset, hidden: beyondMe || !selected.has_default || !selected.modified, testId: "role-reset" },
+                      { label: "Hapus peran", icon: Trash2, destructive: true, onSelect: remove, hidden: beyondMe || selected.is_system || selected.user_count > 0, testId: "role-delete" },
                     ]} />
                 )}
               </div>
@@ -195,6 +198,11 @@ export default function RolesAccess() {
                 { label: "Izin sensitif", value: selected.locked ? "Semua" : sensitiveOn, numeric: true },
                 { label: "Tipe", value: selected.locked ? "Super Admin (terkunci)" : selected.is_system ? (selected.modified ? "Bawaan · diubah" : "Bawaan") : "Kustom" },
               ]} />
+              {beyondMe && (
+                <p className="text-sm text-muted-foreground" data-testid="role-beyond-note">
+                  Peran ini berisi izin yang tidak Anda miliki, jadi hanya bisa dilihat. Minta Super Admin untuk mengubahnya.
+                </p>
+              )}
               {selected.locked ? (
                 <p className="text-sm text-muted-foreground" data-testid="role-locked-note">
                   Peran ini memiliki akses penuh (<code>*</code>) ke semua fitur dan sengaja dikunci agar sistem tidak kehilangan administrator.
@@ -203,12 +211,12 @@ export default function RolesAccess() {
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <div>
                     <Label htmlFor="role-name">Nama peran</Label>
-                    <Input id="role-name" value={draft.name} onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
+                    <Input id="role-name" value={draft.name} disabled={beyondMe} onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
                       className="glass-input mt-1" data-testid="role-name" />
                   </div>
                   <div>
                     <Label htmlFor="role-desc">Deskripsi</Label>
-                    <Input id="role-desc" value={draft.description} onChange={(e) => setDraft((d) => ({ ...d, description: e.target.value }))}
+                    <Input id="role-desc" value={draft.description} disabled={beyondMe} onChange={(e) => setDraft((d) => ({ ...d, description: e.target.value }))}
                       placeholder="Untuk siapa peran ini dan tanggung jawabnya" className="glass-input mt-1" data-testid="role-description" />
                   </div>
                 </div>
@@ -225,7 +233,7 @@ export default function RolesAccess() {
                   </p>
                 </div>
                 <PermissionMatrix catalog={catalog} value={draft.perms} onChange={(perms) => setDraft((d) => ({ ...d, perms }))}
-                  canGrant={canGrant} labelOf={labelOf} />
+                  readOnly={beyondMe} canGrant={canGrant} labelOf={labelOf} />
               </div>
             )}
 
@@ -234,7 +242,7 @@ export default function RolesAccess() {
               <RoleHistory roleId={selected.id} labelOf={labelOf} />
             </div>
 
-            {!selected.locked && (
+            {!selected.locked && !beyondMe && (
               <FormActionBar dirty={dirty} hint="Belum ada perubahan">
                 {dirty && (
                   <span className="inline-flex items-center gap-1 text-xs text-muted-foreground" data-testid="role-changes-summary">

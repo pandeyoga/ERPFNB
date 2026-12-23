@@ -34,7 +34,8 @@ sudo tail -20 /var/log/fnb-erp-backup.log      # backup terakhir: "backup OK" / 
 3. Backend restart terus → `sudo docker compose logs backend`: biasanya `.env` salah (variabel wajib kosong) atau mongo
    belum sehat (`sudo docker compose logs mongo`; replica set: `DEPLOY.md` §4a).
 4. Server tidak bisa dipakai lagi → server baru: `install.sh --data restore --restore-file <db-*.archive.gz>` dengan
-   `SECRETS_ENCRYPTION_KEY` lama (`DEPLOY.md` "Cara cepat"), lalu arahkan DNS.
+   `SECRETS_ENCRYPTION_KEY` lama (`DEPLOY.md` "Cara cepat"), lalu arahkan DNS. Tanpa kunci lama, semua akun ber-2FA tidak
+   bisa login → "2FA: tidak ada yang bisa masuk" di §3.
 
 ## 2. Database korup / data terhapus — pulihkan
 
@@ -53,7 +54,18 @@ sudo tail -20 /var/log/fnb-erp-backup.log      # backup terakhir: "backup OK" / 
 | `ANTHROPIC_API_KEY` | Cabut di console.anthropic.com → buat kunci baru → Admin › Integrations › AI (Claude) (atau `.env` + restart backend). |
 | Token bot (Telegram/WhatsApp/Resend/Twilio/Meta/Fonnte) | Cabut di penyedia (Telegram: @BotFather `/revoke`) → isi token baru di Admin › Integrations. Webhook secret ikut diganti. |
 | Password pengguna | Admin › Pengguna: reset password akun terdampak; cek Audit Log aktivitas akun itu. |
-| `SECRETS_ENCRYPTION_KEY` | Jangan diganti sembarangan — mengenkripsi kunci integrasi di database. Bila bocor: ganti, lalu isi ulang SEMUA kunci di Admin › Integrations (nilai lama tidak terbaca lagi). |
+| `SECRETS_ENCRYPTION_KEY` | Jangan diganti sembarangan — mengenkripsi kunci integrasi **dan rahasia 2FA** di database. Setelah diganti, kode autentikator **dan kode pemulihan semua akun ber-2FA ditolak**. Bila bocor: ganti di `.env` → `sudo docker compose up -d backend` → reset 2FA satu Super Admin dari server (di bawah) → isi ulang SEMUA kunci di Admin › Integrations → reset 2FA akun lain di Admin › Users › *Reset 2FA*, lalu semua mengaktifkan 2FA lagi. |
+
+**2FA: tidak ada yang bisa masuk** (kunci enkripsi hilang/diganti, atau HP + kode pemulihan Super Admin hilang):
+
+1. Kunci lama masih ada → kembalikan ke `.env`, `sudo docker compose up -d backend`. Selesai, 2FA lama berlaku lagi.
+2. Kunci hilang → reset satu akun Super Admin dari server (menghapus 2FA akun itu, mengakhiri sesinya, tercatat di Audit Log;
+   password tidak berubah):
+   `cd /opt/fnb-erp && sudo docker compose exec backend python -m scripts.mfa_reset --email <email> --reason "<alasan>"`
+   Backend menolak start karena kunci kosong → buat kunci baru dulu di `.env` (`openssl rand -base64 32 | tr '+/' '-_'`).
+3. Masuk dengan password, reset 2FA akun lain di Admin › Users, lalu aktifkan lagi 2FA di Keamanan Akun.
+
+Tanda di log backend: `SECRETS_ENCRYPTION_KEY tidak cocok dengan rahasia 2FA: N dari M akun 2FA TIDAK BISA LOGIN`.
 
 Setelah rotasi: periksa `git log`/riwayat chat agar secret tidak tertulis di repo; catat insiden (waktu, cakupan).
 
