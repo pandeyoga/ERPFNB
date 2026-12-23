@@ -1,11 +1,15 @@
 """RBAC sync — izin default untuk peran bawaan, diterapkan SEKALI per (peran, izin).
 
 Dulu `$addToSet` dijalankan di setiap startup: begitu peran bisa dikonfigurasi, izin yang sengaja dicabut admin
-muncul lagi setelah restart. Sekarang setiap pasangan yang sudah pernah diberikan dicatat di
-`system_settings.rbac_grants_applied`; startup berikutnya hanya memberi pasangan BARU (mis. izin fitur baru).
+muncul lagi setelah restart. Sekarang setiap izin yang pernah diberikan tercatat di `roles.default_permissions` (peran
+buatan admin: ledger `system_settings.rbac_grants_applied`); startup berikutnya hanya memberi yang BARU.
 """
 import logging
+import uuid
 
+from pymongo.errors import DuplicateKeyError
+
+from core.clock import now_iso
 from core.db import get_db
 
 logger = logging.getLogger("aurora.rbac")
@@ -70,28 +74,95 @@ GRANTS.setdefault("OWNER", []).append("finance.sod.override")
 # tetap ada bila peran itu dipersempit). Admin lain bisa diberi lewat layar Peran; akun sendiri tidak pernah lewat jalur ini.
 GRANTS.setdefault("SUPER_ADMIN", []).append("admin.user.mfa_reset")
 
+# SEC-12 (keputusan pemilik 2026-12-23): konten website (CMS) bawaan hanya untuk pemilik; editor CMS → layar Peran.
+GRANTS.setdefault("OWNER", []).extend(["admin.cms.read", "admin.cms.write"])
+# IA-11 (keputusan pemilik 2026-12-23): LB Fund kini di menu Keuangan. Hanya Finance Manager: izin `hr.*` ikut membuka
+# portal SDM & ringkasannya, yang sudah boleh dilihatnya (`finance.report.profit_loss`) tetapi belum untuk Finance Staff.
+GRANTS.setdefault("FINANCE_MANAGER", []).append("hr.lb_fund.read")
+# Penyetuju kas kecil toko (setujui/tolak menahan tutup harian) harus bisa membuka daftar yang diputuskannya.
+GRANTS.setdefault("FINANCE_MANAGER", []).append("outlet.petty_cash.read")
+
+# Peran pemilik — dipakai seed produksi & demo. Dulu hanya dibuat seed demo, sehingga di produksi semua izin khusus OWNER
+# di atas (pengecualian SoD, hapus data subjek, admin AI, …) tidak pernah berlaku untuk siapa pun.
+OWNER_ROLE: dict = {
+    "code": "OWNER",
+    "name": "Owner / Founder",
+    "description": "Read-only finance + executive + cash position. Approve PR/PO/PAY. Mobile-friendly.",
+    "permissions": [
+        # Executive & dashboards
+        "executive.dashboard.read", "executive.drilldown.read", "executive.export",
+        # Cash position (Phase 11B)
+        "finance.cash.read",
+        # Finance reads
+        "finance.report.profit_loss", "finance.report.balance_sheet",
+        "finance.report.cashflow", "finance.ap.read",
+        "finance.journal_entry.read",
+        # AI
+        "ai.chat.use", "ai.exec_qa.use", "ai.forecast.read", "ai.anomaly.read",
+        "search.global.use",
+        # Approvals
+        "procurement.pr.read", "procurement.pr.approve", "procurement.po.approve",
+        "finance.payment.approve",
+        # Anomaly feed
+        "anomaly.feed.read",
+        # Owner-specific
+        "owner.digest.manage", "owner.cockpit.access",
+        # Phase 11C++: Owner can manage system settings (Telegram token, etc.)
+        "system.settings.read", "system.settings.manage",
+    ],
+    "is_system": True,
+}
+
 _LEDGER_KEY = "rbac_grants_applied"
 
 
+async def ensure_owner_role() -> bool:
+    """Instalasi yang dibuat sebelum peran OWNER masuk seed produksi → buat perannya (belum dipegang siapa pun sampai admin
+    memberikannya). DB kosong dilewati (seed yang membuat); peran OWNER yang pernah ada/dihapus admin tidak disentuh."""
+    db = get_db()
+    if not await db.roles.find_one({"code": "SUPER_ADMIN", "deleted_at": None}, {"_id": 1}):
+        return False
+    if await db.roles.find_one({"code": "OWNER"}, {"_id": 1}):
+        return False
+    now = now_iso()
+    try:
+        await db.roles.insert_one({"id": str(uuid.uuid4()), **OWNER_ROLE, "permissions": list(OWNER_ROLE["permissions"]),
+                                   "created_at": now, "updated_at": now, "deleted_at": None})
+    except DuplicateKeyError:      # worker lain mendahului
+        return False
+    return True
+
+
 async def ensure_rbac_grants() -> int:
+    """Terapkan `GRANTS` yang belum pernah diterapkan ke peran yang ADA. Izin yang dicabut admin tidak dikembalikan.
+
+    "Sudah diterapkan" dibaca dari `default_permissions` peran bawaan (setiap grant yang diterapkan tercatat di sana dan
+    tidak diubah suntingan admin). Ledger `rbac_grants_applied` hanya untuk peran tanpa bawaan (peran buatan admin yang
+    kodenya sama). Dulu ledger saja, dan ditandai "diterapkan" walau perannya belum ada: `install.sh` menyalakan backend di
+    DB kosong SEBELUM seed membuat peran → semua peran selain Super Admin kehilangan izin bawaannya, selamanya
+    (mis. FINANCE_MANAGER 30 izin). Aturan ini sekaligus memulihkan instalasi yang terlanjur begitu."""
     db = get_db()
     ledger = await db.system_settings.find_one({"key": _LEDGER_KEY})
     applied = set((ledger or {}).get("value") or [])
     changed = 0
     newly = []
-    # Run pertama: semua grant diterapkan (aman — sebelum peran bisa diedit, versi lama menambahkannya tiap startup).
     for code, perms in GRANTS.items():
-        pending = [p for p in perms if f"{code}:{p}" not in applied]
-        if not pending:
-            continue
-        res = await db.roles.update_one({"code": code, "deleted_at": None},
-                                        {"$addToSet": {"permissions": {"$each": pending}}})
-        changed += res.modified_count
-        # izin bawaan baru juga masuk ke default peran (dipakai "Kembalikan ke bawaan")
-        await db.roles.update_one({"code": code, "deleted_at": None, "default_permissions": {"$exists": True}},
-                                  {"$addToSet": {"default_permissions": {"$each": pending}}})
-        newly += [f"{code}:{p}" for p in pending]
-    if newly:
+        async for role in db.roles.find({"code": code, "deleted_at": None},
+                                        {"_id": 0, "id": 1, "is_system": 1, "default_permissions": 1}):
+            defaults = role.get("default_permissions")
+            if defaults is None and not role.get("is_system"):
+                pending = [p for p in perms if f"{code}:{p}" not in applied]
+            else:       # peran bawaan tanpa snapshot = baru dibuat seed sejak boot terakhir → belum pernah menerima grant
+                pending = [p for p in perms if p not in (defaults or [])]
+            if not pending:
+                continue
+            add: dict = {"permissions": {"$each": pending}}
+            if defaults is not None:       # dipakai "Kembalikan ke bawaan"; yang belum punya → ensure_role_defaults
+                add["default_permissions"] = {"$each": pending}
+            res = await db.roles.update_one({"id": role["id"]}, {"$addToSet": add})
+            changed += res.modified_count
+            newly += [f"{code}:{p}" for p in pending]
+    if set(newly) - applied:
         await db.system_settings.update_one(
             {"key": _LEDGER_KEY}, {"$set": {"key": _LEDGER_KEY, "value": sorted(applied | set(newly))}}, upsert=True)
     return changed

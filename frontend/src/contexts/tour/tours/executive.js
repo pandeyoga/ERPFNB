@@ -464,7 +464,7 @@ const executiveBrandDrilldownTour = {
     {
       target: "[data-testid='brand-drilldown-kpi']",
       title: "KPI Brand",
-      content: "**Revenue MTD, GP%, Net, dan jumlah outlet aktif** untuk brand ini.",
+      content: "**Revenue neto, GP%, Net, dan jumlah outlet aktif** untuk brand ini.",
       placement: "bottom",
     },
     {

@@ -58,7 +58,7 @@ export default function OutletPortal() {
         <Route path="daily-sales/:id/edit" element={g("outlet.daily_sales.read", <DailySalesForm />)} />
         {/* Consolidated 2026-06: Sales Wizard merged into the full Daily Sales entry. */}
         <Route path="sales-wizard" element={<Navigate to="/outlet/daily-sales/new" replace />} />
-        <Route path="petty-cash" element={g(["finance.cash.update", "finance.cash.read", "outlet.daily_close.execute"], <PettyCashList />)} />
+        <Route path="petty-cash" element={g(["outlet.petty_cash.read", "finance.cash.update", "finance.cash.read", "outlet.daily_close.execute"], <PettyCashList />)} />
         <Route path="daily-orders" element={g(["outlet.kdo.create", "outlet.bdo.create", "outlet.fdo.create"], <DailyOrdersHub />)} />
         <Route path="kdo" element={<Navigate to="/outlet/daily-orders?type=kdo" replace />} />
         <Route path="bdo" element={<Navigate to="/outlet/daily-orders?type=bdo" replace />} />

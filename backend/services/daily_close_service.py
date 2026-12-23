@@ -3,7 +3,7 @@
 Represents the end-of-day closing checklist for an outlet on a given date.
 Checklist:
   1. Daily Sales validated (status=validated)
-  2. Petty Cash transactions for the day are posted (no draft); balance not negative
+  2. Petty Cash transactions for the day are decided (none awaiting approval); balance not negative
   3. KDO and BDO PRs (if any) have been submitted (no drafts left for the day)
   4. Deposit slip attachment present
 
@@ -46,19 +46,22 @@ async def _sales_check(outlet_id: str, date_str: str) -> dict:
 
 
 async def _petty_cash_check(outlet_id: str, date_str: str) -> dict:
-    txns = await outlet_reads.find_petty_cash(outlet=outlet_id, on=date_str)
-    drafts = [t for t in txns if t.get("status") == "draft"]
+    """Transaksi hari itu yang menunggu persetujuan menahan tutup harian: menyetujuinya sesudah hari ditutup mengubah saldo
+    & jurnal tanggal yang sudah dibekukan. Jalan keluarnya: setujui atau tolak (`outlet_service.reject_petty_cash`).
+    Dulu memeriksa status "draft" yang tidak pernah ditulis, sehingga bagian ini selalu lolos (keputusan 2026-12-23)."""
+    txns = [t for t in await outlet_reads.find_petty_cash(outlet=outlet_id, on=date_str) if t.get("status") != "rejected"]
+    pending = [t for t in txns if t.get("status") in outlet_service.PETTY_CASH_PENDING_STATUSES]
     bal = cents_to_float(await outlet_service.petty_cash_balance_cents(outlet_id))
-    ok = (len(drafts) == 0) and (bal >= 0)
     return {
-        "ok": ok,
+        "ok": not pending and bal >= 0,
         "label": (
             f"{len(txns)} transaksi hari ini, saldo Rp {bal:,.0f}".replace(",", ".") +
-            ("" if not drafts else f" — {len(drafts)} masih draft")
+            ("" if not pending else f" — {len(pending)} menunggu persetujuan (setujui atau tolak dulu)") +
+            ("" if bal >= 0 else " — saldo minus")
         ),
         "txn_count": len(txns),
         "balance": bal,
-        "draft_count": len(drafts),
+        "pending_count": len(pending),
     }
 
 
@@ -214,7 +217,7 @@ async def submit(
         # P3/F3: nominal butir checklist (penjualan, saldo kas kecil) ditulis-ganda sen + cermin rupiah
         "checklist": [
             {**{k: it.get(k) for k in ("key", "title", "ok", "label", "status", "sales_id", "txn_count",
-                                       "pr_count", "draft_count", "attachment_id") if k in it},
+                                       "pr_count", "draft_count", "pending_count", "attachment_id") if k in it},
              **(dual("grand_total", to_cents(it["grand_total"])) if "grand_total" in it else {}),
              **(dual("balance", to_cents(it["balance"])) if "balance" in it else {})}
             for it in status["items"]

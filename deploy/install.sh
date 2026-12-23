@@ -306,6 +306,11 @@ if [ "$FIRST_INSTALL" = 1 ]; then
     warn "Tanpa domain: aplikasi di http://${PUBLIC_IP} TANPA HTTPS — hanya untuk uji. Jalankan ulang dengan --domain untuk produksi."
     set_env SITE_ADDRESS ":80"; set_env CORS_ORIGINS "http://${PUBLIC_IP}"; set_env COOKIE_SECURE false
     set_env TRUSTED_PROXY_HOPS 1
+    # Mode uji tidak memakai HTTPS, tetapi compose tetap memetakan portnya: 443 terpakai program lain → port bebas lain
+    if ! port_free 443; then
+      ERP_PORT2="$(pick_port 8443)" || die "Tidak ada port bebas mulai 8443"
+      set_env HTTPS_PORT "$ERP_PORT2"; info "Port 443 dipakai program lain — HTTPS (tidak dipakai di mode uji) dipetakan ke $ERP_PORT2"
+    fi
   fi
   set_env JWT_SECRET "$(openssl rand -hex 48)"
   set_env SECRETS_ENCRYPTION_KEY "${SECRETS_ENCRYPTION_KEY:-$(openssl rand -base64 32 | tr '+/' '-_')}"

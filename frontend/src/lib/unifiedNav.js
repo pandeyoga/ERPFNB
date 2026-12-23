@@ -12,7 +12,7 @@ import { Home, Inbox, ClipboardList } from "lucide-react";
 import { PORTALS, REPORT_CENTER_PERMS, visiblePortalsFor } from "@/lib/portals";
 import { getPortalSections } from "@/lib/navigationSchema";
 import { ROUTE_PERMS } from "@/lib/routePerms.generated";
-import { NAV_ZONES, NAV_GROUPS, navGroupOf, partHas } from "@/lib/navGroups";
+import { NAV_ZONES, NAV_GROUPS, isStandalone, navGroupOf, partHas } from "@/lib/navGroups";
 
 // Zona & grup sidebar didefinisikan di lib/navGroups.js (juga dibaca scripts/gen_ai_guide.py).
 export { NAV_ZONES, NAV_GROUPS, navGroupOf };
@@ -122,7 +122,9 @@ export function buildUnifiedNav(user) {
 }
 
 function navGroup(group, perms, visible) {
-  const portals = group.parts.filter((pt) => visible.has(pt.portal));
+  // isStandalone (`byItem`/`borrowed`): seksi yang berdiri sendiri (Website, LB Fund, Voucher & FOC) mengikuti izin halamannya, bukan syarat
+  // menu portal asalnya — mis. editor CMS tanpa izin pengguna/peran, Finance Manager tanpa izin kasbon SDM.
+  const portals = group.parts.filter((pt) => visible.has(pt.portal) || isStandalone(pt));
   if (!portals.length) return null;
   const sections = [];
   let ownItems = 0;
@@ -130,7 +132,8 @@ function navGroup(group, perms, visible) {
     getPortalSections(pt.portal)
       .filter((s) => partHas(pt, s.id))
       .filter((s) => hasPerm(perms, s.reqPerm))
-      .map((s) => ({ ...s, items: s.items.filter((i) => itemVisible(perms, i)) }))
+      .map((s) => ({ ...s, items: s.items.filter((i) => (visible.has(pt.portal) ? itemVisible(perms, i)
+        : canOpenPath({ permissions: perms }, i.path))) }))
       .filter((s) => s.items.length > 0)
       .forEach((s) => {
         if (!pt.borrowed) ownItems += s.items.length;
