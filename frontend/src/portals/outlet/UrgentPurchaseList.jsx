@@ -2,7 +2,7 @@
  *  Phase 9D: AI Categorize chip on the justification/notes field.
  */
 import { useEffect, useState, useCallback } from "react";
-import { Plus, ShoppingBag, Trash2, CheckCircle2 } from "lucide-react";
+import { Plus, ShoppingBag, Trash2, CheckCircle2, XCircle } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { newIdempotencyKey, idempotencyConfig } from "@/lib/idempotency";
 import AsyncButton from "@/components/shared/AsyncButton";
@@ -29,7 +29,8 @@ import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 import { useOutletScopeCtx } from "./OutletScopeContext";
-import { confirmDialog } from "@/components/shared/confirmDialog";
+import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
+import RowActions from "@/components/shared/RowActions";
 
 import { fetchAll } from "@/lib/api";
 const STATUS_TABS = [
@@ -41,6 +42,7 @@ const STATUS_TABS = [
 
 export default function UrgentPurchaseList() {
   const { can } = useAuth();
+  const canCreate = can("outlet.urgent_purchase.create");   // penyetuju (finance) membuka halaman ini tanpa izin membuat
   const { scopedOutlets: userOutlets, outletId } = useOutletScopeCtx();
   const [items, setItems] = useState([]);
   const [paymentMethods, setPaymentMethods] = useState([]);
@@ -85,6 +87,28 @@ export default function UrgentPurchaseList() {
     }
   }
 
+  async function reject(up) {
+    const reason = await promptDialog({
+      title: "Tolak urgent purchase",
+      description: `${up.doc_no || up.id} · ${fmtRp(up.total || 0)}. Jurnal tidak dibuat dan kas kecil tidak dipotong.`,
+      label: "Alasan penolakan",
+      placeholder: "Mis. struk tidak sesuai",
+      required: true,
+      multiline: true,
+      destructive: true,
+      confirmText: "Tolak",
+      testId: "up-reject-dialog",
+    });
+    if (!reason) return;
+    try {
+      await api.post(`/outlet/urgent-purchases/${up.id}/reject`, { reason });
+      toast.success("Urgent purchase ditolak");
+      load();
+    } catch (e) {
+      toast.error(e.response?.data?.errors?.[0]?.message || "Gagal menolak");
+    }
+  }
+
   return (
     <div className="space-y-3 lg:space-y-4" data-testid="urgent-purchase-page">
       <PageHeader
@@ -92,11 +116,11 @@ export default function UrgentPurchaseList() {
         title="Urgent Purchase"
         subtitle="Pembelian mendadak di luar PR normal — disetujui finance."
         className="mb-0 md:mb-0"
-        actions={
+        actions={canCreate && (
           <Button onClick={() => setShowForm(true)} data-testid="up-new">
             <Plus className="h-4 w-4" /> Buat Urgent Purchase
           </Button>
-        }
+        )}
       />
 
       <Tabs value={status || "all"} onValueChange={(v) => { setStatus(v === "all" ? "" : v); setPage(1); }}>
@@ -129,17 +153,33 @@ export default function UrgentPurchaseList() {
               key: "total", label: "Total", numeric: true,
               render: up => <span className="font-semibold">{fmtRp(up.total || 0)}</span>,
             },
-            { key: "status", label: "Status", render: up => <StatusPill status={up.status} /> },
+            {
+              key: "status", label: "Status",
+              render: up => (
+                <div className="space-y-0.5">
+                  <StatusPill status={up.status} />
+                  {up.status === "rejected" && up.rejected_reason && (
+                    <div className="text-xs text-muted-foreground max-w-[220px]">{up.rejected_reason}</div>
+                  )}
+                </div>
+              ),
+            },
           ]}
           rows={items}
           loading={loading}
           empty={<EmptyState icon={ShoppingBag} title="Belum ada urgent purchase" description="Buat ketika ada kebutuhan mendadak yang tidak bisa lewat PR normal."
-            action={<Button size="sm" variant="outline" onClick={() => setShowForm(true)}>Buat Urgent Purchase</Button>} />}
+            action={canCreate && <Button size="sm" variant="outline" onClick={() => setShowForm(true)}>Buat Urgent Purchase</Button>} />}
           rowAction={(up) => (
             up.status === "submitted" && can("finance.payment.approve") && (
-              <AsyncButton onClick={() => approve(up)} size="sm" variant="outline" busyText="Menyetujui…" data-testid={`up-approve-${up.id}`}>
-                <CheckCircle2 className="h-3.5 w-3.5" /> Setujui
-              </AsyncButton>
+              <RowActions
+                testId={`up-actions-${up.id}`}
+                primary={(
+                  <AsyncButton onClick={() => approve(up)} size="sm" variant="outline" busyText="Menyetujui…" data-testid={`up-approve-${up.id}`}>
+                    <CheckCircle2 className="h-3.5 w-3.5" /> Setujui
+                  </AsyncButton>
+                )}
+                items={[{ label: "Tolak", icon: XCircle, destructive: true, testId: `up-reject-${up.id}`, onSelect: () => reject(up) }]}
+              />
             )
           )}
           rowTestIdPrefix="up"

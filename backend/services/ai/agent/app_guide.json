@@ -837,7 +837,8 @@
    "label": "Urgent Purchase",
    "path": "/outlet/urgent-purchase",
    "perms": [
-    "procurement.pr.create"
+    "finance.payment.approve",
+    "outlet.urgent_purchase.create"
    ],
    "portal": "Outlet",
    "section": "Daily Operations",
@@ -1417,7 +1418,8 @@
    "outlet.petty_cash.read"
   ],
   "/outlet/urgent-purchase": [
-   "procurement.pr.create"
+   "finance.payment.approve",
+   "outlet.urgent_purchase.create"
   ],
   "/owner": [
    "owner.cockpit.access"

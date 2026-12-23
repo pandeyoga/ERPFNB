@@ -167,6 +167,77 @@ def test_setujui_tolak_bersamaan_hanya_satu_keputusan(db, monkeypatch):
     assert (status, je) in {("posted", 1), ("rejected", 0)}
 
 
+async def _urgent(c, h, akun, total=120_000):
+    r = await c.post("/api/outlet/urgent-purchases", headers=h, json={
+        "outlet_id": "o-1", "purchase_date": DAY, "vendor_text": "Warung Bu Sri",
+        "items": [{"name": "Gas 3 kg", "qty": 1, "unit": "tabung", "cost": total, "total": total, "gl_account_id": akun}]})
+    assert r.status_code == 200, r.text
+    return r.json()["data"]
+
+
+def test_urgent_purchase_terlihat_dan_bisa_diputuskan_penyetujunya(db):
+    """Dulu GM/Finance Manager/Owner berwenang menyetujui tetapi daftar & antreannya tertutup bagi mereka, dan tidak ada
+    jalan menolak: hanya Super Admin yang praktis bisa memutuskan."""
+    async def go():
+        roles = {r["code"]: r["permissions"] async for r in db.roles.find({})}
+        akun = (await db.chart_of_accounts.find_one({"type": "expense", "is_postable": True}))["id"]
+        toko = await make_user(db, ["outlet.urgent_purchase.create"], outlet_ids=["o-1"])
+        lain = await make_user(db, roles["FINANCE_MANAGER"], outlet_ids=["o-2"])
+        out = []
+        async with client() as c:
+            for kode in ("GM", "FINANCE_MANAGER", "OWNER"):
+                h = await make_user(db, roles[kode], outlet_ids=["*"])
+                a, b = await _urgent(c, toko, akun), await _urgent(c, toko, akun, 45_000)
+
+                async def putuskan(u, d, action, **x):
+                    r = await c.post("/api/approvals/quick-action", headers=u,
+                                     json={"entity_type": "urgent_purchase", "entity_id": d["id"], "action": action, **x})
+                    return r.status_code
+
+                async def antrean(u):
+                    r = await c.get("/api/approvals/queue", headers=u, params={"entity_type": "urgent_purchase"})
+                    return sorted((x["amount"], x["outlet_name"], x["link"]) for x in r.json()["data"])
+                url = f"/api/outlet/urgent-purchases/{b['id']}/reject"
+                out.append((await antrean(h), await antrean(lain),
+                            (await c.get("/api/outlet/urgent-purchases", headers=h)).status_code,
+                            await putuskan(lain, a, "approve"), (await c.post(url, headers=toko, json={"reason": "x"})).status_code,
+                            (await c.post(url, headers=h, json={"reason": " "})).status_code,
+                            await putuskan(h, a, "approve"), await putuskan(h, b, "reject", reason="Struk tidak sesuai"),
+                            (await c.post(url, headers=h, json={"reason": "lagi"})).status_code, await antrean(h)))
+        docs = [(d["status"], d.get("rejected_reason")) async for d in db.urgent_purchases.find({})]
+        return out, sorted(docs, key=str), await db.journal_entries.count_documents({"source_type": "urgent_purchase"})
+    out, docs, je = run(go())
+    link = "/outlet/urgent-purchase"
+    for baris in out:
+        assert baris == ([(45_000, "Toko o-1", link), (120_000, "Toko o-1", link)], [], 200, 404, 403, 400, 200, 200, 409, [])
+    assert docs == [("approved", None)] * 3 + [("rejected", "Struk tidak sesuai")] * 3 and je == 3
+
+
+def test_setujui_tolak_urgent_purchase_bersamaan_hanya_satu_keputusan(db, monkeypatch):
+    from tests.race import race, yield_db_ops
+
+    async def go():
+        akun = (await db.chart_of_accounts.find_one({"type": "expense", "is_postable": True}))["id"]
+        toko = await make_user(db, ["outlet.urgent_purchase.create"], outlet_ids=["o-1"])
+        fin = await make_user(db, KEPUTUSAN, outlet_ids=["*"])
+        async with client() as c:
+            up = await _urgent(c, toko, akun)
+        yield_db_ops(monkeypatch)
+
+        async def kirim(url, body=None):
+            async with client() as c:
+                return await c.post(url, headers=fin, json=body)
+        rs, galat = await race(
+            kirim(f"/api/outlet/urgent-purchases/{up['id']}/reject", {"reason": "a"}), kirim(f"/api/outlet/urgent-purchases/{up['id']}/approve"),
+            kirim(f"/api/outlet/urgent-purchases/{up['id']}/reject", {"reason": "b"}), kirim(f"/api/outlet/urgent-purchases/{up['id']}/approve"))
+        assert not galat
+        return ([r.status_code for r in rs], (await db.urgent_purchases.find_one({"id": up["id"]}))["status"],
+                await db.journal_entries.count_documents({}))
+    codes, status, je = run(go())
+    assert codes.count(200) == 1, codes
+    assert (status, je) in {("approved", 1), ("rejected", 0)}
+
+
 def test_setujui_di_luar_lingkup_toko_ditolak(db):
     async def go():
         kasir = await make_user(db, ["outlet.petty_cash.create", "outlet.urgent_purchase.create"], outlet_ids=["o-2"])

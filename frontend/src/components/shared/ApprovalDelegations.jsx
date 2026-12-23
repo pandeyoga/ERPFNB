@@ -39,6 +39,7 @@ export const APPROVAL_ENTITY_LABELS = {
   fund_transfer: "Pemindahan Dana",
   credit_note: "Nota & Refund",
   petty_cash: "Kas Kecil",
+  urgent_purchase: "Urgent Purchase",
 };
 
 const EMPTY_FORM = { delegate_id: "", entity_types: [], reason: "", from_date: "", to_date: "" };

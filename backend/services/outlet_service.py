@@ -810,6 +810,20 @@ async def _create_urgent_purchase(payload: dict, *, user: dict) -> dict:
     return serialize(doc)
 
 
+async def reject_urgent_purchase(id_: str, *, reason: str, user: dict) -> dict:
+    """Tolak urgent purchase yang menunggu: tanpa jurnal & tanpa potong kas kecil. Dulu tidak ada jalan keluar selain
+    disetujui, padahal yang menunggu dihitung sebagai penghalang tutup buku (`ai_finance/close`)."""
+    if not (reason or "").strip():
+        raise ValidationError("Alasan penolakan wajib diisi", field="reason")
+    doc = await claim_transition(
+        "urgent_purchases", id_, "submitted", "rejected",
+        set_fields={"rejected_reason": reason.strip(), "rejected_by": user["id"], "rejected_at": _now()},
+        message="Urgent purchase sudah diproses — muat ulang halaman")
+    await audit_log(user_id=user["id"], entity_type="urgent_purchase", entity_id=id_, action="reject",
+                    before={"status": "submitted"}, after={"status": "rejected"}, reason=reason.strip())
+    return serialize(doc)
+
+
 async def approve_urgent_purchase(id_: str, *, user: dict) -> dict:
     """Setujui urgent purchase → jurnal + (bila dibayar kas kecil) satu baris kas kecil.
 
@@ -823,8 +837,8 @@ async def approve_urgent_purchase(id_: str, *, user: dict) -> dict:
     if up["status"] != "submitted":
         raise ConflictError(f"Urgent purchase sudah diproses (status saat ini: {up['status']})")
     # FIN-06: SoD, full GL coverage, and petty-cash subledger kept in sync
-    if up.get("created_by") == user["id"]:
-        raise ValidationError("Pembuat urgent purchase tidak boleh meng-approve sendiri (SoD)")
+    from services._approval.permissions import enforce_sod
+    await enforce_sod("urgent_purchase", up, user)      # P2-5: pengecualian hanya izin eksplisit finance.sod.override
     missing = [it.get("name", "?") for it in up.get("items", [])
                if read_cents(it, "total") and not it.get("gl_account_id")]
     if missing:

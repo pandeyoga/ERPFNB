@@ -173,7 +173,7 @@ async def list_urgent_purchases(
     status: Optional[str] = Query(None),
     page: int = Query(1, ge=1),
     per_page: int = Query(20, ge=1, le=100),
-    user: dict = Depends(require_perm("outlet.daily_sales.read")),
+    user: dict = Depends(require_any_perm("outlet.daily_sales.read", "finance.payment.approve")),   # toko | penyetuju
 ):
     """List urgent purchases for the user's outlet scope."""
     outlet_ids = _resolve_outlet_ids(user, outlet_id)
@@ -206,6 +206,17 @@ async def approve_urgent_purchase(
     lingkup → 404."""
     await load_scoped("urgent_purchases", id_, user, label="Urgent purchase")
     return ok_envelope(await outlet_service.approve_urgent_purchase(id_, user=user))
+
+
+@router.post("/urgent-purchases/{id_}/reject")
+async def reject_urgent_purchase(
+    id_: str,
+    body: ReasonIn,
+    user: dict = Depends(require_perm("finance.payment.approve")),
+):
+    """Tolak urgent purchase yang menunggu persetujuan (alasan wajib) — tanpa jurnal, kas kecil tidak dipotong."""
+    await load_scoped("urgent_purchases", id_, user, label="Urgent purchase")
+    return ok_envelope(await outlet_service.reject_urgent_purchase(id_, reason=body.reason or "", user=user))
 
 
 # ─────────────────────────────────────────────────────────

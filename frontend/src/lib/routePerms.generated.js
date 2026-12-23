@@ -317,7 +317,8 @@ export const ROUTE_PERMS = {
     "outlet.petty_cash.read"
   ],
   "/outlet/urgent-purchase": [
-    "procurement.pr.create"
+    "finance.payment.approve",
+    "outlet.urgent_purchase.create"
   ],
   "/owner": [
     "owner.cockpit.access"
