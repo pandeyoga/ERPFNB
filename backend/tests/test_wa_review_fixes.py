@@ -16,9 +16,9 @@ from datetime import timedelta
 import httpx
 import pytest
 
-from tests.inprocess_api import app, client, make_user, run
+from tests.inprocess_api import app, client, run
 from tests.race import race, yield_db_ops
-from tests.test_wa_meta_webhook import SECRET, USER, env, meta_payload, settle, sign, text_msg  # noqa: F401 (env = fixture)
+from tests.test_wa_meta_webhook import USER, env, meta_payload, settle, sign, text_msg  # noqa: F401 (env = fixture)
 
 PIN = "135790"
 SMALL = {"method": "POST", "path_template": "/api/procurement/pos", "body": {"lines": [{"qty": 1, "unit_cost": 50_000}]}}
