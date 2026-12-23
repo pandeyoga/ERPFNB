@@ -87,8 +87,9 @@ STATUS_DELEGATES: dict[str, tuple[str, ...]] = {
         "ar_invoices", "bank_recon_sessions", "budget_increase_requests", "cash_vouchers", "credit_notes",
         "employee_advances", "fixed_assets", "fund_transfers", "goods_receipts", "import_batches", "incentive_runs",
         "manual_journal_requests",   # P3/L-42: pengajuan JE `posting` macet → posted (bukti jurnal) / dilepas ke submitted
-        "payment_requests", "payment_runs", "payroll_cycles", "petty_cash_transactions", "rfqs",
-        "service_charge_periods", "transfers", "urgent_purchases", "vouchers"),
+        "payment_requests", "payment_runs", "payroll_cycles", "petty_cash_transactions",
+        "reservations",              # P4: DP `refunding` macet → refunded (bukti jurnal) / dilepas ke status asal
+        "rfqs", "service_charge_periods", "transfers", "urgent_purchases", "vouchers"),
     # Alur kerja CMS (review → publish) atas konten publik milik routers/_admin_cms/ (CONTENT_COLLECTION_MAP).
     "routers/_cms_advanced/workflow.py": ("public_brands", "public_menu_items", "public_news", "public_outlets"),
 }
