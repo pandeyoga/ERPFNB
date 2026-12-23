@@ -25,6 +25,7 @@ from fractions import Fraction
 from typing import Any, Optional
 
 from core.db import get_db
+from core.enums import ArStatus
 from core.exceptions import ForbiddenError, ValidationError
 from core.money import CEILING, FLOOR, HALF_EVEN, MoneyError, cents_to_float, legacy_to_cents, round_sen, sen_field, to_cents
 from core.security import scoped_outlet_ids
@@ -67,6 +68,10 @@ class Dataset:
     def allowed_for(self, perms: set[str]) -> bool:
         return "*" in perms or any(p in perms for p in self.perms_any)
 
+
+# Piutang = aturan buku pembantu AR (`services/_ar/aging.py`, Finance Home): draft (belum dijurnal) & batal tidak dihitung
+_AR_FILTERS = [{"field": "status", "op": "nin", "value": list(ArStatus.NOT_IN_SUBLEDGER)}]
+_AR_RULE = f"status nin ({', '.join(ArStatus.NOT_IN_SUBLEDGER)})"
 
 SALES_PERMS = ["outlet.daily_sales.read", "executive.dashboard.read", "finance.report.profit_loss", "finance.sales.validate"]
 GL_PERMS = ["finance.journal_entry.read", "finance.report.profit_loss"]
@@ -179,7 +184,8 @@ DATASETS: dict[str, Dataset] = {d.id: d for d in [
         "invoice_no": F("invoice_no", label="No. invoice"), "customer_name": F("customer_name", label="Pelanggan"),
         "channel": F("channel", label="Channel"), "status": F("status"), "total_amount": F("total_amount", "money", "Total"),
         "paid_amount": F("paid_amount", "money", "Dibayar"), "outstanding": F("outstanding", "money", "Sisa"),
-    }, "", "invoice_date", None),
+    }, f"Piutang = sum(outstanding) dengan {_AR_RULE}: draft belum dijurnal & batal bukan piutang (sama dengan AR Aging).",
+        "invoice_date", None),
     # P1-1 (L-14): Faktur Pajak keluaran per invoice (rujukan FK, NSFP dari Coretax)
     Dataset("tax_invoices", "Faktur Pajak keluaran", "tax_invoices", ["tax.efaktur.read"], {
         "tanggal_faktur": F("tanggal_faktur", "date", "Tanggal faktur"), "doc_no": F("doc_no", label="Rujukan FK"),
@@ -370,7 +376,8 @@ METRICS = [
      "sumber_resmi": "GET /api/finance/profit-loss (pakai ini untuk angka resmi)"},
     {"id": "food_cost_pct", "label": "Food cost %", "dataset": "journal_lines", "rumus": "sum(net) akun cogs ÷ revenue"},
     {"id": "ap_outstanding", "label": "Hutang belum dibayar", "dataset": "ap_invoices", "rumus": "sum(balance), status open/partial/overdue"},
-    {"id": "ar_outstanding", "label": "Piutang belum diterima", "dataset": "ar_invoices", "rumus": "sum(outstanding)"},
+    {"id": "ar_outstanding", "label": "Piutang belum diterima", "dataset": "ar_invoices", "rumus": f"sum(outstanding), {_AR_RULE}",
+     "filters": _AR_FILTERS, "sumber_resmi": "GET /api/ar/aging"},
     {"id": "labor_cost", "label": "Biaya tenaga kerja", "dataset": "payroll", "rumus": "sum(gross) + sum(bpjs_employer)"},
     {"id": "labor_pct", "label": "Labor cost %", "dataset": "payroll + sales_daily", "rumus": "labor_cost ÷ revenue periode yang sama"},
     {"id": "wastage", "label": "Wastage", "dataset": "inventory_movements",
