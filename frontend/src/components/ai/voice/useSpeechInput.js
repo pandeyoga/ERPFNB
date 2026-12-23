@@ -11,6 +11,8 @@
  * pengenal suara browser. Mesin "server": MediaRecorder → POST /ai/agent/voice/transcribe (audio tidak disimpan).
  * Deteksi suara (AudioContext + AnalyserNode, RMS): bila auto, berhenti ±1,5 dtk hening setelah ucapan; tanpa ucapan
  * ±8 dtk → batal tanpa upload. Batas keras max_seconds. Server 409 VOICE_STT_NOT_CONFIGURED → mesin browser.
+ * Halaman tersembunyi (pindah tab, layar terkunci) → mikrofon tidak dibiarkan menyala: `onHidden()` bila diberikan
+ * (mode suara menjeda), selain itu rekaman diselesaikan seperti stop().
  * Track mikrofon, AudioContext & recognition SELALU dilepas saat selesai, batal, atau unmount.
  *
  * Kode galat onError: permission · no-mic · no-speech · network · too-large · invalid · stt-failed ·
@@ -60,11 +62,11 @@ function mediaErrorCode(e) {
 const extFor = (type) => (/mp4|m4a|aac/.test(type) ? "m4a" : /ogg/.test(type) ? "ogg" : /wav/.test(type) ? "wav"
   : /mpeg|mp3/.test(type) ? "mp3" : "webm");
 
-export function useSpeechInput({ cfg, onFinal, onError } = {}) {
+export function useSpeechInput({ cfg, onFinal, onError, onHidden } = {}) {
   const [state, setStateRaw] = useState("idle");
   const [interim, setInterimRaw] = useState("");
   const cb = useRef({});
-  cb.current = { onFinal, onError, cfg };
+  cb.current = { onFinal, onError, onHidden, cfg };
   const sess = useRef(null); // { id, stop(), cancel() }
   const shared = useRef(null); // AudioContext yang dibuka di gestur klik (Safari iOS) — lihat prime()
   const seq = useRef(0);
@@ -83,7 +85,13 @@ export function useSpeechInput({ cfg, onFinal, onError } = {}) {
 
   useEffect(() => {
     mounted.current = true;
+    const onVisibility = () => {
+      if (!document.hidden || !sess.current) return;
+      if (cb.current.onHidden) cb.current.onHidden(); else sess.current.stop();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
       mounted.current = false;
       const s = sess.current;
       sess.current = null;

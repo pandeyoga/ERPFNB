@@ -180,3 +180,39 @@ test("kirim gagal → jeda dengan pesan", async () => {
   expect(vm.phase).toBe("paused");
   expect(vm.error).toBe("Pesan gagal dikirim.");
 });
+
+// ── halaman tersembunyi: mikrofon tidak boleh menyala tanpa terlihat pengguna ──
+const setHidden = async (v) => {
+  Object.defineProperty(document, "hidden", { value: v, configurable: true });
+  await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+};
+afterEach(() => { delete document.hidden; });
+
+test("halaman tersembunyi saat mendengar → mikrofon dimatikan & dijeda; Lanjut mendengar lagi", async () => {
+  await render({ busy: false, session: null, sessionId: null }, jest.fn());
+  await act(async () => { vm.start(); });
+  expect(vm.phase).toBe("listening");
+  await setHidden(true);
+  expect(recs[0].aborted).toBe(true);
+  expect(vm.phase).toBe("paused");
+  expect(vm.error).toMatch(/tidak terlihat/);
+  await setHidden(false);
+  expect(vm.phase).toBe("paused"); // tidak menyala sendiri saat kembali
+  await act(async () => { vm.resume(); });
+  expect(vm.phase).toBe("listening");
+  expect(recs).toHaveLength(2);
+});
+
+test("jawaban selesai dibacakan saat halaman tersembunyi → tidak mendengar lagi", async () => {
+  await render({ busy: false, session: null, sessionId: "s1" }, jest.fn(async () => "s1"));
+  await act(async () => { vm.start(); });
+  await act(async () => { say("sales hari ini"); });
+  await render({ busy: true, session: { display: [user] }, sessionId: "s1" }, jest.fn());
+  await setHidden(true);
+  expect(vm.phase).toBe("thinking"); // jawaban tetap ditunggu & dibacakan
+  await render({ busy: false, session: { display: [user, answer("Rp 5 juta.")] }, sessionId: "s1" }, jest.fn());
+  await act(async () => { await sleep(20); });
+  expect(spoken.some((u) => /5 juta/.test(u.text))).toBe(true);
+  expect(vm.phase).toBe("paused");
+  expect(recs).toHaveLength(1);
+});

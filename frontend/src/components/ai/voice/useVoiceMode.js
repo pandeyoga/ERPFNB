@@ -7,6 +7,7 @@
  *  - Tidak pernah mendengar saat membacakan (hindari gema). Lewati = hentikan bacaan lalu dengar.
  *  - Chat sibuk dari sumber lain (ketik manual, Setujui usulan → run lanjutan) → berhenti mendengar, tunggu jawaban.
  *  - Galat jawaban / kirim → tampilkan & jeda. Izin mikrofon ditolak → toast & keluar.
+ *  - Halaman tersembunyi (pindah tab, layar terkunci) → mikrofon dimatikan & dijeda; tidak mendengar lagi sampai Lanjut.
  *  - Keluar / unmount / pindah sesi → hentikan mikrofon & bacaan.
  * Persetujuan usulan aksi TIDAK pernah lewat suara — hanya disebutkan; pengguna tetap klik di kartu usulan.
  */
@@ -19,6 +20,7 @@ import { useSpeechInput, voiceErrorMessage } from "./useSpeechInput";
 
 const TTS_KEY = "aurora.ai.voice.tts";
 const MAX_NO_SPEECH = 2; // giliran hening berturut-turut sebelum dijeda
+const HIDDEN_MSG = "Dijeda karena halaman tidak terlihat — klik Lanjut untuk bicara lagi.";
 const TAIL_RESERVE = 90; // ruang untuk kalimat usulan aksi saat membacakan bertahap
 
 function readTts() {
@@ -52,6 +54,7 @@ export function useVoiceMode({ chat, cfg, onSubmit }) {
     cfg,
     onFinal: (t) => handlers.current.onFinal?.(t),
     onError: (code, msg) => handlers.current.onError?.(code, msg),
+    onHidden: () => handlers.current.onHidden?.(),
   });
   const spRef = useRef(sp);
   spRef.current = sp;
@@ -71,6 +74,7 @@ export function useVoiceMode({ chat, cfg, onSubmit }) {
   const listen = () => {
     if (phaseRef.current === "off") return;
     if (live.current.chat?.busy) { waitForAnswer(); return; }
+    if (document.hidden) { pause(HIDDEN_MSG); return; }   // jawaban selesai dibacakan saat halaman tersembunyi
     setPhase("listening");
     spRef.current.start({ auto: true });
   };
@@ -184,6 +188,8 @@ export function useVoiceMode({ chat, cfg, onSubmit }) {
       pause(live.current.chat?.error || "Pesan gagal dikirim.");
     }
   };
+
+  handlers.current.onHidden = () => { if (phaseRef.current === "listening") pause(HIDDEN_MSG); };
 
   handlers.current.onError = (code, msg) => {
     if (phaseRef.current !== "listening") return;
