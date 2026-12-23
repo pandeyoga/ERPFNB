@@ -12,7 +12,7 @@ logger = logging.getLogger("aurora.ai_insights")
 
 
 async def _llm_chat(system: str, user_text: str, *, session_id: str = "insights", feature: str = "insights",
-                    user_id: str | None = None) -> str:
+                    user_id: str) -> str:
     """Lightweight wrapper (Claude — services/ai/client.py). Returns empty string if unavailable."""
     from services.ai import client as ai_client
     if not await ai_client.is_available():

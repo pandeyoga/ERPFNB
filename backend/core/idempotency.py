@@ -233,6 +233,17 @@ def http_record_id(user_id: str, key: str) -> str:
     return _record_id(user_id, "http", key)
 
 
+async def http_status(user_id: str, key: Optional[str]) -> Optional[str]:
+    """Keadaan permintaan HTTP berkunci: "done" | "running" (klaimnya masih berlaku) | "stopped" (klaim habis tanpa hasil:
+    prosesnya mati) | None (tidak tercatat: belum sampai ke route, atau dijawab 4xx/5xx sehingga kuncinya dilepas)."""
+    if not key:
+        return None
+    rec = await get_db()[COLLECTION].find_one({"_id": http_record_id(user_id, key)}, {"status": 1, "lease_until": 1})
+    if not rec or rec.get("status") == "done":
+        return (rec or {}).get("status")
+    return "running" if (rec.get("lease_until") or "") >= _iso(datetime.now(timezone.utc)) else "stopped"
+
+
 async def _read_body(receive) -> tuple[list, bytes, bool]:
     """Baca body permintaan (pesan asli disimpan untuk diputar ke aplikasi). complete=False bila terlalu besar/putus."""
     msgs, size = [], 0

@@ -16,7 +16,7 @@ from __future__ import annotations
 import html
 import logging
 import uuid
-from typing import Optional
+from typing import Awaitable, Callable, Optional
 
 from core.clock import now_utc
 from core.db import get_db
@@ -92,32 +92,38 @@ async def _try(ch: str, user: dict, msg: dict) -> tuple[bool, str]:
         return False, f"{type(e).__name__}"
 
 
-async def send_now(user: dict, msg: dict, channels: list[str], fallback: list[str]) -> dict:
-    """Kirim sekarang → {terkirim, gagal: {kanal: alasan}, cadangan: [kanal cadangan yang dipakai]}."""
-    sent: list[str] = []
+async def send_now(user: dict, msg: dict, channels: list[str], fallback: list[str], *, already: Optional[list[str]] = None,
+                   on_sent: Optional[Callable[[str], Awaitable[None]]] = None) -> dict:
+    """Kirim sekarang → {terkirim, gagal: {kanal: alasan}, cadangan: [kanal cadangan yang dipakai]}.
+    `already` = kanal yang sudah berhasil pada percobaan sebelumnya (tidak dikirim lagi); `on_sent(kanal)` dipanggil
+    segera setelah tiap kanal berhasil."""
+    sent: list[str] = list(already or [])
     failed: dict[str, str] = {}
-    for ch in clean_channels(channels, ["app"]):
+
+    async def attempt(ch: str) -> bool:
         ok, why = await _try(ch, user, msg)
         if ok:
             sent.append(ch)
+            if on_sent:
+                await on_sent(ch)
         else:
             failed[ch] = why
-    used: list[str] = []
-    if failed:
+        return ok
+
+    primary = clean_channels(channels, ["app"])
+    for ch in primary:
+        if ch not in sent:
+            await attempt(ch)
+    used: list[str] = [ch for ch in sent if ch not in primary]
+    if failed and not used:
         for ch in clean_channels(fallback):
             if ch in sent or ch in failed:
                 continue
-            ok, why = await _try(ch, user, msg)
-            if ok:
-                sent.append(ch)
+            if await attempt(ch):
                 used.append(ch)
                 break
-            failed[ch] = why
-    if not sent:                                   # jaring pengaman: hasil tidak hilang
-        ok, why = await _try("app", user, msg)
-        if ok:
-            sent.append("app")
-            used.append("app")
+    if not sent and await attempt("app"):                                    # jaring pengaman: hasil tidak hilang
+        used.append("app")
     return {"terkirim": sent, "gagal": failed, "cadangan": used}
 
 
@@ -141,7 +147,8 @@ async def deliver(user: dict, msg: dict, *, channels: list[str], fallback: Optio
 
 async def flush_due(limit: int = FLUSH_LIMIT) -> int:
     """Kirim notifikasi tertunda yang jam tenangnya sudah berakhir (dipanggil job `ai_automations` tiap menit).
-    Klaim atomik queued → sending per item (aman di banyak worker); pemilik nonaktif → `batal`."""
+    Klaim atomik queued → sending per item (aman di banyak worker); pemilik nonaktif → `batal`. Kanal yang sudah terkirim
+    dicatat per item (`sent_channels`) sehingga percobaan ulang hanya mengirim kanal yang belum berhasil."""
     from datetime import timedelta
 
     from core.security import load_active_user
@@ -168,7 +175,11 @@ async def flush_due(limit: int = FLUSH_LIMIT) -> int:
                                                 {"$set": {"status": "batal", "result": {"alasan": "pengguna nonaktif"},
                                                           "finished_at": now_utc()}})
             continue
-        res = await send_now(user, item["msg"], item["channels"], item["fallback"])
+
+        async def mark(ch: str, qid: str = item["id"]) -> None:
+            await db.ai_notify_queue.update_one({"id": qid}, {"$addToSet": {"sent_channels": ch}})
+        res = await send_now(user, item["msg"], item["channels"], item["fallback"], already=item.get("sent_channels"),
+                             on_sent=mark)
         await db.ai_notify_queue.update_one({"id": item["id"], "status": "sending"},
                                             {"$set": {"status": "sent" if res["terkirim"] else "failed", "result": res,
                                                       "finished_at": now_utc()}})

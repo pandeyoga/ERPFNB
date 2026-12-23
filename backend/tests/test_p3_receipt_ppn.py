@@ -22,7 +22,7 @@ def _receipts(monkeypatch, by_att: dict):
     async def fake_ocr(att, user):
         return by_att[att], f"hash-{att}"
 
-    async def fake_cat(desc, amount=0, outlet_id=None):
+    async def fake_cat(desc, amount=0, outlet_id=None, **_kw):
         return {"gl_id": cid("5303"), "source": "llm", "reason": "uji"}
     monkeypatch.setattr(receipts, "_ocr", fake_ocr)
     monkeypatch.setattr(ai_service, "categorize_expense", fake_cat)

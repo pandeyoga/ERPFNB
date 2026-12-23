@@ -13,6 +13,16 @@ from core.enums import ArStatus
 from core.clock import today_local
 from utils.mongo_regex import prefix_match
 
+# Status invoice yang belum/tidak pernah dijurnal ke piutang (draft) atau sudah dibatalkan — dikecualikan dari subledger.
+# SATU aturan untuk semua pembaca piutang (Finance Home, aging, rekonsiliasi, invarian `ar_vs_gl`): dulu aging &
+# rekonsiliasi menghitung draft sehingga "Piutang" berbeda dari Finance Home dan dari akun kontrol GL.
+SUBLEDGER_EXCLUDED_STATUSES = ArStatus.NOT_IN_SUBLEDGER  # L-40: ejaan `void` tidak pernah ditulis
+
+
+def _subledger(**extra) -> dict:
+    """Filter invoice yang menjadi piutang (lihat SUBLEDGER_EXCLUDED_STATUSES)."""
+    return {"deleted_at": None, "status": {"$nin": list(SUBLEDGER_EXCLUDED_STATUSES)}, **extra}
+
 
 async def ar_aging() -> dict:
     """AR Aging report bucketed: Current, 1-30d, 31-60d, 61-90d, >90d."""
@@ -22,7 +32,7 @@ async def ar_aging() -> dict:
     bucket_items: dict[str, list] = {k: [] for k in buckets}
     total_outstanding = 0
 
-    async for inv in db.ar_invoices.find({"status": {"$nin": ["paid", "cancelled", "credited"]}, "deleted_at": None}):
+    async for inv in db.ar_invoices.find(_subledger()):
         outstanding = read_cents(inv, "outstanding")
         if outstanding <= 0:
             continue
@@ -74,11 +84,7 @@ async def aging_report(as_of: Optional[str] = None, customer_id: Optional[str] =
     total_outstanding = 0
     by_customer: dict[str, dict] = {}
 
-    q: dict = {"status": {"$nin": ["paid", "cancelled", "credited"]}, "deleted_at": None}
-    if customer_id:
-        q["customer_id"] = customer_id
-
-    async for inv in db.ar_invoices.find(q):
+    async for inv in db.ar_invoices.find(_subledger(**({"customer_id": customer_id} if customer_id else {}))):
         outstanding = read_cents(inv, "outstanding")
         if outstanding <= 0:
             continue
@@ -143,13 +149,13 @@ async def reconciliation_report(period: str) -> dict:
 
     async def _sum_outstanding_before(cutoff: str) -> int:
         total = 0
-        async for inv in db.ar_invoices.find({"deleted_at": None, "invoice_date": {"$lt": cutoff + "-01"}, "status": {"$nin": ["cancelled"]}}):
+        async for inv in db.ar_invoices.find(_subledger(invoice_date={"$lt": cutoff + "-01"})):
             total += read_cents(inv, "outstanding")
         return total
 
     async def _sum_invoices_in_period(p: str) -> int:
         total = 0
-        async for inv in db.ar_invoices.find({"deleted_at": None, "period": p}):
+        async for inv in db.ar_invoices.find(_subledger(period=p)):
             total += read_cents(inv, "total_amount")
         return total
 
@@ -173,18 +179,12 @@ async def reconciliation_report(period: str) -> dict:
     }
 
 
-# Status invoice yang belum/tidak pernah dijurnal ke piutang (draft) atau sudah dibatalkan — dikecualikan dari subledger.
-SUBLEDGER_EXCLUDED_STATUSES = ArStatus.NOT_IN_SUBLEDGER  # L-40: ejaan `void` tidak pernah ditulis
-
-
 async def ar_subledger_balance() -> dict:
     """Saldo buku pembantu piutang = Σ `outstanding` invoice selain draft/cancelled/void (definisi sama dengan kueri
     produksi E-35 di scripts/audit_impact.py). Pembanding akun kontrol GL `ar_receivable` di job data_invariants
     (audit data 2026-12-12 P1-9 / L-25). Dibaca di Python agar `outstanding` bertipe string tetap terhitung."""
     total, n = 0, 0
-    async for inv in get_db().ar_invoices.find(
-            {"deleted_at": None, "status": {"$nin": list(SUBLEDGER_EXCLUDED_STATUSES)}},
-            {"_id": 0, "outstanding": 1, "outstanding_sen": 1}):
+    async for inv in get_db().ar_invoices.find(_subledger(), {"_id": 0, "outstanding": 1, "outstanding_sen": 1}):
         n += 1
         try:
             total += read_cents(inv, "outstanding")

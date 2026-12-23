@@ -134,6 +134,7 @@ async def explain_opname_variance(
     session: dict,
     lines: list,
     top_n: int = 10,
+    user_id: str,
 ) -> dict:
     """Generate AI explanation for opname variance.
 
@@ -169,7 +170,7 @@ async def explain_opname_variance(
 
     try:
         resp = await ai_client.ask(system=SYSTEM_PROMPT, user=user_prompt, feature="opname_variance",
-                                   max_tokens=3000, effort="medium")
+                                   user_id=user_id, max_tokens=3000, effort="medium")
     except Exception as e:  # noqa: BLE001
         logger.exception(f"LLM variance call failed: {e}")
         return {"error": f"AI gagal menganalisis: {str(e)[:200]}"}
@@ -250,4 +251,4 @@ async def explain_for_session(session_id: str, user: dict, *, top_n: Optional[in
             "variance_value": variance * unit_cost,
         })
     n = max(3, min(int(top_n or 10), 25))
-    return await explain_opname_variance(session=session_info, lines=lines, top_n=n)
+    return await explain_opname_variance(session=session_info, lines=lines, top_n=n, user_id=user["id"])

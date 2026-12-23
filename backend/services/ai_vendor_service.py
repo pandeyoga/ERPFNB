@@ -152,7 +152,7 @@ def _normalize(values: list[float], invert: bool = False) -> list[float]:
     return [(v - lo) / (hi - lo) for v in values]
 
 
-async def _generate_rationale(item_name: str, vendor_name: str, stats: dict, score: float) -> str:
+async def _generate_rationale(item_name: str, vendor_name: str, stats: dict, score: float, *, user_id: str) -> str:
     """Generate a 1-sentence Indonesian rationale via Gemini 2.5 Flash.
 
     Falls back to a deterministic message if LLM unavailable.
@@ -186,7 +186,8 @@ async def _generate_rationale(item_name: str, vendor_name: str, stats: dict, sco
             f"Recency: {stats.get('recency_days', 'N/A')} hari lalu\n"
             f"Composite score: {score:.2f}/1.0\n"
         ).replace(",", ".")
-        resp = (await ai_client.ask(system=sys, user=prompt, feature="vendor_recommend", max_tokens=300) or "").strip()
+        resp = (await ai_client.ask(system=sys, user=prompt, feature="vendor_recommend", user_id=user_id,
+                                    max_tokens=300) or "").strip()
         if 4 < len(resp) < 400:
             return resp
         return fallback
@@ -196,9 +197,9 @@ async def _generate_rationale(item_name: str, vendor_name: str, stats: dict, sco
 
 
 async def recommend_for_item(
-    item_id: str, *, top_k: int = 3, generate_rationale: bool = True,
+    item_id: str, *, top_k: int = 3, generate_rationale: bool = True, user_id: Optional[str] = None,
 ) -> dict:
-    """Return top-K vendors for the given item_id with metrics + rationale.
+    """Return top-K vendors for the given item_id with metrics + rationale (AI call → `user_id` required).
 
     Returns:
       {
@@ -219,6 +220,8 @@ async def recommend_for_item(
         "computed_at": ISO,
       }
     """
+    if generate_rationale and not user_id:
+        raise ValueError("user_id wajib bila generate_rationale (panggilan AI)")
     db = get_db()
     # Resolve item
     item = await db.items.find_one({"id": item_id, "deleted_at": None})
@@ -276,7 +279,7 @@ async def recommend_for_item(
     if generate_rationale:
         for c in top:
             c["rationale"] = await _generate_rationale(
-                item.get("name", ""), c["vendor_name"], c["metrics"], c["score"],
+                item.get("name", ""), c["vendor_name"], c["metrics"], c["score"], user_id=user_id,
             )
 
     return {

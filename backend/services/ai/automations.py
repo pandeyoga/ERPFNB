@@ -268,10 +268,10 @@ async def _run_agent(a: dict, user: dict) -> tuple[bool, str, Optional[str]]:
 
 
 async def _deliver(a: dict, user: dict, text: str, session_id: Optional[str], run_id: Optional[str],
-                   rec_id: Optional[str] = None) -> dict:
+                   rec_id: Optional[str] = None, *, title: str = "Otomasi") -> dict:
     """Kirim hasil lewat notify.deliver (kanal + cadangan + jam tenang). Jawaban agen ke WA = teks + file + grafik."""
     from services.ai import notify
-    msg = {"title": f"Otomasi: {a['name']}", "text": text, "link": f"/erp?session={session_id}" if session_id else "/ai/automations",
+    msg = {"title": f"{title}: {a['name']}", "text": text, "link": f"/erp?session={session_id}" if session_id else "/ai/automations",
            "source_type": "ai_automation", "source_id": a["id"], "run_id": run_id if a["kind"] == "agen" else None}
     return await notify.deliver(user, msg, channels=a.get("channels") or ["app"], fallback=a.get("fallback") or [],
                                 priority=a.get("priority") or "normal", automation_run_id=rec_id)
@@ -310,6 +310,15 @@ async def run_one(a: dict, *, manual: bool = False) -> dict:
     except Exception as e:  # noqa: BLE001
         status, text = "error", str(e)[:500]
         logger.warning("otomasi %s gagal: %s", a.get("id"), e)
+        # Dulu kegagalan hanya terlihat bila pemilik membuka riwayat: monitor yang mati terbaca sebagai "aman".
+        # Dikabari sekali per rentetan gagal (run terjadwal; tombol Jalankan sudah menampilkan hasilnya).
+        if user and not manual and a.get("last_status") != "error":
+            try:
+                delivery = await _deliver(a, user, f"Otomasi ini gagal dijalankan dan tidak memantau sampai berhasil lagi: "
+                                                   f"{text}", None, None, rec["id"], title="Otomasi gagal")
+                sent = delivery.get("terkirim") or []
+            except Exception:  # noqa: BLE001 — kabar gagal tidak boleh menggagalkan pencatatan run
+                logger.warning("kabar otomasi gagal tidak terkirim", exc_info=True)
     rec.update({"finished_at": _now().isoformat(), "status": status, "ringkasan": text[:2000], "terkirim": sent,
                 "gagal_kanal": delivery.get("gagal") or {}, "cadangan": delivery.get("cadangan") or [],
                 "ditunda_sampai": delivery.get("ditunda_sampai"), "session_id": session_id, "nilai": value})
@@ -322,8 +331,8 @@ async def run_one(a: dict, *, manual: bool = False) -> dict:
     except Exception:  # noqa: BLE001
         logger.warning("audit otomasi gagal", exc_info=True)
     upd = {"last_run_at": started.isoformat(), "last_status": status, "last_summary": text[:300]}
-    if not manual:
-        upd["next_run_at"] = next_run(a["schedule"], started).isoformat()
+    # `next_run_at` sudah digeser `tick()` saat klaim. Jangan ditulis lagi di sini: `a` dibaca sebelum run, jadi jadwal yang
+    # diubah pengguna selama run berjalan akan tertimpa jadwal lama.
     if status == "error" and not user:
         upd["enabled"] = False
     await db.ai_automations.update_one({"id": a["id"]}, {"$set": upd})

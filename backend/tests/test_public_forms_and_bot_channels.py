@@ -243,6 +243,8 @@ def test_telegram_webhook_requires_secret_and_active_user(db, gateways, monkeypa
             out["no_header"] = (await c.post("/api/telegram/webhook", json=upd(2))).status_code
             out["bad_header"] = (await c.post("/api/telegram/webhook", json=upd(3),
                                               headers={"X-Telegram-Bot-Api-Secret-Token": "salah"})).status_code
+            out["non_ascii"] = (await c.post("/api/telegram/webhook", json=upd(3),       # dulu TypeError → 500
+                                             headers={"X-Telegram-Bot-Api-Secret-Token": b"sal\xe9h"})).status_code
             good = {"X-Telegram-Bot-Api-Secret-Token": "rahasia-uji-telegram"}
             out["ok"] = (await c.post("/api/telegram/webhook", json=upd(4), headers=good)).status_code
             out["calls_ok"] = list(calls)
@@ -254,7 +256,7 @@ def test_telegram_webhook_requires_secret_and_active_user(db, gateways, monkeypa
 
     o = run(go())
     assert o["no_secret"] == 403 and o["calls_no_secret"] == 0           # kode lama: 200 + digest dipicu
-    assert o["no_header"] == 403 and o["bad_header"] == 403
+    assert o["no_header"] == 403 and o["bad_header"] == 403 and o["non_ascii"] == 403
     assert o["ok"] == 200 and o["calls_ok"] == [o["oid"]]
     assert o["disabled"] == 200 and o["calls_after_disable"] == [o["oid"]]  # pengguna nonaktif: digest tidak dipicu
 

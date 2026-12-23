@@ -110,19 +110,19 @@ def test_stream_create_kill_switch_env_dan_kunci(env, monkeypatch):
     fake = _sdk(monkeypatch, FakeAnthropic())
     run(ai.update_policy({"enabled": False}, user={"id": "admin-ai"}))
     with pytest.raises(ai.AIUnavailable) as e:
-        run(ai.stream_create(feature="agent", messages=[{"role": "user", "content": "halo"}]))
+        run(ai.stream_create(feature="agent", user_id=ai.SYSTEM_USER, messages=[{"role": "user", "content": "halo"}]))
     assert e.value.reason == "ai_disabled_policy"
     run(ai.update_policy({"enabled": True}, user={"id": "admin-ai"}))
     monkeypatch.setattr(settings, "feature_ai_enabled", False)
     with pytest.raises(ai.AIUnavailable) as e:
-        run(ai.stream_create(feature="agent", messages=[{"role": "user", "content": "halo"}]))
+        run(ai.stream_create(feature="agent", user_id=ai.SYSTEM_USER, messages=[{"role": "user", "content": "halo"}]))
     assert e.value.reason == "ai_disabled_env"
     monkeypatch.setattr(settings, "feature_ai_enabled", True)
     monkeypatch.delenv("ANTHROPIC_API_KEY")
     from core import runtime_config
     runtime_config.invalidate()
     with pytest.raises(ai.AIUnavailable) as e:
-        run(ai.stream_create(feature="agent", messages=[{"role": "user", "content": "halo"}]))
+        run(ai.stream_create(feature="agent", user_id=ai.SYSTEM_USER, messages=[{"role": "user", "content": "halo"}]))
     assert e.value.reason == "no_api_key"
     assert fake.calls == [] and run(env.ai_usage.count_documents({})) == 0
 
@@ -160,7 +160,7 @@ def test_stream_create_putus_di_tengah_dan_on_text_gagal(env, monkeypatch):
     _sdk(monkeypatch, FakeAnthropic(message_events([{"type": "text", "text": FINAL}], input_tokens=321),
                                     raise_after=4))
     with pytest.raises(ConnectionError):
-        run(ai.stream_create(feature="agent", messages=[{"role": "user", "content": "x"}]))
+        run(ai.stream_create(feature="agent", user_id=ai.SYSTEM_USER, messages=[{"role": "user", "content": "x"}]))
     row = run(env.ai_usage.find_one({}, {"_id": 0}))
     assert row["status"] == "error" and "ConnectionError" in row["error"] and row["input_tokens"] == 321
 
@@ -168,7 +168,7 @@ def test_stream_create_putus_di_tengah_dan_on_text_gagal(env, monkeypatch):
 
     def boom(_):
         raise RuntimeError("UI putus")
-    resp = run(ai.stream_create(feature="agent", on_text=boom, messages=[{"role": "user", "content": "x"}]))
+    resp = run(ai.stream_create(feature="agent", user_id=ai.SYSTEM_USER, on_text=boom, messages=[{"role": "user", "content": "x"}]))
     assert ai.text_of(resp) == "Tetap jalan."
 
 

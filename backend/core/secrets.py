@@ -17,6 +17,7 @@ Design:
 """
 from __future__ import annotations
 
+import hmac
 import logging
 import os
 from pathlib import Path
@@ -207,3 +208,9 @@ def rotate_key(new_key: bytes) -> None:
     global _fernet, _key_bytes
     _fernet = Fernet(new_key)
     _key_bytes = new_key
+
+
+def secret_equal(a: str, b: str) -> bool:
+    """Perbandingan waktu-konstan yang aman untuk teks apa pun — `hmac.compare_digest(str, str)` melempar TypeError bila ada
+    huruf non-ASCII, sehingga token/tanda tangan ngawur menjawab 500, bukan 403."""
+    return hmac.compare_digest(str(a).encode("utf-8", "surrogatepass"), str(b).encode("utf-8", "surrogatepass"))

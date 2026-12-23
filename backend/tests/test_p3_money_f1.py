@@ -609,3 +609,127 @@ def test_f1_migration_runs_at_boot_before_serving_without_try():
         assert not isinstance(node, ast.Try), "migrasi uang tidak boleh dibungkus try/except"
     first_yield = min(n.lineno for n in ast.walk(life) if isinstance(n, ast.Yield))
     assert call.lineno < first_yield
+
+
+def test_single_boot_upgrades_pre_sen_data_through_every_earlier_migration(db, monkeypatch):
+    """Upgrade langsung / pulih backup pra-sen: `server.lifespan` ASLI (dihentikan tepat sesudah `migrate_all`) atas data
+    lama tanpa `*_sen` yang mengenai setiap migrasi boot penulis koleksi MONEY_SPEC SEBELUM backfill. Dulu
+    `withholding_rate_units` menulis ulang larik `items` tanpa `amount_sen` → MoneyMirrorError ditelan lifespan: tarif
+    template 0,02 tetap (terbaca 0,02 %) dan PAY Rp 1.000.000 tetap dipotong 500.000 sampai boot kedua."""
+    import logging
+
+    import server
+    from services._money import migrate
+
+    class _Stop(Exception):
+        pass
+
+    errors: list = []
+
+    class _Errors(logging.Handler):            # logger "aurora" tidak diteruskan ke root (caplog tidak melihatnya)
+        def emit(self, r):
+            errors.append((r.getMessage(), str(r.exc_info and r.exc_info[1])))
+
+    handler = _Errors(level=logging.ERROR)
+    real = migrate.migrate_all
+
+    async def migrate_then_stop():
+        await real()
+        raise _Stop
+
+    async def fake_init_db():
+        await core_db.ensure_indexes()
+
+    monkeypatch.setattr(server, "init_db", fake_init_db)
+    monkeypatch.setattr(server, "get_db_sink", lambda: None)
+    monkeypatch.setattr(migrate, "migrate_all", migrate_then_stop)
+
+    async def boot():
+        with pytest.raises(_Stop):
+            async with server.lifespan(server.app):
+                raise AssertionError("tidak boleh sampai melayani")
+
+    async def go():
+        live = {"deleted_at": None}
+        await db.chart_of_accounts.insert_many([
+            {"id": "c1", "code": "5304", "name": "Sewa", "type": "expense", "normal_balance": "Dr", "is_postable": True, **live},
+            {"id": "c2", "code": "1110", "name": "Kas", "type": "asset", "normal_balance": "Dr", "is_postable": True, **live}])
+        await db.payment_run_templates.insert_one({"id": "t1", "name": "Sewa", "total_amount": 3_500_000.0, **live, "items": [
+            {"payee_type": "vendor", "payee_id": "v", "amount": 1_000_000.0, "wh_type": "pph23", "wh_rate": 0.02},
+            {"payee_type": "vendor", "payee_id": "v", "amount": 2_000_000.5, "wh_type": "pph42", "wh_rate": 0.5},
+            {"payee_type": "other", "payee_name": "PLN", "amount": 499_999.5, "wh_type": None, "wh_rate": 0}]})
+        await db.payment_requests.insert_many([
+            {"id": "p1", "doc_no": "PAY-1", "status": "draft", **live, "template_id": "t1", "wh_type": "pph23",
+             "gl_debit_id": "c1", "amount": 1_000_000.0, "wh_rate": 0.5, "wh_amount": 500_000.0,
+             "created_at": "2026-11-01 08:00:00", "request_date": "2026-11-01T08:00:00"},
+            {"id": "p2", "doc_no": "PAY-2", "status": "draft", **live, "gl_debit_id": "c1", "amount": 75_000.25},
+            {"id": "p3", "doc_no": "PR-W1", "status": "submitted", **live, "period_week": "2026-W01", "items": []}])
+        await db.employees.insert_one({"id": "e1", "full_name": "Ani", "email": "Ani@Contoh.com",
+                                       "basic_salary": 4_250_000.75, **live})
+        await db.reservations.insert_many([
+            {"id": "r1", "guest_name": "Budi", "date": "2026-11-02", "time": "19:00", "status": "pending", **live},
+            {"id": "r2", "customer_name": "Cici", "deposit_amount": 250_000.0, "deposit_status": "paid",
+             "status": "confirmed", **live}])
+        await db.customers.insert_one({"id": "m1", "name": "Dedi", "phone": "081200000001", "total_spend": 88_000.5,
+                                       "created_at": "2026-11-01T00:00:00"})
+        await db.inventory_movements.insert_many([
+            {"id": "mv1", "outlet_id": "o-1", "item_id": "i-1", "movement_type": "purchase_receive", "qty": 10,
+             "unit_cost": 1_000.5, "total_value": 10_005.0, "movement_date": "2026-11-01", **live},
+            {"id": "mv2", "outlet_id": "o-1", "item_id": "i-1", "movement_type": "wastage", "qty": -2,
+             "unit_cost": 1_000.5, "movement_date": "2026-11-02", **live}])
+        await db.inventory_cost_balances.insert_one({"id": "o-9:i-9", "outlet_id": "o-9", "item_id": "i-9", "qty": 1,
+                                                     "value": 5_000.0, "avg_cost": 5_000.0, "version": 1})
+        await db.transfers.insert_one({"id": "tr1", "doc_no": "TRF-1", "status": "sent", "total_value": 1_234.5,
+                                       "lines": [{"item_id": "i-1", "qty": 1, "total_cost": 1_234.5}], **live})
+        await db.journal_entries.insert_one({"id": "je1", "je_number": "JE-1", "status": "posted", **live,
+            "entry_date": "2026-11-03", "period": "2026-11", "total_dr": 10.5, "total_cr": 10.5,
+            "created_at": "2026-11-03 01:00:00", "lines": [
+                {"coa_id": "c1", "dr": 10.5, "cr": 0, "dim_outlet": "o-1"}, {"coa_id": "c2", "dr": 0, "cr": 10.5}]})
+        for coll, dfield in (("daily_sales", "sales_date"), ("petty_cash_transactions", "txn_date")):
+            await db[coll].insert_one({"id": f"{coll}-1", "outlet_id": "o-1", "status": "submitted", dfield: "2026-11-04T10:00:00",
+                                       "grand_total": 9_999.5, "amount": 9_999.5, "created_at": "2026-11-04 03:00:00", **live})
+        await db.goods_receipts.insert_one({"id": "g1", "vendor_id": "v", "invoice_no": "INV 001", "status": "posted",
+                                            "grand_total": 1_500.5, "lines": [], **live})
+        await db.ap_ledgers.insert_one({"id": "ap1", "vendor_id": "v", "invoice_no": "INV 001", "status": "open",
+                                        "amount": 1_500.5, "balance": 1_500.5, **live})
+        await db.ar_invoices.insert_one({"id": "ar1", "invoice_no": "AR 001", "status": "sent", "total_amount": 700.5,
+                                         "outstanding": 700.5, "invoice_date": "2026-11-05T00:00:00", "lines": [], **live})
+
+        logging.getLogger("aurora").addHandler(handler)
+        try:
+            await boot()
+        finally:
+            logging.getLogger("aurora").removeHandler(handler)
+        bad = [e for e in errors if "migration_failed" in e[0] or "MONEY_MIRROR" in e[0]]
+        assert not bad, bad                   # galat migrasi ditelan lifespan: hanya terlihat di log
+
+        t = await db.payment_run_templates.find_one({"id": "t1"})
+        assert [(i["wh_rate"], i["wh_rate_unit"], i["amount"], i["amount_sen"]) for i in t["items"]] == [
+            (2.0, "percent", 1_000_000.0, 100_000_000), (0.5, "percent", 2_000_000.5, 200_000_050),
+            (0, "percent", 499_999.5, 49_999_950)]
+        p1 = await db.payment_requests.find_one({"id": "p1"})
+        assert (p1["wh_rate"], p1["wh_amount"], p1["wh_amount_sen"], p1["wh_amount_legacy"]) == (0.005, 5_000.0, 500_000, 500_000.0)
+        p2, p3 = [await db.payment_requests.find_one({"id": i}) for i in ("p2", "p3")]
+        assert (p2["kind"], p2["wh_amount_sen"], p2["amount_sen"]) == ("payment", 0, 7_500_025)
+        assert p3["kind"] == "legacy_weekly_pr"
+        sm = await db.salary_masters.find_one({"employee_id": "e1"})
+        assert sm["basic_salary_sen"] == 425_000_075 and "basic_salary" not in await db.employees.find_one({"id": "e1"})
+        r1, r2 = [await db.reservations.find_one({"id": i}) for i in ("r1", "r2")]
+        assert (r1["customer_name"], r1["deposit_amount_sen"], r2["deposit_amount_sen"]) == ("Budi", 0, 25_000_000)
+        mv = {m["id"]: m async for m in db.inventory_movements.find({})}
+        assert (mv["mv1"]["total_cost_sen"], mv["mv2"]["total_cost_sen"], mv["mv2"]["movement_type"]) == (
+            1_000_500, -200_100, "adjustment")
+        assert (await db.transfers.find_one({"id": "tr1"}))["status"] == "in_transit"
+        je = await db.journal_entries.find_one({"id": "je1"})
+        assert [ln.get("coa_code") for ln in je["lines"]] == ["5304", "1110"] and je["lines"][0]["dr_sen"] == 1_050
+        assert (await db.daily_sales.find_one({}))["sales_date"] == "2026-11-04"
+        assert not any((await migrate.mirror_report()).values())
+
+        # boot kedua: tidak ada yang tersisa untuk diperbaiki
+        snap = {c: await db[c].find({}).to_list(None) for c in ("payment_run_templates", "payment_requests",
+                                                                "reservations", "inventory_movements", "salary_masters")}
+        await boot()
+        for c, docs in snap.items():
+            assert await db[c].find({}).to_list(None) == docs, c
+
+    run(go())

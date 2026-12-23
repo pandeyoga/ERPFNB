@@ -11,12 +11,13 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from core.db import get_db, serialize
+from core.exceptions import NotFoundError
 from core.money import cents_to_float, read_cents
-from core.security import SCOPE_ALL_KEY, attach_outlet_scope, doc_in_scope, get_user_permissions
+from core.security import SCOPE_ALL_KEY, attach_outlet_scope, doc_in_scope, get_user_permissions, load_scoped
 
 from services._approval.constants import ENTITY_FILTERS
 from services._approval.delegations import _check_delegation
-from services._approval.evaluator import evaluate
+from services._approval.evaluator import compute_amount, evaluate
 from services._approval.permissions import FINANCE_SOD_TYPES, SOD_OVERRIDE_PERM, _user_matches_step, maker_of
 from services._outlet_budget._common import pr_estimate_sen
 
@@ -261,6 +262,27 @@ def legacy_amount(entity_type: str, entity: dict) -> float:
         return float(entity.get("hours", 0) or 0)
     field = _LEGACY_AMOUNT_FIELD.get(entity_type)
     return cents_to_float(read_cents(entity, field)) if field else 0.0
+
+
+# Dokumen persetujuan yang memang tidak bernominal uang (cuti = hari, lembur = jam)
+NO_NOMINAL_TYPES = ("leave_request", "overtime")
+
+
+async def document_amount(entity_type: str, entity_id: str, user: dict) -> Optional[float]:
+    """Nominal (rupiah) satu dokumen persetujuan dalam lingkup `user` — fungsi baca resmi untuk kanal yang hanya memegang
+    id dokumen (mis. "setujui PO" lewat WhatsApp). None = nominal tidak bisa dipastikan (jenis tanpa nominal, dokumen
+    tidak ada/di luar lingkup, atau nominalnya kosong) — pemanggil wajib memperlakukannya sebagai tidak diketahui."""
+    profile = ENTITY_QUERY_PROFILES.get(entity_type)
+    if not profile or not entity_id or entity_type in NO_NOMINAL_TYPES:
+        return None
+    if SCOPE_ALL_KEY not in user:                # pengguna dari luar HTTP (bot WA) belum ditandai
+        user = await attach_outlet_scope(dict(user))
+    try:
+        doc = await load_scoped(profile["collection"], str(entity_id), user, fields=scope_fields(entity_type))
+    except NotFoundError:
+        return None
+    entity = serialize(doc)
+    return compute_amount(entity_type, entity) or legacy_amount(entity_type, entity) or None
 
 
 def _deadline(step: dict, entity: dict) -> tuple[Optional[float], Optional[float], bool]:

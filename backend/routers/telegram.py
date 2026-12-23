@@ -5,13 +5,13 @@ Processes incoming Telegram updates. Currently supports:
   - /help  — short help text
   - /digest — if user is registered, dispatch digest now
 """
-import hmac
 import logging
 
 from fastapi import APIRouter, Header
 
 from core.exceptions import ForbiddenError, ok_envelope
 from core.runtime_config import get_setting
+from core.secrets import secret_equal
 from core.security import load_active_user
 from models.analytics_in import TelegramUpdateIn
 from services import telegram_service, owner_digest_service
@@ -37,7 +37,7 @@ async def webhook(payload: TelegramUpdateIn,
     if not expected:
         logger.warning("telegram webhook rejected: TELEGRAM_WEBHOOK_SECRET belum diatur")
         raise ForbiddenError("Webhook Telegram belum dikonfigurasi (TELEGRAM_WEBHOOK_SECRET)")
-    if not hmac.compare_digest(str(x_telegram_bot_api_secret_token or ""), expected):  # SEC-14
+    if not secret_equal(x_telegram_bot_api_secret_token or "", expected):  # SEC-14
         logger.warning("telegram webhook rejected: bad secret token")
         raise ForbiddenError("Token webhook Telegram salah")
     if not await telegram_service.first_delivery(payload.update_id):

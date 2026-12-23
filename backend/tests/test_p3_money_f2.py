@@ -238,11 +238,15 @@ GOLDEN = {   # diambil dari kode SEBELUM konversi (commit A 6a136d2, jam beku) d
     "ap_aging": "15:1147002.2:a201726b6e964227",
     "ap_list": "9:1239001.07:34125311d45f55a4",
     "ap_sub": "1:229400.24:01258a6a553f5d9d",
-    "ar_aging": "8:146225.82:ade5e0c2c176780d",
-    "ar_aging_report": "16:292451.64:539c7a016de72c89",
+    # Diubah sengaja (2026-12-23): aging & rekonsiliasi memakai aturan buku pembantu piutang (`_ar.aging._subledger`) —
+    # draft Rp 99,99 di dunia uji ini belum dijurnal, jadi bukan piutang. Selisih sidik angka = kelipatan 99,99 saja:
+    # total aging 48.741,94 → 48.641,95 = `ar_sub`. Lama: ar_aging "8:146225.82:ade5e0c2c176780d", ar_aging_report
+    # "16:292451.64:539c7a016de72c89", ar_recon "4:665483.92:d833728fc850eb09".
+    "ar_aging": "7:145925.85:43aedf0d34108b0d",
+    "ar_aging_report": "14:291851.7:e378e7d2ca30a96f",
     "ar_invoices": "42:2274151.05:8e7948be3ea793ec",
     "ar_list": "53:2274652.0:97b157402fb125bc",
-    "ar_recon": "4:665483.92:d833728fc850eb09",
+    "ar_recon": "4:665283.94:1b88288ee965ee3d",
     "ar_sub": "1:48641.95:a2ee8811818891a3",
     "ctl": "9:-349914.7:4319bbe673452495",
     "gl": "2:272242.25:60fe66bafe9e2ce5",
@@ -269,6 +273,60 @@ def test_f2_golden_readers_identical_after_conversion(db, frozen):
 async def _golden(db) -> dict:
     ctx = await _build(db)
     return {k: _fingerprint(v) for k, v in (await _readers(ctx)).items()}
+
+
+def test_ar_readers_share_one_subledger_rule(db, frozen):
+    """Piutang di Finance Home = AR Aging (ringkas & per customer) = rekonsiliasi = buku pembantu = metrik Asisten AI.
+    Dulu draft ikut di aging/rekonsiliasi (belum dijurnal) → dua angka "piutang" berbeda. Draft/write-off yang lewat
+    jatuh tempo juga tidak lagi tampil `overdue` (draft kehilangan tombol Edit/Kirim)."""
+    from services._ar import aging, invoice as inv
+    from services._ar.customer import create_customer
+    from services._finance.home import finance_home
+    from services.ai.agent import datasets
+
+    async def ai_outstanding() -> float:
+        """Metrik resmi Asisten AI `ar_outstanding` dijalankan persis seperti definisinya di kamus metrik."""
+        m = next(m for m in datasets.describe({"finance.ar.read"})["kamus_metrik"] if m["id"] == "ar_outstanding")
+        res = await datasets.run({"id": A["id"], "permissions": ["finance.ar.read"], "outlet_ids": ["*"]}, {
+            "dataset": m["dataset"], "filters": m.get("filters"), "metrics": [{"fn": "sum", "field": "outstanding", "as": "x"}]})
+        return res["rows"][0]["x"]
+
+    async def go():
+        await _build(db)
+        cust_id = (await create_customer({"name": "PT Pemesan"}, user_id=A["id"]))["id"]
+        lines = [{"description": "Belum terbit", "qty": 1, "unit_price": 7_000_000}]
+        draft = await inv.create_invoice({"customer_id": cust_id, "invoice_date": "2026-12-01",
+                                          "due_date": "2026-12-05", "lines": lines}, user_id=A["id"])
+        batal = await inv.create_invoice({"customer_id": cust_id, "invoice_date": "2026-12-01",
+                                          "due_date": "2026-12-05", "lines": lines}, user_id=A["id"])
+        await db.ar_invoices.update_one({"id": batal["id"]}, {"$set": {"status": "cancelled"}})   # data lama (tanpa jalur batal)
+
+        sub = (await aging.ar_subledger_balance())["balance"]
+        a, rep = await aging.ar_aging(), await aging.aging_report()
+        home = await finance_home()
+        cust = await aging.aging_report(customer_id=cust_id)
+        assert sub > 0 and [a["total_outstanding"], rep["total_outstanding"], home["ar_outstanding"],
+                            await ai_outstanding()] == [sub] * 4
+        assert cust["total_outstanding"] == 0 and not cust["by_customer"]
+        ids = {i["id"] for rows in a["items"].values() for i in rows}
+        assert not ids & {draft["id"], batal["id"]}
+
+        r = await aging.reconciliation_report("2026-12")
+        terbit = await db.ar_invoices.find({"period": "2026-12", "status": {"$nin": ["draft", "cancelled"]}}).to_list(None)
+        assert round(r["invoices_issued"] * 100) == sum(i["total_amount_sen"] for i in terbit)
+
+        listed = {i["id"]: i["status"] for i in (await inv.list_invoices())[0]}
+        assert (listed[draft["id"]], listed[batal["id"]]) == ("draft", "cancelled")
+        assert (await inv.get_invoice(draft["id"]))["status"] == "draft"
+        sent = await inv.mark_sent(draft["id"], user_id=B["id"])       # terbit → kini piutang & lewat jatuh tempo
+        assert (await inv.get_invoice(sent["id"]))["status"] == "overdue"
+        assert (await aging.ar_aging())["total_outstanding"] == (await aging.ar_subledger_balance())["balance"] == sub + 7_000_000
+        assert await ai_outstanding() == sub + 7_000_000
+        # yang dibaca model: aturan statusnya ada di rumus metrik & catatan dataset (ikut di tiap hasil query)
+        cat = datasets.describe({"finance.ar.read"}, "ar_invoices")
+        assert all(s in cat["catatan"] and s in cat["metrik_resmi"][0]["rumus"] for s in ("draft", "cancelled"))
+        assert (await aging.aging_report(customer_id=cust_id))["total_outstanding"] == 7_000_000
+    run(go())
 
 
 F2 = ("ar_invoices", "ar_receipts", "ap_ledgers", "credit_notes", "payment_requests", "payment_runs",

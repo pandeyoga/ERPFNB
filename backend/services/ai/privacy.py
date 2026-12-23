@@ -123,9 +123,48 @@ async def export_my_data(user: dict) -> dict:
             "whatsapp": await _wa_links(user["id"], {"_id": 0, "pin_hash": 0, "code_hash": 0}, limit=20)}
 
 
+def _scrub(node: Any, clean) -> Any:
+    """Salinan pesan tersimpan dengan `clean(teks)` diterapkan ke blok teks (blok lain — thinking, alat — tidak disentuh)."""
+    if isinstance(node, list):
+        return [_scrub(x, clean) for x in node]
+    if isinstance(node, dict):
+        return {k: clean(v) if k in ("text", "content") and isinstance(v, str) else _scrub(v, clean) if k == "content" else v
+                for k, v in node.items()}
+    return node
+
+
+async def scrub_sessions(channel: str, clean) -> int:
+    """Terapkan `clean(teks)` ke pesan PENGGUNA di percakapan `channel` yang tersimpan (mis. menyamarkan PIN lama).
+    Mengembalikan jumlah percakapan yang berubah."""
+    db = get_db()
+    n = 0
+    async for s in db.ai_sessions.find({"channel": channel}, {"_id": 1, "title": 1, "display": 1, "messages": 1}):
+        new = {"title": clean(s["title"]) if isinstance(s.get("title"), str) else s.get("title"),
+               **{k: [_scrub(m, clean) if isinstance(m, dict) and m.get("role") == "user" else m for m in s.get(k) or []]
+                  for k in ("display", "messages")}}
+        changed = {k: v for k, v in new.items() if v != (s.get(k) if k == "title" else s.get(k) or [])}
+        if changed:
+            await db.ai_sessions.update_one({"_id": s["_id"]}, {"$set": changed})
+            n += 1
+    return n
+
+
 async def _wa_links(user_id: str, projection: dict, *, limit: Optional[int] = None) -> list[dict]:
     from services.wa_bot.service import links_of_user   # impor malas: bot WA memakai modul AI
     return await links_of_user(user_id, projection=projection, limit=limit)
+
+
+async def _delete_wa_messages(link_ids: list[str]) -> int:
+    """Hapus log pesan WA. Pesan masuk yang masih di dalam jendela kirim-ulang gateway disisakan sebagai id + waktu saja
+    (tanpa isi, nomor, pengguna): id itu yang mencegah pesan lama yang dikirim ulang diproses sebagai perintah baru."""
+    from services.wa_bot.service import REPLAY_WINDOW
+    db = get_db()
+    since = (datetime.now(timezone.utc) - REPLAY_WINDOW).isoformat()
+    q = {"link_id": {"$in": link_ids}}
+    kept = await db.wa_messages.update_many(
+        {**q, "direction": "in", "created_at": {"$gte": since}},
+        {"$set": {"text": "", "type": "dihapus", "jid": None, "link_id": None, "user_id": None}})
+    return kept.modified_count + (await db.wa_messages.delete_many(q)).deleted_count
 
 
 async def delete_my_data(user: dict) -> dict:
@@ -142,7 +181,7 @@ async def delete_my_data(user: dict) -> dict:
            "umpan_balik": (await db.ai_feedback.delete_many({"user_id": uid})).deleted_count,
            "notifikasi_tertunda": (await db.ai_notify_queue.delete_many({"user_id": uid})).deleted_count}
     links = [x["id"] for x in await _wa_links(uid, {"id": 1})]
-    out["pesan_wa"] = (await db.wa_messages.delete_many({"link_id": {"$in": links}})).deleted_count if links else 0
+    out["pesan_wa"] = await _delete_wa_messages(links) if links else 0
     from core.audit import log as audit_log
     await audit_log(user_id=uid, entity_type="ai_privacy", entity_id=uid, action="delete_my_data", after=out)
     return out

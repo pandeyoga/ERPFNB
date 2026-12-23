@@ -116,6 +116,19 @@ test("cancel saat merekam → mic dilepas, tanpa upload & callback; unmount aman
   expect(sp.state).toBe("idle");
 });
 
+test("dikte: pindah tab saat merekam → mikrofon dilepas, yang sudah terucap tetap dikenali", async () => {
+  mockPost.mockResolvedValue({ data: { data: { text: "beli ayam" } } });
+  await act(async () => { sp.start(); });
+  await flush();
+  expect(tracks[0].stopped).toBe(false);
+  Object.defineProperty(document, "hidden", { value: true, configurable: true });
+  await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  delete document.hidden;
+  expect(tracks[0].stopped).toBe(true);
+  await flush();
+  expect(finals).toEqual(["beli ayam"]);
+});
+
 test("409 VOICE_STT_NOT_CONFIGURED → stt-switched, mesin jadi browser", async () => {
   mockPost.mockRejectedValue({ response: { status: 409, data: { errors: [{ code: "VOICE_STT_NOT_CONFIGURED", message: "x" }] } } });
   await act(async () => { sp.start({ auto: false }); });

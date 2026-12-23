@@ -153,13 +153,14 @@ async def _cache_set(image_hash: str, mime_type: str, result: dict,
         logger.warning("OCR cache write failed", exc_info=True)
 
 
-async def _call_llm(image_base64: str, mime_type: str) -> dict:
+async def _call_llm(image_base64: str, mime_type: str, *, user_id: str) -> dict:
     """Raw LLM call. Returns either the OCR result dict or {"error": ...}."""
     from services.ai import client as ai_client
     try:
         resp = await ai_client.ask(
             system=SYSTEM_PROMPT, user="Extract the structured fields from this receipt. Output JSON only.",
-            files=[base64.b64decode(image_base64)], feature="ocr_receipt", max_tokens=4000)
+            files=[base64.b64decode(image_base64)], feature="ocr_receipt", user_id=user_id,
+            max_tokens=4000)
     except Exception as e:  # noqa: BLE001
         logger.exception(f"LLM vision call failed: {e}")
         return {"error": f"OCR failed: {str(e)[:200]}"}
@@ -188,6 +189,7 @@ async def extract_receipt(
     mime_type: str = "image/jpeg",
     use_cache: bool = True,
     source_hint: Optional[str] = None,
+    user_id: str,
 ) -> dict:
     """Extract OCR fields from a base64 image.
 
@@ -214,7 +216,7 @@ async def extract_receipt(
         if cached:
             return {**cached, "_cache_hit": True, "_image_hash": image_hash}
 
-    result = await _call_llm(image_base64, mime_type)
+    result = await _call_llm(image_base64, mime_type, user_id=user_id)
     if not result or result.get("error"):
         return result or {"error": "Empty response"}
 
@@ -224,7 +226,7 @@ async def extract_receipt(
 
 
 async def extract_from_file_id(
-    file_id: str, *, use_cache: bool = True, user: Optional[dict] = None,
+    file_id: str, *, user: dict, use_cache: bool = True,
 ) -> dict:
     """Run OCR on an existing uploaded attachment (Phase 8B integration)."""
     from services import upload_service
@@ -239,6 +241,7 @@ async def extract_from_file_id(
         mime_type=mime,
         use_cache=use_cache,
         source_hint=f"file_id={file_id}",
+        user_id=user["id"],
     )
 
 

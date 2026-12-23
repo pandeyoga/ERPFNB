@@ -67,3 +67,53 @@ test("Payment baru: Simpan Draft mengirim Idempotency-Key, coba lagi setelah 503
   expect(api.find("POST", "/finance/payments/{id}/submit")).toHaveLength(0); // Simpan Draft ≠ ajukan
   expect(errors).toEqual([]);
 });
+
+test("PPh: daftar jenis gagal dimuat → galat & tombol simpan terkunci; muat lagi → jenis & tarif terkirim", async ({ page }) => {
+  let taxUp = false;
+  const { api, errors } = await openLoggedIn(page, "/finance/payments/new", {
+    allow: [/status of 503/], // /tax/types sengaja gagal lebih dulu
+    routes: [
+      ["GET", "/master/vendors", () => ok([{ id: "v-1", code: "SUP-001", name: "CV Sumber Segar", active: true }], PAGE)],
+      ["GET", "/master/employees", () => ok([], { ...PAGE, total: 0 })],
+      ["GET", "/master/chart-of-accounts", () => ok([
+        { id: "coa-5304", code: "5304", name: "Jasa Kebersihan", type: "expense", is_postable: true, active: true }], PAGE)],
+      ["GET", "/master/bank-accounts", () => ok([{ id: "bank-1", bank: "BCA", account_number: "1234567890", name: "Operasional" }], PAGE)],
+      ["GET", "/finance/payments/unpaid-grs", () => ok([])],
+      ["GET", "/tax/config", () => ok({ pph23: { enabled: true }, pph42: { enabled: true } })],
+      ["GET", "/tax/types", () => (taxUp ? ok({
+        pph23_service_types: [{ code: "jasa", label: "Jasa lain (umum)", rate_pct: 2, catatan: "" }], pph42_service_types: [],
+      }) : fail(503, "SERVICE_UNAVAILABLE", "Server sibuk"))],
+      ["POST", "/finance/payments", () => ok(PAY)],
+      ["GET", "/finance/payments/{id}", ({ params }) => (params.id === PAY.id ? ok(PAY) : undefined)],
+    ],
+  });
+  await page.getByTestId("pay-vendor").click();
+  await page.getByRole("option", { name: "CV Sumber Segar" }).click();
+  await page.getByTestId("pay-amount").fill("1000000");
+  await page.getByTestId("pay-bank").click();
+  await page.getByRole("option", { name: /BCA 1234567890/ }).click();
+  await page.getByTestId("pay-gldebit").click();
+  await page.getByRole("option", { name: /5304/ }).click();
+  await page.getByTestId("pay-desc").fill("Jasa kebersihan Desember");
+
+  await expect(page.getByTestId("pay-wh-notice")).toContainText("gagal dimuat");
+  await expect(page.getByTestId("pay-save-draft")).toBeEnabled(); // tanpa PPh tidak tertahan
+  await page.getByTestId("pay-wh-toggle").click();
+  await page.getByTestId("pay-wh-type").click();
+  await page.getByRole("option", { name: /PPh 23/ }).click();
+  await expect(page.getByTestId("pay-save-draft")).toBeDisabled();
+  await expect(page.getByTestId("pay-save-submit")).toBeDisabled();
+
+  taxUp = true;
+  await page.getByTestId("pay-wh-notice-reload").click();
+  await expect(page.getByTestId("pay-wh-notice")).toContainText("Pilih Jenis Transaksi");
+  await page.getByTestId("pay-wh-subtype").click();
+  await page.getByRole("option", { name: /Jasa lain/ }).click();
+  await expect(page.getByTestId("pay-wh-notice")).toHaveCount(0);
+  await expect(page.getByTestId("pay-wh-amount")).toContainText("20.000");
+  if (process.env.E2E_SHOT) await page.screenshot({ path: process.env.E2E_SHOT, fullPage: true });
+  await page.getByTestId("pay-save-draft").click();
+  await expect(page).toHaveURL(new RegExp(`/finance/payments/${PAY.id}$`));
+  expect(api.find("POST", "/finance/payments")[0].body).toMatchObject({ wh_type: "pph23", wh_subtype: "jasa", wh_rate: 2, wh_amount: 20000 });
+  expect(errors).toEqual([]);
+});

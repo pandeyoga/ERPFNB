@@ -32,10 +32,11 @@ from core.db import get_db
 from core.exceptions import ConflictError
 from core.money import read_cents
 from core.clock import now_utc as _now
+from services._reservation import deposit as dp
 
 logger = logging.getLogger("aurora.claim_sweeper")
 
-CLAIM_FIELDS = ["claimed_at", "claim_from"]
+CLAIM_FIELDS = ("claimed_at", "claim_from")
 
 
 @dataclass
@@ -56,6 +57,8 @@ class Spec:
     query: tuple = ()                           # filter tambahan (pasangan key, value)
     link: str = "/admin/operations"
     audience: str = "finance"
+    field: str = "status"                       # field status yang diklaim (DP reservasi: `deposit_status`)
+    claim_fields: tuple = CLAIM_FIELDS          # (waktu klaim, status asal, … penanda lain yang dihapus)
 
 
 def stale_minutes() -> int:
@@ -77,13 +80,23 @@ def _parse(v: Any) -> Optional[datetime]:
     return None
 
 
-def _claim_time(doc: dict) -> Optional[datetime]:
-    return _parse(doc.get("claimed_at")) or _parse(doc.get("updated_at"))
+def _claimed_at(spec: Spec, doc: dict) -> Any:
+    # `decided_at`: usulan aksi AI sebelum `claimed_at` ditulis (koleksi itu tidak punya `updated_at`)
+    return doc.get(spec.claim_fields[0]) or doc.get("updated_at") or doc.get("decided_at")
 
 
-def _observed(doc: dict) -> dict:
+def _claim_time(spec: Spec, doc: dict) -> Optional[datetime]:
+    return _parse(doc.get(spec.claim_fields[0])) or _parse(doc.get("updated_at")) or _parse(doc.get("decided_at"))
+
+
+def _observed(spec: Spec, doc: dict) -> dict:
     """Filter CAS: keadaan klaim persis seperti yang dibaca penyapu."""
-    return {"claimed_at": doc.get("claimed_at"), "updated_at": doc.get("updated_at")}
+    at = spec.claim_fields[0]
+    return {at: doc.get(at), "updated_at": doc.get("updated_at")}
+
+
+def _before(spec: Spec, doc: dict) -> dict:
+    return {spec.field: spec.via, "claim_from": doc.get(spec.claim_fields[1]), "claimed_at": _claimed_at(spec, doc)}
 
 
 # ── bukti efek uang (fungsi modul pemilik) ─────────────────────────────────────────────────────────────────────────
@@ -158,6 +171,39 @@ async def _resolve_payment_run(doc: dict) -> Decision:
                     target="confirmed", after=release_pays)
 
 
+async def _resolve_deposit(doc: dict) -> Decision:
+    """DP reservasi (services/_reservation/deposit.py), klaim di `deposit_status`. Jurnal per aksi = efek satu-satunya
+    (DP lama tanpa jurnal penerimaan: tanpa efek): cocok → selesaikan, tidak ada → lepas ke status asal, selain itu → alarm."""
+    from services._finance.journals import live_journals_for_source
+    via, origin = doc["deposit_status"], doc.get("deposit_claim_from")
+    source, name, done_fields, done = {
+        "receiving": ("reservation_deposit", "penerimaan", dp.receive_done_fields, dp.held_status(doc)),
+        "refunding": ("reservation_deposit_refund", "pengembalian", dp.refund_done_fields, "refunded"),
+        "forfeiting": ("reservation_deposit_forfeit", "hangus", dp.forfeit_done_fields, "forfeited"),
+    }[via]
+    jes = await live_journals_for_source(source, doc["id"], with_credits=True)
+    if not jes:
+        if via == "receiving" and not origin:       # klaim lama: none atau pending tidak bisa dibedakan
+            return Decision("alert", "jurnal penerimaan DP belum ada dan status asal klaim tidak tercatat")
+        return Decision("release", f"jurnal {name} DP belum ada",
+                        target=origin if via == "receiving" else dp.held_status(doc, origin))
+    fields = done_fields(doc, jes[0]) if len(jes) == 1 else None
+    if fields is None:
+        return Decision("alert", f"{len(jes)} jurnal {name} DP sudah ada tetapi tidak bisa dicocokkan dengan data "
+                                 "reservasi — periksa lalu selesaikan manual")
+    return Decision("finish", f"jurnal {jes[0].get('doc_no') or jes[0]['id']} sudah ada", target=done,
+                    set_fields={**fields, "claim_swept_at": _now().isoformat()})
+
+
+async def _resolve_deposit_apply(doc: dict) -> Decision:
+    """apply_deposit: sengaja TANPA jurnal — porsi DP dilepas Daily Sales hari itu, digabung per metode bayar tanpa rujukan
+    reservasi. Tidak ada bukti yang membedakan "sudah" dari "belum" dipakai; melepas ke `paid` membuka lagi pengembalian
+    DP yang mungkin sudah dipakai di tagihan (kewajiban dilepas dua kali, uang keluar) → hanya alarm."""
+    day = (doc.get("deposit_claim_fields") or {}).get("dp_applied_sales_date")
+    return Decision("alert", "pemakaian DP tidak punya jurnal sendiri — cocokkan dengan metode bayar DP di Daily Sales"
+                             + (f" {day}" if day else ""))
+
+
 async def _resolve_payroll(doc: dict) -> Decision:
     """post_payroll: klaim approved → posting; JE `payroll` → cicilan kasbon → posted."""
     jes = await _journals("payroll", doc["id"])
@@ -188,8 +234,35 @@ def _journal_or_release(source_type: str, *, release_ok: Callable[[dict], bool] 
     return resolve
 
 
+async def _resolve_ai_action(doc: dict) -> Decision:
+    """Usulan aksi AI (`services/ai/agent/actions.approve`): pending → executing → panggil route → done/failed.
+    Bukti = catatan `Idempotency-Key` milik route: `done` → aksinya selesai; selain itu hasilnya tidak pasti → `failed`
+    dengan pesan agar diperiksa dulu. Dilepas (bukan dibiarkan) karena satu aksi macet menahan seluruh batch usulannya."""
+    from core.idempotency import http_status
+    state = await http_status(doc["user_id"], doc.get("idempotency_key"))
+    if state == "running":
+        return Decision("skip", "permintaan masih berjalan")
+    if state == "done":
+        return Decision("finish", "route sudah selesai (catatan Idempotency-Key)", target="done",
+                        set_fields={"finished_at": _now().isoformat(), "result": {"ok": True}})
+    error = ("Terhenti karena server dimulai ulang saat aksi dijalankan — hasilnya tidak pasti. Periksa datanya dulu "
+             "sebelum mengusulkan ulang.")
+
+    async def tell_owner() -> None:
+        from services import notification_service
+        await notification_service.push(user_id=doc["user_id"], type="warn", title=f"Aksi AI terhenti: {doc.get('title')}",
+                                        body=error, link=f"/erp?session={doc.get('session_id')}",
+                                        source_type="ai_action", source_id=doc["id"])
+    return Decision("release", "proses berhenti sebelum hasil aksi tercatat", target="failed",
+                    set_fields={"finished_at": _now().isoformat(), "error": error}, after=tell_owner)
+
+
 def _no_reimbursement(doc: dict) -> bool:
     return (doc.get("source") or {}).get("type") != "reimbursement"
+
+
+# DP reservasi: klaim di `deposit_status` (bukan `status`) dengan penanda sendiri
+_DEPOSIT = {"link": "/finance/ar?tab=deposits", "field": "deposit_status", "claim_fields": dp.CLAIM_FIELDS}
 
 
 SPECS: tuple[Spec, ...] = (
@@ -209,6 +282,10 @@ SPECS: tuple[Spec, ...] = (
     # P3 / L-42 (A1-15): pengajuan JE manual — jurnal (source manual, source_id = id pengajuan) = efek satu-satunya
     Spec("manual_journal_requests", "posting", "Pengajuan jurnal manual", _journal_or_release("manual"),
          link="/finance/journals"),
+    Spec("reservations", "receiving", "Penerimaan DP reservasi", _resolve_deposit, **_DEPOSIT),
+    Spec("reservations", "refunding", "Pengembalian DP reservasi", _resolve_deposit, **_DEPOSIT),
+    Spec("reservations", "forfeiting", "DP reservasi hangus", _resolve_deposit, **_DEPOSIT),
+    Spec("reservations", "applying", "Pemakaian DP reservasi", _resolve_deposit_apply, **_DEPOSIT),
     # hanya alarm: efek tidak bisa dibuktikan aman dari luar modulnya
     Spec("credit_notes", "voiding", "Credit/debit note (void)", link="/finance/ap"),
     Spec("cash_vouchers", "voiding", "Cash voucher (void)", link="/finance/cash-bank"),
@@ -235,21 +312,22 @@ SPECS: tuple[Spec, ...] = (
     Spec("employee_advances", "disbursing", "Kasbon (pencairan)", link="/hr/compensation?tab=advances"),
     Spec("budget_increase_requests", "approving", "Kenaikan budget outlet", link="/executive/budget-increase-requests"),
     Spec("rfqs", "accepting", "RFQ (terima penawaran)", link="/procurement/rfq", audience="ops"),
+    Spec("ai_actions", "executing", "Usulan aksi AI", _resolve_ai_action, link="/erp", audience="ops"),
 )
 
 
 async def _stuck(spec: Spec, cutoff: datetime, limit: int) -> list[dict]:
-    q: dict = {"status": spec.via, "deleted_at": None, **dict(spec.query)}
+    q: dict = {spec.field: spec.via, "deleted_at": None, **dict(spec.query)}
     out = []
     async for d in get_db()[spec.coll].find(q, {"_id": 0}).limit(limit):
-        t = _claim_time(d)
+        t = _claim_time(spec, d)
         if t is not None and t <= cutoff:
             out.append(d)
     return out
 
 
 def _stamp(spec: Spec, doc: dict) -> str:
-    return f"{spec.coll}:{doc['id']}:{spec.via}:{doc.get('claimed_at') or doc.get('updated_at')}"
+    return f"{spec.coll}:{doc['id']}:{spec.via}:{_claimed_at(spec, doc)}"
 
 
 async def _alert(spec: Spec, doc: dict, reason: str) -> bool:
@@ -259,14 +337,12 @@ async def _alert(spec: Spec, doc: dict, reason: str) -> bool:
                                           "action": "claim_sweep.alert", "after.stamp": stamp}, {"_id": 1}):
         return False
     await audit_log(user_id=None, entity_type=spec.coll, entity_id=doc["id"], action="claim_sweep.alert",
-                    before={"status": spec.via, "claim_from": doc.get("claim_from"),
-                            "claimed_at": doc.get("claimed_at") or doc.get("updated_at")},
-                    after={"stamp": stamp}, reason=reason)
+                    before=_before(spec, doc), after={"stamp": stamp}, reason=reason)
     from services import ops_alerts
     name = doc.get("doc_no") or doc["id"]
     await ops_alerts.alert(
         f"{spec.label} {name} macet di status '{spec.via}'",
-        f"Sejak {doc.get('claimed_at') or doc.get('updated_at')}. {reason}. Dokumen tidak bisa diproses ulang sampai "
+        f"Sejak {_claimed_at(spec, doc)}. {reason}. Dokumen tidak bisa diproses ulang sampai "
         "diselesaikan manual.", link=spec.link, source_type=spec.coll, source_id=doc["id"], audience=spec.audience)
     return True
 
@@ -274,17 +350,17 @@ async def _alert(spec: Spec, doc: dict, reason: str) -> bool:
 async def _apply(spec: Spec, doc: dict, d: Decision) -> str:
     """Terapkan keputusan finish/release lewat klaim CAS. → "finish" | "release" | "raced"."""
     try:
-        await claim_transition(spec.coll, doc["id"], spec.via, d.target, extra_filter=_observed(doc),
-                               set_fields=d.set_fields, unset=CLAIM_FIELDS,
+        await claim_transition(spec.coll, doc["id"], spec.via, d.target, extra_filter=_observed(spec, doc),
+                               field=spec.field, set_fields=d.set_fields, unset=spec.claim_fields,
                                message="dokumen berubah sejak dibaca penyapu")
     except ConflictError:
         return "raced"       # proses asli/penyapu lain sudah mengubahnya — tidak ada yang ditimpa
     if d.after:
         await d.after()
     await audit_log(user_id=None, entity_type=spec.coll, entity_id=doc["id"], action=f"claim_sweep.{d.action}",
-                    before={"status": spec.via, "claim_from": doc.get("claim_from"),
-                            "claimed_at": doc.get("claimed_at") or doc.get("updated_at")},
-                    after={"status": d.target, **{k: v for k, v in d.set_fields.items() if k != "claim_swept_at"}},
+                    before=_before(spec, doc),
+                    after={spec.field: d.target, **{k: v for k, v in d.set_fields.items()
+                                                    if k != "claim_swept_at" and not k.endswith("_sen")}},
                     reason=d.reason)
     logger.warning("claim_sweeper: %s %s %s → %s (%s)", spec.coll, doc["id"], spec.via, d.target, d.reason)
     return d.action

@@ -341,7 +341,7 @@ def detect_source(filename: str, headers: list[str], meta: dict) -> Optional[str
 
 
 async def ai_map(target: str, headers: list[str], types: list[str], samples: list[list[Any]], current: list[dict],
-                 user_id: Optional[str]) -> Optional[list[dict]]:
+                 user_id: str) -> Optional[list[dict]]:
     """Minta Claude memetakan kolom yang belum yakin. Gagal/tidak tersedia → None (pemetaan kamus tetap dipakai)."""
     from services.ai import client as ai_client
     if not await ai_client.is_available():

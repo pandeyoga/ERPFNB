@@ -159,7 +159,10 @@ def with_sen(doc: dict, spec: CollSpec, base: Optional[dict] = None) -> dict:
                 for f in fs:
                     if isinstance(row.get(sen_field(f)), int):
                         row[f] = cents_to_float(row[sen_field(f)])
-    return {**clean, **upd, MARK: spec.version}
+    # Skalar kosong (None/"") bukan `zero_default`: `_sen` ditulis None berpasangan — pada `$set` parsial cermin tanpa `_sen`
+    # ditolak penjaga (impor merge dokumen ber-`approved_amount` null dulu 500), dan sen lama tidak tertinggal basi.
+    empty = {sen_field(f): None for f in spec.scalars if f in clean and sen_field(f) not in upd}
+    return {**clean, **upd, **empty, MARK: spec.version}
 
 
 def _stored(doc: dict, spec: CollSpec) -> dict[str, Optional[int]]:

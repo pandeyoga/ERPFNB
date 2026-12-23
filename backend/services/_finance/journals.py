@@ -391,12 +391,22 @@ async def assert_period_unlocked(period: str, *, action: str = "posting") -> Non
     await _a(period, action=action)
 
 
-async def live_journals_for_source(source_type: str, source_id: str) -> list[dict]:
+async def live_journals_for_source(source_type: str, source_id: str, *, with_credits: bool = False) -> list[dict]:
     """JE hidup (posted, belum dihapus/void) untuk satu dokumen sumber — bukti "efek uang sudah terjadi" bagi penyapu
-    klaim (services/claim_sweeper.py; audit data 2026-12-12 L-33 / R2-08). Termasuk JE yang sudah di-reverse."""
-    return [serialize(j) async for j in get_db().journal_entries.find(
-        {"source_type": source_type, "source_id": source_id, "deleted_at": None, "status": "posted"},
-        {"_id": 0, "id": 1, "doc_no": 1, "entry_date": 1, "created_at": 1, "created_by": 1, "posted_by": 1})]
+    klaim (services/claim_sweeper.py; audit data 2026-12-12 L-33 / R2-08). Termasuk JE yang sudah di-reverse.
+    `with_credits` → kunci `credit_cents`: nominal tiap baris kredit (integer sen, urutan baris saat diposting)."""
+    fields = {"_id": 0, "id": 1, "doc_no": 1, "entry_date": 1, "created_at": 1, "created_by": 1, "posted_by": 1}
+    if with_credits:
+        fields["lines"] = 1
+    out = []
+    async for j in get_db().journal_entries.find(
+            {"source_type": source_type, "source_id": source_id, "deleted_at": None, "status": "posted"}, fields):
+        lines = j.pop("lines", None) or []
+        row = serialize(j)
+        if with_credits:
+            row["credit_cents"] = [c for c in (read_cents(ln, "cr") for ln in lines) if c]
+        out.append(row)
+    return out
 
 
 async def account_has_postings(coa_id: str) -> bool:

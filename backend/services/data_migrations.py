@@ -255,21 +255,32 @@ async def withholding_rate_units() -> dict:
     items_fixed = tmpl_marked = 0
     async for t in db.payment_run_templates.find({"items": {"$elemMatch": {"wh_rate_unit": {"$exists": False}}}},
                                                  {"_id": 0, "id": 1, "items": 1}):
-        items = []
-        for it in t.get("items") or []:
-            it = dict(it)
-            if "wh_rate_unit" not in it:
-                try:
-                    r = float(it.get("wh_rate") or 0)
-                except (TypeError, ValueError):
-                    r = 0.0
-                if it.get("wh_type") and 0 < r < 0.2:
-                    it["wh_rate_legacy"] = it.get("wh_rate")
-                    it["wh_rate"] = round(r * 100, 4)
-                    items_fixed += 1
-                it["wh_rate_unit"] = "percent"
-            items.append(it)
-        await db.payment_run_templates.update_one({"id": t["id"]}, {"$set": {"items": items}})
+        # Hanya field tarif/satuan per baris (`items.<i>.wh_*`) yang ditulis: migrasi ini jalan SEBELUM backfill
+        # `money_sen.*`, jadi menulis ulang larik `items` lama (nominal tanpa `amount_sen`) ditolak penjaga cermin
+        # (`core/money_guard.py`) — dulu galatnya ditelan server.lifespan dan tarif baru benar sesudah boot kedua.
+        sets: dict = {}
+        # bersyarat isi yang dibaca (jumlah baris, tarif, belum bersatuan): larik yang diganti di tengah jalan → dilewati
+        flt: dict = {"id": t["id"], "items": {"$size": len(t.get("items") or [])}}
+        fixed = 0
+        for i, it in enumerate(t.get("items") or []):
+            if "wh_rate_unit" in it:
+                continue
+            try:
+                r = float(it.get("wh_rate") or 0)
+            except (TypeError, ValueError):
+                r = 0.0
+            if it.get("wh_type") and 0 < r < 0.2:
+                sets[f"items.{i}.wh_rate_legacy"] = it.get("wh_rate")
+                sets[f"items.{i}.wh_rate"] = round(r * 100, 4)
+                fixed += 1
+            sets[f"items.{i}.wh_rate_unit"] = "percent"
+            flt[f"items.{i}.wh_rate_unit"] = {"$exists": False}
+            flt[f"items.{i}.wh_rate"] = it.get("wh_rate")
+        # money-ok: `sets` hanya `items.<i>.wh_rate`/`wh_rate_unit`/`wh_rate_legacy` (tarif & satuan), bukan nominal
+        res = await db.payment_run_templates.update_one(flt, {"$set": sets})
+        if not res.modified_count:
+            continue
+        items_fixed += fixed
         tmpl_marked += 1
     pays_fixed = 0
     async for p in db.payment_requests.find({"deleted_at": None, "template_id": {"$nin": [None, ""]},
