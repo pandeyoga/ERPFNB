@@ -25,6 +25,7 @@ import {
 import { toast } from "sonner";
 import api from "@/lib/api";
 import PageHeader from "@/components/shared/PageHeader";
+import { MoneyInput } from "@/components/shared/NumberInput";
 import { FormActionBar, useDirtyState, confirmDiscard } from "@/components/shared/UnsavedChanges";
 
 import { emptyStep, emptyTier } from "./constants";
@@ -331,11 +332,10 @@ export default function ApprovalMatrixBuilder() {
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                     <div>
                       <Label htmlFor="preview-amount" className="text-xs md:text-sm font-medium">Nominal (Rp)</Label>
-                      <Input
+                      <MoneyInput
                         id="preview-amount"
-                        type="number" min="0" step="100000"
                         value={previewSample.amount}
-                        onChange={(e) => setPreviewSample((s) => ({ ...s, amount: e.target.value }))}
+                        onValueChange={(v) => setPreviewSample((s) => ({ ...s, amount: v }))}
                         className="mt-1" data-testid="input-preview-amount"
                       />
                     </div>

@@ -8,6 +8,7 @@ import { newIdempotencyKey, idempotencyConfig } from "@/lib/idempotency";
 import { Button } from "@/components/ui/button";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import { Input } from "@/components/ui/input";
+import { MoneyInput, QtyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -243,7 +244,7 @@ function UrgentPurchaseForm({ open, userOutlets, paymentMethods, defaultOutletId
   }
   function addLine() {
     setForm(f => ({
-      ...f, items: [...f.items, { name: "", qty: 1, unit: "pcs", cost: 0, total: 0 }],
+      ...f, items: [...f.items, { name: "", qty: "", unit: "pcs", cost: "", total: 0 }],
     }));
   }
   function removeLine(i) {
@@ -258,7 +259,13 @@ function UrgentPurchaseForm({ open, userOutlets, paymentMethods, defaultOutletId
   const submit = async () => {
     if (!form.outlet_id) { toast.error("Outlet wajib"); return; }
     if (form.items.length === 0) { toast.error("Tambahkan minimal 1 item"); return; }
-    if (form.items.some(it => !it.name || !it.qty)) { toast.error("Lengkapi semua item"); return; }
+    const bad = form.items.findIndex(it => !it.name || !(Number(it.qty) > 0) || !(Number(it.cost) > 0));
+    if (bad >= 0) {
+      const it = form.items[bad];
+      const what = !it.name ? "nama barang belum diisi" : !(Number(it.qty) > 0) ? "jumlah harus lebih dari 0" : "harga belum diisi";
+      toast.error(`Baris ${bad + 1}${it.name ? ` (${it.name})` : ""}: ${what}. Perbaiki, atau hapus barisnya.`);
+      return;
+    }
     if (needsReason && !confirmReason.trim()) {
       toast.error("Pengeluaran melewati forecast — wajib isi alasan/justifikasi");
       return;
@@ -401,7 +408,7 @@ function UrgentPurchaseForm({ open, userOutlets, paymentMethods, defaultOutletId
           )}
           {form.items.map((ln, i) => (
             <div key={i} className="grid grid-cols-12 gap-2 items-center mb-2">
-              <div className="col-span-5">
+              <div className="col-span-12 sm:col-span-5">
                 <ItemAutocomplete
                   value={ln.name}
                   onChange={v => setForm(f => ({   // diketik ulang = bukan lagi barang master yang tadi dipilih
@@ -423,29 +430,29 @@ function UrgentPurchaseForm({ open, userOutlets, paymentMethods, defaultOutletId
                   dataTestId={`up-line-name-${i}`}
                 />
               </div>
-              <Input
-                type="number" min="0" value={ln.qty}
-                onChange={e => setLine(i, "qty", e.target.value)}
-                className="glass-input col-span-2 text-right tabular-nums"
-                placeholder="Qty" aria-label={`Qty item ${i + 1}`} data-testid={`up-line-qty-${i}`}
+              <QtyInput
+                value={ln.qty}
+                onValueChange={v => setLine(i, "qty", v)}
+                className="glass-input col-span-3 sm:col-span-2"
+                aria-label={`Jumlah item ${i + 1}`} data-testid={`up-line-qty-${i}`}
               />
               <Input
                 value={ln.unit}
                 onChange={e => setLine(i, "unit", e.target.value)}
-                className="glass-input col-span-1 px-2"
+                className="glass-input col-span-3 sm:col-span-1 px-2"
                 placeholder="unit"
                 aria-label={`Satuan item ${i + 1}`}
               />
-              <Input
-                type="number" min="0" value={ln.cost}
-                onChange={e => setLine(i, "cost", e.target.value)}
-                className="glass-input col-span-2 text-right tabular-nums"
+              <MoneyInput
+                value={ln.cost}
+                onValueChange={v => setLine(i, "cost", v)}
+                className="glass-input col-span-6 sm:col-span-2"
                 placeholder="Harga" aria-label={`Harga item ${i + 1}`} data-testid={`up-line-cost-${i}`}
               />
-              <div className="col-span-1 text-right text-sm tabular-nums font-medium">{fmtRp(ln.total || 0)}</div>
+              <div className="col-span-10 sm:col-span-1 text-right text-sm tabular-nums font-medium">{fmtRp(ln.total || 0)}</div>
               <Button type="button" variant="ghost" size="icon" onClick={() => removeLine(i)}
                 aria-label={`Hapus item ${i + 1}`} data-testid={`up-line-remove-${i}`}
-                className="col-span-1 hover:bg-destructive/10 hover:text-destructive">
+                className="col-span-2 sm:col-span-1 justify-self-end hover:bg-destructive/10 hover:text-destructive">
                 <Trash2 className="h-3.5 w-3.5" />
               </Button>
             </div>
@@ -543,7 +550,7 @@ function emptyUP() {
     outlet_id: "",
     purchase_date: todayJakartaISO(),
     vendor_id: null, vendor_text: "",
-    items: [{ name: "", qty: 1, unit: "pcs", cost: 0, total: 0 }],
+    items: [{ name: "", qty: "", unit: "pcs", cost: "", total: 0 }],
     payment_method_id: "", paid_by: "",
     receipt_url: "",
     notes: "",

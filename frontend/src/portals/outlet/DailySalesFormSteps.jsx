@@ -4,7 +4,7 @@
 import { CheckCircle2, AlertTriangle, Plus, Trash2, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import SimpleSelect from "@/components/shared/SimpleSelect";
-import { Input } from "@/components/ui/input";
+import { MoneyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import DataTable from "@/components/shared/DataTable";
@@ -92,20 +92,20 @@ export function ChannelStep({ form, setChannelVal, editable, grossTotal, netTota
             render: (c) => <span className="font-medium">{c.label}</span> },
           { key: "gross", label: "Gross", numeric: true,
             render: (c) => (
-              <Input type="number" min="0" value={c.gross}
-                onChange={e => setChannelVal(c._idx, "gross", e.target.value)}
+              <MoneyInput value={c.gross}
+                onValueChange={v => setChannelVal(c._idx, "gross", v)}
                 disabled={!editable}
                 aria-label={`Gross ${c.label}`}
-                className="glass-input text-right tabular-nums w-32 ml-auto"
+                className="glass-input w-32 ml-auto"
                 data-testid={`ds-ch-gross-${c.channel}`} />
             ) },
           { key: "discount", label: "Diskon", numeric: true,
             render: (c) => (
-              <Input type="number" min="0" value={c.discount}
-                onChange={e => setChannelVal(c._idx, "discount", e.target.value)}
+              <MoneyInput value={c.discount}
+                onValueChange={v => setChannelVal(c._idx, "discount", v)}
                 disabled={!editable}
                 aria-label={`Diskon ${c.label}`}
-                className="glass-input text-right tabular-nums w-32 ml-auto"
+                className="glass-input w-32 ml-auto"
                 data-testid={`ds-ch-disc-${c.channel}`} />
             ) },
           { key: "net", label: "Net", numeric: true,
@@ -137,10 +137,10 @@ export function RevenueStep({ form, setBucketVal, editable, revenueTotal, netTot
         {form.revenue_buckets.map((b, i) => (
           <div key={b.bucket} className="flex items-center gap-3">
             <Label htmlFor={`ds-bucket-input-${b.bucket}`} className="w-28 text-sm font-normal text-muted-foreground capitalize">{b.label}</Label>
-            <Input id={`ds-bucket-input-${b.bucket}`} type="number" min="0" value={b.amount}
-              onChange={e => setBucketVal(i, e.target.value)}
+            <MoneyInput id={`ds-bucket-input-${b.bucket}`} value={b.amount}
+              onValueChange={v => setBucketVal(i, v)}
               disabled={!editable}
-              className="glass-input text-right tabular-nums"
+              className="glass-input"
               data-testid={`ds-bucket-${b.bucket}`} />
           </div>
         ))}
@@ -179,21 +179,21 @@ export function TaxStep({ form, setForm, editable, revenueTotal, grandTotal }) {
       </div>
       <div className="space-y-2 max-w-xl">
         <Row label="Service Charge" htmlFor="ds-sc-input">
-          <Input id="ds-sc-input" type="number" min="0" value={form.service_charge}
-            onChange={e => setForm(f => ({ ...f, service_charge: e.target.value }))}
-            disabled={!editable} className="glass-input text-right tabular-nums"
+          <MoneyInput id="ds-sc-input" value={form.service_charge}
+            onValueChange={v => setForm(f => ({ ...f, service_charge: v }))}
+            disabled={!editable} className="glass-input"
             data-testid="ds-sc" />
         </Row>
         <Row label="Pajak (PB1)" htmlFor="ds-tax-input">
-          <Input id="ds-tax-input" type="number" min="0" value={form.tax_amount}
-            onChange={e => setForm(f => ({ ...f, tax_amount: e.target.value }))}
-            disabled={!editable} className="glass-input text-right tabular-nums"
+          <MoneyInput id="ds-tax-input" value={form.tax_amount}
+            onValueChange={v => setForm(f => ({ ...f, tax_amount: v }))}
+            disabled={!editable} className="glass-input"
             data-testid="ds-tax" />
         </Row>
         <Row label="Jumlah Trx" htmlFor="ds-trx-input">
-          <Input id="ds-trx-input" type="number" min="0" value={form.transaction_count}
-            onChange={e => setForm(f => ({ ...f, transaction_count: e.target.value }))}
-            disabled={!editable} className="glass-input text-right tabular-nums"
+          <MoneyInput id="ds-trx-input" decimals={0} value={form.transaction_count}
+            onValueChange={v => setForm(f => ({ ...f, transaction_count: v }))}
+            disabled={!editable} className="glass-input"
             data-testid="ds-trx-count" />
         </Row>
       </div>
@@ -236,11 +236,11 @@ export function PaymentStep({ form, addPayment, setPaymentVal, removePayment, pa
               ariaLabel={`Metode pembayaran ${i + 1}`}
               testId={`ds-pay-method-${i}`}
             />
-            <Input type="number" min="0" value={p.amount}
-              onChange={e => setPaymentVal(i, "amount", e.target.value)}
+            <MoneyInput value={p.amount}
+              onValueChange={v => setPaymentVal(i, "amount", v)}
               disabled={!editable}
               aria-label={`Nominal pembayaran ${i + 1}`}
-              className="glass-input text-right tabular-nums w-40"
+              className="glass-input w-40"
               data-testid={`ds-pay-amt-${i}`} />
             <Button type="button" variant="ghost" size="icon" onClick={() => removePayment(i)} disabled={!editable}
               aria-label={`Hapus metode pembayaran ${i + 1}`}

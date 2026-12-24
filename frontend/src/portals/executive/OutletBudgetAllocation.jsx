@@ -16,13 +16,14 @@ import {
 } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "sonner";
 import api from "@/lib/api";
 import { fmtRp } from "@/lib/format";
 import DataTable from "@/components/shared/DataTable";
+import { MoneyInput } from "@/components/shared/NumberInput";
+import { confirmDialog } from "@/components/shared/confirmDialog";
 import PageHeader from "@/components/shared/PageHeader";
 import { FormActionBar, useDirtyState, confirmDiscard } from "@/components/shared/UnsavedChanges";
 import CompactStatCard from "@/components/shared/CompactStatCard";
@@ -35,6 +36,7 @@ import {
   prevPeriod, nextPeriod, rangeForKey,
   fetchBudgets, saveBulkBudgets,
 } from "@/lib/outletBudgetApi";
+import { budgetChanges } from "./budgetChanges";
 
 export default function OutletBudgetAllocation() {
   const navigate = useNavigate();
@@ -44,6 +46,7 @@ export default function OutletBudgetAllocation() {
   const { contextOutlets, loaded: scopeLoaded } = useScope();
   // budgets[outletId] = { id?, outlet_id, brand_id, budget_mode, kdo_budget, fdo_budget, bdo_budget, combined_budget }
   const [budgets, setBudgets] = useState({});
+  const [saved, setSaved] = useState({}); // isi matriks saat dimuat → pembanding ringkasan perubahan
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [pendingCount, setPendingCount] = useState(0);
@@ -78,6 +81,7 @@ export default function OutletBudgetAllocation() {
         };
       }
       setBudgets(map);
+      setSaved(map);
     } catch (e) {
       toast.error("Gagal memuat budget periode ini");
     } finally {
@@ -157,6 +161,15 @@ export default function OutletBudgetAllocation() {
   };
 
   const save = async () => {
+    const changes = budgetChanges(outlets, saved, budgets);
+    if (!changes.length) { toast.info("Belum ada budget yang berubah."); return; }
+    const minus = changes.find((c) => Object.values(c.item).some((v) => v < 0));
+    if (minus) { toast.error(`Budget ${minus.outlet.name} tidak boleh minus. Isi angka 0 atau lebih.`); return; }
+    if (!(await confirmDialog({
+      title: `Simpan budget ${changes.length} toko?`,
+      description: `Periode ${periodKey}. Langsung berlaku setelah disimpan.\n\n${changes.map((c) => `${c.outlet.name}\n${c.lines.map((l) => `• ${l}`).join("\n")}`).join("\n\n")}`,
+      confirmText: "Ya, simpan", cancelText: "Periksa lagi", destructive: false, testId: "budget-changes",
+    }))) return;
     setSaving(true);
     try {
       const [start, end] = rangeForKey(periodType, periodKey);
@@ -164,19 +177,7 @@ export default function OutletBudgetAllocation() {
         toast.error("Periode key tidak valid");
         return;
       }
-      const items = outlets.map((ol) => {
-        const b = budgets[ol.id] || {};
-        const mode = b.budget_mode || "per_bucket";
-        return {
-          outlet_id: ol.id,
-          brand_id: ol.brand_id,
-          budget_mode: mode,
-          kdo_budget: Number(b.kdo_budget || 0),
-          fdo_budget: Number(b.fdo_budget || 0),
-          bdo_budget: Number(b.bdo_budget || 0),
-          combined_budget: Number(b.combined_budget || 0),
-        };
-      });
+      const items = changes.map((c) => c.item);
       await saveBulkBudgets({
         period_type: periodType,
         period_key: periodKey,
@@ -257,7 +258,7 @@ export default function OutletBudgetAllocation() {
 
       {/* Filter periode = baris polos tanpa kartu; simpan ada di bar bawah (DESIGN_SYSTEM §10.3–10.4). */}
       <div className="flex flex-wrap items-center gap-2" data-testid="allocation-period-bar">
-        <Tabs value={periodType} onValueChange={guarded(setPeriodType)}>
+        <Tabs value={periodType} onValueChange={guarded(setPeriodType)} activationMode="manual">
           <TabsList aria-label="Tipe periode">
             <TabsTrigger value="weekly" data-testid="tab-weekly">Mingguan</TabsTrigger>
             <TabsTrigger value="monthly" data-testid="tab-monthly">Bulanan</TabsTrigger>
@@ -390,12 +391,11 @@ export default function OutletBudgetAllocation() {
                     const b = budgets[ol.id] || {};
                     const isCombined = (b.budget_mode || "per_bucket") === "combined";
                     return (
-                      <Input
-                        type="number" inputMode="numeric" min="0" step="100000"
+                      <MoneyInput
                         value={isCombined ? "" : (b[`${bk}_budget`] ?? "")}
-                        onChange={(e) => setCell(ol.id, `${bk}_budget`, e.target.value)}
+                        onValueChange={(v) => setCell(ol.id, `${bk}_budget`, v)}
                         placeholder={isCombined ? "—" : "0"}
-                        className={cn("w-[132px] text-right tabular-nums", isCombined && "opacity-40")}
+                        className={cn("w-[132px]", isCombined && "opacity-40")}
                         disabled={isCombined}
                         aria-label={`Budget ${bk.toUpperCase()} ${ol.name}`}
                         data-testid={`cell-${ol.code}-${bk}`}
@@ -408,12 +408,11 @@ export default function OutletBudgetAllocation() {
                   const b = budgets[ol.id] || {};
                   const isCombined = (b.budget_mode || "per_bucket") === "combined";
                   return (
-                    <Input
-                      type="number" inputMode="numeric" min="0" step="100000"
+                    <MoneyInput
                       value={isCombined ? (b.combined_budget ?? "") : ""}
-                      onChange={(e) => setCell(ol.id, "combined_budget", e.target.value)}
+                      onValueChange={(v) => setCell(ol.id, "combined_budget", v)}
                       placeholder={isCombined ? "0" : "—"}
-                      className={cn("w-[132px] text-right tabular-nums", !isCombined && "opacity-40")}
+                      className={cn("w-[132px]", !isCombined && "opacity-40")}
                       disabled={!isCombined}
                       aria-label={`Budget gabungan ${ol.name}`}
                       data-testid={`cell-${ol.code}-combined`}

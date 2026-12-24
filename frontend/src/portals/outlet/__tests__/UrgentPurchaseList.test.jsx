@@ -2,6 +2,7 @@
  *  M-247: barang dikirim dengan item_id, penyetuju mengisi akun GL yang kosong. M-242: struk terlihat & bisa diperbesar. */
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import UrgentPurchaseList from "../UrgentPurchaseList";
+import { toast } from "sonner";
 import { ConfirmDialogHost } from "@/components/shared/confirmDialog";
 
 const mockPost = jest.fn();
@@ -102,11 +103,19 @@ test("form: barang yang dipilih dari master dikirim dengan item_id; diketik ulan
   await buka();
   fireEvent.click(screen.getByTestId("up-new"));
   fireEvent.click(await screen.findByTestId("up-line-name-0-pilih"));
+  // M-230: jumlah mulai kosong (dulu 1, lupa diubah = belanja 1 butir) dan harga terbaca dengan titik ribuan
+  expect(screen.getByTestId("up-line-qty-0")).toHaveValue("");
+  expect(screen.getByTestId("up-line-cost-0")).toHaveValue("31.000");
   await act(async () => { fireEvent.click(screen.getByTestId("up-save")); });
-  expect(mockPost.mock.calls[0][1].items[0]).toMatchObject({ item_id: "i1", name: "Telur Ayam", total: 31000 });
+  expect(mockPost).not.toHaveBeenCalled();
+  expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("Baris 1 (Telur Ayam): jumlah harus lebih dari 0"));
+  fireEvent.change(screen.getByTestId("up-line-qty-0"), { target: { value: "2" } });
+  await act(async () => { fireEvent.click(screen.getByTestId("up-save")); });
+  expect(mockPost.mock.calls[0][1].items[0]).toMatchObject({ item_id: "i1", name: "Telur Ayam", qty: 2, cost: 31000, total: 62000 });
   fireEvent.click(screen.getByTestId("up-new"));
   fireEvent.click(await screen.findByTestId("up-line-name-0-pilih"));
   fireEvent.click(screen.getByTestId("up-line-name-0-ketik"));
+  fireEvent.change(screen.getByTestId("up-line-qty-0"), { target: { value: "1" } });
   await act(async () => { fireEvent.click(screen.getByTestId("up-save")); });
   expect(mockPost.mock.calls[1][1].items[0]).toMatchObject({ item_id: null, name: "Telur bebek" });
 });
