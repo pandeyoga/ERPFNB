@@ -45,6 +45,17 @@ const PAYMENT_METHODS = [
   { value: "other",        label: "Lainnya",      icon: Wallet },
 ];
 
+// M-264: DP yang ditandai lunas langsung dijurnal — petugas melihat uangnya masuk ke mana sebelum menyimpan. "Lainnya"
+// belum punya akun tujuan (server menolak), jadi tidak ditawarkan saat DP lunas.
+const RECEIVABLE_METHODS = PAYMENT_METHODS.filter((m) => m.value !== "other");
+const DP_TARGET = { cash: "Kas di Tangan", transfer_bank: "rekening bank utama" };
+
+/** Keterangan di bawah pilihan metode saat DP ditandai lunas; null = belum dipilih. */
+function dpTargetText(method) {
+  if (!method || method === "other") return null;
+  return `Uang masuk ke ${DP_TARGET[method] || "Piutang kartu/QRIS (sampai cair ke bank)"}, dicatat sebagai uang muka pelanggan.`;
+}
+
 const SOURCE_LABELS = {
   website: "Website", whatsapp: "WhatsApp", phone: "Telepon", walkin: "Walk-in", app: "App",
 };
@@ -54,4 +65,4 @@ function fmtDate(d) {
   return new Date(d).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
 }
 
-export { STATUS_CONFIG, DEPOSIT_CONFIG, PAYMENT_METHODS, SOURCE_LABELS, fmtRp, fmtDate };
+export { STATUS_CONFIG, DEPOSIT_CONFIG, PAYMENT_METHODS, RECEIVABLE_METHODS, dpTargetText, SOURCE_LABELS, fmtRp, fmtDate };

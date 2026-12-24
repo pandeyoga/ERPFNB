@@ -20,7 +20,7 @@ from core.audit import log as audit_log
 from core.claims import claimed
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, NotFoundError, ValidationError
-from core.money import HALF_UP, dual, read_cents, to_cents
+from core.money import HALF_UP, dual, from_cents, read_cents, to_cents
 from core.tx import run_in_transaction, tx_active
 from services._bank_recon._common import DEFAULT_DATE_TOL_DAYS, DEFAULT_AMOUNT_TOL, _now
 from services._bank_recon.parser import parse_statement_csv
@@ -44,12 +44,26 @@ async def get_session(session_id: str) -> dict:
 
 
 async def sessions_overlapping(start: str, end: str) -> list[dict]:
-    """Sesi (status & baris) yang rentang mutasinya bersinggungan dengan `[start, end]` — checklist tutup buku."""
+    """Sesi (status, baris, alasan sisa) yang rentang mutasinya bersinggungan dengan `[start, end]` — checklist tutup
+    buku; pakai `is_settled` / `unexplained_rows`, bukan `status` saja."""
     return await get_db().bank_recon_sessions.find(
         {"deleted_at": None, "start_date": {"$lte": end}, "end_date": {"$gte": start}},
-        {"_id": 0, "status": 1, "rows": 1}).to_list(200)
+        {"_id": 0, "status": 1, "rows": 1, "leftover_reason": 1}).to_list(200)
 
 
+def unexplained_rows(session: dict) -> list[dict]:
+    """Mutasi yang belum cocok dan tidak punya alasan sendiri (exception + catatan) — UAT M-486."""
+    return [r for r in session.get("rows") or [] if not r.get("matched")
+            and not (r.get("exception") and str(r.get("exception_note") or "").strip())]
+
+
+def is_settled(session: dict) -> bool:
+    """Sesi benar-benar selesai: sudah di-commit dan tiap sisanya beralasan (per baris atau alasan umum). Sesi lama yang
+    di-commit dengan sisa tanpa alasan belum dianggap selesai — batalkan lalu commit ulang dengan alasan."""
+    return session.get("status") == "committed" and bool(session.get("leftover_reason") or not unexplained_rows(session))
+
+
+_LEFTOVER = ("leftover_reason", "leftover_by")
 _CHANGED = "Sesi rekonsiliasi berubah (diproses pengguna lain) atau sudah di-commit — muat ulang halaman"
 
 
@@ -223,7 +237,8 @@ async def set_manual_match(session_id: str, row_id: str, target_type: str, targe
     found = False
     for row in session["rows"]:
         if row["id"] == row_id:
-            row.update({"matched": True, "match_type": "manual", "match_target_type": target_type, "match_target_id": target_id, "match_target_doc_no": tdoc.get("doc_no"), "match_confidence": 1.0, "match_reason": "manual"})
+            row.update({"matched": True, "match_type": "manual", "match_target_type": target_type, "match_target_id": target_id, "match_target_doc_no": tdoc.get("doc_no"), "match_confidence": 1.0, "match_reason": "manual",
+                        "exception": False, "exception_note": None})
             found = True
             break
     if not found:
@@ -241,7 +256,8 @@ async def unmatch_row(session_id: str, row_id: str, *, user: dict) -> dict:
     for row in session["rows"]:
         if row["id"] == row_id:
             before = dict(row)
-            row.update({"matched": False, "match_type": None, "match_target_type": None, "match_target_id": None, "match_target_doc_no": None, "match_confidence": None, "match_reason": None, "rule_id": None})
+            row.update({"matched": False, "match_type": None, "match_target_type": None, "match_target_id": None, "match_target_doc_no": None, "match_confidence": None, "match_reason": None, "rule_id": None,
+                        "journal_request_id": None})   # SEC-2: jurnal ajuannya sudah selesai; jangan dipasangkan lagi otomatis
             break
     if before is None:
         raise NotFoundError("Row ID tidak ditemukan")
@@ -255,17 +271,27 @@ async def unmatch_row(session_id: str, row_id: str, *, user: dict) -> dict:
     return await get_session(session_id)
 
 
-async def commit_session(session_id: str, *, user: dict) -> dict:
+async def commit_session(session_id: str, *, user: dict, reason: Optional[str] = None) -> dict:
     """Klaim sesi `pending → committing → committed` (P1-7, dulu tanpa syarat status: commit ganda/commit ∥ cocok
     manual), lalu tandai setiap target terekonsiliasi dengan syarat belum dipakai sesi lain (L-43 / A1-12) — dalam SATU
     transaksi (core/tx.py). Target sudah dipakai → 409 `RECON_TARGET_USED`, sesi kembali `pending`, tidak ada target
-    yang tertandai."""
+    yang tertandai.
+
+    M-486: masih ada mutasi yang belum cocok & tanpa alasan per baris → wajib `reason` (alasan umum), disimpan di sesi
+    (`leftover_*`) dan audit log. Dulu satu baris cocok cukup untuk menyatakan seluruh rekening koran selesai."""
     session = await get_session(session_id)
     if session["status"] == "committed":
         raise ConflictError("Session sudah committed")
     if not [r for r in session["rows"] if r.get("matched")]:
         raise ValidationError("Tidak ada baris yang di-match, tidak bisa commit")
-    done: dict = {"committed_by": user["id"]}
+    left, reason = unexplained_rows(session), (reason or "").strip()
+    if left and not reason:
+        nominal = f"{from_cents(sum(abs(read_cents(r, 'amount')) for r in left)):,.0f}".replace(",", ".")
+        raise ValidationError(f"{len(left)} dari {len(session['rows'])} mutasi (Rp {nominal}) belum cocok — cocokkan, beri "
+                              "alasan per baris (Exception), atau isi alasan untuk semua sisanya",
+                              field="reason", code="RECON_ROWS_UNMATCHED")
+    leftover = {"leftover_reason": reason, "leftover_by": user["id"]} if left else {}
+    done: dict = {"committed_by": user["id"], **leftover}
     async with claimed("bank_recon_sessions", session_id, "pending", "committing", "committed", done_fields=done,
                        extra_filter={"rev": session.get("rev")}, message=_CHANGED, code="RECON_SESSION_CHANGED") as s:
         matched_rows = [r for r in s["rows"] if r.get("matched") and r.get("match_target_id")]
@@ -280,7 +306,8 @@ async def commit_session(session_id: str, *, user: dict) -> dict:
         await run_in_transaction(_mark_targets, s, matched_rows, now)
         done["committed_at"] = now
         done["rows"] = s["rows"]   # sidik baris (row_key) ikut tersimpan
-    await audit_log(user_id=user["id"], entity_type="bank_recon_session", entity_id=session_id, action="commit", after={"matched": len(matched_rows)})
+    await audit_log(user_id=user["id"], entity_type="bank_recon_session", entity_id=session_id, action="commit",
+                    after={"matched": len(matched_rows), **leftover, **({"leftover_count": len(left)} if left else {})})
     return await get_session(session_id)
 
 
@@ -333,7 +360,8 @@ async def reverse_commit(session_id: str, *, user: dict) -> dict:
         raise ConflictError("Session belum committed, tidak ada yang perlu di-reverse")
     out = {"reversed": 0}
     async with claimed("bank_recon_sessions", session_id, "committed", "reversing", "pending",
-                       done_fields={"committed_at": None, "committed_by": None}, message=_CHANGED,
+                       done_fields={"committed_at": None, "committed_by": None, **dict.fromkeys(_LEFTOVER)},
+                       message=_CHANGED,
                        code="RECON_SESSION_CHANGED") as s:
         matched_rows = [r for r in s["rows"] if r.get("matched")]
         out["reversed"] = await run_in_transaction(_unmark_targets, session_id, matched_rows)

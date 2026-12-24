@@ -276,7 +276,8 @@ export default function CashPosition({ embedded = false }) {
           <div>
             <h3 className="text-sm md:text-base font-semibold">Proyeksi {days} hari</h3>
             <p className="text-xs text-muted-foreground">
-              Asumsi: AP outflow per due-date + flat daily burn dari rata-rata 30 hari.
+              Hutang (AP) dipotong pada tanggal jatuh temponya; yang sudah lewat jatuh tempo dianggap keluar hari ini. Beban
+              harian = rata-rata 30 hari terakhir. Penjualan &amp; piutang yang akan masuk belum dihitung.
             </p>
           </div>
           <SegmentedFilter
@@ -323,6 +324,11 @@ export default function CashPosition({ embedded = false }) {
           <div className="text-xs space-y-0.5">
             <div className="text-muted-foreground">Total AP {days}d</div>
             <div className="font-semibold" data-testid="cash-proj-ap">{fmtRp(projection?.ap_total || 0)}</div>
+            {projection?.ap_overdue > 0 && (
+              <div className="text-red-700 dark:text-red-400" data-testid="cash-proj-ap-overdue">
+                termasuk {fmtRp(projection.ap_overdue)} ({projection.ap_overdue_count} hutang) lewat jatuh tempo
+              </div>
+            )}
           </div>
         </div>
       </div>

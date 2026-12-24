@@ -15,9 +15,9 @@ from core.security import (
 from models.money_in import AdvanceCreateIn, VoucherIssueIn, VoucherRedeemIn  # P1-10: body bermodel (validasi di batas)
 from models.hr_in import (  # P3 / G9: body bermodel (daftar-putih bertipe)
     ApplicationStatusIn, FocIn, IncentiveCalcIn, IncentiveSchemeIn, JobApplicationUpdateIn, JobListingIn, NoteIn,
-    PayrollCreateIn, ReasonIn, SalaryMasterIn, ServiceChargeCalcIn,
+    PayrollCreateIn, ReasonIn, SalaryMasterIn, ServiceChargeCalcIn, ServiceChargePostIn,
 )
-from services import hr_service
+from services import approval_service, hr_service
 
 router = APIRouter(prefix="/api/hr", tags=["hr"])
 
@@ -68,6 +68,11 @@ async def list_employees(
     return ok_envelope(items, meta)
 
 
+@router.get("/employee-accounts")
+async def employee_accounts(user: dict = Depends(require_any_perm("hr.write", "admin.master_data.manage"))):
+    """Akun aktif untuk pilihan "Akun login" di formulir karyawan, beserta karyawan yang sudah memakainya (M-339)."""
+    return ok_envelope(await hr_service.list_accounts(outlet_ids=scoped_outlet_ids(user)))
+
 
 # ============================================================
 # DASHBOARD
@@ -95,7 +100,7 @@ async def list_advances(
         employee_id=employee_id, outlet_id=outlet_id, status=status,
         page=page, per_page=per_page, outlet_ids=scoped_outlet_ids(user),
     )
-    return ok_envelope(items, meta)
+    return ok_envelope(await approval_service.attach_viewer("employee_advance", items, user), meta)
 
 
 @router.get("/advances/{adv_id}")
@@ -123,7 +128,7 @@ async def submit_advance(adv_id: str,
 
 @router.post("/advances/{adv_id}/approve")
 async def approve_advance(adv_id: str, body: NoteIn = Body(default=NoteIn()),
-                          user: dict = Depends(require_perm("hr.advance.approve"))):
+                          user: dict = Depends(approval_service.require_approver("employee_advance"))):
     await _advance(adv_id, user)
     return ok_envelope(await hr_service.approve_advance(
         adv_id, user=user, note=body.note))
@@ -131,7 +136,7 @@ async def approve_advance(adv_id: str, body: NoteIn = Body(default=NoteIn()),
 
 @router.post("/advances/{adv_id}/reject")
 async def reject_advance(adv_id: str, body: ReasonIn,
-                         user: dict = Depends(require_perm("hr.advance.approve"))):
+                         user: dict = Depends(approval_service.require_approver("employee_advance"))):
     await _advance(adv_id, user)
     return ok_envelope(await hr_service.reject_advance(
         adv_id, user=user, reason=body.reason or ""))
@@ -139,9 +144,10 @@ async def reject_advance(adv_id: str, body: ReasonIn,
 
 @router.get("/advances/{adv_id}/approval-state")
 async def advance_approval_state(adv_id: str,
-                                 user: dict = Depends(require_any_perm("hr.advance.read", "hr.advance.approve"))):
+                                 user: dict = Depends(approval_service.require_reader_or_approver(
+                                     "employee_advance", "hr.advance.read", "hr.advance.approve"))):
     await _advance(adv_id, user)  # R6-01: dulu cukup login (nominal kasbon terbaca siapa saja)
-    return ok_envelope(await hr_service.get_advance_approval_state(adv_id))
+    return ok_envelope(await hr_service.get_advance_approval_state(adv_id, user=user))
 
 
 @router.post("/advances/{adv_id}/installments/{period}/mark-paid")
@@ -170,6 +176,15 @@ async def list_service_charge(
     return ok_envelope(items, meta)
 
 
+@router.get("/service-charges/policy")
+async def service_charge_policy(outlet_id: str = Query(...), period: str = Query(..., pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
+                                user: dict = Depends(require_perm("hr.service_charge.calculate"))):
+    """Potongan L&B/L&D & hari kerja dari aturan admin untuk toko & periode ini, beserta asal aturannya (M-383)."""
+    enforce_outlet_scope(user, outlet_id)
+    d = await hr_service.service_charge_policy(outlet_id, period)
+    return ok_envelope({k: v for k, v in d.items() if k != "rule"})
+
+
 @router.get("/service-charges/{sc_id}")
 async def get_service_charge(sc_id: str,
                               user: dict = Depends(require_perm("hr.service_charge.calculate"))):
@@ -193,10 +208,18 @@ async def approve_service_charge(sc_id: str,
 
 
 @router.post("/service-charges/{sc_id}/post")
-async def post_service_charge(sc_id: str,
+async def post_service_charge(sc_id: str, body: ServiceChargePostIn = Body(default=ServiceChargePostIn()),
                                user: dict = Depends(require_perm("hr.service_charge.post"))):
     await _service_charge(sc_id, user)
-    return ok_envelope(await hr_service.post_service_charge(sc_id, user=user))
+    return ok_envelope(await hr_service.post_service_charge(sc_id, user=user, confirm_incomplete=body.confirm_incomplete))
+
+
+@router.post("/service-charges/{sc_id}/cancel")
+async def cancel_service_charge(sc_id: str, body: ReasonIn = Body(default=ReasonIn()),
+                                user: dict = Depends(require_perm("hr.service_charge.post"))):
+    """Batalkan yang sudah diposting: jurnal & dana L&B dibalik, lalu bisa dihitung ulang (M-363)."""
+    await _service_charge(sc_id, user)
+    return ok_envelope(await hr_service.cancel_service_charge(sc_id, user=user, reason=body.reason))
 
 
 # ============================================================

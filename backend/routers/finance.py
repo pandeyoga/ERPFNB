@@ -97,7 +97,7 @@ async def post_manual(body: ManualJournalIn,
     eksplisit finance.sod.override (P3 / L-42, A1-15), tanpa izin → 403 APPROVAL_SOD_VIOLATION."""
     if body.submit:
         return ok_envelope(await journal_requests.submit_request(body.to_payload(), user=user))
-    return ok_envelope(await finance_service.post_manual_journal(body.to_payload(), user=user, sod=True))
+    return ok_envelope(await finance_service.post_manual_journal(body.to_payload(), user=user))
 
 
 @router.post("/journals/{je_id}/reverse")

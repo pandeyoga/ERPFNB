@@ -9,8 +9,8 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, XCircle } from "lucide-react";
 import api, { fetchAll, unwrap, unwrapError } from "@/lib/api";
-import { useAuth } from "@/lib/auth";
 import { fmtDate, fmtRp } from "@/lib/format";
+import { viewerDecision } from "@/components/shared/approvalDecision";
 import AsyncButton from "@/components/shared/AsyncButton";
 import KeyFacts from "@/components/shared/KeyFacts";
 import LoadingState from "@/components/shared/LoadingState";
@@ -22,12 +22,11 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { toast } from "sonner";
 
 export default function UrgentPurchaseReview({ id, onClose, onApproved, onReject }) {
-  const { can } = useAuth();
   const [up, setUp] = useState(null);
   const [error, setError] = useState("");
   const [coas, setCoas] = useState([]);
   const [picked, setPicked] = useState({});   // index barang → akun yang dipilih penyetuju
-  const canDecide = up?.status === "submitted" && can("finance.payment.approve");
+  const { canApprove: canDecide, canReject, blocked } = viewerDecision(up?.viewer);   // dihitung server (pembuat ≠ penyetuju)
 
   useEffect(() => {
     setUp(null); setError(""); setPicked({});
@@ -119,6 +118,7 @@ export default function UrgentPurchaseReview({ id, onClose, onApproved, onReject
             {up.notes && <p className="text-sm"><span className="text-muted-foreground">Catatan: </span>{up.notes}</p>}
             {up.forecast_guard_reason && <p className="text-sm"><span className="text-muted-foreground">Alasan melewati forecast: </span>{up.forecast_guard_reason}</p>}
             {up.rejected_reason && <p className="text-sm"><span className="text-muted-foreground">Alasan penolakan: </span>{up.rejected_reason}</p>}
+            {blocked && <p className="text-sm text-amber-800 dark:text-amber-400" role="status" data-testid="up-review-blocked">{blocked}</p>}
             {canDecide && missing > 0 && (
               <p className="text-sm text-amber-800 dark:text-amber-400" role="status" data-testid="up-review-missing">
                 Pilih akun GL untuk {missing} barang. Agar terisi sendiri lain kali, isi Akun GL pada kategori barang di Master Data.
@@ -129,7 +129,7 @@ export default function UrgentPurchaseReview({ id, onClose, onApproved, onReject
 
         <DialogFooter className="gap-2">
           <Button variant="outline" onClick={onClose}>Tutup</Button>
-          {canDecide && onReject && (
+          {canReject && onReject && (
             <Button variant="outline" onClick={() => onReject(up)} data-testid="up-review-reject"><XCircle className="h-4 w-4" /> Tolak</Button>
           )}
           {canDecide && (

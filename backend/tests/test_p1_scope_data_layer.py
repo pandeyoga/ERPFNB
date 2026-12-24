@@ -360,7 +360,7 @@ def test_journal_reverse_respects_ledger_scope(db, app):
         owner = await _as(db, ids["owner"])
         coa = {c["code"]: c["id"] async for c in db.chart_of_accounts.find({"deleted_at": None}, {"code": 1, "id": 1})}
         je = await post_manual_journal({"outlet_id": ids["B"], "description": "Biaya B", "lines": [
-            {"coa_id": coa["5101"], "dr": 1000}, {"coa_id": coa["1101"], "cr": 1000}]}, user=owner)
+            {"coa_id": coa["5101"], "dr": 1000}, {"coa_id": coa["1101"], "cr": 1000}]}, user=owner, sod_exempt="data uji")
         async with _client(app) as c:
             r = await c.post(f"/api/finance/journals/{je['id']}/reverse", json={"reason": "uji"}, headers=_h("fin_a"))
             assert r.status_code == 404, r.text

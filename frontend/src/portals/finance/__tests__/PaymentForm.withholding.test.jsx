@@ -17,6 +17,8 @@ jest.mock("react-router-dom", () => ({
   useNavigate: () => jest.fn(), useParams: () => ({ id: "t1" }), useLocation: () => ({ pathname: "/", search: "" }),
 }), { virtual: true });
 jest.mock("@/components/shared/InlineHelp", () => ({ __esModule: true, default: () => null, InlineHelp: () => null }));
+jest.mock("@/hooks/useOutletScope", () => ({ __esModule: true,
+  default: () => ({ scopedOutlets: [{ id: "o1", name: "Toko Satu" }], allOutlets: [], outletId: "", isFullAccess: true }) }));
 const mockToastError = jest.fn();
 jest.mock("sonner", () => ({ toast: { error: (...a) => mockToastError(...a), success: jest.fn() } }));
 // Select Radix tidak bisa dibuka di jsdom → elemen select asli dengan kontrak yang sama
@@ -66,7 +68,7 @@ const set = (testId, value) => fireEvent.change(screen.getByTestId(testId), { ta
 async function openForm() {
   render(<PaymentForm />);
   await screen.findByTestId("payment-form-page");
-  set("pay-vendor", "v1"); set("pay-amount", "10000000"); set("pay-bank", "b1"); set("pay-gldebit", "c1"); set("pay-desc", "Renovasi");
+  set("pay-vendor", "v1"); set("pay-amount", "10000000"); set("pay-bank", "b1"); set("pay-gldebit", "c1"); set("pay-desc", "Renovasi"); set("pay-outlet", "o1");
   fireEvent.click(screen.getByTestId("pay-wh-toggle"));
 }
 
@@ -145,9 +147,10 @@ test("template berkode lama: peringatan tampil; item diperbaiki dengan memilih j
   expect(screen.getByTestId("item-form-save")).toBeDisabled();
   set("item-form-wh-subtype", "konstruksi_sbu_kecil");
   expect(screen.getByTestId("item-form-wh-rate")).toHaveValue(1.75);
+  set("item-form-outlet", "o1");                                         // item lama belum bertoko → ditanyakan (M-018)
   fireEvent.click(screen.getByTestId("item-form-save"));
   await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1));
-  expect(mockPatch.mock.calls[0][1].items[0]).toMatchObject({ id: "i1", wh_subtype: "konstruksi_sbu_kecil", wh_rate: 1.75 });
+  expect(mockPatch.mock.calls[0][1].items[0]).toMatchObject({ id: "i1", outlet_id: "o1", wh_subtype: "konstruksi_sbu_kecil", wh_rate: 1.75 });
   await waitFor(() => expect(screen.queryByTestId("tmpl-wh-warnings")).toBeNull());
 });
 

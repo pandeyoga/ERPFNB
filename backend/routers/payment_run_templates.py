@@ -2,7 +2,7 @@
 from fastapi import APIRouter, Depends, Query
 
 from core.exceptions import ok_envelope
-from core.security import require_perm, require_any_perm
+from core.security import enforce_outlet_scope, require_perm, require_any_perm
 from models.money_in import (PaymentRunTemplateApplyIn, PaymentRunTemplateCreateIn,  # P3/G9: body bermodel
                              PaymentRunTemplateUpdateIn)
 from services import payment_run_templates_service
@@ -12,6 +12,13 @@ router = APIRouter(prefix="/api/finance/payment-run-templates", tags=["finance-p
 READ_PERM = "finance.ap.read"
 WRITE_PERM = "finance.payment.create"
 APPROVE_PERM = "finance.payment.approve"
+
+
+def _check_stores(user: dict, body) -> None:
+    """M-018: item hanya boleh dibebankan ke toko dalam lingkup pengguna (sama dengan Payment)."""
+    for it in body.items or []:
+        if it.outlet_id:
+            enforce_outlet_scope(user, it.outlet_id)
 
 
 @router.get("")
@@ -29,6 +36,7 @@ async def create_template(
     body: PaymentRunTemplateCreateIn,
     user: dict = Depends(require_perm(WRITE_PERM)),
 ):
+    _check_stores(user, body)
     tmpl = await payment_run_templates_service.create_template(body.to_payload(), user=user)
     return ok_envelope(tmpl)
 
@@ -45,6 +53,7 @@ async def update_template(
     body: PaymentRunTemplateUpdateIn,
     user: dict = Depends(require_perm(WRITE_PERM)),
 ):
+    _check_stores(user, body)
     tmpl = await payment_run_templates_service.update_template(tmpl_id, body.to_payload(), user=user)
     return ok_envelope(tmpl)
 

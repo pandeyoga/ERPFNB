@@ -432,6 +432,7 @@ def committed_session_id(http_client, admin_token, bank_account_id):
     r3 = http_client.post(
         f"/finance/bank-recon/sessions/{sid}/commit",
         headers={"Authorization": f"Bearer {admin_token}"},
+        json={"reason": "Uji: sisa mutasi belum dicocokkan"},   # M-486
     )
     assert r3.status_code == 200, f"Commit failed: {r3.text}"
     assert r3.json()["data"]["status"] == "committed"
@@ -484,6 +485,7 @@ def test_can_recommit_after_reverse(http_client, admin_token, committed_session_
     r = http_client.post(
         f"/finance/bank-recon/sessions/{committed_session_id}/commit",
         headers={"Authorization": f"Bearer {admin_token}"},
+        json={"reason": "Uji: sisa mutasi belum dicocokkan"},   # M-486
     )
     assert r.status_code == 200, f"Re-commit after reverse failed: {r.text}"
     assert r.json()["data"]["status"] == "committed"

@@ -5,6 +5,7 @@ Briefing naratif dibuat agen hanya bila diminta dari Beranda.
 """
 from __future__ import annotations
 
+from core.clock import today_local
 from core.db import get_db
 from services import outlet_reads
 from core.security import get_user_permissions, outlet_in_scope, scoped_outlet_ids
@@ -90,6 +91,16 @@ async def _inventory_items(user: dict, perms: set[str]) -> list[dict]:
     return items
 
 
+async def _reservation_items(user: dict, perms: set[str]) -> list[dict]:
+    """Reservasi mendatang yang menunggu konfirmasi (M-259) — bagi yang boleh mengonfirmasi, toko dalam lingkupnya."""
+    from services import _reservation as reservations
+    if not any(_has(perms, p) for p in reservations.MANAGE_PERMS):
+        return []
+    n = await reservations.pending_count(scoped_outlet_ids(user))
+    return [{"id": "reservations", "label": f"{n} reservasi menunggu konfirmasi", "count": n,
+             "path": f"/outlet/reservations?status=pending&date_from={today_local().isoformat()}", "tone": "warning"}] if n else []
+
+
 async def summary(user: dict) -> dict:
     perms = set(await get_user_permissions(user))
     items: list[dict] = []
@@ -120,9 +131,9 @@ async def summary(user: dict) -> dict:
         if n:
             items.append({"id": coll, "label": f"{n} {label}", "count": n, "path": "/my-approvals", "tone": "warning"})
 
-    # Pekerjaan toko & persediaan (M-236, T2-84)
+    # Pekerjaan toko, persediaan & reservasi (M-236, T2-84, M-259)
     scoped_user = {**user, "permissions": sorted(perms)}
-    for build in (_rejected_sales_items, _inventory_items):
+    for build in (_rejected_sales_items, _inventory_items, _reservation_items):
         items.extend(await build(scoped_user, perms))
 
     if any(_has(perms, p) for p in FINDING_PERMS):

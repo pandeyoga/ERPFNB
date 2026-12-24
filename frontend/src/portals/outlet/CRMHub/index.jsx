@@ -22,7 +22,7 @@ import EmptyState from "@/components/shared/EmptyState";
 import { toast } from "sonner";
 import { promptDialog } from "@/components/shared/confirmDialog";
 import api from "@/lib/api";
-import { todayJakartaISO } from "@/lib/format";
+import { fmtDate, todayJakartaISO } from "@/lib/format";
 
 // ===================== CONSTANTS =====================
 const STATUS_CONFIG = {
@@ -76,7 +76,7 @@ function QATile({ to, onClick, icon: Icon, label, sublabel, accent = "aurora-1",
 }
 
 // ===================== RESERVATION ROW =====================
-function ReservationRow({ r, onAction, loading }) {
+function ReservationRow({ r, today, onAction, loading }) {
   const sc = STATUS_CONFIG[r.status] || STATUS_CONFIG.pending;
   const now = new Date();
   const rDate = new Date(`${r.reservation_date}T${r.reservation_time || "00:00"}`);
@@ -110,6 +110,9 @@ function ReservationRow({ r, onAction, loading }) {
           )}
         </div>
         <div className="flex items-center gap-3 mt-1 text-xs text-muted-foreground flex-wrap">
+          {r.reservation_date !== today && (
+            <span className="flex items-center gap-1 font-medium text-foreground"><Calendar className="h-3 w-3" /> {fmtDate(r.reservation_date)}</span>
+          )}
           <span className="flex items-center gap-1"><Users className="h-3 w-3" /> {r.pax} tamu</span>
           <span className="flex items-center gap-1"><Phone className="h-3 w-3" /> {r.customer_phone}</span>
           {r.area_preference && <span>Area: {r.area_preference}</span>}
@@ -156,6 +159,8 @@ export default function CRMHub() {
 
   // Reservation state
   const [reservations, setReservations] = useState([]);
+  // yang menunggu konfirmasi: hari ini dan seterusnya (T6-11: dulu hanya hari ini, jadi reservasi besok tidak terlihat)
+  const [waiting, setWaiting] = useState({ items: [], total: 0 });
   const [resLoading, setResLoading] = useState(true);
   const [resTab, setResTab] = useState("all");
   const [actionLoading, setActionLoading] = useState(false);
@@ -169,15 +174,16 @@ export default function CRMHub() {
   const today = todayJakartaISO();
   const todayLabel = new Date().toLocaleDateString("id-ID", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 
-  // Load today's reservations
+  // Load today's reservations + semua yang menunggu konfirmasi
   const loadReservations = useCallback(async () => {
     setResLoading(true);
     try {
-      const res = await api.get("/reservations", {
-        params: { date_from: today, date_to: today, per_page: 50 },
-      });
-      const data = res.data?.data;
-      setReservations(data?.items || []);
+      const [res, wait] = await Promise.all([
+        api.get("/reservations", { params: { date_from: today, date_to: today, per_page: 50 } }),
+        api.get("/reservations", { params: { status: "pending", date_from: today, per_page: 50 } }),
+      ]);
+      setReservations(res.data?.data?.items || []);
+      setWaiting({ items: wait.data?.data?.items || [], total: wait.data?.data?.meta?.total || 0 });
     } catch {
       toast.error("Gagal memuat reservasi");
     } finally {
@@ -233,20 +239,22 @@ export default function CRMHub() {
   };
 
   // Filter reservations
-  const filtered = reservations.filter(r => {
+  const onWaiting = resTab === "pending";
+  const filtered = onWaiting ? waiting.items : reservations.filter(r => {
     if (resTab === "all") return true;
-    if (resTab === "pending") return r.status === "pending";
     if (resTab === "confirmed") return r.status === "confirmed";
     if (resTab === "done") return ["completed", "no_show", "cancelled"].includes(r.status);
     return true;
   });
 
-  // Sort by time
-  const sorted = [...filtered].sort((a, b) => (a.reservation_time || "").localeCompare(b.reservation_time || ""));
+  // Sort by date + time
+  const slot = (r) => `${r.reservation_date || ""} ${r.reservation_time || ""}`;
+  const sorted = [...filtered].sort((a, b) => slot(a).localeCompare(slot(b)));
+  const allLink = `/outlet/reservations${onWaiting ? `?status=pending&date_from=${today}` : ""}`;
 
   // KPI computations
   const totalToday = reservations.length;
-  const pendingCount = reservations.filter(r => r.status === "pending").length;
+  const pendingCount = waiting.total;
   const confirmedCount = reservations.filter(r => r.status === "confirmed").length;
   const totalPax = reservations.filter(r => ["pending","confirmed"].includes(r.status)).reduce((s,r) => s + (r.pax || 0), 0);
 
@@ -275,7 +283,7 @@ export default function CRMHub() {
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3" data-testid="crm-kpi-strip">
         <CompactStatCard label="Reservasi Hari Ini" value={totalToday} sub="Semua status"
           icon={CalendarCheck} color="aurora-4" loading={resLoading} testId="kpi-reservasi-total" />
-        <CompactStatCard label="Menunggu Konfirmasi" value={pendingCount} sub="Perlu tindakan"
+        <CompactStatCard label="Menunggu Konfirmasi" value={pendingCount} sub="Hari ini dan seterusnya"
           icon={Clock} color="aurora-3" tone={pendingCount > 0 ? "warning" : "default"} loading={resLoading} testId="kpi-reservasi-pending" />
         <CompactStatCard label="Dikonfirmasi" value={confirmedCount} sub="Siap datang"
           icon={CheckCircle2} color="aurora-1" loading={resLoading} testId="kpi-reservasi-confirmed" />
@@ -310,9 +318,11 @@ export default function CRMHub() {
             <div className="flex items-center gap-2.5">
               <Calendar className="h-4 w-4 text-muted-foreground" />
               <div>
-                <h3 className="text-sm md:text-base font-semibold">Reservasi Hari Ini</h3>
+                <h3 className="text-sm md:text-base font-semibold">{onWaiting ? "Menunggu Konfirmasi" : "Reservasi Hari Ini"}</h3>
                 {!resLoading && (
-                  <p className="text-xs text-muted-foreground">{totalToday} reservasi · {totalPax} estimasi tamu</p>
+                  <p className="text-xs text-muted-foreground">
+                    {onWaiting ? `${pendingCount} reservasi, hari ini dan seterusnya` : `${totalToday} reservasi · ${totalPax} estimasi tamu`}
+                  </p>
                 )}
               </div>
             </div>
@@ -328,7 +338,7 @@ export default function CRMHub() {
                 </TabsList>
               </Tabs>
               {/* tautan "Semua →" sama dengan kartu lain di halaman ini (bukan ikon panah tanpa label) */}
-              <Link to="/outlet/reservations" className="text-xs text-muted-foreground hover:text-foreground flex items-center gap-1" data-testid="crm-res-all-link">
+              <Link to={allLink} className="text-xs text-muted-foreground hover:text-foreground flex items-center gap-1" data-testid="crm-res-all-link">
                 Lihat semua <ArrowRight className="h-3 w-3" />
               </Link>
             </div>
@@ -368,6 +378,7 @@ export default function CRMHub() {
                   <ReservationRow
                     key={r.id}
                     r={r}
+                    today={today}
                     onAction={(id, status) => {
                       if (status === "cancelled") {
                         promptDialog({
@@ -396,7 +407,7 @@ export default function CRMHub() {
           {sorted.length > 0 && (
             <div className="px-4 py-3 border-t border-border/50 flex items-center justify-between">
               <p className="text-xs text-muted-foreground">{sorted.length} reservasi ditampilkan</p>
-              <Link to="/outlet/reservations" className="text-xs font-medium text-foreground/70 hover:text-foreground flex items-center gap-1">
+              <Link to={allLink} className="text-xs font-medium text-foreground/70 hover:text-foreground flex items-center gap-1">
                 Lihat semua <ArrowRight className="h-3.5 w-3.5" />
               </Link>
             </div>

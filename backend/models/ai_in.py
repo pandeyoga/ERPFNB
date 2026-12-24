@@ -254,6 +254,13 @@ class ReconApplyIn(BodyIn):
     entry_date: OptDate = None
 
 
+class ReconChooseIn(BodyIn):
+    """Pilih satu kemungkinan settlement untuk satu mutasi (M-489) — belum membukukan jurnal."""
+    analysis_id: IdStr
+    row_id: IdStr
+    option_id: IdStr
+
+
 class ReconRuleIn(BodyIn):
     pattern: S500 = ""
     kind: S50 = ""

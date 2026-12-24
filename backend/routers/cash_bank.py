@@ -76,6 +76,8 @@ async def create_voucher(request: Request, body: CashVoucherIn, user: dict = Dep
     pengecualian SoD `finance.sod.override` — pembuat ≠ penyetuju, P2-5 / L-42).
 
     Header `Idempotency-Key` (atau body `idempotency_key`) → POST ulang dengan kunci sama = voucher yang sama."""
+    if body.outlet_id:      # M-018: biaya hanya boleh dibebankan ke toko dalam lingkup pembuat
+        enforce_outlet_scope(user, body.outlet_id)
     return ok_envelope(await cb.create_voucher(idempotency.with_request_key(body.to_payload(), request), user=user))
 
 

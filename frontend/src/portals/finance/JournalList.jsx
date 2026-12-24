@@ -5,6 +5,7 @@ import { Plus, BookOpenCheck, Search, Eye, Download, ChevronLeft, ChevronRight, 
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/lib/auth";
 import ReceiptJournalDialog from "./ReceiptJournalDialog";
+import JournalLines, { journalLinesText } from "./JournalLines";
 import { usePaginatedList } from "@/hooks/useListQuery";
 import api, { unwrap } from "@/lib/api";
 import useExcelExport from "@/hooks/useExcelExport";
@@ -243,7 +244,8 @@ export default function JournalList() {
   );
 }
 
-/** Pengajuan JE manual menunggu posting (SoD P3 / L-42): pembuat ≠ pemosting. Disembunyikan bila tidak ada pengajuan. */
+/** Pengajuan jurnal menunggu posting (SoD P3 / L-42): pembuat ≠ pemosting; juga dari rekonsiliasi bank (SEC-2) & impor
+ *  saldo awal (SEC-3). Disembunyikan bila tidak ada pengajuan. */
 function JournalRequestsCard({ onPosted }) {
   const { user, can } = useAuth();
   const [rows, setRows] = useState([]);
@@ -254,12 +256,20 @@ function JournalRequestsCard({ onPosted }) {
 
   const errText = (e) => e?.response?.data?.errors?.[0]?.message || "Gagal memproses pengajuan";
   const post = async (r) => {
-    const ok = await confirmDialog({ title: "Posting jurnal ini?", description: `${r.description || "Jurnal manual"} — ${fmtRp(r.total)}`,
-      confirmText: "Posting", testId: "je-req-post-confirm" });
+    const ok = await confirmDialog({
+      title: "Posting jurnal ini?", destructive: false, confirmText: "Posting", testId: "je-req-post-confirm",
+      description: [
+        `${r.description || "Jurnal manual"} — ${fmtRp(r.total)}`,
+        `Tanggal ${fmtDate(r.entry_date)} · diajukan ${r.created_by_name || "—"}`,
+        "", journalLinesText(r.lines),
+        ...(r.auto_reverse ? ["", "Dibalik otomatis tanggal 1 bulan berikutnya."] : []),
+      ].join("\n"),
+    });
     if (!ok) return;
     try {
       const out = unwrap(await api.post(`/finance/journals/requests/${r.id}/post`, {}));
       toast.success(`Jurnal ${out?.journal?.doc_no || ""} diposting`);
+      if (out?.peringatan) toast.warning(out.peringatan, { duration: 10000 });
       load(); onPosted?.();
     } catch (e) { toast.error(errText(e)); }
   };
@@ -279,7 +289,10 @@ function JournalRequestsCard({ onPosted }) {
   if (!rows.length) return null;
   return (
     <div className="glass-card p-4 space-y-3" data-testid="je-requests-card">
-      <CardTitle className="text-base">Pengajuan jurnal menunggu posting</CardTitle>
+      <div className="space-y-1">
+        <CardTitle className="text-base">Pengajuan jurnal menunggu posting</CardTitle>
+        <p className="text-sm text-muted-foreground">Klik baris untuk memeriksa akun debit/kredit sebelum memposting.</p>
+      </div>
       <DataTable
         columns={[
           { key: "entry_date", label: "Tanggal", render: r => fmtDate(r.entry_date) },
@@ -291,6 +304,7 @@ function JournalRequestsCard({ onPosted }) {
         ]}
         rows={rows}
         rowTestIdPrefix="je-req"
+        renderExpanded={(r) => <JournalLines lines={r.lines} testId={`je-req-lines-${r.id}`} />}
         rowAction={(r) => (
           <RowActions
             primary={canPost && canDecideOwn(user, r) ? (
@@ -321,44 +335,5 @@ function JournalLinesDrilldown({ je }) {
   }, [je.id]);
 
   if (loadingD) return <div className="text-xs text-muted-foreground py-2">Memuat baris jurnal…</div>;
-  if (!lines?.length) return <p className="text-sm text-muted-foreground">Tidak ada baris jurnal.</p>;
-  const totalDr = lines.reduce((s, l) => s + (parseFloat(l.dr) || 0), 0);
-  const totalCr = lines.reduce((s, l) => s + (parseFloat(l.cr) || 0), 0);
-  return (
-    <div className="space-y-2" data-testid={`je-lines-${je.id}`}>
-      <div className="text-[11px] uppercase tracking-wide text-muted-foreground font-semibold">Baris Jurnal ({lines.length})</div>
-      <div className="overflow-x-auto">
-        <table className="w-full text-xs">
-          <thead>
-            <tr className="text-left text-muted-foreground">
-              <th className="py-1 pr-3 font-medium">Akun</th>
-              <th className="py-1 pr-3 font-medium">Memo</th>
-              <th className="py-1 pr-3 font-medium text-right">Debit</th>
-              <th className="py-1 pr-3 font-medium text-right">Kredit</th>
-            </tr>
-          </thead>
-          <tbody>
-            {lines.map((l, i) => (
-              <tr key={i} className="border-t border-border/30">
-                <td className="py-1.5 pr-3">
-                  <span className="text-xs text-muted-foreground tabular-nums">{l.coa_code}</span>{" "}
-                  <span className="font-medium">{l.coa_name || l.coa_id}</span>
-                </td>
-                <td className="py-1.5 pr-3 text-muted-foreground">{l.memo || "—"}</td>
-                <td className="py-1.5 pr-3 text-right tabular-nums">{l.dr ? fmtRp(l.dr) : "—"}</td>
-                <td className="py-1.5 pr-3 text-right tabular-nums">{l.cr ? fmtRp(l.cr) : "—"}</td>
-              </tr>
-            ))}
-          </tbody>
-          <tfoot>
-            <tr className="border-t-2 border-border/60 font-semibold">
-              <td className="py-1.5 pr-3" colSpan={2}>Total</td>
-              <td className="py-1.5 pr-3 text-right tabular-nums">{fmtRp(totalDr)}</td>
-              <td className="py-1.5 pr-3 text-right tabular-nums">{fmtRp(totalCr)}</td>
-            </tr>
-          </tfoot>
-        </table>
-      </div>
-    </div>
-  );
+  return <JournalLines lines={lines} testId={`je-lines-${je.id}`} />;
 }

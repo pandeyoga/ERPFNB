@@ -12,7 +12,7 @@
  *    primary?(mobile title), hideOnMobile?, className?, headerClassName?, nowrap?
  *  }
  *  Uang, tanggal, periode & nomor dokumen tidak pernah dilipat (`nowrap` otomatis dari `numeric`/nama key;
- *  set `nowrap: false` untuk menonaktifkan).
+ *  set `nowrap: false` untuk menonaktifkan; pada kolom `primary`, judul kartu HP juga tidak dipotong — untuk sel isian).
  */
 import { memo, useMemo, useState, useCallback } from "react";
 import { AnimatePresence, motion } from "framer-motion";
@@ -141,7 +141,7 @@ const Card = memo(function Card({
         className={cn(clickable && "cursor-pointer")}
       >
         <div className="flex items-center justify-between gap-2 mb-1.5">
-          <div className="font-semibold text-base min-w-0 truncate">
+          <div className={cn("font-semibold text-base min-w-0", primary?.nowrap === false ? "flex-1" : "truncate")}>
             {primary?.render ? primary.render(row) : row[primary?.key]}
           </div>
           {expandable && (

@@ -26,6 +26,43 @@ import { fmtRp } from "@/lib/format";
 import { toast } from "sonner";
 import api, { unwrap, unwrapError } from "@/lib/api";
 
+// Slip hanya untuk payroll yang sudah disetujui (sama dengan yang dilihat karyawan di Pengajuan Saya)
+const SLIP_STATUSES = ["approved", "posting", "posted", "paid"];
+
+/** Rincian gaji satu karyawan: baris yang sama dengan slip PDF (server), berjumlah tepat dengan take home (M-368). */
+function SlipBreakdown({ pid, emp }) {
+  const [slip, setSlip] = useState(null);
+  const [error, setError] = useState(null);
+  useEffect(() => {
+    let off = false;
+    api.get(`/hr/payroll/${pid}/payslip/${emp.employee_id}`)
+      .then((r) => { if (!off) setSlip(unwrap(r).slip); })
+      .catch((e) => { if (!off) setError(unwrapError(e)); });
+    return () => { off = true; };
+  }, [pid, emp.employee_id]);
+  if (error) return <p className="text-xs text-muted-foreground">Rincian tidak bisa dimuat: {error}</p>;
+  if (!slip) return <LoadingState rows={2} />;
+  const group = (title, rows, totalLabel, total) => (
+    <dl className="space-y-1" aria-label={title}>
+      <div className="font-semibold"><dt>{title}</dt></div>
+      {rows.map((r) => (
+        <div key={r.label} className="flex justify-between gap-3 text-muted-foreground">
+          <dt>{r.label}</dt><dd className="tabular-nums whitespace-nowrap">{fmtRp(r.amount)}</dd>
+        </div>
+      ))}
+      <div className="flex justify-between gap-3 border-t border-border/60 pt-1 font-medium">
+        <dt>{totalLabel}</dt><dd className="tabular-nums whitespace-nowrap">{fmtRp(total)}</dd>
+      </div>
+    </dl>
+  );
+  return (
+    <div className="grid gap-4 sm:grid-cols-2 text-xs" data-testid={`payroll-emp-breakdown-${emp._idx}`}>
+      {group("Pendapatan", slip.earnings, "Total Pendapatan", slip.total_earnings)}
+      {group("Potongan", slip.deductions, "Total Potongan", slip.total_deductions)}
+    </div>
+  );
+}
+
 function PayrollDetailDialog({ pid, open, onOpenChange, outlets, canApprove, onPosted, onChanged }) {
   const [data, setData] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -68,14 +105,15 @@ function PayrollDetailDialog({ pid, open, onOpenChange, outlets, canApprove, onP
   const downloadPayslip = async (empData) => {
     if (!data) return;
     try {
+      const d = unwrap(await api.get(`/hr/payroll/${pid}/payslip/${empData.employee_id}`));
       const { generatePayslipPDF } = await import("./pdfHelper"); // jspdf dimuat saat slip diunduh
-      generatePayslipPDF(data, empData, undefined, outlets);
+      generatePayslipPDF(d, d.employee, d.company_name, outlets);
     } catch (e) { toast.error(unwrapError(e)); }
   };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-4xl flex flex-col gap-0 p-0 overflow-hidden" data-testid="hr-payroll-detail">
+      <DialogContent className="max-w-5xl flex flex-col gap-0 p-0 overflow-hidden" data-testid="hr-payroll-detail">
         <DialogHeader className="px-5 pt-5 pb-3">
           <DialogTitle>Detail Payroll</DialogTitle>
           {data && (
@@ -130,6 +168,10 @@ function PayrollDetailDialog({ pid, open, onOpenChange, outlets, canApprove, onP
             )}
 
             {/* Per-employee table */}
+            <p className="text-xs text-muted-foreground" data-testid="hr-payroll-detail-hint">
+              Klik baris untuk melihat rincian pendapatan dan potongannya.
+              {!SLIP_STATUSES.includes(data.status) && data.status !== "cancelled" && " Slip gaji bisa diunduh setelah payroll disetujui."}
+            </p>
             <div className="glass-card overflow-hidden">
               <DataTable
                 rows={(data.employees || []).map((e, idx) => ({
@@ -152,14 +194,14 @@ function PayrollDetailDialog({ pid, open, onOpenChange, outlets, canApprove, onP
                   ) },
                   { key: "basic", label: "Pokok", numeric: true, render: (e) => <span className="whitespace-nowrap">{fmtRp(e.basic)}</span> },
                   { key: "allowances_total", label: "Tunj.", numeric: true, render: (e) => <span className="text-muted-foreground">{fmtRp(e.allowances_total)}</span> },
+                  { key: "overtime_pay", label: "Lembur", numeric: true, render: (e) => <span className="text-muted-foreground">{fmtRp(e.overtime_pay || 0)}</span> },
                   { key: "sc_inc", label: "SC+Inc", numeric: true, render: (e) => <span className="text-muted-foreground">{fmtRp((e.service_share || 0) + (e.incentive_share || 0))}</span> },
                   { key: "gross", label: "Gross", numeric: true, render: (e) => <span className="font-medium">{fmtRp(e.gross)}</span> },
-                  { key: "bpjs_employee", label: "BPJS", numeric: true, render: (e) => <span className="text-amber-800 dark:text-amber-400">{fmtRp(e.bpjs_employee)}</span> },
-                  { key: "pph21", label: "PPh21", numeric: true, render: (e) => <span className="text-red-700 dark:text-red-400">{fmtRp(e.pph21)}</span> },
-                  { key: "advance_repayment", label: "Kasbon", numeric: true, render: (e) => <span className="text-muted-foreground">{fmtRp(e.advance_repayment)}</span> },
+                  { key: "cut", label: "Potongan", numeric: true, render: (e) => <span className="text-muted-foreground">{fmtRp((e.deductions || 0) + (e.advance_repayment || 0))}</span> },
                   { key: "take_home", label: "Take Home", numeric: true, render: (e) => <span className="font-bold">{fmtRp(e.take_home)}</span> },
                 ]}
-                rowAction={(e) => (
+                renderExpanded={(e) => <SlipBreakdown pid={pid} emp={e} />}
+                rowAction={!SLIP_STATUSES.includes(data.status) ? undefined : (e) => (
                   <TooltipProvider>
                     <Tooltip>
                       <TooltipTrigger asChild>

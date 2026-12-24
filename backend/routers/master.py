@@ -16,8 +16,9 @@ from core.exceptions import ForbiddenError, ConflictError, NotFoundError, ok_env
 from core.security import (current_user, enforce_outlet_scope, ensure_doc_scope, load_scoped, require_any_perm,
                            scoped_query)
 from models.master_in import MasterRecordIn
+from services._inventory.units import clean_conversion_units
 from services._journal._common import check_payment_method_master
-from services import master_refs, master_service
+from services import hr_service, master_refs, master_service
 
 router = APIRouter(prefix="/api/master", tags=["master"])
 
@@ -72,6 +73,8 @@ def _mask(entity: str, doc: dict, user: dict) -> dict:
         # P1-11 / KP-05: daftar karyawan terbuka untuk semua pengguna login → kontak/identitas disamarkan
         from core.pii import for_user
         doc = for_user(doc, user)
+    if entity == "vendors":
+        doc["bank_account_no"] = master_refs.vendor_bank_no(doc)      # M-389: rekening hasil impor lama ikut tampil
     return doc
 
 
@@ -122,6 +125,16 @@ async def _with_salary(entity: str, docs: list[dict], user: dict) -> list[dict]:
     return docs
 
 
+async def _with_account(entity: str, docs: list[dict], user: dict) -> list[dict]:
+    """M-339: akun login tiap karyawan (None = belum tertaut) untuk pembaca data karyawan."""
+    if entity != "employees" or not docs or not _can(user, ("admin.master_data.manage", "hr.write", "hr.employee.read")):
+        return docs
+    accounts = await hr_service.account_summary_map([d["id"] for d in docs])
+    for d in docs:
+        d["account_summary"] = accounts.get(d["id"])
+    return docs
+
+
 # CTL-10 (toko karyawan wajib ada) & L-46 / A3-11 (email unik ternormalisasi, satu akun ↔ satu karyawan): DB → service
 _check_employee_outlet = master_service.check_employee_outlet
 _check_employee_identity = master_service.check_employee_identity
@@ -132,7 +145,7 @@ _check_employee_identity = master_service.check_employee_identity
 # tersimpan (form master mengirim ulang seluruh dokumen; gema field lama diabaikan, tidak ditulis). Field sistem
 # (id, jejak audit) selalu dibuang. Menambah field master baru → tambahkan di sini.
 _SYSTEM_FIELDS = frozenset({"_id", "id", "created_at", "created_by", "updated_at", "updated_by", "deleted_at",
-                            "salary_summary"})
+                            "salary_summary", "account_summary"})
 _COMMON = ("code", "name", "active", "notes", "description")
 _FIELDS: dict[str, frozenset] = {k: frozenset(_COMMON + v) for k, v in {
     "groups": ("legal_name", "npwp", "address", "fiscal_year_start", "currency_default", "logo_url", "settings",
@@ -183,8 +196,12 @@ def _whitelisted(cfg: dict, payload: dict, before: Optional[dict] = None) -> dic
     return out
 
 
-def _check_item_flags(patch: dict) -> None:
-    """ADR-0013 / L-48: flag pelacakan batch/kedaluwarsa harus boolean (teks "false" dulu terbaca benar)."""
+def _check_item_flags(patch: dict, before: Optional[dict] = None) -> None:
+    """ADR-0013 / L-48: flag pelacakan batch/kedaluwarsa harus boolean (teks "false" dulu terbaca benar).
+    M-162: konversi satuan yang berubah dirapikan & diperiksa."""
+    units = patch.get("conversion_units")
+    if "conversion_units" in patch and units != (before or {}).get("conversion_units"):
+        patch["conversion_units"] = clean_conversion_units(units, {**(before or {}), **patch}.get("unit_default"))
     for k in ("track_batch", "track_expiry"):
         if k in patch and not isinstance(patch[k], bool):
             raise ValidationError(f"{k} harus true/false", field=k)
@@ -202,7 +219,7 @@ async def _check_gl_refs(cfg: dict, patch: dict, before: Optional[dict] = None) 
 async def _guard_item_change(item_id: str, before: dict, patch: dict) -> None:
     """L-34 / A2-15: satuan dasar item yang sudah bermutasi tidak boleh diganti — qty tersimpan dalam satuan dasar
     (L-16), mengganti `unit_default` membuat saldo lama terbaca dalam satuan lain."""
-    _check_item_flags(patch)
+    _check_item_flags(patch, before)
     from services._inventory.units import same_unit
     from services._inventory.valuation import has_stock_activity
     new = patch.get("unit_default")
@@ -253,7 +270,7 @@ async def list_entity(
     sort_field = _NAME_FIELDS.get(cfg["col"], "name")
     items, total = await master_service.list_records(cfg["col"], query, sort_field=sort_field, skip=skip,
                                                      limit=per_page)
-    docs = await _with_salary(entity, [_mask(entity, d, user) for d in items], user)
+    docs = await _with_account(entity, await _with_salary(entity, [_mask(entity, d, user) for d in items], user), user)
     return ok_envelope(docs, {"page": page, "per_page": per_page, "total": total})
 
 
@@ -268,7 +285,8 @@ async def get_entity(entity: str, id_: str,
         raise NotFoundError(entity)
     if entity in _OUTLET_SCOPED:
         ensure_doc_scope(user, d, label=entity)  # P1-16: di luar lingkup toko = 404
-    return ok_envelope((await _with_salary(entity, [_mask(entity, serialize(d), user)], user))[0])
+    docs = await _with_salary(entity, [_mask(entity, serialize(d), user)], user)
+    return ok_envelope((await _with_account(entity, docs, user))[0])
 
 
 @router.post("/{entity}")
@@ -283,6 +301,8 @@ async def create_entity(entity: str, payload: MasterRecordIn,
         enforce_outlet_scope(user, payload.get("outlet_id"))  # P1-16: HR berlingkup toko hanya untuk tokonya
         await _check_employee_identity(payload)
         payload.setdefault("status", "active")
+    if entity == "outlets":
+        master_service.check_outlet_brand(payload)   # M-387
     payload = _whitelisted(cfg, payload)
     if cfg["col"] == "payment_methods":   # L-41: tipe dari kamus; voucher/other wajib akun GL (bukan Kas diam-diam)
         payload["type"] = await check_payment_method_master(payload)
@@ -312,7 +332,12 @@ async def update_entity(entity: str, id_: str, payload: MasterRecordIn,
         raise NotFoundError(entity)
     if entity in _OUTLET_SCOPED:
         ensure_doc_scope(user, before, label=entity)  # P1-16: karyawan toko lain = 404
+    reason = None
+    if entity == "outlets":
+        master_service.check_outlet_brand(payload, before)   # M-387
     if entity == "employees":
+        reason = await master_refs.guard_employee_exit(before, payload,   # M-341: kasbon belum lunas
+                                                       confirmed=payload.pop("confirm_open_advance", False) is True)
         _clean_employee_payload(payload)
         if "outlet_id" in payload:
             await _check_employee_outlet(payload.get("outlet_id"), required=True)
@@ -349,7 +374,7 @@ async def update_entity(entity: str, id_: str, payload: MasterRecordIn,
         from services._inventory.batches import sync_item
         await sync_item(id_)  # ADR-0013: stok yang sudah ada → batch tanpa nomor (Σ batch = stok buku)
     await audit_log(user_id=user["id"], entity_type=cfg["col"], entity_id=id_,
-                    action="update", before=serialize(before), after=serialize(after))
+                    action="update", before=serialize(before), after=serialize(after), reason=reason)
     return ok_envelope(serialize(after))
 
 

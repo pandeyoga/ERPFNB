@@ -244,7 +244,8 @@ def test_l55_loyalty_reward_voucher_expires_by_job(standalone):
         cust = await customer_service.create_customer_from_phone(db, "081234567890")
         await loyalty_service.create_transaction(db, cust.id, "earn", 1_000, description="uji")
         rw = await reward_service.create_reward(db, RewardCreate(name="Diskon 20rb", description="Voucher diskon",
-                                                                 points_required=100, category="voucher"))
+                                                                 points_required=100, category="voucher",
+                                                                 discount_type="fixed", discount_value=20_000))
         a = await reward_service.redeem_reward(db, cust.id, rw.id)
         b = await reward_service.redeem_reward(db, cust.id, rw.id)
         code_b = (await db.redemptions.find_one({"id": b.id}))["voucher_code"]

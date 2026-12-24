@@ -23,7 +23,7 @@ from core.exceptions import ConflictError, ValidationError
 LABEL: dict[str, str] = {
     "vendors": "Vendor", "items": "Item", "outlets": "Toko", "chart_of_accounts": "Akun COA",
     "payment_methods": "Metode bayar", "bank_accounts": "Rekening bank", "brands": "Brand", "categories": "Kategori",
-    "tax_codes": "Kode pajak", "regions": "Wilayah", "groups": "Group",
+    "tax_codes": "Kode pajak", "regions": "Wilayah", "groups": "Group", "employees": "Karyawan",
 }
 
 # koleksi master → {field: (koleksi rujukan, harus akun postable?)}
@@ -43,7 +43,26 @@ MASTER_REFS: dict[str, dict[str, tuple[str, bool]]] = {
 }
 
 _PROJ = {"_id": 0, "id": 1, "code": 1, "name": 1, "full_name": 1, "active": 1, "deleted_at": 1, "is_postable": 1,
-         "type": 1, "status": 1, "brand_id": 1}
+         "type": 1, "status": 1, "brand_id": 1, "gl_account_id": 1}
+
+
+def bank_gl_account(ba: dict, *, field: str = "bank_account_id") -> str:
+    """Akun buku besar rekening. Kosong → ditolak dengan cara memperbaikinya (UAT M-390) — dulu Payment, payment run,
+    analisis rekonsiliasi & metode bayar diam-diam memakai bank utama sehingga saldo dua bank sama-sama keliru."""
+    if not ba.get("gl_account_id"):
+        name = ba.get("name") or ba.get("code") or ba.get("account_number") or ba.get("id")
+        raise ValidationError(f"Rekening {name} belum ditautkan ke akun buku besar (Akun GL), jadi transaksinya tidak "
+                              "bisa dicatat — isi Akun GL di Kas & Bank › Rekening atau Master Data › Bank accounts, "
+                              "lalu ulangi", field=field, code="ACCOUNT_GL_MISSING")
+    return ba["gl_account_id"]
+
+
+def vendor_bank_no(v: dict) -> Optional[str]:
+    """No. rekening vendor (UAT M-389). `bank_account_no` = nama baku (Master Data & impor); dua nama lain = hasil impor
+    lama yang tidak pernah terbaca di layar."""
+    if "bank_account_no" in v:
+        return v["bank_account_no"] or None
+    return v.get("bank_account_number") or v.get("bank_account") or None
 
 
 async def require_refs(coll: str, ids: Iterable, *, field: str, postable: bool = False) -> dict[str, dict]:
@@ -160,12 +179,45 @@ async def references_to(coll: str, doc_id: str) -> list[str]:
     elif coll == "tax_codes":
         add(await _count("vendors", {"tax_code_id": doc_id}), "vendor")
         add(await _count("chart_of_accounts", {"tax_code_id": doc_id}), "akun COA")
+    elif coll == "employees":   # M-341: kasbon, payroll & pengajuan karyawan tidak boleh kehilangan pemiliknya
+        from services import self_service
+        from services._hr.advances import describe_open_advances
+        from services._hr_payroll import reads as payroll
+        kasbon = await describe_open_advances(doc_id)
+        if kasbon:
+            out.append(kasbon)
+        add(await payroll.count_cycles(employee=doc_id, status_not="cancelled"), "payroll")
+        add(await self_service.count_open_reimbursements(doc_id), "reimburse belum dibayar")
     return out
+
+
+async def guard_employee_exit(before: dict, patch: dict, *, confirmed: bool) -> Optional[str]:
+    """M-341: karyawan berkasbon tidak bisa diam-diam dinonaktifkan / ditandai keluar — payroll berikutnya tidak lagi
+    memuatnya, jadi cicilannya tidak pernah terpotong. Tanpa konfirmasi → 409 berisi sisa kasbon; dengan konfirmasi →
+    kalimat alasan untuk jejak audit."""
+    leaving = (patch.get("status") == "terminated" and before.get("status") != "terminated") \
+        or (patch.get("active") is False and before.get("active") is not False)
+    if not leaving:
+        return None
+    from services._hr.advances import describe_open_advances
+    kasbon = await describe_open_advances(before["id"])
+    if not kasbon:
+        return None
+    if not confirmed:
+        raise ConflictError(
+            f"{before.get('full_name') or 'Karyawan'} masih punya {kasbon}. Karyawan yang keluar tidak ikut payroll lagi, "
+            "jadi sisanya tidak akan terpotong — potong di payroll terakhir atau catat pelunasannya di SDM › Kasbon dulu.",
+            code="EMPLOYEE_HAS_ADVANCE", field="status")
+    return f"Dinonaktifkan dengan sadar walau masih punya {kasbon}"
 
 
 async def ensure_deletable(coll: str, doc_id: str) -> None:
     """RESTRICT: tolak hapus master yang masih dirujuk dokumen/master aktif (409 MASTER_IN_USE)."""
     reasons = await references_to(coll, doc_id)
+    if reasons and coll == "employees":
+        raise ConflictError(f"Karyawan tidak bisa dihapus karena masih punya {'; '.join(reasons)}. Riwayatnya harus tetap "
+                            "ada — selesaikan kasbonnya, lalu ubah status menjadi Terminated (keluar).",
+                            code="MASTER_IN_USE")
     if reasons:
         raise ConflictError(f"{LABEL.get(coll, coll)} masih dipakai: {'; '.join(reasons)} — pindahkan/selesaikan dulu "
                             "atau nonaktifkan (active=false)", code="MASTER_IN_USE")

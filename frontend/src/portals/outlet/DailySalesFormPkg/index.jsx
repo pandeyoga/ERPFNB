@@ -32,7 +32,7 @@ import { cn } from "@/lib/utils";
 import { useOutletScopeCtx } from "../OutletScopeContext";
 import { Stepper, AutosaveBadge, ChannelStep, RevenueStep, TaxStep, PaymentStep, ReviewStep, mergeChannels, mergeBuckets } from "../DailySalesFormSteps";
 
-import { DEFAULT_CHANNELS, DEFAULT_BUCKETS, STEPS } from "./constants";
+import { DEFAULT_CHANNELS, DEFAULT_BUCKETS, STEPS, VOUCHER_STATUS_LABEL } from "./constants";
 
 const REVIEW_IDX = STEPS.length - 1;
 const sen = (v) => Math.round(Number(v || 0) * 100);
@@ -261,9 +261,10 @@ export default function DailySalesForm() {
         setForm(f => ({
           ...f,
           voucher_code: code.trim().toUpperCase(),
-          voucher_discount_amount: result.discount_type === "percentage"
+          // perkiraan di layar; angka final dihitung server saat disimpan (persen dibatasi `max_discount_amount`)
+          voucher_discount_amount: Math.min(result.discount_type === "percentage"
             ? Math.round(Number(revenueTotal || 0) * Number(result.discount_value || 0) / 100)
-            : Number(result.discount_value || 0),
+            : Number(result.discount_value || 0), Number(result.max_discount_amount) || Infinity),
           voucher_meta: {
             reward_name: result.reward_name,
             discount_type: result.discount_type,
@@ -586,16 +587,16 @@ export default function DailySalesForm() {
               </div>
               {voucherStatus && !voucherStatus.valid && (
                 <div className={cn(
-                  "inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full ring-1 ring-inset",
+                  "inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-lg ring-1 ring-inset",
                   voucherStatus.status === "checking" && "bg-blue-500/15 text-blue-800 dark:text-blue-400 ring-blue-500/30",
                   voucherStatus.status === "invalid" && "bg-red-500/15 text-red-800 dark:text-red-400 ring-red-500/30",
-                  voucherStatus.status === "expired" && "bg-amber-500/15 text-amber-800 dark:text-amber-400 ring-amber-500/30",
+                  ["expired", "customer_mismatch", "not_allowed"].includes(voucherStatus.status) && "bg-amber-500/15 text-amber-800 dark:text-amber-400 ring-amber-500/30",
                   voucherStatus.status === "used" && "bg-zinc-500/15 text-foreground dark:text-zinc-300 ring-zinc-500/30",
                 )}
                 data-testid="daily-sales-voucher-status-pill">
                   {voucherStatus.status === "checking" && <Loader2 className="h-3 w-3 animate-spin" />}
-                  {voucherStatus.status !== "checking" && <AlertTriangle className="h-3 w-3" />}
-                  <span className="font-medium capitalize">{voucherStatus.status}</span>
+                  {voucherStatus.status !== "checking" && <AlertTriangle className="h-3 w-3 shrink-0" />}
+                  <span className="font-medium">{VOUCHER_STATUS_LABEL[voucherStatus.status] || "Tidak valid"}</span>
                   <span data-testid="daily-sales-voucher-error-text">— {voucherStatus.message}</span>
                 </div>
               )}

@@ -11,6 +11,7 @@ import {
   AccordionTrigger,
 } from "@/components/ui/accordion";
 import api from "@/lib/api";
+import { waLink } from "@/lib/publicContact";
 import axios from "axios";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || "";
@@ -505,8 +506,8 @@ export default function BrandDetail() {
                             <Phone className="h-3 w-3" />{outlet.phone}
                           </a>
                         )}
-                        {outlet.whatsapp && (
-                          <a href={`https://wa.me/${outlet.whatsapp}`} target="_blank" rel="noopener noreferrer"
+                        {waLink(outlet) && (
+                          <a href={waLink(outlet)} target="_blank" rel="noopener noreferrer"
                              className="flex items-center gap-1.5 text-green-600 text-xs hover:underline">
                             WhatsApp
                           </a>

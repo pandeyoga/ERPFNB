@@ -4,8 +4,8 @@
  *   sortable columns, sticky header, responsive cards, built-in loading/empty.
  *
  * Lists items where qty < par_level across the user's outlets.
- * - Bulk select → "Buat PR (X items)" button passes prefill payload to /procurement/pr/new
- *   via base64-encoded URL param. PRForm picks it up and seeds line items.
+ * - Bulk select → "Buat PR": satu toko → form PR terisi (`?prefill=`); beberapa toko → ringkasan lalu satu draft PR
+ *   per toko (LowStockPRDialog, M-134).
  * - Filter by outlet, severity, search.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -28,6 +28,9 @@ import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import useOutletScope from "@/hooks/useOutletScope";
 import ListToolbar from "@/components/shared/ListToolbar";
+import { FormActionBar } from "@/components/shared/UnsavedChanges";
+import { encodePrefill } from "@/lib/prefill";
+import LowStockPRDialog, { groupByOutlet } from "./LowStockPRDialog";
 
 function severityClasses(sev) {
   if (sev === "critical") return "bg-rose-500/15 text-rose-800 dark:text-rose-300 border-rose-500/30";
@@ -35,8 +38,8 @@ function severityClasses(sev) {
   return "bg-muted text-muted-foreground border-border/50";
 }
 
-function encodePrefill(items) {
-  const payload = {
+function prefillFor(items) {
+  return encodePrefill({
     source: "low_stock",
     lines: items.map(it => ({
       item_id: it.item_id,
@@ -49,8 +52,7 @@ function encodePrefill(items) {
     outlet_id: items[0]?.outlet_id,
     vendor_id: items[0]?.last_vendor_id || null,
     note: `Otomatis dari Low Stock — ${items.length} item perlu replenish.`,
-  };
-  return btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
+  });
 }
 
 const rowKeyFor = (it) => `${it.item_id}::${it.outlet_id}`;
@@ -65,6 +67,7 @@ export default function LowStockAlert() {
   const [search, setSearch] = useState("");
   const [severity, setSeverity] = useState("all");
   const [selected, setSelected] = useState(new Set());
+  const [prGroups, setPrGroups] = useState(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -116,29 +119,24 @@ export default function LowStockAlert() {
     });
   }, [filtered]);
 
+  // Dari semua data, bukan hasil filter: barang yang sudah dipilih tidak hilang diam-diam saat kata kunci diganti
   const selectedItems = useMemo(
-    () => filtered.filter(it => selected.has(rowKeyFor(it))),
-    [filtered, selected]
+    () => (data.items || []).filter(it => selected.has(rowKeyFor(it))),
+    [data.items, selected]
   );
+  const selectedOutlets = useMemo(() => new Set(selectedItems.map(it => it.outlet_id)).size, [selectedItems]);
 
   function createPRFromSelected() {
     if (selectedItems.length === 0) {
       toast.error("Pilih minimal 1 item.");
       return;
     }
-    const outlets = new Set(selectedItems.map(it => it.outlet_id));
-    if (outlets.size > 1) {
-      toast.warning(
-        `Anda memilih ${outlets.size} outlet — PR akan dibuat untuk outlet pertama saja. Buat PR terpisah untuk outlet lain.`,
-        { duration: 5000 }
-      );
-    }
     if (!can("procurement.pr.create")) {
       toast.error("Anda tidak punya izin membuat PR.");
       return;
     }
-    const encoded = encodePrefill(selectedItems);
-    navigate(`/procurement/pr/new?prefill=${encodeURIComponent(encoded)}`);
+    if (selectedOutlets > 1) { setPrGroups(groupByOutlet(selectedItems)); return; }
+    navigate(`/procurement/pr/new?prefill=${prefillFor(selectedItems)}`);
   }
 
   const counts = useMemo(() => {
@@ -309,6 +307,19 @@ export default function LowStockAlert() {
           ]}
         />
       </div>
+
+      {selectedItems.length > 0 && (
+        <FormActionBar testId="low-selection-bar"
+          hint={<span className="text-sm">{selectedItems.length} item dari {selectedOutlets} toko dipilih</span>}>
+          <Button variant="ghost" onClick={() => setSelected(new Set())} data-testid="low-clear-selection">Batal pilih</Button>
+          <Button onClick={createPRFromSelected} data-testid="low-create-pr-bar">
+            <ShoppingCart /> {selectedOutlets > 1 ? `Buat ${selectedOutlets} PR` : "Buat PR"}
+          </Button>
+        </FormActionBar>
+      )}
+      {prGroups && (
+        <LowStockPRDialog groups={prGroups} onClose={(made) => { setPrGroups(null); if (made) setSelected(new Set()); }} />
+      )}
     </div>
   );
 }

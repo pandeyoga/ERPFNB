@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, File, Form, UploadFile
 
 from core.exceptions import ok_envelope, ValidationError
 from core.security import group_scope_dep, require_perm
-from models.cash_in import ReconExceptionIn, ReconMatchIn, ReconRuleIn  # P3 / G9
+from models.cash_in import ReconCommitIn, ReconExceptionIn, ReconMatchIn, ReconRuleIn  # P3 / G9
 from models.money_in import ApplyRulesIn, ReconBulkAcceptIn
 from services import bank_recon_service
 
@@ -83,9 +83,11 @@ async def unmatch(session_id: str, row_id: str,
 @router.post("/sessions/{session_id}/commit")
 async def commit_session(
     session_id: str,
+    body: Optional[ReconCommitIn] = None,
     user: dict = Depends(require_perm("finance.bank_reconciliation")),
 ):
-    return ok_envelope(await bank_recon_service.commit_session(session_id, user=user))
+    """Selesaikan sesi. Mutasi yang belum cocok harus beralasan: per baris (`/exception`) atau `reason` untuk sisanya."""
+    return ok_envelope(await bank_recon_service.commit_session(session_id, user=user, reason=body.reason if body else None))
 
 
 @router.post("/sessions/{session_id}/reverse-commit")

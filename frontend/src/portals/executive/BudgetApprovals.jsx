@@ -11,6 +11,7 @@ import { toast } from "sonner";
 import { formatCurrency } from "@/lib/format";
 import { logger } from "@/lib/logger";
 import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
+import { confirmApprove, viewerDecision } from "@/components/shared/approvalDecision";
 import PageHeader from "@/components/shared/PageHeader";
 
 const totalBudgeted = (b) => (b.lines || []).reduce((s, l) => s + parseFloat(l.amount || 0), 0);
@@ -55,7 +56,7 @@ export default function BudgetApprovals() {
   const load = async () => {
     setLoading(true);
     try {
-      const res = await api.get("/budget/budgets", { params: { approval_status: "submitted" } });
+      const res = await api.get("/budget/budgets", { params: { approval_status: "submitted,awaiting_approval" } });
       if (res.data.success) setBudgets(res.data.data?.items || []);
     } catch (err) {
       toast.error("Gagal memuat pengajuan budget");
@@ -66,10 +67,14 @@ export default function BudgetApprovals() {
 
   useEffect(() => { load(); }, []);
 
-  const handleApprove = async (budgetId) => {
-    if (!(await confirmDialog("Setujui budget ini?"))) return;
+  const handleApprove = async (b) => {
+    const d = viewerDecision(b.viewer);
+    if (!(await confirmApprove({
+      label: "Budget", title: `${b.name} · ${b.period}`, outlet: b.outlet_name || b.brand_name, amount: totalBudgeted(b),
+      step: d.stepLabel, nextStep: d.nextStepLabel, warning: d.warning,
+    }))) return;
     try {
-      await api.post(`/budget/budgets/${budgetId}/approve`);
+      await api.post(`/budget/budgets/${b.id}/approve`);
       toast.success("Budget disetujui");
       load();
     } catch (err) {
@@ -122,7 +127,7 @@ export default function BudgetApprovals() {
         <CardHeader>
           <CardTitle>Budget Menunggu Approval</CardTitle>
           <CardDescription>
-            Budget berstatus "Submitted" yang memerlukan review Executive. Klik baris untuk melihat rincian.
+            Budget yang diajukan dan belum selesai disetujui. Klik baris untuk melihat rincian.
           </CardDescription>
         </CardHeader>
         <CardContent className="p-0">
@@ -152,12 +157,20 @@ export default function BudgetApprovals() {
             }
             rowAction={(b) => (
               <div className="flex items-center justify-end gap-1">
-                <Button variant="outline" size="sm" className="text-rose-700 dark:text-rose-400 hover:text-rose-700" onClick={() => handleReject(b.id)} data-testid={`reject-btn-${b.id}`}>
-                  <XCircle /> Tolak
-                </Button>
-                <Button size="sm" onClick={() => handleApprove(b.id)} data-testid={`approve-btn-${b.id}`}>
-                  <Check /> Setujui
-                </Button>
+                {viewerDecision(b.viewer).canReject && (
+                  <Button variant="outline" size="sm" className="text-rose-700 dark:text-rose-400 hover:text-rose-700" onClick={() => handleReject(b.id)} data-testid={`reject-btn-${b.id}`}>
+                    <XCircle /> Tolak
+                  </Button>
+                )}
+                {viewerDecision(b.viewer).canApprove
+                  ? (
+                    <Button size="sm" onClick={() => handleApprove(b)} data-testid={`approve-btn-${b.id}`}>
+                      <Check /> Setujui
+                    </Button>
+                  )
+                  : <span className="text-xs text-muted-foreground" data-testid={`approve-wait-${b.id}`}>
+                    {viewerDecision(b.viewer).blocked || `Menunggu ${b.viewer?.step_label || "penyetuju"}`}
+                  </span>}
               </div>
             )}
             rowTestIdPrefix="approval-row"

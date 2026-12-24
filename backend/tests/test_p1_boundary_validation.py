@@ -129,7 +129,7 @@ BAD = [
     ("ar_invoice_update", _line("ar_invoice_update", qty=-1), "lines.0.qty", "ar-edit-qty-negatif"),
     ("credit_note", _with("credit_note", kind="ap_debit_note", lines=[{"line_index": 0, "qty": 0}]), "lines.0.qty",
      "debit-note-qty-nol"),
-    ("gr", _line("gr", qty_received=0, qty_rejected=0), "lines.0", "gr-qty-nol"),
+    ("gr", _line("gr", qty_received=0, qty_rejected=0), "lines", "gr-qty-nol"),
     ("gr", _line("gr", qty_received=-5), "lines.0.qty_received", "gr-qty-negatif"),
     ("urgent", _line("urgent", "items", qty=0), "items.0.qty", "urgent-qty-nol"),
     ("urgent", _line("urgent", "items", total=-30_000), "items.0.total", "urgent-total-negatif"),

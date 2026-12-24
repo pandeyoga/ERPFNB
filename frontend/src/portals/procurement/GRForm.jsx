@@ -22,7 +22,10 @@ import useOutletScopeGuard from "@/hooks/useOutletScopeGuard";
 import { fmtRp, todayJakartaISO } from "@/lib/format";
 import { toast } from "sonner";
 import GRConditionCell from "./GRCondition";
+import UnlinkedItemNote from "./UnlinkedItemNote";
 
+/** Baris dengan qty diterima/ditolak. Baris PO tanpa qty = barang belum datang: tidak dikirim, sisanya tetap terbuka. */
+const arrived = (l) => Number(l.qty_received) > 0 || Number(l.qty_rejected) > 0;
 const pctDiff = (a, b) => (b ? ((Number(a) - Number(b)) / Number(b)) * 100 : 0);
 
 export default function GRForm() {
@@ -80,7 +83,7 @@ export default function GRForm() {
         // CTL-14: default qty = remaining after previous GRs
         const received = {};
         try {
-          const grs = unwrap(await api.get("/procurement/grs", { params: { per_page: 100 } })) || [];
+          const grs = unwrap(await api.get("/procurement/grs", { params: { po_id: po.id, per_page: 100 } })) || [];
           grs.filter(g => g.po_id === po.id && g.status === "posted").forEach(g =>
             (g.lines || []).forEach(l => {
               if (l.po_line_index != null) received[l.po_line_index] = (received[l.po_line_index] || 0) + Number(l.qty_received || 0);
@@ -163,12 +166,15 @@ export default function GRForm() {
   async function save() {
     if (!form.vendor_id) { toast.error("Vendor wajib"); return; }
     if (!form.outlet_id) { toast.error("Outlet wajib"); return; }
-    if (form.lines.length === 0 || form.lines.some(l => !l.item_name || !(Number(l.qty_received) > 0 || Number(l.qty_rejected) > 0))) {
-      toast.error("Lengkapi line items"); return;
+    const lines = form.po_id ? form.lines.filter(arrived) : form.lines;
+    if (lines.length === 0) {
+      toast.error(form.po_id ? "Isi qty diterima minimal untuk satu barang yang datang" : "Tambah minimal satu item"); return;
     }
-    const noReason = form.lines.find(l => Number(l.qty_rejected) > 0 && !l.reject_reason);
+    const incomplete = lines.findIndex(l => !l.item_name || !arrived(l));
+    if (incomplete >= 0) { toast.error(`Lengkapi nama item dan qty diterima di baris ${incomplete + 1}`); return; }
+    const noReason = lines.find(l => Number(l.qty_rejected) > 0 && !l.reject_reason);
     if (noReason) { toast.error(`Pilih alasan barang ditolak untuk ${noReason.item_name}`); return; }
-    const received = form.lines.filter(l => Number(l.qty_received) > 0);
+    const received = lines.filter(l => Number(l.qty_received) > 0);
     const noBatch = received.find(l => trackFlags[l.item_id]?.batch && !String(l.batch_no || "").trim());
     if (noBatch) { toast.error(`Isi No. Batch untuk ${noBatch.item_name}`); return; }
     const noExpiry = received.find(l => trackFlags[l.item_id]?.expiry && !l.expiry_date);
@@ -184,7 +190,7 @@ export default function GRForm() {
         invoice_date: form.invoice_date || null,
         tax_rate: Number(form.tax_rate || 0),
         payment_terms_days: Number(form.payment_terms_days || 30),
-        lines: form.lines.map(l => ({
+        lines: lines.map(l => ({
           po_line_index: l.po_line_index,
           item_id: l.item_id, item_name: l.item_name,
           qty_ordered: Number(l.qty_ordered || 0),
@@ -202,6 +208,7 @@ export default function GRForm() {
       const res = await api.post("/procurement/grs", payload);
       const gr = unwrap(res);
       if (gr.status === "rejected") toast.warning(`GR ${gr.doc_no}: seluruh kiriman ditolak — dicatat tanpa stok, jurnal, dan tagihan.`);
+      else if (gr.match_status === "variance") toast.warning(`GR ${gr.doc_no} di-posting, tetapi harga invoice berbeda dari PO. Hutangnya belum bisa dibayar sampai Finance menyetujui selisihnya.`);
       else toast.success(`GR ${gr.doc_no} di-posting. Stok & jurnal terbuat.`);
       navigate("/procurement/gr");
     } catch (e) {
@@ -321,15 +328,17 @@ export default function GRForm() {
           loadingRows={2}
           stickyHeader={false}
           rowTestIdPrefix="gr-line-row"
-          empty={<EmptyState title="Belum ada item" description="Tambah line item untuk Goods Receipt." />}
+          empty={fromPO
+            ? <EmptyState title="Tidak ada barang yang ditunggu" description="Semua barang PO ini sudah diterima, atau PO tidak bisa dibuka." />
+            : <EmptyState title="Belum ada item" description="Tambah line item untuk Goods Receipt." />}
           columns={[
-            { key: "item", label: "Item", primary: true,
+            { key: "item", label: "Item", primary: true, nowrap: false,
               render: (ln) => fromPO ? (
                 <div className="text-sm font-medium" data-testid={`gr-line-name-${ln._idx}`}>{ln.item_name}</div>
-              ) : (
+              ) : (<>
                 <ItemAutocomplete
                   value={ln.item_name}
-                  onChange={v => setLine(ln._idx, "item_name", v)}
+                  onChange={v => setForm(f => ({ ...f, lines: f.lines.map((l, i) => (i === ln._idx ? { ...l, item_name: v, item_id: null } : l)) }))}
                   onSelect={(it) => {
                     setForm(f => {
                       const lines = [...f.lines];
@@ -339,18 +348,24 @@ export default function GRForm() {
                   }}
                   dataTestId={`gr-line-item-${ln._idx}`}
                 />
-              ) },
+                <UnlinkedItemNote line={ln} testId={`gr-line-unlinked-${ln._idx}`} />
+              </>) },
             { key: "qty_ordered", label: "Qty Order", numeric: true,
               render: (ln) => <span className="text-muted-foreground" data-testid={`gr-line-ordered-${ln._idx}`}>{ln.qty_ordered || 0}</span> },
             { key: "qty_received", label: "Qty Diterima", numeric: true,
               render: (ln) => {
                 const variance = Number(ln.qty_ordered || 0) - Number(ln.qty_received || 0);
                 return (
-                  <Input type="number" min="0" value={ln.qty_received}
-                    aria-label={`Qty diterima baris ${ln._idx + 1}`}
-                    onChange={e => setLine(ln._idx, "qty_received", e.target.value)}
-                    className={`glass-input h-9 text-right tabular-nums w-24 ${variance !== 0 ? "ring-1 ring-amber-500/50" : ""}`}
-                    data-testid={`gr-line-qty-${ln._idx}`} />
+                  <div className="flex flex-col items-end gap-0.5">
+                    <Input type="number" min="0" value={ln.qty_received}
+                      aria-label={`Qty diterima baris ${ln._idx + 1}`}
+                      onChange={e => setLine(ln._idx, "qty_received", e.target.value)}
+                      className={`glass-input h-9 text-right tabular-nums w-24 ${variance !== 0 ? "ring-1 ring-amber-500/50" : ""}`}
+                      data-testid={`gr-line-qty-${ln._idx}`} />
+                    {fromPO && !arrived(ln) && (
+                      <span className="text-xs text-amber-800 dark:text-amber-400 whitespace-nowrap" data-testid={`gr-line-not-arrived-${ln._idx}`}>Belum datang</span>
+                    )}
+                  </div>
                 );
               } },
             { key: "unit", label: "Unit", render: (ln) => <span className="text-muted-foreground">{ln.unit}</span> },
@@ -412,6 +427,11 @@ export default function GRForm() {
             </Button>
           ) : null}
         />
+        {fromPO && form.lines.length > 0 && (
+          <p className="mt-3 text-xs text-muted-foreground" data-testid="gr-not-arrived-hint">
+            Barang yang belum datang: isi 0. Sisanya tetap terbuka di PO dan bisa diterima lewat GR berikutnya.
+          </p>
+        )}
         <div className="mt-3 max-w-sm ml-auto space-y-1 text-sm" data-testid="gr-totals">
           <div className="flex justify-between"><span className="text-muted-foreground">Subtotal</span><span className="tabular-nums" data-testid="gr-subtotal">{fmtRp(totals.subtotal)}</span></div>
           <div className="flex justify-between"><span className="text-muted-foreground">Tax ({(Number(form.tax_rate) * 100).toFixed(1)}%)</span><span className="tabular-nums" data-testid="gr-tax-amount">{fmtRp(totals.tax)}</span></div>

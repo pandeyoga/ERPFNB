@@ -247,6 +247,7 @@ def test_g1_recurring_journal_pause_survives_running_post(db, monkeypatch):
         t = await rj.save_template({"name": "Sewa toko", "frequency": "monthly", "day": 5, "start_date": "2026-11-01",
                                     "lines": [{"coa_id": coa["5101"], "dr": 15_000_000},
                                               {"coa_id": coa["1110"], "cr": 15_000_000}]}, user=A)
+        await rj.approve_template(t["id"], user=B, rev=t["content_rev"])       # SEC-1: orang kedua
         yield_db_ops(monkeypatch)
         ok, errs = await race(rj.run_now(t["id"], user=A), rj.set_status(t["id"], "paused", user=B))
         doc = await db.recurring_journals.find_one({"id": t["id"]})

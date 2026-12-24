@@ -372,7 +372,7 @@ GOLDEN = {
  "rec_vendor": "13:2300005.98:5017664a78eeef1b",
  "recap": "20:1746409.48:1e132f1e6b586d0d",
  "recap_merge": "20:1750410.52:1444e8e6ca661201",
- "recon_ai": "13:2750107.25:fbfc0a7638961041",
+ "recon_ai": "15:2750107.25:1e62c1337aa05819",   # M-489: + ringkasan.pilihan (0); SEC-2: + ringkasan.diajukan (0); angka lain sama
  "sched_ap": "5:352552.16:e2a3443afb8a9331",
  "sched_daily": "5:2755250.5:48838a7f04eae4ac",
  "trend": "3:5555245.23:fcc0105c5d7f4f91",

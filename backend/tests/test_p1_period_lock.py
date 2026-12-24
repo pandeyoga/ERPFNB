@@ -113,7 +113,7 @@ def test_cek_kunci_dan_jurnal_manual_menganggap_periode_celah_tertutup(db):
         assert ei.value.code == "PERIOD_CLOSED"
         with pytest.raises(ValidationError):
             await post_manual_journal({"entry_date": f"{gap}-05", "description": "x",
-                                       "lines": [{"coa_id": a, "dr": 500}, {"coa_id": b, "cr": 500}]}, user=USER)
+                                       "lines": [{"coa_id": a, "dr": 500}, {"coa_id": b, "cr": 500}]}, user=USER, sod_exempt="data uji")
         assert await db.journal_entries.count_documents({}) == 0
         assert (await is_period_locked(_period(0)))["status"] == "open"     # sesudah periode tertutup: tetap open
     run(go())

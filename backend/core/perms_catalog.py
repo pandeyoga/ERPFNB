@@ -290,6 +290,8 @@ PERMISSIONS_CATALOG: list[dict] = [
 
     # ── Missing Executive permissions ──
     {"code": "executive.budget.approve", "category": "Executive", "label": "Approve executive-level budget"},
+    {"code": "executive.document.approve", "category": "Executive", "label": "Setujui dokumen di tahap Executive / GM"},
+    {"code": "executive.document.approve_owner", "category": "Executive", "label": "Setujui dokumen di tahap Owner"},
     {"code": "executive.view",           "category": "Executive", "label": "View executive portal"},
 
     # ── Missing HR permissions ──

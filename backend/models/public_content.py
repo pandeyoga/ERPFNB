@@ -125,12 +125,14 @@ class CreateOutletRequest(BaseModel):
     lat: float
     lng: float
     status: str = "published"
+    whatsapp: Optional[str] = None      # nomor WhatsApp untuk tamu (tombol di situs hanya tampil bila diisi)
     # POS-08: link to the ERP outlet that receives online reservations / sales for this location
     erp_outlet_id: Optional[str] = None
 
 
 class UpdateOutletRequest(BaseModel):
-    erp_outlet_id: Optional[str] = None
+    erp_outlet_id: Optional[str] = None      # "" = lepas tautan
+    whatsapp: Optional[str] = None
     name: Optional[str] = None
     address: Optional[str] = None
     area: Optional[str] = None

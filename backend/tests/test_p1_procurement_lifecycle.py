@@ -24,7 +24,7 @@ from tests.fake_tx import TxDb
 from tests.race import race, yield_db_ops
 
 BUYER = {"id": "u-buyer", "email": "buyer@contoh.com", "outlet_ids": ["*"], "role_ids": [], "permissions": ["*"]}
-FIN = {"id": "u-fin", "email": "fin@contoh.com", "outlet_ids": ["*"], "role_ids": [], "permissions": ["*"]}
+FIN = {"id": "u-fin", "email": "fin@contoh.com", "outlet_ids": ["*"], "role_ids": ["r-fin"], "permissions": ["*"]}
 
 
 def run(c):
@@ -57,7 +57,10 @@ async def _setup(qty: float = 10, unit_cost: float = 12_000, send: bool = True) 
     await db.items.insert_one({"id": "i-1", "code": "TPG", "name": "Tepung Terigu", "unit_default": "kg",
                                "active": True, "deleted_at": None})
     # P2-3: Payment hanya boleh merujuk rekening bank yang ada & aktif (dulu "ba-x" fiktif diterima)
-    await db.bank_accounts.insert_one({"id": "ba-x", "name": "Bank Uji", "active": True, "deleted_at": None})
+    # M-390 (UAT 2026-12): rekening wajib berakun buku besar
+    kas_bank = await db.chart_of_accounts.find_one({"code": "1110", "deleted_at": None})
+    await db.bank_accounts.insert_one({"id": "ba-x", "name": "Bank Uji", "gl_account_id": kas_bank["id"], "active": True,
+                                       "deleted_at": None})
     po = await ps.create_po({"vendor_id": "v-1", "outlet_id": "o-1", "lines": [
         {"item_id": "i-1", "item_name": "Tepung Terigu", "unit": "kg", "qty": qty, "unit_cost": unit_cost,
          "tax_rate": 0.11}]}, user=BUYER)
@@ -102,6 +105,8 @@ def test_r206_pr_conversion_atomic_and_released_on_po_cancel(db, monkeypatch):
 
     async def go():
         await _setup()
+        # izin menyetujui dinilai server dari peran (SEC-4)
+        await db.roles.insert_one({"id": "r-fin", "code": "UJI_FIN", "permissions": ["*"], "deleted_at": None})
         pr = await ps.create_pr({"outlet_id": "o-1", "status": "draft",
                                  "lines": [{"item_id": "i-1", "item_name": "Tepung", "qty": 5, "unit": "kg"}]},
                                 user=BUYER)

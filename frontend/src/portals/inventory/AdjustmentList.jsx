@@ -23,7 +23,8 @@ import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 import useOutletScope from "@/hooks/useOutletScope";
-import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
+import { promptDialog } from "@/components/shared/confirmDialog";
+import { ApprovalNote, approveBlockedNote, confirmApprove, viewerDecision } from "@/components/shared/approvalDecision";
 import ListHeader from "./ListHeader";
 import RowActions from "@/components/shared/RowActions";
 
@@ -61,7 +62,12 @@ export default function AdjustmentList({ embedded = false }) {
   useEffect(() => { setPage(1); }, [outletId]);
 
   async function approve(a) {
-    if (!(await confirmDialog(`Setujui adjustment ${a.doc_no || a.id.slice(0, 8)}? Stok & jurnal akan diperbarui.`))) return;
+    const d = viewerDecision(a.viewer);
+    if (!(await confirmApprove({
+      label: "Stock Adjustment", title: `${a.doc_no || a.id.slice(0, 8)} · ${REASONS.find((r) => r.v === a.reason)?.l || a.reason || "-"}`,
+      outlet: outletMap[a.outlet_id]?.name, amount: Number(a.net_value ?? a.total_value ?? 0), step: d.stepLabel, nextStep: d.nextStepLabel,
+      effect: d.nextStepLabel ? null : "Stok & jurnal langsung diperbarui.", warning: d.warning,
+    }))) return;
     try {
       await api.post(`/inventory/adjustments/${a.id}/approve`, { note: "approved" });
       toast.success("Adjustment disetujui"); refetch();
@@ -153,20 +159,21 @@ export default function AdjustmentList({ embedded = false }) {
           renderExpanded={(a) => <AdjustmentLines a={a} />}
           empty={<EmptyState icon={Sliders} title="Belum ada adjustment" description="Buat adjustment untuk mencatat waste, barang rusak, atau koreksi stok." />}
           rowAction={(a) => {
-            const pending = (a.status === "submitted" || a.status === "awaiting_approval") && can("inventory.adjustment.approve");
+            // Keputusan server per baris (aturan yang sama dengan Pusat Persetujuan & eksekusi): bukan sekadar punya izin
+            const { canApprove, canReject } = viewerDecision(a.viewer);
             // Aksi baris: maks. 1 tombol + "⋯" (DESIGN_SYSTEM §10.1)
             return (
               <RowActions
                 testId={`adj-actions-${a.id}`}
                 promote={false}
-                primary={pending ? (
+                primary={canApprove ? (
                   <AsyncButton onClick={async (e) => { e.stopPropagation(); await approve(a); }} size="sm" variant="outline" busyText="Menyetujui…" data-testid={`adj-approve-${a.id}`}>
                     <CheckCircle2 /> Setujui
                   </AsyncButton>
-                ) : null}
+                ) : approveBlockedNote(a.viewer, `adj-approve-blocked-${a.id}`)}
                 items={[
                   { label: "Lihat status approval", icon: Eye, onSelect: () => openState(a), testId: `adj-state-${a.id}` },
-                  { label: "Tolak", icon: XCircle, destructive: true, hidden: !pending, onSelect: () => reject(a), testId: `adj-reject-${a.id}` },
+                  { label: "Tolak", icon: XCircle, destructive: true, hidden: !canReject, onSelect: () => reject(a), testId: `adj-reject-${a.id}` },
                 ]}
               />
             );
@@ -203,6 +210,7 @@ export default function AdjustmentList({ embedded = false }) {
             <div>
               <h3 className="text-sm font-semibold mb-2">Progres approval</h3>
               <ApprovalProgress state={stateData} />
+              <ApprovalNote viewer={stateData?.viewer} testId="adj-approval-note" />
             </div>
             <div>
               <h3 className="text-sm font-semibold mb-2">Timeline</h3>

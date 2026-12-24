@@ -27,11 +27,17 @@ BODY_HINTS: dict[str, str] = {
         '{"reason": "<alasan wajib>", "reverse_date": "YYYY-MM-DD (opsional)"} — hanya GR yang hutangnya belum'
         ' dibayar/dipotong; stok, hutang & jurnal dibalik.'),
     "POST /api/procurement/grs/{id_}/approve-match": '{"note": "<catatan persetujuan selisih, wajib>"}',
+    "POST /api/procurement/prs/{id_}/close": (
+        '{"reason": "<alasan wajib>"} — tutup sisa PR yang sudah dipesan sebagian (barang sisanya tidak jadi dibeli).'),
     "POST /api/procurement/pos/{id_}/close": (
         '{"reason": "<alasan wajib>"} — tutup sisa PO berstatus partial (PO tanpa penerimaan: pakai cancel).'),
     "POST /api/rfq": (
         '{"title": "", "outlet_id": "", "brand_id": "", "deadline": "YYYY-MM-DD", "vendor_ids": ["<id vendor>"],'
-        ' "pr_ids": [], "notes": "", "items": [{"item_id": "", "item_name": "", "qty": 1, "uom": "kg"}]}'),
+        ' "pr_ids": [], "notes": "", "items": [{"item_id": "", "item_name": "", "qty": 1, "uom": "kg"}]}'
+        ' — outlet_id (toko tujuan PO) wajib.'),
+    "POST /api/rfq/{rfq_id}/quotes/{vendor_id}": (
+        '{"lines": [{"line_id": "<line_id barang dari GET RFQ>", "unit_price": 0, "moq": 1, "lead_time_days": 3}], "notes": ""}'
+        ' — barang yang tidak ditawar: kosongkan unit_price (bukan 0).'),
     # ---- Sourcing ----
     "POST /api/sourcing/offers": (
         '{"vendor_id": "", "item_id": "", "unit": "kg", "price": 0, "valid_from": "YYYY-MM-DD",'
@@ -60,6 +66,7 @@ BODY_HINTS: dict[str, str] = {
         '{"payee_type": "vendor|employee|other", "payee_id": "<id vendor/karyawan>", "payee_text": "", "amount": 0,'
         ' "description": "", "gl_debit_id": "<id akun beban/utang postable>", "bank_account_id": "<id rekening>",'
         ' "request_date": "YYYY-MM-DD", "invoice_no": "", "gr_id": null, "ap_ledger_id": null,'
+        ' "outlet_id": "<toko penanggung biaya; kosong = Pusat — tanyakan bila tidak jelas; GR/hutang ikut dokumennya>",'
         ' "wh_type": "pph23|pph42|null",'
         ' "wh_subtype": "jasa", "wh_rate": 2, "wh_amount": 0, "wh_coa_id": ""} — wh_rate dalam PERSEN 0–100 (2 = 2%,'
         ' 0.5 = 0,5%); wh_amount 0 = dihitung otomatis; wh_coa_id kosong = akun Utang PPh dari Pemetaan Akun.'
@@ -112,7 +119,8 @@ BODY_HINTS: dict[str, str] = {
     "POST /api/finance/cash-bank/vouchers": (
         '{"direction": "in|out", "account_id": "<id rekening Kas & Bank>", "date": "YYYY-MM-DD", "counterparty": "",'
         ' "description": "", "lines": [{"coa_id": "<akun lawan>", "amount": 0, "memo": "", "outlet_id": null}],'
-        ' "attachment_ids": [], "source": {"type": "reimbursement", "id": "<opsional>"}} — kas/kas kecil → BKM/BKK,'
+        ' "attachment_ids": [], "source": {"type": "reimbursement", "id": "<opsional>"},'
+        ' "outlet_id": "<toko penanggung biaya; null = Pusat — tanyakan bila tidak jelas>"} — kas/kas kecil → BKM/BKK,'
         ' bank/e-wallet → BBM/BBK; nominal > ambang perlu Finance Manager.'),
     "POST /api/finance/cash-bank/transfers": (
         '{"from_account_id": "", "to_account_id": "", "amount": 0, "fee": 0, "date": "YYYY-MM-DD",'
@@ -142,13 +150,18 @@ BODY_HINTS: dict[str, str] = {
         '{"name": "Sewa toko", "description": "", "lines": [{"coa_id": "<beban>", "dr": 0, "cr": 0, "memo": ""},'
         ' {"coa_id": "<kas/hutang/prabayar>", "dr": 0, "cr": 0}], "frequency": "monthly|quarterly|yearly",'
         ' "day": 1, "start_date": "YYYY-MM-DD", "end_date": null, "max_runs": null, "outlet_id": null,'
-        ' "auto_reverse": false} — day 0 = akhir bulan; diposting otomatis atas nama pembuat'),
+        ' "auto_reverse": false} — day 0 = akhir bulan; diposting otomatis atas nama pembuat SETELAH disetujui pengguna'
+        ' lain berizin finance.journal_entry.post'),
+    "POST /api/finance/recurring-journals/{tid}/approve": '{"rev": <content_rev dari GET templat>}',
+    "POST /api/finance/recurring-journals/{tid}/reject": '{"rev": <content_rev dari GET templat>, "reason": "<wajib>"}',
     "PATCH /api/finance/recurring-journals/{tid}": '{"name": "", "lines": [...], "day": 1, "end_date": null} — field yang diubah saja',
     "POST /api/finance/bank-recon/rules": (
         '{"name": "Biaya administrasi", "keywords": "biaya adm|adm bank", "direction": "out|in|any",'
         ' "coa_id": "<akun lawan>", "bank_account_id": null, "min_amount": null, "max_amount": null, "memo": "",'
         ' "priority": 100}'),
     "PATCH /api/finance/bank-recon/rules/{rule_id}": '{"active": false} atau field aturan lain yang diubah',
+    "POST /api/finance/bank-recon/sessions/{session_id}/commit": (
+        '{"reason": null} — wajib alasan dari pengguna bila masih ada mutasi belum cocok tanpa alasan per baris'),
     "POST /api/finance/bank-recon/sessions/{session_id}/apply-rules": '{"dry_run": true} — false = buat jurnal & cocokkan',
     "POST /api/finance/gl-mapping/autofill": '{"apply": true} — false = pratinjau saja',
     "POST /api/finance/cash-bank/accounts": (
@@ -167,11 +180,17 @@ BODY_HINTS: dict[str, str] = {
     "POST /api/master/{entity}": (
         'entity: groups | brands | outlets | items | categories | vendors | employees | chart-of-accounts | '
         'tax-codes | payment-methods | bank-accounts | number-series | regions. Field mengikuti dokumen yang ada: '
-        'baca dulu 1–2 contoh lewat GET /api/master/{entity}, lalu tiru field-nya (kode harus unik).'),
+        'baca dulu 1–2 contoh lewat GET /api/master/{entity}, lalu tiru field-nya (kode harus unik). '
+        'outlets wajib brand_id; akun login karyawan = user_id (daftar: GET /api/hr/employee-accounts).'),
     "POST /api/ai/finance/receipts/analyze": (
         '{"attachment_ids": ["<foto/PDF struk>"], "payment": "cash|petty|bank|ap|<coa_id>", "outlet_id": "<toko>",'
         ' "creditable_vat": null} — hanya membaca; hasilnya: usulan jurnal per lampiran.'),
-    "POST /api/ai/finance/recon/{session_id}/apply": '{"row_ids": ["<row_id dengan status usulan>"], "learn": true}',
+    "POST /api/ai/finance/recon/{session_id}/choose": (
+        '{"analysis_id": "<dari hasil analyze>", "row_id": "<baris berstatus pilihan>", "option_id": "<options[].id>"} — lalu '
+        "bukukan lewat /apply dengan analysis_id yang sama. Jangan memilihkan sendiri: tanyakan ke pengguna"),
+    "POST /api/ai/finance/recon/{session_id}/apply": (
+        '{"row_ids": ["<row_id dengan status usulan>"], "learn": true} — > Rp 100.000 per usulan: jurnalnya diajukan'
+        ' (submitted) dan diposting pengguna lain; selain itu langsung (posted)'),
     # ---- Impor Cerdas (file mentah → data) ----
     "POST /api/imports": (
         '{"attachment_id": "<attachment_id lampiran pengguna>", "target": "sales|bank|items|vendors|customers|purchases|opname|'

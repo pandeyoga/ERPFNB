@@ -64,6 +64,18 @@ _RECEIPT_KIND = {"cash": "cash", "transfer_bank": "transfer", "qris": "qris", "o
                  "dana": "ewallet", "shopeepay": "ewallet"}
 
 
+def require_receive_method(method: Optional[str], *, field: str = "dp_payment_method") -> str:
+    """UAT M-264: DP yang ditandai lunas wajib menyebut cara bayarnya — dulu kosong = Kas di Tangan, sehingga DP transfer
+    tercatat sebagai uang laci. `other` tidak punya akun tujuan (L-41): perlu rekening/metode bayar master."""
+    if not method:
+        raise ValidationError("Pilih metode pembayaran DP dulu — uangnya masuk ke mana (tunai, transfer, QRIS, …) "
+                              "menentukan akun yang dicatat", field=field)
+    if method not in _RECEIPT_KIND:
+        raise ValidationError(f"Metode DP '{method}' belum punya akun tujuan — pilih tunai, transfer bank, QRIS, atau "
+                              "e-wallet; atau simpan DP sebagai Menunggu Pembayaran", field=field)
+    return method
+
+
 def parse_amount_sen(value, field: str = "deposit_amount", *, allow_zero: bool = False) -> int:
     """Nominal DP dari klien (rupiah) → integer sen: angka hingga, > 0 (L-18: dulu −500.000 diterima); `allow_zero`
     untuk PUT umum (0 = tidak ada DP). Lebih dari 2 desimal dibulatkan HALF_UP sekali (= tipe `Money` di API)."""
@@ -101,7 +113,8 @@ async def _load(reservation_id: str) -> dict:
 async def _cash_account(doc: dict, *, method: Optional[str], payment_method_id: Optional[str],
                         bank_account_id: Optional[str], outgoing: bool) -> str:
     """Akun kas/bank lawan DP. Masuk: per metode (QRIS/e-wallet → piutang kartu, transfer → bank, tunai → kas).
-    Keluar (refund): rekening bank yang dipilih, tunai → kas, selain itu bank utama."""
+    Tanpa metode/rekening apa pun → ditolak (M-264). Keluar (refund): rekening bank yang dipilih, tunai → kas, selain
+    itu bank utama."""
     from services import gl_mapping
     from services._journal._common import resolve_receipt_target
     db = get_db()
@@ -122,7 +135,9 @@ async def _cash_account(doc: dict, *, method: Optional[str], payment_method_id: 
         if (method or "cash") == "cash":
             return await gl_mapping.resolve("cash_on_hand")
         return await gl_mapping.resolve("bank_default")   # L-41: refund non-tunai tidak jatuh ke Kas bila bank kosong
-    kind = _RECEIPT_KIND.get(method or "cash")
+    if not method:
+        require_receive_method(method)
+    kind = _RECEIPT_KIND.get(method)
     if kind is None:
         raise ValidationError(f"Metode DP '{method}' tidak punya akun tujuan — pilih rekening bank atau metode bayar "
                               "(Data Master › Payment Methods) agar DP tidak tercatat sebagai kas", field="bank_account_id")
@@ -238,6 +253,10 @@ async def receive_deposit(reservation_id: str, *, user_id: str, amount=None, met
         held_sen(doc)            # nominal belum pernah diminta → galat sebelum klaim
     if method is not None and method not in DP_PAYMENT_METHODS:
         raise ValidationError(f"Metode DP tidak dikenal: {method}", field="dp_payment_method")
+    if not (payment_method_id or bank_account_id):
+        method = method or doc.get("dp_payment_method")   # metode yang dicatat saat DP diminta
+        if not method:
+            require_receive_method(method)
     if doc.get("status") not in ACTIVE_RES_STATUSES:
         raise ValidationError(f"Reservasi berstatus {doc.get('status')} tidak bisa menerima DP", field="status")
     date = (received_date or today_str())[:10]

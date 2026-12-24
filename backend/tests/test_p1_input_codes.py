@@ -165,7 +165,7 @@ def test_voucher_bertabrakan_dibuat_ulang_setelah_poin_dipotong(db, monkeypatch)
         await loyalty_service.create_transaction(db=db, customer_id=c.id, transaction_type="earn", points=500,
                                                  description="uji", reference_type="test", reference_id="t1")
         reward = await rs.create_reward(db, RewardCreate(name="Diskon", description="x", points_required=100,
-                                                         category="voucher"))
+                                                         category="voucher", discount_type="percentage", discount_value=10))
         codes = iter(["DUPCODE234", "DUPCODE234", "NEWCODE567"])
         monkeypatch.setattr(rs, "generate_voucher_code", lambda: next(codes))
         r1 = await rs.redeem_reward(db, c.id, reward.id)

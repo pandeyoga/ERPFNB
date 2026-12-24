@@ -1,11 +1,15 @@
 /** Kas Kecil — transaksi menunggu: Setujui/Tolak hanya untuk pemegang izin; tolak wajib alasan dan mengirimnya ke server. */
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import PettyCashList from "../PettyCashList";
 import { ConfirmDialogHost } from "@/components/shared/confirmDialog";
 
 const mockPost = jest.fn();
 let mockPerms = [];
+let mockViewer = null;      // keputusan server untuk baris yang menunggu
+const BISA = { can_approve: true, can_reject: true };
+const BUKAN = { can_approve: false, can_reject: false, code: "APPROVAL_PERM_MISSING" };
+const SENDIRI = { can_approve: false, can_reject: true, code: "APPROVAL_SOD_VIOLATION", reason: "Pembuat tidak boleh menyetujui dokumennya sendiri" };
 const ROWS = [
   { id: "t1", outlet_id: "o1", txn_date: "2026-12-14", type: "replenish", amount: 500000, status: "pending_approval", description: "Isi ulang" },
   { id: "t2", outlet_id: "o1", txn_date: "2026-12-13", type: "replenish", amount: 70000, status: "rejected", rejected_reason: "Nominal salah" },
@@ -13,7 +17,7 @@ const ROWS = [
 jest.mock("@/lib/api", () => ({
   __esModule: true,
   default: {
-    get: (url) => Promise.resolve({ data: { data: url.endsWith("/balance") ? { balance: 0 } : ROWS, meta: { total: 2, per_page: 20 } } }),
+    get: (url) => Promise.resolve({ data: { data: url.endsWith("/balance") ? { balance: 0 } : ROWS.map((r) => (r.id === "t1" ? { ...r, viewer: mockViewer } : r)), meta: { total: 2, per_page: 20 } } }),
     post: (...a) => mockPost(...a),
   },
   unwrap: (r) => r.data.data,
@@ -38,6 +42,7 @@ const buka = async () => {
 beforeEach(() => { mockPost.mockReset().mockResolvedValue({ data: { data: {} } }); });
 
 test("tanpa izin keputusan → status terlihat, tanpa tombol", async () => {
+  mockViewer = BUKAN;
   mockPerms = ["outlet.petty_cash.read", "finance.payment.approve"];   // backend mensyaratkan KEDUA izin
   await buka();
   expect(screen.getAllByText("Menunggu Approval").length).toBeGreaterThan(0);
@@ -45,6 +50,7 @@ test("tanpa izin keputusan → status terlihat, tanpa tombol", async () => {
 });
 
 test("tolak → alasan wajib → POST reject dengan alasan; baris yang sudah diputuskan tanpa aksi", async () => {
+  mockViewer = BISA;
   mockPerms = ["finance.payment.approve", "outlet.daily_sales.validate"];
   await buka();
   expect(screen.getAllByTestId("pc-approve-t1").length).toBeGreaterThan(0);
@@ -56,4 +62,21 @@ test("tolak → alasan wajib → POST reject dengan alasan; baris yang sudah dip
   fireEvent.change(screen.getByTestId("pc-reject-dialog-input"), { target: { value: "Salah nominal" } });
   await act(async () => { fireEvent.click(screen.getByTestId("pc-reject-dialog-confirm")); });
   await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/outlet/petty-cash/t1/reject", { reason: "Salah nominal" }));
+});
+
+test("setujui → ringkasan nominal & toko dulu, baru dikirim; pembuatnya sendiri tidak diberi tombol", async () => {
+  mockPerms = ["finance.payment.approve", "outlet.daily_sales.validate"];
+  mockViewer = SENDIRI;
+  await buka();
+  expect(screen.queryByTestId("pc-approve-t1")).toBeNull();
+  expect(screen.getAllByTestId("pc-approve-blocked-t1")[0]).toHaveAttribute("title", SENDIRI.reason);
+  cleanup();
+  mockViewer = BISA;
+  await buka();
+  await act(async () => { fireEvent.click(screen.getAllByTestId("pc-approve-t1")[0]); });
+  const dialog = await screen.findByTestId("approve-confirm-dialog");
+  for (const teks of ["Setujui Kas Kecil?", "500.000", "Toko 1"]) expect(dialog).toHaveTextContent(teks);
+  expect(mockPost).not.toHaveBeenCalled();
+  await act(async () => { fireEvent.click(screen.getByTestId("approve-confirm-dialog-confirm")); });
+  await waitFor(() => expect(mockPost.mock.calls[0]?.[0]).toBe("/outlet/petty-cash/t1/approve"));
 });

@@ -25,7 +25,8 @@ import StatusPill from "@/components/shared/StatusPill";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import RowActions from "@/components/shared/RowActions";
 import ListToolbar, { StatusTabs } from "@/components/shared/ListToolbar";
-import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
+import { promptDialog } from "@/components/shared/confirmDialog";
+import { confirmApprove } from "@/components/shared/approvalDecision";
 import { toast } from "sonner";
 import { canApproveAmount, canDecideOwn, errMsg, hasSodOverride, periodOptions } from "./cashBankShared";
 
@@ -282,8 +283,8 @@ export default function CreditNotes({ kind = "ar_credit_note" }) {
   const act = useCallback(async (row, action) => {
     let body = {};
     if (action === "approve") {
-      const ok = await confirmDialog({ title: "Setujui & posting?", description: `${row.doc_no} — ${fmtRp(row.total)}`,
-        confirmText: "Setujui" });
+      const ok = await confirmApprove({ label: cfg.title, title: row.doc_no, party: row.counterparty || row.payment_channel,
+        amount: Number(row.total || 0), effect: "Jurnal langsung diposting." });
       if (!ok) return;
     } else {
       const reason = await promptDialog({
@@ -301,7 +302,7 @@ export default function CreditNotes({ kind = "ar_credit_note" }) {
       toast.success({ approve: "Diposting", reject: "Ditolak", void: "Dibatalkan" }[action]);
       load();
     } catch (e) { toast.error(errMsg(e, "Gagal memproses")); }
-  }, [load, tid]);
+  }, [load, tid, cfg.title]);
 
   const columns = useMemo(() => [
     { key: "doc_no", label: "No. Dokumen", sortable: true, nowrap: true },

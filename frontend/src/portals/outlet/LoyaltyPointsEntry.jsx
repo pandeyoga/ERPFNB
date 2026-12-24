@@ -351,7 +351,7 @@ function SuccessPhase({ result, onNext }) {
         </div>
         {result.was_created && (
           <p className="text-xs text-muted-foreground mt-2 pt-2 border-t border-border/50">
-            Akun dibuat dengan persetujuan pelanggan. Aktifkan akun lewat "Lupa password" dengan nomor HP ini.
+            Akun dibuat dengan persetujuan pelanggan. Poin tersimpan di nomor HP ini. Akun online belum aktif, jadi pelanggan belum bisa login di halaman loyalty.
           </p>
         )}
       </div>

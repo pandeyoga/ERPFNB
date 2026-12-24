@@ -235,7 +235,7 @@ def test_l42_stuck_posting_request_is_resolved_by_claim_sweeper(db):
                                    set_fields={"claimed_at": old, "claim_from": "submitted"})
         doc_a = await db.manual_journal_requests.find_one({"id": a["id"]})
         je = await post_manual_journal(doc_a["payload"], user=MGR, source_key=a["id"],
-                                       extra_fields={"created_by": STAFF["id"], "manual_request_id": a["id"]})
+                                       extra_fields={"created_by": STAFF["id"], "manual_request_id": a["id"]}, sod_exempt="data uji")
         out = await claim_sweeper.sweep()
         ra = await db.manual_journal_requests.find_one({"id": a["id"]})
         rb = await db.manual_journal_requests.find_one({"id": b["id"]})
@@ -384,7 +384,7 @@ def test_g12_concurrent_reverse_journal_creates_one_reversal(db, monkeypatch):
 
     async def go():
         coa = await _base(db)
-        je = await finance_service.post_manual_journal(_je_body(coa), user=OWNER, sod=True)
+        je = await finance_service.post_manual_journal(_je_body(coa), user=OWNER)
         yield_db_ops(monkeypatch)
         ok, errs = await race(*(finance_service.reverse_journal(je["id"], user=MGR, reason="salah input")
                                 for _ in range(3)))

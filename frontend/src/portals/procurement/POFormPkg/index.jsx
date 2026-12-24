@@ -31,8 +31,14 @@ import {
 } from "@/components/ui/dialog";
 
 import { fetchAll } from "@/lib/api";
+import { decodePrefill } from "@/lib/prefill";
+import { groupByVendor, leftOpen, openPrLines, prIdsOf, withPrRefs } from "../poDraft";
+import ItemUnitField, { rescale, useItemUnits } from "../ItemUnitField";
+import UnlinkedItemNote from "../UnlinkedItemNote";
 import { usePriceCheck, PriceCheckNote, priceCheckSummary } from "../priceCheck";
 const fmt = (n) => fmtNumber(n); // DUP-10: shared formatter
+
+const BLANK_LINE = { item_name: "", item_id: null, qty: 1, unit: "pcs", unit_cost: 0, discount: 0, tax_rate: 0, availability_status: null, ref_price: null, ref_quarter: null };
 
 export default function POForm() {
   const navigate = useNavigate();
@@ -41,7 +47,7 @@ export default function POForm() {
   const qVendorId = search.get("vendor_id") || "";
   const { can } = useAuth();
 
-  const { outletId, setOutletId, scopedOutlets, isFullAccess, isRestricted, loaded: outletsLoaded } = useOutletScope("", { form: true }); // form: semua toko dalam akses, nilai awal dari konteks
+  const { outletId, setOutletId, scopedOutlets, allOutlets, isFullAccess, isRestricted, loaded: outletsLoaded } = useOutletScope("", { form: true }); // form: semua toko dalam akses, nilai awal dari konteks
   const [vendors, setVendors] = useState([]);
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({
@@ -51,9 +57,11 @@ export default function POForm() {
     order_date: todayJakartaISO(),
     expected_delivery_date: "",
     payment_terms_days: 30,
-    lines: [{ item_name: "", item_id: null, qty: 1, unit: "pcs", unit_cost: 0, discount: 0, tax_rate: 0, availability_status: null, ref_price: null, ref_quarter: null }],
+    lines: [BLANK_LINE],
     notes: "",
   });
+  // Baris PR saat form dibuka: pembanding untuk memberi tahu barang PR yang tidak ikut ke PO ini (M-135)
+  const [prSeed, setPrSeed] = useState([]);
 
   const { dirty, markSaved } = useDirtyState(form);
   // Cek harga per baris: acuan wilayah toko (satuan sama), penawaran vendor ini & termurah; ambang dari Pengaturan Sourcing
@@ -106,53 +114,42 @@ export default function POForm() {
     } finally { setLoadingCatalog(false); }
   }, []);
 
-  // Optional: seed from approved PRs
+  const seedFromPr = useCallback(({ outlet_id, lines, notes }) => {
+    const seed = lines.map(l => ({ ...BLANK_LINE, ...l }));
+    setPrSeed(seed.filter(l => l.pr_refs?.length));
+    setForm(f => ({ ...f, outlet_id: outlet_id || f.outlet_id, pr_ids: prIdsOf(seed), lines: seed, notes: notes || f.notes }));
+    if (outlet_id) setOutletId(outlet_id); // picker toko ikut toko PR
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- setOutletId dari useOutletScope (setter state)
+  }, []);
+
+  // Optional: seed from approved PRs — hanya sisa yang belum dipesan
   useEffect(() => {
     if (fromPRIds.length === 0) return;
-    Promise.all(fromPRIds.map(pid => api.get("/procurement/prs", { params: { per_page: 100 } })))
-      .then(results => {
-        const allPRs = (unwrap(results[0]) || []);
-        const matched = allPRs.filter(p => fromPRIds.includes(p.id));
-        if (matched.length === 0) return;
-        const lines = matched.flatMap(p => (p.lines || []).map(ln => ({
-          item_name: ln.item_name, item_id: ln.item_id,
-          qty: ln.qty, unit: ln.unit,
-          unit_cost: ln.est_cost || 0,
-          discount: 0, tax_rate: 0,
-          availability_status: null, ref_price: null, ref_quarter: null,
-        })));
-        setForm(f => ({
-          ...f,
-          outlet_id: matched[0]?.outlet_id || f.outlet_id,
-          pr_ids: matched.map(m => m.id),
-          lines,
-        }));
-        // Sync outlet picker with PR's outlet
-        if (matched[0]?.outlet_id) setOutletId(matched[0].outlet_id);
-      }).catch(() => {});
+    Promise.all(fromPRIds.map(pid => api.get(`/procurement/prs/${pid}`).then(unwrap)))
+      .then(prs => {
+        const outlet_id = prs[0]?.outlet_id || null;
+        const same = prs.filter(p => (p.outlet_id || null) === outlet_id);
+        if (same.length < prs.length) toast.warning("PR dari toko lain tidak ikut — buat PO terpisah untuk tiap toko");
+        const lines = same.flatMap(openPrLines);
+        if (lines.length === 0) { toast.info("Semua barang PR ini sudah dipesan"); return; }
+        seedFromPr({ outlet_id, lines });
+      }).catch(e => toast.error(e.response?.data?.errors?.[0]?.message || "Gagal memuat PR — muat ulang halaman"));
   // eslint-disable-next-line react-hooks/exhaustive-deps -- prefill dari PR sekali (jumlah PR dari URL)
   }, [fromPRIds.length]);
 
-  // Prefill dari PR Consolidation: ?prefill=<base64 JSON {lines, pr_ids, note}>
+  // Prefill dari PR Consolidation: ?prefill=<base64 JSON {outlet_id, lines, note}>
   // (sebelumnya param ini dikirim tapi tidak pernah dibaca → form PO kosong)
   useEffect(() => {
-    const raw = search.get("prefill");
-    if (!raw) return;
-    let data = null;
-    try { data = JSON.parse(decodeURIComponent(escape(atob(raw)))); } catch { data = null; }
+    const data = decodePrefill(search.get("prefill"));
     if (!data || !Array.isArray(data.lines) || data.lines.length === 0) return;
-    setForm(f => ({
-      ...f,
-      pr_ids: Array.isArray(data.pr_ids) ? data.pr_ids : f.pr_ids,
-      notes: data.note || f.notes,
+    seedFromPr({
+      outlet_id: data.outlet_id, notes: data.note,
       lines: data.lines.map(l => ({
         item_name: l.item_name || "", item_id: l.item_id || null,
         qty: Number(l.qty || 1), unit: l.unit || "pcs",
-        unit_cost: Number(l.unit_cost || 0),
-        discount: 0, tax_rate: 0,
-        availability_status: null, ref_price: null, ref_quarter: null,
+        unit_cost: Number(l.unit_cost || 0), pr_refs: l.pr_refs || [],
       })),
-    }));
+    });
     toast.success(`Form PO diisi dari konsolidasi (${data.lines.length} item)`);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- prefill dari URL sekali saat mount
   }, []);
@@ -179,7 +176,7 @@ export default function POForm() {
     });
   }
   function addLine() {
-    setForm(f => ({ ...f, lines: [...f.lines, { item_name: "", item_id: null, qty: 1, unit: "pcs", unit_cost: 0, discount: 0, tax_rate: 0, availability_status: null, ref_price: null, ref_quarter: null }] }));
+    setForm(f => ({ ...f, lines: [...f.lines, BLANK_LINE] }));
   }
   function removeLine(i) {
     setForm(f => ({ ...f, lines: f.lines.filter((_, idx) => idx !== i) }));
@@ -211,7 +208,7 @@ export default function POForm() {
     } finally { setLoadingAlt(false); }
   };
 
-  // Select alternative vendor for a line — creates a note that this line needs different vendor
+  // Vendor alternatif untuk satu baris → saat disimpan baris itu menjadi PO terpisah (lihat groupByVendor)
   const selectAltVendorForLine = (altVendor) => {
     const i = altVendorLineIdx;
     if (i === null) return;
@@ -227,9 +224,17 @@ export default function POForm() {
       };
       return { ...f, lines };
     });
-    toast.info(`Vendor alternatif dipilih: ${altVendor.vendor_name}. Item ini akan displit ke PO terpisah.`);
+    toast.info(`Vendor alternatif dipilih: ${altVendor.vendor_name}. Item ini dibuatkan PO terpisah saat disimpan.`);
     setShowAltVendor(false);
   };
+
+  const undoSplit = (i) => setForm(f => ({
+    ...f, lines: f.lines.map((l, idx) => (idx === i ? { ...l, _alt_vendor_id: null, _alt_vendor_name: null, _needs_split: false } : l)),
+  }));
+
+  const itemUnits = useItemUnits(form.lines.map(l => l.item_id));
+  const vendorGroups = useMemo(() => groupByVendor(form), [form]);
+  const notOrdered = useMemo(() => leftOpen(form.lines, prSeed), [form.lines, prSeed]);
 
   const totals = useMemo(() => {
     let subtotal = 0, tax = 0;
@@ -272,31 +277,43 @@ export default function POForm() {
     if (form.lines.length === 0 || form.lines.some(l => !l.item_name || !l.qty)) {
       toast.error("Lengkapi line items"); return;
     }
+    if (!form.outlet_id) { toast.error("Pilih outlet tujuan PO"); return; }
     setSaving(true);
+    const saved = [];
     try {
-      const payload = {
-        vendor_id: form.vendor_id,
-        outlet_id: form.outlet_id || null,
-        pr_ids: form.pr_ids || [],
-        order_date: form.order_date,
-        expected_delivery_date: form.expected_delivery_date || null,
-        payment_terms_days: Number(form.payment_terms_days || 30),
-        lines: form.lines.map(l => ({
-          item_id: l.item_id, item_name: l.item_name,
-          qty: Number(l.qty), unit: l.unit,
-          unit_cost: Number(l.unit_cost || 0),
-          discount: Number(l.discount || 0),
-          tax_rate: Number(l.tax_rate || 0),
-        })),
-        notes: form.notes,
-      };
-      const res = await api.post("/procurement/pos", payload);
-      const po = unwrap(res);
-      toast.success("PO dibuat");
+      const linked = { ...form, lines: withPrRefs(form.lines, prSeed) };
+      for (const g of groupByVendor(linked)) {
+        const res = await api.post("/procurement/pos", {
+          vendor_id: g.vendor_id,
+          outlet_id: form.outlet_id,
+          pr_ids: prIdsOf(g.lines),
+          order_date: form.order_date,
+          expected_delivery_date: form.expected_delivery_date || null,
+          payment_terms_days: Number(form.payment_terms_days || 30),
+          lines: g.lines.map(l => ({
+            item_id: l.item_id, item_name: l.item_name,
+            qty: Number(l.qty), unit: l.unit,
+            unit_cost: Number(l.unit_cost || 0),
+            discount: Number(l.discount || 0),
+            tax_rate: Number(l.tax_rate || 0),
+            ...(l.pr_refs?.length ? { pr_refs: l.pr_refs } : {}),
+          })),
+          notes: form.notes,
+        });
+        saved.push({ po: unwrap(res), idx: g.idx });
+      }
       markSaved();
-      navigate(`/procurement/po/${po.id}`);
+      toast.success(saved.length > 1 ? `${saved.length} PO dibuat: ${saved.map(x => x.po.doc_no).join(", ")}` : "PO dibuat");
+      navigate(saved.length > 1 ? "/procurement/po" : `/procurement/po/${saved[0].po.id}`);
     } catch (e) {
-      toast.error(e.response?.data?.errors?.[0]?.message || "Gagal simpan");
+      const msg = e.response?.data?.errors?.[0]?.message || "Gagal simpan";
+      if (saved.length) {
+        // PO yang sudah tersimpan dikeluarkan dari form supaya tidak terkirim dua kali saat disimpan lagi
+        const done = new Set(saved.flatMap(x => x.idx));
+        setForm(f => ({ ...f, lines: f.lines.filter((_, i) => !done.has(i)) }));
+        setPrSeed(seed => leftOpen(form.lines.filter((_, i) => done.has(i)), seed).map(({ left, ...l }) => ({ ...l, qty: left })));
+        toast.error(`${saved.map(x => x.po.doc_no).join(", ")} sudah dibuat, tetapi sisanya gagal: ${msg}`);
+      } else toast.error(msg);
     } finally { setSaving(false); }
   }
 
@@ -355,9 +372,14 @@ export default function POForm() {
           </div>
         </div>
         <div className="space-y-1">
-          <Label className="text-xs md:text-sm font-medium">Outlet tujuan</Label>
+          <Label className="text-xs md:text-sm font-medium">Outlet tujuan *</Label>
           <div>
-            <OutletScopePicker
+            {prSeed.length > 0 && form.outlet_id ? (
+              <p className="flex h-9 items-center text-sm font-medium" data-testid="po-outlet-locked">
+                {allOutlets.find(o => o.id === form.outlet_id)?.name || "Toko PR"}
+                <span className="ml-2 text-xs font-normal text-muted-foreground">sesuai PR</span>
+              </p>
+            ) : <OutletScopePicker
               value={form.outlet_id}
               onChange={(id) => {
                 setOutletId(id);
@@ -366,10 +388,10 @@ export default function POForm() {
               outlets={scopedOutlets}
               isFullAccess={isFullAccess}
               allowAll={false}
-              placeholder="Central / Belum ditentukan"
+              placeholder="Pilih toko"
               className="[&>button]:min-w-0 [&>button]:flex-1"
               data-testid="po-outlet"
-            />
+            />}
           </div>
         </div>
         <div className="space-y-1">
@@ -401,6 +423,12 @@ export default function POForm() {
               PR {p.slice(0, 8)}
             </Link>
           ))}
+          {notOrdered.length > 0 && (
+            <p className="w-full text-amber-800 dark:text-amber-400" data-testid="po-pr-left-open">
+              <AlertTriangle className="inline h-3.5 w-3.5 mr-1 -mt-0.5" />
+              Tidak ikut di PO ini dan tetap terbuka di PR: {notOrdered.map(l => `${l.item_name} ${fmtNumber(l.left, 3)} ${l.unit}`).join(", ")}
+            </p>
+          )}
         </div>
       )}
 
@@ -421,7 +449,7 @@ export default function POForm() {
           rowClassName={(ln) => (ln.item_id && vendorCatalog[ln.item_id]?.availability_status === "unavailable") ? "bg-red-50" : ""}
           empty={<EmptyState title="Belum ada item" description="Tambah line item untuk Purchase Order." />}
           columns={[
-            { key: "item", label: "Item", primary: true, className: "min-w-[220px]",
+            { key: "item", label: "Item", primary: true, nowrap: false, className: "min-w-[220px]",
               render: (ln) => {
                 const i = ln._idx;
                 const vendorItem = ln.item_id ? vendorCatalog[ln.item_id] : null;
@@ -430,7 +458,7 @@ export default function POForm() {
                   <div>
                     <ItemAutocomplete
                       value={ln.item_name}
-                      onChange={v => setLine(i, "item_name", v)}
+                      onChange={v => setForm(f => ({ ...f, lines: f.lines.map((l, i) => (i === ln._idx ? { ...l, item_name: v, item_id: null } : l)) }))}
                       onSelect={(it) => {
                         setForm(f => {
                           const lines = [...f.lines];
@@ -446,6 +474,7 @@ export default function POForm() {
                       }}
                       dataTestId={`po-line-item-${i}`}
                     />
+                    <UnlinkedItemNote line={ln} testId={`po-line-unlinked-${i}`} />
                     <PriceCheckNote check={checks[i]} alertPct={alertPct} unitCost={ln.unit_cost} testId={`po-line-price-check-${i}`} />
                     {isUnavailable && (
                       <div className="flex items-center gap-1 mt-1">
@@ -462,6 +491,7 @@ export default function POForm() {
                         <AlertTriangle className="h-3 w-3" />
                         Split ke: <strong>{ln._alt_vendor_name}</strong>
                         <span className="text-muted-foreground">(PO terpisah)</span>
+                        <Button size="sm" variant="link" className="p-0 text-xs" onClick={() => undoSplit(i)} data-testid={`po-line-unsplit-${i}`}>Batalkan</Button>
                       </div>
                     )}
                     {vendorItem && !isUnavailable && vendorItem.current_price > 0 && !ln._needs_split && (
@@ -480,7 +510,10 @@ export default function POForm() {
               ) },
             { key: "unit", label: "Unit",
               render: (ln) => (
-                <Input value={ln.unit} aria-label={`Unit baris ${ln._idx + 1}`} onChange={e => setLine(ln._idx, "unit", e.target.value)} className="glass-input h-9 w-20" data-testid={`po-line-unit-${ln._idx}`} />
+                <ItemUnitField units={itemUnits[ln.item_id]} value={ln.unit} ariaLabel={`Unit baris ${ln._idx + 1}`}
+                  onChange={(unit, ratio) => setForm(f => ({ ...f, lines: f.lines.map((l, i) => (i === ln._idx
+                    ? { ...l, unit, ...(ratio !== 1 ? { unit_cost: rescale(l.unit_cost, ratio) } : {}) } : l)) }))}
+                  testId={`po-line-unit-${ln._idx}`} />
               ) },
             { key: "unit_cost", label: "Harga satuan", numeric: true,
               render: (ln) => {
@@ -602,8 +635,13 @@ export default function POForm() {
               priceSummary.overOffer > 0 && `${priceSummary.overOffer} baris di atas penawaran vendor`].filter(Boolean).join(" · ")}
           </span>
         )}
+        {vendorGroups.length > 1 && form.vendor_id && (
+          <span className="text-xs text-muted-foreground mr-2" data-testid="po-split-note">
+            {vendorGroups.map(g => `${g.vendor_name} (${g.lines.length} item)`).join(" · ")}
+          </span>
+        )}
         <Button onClick={save} disabled={saving} data-testid="po-save">
-          <Save /> {saving ? "Menyimpan…" : "Simpan PO"}
+          <Save /> {saving ? "Menyimpan…" : vendorGroups.length > 1 && form.vendor_id ? `Simpan ${vendorGroups.length} PO` : "Simpan PO"}
         </Button>
       </FormActionBar>
     </div>
@@ -668,12 +706,12 @@ export default function POForm() {
               className="flex-1 border-orange-300 dark:border-orange-500/30 text-orange-700 dark:text-orange-400 hover:bg-orange-50 dark:hover:bg-orange-500/10"
               data-testid="po-alt-return-pr"
               onClick={() => {
-                toast.info("Item akan dikembalikan ke PR pool untuk diproses terpisah");
+                if (form.lines[altVendorLineIdx]?.pr_refs?.length) toast.info("Item dikeluarkan dari PO ini dan tetap terbuka di PR");
                 removeLine(altVendorLineIdx);
                 setShowAltVendor(false);
               }}
             >
-              Cancel & Kembalikan ke PR
+              Hapus dari PO ini
             </Button>
           </div>
         </div>

@@ -89,7 +89,7 @@ async def list_budgets(
     if scope:
         q["scope"] = scope
     if approval_status:
-        q["approval_status"] = approval_status
+        q["approval_status"] = {"$in": [s.strip() for s in approval_status.split(",") if s.strip()]}
     if period_type:
         q["period_type"] = period_type
     if year:

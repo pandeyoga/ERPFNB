@@ -28,6 +28,7 @@ ADMIN = {"id": "u-adm", "email": "adm@contoh.com", "full_name": "Admin Uji", "ou
          "permissions": ["*"]}
 AKT = {"id": "u-akt", "email": "akt@contoh.com", "full_name": "Akuntan", "outlet_ids": ["*"], "role_ids": [],
        "permissions": ["finance.journal_entry.create"]}
+KEDUA = {**ADMIN, "id": "u-kedua", "email": "kedua@contoh.com", "full_name": "Orang Kedua"}
 
 
 def run(c):
@@ -97,23 +98,23 @@ def test_manual_journal_rules(db):
 
         one_cent_off = [{"coa_id": listrik, "dr": 10, "cr": 0}, {"coa_id": bank, "dr": 0, "cr": 5},
                         {"coa_id": bank, "dr": 0, "cr": 4.99}]
-        assert await _code(post_manual_journal(_je(one_cent_off), user=AKT)) == "JE_UNBALANCED"
+        assert await _code(post_manual_journal(_je(one_cent_off), user=AKT, sod_exempt="data uji")) == "JE_UNBALANCED"
 
         await db.chart_of_accounts.update_one({"id": gas}, {"$set": {"active": False}})
-        assert await _code(post_manual_journal(_je([{**ok[0], "coa_id": gas}, ok[1]]), user=AKT)) == "REF_INACTIVE"
+        assert await _code(post_manual_journal(_je([{**ok[0], "coa_id": gas}, ok[1]]), user=AKT, sod_exempt="data uji")) == "REF_INACTIVE"
         await db.chart_of_accounts.update_one({"id": bbm}, {"$set": {"type": "lainnya"}})
-        assert await _code(post_manual_journal(_je([{**ok[0], "coa_id": bbm}, ok[1]]), user=AKT)) == "COA_UNCLASSIFIED"
-        assert await _code(post_manual_journal(_je([{**ok[0], "coa_id": coa["5300"]}, ok[1]]), user=AKT)) \
+        assert await _code(post_manual_journal(_je([{**ok[0], "coa_id": bbm}, ok[1]]), user=AKT, sod_exempt="data uji")) == "COA_UNCLASSIFIED"
+        assert await _code(post_manual_journal(_je([{**ok[0], "coa_id": coa["5300"]}, ok[1]]), user=AKT, sod_exempt="data uji")) \
             == "COA_NOT_POSTABLE"
 
         ap = await gl_mapping.resolve("accounts_payable")
         to_ap = [{"coa_id": ap, "dr": 50_000, "cr": 0}, {"coa_id": bank, "dr": 0, "cr": 50_000}]
-        assert await _code(post_manual_journal(_je(to_ap), user=AKT)) == "COA_CONTROL_ACCOUNT"
+        assert await _code(post_manual_journal(_je(to_ap), user=AKT, sod_exempt="data uji")) == "COA_CONTROL_ACCOUNT"
         assert await db.journal_entries.count_documents({}) == 0
         koreksi = {**AKT, "permissions": [*AKT["permissions"], "finance.journal_entry.control_account"]}
-        je_ap = await post_manual_journal(_je(to_ap), user=koreksi)
+        je_ap = await post_manual_journal(_je(to_ap), user=koreksi, sod_exempt="data uji")
 
-        je = await post_manual_journal(_je(ok), user=AKT)
+        je = await post_manual_journal(_je(ok), user=AKT, sod_exempt="data uji")
         assert je["total_dr"] == je["total_cr"] == 100_000
         logs = {a["entity_id"]: a["action"] async for a in db.audit_log.find({"entity_type": "journal_entry"})}
         assert logs == {je_ap["id"]: "post_manual", je["id"]: "post_manual"}
@@ -130,9 +131,9 @@ def test_auto_reverse_validated_before_writing(db):
         coa = await _seed(db)
         lines = [{"coa_id": coa["5302"], "dr": 75_000, "cr": 0}, {"coa_id": coa["2150"], "dr": 0, "cr": 75_000}]
         with pytest.raises(ValidationError):
-            await post_manual_journal(_je(lines, entry_date=_month(1), auto_reverse=True), user=AKT)
+            await post_manual_journal(_je(lines, entry_date=_month(1), auto_reverse=True), user=AKT, sod_exempt="data uji")
         assert await db.journal_entries.count_documents({}) == 0
-        je = await post_manual_journal(_je(lines, auto_reverse=True), user=AKT)   # bulan ini → pembalik bulan depan
+        je = await post_manual_journal(_je(lines, auto_reverse=True), user=AKT, sod_exempt="data uji")   # bulan ini → pembalik bulan depan
         rev = await db.journal_entries.find_one({"id": je["reversal_je_id"]})
         assert je["reversed"] and rev["entry_date"] == _month(1)
         assert await db.audit_log.count_documents({"entity_id": je["id"], "action": "reverse"}) == 1
@@ -143,9 +144,15 @@ def test_auto_reverse_validated_before_writing(db):
 # ── Jurnal berulang (E-36) ────────────────────────────────────────────────────────────────────────────────────────────
 async def _template(coa: dict, **kw) -> dict:
     from services import recurring_journal_service as rj
-    return await rj.save_template({"name": "Sewa toko", "frequency": "monthly", "day": 5, "start_date": _month(-1),
+    return await _setujui(await rj.save_template({"name": "Sewa toko", "frequency": "monthly", "day": 5, "start_date": _month(-1),
                                    "lines": [{"coa_id": coa["5304"], "dr": 2_000_000, "cr": 0},
-                                             {"coa_id": coa["2150"], "dr": 0, "cr": 2_000_000}], **kw}, user=ADMIN)
+                                             {"coa_id": coa["2150"], "dr": 0, "cr": 2_000_000}], **kw}, user=ADMIN))
+
+
+async def _setujui(t: dict) -> dict:
+    """SEC-1: templat baru/diubah diposting sesudah disetujui orang kedua."""
+    from services import recurring_journal_service as rj
+    return await rj.approve_template(t["id"], user=KEDUA, rev=t["content_rev"])
 
 
 def test_recurring_one_journal_per_period_after_schedule_change(db):
@@ -158,7 +165,7 @@ def test_recurring_one_journal_per_period_after_schedule_change(db):
         t = await _template(coa)
         first = await rj.run_now(t["id"], user=ADMIN)
         assert first["date"] == _month(-1)[:8] + "05"
-        await rj.save_template({"day": 20}, user=ADMIN, tid=t["id"])
+        await _setujui(await rj.save_template({"day": 20}, user=ADMIN, tid=t["id"]))
         again = await rj.run_now(t["id"], user=ADMIN)
         assert again["je_id"] == first["je_id"] and again["replayed"]
         assert await db.journal_entries.count_documents({"recurring_id": t["id"]}) == 1
@@ -196,7 +203,8 @@ def test_recurring_key_is_unique_under_concurrency(db, monkeypatch):
         await core_db.ensure_indexes()
         lines = [{"coa_id": coa["5304"], "dr": 10_000, "cr": 0}, {"coa_id": coa["2150"], "dr": 0, "cr": 10_000}]
         yield_db_ops(monkeypatch)
-        ok, errs = await race(*(post_manual_journal(_je(lines), user=AKT, source_key="recurring:t-1:2026-11")
+        ok, errs = await race(*(post_manual_journal(_je(lines), user=AKT, source_key="recurring:t-1:2026-11",
+                                                    sod_exempt="data uji")
                                 for _ in range(3)))
         assert not errs and len({r["id"] for r in ok}) == 1
         assert await db.journal_entries.count_documents({"source_id": "recurring:t-1:2026-11"}) == 1

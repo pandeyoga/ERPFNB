@@ -9,9 +9,9 @@ from fastapi import APIRouter, Depends, Query
 
 from core.exceptions import ok_envelope
 from core.security import require_any_perm, require_perm
-from models.ai_in import (NonCashIn, ReceiptsAnalyzeIn, ReconAnalyzeIn, ReconApplyIn, ReconExportIn, ReconRuleIn,
-                          VendorStatementIn)
-from services.ai_finance import close, receipts, recon
+from models.ai_in import (NonCashIn, ReceiptsAnalyzeIn, ReconAnalyzeIn, ReconApplyIn, ReconChooseIn, ReconExportIn,
+                          ReconRuleIn, VendorStatementIn)
+from services.ai_finance import close, receipts, recon, settlement
 
 router = APIRouter(prefix="/api/ai/finance", tags=["ai-finance"])
 
@@ -41,6 +41,14 @@ async def apply_recon(session_id: str, payload: ReconApplyIn,
         raise ForbiddenError("Butuh izin finance.journal_entry.create untuk membukukan jurnal penyesuaian")
     return ok_envelope(await recon.apply(session_id, user, row_ids=list(payload.row_ids), analysis_id=payload.analysis_id,
                                          learn=payload.learn, entry_date=payload.entry_date))
+
+
+@router.post("/recon/{session_id}/choose", summary="Pilih penjualan untuk settlement QRIS/kartu yang punya beberapa kemungkinan")
+async def choose_settlement(session_id: str, payload: ReconChooseIn,
+                            user: dict = Depends(require_perm("finance.bank_reconciliation"))):
+    """{analysis_id, row_id, option_id} dari hasil analisis (baris `pilihan`) → baris menjadi usulan; bukukan lewat /apply."""
+    return ok_envelope(await settlement.choose(session_id, analysis_id=payload.analysis_id, row_id=payload.row_id,
+                                               option_id=payload.option_id))
 
 
 @router.get("/recon-rules", summary="Aturan rekonsiliasi yang dipelajari")

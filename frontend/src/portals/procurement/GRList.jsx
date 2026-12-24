@@ -1,7 +1,8 @@
-/** Goods Receipt — daftar GR yang sudah di-posting (stok + jurnal AP otomatis).
+/** Goods Receipt — daftar GR yang sudah di-posting (stok + jurnal AP otomatis). /procurement/gr/:id = satu GR saja
+ *  (tautan dari Payment & notifikasi selisih harga).
  *  Filter: outlet, vendor, rentang tanggal terima, cari no. GR / invoice. */
 import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { Plus, PackageOpen, FileText, Search, CheckCircle2, Undo2 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -10,6 +11,7 @@ import { useDebounce } from "@/hooks/useDebounce";
 import api, { unwrap, fetchAll } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { permitted } from "@/lib/portalGate";
+import { canOpenPath } from "@/lib/unifiedNav";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import PageHeader from "@/components/shared/PageHeader";
@@ -19,9 +21,10 @@ import { InlineHelp } from "@/components/shared/InlineHelp";
 import useOutletScope from "@/hooks/useOutletScope";
 import StatusPill from "@/components/shared/StatusPill";
 import EmptyState from "@/components/shared/EmptyState";
+import ErrorState from "@/components/shared/ErrorState";
 import DataTable from "@/components/shared/DataTable";
 import { fmtRp, fmtDate } from "@/lib/format";
-import ListToolbar from "@/components/shared/ListToolbar";
+import ListToolbar, { StatusTabs } from "@/components/shared/ListToolbar";
 import RowActions from "@/components/shared/RowActions";
 import { promptDialog } from "@/components/shared/confirmDialog";
 import { GRLineCondition } from "./GRCondition";
@@ -29,6 +32,8 @@ import { canDecideOwn } from "@/portals/finance/cashBankShared";
 
 export default function GRList() {
   const { user } = useAuth();
+  const { id: grId } = useParams();
+  const canCreate = permitted(user, "procurement.gr.create");
   const canSeeJournal = permitted(user, "finance.journal_entry.read");
   const canReverse = permitted(user, "procurement.gr.reverse");
   const canApproveMatch = permitted(user, "procurement.gr.match_approve");
@@ -71,22 +76,25 @@ export default function GRList() {
   const [dateTo, setDateTo] = useState("");
   const [search, setSearch] = useState("");
   const debouncedSearch = useDebounce(search.trim(), 350);
+  const [match, setMatch] = useState("");
   const [page, setPage] = useState(1);
 
   useEffect(() => { setPage(1); }, [debouncedSearch]);
 
   const filters = useMemo(() => {
+    if (grId) return { gr_id: grId };
     const f = {};
+    if (match) f.match_status = match;
     if (outletId) f.outlet_id = outletId;
     if (vendorId) f.vendor_id = vendorId;
     if (dateFrom) f.date_from = dateFrom;
     if (dateTo) f.date_to = dateTo;
     if (debouncedSearch) f.search = debouncedSearch;
     return f;
-  }, [outletId, vendorId, dateFrom, dateTo, debouncedSearch]);
+  }, [grId, match, outletId, vendorId, dateFrom, dateTo, debouncedSearch]);
   const hasFilter = Object.keys(filters).length > 0;
 
-  const { data, isLoading: loading } = usePaginatedList("/procurement/grs", filters, page, 20);
+  const { data, isLoading: loading, error, refetch } = usePaginatedList("/procurement/grs", filters, page, 20, grId ? { scope: false } : {});
   const items = data?.data || [];
   const meta = data?.meta || { total: 0, per_page: 20 };
 
@@ -157,16 +165,27 @@ export default function GRList() {
         actions={
           <>
             <InlineHelp id="gr-je-link" placement="bottom-end" />
-            <Button asChild data-testid="gr-new">
-              <Link to="/procurement/gr/new"><Plus /> Posting GR</Link>
-            </Button>
+            {canCreate && (
+              <Button asChild data-testid="gr-new">
+                <Link to="/procurement/gr/new"><Plus /> Posting GR</Link>
+              </Button>
+            )}
           </>
         }
       />
 
       <div className="glass-card overflow-hidden" data-testid="gr-table-card">
         {/* Filter menempel pada tabel yang difilternya (DESIGN_SYSTEM §10.3). */}
+        {grId ? (
+          <ListToolbar testId="gr-single-bar">
+            <span className="text-sm text-muted-foreground">Menampilkan satu GR.</span>
+            <Button asChild variant="outline" size="sm" data-testid="gr-show-all"><Link to="/procurement/gr">Lihat semua GR</Link></Button>
+          </ListToolbar>
+        ) : (
         <ListToolbar testId="gr-filters-card">
+          <StatusTabs value={match || "all"} onChange={(v) => { setMatch(v === "all" ? "" : v); setPage(1); }}
+            options={[{ key: "all", label: "Semua" }, { key: "variance", label: "Selisih Harga" }]}
+            ariaLabel="Filter selisih harga" testId="gr-filter-match" tabTestId={(k) => `gr-filter-match-${k}`} />
           <div className="relative w-full sm:w-64">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
             <Input
@@ -205,11 +224,12 @@ export default function GRList() {
           </div>
           {hasFilter && (
             <Button variant="ghost" size="sm" data-testid="gr-filter-reset"
-              onClick={() => { setSearch(""); setOutletId(""); setVendorId(""); setDateFrom(""); setDateTo(""); setPage(1); }}>
+              onClick={() => { setSearch(""); setOutletId(""); setVendorId(""); setDateFrom(""); setDateTo(""); setMatch(""); setPage(1); }}>
               Reset
             </Button>
           )}
         </ListToolbar>
+        )}
         <DataTable
           columns={columns}
           rows={items}
@@ -221,7 +241,7 @@ export default function GRList() {
           renderExpanded={(gr) => (
             <div className="space-y-2 text-sm" data-testid={`gr-detail-${gr.id}`}>
               <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs text-muted-foreground">
-                {gr.po_id && <span>PO: <Link to={`/procurement/po/${gr.po_id}`} className="text-foreground hover:underline" data-testid={`gr-po-link-${gr.id}`}>Lihat PO</Link></span>}
+                {gr.po_id && canOpenPath(user, `/procurement/po/${gr.po_id}`) && <span>PO: <Link to={`/procurement/po/${gr.po_id}`} className="text-foreground hover:underline" data-testid={`gr-po-link-${gr.id}`}>Lihat PO</Link></span>}
                 {gr.invoice_date && <span>Tgl invoice: <span className="text-foreground">{fmtDate(gr.invoice_date)}</span></span>}
                 {gr.payment_terms_days != null && <span>Termin: <span className="text-foreground">{gr.payment_terms_days} hari</span></span>}
                 {gr.notes && <span>Catatan: <span className="text-foreground">{gr.notes}</span></span>}
@@ -245,7 +265,12 @@ export default function GRList() {
                       </td>
                       <td className="text-right py-1.5">{ln.qty_ordered ?? "—"} {ln.unit}</td>
                       <td className={`text-right py-1.5 ${ln.qty_variance ? "text-amber-700 dark:text-amber-400 font-medium" : ""}`}>{ln.qty_received} {ln.unit}</td>
-                      <td className="text-right py-1.5">{fmtRp(ln.invoice_unit_cost ?? ln.unit_cost ?? 0)}</td>
+                      <td className="text-right py-1.5">
+                        {fmtRp(ln.invoice_unit_cost ?? ln.unit_cost ?? 0)}
+                        {ln.invoice_unit_cost != null && ln.invoice_unit_cost !== ln.unit_cost && (
+                          <div className="text-amber-800 dark:text-amber-400" data-testid={`gr-line-po-price-${gr.id}-${i}`}>Harga PO {fmtRp(ln.unit_cost)}</div>
+                        )}
+                      </td>
                       <td className="text-right py-1.5 font-medium">{fmtRp(ln.total_cost ?? ln.total ?? 0)}</td>
                     </tr>
                   ))}
@@ -255,13 +280,17 @@ export default function GRList() {
           )}
           empty={
             <div data-testid="gr-empty">
-              {hasFilter ? (
-                <EmptyState icon={PackageOpen} title="Tidak ada GR yang cocok"
-                  description="Ubah atau reset filter untuk melihat GR lain." />
+              {error ? (
+                <ErrorState onRetry={refetch} message={error.response?.status === 403
+                  ? "Anda tidak punya izin melihat daftar GR. Minta admin menambahkannya di layar Peran."
+                  : "Daftar GR gagal dimuat. Periksa koneksi, lalu coba lagi."} />
+              ) : hasFilter ? (
+                <EmptyState icon={PackageOpen} title={match ? "Tidak ada selisih harga yang menunggu" : "Tidak ada GR yang cocok"}
+                  description={grId ? "GR ini tidak ada atau milik toko di luar akses Anda." : "Ubah atau reset filter untuk melihat GR lain."} />
               ) : (
               <EmptyState icon={PackageOpen} title="Belum ada GR"
                 description="Posting GR setelah barang diterima dari vendor."
-                action={<Button asChild data-testid="gr-empty-new-btn"><Link to="/procurement/gr/new"><Plus /> Posting GR</Link></Button>}
+                action={canCreate && <Button asChild data-testid="gr-empty-new-btn"><Link to="/procurement/gr/new"><Plus /> Posting GR</Link></Button>}
               />
               )}
             </div>

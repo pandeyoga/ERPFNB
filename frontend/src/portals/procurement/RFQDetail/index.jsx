@@ -6,7 +6,7 @@ import { useState, useEffect, useCallback } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   ArrowLeft, Plus, Send, CheckCircle2, X, RefreshCw,
-  Trophy, Clock, FileCheck, AlertCircle, FileSearch, Search,
+  Trophy, Clock, FileCheck, AlertCircle, AlertTriangle, FileSearch, Search,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -25,13 +25,24 @@ import api, { fetchAll, unwrap } from "@/lib/api";
 import { formatCurrency } from "@/lib/format";
 import { confirmDialog } from "@/components/shared/confirmDialog";
 import StatusPill from "@/components/shared/StatusPill";
+import SimpleSelect from "@/components/shared/SimpleSelect";
+import ItemAutocomplete from "@/components/shared/ItemAutocomplete";
+import KeyFacts from "@/components/shared/KeyFacts";
+import { useAuth } from "@/lib/auth";
+import useOutletScope from "@/hooks/useOutletScope";
+import { fmtDate } from "@/lib/format";
+import ItemUnitField, { rescale, useItemUnits } from "../ItemUnitField";
+
+const BLANK_LINE = { item_id: null, item_name: "", qty: 1, uom: "pcs", est_unit_price: 0 };
 
 // ──── RFQ Create Form (when navigating to /rfq/new)
 export function RFQForm() {
   const navigate = useNavigate();
   const [vendors, setVendors] = useState([]);
   const [vendorQuery, setVendorQuery] = useState("");
-  const [, setItems] = useState([]); // master item belum dipakai form RFQ
+  const { scopedOutlets, outletId: contextOutletId } = useOutletScope("", { form: true });
+  const [outletId, setOutletId] = useState("");
+  const targetOutlet = outletId || contextOutletId; // awal = toko konteks TopNav; tetap harus terisi (M-149)
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({
     title: "",
@@ -39,31 +50,37 @@ export function RFQForm() {
     deadline: "",
     notes: "",
   });
-  const [lines, setLines] = useState([{ item_name: "", qty: 1, uom: "pcs", est_unit_price: 0 }]);
+  const [lines, setLines] = useState([BLANK_LINE]);
 
   useEffect(() => {
     // Semua vendor aktif (bukan hanya halaman pertama) — dipilih lewat pencarian di bawah.
     fetchAll("/master/vendors", { active: true }).then(r => setVendors(unwrap(r) || [])).catch(() => {});
-    api.get("/master/items").then(r => setItems(r.data.data?.items || r.data.data || []));
   }, []);
 
   const vq = vendorQuery.trim().toLowerCase();
   const shownVendors = vendors.filter(v =>
     form.vendor_ids.includes(v.id) || !vq || `${v.name} ${v.code || ""}`.toLowerCase().includes(vq));
 
-  const addLine = () => setLines(l => [...l, { item_name: "", qty: 1, uom: "pcs", est_unit_price: 0 }]);
+  const itemUnits = useItemUnits(lines.map(l => l.item_id));
+  const addLine = () => setLines(l => [...l, BLANK_LINE]);
   const removeLine = (i) => setLines(l => l.filter((_, idx) => idx !== i));
-  const updateLine = (i, key, val) => setLines(l => l.map((ln, idx) => idx === i ? { ...ln, [key]: val } : ln));
+  const patchLine = (i, patch) => setLines(l => l.map((ln, idx) => idx === i ? { ...ln, ...patch } : ln));
+  const updateLine = (i, key, val) => patchLine(i, { [key]: val });
 
   const handleSubmit = async () => {
     if (!form.title) return toast.error("Judul RFQ wajib diisi");
+    if (!targetOutlet) return toast.error("Pilih toko tujuan — PO hasil RFQ dikirim ke toko itu");
     if (form.vendor_ids.length === 0) return toast.error("Pilih setidaknya 1 vendor");
-    if (lines.every(l => !l.item_name)) return toast.error("Tambahkan setidaknya 1 item");
+    const filled = lines.filter(l => l.item_name);
+    if (!filled.length) return toast.error("Tambahkan setidaknya 1 item");
+    const noQty = filled.find(l => !(Number(l.qty) > 0));
+    if (noQty) return toast.error(`Isi qty ${noQty.item_name} (lebih dari 0)`);
     setSaving(true);
     try {
       const payload = {
         ...form,
-        items: lines.filter(l => l.item_name).map((l, i) => ({ ...l, line_no: i + 1 })),
+        outlet_id: targetOutlet,
+        items: filled.map((l, i) => ({ ...l, line_no: i + 1 })),
       };
       const res = await api.post("/rfq", payload);
       toast.success(`RFQ ${res.data.data.rfq_no} dibuat`);
@@ -95,6 +112,18 @@ export function RFQForm() {
           <div className="space-y-1">
             <Label htmlFor="rfq-form-title" className="text-xs md:text-sm font-medium">Judul RFQ *</Label>
             <Input id="rfq-form-title" value={form.title} onChange={e => setForm(f => ({ ...f, title: e.target.value }))} placeholder="Mis: Permintaan Harga Bahan Baku Mei 2026" data-testid="rfq-form-title" />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="rfq-form-outlet" className="text-xs md:text-sm font-medium">Toko tujuan *</Label>
+            <SimpleSelect
+              id="rfq-form-outlet"
+              value={targetOutlet}
+              onValueChange={setOutletId}
+              options={[{ value: "", label: "Pilih toko tujuan" }, ...scopedOutlets.map(o => ({ value: o.id, label: o.name }))]}
+              className="glass-input w-full"
+              testId="rfq-form-outlet"
+            />
+            <p className="text-xs text-muted-foreground">PO hasil RFQ dikirim dan dibebankan ke toko ini. Untuk beberapa toko, buat RFQ terpisah.</p>
           </div>
           <div className="space-y-1">
             <Label htmlFor="rfq-form-deadline" className="text-xs md:text-sm font-medium">Batas waktu balasan</Label>
@@ -158,15 +187,26 @@ export function RFQForm() {
         </CardHeader>
         <CardContent className="space-y-3">
           {lines.map((line, i) => (
-            <div key={i} className="flex gap-2 items-start" data-testid={`rfq-form-line-${i}`}>
-              <div className="flex-1 space-y-1">
-                <Input placeholder="Nama item" aria-label={`Nama item baris ${i + 1}`} value={line.item_name} onChange={e => updateLine(i, "item_name", e.target.value)} data-testid={`rfq-form-line-${i}-name`} />
+            <div key={i} className="flex flex-wrap sm:flex-nowrap gap-2 items-start" data-testid={`rfq-form-line-${i}`}>
+              <div className="w-full sm:w-auto sm:flex-1 space-y-1">
+                <ItemAutocomplete placeholder="Cari item…" ariaLabel={`Nama item baris ${i + 1}`} value={line.item_name}
+                  outletId={targetOutlet || undefined}
+                  onChange={v => patchLine(i, { item_name: v, item_id: null })}
+                  onSelect={it => patchLine(i, { item_name: it.name, item_id: it.id, uom: it.unit || line.uom })}
+                  dataTestId={`rfq-form-line-${i}-name`} />
+                {line.item_name && !line.item_id && (
+                  <p className="text-xs text-amber-800 dark:text-amber-400" data-testid={`rfq-form-line-${i}-unlinked`}>
+                    Belum dipilih dari daftar item: penerimaannya tidak menambah stok dan harganya tidak masuk Sourcing.
+                  </p>
+                )}
               </div>
               <div className="w-20">
                 <Input type="number" min="1" placeholder="Qty" aria-label={`Qty baris ${i + 1}`} value={line.qty} onChange={e => updateLine(i, "qty", Number(e.target.value))} data-testid={`rfq-form-line-${i}-qty`} />
               </div>
-              <div className="w-20">
-                <Input placeholder="Unit" aria-label={`Unit baris ${i + 1}`} value={line.uom} onChange={e => updateLine(i, "uom", e.target.value)} data-testid={`rfq-form-line-${i}-uom`} />
+              <div className="min-w-20">
+                <ItemUnitField units={itemUnits[line.item_id]} value={line.uom} ariaLabel={`Unit baris ${i + 1}`}
+                  onChange={(uom, ratio) => patchLine(i, { uom, ...(ratio !== 1 ? { est_unit_price: rescale(line.est_unit_price, ratio) } : {}) })}
+                  testId={`rfq-form-line-${i}-uom`} />
               </div>
               <div className="w-28">
                 <Input type="number" placeholder="Est. harga" aria-label={`Estimasi harga baris ${i + 1}`} value={line.est_unit_price || ""} onChange={e => updateLine(i, "est_unit_price", Number(e.target.value))} data-testid={`rfq-form-line-${i}-price`} />
@@ -188,10 +228,23 @@ export function RFQForm() {
   );
 }
 
+/** Penanda penawaran belum lengkap: barang yang tidak ditawar tidak ikut ke PO (M-148). */
+function QuoteCompleteness({ quote, testId }) {
+  if (quote.complete !== false || !quote.missing_items?.length) return null;
+  return (
+    <p className="flex items-start gap-1.5 text-xs text-amber-800 dark:text-amber-400" data-testid={testId}>
+      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+      <span>Belum lengkap: tidak menawar {quote.missing_items.join(", ")}</span>
+    </p>
+  );
+}
+
 // ──── RFQ Detail
 export default function RFQDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const { can } = useAuth();
+  const { scopedOutlets, allOutlets } = useOutletScope("", { form: true });
   const [rfq, setRfq] = useState(null);
   const [matrix, setMatrix] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -230,16 +283,29 @@ export default function RFQDetail() {
     }
   };
 
-  const openQuoteDialog = (vendorId, vendorName) => {
+  const handleChangeOutlet = async (outletId) => {
+    if (!outletId) return;
+    try {
+      await api.put(`/rfq/${id}`, { outlet_id: outletId });
+      toast.success("Toko tujuan disimpan");
+      load();
+    } catch (err) {
+      toast.error(err.response?.data?.errors?.[0]?.message || "Gagal mengubah toko tujuan");
+    }
+  };
+
+  // Baris penawaran selalu per baris RFQ (line_id), harga kosong = vendor tidak menawar barang itu (M-147/M-148)
+  const openQuoteDialog = (vendorId) => {
     setQuoteVendorId(vendorId);
     const existingQuote = rfq?.quotes?.find(q => q.vendor_id === vendorId);
     setQuoteForm({
       lines: (rfq?.items || []).map(item => {
-        const existingLine = existingQuote?.lines?.find(l => l.item_id === item.item_id);
+        const existingLine = existingQuote?.lines?.find(l => l.line_id === item.line_id);
         return {
-          item_id: item.item_id,
+          line_id: item.line_id,
           item_name: item.item_name,
-          unit_price: existingLine?.unit_price || 0,
+          label: `${item.item_name} — ${item.qty} ${item.uom}`,
+          unit_price: existingLine?.unit_price ?? "",
           moq: existingLine?.moq || 1,
           lead_time_days: existingLine?.lead_time_days || 3,
           notes: existingLine?.notes || "",
@@ -253,7 +319,10 @@ export default function RFQDetail() {
   const handleSaveQuote = async () => {
     setSaving(true);
     try {
-      await api.post(`/rfq/${id}/quotes/${quoteVendorId}`, quoteForm);
+      await api.post(`/rfq/${id}/quotes/${quoteVendorId}`, {
+        notes: quoteForm.notes,
+        lines: quoteForm.lines.map(({ label, unit_price, ...l }) => ({ ...l, unit_price: Number(unit_price) > 0 ? Number(unit_price) : null })),
+      });
       toast.success("Penawaran disimpan");
       setQuoteDialog(false);
       load();
@@ -265,11 +334,21 @@ export default function RFQDetail() {
   };
 
   const handleAccept = async (vendorId) => {
-    if (!(await confirmDialog("Terima penawaran vendor ini dan buat PO draft?"))) return;
+    const outletName = allOutlets.find(o => o.id === rfq.outlet_id)?.name || "toko tujuan RFQ";
+    if (!rfq.outlet_id) { setActiveTab("overview"); toast.error("Pilih toko tujuan RFQ dulu — PO dikirim ke toko itu"); return; }
+    const quote = rfq.quotes?.find(q => q.vendor_id === vendorId);
+    const missing = quote?.missing_items || [];
+    if (!(await confirmDialog({
+      title: `Terima penawaran ${quote?.vendor_name || "vendor ini"}?`,
+      description: `PO draft ${formatCurrency(quote?.total_est || 0)} (belum termasuk PPN) dibuat untuk ${outletName}.`
+        + (missing.length ? ` Vendor ini tidak menawar ${missing.join(", ")}, jadi barang itu tidak ikut ke PO dan harus dibeli terpisah.` : ""),
+      confirmText: missing.length ? "Terima tanpa barang itu" : "Terima & buat PO",
+      testId: "rfq-accept-confirm",
+    }))) return;
     setAccepting(vendorId);
     try {
-      const res = await api.post(`/rfq/${id}/accept/${vendorId}`);
-      toast.success(`PO ${res.data.data?.po?.po_no || ""} berhasil dibuat!`);
+      const res = await api.post(`/rfq/${id}/accept/${vendorId}`, null, missing.length ? { params: { allow_incomplete: true } } : undefined);
+      toast.success(`PO ${res.data.data?.po?.doc_no || ""} dibuat untuk ${outletName}`);
       load();
     } catch (err) {
       toast.error(err.response?.data?.errors?.[0]?.message || "Gagal menerima penawaran");
@@ -289,6 +368,9 @@ export default function RFQDetail() {
 
   const quotedVendorIds = (rfq.quotes || []).map(q => q.vendor_id);
   const vendorMap = rfq.vendor_map || {};
+  const isOpen = !["accepted", "accepting", "cancelled"].includes(rfq.status);
+  const outletName = allOutlets.find(o => o.id === rfq.outlet_id)?.name || "";
+  const outletOptions = [{ value: "", label: "Pilih toko tujuan" }, ...scopedOutlets.map(o => ({ value: o.id, label: o.name }))];
 
   return (
     <div className="space-y-3 lg:space-y-4" data-testid="rfq-detail-page">
@@ -322,7 +404,15 @@ export default function RFQDetail() {
               )}
             </>
           }
-        />
+        >
+          <KeyFacts testId="rfq-key-facts" items={[
+            { label: "Toko tujuan", testId: "rfq-detail-outlet", value: isOpen && can("procurement.rfq.create")
+              ? <SimpleSelect value={rfq.outlet_id || ""} onValueChange={handleChangeOutlet} options={outletOptions}
+                  ariaLabel="Toko tujuan" className="glass-input w-[220px]" testId="rfq-detail-outlet-select" />
+              : outletName || "Belum dipilih" },
+            { label: "Batas waktu balasan", value: rfq.deadline ? fmtDate(rfq.deadline) : "" },
+          ]} />
+        </PageHeader>
       </div>
 
       <Tabs value={activeTab} onValueChange={setActiveTab}>
@@ -341,7 +431,10 @@ export default function RFQDetail() {
                 <div className="space-y-2">
                   {(rfq.items || []).map((item, i) => (
                     <div key={i} className="flex items-center justify-between text-sm" data-testid={`rfq-overview-item-${i}`}>
-                      <span>{item.item_name}</span>
+                      <span>
+                        {item.item_name}
+                        {!item.item_id && <span className="block text-xs text-amber-800 dark:text-amber-400">Tidak terhubung ke daftar item: tidak menambah stok, harga tidak masuk Sourcing</span>}
+                      </span>
                       <span className="text-muted-foreground">{item.qty} {item.uom}</span>
                     </div>
                   ))}
@@ -396,13 +489,16 @@ export default function RFQDetail() {
                         {quote.lines?.map((ln, i) => (
                           <div key={i} className="flex justify-between text-sm">
                             <span className="text-muted-foreground">{ln.item_name || ln.item_id}</span>
-                            <span className="font-medium tabular-nums">{formatCurrency(ln.unit_price)}</span>
+                            {ln.unit_price == null
+                              ? <span className="text-amber-800 dark:text-amber-400">Tidak menawar</span>
+                              : <span className="font-medium tabular-nums">{formatCurrency(ln.unit_price)}</span>}
                           </div>
                         ))}
                         <div className="flex justify-between text-sm font-semibold border-t pt-1 mt-1">
                           <span>Total estimasi</span>
                           <span className="tabular-nums">{formatCurrency(quote.total_est || 0)}</span>
                         </div>
+                        <QuoteCompleteness quote={quote} testId={`rfq-quote-incomplete-${vid}`} />
                       </div>
                     )}
                     <div className="flex gap-2">
@@ -410,19 +506,19 @@ export default function RFQDetail() {
                         size="sm"
                         variant={quote ? "outline" : "default"}
                         className="flex-1"
-                        onClick={() => openQuoteDialog(vid, vname)}
-                        disabled={rfq.status === "accepted" || rfq.status === "cancelled"}
+                        onClick={() => openQuoteDialog(vid)}
+                        disabled={!isOpen}
                         data-testid={`rfq-quote-edit-${vid}`}
                       >
                         {quote ? "Ubah penawaran" : "Input penawaran"}
                       </Button>
-                      {quote && rfq.status !== "accepted" && rfq.status !== "cancelled" && (
+                      {quote && isOpen && (
                         <Button
                           size="sm"
                           variant="success"
                           className="flex-1"
                           onClick={() => handleAccept(vid)}
-                          disabled={accepting === vid}
+                          disabled={accepting === vid || !quote.quoted_items}
                           data-testid={`rfq-quote-accept-${vid}`}
                         >
                           {accepting === vid
@@ -452,7 +548,7 @@ export default function RFQDetail() {
                 <CardContent className="p-0">
                   <DataTable
                     rows={matrix.items}
-                    keyField="item_id"
+                    keyField="line_id"
                     rowTestIdPrefix="rfq-compare-row"
                     columns={[
                       { key: "item_name", label: "Item", primary: true, headerClassName: "min-w-[140px]",
@@ -471,7 +567,7 @@ export default function RFQDetail() {
                               {q.is_cheapest && <Trophy className="inline h-3 w-3 ml-1" />}
                             </div>
                           ) : (
-                            <span className="text-xs text-muted-foreground">—</span>
+                            <span className="text-xs text-muted-foreground">Tidak menawar</span>
                           );
                         },
                       })),
@@ -483,6 +579,8 @@ export default function RFQDetail() {
                         {matrix.vendors.map((v) => (
                           <td key={v.vendor_id} className="px-4 py-2.5 text-center tabular-nums">
                             {formatCurrency(v.total_est)}
+                            {v.is_lowest_total && matrix.vendors.length > 1 && <Trophy className="inline h-3 w-3 ml-1" aria-label="Total termurah" />}
+                            {!v.complete && <span className="block text-xs font-normal text-amber-800 dark:text-amber-400">Belum lengkap ({v.quoted_items}/{v.item_count})</span>}
                           </td>
                         ))}
                       </tr>
@@ -491,23 +589,33 @@ export default function RFQDetail() {
                 </CardContent>
               </Card>
 
-              {rfq.status !== "accepted" && rfq.status !== "cancelled" && (
-                <div className="flex flex-wrap gap-2" data-testid="rfq-compare-accept-buttons">
-                  {matrix.vendors.map(v => (
-                    <Button
-                      key={v.vendor_id}
-                      onClick={() => handleAccept(v.vendor_id)}
-                      disabled={accepting === v.vendor_id || !rfq.quotes?.some(q => q.vendor_id === v.vendor_id)}
-                      variant="outline"
-                      data-testid={`rfq-compare-accept-${v.vendor_id}`}
-                    >
-                      {accepting === v.vendor_id
-                        ? <RefreshCw className="animate-spin" />
-                        : <Trophy />}
-                      Terima {v.vendor_name}
-                    </Button>
-                  ))}
-                </div>
+              {isOpen && (
+                <Card data-testid="rfq-compare-accept-buttons">
+                  <CardHeader><CardTitle>Pilih vendor</CardTitle></CardHeader>
+                  <CardContent className="divide-y divide-border/50">
+                    {matrix.vendors.map(v => (
+                      <div key={v.vendor_id} className="flex flex-wrap items-center justify-between gap-2 py-2 first:pt-0 last:pb-0">
+                        <div className="min-w-0 text-sm">
+                          <span className="font-medium">{v.vendor_name}</span>
+                          <span className="ml-2 tabular-nums text-muted-foreground">{formatCurrency(v.total_est)}</span>
+                          <QuoteCompleteness quote={v} testId={`rfq-compare-incomplete-${v.vendor_id}`} />
+                        </div>
+                        <Button
+                          size="sm"
+                          onClick={() => handleAccept(v.vendor_id)}
+                          disabled={accepting === v.vendor_id || !v.quoted_items}
+                          variant="outline"
+                          data-testid={`rfq-compare-accept-${v.vendor_id}`}
+                        >
+                          {accepting === v.vendor_id
+                            ? <RefreshCw className="animate-spin" />
+                            : <Trophy />}
+                          Terima {v.vendor_name}
+                        </Button>
+                      </div>
+                    ))}
+                  </CardContent>
+                </Card>
               )}
             </div>
           )}
@@ -519,15 +627,16 @@ export default function RFQDetail() {
         <DialogContent className="max-w-xl" data-testid="quote-dialog">
           <DialogHeader><DialogTitle>Penawaran — {vendorMap[quoteVendorId] || quoteVendorId}</DialogTitle></DialogHeader>
           <div className="space-y-4 py-2">
+            <p className="text-xs text-muted-foreground">Kosongkan harga bila vendor tidak menawar barang itu.</p>
             {quoteForm.lines.map((line, i) => (
               <div key={i} className="space-y-2" data-testid={`quote-line-${i}`}>
-                <p className="text-sm font-medium">{line.item_name || `Item ${i + 1}`}</p>
+                <p className="text-sm font-medium">{line.label || `Item ${i + 1}`}</p>
                 <div className="grid grid-cols-3 gap-2">
                   <div className="space-y-1">
                     <Label htmlFor={`quote-line-${i}-price`} className="text-xs">Harga satuan (Rp)</Label>
-                    <Input id={`quote-line-${i}-price`} type="number" min="0" value={line.unit_price || ""}
-                      onChange={e => setQuoteForm(f => ({ ...f, lines: f.lines.map((l, idx) => idx === i ? { ...l, unit_price: Number(e.target.value) } : l) }))}
-                      placeholder="0"
+                    <Input id={`quote-line-${i}-price`} type="number" min="0" value={line.unit_price}
+                      onChange={e => setQuoteForm(f => ({ ...f, lines: f.lines.map((l, idx) => idx === i ? { ...l, unit_price: e.target.value } : l) }))}
+                      placeholder="Tidak menawar"
                       data-testid={`quote-line-${i}-price`}
                     />
                   </div>

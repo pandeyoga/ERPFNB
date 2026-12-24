@@ -3,7 +3,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
-  ArrowLeft, Send, Ban, Truck, FileCheck, CheckCircle2, XCircle, ClipboardCheck,
+  ArrowLeft, Send, Ban, Truck, FileCheck, ClipboardCheck,
   FileDown, Mail,
 } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
@@ -26,6 +26,8 @@ import { fmtRp, fmtDate } from "@/lib/format";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
+import { ApprovalButtons, ApprovalNote, confirmApprove, viewerDecision } from "@/components/shared/approvalDecision";
+import { canOpenPath } from "@/lib/unifiedNav";
 
 import { fetchAll } from "@/lib/api";
 import KeyFacts from "@/components/shared/KeyFacts";
@@ -35,7 +37,7 @@ import { usePriceCheck, PriceCheckNote, priceCheckSummary } from "./priceCheck";
 export default function PODetail() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { can } = useAuth();
+  const { can, user } = useAuth();
   const [po, setPo] = useState(null);
   const [state, setState] = useState(null);
   const [vendors, setVendors] = useState([]);
@@ -56,14 +58,14 @@ export default function PODetail() {
     setLoading(true);
     try {
       const [poRes, v, o, st] = await Promise.all([
-        api.get(`/procurement/pos/${id}`),
+        api.get(`/procurement/pos/${id}`).catch(() => null),      // 403/404 → kartu "PO tidak ditemukan"
         fetchAll("/master/vendors"),
         fetchAll("/master/outlets"),
         api.get(`/procurement/pos/${id}/approval-state`).catch(() => null),
       ]);
       setVendors(unwrap(v) || []);
       setOutlets(unwrap(o) || []);
-      setPo(unwrap(poRes) || null);
+      setPo(poRes ? unwrap(poRes) : null);
       setState(st ? unwrap(st) : null);
     } finally { setLoading(false); }
   }, [id]);
@@ -118,7 +120,9 @@ export default function PODetail() {
     } finally { setActing(false); }
   }
   async function approve() {
-    if (!(await confirmDialog("Setujui PO ini?"))) return;
+    const d = viewerDecision(state?.viewer);
+    if (!(await confirmApprove({ label: "Purchase Order", title: docNo, party: vendorName, outlet: outletName,
+      amount: Number(po.grand_total || 0), step: hasWf ? d.stepLabel : null, nextStep: d.nextStepLabel, warning: d.warning }))) return;
     try {
       setActing(true);
       await api.post(`/procurement/pos/${id}/approve`, { note: "Approved" });
@@ -199,7 +203,9 @@ export default function PODetail() {
   if (!po) return (
     <div className="glass-card" data-testid="po-detail-not-found">
       <EmptyState icon={FileCheck} title="PO tidak ditemukan" description="PO mungkin sudah dihapus atau Anda tidak punya akses."
-        action={<Button asChild variant="outline"><Link to="/procurement/po"><ArrowLeft /> Kembali ke Purchase Orders</Link></Button>} />
+        action={<Button asChild variant="outline">{canOpenPath(user, "/procurement/po")
+          ? <Link to="/procurement/po"><ArrowLeft /> Kembali ke Purchase Orders</Link>
+          : <Link to="/my-approvals"><ArrowLeft /> Kembali ke Pusat Persetujuan</Link>}</Button>} />
     </div>
   );
 
@@ -207,12 +213,6 @@ export default function PODetail() {
   const outletName = po.outlet_id ? (outlets.find(o => o.id === po.outlet_id)?.name || po.outlet_id) : "Central";
   const hasWf = !!state?.has_workflow;
   const wfNeedsApproval = hasWf && !state.is_complete && !state.is_rejected;
-
-  let canApproveNow = false;
-  if (wfNeedsApproval) {
-    const required = state.steps?.[state.current_step_idx]?.any_of_perms || [];
-    canApproveNow = required.some(p => can(p)) || can("*");
-  }
 
   // PO must be in awaiting_approval to be approved
   const isAwaitingApproval = po.status === "awaiting_approval";
@@ -251,16 +251,9 @@ export default function PODetail() {
                 { label: "Tutup sisa PO", icon: Ban, destructive: true, hidden: !canCloseRemainder, disabled: acting,
                   onSelect: closeRemainder, testId: "po-close-remainder" },
               ]} />
-              {wfNeedsApproval && isAwaitingApproval && canApproveNow && (
-                <>
-                  <Button onClick={() => { setRejectOpen(true); setReason(""); }}
-                    variant="outline" disabled={acting} className="text-destructive hover:text-destructive" data-testid="po-reject">
-                    <XCircle /> Tolak
-                  </Button>
-                  <Button onClick={approve} disabled={acting} data-testid="po-approve">
-                    <CheckCircle2 /> Setujui
-                  </Button>
-                </>
+              {isAwaitingApproval && (
+                <ApprovalButtons viewer={state?.viewer} busy={acting} onApprove={approve}
+                  onReject={() => { setRejectOpen(true); setReason(""); }} prefix="po" noteId="po-approval-note" />
               )}
               {canSubmitForApproval && (
                 <Button onClick={submitForApproval} disabled={acting} data-testid="po-submit">
@@ -298,16 +291,16 @@ export default function PODetail() {
         </PageHeader>
       </div>
 
-      {hasWf && (
+      {(hasWf || isAwaitingApproval) && (
         <div className="glass-card p-4" data-testid="po-approval-progress-card">
           <h3 className="text-sm md:text-base font-semibold mb-3">Progres approval</h3>
           <ApprovalProgress state={state} />
-          {wfNeedsApproval && ["draft", "awaiting_approval"].includes(po.status) && (
+          {isAwaitingApproval && (
+            <ApprovalNote viewer={state?.viewer} id="po-approval-note" testId="po-approval-step-info" />
+          )}
+          {wfNeedsApproval && po.status === "draft" && (
             <p className="text-xs text-muted-foreground mt-3" data-testid="po-approval-step-info">
-              Tahap saat ini: <b>{state.steps[state.current_step_idx]?.label}</b>.
-              {canApproveNow && isAwaitingApproval ? " Anda berwenang menyetujui di tahap ini." :
-                isAwaitingApproval ? " Menunggu approver yang berwenang." :
-                po.status === "draft" ? " PO masih draft. Klik 'Ajukan approval'." : ""}
+              Tahap pertama: <b>{state.steps[state.current_step_idx]?.label}</b>. PO masih draft. Klik 'Ajukan approval'.
             </p>
           )}
         </div>

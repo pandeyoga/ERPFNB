@@ -14,6 +14,7 @@ from core.money import MoneyError, cents_to_float, dual, from_cents, require_cen
 from core.tx import tx_active
 from services import gl_mapping
 from services._money.spec import mark as money_mark
+from services.master_refs import bank_gl_account
 from utils.number_series import next_doc_no
 
 logger = logging.getLogger("aurora.journal")
@@ -264,10 +265,12 @@ def payment_method_kind(pm: dict) -> str:
 
 
 async def _bank_gl(pm: dict, ba: dict | None) -> Optional[str]:
+    """Akun rekening metode bayar; metode tanpa rekening → None. Rekening tanpa Akun GL → ditolak (M-390, dulu diam-diam
+    dicatat ke bank utama/kas)."""
     if not pm.get("bank_account_id"):
         return None
     ba = ba or await get_db().bank_accounts.find_one({"id": pm["bank_account_id"]})
-    return (ba or {}).get("gl_account_id") or None
+    return bank_gl_account(ba, field="payment_method_id") if ba else None
 
 
 async def resolve_payment_target(pm: dict | None, outlet_id: str | None, ba: dict | None = None) -> str:
@@ -359,7 +362,10 @@ async def check_payment_method_master(doc: dict) -> str:
     elif kind in PMT.NEEDS_ACCOUNT:
         raise ValidationError(f"Metode bertipe '{PMT.LABELS[kind]}' wajib memilih Akun GL — tanpa akun, transaksi "
                               "ditolak (tidak dicatat sebagai Kas)", field="gl_account_id")
-    if doc.get("bank_account_id") and not await db.bank_accounts.find_one(
-            {"id": doc["bank_account_id"], "deleted_at": None}, {"_id": 1}):
-        raise ValidationError("Rekening bank metode bayar tidak ditemukan", field="bank_account_id")
+    if doc.get("bank_account_id"):
+        ba = await db.bank_accounts.find_one({"id": doc["bank_account_id"], "deleted_at": None})
+        if not ba:
+            raise ValidationError("Rekening bank metode bayar tidak ditemukan", field="bank_account_id")
+        if not gl and kind in (PMT.CASH, PMT.TRANSFER):
+            bank_gl_account(ba)       # M-390: uangnya langsung dijurnal ke akun rekening ini
     return kind

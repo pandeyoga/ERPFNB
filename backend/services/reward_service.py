@@ -6,6 +6,7 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 import uuid
 
 from core.audit import log as audit_log
+from core.clock import parse_instant
 from core.exceptions import ConflictError, ValidationError
 
 from models.reward import (
@@ -14,13 +15,16 @@ from models.reward import (
     RewardInDB,
     RewardUpdate,
     RedemptionResponse,
+    reward_benefit,
 )
 from services.loyalty_service import create_transaction
 from services.customer_service import get_customer_by_id
-from utils.codes import insert_with_unique_code, secure_code
+from utils.codes import insert_with_unique_code, secure_code, set_unique_code
 
 
 VOUCHER_CODE_LEN = 10
+VOUCHER_VALIDITY_DAYS = 30                                        # voucher tanpa `validity_days`
+_NULLABLE = {"stock", "image_url", "discount_type", "discount_value", "validity_days"}      # boleh dikosongkan lagi
 
 
 def generate_voucher_code() -> str:
@@ -32,6 +36,25 @@ def generate_voucher_code() -> str:
 async def _audit_reward(actor: Optional[str], reward_id: str, action: str, before: Optional[dict], after: dict) -> None:
     await audit_log(user_id=actor, entity_type="loyalty_reward", entity_id=reward_id, action=action,
                     before=before, after=after)
+
+
+def _checked_benefit(category: str, discount_type: Optional[str], discount_value: Optional[float]) -> dict:
+    """Jenis & nilai yang disimpan; voucher tanpa keduanya ditolak (M-284: kasir tidak tahu harus memberi apa)."""
+    if category != "voucher":
+        if discount_type in ("percentage", "fixed"):
+            raise ValidationError("Potongan harga hanya untuk kategori Voucher. Ganti kategorinya, atau kosongkan jenis "
+                                  "potongan.", field="discount_type")
+        return {"discount_type": "item", "discount_value": None}
+    if discount_type is None:
+        raise ValidationError("Pilih isi voucher: potongan persen, potongan rupiah, atau gratis barang/menu.",
+                              field="discount_type")
+    if discount_type == "item":
+        return {"discount_type": "item", "discount_value": None}
+    if not discount_value or discount_value <= 0:
+        raise ValidationError("Isi nilai potongan voucher (lebih dari 0).", field="discount_value")
+    if discount_type == "percentage" and discount_value > 100:
+        raise ValidationError("Potongan persen paling besar 100.", field="discount_value")
+    return {"discount_type": discount_type, "discount_value": discount_value}
 
 
 async def create_reward(db: AsyncIOMotorDatabase, reward_data: RewardCreate, *,
@@ -49,6 +72,8 @@ async def create_reward(db: AsyncIOMotorDatabase, reward_data: RewardCreate, *,
         "image_url": reward_data.image_url,
         "stock": reward_data.stock,
         "is_active": reward_data.is_active,
+        **_checked_benefit(reward_data.category, reward_data.discount_type, reward_data.discount_value),
+        "validity_days": reward_data.validity_days,
         "created_at": now,
         "updated_at": now,
     }
@@ -121,6 +146,8 @@ async def get_all_rewards_with_stats(
         # Remove MongoDB _id (ObjectId) which is not JSON serializable
         r_dict.pop("_id", None)
         r_dict["redemption_count"] = count_map.get(r["id"], 0)
+        r_dict["benefit_label"] = reward_benefit(r.get("category"), r.get("discount_type"),
+                                                 r.get("discount_value"))["benefit_label"]
         # Ensure datetime fields are serialized properly
         for field in ("created_at", "updated_at"):
             if field in r_dict and hasattr(r_dict[field], "isoformat"):
@@ -145,12 +172,19 @@ async def update_reward(
     *,
     actor: Optional[str] = None,
 ) -> Optional[RewardInDB]:
-    """Update reward. Hanya field yang berubah yang disimpan & dicatat di audit_log."""
+    """Update reward. Hanya field yang berubah yang disimpan & dicatat di audit_log; null mengosongkan field `_NULLABLE`
+    (mis. stok kembali tanpa batas), untuk field lain diabaikan."""
     reward = await get_reward_by_id(db, reward_id)
     if not reward:
         return None
     changes = {k: v for k, v in update_data.dict(exclude_unset=True).items()
-               if v is not None and v != getattr(reward, k, None)}
+               if (v is not None or k in _NULLABLE) and v != getattr(reward, k, None)}
+    if changes.keys() & {"category", "discount_type", "discount_value"}:
+        want = {k: changes.get(k, getattr(reward, k)) for k in ("category", "discount_type", "discount_value")}
+        if changes.get("category", "voucher") != "voucher" and "discount_type" not in changes:
+            want["discount_type"] = None                    # pindah ke barang/pengalaman: potongan lama gugur
+        fixed = _checked_benefit(**want)
+        changes = {k: v for k, v in {**changes, **fixed}.items() if v != getattr(reward, k, None)}
     if not changes:
         return reward
     if changes.get("is_active") and changes.get("points_required", reward.points_required) < MIN_REWARD_POINTS:
@@ -288,6 +322,7 @@ async def list_all_redemptions_filtered(
         ):
             customer_map[c["id"]] = {"email": c.get("email"), "full_name": c.get("full_name")}
 
+    benefits = await redemption_benefits(docs)
     items = []
     for d in docs:
         cid = d.get("customer_id")
@@ -303,12 +338,41 @@ async def list_all_redemptions_filtered(
             "reward_name": d.get("reward_name"),
             "points_used": d.get("points_used"),
             "voucher_code": d.get("voucher_code"),
+            "benefit_label": benefits[d.get("id")]["benefit_label"],
             "status": d.get("status"),
             "created_at": created.isoformat() if hasattr(created, "isoformat") else str(created),
             "expires_at": expires.isoformat() if expires and hasattr(expires, "isoformat") else (str(expires) if expires else None),
         })
 
     return {"items": items, "total": total, "limit": limit, "skip": skip}
+
+
+async def redemption_benefits(docs: List[dict]) -> dict:
+    """{redemption_id: {"discount_type", "discount_value", "benefit_label"}} — isi yang dikunci saat hadiah ditukar;
+    penukaran lama (tanpa salinan) memakai data rewardnya sekarang."""
+    from core.db import get_db
+    old = {d.get("reward_id") for d in docs if not d.get("discount_type")}
+    rewards = {r["id"]: r async for r in get_db().rewards.find(
+        {"id": {"$in": list(old)}}, {"_id": 0, "id": 1, "category": 1, "discount_type": 1, "discount_value": 1})} if old else {}
+    out = {}
+    for d in docs:
+        src = d if d.get("discount_type") else rewards.get(d.get("reward_id")) or {"category": "voucher"}
+        out[d.get("id")] = reward_benefit(src.get("reward_category") or src.get("category"), src.get("discount_type"),
+                                          src.get("discount_value"))
+    return out
+
+
+async def assign_missing_redemption_codes() -> dict:
+    """M-285: penukaran lama hadiah barang/pengalaman yang belum diambil tidak punya kode, jadi kasir tidak bisa
+    memprosesnya → beri kode unik (migrasi sekali jalan, idempoten). Tanpa kedaluwarsa baru."""
+    from core.db import get_db
+    db = get_db()
+    changed = 0
+    async for d in db.redemptions.find({"status": "pending", "voucher_code": None}, {"_id": 0, "id": 1}):
+        await set_unique_code(db.redemptions, {"id": d["id"], "status": "pending", "voucher_code": None}, "voucher_code",
+                              generate_voucher_code)
+        changed += 1
+    return {"changed": changed}
 
 
 async def redeem_reward(
@@ -326,24 +390,24 @@ async def redeem_reward(
         raise ValueError("Reward not found")
     
     if not reward.is_active:
-        raise ValueError("Reward is not available")
+        raise ValueError("Reward ini sedang tidak tersedia. Pilih reward lain.")
 
     if reward.points_required < MIN_REWARD_POINTS:   # SEC-6: data lama — jangan pernah memberi poin atau reward gratis
         raise ValueError("Reward ini belum bisa ditukar karena jumlah poinnya belum diatur. Hubungi outlet kami.")
     
     if customer.total_points < reward.points_required:
-        raise ValueError(f"Insufficient points. Need {reward.points_required}, have {customer.total_points}")
+        raise ValueError(f"Poin belum cukup. Reward ini butuh {reward.points_required} poin, saldo Anda "
+                         f"{customer.total_points} poin.")
     
     if reward.stock is not None and reward.stock <= 0:
-        raise ValueError("Reward out of stock")
+        raise ValueError("Stok reward ini habis. Pilih reward lain.")
     
-    voucher_code = None
-    if reward.category == "voucher":
-        voucher_code = generate_voucher_code()
-    
+    # M-285: semua kategori mendapat kode — kasir menyerahkan barang/layanan lewat Voucher Redemption yang sama
+    voucher_code = generate_voucher_code()
+    days = reward.validity_days or (VOUCHER_VALIDITY_DAYS if reward.category == "voucher" else None)
+    benefit = reward_benefit(reward.category, reward.discount_type, reward.discount_value)
     redemption_id = str(uuid.uuid4())
     now = datetime.now(timezone.utc)
-    expires_at = now + timedelta(days=30)
     
     redemption_doc = {
         "id": redemption_id,
@@ -352,16 +416,20 @@ async def redeem_reward(
         "reward_name": reward.name,
         "points_used": reward.points_required,
         "voucher_code": voucher_code,
+        # M-284: dikunci saat ditukar — mengubah reward tidak mengubah voucher yang sudah dipegang member
+        "reward_category": reward.category,
+        "discount_type": benefit["discount_type"],
+        "discount_value": benefit["discount_value"],
         "status": "pending",
         "created_at": now,
-        "expires_at": expires_at if voucher_code else None,
+        "expires_at": now + timedelta(days=days) if days else None,
     }
     
     # INV-03/CTL-13: reserve stock atomically → deduct points atomically → only then issue voucher
     if reward.stock is not None:
         res = await db.rewards.update_one({"id": reward_id, "stock": {"$gt": 0}}, {"$inc": {"stock": -1}})
         if res.modified_count == 0:
-            raise ValueError("Reward out of stock")
+            raise ValueError("Stok reward ini habis. Pilih reward lain.")
     try:
         await create_transaction(
             db=db,
@@ -379,7 +447,7 @@ async def redeem_reward(
     # S-32: kode voucher unik — tabrakan (sangat jarang) dibuat ulang, bukan 500 setelah poin terpotong
     await insert_with_unique_code(db.redemptions, redemption_doc, "voucher_code", generate_voucher_code)
     
-    return RedemptionResponse(**redemption_doc)
+    return RedemptionResponse(**redemption_doc, benefit_label=benefit["benefit_label"])
 
 
 async def get_customer_redemptions(
@@ -391,4 +459,8 @@ async def get_customer_redemptions(
     """Get customer's redemption history."""
     cursor = db.redemptions.find({"customer_id": customer_id}).sort("created_at", -1).skip(skip).limit(limit)
     redemptions = await cursor.to_list(length=limit)
-    return [RedemptionResponse(**r) for r in redemptions]
+    benefits = await redemption_benefits(redemptions)
+    # datetime naif dari MongoDB = UTC; tanpa offset browser membacanya sebagai jam lokal (kedaluwarsa bergeser 7 jam)
+    return [RedemptionResponse(**{**r, "created_at": parse_instant(r["created_at"]),
+                                  "expires_at": parse_instant(r.get("expires_at")),
+                                  "benefit_label": benefits[r["id"]]["benefit_label"]}) for r in redemptions]

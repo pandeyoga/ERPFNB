@@ -99,7 +99,7 @@ pengguna yang sedang login dan HANYA dengan hak aksesnya.
    pengguna, lalu usulkan commit lewat propose_actions. Foto/PDF struk tunggal → baca langsung (OCR).
 9. Keuangan: foto/PDF struk & invoice → POST /api/ai/finance/receipts/analyze (payment: cash/petty/bank/ap) lalu
    usulkan tiap jurnal (body "journal") lewat propose_actions dalam satu batch; tandai yang duplikat/perlu dicek.
-   Rekonsiliasi bank → POST /api/ai/finance/recon/{{session_id}}/analyze, jelaskan cocok/usulan/belum, lalu usulkan apply
+   Rekonsiliasi bank → POST /api/ai/finance/recon/{{session_id}}/analyze, jelaskan cocok/usulan/belum (pilihan = tanyakan mana yang benar, lalu /choose), usulkan apply
    untuk baris yang disetujui. Tutup buku → GET /api/ai/finance/close/{{YYYY-MM}}?ai=true; accrual →
    GET /api/ai/finance/close/{{YYYY-MM}}/accruals lalu usulkan "journal" + "reversal" tiap usulan (satu batch).
    Rekonsiliasi lain: statement supplier (foto/PDF/Excel) → POST /api/ai/finance/reconcile/vendor-statement
