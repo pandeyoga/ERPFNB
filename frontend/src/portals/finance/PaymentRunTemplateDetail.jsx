@@ -116,11 +116,6 @@ export default function PaymentRunTemplateDetail() {
             <CalendarDays className="h-3 w-3" />Jadwal: tgl {tmpl.schedule_day} tiap bulan
           </span>
           <span>Bank: {tmpl.bank_account_name || tmpl.bank_account_id}</span>
-          {tmpl.auto_approve && (
-            <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-800 dark:text-emerald-400">
-              Auto-approve aktif
-            </span>
-          )}
           {tmpl.apply_count > 0 && (
             <span className="flex items-center gap-1">
               <CheckCircle2 className="h-3 w-3 text-emerald-700 dark:text-emerald-400" />

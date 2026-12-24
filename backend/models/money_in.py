@@ -479,8 +479,9 @@ class PaymentRunTemplateUpdateIn(_PaymentRunTemplateFieldsIn):
 
 
 class PaymentRunTemplateApplyIn(BodyIn):
-    """POST /api/finance/payment-run-templates/{id}/apply."""
+    """POST /api/finance/payment-run-templates/{id}/apply — `again: true` = sadar membuat Payment kedua di bulan yang sama."""
     payment_date: IsoDate
+    again: Optional[bool] = Field(None, strict=True)
     notes: Optional[Text] = None
 
 
