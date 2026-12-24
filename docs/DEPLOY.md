@@ -744,9 +744,10 @@ Langkah sama dengan §4h (backup BSON dulu). Tidak ada `.env` baru dan tidak ada
 24. **PO draft lama dari RFQ** masih memuat PPN 12%. Batalkan lalu terima ulang penawarannya sebelum PO dikirim ke vendor.
 25. **Rekonsiliasi bank** — mutasi yang nominalnya beda lebih dari toleransi sesi (bawaan Rp 1.000) hanya bisa dicocokkan dengan alasan.
 26. **Input Poin & Voucher Redemption** kini dijaga izin halamannya. Peran bawaan yang memilikinya hanya Outlet Manager; bila kasir
-    memakai peran lain, beri `loyalty.transaction.create` dan `loyalty.redemption.create` di Admin › Peran.
-27. **Kategori** — kategori belanja hanya menerima akun beban, HPP, atau aset; kategori revenue hanya akun pendapatan. Kategori lama yang
-    akunnya tidak cocok tetap jalan sampai diubah: periksa di Master Data › Kategori.
+    memakai peran lain, beri empat izin di Admin › Peran: `loyalty.read`, `loyalty.transaction.create`, `loyalty.redemption.create`, dan
+    `crm.view` (supaya menunya muncul).
+27. **Kategori** — kategori belanja hanya menerima akun beban, HPP, atau aset selain kas, bank, dan piutang; kategori revenue hanya akun
+    pendapatan. Kategori lama yang akunnya tidak cocok tetap jalan sampai diubah: periksa di Master Data › Kategori.
 28. **Forecasting** — ramalan beban kini memakai rata-rata 28 hari. Peringatan Forecast Guard bisa muncul lebih awal dari biasanya.
 
 **Payroll, toko baru & impor**
@@ -757,7 +758,20 @@ Langkah sama dengan §4h (backup BSON dulu). Tidak ada `.env` baru dan tidak ada
 30. **Akses toko** — bila pernah menambah toko, periksa di Admin › Pengguna bahwa pengguna Finance dan Owner sudah mencakup toko itu. Yang belum
     mencakup semua toko tidak melihat angka Group. Mulai versi ini sistem bertanya setiap kali toko ditambah.
 31. **Impor Excel** — paling banyak 1.000 baris per berkas. Sel kosong tidak lagi menghapus data lama; kosongkan isian lewat layarnya.
+    Kode yang sama dua kali dalam satu berkas ditolak, dan satuan item yang sudah punya mutasi stok tidak bisa diganti lewat impor.
+    Vendor hasil impor lama tampak "nonaktif" di layarnya: impor ulang berkas yang sama untuk membetulkannya.
 32. **Kasir dengan akses lebih dari satu toko** wajib memilih toko saat klaim voucher dan input poin.
+
+**Aset, pembayaran rutin & reservasi**
+
+33. **Penyusutan** bulan yang belum mulai ditolak. Aset yang jurnal perolehannya masih menunggu diposting belum bisa disusutkan, dilepas,
+    atau direvaluasi; posting dulu jurnalnya di Finance › Jurnal.
+34. **Template Payment Run** yang sudah di-Apply untuk satu bulan meminta konfirmasi bila di-Apply lagi untuk bulan yang sama. Payment yang
+    dibuatnya selalu menunggu persetujuan orang lain.
+35. **Reservasi** baru bisa ditandai Selesai atau Tidak Hadir pada harinya.
+36. **AP Aging "Per tanggal"** untuk tanggal lampau kini menghitung hutang pada hari itu, jadi angkanya bisa berbeda dari cetakan lama.
+37. **Report Builder** — Gross Profit kini pendapatan dikurangi HPP dari buku besar, sama dengan Laba Rugi. Angkanya lebih kecil dari versi
+    lama yang masih memuat pajak dan service charge.
 
 ## 5. Backup
 
