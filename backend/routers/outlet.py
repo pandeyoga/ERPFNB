@@ -9,6 +9,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Query, HTTPException
 from pydantic import BaseModel
 
+from core.clock import to_utc_iso
 from core.db import get_db
 from core.exceptions import ok_envelope
 from core.money import HALF_UP, MoneyError, cents_to_float, to_cents
@@ -24,15 +25,9 @@ router = APIRouter(prefix="/api/outlet", tags=["outlet"])
 
 # ── Helpers ─────────────────────────────────────────────────
 def _fmt_dt(val) -> Optional[str]:
-    """Safely convert datetime / str to ISO string."""
-    if val is None:
-        return None
-    if hasattr(val, "isoformat"):
-        return val.isoformat()
-    try:
-        return str(val)
-    except Exception:
-        return None
+    """Stempel UTC ber-offset untuk layar. Datetime dari MongoDB naif: tanpa offset, browser membacanya sebagai jam lokal,
+    sehingga "Log Hari Ini" tampil 7 jam lebih awal (GKM-4). Nilai yang tidak terbaca dikirim apa adanya."""
+    return None if val is None else to_utc_iso(val) or str(val)
 
 
 _parse_dt = voucher_service.parse_dt  # satu pembaca tanggal tersimpan (voucher_service)
@@ -451,6 +446,7 @@ async def cashier_add_loyalty_points(
     from services.customer_service import get_customer_by_id
     updated = await get_customer_by_id(db, customer.id)
     new_total = updated.total_points if updated else customer.total_points
+    total_text = f"{new_total:,}".replace(",", ".")
 
     # 4. WhatsApp notification (best-effort)
     try:
@@ -466,7 +462,7 @@ async def cashier_add_loyalty_points(
                     f"Halo! Akun loyalty Anda telah dibuat.\n\n"
                     f"✅ *+{points_awarded} poin* untuk transaksi {rp(amount)}\n"
                     f"{icon} Tier: *{tier.title()}*\n"
-                    f"💰 Total poin: *{new_total:,} poin*\n\n"
+                    f"💰 Total poin: *{total_text} poin*\n\n"
                     f"Poin tersimpan di nomor HP ini. Sebutkan nomor ini ke kasir setiap kali bertransaksi.\n"
                     f"Akun online untuk melihat poin dan menukar reward sendiri akan menyusul."
                 )
@@ -476,7 +472,7 @@ async def cashier_add_loyalty_points(
                     f"Halo {name}! 👋\n\n"
                     f"✅ *+{points_awarded} poin* dari transaksi {rp(amount)}\n"
                     f"{icon} Tier: *{tier.title()}*\n"
-                    f"💰 Total poin: *{new_total:,} poin*"
+                    f"💰 Total poin: *{total_text} poin*"
                 )
             await send_message(to=phone, text=msg)
     except Exception as e:

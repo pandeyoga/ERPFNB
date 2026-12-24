@@ -37,7 +37,7 @@ SUPPORTED_METRICS: dict[str, str] = {
     "transaction_count": "Transaction count (validated daily_sales)",
     "cogs": "COGS (JE postings to COGS account)",
     "gross_profit": "Gross Profit (sales - cogs)",
-    "ap_exposure": "AP Exposure (open GR grand_total)",
+    "ap_exposure": "AP Exposure (sisa hutang supplier, sama dengan AP Aging)",
     "po_count": "PO count",
     "gr_count": "GR count",
     "purchase_value": "Purchase value (GR grand_total)",

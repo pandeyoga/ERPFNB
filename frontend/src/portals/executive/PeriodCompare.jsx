@@ -20,6 +20,7 @@ import useOutletScope from "@/hooks/useOutletScope";
 import LoadingState from "@/components/shared/LoadingState";
 import DataTable from "@/components/shared/DataTable";
 import { ChartEmpty } from "@/components/shared/charts/chartKit";
+import CompareNote, { signedPct } from "./CompareNote";
 import { fmtRp } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -29,9 +30,10 @@ const METRICS = [
   { v: "cogs",          l: "COGS" },
   { v: "gross_profit",  l: "Gross Profit" },
   { v: "opex",          l: "OPEX" },
-  { v: "service_charge", l: "Service Charge" },
   { v: "net_profit",    l: "Net Profit" },
 ];
+
+const COSTS = new Set(["cogs", "opex"]);     // naik = mengurangi laba
 
 const PERIODS = [
   { v: "mtd",        l: "MTD" },
@@ -123,6 +125,7 @@ export default function PeriodCompare({ embedded = false }) {
     <div className="space-y-3 lg:space-y-4" data-testid="period-compare-page">
       <PageHeader icon={GitCompareArrows} title="Period Compare" subtitle={subtitle} actions={refreshBtn} className="mb-0 md:mb-0" />
       <ScopeNote show={belowGroup} />
+      <CompareNote info={data?.compare} />
       <div className="glass-card p-4" data-testid="period-compare-controls">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 lg:gap-4">
           <div>
@@ -246,17 +249,15 @@ export default function PeriodCompare({ embedded = false }) {
                   render: (row) => <span className="font-mono">{fmtRp(row.values[p.kind])}</span>,
                 })),
                 ...(periods.length >= 2 ? [{
-                  key: "_delta", label: `Δ (${periods[0].kind} vs ${periods[1].kind})`, numeric: true,
-                  render: (row) => {
-                    const v0 = row.values[periods[0]?.kind];
-                    const v1 = row.values[periods[1]?.kind];
-                    const delta = (v0 != null && v1 != null) ? v0 - v1 : null;
-                    const pctv = (v1 && v1 !== 0) ? ((v0 - v1) / Math.abs(v1) * 100).toFixed(1) : null;
+                  // Selisih dari server: rentang hari yang sama, seperti Laba Rugi
+                  key: "_delta", label: `Δ ${data.compare?.range_label || ""}`.trim(), numeric: true,
+                  render: ({ metric, delta, delta_pct: pct }) => {
                     if (delta == null) return "—";
+                    const good = COSTS.has(metric) ? delta <= 0 : delta >= 0;
                     return (
-                      <span className={cn("font-mono", delta >= 0 ? "text-emerald-700 dark:text-emerald-400" : "text-rose-700 dark:text-rose-400")}>
+                      <span className={cn("font-mono", good ? "text-emerald-700 dark:text-emerald-400" : "text-rose-700 dark:text-rose-400")}>
                         {delta >= 0 ? "+" : ""}{fmtRp(delta)}
-                        {pctv != null && <span className="text-xs ml-1">({pctv > 0 ? "+" : ""}{pctv}%)</span>}
+                        {pct != null && <span className="text-xs ml-1">({signedPct(pct)})</span>}
                       </span>
                     );
                   },

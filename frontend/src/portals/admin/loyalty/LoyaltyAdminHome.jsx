@@ -73,7 +73,7 @@ function TopRewardsCard({ topRewards }) {
                   <div className="truncate">
                     <div className="font-medium truncate">{r.reward_name}</div>
                     <div className="text-xs text-muted-foreground">
-                      {r.points_used.toLocaleString()} poin dipakai
+                      {r.points_used.toLocaleString("id-ID")} poin dipakai
                     </div>
                   </div>
                 </div>
@@ -144,28 +144,28 @@ export default function LoyaltyAdminHome() {
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <CompactStatCard
           label="Total Customers"
-          value={data.total_customers.toLocaleString()}
+          value={data.total_customers.toLocaleString("id-ID")}
           sub={`${data.active_customers} aktif / ${data.inactive_customers} nonaktif`}
           icon={Users}
           color="aurora-2"
         />
         <CompactStatCard
           label="Poin Beredar"
-          value={data.total_points_outstanding.toLocaleString()}
+          value={data.total_points_outstanding.toLocaleString("id-ID")}
           sub="Total saldo semua customer"
           icon={Sparkles}
           color="aurora-3"
         />
         <CompactStatCard
           label="Poin Diterbitkan 30d"
-          value={data.points_earned_30d.toLocaleString()}
+          value={data.points_earned_30d.toLocaleString("id-ID")}
           sub="Poin earn 30 hari terakhir"
           icon={TrendingUp}
           color="aurora-4"
         />
         <CompactStatCard
           label="Redemption 30d"
-          value={data.redemptions_30d.toLocaleString()}
+          value={data.redemptions_30d.toLocaleString("id-ID")}
           sub={`${data.active_rewards}/${data.total_rewards} rewards aktif`}
           icon={Gift}
           color="aurora-5"

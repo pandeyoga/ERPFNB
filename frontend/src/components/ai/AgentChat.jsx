@@ -18,6 +18,7 @@ import {
   CheckCheck, Pin, Copy, Check, FileText, ThumbsUp, ThumbsDown, Mic, MicOff, AudioLines,
 } from "lucide-react";
 import { toast } from "sonner";
+import { greetingWIB } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import SimpleSelect from "@/components/shared/SimpleSelect";
@@ -48,10 +49,8 @@ export const SUGGESTIONS = [
 ];
 
 function greeting(name) {
-  const h = Number(new Intl.DateTimeFormat("en-GB", { hour: "numeric", hour12: false, timeZone: "Asia/Jakarta" }).format(new Date()));
-  const part = h < 11 ? "pagi" : h < 15 ? "siang" : h < 18 ? "sore" : "malam";
   const first = String(name || "").replace(/^(pak|bu|bapak|ibu)\s+/i, "").split(/\s+/)[0];
-  return `Selamat ${part}${first ? `, ${first}` : ""}`;
+  return `${greetingWIB()}${first ? `, ${first}` : ""}`;
 }
 
 function Avatar({ small }) {

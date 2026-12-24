@@ -20,7 +20,7 @@ from typing import Optional
 
 from core.db import get_db
 from core.money import cents_to_float, read_cents
-from services import outlet_reads
+from services import outlet_reads, sales_days
 from services._finance import reads as finance_reads
 from core.clock import period_now, today_local
 from core.clock import now_iso as _now
@@ -46,13 +46,14 @@ def _format_idr(amount: float) -> str:
         return "Rp 0"
     a = abs(amount)
     sign = "-" if amount < 0 else ""
+    id_num = str.maketrans(",.", ".,")       # titik = ribuan, koma = desimal
     if a >= 1_000_000_000:
-        return f"{sign}Rp {a / 1_000_000_000:,.1f} Miliar".replace(",", ".")
+        return f"{sign}Rp {a / 1_000_000_000:,.1f} Miliar".translate(id_num)
     if a >= 1_000_000:
-        return f"{sign}Rp {a / 1_000_000:,.1f} Juta".replace(",", ".")
+        return f"{sign}Rp {a / 1_000_000:,.1f} Juta".translate(id_num)
     if a >= 1_000:
-        return f"{sign}Rp {a / 1_000:,.0f} Ribu".replace(",", ".")
-    return f"{sign}Rp {a:,.0f}".replace(",", ".")
+        return f"{sign}Rp {a / 1_000:,.0f} Ribu".translate(id_num)
+    return f"{sign}Rp {a:,.0f}".translate(id_num)
 
 
 def _sen(row: dict) -> int:
@@ -80,6 +81,10 @@ async def _aggregate_briefing_data(user: Optional[dict] = None) -> dict:
     w_rows = await outlet_reads.sales_totals(group_by="outlet_id", on=week_ago.isoformat(), status=validated, limit=50)
     w_total = sum(_sen(r) for r in w_rows)
     w_by_outlet = {r["_id"]: _sen(r) for r in w_rows}
+
+    # Total kemarin hanya dibandingkan dengan minggu lalu bila semua toko sudah melapor (belum lapor ≠ turun 100%)
+    y_report = await sales_days.day_report(yesterday)
+    y_comparable = w_total > 0 and not y_report["missing"]
 
     # Outlet name lookup
     outlets = {}
@@ -161,7 +166,9 @@ async def _aggregate_briefing_data(user: Optional[dict] = None) -> dict:
         "yesterday": yesterday.isoformat(),
         "yesterday_total": cents_to_float(y_total),
         "yesterday_vs_week_ago": cents_to_float(w_total),
-        "yesterday_delta_pct": ((y_total - w_total) / w_total * 100) if w_total > 0 else None,
+        "yesterday_delta_pct": ((y_total - w_total) / w_total * 100) if y_comparable else None,
+        "yesterday_report": y_report,
+        "yesterday_text": sales_days.day_total_text(_format_idr(cents_to_float(y_total)), y_report),
         "yesterday_by_outlet": yesterday_outlets,
         "top_outlet": top_outlet,
         "attention_outlet": attention,
@@ -224,8 +231,8 @@ def _build_briefing_prompt(data: dict, owner_name: str, time_of_day: str, greeti
 
 DATA HARI INI ({time_of_day}):
 - Greeting target: {owner_name}
-- Total revenue kemarin: {_format_idr(data['yesterday_total'])} ({delta_phrase})
-- Top outlet kemarin: {top.get('outlet_name', '-')} dengan {_format_idr(top.get('revenue', 0))}
+- Total revenue kemarin: {data['yesterday_text']}{f" ({delta_phrase})" if delta_phrase else ""}
+- Top outlet kemarin: {f"{top['outlet_name']} dengan {_format_idr(top['revenue'])}" if top else "belum ada laporan"}
 - Outlet yang perlu perhatian: {attn['outlet_name'] + ' (turun ' + str(round(abs(attn.get('delta_pct', 0)), 1)) + '%)' if attn else 'tidak ada'}
 - Revenue MTD: {_format_idr(data['mtd_revenue'])}{mtd_delta_phrase}
 - Cash position: {_format_idr(data['cash_total'])}
@@ -331,7 +338,7 @@ async def generate_daily_briefing(user: dict | None = None) -> dict:
         attn = data.get("attention_outlet")
         sentences = [
             f"{greeting}.",
-            f"Kemarin total revenue kita {_format_idr(data['yesterday_total'])} {delta_str}".strip() + ".",
+            f"Total revenue kemarin: {data['yesterday_text']} {delta_str}".strip() + ".",
         ]
         if top:
             sentences.append(f"Top performer adalah {top['outlet_name']} dengan {_format_idr(top['revenue'])}.")
@@ -364,6 +371,7 @@ async def generate_daily_briefing(user: dict | None = None) -> dict:
         "llm_used": llm_used,
         "highlights": {
             "yesterday_total": data["yesterday_total"],
+            "yesterday_report": data["yesterday_report"],
             "yesterday_delta_pct": data.get("yesterday_delta_pct"),
             "mtd_revenue": data["mtd_revenue"],
             "mtd_delta_pct": data.get("mtd_delta_pct"),

@@ -234,9 +234,12 @@ async def triage_event(
 
 @cache_or_compute("anomaly_summary", ttl_sec=60)
 async def summary(days: int = 7, outlet_ids: Optional[list[str]] = None) -> dict:
-    """Executive dashboard overview — counts by type/severity for last N days.
+    """Ringkasan temuan yang terdeteksi N hari terakhir untuk Overview eksekutif & grafik Anomaly Feed.
 
-    `outlet_ids` = lingkup toko pembaca (None = Group; P1-16): anomali tanpa toko hanya untuk Group."""
+    - `severe`, `mild`, rincian per tipe/toko, dan `recent` hanya menghitung yang BELUM selesai (`OPEN_STATUSES`), sama
+      dengan daftar temuannya. Dulu yang sudah selesai ikut: Overview 20 berat, daftar temuan 19 (GKM-5).
+    - `total` = semua (terbuka + selesai) dalam N hari; `open_all` = yang belum selesai tanpa batas waktu.
+    - `outlet_ids` = lingkup toko pembaca (None = Group; P1-16): anomali tanpa toko hanya untuk Group."""
     db = get_db()
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
     q = {"deleted_at": None, "created_at": {"$gte": cutoff}}
@@ -256,14 +259,14 @@ async def summary(days: int = 7, outlet_ids: Optional[list[str]] = None) -> dict
         sev = d.get("severity", "none")
         status = d.get("status", "open")
         counts["total"] += 1
+        if status not in OPEN_STATUSES:
+            counts["resolved"] += 1
+            continue
+        counts["open"] += 1
         if sev == "severe":
             counts["severe"] += 1
         elif sev == "mild":
             counts["mild"] += 1
-        if status in ("open", "acknowledged", "investigating"):
-            counts["open"] += 1
-        elif status in ("resolved", "false_positive"):
-            counts["resolved"] += 1
 
         t = d.get("type", "other")
         bt = by_type.setdefault(t, {"type": t, "label": ANOMALY_TYPE_LABELS.get(t, t),
@@ -301,6 +304,10 @@ async def summary(days: int = 7, outlet_ids: Optional[list[str]] = None) -> dict
                 "link": f"/finance/period-closing?phase=1&id={d.get('id')}",
             })
 
+    open_q = _events_query(outlet_ids=outlet_ids, status=UNRESOLVED)
+    open_all = {"count": await db.anomaly_events.count_documents(open_q),
+                "severe": await db.anomaly_events.count_documents({**open_q, "severity": "severe"})}
+
     # Last scan metadata
     last_scan_doc = await _last_scan_doc()
     last_scan = None
@@ -313,6 +320,7 @@ async def summary(days: int = 7, outlet_ids: Optional[list[str]] = None) -> dict
     return {
         "days": days,
         "counts": counts,
+        "open_all": open_all,
         "by_type": list(by_type.values()),
         "by_outlet": sorted(by_outlet.values(), key=lambda x: x["total"], reverse=True)[:10],
         "recent": recent,

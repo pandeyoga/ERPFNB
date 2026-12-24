@@ -104,16 +104,16 @@ export default function RedeemModal({ open, onClose, reward, customer, token, on
                 <div className="space-y-2">
                   <div className="flex justify-between text-sm">
                     <span className="text-muted-foreground">Poin Anda saat ini:</span>
-                    <span className="font-semibold">{customer.total_points.toLocaleString()}</span>
+                    <span className="font-semibold">{customer.total_points.toLocaleString("id-ID")}</span>
                   </div>
                   <div className="flex justify-between text-sm">
                     <span className="text-muted-foreground">Poin yang digunakan:</span>
-                    <span className="font-semibold text-red-500">-{reward.points_required.toLocaleString()}</span>
+                    <span className="font-semibold text-red-500">-{reward.points_required.toLocaleString("id-ID")}</span>
                   </div>
                   <div className="h-px bg-border" />
                   <div className="flex justify-between">
                     <span className="font-medium">Poin setelah penukaran:</span>
-                    <span className="font-bold text-primary">{pointsAfter.toLocaleString()}</span>
+                    <span className="font-bold text-primary">{pointsAfter.toLocaleString("id-ID")}</span>
                   </div>
                 </div>
 
@@ -131,7 +131,7 @@ export default function RedeemModal({ open, onClose, reward, customer, token, on
                   Batal
                 </Button>
                 <Button onClick={handleRedeem} disabled={loading}>
-                  {loading ? "Memproses..." : `Tukar (${reward.points_required.toLocaleString()} poin)`}
+                  {loading ? "Memproses..." : `Tukar (${reward.points_required.toLocaleString("id-ID")} poin)`}
                 </Button>
               </DialogFooter>
             </motion.div>
@@ -179,7 +179,7 @@ export default function RedeemModal({ open, onClose, reward, customer, token, on
               {/* New Points Balance */}
               <div className="mb-6 p-4 rounded-lg bg-muted/50">
                 <div className="text-sm text-muted-foreground mb-1">Sisa poin Anda</div>
-                <div className="text-3xl font-bold text-primary">{pointsAfter.toLocaleString()}</div>
+                <div className="text-3xl font-bold text-primary">{pointsAfter.toLocaleString("id-ID")}</div>
               </div>
 
               <Button onClick={handleClose} className="w-full">

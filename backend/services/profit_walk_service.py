@@ -1,168 +1,158 @@
-"""Phase 11D — Profit Walk service.
+"""Profit Walk (waterfall Revenue → COGS → Gross Profit → OPEX → Net Profit) & Period Compare di Performance Analytics.
 
-Provides waterfall (Revenue → COGS → GP → OPEX → Service Charge → Net Profit)
-+ period comparison (MTD vs LMTD vs YoY).
+Satu angka, satu fungsi (uji GKM-1): angkanya dari `_finance/reports.py::profit_loss_between` (akun, tanda, dan cakupan sama
+dengan layar Laba Rugi) dan jendela pembandingnya dari `period_compare.compare_window`. Jadi MTD vs LMTD di sini = total,
+kolom pembanding, dan persentase di Laba Rugi: naik/turun dihitung dari rentang hari yang sama (s.d. hari terakhir yang semua
+tokonya sudah melapor), bukan dari bulan berjalan yang belum lengkap vs bulan lalu.
 """
-import calendar
-import logging
-from datetime import date, timedelta
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date
 from typing import Optional
 
-from core.db import get_db
-from core.money import cents_to_float
-from core.clock import today_local
+from core import clock
+from core.exceptions import ValidationError
+from core.money import cents_to_float as rp
+from services._finance.reports import profit_loss_between
 from services._finance.scope import LedgerScope
 from services.cache_service import cache_or_compute
+from services.period_compare import CompareWindow, cogs_gap_note, compare_window
 
-logger = logging.getLogger("aurora.profit_walk")
+PERIOD_KINDS = ("mtd", "lmtd", "qtd", "ytd", "yoy", "last_month")
+_SHIFT = {"lmtd": -1, "yoy": -12}                      # pembanding rentang hari yang sama dengan bulan berjalan
+_NEEDS_COGS = frozenset({"cogs", "gross_profit", "net_income"})
 
-# Map account types to walk stages (using account_type field on COA)
-STAGE_MAPPING = {
-    "revenue": "Revenue",
-    "cogs": "COGS",
-    "opex": "OPEX",
-    "service_charge": "Service Charge",
-    "incentive": "Bonus & Incentive",
-    "other_income": "Other Income",
-    "other_expense": "Other Expense",
-    "tax": "Tax",
-}
-
-
-def _resolve_period(period_kind: str, ref: Optional[date] = None) -> tuple[date, date, str]:
-    """Return (start, end, label) for a period kind."""
-    today = ref or today_local()  # L-37: hari bisnis WIB, bukan tanggal UTC
-    if period_kind == "mtd":
-        start = today.replace(day=1)
-        return start, today, today.strftime("%Y-%m")
-    if period_kind == "lmtd":
-        last_month_end = today.replace(day=1) - timedelta(days=1)
-        start = last_month_end.replace(day=1)
-        # Use same day-of-month as today for LMTD
-        last_dow = min(today.day, calendar.monthrange(start.year, start.month)[1])
-        end = start.replace(day=last_dow)
-        return start, end, f"{start.strftime('%Y-%m')} (LMTD-{today.day}d)"
-    if period_kind == "qtd":
-        q = (today.month - 1) // 3 + 1
-        start = today.replace(month=(q - 1) * 3 + 1, day=1)
-        return start, today, f"Q{q} {today.year}"
-    if period_kind == "ytd":
-        start = date(today.year, 1, 1)
-        return start, today, f"{today.year} YTD"
-    if period_kind == "yoy":
-        # Same MTD window in last year
-        start = today.replace(year=today.year - 1, day=1)
-        last_dow = min(today.day, calendar.monthrange(start.year, start.month)[1])
-        end = start.replace(day=last_dow)
-        return start, end, f"{start.strftime('%Y-%m')} (YoY-{today.day}d)"
-    if period_kind == "last_month":
-        last_month_end = today.replace(day=1) - timedelta(days=1)
-        start = last_month_end.replace(day=1)
-        return start, last_month_end, start.strftime("%Y-%m")
-    # Default = today only
-    return today, today, today.isoformat()
+# label tahap, angka laba rugi, arah terhadap laba, jenis batang
+_STAGES = (("Revenue", "revenue", 1, "positive"), ("COGS", "cogs", -1, "negative"),
+           ("Gross Profit", "gross_profit", 1, "subtotal"), ("OPEX", "expense", -1, "negative"),
+           ("Net Profit", "net_income", 1, "total"))
+_RUNNING = {"revenue": "revenue", "cogs": "gross_profit", "gross_profit": "gross_profit", "expense": "net_income",
+            "net_income": "net_income"}
+_METRICS = {"revenue": "revenue", "cogs": "cogs", "gross_profit": "gross_profit", "opex": "expense",
+            "net_profit": "net_income"}
 
 
-def _in_scope(scope: Optional[LedgerScope]) -> list[dict]:
-    """Baris jurnal dalam konteks Brand/Toko (M-063) — aturan yang sama dengan Profit & Loss Finance."""
-    return [] if scope is None or scope.is_all else [{"$match": scope.line_match()}]
+@dataclass(frozen=True)
+class _Span:
+    kind: str
+    first: str
+    last: str
+    label: str
+    running: bool = False            # masih berjalan: belum bisa disandingkan dengan rentang yang sudah selesai
+
+    @property
+    def days(self) -> int:
+        return (date.fromisoformat(self.last) - date.fromisoformat(self.first)).days + 1
+
+    def as_dict(self) -> dict:
+        return {"kind": self.kind, "label": self.label, "start": self.first, "end": self.last}
 
 
-async def _aggregate_stages(start: date, end: date, scope: Optional[LedgerScope] = None) -> dict[str, float]:
-    """Aggregate posted journal lines by COA account_type within [start, end].
+@dataclass(frozen=True)
+class _Pair:
+    """Dasar naik/turun: `base` = periode ini dalam rentang yang sebanding dengan `prev` (sen)."""
+    base: dict
+    prev: dict
+    label: str
+    note: Optional[str] = None       # terisi = kedua rentang tidak sebanding
+    cogs_note: Optional[str] = None  # terisi = hanya HPP, laba kotor, dan laba bersih yang tidak sebanding
 
-    For revenue/income types we look at credit-net (Cr-Dr).
-    For expense types we look at debit-net (Dr-Cr).
-    """
-    db = get_db()
-    pipeline = [
-        {"$match": {
-            "status": "posted", "deleted_at": None,
-            "entry_date": {"$gte": start.isoformat(), "$lte": end.isoformat()},
-        }},
-        {"$unwind": "$lines"},
-        *_in_scope(scope),
-        {"$lookup": {
-            "from": "chart_of_accounts",
-            "localField": "lines.coa_id",
-            "foreignField": "id",
-            "as": "coa",
-        }},
-        {"$unwind": {"path": "$coa", "preserveNullAndEmptyArrays": True}},
-        {"$group": {
-            "_id": "$coa.type",
-            "debit": {"$sum": {"$ifNull": ["$lines.dr_sen", 0]}},     # P3/F1: Σ sen
-            "credit": {"$sum": {"$ifNull": ["$lines.cr_sen", 0]}},
-        }},
-    ]
-    rows = await db.journal_entries.aggregate(pipeline).to_list(50)
-    out: dict[str, float] = {}
-    for r in rows:
-        atype = (r.get("_id") or "unknown").lower()
-        cr = cents_to_float(r.get("credit") or 0)
-        dr = cents_to_float(r.get("debit") or 0)
-        if atype in ("revenue", "other_income"):
-            out[atype] = out.get(atype, 0) + (cr - dr)
-        else:
-            out[atype] = out.get(atype, 0) + (dr - cr)
-    return out
+    def usable(self, field: str) -> bool:
+        return self.note is None and not (self.cogs_note and field in _NEEDS_COGS)
+
+    def delta(self, field: str) -> Optional[int]:
+        return self.base[field] - self.prev[field] if self.usable(field) else None
+
+    def pct(self, field: str) -> Optional[float]:
+        return _pct(self.base[field], self.prev[field]) if self.usable(field) else None
+
+    def as_dict(self) -> dict:
+        return {"range_label": self.label, "comparable": self.note is None, "note": self.note,
+                "cogs_comparable": self.cogs_note is None, "cogs_note": self.cogs_note}
 
 
-async def _aggregate_accounts(start: date, end: date, scope: Optional[LedgerScope] = None) -> dict[str, dict]:
-    """Aggregate posted journal lines grouped by individual COA account.
-
-    Returns {coa_id: {coa_id, name, type, value(signed magnitude)}} used to
-    build the per-stage drill-down breakdown on the Profit Walk page.
-    """
-    db = get_db()
-    pipeline = [
-        {"$match": {
-            "status": "posted", "deleted_at": None,
-            "entry_date": {"$gte": start.isoformat(), "$lte": end.isoformat()},
-        }},
-        {"$unwind": "$lines"},
-        *_in_scope(scope),
-        {"$lookup": {
-            "from": "chart_of_accounts",
-            "localField": "lines.coa_id",
-            "foreignField": "id",
-            "as": "coa",
-        }},
-        {"$unwind": {"path": "$coa", "preserveNullAndEmptyArrays": True}},
-        {"$group": {
-            "_id": {"coa_id": "$coa.id", "name": "$coa.name", "type": "$coa.type"},
-            "debit": {"$sum": {"$ifNull": ["$lines.dr_sen", 0]}},     # P3/F1: Σ sen
-            "credit": {"$sum": {"$ifNull": ["$lines.cr_sen", 0]}},
-        }},
-    ]
-    rows = await db.journal_entries.aggregate(pipeline).to_list(None)
-    out: dict[str, dict] = {}
-    for r in rows:
-        gid = r.get("_id") or {}
-        coa_id = gid.get("coa_id") or gid.get("name") or "unknown"
-        atype = (gid.get("type") or "unknown").lower()
-        cr = cents_to_float(r.get("credit") or 0)
-        dr = cents_to_float(r.get("debit") or 0)
-        val = (cr - dr) if atype in ("revenue", "other_income") else (dr - cr)
-        out[coa_id] = {
-            "coa_id": coa_id,
-            "name": gid.get("name") or "(Tanpa Akun)",
-            "type": atype,
-            "value": val,
-        }
-    return out
+def _pct(cur: int, prev: int) -> Optional[float]:
+    return round((cur - prev) * 100 / abs(prev), 1) if prev else None
 
 
-# Stage label → COA account_type(s) that roll up into that stage (for drill-down).
-_STAGE_ACCOUNT_TYPES = {
-    "Revenue": {"revenue"},
-    "COGS": {"cogs"},
-    "Other Income": {"other_income"},
-    "OPEX": {"opex", "expense", "other_expense"},
-    "Service Charge": {"service_charge"},
-    "Bonus/Incentive": {"incentive"},
-    "Tax": {"tax"},
-}
+class _Reader:
+    """Angka laba rugi per rentang dalam satu permintaan; rentang yang sama dibaca sekali."""
+
+    def __init__(self, scope: Optional[LedgerScope]):
+        self.scope = scope or LedgerScope()
+        self._pl: dict[tuple[str, str], dict] = {}
+        self._win: dict[str, CompareWindow] = {}
+
+    async def pl(self, first: str, last: str) -> dict:
+        if (first, last) not in self._pl:
+            self._pl[(first, last)] = await profit_loss_between(first, last, scope=self.scope)
+        return self._pl[(first, last)]
+
+    async def window(self, kind: str) -> CompareWindow:
+        if kind not in self._win:
+            period = clock.period_now()
+            self._win[kind] = await compare_window(period, clock.shift_period(period, _SHIFT[kind]),
+                                                   outlet=self.scope.outlet_ids)
+        return self._win[kind]
+
+    async def span(self, kind: str) -> _Span:
+        """Rentang satu jenis periode. MTD/QTD/YTD memuat seluruh jurnal s.d. akhir bulan berjalan, seperti Laba Rugi."""
+        if kind not in PERIOD_KINDS:
+            raise ValidationError(f"Jenis periode harus salah satu dari: {', '.join(PERIOD_KINDS)}")
+        period = clock.period_now()
+        year, month = int(period[:4]), int(period[5:])
+        if kind in _SHIFT:
+            w = await self.window(kind)
+            return _Span(kind, w.prev_from, w.prev_to, w.previous_label)
+        if kind == "last_month":
+            before = clock.shift_period(period, -1)
+            return _Span(kind, *clock.month_bounds(before), clock.period_label(before))
+        first, last = clock.month_bounds(period)
+        running = (await self.window("lmtd")).partial
+        if kind == "qtd":
+            quarter = (month - 1) // 3
+            return _Span(kind, f"{year}-{quarter * 3 + 1:02d}-01", last, f"Q{quarter + 1} {year}", running)
+        if kind == "ytd":
+            return _Span(kind, f"{year}-01-01", last, f"{year} (YTD)", running)
+        return _Span(kind, first, last, clock.period_label(period), running)
+
+    async def pair(self, kind: str, other: str) -> _Pair:
+        a, b = await self.span(kind), await self.span(other)
+        total, prev = await self.pl(a.first, a.last), await self.pl(b.first, b.last)
+        if kind == "mtd" and other in _SHIFT:
+            w = await self.window(other)
+            base = await self.pl(w.date_from, w.date_to)
+            gap = None
+            if w.comparable and prev["revenue"]:
+                month = prev["cogs"] or (await self.pl(*clock.month_bounds(w.previous)))["cogs"]
+                gap = cogs_gap_note(w, current=base["cogs"], current_month=total["cogs"], previous=prev["cogs"],
+                                    previous_month=month)
+            return _Pair(base, prev, w.label, None if w.comparable else w.note, gap)
+        label, note, gap = f"{a.label} vs {b.label}", None, None
+        if kind != other and (a.running or b.running or abs(a.days - b.days) > 3):
+            note = (f"{a.label} dan {b.label} tidak sama panjang, jadi naik/turunnya tidak dihitung. "
+                    "Untuk bulan berjalan, pilih LMTD atau YoY: rentang harinya sama.")
+        elif bool(total["cogs"]) != bool(prev["cogs"]):
+            gap = (f"HPP hanya tercatat di salah satu dari {label}, "
+                   "jadi HPP, laba kotor, dan laba bersih tidak dibandingkan.")
+        return _Pair(total, prev, label, note, gap)
+
+
+def _breakdown(section: str, total: dict, pair: Optional[_Pair]) -> list[dict]:
+    """Rincian per akun sebuah tahap (Σ akun = nilai tahapnya)."""
+    def of(side: Optional[dict]) -> dict[str, dict]:
+        return {k: a for k, a in (side or {}).get("accounts", {}).items() if a["section"] == section}
+
+    cur, prev, base = of(total), of(pair.prev if pair else None), of(pair.base if pair else None)
+
+    def amount(side: dict, k: str) -> int:
+        return side[k]["amount"] if k in side else 0
+
+    rows = [{"label": (cur.get(k) or prev[k])["name"], "period": rp(amount(cur, k)), "compare": rp(amount(prev, k)),
+             "delta_pct": _pct(amount(base, k), amount(prev, k)) if pair and pair.usable(section) else None}
+            for k in {*cur, *prev}]
+    return sorted(rows, key=lambda r: (-r["period"], r["label"] or ""))
 
 
 @cache_or_compute("profit_walk", ttl_sec=60)
@@ -171,102 +161,46 @@ async def compute_profit_walk(
     compare_kind: Optional[str] = "lmtd",
     scope: Optional[LedgerScope] = None,
 ) -> dict:
-    """Returns waterfall stages + compare period deltas. `scope` = konteks Brand/Toko (None = Group)."""
-    p_start, p_end, p_label = _resolve_period(period_kind)
-    p_data = await _aggregate_stages(p_start, p_end, scope)
-    p_accts = await _aggregate_accounts(p_start, p_end, scope)
+    """Tahap waterfall + pembanding. `scope` = konteks Brand/Toko (None = Group).
 
-    cmp_data: dict[str, float] = {}
-    c_accts: dict[str, dict] = {}
-    cmp_label = None
-    if compare_kind:
-        c_start, c_end, c_label = _resolve_period(compare_kind)
-        cmp_data = await _aggregate_stages(c_start, c_end, scope)
-        c_accts = await _aggregate_accounts(c_start, c_end, scope)
-        cmp_label = c_label
+    `value`/`compare` = total periode & pembanding (kolom di Laba Rugi); `delta`/`delta_pct` = selisih dalam rentang yang
+    sebanding (`compare.range_label`), None bila tidak sebanding. `delta` bertanda terhadap laba (beban naik = negatif)."""
+    reader = _Reader(scope)
+    span = await reader.span(period_kind)
+    total = await reader.pl(span.first, span.last)
+    pair = await reader.pair(period_kind, compare_kind) if compare_kind else None
+    other = await reader.span(compare_kind) if compare_kind else None
 
-    revenue = p_data.get("revenue", 0)
-    cogs = p_data.get("cogs", 0)
-    other_income = p_data.get("other_income", 0)
-    gross_profit = revenue - cogs + other_income
-    opex = p_data.get("opex", 0) + p_data.get("expense", 0) + p_data.get("other_expense", 0)
-    service_charge = p_data.get("service_charge", 0)
-    incentive = p_data.get("incentive", 0)
-    tax = p_data.get("tax", 0)
-    net_profit = gross_profit - opex - service_charge - incentive - tax
-
-    cmp_revenue = cmp_data.get("revenue", 0)
-    cmp_cogs = cmp_data.get("cogs", 0)
-    cmp_other_income = cmp_data.get("other_income", 0)
-    cmp_gp = cmp_revenue - cmp_cogs + cmp_other_income
-    cmp_opex = cmp_data.get("opex", 0) + cmp_data.get("expense", 0) + cmp_data.get("other_expense", 0)
-    cmp_service = cmp_data.get("service_charge", 0)
-    cmp_incentive = cmp_data.get("incentive", 0)
-    cmp_tax = cmp_data.get("tax", 0)
-    cmp_net = cmp_gp - cmp_opex - cmp_service - cmp_incentive - cmp_tax
-
-    def pct(curr: float, prev: float) -> Optional[float]:
-        if not prev:
-            return None
-        return round(((curr - prev) / abs(prev)) * 100, 1)
-
-    stages = [
-        {"label": "Revenue",         "value": revenue,        "compare": cmp_revenue,   "delta_pct": pct(revenue, cmp_revenue),       "kind": "positive", "running": revenue},
-        {"label": "COGS",            "value": -cogs,          "compare": -cmp_cogs,     "delta_pct": pct(cogs, cmp_cogs),             "kind": "negative", "running": revenue - cogs},
-        {"label": "Other Income",    "value": other_income,   "compare": cmp_other_income, "delta_pct": pct(other_income, cmp_other_income), "kind": "positive", "running": gross_profit},
-        {"label": "Gross Profit",    "value": gross_profit,   "compare": cmp_gp,        "delta_pct": pct(gross_profit, cmp_gp),       "kind": "subtotal", "running": gross_profit},
-        {"label": "OPEX",            "value": -opex,          "compare": -cmp_opex,     "delta_pct": pct(opex, cmp_opex),             "kind": "negative", "running": gross_profit - opex},
-        {"label": "Service Charge",  "value": -service_charge, "compare": -cmp_service,  "delta_pct": pct(service_charge, cmp_service), "kind": "negative", "running": gross_profit - opex - service_charge},
-        {"label": "Bonus/Incentive", "value": -incentive,     "compare": -cmp_incentive, "delta_pct": pct(incentive, cmp_incentive),  "kind": "negative", "running": gross_profit - opex - service_charge - incentive},
-        {"label": "Tax",             "value": -tax,           "compare": -cmp_tax,      "delta_pct": pct(tax, cmp_tax),               "kind": "negative", "running": gross_profit - opex - service_charge - incentive - tax},
-        {"label": "Net Profit",      "value": net_profit,     "compare": cmp_net,       "delta_pct": pct(net_profit, cmp_net),        "kind": "total",    "running": net_profit},
-    ]
-
-    # Per-stage drill-down breakdown (individual COA accounts)
-    def _build_breakdown(types: set[str]) -> list[dict]:
-        keys = {k for k, a in p_accts.items() if a["type"] in types}
-        keys |= {k for k, a in c_accts.items() if a["type"] in types}
-        items = []
-        for k in keys:
-            pa = p_accts.get(k)
-            ca = c_accts.get(k)
-            name = (pa or ca)["name"]
-            pv = abs(pa["value"]) if pa else 0
-            cv = abs(ca["value"]) if ca else 0
-            if pv == 0 and cv == 0:
-                continue
-            items.append({"label": name, "period": pv, "compare": cv, "delta_pct": pct(pv, cv)})
-        items.sort(key=lambda x: x["period"], reverse=True)
-        return items
-
-    for s in stages:
-        s["breakdown"] = _build_breakdown(_STAGE_ACCOUNT_TYPES[s["label"]]) if s["label"] in _STAGE_ACCOUNT_TYPES else []
-
-    # Drivers (top 3 stages by absolute delta)
-    drivers = []
-    for s in stages:
-        if s["kind"] == "subtotal" or s["kind"] == "total":
-            continue
-        delta = abs(s["value"] - s["compare"])
-        drivers.append({"label": s["label"], "delta": s["value"] - s["compare"],
-                         "abs_delta": delta, "delta_pct": s["delta_pct"]})
+    stages = []
+    for label, field, sign, kind in _STAGES:
+        delta = pair.delta(field) if pair else None
+        stages.append({
+            "label": label, "kind": kind, "value": rp(sign * total[field]), "running": rp(total[_RUNNING[field]]),
+            "compare": rp(sign * pair.prev[field]) if pair else 0, "delta": rp(sign * delta) if delta is not None else None,
+            "delta_pct": pair.pct(field) if pair else None,
+            "breakdown": _breakdown(field, total, pair) if kind in ("positive", "negative") else [],
+        })
+    drivers = [{"label": s["label"], "delta": s["delta"], "abs_delta": abs(s["delta"]), "delta_pct": s["delta_pct"]}
+               for s in stages if s["kind"] in ("positive", "negative") and s["delta"] is not None]
     drivers.sort(key=lambda x: x["abs_delta"], reverse=True)
 
+    def margin(field: str) -> Optional[float]:
+        return round(total[field] * 100 / total["revenue"], 1) if total["revenue"] else None
+
     return {
-        "period": {"kind": period_kind, "label": p_label,
-                     "start": p_start.isoformat(), "end": p_end.isoformat()},
-        "compare": {"kind": compare_kind, "label": cmp_label} if compare_kind else None,
+        "period": span.as_dict(),
+        "compare": {**other.as_dict(), **pair.as_dict()} if pair else None,
         "stages": stages,
         "summary": {
-            "revenue": revenue,
-            "gross_profit": gross_profit,
-            "net_profit": net_profit,
-            "compare_net_profit": cmp_net,
-            "net_delta_pct": pct(net_profit, cmp_net),
-            "gp_margin_pct": round((gross_profit / revenue * 100), 1) if revenue else None,
-            "net_margin_pct": round((net_profit / revenue * 100), 1) if revenue else None,
+            "revenue": rp(total["revenue"]),
+            "gross_profit": rp(total["gross_profit"]),
+            "net_profit": rp(total["net_income"]),
+            "compare_net_profit": rp(pair.prev["net_income"]) if pair else 0,
+            "net_delta_pct": pair.pct("net_income") if pair else None,
+            "gp_margin_pct": margin("gross_profit"),
+            "net_margin_pct": margin("net_income"),
         },
-        "top_drivers": drivers[:5],
+        "top_drivers": drivers,
     }
 
 
@@ -274,34 +208,22 @@ async def compute_profit_walk(
 async def compute_period_compare(
     metrics: list[str], period_kinds: list[str], scope: Optional[LedgerScope] = None,
 ) -> dict:
-    """Compare multiple metrics across multiple periods. Returns a matrix. `scope` = konteks Brand/Toko."""
-    METRIC_KEYS = {
-        "revenue":        lambda d: d.get("revenue", 0),
-        "cogs":           lambda d: d.get("cogs", 0),
-        "gross_profit":   lambda d: d.get("revenue", 0) - d.get("cogs", 0) + d.get("other_income", 0),
-        "opex":           lambda d: d.get("opex", 0) + d.get("expense", 0) + d.get("other_expense", 0),
-        "service_charge": lambda d: d.get("service_charge", 0),
-        "net_profit":     lambda d: (d.get("revenue", 0) - d.get("cogs", 0) + d.get("other_income", 0)
-                                       - d.get("opex", 0) - d.get("expense", 0) - d.get("other_expense", 0)
-                                       - d.get("service_charge", 0) - d.get("incentive", 0) - d.get("tax", 0)),
-    }
+    """Matriks metrik × periode. `delta`/`delta_pct` tiap metrik = periode pertama vs kedua dalam rentang yang sebanding
+    (`compare`), sama dengan Laba Rugi untuk MTD vs LMTD. `scope` = konteks Brand/Toko."""
+    reader = _Reader(scope)
+    kinds = list(dict.fromkeys(period_kinds))
+    spans = {k: await reader.span(k) for k in kinds}
+    pls = {k: await reader.pl(s.first, s.last) for k, s in spans.items()}
+    pair = await reader.pair(*kinds[:2]) if len(kinds) > 1 else None
     rows = []
-    cache: dict[str, dict] = {}
-    period_meta: list[dict] = []
-    for pk in period_kinds:
-        if pk not in cache:
-            ps, pe, pl = _resolve_period(pk)
-            cache[pk] = await _aggregate_stages(ps, pe, scope)
-            period_meta.append({"kind": pk, "label": pl,
-                                  "start": ps.isoformat(), "end": pe.isoformat()})
-    for m in metrics:
-        if m not in METRIC_KEYS:
+    for metric in metrics:
+        if (field := _METRICS.get(metric)) is None:
             continue
-        row = {"metric": m, "values": {}}
-        for pk in period_kinds:
-            row["values"][pk] = round(METRIC_KEYS[m](cache[pk]), 2)
-        rows.append(row)
+        delta = pair.delta(field) if pair else None
+        rows.append({"metric": metric, "values": {k: rp(pls[k][field]) for k in kinds},
+                     "delta": rp(delta) if delta is not None else None, "delta_pct": pair.pct(field) if pair else None})
     return {
-        "periods": period_meta,
+        "periods": [s.as_dict() for s in spans.values()],
         "metrics": rows,
+        "compare": {"kinds": kinds[:2], **pair.as_dict()} if pair else None,
     }

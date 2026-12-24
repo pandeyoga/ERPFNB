@@ -78,19 +78,19 @@ def generate_card_number(customer_id: str) -> str:
     return f"TORA-{clean_id[:4]}-{clean_id[-4:]}"
 
 
+# Batas tier (poin seumur hidup, bukan sisa poin), dari yang terendah. Satu-satunya sumber: aplikasi member membacanya
+# lewat GET /api/loyalty/me/stats (GKM-10: layar dulu menulis batasnya sendiri, 5.000 dan 15.000).
+TIERS = (("bronze", 0), ("silver", 1000), ("gold", 5000))
+
+
 def calculate_tier(lifetime_points: int) -> str:
-    """Calculate loyalty tier based on lifetime points.
-    
-    Bronze: 0-999 points
-    Silver: 1000-4999 points
-    Gold: 5000+ points
-    """
-    if lifetime_points >= 5000:
-        return "gold"
-    elif lifetime_points >= 1000:
-        return "silver"
-    else:
-        return "bronze"
+    """Tier dari poin seumur hidup, lihat `TIERS`."""
+    return next(name for name, floor in reversed(TIERS) if lifetime_points >= floor or floor == 0)
+
+
+def next_tier(lifetime_points: int) -> Optional[tuple[str, int]]:
+    """(nama, batas) tier berikutnya; None bila sudah tertinggi."""
+    return next(((name, floor) for name, floor in TIERS if floor > lifetime_points), None)
 
 
 def get_tier_benefits(tier: str) -> dict:

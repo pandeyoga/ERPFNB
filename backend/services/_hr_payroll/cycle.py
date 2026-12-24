@@ -29,6 +29,7 @@ from services._pph21 import rules as pph_rules
 from core.money import dual, from_cents, legacy_to_cents, read_cents, to_cents
 from services._money.spec import mark as money_mark
 from services.hr_constants import _now, _period_now, bpjs_cents, bpjs_detail
+from utils.rupiah import rp
 
 # CTL-10: employees on leave ("Cuti") stay on payroll; only terminated are excluded
 PAYROLL_EMPLOYEE_STATUSES = ["active", "leave"]
@@ -310,7 +311,7 @@ async def create_payroll(payload: dict, *, user: dict) -> dict:
             repay_amount += x["amount_sen"]
         if len(advance_lines) < len(pending):
             left = pending[len(advance_lines):]
-            warnings.append(f"{name}: {len(left)} cicilan kasbon ({from_cents(sum(x['amount_sen'] for x in left)):,.0f}) "
+            warnings.append(f"{name}: {len(left)} cicilan kasbon ({rp(from_cents(sum(x['amount_sen'] for x in left)))}) "
                             "melebihi gaji bersih — tidak dipotong periode ini")
         late = [x for x in advance_lines if x["period"] < period]
         if late:

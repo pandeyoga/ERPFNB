@@ -330,8 +330,8 @@ def test_dashboard_eksekutif_hari_ini_wib(db, frozen):
         await backfill("daily_sales", MONEY_SPEC["daily_sales"])   # P3/F3: data lama dimigrasi ke sen saat boot
         k = await executive_service.kpis()
         assert k["today_iso"] == "2026-12-01" and k["sales_today"] == 700.0
-        start, end, label = profit_walk_service._resolve_period("mtd")
-        assert (start.isoformat(), label) == ("2026-12-01", "2026-12")
+        walk = await profit_walk_service.compute_profit_walk.__wrapped__("mtd", None)
+        assert (walk["period"]["start"], walk["period"]["label"]) == ("2026-12-01", "Des 2026")
     run(go())
 
 

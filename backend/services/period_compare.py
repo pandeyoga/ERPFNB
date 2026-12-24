@@ -63,6 +63,25 @@ def _range_label(first: str, last: str) -> str:
     return f"{a}–{b} {clock.period_label(first[:7])}" if a != b else f"{a} {clock.period_label(first[:7])}"
 
 
+def cogs_gap_note(window: CompareWindow, *, current: int, current_month: int, previous: int,
+                  previous_month: int) -> Optional[str]:
+    """Alasan HPP (dan laba kotor/bersih) kedua sisi TIDAK sebanding, atau None bila sebanding.
+
+    HPP dicatat saat stok opname diposting, bukan setiap hari. Bila di salah satu rentang HPP-nya nol (opname belum
+    diposting, atau diposting sesudah hari terakhir rentang), laba kotornya = penjualan dan persentasenya menyesatkan.
+    `current`/`previous` = HPP dalam rentang pembanding; `*_month` = HPP seluruh bulannya (satuan apa pun)."""
+    if (current and previous) or not (current or current_month or previous or previous_month):
+        return None
+    tail = "jadi HPP, laba kotor, dan laba bersih belum bisa dibandingkan."
+    if not current_month:
+        return f"HPP {clock.period_label(window.period)} belum dicatat (HPP masuk saat stok opname diposting), {tail}"
+    if not current:
+        return f"HPP {clock.period_label(window.period)} dicatat sesudah rentang {window.current_label}, {tail}"
+    if previous_month:
+        return f"HPP {clock.period_label(window.previous)} dicatat sesudah rentang {window.previous_label}, {tail}"
+    return f"{clock.period_label(window.previous)} tidak punya HPP tercatat, {tail}"
+
+
 async def _has_sales(first: str, last: str, scope: dict) -> bool:
     return bool(await outlet_reads.find_sales(status=outlet_reads.SALES_VALIDATED, date_from=first, date_to=last,
                                               projection={"_id": 0, "id": 1}, limit=1, **scope))

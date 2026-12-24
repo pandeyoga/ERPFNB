@@ -23,6 +23,8 @@ import { toast } from "sonner";
 import { promptDialog } from "@/components/shared/confirmDialog";
 import api from "@/lib/api";
 import { fmtDate, todayJakartaISO } from "@/lib/format";
+import { useAuth } from "@/lib/auth";
+import { canOpenPath } from "@/lib/unifiedNav";
 
 // ===================== CONSTANTS =====================
 const STATUS_CONFIG = {
@@ -46,6 +48,8 @@ const RES_TAB_LABEL = { all: "Semua", pending: "Menunggu", confirmed: "Dikonfirm
 
 // ===================== QUICK ACTION TILE =====================
 function QATile({ to, onClick, icon: Icon, label, sublabel, accent = "aurora-1", testId }) {
+  const { user } = useAuth();
+  if (to && !canOpenPath(user, to)) return null;      // tautan = izin halaman tujuannya (§10.7)
   const accentClasses = {
     "aurora-1": "grad-aurora-soft text-foreground",
     "green":    "bg-emerald-500/10 text-emerald-800 dark:text-emerald-400",

@@ -147,7 +147,7 @@ ENTITY_QUERY_PROFILES = {
         "statuses": ["submitted"],
         "status_field": "status",
         "amount_label": "Jam",
-        "describe": lambda d: f"{d.get('doc_no')} · Lembur {d.get('employee_name', '?')} {d.get('date', '')}",
+        "describe": lambda d: f"{d.get('doc_no')} · Lembur {d.get('employee_name', '?')} {date_label(d.get('date') or '')}",
         "link": lambda d: "/hr/requests?tab=overtime",
         "secondary": "employee_id",
     },
@@ -189,7 +189,7 @@ ENTITY_QUERY_PROFILES = {
         "amount_label": "Nominal",
         "describe": lambda d: " · ".join(x for x in (
             {"replenish": "Isi ulang", "adjustment": "Penyesuaian"}.get(d.get("type"), "Kas kecil"),
-            d.get("txn_date"), d.get("description")) if x),
+            d.get("txn_date") and date_label(d["txn_date"]), d.get("description")) if x),
         "link": lambda d: "/outlet/petty-cash",
         "secondary": "outlet_id",
     },
@@ -201,7 +201,7 @@ ENTITY_QUERY_PROFILES = {
         # isi belanja ikut tampil: GM/Owner memutuskan dari antrean (portal Outlet tidak terbuka bagi mereka)
         "describe": lambda d: " · ".join(x for x in (
             ", ".join(str(i.get("name")) for i in (d.get("items") or [])[:3] if i.get("name")),
-            d.get("vendor_text"), d.get("purchase_date"), d.get("notes")) if x) or "Pembelian mendadak",
+            d.get("vendor_text"), d.get("purchase_date") and date_label(d["purchase_date"]), d.get("notes")) if x) or "Pembelian mendadak",
         "link": lambda d: "/outlet/urgent-purchase",
         "secondary": "outlet_id",
     },

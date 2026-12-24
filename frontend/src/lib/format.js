@@ -98,6 +98,15 @@ export function todayJakartaISO() {
   return dayjs().tz(TZ).format("YYYY-MM-DD");
 }
 
+/** "Selamat pagi/siang/sore/malam" menurut jam WIB, batas jam sama dengan server (`daily_briefing_service._greeting_for_hour`). */
+export function greetingWIB(now = new Date()) {
+  const h = dayjs(now).tz(TZ).hour();
+  if (h < 4) return "Selamat malam";
+  if (h < 11) return "Selamat pagi";
+  if (h < 15) return "Selamat siang";
+  return h < 18 ? "Selamat sore" : "Selamat malam";
+}
+
 /** Tanggal bisnis WIB "YYYY-MM-DD" dari Date/ISO (pengganti `d.toISOString().slice(0, 10)` yang memakai tanggal UTC
  *  dan mundur sehari pukul 00:00–07:00 WIB — L-37). */
 export function isoDateJakarta(d = new Date()) {

@@ -82,6 +82,26 @@ def check_outlet_brand(payload: dict, before: Optional[dict] = None) -> None:
 GL_REF_FIELDS = ("gl_account_id", "contra_account_id", "gl_account_payable_id", "gl_account_receivable_id")
 
 
+# Jenis akun yang wajar per tipe kategori: belanja barang/jasa → beban, HPP, atau persediaan/aset
+_CATEGORY_ACCOUNT_TYPES = {"item": ("expense", "cogs", "asset"), "expense": ("expense", "cogs", "asset"), "revenue": ("revenue",)}
+
+
+async def _check_category_account(patch: dict, before: Optional[dict]) -> None:
+    """GKM-15: akun pendapatan/hutang di kategori belanja membuat jurnal Urgent Purchase mendebit akun yang salah."""
+    merged = {**(before or {}), **patch}
+    changed = before is None or any(k in patch and patch[k] != before.get(k) for k in ("type", "gl_account_id"))
+    allowed = _CATEGORY_ACCOUNT_TYPES.get(merged.get("type"))
+    if not (changed and allowed and merged.get("gl_account_id")):
+        return
+    from services.coa_classification import GROUP_LABEL, GROUP_OF
+    coa = await get_db().chart_of_accounts.find_one({"id": merged["gl_account_id"]}, {"_id": 0, "code": 1, "name": 1, "type": 1})
+    if coa and coa.get("type") not in allowed:
+        kind = GROUP_LABEL.get(GROUP_OF.get(coa.get("type")), "tidak dikenal")
+        need = "akun pendapatan" if allowed == ("revenue",) else "akun beban, HPP, atau aset (persediaan)"
+        raise ValidationError(f"Akun {coa.get('code')} {coa.get('name')} berjenis {kind}. Kategori ini butuh {need}.",
+                              field="gl_account_id", code="CATEGORY_ACCOUNT_TYPE")
+
+
 async def check_gl_refs(col: str, patch: dict, before: Optional[dict] = None) -> None:
     db = get_db()
     for f in GL_REF_FIELDS:
@@ -94,6 +114,8 @@ async def check_gl_refs(col: str, patch: dict, before: Optional[dict] = None) ->
             raise ValidationError("Akun GL tidak ditemukan atau nonaktif", field=f)
         if col == "bank_accounts" and f == "gl_account_id" and coa.get("type") not in (None, "asset"):
             raise ValidationError(f"Akun GL rekening harus akun aset (kas/bank), bukan {coa.get('type')}", field=f)
+    if col == "categories":
+        await _check_category_account(patch, before)
     if col == "bank_accounts":
         # M-390: rekening aktif wajib berakun buku besar, sama dengan `cash_bank_service.save_account`; rekening lama
         # tanpa akun tetap bisa dinonaktifkan

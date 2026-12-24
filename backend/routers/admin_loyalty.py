@@ -6,6 +6,7 @@ import uuid
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel, Field
 
+from core.clock import to_utc_iso
 from core.db import get_db
 from core.exceptions import ok_envelope
 from core.security import get_user_permissions, require_any_perm, require_perm
@@ -157,7 +158,7 @@ async def list_loyalty_customers(
             total_points=c.total_points,
             lifetime_points=c.lifetime_points,
             is_active=c.is_active,
-            created_at=c.created_at.isoformat(),
+            created_at=to_utc_iso(c.created_at),
         )
         for c in customers
     ]
@@ -455,15 +456,13 @@ async def update_redemption_status_endpoint(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     if not updated:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Redemption not found")
-    created = updated.get("created_at")
-    expires = updated.get("expires_at")
     return {
         "success": True,
         "redemption": {
             "id": updated.get("id"),
             "status": updated.get("status"),
             "reward_name": updated.get("reward_name"),
-            "created_at": created.isoformat() if hasattr(created, "isoformat") else str(created),
-            "expires_at": expires.isoformat() if expires and hasattr(expires, "isoformat") else None,
+            "created_at": to_utc_iso(updated.get("created_at")),
+            "expires_at": to_utc_iso(updated.get("expires_at")),
         },
     }

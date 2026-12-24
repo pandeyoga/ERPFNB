@@ -5,6 +5,8 @@ import { useEffect, useState, useCallback } from "react";
 import { Link } from "react-router-dom";
 import { AlertTriangle, ShieldCheck, ChevronRight } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { approvalDocPath } from "@/lib/unifiedNav";
 import { fmtRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import SegmentedFilter from "@/components/shared/SegmentedFilter";
@@ -24,6 +26,8 @@ const TYPE_COLORS = {
 
 /** `params` = filter lokal halaman ({ brand_ids?, outlet_ids? }); kosong → konteks TopNav (lib/api.js). */
 export default function AnomalyOverviewWidget({ params }) {
+  const { user } = useAuth();
+  const feedPath = approvalDocPath(user, "/finance/period-closing?phase=1");   // Anomaly Feed, atau Anomaly Detection
   const [days, setDays] = useState(7);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -44,7 +48,7 @@ export default function AnomalyOverviewWidget({ params }) {
   useEffect(() => { load(); }, [load]);
 
   const counts = data?.counts || { total: 0, severe: 0, mild: 0, open: 0 };
-  const allClean = counts.total === 0 && !loading;
+  const allClean = !!data && counts.open === 0 && !loading;
 
   return (
     <div className="glass-card p-4" data-testid="anomaly-overview-widget">
@@ -61,7 +65,7 @@ export default function AnomalyOverviewWidget({ params }) {
           <div>
             <h3 className="font-semibold leading-tight">Anomaly Detection</h3>
             <p className="text-xs text-muted-foreground">
-              Sales, vendor, lead time, kas/AP — last {days}d
+              Belum selesai, terdeteksi {days} hari terakhir
             </p>
           </div>
         </div>
@@ -80,7 +84,7 @@ export default function AnomalyOverviewWidget({ params }) {
           <ShieldCheck className="h-5 w-5 text-emerald-700 dark:text-emerald-400" />
           <div className="text-sm">
             <div className="font-semibold text-emerald-700 dark:text-emerald-300">Semua bersih</div>
-            <div className="text-xs text-muted-foreground">Tidak ada anomaly terdeteksi dalam {days} hari terakhir.</div>
+            <div className="text-xs text-muted-foreground">Tidak ada temuan yang belum selesai dari {days} hari terakhir.</div>
           </div>
         </div>
       )}
@@ -149,7 +153,7 @@ export default function AnomalyOverviewWidget({ params }) {
               <ul className="space-y-1">
                 {data.recent.slice(0, 3).map((e) => (
                   <li key={e.id}>
-                    <Link to={e.link}
+                    <Link to={approvalDocPath(user, e.link) || "/executive/anomaly"}
                       className="flex items-center justify-between text-xs px-2 py-1.5 rounded hover:bg-foreground/5 transition-colors"
                       data-testid={`anomaly-recent-${e.id}`}>
                       <div className="flex items-center gap-2 min-w-0">
@@ -179,11 +183,13 @@ export default function AnomalyOverviewWidget({ params }) {
             ) : (
               <span className="text-muted-foreground">Belum pernah scan</span>
             )}
-            <Link to="/finance/period-closing?phase=1"
-              className="inline-flex items-center gap-1 text-foreground hover:underline font-semibold"
-              data-testid="anomaly-widget-view-all">
-              Buka Feed <ChevronRight className="h-3 w-3" />
-            </Link>
+            {feedPath && (
+              <Link to={feedPath}
+                className="inline-flex items-center gap-1 text-foreground hover:underline font-semibold"
+                data-testid="anomaly-widget-view-all">
+                Lihat semua <ChevronRight className="h-3 w-3" />
+              </Link>
+            )}
           </div>
         </>
       )}

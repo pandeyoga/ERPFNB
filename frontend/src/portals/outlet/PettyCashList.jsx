@@ -38,8 +38,9 @@ import { cn } from "@/lib/utils";
 import { useOutletScopeCtx } from "./OutletScopeContext";
 
 import { fetchAll } from "@/lib/api";
-/** `date` = tanggal yang sedang ditutup di End of Day: transaksi baru memakai tanggal itu. */
-export default function PettyCashList({ embedded = false, date }) {
+/** `date` = tanggal yang sedang ditutup di End of Day: transaksi baru memakai tanggal itu. `onChanged` dipanggil sesudah
+ *  transaksi dibuat, disetujui, atau ditolak, supaya saldo di judul langkah ikut baru (GKM-21). */
+export default function PettyCashList({ embedded = false, date, onChanged }) {
   const { scopedOutlets, outletId, currentOutlet, setOutletId } = useOutletScopeCtx();
   const [showForm, setShowForm] = useState(false);
   const [pickOutlet, setPickOutlet] = useState(false);
@@ -118,7 +119,7 @@ export default function PettyCashList({ embedded = false, date }) {
   const balance = balanceQuery.data?.balance || 0;
   const balances = balanceQuery.data?.balances || {};
 
-  const loadList = () => { listQuery.refetch(); balanceQuery.refetch(); };
+  const loadList = () => { listQuery.refetch(); balanceQuery.refetch(); onChanged?.(); };
 
   const reject = async (t) => {
     const reason = await promptDialog({

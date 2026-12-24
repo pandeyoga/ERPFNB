@@ -46,7 +46,7 @@ export function Stepper({ steps, currentIdx, onJump }) {
   );
 }
 
-export function AutosaveBadge({ status }) {
+export function AutosaveBadge({ status, reason }) {
   if (status === "idle") return null;
   let label, classes, Icon;
   if (status === "saving") {
@@ -56,11 +56,11 @@ export function AutosaveBadge({ status }) {
     label = "Tersimpan"; Icon = CheckCircle2;
     classes = "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border-emerald-500/30";
   } else {
-    label = "Gagal autosave"; Icon = AlertTriangle;
+    label = reason ? `Belum tersimpan: ${reason}` : "Gagal autosave"; Icon = AlertTriangle;
     classes = "bg-rose-500/15 text-rose-800 dark:text-rose-300 border-rose-500/30";
   }
   return (
-    <span className={`inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full border ${classes}`}
+    <span className={`inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-lg border ${classes}`}
       data-testid="ds-autosave-badge">
       <Icon className={`h-3 w-3 ${status === "saving" ? "animate-spin" : ""}`} />
       {label}
@@ -225,14 +225,15 @@ export function PaymentStep({ form, addPayment, setPaymentVal, removePayment, pa
       )}
       <div className="space-y-2">
         {form.payment_breakdown.map((p, i) => (
-          <div key={i} className="flex items-center gap-3">
+          // HP: metode satu baris penuh, nominal dan tombol hapus di baris bawahnya (dulu tombolnya keluar dari kartu)
+          <div key={i} className="flex flex-wrap items-center gap-2 sm:flex-nowrap sm:gap-3">
             <SimpleSelect
               value={p.payment_method_id}
               onValueChange={v => setPaymentVal(i, "payment_method_id", v)}
               disabled={!editable}
               options={[{ value: "", label: "-- pilih metode --" }, ...paymentMethods.map(pm => ({ value: pm.id, label: pm.name }))]}
               placeholder="-- pilih metode --"
-              className="glass-input flex-1"
+              className="glass-input min-w-0 basis-full sm:flex-1"
               ariaLabel={`Metode pembayaran ${i + 1}`}
               testId={`ds-pay-method-${i}`}
             />
@@ -240,7 +241,7 @@ export function PaymentStep({ form, addPayment, setPaymentVal, removePayment, pa
               onValueChange={v => setPaymentVal(i, "amount", v)}
               disabled={!editable}
               aria-label={`Nominal pembayaran ${i + 1}`}
-              className="glass-input w-40"
+              className="glass-input min-w-0 flex-1 sm:w-40 sm:flex-none"
               data-testid={`ds-pay-amt-${i}`} />
             <Button type="button" variant="ghost" size="icon" onClick={() => removePayment(i)} disabled={!editable}
               aria-label={`Hapus metode pembayaran ${i + 1}`}

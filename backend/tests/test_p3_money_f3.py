@@ -192,6 +192,11 @@ def kpis_lama(k: dict) -> dict:
     return {**{f: v for f, v in k.items() if f not in _KPI_BARU}, "sales_today": k["sales_today"] or 0.0}
 
 
+def tanpa_status_lapor(d: dict) -> dict:
+    """Digest & briefing kini menyebut berapa toko yang sudah melapor kemarin (GKM-6): hitungan toko, bukan nominal."""
+    return {k: v for k, v in d.items() if k != "yesterday_report"}
+
+
 def trend_lama(t: dict, days: int) -> dict:
     from core.money import cents_to_float, prorate, to_cents
     series = [{"date": s["date"], "total": s["total"] or 0.0, "trx": s["trx"]} for s in t["series"][-days:]]
@@ -235,8 +240,8 @@ async def _readers(db, ctx) -> dict:
         "kpis": kpis_lama(await executive_service.kpis()),
         "trend": trend_lama(await executive_service.sales_trend(days=45), 45),
         "heatmap": heatmap_lama(await executive_service.sales_heatmap()),
-        "briefing": await daily_briefing_service._aggregate_briefing_data(None),
-        "digest": await owner_digest_service.build_digest_payload(None),
+        "briefing": tanpa_status_lapor(await daily_briefing_service._aggregate_briefing_data(None)),
+        "digest": tanpa_status_lapor(await owner_digest_service.build_digest_payload(None)),
         "sched_daily": await rs._build_owner_daily_digest(),
         "sched_weekly": await rs._build_exec_weekly_performance(),
         "excel": _xlsx_numbers(await rx.generate_outlet_performance_excel(date_from=_d(40), date_to=_d(0))),

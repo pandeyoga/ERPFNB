@@ -11,14 +11,15 @@ Channels: telegram, in-app (notifications). Email is a future stub.
 import logging
 import uuid
 from datetime import datetime, timezone, timedelta
+from html import escape
 from typing import Optional
 
 from core.db import get_db, serialize
 from core.money import cents_to_float, read_cents, sum_cents
-from services import outlet_reads, telegram_service, whatsapp_service, email_service
+from services import outlet_reads, sales_days, telegram_service, whatsapp_service, email_service
 from services._finance import reads as finance_reads
 from services.cache_service import cache_or_compute
-from core.clock import now_iso as _now
+from core.clock import date_label, now_iso as _now
 
 logger = logging.getLogger("aurora.owner_digest")
 
@@ -128,6 +129,8 @@ async def build_digest_payload(user: dict | None = None) -> dict:
       `user=None` → semua dokumen yang menunggu).
     - `anomaly_*` = anomali terbuka yang BARU terdeteksi 24 jam terakhir menurut `created_at`
       (`services._anomaly.queries.open_summary(since=...)`; alasan created_at vs updated_at ada di sana).
+    - `yesterday_report` = toko yang sudah/belum melapor kemarin (`sales_days.day_report`), agar Rp 0 tidak tertukar
+      dengan belum ada laporan.
     """
     db = get_db()
     from core.clock import today_local
@@ -153,6 +156,7 @@ async def build_digest_payload(user: dict | None = None) -> dict:
             "transactions": int(r.get("trx", 0) or 0),
         })
     yesterday_by_outlet.sort(key=lambda x: x["revenue"], reverse=True)
+    yesterday_report = await sales_days.day_report(yesterday)
 
     # 2) MTD
     # Dulu tanpa filter `deleted_at` → penjualan terhapus ikut MTD (berbeda dari briefing/eksekutif). Satu fungsi kini.
@@ -183,6 +187,7 @@ async def build_digest_payload(user: dict | None = None) -> dict:
         "yesterday": yesterday.isoformat(),
         "yesterday_total": yesterday_total,
         "yesterday_by_outlet": yesterday_by_outlet,
+        "yesterday_report": yesterday_report,
         "mtd_revenue": mtd_revenue,
         "mtd_period": today.strftime("%Y-%m"),
         "ap_due_total": ap_due_total,
@@ -196,6 +201,10 @@ async def build_digest_payload(user: dict | None = None) -> dict:
     }
 
 
+def _yesterday_text(payload: dict, fmt_rp) -> str:
+    return sales_days.day_total_text(fmt_rp(payload["yesterday_total"]), payload["yesterday_report"])
+
+
 def render_telegram_text(payload: dict) -> str:
     """Format digest as Telegram Markdown."""
     def fmt_rp(v):
@@ -203,9 +212,9 @@ def render_telegram_text(payload: dict) -> str:
     
     lines = []
     lines.append("*🌅 FnB Group — Daily Digest*")
-    lines.append(f"_{payload['yesterday']}_\n")
+    lines.append(f"_{date_label(payload['yesterday'])}_\n")
     lines.append(f"💵 *Cash Position:* {fmt_rp(payload['cash_total'])}")
-    lines.append(f"💰 *Revenue Kemarin:* {fmt_rp(payload['yesterday_total'])}")
+    lines.append(f"💰 *Revenue Kemarin:* {_yesterday_text(payload, fmt_rp)}")
     if payload["yesterday_by_outlet"]:
         lines.append("")
         lines.append("*Per Outlet:*")
@@ -231,10 +240,10 @@ def render_inapp(payload: dict) -> dict:
         return f"Rp {int(v):,}".replace(",", ".")
     
     return {
-        "title": f"\U0001f305 Daily Digest \u2014 {payload['yesterday']}",
+        "title": f"\U0001f305 Daily Digest \u2014 {date_label(payload['yesterday'])}",
         "body": (
             f"Cash {fmt_rp(payload['cash_total'])} | "
-            f"Revenue kemarin {fmt_rp(payload['yesterday_total'])} | "
+            f"Revenue kemarin {_yesterday_text(payload, fmt_rp)} | "
             f"MTD {fmt_rp(payload['mtd_revenue'])} | "
             f"AP 7d {fmt_rp(payload['ap_due_total'])} | "
             f"Pending approval {payload['pending_approvals']} | "
@@ -250,9 +259,9 @@ def render_whatsapp_text(payload: dict) -> str:
         return f"Rp {int(v):,}".replace(",", ".")
     
     lines = []
-    lines.append(f"*FnB Group \u2014 Daily Digest*\n_{payload['yesterday']}_\n")
+    lines.append(f"*FnB Group \u2014 Daily Digest*\n_{date_label(payload['yesterday'])}_\n")
     lines.append(f"\U0001f4b5 Cash Position: {fmt_rp(payload['cash_total'])}")
-    lines.append(f"\U0001f4b0 Revenue Kemarin: {fmt_rp(payload['yesterday_total'])}")
+    lines.append(f"\U0001f4b0 Revenue Kemarin: {_yesterday_text(payload, fmt_rp)}")
     if payload["yesterday_by_outlet"]:
         lines.append("\n*Per Outlet:*")
         for o in payload["yesterday_by_outlet"][:6]:
@@ -270,14 +279,14 @@ def render_whatsapp_text(payload: dict) -> str:
 def render_email_html(payload: dict) -> tuple[str, str]:
     """Return (subject, html) for the digest email."""
     fmt_rp = lambda v: f"Rp {int(v):,}".replace(",", ".")
-    subject = f"FnB Group \u2014 Daily Digest {payload['yesterday']}"
+    subject = f"FnB Group \u2014 Daily Digest {date_label(payload['yesterday'])}"
     html = f"""
     <div style="font-family:system-ui,Segoe UI,sans-serif;max-width:600px;margin:0 auto;padding:24px;color:#0f172a">
       <h2 style="margin:0 0 6px">\U0001f305 FnB Group \u2014 Daily Digest</h2>
-      <div style="color:#64748b;margin-bottom:16px">{payload['yesterday']}</div>
+      <div style="color:#64748b;margin-bottom:16px">{date_label(payload['yesterday'])}</div>
       <table style="width:100%;border-collapse:collapse">
         <tr><td style="padding:6px 0">\U0001f4b5 Cash Position</td><td style="text-align:right"><b>{fmt_rp(payload['cash_total'])}</b></td></tr>
-        <tr><td style="padding:6px 0">\U0001f4b0 Revenue Kemarin</td><td style="text-align:right"><b>{fmt_rp(payload['yesterday_total'])}</b></td></tr>
+        <tr><td style="padding:6px 0">\U0001f4b0 Revenue Kemarin</td><td style="text-align:right"><b>{escape(_yesterday_text(payload, fmt_rp))}</b></td></tr>
         <tr><td style="padding:6px 0">\U0001f4c8 MTD Revenue</td><td style="text-align:right"><b>{fmt_rp(payload['mtd_revenue'])}</b></td></tr>
         <tr><td style="padding:6px 0">\U0001f4cb AP 7d</td><td style="text-align:right">{fmt_rp(payload['ap_due_total'])} ({payload['ap_due_count']} inv)</td></tr>
         <tr><td style="padding:6px 0">\u23f3 Pending Approvals</td><td style="text-align:right">{payload['pending_approvals']}</td></tr>
