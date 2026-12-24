@@ -50,6 +50,9 @@ async def create_reservation(
         dep_sen = parse_amount_sen(payload.get("deposit_amount"))
         if dep_status == "none":
             dep_status = "pending"
+        if dep_status == "paid":               # M-264: diperiksa sebelum reservasi tersimpan
+            from services._reservation.deposit import require_receive_method
+            require_receive_method(payload.get("dp_payment_method"))
     phone = _normalize_phone(payload.get("customer_phone", ""))
     outlet_id = payload.get("outlet_id", "")
     reservation_date = payload.get("reservation_date", "")

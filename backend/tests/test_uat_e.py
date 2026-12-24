@@ -66,3 +66,53 @@ def test_m001_projection_does_not_drop_ap_without_due_date(db, frozen):
 
     p = run(go())
     assert p["ap_total"] == 250_000 and p["series"][0]["ap_outflow"] == 250_000
+
+
+# ───────────────────────────── M-264 ─────────────────────────────
+
+RSV = {"outlet_id": "o-1", "reservation_date": "2027-01-10", "pax": 4, "customer_name": "Sari", "source": "phone"}
+
+
+def test_m264_paid_deposit_requires_method_before_saving(db, frozen):
+    """DP "Lunas" tanpa cara bayar dulu tersimpan dan dijurnal Dr Kas di Tangan. Kini ditolak SEBELUM reservasi
+    tersimpan (tidak meninggalkan reservasi setengah jadi), dan sesudah metode dipilih akunnya benar."""
+    from core.exceptions import ValidationError
+    from services import _reservation as rs
+
+    async def go():
+        ctx = await _world(db)
+        body = {**RSV, "reservation_time": "19:00", "customer_phone": "081200000001", "deposit_amount": 300_000,
+                "deposit_status": "paid"}
+        for method in (None, "", "other"):
+            with pytest.raises(ValidationError) as e:
+                await rs.create_reservation({**body, "dp_payment_method": method}, created_by=A["id"])
+            assert e.value.field == "dp_payment_method" and "metode" in str(e.value).lower()
+        assert await db.reservations.count_documents({}) == 0 and await db.journal_entries.count_documents({}) == 0
+        r = await rs.create_reservation({**body, "dp_payment_method": "transfer_bank"}, created_by=A["id"])
+        je = await db.journal_entries.find_one({"id": r["dp_journal_entry_id"]})
+        assert next(ln for ln in je["lines"] if ln["dr"])["coa_id"] == ctx["coa"]["1110"]
+
+    run(go())
+
+
+def test_m264_mark_paid_uses_stored_method_or_rejects(db, frozen):
+    """Panel DP: metode yang sudah dicatat saat DP diminta dipakai; tidak ada metode sama sekali → ditolak, bukan kas."""
+    from core.exceptions import ValidationError
+    from services import _reservation as rs
+
+    async def go():
+        ctx = await _world(db)
+        body = {**RSV, "deposit_amount": 100_000, "deposit_status": "pending"}
+        a = await rs.create_reservation({**body, "reservation_time": "18:00", "customer_phone": "081200000002"},
+                                        created_by=A["id"])
+        with pytest.raises(ValidationError) as e:
+            await rs.update_deposit(a["id"], user_id=A["id"], deposit_status="paid")
+        assert e.value.field == "dp_payment_method"
+        assert (await db.reservations.find_one({"id": a["id"]}))["deposit_status"] == "pending"
+        b = await rs.create_reservation({**body, "reservation_time": "20:00", "customer_phone": "081200000003",
+                                         "dp_payment_method": "transfer_bank"}, created_by=A["id"])
+        out = await rs.update_deposit(b["id"], user_id=A["id"], deposit_status="paid")
+        je = await db.journal_entries.find_one({"id": out["dp_journal_entry_id"]})
+        assert next(ln for ln in je["lines"] if ln["dr"])["coa_id"] == ctx["coa"]["1110"]
+
+    run(go())
