@@ -41,13 +41,28 @@ async def notify(asset: dict, *, user: dict) -> None:
                          source_type="fixed_asset", source_id=asset["id"])
 
 
-async def is_open(asset: dict) -> bool:
-    """Pengajuan jurnal perolehan aset ini masih menunggu diposting?"""
-    rid = asset.get("acquisition_request_id")
-    if not rid:
-        return False
+WAITING = "Jurnal perolehan aset ini sudah diajukan dan menunggu diposting orang lain (Finance › Jurnal)"
+
+
+async def open_ids(assets: list[dict]) -> set[str]:
+    """Id aset yang pengajuan jurnal perolehannya masih menunggu diposting."""
     from services._finance.journal_requests import POSTING, SUBMITTED, request_states
-    return ((await request_states([rid])).get(rid) or {}).get("status") in (SUBMITTED, POSTING)
+    asked = {a["id"]: a["acquisition_request_id"] for a in assets
+             if a.get("acquisition_request_id") and not a.get("acquisition_je_id")}
+    states = await request_states(list(asked.values())) if asked else {}
+    return {i for i, rid in asked.items() if (states.get(rid) or {}).get("status") in (SUBMITTED, POSTING)}
+
+
+async def is_open(asset: dict) -> bool:
+    return asset["id"] in await open_ids([asset]) if asset.get("id") else False
+
+
+async def assert_booked(asset: dict, action: str) -> None:
+    """Aset yang harga perolehannya belum masuk buku besar tidak boleh disusutkan/dilepas/direvaluasi: bila pengajuannya
+    ditolak, buku besar berisi penyusutan atau rugi untuk aset yang tidak pernah tercatat."""
+    if await is_open(asset):
+        raise ConflictError(f"{WAITING}. Aset baru bisa {action} sesudah jurnal itu diposting",
+                            code="ASSET_ACQUISITION_SUBMITTED")
 
 
 async def _asset(link: dict, request_id: str) -> Optional[dict]:

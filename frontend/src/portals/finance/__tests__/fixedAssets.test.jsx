@@ -61,14 +61,15 @@ const click = (id) => fireEvent.click(screen.getByTestId(id));
 
 describe("Penyusutan sekaligus", () => {
   test("satu tombol menjalankan penyusutan semua aset untuk satu periode", async () => {
-    mockPost.mockImplementation(() => ok({ period: "2026-12", posted: 39, skipped: 2 }));
+    mockPost.mockImplementation(() => ok({ period: "2026-12", posted: 39, already_posted: 1, waiting_acquisition: 3, skipped: 2 }));
     render(<FixedAssetList />);
     await screen.findAllByTestId("asset-store-MACH-0001");
     click("depreciate-all-btn");
     type("depreciate-all-period", "2026-12");
     click("depreciate-all-confirm");
     await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/assets/depreciation/post", { period: "2026-12" }));
-    await waitFor(() => expect(mockSuccess).toHaveBeenCalledWith("Penyusutan 2026-12: 39 aset diposting, 2 dilewati (tidak perlu disusutkan)"));
+    await waitFor(() => expect(mockSuccess).toHaveBeenCalledWith(expect.stringMatching(
+      /^Penyusutan Desember\s2026: 39 aset diposting, 1 sudah diposting sebelumnya, 3 menunggu jurnal perolehannya diposting, 2 tidak perlu disusutkan$/)));
     expect(screen.queryByTestId("depreciate-all-dialog")).toBeNull();
   });
 
@@ -187,6 +188,7 @@ describe("Detail aset", () => {
     expect(await screen.findByTestId("asset-info-acquisition")).toHaveTextContent("Menunggu diposting orang lain");
     expect(screen.getByTestId("asset-waiting-post")).toHaveTextContent("belum masuk buku besar");
     expect(screen.queryByTestId("asset-no-journal")).toBeNull();
+    for (const id of ["post-dep-btn", "revalue-btn", "dispose-btn"]) expect(screen.queryByTestId(id)).toBeNull();   // server menolaknya
   });
 
   test("aset yang sudah direvaluasi tetap bisa disusutkan", async () => {

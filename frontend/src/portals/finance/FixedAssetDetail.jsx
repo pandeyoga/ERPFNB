@@ -186,7 +186,7 @@ export default function FixedAssetDetail() {
         testId="asset-detail-header"
         title={<span data-testid="asset-detail-name">{asset.name}</span>}
         subtitle={<span className="font-medium tabular-nums" data-testid="asset-detail-code">{asset.asset_code}</span>}
-        actions={["active", "revalued"].includes(asset.status) && (
+        actions={["active", "revalued"].includes(asset.status) && !waitingPost && (
           <div className="flex flex-wrap gap-2" data-testid="asset-detail-actions">
             <Button variant="outline" onClick={() => setPostDepOpen(true)} data-testid="post-dep-btn">
               <TrendingDown /> Posting Depresiasi
@@ -264,6 +264,7 @@ export default function FixedAssetDetail() {
               {canOpenPath(user, "/finance/journals")
                 ? <> di <Link to="/finance/journals" className="font-medium underline underline-offset-4">Finance › Jurnal</Link>.</>
                 : " di Finance › Jurnal."}
+              {" "}Penyusutan, revaluasi, dan pelepasan baru bisa dicatat sesudah itu.
             </p>
           )}
           {needsAcquisition && (

@@ -17,7 +17,7 @@ import EmptyState from "@/components/shared/EmptyState";
 import StatusPill, { statusLabel } from "@/components/shared/StatusPill";
 import api from "@/lib/api";
 import { toast } from "sonner";
-import { formatCurrency, periodJakarta } from "@/lib/format";
+import { fmtDate, formatCurrency, periodJakarta } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
 import { permitted } from "@/lib/portalGate";
 import ListToolbar from "@/components/shared/ListToolbar";
@@ -122,7 +122,10 @@ export default function FixedAssetList() {
     setSubmitting(true);
     try {
       const out = (await api.post("/assets/depreciation/post", { period: depPeriod })).data?.data || {};
-      toast.success(`Penyusutan ${depPeriod}: ${out.posted || 0} aset diposting${out.skipped ? `, ${out.skipped} dilewati (tidak perlu disusutkan)` : ""}`);
+      const rest = [[out.already_posted, "sudah diposting sebelumnya"], [out.waiting_acquisition, "menunggu jurnal perolehannya diposting"],
+        [out.skipped, "tidak perlu disusutkan"]].filter(([n]) => n > 0).map(([n, why]) => `${n} ${why}`);
+      const text = `Penyusutan ${fmtDate(`${depPeriod}-01`, "MMMM YYYY")}: ${[`${out.posted || 0} aset diposting`, ...rest].join(", ")}`;
+      if (out.posted) toast.success(text); else toast.info(text);
       setDepPeriod(null);
     } catch (e) {
       toast.error(errMsg(e, "Gagal menjalankan penyusutan"));

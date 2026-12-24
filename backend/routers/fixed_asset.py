@@ -201,8 +201,9 @@ async def post_depreciation_single(
         user_id=user["id"],
     )
     if result is None:  # P0-4: jangan tampilkan "berhasil" bila tidak ada jurnal penyusutan
-        raise AuroraException(f"Tidak ada penyusutan untuk aset ini pada {period} (aset tidak aktif atau nilai buku "
-                              "sudah = nilai residu)", code="NO_DEPRECIATION", status_code=409, field="period")
+        raise AuroraException(f"Tidak ada penyusutan untuk aset ini pada {period} (aset tidak aktif, dibeli sesudah bulan "
+                              "itu, atau nilai buku sudah = nilai residu)", code="NO_DEPRECIATION", status_code=409,
+                              field="period")
     return ok_envelope(result)
 
 
