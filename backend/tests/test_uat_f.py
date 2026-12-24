@@ -378,3 +378,69 @@ def test_m032_pindah_dana_antar_rekening_bukan_masuk_keluar(db):
         toko = await cashflow(period=PERIOD, scope=LedgerScope(outlet_ids=["o-1"], unallocated=False, label="outlet"))
         assert _angka(toko) == {"transfer": (0, 3_000_000)} and toko["net_flow"] == -3_000_000
     run(go())
+
+
+# ── M-504 — melihat/mengetik tahun tidak membuat periode; periode palsu lama tidak mengunci tutup buku ───
+
+GAJI = lambda coa, rp=1_000_000: [{"coa_id": coa["5410"], "dr": rp, "cr": 0}, {"coa_id": coa["1110"], "dr": 0, "cr": rp}]  # noqa: E731
+
+
+def test_m504_melihat_periode_tidak_menulis_dan_tahun_dibatasi(db):
+    from core.clock import today_local
+
+    async def go():
+        await _base(db)
+        h = await make_user(db, ["finance.period.close_step", "finance.journal_entry.read"])
+        async with client() as c:
+            for y in (2, 20, 202, 1998, today_local().year + 2, 9999):
+                r = await c.get("/api/finance/periods", params={"year": y}, headers=h)
+                assert r.status_code == 400 and "Tahun" in r.json()["errors"][0]["message"], (y, r.text)
+            r = await c.get("/api/finance/periods", params={"year": 2025}, headers=h)
+            assert r.status_code == 200 and [p["period"] for p in r.json()["data"]][::11] == ["2025-12", "2025-01"]
+            assert {p["status"] for p in r.json()["data"]} == {"open"}
+            assert (await c.get("/api/finance/periods/2025-03", headers=h)).json()["data"]["status"] == "open"
+            assert (await c.get("/api/finance/periods/0202-03", headers=h)).status_code == 400
+            assert (await c.get("/api/finance/periods/2025-03/closing-checks", headers=h)).status_code == 200
+            assert (await c.post("/api/finance/periods/0202-03/close", json={}, headers=h)).status_code == 400
+        assert await db.accounting_periods.count_documents({}) == 0          # dulu 12 baris per angka yang diketik
+    run(go())
+
+
+def test_m504_periode_palsu_lama_tidak_mengunci_tutup_buku(db):
+    from core.exceptions import AuroraException, ValidationError
+    from services._period import close_period, lock_period
+    from services._period._common import new_period_doc
+
+    async def go():
+        coa = (await _base(db))["coa"]
+        # sisa versi lama: tahun ketikan 0002/0202 + 2025, semuanya kosong & `open`; satu sudah telanjur ditutup
+        palsu = [f"{y:04d}-{m:02d}" for y in (2, 202, 2025) for m in range(1, 13)]
+        await db.accounting_periods.insert_many([new_period_doc(p, "open") for p in palsu])
+        await db.accounting_periods.update_one({"period": "0002-01"}, {"$set": {"status": "closed"}})
+        await _jurnal("Gaji Oktober", GAJI(coa), day="2026-10-31")
+        await _jurnal("Gaji Desember", GAJI(coa), day=DAY)
+        with pytest.raises(ValidationError) as ei:                 # urutan tetap wajib sejak bulan pertama berjurnal
+            await close_period(PERIOD, user=B, reason="uji")
+        assert ei.value.code == "CLOSING_ORDER" and "2026-10" in ei.value.message
+        assert (await close_period("2026-10", user=B, reason="uji"))["status"] == "closed"
+        with pytest.raises(ValidationError) as ei:
+            await close_period(PERIOD, user=B, reason="uji")
+        assert "2026-11" in ei.value.message                       # November tanpa jurnal pun tidak boleh dilompati
+        assert (await lock_period("2026-11", user=B, reason="uji"))["status"] == "locked"
+        # tidak ada yang dihapus; bulan kosong sebelum pembukuan dimulai ikut tertutup (kunci tanpa celah, L-31)
+        assert await db.accounting_periods.count_documents({"period": {"$in": palsu}}) == len(palsu)
+        assert await db.accounting_periods.count_documents({"period": {"$lt": "2026-11"}, "status": "open"}) == 0
+        with pytest.raises(AuroraException):
+            await _jurnal("Susulan", GAJI(coa), day="2025-03-05")
+    run(go())
+
+
+def test_m504_jurnal_bertahun_tidak_wajar_ditolak(db):
+    from core.exceptions import ValidationError
+
+    async def go():
+        coa = (await _base(db))["coa"]
+        with pytest.raises(ValidationError):
+            await _jurnal("Salah ketik", GAJI(coa), day="0202-12-05")
+        assert await db.accounting_periods.count_documents({}) == 0
+    run(go())

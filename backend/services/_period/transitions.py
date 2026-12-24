@@ -5,6 +5,8 @@ L-31 / P1-12 (audit data 2026-12-12) — kunci periode tanpa celah:
   dan tidak ada periode lebih lama yang masih `open`;
 - buka kembali hanya periode tertutup TERBARU (izin `finance.period.unlock` di router + jejak audit), sehingga periode
   tertutup selalu membentuk awalan tanpa lubang;
+- M-504: periode kosong sebelum pembukuan dimulai (`_books_start`; sisa versi lama yang menyimpan 12 periode tiap kali
+  sebuah tahun dilihat/diketik, termasuk 0002 & 0202) tidak ikut urutan; saat bulan sesudahnya ditutup ikut tertutup;
 - transisi status atomik (`core.claims.claim_transition`): dua permintaan bersamaan tidak sama-sama menang.
 
 L-44 / A1-17 (P2-5): setiap close — dan kunci langsung dari `open` (dulu melewati settlement sama sekali) — menghitung
@@ -19,34 +21,62 @@ from core.audit import log as audit_log
 from core.claims import claim_transition
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, ValidationError
-from services._period._common import CLOSED_STATUSES, _now, _valid_period, latest_closed_period, logger, prev_period
-from services._period.crud import get_period
+from models.money_in import YEAR_MIN
+from services._period._common import (
+    CLOSED_STATUSES, _now, assert_period, gap_reason, latest_closed_period, logger, next_period,
+)
+from services._period.crud import get_period, register_period
 from services._period.checks import closing_checks
 from services._period.tax_settlement import generate_tax_settlement_je
 
 
+_FIRST_YEAR = f"{YEAR_MIN:04d}-01"
+
+
+async def _books_start(db) -> Optional[str]:
+    """Bulan pertama pembukuan: jurnal tertua, atau periode tertua yang benar-benar pernah ditutup/dibuat orang.
+
+    Dokumen `auto_created` yang masih `open` tanpa jurnal dan `gap_closed` tidak dihitung: tidak pernah dipakai."""
+    je = await db.journal_entries.find_one({"deleted_at": None, "period": {"$gte": _FIRST_YEAR}}, {"_id": 0, "period": 1},
+                                           sort=[("period", 1)])
+    used = await db.accounting_periods.find_one(
+        {"period": {"$gte": _FIRST_YEAR}, "$or": [{"auto_created": {"$ne": True}},
+                                                  {"status": {"$in": list(CLOSED_STATUSES)}, "gap_closed": {"$ne": True}}]},
+        {"_id": 0, "period": 1}, sort=[("period", 1)])
+    return min((d["period"] for d in (je, used) if d), default=None)
+
+
+async def _close_empty_before(period: str) -> None:
+    """Sesudah `period` tertutup: bulan kosong yang lebih lama ikut tertutup, supaya tidak ada celah `open` (L-31).
+
+    `_assert_close_order` sudah memastikan yang masih `open` di sini hanya bulan sebelum pembukuan dimulai."""
+    now = _now()
+    await get_db().accounting_periods.update_many(
+        {"period": {"$lt": period}, "status": "open"},
+        {"$set": {"status": "closed", "gap_closed": True, "closed_at": now, "closed_by": "system", "updated_at": now,
+                  "close_reason": gap_reason(period)}})
+
+
 async def _assert_close_order(period: str, action: str) -> None:
-    """Tutup/kunci berurutan: tidak ada periode lebih lama yang `open`, dan bulan sebelumnya sudah tertutup."""
+    """Tutup/kunci berurutan: semua bulan sejak pembukuan dimulai sampai sebelum `period` sudah tertutup."""
     db = get_db()
-    older_open = await db.accounting_periods.find_one({"period": {"$lt": period}, "status": "open"},
-                                                       sort=[("period", 1)])
-    if older_open:
-        raise ValidationError(f"Periode {older_open['period']} masih open — {action} periode lebih lama dulu",
-                              code="CLOSING_ORDER")
-    if not await db.accounting_periods.find_one({"period": {"$lt": period}}):
+    start = await _books_start(db)
+    if not start or start >= period:
         return  # periode pertama yang pernah dipakai
-    prev = prev_period(period)
-    p = await db.accounting_periods.find_one({"period": prev})
-    if not p or p.get("status") not in CLOSED_STATUSES:
-        raise ValidationError(f"Periode {prev} belum ditutup — {action} periode berurutan (tanpa celah)",
+    older_open = await db.accounting_periods.find_one({"period": {"$gte": start, "$lt": period}, "status": "open"},
+                                                       sort=[("period", 1)])
+    last = await latest_closed_period(db)
+    first = next_period(last) if last and last >= start else start     # bulan tertua yang belum pernah ditutup
+    if older_open:
+        first = min(first, older_open["period"])
+    if first < period:
+        raise ValidationError(f"Periode {first} belum ditutup — {action} periode itu dulu (berurutan, tanpa celah)",
                               code="CLOSING_ORDER")
 
 
 async def _transition(period: str, *, to_status: str, user: dict, reason: Optional[str] = None,
                       allowed_from: tuple[str, ...]) -> dict:
-    if not _valid_period(period):
-        raise ValidationError("period harus YYYY-MM")
-    p = await get_period(period)          # periode belum terdaftar dibuat dengan status implisit (L-31)
+    p = await register_period(period)     # periode belum terdaftar dibuat dengan status implisit (L-31)
     cur = p.get("status", "open")
     if cur == to_status:
         raise ConflictError(f"Period {period} sudah {to_status}")
@@ -84,8 +114,7 @@ async def _transition(period: str, *, to_status: str, user: dict, reason: Option
 
 async def close_period(period: str, *, user: dict, reason: Optional[str] = None) -> dict:
     """Set status to 'closed'. Auto-generates tax settlement JE."""
-    if not _valid_period(period):
-        raise ValidationError("period harus YYYY-MM")
+    assert_period(period)
     cur = (await get_period(period)).get("status", "open")
     if cur != "open":
         raise ConflictError(f"Period {period} sudah {cur}")
@@ -99,31 +128,35 @@ async def close_period(period: str, *, user: dict, reason: Optional[str] = None)
     settlement_je = await generate_tax_settlement_je(period, user=user)
     if settlement_je:
         logger.info(f"Tax settlement JE for {period}: {settlement_je.get('doc_no')}")
-    return await _transition(period, to_status="closed", user=user, reason=reason, allowed_from=("open",))
+    done = await _transition(period, to_status="closed", user=user, reason=reason, allowed_from=("open",))
+    await _close_empty_before(period)
+    return done
 
 
 async def lock_period(period: str, *, user: dict, reason: Optional[str] = None) -> dict:
     """Set status to 'locked'. Allowed from: open or closed (dari open: berurutan seperti tutup)."""
-    if not _valid_period(period):
-        raise ValidationError("period harus YYYY-MM")
+    assert_period(period)
     res = await closing_checks(period)
     if res["summary"]["blockers"]:
         failures = [c for c in res["checks"] if c["status"] == "fail" and c.get("blocker")]
         names = ", ".join(c["label"] for c in failures)
         raise ValidationError(f"Tidak dapat lock: blocker check gagal — {names}", code="LOCKING_BLOCKED")
-    if (await get_period(period)).get("status", "open") == "open":
+    was_open = (await get_period(period)).get("status", "open") == "open"
+    if was_open:
         await _assert_close_order(period, "kunci")
         # L-44: kunci langsung dari open juga menutup buku pajak periode — settlement dihitung (ulang) dulu
         await generate_tax_settlement_je(period, user=user)
-    return await _transition(period, to_status="locked", user=user, reason=reason, allowed_from=("open", "closed"))
+    done = await _transition(period, to_status="locked", user=user, reason=reason, allowed_from=("open", "closed"))
+    if was_open:
+        await _close_empty_before(period)
+    return done
 
 
 async def reopen_period(period: str, *, user: dict, reason: str) -> dict:
     """Reopen a closed/locked period. Reason mandatory; hanya periode tertutup TERBARU (L-31)."""
     if not reason or not reason.strip():
         raise ValidationError("Alasan reopen wajib")
-    if not _valid_period(period):
-        raise ValidationError("period harus YYYY-MM")
+    assert_period(period)
     last = await latest_closed_period(get_db())
     if last and period < last:
         raise ValidationError(

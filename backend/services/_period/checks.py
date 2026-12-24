@@ -4,7 +4,7 @@ from __future__ import annotations
 from core.db import get_db
 from core.exceptions import ValidationError
 from core.money import HALF_UP, cents_to_float, read_cents, to_cents
-from services._period._common import _valid_period
+from services._period._common import assert_period
 from services._period.crud import get_period
 from services import outlet_reads, procurement_reads
 from services._inventory import reads as inventory_reads
@@ -12,13 +12,9 @@ from services._inventory import reads as inventory_reads
 
 async def closing_checks(period: str) -> dict:
     """Run all readiness checks for closing the given period."""
-    if not _valid_period(period):
-        raise ValidationError("period harus YYYY-MM")
+    assert_period(period)
     db = get_db()
-    p = await db.accounting_periods.find_one({"period": period})
-    if not p:
-        await get_period(period)
-        p = await db.accounting_periods.find_one({"period": period})
+    p = await get_period(period)
 
     checks: list[dict] = []
 

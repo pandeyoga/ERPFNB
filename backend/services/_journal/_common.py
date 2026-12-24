@@ -12,6 +12,7 @@ from core.enums import PaymentMethodType as PMT, normalize_payment_type
 from core.exceptions import AuroraException, ConflictError, ValidationError
 from core.money import MoneyError, cents_to_float, dual, from_cents, require_cents
 from core.tx import tx_active
+from models.money_in import YEAR_MIN
 from services import gl_mapping
 from services._money.spec import mark as money_mark
 from utils.number_series import next_doc_no
@@ -70,6 +71,9 @@ def normalize_entry_date(entry_date) -> str:
         from core.clock import local_date_of
         d = local_date_of(raw) or d
     t = today_local()
+    if d.year < YEAR_MIN:
+        raise ValidationError(f"Tahun pada tanggal jurnal {d.isoformat()} tidak wajar — periksa kembali tanggalnya",
+                              field="entry_date")
     if (d.year - t.year) * 12 + (d.month - t.month) > MAX_FUTURE_MONTHS:
         raise ValidationError(f"Tanggal jurnal {d.isoformat()} terlalu jauh di masa depan", field="entry_date")
     return d.isoformat()

@@ -5,6 +5,7 @@ from typing import Optional
 
 from core.db import get_db
 from core.exceptions import ValidationError
+from models.money_in import YEAR_MIN
 from services._period._common import _valid_period, gap_reason, implicit_status
 
 
@@ -44,6 +45,9 @@ async def assert_period_unlocked(period: str, *, allow_closed: bool = False, act
     # CTL-08: reject implausible dates (typo 2062 would open a new period)
     from core.clock import today_local
     y = int(period[:4])
+    if y < YEAR_MIN:       # M-504: 0202, 1998 — salah ketik, bukan periode pembukuan
+        raise ValidationError(f"Tahun pada tanggal di periode {period} tidak wajar — periksa kembali tanggalnya",
+                              code="PERIOD_INVALID")
     if abs(y - today_local().year) > 1 and y > today_local().year:
         raise ValidationError(f"Tanggal di periode {period} tidak wajar (lebih dari 1 tahun ke depan)", code="PERIOD_INVALID")
     info = await is_period_locked(period)

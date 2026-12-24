@@ -157,9 +157,9 @@ class TestPeriodCRUD:
             {"period": "2024-02", "status": "open"},
         ])
         mock_db.accounting_periods.find = MagicMock(return_value=mock_cursor)
-        # L-31: bulan yang belum ada dibuat lewat upsert dengan status implisit (periode tertutup terakhir dibaca dulu)
+        # bulan yang belum ada tampil dengan status implisit (L-31), tanpa disimpan (M-504)
         mock_db.accounting_periods.find_one = AsyncMock(return_value=None)
-        mock_db.accounting_periods.update_one = AsyncMock(return_value=MagicMock(upserted_id="x"))
+        mock_db.accounting_periods.update_one = AsyncMock(side_effect=AssertionError("melihat tidak boleh menulis"))
 
         with patch("services._period.crud.get_db", return_value=mock_db):
             result = await list_periods()
@@ -212,6 +212,8 @@ class TestPeriodTransitions:
             return open_period
 
         mock_db.accounting_periods.find_one = AsyncMock(side_effect=_find_one)
+        mock_db.journal_entries.find_one = AsyncMock(return_value=None)          # M-504: awal pembukuan
+        mock_db.accounting_periods.update_many = AsyncMock()
         # L-31: transisi status atomik lewat core.claims.claim_transition (find_one_and_update bersyarat status)
         mock_db.__getitem__ = MagicMock(return_value=mock_db.accounting_periods)
         mock_db.accounting_periods.find_one_and_update = AsyncMock(

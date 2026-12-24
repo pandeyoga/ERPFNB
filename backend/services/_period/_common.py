@@ -3,7 +3,9 @@ import logging
 from typing import Optional
 
 from core.db import get_db
-from core.clock import now_iso as _now
+from core.clock import now_iso as _now, today_local
+from core.exceptions import ValidationError
+from models.money_in import YEAR_MIN
 
 logger = logging.getLogger("aurora.period")
 
@@ -19,10 +21,24 @@ def _valid_period(period: str) -> bool:
         return False
 
 
-def prev_period(period: str) -> str:
-    """Periode sebelumnya (`2027-01` → `2026-12`)."""
+def assert_period(period: str) -> None:
+    """Periode `YYYY-MM` dengan tahun wajar (M-504: angka yang baru setengah diketik, mis. 0202, bukan periode)."""
+    if not _valid_period(period):
+        raise ValidationError("period harus YYYY-MM")
+    assert_year(int(period[:4]))
+
+
+def assert_year(year: int) -> None:
+    last = today_local().year + 1
+    if not YEAR_MIN <= year <= last:
+        raise ValidationError(f"Tahun {year} di luar rentang — pilih antara {YEAR_MIN} dan {last}", field="year",
+                              code="PERIOD_INVALID")
+
+
+def next_period(period: str) -> str:
+    """Periode sesudahnya (`2026-12` → `2027-01`)."""
     y, m = int(period[:4]), int(period[5:7])
-    return f"{y - (m == 1):04d}-{(m - 2) % 12 + 1:02d}"
+    return f"{y + (m == 12):04d}-{m % 12 + 1:02d}"
 
 
 async def latest_closed_period(db=None) -> Optional[str]:
@@ -54,7 +70,7 @@ def gap_reason(last_closed: Optional[str]) -> str:
 
 
 def new_period_doc(period: str, status: str, last_closed: Optional[str] = None) -> dict:
-    """Dokumen periode yang dibuat otomatis (layar Periode / posting pertama) dengan status `implicit_status`."""
+    """Dokumen periode yang dibuat otomatis (posting pertama / tutup buku) dengan status `implicit_status`."""
     import uuid
     now = _now()
     doc = {
