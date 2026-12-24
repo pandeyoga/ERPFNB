@@ -827,6 +827,14 @@ class DailySalesDraftIn(BodyIn):
     grand_total: Optional[FormMoney] = None       # diabaikan: dihitung server (`_calc_grand_total`)
 
 
+class DailySalesSubmitIn(BodyIn):
+    """POST /api/outlet/daily-sales/{id}/submit. `grand_total` = nominal yang tampil di layar pengaju (M-460; berbeda
+    dengan yang tersimpan → 409). `no_sales` = pernyataan sadar toko tutup / tidak ada penjualan (M-461)."""
+    grand_total: Optional[FormMoney] = None
+    no_sales: Optional[bool] = Field(None, strict=True)
+    no_sales_reason: Optional[Text] = None
+
+
 # ───────────────────────────── SDM: kasbon & voucher ─────────────────────────────
 
 class AdvanceCreateIn(BodyIn):

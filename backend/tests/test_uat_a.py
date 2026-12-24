@@ -1,0 +1,188 @@
+"""UAT paket A — hari kerja toko (penutupan harian, laporan penjualan, belanja mendadak, foto struk) — tanpa jaringan.
+
+- M-460: "Ajukan" mengirim nominal yang tampil; server menolak bila berbeda dengan yang tersimpan, atau bila draf berubah
+  saat sedang diajukan.
+- M-461: laporan Rp 0 ditolak kecuali dinyatakan "tidak ada penjualan" beserta alasannya; validasi Rp 0 tanpa pernyataan ditolak.
+- M-236: penolakan memberi tahu toko (notifikasi + Beranda) dengan alasannya.
+- M-223: slip setoran yang diunggah dari layar Penutupan Harian diterima.
+- M-235: pemeriksa penjualan boleh membuka rincian toko dalam lingkupnya.
+"""
+import pytest
+
+from tests.inprocess_api import client, fresh_db, make_user, run
+
+DAY = "2026-12-14"
+TOKO = ["outlet.daily_sales.read", "outlet.daily_sales.create", "outlet.daily_sales.update", "outlet.daily_sales.submit"]
+
+
+@pytest.fixture()
+def db(monkeypatch):
+    from services import gl_mapping
+    mdb = fresh_db(monkeypatch, "uat_a")
+    gl_mapping.invalidate_cache()
+
+    async def seed():
+        from seed import seed_production as sp
+        await sp.init_production(email="pemilik@contoh.com", password="Uji#Acak-2026x")
+        await mdb.brands.insert_one({"id": "b-1", "code": "B1", "name": "Brand 1", "deleted_at": None})
+        for oid in ("o-1", "o-2"):
+            await mdb.outlets.insert_one({"id": oid, "code": oid.upper(), "name": f"Toko {oid}", "brand_id": "b-1",
+                                          "status": "active", "deleted_at": None})
+    run(seed())
+    return mdb
+
+
+async def _tunai(db) -> str:
+    return (await db.payment_methods.find_one({"code": "CASH"}))["id"]
+
+
+async def _draf(c, h, db, nominal=100_000, *, bayar=None, channel=None, outlet="o-1", day=DAY) -> dict:
+    """Draf penjualan lewat route asli — bentuk isian sama dengan formulir."""
+    body = {"outlet_id": outlet, "sales_date": day, "service_charge": 0, "tax_amount": 0, "transaction_count": 1,
+            "channels": [{"channel": "dine_in", "gross": nominal if channel is None else channel, "discount": 0,
+                          "net": nominal if channel is None else channel}],
+            "revenue_buckets": [{"bucket": "food", "amount": nominal}, {"bucket": "beverage", "amount": 0}],
+            "payment_breakdown": [{"payment_method_id": await _tunai(db), "amount": nominal if bayar is None else bayar}]
+            if (nominal or bayar) else []}
+    r = await c.post("/api/outlet/daily-sales/draft", headers=h, json=body)
+    assert r.status_code == 200, r.text
+    return r.json()["data"]
+
+
+def _pesan(r) -> str:
+    return r.json()["errors"][0]["message"]
+
+
+# ───────────────────────────── M-460 ─────────────────────────────
+
+def test_m460_ajukan_menolak_nominal_yang_berbeda_dengan_layar(db):
+    async def go():
+        h = await make_user(db, TOKO, outlet_ids=["o-1"])
+        async with client() as c:
+            ds = await _draf(c, h, db, 100_000)
+            url = f"/api/outlet/daily-sales/{ds['id']}/submit"
+            beda = await c.post(url, headers=h, json={"grand_total": 1_000_000})
+            tetap = (await db.daily_sales.find_one({"id": ds["id"]}))["status"]
+            sama = await c.post(url, headers=h, json={"grand_total": 100_000})
+        return beda, tetap, sama
+    beda, tetap, sama = run(go())
+    assert beda.status_code == 409 and beda.json()["errors"][0]["code"] == "TOTAL_MISMATCH"
+    assert "Rp 100.000" in _pesan(beda) and "Rp 1.000.000" in _pesan(beda)
+    assert tetap == "draft"
+    assert sama.status_code == 200 and sama.json()["data"]["status"] == "submitted"
+
+
+def test_m460_klien_lama_tanpa_body_tetap_bisa_mengajukan(db):
+    async def go():
+        h = await make_user(db, TOKO, outlet_ids=["o-1"])
+        async with client() as c:
+            ds = await _draf(c, h, db, 50_000)
+            return await c.post(f"/api/outlet/daily-sales/{ds['id']}/submit", headers=h)
+    assert run(go()).status_code == 200
+
+
+def test_m460_draf_yang_berubah_saat_diajukan_tidak_ikut_terkirim(db, monkeypatch):
+    """Simpan otomatis tab lain menyelip di antara pemeriksaan & perubahan status → 409, bukan terkirim dengan angka lain."""
+    async def go():
+        from core.exceptions import ConflictError
+        from services import daily_close_service, outlet_service
+        h = await make_user(db, TOKO, outlet_ids=["o-1"])
+        user = {"id": h["X-Test-User"], "permissions": TOKO, "outlet_ids": ["o-1"]}
+        async with client() as c:
+            ds = await _draf(c, h, db, 100_000)
+            asli = daily_close_service.assert_day_open
+            sekali = {"n": 0}
+
+            async def menyelip(outlet_id, date_str):
+                await asli(outlet_id, date_str)
+                sekali["n"] += 1
+                if sekali["n"] == 1:
+                    await _draf(c, h, db, 70_000)
+            monkeypatch.setattr(daily_close_service, "assert_day_open", menyelip)
+            with pytest.raises(ConflictError):
+                await outlet_service.submit_daily_sales(ds["id"], user=user)
+        return await db.daily_sales.find_one({"id": ds["id"]})
+    doc = run(go())
+    assert doc["status"] == "draft" and doc["grand_total"] == 70_000
+
+
+# ───────────────────────────── M-461 ─────────────────────────────
+
+def test_m461_laporan_nol_ditolak_kecuali_dinyatakan_tidak_ada_penjualan(db):
+    async def go():
+        h = await make_user(db, TOKO, outlet_ids=["o-1"])
+        async with client() as c:
+            ds = await _draf(c, h, db, 0)
+            url = f"/api/outlet/daily-sales/{ds['id']}/submit"
+            out = {"nol": await c.post(url, headers=h),
+                   "tanpa_alasan": await c.post(url, headers=h, json={"no_sales": True, "no_sales_reason": "  "})}
+            out["draf"] = (await db.daily_sales.find_one({"id": ds["id"]}))["status"]
+            out["tutup"] = await c.post(url, headers=h, json={"no_sales": True, "no_sales_reason": "Listrik padam"})
+            # channel terisi tetapi bucket & pembayaran kosong (T3-02) → bukan "tidak ada penjualan"
+            lain = await _draf(c, h, db, 0, channel=7_900_000, day="2026-12-13")
+            u2 = f"/api/outlet/daily-sales/{lain['id']}/submit"
+            out["channel_saja"] = await c.post(u2, headers=h)
+            out["pura_pura_tutup"] = await c.post(u2, headers=h, json={"no_sales": True, "no_sales_reason": "Tutup"})
+        return out
+    o = run(go())
+    assert o["nol"].status_code == 400 and "Rp 0" in _pesan(o["nol"]) and "Toko tutup" in _pesan(o["nol"])
+    assert o["tanpa_alasan"].status_code == 400 and "lasan" in _pesan(o["tanpa_alasan"])
+    assert o["draf"] == "draft"
+    d = o["tutup"].json()["data"]
+    assert d["status"] == "submitted" and d["no_sales"] is True and d["no_sales_reason"] == "Listrik padam"
+    assert o["channel_saja"].status_code == 400
+    assert o["pura_pura_tutup"].status_code == 400
+
+
+def test_m461_channel_dan_bucket_harus_sama(db):
+    async def go():
+        h = await make_user(db, TOKO, outlet_ids=["o-1"])
+        async with client() as c:
+            ds = await _draf(c, h, db, 100_000, channel=790_000)
+            return await c.post(f"/api/outlet/daily-sales/{ds['id']}/submit", headers=h)
+    r = run(go())
+    assert r.status_code == 400 and "Rp 790.000" in _pesan(r) and "Rp 100.000" in _pesan(r)
+
+
+def test_m461_validasi_nol_jujur(db):
+    """Dinyatakan tidak ada penjualan → tervalidasi tanpa jurnal; Rp 0 lama tanpa pernyataan → ditolak dengan petunjuk."""
+    async def go():
+        h = await make_user(db, TOKO, outlet_ids=["o-1"])
+        fin = await make_user(db, ["finance.sales.validate"])
+        async with client() as c:
+            a = await _draf(c, h, db, 0)
+            await c.post(f"/api/outlet/daily-sales/{a['id']}/submit", headers=h,
+                         json={"no_sales": True, "no_sales_reason": "Libur"})
+            ok = await c.post(f"/api/outlet/daily-sales/{a['id']}/validate", headers=fin)
+            lama = await _draf(c, h, db, 0, day="2026-12-12")
+            # laporan yang diajukan sebelum aturan ini ada
+            await db.daily_sales.update_one({"id": lama["id"]}, {"$set": {"status": "submitted"},
+                                                                 "$unset": {"no_sales": "", "no_sales_reason": ""}})
+            tolak = await c.post(f"/api/outlet/daily-sales/{lama['id']}/validate", headers=fin)
+            status = (await db.daily_sales.find_one({"id": lama["id"]}))["status"]
+        return ok, tolak, status, await db.journal_entries.count_documents({"source_type": "sales"})
+    ok, tolak, status, je = run(go())
+    assert ok.status_code == 200 and ok.json()["data"]["status"] == "validated"
+    assert ok.json()["data"]["journal_entry_id"] is None and je == 0
+    assert tolak.status_code == 400 and "Tolak" in _pesan(tolak) and status == "submitted"
+
+
+# ───────────────────────────── M-235 ─────────────────────────────
+
+def test_m235_pemeriksa_penjualan_membuka_rincian_dalam_lingkupnya(db):
+    async def go():
+        toko = await make_user(db, TOKO, outlet_ids=["*"])
+        fin = await make_user(db, ["finance.sales.validate"], outlet_ids=["o-1"])
+        lain = await make_user(db, ["finance.payment.read"], outlet_ids=["o-1"])
+        async with client() as c:
+            a = await _draf(c, toko, db, 100_000)
+            b = await _draf(c, toko, db, 50_000, outlet="o-2")
+            url = "/api/outlet/daily-sales/"
+            return (await c.get(url + a["id"], headers=fin), (await c.get(url + b["id"], headers=fin)).status_code,
+                    (await c.get(url + a["id"], headers=lain)).status_code)
+    r, luar, tanpa_izin = run(go())
+    assert r.status_code == 200, r.text
+    d = r.json()["data"]
+    assert d["channels"][0]["net"] == 100_000 and d["outlet_name"] == "Toko o-1"
+    assert d["payment_breakdown"][0]["payment_method_name"]          # nama metode ikut, tanpa izin Master Data
+    assert luar in (403, 404) and tanpa_izin == 403

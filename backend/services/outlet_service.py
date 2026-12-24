@@ -26,6 +26,12 @@ def _c(value) -> int:
     return to_cents(value or 0, rounding=HALF_UP)
 
 
+def _rp(sen: int) -> str:
+    """Nominal untuk kalimat pesan: 10000050 → "Rp 100.000,50" (tanpa ",00")."""
+    n, frac = divmod(abs(int(sen)), 100)
+    return f"{'-' if sen < 0 else ''}Rp {n:,}".replace(",", ".") + (f",{frac:02d}" if frac else "")
+
+
 # =================== DAILY SALES ===================
 
 async def list_daily_sales(
@@ -206,10 +212,14 @@ async def upsert_daily_sales_draft(payload: dict, *, user: dict) -> dict:
         "voucher_code": (payload.get("voucher_code") or "").strip().upper() or None,
         **dual("voucher_discount_amount", vd_c),
         "voucher_meta": payload.get("voucher_meta") or None,
+        # M-461: pernyataan "tidak ada penjualan" hanya berlaku untuk pengajuan yang menyatakannya — isian berubah → ulang
+        "no_sales": False, "no_sales_reason": None,
         "updated_at": _now(), "updated_by": user["id"],
     }
     async def _update_existing(row: dict) -> dict:
-        upd = {**common, "status": "draft", "rejected_reason": None}  # back to draft on edit
+        # Kembali ke draft saat diubah. `rejected_reason` TETAP sampai diajukan ulang (M-236): simpan otomatis tidak boleh
+        # menghapus alasan penolakan yang sedang diperbaiki pengguna.
+        upd = {**common, "status": "draft"}
         result = await db.daily_sales.find_one_and_update(
             {"id": row["id"], "status": {"$in": ["draft", "rejected"]}, "deleted_at": None},
             {"$set": upd}, return_document=True)
@@ -258,28 +268,69 @@ async def _load_scoped(id_: str, user: Optional[dict]) -> dict:
     return s
 
 
-async def submit_daily_sales(id_: str, *, user: dict) -> dict:
+def _sales_revenue_sen(s: dict) -> int:
+    return sum(read_cents(b, "amount") for b in s.get("revenue_buckets") or [])
+
+
+def _is_zero_sales(s: dict) -> bool:
+    """Tanpa nominal sama sekali: pendapatan, channel, service charge, pajak, dan pembayaran semuanya 0."""
+    return not (_sales_revenue_sen(s) or read_cents(s, "service_charge") or read_cents(s, "tax_amount")
+                or any(read_cents(c, f) for c in s.get("channels") or [] for f in ("gross", "discount", "net"))
+                or any(read_cents(p, "amount") for p in s.get("payment_breakdown") or []))
+
+
+def _check_submittable(s: dict, *, grand_total: Optional[float], no_sales: bool, no_sales_reason: str) -> None:
+    """Syarat pengajuan: nominal = yang dilihat pengguna (M-460); channel = bucket = pembayaran dan lebih dari 0, kecuali
+    toko menyatakan tidak ada penjualan beserta alasannya (M-461)."""
+    grand_c = read_cents(s, "grand_total")
+    if grand_total is not None and _c(grand_total) != grand_c:
+        raise ConflictError(f"Nominal yang tersimpan ({_rp(grand_c)}) berbeda dengan yang tampil di layar Anda "
+                            f"({_rp(_c(grand_total))}). Simpan dulu atau muat ulang laporan, periksa, lalu ajukan lagi.",
+                            code="TOTAL_MISMATCH", field="grand_total")
+    if no_sales:
+        if not _is_zero_sales(s):
+            raise ValidationError("Laporan ini berisi nominal, jadi tidak bisa diajukan sebagai \"tidak ada penjualan\". "
+                                  "Kosongkan semua nominal, atau ajukan seperti biasa.", field="no_sales")
+        if not no_sales_reason:
+            raise ValidationError("Alasan tidak ada penjualan wajib diisi (mis. toko tutup, listrik padam)",
+                                  field="no_sales_reason")
+        return
+    rev_c = _sales_revenue_sen(s)
+    if rev_c <= 0:
+        raise ValidationError("Penjualan masih Rp 0, belum bisa diajukan. Isi channel, revenue bucket, dan pembayaran; atau "
+                              "pakai tombol \"Toko tutup / tidak ada penjualan\" bila memang tidak ada penjualan.",
+                              field="revenue_buckets")
+    net_c = sum(read_cents(c, "net") for c in s.get("channels") or [])
+    if net_c and abs(net_c - rev_c) >= 100:      # channel opsional (impor/klien lama); selisih < Rp 1 = pembulatan
+        raise ValidationError(f"Net channel ({_rp(net_c)}) tidak sama dengan total revenue bucket ({_rp(rev_c)}). "
+                              "Samakan dulu di langkah Channel atau Revenue.", field="revenue_buckets")
+    # Validate payment vs grand total balance — P3/F3: persis dalam sen (dulu toleransi Rp 1 → kas harian bisa selisih)
+    pay_c = sum(read_cents(p, "amount") for p in s.get("payment_breakdown") or [])
+    if pay_c != grand_c:
+        raise ValidationError(f"Total pembayaran ({_rp(pay_c)}) tidak cocok dengan grand total ({_rp(grand_c)})")
+
+
+async def submit_daily_sales(id_: str, *, user: dict, grand_total: Optional[float] = None, no_sales: bool = False,
+                             no_sales_reason: Optional[str] = None) -> dict:
+    """Ajukan ke Finance. `grand_total` = nominal yang tampil di layar pengaju (opsional untuk klien lama)."""
     db = get_db()
     s = await _load_scoped(id_, user)
     if s["status"] not in ("draft", "rejected"):
         raise ValidationError(f"Status saat ini: {s['status']}, tidak bisa submit")
     from services.daily_close_service import assert_day_open
     await assert_day_open(s["outlet_id"], s["sales_date"])
-    # Validate payment vs grand total balance — P3/F3: persis dalam sen (dulu toleransi Rp 1 → kas harian bisa selisih)
-    pay_c = sum(read_cents(p, "amount") for p in s.get("payment_breakdown") or [])
-    grand_c = read_cents(s, "grand_total")
-    if pay_c != grand_c:
-        raise ValidationError(
-            f"Total pembayaran ({cents_to_float(pay_c)}) tidak cocok dengan grand total ({cents_to_float(grand_c)})"
-        )
+    reason = (no_sales_reason or "").strip()
+    _check_submittable(s, grand_total=grand_total, no_sales=no_sales, no_sales_reason=reason)
+    # `updated_at` = versi yang baru diperiksa: simpan otomatis yang menyelip tidak ikut terkirim tanpa diperiksa (M-460)
     res = await db.daily_sales.update_one(
-        {"id": id_, "status": {"$in": ["draft", "rejected"]}, "deleted_at": None},
-        {"$set": {"status": "submitted", "submitted_at": _now(),
-                 "submitted_by": user["id"], "updated_at": _now()}},
+        {"id": id_, "status": {"$in": ["draft", "rejected"]}, "deleted_at": None, "updated_at": s.get("updated_at")},
+        {"$set": {"status": "submitted", "submitted_at": _now(), "submitted_by": user["id"], "updated_at": _now(),
+                  "rejected_reason": None, "no_sales": bool(no_sales), "no_sales_reason": reason if no_sales else None}},
     )
     if not res.modified_count:
-        raise ConflictError("Daily sales sudah disubmit oleh proses lain")
-    await audit_log(user_id=user["id"], entity_type="daily_sales", entity_id=id_, action="submit")
+        raise ConflictError("Daily sales berubah atau sudah disubmit oleh proses lain. Muat ulang, periksa, lalu ajukan lagi.")
+    await audit_log(user_id=user["id"], entity_type="daily_sales", entity_id=id_, action="submit",
+                    **({"reason": f"Tidak ada penjualan: {reason}"} if no_sales else {}))
     return await get_daily_sales(id_)
 
 
@@ -296,6 +347,10 @@ async def validate_daily_sales(id_: str, *, user: dict) -> dict:
     if user["id"] in (s.get("submitted_by"), s.get("created_by")) and "*" not in (user.get("permissions") or []):
         raise ForbiddenError("Pembuat/pengirim daily sales tidak boleh memvalidasi sendiri (SoD)",
                              code="APPROVAL_SOD_VIOLATION")
+    # M-461: Rp 0 tidak membuat jurnal — hanya sah bila toko menyatakan tidak ada penjualan
+    if _sales_revenue_sen(s) <= 0 and not s.get("no_sales"):
+        raise ValidationError("Penjualan ini Rp 0, jadi tidak ada jurnal yang bisa dibuat. Tolak laporan ini dengan alasan agar "
+                              "toko mengisi nominalnya, atau mengajukan ulang sebagai \"tidak ada penjualan\".")
     # Phase 3 hardening — block if target period locked
     from services._period import derive_period_from_date, assert_period_unlocked
     target_period = derive_period_from_date(s.get("sales_date"))
@@ -412,6 +467,21 @@ async def reject_daily_sales(id_: str, *, user: dict, reason: str) -> dict:
 
 async def get_daily_sales(id_: str, *, user: Optional[dict] = None) -> dict:
     return serialize(await _load_scoped(id_, user))
+
+
+async def daily_sales_detail(id_: str, *, user: dict) -> dict:
+    """Rincian untuk layar toko & layar pemeriksa Finance (M-235): nama toko dan nama metode bayar ikut dikirim, supaya
+    pemeriksa tidak perlu izin Master Data (entri lama hanya menyimpan payment_method_id)."""
+    d = await get_daily_sales(id_, user=user)
+    db = get_db()
+    d["outlet_name"] = ((await db.outlets.find_one({"id": d.get("outlet_id")}, {"_id": 0, "name": 1})) or {}).get("name")
+    rows = d.get("payment_breakdown") or []
+    ids = [p["payment_method_id"] for p in rows if p.get("payment_method_id") and not p.get("payment_method_name")]
+    if ids:
+        names = {m["id"]: m.get("name") async for m in db.payment_methods.find({"id": {"$in": ids}}, {"_id": 0, "id": 1, "name": 1})}
+        for p in rows:
+            p["payment_method_name"] = p.get("payment_method_name") or names.get(p.get("payment_method_id"))
+    return d
 
 
 # =================== PETTY CASH ===================

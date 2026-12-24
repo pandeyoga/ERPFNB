@@ -152,7 +152,11 @@ export function RevenueStep({ form, setBucketVal, editable, revenueTotal, netTot
         </div>
         {channelRevenueAligned ? (
           <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300">
-            <CheckCircle2 className="h-3.5 w-3.5" /> Aligned
+            <CheckCircle2 className="h-3.5 w-3.5" /> Sama
+          </span>
+        ) : revenueTotal <= 0 ? (
+          <span className="inline-flex items-center gap-1 text-amber-800 dark:text-amber-400">
+            <AlertTriangle className="h-3.5 w-3.5" /> Bucket belum diisi
           </span>
         ) : (
           <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-300">
@@ -264,8 +268,7 @@ export function PaymentStep({ form, addPayment, setPaymentVal, removePayment, pa
   );
 }
 
-export function ReviewStep({ form, setForm, editable, grossTotal, netTotal, revenueTotal, grandTotal, paymentTotal, balanced, channelRevenueAligned, diff }) {
-  const allOk = balanced && channelRevenueAligned && netTotal > 0 && form.payment_breakdown.length > 0;
+export function ReviewStep({ form, setForm, editable, grossTotal, netTotal, revenueTotal, grandTotal, paymentTotal, balanced, channelRevenueAligned, diff, allOk }) {
   return (
     <div className="space-y-4">
       <div className="glass-card p-4">
@@ -282,17 +285,17 @@ export function ReviewStep({ form, setForm, editable, grossTotal, netTotal, reve
 
         <div className="space-y-2" data-testid="ds-review-checks">
           <ReconRow ok={netTotal > 0} label="Net channel terisi" detail={`${fmtRp(netTotal)}`} />
-          <ReconRow ok={channelRevenueAligned} label="Net channel ≈ revenue bucket"
-            detail={channelRevenueAligned ? "aligned" : `selisih ${fmtRp(diff)} — periksa step 1 atau 2`} />
+          <ReconRow ok={channelRevenueAligned} label="Net channel = revenue bucket"
+            detail={channelRevenueAligned ? "sama" : revenueTotal <= 0 ? "bucket masih Rp 0 — isi langkah 2" : `selisih ${fmtRp(diff)} — periksa langkah 1 atau 2`} />
           <ReconRow ok={form.payment_breakdown.length > 0} label="Minimal 1 metode pembayaran"
             detail={`${form.payment_breakdown.length} metode`} />
           <ReconRow ok={balanced} label="Total pembayaran = grand total"
-            detail={balanced ? "balanced" : `selisih ${fmtRp(grandTotal - paymentTotal)} — periksa step 4`} />
+            detail={balanced ? "sama" : `selisih ${fmtRp(grandTotal - paymentTotal)} — periksa langkah 4`} />
         </div>
 
         {!allOk && (
           <div className="mt-3 text-xs text-amber-700 dark:text-amber-300 italic">
-            Perbaiki check yang masih merah sebelum submit. Anda masih bisa Simpan Draft kapan saja.
+            Perbaiki baris yang masih merah sebelum mengajukan. Anda tetap bisa Simpan Draft kapan saja.
           </div>
         )}
       </div>
@@ -349,16 +352,30 @@ function ReconRow({ ok, label, detail }) {
   );
 }
 
+// Nama channel berbeda-beda menurut sumbernya ("dine_in" formulir, "Dine-in"/"Take-Away" Impor Cerdas) → satu kunci.
+const channelKey = (v) => String(v || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+const amountOf = (v) => v ?? 0;
+
+/** Gabungkan channel tersimpan ke baris bawaan formulir. Channel yang tidak dikenal TETAP ditampilkan sebagai baris
+ *  sendiri — kalau dibuang, simpan berikutnya menghapus nominalnya. */
 export function mergeChannels(savedChannels, defaults) {
-  const map = Object.fromEntries(savedChannels.map(c => [c.channel, c]));
-  return defaults.map(d => ({
-    ...d, ...map[d.channel],
-    gross: map[d.channel]?.gross ?? 0,
-    discount: map[d.channel]?.discount ?? 0,
-    net: map[d.channel]?.net ?? 0,
-  }));
+  const rest = [...savedChannels];
+  const take = (key) => {
+    const i = rest.findIndex(c => channelKey(c.channel) === key);
+    return i < 0 ? undefined : rest.splice(i, 1)[0];
+  };
+  const row = (d, c) => ({
+    ...d, ...c, label: c?.label || d.label,
+    gross: amountOf(c?.gross), discount: amountOf(c?.discount), net: amountOf(c?.net),
+  });
+  const known = defaults.map(d => row(d, take(channelKey(d.channel))));
+  return [...known, ...rest.map(c => row({ label: c.channel }, c))];
 }
 export function mergeBuckets(saved, defaults) {
   const map = Object.fromEntries(saved.map(b => [b.bucket, b]));
-  return defaults.map(d => ({ ...d, amount: map[d.bucket]?.amount ?? 0 }));
+  const known = new Set(defaults.map(d => d.bucket));
+  return [
+    ...defaults.map(d => ({ ...d, amount: amountOf(map[d.bucket]?.amount) })),
+    ...saved.filter(b => !known.has(b.bucket) && Number(b.amount)).map(b => ({ ...b, label: b.label || b.bucket })),
+  ];
 }

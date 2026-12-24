@@ -11,12 +11,16 @@ import {
 } from "@/components/ui/dialog";
 import EmptyState from "@/components/shared/EmptyState";
 import DataTable from "@/components/shared/DataTable";
+import DailySalesBreakdown, { validateConfirm, validatedMessage } from "@/components/shared/DailySalesBreakdown";
+import LoadingState from "@/components/shared/LoadingState";
 import PageHeader from "@/components/shared/PageHeader";
 import SegmentedFilter from "@/components/shared/SegmentedFilter";
 import StatusPill from "@/components/shared/StatusPill";
 import { fmtRp, fmtDate, fmtRelative } from "@/lib/format";
 import { toast } from "sonner";
 import { confirmDialog } from "@/components/shared/confirmDialog";
+import { useAuth } from "@/lib/auth";
+import { canOpenPath } from "@/lib/unifiedNav";
 
 export default function ValidationQueue() {
   const [items, setItems] = useState([]);
@@ -29,6 +33,8 @@ export default function ValidationQueue() {
   const [reject, setReject] = useState(null);
   const [reason, setReason] = useState("");
   const [actingId, setActingId] = useState(null);
+  const [detail, setDetail] = useState(null);   // baris yang rinciannya dibuka di dalam layar ini (M-235)
+  const { user } = useAuth();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -42,13 +48,26 @@ export default function ValidationQueue() {
   }, [page, status]);
   useEffect(() => { load(); }, [load]);
 
+  /** Rincian dibuka di layar ini: pemeriksa Finance tidak punya menu Outlet, jadi tautan ke sana berakhir /no-access. */
+  async function openDetail(ds) {
+    setDetail({ ...ds, loading: true });
+    try {
+      const full = unwrap(await api.get(`/outlet/daily-sales/${ds.id}`, { scope: false }));
+      setDetail(d => (d?.id === ds.id ? { ...ds, ...full, loading: false } : d));
+    } catch (e) {
+      setDetail(d => (d?.id === ds.id ? null : d));
+      toast.error(e.response?.data?.errors?.[0]?.message || "Rincian gagal dimuat. Coba buka lagi.");
+    }
+  }
+
   async function validate(ds) {
     if (actingId) return; // RC-12/POS-03: one in-flight action at a time (no double-posting)
-    if (!(await confirmDialog(`Validasi daily sales ${fmtDate(ds.sales_date)} di ${ds.outlet_name}? Jurnal akan dibuat.`))) return;
+    if (!(await confirmDialog(validateConfirm(ds, ds.outlet_name)))) return;
     setActingId(ds.id);
     try {
-      await api.post(`/outlet/daily-sales/${ds.id}/validate`);
-      toast.success("Daily sales tervalidasi. Jurnal dibuat.");
+      const saved = unwrap(await api.post(`/outlet/daily-sales/${ds.id}/validate`));
+      toast.success(validatedMessage(saved));
+      setDetail(null);
       load();
     } catch (e) {
       toast.error(e.response?.data?.errors?.[0]?.message || "Gagal memvalidasi");
@@ -63,8 +82,8 @@ export default function ValidationQueue() {
     setActingId(reject.id);
     try {
       await api.post(`/outlet/daily-sales/${reject.id}/reject`, { reason });
-      toast.success("Daily sales ditolak. Outlet manager akan diberi tahu.");
-      setReject(null); setReason("");
+      toast.success("Daily sales ditolak. Toko diberi tahu beserta alasannya.");
+      setReject(null); setReason(""); setDetail(null);
       load();
     } catch (e) {
       toast.error(e.response?.data?.errors?.[0]?.message || "Gagal menolak");
@@ -114,7 +133,18 @@ export default function ValidationQueue() {
           columns={[
             { key: "sales_date", label: "Tanggal", sortable: true, primary: true,
               render: (ds) => <span className="font-medium">{fmtDate(ds.sales_date)}</span> },
-            { key: "outlet_name", label: "Outlet", sortable: true },
+            { key: "outlet_name", label: "Outlet", sortable: true,
+              render: (ds) => (
+                <div className="min-w-0">
+                  <div>{ds.outlet_name}</div>
+                  {ds.status === "rejected" && ds.rejected_reason && (
+                    <div className="text-xs text-red-700 dark:text-red-400 max-w-[260px]" data-testid={`vq-reason-${ds.id}`}>Alasan: {ds.rejected_reason}</div>
+                  )}
+                  {ds.no_sales && (
+                    <div className="text-xs text-amber-800 dark:text-amber-400 max-w-[260px]" data-testid={`vq-no-sales-${ds.id}`}>Tidak ada penjualan: {ds.no_sales_reason}</div>
+                  )}
+                </div>
+              ) },
             { key: "grand_total", label: "Grand Total", numeric: true, sortable: true,
               render: (ds) => <span className="font-semibold">{fmtRp(ds.grand_total || 0)}</span> },
             { key: "transaction_count", label: "Trx", numeric: true,
@@ -129,18 +159,14 @@ export default function ValidationQueue() {
           rowAction={(ds) => ds.status !== "submitted" ? (
             <div className="inline-flex items-center gap-1.5">
               <StatusPill status={ds.status} />
-              <Button asChild size="sm" variant="ghost">
-                <Link to={`/outlet/daily-sales/${ds.id}`} data-testid={`fin-vq-view-${ds.id}`}>
-                  <Eye className="h-3.5 w-3.5" /> Detail
-                </Link>
+              <Button onClick={() => openDetail(ds)} size="sm" variant="ghost" data-testid={`fin-vq-view-${ds.id}`}>
+                <Eye className="h-3.5 w-3.5" /> Detail
               </Button>
             </div>
           ) : (
             <div className="inline-flex items-center gap-1.5">
-              <Button asChild size="sm" variant="ghost">
-                <Link to={`/outlet/daily-sales/${ds.id}`} data-testid={`fin-vq-view-${ds.id}`}>
-                  <Eye className="h-3.5 w-3.5" /> Detail
-                </Link>
+              <Button onClick={() => openDetail(ds)} size="sm" variant="ghost" data-testid={`fin-vq-view-${ds.id}`}>
+                <Eye className="h-3.5 w-3.5" /> Detail
               </Button>
               <Button onClick={() => setReject(ds)} size="sm" variant="outline" className="text-red-700 dark:text-red-400 hover:text-red-700" data-testid={`fin-vq-reject-${ds.id}`}>
                 <XCircle className="h-3.5 w-3.5" /> Tolak
@@ -166,6 +192,38 @@ export default function ValidationQueue() {
           </div>
         )}
       </div>
+
+      <Dialog open={!!detail} onOpenChange={(o) => !o && setDetail(null)}>
+        <DialogContent data-testid="vq-detail-dialog" className="max-w-3xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>{detail ? `Penjualan ${detail.outlet_name} · ${fmtDate(detail.sales_date)}` : ""}</DialogTitle>
+            <DialogDescription>
+              {detail ? `Grand total ${fmtRp(detail.grand_total || 0)} · ${detail.transaction_count || 0} transaksi` : ""}
+            </DialogDescription>
+          </DialogHeader>
+          {detail && (detail.loading ? <LoadingState rows={6} /> : (
+            <div className="nested-cards"><DailySalesBreakdown ds={detail} /></div>
+          ))}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDetail(null)} data-testid="vq-detail-close">Tutup</Button>
+            {detail?.journal_entry_id && canOpenPath(user, `/finance/journals/${detail.journal_entry_id}`) && (
+              <Button variant="outline" asChild>
+                <Link to={`/finance/journals/${detail.journal_entry_id}`} data-testid="vq-detail-journal">Lihat jurnal</Link>
+              </Button>
+            )}
+            {detail?.status === "submitted" && !detail.loading && (
+              <>
+                <Button variant="outline" className="text-red-700 dark:text-red-400 hover:text-red-700" onClick={() => setReject(detail)} disabled={!!actingId} data-testid="vq-detail-reject">
+                  <XCircle className="h-4 w-4" /> Tolak
+                </Button>
+                <Button onClick={() => validate(detail)} disabled={!!actingId} data-testid="vq-detail-validate">
+                  <CheckCircle2 className="h-4 w-4" /> Validasi
+                </Button>
+              </>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={!!reject} onOpenChange={(o) => !o && setReject(null)}>
         <DialogContent data-testid="vq-reject-dialog" className="max-w-md">
