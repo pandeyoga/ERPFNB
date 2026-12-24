@@ -161,6 +161,11 @@ async def _rule_source_id(session: dict, row: dict) -> str:
     return keys[min(used, len(keys) - 1)]
 
 
+async def _rule_journal_exists(source_id: str) -> bool:
+    return bool(await get_db().journal_entries.count_documents(
+        {"source_type": SOURCE, "source_id": source_id, "status": "posted", "deleted_at": None}, limit=1))
+
+
 async def apply_rules(session_id: str, *, user: dict, dry_run: bool = False) -> dict:
     from services._bank_recon import journal_link
     from services._bank_recon.session import get_session, save_rows
@@ -182,19 +187,17 @@ async def apply_rules(session_id: str, *, user: dict, dry_run: bool = False) -> 
     pairs = [(row, rule) for row, rule in _row_match(session, rules, frozenset(await claims_elsewhere(session)))
              if row["id"] not in waiting]
     from services._approval.permissions import log_sod_override
-    allowance = await journal_link.small_allowance(user)
-    verdict = {row["id"]: allowance.take(abs(read_cents(row, "amount"))) for row, _ in pairs}
-    over = {rid for rid, v in verdict.items() if v == "override"}
-    large = {rid for rid, v in verdict.items() if v == "second"}
-    preview = [{"row_id": row["id"], "date": row.get("date"), "description": row.get("description"),
-                "amount": row.get("amount"), "rule_id": rule["id"], "rule_name": rule["name"],
-                "coa_code": rule.get("coa_code"), "needs_second_person": row["id"] in large} for row, rule in pairs]
+
+    def proposals(second: set) -> list[dict]:
+        return [{"row_id": row["id"], "date": row.get("date"), "description": row.get("description"),
+                 "amount": row.get("amount"), "rule_id": rule["id"], "rule_name": rule["name"],
+                 "coa_code": rule.get("coa_code"), "needs_second_person": row["id"] in second} for row, rule in pairs]
     if dry_run or not pairs:
-        return {"applied": 0, "submitted": 0, "failed": [], "proposals": preview}
-    applied, hits = 0, {}
+        allowance = await journal_link.small_allowance(user)
+        return {"applied": 0, "submitted": 0, "failed": [], "proposals": proposals(
+            {row["id"] for row, _ in pairs if allowance.take(abs(read_cents(row, "amount"))) == "second"})}
+    applied, hits, large = 0, {}, []
     for row, rule in pairs:
-        if row["id"] in large:
-            continue
         signed = read_cents(row, "amount")   # integer sen; baris jurnal ber-sen (Dr = Cr eksak)
         amt = abs(signed)
         memo = (rule.get("memo") or row.get("description") or rule["name"])[:200]
@@ -203,10 +206,16 @@ async def apply_rules(session_id: str, *, user: dict, dry_run: bool = False) -> 
                  if signed < 0 else
                  [{"coa_id": bank_gl, "dr_sen": amt, "cr_sen": 0, "memo": memo},
                   {"coa_id": rule["coa_id"], "dr_sen": 0, "cr_sen": amt, "memo": memo}])
-        je = await _post_journal(entry_date=row["date"], description=f"Mutasi bank — {rule['name']}",
-                                 source_type=SOURCE, source_id=await _rule_source_id(session, row),
-                                 lines=lines, user_id=user["id"])
-        if row["id"] in over:       # pemegang izin melewati dua orang: langsung, tetapi tercatat
+        sid = await _rule_source_id(session, row)
+        async with journal_link.direct_slot(user, amt) as verdict:
+            # jurnal baris ini sudah ada (terapkan ulang sesudah 409, atau klik ganda) → dipakai lagi, bukan diajukan
+            # sebagai jurnal kedua walau jatahnya sudah habis
+            if verdict == "second" and not await _rule_journal_exists(sid):
+                large.append((row["id"], rule))
+                continue
+            je = await _post_journal(entry_date=row["date"], description=f"Mutasi bank — {rule['name']}",
+                                     source_type=SOURCE, source_id=sid, lines=lines, user_id=user["id"])
+        if verdict == "override":   # pemegang izin melewati dua orang: langsung, tetapi tercatat
             await log_sod_override("journal_entry", {**je, "created_by": user["id"]}, user, action="post_now")
         row.update({"matched": True, "match_type": "rule", "match_target_type": "journal_entry",
                     "match_target_id": je["id"], "match_target_doc_no": je.get("doc_no"), "match_confidence": 1.0,
@@ -217,15 +226,15 @@ async def apply_rules(session_id: str, *, user: dict, dry_run: bool = False) -> 
     # ulang memakai jurnal yang sama, tidak dobel)
     if applied:
         await save_rows(session)
-    submitted, failed = await _submit_large(session_id, [(row["id"], rule) for row, rule in pairs if row["id"] in large],
-                                            bank_gl, user=user)
+    submitted, failed = await _submit_large(session_id, large, bank_gl, user=user)
     for x in submitted:
         hits[x["rule_id"]] = hits.get(x["rule_id"], 0) + 1
     for rid, n in hits.items():
         await db.bank_recon_rules.update_one({"id": rid}, {"$inc": {"hit_count": n}, "$set": {"last_hit_at": _now()}})
     await audit_log(user_id=user["id"], entity_type="bank_recon_session", entity_id=session_id, action="apply_rules",
                     after={"applied": applied, "submitted": len(submitted)})
-    return {"applied": applied, "submitted": len(submitted), "failed": failed, "proposals": preview}
+    return {"applied": applied, "submitted": len(submitted), "failed": failed,
+            "proposals": proposals({rid for rid, _ in large})}
 
 
 async def _submit_large(session_id: str, picked: list[tuple[str, dict]], bank_gl: str, *, user: dict) -> tuple[list, list]:

@@ -24,6 +24,7 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
+from core.clock import date_label
 from core.db import get_db
 from core.money import HALF_UP, cents_to_float, read_cents, sum_cents, to_cents
 from core.exceptions import AuroraException, NotFoundError, ValidationError
@@ -145,10 +146,10 @@ async def _propose(row: dict, kind: str, platform: Optional[str], ctx: dict) -> 
     if kind == "payout":
         for back, days, booked, payout in _windows(series, rdate, 7, 7):
             if payout and abs(payout - amt) <= max(1000.0, 0.005 * amt):
-                cand = (0, back, len(days), days, booked, 0.95, f"Payout {platform} = jumlah payout transaksi {days[-1]} s/d {days[0]}")
+                cand = (0, back, len(days), days, booked, 0.95, f"Payout {platform} = jumlah payout transaksi {date_label(days[-1])} s/d {date_label(days[0])}")
             elif booked and 0.65 <= amt / booked <= 0.95:
                 cand = (1, abs(amt / booked - 0.8), len(days), days, booked, 0.6,
-                        f"Payout {platform} ≈ penjualan {days[-1]} s/d {days[0]} {_rp(booked)} dikurangi komisi "
+                        f"Payout {platform} ≈ penjualan {date_label(days[-1])} s/d {date_label(days[0])} {_rp(booked)} dikurangi komisi "
                         f"{(1 - amt / booked) * 100:.1f}%")
             else:
                 continue
@@ -174,18 +175,18 @@ async def _propose(row: dict, kind: str, platform: Optional[str], ctx: dict) -> 
                 "unvalidated": not all(series[d]["validated"] for d in days if d in series)}
     # setoran tunai: satu toko, satu hari, nominal persis (±Rp1.000). Toko yang disebut keterangan mutasi mengikat; dua toko
     # bernominal sama tidak ditebak (dulu yang pertama ketemu, walau keterangannya menyebut toko lain).
-    named = settlement.named_outlets(row.get("description") or "", {i: {"name": n} for i, n in ctx["outlets"].items()})
+    named = settlement.named_outlets(row.get("description") or "", ctx["outlet_docs"])
     hits = [(dd, oid, booked) for dd in ((rdate - timedelta(days=back)).isoformat() for back in range(4))
             for oid, booked in (series.get(dd) or {"by_outlet": {}})["by_outlet"].items()
             if abs(to_cents(booked) - amt_sen) <= _CASH_TOL_SEN and (not named or oid in named)]
     if len({oid for _, oid, _ in hits}) == 1:
         dd, oid, booked = hits[0]
         return {"confidence": 0.85, "window": [dd], "outlet_id": oid,
-                "explanation": f"Setoran tunai penjualan {dd} toko {ctx['outlets'].get(oid, oid)} {_rp(booked)}",
+                "explanation": f"Setoran tunai penjualan {date_label(dd)} toko {ctx['outlets'].get(oid, oid)} {_rp(booked)}",
                 "lines": [{"coa_id": bank, "dr": amt, "cr": 0, "memo": f"Setoran tunai {dd}", "dim_outlet": oid},
                           {"coa_id": gm["cash_on_hand"], "dr": 0, "cr": amt, "memo": f"Setoran tunai {dd}", "dim_outlet": oid}]}
     if hits:
-        which = ", ".join(f"{ctx['outlets'].get(oid, oid)} ({dd})" for dd, oid, _ in hits)
+        which = ", ".join(f"{ctx['outlets'].get(oid, oid)} ({date_label(dd)})" for dd, oid, _ in hits)
         return {"explanation": f"Nominalnya sama dengan penjualan tunai {which}. Keterangan mutasi tidak menyebut tokonya, jadi "
                                "perlu dicocokkan manual.", "lines": None}
     store = f" di {', '.join(ctx['outlets'][i] for i in sorted(named))}" if named else ""
@@ -234,9 +235,10 @@ async def _context() -> dict:
             gm[k] = None
     coa_rows = await db.chart_of_accounts.find({"deleted_at": None, "is_postable": {"$ne": False}},
                                                {"_id": 0, "id": 1, "code": 1, "name": 1, "type": 1}).to_list(500)
+    outlets = {o["id"]: o async for o in db.outlets.find({"deleted_at": None}, {"_id": 0, "id": 1, "name": 1, "code": 1})}
     return {"gl": gm, "coa_by_code": {c["code"]: c["id"] for c in coa_rows},
             "coa_list": [f"{c['code']} {c['name']} ({c.get('type')})" for c in coa_rows],
-            "outlets": {o["id"]: o["name"] async for o in db.outlets.find({"deleted_at": None}, {"id": 1, "name": 1})}}
+            "outlets": {i: o["name"] for i, o in outlets.items()}, "outlet_docs": outlets}
 
 
 async def analyze(session_id: str, user: dict, *, use_ai: bool = True) -> dict:
@@ -367,7 +369,6 @@ async def apply(session_id: str, user: dict, *, row_ids: list[str], analysis_id:
         sess, waiting = await _session_with_requests(sess, user)
     srows = {sr["id"]: sr for sr in sess.get("rows") or []}
     done, failed, submitted = [], [], []
-    allowance = await journal_link.small_allowance(user)
     for rid in row_ids:
         r = rows.get(rid)
         if not r or r.get("status") != "usulan" or not r.get("lines"):
@@ -398,17 +399,18 @@ async def apply(session_id: str, user: dict, *, row_ids: list[str], analysis_id:
                 "lines": r["lines"], "outlet_id": r.get("outlet_id"),
                 "reference": {"source": "bank_recon", "receipt_no": rid,
                               "total": abs(cents_to_float(to_cents(r["amount"], rounding=HALF_UP))), "date": r["date"]}}
-            verdict = allowance.take(journal_link.total_sen(r["lines"]))
-            if verdict == "second":
+            async with journal_link.direct_slot(user, journal_link.total_sen(r["lines"])) as verdict:
+                if verdict != "second":
+                    je = await finance_service.post_manual_journal(
+                        payload, user=user,
+                        sod_exempt="usulan rekonsiliasi bank dalam jatah kecil (journal_link.small_allowance)"
+                        if verdict == "small" else None)
+            if je:
+                await set_manual_match(session_id, rid, "journal_entry", je["id"], user=user)
+            else:
                 if rid not in srows:
                     raise NotFoundError("Baris mutasi tidak ditemukan di sesi ini")
                 req = await journal_link.submit_row(sess, srows[rid], payload, user=user)
-            else:
-                je = await finance_service.post_manual_journal(
-                    payload, user=user,
-                    sod_exempt="usulan rekonsiliasi bank dalam jatah kecil (journal_link.small_allowance)"
-                    if verdict == "small" else None)
-                await set_manual_match(session_id, rid, "journal_entry", je["id"], user=user)
         except Exception as e:
             # G2 (P3): galat posting/pencocokan TIDAK ditelan. Galat domain (validasi, 409, periode tertutup) = gagal per
             # baris (baris lain tetap diproses); galat tak terduga (bug, DB) dicatat lalu DITERUSKAN (500), dulu hanya

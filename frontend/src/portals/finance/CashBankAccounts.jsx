@@ -120,7 +120,7 @@ function AccountDialog({ open, onOpenChange, initial, onSaved }) {
             <SimpleSelect id="cb-acc-gl" value={form.gl_account_id} onValueChange={set("gl_account_id")}
               options={[{ value: "", label: "— pilih akun —" }, ...cashLikeCoas(assetCoas, initial?.gl_account_id).map(coaOption)]} testId="cb-account-gl" />
             <p className="text-xs text-muted-foreground">
-              Satu akun untuk satu rekening bank. Belum ada akunnya? Buat dulu di Master Data › COA, di kelompok Kas &amp; Setara Kas.
+              Satu akun untuk satu rekening bank. Belum ada akunnya? Buat dulu di Master Data › COA dengan tipe Asset dan kode berawalan 11.
             </p>
           </div>
           <div className="grid grid-cols-2 gap-3">

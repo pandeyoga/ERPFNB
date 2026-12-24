@@ -286,6 +286,8 @@ _ALL: tuple[Coll, ...] = (
     Coll("refresh_tokens", "system", "system", shared=True),
     Coll("scheduler_runs", "system", "system", shared=True, retention=Retention("ran_at", 60)),
     Coll("scheduler_locks", "system", "system", status="cache", shared=True),
+    Coll("short_locks", "system", "system", status="cache", owners=("core/claims.py",),
+         note="Kunci singkat cek + tulis (`core/claims.short_lock`): jatah jurnal rekonsiliasi, akun GL rekening; TTL 30 dtk."),
     Coll("ops_alert_state", "system", "system", status="cache", owners=("services/ops_alerts.py",),
          note="Throttle alarm ops (1 per key per 6 jam: job terjadwal gagal, backup host gagal) — `_id` = key; boleh "
               "hilang (paling buruk satu alarm tambahan)."),

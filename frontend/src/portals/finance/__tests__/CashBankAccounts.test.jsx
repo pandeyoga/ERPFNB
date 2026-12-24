@@ -64,5 +64,8 @@ test("pilihan akun hanya kelompok kas/bank; ganti akun berjurnal minta konfirmas
 
 test("COA dengan pengkodean lain tetap menawarkan semua akun aset; akun yang sudah terpasang tidak hilang", () => {
   expect(cashLikeCoas([{ id: "a", code: "A-01", type: "asset" }, { id: "b", code: "B-01", type: "expense" }]).map((c) => c.id)).toEqual(["a"]);
+  // rekening baru di kelompok 11xx (mis. 1140) ikut, piutang di induk yang sama tidak
+  expect(cashLikeCoas([{ id: "k", code: "1101", type: "asset", parent_id: "p" }, { id: "e", code: "1140", name: "E-wallet", type: "asset" },
+    { id: "r", code: "1120", name: "Piutang Usaha", type: "asset", parent_id: "p" }]).map((c) => c.id)).toEqual(["k", "e"]);
   expect(cashLikeCoas(COAS, "c1301").map((c) => c.id)).toEqual(["c1110", "c1111", "c1130", "c1301"]);
 });

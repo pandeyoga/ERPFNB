@@ -35,7 +35,7 @@ from utils.mongo_regex import prefix_match
 from core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from core.money import HALF_UP, cents_to_float, dual, read_cents, to_cents
 from services._money.spec import mark as money_mark
-from services.master_refs import bank_gl_account, check_account_gl_free
+from services.master_refs import account_gl_slot, bank_gl_account
 from utils.number_series import next_doc_no
 from core.clock import now_iso as _now
 
@@ -187,7 +187,6 @@ async def save_account(payload: dict, *, user: dict, account_id: Optional[str] =
     coa = await _coa(data["gl_account_id"])
     if coa.get("type") not in (None, "asset"):
         raise ValidationError(f"Akun GL rekening harus akun aset (kas/bank), bukan {coa.get('type')}", field="gl_account_id")
-    await check_account_gl_free(data, existing)
     dup = await db.bank_accounts.find_one({"code": data["code"], "deleted_at": None, "id": {"$ne": account_id}})
     if dup:
         raise ConflictError(f"Kode rekening {data['code']} sudah dipakai")
@@ -195,12 +194,13 @@ async def save_account(payload: dict, *, user: dict, account_id: Optional[str] =
         raise ValidationError("Toko tidak dikenal", field="outlet_id")
     data.update({"currency": data.get("currency") or "IDR", "active": data.get("active", True) is not False,
                  "updated_at": _now(), "updated_by": user["id"]})
-    if existing:
-        data.pop("_id", None)
-        await db.bank_accounts.update_one({"id": account_id}, {"$set": data})
-    else:
-        data.update({"id": str(uuid.uuid4()), "created_at": _now(), "created_by": user["id"], "deleted_at": None})
-        await db.bank_accounts.insert_one(data)
+    async with account_gl_slot(data, existing):
+        if existing:
+            data.pop("_id", None)
+            await db.bank_accounts.update_one({"id": account_id}, {"$set": data})
+        else:
+            data.update({"id": str(uuid.uuid4()), "created_at": _now(), "created_by": user["id"], "deleted_at": None})
+            await db.bank_accounts.insert_one(data)
     await audit_log(user_id=user["id"], entity_type="bank_account", entity_id=data["id"],
                     action="update" if existing else "create")
     return serialize(await db.bank_accounts.find_one({"id": data["id"]}, {"_id": 0}))

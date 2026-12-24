@@ -12,7 +12,8 @@ from __future__ import annotations
 
 import logging
 import uuid
-from typing import Optional
+from contextlib import asynccontextmanager
+from typing import AsyncIterator, Optional
 
 from core.db import get_db
 from core.exceptions import AuroraException, ConflictError, NotFoundError
@@ -33,7 +34,7 @@ def total_sen(lines: list[dict]) -> int:
 
 
 class Allowance:
-    """Jatah satu orang untuk membukukan jurnal rekonsiliasi kecil tanpa orang kedua. Dipakai berurutan dalam satu tombol:
+    """Jatah satu orang untuk membukukan jurnal rekonsiliasi kecil tanpa orang kedua. Dipakai berurutan:
     `take(total)` → "small" (langsung, jatah berkurang), "second" (harus diposting orang lain), atau "override" (seharusnya
     orang lain, tetapi pelaku memegang izin eksplisit `finance.sod.override` — wajib dicatat)."""
 
@@ -54,6 +55,22 @@ async def small_allowance(user: dict) -> Allowance:
     from services._finance.reads import direct_recon_total_sen
     spent = await direct_recon_total_sen(user["id"], since=business_day_bounds(today_str())[0])
     return Allowance(max(SMALL_DAY_LIMIT_SEN - spent, 0), await has_sod_override(user))
+
+
+@asynccontextmanager
+async def direct_slot(user: dict, total: int) -> AsyncIterator[str]:
+    """Putusan `Allowance.take` untuk SATU jurnal; jurnalnya wajib dibukukan di dalam blok ini. Jatah dibaca ulang tiap
+    jurnal di dalam kunci per orang: dua layar rekonsiliasi yang dibukukan bersamaan tidak lagi memakai sisa jatah yang
+    sama (uji layar: Rp 999.880 langsung, padahal batasnya Rp 500.000). Jurnal di atas batas per jurnal tidak memakai
+    jatah, jadi tanpa kunci."""
+    from core.claims import short_lock
+    from services._approval.permissions import has_sod_override
+    if total > SMALL_POST_LIMIT_SEN:
+        yield "override" if await has_sod_override(user) else "second"
+        return
+    async with short_lock(f"recon_direct:{user['id']}",
+                          message="Jurnal rekonsiliasi Anda yang lain sedang dibukukan — coba lagi sebentar"):
+        yield (await small_allowance(user)).take(total)
 
 
 async def notify_submitted(session_id: str, submitted: list[dict], *, user: dict) -> None:

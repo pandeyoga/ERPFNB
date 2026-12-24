@@ -15,7 +15,8 @@ pintu untuk dua arah:
 """
 from __future__ import annotations
 
-from typing import Iterable, Optional
+from contextlib import asynccontextmanager
+from typing import AsyncIterator, Iterable, Optional
 
 from core.db import get_db
 from core.exceptions import ConflictError, ValidationError
@@ -77,6 +78,17 @@ async def check_account_gl_free(acc: dict, before: Optional[dict] = None) -> Non
         raise ValidationError(f"Akun GL ini sudah dipakai rekening {o.get('name') or o.get('code')} ({o.get('code')}) — saldo dua "
                               "rekening akan tercampur. Pilih akun lain, atau buat akun baru di Master Data › COA",
                               field="gl_account_id", code="ACCOUNT_GL_SHARED")
+
+
+@asynccontextmanager
+async def account_gl_slot(acc: dict, before: Optional[dict] = None) -> AsyncIterator[None]:
+    """Cek `check_account_gl_free` + simpan rekening tanpa celah: dua orang yang memilih akun GL yang sama bersamaan → yang
+    kedua melihat rekening yang pertama. Bukan index unik: data lama yang sudah berbagi akun masih sah tersimpan."""
+    from core.claims import short_lock
+    async with short_lock(f"bank_gl:{acc.get('gl_account_id')}", field="gl_account_id",
+                          message="Akun GL ini sedang dipakai pengguna lain untuk rekening — coba lagi"):
+        await check_account_gl_free(acc, before)
+        yield
 
 
 def vendor_bank_no(v: dict) -> Optional[str]:
