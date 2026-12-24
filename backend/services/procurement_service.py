@@ -274,8 +274,8 @@ async def _check_prs_for_po(pr_ids: list[str], outlet_id: str) -> None:
         pos = await _doc_numbers("purchase_orders", [i for p in ordered for i in p.get("converted_to_po_ids") or []])
         which = ", ".join(f"{p.get('doc_no')}" + (f" (di {', '.join(nos)})" if (nos := [
             pos[i] for i in p.get("converted_to_po_ids") or [] if i in pos]) else "") for p in ordered)
-        raise ValidationError(f"Semua barang {which} sudah dipesan. Buka PO itu untuk mengeceknya, atau buat PO tanpa PR "
-                              "bila memang mau memesan lagi", field="pr_ids", code="PR_ALREADY_ORDERED")
+        raise ValidationError(f"Barang {which} sudah dipesan semua, atau sisanya sudah ditutup. Buka PR-nya untuk mengecek, atau "
+                              "buat PO tanpa PR bila memang mau memesan lagi", field="pr_ids", code="PR_ALREADY_ORDERED")
     waiting = [p for p in prs if p.get("status") != "approved"]
     if waiting or len(prs) != len(pr_ids):
         which = ", ".join(str(p.get("doc_no")) for p in waiting) or "PR yang dipilih"

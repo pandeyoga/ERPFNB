@@ -396,6 +396,7 @@ def test_ppn_po_dari_rfq_sama_dengan_po_biasa(db, frozen):
         rfq = await rs.create_rfq({"outlet_id": "o-1", "vendor_ids": ["v-1"],
                                    "items": [{"item_id": "beras", "item_name": "Beras", "qty": 10, "uom": "kg"}]}, A)
         await rs.upsert_quote(rfq["id"], "v-1", {"lines": [{"line_id": rfq["items"][0]["line_id"], "unit_price": 109_000}]})
+        assert (await rs.get_rfq(rfq["id"]))["vendor_pkp"] == {"v-1": pkp}      # layar menyebutnya sebelum "Terima"
         return (await rs.accept_quote(rfq["id"], "v-1", A))["po"]
 
     async def go():

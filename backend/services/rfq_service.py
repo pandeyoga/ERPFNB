@@ -135,13 +135,15 @@ async def get_rfq(rfq_id: str) -> Optional[dict]:
     vendor_ids = rfq.get("vendor_ids", [])
     vendors_raw = await db.vendors.find(
         {"id": {"$in": vendor_ids}},
-        {"id": 1, "name": 1, "_id": 0}
+        {"id": 1, "name": 1, "pkp": 1, "is_pkp": 1, "_id": 0}
     ).to_list(len(vendor_ids) + 1) if vendor_ids else []
     vendor_map: dict = {v["id"]: v["name"] for v in vendors_raw}
     # vendor yang sudah dihapus: label terbaca, bukan UUID mentah di UI
     for vid in vendor_ids:
         vendor_map.setdefault(vid, "(supplier tidak ditemukan)")
     rfq["vendor_map"] = vendor_map
+    # status PKP menentukan PPN di PO hasilnya; layar menyebutnya sebelum penawaran diterima
+    rfq["vendor_pkp"] = {v["id"]: "pkp" if vendor_is_pkp(v) else "non_pkp" if vendor_non_pkp(v) else None for v in vendors_raw}
     return rfq_lines.read_rfq(rfq)
 
 
@@ -319,8 +321,9 @@ async def _po_from_quote(rfq: dict, rfq_id: str, vendor_id: str, quote: dict, us
     # F4-C: vendor non-PKP → PO tanpa PPN. Status PKP belum diisi: sama dengan PO biasa, PPN tidak dihitung sendiri — catatan
     # di PO memberi tahu penyetuju supaya statusnya dilengkapi (dulu dianggap PKP, jadi PPN masukan bisa fiktif).
     vendor = await get_db().vendors.find_one({"id": vendor_id}, {"_id": 0, "is_pkp": 1, "pkp": 1})
-    ppn_rate = await purchase_ppn_rate(today_str()) if vendor_is_pkp(vendor) else 0.0
-    ppn_note = "" if ppn_rate or vendor_non_pkp(vendor) else (
+    pkp = vendor_is_pkp(vendor)
+    ppn_rate = await purchase_ppn_rate(today_str()) if pkp else 0.0
+    ppn_note = "" if pkp or vendor_non_pkp(vendor) else (
         "\nPPN belum dihitung: status PKP vendor ini belum diisi di Master Data › Vendors.")
     quoted = [ln for ln in quote["lines"] if ln["unit_price"] is not None]
     # FIN-20: field names match create_po (qty / unit_cost / unit), else the PO is zero-valued

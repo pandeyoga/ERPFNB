@@ -21,10 +21,13 @@ jest.mock("@/lib/api", () => ({
 jest.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { permissions: ["finance.cash_bank.manage"] } }) }));
 jest.mock("@/hooks/useOutletScope", () => ({ __esModule: true, default: () => ({ scopedOutlets: [] }) }));
 jest.mock("@/components/shared/PageHeader", () => ({ __esModule: true, default: () => null }));
-jest.mock("@/components/shared/SimpleSelect", () => ({ __esModule: true, default: ({ value, onValueChange, options, testId }) => (
-  <select data-testid={testId} value={value} onChange={(e) => onValueChange(e.target.value)}>
-    {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-  </select>) }));
+jest.mock("@/components/shared/SimpleSelect", () => {
+  const Native = "select";
+  return { __esModule: true, default: ({ value, onValueChange, options, testId }) => (
+    <Native data-testid={testId} value={value} onChange={(e) => onValueChange(e.target.value)}>
+      {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+    </Native>) };
+});
 jest.mock("sonner", () => ({ toast: { error: jest.fn(), success: jest.fn() } }));
 const mockConfirm = jest.fn();
 jest.mock("@/components/shared/confirmDialog", () => ({ confirmDialog: (...a) => mockConfirm(...a) }));

@@ -63,6 +63,7 @@ test("penawaran belum lengkap diberi tanda; Terima menyebut barang yang tidak ik
   const dlg = await screen.findByTestId("rfq-accept-confirm");
   expect(dlg).toHaveTextContent("Toko Satu");
   expect(dlg).toHaveTextContent("tidak menawar Ayam");
+  expect(dlg).toHaveTextContent("Status PKP vendor ini belum diisi, jadi PO dibuat tanpa PPN");
   await act(async () => { fireEvent.click(screen.getByTestId("rfq-accept-confirm-confirm")); });
   await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/rfq/r1/accept/v1", null, { params: { allow_incomplete: true } }));
 });
