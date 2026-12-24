@@ -283,6 +283,25 @@ def test_r8_kasbon_bisa_dibatalkan_pemiliknya_selama_belum_diputuskan(app, db):
     assert setuju.status_code in (400, 409) and telat.status_code == 409 and "sudah" in _msg(telat)
 
 
+def test_r8_batal_bersamaan_dengan_persetujuan_hr_satu_yang_menang(app, db, monkeypatch):
+    """Karyawan membatalkan tepat saat HR menyetujui: kasbon dibatalkan tanpa uang keluar, atau cair dan pembatalannya ditolak."""
+    async def go():
+        await _base(db)
+        k = (await call(app, "POST", "/api/me/advances", {"principal": 500_000, "terms_months": 2, "reason": "Berobat"},
+                        user=STAFF)).json()["data"]["id"]
+        yield_db_ops(monkeypatch)
+        ok, errs = await race(call(app, "POST", f"/api/hr/advances/{k}/approve", {}, user=B),
+                              call(app, "POST", f"/api/me/advances/{k}/cancel", user=STAFF, key="batal-1"),
+                              call(app, "POST", f"/api/me/advances/{k}/cancel", user=STAFF, key="batal-2"))
+        d = await db.employee_advances.find_one({"id": k})
+        return ok, errs, d["status"], await db.journal_entries.count_documents({"source_id": k})
+
+    ok, errs, st, jurnal = run(go())
+    assert not errs and [r.status_code for r in ok].count(200) == 1, [(r.status_code, r.text[:200]) for r in ok]
+    assert all(r.status_code in (200, 400, 409) for r in ok)
+    assert (st, jurnal) in (("cancelled", 0), ("repaying", 1)), (st, jurnal)
+
+
 # ───────────────────────────── 5, 6, 7: impor Excel ─────────────────────────────
 
 def _isi_template(jenis: str, rows: list[dict], *, contoh: bool) -> bytes:
