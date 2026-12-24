@@ -60,6 +60,18 @@ async def get_sales(**crit) -> Optional[dict]:
     return await get_db().daily_sales.find_one(_sales_q(**crit))
 
 
+async def awaiting_sales_with_voucher(code: str) -> Optional[dict]:
+    """Laporan penjualan yang sudah diajukan (belum divalidasi) dan memuat kode voucher ini, dengan nama tokonya; None bila
+    tidak ada. Laporan yang ditolak melepas kodenya."""
+    db = get_db()
+    q = _sales_q(status=[SALES_AWAITING_VALIDATION, "validating"])
+    q["voucher_code"] = code
+    s = await db.daily_sales.find_one(q, {"_id": 0, "id": 1, "sales_date": 1, "outlet_id": 1})
+    if s:
+        s["outlet_name"] = ((await db.outlets.find_one({"id": s["outlet_id"]}, {"name": 1})) or {}).get("name") or ""
+    return s
+
+
 async def count_sales(**crit) -> int:
     return await get_db().daily_sales.count_documents(_sales_q(**crit))
 

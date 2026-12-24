@@ -99,11 +99,20 @@ async def customer_transaction_docs(db: AsyncIOMotorDatabase, customer_id: str, 
     return await cursor.to_list(length=limit)
 
 
-async def has_transaction_for_refs(db: AsyncIOMotorDatabase, reference_type: str, reference_ids: list[str]) -> bool:
-    """Sudah ada transaksi poin untuk salah satu referensi ini? (struk kasir: kunci `outlet:struk` + format lama
-    `struk`, SEC-01 / DUP-09). P3 / G8: dulu query langsung di `routers/outlet.py`."""
-    return bool(await db.loyalty_transactions.find_one(
-        {"reference_type": reference_type, "reference_id": {"$in": list(reference_ids)}}, {"_id": 1}))
+def receipt_key(order_ref: str) -> str:
+    """Nomor struk tanpa beda huruf dan spasi: "uji 001" dan "UJI001" struk yang sama. Dulu dibandingkan apa adanya, jadi
+    satu struk bisa mendapat poin dua kali."""
+    return re.sub(r"\s+", "", order_ref or "").upper()
+
+
+async def receipt_awarded(db: AsyncIOMotorDatabase, outlet_id: str, order_ref: str) -> bool:
+    """Struk ini sudah mendapat poin di toko itu? Baris baru berkunci `toko:STRUK` (`receipt_key`); baris lama tersimpan
+    persis seperti diketik (`toko:struk`, atau `struk` saja sebelum DUP-09) dan tetap dikenali."""
+    key = receipt_key(order_ref)
+    typed = r"\s*".join(re.escape(ch) for ch in key)       # awalan toko peka huruf → query tetap memakai index
+    return bool(await db.loyalty_transactions.find_one({"reference_type": "cashier_entry", "$or": [
+        {"reference_id": {"$in": [f"{outlet_id}:{key}", key, order_ref.strip()]}},
+        {"reference_id": {"$regex": f"^{re.escape(outlet_id)}:(?i:{typed})$"}}]}, {"_id": 1}))
 
 
 _CASHIER_NOTE = re.compile(r"^Kasir – Rp ([\d.,]+)$")     # keterangan otomatis kasir sebelum nominal disimpan sendiri

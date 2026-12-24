@@ -11,7 +11,8 @@ jest.mock("@/lib/api", () => ({
   unwrap: (r) => r?.data?.data,
 }));
 jest.mock("sonner", () => ({ toast: { error: jest.fn(), success: jest.fn() } }));
-jest.mock("../../OutletScopeContext", () => ({ useOutletScopeCtx: () => ({ outletId: "o-1" }) }));
+let mockOutletId = "o-1";
+jest.mock("../../OutletScopeContext", () => ({ useOutletScopeCtx: () => ({ outletId: mockOutletId }) }));
 
 const customer = { id: "c1", full_name: "Budi", phone: "0812", loyalty_tier: "bronze", total_points: 10 };
 const vouchers = [
@@ -21,6 +22,7 @@ const vouchers = [
 let verify;
 
 beforeEach(() => {
+  mockOutletId = "o-1";
   toast.error.mockReset();
   mockApi.post.mockReset().mockResolvedValue({ data: { data: { success: true, message: "Voucher berhasil diklaim!", reward_name: "Tumbler", benefit_label: "Hadiah barang" } } });
   mockApi.get.mockReset().mockImplementation((url) => {
@@ -46,6 +48,17 @@ test("hadiah barang: pilih dari daftar pelanggan → lihat isinya → serahkan",
   fireEvent.click(screen.getByTestId("confirm-claim-btn"));
   await waitFor(() => expect(mockApi.post).toHaveBeenCalledWith("/outlet/vouchers/claim", { code: "TMB1234567", outlet_id: "o-1" }));
   expect(await screen.findByTestId("process-another-btn")).toBeInTheDocument();
+});
+
+test("\"Semua toko\": klaim menunggu toko dipilih", async () => {
+  mockOutletId = "";
+  verify = { valid: true, status: "valid", discount_type: "item", benefit_label: "Hadiah barang", reward_name: "Tumbler", expiry: null, message: "Kode valid." };
+  render(<VoucherRedemption />);
+  fireEvent.change(screen.getByTestId("voucher-code-input"), { target: { value: "abc" } });
+  fireEvent.click(screen.getByTestId("verify-btn"));
+  fireEvent.click(await screen.findByTestId("proceed-to-confirm"));
+  expect(screen.getByTestId("claim-needs-outlet")).toHaveTextContent("Pilih dulu toko");
+  expect(screen.getByTestId("confirm-claim-btn")).toBeDisabled();
 });
 
 test("voucher lama tanpa jenis/nilai: ditandai belum diatur, bukan voucher valid biasa", async () => {

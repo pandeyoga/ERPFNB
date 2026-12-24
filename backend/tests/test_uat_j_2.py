@@ -220,7 +220,8 @@ def test_m285_old_goods_redemptions_get_a_code_at_startup(db):
             assert (await assign_missing_redemption_codes())["changed"] == 0
             code = (await db.redemptions.find_one({"id": old["id"]}))["voucher_code"]
             assert code and (await db.redemptions.find_one({"id": done["id"]}))["voucher_code"] is None
-            r = _ok(await c.post("/api/outlet/vouchers/claim", headers=adm, json={"code": code}))
+            oid = await _erp_outlet(c, adm, "T1", "Toko Satu")
+            r = _ok(await c.post("/api/outlet/vouchers/claim", headers=adm, json={"code": code, "outlet_id": oid}))
             assert r["success"] is True
     run(go())
 

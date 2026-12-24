@@ -446,3 +446,94 @@ def test_r15_belum_ada_pengirim_pesan_reservasi():
     akar = pathlib.Path(__file__).resolve().parents[2]
     form = (akar / "frontend/src/pages/public/Reservation.jsx").read_text(encoding="utf-8")
     assert "akan dikirim ke nomor ini" not in form and "akan menghubungi nomor" not in form
+
+
+# ═════════════════════════════ IJ-12 / IJ-13 — struk & voucher di kasir ═════════════════════════════
+
+HP = "081234567890"
+
+
+async def _poin(app, struk: str, toko: str = "o-1", **over):
+    return await call(app, "POST", "/api/outlet/loyalty/cashier/add-points", {
+        "phone": HP, "amount_idr": 50_000, "order_ref": struk, "outlet_id": toko, "consent_membership": True, **over})
+
+
+def test_r12_nomor_struk_sama_walau_beda_huruf_dan_spasi(app, db):
+    async def go():
+        await _base(db)
+        rs = [await _poin(app, s) for s in ("UJI-001", "uji-001", " Uji - 001 ", "UJI-002")]
+        rs.append(await _poin(app, "uji-001", "o-2"))                       # toko lain mencetak nomor yang sama
+        # baris lama tersimpan persis seperti diketik (sebelum disamakan), termasuk bentuk tanpa toko
+        await db.loyalty_transactions.update_one({"reference_id": "o-1:UJI-002"}, {"$set": {"reference_id": "o-1:uji 0(02"}})
+        lama = [await _poin(app, "UJI 0(02")]
+        await db.loyalty_transactions.update_one({"reference_id": "o-1:uji 0(02"}, {"$set": {"reference_id": "uji-003"}})
+        lama += [await _poin(app, s) for s in ("uji-003", "UJI-00")]
+        return rs, lama, await db.loyalty_transactions.count_documents({"reference_type": "cashier_entry"})
+
+    rs, lama, n = run(go())
+    assert [r.status_code for r in rs] == [200, 409, 409, 200, 200], [r.text for r in rs]
+    assert "uji-001" in _msg(rs[1]) and "sudah pernah" in _msg(rs[1])
+    assert [r.status_code for r in lama] == [409, 409, 200] and n == 4
+
+
+def test_r12_nomor_hp_salah_ditolak_saat_dicari_bukan_di_akhir(app, db):
+    async def go():
+        await _base(db)
+        return [await call(app, "GET", f"/api/outlet/loyalty/cashier/lookup?phone={p}") for p in ("12ab", HP)]
+
+    salah, baru = run(go())
+    assert salah.status_code == 400 and "Nomor HP tidak valid" in _msg(salah)
+    assert baru.status_code == 200 and baru.json()["data"] is None
+
+
+async def _voucher(db, app) -> str:
+    """Penukaran hadiah lewat produsennya; → kode voucher."""
+    from models.reward import RewardCreate
+    from services import reward_service
+    await _poin(app, "MODAL-1")
+    c = await db.customers.find_one({})
+    await db.customers.update_one({"id": c["id"]}, {"$set": {"total_points": 5000}})
+    rw = await reward_service.create_reward(db, RewardCreate(name="Potongan", description="d", category="voucher", points_required=10,
+                                                             discount_type="fixed", discount_value=10_000))
+    return (await reward_service.redeem_reward(db, c["id"], rw.id)).voucher_code
+
+
+def test_r13_voucher_di_laporan_penjualan_yang_diajukan_tidak_bisa_diklaim_kasir(app, db):
+    from core.clock import date_label, today_local
+    from services import outlet_service
+    hari = today_local().isoformat()
+
+    async def go():
+        await _base(db)
+        kode = await _voucher(db, app)
+        toko = {"id": "u-toko", "full_name": "Toko", "permissions": ["outlet.daily_sales.create"], "outlet_ids": ["o-1"]}
+        d = await outlet_service.upsert_daily_sales_draft({
+            "outlet_id": "o-1", "sales_date": hari, "voucher_code": kode,
+            "channels": [{"channel": "dine_in", "label": "Dine-in", "gross": 200_000, "discount": 0, "net": 200_000}],
+            "revenue_buckets": [{"bucket": "food", "label": "Food", "amount": 200_000}], "payment_breakdown": []}, user=toko)
+        await db.daily_sales.update_one({"id": d["id"]}, {"$set": {"status": "submitted"}})
+        cek = await call(app, "GET", f"/api/outlet/vouchers/verify/{kode}")
+        klaim = await call(app, "POST", "/api/outlet/vouchers/claim", {"code": kode, "outlet_id": "o-1"})
+        tersimpan = (await db.redemptions.find_one({"voucher_code": kode}))["status"]
+        await db.daily_sales.update_one({"id": d["id"]}, {"$set": {"status": "rejected"}})   # ditolak → laporan melepas kodenya
+        return d, cek.json()["data"], klaim.json()["data"], tersimpan, (
+            await call(app, "POST", "/api/outlet/vouchers/claim", {"code": kode, "outlet_id": "o-1"})).json()["data"]
+
+    d, cek, klaim, tersimpan, lagi = run(go())
+    assert klaim["success"] is False and klaim["status"] == "in_daily_sales" and tersimpan == "pending"
+    assert date_label(hari) in klaim["message"] and "laporan penjualan" in klaim["message"].lower()
+    assert cek["valid"] is False and cek["message"] == klaim["message"]
+    assert lagi["success"] is True, lagi
+
+
+def test_r_klaim_voucher_wajib_menyebut_toko_bila_akses_lebih_dari_satu(app, db):
+    async def go():
+        await _base(db)
+        kode = await _voucher(db, app)
+        tanpa = (await call(app, "POST", "/api/outlet/vouchers/claim", {"code": kode})).json()["data"]
+        ada = (await call(app, "POST", "/api/outlet/vouchers/claim", {"code": kode, "outlet_id": "o-2"})).json()["data"]
+        return tanpa, ada, (await db.redemptions.find_one({"voucher_code": kode}))["claimed_outlet_id"]
+
+    tanpa, ada, toko = run(go())
+    assert tanpa["success"] is False and "Pilih toko" in tanpa["message"]
+    assert ada["success"] is True and toko == "o-2"

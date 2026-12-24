@@ -28,7 +28,7 @@ import { TIER_CONFIG, STEP, fmtTime, daysUntil } from "./constants";
 import { CustomerChip, VoucherCard, StatusBanner, TodayLog } from "./LookupComponents";
 
 export default function VoucherRedemption() {
-  const { outletId } = useOutletScopeCtx();   // toko yang menyerahkan = toko konteks TopNav
+  const { outletId, currentOutlet } = useOutletScopeCtx();   // toko yang menyerahkan = toko konteks TopNav
   // Step flow
   const [step, setStep] = useState(STEP.LOOKUP);
 
@@ -434,7 +434,13 @@ export default function VoucherRedemption() {
                     <Row label="Yang Diberikan" value={verifyResult?.benefit_label || "-"} />
                     <Row label="Customer" value={verifyResult?.customer?.full_name || "-"} />
                     <Row label="Berlaku Hingga" value={verifyResult?.expiry ? fmtDate(verifyResult.expiry) : "Tidak ada batas"} />
+                    {outletId && <Row label="Toko" value={currentOutlet?.name || "-"} />}
                   </div>
+                  {!outletId && (
+                    <p className="text-sm text-amber-800 dark:text-amber-400" role="status" data-testid="claim-needs-outlet">
+                      Pilih dulu toko yang menyerahkan hadiah ini, lewat pemilih toko di kanan atas halaman.
+                    </p>
+                  )}
 
                   <div className="flex flex-col-reverse sm:flex-row gap-2">
                     <Button
@@ -449,7 +455,7 @@ export default function VoucherRedemption() {
                     <Button
                       className="sm:flex-1"
                       onClick={claimVoucher}
-                      disabled={claiming}
+                      disabled={claiming || !outletId}
                       data-testid="confirm-claim-btn"
                     >
                       {claiming ? (
