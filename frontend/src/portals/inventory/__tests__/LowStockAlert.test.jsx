@@ -8,7 +8,8 @@ const mockNavigate = jest.fn();
 jest.mock("@/lib/api", () => ({ __esModule: true, default: { get: (...a) => mockGet(...a), post: (...a) => mockPost(...a) }, unwrap: (r) => r?.data?.data ?? null }));
 jest.mock("react-router-dom", () => ({ useNavigate: () => mockNavigate, useLocation: () => ({ pathname: "/", search: "" }), Link: ({ children, to, ...p }) => <a href={to} {...p}>{children}</a> }), { virtual: true });
 jest.mock("sonner", () => ({ toast: { error: jest.fn(), success: jest.fn(), info: jest.fn(), warning: jest.fn() } }));
-jest.mock("@/lib/auth", () => ({ useAuth: () => ({ can: () => true, user: {} }) }));
+jest.mock("@/lib/auth", () => ({ useAuth: () => ({ can: () => mockCanPR, user: {} }) }));
+let mockCanPR = true;
 const SCOPE = { scopedOutlets: [], outletId: "", setOutletId: () => {}, allLabel: "Semua toko" };
 jest.mock("@/hooks/useOutletScope", () => ({ __esModule: true, default: () => SCOPE }));
 
@@ -78,4 +79,12 @@ test("HP: tiap kartu hanya punya satu kotak centang untuk barisnya; Pilih semua 
   fireEvent.change(screen.getByTestId("low-search"), { target: { value: "keju" } });
   fireEvent.click(screen.getByTestId("low-select-all-mobile"));
   expect(screen.getByTestId("low-create-pr")).toHaveTextContent("Buat PR (2)");   // gula yang sudah dipilih tidak hilang
+});
+
+test("tanpa izin membuat PR: daftar tetap terbaca, tanpa kotak centang", async () => {
+  mockCanPR = false;
+  render(<LowStockAlert />);
+  expect(await screen.findByTestId("low-row-card-gula-o1")).toHaveTextContent("gula");
+  expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+  mockCanPR = true;
 });

@@ -22,7 +22,7 @@ export default function InventoryHome() {
 
   const val = data?.valuation || null;
   const recent = data?.recent || [];
-  const pendingOpname = data?.pendingOpname || 0;
+  const pendingOpname = data?.pendingOpname ?? "—";
   const lowStock = data?.lowStock || { items: [], total_below: 0 };
   const pendingMarket = data?.pendingMarket || { count: 0, items: [] };
 
@@ -48,13 +48,13 @@ export default function InventoryHome() {
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3" data-testid="inventory-kpi-strip">
         <CompactStatCard label="Total Inventory Value"
-          value={fmtRp(val?.total_value || 0)} loading={loading}
+          value={val ? fmtRp(val.total_value || 0) : "—"} loading={loading}
           sub="Berdasarkan moving average" icon={BarChart3} color="aurora-1" testId="inv-kpi-value" />
         <CompactStatCard label="Jumlah Item"
-          value={fmtNumber(val?.item_count || 0)} loading={loading}
+          value={val ? fmtNumber(val.item_count || 0) : "—"} loading={loading}
           sub="Item dengan qty > 0" icon={Layers} color="aurora-2" testId="inv-kpi-items" />
         <CompactStatCard label="Low Stock"
-          value={lowStock.total_below || 0} loading={loading} tone={lowStock.total_below > 0 ? "danger" : "default"}
+          value={data?.lowStock ? lowStock.total_below || 0 : "—"} loading={loading} tone={lowStock.total_below > 0 ? "danger" : "default"}
           sub="Item di bawah par" icon={AlertTriangle} color="aurora-6" testId="inv-kpi-low-stock" />
         <CompactStatCard label="Opname Aktif"
           value={pendingOpname} loading={loading}
@@ -85,7 +85,7 @@ export default function InventoryHome() {
             </div>
             <Button asChild size="sm">
               <Link to="/inventory/low-stock" data-testid="low-stock-widget-cta">
-                <ShoppingCart /> Lihat &amp; buat PR <ArrowRight />
+                <ShoppingCart /> {permitted(user, "procurement.pr.create") ? "Lihat & buat PR" : "Lihat semua"} <ArrowRight />
               </Link>
             </Button>
           </div>

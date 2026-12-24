@@ -23,7 +23,7 @@ export function docTotals(lines) {
 export function TaxPercentInput({ value, onChange, className = "w-16", testId, ...props }) {
   return (
     <span className="inline-flex items-center gap-1">
-      <QtyInput {...props} value={value} decimals={2} placeholder="0" onValueChange={onChange}
+      <QtyInput {...props} value={value} decimals={2} placeholder="0" onValueChange={(v) => onChange(v.replace("-", ""))}
         onBlur={() => { const n = Number(value) || 0; if (n > 0 && n < 1) onChange(String(taxPercent(n))); }}
         className={`glass-input ${className}`} data-testid={testId} />
       <span className="text-sm text-muted-foreground" aria-hidden="true">%</span>

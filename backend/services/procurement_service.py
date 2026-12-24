@@ -1099,7 +1099,8 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
             remaining = ordered - received_before.get(idx, 0.0)
             if qty > remaining + 1e-6:
                 raise ValidationError(
-                    f"Over-receipt {pl.get('item_name') or pl.get('item_id')}: sisa {remaining}, diterima {qty}",
+                    f"{pl.get('item_name') or 'Barang ini'}: sisa pesanan {remaining:g} {pl.get('unit') or ''}, tetapi diterima "
+                    f"{qty:g}. Terima paling banyak sisanya; kelebihannya butuh PO baru.",
                     field="qty_received")
             received_before[idx] = received_before.get(idx, 0.0) + qty
             # money-ok: harga satuan (ADR-0004), bukan nominal

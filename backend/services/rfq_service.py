@@ -144,6 +144,7 @@ async def get_rfq(rfq_id: str) -> Optional[dict]:
     rfq["vendor_map"] = vendor_map
     # status PKP menentukan PPN di PO hasilnya; layar menyebutnya sebelum penawaran diterima
     rfq["vendor_pkp"] = {v["id"]: "pkp" if vendor_is_pkp(v) else "non_pkp" if vendor_non_pkp(v) else None for v in vendors_raw}
+    rfq["ppn_rate"] = await purchase_ppn_rate(today_str())
     return rfq_lines.read_rfq(rfq)
 
 
