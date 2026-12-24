@@ -37,3 +37,15 @@ test("pilih satu kemungkinan → jadi usulan tercentang → dibukukan dari anali
   await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/ai/finance/recon/s1/apply", { row_ids: ["r1"], analysis_id: "an" }));
   expect(await screen.findByText("Menunggu posting (1)")).toBeInTheDocument();
 });
+
+test("rincian usulan beberapa hari menampilkan tanggal, bukan mematikan layar", async () => {
+  const usulan = { ...row, status: "usulan", confidence: 0.7, options: undefined, window: ["2026-12-12", "2026-12-11", "2026-12-10"],
+    explanation: "Semua non-tunai Toko Satu, penjualan 10–12 Des", lines: [{ coa_id: "bank", dr: 993000, cr: 0 }] };
+  mockPost.mockImplementation(() => ok({ analysis_id: "an", rows: [usulan],
+    ringkasan: { baris: 1, sudah_cocok: 0, usulan: 1, pilihan: 0, belum: 0, persen_tertangani: 100 } }));
+  render(<AIReconPanel sessionId="s1" open onOpenChange={() => {}} />);
+
+  fireEvent.click(await screen.findByTestId("br-ai-row-r1"));
+  const teks = (await screen.findAllByText(/Tanggal penjualan/))[0].textContent.replace(/\u00A0/g, " ");
+  expect(teks).toBe("Tanggal penjualan: 12 Des 2026, 11 Des 2026, 10 Des 2026");
+});
