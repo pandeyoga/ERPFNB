@@ -649,7 +649,7 @@ function BankReconDetail({ sessionId, onBack }) {
           })()}
 
           {loadingCands && <LoadingState rows={3} />}
-          {!loadingCands && candidates.length === 0 && <EmptyState icon={ListChecks} title="Tidak ada kandidat" description="Coba longgarkan tolerance atau cek PAY dengan status 'paid'." />}
+          {!loadingCands && candidates.length === 0 && <EmptyState icon={ListChecks} title="Tidak ada kandidat" description="Coba longgarkan tolerance atau cek pembayaran berstatus Paid. Uang masuk QRIS/kartu, payout aplikasi, setoran tunai, dan biaya bank: pakai Analisis AI." />}
           {!loadingCands && candidates.length > 0 && (() => {
             // Parse amount filter — strip non-numeric chars
             const parsedAmt = amountFilter ? parseFloat(amountFilter.replace(/[^\d]/g, "")) : NaN;

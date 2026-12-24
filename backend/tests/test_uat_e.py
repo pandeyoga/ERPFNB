@@ -1,13 +1,15 @@
 """UAT 2026-12 paket E — kas & bank. Data lewat produsen asli (tanpa jaringan, mongomock):
 
 - M-001 ramalan kas memotong hutang yang sudah lewat jatuh tempo di hari pertama; beban harian = N hari, bukan N + 1.
+- M-264 DP reservasi "Lunas" wajib cara bayar. M-390 rekening bank/kas aktif wajib Akun GL.
+- M-486 sesi rekonsiliasi dengan sisa baris wajib alasan. M-489 settlement QRIS/kartu per toko, jenis, dan hari.
 """
 import pytest
 
 from tests import test_p3_money_f2 as f2
 from tests.test_p3_money_f2 import A, B, run
 from tests.test_p2_finance_controls import _je, _stmt
-from tests.test_p3_money_f3 import FROZEN, _d, db, frozen  # noqa: F401 — fixture dipakai bersama (dunia F2/F3)
+from tests.test_p3_money_f3 import FROZEN, _d, _sales, db, frozen  # noqa: F401 — fixture dipakai bersama (dunia F2/F3)
 
 
 async def _gr(vendor: str, *, days_ago: int, terms: int, price: float, inv: str) -> dict:
@@ -301,3 +303,133 @@ def test_m486_commit_route_accepts_reason(db, frozen):
         assert out["data"]["leftover_reason"] == "Setoran menunggu slip"
 
     run(go())
+
+
+# ───────────────────────────── M-489 ─────────────────────────────
+
+async def _settle_world(db) -> dict:
+    """Dua toko + mesin EDC debit/kredit terpisah (lewat Master Data) di atas dunia F2."""
+    from services import master_service as ms
+    ctx = await _world(db)
+    o2 = await ms.insert_record("outlets", {"code": "KMG", "name": "Toko Kemang", "brand_id": "b-1", "active": True},
+                                user_id=A["id"], uniq="code")
+    ctx["o2"] = o2["id"]
+    for code, name in (("DEBIT", "EDC Debit"), ("KREDIT", "EDC Kredit")):
+        await ms.insert_record("payment_methods", {"code": code, "name": name, "type": "card", "active": True},
+                               user_id=A["id"], uniq="code")
+    return ctx
+
+
+async def _recon(ctx, *rows) -> dict:
+    """Mutasi bank → sesi rekonsiliasi asli → analisis tanpa AI. rows: (hari lalu, keterangan, nominal)."""
+    from services._bank_recon.session import create_session_from_rows
+    from services.ai_finance import recon
+    s = await create_session_from_rows(bank_account_id=ctx["bank"]["id"], filename="mutasi.csv", user=A, rows=[
+        {"id": f"r{i}", "date": _d(ago), "description": d, "amount": a} for i, (ago, d, a) in enumerate(rows, 1)])
+    return await recon.analyze(s["id"], A, use_ai=False)
+
+
+def _credit(row: dict) -> dict:
+    out: dict = {}
+    for ln in row["lines"]:
+        if ln["cr"]:
+            out[ln["dim_outlet"]] = out.get(ln["dim_outlet"], 0) + ln["cr"]
+    return out
+
+
+async def _two_store_sales(db, o2: str) -> None:
+    """Penjualan kemarin (2 hari sebelum FROZEN): dua toko, QRIS + debit + kredit, semua nominal berbeda."""
+    await _sales(db, "o-1", _d(1), (3_500_000, 0, 0), [("CASH", 300_000), ("QRIS", 1_200_000), ("DEBIT", 850_000), ("KREDIT", 1_150_000)])
+    await _sales(db, o2, _d(1), (5_000_000, 0, 0), [("QRIS", 2_300_000), ("DEBIT", 600_000), ("KREDIT", 2_100_000)])
+
+
+def test_m489_settlement_per_store_and_per_type(db, frozen):
+    """Bank mentransfer per toko dan per jenis. Dulu hanya cocok bila satu angka = semua toko + semua jenis, dan layar
+    berkata "tidak ada penjualan" padahal penjualannya ada."""
+    from services.ai_finance import recon
+
+    async def go():
+        ctx = await _settle_world(db)
+        await _two_store_sales(db, ctx["o2"])
+        an = await _recon(ctx,
+                          (0, "SETTLEMENT QRIS TOKO SATU", 1_191_600),       # 1.200.000 − 0,7%
+                          (0, "SETTLEMENT QRIS KEMANG", 2_283_900),          # 2.300.000 − 0,7%
+                          (0, "SETTLEMENT KARTU DEBIT", 1_442_750),          # debit dua toko 1.450.000 − 0,5%
+                          (0, "SETTLEMENT KARTU KREDIT KMG", 2_058_000))     # kredit Kemang 2.100.000 − 2%
+        applied = await recon.apply(an["session_id"], A, row_ids=["r1", "r3"], analysis_id=an["analysis_id"])
+        jes = [j async for j in db.journal_entries.find({"reference.source": "bank_recon"})]
+        return ctx["o2"], an, applied, jes, {c["id"]: c["code"] async for c in db.chart_of_accounts.find({})}
+
+    o2, an, applied, jes, code = run(go())
+    rows = {r["row_id"]: r for r in an["rows"]}
+    assert {k: r["status"] for k, r in rows.items()} == dict.fromkeys(("r1", "r2", "r3", "r4"), "usulan"), rows
+    assert _credit(rows["r1"]) == {"o-1": 1_200_000} and rows["r1"]["outlet_id"] == "o-1"
+    assert _credit(rows["r2"]) == {o2: 2_300_000}
+    assert _credit(rows["r3"]) == {"o-1": 850_000, o2: 600_000} and rows["r3"]["outlet_id"] is None
+    assert _credit(rows["r4"]) == {o2: 2_100_000}
+    assert an["ringkasan"]["persen_tertangani"] == 100 and an["ringkasan"]["pilihan"] == 0
+    assert len(applied["posted"]) == 2 and not applied["failed"]
+    mdr = {ln.get("dim_outlet"): ln["dr"] for j in jes for ln in j["lines"]
+           if code[ln["coa_id"]] == "5430" and j["reference"]["receipt_no"] == "r3"}
+    assert sum(mdr.values()) == 7_250 and set(mdr) == {"o-1", o2}             # beban MDR ikut toko masing-masing
+
+
+def test_m489_weekend_is_grouped(db, frozen):
+    """Penjualan Jumat–Minggu ditransfer sekaligus hari Senin."""
+    async def go():
+        ctx = await _settle_world(db)
+        for ago, amt in ((9, 700_000), (8, 1_300_000), (7, 1_650_000)):            # Jumat, Sabtu, Minggu
+            await _sales(db, "o-1", _d(ago), (amt, 0, 0), [("QRIS", amt)])
+        return await _recon(ctx, (6, "SETTLEMENT QRIS", 3_624_450))                 # Senin: 3.650.000 − 0,7%
+
+    row = run(go())["rows"][0]
+    assert row["status"] == "usulan" and len(row["window"]) == 3 and _credit(row) == {"o-1": 3_650_000}
+
+
+def test_m489_more_than_one_possibility_is_asked_not_guessed(db, frozen):
+    """Dua toko berpenjualan sama: usulan tidak boleh menebak toko. Setelah dipilih, jurnalnya ke toko itu, dan penjualan
+    yang sudah dilunasi tidak ditawarkan lagi untuk mutasi berikutnya."""
+    from core.exceptions import ConflictError
+    from services.ai_finance import recon, settlement
+
+    async def go():
+        ctx = await _settle_world(db)
+        for o in ("o-1", ctx["o2"]):
+            await _sales(db, o, _d(1), (1_000_000, 0, 0), [("QRIS", 1_000_000)])
+        an = await _recon(ctx, (0, "SETTLEMENT QRIS", 993_000), (0, "SETTLEMENT QRIS", 993_000.5))
+        first = next(r for r in an["rows"] if r["row_id"] == "r1")
+        early = await recon.apply(an["session_id"], A, row_ids=["r1"], analysis_id=an["analysis_id"])
+        kemang = next(o for o in first["options"] if o["outlet_id"] == ctx["o2"])
+        pick = dict(analysis_id=an["analysis_id"], option_id=kemang["id"])
+        got = await settlement.choose(an["session_id"], row_id="r1", **pick)
+        with pytest.raises(ConflictError) as clash:
+            await settlement.choose(an["session_id"], row_id="r2", **pick)
+        applied = await recon.apply(an["session_id"], A, row_ids=["r1"], analysis_id=an["analysis_id"])
+        with pytest.raises(ConflictError, match="sudah dicocokkan"):
+            await settlement.choose(an["session_id"], row_id="r1", **pick)
+        again = await recon.analyze(an["session_id"], A, use_ai=False)
+        return ctx["o2"], an, first, early, got, clash.value, applied, next(r for r in again["rows"] if r["row_id"] == "r2")
+
+    o2, an, first, early, got, clash, applied, second = run(go())
+    assert first["status"] == "pilihan" and not first.get("lines") and an["ringkasan"]["pilihan"] == 2
+    assert {o["outlet_id"] for o in first["options"]} == {"o-1", o2} and "2 kemungkinan" in first["explanation"]
+    assert not early["posted"] and early["failed"]                                   # belum dipilih = tidak bisa dibukukan
+    assert got["status"] == "usulan" and _credit(got) == {o2: 1_000_000}
+    assert clash.code == "SETTLEMENT_USED"
+    assert len(applied["posted"]) == 1
+    assert second["status"] == "usulan" and _credit(second) == {"o-1": 1_000_000}     # tinggal satu yang belum dilunasi
+
+
+def test_m489_message_is_honest(db, frozen):
+    """"Tidak ada penjualan" hanya bila memang tidak ada; bila ada tetapi nominalnya beda, layar menyebut yang terdekat."""
+    async def go():
+        ctx = await _settle_world(db)
+        await _sales(db, "o-1", _d(1), (1_500_000, 0, 0), [("QRIS", 1_500_000)])
+        return await _recon(ctx, (0, "SETTLEMENT QRIS", 1_250_000), (20, "SETTLEMENT EDC", 400_000))
+
+    rows = {r["row_id"]: r for r in run(go())["rows"]}
+    assert rows["r1"]["status"] == rows["r2"]["status"] == "belum"
+    assert "Belum ada penjualan" not in rows["r1"]["explanation"]
+    assert "Toko Satu" in rows["r1"]["explanation"] and "Rp 1.500.000" in rows["r1"]["explanation"]
+    assert "Rp 250.000" in rows["r1"]["explanation"]                                  # selisihnya
+    assert "Belum ada penjualan QRIS/kartu/e-wallet di Daily Sales" in rows["r2"]["explanation"]

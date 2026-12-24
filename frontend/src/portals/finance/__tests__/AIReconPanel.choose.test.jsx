@@ -1,0 +1,33 @@
+/** Settlement QRIS/kartu dengan lebih dari satu kemungkinan (UAT M-489): pengguna memilih, baru bisa dibukukan. */
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import AIReconPanel from "../AIReconPanel";
+
+const mockPost = jest.fn();
+jest.mock("@/lib/api", () => ({ __esModule: true, default: { post: (...a) => mockPost(...a) }, unwrap: (r) => r?.data?.data ?? null,
+  unwrapError: (e) => e?.response?.data?.errors?.[0]?.message || "gagal" }));
+jest.mock("sonner", () => ({ toast: { error: jest.fn(), success: jest.fn() } }));
+
+const ok = (data) => Promise.resolve({ data: { data } });
+const options = [{ id: "a", label: "QRIS Toko Satu", explanation: "QRIS Toko Satu, penjualan 12 Des Rp 1.000.000" },
+  { id: "b", label: "QRIS Toko Kemang", explanation: "QRIS Toko Kemang, penjualan 12 Des Rp 1.000.000" }];
+const row = { row_id: "r1", status: "pilihan", date: "2026-12-13", description: "SETTLEMENT QRIS", amount: 993000,
+  explanation: "Ada 2 kemungkinan penjualan yang cocok — pilih yang benar.", options };
+
+test("pilih satu kemungkinan → jadi usulan tercentang → dibukukan dari analisis yang sama", async () => {
+  mockPost.mockImplementation((url) => ok(url.endsWith("/analyze")
+    ? { analysis_id: "an", rows: [row], ringkasan: { baris: 1, sudah_cocok: 0, usulan: 0, pilihan: 1, belum: 0, persen_tertangani: 0 } }
+    : url.endsWith("/choose") ? { ...row, status: "usulan", chosen: "b", explanation: options[1].explanation,
+      lines: [{ coa_id: "bank", dr: 993000, cr: 0 }] }
+      : { posted: [{ row_id: "r1", journal: "JE-1" }], failed: [] }));
+  render(<AIReconPanel sessionId="s1" open onOpenChange={() => {}} />);
+
+  fireEvent.click(await screen.findByTestId("br-ai-row-r1"));
+  expect(screen.getByTestId("br-ai-apply")).toBeDisabled();
+  expect(screen.getAllByTestId("br-ai-choose-r1-a")[0]).toBeInTheDocument();     // tabel + kartu mobile sama-sama ada di jsdom
+  fireEvent.click(screen.getAllByTestId("br-ai-choose-r1-b")[0]);
+  await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/ai/finance/recon/s1/choose",
+    { analysis_id: "an", row_id: "r1", option_id: "b" }));
+  await waitFor(() => expect(screen.getByTestId("br-ai-apply")).toBeEnabled());
+  fireEvent.click(screen.getByTestId("br-ai-apply"));
+  await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/ai/finance/recon/s1/apply", { row_ids: ["r1"], analysis_id: "an" }));
+});

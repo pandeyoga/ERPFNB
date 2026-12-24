@@ -6,7 +6,8 @@ Untuk baris mutasi yang belum cocok:
 2. Pencocokan deterministik:
    - payout aplikasi delivery: BANYAK-KE-SATU — satu kredit = jendela 1–7 hari penjualan platform itu (payout dari
      transaksi impor bila ada; bila tidak, piutang marketplace di Daily Sales dengan komisi wajar 5–35%);
-   - settlement QRIS/kartu: kredit ≈ penjualan non-tunai 1–3 hari sebelumnya dikurangi MDR 0–3%;
+   - settlement QRIS/kartu (`settlement.py`): per toko, per jenis, dan per hari/gabungan hari dikurangi MDR 0–3%; lebih
+     dari satu kemungkinan → status `pilihan`, pengguna memilih;
    - setoran tunai: kredit ≈ penjualan tunai satu toko 0–3 hari sebelumnya.
    Hasilnya usulan jurnal penyesuaian (Dr Bank, Dr komisi/MDR, Cr piutang/kas) yang otomatis menutup baris itu.
 3. Sisanya dijelaskan AI (satu panggilan untuk semua baris) dengan usulan akun.
@@ -25,6 +26,7 @@ from typing import Optional
 from core.db import get_db
 from core.money import HALF_UP, cents_to_float, read_cents, sum_cents, to_cents
 from core.exceptions import AuroraException, NotFoundError, ValidationError
+from services.ai_finance import settlement
 from services.master_refs import bank_gl_account
 
 logger = logging.getLogger("aurora.ai_recon")
@@ -32,7 +34,7 @@ BUILTIN = [
     (r"gofood|gojek|goto|dompet anak bangsa|go-?biz|go merchant", "payout", "GoFood"),
     (r"grab|ovo\b", "payout", "GrabFood"),
     (r"shopee|airpay", "payout", "ShopeeFood"),
-    (r"qris|mdr|edc|settlement|merchant|bca card|kartu kredit|cc settlement|stlm", "settlement", None),
+    (r"qris|mdr|edc|settlement|merchant|bca card|kartu (kredit|debit)|(debit|credit) card|cc settlement|stlm", "settlement", None),
     (r"setor(an)?\s*tunai|setoran|cash deposit|setor", "cash_deposit", None),
     (r"biaya adm|adm\b|administrasi|biaya admin|charge|fee|provisi|biaya materai|biaya kartu", "bank_fee", None),
     (r"pajak bunga|tax on interest|pph bunga", "interest_tax", None),
@@ -135,7 +137,7 @@ async def _propose(row: dict, kind: str, platform: Optional[str], ctx: dict) -> 
         return {"confidence": 0.9, "explanation": f"Bunga/jasa giro {_rp(amt)}", "lines": [
             {"coa_id": bank, "dr": amt, "cr": 0, "memo": "Bunga bank (rekonsiliasi)"},
             {"coa_id": gm["interest_income"], "dr": 0, "cr": amt, "memo": row["description"][:120]}]}
-    if kind not in ("payout", "settlement", "cash_deposit") or amt <= 0:
+    if kind not in ("payout", "cash_deposit") or amt <= 0:     # settlement QRIS/kartu → `settlement.propose`
         return None
     series = await _sales_series(kind, platform, rdate - timedelta(days=14), rdate)
     best = None
@@ -169,26 +171,6 @@ async def _propose(row: dict, kind: str, platform: Optional[str], ctx: dict) -> 
                     "window": days}
         return {"confidence": conf, "explanation": why, "lines": lines, "window": days,
                 "unvalidated": not all(series[d]["validated"] for d in days if d in series)}
-    if kind == "settlement":
-        for back, days, booked, _ in _windows(series, rdate, 4, 3):
-            if booked and 0.97 <= amt / booked <= 1.0:
-                cand = (abs(1 - amt / booked), back, len(days), days, booked)
-                if best is None or cand < best:
-                    best = cand
-        if not best:
-            return {"explanation": "Tidak ada penjualan QRIS/kartu/e-wallet 1–4 hari sebelumnya yang cocok (settlement = 97–100% "
-                                   "penjualan non-tunai). Cek metode pembayaran di Daily Sales.", "lines": None}
-        _, _, _, days, booked = best
-        booked_sen = to_cents(booked)
-        mdr = cents_to_float(booked_sen - amt_sen)
-        lines = [{"coa_id": bank, "dr": amt, "cr": 0, "memo": "Settlement QRIS/kartu"}]
-        if mdr > 0:
-            lines.append({"coa_id": gm["card_processing_fee"], "dr": mdr, "cr": 0, "memo": f"MDR {mdr / booked * 100:.2f}%"})
-        lines.append({"coa_id": gm["cards_receivable"], "dr": 0, "cr": cents_to_float(booked_sen),
-                      "memo": f"Pelunasan non-tunai {days[-1]}–{days[0]}"})
-        return {"confidence": 0.8 if len(days) == 1 else 0.65, "window": days,
-                "explanation": f"Settlement penjualan non-tunai {days[-1]} s/d {days[0]} {_rp(booked)} − MDR {_rp(mdr)}",
-                "lines": lines, "unvalidated": not all(series[d]["validated"] for d in days if d in series)}
     # setoran tunai: satu toko, satu hari, nominal persis (±Rp1.000)
     for back in range(0, 4):
         dd = (rdate - timedelta(days=back)).isoformat()
@@ -257,17 +239,23 @@ async def analyze(session_id: str, user: dict, *, use_ai: bool = True) -> dict:
     ctx = await _context()
     ctx["bank_coa"] = ba.get("gl_account_id") or s.get("gl_account_id") or bank_gl_account(ba)   # M-390
     out, leftovers = [], []
+    kinds = {row["id"]: await _classify(row["description"], cents_to_float(to_cents(row["amount"], rounding=HALF_UP)))
+             for row in s.get("rows") or [] if not row.get("matched")}
+    cards = await settlement.propose([r for r in s.get("rows") or [] if kinds.get(r["id"], (None,))[0] == "settlement"
+                                      and to_cents(r["amount"], rounding=HALF_UP) > 0], ctx, bank_account_id=s["bank_account_id"])
     for row in s.get("rows") or []:
         if row.get("matched"):
             out.append({"row_id": row["id"], "status": "cocok", "date": row["date"], "description": row["description"],
                         "amount": row["amount"], "match": row.get("match_target_doc_no"), "confidence": row.get("match_confidence")})
             continue
-        kind, platform, rule = await _classify(row["description"], cents_to_float(to_cents(row["amount"], rounding=HALF_UP)))
-        prop = await _propose(row, kind, platform, ctx) if kind else None
+        kind, platform, rule = kinds[row["id"]]
+        prop = cards.get(row["id"]) or (await _propose(row, kind, platform, ctx) if kind else None)
         item = {"row_id": row["id"], "date": row["date"], "description": row["description"], "amount": row["amount"],
                 "kind": kind, "kind_label": KIND_LABEL.get(kind or "", None), "platform": platform,
                 "rule": (rule or {}).get("pattern")}
-        if prop and prop.get("lines") and all(ln.get("coa_id") for ln in prop["lines"]):
+        if prop and prop.get("options") and prop.get("status") == "pilihan":
+            item.update(prop)
+        elif prop and prop.get("lines") and all(ln.get("coa_id") for ln in prop["lines"]):
             item.update({"status": "usulan", **prop})
         else:
             item.update({"status": "belum", **({k: v for k, v in (prop or {}).items() if k != "lines"})})
@@ -291,13 +279,15 @@ async def analyze(session_id: str, user: dict, *, use_ai: bool = True) -> dict:
                           {"coa_id": coa, "dr": 0, "cr": amt, "memo": item["description"][:120]}])
                 item.update({"status": "usulan", "lines": lines, "confidence": round(float(a.get("yakin") or 0) * 0.9, 2),
                              "explanation": a.get("penjelasan"), "source": "ai"})
-    coa_ids = {ln["coa_id"] for it in out for ln in it.get("lines") or [] if ln.get("coa_id")}
+    every = [x for it in out for x in (it, *(it.get("options") or []))]
+    coa_ids = {ln["coa_id"] for it in every for ln in it.get("lines") or [] if ln.get("coa_id")}
     labels = {c["id"]: f"{c.get('code')} {c.get('name')}" async for c in db.chart_of_accounts.find(
         {"id": {"$in": list(coa_ids)}}, {"_id": 0, "id": 1, "code": 1, "name": 1})}
-    for it in out:
+    for it in every:
         for ln in it.get("lines") or []:
             ln["coa_label"] = labels.get(ln.get("coa_id"), ln.get("coa_id"))
     analysis = {"id": str(uuid.uuid4()), "session_id": session_id, "user_id": user["id"], "rows": out,
+                "settles_days": sorted({c["d"] for x in every for c in x.get("settles") or []}),   # M-489: `settlement._settled`
                 "created_at": datetime.now(timezone.utc).isoformat()}
     # recon_analyses tetap rupiah (ADR-0012 §4, F7b): salinan baris mutasi bank (bank_recon_sessions.rows rupiah) +
     # usulan jurnal rupiah 2 desimal tepat; dibaca ulang hanya lewat to_cents/_post_journal (sen) saat diterapkan.
@@ -305,7 +295,8 @@ async def analyze(session_id: str, user: dict, *, use_ai: bool = True) -> dict:
     analysis.pop("_id", None)
     total = len(out)
     summary = {"baris": total, "sudah_cocok": sum(1 for r in out if r["status"] == "cocok"),
-               "usulan": sum(1 for r in out if r["status"] == "usulan"), "belum": sum(1 for r in out if r["status"] == "belum")}
+               "usulan": sum(1 for r in out if r["status"] == "usulan"),
+               "pilihan": sum(1 for r in out if r["status"] == "pilihan"), "belum": sum(1 for r in out if r["status"] == "belum")}
     summary["persen_tertangani"] = round((summary["sudah_cocok"] + summary["usulan"]) / total * 100, 1) if total else 0
     return {"analysis_id": analysis["id"], "session_id": session_id, "ringkasan": summary, "rows": out}
 

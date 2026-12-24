@@ -167,6 +167,9 @@ BODY_HINTS: dict[str, str] = {
     "POST /api/ai/finance/receipts/analyze": (
         '{"attachment_ids": ["<foto/PDF struk>"], "payment": "cash|petty|bank|ap|<coa_id>", "outlet_id": "<toko>",'
         ' "creditable_vat": null} — hanya membaca; hasilnya: usulan jurnal per lampiran.'),
+    "POST /api/ai/finance/recon/{session_id}/choose": (
+        '{"analysis_id": "<dari hasil analyze>", "row_id": "<baris berstatus pilihan>", "option_id": "<options[].id>"} — lalu '
+        "bukukan lewat /apply dengan analysis_id yang sama. Jangan memilihkan sendiri: tanyakan ke pengguna"),
     "POST /api/ai/finance/recon/{session_id}/apply": '{"row_ids": ["<row_id dengan status usulan>"], "learn": true}',
     # ---- Impor Cerdas (file mentah → data) ----
     "POST /api/imports": (
