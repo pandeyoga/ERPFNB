@@ -95,7 +95,7 @@ async def list_advances(
         employee_id=employee_id, outlet_id=outlet_id, status=status,
         page=page, per_page=per_page, outlet_ids=scoped_outlet_ids(user),
     )
-    return ok_envelope(items, meta)
+    return ok_envelope(await approval_service.attach_viewer("employee_advance", items, user), meta)
 
 
 @router.get("/advances/{adv_id}")

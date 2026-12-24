@@ -43,6 +43,7 @@ from services._approval.permissions import (  # noqa: F401
     log_sod_override,
 )
 from services._approval.authority import (  # noqa: F401
+    attach_viewer,
     decide,
     with_viewer,
 )

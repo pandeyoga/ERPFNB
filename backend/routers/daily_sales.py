@@ -12,7 +12,7 @@ from core.exceptions import ok_envelope
 from core.security import enforce_outlet_scope, load_scoped, require_any_perm, require_perm, resolve_outlet_filter
 from models.money_in import (  # P1-10 / P3 B-11: body bermodel (validasi di batas)
     DailySalesDraftIn, PettyCashIn, ReasonIn, UrgentPurchaseIn)
-from services import outlet_service
+from services import approval_service, outlet_service
 
 router = APIRouter(prefix="/api/outlet", tags=["outlet-ops"])
 
@@ -117,7 +117,7 @@ async def list_petty_cash(
         page=page,
         per_page=per_page,
     )
-    return ok_envelope(items, meta)
+    return ok_envelope(await approval_service.attach_viewer("petty_cash", items, user), meta)
 
 
 @router.get("/petty-cash/balance")
@@ -183,7 +183,7 @@ async def list_urgent_purchases(
         page=page,
         per_page=per_page,
     )
-    return ok_envelope(items, meta)
+    return ok_envelope(await approval_service.attach_viewer("urgent_purchase", items, user), meta)
 
 
 @router.post("/urgent-purchases")

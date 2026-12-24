@@ -1,0 +1,96 @@
+/** Keputusan persetujuan di layar (SEC-4, M-100, M-109, M-110).
+ *
+ * Siapa boleh memutus dihitung server (`approval_state.viewer` / `row.viewer`, services/_approval/authority.py) — layar
+ * tidak menebak dari daftar izin. Semua tombol Setujui memakai dialog ringkasan yang sama (`confirmApprove`).
+ */
+import { CheckCircle2, XCircle } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { confirmDialog } from "@/components/shared/confirmDialog";
+import { fmtApprovalAmount, fmtRp } from "@/lib/format";
+
+/** Ringkas `viewer` server. `blocked` = berwenang di tahap ini tetapi terhalang aturan dua orang (tombol mati + alasan). */
+export function viewerDecision(viewer) {
+  const v = viewer || {};
+  return {
+    canApprove: !!v.can_approve,
+    canReject: !!v.can_reject,
+    blocked: !v.can_approve && !!v.can_reject ? v.reason || "Anda tidak bisa menyetujui dokumen ini" : null,
+    warning: (v.can_approve && v.warning) || null,
+    stepLabel: v.step_label || null,
+    nextStepLabel: v.next_step_label || null,
+  };
+}
+
+/**
+ * Dialog konfirmasi sebelum menyetujui: jenis dokumen, nomor, pihak, pengaju, toko, nominal, tahap, akibat.
+ * `amount` boleh rupiah (number) atau teks siap tampil (mis. "3 hari"). → Promise<boolean>
+ */
+export function confirmApprove({ label, title, party, requester, outlet, amount, step, nextStep, effect, warning, testId = "approve-confirm-dialog" }) {
+  const nominal = typeof amount === "number" ? fmtRp(amount) : amount;
+  const lines = [
+    title,
+    party && !String(title || "").includes(party) && `Pihak: ${party}`,
+    requester && requester !== party && `Diajukan oleh: ${requester}`,
+    outlet && `Toko: ${outlet}`,
+    `Nominal: ${nominal || "tidak tercatat di dokumen"}`,
+    step && `Tahap: ${step}${nextStep ? ` (sesudah ini: ${nextStep})` : " (tahap terakhir)"}`,
+  ].filter(Boolean).join("\n");
+  return confirmDialog({
+    title: `Setujui ${label}?`,
+    description: [lines, effect, warning && `Perhatian: ${warning}`].filter(Boolean).join("\n\n"),
+    confirmText: "Setujui",
+    destructive: false,
+    testId,
+  });
+}
+
+/** Isi `confirmApprove` dari satu baris antrean (/approvals/queue). */
+export function confirmQueueItem(it, title) {
+  return confirmApprove({
+    label: it.label || "dokumen",
+    title,
+    party: it.party,
+    requester: it.requested_by_name || it.created_by_name,
+    outlet: it.outlet_name,
+    amount: it.amount != null ? fmtApprovalAmount(it) : it.days_count != null ? `${it.days_count} hari` : null,
+    step: it.is_legacy ? null : it.current_step_label,
+    nextStep: it.next_step_label,
+    warning: it.approve_warning,
+  });
+}
+
+/** Tombol Tolak + Setujui halaman dokumen. Terhalang aturan dua orang → Setujui mati, alasannya di `ApprovalNote`. */
+export function ApprovalButtons({ viewer, busy = false, onApprove, onReject, prefix, noteId }) {
+  const { canApprove, canReject, blocked } = viewerDecision(viewer);
+  return (
+    <>
+      {canReject && (
+        <Button onClick={onReject} disabled={busy} variant="outline" className="text-destructive hover:text-destructive"
+          data-testid={`${prefix}-reject`}>
+          <XCircle /> Tolak
+        </Button>
+      )}
+      {(canApprove || blocked) && (
+        <Button onClick={onApprove} disabled={busy || !!blocked} title={blocked || undefined}
+          aria-describedby={blocked ? noteId : undefined} data-testid={`${prefix}-approve`}>
+          <CheckCircle2 /> Setujui
+        </Button>
+      )}
+    </>
+  );
+}
+
+/** Satu kalimat di bawah progres: tahap sekarang + boleh/tidaknya pengguna ini, dan akibatnya bila menyetujui. */
+export function ApprovalNote({ viewer, id, testId }) {
+  const { canApprove, blocked, warning, stepLabel } = viewerDecision(viewer);
+  if (!viewer || viewer.code === "NOT_PENDING") return null;
+  return (
+    <div id={id} className="text-xs text-muted-foreground mt-3 space-y-1" data-testid={testId}>
+      <p>
+        Tahap saat ini: <b>{stepLabel}</b>.{" "}
+        {canApprove ? "Anda berwenang menyetujui di tahap ini." : blocked || "Menunggu penyetuju tahap ini."}
+      </p>
+      {warning && <p className="text-amber-800 dark:text-amber-400">{warning}</p>}
+    </div>
+  );
+}

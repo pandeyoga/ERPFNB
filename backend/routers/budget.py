@@ -60,7 +60,7 @@ async def list_budgets(
     outlet_id: Optional[str] = Query(None),
     brand_id: Optional[str] = Query(None),
     scope: Optional[str] = Query(None, description="outlet | brand | group"),
-    approval_status: Optional[str] = Query(None, description="draft | submitted | approved | locked | rejected"),
+    approval_status: Optional[str] = Query(None, description="CSV: draft | submitted | awaiting_approval | approved | locked | rejected"),
     period_type: Optional[str] = Query(None, description="monthly | quarterly | annual | annual_monthly"),
     year: Optional[str] = Query(None, description="YYYY for year filter"),
     user: dict = Depends(require_perm("finance.budget.read")),
@@ -76,7 +76,7 @@ async def list_budgets(
         year=year,
         access=await ledger_scope(user),
     )
-    return ok_envelope({"items": items})
+    return ok_envelope({"items": await approval_service.attach_viewer("budget", items, user)})
 
 
 @router.post("/budgets")

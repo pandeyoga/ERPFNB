@@ -150,7 +150,7 @@ async def list_a(
     items, meta = await inventory_service.list_adjustments(
         outlet_ids=outlet_ids, status=status, page=page, per_page=per_page,
     )
-    return ok_envelope(items, meta)
+    return ok_envelope(await approval_service.attach_viewer("stock_adjustment", items, user), meta)
 
 
 @router.post("/adjustments")

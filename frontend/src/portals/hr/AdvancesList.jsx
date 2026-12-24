@@ -25,6 +25,7 @@ import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 import useOutletScope from "@/hooks/useOutletScope";
 import { confirmDialog } from "@/components/shared/confirmDialog";
+import { confirmApprove, viewerDecision } from "@/components/shared/approvalDecision";
 
 import { fetchAll } from "@/lib/api";
 import RowActions from "@/components/shared/RowActions";
@@ -83,9 +84,15 @@ export default function AdvancesList({ embedded = false }) {
     }
   }, [searchParams, setSearchParams]);
 
-  const handleApprove = async (id) => {
+  const handleApprove = async (it) => {
+    const d = viewerDecision(it.viewer);
+    if (!(await confirmApprove({
+      label: "Kasbon", title: it.doc_no || "Kasbon", party: it.employee_name, amount: Number(it.principal || 0),
+      step: d.stepLabel, nextStep: d.nextStepLabel, warning: d.warning,
+      effect: d.nextStepLabel ? null : "Jurnal pencairan & jadwal potongan langsung dibuat.",
+    }))) return;
     try {
-      await api.post(`/hr/advances/${id}/approve`, { note: "approved" });
+      await api.post(`/hr/advances/${it.id}/approve`, { note: "approved" });
       toast.success("Approval step disetujui");
       await refetch();
     } catch (e) {
@@ -124,16 +131,16 @@ export default function AdvancesList({ embedded = false }) {
   // (draft wajib diajukan dulu), jadi tombol Setujui tidak ditampilkan untuk draft.
   // Aksi baris: maks. 1 tombol + "⋯" (DESIGN_SYSTEM §10.1) — sebelumnya Setujui + Tolak terpotong di tepi tabel.
   const rowActions = (it) => {
-    const pending = ["submitted", "awaiting_approval"].includes(it.status) && canApprove;
+    const { canApprove: mayApprove, canReject: mayReject } = viewerDecision(it.viewer);     // keputusan server per baris
     return (
       <RowActions
         testId={`hr-adv-actions-${it.id}`}
         primary={it.status === "draft" && canCreate
           ? { label: "Ajukan", icon: Send, onClick: () => handleSubmitForApproval(it.id), testId: `hr-adv-submit-${it.id}` }
-          : pending ? { label: "Setujui", icon: CheckCircle2, onClick: () => handleApprove(it.id), testId: `hr-adv-approve-${it.id}` }
+          : mayApprove ? { label: "Setujui", icon: CheckCircle2, onClick: () => handleApprove(it), testId: `hr-adv-approve-${it.id}` }
           : null}
         items={[{
-          label: "Tolak", icon: XCircle, destructive: true, hidden: !pending,
+          label: "Tolak", icon: XCircle, destructive: true, hidden: !mayReject,
           onSelect: () => { setRejectReason(""); setRejectFor(it); }, testId: `hr-adv-reject-${it.id}`,
         }]}
       />

@@ -393,7 +393,7 @@ def test_budget_first_step_is_open_to_finance_manager(app, db):
         u = await _setup(db)
         assert await may_approve_type(u["fm"], "budget") and await may_approve_type(u["exec"], "budget")
         assert not await may_approve_type(u["staff"], "budget")
-        assert (await call(app, "POST", "/api/finance/budgets/x/approve", {}, user=u["staff"])).status_code in (403, 404)
+        assert (await call(app, "POST", "/api/budget/budgets/x/approve", {}, user=u["staff"])).status_code == 403
     run(go())
 
 
@@ -407,4 +407,50 @@ def test_step_without_any_requirement_is_not_open_to_everyone(app, db):
         assert not await _in_queue(u["staff2"], po) and await _in_queue(u["pm"], po)
         assert (await _quick(app, "purchase_order", po, u["staff2"])).status_code == 403
         assert (await _quick(app, "purchase_order", po, u["pm"])).status_code == 200
+    run(go())
+
+
+# ───────────────────────────── M-100 (data dialog) & daftar dokumen ─────────────────────────────
+
+def test_m100_queue_rows_name_the_party_requester_and_amount(app, db):
+    """Dialog konfirmasi butuh nominal, pihak, pengaju, dan jenis dokumen — semuanya ada di baris antrean."""
+    from services import approval_service
+
+    async def go():
+        u = await _setup(db)
+        po = await _po(900_000, by=u["staff"])
+        pay = await _payment(db, 900_000, by=await _custom(db, "fstaf", ["finance.payment.create"]))
+        rows = {q["entity_id"]: q for q in await approval_service.build_queue(u["gm"])}
+        assert rows[po["id"]]["party"] == "Pemasok Uji" and rows[po["id"]]["requested_by_name"] == "Orang staff"
+        assert rows[po["id"]]["label"] == "Purchase Order" and rows[po["id"]]["amount"] == 900_000
+        assert rows[pay["id"]]["party"] == "PLN" and rows[pay["id"]]["requested_by_name"] == "Orang fstaf"
+    run(go())
+
+
+def test_list_rows_carry_the_same_decision(app, db):
+    """Daftar budget: baris yang menunggu membawa keputusan yang sama; tahap 2 (awaiting_approval) tetap terlihat."""
+    from services import approval_service, budget_service
+
+    async def go():
+        u = await _setup(db)
+        coa = await db.chart_of_accounts.find_one({"code": "5101"})
+        maker = await _custom(db, "penyusun", ["finance.budget.create", "finance.budget.read"])
+        b = await budget_service.create_budget({"name": "Budget Uji", "period": "2027-01", "scope": "outlet", "outlet_id": "o-1",
+                                                "period_type": "monthly", "lines": [
+                                                    {"coa_id": coa["id"], "category": "COGS", "amount": 4_000_000},
+                                                    {"coa_id": coa["id"], "category": "COGS", "amount": 1_500_000}]}, user_id=maker["id"])
+        await budget_service.submit_for_approval(b["id"], user_id=maker["id"])
+        row = next(q for q in await approval_service.build_queue(u["fm"]) if q["entity_id"] == b["id"])
+        assert row["amount"] == 5_500_000 and row["next_step_label"] == "Executive / GM"
+        url = "/api/budget/budgets?approval_status=submitted,awaiting_approval"
+        r = await call(app, "GET", url, user=u["fm"])
+        assert r.json()["data"]["items"][0]["viewer"]["can_approve"]
+        r = await call(app, "GET", url, user=maker)
+        assert r.json()["data"]["items"][0]["viewer"]["code"] == "APPROVAL_PERM_MISSING"
+        assert (await call(app, "POST", f"/api/budget/budgets/{b['id']}/approve", {}, user=u["fm"])).status_code == 200
+        r = await call(app, "GET", url, user=u["fm"])
+        v = r.json()["data"]["items"][0]["viewer"]
+        assert not v["can_approve"] and v["step_label"] == "Executive / GM"
+        assert (await call(app, "POST", f"/api/budget/budgets/{b['id']}/approve", {}, user=u["exec"])).status_code == 200
+        assert (await db.budgets.find_one({"id": b["id"]}))["approval_status"] == "approved"
     run(go())

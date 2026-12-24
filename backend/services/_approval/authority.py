@@ -158,6 +158,17 @@ async def with_viewer(entity_type: str, entity: dict, user: Optional[dict]) -> d
     return state
 
 
+async def attach_viewer(entity_type: str, rows: list[dict], user: dict) -> list[dict]:
+    """Isi `viewer` pada baris daftar yang menunggu keputusan: tombol Setujui di baris memakai aturan yang sama."""
+    field = ENTITY_STATUS_FIELD.get(entity_type, "status")
+    pending = [r for r in rows if r.get(field) in PENDING_STATUSES]
+    if pending:
+        ctx = await viewer_context(user)
+        for r in pending:
+            r["viewer"] = await decide(entity_type, r, user, ctx=ctx)
+    return rows
+
+
 async def cannot_act(entity_type: str, entity: dict, user: dict) -> bool:
     """Penerima notifikasi "menunggu persetujuan Anda" yang ternyata tidak bisa memutus (pembuat / sudah menyetujui)."""
     if any(c.get("action") == "approved" and c.get("approver_id") == user["id"] for c in entity.get("approval_chain") or []):

@@ -29,7 +29,8 @@ import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 import { useOutletScopeCtx } from "./OutletScopeContext";
-import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
+import { promptDialog } from "@/components/shared/confirmDialog";
+import { confirmApprove, viewerDecision } from "@/components/shared/approvalDecision";
 import RowActions from "@/components/shared/RowActions";
 
 import { fetchAll } from "@/lib/api";
@@ -77,7 +78,8 @@ export default function UrgentPurchaseList() {
   const totalPages = Math.max(1, Math.ceil((meta.total || 0) / (meta.per_page || 20)));
 
   async function approve(up) {
-    if (!(await confirmDialog(`Setujui urgent purchase ${up.doc_no || up.id}? Jurnal akan dibuat.`))) return;
+    if (!(await confirmApprove({ label: "Urgent Purchase", title: up.doc_no || up.id, party: up.vendor_text,
+      outlet: userOutlets.find((o) => o.id === up.outlet_id)?.name, amount: Number(up.total || 0), effect: "Jurnal langsung dibuat." }))) return;
     try {
       await api.post(`/outlet/urgent-purchases/${up.id}/approve`);
       toast.success("Disetujui. Jurnal dibuat.");
@@ -170,10 +172,10 @@ export default function UrgentPurchaseList() {
           empty={<EmptyState icon={ShoppingBag} title="Belum ada urgent purchase" description="Buat ketika ada kebutuhan mendadak yang tidak bisa lewat PR normal."
             action={canCreate && <Button size="sm" variant="outline" onClick={() => setShowForm(true)}>Buat Urgent Purchase</Button>} />}
           rowAction={(up) => (
-            up.status === "submitted" && can("finance.payment.approve") && (
+            viewerDecision(up.viewer).canReject && (
               <RowActions
                 testId={`up-actions-${up.id}`}
-                primary={(
+                primary={viewerDecision(up.viewer).canApprove && (
                   <AsyncButton onClick={() => approve(up)} size="sm" variant="outline" busyText="Menyetujui…" data-testid={`up-approve-${up.id}`}>
                     <CheckCircle2 className="h-3.5 w-3.5" /> Setujui
                   </AsyncButton>

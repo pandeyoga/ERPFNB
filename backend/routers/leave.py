@@ -58,7 +58,7 @@ async def list_leaves(
         leave_type=leave_type, period=period, pending_approval=pending,
         page=page, per_page=per_page, outlet_ids=scoped_outlet_ids(user) if is_hr else None,
     )
-    return ok_envelope({"items": items}, meta)
+    return ok_envelope({"items": await approval_service.attach_viewer("leave_request", items, user)}, meta)
 
 
 @router.post("")

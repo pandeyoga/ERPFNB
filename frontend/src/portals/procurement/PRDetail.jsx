@@ -1,7 +1,7 @@
 /** PR Detail — view + multi-tier approve/reject + ApprovalChain + ApprovalProgress. */
 import { useEffect, useState, useCallback } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, CheckCircle2, XCircle, ArrowRight, ShoppingCart, FileText } from "lucide-react";
+import { ArrowLeft, ArrowRight, ShoppingCart, FileText } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -19,7 +19,8 @@ import EmptyState from "@/components/shared/EmptyState";
 import { fmtRp, fmtDate } from "@/lib/format";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
-import { confirmDialog } from "@/components/shared/confirmDialog";
+import { ApprovalButtons, ApprovalNote, confirmApprove, viewerDecision } from "@/components/shared/approvalDecision";
+import { approvalDocPath, canOpenPath } from "@/lib/unifiedNav";
 
 import { fetchAll } from "@/lib/api";
 import KeyFacts from "@/components/shared/KeyFacts";
@@ -27,7 +28,7 @@ import KeyFacts from "@/components/shared/KeyFacts";
 export default function PRDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { can } = useAuth();
+  const { can, user } = useAuth();
   const [pr, setPr] = useState(null);
   const [state, setState] = useState(null);
   const [outlets, setOutlets] = useState([]);
@@ -40,19 +41,21 @@ export default function PRDetail() {
     setLoading(true);
     try {
       const [prRes, o, st] = await Promise.all([
-        api.get(`/procurement/prs/${id}`),
+        api.get(`/procurement/prs/${id}`).catch(() => null),      // 403/404 → kartu "PR tidak ditemukan"
         fetchAll("/master/outlets"),
         api.get(`/procurement/prs/${id}/approval-state`).catch(() => null),
       ]);
       setOutlets(unwrap(o) || []);
-      setPr(unwrap(prRes) || null);
+      setPr(prRes ? unwrap(prRes) : null);
       setState(st ? unwrap(st) : null);
     } finally { setLoading(false); }
   }, [id]);
   useEffect(() => { load(); }, [load]);
 
   async function approve() {
-    if (!(await confirmDialog("Setujui PR ini?"))) return;
+    const d = viewerDecision(state?.viewer);
+    if (!(await confirmApprove({ label: "Purchase Request", title: docNo, outlet: outletName, amount: totalEst,
+      step: state?.has_workflow ? d.stepLabel : null, nextStep: d.nextStepLabel, warning: d.warning }))) return;
     try {
       setActing(true);
       await api.post(`/procurement/prs/${id}/approve`, { note: "Approved" });
@@ -79,7 +82,9 @@ export default function PRDetail() {
   if (!pr) return (
     <div className="glass-card" data-testid="pr-detail-not-found">
       <EmptyState icon={FileText} title="PR tidak ditemukan" description="PR mungkin sudah dihapus atau Anda tidak punya akses."
-        action={<Button asChild variant="outline"><Link to="/procurement/pr"><ArrowLeft /> Kembali ke Purchase Requests</Link></Button>} />
+        action={<Button asChild variant="outline">{canOpenPath(user, "/procurement/pr")
+          ? <Link to="/procurement/pr"><ArrowLeft /> Kembali ke Purchase Requests</Link>
+          : <Link to="/my-approvals"><ArrowLeft /> Kembali ke Pusat Persetujuan</Link>}</Button>} />
     </div>
   );
 
@@ -89,20 +94,6 @@ export default function PRDetail() {
   const totalEst = (pr.lines || []).reduce(
     (s, ln) => s + Number(ln.qty || 0) * Number(ln.est_cost || 0), 0,
   );
-
-  // Engine-aware eligibility:
-  // - User can approve only if they hold ANY of current step's required perms (or *)
-  // - If no workflow → fall back to legacy permission check (procurement.pr.approve)
-  let canApproveNow = false;
-  let canRejectNow = false;
-  if (state?.has_workflow && !state.is_complete && !state.is_rejected) {
-    const required = state.steps?.[state.current_step_idx]?.any_of_perms || [];
-    canApproveNow = isPending && (required.some(p => can(p)) || can("*"));
-    canRejectNow = canApproveNow; // same gate to reject at this step
-  } else if (!state?.has_workflow) {
-    canApproveNow = can("procurement.pr.approve") && pr.status === "submitted";
-    canRejectNow = can("procurement.pr.reject") && pr.status === "submitted";
-  }
 
   const docNo = pr.doc_no || `PR ${pr.id.slice(0, 8)}`;
 
@@ -125,16 +116,9 @@ export default function PRDetail() {
                   <ShoppingCart /> Buat PO dari PR <ArrowRight />
                 </Button>
               )}
-              {canRejectNow && (
-                <Button onClick={() => setReject(true)} disabled={acting}
-                  variant="outline" className="text-destructive hover:text-destructive" data-testid="pr-reject">
-                  <XCircle /> Tolak
-                </Button>
-              )}
-              {canApproveNow && (
-                <Button onClick={approve} disabled={acting} data-testid="pr-approve">
-                  <CheckCircle2 /> Setujui
-                </Button>
+              {isPending && (
+                <ApprovalButtons viewer={state?.viewer} busy={acting} onApprove={approve} onReject={() => setReject(true)}
+                  prefix="pr" noteId="pr-approval-note" />
               )}
             </div>
           }
@@ -150,16 +134,11 @@ export default function PRDetail() {
         </PageHeader>
       </div>
 
-      {state?.has_workflow && (
+      {(state?.has_workflow || (isPending && viewerDecision(state?.viewer).blocked)) && (
         <div className="glass-card p-4" data-testid="pr-approval-progress-card">
           <h3 className="text-sm md:text-base font-semibold mb-3">Progres approval</h3>
           <ApprovalProgress state={state} />
-          {isPending && state.is_complete === false && state.current_step_idx != null && (
-            <p className="text-xs text-muted-foreground mt-3" data-testid="pr-approval-step-info">
-              Tahap saat ini: <b>{state.steps[state.current_step_idx]?.label}</b>.
-              {canApproveNow ? " Anda berwenang menyetujui di tahap ini." : " Menunggu approver yang berwenang."}
-            </p>
-          )}
+          {isPending && <ApprovalNote viewer={state.viewer} id="pr-approval-note" testId="pr-approval-step-info" />}
         </div>
       )}
 
@@ -210,9 +189,11 @@ export default function PRDetail() {
               <ul className="mt-1 space-y-0.5 text-xs">
                 {pr.converted_to_po_ids.map(p => (
                   <li key={p}>
-                    <Link to={`/procurement/po/${p}`} className="text-primary hover:underline" data-testid={`pr-converted-po-link-${p}`}>
-                      Lihat PO {p.slice(0, 8)}
-                    </Link>
+                    {approvalDocPath(user, `/procurement/po/${p}`) && (
+                      <Link to={approvalDocPath(user, `/procurement/po/${p}`)} className="text-primary hover:underline" data-testid={`pr-converted-po-link-${p}`}>
+                        Lihat PO {p.slice(0, 8)}
+                      </Link>
+                    )}
                   </li>
                 ))}
               </ul>

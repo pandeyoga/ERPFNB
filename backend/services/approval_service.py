@@ -59,6 +59,7 @@ from services._approval import (  # noqa: F401
     QUEUE_ENTITY_LABELS,
     build_queue,
     counts_of,
+    attach_viewer,
     decide,
     with_viewer,
     default_required_perms,

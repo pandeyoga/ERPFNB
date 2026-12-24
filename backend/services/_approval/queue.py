@@ -12,12 +12,13 @@ from typing import Optional
 
 from core.db import get_db, serialize
 from core.exceptions import NotFoundError
-from core.money import cents_to_float, read_cents
+from core.money import cents_to_float, read_cents, sum_cents
 from core.security import SCOPE_ALL_KEY, attach_outlet_scope, doc_in_scope, load_scoped
 
 from services._approval.authority import decide, viewer_context
 from services._approval.constants import ENTITY_FILTERS
 from services._approval.evaluator import compute_amount, evaluate
+from services._approval.permissions import maker_of
 from services._outlet_budget._common import pr_estimate_sen
 
 # Field nominal per jenis dokumen tanpa workflow (dibaca dalam sen — ADR-0012; `overtime` memakai jam, bukan uang)
@@ -304,6 +305,36 @@ def _deadline(step: dict, entity: dict) -> tuple[Optional[float], Optional[float
         return deadline_hours, None, False
 
 
+def _total(entity_type: str, entity: dict, state: dict) -> float:
+    """Nominal baris antrean (rupiah tepat, cermin sen); lembur = jam."""
+    if amount := state.get("amount") or legacy_amount(entity_type, entity):
+        return amount
+    if entity_type == "budget":          # budget tidak punya field total: Σ baris
+        return cents_to_float(sum_cents(read_cents(ln, "amount") for ln in entity.get("lines") or []))
+    return 0
+
+
+async def _parties(rows: list[tuple[dict, dict]]) -> None:
+    """Isi `party` (pihak: pemasok, penerima, karyawan) & `requested_by_name` untuk dialog konfirmasi (M-100)."""
+    db = get_db()
+
+    async def names(coll: str, ids: set, field: str) -> dict:
+        ids.discard(None)
+        return {d["id"]: d.get(field) async for d in db[coll].find({"id": {"$in": list(ids)}}, {"_id": 0, "id": 1, field: 1})} \
+            if ids else {}
+    vendors = await names("vendors", {e.get("vendor_id") or (e.get("payee_id") if e.get("payee_type") == "vendor" else None)
+                                      for _, e in rows}, "name")
+    staff = await names("employees", {e.get("employee_id") or (e.get("payee_id") if e.get("payee_type") == "employee" else None)
+                                      for _, e in rows}, "full_name")
+    users = await names("users", {maker_of(e) for _, e in rows}, "full_name")
+    for item, e in rows:
+        transfer = f"{e.get('from_account_name')} → {e.get('to_account_name')}" if item["entity_type"] == "fund_transfer" else None
+        item["party"] = (transfer or vendors.get(e.get("vendor_id")) or vendors.get(e.get("payee_id"))
+                         or staff.get(e.get("payee_id")) or e.get("payee_text") or e.get("counterparty") or e.get("vendor_text")
+                         or e.get("customer_name") or e.get("employee_name") or staff.get(e.get("employee_id")))
+        item["requested_by_name"] = users.get(maker_of(e))
+
+
 async def build_queue(
     user: Optional[dict],
     *,
@@ -331,7 +362,7 @@ async def build_queue(
         is_super, user_outlets, ctx = True, [], None
 
     types = entity_types or list(ENTITY_QUERY_PROFILES.keys())
-    out: list[dict] = []
+    rows: list[tuple[dict, dict]] = []           # (baris antrean, dokumennya)
     for et in types:
         profile = ENTITY_QUERY_PROFILES.get(et)
         if not profile:
@@ -357,8 +388,7 @@ async def build_queue(
             if user is not None and not verdict["can_approve"]:
                 continue
 
-            # nominal sudah rupiah tepat (cermin sen dari evaluate/legacy_amount); lembur = jam
-            entity_amount = state.get("amount") or legacy_amount(et, entity) or 0
+            entity_amount = _total(et, entity, state)
             if min_amount is not None and entity_amount < min_amount:
                 continue
             if outlet_only and user_outlets:
@@ -367,7 +397,7 @@ async def build_queue(
                     continue
 
             deadline_hours, hours_until_deadline, is_overdue = _deadline(step, entity)
-            out.append({
+            rows.append(({
                 "entity_type": et,
                 "entity_id": entity.get("id"),
                 "title": profile["describe"](entity),
@@ -394,7 +424,9 @@ async def build_queue(
                 # M-109/M-100: untuk dialog konfirmasi — tahap sesudah ini & akibat menyetujui tahap bawah
                 "next_step_label": verdict.get("next_step_label"),
                 "approve_warning": verdict.get("warning"),
-            })
+            }, entity))
+    await _parties(rows)
+    out = [item for item, _ in rows]
     ids = list({x["outlet_id"] for x in out if x["outlet_id"]})
     names = {o["id"]: o.get("name") async for o in db.outlets.find({"id": {"$in": ids}}, {"_id": 0, "id": 1, "name": 1})} if ids else {}
     for x in out:
