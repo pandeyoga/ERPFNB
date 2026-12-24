@@ -172,6 +172,8 @@ PERMISSIONS_CATALOG: list[dict] = [
     # Admin - Loyalty / CRM
     {"code": "admin.loyalty.read", "category": "Admin - Loyalty", "label": "Read loyalty data"},
     {"code": "admin.loyalty.manage_customers", "category": "Admin - Loyalty", "label": "Manage customers"},
+    # SEC-5: nama/HP/email member + nonaktif/aktif — terpisah dari kelola member; tidak diberikan ke peran bawaan
+    {"code": "admin.loyalty.edit_identity", "category": "Admin - Loyalty", "label": "Edit member identity and status"},
     {"code": "admin.loyalty.manage_rewards", "category": "Admin - Loyalty", "label": "Manage rewards"},
     {"code": "admin.loyalty.adjust_points", "category": "Admin - Loyalty", "label": "Adjust points"},
     {"code": "admin.loyalty.analytics.read", "category": "Admin - Loyalty", "label": "Read loyalty analytics"},

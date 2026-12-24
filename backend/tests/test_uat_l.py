@@ -39,6 +39,20 @@ def db(monkeypatch):
     return mdb
 
 
+async def _roles(db) -> None:
+    """Instalasi baru: peran dari seed produksi + izin bawaan `GRANTS`."""
+    from seed import seed_production as sp
+    from services import rbac_sync
+    await sp.init_production(email="pemilik@contoh.com", password=PW)
+    await rbac_sync.ensure_owner_role()
+    await rbac_sync.ensure_rbac_grants()
+
+
+async def _as_role(db, code: str) -> dict:
+    role = await db.roles.find_one({"code": code, "deleted_at": None})
+    return await make_user(db, role["permissions"])
+
+
 def _err(r) -> dict:
     return (r.json().get("errors") or [{}])[0]
 
@@ -63,6 +77,122 @@ async def _login(c, password: str = PW):
 
 async def _audits(db, **q) -> list[dict]:
     return await db.audit_log.find(q, {"_id": 0}).sort("timestamp", 1).to_list(None)
+
+
+# ───────────────────────────── SEC-5 ─────────────────────────────
+
+def test_sec5_store_manager_reads_members_but_cannot_change_identity(db):
+    async def go():
+        await _roles(db)
+        mgr = await _as_role(db, "OUTLET_MANAGER")
+        async with client() as c:
+            mid = (await _register(c)).json()["customer"]["id"]
+            before = await db.customers.find_one({"id": mid})
+            assert (await c.get("/api/admin/loyalty/customers", headers=mgr)).json()["total"] == 1     # lihat: boleh
+            url = f"/api/admin/loyalty/customers/{mid}"
+            for body in ({"phone": PHONE2}, {"full_name": "Nama Lain"}):
+                r = await c.put(url, headers=mgr, json=body)
+                assert r.status_code == 403 and _err(r)["code"] == "INSUFFICIENT_PERMISSION", r.text
+                assert "izin" in _err(r)["message"].lower()
+            for act in ("disable", "enable"):
+                assert (await c.post(f"{url}/{act}", headers=mgr)).status_code == 403
+            assert await db.customers.find_one({"id": mid}) == before
+            assert await _audits(db, entity_type="loyalty_customer", user_id=mgr["X-Test-User"]) == []
+            # data non-identitas tetap boleh, walau formulir ikut mengirim nama & nomor yang sama
+            r = await c.put(url, headers=mgr, json={"full_name": "Budi Contoh", "phone": "+6281234567890",
+                                                    "date_of_birth": "1990-05-01"})
+            assert r.status_code == 200 and r.json()["date_of_birth"] == "1990-05-01", r.text
+            log = await _audits(db, entity_type="loyalty_customer", action="update")
+            assert len(log) == 1 and set(log[0]["after"]) == {"date_of_birth"}
+    run(go())
+
+
+def test_sec5_identity_change_and_status_are_audited_without_plain_contact(db):
+    async def go():
+        adm = await make_user(db, ["admin.loyalty.read", "admin.loyalty.edit_identity"])
+        async with client() as c:
+            reg = await _register(c)
+            mid, sess = reg.json()["customer"]["id"], _session(reg)
+            url = f"/api/admin/loyalty/customers/{mid}"
+            r = await c.put(url, headers=adm, json={"phone": PHONE2, "full_name": "Budi Baru"})
+            assert r.status_code == 200 and r.json()["phone"] == "+6281398765432", r.text
+            log = (await _audits(db, entity_type="loyalty_customer", entity_id=mid, action="update"))[-1]
+            assert log["user_id"] == adm["X-Test-User"]
+            assert set(log["before"]) == set(log["after"]) == {"phone", "full_name"}
+            assert all(log["before"][k] != log["after"][k] for k in log["after"])        # ringkasan menyebut field-nya
+            assert "Budi" not in json.dumps(log) and "81398765432" not in json.dumps(log)
+            # nonaktif → sesi berakhir; diaktifkan lagi → sesi lama tetap tidak berlaku
+            assert (await c.get("/api/loyalty/me", headers=sess)).status_code == 200
+            assert (await c.post(f"{url}/disable", headers=adm)).status_code == 200
+            assert (await c.post(f"{url}/disable", headers=adm)).status_code == 200      # ulang: tanpa jejak ganda
+            assert (await c.get("/api/loyalty/me", headers=sess)).status_code == 401
+            assert (await c.post(f"{url}/enable", headers=adm)).status_code == 200
+            assert (await c.get("/api/loyalty/me", headers=sess)).status_code == 401
+            assert (await _login(c)).status_code == 200
+        acts = [a["action"] for a in await _audits(db, entity_type="loyalty_customer", entity_id=mid)]
+        assert acts == ["create", "update", "disable", "enable"]
+    run(go())
+
+
+def test_sec5_phone_of_another_member_rejected_with_clear_message_for_staff(db):
+    async def go():
+        adm = await make_user(db, ["*"])
+        async with client() as c:
+            await _register(c)
+            mid = (await _register(c, email="sari@contoh.com", phone=PHONE2)).json()["customer"]["id"]
+            r = await c.put(f"/api/admin/loyalty/customers/{mid}", headers=adm, json={"phone": PHONE})
+            assert r.status_code == 400 and "sudah dipakai member lain" in _err(r)["message"]
+            # member tanpa nomor: menyimpan formulir dengan nomor kosong tidak menggagalkan perubahan lain
+            nop = (await _register(c, email="tanpa@contoh.com", phone=None)).json()["customer"]["id"]
+            r = await c.put(f"/api/admin/loyalty/customers/{nop}", headers=adm,
+                            json={"phone": "", "full_name": "Tanpa Nomor"})
+            assert r.status_code == 200 and r.json()["full_name"] == "Tanpa Nomor", r.text
+    run(go())
+
+
+def test_sec5_permission_registered_and_not_granted_to_store_manager():
+    from core.perms_catalog import PERMISSIONS_CATALOG
+    from core.perms_registry import LABEL_OVERRIDES, SENSITIVE
+    from seed.seed_demo import ROLES
+    from services.rbac_sync import GRANTS
+    code = "admin.loyalty.edit_identity"
+    assert code in {p["code"] for p in PERMISSIONS_CATALOG} and code in LABEL_OVERRIDES and code in SENSITIVE
+    assert [r for r, ps in GRANTS.items() if code in ps] == []
+    assert [r["code"] for r in ROLES if code in r["permissions"]] == []
+
+
+# ───────────────────────────── SEC-7 ─────────────────────────────
+
+def test_sec7_point_adjustment_needs_reason_has_limit_and_is_audited(db):
+    from services.admin_loyalty_service import MAX_POINTS_PER_ADJUSTMENT as MAX
+
+    async def go():
+        adm = await make_user(db, ["*"])
+        async with client() as c:
+            mid = (await _register(c)).json()["customer"]["id"]
+            url = f"/api/admin/loyalty/customers/{mid}/adjust-points"
+
+            async def old_route(points, reason):
+                return await c.post("/api/loyalty/admin/adjust-points", headers=adm,
+                                    params={"customer_id": mid, "points": points, "description": reason})
+
+            async def new_route(points, reason):
+                return await c.post(url, headers=adm, json={"points": points, "description": reason})
+            for send in (new_route, old_route):
+                for points, reason in ((MAX + 1, "Koreksi"), (-MAX - 1, "Koreksi"), (0, "Koreksi"), (10, "   ")):
+                    r = await send(points, reason)
+                    assert r.status_code in (400, 422) and _err(r)["message"], (points, reason, r.text)
+            assert await db.loyalty_transactions.count_documents({}) == 0
+            assert await _audits(db, action="adjust_points") == []
+            r = await new_route(MAX, "Kompensasi promo")
+            assert r.status_code == 200 and r.json()["customer"]["total_points"] == MAX, r.text
+            assert (await old_route(-100, "Salah input")).status_code == 200
+        log = await _audits(db, entity_type="loyalty_customer", entity_id=mid, action="adjust_points")
+        assert [(a["before"]["total_points"], a["after"]["total_points"], a["after"]["points"], a["reason"], a["user_id"])
+                for a in log] == [(0, MAX, MAX, "Kompensasi promo", adm["X-Test-User"]),
+                                  (MAX, MAX - 100, -100, "Salah input", adm["X-Test-User"])]
+        assert {t["created_by"] async for t in db.loyalty_transactions.find()} == {adm["X-Test-User"]}
+    run(go())
 
 
 # ───────────────────────────── SEC-8 / SEC-9 / SEC-11 ─────────────────────────────
@@ -141,4 +271,16 @@ def test_sec11_session_token_only_in_httponly_cookie(db):
                 assert tok and tok not in r.text and "access_token" not in r.json()
                 assert "httponly" in r.headers["set-cookie"].lower()
                 assert r.json()["customer"]["email"] == "budi@contoh.com"
+    run(go())
+
+
+def test_sec5_member_own_change_is_audited(db):
+    async def go():
+        async with client() as c:
+            reg = await _register(c)
+            mid = reg.json()["customer"]["id"]
+            r = await c.put("/api/loyalty/me", headers=_session(reg), json={"phone": PHONE2, "gender": ""})
+            assert r.status_code == 200 and r.json()["phone"] == "+6281398765432", r.text
+        log = await _audits(db, entity_type="loyalty_customer", action="update")
+        assert [(a["user_id"], a["entity_id"], set(a["after"])) for a in log] == [(f"customer:{mid}", mid, {"phone"})]
     run(go())

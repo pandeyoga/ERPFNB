@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from core.db import get_db
 from core.exceptions import ok_envelope
-from core.security import require_perm
+from core.security import get_user_permissions, require_any_perm, require_perm
 from models.customer import CustomerCreate, CustomerResponse, CustomerUpdate
 from models.loyalty_transaction import LoyaltyTransactionResponse
 from models.reward import (
@@ -18,17 +18,20 @@ from models.reward import (
     RewardUpdate,
 )
 from services.admin_loyalty_service import (
+    MAX_POINTS_PER_ADJUSTMENT,
+    adjust_points,
     get_customer_with_stats,
     get_overview_analytics,
     list_customers,
     set_customer_active,
 )
 from services.customer_service import (
+    EDIT_IDENTITY_PERM,
     create_customer,
     get_customer_by_id,
     update_customer,
 )
-from services.loyalty_service import create_transaction, get_customer_transactions
+from services.loyalty_service import get_customer_transactions
 from services.reward_service import (
     create_reward,
     get_all_rewards_with_stats,
@@ -80,12 +83,8 @@ class CustomerDetailResponse(BaseModel):
 
 
 class AdjustPointsRequest(BaseModel):
-    points: int = Field(..., description="Positive to add, negative to deduct")
-    description: str = Field(..., min_length=3, max_length=255)
-    is_lifetime: bool = Field(
-        default=True,
-        description="If true, update lifetime_points (affects tier)",
-    )
+    points: int = Field(..., description=f"Positif menambah, negatif mengurangi; maksimal {MAX_POINTS_PER_ADJUSTMENT}")
+    description: str = Field(..., max_length=255, description="Alasan penyesuaian (wajib)")
 
 
 class RestockRequest(BaseModel):
@@ -172,12 +171,12 @@ async def list_loyalty_customers(
 )
 async def create_loyalty_customer(
     payload: CustomerCreate,
-    _user: dict = Depends(require_perm("admin.loyalty.manage_customers")),
+    user: dict = Depends(require_perm("admin.loyalty.manage_customers")),
 ):
     """Admin creates a new customer manually."""
     db = get_db()
     try:
-        customer = await create_customer(db, payload)
+        customer = await create_customer(db, payload, actor=user["id"])
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)
@@ -213,11 +212,13 @@ async def get_loyalty_customer(
 async def update_loyalty_customer(
     customer_id: str,
     payload: CustomerUpdate,
-    _user: dict = Depends(require_perm("admin.loyalty.manage_customers")),
+    user: dict = Depends(require_any_perm("admin.loyalty.manage_customers", EDIT_IDENTITY_PERM)),
 ):
-    """Update a customer's profile (full_name, phone, dob, gender)."""
+    """Ubah profil member. Nama & nomor HP (identitas akun) hanya dengan `admin.loyalty.edit_identity` (SEC-5)."""
     db = get_db()
-    updated = await update_customer(db, customer_id, payload)
+    perms = await get_user_permissions(user)
+    updated = await update_customer(db, customer_id, payload, actor=user["id"],
+                                    may_edit_identity="*" in perms or EDIT_IDENTITY_PERM in perms)
     if not updated:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Customer not found"
@@ -228,7 +229,7 @@ async def update_loyalty_customer(
 @router.post("/customers/{customer_id}/disable", response_model=CustomerResponse)
 async def disable_loyalty_customer(
     customer_id: str,
-    _user: dict = Depends(require_perm("admin.loyalty.manage_customers")),
+    user: dict = Depends(require_perm(EDIT_IDENTITY_PERM)),
 ):
     """Disable (soft-delete) a customer."""
     db = get_db()
@@ -237,14 +238,14 @@ async def disable_loyalty_customer(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Customer not found"
         )
-    updated = await set_customer_active(db, customer_id, False)
+    updated = await set_customer_active(db, customer_id, False, actor=user["id"])
     return CustomerResponse(**updated.dict())
 
 
 @router.post("/customers/{customer_id}/enable", response_model=CustomerResponse)
 async def enable_loyalty_customer(
     customer_id: str,
-    _user: dict = Depends(require_perm("admin.loyalty.manage_customers")),
+    user: dict = Depends(require_perm(EDIT_IDENTITY_PERM)),
 ):
     """Re-enable a disabled customer."""
     db = get_db()
@@ -253,7 +254,7 @@ async def enable_loyalty_customer(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Customer not found"
         )
-    updated = await set_customer_active(db, customer_id, True)
+    updated = await set_customer_active(db, customer_id, True, actor=user["id"])
     return CustomerResponse(**updated.dict())
 
 
@@ -263,7 +264,7 @@ async def adjust_customer_points(
     payload: AdjustPointsRequest,
     user: dict = Depends(require_perm("admin.loyalty.adjust_points")),
 ):
-    """Adjust customer points (positive or negative) with audit via transaction."""
+    """Sesuaikan poin member (tambah/kurang) — alasan wajib, dibatasi per transaksi, tercatat (SEC-7)."""
     db = get_db()
     existing = await get_customer_by_id(db, customer_id)
     if not existing:
@@ -271,23 +272,14 @@ async def adjust_customer_points(
             status_code=status.HTTP_404_NOT_FOUND, detail="Customer not found"
         )
 
-    transaction_type = "adjustment"  # CTL-13: admin adjustments never count as lifetime earnings
     try:
-        transaction = await create_transaction(
-            db=db,
-            customer_id=customer_id,
-            transaction_type=transaction_type,
-            points=payload.points,
-            description=payload.description,
-            reference_type="admin_adjustment",
-            created_by=user.get("id"),
-        )
+        transaction, updated = await adjust_points(db, customer_id, payload.points, payload.description,
+                                                   actor=user["id"])
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)
         ) from e
 
-    updated = await get_customer_by_id(db, customer_id)
     return {
         "success": True,
         "transaction": LoyaltyTransactionResponse(**transaction.dict()),

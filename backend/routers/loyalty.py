@@ -27,12 +27,13 @@ from services.customer_service import (
     authenticate_customer,
     change_customer_password,
     get_customer_by_id,
+    member_actor,
     update_customer,
 )
+from services.admin_loyalty_service import adjust_points
 from services.loyalty_service import (
     customer_transaction_docs,
     get_customer_transactions,
-    create_transaction,
 )
 
 router = APIRouter(prefix="/api/loyalty", tags=["loyalty"])
@@ -330,7 +331,7 @@ async def update_customer_profile(
 ):
     """Update customer profile."""
     db = get_db()
-    updated_customer = await update_customer(db, customer.id, update_data)
+    updated_customer = await update_customer(db, customer.id, update_data, actor=member_actor(customer.id))
     
     if not updated_customer:
         raise HTTPException(
@@ -432,8 +433,7 @@ async def adjust_customer_points(
     description: str,
     admin_user: dict = Depends(require_perm("admin.loyalty.manage")),
 ):
-    """Manual points adjustment — admin ERP only (dilindungi RBAC).
-    """
+    """Manual points adjustment — admin ERP only (dilindungi RBAC). Aturan sama dengan route admin (SEC-7)."""
     db = get_db()
     
     customer = await get_customer_by_id(db, customer_id)
@@ -443,21 +443,9 @@ async def adjust_customer_points(
             detail="Customer not found"
         )
     
-    transaction_type = "adjustment"  # POS-22/CTL-13: manual adjustments never count as lifetime earnings (no tier jump)
-    
     try:
-        transaction = await create_transaction(
-            db=db,
-            customer_id=customer_id,
-            transaction_type=transaction_type,
-            points=points,
-            description=description,
-            reference_type="manual",
-        )
-        
-        # Get updated customer
-        updated_customer = await get_customer_by_id(db, customer_id)
-        
+        transaction, updated_customer = await adjust_points(db, customer_id, points, description,
+                                                            actor=admin_user["id"], reference_type="manual")
         return {
             "success": True,
             "transaction": LoyaltyTransactionResponse(**transaction.dict()),
