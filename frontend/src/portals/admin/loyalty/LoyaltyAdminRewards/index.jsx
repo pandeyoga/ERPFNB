@@ -334,7 +334,7 @@ export default function LoyaltyAdminRewards({ embedded = false }) {
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <CompactStatCard label="Total Rewards" value={totalRewards} icon={Gift} color="aurora-2" />
         <CompactStatCard label="Aktif" value={activeCount} icon={Sparkles} color="aurora-4" />
-        <CompactStatCard label="Total Diredeem" value={totalRedeemed.toLocaleString()} icon={BarChart2} color="aurora-3" />
+        <CompactStatCard label="Total Diredeem" value={totalRedeemed.toLocaleString("id-ID")} icon={BarChart2} color="aurora-3" />
         <CompactStatCard label="Stok Rendah" value={lowStockCount} icon={AlertTriangle} color="aurora-5" tone={lowStockCount > 0 ? "warning" : "default"} />
       </div>
 
@@ -693,7 +693,7 @@ function RewardCard({ reward: r, canManage, onEdit, onToggle, onRestock }) {
         <div className="flex items-center gap-4 pt-1 border-t">
           <div>
             <div className="text-[11px] uppercase text-muted-foreground tracking-wider">Poin</div>
-            <div className="font-bold tabular-nums">{r.points_required.toLocaleString()}</div>
+            <div className="font-bold tabular-nums">{r.points_required.toLocaleString("id-ID")}</div>
           </div>
           <div>
             <div className="text-[11px] uppercase text-muted-foreground tracking-wider">Stok</div>
@@ -708,7 +708,7 @@ function RewardCard({ reward: r, canManage, onEdit, onToggle, onRestock }) {
           </div>
           <div className="ml-auto text-right">
             <div className="text-[11px] uppercase text-muted-foreground tracking-wider">Ditukar</div>
-            <div className="font-medium">{(r.redemption_count || 0).toLocaleString()}</div>
+            <div className="font-medium">{(r.redemption_count || 0).toLocaleString("id-ID")}</div>
           </div>
         </div>
 

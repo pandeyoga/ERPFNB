@@ -9,7 +9,7 @@ import uuid
 from pymongo.errors import DuplicateKeyError
 
 from core.exceptions import ConflictError
-from core.money import MoneyError, dual, to_cents
+from core.money import MoneyError, cents_to_float, dual, to_cents
 from services._money.spec import mark
 
 from models.loyalty_transaction import (
@@ -17,6 +17,7 @@ from models.loyalty_transaction import (
     LoyaltyTransactionResponse,
 )
 from services.customer_service import record_purchase, set_purchase_stats, update_customer_points
+from utils.rupiah import rp
 
 log = logging.getLogger("aurora.loyalty")
 
@@ -128,7 +129,8 @@ async def backfill_purchase_stats() -> dict:
         if amount is None:
             unparsed += 1
             continue
-        await db.loyalty_transactions.update_one({"id": t["id"]}, {"$set": dual("amount", amount)})
+        await db.loyalty_transactions.update_one({"id": t["id"]}, {
+            "$set": {**dual("amount", amount), "description": f"Kasir – {rp(cents_to_float(amount))}"}})   # dulu "Rp 10,000,000"
         filled += 1
     done = 0
     for cid in sorted(members):

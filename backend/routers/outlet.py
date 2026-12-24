@@ -446,6 +446,7 @@ async def cashier_add_loyalty_points(
     from services.customer_service import get_customer_by_id
     updated = await get_customer_by_id(db, customer.id)
     new_total = updated.total_points if updated else customer.total_points
+    total_text = f"{new_total:,}".replace(",", ".")
 
     # 4. WhatsApp notification (best-effort)
     try:
@@ -461,7 +462,7 @@ async def cashier_add_loyalty_points(
                     f"Halo! Akun loyalty Anda telah dibuat.\n\n"
                     f"✅ *+{points_awarded} poin* untuk transaksi {rp(amount)}\n"
                     f"{icon} Tier: *{tier.title()}*\n"
-                    f"💰 Total poin: *{new_total:,} poin*\n\n"
+                    f"💰 Total poin: *{total_text} poin*\n\n"
                     f"Poin tersimpan di nomor HP ini. Sebutkan nomor ini ke kasir setiap kali bertransaksi.\n"
                     f"Akun online untuk melihat poin dan menukar reward sendiri akan menyusul."
                 )
@@ -471,7 +472,7 @@ async def cashier_add_loyalty_points(
                     f"Halo {name}! 👋\n\n"
                     f"✅ *+{points_awarded} poin* dari transaksi {rp(amount)}\n"
                     f"{icon} Tier: *{tier.title()}*\n"
-                    f"💰 Total poin: *{new_total:,} poin*"
+                    f"💰 Total poin: *{total_text} poin*"
                 )
             await send_message(to=phone, text=msg)
     except Exception as e:
