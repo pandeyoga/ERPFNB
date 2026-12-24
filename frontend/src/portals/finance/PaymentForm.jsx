@@ -1,6 +1,6 @@
 /** Payment Request create/edit form — Sprint 1 PPh withholding support. */
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { Banknote, Info, Save, Calculator, ChevronDown, ChevronRight } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { Input } from "@/components/ui/input";
@@ -26,6 +26,7 @@ const BACK_PATH = "/finance/ap?tab=payments";
 
 export default function PaymentForm() {
   const navigate = useNavigate();
+  const { search } = useLocation();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [taxConfig, setTaxConfig] = useState(null);
@@ -126,6 +127,19 @@ export default function PaymentForm() {
       }));
     }
   }
+
+  // Dari tombol "Bayar" di AP Aging (?gr=<id> atau ?ap=<id hutang saldo awal>): tagihannya langsung terpilih (M-465).
+  useEffect(() => {
+    if (loading) return;
+    const q = new URLSearchParams(search);
+    const key = q.get("gr") || (q.get("ap") ? `ap:${q.get("ap")}` : "");
+    if (!key) return;
+    const found = unpaidGrs.find(g => candKey(g) === key);
+    if (found?.match_status === "variance") toast.error("Tagihan ini punya selisih harga yang belum disetujui — setujui dulu di penerimaan barang (GR).");
+    else if (found) onGrSelect(key);
+    else toast.error("Tagihan ini tidak bisa dipilih — mungkin sudah lunas. Pilih tagihan lain di daftar.");
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- hanya sekali sesudah data master termuat
+  }, [loading, search]);
 
   async function submit(andSubmit = false) {
     if (!form.description.trim()) { toast.error("Deskripsi wajib diisi"); return; }

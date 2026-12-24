@@ -19,6 +19,9 @@ import api from "@/lib/api";
 import { toast } from "sonner";
 import { formatCurrency } from "@/lib/format";
 import ListToolbar from "@/components/shared/ListToolbar";
+import useOutletScope from "@/hooks/useOutletScope";
+import { AcquisitionFields, AssetStoreField, acquisitionPayload, storeToPayload, useAcquisitionAccounts } from "./assetFormFields";
+import { errMsg } from "./cashBankShared";
 
 /** Status aset — label & warna dari kamus global StatusPill. */
 const ASSET_STATUSES = ["active", "fully_depreciated", "disposed", "revalued"];
@@ -26,8 +29,9 @@ const ASSET_STATUSES = ["active", "fully_depreciated", "disposed", "revalued"];
 const EMPTY_FORM = {
   name: "", category: "MACH", purchase_date: "", purchase_cost: "",
   salvage_value: 0, useful_life_years: 5, dep_method: "straight_line",
-  location: "", invoice_no: "", notes: "",
+  location: "", invoice_no: "", notes: "", store: "",
 };
+const EMPTY_ACQUISITION = { method: "", account: "" };
 
 export default function FixedAssetList() {
   const navigate = useNavigate();
@@ -40,7 +44,12 @@ export default function FixedAssetList() {
   // Add form dialog
   const [addOpen, setAddOpen] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
+  const [acquisition, setAcquisition] = useState(EMPTY_ACQUISITION);
   const [submitting, setSubmitting] = useState(false);
+  const { data: accounts, failed: accountsFailed } = useAcquisitionAccounts(addOpen);
+  const { allOutlets, outletId: contextStore } = useOutletScope("", { form: true });
+  const storeName = (id) => (id ? allOutlets.find((o) => o.id === id)?.name || "Toko tidak dikenal" : "Pusat");
+  const store = form.store || contextStore; // konteks satu toko di TopNav → langsung terisi
 
   async function loadCategories() {
     try {
@@ -75,21 +84,30 @@ export default function FixedAssetList() {
       toast.error("Nama, tanggal perolehan, dan harga wajib diisi");
       return;
     }
+    if (!store) { toast.error("Pilih toko pemilik aset ini"); return; }
+    const acq = acquisitionPayload(acquisition, accounts);
+    if (acq.error) { toast.error(acq.error); return; }
     setSubmitting(true);
     try {
-      await api.post("/assets", {
-        ...form,
+      const { store: _store, ...fields } = form;
+      const res = await api.post("/assets", {
+        ...fields,
+        ...acq.payload,
+        outlet_id: storeToPayload(store),
         purchase_cost: parseFloat(form.purchase_cost),
         salvage_value: parseFloat(form.salvage_value || 0),
         useful_life_years: parseInt(form.useful_life_years || 5),
       });
-      toast.success("Aset berhasil ditambahkan");
+      toast.success(res.data?.data?.acquisition_je_id
+        ? "Aset ditambahkan dan jurnal perolehannya sudah dibuat"
+        : "Aset ditambahkan tanpa jurnal baru, karena perolehannya sudah dicatat di jurnal lain");
       setAddOpen(false);
       setForm(EMPTY_FORM);
+      setAcquisition(EMPTY_ACQUISITION);
       loadAssets();
       loadSummary();
     } catch (e) {
-      toast.error(e.response?.data?.errors?.[0]?.message || "Gagal menambah aset");
+      toast.error(errMsg(e, "Gagal menambah aset"));
     } finally { setSubmitting(false); }
   }
 
@@ -161,6 +179,8 @@ export default function FixedAssetList() {
               { key: "name", label: "Nama", sortable: true,
                 render: (a) => <span className="font-medium" data-testid={`asset-name-${a.asset_code}`}>{a.name}</span> },
               { key: "category", label: "Kategori", render: (a) => <Badge variant="outline">{a.category}</Badge> },
+              { key: "outlet_id", label: "Toko",
+                render: (a) => <span data-testid={`asset-store-${a.asset_code}`}>{storeName(a.outlet_id)}</span> },
               { key: "purchase_cost", label: "Harga Perolehan", numeric: true, sortable: true,
                 render: (a) => <span data-testid={`asset-cost-${a.asset_code}`}>{formatCurrency(a.purchase_cost)}</span> },
               { key: "book_value", label: "Nilai Buku", numeric: true, sortable: true,
@@ -248,6 +268,8 @@ export default function FixedAssetList() {
               <Input type="number" value={form.salvage_value} onChange={e => setForm(f => ({ ...f, salvage_value: e.target.value }))}
                 placeholder="0" id="asset-salvage-input" data-testid="asset-salvage-input" />
             </div>
+            <AcquisitionFields value={acquisition} onChange={setAcquisition} accounts={accounts} failed={accountsFailed} />
+            <AssetStoreField value={store} onChange={v => setForm(f => ({ ...f, store: v }))} />
             <div className="space-y-1.5">
               <Label htmlFor="asset-location-input">Lokasi</Label>
               <Input value={form.location} onChange={e => setForm(f => ({ ...f, location: e.target.value }))}

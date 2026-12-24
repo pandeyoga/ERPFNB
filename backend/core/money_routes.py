@@ -128,6 +128,7 @@ MONEY_ROUTES: tuple[tuple[str, str, str], ...] = (
     ("POST", "/api/assets", "fixed_asset"),
     ("POST", "/api/assets/depreciation/post", "fixed_asset"),
     ("POST", "/api/assets/{asset_id}/depreciation/post", "fixed_asset"),
+    ("POST", "/api/assets/{asset_id}/acquisition", "fixed_asset"),
     ("POST", "/api/assets/{asset_id}/dispose", "fixed_asset"),
     ("POST", "/api/assets/{asset_id}/revalue", "fixed_asset"),
     # ── persetujuan satu klik (menyetujui pembayaran/voucher/dll.) ──

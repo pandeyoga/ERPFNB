@@ -131,6 +131,16 @@ BODY_HINTS: dict[str, str] = {
     "POST /api/finance/cash-bank/transfers/{tid}/approve": '{"note": "<opsional>"}',
     "POST /api/finance/cash-bank/transfers/{tid}/reject": '{"reason": "<wajib>"}',
     "POST /api/finance/cash-bank/transfers/{tid}/void": '{"reason": "<wajib>"} — yang sudah terposting dibalik dengan jurnal pembalik',
+    # ---- Aset tetap ----
+    "POST /api/assets": (
+        '{"name": "", "category": "MACH", "purchase_date": "YYYY-MM-DD", "purchase_cost": 0, "useful_life_years": 5,'
+        ' "salvage_value": 0, "outlet_id": "<id toko; kosong = Pusat>", "acquisition_method": "paid|payable|opening|recorded",'
+        ' "acquisition_credit_id": "<akun lawan>", "location": "", "invoice_no": "", "notes": ""} — tanyakan toko dan cara'
+        ' perolehan ke pengguna; akun lawan dari GET /api/assets/acquisition-accounts. "recorded" atau tanpa cara'
+        ' perolehan = TIDAK ada jurnal yang dibuat (katakan ke pengguna).'),
+    "POST /api/assets/{asset_id}/acquisition": (
+        '{"acquisition_method": "paid|payable|opening|recorded", "acquisition_credit_id": "<akun lawan, kosong bila recorded>",'
+        ' "entry_date": "YYYY-MM-DD (opsional)"} — untuk aset yang tersimpan tanpa jurnal perolehan.'),
     "PUT /api/finance/gl-mapping": (
         '{"mapping": {"<kunci mis. cash_on_hand / output_vat>": "<coa_id akun postable>"}} — lihat GET /api/finance/gl-mapping'
         ' untuk daftar kunci & jenis akun yang diterima'),

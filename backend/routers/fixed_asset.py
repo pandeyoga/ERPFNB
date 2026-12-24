@@ -1,6 +1,7 @@
 """Fixed Asset router — Sprint B (fixed router ordering, added per-asset depreciation).
 
 Endpoints:
+  GET    /api/assets/acquisition-accounts — pilihan akun lawan jurnal perolehan
   GET    /api/assets/categories          — list asset categories
   GET    /api/assets/register            — asset register report
   POST   /api/assets/depreciation/post   — post depreciation for ALL assets
@@ -11,6 +12,7 @@ Endpoints:
   DELETE /api/assets/{asset_id}          — soft delete
   GET    /api/assets/{asset_id}/schedule — depreciation schedule
   POST   /api/assets/{asset_id}/depreciation/post — post dep for single asset
+  POST   /api/assets/{asset_id}/acquisition — catat perolehan (jurnal) untuk aset yang tersimpan tanpa jurnal
   POST   /api/assets/{asset_id}/dispose  — dispose asset
   POST   /api/assets/{asset_id}/revalue  — revalue asset
 
@@ -22,10 +24,11 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Query
 
 from core.exceptions import ok_envelope, AuroraException
-from core.security import current_user, enforce_outlet_scope, load_scoped, require_perm, resolve_outlet_filter
+from core.security import (current_user, enforce_outlet_scope, load_scoped, require_any_perm, require_perm,
+                           resolve_outlet_filter, scoped_outlet_ids)
 from services import fixed_asset_service
 from models.fixed_asset import ASSET_CATEGORIES, DEP_METHODS
-from models.money_in import (AssetCreateIn, AssetDisposeIn, AssetRevalueIn, AssetUpdateIn,  # G9: body bermodel
+from models.money_in import (AssetAcquisitionIn, AssetCreateIn, AssetDisposeIn, AssetRevalueIn, AssetUpdateIn,  # G9: body bermodel
                              DepreciationPostIn)
 
 router = APIRouter(prefix="/api/assets", tags=["fixed_assets"])
@@ -40,6 +43,12 @@ async def get_asset_categories(user: dict = Depends(current_user)):
         "categories": ASSET_CATEGORIES,
         "dep_methods": DEP_METHODS,
     })
+
+
+@router.get("/acquisition-accounts")
+async def get_acquisition_accounts(user: dict = Depends(require_any_perm("finance.asset.create", "finance.asset.dispose"))):
+    """Pilihan akun lawan jurnal perolehan per cara perolehan (rekening kas/bank, hutang, modal/saldo awal)."""
+    return ok_envelope(await fixed_asset_service.acquisition_accounts(outlet_ids=scoped_outlet_ids(user)))
 
 
 @router.get("/register")
@@ -126,12 +135,24 @@ async def update_asset(
     """Update asset metadata (name, location, outlet, notes)."""
     await _asset_in_scope(asset_id, user)
     payload = body.to_payload()
-    if payload.get("outlet_id"):
+    if "outlet_id" in payload:                          # "" = pindah ke Pusat (hanya pengguna tingkat Group)
+        payload["outlet_id"] = payload["outlet_id"] or None
         enforce_outlet_scope(user, payload["outlet_id"])
     asset = await fixed_asset_service.update_asset(asset_id, payload, user_id=user["id"])
     if not asset:
         raise AuroraException('Asset not found', code='ASSET_NOT_FOUND', field='asset_id')
     return ok_envelope(asset)
+
+
+@router.post("/{asset_id}/acquisition")
+async def record_asset_acquisition(
+    asset_id: str,
+    body: AssetAcquisitionIn,
+    user: dict = Depends(require_perm("finance.asset.create")),
+):
+    """Catat jurnal perolehan aset yang tersimpan tanpa jurnal, atau tandai sudah dicatat di dokumen lain."""
+    await _asset_in_scope(asset_id, user)
+    return ok_envelope(await fixed_asset_service.record_acquisition(asset_id, body.to_payload(), user_id=user["id"]))
 
 
 @router.delete("/{asset_id}")

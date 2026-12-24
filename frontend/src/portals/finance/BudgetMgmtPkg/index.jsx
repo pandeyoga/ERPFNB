@@ -1,6 +1,6 @@
 /** BudgetManagement/index.jsx — budget management orchestrator. */
 /** Budget Management — Sprint B + Sprint G (Excel import) */
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { logger } from "@/lib/logger";
 import {
   Target, Plus, Edit2, Trash2, Loader2, X, Search, ChevronRight, Upload, Send,
@@ -19,7 +19,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import api from "@/lib/api";
 import { toast } from "sonner";
 import { formatCurrency } from "@/lib/format";
-import { EMPTY_FORM, CATEGORIES, APPROVAL_STATUSES } from "./constants";
+import useOutletScope from "@/hooks/useOutletScope";
+import { EMPTY_FORM, CATEGORIES, APPROVAL_STATUSES, isBudgetable, lineCategory, budgetTotals } from "./constants";
 import StatusPill, { statusLabel } from "@/components/shared/StatusPill";
 import BudgetImportDialog from "./BudgetImportDialog";
 import { confirmDialog } from "@/components/shared/confirmDialog";
@@ -32,7 +33,7 @@ export default function BudgetManagement({ embedded = false }) {
   const [filterApprovalStatus, setFilterApprovalStatus] = useState("all");
   const [filterYear, setFilterYear] = useState("");
 
-  const [outlets, setOutlets] = useState([]);
+  const { scopedOutlets: outlets } = useOutletScope("", { form: true }); // toko Master Data dalam akses (M-475)
   const [brands, setBrands] = useState([]);
 
   const [formOpen, setFormOpen] = useState(false);
@@ -43,23 +44,13 @@ export default function BudgetManagement({ embedded = false }) {
 
   // COA search for line items
   const [coaSearch, setCoaSearch] = useState("");
-  const [coaResults, setCoaResults] = useState([]);
+  const [coaResults, setCoaResults] = useState(null); // null = belum mencari
+  const coaQuery = useRef("");
 
-  // Load outlets and brands
   useEffect(() => {
-    async function loadMasterData() {
-      try {
-        const [outletRes, brandRes] = await Promise.all([
-          api.get("/public/outlets"),
-          api.get("/master/brands").catch(() => ({ data: { data: [] } }))
-        ]);
-        if (outletRes.data) setOutlets(outletRes.data.data || []);
-        if (brandRes.data) setBrands(brandRes.data.data || []);
-      } catch (err) {
-        logger.error("Failed to load budget master data", { error: err.message });
-      }
-    }
-    loadMasterData();
+    api.get("/master/brands")
+      .then((r) => setBrands(r.data?.data || []))
+      .catch((err) => logger.error("Failed to load budget master data", { error: err.message }));
   }, []);
 
   const load = useCallback(async () => {
@@ -78,12 +69,15 @@ export default function BudgetManagement({ embedded = false }) {
 
   useEffect(() => { load(); }, [load]);
 
-  async function searchCOA(q) {
-    if (!q || q.length < 2) { setCoaResults([]); return; }
+  async function searchCOA(text) {
+    const q = text.trim();
+    coaQuery.current = q;
+    if (q.length < 2) { setCoaResults(null); return; }
     try {
-      const res = await api.get("/master/chart-of-accounts", { params: { q, limit: 10 } });
-      setCoaResults(res.data?.data?.items || []);
-    } catch {}
+      const res = await api.get("/master/chart-of-accounts", { params: { q, active: true, per_page: 100 } });
+      if (coaQuery.current !== q) return; // jawaban ketikan sebelumnya
+      setCoaResults((res.data?.data || []).filter(isBudgetable).slice(0, 20));
+    } catch { if (coaQuery.current === q) { setCoaResults(null); toast.error("Gagal mencari akun COA — coba lagi"); } }
   }
 
   function addLine(coa) {
@@ -97,12 +91,13 @@ export default function BudgetManagement({ embedded = false }) {
         coa_id: coa.id,
         coa_code: coa.code,
         coa_name: coa.name,
-        category: "OPEX",
+        category: lineCategory(coa),
         amount: 0,
       }],
     }));
     setCoaSearch("");
-    setCoaResults([]);
+    coaQuery.current = "";
+    setCoaResults(null);
   }
 
   function removeLine(idx) {
@@ -136,6 +131,8 @@ export default function BudgetManagement({ embedded = false }) {
 
   async function handleSubmit() {
     if (!form.period) { toast.error("Periode wajib diisi"); return; }
+    if (form.scope === "outlet" && !form.outlet_id) { toast.error("Pilih toko untuk budget ini"); return; }
+    if (form.scope === "brand" && !form.brand_id) { toast.error("Pilih brand untuk budget ini"); return; }
     if (form.lines.length === 0) { toast.error("Minimal 1 baris budget"); return; }
     setSubmitting(true);
     try {
@@ -173,7 +170,7 @@ export default function BudgetManagement({ embedded = false }) {
     }
   }
 
-  const totalBudgeted = (b) => (b.lines || []).reduce((s, l) => s + parseFloat(l.amount || 0), 0);
+  const formTotals = budgetTotals(form.lines);
 
   const pageActions = (
     <>
@@ -292,9 +289,12 @@ export default function BudgetManagement({ embedded = false }) {
               { key: "line_count", label: "Jumlah Baris",
                 sortAccessor: (b) => (b.lines || []).length,
                 render: (b) => `${(b.lines || []).length} baris` },
-              { key: "total", label: "Total Budget", numeric: true, sortable: true,
-                sortAccessor: (b) => totalBudgeted(b),
-                render: (b) => formatCurrency(totalBudgeted(b)) },
+              { key: "revenue", label: "Pendapatan", numeric: true, sortable: true,
+                sortAccessor: (b) => budgetTotals(b.lines).revenue,
+                render: (b) => formatCurrency(budgetTotals(b.lines).revenue) },
+              { key: "expense", label: "Biaya", numeric: true, sortable: true,
+                sortAccessor: (b) => budgetTotals(b.lines).expense,
+                render: (b) => formatCurrency(budgetTotals(b.lines).expense) },
             ]}
             rowAction={(b) => {
               const canEdit = b.approval_status === "draft" || b.approval_status === "rejected";
@@ -366,10 +366,10 @@ export default function BudgetManagement({ embedded = false }) {
               
               {form.scope === "outlet" && (
                 <div className="space-y-1.5">
-                  <Label htmlFor="budget-outlet-select">Outlet <span className="text-destructive">*</span></Label>
+                  <Label htmlFor="budget-outlet-select">Toko <span className="text-destructive">*</span></Label>
                   <Select value={form.outlet_id} onValueChange={v => setForm(f => ({ ...f, outlet_id: v }))}>
                     <SelectTrigger id="budget-outlet-select" data-testid="budget-outlet-select">
-                      <SelectValue placeholder="Pilih Outlet" />
+                      <SelectValue placeholder="Pilih toko" />
                     </SelectTrigger>
                     <SelectContent>
                       {outlets.map(o => (
@@ -419,7 +419,12 @@ export default function BudgetManagement({ embedded = false }) {
                   />
                 </div>
               </div>
-              {coaResults.length > 0 && (
+              {coaResults?.length === 0 && (
+                <p className="text-sm text-muted-foreground" data-testid="coa-search-empty">
+                  Tidak ada akun pendapatan atau biaya yang cocok dengan &quot;{coaSearch.trim()}&quot;. Coba kata lain atau kode akunnya.
+                </p>
+              )}
+              {coaResults?.length > 0 && (
                 <div className="border rounded-md divide-y max-h-40 overflow-y-auto shadow-sm">
                   {coaResults.map(c => (
                     <button key={c.id} type="button" onClick={() => addLine(c)}
@@ -452,7 +457,7 @@ export default function BudgetManagement({ embedded = false }) {
                       render: (line) => (
                         <Select value={line.category} onValueChange={v => updateLine(line._idx, "category", v)}>
                           <SelectTrigger className="h-8 text-xs" aria-label={`Kategori ${line.coa_code}`}>
-                            <SelectValue />
+                            <SelectValue placeholder="Otomatis" />
                           </SelectTrigger>
                           <SelectContent>
                             {CATEGORIES.map(c => (
@@ -474,13 +479,15 @@ export default function BudgetManagement({ embedded = false }) {
                     </Button>
                   )}
                   footer={
-                    <tr className="font-semibold">
-                      <td colSpan={2} className="px-4 py-2.5">TOTAL</td>
-                      <td className="px-4 py-2.5 text-right tabular-nums">
-                        {formatCurrency(form.lines.reduce((s, l) => s + parseFloat(l.amount || 0), 0))}
-                      </td>
-                      <td />
-                    </tr>
+                    <>
+                      {[["Pendapatan", formTotals.revenue], ["Biaya", formTotals.expense], ["Laba", formTotals.net]].map(([label, v]) => (
+                        <tr key={label} className="font-semibold">
+                          <td colSpan={2} className="px-4 py-1.5">{label}</td>
+                          <td className="px-4 py-1.5 text-right tabular-nums">{formatCurrency(v)}</td>
+                          <td />
+                        </tr>
+                      ))}
+                    </>
                   }
                 />
               )}

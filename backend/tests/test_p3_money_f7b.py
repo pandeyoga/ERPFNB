@@ -237,7 +237,11 @@ async def _readers(db, ctx) -> dict:
     out["anom_ap"] = await detectors.detect_ap_cash_spike(period=period)
     out["auditor"] = await auditor.run(days=60, user_id=A["id"])
     out["anomaly_events"] = await db.anomaly_events.find({}, {"_id": 0}).sort([("type", 1), ("title", 1)]).to_list(500)
-    out["close"] = await close.checklist(period, USER)
+    kartu = await close.checklist(period, USER)
+    # M-044 menambah cek lain ke daftar yang sama; sidik angka hanya untuk cek yang sudah ada sebelumnya + fluktuasi
+    lama = ("daily_sales", "grni", "ap_due", "bank_recon", "petty_cash", "urgent", "payroll", "depreciation",
+            "data_invariants")
+    out["close"] = {"checklist": [i for i in kartu["checklist"] if i["key"] in lama], "fluktuasi": kartu["fluktuasi"]}
     out["accrual"] = await close.accrual_proposals(period, USER)
     out["rec_vendor"] = await reconcile.vendor_statement(USER, vendor_id="v-1", closing_balance=150_000.0, rows=[
         {"tanggal": _d(5), "no_dokumen": "INV-7B-1", "nominal": 999_999.99},

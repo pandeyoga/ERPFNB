@@ -7,7 +7,8 @@
  *
  * This hub consolidates them into a single continuous workflow with vertical
  * phases. Users see the complete picture and can navigate forward/backward
- * without losing context.
+ * without losing context. Kesiapan tiap bulan dihitung sistem (kartu Kesiapan & Closing Wizard, satu daftar cek);
+ * fase di sini hanya navigasi — tidak ada "Tandai Selesai" manual (M-044).
  *
  * Phases:
  *   1. Periods         — review open/closed periods + reopen if needed
@@ -22,12 +23,11 @@ import { useState, useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   Calendar, AlertTriangle, ClipboardCheck, Lock,
-  ChevronRight, ChevronDown, ArrowRight, ArrowLeft, CircleDot, Circle, CheckCircle2,
+  ChevronRight, ChevronDown, ArrowRight, ArrowLeft, CircleDot, Circle,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import PeriodList from "./PeriodList";
 import AnomalyFeed from "./AnomalyFeed";
 import { InlineHelp } from "@/components/shared/InlineHelp";
@@ -58,7 +58,7 @@ const PHASES = [
   {
     id: "wizard",
     name: "Closing Wizard",
-    desc: "Rekonsiliasi bank, depresiasi, accrual, adjustment, hingga penguncian periode",
+    desc: "Cek penjualan, rekonsiliasi bank, payroll, penyusutan, lalu tutup atau kunci periode",
     icon: ClipboardCheck,
     accent: "from-emerald-500/20 to-emerald-500/5",
     helpId: "finance-period-closing-je",
@@ -100,7 +100,7 @@ function LockedPhasePlaceholder({ goTo }) {
       <EmptyState
         icon={Lock}
         title="Period Lock & Audit Trail"
-        description="Setelah Closing Wizard selesai, periode akan terkunci otomatis. Status kunci & waktu penguncian terlihat di Fase 1."
+        description="Periode dikunci lewat tombol Kunci di Closing Wizard atau Fase 1. Status kunci & waktu penguncian terlihat di Fase 1."
         action={(
           <Button variant="outline" size="sm" onClick={() => goTo(0)} data-testid="pc-goto-periods-from-lock">
             Ke Fase 1: Review Periods <ArrowRight />
@@ -115,12 +115,6 @@ export default function PeriodClosingHub() {
   const [searchParams, setSearchParams] = useSearchParams();
   const initialPhase = Math.max(0, Math.min(PHASES.length - 1, Number(searchParams.get("phase") || 0)));
   const [activeIdx, setActiveIdx] = useState(initialPhase);
-  const [completed, setCompleted] = useState(() => {
-    try {
-      const raw = localStorage.getItem("aurora_period_closing_progress");
-      return raw ? JSON.parse(raw) : {};
-    } catch { return {}; }
-  });
 
   // Pertahankan param lain (mis. ?id= dari Anomaly Feed di Fase 2) saat menyimpan fase aktif.
   useEffect(() => {
@@ -131,15 +125,8 @@ export default function PeriodClosingHub() {
     }, { replace: true });
   }, [activeIdx, setSearchParams]);
 
-  useEffect(() => {
-    try { localStorage.setItem("aurora_period_closing_progress", JSON.stringify(completed)); } catch { /* storage diblokir */ }
-  }, [completed]);
-
-  const markComplete = (idx) => setCompleted(c => ({ ...c, [PHASES[idx].id]: true }));
-  const goNext = () => { markComplete(activeIdx); if (activeIdx < PHASES.length - 1) setActiveIdx(activeIdx + 1); };
+  const goNext = () => { if (activeIdx < PHASES.length - 1) setActiveIdx(activeIdx + 1); };
   const goPrev = () => { if (activeIdx > 0) setActiveIdx(activeIdx - 1); };
-  const allDone = PHASES.every(p => completed[p.id]);
-  const doneCount = Object.keys(completed).filter(k => completed[k]).length;
 
   return (
     <div data-testid="period-closing-hub">
@@ -150,34 +137,16 @@ export default function PeriodClosingHub() {
         actions={(
           <>
             <GroupLevelBadge />
-            {allDone && (
-              <Badge variant="secondary" className="gap-1.5 text-emerald-800 dark:text-emerald-300 bg-emerald-500/15 border-emerald-500/30">
-                <CheckCircle2 className="h-3.5 w-3.5" /> Period closing selesai
-              </Badge>
-            )}
             <InlineHelp id="period-status" placement="bottom-end" />
           </>
         )}
-      >
-        <div className="flex items-center gap-3 max-w-xl" data-testid="pc-progress">
-          <div className="h-1.5 flex-1 rounded-full bg-foreground/10 overflow-hidden" role="progressbar"
-            aria-valuemin={0} aria-valuemax={PHASES.length} aria-valuenow={doneCount} aria-label="Progres period closing">
-            <motion.div className="h-full grad-aurora" initial={false}
-              animate={{ width: `${(doneCount / PHASES.length) * 100}%` }}
-              transition={{ duration: 0.4, ease: "easeOut" }} />
-          </div>
-          <span className="text-xs tabular-nums text-muted-foreground whitespace-nowrap">
-            {doneCount} / {PHASES.length} fase selesai
-          </span>
-        </div>
-      </PageHeader>
+      />
 
       <div className="space-y-3">
         <CloseAssistantCard />
         {PHASES.map((phase, idx) => {
           const Icon = phase.icon;
           const isActive = idx === activeIdx;
-          const isDone = !!completed[phase.id];
           return (
             <div key={phase.id}
               className={cn("glass-card overflow-hidden transition-all", isActive && "ring-2 ring-foreground/20")}
@@ -192,11 +161,7 @@ export default function PeriodClosingHub() {
                   data-testid={`pc-phase-toggle-${phase.id}`}
                 />
                 <div className="shrink-0 relative z-10 pointer-events-none">
-                  {isDone ? (
-                    <div className="h-9 w-9 rounded-full bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center">
-                      <CheckCircle2 className="h-5 w-5 text-emerald-700 dark:text-emerald-400" />
-                    </div>
-                  ) : isActive ? (
+                  {isActive ? (
                     <div className={cn("h-9 w-9 rounded-full flex items-center justify-center bg-gradient-to-br border border-border/40", phase.accent)}>
                       <CircleDot className="h-5 w-5" />
                     </div>
@@ -207,10 +172,7 @@ export default function PeriodClosingHub() {
                   )}
                 </div>
                 <div className="flex-1 min-w-0 relative z-10 pointer-events-none">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Fase {idx + 1}</span>
-                    {isDone && <Badge variant="secondary" className="h-5 text-xs px-1.5 bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border-emerald-500/30">Selesai</Badge>}
-                  </div>
+                  <span className="block text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Fase {idx + 1}</span>
                   <div className="flex items-center gap-2 mt-0.5">
                     <Icon className="h-4 w-4 text-muted-foreground" />
                     <h3 className="font-semibold text-sm md:text-base">{phase.name}</h3>
@@ -233,19 +195,11 @@ export default function PeriodClosingHub() {
                       <div className="flex items-center justify-between gap-3 pt-3 border-t border-border/30">
                         <Button variant="ghost" onClick={goPrev} disabled={activeIdx === 0}
                           data-testid={`pc-prev-${phase.id}`}><ArrowLeft /> Sebelumnya</Button>
-                        <div className="flex items-center gap-2">
-                          {!isDone && (
-                            <Button variant="outline" onClick={() => markComplete(idx)}
-                              data-testid={`pc-mark-done-${phase.id}`}>
-                              <CheckCircle2 /> Tandai Selesai
-                            </Button>
-                          )}
-                          {idx < PHASES.length - 1 && (
-                            <Button onClick={goNext} data-testid={`pc-next-${phase.id}`}>
-                              Lanjut <ArrowRight />
-                            </Button>
-                          )}
-                        </div>
+                        {idx < PHASES.length - 1 && (
+                          <Button onClick={goNext} data-testid={`pc-next-${phase.id}`}>
+                            Lanjut <ArrowRight />
+                          </Button>
+                        )}
                       </div>
                     </div>
                   </motion.div>

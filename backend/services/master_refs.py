@@ -100,6 +100,15 @@ async def require_ref(coll: str, ref_id: Optional[str], *, field: str, postable:
     return (await require_refs(coll, [ref_id], field=field, postable=postable))[ref_id]
 
 
+async def known_id(coll: str, ref_id: Optional[str]) -> Optional[str]:
+    """`ref_id` bila masternya ada (belum dihapus; nonaktif boleh), selain itu None. Untuk data LAMA yang rujukannya
+    rusak: jurnal bertoko tak dikenal hilang dari laporan per toko (M-475)."""
+    if ref_id in (None, ""):
+        return None
+    d = await get_db()[coll].find_one({"id": ref_id, "deleted_at": None}, {"_id": 1})
+    return ref_id if d else None
+
+
 async def check_master_refs(coll: str, payload: dict, before: Optional[dict] = None) -> dict:
     """Validasi rujukan pada tulis Master Data (field yang berubah saja) + klasifikasi COA. Mengembalikan payload."""
     if coll == "chart_of_accounts":

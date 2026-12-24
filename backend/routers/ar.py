@@ -17,6 +17,7 @@ Endpoints:
   POST   /api/ar/invoices/{invoice_id}/remind   — send reminder (MOCK for Sprint 2)
   
   # Receipts
+  GET    /api/ar/receipt-accounts               — rekening yang bisa menerima pembayaran
   POST   /api/ar/invoices/{invoice_id}/receipt  — record receipt (payment)
   
   # Reports
@@ -34,6 +35,7 @@ from core import idempotency
 from core.exceptions import ok_envelope, AuroraException
 from core.security import current_user, group_scope_dep, require_perm
 from services import _ar as ar_service
+from services._ar.receipt import default_receipt_account, receipt_accounts
 from models.ar import AR_CHANNELS
 from models.money_in import (ArCustomerCreateIn, ArCustomerUpdateIn, ArInvoiceCreateIn, ArInvoiceUpdateIn,  # P1-10/P3 G9
                              ArReceiptIn, ArReminderIn, ArWriteOffIn)
@@ -237,6 +239,12 @@ async def send_reminder(
     return ok_envelope(result)
 
 
+@router.get("/receipt-accounts")
+async def list_receipt_accounts(user: dict = Depends(require_perm("finance.ar.receive"))):
+    """Rekening kas/bank/e-wallet yang bisa dipilih sebagai penerima pembayaran AR (tanpa saldo)."""
+    return ok_envelope(await receipt_accounts())
+
+
 @router.post("/invoices/{invoice_id}/receipt")
 async def record_receipt(
     invoice_id: str,
@@ -249,7 +257,7 @@ async def record_receipt(
     Payload:
       receipt_date, amount, payment_method | payment_method_id (master), reference, bank_account_id, notes
       Akun debit per metode bayar (`resolve_receipt_target`): tunai → Kas, QRIS/kartu/e-wallet → Piutang kartu,
-      transfer → rekening bank; `other` tanpa rekening/akun → 409 PAYMENT_METHOD_UNMAPPED.
+      transfer → rekening bank (lebih dari satu rekening → `bank_account_id` wajib, M-474); `other` tanpa rekening/akun → 409 PAYMENT_METHOD_UNMAPPED.
       (+ opsional `idempotency_key`/`client_request_id`, atau header `Idempotency-Key`: POST ulang = receipt sama)
     """
     invoice = await ar_service.get_invoice(invoice_id)
@@ -264,7 +272,8 @@ async def record_receipt(
         payment_method=payload.get("payment_method", "bank_transfer"),
         payment_method_id=payload.get("payment_method_id"),
         reference=payload.get("reference"),
-        bank_account_id=payload.get("bank_account_id"),
+        bank_account_id=await default_receipt_account(payload.get("payment_method"), payload.get("payment_method_id"),
+                                                      payload.get("bank_account_id")),
         notes=payload.get("notes"),
         user_id=user["id"],
         idempotency_key=idempotency.key_from(payload, request),

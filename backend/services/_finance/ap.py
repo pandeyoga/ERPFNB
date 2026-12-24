@@ -83,6 +83,7 @@ async def ap_aging(*, as_of: Optional[str] = None, outlet_ids: Optional[list[str
 
         item_entry = {
             "ap_id": ap.get("id"),
+            "gr_id": ap.get("gr_id"),   # M-465: tombol Bayar di layar memilih GR ini (kosong = hutang saldo awal)
             "invoice_no": ap.get("invoice_no"),
             "invoice_date": ap.get("invoice_date"),
             "due_date": due_date_str,

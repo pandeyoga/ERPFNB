@@ -1,7 +1,7 @@
 /** Budget vs Actual — v0.3.5 Enhanced (Multi-scope) */
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { Target, TrendingUp, TrendingDown, Settings2, RefreshCw, BarChart3 } from "lucide-react";
+import { Target, TrendingUp, TrendingDown, Settings2, RefreshCw, Scale } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -53,8 +53,8 @@ export default function BudgetVsActual({ embedded = false, onSwitchTab }) {
 
   const getVarianceColor = (pct, category) => {
     if (pct === null || pct === undefined) return "text-muted-foreground";
-    // For revenue, negative variance is bad (under-budget)
-    if (category === "REV") return pct < -5 ? "text-red-700 dark:text-red-400" : pct > 5 ? "text-green-700 dark:text-green-400" : "text-muted-foreground";
+    // Pendapatan & laba: di bawah budget = buruk
+    if (["REV", "GROSS", "EBITDA", "NET"].includes(category)) return pct < -5 ? "text-red-700 dark:text-red-400" : pct > 5 ? "text-green-700 dark:text-green-400" : "text-muted-foreground";
     // For expenses, positive variance is bad (over-budget)
     return pct > 10 ? "text-red-700 dark:text-red-400" : pct < -10 ? "text-green-700 dark:text-green-400" : "text-muted-foreground";
   };
@@ -149,14 +149,9 @@ export default function BudgetVsActual({ embedded = false, onSwitchTab }) {
         <>
           {/* Ringkasan halaman: satu strip KPI di atas, tanpa judul (§10.2). */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3" data-testid="bva-totals">
-            <CompactStatCard label="Total budget" value={formatCurrency(data.total_budget)} icon={Target} color="aurora-1" testId="bva-total-budget" />
-            <CompactStatCard label="Total actual" value={formatCurrency(data.total_actual)} icon={BarChart3} color="aurora-3" testId="bva-total-actual" />
-            <CompactStatCard label="Variance"
-              value={`${data.total_variance > 0 ? "+" : ""}${formatCurrency(data.total_variance)}`}
-              icon={data.total_variance > 0 ? TrendingUp : TrendingDown}
-              tone={data.total_variance > 0 ? "danger" : "success"}
-              color={data.total_variance > 0 ? "aurora-6" : "aurora-4"}
-              testId="bva-total-variance" />
+            {SUMMARY_CARDS.map(({ key, label, icon, color }) => (
+              <SummaryCard key={key} label={label} icon={icon} color={color} s={data.summary[key]} testId={`bva-total-${key}`} />
+            ))}
           </div>
 
           {/* Ringkasan per kategori + P&L = satu tabel (data sejenis yang dibandingkan), bukan 8 kartu KPI
@@ -244,6 +239,24 @@ export default function BudgetVsActual({ embedded = false, onSwitchTab }) {
 }
 
 
+// Pendapatan, biaya, dan laba tampil terpisah: menjumlahkannya jadi satu tidak punya arti (M-024).
+const SUMMARY_CARDS = [
+  { key: "revenue", label: "Pendapatan", icon: TrendingUp, color: "aurora-4" },
+  { key: "expense", label: "Biaya", icon: TrendingDown, color: "aurora-6" },
+  { key: "net", label: "Laba bersih", icon: Scale, color: "aurora-2" },
+];
+
+const signed = (v) => `${v > 0 ? "+" : ""}${formatCurrency(v)}`;
+
+function SummaryCard({ label, icon, color, s, testId }) {
+  return (
+    <CompactStatCard label={label} icon={icon} color={color} testId={testId}
+      value={formatCurrency(s.actual)}
+      tone={s.variance === 0 ? "default" : s.flag === "good" ? "success" : "danger"}
+      sub={`Budget ${formatCurrency(s.budget)} · Variance ${signed(s.variance)}`} />
+  );
+}
+
 /** Budget vs Actual per toko dalam konteks; klik baris = lihat toko itu (filter Toko lokal). */
 function BvaPerStore({ period, brandId, storeIds, onPick }) {
   const [rows, setRows] = useState(null);
@@ -257,7 +270,19 @@ function BvaPerStore({ period, brandId, storeIds, onPick }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps -- kunci isi array storeIds (identitas berubah tiap render induk)
   }, [period, brandId, storeIds.join(",")]);
   if (rows === null) return <div className="skeleton h-40 w-full rounded-lg" aria-hidden />;
-  const sum = (k) => rows.reduce((t, r) => t + (r[k] || 0), 0);
+  const sum = (key, field) => rows.reduce((t, r) => t + (r.summary[key][field] || 0), 0);
+  const cell = (key, field) => ({
+    key: `${key}_${field}`, numeric: true, sortable: true, sortAccessor: (r) => r.summary[key][field],
+    label: `${SUMMARY_CARDS.find((c) => c.key === key).label} (${field === "budget" ? "Budget" : "Actual"})`,
+    render: (r) => {
+      if (field === "budget") return r.has_budget ? formatCurrency(r.summary[key].budget) : "—";
+      const s = r.summary[key];
+      const tone = !r.has_budget || s.variance === 0 ? undefined
+        : s.flag === "good" ? "text-emerald-700 dark:text-emerald-400" : "text-red-700 dark:text-red-400";
+      return <span className={tone}>{formatCurrency(s.actual)}</span>;
+    },
+  });
+  const cells = SUMMARY_CARDS.flatMap(({ key }) => [[key, "budget"], [key, "actual"]]);
   return (
     <Card data-testid="bva-per-store">
       <CardHeader className="p-4 pb-2">
@@ -271,21 +296,21 @@ function BvaPerStore({ period, brandId, storeIds, onPick }) {
           rowTestIdPrefix="bva-store-row"
           onRowClick={(r) => onPick(r.outlet_id)}
           columns={[
-            { key: "outlet_name", label: "Toko", primary: true, sortable: true, render: (r) => <span className="font-medium">{r.outlet_name}</span> },
-            { key: "total_budget", label: "Budget", numeric: true, sortable: true,
-              render: (r) => (r.has_budget ? formatCurrency(r.total_budget) : <span className="text-muted-foreground">Belum ada budget</span>) },
-            { key: "total_actual", label: "Actual", numeric: true, sortable: true, render: (r) => formatCurrency(r.total_actual) },
-            { key: "total_variance", label: "Variance", numeric: true, sortable: true, render: (r) => formatCurrency(r.total_variance) },
-            { key: "achievement_pct", label: "Pencapaian", numeric: true, sortable: true,
-              render: (r) => (r.achievement_pct == null ? "—" : `${r.achievement_pct.toLocaleString("id-ID", { maximumFractionDigits: 1 })}%`) },
+            { key: "outlet_name", label: "Toko", primary: true, sortable: true,
+              render: (r) => (
+                <div>
+                  <div className="font-medium">{r.outlet_name}</div>
+                  {!r.has_budget && <div className="text-xs text-muted-foreground">Belum ada budget</div>}
+                </div>
+              ) },
+            ...cells.map(([key, field]) => cell(key, field)),
           ]}
           footer={(
             <tr className="bg-muted/40 font-semibold border-t-2 border-border">
               <td className="px-4 py-2.5">Total</td>
-              <td className="px-4 py-2.5 text-right tabular-nums">{formatCurrency(sum("total_budget"))}</td>
-              <td className="px-4 py-2.5 text-right tabular-nums">{formatCurrency(sum("total_actual"))}</td>
-              <td className="px-4 py-2.5 text-right tabular-nums">{formatCurrency(sum("total_variance"))}</td>
-              <td className="px-4 py-2.5" />
+              {cells.map(([key, field]) => (
+                <td key={`${key}-${field}`} className="px-4 py-2.5 text-right tabular-nums">{formatCurrency(sum(key, field))}</td>
+              ))}
             </tr>
           )}
         />

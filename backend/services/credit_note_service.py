@@ -122,8 +122,10 @@ async def _build_ar(payload: dict) -> dict:
             raise ValidationError(f"Refund melebihi pembayaran yang diterima (Rp {_rp(paid - refunded)})",
                                   field="amount")
     tax = prorate(amount, read_cents(inv, "tax_amount"), total) if total else 0
+    from services._ar.journal import invoice_outlet
     out = {"settlement": settlement, **_amounts(amount, tax),
-           "tax_type": "ppn", "outlet_id": inv.get("outlet_id"), "counterparty": inv.get("customer_name"),
+           "tax_type": "ppn", "outlet_id": await invoice_outlet(inv),   # M-475: toko jurnal invoice-nya
+           "counterparty": inv.get("customer_name"),
            "ref": {"type": "ar_invoice", "id": inv["id"], "doc_no": inv.get("invoice_no")}}
     if settlement == "refund":
         out.update(await _refund_account(payload))
@@ -469,6 +471,9 @@ async def _post(nid: str, *, user: dict, from_status, note: Optional[str] = None
     done: dict = {}
     async with claimed("credit_notes", nid, from_status, "posting", "posted", done_fields=done,
                        message="Nota sedang/sudah diproses pengguna lain — muat ulang halaman") as n:
+        if n["kind"] == "ar_credit_note":   # M-475: nota lama bisa membawa id toko yang tidak ada → Pusat
+            from services.master_refs import known_id
+            done["outlet_id"] = n["outlet_id"] = await known_id("outlets", n.get("outlet_id"))
         lines = await _journal_lines(n)    # akun belum dipetakan → gagal sebelum saldo disentuh
         await _claim(n, +1)
         mov_ids: list[str] = []

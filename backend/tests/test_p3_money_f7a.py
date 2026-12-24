@@ -108,6 +108,19 @@ def _check(got: dict, golden: dict):
         assert got.get(k) == golden.get(k), k
 
 
+def _bva_lama(r: dict) -> dict:
+    """Budget vs Actual dengan `total_*` rumus lama (pendapatan + biaya), tanpa `summary` — M-024 mengubah total menjadi
+    laba; sidik angka di bawah membuktikan semua angka LAIN tidak berubah (total baru: tests/test_uat_f.py)."""
+    if "outlets" in r:
+        out = [{**_bva_lama(o), "achievement_pct": None} for o in r["outlets"]]
+        for o in out:
+            o["achievement_pct"] = round(o["total_actual"] / o["total_budget"] * 100, 1) if o["total_budget"] else None
+        return {**r, "outlets": out}
+    base = [c for c in r["category_rollup"] if not c.get("derived")]
+    lama = {f"total_{k}": round(sum(c[k] for c in base), 2) for k in ("budget", "actual", "variance")}
+    return {**{k: v for k, v in r.items() if k != "summary"}, **lama}
+
+
 # ─────────────────────────── dunia GL (builder F1: jurnal, pembalik, berulang, aset) ───────────────────────────
 async def _gl_readers(db, ctx) -> dict:
     from services import data_invariants as di
@@ -136,9 +149,9 @@ async def _gl_readers(db, ctx) -> dict:
         "pl_group_xlsx": _xlsx(await generate_pl_group_excel(period_from=d["Pp2"], period_to=d["P"])),
         "checks": await closing_checks(d["Pp"]),
         "budget": b,
-        "vs_actual": await vs_actual(d["P"], outlet_id="o-1"),
-        "vs_actual_brand": await vs_actual(d["P"], brand_id="b-1", scope="brand"),
-        "vs_actual_multi": await vs_actual_multi_outlet(d["P"]),
+        "vs_actual": _bva_lama(await vs_actual(d["P"], outlet_id="o-1")),
+        "vs_actual_brand": _bva_lama(await vs_actual(d["P"], brand_id="b-1", scope="brand")),
+        "vs_actual_multi": _bva_lama(await vs_actual_multi_outlet(d["P"])),
         "rb_cogs": await report_builder(dimensions=["outlet", "month"], metrics=["cogs", "gross_profit", "sales"]),
         "pivot_cogs": await pivot_matrix(dim_x="month", dim_y="outlet", metric="cogs"),
         "inv_tb": await di._check_tb(),
@@ -150,7 +163,9 @@ async def _gl_readers(db, ctx) -> dict:
 
 GOLDEN_GL: dict = {   # sidik angka kode SEBELUM konversi F7a (p3-f4 e4c5dfe, jam beku), P3_GOLDEN_PRINT=1
     "budget": "6:6985001.17:76656c22b7acb02b",
-    "checks": "10:2.0:fd8e6ffa08bcf03b",
+    # M-044 (sengaja): daftar cek digabung dengan kartu Kesiapan (16 cek, `count`/`amount` + ringkasan per status), jadi
+    # banyaknya angka berubah; angka cek yang sudah ada dibandingkan di F7b `close`. Dulu "10:2.0:fd8e6ffa08bcf03b".
+    "checks": "21:24.0:b2a895bc256a73bb",
     "exec_home": "11:0.0:027f28a9324b75b0",
     "inv_fa": "6:1200004.0:445df7a75ab20855",
     "inv_tb": "1:0.0:37aed087d1cfac1a",
@@ -160,10 +175,14 @@ GOLDEN_GL: dict = {   # sidik angka kode SEBELUM konversi F7a (p3-f4 e4c5dfe, ja
     "pl_group_xlsx": "64:51350999.03:5f5f1b5581737eb1",
     "rb_cogs": "16:4.0:4e88d5d2100e6894",
     "tb_xlsx": "72:87882231.72:3e2313c21b906e83",
-    "tb_xlsx_prev": "40:17887657.84:c5c4ca49f0a1642c",
-    "vs_actual": "27:27027028.08:a2847142fe5ff587",
-    "vs_actual_brand": "33:27527026.94:2e6881db0fba09fc",
-    "vs_actual_multi": "39:23759189.96:4438a3b8eb57904c",
+    # M-498 (sengaja): penyusutan aset Toko 2 (100.000) kini masuk TB toko itu — 4 kolom × 2 akun, +400.000. Dulu masuk
+    # Pusat: "40:17887657.84:c5c4ca49f0a1642c". TB Group (`tb_xlsx`) tidak berubah.
+    "tb_xlsx_prev": "48:18287657.84:97c51f33cfa94d39",
+    # M-498 (sengaja): beban penyusutan (6101) & rugi pelepasan (6510) aset kini ada di toko/brand asetnya, dulu Pusat:
+    # "27:27027028.08:a2847142fe5ff587", "33:27527026.94:2e6881db0fba09fc", "39:23759189.96:4438a3b8eb57904c".
+    "vs_actual": "33:27827028.08:673452fc4a8c43e7",
+    "vs_actual_brand": "42:29327025.44:cfd1c2684e4d1a65",
+    "vs_actual_multi": "45:24359189.96:25e930e861d547f5",
 }
 
 
@@ -211,7 +230,9 @@ def f2_user(code: str) -> dict:
 
 
 GOLDEN_ARAP: dict = {   # sidik angka kode SEBELUM konversi F7a (p3-f4 e4c5dfe, jam beku), P3_GOLDEN_PRINT=1
-    "ap_xlsx": "16:917621.96:b71819ec367feae9",
+    # M-465 / N1-06 (sengaja): rincian per invoice kini bernominal + baris TOTAL — selisih = 2 × Rp 229.400,24 (= `ap_sub`
+    # F2). Dulu semua Amount 0: "16:917621.96:b71819ec367feae9".
+    "ap_xlsx": "17:1376422.44:da982115cf6e7216",
     "approval_amount": "7:2682347.06:257f7359a8b38ea9",
     "ar_wo_xlsx": "3:300002.0:72f5ca4042d987db",
     "exec_ap": "19:917703.96:e3173eaffcc71815",

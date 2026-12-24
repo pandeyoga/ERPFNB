@@ -89,10 +89,13 @@ class TestARCustomer:
         ])
         mock_ar_customers.find = MagicMock(return_value=mock_cursor)
 
-        with patch("services._ar.customer.get_db", return_value=mock_db):
+        # M-012: Outstanding dihitung dari invoice terbuka (sen), bukan field dokumen pelanggan
+        with patch("services._ar.customer.get_db", return_value=mock_db), \
+                patch("services._ar.customer.outstanding_by_customer", AsyncMock(return_value={"cust-001": 150_050})):
             result = await list_customers()
             assert len(result) == 2
             assert result[0]["name"] == "Acme Corp"
+            assert [c["total_outstanding"] for c in result] == [1500.5, 0.0]
 
     @pytest.mark.asyncio
     async def test_update_customer(self):

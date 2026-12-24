@@ -12,9 +12,16 @@ from services._budget._common import _enrich_lines, _check_editable, _now
 
 
 async def create_budget(payload: dict, *, user_id: str) -> dict:
-    from core.exceptions import require_fields
+    from core.exceptions import ValidationError, require_fields
+    from services.master_refs import require_ref
     require_fields(payload, "period")
     db = get_db()
+    if payload.get("scope") in ("outlet", "brand") and not (payload.get("outlet_id") or payload.get("brand_id")):
+        # M-475: dulu diam-diam menjadi anggaran Group (di layar "Per toko" tanpa toko)
+        what = "toko" if payload["scope"] == "outlet" else "brand"
+        raise ValidationError(f"Pilih {what} untuk anggaran per {what}", field=f"{payload['scope']}_id")
+    await require_ref("outlets", payload.get("outlet_id"), field="outlet_id")
+    await require_ref("brands", payload.get("brand_id"), field="brand_id")
     lines = await _enrich_lines(payload.get("lines", []))
     scope = payload.get("scope", "outlet")
     # Auto-detect scope from provided IDs

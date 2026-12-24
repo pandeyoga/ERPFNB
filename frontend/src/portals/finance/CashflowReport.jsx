@@ -55,7 +55,7 @@ export default function CashflowReport() {
   return (
     <div data-testid="cashflow-report-page" className="space-y-3 lg:space-y-4">
       {/* Di dalam hub Reports: subtitle & aksi layar mengisi header hub (DESIGN_SYSTEM §10.1) */}
-      <PageHeader title="Cashflow" subtitle="Arus kas masuk & keluar per kategori untuk periode terpilih." actions={<Button onClick={exportCsv} variant="outline" disabled={!data} data-testid="cf-export"><Download /> Ekspor CSV</Button>} />
+      <PageHeader title="Cashflow" subtitle="Uang masuk & keluar menurut akun lawannya: operasi, investasi, pendanaan." actions={<Button onClick={exportCsv} variant="outline" disabled={!data} data-testid="cf-export"><Download /> Ekspor CSV</Button>} />
       <div data-testid="cf-filter-card" className="flex flex-wrap items-end gap-3">
         <div className="min-w-[160px]">
           <Label htmlFor="cf-period" className="text-xs font-medium text-muted-foreground">Periode</Label>
@@ -102,7 +102,7 @@ export default function CashflowReport() {
                     {expandedCat === key && cat.rows.length > 0 && (
                       <div className="mt-2 pt-2 border-t border-border/30 space-y-1 text-xs">
                         {cat.rows.slice(0, 10).map(r => (
-                          <div key={r.je_id} className="flex items-center gap-2">
+                          <div key={r.row_id} className="flex items-center gap-2">
                             <span className="text-muted-foreground w-20">{fmtDate(r.entry_date)}</span>
                             <span className="flex-1 truncate" title={r.description}>{r.description}</span>
                             <span className={cn("tabular-nums", r.net >= 0 ? "text-emerald-700 dark:text-emerald-400" : "text-red-700 dark:text-red-400")}>
@@ -116,6 +116,12 @@ export default function CashflowReport() {
                   </button>
                 ))}
               </div>
+              {data.internal_transfers?.total > 0 && (
+                <p className="mt-3 text-xs text-muted-foreground" data-testid="cf-internal-transfers">
+                  Pindah dana antar rekening sendiri {fmtRp(data.internal_transfers.total)} ({data.internal_transfers.count} transaksi)
+                  tidak dihitung sebagai uang masuk maupun keluar.
+                </p>
+              )}
             </div>
 
             <div data-testid="cf-daily-chart-card" className="glass-card p-4">
@@ -134,7 +140,7 @@ export default function CashflowReport() {
               <div className="max-h-[460px] overflow-y-auto">
                 <DataTable
                   rows={data.transactions.slice(0, 50)}
-                  keyField="je_id"
+                  keyField="row_id"
                   rowTestIdPrefix="cf-txn"
                   columns={[
                     { key: "entry_date", label: "Tanggal", sortable: true, primary: true,

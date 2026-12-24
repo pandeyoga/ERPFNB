@@ -192,6 +192,7 @@ async def profit_loss(
 
 
 PUSAT = "__pusat__"
+UNKNOWN = "__tidak_dikenal__"   # kolom jurnal bertoko/ber-brand yang tidak ada di Master Data (M-475 / T3-60)
 _SECTION_LABELS = {"revenue": "Pendapatan", "cogs": "HPP", "expense": "Beban"}
 
 
@@ -199,7 +200,8 @@ async def profit_loss_breakdown(*, period: str, by: str = "brand", scope=None) -
     """P&L satu periode dengan kolom per brand atau per toko, dalam cakupan `scope` (DESIGN_SYSTEM §10.7).
 
     Kolom "Pusat" memuat baris tanpa toko (dan, untuk `by=outlet`, baris tingkat brand) bila cakupan memuatnya.
-    Jumlah semua kolom = P&L cakupan itu.
+    Jumlah semua kolom = P&L cakupan itu: jurnal bertoko tak dikenal (data lama, T3-60) tampil di kolom "Toko tidak
+    dikenal" + `warning`, tidak dibuang.
     """
     from services._finance.scope import coerce_scope
 
@@ -230,6 +232,8 @@ async def profit_loss_breakdown(*, period: str, by: str = "brand", scope=None) -
         outlet = g["_id"].get("o") or g["_id"].get("ho") or None
         if by == "outlet":
             key = outlet or PUSAT
+        elif outlet and outlet not in outlet_brand:
+            key = UNKNOWN
         else:
             key = (outlet_brand.get(outlet) if outlet else g["_id"].get("b")) or PUSAT
         dr, cr = require_cents(g["dr"]), require_cents(g["cr"])
@@ -249,6 +253,16 @@ async def profit_loss_breakdown(*, period: str, by: str = "brand", scope=None) -
     if any(k == PUSAT for _, k in cells):
         columns.append({"key": PUSAT, "label": "Pusat"})
         keys.append(PUSAT)
+    warning = None
+    for coa_id, k in [c for c in cells if c[1] not in keys]:
+        v = cells.pop((coa_id, k))
+        cells[(coa_id, UNKNOWN)] = cells.get((coa_id, UNKNOWN), 0) + v
+    if any(k == UNKNOWN for _, k in cells):
+        columns.append({"key": UNKNOWN, "label": "Toko tidak dikenal"})
+        keys.append(UNKNOWN)
+        warning = ("Ada jurnal dengan toko yang tidak dikenal (tidak ada di Master Data). Nilainya dikumpulkan di kolom "
+                   "\"Toko tidak dikenal\" agar jumlah semua kolom tetap sama dengan total. Perbaiki tokonya dengan "
+                   "membalik jurnal itu lalu mencatatnya ulang pada toko yang benar.")
 
     sections = []
     totals = {k: {"revenue": 0, "cogs": 0, "expense": 0} for k in keys + ["total"]}
@@ -276,4 +290,4 @@ async def profit_loss_breakdown(*, period: str, by: str = "brand", scope=None) -
         return out
 
     return {"period": period, "by": by, "columns": columns, "sections": sections,
-            "gross_profit": _summary("gross_profit"), "net_income": _summary("net_income")}
+            "gross_profit": _summary("gross_profit"), "net_income": _summary("net_income"), "warning": warning}

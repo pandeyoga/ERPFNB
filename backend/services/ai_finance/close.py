@@ -1,9 +1,10 @@
 """Asisten tutup buku (rencana §7.5): checklist status per periode + analisis fluktuasi akun (+ penjelasan AI).
 
-Checklist membaca data yang ada (tanpa menulis): Daily Sales belum divalidasi, GR belum ditagih (GRNI), hutang jatuh
-tempo, sesi rekonsiliasi bank yang belum di-commit / mutasi belum cocok, kas kecil & urgent purchase menunggu,
-payroll belum diposting, penyusutan aset, status kunci periode. Fluktuasi: saldo mutasi per akun periode ini vs periode
-lalu (berubah ≥ 20% dan ≥ Rp 1 jt) → daftar + penjelasan AI singkat.
+Checklist = daftar cek tutup buku yang sama dengan Closing Wizard (`_period.checks.closing_checks`, M-044); `close_items`
+di sini menyumbang pekerjaan per modul: Daily Sales belum divalidasi, GR belum ditagih (GRNI), hutang jatuh tempo, sesi
+rekonsiliasi bank yang belum selesai, kas kecil & urgent purchase menunggu, payroll belum diposting, penyusutan aset.
+Fluktuasi: saldo mutasi per akun periode ini vs periode lalu (berubah ≥ 20% dan ≥ Rp 1 jt) → daftar + penjelasan AI
+singkat. Semua baca-saja.
 """
 from __future__ import annotations
 
@@ -43,8 +44,9 @@ async def _movements(period: str) -> dict[str, float]:
     return defaultdict(float, {k: cents_to_float(v) for k, v in out.items()})
 
 
-async def checklist(period: str, user: dict, *, use_ai: bool = False) -> dict:
-    db = get_db()
+async def close_items(period: str) -> list[dict]:
+    """Pekerjaan tutup buku per modul (penjualan, GRNI, hutang, bank, kas kecil, payroll, penyusutan). Bagian dari satu
+    daftar cek `_period.checks.closing_checks`: layar membaca daftar itu, bukan fungsi ini (M-044)."""
     start, end = _bounds(period)
     items = []
 
@@ -91,7 +93,8 @@ async def checklist(period: str, user: dict, *, use_ai: bool = False) -> dict:
     up = await outlet_reads.count_pending_urgent_between(start, end)
     add("urgent", "Urgent purchase menunggu persetujuan", up)
     pay = await payroll_reads.find_cycles(period=period, projection={"_id": 0, "status": 1}, limit=100)
-    add("payroll", "Payroll periode ini belum diposting", sum(1 for p in pay if p.get("status") != "posted"),
+    add("payroll", "Payroll periode ini belum diposting",
+        sum(1 for p in pay if p.get("status") not in payroll_reads.POSTED_STATUSES),
         "" if pay else "belum ada payroll untuk periode ini", severity="warning", path="/hr/compensation?tab=payroll")
     if not pay:
         items[-1].update({"jumlah": 1, "status": "warning"})
@@ -103,19 +106,21 @@ async def checklist(period: str, user: dict, *, use_ai: bool = False) -> dict:
         (f"{dst['posted']}/{dst['due']} aset sudah disusutkan" if dst["due"] else "")
         + (f" · {dst['entries_without_je']} entri tanpa jurnal" if dst["entries_without_je"] else ""),
         severity="warning", path="/finance/assets")
-    # P1-9 / L-25: status kontrol invarian data terakhir (job harian data_invariants) — satu fungsi milik modulnya
-    from services.data_invariants import latest_summary
-    inv = await latest_summary()
-    if inv["status"] == "never":
-        add("data_invariants", "Kontrol data keuangan belum pernah dijalankan", 1,
-            "subledger AR/AP/persediaan/penyusutan vs GL, TB & jurnal seimbang", severity="info", path="/finance/period-closing")
-    else:
-        add("data_invariants", "Kontrol data keuangan gagal (subledger ≠ GL / TB / jurnal)", len(inv["failed"]),
-            "; ".join(inv["failed_labels"]) + f" · run {str(inv['ran_at'] or '')[:16]}" if inv["failed"] else "",
-            severity="warning", path="/finance/period-closing")
-    # Status = penjaga posting (L-31: periode belum terdaftar yang lebih lama dari periode tertutup terakhir = closed)
-    from services._period.guards import is_period_locked
-    lock = (await is_period_locked(period))["status"] or "open"
+    return items
+
+
+_STATUS = {"ok": "beres", "info": "info", "warn": "warning", "fail": "kritis"}
+
+
+async def checklist(period: str, user: dict, *, use_ai: bool = False) -> dict:
+    """Kartu "Kesiapan tutup buku": daftar cek yang sama dengan Closing Wizard (M-044) + fluktuasi akun."""
+    from services._period.checks import closing_checks
+    db = get_db()
+    _bounds(period)
+    res = await closing_checks(period)
+    items = [{"key": c["id"], "judul": c["label"], "jumlah": c["count"], "nominal": c["amount"], "rincian": c["detail"],
+              "status": _STATUS[c["status"]], "halaman": c["fix_link"]} for c in res["checks"]]
+    summary = res["summary"]
 
     # fluktuasi akun
     cur, prev = await _movements(period), await _movements(_prev(period))
@@ -132,8 +137,9 @@ async def checklist(period: str, user: dict, *, use_ai: bool = False) -> dict:
             flux.append({"akun": f"{coa[cid]['code']} {coa[cid]['name']}", "periode_ini": round(c, 2), "periode_lalu": round(p, 2),
                          "selisih": round(diff, 2), "persen": round(diff / abs(p) * 100, 1) if p else None})
     flux.sort(key=lambda x: -abs(x["selisih"]))
-    result = {"period": period, "status_periode": lock, "checklist": items, "fluktuasi": flux[:15],
-              "siap_tutup": all(i["status"] in ("beres", "info") for i in items)}
+    result = {"period": period, "status_periode": res["current_status"], "checklist": items, "fluktuasi": flux[:15],
+              "siap_tutup": not summary["open_items"], "belum_beres": summary["open_items"],
+              "perlu_dilihat": summary["infos"]}
     if use_ai and (flux or any(i["status"] != "beres" for i in items)):
         from services.ai import client as ai_client
         if await ai_client.is_available():
