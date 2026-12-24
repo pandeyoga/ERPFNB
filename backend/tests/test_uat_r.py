@@ -537,3 +537,41 @@ def test_r_klaim_voucher_wajib_menyebut_toko_bila_akses_lebih_dari_satu(app, db)
     tanpa, ada, toko = run(go())
     assert tanpa["success"] is False and "Pilih toko" in tanpa["message"]
     assert ada["success"] is True and toko == "o-2"
+
+
+# ═════════════════════════════ Temuan ringan ═════════════════════════════
+
+def test_r_nik_npwp_email_karyawan_diperiksa_hanya_bila_diubah(app, db):
+    M = "/api/master/employees"
+
+    async def go():
+        await _base(db)
+        dasar = {"full_name": "Sari", "outlet_id": "o-1", "position": "Kasir"}
+        salah = [await call(app, "POST", M, {**dasar, "code": f"S{n}", **isi}) for n, isi in enumerate((
+            {"nik": "12345"}, {"npwp": "abc"}, {"email": "bukan-email"}, {"nik": "3171abc234567890001"}))]
+        baik = await call(app, "POST", M, {**dasar, "code": "S9", "nik": "3171 2345 6789 0001",
+                                           "npwp": "01.234.567.8-901.000", "email": "sari@contoh.com"})
+        id_ = baik.json()["data"]["id"]
+        await db.employees.update_one({"id": id_}, {"$set": {"nik": "12345", "npwp": "abc"}})     # data lama
+        ubah = await call(app, "PATCH", f"{M}/{id_}", {"position": "Barista", "nik": "12345", "npwp": "abc"})
+        tolak = await call(app, "PATCH", f"{M}/{id_}", {"nik": "999"})
+        return salah, baik, ubah, tolak
+
+    salah, baik, ubah, tolak = run(go())
+    assert [r.status_code for r in salah] == [400] * 4
+    assert ["NIK harus 16" in _msg(salah[0]), "NPWP harus 15" in _msg(salah[1]), "Email" in _msg(salah[2]),
+            "NIK harus 16" in _msg(salah[3])] == [True] * 4
+    assert baik.status_code == 200 and ubah.status_code == 200, (baik.text, ubah.text)
+    assert tolak.status_code == 400
+
+
+def test_r_daftar_aturan_bisnis_memuat_nama_yang_diisi(app, db):
+    async def go():
+        await _base(db)
+        await call(app, "POST", "/api/admin/business-rules", {
+            "rule_type": "service_charge_policy", "scope_type": "group", "scope_id": "*", "name": "SC Bandung 5%",
+            "rule_data": {"service_charge_pct": 0.05, "lb_pct": 0.01, "ld_pct": 0, "allocation_method": "equal",
+                          "default_working_days": 22}, "active": True})
+        return (await call(app, "GET", "/api/admin/business-rules?rule_type=service_charge_policy")).json()["data"]
+
+    assert "SC Bandung 5%" in [r.get("name") for r in run(go())]

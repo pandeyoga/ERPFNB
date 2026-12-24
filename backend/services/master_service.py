@@ -17,6 +17,7 @@ from pymongo.errors import DuplicateKeyError
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, ValidationError
 from core.clock import now_iso as _now
+from services.tax_rules_id import normalize_npwp, valid_nik
 
 
 async def list_records(col: str, query: dict, *, sort_field: str, skip: int, limit: int) -> tuple[list[dict], int]:
@@ -39,6 +40,26 @@ async def check_employee_outlet(outlet_id, *, required: bool) -> None:
         return
     if not await get_db().outlets.find_one({"id": outlet_id, "deleted_at": None}, {"_id": 1}):
         raise ValidationError("Outlet tidak ditemukan", field="outlet_id")
+
+
+_ID_CHARS = re.compile(r"[\d.\-\s]+")
+_EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+EMPLOYEE_FORMATS = {
+    "nik": (lambda v: _ID_CHARS.fullmatch(v) and valid_nik(v), "NIK harus 16 angka, sama seperti di KTP."),
+    "npwp": (lambda v: _ID_CHARS.fullmatch(v) and normalize_npwp(v), "NPWP harus 15 atau 16 angka, sama seperti di kartu NPWP."),
+    "email": (_EMAIL_RE.fullmatch, "Email tidak valid. Tulis lengkap, mis. nama@contoh.com."),
+}
+
+
+def check_employee_formats(payload: dict, before: Optional[dict] = None) -> None:
+    """NIK/NPWP yang salah baru ketahuan saat PPh 21 dipotong 20% lebih tinggi atau bukti potongnya gagal dibuat. Hanya
+    isian yang berubah yang diperiksa, jadi karyawan lama tetap bisa diubah."""
+    for field, (valid, message) in EMPLOYEE_FORMATS.items():
+        value = payload.get(field)
+        if value in (None, "") or value == (before or {}).get(field):
+            continue
+        if not valid(str(value).strip()):
+            raise ValidationError(f"{message} Kosongkan bila belum ada.", field=field)
 
 
 async def check_employee_identity(payload: dict, *, exclude_id: str | None = None) -> None:

@@ -16,7 +16,6 @@ Features:
 """
 import io
 import logging
-import re
 import uuid
 from datetime import datetime
 
@@ -30,10 +29,9 @@ from core.exceptions import AuroraException, ValidationError
 from core.money import HALF_UP, MoneyError, cents_to_float, to_cents
 from core.clock import now_iso as _now
 from services.master_refs import guard_employee_exit
-from services.master_service import check_employee_identity
+from services.master_service import EMPLOYEE_FORMATS, check_employee_identity
 
 logger = logging.getLogger("aurora.excel_import")
-_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 MAX_ROWS = 1000  # Sprint D guardrail
 
 
@@ -300,8 +298,10 @@ def _validate_entity_data(entity_type: str, data: dict) -> list[str]:
     elif entity_type == "employees":
         if data.get("status") and str(data["status"]).lower() not in ["active", "leave", "terminated"]:
             errors.append("Status harus salah satu dari: active, leave, terminated")
-        if data.get("email") and not _EMAIL_RE.match(data["email"]):
-            errors.append(f"Email Akun Login tidak valid: {data['email']}")
+        for field in ("email", "npwp"):
+            valid, message = EMPLOYEE_FORMATS[field]
+            if data.get(field) and not valid(str(data[field])):
+                errors.append(f"{message} Kosongkan selnya bila belum ada.")
 
     return errors
 

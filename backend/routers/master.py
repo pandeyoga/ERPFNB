@@ -311,6 +311,7 @@ async def create_entity(entity: str, payload: MasterRecordIn,
         _clean_employee_payload(payload)
         await _check_employee_outlet(payload.get("outlet_id"), required=True)
         enforce_outlet_scope(user, payload.get("outlet_id"))  # P1-16: HR berlingkup toko hanya untuk tokonya
+        master_service.check_employee_formats(payload)
         await _check_employee_identity(payload)
         payload.setdefault("status", "active")
     if entity == "outlets":
@@ -354,6 +355,7 @@ async def update_entity(entity: str, id_: str, payload: MasterRecordIn,
         if "outlet_id" in payload:
             await _check_employee_outlet(payload.get("outlet_id"), required=True)
             enforce_outlet_scope(user, payload.get("outlet_id"))
+        master_service.check_employee_formats(payload, before)
         await _check_employee_identity(payload, exclude_id=id_)   # L-46: email ternormalisasi & tautan unik
     patch = _whitelisted(cfg, payload, before)  # S-21: id/jejak audit/field tak dikenal tidak pernah di-$set
     await _check_gl_refs(cfg, patch, before)

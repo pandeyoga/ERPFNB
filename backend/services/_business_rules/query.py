@@ -46,7 +46,7 @@ async def list_rules(
 _ADMIN_LIST_FIELDS = {
     "id": 1, "rule_type": 1, "scope_type": 1, "scope_id": 1,
     "active": 1, "version": 1, "effective_from": 1, "effective_to": 1,
-    "rule_data": 1, "description": 1, "_id": 0,
+    "rule_data": 1, "name": 1, "description": 1, "_id": 0,
 }
 
 
