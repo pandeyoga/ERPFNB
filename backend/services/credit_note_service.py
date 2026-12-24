@@ -125,7 +125,7 @@ async def _build_ar(payload: dict) -> dict:
     from services._ar.journal import invoice_outlet
     out = {"settlement": settlement, **_amounts(amount, tax),
            "tax_type": "ppn", "outlet_id": await invoice_outlet(inv),   # M-475: toko jurnal invoice-nya
-            "counterparty": inv.get("customer_name"),
+           "counterparty": inv.get("customer_name"),
            "ref": {"type": "ar_invoice", "id": inv["id"], "doc_no": inv.get("invoice_no")}}
     if settlement == "refund":
         out.update(await _refund_account(payload))

@@ -175,10 +175,14 @@ GOLDEN_GL: dict = {   # sidik angka kode SEBELUM konversi F7a (p3-f4 e4c5dfe, ja
     "pl_group_xlsx": "64:51350999.03:5f5f1b5581737eb1",
     "rb_cogs": "16:4.0:4e88d5d2100e6894",
     "tb_xlsx": "72:87882231.72:3e2313c21b906e83",
-    "tb_xlsx_prev": "40:17887657.84:c5c4ca49f0a1642c",
-    "vs_actual": "27:27027028.08:a2847142fe5ff587",
-    "vs_actual_brand": "33:27527026.94:2e6881db0fba09fc",
-    "vs_actual_multi": "39:23759189.96:4438a3b8eb57904c",
+    # M-498 (sengaja): penyusutan aset Toko 2 (100.000) kini masuk TB toko itu — 4 kolom × 2 akun, +400.000. Dulu masuk
+    # Pusat: "40:17887657.84:c5c4ca49f0a1642c". TB Group (`tb_xlsx`) tidak berubah.
+    "tb_xlsx_prev": "48:18287657.84:97c51f33cfa94d39",
+    # M-498 (sengaja): beban penyusutan (6101) & rugi pelepasan (6510) aset kini ada di toko/brand asetnya, dulu Pusat:
+    # "27:27027028.08:a2847142fe5ff587", "33:27527026.94:2e6881db0fba09fc", "39:23759189.96:4438a3b8eb57904c".
+    "vs_actual": "33:27827028.08:673452fc4a8c43e7",
+    "vs_actual_brand": "42:29327025.44:cfd1c2684e4d1a65",
+    "vs_actual_multi": "45:24359189.96:25e930e861d547f5",
 }
 
 
