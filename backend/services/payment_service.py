@@ -143,6 +143,9 @@ async def get_payment(pay_id: str, *, user: Optional[dict] = None) -> dict:
     if doc.get("status") != PayStatus.PAID:   # Payment lama tanpa toko: tampilkan toko yang akan dipakai jurnalnya (M-018)
         doc["outlet_id"] = await payment_outlet(doc)
     out = await _enrich(serialize(doc))
+    if out.get("gr_id"):
+        from services import procurement_reads
+        out["gr_doc_no"] = (await procurement_reads.get_gr(gr_id=out["gr_id"]) or {}).get("doc_no")
     # Attach approval state for UI
     out["approval_state"] = await approval_service.with_viewer("payment_request", out, user)
     return out
@@ -799,8 +802,7 @@ async def list_unpaid_grs() -> list[dict]:
         out.append({
             "gr_id": None,
             "ap_ledger_id": ap["id"],
-            "doc_no": f"Saldo awal {ap.get('invoice_no') or ap['id'][:8]}" if ap.get("opening")
-                      else (ap.get("invoice_no") or ap["id"][:8]),
+            "doc_no": f"{'Saldo awal ' if ap.get('opening') else ''}{ap.get('invoice_no') or 'tanpa nomor invoice'}",
             "vendor_id": ap.get("vendor_id"),
             "vendor_name": vendors_by_id.get(ap.get("vendor_id"), {}).get("name") or ap.get("vendor_id"),
             "invoice_no": ap.get("invoice_no"),

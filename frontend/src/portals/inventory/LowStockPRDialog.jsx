@@ -65,6 +65,11 @@ export default function LowStockPRDialog({ groups, onClose }) {
                     ? <Link to={`/procurement/pr/${r.pr.id}`} className="inline-flex items-center gap-1 text-primary hover:underline" data-testid={`low-pr-link-${g.outlet_id}`}><CheckCircle2 className="h-4 w-4" /> {r.pr.doc_no}</Link>
                     : <span className="text-muted-foreground tabular-nums">{g.items.length} item · {fmtRp(g.items.reduce((s, it) => s + qty(it) * cost(it), 0))}</span>}
                 </div>
+                {!r?.pr && g.items.some((it) => !cost(it)) && (
+                  <p className="mt-1 text-xs text-amber-800 dark:text-amber-400" data-testid={`low-pr-noprice-${g.outlet_id}`}>
+                    {g.items.filter((it) => !cost(it)).length} item belum punya harga beli. Isi perkiraan harganya di draft PR sebelum diajukan.
+                  </p>
+                )}
                 {r?.error && <p className="mt-1 text-red-700 dark:text-red-400"><AlertTriangle className="inline h-3.5 w-3.5 mr-1 -mt-0.5" />{r.error}</p>}
               </li>
             );

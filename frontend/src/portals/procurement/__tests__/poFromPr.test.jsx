@@ -121,7 +121,8 @@ test("konsolidasi menyamakan satuan yang punya konversi; tanpa konversi tetap ba
   const g = gabung([pr("a", 500, "gram", 30), pr("b", 19, "kg", 28000)]);
   expect(g.lines).toHaveLength(1);
   expect(g.lines[0]).toMatchObject({ qty: 19.5, unit: "kg", sources: ["a", "b"] });
-  expect(g.total).toBeCloseTo(500 * 30 + 19 * 28000);
+  expect(g.lines[0].unit_cost).toBe(28051.28);              // rata-rata dibulatkan ke sen, bukan 28051.282051282051
+  expect(g.total).toBeCloseTo(19.5 * 28051.28);
   expect(gabung([pr("a", 2, "dus", 9000), pr("b", 19, "kg", 28000)]).lines).toHaveLength(2);
 });
 

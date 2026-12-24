@@ -317,6 +317,8 @@ export default function RFQDetail() {
   };
 
   const handleSaveQuote = async () => {
+    const minus = quoteForm.lines.find(l => Number(l.unit_price) < 0);
+    if (minus) return toast.error(`Harga ${minus.item_name} tidak boleh kurang dari 0. Kosongkan bila vendor tidak menawar barang itu.`);
     setSaving(true);
     try {
       await api.post(`/rfq/${id}/quotes/${quoteVendorId}`, {

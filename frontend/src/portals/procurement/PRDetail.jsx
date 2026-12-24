@@ -114,11 +114,11 @@ export default function PRDetail() {
     (s, ln) => s + Number(ln.qty || 0) * Number(ln.est_cost || 0), 0,
   );
 
-  const docNo = pr.doc_no || `PR ${pr.id.slice(0, 8)}`;
+  const docNo = pr.doc_no || "PR tanpa nomor";
   // M-135: PR yang baru dipesan sebagian tetap terbuka dengan sisa per baris
   const progress = pr.order_progress || "none";
   const openCount = (pr.lines || []).filter(ln => Number(ln.qty_remaining) > 0).length;
-  const poNo = Object.fromEntries((pr.po_allocations || []).map(a => [a.po_id, a.po_no]));
+  const poNo = { ...Object.fromEntries((pr.po_allocations || []).map(a => [a.po_id, a.po_no])), ...pr.po_docs };
 
   return (
     <div className="space-y-3 lg:space-y-4 max-w-5xl mx-auto" data-testid="pr-detail-page">
@@ -235,9 +235,9 @@ export default function PRDetail() {
                   <li key={p}>
                     {approvalDocPath(user, `/procurement/po/${p}`) ? (
                       <Link to={approvalDocPath(user, `/procurement/po/${p}`)} className="text-primary hover:underline" data-testid={`pr-converted-po-link-${p}`}>
-                        {poNo[p] || `Lihat PO ${p.slice(0, 8)}`}
+                        {poNo[p] || "Lihat PO"}
                       </Link>
-                    ) : (poNo[p] || `PO ${p.slice(0, 8)}`)}
+                    ) : (poNo[p] || "PO tanpa nomor")}
                   </li>
                 ))}
               </ul>

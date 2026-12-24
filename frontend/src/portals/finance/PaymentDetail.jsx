@@ -142,8 +142,8 @@ export default function PaymentDetail() {
             <Row label="Rekening sumber" value={doc.bank_account_name || "-"} />
             {doc.payee_type === "vendor" && <Row label="Rekening tujuan" value={doc.payee_bank || "Belum diisi di Master Data › Vendors"} />}
             {doc.invoice_no && <Row label="Invoice" value={`${doc.invoice_no} (${fmtDate(doc.invoice_date)})`} />}
-            {doc.gr_id && <Row label="GR terkait" value={!canOpenPath(user, "/procurement/gr") ? doc.gr_id.slice(0, 8)
-              : <Link className="text-primary hover:underline" to={`/procurement/gr/${doc.gr_id}`} data-testid="pay-linked-gr">{doc.gr_id.slice(0, 8)} <ExternalLink className="h-3 w-3 inline" /></Link>} />}
+            {doc.gr_id && <Row label="GR terkait" value={!canOpenPath(user, "/procurement/gr") ? doc.gr_doc_no || "GR"
+              : <Link className="text-primary hover:underline" to={`/procurement/gr/${doc.gr_id}`} data-testid="pay-linked-gr">{doc.gr_doc_no || "Lihat GR"} <ExternalLink className="h-3 w-3 inline" /></Link>} />}
             {doc.journal_entry_id && canOpenPath(user, `/finance/journals/${doc.journal_entry_id}`) && <Row label="Journal entry" value={<Link className="text-primary hover:underline" to={`/finance/journals/${doc.journal_entry_id}`} data-testid="pay-linked-je">Lihat jurnal <ExternalLink className="h-3 w-3 inline" /></Link>} />}
             {doc.reconciled_at && <Row label="Direkonsiliasi" value={`✓ ${fmtDateTime(doc.reconciled_at)}`} />}
             {doc.notes && <Row label="Catatan" value={doc.notes} />}

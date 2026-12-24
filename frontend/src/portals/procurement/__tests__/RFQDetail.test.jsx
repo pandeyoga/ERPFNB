@@ -77,3 +77,11 @@ test("RFQ baru tanpa toko tujuan tidak tersimpan", async () => {
   expect(mockPost).not.toHaveBeenCalled();
   expect(mockToastError).toHaveBeenCalledWith(expect.stringContaining("toko tujuan"));
 });
+
+test("harga minus ditolak dengan nama barangnya, bukan disimpan sebagai tidak menawar", async () => {
+  fireEvent.click(await buka());
+  fireEvent.change(await screen.findByTestId("quote-line-0-price"), { target: { value: "-5" } });
+  await act(async () => { fireEvent.click(screen.getByTestId("quote-save")); });
+  expect(mockPost).not.toHaveBeenCalled();
+  expect(mockToastError).toHaveBeenCalledWith(expect.stringMatching(/^Harga .+ tidak boleh kurang dari 0/));
+});

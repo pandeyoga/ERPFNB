@@ -9,7 +9,7 @@ from typing import Optional
 from core.audit import log as audit_log
 from core.claims import claim_transition, release_claim
 from core.db import get_db, serialize
-from core.exceptions import ConflictError, NotFoundError, ValidationError, AuroraException
+from core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError, AuroraException
 from core import outbox
 from core.money import HALF_UP, allocate, apply_rate, cents_to_float, dual, legacy_to_cents, prorate, read_cents, to_cents
 from core.tx import run_in_transaction, tx_active
@@ -47,6 +47,27 @@ async def get_pr_by_id(id_: str) -> dict | None:
     db = get_db()
     doc = await db.purchase_requests.find_one({"id": id_, "deleted_at": None})
     return pr_progress.with_progress((await procurement_reads.with_item_names([serialize(doc)]))[0]) if doc else None
+
+
+async def _doc_numbers(coll: str, ids: list[str]) -> dict[str, str]:
+    """{id: nomor dokumen} — layar menampilkan nomor, bukan potongan id."""
+    ids = [i for i in ids if i]
+    if not ids:
+        return {}
+    return {d["id"]: d["doc_no"] async for d in get_db()[coll].find({"id": {"$in": ids}}, {"_id": 0, "id": 1, "doc_no": 1})
+            if d.get("doc_no")}
+
+
+async def pr_detail(id_: str) -> dict | None:
+    """PR untuk layar detail: + `po_docs` {id PO: nomor}, juga untuk PR lama tanpa `po_allocations`."""
+    pr = await get_pr_by_id(id_)
+    return pr and {**pr, "po_docs": await _doc_numbers("purchase_orders", pr.get("converted_to_po_ids") or [])}
+
+
+async def po_detail(id_: str) -> dict | None:
+    """PO untuk layar detail: + `pr_docs` {id PR: nomor} PR sumbernya."""
+    po = await get_po_by_id(id_)
+    return po and {**po, "pr_docs": await _doc_numbers("purchase_requests", po.get("pr_ids") or [])}
 
 
 async def list_prs(
@@ -248,8 +269,18 @@ async def _check_prs_for_po(pr_ids: list[str], outlet_id: str) -> None:
     toko PO tanpa peringatan). PR tanpa toko (pusat) boleh untuk toko mana pun."""
     db = get_db()
     prs = await db.purchase_requests.find({"id": {"$in": pr_ids}, "deleted_at": None}).to_list(None) if pr_ids else []
-    if len(prs) != len(pr_ids) or any(p.get("status") != "approved" for p in prs):
-        raise ValidationError("Hanya PR berstatus approved yang bisa dikonversi ke PO", field="pr_ids")
+    ordered = [p for p in prs if p.get("status") == "converted"]
+    if ordered:     # mis. dua tab membuka PR yang sama: yang kedua perlu tahu barangnya sudah dipesan, dan di PO mana
+        pos = await _doc_numbers("purchase_orders", [i for p in ordered for i in p.get("converted_to_po_ids") or []])
+        which = ", ".join(f"{p.get('doc_no')}" + (f" (di {', '.join(nos)})" if (nos := [
+            pos[i] for i in p.get("converted_to_po_ids") or [] if i in pos]) else "") for p in ordered)
+        raise ValidationError(f"Semua barang {which} sudah dipesan. Buka PO itu untuk mengeceknya, atau buat PO tanpa PR "
+                              "bila memang mau memesan lagi", field="pr_ids", code="PR_ALREADY_ORDERED")
+    waiting = [p for p in prs if p.get("status") != "approved"]
+    if waiting or len(prs) != len(pr_ids):
+        which = ", ".join(str(p.get("doc_no")) for p in waiting) or "PR yang dipilih"
+        raise ValidationError(f"{which} belum disetujui, sudah dibatalkan, atau tidak ada lagi. Hanya PR yang sudah disetujui "
+                              "yang bisa dibuatkan PO", field="pr_ids")
     other = [p for p in prs if p.get("outlet_id") and p["outlet_id"] != outlet_id]
     if other:
         names = {o["id"]: o.get("name") async for o in db.outlets.find(
@@ -490,7 +521,7 @@ async def _release_prs(po: dict, *, user: dict) -> None:
                 "$unset": {"remainder_closed_at": "", "remainder_closed_reason": "", "remainder_closed_by": ""}})
 
 
-async def cancel_po(id_: str, *, user: dict, reason: str) -> dict:
+async def cancel_po(id_: str, *, user: dict, reason: str, own_draft_only: bool = False) -> dict:
     """Batalkan PO yang BELUM ada penerimaan barang. R2-07 (audit 2026-12-12): dulu PO `partial` bisa dibatalkan
     sehingga GR `posted` + AP `open` tertinggal pada PO batal — kini ditolak (pakai Tutup sisa PO / reverse GR dulu).
     Klaim atomik + kunci PO yang sama dengan posting GR (tidak ada GR yang lolos di antara cek dan batal)."""
@@ -498,6 +529,9 @@ async def cancel_po(id_: str, *, user: dict, reason: str) -> dict:
     po = await db.purchase_orders.find_one({"id": id_, "deleted_at": None})
     if not po:
         raise NotFoundError("PO")
+    if own_draft_only and (po["status"] != "draft" or po.get("created_by") != user["id"]):
+        raise ForbiddenError("Anda hanya bisa membatalkan PO draft buatan sendiri. Untuk PO ini, minta atasan pembelian "
+                             "yang punya izin Cancel PO")
     from services.inventory_service import stock_lock
     async with stock_lock(db, "po", [id_]):
         if po["status"] == "partial" or await _posted_gr_count(id_):
@@ -506,7 +540,7 @@ async def cancel_po(id_: str, *, user: dict, reason: str) -> dict:
         if po["status"] not in _PO_CANCELLABLE:
             raise ValidationError(f"PO sudah {po['status']}, tidak bisa dibatalkan")
         after = await claim_transition(
-            "purchase_orders", id_, list(_PO_CANCELLABLE), "cancelled",
+            "purchase_orders", id_, ["draft"] if own_draft_only else list(_PO_CANCELLABLE), "cancelled",
             set_fields={"cancelled_at": _now(), "cancelled_reason": reason, "updated_by": user["id"]},
             message="Status PO sudah berubah (mungkin diproses pengguna lain) — muat ulang halaman")
     await _release_prs(after, user=user)
@@ -645,7 +679,9 @@ async def list_grs(
     skip = (page - 1) * per_page
     items = await db.goods_receipts.find(q).sort([("created_at", -1)]).skip(skip).limit(per_page).to_list(per_page)
     total = await db.goods_receipts.count_documents(q)
-    return [serialize(d) for d in items], {"page": page, "per_page": per_page, "total": total}
+    po_no = await _doc_numbers("purchase_orders", [d.get("po_id") for d in items])
+    return [{**serialize(d), "po_doc_no": po_no.get(d.get("po_id"))} for d in items], {
+        "page": page, "per_page": per_page, "total": total}
 
 
 async def assert_vendor_invoice_unique(vendor_id: str, invoice_no: str, norm: str) -> None:
@@ -660,8 +696,8 @@ async def assert_vendor_invoice_unique(vendor_id: str, invoice_no: str, norm: st
     ap = await db.ap_ledgers.find_one({"vendor_id": vendor_id, "invoice_no_norm": norm,
                                        "status": {"$in": AP_ACTIVE_STATUSES}, "deleted_at": None}, {"id": 1, "invoice_no": 1})
     if ap:
-        raise ConflictError(f"Invoice vendor {invoice_no} sudah tercatat sebagai hutang (AP {ap['id'][:8]}, "
-                            f"no. {ap.get('invoice_no')})", field="invoice_no")
+        raise ConflictError(f"Invoice vendor {invoice_no} sudah tercatat sebagai hutang vendor ini "
+                            f"(no. {ap.get('invoice_no')}). Lihat di Finance › AP Aging", field="invoice_no")
 
 
 # =================== THREE-WAY MATCH (P1-17 / R2-09) ===================

@@ -331,6 +331,62 @@ def test_total_gr_mengikuti_diskon_dan_pajak_tiap_baris_po(db, frozen):
     assert (gr["subtotal"], gr["tax_total"], gr["grand_total"]) == (259_999.99, 6_600, 266_599.99)
 
 
+async def _po(user, qty=1, **kw) -> dict:
+    from services import procurement_service as ps
+    return await ps.create_po({"vendor_id": "v-1", "outlet_id": "o-1", "lines": [
+        {"item_id": "beras", "item_name": "Beras", "unit": "kg", "qty": qty, "unit_cost": 100_000}], **kw}, user=user)
+
+
+def test_layar_menerima_nomor_dokumen_dan_tab_kedua_diberi_tahu_po_nya(db, frozen):
+    from core.exceptions import ValidationError
+    from services import approval_service, gl_mapping, payment_service as pay, procurement_service as ps
+
+    async def go():
+        ctx = await _world(db)
+        pr = await ps.create_pr({"outlet_id": "o-1", "lines": [{"item_id": "beras", "item_name": "Beras", "unit": "kg", "qty": 1,
+                                                                "est_cost": 100_000}]}, user=A)
+        with pytest.raises(ValidationError, match=f"{pr['doc_no']} belum disetujui"):
+            await _po(A, pr_ids=[pr["id"]])
+        await db.purchase_requests.update_one({"id": pr["id"]}, {"$set": {"status": "approved"}})
+        po = await _po(A, pr_ids=[pr["id"]])
+        with pytest.raises(ValidationError) as e:                         # tab kedua
+            await _po(A, pr_ids=[pr["id"]])
+        assert e.value.code == "PR_ALREADY_ORDERED" and pr["doc_no"] in str(e.value) and po["doc_no"] in str(e.value)
+        assert (await ps.pr_detail(pr["id"]))["po_docs"] == {po["id"]: po["doc_no"]}
+        assert (await ps.po_detail(po["id"]))["pr_docs"] == {pr["id"]: pr["doc_no"]}
+        await db.purchase_orders.update_one({"id": po["id"]}, {"$set": {"status": "sent"}})
+        gr = await ps.post_gr({"po_id": po["id"], "vendor_id": "v-1", "outlet_id": "o-1", "receive_date": _d(0), "invoice_no": "INV-N",
+                               "lines": [{"po_line_index": 0, "qty_received": 1}]}, user=A)
+        assert (await ps.list_grs())[0][0]["po_doc_no"] == po["doc_no"]
+        p = await pay.create_payment({"payee_type": "vendor", "payee_id": "v-1", "gr_id": gr["id"], "description": "Bayar", "amount": 100_000,
+                                      "gl_debit_id": await gl_mapping.resolve("accounts_payable"), "bank_account_id": ctx["bank"]["id"]}, user=A)
+        assert (await pay.get_payment(p["id"]))["gr_doc_no"] == gr["doc_no"]
+    run(go())
+
+
+def test_pembuat_po_bisa_membatalkan_draft_sendiri_tanpa_izin_cancel(db, frozen):
+    from core.exceptions import ForbiddenError
+    from models.procurement_in import ReasonIn
+    from routers.procurement import cancel_po
+    from services import procurement_service as ps
+
+    async def go():
+        await _world(db)
+        await db.roles.insert_many([{"id": "r-staf", "code": "STAF", "permissions": ["procurement.po.create"], "deleted_at": None},
+                                    {"id": "r-mgr", "code": "MGR", "permissions": ["procurement.po.cancel"], "deleted_at": None}])
+        staf = {**A, "role_ids": ["r-staf"], "outlet_ids": ["*"]}
+        mgr = {**B, "role_ids": ["r-mgr"], "outlet_ids": ["*"]}
+        sendiri, orang_lain, terkirim = await _po(staf), await _po(mgr), await _po(staf)
+        await db.purchase_orders.update_one({"id": terkirim["id"]}, {"$set": {"status": "sent"}})
+        assert (await cancel_po(sendiri["id"], ReasonIn(reason="salah ketik"), user=staf))["data"]["status"] == "cancelled"
+        for po in (orang_lain, terkirim):
+            with pytest.raises(ForbiddenError, match="draft buatan sendiri"):
+                await cancel_po(po["id"], ReasonIn(reason="x"), user=staf)
+        assert (await cancel_po(terkirim["id"], ReasonIn(reason="x"), user=mgr))["data"]["status"] == "cancelled"
+        assert (await ps.get_po_by_id(orang_lain["id"]))["status"] == "draft"
+    run(go())
+
+
 def test_ppn_po_dari_rfq_sama_dengan_po_biasa(db, frozen):
     """Dulu 12% dari harga penuh, juga untuk vendor yang status PKP-nya belum diisi."""
     from services import procurement_service as ps, rfq_service as rs, tax_rules_id as rules
@@ -364,3 +420,15 @@ def test_tarif_ppn_pembelian_setelan_admin(db, monkeypatch, setelan, hasil):
         return setelan
     monkeypatch.setattr(tax_service, "get_value", nilai)
     assert run(rs.purchase_ppn_rate("2026-12-13")) == hasil
+
+
+def test_pesan_kuota_cuti_memakai_bahasa_biasa(db):
+    from core.exceptions import ValidationError
+    from services import leave_service as ls
+
+    async def go():
+        with pytest.raises(ValidationError) as e:
+            await ls._assert_within_quota(db, employee_id="e1", leave_type="personal", start_date="2026-12-01", days_count=5)
+        assert "sisa jatah Keperluan Pribadi tahun 2026: sisa 3 dari 3 hari" in str(e.value)
+        assert "allow_over_quota" not in str(e.value) and "hubungi HR" in str(e.value)
+    run(go())
