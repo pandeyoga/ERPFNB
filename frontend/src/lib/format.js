@@ -30,6 +30,47 @@ export function fmtNumber(value, decimals = 0) {
   return Number(value).toLocaleString("id-ID", { maximumFractionDigits: decimals });
 }
 
+/** Jumlah stok/bahan: sampai 3 desimal tanpa nol berlebih — 2.5 → "2,5", 12 → "12", 0.125 → "0,125" (M-175).
+ *  Pakai ini untuk semua qty; `fmtNumber` (tanpa desimal) untuk hitungan dokumen/baris, `fmtRp` untuk uang. */
+export function fmtQty(value, maxDecimals = 3) {
+  if (value == null || value === "" || isNaN(value)) return "-";
+  const n = Number(Number(value).toFixed(maxDecimals));
+  return (n === 0 ? 0 : n).toLocaleString("id-ID", { maximumFractionDigits: maxDecimals });   // -0 → 0
+}
+
+const QTY_THOUSANDS = /^\d{1,3}(\.\d{3})+$/;
+
+/** Isian jumlah → angka. Koma dan titik sama-sama diterima sebagai desimal ("44,5" = "44.5"); titik ribuan diterima bila
+ *  jelas ("1.250,5", "1.250.000"). null = kosong. NaN = tidak bisa dibaca atau meragukan ("1.250" bisa 1250 atau 1,25):
+ *  jangan ditebak, tampilkan `qtyError` (M-189). */
+export function parseQty(value) {
+  if (typeof value === "number") return value;
+  const s = String(value ?? "").replace(/\s/g, "");
+  if (!s) return null;
+  const [whole, frac, more] = s.split(",");
+  if (more === undefined && frac !== undefined && QTY_THOUSANDS.test(whole) && /^\d*$/.test(frac)) {
+    return Number(`${whole.replace(/\./g, "")}.${frac || 0}`);
+  }
+  if (QTY_THOUSANDS.test(s)) {
+    if (s.split(".").length > 2) return Number(s.replace(/\./g, ""));
+    if (!s.startsWith("0")) return NaN;
+  }
+  return /^(\d+[.,]?\d*|[.,]\d+)$/.test(s) ? Number(s.replace(",", ".")) : NaN;
+}
+
+/** Penjelasan kenapa isian jumlah belum bisa dipakai; null bila sudah benar atau kosong. */
+export function qtyError(value) {
+  if (!Number.isNaN(parseQty(value))) return null;
+  const s = String(value).trim();
+  if (QTY_THOUSANDS.test(s)) return `Meragukan: tulis ${s.replace(".", "")} atau ${s.replace(".", ",").replace(/0+$/, "")}`;
+  return "Isi angka, contoh 12,5";
+}
+
+/** Nilai untuk kotak isian jumlah: angka dari server ditulis dengan koma; teks yang sedang diketik dibiarkan. */
+export function qtyText(value) {
+  return typeof value === "number" ? String(value).replace(".", ",") : value ?? "";
+}
+
 export function fmtPct(value, decimals = 1) {
   if (value == null || isNaN(value)) return "-";
   return `${(value > 0 ? "+" : "")}${Number(value).toFixed(decimals)}%`;

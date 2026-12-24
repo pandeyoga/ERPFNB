@@ -22,7 +22,7 @@ import EmptyState from "@/components/shared/EmptyState";
 import LoadingState from "@/components/shared/LoadingState";
 import DataTable from "@/components/shared/DataTable";
 import useOutletScope from "@/hooks/useOutletScope";
-import { fmtRp, fmtNumber } from "@/lib/format";
+import { fmtRp, fmtQty } from "@/lib/format";
 import { toast } from "sonner";
 import { Link } from "react-router-dom";
 import ListToolbar from "@/components/shared/ListToolbar";
@@ -85,7 +85,7 @@ function CellMovementsDialog({ open, onClose, itemName, outletName, itemId, outl
                 { key: "qty", label: "Qty", numeric: true,
                   render: (m) => (
                     <span className={m.qty < 0 ? "text-rose-700 dark:text-rose-300 font-semibold" : "text-emerald-700 dark:text-emerald-300 font-semibold"}>
-                      {fmtNumber(m.qty, 2)}
+                      {fmtQty(m.qty)}
                     </span>
                   ) },
                 { key: "unit_cost", label: "Unit Cost", numeric: true, render: (m) => fmtRp(m.unit_cost) },
@@ -116,9 +116,9 @@ const MatrixCell = memo(function MatrixCell({ rowId, cell, onClick }) {
       title={`Par: ${cell.par_level || 0} (${cell.par_source}) · klik untuk lihat riwayat`}
       data-testid={`matrix-cell-${rowId}-${cell.outlet_id}`}
     >
-      <span>{fmtNumber(cell.qty, cell.qty % 1 === 0 ? 0 : 1)}</span>
+      <span>{fmtQty(cell.qty)}</span>
       {cell.par_level > 0 && (
-        <span className="text-xs font-normal">par {fmtNumber(cell.par_level, 0)}</span>
+        <span className="text-xs font-normal">par {fmtQty(cell.par_level)}</span>
       )}
     </button>
   );
@@ -287,7 +287,7 @@ export default function StockBalanceMatrix() {
                 const t = matrix.totals.by_outlet[o.id] || {};
                 return (
                   <td key={o.id} className="px-2 py-2 text-center text-xs tabular-nums">
-                    <div className="text-xs">{fmtNumber(t.qty || 0, 0)}</div>
+                    <div className="text-xs">{fmtQty(t.qty || 0)}</div>
                     <div className="text-xs text-muted-foreground">{fmtRp(t.value || 0)}</div>
                   </td>
                 );

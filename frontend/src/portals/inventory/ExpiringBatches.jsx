@@ -15,7 +15,7 @@ import StatusPill from "@/components/shared/StatusPill";
 import ListToolbar from "@/components/shared/ListToolbar";
 import { StoreFilter } from "@/components/shared/ScopeControls";
 import useOutletScope from "@/hooks/useOutletScope";
-import { fmtDate, fmtNumber } from "@/lib/format";
+import { fmtDate, fmtQty } from "@/lib/format";
 import { toast } from "sonner";
 
 const DAY_OPTIONS = [
@@ -112,7 +112,7 @@ export default function ExpiringBatches() {
             { key: "qty_remaining", label: "Sisa Qty", numeric: true, sortable: true,
               render: (r) => (
                 <span>
-                  <span className="font-semibold">{fmtNumber(r.qty_remaining, 2)}</span>
+                  <span className="font-semibold">{fmtQty(r.qty_remaining)}</span>
                   <span className="text-xs text-muted-foreground"> {r.unit}</span>
                 </span>
               ) },

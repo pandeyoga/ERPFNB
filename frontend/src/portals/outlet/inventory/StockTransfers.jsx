@@ -19,7 +19,7 @@ import PageHeader from "@/components/shared/PageHeader";
 import CompactStatCard from "@/components/shared/CompactStatCard";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { fmtRp, fmtDate, fmtNumber } from "@/lib/format";
+import { fmtRp, fmtDate, fmtNumber, fmtQty } from "@/lib/format";
 import { toast } from "sonner";
 import { useOutletScopeCtx } from "../OutletScopeContext";
 
@@ -174,7 +174,7 @@ export default function StockTransfers() {
                   {(detail.lines || []).map((ln, i) => (
                     <div key={i} className="flex items-center justify-between p-2.5 text-sm">
                       <span>{ln.item_name || ln.item_id}</span>
-                      <span className="tabular-nums">{fmtNumber(ln.qty)} {ln.unit || ""} · {fmtRp(ln.total_cost || 0)}</span>
+                      <span className="tabular-nums">{fmtQty(ln.qty)} {ln.unit || ""} · {fmtRp(ln.total_cost || 0)}</span>
                     </div>
                   ))}
                 </div>

@@ -15,7 +15,7 @@ import { InlineHelp } from "@/components/shared/InlineHelp";
 import StatusPill from "@/components/shared/StatusPill";
 import EmptyState from "@/components/shared/EmptyState";
 import DataTable from "@/components/shared/DataTable";
-import { fmtRp, fmtDate, fmtNumber, todayJakartaISO } from "@/lib/format";
+import { fmtRp, fmtDate, todayJakartaISO, fmtQty } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
@@ -185,9 +185,9 @@ function OpnameVarianceDrilldown({ s }) {
               return (
                 <tr key={i} className="border-t border-border/30">
                   <td className="py-1.5 pr-3 font-medium">{l.item_name || l.item_id}</td>
-                  <td className="py-1.5 pr-3 text-right tabular-nums">{fmtNumber(l.system_qty || 0, 2)}</td>
-                  <td className="py-1.5 pr-3 text-right tabular-nums">{fmtNumber(l.counted_qty || 0, 2)}</td>
-                  <td className={cn("py-1.5 pr-3 text-right tabular-nums font-medium", v < 0 ? "text-red-700 dark:text-red-400" : "text-emerald-700 dark:text-emerald-400")}>{v > 0 ? `+${fmtNumber(v, 2)}` : fmtNumber(v, 2)}</td>
+                  <td className="py-1.5 pr-3 text-right tabular-nums">{fmtQty(l.system_qty || 0)}</td>
+                  <td className="py-1.5 pr-3 text-right tabular-nums">{l.counted_qty == null ? "—" : fmtQty(l.counted_qty)}</td>
+                  <td className={cn("py-1.5 pr-3 text-right tabular-nums font-medium", v < 0 ? "text-red-700 dark:text-red-400" : "text-emerald-700 dark:text-emerald-400")}>{v > 0 ? `+${fmtQty(v)}` : fmtQty(v)}</td>
                   <td className="py-1.5 pr-3 text-right tabular-nums">{fmtRp(v * Number(l.unit_cost || 0))}</td>
                 </tr>
               );
