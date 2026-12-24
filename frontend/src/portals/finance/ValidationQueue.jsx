@@ -1,7 +1,7 @@
 /** Sales Validation Queue — Finance approves submitted DS → generates JE. */
 import { useEffect, useState, useCallback } from "react";
-import { Link } from "react-router-dom";
-import { ClipboardCheck, CheckCircle2, XCircle, Eye, Clock, ChevronLeft, ChevronRight } from "lucide-react";
+import { Link, useSearchParams } from "react-router-dom";
+import { ClipboardCheck, CheckCircle2, XCircle, Eye, Clock, ChevronLeft, ChevronRight, FileImage } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -21,19 +21,23 @@ import { confirmDialog } from "@/components/shared/confirmDialog";
 import { useAuth } from "@/lib/auth";
 import { canOpenPath } from "@/lib/unifiedNav";
 
+const STATUSES = ["submitted", "validated", "rejected"];
+
 export default function ValidationQueue() {
+  const [params, setParams] = useSearchParams(); // ?status=&id= dari notifikasi tutup harian
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
   // Default = yang benar-benar menunggu; tanpa filter API mengembalikan juga yang sudah
   // divalidasi/ditolak (dulu tampil "303 menunggu" lengkap dengan tombol Validasi).
-  const [status, setStatus] = useState("submitted");
+  const [status, setStatus] = useState(() => (STATUSES.includes(params.get("status")) ? params.get("status") : "submitted"));
   const [meta, setMeta] = useState({ total: 0, per_page: 50 });
   const [reject, setReject] = useState(null);
   const [reason, setReason] = useState("");
   const [actingId, setActingId] = useState(null);
   const [detail, setDetail] = useState(null);   // baris yang rinciannya dibuka di dalam layar ini (M-235)
   const { user } = useAuth();
+  const linkedId = params.get("id");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -58,6 +62,14 @@ export default function ValidationQueue() {
       toast.error(e.response?.data?.errors?.[0]?.message || "Rincian gagal dimuat. Coba buka lagi.");
     }
   }
+
+  useEffect(() => {
+    if (!linkedId) return;
+    if (STATUSES.includes(params.get("status"))) setStatus(params.get("status"));
+    openDetail({ id: linkedId });
+    setParams((p) => { const next = new URLSearchParams(p); next.delete("id"); return next; }, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- dibuka sekali per tautan
+  }, [linkedId]);
 
   async function validate(ds) {
     if (actingId) return; // RC-12/POS-03: one in-flight action at a time (no double-posting)
@@ -195,12 +207,27 @@ export default function ValidationQueue() {
       <Dialog open={!!detail} onOpenChange={(o) => !o && setDetail(null)}>
         <DialogContent data-testid="vq-detail-dialog" className="max-w-3xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>{detail ? `Penjualan ${detail.outlet_name} · ${fmtDate(detail.sales_date)}` : ""}</DialogTitle>
+            <DialogTitle>{detail?.sales_date ? `Penjualan ${detail.outlet_name || "toko"} · ${fmtDate(detail.sales_date)}` : "Memuat rincian penjualan…"}</DialogTitle>
             <DialogDescription>
-              {detail ? `Grand total ${fmtRp(detail.grand_total || 0)} · ${detail.transaction_count || 0} transaksi` : ""}
+              {detail?.sales_date ? `Grand total ${fmtRp(detail.grand_total || 0)} · ${detail.transaction_count || 0} transaksi` : ""}
             </DialogDescription>
           </DialogHeader>
           {detail && <div className="nested-cards"><DailySalesBreakdown ds={detail} loading={detail.loading} /></div>}
+          {detail?.daily_close && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3 text-sm" data-testid="vq-daily-close">
+              <span>
+                Hari sudah ditutup{detail.daily_close.closed_by_name ? ` oleh ${detail.daily_close.closed_by_name}` : ""}.
+                {!detail.daily_close.deposit_slip_url && (detail.no_sales ? " Tidak ada penjualan, slip setoran tidak diperlukan." : " Slip setoran tidak tercatat.")}
+              </span>
+              {detail.daily_close.deposit_slip_url && (
+                <Button asChild size="sm" variant="outline">
+                  <a href={`${process.env.REACT_APP_BACKEND_URL || ""}${detail.daily_close.deposit_slip_url}`} target="_blank" rel="noopener noreferrer" data-testid="vq-daily-close-slip">
+                    <FileImage className="h-4 w-4" /> Lihat slip setoran
+                  </a>
+                </Button>
+              )}
+            </div>
+          )}
           <DialogFooter>
             <Button variant="outline" onClick={() => setDetail(null)} data-testid="vq-detail-close">Tutup</Button>
             {detail?.journal_entry_id && canOpenPath(user, `/finance/journals/${detail.journal_entry_id}`) && (

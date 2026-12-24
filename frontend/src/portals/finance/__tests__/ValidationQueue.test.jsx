@@ -21,7 +21,9 @@ jest.mock("@/lib/api", () => ({
 }));
 jest.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { permissions: ["finance.sales.validate"] } }) }));
 jest.mock("@/lib/unifiedNav", () => ({ canOpenPath: () => false }));
-jest.mock("react-router-dom", () => ({ Link: ({ to, children, ...rest }) => <a href={to} {...rest}>{children}</a> }), { virtual: true });
+let mockQuery = "";
+const mockSetParams = jest.fn();
+jest.mock("react-router-dom", () => ({ useSearchParams: () => [new URLSearchParams(mockQuery), (...a) => mockSetParams(...a)], Link: ({ to, children, ...rest }) => <a href={to} {...rest}>{children}</a> }), { virtual: true });
 jest.mock("@/components/shared/PageHeader", () => ({ __esModule: true, default: ({ title }) => <h1>{title}</h1> }));
 jest.mock("sonner", () => ({ toast: { error: jest.fn(), success: jest.fn() } }));
 
@@ -32,7 +34,7 @@ const buka = async (row = ROW) => {
 };
 const klik = async (testId) => { await act(async () => { fireEvent.click(screen.getAllByTestId(testId)[0]); }); };
 
-beforeEach(() => { mockGet.mockReset().mockImplementation(jawab); mockPost.mockReset(); toast.success.mockClear(); });
+beforeEach(() => { mockQuery = ""; mockGet.mockReset().mockImplementation(jawab); mockPost.mockReset(); toast.success.mockClear(); });
 
 test("Detail membuka rincian channel & pembayaran di layar yang sama", async () => {
   await buka();
@@ -69,4 +71,13 @@ test("laporan tanpa penjualan: dialog & pesan tidak mengaku membuat jurnal", asy
 test("tab Ditolak menampilkan alasannya", async () => {
   await buka({ ...ROW, status: "rejected", rejected_reason: "Setoran kurang" });
   expect(screen.getAllByTestId("vq-reason-d1")[0]).toHaveTextContent("Setoran kurang");
+});
+
+test("tautan notifikasi tutup harian: tab Tervalidasi, rincian terbuka, slip setoran bisa dilihat", async () => {
+  mockQuery = "status=validated&id=d1";
+  await buka({ ...ROW, status: "validated", daily_close: { status: "closed", closed_by_name: "Manajer", deposit_slip_url: "/api/uploads/s1" } });
+  expect(mockGet).toHaveBeenCalledWith("/finance/validation-queue", { params: expect.objectContaining({ status: "validated" }) });
+  expect(await screen.findByTestId("vq-daily-close-slip")).toHaveAttribute("href", expect.stringContaining("/api/uploads/s1"));
+  expect(screen.getByTestId("vq-detail-dialog")).toHaveTextContent("Toko 1");
+  expect(mockSetParams).toHaveBeenCalled();
 });
