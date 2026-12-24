@@ -13,7 +13,7 @@ jest.mock("@/components/shared/InlineHelp", () => ({ InlineHelp: () => null }));
 jest.mock("react-router-dom", () => ({
   useNavigate: () => () => {},
   Link: ({ to, children, ...rest }) => <a href={to} {...rest}>{children}</a>,
-}));
+}), { virtual: true });
 
 const KPI = {
   sales_today: null, today_reported_outlets: 0, outlets_expected: 7, today_awaiting_validation: 0,
