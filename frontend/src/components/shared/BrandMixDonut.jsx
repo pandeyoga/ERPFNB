@@ -46,7 +46,7 @@ export default function BrandMixDonut({ rows = [], onSliceClick, size = 180 }) {
               data={chartData}
               cx="50%"
               cy="50%"
-              innerRadius={size * 0.31}
+              innerRadius={size * 0.35}
               outerRadius={size * 0.44}
               paddingAngle={2}
               dataKey="value"
@@ -89,7 +89,7 @@ export default function BrandMixDonut({ rows = [], onSliceClick, size = 180 }) {
           <div className="text-[11px] uppercase tracking-wide text-muted-foreground">
             {focused ? focused.name : "Total"}
           </div>
-          <div className="text-base font-bold tabular-nums">
+          <div className="text-sm font-bold tabular-nums">
             {focused ? `${focused.share_pct?.toFixed?.(1) ?? "0"}%` : fmtRp(grandTotal)}
           </div>
           {focused && (

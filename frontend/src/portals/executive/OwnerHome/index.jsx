@@ -28,6 +28,7 @@ import { InlineHelp } from "@/components/shared/InlineHelp";
 import CompactStatCard from "@/components/shared/CompactStatCard";
 import PageHeader from "@/components/shared/PageHeader";
 import EmptyState from "@/components/shared/EmptyState";
+import { todaySales } from "../salesReport";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -151,6 +152,7 @@ export default function OwnerHome() {
 
   // Derived
   const summary = home?.summary || {};
+  const today = todaySales(summary);
   const openAnomalies = anomalySummary?.counts?.open ?? 0;
   const severeAnomalies = anomalySummary?.counts?.severe ?? 0;
   const totalPending = approvalCounts?.total ?? 0;
@@ -216,8 +218,8 @@ export default function OwnerHome() {
         <CompactStatCard
           testIdPrefix="owner-kpi"
           label="Revenue Hari Ini"
-          value={fmtRp(summary.sales_today || 0)}
-          sub="Daily sales tervalidasi"
+          value={today.value}
+          sub={today.sub}
           icon={TrendingUp}
           color="aurora-1"
           loading={loading}
