@@ -80,7 +80,7 @@ test("satuan berbeda dari satuan stok → tidak menampilkan hasil hitungan yang 
 });
 
 test("konfirmasi setuju menyebut barang dan arahnya", async () => {
-  mockRows = [{ id: "a1", doc_no: "ADJ-1", status: "submitted", reason: "waste", outlet_id: "o1", adjustment_date: "2026-12-20", net_value: -50000,
+  mockRows = [{ id: "a1", doc_no: "ADJ-1", status: "submitted", viewer: { can_approve: true, can_reject: true }, reason: "waste", outlet_id: "o1", adjustment_date: "2026-12-20", net_value: -50000,
     lines: [{ item_id: "susu", item_name: "Susu UHT", qty_delta: -2.5, unit: "kg", unit_cost: 20000 }] }];
   render(<><AdjustmentList embedded /><ConfirmDialogHost /></>);
   fireEvent.click(screen.getAllByTestId("adj-approve-a1")[0]);
