@@ -138,11 +138,23 @@ def _hints(desc: str, data: dict) -> tuple[Optional[set], Optional[set]]:
         named, kinds = True, kinds | (_subset(methods, card, "kredit", "credit") or card)
     if not (kinds & card) and words & {"edc", "kartu", "card", "visa", "mastercard", "gpn", "jcb"}:
         named, kinds = True, kinds | card
-    count = Counter(w for o in data["outlets"].values() for w in set(_words(o.get("name"))))
-    outlets = {i for i, o in data["outlets"].items()
-               if (len(str(o.get("code") or "")) >= 3 and str(o["code"]).lower() in words)
-               or any(len(w) >= 4 and w not in _GENERIC and count[w] == 1 and w in words for w in _words(o.get("name")))}
-    return (kinds if named else None), (outlets or None)
+    return (kinds if named else None), _named_outlets(desc, data["outlets"])
+
+
+def _named_outlets(desc: str, outlets: dict) -> Optional[set]:
+    """Toko yang disebut keterangan mutasi: kode, nama lengkap sebagai frasa ("The Bakery" — juga bila semua katanya umum),
+    atau kata khas namanya. Kata yang dipakai beberapa toko ("Kemang") = salah satu dari toko-toko itu. None = tidak disebut."""
+    said = _words(desc)
+    words, line = set(said), f" {' '.join(said)} "
+    names = {i: _words(o.get("name")) for i, o in outlets.items()}
+    full = {i: f" {' '.join(w)} " for i, w in names.items() if w and f" {' '.join(w)} " in line}
+    full = {i for i, a in full.items() if not any(a != b and a in b for b in full.values())}   # "The Bakery Kemang" ≠ "The Bakery"
+    own = {i: {w for w in ws if len(w) >= 4 and w not in _GENERIC and w in words} for i, ws in names.items()}
+    count = Counter(w for ws in own.values() for w in ws)
+    found = full | {i for i, o in outlets.items() if len(str(o.get("code") or "")) >= 3 and str(o["code"]).lower() in words} \
+        | {i for i, ws in own.items() if any(count[w] == 1 for w in ws)}
+    shared = {i for i, ws in own.items() if ws}
+    return found or (shared if len(shared) < len(outlets) else None) or None
 
 
 def _combos(rdate: date, data: dict, groups: list) -> list[dict]:
