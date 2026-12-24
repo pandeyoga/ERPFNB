@@ -329,3 +329,38 @@ def test_total_gr_mengikuti_diskon_dan_pajak_tiap_baris_po(db, frozen):
                                  "lines": [{"po_line_index": 0, "qty_received": 2}, {"po_line_index": 1, "qty_received": 2}]}, user=A)
     gr = run(go())
     assert (gr["subtotal"], gr["tax_total"], gr["grand_total"]) == (259_999.99, 6_600, 266_599.99)
+
+
+def test_ppn_po_dari_rfq_sama_dengan_po_biasa(db, frozen):
+    """Dulu 12% dari harga penuh, juga untuk vendor yang status PKP-nya belum diisi."""
+    from services import procurement_service as ps, rfq_service as rs, tax_rules_id as rules
+
+    async def terima(pkp):
+        await db.vendors.update_one({"id": "v-1"}, {"$set": {"pkp": pkp}})
+        rfq = await rs.create_rfq({"outlet_id": "o-1", "vendor_ids": ["v-1"],
+                                   "items": [{"item_id": "beras", "item_name": "Beras", "qty": 10, "uom": "kg"}]}, A)
+        await rs.upsert_quote(rfq["id"], "v-1", {"lines": [{"line_id": rfq["items"][0]["line_id"], "unit_price": 109_000}]})
+        return (await rs.accept_quote(rfq["id"], "v-1", A))["po"]
+
+    async def go():
+        await _world(db)
+        pkp, kosong, non = await terima("pkp"), await terima(None), await terima("non_pkp")
+        biasa = await ps.create_po({"vendor_id": "v-1", "outlet_id": "o-1", "lines": [
+            {"item_id": "beras", "item_name": "Beras", "unit": "kg", "qty": 10, "unit_cost": 109_000, "tax_rate": 11}]}, user=A)
+        return pkp, kosong, non, biasa
+    pkp, kosong, non, biasa = run(go())
+    resmi = rules.compute_ppn_document([1_090_000], rules.ppn_terms(_d(0)))["ppn"]
+    assert pkp["tax_total"] == biasa["tax_total"] == int(resmi) == 119_900
+    assert pkp["lines"][0]["tax_rate"] == 0.11
+    assert kosong["tax_total"] == non["tax_total"] == 0
+    assert "status PKP vendor ini belum diisi" in kosong["notes"] and "PKP" not in non["notes"] + pkp["notes"]
+
+
+@pytest.mark.parametrize("setelan,hasil", [("0.12", 0.11), ("0.11", 0.11), ("12", 0.11), ("0.1", 0.1)])
+def test_tarif_ppn_pembelian_setelan_admin(db, monkeypatch, setelan, hasil):
+    from services import rfq_service as rs, tax_service
+
+    async def nilai(_key):
+        return setelan
+    monkeypatch.setattr(tax_service, "get_value", nilai)
+    assert run(rs.purchase_ppn_rate("2026-12-13")) == hasil
