@@ -42,8 +42,9 @@ async def list_payments(
 
 
 @router.get("/{pay_id}")
-async def get_payment(pay_id: str, user: dict = Depends(require_perm("finance.ap.read"))):
-    return ok_envelope(await payment_service.get_payment(pay_id))
+async def get_payment(pay_id: str,
+                      user: dict = Depends(approval_service.require_reader_or_approver("payment_request", "finance.ap.read"))):
+    return ok_envelope(await payment_service.get_payment(pay_id, user=user))
 
 
 @router.post("")

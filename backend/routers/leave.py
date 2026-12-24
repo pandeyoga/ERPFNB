@@ -3,7 +3,7 @@ from typing import Optional
 from fastapi import APIRouter, Body, Depends, Query
 
 from core.exceptions import ForbiddenError, NotFoundError, ok_envelope, ValidationError
-from core.security import current_user, ensure_doc_scope, get_user_permissions, load_scoped, require_perm, scoped_outlet_ids
+from core.security import current_user, ensure_doc_scope, get_user_permissions, load_scoped, scoped_outlet_ids
 from models.hr_in import LeaveCreateIn, LeaveUpdateIn, NoteIn, ReasonIn  # P3 / G9: body bermodel
 from models.leave_request import LEAVE_TYPES
 from services import approval_service, leave_service
@@ -127,7 +127,7 @@ async def cancel_leave(leave_id: str, user: dict = Depends(current_user)):
 async def approve_leave(
     leave_id: str,
     body: NoteIn = Body(default=NoteIn()),
-    user: dict = Depends(require_perm("hr.leave.approve")),
+    user: dict = Depends(approval_service.require_approver("leave_request")),
 ):
     await load_scoped("leave_requests", leave_id, user, label="Cuti")  # S-09
     result = await approval_service.approve(
@@ -140,7 +140,7 @@ async def approve_leave(
 async def reject_leave(
     leave_id: str,
     body: ReasonIn,
-    user: dict = Depends(require_perm("hr.leave.approve")),
+    user: dict = Depends(approval_service.require_approver("leave_request")),
 ):
     reason = (body.reason or "").strip()
     if not reason:

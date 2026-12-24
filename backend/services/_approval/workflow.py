@@ -11,6 +11,7 @@ from services._approval.constants import (
     ENTITY_COLLECTIONS,
     _now,
 )
+from services._approval.step_perms import reject_maker_steps
 
 
 async def get_workflow(entity_type: str) -> Optional[dict]:
@@ -54,6 +55,7 @@ async def create_workflow(payload: dict, *, user: dict) -> dict:
     for t in tiers:
         if not (t.get("steps") or []):
             raise ValidationError("Setiap tier harus punya steps", field="rule_data.tiers")
+    reject_maker_steps(rule_data["entity_type"], tiers)
     # Soft-archive any active workflow for the same entity_type
     await db.business_rules.update_many(
         {
@@ -88,6 +90,10 @@ async def update_workflow(rule_id: str, patch: dict, *, user: dict) -> dict:
     if not before:
         raise NotFoundError("Rule")
     update = {k: v for k, v in patch.items() if v is not None}
+    if before.get("rule_type") == "approval_workflow" and (update.get("active") or "rule_data" in update):
+        # SEC-4: juga saat versi lama diaktifkan lagi
+        data = update.get("rule_data") or before.get("rule_data") or {}
+        reject_maker_steps(data.get("entity_type"), data.get("tiers"))
     update["updated_at"] = _now()
     update["version"] = int(before.get("version", 1)) + 1
     await db.business_rules.update_one({"id": rule_id}, {"$set": update})

@@ -3,8 +3,9 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Query
 from pydantic import Field
 
-from core.exceptions import ok_envelope
-from core.security import current_user, get_user_permissions, load_scoped
+from core.db import serialize
+from core.exceptions import ForbiddenError, ValidationError, ok_envelope
+from core.security import current_user, load_scoped
 from models.money_in import BodyIn, Id, OptDate, Short, Text
 from services import approval_service
 
@@ -96,24 +97,6 @@ async def my_counts(
     ))
 
 
-_QUICK_ACTION_PERMS = {
-    "purchase_request": ("procurement.pr.approve",),
-    "purchase_order": ("procurement.po.approve",),
-    "stock_adjustment": ("inventory.adjustment.approve",),
-    "employee_advance": ("hr.advance.approve",),
-    "payment_request": ("finance.payment.approve", "finance.payment_request.approve"),
-    "budget": ("executive.budget.approve",),
-    "leave_request": ("hr.leave.approve",),
-    "reimbursement": ("hr.reimburse.approve",),
-    "overtime": ("hr.overtime.approve",),
-    "cash_voucher": ("finance.voucher.approve", "finance.voucher.approve_high"),
-    "fund_transfer": ("finance.voucher.approve", "finance.voucher.approve_high"),
-    "credit_note": ("finance.voucher.approve", "finance.voucher.approve_high"),
-    "petty_cash": ("finance.payment.approve", "outlet.daily_sales.validate"),       # keduanya (holds_required)
-    "urgent_purchase": ("finance.payment.approve",),
-}
-
-
 @router.post("/quick-action")
 async def quick_action(body: QuickActionIn,
                         user: dict = Depends(current_user)):
@@ -121,7 +104,6 @@ async def quick_action(body: QuickActionIn,
 
     Body: { entity_type, entity_id, action: 'approve'|'reject', note?, reason? }
     """
-    from core.exceptions import ValidationError
     et, eid, action = body.entity_type, body.entity_id, body.action
     note = body.note
     reason = body.reason if body.reason is not None else ""
@@ -131,17 +113,15 @@ async def quick_action(body: QuickActionIn,
         raise ValidationError("entity_id wajib", field="entity_id")
     if action not in ("approve", "reject"):
         raise ValidationError("action harus 'approve' atau 'reject'", field="action")
-    # SEC-05: enforce the same guard as each entity's native approve endpoint
-    required = _QUICK_ACTION_PERMS.get(et)
-    if not required:
-        raise ValidationError(f"Quick action belum support {et}", field="entity_type")
-    from core.exceptions import ForbiddenError
-    perms = await get_user_permissions(user)
-    if not approval_service.holds_required(et, perms, required):
-        raise ForbiddenError(f"Butuh izin: {', '.join(required)}", code="INSUFFICIENT_PERMISSION")
-    # S-09: lingkup toko dokumen (sama dengan antrean) — dokumen toko lain = 404
-    await load_scoped(ENTITY_QUERY_PROFILES[et]["collection"], eid, user,
-                      fields=approval_service.scope_fields(et), label=f"{et}")
+    # SEC-05 / M-110: satu aturan dengan antrean, halaman dokumen & eksekusi (`_approval/authority.decide`). Urutannya:
+    # bukan penyetuju jenis ini → 403; dokumen toko lain → 404 (S-09); lalu tahap yang sedang berjalan.
+    if not await approval_service.may_approve_type(user, et):
+        raise ForbiddenError("Anda bukan penyetuju dokumen jenis ini", code="INSUFFICIENT_PERMISSION")
+    doc = await load_scoped(ENTITY_QUERY_PROFILES[et]["collection"], eid, user,
+                            fields=approval_service.scope_fields(et), label=f"{et}")
+    verdict = await approval_service.decide(et, serialize(doc), user, warn=False)
+    if verdict["code"] not in (None, "NOT_PENDING") and not verdict["can_approve" if action == "approve" else "can_reject"]:
+        raise ForbiddenError(verdict["reason"], code=verdict["code"])     # NOT_PENDING: pesan status dari service-nya
 
     if et == "purchase_request":
         from services import procurement_service

@@ -588,12 +588,12 @@ async def reject_adjustment(id_: str, *, user: dict, reason: str) -> dict:
     return res["entity"]
 
 
-async def get_adjustment_approval_state(id_: str) -> dict:
+async def get_adjustment_approval_state(id_: str, *, user: dict | None = None) -> dict:
     db = get_db()
     adj = await db.adjustments.find_one({"id": id_, "deleted_at": None})
     if not adj:
         raise NotFoundError("Adjustment")
-    return await approval_service.evaluate("stock_adjustment", serialize(adj))
+    return await approval_service.with_viewer("stock_adjustment", serialize(adj), user)
 
 
 async def _post_adjustment_movements(adj: dict, *, user: dict) -> dict:

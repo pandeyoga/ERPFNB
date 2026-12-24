@@ -17,7 +17,7 @@ from models.hr_in import (  # P3 / G9: body bermodel (daftar-putih bertipe)
     ApplicationStatusIn, FocIn, IncentiveCalcIn, IncentiveSchemeIn, JobApplicationUpdateIn, JobListingIn, NoteIn,
     PayrollCreateIn, ReasonIn, SalaryMasterIn, ServiceChargeCalcIn,
 )
-from services import hr_service
+from services import approval_service, hr_service
 
 router = APIRouter(prefix="/api/hr", tags=["hr"])
 
@@ -123,7 +123,7 @@ async def submit_advance(adv_id: str,
 
 @router.post("/advances/{adv_id}/approve")
 async def approve_advance(adv_id: str, body: NoteIn = Body(default=NoteIn()),
-                          user: dict = Depends(require_perm("hr.advance.approve"))):
+                          user: dict = Depends(approval_service.require_approver("employee_advance"))):
     await _advance(adv_id, user)
     return ok_envelope(await hr_service.approve_advance(
         adv_id, user=user, note=body.note))
@@ -131,7 +131,7 @@ async def approve_advance(adv_id: str, body: NoteIn = Body(default=NoteIn()),
 
 @router.post("/advances/{adv_id}/reject")
 async def reject_advance(adv_id: str, body: ReasonIn,
-                         user: dict = Depends(require_perm("hr.advance.approve"))):
+                         user: dict = Depends(approval_service.require_approver("employee_advance"))):
     await _advance(adv_id, user)
     return ok_envelope(await hr_service.reject_advance(
         adv_id, user=user, reason=body.reason or ""))
@@ -139,9 +139,10 @@ async def reject_advance(adv_id: str, body: ReasonIn,
 
 @router.get("/advances/{adv_id}/approval-state")
 async def advance_approval_state(adv_id: str,
-                                 user: dict = Depends(require_any_perm("hr.advance.read", "hr.advance.approve"))):
+                                 user: dict = Depends(approval_service.require_reader_or_approver(
+                                     "employee_advance", "hr.advance.read", "hr.advance.approve"))):
     await _advance(adv_id, user)  # R6-01: dulu cukup login (nominal kasbon terbaca siapa saja)
-    return ok_envelope(await hr_service.get_advance_approval_state(adv_id))
+    return ok_envelope(await hr_service.get_advance_approval_state(adv_id, user=user))
 
 
 @router.post("/advances/{adv_id}/installments/{period}/mark-paid")

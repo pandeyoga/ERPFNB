@@ -63,19 +63,29 @@ async def approval_threshold() -> float:
         return float(DEFAULT_THRESHOLD)
 
 
+def _needs_high(amount: float, threshold: float) -> bool:
+    return to_cents(amount, rounding=HALF_UP) > to_cents(threshold, rounding=HALF_UP)
+
+
 async def required_perm(amount: float) -> str:
     """Izin penyetuju menurut nominal vs ambang (setelan rupiah) — dibandingkan dalam sen (ADR-0012)."""
-    threshold = to_cents(await approval_threshold(), rounding=HALF_UP)
-    return APPROVE_HIGH if to_cents(amount, rounding=HALF_UP) > threshold else APPROVE
+    return APPROVE_HIGH if _needs_high(amount, await approval_threshold()) else APPROVE
+
+
+def approval_denied(perms, amount: float, threshold: float) -> Optional[str]:
+    """Alasan pemegang `perms` tidak boleh menyetujui nominal ini (None = boleh).
+    Dipakai eksekusi (`_assert_can_approve`) dan antrean/panel (`_approval/authority.decide`)."""
+    if "*" in perms or APPROVE_HIGH in perms:
+        return None
+    if _needs_high(amount, threshold):
+        return f"Nominal di atas Rp {threshold:,.0f} perlu persetujuan Finance Manager".replace(",", ".")
+    return None if APPROVE in perms else "Tidak punya izin menyetujui voucher kas/bank"
 
 
 async def _assert_can_approve(user: dict, amount: float) -> None:
-    need = await required_perm(amount)
-    if not _has(user, need) and not (need == APPROVE and _has(user, APPROVE_HIGH)):
-        limit = await approval_threshold()
-        msg = (f"Nominal di atas Rp {limit:,.0f} perlu persetujuan Finance Manager" if need == APPROVE_HIGH
-               else "Tidak punya izin menyetujui voucher kas/bank")
-        raise ForbiddenError(msg.replace(",", "."), code="VOUCHER_APPROVAL_REQUIRED")
+    msg = approval_denied(_perms(user), amount, await approval_threshold())
+    if msg:
+        raise ForbiddenError(msg, code="VOUCHER_APPROVAL_REQUIRED")
 
 
 async def _sod(entity_type: str, doc: dict, user: dict, *, action: str = "approve", log: bool = False) -> bool:

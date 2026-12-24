@@ -13,12 +13,11 @@ from typing import Optional
 from core.db import get_db, serialize
 from core.exceptions import NotFoundError
 from core.money import cents_to_float, read_cents
-from core.security import SCOPE_ALL_KEY, attach_outlet_scope, doc_in_scope, get_user_permissions, load_scoped
+from core.security import SCOPE_ALL_KEY, attach_outlet_scope, doc_in_scope, load_scoped
 
+from services._approval.authority import decide, viewer_context
 from services._approval.constants import ENTITY_FILTERS
-from services._approval.delegations import _check_delegation
 from services._approval.evaluator import compute_amount, evaluate
-from services._approval.permissions import FINANCE_SOD_TYPES, SOD_OVERRIDE_PERM, _user_matches_step, maker_of
 from services._outlet_budget._common import pr_estimate_sen
 
 # Field nominal per jenis dokumen tanpa workflow (dibaca dalam sen — ADR-0012; `overtime` memakai jam, bukan uang)
@@ -223,11 +222,11 @@ def default_required_perms(entity_type: str) -> list[str]:
     """Izin penyetuju untuk dokumen tanpa workflow (persetujuan satu langkah lama)."""
     return {
         "purchase_request": ["procurement.pr.approve"],
-        "purchase_order":   ["procurement.po.approve", "procurement.po.send"],
+        "purchase_order":   ["procurement.po.approve"],
         "stock_adjustment": ["inventory.adjustment.approve"],
         "employee_advance": ["hr.advance.approve"],
         "payment_request":  ["finance.payment.approve"],
-        "budget":           ["finance.budget.update"],
+        "budget":           ["executive.budget.approve"],
         "leave_request":    ["hr.leave.approve"],
         "reimbursement":    ["hr.reimburse.approve"],
         "overtime":         ["hr.overtime.approve"],
@@ -237,7 +236,7 @@ def default_required_perms(entity_type: str) -> list[str]:
         "petty_cash":       ["finance.payment.approve", "outlet.daily_sales.validate"],
         "urgent_purchase":  ["finance.payment.approve"],
         "stock_transfer":   ["inventory.adjustment.approve"],
-        "ar_invoice":       ["finance.ar.send"],
+        "ar_invoice":       ["finance.payment.approve"],
     }.get(entity_type, [])
 
 
@@ -314,29 +313,22 @@ async def build_queue(
 ) -> list[dict]:
     """Dokumen yang menunggu persetujuan, terbaru dulu.
 
-    `user` diisi → antrean pengguna itu: hanya langkah aktif yang izinnya (dari peran, lihat
-    `core.security.get_user_permissions`) cocok; pengajuan self-service miliknya sendiri tidak ikut.
+    `user` diisi → antrean pengguna itu: hanya dokumen yang BENAR-BENAR bisa disetujuinya sekarang (`authority.decide`,
+    aturan yang sama dengan eksekusi): cocok dengan tahap berjalan, bukan pembuatnya, belum menyetujui tahap lain (M-109).
     `user=None` → antrean GLOBAL: semua dokumen yang masih menunggu siapa pun (tanpa filter izin/toko) — dipakai
-    konsumen tanpa pengguna seperti jadwal laporan. Untuk Super Admin ('*') hasilnya sama dengan antrean global,
-    kecuali pengajuan self-service miliknya sendiri dan dokumen keuangan buatannya sendiri (SoD P2-5, kecuali izin
-    eksplisit `finance.sod.override`).
+    konsumen tanpa pengguna seperti jadwal laporan.
 
     Filter opsional: `entity_types` (default semua), `min_amount` (nominal ≥), `outlet_only` (hanya toko pengguna).
     """
     db = get_db()
     if user is not None:
-        user_perms = await get_user_permissions(user)
-        is_super = "*" in user_perms
+        ctx = await viewer_context(user)
+        is_super = "*" in ctx["perms"]
         user_outlets = list(user.get("outlet_ids") or [])
         if SCOPE_ALL_KEY not in user:            # pengguna dari luar HTTP (digest/bot) belum ditandai
-            user = await attach_outlet_scope({**user, "permissions": sorted(user_perms)})
-        # delegasi dicek per dokumen hanya bila pengguna memang punya delegasi aktif (satu query di sini)
-        has_delegation = bool(await db.approval_delegations.find_one(
-            {"delegate_id": user["id"], "active": True, "deleted_at": None}, {"_id": 1}))
-        # P2-5 / L-42: dokumen keuangan buatan sendiri tidak masuk antrean (SoD), kecuali izin eksplisit override
-        sod_override = SOD_OVERRIDE_PERM in (set(user_perms) | set(user.get("permissions") or []))
+            user = await attach_outlet_scope({**user, "permissions": sorted(ctx["perms"])})
     else:
-        user_perms, is_super, user_outlets, has_delegation, sod_override = set(), True, [], False, True
+        is_super, user_outlets, ctx = True, [], None
 
     types = entity_types or list(ENTITY_QUERY_PROFILES.keys())
     out: list[dict] = []
@@ -348,11 +340,6 @@ async def build_queue(
         q = {**ENTITY_FILTERS.get(et, {}), "deleted_at": None, sf: {"$in": profile["statuses"]}}
         async for d in db[profile["collection"]].find(q, {"_id": 0}).sort("created_at", -1).limit(500):
             entity = serialize(d)
-            if user is not None and et in SELF_SERVICE_TYPES and entity.get("user_id") == user["id"]:
-                continue                                    # tidak menyetujui pengajuan sendiri
-            if (user is not None and et in FINANCE_SOD_TYPES and not sod_override
-                    and maker_of(entity) == user["id"]):
-                continue                                    # SoD: pembuat tidak memutus dokumennya sendiri
             if user is not None and not is_super and not doc_in_scope(user, entity, scope_fields(et)):
                 continue                                    # S-09: dokumen toko di luar lingkup pengguna
             try:
@@ -366,18 +353,8 @@ async def build_queue(
             if step_idx is None or step_idx >= len(steps):
                 continue
             step = steps[step_idx]
-            if is_super:
-                eligible = True
-            elif state.get("has_workflow"):
-                # aturan yang sama dengan saat menyetujui: mode permission/role/user + delegasi (audit B14)
-                eligible = await _user_matches_step(user, step, entity_type=et, perms=user_perms,
-                                                    check_delegation=has_delegation)
-            else:
-                # Tanpa workflow → izin bawaan per dokumen / per jenis
-                required = entity.get("required_perms") or default_required_perms(et)
-                eligible = (not required or holds_required(et, user_perms, required)
-                            or (has_delegation and await _check_delegation(user["id"], required, entity_type=et)))
-            if not eligible:
+            verdict = await decide(et, entity, user, state=state, ctx=ctx) if user is not None else {}
+            if user is not None and not verdict["can_approve"]:
                 continue
 
             # nominal sudah rupiah tepat (cermin sen dari evaluate/legacy_amount); lembur = jam
@@ -414,6 +391,9 @@ async def build_queue(
                 "deadline_hours": deadline_hours,
                 "hours_until_deadline": hours_until_deadline,
                 "is_overdue": is_overdue,
+                # M-109/M-100: untuk dialog konfirmasi — tahap sesudah ini & akibat menyetujui tahap bawah
+                "next_step_label": verdict.get("next_step_label"),
+                "approve_warning": verdict.get("warning"),
             })
     ids = list({x["outlet_id"] for x in out if x["outlet_id"]})
     names = {o["id"]: o.get("name") async for o in db.outlets.find({"id": {"$in": ids}}, {"_id": 0, "id": 1, "name": 1})} if ids else {}

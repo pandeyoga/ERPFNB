@@ -133,6 +133,13 @@ async def lifespan(_: FastAPI):
     except Exception:  # noqa: BLE001
         logger.exception("recurring_journal_legacy_migration_failed")
 
+    try:  # SEC-4: matriks persetujuan bawaan yang sudah tersimpan → izin menyetujui (langkah buatan pengguna tidak diubah)
+        from services._approval.step_perms import migrate_stored_steps
+        await run_migration("approval_step_perms", migrate_stored_steps, mode=ONCE,
+                            title="SEC-4: tahap persetujuan bawaan memakai izin menyetujui")
+    except Exception:  # noqa: BLE001
+        logger.exception("approval_step_perms_migration_failed")
+
     try:  # P1-3 (L-15/L-40/L-35): kosakata movement_type, total_cost bertanda, transfer in_transit, saldo biaya (idempoten)
         from services._inventory.valuation import migrate_inventory_ledger
         await run_migration("inventory_ledger", migrate_inventory_ledger,
