@@ -12,7 +12,18 @@ jest.mock("@/components/shared/InlineHelp", () => ({ InlineHelp: () => null }));
 jest.mock("react-router-dom", () => ({
   useNavigate: () => () => {}, useLocation: () => ({ pathname: "/owner" }),
   Link: ({ to, children, ...rest }) => <a href={to} {...rest}>{children}</a>,
-}));
+}), { virtual: true });
+
+test("lencana Tingkat Group + kas dibaca tanpa konteks brand/toko", async () => {
+  mockGet.mockImplementation((url) => Promise.resolve({ data: { data: {
+    "/owner/cockpit": { digest: { date: "2026-12-24" }, cash_position: { net_liquid_cash: 728185000, health: "green" } },
+    "/finance/cash/position": { net_liquid_cash: 728185000, by_type: {}, account_count: 9, health: "green" },
+    "/approvals/queue": [],
+  }[url] || {} } }));
+  render(<OwnerCockpit />);
+  expect(await screen.findByTestId("group-level-badge")).toHaveTextContent("Tingkat Group");
+  await waitFor(() => expect(mockGet).toHaveBeenCalledWith("/finance/cash/position", expect.objectContaining({ scope: false })));
+});
 
 const buka = async (digest) => {
   mockGet.mockImplementation((url) => Promise.resolve({ data: { data: {
@@ -32,15 +43,4 @@ test("GKM-6: sebagian toko sudah melapor → nominal + toko yang belum", async (
   expect(await buka({ yesterday_total: 8700000, yesterday_report: { reported: 5, expected: 7, missing: ["Toko BSD", "Toko Bali"], awaiting_validation: 0 } }))
     .toHaveTextContent("Rp 8.700.000");
   expect(screen.getByTestId("owner-yesterday-note")).toHaveTextContent("5 dari 7 toko sudah melapor. Belum: Toko BSD, Toko Bali.");
-});
-
-test("lencana Tingkat Group + kas dibaca tanpa konteks brand/toko", async () => {
-  mockGet.mockImplementation((url) => Promise.resolve({ data: { data: {
-    "/owner/cockpit": { digest: { date: "2026-12-24" }, cash_position: { net_liquid_cash: 728185000, health: "green" } },
-    "/finance/cash/position": { net_liquid_cash: 728185000, by_type: {}, account_count: 9, health: "green" },
-    "/approvals/queue": [],
-  }[url] || {} } }));
-  render(<OwnerCockpit />);
-  expect(await screen.findByTestId("group-level-badge")).toHaveTextContent("Tingkat Group");
-  await waitFor(() => expect(mockGet).toHaveBeenCalledWith("/finance/cash/position", expect.objectContaining({ scope: false })));
 });
