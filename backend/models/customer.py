@@ -1,7 +1,7 @@
 """Customer model for CRM/Loyalty system."""
 from datetime import datetime
 from typing import Optional
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr
 
 
 class CustomerBase(BaseModel):
@@ -14,8 +14,8 @@ class CustomerBase(BaseModel):
 
 
 class CustomerCreate(CustomerBase):
-    """Customer creation (registration)."""
-    password: str = Field(..., min_length=8)
+    """Customer creation (registration). Aturan sandi dicek service (`validate_password_strength`, sama dengan staf)."""
+    password: str
 
 
 class CustomerUpdate(BaseModel):
@@ -36,6 +36,7 @@ class CustomerInDB(CustomerBase):
     total_points: int = 0
     lifetime_points: int = 0  # For tier calculation
     referral_code: Optional[str] = None  # Unique referral code e.g. TORA-XK9M
+    token_version: int = 0  # SEC-9: naik saat ganti sandi/dinonaktifkan → token sesi lama ditolak
     created_at: datetime
     updated_at: datetime
 

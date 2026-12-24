@@ -262,7 +262,7 @@ def test_g8_prefs_pins_dan_crm_lewat_service_pemilik(api):
 
         for i in range(2):
             await customer_service.create_customer(db, CustomerCreate(
-                email=f"pelanggan{i}@contoh.com", full_name=f"Pelanggan {i}", password=secrets.token_urlsafe(12)))
+                email=f"pelanggan{i}@contoh.com", full_name=f"Pelanggan {i}", password=f"Uji-{secrets.token_hex(8)}9"))
         async with client() as c:
             r = await c.get("/api/admin/crm/analytics/overview", headers=hdr)
         assert r.status_code == 200, r.text

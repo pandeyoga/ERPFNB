@@ -5,7 +5,9 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from passlib.context import CryptContext
 from pymongo.errors import DuplicateKeyError
 
+from core.audit import log as audit_log
 from core.security import dummy_password_hash, run_hash  # S-13: bcrypt di threadpool, bukan event loop
+from core.validators import validate_password_strength
 import re
 import uuid
 
@@ -42,6 +44,7 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 
 async def create_customer(db: AsyncIOMotorDatabase, customer_data: CustomerCreate) -> CustomerInDB:
     """Create new customer."""
+    validate_password_strength(customer_data.password, field="password")   # SEC-8: aturan yang sama dengan staf
     # Check if email already exists
     existing = await db.customers.find_one({"email": customer_data.email.lower()})
     if existing:
@@ -196,9 +199,8 @@ async def create_customer_from_phone(
     Called by cashier when a customer's phone is not yet registered.
     - phone is the primary identifier
     - email is generated as an internal placeholder
-    - initial password = normalized phone number
+    - password awal acak (tidak diketahui siapa pun), bukan nomor HP
     - full_name = 'Member XXXX' (last 4 digits)
-    - customer can change name/password after first login
     """
     normalized = phone_e164(phone)
     if not normalized:
@@ -216,7 +218,7 @@ async def create_customer_from_phone(
     digits_only = re.sub(r"\D", "", normalized)
     email = f"{digits_only}@loyalty.fnbgroup.id"
 
-    # SEC-03: random initial password (never the phone number); customer resets via OTP/forgot-password
+    # SEC-03: password awal acak (bukan nomor HP) dan tidak ditampilkan ke siapa pun
     import secrets as _secrets
     initial_password = _secrets.token_urlsafe(12)
 
@@ -320,38 +322,32 @@ async def change_customer_password(
     current_password: str,
     new_password: str,
 ) -> bool:
-    """Change customer password.
-
-    Verifies current password before updating.
-    Raises ValueError on validation errors:
-      - "Customer not found"
-      - "Incorrect current password"
-      - "Password must be at least 8 characters"
-      - "New password must be different from current password"
-    Returns True on success.
-    """
+    """Ganti sandi member. Aturan sandi = aturan staf (SEC-8). `token_version` naik (SEC-9): semua token sesi lama
+    ditolak di permintaan berikutnya — pemanggil memberi token baru untuk sesi yang sedang dipakai."""
     customer = await get_customer_by_id(db, customer_id)
     if not customer:
-        raise ValueError("Customer not found")
-
-    if not await run_hash(verify_password, current_password, customer.hashed_password):
-        raise ValueError("Incorrect current password")
-
-    if len(new_password) < 8:
-        raise ValueError("Password must be at least 8 characters")
-
+        raise ValueError("Akun tidak ditemukan")
+    if not customer.hashed_password or not await run_hash(verify_password, current_password, customer.hashed_password):
+        raise ValueError("Password saat ini salah")
+    validate_password_strength(new_password, field="new_password")
     if await run_hash(verify_password, new_password, customer.hashed_password):
-        raise ValueError("New password must be different from current password")
+        raise ValueError("Password baru harus berbeda dari password saat ini")
 
-    await db.customers.update_one(
-        {"id": customer_id},
+    # compare-and-set pada hash yang baru diverifikasi: dua penggantian bersamaan → hanya satu yang berlaku
+    res = await db.customers.update_one(
+        {"id": customer_id, "hashed_password": customer.hashed_password},
         {
             "$set": {
                 "hashed_password": await run_hash(hash_password, new_password),
                 "updated_at": datetime.now(timezone.utc),
-            }
+            },
+            "$inc": {"token_version": 1},
         },
     )
+    if not res.matched_count:
+        raise ValueError("Password baru saja diganti di perangkat lain. Silakan masuk ulang.")
+    await audit_log(user_id=f"customer:{customer_id}", entity_type="loyalty_customer", entity_id=customer_id,
+                    action="change_password")
     return True
 
 
