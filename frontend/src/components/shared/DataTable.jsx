@@ -9,7 +9,8 @@
  *
  *  Column = {
  *    key, label, render?(row), numeric?, align?, sortable?, sortAccessor?(row),
- *    primary?(mobile title), hideOnMobile?, className?, headerClassName?, nowrap?
+ *    primary?(mobile title), hideOnMobile?, mobileLabel?(label di kartu HP; wajib bila `label` berisi kontrol seperti
+ *    "pilih semua", supaya kontrol itu tidak terulang di setiap kartu), className?, headerClassName?, nowrap?
  *  }
  *  Uang, tanggal, periode & nomor dokumen tidak pernah dilipat (`nowrap` otomatis dari `numeric`/nama key;
  *  set `nowrap: false` untuk menonaktifkan; pada kolom `primary`, judul kartu HP juga tidak dipotong — untuk sel isian).
@@ -152,7 +153,7 @@ const Card = memo(function Card({
         <div className="grid grid-cols-1 gap-1.5">
           {rest.map((c) => (
             <div key={c.key} className="flex items-center justify-between gap-3 text-sm">
-              <span className="text-xs text-muted-foreground font-medium">{c.label}</span>
+              <span className="text-xs text-muted-foreground font-medium">{c.mobileLabel ?? c.label}</span>
               <span className={cn("text-right", c.numeric && "tabular-nums font-medium")}>
                 {c.render ? c.render(row) : row[c.key]}
               </span>
