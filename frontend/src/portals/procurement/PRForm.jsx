@@ -48,7 +48,10 @@ export default function PRForm() {
     const raw = searchParams.get("prefill");
     if (!raw) return;
     const data = decodePrefill(raw);
-    if (!data || !Array.isArray(data.lines) || data.lines.length === 0) return;
+    if (!data || !Array.isArray(data.lines)) return;
+    // M-134: satu PR untuk satu toko — baris toko lain (tautan lama) tidak ikut
+    data.lines = data.lines.filter(l => !l.outlet_id || !data.outlet_id || l.outlet_id === data.outlet_id);
+    if (data.lines.length === 0) return;
     setForm(f => ({
       ...f,
       outlet_id: data.outlet_id || f.outlet_id,
