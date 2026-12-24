@@ -103,10 +103,11 @@ async def _tool_get_pl_summary(params: dict, *, user: dict) -> Any:
 
 async def _tool_get_low_stock_count(params: dict, *, user: dict) -> Any:
     from services import inventory_matrix_service
-    res = await inventory_matrix_service.low_stock(include_zero=True, include_negative=True)
+    res = await inventory_matrix_service.low_stock(limit=0)     # hanya jumlah; dihitung dari semua baris
     return {
         "total_below": res.get("total_below", 0),
-        "critical_count": sum(1 for it in res.get("items", []) if it.get("severity") == "critical"),
+        "critical_count": res["critical"],
+        "low_count": res["low"],
         "outlets": [{"id": o["id"], "name": o["name"]} for o in res.get("outlets", [])],
     }
 

@@ -71,8 +71,8 @@ async def outlet_briefing(user: dict, *, outlet_id: Optional[str] = None, on: Op
     try:
         from services import inventory_matrix_service
         ls = await inventory_matrix_service.low_stock(outlet_ids=ids)
-        for it in ls.get("items") or []:
-            low[it["outlet_id"]] += 1
+        for o in ls.get("by_outlet") or []:
+            low[o["outlet_id"]] = o["total"]
     except Exception:  # noqa: BLE001
         pass
     rows = []

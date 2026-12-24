@@ -18,7 +18,7 @@ import StatusPill from "@/components/shared/StatusPill";
 import EmptyState from "@/components/shared/EmptyState";
 import DataTable from "@/components/shared/DataTable";
 import ItemAutocomplete from "@/components/shared/ItemAutocomplete";
-import { fmtRp, fmtDate, todayJakartaISO } from "@/lib/format";
+import { fmtRp, fmtDate, fmtQty, todayJakartaISO } from "@/lib/format";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import useOutletScope from "@/hooks/useOutletScope";
@@ -183,7 +183,7 @@ function TransferLines({ t }) {
             {lines.map((l, i) => (
               <tr key={i} className="border-t border-border/30">
                 <td className="py-1.5 pr-3 font-medium">{l.item_name}</td>
-                <td className="py-1.5 pr-3 text-right tabular-nums">{l.qty}</td>
+                <td className="py-1.5 pr-3 text-right tabular-nums">{fmtQty(l.qty)}</td>
                 <td className="py-1.5 pr-3 text-muted-foreground">{l.unit}</td>
                 <td className="py-1.5 pr-3 text-right tabular-nums">{fmtRp(l.unit_cost || 0)}</td>
                 <td className="py-1.5 pr-3 text-right tabular-nums font-medium">{fmtRp(l.total_cost ?? Number(l.qty || 0) * Number(l.unit_cost || 0))}</td>

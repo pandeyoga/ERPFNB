@@ -9,7 +9,7 @@ import EmptyState from "@/components/shared/EmptyState";
 import PageHeader from "@/components/shared/PageHeader";
 import CompactStatCard from "@/components/shared/CompactStatCard";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { fmtRp, fmtNumber } from "@/lib/format";
+import { fmtRp, fmtNumber, fmtQty } from "@/lib/format";
 import { fmtDate } from "@/lib/format";
 import { toast } from "sonner";
 import { useDebounce } from "@/hooks/useDebounce";
@@ -97,7 +97,7 @@ export default function UsageLog() {
         </span>
       ) },
     { key: "qty", label: "Qty", numeric: true,
-      render: (r) => <span className="tabular-nums">{fmtNumber(Math.abs(Number(r.qty) || 0))} {r.unit || ""}</span> },
+      render: (r) => <span className="tabular-nums">{fmtQty(Math.abs(Number(r.qty) || 0))} {r.unit || ""}</span> },
     { key: "value", label: "Nilai", numeric: true,
       render: (r) => <span className="tabular-nums">{fmtRp(Math.abs(Number(r.total_cost || r.total_value) || 0))}</span> },
   ];

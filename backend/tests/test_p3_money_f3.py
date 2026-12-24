@@ -222,12 +222,12 @@ async def _readers(db, ctx) -> dict:
 
 
 GOLDEN = {   # diambil dari kode SEBELUM konversi (commit F3-A, jam beku) dengan P3_GOLDEN_PRINT=1
- "briefing": "26:36222197.5:15bc3128b9b289d8",
+ "briefing": "27:36222197.5:4d54c1d02bdee1ab",   # + low_stock_critical_count (M-172), nominal tidak berubah
  "cash_acc": "2:21345679.66:e041c5dbf3cdbe2b",
  "cash_pos": "20:74670437.75:89edcf3f757feee8",
  "close": "8:6950491.16:14850cdc7bac6e42",
  "digest": "12:23411432.74:9fb3df55883886f9",
- "drill": "56:21266160.54:b0a8f05b20ffbbfa",
+ "drill": "56:21266161.54:e7e63e85aadad246",      # low_stock_count = Low Stock Alert (M-172): barang tanpa stok ikut
  "excel": "12:18110434.86:b6cb60d5520f588e",
  "heatmap": "95:14665768.16:1ae24fef0cc2dabc",
  "home": "9:5555269.83:22dd46c5be91a604",

@@ -16,7 +16,7 @@ import { Label } from "@/components/ui/label";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import EmptyState from "@/components/shared/EmptyState";
 import DataTable from "@/components/shared/DataTable";
-import { fmtRp, fmtNumber, fmtDate } from "@/lib/format";
+import { fmtRp, fmtDate, fmtQty } from "@/lib/format";
 import { toast } from "sonner";
 import StockBalanceMatrix from "./StockBalanceMatrix";
 import useOutletScope from "@/hooks/useOutletScope";
@@ -134,7 +134,7 @@ function StockBalanceList() {
             { key: "outlet", label: "Outlet", render: r => outletMap[r.outlet_id]?.name || r.outlet_id },
             { key: "qty", label: "Qty", help: <InlineHelp id="stock-negative" size="xs" placement="top" />,
               numeric: true, sortable: true, sortAccessor: r => r.qty || 0,
-              render: r => <span className={cnQty(r.qty)}>{fmtNumber(r.qty, 2)}</span> },
+              render: r => <span className={cnQty(r.qty)}>{fmtQty(r.qty)}</span> },
             { key: "unit", label: "Unit", render: r => <span className="text-muted-foreground">{r.unit || "—"}</span> },
             { key: "last_unit_cost", label: "Cost Terakhir", numeric: true, sortable: true, sortAccessor: r => r.last_unit_cost || 0,
               render: r => fmtRp(r.last_unit_cost || 0) },
@@ -203,7 +203,7 @@ function StockMovesDrilldown({ r }) {
               <tr key={m.id || i} className="border-t border-border/30">
                 <td className="py-1.5 pr-3">{fmtDate(m.movement_date)}</td>
                 <td className="py-1.5 pr-3 capitalize">{(m.movement_type || m.type || "").replace("_", " ")}</td>
-                <td className="py-1.5 pr-3 text-right tabular-nums">{fmtNumber(m.qty || 0, 2)}</td>
+                <td className="py-1.5 pr-3 text-right tabular-nums">{fmtQty(m.qty || 0)}</td>
                 <td className="py-1.5 pr-3 text-right tabular-nums">{fmtRp(m.unit_cost || 0)}</td>
                 <td className="py-1.5 pr-3 font-medium tabular-nums text-muted-foreground">{m.ref_doc_no || m.ref_type || "—"}</td>
               </tr>

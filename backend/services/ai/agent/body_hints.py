@@ -104,9 +104,13 @@ BODY_HINTS: dict[str, str] = {
         ' di GET /api/outlet/urgent-purchases/{id_} (akun lain diambil dari kategori barang).'),
     # ---- Inventory ----
     "POST /api/inventory/adjustments": (
-        '{"outlet_id": "", "adjustment_date": "YYYY-MM-DD", "reason": "waste|damage|correction|other", "notes": "",'
-        ' "lines": [{"item_id": "", "qty_delta": 0, "unit": "<opsional, default satuan dasar item>"}]} — nilai dihitung'
+        '{"outlet_id": "", "adjustment_date": "YYYY-MM-DD", "reason": "waste|damage|expired|correction|other", "notes": "",'
+        ' "lines": [{"item_id": "", "qty_delta": 0, "unit": "<opsional, default satuan dasar item>"}]} — qty_delta minus ='
+        ' mengurangi stok; waste/damage/expired WAJIB minus (barang dibuang 2 → -2). Nilai dihitung'
         ' server dari biaya rata-rata tertimbang toko (harga dari body diabaikan).'),
+    "POST /api/inventory/opname/{id_}/submit": (
+        '{"confirmed_item_ids": []} — bila ditolak OPNAME_LARGE_VARIANCE, tanyakan dulu ke pengguna apakah hitungan barang'
+        ' yang disebut memang benar; isi item_id-nya hanya setelah pengguna memastikan.'),
     "POST /api/inventory/transfers": (
         '{"from_outlet_id": "", "to_outlet_id": "", "transfer_date": "YYYY-MM-DD", "notes": "",'
         ' "lines": [{"item_id": "", "qty": 0, "unit": "<opsional>"}]} — draft; kirim → in_transit; terima → received.'),

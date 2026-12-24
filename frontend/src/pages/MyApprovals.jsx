@@ -351,6 +351,8 @@ function SwipeRow({ item, index, guardLog, busy, docPath, onApprove, onReject })
               </span>
             )}
           </div>
+          {/* isi dokumen, mis. "Terbuang: Susu UHT −2 liter" (arah stok tidak terlihat dari nominal, M-193) */}
+          {item.summary && <div className="text-xs mt-0.5 break-words" data-testid={`queue-summary-${item.entity_id}`}>{item.summary}</div>}
           <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5">
             <span>
               {item.current_step_label && !item.is_legacy ? <>menunggu <b className="text-foreground">{item.current_step_label}</b></> : "menunggu persetujuan"}

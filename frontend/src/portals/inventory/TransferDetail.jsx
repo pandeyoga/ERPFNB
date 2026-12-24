@@ -9,7 +9,7 @@ import LoadingState from "@/components/shared/LoadingState";
 import PageHeader from "@/components/shared/PageHeader";
 import CompactStatCard from "@/components/shared/CompactStatCard";
 import DataTable from "@/components/shared/DataTable";
-import { fmtRp, fmtDate, fmtDateTime, fmtNumber } from "@/lib/format";
+import { fmtRp, fmtDate, fmtDateTime, fmtQty } from "@/lib/format";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
@@ -159,7 +159,7 @@ export default function TransferDetail() {
       </PageHeader>
 
       <div className="grid grid-cols-2 gap-3" data-testid="trf-summary">
-        <CompactStatCard size="sm" icon={Package} color="aurora-2" label="Total item" value={`${transfer.lines?.length || 0} item`} sub={`${fmtNumber(totalQty)} qty`} testId="trf-summary-items" />
+        <CompactStatCard size="sm" icon={Package} color="aurora-2" label="Total item" value={`${transfer.lines?.length || 0} item`} sub={`${fmtQty(totalQty)} qty`} testId="trf-summary-items" />
         <CompactStatCard size="sm" icon={ArrowLeftRight} color="aurora-3" label="Total nilai" value={fmtRp(totalValue)} testId="trf-summary-value" />
       </div>
 
@@ -196,13 +196,13 @@ export default function TransferDetail() {
           columns={[
             { key: "_idx", label: "#", render: (ln) => <span className="text-xs text-muted-foreground tabular-nums">{ln._idx}</span> },
             { key: "item_name", label: "Item", primary: true, sortable: true, render: (ln) => ln.item_name || ln.item_id },
-            { key: "qty", label: "Qty", numeric: true, sortable: true, render: (ln) => fmtNumber(Number(ln.qty || 0)) },
+            { key: "qty", label: "Qty", numeric: true, sortable: true, render: (ln) => fmtQty(ln.qty || 0) },
             { key: "unit", label: "Unit", render: (ln) => <span className="text-xs text-muted-foreground">{ln.unit || "-"}</span> },
             ...(hasReceipt ? [
-              { key: "qty_received", label: "Qty diterima", numeric: true, render: (ln) => fmtNumber(Number(ln.qty_received ?? ln.qty ?? 0)) },
+              { key: "qty_received", label: "Qty diterima", numeric: true, render: (ln) => fmtQty(ln.qty_received ?? ln.qty ?? 0) },
               { key: "qty_short", label: "Selisih", numeric: true,
                 render: (ln) => Number(ln.qty_short || 0) > 0
-                  ? <span className="text-red-700 dark:text-red-400">−{fmtNumber(Number(ln.qty_short))} ({fmtRp(Number(ln.short_value || 0))})</span>
+                  ? <span className="text-red-700 dark:text-red-400">−{fmtQty(ln.qty_short)} ({fmtRp(Number(ln.short_value || 0))})</span>
                   : <span className="text-muted-foreground">—</span> },
             ] : []),
             { key: "unit_cost", label: "Unit Cost", numeric: true, render: (ln) => fmtRp(Number(ln.unit_cost || 0)) },
@@ -263,7 +263,7 @@ function ReceiveDialog({ open, lines, busy, onClose, onSubmit }) {
           {lines.map((ln, i) => (
             <div key={i} className="grid grid-cols-12 gap-2 items-center">
               <div className="col-span-7 text-sm">{ln.item_name || ln.item_id}
-                <span className="text-xs text-muted-foreground"> · kirim {fmtNumber(Number(ln.qty || 0))} {ln.unit || ""}</span>
+                <span className="text-xs text-muted-foreground"> · kirim {fmtQty(ln.qty || 0)} {ln.unit || ""}</span>
               </div>
               <Input type="number" min="0" max={ln.qty} step="any" value={qtys[i] ?? ""}
                 onChange={(e) => setQtys((q) => q.map((v, j) => (j === i ? e.target.value : v)))}

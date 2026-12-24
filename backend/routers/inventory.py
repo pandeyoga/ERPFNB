@@ -1,5 +1,5 @@
 """/api/inventory router."""
-from typing import Optional
+from typing import Literal, Optional
 from fastapi import APIRouter, Body, Depends, Query
 
 from core.exceptions import ok_envelope, require_fields
@@ -12,7 +12,7 @@ from core.security import (
     require_perm,
     resolve_outlet_filter,
 )
-from models.inventory_in import AdjustmentIn, OpnameLinesIn, OpnameStartIn  # G9 (P3)
+from models.inventory_in import AdjustmentIn, OpnameLinesIn, OpnameStartIn, OpnameSubmitIn  # G9 (P3)
 from models.money_in import StockTransferIn, StockTransferReceiveIn  # P1-10: body bermodel (validasi di batas)
 from models.procurement_in import NoteIn, ReasonIn
 from services import approval_service, inventory_service, inventory_matrix_service
@@ -57,6 +57,21 @@ async def stock_balance(
         outlet_ids=scope, item_id=item_id, search=search, page=page, per_page=per_page,
     )
     return ok_envelope(items, meta)
+
+
+@router.get("/stock-check")
+async def stock_check(
+    outlet_id: Optional[str] = None,
+    search: Optional[str] = Query(None, max_length=60),
+    status: Optional[Literal["below", "critical", "low", "ok"]] = Query(
+        None, description="below = habis + rendah; critical = habis; low = di bawah batas minimum; ok = cukup"),
+    page: int = Query(1, ge=1), per_page: int = Query(100, ge=1, le=500),
+    user: dict = Depends(require_perm("inventory.balance.read")),
+):
+    """Cek stok toko: semua barang (juga yang habis) dengan batas minimum & status yang sama dengan `/low-stock`."""
+    res = await inventory_matrix_service.stock_check(
+        outlet_ids=resolve_outlet_filter(user, outlet_id), search=search, status=status, page=page, per_page=per_page)
+    return ok_envelope(res["items"], {"page": page, "per_page": per_page, "total": res["total"], "summary": res["summary"]})
 
 
 @router.get("/movements")
@@ -224,11 +239,21 @@ async def update_o_lines(id_: str, body: OpnameLinesIn,
     return ok_envelope(await inventory_service.update_opname_lines(id_, lines, user=user))
 
 
-@router.post("/opname/{id_}/submit")
-async def submit_o(id_: str,
-                    user: dict = Depends(require_perm("inventory.opname.submit"))):
+@router.get("/opname/{id_}/submit-preview")
+async def preview_o(id_: str, user: dict = Depends(require_perm("inventory.opname.submit"))):
+    """Ringkasan sebelum diajukan: barang terhitung, nilai selisih, dan barang berselisih besar (`large`)."""
     await _opname(id_, user)
-    return ok_envelope(await inventory_service.submit_opname(id_, user=user))
+    return ok_envelope(await inventory_service.opname_submit_preview(id_))
+
+
+@router.post("/opname/{id_}/submit")
+async def submit_o(id_: str, body: Optional[OpnameSubmitIn] = Body(None),
+                    user: dict = Depends(require_perm("inventory.opname.submit"))):
+    """Bukukan selisih opname. Hitungan yang jauh dari stok sistem ditolak (409 OPNAME_LARGE_VARIANCE) sampai barangnya
+    dikonfirmasi benar lewat `confirmed_item_ids`."""
+    await _opname(id_, user)
+    return ok_envelope(await inventory_service.submit_opname(
+        id_, user=user, confirmed_item_ids=body.confirmed_item_ids if body else ()))
 
 
 # =================== PHASE 9C - MATRIX + LOW STOCK ===================
@@ -284,10 +309,11 @@ async def low_stock(
     include_negative: bool = Query(True),
     days_for_par: int = Query(30, ge=7, le=180),
     par_buffer_days: int = Query(7, ge=1, le=30),
-    limit: int = Query(200, ge=1, le=500),
+    limit: Optional[int] = Query(None, ge=1, le=5000, description="Potong daftar `items` saja (kosong = semua baris)"),
     user: dict = Depends(require_perm("inventory.balance.read")),
 ):
-    """Items below par level — used for Inventory Home widget + Low Stock page."""
+    """Barang habis / di bawah batas minimum. `total_below`, `critical`, `low`, `by_outlet` dihitung dari semua baris,
+    juga bila `limit` memotong daftarnya (widget beranda)."""
     o_ids = narrow_to_brand(_scope_list(user, _csv(outlet_ids)))  # konteks brand (core/scope.py)
 
     return ok_envelope(await inventory_matrix_service.low_stock(

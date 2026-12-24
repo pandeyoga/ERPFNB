@@ -1768,7 +1768,7 @@
      "title": "Stock Check"
     },
     {
-     "content": "KPI Low Stock menyorot item di bawah par — prioritas untuk re-order.",
+     "content": "KPI Perlu Restock menghitung item yang habis atau di bawah batas minimumnya. Ketuk untuk menampilkan item itu saja.",
      "title": "Item Menipis"
     },
     {
@@ -3706,7 +3706,7 @@
      "title": "Pilih Outlet"
     },
     {
-     "content": "Isi item, qty, tipe (plus/minus), alasan, dan upload foto bukti. Adjustment perlu approval sebelum stok berubah.",
+     "content": "Pilih jenis dulu (Terbuang, Rusak, Kedaluwarsa, Koreksi kurang, atau Koreksi tambah), lalu isi item dan jumlahnya tanpa tanda minus. Layar menulis akibatnya, misalnya \"Stok 12 kg menjadi 9 kg\". Adjustment perlu approval sebelum stok berubah.",
      "title": "Buat Adjustment Baru"
     },
     {

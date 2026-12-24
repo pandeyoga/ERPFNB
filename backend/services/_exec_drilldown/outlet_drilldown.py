@@ -83,8 +83,8 @@ async def outlet_drilldown(*, outlet_id: str, period: Optional[str] = None) -> d
     inv_count = int(val.get("item_count", 0) or 0)
     low_stock = 0
     try:
-        balances, _ = await inventory_service.stock_balance(outlet_ids=[outlet_id], page=1, per_page=500)
-        low_stock = len([b for b in balances if float(b.get("qty", 0) or 0) <= 0])
+        from services import inventory_matrix_service       # angka yang sama dengan Low Stock Alert (M-172)
+        low_stock = (await inventory_matrix_service.low_stock(outlet_ids=[outlet_id], limit=0))["total_below"]
     except Exception:  # noqa: BLE001
         pass
 
