@@ -204,7 +204,7 @@ export default function PaymentDetail() {
             </div>
             <PeriodLockBanner
               date={payForm.payment_date}
-              action="mark Payment paid"
+              action="menandai Payment dibayar"
               onLockState={({ locked, closed }) => setPayPeriodLocked(locked || closed)}
             />
             <div><Label htmlFor="pay-payref">Payment Reference (ref bank, no. transfer, dll)</Label>

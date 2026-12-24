@@ -109,6 +109,7 @@ export default function DailySalesForm() {
   const formRef = useRef(form);
   formRef.current = form;                       // isi layar terbaru untuk simpan yang berjalan di belakang
   const draftRef = useRef(newIdempotencyKey()); // tanda formulir ini; server membedakan simpanannya dari perangkat lain
+  const conflictRef = useRef(null);             // spanduk konflik, digulir ke layar saat muncul
   const versionRef = useRef(null);              // `updated_at` laporan yang isinya ada di layar
   const [conflict, setConflict] = useState(null); // laporan yang sama tersimpan dari perangkat lain (isi layar belum tersimpan)
   const savingRef = useRef(null);               // simpan yang sedang berjalan (otomatis/manual)
@@ -360,7 +361,10 @@ export default function DailySalesForm() {
   async function showConflict(sent) {
     const res = await api.get("/outlet/daily-sales", { params: { outlet_id: sent.outlet_id, date_from: sent.sales_date, date_to: sent.sales_date, per_page: 1 } }).then(unwrap).catch(() => null);
     const row = res?.[0];
-    if (row) setConflict(row);
+    if (!row) return;
+    setConflict(row);
+    toast.warning("Laporan ini berubah di perangkat lain. Pilih isian yang dipakai di bagian atas layar.");
+    requestAnimationFrame(() => conflictRef.current?.scrollIntoView({ block: "center" }));   // kolom terkunci: sebabnya harus terlihat
   }
 
   /** Buang isi layar, pakai laporan yang tersimpan. */
@@ -506,7 +510,7 @@ export default function DailySalesForm() {
 
       <PeriodLockBanner
         date={form.sales_date}
-        action="submit/validate Daily Sales"
+        action="mengajukan atau memvalidasi Daily Sales"
         onLockState={({ locked, closed }) => setPeriodLocked(locked || closed)}
       />
 
@@ -527,7 +531,10 @@ export default function DailySalesForm() {
         <div className="glass-card border-l-4 border-amber-500 p-4 flex items-center justify-between gap-3 flex-wrap" data-testid="ds-existing">
           <div className="text-sm">
             <div className="font-semibold">Laporan toko ini untuk {fmtDate(existing.sales_date)} sudah ada ({fmtRp(existing.grand_total)}).</div>
-            <div className="text-muted-foreground">Lanjutkan laporan itu agar isinya tidak tertimpa, atau pilih tanggal lain.</div>
+            <div className="text-muted-foreground">
+              {["draft", "rejected"].includes(existing.status) ? "Lanjutkan laporan itu agar isinya tidak tertimpa, atau pilih tanggal lain."
+                : "Laporannya sudah diajukan ke Finance. Pilih tanggal lain untuk membuat laporan baru."}
+            </div>
           </div>
           <Button size="sm" onClick={() => navigate(`/outlet/daily-sales/${existing.id}${["draft", "rejected"].includes(existing.status) ? "/edit" : ""}`, { replace: true })}
             data-testid="ds-existing-open">Buka laporan itu</Button>
@@ -535,7 +542,7 @@ export default function DailySalesForm() {
       )}
 
       {conflict && (
-        <div className="glass-card border-l-4 border-amber-500 p-4 flex items-center justify-between gap-3 flex-wrap" role="alert" data-testid="ds-conflict">
+        <div ref={conflictRef} className="glass-card border-l-4 border-amber-500 p-4 flex items-center justify-between gap-3 flex-wrap" role="alert" data-testid="ds-conflict">
           <div className="text-sm">
             <div className="font-semibold">
               {conflictOpen

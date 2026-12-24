@@ -217,7 +217,9 @@ def _hours(start: str, end: str) -> float:
         raise ValidationError("Jam harus HH:MM", field="start_time")
     s = int(start[:2]) * 60 + int(start[3:])
     e = int(end[:2]) * 60 + int(end[3:])
-    if e <= s:
+    if e == s:
+        raise ValidationError("Jam mulai dan jam selesai lembur sama. Isi jam selesainya", field="end_time")
+    if e < s:
         e += 24 * 60                                   # lewat tengah malam
     h = round((e - s) / 60, 2)
     if h > 12:

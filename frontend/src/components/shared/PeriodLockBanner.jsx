@@ -7,7 +7,7 @@
  *
  * Props:
  *   date           string   — ISO date or YYYY-MM
- *   action         string   — e.g. "submit Journal Entry"
+ *   action         string   — lanjutan "Tidak bisa …", mis. "mengajukan jurnal"
  *   onLockState    fn       — ({ locked, closed, info }) => void
  *   className      string
  *   blockOnClosed  bool     — default true; if false, only hard-locked is treated as blocking
@@ -15,6 +15,7 @@
 import { useEffect, useState } from "react";
 import { Lock, AlertTriangle, Info } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
+import { fmtDate } from "@/lib/format";
 
 function toPeriod(date) {
   if (!date) return null;
@@ -32,7 +33,7 @@ function toPeriod(date) {
 }
 
 export default function PeriodLockBanner({
-  date, action = "posting di period ini", onLockState,
+  date, action = "memposting di bulan ini", onLockState,
   className = "", blockOnClosed = true,
 }) {
   const [info, setInfo] = useState(null);
@@ -70,9 +71,8 @@ export default function PeriodLockBanner({
       ? "bg-amber-500/10 border-amber-500/40 text-amber-800 dark:text-amber-300"
       : "bg-blue-500/10 border-blue-500/40 text-blue-800 dark:text-blue-300";
 
-  const label = info.locked
-    ? `Period ${info.period} sudah LOCKED`
-    : `Period ${info.period} sudah CLOSED`;
+  const word = info.locked ? "dikunci" : "ditutup";
+  const label = `${fmtDate(`${info.period}-01`, "MMMM YYYY")} sudah ${word}`;
 
   return (
     <div
@@ -83,10 +83,10 @@ export default function PeriodLockBanner({
       <Icon className="h-4 w-4 mt-0.5 shrink-0" />
       <div className="flex-1 text-xs">
         <div className="font-semibold">{label}</div>
-        <div className="opacity-90 mt-0.5">
-          {action} ditolak karena period ini sudah {info.locked ? "locked" : "closed"}.
-          {info.lock_reason && <> Alasan: “{info.lock_reason}”.</>}
-          {" "}Pilih tanggal di period yang masih open atau hubungi Finance Manager untuk reopen.
+        <div className="mt-0.5">
+          {blocked && <>Tidak bisa {action}. </>}
+          {info.lock_reason && <>Alasan {info.locked ? "dikunci" : "ditutup"}: “{info.lock_reason}”. </>}
+          Pilih tanggal di bulan yang masih terbuka, atau minta Finance Manager membuka bulan ini lagi.
         </div>
       </div>
     </div>

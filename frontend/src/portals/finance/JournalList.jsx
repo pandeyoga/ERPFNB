@@ -335,6 +335,14 @@ function JournalRequestsCard({ onPosted }) {
 const REJECTED_DAYS = 14;
 const isRecent = (at) => !!at && Date.now() - new Date(at).getTime() < REJECTED_DAYS * 86400000;
 
+/** Layar tempat pengajuan ini dibuat: jurnal dari rekonsiliasi & aset harus diulang di sana supaya baris bank/asetnya ikut. */
+function RedoLink({ link }) {
+  const [to, label] = link?.type === "bank_recon_row" ? ["/finance/cash-bank?tab=bank-recon", "Rekonsiliasi Bank"]
+    : link?.type === "fixed_asset" ? [`/finance/assets/${link.asset_id}`, "Detail aset"]
+      : ["/finance/manual-journal", "Buat Jurnal"];
+  return <Link to={to} className="underline underline-offset-4">{label}</Link>;
+}
+
 /** Pengajuan jurnal milik pengguna ini yang ditolak dalam 14 hari terakhir. */
 function RejectedRequests({ rows }) {
   if (!rows.length) return null;
@@ -342,7 +350,7 @@ function RejectedRequests({ rows }) {
     <div className="glass-card p-4 space-y-3" data-testid="je-rejected-card">
       <div className="space-y-1">
         <CardTitle className="text-base">Pengajuan jurnal Anda yang ditolak</CardTitle>
-        <p className="text-sm text-muted-foreground">Belum masuk buku besar. Perbaiki sesuai alasannya, lalu ajukan jurnal baru.</p>
+        <p className="text-sm text-muted-foreground">Belum masuk buku besar. Perbaiki sesuai alasannya, lalu ajukan ulang dari layar asalnya.</p>
       </div>
       <DataTable
         columns={[
@@ -352,6 +360,7 @@ function RejectedRequests({ rows }) {
           { key: "total", label: "Nominal", numeric: true, render: r => fmtRp(r.total || 0) },
           { key: "rejected_by_name", label: "Ditolak oleh", render: r => r.rejected_by_name || "—" },
           { key: "rejected_reason", label: "Alasan", render: r => <span className="block max-w-[360px]">{r.rejected_reason || "—"}</span> },
+          { key: "redo", label: "Ajukan ulang di", render: r => <RedoLink link={r.link} /> },
         ]}
         rows={rows}
         rowTestIdPrefix="je-rejected"

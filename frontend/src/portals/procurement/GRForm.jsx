@@ -251,7 +251,7 @@ export default function GRForm() {
 
       <PeriodLockBanner
         date={form.receive_date}
-        action="post Goods Receipt"
+        action="memposting Goods Receipt"
         onLockState={({ locked, closed }) => setPeriodLocked(locked || closed)}
       />
 
