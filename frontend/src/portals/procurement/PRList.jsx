@@ -28,7 +28,7 @@ const STATUS_TABS = [
   { key: "converted", label: "Dikonversi" },
 ];
 
-const SOURCE_LABEL = { manual: "Manual", KDO: "KDO", BDO: "BDO" };
+const SOURCE_LABEL = { manual: "Manual", kdo: "KDO", bdo: "BDO", fdo: "FDO" };
 
 export default function PRList() {
   const [searchParams] = useSearchParams();
@@ -121,6 +121,7 @@ export default function PRList() {
                   { value: "manual", label: "Manual" },
                   { value: "KDO", label: "KDO" },
                   { value: "BDO", label: "BDO" },
+                  { value: "FDO", label: "FDO" },
                 ]}
                 placeholder="Semua sumber"
                 ariaLabel="Filter sumber"
@@ -139,7 +140,7 @@ export default function PRList() {
             },
             { key: "request_date", label: "Tanggal", sortable: true, render: pr => fmtDate(pr.request_date) },
             { key: "outlet", label: "Outlet", render: pr => outletMap[pr.outlet_id]?.name || pr.outlet_name || <span className="text-muted-foreground">—</span> },
-            { key: "source", label: "Sumber", sortable: true, render: pr => SOURCE_LABEL[pr.source] || pr.source || "—" },
+            { key: "source", label: "Sumber", sortable: true, render: pr => SOURCE_LABEL[(pr.source || "").toLowerCase()] || pr.source || "—" },
             { key: "lines", label: "Item", numeric: true, sortable: true, sortAccessor: pr => pr.lines?.length || 0, render: pr => pr.lines?.length || 0 },
             {
               key: "status",

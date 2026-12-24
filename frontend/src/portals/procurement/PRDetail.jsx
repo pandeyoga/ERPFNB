@@ -23,6 +23,7 @@ import { confirmDialog } from "@/components/shared/confirmDialog";
 
 import { fetchAll } from "@/lib/api";
 import KeyFacts from "@/components/shared/KeyFacts";
+import PrDraftActions from "./PrDraftActions";
 
 export default function PRDetail() {
   const { id } = useParams();
@@ -119,6 +120,7 @@ export default function PRDetail() {
           className="mb-0 md:mb-0"
           actions={
             <div className="flex items-center gap-2 flex-wrap" data-testid="pr-detail-actions">
+              <PrDraftActions pr={pr} onDone={load} />
               {/* Convert to PO — visible only when approved and user has PO create permission */}
               {pr.status === "approved" && can("procurement.po.create") && (
                 <Button onClick={() => navigate(`/procurement/po/new?pr=${id}`)} data-testid="pr-convert-to-po-btn">
@@ -199,6 +201,9 @@ export default function PRDetail() {
         <div className="glass-card p-4" data-testid="pr-notes-card">
           <h3 className="text-sm md:text-base font-semibold mb-2">Catatan</h3>
           <p className="text-sm text-muted-foreground whitespace-pre-line">{pr.notes || "—"}</p>
+          {pr.status === "cancelled" && (
+            <p className="mt-3 text-sm" data-testid="pr-cancelled-note"><strong>Dibatalkan:</strong> {pr.cancelled_reason || "tanpa alasan"}</p>
+          )}
           {pr.rejected_reason && (
             <div className="mt-3 text-sm border-l-4 border-red-500 pl-3" data-testid="pr-rejected-banner">
               <strong className="text-red-700 dark:text-red-400">Ditolak:</strong> {pr.rejected_reason}

@@ -297,6 +297,38 @@ def test_m127_draf_pr_manual_bisa_diubah_diajukan_dibatalkan(db):
     assert kdo.status_code == 400 and "Daily Orders" in _pesan(kdo)
 
 
+def test_m216_draf_lama_berjumlah_nol_ditolak_saat_diajukan(db):
+    """Draf dari sebelum perbaikan bisa berisi jumlah 0; dulu tetap terkirim ke pembelian saat diajukan."""
+    async def go():
+        dapur = await make_user(db, DAPUR, outlet_ids=["o-1"])
+        async with client() as c:
+            a = await _pesan_barang(c, dapur, status="draft")
+            await db.purchase_requests.update_one({"id": a["id"]}, {"$set": {"lines": [{"item_id": "i-susu", "qty": 0}]}})
+            r = await c.post(f"{PESANAN}/{a['id']}/submit", headers=dapur)
+        return r, await db.purchase_requests.find_one({"id": a["id"]})
+    r, doc = run(go())
+    assert r.status_code == 400 and "Baris 1 (Susu Segar): jumlah harus lebih dari 0" in _pesan(r)
+    assert doc["status"] == "draft"
+
+
+# ───────────────────────────── satuan di formulir KDO/BDO/FDO (gabungan paket D) ─────────────────────────────
+
+def test_m162_staf_dapur_bar_floor_bisa_membaca_pilihan_satuan(db):
+    """Formulir pesanan harian memakai `ItemUnitField` (paket D). Tanpa izin ke daftar satuannya, staf dapur kembali
+    mengetik satuan bebas dan pesanannya ditolak server."""
+    async def go():
+        async with client() as c:
+            hasil = {}
+            for izin in ("outlet.kdo.create", "outlet.bdo.create", "outlet.fdo.create"):
+                h = await make_user(db, [izin], outlet_ids=["o-1"])
+                hasil[izin] = (await c.get("/api/procurement/item-units", headers=h, params={"item_ids": "i-susu"})).status_code
+        return hasil
+    hasil = run(go())
+    if set(hasil.values()) == {404}:
+        pytest.skip("GET /api/procurement/item-units datang bersama paket D")
+    assert hasil == dict.fromkeys(hasil, 200)
+
+
 # ───────────────────────────── M-127: tutup harian ─────────────────────────────
 
 async def _cek(c, h, day, outlet="o-1", **params) -> dict:

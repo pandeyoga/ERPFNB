@@ -510,10 +510,11 @@ async def submit_pr(id_: str, *, user: dict) -> dict:
         raise NotFoundError("PR")
     if pr.get("status") != "draft":
         raise ValidationError(f"Hanya PR draft yang bisa diajukan (sekarang {pr.get('status')})", field="status")
-    await _check_pr_budget(serialize(pr))
+    lines = await _checked_pr_lines(pr)  # M-216: draf lama berjumlah 0/kosong ikut ditolak saat diajukan
+    await _check_pr_budget({**serialize(pr), "lines": lines})
     # M-127: draf kini bisa diubah — isi yang diubah orang lain sesudah cek anggaran di atas tidak ikut terkirim (409)
     after = await claim_transition("purchase_requests", id_, "draft", "submitted",
-                                   set_fields={"submitted_at": _now(), "updated_by": user["id"]},
+                                   set_fields={"lines": lines, "submitted_at": _now(), "updated_by": user["id"]},
                                    extra_filter={"updated_at": pr.get("updated_at")},
                                    message="Pesanan ini baru saja diajukan atau diubah (mungkin klik ganda). Muat ulang halaman.")
     await audit_log(user_id=user["id"], entity_type="purchase_request", entity_id=id_, action="submit")
