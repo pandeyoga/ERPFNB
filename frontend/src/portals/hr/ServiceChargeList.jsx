@@ -329,10 +329,11 @@ function DetailDialog({ scId, open, onOpenChange, outlets, canPost, onPosted }) 
           <LoadingState rows={5} />
         ) : (
           <div className="space-y-3">
-            {(data.post_warnings?.length > 0 || data.incomplete_confirm || data.cancel_reason || data.pct_manual) && (
+            {(data.post_blocked || data.post_warnings?.length > 0 || data.incomplete_confirm || data.cancel_reason || data.pct_manual) && (
               <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-400 space-y-1"
                 data-testid="hr-sc-detail-notes">
-                {(data.post_warnings || []).map((w) => <p key={w}>{w}</p>)}
+                {data.post_blocked && <p data-testid="hr-sc-detail-blocked">{data.post_blocked}</p>}
+                {!data.post_blocked && (data.post_warnings || []).map((w) => <p key={w}>{w}</p>)}
                 {data.incomplete_confirm && data.status !== "cancelled" && (
                   <p>Diposting dengan sadar walau belum lengkap: {data.incomplete_confirm.reasons.join(" ")}</p>
                 )}

@@ -66,6 +66,14 @@ async def posted_service_charge(period: str, *, outlet_id: Optional[str] = None)
     return await get_db().service_charge_periods.find(q).to_list(None)
 
 
+async def live_service_charge(period: str, *, outlet_id: Optional[str] = None) -> list[dict]:
+    """Fungsi baca resmi: service charge periode ini yang tidak dibatalkan (`outlet_id` None = semua toko)."""
+    q: dict = {"period": period, "status": {"$ne": "cancelled"}, "deleted_at": None}
+    if outlet_id:
+        q["outlet_id"] = outlet_id
+    return await get_db().service_charge_periods.find(q).to_list(None)
+
+
 async def get_service_charge(sc_id: str) -> dict:
     db = get_db()
     d = await db.service_charge_periods.find_one({"id": sc_id, "deleted_at": None})
@@ -77,6 +85,7 @@ async def get_service_charge(sc_id: str) -> dict:
     s["outlet_name"] = outlet.get("name") if outlet else None
     if s.get("status") in PENDING_STATUSES:
         s["post_warnings"] = await _post_warnings(d)
+        s["post_blocked"] = await payroll_block_reason(db, d["period"], [d.get("outlet_id")], "Service charge")
     return s
 
 
@@ -255,15 +264,30 @@ async def calculate_service_charge(payload: dict, *, user: dict) -> dict:
     return await get_service_charge(sc_id)
 
 
-async def assert_payroll_open(db, period: str, outlet_ids: list, label: str) -> None:
-    """Variable pay posted after payroll is approved/posted would be accrued but never paid out."""
+async def payroll_block_reason(db, period: str, outlet_ids: list, label: str) -> Optional[str]:
+    """Kenapa service charge/insentif ini tidak bisa lagi ikut payroll, beserta jalan keluarnya (None = masih bisa).
+    Yang diposting sesudah payroll disetujui akan diakru tetapi tidak pernah dibayarkan."""
     from services._hr_payroll.cycle import open_payroll_covering
     for oid in set(outlet_ids) or {None}:
         p = await open_payroll_covering(db, period, oid, ["approved", "posting", "posted"])
-        if p:
-            raise ValidationError(
-                f"{label} tidak bisa di-post: payroll {p.get('doc_no')} periode {period} sudah {p.get('status')}. "
-                "Batalkan payroll (jika belum posted) lalu generate ulang setelah posting.")
+        if not p:
+            continue
+        head = f"{label} tidak bisa diposting: payroll {p.get('doc_no')} periode {period} sudah "
+        if p.get("status") == "approved":
+            return head + (f"disetujui tanpa nilai ini. Batalkan payroll itu, posting {label.lower()} ini, lalu buat "
+                           "ulang payroll-nya.")
+        account = "kewajiban service charge" if label == "Service charge" else "beban insentif"
+        return head + ("diposting tanpa nilai ini, dan sistem belum bisa memindahkannya ke payroll bulan berikutnya. "
+                       "Minta Finance membayar bagian karyawan lewat Payment (penerima: karyawan, akun debit: "
+                       f"{account}). Biarkan dokumen ini sebagai dasar pembagiannya.")
+    return None
+
+
+async def assert_payroll_open(db, period: str, outlet_ids: list, label: str) -> None:
+    """Variable pay posted after payroll is approved/posted would be accrued but never paid out."""
+    blocked = await payroll_block_reason(db, period, outlet_ids, label)
+    if blocked:
+        raise ValidationError(blocked)
 
 
 async def approve_service_charge(sc_id: str, *, user: dict) -> dict:

@@ -130,6 +130,15 @@ async def sum_service_charge_sen(**crit) -> int:
     return int(rows[0]["total"] or 0) if rows else 0
 
 
+async def service_charge_by_outlet(**crit) -> dict[str, int]:
+    """Σ service charge (sen) per toko — dipakai memeriksa toko yang service charge-nya belum dihitung."""
+    rows = await get_db().daily_sales.aggregate([
+        {"$match": _sales_q(**crit)},
+        {"$group": {"_id": "$outlet_id", "total": {"$sum": {"$ifNull": ["$service_charge_sen", 0]}}}},
+    ]).to_list(None)
+    return {r["_id"]: int(r["total"] or 0) for r in rows if r["_id"]}
+
+
 async def sum_net_revenue_sen(**crit) -> int:
     """Σ pendapatan bersih (sen) = Σ `revenue_buckets.amount_sen` (tanpa pajak & service charge; FIN-12)."""
     rows = await get_db().daily_sales.aggregate([

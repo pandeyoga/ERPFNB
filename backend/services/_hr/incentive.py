@@ -85,6 +85,12 @@ async def count_pending_runs(period: str, *, outlet_ids: Optional[list[str]] = N
     return await get_db().incentive_runs.count_documents(q)
 
 
+async def pending_runs(period: str) -> list[dict]:
+    """Fungsi baca resmi: run insentif yang belum diposting (beserta `allocations`)."""
+    return await get_db().incentive_runs.find(
+        {"period": period, "status": {"$in": list(PENDING_STATUSES)}, "deleted_at": None}).to_list(None)
+
+
 async def posted_runs(period: str) -> list[dict]:
     """Fungsi baca resmi: run insentif posted (beserta `allocations`) — sumber variabel payroll."""
     return await get_db().incentive_runs.find({"period": period, "status": "posted", "deleted_at": None}).to_list(None)

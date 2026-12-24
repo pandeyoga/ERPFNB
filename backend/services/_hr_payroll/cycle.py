@@ -23,6 +23,7 @@ from pymongo.errors import BulkWriteError, DuplicateKeyError
 from services import journal_service
 from utils.number_series import next_doc_no
 from services._hr_payroll import overtime as overtime_mod
+from services._hr_payroll import pending_variable
 from services._hr_payroll import pph21 as pph21_payroll
 from services._pph21 import engine as pph_engine
 from services._pph21 import rules as pph_rules
@@ -114,7 +115,15 @@ async def get_payroll(p_id: str) -> dict:
     d = await db.payroll_cycles.find_one({"id": p_id, "deleted_at": None})
     if not d:
         raise NotFoundError("Payroll cycle tidak ditemukan")
-    return serialize(d)
+    return await _view(db, d)
+
+
+async def _view(db, d: dict) -> dict:
+    """Siklus untuk layar; yang belum diposting ditambah `unposted_variable` = service charge/insentif yang tertinggal."""
+    out = serialize(d)
+    if d.get("status") in pending_variable.OPEN_CYCLE_STATUSES:
+        out["unposted_variable"] = await pending_variable.unposted_variable(db, d)
+    return out
 
 
 async def _variable_sources(db, period: str, outlet_id: Optional[str], emp_ids: set) -> tuple[dict, dict, list, list]:
@@ -388,10 +397,10 @@ async def create_payroll(payload: dict, *, user: dict) -> dict:
         await _discard("Lembur sudah masuk payroll lain yang dibuat bersamaan")
         raise ConflictError("Sebagian lembur sudah masuk payroll lain yang dibuat bersamaan — muat ulang lalu generate ulang")
     await audit_log(user_id=user["id"], entity_type="payroll_cycle", entity_id=doc["id"], action="create")
-    return serialize(doc)
+    return await _view(db, doc)
 
 
-async def approve_payroll(p_id: str, *, user: dict) -> dict:
+async def approve_payroll(p_id: str, *, user: dict, confirm_unposted_variable: bool = False) -> dict:
     db = get_db()
     d = await db.payroll_cycles.find_one({"id": p_id, "deleted_at": None})
     if not d:
@@ -402,12 +411,15 @@ async def approve_payroll(p_id: str, *, user: dict) -> dict:
         raise ValidationError("Pembuat payroll tidak boleh meng-approve sendiri (SoD)")
     await _assert_sources_unchanged(db, d)
     await _assert_employees_exclusive(db, d)
+    sadar = await pending_variable.require_confirmed(db, d, user=user, confirmed=confirm_unposted_variable)
     res = await db.payroll_cycles.update_one(
         {"id": p_id, "status": "draft"},
-        {"$set": {"status": "approved", "approved_at": _now(), "approved_by": user["id"], "updated_at": _now()}})
+        {"$set": {"status": "approved", "approved_at": _now(), "approved_by": user["id"], "updated_at": _now(),
+                  "approve_unposted_confirm": sadar}})
     if not res.modified_count:
         raise ConflictError("Payroll sudah diproses oleh user lain")
-    await audit_log(user_id=user["id"], entity_type="payroll_cycle", entity_id=p_id, action="approve")
+    await audit_log(user_id=user["id"], entity_type="payroll_cycle", entity_id=p_id, action="approve",
+                    reason=pending_variable.audit_reason(sadar))
     return await get_payroll(p_id)
 
 
@@ -444,7 +456,7 @@ async def _settle_advances(db, d: dict, p_id: str) -> None:
                     {"$set": {"status": "settled", "settled_at": _now(), "updated_at": _now()}})
 
 
-async def post_payroll(p_id: str, *, user: dict) -> dict:
+async def post_payroll(p_id: str, *, user: dict, confirm_unposted_variable: bool = False) -> dict:
     """approved → posting (klaim atomik) → [JE payroll → cicilan kasbon lunas → lembur dibayar → posted] dalam SATU
     transaksi. L-19 / A3-15 / E-55 / R2-16: posting ulang tidak pernah membuat JE kedua (JE idempoten per sumber,
     dipakai ulang bila posting sebelumnya gagal di tengah); payroll tanpa nominal tidak bisa "posted" tanpa jurnal."""
@@ -461,6 +473,7 @@ async def post_payroll(p_id: str, *, user: dict) -> dict:
     await _assert_sources_unchanged(db, d)
     await _assert_employees_exclusive(db, d)
     await _preflight_advances(db, d)
+    sadar = await pending_variable.require_confirmed(db, d, user=user, confirmed=confirm_unposted_variable)
     # atomic claim (core/claims.py): concurrent post requests cannot both proceed; `claimed_at`/`claim_from` → penyapu
     await claim_transition("payroll_cycles", p_id, "approved", "posting",
                            set_fields={"claimed_at": _now(), "claim_from": "approved"},
@@ -482,9 +495,10 @@ async def post_payroll(p_id: str, *, user: dict) -> dict:
         await self_service.mark_overtime_paid(p_id)
         await db.payroll_cycles.update_one({"id": p_id, "status": "posting"}, {
             "$set": {"status": "posted", "posted_at": _now(), "posted_by": user["id"], "journal_entry_id": je["id"],
-                     "updated_at": _now()},
+                     "updated_at": _now(), "post_unposted_confirm": sadar},
             "$unset": {"claimed_at": "", "claim_from": ""}})
-        await audit_log(user_id=user["id"], entity_type="payroll_cycle", entity_id=p_id, action="post")
+        await audit_log(user_id=user["id"], entity_type="payroll_cycle", entity_id=p_id, action="post",
+                        reason=pending_variable.audit_reason(sadar))
 
     try:
         await run_in_transaction(_write)
