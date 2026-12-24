@@ -160,8 +160,8 @@ export default function OutletHome() {
           title="Daily Sales Hari Ini"
           status={salesToday?.status}
           accent="aurora-1"
-          actionLabel={salesToday?.id ? "Lanjutkan / Lihat" : "Buat Draft"}
-          actionTo={salesToday?.id ? `/outlet/daily-sales/${salesToday.id}` : `/outlet/daily-sales/new`}
+          actionLabel={salesToday?.id ? "Lanjutkan / Lihat" : can("outlet.daily_sales.create") ? "Buat Draft" : "Belum ada laporan"}
+          actionTo={salesToday?.id ? `/outlet/daily-sales/${salesToday.id}` : can("outlet.daily_sales.create") ? `/outlet/daily-sales/new` : null}
           testId="task-daily-sales"
         >
           {salesToday ? (

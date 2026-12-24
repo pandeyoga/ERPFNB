@@ -677,8 +677,8 @@ Langkah sama dengan §4h (backup BSON dulu). Tidak ada `.env` baru dan tidak ada
 
 1. **Daily Sales** — tombol Ajukan selalu menyimpan isi layar dulu. Laporan Rp 0 hanya bisa diajukan lewat "Toko tutup / tidak
    ada penjualan" beserta alasannya. Laporan Rp 0 lama yang masih *Diajukan* tidak bisa disahkan: tolak agar toko mengisi ulang.
-2. **Urgent Purchase** — akun GL diambil dari kategori barang. Isi *Akun GL* di Master Data › Kategori supaya penyetuju tidak
-   memilihnya satu per satu.
+2. **Urgent Purchase** — akun GL diambil dari kategori barang. Isi *Akun GL* di Master Data › Kategori, lalu *Kategori* di tiap
+   barang, supaya penyetuju tidak memilihnya satu per satu.
 
 **Member & pelamar kerja**
 
@@ -725,6 +725,12 @@ Langkah sama dengan §4h (backup BSON dulu). Tidak ada `.env` baru dan tidak ada
     lama yang masih *Menunggu* diberi kode; tandai Klaim bila barangnya sudah pernah diserahkan.
 21. **Member lama** — jumlah kunjungan dan belanja dihitung ulang sekali saat server menyala. Kunjungan lama yang nominalnya tidak
     pernah tersimpan ikut dihitung sebagai kunjungan, tanpa rupiah.
+
+**Pesanan dapur, bar & floor**
+
+22. **Peran buatan sendiri** yang hanya punya `inventory.view` tidak lagi melihat Stock Check dan Usage Log di portal Outlet. Datanya
+    memang sudah ditolak server; beri izin outlet yang sesuai bila perlu.
+23. Pesanan yang sudah disetujui seseorang tidak bisa dibatalkan pembuatnya lagi, dan draf FDO ikut menahan tutup harian.
 
 ## 5. Backup
 

@@ -241,8 +241,8 @@ export default function PRForm() {
             onValueChange={(v) => setForm(f => ({ ...f, source: v }))}
             options={[
               { value: "manual", label: "Manual" },
-              { value: "KDO", label: "KDO (Kebutuhan Direksi/Operasional)" },
-              { value: "BDO", label: "BDO (Bahan Direksi/Operasional)" },
+              { value: "KDO", label: "KDO (Kitchen Daily Order)" },
+              { value: "BDO", label: "BDO (Bar Daily Order)" },
             ]}
             ariaLabel="Sumber"
             disabled={!!editId}
