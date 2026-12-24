@@ -295,3 +295,109 @@ def test_m127_draf_pr_manual_bisa_diubah_diajukan_dibatalkan(db):
     assert d["status"] == "submitted" and d["lines"][0]["qty"] == 3 and d["lines"][0]["est_cost"] == 12_000
     assert batal.status_code == 200 and batal.json()["data"]["status"] == "cancelled"
     assert kdo.status_code == 400 and "Daily Orders" in _pesan(kdo)
+
+
+# ───────────────────────────── M-127: tutup harian ─────────────────────────────
+
+async def _cek(c, h, day, outlet="o-1", **params) -> dict:
+    r = await c.get("/api/outlet/daily-close/status", headers=h, params={"outlet_id": outlet, "date": day, **params})
+    assert r.status_code == 200, r.text
+    return {it["key"]: it for it in r.json()["data"]["items"]}
+
+
+def test_m127_draf_penahan_tutup_harian_disebut_dan_bisa_dibereskan(db):
+    async def go():
+        from core.clock import today_str
+        manajer = await make_user(db, [*TOKO, *DAPUR, "outlet.fdo.create", "outlet.daily_close.execute"], outlet_ids=["o-1"])
+        day = today_str()
+        async with client() as c:
+            a = await _pesan_barang(c, manajer, status="draft")
+            b = await _pesan_barang(c, manajer, url="/api/outlet/fdo", status="draft")
+            sebelum = (await _cek(c, manajer, day))["kdo_bdo"]
+            assert (await c.post(f"{PESANAN}/{a['id']}/submit", headers=manajer)).status_code == 200
+            assert (await c.post(f"{PESANAN}/{b['id']}/cancel", headers=manajer)).status_code == 200
+            sesudah = (await _cek(c, manajer, day))["kdo_bdo"]
+        return a, b, sebelum, sesudah
+    a, b, sebelum, sesudah = run(go())
+    assert sebelum["ok"] is False and sebelum["draft_count"] == 2
+    assert {(d["id"], d["doc_no"], d["kind"], d["items_count"]) for d in sebelum["drafts"]} == {
+        (a["id"], a["doc_no"], "kdo", 1), (b["id"], b["doc_no"], "fdo", 1)}
+    assert "ajukan atau batalkan" in sebelum["label"]
+    assert sesudah["ok"] is True and sesudah["drafts"] == [] and sesudah["pr_count"] == 1       # yang batal tidak dihitung
+
+
+# ───────────────────────────── slip tutup harian ─────────────────────────────
+
+async def _tervalidasi(c, db, toko, fin, nominal, **submit) -> tuple[str, str]:
+    from core.clock import today_str
+    day = today_str()
+    ds = await _draf(c, toko, db, nominal, day=day)
+    r = await c.post(f"/api/outlet/daily-sales/{ds['id']}/submit", headers=toko, json=submit or None)
+    assert r.status_code == 200, r.text
+    assert (await c.post(f"/api/outlet/daily-sales/{ds['id']}/validate", headers=fin)).status_code == 200
+    return day, ds["id"]
+
+
+def test_hari_tanpa_penjualan_ditutup_tanpa_slip(db):
+    async def go():
+        toko = await make_user(db, [*TOKO, "outlet.daily_close.execute"], outlet_ids=["o-1"])
+        fin = await make_user(db, ["finance.sales.validate"], uid="u-fin")
+        async with client() as c:
+            day, sid = await _tervalidasi(c, db, toko, fin, 0, no_sales=True, no_sales_reason="Listrik padam")
+            cek = await _cek(c, toko, day)
+            r = await c.post("/api/outlet/daily-close/submit", headers=toko, json={"outlet_id": "o-1", "date": day})
+            notif = await db.notifications.find_one({"user_id": "u-fin", "type": "daily_close"})
+        return cek, r, notif, sid
+    cek, r, notif, sid = run(go())
+    slip = cek["deposit_slip"]
+    assert slip["ok"] is True and slip["required"] is False and slip["label"] == "Tidak ada penjualan, slip setoran tidak diperlukan"
+    assert r.status_code == 200, r.text
+    assert r.json()["data"]["status"] == "closed" and r.json()["data"]["deposit_slip_attachment_id"] is None
+    assert "Tidak ada penjualan, slip setoran tidak diperlukan" in notif["body"] and "terlampir" not in notif["body"]
+
+
+def test_hari_dengan_penjualan_tetap_wajib_slip(db):
+    async def go():
+        toko = await make_user(db, [*TOKO, "outlet.daily_close.execute"], outlet_ids=["o-1"])
+        fin = await make_user(db, ["finance.sales.validate"])
+        async with client() as c:
+            day, _ = await _tervalidasi(c, db, toko, fin, 100_000)
+            cek = await _cek(c, toko, day)
+            r = await c.post("/api/outlet/daily-close/submit", headers=toko, json={"outlet_id": "o-1", "date": day})
+        return cek, r, await db.daily_close_records.count_documents({})
+    cek, r, n = run(go())
+    assert cek["deposit_slip"]["ok"] is False and cek["deposit_slip"]["required"] is True
+    assert r.status_code == 400 and "lip setoran" in _pesan(r) and n == 0
+
+
+def test_slip_tutup_harian_bisa_dibuka_finance_dalam_lingkupnya(db):
+    async def go():
+        toko = await make_user(db, [*TOKO, "outlet.daily_close.execute"], outlet_ids=["o-1"])
+        fin = await make_user(db, ["finance.sales.validate"], uid="u-fin")
+        fin_o1 = await make_user(db, ["finance.sales.validate"], outlet_ids=["o-1"])
+        fin_o2 = await make_user(db, ["finance.sales.validate"], outlet_ids=["o-2"])
+        dapur = await make_user(db, DAPUR, outlet_ids=["o-1"])
+        lihat = {}
+        async with client() as c:
+            day, sid = await _tervalidasi(c, db, toko, fin, 100_000)
+            r = await c.post("/api/uploads", headers=toko, files={"file": ("slip.png", PNG, "image/png")},
+                             data={"category": "deposit_slip", "source_type": "daily_close_pending", "source_id": f"o-1_{day}"})
+            slip = r.json()["data"]
+
+            async def buka(tahap):
+                for nama, h in (("fin", fin), ("fin_o1", fin_o1), ("fin_o2", fin_o2), ("dapur", dapur)):
+                    lihat[tahap, nama] = (await c.get(f"/api/uploads/{slip['id']}", headers=h)).status_code
+            await buka("menunggu")
+            r = await c.post("/api/outlet/daily-close/submit", headers=toko, json={
+                "outlet_id": "o-1", "date": day, "deposit_slip_attachment_id": slip["id"]})
+            assert r.status_code == 200, r.text
+            await buka("ditutup")
+            notif = await db.notifications.find_one({"user_id": "u-fin", "type": "daily_close"})
+            rinci = (await c.get(f"/api/outlet/daily-sales/{sid}", headers=fin)).json()["data"]
+        return lihat, notif, rinci, sid, slip
+    lihat, notif, rinci, sid, slip = run(go())
+    for tahap in ("menunggu", "ditutup"):
+        assert [lihat[tahap, n] for n in ("fin", "fin_o1", "fin_o2", "dapur")] == [200, 200, 403, 403], tahap
+    # notifikasi menuju halaman yang bisa dibuka Finance, dan rincian penjualannya memuat slip itu
+    assert notif["link"] == f"/finance/validation?status=validated&id={sid}" and "Slip setoran terlampir" in notif["body"]
+    assert rinci["daily_close"]["deposit_slip_url"] == slip["url"] and rinci["daily_close"]["status"] == "closed"
