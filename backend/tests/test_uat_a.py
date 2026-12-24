@@ -15,9 +15,13 @@ DAY = "2026-12-14"
 TOKO = ["outlet.daily_sales.read", "outlet.daily_sales.create", "outlet.daily_sales.update", "outlet.daily_sales.submit"]
 
 
+PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 64
+
+
 @pytest.fixture()
-def db(monkeypatch):
+def db(monkeypatch, tmp_path):
     from services import gl_mapping
+    monkeypatch.setenv("UPLOAD_DIR", str(tmp_path))
     mdb = fresh_db(monkeypatch, "uat_a")
     gl_mapping.invalidate_cache()
 
@@ -186,3 +190,66 @@ def test_m235_pemeriksa_penjualan_membuka_rincian_dalam_lingkupnya(db):
     assert d["channels"][0]["net"] == 100_000 and d["outlet_name"] == "Toko o-1"
     assert d["payment_breakdown"][0]["payment_method_name"]          # nama metode ikut, tanpa izin Master Data
     assert luar in (403, 404) and tanpa_izin == 403
+
+
+# ───────────────────────────── M-223 ─────────────────────────────
+
+async def _unggah(c, h, *, category, source_type=None, source_id=None) -> dict:
+    """Sama dengan FileDropZone / ReceiptCapture: POST /api/uploads multipart."""
+    form = {k: v for k, v in {"category": category, "source_type": source_type, "source_id": source_id}.items() if v}
+    r = await c.post("/api/uploads", headers=h, data=form, files={"file": ("bukti.png", PNG, "image/png")})
+    assert r.status_code == 200, r.text
+    return r.json()["data"]
+
+
+async def _hari_siap_tutup(c, db, toko, fin) -> str:
+    """Penjualan hari ini (WIB) tervalidasi → tinggal slip setoran. Slip harus diunggah pada/after tanggal itu."""
+    from core.clock import today_str
+    day = today_str()
+    ds = await _draf(c, toko, db, 100_000, day=day)
+    assert (await c.post(f"/api/outlet/daily-sales/{ds['id']}/submit", headers=toko)).status_code == 200
+    assert (await c.post(f"/api/outlet/daily-sales/{ds['id']}/validate", headers=fin)).status_code == 200
+    return day
+
+
+def test_m223_slip_dari_layar_penutupan_harian_diterima(db):
+    async def go():
+        toko = await make_user(db, [*TOKO, "outlet.daily_close.execute"], outlet_ids=["o-1", "o-2"])
+        fin = await make_user(db, ["finance.sales.validate"])
+        async with client() as c:
+            day = await _hari_siap_tutup(c, db, toko, fin)
+
+            async def tutup(slip):
+                return await c.post("/api/outlet/daily-close/submit", headers=toko, json={
+                    "outlet_id": "o-1", "date": day, "deposit_slip_attachment_id": slip["id"], "notes": ""})
+            lain = await _unggah(c, toko, category="deposit_slip", source_type="daily_close_pending", source_id=f"o-2_{day}")
+            r_lain = await tutup(lain)
+            slip = await _unggah(c, toko, category="deposit_slip", source_type="daily_close_pending", source_id=f"o-1_{day}")
+            ok = await tutup(slip)
+            att = await db.attachments.find_one({"id": slip["id"]})
+        return r_lain, ok, att
+    lain, ok, att = run(go())
+    assert lain.status_code == 400 and "toko atau tanggal lain" in _pesan(lain)
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["data"]["status"] == "closed"
+    assert att["source_type"] == "daily_close" and att["source_id"] == ok.json()["data"]["id"]
+
+
+def test_m223_slip_terpakai_tetap_ditolak_kecuali_harinya_dibuka_lagi(db):
+    async def go():
+        toko = await make_user(db, [*TOKO, "outlet.daily_close.execute"], outlet_ids=["o-1"])
+        fin = await make_user(db, ["finance.sales.validate"])
+        admin = await make_user(db, ["*"])
+        async with client() as c:
+            day = await _hari_siap_tutup(c, db, toko, fin)
+            slip = await _unggah(c, toko, category="deposit_slip", source_type="daily_close_pending", source_id=f"o-1_{day}")
+            body = {"outlet_id": "o-1", "date": day, "deposit_slip_attachment_id": slip["id"]}
+            rec = (await c.post("/api/outlet/daily-close/submit", headers=toko, json=body)).json()["data"]
+            lagi = await c.post("/api/outlet/daily-close/submit", headers=toko, json=body)
+            r = await c.post(f"/api/outlet/daily-close/{rec['id']}/reopen", headers=admin, json={"reason": "Koreksi"})
+            assert r.status_code == 200, r.text
+            ulang = await c.post("/api/outlet/daily-close/submit", headers=toko, json=body)
+        return lagi, ulang
+    lagi, ulang = run(go())
+    assert lagi.status_code in (400, 409)
+    assert ulang.status_code == 200, ulang.text

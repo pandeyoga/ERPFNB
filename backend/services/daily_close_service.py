@@ -25,20 +25,25 @@ from services._money.spec import mark as money_mark
 from core.clock import now_iso as _now_iso
 
 
+# Kalimat status penjualan untuk checklist toko (langkah End of Day & Penutupan Harian)
+_SALES_LABELS = {"draft": "Masih draft, belum diajukan ke Finance", "submitted": "Sudah diajukan, menunggu validasi Finance",
+                 "validating": "Sedang divalidasi Finance", "validated": "Tervalidasi Finance",
+                 "rejected": "Ditolak Finance, perbaiki lalu ajukan ulang"}
+
+
 async def _sales_check(outlet_id: str, date_str: str) -> dict:
     s = await outlet_reads.get_sales(outlet=outlet_id, on=date_str)
     if not s:
         return {"ok": False, "status": "missing", "label": "Daily sales belum dibuat",
                 "sales_id": None, "sales_status": None}
     sub_status = s.get("status")
-    ok = sub_status in ("validated",)
+    label = _SALES_LABELS.get(sub_status, f"Status: {sub_status}")
+    if sub_status != "validated" and s.get("rejected_reason"):
+        label += f" (alasan: {s['rejected_reason']})"
     return {
-        "ok": ok,
+        "ok": sub_status == "validated",
         "status": sub_status,
-        "label": (
-            "Tervalidasi finance" if ok else
-            f"Status: {sub_status} — minta finance validate"
-        ),
+        "label": label,
         "sales_id": s.get("id"),
         "grand_total": cents_to_float(read_cents(s, "grand_total")),
         "sales_status": sub_status,
@@ -162,6 +167,26 @@ async def list_records(
     return [serialize(it) for it in items], {"page": page, "per_page": per_page, "total": total}
 
 
+async def _assert_slip_available(att: dict, outlet_id: str, date_str: str) -> None:
+    """DUP-14: slip harus baru untuk toko + tanggal ini. Layar Penutupan Harian mengunggahnya sebagai `daily_close_pending`
+    dengan `source_id` = "<toko>_<tanggal>" (M-223: dulu selalu ditolak sebagai "sudah terpakai"). Slip milik penutupan yang
+    sudah DIBUKA LAGI untuk toko + tanggal yang sama boleh dipakai ulang."""
+    src, sid = att.get("source_type"), att.get("source_id")
+    if src is None or (src in ("daily_close", "daily_close_pending") and not sid):
+        return
+    if src == "daily_close_pending":
+        if sid == f"{outlet_id}_{date_str}":
+            return
+        raise ValidationError("Slip ini diunggah untuk toko atau tanggal lain. Hapus slip ini, lalu unggah slip untuk toko dan "
+                              "tanggal yang sedang ditutup.", field="deposit_slip_attachment_id")
+    if src == "daily_close":
+        rec = await get_db().daily_close_records.find_one({"id": sid, "deleted_at": None})
+        if rec and rec.get("status") == "reopened" and (rec.get("outlet_id"), rec.get("close_date")) == (outlet_id, date_str):
+            return
+    raise ValidationError("Slip setoran ini sudah terpakai di dokumen lain. Unggah slip setoran yang baru.",
+                          field="deposit_slip_attachment_id")
+
+
 async def submit(
     *,
     outlet_id: str,
@@ -182,14 +207,13 @@ async def submit(
     if not att:
         raise NotFoundError("Attachment slip setoran tidak ditemukan")
     # DUP-14: slip must be fresh for this outlet/date — not linked elsewhere, not reused, not older than the sales day
-    if att.get("source_type") not in (None, "daily_close") or (att.get("source_type") == "daily_close" and att.get("source_id")):
-        raise ValidationError("Slip setoran ini sudah terpakai di dokumen lain", field="deposit_slip_attachment_id")
+    await _assert_slip_available(att, outlet_id, date_str)
     if await db.daily_close_records.find_one({"deposit_slip_attachment_id": deposit_slip_attachment_id,
                                               "status": {"$ne": "reopened"}, "deleted_at": None}):
         raise ValidationError("Slip setoran ini sudah dipakai daily close lain", field="deposit_slip_attachment_id")
     # L-37: tanggal unggah = tanggal bisnis WIB (slip yang diunggah 00:30 WIB dulu dianggap "kemarin" → ditolak)
     if (local_date_str(att.get("created_at")) or "") < date_str:
-        raise ValidationError("Slip setoran harus diunggah pada/after tanggal penjualan", field="deposit_slip_attachment_id")
+        raise ValidationError("Slip setoran harus diunggah pada atau sesudah tanggal penjualan", field="deposit_slip_attachment_id")
 
     # Check existing
     existing = await db.daily_close_records.find_one({

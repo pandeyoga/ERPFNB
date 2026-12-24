@@ -8,19 +8,26 @@
  * component INLINE (no navigation), so users complete the closing in one
  * continuous view.
  *
+ * Tanda "Selesai" (M-224) dihitung server dari data per toko + tanggal (GET /outlet/daily-close/status): penjualan sudah
+ * diajukan, order bukan draft, kas kecil beres, hari ditutup. Tidak ada tanda manual dan tidak disimpan di browser, jadi
+ * sama di semua perangkat. Karena itu satu toko harus dipilih dulu.
+ *
  * URL: /outlet/end-of-day
- *      /outlet/end-of-day?step=2  (deep link to specific step)
+ *      /outlet/end-of-day?step=2&date=2026-12-14&outlet_id=…  (tautan langsung, mis. dari notifikasi)
  */
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useSearchParams, Link } from "react-router-dom";
 import {
   Receipt, ChefHat, Banknote, ClipboardCheck, CheckCircle2,
-  ChevronRight, ChevronDown, ArrowRight, ArrowLeft, CircleDot, Circle, History,
+  ChevronRight, ChevronDown, ArrowRight, ArrowLeft, CircleDot, Circle, History, Store,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import api, { unwrap, unwrapError } from "@/lib/api";
 import { InlineHelp } from "@/components/shared/InlineHelp";
 import PageHeader from "@/components/shared/PageHeader";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -30,6 +37,23 @@ import KdoBdoList from "./KdoBdoList";
 import FdoPage from "./FdoPage";
 import PettyCashList from "./PettyCashList";
 import DailyClose from "./DailyClose";
+import { useOutletScopeCtx } from "./OutletScopeContext";
+
+/** Penjualan yang sudah diajukan = tugas toko selesai (validasi dikerjakan Finance). */
+const SALES_SENT = ["submitted", "validating", "validated"];
+
+/** Jawaban server → { done, label } per langkah. `null` = belum ada data (belum dimuat / toko belum dipilih). */
+export function stepStates(status) {
+  if (!status) return {};
+  const it = Object.fromEntries((status.items || []).map(i => [i.key, i]));
+  return {
+    sales: { done: SALES_SENT.includes(it.sales?.status), label: it.sales?.label },
+    orders: { done: !!it.kdo_bdo?.ok, label: it.kdo_bdo?.label },
+    cash: { done: !!it.petty_cash?.ok, label: it.petty_cash?.label },
+    close: { done: !!status.closed, label: status.closed
+      ? `Hari sudah ditutup oleh ${status.record?.closed_by_name || "petugas"}` : "Hari belum ditutup" },
+  };
+}
 
 const STEPS = [
   {
@@ -66,7 +90,7 @@ const STEPS = [
     icon: ClipboardCheck,
     accent: "from-rose-500/20 to-rose-500/5",
     helpId: "outlet-eod-submit",
-    render: () => <DailyClose embedded />,
+    render: (ctx) => <DailyClose embedded date={ctx.date} onDateChange={ctx.setDate} onClosed={ctx.refresh} />,
   },
 ];
 
@@ -101,41 +125,57 @@ export default function EndOfDayWorkflow() {
   const [searchParams, setSearchParams] = useSearchParams();
   const initialStep = Math.max(0, Math.min(STEPS.length - 1, Number(searchParams.get("step") || 0)));
   const [activeIdx, setActiveIdx] = useState(initialStep);
-  const [completed, setCompleted] = useState(() => {
+  const [today] = useState(todayJakartaISO);
+  const [date, setDate] = useState(() => (/^\d{4}-\d{2}-\d{2}$/.test(searchParams.get("date") || "") ? searchParams.get("date") : today));
+  const { outletId, currentOutlet, scopedOutlets, setOutletId, loaded } = useOutletScopeCtx();
+  const [status, setStatus] = useState(null);
+  const [error, setError] = useState("");
+
+  // Tautan notifikasi membawa toko: pilih toko itu sekali (bila termasuk toko pengguna)
+  const linkedOutlet = useRef(searchParams.get("outlet_id"));
+  useEffect(() => {
+    if (!loaded || !linkedOutlet.current) return;
+    const id = linkedOutlet.current;
+    linkedOutlet.current = null;
+    if (id !== outletId && scopedOutlets.some(o => o.id === id)) setOutletId(id);
+  }, [loaded, outletId, scopedOutlets, setOutletId]);
+
+  useEffect(() => {
+    setSearchParams({ step: String(activeIdx), ...(date !== today ? { date } : {}) }, { replace: true });
+  }, [activeIdx, date, today, setSearchParams]);
+
+  const seq = useRef(0);
+  const refresh = useCallback(async () => {
+    const mine = ++seq.current;
+    if (!outletId || !date) { setStatus(null); setError(""); return; }
     try {
-      const raw = localStorage.getItem("aurora_eod_completed_" + todayJakartaISO());
-      return raw ? JSON.parse(raw) : {};
-    } catch { return {}; }
-  });
+      const st = unwrap(await api.get("/outlet/daily-close/status", { params: { outlet_id: outletId, date } }));
+      if (mine === seq.current) { setStatus(st); setError(""); }
+    } catch (e) {
+      if (mine === seq.current) { setStatus(null); setError(unwrapError(e)); }
+    }
+  }, [outletId, date]);
 
-  const today = useMemo(() => todayJakartaISO(), []);
-
+  useEffect(() => { setStatus(null); }, [outletId, date]);         // jangan tampilkan tanda toko/tanggal sebelumnya
+  useEffect(() => { refresh(); }, [refresh, activeIdx]);           // pindah langkah → data langkah tadi mungkin berubah
   useEffect(() => {
-    setSearchParams({ step: String(activeIdx) }, { replace: true });
-  }, [activeIdx, setSearchParams]);
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [refresh]);
 
-  useEffect(() => {
-    localStorage.setItem(`aurora_eod_completed_${today}`, JSON.stringify(completed));
-  }, [completed, today]);
+  const states = stepStates(status);
+  const doneCount = STEPS.filter(s => states[s.id]?.done).length;
+  const allDone = doneCount === STEPS.length;
 
-  const markComplete = (idx) => {
-    setCompleted(c => ({ ...c, [STEPS[idx].id]: true }));
-  };
-
-  const goNext = () => {
-    markComplete(activeIdx);
-    if (activeIdx < STEPS.length - 1) setActiveIdx(activeIdx + 1);
-  };
-  const goPrev = () => { if (activeIdx > 0) setActiveIdx(activeIdx - 1); };
-
-  const allDone = STEPS.every(s => completed[s.id]);
+  const goNext = () => setActiveIdx(i => Math.min(i + 1, STEPS.length - 1));
+  const goPrev = () => setActiveIdx(i => Math.max(i - 1, 0));
 
   return (
     <div className="space-y-3 lg:space-y-4" data-testid="end-of-day-workflow">
       <PageHeader
         icon={History}
         title="End of Day"
-        subtitle={`Tutup hari operasional outlet ${fmtDate(today)} — 4 langkah dalam satu halaman.`}
+        subtitle={`Tutup hari operasional ${currentOutlet?.name || "toko"} ${fmtDate(date)} — 4 langkah dalam satu halaman.`}
         testId="eod-title"
         className="mb-0 md:mb-0"
         actions={
@@ -151,30 +191,53 @@ export default function EndOfDayWorkflow() {
         }
       >
         {/* Progres = satu baris di header (sama dengan Period Closing), bukan kartu tersendiri (§10.3). */}
-        <div className="flex items-center gap-3 max-w-xl" data-testid="eod-progress">
+        <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
+        <div>
+          <Label htmlFor="eod-date" className="text-xs md:text-sm font-medium">Tanggal yang ditutup</Label>
+          <Input id="eod-date" type="date" value={date} max={today} onChange={(e) => { if (e.target.value) setDate(e.target.value); }}
+            className="glass-input mt-1 w-44" data-testid="eod-date" />
+        </div>
+        <div className="flex items-center gap-3 flex-1 min-w-[220px] max-w-xl h-9" data-testid="eod-progress">
           <div className="h-1.5 flex-1 rounded-full bg-foreground/10 overflow-hidden" role="progressbar"
-            aria-valuemin={0} aria-valuemax={STEPS.length} aria-valuenow={Object.keys(completed).filter(k => completed[k]).length}
+            aria-valuemin={0} aria-valuemax={STEPS.length} aria-valuenow={doneCount}
             aria-label="Progres End of Day">
             <motion.div
               className="h-full grad-aurora"
               initial={false}
-              animate={{ width: `${(Object.keys(completed).filter(k => completed[k]).length / STEPS.length) * 100}%` }}
+              animate={{ width: `${(doneCount / STEPS.length) * 100}%` }}
               transition={{ duration: 0.4, ease: "easeOut" }}
             />
           </div>
           <span className="text-xs tabular-nums text-muted-foreground whitespace-nowrap">
-            {Object.keys(completed).filter(k => completed[k]).length} / {STEPS.length} langkah selesai
+            {outletId ? `${doneCount} / ${STEPS.length} langkah selesai` : "Pilih toko dulu"}
           </span>
         </div>
+        </div>
       </PageHeader>
+
+      {loaded && !outletId && (
+        <div className="glass-card p-4 flex items-start gap-3 text-sm border-l-4 border-l-amber-500" data-testid="eod-pick-outlet">
+          <Store className="h-4 w-4 mt-0.5 shrink-0 text-amber-800 dark:text-amber-400" />
+          <div>
+            <div className="font-semibold">Pilih satu toko dulu</div>
+            <div className="text-muted-foreground">Penutupan harian dihitung per toko per tanggal. Pilih toko lewat pemilih toko di kanan atas halaman ini.</div>
+          </div>
+        </div>
+      )}
+      {error && (
+        <div className="glass-card p-3 flex items-center justify-between gap-3 flex-wrap text-sm border-l-4 border-l-red-500" data-testid="eod-status-error">
+          <span>Status langkah gagal dimuat: {error}</span>
+          <Button size="sm" variant="outline" onClick={refresh}>Muat ulang</Button>
+        </div>
+      )}
 
       {/* Steps — vertical accordion-style stepper */}
       <div className="space-y-3">
         {STEPS.map((step, idx) => {
           const Icon = step.icon;
-          const isActive = idx === activeIdx;
-          const isDone = !!completed[step.id];
-          const isLocked = idx > activeIdx && !isDone;
+          const isActive = !!outletId && idx === activeIdx;
+          const state = states[step.id];
+          const isDone = !!state?.done;
 
           return (
             <div
@@ -189,6 +252,7 @@ export default function EndOfDayWorkflow() {
               <div className="w-full flex items-center gap-3 p-3 sm:p-4 hover:bg-foreground/5 transition-colors relative">
                 <button
                   onClick={() => setActiveIdx(idx)}
+                  disabled={!outletId}
                   className="absolute inset-0 w-full h-full z-0"
                   aria-expanded={isActive}
                   aria-label={`Toggle langkah ${idx + 1}: ${step.name}`}
@@ -226,9 +290,9 @@ export default function EndOfDayWorkflow() {
                         Selesai
                       </Badge>
                     )}
-                    {isLocked && (
+                    {state && !isDone && (
                       <Badge variant="secondary" className="h-4 text-xs px-1.5">
-                        Belum dimulai
+                        Belum selesai
                       </Badge>
                     )}
                   </div>
@@ -237,7 +301,7 @@ export default function EndOfDayWorkflow() {
                     <span className="font-semibold text-sm">{step.name}</span>
                     {step.helpId && <span className="pointer-events-auto"><InlineHelp id={step.helpId} size="xs" placement="right" /></span>}
                   </div>
-                  <p className="text-xs text-muted-foreground mt-1">{step.desc}</p>
+                  <p className="text-xs text-muted-foreground mt-1" data-testid={`eod-state-${step.id}`}>{state?.label || step.desc}</p>
                 </div>
 
                 {/* Chevron */}
@@ -263,7 +327,7 @@ export default function EndOfDayWorkflow() {
                     <div className="px-4 pb-4 pt-2 border-t border-border/30">
                       {/* nested-cards: kartu halaman yang di-embed tampil datar di dalam kartu langkah */}
                       <div className="py-2 nested-cards">
-                        {step.render()}
+                        {step.render({ date, setDate, refresh })}
                       </div>
 
                       {/* Step nav buttons */}
@@ -277,16 +341,6 @@ export default function EndOfDayWorkflow() {
                           <ArrowLeft className="h-4 w-4" /> Sebelumnya
                         </Button>
                         <div className="flex items-center gap-2">
-                          {!isDone && (
-                            <Button
-                              variant="outline"
-                              onClick={() => markComplete(idx)}
-                              data-testid={`eod-mark-done-${step.id}`}
-                            >
-                              <CheckCircle2 className="h-3.5 w-3.5" />
-                              Tandai Selesai
-                            </Button>
-                          )}
                           {idx < STEPS.length - 1 && (
                             <Button
                               onClick={goNext}
@@ -321,7 +375,7 @@ export default function EndOfDayWorkflow() {
       {/* Footer tip */}
       <div className="px-1 text-xs text-muted-foreground flex items-center gap-2">
         <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-400" />
-        Tip: progress disimpan otomatis di browser per tanggal. Aman tutup tab dan lanjut lagi nanti.
+        Tanda Selesai dihitung dari data toko pada tanggal ini, jadi sama di semua perangkat. Hari baru terkunci setelah Langkah 4 dikirim.
       </div>
     </div>
   );

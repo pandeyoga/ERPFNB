@@ -153,7 +153,7 @@ export const inlineHelpRegistry = {
   },
   "outlet-eod-workflow": {
     title: "End-of-Day Workflow",
-    content: "Penutupan harian dilakukan dalam **4 langkah berurutan**. Semua langkah harus selesai sebelum submit ke Finance.",
+    content: "Penutupan harian dilakukan dalam **4 langkah** untuk satu toko dan satu tanggal. Tanda **Selesai** dihitung dari data toko, bukan ditandai manual.",
   },
   "outlet-eod-sales": {
     title: "Tutup Sales",
@@ -168,8 +168,8 @@ export const inlineHelpRegistry = {
     content: "Review item yang stoknya **di bawah par level**:\n\n• Buat PR untuk item yang kritis\n• Catat kerusakan/expired jika ada\n• Update waste report",
   },
   "outlet-eod-submit": {
-    title: "Submit Laporan",
-    content: "Tombol **Selesai** hanya aktif jika semua langkah done.\n\nSetelah submit:\n• Laporan dikirim ke Finance untuk validasi\n• Tidak bisa edit lagi keesokan harinya\n• Finance akan approve/reject esok pagi",
+    title: "Tutup Hari",
+    content: "**Submit Daily Close** aktif bila checklist hijau semua:\n\n• Daily Sales sudah **tervalidasi Finance**\n• Petty Cash dan order hari itu beres\n• Slip setoran sudah diunggah\n\nSetelah dikirim, hari itu terkunci. Hanya admin yang bisa membukanya lagi.",
   },
   "petty-cash-purpose": {
     title: "Kategori Petty Cash",
