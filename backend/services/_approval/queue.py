@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Optional
 
+from core.clock import date_label
 from core.db import get_db, serialize
 from core.exceptions import NotFoundError
 from core.money import cents_to_float, read_cents, sum_cents
@@ -142,6 +143,7 @@ ENTITY_QUERY_PROFILES = {
         "status_field": "status",
         "amount_label": "Jam",
         "describe": lambda d: f"{d.get('doc_no')} · Lembur {d.get('employee_name', '?')} {d.get('date', '')}",
+        "summary": lambda d: f"{date_label(d.get('date'))}, pukul {d.get('start_time')} sampai {d.get('end_time')}",
         "link": lambda d: "/hr/requests?tab=overtime",
         "secondary": "employee_id",
     },

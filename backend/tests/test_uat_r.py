@@ -8,6 +8,7 @@ import datetime as dt
 import pytest
 
 from tests.test_p3_hr_races import A, B, STAFF, _base, _code, app, call, db, run  # noqa: F401 (fixture)
+from tests.race import race, yield_db_ops
 from tests.test_uat_i_2 import SC, _approved, _sales, today  # noqa: F401 (fixture)
 
 PR = "/api/hr/payroll"
@@ -153,3 +154,129 @@ def test_r2_tanpa_izin_pengguna_hanya_mendapat_jumlah_dan_siapa_yang_diminta(app
 
     rev = run(go()).json()["meta"]["access_review"]
     assert (rev["can_grant"], rev["count"]) == (False, 1) and len(rev["ask"]) == 1 and "users" not in rev
+
+
+# ───────────────────────────── 4: lembur kembar atau jamnya bertumpuk ─────────────────────────────
+
+OT = "/api/me/overtime"
+
+
+def _ot(date: str, start: str, end: str) -> dict:
+    return {"date": date, "start_time": start, "end_time": end, "reason": "Stok opname"}
+
+
+def test_r4_lembur_bertumpuk_ditolak_yang_bersebelahan_atau_sudah_batal_boleh(app, db):
+    async def go():
+        await _base(db)
+        async def ajukan(*a):
+            return await call(app, "POST", OT, _ot(*a), user=STAFF)
+        satu = await ajukan("2026-12-10", "18:00", "20:00")
+        out = {"kembar": await ajukan("2026-12-10", "18:00", "20:00"), "iris": await ajukan("2026-12-10", "19:00", "21:00"),
+               "sambung": await ajukan("2026-12-10", "20:00", "22:00"),
+               "malam": await ajukan("2026-12-11", "22:00", "02:00"), "besok": await ajukan("2026-12-12", "01:00", "03:00")}
+        out["ganti"] = await ajukan("2026-12-13", "18:00", "20:00")
+        await call(app, "POST", f"{OT}/{out['ganti'].json()['data']['id']}/cancel", user=STAFF)
+        out["ulang"] = await ajukan("2026-12-13", "18:00", "20:00")
+        out["satu"] = satu.json()["data"]
+        out["n"] = await db.overtime_requests.count_documents({"date": "2026-12-10"})
+        return out
+
+    o = run(go())
+    for k in ("kembar", "iris", "besok"):
+        assert o[k].status_code == 409 and _code(o[k]) == "OVERTIME_OVERLAP", (k, o[k].text)
+    assert o["satu"]["doc_no"] in _msg(o["iris"]) and "18:00" in _msg(o["iris"]) and "20:00" in _msg(o["iris"])
+    assert "22:00" in _msg(o["besok"])                                        # lembur lewat tengah malam ikut dihitung
+    assert [o[k].status_code for k in ("sambung", "malam", "ulang")] == [200] * 3 and o["n"] == 2
+
+
+def test_r4_klik_ganda_bersamaan_hanya_menyimpan_satu(app, db, monkeypatch):
+    async def go():
+        await _base(db)
+        yield_db_ops(monkeypatch)
+        ok, errs = await race(*(call(app, "POST", OT, _ot("2026-12-10", "18:00", "20:00"), user=STAFF) for _ in range(3)))
+        live = await db.overtime_requests.count_documents({"deleted_at": None, "status": "submitted"})
+        return ok, errs, live
+
+    ok, errs, live = run(go())
+    assert not errs and live == 1 and sorted(r.status_code for r in ok) == [200, 409, 409]
+
+
+def test_r4_dua_pengajuan_lama_yang_bertumpuk_tidak_bisa_disetujui_dua_duanya(app, db):
+    async def go():
+        await _base(db)
+        a = (await call(app, "POST", OT, _ot("2026-12-10", "18:00", "20:00"), user=STAFF)).json()["data"]
+        b = (await call(app, "POST", OT, _ot("2026-12-11", "18:00", "20:00"), user=STAFF)).json()["data"]
+        await db.overtime_requests.update_one({"id": b["id"]}, {"$set": {"date": "2026-12-10"}})   # keadaan sebelum perbaikan
+        rs = [await call(app, "POST", f"/api/hr/overtime/{x['id']}/approve", user=B) for x in (a, b)]
+        q = (await call(app, "GET", "/api/approvals/queue?entity_type=overtime", user=B)).json()["data"]
+        tolak = await call(app, "POST", f"/api/hr/overtime/{b['id']}/reject", {"note": "Kembar"}, user=B)
+        return a, rs, q, tolak
+
+    a, (r1, r2), q, tolak = run(go())
+    assert r1.status_code == 200 and r2.status_code == 409 and _code(r2) == "OVERTIME_OVERLAP" and a["doc_no"] in _msg(r2)
+    assert "18:00" in str(q) and "20:00" in str(q)                                   # penyetuju melihat jamnya
+    assert tolak.status_code == 200
+
+
+# ───────────────────────────── 8: kabar ke karyawan ─────────────────────────────
+
+def test_r8_putusan_pengajuan_dikabarkan_ke_karyawan_dan_membuka_pengajuan_saya(app, db):
+    async def go():
+        await _base(db)
+        async def kasbon():
+            r = await call(app, "POST", "/api/me/advances", {"principal": 500_000, "terms_months": 2, "reason": "Berobat"},
+                           user=STAFF)
+            assert r.status_code == 200, r.text
+            return r.json()["data"]["id"]
+        k1, k2 = await kasbon(), await kasbon()
+        rs = [await call(app, "POST", f"/api/hr/advances/{k1}/approve", {}, user=B),
+              await call(app, "POST", f"/api/hr/advances/{k2}/reject", {"reason": "Masih ada cicilan"}, user=B)]
+        o1 = (await call(app, "POST", OT, _ot("2026-12-10", "18:00", "20:00"), user=STAFF)).json()["data"]
+        o2 = (await call(app, "POST", OT, _ot("2026-12-11", "18:00", "20:00"), user=STAFF)).json()["data"]
+        rs += [await call(app, "POST", f"/api/hr/overtime/{o1['id']}/approve", {}, user=B),
+               await call(app, "POST", f"/api/hr/overtime/{o2['id']}/reject", {"note": "Tidak dijadwalkan"}, user=B)]
+        rb = await call(app, "POST", "/api/me/reimbursements", {"date": "2026-12-10", "category": "transport",
+                                                               "amount": 50_000, "description": "Parkir"}, user=STAFF)
+        rs.append(await call(app, "POST", f"/api/hr/reimbursements/{rb.json()['data']['id']}/approve", {}, user=B))
+        rows = await db.notifications.find({"user_id": STAFF["id"]}).to_list(None)
+        return [r.status_code for r in rs], {(n["source_id"]): n for n in rows}, len(rows), (k1, k2, o1["id"], o2["id"])
+
+    codes, by, n, (k1, k2, o1, o2) = run(go())
+    assert codes == [200] * 5 and n == 5                                         # satu kabar per putusan, tidak ganda
+    assert by[k1]["link"] == by[k2]["link"] == "/me?tab=kasbon" and by[o1]["link"] == by[o2]["link"] == "/me?tab=lembur"
+    assert "disetujui" in by[k1]["title"].lower() and "ditolak" in by[k2]["title"].lower()
+    assert "Masih ada cicilan" in by[k2]["body"] and "Tidak dijadwalkan" in by[o2]["body"]
+    assert "18:00" in by[o1]["body"]
+
+
+def test_r8_kasbon_yang_dibuatkan_hr_juga_dikabarkan_ke_karyawannya(app, db):
+    async def go():
+        await _base(db)
+        r = await call(app, "POST", "/api/hr/advances", {"employee_id": "e-1", "principal": 300_000, "terms_months": 1,
+                                                        "reason": "Berobat"})
+        k = r.json()["data"]["id"]
+        await call(app, "POST", f"/api/hr/advances/{k}/submit", {})
+        ok = await call(app, "POST", f"/api/hr/advances/{k}/approve", {}, user=B)
+        assert ok.status_code == 200, ok.text
+        return {n["user_id"]: n["link"] async for n in db.notifications.find({"source_id": k, "type": "done"})}
+
+    assert run(go()) == {A["id"]: "/hr/compensation?tab=advances", STAFF["id"]: "/me?tab=kasbon"}
+
+
+def test_r8_kasbon_bisa_dibatalkan_pemiliknya_selama_belum_diputuskan(app, db):
+    async def go():
+        await _base(db)
+        async def kasbon():
+            return (await call(app, "POST", "/api/me/advances", {"principal": 500_000, "terms_months": 2,
+                                                                "reason": "Berobat"}, user=STAFF)).json()["data"]["id"]
+        k1, k2 = await kasbon(), await kasbon()
+        out = [await call(app, "POST", f"/api/me/advances/{k1}/cancel", user=A),          # bukan miliknya
+               await call(app, "POST", f"/api/me/advances/{k1}/cancel", user=STAFF),
+               await call(app, "POST", f"/api/hr/advances/{k1}/approve", {}, user=B)]
+        await call(app, "POST", f"/api/hr/advances/{k2}/approve", {}, user=B)
+        out.append(await call(app, "POST", f"/api/me/advances/{k2}/cancel", user=STAFF))
+        return out, [d["status"] async for d in db.employee_advances.find({"id": {"$in": [k1, k2]}}).sort("doc_no", 1)]
+
+    (lain, ok, setuju, telat), st = run(go())
+    assert lain.status_code in (400, 404) and ok.status_code == 200 and st == ["cancelled", "repaying"]
+    assert setuju.status_code in (400, 409) and telat.status_code == 409 and "sudah" in _msg(telat)

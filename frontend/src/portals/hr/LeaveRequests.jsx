@@ -228,10 +228,10 @@ export default function LeaveRequests({ mode = "manage" }) {
                 { key: "status", label: "Status", render: (lr) => (
                   <div className="flex flex-col items-start gap-0.5">
                     <LeaveStatusBadge status={lr.status} />
-                    {lr.rejection_reason && (
-                      <span className="text-xs text-muted-foreground max-w-48 truncate" title={lr.rejection_reason}
+                    {(lr.rejected_reason || lr.rejection_reason) && (
+                      <span className="text-xs text-muted-foreground max-w-48 truncate" title={lr.rejected_reason || lr.rejection_reason}
                             data-testid={`leave-reject-reason-${lr.id}`}>
-                        Alasan: {lr.rejection_reason}
+                        Alasan: {lr.rejected_reason || lr.rejection_reason}
                       </span>
                     )}
                   </div>

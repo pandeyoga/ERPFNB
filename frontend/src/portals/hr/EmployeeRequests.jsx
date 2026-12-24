@@ -35,18 +35,23 @@ const thisMonth = () => periodJakarta();
 
 function useDecide(kind, reload) {
   return useCallback(async (row, approve) => {
-    const what = kind === "reimbursements" ? "reimburse" : "lembur";
+    const isOvertime = kind === "overtime";
+    const what = isOvertime ? "lembur" : "reimburse";
+    const detail = isOvertime
+      ? `${fmtDate(row.date)}, pukul ${row.start_time} sampai ${row.end_time} (${row.hours} jam)`
+      : `${fmtRp(row.amount)}, ${fmtDate(row.date)}`;
+    const description = `${row.doc_no}, ${row.employee_name}: ${detail}.`;
     let note = null;
     if (approve) {
       const ok = await confirmDialog({
         title: `Setujui ${what}?`,
-        description: `${row.doc_no} — ${row.employee_name}`,
+        description,
         confirmText: "Setujui",
       });
       if (!ok) return;
     } else {
       note = await promptDialog({
-        title: `Tolak ${what}?`, description: `${row.doc_no} — ${row.employee_name}`,
+        title: `Tolak ${what}?`, description,
         label: "Alasan penolakan", required: true, multiline: true, confirmText: "Tolak", destructive: true,
         testId: "hr-request-reject",
       });
@@ -135,7 +140,7 @@ function OvertimeList({ canDecide }) {
     { key: "doc_no", label: "No. Dokumen" },
     { key: "employee_name", label: "Karyawan", primary: true },
     { key: "date", label: "Tanggal", render: (r) => fmtDate(r.date) },
-    { key: "jam", label: "Jam", render: (r) => `${r.start_time}–${r.end_time}`, nowrap: true, hideOnMobile: true },
+    { key: "jam", label: "Jam", render: (r) => `${r.start_time}–${r.end_time}`, nowrap: true },
     { key: "hours", label: "Durasi", numeric: true, sortable: true, render: (r) => `${r.hours} jam` },
     { key: "reason", label: "Pekerjaan", hideOnMobile: true, className: "max-w-[240px] truncate" },
     { key: "status", label: "Status", render: (r) => <StatusPill status={r.status} /> },

@@ -216,7 +216,10 @@ async def _payroll_outputs(db, w: dict) -> dict:
     from services._hr_payroll.salary_master import get_salary_master, list_salary_masters
     out: dict = {}
     for period, c in w["cycles"].items():
-        out[f"cycle_{period}"] = await get_payroll(c["id"])
+        cyc = await get_payroll(c["id"])
+        for k in ("approve_unposted_confirm", "post_unposted_confirm"):
+            assert cyc.pop(k) is None   # IJ-1: jejak konfirmasi (sesudah golden diambil), diuji di tests/test_uat_r.py
+        out[f"cycle_{period}"] = cyc
         for eid in ("e-1", "e-2", "e-3"):
             slip = await get_payroll_payslip_data(c["id"], eid)
             slip.pop("slip")   # M-368: baris penyajian (sesudah golden diambil), diuji di tests/test_uat_i_2.py

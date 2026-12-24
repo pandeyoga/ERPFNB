@@ -82,8 +82,19 @@ function NotLinked({ contacts = [] }) {
   );
 }
 
+/** Status + alasan penolakannya, supaya karyawan tidak perlu bertanya ke HR. */
+function StatusCell({ row }) {
+  const reason = row.status === "rejected" && (row.rejected_reason || row.decision_note);
+  return (
+    <div className="space-y-1">
+      <StatusPill status={row.status} />
+      {reason && <p className="max-w-[260px] text-xs text-muted-foreground break-words" data-testid={`me-reject-reason-${row.id}`}>Alasan: {reason}</p>}
+    </div>
+  );
+}
+
 function CancelButton({ row, url, onDone }) {
-  if (row.status !== "submitted") return null;
+  if (!["submitted", "awaiting_approval"].includes(row.status)) return null;
   const cancel = async () => {
     const ok = await confirmDialog({
       title: "Batalkan pengajuan?",
@@ -140,7 +151,7 @@ function AdvanceTab() {
     { key: "principal", label: "Nominal", numeric: true, render: (r) => fmtRp(r.principal) },
     { key: "terms_months", label: "Lama Cicilan", render: (r) => `${r.terms_months || 1} bulan`, hideOnMobile: true },
     { key: "monthly_installment", label: "Cicilan / Bulan", numeric: true, render: (r) => fmtRp(r.monthly_installment || 0), hideOnMobile: true },
-    { key: "status", label: "Status", render: (r) => <StatusPill status={r.status} /> },
+    { key: "status", label: "Status", render: (r) => <StatusCell row={r} /> },
   ], []);
 
   return (
@@ -151,6 +162,7 @@ function AdvanceTab() {
     >
       <DataTable
         columns={columns} rows={rows} loading={loading} rowTestIdPrefix="me-advance"
+        rowAction={(r) => <CancelButton row={r} url={`/me/advances/${r.id}/cancel`} onDone={load} />}
         empty={<EmptyState icon={Wallet} title="Belum ada kasbon" description="Kasbon dipotong dari gaji sesuai jumlah cicilan." />}
       />
       <Dialog open={open} onOpenChange={setOpen}>
@@ -226,7 +238,7 @@ function ReimburseTab() {
     { key: "category", label: "Kategori", render: (r) => categoryLabel(r.category) },
     { key: "description", label: "Keterangan", hideOnMobile: true, className: "max-w-[260px] truncate" },
     { key: "amount", label: "Nominal", numeric: true, render: (r) => fmtRp(r.amount) },
-    { key: "status", label: "Status", render: (r) => <StatusPill status={r.status} /> },
+    { key: "status", label: "Status", render: (r) => <StatusCell row={r} /> },
   ], []);
 
   return (
@@ -321,7 +333,7 @@ function OvertimeTab() {
     { key: "jam", label: "Jam", render: (r) => `${r.start_time}–${r.end_time}`, nowrap: true },
     { key: "hours", label: "Durasi", numeric: true, render: (r) => `${r.hours} jam` },
     { key: "reason", label: "Pekerjaan", hideOnMobile: true, className: "max-w-[260px] truncate" },
-    { key: "status", label: "Status", render: (r) => <StatusPill status={r.status} /> },
+    { key: "status", label: "Status", render: (r) => <StatusCell row={r} /> },
   ], []);
 
   return (
@@ -405,7 +417,7 @@ function PayslipTab() {
     { key: "doc_no", label: "No. Payroll", hideOnMobile: true },
     { key: "payroll_date", label: "Tanggal Bayar", render: (r) => (r.payroll_date ? fmtDate(r.payroll_date) : "-") },
     { key: "net_pay", label: "Take Home Pay", numeric: true, render: (r) => fmtRp(r.net_pay || 0) },
-    { key: "status", label: "Status", render: (r) => <StatusPill status={r.status} /> },
+    { key: "status", label: "Status", render: (r) => <StatusCell row={r} /> },
   ], []);
 
   return (
