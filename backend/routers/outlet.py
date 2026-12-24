@@ -9,6 +9,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Query, HTTPException
 from pydantic import BaseModel
 
+from core.clock import to_utc_iso
 from core.db import get_db
 from core.exceptions import ok_envelope
 from core.money import HALF_UP, MoneyError, cents_to_float, to_cents
@@ -24,15 +25,9 @@ router = APIRouter(prefix="/api/outlet", tags=["outlet"])
 
 # ── Helpers ─────────────────────────────────────────────────
 def _fmt_dt(val) -> Optional[str]:
-    """Safely convert datetime / str to ISO string."""
-    if val is None:
-        return None
-    if hasattr(val, "isoformat"):
-        return val.isoformat()
-    try:
-        return str(val)
-    except Exception:
-        return None
+    """Stempel UTC ber-offset untuk layar. Datetime dari MongoDB naif: tanpa offset, browser membacanya sebagai jam lokal,
+    sehingga "Log Hari Ini" tampil 7 jam lebih awal (GKM-4). Nilai yang tidak terbaca dikirim apa adanya."""
+    return None if val is None else to_utc_iso(val) or str(val)
 
 
 _parse_dt = voucher_service.parse_dt  # satu pembaca tanggal tersimpan (voucher_service)

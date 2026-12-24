@@ -12,7 +12,7 @@ from core.exceptions import ok_envelope
 
 from core.config import settings
 from core.db import get_db
-from core.clock import today_local
+from core.clock import to_utc_iso, today_local
 from models.customer import (
     CustomerCreate,
     CustomerResponse,
@@ -317,7 +317,7 @@ async def get_customer_stats(
             "points": t.get("points", 0),
             "type": t.get("transaction_type", "adjustment"),
             "description": t.get("description", ""),
-            "created_at": t.get("created_at", "").isoformat() if hasattr(t.get("created_at", ""), "isoformat") else str(t.get("created_at", "")),
+            "created_at": to_utc_iso(t.get("created_at")) or "",
         })
 
     return {
