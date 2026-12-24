@@ -13,7 +13,7 @@ Outputs include:
 - history_daily[]      (per-day actual values, last N days s.d. kemarin; `value: null` = hari tanpa laporan penjualan)
 - forecast_daily[]     (per-day predicted values, mulai hari ini)
 - monthly_history[]    (aggregated per month, last 6 months; `days` = hari yang ada datanya)
-- monthly_forecast[]   (aggregated per month, next 3 months)
+- monthly_forecast[]   (aggregated per month, seluruh horizon; bulan pertama & terakhir bisa sebagian, lihat `days`)
 - confidence_band      (±2σ residual on daily series)
 - accuracy_mape        (Mean Absolute Percentage Error on last 30-day holdout)
 - data_quality         (hari pertama/terakhir berdata, jumlah hari berdata & yang dilewati, catatan untuk layar)
@@ -26,6 +26,14 @@ M-027 (uji pemilik 2026-12): hari tanpa data bukan Rp 0.
 - Hari ini belum selesai: tidak masuk histori, melainkan hari pertama yang diramal.
 - Data < 30 hari: tanpa kemiringan tren (rata-rata datar) dan tanpa persentase pertumbuhan.
 - Pertumbuhan = rata-rata per hari ramalan vs histori (tidak bergantung panjang horizon).
+
+GKM-11 (uji layar 2026-12-25):
+- Satu horizon untuk semua angka: hari ini s.d. sehari sebelum tanggal yang sama N bulan lagi (`_horizon_days`). Dulu total
+  di kartu = N x 31 hari, total di perbandingan metode = N bulan kalender pertama (Desember hanya sisanya).
+- Penjualan: hari sesudah hari lengkap terakhir (`sales_days`) belum dipakai. Satu dari tujuh toko yang melapor dulu terbaca
+  sebagai penjualan anjlok.
+- Beban dibukukan beberapa kali sebulan (gaji mingguan, HPP bulanan), jadi modelnya membaca rata-rata 28 hari, bukan
+  angka per hari; akurasinya dihitung dari jumlah 30 hari. Dulu satu jurnal besar kemarin diteruskan ke setiap hari.
 """
 from __future__ import annotations
 
@@ -35,7 +43,7 @@ from datetime import date, timedelta
 from typing import Any, Optional
 
 from core.db import get_db
-from core.clock import period_label, today_local
+from core.clock import period_label, period_of, same_day_in, shift_period, today_local
 from core.money import cents_to_float, read_cents, sum_cents, to_cents
 from core.exceptions import ValidationError
 from services.cache_service import cache_or_compute
@@ -43,6 +51,7 @@ from services.cache_service import cache_or_compute
 MIN_GROWTH_DAYS = 30       # di bawah ini persentase pertumbuhan tidak ditampilkan
 IDEAL_HISTORY_DAYS = 90    # di bawah ini layar memberi peringatan
 _STALE_DAYS = 7            # laporan terakhir lebih lama dari ini → diperingatkan (toko tutup / laporan macet)
+_EXPENSE_WINDOW = 28       # beban: rata-rata bergulir 4 minggu penuh
 _LOOKBACK_DAYS = 31        # beban: ada pembukuan sebulan sebelum jendela histori → jendela dihitung penuh
 
 # ----------------------------- Algorithms -----------------------------
@@ -74,6 +83,26 @@ def _trend(values: list[float], xs: list[int]) -> dict[str, float]:
     if len(values) >= MIN_GROWTH_DAYS or not values:
         return _linear_regression(values, xs)
     return {"a": statistics.mean(values), "b": 0.0, "rmse": statistics.pstdev(values), "r2": 0.0}
+
+
+def _fit(target: str, values: list[float], xs: list[int], alpha: float) -> tuple[dict, dict]:
+    """(garis tren, EWMA) untuk satu deret harian. Beban: dari rata-rata bergulir `_EXPENSE_WINDOW` hari; kemiringannya
+    baru dipakai setelah `IDEAL_HISTORY_DAYS` hari data, sebelum itu rata-rata datar."""
+    if target == "sales" or not values:
+        return _trend(values, xs), _ewma(values, alpha=alpha)
+    w = min(_EXPENSE_WINDOW, len(values))
+    rolling = [statistics.mean(values[i - w:i]) for i in range(w, len(values) + 1)]
+    if len(values) >= IDEAL_HISTORY_DAYS:
+        linear = _linear_regression(rolling, xs[w - 1:])
+    else:
+        linear = {"a": statistics.mean(values), "b": 0.0, "rmse": statistics.pstdev(rolling), "r2": 0.0}
+    return linear, _ewma(rolling, alpha=alpha)
+
+
+def _horizon_days(today: date, months: int) -> int:
+    """Jumlah hari dari hari ini s.d. sehari sebelum tanggal yang sama `months` bulan lagi (25 Des + 3 bulan → 24 Mar)."""
+    end = same_day_in(shift_period(period_of(today), months), today.isoformat())
+    return (date.fromisoformat(end) - today).days
 
 
 def _linear_predict(model: dict, xs: list[int]) -> list[float]:
@@ -191,7 +220,7 @@ def _data_quality(target: str, observed: list[tuple[str, float]], calendar_days:
     if stale >= _STALE_DAYS:
         notes.append(f"Laporan penjualan terakhir {_day_label(observed[-1][0])}; ramalan menganggap toko tetap berjualan.")
     if n and missing:
-        notes.append(f"{missing} hari tanpa laporan penjualan dilewati, tidak dihitung Rp 0.")
+        notes.append(f"{missing} hari yang laporannya belum lengkap dilewati, tidak dihitung Rp 0.")
     return {"first_date": first, "last_date": observed[-1][0] if observed else None, "reported_days": n,
             "missing_days": missing, "sufficient": n >= MIN_GROWTH_DAYS and stale < MIN_GROWTH_DAYS, "note": " ".join(notes) or None}
 
@@ -245,6 +274,11 @@ async def forecast_series(
     # M-027: hari ini belum selesai → histori berhenti kemarin; hari tanpa laporan bukan Rp 0 (lihat kepala modul)
     if target == "sales":
         raw = await _load_daily_sales(outlet_id, brand_id, window_start.isoformat(), yesterday.isoformat())
+        from services import sales_days
+        reports = await sales_days.load([outlet_id] if outlet_id else None, yesterday - timedelta(days=sales_days.MAX_LAG),
+                                        yesterday, brand=brand_id or None)
+        if last := reports.last_complete(yesterday):
+            raw = {d: v for d, v in raw.items() if d <= last.isoformat()}
         first = min(raw, default=None)
     else:
         raw = await _load_daily_expense(outlet_id, coa_ids, (window_start - timedelta(days=_LOOKBACK_DAYS)).isoformat(),
@@ -255,8 +289,7 @@ async def forecast_series(
     xs, observed, values = [p[0] for p in points], [(p[1], p[2]) for p in points], [p[2] for p in points]
 
     # Forecast horizon (days) — mulai hari ini
-    forecast_days = months * 31  # approx; we'll trim by month end
-    future = list(range(len(daily), len(daily) + forecast_days))
+    future = list(range(len(daily), len(daily) + _horizon_days(today, months)))
 
     def _predict(mname: str, linear: dict, ewma: dict, at: list[int]) -> list[float]:
         if mname == "linear":
@@ -268,13 +301,14 @@ async def forecast_series(
     # Backtest: train on first (n-backtest), predict last `backtest_days`, compute MAPE
     accuracy_mape: Optional[float] = None
     if len(values) > backtest_days + 7:
-        train, train_xs = values[:-backtest_days], xs[:-backtest_days]
-        accuracy_mape = _mape(values[-backtest_days:], _predict(
-            method, _trend(train, train_xs), _ewma(train, alpha=ewma_alpha), xs[-backtest_days:]))
+        actual = values[-backtest_days:]
+        predicted = _predict(method, *_fit(target, values[:-backtest_days], xs[:-backtest_days], ewma_alpha), xs[-backtest_days:])
+        if target == "expense":     # per hari tidak berarti: beban hanya dibukukan di sebagian hari
+            actual, predicted = [sum(actual)], [sum(predicted)]
+        accuracy_mape = _mape(actual, predicted)
 
     # Final fit on full data
-    linear_model = _trend(values, xs)
-    ewma_model = _ewma(values, alpha=ewma_alpha)
+    linear_model, ewma_model = _fit(target, values, xs, ewma_alpha)
     forecast_vals = _predict(method, linear_model, ewma_model, future)
 
     if method == "linear":
@@ -304,9 +338,7 @@ async def forecast_series(
 
     # Monthly aggregations
     monthly_history = _aggregate_monthly(observed)
-    monthly_forecast_full = _aggregate_monthly(forecast_daily)
-    # Take only the next `months` complete months
-    monthly_forecast = monthly_forecast_full[:months]
+    monthly_forecast = _aggregate_monthly(forecast_daily)
 
     # Confidence band (±2σ residual_std)
     band = round(2 * residual_std, 2)
@@ -316,7 +348,7 @@ async def forecast_series(
     for mname in ("linear", "ewma", "hybrid"):
         preds = [max(0.0, p) for p in _predict(mname, linear_model, ewma_model, future)]
         m_daily = [((today + timedelta(days=i)).isoformat(), p) for i, p in enumerate(preds)]
-        comparison[mname] = _aggregate_monthly(m_daily)[:months]
+        comparison[mname] = _aggregate_monthly(m_daily)
 
     quality = _data_quality(target, observed, len(daily), history_days, yesterday)
     history_avg = statistics.mean(values) if values else 0.0
@@ -356,7 +388,7 @@ async def forecast_series(
 async def forecast_dashboard(*, months: int = 3, method: str = "hybrid", history_days: int = 90) -> dict[str, Any]:
     """Run forecast for all 4 outlets + group consolidated, return summary cards data."""
     db = get_db()
-    outlets = await db.outlets.find({"deleted_at": None}).to_list(20)
+    outlets = await db.outlets.find({"deleted_at": None}).to_list(None)
 
     rows: list[dict[str, Any]] = []
     # Per outlet sales

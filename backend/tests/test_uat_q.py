@@ -5,11 +5,13 @@ produsen asli.
 - HPP dicatat saat stok opname: laba kotor/bersih tidak dibandingkan dengan rentang yang belum memuat HPP.
 - AP Exposure = sisa hutang resmi (AP Aging), bukan nilai penerimaan barang bulan itu.
 """
+from datetime import date, timedelta
+
 import pytest
 
 from core import clock
 from tests.inprocess_api import client, make_user
-from tests.test_p2_finance_controls import A
+from tests.test_p2_finance_controls import A, _base
 from tests.test_uat_g import _journal, _sale, _second_outlet, _two_months, at, db, run  # noqa: F401 — db, at = fixture
 
 
@@ -346,4 +348,55 @@ def test_member_app_reads_the_tier_rule_that_promotes(db, at):  # noqa: F811
         await loyalty_service.create_transaction(db, c.id, "earn", 4000, description="uji")
         s = await stats()
         assert (s["loyalty_tier"], s["next_tier"], s["points_to_next_tier"]) == ("gold", None, 0)
+    run(go())
+
+
+# ───────────────────────────── 11: ramalan ─────────────────────────────
+def test_forecast_shows_one_total_for_one_horizon(db, at):  # noqa: F811
+    """Kartu "Forecast 3 bulan" (93 hari) dan perbandingan metode (3 bulan kalender pertama) memberi dua total berbeda."""
+    from services.forecast_guard_service import _forecast_for_period
+    from services.forecasting_service import forecast_series
+    at("2026-12-25")
+
+    async def go():
+        await _second_outlet(db)
+        day = date(2026, 11, 1)
+        while day <= date(2026, 12, 23):
+            for o in ("o-1", "o-2"):
+                await _sale(db, day.isoformat(), 1_000_000, o)
+            day += timedelta(days=1)
+        await _sale(db, "2026-12-24", 100_000)                   # baru satu dari dua toko yang melapor
+        r = await forecast_series(target="sales", months=3)
+        assert (r["forecast_daily"][0]["date"], r["forecast_daily"][-1]["date"]) == ("2026-12-25", "2027-03-24")
+        assert [(m["period"], m["days"]) for m in r["monthly_forecast"]] == [
+            ("2026-12", 7), ("2027-01", 31), ("2027-02", 28), ("2027-03", 24)]
+        total = r["totals"]["forecast_total"]
+        assert total == pytest.approx(180_000_000)               # laporan 24 Des yang belum lengkap tidak menurunkan ramalan
+        assert r["totals"]["growth_pct"] == 0 and r["data_quality"]["last_date"] == "2026-12-23"
+        for rows in (r["monthly_forecast"], *r["comparison_methods"].values()):
+            assert sum(m["value"] for m in rows) == pytest.approx(total)
+        # penjaga ramalan: Desember penuh = 23 hari aktual + 24 Des (rata-rata) + 7 hari ramalan; Maret belum penuh
+        assert round((await _forecast_for_period("revenue", None, None, "2026-12"))["forecast_value"]) == 62_000_000
+        assert (await _forecast_for_period("revenue", None, None, "2027-02"))["found_in_period"] is True
+        assert (await _forecast_for_period("revenue", None, None, "2027-03"))["found_in_period"] is False
+    run(go())
+
+
+def test_expense_forecast_is_not_one_big_entry_every_day(db, at):  # noqa: F811
+    """Beban mingguan + HPP bulanan dibukukan sehari sebelum ramalan: dulu +237%, kesalahan 1.583%."""
+    from services.forecasting_service import forecast_series
+    at("2026-12-25")
+
+    async def go():
+        ctx = await _base(db)
+        day = date(2026, 10, 27)
+        while day <= date(2026, 12, 24):                         # gaji tiap Selasa
+            await _journal(ctx, day.isoformat(), "5301", 7_000_000)
+            day += timedelta(days=7)
+        for d in ("2026-10-28", "2026-11-25", "2026-12-24"):     # HPP sebulan sekali
+            await _journal(ctx, d, "5101", 14_000_000)
+        for method in ("hybrid", "linear", "ewma"):
+            r = await forecast_series(target="expense", months=3, method=method)
+            assert abs(r["totals"]["growth_pct"]) < 25, (method, r["totals"])
+            assert r["accuracy_mape"] < 50, (method, r["accuracy_mape"])
     run(go())

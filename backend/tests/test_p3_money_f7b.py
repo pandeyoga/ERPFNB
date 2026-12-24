@@ -425,11 +425,13 @@ _SESUDAH = {
     "ds_xlsx": "12:11518601.44:a174829b3606023d",
     # M-027 (uji pemilik 2026-12): hari tanpa laporan & hari ini tidak lagi dihitung Rp 0, histori mulai dari hari pertama
     # berdata, data < 30 hari tanpa tren & tanpa persentase; forecast guard & lognya memakai ramalan yang sama.
-    "forecast_sales": "140:936909165.08:e1e23a84800cdc46",
-    "forecast_exp": "137:56668414.61:d6d12dbc4d965653",
-    "fg_exp": "6:17841929.17:03b21164fbeeff7c",
+    # GKM-11 (uji layar 2026-12-25): satu horizon untuk semua total (bulan terakhir ikut di `monthly_forecast`), dan beban
+    # diramal dari rata-rata 28 hari. Penjaga pendapatan (`fg_rev`) tidak berubah.
+    "forecast_sales": "145:1013401413.99:41489ce12fd58526",
+    "forecast_exp": "142:60185616.36:93467b8c50b49202",
+    "fg_exp": "6:17433993.93:91339bf3e1407a3c",
     "fg_rev": "6:55274897.53:b7a851eb62e8a914",
-    "fg_activity": "19:26667225.66:d5064d0deff6e7a7",
+    "fg_activity": "19:26667359.98:257303c6bcad7491",
 }
 
 

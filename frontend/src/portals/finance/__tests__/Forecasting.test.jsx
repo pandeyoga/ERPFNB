@@ -48,6 +48,16 @@ test("data cukup: persentase tampil, tanpa catatan", async () => {
   expect(screen.queryByTestId("forecast-data-note")).toBeNull();
 });
 
+test("satu horizon: bulan sebagian disebut, histori per toko menyebut hari datanya (GKM-11, GKM-20)", async () => {
+  const fc = [{ period: "2026-12", value: 7e6, days: 7 }, { period: "2027-01", value: 31e6, days: 31 }];
+  mockApi(series({ monthly_history: [{ period: "2026-11", value: 30e6, days: 30 }], monthly_forecast: fc, comparison_methods: { hybrid: fc } }));
+  render(<Forecasting />);
+  expect(await screen.findByTestId("month-bar-forecast-2026-12")).toHaveTextContent(/Des.26ramalan · 7 hari/);
+  expect(screen.getByTestId("month-bar-history-2026-11")).toHaveTextContent(/Nov.26aktual/);
+  expect(screen.getByTestId("forecast-compare-hybrid")).toHaveTextContent("Rp 38.000.000");
+  expect(screen.getByTestId("forecast-compare-hybrid")).toHaveTextContent(/Des.26 \(7 hari\) 7jt · Jan.27 31jt/);
+});
+
 test("garis histori putus di hari tanpa laporan", () => {
   const h = [{ value: 5 }, { value: null }, { value: 7 }, { value: 0 }];
   expect(historyLine(h, (i, v) => [i, v])).toBe("M 0 5 L 0 5 M 2 7 L 2 7 L 3 0");
