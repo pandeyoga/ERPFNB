@@ -3130,7 +3130,7 @@
      "title": "Scan Manual"
     },
     {
-     "content": "Filter berdasarkan:\n\n• Tipe — journal, sales, inventory, AP\n• Severity — Critical/High/Medium/Low\n• Status — Open/Resolved/Ignored",
+     "content": "Filter berdasarkan:\n\n• Tipe — journal, sales, inventory, AP\n• Severity — Severe/Mild\n• Status — bawaan Belum selesai, atau pilih satu status",
      "title": "Filter Anomali"
     },
     {
@@ -3940,7 +3940,7 @@
      "title": "Scan Manual"
     },
     {
-     "content": "Filter berdasarkan severity (Critical/High/Medium), status, tipe anomali, dan rentang hari.",
+     "content": "Filter berdasarkan severity (Severe/Mild), status, tipe anomali, dan rentang waktu. Yang berat tampil lebih dulu; klik Muat lagi untuk sisanya.",
      "title": "Filter Anomali"
     },
     {

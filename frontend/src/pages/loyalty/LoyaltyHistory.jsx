@@ -132,9 +132,9 @@ export default function LoyaltyHistory() {
                   <div className="flex items-center gap-3">
                     <div
                       className="h-10 w-10 rounded-full flex items-center justify-center flex-shrink-0"
-                      style={{ background: tx.points > 0 ? "rgba(127,174,122,0.12)" : "rgba(224,107,90,0.12)" }}
+                      style={{ background: tx.points >= 0 ? "rgba(127,174,122,0.12)" : "rgba(224,107,90,0.12)" }}
                     >
-                      {tx.points > 0
+                      {tx.points >= 0
                         ? <TrendingUp className="h-4 w-4" style={{ color: "#7FAE7A" }} />
                         : <TrendingDown className="h-4 w-4" style={{ color: "#E06B5A" }} />}
                     </div>
@@ -145,7 +145,7 @@ export default function LoyaltyHistory() {
                       </p>
                     </div>
                   </div>
-                  <span className="font-bold text-base tabular-nums" style={{ color: tx.points > 0 ? "#7FAE7A" : "#E06B5A" }}>
+                  <span className="font-bold text-base tabular-nums" style={{ color: tx.points >= 0 ? "#7FAE7A" : "#E06B5A" }}>
                     {tx.points > 0 ? "+" : ""}{tx.points.toLocaleString("id-ID")}
                   </span>
                 </motion.div>

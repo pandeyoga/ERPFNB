@@ -20,11 +20,14 @@ import {
   Tabs, TabsContent, TabsList, TabsTrigger,
 } from "@/components/ui/tabs";
 import { fmtRp, fmtNumber, fmtPct, fmtDate } from "@/lib/format";
+import { useAuth } from "@/lib/auth";
+import { canOpenPath } from "@/lib/unifiedNav";
 import { cn } from "@/lib/utils";
 
 export default function OutletDrilldown() {
   const { outletId } = useParams();
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [period, setPeriod] = useState(null);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -100,7 +103,7 @@ export default function OutletDrilldown() {
             <Button variant="ghost" onClick={goBack} data-testid="outlet-back">
               <ArrowLeft /> Kembali
             </Button>
-            <PeriodPicker value="month" onChange={(meta) => setPeriod(meta.period)} />
+            <PeriodPicker value={period || data.period} onChange={(meta) => setPeriod(meta.period)} />
           </>
         }
       />
@@ -163,14 +166,17 @@ export default function OutletDrilldown() {
             <CompactStatCard testIdPrefix="kpi" label="Nilai Inventory" value={fmtRp(inv.valuation)} icon={Package} color="aurora-1" />
             <CompactStatCard testIdPrefix="kpi" label="Jumlah Item" value={fmtNumber(inv.item_count)} icon={Package} color="aurora-2" />
             <CompactStatCard testIdPrefix="kpi" label="Low Stock" value={fmtNumber(inv.low_stock_count)}
-              sub={inv.low_stock_count > 0 ? "perlu restock" : "sehat"}
+              sub={inv.low_stock_count > 0 ? "habis atau di bawah batas minimum" : "semua item cukup"}
               tone={inv.low_stock_count > 0 ? "danger" : "default"}
               icon={Package} color={inv.low_stock_count > 0 ? "aurora-6" : "aurora-5"} />
           </div>
-          <div className="flex justify-end">
-            <Link to="/inventory/balance" className="text-xs text-muted-foreground hover:text-foreground">
-              Buka Stock Balance →
-            </Link>
+          <div className="flex flex-wrap justify-end gap-4">
+            {/* angka Low Stock = hitungan halaman Low Stock Alert */}
+            {["/inventory/low-stock", "/inventory/balance"].filter((p) => canOpenPath(user, p)).map((p) => (
+              <Link key={p} to={p} className="text-xs text-muted-foreground hover:text-foreground">
+                {p === "/inventory/low-stock" ? "Buka Low Stock Alert →" : "Buka Stock Balance →"}
+              </Link>
+            ))}
           </div>
         </TabsContent>
 
@@ -194,19 +200,20 @@ export default function OutletDrilldown() {
   );
 }
 
-function PLBreakdown({ pl }) {
+/** Laba rugi toko dari buku besar: tiap akun beban satu baris, sehingga Revenue − COGS − semua beban = Net (M-040). */
+export function PLBreakdown({ pl }) {
   const rows = [
     { label: "Revenue", value: pl.revenue, bold: true, color: "text-foreground" },
-    { label: "COGS (GR)", value: -pl.cogs, color: "text-amber-800 dark:text-amber-400" },
+    { label: "COGS (HPP)", value: -pl.cogs, color: "text-amber-800 dark:text-amber-400" },
     { label: "Gross Profit", value: pl.gross_profit, bold: true, color: pl.gross_profit >= 0 ? "text-emerald-700 dark:text-emerald-400" : "text-red-700 dark:text-red-400" },
-    { label: "OpEx — Petty Cash", value: -pl.petty_cash_expense, color: "text-red-700 dark:text-red-400" },
-    { label: "OpEx — Urgent Purchase", value: -pl.urgent_purchase_expense, color: "text-red-700 dark:text-red-400" },
+    ...(pl.opex_lines || []).map((l) => ({ label: l.name, value: -l.amount, color: "text-muted-foreground", testId: `outlet-pl-opex-${l.code}` })),
+    { label: "Total OpEx", value: -pl.opex, bold: true, color: "text-red-700 dark:text-red-400" },
     { label: "Net", value: pl.net, bold: true, color: pl.net >= 0 ? "text-emerald-700 dark:text-emerald-400" : "text-red-700 dark:text-red-400" },
   ];
   return (
     <div className="space-y-3" data-testid="outlet-pl">
       {rows.map((r, i) => (
-        <div key={i} className="flex items-center justify-between text-sm pb-2 border-b border-border/30">
+        <div key={i} data-testid={r.testId} className="flex items-center justify-between text-sm pb-2 border-b border-border/30">
           <span className={cn(r.color, r.bold ? "font-semibold" : "font-medium")}>{r.label}</span>
           <span className={cn("tabular-nums", r.color, r.bold ? "font-semibold" : "")}>{fmtRp(r.value)}</span>
         </div>
@@ -221,6 +228,10 @@ function PLBreakdown({ pl }) {
           <div>GP %: <span className="text-foreground font-semibold">{fmtPct(pl.gp_pct)}</span></div>
         </div>
       </div>
+      <p className="text-xs text-muted-foreground" data-testid="outlet-pl-note">
+        Belanja toko periode ini: petty cash {fmtRp(pl.petty_cash_expense)}, urgent purchase {fmtRp(pl.urgent_purchase_expense)}.
+        Yang sudah diposting masuk buku besar lewat akunnya masing-masing, jadi tidak dikurangkan lagi di sini.
+      </p>
     </div>
   );
 }

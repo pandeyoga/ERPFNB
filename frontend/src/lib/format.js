@@ -110,6 +110,15 @@ export function periodJakarta(monthsAgo = 0) {
   return dayjs().tz(TZ).subtract(monthsAgo, "month").format("YYYY-MM");
 }
 
+/** Rentang tanggal satu bulan "YYYY-MM" untuk filter `date_from`/`date_to` (kedua ujung ikut dihitung server):
+ *  hari pertama s.d. hari TERAKHIR bulan itu — bukan tanggal 1 bulan berikut (M-022). */
+export function monthDateRange(period) {
+  if (!/^\d{4}-\d{2}$/.test(period || "")) return {};
+  const [y, m] = period.split("-").map(Number);
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return { date_from: `${period}-01`, date_to: `${period}-${String(last).padStart(2, "0")}` };
+}
+
 export function initials(name) {
   if (!name) return "??";
   const parts = name.trim().split(/\s+/);

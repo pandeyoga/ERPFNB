@@ -17,3 +17,8 @@ def prefix_match(value) -> dict:
 def exact_ci(value) -> dict:
     """Sama persis tanpa membedakan huruf besar/kecil — mis. mencari item master berdasarkan nama."""
     return {"$regex": f"^{re.escape(str(value))}$", "$options": "i"}
+
+
+def contains_ci(value) -> dict:
+    """Memuat teks ini di mana saja, tanpa membedakan huruf besar/kecil — kotak "Cari"."""
+    return {"$regex": re.escape(str(value)), "$options": "i"}

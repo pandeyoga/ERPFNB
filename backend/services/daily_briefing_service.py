@@ -22,8 +22,9 @@ from core.db import get_db
 from core.money import cents_to_float, read_cents
 from services import outlet_reads
 from services._finance import reads as finance_reads
-from core.clock import today_local
+from core.clock import period_now, today_local
 from core.clock import now_iso as _now
+from services.period_compare import compare_window
 
 logger = logging.getLogger("aurora.daily_briefing")
 
@@ -70,9 +71,6 @@ async def _aggregate_briefing_data(user: Optional[dict] = None) -> dict:
     today = today_local()  # L-37: hari bisnis WIB, bukan tanggal UTC
     yesterday = today - timedelta(days=1)
     week_ago = yesterday - timedelta(days=7)
-    month_start = today.replace(day=1)
-    last_month_start = (month_start - timedelta(days=1)).replace(day=1)
-    last_month_same_day = last_month_start + timedelta(days=today.day - 1)
 
     # ---- Sales: Yesterday vs Same day last week ----
     validated = outlet_reads.SALES_VALIDATED
@@ -110,11 +108,14 @@ async def _aggregate_briefing_data(user: Optional[dict] = None) -> dict:
         attention = min(drops, key=lambda x: x["delta_pct"])
 
     # ---- MTD vs Last MTD ----
-    mtd_revenue = await outlet_reads.total_sales_sen(date_from=month_start.isoformat(), date_to=today.isoformat(),
-                                                     status=validated)
-    last_mtd_revenue = await outlet_reads.total_sales_sen(date_from=last_month_start.isoformat(),
-                                                          date_to=last_month_same_day.isoformat(), status=validated)
-    mtd_delta_pct = ((mtd_revenue - last_mtd_revenue) / last_mtd_revenue * 100) if last_mtd_revenue > 0 else None
+    # M-022/M-023: rentang hari yang sama (dulu tanggal 31 meluber ke awal bulan ini, dan hari ini yang belum
+    # dilaporkan ikut dihitung di sisi bulan lalu)
+    window = await compare_window(period_now())
+    mtd_revenue = await outlet_reads.total_sales_sen(date_from=window.date_from, date_to=window.date_to, status=validated)
+    last_mtd_revenue = await outlet_reads.total_sales_sen(date_from=window.prev_from, date_to=window.prev_to,
+                                                          status=validated)
+    mtd_delta_pct = (((mtd_revenue - last_mtd_revenue) / last_mtd_revenue * 100)
+                     if last_mtd_revenue > 0 and window.comparable else None)
 
     # ---- Urgent: Low stock CRITICAL items ----
     # Batas minimum & daftar yang sama dengan Low Stock Alert (dulu hanya 30 barang pertama, M-172); kritis = stok < 30%
@@ -167,6 +168,7 @@ async def _aggregate_briefing_data(user: Optional[dict] = None) -> dict:
         "mtd_revenue": cents_to_float(mtd_revenue),
         "last_mtd_revenue": cents_to_float(last_mtd_revenue),
         "mtd_delta_pct": mtd_delta_pct,
+        "mtd_compare_label": window.label,
         "cash_total": cents_to_float(cash_total),
         "ap_due_total": cents_to_float(ap_due_total),
         "ap_due_count": len(ap_due),
@@ -198,9 +200,9 @@ def _build_briefing_prompt(data: dict, owner_name: str, time_of_day: str, greeti
     mtd_delta_phrase = ""
     if mtd_delta is not None:
         if mtd_delta > 5:
-            mtd_delta_phrase = f", on track lebih baik {mtd_delta:.1f}% vs bulan lalu"
+            mtd_delta_phrase = f", on track lebih baik {mtd_delta:.1f}% vs bulan lalu ({data.get('mtd_compare_label')})"
         elif mtd_delta < -5:
-            mtd_delta_phrase = f", lebih lambat {abs(mtd_delta):.1f}% vs bulan lalu"
+            mtd_delta_phrase = f", lebih lambat {abs(mtd_delta):.1f}% vs bulan lalu ({data.get('mtd_compare_label')})"
 
     # Stock context
     ls = data.get("low_stock_critical", [])

@@ -1,5 +1,6 @@
 /** Asisten tutup buku: checklist kesiapan per periode (daftar cek yang sama dengan Closing Wizard, dihitung server),
- * fluktuasi akun vs bulan lalu, dan ringkasan AI opsional.
+ * fluktuasi akun vs bulan lalu (rentang hari yang sama selama bulannya masih berjalan; label dari server), dan ringkasan
+ * AI opsional.
  * Backend: GET /ai/finance/close/{period}?ai=. */
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -107,13 +108,15 @@ export default function CloseAssistantCard() {
           </ul>
           {(data.fluktuasi || []).length > 0 && (
             <div className="space-y-2">
-              <h4 className="text-sm font-medium">Fluktuasi akun vs bulan lalu (≥ 20% & ≥ Rp1 jt)</h4>
+              <h4 className="text-sm font-medium">
+                Fluktuasi akun {data.pembanding?.label || "vs bulan lalu"} (≥ 20% & ≥ Rp1 jt)
+              </h4>
               <DataTable keyField="akun" rows={data.fluktuasi} rowTestIdPrefix="close-flux" loading={!data}
                 empty={<p className="p-3 text-sm text-muted-foreground">Tidak ada fluktuasi besar.</p>}
                 columns={[
                   { key: "akun", label: "Akun", primary: true },
-                  { key: "periode_ini", label: "Periode ini", numeric: true, render: (r) => fmtRp(r.periode_ini) },
-                  { key: "periode_lalu", label: "Bulan lalu", numeric: true, hideOnMobile: true, render: (r) => fmtRp(r.periode_lalu) },
+                  { key: "periode_ini", label: data.pembanding?.current_label || "Periode ini", numeric: true, render: (r) => fmtRp(r.periode_ini) },
+                  { key: "periode_lalu", label: data.pembanding?.previous_label || "Bulan lalu", numeric: true, hideOnMobile: true, render: (r) => fmtRp(r.periode_lalu) },
                   { key: "persen", label: "Perubahan", numeric: true, render: (r) => (r.persen != null ? `${r.persen > 0 ? "+" : ""}${r.persen}%` : "baru") },
                 ]} />
             </div>

@@ -16,7 +16,7 @@ import ApprovalProgress from "@/components/shared/ApprovalProgress";
 import LoadingState from "@/components/shared/LoadingState";
 import DataTable from "@/components/shared/DataTable";
 import EmptyState from "@/components/shared/EmptyState";
-import { fmtRp, fmtDate, fmtNumber } from "@/lib/format";
+import { fmtRp, fmtDate, fmtQty } from "@/lib/format";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { promptDialog } from "@/components/shared/confirmDialog";
@@ -188,7 +188,7 @@ export default function PRDetail() {
               render: (ln) => {
                 const left = progress === "closed" ? Number(ln.qty) - Number(ln.qty_ordered) : Number(ln.qty_remaining);
                 return left > 0
-                  ? <span className={progress === "closed" ? "text-muted-foreground" : "text-amber-800 dark:text-amber-400"}>{fmtNumber(left, 3)}{progress === "closed" ? " (ditutup)" : ""}</span>
+                  ? <span className={progress === "closed" ? "text-muted-foreground" : "text-amber-800 dark:text-amber-400"}>{fmtQty(left)}{progress === "closed" ? " (ditutup)" : ""}</span>
                   : <span className="text-muted-foreground">—</span>;
               } }]),
             { key: "est_cost", label: "Est. harga", numeric: true, render: (ln) => fmtRp(ln.est_cost || 0) },

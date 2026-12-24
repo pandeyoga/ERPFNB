@@ -355,7 +355,7 @@ export default function LoyaltyAdminCustomerDetail() {
               ) : (
                 <ul className="divide-y">
                   {transactions.map((t) => {
-                    const pos = t.points > 0;
+                    const pos = t.points >= 0;      // 0 = belanja kecil tanpa poin, bukan pengurangan
                     return (
                       <li key={t.id} className="flex items-center justify-between px-4 py-3" data-testid={`tx-${t.id}`}>
                         <div className="flex items-center gap-3">

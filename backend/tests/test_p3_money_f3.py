@@ -187,6 +187,15 @@ def _xlsx_numbers(wb) -> list:
             if isinstance(c.value, (int, float)) and not isinstance(c.value, bool)]
 
 
+def _drill_lama(d: dict) -> dict:
+    """Uji pemilik 2026-12 (M-040, M-083, K2-22): baris beban per akun, jumlah stok menipis = Low Stock Alert, dan hari tanpa
+    laporan = None. Dikembalikan ke bentuk lama supaya golden tetap membuktikan SEMUA angka lain tidak berubah."""
+    pl = dict(d["pl"])
+    assert round(sum(x["amount"] for x in pl.pop("opex_lines")), 2) == pl["opex"]
+    return {**d, "pl": pl, "inventory": {**d["inventory"], "low_stock_count": 0},
+            "trend": [{"date": t["date"], "total": t["total"] or 0.0} for t in d["trend"]]}
+
+
 async def _readers(db, ctx) -> dict:
     from services import cash_position_service as cps, daily_briefing_service, executive_service, outlet_service as os_
     from services import daily_close_service as dcs, owner_digest_service, report_schedule_service as rs
@@ -214,7 +223,7 @@ async def _readers(db, ctx) -> dict:
         "pc_list": pc, "urgent": ups, "sales": sales,
         "cash_pos": await cps.compute_position(),
         "cash_acc": await cps.get_account(ctx["acc"]["id"]),
-        "drill": await outlet_drilldown(outlet_id="o-1", period=period),
+        "drill": _drill_lama(await outlet_drilldown(outlet_id="o-1", period=period)),
         "close": await dcs.get_record(ctx["close"]["id"]),
         "recon": await db.bank_recon_sessions.find_one({"id": ctx["session"]["id"]}, {"_id": 0, "rows": 0}),
         "vouchers": [await db.cash_vouchers.find_one({}, {"_id": 0}), await db.fund_transfers.find_one({}, {"_id": 0})],

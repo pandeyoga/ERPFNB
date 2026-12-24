@@ -52,29 +52,15 @@ async def generate_anomaly_xlsx(
     vendor_id: Optional[str] = None,
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
+    search: Optional[str] = None,
     limit: int = 1000,
     outlet_ids: Optional[list] = None,
 ) -> bytes:
+    from services._anomaly.queries import UNRESOLVED, export_events
     db = get_db()
-    q: dict = {"deleted_at": None}
-    if outlet_ids is not None:  # S-09: lingkup toko pemanggil (None = Group)
-        q["$and"] = [{"outlet_id": {"$in": list(outlet_ids)}}]
-    if type:
-        q["type"] = type
-    if severity:
-        q["severity"] = severity
-    if status:
-        q["status"] = status
-    if outlet_id:
-        q["outlet_id"] = outlet_id
-    if vendor_id:
-        q["vendor_id"] = vendor_id
-    if date_from:
-        q.setdefault("scan_date", {})["$gte"] = date_from
-    if date_to:
-        q.setdefault("scan_date", {})["$lte"] = date_to
-
-    docs = [serialize(d) async for d in db.anomaly_events.find(q).sort([("created_at", -1)]).limit(limit)]
+    docs, total = await export_events(
+        type=type, severity=severity, status=status, outlet_id=outlet_id, vendor_id=vendor_id, date_from=date_from,
+        date_to=date_to, search=search, outlet_ids=outlet_ids, limit=limit)
 
     # Enrich outlet names
     outlet_map: dict = {}
@@ -90,7 +76,7 @@ async def generate_anomaly_xlsx(
     if severity:
         subtitle_parts.append(f"Severity: {severity}")
     if status:
-        subtitle_parts.append(f"Status: {status}")
+        subtitle_parts.append(f"Status: {'belum selesai' if status == UNRESOLVED else status}")
 
     row = add_report_header(
         ws, "Anomaly Feed Report",
@@ -111,18 +97,21 @@ async def generate_anomaly_xlsx(
             d.get("status", ""),
             outlet_map.get(d.get("outlet_id", ""), d.get("outlet_id", "")),
             d.get("title", ""),
-            (d.get("description") or "")[:200],
+            (d.get("message") or d.get("description") or "")[:200],     # detektor menulis `message`
             d.get("assigned_to", ""),
         ], row, number_cols=number_cols)
 
         # Color-code severity
         sev = d.get("severity", "").lower()
-        color = {"critical": "FFCCCC", "high": "FFE5CC", "medium": "FFFACC", "low": "CCFFCC"}.get(sev, "FFFFFF")
+        color = {"severe": "FFCCCC", "mild": "FFFACC"}.get(sev, "FFFFFF")
         for col in range(1, len(headers) + 1):
             ws.cell(row=row, column=col).fill = PatternFill(start_color=color, end_color=color, fill_type="solid")
         row += 1
 
-    write_total_row(ws, [f"Total: {len(docs)} anomali", "", "", "", "", "", "", "", ""], row)
+    note = f"Total: {total} anomali"
+    if total > len(docs):       # M-066: potongan disebutkan, bukan diam-diam
+        note = f"Berisi {len(docs)} dari {total} anomali, yang berat lebih dulu. Persempit periode untuk sisanya."
+    write_total_row(ws, [note, "", "", "", "", "", "", "", ""], row)
     freeze_header_row(ws, header_row=row - len(docs) - 1)
     autosize_columns(ws)
     ws.column_dimensions["G"].width = 35

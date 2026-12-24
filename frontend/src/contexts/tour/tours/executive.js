@@ -115,7 +115,7 @@ const executiveAnomalyTour = {
     {
       target: "[data-testid='executive-anomaly-page']",
       title: "Filter Anomali",
-      content: "Filter berdasarkan **severity** (Critical/High/Medium), **status**, **tipe anomali**, dan **rentang hari**.",
+      content: "Filter berdasarkan **severity** (Severe/Mild), **status**, **tipe anomali**, dan **rentang waktu**. Yang berat tampil lebih dulu; klik **Muat lagi** untuk sisanya.",
       placement: "top",
     },
     {

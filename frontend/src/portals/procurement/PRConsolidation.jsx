@@ -14,7 +14,7 @@ import StatusPill from "@/components/shared/StatusPill";
 import { Button } from "@/components/ui/button";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import DataTable from "@/components/shared/DataTable";
-import { fmtRp, fmtDate, fmtNumber } from "@/lib/format";
+import { fmtRp, fmtDate, fmtQty } from "@/lib/format";
 import { toast } from "sonner";
 import useOutletScope from "@/hooks/useOutletScope";
 import { consolidateByOutlet, openPrLines } from "./poDraft";
@@ -206,7 +206,7 @@ export default function PRConsolidation() {
                       columns={[
                         { key: "item_name", label: "Item", primary: true, sortable: true },
                         { key: "qty", label: "Qty", numeric: true, sortable: true,
-                          render: (c) => <span>{fmtNumber(c.qty, 3)} {c.unit}</span> },
+                          render: (c) => <span>{fmtQty(c.qty)} {c.unit}</span> },
                         { key: "total_cost", label: "Subtotal", numeric: true, sortable: true,
                           render: (c) => <span className="font-semibold">{fmtRp(c.total_cost)}</span> },
                         { key: "sources", label: "Sumber",

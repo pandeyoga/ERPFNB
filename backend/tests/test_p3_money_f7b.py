@@ -408,6 +408,13 @@ _SESUDAH = {
     "ds_sales": "14:11518605.44:02bb418f4458d9a4",
     "ds_csv": "12:11518601.44:a174829b3606023d",
     "ds_xlsx": "12:11518601.44:a174829b3606023d",
+    # M-027 (uji pemilik 2026-12): hari tanpa laporan & hari ini tidak lagi dihitung Rp 0, histori mulai dari hari pertama
+    # berdata, data < 30 hari tanpa tren & tanpa persentase; forecast guard & lognya memakai ramalan yang sama.
+    "forecast_sales": "140:936909165.08:e1e23a84800cdc46",
+    "forecast_exp": "137:56668414.61:d6d12dbc4d965653",
+    "fg_exp": "6:17841929.17:03b21164fbeeff7c",
+    "fg_rev": "6:55274897.53:b7a851eb62e8a914",
+    "fg_activity": "19:26667225.66:d5064d0deff6e7a7",
 }
 
 

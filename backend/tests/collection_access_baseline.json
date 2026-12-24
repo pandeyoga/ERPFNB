@@ -1,7 +1,4 @@
 {
- "anomaly_events": [
-  "services/excel_reports_service.py"
- ],
  "ap_ledgers": [
   "services/ai_audit/auditor.py",
   "services/ai_finance/reconcile.py",

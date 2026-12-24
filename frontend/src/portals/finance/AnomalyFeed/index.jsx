@@ -1,7 +1,7 @@
 /** Phase 7D — Anomaly Feed (Finance).
  * Lists anomaly_events with filter + triage actions + detail drawer.
  */
-import { useEffect, useMemo, useState, useCallback } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useDebounce } from "@/hooks/useDebounce"; // Phase 5C.5
 import {
@@ -13,7 +13,7 @@ import {
 import { toast } from "sonner";
 
 import api, { unwrap } from "@/lib/api";
-import { fmtRp, fmtRelative, fmtDateTime, todayJakartaISO } from "@/lib/format";
+import { fmtRp, fmtRelative, fmtDateTime, monthDateRange, todayJakartaISO } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import { Input } from "@/components/ui/input";
@@ -67,13 +67,6 @@ function severityStyle(sev) {
   return "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 ring-1 ring-emerald-500/30";
 }
 
-function periodRange(fPeriod) {
-  if (!fPeriod) return {};
-  const [y, m] = fPeriod.split("-").map(Number);
-  const nextMonth = m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, "0")}-01`;
-  return { date_from: `${fPeriod}-01`, date_to: nextMonth };
-}
-
 export default function AnomalyFeed({ embedded = false }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const [types, setTypes] = useState([]);
@@ -91,7 +84,7 @@ export default function AnomalyFeed({ embedded = false }) {
   // Filters
   const [fType, setFType] = useState("");
   const [fSeverity, setFSeverity] = useState("");
-  const [fStatus, setFStatus] = useState("open");
+  const [fStatus, setFStatus] = useState("unresolved"); // Terbuka + Ditinjau + Diselidiki = angka di Beranda
   const [fOutlet, setFOutlet] = useState("");
   const [fQuery, setFQuery] = useState("");
   const [fPeriod, setFPeriod] = useState(""); // Phase 5C.1: Period filter
@@ -99,7 +92,7 @@ export default function AnomalyFeed({ embedded = false }) {
   // Pagination & Sorting (Phase 5C.1)
   const [page, setPage] = useState(1);
   const [perPage] = useState(50);
-  const [sortBy, setSortBy] = useState("newest");
+  const [sortBy, setSortBy] = useState("severity");
   const [showScanDialog, setShowScanDialog] = useState(false);
   const [lastScan, setLastScan] = useState(null);
   const [scanResult, setScanResult] = useState(null);
@@ -108,7 +101,10 @@ export default function AnomalyFeed({ embedded = false }) {
   // Phase 5C.5: Debounced search query
   const debouncedQuery = useDebounce(fQuery, 300);
 
+  const request = useRef(0); // jawaban untuk filter/pencarian lama diabaikan
+
   const load = useCallback(async () => {
+    const id = ++request.current;
     setLoading(true);
     try {
       const params = {
@@ -116,28 +112,24 @@ export default function AnomalyFeed({ embedded = false }) {
         severity: fSeverity || undefined,
         status: fStatus || undefined,
         outlet_id: fOutlet || undefined,
+        q: debouncedQuery.trim() || undefined,
+        sort: sortBy,
         page,
         per_page: perPage,
+        ...monthDateRange(fPeriod),   // Phase 5C.1: Period filter (date_from/date_to)
       };
-      
-      // Phase 5C.1: Period filter (date_from/date_to)
-      if (fPeriod) {
-        params.date_from = `${fPeriod}-01`;
-        const [y, m] = fPeriod.split("-").map(Number);
-        const nextMonth = m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, "0")}-01`;
-        params.date_to = nextMonth;
-      }
-      
       const res = await api.get("/anomalies", { params });
+      if (id !== request.current) return;
       const data = unwrap(res) || [];
+      if (!data.length && page > 1) { setPage(page - 1); return; }   // halaman terakhir habis ditindaklanjuti
       setItems(data);
       setMeta(res.data?.meta || {});
     } catch (e) {
-      toast.error("Gagal memuat anomali: " + (e?.response?.data?.errors?.[0]?.message || e.message));
+      if (id === request.current) toast.error("Gagal memuat anomali: " + (e?.response?.data?.errors?.[0]?.message || e.message));
     } finally {
-      setLoading(false);
+      if (id === request.current) setLoading(false);
     }
-  }, [fType, fSeverity, fStatus, fOutlet, fPeriod, page, perPage]);
+  }, [fType, fSeverity, fStatus, fOutlet, fPeriod, debouncedQuery, sortBy, page, perPage]);
 
   useEffect(() => {
     api.get("/anomalies/types").then((r) => setTypes(unwrap(r) || [])).catch(() => {});
@@ -165,43 +157,6 @@ export default function AnomalyFeed({ embedded = false }) {
       api.get(`/anomalies/${id}`).then((r) => setSelected(unwrap(r))).catch(() => setSelected(null));
     }
   }, [searchParams, items]);
-
-  // Phase 5C.1: Sorting + search filtering (Phase 5C.5: uses debounced query)
-  const sortedAndFiltered = useMemo(() => {
-    // First, filter by search (debounced)
-    let results = items;
-    if (debouncedQuery.trim()) {
-      const q = debouncedQuery.toLowerCase();
-      results = items.filter((i) =>
-        (i.title || "").toLowerCase().includes(q)
-        || (i.message || "").toLowerCase().includes(q),
-      );
-    }
-    
-    // Then, sort
-    const sorted = [...results];
-    switch (sortBy) {
-      case "newest":
-        sorted.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
-        break;
-      case "oldest":
-        sorted.sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
-        break;
-      case "severity":
-        // severe > mild > none
-        sorted.sort((a, b) => {
-          const sMap = { severe: 3, mild: 2, none: 1 };
-          return (sMap[sevBucket(b.severity)] || 0) - (sMap[sevBucket(a.severity)] || 0);
-        });
-        break;
-      case "amount":
-        sorted.sort((a, b) => (b.observed_value || 0) - (a.observed_value || 0));
-        break;
-      default:
-        break;
-    }
-    return sorted;
-  }, [items, debouncedQuery, sortBy]);
 
   async function runScan(opts = {}) {
     setScanning(true);
@@ -243,16 +198,11 @@ export default function AnomalyFeed({ embedded = false }) {
     }
   }
 
-  const counts = useMemo(() => {
-    const c = { total: items.length, severe: 0, mild: 0, open: 0 };
-    items.forEach((i) => {
-      const b = sevBucket(i.severity);
-      if (b === "severe") c.severe++;
-      else if (b === "mild") c.mild++;
-      if (i.status === "open") c.open++;
-    });
-    return c;
-  }, [items]);
+  // Angka kartu dari server: seluruh temuan sesuai filter, bukan hanya baris di halaman ini (M-066)
+  const counts = {
+    total: meta.total || 0, severe: meta.severity_counts?.severe || 0, mild: meta.severity_counts?.mild || 0,
+    open: meta.unresolved || 0,
+  };
 
   const headerActions = (
     <>
@@ -271,7 +221,8 @@ export default function AnomalyFeed({ embedded = false }) {
           severity: fSeverity || undefined,
           status: fStatus || undefined,
           outlet_id: fOutlet || undefined,
-          ...periodRange(fPeriod),
+          q: debouncedQuery.trim() || undefined,
+          ...monthDateRange(fPeriod),
         })}
         disabled={downloading}
         data-testid="anomaly-export-xlsx-btn"
@@ -314,10 +265,10 @@ export default function AnomalyFeed({ embedded = false }) {
 
       {/* Summary tiles */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <CompactStatCard size="sm" label="Total (filter)" value={counts.total} icon={ListChecks} color="aurora-1" testId="sum-total" />
+        <CompactStatCard size="sm" label="Total sesuai filter" value={counts.total} icon={ListChecks} color="aurora-1" testId="sum-total" />
         <CompactStatCard size="sm" label="Severe" value={counts.severe} icon={AlertTriangle} color="aurora-6" tone={counts.severe ? "danger" : "default"} testId="sum-severe" />
         <CompactStatCard size="sm" label="Mild" value={counts.mild} icon={Info} color="aurora-5" tone={counts.mild ? "warning" : "default"} testId="sum-mild" />
-        <CompactStatCard size="sm" label="Open" value={counts.open} icon={Inbox} color="aurora-3" tone="info" testId="sum-open" />
+        <CompactStatCard size="sm" label="Belum selesai" value={counts.open} icon={Inbox} color="aurora-3" tone="info" testId="sum-open" />
       </div>
       {/* Last scan indicator */}
       {lastScan && (
@@ -349,12 +300,12 @@ export default function AnomalyFeed({ embedded = false }) {
           </h3>
           <div className="flex items-center gap-1.5">
             <ArrowUpDown className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
-            <SimpleSelect value={sortBy} onValueChange={setSortBy} ariaLabel="Urutkan"
+            <SimpleSelect value={sortBy} onValueChange={(v) => { setSortBy(v); setPage(1); }} ariaLabel="Urutkan"
               className="glass-input rounded-lg px-2.5 h-8 text-xs w-40" testId="anomaly-sort"
               options={[
+                { value: "severity", label: "Severity tertinggi" },
                 { value: "newest", label: "Terbaru" },
                 { value: "oldest", label: "Terlama" },
-                { value: "severity", label: "Severity tertinggi" },
                 { value: "amount", label: "Nilai terbesar" },
               ]} />
           </div>
@@ -366,7 +317,7 @@ export default function AnomalyFeed({ embedded = false }) {
             <Label htmlFor="anomaly-filter-query" className={LABEL}>Cari</Label>
             <div className="relative mt-1">
               <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-              <Input id="anomaly-filter-query" value={fQuery} onChange={(e) => setFQuery(e.target.value)}
+              <Input id="anomaly-filter-query" value={fQuery} onChange={(e) => { setFQuery(e.target.value); setPage(1); }}
                 placeholder="Cari judul / pesan"
                 className="pl-8 h-9 text-sm" data-testid="anomaly-filter-query" />
             </div>
@@ -395,6 +346,7 @@ export default function AnomalyFeed({ embedded = false }) {
               className="glass-input rounded-lg w-full px-3 h-9 text-sm mt-1" testId="anomaly-filter-status" placeholder="Semua Status"
               options={[
                 { value: "", label: "Semua Status" },
+                { value: "unresolved", label: "Belum selesai" },
                 ...TRIAGE_STATUSES.map((value) => ({ value, label: statusLabel(value) })),
               ]} />
           </div>
@@ -427,11 +379,11 @@ export default function AnomalyFeed({ embedded = false }) {
         </div>
       </div>
 
-      {/* List (Phase 5C.1: sorted & paginated) */}
+      {/* List: urutan, pencarian, dan halaman dikerjakan server */}
       <div className="glass-card p-2 sm:p-3">
         {loading ? (
           <LoadingState rows={5} />
-        ) : sortedAndFiltered.length === 0 ? (
+        ) : items.length === 0 ? (
           <EmptyState
             icon={Shield}
             title="Tidak ada anomali ditemukan"
@@ -440,7 +392,7 @@ export default function AnomalyFeed({ embedded = false }) {
         ) : (
           <>
             <ul className="divide-y divide-border/40">
-              {sortedAndFiltered.map((ev) => (
+              {items.map((ev) => (
                 <AnomalyRow
                   key={ev.id}
                   ev={ev}
@@ -458,9 +410,9 @@ export default function AnomalyFeed({ embedded = false }) {
             
             {/* Pagination controls (Phase 5C.1) */}
             {meta.total_pages > 1 && (
-              <div className="flex items-center justify-between mt-3 pt-3 border-t border-border/40 text-sm">
-                <div className="text-muted-foreground">
-                  Halaman {meta.page || page} dari {meta.total_pages} · {meta.total || sortedAndFiltered.length} total
+              <div className="flex flex-wrap items-center justify-between gap-2 mt-3 pt-3 border-t border-border/40 text-sm">
+                <div className="text-muted-foreground" data-testid="anomaly-page-info">
+                  Halaman {meta.page || page} dari {meta.total_pages} · {meta.total} temuan
                 </div>
                 <div className="flex items-center gap-2">
                   <Button
