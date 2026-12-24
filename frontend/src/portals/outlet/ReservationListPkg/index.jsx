@@ -51,7 +51,13 @@ export default function ReservationList() {
   const [statusCounts, setStatusCounts] = useState({}); // dari API: seluruh hasil filter, bukan halaman aktif
   const PER_PAGE = 20;
 
-  const [filters, setFilters] = useState({ status: "", search: "", date_from: "", date_to: "" });
+  // Tautan dari Beranda/CRM membawa filter awal, mis. ?status=pending&date_from=2026-12-24
+  const [filters, setFilters] = useState(() => {
+    const q = new URLSearchParams(location.search);
+    const status = q.get("status") || "";
+    const from = q.get("date_from") || "";
+    return { status: STATUS_CONFIG[status] ? status : "", search: "", date_from: /^\d{4}-\d{2}-\d{2}$/.test(from) ? from : "", date_to: "" };
+  });
 
   const [detailOpen, setDetailOpen] = useState(false);
   const [selected, setSelected] = useState(null);
@@ -92,17 +98,19 @@ export default function ReservationList() {
   // Reset page when outlet scope changes
   useEffect(() => { setPage(1); }, [outletId]);
 
-  // Deep link dari CRM Hub ("Lihat detail" → state.openId): buka dialog detail reservasi.
+  // Deep link dari CRM Hub ("Lihat detail" → state.openId) & notifikasi (?open=id): buka dialog detail reservasi.
   // Sebelumnya state ini diabaikan sehingga tombol hanya membuka daftar.
   useEffect(() => {
-    const openId = location.state?.openId;
+    const q = new URLSearchParams(location.search);
+    const openId = location.state?.openId || q.get("open");
     if (!openId) return;
-    api.get(`/reservations/${openId}`)
+    q.delete("open");
+    api.get(`/reservations/${encodeURIComponent(openId)}`)
       .then(r => { if (r.data?.success) { setSelected(r.data.data); setDetailOpen(true); } })
       .catch(() => toast.error("Gagal memuat detail reservasi"))
-      .finally(() => navigate(location.pathname, { replace: true, state: null }));
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- deep link hanya saat state navigasi berubah
-  }, [location.state]);
+      .finally(() => navigate({ pathname: location.pathname, search: q.toString() }, { replace: true, state: null }));
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- deep link hanya saat navigasi berubah
+  }, [location.state, location.search]);
 
   // ── Status Change ──
   const handleStatusChange = async (id, status, reason) => {

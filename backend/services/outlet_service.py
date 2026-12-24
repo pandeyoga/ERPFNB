@@ -927,12 +927,16 @@ async def home_summary(scope_filter: dict, *, single: bool, today: str, yesterda
         {"status": {"$in": ["draft", "submitted", "pending_approval"]}, "deleted_at": None, **scope_filter})
     urgent = await db.urgent_purchases.count_documents(
         {"status": {"$in": ["open", "submitted", "draft", "pending_approval"]}, "deleted_at": None, **scope_filter})
+    from services._reservation.reports import pending_count
+    scope = scope_filter.get("outlet_id")                       # {} = semua toko | id | {"$in": [...]}
+    pending_res = await pending_count(None if scope is None else scope["$in"] if isinstance(scope, dict) else [scope])
     return {
         "sales_today": _sales_card(ds_today, single=single, with_count=True),
         "sales_yesterday": _sales_card(ds_yest, single=single, with_count=False),
         "petty_cash_balance": await petty_cash_balance_by_outlet(scope_filter),
         "pending_pr_count": pending_pr,
         "open_urgent_purchase_count": urgent,
+        "pending_reservation_count": pending_res,
     }
 
 

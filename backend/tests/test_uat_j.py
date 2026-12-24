@@ -13,6 +13,7 @@ from datetime import date, timedelta
 
 import pytest
 
+from core.clock import today_local
 from tests.inprocess_api import app, client, fresh_db, make_user, run
 from tests.race import race, yield_db_ops
 
@@ -173,4 +174,67 @@ def test_public_full_slot_says_full_but_duplicate_stays_generic(db):
             text = dup.text.lower()
             assert dup.status_code == 400 and "penuh" not in text
             assert rid[:8] not in text and "sudah memiliki" not in text and "sudah ada" not in text
+    run(go())
+
+
+# ───────────────────────────── M-259 / T6-10 ─────────────────────────────
+
+NEW_RES = "Reservasi baru dari situs"
+MANAGER = ["reservations.read", "reservations.manage", "outlet.home"]
+
+
+async def _notifs(c, hdr) -> list[dict]:
+    rows = _ok(await c.get("/api/notifications", headers=hdr))
+    return [n for n in (rows["items"] if isinstance(rows, dict) else rows) if n["title"].startswith(NEW_RES)]
+
+
+async def _waiting(c, hdr) -> int:
+    """Angka reservasi menunggu di Beranda (0 bila barisnya tidak tampil)."""
+    items = _ok(await c.get("/api/home/summary", headers=hdr))["perlu_tindakan"]
+    return next((i["count"] for i in items if i["id"] == "reservations"), 0)
+
+
+def test_site_reservation_notifies_store_and_counts_until_confirmed(db):
+    async def go():
+        adm = await make_user(db, ["*"])
+        async with client() as c:
+            a, b = await _erp_outlet(c, adm, "A", "Toko A"), await _erp_outlet(c, adm, "B", "Toko B")
+            mgr = await make_user(db, MANAGER, outlet_ids=[a])
+            other = await make_user(db, MANAGER, outlet_ids=[b])
+            cashier = await make_user(db, ["reservations.read"], outlet_ids=[a])
+            assert await _waiting(c, mgr) == 0
+
+            rid = _ok(await c.post("/api/public/reservations", json=_booking(a)))["reservation_id"]
+            got = await _notifs(c, mgr)
+            assert len(got) == 1
+            assert got[0]["link"] == f"/outlet/reservations?open={rid}" and got[0]["source_id"] == rid
+            assert "Toko A" in got[0]["title"] and "19:00" in got[0]["body"] and "2 tamu" in got[0]["body"]
+            assert "3456" not in got[0]["body"]                          # nomor tamu cukup dilihat di layar reservasi
+            for hdr in (other, cashier, adm):                            # toko lain, tanpa izin kelola, admin pusat
+                assert await _notifs(c, hdr) == []
+
+            # reservasi yang dicatat staf dihitung juga, tetapi tidak memberi tahu siapa pun
+            _ok(await c.post("/api/reservations", headers=mgr, json=_booking(a, customer_phone=PHONE2,
+                                                                              reservation_date=today_local().isoformat())))
+            assert len(await _notifs(c, mgr)) == 1
+            assert [await _waiting(c, h) for h in (mgr, other, cashier, adm)] == [2, 0, 0, 2]
+            home = _ok(await c.get(f"/api/outlet/home?outlet_id={a}", headers=mgr))
+            assert home["pending_reservation_count"] == 2
+            assert _ok(await c.get("/api/outlet/home", headers=other))["pending_reservation_count"] == 0
+            assert _ok(await c.get("/api/outlet/home", headers=cashier))["pending_reservation_count"] == 2
+
+            _ok(await c.post(f"/api/reservations/{rid}/status", headers=mgr, json={"status": "confirmed"}))
+            assert await _waiting(c, mgr) == 1
+            await db.reservations.update_many({}, {"$set": {"status": "pending", "reservation_date": "2020-01-01"}})
+            assert await _waiting(c, mgr) == 0                           # jadwal yang sudah lewat tidak bisa ditindaklanjuti
+    run(go())
+
+
+def test_site_reservation_without_store_manager_reaches_admin(db):
+    async def go():
+        adm = await make_user(db, ["*"], outlet_ids=[])
+        async with client() as c:
+            oid = await _erp_outlet(c, adm, "A", "Toko A")
+            _ok(await c.post("/api/public/reservations", json=_booking(oid)))
+            assert len(await _notifs(c, adm)) == 1
     run(go())

@@ -8,7 +8,7 @@ from pymongo.errors import DuplicateKeyError
 import re
 import uuid
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import AsyncIterator, Optional
 
 from core.db import get_db
@@ -158,6 +158,39 @@ async def _get_or_create_member(
 # ────────────────────────────────────────────────
 # Notification stubs
 # ────────────────────────────────────────────────
+
+MANAGE_PERMS = ("reservations.manage", "outlet.manager")      # yang boleh mengonfirmasi (routers/reservations.py)
+
+
+async def _store_recipients(outlet_id: str) -> list[str]:
+    """M-259: pengelola reservasi yang lingkupnya mencakup toko ini. Tidak ada → pemegang izin '*', supaya reservasi
+    dari situs tidak pernah masuk tanpa diketahui siapa pun."""
+    from core.security import get_user_permissions, outlet_in_scope, users_with_any_perm
+    managers, supers = set(), set()
+    for u in await users_with_any_perm(MANAGE_PERMS, projection={"_id": 0, "id": 1, "outlet_ids": 1, "role_ids": 1}):
+        perms = await get_user_permissions(u)
+        if "*" in perms:
+            supers.add(u["id"])
+        elif outlet_in_scope(u, outlet_id):
+            managers.add(u["id"])
+    return sorted(managers or supers)
+
+
+async def _enqueue_site_reservation(doc: dict, outlet_name: str, user_ids: list[str]) -> list[str]:
+    """Catat notifikasi reservasi baru dari situs (outbox, satu per penerima). Panggil bersama simpan reservasinya."""
+    from core import outbox
+    day = date.fromisoformat(doc["reservation_date"]).strftime("%d/%m/%Y")       # format sudah diperiksa form publik
+    keys = []
+    for uid in user_ids:
+        keys.append(await outbox.enqueue(
+            "notification.push",
+            {"user_id": uid, "type": "warn", "title": f"Reservasi baru dari situs: {outlet_name}",
+             "body": f"{doc['customer_name']}, {doc['pax']} tamu, {day} pukul "
+                     f"{doc['reservation_time']}. Menunggu konfirmasi Anda.",
+             "link": f"/outlet/reservations?open={doc['id']}", "source_type": "reservation", "source_id": doc["id"]},
+            key=f"reservation-new:{doc['id']}:{uid}", source_type="reservation", source_id=doc["id"]))
+    return keys
+
 
 async def _notify_created(reservation: dict) -> None:
     """Stub: log notification intent. Ready for WA/email API when keys are configured."""

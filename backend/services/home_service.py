@@ -5,9 +5,10 @@ Briefing naratif dibuat agen hanya bila diminta dari Beranda.
 """
 from __future__ import annotations
 
+from core.clock import today_local
 from core.db import get_db
 from services import outlet_reads
-from core.security import get_user_permissions
+from core.security import get_user_permissions, scoped_outlet_ids
 
 FINDING_PERMS = ("anomaly.feed.read", "finance.sales.validate", "finance.report.profit_loss", "finance.report.cashflow",
                  "executive.dashboard.read", "procurement.pr.approve", "procurement.po.approve")
@@ -72,6 +73,13 @@ async def summary(user: dict) -> dict:
         n = by_entity.get(et, 0)
         if n:
             items.append({"id": coll, "label": f"{n} {label}", "count": n, "path": "/my-approvals", "tone": "warning"})
+
+    from services import _reservation as reservations
+    if any(_has(perms, p) for p in reservations.MANAGE_PERMS):        # M-259: yang boleh mengonfirmasi, toko dalam lingkupnya
+        n = await reservations.pending_count(scoped_outlet_ids({**user, "permissions": list(perms)}))
+        if n:
+            items.append({"id": "reservations", "label": f"{n} reservasi menunggu konfirmasi", "count": n,
+                          "path": f"/outlet/reservations?status=pending&date_from={today_local().isoformat()}", "tone": "warning"})
 
     if any(_has(perms, p) for p in FINDING_PERMS):
         from services._anomaly.queries import open_summary

@@ -4,13 +4,15 @@ from __future__ import annotations
 import re
 from typing import Optional
 
+from core import outbox
 from core.db import get_db, serialize
 from core.money import cents_to_float, dual, read_cents
+from core.tx import run_in_transaction
 from models.reservation import make_reservation_doc
 from services._money.spec import mark
 from services._reservation._common import (
     _now, _normalize_phone, _phone_variants,
-    _get_or_create_member, _notify_created, logger, reservation_day_lock,
+    _enqueue_site_reservation, _get_or_create_member, _notify_created, _store_recipients, logger, reservation_day_lock,
 )
 
 
@@ -171,7 +173,13 @@ async def create_reservation(
             created_by=created_by,
         ), **dual("deposit_amount", dep_sen), **mark("reservations")}
 
-        await db.reservations.insert_one(doc)
+        recipients = [] if trusted else await _store_recipients(outlet_id)
+
+        async def _write() -> list[str]:
+            await db.reservations.insert_one(dict(doc))
+            return await _enqueue_site_reservation(doc, outlet.get("name") or "toko", recipients)
+        notif_keys = await run_in_transaction(_write)
+    await outbox.flush(notif_keys)
     if dep_status == "paid":
         # gagal (mis. pemetaan akun belum diisi) → reservasi tetap tersimpan dengan DP "menunggu", galat diteruskan
         from services._reservation.deposit import receive_deposit

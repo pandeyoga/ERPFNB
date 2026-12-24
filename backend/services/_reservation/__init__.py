@@ -7,6 +7,7 @@ from services._reservation._common import (  # noqa: F401
     _phone_variants,
     _get_or_create_member,
     _notify_created,
+    MANAGE_PERMS,
 )
 from services._reservation.crud import (  # noqa: F401
     create_reservation,
@@ -24,6 +25,7 @@ from services._reservation.status import (  # noqa: F401
 from services._reservation.reports import (  # noqa: F401
     executive_summary,
     finance_deposit_summary,
+    pending_count,
 )
 from services._reservation.outlet_config import (  # noqa: F401
     resolve_public_outlet,
