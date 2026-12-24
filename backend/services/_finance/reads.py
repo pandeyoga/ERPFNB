@@ -9,8 +9,10 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
+from core.clock import today_str
 from core.db import get_db
 from core.enums import ApStatus, JournalStatus
+from core.money import read_cents
 from utils.query_parts import put, put_not, put_range
 
 
@@ -68,7 +70,7 @@ async def find_receipt_journal(*, image_hash: Optional[str] = None, vendor_ci: O
 
 def _ap_q(*, status: Any = None, status_not: Any = None, outstanding: bool = False, vendor: Any = None,
           outlet: Any = None, gr: Any = None, has_gr: bool = False, no_gr: bool = False, due_to: Optional[str] = None,
-          invoice_from: Optional[str] = None, open_balance: bool = False, has_payments: bool = False) -> dict:
+          invoice_from: Optional[str] = None, invoice_to: Optional[str] = None, open_balance: bool = False, has_payments: bool = False) -> dict:
     """Filter ap_ledgers non-hapus. `outstanding` = status belum lunas (`ApStatus.OUTSTANDING`); `open_balance` = saldo
     sen > 0; `due_to` = jatuh tempo ≤ tanggal; `gr` = GR sumber (nilai/list); `has_gr`/`no_gr` = ada/tanpa GR."""
     q: dict = {"deleted_at": None}
@@ -83,7 +85,7 @@ def _ap_q(*, status: Any = None, status_not: Any = None, outstanding: bool = Fal
     elif no_gr:
         q["gr_id"] = {"$in": [None, ""]}
     put_range(q, "due_date", lte=due_to)
-    put_range(q, "invoice_date", gte=invoice_from)
+    put_range(q, "invoice_date", gte=invoice_from, lte=invoice_to)
     if open_balance:
         q["balance_sen"] = {"$gt": 0}
     if has_payments:
@@ -103,3 +105,22 @@ async def ap_open_balance_sen(*, outlet: Any = None) -> int:
         {"$group": {"_id": None, "t": {"$sum": "$balance_sen"}}},
     ]).to_list(1)
     return int(rows[0]["t"]) if rows else 0
+
+
+async def ap_balances_as_of_sen(days: list[str], *, outlet: Any = None) -> dict[str, int]:
+    """Posisi hutang (sen) pada akhir tiap tanggal `YYYY-MM-DD` di `days`. Hari ini dan sesudahnya = saldo terbuka resmi
+    (`ap_open_balance_sen`, sama dengan AP Aging). Tanggal lampau = invoice bertanggal s.d. hari itu, dengan pembayaran
+    sesudahnya dikembalikan ke saldo (debit note tidak bertanggal di buku pembantu, jadi dianggap sudah berlaku)."""
+    now = today_str()
+    past = [d for d in days if d < now]
+    out = dict.fromkeys(days, 0)
+    if len(past) < len(days):
+        out.update(dict.fromkeys((d for d in days if d >= now), await ap_open_balance_sen(outlet=outlet)))
+    if past:
+        for ap in await find_ap(outlet=outlet, invoice_to=max(past), projection={
+                "_id": 0, "invoice_date": 1, "balance_sen": 1, "payments.amount_sen": 1, "payments.payment_date": 1}):
+            pays = [(p.get("payment_date") or "", read_cents(p, "amount")) for p in ap.get("payments") or []]
+            for d in past:
+                if (ap.get("invoice_date") or "") <= d:
+                    out[d] += read_cents(ap, "balance") + sum(amt for on, amt in pays if on[:10] > d)
+    return out

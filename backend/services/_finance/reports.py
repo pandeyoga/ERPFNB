@@ -34,6 +34,37 @@ def pl_section(coa: dict) -> Optional[str]:
     return t
 
 
+def _pl_net(section: str, dr: int, cr: int) -> int:
+    """Nilai sebuah akun di laba rugi (sen). FIN-06: tanda mengikuti BAGIAN P&L, bukan saldo normal akunnya — kontra-pendapatan
+    (4010 Discount, normal Dr) harus MENGURANGI pendapatan (cr − dr < 0), bukan menambahnya."""
+    return cr - dr if section == "revenue" else dr - cr
+
+
+def _pl_sums(revenue: int, cogs: int, expense: int) -> dict:
+    """Lima angka laba rugi satu sisi (sen) — dipakai P&L, Profit Walk, dan Period Compare."""
+    return {"revenue": revenue, "cogs": cogs, "gross_profit": revenue - cogs, "expense": expense,
+            "net_income": revenue - cogs - expense}
+
+
+async def profit_loss_between(date_from: str, date_to: str, *, scope=None) -> dict:
+    """Laba rugi untuk rentang tanggal (kedua ujung ikut dihitung) dalam integer sen, dengan aturan akun, tanda, dan
+    cakupan yang sama dengan `profit_loss`. Dipakai Profit Walk & Period Compare pemilik (satu angka, satu fungsi).
+
+    `accounts` = {coa_id: {code, name, section, amount}} untuk akun yang bernilai."""
+    coas = await get_db().chart_of_accounts.find({"deleted_at": None}).to_list(None)
+    balances = await _aggregate_balance_sen([c["id"] for c in coas], date_to[:7], scope=scope, since=date_from, until=date_to)
+    tot = {"revenue": 0, "cogs": 0, "expense": 0}
+    accounts: dict[str, dict] = {}
+    for coa in coas:
+        section = pl_section(coa)
+        b = balances.get(coa["id"], {})
+        amount = _pl_net(section, b.get("cumulative_dr", 0), b.get("cumulative_cr", 0)) if section in tot else 0
+        if amount:
+            tot[section] += amount
+            accounts[coa["id"]] = {"code": coa.get("code"), "name": coa.get("name"), "section": section, "amount": amount}
+    return {**_pl_sums(**tot), "accounts": accounts}
+
+
 def _default_normal(coa: dict) -> str:
     from services.coa_classification import DEFAULT_NORMAL, normalize_type
     return DEFAULT_NORMAL.get(normalize_type(coa.get("type")) or "", "Dr")
@@ -120,7 +151,9 @@ async def profit_loss(
 
     M-023: bulan yang masih berjalan dibandingkan dengan rentang hari yang sama bulan lalu (`services/period_compare.py`):
     `prev_*` = bulan lalu s.d. hari itu, dan `compare.current`/`compare.previous` = kedua sisi dalam rentang yang sama
-    (dasar persentase naik/turun). `total` tetap seluruh bulan. `compare.label` menyebut rentangnya."""
+    (dasar persentase naik/turun). `total` tetap seluruh bulan. `compare.label` menyebut rentangnya;
+    `compare.cogs_comparable=False` + `cogs_note` = HPP salah satu sisi belum/tidak ada di rentang itu, jadi HPP, laba kotor,
+    dan laba bersih tidak dibandingkan."""
     if dim_outlet and not outlet_id:
         outlet_id = dim_outlet
     db = get_db()
@@ -133,8 +166,9 @@ async def profit_loss(
     prev_period = _prev_period(period)
     window = None
     if compare_prev:
+        from core.clock import month_bounds
         from services._finance.scope import coerce_scope
-        from services.period_compare import compare_window
+        from services.period_compare import cogs_gap_note, compare_window
         window = await compare_window(period, prev_period, outlet=coerce_scope(scope, outlet_id).outlet_ids)
         prev_balances = await _aggregate_balance_sen(coa_ids, prev_period, period_only=True, outlet_id=outlet_id,
                                                      scope=scope, until=window.prev_to if window.partial else None)
@@ -142,10 +176,8 @@ async def profit_loss(
             to_date_balances = await _aggregate_balance_sen(coa_ids, period, period_only=True, outlet_id=outlet_id,
                                                             scope=scope, until=window.date_to)
 
-    def _get_period_net(b: dict, normal: str) -> int:
-        if not is_debit_normal(normal):
-            return b.get("period_cr", 0) - b.get("period_dr", 0)
-        return b.get("period_dr", 0) - b.get("period_cr", 0)
+    def _period_net(b: dict, section: str) -> int:
+        return _pl_net(section, b.get("period_dr", 0), b.get("period_cr", 0))
 
     # P3/F7a (ADR-0012): nilai & total dalam integer sen; respons rupiah (cents_to_float).
     rp = cents_to_float
@@ -156,16 +188,12 @@ async def profit_loss(
         section = pl_section(coa)
         if section is None:
             continue
-        is_revenue = section == "revenue"
         b = current_balances.get(coa["id"], {})
         bp = prev_balances.get(coa["id"], {}) if compare_prev else {}
-        # FIN-06: sign follows the P&L SECTION, not the account's normal balance — a contra-revenue
-        # account (4010 Discount, normal Dr) must REDUCE revenue (cr−dr < 0), not be added to it.
-        normal = "credit" if is_revenue else "debit"
-        period_net = _get_period_net(b, normal)
-        prev_net = _get_period_net(bp, normal) if compare_prev else None
+        period_net = _period_net(b, section)
+        prev_net = _period_net(bp, section) if compare_prev else None
         key = section if section in ("revenue", "cogs") else "expense"
-        tot[key][2] += _get_period_net(to_date_balances.get(coa["id"], {}), normal)
+        tot[key][2] += _period_net(to_date_balances.get(coa["id"], {}), section)
         if period_net == 0 and (not compare_prev or prev_net == 0):
             continue
         row = {"coa_id": coa["id"], "code": coa.get("code"), "name": coa.get("name"),
@@ -185,12 +213,21 @@ async def profit_loss(
                 "prev_total": rp(prev) if compare_prev else None}
 
     def _side(i: int) -> dict:
-        rev, cogs, exp = (tot[k][i] for k in ("revenue", "cogs", "expense"))
-        return {"revenue": rp(rev), "cogs": rp(cogs), "gross_profit": rp(rev - cogs), "expense": rp(exp),
-                "net_income": rp(rev - cogs - exp)}
+        return {k: rp(v) for k, v in _pl_sums(*(tot[k][i] for k in ("revenue", "cogs", "expense"))).items()}
 
     def _legacy(rows: list, total: int, prev: int) -> dict:
         return {"rows": rows, "total": rp(total), "prev_total": rp(prev) if compare_prev else None}
+
+    compare = None
+    if window:
+        # HPP dicatat saat stok opname, bukan harian: laba kotor/bersih hanya dibandingkan bila HPP kedua sisi ada (uji GKM-7)
+        prev_month = tot["cogs"][1]
+        if window.partial and not prev_month:
+            prev_month = (await profit_loss_between(*month_bounds(prev_period), scope=coerce_scope(scope, outlet_id)))["cogs"]
+        note = cogs_gap_note(window, current=tot["cogs"][2], current_month=tot["cogs"][0], previous=tot["cogs"][1],
+                             previous_month=prev_month) if total_revenue_prev else None
+        compare = {**window.as_dict(), "current": _side(2), "previous": _side(1), "cogs_comparable": note is None,
+                   "cogs_note": note}
 
     return {
         "period": period,
@@ -206,7 +243,7 @@ async def profit_loss(
         "expense": _legacy(expense_rows, total_expense, total_expense_prev),
         "net_income": net_income,
         "net_income_prev": net_prev,
-        "compare": {**window.as_dict(), "current": _side(2), "previous": _side(1)} if window else None,
+        "compare": compare,
     }
 
 

@@ -217,7 +217,9 @@ GOLDEN = {   # diambil dari kode SEBELUM konversi (commit A, jam beku) dengan P3
     "tb_prev": "106:239921266.22:51282b347145c0c1",
     "unbalanced": "3:22.0:1c1c149e4c31ab3c",
     "vat": "4:195751.44:b16397b26628addc",
-    "walk": "77:18560092.11:ca80a808fcf271b5",
+    # Uji GKM-1 (sengaja): Profit Walk membaca fungsi Laba Rugi (tahap yang selalu 0 dibuang, pembanding rentang hari yang
+    # sama, `delta` dari server); kesamaannya dengan P&L diuji di test_uat_q.py. Dulu "77:18560092.11:ca80a808fcf271b5".
+    "walk": "66:24324900.54:061d348c9c13bca1",
 }
 # Perubahan SAH (M-023, dinyatakan, bukan drift): bulan berjalan dibandingkan dengan rentang hari yang sama, jadi kolom
 # `prev_*` = 1–13 Nov (dulu November penuh, termasuk penyusutan akhir bulan) dan ada blok `compare`. Total periode ini

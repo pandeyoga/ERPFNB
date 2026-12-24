@@ -16,6 +16,7 @@ import WaterfallChart from "@/components/shared/charts/WaterfallChart";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
+import CompareNote, { signedPct } from "./CompareNote";
 import { fmtRp } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -41,14 +42,25 @@ function Delta({ value, pct }) {
   return (
     <span className={cn("inline-flex items-center justify-end gap-1 font-mono tabular-nums", positive ? "text-emerald-700 dark:text-emerald-400" : "text-rose-700 dark:text-rose-400")}>
       {positive ? <TrendingUp className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />}
-      {value != null && <>{positive ? "+" : ""}{fmtRp(value)}</>}
-      {pct != null && <span className="text-xs">({pct > 0 ? "+" : ""}{pct}%)</span>}
+      {value != null ? <>{positive ? "+" : ""}{fmtRp(value)}</> : "—"}
+      {pct != null && <span className="text-xs">({signedPct(pct)})</span>}
+    </span>
+  );
+}
+
+/** Persen naik/turun. `good` = arahnya menambah laba (penjualan naik, beban turun). */
+function DeltaPct({ pct, good }) {
+  if (pct == null) return <span className="text-xs text-muted-foreground">—</span>;
+  return (
+    <span className={cn("font-mono tabular-nums text-xs", good ? "text-emerald-700 dark:text-emerald-400" : "text-rose-700 dark:text-rose-400")}>
+      {signedPct(pct)}
     </span>
   );
 }
 
 /** Drill-down panel rendered when a stage row is expanded. */
 function StageBreakdown({ stage }) {
+  const costs = stage.kind === "negative";
   const items = stage.breakdown || [];
   if (!items.length) {
     return (
@@ -78,9 +90,7 @@ function StageBreakdown({ stage }) {
           </div>
           <span className="col-span-3 text-right font-mono tabular-nums font-medium">{fmtRp(it.period)}</span>
           <span className="col-span-2 text-right font-mono tabular-nums text-muted-foreground">{fmtRp(it.compare)}</span>
-          <span className={cn("col-span-2 text-right font-mono tabular-nums text-xs", (it.delta_pct ?? 0) >= 0 ? "text-emerald-700 dark:text-emerald-400" : "text-rose-700 dark:text-rose-400")}>
-            {it.delta_pct != null ? `${it.delta_pct > 0 ? "+" : ""}${it.delta_pct}%` : "—"}
-          </span>
+          <span className="col-span-2 text-right"><DeltaPct pct={it.delta_pct} good={costs ? it.delta_pct <= 0 : it.delta_pct >= 0} /></span>
         </div>
       ))}
     </div>
@@ -126,21 +136,19 @@ export default function ProfitWalk({ embedded = false }) {
     { key: "compare", label: "Pembanding", numeric: true, sortable: true, render: (s) => <span className="font-mono text-muted-foreground">{fmtRp(s.compare)}</span> },
     {
       key: "delta", label: "Δ", numeric: true, sortable: true,
-      sortAccessor: (s) => (s.value || 0) - (s.compare || 0),
-      render: (s) => <Delta value={(s.value || 0) - (s.compare || 0)} />,
+      // Selisih dari server: rentang hari yang sama, seperti Laba Rugi (bukan kolom Period dikurangi Pembanding)
+      sortAccessor: (s) => s.delta ?? 0,
+      render: (s) => <Delta value={s.delta} />,
     },
     {
       key: "delta_pct", label: "Δ %", numeric: true, sortable: true,
-      render: (s) => (
-        <span className={cn("font-mono tabular-nums text-xs", (s.delta_pct || 0) >= 0 ? "text-emerald-700 dark:text-emerald-400" : "text-rose-700 dark:text-rose-400")}>
-          {s.delta_pct != null ? `${s.delta_pct > 0 ? "+" : ""}${s.delta_pct}%` : "—"}
-        </span>
-      ),
+      render: (s) => <DeltaPct pct={s.delta_pct} good={(s.delta ?? 0) >= 0} />,
     },
     { key: "running", label: "Running", numeric: true, render: (s) => <span className="font-mono text-xs text-muted-foreground">{fmtRp(s.running)}</span> },
   ], []);
 
-  const subtitle = "Revenue → COGS → GP → OPEX → Service → Net Profit";
+  const subtitle = "Revenue → COGS → Gross Profit → OPEX → Net Profit. Angkanya sama dengan Laba Rugi.";
+  const compareInfo = data?.compare;
   // Filter tingkat halaman = baris polos (tanpa kartu); Muat ulang = aksi layar di header (DESIGN_SYSTEM §10).
   const filters = (
     <div className="flex items-center gap-2 flex-wrap">
@@ -163,7 +171,7 @@ export default function ProfitWalk({ embedded = false }) {
   const periodLine = data && (
     <span className="text-xs text-muted-foreground">
       Periode <span className="font-mono font-semibold text-foreground">{data.period?.label}</span>
-      {data.compare?.label && <> vs <span className="font-mono font-semibold text-foreground">{data.compare.label}</span></>}
+      {compareInfo?.label && <> vs <span className="font-mono font-semibold text-foreground">{compareInfo.label}</span></>}
     </span>
   );
   const header = (
@@ -174,6 +182,7 @@ export default function ProfitWalk({ embedded = false }) {
         {periodLine}
       </div>
       <ScopeNote show={belowGroup} />
+      <CompareNote info={compareInfo} />
     </>
   );
 
@@ -200,9 +209,9 @@ export default function ProfitWalk({ embedded = false }) {
                  delta={summary.net_delta_pct}
                  deltaLabel={summary.net_margin_pct != null ? `${summary.net_margin_pct}% margin` : "vs compare"} />
         <KpiCard label="Δ Net vs Compare"
-                 value={summary.net_delta_pct != null ? `${summary.net_delta_pct > 0 ? "+" : ""}${summary.net_delta_pct}%` : "—"}
+                 value={summary.net_delta_pct != null ? signedPct(summary.net_delta_pct) : "—"}
                  icon={Sparkles} color={(summary.net_delta_pct || 0) >= 0 ? "aurora-4" : "destructive"}
-                 hint={`Compare: ${fmtRp(summary.compare_net_profit || 0)}`} />
+                 hint={`Pembanding: ${fmtRp(summary.compare_net_profit || 0)}`} />
       </div>
 
       {/* Waterfall */}

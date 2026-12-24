@@ -57,8 +57,7 @@
   "services/cash_bank_service.py",
   "services/cash_position_service.py",
   "services/cashflow_service.py",
-  "services/outlet_service.py",
-  "services/profit_walk_service.py"
+  "services/outlet_service.py"
  ],
  "loyalty_transactions": [
   "services/admin_loyalty_service.py"

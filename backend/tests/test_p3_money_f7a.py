@@ -246,7 +246,9 @@ GOLDEN_ARAP: dict = {   # sidik angka kode SEBELUM konversi F7a (p3-f4 e4c5dfe, 
     # (Rp 99,99, belum dijurnal ke piutang) tidak lagi ikut; dulu "9:278163.18:8e3d21b63e7875a0".
     "home": "9:278063.19:6bb96959cd520579",
     "je": "48:4280488.58:b07e2a2833916c54",
-    "rb_ap": "7:1132002.46:63fc0d485343782c",
+    # Uji GKM-12 (sengaja): AP Exposure = sisa hutang di buku pembantu AP (Rp 229.400,24 = AP Aging `exec_ap`), termasuk
+    # hutang tanpa GR; dulu nilai GR: "7:1132002.46:63fc0d485343782c".
+    "rb_ap": "7:1124803.46:698871aee2d6ec72",
     "scorecard": "0:0:4f53cda18c2baa0c",
 }
 
@@ -402,7 +404,8 @@ GOLDEN_PROC: dict = {   # sidik angka kode SEBELUM konversi F7a (p3-f4 e4c5dfe, 
     "kdo": "1:99333.3:c41e2ccfd4a1d38d",
     "pr_xlsx": "2:3.0:96314fde454a591c",
     "queue": "1:99333.3:c41e2ccfd4a1d38d",   # + 65.999,97 yang sama (baris PR ber-`unit_cost`)
-    "rb_proc": "13:3404343.56:9d73ea8957c5fedc",
+    # Uji GKM-12 (sengaja): AP Exposure dari buku pembantu AP; dulu nilai GR: "13:3404343.56:9d73ea8957c5fedc".
+    "rb_proc": "13:3274343.66:793d9bf6670a4e06",
     "scorecard": "12:953740.95:cb558f4adfdbc597",
     "scorecard_v1": "25:1696860.2:5e7bca80d8cbc963",
     "workboard": "12:453968.82:00d8c03ce680320e",   # + 65.999,97 yang sama
