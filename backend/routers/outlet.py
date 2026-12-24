@@ -459,8 +459,8 @@ async def cashier_add_loyalty_points(
                     f"✅ *+{points_awarded} poin* untuk transaksi Rp {amount:,.0f}\n"
                     f"{icon} Tier: *{tier.title()}*\n"
                     f"💰 Total poin: *{new_total:,} poin*\n\n"
-                    f"🔑 Aktifkan akun: buka halaman loyalty → 'Lupa password' dengan nomor HP ini.\n"
-                    f"Ubah password setelah login pertama."
+                    f"Poin tersimpan di nomor HP ini. Sebutkan nomor ini ke kasir setiap kali bertransaksi.\n"
+                    f"Akun online untuk melihat poin dan menukar reward sendiri akan menyusul."
                 )
             else:
                 msg = (
