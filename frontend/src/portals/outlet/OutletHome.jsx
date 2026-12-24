@@ -70,6 +70,7 @@ export default function OutletHome() {
         ? `Semua ${scopeOutletCount} outlet dalam scope Anda`
         : "Tidak ada outlet";
 
+  const canCreateSales = canOpenPath(user, "/outlet/daily-sales/new");
   const quickActions = QUICK_ACTIONS.filter((a) => canOpenPath(user, a.to) && (!a.perm || can(a.perm)));
   const firstName = user?.full_name?.split(" ")[0] || "";
 
@@ -160,8 +161,8 @@ export default function OutletHome() {
           title="Daily Sales Hari Ini"
           status={salesToday?.status}
           accent="aurora-1"
-          actionLabel={salesToday?.id ? "Lanjutkan / Lihat" : can("outlet.daily_sales.create") ? "Buat Draft" : "Belum ada laporan"}
-          actionTo={salesToday?.id ? `/outlet/daily-sales/${salesToday.id}` : can("outlet.daily_sales.create") ? `/outlet/daily-sales/new` : null}
+          actionLabel={salesToday?.id ? "Lanjutkan / Lihat" : canCreateSales ? "Buat Draft" : "Belum ada laporan"}
+          actionTo={salesToday?.id ? `/outlet/daily-sales/${salesToday.id}` : canCreateSales ? "/outlet/daily-sales/new" : null}
           testId="task-daily-sales"
         >
           {salesToday ? (
@@ -179,7 +180,8 @@ export default function OutletHome() {
             </>
           ) : (
             <p className="text-sm text-muted-foreground">
-              Belum ada draft daily sales untuk hari ini. Buat draft sekarang agar finance bisa validasi.
+              Belum ada draft daily sales untuk hari ini.
+              {canCreateSales ? " Buat draft sekarang agar finance bisa validasi." : " Laporan dibuat oleh manajer toko."}
             </p>
           )}
         </TodayTaskCard>

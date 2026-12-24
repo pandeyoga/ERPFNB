@@ -229,6 +229,31 @@ describe("laporan yang sama di dua perangkat", () => {
   });
 });
 
+test("spanduk dua perangkat menyebut isi yang tersimpan dan isi layar walau baru channel yang terisi", async () => {
+  mockDoc = { ...DOC, updated_at: "v1", grand_total: 0, revenue_buckets: [], payment_breakdown: [],
+    channels: [{ channel: "dine_in", gross: 700000, discount: 0, net: 700000 }] };
+  await buka();
+  mockList = [{ ...mockDoc, updated_at: "v2", channels: [{ channel: "dine_in", gross: 1500000, discount: 0, net: 1500000 }] }];
+  mockPost.mockImplementation(() => Promise.reject({ response: { status: 409, data: { errors: [{ code: "DRAFT_CHANGED", message: "x" }] } } }));
+  await act(async () => { fireEvent.click(screen.getByTestId("ds-save-draft")); });
+  const banner = await screen.findByTestId("ds-conflict");
+  expect(banner).toHaveTextContent("Yang tersimpan: channel Rp 1.500.000, revenue Rp 0, pembayaran Rp 0.");
+  expect(banner).toHaveTextContent("Di layar ini: channel Rp 700.000, revenue Rp 0, pembayaran Rp 0.");
+});
+
+test("laporan sudah diajukan dari perangkat lain → dijelaskan, isian dikunci, dan ada tombol membukanya", async () => {
+  mockDoc = { ...DOC, updated_at: "v1" };
+  await buka();
+  mockList = [{ ...mockDoc, status: "submitted", submitted_at: "2026-12-14T15:00:00+00:00" }];
+  mockPost.mockImplementation(() => Promise.reject({ response: { status: 400, data: { errors: [{ code: "DAILY_SALES_SUBMITTED", message: "sudah diajukan" }] } } }));
+  await act(async () => { fireEvent.click(screen.getByTestId("ds-save-draft")); });
+  expect(await screen.findByTestId("ds-conflict")).toHaveTextContent("sudah diajukan ke Finance dari perangkat lain");
+  expect(screen.queryByTestId("ds-conflict-overwrite")).toBeNull();
+  expect(screen.getByTestId("ds-save-draft")).toBeDisabled();
+  fireEvent.click(screen.getByTestId("ds-conflict-view"));
+  expect(mockPath).toBe("/outlet/daily-sales/d1");
+});
+
 test("tautan End of Day (?date=) mengisi tanggal laporan baru; tanggal yang belum terjadi diabaikan", async () => {
   await buka("/outlet/daily-sales/new?date=2026-12-01");
   expect(document.querySelector('input[type="date"]').value).toBe("2026-12-01");
