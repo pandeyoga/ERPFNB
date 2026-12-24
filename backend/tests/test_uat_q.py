@@ -425,3 +425,16 @@ def test_category_account_must_fit_and_accounts_are_listed_by_code(db, at):  # n
             assert (await c.patch(f"/api/master/categories/{cat}", json={"type": "revenue"}, headers=hdr)).status_code == 400
             assert (await c.patch(f"/api/master/categories/{cat}", json={"name": "Alat Dapur"}, headers=hdr)).status_code == 200
     run(go())
+
+
+# ───────────────────────────── A6: tanggal di Pusat Persetujuan ─────────────────────────────
+def test_approval_cards_write_dates_in_indonesian():
+    from services._approval.queue import ENTITY_QUERY_PROFILES as prof
+    text = {k: prof[k]["describe"](d) for k, d in {
+        "urgent_purchase": {"items": [{"name": "Es Batu"}], "purchase_date": "2026-12-25"},
+        "petty_cash": {"type": "replenish", "txn_date": "2026-12-24"},
+        "overtime": {"doc_no": "OT-1", "employee_name": "Staf", "date": "2026-12-23"},
+    }.items()}
+    assert text == {"urgent_purchase": "Es Batu · 25 Des 2026", "petty_cash": "Isi ulang · 24 Des 2026",
+                    "overtime": "OT-1 · Lembur Staf 23 Des 2026"}
+    assert prof["urgent_purchase"]["describe"]({}) == "Pembelian mendadak"

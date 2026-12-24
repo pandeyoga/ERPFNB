@@ -14,7 +14,7 @@ tengah bulan semua angka tampak turun. Aturannya kini:
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import date
 from typing import Any, Optional
 

@@ -138,6 +138,15 @@ export function auditActionLabel(code) {
   return (ACTIONS[code] || ACTIONS[String(code).toLowerCase()] || [humanize(code)])[0];
 }
 
+/** Pelaku yang bukan pengguna ERP: member aplikasi (`customer:<id>`, ditulis `customer_service.member_actor`) dan proses
+ *  otomatis; id pengguna yang namanya tidak ditemukan → 8 karakter pertama. */
+export function auditActorLabel(userId) {
+  const id = String(userId || "");
+  if (id.startsWith("customer:")) return "Member";
+  if (!id || /^(system|seed)\b/.test(id)) return "Sistem";
+  return id.length > 8 ? `${id.slice(0, 8)}…` : id;
+}
+
 /** Kelas warna badge aksi audit (kode asing → netral). */
 export function auditActionClass(code) {
   const tone = (ACTIONS[code] || ACTIONS[String(code || "").toLowerCase()] || [null, "neutral"])[1];
