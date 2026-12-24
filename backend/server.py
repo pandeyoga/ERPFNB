@@ -126,6 +126,13 @@ async def lifespan(_: FastAPI):
     except Exception:  # noqa: BLE001
         logger.exception("coa_classification_migration_failed")
 
+    try:  # SEC-1: templat jurnal berulang yang sudah ada tetap jalan sampai diubah, ditandai "belum diperiksa orang kedua"
+        from services.recurring_journal_service import mark_legacy_templates
+        await run_migration("recurring_journal_legacy_approval", mark_legacy_templates, mode=ONCE,
+                            title="SEC-1: templat jurnal berulang lama tetap jalan, ditandai belum diperiksa")
+    except Exception:  # noqa: BLE001
+        logger.exception("recurring_journal_legacy_migration_failed")
+
     try:  # P1-3 (L-15/L-40/L-35): kosakata movement_type, total_cost bertanda, transfer in_transit, saldo biaya (idempoten)
         from services._inventory.valuation import migrate_inventory_ledger
         await run_migration("inventory_ledger", migrate_inventory_ledger,

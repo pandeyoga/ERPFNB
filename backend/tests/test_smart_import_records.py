@@ -159,7 +159,10 @@ def test_opening_balances_gl_ap_ar_stock(db):
                                               "3001;Modal Disetor;;45.000.000\n", target="opening_gl", opening_date="2026-10-31")
         assert gl["summary"]["selisih"] == 5_000_000 and any("tidak seimbang" in i["pesan"] for i in gl["issues"])
         res = await service.commit(gl["id"], SUPER)
-        je = await db.journal_entries.find_one({"id": res["result"]["created"]["journal_entries"][0]})
+        # SEC-3: pengimpor tidak memposting sendiri — jurnalnya diajukan, diposting orang lain
+        from services._finance.journal_requests import post_request
+        rid = res["result"]["created"]["manual_journal_requests"][0]
+        je = (await post_request(rid, user={**SUPER, "id": "u-kedua"}))["journal"]
         assert je["entry_date"] == "2026-10-31" and abs(je["total_dr"] - je["total_cr"]) < 0.01
         assert any(ln["coa_id"] == "c3100" and ln["cr"] == 5_000_000 for ln in je["lines"])
 

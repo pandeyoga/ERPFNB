@@ -28,6 +28,7 @@ def db(monkeypatch):
 FIN = {"id": "u-fin", "email": "fin@contoh.com", "outlet_ids": ["*"], "role_ids": ["r-fin"], "status": "active",
        "permissions": ["finance.journal_entry.read", "finance.journal_entry.create", "finance.bank_reconciliation",
                        "finance.cash_bank.manage"]}
+MGR = {**FIN, "id": "u-mgr", "permissions": [*FIN["permissions"], "finance.journal_entry.post"]}   # orang kedua (SEC-1)
 
 
 async def _setup(db):
@@ -65,6 +66,8 @@ def test_recurring_journal_runs(db):
                                                              {"coa_id": coa["1110"], "cr": 15_000_000}]}, user=FIN)
         assert t["next_run_date"] == "2026-09-05" and t["status"] == "active" and t["amount"] == 15_000_000
 
+        assert (await rj.run_due("2026-11-20"))["posted"] == 0                   # belum disetujui orang kedua
+        await rj.approve_template(t["id"], user=MGR, rev=t["content_rev"])
         res = await rj.run_due("2026-11-20")                                      # kejar Sep, Okt, Nov
         assert res == {"posted": 3, "failed": 0}
         t = await rj.get_template(t["id"])
@@ -79,6 +82,7 @@ def test_recurring_journal_runs(db):
                                       "auto_reverse": True, "lines": [{"coa_id": coa["5101"], "dr": 2_000_000},
                                                                       {"coa_id": coa["1110"], "cr": 2_000_000}]}, user=FIN)
         assert acc["next_run_date"] == "2026-12-31"
+        await rj.approve_template(acc["id"], user=MGR, rev=acc["content_rev"])
         await rj.set_status(acc["id"], "paused", user=FIN)
         assert (await rj.run_due("2027-01-05"))["posted"] == 0
         await rj.set_status(acc["id"], "active", user=FIN)

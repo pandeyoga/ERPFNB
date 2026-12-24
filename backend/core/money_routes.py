@@ -157,6 +157,8 @@ NOT_MONEY: dict[tuple[str, str], str] = {
     ("POST", "/api/finance/gl-mapping/autofill"): _CFG,
     ("POST", "/api/finance/recurring-journals"): "templat jurnal berulang (jurnal dibuat oleh /run)",
     ("PATCH", "/api/finance/recurring-journals/{tid}"): _CFG,
+    ("POST", "/api/finance/recurring-journals/{tid}/approve"): "setujui templat (jurnalnya dibuat job/`/run`)",
+    ("POST", "/api/finance/recurring-journals/{tid}/reject"): "tolak templat, " + _STATE,
     ("POST", "/api/finance/recurring-journals/{tid}/pause"): _CFG,
     ("POST", "/api/finance/recurring-journals/{tid}/resume"): _CFG,
     ("DELETE", "/api/finance/recurring-journals/{tid}"): _CFG,

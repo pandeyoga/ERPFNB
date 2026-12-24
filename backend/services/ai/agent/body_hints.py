@@ -136,7 +136,10 @@ BODY_HINTS: dict[str, str] = {
         '{"name": "Sewa toko", "description": "", "lines": [{"coa_id": "<beban>", "dr": 0, "cr": 0, "memo": ""},'
         ' {"coa_id": "<kas/hutang/prabayar>", "dr": 0, "cr": 0}], "frequency": "monthly|quarterly|yearly",'
         ' "day": 1, "start_date": "YYYY-MM-DD", "end_date": null, "max_runs": null, "outlet_id": null,'
-        ' "auto_reverse": false} — day 0 = akhir bulan; diposting otomatis atas nama pembuat'),
+        ' "auto_reverse": false} — day 0 = akhir bulan; diposting otomatis atas nama pembuat SETELAH disetujui pengguna'
+        ' lain berizin finance.journal_entry.post'),
+    "POST /api/finance/recurring-journals/{tid}/approve": '{"rev": <content_rev dari GET templat>}',
+    "POST /api/finance/recurring-journals/{tid}/reject": '{"rev": <content_rev dari GET templat>, "reason": "<wajib>"}',
     "PATCH /api/finance/recurring-journals/{tid}": '{"name": "", "lines": [...], "day": 1, "end_date": null} — field yang diubah saja',
     "POST /api/finance/bank-recon/rules": (
         '{"name": "Biaya administrasi", "keywords": "biaya adm|adm bank", "direction": "out|in|any",'
@@ -165,7 +168,9 @@ BODY_HINTS: dict[str, str] = {
     "POST /api/ai/finance/receipts/analyze": (
         '{"attachment_ids": ["<foto/PDF struk>"], "payment": "cash|petty|bank|ap|<coa_id>", "outlet_id": "<toko>",'
         ' "creditable_vat": null} — hanya membaca; hasilnya: usulan jurnal per lampiran.'),
-    "POST /api/ai/finance/recon/{session_id}/apply": '{"row_ids": ["<row_id dengan status usulan>"], "learn": true}',
+    "POST /api/ai/finance/recon/{session_id}/apply": (
+        '{"row_ids": ["<row_id dengan status usulan>"], "learn": true} — > Rp 100.000 per usulan: jurnalnya diajukan'
+        ' (submitted) dan diposting pengguna lain; selain itu langsung (posted)'),
     # ---- Impor Cerdas (file mentah → data) ----
     "POST /api/imports": (
         '{"attachment_id": "<attachment_id lampiran pengguna>", "target": "sales|bank|items|vendors|customers|purchases|opname|'

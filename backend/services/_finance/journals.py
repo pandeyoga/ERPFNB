@@ -217,7 +217,7 @@ async def prepare_manual_journal(payload: dict, *, user: dict, allow_control_acc
 
 async def post_manual_journal(payload: dict, *, user: dict, source_key: Optional[str] = None,
                               extra_fields: Optional[dict] = None, allow_control_accounts: bool = False,
-                              sod: bool = False) -> dict:
+                              sod_exempt: Optional[str] = None) -> dict:
     """Create and post a manual journal entry.
 
     L-42 / A1-16 (audit data 2026-12-12) — aturan JE manual setara jalur otomatis (`_journal/_common._post_journal`):
@@ -231,9 +231,11 @@ async def post_manual_journal(payload: dict, *, user: dict, source_key: Optional
     `source_key` (internal, mis. jurnal berulang per template+periode) = kunci idempotensi: disimpan sebagai `source_id`
     (index unik `je_source_unique_partial`); posting kedua dengan kunci sama mengembalikan jurnal yang sudah ada
     (`replayed: True`), tidak membuat jurnal ganda.
-    `sod=True` (route posting langsung, P3 / L-42 sisa A1-15): pembuat = pemosting → `enforce_sod(action="post_now")`,
-    403 `APPROVAL_SOD_VIOLATION` kecuali izin eksplisit `finance.sod.override` (dicatat audit `sod_override`); tanpa
-    izin itu jurnal diajukan lewat `_finance/journal_requests.py`."""
+    Dua orang (P3 / L-42 sisa A1-15; SEC-1..3): BAWAAN fungsi ini menganggap `user` = pembuat sekaligus pemosting →
+    `enforce_sod(action="post_now")`, 403 `APPROVAL_SOD_VIOLATION` kecuali izin eksplisit `finance.sod.override` (dicatat
+    audit `sod_override`); tanpa izin itu jurnal diajukan lewat `_finance/journal_requests.py`. Dulu pagar ini harus
+    diminta (`sod=True`) sehingga jurnal berulang, Analisis AI rekonsiliasi dan impor saldo awal lolos. Pemanggil yang
+    orang keduanya SUDAH terjamin di tempat lain menulis alasannya di `sod_exempt="…"`; jalur baru tanpa alasan = ditolak."""
     from core.tx import run_in_transaction, tx_active
     from pymongo.errors import DuplicateKeyError
     db = get_db()
@@ -243,7 +245,7 @@ async def post_manual_journal(payload: dict, *, user: dict, source_key: Optional
         if existing:
             return {**serialize(existing), "replayed": True}
     sod_override = False
-    if sod:
+    if not (sod_exempt or "").strip():
         from services._approval.permissions import enforce_sod
         sod_override = await enforce_sod("journal_entry", {"created_by": user["id"]}, user, action="post_now",
                                          log=False)

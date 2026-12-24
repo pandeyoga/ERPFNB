@@ -164,7 +164,7 @@ def test_manual_journal_auto_reverse(db):
         je = await post_manual_journal({"entry_date": "2026-12-31", "description": "Accrual listrik Desember",
                                         "auto_reverse": True,
                                         "lines": [{"coa_id": coa["5101"], "dr": 900_000},
-                                                  {"coa_id": coa["1101"], "cr": 900_000}]}, user=FM)
+                                                  {"coa_id": coa["1101"], "cr": 900_000}]}, user=FM, sod_exempt="data uji")
         assert je["auto_reverse"] and je["reversed"] and je["reversal_doc_no"]
         rev = await db.journal_entries.find_one({"id": je["reversal_je_id"]})
         assert rev["entry_date"] == "2027-01-01" and rev["reversal_of"] == je["id"]          # tanggal 1 periode berikut

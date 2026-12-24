@@ -10,7 +10,8 @@ Untuk baris mutasi yang belum cocok:
    - setoran tunai: kredit ≈ penjualan tunai satu toko 0–3 hari sebelumnya.
    Hasilnya usulan jurnal penyesuaian (Dr Bank, Dr komisi/MDR, Cr piutang/kas) yang otomatis menutup baris itu.
 3. Sisanya dijelaskan AI (satu panggilan untuk semua baris) dengan usulan akun.
-Tidak ada yang dibukukan tanpa persetujuan (apply = aksi tulis).
+Tidak ada yang dibukukan tanpa persetujuan (apply = aksi tulis); di atas Rp 100.000 per usulan jurnalnya diajukan dan
+diposting orang lain (SEC-2).
 """
 from __future__ import annotations
 
@@ -258,8 +259,14 @@ async def analyze(session_id: str, user: dict, *, use_ai: bool = True) -> dict:
     if not ctx["bank_coa"]:
         from services import gl_mapping
         ctx["bank_coa"] = await gl_mapping.resolve("bank_default")
+    s, waiting = await _session_with_requests(s, user)
     out, leftovers = [], []
     for row in s.get("rows") or []:
+        if row["id"] in waiting and not row.get("matched"):
+            out.append({"row_id": row["id"], "status": "diajukan", "date": row["date"], "description": row["description"],
+                        "amount": row["amount"], "request_id": waiting[row["id"]],
+                        "explanation": "Jurnalnya sudah diajukan dan menunggu diposting orang lain."})
+            continue
         if row.get("matched"):
             out.append({"row_id": row["id"], "status": "cocok", "date": row["date"], "description": row["description"],
                         "amount": row["amount"], "match": row.get("match_target_doc_no"), "confidence": row.get("match_confidence")})
@@ -307,9 +314,20 @@ async def analyze(session_id: str, user: dict, *, use_ai: bool = True) -> dict:
     analysis.pop("_id", None)
     total = len(out)
     summary = {"baris": total, "sudah_cocok": sum(1 for r in out if r["status"] == "cocok"),
-               "usulan": sum(1 for r in out if r["status"] == "usulan"), "belum": sum(1 for r in out if r["status"] == "belum")}
-    summary["persen_tertangani"] = round((summary["sudah_cocok"] + summary["usulan"]) / total * 100, 1) if total else 0
+               "usulan": sum(1 for r in out if r["status"] == "usulan"), "belum": sum(1 for r in out if r["status"] == "belum"),
+               "diajukan": sum(1 for r in out if r["status"] == "diajukan")}
+    summary["persen_tertangani"] = round((summary["sudah_cocok"] + summary["usulan"] + summary["diajukan"])
+                                         / total * 100, 1) if total else 0
     return {"analysis_id": analysis["id"], "session_id": session_id, "ringkasan": summary, "rows": out}
+
+
+async def _session_with_requests(s: dict, user: dict) -> tuple[dict, dict[str, str]]:
+    """Sesi terbaru + baris yang jurnalnya sudah DIAJUKAN dan masih menunggu diposting orang lain (SEC-2)."""
+    from services._bank_recon import journal_link
+    waiting = await journal_link.sync(s, user=user)
+    if any(r.get("journal_request_id") for r in s.get("rows") or []):   # sync bisa memasangkan baris → baca ulang
+        s = await get_db().bank_recon_sessions.find_one({"id": s["id"], "deleted_at": None}, {"_id": 0}) or s
+    return s, waiting
 
 
 async def apply(session_id: str, user: dict, *, row_ids: list[str], analysis_id: Optional[str] = None,
@@ -325,8 +343,14 @@ async def apply(session_id: str, user: dict, *, row_ids: list[str], analysis_id:
 
     P3 (sisa temuan): pengecekan lintas sesi dulu hanya query (`in_use_elsewhere`) — dua sesi tumpang tindih yang
     menerapkan usulan BERSAMAAN sama-sama lolos. Kini baris fisik diklaim atomik (`row_keys.claim_for_apply`, index unik
-    `bank_recon_row_claims`) sebelum jurnal diposting; kalah klaim = gagal per baris (`RECON_ROW_USED`), tanpa jurnal."""
+    `bank_recon_row_claims`) sebelum jurnal diposting; kalah klaim = gagal per baris (`RECON_ROW_USED`), tanpa jurnal.
+
+    SEC-2: menekan "Bukukan" = menyusun SEKALIGUS memposting. Usulan di atas `journal_link.SMALL_POST_LIMIT_SEN`
+    (Rp 100.000, total debit per usulan) karena itu DIAJUKAN dan diposting orang lain → `submitted`; barisnya dipasangkan
+    saat jurnalnya diposting. Di bawah batas (biaya admin, materai) tetap langsung → `posted`. Pemegang izin eksplisit
+    `finance.sod.override` tetap langsung (tercatat)."""
     from services import finance_service
+    from services._bank_recon import journal_link
     from services._bank_recon.row_keys import claim_for_apply, in_use_elsewhere, release_rows
     from services._bank_recon.session import set_manual_match
     from services._finance.journals import reverse_journal
@@ -337,13 +361,18 @@ async def apply(session_id: str, user: dict, *, row_ids: list[str], analysis_id:
     if not an:
         raise ValidationError("Jalankan analisis dulu")
     rows = {r["row_id"]: r for r in an["rows"]}
-    sess = await db.bank_recon_sessions.find_one({"id": session_id, "deleted_at": None}, {"_id": 0}) or {}
+    sess, waiting = await db.bank_recon_sessions.find_one({"id": session_id, "deleted_at": None}, {"_id": 0}) or {}, {}
+    if sess:
+        sess, waiting = await _session_with_requests(sess, user)
     srows = {sr["id"]: sr for sr in sess.get("rows") or []}
-    done, failed = [], []
+    done, failed, submitted = [], [], []
     for rid in row_ids:
         r = rows.get(rid)
         if not r or r.get("status") != "usulan" or not r.get("lines"):
             failed.append({"row_id": rid, "error": "tidak ada usulan untuk baris ini"})
+            continue
+        if rid in waiting:
+            failed.append({"row_id": rid, "error": "jurnal baris ini sudah diajukan dan menunggu diposting orang lain"})
             continue
         if rid in srows and await in_use_elsewhere(sess, srows[rid]):
             failed.append({"row_id": rid, "error": "baris mutasi ini sudah dicocokkan di sesi lain (rekening koran "
@@ -357,18 +386,27 @@ async def apply(session_id: str, user: dict, *, row_ids: list[str], analysis_id:
         if not got.modified_count:
             failed.append({"row_id": rid, "error": "baris sudah cocok / sedang diproses, atau sesi sudah di-commit"})
             continue
-        je = None
+        je = req = None
         row_claim = None
         try:
             if rid in srows:
                 row_claim = await claim_for_apply(sess, srows[rid], mark)
-            je = await finance_service.post_manual_journal({
+            payload = {
                 "entry_date": entry_date or r["date"], "description": f"Rekonsiliasi bank: {r.get('explanation') or r['description']}"[:200],
                 "lines": r["lines"], "outlet_id": r.get("outlet_id"),
                 "reference": {"source": "bank_recon", "receipt_no": rid,
-                              "total": abs(cents_to_float(to_cents(r["amount"], rounding=HALF_UP))), "date": r["date"]}},
-                user=user)
-            await set_manual_match(session_id, rid, "journal_entry", je["id"], user=user)
+                              "total": abs(cents_to_float(to_cents(r["amount"], rounding=HALF_UP))), "date": r["date"]}}
+            total = journal_link.total_sen(r["lines"])
+            if await journal_link.needs_second_person(total, user=user):
+                if rid not in srows:
+                    raise NotFoundError("Baris mutasi tidak ditemukan di sesi ini")
+                req = await journal_link.submit_row(sess, srows[rid], payload, user=user)
+            else:
+                small = total <= journal_link.SMALL_POST_LIMIT_SEN
+                je = await finance_service.post_manual_journal(
+                    payload, user=user,
+                    sod_exempt="usulan rekonsiliasi bank ≤ batas kecil (journal_link.SMALL_POST_LIMIT_SEN)" if small else None)
+                await set_manual_match(session_id, rid, "journal_entry", je["id"], user=user)
         except Exception as e:
             # G2 (P3): galat posting/pencocokan TIDAK ditelan. Galat domain (validasi, 409, periode tertutup) = gagal per
             # baris (baris lain tetap diproses); galat tak terduga (bug, DB) dicatat lalu DITERUSKAN (500), dulu hanya
@@ -382,13 +420,17 @@ async def apply(session_id: str, user: dict, *, row_ids: list[str], analysis_id:
                 raise
             failed.append({"row_id": rid, "error": str(e)[:300], **({"jurnal_yatim": orphan} if orphan else {})})
         else:
-            done.append({"row_id": rid, "journal": je.get("doc_no")})
+            if req:
+                submitted.append({"row_id": rid, "request_id": req["id"], "total": req["total"]})
+            else:
+                done.append({"row_id": rid, "journal": je.get("doc_no")})
             await _learn_rule(db, r, user, learn=learn)
         finally:
             await db.bank_recon_sessions.update_one(
                 {"id": session_id, "rows": {"$elemMatch": {"id": rid, "ai_apply_claim": mark}}},
                 {"$set": {"rows.$.ai_apply_claim": None}, "$inc": {"rev": 1}})
-    return {"posted": done, "failed": failed}
+    await journal_link.notify_submitted(session_id, submitted, user=user)
+    return {"posted": done, "submitted": submitted, "failed": failed}
 
 
 async def _reverse_orphan_journal(db, session_id: str, rid: str, je: Optional[dict], *, user: dict,

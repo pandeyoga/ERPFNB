@@ -550,6 +550,13 @@ class RecurringJournalIn(BodyIn):
         return self.model_dump(exclude_unset=True)
 
 
+class RecurringDecisionIn(BodyIn):
+    """POST /api/finance/recurring-journals/{tid}/approve | /reject. `rev` = content_rev templat yang dilihat penyetuju
+    (isi yang berubah sesudahnya → 409); `reason` wajib untuk reject (dicek service)."""
+    rev: Optional[Annotated[int, Field(strict=True, ge=0)]] = None
+    reason: Optional[Text] = None
+
+
 # ───────────────────────────── Aset tetap ─────────────────────────────
 
 _ASSET_CATEGORIES = ("LAND", "BLDG", "VEH", "MACH", "FURN", "IT", "INTANG", "OTHER")   # models.fixed_asset.ASSET_CATEGORIES
