@@ -666,6 +666,13 @@ Langkah sama dengan §4h (backup BSON dulu). Tidak ada `.env` baru yang wajib.
 
 Langkah sama dengan §4h (backup BSON dulu). Tidak ada `.env` baru dan tidak ada migrasi data yang perlu dijalankan manual.
 
+**Kerjakan SEBELUM memasang**
+
+- Isi *Akun GL* di semua rekening bank aktif (Kas & Bank › Rekening). Sesudah versi ini, Payment dan Daily Sales yang memakai
+  rekening tanpa akun ditolak; dulu uangnya masuk ke akun kas umum.
+- Pastikan minimal dua orang bisa memposting jurnal. Jurnal di atas Rp 100.000 dari rekonsiliasi bank dan Asisten AI kini diajukan
+  dulu, lalu diposting orang lain.
+
 **Hari kerja toko**
 
 1. **Daily Sales** — tombol Ajukan selalu menyimpan isi layar dulu. Laporan Rp 0 hanya bisa diajukan lewat "Toko tutup / tidak
@@ -681,6 +688,43 @@ Langkah sama dengan §4h (backup BSON dulu). Tidak ada `.env` baru dan tidak ada
    sebelum diperbaiki tidak bisa ditukar. Penyesuaian poin paling banyak 10.000 per transaksi dan tercatat di Audit Log.
 5. **Rekrutmen** — lowongan dan data pelamar memakai izin `hr.recruitment.read` / `hr.recruitment.manage` (bawaan untuk HR Officer
    & HR Manager), bukan lagi izin kasbon. Beri izin ini ke peran buatan sendiri yang mengurus lamaran.
+
+**Persetujuan & jurnal**
+
+6. **Peran buatan sendiri** yang selama ini menyetujui tahap Executive hanya karena punya `executive.dashboard.read` tidak bisa lagi.
+   Beri `executive.document.approve` atau `executive.document.approve_owner` di Admin › Peran. Peran bawaan sudah diberi otomatis.
+7. Buka Admin › Approvals dan perbaiki tahap yang bertanda merah (tidak ada yang bisa menyetujuinya).
+8. **Jurnal berulang** — templat lama tetap jalan, tetapi ditandai "Belum diperiksa orang kedua". Minta orang kedua memeriksanya;
+   mengubah isi templat juga butuh persetujuan baru.
+
+**Kas, bank & pembelian**
+
+9. **Payment run** — buka item template lama dan pilih tokonya; yang kosong dianggap biaya Pusat. Lengkapi rekening vendor yang kosong.
+10. **Rekonsiliasi bank** — sesi lama yang di-commit dengan sisa tanpa alasan muncul "belum selesai" di tutup buku. Batalkan
+    commit-nya, isi alasan tiap sisa, lalu commit lagi.
+11. **Satuan barang** — satuan yang tidak dikenal ditolak di PR dan PO. Daftarkan konversinya di Master Data › Items.
+12. PR lama berstatus *converted* dianggap habis dipesan. Barang yang dulu tercoret dari PO perlu PR baru.
+
+**Aset, stok & tutup buku**
+
+13. **Aset tetap** — buka aset bertanda "Belum ada" jurnal perolehan. Bila harganya sudah masuk saldo awal, pilih "sudah dicatat di
+    jurnal lain"; membuat jurnal baru akan mencatatnya dua kali.
+14. **Bahan terbuang** — cari Stock Adjustment lama beralasan Terbuang/Rusak/Kedaluwarsa yang nilainya plus. Tiap dokumen itu salah
+    menambah stok; buat Koreksi kurang sebesar dua kali jumlahnya.
+15. **Tutup buku** — peringatan yang tersisa tidak menghalangi penutupan, tetapi layar tidak lagi menulis "siap".
+
+**HR, toko & pelanggan**
+
+16. **Karyawan** — tautkan karyawan lama ke akun loginnya (formulir, atau impor Excel kolom "Email Akun Login") supaya slip gaji dan
+    pengajuannya muncul. Slip tersedia sejak payroll disetujui dan bertanda "BELUM DIPOSTING" sampai diposting.
+17. **Service charge** — periksa persennya di Configuration. Bila sudah diisi, hitungan berikutnya memakai angka itu, bukan 5%.
+18. **Toko tanpa brand** ditandai "Belum ada brand"; isi brand-nya. Toko baru wajib punya brand.
+19. **Situs & reservasi** — di CMS › Outlets, tautkan tiap outlet situs ke toko ERP dan isi nomor WhatsApp-nya. Tiap toko perlu pengguna
+    dengan izin `reservations.manage`, sebab notifikasi reservasi dikirim kepadanya.
+20. **Reward & penukaran** — isi jenis dan nilai reward yang bertanda "Atur potongan". Saat server pertama menyala, penukaran barang
+    lama yang masih *Menunggu* diberi kode; tandai Klaim bila barangnya sudah pernah diserahkan.
+21. **Member lama** — jumlah kunjungan dan belanja dihitung ulang sekali saat server menyala. Kunjungan lama yang nominalnya tidak
+    pernah tersimpan ikut dihitung sebagai kunjungan, tanpa rupiah.
 
 ## 5. Backup
 
