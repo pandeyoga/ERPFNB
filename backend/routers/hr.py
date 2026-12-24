@@ -68,6 +68,11 @@ async def list_employees(
     return ok_envelope(items, meta)
 
 
+@router.get("/employee-accounts")
+async def employee_accounts(user: dict = Depends(require_any_perm("hr.write", "admin.master_data.manage"))):
+    """Akun aktif untuk pilihan "Akun login" di formulir karyawan, beserta karyawan yang sudah memakainya (M-339)."""
+    return ok_envelope(await hr_service.list_accounts(outlet_ids=scoped_outlet_ids(user)))
+
 
 # ============================================================
 # DASHBOARD

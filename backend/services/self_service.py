@@ -19,7 +19,7 @@ from core.db import get_db, serialize
 from core.exceptions import ForbiddenError, NotFoundError, ValidationError
 from core.money import HALF_UP, dual, to_cents
 from services._money.spec import mark as money_mark
-from core.security import ensure_doc_scope
+from core.security import ensure_doc_scope, users_with_any_perm
 from utils.number_series import next_doc_no
 from core.clock import now_iso as _now
 
@@ -57,15 +57,26 @@ async def employee_of(user: dict) -> Optional[dict]:
 async def _require_employee(user: dict) -> dict:
     emp = await employee_of(user)
     if not emp:
-        raise ValidationError("Akun Anda belum tertaut ke data karyawan — minta HR menautkan (email karyawan = email login).",
+        raise ValidationError("Akun Anda belum tertaut ke data karyawan — minta HR memilih akun Anda di "
+                              "SDM › Karyawan › Edit › Akun login.",
                               code="EMPLOYEE_NOT_LINKED")
     return emp
+
+
+async def hr_contacts() -> list[str]:
+    """Nama orang HR (`hr.write`) yang bisa menautkan akun ke data karyawan, maks. 3 — admin penuh hanya bila tidak ada
+    HR. Dipakai layar Pengajuan Saya agar pengguna yang belum tertaut tahu siapa yang dihubungi (M-339)."""
+    proj = {"_id": 0, "id": 1, "full_name": 1}
+    admins = {u["id"] for u in await users_with_any_perm((), projection=proj)}
+    users = [u for u in await users_with_any_perm(("hr.write",), projection=proj) if u.get("full_name")]
+    hr = [u for u in users if u["id"] not in admins]
+    return sorted(u["full_name"] for u in hr or users)[:3]
 
 
 async def profile(user: dict) -> dict:
     emp = await employee_of(user)
     if not emp:
-        return {"tertaut": False, "karyawan": None}
+        return {"tertaut": False, "karyawan": None, "hubungi": await hr_contacts()}
     keep = ("id", "code", "full_name", "position", "outlet_id", "brand_id", "join_date", "status")
     return {"tertaut": True, "karyawan": {k: emp.get(k) for k in keep}}
 
@@ -130,6 +141,12 @@ async def list_reimbursements(*, user_id: str | None = None, status: str | None 
         q["status"] = {"$in": status.split(",")}
     rows = await get_db().reimbursements.find(q, {"_id": 0}).sort("created_at", -1).to_list(limit)
     return [serialize(r) for r in rows]
+
+
+async def count_open_reimbursements(employee_id: str) -> int:
+    """Reimburse karyawan yang belum selesai (menunggu putusan / disetujui tetapi belum dibayar)."""
+    return await get_db().reimbursements.count_documents(
+        {"employee_id": employee_id, "deleted_at": None, "status": {"$in": ["submitted", "approved", "paying"]}})
 
 
 async def _load_for_decision(coll: str, doc_id: str, user: dict, *, label: str, self_msg: str) -> dict:

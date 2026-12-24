@@ -1,7 +1,7 @@
 /** Generic Master Data CRUD: items, vendors, employees, COA, etc. */
 import { useEffect, useState } from "react";
 import { Link, useParams, useNavigate } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Edit2, Trash2, Search, Package } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -20,6 +20,8 @@ import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { confirmDialog } from "@/components/shared/confirmDialog";
 import { useAuth } from "@/lib/auth";
+import { useScope } from "@/contexts/ScopeContext";
+import { AccountCell, AccountField } from "./EmployeeAccount";
 import { permitted } from "@/lib/portalGate";
 
 import { fetchAll } from "@/lib/api";
@@ -72,15 +74,28 @@ const SCHEMA = {
       { key: "outlet_id", label: "Outlet", type: "outlet", required: true },
       { key: "position", label: "Posisi" },
       { key: "department", label: "Departemen" },
-      { key: "join_date", label: "Tanggal Bergabung", type: "date" },
+      // M-339: isian yang sudah diterima server (routers/master.py `_FIELDS`) tetapi dulu tidak ada di layar
+      { key: "user_id", label: "Akun login", type: "account" },
+      { key: "email", label: "Email", type: "email" },
+      { key: "phone", label: "Telepon" },
+      { key: "nik", label: "NIK (KTP)" },
       { key: "npwp", label: "NPWP" },
+      { key: "bpjs_number", label: "No. BPJS" },
+      { key: "bank_name", label: "Bank", placeholder: "Mis. BCA" },
+      { key: "bank_account_no", label: "No. Rekening" },
+      { key: "bank_account_name", label: "Nama Pemilik Rekening" },
+      { key: "join_date", label: "Tanggal Bergabung", type: "date" },
+      { key: "end_date", label: "Tanggal Keluar", type: "date" },
       { key: "status", label: "Status", type: "select", options: [
-        { v: "active", l: "Aktif" }, { v: "leave", l: "Cuti" }, { v: "terminated", l: "Terminated" },
+        { v: "active", l: "Aktif" }, { v: "leave", l: "Cuti" }, { v: "terminated", l: "Terminated (keluar)" },
       ], default: "active" },
     ],
-    columns: ["code", "full_name", "position", "salary_summary", "status"],
+    columns: ["code", "full_name", "position", "user_id", "salary_summary", "status"],
     columnLabels: { salary_summary: "Gaji Pokok" },
-    cellRender: { salary_summary: (v) => <SalaryCell summary={v} /> },
+    cellRender: {
+      salary_summary: (v) => <SalaryCell summary={v} />,
+      user_id: (_v, row) => <AccountCell summary={row.account_summary} />,
+    },
   },
   "chart-of-accounts": {
     label: "Chart of Accounts", singular: "Akun COA", uniq: "code", nameField: "name",
@@ -116,6 +131,9 @@ const SCHEMA = {
     fields: [
       { key: "code", label: "Kode", required: true },
       { key: "name", label: "Nama Outlet", required: true },
+      // M-387: tanpa brand, toko hilang dari pemilih Brand/Toko, laporan per brand, dan pilihan akses pengguna
+      { key: "brand_id", label: "Brand", type: "ref", ref: "brands", required: true, emptyLabel: "— pilih brand —",
+        help: "Belum ada brand-nya? Tambahkan dulu di tab Brands." },
       { key: "address", label: "Alamat", type: "textarea" },
       { key: "phone", label: "Telepon" },
       { key: "region_id", label: "Wilayah harga", type: "region" },
@@ -123,7 +141,10 @@ const SCHEMA = {
       { key: "close_time", label: "Jam Tutup", placeholder: "22:00" },
       { key: "active", label: "Aktif", type: "bool", default: true },
     ],
-    columns: ["code", "name", "region_id", "phone", "open_time", "close_time", "active"],
+    columns: ["code", "name", "brand_id", "region_id", "phone", "open_time", "close_time", "active"],
+    cellRender: {
+      brand_id: (v) => (v ? <RefName refEntity="brands" id={v} /> : <StatusPill status="warn" label="Belum ada brand" />),
+    },
   },
   regions: {
     // Wilayah harga: harga acuan & penawaran supplier bisa berbeda per wilayah (Procurement › Sourcing).
@@ -341,7 +362,9 @@ export default function MasterData({ hideEntityTabs = false, tabs = null, entity
               {schema.fields.map((f) => (
                 <div key={f.key} className="flex items-center justify-between gap-3 border-b border-border/20 py-1">
                   <span className="text-xs text-muted-foreground">{f.label}</span>
-                  <span className="text-right">{renderCell(row[f.key], f.key, schema)}</span>
+                  <span className="text-right">
+                    {schema.cellRender?.[f.key] ? schema.cellRender[f.key](row[f.key], row) : renderCell(row[f.key], f.key, schema)}
+                  </span>
                 </div>
               ))}
               {entity === "employees" && <div className="sm:col-span-2 pt-2"><SalaryReadOnly summary={row.salary_summary} /></div>}
@@ -417,6 +440,7 @@ function renderCell(v, col, schema) {
   // Field select → tampilkan label opsi (mis. status "active" → "Aktif", tipe "liability" → "Liability")
   const field = schema?.fields?.find((f) => f.key === col);
   if (field?.type === "region") return <RegionName id={v} />;
+  if (field?.type === "ref") return <RefName refEntity={field.ref} id={v} />;
   if (field?.type === "select") {
     const opt = field.options.find((o) => o.v === v);
     if (opt) return <span>{opt.l}</span>;
@@ -444,13 +468,16 @@ async function deleteRow(entity, row, refresh) {
     toast.success("Data dihapus");
     refresh();
   } catch (e) {
-    toast.error(e.response?.data?.errors?.[0]?.message || "Gagal menghapus");
+    // alasan "masih dipakai" (409) bisa panjang: beri waktu membaca
+    toast.error(e.response?.data?.errors?.[0]?.message || "Gagal menghapus", { duration: 10000 });
   }
 }
 
 function EntityDialog({ entity, schema, editing, onClose, onSaved }) {
   const [form, setForm] = useState({});
   const [saving, setSaving] = useState(false);
+  const queryClient = useQueryClient();
+  const { reloadMaster } = useScope();
   const isNew = editing && !editing.id;
 
   useEffect(() => {
@@ -469,7 +496,10 @@ function EntityDialog({ entity, schema, editing, onClose, onSaved }) {
     setSaving(true);
     try {
       // Coerce types
-      const { salary_summary: _ss, ...payload } = form;
+      const { salary_summary: _ss, account_summary: _as, ...full } = form;
+      // Karyawan: kirim hanya yang berubah — isi yang disamarkan (NIK, rekening) tidak pernah tersimpan balik
+      const payload = isNew || entity !== "employees" ? full
+        : Object.fromEntries(Object.entries(full).filter(([k, v]) => (v ?? "") !== (editing[k] ?? "")));
       schema.fields.forEach(f => {
         if (f.type === "number" && payload[f.key] !== undefined && payload[f.key] !== "") {
           payload[f.key] = Number(payload[f.key]);
@@ -477,11 +507,28 @@ function EntityDialog({ entity, schema, editing, onClose, onSaved }) {
       });
       if (isNew) {
         await api.post(`/master/${entity}`, payload);
-        toast.success(`${schema.singular} ditambahkan`);
+        toast.success(`${schema.singular} ditambahkan`, entity === "outlets" ? {
+          description: "Beri akses toko ini ke penggunanya di Admin › Pengguna — termasuk yang Full Access.", duration: 10000,
+        } : undefined);
       } else {
-        await api.patch(`/master/${entity}/${editing.id}`, payload);
+        const url = `/master/${entity}/${editing.id}`;
+        try {
+          await api.patch(url, payload);
+        } catch (e) {
+          // M-341: karyawan keluar tetapi kasbonnya belum lunas → keputusan sadar, dicatat server
+          const err = e.response?.data?.errors?.[0];
+          if (err?.code !== "EMPLOYEE_HAS_ADVANCE") throw e;
+          if (!(await confirmDialog({
+            title: "Karyawan masih punya kasbon", description: err.message, destructive: true,
+            confirmText: "Tetap nonaktifkan", cancelText: "Kembali", testId: "employee-advance-confirm",
+          }))) return;
+          await api.patch(url, { ...payload, confirm_open_advance: true });
+        }
         toast.success("Perubahan disimpan");
       }
+      // Pilihan & nama rujukan (brand, toko, wilayah, akun) ikut baru; pemilih Brand/Toko di TopNav juga.
+      queryClient.invalidateQueries({ queryKey: ["master", entity] });
+      if (entity === "outlets" || entity === "brands") reloadMaster();
       onSaved();
     } catch (e) {
       toast.error(e.response?.data?.errors?.[0]?.message || "Gagal simpan");
@@ -491,7 +538,7 @@ function EntityDialog({ entity, schema, editing, onClose, onSaved }) {
   };
 
   // Field pendek dua kolom; textarea, outlet & switch selebar penuh
-  const isWide = (f) => f.type === "textarea" || f.type === "outlet" || f.type === "bool";
+  const isWide = (f) => ["textarea", "outlet", "bool", "account"].includes(f.type);
 
   return (
     <Dialog open={!!editing} onOpenChange={(o) => !o && onClose()}>
@@ -506,7 +553,7 @@ function EntityDialog({ entity, schema, editing, onClose, onSaved }) {
           {schema.fields.map((f) => (
             <div key={f.key} className={isWide(f) ? "sm:col-span-2" : undefined}>
               <FieldRender field={f} value={form[f.key]}
-                            isNew={isNew} uniq={schema.uniq}
+                            isNew={isNew} uniq={schema.uniq} record={editing}
                             onChange={(v) => setForm({...form, [f.key]: v})} />
             </div>
           ))}
@@ -629,6 +676,16 @@ function OutletField({ field, value, onChange }) {
   );
 }
 
+/** Nama master yang dirujuk (id → nama); memuat yang nonaktif juga, jadi data lama tetap terbaca. */
+function RefName({ refEntity, id }) {
+  const { data: rows = [], isLoading } = useQuery({
+    queryKey: ["master", refEntity, "names"],
+    queryFn: async () => unwrap(await fetchAll(`/master/${refEntity}`)) || [],
+    staleTime: 5 * 60 * 1000,
+  });
+  return <span>{rows.find((r) => r.id === id)?.name || (isLoading ? "…" : "—")}</span>;
+}
+
 /** Pilihan dari master lain (`field.ref`), mis. Akun GL & Rekening Bank metode bayar (L-41). */
 function RefField({ field, value, onChange }) {
   const { data: rows = [] } = useQuery({
@@ -654,12 +711,13 @@ function RefField({ field, value, onChange }) {
   );
 }
 
-function FieldRender({ field, value, onChange, isNew, uniq }) {
+function FieldRender({ field, value, onChange, isNew, uniq, record }) {
   const disabled = !isNew && field.key === uniq;
   const id = `master-field-${field.key}`;
   if (field.type === "outlet") return <OutletField field={field} value={value} onChange={onChange} />;
   if (field.type === "region") return <RegionField field={field} value={value} onChange={onChange} />;
   if (field.type === "ref") return <RefField field={field} value={value} onChange={onChange} />;
+  if (field.type === "account") return <AccountField field={field} value={value} employee={record} onChange={onChange} />;
   if (field.type === "bool") {
     return (
       <div className="flex items-center justify-between glass-input rounded-lg px-3 h-9">

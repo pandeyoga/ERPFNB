@@ -161,7 +161,8 @@ BODY_HINTS: dict[str, str] = {
     "POST /api/master/{entity}": (
         'entity: groups | brands | outlets | items | categories | vendors | employees | chart-of-accounts | '
         'tax-codes | payment-methods | bank-accounts | number-series | regions. Field mengikuti dokumen yang ada: '
-        'baca dulu 1–2 contoh lewat GET /api/master/{entity}, lalu tiru field-nya (kode harus unik).'),
+        'baca dulu 1–2 contoh lewat GET /api/master/{entity}, lalu tiru field-nya (kode harus unik). '
+        'outlets wajib brand_id; akun login karyawan = user_id (daftar: GET /api/hr/employee-accounts).'),
     "POST /api/ai/finance/receipts/analyze": (
         '{"attachment_ids": ["<foto/PDF struk>"], "payment": "cash|petty|bank|ap|<coa_id>", "outlet_id": "<toko>",'
         ' "creditable_vat": null} — hanya membaca; hasilnya: usulan jurnal per lampiran.'),

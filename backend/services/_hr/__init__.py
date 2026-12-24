@@ -45,4 +45,6 @@ from services._hr.lb_fund import (  # noqa: F401
 )
 from services._hr.employees import (  # noqa: F401
     list_employees,
+    list_accounts,
+    account_summary_map,
 )
