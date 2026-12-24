@@ -11,7 +11,8 @@ saja) menerima baris form mentah KDO (`extra="ignore"`, qty boleh teks angka).
 """
 from typing import Annotated, Optional
 
-from pydantic import ConfigDict, Field
+from pydantic import ConfigDict, Field, field_validator
+from pydantic_core import PydanticCustomError
 
 from models.money_in import (QTY_MAX, BodyIn, Id, Money, OptDate, Percent, Qty, ReqId, Short, Text,
                              _choice)
@@ -67,6 +68,22 @@ class PurchaseRequestIn(BodyIn):
     notes: Optional[Text] = None
     status: PrStatus = None
     lines: list[PrLineIn] = Field(min_length=1, max_length=500)
+
+    @field_validator("lines", mode="before")
+    @classmethod
+    def _jumlah_terisi(cls, lines):
+        """M-216: jumlah kosong/0/minus ditolak dengan menyebut baris & barangnya (bukan "lines.1.qty: harus > 0")."""
+        for i, ln in enumerate(lines if isinstance(lines, list) else []):
+            qty = ln.get("qty") if isinstance(ln, dict) else 1
+            if qty is None or (isinstance(qty, (int, float)) and not qty > 0):
+                nama = str(ln.get("name") or ln.get("item_name") or "").strip()[:80]
+                raise PydanticCustomError("pr_line_qty", "Baris {baris}{nama}: jumlah harus lebih dari 0. Isi jumlahnya atau "
+                                          "hapus barisnya.", {"baris": i + 1, "nama": f" ({nama})" if nama else ""})
+        return lines
+
+
+class PrUpdateIn(PurchaseRequestIn):
+    """PUT draf PR / pesanan harian (M-127). Tanpa `status: submitted` = tetap draf; toko & tanggal kosong = tidak berubah."""
 
 
 class _PrecheckLineIn(_LooseIn):

@@ -1,16 +1,17 @@
-"""/api/outlet/kdo and /api/outlet/bdo router — Phase 8B.
+"""/api/outlet/kdo, /bdo, /fdo dan /daily-orders/{id} — pesanan harian dapur/bar/floor.
 
 These are thin wrappers over the procurement PR engine, scoped to outlet and
-with fixed source.
+with fixed source. Satu pesanan (buka, ubah draf, ajukan, batalkan — M-127/M-217) lewat `/daily-orders/{id}`: izin jenisnya
+(kdo/bdo/fdo) dan lingkup toko diperiksa `kdo_bdo_service` terhadap dokumennya.
 """
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Body, Depends, Query
 
 from core.exceptions import ok_envelope
 from core.scope import narrow_to_brand
-from core.security import require_perm
-from models.procurement_in import PurchaseRequestIn  # G9 (P3): baris KDO/BDO/FDO = baris PR
+from core.security import require_any_perm, require_perm
+from models.procurement_in import PrUpdateIn, PurchaseRequestIn, ReasonIn  # G9 (P3): baris KDO/BDO/FDO = baris PR
 from services import kdo_bdo_service
 
 
@@ -133,3 +134,28 @@ async def fdo_favorites(
     return ok_envelope(await kdo_bdo_service.favorites(
         outlet_id=outlet_id, kind="fdo", limit=limit,
     ))
+
+
+# ---------- Satu pesanan (KDO/BDO/FDO) ----------
+
+_any_order = require_any_perm("outlet.kdo.create", "outlet.bdo.create", "outlet.fdo.create")
+
+
+@router.get("/daily-orders/{id_}")
+async def order_detail(id_: str, user: dict = Depends(_any_order)):
+    return ok_envelope(await kdo_bdo_service.get_order(id_, user=user))
+
+
+@router.put("/daily-orders/{id_}")
+async def update_order(id_: str, body: PrUpdateIn, user: dict = Depends(_any_order)):
+    return ok_envelope(await kdo_bdo_service.update(id_, body.to_payload(), user=user))
+
+
+@router.post("/daily-orders/{id_}/submit")
+async def submit_order(id_: str, user: dict = Depends(_any_order)):
+    return ok_envelope(await kdo_bdo_service.submit(id_, user=user))
+
+
+@router.post("/daily-orders/{id_}/cancel")
+async def cancel_order(id_: str, body: Optional[ReasonIn] = Body(None), user: dict = Depends(_any_order)):
+    return ok_envelope(await kdo_bdo_service.cancel(id_, user=user, reason=body.reason if body else None))

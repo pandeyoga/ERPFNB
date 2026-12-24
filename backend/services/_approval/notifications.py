@@ -137,6 +137,9 @@ async def notify_creator(entity_type: str, entity: dict, *, kind: str,
     )
     type_ = "done" if kind == "approved" else "urgent"
     link = _entity_link(entity_type, entity.get("id"))
+    if entity_type == "purchase_request" and entity.get("source") in ("kdo", "bdo", "fdo"):
+        # Pembuat pesanan dapur/bar/floor tidak punya izin halaman PR → buka di Daily Orders (M-217)
+        link = f"/outlet/daily-orders?type={entity['source']}&id={entity.get('id')}"
     await _push_approval_notif(
         user_id=creator_id, type_=type_, title=title, body=body,
         entity_type=entity_type, entity_id=entity.get("id"), link=link,

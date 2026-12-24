@@ -14,7 +14,7 @@ from core import outbox
 from core.money import HALF_UP, allocate, apply_rate, cents_to_float, dual, legacy_to_cents, prorate, read_cents, to_cents
 from core.tx import run_in_transaction, tx_active
 from pymongo.errors import DuplicateKeyError
-from services import approval_service, journal_service, outlet_budget_service, tax_profile_service
+from services import approval_service, journal_service, outlet_budget_service, procurement_reads, tax_profile_service
 from services._inventory import batches as inv_batches
 from services._inventory import movement_types as MT
 from services._inventory import valuation as inv_valuation
@@ -45,7 +45,7 @@ async def get_pr_by_id(id_: str) -> dict | None:
     """Fetch a single PR by id."""
     db = get_db()
     doc = await db.purchase_requests.find_one({"id": id_, "deleted_at": None})
-    return serialize(doc) if doc else None
+    return (await procurement_reads.with_item_names([serialize(doc)]))[0] if doc else None
 
 
 async def list_prs(
@@ -58,42 +58,61 @@ async def list_prs(
         q["outlet_id"] = {"$in": outlet_ids}
     if status:
         q["status"] = status
-    if source:
-        q["source"] = source
+    if source:  # pesanan harian tersimpan "kdo"/"bdo"/"fdo", PR manual lama "KDO"/"BDO" — saringan menemukan keduanya
+        q["source"] = {"$in": list({source, source.lower(), source.upper()})}
     skip = (page - 1) * per_page
     items = await db.purchase_requests.find(q).sort([("created_at", -1)]).skip(skip).limit(per_page).to_list(per_page)
     total = await db.purchase_requests.count_documents(q)
-    return [serialize(d) for d in items], {"page": page, "per_page": per_page, "total": total}
+    items = await procurement_reads.with_item_names([serialize(d) for d in items])
+    return items, {"page": page, "per_page": per_page, "total": total}
+
+
+async def _checked_pr_lines(payload: dict) -> list[dict]:
+    """Baris PR siap simpan: jumlah > 0 (M-216: galat menyebut barisnya), barang rujukan ada & aktif, dan nama + satuan ikut
+    tersimpan (M-125) — `item_name` & `name` sama karena layar PR/PO membaca yang pertama, layar dapur yang kedua."""
+    if not payload.get("lines"):
+        raise ValidationError("Minimal 1 barang", field="lines")
+    from services import master_refs  # P2-3: item rujukan (bila diisi) harus ada dan aktif
+    lines = [dict(ln) for ln in payload["lines"]]
+    await master_refs.require_refs("items", [ln.get("item_id") for ln in lines], field="lines.item_id")
+    await procurement_reads.with_item_names([{"lines": lines}])
+    for i, ln in enumerate(lines):
+        # AUDIT FIX: Validate all line quantities > 0
+        if float(ln.get("qty", 0) or 0) <= 0:
+            nama = f" ({ln['item_name']})" if ln.get("item_name") else ""
+            raise ValidationError(f"Baris {i + 1}{nama}: jumlah harus lebih dari 0. Isi jumlahnya atau hapus barisnya.",
+                                  field=f"lines.{i}.qty")
+        if ln.get("est_cost") is None and ln.get("unit_cost"):
+            ln["est_cost"] = ln["unit_cost"]  # SSOT-07: layar PR membaca `est_cost`
+    return lines
+
+
+async def _check_pr_budget(pr: dict) -> None:
+    """Outlet Operational Budget guard (KDO/FDO/BDO; hanya saat diajukan, bukan draf)."""
+    verdict = await outlet_budget_service.check_pr_against_budget(pr)
+    if verdict.get("block"):
+        # Carry full verdict via AuroraException 'extra' (field surfaces in envelope)
+        raise AuroraException(verdict.get("message", "PR diblokir oleh Outlet Operational Budget"),
+                              code="OUTLET_BUDGET_BLOCK", status_code=422, field=str(verdict.get("reason", "")))
+
+
+async def _notify_pr_approvers(pr: dict, *, user: dict) -> None:
+    try:
+        state = await approval_service.evaluate("purchase_request", pr)
+        await approval_service.notify_pending_approvers("purchase_request", pr, state=state, triggered_by=user)
+    except Exception:  # noqa: BLE001 — notifikasi tidak boleh menggagalkan pengajuan
+        logger.exception("notify PR approvers failed")
 
 
 async def create_pr(payload: dict, *, user: dict) -> dict:
     db = get_db()
-    if not payload.get("lines"):
-        raise ValidationError("Minimal 1 line item")
-    # AUDIT FIX: Validate all line quantities > 0
-    for idx, line in enumerate(payload["lines"]):
-        qty = float(line.get("qty", 0) or 0)
-        if qty <= 0:
-            raise ValidationError(f"Line {idx+1}: Quantity harus lebih dari 0", field="qty")
-
-    # Outlet Operational Budget guard (KDO/FDO/BDO only; non-draft PRs only)
-    # Block over-budget or no-budget PRs unless caller explicitly skips.
     # P0-11: status is server-controlled (draft|submitted only); skip_budget_check is not client-settable
     status = "draft" if payload.get("status") == "draft" else "submitted"
-    from services import master_refs  # P2-3: toko & item rujukan (bila diisi) harus ada dan aktif
+    from services import master_refs  # P2-3: toko rujukan (bila diisi) harus ada dan aktif
     await master_refs.require_ref("outlets", payload.get("outlet_id"), field="outlet_id")
-    await master_refs.require_refs("items", [ln.get("item_id") for ln in payload["lines"] if isinstance(ln, dict)],
-                                   field="lines.item_id")
+    payload = {**payload, "lines": await _checked_pr_lines(payload)}
     if status == "submitted":
-        verdict = await outlet_budget_service.check_pr_against_budget(payload)
-        if verdict.get("block"):
-            # Carry full verdict via AuroraException 'extra' (field surfaces in envelope)
-            raise AuroraException(
-                verdict.get("message", "PR diblokir oleh Outlet Operational Budget"),
-                code="OUTLET_BUDGET_BLOCK",
-                status_code=422,
-                field=str(verdict.get("reason", "")),
-            )
+        await _check_pr_budget(payload)
     doc_no = await next_doc_no("PR")
     doc = {
         "id": str(uuid.uuid4()),
@@ -117,16 +136,58 @@ async def create_pr(payload: dict, *, user: dict) -> dict:
     await db.purchase_requests.insert_one(doc)
     await audit_log(user_id=user["id"], entity_type="purchase_request",
                     entity_id=doc["id"], action="create")
-    # Notify approvers if PR is submitted
-    if doc["status"] in ("submitted", "awaiting_approval"):
-        try:
-            state = await approval_service.evaluate("purchase_request", serialize(doc))
-            await approval_service.notify_pending_approvers(
-                "purchase_request", serialize(doc), state=state, triggered_by=user,
-            )
-        except Exception:  # noqa: BLE001
-            pass
+    if doc["status"] == "submitted":
+        await _notify_pr_approvers(serialize(doc), user=user)
     return serialize(doc)
+
+
+async def update_pr(id_: str, payload: dict, *, user: dict) -> dict:
+    """M-127: ubah isi PR yang masih draf; `status: "submitted"` = simpan lalu ajukan sekaligus (satu klaim atomik, anggaran
+    diperiksa terhadap isi yang BARU). Dulu draf hanya bisa dibuat, tidak bisa dibuka lagi."""
+    pr = await get_pr_by_id(id_)
+    if not pr:
+        raise NotFoundError("PR")
+    sudah = "Pesanan ini sudah diajukan atau dibatalkan, jadi isinya tidak bisa diubah lagi. Muat ulang halaman."
+    if pr.get("status") != "draft":
+        raise ConflictError(sudah)
+    from services import master_refs
+    outlet_id = payload.get("outlet_id") or pr.get("outlet_id")
+    await master_refs.require_ref("outlets", outlet_id, field="outlet_id")
+    fields = {
+        "outlet_id": outlet_id, "brand_id": payload.get("brand_id") or pr.get("brand_id"),
+        "request_date": payload.get("request_date") or pr.get("request_date"),
+        "needed_by": payload.get("needed_by"), "notes": payload.get("notes"),
+        "lines": await _checked_pr_lines(payload), "updated_by": user["id"],
+    }
+    to = "submitted" if payload.get("status") == "submitted" else "draft"
+    if to == "submitted":
+        await _check_pr_budget({**pr, **fields})
+        fields["submitted_at"] = _now()
+    after = serialize(await claim_transition("purchase_requests", id_, "draft", to, set_fields=fields, message=sudah))
+    await audit_log(user_id=user["id"], entity_type="purchase_request", entity_id=id_, action="update",
+                    before={"lines": pr.get("lines"), "status": "draft"}, after={"lines": after["lines"], "status": to})
+    if to == "submitted":
+        await _notify_pr_approvers(after, user=user)
+    return after
+
+
+async def cancel_pr(id_: str, *, user: dict, reason: str | None = None) -> dict:
+    """M-127/M-217: batalkan PR yang BELUM disetujui siapa pun (draf atau baru diajukan). Dokumennya tetap ada sebagai
+    riwayat berstatus `cancelled`; yang sudah masuk persetujuan hanya bisa ditolak penyetujunya."""
+    pr = await get_db().purchase_requests.find_one({"id": id_, "deleted_at": None})
+    if not pr:
+        raise NotFoundError("PR")
+    if pr.get("status") in ("awaiting_approval", "approved", "converted"):
+        raise ConflictError("Pesanan ini sudah disetujui, jadi tidak bisa dibatalkan dari sini. Hubungi bagian pembelian bila "
+                            "barangnya tidak jadi dipesan.")
+    after = await claim_transition(
+        "purchase_requests", id_, ["draft", "submitted"], "cancelled",
+        set_fields={"cancelled_at": _now(), "cancelled_by": user["id"], "cancelled_reason": (reason or "").strip() or None,
+                    "updated_by": user["id"]},
+        message="Pesanan ini baru saja diproses orang lain (disetujui, ditolak, atau sudah dibatalkan). Muat ulang halaman.")
+    await audit_log(user_id=user["id"], entity_type="purchase_request", entity_id=id_, action="cancel",
+                    before={"status": pr.get("status")}, after={"status": "cancelled"}, reason=(reason or "").strip() or None)
+    return serialize(after)
 
 
 async def approve_pr(id_: str, *, user: dict, note: str | None = None) -> dict:
@@ -449,20 +510,14 @@ async def submit_pr(id_: str, *, user: dict) -> dict:
         raise NotFoundError("PR")
     if pr.get("status") != "draft":
         raise ValidationError(f"Hanya PR draft yang bisa diajukan (sekarang {pr.get('status')})", field="status")
-    verdict = await outlet_budget_service.check_pr_against_budget(serialize(pr))
-    if verdict.get("block"):
-        raise AuroraException(verdict.get("message", "PR diblokir oleh Outlet Operational Budget"),
-                              code="OUTLET_BUDGET_BLOCK", status_code=422, field=str(verdict.get("reason", "")))
+    await _check_pr_budget(serialize(pr))
+    # M-127: draf kini bisa diubah — isi yang diubah orang lain sesudah cek anggaran di atas tidak ikut terkirim (409)
     after = await claim_transition("purchase_requests", id_, "draft", "submitted",
                                    set_fields={"submitted_at": _now(), "updated_by": user["id"]},
-                                   message="PR sudah diajukan (mungkin klik ganda) — muat ulang halaman")
+                                   extra_filter={"updated_at": pr.get("updated_at")},
+                                   message="Pesanan ini baru saja diajukan atau diubah (mungkin klik ganda). Muat ulang halaman.")
     await audit_log(user_id=user["id"], entity_type="purchase_request", entity_id=id_, action="submit")
-    try:
-        state = await approval_service.evaluate("purchase_request", serialize(after))
-        await approval_service.notify_pending_approvers("purchase_request", serialize(after), state=state,
-                                                        triggered_by=user)
-    except Exception:  # noqa: BLE001
-        pass
+    await _notify_pr_approvers(serialize(after), user=user)
     return serialize(await db.purchase_requests.find_one({"id": id_}))
 
 
