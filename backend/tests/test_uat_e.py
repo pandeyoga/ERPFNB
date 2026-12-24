@@ -116,3 +116,108 @@ def test_m264_mark_paid_uses_stored_method_or_rejects(db, frozen):
         assert next(ln for ln in je["lines"] if ln["dr"])["coa_id"] == ctx["coa"]["1110"]
 
     run(go())
+
+
+# ───────────────────────────── M-390 ─────────────────────────────
+
+MASTER_USER = {**A, "permissions": ["*"]}
+
+
+def test_m390_master_data_requires_gl_account_for_bank_accounts(db, frozen):
+    """Rekening dari Master Data wajib berakun buku besar, sama dengan pintu Kas & Bank; rekening lama tanpa akun masih
+    bisa dinonaktifkan atau dilengkapi."""
+    from core.exceptions import ValidationError
+    from routers import master
+
+    async def go():
+        ctx = await _world(db)
+        body = {"code": "B2BNK", "name": "Bank Kedua", "bank": "MANDIRI", "account_number": "777"}
+        for gl in ({}, {"gl_account_id": ""}, {"gl_account_id": None}):
+            with pytest.raises(ValidationError) as e:
+                await master.create_entity("bank-accounts", {**body, **gl}, user=MASTER_USER)
+            assert e.value.field == "gl_account_id" and "Akun GL" in str(e.value)
+        ok = (await master.create_entity("bank-accounts", {**body, "gl_account_id": ctx["coa"]["1110"]},
+                                         user=MASTER_USER))["data"]
+        with pytest.raises(ValidationError):
+            await master.update_entity("bank-accounts", ok["id"], {"gl_account_id": ""}, user=MASTER_USER)
+        await db.bank_accounts.insert_one({"id": "ba-lama", "code": "OLD", "name": "Lama", "active": True,
+                                           "deleted_at": None})                 # bentuk rekening lama di produksi
+        with pytest.raises(ValidationError) as e:
+            await master.update_entity("bank-accounts", "ba-lama", {"name": "Lama 2"}, user=MASTER_USER)
+        assert e.value.field == "gl_account_id"
+        off = await master.update_entity("bank-accounts", "ba-lama", {"active": False}, user=MASTER_USER)
+        assert off["data"]["active"] is False
+        on = await master.update_entity("bank-accounts", "ba-lama", {"active": True, "gl_account_id": ctx["coa"]["1110"]},
+                                        user=MASTER_USER)
+        assert on["data"]["gl_account_id"] == ctx["coa"]["1110"]
+
+    run(go())
+
+
+def test_m390_payment_never_falls_back_to_main_bank(db, frozen):
+    """Payment / payment run / template dari rekening tanpa akun ditolak dengan nama rekening & cara memperbaiki — dulu
+    lolos dan dikredit ke bank utama."""
+    from core.exceptions import AuroraException
+    from services import payment_service as ps
+    from services._finance import payment_run_templates as prt, payment_runs as pr
+
+    async def go():
+        ctx = await _world(db)
+        await db.bank_accounts.insert_one({"id": "ba-x", "code": "B2BNK", "name": "Bank Kedua", "active": True,
+                                           "deleted_at": None})
+        good = await f2._approved_pay(ctx, 75_000)
+        base = {"payee_type": "vendor", "payee_id": "v-1", "amount": 75_000, "description": "Air",
+                "gl_debit_id": ctx["coa"]["5304"]}
+
+        async def rejected(coro):
+            with pytest.raises(AuroraException) as e:
+                await coro
+            assert e.value.code == "ACCOUNT_GL_MISSING"
+            assert "Bank Kedua" in str(e.value) and "Rekening" in str(e.value)
+
+        await rejected(ps.create_payment({**base, "bank_account_id": "ba-x"}, user=A))
+        # Payment lama yang sudah disetujui: ditolak SEBELUM klaim, bisa diulang dengan rekening yang benar
+        await db.payment_requests.update_one({"id": good["id"]}, {"$set": {"bank_account_id": "ba-x"}})
+        await rejected(ps.mark_paid(good["id"], {"payment_date": "2026-12-10"}, user=B))
+        assert (await ps.get_payment(good["id"]))["status"] == "approved"
+        assert await db.journal_entries.count_documents({"source_type": "payment_request"}) == 0
+
+        await rejected(pr.create_payment_run({"payment_date": "2026-12-10", "bank_account_id": "ba-x",
+                                              "pay_ids": [good["id"]]}, user=A))
+        r = await pr.create_payment_run({"payment_date": "2026-12-10", "bank_account_id": ctx["bank"]["id"],
+                                         "pay_ids": [good["id"]]}, user=A)
+        await rejected(pr.update_payment_run(r["id"], {"bank_account_id": "ba-x"}, user=A))
+        await pr.confirm_payment_run(r["id"], user=A)
+        await db.payment_runs.update_one({"id": r["id"]}, {"$set": {"bank_account_id": "ba-x"}})   # run lama
+        await rejected(pr.post_payment_run(r["id"], {}, user=B))
+        await rejected(prt.create_template({"name": "Bulanan", "bank_account_id": "ba-x", "schedule_day": 1,
+                                            "items": [base]}, user=A))
+        paid = await ps.mark_paid(good["id"], {"payment_date": "2026-12-10", "bank_account_id": ctx["bank"]["id"]},
+                                  user=B) if (await ps.get_payment(good["id"]))["status"] == "approved" else None
+        return paid
+
+    assert run(go())["status"] == "paid"
+
+
+def test_m390_payment_method_with_unlinked_account_is_rejected(db, frozen):
+    """Metode bayar transfer yang menunjuk rekening tanpa akun: master menolak, dan data lama tidak jatuh ke bank utama."""
+    from core.exceptions import AuroraException
+    from routers import master
+    from services._journal._common import resolve_payment_target, resolve_receipt_target
+
+    async def go():
+        ctx = await _world(db)
+        await db.bank_accounts.insert_one({"id": "ba-x", "code": "B2BNK", "name": "Bank Kedua", "active": True,
+                                           "deleted_at": None})
+        pm = {"code": "TRF2", "name": "Transfer Bank Kedua", "type": "transfer", "bank_account_id": "ba-x"}
+        with pytest.raises(AuroraException) as e:
+            await master.create_entity("payment-methods", pm, user=MASTER_USER)
+        assert "Bank Kedua" in str(e.value)
+        for resolver in (resolve_payment_target, resolve_receipt_target):
+            with pytest.raises(AuroraException) as e:
+                await resolver(pm, "o-1")
+            assert "Bank Kedua" in str(e.value)
+        # tanpa rekening sama sekali → bank utama (sesuai Pemetaan Akun), tidak berubah
+        assert await resolve_payment_target({"name": "TRF", "type": "transfer"}, "o-1") == ctx["coa"]["1110"]
+
+    run(go())

@@ -43,7 +43,18 @@ MASTER_REFS: dict[str, dict[str, tuple[str, bool]]] = {
 }
 
 _PROJ = {"_id": 0, "id": 1, "code": 1, "name": 1, "full_name": 1, "active": 1, "deleted_at": 1, "is_postable": 1,
-         "type": 1, "status": 1, "brand_id": 1}
+         "type": 1, "status": 1, "brand_id": 1, "gl_account_id": 1}
+
+
+def bank_gl_account(ba: dict, *, field: str = "bank_account_id") -> str:
+    """Akun buku besar rekening. Kosong → ditolak dengan cara memperbaikinya (UAT M-390) — dulu Payment, payment run,
+    analisis rekonsiliasi & metode bayar diam-diam memakai bank utama sehingga saldo dua bank sama-sama keliru."""
+    if not ba.get("gl_account_id"):
+        name = ba.get("name") or ba.get("code") or ba.get("account_number") or ba.get("id")
+        raise ValidationError(f"Rekening {name} belum ditautkan ke akun buku besar (Akun GL), jadi transaksinya tidak "
+                              "bisa dicatat — isi Akun GL di Kas & Bank › Rekening atau Master Data › Bank accounts, "
+                              "lalu ulangi", field=field, code="ACCOUNT_GL_MISSING")
+    return ba["gl_account_id"]
 
 
 async def require_refs(coll: str, ids: Iterable, *, field: str, postable: bool = False) -> dict[str, dict]:

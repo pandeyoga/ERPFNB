@@ -35,6 +35,7 @@ from utils.mongo_regex import prefix_match
 from core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from core.money import HALF_UP, cents_to_float, dual, read_cents, to_cents
 from services._money.spec import mark as money_mark
+from services.master_refs import bank_gl_account
 from utils.number_series import next_doc_no
 from core.clock import now_iso as _now
 
@@ -145,9 +146,7 @@ async def _account(account_id: str, *, field: str = "account_id") -> dict:
         raise ValidationError("Rekening tidak ditemukan", field=field)
     if a.get("active") is False:
         raise ValidationError(f"Rekening {a.get('name')} nonaktif", field=field)
-    if not a.get("gl_account_id"):
-        raise ValidationError(f"Rekening {a.get('name')} belum ditautkan ke akun GL — atur di Kas & Bank › Rekening",
-                              field=field, code="ACCOUNT_GL_MISSING")
+    bank_gl_account(a, field=field)
     return a
 
 

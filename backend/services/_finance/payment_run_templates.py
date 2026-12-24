@@ -22,6 +22,7 @@ from core.enums import PayStatus
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.money import HALF_UP, MoneyError, apply_rate, cents_to_float, dual, read_cents, sum_cents, to_cents
 from services._money.spec import mark
+from services.master_refs import bank_gl_account
 from services.payment_service import new_payment_doc
 from utils.number_series import next_doc_no
 from core.clock import now_iso as _now, today_str
@@ -99,6 +100,7 @@ async def create_template(payload: dict, *, user: dict) -> dict:
     ba = await db.bank_accounts.find_one({"id": bank_account_id, "deleted_at": None})
     if not ba:
         raise ValidationError("bank_account_id tidak valid")
+    bank_gl_account(ba)   # M-390
 
     schedule_day = int(payload.get("schedule_day") or 1)
     if not 1 <= schedule_day <= 28:
@@ -158,6 +160,7 @@ async def update_template(tmpl_id: str, payload: dict, *, user: dict) -> dict:
         ba = await db.bank_accounts.find_one({"id": payload["bank_account_id"], "deleted_at": None})
         if not ba:
             raise ValidationError("bank_account_id tidak valid")
+        bank_gl_account(ba)
         upd["bank_account_id"] = payload["bank_account_id"]
     if "items" in payload:
         items = await _validate_and_build_items(payload["items"] or [], db, stored=doc.get("items") or [])

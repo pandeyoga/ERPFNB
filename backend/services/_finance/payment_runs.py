@@ -27,8 +27,9 @@ from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.money import cents_to_float, dual, read_cents, sum_cents
 from core.tx import run_in_transaction, tx_active
 from core import outbox
-from services import gl_mapping, journal_service
+from services import journal_service
 from services._money.spec import mark
+from services.master_refs import bank_gl_account
 from utils.number_series import next_doc_no
 from core.clock import now_iso as _now
 
@@ -131,8 +132,7 @@ async def create_payment_run(payload: dict, *, user: dict) -> dict:
     ba = await db.bank_accounts.find_one({"id": bank_account_id, "deleted_at": None})
     if not ba:
         raise ValidationError("bank_account_id tidak valid")
-    if not ba.get("gl_account_id"):
-        raise ValidationError("Bank account tidak terhubung ke COA GL — hubungi admin")
+    bank_gl_account(ba)   # M-390
 
     # Validate period lock
     from services._period import derive_period_from_date, assert_period_unlocked
@@ -240,6 +240,7 @@ async def update_payment_run(run_id: str, payload: dict, *, user: dict) -> dict:
         ba = await db.bank_accounts.find_one({"id": payload["bank_account_id"], "deleted_at": None})
         if not ba:
             raise ValidationError("bank_account_id tidak valid")
+        bank_gl_account(ba)
         upd["bank_account_id"] = payload["bank_account_id"]
 
     # P1-7: ubah hanya selama masih draft (ubah ∥ konfirmasi/eksekusi tidak mengganti isi run yang sedang dieksekusi)
@@ -309,12 +310,7 @@ async def post_payment_run(run_id: str, payload: dict, *, user: dict) -> dict:
     ba = await db.bank_accounts.find_one({"id": bank_account_id, "deleted_at": None})
     if not ba:
         raise ValidationError("Bank account tidak ditemukan")
-    cr_coa_id = ba.get("gl_account_id")
-    if not cr_coa_id:
-        try:
-            cr_coa_id = await gl_mapping.resolve("bank_default")
-        except Exception as e:  # noqa: BLE001
-            raise ValidationError(f"Bank account tidak terhubung ke COA: {e}")
+    cr_coa_id = bank_gl_account(ba)   # M-390: tidak jatuh ke bank utama
 
     # Re-validate all payments are still approved
     pays = await db.payment_requests.find(

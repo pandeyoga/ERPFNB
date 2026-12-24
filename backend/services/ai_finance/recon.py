@@ -25,6 +25,7 @@ from typing import Optional
 from core.db import get_db
 from core.money import HALF_UP, cents_to_float, read_cents, sum_cents, to_cents
 from core.exceptions import AuroraException, NotFoundError, ValidationError
+from services.master_refs import bank_gl_account
 
 logger = logging.getLogger("aurora.ai_recon")
 BUILTIN = [
@@ -252,12 +253,9 @@ async def analyze(session_id: str, user: dict, *, use_ai: bool = True) -> dict:
     s = await db.bank_recon_sessions.find_one({"id": session_id, "deleted_at": None}, {"_id": 0})
     if not s:
         raise NotFoundError("Sesi rekonsiliasi")
-    ba = await db.bank_accounts.find_one({"id": s["bank_account_id"]}, {"_id": 0, "gl_account_id": 1}) or {}
+    ba = await db.bank_accounts.find_one({"id": s["bank_account_id"]}, {"_id": 0, "gl_account_id": 1, "name": 1}) or {}
     ctx = await _context()
-    ctx["bank_coa"] = ba.get("gl_account_id") or s.get("gl_account_id")
-    if not ctx["bank_coa"]:
-        from services import gl_mapping
-        ctx["bank_coa"] = await gl_mapping.resolve("bank_default")
+    ctx["bank_coa"] = ba.get("gl_account_id") or s.get("gl_account_id") or bank_gl_account(ba)   # M-390
     out, leftovers = [], []
     for row in s.get("rows") or []:
         if row.get("matched"):

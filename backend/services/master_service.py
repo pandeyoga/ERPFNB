@@ -81,6 +81,14 @@ async def check_gl_refs(col: str, patch: dict, before: Optional[dict] = None) ->
             raise ValidationError("Akun GL tidak ditemukan atau nonaktif", field=f)
         if col == "bank_accounts" and f == "gl_account_id" and coa.get("type") not in (None, "asset"):
             raise ValidationError(f"Akun GL rekening harus akun aset (kas/bank), bukan {coa.get('type')}", field=f)
+    if col == "bank_accounts":
+        # M-390: rekening aktif wajib berakun buku besar, sama dengan `cash_bank_service.save_account`; rekening lama
+        # tanpa akun tetap bisa dinonaktifkan
+        merged = {**(before or {}), **patch}
+        if merged.get("active") is not False and not merged.get("gl_account_id"):
+            raise ValidationError("Akun GL (akun buku besar kas/bank) wajib dipilih — tanpa akun, uang rekening ini "
+                                  "tidak bisa dicatat di Payment, Voucher, maupun rekonsiliasi", field="gl_account_id",
+                                  code="ACCOUNT_GL_MISSING")
 
 
 async def ensure_code_unique(col: str, field: str, code, *, exclude_id: Optional[str] = None) -> None:

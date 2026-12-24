@@ -37,7 +37,8 @@ from core.money import (HALF_UP, MoneyError, apply_rate, cents_to_float, dual, l
                         to_cents)
 from core import outbox
 from core.tx import run_in_transaction, tx_active
-from services import approval_service, gl_mapping, journal_service
+from services import approval_service, journal_service
+from services.master_refs import bank_gl_account
 from utils.number_series import next_doc_no
 from core.clock import now_iso as _now
 
@@ -319,7 +320,9 @@ async def _check_refs(fields: dict, *, payee_type: Optional[str] = None) -> None
     from services import master_refs
     await master_refs.require_ref("chart_of_accounts", fields.get("gl_debit_id"), field="gl_debit_id", postable=True)
     await master_refs.require_ref("payment_methods", fields.get("payment_method_id"), field="payment_method_id")
-    await master_refs.require_ref("bank_accounts", fields.get("bank_account_id"), field="bank_account_id")
+    ba = await master_refs.require_ref("bank_accounts", fields.get("bank_account_id"), field="bank_account_id")
+    if ba:
+        bank_gl_account(ba)   # M-390: ditolak saat dibuat, bukan baru saat dibayar
     if (payee_type or fields.get("payee_type")) == "vendor":
         await master_refs.require_ref("vendors", fields.get("payee_id"), field="payee_id")
 
@@ -533,13 +536,7 @@ async def mark_paid(pay_id: str, payload: dict, *, user: dict) -> dict:
     ba = await db.bank_accounts.find_one({"id": bank_account_id, "deleted_at": None})
     if not ba:
         raise ValidationError("bank_account_id tidak valid")
-    cr_coa_id = ba.get("gl_account_id")
-    if not cr_coa_id:
-        # Fallback to GL mapping (bank_default)
-        try:
-            cr_coa_id = await gl_mapping.resolve("bank_default")
-        except Exception as e:  # noqa: BLE001
-            raise ValidationError(f"Bank account tidak terhubung ke COA: {e}")
+    cr_coa_id = bank_gl_account(ba)   # M-390: tanpa akun → ditolak sebelum klaim, tidak jatuh ke bank utama
 
     amount = cents_to_float(read_cents(doc, "amount"))   # rupiah persis dari sen (penyelesaian AP/GR & jurnal)
     description = doc.get("description") or f"Payment {doc['doc_no']}"
