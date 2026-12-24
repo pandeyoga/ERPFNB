@@ -13,8 +13,8 @@ pembuatnya: satu orang bisa merekayasa jurnal tanpa pemeriksa. Sekarang:
   bersamaan tetap satu jurnal; penyapu klaim menyelesaikan/melepas `posting` yang macet) — atau menolak (`rejected`,
   alasan wajib). Pembuat yang memosting pengajuannya sendiri tetap kena SoD.
 - Jalur lain yang menyusun jurnal memakai pengajuan yang sama: usulan Analisis AI rekonsiliasi di atas batas kecil
-  (SEC-2; `link` = baris mutasi yang dipasangkan begitu jurnalnya diposting, `_bank_recon/journal_link.py`) dan impor
-  saldo awal GL (SEC-3).
+  (SEC-2; `link` = baris mutasi yang dipasangkan begitu jurnalnya diposting, `_bank_recon/journal_link.py`), impor
+  saldo awal GL (SEC-3), dan jurnal perolehan aset tetap (`fixed_asset_requests.py`; `link` = asetnya).
 """
 from __future__ import annotations
 
@@ -28,6 +28,7 @@ from core.exceptions import ConflictError, ForbiddenError, ValidationError
 from core.money import dual
 from services._money.spec import mark as money_mark
 from core.clock import now_iso as _now
+from utils.rupiah import rp
 
 COLL = "manual_journal_requests"
 POST_PERM = "finance.journal_entry.post"
@@ -35,6 +36,7 @@ SUBMITTED, POSTING, POSTED, REJECTED = "submitted", "posting", "posted", "reject
 STATUSES = (SUBMITTED, POSTING, POSTED, REJECTED)
 _PAYLOAD_KEYS = ("entry_date", "description", "outlet_id", "vendor_id", "lines", "attachment_ids", "reference", "learn",
                  "auto_reverse", "allow_duplicate_evidence")
+ASSET_LINK = "fixed_asset"      # `link.type` pengajuan jurnal perolehan aset
 _BUSY = "Pengajuan jurnal sudah diposting/ditolak/sedang diproses pengguna lain — muat ulang halaman"
 
 
@@ -47,16 +49,21 @@ async def notify_posters(*, title: str, body: str, outlet_id: Optional[str], exc
     """Beri tahu pemegang izin memposting jurnal bahwa ada yang menunggu mereka (pembuatnya tidak diberi tahu)."""
     from core.security import outlet_in_scope, users_with_any_perm
     from services._approval.notifications import _push_approval_notif
-    users = await users_with_any_perm([POST_PERM], projection={"_id": 0, "id": 1, "outlet_ids": 1, "permissions": 1,
-                                                              "role_ids": 1})
+    users = await users_with_any_perm([POST_PERM], projection={"_id": 0, "id": 1, "outlet_ids": 1, "role_ids": 1})
     for u in users:
         if u["id"] not in exclude and outlet_in_scope(u, outlet_id):
             await _push_approval_notif(user_id=u["id"], type_="warn", title=title, body=body, entity_type=source_type,
                                        entity_id=source_id, link=link)
 
 
-def _rp(v) -> str:
-    return f"Rp {v or 0:,.0f}".replace(",", ".")
+def _origin(link: dict):
+    """Modul asal pengajuan bertautan: `assert_open` (dokumennya masih menunggu jurnal ini?), `match_posted`, `release`,
+    dan — bila jurnalnya bukan JE manual biasa — `post`."""
+    if link.get("type") == ASSET_LINK:
+        from services import fixed_asset_requests
+        return fixed_asset_requests
+    from services._bank_recon import journal_link
+    return journal_link
 
 
 async def submit_request(payload: dict, *, user: dict, link: Optional[dict] = None, request_id: Optional[str] = None,
@@ -81,7 +88,7 @@ async def submit_request(payload: dict, *, user: dict, link: Optional[dict] = No
                     after={"entry_date": doc["entry_date"], "total": doc["total"], "lines": len(doc["lines"])})
     if notify:
         await notify_posters(title="Jurnal menunggu posting", outlet_id=doc["outlet_id"], exclude={user["id"]},
-                             body=f"{doc['description'] or 'Jurnal manual'} · {_rp(doc['total'])} · oleh {_name(user)}",
+                             body=f"{doc['description'] or 'Jurnal manual'} · {rp(doc['total'])} · oleh {_name(user)}",
                              source_type="journal_entry", source_id=doc["id"])
     return {**serialize(doc), "submitted": True}
 
@@ -101,17 +108,28 @@ async def open_linked(link_type: str) -> set[tuple[str, str]]:
         {"_id": 0, "link": 1, "description": 1})}
 
 
-async def list_requests(*, user: dict, status: Optional[str] = SUBMITTED, limit: int = 100) -> list[dict]:
-    """Pengajuan jurnal dalam lingkup toko pengguna (pengajuan tanpa toko = tingkat Group), terbaru dulu."""
+async def list_requests(*, user: dict, status: Optional[str] = SUBMITTED, mine: bool = False,
+                        limit: int = 100) -> list[dict]:
+    """Pengajuan jurnal dalam lingkup toko pengguna (pengajuan tanpa toko = tingkat Group), terbaru dulu.
+    `mine` = hanya yang diajukan pengguna ini (pembuat melihat pengajuannya yang ditolak beserta alasannya)."""
     from core.security import scoped_query
     q: dict = {"deleted_at": None}
     if status:
         if status not in STATUSES:
             raise ValidationError(f"status: {' | '.join(STATUSES)}", field="status")
         q["status"] = status
+    if mine:
+        q["created_by"] = user["id"]
     rows = await get_db()[COLL].find(scoped_query(user, q), {"_id": 0, "payload": 0}).sort(
         "created_at", -1).to_list(limit)
+    from services._finance.journals import _enrich_dimensions
+    await _enrich_dimensions({"lines": [ln for r in rows for ln in r.get("lines") or []]})   # nama toko per baris
     return [serialize(r) for r in rows]
+
+
+async def count_waiting(period: str) -> int:
+    """Pengajuan jurnal bertanggal `period` yang belum diposting/ditolak (checklist tutup buku)."""
+    return await get_db()[COLL].count_documents({"deleted_at": None, "period": period, "status": {"$in": [SUBMITTED, POSTING]}})
 
 
 async def _load(rid: str, user: dict) -> dict:
@@ -126,16 +144,20 @@ async def post_request(rid: str, *, user: dict) -> dict:
     req = await _load(rid, user)
     sod_override = await enforce_sod("journal_entry", req, user, action="post", log=False)
     link = req.get("link")
-    if link:
-        from services._bank_recon import journal_link
-        if req.get("status") == SUBMITTED:
-            await journal_link.assert_open(link, rid)
+    origin = _origin(link) if link else None
+    if origin and req.get("status") == SUBMITTED:
+        await origin.assert_open(link, rid)
     done: dict = {}   # ditulis `claimed` bersama status akhir `posted` (satu update atomik)
     async with claimed(COLL, rid, SUBMITTED, POSTING, POSTED, message=_BUSY, done_fields=done,
                        set_fields={"posting_by": user["id"]}) as cur:
-        je = await post_manual_journal(cur["payload"], user=user, source_key=rid,
-                                       extra_fields={"created_by": cur["created_by"], "manual_request_id": rid},
-                                       sod_exempt="pengajuan jurnal: pembuat ≠ pemosting diperiksa di atas")
+        if hasattr(origin, "post"):
+            je = await origin.post(link, cur, user=user)
+            await get_db().journal_entries.update_one({"id": je["id"]}, {"$set": {"created_by": cur["created_by"],
+                                                                                  "manual_request_id": rid}})
+        else:
+            je = await post_manual_journal(cur["payload"], user=user, source_key=rid,
+                                           extra_fields={"created_by": cur["created_by"], "manual_request_id": rid},
+                                           sod_exempt="pengajuan jurnal: pembuat ≠ pemosting diperiksa di atas")
         done.update({"journal_entry_id": je["id"], "journal_doc_no": je.get("doc_no"), "posted_by": user["id"],
                      "posted_by_name": _name(user), "posted_at": _now()})
     after = await get_db()[COLL].find_one({"id": rid}, {"_id": 0, "payload": 0})
@@ -143,7 +165,7 @@ async def post_request(rid: str, *, user: dict) -> dict:
         await log_sod_override("journal_entry", req, user, action="post")
     await audit_log(user_id=user["id"], entity_type="journal_entry", entity_id=rid, action="post_request",
                     after={"je_id": je["id"], "doc_no": je.get("doc_no"), "maker": req.get("created_by")})
-    warning = await journal_link.match_posted(link, je, user=user) if link else None
+    warning = await origin.match_posted(link, je, user=user) if origin else None
     return {**serialize(after or {}), "journal": je, **({"peringatan": warning} if warning else {})}
 
 
@@ -156,7 +178,15 @@ async def reject_request(rid: str, *, user: dict, reason: Optional[str]) -> dict
     if req.get("created_by") != user["id"] and not _can(user, POST_PERM):
         raise ForbiddenError("Hanya pemosting jurnal atau pembuat pengajuan yang bisa menolak/menarik pengajuan",
                              code="INSUFFICIENT_PERMISSION")
-    return await _reject(rid, user=user, reason=reason.strip(), link=req.get("link"))
+    out = await _reject(rid, user=user, reason=reason.strip(), link=req.get("link"))
+    if req.get("created_by") != user["id"]:      # pembuat harus tahu jurnalnya TIDAK masuk buku besar, beserta sebabnya
+        from services._approval.notifications import _push_approval_notif
+        await _push_approval_notif(
+            user_id=req["created_by"], type_="warn", title="Jurnal Anda ditolak", entity_type="journal_entry",
+            entity_id=rid, link="/finance/journals",
+            body=f"{req.get('description') or 'Jurnal manual'} · {rp(req.get('total'))} · ditolak {_name(user)}: "
+                 f"{reason.strip()}"[:500])
+    return out
 
 
 async def withdraw_for_source(rid: str, *, user: dict, reason: str) -> Optional[str]:
@@ -176,8 +206,7 @@ async def _reject(rid: str, *, user: dict, reason: str, link: Optional[dict]) ->
         "rejected_by": user["id"], "rejected_by_name": _name(user), "rejected_at": _now(),
         "rejected_reason": reason[:2000]})
     if link:
-        from services._bank_recon import journal_link
-        await journal_link.release(link, rid)
+        await _origin(link).release(link, rid)
     await audit_log(user_id=user["id"], entity_type="journal_entry", entity_id=rid, action="reject_request",
                     reason=reason)
     after.pop("_id", None)

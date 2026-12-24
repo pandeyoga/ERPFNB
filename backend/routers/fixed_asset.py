@@ -99,10 +99,11 @@ async def create_asset(
     body: AssetCreateIn,
     user: dict = Depends(require_perm("finance.asset.create")),
 ):
-    """Create new fixed asset (+ JE perolehan bila `acquisition_credit_id` diisi)."""
+    """Aset baru (+ JE perolehan bila `acquisition_credit_id` diisi: langsung hanya dengan izin finance.sod.override, selain
+    itu diajukan dan diposting orang lain)."""
     if body.outlet_id:
         enforce_outlet_scope(user, body.outlet_id)
-    asset = await fixed_asset_service.create_asset(body.to_payload(), user_id=user["id"])
+    asset = await fixed_asset_service.create_asset(body.to_payload(), user_id=user["id"], user=user)
     return ok_envelope(asset)
 
 
@@ -152,7 +153,8 @@ async def record_asset_acquisition(
 ):
     """Catat jurnal perolehan aset yang tersimpan tanpa jurnal, atau tandai sudah dicatat di dokumen lain."""
     await _asset_in_scope(asset_id, user)
-    return ok_envelope(await fixed_asset_service.record_acquisition(asset_id, body.to_payload(), user_id=user["id"]))
+    return ok_envelope(await fixed_asset_service.record_acquisition(asset_id, body.to_payload(), user_id=user["id"],
+                                                                   user=user))
 
 
 @router.delete("/{asset_id}")

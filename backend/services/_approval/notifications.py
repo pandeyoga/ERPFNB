@@ -3,7 +3,7 @@ import logging
 from typing import Optional
 
 from core.db import get_db
-from core.security import users_with_any_perm
+from core.security import mark_group_scope, outlet_in_scope, users_with_any_perm
 
 from services import notification_service
 from services._approval.constants import (
@@ -69,10 +69,11 @@ async def _resolve_eligible_approvers(
         candidates = await users_with_any_perm(
             any_of_perms, projection={"_id": 0, "id": 1, "full_name": 1, "outlet_ids": 1, "role_ids": 1})
 
+    await mark_group_scope(candidates)
     # Outlet scoping
     if outlet_id:
         # penyetuju tingkat Group ("*") tetap diberi tahu — Payment kini bertoko (M-018), dulu hanya penyetuju toko itu
-        scoped = [u for u in candidates if {outlet_id, "*"} & set(u.get("outlet_ids") or [])]
+        scoped = [u for u in candidates if outlet_in_scope(u, outlet_id)]
         if scoped:
             return scoped
     return candidates

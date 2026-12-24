@@ -14,7 +14,7 @@ import LoadingState from "@/components/shared/LoadingState";
 import EmptyState from "@/components/shared/EmptyState";
 import DataTable from "@/components/shared/DataTable";
 import PageHeader from "@/components/shared/PageHeader";
-import { fmtRp, fmtDate, fmtDateTime } from "@/lib/format";
+import { fmtRp, fmtDate, fmtDateTime, todayJakartaISO } from "@/lib/format";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
@@ -28,6 +28,7 @@ export default function JournalDetail() {
   const [loading, setLoading] = useState(true);
   const [revOpen, setRevOpen] = useState(false);
   const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
   const [notFound, setNotFound] = useState(false);
 
   const load = useCallback(async () => {
@@ -45,14 +46,16 @@ export default function JournalDetail() {
 
   async function reverse() {
     if (!reason.trim()) { toast.error("Alasan wajib"); return; }
+    if (busy) return;   // klik ganda: dulu satu berhasil dan satu galat muncul bersamaan
+    setBusy(true);
     try {
       await api.post(`/finance/journals/${id}/reverse`, { reason });
-      toast.success("Journal di-reverse. Counter JE dibuat.");
+      toast.success("Jurnal dibalik. Jurnal pembaliknya sudah diposting.");
       setRevOpen(false); setReason("");
       load();
     } catch (e) {
-      toast.error(e.response?.data?.errors?.[0]?.message || "Gagal reverse");
-    }
+      toast.error(e.response?.data?.errors?.[0]?.message || "Gagal membalik jurnal");
+    } finally { setBusy(false); }
   }
 
   if (!loading && (notFound || !je)) return (
@@ -65,7 +68,8 @@ export default function JournalDetail() {
   );
   if (loading || !je) return <LoadingState rows={6} />;
 
-  const canReverse = can("finance.journal_entry.reverse") && je.status === "posted" && je.source_type !== "reversal";
+  const canReverse = can("finance.journal_entry.reverse") && je.status === "posted" && !je.reversed
+    && (je.source_type || "manual") === "manual"; // dokumen lain dibatalkan dari modulnya (server menolak)
 
   const lineColumns = [
     { key: "coa", label: "COA", primary: true,
@@ -169,7 +173,7 @@ export default function JournalDetail() {
         <DialogContent className="max-w-md" data-testid="je-reverse-dialog">
           <DialogHeader>
             <DialogTitle>Reverse Journal Entry?</DialogTitle>
-            <DialogDescription>Counter-JE akan dibuat dengan tanggal yang sama. Tindakan ini tercatat di audit trail.</DialogDescription>
+            <DialogDescription>Jurnal pembalik dibuat bertanggal hari ini ({fmtDate(todayJakartaISO())}), bukan tanggal jurnal asli ({fmtDate(je.entry_date)}). Tindakan ini tercatat di audit trail.</DialogDescription>
           </DialogHeader>
           <div className="space-y-1.5">
             <Label htmlFor="je-reverse-reason">Alasan reversal <span className="text-red-700 dark:text-red-400">*</span></Label>
@@ -177,7 +181,7 @@ export default function JournalDetail() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setRevOpen(false)} data-testid="je-reverse-cancel">Batal</Button>
-            <Button onClick={reverse} variant="destructive" disabled={!reason.trim()} data-testid="je-reverse-confirm">Reverse jurnal</Button>
+            <Button onClick={reverse} variant="destructive" disabled={!reason.trim() || busy} data-testid="je-reverse-confirm">{busy ? "Memproses…" : "Reverse jurnal"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

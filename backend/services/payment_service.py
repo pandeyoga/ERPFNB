@@ -326,7 +326,7 @@ async def _validate_gr_link(db, *, gr_id, amount_sen: int, gl_debit_id, payee_ty
                       (("grand_total", 1), ("paid_amount", -1), ("credited_amount", -1))) \
         - sum(read_cents(p, "amount") for p in open_pays)
     if amount_sen > outstanding:
-        raise ValidationError(f"Jumlah melebihi sisa hutang GR ({rp(max(cents_to_float(outstanding), 0), 2)})",
+        raise ValidationError(_over_message("tagihan GR ini", outstanding, open_pays),
                               field="amount")
     from services import gl_mapping as _glm
     ap_id = await _glm.resolve("accounts_payable")
@@ -376,8 +376,31 @@ async def open_payments_for(*, gr_id: Optional[str] = None, ap_ledger_id: Option
         return []
     if exclude_pay_id:
         q["id"] = {"$ne": exclude_pay_id}
-    return await get_db().payment_requests.find(q, {"_id": 0, "id": 1, "amount": 1, "amount_sen": 1,
+    return await get_db().payment_requests.find(q, {"_id": 0, "id": 1, "amount": 1, "amount_sen": 1, "doc_no": 1,
                                                     "status": 1}).to_list(None)
+
+
+async def open_payments_by_debt(*, gr_ids: list[str], ap_ids: list[str]) -> dict[str, dict]:
+    """{gr_id atau ap_ledger_id: {"sen", "docs"}} Payment terbuka (belum diposting/ditolak) untuk banyak hutang sekaligus."""
+    out: dict[str, dict] = {}
+    async for p in get_db().payment_requests.find(
+            {"deleted_at": None, "status": {"$in": list(PayStatus.OPEN)},
+             "$or": [{"gr_id": {"$in": gr_ids}}, {"ap_ledger_id": {"$in": ap_ids}}]},
+            {"_id": 0, "amount": 1, "amount_sen": 1, "doc_no": 1, "gr_id": 1, "ap_ledger_id": 1}):
+        row = out.setdefault(p.get("gr_id") or p.get("ap_ledger_id"), {"sen": 0, "docs": []})
+        row["sen"] += read_cents(p, "amount")
+        row["docs"].append(p.get("doc_no") or "")
+    return out
+
+
+def _over_message(what: str, outstanding: int, open_pays: list[dict]) -> str:
+    """Dulu "melebihi sisa hutang GR (Rp 0,00)" untuk tagihan yang sedang dibayar — tidak menyebut sebabnya."""
+    docs = ", ".join(p["doc_no"] for p in open_pays if p.get("doc_no"))
+    waiting = f" {docs} untuk tagihan yang sama belum selesai diproses." if docs else ""
+    left = max(outstanding, 0)
+    if not left:
+        return f"Tidak ada sisa yang bisa dibayar untuk {what}.{waiting}"
+    return f"Nominal melebihi sisa {what} yang belum dibayar ({rp(cents_to_float(left), 2 if left % 100 else 0)}).{waiting}"
 
 
 async def _validate_ap_link(db, *, ap_ledger_id, gr_id, amount_sen: int, gl_debit_id, payee_type, payee_id,
@@ -402,7 +425,7 @@ async def _validate_ap_link(db, *, ap_ledger_id, gr_id, amount_sen: int, gl_debi
     open_pays = await open_payments_for(ap_ledger_id=ap_ledger_id, exclude_pay_id=exclude_pay_id)
     outstanding = read_cents(ap, "balance") - sum(read_cents(p, "amount") for p in open_pays)   # R6-06: sen, tanpa toleransi
     if amount_sen > outstanding:
-        raise ValidationError(f"Jumlah melebihi sisa hutang ({rp(max(cents_to_float(outstanding), 0), 2)})",
+        raise ValidationError(_over_message("hutang ini", outstanding, open_pays),
                               field="amount")
     from services import gl_mapping as _glm
     if gl_debit_id != await _glm.resolve("accounts_payable"):

@@ -249,9 +249,16 @@ export default function JournalList() {
 function JournalRequestsCard({ onPosted }) {
   const { user, can } = useAuth();
   const [rows, setRows] = useState([]);
+  const [rejected, setRejected] = useState([]);
   const canPost = can("finance.journal_entry.post");
-  const load = () => api.get("/finance/journals/requests", { scope: false })
-    .then(r => setRows(unwrap(r) || [])).catch(() => setRows([]));
+  const load = () => {
+    api.get("/finance/journals/requests", { scope: false })
+      .then(r => setRows(unwrap(r) || [])).catch(() => setRows([]));
+    // pembuat melihat pengajuannya yang ditolak orang lain beserta alasannya — dulu hilang begitu saja dari layarnya
+    api.get("/finance/journals/requests", { scope: false, params: { status: "rejected", mine: true } })
+      .then(r => setRejected((unwrap(r) || []).filter(x => x.rejected_by !== x.created_by && isRecent(x.rejected_at))))
+      .catch(() => setRejected([]));
+  };
   useEffect(() => { load(); }, []);
 
   const errText = (e) => e?.response?.data?.errors?.[0]?.message || "Gagal memproses pengajuan";
@@ -286,8 +293,10 @@ function JournalRequestsCard({ onPosted }) {
     } catch (e) { toast.error(errText(e)); }
   };
 
-  if (!rows.length) return null;
+  if (!rows.length) return <RejectedRequests rows={rejected} />;
   return (
+    <>
+    <RejectedRequests rows={rejected} />
     <div className="glass-card p-4 space-y-3" data-testid="je-requests-card">
       <div className="space-y-1">
         <CardTitle className="text-base">Pengajuan jurnal menunggu posting</CardTitle>
@@ -317,6 +326,36 @@ function JournalRequestsCard({ onPosted }) {
             promote={false}
           />
         )}
+      />
+    </div>
+    </>
+  );
+}
+
+const REJECTED_DAYS = 14;
+const isRecent = (at) => !!at && Date.now() - new Date(at).getTime() < REJECTED_DAYS * 86400000;
+
+/** Pengajuan jurnal milik pengguna ini yang ditolak dalam 14 hari terakhir. */
+function RejectedRequests({ rows }) {
+  if (!rows.length) return null;
+  return (
+    <div className="glass-card p-4 space-y-3" data-testid="je-rejected-card">
+      <div className="space-y-1">
+        <CardTitle className="text-base">Pengajuan jurnal Anda yang ditolak</CardTitle>
+        <p className="text-sm text-muted-foreground">Belum masuk buku besar. Perbaiki sesuai alasannya, lalu ajukan jurnal baru.</p>
+      </div>
+      <DataTable
+        columns={[
+          { key: "entry_date", label: "Tanggal", render: r => fmtDate(r.entry_date) },
+          { key: "description", label: "Deskripsi", primary: true,
+            render: r => <span className="line-clamp-2 max-w-[280px] block">{r.description || "—"}</span> },
+          { key: "total", label: "Nominal", numeric: true, render: r => fmtRp(r.total || 0) },
+          { key: "rejected_by_name", label: "Ditolak oleh", render: r => r.rejected_by_name || "—" },
+          { key: "rejected_reason", label: "Alasan", render: r => <span className="block max-w-[360px]">{r.rejected_reason || "—"}</span> },
+        ]}
+        rows={rows}
+        rowTestIdPrefix="je-rejected"
+        renderExpanded={(r) => <JournalLines lines={r.lines} testId={`je-rejected-lines-${r.id}`} />}
       />
     </div>
   );

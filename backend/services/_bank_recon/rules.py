@@ -181,9 +181,11 @@ async def apply_rules(session_id: str, *, user: dict, dry_run: bool = False) -> 
     from services._bank_recon.row_keys import claims_elsewhere
     pairs = [(row, rule) for row, rule in _row_match(session, rules, frozenset(await claims_elsewhere(session)))
              if row["id"] not in waiting]
-    from services._approval.permissions import has_sod_override, log_sod_override
-    over = {row["id"] for row, _ in pairs if abs(read_cents(row, "amount")) > journal_link.SMALL_POST_LIMIT_SEN}
-    large = set() if over and await has_sod_override(user) else over
+    from services._approval.permissions import log_sod_override
+    allowance = await journal_link.small_allowance(user)
+    verdict = {row["id"]: allowance.take(abs(read_cents(row, "amount"))) for row, _ in pairs}
+    over = {rid for rid, v in verdict.items() if v == "override"}
+    large = {rid for rid, v in verdict.items() if v == "second"}
     preview = [{"row_id": row["id"], "date": row.get("date"), "description": row.get("description"),
                 "amount": row.get("amount"), "rule_id": rule["id"], "rule_name": rule["name"],
                 "coa_code": rule.get("coa_code"), "needs_second_person": row["id"] in large} for row, rule in pairs]

@@ -25,9 +25,10 @@ async def _page(cur, sort: Optional[list], limit: int) -> list[dict]:
 # ───────────────────────────── jurnal ─────────────────────────────
 
 def _je_q(*, status: Any = None, period: Any = None, source_type: Any = None, ref_source: Optional[str] = None,
-          on=None, date_from=None, date_to=None, date_before=None) -> dict:
-    """Filter jurnal non-hapus. Tanggal = `entry_date`; `ref_source` = `reference.source` (mis. accrual)."""
-    q: dict = {"deleted_at": None}
+          on=None, date_from=None, date_to=None, date_before=None, extra: Optional[dict] = None) -> dict:
+    """Filter jurnal non-hapus. Tanggal = `entry_date`; `ref_source` = `reference.source` (mis. accrual).
+    `extra` = kriteria tambahan dari fungsi lain di berkas ini."""
+    q: dict = {"deleted_at": None, **(extra or {})}
     put(q, "status", status)
     put(q, "period", period)
     put(q, "source_type", source_type)
@@ -43,6 +44,16 @@ async def find_journals(*, projection: Optional[dict] = None, sort: Optional[lis
 async def find_posted_journals(**kw) -> list[dict]:
     """Jurnal berstatus posted (lihat `find_journals`)."""
     return await find_journals(status=JournalStatus.POSTED, **kw)
+
+
+async def direct_recon_total_sen(user_id: str, *, since: str) -> int:
+    """Σ jurnal rekonsiliasi bank (aturan & Analisis AI) yang dibukukan LANGSUNG oleh satu orang sejak `since` (ISO UTC) —
+    tanpa jurnal yang sudah diperiksa orang kedua (`manual_request_id`) dan yang sudah dibalik."""
+    from core.money import read_cents
+    rows = await find_posted_journals(projection={"_id": 0, "total_dr": 1, "total_dr_sen": 1}, extra={
+        "posted_by": user_id, "posted_at": {"$gte": since}, "manual_request_id": None, "reversed": {"$ne": True},
+        "$or": [{"source_type": "bank_rule"}, {"source_type": "manual", "reference.source": "bank_recon"}]})
+    return sum(read_cents(r, "total_dr") for r in rows)
 
 
 async def count_journals(**crit) -> int:

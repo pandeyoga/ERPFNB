@@ -14,7 +14,9 @@ import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
 import { confirmApprove, viewerDecision } from "@/components/shared/approvalDecision";
 import PageHeader from "@/components/shared/PageHeader";
 
-const totalBudgeted = (b) => (b.lines || []).reduce((s, l) => s + parseFloat(l.amount || 0), 0);
+/** Beban saja: target pendapatan bukan uang yang diminta. Dulu keduanya dijumlahkan (200 jt + 15 jt = "215 jt"). */
+const sumLines = (b, revenue) => (b.lines || []).reduce((s, l) => ((l.category === "REV") === revenue ? s + parseFloat(l.amount || 0) : s), 0);
+const totalBudgeted = (b) => sumLines(b, false);
 
 /** Drill-down: budget line items (COA + category + amount). */
 function BudgetLines({ b }) {
@@ -41,8 +43,14 @@ function BudgetLines({ b }) {
           <span className="tabular-nums font-medium shrink-0">{formatCurrency(l.amount)}</span>
         </div>
       ))}
+      {sumLines(b, true) > 0 && (
+        <div className="flex items-center justify-between gap-3 text-sm pt-1">
+          <span>Target pendapatan</span>
+          <span className="tabular-nums" data-testid={`budget-revenue-${b.id}`}>{formatCurrency(sumLines(b, true))}</span>
+        </div>
+      )}
       <div className="flex items-center justify-between gap-3 text-sm pt-1 font-semibold">
-        <span>Total</span>
+        <span>Total beban</span>
         <span className="tabular-nums">{formatCurrency(totalBudgeted(b))}</span>
       </div>
     </div>
@@ -71,7 +79,7 @@ export default function BudgetApprovals() {
     const d = viewerDecision(b.viewer);
     if (!(await confirmApprove({
       label: "Budget", title: `${b.name} · ${b.period}`, outlet: b.outlet_name || b.brand_name, amount: totalBudgeted(b),
-      step: d.stepLabel, nextStep: d.nextStepLabel, warning: d.warning,
+      amountLabel: "Total beban", step: d.stepLabel, nextStep: d.nextStepLabel, warning: d.warning,
     }))) return;
     try {
       await api.post(`/budget/budgets/${b.id}/approve`);
@@ -142,8 +150,8 @@ export default function BudgetApprovals() {
               ) },
               { key: "period", label: "Periode", sortable: true, render: (b) => <Badge variant="outline">{b.period}</Badge> },
               { key: "scope", label: "Scope", sortable: true, render: (b) => <Badge variant="secondary">{b.scope}</Badge> },
-              { key: "total", label: "Total", numeric: true, sortable: true, sortAccessor: (b) => totalBudgeted(b), render: (b) => formatCurrency(totalBudgeted(b)) },
-              { key: "submitted_by", label: "Diajukan oleh", sortable: true, hideOnMobile: true, render: (b) => <span className="text-sm text-muted-foreground">{b.submitted_by || "-"}</span> },
+              { key: "total", label: "Total beban", numeric: true, sortable: true, sortAccessor: (b) => totalBudgeted(b), render: (b) => formatCurrency(totalBudgeted(b)) },
+              { key: "submitted_by", label: "Diajukan oleh", sortable: true, hideOnMobile: true, render: (b) => <span className="text-sm text-muted-foreground">{b.submitted_by_name || "-"}</span> },
               { key: "submitted_at", label: "Tgl diajukan", sortable: true, hideOnMobile: true, render: (b) => <span className="text-sm text-muted-foreground">{b.submitted_at ? new Date(b.submitted_at).toLocaleDateString("id-ID") : "-"}</span> },
             ]}
             rows={budgets}
@@ -224,7 +232,7 @@ function ApprovedBudgetsCard({ onLock }) {
             ) },
             { key: "period", label: "Periode", sortable: true, render: (b) => <Badge variant="outline">{b.period}</Badge> },
             { key: "scope", label: "Scope", sortable: true, render: (b) => <Badge variant="secondary">{b.scope}</Badge> },
-            { key: "total", label: "Total", numeric: true, sortable: true, sortAccessor: (b) => totalBudgeted(b), render: (b) => formatCurrency(totalBudgeted(b)) },
+            { key: "total", label: "Total beban", numeric: true, sortable: true, sortAccessor: (b) => totalBudgeted(b), render: (b) => formatCurrency(totalBudgeted(b)) },
             { key: "approved_at", label: "Tgl disetujui", sortable: true, hideOnMobile: true, render: (b) => <span className="text-sm text-muted-foreground">{b.approved_at ? new Date(b.approved_at).toLocaleDateString("id-ID") : "-"}</span> },
           ]}
           rows={budgets}

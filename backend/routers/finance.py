@@ -64,9 +64,10 @@ async def list_je(
 @router.get("/journals/requests")
 async def list_journal_requests(
     status: Optional[str] = Query("submitted", pattern="^(submitted|posting|posted|rejected)$"),
+    mine: bool = Query(False, description="hanya pengajuan yang saya buat"),
     user: dict = Depends(require_perm("finance.journal_entry.read")),
 ):
-    return ok_envelope(await journal_requests.list_requests(user=user, status=status))
+    return ok_envelope(await journal_requests.list_requests(user=user, status=status, mine=mine))
 
 
 @router.post("/journals/requests/{rid}/post")

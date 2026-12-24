@@ -263,7 +263,7 @@ function BankReconDetail({ sessionId, onBack }) {
       const wait = props.filter((p) => p.needs_second_person).length;
       const ok = await confirmDialog({ title: `Buat ${props.length} jurnal dari aturan?`,
         description: `${sample}${props.length > 4 ? "; …" : ""}. Baris akan ditandai cocok dengan jurnal tersebut.${wait
-          ? ` ${wait} jurnal di atas Rp 100.000 diajukan dulu dan baru dibukukan setelah diposting orang lain.` : ""}`,
+          ? ` ${wait} jurnal diajukan dulu dan baru dibukukan setelah diposting orang lain (di atas Rp 100.000, atau jatah langsung Anda Rp 500.000 per hari sudah habis).` : ""}`,
         confirmText: "Buat jurnal" });
       if (!ok) return;
       const res = unwrap(await api.post(`/finance/bank-recon/sessions/${sessionId}/apply-rules`, {}));
@@ -404,7 +404,9 @@ function BankReconDetail({ sessionId, onBack }) {
         ? <span className="inline-flex items-center gap-1 text-xs text-red-700 dark:text-red-400"><AlertCircle className="h-3.5 w-3.5" />Exception{r.exception_note ? `: ${r.exception_note}` : ""}</span>
         : r.matched
           ? <span className="inline-flex items-center gap-1 text-xs text-emerald-700 dark:text-emerald-400"><CheckCircle2 className="h-3.5 w-3.5" />{r.match_target_doc_no || r.match_target_id?.slice(0, 8)} {r.match_type === "manual" ? "(manual)" : r.match_type === "rule" ? "(aturan)" : r.match_confidence ? `(${Math.round(r.match_confidence * 100)}%)` : ""}</span>
-          : <span className="text-xs text-amber-700 dark:text-amber-400">Belum match</span>
+          : r.journal_request_id
+            ? <span className="text-xs text-muted-foreground" data-testid={`br-waiting-${r.id}`}>Jurnal menunggu diposting orang lain</span>
+            : <span className="text-xs text-amber-800 dark:text-amber-400">Belum match</span>
     ) },
   ];
   const reconRowAction = (r) => (

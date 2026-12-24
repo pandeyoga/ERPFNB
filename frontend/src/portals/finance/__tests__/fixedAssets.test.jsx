@@ -59,6 +59,28 @@ beforeEach(() => {
 const type = (id, value) => fireEvent.change(screen.getByTestId(id), { target: { value } });
 const click = (id) => fireEvent.click(screen.getByTestId(id));
 
+describe("Penyusutan sekaligus", () => {
+  test("satu tombol menjalankan penyusutan semua aset untuk satu periode", async () => {
+    mockPost.mockImplementation(() => ok({ period: "2026-12", posted: 39, skipped: 2 }));
+    render(<FixedAssetList />);
+    await screen.findAllByTestId("asset-store-MACH-0001");
+    click("depreciate-all-btn");
+    type("depreciate-all-period", "2026-12");
+    click("depreciate-all-confirm");
+    await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/assets/depreciation/post", { period: "2026-12" }));
+    await waitFor(() => expect(mockSuccess).toHaveBeenCalledWith("Penyusutan 2026-12: 39 aset diposting, 2 dilewati (tidak perlu disusutkan)"));
+    expect(screen.queryByTestId("depreciate-all-dialog")).toBeNull();
+  });
+
+  test("tanpa izin: tombolnya tidak ada", async () => {
+    mockUser = { permissions: ["finance.asset.read"] };
+    render(<FixedAssetList />);
+    await screen.findAllByTestId("asset-store-MACH-0001");
+    expect(screen.queryByTestId("depreciate-all-btn")).toBeNull();
+    expect(screen.queryByTestId("add-asset-btn")).toBeNull();
+  });
+});
+
 describe("Tambah Aset", () => {
   async function openForm() {
     render(<FixedAssetList />);
@@ -157,5 +179,19 @@ describe("Detail aset", () => {
     await screen.findByTestId("asset-no-journal");
     expect(screen.queryByTestId("asset-edit-btn")).toBeNull();
     expect(screen.queryByTestId("asset-record-acquisition-btn")).toBeNull();
+  });
+
+  test("jurnal yang menunggu orang lain: tidak ditawari mencatat perolehan lagi", async () => {
+    asset = { ...ASSET, acquisition_method: "paid", acquisition_request_id: "req-1" };
+    render(<FixedAssetDetail />);
+    expect(await screen.findByTestId("asset-info-acquisition")).toHaveTextContent("Menunggu diposting orang lain");
+    expect(screen.getByTestId("asset-waiting-post")).toHaveTextContent("belum masuk buku besar");
+    expect(screen.queryByTestId("asset-no-journal")).toBeNull();
+  });
+
+  test("aset yang sudah direvaluasi tetap bisa disusutkan", async () => {
+    asset = { ...ASSET, status: "revalued" };
+    render(<FixedAssetDetail />);
+    expect(await screen.findByTestId("post-dep-btn")).toBeInTheDocument();
   });
 });

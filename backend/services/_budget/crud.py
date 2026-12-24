@@ -114,11 +114,14 @@ async def list_budgets(
     ) if (out_ids or brd_ids) else ([], [])
     outlet_map = {o["id"]: o["name"] for o in outlets_list}
     brand_map = {b["id"]: b["name"] for b in brands_list}
+    makers = {u["id"]: u.get("full_name") async for u in db.users.find(
+        {"id": {"$in": list({i["submitted_by"] for i in items if i.get("submitted_by")})}}, {"_id": 0, "id": 1, "full_name": 1})}
     result = []
     for item in items:
         s = serialize(item)
         s["outlet_name"] = outlet_map.get(item.get("outlet_id"))
         s["brand_name"] = brand_map.get(item.get("brand_id"))
+        s["submitted_by_name"] = makers.get(item.get("submitted_by"))
         result.append(s)
     return result
 

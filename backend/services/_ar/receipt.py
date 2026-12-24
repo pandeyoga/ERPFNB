@@ -27,6 +27,7 @@ from datetime import datetime, timezone
 from core.db import get_db, serialize
 from core.money import MoneyError, cents_to_float, inc_pipeline, read_cents, sen_ready, to_cents
 from core.tx import run_in_transaction, tx_active
+from utils.rupiah import rp
 from models.ar import make_ar_receipt
 
 logger = logging.getLogger("aurora.ar")
@@ -139,7 +140,8 @@ async def _record_receipt(
 
     out_sen = read_cents(invoice, "outstanding")
     if amount_sen > out_sen:   # R6-06: tanpa toleransi 0,01
-        raise ValidationError(f"Nominal ({amount:,.2f}) melebihi sisa tagihan ({cents_to_float(out_sen):,.2f})",
+        dec = 2 if amount_sen % 100 or out_sen % 100 else 0
+        raise ValidationError(f"Nominal ({rp(amount, dec)}) melebihi sisa tagihan ({rp(cents_to_float(out_sen), dec)})",
                               field="amount")
 
     receipt_date = receipt_date or _biz_today()

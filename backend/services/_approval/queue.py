@@ -10,11 +10,13 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Optional
 
+from core.clock import date_label
 from core.db import get_db, serialize
 from core.exceptions import NotFoundError
 from core.money import cents_to_float, read_cents, sum_cents
 from core.security import SCOPE_ALL_KEY, attach_outlet_scope, doc_in_scope, load_scoped
 
+from models.leave_request import LEAVE_TYPES
 from services._approval.authority import decide, viewer_context
 from services._approval.constants import ENTITY_FILTERS
 from services._approval.evaluator import compute_amount, evaluate
@@ -42,6 +44,10 @@ SELF_SERVICE_TYPES = ("reimbursement", "overtime")
 def scope_fields(entity_type: str) -> tuple[str, ...]:
     """Field toko dokumen persetujuan untuk cek lingkup (S-09): transfer punya dua toko, sisanya `outlet_id`."""
     return ("from_outlet_id", "to_outlet_id") if entity_type == "stock_transfer" else ("outlet_id",)
+
+
+def _leave_name(d: dict) -> str:
+    return {t["code"]: t["name"] for t in LEAVE_TYPES}.get(d.get("leave_type"), "Cuti")
 
 
 def _adjustment_summary(d: dict) -> str:
@@ -121,7 +127,7 @@ ENTITY_QUERY_PROFILES = {
         "collection": "budgets",
         "statuses": ["submitted", "awaiting_approval"],
         "status_field": "approval_status",
-        "amount_label": "Total Anggaran",
+        "amount_label": "Total Beban",
         "describe": lambda d: d.get("name") or (d.get("id", "")[:8]),
         "link": lambda _d: "/finance/budget-hub?tab=manage",
         "secondary": "outlet_id",
@@ -204,7 +210,8 @@ ENTITY_QUERY_PROFILES = {
         "statuses": ["submitted", "awaiting_approval"],
         "status_field": "status",
         "amount_label": "Hari",
-        "describe": lambda d: d.get("doc_no") or f"Cuti {d.get('employee_name', d.get('employee_id','?'))[:16]} ({d.get('leave_type','')})",
+        "describe": lambda d: d.get("doc_no") or f"{_leave_name(d)} {(d.get('employee_name') or '')[:24]}".strip(),
+        "summary": lambda d: f"{_leave_name(d)}, {date_label(d.get('start_date'))} sampai {date_label(d.get('end_date'))}",
         "link": lambda d: "/hr/leaves",
         "secondary": "employee_id",
     },
@@ -338,8 +345,9 @@ def _total(entity_type: str, entity: dict, state: dict) -> float:
     """Nominal baris antrean (rupiah tepat, cermin sen); lembur = jam."""
     if amount := state.get("amount") or legacy_amount(entity_type, entity):
         return amount
-    if entity_type == "budget":          # budget tidak punya field total: Σ baris
-        return cents_to_float(sum_cents(read_cents(ln, "amount") for ln in entity.get("lines") or []))
+    if entity_type == "budget":          # budget tidak punya field total: Σ baris beban (target pendapatan bukan belanja)
+        return cents_to_float(sum_cents(read_cents(ln, "amount") for ln in entity.get("lines") or []
+                                        if ln.get("category") != "REV"))
     return 0
 
 

@@ -38,6 +38,17 @@ async def _get_actuals_by_coa(
     return actual_by_coa
 
 
+async def _latest_store_budgets(period: str, outlet_ids: Optional[list[str]]) -> list[dict]:
+    """Budget disetujui terbaru tiap toko (CTL-07: satu per toko+periode)."""
+    q: dict = {"period": period, "deleted_at": None, "status": "active", "scope": "outlet",
+               "approval_status": {"$in": ["approved", "locked"]}}
+    q["outlet_id"] = {"$in": outlet_ids} if outlet_ids is not None else {"$ne": None}
+    latest: dict[str, dict] = {}
+    async for b in get_db().budgets.find(q).sort("updated_at", -1):
+        latest.setdefault(b["outlet_id"], b)
+    return list(latest.values())
+
+
 def _rp_rows(rows: list[dict]) -> list[dict]:
     """Baris budget/actual/variance (integer sen) → rupiah untuk keluaran API; bentuk baris tetap."""
     return [{**r, "budget": rp(r["budget"]), "actual": rp(r["actual"]), "variance": rp(r["variance"])} for r in rows]
@@ -80,6 +91,10 @@ async def vs_actual(
     budget_docs = await db.budgets.find(q_bud).sort("updated_at", -1).to_list(20)
     # CTL-07: one budget per scope+period — use the latest approved/locked doc only (no draft fallback)
     budget_docs = budget_docs[:1]
+    budget_from = scope
+    if not budget_docs and scope in ("brand", "group"):
+        # Budget biasanya dibuat per toko: tanpa budget tingkat atas, "Semua toko" dulu menulis Budget Rp 0
+        budget_docs, budget_from = await _latest_store_budgets(period, outlet_ids), "outlets"
 
     # Extract budget amounts (integer sen; dokumen anggaran tersimpan rupiah)
     budget_by_coa: dict[str, int] = {}
@@ -220,6 +235,8 @@ async def vs_actual(
         "total_actual": summary["net"]["actual"],
         "total_variance": summary["net"]["variance"],
         "has_budget": bool(budget_docs),
+        "budget_from": budget_from if budget_docs else None,      # "outlets" = dijumlahkan dari budget toko
+        "budget_count": len(budget_docs),
     }
 
 

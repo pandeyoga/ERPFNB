@@ -104,6 +104,13 @@ async def closing_checks(period: str) -> dict:
                          detail=f"{manual} jurnal manual — tinjau sebelum menutup" if manual else "Tidak ada jurnal manual",
                          fix_link=f"/finance/journals?period={period}&source_type=manual"))
 
+    from services._finance.journal_requests import count_waiting
+    waiting = await count_waiting(period)
+    checks.append(_check("journal_requests", "Pengajuan jurnal sudah diposting", "warn" if waiting else "ok", count=waiting,
+                         detail=f"{waiting} jurnal bertanggal bulan ini masih menunggu diposting — sesudah periode ditutup "
+                                "tidak bisa diposting lagi" if waiting else "Tidak ada yang menunggu",
+                         fix_link="/finance/journals"))
+
     # P1-9 / L-25: hasil terakhir job harian data_invariants (subledger AR/AP/persediaan/penyusutan = GL, jurnal seimbang)
     from services.data_invariants import latest_summary
     inv = await latest_summary()

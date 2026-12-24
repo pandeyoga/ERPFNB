@@ -307,7 +307,11 @@ async def analyze(session_id: str, user: dict, *, use_ai: bool = True) -> dict:
                "diajukan": sum(1 for r in out if r["status"] == "diajukan")}
     summary["persen_tertangani"] = round((summary["sudah_cocok"] + summary["usulan"] + summary["diajukan"])
                                          / total * 100, 1) if total else 0
-    return {"analysis_id": analysis["id"], "session_id": session_id, "ringkasan": summary, "rows": out}
+    from services._bank_recon.journal_link import SMALL_DAY_LIMIT_SEN, SMALL_POST_LIMIT_SEN, small_allowance
+    room = (await small_allowance(user)).room
+    return {"analysis_id": analysis["id"], "session_id": session_id, "ringkasan": summary, "rows": out,
+            "batas_langsung": {"per_jurnal": cents_to_float(SMALL_POST_LIMIT_SEN), "per_hari": cents_to_float(SMALL_DAY_LIMIT_SEN),
+                               "sisa_hari_ini": cents_to_float(room)}}
 
 
 async def _session_with_requests(s: dict, user: dict) -> tuple[dict, dict[str, str]]:
@@ -335,7 +339,7 @@ async def apply(session_id: str, user: dict, *, row_ids: list[str], analysis_id:
     `bank_recon_row_claims`) sebelum jurnal diposting; kalah klaim = gagal per baris (`RECON_ROW_USED`), tanpa jurnal.
 
     SEC-2: menekan "Bukukan" = menyusun SEKALIGUS memposting. Usulan di atas `journal_link.SMALL_POST_LIMIT_SEN`
-    (Rp 100.000, total debit per usulan) karena itu DIAJUKAN dan diposting orang lain → `submitted`; barisnya dipasangkan
+    (Rp 100.000, total debit per usulan), atau yang melewati jatah harian orang itu (Rp 500.000), karena itu DIAJUKAN dan diposting orang lain → `submitted`; barisnya dipasangkan
     saat jurnalnya diposting. Di bawah batas (biaya admin, materai) tetap langsung → `posted`. Pemegang izin eksplisit
     `finance.sod.override` tetap langsung (tercatat)."""
     from services import finance_service
@@ -355,6 +359,7 @@ async def apply(session_id: str, user: dict, *, row_ids: list[str], analysis_id:
         sess, waiting = await _session_with_requests(sess, user)
     srows = {sr["id"]: sr for sr in sess.get("rows") or []}
     done, failed, submitted = [], [], []
+    allowance = await journal_link.small_allowance(user)
     for rid in row_ids:
         r = rows.get(rid)
         if not r or r.get("status") != "usulan" or not r.get("lines"):
@@ -385,16 +390,16 @@ async def apply(session_id: str, user: dict, *, row_ids: list[str], analysis_id:
                 "lines": r["lines"], "outlet_id": r.get("outlet_id"),
                 "reference": {"source": "bank_recon", "receipt_no": rid,
                               "total": abs(cents_to_float(to_cents(r["amount"], rounding=HALF_UP))), "date": r["date"]}}
-            total = journal_link.total_sen(r["lines"])
-            if await journal_link.needs_second_person(total, user=user):
+            verdict = allowance.take(journal_link.total_sen(r["lines"]))
+            if verdict == "second":
                 if rid not in srows:
                     raise NotFoundError("Baris mutasi tidak ditemukan di sesi ini")
                 req = await journal_link.submit_row(sess, srows[rid], payload, user=user)
             else:
-                small = total <= journal_link.SMALL_POST_LIMIT_SEN
                 je = await finance_service.post_manual_journal(
                     payload, user=user,
-                    sod_exempt="usulan rekonsiliasi bank ≤ batas kecil (journal_link.SMALL_POST_LIMIT_SEN)" if small else None)
+                    sod_exempt="usulan rekonsiliasi bank dalam jatah kecil (journal_link.small_allowance)"
+                    if verdict == "small" else None)
                 await set_manual_match(session_id, rid, "journal_entry", je["id"], user=user)
         except Exception as e:
             # G2 (P3): galat posting/pencocokan TIDAK ditelan. Galat domain (validasi, 409, periode tertutup) = gagal per

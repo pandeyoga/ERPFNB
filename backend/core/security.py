@@ -272,9 +272,25 @@ async def users_with_any_perm(perms: list[str] | tuple[str, ...], *,
         {"deleted_at": None, "permissions": {"$in": wanted}}, {"_id": 0, "id": 1})]
     if not role_ids:
         return []
-    return [u async for u in db.users.find(
+    users = [u async for u in db.users.find(
         {"deleted_at": None, "status": "active", "role_ids": {"$in": role_ids}},
         projection or {"_id": 0, "password_hash": 0})]
+    return await mark_group_scope(users) if projection is None or projection.get("outlet_ids") else users
+
+
+async def mark_group_scope(users: list[dict]) -> list[dict]:
+    """Beri penanda tingkat Group (`attach_outlet_scope`) ke banyak pengguna hasil query, supaya `outlet_in_scope`/
+    `scoped_outlet_ids` menilai mereka sama seperti saat mereka login. Tanpa ini, orang keuangan yang daftar tokonya
+    berisi SEMUA toko dianggap terbatas dan tidak pernah menerima pemberitahuan dokumen tingkat Group."""
+    if not users:
+        return users
+    db = get_db()
+    active = {o["id"] async for o in db.outlets.find({"deleted_at": None}, {"_id": 0, "id": 1})}
+    super_roles = {r["id"] async for r in db.roles.find({"deleted_at": None, "permissions": "*"}, {"_id": 0, "id": 1})}
+    for u in users:
+        ids = {o for o in (u.get("outlet_ids") or []) if o}
+        u[SCOPE_ALL_KEY] = "*" in ids or bool(super_roles & set(u.get("role_ids") or [])) or (bool(active) and active <= ids)
+    return users
 
 
 def require_perm(*perms: str):
