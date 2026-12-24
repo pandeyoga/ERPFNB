@@ -20,6 +20,15 @@ async def active_counts_on(day: str, outlet_ids: list[str]) -> dict[str, tuple[i
     return {k: (v[0], v[1]) for k, v in out.items()}
 
 
+async def pending_count(outlet_ids: Optional[list[str]]) -> int:
+    """Fungsi baca resmi: reservasi yang masih menunggu konfirmasi, hari ini dan seterusnya (jadwal yang sudah lewat tidak
+    bisa ditindaklanjuti lagi). `outlet_ids` None = semua toko, [] = tidak ada."""
+    q: dict = {"status": "pending", "deleted_at": None, "reservation_date": {"$gte": today_local().isoformat()}}
+    if outlet_ids is not None:
+        q["outlet_id"] = {"$in": list(outlet_ids)}
+    return await get_db().reservations.count_documents(q)
+
+
 async def executive_summary(
     *,
     date_from: Optional[str] = None,

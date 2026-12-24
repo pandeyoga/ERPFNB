@@ -108,6 +108,20 @@ async def lifespan(_: FastAPI):
     except Exception:  # noqa: BLE001
         logger.exception("employee_identity_migration_failed")
 
+    try:  # M-257: toko situs → toko ERP, hanya bila kode/nama persis sama dan tunggal; sisanya ditautkan admin di CMS
+        from services.cms.outlet_link import auto_link_outlets
+        await run_migration("public_outlet_auto_link", auto_link_outlets,
+                            title="M-257: tautan toko situs → toko ERP berkode/bernama persis sama")
+    except Exception:  # noqa: BLE001
+        logger.exception("public_outlet_auto_link_failed")
+
+    try:  # M-285: penukaran lama hadiah barang tanpa kode → diberi kode supaya bisa diserahkan kasir (sekali)
+        from services.reward_service import assign_missing_redemption_codes
+        await run_migration("redemption_missing_codes", assign_missing_redemption_codes, mode=ONCE,
+                            title="M-285: kode untuk penukaran hadiah barang lama yang belum diambil")
+    except Exception:  # noqa: BLE001
+        logger.exception("redemption_missing_codes_failed")
+
     try:  # P0-2 (S-02): hash/rahasia di entri audit lama → $unset (idempoten)
         from services.data_migrations import redact_audit_log_secrets
         await run_migration("redact_audit_log_secrets", redact_audit_log_secrets, title="P0-2 (S-02): rahasia di audit_log lama")

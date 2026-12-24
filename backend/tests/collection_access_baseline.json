@@ -89,9 +89,6 @@
   "services/ai_finance/receipts.py",
   "services/ai_finance/reconcile.py"
  ],
- "public_outlets": [
-  "services/_reservation/outlet_config.py"
- ],
  "purchase_orders": [
   "services/ai_audit/auditor.py",
   "services/ai_finance/reconcile.py",
@@ -114,8 +111,7 @@
   "services/admin_loyalty_service.py"
  ],
  "rewards": [
-  "services/admin_loyalty_service.py",
-  "services/voucher_service.py"
+  "services/admin_loyalty_service.py"
  ],
  "sales_lines": [
   "services/ai_domain/inventory.py",

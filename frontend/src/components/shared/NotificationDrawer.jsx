@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, useCallback } from "react";
+import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { X, Bell, AlertTriangle, Info, CheckCircle, Mail } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { fmtRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
 
 const TYPE_ICONS = {
   urgent: AlertTriangle,
@@ -22,6 +24,7 @@ const TYPE_COLORS = {
 export default function NotificationDrawer({ open, onClose }) {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [filter, setFilter] = useState("all");
   const navigate = useNavigate();
   const closeRef = useRef(null);
@@ -37,11 +40,14 @@ export default function NotificationDrawer({ open, onClose }) {
 
   const load = useCallback(async () => {
     setLoading(true);
+    setFailed(false);
     try {
       const res = await api.get("/notifications", {
         params: filter === "unread" ? { unread_only: true } : {},
       });
       setItems(unwrap(res) || []);
+    } catch {
+      setFailed(true);
     } finally {
       setLoading(false);
     }
@@ -71,7 +77,9 @@ export default function NotificationDrawer({ open, onClose }) {
     }
   }
 
-  return (
+  // Portal ke <body>: header (tempat lonceng) memakai backdrop-filter, sehingga elemen `fixed` di dalamnya diukur
+  // terhadap header (54px), bukan layar. Latar solid karena laci kini berada di atas isi halaman.
+  return createPortal(
     <AnimatePresence>
       {open && (
         <>
@@ -86,8 +94,7 @@ export default function NotificationDrawer({ open, onClose }) {
             aria-modal="true"
             aria-labelledby="notification-drawer-title"
             data-testid="notification-drawer"
-            className="fixed right-0 top-0 h-full w-full sm:w-[420px] glass-card z-50 flex flex-col"
-            style={{ borderRadius: 0, borderLeft: "1px solid rgb(var(--glass-border))" }}
+            className="fixed right-0 top-0 h-full w-full sm:w-[420px] bg-background border-l border-border shadow-lg z-50 flex flex-col"
             initial={{ x: "100%" }} animate={{ x: 0 }} exit={{ x: "100%" }}
             transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
           >
@@ -129,13 +136,19 @@ export default function NotificationDrawer({ open, onClose }) {
                   Memuat…
                 </div>
               )}
-              {!loading && items.length === 0 && (
+              {!loading && failed && (
+                <div className="px-5 py-10 flex flex-col items-center gap-3 text-center" role="alert">
+                  <p className="text-sm text-muted-foreground">Notifikasi gagal dimuat. Periksa koneksi, lalu coba lagi.</p>
+                  <Button size="sm" variant="outline" onClick={load}>Coba lagi</Button>
+                </div>
+              )}
+              {!loading && !failed && items.length === 0 && (
                 <div className="px-5 py-10 flex flex-col items-center text-center text-muted-foreground">
                   <Mail className="h-8 w-8 mb-2 opacity-30" />
                   <p className="text-sm">Belum ada notifikasi</p>
                 </div>
               )}
-              {!loading && items.map((n) => {
+              {!loading && !failed && items.map((n) => {
                 const Icon = TYPE_ICONS[n.type] || Info;
                 const color = TYPE_COLORS[n.type] || TYPE_COLORS.info;
                 return (
@@ -168,6 +181,7 @@ export default function NotificationDrawer({ open, onClose }) {
           </motion.aside>
         </>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body,
   );
 }

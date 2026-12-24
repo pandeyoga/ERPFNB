@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import {
   Receipt, Wallet, ShoppingBag, ClipboardCheck, ArrowRight,
   CheckCircle2, AlertTriangle, Clock, FileText, Plus,
-  ChefHat, Wine, CheckSquare, LayoutDashboard,
+  CalendarClock, ChefHat, Wine, CheckSquare, LayoutDashboard,
 } from "lucide-react";
 import { useOutletHome } from "@/hooks/useOutletDashboard";
 import CompactStatCard from "@/components/shared/CompactStatCard";
@@ -82,6 +82,19 @@ export default function OutletHome() {
           </>
         }
       />
+
+      {/* Reservasi yang belum dikonfirmasi (mis. dari situs) — tampil hanya bila ada */}
+      {home?.pending_reservation_count > 0 && ["reservations.read", "reservations.manage", "outlet.manager"].some((p) => can(p)) && (
+        <Link
+          to={`/outlet/reservations?status=pending&date_from=${today}`}
+          className="glass-card-hover p-3 flex items-center gap-3"
+          data-testid="outlet-pending-reservations"
+        >
+          <CalendarClock className="h-4 w-4 shrink-0 text-amber-800 dark:text-amber-400" aria-hidden />
+          <span className="flex-1 min-w-0 text-sm font-medium">{home.pending_reservation_count} reservasi menunggu konfirmasi</span>
+          <span className="text-xs text-muted-foreground flex items-center gap-1 shrink-0">Lihat <ArrowRight className="h-3 w-3" aria-hidden /></span>
+        </Link>
+      )}
 
       {/* KPI strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3" data-testid="outlet-kpi-strip">

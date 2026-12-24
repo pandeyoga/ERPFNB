@@ -12,6 +12,7 @@ import {
   ArrowLeft
 } from "lucide-react";
 import { isoDateJakarta } from "@/lib/format";
+import { telLink, waLink } from "@/lib/publicContact";
 
 const SPECIAL_REQUEST_TYPES = [
   { id: "anniversary", label: "Anniversari / Ulang Tahun Pernikahan", icon: Heart },
@@ -43,6 +44,7 @@ const EMPTY_FORM = {
 
 export default function Reservation() {
   const [outlets, setOutlets] = useState([]);
+  const [outletsState, setOutletsState] = useState("loading"); // loading | ready | failed
   const [form, setForm] = useState(EMPTY_FORM);
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(null); // {reservation_id, member_created}
@@ -61,9 +63,15 @@ export default function Reservation() {
       .then(data => {
         if (data.success && Array.isArray(data.data)) {
           setOutlets(data.data);
+          setOutletsState("ready");
+        } else {
+          setOutletsState("failed");
         }
       })
-      .catch(err => logger.error("Failed to load reservation outlets", { error: err.message }));
+      .catch(err => {
+        setOutletsState("failed");
+        logger.error("Failed to load reservation outlets", { error: err.message });
+      });
   }, []);
 
   useEffect(() => {
@@ -125,11 +133,13 @@ export default function Reservation() {
 
   const selectedOutlet = outlets.find(o => o.id === form.outlet_id);
 
-  // WA message for WhatsApp booking
-  const waMessage = selectedOutlet ? encodeURIComponent(
-    `Halo, saya ingin reservasi meja di ${selectedOutlet.name}.\n` +
-    `Nama: [Nama Anda]\nTanggal: [Tanggal]\nWaktu: [Waktu]\nJumlah tamu: [Jumlah]`
-  ) : "";
+  // Toko yang belum tertaut ke toko operasional (accepts_reservations: false) tidak bisa dipilih — tamu diarahkan ke
+  // telepon/WhatsApp toko itu.
+  const acceptsOnline = (o) => o.accepts_reservations !== false;
+  const noOnlineBooking = outletsState === "ready" && !outlets.some(acceptsOnline);
+  const bookingWaLink = (outlet) => waLink(outlet,
+    `Halo, saya ingin reservasi meja di ${outlet.name}.\n` +
+    "Nama: [Nama Anda]\nTanggal: [Tanggal]\nWaktu: [Waktu]\nJumlah tamu: [Jumlah]");
 
   if (submitted) {
     return (
@@ -160,7 +170,7 @@ export default function Reservation() {
             )}
           </div>
           <p className="text-stone-400 text-sm mb-6">
-            Konfirmasi akan dikirim via WhatsApp ke nomor yang Anda daftarkan.
+            Tim outlet akan menghubungi nomor yang Anda daftarkan untuk konfirmasi.
           </p>
           <div className="flex gap-3">
             <Link to="/" className="flex-1 py-2 px-4 bg-stone-700 text-white rounded-lg text-center text-sm hover:bg-stone-600 transition-colors">
@@ -190,9 +200,9 @@ export default function Reservation() {
           Pesan meja Anda sekarang dan nikmati pengalaman kuliner terbaik bersama orang-orang terkasih.
         </p>
         {/* WA Alternative */}
-        {selectedOutlet && (
+        {selectedOutlet && bookingWaLink(selectedOutlet) && (
           <a
-            href={`https://wa.me/6281234567890?text=${waMessage}`}
+            href={bookingWaLink(selectedOutlet)}
             target="_blank" rel="noopener noreferrer"
             className="inline-flex items-center gap-2 mt-4 px-4 py-2 bg-green-600 text-white rounded-full text-sm hover:bg-green-500 transition-colors"
           >
@@ -212,11 +222,37 @@ export default function Reservation() {
               <MapPin className="w-5 h-5 text-amber-500" />
               Pilih Lokasi
             </h3>
+            {outletsState === "failed" && (
+              <p className="text-red-400 text-sm" role="alert">Daftar outlet gagal dimuat. Periksa koneksi internet Anda, lalu muat ulang halaman.</p>
+            )}
+            {noOnlineBooking && (
+              <p className="text-stone-300 text-sm mb-4">Reservasi online belum tersedia. Silakan hubungi outlet pilihan Anda langsung.</p>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {outlets.map(outlet => (
+              {outlets.map(outlet => !acceptsOnline(outlet) ? (
+                <div key={outlet.id} data-testid={`reservation-outlet-${outlet.id}`} className="p-4 rounded-xl border border-stone-700 text-left">
+                  <p className="font-medium text-stone-300 text-sm">{outlet.name}</p>
+                  {outlet.address && <p className="text-stone-400 text-xs mt-1">{outlet.address}</p>}
+                  <p className="text-amber-400 text-xs mt-2">Belum menerima reservasi online.{telLink(outlet.phone) || bookingWaLink(outlet) ? " Hubungi outlet:" : " Pilih outlet lain atau datang langsung."}</p>
+                  <div className="flex flex-wrap gap-4 mt-1">
+                    {telLink(outlet.phone) && (
+                      <a href={telLink(outlet.phone)} className="inline-flex items-center gap-1.5 py-1.5 text-white text-sm underline hover:text-amber-400">
+                        <Phone className="w-4 h-4" /> Telepon {outlet.phone}
+                      </a>
+                    )}
+                    {bookingWaLink(outlet) && (
+                      <a href={bookingWaLink(outlet)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 py-1.5 text-white text-sm underline hover:text-amber-400">
+                        <MessageCircle className="w-4 h-4" /> WhatsApp
+                      </a>
+                    )}
+                  </div>
+                </div>
+              ) : (
                 <button
                   key={outlet.id}
                   type="button"
+                  data-testid={`reservation-outlet-${outlet.id}`}
+                  aria-pressed={form.outlet_id === outlet.id}
                   onClick={() => setField("outlet_id", outlet.id)}
                   className={`p-4 rounded-xl border text-left transition-all ${
                     form.outlet_id === outlet.id
@@ -231,6 +267,7 @@ export default function Reservation() {
             </div>
           </div>
 
+          {!noOnlineBooking && <>
           {/* Date & Time */}
           <div className="bg-stone-900 border border-stone-700 rounded-2xl p-6">
             <h3 className="text-white font-semibold mb-4 flex items-center gap-2">
@@ -420,8 +457,8 @@ export default function Reservation() {
 
           <p className="text-center text-stone-500 text-xs">
             Dengan mengirim form ini, Anda setuju dengan syarat &amp; ketentuan reservasi kami.
-            Nomor yang Anda daftarkan akan otomatis terdaftar di program FnB Rewards.
           </p>
+          </>}
         </form>
       </div>
     </div>

@@ -15,6 +15,7 @@ from core.money import HALF_UP, MoneyError, cents_to_float, to_cents
 from core.security import current_user, require_any_perm, require_perm
 from models.money_in import BodyIn, Id, Short
 from services import voucher_service
+from services.reward_service import redemption_benefits
 from services.voucher_service import validate_voucher, get_voucher_rules
 
 router = APIRouter(prefix="/api/outlet", tags=["outlet"])
@@ -170,6 +171,7 @@ async def validate_voucher_endpoint(
         outlet_id=body.outlet_id,
         sales_date=body.sales_date,
         customer_phone=body.customer_phone,
+        for_discount=True,
     )
     return ok_envelope(result)
 
@@ -196,6 +198,7 @@ async def list_customer_vouchers(
     """
     # Auto-expire overdue vouchers first (atomik per dokumen, di voucher_service)
     docs = await voucher_service.pending_customer_vouchers(customer_id, now=datetime.now(timezone.utc))
+    benefits = await redemption_benefits(docs)
 
     results = []
     for d in docs:
@@ -206,6 +209,7 @@ async def list_customer_vouchers(
             "reward_name": d.get("reward_name"),
             "points_used": d.get("points_used", 0),
             "voucher_code": d.get("voucher_code"),
+            "benefit_label": benefits[d.get("id")]["benefit_label"],
             "status": d.get("status"),
             "created_at": _fmt_dt(d.get("created_at")),
             "expires_at": _fmt_dt(expires),
@@ -271,7 +275,8 @@ async def claim_voucher_at_outlet(
     if not code_clean:
         return ok_envelope({"success": False, "message": "Kode voucher wajib diisi"})
 
-    outlet_id = payload.outlet_id or ((user.get("outlet_ids") or [None])[0])
+    first = (user.get("outlet_ids") or [None])[0]
+    outlet_id = payload.outlet_id or (None if first == "*" else first)      # '*' = semua toko, bukan id toko
     from core.security import enforce_outlet_scope
     enforce_outlet_scope(user, outlet_id)
     return ok_envelope(await voucher_service.claim_at_outlet(
@@ -294,6 +299,7 @@ async def today_claimed_vouchers(
     # business day starts at 00:00 Asia/Jakarta (POS-24), expressed in UTC for the stored timestamps
     today_start = datetime.combine(today_local(), datetime.min.time()).replace(tzinfo=TZ).astimezone(timezone.utc)
     docs = await voucher_service.claimed_since(today_start, outlet_ids=scoped_outlet_ids(user), limit=limit)
+    benefits = await redemption_benefits(docs)
 
     # Enrich with customer info
     customers = await customer_docs_by_ids(db, [d.get("customer_id") for d in docs],
@@ -309,6 +315,7 @@ async def today_claimed_vouchers(
             "id": d.get("id"),
             "voucher_code": d.get("voucher_code"),
             "reward_name": d.get("reward_name"),
+            "benefit_label": benefits[d.get("id")]["benefit_label"],
             "points_used": d.get("points_used", 0),
             "customer_name": ci.get("full_name"),
             "customer_phone": ci.get("phone"),
@@ -459,8 +466,8 @@ async def cashier_add_loyalty_points(
                     f"✅ *+{points_awarded} poin* untuk transaksi Rp {amount:,.0f}\n"
                     f"{icon} Tier: *{tier.title()}*\n"
                     f"💰 Total poin: *{new_total:,} poin*\n\n"
-                    f"🔑 Aktifkan akun: buka halaman loyalty → 'Lupa password' dengan nomor HP ini.\n"
-                    f"Ubah password setelah login pertama."
+                    f"Poin tersimpan di nomor HP ini. Sebutkan nomor ini ke kasir setiap kali bertransaksi.\n"
+                    f"Akun online untuk melihat poin dan menukar reward sendiri akan menyusul."
                 )
             else:
                 msg = (
