@@ -35,6 +35,23 @@ import CompactStatCard from "@/components/shared/CompactStatCard";
 
 import { ENTITY_ICONS, ENTITY_COLORS, STEP_LABELS, MAX_ROWS, downloadErrorCSV } from "./constants";
 
+/** Daftar baris Excel beserta keterangannya: nomor baris, kode dan nama, lalu alasannya. */
+function RowNotes({ rows, field, label, prefix }) {
+  return (
+    <DataTable
+      rows={rows}
+      keyField="row_num"
+      rowTestIdPrefix={prefix}
+      columns={[
+        { key: "row_num", label: "Baris", render: (r) => `Baris ${r.row_num ?? "-"}`, nowrap: true },
+        { key: "data", label: "Data", primary: true,
+          render: (r) => [r.data?.code, r.data?.full_name || r.data?.name].filter(Boolean).join(" ") || "-" },
+        { key: field, label, render: (r) => <span className="break-words">{r[field]}</span> },
+      ]}
+    />
+  );
+}
+
 export default function BulkImport({ embedded = false } = {}) {
   const [entityTypes, setEntityTypes] = useState([]);
   const [selectedEntity, setSelectedEntity] = useState(null);
@@ -270,7 +287,7 @@ export default function BulkImport({ embedded = false } = {}) {
               Unduh template Excel
             </CardTitle>
             <CardDescription>
-              Template sudah berisi header dan 1 baris contoh. Isi data Anda mulai baris ke-3.
+              Template berisi judul kolom dan 1 baris contoh. Isi data Anda di bawah judul kolom.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
@@ -278,7 +295,8 @@ export default function BulkImport({ embedded = false } = {}) {
               <Info className="w-4 h-4" />
               <AlertDescription className="text-sm">
                 <strong>Panduan:</strong> Jangan hapus atau ubah header baris pertama.
-                Baris ke-2 adalah contoh — hapus dan ganti dengan data Anda.
+                Baris contoh boleh dihapus, diganti, atau dibiarkan; contoh yang belum diubah dilewati.
+                Untuk data yang sudah ada, sel kosong berarti tidak diubah.
                 Maksimum <strong>{MAX_ROWS.toLocaleString("id-ID")} baris</strong> per upload.
               </AlertDescription>
             </Alert>
@@ -393,15 +411,10 @@ export default function BulkImport({ embedded = false } = {}) {
                   </div>
                 )}
 
-                {/* Max rows warning */}
-                {previewResult.total_rows > MAX_ROWS && (
-                  <Alert variant="destructive">
-                    <AlertTriangle className="w-4 h-4" />
-                    <AlertDescription>
-                      File berisi {previewResult.total_rows.toLocaleString("id-ID")} baris — melebihi batas {MAX_ROWS.toLocaleString("id-ID")}.
-                      Hanya {MAX_ROWS.toLocaleString("id-ID")} baris pertama yang akan diproses.
-                    </AlertDescription>
-                  </Alert>
+                {previewResult.sample_skipped && (
+                  <p className="text-xs text-muted-foreground" data-testid="preview-sample-skipped">
+                    Baris contoh dari template dilewati, tidak ikut diimpor.
+                  </p>
                 )}
 
                 {/* Invalid rows table */}
@@ -562,12 +575,27 @@ export default function BulkImport({ embedded = false } = {}) {
             </div>
 
             {importResult.errors?.length > 0 && (
-              <Alert variant="destructive">
-                <AlertTriangle className="w-4 h-4" />
-                <AlertDescription>
-                  {importResult.errors.length} baris gagal saat insert/update ke database. Periksa log sistem.
-                </AlertDescription>
-              </Alert>
+              <div className="space-y-2" data-testid="result-errors">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm font-medium text-red-700 dark:text-red-400">
+                    {importResult.errors.length} baris belum tersimpan. Perbaiki sesuai alasannya, lalu unggah ulang baris itu.
+                  </p>
+                  <Button variant="outline" size="sm" data-testid="btn-download-failed"
+                    onClick={() => downloadErrorCSV(selectedEntity.label,
+                      importResult.errors.map((e) => ({ row_num: e.row_num, data: e.data, errors: [e.error] })))}>
+                    <FileDown /> Unduh CSV
+                  </Button>
+                </div>
+                <RowNotes rows={importResult.errors} field="error" label="Alasan" prefix="result-error" />
+              </div>
+            )}
+            {importResult.warnings?.length > 0 && (
+              <div className="space-y-2" data-testid="result-warnings">
+                <p className="text-sm font-medium text-amber-800 dark:text-amber-400">
+                  {importResult.warnings.length} baris tersimpan, tetapi perlu ditindaklanjuti.
+                </p>
+                <RowNotes rows={importResult.warnings} field="message" label="Yang perlu dilakukan" prefix="result-warning" />
+              </div>
             )}
           </CardContent>
           <CardFooter className="justify-end">

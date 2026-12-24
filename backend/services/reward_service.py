@@ -392,6 +392,10 @@ async def redeem_reward(
 
     if reward.points_required < MIN_REWARD_POINTS:   # SEC-6: data lama — jangan pernah memberi poin atau reward gratis
         raise ValueError("Reward ini belum bisa ditukar karena jumlah poinnya belum diatur. Hubungi outlet kami.")
+
+    benefit = reward_benefit(reward.category, reward.discount_type, reward.discount_value)
+    if benefit["discount_type"] is None:   # voucher lama tanpa jenis/nilai: poin terpotong untuk kode yang belum ada isinya
+        raise ValueError("Reward ini belum bisa ditukar karena nilai potongannya belum diatur. Hubungi outlet kami.")
     
     if customer.total_points < reward.points_required:
         raise ValueError(f"Poin belum cukup. Reward ini butuh {reward.points_required} poin, saldo Anda "
@@ -403,7 +407,6 @@ async def redeem_reward(
     # M-285: semua kategori mendapat kode — kasir menyerahkan barang/layanan lewat Voucher Redemption yang sama
     voucher_code = generate_voucher_code()
     days = reward.validity_days or (VOUCHER_VALIDITY_DAYS if reward.category == "voucher" else None)
-    benefit = reward_benefit(reward.category, reward.discount_type, reward.discount_value)
     redemption_id = str(uuid.uuid4())
     now = datetime.now(timezone.utc)
     

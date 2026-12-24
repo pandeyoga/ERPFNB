@@ -25,6 +25,7 @@ import api from "@/lib/api";
 import { fmtDate, todayJakartaISO } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
 import { canOpenPath } from "@/lib/unifiedNav";
+import { cancelDescription } from "../ReservationListPkg/constants";
 
 // ===================== CONSTANTS =====================
 const STATUS_CONFIG = {
@@ -44,7 +45,14 @@ const TIER_CONFIG = {
 };
 
 // Label tab filter reservasi (dipakai juga untuk pesan empty state).
+const NEW_RESERVATION = "/outlet/reservations/new";
 const RES_TAB_LABEL = { all: "Semua", pending: "Menunggu", confirmed: "Dikonfirmasi", done: "Selesai" };
+
+/** Tautan yang hanya tampil bila pengguna boleh membuka tujuannya (aturan yang sama dengan menu). */
+function OpenLink({ to, children, ...props }) {
+  const { user } = useAuth();
+  return canOpenPath(user, to) ? <Link to={to} {...props}>{children}</Link> : null;
+}
 
 // ===================== QUICK ACTION TILE =====================
 function QATile({ to, onClick, icon: Icon, label, sublabel, accent = "aurora-1", testId }) {
@@ -160,6 +168,7 @@ function ReservationRow({ r, today, onAction, loading }) {
 
 // ===================== MAIN COMPONENT =====================
 export default function CRMHub() {
+  const { user } = useAuth();
 
   // Reservation state
   const [reservations, setReservations] = useState([]);
@@ -243,6 +252,7 @@ export default function CRMHub() {
   };
 
   // Filter reservations
+  const canCreate = canOpenPath(user, NEW_RESERVATION);
   const onWaiting = resTab === "pending";
   const filtered = onWaiting ? waiting.items : reservations.filter(r => {
     if (resTab === "all") return true;
@@ -274,11 +284,13 @@ export default function CRMHub() {
             <Button variant="outline" onClick={handleRefresh} data-testid="crm-refresh">
               <RefreshCw className="h-4 w-4" /> Muat ulang
             </Button>
-            <Button asChild>
-              <Link to="/outlet/reservations/new" data-testid="crm-new-reservation-btn">
-                <Plus className="h-4 w-4" /> Buat Reservasi
-              </Link>
-            </Button>
+            {canCreate && (
+              <Button asChild>
+                <Link to={NEW_RESERVATION} data-testid="crm-new-reservation-btn">
+                  <Plus className="h-4 w-4" /> Buat Reservasi
+                </Link>
+              </Button>
+            )}
           </>
         }
       />
@@ -302,7 +314,7 @@ export default function CRMHub() {
       <section data-testid="crm-quick-actions">
         <h2 className="text-base md:text-lg font-semibold mb-2">Aksi Cepat</h2>
         <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-          <QATile to="/outlet/reservations/new" icon={CalendarCheck} label="Buat Reservasi" sublabel="Walk-in atau telp" accent="blue" testId="qa-new-reservation" />
+          <QATile to={NEW_RESERVATION} icon={CalendarCheck} label="Buat Reservasi" sublabel="Walk-in atau telp" accent="blue" testId="qa-new-reservation" />
           <QATile to="/outlet/reservations" icon={Calendar} label="Semua Reservasi" sublabel="Lihat & kelola" accent="aurora-1" testId="qa-all-reservations" />
           <QATile to="/outlet/loyalty/input-poin" icon={Zap} label="Input Poin Kasir" sublabel="Scan struk" accent="amber" testId="qa-input-poin" />
           <QATile to="/outlet/voucher-redeem" icon={Gift} label="Redeem Voucher" sublabel="Tukar reward" accent="purple" testId="qa-voucher-redeem" />
@@ -368,9 +380,9 @@ export default function CRMHub() {
                 icon={CalendarCheck}
                 title={resTab === "all" ? "Belum ada reservasi hari ini" : `Tidak ada reservasi "${RES_TAB_LABEL[resTab] || resTab}"`}
                 description="Reservasi dari telepon, walk-in, WhatsApp, atau website akan tampil di sini."
-                action={
+                action={canCreate &&
                   <Button size="sm" variant="outline" asChild>
-                    <Link to="/outlet/reservations/new">
+                    <Link to={NEW_RESERVATION}>
                       <Plus className="h-4 w-4" /> Buat Reservasi
                     </Link>
                   </Button>
@@ -387,7 +399,7 @@ export default function CRMHub() {
                       if (status === "cancelled") {
                         promptDialog({
                           title: "Batalkan Reservasi",
-                          description: `Reservasi atas nama ${r.customer_name || "-"} akan dibatalkan.`,
+                          description: cancelDescription(r),
                           label: "Alasan pembatalan",
                           placeholder: "Opsional",
                           required: false,
@@ -426,9 +438,9 @@ export default function CRMHub() {
             <div className="flex items-center gap-2 mb-3">
               <Crown className="h-4 w-4 text-muted-foreground" />
               <h3 className="text-sm md:text-base font-semibold">Loyalty Overview</h3>
-              <Link to="/admin/loyalty" className="ml-auto text-xs text-muted-foreground hover:text-foreground flex items-center gap-1">
+              <OpenLink to="/admin/loyalty" className="ml-auto text-xs text-muted-foreground hover:text-foreground flex items-center gap-1">
                 Detail <ArrowRight className="h-3 w-3" />
-              </Link>
+              </OpenLink>
             </div>
 
             {loyaltyLoading ? (
@@ -490,9 +502,9 @@ export default function CRMHub() {
             <div className="flex items-center gap-2 mb-3">
               <UserPlus className="h-4 w-4 text-muted-foreground" />
               <h3 className="text-sm md:text-base font-semibold">Member Terbaru</h3>
-              <Link to="/admin/loyalty?tab=customers" className="ml-auto text-xs text-muted-foreground hover:text-foreground flex items-center gap-1">
+              <OpenLink to="/admin/loyalty?tab=customers" className="ml-auto text-xs text-muted-foreground hover:text-foreground flex items-center gap-1">
                 Semua <ArrowRight className="h-3 w-3" />
-              </Link>
+              </OpenLink>
             </div>
 
             {loyaltyLoading ? (
@@ -501,9 +513,9 @@ export default function CRMHub() {
               <div className="text-center py-6">
                 <Users className="h-7 w-7 mx-auto mb-2 text-muted-foreground" />
                 <p className="text-xs text-muted-foreground">Belum ada member terdaftar.</p>
-                <Link to="/admin/loyalty?tab=customers" className="text-xs text-muted-foreground hover:text-foreground underline mt-1 block">
+                <OpenLink to="/admin/loyalty?tab=customers" className="text-xs text-muted-foreground hover:text-foreground underline mt-1 block">
                   Tambah member manual
-                </Link>
+                </OpenLink>
               </div>
             ) : (
               <div className="divide-y divide-border/50">
@@ -543,9 +555,9 @@ export default function CRMHub() {
                 <p className="text-xs text-muted-foreground">Poin earned (30 hari)</p>
                 <p className="text-base font-semibold tabular-nums">{(loyaltyStats.points_earned_30d || 0).toLocaleString("id-ID")} pts</p>
               </div>
-              <Link to="/admin/loyalty?tab=analytics" className="text-xs text-muted-foreground hover:text-foreground flex-shrink-0" aria-label="Buka CRM Analytics" title="Buka CRM Analytics">
+              <OpenLink to="/admin/loyalty?tab=analytics" className="text-xs text-muted-foreground hover:text-foreground flex-shrink-0" aria-label="Buka CRM Analytics" title="Buka CRM Analytics">
                 <BarChart3 className="h-4 w-4" />
-              </Link>
+              </OpenLink>
             </div>
           )}
         </div>

@@ -25,6 +25,7 @@ import CompactStatCard from "@/components/shared/CompactStatCard";
 import { fmtRp } from "@/lib/format";
 import { toast } from "sonner";
 import api, { unwrap, unwrapError } from "@/lib/api";
+import { payrollOutletName, runPayrollAction } from "./payrollActions";
 
 // Slip hanya untuk payroll yang sudah disetujui (sama dengan yang dilihat karyawan di Pengajuan Saya)
 const SLIP_STATUSES = ["approved", "posting", "posted", "paid"];
@@ -63,7 +64,7 @@ function SlipBreakdown({ pid, emp }) {
   );
 }
 
-function PayrollDetailDialog({ pid, open, onOpenChange, outlets, canApprove, onPosted, onChanged }) {
+function PayrollDetailDialog({ pid, open, onOpenChange, outlets, canApprove, canManage = canApprove, onPosted, onChanged }) {
   const [data, setData] = useState(null);
   const [busy, setBusy] = useState(false);
   const [expandBpjs, setExpandBpjs] = useState(false);
@@ -75,11 +76,15 @@ function PayrollDetailDialog({ pid, open, onOpenChange, outlets, canApprove, onP
     api.get(`/hr/payroll/${pid}`).then(r => setData(unwrap(r))).catch(() => {});
   }, [pid]);
 
+  const outletName = payrollOutletName(data, outlets);
+
   const handleApprove = async () => {
     setBusy(true);
     try {
-      setData(unwrap(await api.post(`/hr/payroll/${pid}/approve`)));
-      toast.success("Payroll disetujui — siap di-posting");
+      const done = await runPayrollAction(data, "approve", outletName);
+      if (!done) return;
+      setData(done);
+      toast.success("Payroll disetujui — siap diposting");
       onChanged?.();
     } catch (e) { toast.error(unwrapError(e)); } finally { setBusy(false); }
   };
@@ -96,8 +101,8 @@ function PayrollDetailDialog({ pid, open, onOpenChange, outlets, canApprove, onP
   const handlePost = async () => {
     setBusy(true);
     try {
-      await api.post(`/hr/payroll/${pid}/post`);
-      toast.success("Payroll posted (advance schedule auto-paid)");
+      if (!(await runPayrollAction(data, "post", outletName))) return;
+      toast.success("Payroll diposting — cicilan kasbon dicatat lunas");
       await onPosted();
     } catch (e) { toast.error(unwrapError(e)); } finally { setBusy(false); }
   };
@@ -119,7 +124,7 @@ function PayrollDetailDialog({ pid, open, onOpenChange, outlets, canApprove, onP
           {data && (
             <DialogDescription>
               {data.doc_no} · Period <span className="font-mono">{data.period}</span> · <StatusPill status={data.status} />
-              {" "} · {outlets.find(o => o.id === data.outlet_id)?.name || "Group-wide"}
+              {" "} · {outletName}
             </DialogDescription>
           )}
         </DialogHeader>
@@ -129,6 +134,19 @@ function PayrollDetailDialog({ pid, open, onOpenChange, outlets, canApprove, onP
             {data.status === "cancelled" && (
               <Alert variant="destructive" data-testid="hr-payroll-cancelled-note">
                 <AlertDescription className="text-xs">Dibatalkan: {data.cancel_reason}</AlertDescription>
+              </Alert>
+            )}
+            {(data.unposted_variable || []).length > 0 && (
+              <Alert variant="destructive" data-testid="hr-payroll-unposted">
+                <AlertCircle className="h-4 w-4" />
+                <AlertDescription className="text-xs space-y-1">
+                  {data.unposted_variable.map((r) => <div key={r.message}>{r.message}</div>)}
+                  <div>
+                    Agar ikut dibayar: batalkan payroll ini, posting nilainya di tab Service Charge atau Incentive, lalu buat
+                    ulang payroll-nya. Sesudah payroll disetujui, nilainya tidak bisa diposting lagi dan tidak pindah
+                    sendiri ke bulan berikutnya.
+                  </div>
+                </AlertDescription>
               </Alert>
             )}
             {(data.warnings || []).length > 0 && (
@@ -235,7 +253,7 @@ function PayrollDetailDialog({ pid, open, onOpenChange, outlets, canApprove, onP
                   data-testid="hr-payroll-detail-close">
             {cancelReason !== null ? "Batal" : "Tutup"}
           </Button>
-          {canApprove && data && ["draft", "approved"].includes(data.status) && (
+          {(canApprove || canManage) && data && ["draft", "approved"].includes(data.status) && (
             cancelReason === null ? (
               <Button variant="outline" onClick={() => setCancelReason("")} className="text-destructive hover:text-destructive"
                       data-testid="hr-payroll-detail-cancel">

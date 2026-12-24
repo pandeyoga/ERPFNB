@@ -37,7 +37,7 @@ class PublicReservationIn(_PublicIn):
     reservation_time: StrictStr = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     pax: int = Field(ge=1, le=500)
     customer_name: StrictStr = Field(min_length=1, max_length=120)
-    customer_phone: StrictStr = Field(min_length=6, max_length=25, pattern=r"^[0-9+()\-.\s]+$")
+    customer_phone: StrictStr = Field(min_length=1, max_length=40)      # isi: `_reservation._common.require_guest_phone`
     customer_email: Optional[StrictStr] = Field(None, max_length=200)
     area_preference: Optional[StrictStr] = Field(None, max_length=80)
     table_preference: Optional[StrictStr] = Field(None, max_length=80)

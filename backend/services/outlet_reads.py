@@ -60,6 +60,18 @@ async def get_sales(**crit) -> Optional[dict]:
     return await get_db().daily_sales.find_one(_sales_q(**crit))
 
 
+async def awaiting_sales_with_voucher(code: str) -> Optional[dict]:
+    """Laporan penjualan yang sudah diajukan (belum divalidasi) dan memuat kode voucher ini, dengan nama tokonya; None bila
+    tidak ada. Laporan yang ditolak melepas kodenya."""
+    db = get_db()
+    q = _sales_q(status=[SALES_AWAITING_VALIDATION, "validating"])
+    q["voucher_code"] = code
+    s = await db.daily_sales.find_one(q, {"_id": 0, "id": 1, "sales_date": 1, "outlet_id": 1})
+    if s:
+        s["outlet_name"] = ((await db.outlets.find_one({"id": s["outlet_id"]}, {"name": 1})) or {}).get("name") or ""
+    return s
+
+
 async def count_sales(**crit) -> int:
     return await get_db().daily_sales.count_documents(_sales_q(**crit))
 
@@ -128,6 +140,15 @@ async def sum_service_charge_sen(**crit) -> int:
         {"$group": {"_id": None, "total": {"$sum": {"$ifNull": ["$service_charge_sen", 0]}}}},   # ADR-0012: Σ sen
     ]).to_list(1)
     return int(rows[0]["total"] or 0) if rows else 0
+
+
+async def service_charge_by_outlet(**crit) -> dict[str, int]:
+    """Σ service charge (sen) per toko — dipakai memeriksa toko yang service charge-nya belum dihitung."""
+    rows = await get_db().daily_sales.aggregate([
+        {"$match": _sales_q(**crit)},
+        {"$group": {"_id": "$outlet_id", "total": {"$sum": {"$ifNull": ["$service_charge_sen", 0]}}}},
+    ]).to_list(None)
+    return {r["_id"]: int(r["total"] or 0) for r in rows if r["_id"]}
 
 
 async def sum_net_revenue_sen(**crit) -> int:

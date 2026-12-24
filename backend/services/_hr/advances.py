@@ -19,6 +19,7 @@ from core.money import MoneyError, cents_to_float, dual, legacy_to_cents, read_c
 from services._money.spec import mark as money_mark
 from core.tx import run_in_transaction, tx_active
 from services import approval_service, journal_service
+from utils.rupiah import rp as rupiah
 from services.hr_constants import _now, _today
 from utils.number_series import next_doc_no
 
@@ -236,7 +237,9 @@ async def approve_advance(adv_id: str, *, user: dict, note: str | None = None) -
         await _disburse(adv_id, ("submitted", "awaiting_approval"), user=user)
         await audit_log(user_id=user["id"], entity_type="employee_advance",
                         entity_id=adv_id, action="approve")
-        return await get_advance(adv_id)
+        # mesin persetujuan tidak dipakai di jalur ini → pembuatnya (bila HR yang membuatkan) dikabari dari sini
+        await approval_service.notify_creator("employee_advance", serialize(d), kind="approved", actor=user)
+        return await _announce(adv_id, approved=True, user=user)
 
     # WORKFLOW: delegate to engine; if completed → disburse
     res = await approval_service.approve("employee_advance", adv_id, user=user, note=note)
@@ -245,7 +248,18 @@ async def approve_advance(adv_id: str, *, user: dict, note: str | None = None) -
         await _disburse(adv_id, "approved", user=user)
     await audit_log(user_id=user["id"], entity_type="employee_advance",
                     entity_id=adv_id, action="approve_step")
-    return await get_advance(adv_id)
+    return await (_announce(adv_id, approved=True, user=user) if res["completed"] else get_advance(adv_id))
+
+
+async def _announce(adv_id: str, *, approved: bool, user: dict, reason: str | None = None) -> dict:
+    """Kabari karyawan pemilik kasbon; pembuat sudah dikabari mesin persetujuan (`notify_creator`). → kasbon terbaru."""
+    from services._hr.request_notices import tell_employee
+    adv = await get_advance(adv_id)
+    amount = rupiah(cents_to_float(read_cents(adv, "principal")))
+    detail = f"{amount}, dipotong dari gaji {adv.get('terms_months') or 1} bulan" if approved else amount
+    await tell_employee("employee_advance", adv, approved=approved, actor=user, reason=reason, detail=detail,
+                        already_told=adv.get("created_by"))
+    return adv
 
 
 async def _disburse(adv_id: str, from_status, *, user: dict) -> None:
@@ -263,7 +277,20 @@ async def _disburse(adv_id: str, from_status, *, user: dict) -> None:
 
 async def reject_advance(adv_id: str, *, user: dict, reason: str) -> dict:
     res = await approval_service.reject("employee_advance", adv_id, user=user, reason=reason)
+    await _announce(adv_id, approved=False, user=user, reason=reason)
     return res["entity"]
+
+
+async def cancel_own_advance(adv_id: str, *, employee_id: str, user: dict) -> dict:
+    """Karyawan menarik kasbonnya sendiri selama belum disetujui; sesudah cair hanya bisa dilunasi."""
+    d = await get_db().employee_advances.find_one({"id": adv_id, "employee_id": employee_id, "deleted_at": None})
+    if not d:
+        raise NotFoundError("Kasbon")
+    await claim_transition("employee_advances", adv_id, ("draft", "submitted", "awaiting_approval"), "cancelled",
+                           message="Kasbon ini sudah diputuskan, jadi tidak bisa dibatalkan. Muat ulang halaman.",
+                           code="INVALID_STATE")
+    await audit_log(user_id=user["id"], entity_type="employee_advance", entity_id=adv_id, action="cancel")
+    return await get_advance(adv_id)
 
 
 async def get_advance_approval_state(adv_id: str, *, user: dict | None = None) -> dict:

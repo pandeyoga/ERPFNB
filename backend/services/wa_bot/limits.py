@@ -40,6 +40,7 @@ NO_MONEY: dict[tuple[str, str], str] = {
     ("POST", "/api/hr/leaves/{leave_id}/cancel"): _WORK,
     ("POST", "/api/me/overtime"): _WORK,
     ("POST", "/api/me/overtime/{oid}/cancel"): _WORK,
+    ("POST", "/api/me/advances/{adv_id}/cancel"): _WORK,
     ("POST", "/api/hr/overtime/{oid}/approve"): _WORK,
     ("POST", "/api/hr/overtime/{oid}/reject"): _WORK,
     ("POST", "/api/hr/job-listings"): _WORK,

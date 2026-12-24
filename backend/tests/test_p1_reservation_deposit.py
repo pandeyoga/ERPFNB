@@ -16,6 +16,7 @@ import mongomock_motor
 import pytest
 
 from core import db as core_db
+from core.clock import today_str
 from core.exceptions import AuroraException, ConflictError, ValidationError
 from tests.race import race, yield_db_ops
 
@@ -176,6 +177,7 @@ def test_forfeit_only_for_no_show_and_books_other_revenue(db):
         await update_status(r["id"], "confirmed", user_id="u-1")
         with pytest.raises(ValidationError):
             await update_deposit(r["id"], user_id="u-1", deposit_status="forfeited")
+        await db.reservations.update_one({"id": r["id"]}, {"$set": {"reservation_date": today_str()}})   # harinya tiba
         out = await update_status(r["id"], "no_show", user_id="u-1")
         assert out["deposit_status"] == "paid"                            # tidak lagi hangus otomatis
         out = await update_deposit(r["id"], user_id="u-1", deposit_status="forfeited", reason="Tidak datang")

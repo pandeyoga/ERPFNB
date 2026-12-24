@@ -321,6 +321,20 @@ export const ROUTE_PERMS = {
     "outlet.daily_close.execute",
     "outlet.petty_cash.read"
   ],
+  "/outlet/reservations": [
+    "outlet.manager",
+    "reservations.manage",
+    "reservations.read"
+  ],
+  "/outlet/reservations/:id/edit": [
+    "outlet.manager",
+    "reservations.manage"
+  ],
+  "/outlet/reservations/new": [
+    "outlet.manager",
+    "reservations.create",
+    "reservations.manage"
+  ],
   "/outlet/urgent-purchase": [
     "finance.payment.approve",
     "outlet.urgent_purchase.create"

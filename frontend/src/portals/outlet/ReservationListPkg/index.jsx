@@ -28,17 +28,22 @@ import { toast } from "sonner";
 import { useOutletScopeCtx } from "../OutletScopeContext";
 
 // ─── STATUS CONFIG ──────────────────────────────────────────────
-import { STATUS_CONFIG, SOURCE_LABELS, DEPOSIT_CONFIG, fmtRp, fmtDate } from "./constants";
+import { STATUS_CONFIG, SOURCE_LABELS, DEPOSIT_CONFIG, cancelDescription, fmtRp, fmtDate } from "./constants";
 import StatusBadge from "./StatusBadge";
 import DepositPanel from "./DepositPanel";
 import RescheduleDialog from "./RescheduleDialog";
 import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
 import ListToolbar from "@/components/shared/ListToolbar";
 import { todayJakartaISO } from "@/lib/format";
+import { useAuth } from "@/lib/auth";
+import { canOpenPath } from "@/lib/unifiedNav";
 
 export default function ReservationList() {
   const navigate = useNavigate();
   const location = useLocation();
+  const { user } = useAuth();
+  const canCreate = canOpenPath(user, "/outlet/reservations/new");
+  const canEdit = canOpenPath(user, "/outlet/reservations/x/edit");
 
   // ── Outlet Scope ──
   const { outletId, scopedOutlets, isFullAccess, currentOutlet } = useOutletScopeCtx();
@@ -130,12 +135,24 @@ export default function ReservationList() {
     }
   };
 
+  // Status akhir yang tidak bisa dikembalikan: tanya dulu, dan baru bisa pada harinya (server menolak lebih awal).
+  const handleNoShow = async (r) => {
+    const ok = await confirmDialog({
+      title: "Catat Tidak Hadir?",
+      description: `${r.customer_name || "Tamu"}, ${fmtDate(r.reservation_date)} pukul ${r.reservation_time}. Status ini tidak bisa dikembalikan.${
+        r.deposit_status === "paid" ? " DP yang sudah diterima tidak otomatis hangus; putuskan lewat panel DP." : ""}`,
+      confirmText: "Ya, Tidak Hadir", cancelText: "Kembali", destructive: true,
+    });
+    if (ok) handleStatusChange(r.id, "no_show");
+  };
+  const notYet = (r) => r.reservation_date > today;
+
   // Pembatalan memakai promptDialog global (alasan opsional).
   const handleCancel = async (r) => {
     if (!r) return;
     const reason = await promptDialog({
       title: "Batalkan Reservasi",
-      description: `Reservasi atas nama ${r.customer_name || "-"} akan dibatalkan. DP yang sudah dibayar akan otomatis di-refund.`,
+      description: cancelDescription(r),
       label: "Alasan pembatalan",
       placeholder: "Opsional",
       required: false,
@@ -161,7 +178,7 @@ export default function ReservationList() {
       toast.success("Reservasi dihapus");
       setDetailOpen(false);
       load();
-    } catch { toast.error("Gagal menghapus"); }
+    } catch (e) { toast.error(e.response?.data?.errors?.[0]?.message || "Gagal menghapus"); }
   };
 
   // ── Quick stats ──
@@ -183,9 +200,11 @@ export default function ReservationList() {
             <Button variant="outline" onClick={load} data-testid="reservation-refresh">
               <RefreshCw className="h-4 w-4" /> Muat ulang
             </Button>
-            <Button onClick={() => navigate("/outlet/reservations/new")} data-testid="btn-new-reservation">
-              <Plus className="h-4 w-4" /> Buat Reservasi
-            </Button>
+            {canCreate && (
+              <Button onClick={() => navigate("/outlet/reservations/new")} data-testid="btn-new-reservation">
+                <Plus className="h-4 w-4" /> Buat Reservasi
+              </Button>
+            )}
           </>
         }
       />
@@ -248,7 +267,7 @@ export default function ReservationList() {
               icon={CalendarCheck}
               title="Belum ada reservasi"
               description="Reservasi dari telepon, walk-in, WhatsApp, atau website akan tampil di sini."
-              action={
+              action={canCreate &&
                 <Button size="sm" variant="outline" onClick={() => navigate("/outlet/reservations/new")}>
                   <Plus className="h-4 w-4" /> Buat Reservasi
                 </Button>
@@ -318,9 +337,11 @@ export default function ReservationList() {
                 <DropdownMenuItem onClick={() => { setSelected(r); setDetailOpen(true); }}>
                   <Eye className="h-4 w-4 mr-2" /> Lihat detail
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => navigate(`/outlet/reservations/${r.id}/edit`)}>
-                  <Edit2 className="h-4 w-4 mr-2" /> Edit
-                </DropdownMenuItem>
+                {canEdit && (
+                  <DropdownMenuItem onClick={() => navigate(`/outlet/reservations/${r.id}/edit`)}>
+                    <Edit2 className="h-4 w-4 mr-2" /> Edit
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuSeparator />
                 {r.status === "pending" && (
                   <DropdownMenuItem onClick={() => handleStatusChange(r.id, "confirmed")}>
@@ -348,8 +369,8 @@ export default function ReservationList() {
                   </DropdownMenuItem>
                 )}
                 {r.status === "confirmed" && (
-                  <DropdownMenuItem onClick={() => handleStatusChange(r.id, "no_show")}>
-                    <CalendarX className="h-4 w-4 mr-2 text-muted-foreground" /> Tidak Hadir
+                  <DropdownMenuItem onClick={() => handleNoShow(r)} disabled={notYet(r)} data-testid={`btn-no-show-${r.id}`}>
+                    <CalendarX className="h-4 w-4 mr-2 text-muted-foreground" /> Tidak Hadir{notYet(r) ? " (mulai harinya)" : ""}
                   </DropdownMenuItem>
                 )}
                 {["pending", "waitlist", "confirmed", "rescheduled"].includes(r.status) && (
@@ -425,8 +446,9 @@ export default function ReservationList() {
                     onClick={() => handleStatusChange(selected.id, "completed")} disabled={statusLoading}>
                     <UserCheck className="h-3.5 w-3.5" /> Selesai
                   </Button>
-                  <Button size="sm" variant="outline"
-                    onClick={() => handleStatusChange(selected.id, "no_show")} disabled={statusLoading}>
+                  <Button size="sm" variant="outline" data-testid="detail-no-show"
+                    title={notYet(selected) ? "Baru bisa dicatat pada hari reservasinya" : undefined}
+                    onClick={() => handleNoShow(selected)} disabled={statusLoading || notYet(selected)}>
                     <CalendarX className="h-3.5 w-3.5" /> Tidak Hadir
                   </Button>
                 </>
@@ -502,9 +524,11 @@ export default function ReservationList() {
               </Button>
               <div className="flex gap-2">
                 <Button variant="outline" onClick={() => setDetailOpen(false)}>Tutup</Button>
-                <Button variant="outline" onClick={() => navigate(`/outlet/reservations/${selected.id}/edit`)} data-testid="btn-edit-reservation">
-                  <Edit2 className="h-4 w-4" /> Edit
-                </Button>
+                {canEdit && (
+                  <Button variant="outline" onClick={() => navigate(`/outlet/reservations/${selected.id}/edit`)} data-testid="btn-edit-reservation">
+                    <Edit2 className="h-4 w-4" /> Edit
+                  </Button>
+                )}
               </div>
             </DialogFooter>
           </DialogContent>

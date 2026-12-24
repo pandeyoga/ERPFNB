@@ -96,6 +96,8 @@ async def _paid(time: str = "19:00", *, amount: float = DP, then: str = "cancell
     await receive_deposit(r["id"], user_id=B["id"], amount=amount, method="cash")
     if then in ("confirmed", "no_show"):
         await update_status(r["id"], "confirmed", user_id=A["id"])
+    if then == "no_show":      # Tidak Hadir baru bisa dicatat pada harinya (WIB)
+        await core_db.get_db().reservations.update_one({"id": r["id"]}, {"$set": {"reservation_date": today_str()}})
     if then in ("cancelled", "no_show"):
         await update_status(r["id"], then, user_id=A["id"], reason="Tamu batal")
     return await core_db.get_db().reservations.find_one({"id": r["id"]}, {"_id": 0})

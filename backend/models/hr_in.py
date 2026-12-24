@@ -155,6 +155,12 @@ class PayrollCreateIn(BodyIn):
     notes: Optional[Text] = None
 
 
+class PayrollDecisionIn(BodyIn):
+    """Setujui/posting payroll: `confirm_unposted_variable` = pengguna sadar ada service charge/insentif periode ini yang
+    belum diposting dan tidak ikut dibayar (409 `VARIABLE_PAY_NOT_POSTED` bila tidak dikirim)."""
+    confirm_unposted_variable: bool = False
+
+
 class SalaryComponentIn(BodyIn):
     code: Optional[Short] = None
     name: Optional[Short] = None

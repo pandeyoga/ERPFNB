@@ -148,6 +148,7 @@ ENTITY_QUERY_PROFILES = {
         "status_field": "status",
         "amount_label": "Jam",
         "describe": lambda d: f"{d.get('doc_no')} · Lembur {d.get('employee_name', '?')} {date_label(d.get('date') or '')}",
+        "summary": lambda d: f"{date_label(d.get('date'))}, pukul {d.get('start_time')} sampai {d.get('end_time')}",
         "link": lambda d: "/hr/requests?tab=overtime",
         "secondary": "employee_id",
     },

@@ -156,8 +156,9 @@ async def _payroll(outlets, users: dict, today: date) -> int:
         if not await get_db().employees.count_documents({"outlet_id": o["id"], "deleted_at": None}):
             continue
         p = await cycle.create_payroll({"period": period, "outlet_id": o["id"]}, user=users["hr_officer"])
-        await cycle.approve_payroll(p["id"], user=users["hr_manager"])
-        await cycle.post_payroll(p["id"], user=users["admin"])
+        # data demo: service charge bulan itu dihitung terpisah (seed_hr_demo), sengaja tidak ikut payroll ini
+        await cycle.approve_payroll(p["id"], user=users["hr_manager"], confirm_unposted_variable=True)
+        await cycle.post_payroll(p["id"], user=users["admin"], confirm_unposted_variable=True)
         n += 1
     return n
 

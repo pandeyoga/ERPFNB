@@ -637,7 +637,8 @@ export default function DailySalesForm() {
                 data-testid="daily-sales-voucher-discount-value">
                 <span className="text-xs font-medium text-emerald-700 dark:text-emerald-300">Diskon diterapkan</span>
                 <span className="text-sm font-semibold tabular-nums text-emerald-800 dark:text-emerald-200">
-                  {fmtRp(form.voucher_discount_amount)}
+                  {form.voucher_meta?.discount_type === "percentage" && !(revenueTotal > 0)
+                    ? `${form.voucher_meta.discount_value}%, dihitung setelah penjualan diisi` : fmtRp(form.voucher_discount_amount)}
                 </span>
               </div>
             </div>

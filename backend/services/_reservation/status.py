@@ -5,10 +5,10 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from core.db import get_db
-from core.clock import now_local
+from core.clock import date_label, now_local, today_str
 from core.money import read_cents
 from models.reservation import DEPOSIT_STATUSES
-from services._reservation._common import _now, logger
+from services._reservation._common import _now, logger, require_upcoming
 from services._reservation.crud import get_reservation
 
 
@@ -39,6 +39,10 @@ async def update_status(
         raise ValidationError(
             f"Tidak dapat mengubah status dari '{current}' ke '{new_status}'"
         )
+    if new_status == "no_show" and (doc.get("reservation_date") or "") > today_str():      # hari bisnis WIB (IJ-10)
+        from core.exceptions import ValidationError
+        raise ValidationError(f"Reservasi ini untuk {date_label(doc['reservation_date'])}. Tidak Hadir baru bisa dicatat pada "
+                              "hari itu. Bila tamu membatalkan, pakai Batalkan.")
 
     # Cancellation deadline policy
     if new_status == "cancelled" and current in ["pending", "confirmed"]:
@@ -131,6 +135,7 @@ async def reschedule_reservation(
         raise ValidationError(
             f"Reservasi dengan status '{current_status}' tidak dapat dijadwalkan ulang."
         )
+    require_upcoming(new_date, "new_date")
     now = _now()
     history_entry = {
         "old_date": doc.get("reservation_date"),
@@ -234,7 +239,7 @@ async def send_confirmation(
     reservation_id: str,
     channel: str = "whatsapp",
 ) -> dict:
-    """Stub: mark notification as to be sent."""
+    """Catat pesan konfirmasi. Belum ada yang mengirim isi `notification_queue`, jadi jawabannya tidak menjanjikan itu."""
     db = get_db()
     res = await get_reservation(reservation_id)
     if not res:
@@ -254,4 +259,4 @@ async def send_confirmation(
         "created_at": _now(),
     }
     await db.notification_queue.insert_one(log_entry)
-    return {"success": True, "message": f"Konfirmasi dijadwalkan via {channel}"}
+    return {"success": True, "message": "Pesan konfirmasi dicatat, tetapi belum ada pengirim otomatis. Hubungi tamunya langsung."}

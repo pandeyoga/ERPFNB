@@ -84,6 +84,10 @@ export default function CMSOutlets() {
     setFormOpen(true);
   };
 
+  /** Nama toko situs lain yang tertaut ke outlet ERP yang sama ("" = tidak ada). */
+  const sharedWith = (erpId, exceptId) => (erpId
+    ? items.filter(o => o.erp_outlet_id === erpId && o.id !== exceptId).map(o => o.name).join(", ") : "");
+
   const handleClone = async (item) => {
     setCloningId(item.id);
     try {
@@ -226,6 +230,9 @@ export default function CMSOutlets() {
                   {item.phone && <span className="inline-flex items-center gap-1"><Phone className="h-3 w-3" /> {item.phone}</span>}
                   {item.area && <span className="inline-flex items-center gap-1"><MapPin className="h-3 w-3" /> {item.area}</span>}
                   {item.erp_outlet_name && <span className="inline-flex items-center gap-1"><Link2 className="h-3 w-3" /> Outlet ERP: {item.erp_outlet_name}</span>}
+                  {sharedWith(item.erp_outlet_id, item.id) && (
+                    <span className="text-amber-800 dark:text-amber-400">Tertaut ke outlet ERP yang sama dengan {sharedWith(item.erp_outlet_id, item.id)}</span>
+                  )}
                 </div>
                 <div className="flex gap-1 mt-2 flex-wrap">
                   {(item.features || []).map(f => (
@@ -291,6 +298,12 @@ export default function CMSOutlets() {
               <p className="text-xs text-muted-foreground">
                 Reservasi dari situs masuk ke outlet ini. Bila belum ditautkan, situs hanya menampilkan telepon dan WhatsApp outlet.
               </p>
+              {sharedWith(form.erp_outlet_id, editing) && (
+                <p className="text-xs text-amber-800 dark:text-amber-400" role="status" data-testid="outlet-erp-shared">
+                  Outlet ERP ini sudah ditautkan ke {sharedWith(form.erp_outlet_id, editing)}. Reservasi keduanya akan tercampur di
+                  satu toko, tanpa catatan dari halaman mana tamu memesan.
+                </p>
+              )}
             </div>
             <div className="space-y-1">
               <Label htmlFor="outlet-form-alamat">Alamat</Label>

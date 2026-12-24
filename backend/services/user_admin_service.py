@@ -21,7 +21,7 @@ from pymongo.errors import DuplicateKeyError
 from core.audit import log as audit_log
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
-from core.security import USER_SAFE_PROJECTION, get_user_permissions, hash_password_async, scoped_outlet_ids
+from core.security import USER_SAFE_PROJECTION, get_user_permissions, hash_password_async, is_active_user, scoped_outlet_ids
 from core.validators import validate_password_strength
 from repositories.base import Repo
 from core.clock import now_iso as _now
@@ -246,6 +246,41 @@ async def update_user(user_id: str, sent: dict, *, actor: dict) -> dict:
         # S-12 / R3-02: nonaktif lewat dialog Edit = sama dengan DELETE — semua sesi & kanal (WA, otomasi, digest) mati
         await deactivate_channels(user_id, by=actor["id"])
     return serialize(after)
+
+
+async def outlet_access_review(outlet_id: str, *, actor: dict) -> Optional[dict]:
+    """Pengguna aktif yang aksesnya mencakup semua toko LAIN tetapi belum toko ini (toko baru / diaktifkan lagi).
+
+    Status Group dihitung dari daftar toko (`core/security.attach_outlet_scope`), jadi begitu ada toko baru mereka tidak
+    lagi bisa melihat angka gabungan. Akses tidak diberikan otomatis: di usaha satu toko, kasir pun "mencakup semua toko".
+    Pelaku yang boleh memberi akses mendapat daftarnya dan memutuskan (lewat `update_user`, aturan & audit yang sama
+    dengan layar Pengguna); yang lain hanya mendapat jumlahnya dan nama yang bisa dimintai tolong. None = tidak ada."""
+    db = get_db()
+    others = {o["id"] async for o in db.outlets.find({"deleted_at": None, "id": {"$ne": outlet_id}}, {"_id": 0, "id": 1})}
+    if not others:
+        return None
+    roles = {r["id"]: r async for r in db.roles.find({"deleted_at": None}, {"_id": 0, "id": 1, "name": 1, "permissions": 1})}
+
+    def perms(u: dict) -> set:
+        return {p for rid in u.get("role_ids") or [] for p in (roles.get(rid) or {}).get("permissions") or []}
+
+    affected, granters = [], []
+    async for u in db.users.find({"deleted_at": None, "status": "active"}, USER_SAFE_PROJECTION).sort("full_name", 1):
+        if not is_active_user(u):
+            continue
+        ids, own = set(u.get("outlet_ids") or []), perms(u)
+        if "*" in own:
+            granters.append(u.get("full_name") or u.get("email"))
+        elif "*" not in ids and outlet_id not in ids and others <= ids:
+            affected.append({"id": u["id"], "full_name": u.get("full_name") or u.get("email"),
+                             "roles": [roles[rid]["name"] for rid in u.get("role_ids") or [] if rid in roles]})
+    if not affected:
+        return None
+    # sama dengan `guard_assignment`: toko baru belum ada di lingkup pelaku yang daftar tokonya ditulis satu per satu
+    mine = set(actor.get("permissions") or [])
+    if "*" in mine or ("admin.user.update" in mine and "*" in (actor.get("outlet_ids") or [])):
+        return {"outlet_id": outlet_id, "count": len(affected), "can_grant": True, "users": affected}
+    return {"outlet_id": outlet_id, "count": len(affected), "can_grant": False, "ask": granters[:5]}
 
 
 async def reset_password(user_id: str, new_password: str, *, actor: dict) -> None:

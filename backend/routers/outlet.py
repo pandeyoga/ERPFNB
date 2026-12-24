@@ -33,6 +33,12 @@ def _fmt_dt(val) -> Optional[str]:
 _parse_dt = voucher_service.parse_dt  # satu pembaca tanggal tersimpan (voucher_service)
 
 
+def _only_outlet(user: dict) -> Optional[str]:
+    """Toko kasir bila aksesnya tepat satu toko; None = harus dipilih ('*' = semua toko, bukan id toko)."""
+    ids = user.get("outlet_ids") or []
+    return ids[0] if len(ids) == 1 and ids[0] != "*" else None
+
+
 # ── Schemas ─────────────────────────────────────────────────
 class VoucherValidateIn(BodyIn):
     """POST /api/outlet/vouchers/validate (DailySalesFormPkg) — P3 / G9: dulu `dict` mentah."""
@@ -271,9 +277,12 @@ async def claim_voucher_at_outlet(
     if not code_clean:
         return ok_envelope({"success": False, "message": "Kode voucher wajib diisi"})
 
-    first = (user.get("outlet_ids") or [None])[0]
-    outlet_id = payload.outlet_id or (None if first == "*" else first)      # '*' = semua toko, bukan id toko
     from core.security import enforce_outlet_scope
+    # Akses lebih dari satu toko: dulu tercatat diam-diam di toko pertama dalam daftar pengguna
+    outlet_id = payload.outlet_id or _only_outlet(user)
+    if not outlet_id:
+        return ok_envelope({"success": False, "status": "outlet_required",
+                            "message": "Pilih toko yang menyerahkan hadiah ini dulu, lalu klaim lagi."})
     enforce_outlet_scope(user, outlet_id)
     return ok_envelope(await voucher_service.claim_at_outlet(
         code_clean, outlet_id=outlet_id, staff_id=user.get("id"), staff_note=payload.staff_note))
@@ -385,18 +394,19 @@ async def cashier_add_loyalty_points(
     order_ref = (payload.order_ref or "").strip()
     if not order_ref:
         raise HTTPException(status_code=400, detail="order_ref (nomor struk) wajib diisi")
+    if len(order_ref) > 100:
+        raise HTTPException(status_code=400, detail="Nomor struk terlalu panjang (paling banyak 100 karakter)")
     if amount_sen > _CASHIER_MAX_AMOUNT_SEN:
         raise HTTPException(status_code=400, detail=f"Nominal melebihi batas {rp(cents_to_float(_CASHIER_MAX_AMOUNT_SEN))}")
     # DUP-09/POS-04: a receipt number is unique per OUTLET (two outlets may both print "TRX-001")
-    from core.security import enforce_outlet_scope, scoped_outlet_ids
-    scope = scoped_outlet_ids(user)
-    outlet_id = (payload.outlet_id or "").strip() or (scope[0] if scope and len(scope) == 1 else None)
+    from core.security import enforce_outlet_scope
+    outlet_id = (payload.outlet_id or "").strip() or _only_outlet(user)
     if not outlet_id:
-        raise HTTPException(status_code=400, detail="outlet_id wajib diisi (akses lebih dari satu outlet)")
+        raise HTTPException(status_code=400, detail="Pilih toko tempat transaksi ini terjadi dulu, lalu simpan lagi")
     enforce_outlet_scope(user, outlet_id)
-    ref_key = f"{outlet_id}:{order_ref}"
-    from services.loyalty_service import has_transaction_for_refs
-    if await has_transaction_for_refs(db, "cashier_entry", [ref_key, order_ref]):
+    from services.loyalty_service import receipt_awarded, receipt_key
+    ref_key = f"{outlet_id}:{receipt_key(order_ref)}"
+    if await receipt_awarded(db, outlet_id, order_ref):
         raise HTTPException(status_code=409, detail=f"Poin untuk struk {order_ref} sudah pernah diberikan")
 
     # 1. Lookup or create customer (new member requires recorded consent — KP-23)
@@ -503,13 +513,15 @@ async def cashier_lookup_customer(
 ):
     """Quick lookup customer by phone for cashier UI.
 
-    Returns customer info if found, or null (no 404) — cashier will auto-create.
+    Returns customer info if found, or null (no 404) — cashier will auto-create. Nomor yang tidak sah ditolak di sini,
+    bukan sesudah kasir mengisi semuanya.
     """
-    from services.customer_service import get_customer_by_phone
+    from services.customer_service import get_customer_by_phone, require_phone
     from services.loyalty_service import TIER_MULTIPLIERS
 
     customer = await get_customer_by_phone(db, phone)
     if not customer:
+        require_phone(phone)
         return ok_envelope(None)
 
     multiplier = TIER_MULTIPLIERS.get(customer.loyalty_tier, 1.0)

@@ -64,6 +64,7 @@ export const MONEY_ROUTES = [
   ["POST", "/api/hr/advances/{adv_id}/reject"],
   ["POST", "/api/hr/advances/{adv_id}/installments/{period}/mark-paid"],
   ["POST", "/api/me/advances"],
+  ["POST", "/api/me/advances/{adv_id}/cancel"],
   ["POST", "/api/me/reimbursements"],
   ["POST", "/api/me/reimbursements/{rid}/cancel"],
   ["POST", "/api/hr/reimbursements/{rid}/approve"],

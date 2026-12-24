@@ -104,7 +104,7 @@ async def notify_pending_approvers(entity_type: str, entity: dict, *, state: dic
     outlet_id = entity.get("outlet_id")
     from services._approval.authority import cannot_act
     approvers = await _resolve_eligible_approvers(step, outlet_id=outlet_id)
-    title = f"Approval needed: {_doc_descriptor(entity_type, entity)}"
+    title = f"Perlu persetujuan: {_doc_descriptor(entity_type, entity)}"
     body_parts = [step.get("label") or f"Step {step_idx + 1}"]
     if state.get("amount"):
         body_parts.append(f"Rp {state['amount']:,.0f}".replace(",", "."))  # rupiah cermin sen dari evaluate
@@ -135,13 +135,15 @@ async def notify_creator(entity_type: str, entity: dict, *, kind: str,
         return False
     if actor and actor.get("id") == creator_id:
         return False
-    title_pref = "Approved" if kind == "approved" else "Rejected"
+    title_pref = "Disetujui" if kind == "approved" else "Ditolak"
     title = f"{title_pref}: {_doc_descriptor(entity_type, entity)}"
     body = reason if kind == "rejected" else (
-        f"Disetujui oleh {actor.get('full_name')}" if actor and actor.get("full_name") else "Approval selesai"
+        f"Disetujui oleh {actor.get('full_name')}" if actor and actor.get("full_name") else "Persetujuan selesai"
     )
     type_ = "done" if kind == "approved" else "urgent"
-    link = _entity_link(entity_type, entity.get("id"))
+    from services._hr.request_notices import own_request_link
+    # kasbon/cuti yang diajukan karyawannya sendiri → Pengajuan Saya, bukan layar HR yang tidak bisa ia buka
+    link = await own_request_link(entity_type, entity, creator_id) or _entity_link(entity_type, entity.get("id"))
     if entity_type == "purchase_request" and entity.get("source") in ("kdo", "bdo", "fdo"):
         # Pembuat pesanan dapur/bar/floor tidak punya izin halaman PR → buka di Daily Orders (M-217)
         link = f"/outlet/daily-orders?type={entity['source']}&id={entity.get('id')}"
