@@ -45,17 +45,35 @@ def test_settlement_toko_bernama_umum_tidak_diusulkan_ke_toko_lain(db, frozen):
     assert benar["status"] == "usulan" and _credit(benar) == {o["The Bakery"]: 1_000_000}
 
 
+def test_setoran_tunai_mengikuti_toko_di_keterangan_dan_tidak_menebak(db, frozen):
+    """Dulu toko pertama yang nominalnya sama diusulkan, walau keterangan mutasi menyebut toko lain."""
+    async def go():
+        ctx = await _settle_world(db)
+        o = await _named_stores(db, "The Bakery", "The Lounge")
+        await _sales(db, o["The Lounge"], _d(1), (1_000_000, 0, 0), [("CASH", 1_000_000)])
+        lain = await _recon(ctx, (0, "SETORAN TUNAI THE BAKERY", 1_000_000))
+        await _sales(db, o["The Bakery"], _d(1), (1_000_000, 0, 0), [("CASH", 1_000_000)])
+        sama = await _recon(ctx, (0, "SETORAN TUNAI", 1_000_000))
+        jelas = await _recon(ctx, (0, "SETORAN TUNAI THE BAKERY 2", 1_000_000))
+        return o, lain["rows"][0], sama["rows"][0], jelas["rows"][0]
+
+    o, lain, sama, jelas = run(go())
+    assert not lain.get("lines") and "di The Bakery" in lain["explanation"], lain
+    assert not sama.get("lines") and "The Bakery" in sama["explanation"] and "The Lounge" in sama["explanation"], sama
+    assert _credit(jelas) == {o["The Bakery"]: 1_000_000}
+
+
 @pytest.mark.parametrize("ket,toko", [
     ("SETTLEMENT EDC THE BAKERY", {"b"}), ("STLM THE BAKERY KEMANG QRIS", {"bk"}), ("QRIS THE BAKERY-KEMANG", {"bk"}),
     ("QRIS KEMANG", {"bk", "kk"}), ("QRIS LOUNGE", {"l"}), ("EDC LNG 0012", {"l"}), ("EDC MERCHANT BAKERY", None),
     ("THEBAKERY", None), ("QRIS 001", None), ("", None)])
 def test_nama_toko_di_keterangan_mutasi(ket, toko):
-    from services.ai_finance.settlement import _named_outlets
+    from services.ai_finance.settlement import named_outlets
     outlets = {"b": {"name": "The Bakery", "code": "BK"}, "bk": {"name": "The Bakery Kemang", "code": "BKM"},
                "kk": {"name": "Kopi Kemang", "code": "KKM"}, "l": {"name": "The Lounge", "code": "LNG"}}
-    assert _named_outlets(ket, outlets) == toko
+    assert named_outlets(ket, outlets) == toko
     # kata yang dipakai semua toko (nama grup) tidak menunjuk toko mana pun
-    assert _named_outlets("QRIS AURORA", {"1": {"name": "Aurora Satu"}, "2": {"name": "Aurora Dua"}}) is None
+    assert named_outlets("QRIS AURORA", {"1": {"name": "Aurora Satu"}, "2": {"name": "Aurora Dua"}}) is None
 
 
 # ───────────────────────────── payment run satu transfer & selisih nominal ─────────────────────────────
@@ -248,7 +266,7 @@ def test_tagihan_yang_sudah_diajukan_tidak_ditawarkan_penuh_lagi(db, frozen):
         lihat.append(await sisa())
         with pytest.raises(ValidationError) as e:
             await ps.create_payment({**ap, "amount": 1_100_000}, user=A)
-        assert "Rp 700.000,00" in str(e.value)                       # format rupiah Indonesia, sama dengan sisa di layar
+        assert "(Rp 700.000)" in str(e.value)                       # sama dengan sisa di layar, dan menyebut Payment penahannya
         dua = await ps.create_payment({**ap, "amount": 700_000}, user=A)
         lihat.append(await sisa())
         await ps.cancel_payment(dua["id"], user=A, reason="salah vendor")

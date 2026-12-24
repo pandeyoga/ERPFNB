@@ -138,10 +138,10 @@ def _hints(desc: str, data: dict) -> tuple[Optional[set], Optional[set]]:
         named, kinds = True, kinds | (_subset(methods, card, "kredit", "credit") or card)
     if not (kinds & card) and words & {"edc", "kartu", "card", "visa", "mastercard", "gpn", "jcb"}:
         named, kinds = True, kinds | card
-    return (kinds if named else None), _named_outlets(desc, data["outlets"])
+    return (kinds if named else None), named_outlets(desc, data["outlets"])
 
 
-def _named_outlets(desc: str, outlets: dict) -> Optional[set]:
+def named_outlets(desc: str, outlets: dict) -> Optional[set]:
     """Toko yang disebut keterangan mutasi: kode, nama lengkap sebagai frasa ("The Bakery" — juga bila semua katanya umum),
     atau kata khas namanya. Kata yang dipakai beberapa toko ("Kemang") = salah satu dari toko-toko itu. None = tidak disebut."""
     said = _words(desc)

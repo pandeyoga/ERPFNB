@@ -172,17 +172,25 @@ async def _propose(row: dict, kind: str, platform: Optional[str], ctx: dict) -> 
                     "window": days}
         return {"confidence": conf, "explanation": why, "lines": lines, "window": days,
                 "unvalidated": not all(series[d]["validated"] for d in days if d in series)}
-    # setoran tunai: satu toko, satu hari, nominal persis (±Rp1.000)
-    for back in range(0, 4):
-        dd = (rdate - timedelta(days=back)).isoformat()
-        for oid, booked in (series.get(dd) or {"by_outlet": {}})["by_outlet"].items():
-            if abs(to_cents(booked) - amt_sen) <= _CASH_TOL_SEN:
-                return {"confidence": 0.85, "window": [dd], "outlet_id": oid,
-                        "explanation": f"Setoran tunai penjualan {dd} toko {ctx['outlets'].get(oid, oid)} {_rp(booked)}",
-                        "lines": [{"coa_id": bank, "dr": amt, "cr": 0, "memo": f"Setoran tunai {dd}", "dim_outlet": oid},
-                                  {"coa_id": gm["cash_on_hand"], "dr": 0, "cr": amt, "memo": f"Setoran tunai {dd}", "dim_outlet": oid}]}
-    return {"explanation": "Tidak ada penjualan tunai satu toko dengan nominal sama (±Rp1.000) 0–3 hari sebelumnya — setoran "
-                           "gabungan beberapa hari/toko perlu dicocokkan manual.", "lines": None}
+    # setoran tunai: satu toko, satu hari, nominal persis (±Rp1.000). Toko yang disebut keterangan mutasi mengikat; dua toko
+    # bernominal sama tidak ditebak (dulu yang pertama ketemu, walau keterangannya menyebut toko lain).
+    named = settlement.named_outlets(row.get("description") or "", {i: {"name": n} for i, n in ctx["outlets"].items()})
+    hits = [(dd, oid, booked) for dd in ((rdate - timedelta(days=back)).isoformat() for back in range(4))
+            for oid, booked in (series.get(dd) or {"by_outlet": {}})["by_outlet"].items()
+            if abs(to_cents(booked) - amt_sen) <= _CASH_TOL_SEN and (not named or oid in named)]
+    if len({oid for _, oid, _ in hits}) == 1:
+        dd, oid, booked = hits[0]
+        return {"confidence": 0.85, "window": [dd], "outlet_id": oid,
+                "explanation": f"Setoran tunai penjualan {dd} toko {ctx['outlets'].get(oid, oid)} {_rp(booked)}",
+                "lines": [{"coa_id": bank, "dr": amt, "cr": 0, "memo": f"Setoran tunai {dd}", "dim_outlet": oid},
+                          {"coa_id": gm["cash_on_hand"], "dr": 0, "cr": amt, "memo": f"Setoran tunai {dd}", "dim_outlet": oid}]}
+    if hits:
+        which = ", ".join(f"{ctx['outlets'].get(oid, oid)} ({dd})" for dd, oid, _ in hits)
+        return {"explanation": f"Nominalnya sama dengan penjualan tunai {which}. Keterangan mutasi tidak menyebut tokonya, jadi "
+                               "perlu dicocokkan manual.", "lines": None}
+    store = f" di {', '.join(ctx['outlets'][i] for i in sorted(named))}" if named else ""
+    return {"explanation": f"Tidak ada penjualan tunai satu toko{store} dengan nominal sama (±Rp1.000) 0–3 hari sebelumnya — "
+                           "setoran gabungan beberapa hari/toko perlu dicocokkan manual.", "lines": None}
 
 
 async def _ai_explain(rows: list[dict], ctx: dict, user_id: str) -> dict[str, dict]:
