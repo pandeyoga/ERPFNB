@@ -749,6 +749,16 @@ Langkah sama dengan §4h (backup BSON dulu). Tidak ada `.env` baru dan tidak ada
     akunnya tidak cocok tetap jalan sampai diubah: periksa di Master Data › Kategori.
 28. **Forecasting** — ramalan beban kini memakai rata-rata 28 hari. Peringatan Forecast Guard bisa muncul lebih awal dari biasanya.
 
+**Payroll, toko baru & impor**
+
+29. **Service charge yang tertinggal** — buka HR › Compensation dan cari service charge berstatus "Dihitung" atau "Disetujui" pada bulan yang
+    payroll-nya sudah diposting. Bagian karyawan itu belum pernah dibayar; bayar lewat Payment (layarnya menyebut akunnya).
+    Mulai versi ini payroll bertanya dulu bila ada service charge atau insentif yang belum diposting.
+30. **Akses toko** — bila pernah menambah toko, periksa di Admin › Pengguna bahwa pengguna Finance dan Owner sudah mencakup toko itu. Yang belum
+    mencakup semua toko tidak melihat angka Group. Mulai versi ini sistem bertanya setiap kali toko ditambah.
+31. **Impor Excel** — paling banyak 1.000 baris per berkas. Sel kosong tidak lagi menghapus data lama; kosongkan isian lewat layarnya.
+32. **Kasir dengan akses lebih dari satu toko** wajib memilih toko saat klaim voucher dan input poin.
+
 ## 5. Backup
 
 `install.sh` memasang backup harian `fnb-erp-backup` (cron 02:30, log `/var/log/fnb-erp-backup.log`) ke

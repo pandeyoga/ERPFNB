@@ -39,17 +39,6 @@ async def list_all_listings(*, limit: int = 200) -> list[dict]:
     return await get_db().job_listings.find({}, {"_id": 0}).sort("created_at", -1).to_list(length=limit)
 
 
-async def update_listing(listing_id: str, updates: dict) -> Optional[dict]:
-    """Ubah field lowongan (daftar-putih dari model body pemanggil) + `updated_at`; kembalikan dokumen terbaru tanpa
-    `_id`, None bila lowongan tidak ada. P3 / G8: dulu `update_one` + `find_one` langsung di `routers/hr.py`."""
-    db = get_db()
-    res = await db.job_listings.update_one({"id": listing_id},
-                                           {"$set": {**updates, "updated_at": datetime.now(timezone.utc)}})
-    if res.matched_count == 0:
-        return None
-    return await db.job_listings.find_one({"id": listing_id}, {"_id": 0})
-
-
 async def create_listing(data: dict, *, user: Optional[dict] = None) -> dict:
     """Simpan lowongan baru (field dari form CMS) + stempel waktu & pembuat."""
     now = datetime.now(timezone.utc)
