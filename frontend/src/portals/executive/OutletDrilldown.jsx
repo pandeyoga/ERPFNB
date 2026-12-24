@@ -230,7 +230,7 @@ export function PLBreakdown({ pl }) {
       </div>
       <p className="text-xs text-muted-foreground" data-testid="outlet-pl-note">
         Belanja toko periode ini: petty cash {fmtRp(pl.petty_cash_expense)}, urgent purchase {fmtRp(pl.urgent_purchase_expense)}.
-        Yang sudah disetujui tercatat di akun bebannya di atas, jadi tidak dikurangkan lagi.
+        Yang sudah diposting masuk buku besar lewat akunnya masing-masing, jadi tidak dikurangkan lagi di sini.
       </p>
     </div>
   );
