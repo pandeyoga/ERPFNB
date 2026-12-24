@@ -381,6 +381,27 @@ async def _outlet(db) -> None:
                                         "is_active": True, "deleted_at": None})
 
 
+def test_sec5_member_created_by_staff_is_audited(db):
+    """Member yang dibuat otomatis dari kasir dan dari reservasi staf ikut tercatat, atas nama stafnya."""
+    async def go():
+        await _outlet(db)
+        staff = await make_user(db, ["*"])
+        async with client() as c:
+            r = await c.post("/api/reservations", headers=staff, json={
+                "outlet_id": "o-1", "reservation_date": FUTURE, "reservation_time": "19:00", "pax": 2,
+                "customer_name": "Tamu Reservasi", "customer_phone": PHONE})
+            assert r.status_code == 200 and r.json()["data"]["member_created"], r.text
+            r = await c.post("/api/outlet/loyalty/cashier/add-points", headers=staff, json={
+                "outlet_id": "o-1", "phone": PHONE2, "amount_idr": 50_000, "order_ref": "STRUK-1",
+                "consent_membership": True})
+            assert r.status_code == 200, r.text
+        log = await _audits(db, entity_type="loyalty_customer", action="create")
+        assert {a["entity_id"] for a in log} == {m["id"] async for m in db.customers.find()} and len(log) == 2
+        assert {a["user_id"] for a in log} == {staff["X-Test-User"]}
+        assert "Tamu Reservasi" not in json.dumps(log) and "81234567890" not in json.dumps(log)
+    run(go())
+
+
 def test_sec10_public_reservation_message_is_generic_staff_gets_detail(db):
     async def go():
         await _outlet(db)

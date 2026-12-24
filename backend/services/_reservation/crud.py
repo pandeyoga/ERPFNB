@@ -137,6 +137,7 @@ async def create_reservation(
                 customer_phone=phone,
                 customer_email=payload.get("customer_email"),
                 source=payload.get("source", "website"),
+                actor=created_by,
             )
 
         # Resolve outlet/brand

@@ -67,6 +67,12 @@ def _audit_diff(before: dict, after: dict) -> tuple[dict, dict]:
     return b, {k: f"{v} (diubah)" if v is not None and v == b.get(k) else v for k, v in a.items()}
 
 
+async def audit_member_created(customer_doc: dict, actor: Optional[str]) -> None:
+    """Catat member baru (daftar sendiri, admin, kasir, reservasi) di audit_log dengan identitas tersamar."""
+    await audit_log(user_id=actor, entity_type=AUDIT_ENTITY, entity_id=customer_doc["id"], action="create",
+                    after=mask_fields({k: customer_doc.get(k) for k in IDENTITY_FIELDS}, IDENTITY_FIELDS))
+
+
 async def create_customer(db: AsyncIOMotorDatabase, customer_data: CustomerCreate, *,
                           actor: Optional[str] = None) -> CustomerInDB:
     """Create new customer. `actor` = staf yang membuat; kosong = member mendaftar sendiri."""
@@ -107,8 +113,7 @@ async def create_customer(db: AsyncIOMotorDatabase, customer_data: CustomerCreat
         await insert_with_unique_code(db.customers, customer_doc, "referral_code", generate_referral_code)
     except DuplicateKeyError:
         raise IdentityTakenError("Nomor HP atau email sudah terdaftar")
-    await audit_log(user_id=actor or member_actor(customer_id), entity_type=AUDIT_ENTITY, entity_id=customer_id,
-                    action="create", after=mask_fields({k: customer_doc[k] for k in IDENTITY_FIELDS}, IDENTITY_FIELDS))
+    await audit_member_created(customer_doc, actor or member_actor(customer_id))
     return CustomerInDB(**customer_doc)
 
 
@@ -283,8 +288,7 @@ async def create_customer_from_phone(
         if existing:
             return existing
         raise
-    await audit_log(user_id=actor, entity_type=AUDIT_ENTITY, entity_id=customer_id, action="create",
-                    after=mask_fields({k: customer_doc[k] for k in IDENTITY_FIELDS}, IDENTITY_FIELDS))
+    await audit_member_created(customer_doc, actor)
     return CustomerInDB(**customer_doc)
 
 
