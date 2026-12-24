@@ -563,7 +563,7 @@ async def open_documents_for(*, item_id: str | None = None, outlet_id: str | Non
 
 async def list_grs(
     *, status: Optional[str] = None, outlet_id: Optional[str] = None,
-    outlet_ids: Optional[list[str]] = None, vendor_id: Optional[str] = None,
+    outlet_ids: Optional[list[str]] = None, vendor_id: Optional[str] = None, po_id: Optional[str] = None,
     date_from: Optional[str] = None, date_to: Optional[str] = None, search: Optional[str] = None,
     page: int = 1, per_page: int = 20,
 ):
@@ -577,6 +577,8 @@ async def list_grs(
         q["outlet_id"] = {"$in": outlet_ids}
     if vendor_id:
         q["vendor_id"] = vendor_id
+    if po_id:
+        q["po_id"] = po_id
     if date_from or date_to:
         q["receive_date"] = {**({"$gte": date_from} if date_from else {}), **({"$lte": date_to} if date_to else {})}
     if search:
@@ -972,7 +974,9 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
         if qty < 0 or rejected < 0:
             raise ValidationError("Qty tidak boleh negatif", field="qty_received")
         if qty <= 0 and rejected <= 0:
-            raise ValidationError("qty_received harus > 0", field="qty_received")
+            if po:
+                continue        # M-161: barang PO yang belum datang — tidak dicatat, sisanya tetap terbuka
+            raise ValidationError("Qty diterima harus lebih dari 0", field="qty_received")
         reject_reason = (ln.get("reject_reason") or "").strip() or None
         if rejected > 0 and reject_reason not in GR_REJECT_REASONS:
             raise ValidationError(f"Pilih alasan barang ditolak untuk {ln.get('item_name') or 'item'}",
@@ -1027,6 +1031,8 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
             "photo_id": (ln.get("photo_id") or None) if rejected > 0 else None,
             **inv_batches.gr_line_fields(ln),  # L-48 / ADR-0013: nomor batch & tanggal kedaluwarsa
         })
+    if not lines:
+        raise ValidationError("Isi qty diterima atau qty ditolak minimal untuk satu barang", field="qty_received")
     for ln, tax in zip(lines, doc_tax([ln["total_cost_sen"] for ln in lines], [ln["tax_rate"] for ln in lines])):
         ln.update(dual("tax_amount", tax))
     # total dokumen = Σ nominal baris (sen); cermin rupiah untuk pembaca lama di bawah (match, hutang)

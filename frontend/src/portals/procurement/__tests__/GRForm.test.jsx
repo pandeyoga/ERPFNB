@@ -1,0 +1,37 @@
+/** M-161: barang PO yang belum datang boleh diisi 0 — tidak dikirim, tidak dicatat "ditolak". */
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import GRForm from "../GRForm";
+
+const mockGet = jest.fn();
+const mockPost = jest.fn();
+const mockToastError = jest.fn();
+jest.mock("@/lib/api", () => ({ __esModule: true, default: { get: (...a) => mockGet(...a), post: (...a) => mockPost(...a) }, unwrap: (r) => r?.data?.data ?? null }));
+jest.mock("react-router-dom", () => ({ useNavigate: () => jest.fn(), useSearchParams: () => [new URLSearchParams("po=po1")], useLocation: () => ({ pathname: "/", search: "" }), Link: ({ children }) => <a href="/">{children}</a> }), { virtual: true });
+jest.mock("sonner", () => ({ toast: { error: (...a) => mockToastError(...a), success: jest.fn(), info: jest.fn(), warning: jest.fn() } }));
+const SCOPE = { scopedOutlets: [], outletId: "", setOutletId: () => {}, loaded: true };
+jest.mock("@/hooks/useOutletScope", () => ({ __esModule: true, default: () => SCOPE }));
+jest.mock("@/hooks/useOutletScopeGuard", () => ({ __esModule: true, default: () => {} }));
+jest.mock("@/components/shared/OutletScopePicker", () => ({ __esModule: true, default: () => null }));
+jest.mock("@/components/shared/PeriodLockBanner", () => ({ __esModule: true, default: () => null }));
+
+const PO = { id: "po1", doc_no: "PO-1", vendor_id: "v1", vendor_name: "Vendor", outlet_id: "o1",
+  lines: [{ item_id: "susu", item_name: "Susu", qty: 20, unit: "l", unit_cost: 1 }, { item_id: "keju", item_name: "Keju", qty: 10, unit: "kg", unit_cost: 1 }] };
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockGet.mockImplementation((url) => Promise.resolve({ data: { data: url === "/procurement/pos" ? [PO] : [] } }));
+  mockPost.mockResolvedValue({ data: { data: { id: "gr1", doc_no: "GR-1", status: "posted" } } });
+});
+
+test("qty 0 = belum datang: baris tidak dikirim; semua 0 ditolak dengan petunjuk", async () => {
+  render(<GRForm />);
+  const keju = (await screen.findAllByTestId("gr-line-qty-1"))[0];
+  fireEvent.change(keju, { target: { value: "0" } });
+  expect(screen.getAllByTestId("gr-line-not-arrived-1")[0]).toHaveTextContent("Belum datang");
+  await act(async () => { fireEvent.click(screen.getByTestId("gr-save")); });
+  expect(mockPost.mock.calls[0][1].lines.map((l) => [l.po_line_index, l.qty_received, l.qty_rejected])).toEqual([[0, 20, 0]]);
+  fireEvent.change(screen.getAllByTestId("gr-line-qty-0")[0], { target: { value: "" } });
+  await act(async () => { fireEvent.click(screen.getByTestId("gr-save")); });
+  expect(mockPost).toHaveBeenCalledTimes(1);
+  expect(mockToastError).toHaveBeenCalledWith(expect.stringContaining("minimal untuk satu barang"));
+});

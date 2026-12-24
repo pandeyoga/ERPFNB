@@ -296,6 +296,7 @@ async def list_grs(
     status: Optional[str] = None,
     outlet_id: Optional[str] = None,
     vendor_id: Optional[str] = None,
+    po_id: Optional[str] = None,
     date_from: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     date_to: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     search: Optional[str] = Query(None, max_length=60),
@@ -304,7 +305,7 @@ async def list_grs(
 ):
     outlet_ids = _list_scope(user, outlet_id)
     items, meta = await procurement_service.list_grs(
-        status=status, outlet_id=outlet_id, outlet_ids=outlet_ids, vendor_id=vendor_id,
+        status=status, outlet_id=outlet_id, outlet_ids=outlet_ids, vendor_id=vendor_id, po_id=po_id,
         date_from=date_from, date_to=date_to, search=search, page=page, per_page=per_page,
     )
     return ok_envelope(items, meta)

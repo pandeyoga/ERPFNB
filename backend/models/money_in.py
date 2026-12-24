@@ -328,12 +328,6 @@ class GoodsReceiptLineIn(BodyIn):
     batch_no: Optional[Code] = None
     expiry_date: OptDate = Field(None, description="Tanggal kedaluwarsa YYYY-MM-DD (kosong = tidak ada)")
 
-    @model_validator(mode="after")
-    def _some_qty(self):
-        if not ((self.qty_received or 0) > 0 or (self.qty_rejected or 0) > 0):
-            raise PydanticCustomError("qty_zero", "Qty diterima (atau qty ditolak) harus lebih dari 0")
-        return self
-
 
 class GoodsReceiptIn(BodyIn):
     """POST /api/procurement/grs — penerimaan barang + invoice vendor (hutang)."""
@@ -349,6 +343,18 @@ class GoodsReceiptIn(BodyIn):
     payment_terms_days: Optional[Days] = None
     notes: Optional[Text] = None
     lines: list[GoodsReceiptLineIn] = Field(min_length=1, max_length=500)
+
+    @field_validator("lines")
+    @classmethod
+    def _some_qty(cls, lines, info):
+        """M-161: baris PO tanpa qty = barang belum datang (dilewati service); tanpa PO setiap baris harus berisi."""
+        empty = [i for i, ln in enumerate(lines, 1) if not ((ln.qty_received or 0) > 0 or (ln.qty_rejected or 0) > 0)]
+        if len(empty) == len(lines):
+            raise PydanticCustomError("qty_zero", "Isi qty diterima atau qty ditolak minimal untuk satu barang")
+        if empty and not info.data.get("po_id"):
+            raise PydanticCustomError("qty_zero", "Baris {row}: qty diterima (atau qty ditolak) harus lebih dari 0",
+                                      {"row": empty[0]})
+        return lines
 
 
 class _PaymentFieldsIn(BodyIn):

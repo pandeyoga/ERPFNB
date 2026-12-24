@@ -412,3 +412,52 @@ def test_m135_rfq_from_pr_asks_only_for_the_remainder(db):
         with pytest.raises(ValidationError):
             await rs.create_rfq({"title": "Lagi", "vendor_ids": ["v-2"], "pr_ids": [pr["id"]]}, BUYER)
     run(go())
+
+
+# ─────────────────────────────── M-161 barang yang belum datang ───────────────────────────────
+
+async def _po_terkirim(*lines) -> dict:
+    from services import procurement_service as ps
+    po = await _po([], *lines)
+    await ps.send_po(po["id"], user=BUYER)
+    return po
+
+
+def _gr(po: dict, *lines, invoice_no: str = "INV-1") -> dict:
+    """Body GR seperti dikirim layar, lewat model route yang asli."""
+    from models.money_in import GoodsReceiptIn
+    return GoodsReceiptIn(po_id=po["id"], vendor_id=po["vendor_id"], outlet_id=po["outlet_id"], invoice_no=invoice_no,
+                          lines=[dict(ln) for ln in lines]).to_payload()
+
+
+def test_m161_item_not_arrived_is_zero_and_stays_open(db):
+    from services import procurement_service as ps
+
+    async def go():
+        po = await _po_terkirim(_ln("susu", 20, "l"), _ln("keju", 10, "kg"))
+        gr = await ps.post_gr(_gr(po, {"po_line_index": 0, "qty_received": 20}, {"po_line_index": 1, "qty_received": 0}),
+                              user=BUYER)
+        # keju yang belum datang tidak tercatat diterima maupun ditolak
+        assert [(ln["item_id"], ln["qty_received"], ln["qty_rejected"]) for ln in gr["lines"]] == [("susu", 20, 0)]
+        assert (await ps.get_po_by_id(po["id"]))["status"] == "partial"
+        await ps.post_gr(_gr(po, {"po_line_index": 1, "qty_received": 10}, invoice_no="INV-2"), user=BUYER)
+        assert (await ps.get_po_by_id(po["id"]))["status"] == "received"
+    run(go())
+
+
+def test_m161_receipt_still_needs_something(db):
+    from pydantic import ValidationError as BodyError
+    from models.money_in import GoodsReceiptIn
+    from services import procurement_service as ps
+
+    async def go():
+        po = await _po_terkirim(_ln("susu", 20, "l"))
+        with pytest.raises(BodyError, match="minimal"):
+            _gr(po, {"po_line_index": 0, "qty_received": 0})
+        with pytest.raises(BodyError, match="lebih dari 0"):       # tanpa PO: baris 0 tidak punya arti
+            GoodsReceiptIn(vendor_id="v-1", outlet_id="o-1", lines=[{"item_id": "susu", "qty_received": 1},
+                                                                    {"item_id": "keju", "qty_received": 0}])
+        with pytest.raises(ValidationError):
+            await ps.post_gr({"po_id": po["id"], "vendor_id": "v-1", "outlet_id": "o-1",
+                              "lines": [{"po_line_index": 0, "qty_received": 0}]}, user=BUYER)
+    run(go())
