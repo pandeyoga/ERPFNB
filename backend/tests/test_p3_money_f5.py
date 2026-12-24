@@ -218,7 +218,9 @@ async def _payroll_outputs(db, w: dict) -> dict:
     for period, c in w["cycles"].items():
         out[f"cycle_{period}"] = await get_payroll(c["id"])
         for eid in ("e-1", "e-2", "e-3"):
-            out[f"slip_{period}_{eid}"] = await get_payroll_payslip_data(c["id"], eid)
+            slip = await get_payroll_payslip_data(c["id"], eid)
+            slip.pop("slip")   # M-368: baris penyajian (sesudah golden diambil), diuji di tests/test_uat_i_2.py
+            out[f"slip_{period}_{eid}"] = slip
         je = await db.journal_entries.find_one({"source_type": "payroll", "source_id": c["id"]})
         out[f"je_{period}"] = sorted([(ln.get("coa_code") or ln["coa_id"], ln["dr"], ln["cr"]) for ln in je["lines"]],
                                      key=str)

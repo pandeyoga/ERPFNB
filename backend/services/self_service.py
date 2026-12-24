@@ -16,7 +16,7 @@ from typing import Optional
 from core.audit import log as audit_log
 from core.claims import claim_transition
 from core.db import get_db, serialize
-from core.exceptions import ForbiddenError, NotFoundError, ValidationError
+from core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from core.money import HALF_UP, dual, to_cents
 from services._money.spec import mark as money_mark
 from core.security import ensure_doc_scope, users_with_any_perm
@@ -316,13 +316,16 @@ async def mark_overtime_paid(cycle_id: str) -> int:
 
 # ---------------- slip gaji ----------------
 
+PAYSLIP_STATUSES = ("approved", "posting", "posted", "paid")   # draft & dibatalkan tidak dibuka ke karyawan
+
+
 async def my_payslips(user: dict) -> list[dict]:
     emp = await employee_of(user)
     if not emp:
         return []
     out = []
     async for c in get_db().payroll_cycles.find({"deleted_at": None, "employees.employee_id": emp["id"],
-                                                 "status": {"$in": ["approved", "posted", "paid"]}},
+                                                 "status": {"$in": list(PAYSLIP_STATUSES)}},
                                                 {"_id": 0, "id": 1, "doc_no": 1, "period": 1, "payroll_date": 1,
                                                  "status": 1, "employees": 1}).sort("period", -1):
         e = next((x for x in c.get("employees", []) if x.get("employee_id") == emp["id"]), {})
@@ -336,6 +339,8 @@ async def my_payslip(user: dict, cycle_id: str) -> dict:
     from services._hr_payroll.payslip import get_payroll_payslip_data
     emp = await _require_employee(user)
     data = await get_payroll_payslip_data(cycle_id, emp["id"])
+    if data["slip"]["status"] not in PAYSLIP_STATUSES:
+        raise ConflictError("Slip gaji ini belum disetujui HR — tersedia setelah payroll-nya disetujui")
     oid = (data.get("employee") or {}).get("outlet_id") or emp.get("outlet_id")
     outlet = await get_db().outlets.find_one({"id": oid}, {"_id": 0, "name": 1}) if oid else None
     data["outlet_name"] = (outlet or {}).get("name")

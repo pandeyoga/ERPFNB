@@ -235,3 +235,59 @@ def test_m383_deductions_follow_admin_rule_and_say_where_from(app, db, today):
     assert m["lb_amount"] == 5_000 and m["pct_manual"] is True            # diubah tangan → tercatat, bukan "ikut aturan"
     assert back["lb_amount"] == 2_000 and not back.get("pct_manual")
     assert other.status_code == 403
+
+
+# ───────────────────────────── M-368: slip gaji berjumlah cocok ─────────────────────────────
+
+def _sen(rows) -> int:
+    return sum(round(r["amount"] * 100) for r in rows)
+
+
+def test_m368_slip_lines_add_up_with_overtime_refund_and_npwp(app, db, today):
+    """Tiap baris slip berjumlah tepat dengan total & take home — termasuk lembur, tunjangan bernama, kasbon, dan
+    PPh 21 yang dikembalikan di masa pajak terakhir. NPWP ikut dari data induk."""
+    async def go():
+        from services import hr_service, self_service as ss
+        await _base(db)
+        master = {"basic_salary": 20_000_000, "bpjs_enrolled": True, "ptkp_status": "TK/0", "npwp": "001234567890000",
+                  "components": [{"code": "TUNJ_MAKAN", "name": "Tunjangan Makan", "amount": 500_000}]}
+        await hr_service.set_salary_master("e-1", master, user=A)
+        nov = await hr_service.create_payroll({"period": "2026-11", "outlet_id": "o-1"}, user=A)
+        await hr_service.approve_payroll(nov["id"], user=B)
+        await hr_service.post_payroll(nov["id"], user=B)
+        await hr_service.set_salary_master("e-1", {**master, "basic_salary": 4_000_000}, user=A)   # Des: pajak setahun turun
+        ot = await ss.request_overtime(STAFF, date="2026-12-05", start_time="18:00", end_time="20:30", reason="Stok opname")
+        await ss.decide_overtime(ot["id"], user=B, approve=True)
+        adv = await hr_service.create_advance({"employee_id": "e-1", "principal": 200_000, "terms_months": 2,
+                                               "advance_date": "2026-11-20"}, user=A)
+        await hr_service.submit_advance_for_approval(adv["id"], user=A)
+        await hr_service.approve_advance(adv["id"], user=B)
+        des = await hr_service.create_payroll({"period": "2026-12", "outlet_id": "o-1"}, user=A)
+        draft = await call(app, "GET", f"/api/me/payslips/{des['id']}", user=STAFF)
+        await hr_service.approve_payroll(des["id"], user=B)
+        out = [(await call(app, "GET", f"/api/hr/payroll/{c['id']}/payslip/e-1")).json()["data"] for c in (nov, des)]
+        return out, draft, (await call(app, "GET", f"/api/me/payslips/{des['id']}", user=STAFF))
+
+    (nov, des), draft, mine = run(go())
+    for d in (nov, des):
+        e, slip = d["employee"], d["slip"]
+        assert _sen(slip["earnings"]) == round(e["gross"] * 100) == round(slip["total_earnings"] * 100)
+        assert _sen(slip["deductions"]) == round(slip["total_deductions"] * 100)
+        assert round((slip["total_earnings"] - slip["total_deductions"]) * 100) == round(e["take_home"] * 100)
+        assert slip["npwp"] == "001234567890000"
+        assert not [r for r in slip["earnings"] + slip["deductions"] if r["label"].startswith("Komponen lain")]
+    assert nov["slip"]["status"] == "posted" and des["slip"]["status"] == "approved"
+    got = {r["label"]: r["amount"] for r in des["slip"]["earnings"] + des["slip"]["deductions"]}
+    assert got["Lembur 2,5 jam"] == des["employee"]["overtime_pay"] > 0 and got["Tunjangan Makan"] == 500_000
+    assert des["employee"]["pph21"] < 0 and got["Pengembalian PPh 21"] == des["employee"]["pph21"]
+    assert got["Cicilan Kasbon"] == 100_000 and got["BPJS Kesehatan"] > 0
+    assert draft.status_code == 409 and "belum disetujui" in draft.json()["errors"][0]["message"]
+    assert mine.status_code == 200 and mine.json()["data"]["slip"] == des["slip"]
+
+
+def test_m368_old_cycle_without_details_still_adds_up():
+    """Siklus lama (sebelum lembur/rincian dicatat): selisihnya tampil sebagai baris, tidak hilang."""
+    from services._hr_payroll.payslip import slip_lines
+    s = slip_lines({"basic": 3_000_000, "gross": 3_250_000, "deductions": 50_000, "take_home": 3_200_000})
+    assert s["earnings"][-1] == {"label": "Komponen lain", "amount": 250_000}
+    assert s["deductions"] == [{"label": "Komponen lain", "amount": 50_000}] and s["total_earnings"] == 3_250_000

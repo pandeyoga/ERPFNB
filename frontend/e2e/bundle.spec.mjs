@@ -107,6 +107,8 @@ const PAYSLIP_DETAIL = {
   ...PAYSLIP, company_name: "PT Contoh Uji", outlet_name: "Outlet Uji",
   employee: { name: "Karyawan Uji", outlet_id: "o-1", basic: 5000000, gross: 5000000, deductions: 500000, take_home: 4500000,
     pph21: 0, bpjs_employee: 0, allowances_total: 0, advance_repayment: 0 },
+  slip: { status: "posted", npwp: "", earnings: [{ label: "Gaji Pokok", amount: 5000000 }], total_earnings: 5000000,
+    deductions: [{ label: "Cicilan Kasbon", amount: 500000 }], total_deductions: 500000 },
 };
 
 test("PDF lazy: slip gaji /me memuat jspdf saat diunduh", async ({ page }) => {
