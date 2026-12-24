@@ -10,6 +10,7 @@ import re
 import uuid
 
 from utils.codes import insert_with_unique_code, secure_code
+from core.money import SEN_PER_RUPIAH, dual, require_cents
 from services._money.spec import mark
 
 REFERRAL_CODE_LEN = 8
@@ -312,6 +313,29 @@ async def update_customer_points(db: AsyncIOMotorDatabase, customer_id: str, poi
         await db.customers.update_one({"id": customer_id}, {"$set": {"loyalty_tier": new_tier}})
     
     return await get_customer_by_id(db, customer_id)
+
+
+async def record_purchase(db: AsyncIOMotorDatabase, customer_id: str, *, points: int, amount_sen: int,
+                          at: datetime) -> Optional[CustomerInDB]:
+    """Belanja member (M-297): poin, total belanja, jumlah kunjungan, dan kunjungan terakhir berubah dalam SATU update
+    atomik. Ketiga angka itu sumber analisa pelanggan (`crm_analytics_service`). `points` boleh 0 (belanja kecil)."""
+    def plus(field: str, n: int) -> dict:       # member lama belum punya field-nya → mulai dari 0
+        return {"$add": [{"$ifNull": [f"${field}", 0]}, n]}
+
+    pts, spend = max(int(points), 0), require_cents(amount_sen, "Nominal belanja")
+    await db.customers.update_one({"id": customer_id}, [
+        {"$set": {"total_points": plus("total_points", pts), "lifetime_points": plus("lifetime_points", pts),
+                  "visit_count": plus("visit_count", 1), "total_spend_sen": plus("total_spend_sen", spend),
+                  "last_transaction_at": at, "updated_at": at}},
+        {"$set": {"total_spend": {"$divide": ["$total_spend_sen", SEN_PER_RUPIAH]}}}])
+    return await update_customer_points(db, customer_id, 0)      # poin sudah masuk; hitung ulang tier & kembalikan
+
+
+async def set_purchase_stats(db: AsyncIOMotorDatabase, customer_id: str, *, amount_sen: int, visits: int,
+                             last_at: datetime) -> None:
+    """Isi ulang total belanja/kunjungan member dari buku poin (`loyalty_service.backfill_purchase_stats`)."""
+    await db.customers.update_one({"id": customer_id}, {"$set": {
+        **dual("total_spend", amount_sen), "visit_count": visits, "last_transaction_at": last_at}})
 
 
 async def change_customer_password(

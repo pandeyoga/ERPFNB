@@ -158,6 +158,13 @@ async def lifespan(_: FastAPI):
     from services._money.validator import ensure_validators as _money_validators
     await _money_validators()
 
+    try:  # M-297: total belanja & kunjungan member dari baris poin kasir lama (sesudah `_sen` terisi) — sekali
+        from services.loyalty_service import backfill_purchase_stats
+        await run_migration("loyalty_purchase_stats", backfill_purchase_stats, mode=ONCE,
+                            title="M-297: belanja & kunjungan member dari poin kasir lama")
+    except Exception:  # noqa: BLE001
+        logger.exception("loyalty_purchase_stats_migration_failed")
+
     from services.ai.agent import executor as _ai_executor
     _ai_executor.set_app(app)  # agen menjalankan aksi lewat API ini sendiri (in-process)
 

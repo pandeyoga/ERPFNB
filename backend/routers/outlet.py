@@ -424,20 +424,20 @@ async def cashier_add_loyalty_points(
     if points_awarded < 1:
         points_awarded = 0
 
-    # 3. Award points
+    # 3. Award points. Belanja di bawah 1 poin tetap dicatat (0 poin): nominal & kunjungannya masuk analisa pelanggan.
     note = payload.note or f"Kasir – Rp {amount:,.0f}"
-    if points_awarded > 0:
-        await create_transaction(
-            db=db,
-            customer_id=customer.id,
-            transaction_type="earn",
-            points=points_awarded,
-            description=note,
-            reference_type="cashier_entry",
-            reference_id=ref_key,
-            created_by=user["id"],
-            outlet_id=outlet_id,
-        )
+    await create_transaction(
+        db=db,
+        customer_id=customer.id,
+        transaction_type="earn",
+        points=points_awarded,
+        description=note,
+        reference_type="cashier_entry",
+        reference_id=ref_key,
+        created_by=user["id"],
+        outlet_id=outlet_id,
+        amount_sen=amount_sen,
+    )
 
     # Refresh customer after point update
     from services.customer_service import get_customer_by_id
