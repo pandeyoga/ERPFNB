@@ -3,7 +3,7 @@
 Dulu `payload: dict` mentah: baris PR disimpan APA ADANYA (`"lines": payload["lines"]`) dan baris PO disalin
 (`{**ln, ...}`) → field apa pun (termasuk objek/operator) ikut tersimpan. Kini field daftar-putih per pemanggil:
 - PR: `portals/procurement/PRForm.jsx`, `RestockAIDialog.jsx` (draf dari `ai_purchasing/restock.py`), KDO/BDO
-  (`portals/outlet/KdoBdoList.jsx`) & FDO (`FdoPage.jsx`) lewat `kdo_bdo_service.create`, petunjuk agen AI.
+  (`portals/outlet/DailyOrderForm.jsx`) lewat `kdo_bdo_service.create`, petunjuk agen AI.
 - PO: `POFormPkg/index.jsx`, petunjuk agen AI (`tax_rate` boleh pecahan 0.11 ATAU persen 11 — service mengonversi).
 - Aksi: `PRDetail`/`PODetail`/`GRList` mengirim `{note}` / `{reason}`; alasan wajib tetap dicek service (pesan sama).
 Aturan tipe dari `models/money_in.py` (nominal, qty, tanggal, teks ketat). Pratinjau anggaran (`precheck-pr`, baca

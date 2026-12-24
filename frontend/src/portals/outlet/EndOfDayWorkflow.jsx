@@ -34,10 +34,11 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { fmtDate, todayJakartaISO } from "@/lib/format";
 import DailySalesList from "./DailySalesList";
 import KdoBdoList from "./KdoBdoList";
-import FdoPage from "./FdoPage";
 import PettyCashList from "./PettyCashList";
 import DailyClose from "./DailyClose";
 import { useOutletScopeCtx } from "./OutletScopeContext";
+import { allowedDailyOrderKinds } from "./dailyOrderKinds";
+import { useAuth } from "@/lib/auth";
 
 /** Penjualan yang sudah diajukan = tugas toko selesai (validasi dikerjakan Finance). */
 const SALES_SENT = ["submitted", "validating", "validated"];
@@ -90,33 +91,29 @@ const STEPS = [
     icon: ClipboardCheck,
     accent: "from-rose-500/20 to-rose-500/5",
     helpId: "outlet-eod-submit",
-    render: (ctx) => <DailyClose embedded date={ctx.date} onDateChange={ctx.setDate} onClosed={ctx.refresh} />,
+    render: (ctx) => <DailyClose embedded date={ctx.date} onDateChange={ctx.setDate} onClosed={ctx.refresh} onOrdersChanged={ctx.refresh} />,
   },
 ];
 
-/** Sub-tabs for the Daily Orders step (Kitchen/Bar/Floor) */
+/** Langkah Daily Orders: satu tab per bagian yang boleh dibuka pengguna. */
 function DailyOrdersStep() {
-  const [tab, setTab] = useState("kdo");
-  const TABS = [
-    { id: "kdo", name: "Kitchen (KDO)" },
-    { id: "bdo", name: "Bar (BDO)" },
-    { id: "fdo", name: "Floor (FDO)" },
-  ];
+  const { can } = useAuth();
+  const tabs = allowedDailyOrderKinds(can);
+  const [tab, setTab] = useState(tabs[0]?.id);
+  if (!tab) return <p className="text-sm text-muted-foreground">Pesanan bahan dibuat oleh staf dapur, bar, atau floor. Tidak ada yang perlu Anda isi di langkah ini.</p>;
   return (
     <div className="space-y-3">
       <Tabs value={tab} onValueChange={setTab}>
-        <TabsList aria-label="Station">
-          {TABS.map(t => (
+        <TabsList aria-label="Bagian">
+          {tabs.map(t => (
             <TabsTrigger key={t.id} value={t.id} data-testid={`eod-orders-${t.id}`}>
-              {t.name}
+              {t.name} ({t.doc})
             </TabsTrigger>
           ))}
         </TabsList>
       </Tabs>
-      <div>
-        {/* key: paksa remount saat ganti KDO↔BDO agar daftar dimuat ulang dari endpoint yang benar */}
-        {tab === "fdo" ? <FdoPage /> : <KdoBdoList key={tab} kind={tab} />}
-      </div>
+      {/* key: paksa remount saat ganti bagian agar daftar dimuat ulang dari endpoint yang benar */}
+      <KdoBdoList key={tab} kind={tab} />
     </div>
   );
 }
