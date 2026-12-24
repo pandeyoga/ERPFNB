@@ -25,7 +25,7 @@ import DataTable from "@/components/shared/DataTable";
 import RowActions from "@/components/shared/RowActions";
 import StatusPill from "@/components/shared/StatusPill";
 import { promptDialog } from "@/components/shared/confirmDialog";
-import { confirmApprove, viewerDecision } from "@/components/shared/approvalDecision";
+import { approveBlockedNote, confirmApprove, viewerDecision } from "@/components/shared/approvalDecision";
 import ItemAutocomplete from "@/components/shared/ItemAutocomplete";
 import VendorAutocomplete from "@/components/shared/VendorAutocomplete";
 import GLSuggestion from "@/components/shared/GLSuggestion";
@@ -238,7 +238,7 @@ export default function PettyCashList({ embedded = false }) {
               render: t => !viewerDecision(t.viewer).canReject ? null : (
                 <RowActions
                   testId={`pc-actions-${t.id}`}
-                  primary={viewerDecision(t.viewer).canApprove && (
+                  primary={approveBlockedNote(t.viewer, `pc-approve-blocked-${t.id}`) || (
                     <AsyncButton size="sm" variant="outline" busyText="Menyetujui…"
                       data-testid={`pc-approve-${t.id}`}
                       onClick={async () => {

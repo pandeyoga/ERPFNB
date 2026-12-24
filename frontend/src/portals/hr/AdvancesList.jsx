@@ -25,7 +25,7 @@ import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 import useOutletScope from "@/hooks/useOutletScope";
 import { confirmDialog } from "@/components/shared/confirmDialog";
-import { confirmApprove, viewerDecision } from "@/components/shared/approvalDecision";
+import { approveBlockedNote, confirmApprove, viewerDecision } from "@/components/shared/approvalDecision";
 
 import { fetchAll } from "@/lib/api";
 import RowActions from "@/components/shared/RowActions";
@@ -138,7 +138,7 @@ export default function AdvancesList({ embedded = false }) {
         primary={it.status === "draft" && canCreate
           ? { label: "Ajukan", icon: Send, onClick: () => handleSubmitForApproval(it.id), testId: `hr-adv-submit-${it.id}` }
           : mayApprove ? { label: "Setujui", icon: CheckCircle2, onClick: () => handleApprove(it), testId: `hr-adv-approve-${it.id}` }
-          : null}
+          : approveBlockedNote(it.viewer, `hr-adv-approve-blocked-${it.id}`)}
         items={[{
           label: "Tolak", icon: XCircle, destructive: true, hidden: !mayReject,
           onSelect: () => { setRejectReason(""); setRejectFor(it); }, testId: `hr-adv-reject-${it.id}`,

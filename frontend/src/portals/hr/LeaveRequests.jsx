@@ -26,7 +26,7 @@ import { useAuth } from "@/lib/auth";
 import { toast } from "sonner";
 import { formatDateID } from "@/lib/format";
 import { confirmDialog } from "@/components/shared/confirmDialog";
-import { viewerDecision } from "@/components/shared/approvalDecision";
+import { approveBlockedNote, viewerDecision } from "@/components/shared/approvalDecision";
 import RowActions from "@/components/shared/RowActions";
 
 const LEAVE_STATUS_MAP = {
@@ -322,7 +322,8 @@ export default function LeaveRequests({ mode = "manage" }) {
                   testId={`leave-actions-${lr.id}`}
                   promote={false}
                   primary={viewerDecision(lr.viewer).canApprove
-                    ? { label: "Setujui", icon: CheckCircle, onClick: () => setApproveDialog(lr), testId: `approve-leave-${lr.id}` } : null}
+                    ? { label: "Setujui", icon: CheckCircle, onClick: () => setApproveDialog(lr), testId: `approve-leave-${lr.id}` }
+                    : approveBlockedNote(lr.viewer, `approve-leave-blocked-${lr.id}`)}
                   items={[{ label: "Tolak", icon: XCircle, destructive: true, testId: `reject-leave-${lr.id}`,
                     hidden: !viewerDecision(lr.viewer).canReject,
                     onSelect: () => { setRejectReason(""); setRejectDialog({ id: lr.id, employee_name: lr.employee_name }); } }]}

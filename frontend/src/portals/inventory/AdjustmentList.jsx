@@ -24,7 +24,7 @@ import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 import useOutletScope from "@/hooks/useOutletScope";
 import { promptDialog } from "@/components/shared/confirmDialog";
-import { ApprovalNote, confirmApprove, viewerDecision } from "@/components/shared/approvalDecision";
+import { ApprovalNote, approveBlockedNote, confirmApprove, viewerDecision } from "@/components/shared/approvalDecision";
 import ListHeader from "./ListHeader";
 import RowActions from "@/components/shared/RowActions";
 
@@ -170,7 +170,7 @@ export default function AdjustmentList({ embedded = false }) {
                   <AsyncButton onClick={async (e) => { e.stopPropagation(); await approve(a); }} size="sm" variant="outline" busyText="Menyetujui…" data-testid={`adj-approve-${a.id}`}>
                     <CheckCircle2 /> Setujui
                   </AsyncButton>
-                ) : null}
+                ) : approveBlockedNote(a.viewer, `adj-approve-blocked-${a.id}`)}
                 items={[
                   { label: "Lihat status approval", icon: Eye, onSelect: () => openState(a), testId: `adj-state-${a.id}` },
                   { label: "Tolak", icon: XCircle, destructive: true, hidden: !canReject, onSelect: () => reject(a), testId: `adj-reject-${a.id}` },

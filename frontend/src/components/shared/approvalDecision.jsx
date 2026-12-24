@@ -80,6 +80,12 @@ export function ApprovalButtons({ viewer, busy = false, onApprove, onReject, pre
   );
 }
 
+/** Pengganti tombol Setujui di baris daftar bila penggunanya terhalang aturan dua orang (pembuat / sudah menyetujui). */
+export function approveBlockedNote(viewer, testId) {
+  const { blocked } = viewerDecision(viewer);
+  return blocked ? <span className="text-xs text-muted-foreground" title={blocked} data-testid={testId}>Perlu orang lain</span> : null;
+}
+
 /** Satu kalimat di bawah progres: tahap sekarang + boleh/tidaknya pengguna ini, dan akibatnya bila menyetujui. */
 export function ApprovalNote({ viewer, id, testId }) {
   const { canApprove, blocked, warning, stepLabel } = viewerDecision(viewer);

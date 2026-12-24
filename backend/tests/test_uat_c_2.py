@@ -454,3 +454,32 @@ def test_list_rows_carry_the_same_decision(app, db):
         assert (await call(app, "POST", f"/api/budget/budgets/{b['id']}/approve", {}, user=u["exec"])).status_code == 200
         assert (await db.budgets.find_one({"id": b["id"]}))["approval_status"] == "approved"
     run(go())
+
+
+def test_urgent_purchase_list_and_execution_agree(app, db):
+    """Tombol di daftar Urgent Purchase = eksekusi: pembuatnya terhalang (dengan alasan), orang keuangan lain bisa."""
+    from services import outlet_service
+
+    async def go():
+        u = await _setup(db)
+        # pembuat yang sekaligus memegang izin menyetujui
+        both = await _custom(db, "rangkap", ["outlet.urgent_purchase.create", "outlet.daily_sales.read", "finance.payment.approve"])
+        coa = await db.chart_of_accounts.find_one({"code": "5101"})
+        cash = await db.payment_methods.find_one({"code": "CASH"})
+        up = await outlet_service.create_urgent_purchase({
+            "outlet_id": "o-1", "purchase_date": "2026-12-10", "vendor_text": "Warung Uji", "payment_method_id": cash["id"],
+            "items": [{"name": "Es batu", "qty": 2, "unit": "sak", "cost": 25_000, "total": 50_000, "gl_account_id": coa["id"]}]}, user=both)
+        url, approve = "/api/outlet/urgent-purchases", f"/api/outlet/urgent-purchases/{up['id']}/approve"
+
+        async def viewer(user):
+            r = await call(app, "GET", url, user=user)
+            assert r.status_code == 200, r.text
+            return next(x for x in r.json()["data"] if x["id"] == up["id"]).get("viewer")
+        mine = await viewer(both)
+        assert mine["can_reject"] and not mine["can_approve"] and mine["code"] == SOD and mine["reason"]
+        r = await call(app, "POST", approve, {}, user=both)
+        assert r.status_code == 403 and _code(r) == SOD
+        assert (await viewer(u["fm"]))["can_approve"]
+        assert (await call(app, "POST", approve, {}, user=u["fm"])).status_code == 200
+        assert await viewer(u["fm"]) is None                    # sudah diputuskan: tidak ada tombol
+    run(go())

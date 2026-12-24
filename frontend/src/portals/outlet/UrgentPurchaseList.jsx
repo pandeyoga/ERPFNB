@@ -30,7 +30,7 @@ import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 import { useOutletScopeCtx } from "./OutletScopeContext";
 import { promptDialog } from "@/components/shared/confirmDialog";
-import { confirmApprove, viewerDecision } from "@/components/shared/approvalDecision";
+import { approveBlockedNote, confirmApprove, viewerDecision } from "@/components/shared/approvalDecision";
 import RowActions from "@/components/shared/RowActions";
 
 import { fetchAll } from "@/lib/api";
@@ -175,7 +175,7 @@ export default function UrgentPurchaseList() {
             viewerDecision(up.viewer).canReject && (
               <RowActions
                 testId={`up-actions-${up.id}`}
-                primary={viewerDecision(up.viewer).canApprove && (
+                primary={approveBlockedNote(up.viewer, `up-approve-blocked-${up.id}`) || (
                   <AsyncButton onClick={() => approve(up)} size="sm" variant="outline" busyText="Menyetujui…" data-testid={`up-approve-${up.id}`}>
                     <CheckCircle2 className="h-3.5 w-3.5" /> Setujui
                   </AsyncButton>
