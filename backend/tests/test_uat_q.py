@@ -297,3 +297,53 @@ def test_saving_after_submit_says_why(db, at):  # noqa: F811
         assert e.value.code == "DAILY_SALES_SUBMITTED"
         assert "Penjualan 23 Des 2026 toko ini sudah diajukan" in e.value.message
     run(go())
+
+
+# ───────────────────────────── 9: rincian brand memakai jendela yang sama ─────────────────────────────
+def test_drilldown_trend_equals_the_overview_trend(db, at):  # noqa: F811
+    """Rincian berakhir "kemarin", tren brand di hari lengkap terakhir: jumlah per toko tidak sama dengan total brand."""
+    from services._exec_drilldown.brand_drilldown import brand_drilldown
+    from services._exec_drilldown.outlet_drilldown import outlet_drilldown
+    from services.executive_service import sales_trend
+    at("2026-12-25")
+
+    async def go():
+        await _second_outlet(db)
+        await db.outlets.update_one({"id": "o-2"}, {"$set": {"brand_id": "b-1"}})
+        for i, day in enumerate(("2026-11-23", "2026-11-24", "2026-12-16", "2026-12-17", "2026-12-23")):
+            for o in ("o-1", "o-2"):
+                await _sale(db, day, 100_000 * (i + 1), o)
+        await _sale(db, "2026-12-24", 9_000_000)                 # Toko Dua belum melapor
+        trend = await sales_trend.__wrapped__(days=30, brand_ids=["b-1"])
+        assert (trend["start"], trend["end"]) == ("2026-11-24", "2026-12-23")
+        series = (await brand_drilldown(brand_id="b-1"))["trends"]
+        assert (series["dates"][0], series["dates"][-1], len(series["dates"])) == ("2026-11-24", "2026-12-23", 30)
+        assert sum(s["total"] for s in series["series"]) == trend["total"] == 2_800_000
+        one = await sales_trend.__wrapped__(days=30, outlet_ids=["o-1"])
+        shown = (await outlet_drilldown(outlet_id="o-1", period="2026-12"))["trend"]
+        assert shown[-1]["date"] == one["end"] and sum(x["total"] or 0 for x in shown) == one["total"]
+    run(go())
+
+
+# ───────────────────────────── 10: batas tier member ─────────────────────────────
+def test_member_app_reads_the_tier_rule_that_promotes(db, at):  # noqa: F811
+    """Layar menjanjikan Silver di 5.000 poin sisa; server menaikkan di 1.000 poin seumur hidup."""
+    from routers.loyalty import get_customer_stats
+    from services import customer_service, loyalty_service
+
+    async def go():
+        c = await customer_service.create_customer_from_phone(db, "081234567890")
+
+        async def stats():
+            return await get_customer_stats(customer=await customer_service.get_customer_by_id(db, c.id), db=db)
+        await loyalty_service.create_transaction(db, c.id, "earn", 725, description="uji")
+        await loyalty_service.create_transaction(db, c.id, "redeem", -700, description="uji")
+        s = await stats()
+        assert (s["total_points"], s["next_tier"], s["next_tier_threshold"], s["points_to_next_tier"]) == (25, "silver", 1000, 275)
+        await loyalty_service.create_transaction(db, c.id, "earn", s["points_to_next_tier"], description="uji")
+        s = await stats()                                                    # tepat sejumlah yang dijanjikan → naik
+        assert (s["loyalty_tier"], s["next_tier"], s["points_to_next_tier"]) == ("silver", "gold", 4000)
+        await loyalty_service.create_transaction(db, c.id, "earn", 4000, description="uji")
+        s = await stats()
+        assert (s["loyalty_tier"], s["next_tier"], s["points_to_next_tier"]) == ("gold", None, 0)
+    run(go())

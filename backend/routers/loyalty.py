@@ -263,7 +263,7 @@ async def get_customer_stats(
     
     Returns:
     - available_rewards: count of rewards the customer can redeem right now
-    - next_tier_points: how many more lifetime points needed to reach next tier
+    - points_to_next_tier / next_tier / next_tier_threshold: poin seumur hidup yang masih dibutuhkan (`models.customer.TIERS`)
     - is_birthday_month: True if today is in the customer's birthday month
     - recent_transactions: last 5 transactions
     - referral_code: customer's referral code
@@ -274,24 +274,11 @@ async def get_customer_stats(
     rewards = await get_all_rewards(db, is_active=True, limit=100)
     available = sum(1 for r in rewards if r.points_required <= customer.total_points)
 
-    # Next tier progress
-    tier_thresholds = {"bronze": 0, "silver": 1000, "gold": 5000}
-    next_tier_threshold = None
-    next_tier_name = None
-    if customer.loyalty_tier == "bronze":
-        next_tier_threshold = 1000
-        next_tier_name = "silver"
-    elif customer.loyalty_tier == "silver":
-        next_tier_threshold = 5000
-        next_tier_name = "gold"
-
-    points_to_next = max(0, next_tier_threshold - customer.lifetime_points) if next_tier_threshold else 0
-    tier_progress_pct = 0
-    if next_tier_threshold:
-        current_floor = tier_thresholds[customer.loyalty_tier]
-        tier_progress_pct = min(100, int(
-            (customer.lifetime_points - current_floor) / (next_tier_threshold - current_floor) * 100
-        ))
+    # Tier berikutnya: aturan yang sama dengan yang menaikkan tier (poin seumur hidup)
+    from models.customer import next_tier
+    next_tier_name, next_tier_threshold = next_tier(customer.lifetime_points) or (None, None)
+    points_to_next = next_tier_threshold - customer.lifetime_points if next_tier_threshold else 0
+    tier_progress_pct = int(max(0, customer.lifetime_points) * 100 / next_tier_threshold) if next_tier_threshold else 0
 
     # Birthday check
     is_birthday_month = False
@@ -325,6 +312,7 @@ async def get_customer_stats(
         "total_rewards": len(rewards),
         "points_to_next_tier": points_to_next,
         "next_tier": next_tier_name,
+        "next_tier_threshold": next_tier_threshold,
         "tier_progress_pct": tier_progress_pct,
         "is_birthday_month": is_birthday_month,
         "birthday_bonus": birthday_bonus,

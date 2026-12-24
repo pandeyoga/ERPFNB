@@ -13,23 +13,8 @@ import { fmtDate } from "@/lib/format";
 
 const API_URL = process.env.REACT_APP_BACKEND_URL || "";
 
-const TIER_CONFIG = {
-  bronze: {
-    label: "Bronze", next: "Silver", threshold: 5000,
-    gradient: "linear-gradient(135deg, #7A4A1A 0%, #C9813C 100%)",
-    badge: "bg-amber-900/30 text-amber-400 border border-amber-700/30",
-  },
-  silver: {
-    label: "Silver", next: "Gold", threshold: 15000,
-    gradient: "linear-gradient(135deg, #5A6070 0%, #A0AEC0 100%)",
-    badge: "bg-slate-700/30 text-slate-300 border border-slate-600/30",
-  },
-  gold: {
-    label: "Gold", next: null, threshold: null,
-    gradient: "linear-gradient(135deg, #8B6914 0%, #C9A876 100%)",
-    badge: "bg-yellow-900/30 text-yellow-400 border border-yellow-700/30",
-  },
-};
+/** Batas tier dan sisa poinnya dari server (GET /loyalty/me/stats), jangan ditulis di sini. */
+const TIER_LABEL = { bronze: "Bronze", silver: "Silver", gold: "Gold" };
 
 const QUICK_ACTIONS = [
   { label: "Kartu Digital", sublabel: "QR scan di kasir", icon: CreditCard, to: "/loyalty/card", cardClass: "loyalty-card-gold", testid: "dashboard-card-link" },
@@ -52,6 +37,7 @@ export default function LoyaltyDashboard() {
   const [transactions, setTransactions] = useState([]);
   const [txLoading, setTxLoading] = useState(true);
   const [copied, setCopied] = useState(false);
+  const [stats, setStats] = useState(null);
 
   useEffect(() => {
     const prev = document.body.style.background;
@@ -71,6 +57,10 @@ export default function LoyaltyDashboard() {
   }, [token]);
 
   useEffect(() => { loadTx(); }, [loadTx]);
+  useEffect(() => {
+    if (!token) return;
+    axios.get(`${API_URL}/api/loyalty/me/stats`, { withCredentials: true }).then((r) => setStats(r.data)).catch(() => {});
+  }, [token]);
 
   const copyReferral = () => {
     const code = customer?.referral_code || "FNB GROUP2026";
@@ -89,10 +79,9 @@ export default function LoyaltyDashboard() {
     </div>
   );
 
-  const tier = customer.loyalty_tier || "bronze";
-  const tierConf = TIER_CONFIG[tier] || TIER_CONFIG.bronze;
   const points = customer.total_points || 0;
-  const progressPct = tierConf.threshold ? Math.min(100, Math.round((points / tierConf.threshold) * 100)) : 100;
+  const nextTier = TIER_LABEL[stats?.next_tier];
+  const num = (v) => Number(v || 0).toLocaleString("id-ID");
 
   const birthday = customer.date_of_birth
     ? new Date(customer.date_of_birth).toDateString().slice(4, 9) === new Date().toDateString().slice(4, 9)
@@ -181,30 +170,30 @@ export default function LoyaltyDashboard() {
                       data-testid="loyalty-dashboard-tier-label"
                     >
                       <Crown className="h-3 w-3" />
-                      {tierConf.label}
+                      {TIER_LABEL[customer.loyalty_tier] || TIER_LABEL.bronze}
                     </span>
                   </div>
                 </div>
 
                 {/* Tier progress */}
-                {tierConf.next && (
+                {nextTier && (
                   <div>
                     <div className="flex justify-between text-xs mb-2" style={{ color: "rgba(240,234,224,0.4)" }}>
-                      <span>Progress ke {tierConf.next}</span>
-                      <span className="tabular-nums">{points.toLocaleString("id-ID")} / {tierConf.threshold?.toLocaleString("id-ID")} pts</span>
+                      <span>Poin terkumpul menuju {nextTier}</span>
+                      <span className="tabular-nums">{num(stats.lifetime_points)} / {num(stats.next_tier_threshold)} poin</span>
                     </div>
                     <div className="relative h-2 rounded-full overflow-hidden" style={{ background: "rgba(255,255,255,0.08)" }} data-testid="loyalty-dashboard-tier-progress">
                       <div
                         className="h-full rounded-full"
-                        style={{ width: `${progressPct}%`, background: "linear-gradient(90deg, #8B6914, #C9A876)", transition: "width 1s ease" }}
+                        style={{ width: `${stats.tier_progress_pct}%`, background: "linear-gradient(90deg, #8B6914, #C9A876)", transition: "width 1s ease" }}
                       />
                     </div>
-                    <p className="text-xs mt-1.5" style={{ color: "rgba(240,234,224,0.35)" }}>
-                      Butuh {Math.max(0, (tierConf.threshold || 0) - points).toLocaleString("id-ID")} poin lagi untuk {tierConf.next}
+                    <p className="text-xs mt-1.5" style={{ color: "rgba(240,234,224,0.35)" }} data-testid="loyalty-dashboard-next-tier">
+                      Butuh {num(stats.points_to_next_tier)} poin lagi untuk {nextTier}. Poin yang sudah ditukar tetap dihitung.
                     </p>
                   </div>
                 )}
-                {!tierConf.next && (
+                {stats && !stats.next_tier && (
                   <div className="flex items-center gap-2 mt-2">
                     <Crown className="h-4 w-4" style={{ color: "#C9A876" }} />
                     <span className="text-sm" style={{ color: "rgba(240,234,224,0.6)" }}>Anda adalah member tertinggi kami!</span>
