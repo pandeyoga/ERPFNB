@@ -12,7 +12,7 @@ jest.mock("@/components/shared/InlineHelp", () => ({ InlineHelp: () => null }));
 jest.mock("react-router-dom", () => ({
   useNavigate: () => () => {}, useLocation: () => ({ pathname: "/owner" }),
   Link: ({ to, children, ...rest }) => <a href={to} {...rest}>{children}</a>,
-}));
+}), { virtual: true });
 
 test("lencana Tingkat Group + kas dibaca tanpa konteks brand/toko", async () => {
   mockGet.mockImplementation((url) => Promise.resolve({ data: { data: {
