@@ -74,7 +74,7 @@ function buildNavIndex(user) {
           portalName: groupName,
           portalId: portal.id,
           sectionName: section.name,
-          searchKey: `${item.name} ${section.name} ${groupName} ${portal.name}`.toLowerCase(),
+          searchKey: `${item.name} ${section.name} ${groupName} ${portal.name} ${item.keywords || ""}`.toLowerCase(),
         });
       }
     }

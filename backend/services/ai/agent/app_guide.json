@@ -785,7 +785,9 @@
   {
    "label": "Overview",
    "path": "/outlet",
-   "perms": [],
+   "perms": [
+    "outlet.daily_sales.read"
+   ],
    "portal": "Outlet",
    "section": "Overview",
    "tours": [
@@ -861,7 +863,9 @@
   {
    "label": "Budget Toko",
    "path": "/outlet/budget",
-   "perms": [],
+   "perms": [
+    "outlet_budget.read"
+   ],
    "portal": "Outlet",
    "section": "Budget Toko",
    "tours": [
@@ -897,8 +901,7 @@
    "label": "Stock Check",
    "path": "/outlet/inventory/stock-check",
    "perms": [
-    "inventory.balance.read",
-    "inventory.view"
+    "inventory.balance.read"
    ],
    "portal": "Outlet",
    "section": "Outlet Inventory",
@@ -922,8 +925,7 @@
    "label": "Usage Log",
    "path": "/outlet/inventory/usage",
    "perms": [
-    "inventory.movement.read",
-    "inventory.view"
+    "inventory.movement.read"
    ],
    "portal": "Outlet",
    "section": "Outlet Inventory",
@@ -1373,6 +1375,12 @@
   "/inventory/valuation": [
    "inventory.valuation.read"
   ],
+  "/outlet": [
+   "outlet.daily_sales.read"
+  ],
+  "/outlet/budget": [
+   "outlet_budget.read"
+  ],
   "/outlet/crm": [
    "crm.view",
    "reservations.read"
@@ -1398,15 +1406,13 @@
    "outlet.daily_close.execute"
   ],
   "/outlet/inventory/stock-check": [
-   "inventory.balance.read",
-   "inventory.view"
+   "inventory.balance.read"
   ],
   "/outlet/inventory/transfers": [
    "inventory.transfer"
   ],
   "/outlet/inventory/usage": [
-   "inventory.movement.read",
-   "inventory.view"
+   "inventory.movement.read"
   ],
   "/outlet/menu": [
    "menu.item.read"

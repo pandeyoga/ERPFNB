@@ -117,3 +117,21 @@ describe("Seksi berdiri sendiri mengikuti izin halamannya (keputusan 2026-12-23)
     ["/hr/lb-fund", "/admin/cms/brands", "/hr/vouchers"].forEach((x) => expect(p).not.toContain(x));
   });
 });
+
+describe("Staf dapur/bar/floor (M-214): menu mengikuti izin route pesanannya", () => {
+  // Peran bawaan KITCHEN_STAFF / BAR_STAFF / OUTLET_STAFF (backend/seed/seed_demo.py)
+  const KITCHEN = { permissions: ["outlet.kdo.create", "inventory.view", "ai.autocomplete.use", "search.global.use"] };
+  const OUTLET_STAFF = { permissions: ["outlet.daily_sales.read", "outlet.kdo.create", "outlet_budget.read", "inventory.balance.read", "inventory.view"] };
+  test("Daily Orders langsung terlihat dengan namanya sendiri; tidak ada menu jebakan", () => {
+    expect(group(KITCHEN, "outlet")).toMatchObject({ type: "link", name: "Daily Orders", path: "/outlet/daily-orders" });
+    expect(canOpenPath(KITCHEN, "/outlet/daily-orders?type=kdo&new=1")).toBe(true);
+    ["/outlet", "/outlet/budget", "/outlet/inventory/stock-check", "/outlet/inventory/usage"].forEach((p) => expect(canOpenPath(KITCHEN, p)).toBe(false));
+  });
+  test("tiap izin bagian cukup untuk menunya", () => {
+    ["kdo", "bdo", "fdo"].forEach((k) => expect(paths(group({ permissions: [`outlet.${k}.create`] }, "outlet"))).toEqual(["/outlet/daily-orders"]));
+  });
+  test("staf toko dengan izin penjualan: grup Outlet lengkap seperti sebelumnya", () => {
+    expect(group(OUTLET_STAFF, "outlet")).toMatchObject({ type: "group", name: "Outlet" });
+    expect(paths(group(OUTLET_STAFF, "outlet"))).toEqual(expect.arrayContaining(["/outlet", "/outlet/daily-sales", "/outlet/daily-orders", "/outlet/budget", "/outlet/inventory/stock-check"]));
+  });
+});

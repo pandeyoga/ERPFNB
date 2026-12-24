@@ -48,7 +48,8 @@ export default function OutletPortal() {
       <div data-testid="outlet-portal">
         <OutletScopeFallback />
         <Routes>
-        <Route index element={<OutletHome />} />
+        {/* Staf dapur/bar/floor tanpa izin penjualan: /outlet langsung ke pesanan hariannya */}
+        <Route index element={g("outlet.daily_sales.read", <OutletHome />, "/outlet/daily-orders")} />
         {/* CRM hub memanggil reservasi & loyalty — tanpa izin itu halaman hanya berisi 403 */}
         <Route path="crm" element={g(["crm.view", "reservations.read"], <CRMHub />)} />
         <Route path="menu" element={g("menu.item.read", <MenuRecipePage />)} />
@@ -69,16 +70,16 @@ export default function OutletPortal() {
         <Route path="daily-close" element={<LegacyRedirect to="/outlet/end-of-day?step=3" />} />
         <Route path="end-of-day" element={g("outlet.daily_close.execute", <EndOfDayWorkflow />)} />
         <Route path="opname" element={<Navigate to="/inventory/opname" replace />} />
-        <Route path="inventory/stock-check" element={g(["inventory.balance.read", "inventory.view"], <StockCheck />)} />
+        <Route path="inventory/stock-check" element={g("inventory.balance.read", <StockCheck />)} />
         <Route path="inventory/transfers" element={g("inventory.transfer", <StockTransfers />)} />
-        <Route path="inventory/usage" element={g(["inventory.movement.read", "inventory.view"], <UsageLog />)} />
+        <Route path="inventory/usage" element={g("inventory.movement.read", <UsageLog />)} />
         <Route path="voucher-redeem" element={<VoucherRedemption />} />
         <Route path="loyalty/input-poin" element={<LoyaltyPointsEntry />} />
         <Route path="reservations" element={<ReservationList />} />
         <Route path="reservations/new" element={<ReservationForm />} />
         <Route path="reservations/:id/edit" element={<ReservationForm />} />
         {/* Phase 14 — Outlet Operational Budget tracker */}
-        <Route path="budget" element={<OutletBudgetTracker />} />
+        <Route path="budget" element={g("outlet_budget.read", <OutletBudgetTracker />)} />
         <Route path="*" element={<Navigate to="/outlet" replace />} />
         </Routes>
       </div>
