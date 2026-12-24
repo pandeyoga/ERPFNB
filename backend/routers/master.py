@@ -43,6 +43,7 @@ _ENTITIES: dict[str, dict] = {
 _NAME_FIELDS: dict[str, str] = {
     "employees": "full_name",
 }
+_SORT_FIELDS = {**_NAME_FIELDS, "chart_of_accounts": "code"}    # daftar akun selalu urut kode, di semua pemilih akun
 
 
 # CTL-09: sensitive masters need explicit read permission; employee pay/ID fields are masked otherwise
@@ -273,7 +274,7 @@ async def list_entity(
     if entity in _OUTLET_SCOPED:
         query = scoped_query(user, query)  # P1-16 / S-09: karyawan toko lain tidak terlihat oleh akun berlingkup toko
     skip = (page - 1) * per_page
-    sort_field = _NAME_FIELDS.get(cfg["col"], "name")
+    sort_field = _SORT_FIELDS.get(cfg["col"], "name")
     items, total = await master_service.list_records(cfg["col"], query, sort_field=sort_field, skip=skip,
                                                      limit=per_page)
     docs = await _with_account(entity, await _with_salary(entity, [_mask(entity, d, user) for d in items], user), user)

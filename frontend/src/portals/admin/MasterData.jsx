@@ -175,6 +175,7 @@ const SCHEMA = {
       // M-247: akun beban/persediaan untuk belanja barang kategori ini (Urgent Purchase); kosong → dipilih saat menyetujui
       { key: "gl_account_id", label: "Akun GL", type: "ref", ref: "chart-of-accounts", postableOnly: true,
         emptyLabel: "— pilih saat menyetujui —",
+        typesFor: (rec) => (rec?.type === "revenue" ? ["revenue"] : ["expense", "cogs", "asset"]),   // sama dengan server
         help: "Akun untuk Urgent Purchase barang di kategori ini. Bila kosong, akunnya harus dipilih setiap kali menyetujui." },
       { key: "active", label: "Aktif", type: "bool", default: true },
     ],
@@ -569,7 +570,7 @@ function EntityDialog({ entity, schema, editing, onClose, onSaved }) {
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {schema.fields.map((f) => (
             <div key={f.key} className={isWide(f) ? "sm:col-span-2" : undefined}>
-              <FieldRender field={{ ...f, required: isRequired(f, form) }} value={form[f.key]}
+              <FieldRender field={{ ...f, required: isRequired(f, form), onlyTypes: f.typesFor?.(form) }} value={form[f.key]}
                             isNew={isNew} uniq={schema.uniq} baseUnit={form.unit_default} record={editing}
                             onChange={(v) => setForm({...form, [f.key]: v})} />
             </div>
@@ -719,7 +720,7 @@ function RefField({ field, value, onChange }) {
         value={value || ""}
         onValueChange={(v) => onChange(v || null)}
         options={[{ value: "", label: field.emptyLabel || "— tidak ada —" },
-                  ...opts.map((r) => ({ value: r.id, label: `${r.code ? r.code + " · " : ""}${r.name}` }))]}
+                  ...opts.filter((r) => !field.onlyTypes || r.id === value || field.onlyTypes.includes(r.type)).map((r) => ({ value: r.id, label: `${r.code ? r.code + " · " : ""}${r.name}` }))]}
         className="glass-input w-full"
         ariaLabel={field.label}
         testId={`master-field-${field.key}-select`}

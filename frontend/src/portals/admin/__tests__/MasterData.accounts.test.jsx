@@ -31,6 +31,8 @@ const ok = (data) => Promise.resolve({ data: { success: true, data, meta: { tota
 const COA = [
   { id: "kas", code: "1110", name: "Bank BCA", type: "asset", is_postable: true },
   { id: "beban", code: "5304", name: "Sewa", type: "expense", is_postable: true },
+  { id: "jual", code: "4001", name: "Penjualan", type: "revenue", is_postable: true },
+  { id: "hutang", code: "2101", name: "Hutang Dagang", type: "liability", is_postable: true },
 ];
 
 const show = (entity, rows = []) => {
@@ -65,6 +67,15 @@ test("Bank accounts: rekening lama tanpa akun tetap bisa dinonaktifkan", async (
   fireEvent.click(screen.getByTestId("master-field-active"));
   fireEvent.click(screen.getByTestId("master-form-save"));
   await waitFor(() => expect(mockPatch).toHaveBeenCalledWith("/master/bank-accounts/x", expect.objectContaining({ active: false })));
+});
+
+test("Categories: akun pendapatan dan hutang tidak ditawarkan untuk kategori belanja (GKM-15)", async () => {
+  show("categories", [{ id: "k", code: "ALAT", name: "Alat", type: "item", active: true }]);
+  fireEvent.click((await screen.findAllByTestId("master-edit-k"))[0]);
+  const gl = screen.getByTestId("master-field-gl_account_id-select");
+  await waitFor(() => expect(gl).toHaveTextContent("5304 · Sewa"));
+  expect(gl).toHaveTextContent("1110 · Bank BCA");
+  expect(gl).not.toHaveTextContent(/4001|2101/);
 });
 
 test("Vendors: rekening bank bisa dilihat dan diubah", async () => {

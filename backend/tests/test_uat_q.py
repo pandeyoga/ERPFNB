@@ -400,3 +400,28 @@ def test_expense_forecast_is_not_one_big_entry_every_day(db, at):  # noqa: F811
             assert abs(r["totals"]["growth_pct"]) < 25, (method, r["totals"])
             assert r["accuracy_mape"] < 50, (method, r["accuracy_mape"])
     run(go())
+
+
+# ───────────────────────────── 15 & A12: akun kategori ─────────────────────────────
+def test_category_account_must_fit_and_accounts_are_listed_by_code(db, at):  # noqa: F811
+    at("2026-12-25")
+
+    async def go():
+        await _base(db)
+        hdr = await make_user(db, ["*"])
+        async with client() as c:
+            coa = (await c.get("/api/master/chart-of-accounts", params={"per_page": 500}, headers=hdr)).json()["data"]
+            codes = [a["code"] for a in coa]
+            assert codes == sorted(codes) and len(codes) > 5      # dulu urut nama
+            acc = {a["code"]: a["id"] for a in coa}
+            body = {"code": "ALAT", "name": "Alat", "type": "item"}
+            for code, word in (("4001", "Pendapatan"), ("2101", "Kewajiban")):
+                r = await c.post("/api/master/categories", json={**body, "gl_account_id": acc[code]}, headers=hdr)
+                assert r.status_code == 400 and word in r.text and code in r.text, r.text
+            r = await c.post("/api/master/categories", json={**body, "gl_account_id": acc["5301"]}, headers=hdr)
+            assert r.status_code == 200, r.text
+            cat = r.json()["data"]["id"]
+            # tipe diganti sementara akunnya tetap akun beban → ditolak; nama saja → boleh
+            assert (await c.patch(f"/api/master/categories/{cat}", json={"type": "revenue"}, headers=hdr)).status_code == 400
+            assert (await c.patch(f"/api/master/categories/{cat}", json={"name": "Alat Dapur"}, headers=hdr)).status_code == 200
+    run(go())
