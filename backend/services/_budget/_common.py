@@ -107,7 +107,7 @@ async def _enrich_lines(raw_lines: list) -> list:
     if coa_ids:
         coa_docs = await db.chart_of_accounts.find(
             {"id": {"$in": coa_ids}, "deleted_at": None},
-            {"id": 1, "code": 1, "name": 1, "_id": 0}
+            {"id": 1, "code": 1, "name": 1, "type": 1, "_id": 0}
         ).to_list(len(coa_ids) + 1)
         coa_map = {c["id"]: c for c in coa_docs}
     else:
@@ -119,7 +119,7 @@ async def _enrich_lines(raw_lines: list) -> list:
             "coa_id": line.get("coa_id"),
             "coa_code": (coa or {}).get("code"),
             "coa_name": (coa or {}).get("name"),
-            "category": line.get("category") or guess_category((coa or {}).get("code", "")),
+            "category": line.get("category") or pl_category(coa or {}) or guess_category((coa or {}).get("code", "")),
             "amount": norm_rp(line.get("amount", 0)),
         }
         # annual_monthly support: monthly_amounts dict {YYYY-MM: amount}

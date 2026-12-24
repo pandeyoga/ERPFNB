@@ -108,6 +108,19 @@ def _check(got: dict, golden: dict):
         assert got.get(k) == golden.get(k), k
 
 
+def _bva_lama(r: dict) -> dict:
+    """Budget vs Actual dengan `total_*` rumus lama (pendapatan + biaya), tanpa `summary` — M-024 mengubah total menjadi
+    laba; sidik angka di bawah membuktikan semua angka LAIN tidak berubah (total baru: tests/test_uat_f.py)."""
+    if "outlets" in r:
+        out = [{**_bva_lama(o), "achievement_pct": None} for o in r["outlets"]]
+        for o in out:
+            o["achievement_pct"] = round(o["total_actual"] / o["total_budget"] * 100, 1) if o["total_budget"] else None
+        return {**r, "outlets": out}
+    base = [c for c in r["category_rollup"] if not c.get("derived")]
+    lama = {f"total_{k}": round(sum(c[k] for c in base), 2) for k in ("budget", "actual", "variance")}
+    return {**{k: v for k, v in r.items() if k != "summary"}, **lama}
+
+
 # ─────────────────────────── dunia GL (builder F1: jurnal, pembalik, berulang, aset) ───────────────────────────
 async def _gl_readers(db, ctx) -> dict:
     from services import data_invariants as di
@@ -136,9 +149,9 @@ async def _gl_readers(db, ctx) -> dict:
         "pl_group_xlsx": _xlsx(await generate_pl_group_excel(period_from=d["Pp2"], period_to=d["P"])),
         "checks": await closing_checks(d["Pp"]),
         "budget": b,
-        "vs_actual": await vs_actual(d["P"], outlet_id="o-1"),
-        "vs_actual_brand": await vs_actual(d["P"], brand_id="b-1", scope="brand"),
-        "vs_actual_multi": await vs_actual_multi_outlet(d["P"]),
+        "vs_actual": _bva_lama(await vs_actual(d["P"], outlet_id="o-1")),
+        "vs_actual_brand": _bva_lama(await vs_actual(d["P"], brand_id="b-1", scope="brand")),
+        "vs_actual_multi": _bva_lama(await vs_actual_multi_outlet(d["P"])),
         "rb_cogs": await report_builder(dimensions=["outlet", "month"], metrics=["cogs", "gross_profit", "sales"]),
         "pivot_cogs": await pivot_matrix(dim_x="month", dim_y="outlet", metric="cogs"),
         "inv_tb": await di._check_tb(),

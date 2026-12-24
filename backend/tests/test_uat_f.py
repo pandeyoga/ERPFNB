@@ -282,3 +282,36 @@ def test_m475_anggaran_menolak_toko_tidak_dikenal(db):
             assert r.status_code == 200 and r.json()["data"]["scope"] == "outlet", r.text
     run(go())
 
+
+# ── M-024 — total anggaran: pendapatan, biaya, laba terpisah ──────────────────────────────────────────────
+
+def test_m024_ringkasan_anggaran_memisahkan_pendapatan_biaya_laba(db):
+    from services._budget.crud import create_budget
+    from services._budget.vs_actual import vs_actual, vs_actual_multi_outlet
+    from services._journal._common import _post_journal
+
+    async def go():
+        ctx = await _base(db)
+        coa = ctx["coa"]
+        b = await create_budget({"name": "Des", "period": PERIOD, "scope": "outlet", "outlet_id": "o-1", "lines": [
+            {"coa_id": coa["4001"], "amount": 300_000_000}, {"coa_id": coa["5410"], "amount": 60_000_000},
+            {"coa_id": coa["5302"], "amount": 5_500_000}]}, user_id=A["id"])
+        assert [ln["category"] for ln in b["lines"]] == ["REV", "PAYROLL", "OPEX"]     # jenis akun, bukan awalan kode
+        await db.budgets.update_one({"id": b["id"]}, {"$set": {"approval_status": "approved"}})
+        for src, dr, cr, rp in (("sales", "1101", "4001", 280_000_000), ("payroll", "5410", "1110", 60_000_000),
+                                ("manual", "5302", "1110", 6_500_000.25)):
+            await _post_journal(entry_date=DAY, description=src, source_type=src, source_id=src, user_id="sys",
+                                dim_outlet="o-1", lines=[{"coa_id": coa[dr], "dr": rp, "cr": 0},
+                                                         {"coa_id": coa[cr], "dr": 0, "cr": rp}])
+        s = (await vs_actual(PERIOD, outlet_id="o-1"))["summary"]
+        assert (s["revenue"]["budget"], s["revenue"]["actual"], s["revenue"]["variance"]) == \
+            (300_000_000, 280_000_000, -20_000_000)
+        assert (s["expense"]["budget"], s["expense"]["actual"], s["expense"]["variance"]) == \
+            (65_500_000, 66_500_000.25, 1_000_000.25)
+        assert (s["net"]["budget"], s["net"]["actual"], s["net"]["variance"]) == \
+            (234_500_000, 213_499_999.75, -21_000_000.25)
+        assert s["revenue"]["flag"] == s["expense"]["flag"] == s["net"]["flag"] == "warn"
+        toko = {o["outlet_id"]: o for o in (await vs_actual_multi_outlet(PERIOD))["outlets"]}
+        assert toko["o-1"]["summary"] == s and toko["o-2"]["summary"]["net"]["budget"] == 0
+        assert toko["o-1"]["total_actual"] == 213_499_999.75        # laba, bukan pendapatan + biaya (dulu 346,5 juta)
+    run(go())

@@ -4,6 +4,8 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import APAging from "../APAging";
 import PaymentForm from "../PaymentForm";
 import { InvoiceCreateDialog, InvoiceEditDialog, ReceiptDialog } from "../ARInvoiceDialogs";
+import BudgetManagement from "../BudgetMgmtPkg";
+import BudgetVsActual from "../BudgetVsActual";
 
 const mockGet = jest.fn();
 const mockPost = jest.fn();
@@ -150,3 +152,58 @@ test("edit draft: toko tak dikenal diberi peringatan", async () => {
   expect(await screen.findByTestId("invoice-edit-outlet-unknown")).toHaveTextContent("tidak ada di Master Data");
 });
 
+// ── Budget ──
+const COA = [{ id: "c4", code: "4001", name: "Penjualan Makanan", type: "revenue", is_postable: true },
+  { id: "c5", code: "5410", name: "Beban Gaji", type: "expense", is_postable: true },
+  { id: "c1", code: "1101", name: "Kas Gaji", type: "asset", is_postable: true },
+  { id: "c0", code: "5400", name: "Marketing & SDM", type: "expense", is_postable: false }];
+
+test("Buat Budget: pencarian akun menampilkan hasil, total dipisah pendapatan/biaya/laba, toko wajib", async () => {
+  routes = { "/master/chart-of-accounts": COA, "/budget/budgets": { items: [] } };
+  render(<BudgetManagement />);
+  fireEvent.click(screen.getByTestId("create-budget-btn"));
+  set("coa-search-input", "gaji");
+  fireEvent.click(await screen.findByTestId("coa-result-5410"));
+  expect(screen.queryByTestId("coa-result-1101")).toBeNull();
+  set("coa-search-input", "penjualan");
+  expect(await screen.findByTestId("coa-result-4001")).toBeInTheDocument();
+  expect(screen.queryByTestId("coa-result-5400")).toBeNull();               // akun header tidak bisa dianggarkan
+  fireEvent.click(screen.getByTestId("coa-result-4001"));
+  set("line-amount-0", "60");
+  set("line-amount-1", "300");
+  const dialog = screen.getByTestId("budget-form-dialog");
+  expect(within(dialog).getAllByText("Laba")[0].closest("tr")).toHaveTextContent("Rp 240");
+  fireEvent.click(screen.getByTestId("confirm-save-budget"));
+  expect(mockPost).not.toHaveBeenCalled();
+  expect(mockToastError).toHaveBeenCalledWith("Pilih toko untuk budget ini");
+  set("budget-outlet-select", "o-2");
+  fireEvent.click(screen.getByTestId("confirm-save-budget"));
+  await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
+  expect(mockPost.mock.calls[0][1]).toMatchObject({ outlet_id: "o-2", lines: [
+    { coa_id: "c5", category: "", amount: 60 }, { coa_id: "c4", category: "REV", amount: 300 }] });
+});
+
+test("Buat Budget: pencarian tanpa hasil memberi tahu, bukan diam", async () => {
+  routes = { "/budget/budgets": { items: [] } };
+  render(<BudgetManagement />);
+  fireEvent.click(screen.getByTestId("create-budget-btn"));
+  set("coa-search-input", "zzz");
+  expect(await screen.findByTestId("coa-search-empty")).toHaveTextContent("zzz");
+});
+
+const SUM = { revenue: { budget: 300, actual: 280, variance: -20, flag: "warn" }, expense: { budget: 65, actual: 66, variance: 1, flag: "warn" },
+  net: { budget: 235, actual: 214, variance: -21, flag: "warn" } };
+test("Budget vs Actual: pendapatan, biaya, laba tampil terpisah (total & per toko)", async () => {
+  routes = { "/budget/vs-actual-multi-outlet": { outlets: [
+    { outlet_id: "o-1", outlet_name: "Toko Satu", has_budget: true, summary: SUM },
+    { outlet_id: "o-2", outlet_name: "Toko Dua", has_budget: false, summary: SUM }] },
+    "/budget/vs-actual": { summary: SUM, category_rollup: [{ category: "REV", name: "Revenue", ...SUM.revenue }], coa_level: [], has_budget: true } };
+  render(<BudgetVsActual />);
+  expect(await screen.findByTestId("bva-total-revenue")).toHaveTextContent("Rp 280");
+  expect(screen.getByTestId("bva-total-expense")).toHaveTextContent("Rp 66");
+  expect(screen.getByTestId("bva-total-net")).toHaveTextContent("Rp 214");
+  fireEvent.mouseDown(screen.getByTestId("bva-view-outlet"), { button: 0 });
+  const table = await screen.findByTestId("bva-per-store");
+  expect(within(table).getAllByText("Laba bersih (Actual)").length).toBeGreaterThan(0);
+  expect(within(table).getAllByText("Belum ada budget").length).toBeGreaterThan(0);
+});
