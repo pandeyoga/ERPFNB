@@ -108,6 +108,13 @@ export default function SalesHeatmapWidget({ period, brandIds, outletIds }) {
                 const cell = row.values[i];
                 if (!cell) return <div className="h-10 rounded bg-muted/10" />;
                 const value = cell.value;
+                // M-059: hari tanpa laporan ≠ Rp 0
+                if (value == null) {
+                  return (
+                    <div className="h-10 rounded bg-muted/10 flex items-center justify-center text-xs text-muted-foreground"
+                      title={`${fmtDate(cell.date, "DD MMM")}: belum ada laporan`}>–</div>
+                  );
+                }
                 const colorClass = getHeatColor(value, min, max);
                 return (
                   <div

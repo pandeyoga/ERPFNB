@@ -11,6 +11,7 @@ from typing import Optional
 from core.db import get_db
 from core.money import cents_to_float
 from core.clock import today_local
+from services._finance.scope import LedgerScope
 from services.cache_service import cache_or_compute
 
 logger = logging.getLogger("aurora.profit_walk")
@@ -62,7 +63,12 @@ def _resolve_period(period_kind: str, ref: Optional[date] = None) -> tuple[date,
     return today, today, today.isoformat()
 
 
-async def _aggregate_stages(start: date, end: date) -> dict[str, float]:
+def _in_scope(scope: Optional[LedgerScope]) -> list[dict]:
+    """Baris jurnal dalam konteks Brand/Toko (M-063) — aturan yang sama dengan Profit & Loss Finance."""
+    return [] if scope is None or scope.is_all else [{"$match": scope.line_match()}]
+
+
+async def _aggregate_stages(start: date, end: date, scope: Optional[LedgerScope] = None) -> dict[str, float]:
     """Aggregate posted journal lines by COA account_type within [start, end].
 
     For revenue/income types we look at credit-net (Cr-Dr).
@@ -75,6 +81,7 @@ async def _aggregate_stages(start: date, end: date) -> dict[str, float]:
             "entry_date": {"$gte": start.isoformat(), "$lte": end.isoformat()},
         }},
         {"$unwind": "$lines"},
+        *_in_scope(scope),
         {"$lookup": {
             "from": "chart_of_accounts",
             "localField": "lines.coa_id",
@@ -101,7 +108,7 @@ async def _aggregate_stages(start: date, end: date) -> dict[str, float]:
     return out
 
 
-async def _aggregate_accounts(start: date, end: date) -> dict[str, dict]:
+async def _aggregate_accounts(start: date, end: date, scope: Optional[LedgerScope] = None) -> dict[str, dict]:
     """Aggregate posted journal lines grouped by individual COA account.
 
     Returns {coa_id: {coa_id, name, type, value(signed magnitude)}} used to
@@ -114,6 +121,7 @@ async def _aggregate_accounts(start: date, end: date) -> dict[str, dict]:
             "entry_date": {"$gte": start.isoformat(), "$lte": end.isoformat()},
         }},
         {"$unwind": "$lines"},
+        *_in_scope(scope),
         {"$lookup": {
             "from": "chart_of_accounts",
             "localField": "lines.coa_id",
@@ -161,19 +169,20 @@ _STAGE_ACCOUNT_TYPES = {
 async def compute_profit_walk(
     period_kind: str = "mtd",
     compare_kind: Optional[str] = "lmtd",
+    scope: Optional[LedgerScope] = None,
 ) -> dict:
-    """Returns waterfall stages + compare period deltas."""
+    """Returns waterfall stages + compare period deltas. `scope` = konteks Brand/Toko (None = Group)."""
     p_start, p_end, p_label = _resolve_period(period_kind)
-    p_data = await _aggregate_stages(p_start, p_end)
-    p_accts = await _aggregate_accounts(p_start, p_end)
+    p_data = await _aggregate_stages(p_start, p_end, scope)
+    p_accts = await _aggregate_accounts(p_start, p_end, scope)
 
     cmp_data: dict[str, float] = {}
     c_accts: dict[str, dict] = {}
     cmp_label = None
     if compare_kind:
         c_start, c_end, c_label = _resolve_period(compare_kind)
-        cmp_data = await _aggregate_stages(c_start, c_end)
-        c_accts = await _aggregate_accounts(c_start, c_end)
+        cmp_data = await _aggregate_stages(c_start, c_end, scope)
+        c_accts = await _aggregate_accounts(c_start, c_end, scope)
         cmp_label = c_label
 
     revenue = p_data.get("revenue", 0)
@@ -263,9 +272,9 @@ async def compute_profit_walk(
 
 @cache_or_compute("period_compare", ttl_sec=60)
 async def compute_period_compare(
-    metrics: list[str], period_kinds: list[str],
+    metrics: list[str], period_kinds: list[str], scope: Optional[LedgerScope] = None,
 ) -> dict:
-    """Compare multiple metrics across multiple periods. Returns a matrix."""
+    """Compare multiple metrics across multiple periods. Returns a matrix. `scope` = konteks Brand/Toko."""
     METRIC_KEYS = {
         "revenue":        lambda d: d.get("revenue", 0),
         "cogs":           lambda d: d.get("cogs", 0),
@@ -282,7 +291,7 @@ async def compute_period_compare(
     for pk in period_kinds:
         if pk not in cache:
             ps, pe, pl = _resolve_period(pk)
-            cache[pk] = await _aggregate_stages(ps, pe)
+            cache[pk] = await _aggregate_stages(ps, pe, scope)
             period_meta.append({"kind": pk, "label": pl,
                                   "start": ps.isoformat(), "end": pe.isoformat()})
     for m in metrics:

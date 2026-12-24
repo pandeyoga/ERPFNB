@@ -39,6 +39,12 @@ SESSION_TTL_DAYS = 30
 
 # =================== TOOL CATALOG ===================
 # Each tool is a callable that takes a `params` dict and returns JSON-safe output.
+async def _scope(user: dict) -> Optional[list[str]]:
+    """Toko dalam lingkup penanya (None = Group): alat di bawah dulu menjawab dengan angka semua toko (M-063)."""
+    from services import executive_service
+    return await executive_service.context_outlets(user)
+
+
 async def _tool_get_kpis(params: dict, *, user: dict) -> Any:
     from services import executive_service
     period_param = (params or {}).get("period")
@@ -48,31 +54,34 @@ async def _tool_get_kpis(params: dict, *, user: dict) -> Any:
         if re.match(r"^\d{4}-\d{2}$", str(period_param)):
             period = str(period_param)
         # presets fall through to None (=current month)
-    return await executive_service.kpis(period=period)
+    return await executive_service.kpis(period=period, outlet_ids=await _scope(user))
 
 
 async def _tool_get_sales_trend(params: dict, *, user: dict) -> Any:
     from services import executive_service
     days = int((params or {}).get("days", 30))
     days = max(7, min(days, 90))
-    return await executive_service.sales_trend(days=days)
+    return await executive_service.sales_trend(days=days, outlet_ids=await _scope(user))
 
 
 async def _tool_get_brand_mix(params: dict, *, user: dict) -> Any:
     from services import executive_drilldown_service
     period_param = (params or {}).get("period")
     period = period_param if period_param and re.match(r"^\d{4}-\d{2}$", str(period_param)) else None
-    return await executive_drilldown_service.brand_mix(period=period)
+    return await executive_drilldown_service.brand_mix(period=period, outlet_ids=await _scope(user))
 
 
 async def _tool_get_anomalies(params: dict, *, user: dict) -> Any:
     from services import ai_insights_service
     days = int((params or {}).get("days", 14))
     days = max(7, min(days, 30))
-    return await ai_insights_service.detect_anomalies(days=days)
+    return await ai_insights_service.detect_anomalies(days=days, outlet_ids=await _scope(user), user_id=user.get("id"))
 
 
 async def _tool_get_ap_aging(params: dict, *, user: dict) -> Any:
+    from core.security import has_group_scope
+    if not has_group_scope(user):
+        return {"error": "Umur hutang adalah data tingkat Group; akun Anda dibatasi per toko."}
     try:
         from services import executive_drilldown_service
         return await executive_drilldown_service.ap_aging_summary()
@@ -89,7 +98,7 @@ async def _tool_get_pl_summary(params: dict, *, user: dict) -> Any:
     """P&L is not a single direct service — synthesize from KPIs + ap_aging."""
     try:
         from services import executive_service
-        kpi = await executive_service.kpis()
+        kpi = await executive_service.kpis(outlet_ids=await _scope(user))
         return {
             "period": kpi.get("period"),
             "revenue": kpi.get("sales_mtd", 0),
@@ -113,12 +122,15 @@ async def _tool_get_low_stock_count(params: dict, *, user: dict) -> Any:
 
 
 async def _tool_get_outlet_drilldown(params: dict, *, user: dict) -> Any:
+    from core.security import outlet_in_scope
     db = get_db()
     outlet_id = (params or {}).get("outlet_id")
     days_param = (params or {}).get("days", 30)
     if not outlet_id:
         outlets = await db.outlets.find({"deleted_at": None}, {"id": 1, "name": 1}).to_list(20)
         return {"error": "outlet_id required", "available_outlets": outlets}
+    if not outlet_in_scope(user, outlet_id):
+        return {"outlet_id": outlet_id, "error": "Toko ini di luar akses Anda."}
     try:
         from services import executive_drilldown_service
         # outlet_drilldown signature uses period (YYYY-MM)

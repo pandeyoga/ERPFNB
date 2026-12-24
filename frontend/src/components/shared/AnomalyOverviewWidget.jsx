@@ -22,22 +22,25 @@ const TYPE_COLORS = {
   ap_cash_spike: "bg-red-500",
 };
 
-export default function AnomalyOverviewWidget() {
+/** `params` = filter lokal halaman ({ brand_ids?, outlet_ids? }); kosong → konteks TopNav (lib/api.js). */
+export default function AnomalyOverviewWidget({ params }) {
   const [days, setDays] = useState(7);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
 
+  const brandIds = params?.brand_ids;
+  const outletIds = params?.outlet_ids;
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await api.get("/anomalies/summary", { params: { days } });
+      const res = await api.get("/anomalies/summary", { params: { days, brand_ids: brandIds, outlet_ids: outletIds } });
       setData(unwrap(res));
     } catch {
       setData(null);
     } finally {
       setLoading(false);
     }
-  }, [days]);
+  }, [days, brandIds, outletIds]);
   useEffect(() => { load(); }, [load]);
 
   const counts = data?.counts || { total: 0, severe: 0, mild: 0, open: 0 };

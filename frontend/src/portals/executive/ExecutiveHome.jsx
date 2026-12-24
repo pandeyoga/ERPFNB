@@ -4,7 +4,7 @@
  *
  * Phase 9A polish.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   BarChart3, ArrowRight, TrendingUp, Wallet, ClipboardCheck,
@@ -41,9 +41,10 @@ import DashboardPresetSelector from "@/components/shared/DashboardPresetSelector
 import CollapsibleSection from "@/components/shared/CollapsibleSection";
 import { Button } from "@/components/ui/button";
 import SegmentedFilter from "@/components/shared/SegmentedFilter";
-import { fmtRp, fmtNumber, fmtDate } from "@/lib/format";
+import { fmtRp, fmtNumber, fmtDate, periodJakarta } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
 import { useScope } from "@/contexts/ScopeContext";
+import { todaySales, weekSales } from "./salesReport";
 
 const RANGES = [
   { v: 7, l: "7d" },
@@ -64,9 +65,8 @@ const DEFAULT_EXEC_PRESET = "kpi_overview";
 export default function ExecutiveHome() {
   const { user, can } = useAuth();
   const navigate = useNavigate();
-  const exportRef = useRef(null);
 
-  const [periodMeta, setPeriodMeta] = useState({ preset: "month", period: null });
+  const [period, setPeriod] = useState(() => periodJakarta());
   const [brandIds, setBrandIds] = useState([]);
   const [outletIds, setOutletIds] = useState([]);
   const [days, setDays] = useState(30);
@@ -92,16 +92,16 @@ export default function ExecutiveHome() {
 
   const filterParams = useMemo(() => {
     const p = {};
-    if (periodMeta?.period) p.period = periodMeta.period;
     if (brandIds.length) p.brand_ids = brandIds.join(",");
     if (outletIds.length) p.outlet_ids = outletIds.join(",");
     return p;
-  }, [periodMeta, brandIds, outletIds]);
+  }, [brandIds, outletIds]);
+  const periodParams = useMemo(() => ({ period, ...filterParams }), [period, filterParams]);
 
   // React Query hooks for dashboard data
-  const { data: kpis, isLoading: loadingK, refetch: refetchKpis } = useExecutiveKPIs(filterParams, sections.kpiRow);
+  const { data: kpis, isLoading: loadingK, refetch: refetchKpis } = useExecutiveKPIs(periodParams, sections.kpiRow);
   const { data: trend, isLoading: loadingT, refetch: refetchTrend } = useSalesTrend(filterParams, days, sections.trend);
-  const { data: brandMix, isLoading: loadingMix, refetch: refetchBrandMix } = useBrandMix(filterParams, sections.brandMix);
+  const { data: brandMix, isLoading: loadingMix, refetch: refetchBrandMix } = useBrandMix(periodParams, sections.brandMix);
   const { data: apAging, isLoading: loadingAp, refetch: refetchApAging } = useAPAgingSummary(sections.apAging);
 
   // Manual refetch all for live mode
@@ -125,7 +125,7 @@ export default function ExecutiveHome() {
 
   // Filter lokal di DALAM konteks TopNav (DESIGN_SYSTEM §10.7): Brand hanya saat konteks Semua brand,
   // Outlet hanya toko dalam konteks.
-  const { scope: ctxScope, contextOutlets } = useScope();
+  const { scope: ctxScope, contextOutlets, label: scopeLabel } = useScope();
   const showBrandFilter = ctxScope.level === "group" && brandList.length > 1;
   const outletOptions = useMemo(() => {
     const inCtx = outletList.filter(o => contextOutlets.some(c => c.id === o.id));
@@ -133,31 +133,32 @@ export default function ExecutiveHome() {
     return inCtx.filter(o => brandIds.includes(o.brand_id));
   }, [outletList, brandIds, contextOutlets]);
 
+  // Data yang disaring brand/toko; kartu yang tetap seluruh Group (AP Aging) diberi lencana (M-063).
+  const narrowed = ctxScope.level !== "group" || brandIds.length > 0 || outletIds.length > 0;
+  const currentMonth = period === periodJakarta();
+  const today = todaySales(kpis);
+  const week = weekSales(kpis);
+
   async function exportPdf() {
-    if (!exportRef.current) return;
     setExporting(true);
     try {
-      const node = exportRef.current;
-      // `--background` is a raw HSL token ("240 20% 98%"), not a CSS colour — html2canvas threw
-      // "Error parsing CSS component value" and the export silently produced nothing.
-      const bg = getComputedStyle(document.body).backgroundColor || "#ffffff";
-      // html2canvas + jspdf (±170 KB gzip) baru diunduh saat ekspor, bukan saat dashboard dibuka
-      const [{ default: html2canvas }, { default: jsPDF }] = await Promise.all([import("html2canvas"), import("jspdf")]);
-      const canvas = await html2canvas(node, { backgroundColor: bg, scale: 2, useCORS: true, windowWidth: node.scrollWidth });
-      const imgData = canvas.toDataURL("image/png");
-      const pdf = new jsPDF("p", "mm", "a4");
-      const pageW = pdf.internal.pageSize.getWidth();
-      const pageH = pdf.internal.pageSize.getHeight();
-      const imgH = (canvas.height * pageW) / canvas.width;
-      // tall dashboards span several A4 pages instead of being cut after the first
-      pdf.addImage(imgData, "PNG", 0, 0, pageW, imgH);
-      for (let left = imgH - pageH; left > 0; left -= pageH) {
-        pdf.addPage();
-        pdf.addImage(imgData, "PNG", 0, left - imgH, pageW, imgH);
-      }
-      pdf.save(`sales-analytics-${periodMeta.period || "period"}.pdf`);
+      // Dokumen teks dari data yang sedang tampil (M-065); jspdf baru diunduh saat ekspor, bukan saat dashboard dibuka
+      const { saveExecReport } = await import("./execReportPdf");
+      const names = (ids, list) => ids.map((id) => list.find((x) => x.id === id)?.label || id).join(", ");
+      saveExecReport({
+        scopeLabel, period, printedAt: fmtDate(new Date().toISOString(), "DD MMM YYYY HH:mm"),
+        filters: [
+          brandIds.length ? `Brand: ${names(brandIds, brandList)}` : null,
+          outletIds.length ? `Toko: ${names(outletIds, outletList)}` : null,
+        ].filter(Boolean),
+        kpis,
+        trend: sections.trend ? trend : null,
+        brandMix: sections.brandMix ? brandMix : null,
+        apAging: sections.apAging ? apAging : null,
+      });
     } catch (e) {
-      toast.error("Gagal membuat PDF. Coba lagi atau gunakan cetak browser.");
+      console.error(e);
+      toast.error("PDF tidak bisa dibuat. Muat ulang halaman lalu coba lagi.");
     } finally {
       setExporting(false);
     }
@@ -166,7 +167,7 @@ export default function ExecutiveHome() {
   if (!user) return null;
 
   return (
-    <div className="space-y-3 lg:space-y-4" ref={exportRef} data-testid="executive-home-page">
+    <div className="space-y-3 lg:space-y-4" data-testid="executive-home-page">
       <div data-testid="executive-header">
         <PageHeader
           icon={BarChart3}
@@ -177,7 +178,7 @@ export default function ExecutiveHome() {
               <InlineHelp id="exec-kpi-overview" size="xs" placement="right" />
             </span>
           }
-          subtitle="KPI realtime, trend & AI insights untuk seluruh group"
+          subtitle={`KPI, tren penjualan & AI insights — ${scopeLabel}`}
           actions={
             <>
               <Button
@@ -206,8 +207,8 @@ export default function ExecutiveHome() {
       {/* Filter bar */}
       <div className="flex flex-wrap items-center gap-2" data-testid="exec-filterbar">
         <PeriodPicker
-          value={periodMeta.preset}
-          onChange={setPeriodMeta}
+          value={period}
+          onChange={(meta) => setPeriod(meta.period)}
         />
         {showBrandFilter && (
         <MultiSelectFilter
@@ -288,13 +289,13 @@ export default function ExecutiveHome() {
       {!loadingK && kpis && (
         <>
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3" data-testid="exec-kpi-strip-primary">
-            <CompactStatCard testIdPrefix="kpi" label="Sales Hari Ini" value={fmtRp(kpis.sales_today)}
-              sub="Hanya yang tervalidasi" icon={Receipt} color="aurora-1"
+            <CompactStatCard testIdPrefix="kpi" label="Sales Hari Ini" value={today.value}
+              sub={today.sub} icon={Receipt} color="aurora-1"
               onClick={() => navigate("/outlet/daily-sales")} />
-            <CompactStatCard testIdPrefix="kpi" label="Sales WTD" value={fmtRp(kpis.sales_wtd)}
-              sub={`Sejak ${kpis.week_start}`} icon={TrendingUp} color="aurora-2" />
-            <CompactStatCard testIdPrefix="kpi" label="Sales MTD" value={fmtRp(kpis.sales_mtd)}
-              sub={`Periode ${kpis.period}`} icon={TrendingUp} color="aurora-4" />
+            <CompactStatCard testIdPrefix="kpi" label="Sales WTD" value={week.value}
+              sub={week.sub} icon={TrendingUp} color="aurora-2" />
+            <CompactStatCard testId="kpi-sales-mtd" label={currentMonth ? "Sales MTD" : `Sales ${fmtDate(`${period}-01`, "MMM YYYY")}`}
+              value={fmtRp(kpis.sales_mtd)} sub={currentMonth ? `Periode ${kpis.period}` : "Satu bulan penuh"} icon={TrendingUp} color="aurora-4" />
             <CompactStatCard testIdPrefix="kpi" label="Nilai Inventory" value={fmtRp(kpis.inventory_value)}
               sub={`${fmtNumber(kpis.inventory_item_count)} item`} icon={Layers} color="aurora-5"
               onClick={() => navigate("/inventory/valuation")} />
@@ -340,7 +341,7 @@ export default function ExecutiveHome() {
             {sections.cash && (
             <div className="lg:col-span-1">
               {can("finance.cash.read") ? (
-                <CashPositionWidget />
+                <CashPositionWidget params={filterParams} />
               ) : (
                 <div className="glass-card p-4 text-xs text-muted-foreground">Butuh izin Cash Position (finance.cash.read).</div>
               )}
@@ -355,6 +356,7 @@ export default function ExecutiveHome() {
                   buckets={apAging?.buckets || {}}
                   grand_total={apAging?.grand_total || 0}
                   top_vendors={apAging?.top_vendors || []}
+                  groupLevel={narrowed}
                 />
               )}
             </div>
@@ -381,17 +383,17 @@ export default function ExecutiveHome() {
               {loadingT ? (
                 <div className="h-40 skeleton rounded-xl" />
               ) : (
-                <SalesTrendChart series={trend?.series || []} height={180} />
+                <SalesTrendChart series={trend?.series || []} comparison={trend?.comparison} days={trend?.days} height={180} />
               )}
               {trend && (
                 <div className="flex items-center justify-between mt-3 pt-3 border-t border-border/50 text-sm">
-                  <span className="text-muted-foreground">Total {days} hari</span>
+                  <span className="text-muted-foreground">Total {days} hari{trend.end ? ` s.d. ${fmtDate(trend.end, "DD MMM")}` : ""}</span>
                   <span className="font-semibold tabular-nums">{fmtRp(trend.total)}</span>
                 </div>
               )}
             </div>
             )}
-            {sections.ai && <AIInsightsCard />}
+            {sections.ai && <AIInsightsCard params={filterParams} />}
           </div>
           </CollapsibleSection>
           )}
@@ -400,13 +402,13 @@ export default function ExecutiveHome() {
           {(sections.guard || sections.anomaly) && (
           <CollapsibleSection id="exec_monitor_row" title="Monitoring" icon={Activity}>
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 lg:gap-4 lg:items-start" data-testid="exec-monitor-row">
-              {sections.guard && <ForecastGuardWidget />}
-              {sections.anomaly && <AnomalyOverviewWidget />}
+              {sections.guard && <ForecastGuardWidget params={filterParams} />}
+              {sections.anomaly && <AnomalyOverviewWidget params={filterParams} />}
             </div>
             {/* Phase 4B: Sales Heatmap Widget */}
             <div className="mt-3 lg:mt-4">
               <SalesHeatmapWidget
-                period={periodMeta?.period}
+                period={period}
                 brandIds={brandIds}
                 outletIds={outletIds}
               />

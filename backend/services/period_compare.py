@@ -4,9 +4,9 @@ M-023 (uji pemilik 2026-12): bulan yang masih berjalan dulu dibandingkan dengan 
 tengah bulan semua angka tampak turun. Aturannya kini:
 
 - bulan yang sudah lewat → bulan penuh vs bulan penuh;
-- bulan yang masih berjalan → tanggal 1 s.d. hari terakhir yang penjualannya sudah divalidasi (hari sesudahnya belum
-  dilaporkan, bukan penjualan Rp 0) vs rentang hari yang sama di bulan pembanding. Cakupan yang memang tidak punya
-  penjualan (pusat) dan metrik non-penjualan (pembelian, PO, GR) memakai s.d. hari ini;
+- bulan yang masih berjalan → tanggal 1 s.d. hari lengkap terakhir (`services/sales_days.py`, sama dengan Sales Trend: semua
+  toko yang ditunggu sudah tervalidasi; hari sesudahnya belum dilaporkan, bukan penjualan Rp 0) vs rentang hari yang sama
+  di bulan pembanding. Cakupan yang memang tidak punya penjualan (pusat) dan metrik non-penjualan (pembelian, PO, GR) memakai s.d. hari ini;
 - bulan yang belum berjalan, atau bulan berjalan yang penjualannya belum ada yang divalidasi sementara bulan pembanding
   punya → tidak dibandingkan (`comparable=False` + `note`), bukan −100%.
 
@@ -15,11 +15,12 @@ tengah bulan semua angka tampak turun. Aturannya kini:
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 from typing import Any, Optional
 
 from core import clock
 from core.exceptions import ValidationError
-from services import outlet_reads
+from services import outlet_reads, sales_days
 
 
 @dataclass(frozen=True)
@@ -62,10 +63,15 @@ def _range_label(first: str, last: str) -> str:
     return f"{a}–{b} {clock.period_label(first[:7])}" if a != b else f"{a} {clock.period_label(first[:7])}"
 
 
-async def _last_sales_day(first: str, last: str, scope: dict) -> Optional[str]:
-    rows = await outlet_reads.find_sales(status=outlet_reads.SALES_VALIDATED, date_from=first, date_to=last,
-                                         projection={"_id": 0, "sales_date": 1}, sort=[("sales_date", -1)], limit=1, **scope)
-    return rows[0]["sales_date"][:10] if rows else None
+async def _has_sales(first: str, last: str, scope: dict) -> bool:
+    return bool(await outlet_reads.find_sales(status=outlet_reads.SALES_VALIDATED, date_from=first, date_to=last,
+                                              projection={"_id": 0, "id": 1}, limit=1, **scope))
+
+
+async def _last_complete_day(first: str, last: str, scope: dict) -> Optional[str]:
+    days = await sales_days.load(scope["outlet"], date.fromisoformat(first), date.fromisoformat(last), brand=scope["brand"])
+    done = days.last_complete(date.fromisoformat(last))
+    return done.isoformat() if done and done.isoformat() >= first else None
 
 
 async def compare_window(period: str, previous: Optional[str] = None, *, outlet: Any = None, brand: Any = None,
@@ -87,10 +93,13 @@ async def compare_window(period: str, previous: Optional[str] = None, *, outlet:
     until, comparable, note = today, True, None
     if follow_sales:
         scope = {"outlet": outlet, "brand": brand}
-        reported = await _last_sales_day(first, today, scope)
-        if reported:
-            until = reported
-        elif await _last_sales_day(p_first, clock.same_day_in(previous, today), scope):
+        done = await _last_complete_day(first, today, scope)
+        if done:
+            until = done
+        elif await _has_sales(first, today, scope):
+            comparable = False
+            note = f"Belum ada hari di {clock.period_label(period)} yang semua tokonya sudah melapor, jadi belum bisa dibandingkan."
+        elif await _has_sales(p_first, clock.same_day_in(previous, today), scope):
             comparable = False
             note = f"Belum ada penjualan tervalidasi di {clock.period_label(period)}, jadi belum bisa dibandingkan."
     if until == last:

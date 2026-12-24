@@ -18,7 +18,7 @@ const executiveHomeTour = {
     {
       target: "[data-testid='exec-filterbar']",
       title: "Filter Bar",
-      content: "Pilih **periode** (Today/Week/Month/Quarter/YTD/Custom), filter **brand** & **outlet** multi-select. URL akan auto-update untuk share/deep-link.",
+      content: "Pilih **bulan** laporan, lalu saring **brand** & **outlet** (boleh lebih dari satu). Pilihan Brand/Toko di bagian atas layar juga ikut dipakai.",
       placement: "bottom",
     },
     {
@@ -36,7 +36,7 @@ const executiveHomeTour = {
     {
       target: "[data-testid='exec-export-pdf']",
       title: "Ekspor PDF",
-      content: "Export snapshot dashboard ke PDF untuk meeting. Includes filter context & timestamp.",
+      content: "Unduh laporan PDF dari data yang sedang tampil: angka lengkap, cakupan brand/toko, periode, dan waktu cetak.",
       placement: "left",
     },
     {

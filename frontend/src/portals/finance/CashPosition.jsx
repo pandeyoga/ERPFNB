@@ -15,6 +15,7 @@ import {
 import api, { unwrap } from "@/lib/api";
 import PageHeader from "@/components/shared/PageHeader";
 import CompactStatCard from "@/components/shared/CompactStatCard";
+import { ScopeNote } from "@/components/shared/ScopeControls";
 import LoadingState from "@/components/shared/LoadingState";
 import EmptyState from "@/components/shared/EmptyState";
 import DataTable from "@/components/shared/DataTable";
@@ -31,6 +32,7 @@ import { fmtRp, fmtDateTime, fmtNumber } from "@/lib/format";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
+import useOutletScope from "@/hooks/useOutletScope";
 
 const TYPE_META = {
   bank:        { label: "Bank",       icon: Building2,  tone: "text-indigo-700 bg-indigo-50 dark:bg-indigo-950/40 dark:text-indigo-300" },
@@ -54,6 +56,7 @@ const HEALTH_ICON = { green: CheckCircle2, amber: AlertCircle, red: AlertTriangl
 export default function CashPosition({ embedded = false }) {
   const { can } = useAuth();
   const canUpdate = can("finance.cash.update");
+  const { belowGroup } = useOutletScope();
   const [accounts, setAccounts] = useState([]);
   const [position, setPosition] = useState(null);
   const [projection, setProjection] = useState(null);
@@ -141,6 +144,10 @@ export default function CashPosition({ embedded = false }) {
   return (
     <div className="space-y-3 lg:space-y-4" data-testid="cash-position-page">
       {header}
+
+      <ScopeNote show={belowGroup}>
+        Saldo mengikuti brand/toko di bagian atas; AP exposure, rata-rata pengeluaran, dan runway tetap dihitung untuk seluruh Group.
+      </ScopeNote>
 
       {/* Top KPIs */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3" data-testid="cash-kpi-strip">

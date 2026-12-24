@@ -12,6 +12,11 @@ from utils.mongo_regex import prefix_match
 _SEQ = (list, tuple, set, frozenset)
 
 
+def split_csv(v: Optional[str]) -> Optional[list[str]]:
+    """Parameter query "a,b" → ["a", "b"]; kosong → None (tanpa filter)."""
+    return [x.strip() for x in (v or "").split(",") if x.strip()] or None
+
+
 def one_or_in(value: Any) -> Any:
     """Nilai tunggal → kesamaan; list/tuple/set → `{"$in": [...]}` (list kosong tetap `$in: []` = tidak cocok)."""
     return {"$in": list(value)} if isinstance(value, _SEQ) else value

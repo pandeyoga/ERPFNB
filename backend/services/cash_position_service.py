@@ -390,14 +390,17 @@ async def compute_position(
 
 
 @cache_or_compute("cash_projection", ttl_sec=60)
-async def project_position(*, days: int = 30) -> dict:
+async def project_position(*, days: int = 30, outlet_ids: Optional[list[str]] = None,
+                           brand_ids: Optional[list[str]] = None) -> dict:
     """Proyeksi kas N hari: saldo sekarang − hutang per jatuh tempo − beban harian rata-rata (penjualan & piutang yang
     akan masuk TIDAK dihitung).
 
     UAT M-001: hutang yang sudah lewat jatuh tempo (atau tanpa tanggal jatuh tempo) dianggap keluar hari ini — dulu ikut
     `ap_total` tetapi tidak pernah memotong garis, sehingga kas tampak lebih aman. Beban harian dipotong N kali (mulai
-    besok), dulu N + 1."""
-    pos = await compute_position()
+    besok), dulu N + 1.
+    M-063: saldo awal memakai saringan Brand/Toko yang sama dengan `compute_position` (hutang & beban harian tetap
+    tingkat Group, sama dengan kartunya)."""
+    pos = await compute_position(outlet_ids=outlet_ids, brand_ids=brand_ids)
     db = get_db()
     # AP outflow projection by due_date
     today = today_local()  # L-37: hari bisnis WIB, bukan tanggal UTC
