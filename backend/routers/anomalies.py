@@ -6,7 +6,8 @@ from fastapi import APIRouter, Depends, Query
 from core.exceptions import NotFoundError, ok_envelope
 from core.security import load_scoped, require_any_perm, scoped_outlet_ids
 from models.analytics_in import AnomalyScanIn, AnomalyTriageIn, ThresholdUpsertIn
-from services import anomaly_service
+from services import anomaly_service, executive_service
+from utils.query_parts import split_csv
 
 router = APIRouter(prefix="/api/anomalies", tags=["anomalies"])
 
@@ -63,9 +64,14 @@ async def list_anomalies(
 @router.get("/summary")
 async def anomaly_summary(
     days: int = Query(7, ge=1, le=90),
+    outlet_id: Optional[str] = None,
+    brand_ids: Optional[str] = Query(None, description="Comma-separated brand ids"),
+    outlet_ids: Optional[str] = Query(None, description="Comma-separated outlet ids"),
     user: dict = Depends(require_any_perm(*READ_PERMS)),
 ):
-    data = await anomaly_service.summary(days=days, outlet_ids=scoped_outlet_ids(user))  # P1-16
+    # P1-16 lingkup pembaca; M-063: ikut konteks Brand/Toko
+    data = await anomaly_service.summary(days=days, outlet_ids=await executive_service.context_outlets(
+        user, brand_ids=split_csv(brand_ids), outlet_ids=split_csv(outlet_ids), outlet_id=outlet_id))
     return ok_envelope(data)
 
 

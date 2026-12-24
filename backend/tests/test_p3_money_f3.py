@@ -182,6 +182,29 @@ def _fingerprint(x) -> str:
     return f"{len(nums)}:{round(sum(nums), 2)}:" + hashlib.sha256(json.dumps(nums).encode()).hexdigest()[:16]
 
 
+# Uji pemakaian 2026-12-24 (M-059/M-061): "belum ada laporan" kini None + jumlah toko yang melapor, dan tren berhenti di
+# hari lengkap terakhir. Dikembalikan ke bentuk lama supaya sidik emas tetap membuktikan SEMUA angka penjualan tak berubah.
+_KPI_BARU = ("today_reported_outlets", "today_awaiting_validation", "sales_yesterday", "yesterday_reported_outlets",
+             "outlets_expected", "wtd_reported_days")
+
+
+def kpis_lama(k: dict) -> dict:
+    return {**{f: v for f, v in k.items() if f not in _KPI_BARU}, "sales_today": k["sales_today"] or 0.0}
+
+
+def trend_lama(t: dict, days: int) -> dict:
+    from core.money import cents_to_float, prorate, to_cents
+    series = [{"date": s["date"], "total": s["total"] or 0.0, "trx": s["trx"]} for s in t["series"][-days:]]
+    total = sum(to_cents(s["total"]) for s in series)
+    return {"days": days, "series": series, "total": cents_to_float(total),
+            "avg_daily": cents_to_float(prorate(total, 1, days))}
+
+
+def heatmap_lama(h: dict) -> dict:
+    return {**h, "matrix": [{**row, "values": [c and {**c, **{f: c[f] or 0 for f in ("value", "revenue", "trx")}}
+                                               for c in row["values"]]} for row in h["matrix"]]}
+
+
 def _xlsx_numbers(wb) -> list:
     return [c.value for ws in wb.worksheets for row in ws.iter_rows() for c in row
             if isinstance(c.value, (int, float)) and not isinstance(c.value, bool)]
@@ -200,9 +223,9 @@ async def _readers(db, ctx) -> dict:
     ups, _ = await os_.list_urgent_purchases(outlet_ids=None, page=1, per_page=50)
     return {
         "home": await finance_home(),
-        "kpis": await executive_service.kpis(),
-        "trend": await executive_service.sales_trend(days=45),
-        "heatmap": await executive_service.sales_heatmap(),
+        "kpis": kpis_lama(await executive_service.kpis()),
+        "trend": trend_lama(await executive_service.sales_trend(days=45), 45),
+        "heatmap": heatmap_lama(await executive_service.sales_heatmap()),
         "briefing": await daily_briefing_service._aggregate_briefing_data(None),
         "digest": await owner_digest_service.build_digest_payload(None),
         "sched_daily": await rs._build_owner_daily_digest(),

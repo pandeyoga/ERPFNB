@@ -8,7 +8,7 @@ from typing import Optional
 from core.db import get_db
 from core.money import HALF_UP, cents_to_float, prorate, to_cents
 from services import executive_service as _self_module  # noqa: F401  # for self ref
-from services import inventory_service, outlet_reads
+from services import inventory_service, outlet_reads, sales_days
 from services._finance import reads as finance_reads
 from services._inventory import reads as inventory_reads
 from services.cache_service import cache_or_compute
@@ -16,10 +16,9 @@ from services.cache_service import cache_or_compute
 logger = logging.getLogger("aurora.executive")
 
 
-async def executive_home():
-    """Executive dashboard home - quick summary."""
-    # Return aggregated KPIs for home dashboard
-    kpi_data = await kpis(period=None, brand_ids=None, outlet_ids=None)
+async def executive_home(*, outlet_ids: Optional[list[str]] = None):
+    """Executive dashboard home - quick summary. `outlet_ids` = toko dalam konteks & lingkup (None = Group)."""
+    kpi_data = await kpis(period=None, brand_ids=None, outlet_ids=outlet_ids)
     
     return {
         "summary": kpi_data,
@@ -36,6 +35,10 @@ def _today() -> str:
     return _biz_today()
 
 
+def _rp(sen: Optional[int]) -> Optional[float]:
+    return None if sen is None else cents_to_float(sen)
+
+
 async def shown_outlet_ids(brand_id: Optional[str] = None) -> set[str]:
     """Toko aktif yang tercakup tampilan eksekutif tingkat Group (atau satu brand) — dasar cek CTL-02 di
     `routers/executive.py` (lingkup pengguna harus mencakup semuanya). P3 / G8: dulu query langsung di router."""
@@ -43,6 +46,40 @@ async def shown_outlet_ids(brand_id: Optional[str] = None) -> set[str]:
     if brand_id:
         q["brand_id"] = brand_id
     return {o["id"] async for o in get_db().outlets.find(q, {"id": 1})}
+
+
+async def outlets_of_brands(brand_ids: list[str]) -> list[str]:
+    return [o["id"] async for o in get_db().outlets.find({"brand_id": {"$in": list(brand_ids)}, "deleted_at": None},
+                                                         {"_id": 0, "id": 1})]
+
+
+async def effective_outlets(*, brand_ids: Optional[list[str]] = None, outlet_ids: Optional[list[str]] = None,
+                            ) -> Optional[list[str]]:
+    """Toko yang ditampilkan = irisan semua pembatas; None = tanpa batas (Group). Irisan kosong → sentinel yang tidak
+    cocok dengan toko mana pun (dulu daftar kosong dianggap "tanpa filter" = semua toko; M-062)."""
+    picked = None if outlet_ids is None else list(outlet_ids)
+    if brand_ids is not None:
+        of_brand = await outlets_of_brands(brand_ids)
+        picked = of_brand if picked is None else [o for o in picked if o in set(of_brand)]
+    return picked if picked is None else (picked or ["__none__"])
+
+
+async def context_outlets(user: dict, *, brand_ids: Optional[list[str]] = None, outlet_ids: Optional[list[str]] = None,
+                          outlet_id: Optional[str] = None) -> Optional[list[str]]:
+    """Toko untuk layar eksekutif: konteks Brand/Toko yang diminta ∩ lingkup pengguna, fail-closed (M-062/M-063).
+
+    Permintaan di luar lingkup → kosong; dulu diam-diam diperluas menjadi "semua toko saya", dan brand yang dipilih
+    diabaikan bila pengguna punya daftar toko. Brand pada akun (`user.brand_ids`) tetap ikut membatasi bila diisi."""
+    from core.security import resolve_outlet_filter
+    allowed = resolve_outlet_filter(user, outlet_id)      # lingkup ∩ `outlet_id` ∩ konteks `brand_id` request
+    if outlet_ids is not None:
+        allowed = [o for o in outlet_ids if allowed is None or o in allowed]
+    own = [b for b in user.get("brand_ids") or [] if b]
+    if own and "*" not in own and "*" not in (user.get("permissions") or []):
+        mine = set(await outlets_of_brands(own))
+        if await shown_outlet_ids() - mine:
+            allowed = sorted(mine if allowed is None else mine & set(allowed))
+    return await effective_outlets(brand_ids=brand_ids, outlet_ids=allowed)
 
 
 @cache_or_compute("exec_kpis", ttl_sec=60)
@@ -69,21 +106,10 @@ async def kpis(
     next_period = _next_period(period)
     next_start = f"{next_period}-01"
 
-    # Resolve effective outlet filter (brand_ids → expand to outlet_ids)
-    effective_outlets: Optional[list[str]] = None
-    if brand_ids:
-        outlet_ids_from_brand = []
-        async for o in db.outlets.find({"brand_id": {"$in": brand_ids}, "deleted_at": None}):
-            outlet_ids_from_brand.append(o["id"])
-        if outlet_ids:
-            effective_outlets = [o for o in outlet_ids if o in outlet_ids_from_brand]
-        else:
-            effective_outlets = outlet_ids_from_brand
-    elif outlet_ids:
-        effective_outlets = outlet_ids
+    shown = await effective_outlets(brand_ids=brand_ids, outlet_ids=outlet_ids)
 
     # Sales MTD (validated)
-    validated = {"status": outlet_reads.SALES_VALIDATED, "outlet": effective_outlets}
+    validated = {"status": outlet_reads.SALES_VALIDATED, "outlet": shown}
     by_outlet: list[dict] = []
     sales_mtd = 0      # P3/F7a (ADR-0012): total KPI dalam integer sen, rupiah hanya di respons
     for d in await outlet_reads.sales_totals(group_by="outlet_id", order="total_desc", date_from=period_start,
@@ -99,25 +125,30 @@ async def kpis(
     weekday = today.weekday()  # 0=Mon
     week_start = (today - timedelta(days=weekday)).isoformat()
     week_end = today.isoformat()
-    wtd_total = await outlet_reads.total_sales_sen(date_from=week_start, date_to=week_end, **validated)
+    wtd_days = await outlet_reads.sales_totals(group_by="sales_date", date_from=week_start, date_to=week_end, **validated)
+    wtd_total = sum(int(d["total"]) for d in wtd_days)
 
-    # Today
-    today_total = await outlet_reads.total_sales_sen(on=today.isoformat(), **validated)
+    # Hari ini & kemarin + berapa toko yang sudah melapor (M-061: belum ada laporan ≠ Rp 0)
+    yesterday = today - timedelta(days=1)
+    recent = await sales_days.load(shown, yesterday, today)
+    today_total, yesterday_total = recent.total_sen(today), recent.total_sen(yesterday)
+    expected = (recent.expected(today) | recent.reported(today)) or recent.active
 
     # Inventory value — satu fungsi valuasi (L-15); lingkup = toko efektif (dulu >1 toko → nilai seluruh grup, E-21)
-    val = await inventory_service.valuation(outlet_ids=effective_outlets)
+    val = await inventory_service.valuation(outlet_ids=shown)
     inv_value = to_cents(val.get("total_value", 0) or 0, rounding=HALF_UP)   # rupiah valuasi (Σ sen F4) → sen
     inv_count = int(val.get("item_count", 0))
 
     # AP exposure
     # SSOT-03: AP exposure = open balance of AP ledger (same source as AP aging); P3/F2: saldo dalam sen
-    ap_total = await finance_reads.ap_open_balance_sen(outlet=effective_outlets)
+    ap_total = await finance_reads.ap_open_balance_sen(outlet=shown)
 
     # B13 fix: asyncio.gather for independent count queries (was sequential) — antrean validasi & opname berjalan
     import asyncio as _aio
-    pending_validations, opname_pending = await _aio.gather(
-        outlet_reads.count_awaiting_validation(outlet=effective_outlets),
-        inventory_reads.count_opname(status="in_progress", outlet=effective_outlets),
+    pending_validations, today_awaiting, opname_pending = await _aio.gather(
+        outlet_reads.count_awaiting_validation(outlet=shown),
+        outlet_reads.count_awaiting_validation(outlet=shown, on=today.isoformat()),
+        inventory_reads.count_opname(status="in_progress", outlet=shown),
     )
 
     # Outlet name resolve — batch from DB (already 1 query, improve projection)
@@ -131,7 +162,14 @@ async def kpis(
         "period": period,
         "today_iso": today.isoformat(),
         "week_start": week_start,
-        "sales_today": cents_to_float(today_total),
+        "sales_today": _rp(today_total),            # None = belum ada toko yang melapor
+        "today_reported_outlets": len(recent.reported(today)),
+        "today_awaiting_validation": today_awaiting,
+        "sales_yesterday": _rp(yesterday_total),
+        "yesterday_iso": yesterday.isoformat(),
+        "yesterday_reported_outlets": len(recent.reported(yesterday)),
+        "outlets_expected": len(expected),          # toko yang ditunggu laporannya hari ini
+        "wtd_reported_days": len(wtd_days),
         "sales_wtd": cents_to_float(wtd_total),
         "sales_mtd": cents_to_float(sales_mtd),
         "top_outlets": by_outlet[:5],
@@ -147,60 +185,44 @@ async def kpis(
 async def sales_trend(
     *,
     days: int = 30,
-    dim_outlet: Optional[str] = None,
     brand_ids: Optional[list[str]] = None,
     outlet_ids: Optional[list[str]] = None,
 ) -> dict:
-    """Daily sales trend, last `days` days. Returns {dates:[], totals:[]}.
+    """Tren penjualan harian `days` hari s.d. hari LENGKAP terakhir (`sales_days`), beserta pembandingnya.
 
-    Phase 9A: optional brand_ids / outlet_ids multi-select filters.
-    """
-    db = get_db()
+    M-059: hari yang belum dilaporkan = `total: None` (bukan 0) dan tidak ikut total/rata-rata/persen; hari sesudah
+    `end` yang belum lengkap tetap ada di `series` (`complete: False`) supaya layar bisa menandainya.
+    M-060: `comparison` = `days` hari tepat sebelum `start` (sama panjang); `delta_pct` None bila tidak sebanding."""
     today = today_local()  # L-37: hari bisnis WIB, bukan tanggal UTC
-    start = today - timedelta(days=days - 1)
-    match: dict = {"status": outlet_reads.SALES_VALIDATED, "date_from": start.isoformat(), "date_to": today.isoformat()}
-    # Resolve filters: dim_outlet (legacy single) > outlet_ids > brand_ids
-    if dim_outlet:
-        match["outlet"] = dim_outlet
-    elif outlet_ids:
-        match["outlet"] = list(outlet_ids)
-    elif brand_ids:
-        # Expand brands to outlets
-        outlet_ids_from_brand = []
-        async for o in db.outlets.find({"brand_id": {"$in": brand_ids}, "deleted_at": None}):
-            outlet_ids_from_brand.append(o["id"])
-        if outlet_ids_from_brand:
-            match["outlet"] = outlet_ids_from_brand
-        else:
-            # No outlet for these brands → empty
-            return {
-                "days": days,
-                "start": start.isoformat(),
-                "end": today.isoformat(),
-                "series": [{"date": (start + timedelta(days=i)).isoformat(), "total": 0.0, "trx": 0}
-                           for i in range(days)],
-                "total": 0.0,
-                "avg_daily": 0.0,
-            }
-    by_date = {}
-    for d in await outlet_reads.sales_totals(group_by="sales_date", order="key", **match):
-        by_date[d["_id"]] = {"total": int(d["total"]), "trx": int(d["trx"] or 0)}
+    shown = await effective_outlets(brand_ids=brand_ids, outlet_ids=outlet_ids)
+    sd = await sales_days.load(shown, today - timedelta(days=sales_days.MAX_LAG + 2 * days), today)
+    last = sd.last_complete(today)
+    end = last or today
+    start = end - timedelta(days=days - 1)
+    prev_end = start - timedelta(days=1)
+    prev_start = prev_end - timedelta(days=days - 1)
     series = []
-    total = 0      # P3/F7a (ADR-0012): Σ integer sen; rata-rata harian dibulatkan sekali (HALF_UP)
-    cursor_date = start
-    while cursor_date <= today:
-        iso = cursor_date.isoformat()
-        rec = by_date.get(iso, {"total": 0, "trx": 0})
-        total += rec["total"]
-        series.append({"date": iso, "total": cents_to_float(rec["total"]), "trx": rec["trx"]})
-        cursor_date += timedelta(days=1)
+    for i in range((today - start).days + 1):
+        d = start + timedelta(days=i)
+        series.append({"date": d.isoformat(), "total": _rp(sd.total_sen(d)), "trx": sd.trx(d),
+                       "reported_outlets": len(sd.reported(d)), "expected_outlets": len(sd.expected(d) | sd.reported(d)),
+                       "complete": sd.complete(d)})
+    cur, prev = sd.window(start, end), sd.window(prev_start, prev_end)      # P3/F7a (ADR-0012): Σ integer sen
     return {
         "days": days,
         "start": start.isoformat(),
-        "end": today.isoformat(),
+        "end": end.isoformat(),
+        "last_complete_date": last.isoformat() if last else None,
         "series": series,
-        "total": cents_to_float(total),
-        "avg_daily": cents_to_float(prorate(total, 1, len(series))) if series else 0.0,
+        "total": cents_to_float(cur[0]),
+        "reported_days": cur[1],
+        "avg_daily": cents_to_float(prorate(cur[0], 1, cur[1])) if cur[1] else 0.0,   # per hari yang dilaporkan
+        "comparison": {
+            "start": prev_start.isoformat(), "end": prev_end.isoformat(), "total": cents_to_float(prev[0]),
+            "reported_days": prev[1],
+            # tanpa satu pun hari lengkap, jendelanya berisi hari yang belum selesai → tidak dibandingkan
+            "delta_pct": sales_days.delta_pct(cur, prev) if last else None,
+        },
     }
 
 
@@ -237,31 +259,19 @@ async def sales_heatmap(
             "max": 500000,
         }
     """
-    db = get_db()
     today = today_local()  # L-37: hari bisnis WIB, bukan tanggal UTC
     period = period or today.strftime("%Y-%m")
     period_start = f"{period}-01"
     next_period = _next_period(period)
     next_start = f"{next_period}-01"
 
-    # Resolve effective outlet filter
-    effective_outlets: Optional[list[str]] = None
-    if brand_ids:
-        outlet_ids_from_brand = []
-        async for o in db.outlets.find({"brand_id": {"$in": brand_ids}, "deleted_at": None}):
-            outlet_ids_from_brand.append(o["id"])
-        if outlet_ids:
-            effective_outlets = [o for o in outlet_ids if o in outlet_ids_from_brand]
-        else:
-            effective_outlets = outlet_ids_from_brand
-    elif outlet_ids:
-        effective_outlets = outlet_ids
+    shown = await effective_outlets(brand_ids=brand_ids, outlet_ids=outlet_ids)
 
     # Build match query
     # Aggregate by date
     daily_data = {}
     for d in await outlet_reads.sales_totals(group_by="sales_date", order="key", status=outlet_reads.SALES_VALIDATED,
-                                             date_from=period_start, date_before=next_start, outlet=effective_outlets):
+                                             date_from=period_start, date_before=next_start, outlet=shown):
         date_str = d["_id"]
         daily_data[date_str] = {
             "revenue": cents_to_float(int(d["total"])),
@@ -304,14 +314,15 @@ async def sales_heatmap(
             
             # Only include if within actual period
             if start_date <= target_date <= end_date:
-                value = daily_data.get(date_str, {}).get(metric, 0)
+                rec = daily_data.get(date_str, {})       # M-059: hari tanpa laporan = None, bukan 0
+                value = rec.get(metric)
                 row["values"].append({
                     "date": date_str,
                     "value": value,
-                    "revenue": daily_data.get(date_str, {}).get("revenue", 0),
-                    "trx": daily_data.get(date_str, {}).get("trx", 0),
+                    "revenue": rec.get("revenue"),
+                    "trx": rec.get("trx"),
                 })
-                if value > 0:
+                if value and value > 0:
                     min_val = min(min_val, value)
                     max_val = max(max_val, value)
             else:

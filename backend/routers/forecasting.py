@@ -21,7 +21,8 @@ from core.security import (
     scoped_outlet_ids,
 )
 from models.analytics_in import GuardCheckIn
-from services import forecast_guard_service, forecasting_service
+from services import executive_service, forecast_guard_service, forecasting_service
+from utils.query_parts import split_csv
 
 router = APIRouter(prefix="/api/forecasting", tags=["forecasting"])
 
@@ -158,7 +159,12 @@ async def guard_logs(
 @router.get("/guard/activity")
 async def guard_activity(
     days: int = Query(7, ge=1, le=90),
+    outlet_id: Optional[str] = None,
+    brand_ids: Optional[str] = Query(None, description="Comma-separated brand ids"),
+    outlet_ids: Optional[str] = Query(None, description="Comma-separated outlet ids"),
     user: dict = Depends(require_any_perm(*_FORECAST_PERMS)),
 ):
-    """Aggregated forecast-guard activity for the executive dashboard widget."""
-    return ok_envelope(await forecast_guard_service.activity_summary(days=days, outlet_ids=scoped_outlet_ids(user)))
+    """Aggregated forecast-guard activity for the executive dashboard widget (konteks Brand/Toko, M-063)."""
+    return ok_envelope(await forecast_guard_service.activity_summary(
+        days=days, outlet_ids=await executive_service.context_outlets(
+            user, brand_ids=split_csv(brand_ids), outlet_ids=split_csv(outlet_ids), outlet_id=outlet_id)))

@@ -269,6 +269,20 @@ async def _readers(db, ctx) -> dict:
     return out
 
 
+async def _tren_lama(svc) -> dict:
+    """M-059: ringkasan kini berhenti di hari lengkap terakhir. Dihitung ulang dengan jendela lama (7 hari s.d. hari ini,
+    hari kosong = 0) dari deret yang sama supaya golden tetap membuktikan angkanya."""
+    from services import executive_service
+    from tests.test_p3_money_f3 import trend_lama
+    new = await svc.trend_summary()
+    t14 = await executive_service.sales_trend(days=14)
+    t7 = await executive_service.sales_trend(days=7)
+    assert (new["last_7_total"], new["delta_pct"]) == (t7["total"], t7["comparison"]["delta_pct"])
+    totals = [s["total"] for s in trend_lama(t14, 14)["series"]]
+    last, prev = round(sum(totals[-7:]), 2), round(sum(totals[:-7]), 2)
+    return {"last_7_total": last, "prev_7_total": prev, "delta_pct": round((last - prev) / prev * 100, 2) if prev else 0}
+
+
 async def _readers_more(db) -> dict:
     """Pembaca tambahan F7b (matriks stok, saldo GL kas/bank, Excel performa toko, tren AI, PDF/email PO)."""
     import re
@@ -281,7 +295,7 @@ async def _readers_more(db) -> dict:
         "inv_matrix": await inventory_matrix_service.stock_balance_matrix(include_zero=True),
         "gl_bal": await cash_bank_service.gl_balances(coa_ids),
         "x_outlet": _xlsx_numbers(await rxs.generate_outlet_performance_excel(date_from=_d(40), date_to=_d(0))),
-        "trend": await ai_insights_service.trend_summary(),
+        "trend": await _tren_lama(ai_insights_service),
         "po_email": [int(x.replace(".", "")) for x in re.findall(r"Rp ([\d.]+)", html)],
     }
 

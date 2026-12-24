@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 
 from core.exceptions import ok_envelope
 from core.money import HALF_UP, cents_to_float, to_cents
-from core.security import current_user, require_any_perm, scoped_outlet_ids
+from core.security import current_user, require_any_perm, resolve_outlet_filter, scoped_outlet_ids
 from core.validators import (
     validate_date_range,
     validate_id_list,
@@ -149,11 +149,14 @@ async def pivot(
     metric: str,
     period_from: Optional[str] = None,
     period_to: Optional[str] = None,
+    outlet_id: Optional[str] = None,
     user: dict = Depends(require_any_perm(*_REPORT_READ_PERMS)),
 ):
+    # M-063: konteks Brand/Toko ∩ lingkup pembaca (dulu semua toko untuk siapa pun); None = Group
     return ok_envelope(await reports_service.pivot_matrix(
         dim_x=dim_x, dim_y=dim_y, metric=metric,
         period_from=period_from, period_to=period_to,
+        outlet_ids=resolve_outlet_filter(user, outlet_id),
     ))
 
 

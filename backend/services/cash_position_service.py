@@ -390,10 +390,13 @@ async def compute_position(
 
 
 @cache_or_compute("cash_projection", ttl_sec=60)
-async def project_position(*, days: int = 30) -> dict:
+async def project_position(*, days: int = 30, outlet_ids: Optional[list[str]] = None,
+                           brand_ids: Optional[list[str]] = None) -> dict:
     """Project net liquid cash over next N days based on AP due + burn rate.
-    AR collection currently mocked-zero (no AR ledger yet beyond petty cash)."""
-    pos = await compute_position()
+    AR collection currently mocked-zero (no AR ledger yet beyond petty cash).
+    M-063: saldo awal memakai saringan Brand/Toko yang sama dengan `compute_position` (AP & burn tetap tingkat Group,
+    sama dengan kartunya)."""
+    pos = await compute_position(outlet_ids=outlet_ids, brand_ids=brand_ids)
     db = get_db()
     # AP outflow projection by due_date
     today = today_local()  # L-37: hari bisnis WIB, bukan tanggal UTC

@@ -109,6 +109,12 @@ def _check(got: dict, golden: dict):
 
 
 # ─────────────────────────── dunia GL (builder F1: jurnal, pembalik, berulang, aset) ───────────────────────────
+def _home_lama(h: dict) -> dict:
+    """Bentuk lama (sebelum M-061: `sales_today` None + jumlah toko melapor) supaya golden membuktikan angka lain tetap."""
+    from tests.test_p3_money_f3 import kpis_lama
+    return {**h, "summary": kpis_lama(h["summary"])}
+
+
 async def _gl_readers(db, ctx) -> dict:
     from services import data_invariants as di
     from services._budget.crud import create_budget
@@ -143,7 +149,7 @@ async def _gl_readers(db, ctx) -> dict:
         "pivot_cogs": await pivot_matrix(dim_x="month", dim_y="outlet", metric="cogs"),
         "inv_tb": await di._check_tb(),
         "inv_fa": await di._check_fixed_asset(),
-        "exec_home": await executive_home(),
+        "exec_home": _home_lama(await executive_home()),
         "je": await _je_lines(ctx["db"]),
     }
 
@@ -261,7 +267,7 @@ async def _sales_readers(db, ctx) -> dict:
         "brand": _brand_lama(await brand_drilldown(brand_id="b-1", period=period)),
         "brand_prev": _brand_lama(await brand_drilldown(brand_id="b-1", period=prev)),
         "brand_mix": await brand_mix(period=period),
-        "exec_home": await executive_home(),
+        "exec_home": _home_lama(await executive_home()),
         "pivot_sales": await pivot_matrix(dim_x="outlet", dim_y="month", metric="sales"),
         "rb_sales": await report_builder(dimensions=["outlet"], metrics=["sales", "transaction_count",
                                                                          "gross_profit"]),
