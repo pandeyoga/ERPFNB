@@ -22,6 +22,7 @@ import {
   useAPAgingSummary,
   useDashboardPreset,
 } from "@/hooks/useExecutiveDashboard";
+import { usePeriodParam, withPeriod } from "./usePeriodParam";
 import CompactStatCard from "@/components/shared/CompactStatCard";
 import PageHeader from "@/components/shared/PageHeader";
 import AIInsightsCard from "@/components/shared/AIInsightsCard";
@@ -66,7 +67,7 @@ export default function ExecutiveHome() {
   const { user, can } = useAuth();
   const navigate = useNavigate();
 
-  const [period, setPeriod] = useState(() => periodJakarta());
+  const [period, setPeriod] = usePeriodParam();
   const [brandIds, setBrandIds] = useState([]);
   const [outletIds, setOutletIds] = useState([]);
   const [days, setDays] = useState(30);
@@ -333,7 +334,7 @@ export default function ExecutiveHome() {
               ) : (
                 <BrandMixDonut
                   rows={brandMix?.rows || []}
-                  onSliceClick={(brandId) => navigate(`/executive/brand/${brandId}`)}
+                  onSliceClick={(brandId) => navigate(withPeriod(`/executive/brand/${brandId}`, period))}
                 />
               )}
             </div>
@@ -448,7 +449,7 @@ export default function ExecutiveHome() {
                   rows={ranked}
                   keyField="outlet_id"
                   defaultSort={{ key: "total", dir: "desc" }}
-                  onRowClick={(o) => navigate(`/executive/outlet/${o.outlet_id}`)}
+                  onRowClick={(o) => navigate(withPeriod(`/executive/outlet/${o.outlet_id}`, period))}
                   empty={<div className="text-sm text-muted-foreground italic" data-testid="exec-top-outlets-empty">Belum ada data sales bulan ini.</div>}
                   rowTestIdPrefix="exec-top-outlet"
                 />

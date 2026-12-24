@@ -8,6 +8,7 @@ import {
   ArrowLeft, TrendingUp, Wallet, Receipt, Layers, Building2,
 } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
+import { usePeriodParam, withPeriod } from "./usePeriodParam";
 import CompactStatCard from "@/components/shared/CompactStatCard";
 import PageHeader from "@/components/shared/PageHeader";
 import LoadingState from "@/components/shared/LoadingState";
@@ -19,13 +20,13 @@ import { Button } from "@/components/ui/button";
 import {
   Tabs, TabsContent, TabsList, TabsTrigger,
 } from "@/components/ui/tabs";
-import { fmtRp, fmtNumber, fmtPct } from "@/lib/format";
+import { fmtRp, fmtNumber, fmtPct, periodJakarta } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 export default function BrandDrilldown() {
   const { brandId } = useParams();
   const navigate = useNavigate();
-  const [period, setPeriod] = useState(null);
+  const [period, setPeriod] = usePeriodParam();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -35,7 +36,7 @@ export default function BrandDrilldown() {
     setError(null);
     try {
       const res = await api.get(`/executive/brand/${brandId}/drilldown`, {
-        params: period ? { period } : {},
+        params: { period },
       });
       setData(unwrap(res));
     } catch (e) {
@@ -87,7 +88,7 @@ export default function BrandDrilldown() {
             <Button variant="ghost" onClick={goBack} data-testid="brand-back">
               <ArrowLeft /> Kembali
             </Button>
-            <PeriodPicker value={period || data.period} onChange={(meta) => setPeriod(meta.period)} />
+            <PeriodPicker value={period} onChange={(meta) => setPeriod(meta.period)} />
           </>
         }
       />
@@ -99,7 +100,7 @@ export default function BrandDrilldown() {
           sub={`Penjualan kotor ${fmtRp(k.gross_sales)} · ${fmtNumber(k.trx)} trx`} />
         <CompactStatCard testIdPrefix="kpi" label="GP %" value={`${k.gp_pct?.toFixed?.(1) ?? "0"}%`}
           sub={`COGS: ${fmtRp(k.cogs)}`} icon={TrendingUp} color="aurora-2" />
-        <CompactStatCard testIdPrefix="kpi" label="Net (MTD)" value={fmtRp(k.net)}
+        <CompactStatCard testIdPrefix="kpi" label={period === periodJakarta() ? "Net (MTD)" : "Net"} value={fmtRp(k.net)}
           sub="Revenue neto − COGS − OpEx" icon={Wallet} color="aurora-4" />
         <CompactStatCard testIdPrefix="kpi" label="Outlets" value={`${k.active_outlets}/${k.outlet_count}`}
           sub="aktif / total" icon={Layers} color="aurora-5" />
@@ -122,7 +123,7 @@ export default function BrandDrilldown() {
                 <button
                   type="button"
                   key={o.outlet_id}
-                  onClick={() => navigate(`/executive/outlet/${o.outlet_id}`)}
+                  onClick={() => navigate(withPeriod(`/executive/outlet/${o.outlet_id}`, period))}
                   className="w-full text-left rounded-[calc(var(--radius)-2px)] border border-border/60 p-3 hover:bg-foreground/5 transition-colors"
                   data-testid={`brand-outlet-${o.outlet_id}`}
                 >
@@ -153,7 +154,7 @@ export default function BrandDrilldown() {
 
         {/* TRENDS TAB */}
         <TabsContent value="trends" className="glass-card p-4">
-          <BrandTrendsView brandId={brandId} trends={data.trends} />
+          <BrandTrendsView brandId={brandId} trends={data.trends} period={period} />
         </TabsContent>
       </Tabs>
     </div>
@@ -212,7 +213,7 @@ function CostStructureTable({ cs }) {
   );
 }
 
-function BrandTrendsView({ brandId, trends }) {
+function BrandTrendsView({ brandId, trends, period }) {
   const series = trends?.series || [];
   // Deret & pembanding dari endpoint tren yang sama dengan Sales Analytics (30 hari s.d. hari lengkap terakhir; M-059/M-060)
   const { data: trend, isLoading } = useSalesTrend({ brand_ids: brandId }, 30);
@@ -234,7 +235,7 @@ function BrandTrendsView({ brandId, trends }) {
         {series.map(srs => (
           <Link
             key={srs.outlet_id}
-            to={`/executive/outlet/${srs.outlet_id}`}
+            to={withPeriod(`/executive/outlet/${srs.outlet_id}`, period)}
             className="flex items-center justify-between rounded-[calc(var(--radius)-2px)] border border-border/60 p-3 hover:bg-foreground/5 transition-colors"
             data-testid={`brand-trend-outlet-${srs.outlet_id}`}
           >
