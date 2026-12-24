@@ -121,6 +121,7 @@ export default function Reservation() {
       const data = await res.json();
       if (data.success) {
         setSubmitted(data.data);
+        window.scrollTo(0, 0);      // form lebih panjang daripada layar bukti: tanpa ini tamu melihat bagian bawah halaman
       } else {
         setError(data.errors?.[0]?.message || "Terjadi kesalahan");
       }

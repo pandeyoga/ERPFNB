@@ -73,7 +73,7 @@ export default function OutletPortal() {
         <Route path="inventory/stock-check" element={g("inventory.balance.read", <StockCheck />)} />
         <Route path="inventory/transfers" element={g("inventory.transfer", <StockTransfers />)} />
         <Route path="inventory/usage" element={g("inventory.movement.read", <UsageLog />)} />
-        <Route path="voucher-redeem" element={g("loyalty.redemption.create", <VoucherRedemption />)} />
+        <Route path="voucher-redeem" element={g("loyalty.redemption.create", g("loyalty.read", <VoucherRedemption />))} />
         <Route path="loyalty/input-poin" element={g("loyalty.transaction.create", <LoyaltyPointsEntry />)} />
         <Route path="reservations" element={g(["reservations.read", "outlet.manager", "reservations.manage"], <ReservationList />)} />
         <Route path="reservations/new" element={g(["reservations.create", "outlet.manager", "reservations.manage"], <ReservationForm />)} />

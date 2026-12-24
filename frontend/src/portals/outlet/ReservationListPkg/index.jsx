@@ -172,7 +172,7 @@ export default function ReservationList() {
   };
 
   const handleDelete = async (id) => {
-    if (!(await confirmDialog("Hapus reservasi ini permanen?"))) return;
+    if (!(await confirmDialog("Hapus reservasi ini permanen? Reservasi dengan DP yang sudah dibayar tidak bisa dihapus: kembalikan DP-nya dulu, atau nyatakan hangus."))) return;
     try {
       await api.delete(`/reservations/${id}`);
       toast.success("Reservasi dihapus");
@@ -364,8 +364,8 @@ export default function ReservationList() {
                   </DropdownMenuItem>
                 )}
                 {r.status === "confirmed" && (
-                  <DropdownMenuItem onClick={() => handleStatusChange(r.id, "completed")}>
-                    <UserCheck className="h-4 w-4 mr-2 text-emerald-700 dark:text-emerald-400" /> Tandai Selesai
+                  <DropdownMenuItem onClick={() => handleStatusChange(r.id, "completed")} disabled={notYet(r)}>
+                    <UserCheck className="h-4 w-4 mr-2 text-emerald-700 dark:text-emerald-400" /> Tandai Selesai{notYet(r) ? " (mulai harinya)" : ""}
                   </DropdownMenuItem>
                 )}
                 {r.status === "confirmed" && (
@@ -443,11 +443,10 @@ export default function ReservationList() {
               {selected.status === "confirmed" && (
                 <>
                   <Button size="sm"
-                    onClick={() => handleStatusChange(selected.id, "completed")} disabled={statusLoading}>
+                    onClick={() => handleStatusChange(selected.id, "completed")} disabled={statusLoading || notYet(selected)}>
                     <UserCheck className="h-3.5 w-3.5" /> Selesai
                   </Button>
                   <Button size="sm" variant="outline" data-testid="detail-no-show"
-                    title={notYet(selected) ? "Baru bisa dicatat pada hari reservasinya" : undefined}
                     onClick={() => handleNoShow(selected)} disabled={statusLoading || notYet(selected)}>
                     <CalendarX className="h-3.5 w-3.5" /> Tidak Hadir
                   </Button>
@@ -464,6 +463,11 @@ export default function ReservationList() {
                   onClick={() => handleCancel(selected)} disabled={statusLoading}>
                   <XCircle className="h-3.5 w-3.5" /> Batalkan
                 </Button>
+              )}
+              {selected.status === "confirmed" && notYet(selected) && (
+                <p className="basis-full text-xs text-muted-foreground" data-testid="detail-not-yet">
+                  Selesai dan Tidak Hadir baru bisa dicatat pada {fmtDate(selected.reservation_date)}.
+                </p>
               )}
             </div>
 

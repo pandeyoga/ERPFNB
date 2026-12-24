@@ -24,7 +24,7 @@ import { promptDialog } from "@/components/shared/confirmDialog";
 import api from "@/lib/api";
 import { fmtDate, todayJakartaISO } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
-import { canOpenPath } from "@/lib/unifiedNav";
+import { canOpenPath, hasPerm } from "@/lib/unifiedNav";
 import { cancelDescription } from "../ReservationListPkg/constants";
 
 // ===================== CONSTANTS =====================
@@ -204,8 +204,12 @@ export default function CRMHub() {
     }
   }, [today]);
 
+  // Tanpa izin membaca loyalty (mis. kasir): bagian ini tidak ditampilkan. Dulu tertulis "Total Member 0".
+  const seesLoyalty = ["admin.loyalty.analytics.read", "admin.loyalty.read"].every((p) => hasPerm(user?.permissions || [], p));
+
   // Load loyalty stats
   const loadLoyalty = useCallback(async () => {
+    if (!seesLoyalty) return;
     setLoyaltyLoading(true);
     try {
       const [statsRes, membersRes] = await Promise.all([
@@ -220,11 +224,11 @@ export default function CRMHub() {
         Array.isArray(membersData?.items) ? membersData.items.slice(0, 5) : []
       );
     } catch {
-      // Silently fail for loyalty if no data
+      setLoyaltyStats(null);       // gagal dimuat → "—", bukan 0
     } finally {
       setLoyaltyLoading(false);
     }
-  }, []);
+  }, [seesLoyalty]);
 
   useEffect(() => {
     loadReservations();
@@ -277,7 +281,7 @@ export default function CRMHub() {
       <PageHeader
         icon={Sparkles}
         title="CRM & Reservasi"
-        subtitle={`Reservasi hari ini & ringkasan loyalty · ${todayLabel}`}
+        subtitle={`Reservasi hari ini${seesLoyalty ? " & ringkasan loyalty" : ""} · ${todayLabel}`}
         className="mb-0 md:mb-0"
         actions={
           <>
@@ -296,7 +300,7 @@ export default function CRMHub() {
       />
 
       {/* ── KPI Strip ── */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3" data-testid="crm-kpi-strip">
+      <div className={`grid grid-cols-2 gap-3 ${seesLoyalty ? "sm:grid-cols-3 lg:grid-cols-5" : "lg:grid-cols-4"}`} data-testid="crm-kpi-strip">
         <CompactStatCard label="Reservasi Hari Ini" value={totalToday} sub="Semua status"
           icon={CalendarCheck} color="aurora-4" loading={resLoading} testId="kpi-reservasi-total" />
         <CompactStatCard label="Menunggu Konfirmasi" value={pendingCount} sub="Hari ini dan seterusnya"
@@ -305,9 +309,11 @@ export default function CRMHub() {
           icon={CheckCircle2} color="aurora-1" loading={resLoading} testId="kpi-reservasi-confirmed" />
         <CompactStatCard label="Estimasi Tamu" value={totalPax} sub="Pending + dikonfirmasi"
           icon={Users} color="aurora-2" loading={resLoading} testId="kpi-reservasi-pax" />
-        <CompactStatCard label="Total Member Loyalty" value={loyaltyStats?.total_customers ?? "—"}
-          sub={loyaltyStats ? `${loyaltyStats.active_customers ?? 0} aktif` : undefined}
-          icon={Crown} color="aurora-5" loading={loyaltyLoading} testId="kpi-loyalty-total" />
+        {seesLoyalty && (
+          <CompactStatCard label="Total Member Loyalty" value={loyaltyStats?.total_customers ?? "—"}
+            sub={loyaltyStats ? `${loyaltyStats.active_customers ?? 0} aktif` : undefined}
+            icon={Crown} color="aurora-5" loading={loyaltyLoading} testId="kpi-loyalty-total" />
+        )}
       </div>
 
       {/* ── Quick Actions ── */}
@@ -328,7 +334,7 @@ export default function CRMHub() {
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-3 lg:gap-4 lg:items-start">
 
         {/* LEFT: Today's Reservation Timeline */}
-        <div className="lg:col-span-3 glass-card overflow-hidden" data-testid="crm-reservation-panel">
+        <div className={`${seesLoyalty ? "lg:col-span-3" : "lg:col-span-5"} glass-card overflow-hidden`} data-testid="crm-reservation-panel">
           {/* Panel header */}
           <div className="px-4 py-3 flex items-center justify-between gap-3 flex-wrap border-b border-border/50">
             <div className="flex items-center gap-2.5">
@@ -431,7 +437,7 @@ export default function CRMHub() {
         </div>
 
         {/* RIGHT: Loyalty Panel */}
-        <div className="lg:col-span-2 space-y-3 lg:space-y-4">
+        {seesLoyalty && <div className="lg:col-span-2 space-y-3 lg:space-y-4">
 
           {/* Loyalty KPIs mini */}
           <div className="glass-card p-4" data-testid="crm-loyalty-panel">
@@ -452,10 +458,10 @@ export default function CRMHub() {
                 {/* Stats row */}
                 <div className="grid grid-cols-2 gap-2.5">
                   {[
-                    { label: "Total Member", val: loyaltyStats?.total_customers ?? 0, icon: Users, accent: "text-blue-700 dark:text-blue-400" },
-                    { label: "Member Aktif", val: loyaltyStats?.active_customers ?? 0, icon: Zap, accent: "text-emerald-700 dark:text-emerald-400" },
-                    { label: "Poin Beredar", val: (loyaltyStats?.total_points_outstanding ?? 0).toLocaleString("id-ID"), icon: Star, accent: "text-amber-800 dark:text-amber-400" },
-                    { label: "Redemption/30d", val: loyaltyStats?.redemptions_30d ?? 0, icon: Gift, accent: "text-violet-700 dark:text-violet-400" },
+                    { label: "Total Member", val: loyaltyStats?.total_customers ?? "—", icon: Users, accent: "text-blue-700 dark:text-blue-400" },
+                    { label: "Member Aktif", val: loyaltyStats?.active_customers ?? "—", icon: Zap, accent: "text-emerald-700 dark:text-emerald-400" },
+                    { label: "Poin Beredar", val: loyaltyStats?.total_points_outstanding?.toLocaleString("id-ID") ?? "—", icon: Star, accent: "text-amber-800 dark:text-amber-400" },
+                    { label: "Redemption/30d", val: loyaltyStats?.redemptions_30d ?? "—", icon: Gift, accent: "text-violet-700 dark:text-violet-400" },
                   ].map(({ label, val, icon: Ic, accent }) => (
                     <div key={label} className="rounded-lg border border-border/60 p-2.5">
                       <p className="text-[11px] uppercase tracking-wider text-muted-foreground">{label}</p>
@@ -512,7 +518,7 @@ export default function CRMHub() {
             ) : recentMembers.length === 0 ? (
               <div className="text-center py-6">
                 <Users className="h-7 w-7 mx-auto mb-2 text-muted-foreground" />
-                <p className="text-xs text-muted-foreground">Belum ada member terdaftar.</p>
+                <p className="text-xs text-muted-foreground">{loyaltyStats ? "Belum ada member terdaftar." : "Data member belum bisa dimuat. Coba Muat ulang."}</p>
                 <OpenLink to="/admin/loyalty?tab=customers" className="text-xs text-muted-foreground hover:text-foreground underline mt-1 block">
                   Tambah member manual
                 </OpenLink>
@@ -560,7 +566,7 @@ export default function CRMHub() {
               </OpenLink>
             </div>
           )}
-        </div>
+        </div>}
       </div>
 
     </div>

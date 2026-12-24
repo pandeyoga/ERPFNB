@@ -11,7 +11,7 @@ from core.tx import run_in_transaction
 from models.reservation import make_reservation_doc
 from services._money.spec import mark
 from services._reservation._common import (
-    _now, _phone_variants, require_guest_phone, require_upcoming,
+    _normalize_phone, _now, _phone_variants, require_guest_phone, require_upcoming,
     _enqueue_site_reservation, _get_or_create_member, _notify_created, _store_recipients, logger, reservation_day_lock,
 )
 
@@ -229,6 +229,13 @@ async def list_reservations(
             {"customer_name": {"$regex": re.escape(search), "$options": "i"}},
             {"customer_phone": {"$regex": re.escape(search), "$options": "i"}},
         ]
+        # ID yang disimpan tamu (8 huruf terakhir, "#8989B901") dan nomor HP yang ditulis dengan spasi/tanda hubung
+        code = search.strip().lstrip("#").lower()
+        if re.fullmatch(r"[0-9a-f-]{4,36}", code):
+            q["$or"].append({"id": {"$regex": f"{re.escape(code)}$"}})
+        phone = re.sub(r"^(\+?62|0)(?=8)", "", _normalize_phone(search))      # 0812… = +62812…
+        if phone != search and re.fullmatch(r"\+?\d{4,}", phone):
+            q["$or"].append({"customer_phone": {"$regex": re.escape(phone)}})
     skip = (page - 1) * per_page
     items = await db.reservations.find(q).sort(
         [("reservation_date", 1), ("reservation_time", 1)]

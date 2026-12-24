@@ -12,6 +12,9 @@ from services._reservation._common import _now, logger, require_upcoming
 from services._reservation.crud import get_reservation
 
 
+_ON_THE_DAY = {"no_show": "Tidak Hadir", "completed": "Selesai"}     # tidak bisa dikembalikan → bukan sebelum harinya
+
+
 async def update_status(
     reservation_id: str,
     new_status: str,
@@ -39,10 +42,10 @@ async def update_status(
         raise ValidationError(
             f"Tidak dapat mengubah status dari '{current}' ke '{new_status}'"
         )
-    if new_status == "no_show" and (doc.get("reservation_date") or "") > today_str():      # hari bisnis WIB (IJ-10)
+    if new_status in _ON_THE_DAY and (doc.get("reservation_date") or "") > today_str():      # hari bisnis WIB (IJ-10)
         from core.exceptions import ValidationError
-        raise ValidationError(f"Reservasi ini untuk {date_label(doc['reservation_date'])}. Tidak Hadir baru bisa dicatat pada "
-                              "hari itu. Bila tamu membatalkan, pakai Batalkan.")
+        raise ValidationError(f"Reservasi ini untuk {date_label(doc['reservation_date'])}. {_ON_THE_DAY[new_status]} baru bisa "
+                              "dicatat pada hari itu. Bila tamu membatalkan, pakai Batalkan.")
 
     # Cancellation deadline policy
     if new_status == "cancelled" and current in ["pending", "confirmed"]:
