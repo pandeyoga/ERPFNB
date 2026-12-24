@@ -406,3 +406,67 @@ def test_pivot_follows_context_and_scope(db, app):
         assert await grand("", "satu") == 16 * 100_000
         assert await grand("&outlet_id=o-3", "satu") == 0
     run(go())
+
+
+async def _post(app, path: str, body: dict, user: dict):
+    import httpx
+
+    from core.security import create_access_token
+    h = {"Authorization": f"Bearer {create_access_token(user['id'], {'email': user['email'], 'tv': 0})}"}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://erp.test") as c:
+        return await c.post(path, headers=h, json=body)
+
+
+def test_reports_without_outlet_show_nothing(db, app):
+    """`/api/reports`: `[]` (pengguna tanpa toko) dulu dibaca report builder sebagai "tanpa filter" = semua toko; toko/brand
+    di luar lingkup diganti diam-diam; ekspor Excel builder tidak dibatasi sama sekali. Kini None = Group, selain itu kosong."""
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+
+    async def go():
+        await _shops(db)
+        await _three_store_sales(db)
+        await db.users.insert_one({"id": "bintang", "email": "bintang@uji.test", "full_name": "bintang", "status": "active",
+                                   "is_active": True, "deleted_at": None, "role_ids": ["r-eks"], "outlet_ids": ["*"]})
+        base = {"dimensions": ["outlet"], "metrics": ["sales"], "period_from": "2026-12-01", "period_to": "2026-12-31"}
+        month = 16
+
+        async def builder(uid, **kw):
+            r = await _post(app, "/api/reports/builder/run", {**base, **kw}, _u(uid))
+            assert r.status_code == 200, r.text
+            return sum(x["sales"] for x in r.json()["data"]["rows"])
+
+        async def excel(uid, **kw):
+            r = await _post(app, "/api/reports/builder/run.xlsx", {**base, **kw}, _u(uid))
+            assert r.status_code == 200, r.text
+            cells = [c for ws in load_workbook(BytesIO(r.content)) for row in ws.iter_rows(values_only=True) for c in row]
+            return {o for o in ("Toko Dua", "Toko Tiga") if o in cells}
+
+        async def compare(uid, q=""):
+            r = await _get(app, f"/api/reports/comparatives?metric=sales&period=2026-12{q}", _u(uid))
+            assert r.status_code == 200, r.text
+            return r.json()["data"]["current"]
+
+        async def daily(uid, q=""):
+            r = await _get(app, f"/api/reports/sales/daily-sales?date_from=2026-12-01&date_to=2026-12-31{q}", _u(uid))
+            assert r.status_code == 200, r.text
+            return r.json()["meta"]["grand_total"]
+
+        for get in (builder, compare, daily):
+            assert await get("eks") == month * 175_000, get.__name__
+            assert await get("bintang") == month * 175_000, get.__name__          # hibah "*" = Group
+            assert await get("satu") == month * 100_000, get.__name__
+            assert await get("kosong") == 0, get.__name__                         # dulu: semua toko
+        assert await builder("eks", brand_ids=["b-2"]) == month * 25_000          # dulu diabaikan bila tanpa `brand_ids`
+        assert await builder("eks", outlet_ids=["o-3"]) == month * 25_000
+        assert await builder("satu", outlet_ids=["o-3"]) == 0                     # dulu diganti "semua toko saya"
+        assert await builder("satu", brand_ids=["b-2"]) == 0
+        for get in (compare, daily):
+            assert await get("satu", "&outlet_id=o-3&outlet_ids=o-3") == 0, get.__name__
+            assert await get("eks", "&brand_id=b-2&brand_ids=b-2") == month * 25_000, get.__name__
+        assert await excel("eks") == {"Toko Dua", "Toko Tiga"}
+        assert await excel("kosong") == set()
+        assert await excel("satu") == set()
+        assert await excel("satu", outlet_ids=["o-3"]) == set()
+    run(go())
