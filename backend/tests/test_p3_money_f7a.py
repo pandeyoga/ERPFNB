@@ -401,11 +401,11 @@ GOLDEN_PROC: dict = {   # sidik angka kode SEBELUM konversi F7a (p3-f4 e4c5dfe, 
     "je": "54:2569701.48:b758966ba5e89825",
     "kdo": "1:99333.3:c41e2ccfd4a1d38d",
     "pr_xlsx": "2:3.0:96314fde454a591c",
-    "queue": "1:33333.33:f77de831cae79a5b",
+    "queue": "1:99333.3:c41e2ccfd4a1d38d",   # + 65.999,97 yang sama (baris PR ber-`unit_cost`)
     "rb_proc": "13:3404343.56:9d73ea8957c5fedc",
     "scorecard": "12:953740.95:cb558f4adfdbc597",
     "scorecard_v1": "25:1696860.2:5e7bca80d8cbc963",
-    "workboard": "12:387968.85:3f323f8159822101",
+    "workboard": "12:453968.82:00d8c03ce680320e",   # + 65.999,97 yang sama
 }
 
 
