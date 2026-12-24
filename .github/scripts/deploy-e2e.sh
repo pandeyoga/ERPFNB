@@ -47,14 +47,18 @@ inst ADMIN_EMAIL=CI.Owner@Contoh.com "ADMIN_NAME=Pemilik CI" "COMPANY=PT Uji Ras
 PW="$(cred Password)"; [ -n "$PW" ]
 [ "$(login ci.owner@contoh.com "$PW")" = ci.owner@contoh.com ]
 [ "$(users)" = 1 ]
-curl -fsS http://localhost/ | grep -q '<div id="root">'
+# Isi/header diambil dulu, baru dicari: `curl | tr | grep -q` gagal acak di bawah pipefail (grep berhenti saat ketemu →
+# "tr: write error: Broken pipe" dianggap header tidak ada)
+page="$(curl -fsS http://localhost/)"
+grep -q '<div id="root">' <<<"$page"
 [ "$(curl -fsS http://localhost/api/auth/login-options | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["demo_accounts"])')" = False ]  # login tanpa panel akun demo
-if curl -fsS http://localhost/ | grep -qi 'emergent\|posthog'; then echo "index.html memuat skrip pihak ketiga"; exit 1; fi
+if grep -qi 'emergent\|posthog' <<<"$page"; then echo "index.html memuat skrip pihak ketiga"; exit 1; fi
 # Aset /static: chunk yang ada → 200 + cache immutable; chunk yang tidak ada → 404 (bukan index.html ber-cache immutable)
-chunk="$(curl -fsS http://localhost/ | grep -o '/static/js/main\.[0-9a-f]*\.js' | head -1)"; [ -n "$chunk" ]
+chunk="$(grep -o '/static/js/main\.[0-9a-f]*\.js' <<<"$page" | head -1)"; [ -n "$chunk" ]
 [ "$(curl -s -o /dev/null -w '%{http_code}' "http://localhost$chunk")" = 200 ]
-curl -fsS -D - -o /dev/null "http://localhost$chunk" | tr -d '\r' | grep -qi '^cache-control: public, max-age=31536000, immutable$' \
-  || { echo "chunk /static tanpa cache immutable"; exit 1; }
+hdr="$(curl -fsS -D - -o /dev/null "http://localhost$chunk" | tr -d '\r')"
+grep -qi '^cache-control: public, max-age=31536000, immutable$' <<<"$hdr" \
+  || { echo "chunk /static tanpa cache immutable:"; echo "$hdr"; exit 1; }
 [ "$(curl -s -o /dev/null -w '%{http_code}' http://localhost/static/js/tidak-ada.0000.chunk.js)" = 404 ] \
   || { echo "chunk /static yang tidak ada tidak dijawab 404"; exit 1; }
 [ "$(curl -fsS -D - -o /dev/null http://localhost/finance | tr -d '\r' | tr 'A-Z' 'a-z' | grep '^cache-control:')" = "cache-control: no-cache" ] \
