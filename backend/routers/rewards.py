@@ -90,7 +90,7 @@ async def create_reward_admin(
 ):
     """Create new reward (admin only)."""
     db = get_db()
-    reward = await create_reward(db, reward_data)
+    reward = await create_reward(db, reward_data, actor=user["id"])
     return RewardResponse(**reward.dict())
 
 
@@ -103,7 +103,7 @@ async def update_reward_admin(
     """Update reward (admin only)."""
     db = get_db()
     
-    reward = await update_reward(db, reward_id, update_data)
+    reward = await update_reward(db, reward_id, update_data, actor=user["id"])
     if not reward:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

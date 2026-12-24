@@ -161,6 +161,67 @@ def test_sec5_permission_registered_and_not_granted_to_store_manager():
     assert [r["code"] for r in ROLES if code in r["permissions"]] == []
 
 
+# ───────────────────────────── SEC-6 ─────────────────────────────
+
+REWARD = {"name": "Kopi gratis", "description": "Satu cangkir", "category": "voucher"}
+
+
+def test_sec6_reward_points_at_least_one_on_every_route_and_audited(db):
+    async def go():
+        adm = await make_user(db, ["*"])
+        async with client() as c:
+            for bad in (0, -50):
+                for method, url in (("POST", "/api/admin/loyalty/rewards"), ("POST", "/api/loyalty/rewards/admin/create")):
+                    r = await c.request(method, url, headers=adm, json={**REWARD, "points_required": bad})
+                    assert r.status_code == 422 and _err(r)["field"] == "points_required", r.text
+                    assert "Minimal 1" in _err(r)["message"]
+            assert await db.rewards.count_documents({}) == 0
+            r = await c.post("/api/admin/loyalty/rewards", headers=adm, json={**REWARD, "points_required": 1})
+            assert r.status_code == 201, r.text
+            rid = r.json()["id"]
+            for url in (f"/api/admin/loyalty/rewards/{rid}", f"/api/loyalty/rewards/admin/{rid}"):
+                assert (await c.put(url, headers=adm, json={"points_required": 0})).status_code == 422
+            assert (await c.put(f"/api/admin/loyalty/rewards/{rid}", headers=adm,
+                                json={"points_required": 40, "stock": 5})).status_code == 200
+            assert (await c.post(f"/api/admin/loyalty/rewards/{rid}/restock", headers=adm,
+                                 json={"add_stock": 2})).status_code == 200
+            assert (await c.delete(f"/api/admin/loyalty/rewards/{rid}", headers=adm)).status_code == 200
+        log = await _audits(db, entity_type="loyalty_reward", entity_id=rid)
+        assert [a["action"] for a in log] == ["create", "update", "restock", "update"]
+        assert (log[1]["before"]["points_required"], log[1]["after"]["points_required"]) == (1, 40)
+        assert (log[2]["before"], log[2]["after"]) == ({"stock": 5}, {"stock": 7})
+        assert log[3]["after"] == {"is_active": False}
+        assert {a["user_id"] for a in log} == {adm["X-Test-User"]}
+    run(go())
+
+
+def test_sec6_old_reward_below_one_point_cannot_be_redeemed(db):
+    async def go():
+        adm = await make_user(db, ["*"])
+        async with client() as c:
+            rid = (await c.post("/api/admin/loyalty/rewards", headers=adm,
+                                json={**REWARD, "points_required": 10})).json()["id"]
+            await db.rewards.update_one({"id": rid}, {"$set": {"points_required": -50}})     # keadaan data lama
+            reg = await _register(c)
+            mid, sess = reg.json()["customer"]["id"], _session(reg)
+            r = await c.post("/api/loyalty/rewards/redeem", headers=sess, json={"reward_id": rid})
+            assert r.status_code == 400 and "belum bisa ditukar" in _err(r)["message"], r.text
+            assert (await db.customers.find_one({"id": mid}))["total_points"] == 0
+            assert await db.redemptions.count_documents({}) == 0
+            assert await db.loyalty_transactions.count_documents({}) == 0
+            assert (await c.get("/api/loyalty/rewards")).json() == []                       # tidak di katalog member
+            assert (await c.get("/api/loyalty/me/stats", headers=sess)).json()["available_rewards"] == 0
+            rows = (await c.get("/api/admin/loyalty/rewards", headers=adm)).json()
+            assert [x["points_required"] for x in rows] == [-50]                              # admin tetap melihatnya
+            # diaktifkan lagi hanya sesudah poinnya diperbaiki
+            url = f"/api/admin/loyalty/rewards/{rid}"
+            assert (await c.delete(url, headers=adm)).status_code == 200
+            r = await c.put(url, headers=adm, json={"is_active": True})
+            assert r.status_code == 400 and "poin" in _err(r)["message"].lower()
+            assert (await c.put(url, headers=adm, json={"is_active": True, "points_required": 5})).status_code == 200
+    run(go())
+
+
 # ───────────────────────────── SEC-7 ─────────────────────────────
 
 def test_sec7_point_adjustment_needs_reason_has_limit_and_is_audited(db):

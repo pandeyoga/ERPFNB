@@ -362,11 +362,11 @@ async def list_admin_rewards(
 )
 async def create_admin_reward(
     payload: RewardCreate,
-    _user: dict = Depends(require_perm("admin.loyalty.manage_rewards")),
+    user: dict = Depends(require_perm("admin.loyalty.manage_rewards")),
 ):
     """Create new reward."""
     db = get_db()
-    reward = await create_reward(db, payload)
+    reward = await create_reward(db, payload, actor=user["id"])
     return RewardResponse(**reward.dict())
 
 
@@ -374,11 +374,11 @@ async def create_admin_reward(
 async def update_admin_reward(
     reward_id: str,
     payload: RewardUpdate,
-    _user: dict = Depends(require_perm("admin.loyalty.manage_rewards")),
+    user: dict = Depends(require_perm("admin.loyalty.manage_rewards")),
 ):
     """Update reward."""
     db = get_db()
-    reward = await update_reward(db, reward_id, payload)
+    reward = await update_reward(db, reward_id, payload, actor=user["id"])
     if not reward:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Reward not found"
@@ -390,12 +390,12 @@ async def update_admin_reward(
 async def restock_admin_reward(
     reward_id: str,
     payload: RestockRequest,
-    _user: dict = Depends(require_perm("admin.loyalty.manage_rewards")),
+    user: dict = Depends(require_perm("admin.loyalty.manage_rewards")),
 ):
     """Add stock to a limited-stock reward."""
     db = get_db()
     try:
-        reward = await restock_reward(db, reward_id, payload.add_stock)
+        reward = await restock_reward(db, reward_id, payload.add_stock, actor=user["id"])
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     if not reward:
@@ -406,7 +406,7 @@ async def restock_admin_reward(
 @router.delete("/rewards/{reward_id}")
 async def delete_admin_reward(
     reward_id: str,
-    _user: dict = Depends(require_perm("admin.loyalty.manage_rewards")),
+    user: dict = Depends(require_perm("admin.loyalty.manage_rewards")),
 ):
     """Soft-disable a reward (sets is_active=False)."""
     db = get_db()
@@ -415,7 +415,7 @@ async def delete_admin_reward(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Reward not found"
         )
-    updated = await update_reward(db, reward_id, RewardUpdate(is_active=False))
+    updated = await update_reward(db, reward_id, RewardUpdate(is_active=False), actor=user["id"])
     return ok_envelope({"reward": RewardResponse(**updated.dict())})
 
 

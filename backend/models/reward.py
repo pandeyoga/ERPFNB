@@ -1,7 +1,10 @@
 """Reward model for loyalty program."""
 from datetime import datetime
 from typing import Optional
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+
+MIN_REWARD_POINTS = 1   # SEC-6: reward gratis/bernilai negatif tidak boleh dibuat atau ditukar
 
 
 class RewardBase(BaseModel):
@@ -17,14 +20,15 @@ class RewardBase(BaseModel):
 
 class RewardCreate(RewardBase):
     """Create reward."""
-    pass
+    # hanya di model masukan: data lama yang poinnya salah harus tetap bisa dibaca admin
+    points_required: int = Field(..., ge=MIN_REWARD_POINTS)
 
 
 class RewardUpdate(BaseModel):
     """Update reward."""
     name: Optional[str] = None
     description: Optional[str] = None
-    points_required: Optional[int] = None
+    points_required: Optional[int] = Field(None, ge=MIN_REWARD_POINTS)
     category: Optional[str] = None
     image_url: Optional[str] = None
     stock: Optional[int] = None
