@@ -16,7 +16,8 @@ jest.mock("react-router-dom", () => ({
 }), { virtual: true });
 jest.mock("@/lib/format", () => ({ ...jest.requireActual("@/lib/format"), todayJakartaISO: () => "2026-12-24" }));
 let mockPerms;
-const mockAuth = { user: { full_name: "Uji" }, can: (p) => mockPerms.includes(p) };
+const mockAuth = { user: { full_name: "Uji", get permissions() { return ["outlet.daily_sales.read", ...mockPerms]; } },
+  can: (p) => mockPerms.includes(p) };
 jest.mock("@/lib/auth", () => ({ useAuth: () => mockAuth }));
 const mockScope = { outletId: "", scopedOutlets: [], allOutlets: [], isFullAccess: false, loaded: true };
 jest.mock("../OutletScopeContext", () => ({ useOutletScopeCtx: () => mockScope }));
