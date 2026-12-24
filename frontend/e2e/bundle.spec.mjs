@@ -98,7 +98,7 @@ test("grafik AI: recharts dimuat lazy saat grafik tampil", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-// jspdf (+ html2canvas) diunduh saat PDF dibuat (`await import()` di handler), bukan saat halaman dibuka.
+// jspdf diunduh saat PDF dibuat (`await import()` di handler), bukan saat halaman dibuka.
 const hasJsPdf = (paths) => paths.some((p) => p.endsWith(".js") && readFileSync(join(BUILD, p), "utf8").includes("Invalid argument passed to jsPDF"));
 const PAYSLIP = {
   cycle_id: "cyc-1", period: "2026-11", doc_no: "PAY-2611-0001", payroll_date: "2026-11-28", net_pay: 4500000, status: "posted",
@@ -126,7 +126,7 @@ test("PDF lazy: slip gaji /me memuat jspdf saat diunduh", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test("PDF lazy: ekspor dashboard Executive memuat html2canvas + jspdf saat diklik", async ({ page }) => {
+test("PDF lazy: ekspor dashboard Executive memuat jspdf saat diklik", async ({ page }) => {
   const assets = await trackAssets(page);
   const { errors } = await openLoggedIn(page, "/executive/analytics");
   const btn = page.getByTestId("exec-export-pdf");
