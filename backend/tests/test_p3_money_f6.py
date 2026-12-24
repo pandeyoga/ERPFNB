@@ -96,6 +96,16 @@ def _resv_body(i: int, **kw) -> dict:
             "pax": 2 + i, "customer_name": f"Tamu {i}", "customer_phone": f"081234{i:06d}", **kw}
 
 
+async def _no_show(rid: str) -> None:
+    """Tidak Hadir baru bisa dicatat pada harinya (WIB); tanggal dikembalikan supaya laporan golden tetap sebanding."""
+    from core.clock import today_str
+    from services._reservation.status import update_status
+    col = core_db.get_db().reservations
+    await col.update_one({"id": rid}, {"$set": {"reservation_date": today_str()}})
+    await update_status(rid, "no_show", user_id=OWNER["id"])
+    await col.update_one({"id": rid}, {"$set": {"reservation_date": FUTURE}})
+
+
 async def _reservations() -> dict:
     from services._reservation.crud import create_reservation, update_reservation
     from services._reservation.status import update_deposit, update_status
@@ -116,7 +126,7 @@ async def _reservations() -> dict:
     await update_status(r["refund_pending"]["id"], "cancelled", user_id=OWNER["id"], reason="tamu batal")
     r["forfeited"] = await mk(5, deposit_amount=500_000.01, deposit_status="paid", dp_payment_method="cash")
     await update_status(r["forfeited"]["id"], "confirmed", user_id=OWNER["id"])
-    await update_status(r["forfeited"]["id"], "no_show", user_id=OWNER["id"])
+    await _no_show(r["forfeited"]["id"])
     await update_deposit(r["forfeited"]["id"], user_id=OWNER["id"], deposit_status="forfeited", reason="tidak datang")
     r["applied"] = await mk(6, deposit_amount=75_000.5, deposit_status="pending")
     await update_deposit(r["applied"]["id"], user_id=OWNER["id"], deposit_status="paid", deposit_amount=80_000.75,
@@ -481,7 +491,7 @@ def test_f6_deposit_journals_and_refund_are_exact_dp_sen(db, frozen):
                                                 dp_payment_method="cash"), created_by=OWNER["id"],
                                      auto_link_member=False)
         await update_status(b["id"], "confirmed", user_id=OWNER["id"])
-        await update_status(b["id"], "no_show", user_id=OWNER["id"])
+        await _no_show(b["id"])
         await update_deposit(b["id"], user_id=OWNER["id"], deposit_status="forfeited")
         assert await je_sen("reservation_deposit", b["id"]) == await je_sen("reservation_deposit_forfeit", b["id"]) == 1
 

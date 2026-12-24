@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import AsyncIterator, Optional
 
 from core.db import get_db
-from core.clock import now_utc
+from core.clock import date_label, now_utc, today_str
 from services._money.spec import mark
 from core.clock import now_iso as _now
 
@@ -63,6 +63,29 @@ async def reservation_day_lock(outlet_id: str, reservation_date: str) -> AsyncIt
 
 def _normalize_phone(phone: str) -> str:
     return re.sub(r"[\s\-\(\)]", "", phone or "").strip()
+
+
+def require_guest_phone(phone: str) -> str:
+    """Nomor HP tamu yang sah, dirapikan (IJ-11). Satu aturan untuk form tamu, form staf, dan Asisten AI: hanya angka dan
+    tanda baca nomor, 10–15 digit. Dulu "12ab" dari form staf dan "081234" dari form tamu tersimpan."""
+    from core.exceptions import ValidationError
+    from services.customer_service import require_phone
+    try:
+        if not re.fullmatch(r"[0-9+()\-.\s]+", phone or ""):
+            raise ValidationError("bukan nomor")
+        require_phone(phone)
+    except ValidationError:
+        raise ValidationError("Nomor HP tamu tidak valid. Tulis angkanya lengkap, mis. 0812 3456 7890.",
+                              field="customer_phone", code="PHONE_INVALID")
+    return _normalize_phone(phone)
+
+
+def require_upcoming(reservation_date: str, field: str = "reservation_date") -> None:
+    """Tanggal reservasi hari ini (WIB) atau sesudahnya — yang bertanggal lampau tidak pernah masuk daftar menunggu."""
+    from core.exceptions import ValidationError
+    if str(reservation_date or "")[:10] < today_str():
+        raise ValidationError(f"Tanggal reservasi {date_label(reservation_date)} sudah lewat. Pilih hari ini atau sesudahnya.",
+                              field=field)
 
 
 def _phone_variants(phone: str) -> list[str]:

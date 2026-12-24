@@ -11,7 +11,7 @@ from core.tx import run_in_transaction
 from models.reservation import make_reservation_doc
 from services._money.spec import mark
 from services._reservation._common import (
-    _now, _normalize_phone, _phone_variants,
+    _now, _phone_variants, require_guest_phone, require_upcoming,
     _enqueue_site_reservation, _get_or_create_member, _notify_created, _store_recipients, logger, reservation_day_lock,
 )
 
@@ -61,10 +61,11 @@ async def create_reservation(
         if dep_status == "paid":               # M-264: diperiksa sebelum reservasi tersimpan
             from services._reservation.deposit import require_receive_method
             require_receive_method(payload.get("dp_payment_method"))
-    phone = _normalize_phone(payload.get("customer_phone", ""))
+    phone = require_guest_phone(payload.get("customer_phone", ""))
     outlet_id = payload.get("outlet_id", "")
     reservation_date = payload.get("reservation_date", "")
     reservation_time = payload.get("reservation_time", "")
+    require_upcoming(reservation_date)
 
     # L-57 / R4-38 (audit data 2026-12-12): cek duplikat + kapasitas lalu simpan dulu baca-lalu-tulis tanpa kunci → 5
     # reservasi 8 pax bersamaan lolos di kapasitas 20 (40 pax) dan klik ganda membuat reservasi kembar. Kini satu kunci
@@ -268,6 +269,10 @@ async def update_reservation(reservation_id: str, payload: dict, *, user_id: str
     cur = await db.reservations.find_one({"id": reservation_id, "deleted_at": None}, {"_id": 0})
     if not cur:
         return None
+    if updates.get("reservation_date") not in (None, cur.get("reservation_date")):     # data lama tetap bisa dilengkapi
+        require_upcoming(updates["reservation_date"])
+    if "customer_phone" in updates and updates["customer_phone"] != cur.get("customer_phone"):
+        updates["customer_phone"] = require_guest_phone(updates["customer_phone"])
     cur_dep = cur.get("deposit_status") or "none"
     want_dep = payload.get("deposit_status")
     from services._reservation.deposit import parse_amount_sen, require_positive_sen

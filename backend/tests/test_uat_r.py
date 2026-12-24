@@ -383,3 +383,66 @@ def test_r5_angka_dan_tanggal_dari_excel_terbaca_utuh():
     out = x.parse_excel("employees", _isi_template("employees", [
         _staf(1, npwp=123456789012345, join_date=dt.datetime(2026, 1, 15)), _staf(2)], contoh=False))
     assert out["valid_rows"][0]["npwp"] == "123456789012345" and out["valid_rows"][0]["join_date"] == "2026-01-15"
+
+
+# ───────────────────────────── 10, 11, 15: reservasi ─────────────────────────────
+
+RS = "/api/reservations"
+
+
+def _rsv(hari: int, **over) -> dict:
+    from core.clock import days_ago_str
+    return {"outlet_id": "o-1", "reservation_date": days_ago_str(-hari), "reservation_time": "19:00", "pax": 2,
+            "customer_name": "Tamu Satu", "customer_phone": "0812 7777 0001", **over}
+
+
+def test_r10_tidak_hadir_baru_bisa_pada_harinya(app, db):
+    async def go():
+        await _base(db)
+        async def terkonfirmasi(hari, hp):
+            r = (await call(app, "POST", RS, _rsv(hari, customer_phone=hp))).json()["data"]
+            await call(app, "POST", f"{RS}/{r['id']}/status", {"status": "confirmed"})
+            return r["id"]
+        besok, kini = await terkonfirmasi(1, "081277770001"), await terkonfirmasi(0, "081277770002")
+        rs = [await call(app, "POST", f"{RS}/{x}/status", {"status": "no_show"}) for x in (besok, kini)]
+        return rs, (await db.reservations.find_one({"id": besok}))["status"]
+
+    (belum, bisa), st = run(go())
+    assert belum.status_code == 400 and "Tidak Hadir" in _msg(belum) and st == "confirmed"
+    assert bisa.status_code == 200, bisa.text
+
+
+def test_r11_tanggal_lampau_dan_nomor_hp_asal_ditolak_di_form_staf_dan_tamu(app, db):
+    async def go():
+        await _base(db)
+        out = {"lampau": await call(app, "POST", RS, _rsv(-1)), "hari_ini": await call(app, "POST", RS, _rsv(0))}
+        for n, hp in enumerate(("12ab", "081234", "0812 7777 00ab", "abc")):
+            out[f"hp{n}"] = await call(app, "POST", RS, _rsv(2, customer_phone=hp))
+            out[f"tamu{n}"] = await call(app, "POST", "/api/public/reservations", _rsv(2, customer_phone=hp))
+        out["tamu_lampau"] = await call(app, "POST", "/api/public/reservations", _rsv(-1))
+        r = (await call(app, "POST", RS, _rsv(3))).json()["data"]
+        out["pindah_lampau"] = await call(app, "POST", f"{RS}/{r['id']}/reschedule",
+                                          {"new_date": _rsv(-1)["reservation_date"], "new_time": "18:00"})
+        out["ubah_lampau"] = await call(app, "PUT", f"{RS}/{r['id']}", {"reservation_date": _rsv(-2)["reservation_date"]})
+        out["ubah_hp"] = await call(app, "PUT", f"{RS}/{r['id']}", {"customer_phone": "12"})
+        # reservasi lama yang tanggalnya sudah lewat dan nomornya pendek tetap bisa dilengkapi catatannya
+        lama = {"reservation_date": "2026-01-05", "customer_phone": "123"}
+        await db.reservations.update_one({"id": r["id"]}, {"$set": lama})
+        out["catatan"] = await call(app, "PUT", f"{RS}/{r['id']}", {**lama, "outlet_notes": "Sudah dihubungi"})
+        return out, await db.reservations.count_documents({})
+
+    o, n = run(go())
+    assert o["hari_ini"].status_code == 200 and o["catatan"].status_code == 200, o["catatan"].text
+    for k in ("lampau", "tamu_lampau", "pindah_lampau", "ubah_lampau"):
+        assert o[k].status_code == 400 and "sudah lewat" in _msg(o[k]), (k, o[k].text)
+    for k in [f"hp{i}" for i in range(4)] + [f"tamu{i}" for i in range(4)] + ["ubah_hp"]:
+        assert o[k].status_code in (400, 422) and "Nomor HP" in _msg(o[k]), (k, o[k].text)
+    assert n == 2
+
+
+def test_r15_belum_ada_pengirim_pesan_reservasi():
+    """Selama tidak ada yang mengirim isi `notification_queue`, layar tidak boleh menjanjikan pesan konfirmasi."""
+    import pathlib
+    akar = pathlib.Path(__file__).resolve().parents[2]
+    form = (akar / "frontend/src/pages/public/Reservation.jsx").read_text(encoding="utf-8")
+    assert "akan dikirim ke nomor ini" not in form and "akan menghubungi nomor" not in form

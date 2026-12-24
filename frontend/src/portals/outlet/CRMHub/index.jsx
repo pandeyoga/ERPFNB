@@ -23,6 +23,7 @@ import { toast } from "sonner";
 import { promptDialog } from "@/components/shared/confirmDialog";
 import api from "@/lib/api";
 import { fmtDate, todayJakartaISO } from "@/lib/format";
+import { cancelDescription } from "../ReservationListPkg/constants";
 
 // ===================== CONSTANTS =====================
 const STATUS_CONFIG = {
@@ -383,7 +384,7 @@ export default function CRMHub() {
                       if (status === "cancelled") {
                         promptDialog({
                           title: "Batalkan Reservasi",
-                          description: `Reservasi atas nama ${r.customer_name || "-"} akan dibatalkan.`,
+                          description: cancelDescription(r),
                           label: "Alasan pembatalan",
                           placeholder: "Opsional",
                           required: false,
