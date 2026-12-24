@@ -21,7 +21,7 @@ import { MoneyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
-import api from "@/lib/api";
+import api, { unwrap } from "@/lib/api";
 import { fmtRp } from "@/lib/format";
 import DataTable from "@/components/shared/DataTable";
 import PageHeader from "@/components/shared/PageHeader";
@@ -64,7 +64,7 @@ export default function OutletBudgetTracker() {
         const prRes = await api.get("/procurement/prs", {
           params: { per_page: 10, outlet_id: oid },
         });
-        const items2 = (prRes.data.data?.items || []).filter(
+        const items2 = (unwrap(prRes) || []).filter(
           (p) => ["kdo", "fdo", "bdo"].includes((p.source || "").toLowerCase()),
         );
         setRecentPRs(items2.slice(0, 10));

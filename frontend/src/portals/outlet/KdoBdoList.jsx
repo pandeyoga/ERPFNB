@@ -11,7 +11,7 @@ import DataTable from "@/components/shared/DataTable";
 import { fmtDate } from "@/lib/format";
 import { toast } from "sonner";
 import { useOutletScopeCtx } from "./OutletScopeContext";
-import { DAILY_ORDER_STATUS_OPTIONS, dailyOrderKind, lineName } from "./dailyOrderKinds";
+import { DAILY_ORDER_STATUS_OPTIONS, dailyOrderKind, dailyOrderLabel, lineName } from "./dailyOrderKinds";
 import DailyOrderDialog from "./DailyOrderDialog";
 
 /** "Ayam Fillet, Beras, +3 lagi" — cukup untuk mengenali pesanan tanpa membukanya. */
@@ -105,7 +105,7 @@ export default function KdoBdoList({ kind = "kdo", openTarget = null, onDialogCl
               key: "items", label: "Barang",
               render: pr => linesSummary(pr.lines),
             },
-            { key: "status", label: "Status", render: pr => <StatusPill status={pr.status} /> },
+            { key: "status", label: "Status", render: pr => <StatusPill status={pr.status} label={dailyOrderLabel(pr)} /> },
           ]}
           rows={items}
           loading={loading}

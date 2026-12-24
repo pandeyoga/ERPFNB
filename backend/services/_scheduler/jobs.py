@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from utils.rupiah import rp
 
 logger = logging.getLogger("aurora.scheduler")
 
@@ -125,7 +126,7 @@ async def job_ar_aging_alert() -> None:
     if overdue_90 <= 0:
         return
     try:
-        await _notify_ops(f"🚨 *AR Aging Alert*\nAR >90 hari: Rp {overdue_90:,.0f}")
+        await _notify_ops(f"🚨 *AR Aging Alert*\nAR >90 hari: {rp(overdue_90)}")
     except Exception as e:  # noqa: BLE001
         logger.warning("ar_aging_alert telegram failed: %s", e)
 

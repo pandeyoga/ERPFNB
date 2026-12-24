@@ -5,6 +5,7 @@ import logging
 from datetime import datetime, timezone
 
 from core.db import get_db, serialize
+from utils.rupiah import rp
 
 logger = logging.getLogger("aurora.ar")
 
@@ -21,8 +22,8 @@ async def send_reminder(invoice_id: str, channel: str, *, user_id: str) -> dict:
         f"\U0001f4cb *PENGINGAT PEMBAYARAN*\n"
         f"Invoice: {inv['invoice_no']}\n"
         f"Customer: {inv['customer_name']}\n"
-        f"Total: Rp {inv['total_amount']:,.0f}\n"
-        f"Outstanding: Rp {inv['outstanding']:,.0f}\n"
+        f"Total: {rp(inv['total_amount'])}\n"
+        f"Outstanding: {rp(inv['outstanding'])}\n"
         f"Jatuh Tempo: {inv['due_date']}\n"
         f"Status: {inv['status'].upper()}"
     )

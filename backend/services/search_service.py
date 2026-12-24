@@ -21,6 +21,14 @@ _FIELDS: dict[str, tuple[str, ...]] = {
 }
 
 
+# KU-BH-1: jenis hasil yang butuh izin baca (awalan kode izin) — dulu staf dapur menemukan vendor & akun buku besar
+_READERS: dict[str, tuple[str, ...]] = {
+    "vendors": ("admin.master_data", "procurement.vendor", "procurement.po", "finance."),
+    "chart_of_accounts": ("admin.master_data", "finance."),
+    "users": ("admin.user.read",),
+}
+
+
 async def global_search(query: str, *, limit_per_type: int = 5, user: dict | None = None) -> dict:
     """Search items, vendors, employees, brands, outlets, COA, doc_no in transactional."""
     if not query or len(query) < 2:
@@ -34,6 +42,9 @@ async def global_search(query: str, *, limit_per_type: int = 5, user: dict | Non
 
     async def search(col: str, name_field: str = "name", extra_fields: list[str] = None,
                      outlet_scoped: bool = False) -> list[dict]:
+        need = _READERS.get(col)
+        if need and user is not None and not is_super and not any(p.startswith(need) for p in perms):
+            return []
         extra_fields = extra_fields or []
         or_clauses = [{name_field: rx}, {"code": rx}]
         for f in extra_fields:
@@ -46,11 +57,9 @@ async def global_search(query: str, *, limit_per_type: int = 5, user: dict | Non
         cursor = db[col].find(q, proj).limit(limit_per_type)
         return [serialize(d) async for d in cursor]
 
-    users: list[dict] = []
-    if user is None or is_super or "admin.user.read" in perms:
-        users = await search("users", name_field="full_name", extra_fields=["email"])
-        if user is not None and not can_read_pii(user):
-            users = [mask_fields(u, ("email",)) for u in users]
+    users = await search("users", name_field="full_name", extra_fields=["email"])
+    if user is not None and not can_read_pii(user):
+        users = [mask_fields(u, ("email",)) for u in users]
     return {
         "items": await search("items", extra_fields=["sku"]),
         "vendors": await search("vendors"),

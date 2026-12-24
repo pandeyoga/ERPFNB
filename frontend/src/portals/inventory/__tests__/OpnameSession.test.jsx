@@ -2,6 +2,7 @@
  *  satu per satu; gagal menyimpan = tidak jadi diajukan; hitungan bisa dikosongkan lagi. M-175: jumlah sampai 3 desimal. */
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import OpnameSession from "../OpnameSession";
+import { ConfirmDialogHost } from "@/components/shared/confirmDialog";
 import { toast } from "sonner";
 
 const mockGet = jest.fn();
@@ -108,4 +109,42 @@ test("stok berubah sesudah ringkasan dibuka → ringkasan baru ditampilkan, tida
   await klik("opn-submit-confirm");
   await waitFor(() => expect(screen.getByTestId("opn-large-Beras")).toBeTruthy());
   expect(screen.getByTestId("opn-submit-confirm")).toBeDisabled();
+});
+
+test("dua penghitung: pembetulan orang lain yang ikut dalam jawaban server tidak dikirim balik dengan angka lama", async () => {
+  await buka();                                                          // layar ini memuat Gula = 0,125
+  const dariServer = (beras) => bungkus({ ...SESS, lines: [line("Beras", 20.9, beras), line("Gula", 0.125, 0.5), line("Minyak", 10)] });
+  mockPatch.mockResolvedValueOnce(dariServer(19)).mockResolvedValueOnce(dariServer(18));
+  isi("Beras", "19");
+  await klik("opn-save");
+  expect(screen.getAllByTestId("opn-count-Gula")[0]).toHaveValue("0,5");  // hitungan orang lain langsung terlihat
+  expect(screen.queryByText(/belum disimpan/i)).toBeNull();
+  isi("Beras", "18");
+  await klik("opn-save");
+  expect(mockPatch.mock.calls[1][1].lines).toEqual([{ item_id: "Beras", counted_qty: 18 }]);
+});
+
+test("angka yang diketik selama menunggu jawaban simpan tidak hilang", async () => {
+  await buka();
+  let selesai;
+  mockPatch.mockReturnValueOnce(new Promise((r) => { selesai = r; }));
+  isi("Beras", "19");
+  await klik("opn-save");
+  isi("Minyak", "7");
+  await act(async () => { selesai(bungkus({ ...SESS, lines: [line("Beras", 20.9, 19), line("Gula", 0.125, 0.125), line("Minyak", 10)] })); });
+  expect(screen.getAllByTestId("opn-count-Minyak")[0]).toHaveValue("7");
+  await klik("opn-save");
+  expect(mockPatch.mock.calls[1][1].lines).toEqual([{ item_id: "Minyak", counted_qty: 7 }]);
+});
+
+test("sesi yang salah dimulai bisa dibatalkan; sesudahnya tidak bisa diisi lagi", async () => {
+  render(<><OpnameSession /><ConfirmDialogHost /></>);
+  await screen.findAllByTestId("opn-count-Beras");
+  mockGet.mockImplementation(() => Promise.resolve(bungkus({ ...SESS, status: "cancelled", cancelled_reason: "salah toko" })));
+  await klik("opn-cancel");
+  fireEvent.change(await screen.findByRole("textbox", { name: /alasan/i }), { target: { value: "salah toko" } });
+  await act(async () => { fireEvent.click(screen.getAllByRole("button", { name: "Batalkan sesi" }).pop()); });
+  expect(mockPost).toHaveBeenCalledWith("/inventory/opname/s1/cancel", { reason: "salah toko" });
+  expect(await screen.findByTestId("opn-closed-note")).toHaveTextContent("dibatalkan (salah toko)");
+  expect(screen.queryByTestId("opn-submit")).toBeNull();
 });

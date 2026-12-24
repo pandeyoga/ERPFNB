@@ -2,6 +2,7 @@
  *  (M-190), tab sesuai izin (M-214), satuan barang terdaftar dipilih (M-162). */
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import DailyOrdersHub from "../DailyOrdersHub";
+import { dailyOrderHint, dailyOrderLabel } from "../dailyOrderKinds";
 import { ConfirmDialogHost } from "@/components/shared/confirmDialog";
 import { toast } from "sonner";
 
@@ -179,4 +180,12 @@ test("tautan notifikasi (?id=) langsung membuka pesanan; ditutup → parameter i
   expect(screen.getByTestId("daily-order-detail")).toHaveTextContent("PR-2612-0007");
   await act(async () => { fireEvent.keyDown(screen.getByTestId("daily-order-detail"), { key: "Escape" }); });
   expect(mockSetParams).toHaveBeenCalledWith({ type: "kdo" }, { replace: true });
+});
+
+test("status barang mengikuti PO-nya: belum dikirim ke supplier tidak disebut sudah dipesankan", () => {
+  expect(dailyOrderHint({ status: "converted", supply_stage: "preparing" })).toMatch(/belum dikirim ke supplier/);
+  expect(dailyOrderLabel({ status: "converted", supply_stage: "ordered" })).toBe("Sudah dipesan");
+  expect(dailyOrderLabel({ status: "converted", supply_stage: "partly_received" })).toBe("Datang sebagian");
+  expect(dailyOrderHint({ status: "approved", supply_stage: "ordered" })).toMatch(/^Sebagian pesanan sudah dibuatkan PO/);
+  expect(dailyOrderLabel({ status: "approved" })).toBeUndefined();
 });

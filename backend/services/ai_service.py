@@ -7,6 +7,7 @@ import re
 from typing import Optional
 
 from core.db import get_db
+from services._inventory.units import convert_price
 
 logger = logging.getLogger("aurora.ai")
 
@@ -76,7 +77,7 @@ async def suggest_items(query: str, limit: int = 8, outlet_id: Optional[str] = N
 
         gr_hit = last_gr_by_item.get(it["id"])
         if gr_hit:
-            last_price = gr_hit.get("unit_cost")
+            last_price = convert_price(it, gr_hit.get("unit_cost") or 0, gr_hit.get("unit")) or None
             last_vendor_id = gr_hit.get("vendor_id")
             last_vendor_name = vendor_name_by_id.get(last_vendor_id) if last_vendor_id else None
             last_purchase_date = gr_hit.get("received_date")
@@ -93,7 +94,7 @@ async def suggest_items(query: str, limit: int = 8, outlet_id: Optional[str] = N
         # Belum ada GR posted → harga vendor terakhir (vendor_item_service.latest_prices)
         vp = vendor_price_by_item.get(it["id"]) if last_price is None else None
         if vp:
-            last_price = vp.get("price")
+            last_price = convert_price(it, vp.get("price") or 0, vp.get("unit")) or None
             last_vendor_id = vp.get("vendor_id")
             last_vendor_name = vendor_name_by_id.get(last_vendor_id) if last_vendor_id else None
             last_purchase_date = vp.get("valid_from")

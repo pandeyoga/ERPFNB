@@ -23,6 +23,7 @@ from core.exceptions import ConflictError, ForbiddenError, NotFoundError, Valida
 from services import notification_service, outlet_reads, outlet_service, procurement_reads, upload_service
 from services._money.spec import mark as money_mark
 from core.clock import now_iso as _now_iso
+from utils.rupiah import rp
 
 
 NO_SALES_SLIP = "Tidak ada penjualan, slip setoran tidak diperlukan"
@@ -334,7 +335,7 @@ async def submit(
                 type="daily_close",
                 title=f"Daily Close: {outlet_name} ({date_label(date_str)})",
                 body=(
-                    f"Sales Rp {doc['sales_total']:,.0f} — PC Rp {doc['petty_cash_balance']:,.0f}."
+                    f"Sales {rp(doc['sales_total'])} — PC {rp(doc['petty_cash_balance'])}."
                     .replace(",", ".") +
                     (" Slip setoran terlampir." if deposit_slip_attachment_id else f" {NO_SALES_SLIP}.")
                 ),

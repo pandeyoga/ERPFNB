@@ -42,5 +42,13 @@ export default function ItemUnitField({ units, value, onChange, testId, ariaLabe
   );
 }
 
+/** Harga per satuan `from` → per satuan `to` barang ini (`units` dari useItemUnits). null = satuannya tidak sebanding:
+ *  harganya tidak boleh dipakai (dulu harga per kg masuk ke baris gram, PO menjadi 1.000 kali lipat). */
+export function priceIn(units, price, from, to) {
+  if (same(from, to)) return Number(price || 0);
+  const factor = (u) => units?.find((x) => same(x.unit, u))?.factor;
+  return factor(from) && factor(to) ? rescale(price, factor(to) / factor(from)) : null;
+}
+
 /** Harga per satuan setelah satuan diganti. */
 export const rescale = (price, ratio) => Math.round(Number(price || 0) * ratio * 100) / 100;

@@ -12,14 +12,15 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, Save, Send, Search, AlertTriangle, ClipboardCheck } from "lucide-react";
+import { ArrowLeft, Save, Send, Search, AlertTriangle, ClipboardCheck, XCircle } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import StatusPill from "@/components/shared/StatusPill";
+import StatusPill, { statusLabel } from "@/components/shared/StatusPill";
+import { promptDialog } from "@/components/shared/confirmDialog";
 import LoadingState from "@/components/shared/LoadingState";
 import PageHeader from "@/components/shared/PageHeader";
-import { FormActionBar, confirmDiscard, useDirtyState } from "@/components/shared/UnsavedChanges";
+import { FormActionBar, confirmDiscard } from "@/components/shared/UnsavedChanges";
 import EmptyState from "@/components/shared/EmptyState";
 import DataTable from "@/components/shared/DataTable";
 import useOutletScope from "@/hooks/useOutletScope";
@@ -30,7 +31,7 @@ import { cn } from "@/lib/utils";
 import AIVariancePanel from "./AIVariancePanel";
 import QtyInput from "@/components/shared/QtyInput";
 import OpnameSubmitDialog from "./OpnameSubmitDialog";
-import { batchKey, collectUpdates, filled, isFar, lineVariance, unreadableItems } from "./opnameLines";
+import { batchKey, collectUpdates, countsOf, filled, isFar, lineVariance, mergeSaved, unreadableItems } from "./opnameLines";
 
 /* ----------------------------------- Page ----------------------------------- */
 export default function OpnameSession() {
@@ -52,17 +53,7 @@ export default function OpnameSession() {
     try {
       const found = unwrap(await api.get(`/inventory/opname/${id}`));
       setSess(found || null);
-      const init = {};
-      (found?.lines || []).forEach(ln => {
-        if (ln.batches?.length) {
-          const b = {};
-          ln.batches.forEach((r) => { if (r.counted_qty != null) b[batchKey(r)] = r.counted_qty; });
-          if (Object.keys(b).length) init[ln.item_id] = { batches: b, notes: ln.notes || "" };
-        } else if (ln.counted_qty != null) {
-          init[ln.item_id] = { counted_qty: ln.counted_qty, notes: ln.notes || "" };
-        }
-      });
-      setCounts(init);
+      setCounts(countsOf(found?.lines));
     } catch (e) {
       // UI-07: unknown/forbidden session → render the empty state instead of an uncaught rejection
       setSess(null);
@@ -70,7 +61,8 @@ export default function OpnameSession() {
   }, [id]);
 
   useEffect(() => { load(); }, [load]);
-  const { dirty, markSaved } = useDirtyState(counts, !loading && !!sess);
+  // ada yang belum tersimpan = isi kotak berbeda dari baris server (hitungan orang lain yang ikut dimuat tidak dihitung)
+  const dirty = useMemo(() => !!sess && collectUpdates(sess.lines, counts).length > 0, [sess, counts]);
 
   const filtered = useMemo(() => {
     if (!sess) return [];
@@ -102,9 +94,9 @@ export default function OpnameSession() {
     if (updates.length === 0) { if (!quiet) toast.info("Belum ada perubahan"); return true; }
     setSaving(true);
     try {
-      const res = await api.patch(`/inventory/opname/${id}/lines`, { lines: updates });
-      setSess(unwrap(res));
-      markSaved();
+      const saved = unwrap(await api.patch(`/inventory/opname/${id}/lines`, { lines: updates }));
+      setSess(saved);
+      setCounts((cur) => mergeSaved(cur, counts, saved.lines));
       if (!quiet) toast.success("Progres disimpan");
       return true;
     } catch (e) {
@@ -137,6 +129,23 @@ export default function OpnameSession() {
       // stok berubah sejak ringkasan dibuka → tampilkan ringkasan baru untuk dikonfirmasi
       if (err?.code === "OPNAME_LARGE_VARIANCE") await reviewSubmit();
     } finally { setSubmitting(false); }
+  }
+
+  async function cancelOpname() {
+    const reason = await promptDialog({
+      title: "Batalkan sesi opname ini?", description: "Hitungannya tidak dibukukan dan stok tidak berubah. Riwayatnya tetap tersimpan.",
+      label: "Alasan (opsional)", placeholder: "Mis. salah pilih toko", confirmText: "Batalkan sesi", cancelText: "Kembali",
+      required: false, destructive: true, testId: "opn-cancel-dialog",
+    });
+    if (reason === null) return;
+    setSubmitting(true);
+    try {
+      await api.post(`/inventory/opname/${id}/cancel`, { reason: reason || null });
+      toast.success("Sesi opname dibatalkan");
+    } catch (e) {
+      toast.error(e.response?.data?.errors?.[0]?.message || "Gagal membatalkan sesi opname");
+    } finally { setSubmitting(false); }
+    load();
   }
 
   // Detect if session has any variance (to enable AI explainer)
@@ -179,7 +188,14 @@ export default function OpnameSession() {
           title={`Opname ${sess.doc_no || sess.id.slice(0, 8)}`}
           subtitle={`${outletName} · periode ${sess.period || "—"}`}
           className="mb-0 md:mb-0"
-          actions={<StatusPill status={sess.status} />}
+          actions={<>
+            <StatusPill status={sess.status} />
+            {editable && (
+              <Button variant="outline" onClick={cancelOpname} disabled={submitting || saving} className="text-destructive hover:text-destructive" data-testid="opn-cancel">
+                <XCircle /> Batalkan sesi
+              </Button>
+            )}
+          </>}
         />
       </div>
 
@@ -317,9 +333,12 @@ export default function OpnameSession() {
       <OpnameSubmitDialog preview={preview} busy={submitting} onClose={() => setPreview(null)} onConfirm={submitOpname} />
 
       {sess.status !== "in_progress" && (
-        <div className="glass-card p-4 border-l-4 border-emerald-500 text-sm flex items-center gap-2">
-          <AlertTriangle className="h-4 w-4" />
-          Sesi opname ini sudah {sess.status}. Tidak bisa diedit lagi.
+        <div className={cn("glass-card p-4 border-l-4 text-sm flex items-center gap-2", sess.status === "cancelled" ? "border-muted-foreground" : "border-emerald-500")}
+          data-testid="opn-closed-note">
+          <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden />
+          {sess.status === "cancelled"
+            ? `Sesi ini dibatalkan${sess.cancelled_reason ? ` (${sess.cancelled_reason})` : ""}. Hitungannya tidak dibukukan.`
+            : `Sesi ini berstatus ${statusLabel(sess.status)} dan tidak bisa diubah lagi.`}
         </div>
       )}
     </div>

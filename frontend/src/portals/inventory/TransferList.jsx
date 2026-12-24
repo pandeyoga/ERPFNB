@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import AsyncButton from "@/components/shared/AsyncButton";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import { Input } from "@/components/ui/input";
+import { QtyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -204,8 +205,7 @@ function TransferForm({ open, fromOutlets, toOutlets, defaultFromOutletId, onClo
       setForm({
         ...emptyForm(),
         transfer_date: todayJakartaISO(),
-        // Pre-fill from_outlet_id with scope context
-        from_outlet_id: defaultFromOutletId || fromOutlets?.[0]?.id || "",
+        from_outlet_id: defaultFromOutletId || (fromOutlets?.length === 1 ? fromOutlets[0].id : ""),   // toko tidak ditebak
       });
     }
   }, [open, defaultFromOutletId, fromOutlets]);
@@ -228,7 +228,7 @@ function TransferForm({ open, fromOutlets, toOutlets, defaultFromOutletId, onClo
   const submit = async () => {
     if (!form.from_outlet_id || !form.to_outlet_id) { toast.error("Outlet asal & tujuan wajib"); return; }
     if (form.from_outlet_id === form.to_outlet_id) { toast.error("Outlet asal & tujuan harus berbeda"); return; }
-    if (form.lines.some(l => !l.item_id || !l.qty)) { toast.error("Pilih item dari daftar & isi qty setiap baris"); return; }
+    if (form.lines.some(l => !l.item_id || !(Number(l.qty) > 0))) { toast.error("Pilih barang dari daftar dan isi jumlah lebih dari 0 di setiap baris"); return; }
     setSaving(true);
     try {
       await api.post("/inventory/transfers", {
@@ -311,9 +311,8 @@ function TransferForm({ open, fromOutlets, toOutlets, defaultFromOutletId, onClo
                   dataTestId={`trf-line-item-${i}`}
                 />
               </div>
-              <Input type="number" min="0" value={ln.qty}
-                onChange={e => setLine(i, "qty", e.target.value)}
-                className="glass-input col-span-2 text-right tabular-nums"
+              <QtyInput value={ln.qty} onValueChange={v => setLine(i, "qty", v)}
+                className="glass-input col-span-2"
                 placeholder="Qty" aria-label={`Qty baris ${i + 1}`} data-testid={`trf-line-qty-${i}`} />
               <Input value={ln.unit} onChange={e => setLine(i, "unit", e.target.value)} className="glass-input col-span-2" placeholder="Unit" aria-label={`Unit baris ${i + 1}`} />
               <Button type="button" variant="ghost" size="icon" onClick={() => removeLine(i)} disabled={form.lines.length <= 1}

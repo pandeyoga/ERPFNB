@@ -23,6 +23,7 @@ from core.clock import days_ago_str  # SSOT-11: WIB business date
 from core.db import get_db
 from core.money import cents_to_float
 from services._inventory import reads as inventory_reads
+from services._inventory.units import convert_price, load_items
 
 CRITICAL, LOW, OK, INACTIVE = "critical", "low", "ok", "inactive"
 
@@ -92,6 +93,10 @@ async def stock_positions(
     balances = {(r["item_id"], r["outlet_id"]): r for r in await stock_rows(outlet_ids=oids, item_ids=iids)}
     # movement_date = tanggal bisnis WIB (ADR-0014)
     usage = await inventory_reads.usage_since(days_ago_str(days_for_par), item=iids, outlet=oids)
+    # S-1: nama baru yang diketik dapur (menunggu ditinjau) belum menjadi barang persediaan sebelum punya mutasi stok —
+    # dulu satu ketikan menambah baris "habis" di semua toko
+    moved = {iid for iid, _ in balances}
+    items = [it for it in items if it.get("ml_status") != "pending_review" or it["id"] in moved]
     pos: dict[tuple[str, str], dict] = {}
     for it in items:
         for oid in oids:
@@ -290,13 +295,15 @@ async def low_stock(
             vendor_name_by_id[v["id"]] = v.get("name", "")
 
     outlet_name_by_id = {o["id"]: o["name"] for o in matrix["outlets"]}
+    items_by_id = await load_items(last_gr_by_item)
 
     items_below: list[dict] = []
     for row in matrix["rows"]:
         gr_hit = last_gr_by_item.get(row["item_id"])
         last_vendor_id = (gr_hit or {}).get("vendor_id")
         last_vendor_name = vendor_name_by_id.get(last_vendor_id) if last_vendor_id else None
-        last_unit_cost = _safe_float((gr_hit or {}).get("unit_cost"))
+        last_unit_cost = convert_price(items_by_id.get(row["item_id"]), _safe_float((gr_hit or {}).get("unit_cost")),
+                                       (gr_hit or {}).get("unit")) or 0.0           # per satuan dasar, seperti qty
         last_purchase_date = (gr_hit or {}).get("received_date")
 
         for cell in row["cells"]:

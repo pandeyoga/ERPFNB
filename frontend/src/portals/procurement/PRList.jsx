@@ -14,7 +14,7 @@ import { InlineHelp } from "@/components/shared/InlineHelp";
 import StatusPill from "@/components/shared/StatusPill";
 import EmptyState from "@/components/shared/EmptyState";
 import DataTable from "@/components/shared/DataTable";
-import { fmtDate, fmtRp } from "@/lib/format";
+import { fmtDate, fmtQty, fmtRp } from "@/lib/format";
 import useOutletScope from "@/hooks/useOutletScope";
 import useExcelExport from "@/hooks/useExcelExport";
 import ListToolbar, { StatusTabs } from "@/components/shared/ListToolbar";
@@ -211,7 +211,7 @@ function PrLinesDrilldown({ pr }) {
             {lines.map((ln, i) => (
               <tr key={i} className="border-t border-border/30">
                 <td className="py-1.5 pr-3 font-medium">{ln.item_name}</td>
-                <td className="py-1.5 pr-3 text-right tabular-nums">{ln.qty}</td>
+                <td className="py-1.5 pr-3 text-right tabular-nums">{fmtQty(ln.qty)}</td>
                 <td className="py-1.5 pr-3 text-muted-foreground">{ln.unit}</td>
                 <td className="py-1.5 pr-3 text-right tabular-nums">{fmtRp(ln.est_cost || 0)}</td>
                 <td className="py-1.5 pr-3 text-right tabular-nums font-medium">{fmtRp(Number(ln.qty || 0) * Number(ln.est_cost || 0))}</td>

@@ -14,7 +14,7 @@ import LoadingState from "@/components/shared/LoadingState";
 import StatusPill from "@/components/shared/StatusPill";
 import { promptDialog } from "@/components/shared/confirmDialog";
 import { fmtDate, fmtDateTime, fmtRp } from "@/lib/format";
-import { DAILY_ORDER_STATUS_HINT, canCancelDailyOrder, dailyOrderKind, lineName } from "./dailyOrderKinds";
+import { canCancelDailyOrder, dailyOrderHint, dailyOrderKind, dailyOrderLabel, lineName } from "./dailyOrderKinds";
 import DailyOrderForm from "./DailyOrderForm";
 import useDailyOrderBudgetBlock from "./useDailyOrderBudgetBlock";
 
@@ -26,10 +26,10 @@ function historyOf(order) {
     order.created_at && { key: "created", at: order.created_at, text: `Dibuat${order.requester_name ? ` oleh ${order.requester_name}` : ""}` },
     order.submitted_at && { key: "submitted", at: order.submitted_at, text: "Diajukan" },
     ...(order.approval_chain || []).map((s, i) => ({
-      key: `step-${i}`, at: s.at, note: s.action === "rejected" ? null : s.note, // alasan tolak sudah tampil di atas
+      key: `step-${i}`, at: s.at, note: s.action === "rejected" || s.note === "Approved" ? null : s.note, // alasan tolak sudah tampil di atas
       text: `${s.action === "rejected" ? "Ditolak" : "Disetujui"}${s.approver_name ? ` oleh ${s.approver_name}` : ""}`,
     })),
-    order.cancelled_at && { key: "cancelled", at: order.cancelled_at, note: order.cancelled_reason, text: "Dibatalkan" },
+    order.cancelled_at && { key: "cancelled", at: order.cancelled_at, note: order.cancelled_reason, text: `Dibatalkan${order.cancelled_by_name ? ` oleh ${order.cancelled_by_name}` : ""}` },
   ].filter(Boolean);
 }
 
@@ -60,7 +60,7 @@ function OrderDetail({ id, onClose, onChanged, onEdit, onReorder }) {
     } catch (e) {
       if (!(action === "submit" && await budget.handle(e, order))) {
         toast.error(errorText(e, "Belum berhasil. Periksa jaringan, lalu coba lagi."));
-        if (e.response?.status === 409) load(); // status berubah di tempat lain → tampilkan yang terbaru
+        if (e.response?.status === 409) { load(); onChanged?.(); } // status berubah di tempat lain → tampilkan yang terbaru, juga di daftar
       }
     } finally {
       setActing(false);
@@ -84,10 +84,10 @@ function OrderDetail({ id, onClose, onChanged, onEdit, onReorder }) {
       <DialogContent className="glass-card max-w-2xl" data-testid="daily-order-detail">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 flex-wrap">
-            {order ? <>{order.doc_no || meta.doc} <StatusPill status={order.status} /></> : "Pesanan harian"}
+            {order ? <>{order.doc_no || meta.doc} <StatusPill status={order.status} label={dailyOrderLabel(order)} /></> : "Pesanan harian"}
           </DialogTitle>
           <DialogDescription data-testid="daily-order-hint">
-            {order ? DAILY_ORDER_STATUS_HINT[order.status] || meta.title : error ? "Pesanan tidak bisa dibuka." : "Memuat pesanan…"}
+            {order ? dailyOrderHint(order) || meta.title : error ? "Pesanan tidak bisa dibuka." : "Memuat pesanan…"}
           </DialogDescription>
         </DialogHeader>
 
@@ -111,7 +111,8 @@ function OrderDetail({ id, onClose, onChanged, onEdit, onReorder }) {
               { label: "Tanggal", value: fmtDate(order.request_date) },
               { label: "Dibutuhkan", value: order.needed_by ? fmtDate(order.needed_by) : "", hidden: !order.needed_by },
               { label: "Pemohon", value: order.requester_name },
-              { label: "Perkiraan nominal", value: order.est_total ? fmtRp(order.est_total) : "Belum ada harga", numeric: true },
+              { label: "Perkiraan nominal", numeric: true, value: !order.est_total ? "Belum ada harga"
+                : `${fmtRp(order.est_total)}${(order.lines || []).some((ln) => !Number(ln.unit_cost || ln.est_cost)) ? " (belum termasuk barang tanpa harga)" : ""}` },
             ]} />
             <section>
               <h3 className="text-sm font-semibold mb-1">Barang ({(order.lines || []).length})</h3>

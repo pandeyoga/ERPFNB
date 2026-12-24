@@ -21,7 +21,7 @@ from services._approval.evaluator import compute_amount, evaluate
 from services._approval.permissions import maker_of
 from services._inventory.movement_types import reason_label
 from services._inventory.units import fmt_qty
-from services._outlet_budget._common import pr_estimate_sen
+from services._outlet_budget._common import pr_estimate_sen, pr_line_price
 
 # Field nominal per jenis dokumen tanpa workflow (dibaca dalam sen — ADR-0012; `overtime` memakai jam, bukan uang)
 _LEGACY_AMOUNT_FIELD = {
@@ -54,6 +54,20 @@ def _adjustment_summary(d: dict) -> str:
     return f"{reason_label(d.get('reason'))}: {', '.join(parts)}"
 
 
+def _pr_summary(d: dict) -> str:
+    """"Daging Sapi 5.000 kg, Beras 500 g" + barang yang harganya belum diketahui (B-3: nominalnya belum lengkap)."""
+    lines = [ln for ln in d.get("lines") or [] if isinstance(ln, dict)]
+    text = ", ".join(f"{ln.get('item_name') or ln.get('name') or 'Barang'} {fmt_qty(ln.get('qty'))} {ln.get('unit') or ''}".strip()
+                     for ln in lines[:3])
+    if len(lines) > 3:
+        text += f", dan {len(lines) - 3} barang lain"
+    unpriced = [ln.get("item_name") or ln.get("name") or "barang" for ln in lines if pr_line_price(ln) == 0]
+    if unpriced:
+        text += f". Harga belum diketahui: {', '.join(unpriced[:3])}" + (
+            f" dan {len(unpriced) - 3} lainnya" if len(unpriced) > 3 else "")
+    return text
+
+
 # entity_type → koleksi, status menunggu, label nominal, judul, [ringkasan isi], tautan, id sekunder
 ENTITY_QUERY_PROFILES = {
     "purchase_request": {
@@ -61,6 +75,7 @@ ENTITY_QUERY_PROFILES = {
         "statuses": ["submitted", "awaiting_approval"],
         "status_field": "status",
         "amount_label": "Total Estimasi",
+        "summary": _pr_summary,
         "describe": lambda d: d.get("doc_no") or (d.get("id", "")[:8]),
         "link": lambda d: f"/procurement/pr/{d.get('id')}",
         "secondary": "outlet_id",

@@ -9,11 +9,11 @@ import LoadingState from "@/components/shared/LoadingState";
 import PageHeader from "@/components/shared/PageHeader";
 import CompactStatCard from "@/components/shared/CompactStatCard";
 import DataTable from "@/components/shared/DataTable";
-import { fmtRp, fmtDate, fmtDateTime, fmtQty } from "@/lib/format";
+import { fmtRp, fmtDate, fmtDateTime, fmtQty, parseQty } from "@/lib/format";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
-import { Input } from "@/components/ui/input";
+import QtyInput from "@/components/shared/QtyInput";
 import {
   Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription,
 } from "@/components/ui/dialog";
@@ -251,7 +251,12 @@ export default function TransferDetail() {
 function ReceiveDialog({ open, lines, busy, onClose, onSubmit }) {
   const [qtys, setQtys] = useState([]);
   useEffect(() => { if (open) setQtys(lines.map((l) => l.qty)); }, [open, lines]);
-  const invalid = qtys.some((q, i) => q === "" || Number(q) < 0 || Number(q) > Number(lines[i]?.qty || 0));
+  const numbers = qtys.map(parseQty);
+  const bad = numbers.findIndex((n, i) => n === null || Number.isNaN(n) || n < 0 || n > Number(lines[i]?.qty || 0));
+  const name = lines[bad]?.item_name || `Baris ${bad + 1}`;
+  const problem = bad < 0 ? "" : numbers[bad] > Number(lines[bad]?.qty || 0)
+    ? `${name}: jumlah diterima melebihi yang dikirim (${fmtQty(lines[bad].qty)} ${lines[bad].unit || ""}).`
+    : `${name}: isi jumlah yang diterima. Tulis 0 bila tidak ada yang sampai.`;
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="glass-card max-w-xl" data-testid="trf-receive-dialog">
@@ -265,16 +270,17 @@ function ReceiveDialog({ open, lines, busy, onClose, onSubmit }) {
               <div className="col-span-7 text-sm">{ln.item_name || ln.item_id}
                 <span className="text-xs text-muted-foreground"> · kirim {fmtQty(ln.qty || 0)} {ln.unit || ""}</span>
               </div>
-              <Input type="number" min="0" max={ln.qty} step="any" value={qtys[i] ?? ""}
-                onChange={(e) => setQtys((q) => q.map((v, j) => (j === i ? e.target.value : v)))}
-                className="glass-input col-span-5 text-right tabular-nums" aria-label={`Qty diterima baris ${i + 1}`}
-                data-testid={`trf-receive-qty-${i}`} />
+              <div className="col-span-5">
+                <QtyInput value={qtys[i] ?? ""} onChange={(v) => setQtys((q) => q.map((x, j) => (j === i ? v : x)))}
+                  onFocus={(e) => e.target.select()} aria-label={`Qty diterima baris ${i + 1}`} testId={`trf-receive-qty-${i}`} />
+              </div>
             </div>
           ))}
         </div>
+        {problem && <p className="text-xs text-destructive" aria-live="polite" data-testid="trf-receive-problem">{problem}</p>}
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Batal</Button>
-          <Button onClick={() => onSubmit(qtys)} disabled={busy || invalid} data-testid="trf-receive-confirm">
+          <Button onClick={() => onSubmit(numbers)} disabled={busy || !!problem} data-testid="trf-receive-confirm">
             <Inbox /> Terima
           </Button>
         </DialogFooter>

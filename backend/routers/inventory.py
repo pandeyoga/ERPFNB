@@ -12,7 +12,7 @@ from core.security import (
     require_perm,
     resolve_outlet_filter,
 )
-from models.inventory_in import AdjustmentIn, OpnameLinesIn, OpnameStartIn, OpnameSubmitIn  # G9 (P3)
+from models.inventory_in import AdjustmentIn, OpnameCancelIn, OpnameLinesIn, OpnameStartIn, OpnameSubmitIn  # G9 (P3)
 from models.money_in import StockTransferIn, StockTransferReceiveIn  # P1-10: body bermodel (validasi di batas)
 from models.procurement_in import NoteIn, ReasonIn
 from services import approval_service, inventory_service, inventory_matrix_service
@@ -254,6 +254,14 @@ async def submit_o(id_: str, body: Optional[OpnameSubmitIn] = Body(None),
     await _opname(id_, user)
     return ok_envelope(await inventory_service.submit_opname(
         id_, user=user, confirmed_item_ids=body.confirmed_item_ids if body else ()))
+
+
+@router.post("/opname/{id_}/cancel")
+async def cancel_o(id_: str, body: Optional[OpnameCancelIn] = Body(None),
+                   user: dict = Depends(require_perm("outlet.opname.execute"))):
+    """Batalkan sesi hitung yang belum diajukan (mis. salah toko). Stok tidak berubah."""
+    await _opname(id_, user)
+    return ok_envelope(await inventory_service.cancel_opname(id_, user=user, reason=body.reason if body else None))
 
 
 # =================== PHASE 9C - MATRIX + LOW STOCK ===================

@@ -51,6 +51,10 @@ _READ_PERMS: dict[str, tuple] = {
                       "finance.payment.approve", "finance.ap.read"),
     "number-series": ("admin.master_data.manage",),
 }
+# Data vendor terbuka untuk pemilih vendor di semua modul; rekening & NPWP hanya untuk yang membeli atau membayar
+_VENDOR_BANK = ("bank_account", "bank_account_no", "bank_account_name", "npwp")
+_VENDOR_BANK_READERS = ("admin.master_data.manage", "admin.master_data.write", "procurement.vendor.read", "finance.ap.read",
+                        "finance.payment.create", "finance.payment.approve")
 _EMP_SENSITIVE = ("basic_salary", "salary", "bank_account", "bank_account_no", "bank_name", "npwp", "nik",
                   "allowances", "bpjs_number")
 
@@ -75,6 +79,8 @@ def _mask(entity: str, doc: dict, user: dict) -> dict:
         doc = for_user(doc, user)
     if entity == "vendors":
         doc["bank_account_no"] = master_refs.vendor_bank_no(doc)      # M-389: rekening hasil impor lama ikut tampil
+        if not _can(user, _VENDOR_BANK_READERS):
+            doc = {k: v for k, v in doc.items() if k not in _VENDOR_BANK}
     return doc
 
 

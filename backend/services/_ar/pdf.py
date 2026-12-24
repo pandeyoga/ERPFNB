@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 from core.db import get_db, serialize
+from utils.rupiah import rp
 
 
 def _ppn_label(invoice: dict) -> str:
@@ -60,14 +61,14 @@ def _generate_pdf_sync(invoice: dict, company_info: dict) -> bytes:
             str(i),
             ln.get("description", ""),
             f"{ln.get('qty', 1):.0f}",
-            f"Rp {ln.get('unit_price', 0):,.0f}",
-            f"Rp {ln.get('dpp', 0):,.0f}",
-            f"Rp {ln.get('ppn', 0):,.0f}",
-            f"Rp {(ln.get('dpp', 0) + ln.get('ppn', 0)):,.0f}",
+            rp(ln.get('unit_price', 0)),
+            rp(ln.get('dpp', 0)),
+            rp(ln.get('ppn', 0)),
+            rp(ln.get('dpp', 0) + ln.get('ppn', 0)),
         ])
-    tbl_data.append(["", "", "", "", "Subtotal", "", f"Rp {invoice.get('subtotal', 0):,.0f}"])
-    tbl_data.append(["", "", "", "", _ppn_label(invoice), "", f"Rp {invoice.get('tax_amount', 0):,.0f}"])
-    tbl_data.append(["", "", "", "", "TOTAL", "", f"Rp {invoice.get('total_amount', 0):,.0f}"])
+    tbl_data.append(["", "", "", "", "Subtotal", "", rp(invoice.get('subtotal', 0))])
+    tbl_data.append(["", "", "", "", _ppn_label(invoice), "", rp(invoice.get('tax_amount', 0))])
+    tbl_data.append(["", "", "", "", "TOTAL", "", rp(invoice.get('total_amount', 0))])
 
     tbl = Table(tbl_data, colWidths=[1*cm, 6*cm, 1.5*cm, 3*cm, 2.5*cm, 2*cm, 3*cm])
     tbl.setStyle(TableStyle([

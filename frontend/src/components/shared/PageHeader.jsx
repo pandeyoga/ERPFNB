@@ -102,16 +102,17 @@ export default function PageHeader({
   return (
     <div className={cn("mb-3 md:mb-4", className)} data-testid={testId}>
       {muted}
-      {/* Judul mengisi sisa lebar (subtitle boleh 2 baris); aksi tidak pernah turun ke baris sendiri di ≥ md. */}
+      {/* Judul mengisi sisa lebar (subtitle boleh 2 baris); aksi tidak pernah turun ke baris sendiri di ≥ md.
+          Di HP judul minimal 60% lebar: aksi yang tidak muat pindah ke baris bawah, bukan menjepit judul sampai hilang. */}
       <div className="flex items-start md:items-center justify-between gap-3 flex-wrap md:flex-nowrap">
-        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+        <div className="flex items-center gap-2.5 min-w-[60%] md:min-w-0 flex-1">
           {Icon && (
             <div className={cn("h-8 w-8 rounded-[calc(var(--radius)-2px)] flex items-center justify-center shrink-0", colorClass)}>
               <Icon className="h-4 w-4 text-white" />
             </div>
           )}
           <div className="min-w-0">
-            <h1 className="text-xl md:text-2xl font-semibold leading-[1.2] tracking-[-0.015em] truncate" data-testid="page-header-title">
+            <h1 className="text-xl md:text-2xl font-semibold leading-[1.2] tracking-[-0.015em] break-words md:truncate" data-testid="page-header-title">
               {title}
             </h1>
             {hubSlots && <p ref={ctx.setSubtitleEl} className={SUBTITLE} hidden={!ctx.filled} data-testid="page-header-subtitle-tab" />}

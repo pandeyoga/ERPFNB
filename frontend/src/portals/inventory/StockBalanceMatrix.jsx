@@ -26,6 +26,7 @@ import { fmtRp, fmtQty } from "@/lib/format";
 import { toast } from "sonner";
 import { Link } from "react-router-dom";
 import ListToolbar from "@/components/shared/ListToolbar";
+import { movementLabel, movementRef, parSourceLabel } from "./movementLabels";
 
 function cellClasses(cell) {
   if (cell.negative) return "bg-rose-500/15 text-rose-800 dark:text-rose-300 border-rose-500/30";
@@ -79,7 +80,7 @@ function CellMovementsDialog({ open, onClose, itemName, outletName, itemId, outl
                 { key: "movement_type", label: "Tipe",
                   render: (m) => (
                     <span className="text-[11px] font-semibold uppercase tracking-wide rounded px-1.5 py-0.5 bg-foreground/10">
-                      {m.movement_type || "—"}
+                      {movementLabel(m.movement_type)}
                     </span>
                   ) },
                 { key: "qty", label: "Qty", numeric: true,
@@ -93,7 +94,7 @@ function CellMovementsDialog({ open, onClose, itemName, outletName, itemId, outl
                 { key: "source", label: "Source",
                   render: (m) => (
                     <span className="text-xs text-muted-foreground truncate max-w-[180px] inline-block align-top">
-                      {m.source_doc_no || m.source_type || "—"}
+                      {m.source_doc_no || movementRef(m.source_type)}
                     </span>
                   ) },
               ]}
@@ -113,7 +114,7 @@ const MatrixCell = memo(function MatrixCell({ rowId, cell, onClick }) {
       type="button"
       onClick={handleClick}
       className={`w-full inline-flex flex-col items-center gap-0.5 px-2 py-1.5 rounded border text-xs tabular-nums font-semibold hover:scale-[1.02] transition-transform ${cellClasses(cell)}`}
-      title={`Par: ${cell.par_level || 0} (${cell.par_source}) · klik untuk lihat riwayat`}
+      title={`Par: ${fmtQty(cell.par_level || 0)} (${parSourceLabel(cell.par_source)}) · klik untuk lihat riwayat`}
       data-testid={`matrix-cell-${rowId}-${cell.outlet_id}`}
     >
       <span>{fmtQty(cell.qty)}</span>

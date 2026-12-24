@@ -23,6 +23,7 @@ import useOutletScope from "@/hooks/useOutletScope";
 import { useDebounce } from "@/hooks/useDebounce";
 import { InlineHelp } from "@/components/shared/InlineHelp";
 import ListToolbar from "@/components/shared/ListToolbar";
+import { movementLabel, movementRef } from "./movementLabels";
 
 function readView() {
   try { return localStorage.getItem("inv-bal-view") === "matrix" ? "matrix" : "list"; } catch { return "list"; }
@@ -202,10 +203,10 @@ function StockMovesDrilldown({ r }) {
             {moves.map((m, i) => (
               <tr key={m.id || i} className="border-t border-border/30">
                 <td className="py-1.5 pr-3">{fmtDate(m.movement_date)}</td>
-                <td className="py-1.5 pr-3 capitalize">{(m.movement_type || m.type || "").replace("_", " ")}</td>
+                <td className="py-1.5 pr-3">{movementLabel(m.movement_type || m.type)}</td>
                 <td className="py-1.5 pr-3 text-right tabular-nums">{fmtQty(m.qty || 0)}</td>
                 <td className="py-1.5 pr-3 text-right tabular-nums">{fmtRp(m.unit_cost || 0)}</td>
-                <td className="py-1.5 pr-3 font-medium tabular-nums text-muted-foreground">{m.ref_doc_no || m.ref_type || "—"}</td>
+                <td className="py-1.5 pr-3 font-medium tabular-nums text-muted-foreground">{m.ref_doc_no || movementRef(m.ref_type)}</td>
               </tr>
             ))}
           </tbody>

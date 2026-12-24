@@ -22,7 +22,7 @@ import ApprovalProgress from "@/components/shared/ApprovalProgress";
 import LoadingState from "@/components/shared/LoadingState";
 import DataTable from "@/components/shared/DataTable";
 import EmptyState from "@/components/shared/EmptyState";
-import { fmtRp, fmtDate } from "@/lib/format";
+import { fmtRp, fmtDate, fmtQty } from "@/lib/format";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
@@ -317,7 +317,7 @@ export default function PODetail() {
           columns={[
             { key: "item_name", label: "Item", primary: true, sortable: true,
               render: (ln) => <span className="font-medium">{ln.item_name}</span> },
-            { key: "qty", label: "Qty", numeric: true },
+            { key: "qty", label: "Qty", numeric: true, render: (ln) => fmtQty(ln.qty) },
             { key: "unit", label: "Unit", render: (ln) => <span className="text-muted-foreground">{ln.unit}</span> },
             { key: "unit_cost", label: "Harga satuan", numeric: true,
               render: (ln) => (

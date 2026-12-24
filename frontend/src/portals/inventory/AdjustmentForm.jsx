@@ -53,7 +53,7 @@ function LineEffect({ line, stock, before, direction, testId }) {
   let short = false;
   if (direction && qty > 0) {
     const after = before + (direction === "out" ? -qty : qty);
-    if (!convertible) text += `. Jumlah dalam ${line.unit} dihitung ke ${unit} oleh sistem.`;
+    if (!convertible) text += `. Jumlah dalam ${line.unit} dihitung ke ${unit} bila konversinya terdaftar pada barang ini.`;
     else if (after < -1e-6) {
       short = true;
       text = `Stok hanya ${fmtQty(before)} ${unit}, kurang ${fmtQty(-after)} ${unit}. Penyesuaian ini tidak bisa disetujui sebelum stoknya cukup: periksa jumlahnya atau catat dulu penerimaan barangnya.`;
@@ -67,7 +67,7 @@ export default function AdjustmentForm({ open, outlets, defaultOutletId, onClose
   const [form, setForm] = useState(() => emptyForm());
   const [saving, setSaving] = useState(false);
   useEffect(() => {
-    if (open) setForm(emptyForm(defaultOutletId || outlets?.[0]?.id || ""));
+    if (open) setForm(emptyForm(defaultOutletId || (outlets?.length === 1 ? outlets[0].id : "")));   // toko tidak ditebak
   }, [open, defaultOutletId, outlets]);
   const stock = useStock(form.outlet_id, form.lines.map((l) => l.item_id).filter(Boolean), open && can("inventory.balance.read"));
   if (!open) return null;

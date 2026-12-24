@@ -2,7 +2,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import PRConsolidation from "../PRConsolidation";
 import POForm from "../POFormPkg/index";
-import { groupByVendor, leftOpen, openPrLines } from "../poDraft";
+import { consolidateByOutlet, groupByVendor, leftOpen, openPrLines } from "../poDraft";
 import { decodePrefill, encodePrefill } from "@/lib/prefill";
 
 const mockGet = jest.fn();
@@ -112,4 +112,30 @@ test("poDraft: sisa, qty dikurangi, dan prefill bertanda + aman di URL", () => {
   const data = { note: "Ikan kakap >>> 2 kg ~~ ûûû ???" };
   const p = new URLSearchParams(`prefill=${encodePrefill(data)}`).get("prefill");
   expect(decodePrefill(p)).toEqual(data);
+});
+
+test("konsolidasi menyamakan satuan yang punya konversi; tanpa konversi tetap baris terpisah", () => {
+  const pr = (id, qty, unit, cost) => ({ id, doc_no: id, outlet_id: "o1", lines: [{ ...ln("bawang", qty, unit), est_cost: cost }] });
+  const units = { bawang: [{ unit: "kg", factor: 1 }, { unit: "gram", factor: 0.001 }] };
+  const gabung = (prs) => consolidateByOutlet(prs, units)[0];
+  const g = gabung([pr("a", 500, "gram", 30), pr("b", 19, "kg", 28000)]);
+  expect(g.lines).toHaveLength(1);
+  expect(g.lines[0]).toMatchObject({ qty: 19.5, unit: "kg", sources: ["a", "b"] });
+  expect(g.total).toBeCloseTo(500 * 30 + 19 * 28000);
+  expect(gabung([pr("a", 2, "dus", 9000), pr("b", 19, "kg", 28000)]).lines).toHaveLength(2);
+});
+
+test("harga vendor lain dikonversi ke satuan baris; satuan yang tidak sebanding tidak dipakai", async () => {
+  mockGet.mockImplementation((url) => Promise.resolve({ data: { data: url.startsWith("/procurement/prs/") ? PR1
+    : url === "/procurement/item-units" ? { telur: [{ unit: "butir", factor: 1 }, { unit: "peti", factor: 180 }] }
+      : url.startsWith("/market-list/items/telur") ? [{ vendor_id: "v2", vendor_name: "Vendor Dua", current_price: 360000, unit: "peti", availability_status: "available" },
+        { vendor_id: "v3", vendor_name: "Vendor Tiga", current_price: 50000, unit: "keranjang", availability_status: "available" }]
+        : url.startsWith("/vendor-items/vendor/v1") ? [{ item_id: "telur", availability_status: "unavailable" }] : [] } }));
+  await bukaForm();
+  const pilih = async (v) => {
+    fireEvent.click((await screen.findAllByTestId("po-line-alt-link-1"))[0]);
+    fireEvent.click(await screen.findByTestId(`po-alt-vendor-${v}`));
+  };
+  await pilih("v2");
+  expect(screen.getAllByTestId("po-line-unit-cost-1")[0]).toHaveValue("2.000");   // Rp360.000/peti isi 180 = Rp2.000/butir
 });

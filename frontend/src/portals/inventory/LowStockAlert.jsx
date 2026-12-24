@@ -31,6 +31,7 @@ import ListToolbar from "@/components/shared/ListToolbar";
 import { FormActionBar } from "@/components/shared/UnsavedChanges";
 import { encodePrefill } from "@/lib/prefill";
 import LowStockPRDialog, { groupByOutlet } from "./LowStockPRDialog";
+import { parSourceLabel } from "./movementLabels";
 
 function severityClasses(sev) {
   if (sev === "critical") return "bg-rose-500/15 text-rose-800 dark:text-rose-300 border-rose-500/30";
@@ -277,7 +278,7 @@ export default function LowStockAlert() {
               render: (it) => (
                 <span className="text-muted-foreground">
                   {fmtQty(it.par_level)}
-                  <span className="block text-[11px] uppercase tracking-wide">{it.par_source}</span>
+                  <span className="block text-xs">{parSourceLabel(it.par_source)}</span>
                 </span>
               ) },
             { key: "deficit", label: "Defisit", numeric: true, sortable: true,

@@ -159,7 +159,8 @@ async def posted_gr_lines(item_id: str) -> list[dict]:
 
 async def last_posted_gr_line_by_item(item_ids: list[str], *, outlet: Optional[str] = None) -> dict[str, dict]:
     """GR posted terakhir per item (urut `receive_date`, lalu `created_at`, menurun):
-    `{item_id: {vendor_id, unit_cost, qty, received_date, po_id}}`."""
+    `{item_id: {vendor_id, unit_cost, unit, qty, received_date, po_id}}`. `unit_cost` per `unit` baris GR (bukan satuan
+    dasar) → bandingkan/tampilkan lewat `_inventory.units.convert_price`."""
     match: dict = {"deleted_at": None, "status": GrStatus.POSTED, "lines.item_id": {"$in": item_ids}}
     if outlet:
         match["outlet_id"] = outlet
@@ -169,7 +170,7 @@ async def last_posted_gr_line_by_item(item_ids: list[str], *, outlet: Optional[s
         {"$match": {"lines.item_id": {"$in": item_ids}}},
         {"$sort": {"receive_date": -1, "created_at": -1}},
         {"$group": {"_id": "$lines.item_id", "vendor_id": {"$first": "$vendor_id"},
-                    "unit_cost": {"$first": "$lines.unit_cost"}, "qty": {"$first": "$lines.qty_received"},
+                    "unit_cost": {"$first": "$lines.unit_cost"}, "unit": {"$first": "$lines.unit"}, "qty": {"$first": "$lines.qty_received"},
                     "received_date": {"$first": "$receive_date"}, "po_id": {"$first": "$po_id"}}},
     ]).to_list(None)
     return {r["_id"]: r for r in rows}

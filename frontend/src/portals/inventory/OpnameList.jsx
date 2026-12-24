@@ -206,8 +206,8 @@ function StartOpnameDialog({ open, outlets, defaultOutletId, onClose, onStarted 
   const [saving, setSaving] = useState(false);
   useEffect(() => {
     if (open) {
-      // Pre-fill with scoped outlet or first available
-      setOutletId(defaultOutletId || outlets[0]?.id || "");
+      // Toko dari pilihan di atas, atau satu-satunya toko pengguna. Selain itu dipilih sendiri: dulu terisi toko pertama.
+      setOutletId(defaultOutletId || (outlets.length === 1 ? outlets[0].id : ""));
       setPeriod(todayJakartaISO().slice(0, 7));
       setNotes("");
     }
@@ -215,7 +215,7 @@ function StartOpnameDialog({ open, outlets, defaultOutletId, onClose, onStarted 
   if (!open) return null;
 
   const submit = async () => {
-    if (!outletId) { toast.error("Outlet wajib"); return; }
+    if (!outletId) { toast.error("Pilih toko yang dihitung dulu"); return; }
     setSaving(true);
     try {
       const res = await api.post("/inventory/opname/start", {

@@ -21,16 +21,35 @@ export const DAILY_ORDER_STATUS_OPTIONS = [
 ];
 
 /** Arti status untuk staf toko: sudah sampai mana dan apa yang perlu dilakukan. */
-export const DAILY_ORDER_STATUS_HINT = {
+const DAILY_ORDER_STATUS_HINT = {
   draft: "Belum dikirim. Ketuk Ajukan supaya pesanan ini diproses.",
   submitted: "Sudah dikirim, menunggu disetujui.",
   awaiting_approval: "Sebagian sudah menyetujui, menunggu persetujuan berikutnya.",
   approved: "Sudah disetujui. Bagian pembelian akan memesankan barangnya.",
-  converted: "Sudah dipesankan ke supplier.",
+  converted: "Sudah diproses bagian pembelian.",
   rejected: "Ditolak. Perbaiki sesuai alasannya lewat Pesan lagi.",
   cancelled: "Dibatalkan. Tidak diproses.",
   closed: "Pesanan lama, sudah selesai.",
 };
+
+/** Sampai mana barangnya (server: `supply_stage`, dari status PO yang memuat pesanan ini). */
+const SUPPLY = {
+  preparing: { label: "PO disiapkan", hint: "Sudah disetujui. PO-nya sedang disiapkan, belum dikirim ke supplier." },
+  ordered: { label: "Sudah dipesan", hint: "Sudah dipesankan ke supplier." },
+  partly_received: { label: "Datang sebagian", hint: "Sebagian barang sudah datang." },
+  received: { label: "Sudah datang", hint: "Barangnya sudah datang." },
+};
+
+/** Arti status satu pesanan. Pesanan yang baru sebagian dibuatkan PO tetap `approved`: sisanya masih menunggu. */
+export function dailyOrderHint(order) {
+  const stage = SUPPLY[order?.supply_stage];
+  if (order?.status === "converted") return stage?.hint || DAILY_ORDER_STATUS_HINT.converted;
+  if (order?.status === "approved" && stage) return `Sebagian pesanan sudah dibuatkan PO, sisanya menunggu bagian pembelian. ${stage.hint}`;
+  return DAILY_ORDER_STATUS_HINT[order?.status];
+}
+
+/** Label pil status; undefined = label biasa. */
+export const dailyOrderLabel = (order) => (order?.status === "converted" ? SUPPLY[order.supply_stage]?.label : undefined);
 
 /** Selama belum ada yang menyetujui, pesanan masih bisa dibatalkan (sama dengan aturan server). */
 export const canCancelDailyOrder = (order) => ["draft", "submitted"].includes(order?.status);

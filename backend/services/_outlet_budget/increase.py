@@ -9,6 +9,7 @@ from services._money.spec import mark
 from services._outlet_budget._common import (
     _now, audit_log, get_db, serialize, NotFoundError, ValidationError, BUCKETS,
 )
+from utils.rupiah import rp
 
 logger = logging.getLogger("aurora.outlet_budget")
 
@@ -88,7 +89,7 @@ async def _notify_approvers(req: dict) -> int:
             await notification_service.push(
                 user_id=u["id"], type="warn",
                 title=f"Request Penambahan Budget {label} \u2014 {outlet_name}",
-                body=f"Rp {cents_to_float(read_cents(req, 'requested_amount')):,.0f} \u2014 {(req.get('reason') or '')[:120]}",
+                body=f"{rp(cents_to_float(read_cents(req, 'requested_amount')))} \u2014 {(req.get('reason') or '')[:120]}",
                 link="/executive/budget-increase-requests",
                 source_type="budget_increase_request", source_id=req["id"])
             sent += 1
@@ -168,7 +169,7 @@ async def approve_increase_request(
             "user_id": req["requested_by"],
             "kind": "budget_increase_approved",
             "title": f"Request Penambahan Budget {label} DISETUJUI",
-            "body": f"Tambahan Rp {add_amount:,.0f} disetujui. Anda bisa lanjutkan PR.",
+            "body": f"Tambahan {rp(add_amount)} disetujui. Anda bisa lanjutkan PR.",
             "link": "/outlet/budget",
             "created_at": _now(),
             "read_at": None,

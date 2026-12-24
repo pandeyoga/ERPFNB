@@ -61,6 +61,11 @@ class OpnameSubmitIn(BodyIn):
     confirmed_item_ids: list[ReqId] = Field(default_factory=list, max_length=5000)
 
 
+class OpnameCancelIn(BodyIn):
+    """POST /api/inventory/opname/{id}/cancel — sesi yang belum diajukan (S-4)."""
+    reason: Optional[Text] = None
+
+
 class OpnameLinesIn(BodyIn):
     """PATCH /api/inventory/opname/{id}/lines — simpan progres hitung."""
     lines: list[OpnameLineIn] = Field(default_factory=list, max_length=5000)

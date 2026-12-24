@@ -487,7 +487,7 @@ async def cancel_transfer(id_: str, *, user: dict, reason: Optional[str] = None)
             movs, je = await run_in_transaction(_write)
             done.update({"journal_entry_cancel_id": (je or {}).get("id"), "movement_return_ids": [m["id"] for m in movs]})
     else:
-        raise ConflictError(f"Transfer berstatus {t['status']} tidak bisa dibatalkan")
+        raise ConflictError("Transfer ini sudah diterima atau dibatalkan, jadi tidak bisa dibatalkan lagi. Muat ulang halaman.")
     await audit_log(user_id=user["id"], entity_type="transfer", entity_id=id_, action="cancel")
     return serialize(await db.transfers.find_one({"id": id_}))
 
@@ -694,6 +694,9 @@ async def _post_adjustment_movements_locked(adj: dict, *, user: dict) -> dict:
 
 # =================== OPNAME ===================
 
+_OPNAME_CLOSED = "Sesi opname ini sudah diajukan atau dibatalkan, jadi hitungannya tidak bisa diubah lagi. Muat ulang halaman."
+
+
 async def list_opname(*, outlet_ids: Optional[list[str]] = None,
                        status: Optional[str] = None,
                        page: int = 1, per_page: int = 20):
@@ -834,7 +837,7 @@ async def update_opname_lines(id_: str, lines: list[dict], *, user: dict) -> dic
     if not sess:
         raise NotFoundError("Opname")
     if sess["status"] != "in_progress":
-        raise ConflictError(f"Status: {sess['status']}")
+        raise ConflictError(_OPNAME_CLOSED)
     by_item = {ln["item_id"]: ln for ln in sess["lines"]}
     upd_ids = {u.get("item_id") for u in lines if isinstance(u, dict) and u.get("item_id")}
     items = {d["id"]: d async for d in db.items.find(
@@ -941,7 +944,7 @@ async def opname_submit_preview(id_: str) -> dict:
     selisihnya besar (wajib dikonfirmasi satu per satu). Baca saja."""
     sess = await get_opname(id_)
     if sess["status"] != "in_progress":
-        raise ConflictError(f"Status: {sess['status']}")
+        raise ConflictError(_OPNAME_CLOSED)
     lines, costs = await _lines_at_submit(sess)
     counted = [ln for ln in lines if ln.get("counted_qty") is not None]
     gain, loss = _gain_loss(inv_val.amount_sen(ln["variance"], costs.get(ln["item_id"], ln.get("unit_cost")))
@@ -965,6 +968,19 @@ def _require_confirmed(large: list[dict], confirmed: set[str]) -> None:
                         code="OPNAME_LARGE_VARIANCE", field="confirmed_item_ids")
 
 
+async def cancel_opname(id_: str, *, user: dict, reason: Optional[str] = None) -> dict:
+    """S-4: batalkan sesi hitung yang belum diajukan (mis. salah pilih toko). Tidak ada stok atau jurnal yang berubah; sesi
+    dan hitungannya tetap tersimpan sebagai riwayat berstatus `cancelled`."""
+    reason = (reason or "").strip() or None
+    after = await claim_transition(
+        "opname_sessions", id_, "in_progress", "cancelled",
+        set_fields={"cancelled_at": _now(), "cancelled_by": user["id"], "cancelled_reason": reason},
+        message="Sesi opname ini sudah diajukan atau dibatalkan orang lain. Muat ulang halaman.")
+    await audit_log(user_id=user["id"], entity_type="opname_session", entity_id=id_, action="cancel",
+                    before={"status": "in_progress"}, after={"status": "cancelled"}, reason=reason)
+    return _opname_view(after)
+
+
 async def submit_opname(id_: str, *, user: dict, confirmed_item_ids: Iterable[str] = ()) -> dict:
     """Bukukan selisih opname. `confirmed_item_ids` = barang berselisih besar yang sudah dipastikan benar (M-189)."""
     db = get_db()
@@ -973,7 +989,7 @@ async def submit_opname(id_: str, *, user: dict, confirmed_item_ids: Iterable[st
     if not sess:
         raise NotFoundError("Opname")
     if sess["status"] != "in_progress":
-        raise ConflictError(f"Status: {sess['status']}")
+        raise ConflictError(_OPNAME_CLOSED)
     from services._period import derive_period_from_date, assert_period_unlocked
     p = derive_period_from_date(sess["opname_date"])
     if p:

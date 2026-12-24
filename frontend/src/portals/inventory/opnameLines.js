@@ -22,6 +22,29 @@ export function lineVariance(ln, c) {
   return readable(c?.counted_qty) ? parseQty(c.counted_qty) - Number(ln.system_qty || 0) : null;
 }
 
+/** Isi kotak hitung dari baris yang tersimpan di server. */
+export function countsOf(lines) {
+  const out = {};
+  (lines || []).forEach((ln) => {
+    if (ln.batches?.length) {
+      const b = {};
+      ln.batches.forEach((r) => { if (r.counted_qty != null) b[batchKey(r)] = r.counted_qty; });
+      if (Object.keys(b).length) out[ln.item_id] = { batches: b, notes: ln.notes || "" };
+    } else if (ln.counted_qty != null) {
+      out[ln.item_id] = { counted_qty: ln.counted_qty, notes: ln.notes || "" };
+    }
+  });
+  return out;
+}
+
+/** Sesudah simpan: kotak mengikuti server — termasuk hitungan orang lain di sesi yang sama — kecuali barang yang sedang
+ *  diketik lagi selama menunggu jawaban. `sent` = isi kotak saat dikirim. Tanpa ini, angka lama di layar dianggap ketikan
+ *  baru dan menimpa pembetulan orang lain pada simpan berikutnya. */
+export function mergeSaved(counts, sent, lines) {
+  const saved = countsOf(lines);
+  return { ...saved, ...Object.fromEntries(Object.entries(counts).filter(([id, c]) => c !== sent[id])) };
+}
+
 /** Nama barang yang isiannya belum bisa dibaca sebagai angka. */
 export function unreadableItems(lines, counts) {
   const bad = (v) => filled(v) && Number.isNaN(parseQty(v));

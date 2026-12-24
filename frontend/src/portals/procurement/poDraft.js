@@ -19,18 +19,30 @@ export function openPrLines(pr) {
     .filter((ln) => ln.qty > 0);
 }
 
-/** PR terpilih → satu kelompok per toko; barang & satuan yang sama dijumlahkan (beda satuan tidak dicampur). */
-export function consolidateByOutlet(prs) {
+const r6 = (n) => Math.round(n * 1e6) / 1e6;
+
+/** Baris dalam satuan dasar barang; satuan tak dikenal → apa adanya. */
+function toBase(ln, units) {
+  const hit = units?.find((u) => sameText(u.unit, ln.unit));
+  if (!hit || hit === units[0]) return ln;
+  const ratio = hit.factor / units[0].factor;
+  return { ...ln, qty: r6(ln.qty * ratio), unit: units[0].unit, unit_cost: ln.unit_cost / ratio };
+}
+
+/** PR terpilih → satu kelompok per toko; barang yang sama dijumlahkan. `units` (useItemUnits): satuan yang punya konversi
+ *  disamakan dulu ke satuan dasar bila berbeda (500 gram + 19 kg = 19,5 kg); tanpa konversi tetap baris terpisah. */
+export function consolidateByOutlet(prs, units = {}) {
   const groups = new Map();
   for (const pr of prs) {
     const key = pr.outlet_id || "";
     if (!groups.has(key)) groups.set(key, { outlet_id: pr.outlet_id || null, prs: [], byItem: new Map() });
     const g = groups.get(key);
     g.prs.push(pr);
-    for (const ln of openPrLines(pr)) {
+    for (const raw of openPrLines(pr)) {
+      const ln = toBase(raw, units[raw.item_id]);
       const k = `${ln.item_id || lineName(ln).trim().toLowerCase()}|${ln.unit.trim().toLowerCase()}`;
       const cur = g.byItem.get(k) || { ...ln, qty: 0, total_cost: 0, pr_refs: [], sources: [] };
-      cur.qty += ln.qty;
+      cur.qty = r6(cur.qty + ln.qty);
       cur.total_cost += ln.qty * ln.unit_cost;
       cur.pr_refs.push(...ln.pr_refs);
       cur.sources.push(pr.doc_no);

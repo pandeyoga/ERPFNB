@@ -184,7 +184,7 @@ export default function PRDetail() {
           columns={[
             { key: "item_name", label: "Item", primary: true, sortable: true,
               render: (ln) => <span className="font-medium">{ln.item_name}</span> },
-            { key: "qty", label: "Qty", numeric: true },
+            { key: "qty", label: "Qty", numeric: true, render: (ln) => fmtQty(ln.qty) },
             { key: "unit", label: "Unit", render: (ln) => <span className="text-muted-foreground">{ln.unit}</span> },
             ...(progress === "none" ? [] : [{ key: "qty_remaining", label: "Belum dipesan", numeric: true,
               render: (ln) => {

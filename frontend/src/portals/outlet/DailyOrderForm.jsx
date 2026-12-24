@@ -16,7 +16,7 @@ import ItemAutocomplete from "@/components/shared/ItemAutocomplete";
 import { QtyInput } from "@/components/shared/NumberInput";
 import { confirmDiscard, useDirtyState, useUnsavedChanges } from "@/components/shared/UnsavedChanges";
 import { cn } from "@/lib/utils";
-import { todayJakartaISO } from "@/lib/format";
+import { fmtQty, todayJakartaISO } from "@/lib/format";
 import { dailyOrderKind, isBlankLine, lineProblem } from "./dailyOrderKinds";
 import ItemUnitField, { useItemUnits } from "@/portals/procurement/ItemUnitField";
 import useDailyOrderBudgetBlock from "./useDailyOrderBudgetBlock";
@@ -162,7 +162,7 @@ export default function DailyOrderForm({ kind, order = null, copyFrom = null, ou
                 <Button key={fav.key} type="button" size="sm" variant="outline" onClick={() => addFavorite(fav)}
                   data-testid={`${kind}-fav-${fav.key.slice(0, 16)}`}>
                   <Plus className="h-3 w-3" /> {fav.name}
-                  <span className="text-muted-foreground font-normal">{fav.last_qty} {fav.unit}</span>
+                  <span className="text-muted-foreground font-normal">{fmtQty(fav.last_qty)} {fav.unit}</span>
                 </Button>
               ))}
             </div>

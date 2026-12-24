@@ -41,6 +41,7 @@ from services import approval_service, journal_service
 from services.master_refs import bank_gl_account, vendor_bank_no
 from utils.number_series import next_doc_no
 from core.clock import now_iso as _now
+from utils.rupiah import rp
 
 logger = logging.getLogger("aurora.payment")
 
@@ -283,8 +284,8 @@ async def _withholding_fields(payload: dict, amount_sen: int, *, on_date: str) -
         raise ValidationError(issue[1], field=issue[0])
     by_rate = apply_rate(amount_sen, repr(frac))
     if wh_in > by_rate + 100:   # + Rp 1 pembulatan
-        raise ValidationError(f"Nominal PPh {cents_to_float(wh_in):,.0f} melebihi tarif {frac * 100:g}% × "
-                              f"{cents_to_float(amount_sen):,.0f} — tarif dikirim dalam persen (2 = 2%)",
+        raise ValidationError(f"Nominal PPh {rp(cents_to_float(wh_in))} melebihi tarif {frac * 100:g}% × "
+                              f"{rp(cents_to_float(amount_sen))} — tarif dikirim dalam persen (2 = 2%)",
                               field="wh_amount")
     wh_sen = wh_in or by_rate
     if wh_sen >= amount_sen:
@@ -325,7 +326,7 @@ async def _validate_gr_link(db, *, gr_id, amount_sen: int, gl_debit_id, payee_ty
                       (("grand_total", 1), ("paid_amount", -1), ("credited_amount", -1))) \
         - sum(read_cents(p, "amount") for p in open_pays)
     if amount_sen > outstanding:
-        raise ValidationError(f"Jumlah melebihi sisa hutang GR (Rp {max(cents_to_float(outstanding), 0):,.2f})",
+        raise ValidationError(f"Jumlah melebihi sisa hutang GR ({rp(max(cents_to_float(outstanding), 0), 2)})",
                               field="amount")
     from services import gl_mapping as _glm
     ap_id = await _glm.resolve("accounts_payable")
@@ -401,7 +402,7 @@ async def _validate_ap_link(db, *, ap_ledger_id, gr_id, amount_sen: int, gl_debi
     open_pays = await open_payments_for(ap_ledger_id=ap_ledger_id, exclude_pay_id=exclude_pay_id)
     outstanding = read_cents(ap, "balance") - sum(read_cents(p, "amount") for p in open_pays)   # R6-06: sen, tanpa toleransi
     if amount_sen > outstanding:
-        raise ValidationError(f"Jumlah melebihi sisa hutang (Rp {max(cents_to_float(outstanding), 0):,.2f})",
+        raise ValidationError(f"Jumlah melebihi sisa hutang ({rp(max(cents_to_float(outstanding), 0), 2)})",
                               field="amount")
     from services import gl_mapping as _glm
     if gl_debit_id != await _glm.resolve("accounts_payable"):
@@ -736,7 +737,7 @@ async def _post_payment_je_and_finish(db, doc, pay_id, payment_date, payment_ref
     await outbox.enqueue("notification.push", {
         "user_id": doc.get("created_by") or user["id"], "type": "done",
         "title": f"Payment paid: {doc['doc_no']}",
-        "body": f"Rp {amount:,.0f}".replace(",", ".") + f" · ref {payment_ref or '-'}",
+        "body": f"{rp(amount)} · ref {payment_ref or '-'}",
         "link": f"/finance/payments/{pay_id}", "source_type": "payment_request", "source_id": pay_id,
     }, key=_paid_notice_key(pay_id, je["id"]), source_type="payment_request", source_id=pay_id)
 

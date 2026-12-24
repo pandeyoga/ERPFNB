@@ -40,6 +40,10 @@ const SECTIONS = [
   { key: "users",     icon: Users,     label: "Users",     name: "full_name",   sub: "email" },
 ];
 
+/** Halaman tujuan satu hasil data. */
+const dataPath = (section, item) => (section === "users" ? `/admin/user-management?tab=users&id=${item.id}`
+  : `/admin/master/${section === "coa" ? "chart-of-accounts" : section}?id=${item.id}`);
+
 /** Returns true if user perms grant access to the required perm string */
 function hasPerm(perms, reqPerm) {
   if (!reqPerm) return true;
@@ -147,7 +151,9 @@ export default function GlobalSearch({ open, onClose }) {
       setLoading(true);
       try {
         const res = await api.get("/search", { params: { q: q.trim() } });
-        setResults(unwrap(res));
+        const found = unwrap(res) || {};
+        // hasil yang halamannya tidak boleh dibuka tidak ditawarkan (dulu berujung "tidak punya akses")
+        setResults(Object.fromEntries(SECTIONS.map((s) => [s.key, (found[s.key] || []).filter((it) => canOpenPath(user, dataPath(s.key, it)))])));
       } catch (e) {
         logger.error("Global search failed", { error: e.message });
       } finally {
@@ -155,7 +161,7 @@ export default function GlobalSearch({ open, onClose }) {
       }
     }, 150);
     return () => clearTimeout(handle);
-  }, [q, open]);
+  }, [q, open, user]);
 
   const handleNavClick = useCallback((item) => {
     onClose();
@@ -164,13 +170,7 @@ export default function GlobalSearch({ open, onClose }) {
 
   const handleClick = useCallback((section, item) => {
     onClose();
-    if (section === "items") navigate(`/admin/master/items?id=${item.id}`);
-    else if (section === "vendors") navigate(`/admin/master/vendors?id=${item.id}`);
-    else if (section === "employees") navigate(`/admin/master/employees?id=${item.id}`);
-    else if (section === "outlets") navigate(`/admin/master/outlets?id=${item.id}`);
-    else if (section === "brands") navigate(`/admin/master/brands?id=${item.id}`);
-    else if (section === "coa") navigate(`/admin/master/chart-of-accounts?id=${item.id}`);
-    else if (section === "users") navigate(`/admin/user-management?tab=users&id=${item.id}`);
+    navigate(dataPath(section, item));
   }, [navigate, onClose]);
 
   // Flat keyboard navigation list (nav items first)

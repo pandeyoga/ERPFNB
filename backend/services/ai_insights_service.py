@@ -7,6 +7,7 @@ from datetime import date, datetime, timezone
 from typing import Optional
 
 from services import executive_service
+from utils.rupiah import rp
 
 logger = logging.getLogger("aurora.ai_insights")
 
@@ -70,7 +71,7 @@ async def detect_anomalies(*, days: int = 14, outlet_ids: Optional[list[str]] = 
     if anomalies and user_id:      # biaya AI selalu atas nama pengguna; tanpa pengguna → ringkasan biasa di bawah
         sys = "You are an Indonesian F&B finance analyst. Output 1-2 sentence summary in bahasa Indonesia (no JSON)."
         prompt = (
-            f"Tren {days} hari: rata-rata Rp {mean:,.0f}, std Rp {sd:,.0f}. "
+            f"Tren {days} hari: rata-rata {rp(mean)}, std {rp(sd)}. "
             f"Anomali: {anomalies[:3]}"
         )
         llm_sum = await _llm_chat(sys, prompt, session_id="anomaly", user_id=user_id)
@@ -109,9 +110,9 @@ async def trend_summary(*, outlet_ids: Optional[list[str]] = None) -> dict:
             bullets.append(f"Penjualan 7 hari {upto} turun {abs(delta):.1f}% vs 7 hari sebelumnya.")
         else:
             bullets.append(f"Penjualan 7 hari {upto} relatif stabil ({delta:+.1f}%).")
-    bullets.append(f"Hari terbaik: {_tgl(best['date'])} — Rp {best['total']:,.0f}.")
+    bullets.append(f"Hari terbaik: {_tgl(best['date'])} — {rp(best['total'])}.")
     if worst and worst["date"] != best["date"]:
-        bullets.append(f"Hari terlemah: {_tgl(worst['date'])} — Rp {worst['total']:,.0f}.")
+        bullets.append(f"Hari terlemah: {_tgl(worst['date'])} — {rp(worst['total'])}.")
     return {
         "bullets": bullets,
         "last_7_total": trend["total"],

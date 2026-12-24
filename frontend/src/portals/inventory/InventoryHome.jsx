@@ -13,6 +13,7 @@ import useOutletScope from "@/hooks/useOutletScope";
 import { useAuth } from "@/lib/auth";
 import { permitted } from "@/lib/portalGate";
 import { fmtRp, fmtNumber, fmtRelative, fmtQty } from "@/lib/format";
+import { movementLabel } from "./movementLabels";
 
 export default function InventoryHome() {
   const { outletId, setOutletId, scopedOutlets, isFullAccess } = useOutletScope();
@@ -171,7 +172,7 @@ export default function InventoryHome() {
                   <div className="text-sm font-medium truncate">{m.item_name || m.item_id}</div>
                   {/* hanya tipe pergerakan yang di-kapitalisasi; waktu relatif tetap huruf kecil seperti di halaman lain */}
                   <div className="text-xs text-muted-foreground">
-                    <span className="capitalize">{m.movement_type.replace("_", " ")}</span> · {fmtRelative(m.created_at)}
+                    {movementLabel(m.movement_type)} · {fmtRelative(m.created_at)}
                   </div>
                 </div>
                 <div className={`text-sm tabular-nums font-semibold ${m.qty > 0 ? "text-emerald-700 dark:text-emerald-400" : "text-red-700 dark:text-red-400"}`}>

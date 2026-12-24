@@ -106,7 +106,7 @@ async def has_transaction_for_refs(db: AsyncIOMotorDatabase, reference_type: str
         {"reference_type": reference_type, "reference_id": {"$in": list(reference_ids)}}, {"_id": 1}))
 
 
-_CASHIER_NOTE = re.compile(r"^Kasir – Rp ([\d,]+)$")     # keterangan otomatis kasir sebelum nominal disimpan sendiri
+_CASHIER_NOTE = re.compile(r"^Kasir – Rp ([\d.,]+)$")     # keterangan otomatis kasir sebelum nominal disimpan sendiri
 
 
 async def backfill_purchase_stats() -> dict:
@@ -122,7 +122,7 @@ async def backfill_purchase_stats() -> dict:
         members.add(t["customer_id"])
         found = _CASHIER_NOTE.match(t.get("description") or "")
         try:
-            amount = to_cents(found.group(1).replace(",", "")) if found else None
+            amount = to_cents(re.sub(r"\D", "", found.group(1))) if found else None
         except MoneyError:
             amount = None
         if amount is None:

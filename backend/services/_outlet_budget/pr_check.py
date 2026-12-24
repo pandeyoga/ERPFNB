@@ -4,9 +4,11 @@ P3/F6 (ADR-0012): anggaran dibaca dalam sen (`read_cents`) lalu dicerminkan ke r
 P3/F7a: total PR (`pr_estimate_sen`, dijumlah eksak lalu dibulatkan sekali), realisasi, sisa & kekurangan dihitung dan
 dibandingkan dalam integer sen; keluaran tetap rupiah."""
 from core.money import HALF_UP, cents_to_float, read_cents, to_cents
+from services._inventory.units import convert_price, load_items
 from services._outlet_budget._common import get_db, serialize, BUCKETS, _today, pr_estimate_sen, pr_line_price
 from services._outlet_budget.actuals import compute_actuals
 from services._outlet_budget.lookup import find_active_budget
+from utils.rupiah import rp
 
 
 async def check_pr_against_budget(pr_payload: dict) -> dict:
@@ -39,19 +41,25 @@ async def check_pr_against_budget(pr_payload: dict) -> dict:
 
     # B9 fix: batch-lookup market_list_prices for all items missing unit_cost (was N+1)
     no_cost_item_ids = list({ln["item_id"] for ln in lines if pr_line_price(ln) == 0 and ln.get("item_id")})
-    ml_price_map: dict[str, float] = {}
+    ml_price_map: dict[str, dict] = {}
     if no_cost_item_ids:
         # Aggregate latest ref_price per item_id (most recent created_at)
         ml_pipeline = [
             {"$match": {"item_id": {"$in": no_cost_item_ids}, "deleted_at": None}},
             {"$sort": {"created_at": -1}},
-            {"$group": {"_id": "$item_id", "ref_price": {"$first": "$ref_price"}}},
+            {"$group": {"_id": "$item_id", "ref_price": {"$first": "$ref_price"}, "unit": {"$first": "$unit"}}},
         ]
         async for row in db.market_list_prices.aggregate(ml_pipeline):
-            ml_price_map[row["_id"]] = float(row.get("ref_price") or 0)  # money-ok: harga acuan per satuan (tarif ADR-0004)
+            ml_price_map[row["_id"]] = row
+    items = await load_items(ml_price_map)
+
+    def reference_price(ln: dict) -> float:
+        """Harga acuan terakhir, dikonversi ke satuan baris (acuan per kg untuk pesanan gram dulu dihitung 1.000×)."""
+        ref = ml_price_map.get(ln.get("item_id") or "") or {}
+        return convert_price(items.get(ln.get("item_id")), ref.get("ref_price") or 0, ref.get("unit"), ln.get("unit")) or 0.0
 
     # SSOT-07: harga baris (unit_cost / est_cost), cadangan harga acuan market list; Σ eksak → sen sekali
-    pr_total_c = pr_estimate_sen(lines, fallback_price=lambda ln: ml_price_map.get(ln.get("item_id") or "", 0))
+    pr_total_c = pr_estimate_sen(lines, fallback_price=reference_price)
     pr_total = cents_to_float(pr_total_c)
 
     # Use request_date to find the right active budget; fall back to today
@@ -106,8 +114,8 @@ async def check_pr_against_budget(pr_payload: dict) -> dict:
                 "budget_id": budget["id"], "period_type": period_type,
                 "reason": "OVER_BUDGET",
                 "message": (
-                    f"PR ini Rp {pr_total:,.0f} melebihi sisa budget gabungan "
-                    f"(Rp {remaining:,.0f}). Submit Request Penambahan Budget terlebih dahulu."
+                    f"Pesanan ini {rp(pr_total)}, melebihi sisa budget gabungan ({rp(remaining)}). "
+                    "Ajukan tambahan budget dulu, atau kurangi pesanannya."
                 ),
             }
         return {
@@ -147,8 +155,8 @@ async def check_pr_against_budget(pr_payload: dict) -> dict:
             "budget_id": budget["id"], "period_type": period_type,
             "reason": "OVER_BUDGET",
             "message": (
-                f"PR ini Rp {pr_total:,.0f} melebihi sisa budget {source.upper()} "
-                f"(Rp {remaining:,.0f}). Submit Request Penambahan Budget terlebih dahulu."
+                f"Pesanan ini {rp(pr_total)}, melebihi sisa budget {source.upper()} ({rp(remaining)}). "
+                "Ajukan tambahan budget dulu, atau kurangi pesanannya."
             ),
         }
 

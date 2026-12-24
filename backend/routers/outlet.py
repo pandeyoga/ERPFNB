@@ -17,6 +17,7 @@ from models.money_in import BodyIn, Id, Short
 from services import voucher_service
 from services.reward_service import redemption_benefits
 from services.voucher_service import validate_voucher, get_voucher_rules
+from utils.rupiah import rp
 
 router = APIRouter(prefix="/api/outlet", tags=["outlet"])
 
@@ -390,7 +391,7 @@ async def cashier_add_loyalty_points(
     if not order_ref:
         raise HTTPException(status_code=400, detail="order_ref (nomor struk) wajib diisi")
     if amount_sen > _CASHIER_MAX_AMOUNT_SEN:
-        raise HTTPException(status_code=400, detail=f"Nominal melebihi batas Rp {cents_to_float(_CASHIER_MAX_AMOUNT_SEN):,.0f}")
+        raise HTTPException(status_code=400, detail=f"Nominal melebihi batas {rp(cents_to_float(_CASHIER_MAX_AMOUNT_SEN))}")
     # DUP-09/POS-04: a receipt number is unique per OUTLET (two outlets may both print "TRX-001")
     from core.security import enforce_outlet_scope, scoped_outlet_ids
     scope = scoped_outlet_ids(user)
@@ -432,7 +433,7 @@ async def cashier_add_loyalty_points(
         points_awarded = 0
 
     # 3. Award points. Belanja di bawah 1 poin tetap dicatat (0 poin): nominal & kunjungannya masuk analisa pelanggan.
-    note = payload.note or f"Kasir – Rp {amount:,.0f}"
+    note = payload.note or f"Kasir – {rp(amount)}"
     await create_transaction(
         db=db,
         customer_id=customer.id,
@@ -463,7 +464,7 @@ async def cashier_add_loyalty_points(
                 msg = (
                     f"*FnB Rewards* 🎉\n\n"
                     f"Halo! Akun loyalty Anda telah dibuat.\n\n"
-                    f"✅ *+{points_awarded} poin* untuk transaksi Rp {amount:,.0f}\n"
+                    f"✅ *+{points_awarded} poin* untuk transaksi {rp(amount)}\n"
                     f"{icon} Tier: *{tier.title()}*\n"
                     f"💰 Total poin: *{new_total:,} poin*\n\n"
                     f"Poin tersimpan di nomor HP ini. Sebutkan nomor ini ke kasir setiap kali bertransaksi.\n"
@@ -473,7 +474,7 @@ async def cashier_add_loyalty_points(
                 msg = (
                     f"*FnB Rewards*\n\n"
                     f"Halo {name}! 👋\n\n"
-                    f"✅ *+{points_awarded} poin* dari transaksi Rp {amount:,.0f}\n"
+                    f"✅ *+{points_awarded} poin* dari transaksi {rp(amount)}\n"
                     f"{icon} Tier: *{tier.title()}*\n"
                     f"💰 Total poin: *{new_total:,} poin*"
                 )
