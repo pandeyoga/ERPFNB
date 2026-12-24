@@ -35,6 +35,7 @@ from utils.mongo_regex import prefix_match
 from core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from core.money import HALF_UP, cents_to_float, dual, read_cents, to_cents
 from services._money.spec import mark as money_mark
+from services.master_refs import bank_gl_account
 from utils.number_series import next_doc_no
 from core.clock import now_iso as _now
 
@@ -63,19 +64,29 @@ async def approval_threshold() -> float:
         return float(DEFAULT_THRESHOLD)
 
 
+def _needs_high(amount: float, threshold: float) -> bool:
+    return to_cents(amount, rounding=HALF_UP) > to_cents(threshold, rounding=HALF_UP)
+
+
 async def required_perm(amount: float) -> str:
     """Izin penyetuju menurut nominal vs ambang (setelan rupiah) — dibandingkan dalam sen (ADR-0012)."""
-    threshold = to_cents(await approval_threshold(), rounding=HALF_UP)
-    return APPROVE_HIGH if to_cents(amount, rounding=HALF_UP) > threshold else APPROVE
+    return APPROVE_HIGH if _needs_high(amount, await approval_threshold()) else APPROVE
+
+
+def approval_denied(perms, amount: float, threshold: float) -> Optional[str]:
+    """Alasan pemegang `perms` tidak boleh menyetujui nominal ini (None = boleh).
+    Dipakai eksekusi (`_assert_can_approve`) dan antrean/panel (`_approval/authority.decide`)."""
+    if "*" in perms or APPROVE_HIGH in perms:
+        return None
+    if _needs_high(amount, threshold):
+        return f"Nominal di atas Rp {threshold:,.0f} perlu persetujuan Finance Manager".replace(",", ".")
+    return None if APPROVE in perms else "Tidak punya izin menyetujui voucher kas/bank"
 
 
 async def _assert_can_approve(user: dict, amount: float) -> None:
-    need = await required_perm(amount)
-    if not _has(user, need) and not (need == APPROVE and _has(user, APPROVE_HIGH)):
-        limit = await approval_threshold()
-        msg = (f"Nominal di atas Rp {limit:,.0f} perlu persetujuan Finance Manager" if need == APPROVE_HIGH
-               else "Tidak punya izin menyetujui voucher kas/bank")
-        raise ForbiddenError(msg.replace(",", "."), code="VOUCHER_APPROVAL_REQUIRED")
+    msg = approval_denied(_perms(user), amount, await approval_threshold())
+    if msg:
+        raise ForbiddenError(msg, code="VOUCHER_APPROVAL_REQUIRED")
 
 
 async def _sod(entity_type: str, doc: dict, user: dict, *, action: str = "approve", log: bool = False) -> bool:
@@ -145,9 +156,7 @@ async def _account(account_id: str, *, field: str = "account_id") -> dict:
         raise ValidationError("Rekening tidak ditemukan", field=field)
     if a.get("active") is False:
         raise ValidationError(f"Rekening {a.get('name')} nonaktif", field=field)
-    if not a.get("gl_account_id"):
-        raise ValidationError(f"Rekening {a.get('name')} belum ditautkan ke akun GL — atur di Kas & Bank › Rekening",
-                              field=field, code="ACCOUNT_GL_MISSING")
+    bank_gl_account(a, field=field)
     return a
 
 
@@ -237,7 +246,7 @@ async def _create_voucher(payload: dict, *, user: dict) -> dict:
     total = cents_to_float(total_c)
     from services._journal._common import normalize_entry_date
     date = normalize_entry_date(payload.get("date") or today_str())
-    source = payload.get("source") or {}
+    source, home = payload.get("source") or {}, None
     if source.get("type") == "reimbursement":
         rb = await db.reimbursements.find_one({"id": source.get("id"), "deleted_at": None})
         if not rb or rb.get("status") != "approved":
@@ -249,6 +258,11 @@ async def _create_voucher(payload: dict, *, user: dict) -> dict:
             raise ConflictError(f"Reimburse {rb.get('doc_no')} sudah punya voucher pembayaran")
         if total_c != read_cents(rb, "amount"):    # tepat ke sen (dulu toleransi Rp 0,5)
             raise ValidationError("Total voucher harus sama dengan nominal reimburse", field="lines")
+        home = rb.get("outlet_id")
+    # M-018: `outlet_id: null` = "Pusat" dipilih sadar; tidak dikirim (klien lama) = toko karyawan reimburse / toko rekening
+    from services.master_refs import require_ref
+    outlet_id = payload["outlet_id"] if "outlet_id" in payload else home or acc.get("outlet_id")
+    await require_ref("outlets", payload.get("outlet_id"), field="outlet_id")
     if payload.get("post_now"):
         await _assert_can_approve(user, total)   # sebelum insert: tanpa hak → tidak meninggalkan draft yatim
         await _sod("cash_voucher", {"created_by": user["id"]}, user, action="post_now")
@@ -259,7 +273,7 @@ async def _create_voucher(payload: dict, *, user: dict) -> dict:
         "gl_account_id": acc["gl_account_id"], "date": date,
         "counterparty": (payload.get("counterparty") or "").strip() or None,
         "description": (payload.get("description") or "").strip() or None,
-        "lines": lines, **dual("total", total_c), "outlet_id": payload.get("outlet_id") or acc.get("outlet_id"),
+        "lines": lines, **dual("total", total_c), "outlet_id": outlet_id,
         "attachment_ids": [a for a in (payload.get("attachment_ids") or []) if isinstance(a, str)][:10],
         "source": {"type": source.get("type"), "id": source.get("id")} if source.get("type") else None,
         "status": "draft", "required_perms": [await required_perm(total)],

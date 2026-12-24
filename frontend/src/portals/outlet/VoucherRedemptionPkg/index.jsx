@@ -20,6 +20,7 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import PageHeader from "@/components/shared/PageHeader";
+import { useOutletScopeCtx } from "../OutletScopeContext";
 import { toast } from "sonner";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
@@ -27,6 +28,7 @@ import { TIER_CONFIG, STEP, fmtTime, daysUntil } from "./constants";
 import { CustomerChip, VoucherCard, StatusBanner, TodayLog } from "./LookupComponents";
 
 export default function VoucherRedemption() {
+  const { outletId } = useOutletScopeCtx();   // toko yang menyerahkan = toko konteks TopNav
   // Step flow
   const [step, setStep] = useState(STEP.LOOKUP);
 
@@ -108,8 +110,8 @@ export default function VoucherRedemption() {
 
   // ── Verify voucher ──────────────────────────────────────────────────────────
   async function verifyCode(code) {
-    const c = code.trim().toUpperCase();
-    if (!c) { toast.error("Masukkan kode voucher"); return; }
+    const c = (code || "").trim().toUpperCase();
+    if (!c) { toast.error("Kode voucher kosong. Ketik kode yang ditunjukkan pelanggan."); return; }
     setVerifying(true);
     setActiveCode(c);
     try {
@@ -128,7 +130,7 @@ export default function VoucherRedemption() {
   async function claimVoucher() {
     setClaiming(true);
     try {
-      const res = await api.post("/outlet/vouchers/claim", { code: activeCode });
+      const res = await api.post("/outlet/vouchers/claim", { code: activeCode, outlet_id: outletId || undefined });
       const data = unwrap(res);
       setClaimResult(data);
       if (data?.success) {
@@ -336,6 +338,14 @@ export default function VoucherRedemption() {
                       <Gift className="h-4 w-4 text-amber-800 dark:text-amber-400" />
                       <span className="font-semibold text-sm">{verifyResult.reward_name || "-"}</span>
                     </div>
+                    {verifyResult.benefit_label && (
+                      <div className="p-3 rounded-lg bg-muted/30 border text-sm" data-testid="voucher-benefit">
+                        <div className="text-xs text-muted-foreground">Yang Diberikan</div>
+                        <div className={`font-semibold mt-0.5 ${verifyResult.discount_type ? "" : "text-amber-800 dark:text-amber-400"}`}>
+                          {verifyResult.benefit_label}
+                        </div>
+                      </div>
+                    )}
 
                     <div className="grid grid-cols-2 gap-3 text-sm">
                       <div className="p-3 rounded-lg bg-muted/30 border">
@@ -348,7 +358,7 @@ export default function VoucherRedemption() {
                           daysUntil(verifyResult.expiry) !== null && daysUntil(verifyResult.expiry) <= 7
                             ? "text-red-700 dark:text-red-400" : ""
                         }`}>
-                          {fmtDate(verifyResult.expiry) || "Tidak ada batas"}
+                          {verifyResult.expiry ? fmtDate(verifyResult.expiry) : "Tidak ada batas"}
                           {daysUntil(verifyResult.expiry) !== null && daysUntil(verifyResult.expiry) > 0 && (
                             <span className="font-normal text-xs text-muted-foreground ml-1">
                               ({daysUntil(verifyResult.expiry)}h)
@@ -421,8 +431,9 @@ export default function VoucherRedemption() {
                   <div className="rounded-lg bg-muted/40 border p-3 space-y-2">
                     <Row label="Kode Voucher" value={<span className="font-semibold tracking-wider">{activeCode}</span>} />
                     <Row label="Reward" value={verifyResult?.reward_name} />
+                    <Row label="Yang Diberikan" value={verifyResult?.benefit_label || "-"} />
                     <Row label="Customer" value={verifyResult?.customer?.full_name || "-"} />
-                    <Row label="Berlaku Hingga" value={fmtDate(verifyResult?.expiry)} />
+                    <Row label="Berlaku Hingga" value={verifyResult?.expiry ? fmtDate(verifyResult.expiry) : "Tidak ada batas"} />
                   </div>
 
                   <div className="flex flex-col-reverse sm:flex-row gap-2">
@@ -467,6 +478,7 @@ export default function VoucherRedemption() {
 
                   <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/30 p-3 space-y-2 mb-4">
                     <Row label="Reward" value={claimResult.reward_name} />
+                    <Row label="Yang Diberikan" value={claimResult.benefit_label || "-"} />
                     <Row label="Kode Voucher" value={<span className="font-semibold tracking-wider">{claimResult.voucher_code}</span>} />
                     <Row label="Waktu Klaim" value={fmtTime(claimResult.claimed_at)} />
                     <Row

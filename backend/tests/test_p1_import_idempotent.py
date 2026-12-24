@@ -136,7 +136,7 @@ def test_l10_file_sama_ditolak_saat_commit_walau_batch_dibuat_bersamaan(prod):
         await service.commit(b1["id"], SUPER)
         with pytest.raises(ValidationError, match="File yang sama"):
             await service.commit(b2["id"], SUPER)
-        assert await _opening_jes(prod) == 1
+        assert await prod.manual_journal_requests.count_documents({"status": "submitted"}) == 1     # SEC-3: diajukan
         assert (await prod.import_batches.find_one({"id": b2["id"]}))["status"] == "draft"
         assert "commit_lock" not in await prod.import_batches.find_one({"id": b1["id"]})
     run(go())

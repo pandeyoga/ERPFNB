@@ -203,7 +203,10 @@ async def create_payroll(payload: dict, *, user: dict) -> dict:
         dup_q["outlet_id"] = {"$in": [outlet_id, None]}
     dup = await db.payroll_cycles.find_one(dup_q)
     if dup:
-        raise ConflictError(f"Payroll {period} sudah ada ({dup.get('status')}, outlet={dup.get('outlet_id') or 'ALL'})")
+        o = await db.outlets.find_one({"id": dup.get("outlet_id")}, {"_id": 0, "name": 1}) if dup.get("outlet_id") else None
+        where = ((o or {}).get("name") or "toko ini") if dup.get("outlet_id") else "semua toko"
+        raise ConflictError(f"Payroll {period} untuk {where} sudah ada ({dup.get('doc_no')}, status {dup.get('status')}) — "
+                            "buka payroll itu, atau batalkan dulu bila ingin membuat ulang")
 
     pph21_method, pph21_warnings = await _pph21_settings(_get_val, period)
 

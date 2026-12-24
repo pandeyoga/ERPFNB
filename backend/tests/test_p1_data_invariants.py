@@ -85,7 +85,7 @@ def test_manual_journal_to_ap_control_fails_and_alerts_finance_manager(db):
         await finance_service.post_manual_journal({
             "entry_date": _today(), "description": "Koreksi hutang tanpa dokumen AP",
             "lines": [{"coa_id": ctx["coa"]["5304"], "dr": 500_000}, {"coa_id": ctx["ap_coa"], "cr": 500_000}]},
-            user=A)
+            user=A, sod_exempt="data uji")
         r = await data_invariants.run_invariants(trigger="schedule")
         ap = _check(r, "ap_control")
         assert r["status"] == "fail" and r["failed"] == ["ap_control"]

@@ -301,7 +301,7 @@ async def _je(ctx: dict, amount: float) -> dict:
     from services._finance.journals import post_manual_journal
     return await post_manual_journal({"entry_date": _today(), "description": "Bayar servis",
                                       "lines": [{"coa_id": ctx["coa"]["5304"], "dr": amount},
-                                                {"coa_id": ctx["coa"]["1110"], "cr": amount}]}, user=A)
+                                                {"coa_id": ctx["coa"]["1110"], "cr": amount}]}, user=A, sod_exempt="data uji")
 
 
 async def _stmt(ctx: dict, rows: list[tuple[str, float]]) -> dict:
@@ -330,7 +330,7 @@ def test_l43_overlapping_statements_same_row_reconciled_once(db):
         je2_doc = await db.journal_entries.find_one({"id": je2["id"]})
         await reverse_commit(s1["id"], user=A)
         await set_manual_match(s2["id"], "r1", "journal_entry", je2["id"], user=A)
-        await commit_session(s2["id"], user=A)
+        await commit_session(s2["id"], user=A, reason="Setoran menunggu slip")   # M-486: "SETOR TUNAI" belum cocok
         claims = [c async for c in db.bank_recon_row_claims.find({}, {"_id": 0})]
         return manual, auto, row, je2_doc, claims, s2
 

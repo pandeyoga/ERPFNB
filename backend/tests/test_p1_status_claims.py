@@ -166,7 +166,7 @@ async def _je(ctx: dict, amount: float, date: str = "2026-12-01") -> dict:
     from services._finance.journals import post_manual_journal
     return await post_manual_journal({"entry_date": date, "description": "Bayar servis",
                                       "lines": [{"coa_id": ctx["coa"]["5304"], "dr": amount},
-                                                {"coa_id": ctx["coa"]["1110"], "cr": amount}]}, user=A)
+                                                {"coa_id": ctx["coa"]["1110"], "cr": amount}]}, user=A, sod_exempt="data uji")
 
 
 async def _session(ctx: dict, n: int = 1, amount: float = -250_000) -> dict:

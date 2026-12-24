@@ -5,6 +5,7 @@ import { ArrowLeft, Zap, Search, Award, ShoppingBag, CheckCircle2 } from "lucide
 import { useLoyaltyAuth } from "@/contexts/LoyaltyAuthContext";
 import LoyaltyUserDropdown from "@/components/loyalty/LoyaltyUserDropdown";
 import { toast } from "sonner";
+import { fmtDate } from "@/lib/format";
 import axios from "axios";
 
 const API_URL = process.env.REACT_APP_BACKEND_URL || "";
@@ -152,14 +153,43 @@ function RedeemSuccessModal({ redemption, onClose }) {
         <p className="text-sm mb-4" style={{ color: "rgba(240,234,224,0.5)" }}>{redemption.reward_name} telah berhasil ditukar.</p>
         {redemption.voucher_code && (
           <div className="rounded-xl p-4 mb-4" style={{ background: "rgba(201,168,118,0.08)", border: "1px solid rgba(201,168,118,0.18)" }}>
-            <p className="text-xs mb-1" style={{ color: "rgba(201,168,118,0.6)" }}>Kode Voucher Anda</p>
-            <p className="font-mono font-bold text-2xl tracking-widest" style={{ color: "#C9A876" }}>{redemption.voucher_code}</p>
+            <p className="text-xs mb-1" style={{ color: "rgba(201,168,118,0.6)" }}>Kode Anda</p>
+            <p className="font-mono font-bold text-2xl tracking-widest" style={{ color: "#C9A876" }} data-testid="redeem-success-code">{redemption.voucher_code}</p>
+            {redemption.benefit_label && <p className="text-sm mt-1" style={{ color: "rgba(240,234,224,0.7)" }}>{redemption.benefit_label}</p>}
           </div>
         )}
-        <p className="text-xs mb-5" style={{ color: "rgba(240,234,224,0.35)" }}>Tunjukkan kode ini kepada kasir saat berkunjung.</p>
+        <p className="text-xs mb-5" style={{ color: "rgba(240,234,224,0.6)" }}>
+          {redemption.voucher_code
+            ? "Tunjukkan kode ini kepada kasir saat berkunjung. Kode juga tersimpan di bagian Kode Saya."
+            : "Sebutkan nomor HP Anda kepada kasir untuk mengambil reward ini."}
+        </p>
         <button onClick={onClose} className="w-full py-3 rounded-xl font-semibold loyalty-btn-gold text-sm">Selesai</button>
       </motion.div>
     </div>
+  );
+}
+
+/** Reward yang sudah ditukar tetapi belum diambil: kodenya tetap bisa dibuka lagi setelah dialog sukses ditutup. */
+function MyCodes({ items }) {
+  if (!items.length) return null;
+  return (
+    <section className="mb-8" data-testid="loyalty-my-codes">
+      <h2 className="font-semibold text-lg mb-3" style={{ color: "#F0EAE0" }}>Kode Saya</h2>
+      <div className="rounded-2xl divide-y divide-white/10" style={{ background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.08)" }}>
+        {items.map((r) => (
+          <div key={r.id} className="p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-sm font-semibold" style={{ color: "#F0EAE0" }}>{r.reward_name}</p>
+              <p className="text-xs mt-0.5" style={{ color: "rgba(240,234,224,0.6)" }}>
+                {[r.benefit_label, r.expires_at ? `berlaku sampai ${fmtDate(r.expires_at)}` : "tanpa batas waktu"].filter(Boolean).join(", ")}
+              </p>
+            </div>
+            <p className="font-mono font-bold tracking-widest" style={{ color: "#C9A876" }}>{r.voucher_code}</p>
+          </div>
+        ))}
+      </div>
+      <p className="text-xs mt-2" style={{ color: "rgba(240,234,224,0.6)" }}>Tunjukkan kode kepada kasir untuk memakainya.</p>
+    </section>
   );
 }
 
@@ -173,6 +203,7 @@ export default function LoyaltyRewards() {
   const [confirmReward, setConfirmReward] = useState(null);
   const [successResult, setSuccessResult] = useState(null);
   const [errorMsg, setErrorMsg] = useState("");
+  const [myCodes, setMyCodes] = useState([]);
 
   useEffect(() => {
     const prev = document.body.style.background;
@@ -192,6 +223,17 @@ export default function LoyaltyRewards() {
   }, [token, category]);
 
   useEffect(() => { loadRewards(); }, [loadRewards]);
+
+  const loadMyCodes = useCallback(async () => {
+    try {
+      const res = await axios.get(`${API_URL}/api/loyalty/rewards/my/redemptions`, { withCredentials: true });
+      setMyCodes((res.data || []).filter((r) => r.status === "pending" && r.voucher_code
+        && (!r.expires_at || new Date(r.expires_at) > new Date())));
+    } catch { /* katalog tetap tampil; kode bisa ditanyakan ke kasir */ }
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- token = pemicu muat ulang saat sesi loyalty berganti
+  }, [token]);
+
+  useEffect(() => { loadMyCodes(); }, [loadMyCodes]);
 
   const handleRedeem = async (reward) => {
     setConfirmReward(null);
@@ -214,7 +256,7 @@ export default function LoyaltyRewards() {
   return (
     <div className="loyalty-theme min-h-screen" style={{ background: "#0D0B07", color: "#F0EAE0" }}>
       {confirmReward && <RedeemModal reward={confirmReward} onConfirm={() => handleRedeem(confirmReward)} onCancel={() => setConfirmReward(null)} loading={!!redeeming} />}
-      {successResult && <RedeemSuccessModal redemption={successResult} onClose={() => { setSuccessResult(null); loadRewards(); }} />}
+      {successResult && <RedeemSuccessModal redemption={successResult} onClose={() => { setSuccessResult(null); loadRewards(); loadMyCodes(); }} />}
 
       {/* Header */}
       <header className="sticky top-0 z-50" style={{ background: "rgba(13,11,7,0.9)", borderBottom: "1px solid rgba(255,255,255,0.07)", backdropFilter: "blur(14px)" }}>
@@ -247,6 +289,8 @@ export default function LoyaltyRewards() {
             )}
           </p>
         </div>
+
+        <MyCodes items={myCodes} />
 
         {/* Search */}
         <div className="relative mb-4">

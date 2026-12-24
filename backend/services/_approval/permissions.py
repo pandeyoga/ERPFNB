@@ -3,6 +3,7 @@ from typing import Optional
 
 from core.security import get_user_permissions
 
+from services._approval.constants import ENTITY_COLLECTIONS
 from services._approval.delegations import _check_delegation
 
 
@@ -72,7 +73,7 @@ async def may_approve_type(user: dict, entity_type: str) -> bool:
     (`default_required_perms`). Step tanpa syarat (any_of_perms kosong) TIDAK memberi akses di gerbang ini — dulu
     dokumen tanpa workflow bisa diputus siapa pun yang login. Kelayakan step yang SEDANG berjalan tetap diperiksa
     engine (`runtime.approve/reject`)."""
-    from services._approval.queue import default_required_perms
+    from services._approval.queue import default_required_perms, holds_required
     from services._approval.workflow import get_workflow
     perms = set(user.get("permissions") or await get_user_permissions(user))
     if "*" in perms:
@@ -82,7 +83,9 @@ async def may_approve_type(user: dict, entity_type: str) -> bool:
     for tier in ((wf or {}).get("rule_data") or {}).get("tiers") or []:
         steps += tier.get("steps") or []
     defaults = default_required_perms(entity_type)
-    if defaults:
+    if defaults and holds_required(entity_type, perms, defaults):
+        return True
+    if defaults and entity_type in ENTITY_COLLECTIONS:      # delegasi hanya untuk jenis di mesin persetujuan
         steps.append({"any_of_perms": defaults})
     for step in steps:
         mode = step.get("match_mode") or "permission"
@@ -176,4 +179,21 @@ def require_approver(entity_type: str):
             return user
         raise ForbiddenError("Anda bukan penyetuju dokumen jenis ini", code="INSUFFICIENT_PERMISSION")
     dep.__qualname__ = f"require_approver.<locals>.dep[{entity_type}]"
+    return dep
+
+
+def require_reader_or_approver(entity_type: str, *read_perms: str):
+    """FastAPI dependency untuk route BACA satu dokumen (M-110): pemegang salah satu izin baca ATAU penyetuju jenis
+    dokumen itu — yang diminta memutus harus bisa membuka dokumennya. Lingkup toko tetap diperiksa route-nya."""
+    from fastapi import Depends
+
+    from core.exceptions import ForbiddenError
+    from core.security import current_user
+
+    async def dep(user: dict = Depends(current_user)) -> dict:
+        held = await get_user_permissions(user)
+        if "*" in held or any(p in held for p in read_perms) or await may_approve_type(user, entity_type):
+            return user
+        raise ForbiddenError(f"Butuh salah satu izin: {', '.join(read_perms)}", code="INSUFFICIENT_PERMISSION")
+    dep.__qualname__ = f"require_reader_or_approver.<locals>.dep[{entity_type}]"
     return dep

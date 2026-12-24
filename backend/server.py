@@ -108,6 +108,20 @@ async def lifespan(_: FastAPI):
     except Exception:  # noqa: BLE001
         logger.exception("employee_identity_migration_failed")
 
+    try:  # M-257: toko situs → toko ERP, hanya bila kode/nama persis sama dan tunggal; sisanya ditautkan admin di CMS
+        from services.cms.outlet_link import auto_link_outlets
+        await run_migration("public_outlet_auto_link", auto_link_outlets,
+                            title="M-257: tautan toko situs → toko ERP berkode/bernama persis sama")
+    except Exception:  # noqa: BLE001
+        logger.exception("public_outlet_auto_link_failed")
+
+    try:  # M-285: penukaran lama hadiah barang tanpa kode → diberi kode supaya bisa diserahkan kasir (sekali)
+        from services.reward_service import assign_missing_redemption_codes
+        await run_migration("redemption_missing_codes", assign_missing_redemption_codes, mode=ONCE,
+                            title="M-285: kode untuk penukaran hadiah barang lama yang belum diambil")
+    except Exception:  # noqa: BLE001
+        logger.exception("redemption_missing_codes_failed")
+
     try:  # P0-2 (S-02): hash/rahasia di entri audit lama → $unset (idempoten)
         from services.data_migrations import redact_audit_log_secrets
         await run_migration("redact_audit_log_secrets", redact_audit_log_secrets, title="P0-2 (S-02): rahasia di audit_log lama")
@@ -125,6 +139,20 @@ async def lifespan(_: FastAPI):
         await classify_legacy_accounts()
     except Exception:  # noqa: BLE001
         logger.exception("coa_classification_migration_failed")
+
+    try:  # SEC-1: templat jurnal berulang yang sudah ada tetap jalan sampai diubah, ditandai "belum diperiksa orang kedua"
+        from services.recurring_journal_service import mark_legacy_templates
+        await run_migration("recurring_journal_legacy_approval", mark_legacy_templates, mode=ONCE,
+                            title="SEC-1: templat jurnal berulang lama tetap jalan, ditandai belum diperiksa")
+    except Exception:  # noqa: BLE001
+        logger.exception("recurring_journal_legacy_migration_failed")
+
+    try:  # SEC-4: matriks persetujuan bawaan yang sudah tersimpan → izin menyetujui (langkah buatan pengguna tidak diubah)
+        from services._approval.step_perms import migrate_stored_steps
+        await run_migration("approval_step_perms", migrate_stored_steps, mode=ONCE,
+                            title="SEC-4: tahap persetujuan bawaan memakai izin menyetujui")
+    except Exception:  # noqa: BLE001
+        logger.exception("approval_step_perms_migration_failed")
 
     try:  # P1-3 (L-15/L-40/L-35): kosakata movement_type, total_cost bertanda, transfer in_transit, saldo biaya (idempoten)
         from services._inventory.valuation import migrate_inventory_ledger

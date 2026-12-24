@@ -29,6 +29,7 @@ import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 import { useOutletScopeCtx } from "./OutletScopeContext";
 import { promptDialog } from "@/components/shared/confirmDialog";
+import { approveBlockedNote, viewerDecision } from "@/components/shared/approvalDecision";
 import RowActions from "@/components/shared/RowActions";
 import ReceiptThumb from "@/components/shared/ReceiptThumb";
 import UrgentPurchaseReview from "@/components/shared/UrgentPurchaseReview";
@@ -166,10 +167,10 @@ export default function UrgentPurchaseList() {
           empty={<EmptyState icon={ShoppingBag} title="Belum ada urgent purchase" description="Buat ketika ada kebutuhan mendadak yang tidak bisa lewat PR normal."
             action={canCreate && <Button size="sm" variant="outline" onClick={() => setShowForm(true)}>Buat Urgent Purchase</Button>} />}
           rowAction={(up) => (
-            up.status === "submitted" && can("finance.payment.approve") && (
+            viewerDecision(up.viewer).canReject && (
               <RowActions
                 testId={`up-actions-${up.id}`}
-                primary={(
+                primary={approveBlockedNote(up.viewer, `up-approve-blocked-${up.id}`) || (
                   <Button onClick={() => setReviewId(up.id)} size="sm" variant="outline" data-testid={`up-approve-${up.id}`}>
                     <CheckCircle2 className="h-3.5 w-3.5" /> Setujui
                   </Button>

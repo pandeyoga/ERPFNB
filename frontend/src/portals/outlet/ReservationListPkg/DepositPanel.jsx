@@ -19,7 +19,7 @@ import api from "@/lib/api";
 import { toast } from "sonner";
 
 // ─── STATUS CONFIG ──────────────────────────────────────────────
-import { DEPOSIT_CONFIG, PAYMENT_METHODS, fmtRp, fmtDate } from "./constants";
+import { DEPOSIT_CONFIG, PAYMENT_METHODS, RECEIVABLE_METHODS, dpTargetText, fmtRp, fmtDate } from "./constants";
 
 // P4: pengembalian sebagian DP hanya untuk reservasi batal/no-show (backend FORFEIT_RES_STATUSES) dengan DP yang masih
 // menjadi kewajiban (HELD) dan sudah berjurnal; sisanya dibukukan server sebagai biaya pembatalan (pendapatan lain).
@@ -46,6 +46,10 @@ function DepositPanel({ reservation, onUpdated }) {
   const needsDP = reservation.deposit_amount > 0;
   const heldSen = toSen(reservation.deposit_amount || 0);
   const refunding = form.deposit_status === "refunded" && HELD_DP_STATUSES.includes(reservation.deposit_status);
+  // M-264: menerima DP = jurnal kas/bank → metode wajib
+  const receiving = form.deposit_status === "paid" && ["none", "pending", undefined, null].includes(reservation.deposit_status);
+  const methods = receiving ? RECEIVABLE_METHODS : PAYMENT_METHODS;
+  const methodMissing = receiving && !methods.some(m => m.value === form.dp_payment_method);
   const canPartialRefund = refunding && PARTIAL_REFUND_RES_STATUSES.includes(reservation.status)
     && Boolean(reservation.dp_journal_entry_id);
   const refundSen = refundAmount === "" ? NaN : toSen(refundAmount);
@@ -207,17 +211,22 @@ function DepositPanel({ reservation, onUpdated }) {
                 onChange={e => setForm(f => ({ ...f, deposit_amount: parseFloat(e.target.value) || 0 }))} />
             </div>
             <div className="space-y-1">
-              <Label htmlFor="dp-method" className="text-xs md:text-sm font-medium">Metode pembayaran</Label>
-              <Select value={form.dp_payment_method || ""} onValueChange={v => setForm(f => ({ ...f, dp_payment_method: v }))}>
+              <Label htmlFor="dp-method" className="text-xs md:text-sm font-medium">Metode pembayaran{receiving ? " *" : ""}</Label>
+              <Select value={methodMissing ? "" : form.dp_payment_method || ""} onValueChange={v => setForm(f => ({ ...f, dp_payment_method: v }))}>
                 <SelectTrigger id="dp-method" data-testid="dp-method-select">
                   <SelectValue placeholder="Pilih metode..." />
                 </SelectTrigger>
                 <SelectContent>
-                  {PAYMENT_METHODS.map(m => (
+                  {methods.map(m => (
                     <SelectItem key={m.value} value={m.value}>{m.label}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
+              {receiving && (
+                <p className="text-xs text-muted-foreground" data-testid="dp-method-target">
+                  {methodMissing ? "Wajib dipilih: menentukan uangnya masuk ke kas atau bank." : dpTargetText(form.dp_payment_method)}
+                </p>
+              )}
             </div>
             <div className="space-y-1">
               <Label htmlFor="dp-reference" className="text-xs md:text-sm font-medium">No. referensi / bukti transfer</Label>
@@ -233,7 +242,7 @@ function DepositPanel({ reservation, onUpdated }) {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpen(false)}>Batal</Button>
-            <Button onClick={handleSave} disabled={loading || (canPartialRefund && !refundValid)} data-testid="btn-save-dp">
+            <Button onClick={handleSave} disabled={loading || methodMissing || (canPartialRefund && !refundValid)} data-testid="btn-save-dp">
               {loading && <Loader2 className="h-4 w-4 animate-spin" />} Simpan
             </Button>
           </DialogFooter>

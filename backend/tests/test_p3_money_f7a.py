@@ -279,10 +279,12 @@ GOLDEN_SALES: dict = {   # sidik angka kode SEBELUM konversi F7a (p3-f4 e4c5dfe,
     "brand_prev": "79:18610711.91:1eb19f3eeae00364",
     "exec_home": "17:19421018.99:6697c6ede2670287",
     "history": "3:34691358.07:07bb4aae5b8aff7d",
-    "home_summary": "8:4698712.36:e89dd7b62e26c420",
+    "home_summary": "9:4698712.36:10842872dfe586fd",   # + pending_reservation_count (0); angka lain sama
     "je": "68:29283499.3:e1975457fc954946",
     "pivot_sales": "9:28220987.52:870fbde6c9dc5345",
-    "projection": "40:159034006.15:b24bf379cc1abee9",
+    # Diubah sengaja (UAT M-001): beban harian dipotong 10 kali (dulu 11, hari ini ikut) + field hutang telat (0 di dunia
+    # uji ini). Selisih = 12 × beban harian saja. Lama: "40:159034006.15:b24bf379cc1abee9".
+    "projection": "42:159264607.01:d9d174f4b6d05441",
     "rb_sales": "10:28221059.52:d1db3c75ea58da5f",
     "recon_summary": "9:2500056.0:904c332b15c5661c",
 }

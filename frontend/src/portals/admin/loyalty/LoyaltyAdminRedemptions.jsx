@@ -156,12 +156,13 @@ export default function LoyaltyAdminRedemptions({ embedded = false }) {
         if (batch.length < Math.min(EXPORT_PAGE, target - skip)) break;
       }
       if (!items.length) { toast.error("Tidak ada data untuk diekspor"); return; }
-      const headers = ["ID", "Customer", "Email", "Reward", "Poin Dipakai", "Voucher Code", "Status", "Tanggal", "Kedaluwarsa"];
+      const headers = ["ID", "Customer", "Email", "Reward", "Isi", "Poin Dipakai", "Voucher Code", "Status", "Tanggal", "Kedaluwarsa"];
       const rows = items.map((r) => [
         r.id,
         r.customer_name || "-",
         r.customer_email || "-",
         r.reward_name,
+        r.benefit_label || "-",
         r.points_used,
         r.voucher_code || "-",
         r.status,
@@ -234,7 +235,10 @@ export default function LoyaltyAdminRedemptions({ embedded = false }) {
               </div>
             ) },
             { key: "reward_name", label: "Reward", sortable: allOnOnePage, render: (item) => (
-              <div className="font-medium line-clamp-1 max-w-[160px]">{item.reward_name}</div>
+              <div className="max-w-[200px]">
+                <div className="font-medium line-clamp-1">{item.reward_name}</div>
+                {item.benefit_label && <div className="text-xs text-muted-foreground">{item.benefit_label}</div>}
+              </div>
             ) },
             { key: "points_used", label: "Poin", numeric: true, sortable: allOnOnePage, render: (item) => (item.points_used || 0).toLocaleString("id-ID") },
             { key: "voucher_code", label: "Voucher Code", render: (item) => (

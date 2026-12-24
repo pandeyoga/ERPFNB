@@ -84,6 +84,12 @@ GRANTS.setdefault("FINANCE_MANAGER", []).append("hr.lb_fund.read")
 # Penyetuju kas kecil toko (setujui/tolak menahan tutup harian) harus bisa membuka daftar yang diputuskannya.
 GRANTS.setdefault("FINANCE_MANAGER", []).append("outlet.petty_cash.read")
 
+# SEC-4: tahap "Executive / GM" & "Owner" di matriks persetujuan memakai izin menyetujui sendiri (dulu izin melihat dashboard
+# dan `*`, sehingga pemilik tidak bisa mengambil tahap Owner-nya).
+for _role, _perms in {"EXECUTIVE": ["executive.document.approve"], "GM": ["executive.document.approve"],
+                      "OWNER": ["executive.document.approve", "executive.document.approve_owner"]}.items():
+    GRANTS.setdefault(_role, []).extend(_perms)
+
 # Peran pemilik — dipakai seed produksi & demo. Dulu hanya dibuat seed demo, sehingga di produksi semua izin khusus OWNER
 # di atas (pengecualian SoD, hapus data subjek, admin AI, …) tidak pernah berlaku untuk siapa pun.
 OWNER_ROLE: dict = {

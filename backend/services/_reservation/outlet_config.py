@@ -7,6 +7,7 @@ from typing import Optional
 from core.db import get_db, serialize
 from core.exceptions import AuroraException
 from services._reservation._common import _now
+from services.cms.outlet_link import linked_erp_outlet_id
 
 SETTINGS_TYPE = "reservation_settings"
 # Field yang ditulis PUT /settings/{outlet_id} beserta bawaannya bila tidak dikirim (perilaku lama: ditimpa bawaan).
@@ -15,16 +16,13 @@ SETTINGS_DEFAULTS = {"time_slots": [], "area_options": [], "deposit_required": F
 
 
 async def resolve_public_outlet(outlet_id: str) -> str:
-    """Form publik (POS-08): website menampilkan `public_outlets` (CMS), reservasi disimpan pada `outlets` ERP.
-    Id toko ERP aktif → apa adanya; id toko website → `erp_outlet_id`-nya; belum terhubung → 400 OUTLET_NOT_LINKED."""
-    db = get_db()
-    if await db.outlets.find_one({"id": outlet_id, "deleted_at": None}, {"_id": 1}):
-        return outlet_id
-    pub = await db.public_outlets.find_one({"id": outlet_id}, {"_id": 0, "erp_outlet_id": 1, "name": 1})
-    if not pub or not isinstance(pub.get("erp_outlet_id"), str) or not pub["erp_outlet_id"]:
-        raise AuroraException("Outlet ini belum menerima reservasi online (belum terhubung ke ERP)",
-                              code="OUTLET_NOT_LINKED", field="outlet_id")
-    return pub["erp_outlet_id"]
+    """Form publik (POS-08): website menampilkan toko CMS, reservasi disimpan pada toko ERP tautannya (M-257). Halaman
+    reservasi sudah menandai toko yang belum tertaut (`accepts_reservations`); ini penjaga terakhirnya."""
+    erp_id = await linked_erp_outlet_id(outlet_id)
+    if not erp_id:
+        raise AuroraException("Outlet ini belum menerima reservasi online. Hubungi outlet lewat telepon atau WhatsApp, "
+                              "atau pilih outlet lain.", code="OUTLET_NOT_LINKED", field="outlet_id")
+    return erp_id
 
 
 async def list_settings(outlet_id: Optional[str] = None) -> list[dict]:

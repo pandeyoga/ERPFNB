@@ -33,6 +33,7 @@ from core.security import require_perm
 from models.admin_in import ApprovalPreviewIn, ApprovalWorkflowIn
 from services import approval_service
 from services._approval import matrix as matrix_svc
+from services._approval.step_perms import step_issues
 
 router = APIRouter(prefix="/api/admin/approval-matrix", tags=["approval-matrix"])
 
@@ -64,7 +65,8 @@ async def get_workflow(
     if entity_type not in approval_service.ENTITY_LABELS:
         raise ValidationError(f"Entity type tidak dikenal: {entity_type}")
     wf = await approval_service.get_workflow(entity_type)
-    return ok_envelope({"entity_type": entity_type, "workflow": wf})
+    return ok_envelope({"entity_type": entity_type, "workflow": wf,
+                        "issues": step_issues(entity_type, ((wf or {}).get("rule_data") or {}).get("tiers"))})
 
 
 @router.post("/workflows")

@@ -54,34 +54,24 @@ function UserDialog({ editing, roles, outlets, brands, onClose, onSaved }) {
     setForm((f) => ({ ...f, outlet_ids: [], brand_ids: [], default_outlet_id: "" }));
   };
 
-  /* Auto-sync brand_ids when outlet_ids change */
-  const toggleOutlet = (id, checked) => {
-    const ids = new Set(form.outlet_ids || []);
-    if (checked) ids.add(id); else ids.delete(id);
-    const newOutletIds = Array.from(ids);
-    // auto-include corresponding brands
-    const associatedBrandIds = new Set(form.brand_ids || []);
-    const selectedOutlets = outlets.filter((o) => newOutletIds.includes(o.id));
-    selectedOutlets.forEach((o) => associatedBrandIds.add(o.brand_id));
-    // if outlet removed, check if its brand still has other selected outlets
-    if (!checked) {
-      const removedOutlet = outlets.find((o) => o.id === id);
-      if (removedOutlet) {
-        const hasOtherOutlets = newOutletIds.some((oid) => {
-          const ou = outlets.find((o) => o.id === oid);
-          return ou && ou.brand_id === removedOutlet.brand_id;
-        });
-        if (!hasOtherOutlets) associatedBrandIds.delete(removedOutlet.brand_id);
-      }
-    }
-    setForm((f) => ({
+  /* Pilih/lepas toko (satu, atau sekaligus satu brand); brand ikut selama masih ada tokonya yang dipilih.
+     Toko tanpa brand (M-387) tidak menyumbang brand. */
+  const toggleOutlets = (list, checked) => setForm((f) => {
+    const ids = new Set(f.outlet_ids || []);
+    const brandIds = new Set(f.brand_ids || []);
+    list.forEach((o) => (checked ? ids.add(o.id) : ids.delete(o.id)));
+    list.forEach((o) => {
+      if (!o.brand_id) return;
+      if (outlets.some((x) => x.brand_id === o.brand_id && ids.has(x.id))) brandIds.add(o.brand_id);
+      else brandIds.delete(o.brand_id);
+    });
+    return {
       ...f,
-      outlet_ids: newOutletIds,
-      brand_ids: Array.from(associatedBrandIds),
-      // clear default_outlet_id if removed
-      default_outlet_id: newOutletIds.includes(f.default_outlet_id) ? f.default_outlet_id : "",
-    }));
-  };
+      outlet_ids: Array.from(ids),
+      brand_ids: Array.from(brandIds),
+      default_outlet_id: ids.has(f.default_outlet_id) ? f.default_outlet_id : "",
+    };
+  });
 
   const toggleBrand = (id, checked) => {
     const ids = new Set(form.brand_ids || []);
@@ -125,10 +115,11 @@ function UserDialog({ editing, roles, outlets, brands, onClose, onSaved }) {
   };
 
   // Group outlets by brand for display
-  const outletsByBrand = brands.map((b) => ({
-    brand: b,
-    outlets: outlets.filter((o) => o.brand_id === b.id),
-  })).filter((g) => g.outlets.length > 0);
+  const outletsByBrand = [
+    ...brands.map((b) => ({ brand: b, outlets: outlets.filter((o) => o.brand_id === b.id) })),
+    // M-387: toko tanpa brand tetap bisa diberikan ke staf (dulu tidak muncul sama sekali)
+    { brand: { id: "", name: "Tanpa brand" }, outlets: outlets.filter((o) => !brands.some((b) => b.id === o.brand_id)) },
+  ].filter((g) => g.outlets.length > 0);
 
   const selectedOutletCount = (form.outlet_ids || []).length;
 
@@ -250,15 +241,14 @@ function UserDialog({ editing, roles, outlets, brands, onClose, onSaved }) {
                 const allBrandOutletsChecked = brandOutlets.every((o) => (form.outlet_ids || []).includes(o.id));
                 const someBrandOutletsChecked = brandOutlets.some((o) => (form.outlet_ids || []).includes(o.id));
                 return (
-                  <div key={brand.id} className="glass-input rounded-lg p-3">
+                  <div key={brand.id || "none"} className="glass-input rounded-lg p-3">
                     {/* Brand header row */}
                     <label className="flex items-center gap-2 cursor-pointer mb-2">
                       <Checkbox
                         checked={allBrandOutletsChecked}
                         data-state={someBrandOutletsChecked && !allBrandOutletsChecked ? "indeterminate" : undefined}
-                        onCheckedChange={(c) => {
-                          brandOutlets.forEach((o) => toggleOutlet(o.id, !!c));
-                        }}
+                        onCheckedChange={(c) => toggleOutlets(brandOutlets, !!c)}
+                        data-testid={`user-brand-outlets-${brand.id || "none"}`}
                       />
                       <Building2 className="h-4 w-4 text-muted-foreground" />
                       <span className="font-semibold text-sm">{brand.name}</span>
@@ -276,7 +266,8 @@ function UserDialog({ editing, roles, outlets, brands, onClose, onSaved }) {
                         <label key={o.id} className="flex items-center gap-2 text-sm cursor-pointer">
                           <Checkbox
                             checked={(form.outlet_ids || []).includes(o.id)}
-                            onCheckedChange={(c) => toggleOutlet(o.id, !!c)}
+                            onCheckedChange={(c) => toggleOutlets([o], !!c)}
+                            data-testid={`user-outlet-${o.id}`}
                           />
                           <Store className="h-3.5 w-3.5 text-muted-foreground" />
                           <span>{o.name}</span>

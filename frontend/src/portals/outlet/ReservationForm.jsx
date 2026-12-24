@@ -18,7 +18,7 @@ import PageHeader from "@/components/shared/PageHeader";
 import api from "@/lib/api";
 import { toast } from "sonner";
 import { useOutletScopeCtx } from "./OutletScopeContext";
-import { DEPOSIT_CONFIG } from "./ReservationListPkg/constants";
+import { DEPOSIT_CONFIG, PAYMENT_METHODS, RECEIVABLE_METHODS, dpTargetText } from "./ReservationListPkg/constants";
 
 const SPECIAL_TYPES = [
   { id: "anniversary", label: "Anniversari" },
@@ -118,6 +118,10 @@ export default function ReservationForm() {
 
   // L-18: DP yang sudah diterima/diproses tidak bisa diubah dari form (status & nominal dikunci)
   const depLocked = isEdit && !["none", "pending"].includes(form.deposit_status);
+  // M-264: DP lunas dijurnal saat disimpan → cara bayarnya wajib (dulu kosong = dicatat ke Kas di Tangan)
+  const receivingDp = !isEdit && form.deposit_status === "paid";
+  const dpMethods = receivingDp ? RECEIVABLE_METHODS : PAYMENT_METHODS;
+  const dpMethodOk = dpMethods.some(m => m.value === form.dp_payment_method);
 
   function setField(key, value) {
     setForm(f => ({ ...f, [key]: value }));
@@ -134,6 +138,8 @@ export default function ReservationForm() {
     if (!form.reservation_time) { setError("Pilih waktu"); return; }
     if (!form.customer_name.trim()) { setError("Nama tamu diperlukan"); return; }
     if (!form.customer_phone.trim()) { setError("Nomor HP diperlukan"); return; }
+    if (receivingDp && !(form.deposit_amount > 0)) { setError("Isi Jumlah DP yang diterima, atau ubah Status DP"); return; }
+    if (receivingDp && !dpMethodOk) { setError("Pilih metode pembayaran DP — menentukan uangnya masuk ke kas atau bank"); return; }
 
     setSubmitting(true);
     try {
@@ -358,13 +364,13 @@ export default function ReservationForm() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
                 <Label htmlFor="res-dp-amount" className="text-xs md:text-sm font-medium">Jumlah DP (Rp)</Label>
-                <Input id="res-dp-amount" type="number" min={0} value={form.deposit_amount} disabled={depLocked}
+                <Input id="res-dp-amount" data-testid="reservation-form-dp-amount" type="number" min={0} value={form.deposit_amount} disabled={depLocked}
                   onChange={e => setField("deposit_amount", parseFloat(e.target.value) || 0)} />
               </div>
               <div className="space-y-1">
                 <Label htmlFor="res-dp-status" className="text-xs md:text-sm font-medium">Status DP</Label>
                 <Select value={form.deposit_status} onValueChange={v => setField("deposit_status", v)} disabled={depLocked}>
-                  <SelectTrigger id="res-dp-status"><SelectValue /></SelectTrigger>
+                  <SelectTrigger id="res-dp-status" data-testid="reservation-form-dp-status"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {depLocked ? (
                       <SelectItem value={form.deposit_status}>{DEPOSIT_CONFIG[form.deposit_status]?.label || form.deposit_status}</SelectItem>
@@ -387,20 +393,18 @@ export default function ReservationForm() {
             {form.deposit_amount > 0 && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <Label htmlFor="res-dp-method" className="text-xs md:text-sm font-medium">Metode pembayaran DP</Label>
-                  <Select value={form.dp_payment_method || ""} onValueChange={v => setField("dp_payment_method", v)}>
-                    <SelectTrigger id="res-dp-method"><SelectValue placeholder="Pilih metode..." /></SelectTrigger>
+                  <Label htmlFor="res-dp-method" className="text-xs md:text-sm font-medium">Metode pembayaran DP{receivingDp ? " *" : ""}</Label>
+                  <Select value={dpMethodOk ? form.dp_payment_method : ""} onValueChange={v => setField("dp_payment_method", v)}>
+                    <SelectTrigger id="res-dp-method" data-testid="reservation-form-dp-method"><SelectValue placeholder="Pilih metode..." /></SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="cash">Cash</SelectItem>
-                      <SelectItem value="transfer_bank">Transfer Bank</SelectItem>
-                      <SelectItem value="qris">QRIS</SelectItem>
-                      <SelectItem value="ovo">OVO</SelectItem>
-                      <SelectItem value="gopay">GoPay</SelectItem>
-                      <SelectItem value="dana">DANA</SelectItem>
-                      <SelectItem value="shopeepay">ShopeePay</SelectItem>
-                      <SelectItem value="other">Lainnya</SelectItem>
+                      {dpMethods.map(m => <SelectItem key={m.value} value={m.value}>{m.label}</SelectItem>)}
                     </SelectContent>
                   </Select>
+                  {receivingDp && (
+                    <p className="text-xs text-muted-foreground" data-testid="reservation-form-dp-target">
+                      {dpTargetText(form.dp_payment_method) || "Wajib dipilih: menentukan uangnya masuk ke kas atau bank."}
+                    </p>
+                  )}
                 </div>
                 <div className="space-y-1">
                   <Label htmlFor="res-dp-deadline" className="text-xs md:text-sm font-medium">Deadline bayar DP</Label>

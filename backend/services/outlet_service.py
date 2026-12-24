@@ -415,9 +415,9 @@ async def _server_voucher_discount(payload: dict, outlet_id: str, sales_date: st
         return 0.0
     from services.voucher_service import validate_voucher, get_voucher_rules
     v = await validate_voucher(code, outlet_id=outlet_id, sales_date=sales_date,
-                               customer_phone=payload.get("customer_phone"))
+                               customer_phone=payload.get("customer_phone"), for_discount=True)
     if not v.get("valid"):
-        raise ValidationError(f"Voucher tidak valid: {v.get('message')}", field="voucher_code")
+        raise ValidationError(f"Voucher tidak bisa dipakai: {v.get('message')}", field="voucher_code")
     db = get_db()
     other = await db.daily_sales.find_one({"voucher_code": code, "deleted_at": None,
                                            "status": {"$in": ["draft", "submitted", "validated"]},
@@ -1042,12 +1042,16 @@ async def home_summary(scope_filter: dict, *, single: bool, today: str, yesterda
         {"status": {"$in": ["draft", "submitted", "pending_approval"]}, "deleted_at": None, **scope_filter})
     urgent = await db.urgent_purchases.count_documents(
         {"status": {"$in": ["open", "submitted", "draft", "pending_approval"]}, "deleted_at": None, **scope_filter})
+    from services._reservation.reports import pending_count
+    scope = scope_filter.get("outlet_id")                       # {} = semua toko | id | {"$in": [...]}
+    pending_res = await pending_count(None if scope is None else scope["$in"] if isinstance(scope, dict) else [scope])
     return {
         "sales_today": _sales_card(ds_today, single=single, with_count=True),
         "sales_yesterday": _sales_card(ds_yest, single=single, with_count=False),
         "petty_cash_balance": await petty_cash_balance_by_outlet(scope_filter),
         "pending_pr_count": pending_pr,
         "open_urgent_purchase_count": urgent,
+        "pending_reservation_count": pending_res,
     }
 
 

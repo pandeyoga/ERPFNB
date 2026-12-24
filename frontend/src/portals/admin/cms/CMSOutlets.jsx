@@ -3,7 +3,7 @@
  */
 import PageHeader from "@/components/shared/PageHeader";
 import { useState, useEffect } from "react";
-import { Plus, Edit2, Trash2, MapPin, Phone, Loader2, Copy } from "lucide-react";
+import { Plus, Edit2, Trash2, MapPin, Phone, Loader2, Copy, Link2 } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -26,8 +26,11 @@ import api from "@/lib/api";
 import ImageUpload from "@/components/shared/ImageUpload";
 import CMSScheduleFields from "@/components/shared/CMSScheduleFields";
 import EmptyState from "@/components/shared/EmptyState";
+import StatusPill from "@/components/shared/StatusPill";
 import SegmentedFilter from "@/components/shared/SegmentedFilter";
 import RowActions from "@/components/shared/RowActions";
+import OutletScopePicker from "@/components/shared/OutletScopePicker";
+import useOutletScope from "@/hooks/useOutletScope";
 
 const ALL_FEATURES = [
   "Dine In", "Takeaway", "Delivery", "Bar", "Coworking",
@@ -41,7 +44,7 @@ const EMPTY_FORM = {
   phone: "", email: "", hours_weekday: "11:00 – 22:00",
   hours_weekend: "11:00 – 22:00", features: [],
   map_url: "", lat: "", lng: "", status: "draft",
-  image: "", publish_at: null, unpublish_at: null,
+  image: "", publish_at: null, unpublish_at: null, whatsapp: "", erp_outlet_id: "",
 };
 
 export default function CMSOutlets() {
@@ -57,6 +60,7 @@ export default function CMSOutlets() {
   const [saving, setSaving] = useState(false);
   const [deleteId, setDeleteId] = useState(null);
   const [cloningId, setCloningId] = useState(null);
+  const { scopedOutlets: erpOutlets } = useOutletScope("", { form: true });
 
   const load = async () => {
     setLoading(true);
@@ -75,7 +79,8 @@ export default function CMSOutlets() {
   const openCreate = () => { setEditing(null); setForm(EMPTY_FORM); setFormOpen(true); };
   const openEdit = (item) => {
     setEditing(item.id);
-    setForm({ ...item, lat: item.lat || "", lng: item.lng || "", features: item.features || [] });
+    setForm({ ...item, lat: item.lat || "", lng: item.lng || "", features: item.features || [],
+      whatsapp: item.whatsapp || "", erp_outlet_id: item.erp_outlet_id || "" });
     setFormOpen(true);
   };
 
@@ -102,6 +107,10 @@ export default function CMSOutlets() {
         lng: form.lng ? parseFloat(form.lng) : null,
         hours: { weekday: form.hours_weekday, weekend: form.hours_weekend },
       };
+      // Tautan hanya dikirim bila diubah ("" = dilepas). Kosong saat membuat → server menautkan sendiri bila kode/nama
+      // persis sama dengan satu outlet ERP.
+      const linkedBefore = items.find(o => o.id === editing)?.erp_outlet_id || "";
+      if (form.erp_outlet_id === linkedBefore) delete payload.erp_outlet_id;
       if (editing) {
         await api.put(`/admin/cms/outlets/${editing}`, payload);
         toast.success("Outlet diperbarui");
@@ -208,11 +217,15 @@ export default function CMSOutlets() {
                   <Badge variant={item.status === "published" ? "default" : "secondary"} className="text-xs">
                     {item.status === "published" ? "Published" : "Draft"}
                   </Badge>
+                  {item.accepts_reservations
+                    ? <StatusPill status="active" label="Reservasi online aktif" />
+                    : <StatusPill status="pending" label={item.erp_outlet_id ? "Outlet ERP nonaktif" : "Belum ditautkan ke outlet ERP"} />}
                 </div>
                 <p className="text-sm text-muted-foreground mt-0.5">{item.address}</p>
-                <div className="flex gap-3 mt-1 text-xs text-muted-foreground">
+                <div className="flex flex-wrap gap-x-3 gap-y-1 mt-1 text-xs text-muted-foreground">
                   {item.phone && <span className="inline-flex items-center gap-1"><Phone className="h-3 w-3" /> {item.phone}</span>}
                   {item.area && <span className="inline-flex items-center gap-1"><MapPin className="h-3 w-3" /> {item.area}</span>}
+                  {item.erp_outlet_name && <span className="inline-flex items-center gap-1"><Link2 className="h-3 w-3" /> Outlet ERP: {item.erp_outlet_name}</span>}
                 </div>
                 <div className="flex gap-1 mt-2 flex-wrap">
                   {(item.features || []).map(f => (
@@ -262,10 +275,28 @@ export default function CMSOutlets() {
               <Input id="outlet-form-nama-outlet" value={form.name} onChange={e => setForm(f=>({...f,name:e.target.value}))} data-testid="outlet-name" />
             </div>
             <div className="space-y-1">
+              <Label htmlFor="outlet-form-erp">Outlet ERP (penerima reservasi online)</Label>
+              <div className="flex items-center gap-2">
+                <OutletScopePicker
+                  id="outlet-form-erp" className="flex-1" triggerClassName="w-full" allowAll={false}
+                  value={form.erp_outlet_id} outlets={erpOutlets} ariaLabel="Outlet ERP"
+                  placeholder="Belum ditautkan" data-testid="outlet-erp-link"
+                  onChange={v => setForm(f => ({ ...f, erp_outlet_id: v }))}
+                />
+                {form.erp_outlet_id && (
+                  <Button type="button" variant="outline" onClick={() => setForm(f => ({ ...f, erp_outlet_id: "" }))}
+                          data-testid="outlet-erp-unlink">Lepas tautan</Button>
+                )}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Reservasi dari situs masuk ke outlet ini. Bila belum ditautkan, situs hanya menampilkan telepon dan WhatsApp outlet.
+              </p>
+            </div>
+            <div className="space-y-1">
               <Label htmlFor="outlet-form-alamat">Alamat</Label>
               <Textarea id="outlet-form-alamat" rows={2} value={form.address} onChange={e => setForm(f=>({...f,address:e.target.value}))} />
             </div>
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
                 <Label htmlFor="outlet-form-area">Area</Label>
                 <Input id="outlet-form-area" value={form.area} onChange={e => setForm(f=>({...f,area:e.target.value}))} placeholder="Jakarta Selatan" />
@@ -273,6 +304,10 @@ export default function CMSOutlets() {
               <div className="space-y-1">
                 <Label htmlFor="outlet-form-phone">Phone</Label>
                 <Input id="outlet-form-phone" value={form.phone} onChange={e => setForm(f=>({...f,phone:e.target.value}))} />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="outlet-form-whatsapp">WhatsApp</Label>
+                <Input id="outlet-form-whatsapp" value={form.whatsapp} onChange={e => setForm(f=>({...f,whatsapp:e.target.value}))} placeholder="0812…" />
               </div>
               <div className="space-y-1">
                 <Label htmlFor="outlet-form-email">Email</Label>

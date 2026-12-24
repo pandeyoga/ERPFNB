@@ -27,8 +27,10 @@ from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.money import cents_to_float, dual, read_cents, sum_cents
 from core.tx import run_in_transaction, tx_active
 from core import outbox
-from services import gl_mapping, journal_service
+from services import journal_service
 from services._money.spec import mark
+from services.master_refs import bank_gl_account
+from services.payment_service import payment_outlet
 from utils.number_series import next_doc_no
 from core.clock import now_iso as _now
 
@@ -131,8 +133,7 @@ async def create_payment_run(payload: dict, *, user: dict) -> dict:
     ba = await db.bank_accounts.find_one({"id": bank_account_id, "deleted_at": None})
     if not ba:
         raise ValidationError("bank_account_id tidak valid")
-    if not ba.get("gl_account_id"):
-        raise ValidationError("Bank account tidak terhubung ke COA GL — hubungi admin")
+    bank_gl_account(ba)   # M-390
 
     # Validate period lock
     from services._period import derive_period_from_date, assert_period_unlocked
@@ -240,6 +241,7 @@ async def update_payment_run(run_id: str, payload: dict, *, user: dict) -> dict:
         ba = await db.bank_accounts.find_one({"id": payload["bank_account_id"], "deleted_at": None})
         if not ba:
             raise ValidationError("bank_account_id tidak valid")
+        bank_gl_account(ba)
         upd["bank_account_id"] = payload["bank_account_id"]
 
     # P1-7: ubah hanya selama masih draft (ubah ∥ konfirmasi/eksekusi tidak mengganti isi run yang sedang dieksekusi)
@@ -309,12 +311,7 @@ async def post_payment_run(run_id: str, payload: dict, *, user: dict) -> dict:
     ba = await db.bank_accounts.find_one({"id": bank_account_id, "deleted_at": None})
     if not ba:
         raise ValidationError("Bank account tidak ditemukan")
-    cr_coa_id = ba.get("gl_account_id")
-    if not cr_coa_id:
-        try:
-            cr_coa_id = await gl_mapping.resolve("bank_default")
-        except Exception as e:  # noqa: BLE001
-            raise ValidationError(f"Bank account tidak terhubung ke COA: {e}")
+    cr_coa_id = bank_gl_account(ba)   # M-390: tidak jatuh ke bank utama
 
     # Re-validate all payments are still approved
     pays = await db.payment_requests.find(
@@ -333,6 +330,8 @@ async def post_payment_run(run_id: str, payload: dict, *, user: dict) -> dict:
             issues.append(f"{p.get('doc_no', pid)}: status sudah berubah menjadi '{p['status']}'")
     if issues:
         raise ConflictError("Eksekusi gagal — beberapa payment bermasalah: " + "; ".join(issues))
+    for p in pays:
+        p["outlet_id"] = await payment_outlet(p)   # M-018: biaya tetap ke tokonya di jurnal gabungan
     # P0-6 (E-08): PAY ber-PPh tanpa akun Utang PPh (data lama) → akun dari Pemetaan Akun SEBELUM klaim;
     # kosong → 409 dan run tetap 'confirmed'. Dulu PAY itu masuk JE batch BRUTO sementara net run sudah dipotong PPh.
     from services import tax_service
@@ -456,6 +455,7 @@ async def _post_run_jes(db, run_id: str, doc: dict, ba: dict, cr_coa_id: str, pa
             "memo": f"{p['doc_no']}: {desc_short}",
             "dim_vendor": p["payee_id"] if p.get("payee_type") == "vendor" else None,
             "dim_employee": p["payee_id"] if p.get("payee_type") == "employee" else None,
+            "dim_outlet": p.get("outlet_id"),
         })
 
     if issues:
@@ -511,6 +511,7 @@ async def _post_run_jes(db, run_id: str, doc: dict, ba: dict, cr_coa_id: str, pa
         if non_wht_lines:
             batch_sen = sum_cents(ln["dr_sen"] for ln in non_wht_lines)
             batch_total = cents_to_float(batch_sen)
+            stores = {ln["dim_outlet"] for ln in non_wht_lines}
             non_wht_lines.append({
                 "coa_id": cr_coa_id,
                 "coa_code": coa_cr.get("code"),
@@ -525,6 +526,7 @@ async def _post_run_jes(db, run_id: str, doc: dict, ba: dict, cr_coa_id: str, pa
                 source_id=run_id,
                 lines=non_wht_lines,
                 user_id=user["id"],
+                dim_outlet=stores.pop() if len(stores) == 1 else None,   # campuran: baris bank gabungan tanpa toko
             )
             batch_je_id = batch_je["id"]
             all_je_ids.append(batch_je_id)
@@ -584,6 +586,7 @@ async def _post_run_jes(db, run_id: str, doc: dict, ba: dict, cr_coa_id: str, pa
                 "payment_date": payment_date,
                 "payment_ref": doc["doc_no"],
                 "bank_account_id": bank_account_id,
+                "outlet_id": p.get("outlet_id"),
                 "journal_entry_id": pay_je_id or primary_je_id,
                 "updated_at": now,
             }})

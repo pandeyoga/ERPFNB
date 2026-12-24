@@ -72,6 +72,7 @@ function VoucherCard({ voucher, onSelect, selected }) {
       </div>
       <div className="flex-1 min-w-0">
         <div className="font-medium text-sm truncate">{voucher.reward_name}</div>
+        {voucher.benefit_label && <div className="text-xs">{voucher.benefit_label}</div>}
         {voucher.voucher_code && (
           <div className="text-xs tracking-wider text-muted-foreground">{voucher.voucher_code}</div>
         )}
@@ -90,7 +91,8 @@ function VoucherCard({ voucher, onSelect, selected }) {
 }
 
 function StatusBanner({ data }) {
-  const cfg = STATUS_CONFIG[data?.status] || STATUS_CONFIG.invalid;
+  const unset = data?.valid && !data?.discount_type;      // voucher lama: isinya belum diatur admin
+  const cfg = unset ? STATUS_CONFIG.benefit_unset : STATUS_CONFIG[data?.status] || STATUS_CONFIG.invalid;
   const Icon = cfg.icon;
   return (
     <div className={`flex items-center gap-3 p-3 rounded-lg border ${cfg.bg}`}>
@@ -137,6 +139,7 @@ function TodayLog({ items, loading, onRefresh }) {
                   <span className="font-medium truncate flex-1">{item.reward_name}</span>
                   <span className="text-muted-foreground ml-2">{fmtTime(item.claimed_at)}</span>
                 </div>
+                {item.benefit_label && <div className="mt-0.5 truncate">{item.benefit_label}</div>}
                 <div className="text-muted-foreground mt-0.5 truncate">{item.customer_name || "-"}</div>
                 {item.voucher_code && (
                   <span className="mt-0.5 block text-xs tracking-wider text-muted-foreground">{item.voucher_code}</span>

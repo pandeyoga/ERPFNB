@@ -216,3 +216,10 @@ export const unwrapError = (e) => {
   if (errs?.length) return errs[0].message;
   return e.message || "Network error";
 };
+/** Sebab gagal untuk ditampilkan: pesan server apa adanya; bila tidak ada, kalimat layar `fallback` (bukan teks teknis
+ *  axios). Satu fungsi untuk semua layar (UAT M-483). */
+export const errMsg = (e, fallback) => {
+  const msg = e?.response?.data?.errors?.[0]?.message;
+  if (msg) return msg;
+  return e?.code === "ERR_NETWORK" ? `${fallback} — tidak terhubung ke server, periksa koneksi lalu coba lagi` : fallback;
+};

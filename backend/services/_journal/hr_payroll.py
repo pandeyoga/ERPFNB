@@ -234,4 +234,5 @@ async def post_for_withholding_payment(
         source_id=payment["id"],
         lines=lines,
         user_id=user_id,
+        dim_outlet=payment.get("outlet_id"),      # M-018
     )

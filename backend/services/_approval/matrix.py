@@ -60,6 +60,8 @@ async def validate_workflow(payload: dict) -> None:
         raise ValidationError("Minimal 1 tier", field="tiers")
     for t_idx, t in enumerate(tiers):
         _validate_tier(t, t_idx)
+    from services._approval.step_perms import reject_maker_steps
+    reject_maker_steps(payload["entity_type"], tiers)
 
     # Validate user/role/perm IDs actually exist
     db = get_db()

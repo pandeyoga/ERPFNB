@@ -485,13 +485,13 @@ function ReservationCTA() {
                 >
                   Reservasi Meja <ArrowUpRight className="w-4 h-4" />
                 </Link>
-                <a
-                  href="https://wa.me/6281234567890?text=Halo%2C%20saya%20ingin%20reservasi%20meja"
-                  target="_blank" rel="noopener noreferrer"
+                {/* Kontak tiap outlet ada di halaman Lokasi (dulu: nomor WhatsApp contoh yang ditulis tetap) */}
+                <Link
+                  to="/locations"
                   className="inline-flex items-center justify-center gap-2 px-7 py-3.5 border border-stone-600 text-white rounded-full hover:bg-stone-700 transition-colors"
                 >
-                  Via WhatsApp
-                </a>
+                  Kontak Outlet
+                </Link>
               </div>
             </div>
           </div>

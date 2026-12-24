@@ -70,7 +70,7 @@ def test_c_non_pkp_kredit_paksa_diberi_peringatan_dan_jurnal_seimbang(db, monkey
         await _profile(db)
         r = await receipts.analyze(USER, ["a-1"], payment="cash", outlet_id="o1", creditable_vat=True)
         await db.attachments.insert_one({"id": "a-1", "uploaded_by": USER["id"], "deleted_at": None, "filename": "s.jpg"})
-        je = await finance_service.post_manual_journal(r["items"][0]["journal"], user=USER)
+        je = await finance_service.post_manual_journal(r["items"][0]["journal"], user=USER, sod_exempt="data uji")
         return r["items"][0], je
 
     item, je = run(go())

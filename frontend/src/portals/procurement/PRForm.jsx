@@ -18,18 +18,12 @@ import DataTable from "@/components/shared/DataTable";
 import EmptyState from "@/components/shared/EmptyState";
 import { AIVendorRecommendationModal } from "@/components/shared/AIVendorRecommendation";
 import { fmtRp, todayJakartaISO } from "@/lib/format";
+import { decodePrefill } from "@/lib/prefill";
+import UnlinkedItemNote from "./UnlinkedItemNote";
+import ItemUnitField, { rescale, useItemUnits } from "./ItemUnitField";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import useOutletScope from "@/hooks/useOutletScope";
-
-function decodePrefill(s) {
-  try {
-    const json = decodeURIComponent(escape(atob(s)));
-    return JSON.parse(json);
-  } catch (e) {
-    return null;
-  }
-}
 
 export default function PRForm() {
   const navigate = useNavigate();
@@ -55,7 +49,10 @@ export default function PRForm() {
     const raw = searchParams.get("prefill");
     if (!raw) return;
     const data = decodePrefill(raw);
-    if (!data || !Array.isArray(data.lines) || data.lines.length === 0) return;
+    if (!data || !Array.isArray(data.lines)) return;
+    // M-134: satu PR untuk satu toko — baris toko lain (tautan lama) tidak ikut
+    data.lines = data.lines.filter(l => !l.outlet_id || !data.outlet_id || l.outlet_id === data.outlet_id);
+    if (data.lines.length === 0) return;
     setForm(f => ({
       ...f,
       outlet_id: data.outlet_id || f.outlet_id,
@@ -96,6 +93,7 @@ export default function PRForm() {
     return outlets.filter(o => ids.has(o.id));
   }, [outlets, user]);
 
+  const itemUnits = useItemUnits(form.lines.map(l => l.item_id));
   const totalEst = form.lines.reduce(
     (s, ln) => s + Number(ln.qty || 0) * Number(ln.est_cost || 0), 0,
   );
@@ -243,11 +241,11 @@ export default function PRForm() {
           rowTestIdPrefix="pr-line-row"
           empty={<EmptyState title="Belum ada item" description="Tambah line item untuk Purchase Request." />}
           columns={[
-            { key: "item", label: "Item", primary: true,
-              render: (ln) => (
+            { key: "item", label: "Item", primary: true, nowrap: false,
+              render: (ln) => (<>
                 <ItemAutocomplete
                   value={ln.item_name}
-                  onChange={v => setLine(ln._idx, "item_name", v)}
+                  onChange={v => setForm(f => ({ ...f, lines: f.lines.map((l, i) => (i === ln._idx ? { ...l, item_name: v, item_id: null } : l)) }))}
                   onSelect={(it) => {
                     setForm(f => {
                       const lines = [...f.lines];
@@ -263,7 +261,8 @@ export default function PRForm() {
                   placeholder="Cari item…"
                   dataTestId={`pr-line-item-${ln._idx}`}
                 />
-              ) },
+                <UnlinkedItemNote line={ln} testId={`pr-line-unlinked-${ln._idx}`} />
+              </>) },
             { key: "qty", label: "Qty", numeric: true,
               render: (ln) => (
                 <Input type="number" min="0" value={ln.qty}
@@ -274,10 +273,10 @@ export default function PRForm() {
               ) },
             { key: "unit", label: "Unit",
               render: (ln) => (
-                <Input value={ln.unit}
-                  aria-label={`Unit baris ${ln._idx + 1}`}
-                  onChange={e => setLine(ln._idx, "unit", e.target.value)}
-                  className="glass-input h-9 w-20" data-testid={`pr-line-unit-${ln._idx}`} />
+                <ItemUnitField units={itemUnits[ln.item_id]} value={ln.unit} ariaLabel={`Unit baris ${ln._idx + 1}`}
+                  onChange={(unit, ratio) => setForm(f => ({ ...f, lines: f.lines.map((l, i) => (i === ln._idx
+                    ? { ...l, unit, ...(ratio !== 1 ? { est_cost: rescale(l.est_cost, ratio) } : {}) } : l)) }))}
+                  testId={`pr-line-unit-${ln._idx}`} />
               ) },
             { key: "est_cost", label: "Est. harga", numeric: true,
               render: (ln) => (

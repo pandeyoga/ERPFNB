@@ -59,8 +59,20 @@ async def check_employee_identity(payload: dict, *, exclude_id: str | None = Non
         if uid is not None:
             if not isinstance(uid, str) or not await db.users.find_one({"id": uid, "deleted_at": None}, {"_id": 1}):
                 raise ValidationError("Akun pengguna untuk karyawan tidak ditemukan", field="user_id")
-            if await db.employees.find_one({**others, "user_id": uid}, {"_id": 1}):
-                raise ConflictError("Akun ini sudah tertaut ke karyawan lain", field="user_id")
+            other = await db.employees.find_one({**others, "user_id": uid}, {"_id": 0, "code": 1})
+            if other:
+                raise ConflictError(f"Akun ini sudah tertaut ke karyawan lain (kode {other.get('code') or '-'}) — satu akun "
+                                    "hanya untuk satu karyawan. Lepaskan dulu tautannya di karyawan itu.", field="user_id")
+
+
+def check_outlet_brand(payload: dict, before: Optional[dict] = None) -> None:
+    """M-387: toko baru wajib punya brand — toko tanpa brand hilang dari pemilih Brand/Toko, laporan per brand, dan
+    formulir pengguna. Toko lama yang belum ber-brand tetap bisa diubah; brand yang sudah ada tidak bisa dikosongkan."""
+    if payload.get("brand_id"):
+        return
+    if before is None or ("brand_id" in payload and before.get("brand_id")):
+        raise ValidationError("Brand toko wajib dipilih — buat brand-nya dulu di Master Data › Brands bila belum ada",
+                              field="brand_id")
 
 
 # S-21 / R6-03: rujukan akun GL di master (kategori, metode bayar, rekening, kode pajak, item) harus akun COA yang ada &
@@ -81,6 +93,14 @@ async def check_gl_refs(col: str, patch: dict, before: Optional[dict] = None) ->
             raise ValidationError("Akun GL tidak ditemukan atau nonaktif", field=f)
         if col == "bank_accounts" and f == "gl_account_id" and coa.get("type") not in (None, "asset"):
             raise ValidationError(f"Akun GL rekening harus akun aset (kas/bank), bukan {coa.get('type')}", field=f)
+    if col == "bank_accounts":
+        # M-390: rekening aktif wajib berakun buku besar, sama dengan `cash_bank_service.save_account`; rekening lama
+        # tanpa akun tetap bisa dinonaktifkan
+        merged = {**(before or {}), **patch}
+        if merged.get("active") is not False and not merged.get("gl_account_id"):
+            raise ValidationError("Akun GL (akun buku besar kas/bank) wajib dipilih — tanpa akun, uang rekening ini "
+                                  "tidak bisa dicatat di Payment, Voucher, maupun rekonsiliasi", field="gl_account_id",
+                                  code="ACCOUNT_GL_MISSING")
 
 
 async def ensure_code_unique(col: str, field: str, code, *, exclude_id: Optional[str] = None) -> None:
@@ -114,7 +134,10 @@ async def insert_record(col: str, payload: dict, *, user_id: str, uniq: Optional
 async def update_record(col: str, id_: str, patch: dict, *, user_id: str) -> dict:
     patch["updated_at"] = _now()
     patch["updated_by"] = user_id
-    return await get_db()[col].find_one_and_update({"id": id_}, {"$set": patch}, return_document=True)
+    try:
+        return await get_db()[col].find_one_and_update({"id": id_}, {"$set": patch}, return_document=True)
+    except DuplicateKeyError:   # dua orang menyimpan kode/email/akun yang sama bersamaan (index unik)
+        raise ConflictError("Kode, email, atau akun ini baru saja dipakai data lain — muat ulang lalu periksa lagi")
 
 
 async def soft_delete_record(col: str, id_: str) -> bool:

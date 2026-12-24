@@ -11,6 +11,8 @@ import { fmtRp } from "@/lib/format";
 
 // ── Payslip PDF generator ──────────────────────────────────────────────────────
 
+/** `cycle` = data slip dari server (`…/payslip/{employee}` atau `/me/payslips/{cycle}`): baris & jumlahnya di
+ *  `cycle.slip` (M-368) — PDF tidak menyusun sendiri komponennya, jadi selalu berjumlah sama dengan yang dibayar. */
 function generatePayslipPDF(cycle, empData, companyName, outlets) {
   const doc = new jsPDF({ orientation: "p", unit: "mm", format: "a5" });
   const W = 148, ml = 12, mr = W - 12;
@@ -22,13 +24,16 @@ function generatePayslipPDF(cycle, empData, companyName, outlets) {
     doc.setFontSize(size);
     doc.text(String(text), x, y);
   };
-  const row = (label, value, color = false) => {
+  const row = (label, value) => {
     txt(label, ml);
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(9);
     doc.text(fmtRp(value), mr, y, { align: "right" });
-    if (color && value > 0) { doc.setTextColor(200, 50, 50); doc.text(fmtRp(value), mr, y, { align: "right" }); doc.setTextColor(0); }
     y += 5;
+  };
+  const slip = cycle.slip;
+  const total = (label, value) => {
+    txt(label, ml, true, 9);
+    doc.text(fmtRp(value), mr, y, { align: "right" }); y += 3;
+    line();
   };
 
   // Header
@@ -42,12 +47,13 @@ function generatePayslipPDF(cycle, empData, companyName, outlets) {
   doc.text(`Periode: ${cycle.period || "-"}`, mr, y, { align: "right" });
   y += 3;
   line();
+  if (!["posted", "paid"].includes(slip.status)) { txt("BELUM DIPOSTING: angka masih bisa berubah", ml, true, 8); y += 5; }
 
   // Employee info
   txt("Karyawan", ml, true, 8);
   doc.setFontSize(8); doc.text(empData.name || "-", ml + 25, y); y += 4;
   txt("NPWP", ml, false, 8);
-  doc.setFontSize(8); doc.text(empData.npwp || "-", ml + 25, y); y += 4;
+  doc.setFontSize(8); doc.text(slip.npwp || "-", ml + 25, y); y += 4;
   txt("Status PTKP", ml, false, 8);
   doc.setFontSize(8); doc.text(empData.ptkp_status || "TK/0", ml + 25, y); y += 4;
   const outletName = outlets?.find(o => o.id === empData.outlet_id)?.name || "-";
@@ -55,31 +61,13 @@ function generatePayslipPDF(cycle, empData, companyName, outlets) {
   doc.setFontSize(8); doc.text(outletName, ml + 25, y); y += 3;
   line();
 
-  // Pendapatan
+  // Pendapatan & potongan
   txt("PENDAPATAN", ml, true, 9); y += 5;
-  row("Gaji Pokok", empData.basic);
-  if (empData.allowances_total > 0) {
-    (empData.allowances || []).forEach(a => { if (a.amount > 0) row(a.name || "Tunjangan", a.amount); });
-  }
-  if (empData.service_share > 0) row("Service Share", empData.service_share);
-  if (empData.incentive_share > 0) row("Incentive", empData.incentive_share);
-  doc.setFont("helvetica", "bold"); doc.setFontSize(9);
-  doc.text("Total Pendapatan", ml, y);
-  doc.text(fmtRp(empData.gross), mr, y, { align: "right" }); y += 3;
-  line();
-
-  // Potongan
+  slip.earnings.forEach((r) => row(r.label, r.amount));
+  total("Total Pendapatan", slip.total_earnings);
   txt("POTONGAN", ml, true, 9); y += 5;
-  if (empData.bpjs_employee > 0) {
-    row("BPJS TK (JHT+JP)", (empData.bpjs_detail?.jht_employee || 0) + (empData.bpjs_detail?.jp_employee || 0));
-    row("BPJS Kesehatan", empData.bpjs_detail?.jkes_employee || 0);
-  }
-  if (empData.pph21 > 0) row("PPh 21", empData.pph21);
-  if (empData.advance_repayment > 0) row("Cicilan Kasbon", empData.advance_repayment);
-  doc.setFont("helvetica", "bold"); doc.setFontSize(9);
-  doc.text("Total Potongan", ml, y);
-  doc.text(fmtRp(empData.deductions + (empData.advance_repayment || 0)), mr, y, { align: "right" }); y += 3;
-  line();
+  slip.deductions.forEach((r) => row(r.label, r.amount));
+  total("Total Potongan", slip.total_deductions);
 
   // Take home
   doc.setFont("helvetica", "bold"); doc.setFontSize(11);

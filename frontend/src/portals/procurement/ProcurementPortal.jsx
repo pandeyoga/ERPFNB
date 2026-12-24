@@ -54,6 +54,7 @@ export default function ProcurementPortal() {
       <Route path="po/:id" element={g("procurement.po", <PODetail />)} />
       <Route path="gr" element={g("procurement.gr", <GRList />)} />
       <Route path="gr/new" element={g("procurement.gr.create", <GRForm />)} />
+      <Route path="gr/:id" element={g("procurement.gr", <GRList />)} />
 
       {/* Real pages: Consolidation, PO Comparison, Vendors, Scorecard */}
       <Route path="consolidation" element={g("procurement.pr", <PRConsolidation />)} />

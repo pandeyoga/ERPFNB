@@ -4,19 +4,22 @@ from __future__ import annotations
 import re
 from typing import Optional
 
+from core import outbox
 from core.db import get_db, serialize
 from core.money import cents_to_float, dual, read_cents
+from core.tx import run_in_transaction
 from models.reservation import make_reservation_doc
 from services._money.spec import mark
 from services._reservation._common import (
     _now, _normalize_phone, _phone_variants,
-    _get_or_create_member, _notify_created, logger, reservation_day_lock,
+    _enqueue_site_reservation, _get_or_create_member, _notify_created, _store_recipients, logger, reservation_day_lock,
 )
 
 
-# SEC-10: jawaban form publik sama untuk "sudah ada reservasi" dan "jam penuh" — tidak memastikan nomor siapa yang sudah
-# memesan dan tidak menyebut jumlah tamu. Staf tetap mendapat sebab rincinya.
-PUBLIC_SLOT_UNAVAILABLE = "Reservasi untuk jam ini belum bisa diterima. Silakan pilih jam lain atau hubungi outlet kami."
+# SEC-10: form publik tidak memberi tahu bahwa sebuah nomor sudah punya reservasi (jawaban umum) dan tidak menyebut jumlah
+# tamu. Jam penuh dikatakan apa adanya supaya tamu tahu harus memilih jam lain. Staf tetap mendapat sebab rincinya.
+PUBLIC_DUPLICATE = "Reservasi untuk jam ini belum bisa diterima. Silakan pilih jam lain atau hubungi outlet kami."
+PUBLIC_SLOT_FULL = "Jam ini sudah penuh. Pilih jam lain."
 
 
 async def create_reservation(
@@ -55,6 +58,9 @@ async def create_reservation(
         dep_sen = parse_amount_sen(payload.get("deposit_amount"))
         if dep_status == "none":
             dep_status = "pending"
+        if dep_status == "paid":               # M-264: diperiksa sebelum reservasi tersimpan
+            from services._reservation.deposit import require_receive_method
+            require_receive_method(payload.get("dp_payment_method"))
     phone = _normalize_phone(payload.get("customer_phone", ""))
     outlet_id = payload.get("outlet_id", "")
     reservation_date = payload.get("reservation_date", "")
@@ -78,7 +84,7 @@ async def create_reservation(
             if existing_reservation:
                 from core.exceptions import ValidationError
                 raise ValidationError(
-                    PUBLIC_SLOT_UNAVAILABLE if not trusted else
+                    PUBLIC_DUPLICATE if not trusted else
                     f"Duplicate reservation: Customer sudah memiliki reservasi pada {reservation_date} pukul {reservation_time} "
                     f"(ID: {existing_reservation['id'][:8]}). Silakan pilih waktu lain atau hubungi outlet untuk reschedule.",
                     field="reservation_time"
@@ -121,7 +127,7 @@ async def create_reservation(
             if total_pax + requested_pax > max_pax:
                 from core.exceptions import ValidationError
                 raise ValidationError(
-                    PUBLIC_SLOT_UNAVAILABLE if not trusted else
+                    PUBLIC_SLOT_FULL if not trusted else
                     f"Kapasitas penuh: Outlet hanya bisa menampung {max_pax} tamu pada waktu ini. "
                     f"Saat ini sudah ada {total_pax} tamu terdaftar. "
                     f"Silakan pilih waktu lain atau hubungi outlet untuk waitlist.",
@@ -170,7 +176,13 @@ async def create_reservation(
             created_by=created_by,
         ), **dual("deposit_amount", dep_sen), **mark("reservations")}
 
-        await db.reservations.insert_one(doc)
+        recipients = [] if trusted else await _store_recipients(outlet_id)
+
+        async def _write() -> list[str]:
+            await db.reservations.insert_one(dict(doc))
+            return await _enqueue_site_reservation(doc, outlet.get("name") or "toko", recipients)
+        notif_keys = await run_in_transaction(_write)
+    await outbox.flush(notif_keys)
     if dep_status == "paid":
         # gagal (mis. pemetaan akun belum diisi) → reservasi tetap tersimpan dengan DP "menunggu", galat diteruskan
         from services._reservation.deposit import receive_deposit

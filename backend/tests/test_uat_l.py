@@ -163,7 +163,7 @@ def test_sec5_permission_registered_and_not_granted_to_store_manager():
 
 # ───────────────────────────── SEC-6 ─────────────────────────────
 
-REWARD = {"name": "Kopi gratis", "description": "Satu cangkir", "category": "voucher"}
+REWARD = {"name": "Kopi gratis", "description": "Satu cangkir", "category": "voucher", "discount_type": "item"}
 
 
 def test_sec6_reward_points_at_least_one_on_every_route_and_audited(db):
@@ -415,7 +415,8 @@ def test_sec10_public_reservation_message_is_generic_staff_gets_detail(db):
             dup = await c.post("/api/public/reservations", json={**body, "customer_name": "Orang Lain"})
             full = await c.post("/api/public/reservations", json={**body, "customer_phone": PHONE2, "pax": 99})
             assert dup.status_code == 400 and full.status_code == 400, (dup.text, full.text)
-            assert dup.json() == full.json()                 # sama dengan jam penuh: tidak memastikan ada reservasi
+            # jam penuh dikatakan apa adanya (tanpa jumlah tamu); dobel dijawab umum: tidak memastikan ada reservasi
+            assert full.json()["errors"][0]["message"] == "Jam ini sudah penuh. Pilih jam lain."
             text = dup.text.lower()
             assert rid[:8] not in text and "sudah memiliki" not in text and "duplicate" not in text
             assert "jam lain" in text and "outlet" in text

@@ -55,6 +55,14 @@ ENTITY_LINK_BUILDERS = {
 }
 
 
+# SEC-4: tahap persetujuan memakai izin MENYETUJUI. Dulu "Procurement Manager" pada PO lolos dengan izin membuat/mengirim PO
+# (dipegang staf pembelian), dan "Executive / GM" dengan izin MELIHAT dashboard. Workflow bawaan yang sudah tersimpan
+# diperbarui sekali saat boot (`step_perms.migrate_stored_steps`).
+PO_MANAGER = ["procurement.po.approve"]
+FINANCE_MANAGER = ["finance.payment.approve"]
+EXECUTIVE = ["executive.document.approve"]
+OWNER = ["executive.document.approve_owner"]
+
 # Default workflows used by seed and admin "Reset to default"
 DEFAULT_WORKFLOWS: dict[str, dict] = {
     "purchase_request": {
@@ -71,15 +79,15 @@ DEFAULT_WORKFLOWS: dict[str, dict] = {
                 "min_amount": 1000000, "max_amount": 10000000, "label": "Tier 2 (Rp 1jt – 10jt)",
                 "steps": [
                     {"label": "Procurement Manager", "any_of_perms": ["procurement.pr.approve"]},
-                    {"label": "Finance Manager",     "any_of_perms": ["finance.payment.approve"]},
+                    {"label": "Finance Manager",     "any_of_perms": FINANCE_MANAGER},
                 ],
             },
             {
                 "min_amount": 10000000, "max_amount": None, "label": "Tier 3 (>Rp 10jt)",
                 "steps": [
                     {"label": "Procurement Manager", "any_of_perms": ["procurement.pr.approve"]},
-                    {"label": "Finance Manager",     "any_of_perms": ["finance.payment.approve"]},
-                    {"label": "Executive / GM",      "any_of_perms": ["executive.dashboard.read", "*"]},
+                    {"label": "Finance Manager",     "any_of_perms": FINANCE_MANAGER},
+                    {"label": "Executive / GM",      "any_of_perms": EXECUTIVE},
                 ],
             },
         ],
@@ -91,22 +99,22 @@ DEFAULT_WORKFLOWS: dict[str, dict] = {
             {
                 "min_amount": 0, "max_amount": 5000000, "label": "Tier 1 (<Rp 5jt)",
                 "steps": [
-                    {"label": "Procurement Manager", "any_of_perms": ["procurement.po.send", "procurement.po.create"]},
+                    {"label": "Procurement Manager", "any_of_perms": PO_MANAGER},
                 ],
             },
             {
                 "min_amount": 5000000, "max_amount": 50000000, "label": "Tier 2 (Rp 5jt – 50jt)",
                 "steps": [
-                    {"label": "Procurement Manager", "any_of_perms": ["procurement.po.send"]},
-                    {"label": "Finance Manager",     "any_of_perms": ["finance.payment.approve"]},
+                    {"label": "Procurement Manager", "any_of_perms": PO_MANAGER},
+                    {"label": "Finance Manager",     "any_of_perms": FINANCE_MANAGER},
                 ],
             },
             {
                 "min_amount": 50000000, "max_amount": None, "label": "Tier 3 (>Rp 50jt)",
                 "steps": [
-                    {"label": "Procurement Manager", "any_of_perms": ["procurement.po.send"]},
-                    {"label": "Finance Manager",     "any_of_perms": ["finance.payment.approve"]},
-                    {"label": "Executive / GM",      "any_of_perms": ["executive.dashboard.read", "*"]},
+                    {"label": "Procurement Manager", "any_of_perms": PO_MANAGER},
+                    {"label": "Finance Manager",     "any_of_perms": FINANCE_MANAGER},
+                    {"label": "Executive / GM",      "any_of_perms": EXECUTIVE},
                 ],
             },
         ],
@@ -125,7 +133,7 @@ DEFAULT_WORKFLOWS: dict[str, dict] = {
                 "min_amount": 500000, "max_amount": None, "label": "Tier 2 (≥Rp 500rb)",
                 "steps": [
                     {"label": "Inventory Approver", "any_of_perms": ["inventory.adjustment.approve"]},
-                    {"label": "Finance Manager",    "any_of_perms": ["finance.payment.approve"]},
+                    {"label": "Finance Manager",    "any_of_perms": FINANCE_MANAGER},
                 ],
             },
         ],
@@ -137,22 +145,22 @@ DEFAULT_WORKFLOWS: dict[str, dict] = {
             {
                 "min_amount": 0, "max_amount": 10000000, "label": "Tier 1 (<Rp 10jt)",
                 "steps": [
-                    {"label": "Finance Manager", "any_of_perms": ["finance.payment.approve"], "deadline_hours": 24},
+                    {"label": "Finance Manager", "any_of_perms": FINANCE_MANAGER, "deadline_hours": 24},
                 ],
             },
             {
                 "min_amount": 10000000, "max_amount": 50000000, "label": "Tier 2 (Rp 10jt – 50jt)",
                 "steps": [
-                    {"label": "Finance Manager", "any_of_perms": ["finance.payment.approve"], "deadline_hours": 24},
-                    {"label": "Executive / GM",   "any_of_perms": ["executive.dashboard.read", "*"], "deadline_hours": 48, "escalate_to_perms": ["*"]},
+                    {"label": "Finance Manager", "any_of_perms": FINANCE_MANAGER, "deadline_hours": 24},
+                    {"label": "Executive / GM",   "any_of_perms": EXECUTIVE, "deadline_hours": 48, "escalate_to_perms": ["*"]},
                 ],
             },
             {
                 "min_amount": 50000000, "max_amount": None, "label": "Tier 3 (>Rp 50jt)",
                 "steps": [
-                    {"label": "Finance Manager", "any_of_perms": ["finance.payment.approve"], "deadline_hours": 24},
-                    {"label": "Executive / GM",   "any_of_perms": ["executive.dashboard.read", "*"], "deadline_hours": 24},
-                    {"label": "Owner",            "any_of_perms": ["*"], "deadline_hours": 48, "escalate_to_perms": ["*"]},
+                    {"label": "Finance Manager", "any_of_perms": FINANCE_MANAGER, "deadline_hours": 24},
+                    {"label": "Executive / GM",   "any_of_perms": EXECUTIVE, "deadline_hours": 24},
+                    {"label": "Owner",            "any_of_perms": OWNER, "deadline_hours": 48, "escalate_to_perms": ["*"]},
                 ],
             },
         ],
@@ -164,8 +172,8 @@ DEFAULT_WORKFLOWS: dict[str, dict] = {
             {
                 "min_amount": 0, "max_amount": None, "label": "Semua Budget",
                 "steps": [
-                    {"label": "Finance Manager", "any_of_perms": ["finance.budget.update"], "deadline_hours": 48},
-                    {"label": "Executive / GM",  "any_of_perms": ["executive.dashboard.read", "*"], "deadline_hours": 72, "escalate_to_perms": ["*"]},
+                    {"label": "Finance Manager", "any_of_perms": FINANCE_MANAGER, "deadline_hours": 48},
+                    {"label": "Executive / GM",  "any_of_perms": ["executive.budget.approve", *EXECUTIVE], "deadline_hours": 72, "escalate_to_perms": ["*"]},
                 ],
             },
         ],
@@ -196,7 +204,7 @@ DEFAULT_WORKFLOWS: dict[str, dict] = {
                 "min_amount": 5000000, "max_amount": None, "label": "Tier 2 (≥Rp 5jt)",
                 "steps": [
                     {"label": "Inventory Approver", "any_of_perms": ["inventory.adjustment.approve"], "deadline_hours": 4},
-                    {"label": "Finance Manager",    "any_of_perms": ["finance.payment.approve"], "deadline_hours": 24},
+                    {"label": "Finance Manager",    "any_of_perms": FINANCE_MANAGER, "deadline_hours": 24},
                 ],
             },
         ],
@@ -208,14 +216,14 @@ DEFAULT_WORKFLOWS: dict[str, dict] = {
             {
                 "min_amount": 0, "max_amount": 10000000, "label": "Tier 1 (<Rp 10jt)",
                 "steps": [
-                    {"label": "Finance Manager", "any_of_perms": ["finance.ar.send"], "deadline_hours": 24},
+                    {"label": "Finance Manager", "any_of_perms": FINANCE_MANAGER, "deadline_hours": 24},
                 ],
             },
             {
                 "min_amount": 10000000, "max_amount": None, "label": "Tier 2 (≥Rp 10jt)",
                 "steps": [
-                    {"label": "Finance Manager", "any_of_perms": ["finance.ar.send"], "deadline_hours": 24},
-                    {"label": "Executive / GM",  "any_of_perms": ["executive.dashboard.read", "*"], "deadline_hours": 48},
+                    {"label": "Finance Manager", "any_of_perms": FINANCE_MANAGER, "deadline_hours": 24},
+                    {"label": "Executive / GM",  "any_of_perms": EXECUTIVE, "deadline_hours": 48},
                 ],
             },
         ],

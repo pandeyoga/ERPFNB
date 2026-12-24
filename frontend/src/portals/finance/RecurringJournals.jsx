@@ -2,11 +2,13 @@
  *
  * Template jurnal (sewa, amortisasi prabayar, langganan, penyusutan manual) yang diposting otomatis tiap bulan/kuartal/
  * tahun oleh job harian, atas nama pembuat template. "Posting sekarang" memposting jadwal berikutnya tanpa menunggu.
+ * SEC-1: template baru/diubah disetujui orang kedua dulu; tanpa itu tidak diposting (job maupun tombol). Template dari
+ * sebelum aturan ini tetap jalan, ditandai "Belum diperiksa orang kedua" sampai disetujui.
  * Opsi jurnal pembalik otomatis (accrual) dibalik tanggal 1 bulan berikut.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Repeat, Plus, Trash2, Play, Pause, Pencil, BookOpen, ArrowLeft } from "lucide-react";
+import { Repeat, Plus, Trash2, Play, Pause, Pencil, BookOpen, ArrowLeft, Check, X } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { permitted } from "@/lib/portalGate";
@@ -23,9 +25,10 @@ import EmptyState from "@/components/shared/EmptyState";
 import StatusPill from "@/components/shared/StatusPill";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import RowActions from "@/components/shared/RowActions";
-import { confirmDialog } from "@/components/shared/confirmDialog";
+import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
 import { toast } from "sonner";
-import { coaOption, errMsg, usePostableCoa } from "./cashBankShared";
+import JournalLines, { journalLinesText } from "./JournalLines";
+import { coaOption, errMsg, hasSodOverride, usePostableCoa } from "./cashBankShared";
 
 const FREQ_OPTIONS = [
   { value: "monthly", label: "Bulanan" },
@@ -37,6 +40,11 @@ const DAY_OPTIONS = [
   { value: "0", label: "Akhir bulan" },
 ];
 const STATUS_LABEL = { active: "Aktif", paused: "Dijeda", ended: "Selesai" };
+const RUNNABLE = ["approved", "legacy"];   // sama dengan recurring_journal_service.RUNNABLE
+const APPROVAL = {
+  pending: ["pending_approval", "Menunggu persetujuan"], approved: ["approved", "Disetujui"], rejected: ["rejected", "Ditolak"],
+  legacy: ["pending_review", "Belum diperiksa orang kedua"],
+};
 const blankLine = () => ({ coa_id: "", dr: "", cr: "", memo: "" });
 const num = (v) => Number(v) || 0;
 const dayLabel = (d) => (Number(d) === 0 ? "akhir bulan" : `tgl ${d}`);
@@ -81,7 +89,9 @@ function TemplateDialog({ open, onOpenChange, initial, onSaved }) {
     try {
       const res = unwrap(initial ? await api.patch(`/finance/recurring-journals/${initial.id}`, body)
         : await api.post("/finance/recurring-journals", body));
-      toast.success(`${res.name} disimpan — posting berikutnya ${fmtDate(res.next_run_date)}`);
+      toast.success(RUNNABLE.includes(res.approval_status)
+        ? `${res.name} disimpan — posting berikutnya ${fmtDate(res.next_run_date)}`
+        : `${res.name} disimpan — diposting setelah disetujui orang lain`);
       onOpenChange(false);
       onSaved();
     } catch (e) { toast.error(errMsg(e, "Gagal menyimpan")); }
@@ -93,7 +103,9 @@ function TemplateDialog({ open, onOpenChange, initial, onSaved }) {
       <DialogContent className="max-w-3xl" data-testid="rj-dialog">
         <DialogHeader>
           <DialogTitle>{initial ? "Ubah Jurnal Berulang" : "Buat Jurnal Berulang"}</DialogTitle>
-          <DialogDescription>Diposting otomatis sesuai jadwal atas nama Anda — aturan jurnal manual tetap berlaku.</DialogDescription>
+          <DialogDescription>
+            Diposting otomatis sesuai jadwal atas nama Anda, setelah disetujui orang lain. Mengubah isinya perlu persetujuan lagi.
+          </DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -196,6 +208,7 @@ export default function RecurringJournals() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const canManage = permitted(user, "finance.journal_entry.create");
+  const canPost = permitted(user, "finance.journal_entry.post");
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [dialog, setDialog] = useState({ open: false, initial: null });
@@ -226,12 +239,46 @@ export default function RecurringJournals() {
     } catch (e) { toast.error(errMsg(e, "Gagal memproses")); }
   }, [load]);
 
+  const decide = useCallback(async (row, approve) => {
+    const body = { rev: row.content_rev };
+    if (approve) {
+      const ok = await confirmDialog({
+        title: `Setujui jurnal berulang ${row.name}?`, destructive: false, confirmText: "Setujui", testId: "rj-approve-dialog",
+        description: [
+          `${fmtRp(row.amount)} · ${row.frequency_label}, ${dayLabel(row.day)}${row.max_runs ? ` · maks. ${row.max_runs}×` : ""} · dibuat ${row.created_by_name || "—"}`,
+          "", journalLinesText(row.lines), "",
+          "Setelah disetujui, jurnal ini diposting otomatis tiap jadwal tanpa ditanya lagi.",
+        ].join("\n"),
+      });
+      if (!ok) return;
+    } else {
+      body.reason = await promptDialog({ title: `Tolak jurnal berulang ${row.name}?`, label: "Alasan", required: true, multiline: true,
+        destructive: true, confirmText: "Tolak", testId: "rj-reject-dialog",
+        description: "Tidak diposting lagi sampai pembuatnya memperbaiki dan orang lain menyetujuinya." });
+      if (body.reason == null) return;
+    }
+    try {
+      await api.post(`/finance/recurring-journals/${row.id}/${approve ? "approve" : "reject"}`, body);
+      toast.success(approve ? `${row.name} disetujui` : `${row.name} ditolak`);
+    } catch (e) { toast.error(errMsg(e, "Gagal memproses")); }
+    load();
+  }, [load]);
+
+  // Penyusun (pembuat/penyunting) tidak menyetujui templatnya sendiri — sama dengan server.
+  const isMaker = useCallback((r) => r.created_by === user?.id || (r.edited_by || []).includes(user?.id), [user?.id]);
+  const waiting = rows.filter((r) => ["pending", "legacy"].includes(r.approval_status));
+  const held = rows.filter((r) => r.held).length;
+
   const columns = useMemo(() => [
     { key: "name", label: "Nama", primary: true, sortable: true,
       render: (r) => (
         <div className="max-w-[280px]">
           <div className="truncate">{r.name}</div>
-          {r.last_error
+          {r.approval_status === "rejected"
+            ? <div className="text-xs text-red-700 dark:text-red-400 truncate" title={r.rejected_reason}>Ditolak: {r.rejected_reason}</div>
+            : r.held
+            ? <div className="text-xs text-amber-800 dark:text-amber-400">Tertahan sejak {fmtDate(r.next_run_date)} — menunggu persetujuan</div>
+            : r.last_error
             ? <div className="text-xs text-red-700 dark:text-red-400 truncate" title={r.last_error}>Gagal: {r.last_error}</div>
             : r.description && <div className="text-xs text-muted-foreground truncate">{r.description}</div>}
         </div>
@@ -244,14 +291,27 @@ export default function RecurringJournals() {
       render: (r) => `${r.run_count || 0}${r.max_runs ? `/${r.max_runs}` : ""}` },
     { key: "amount", label: "Nominal", numeric: true, sortable: true, render: (r) => fmtRp(r.amount) },
     { key: "status", label: "Status", render: (r) => <StatusPill status={r.status} label={STATUS_LABEL[r.status]} /> },
+    { key: "approval_status", label: "Persetujuan",
+      render: (r) => {
+        const [st, label] = APPROVAL[r.approval_status] || APPROVAL.pending;
+        return <span data-testid={`rj-approval-${r.id}`}><StatusPill status={st} label={label} /></span>;
+      } },
   ], []);
 
-  const rowAction = (r) => (
+  const rowAction = (r) => {
+    const undecided = ["pending", "legacy"].includes(r.approval_status);
+    const canApprove = canPost && undecided && r.status !== "ended" && (!isMaker(r) || hasSodOverride(user));
+    const canRun = canManage && r.status === "active" && RUNNABLE.includes(r.approval_status);
+    const run = { label: "Posting sekarang", icon: Play, testId: `rj-run-${r.id}` };
+    return (
     <RowActions
       testId={`rj-actions-${r.id}`}
-      primary={canManage && r.status === "active"
-        ? { label: "Posting sekarang", icon: Play, onClick: () => act(r, "run"), testId: `rj-run-${r.id}` } : null}
+      primary={canApprove ? { label: "Setujui", icon: Check, onClick: () => decide(r, true), testId: `rj-approve-${r.id}` }
+        : canRun ? { ...run, onClick: () => act(r, "run") } : null}
       items={[
+        { ...run, hidden: !(canApprove && canRun), onSelect: () => act(r, "run") },
+        { label: "Tolak", icon: X, destructive: true, hidden: !(canPost && undecided), onSelect: () => decide(r, false),
+          testId: `rj-reject-${r.id}` },
         { label: "Ubah", icon: Pencil, hidden: !canManage, onSelect: () => setDialog({ open: true, initial: r }),
           testId: `rj-edit-${r.id}` },
         { label: "Jeda", icon: Pause, hidden: !canManage || r.status !== "active", onSelect: () => act(r, "pause"),
@@ -264,7 +324,8 @@ export default function RecurringJournals() {
           testId: `rj-delete-${r.id}` },
       ]}
     />
-  );
+    );
+  };
 
   return (
     <div className="space-y-3 lg:space-y-4" data-testid="recurring-journals-page">
@@ -274,28 +335,29 @@ export default function RecurringJournals() {
       <PageHeader
         icon={Repeat}
         title="Jurnal Berulang"
-        subtitle="Sewa, amortisasi, langganan & akrual rutin — diposting otomatis sesuai jadwal atas nama pembuatnya."
+        subtitle="Sewa, amortisasi, langganan & akrual rutin — diposting otomatis sesuai jadwal setelah disetujui orang kedua."
         actions={canManage ? (
           <Button onClick={() => setDialog({ open: true, initial: null })} data-testid="rj-new">
             <Plus className="h-4 w-4" />Buat Jurnal Berulang
           </Button>
         ) : null}
       />
+      {!loading && waiting.length > 0 && (
+        <p className="text-sm text-amber-800 dark:text-amber-400" data-testid="rj-waiting-note">
+          {waiting.length} jurnal berulang perlu diperiksa orang kedua{held ? ` — ${held} sudah lewat jadwal dan tertahan` : ""}.
+          {" "}Pembuat dan pengubahnya tidak bisa menyetujui sendiri.
+        </p>
+      )}
       <div className="glass-card overflow-hidden" data-testid="rj-card">
         <DataTable
           columns={columns} rows={rows} loading={loading} rowTestIdPrefix="rj" rowAction={rowAction}
           defaultSort={{ key: "next_run_date", dir: "asc" }}
           renderExpanded={(r) => (
             <div className="px-4 py-3 text-sm space-y-1" data-testid={`rj-detail-${r.id}`}>
-              {(r.lines || []).map((l, i) => (
-                <div key={i} className="grid grid-cols-[1fr_auto_auto] gap-4">
-                  <span>{l.coa_code} {l.coa_name}{l.memo ? <span className="text-muted-foreground"> · {l.memo}</span> : null}</span>
-                  <span className="tabular-nums w-28 text-right">{l.dr ? fmtRp(l.dr) : ""}</span>
-                  <span className="tabular-nums w-28 text-right">{l.cr ? fmtRp(l.cr) : ""}</span>
-                </div>
-              ))}
+              <JournalLines lines={r.lines} testId={`rj-lines-${r.id}`} />
               <div className="text-xs text-muted-foreground pt-1">
                 Mulai {fmtDate(r.start_date)}{r.end_date ? ` s.d. ${fmtDate(r.end_date)}` : ""} · dibuat {r.created_by_name}
+                {r.approved_by_name ? ` · disetujui ${r.approved_by_name} ${fmtDate(r.approved_at)}` : ""}
                 {r.last_je_doc_no && <> · terakhir <Link className="underline" to={`/finance/journals/${r.last_je_id}`}>{r.last_je_doc_no}</Link></>}
               </div>
             </div>

@@ -20,6 +20,7 @@ from typing import Optional
 from core.db import get_db
 from core.money import cents_to_float, read_cents
 from services._outlet_budget._common import pr_estimate_sen
+from services._procurement.pr_progress import with_progress
 from core.clock import days_ago_str, now_iso as _now
 
 
@@ -108,9 +109,13 @@ async def get_workboard(
         if not col:
             continue
         outlet = outlets_by_id.get(pr.get("outlet_id"), {})
-        line_count = len(pr.get("lines", []) or [])
+        pr = with_progress(pr)
+        lines = pr["lines"]
+        if pr["order_progress"] == "partial":      # M-135: kartu menampilkan sisa yang belum dipesan saja
+            lines = [{**ln, "qty": ln["qty_remaining"]} for ln in lines if ln["qty_remaining"] > 0]
+        line_count = len(lines)
         # Estimate total — Σ qty × est_cost eksak, dibulatkan sekali ke sen (ADR-0012)
-        est_total = pr_estimate_sen(pr.get("lines"), price_keys=("est_cost",))
+        est_total = pr_estimate_sen(lines, price_keys=("est_cost",))
         cards[col].append({
             "type": "pr",
             "id": pr["id"],
@@ -125,6 +130,7 @@ async def get_workboard(
             "date": pr.get("request_date"),
             "needed_by": pr.get("needed_by"),
             "line_count": line_count,
+            "order_progress": pr["order_progress"],
             "total": cents_to_float(est_total),
             "source": pr.get("source", "manual"),
             "url": f"/procurement/pr/{pr['id']}",

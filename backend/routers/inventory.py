@@ -150,7 +150,7 @@ async def list_a(
     items, meta = await inventory_service.list_adjustments(
         outlet_ids=outlet_ids, status=status, page=page, per_page=per_page,
     )
-    return ok_envelope(items, meta)
+    return ok_envelope(await approval_service.attach_viewer("stock_adjustment", items, user), meta)
 
 
 @router.post("/adjustments")
@@ -179,10 +179,10 @@ async def reject_a(id_: str, body: ReasonIn,
 
 
 @router.get("/adjustments/{id_}/approval-state")
-async def adjustment_approval_state(id_: str, user: dict = Depends(require_any_perm(
-        "inventory.movement.read", "inventory.adjustment.create", "inventory.adjustment.approve"))):
+async def adjustment_approval_state(id_: str, user: dict = Depends(approval_service.require_reader_or_approver(
+        "stock_adjustment", "inventory.movement.read", "inventory.adjustment.create", "inventory.adjustment.approve"))):
     await _adjustment(id_, user)  # R6-01: dulu cukup login
-    return ok_envelope(await inventory_service.get_adjustment_approval_state(id_))
+    return ok_envelope(await inventory_service.get_adjustment_approval_state(id_, user=user))
 
 
 # Opname

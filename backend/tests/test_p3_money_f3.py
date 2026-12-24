@@ -144,7 +144,7 @@ async def _build(db) -> dict:
     je = await _je(ctx, 250_000.4)
     s = await _stmt(ctx, [("TRF KELUAR SERVIS", -250_000.4), ("SETOR TUNAI", 1_000_000.6)])
     await set_manual_match(s["id"], "r1", "journal_entry", je["id"], user=A)
-    await commit_session(s["id"], user=A)
+    await commit_session(s["id"], user=A, reason="Setoran tunai menunggu slip")   # M-486: sisa baris wajib beralasan
     # tutup harian kemarin (slip setoran = lampiran yang diunggah hari ini)
     await db.attachments.insert_one({"id": "att-1", "filename": "slip.jpg", "created_at": FROZEN.isoformat(),
                                      "deleted_at": None})

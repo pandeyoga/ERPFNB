@@ -328,12 +328,6 @@ class GoodsReceiptLineIn(BodyIn):
     batch_no: Optional[Code] = None
     expiry_date: OptDate = Field(None, description="Tanggal kedaluwarsa YYYY-MM-DD (kosong = tidak ada)")
 
-    @model_validator(mode="after")
-    def _some_qty(self):
-        if not ((self.qty_received or 0) > 0 or (self.qty_rejected or 0) > 0):
-            raise PydanticCustomError("qty_zero", "Qty diterima (atau qty ditolak) harus lebih dari 0")
-        return self
-
 
 class GoodsReceiptIn(BodyIn):
     """POST /api/procurement/grs — penerimaan barang + invoice vendor (hutang)."""
@@ -350,6 +344,18 @@ class GoodsReceiptIn(BodyIn):
     notes: Optional[Text] = None
     lines: list[GoodsReceiptLineIn] = Field(min_length=1, max_length=500)
 
+    @field_validator("lines")
+    @classmethod
+    def _some_qty(cls, lines, info):
+        """M-161: baris PO tanpa qty = barang belum datang (dilewati service); tanpa PO setiap baris harus berisi."""
+        empty = [i for i, ln in enumerate(lines, 1) if not ((ln.qty_received or 0) > 0 or (ln.qty_rejected or 0) > 0)]
+        if len(empty) == len(lines):
+            raise PydanticCustomError("qty_zero", "Isi qty diterima atau qty ditolak minimal untuk satu barang")
+        if empty and not info.data.get("po_id"):
+            raise PydanticCustomError("qty_zero", "Baris {row}: qty diterima (atau qty ditolak) harus lebih dari 0",
+                                      {"row": empty[0]})
+        return lines
+
 
 class _PaymentFieldsIn(BodyIn):
     payee_id: Optional[Id] = None
@@ -365,6 +371,7 @@ class _PaymentFieldsIn(BodyIn):
     ap_ledger_id: Optional[Id] = None
     notes: Optional[Text] = None
     attachments: Optional[list[ReqId]] = Field(None, max_length=20)
+    outlet_id: Optional[Id] = None                                    # M-018: toko penanggung biaya; "" = Pusat
 
 
 class PaymentCreateIn(_PaymentFieldsIn):
@@ -446,6 +453,8 @@ class PaymentRunTemplateItemIn(BodyIn):
     wh_subtype: Optional[Short] = None
     wh_rate: Optional[Percent] = None                                 # PERSEN 0–100 (P0-6)
     wh_coa_id: Annotated[Optional[Id], BeforeValidator(_blank_none)] = None
+    outlet_id: Annotated[Optional[Id], BeforeValidator(_blank_none)] = None   # M-018: toko; kosong = Pusat
+    outlet_name: Optional[Short] = None                               # turunan server — diabaikan
     gl_debit_code: Optional[Short] = None                             # turunan server — diabaikan
     gl_debit_name: Optional[Short] = None                             # turunan server — diabaikan
     wh_rate_unit: Optional[Literal["percent"]] = None                 # turunan server — diabaikan
@@ -548,6 +557,13 @@ class RecurringJournalIn(BodyIn):
 
     def to_payload(self) -> dict:
         return self.model_dump(exclude_unset=True)
+
+
+class RecurringDecisionIn(BodyIn):
+    """POST /api/finance/recurring-journals/{tid}/approve | /reject. `rev` = content_rev templat yang dilihat penyetuju
+    (isi yang berubah sesudahnya → 409); `reason` wajib untuk reject (dicek service)."""
+    rev: Optional[Annotated[int, Field(strict=True, ge=0)]] = None
+    reason: Optional[Text] = None
 
 
 # ───────────────────────────── Aset tetap ─────────────────────────────
@@ -662,6 +678,11 @@ class CashVoucherIn(_IdemIn):
     outlet_id: Optional[Id] = None
     post_now: Optional[bool] = Field(None, strict=True)
     submit: Optional[bool] = Field(None, strict=True)
+
+    def to_payload(self) -> dict:
+        """`outlet_id: null` yang dikirim = "Pusat" (M-018); tidak dikirim = bawaan service (toko rekening)."""
+        out = super().to_payload()
+        return {**out, "outlet_id": self.outlet_id or None} if "outlet_id" in self.model_fields_set else out
 
 
 class FundTransferIn(BodyIn):
