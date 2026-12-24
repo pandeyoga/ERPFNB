@@ -239,3 +239,176 @@ def test_m149_old_rfq_without_store_can_be_corrected_before_accept(db):
         po = (await rs.accept_quote(rfq["id"], "v-1", BUYER))["po"]
         assert po["outlet_id"] == "o-2"
     run(go())
+
+
+# ─────────────────────────────── M-133 / M-135 PR → PO ───────────────────────────────
+
+def _ln(item: str, qty: float, unit: str, **kw) -> dict:
+    return {"item_id": item, "item_name": item.title(), "qty": qty, "unit": unit, **kw}
+
+
+async def _pr(*lines, outlet: str = "o-1") -> dict:
+    from services import procurement_service as ps
+    pr = await ps.create_pr({"outlet_id": outlet, "status": "submitted", "lines": list(lines)}, user=BUYER)
+    return await ps.approve_pr(pr["id"], user=FIN)
+
+
+async def _po(prs: list[dict], *lines, outlet: str = "o-1", **kw) -> dict:
+    from services import procurement_service as ps
+    return await ps.create_po({"vendor_id": "v-1", "outlet_id": outlet, "pr_ids": [p["id"] for p in prs],
+                               "lines": [{"unit_cost": 10_000, **ln} for ln in lines], **kw}, user=BUYER)
+
+
+async def _sisa(pr: dict) -> tuple:
+    """(status, kemajuan, sisa per baris) seperti dibaca layar."""
+    from services import procurement_service as ps
+    cur = await ps.get_pr_by_id(pr["id"])
+    return cur["status"], cur["order_progress"], [ln["qty_remaining"] for ln in cur["lines"]]
+
+
+def test_m135_lines_left_out_of_po_stay_open(db):
+    """PO-2612-0111: telur dicoret sebelum PO disimpan → PR tetap terbuka dengan sisa telur, dan bisa dipesan lagi."""
+    from services import procurement_service as ps
+
+    async def go():
+        pr = await _pr(_ln("susu", 10, "l"), _ln("telur", 30, "butir"))
+        assert await _sisa(pr) == ("approved", "none", [10, 30])
+        po1 = await _po([pr], _ln("susu", 10, "l"))
+        assert await _sisa(pr) == ("approved", "partial", [0, 30])
+        listed = next(p for p in (await ps.list_prs(status="approved"))[0] if p["id"] == pr["id"])
+        assert listed["order_progress"] == "partial"
+        assert listed["converted_to_po_ids"] == [po1["id"]]
+        po2 = await _po([pr], _ln("telur", 30, "butir"))
+        assert await _sisa(pr) == ("converted", "full", [0, 0])
+        # PO kedua batal → hanya telur yang terbuka lagi, susu tetap terpesan
+        await ps.cancel_po(po2["id"], user=BUYER, reason="Vendor tidak sanggup")
+        assert await _sisa(pr) == ("approved", "partial", [0, 30])
+        await ps.cancel_po(po1["id"], user=BUYER, reason="Salah vendor")
+        assert await _sisa(pr) == ("approved", "none", [10, 30])
+    run(go())
+
+
+def test_m135_reduced_qty_and_other_unit_leave_the_right_remainder(db):
+    async def go():
+        pr = await _pr(_ln("gula", 30, "kg"), _ln("susu", 10, "l"))
+        await _po([pr], _ln("gula", 1, "karung"), _ln("susu", 4_000, "ml"))      # 1 karung = 25 kg; 4.000 ml = 4 l
+        assert await _sisa(pr) == ("approved", "partial", [5, 6])
+        await _po([pr], _ln("gula", 5, "kg"), _ln("susu", 7, "l"))               # memesan lebih dari sisa: tetap habis
+        assert await _sisa(pr) == ("converted", "full", [0, 0])
+    run(go())
+
+
+def test_m135_consolidated_line_covers_each_pr_by_its_own_share(db):
+    """Satu baris PO gabungan dua PR (rujukan baris dari layar): PR yang barangnya dicoret tidak ikut terkonversi."""
+    async def go():
+        a = await _pr(_ln("susu", 10, "l"), _ln("telur", 30, "butir"))
+        b = await _pr(_ln("susu", 15, "l"))
+        c = await _pr(_ln("keju", 2, "kg"))
+        po = await _po([a, b, c], _ln("susu", 25, "l", pr_refs=[{"pr_id": a["id"], "line_index": 0},
+                                                               {"pr_id": b["id"], "line_index": 0}]))
+        assert po["pr_ids"] == [a["id"], b["id"]]
+        assert await _sisa(a) == ("approved", "partial", [0, 30])
+        assert await _sisa(b) == ("converted", "full", [0])
+        assert await _sisa(c) == ("approved", "none", [2])           # tidak ada barangnya di PO → tidak tersentuh
+    run(go())
+
+
+def test_m135_replaced_item_still_counts_for_its_pr_line(db):
+    """Barang PR diketik bebas lalu dipilih dari daftar item di form PO: rujukan baris menjaga PR tidak dipesan dua kali."""
+    async def go():
+        pr = await _pr({"item_name": "susu full cream", "qty": 6, "unit": "l"})
+        await _po([pr], _ln("susu", 6, "l", pr_refs=[{"pr_id": pr["id"], "line_index": 0}]))
+        assert await _sisa(pr) == ("converted", "full", [0])
+    run(go())
+
+
+def test_m135_rejected_po_reopens_pr(db):
+    """PO ditolak = barang tidak jadi dipesan; dulu PR-nya tetap 'Dikonversi' dan tidak ada yang membelinya."""
+    from services import procurement_service as ps
+
+    async def go():
+        pr = await _pr(_ln("susu", 10, "l"))
+        po = await _po([pr], _ln("susu", 10, "l"))
+        await ps.submit_po_for_approval(po["id"], user=BUYER)
+        await ps.reject_po(po["id"], user=FIN, reason="Harga terlalu tinggi")
+        assert await _sisa(pr) == ("approved", "none", [10])
+    run(go())
+
+
+def test_m135_close_pr_remainder_needs_reason_and_a_po(db):
+    from services import procurement_service as ps
+
+    async def go():
+        pr = await _pr(_ln("susu", 10, "l"), _ln("telur", 30, "butir"))
+        with pytest.raises(ValidationError):                      # belum ada PO sama sekali → bukan "sisa"
+            await ps.close_pr_remainder(pr["id"], user=BUYER, reason="Tidak jadi")
+        po = await _po([pr], _ln("susu", 10, "l"))
+        with pytest.raises(ValidationError):
+            await ps.close_pr_remainder(pr["id"], user=BUYER, reason=" ")
+        await ps.close_pr_remainder(pr["id"], user=BUYER, reason="Telur masih ada")
+        assert await _sisa(pr) == ("converted", "closed", [0, 0])
+        await ps.cancel_po(po["id"], user=BUYER, reason="Batal")          # semua terbuka lagi, termasuk yang ditutup
+        assert await _sisa(pr) == ("approved", "none", [10, 30])
+    run(go())
+
+
+def test_m135_old_converted_pr_keeps_old_rule(db):
+    """PR yang dikonversi versi lama (tanpa catatan per baris) tetap terbaca habis dan terbuka lagi bila PO-nya batal."""
+    from services import procurement_service as ps
+
+    async def go():
+        pr = await _pr(_ln("susu", 10, "l"), _ln("telur", 30, "butir"))
+        po = await _po([pr], _ln("susu", 10, "l"), _ln("telur", 30, "butir"))
+        await db.purchase_requests.update_one({"id": pr["id"]}, {"$unset": {"po_allocations": ""}})
+        assert await _sisa(pr) == ("converted", "full", [0, 0])
+        await ps.cancel_po(po["id"], user=BUYER, reason="Batal")
+        assert await _sisa(pr) == ("approved", "none", [10, 30])
+    run(go())
+
+
+def test_m135_two_partial_pos_at_once_do_not_order_twice(db, monkeypatch):
+    from services import procurement_service as ps
+    from tests.race import race, yield_db_ops
+
+    async def go():
+        pr = await _pr(_ln("susu", 10, "l"), _ln("telur", 30, "butir"))
+        body = {"vendor_id": "v-1", "outlet_id": "o-1", "pr_ids": [pr["id"]], "lines": [_ln("susu", 10, "l", unit_cost=1)]}
+        yield_db_ops(monkeypatch)
+        ok, errs = await race(ps.create_po(dict(body), user=BUYER), ps.create_po(dict(body), user=BUYER))
+        pos = await db.purchase_orders.count_documents({"pr_ids": pr["id"]})
+        assert pos == 1 and len(ok) == 1, (ok, errs)               # yang kalah ditolak, bukan membuat PO kembar
+        assert await _sisa(pr) == ("approved", "partial", [0, 30])
+    run(go())
+
+
+def test_m133_po_for_one_store_refuses_other_stores_pr(db):
+    """PO-2612-0116: PR dua toko menjadi satu PO ke satu toko tanpa peringatan → kini ditolak dengan penjelasan."""
+    async def go():
+        a = await _pr(_ln("susu", 10, "l"), outlet="o-1")
+        b = await _pr(_ln("susu", 15, "l"), outlet="o-2")
+        with pytest.raises(ValidationError) as e:
+            await _po([a, b], _ln("susu", 25, "l"), outlet="o-1")
+        assert b["doc_no"] in _err(e) and "Toko Dua" in _err(e) and "toko" in _err(e).lower()
+        assert await _sisa(a) == ("approved", "none", [10]) and await _sisa(b) == ("approved", "none", [15])
+        assert await db.purchase_orders.count_documents({}) == 0
+        await _po([a], _ln("susu", 10, "l"), outlet="o-1")
+        await _po([b], _ln("susu", 15, "l"), outlet="o-2")
+        assert (await _sisa(a))[0] == (await _sisa(b))[0] == "converted"
+    run(go())
+
+
+def test_m135_rfq_from_pr_asks_only_for_the_remainder(db):
+    from services import rfq_service as rs
+
+    async def go():
+        pr = await _pr(_ln("susu", 10, "l"), _ln("telur", 30, "butir"))
+        await _po([pr], _ln("susu", 10, "l"))
+        rfq = await rs.create_rfq({"title": "Telur", "vendor_ids": ["v-2"], "pr_ids": [pr["id"]]}, BUYER)
+        assert rfq["outlet_id"] == "o-1"
+        assert [(it["item_id"], it["qty"], it["uom"]) for it in rfq["items"]] == [("telur", 30, "butir")]
+        await rs.upsert_quote(rfq["id"], "v-2", _harga(rfq, 2_000))
+        await rs.accept_quote(rfq["id"], "v-2", BUYER)
+        assert await _sisa(pr) == ("converted", "full", [0, 0])
+        with pytest.raises(ValidationError):
+            await rs.create_rfq({"title": "Lagi", "vendor_ids": ["v-2"], "pr_ids": [pr["id"]]}, BUYER)
+    run(go())

@@ -27,6 +27,8 @@ BODY_HINTS: dict[str, str] = {
         '{"reason": "<alasan wajib>", "reverse_date": "YYYY-MM-DD (opsional)"} — hanya GR yang hutangnya belum'
         ' dibayar/dipotong; stok, hutang & jurnal dibalik.'),
     "POST /api/procurement/grs/{id_}/approve-match": '{"note": "<catatan persetujuan selisih, wajib>"}',
+    "POST /api/procurement/prs/{id_}/close": (
+        '{"reason": "<alasan wajib>"} — tutup sisa PR yang sudah dipesan sebagian (barang sisanya tidak jadi dibeli).'),
     "POST /api/procurement/pos/{id_}/close": (
         '{"reason": "<alasan wajib>"} — tutup sisa PO berstatus partial (PO tanpa penerimaan: pakai cancel).'),
     "POST /api/rfq": (

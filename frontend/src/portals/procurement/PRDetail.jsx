@@ -1,7 +1,7 @@
 /** PR Detail — view + multi-tier approve/reject + ApprovalChain + ApprovalProgress. */
 import { useEffect, useState, useCallback } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, CheckCircle2, XCircle, ArrowRight, ShoppingCart, FileText } from "lucide-react";
+import { ArrowLeft, CheckCircle2, XCircle, ArrowRight, ShoppingCart, FileText, ListX } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -16,10 +16,10 @@ import ApprovalProgress from "@/components/shared/ApprovalProgress";
 import LoadingState from "@/components/shared/LoadingState";
 import DataTable from "@/components/shared/DataTable";
 import EmptyState from "@/components/shared/EmptyState";
-import { fmtRp, fmtDate } from "@/lib/format";
+import { fmtRp, fmtDate, fmtNumber } from "@/lib/format";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
-import { confirmDialog } from "@/components/shared/confirmDialog";
+import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
 
 import { fetchAll } from "@/lib/api";
 import KeyFacts from "@/components/shared/KeyFacts";
@@ -75,6 +75,23 @@ export default function PRDetail() {
     } finally { setActing(false); }
   }
 
+  async function closeRemainder() {
+    const why = await promptDialog({
+      title: "Tutup sisa PR?",
+      description: "Barang yang belum dipesan dianggap tidak jadi dibeli dan PR keluar dari daftar kerja. PO yang sudah dibuat tidak berubah.",
+      label: "Alasan", placeholder: "Mis. stok masih cukup", confirmText: "Tutup sisa PR", testId: "pr-close-remainder-dialog",
+    });
+    if (!why) return;
+    try {
+      setActing(true);
+      await api.post(`/procurement/prs/${id}/close`, { reason: why });
+      toast.success("Sisa PR ditutup");
+      load();
+    } catch (e) {
+      toast.error(e.response?.data?.errors?.[0]?.message || "Gagal menutup sisa PR");
+    } finally { setActing(false); }
+  }
+
   if (loading) return <LoadingState rows={6} />;
   if (!pr) return (
     <div className="glass-card" data-testid="pr-detail-not-found">
@@ -105,6 +122,10 @@ export default function PRDetail() {
   }
 
   const docNo = pr.doc_no || `PR ${pr.id.slice(0, 8)}`;
+  // M-135: PR yang baru dipesan sebagian tetap terbuka dengan sisa per baris
+  const progress = pr.order_progress || "none";
+  const openCount = (pr.lines || []).filter(ln => Number(ln.qty_remaining) > 0).length;
+  const poNo = Object.fromEntries((pr.po_allocations || []).map(a => [a.po_id, a.po_no]));
 
   return (
     <div className="space-y-3 lg:space-y-4 max-w-5xl mx-auto" data-testid="pr-detail-page">
@@ -120,9 +141,14 @@ export default function PRDetail() {
           actions={
             <div className="flex items-center gap-2 flex-wrap" data-testid="pr-detail-actions">
               {/* Convert to PO — visible only when approved and user has PO create permission */}
+              {pr.status === "approved" && progress === "partial" && can("procurement.po.create") && (
+                <Button variant="outline" onClick={closeRemainder} disabled={acting} data-testid="pr-close-remainder">
+                  <ListX /> Tutup sisa PR
+                </Button>
+              )}
               {pr.status === "approved" && can("procurement.po.create") && (
                 <Button onClick={() => navigate(`/procurement/po/new?pr=${id}`)} data-testid="pr-convert-to-po-btn">
-                  <ShoppingCart /> Buat PO dari PR <ArrowRight />
+                  <ShoppingCart /> {progress === "partial" ? "Buat PO dari sisa PR" : "Buat PO dari PR"} <ArrowRight />
                 </Button>
               )}
               {canRejectNow && (
@@ -142,6 +168,8 @@ export default function PRDetail() {
           {/* Fakta kunci di header, bukan kartu tipis (DESIGN_SYSTEM §10.10) */}
           <KeyFacts testId="pr-info-card" items={[
             { label: "Status", value: <StatusPill status={pr.status} /> },
+            { label: "Pemesanan", testId: "pr-info-order-progress", hidden: !["partial", "closed"].includes(progress),
+              value: progress === "closed" ? "Sisa ditutup" : `Partial: sisa ${openCount} dari ${pr.lines.length} item` },
             { label: "Toko", value: outletName, testId: "pr-info-outlet" },
             { label: "Tanggal pengajuan", value: fmtDate(pr.request_date), testId: "pr-info-date" },
             { label: "Tanggal dibutuhkan", value: pr.needed_by ? fmtDate(pr.needed_by) : "—", testId: "pr-info-needed" },
@@ -176,6 +204,13 @@ export default function PRDetail() {
               render: (ln) => <span className="font-medium">{ln.item_name}</span> },
             { key: "qty", label: "Qty", numeric: true },
             { key: "unit", label: "Unit", render: (ln) => <span className="text-muted-foreground">{ln.unit}</span> },
+            ...(progress === "none" ? [] : [{ key: "qty_remaining", label: "Belum dipesan", numeric: true,
+              render: (ln) => {
+                const left = progress === "closed" ? Number(ln.qty) - Number(ln.qty_ordered) : Number(ln.qty_remaining);
+                return left > 0
+                  ? <span className={progress === "closed" ? "text-muted-foreground" : "text-amber-800 dark:text-amber-400"}>{fmtNumber(left, 3)}{progress === "closed" ? " (ditutup)" : ""}</span>
+                  : <span className="text-muted-foreground">—</span>;
+              } }]),
             { key: "est_cost", label: "Est. harga", numeric: true, render: (ln) => fmtRp(ln.est_cost || 0) },
             { key: "subtotal", label: "Subtotal", numeric: true,
               render: (ln) => <span className="font-medium" data-testid={`pr-line-subtotal-${ln._idx}`}>{fmtRp(Number(ln.qty || 0) * Number(ln.est_cost || 0))}</span> },
@@ -183,7 +218,7 @@ export default function PRDetail() {
           ]}
           footer={
             <tr className="font-semibold" data-testid="pr-totals-row">
-              <td colSpan={4} className="px-4 py-3 text-right">Total Estimasi</td>
+              <td colSpan={progress === "none" ? 4 : 5} className="px-4 py-3 text-right">Total Estimasi</td>
               <td className="px-4 py-3 text-right tabular-nums" data-testid="pr-total-est">{fmtRp(totalEst)}</td>
               <td />
             </tr>
@@ -204,6 +239,9 @@ export default function PRDetail() {
               <strong className="text-red-700 dark:text-red-400">Ditolak:</strong> {pr.rejected_reason}
             </div>
           )}
+          {pr.remainder_closed_reason && (
+            <p className="mt-3 text-sm" data-testid="pr-remainder-closed"><strong>Sisa ditutup:</strong> {pr.remainder_closed_reason}</p>
+          )}
           {pr.converted_to_po_ids?.length > 0 && (
             <div className="mt-3 text-sm" data-testid="pr-converted-pos">
               <strong>Sudah dibuatkan PO:</strong>
@@ -211,7 +249,7 @@ export default function PRDetail() {
                 {pr.converted_to_po_ids.map(p => (
                   <li key={p}>
                     <Link to={`/procurement/po/${p}`} className="text-primary hover:underline" data-testid={`pr-converted-po-link-${p}`}>
-                      Lihat PO {p.slice(0, 8)}
+                      {poNo[p] || `Lihat PO ${p.slice(0, 8)}`}
                     </Link>
                   </li>
                 ))}

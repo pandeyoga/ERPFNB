@@ -372,7 +372,7 @@ function KanbanCard({ card, dragging = false }) {
         </div>
         <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-border/30">
           <span className="text-muted-foreground" data-testid={`wb-card-lines-${card.id}`}>
-            {card.line_count} item
+            {card.line_count} item{card.order_progress === "partial" ? " belum dipesan" : ""}
           </span>
           {card.total > 0 && (
             <span className="font-semibold tabular-nums" data-testid={`wb-card-total-${card.id}`}>{fmtRp(card.total)}</span>

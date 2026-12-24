@@ -18,8 +18,9 @@ from services import approval_service, journal_service, outlet_budget_service, t
 from services._inventory import batches as inv_batches
 from services._inventory import movement_types as MT
 from services._inventory import valuation as inv_valuation
-from services._inventory.units import validate_line_units
+from services._inventory.units import load_items, validate_line_units
 from services._money.spec import mark
+from services._procurement import pr_progress
 from utils.invoice_no import AP_ACTIVE_STATUSES, GR_ACTIVE_STATUSES, normalize_invoice_no
 from utils.number_series import next_doc_no
 from core.clock import now_iso as _now
@@ -45,7 +46,7 @@ async def get_pr_by_id(id_: str) -> dict | None:
     """Fetch a single PR by id."""
     db = get_db()
     doc = await db.purchase_requests.find_one({"id": id_, "deleted_at": None})
-    return serialize(doc) if doc else None
+    return pr_progress.with_progress(serialize(doc)) if doc else None
 
 
 async def list_prs(
@@ -63,7 +64,7 @@ async def list_prs(
     skip = (page - 1) * per_page
     items = await db.purchase_requests.find(q).sort([("created_at", -1)]).skip(skip).limit(per_page).to_list(per_page)
     total = await db.purchase_requests.count_documents(q)
-    return [serialize(d) for d in items], {"page": page, "per_page": per_page, "total": total}
+    return [pr_progress.with_progress(serialize(d)) for d in items], {"page": page, "per_page": per_page, "total": total}
 
 
 async def create_pr(payload: dict, *, user: dict) -> dict:
@@ -181,6 +182,40 @@ async def list_pos(
     return [serialize(d) for d in items], {"page": page, "per_page": per_page, "total": total}
 
 
+async def _check_prs_for_po(pr_ids: list[str], outlet_id: str) -> None:
+    """PR sumber harus approved dan milik toko tujuan PO (M-133: dulu barang PR toko lain ikut dikirim & dibebankan ke
+    toko PO tanpa peringatan). PR tanpa toko (pusat) boleh untuk toko mana pun."""
+    db = get_db()
+    prs = await db.purchase_requests.find({"id": {"$in": pr_ids}, "deleted_at": None}).to_list(None) if pr_ids else []
+    if len(prs) != len(pr_ids) or any(p.get("status") != "approved" for p in prs):
+        raise ValidationError("Hanya PR berstatus approved yang bisa dikonversi ke PO", field="pr_ids")
+    other = [p for p in prs if p.get("outlet_id") and p["outlet_id"] != outlet_id]
+    if other:
+        names = {o["id"]: o.get("name") async for o in db.outlets.find(
+            {"id": {"$in": [outlet_id, *(p["outlet_id"] for p in other)]}}, {"_id": 0, "id": 1, "name": 1})}
+        which = ", ".join(f"{p.get('doc_no')} ({names.get(p['outlet_id']) or 'toko lain'})" for p in other)
+        raise ValidationError(f"PO ini untuk {names.get(outlet_id)}, tetapi {which} milik toko lain — buat PO terpisah "
+                              "untuk tiap toko", field="pr_ids", code="PR_OUTLET_MISMATCH")
+
+
+async def _link_pr(pr: dict, po: dict, parts: Optional[list[dict]]) -> None:
+    """Catat bagian PR yang dipesan PO ini & tetapkan status akhirnya (klaim create_po sudah memegang `converted`)."""
+    allocs = [{"po_id": po["id"], "po_no": po["doc_no"], **a} for a in parts or []]
+    full = bool(allocs) and pr_progress.is_full({**pr, "po_allocations": [*(pr.get("po_allocations") or []), *allocs]})
+    upd: dict = {"$set": {"status": "converted" if full else "approved", "updated_at": _now(),
+                          **({} if full else {"converted_at": None})}}
+    if allocs:
+        upd |= {"$addToSet": {"converted_to_po_ids": po["id"]}, "$push": {"po_allocations": {"$each": allocs}}}
+    res = await get_db().purchase_requests.update_one({"id": pr["id"], "status": "converted"}, upd)
+    if not res.matched_count:       # klaim lepas (mis. PO lain dari PR ini dibatalkan bersamaan) → jangan ada PO tanpa tautan
+        raise ConflictError(f"{pr.get('doc_no')} berubah bersamaan — muat ulang lalu simpan lagi")
+
+
+async def _unlink_po(po_id: str, pr_ids: list[str]) -> None:
+    await get_db().purchase_requests.update_many({"id": {"$in": pr_ids}}, {
+        "$pull": {"converted_to_po_ids": po_id, "po_allocations": {"po_id": po_id}}})
+
+
 async def create_po(payload: dict, *, user: dict) -> dict:
     db = get_db()
     if not payload.get("lines"):
@@ -195,12 +230,8 @@ async def create_po(payload: dict, *, user: dict) -> dict:
     await master_refs.require_ref("outlets", payload["outlet_id"], field="outlet_id")
     await master_refs.require_refs("items", [ln.get("item_id") for ln in payload["lines"] if isinstance(ln, dict)],
                                    field="lines.item_id")
-    pr_ids = payload.get("pr_ids") or []
-    if pr_ids:
-        bad = await db.purchase_requests.count_documents(
-            {"id": {"$in": pr_ids}, "$or": [{"status": {"$ne": "approved"}}, {"deleted_at": {"$ne": None}}]})
-        if bad or await db.purchase_requests.count_documents({"id": {"$in": pr_ids}}) != len(set(pr_ids)):
-            raise ValidationError("Hanya PR berstatus approved yang bisa dikonversi ke PO", field="pr_ids")
+    pr_ids = list(dict.fromkeys(payload.get("pr_ids") or []))
+    await _check_prs_for_po(pr_ids, payload["outlet_id"])
     doc_no = await next_doc_no("PO")
     rows = []          # sen (P3/F4, ADR-0012): nominal baris dibulatkan sekali, total = Σ baris
     for i, ln in enumerate(payload["lines"]):
@@ -232,7 +263,7 @@ async def create_po(payload: dict, *, user: dict) -> dict:
         "doc_no": doc_no,
         "vendor_id": payload["vendor_id"],
         "outlet_id": payload["outlet_id"],
-        "pr_ids": payload.get("pr_ids", []),
+        "pr_ids": pr_ids,
         "order_date": payload.get("order_date")
             or _biz_today(),
         "expected_delivery_date": payload.get("expected_delivery_date"),
@@ -250,32 +281,38 @@ async def create_po(payload: dict, *, user: dict) -> dict:
     }
     # R2-06 (audit 2026-12-12): PR approved → converted lewat klaim atomik (CAS) — dua PO dari PR yang sama bersamaan:
     # satu menang, sisanya 409 (dulu keduanya lolos cek lalu sama-sama mengonversi). PO + tautan PR satu transaksi.
-    doc["pr_ids"] = list(dict.fromkeys(doc["pr_ids"]))
-    claimed_prs: list[str] = []
+    # M-135: sesudah klaim, qty PO dibagi ke baris PR; PR yang masih bersisa kembali `approved` dengan sisanya.
+    claimed_prs: list[dict] = []
+    links: dict[str, list[dict]] = {}
 
     async def _write() -> None:
         doc.pop("_id", None)  # percobaan ulang transaksi
         await db.purchase_orders.insert_one(doc)
         try:
-            if doc["pr_ids"]:
-                await db.purchase_requests.update_many(
-                    {"id": {"$in": doc["pr_ids"]}, "status": "converted"},
-                    {"$addToSet": {"converted_to_po_ids": doc["id"]}})
+            for pr in claimed_prs:
+                await _link_pr(pr, doc, links.get(pr["id"]))
         except Exception:
             if not tx_active():
                 await db.purchase_orders.delete_one({"id": doc["id"]})
+                await _unlink_po(doc["id"], pr_ids)
             raise
 
     try:
-        for pid in doc["pr_ids"]:
-            await claim_transition("purchase_requests", pid, "approved", "converted",
-                                   set_fields={"converted_at": _now(), "updated_by": user["id"]},
-                                   message="PR sudah dikonversi ke PO lain / tidak lagi approved — muat ulang halaman")
-            claimed_prs.append(pid)
+        for pid in pr_ids:
+            pr = await claim_transition("purchase_requests", pid, "approved", "converted",
+                                        set_fields={"converted_at": _now(), "updated_by": user["id"]},
+                                        message="PR sudah dikonversi ke PO lain / tidak lagi approved — muat ulang halaman")
+            claimed_prs.append({**pr, "po_allocations": pr.get("po_allocations") or []})
+        if pr_ids:
+            links = pr_progress.allocate(claimed_prs, lines, await load_items(ln.get("item_id") for ln in lines))
+            if not links:
+                raise ConflictError("Tidak ada baris PO yang cocok dengan sisa PR — barangnya mungkin sudah dipesan di PO "
+                                    "lain. Muat ulang, atau buat PO tanpa PR", code="PR_LINE_ALREADY_ORDERED")
+            doc["pr_ids"] = [pid for pid in pr_ids if pid in links]     # PR yang semua barangnya dicoret: tidak tertaut
         await run_in_transaction(_write)
     except BaseException:
-        for pid in claimed_prs:
-            await release_claim("purchase_requests", pid, "converted", "approved")
+        for pr in claimed_prs:
+            await release_claim("purchase_requests", pr["id"], "converted", "approved")
         raise
     await audit_log(user_id=user["id"], entity_type="purchase_order",
                     entity_id=doc["id"], action="create")
@@ -330,6 +367,8 @@ async def approve_po(id_: str, *, user: dict, note: str | None = None) -> dict:
 
 async def reject_po(id_: str, *, user: dict, reason: str) -> dict:
     res = await approval_service.reject("purchase_order", id_, user=user, reason=reason)
+    if res["entity"].get("status") == "rejected":
+        await _release_prs(res["entity"], user=user)     # M-135: barangnya tidak jadi dipesan → PR terbuka lagi
     return res["entity"]
 
 
@@ -375,15 +414,22 @@ async def _posted_gr_count(po_id: str) -> int:
 
 
 async def _release_prs(po: dict, *, user: dict) -> None:
-    """R2-06: PR yang dikonversi ke PO yang batal dilepas kembali ke `approved` (bila tidak dipakai PO aktif lain)."""
+    """R2-06/M-135: baris PR yang dipesan PO batal/ditolak ini terbuka lagi → PR kembali `approved` dengan sisanya
+    (sisa yang pernah ditutup ikut terbuka). PR konversi versi lama: terbuka bila tidak dipakai PO aktif lain."""
     db = get_db()
     pr_ids = po.get("pr_ids") or []
     if not pr_ids:
         return
-    await db.purchase_requests.update_many({"id": {"$in": pr_ids}}, {"$pull": {"converted_to_po_ids": po["id"]}})
-    await db.purchase_requests.update_many(
-        {"id": {"$in": pr_ids}, "status": "converted", "converted_to_po_ids": {"$size": 0}},
-        {"$set": {"status": "approved", "updated_at": _now(), "updated_by": user["id"]}})
+    await _unlink_po(po["id"], pr_ids)
+    for pr in await db.purchase_requests.find({"id": {"$in": pr_ids}, "status": "converted"}).to_list(None):
+        if "po_allocations" in pr:
+            reopen = not pr_progress.is_full({**pr, "remainder_closed_at": None})
+        else:
+            reopen = not pr.get("converted_to_po_ids")
+        if reopen:
+            await db.purchase_requests.update_one({"id": pr["id"], "status": "converted"}, {
+                "$set": {"status": "approved", "converted_at": None, "updated_at": _now(), "updated_by": user["id"]},
+                "$unset": {"remainder_closed_at": "", "remainder_closed_reason": "", "remainder_closed_by": ""}})
 
 
 async def cancel_po(id_: str, *, user: dict, reason: str) -> dict:
@@ -464,6 +510,26 @@ async def submit_pr(id_: str, *, user: dict) -> dict:
     except Exception:  # noqa: BLE001
         pass
     return serialize(await db.purchase_requests.find_one({"id": id_}))
+
+
+async def close_pr_remainder(id_: str, *, user: dict, reason: str) -> dict:
+    """M-135: sisa PR yang memang tidak jadi dibeli ditutup dengan alasan (`approved` sebagian dipesan → `converted`),
+    supaya hilang dari daftar kerja karena keputusan orang, bukan diam-diam."""
+    reason = (reason or "").strip()
+    if not reason:
+        raise ValidationError("Alasan menutup sisa PR wajib diisi", field="reason")
+    pr = await get_pr_by_id(id_)
+    if not pr:
+        raise NotFoundError("PR")
+    if pr.get("status") != "approved" or pr["order_progress"] != "partial":
+        raise ValidationError("Hanya PR yang sudah dipesan sebagian yang bisa ditutup sisanya", field="status")
+    await claim_transition("purchase_requests", id_, "approved", "converted",
+                           set_fields={"converted_at": _now(), "remainder_closed_at": _now(), "updated_by": user["id"],
+                                       "remainder_closed_reason": reason, "remainder_closed_by": user["id"]},
+                           message="Status PR sudah berubah — muat ulang halaman")
+    await audit_log(user_id=user["id"], entity_type="purchase_request", entity_id=id_, action="close_remainder",
+                    reason=reason)
+    return await get_pr_by_id(id_)
 
 
 async def vendor_open_obligations(vendor_id: str) -> dict:

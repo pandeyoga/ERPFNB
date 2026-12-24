@@ -118,6 +118,14 @@ async def reject_pr(id_: str, body: ReasonIn,
         id_, user=user, reason=body.reason or ""))
 
 
+@router.post("/prs/{id_}/close")
+async def close_pr_remainder(id_: str, payload: ReasonIn,
+                             user: dict = Depends(require_perm("procurement.po.create"))):
+    """M-135: tutup sisa PR yang tidak jadi dibeli (PR sudah dipesan sebagian). Body: {reason} wajib."""
+    await _pr_in_scope(id_, user)
+    return ok_envelope(await procurement_service.close_pr_remainder(id_, user=user, reason=payload.reason or ""))
+
+
 @router.get("/prs/{id_}/approval-state")
 async def pr_approval_state(id_: str,
                              user: dict = Depends(require_any_perm(*_PR_READ))):

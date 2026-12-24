@@ -1,11 +1,12 @@
 /** Procurement → PR Consolidation
- * Multi-PR aggregation: filter PRs (status=approved, vendor, period),
- * select multiple, group by item, generate consolidated PO draft.
+ * Gabungkan beberapa PR disetujui menjadi draf PO: barang yang sama dijumlahkan, SATU PO per toko tujuan (M-133),
+ * hanya sisa yang belum dipesan (M-135).
  */
 import { useEffect, useMemo, useState, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { ClipboardList, ShoppingCart, CheckSquare, Square, ArrowRight, Package } from "lucide-react";
-import api, { unwrap } from "@/lib/api";
+import { fetchAll, unwrap } from "@/lib/api";
+import { encodePrefill } from "@/lib/prefill";
 import PageHeader from "@/components/shared/PageHeader";
 import LoadingState from "@/components/shared/LoadingState";
 import EmptyState from "@/components/shared/EmptyState";
@@ -16,14 +17,11 @@ import DataTable from "@/components/shared/DataTable";
 import { fmtRp, fmtDate, fmtNumber } from "@/lib/format";
 import { toast } from "sonner";
 import useOutletScope from "@/hooks/useOutletScope";
-
-/** Harga baris PR disimpan sebagai `est_cost` (lihat PRForm); `unit_cost` hanya fallback data lama.
- *  Sebelumnya hanya `unit_cost` yang dibaca → total & harga PO hasil konsolidasi selalu Rp 0. */
-const lineCost = (ln) => Number(ln.est_cost ?? ln.unit_cost ?? 0);
+import { consolidateByOutlet, openPrLines } from "./poDraft";
 
 export default function PRConsolidation() {
   const navigate = useNavigate();
-  const { scopedOutlets: outlets, allLabel } = useOutletScope(); // toko dalam konteks TopNav
+  const { scopedOutlets: outlets, allOutlets, allLabel } = useOutletScope(); // toko dalam konteks TopNav
   const [prs, setPrs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [filters, setFilters] = useState({ status: "approved", outlet_id: "" });
@@ -32,7 +30,7 @@ export default function PRConsolidation() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const pRes = await api.get("/procurement/prs", { params: { status: filters.status, outlet_id: filters.outlet_id, per_page: 100 } });
+      const pRes = await fetchAll("/procurement/prs", { status: filters.status, outlet_id: filters.outlet_id }, 100);
       setPrs(unwrap(pRes) || []);
     } catch (e) {
       toast.error("Gagal memuat PR");
@@ -47,58 +45,28 @@ export default function PRConsolidation() {
       return next;
     });
   }
+  // Hanya PR disetujui yang bisa jadi PO; status lain tampil untuk dilihat saja
+  const selectable = useMemo(() => prs.filter((p) => p.status === "approved"), [prs]);
+  const allSelected = selectable.length > 0 && selectable.every((p) => selectedIds.has(p.id));
   function toggleAll() {
-    if (selectedIds.size === prs.length) setSelectedIds(new Set());
-    else setSelectedIds(new Set(prs.map((p) => p.id)));
+    setSelectedIds(allSelected ? new Set() : new Set(selectable.map((p) => p.id)));
   }
 
-  // Aggregate selected PRs by item
-  const consolidated = useMemo(() => {
-    const selected = prs.filter((p) => selectedIds.has(p.id));
-    const byItem = {};
-    for (const p of selected) {
-      for (const ln of p.lines || []) {
-        const k = ln.item_id || ln.item_name;
-        if (!byItem[k]) {
-          byItem[k] = {
-            item_id: ln.item_id,
-            item_name: ln.item_name,
-            unit: ln.unit,
-            qty: 0,
-            total_cost: 0,
-            sources: [],
-          };
-        }
-        byItem[k].qty += Number(ln.qty || 0);
-        byItem[k].total_cost += Number(ln.qty || 0) * lineCost(ln);
-        byItem[k].sources.push({ pr_doc: p.doc_no, pr_id: p.id, qty: ln.qty, outlet: p.outlet_id });
-      }
-    }
-    return Object.values(byItem);
-  }, [prs, selectedIds]);
+  const groups = useMemo(
+    () => consolidateByOutlet(selectable.filter((p) => selectedIds.has(p.id))),
+    [selectable, selectedIds],
+  );
+  const itemCount = groups.reduce((n, g) => n + g.lines.length, 0);
+  const outletName = (id) => (allOutlets || outlets).find((o) => o.id === id)?.name || "Tanpa toko (pusat)";
 
-  const grandTotal = consolidated.reduce((s, c) => s + c.total_cost, 0);
-  const outletMap = Object.fromEntries(outlets.map((o) => [o.id, o]));
-
-  function generatePO() {
-    if (consolidated.length === 0) {
-      toast.error("Pilih minimal 1 PR untuk konsolidasi.");
-      return;
-    }
-    const payload = {
+  function generatePO(g) {
+    navigate(`/procurement/po/new?prefill=${encodePrefill({
       source: "consolidation",
-      lines: consolidated.map((c) => ({
-        item_id: c.item_id,
-        item_name: c.item_name,
-        qty: c.qty,
-        unit: c.unit,
-        unit_cost: c.qty > 0 ? c.total_cost / c.qty : 0,
-      })),
-      pr_ids: Array.from(selectedIds),
-      note: `Konsolidasi dari ${selectedIds.size} PR.`,
-    };
-    const encoded = btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
-    navigate(`/procurement/po/new?prefill=${encoded}`);
+      outlet_id: g.outlet_id,
+      lines: g.lines.map(({ item_id, item_name, qty, unit, unit_cost, pr_refs }) => ({ item_id, item_name, qty, unit, unit_cost, pr_refs })),
+      pr_ids: g.prs.map((p) => p.id),
+      note: `Konsolidasi dari ${g.prs.length} PR: ${g.prs.map((p) => p.doc_no).join(", ")}.`,
+    })}`);
   }
 
   return (
@@ -106,12 +74,12 @@ export default function PRConsolidation() {
       <PageHeader
         icon={ClipboardList}
         title="PR Consolidation"
-        subtitle="Gabungkan beberapa Purchase Request menjadi satu PO — item yang sama dijumlahkan otomatis."
-        actions={
-          <Button onClick={generatePO} disabled={consolidated.length === 0} data-testid="cons-generate-po">
-            {selectedIds.size > 0 ? `Buat PO dari ${selectedIds.size} PR` : "Buat PO"} <ArrowRight />
+        subtitle="Gabungkan beberapa Purchase Request menjadi satu PO per toko — item yang sama dijumlahkan otomatis."
+        actions={groups.length <= 1 && (
+          <Button onClick={() => generatePO(groups[0])} disabled={itemCount === 0} data-testid="cons-generate-po">
+            {groups.length === 1 ? `Buat PO dari ${groups[0].prs.length} PR` : "Buat PO"} <ArrowRight />
           </Button>
-        }
+        )}
       />
 
       {/* Filters */}
@@ -151,9 +119,9 @@ export default function PRConsolidation() {
             <h3 className="text-sm md:text-base font-semibold flex items-center gap-2">
               <ClipboardList className="h-4 w-4" /> Purchase Requests
             </h3>
-            <Button variant="ghost" size="sm" onClick={toggleAll} disabled={prs.length === 0} data-testid="cons-toggle-all">
-              {selectedIds.size === prs.length && prs.length > 0 ? <CheckSquare /> : <Square />}
-              {selectedIds.size === prs.length && prs.length > 0 ? "Batal pilih semua" : "Pilih semua"}
+            <Button variant="ghost" size="sm" onClick={toggleAll} disabled={selectable.length === 0} data-testid="cons-toggle-all">
+              {allSelected ? <CheckSquare /> : <Square />}
+              {allSelected ? "Batal pilih semua" : "Pilih semua"}
             </Button>
           </div>
           <div className="max-h-[500px] overflow-y-auto">
@@ -165,15 +133,18 @@ export default function PRConsolidation() {
               <div className="divide-y divide-border/30" data-testid="cons-pr-list">
                 {prs.map((p) => {
                   const checked = selectedIds.has(p.id);
-                  const total = (p.lines || []).reduce((s, l) => s + Number(l.qty || 0) * lineCost(l), 0);
+                  const canPick = p.status === "approved";
+                  const open = openPrLines(p);
+                  const total = open.reduce((s, l) => s + l.qty * l.unit_cost, 0);
                   return (
                     <button
                       key={p.id}
                       type="button"
                       role="checkbox"
                       aria-checked={checked}
+                      disabled={!canPick}
                       onClick={() => toggle(p.id)}
-                      className={`w-full flex items-start gap-3 px-4 py-3 text-left hover:bg-foreground/5 ${checked ? "bg-primary/5" : ""}`}
+                      className={`w-full flex items-start gap-3 px-4 py-3 text-left enabled:hover:bg-foreground/5 disabled:cursor-not-allowed ${checked ? "bg-primary/5" : ""}`}
                       data-testid={`cons-pr-row-${p.id}`}
                     >
                       {checked ? <CheckSquare className="h-4 w-4 text-primary mt-0.5" /> : <Square className="h-4 w-4 text-muted-foreground mt-0.5" />}
@@ -181,10 +152,12 @@ export default function PRConsolidation() {
                         <div className="flex items-center gap-2">
                           <span className="font-mono text-xs" data-testid={`cons-pr-doc-${p.id}`}>{p.doc_no || p.id.slice(0, 8)}</span>
                           <StatusPill status={p.status} />
+                          {p.order_progress === "partial" && <StatusPill status="partial" label={`Partial: sisa ${open.length} item`} />}
                         </div>
                         <div className="text-xs text-muted-foreground mt-0.5">
-                          {outletMap[p.outlet_id]?.name || "—"} · {p.lines?.length || 0} item · {fmtRp(total)}
+                          {outletName(p.outlet_id)} · {open.length} item · {fmtRp(total)}
                         </div>
+                        {!canPick && <div className="text-xs text-muted-foreground">Belum bisa dibuat PO: PR harus disetujui dulu.</div>}
                         <div className="text-xs text-muted-foreground">{fmtDate(p.request_date || p.created_at)}</div>
                       </div>
                     </button>
@@ -199,41 +172,55 @@ export default function PRConsolidation() {
         <div className="glass-card overflow-hidden" data-testid="cons-preview-card">
           <div className="px-4 py-3 border-b border-border/50 flex items-center justify-between">
             <h3 className="text-sm md:text-base font-semibold flex items-center gap-2">
-              <Package className="h-4 w-4" /> Hasil konsolidasi (<span data-testid="cons-unique-count">{consolidated.length}</span> item unik)
+              <Package className="h-4 w-4" /> Hasil konsolidasi (<span data-testid="cons-unique-count">{itemCount}</span> item)
             </h3>
           </div>
           <div className="max-h-[500px] overflow-y-auto">
-            {consolidated.length === 0 ? (
+            {itemCount === 0 ? (
               <div data-testid="cons-preview-empty"><EmptyState icon={ShoppingCart} title="Belum ada PR yang dipilih" description="Pilih beberapa PR di kolom kiri untuk melihat konsolidasi item." /></div>
             ) : (
-              <DataTable
-                rows={consolidated.map((c, i) => ({ ...c, _idx: i }))}
-                keyField="_idx"
-                stickyHeader={false}
-                rowTestIdPrefix="cons-preview-row"
-                columns={[
-                  { key: "item_name", label: "Item", primary: true, sortable: true,
-                    render: (c) => c.item_name },
-                  { key: "qty", label: "Qty", numeric: true, sortable: true,
-                    render: (c) => <span>{fmtNumber(c.qty)} {c.unit}</span> },
-                  { key: "total_cost", label: "Subtotal", numeric: true, sortable: true,
-                    render: (c) => <span className="font-semibold">{fmtRp(c.total_cost)}</span> },
-                  { key: "sources", label: "Sumber",
-                    render: (c) => (
-                      <span className="text-xs text-muted-foreground">
-                        {c.sources.slice(0, 3).map((s) => s.pr_doc).join(", ")}
-                        {c.sources.length > 3 && ` +${c.sources.length - 3}`}
-                      </span>
-                    ) },
-                ]}
-                footer={
-                  <tr className="bg-foreground/5 font-semibold" data-testid="cons-preview-totals-row">
-                    <td colSpan={2} className="px-4 py-2.5 text-right">Grand Total</td>
-                    <td className="px-4 py-2.5 text-right tabular-nums" data-testid="cons-grand-total">{fmtRp(grandTotal)}</td>
-                    <td></td>
-                  </tr>
-                }
-              />
+              <>
+                {groups.length > 1 && (
+                  <p className="px-4 py-3 text-sm text-amber-800 dark:text-amber-400 border-b border-border/50" data-testid="cons-multi-outlet-note">
+                    PR terpilih dari {groups.length} toko. Satu PO hanya untuk satu toko tujuan, jadi buat PO satu per satu di bawah ini.
+                  </p>
+                )}
+                {groups.map((g) => (
+                  <section key={g.outlet_id || "pusat"} className="border-b border-border/50 last:border-0" data-testid={`cons-group-${g.outlet_id || "pusat"}`}>
+                    <div className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 bg-foreground/[0.03]">
+                      <div className="text-sm">
+                        <span className="font-semibold">{outletName(g.outlet_id)}</span>
+                        <span className="ml-2 text-muted-foreground">{g.prs.length} PR · <span className="tabular-nums" data-testid={`cons-group-total-${g.outlet_id || "pusat"}`}>{fmtRp(g.total)}</span></span>
+                      </div>
+                      {groups.length > 1 && (
+                        <Button size="sm" onClick={() => generatePO(g)} data-testid={`cons-generate-po-${g.outlet_id || "pusat"}`}>
+                          Buat PO toko ini <ArrowRight />
+                        </Button>
+                      )}
+                    </div>
+                    <DataTable
+                      rows={g.lines.map((c, i) => ({ ...c, _idx: i }))}
+                      keyField="_idx"
+                      stickyHeader={false}
+                      rowTestIdPrefix={`cons-preview-row-${g.outlet_id || "pusat"}`}
+                      columns={[
+                        { key: "item_name", label: "Item", primary: true, sortable: true },
+                        { key: "qty", label: "Qty", numeric: true, sortable: true,
+                          render: (c) => <span>{fmtNumber(c.qty, 3)} {c.unit}</span> },
+                        { key: "total_cost", label: "Subtotal", numeric: true, sortable: true,
+                          render: (c) => <span className="font-semibold">{fmtRp(c.total_cost)}</span> },
+                        { key: "sources", label: "Sumber",
+                          render: (c) => (
+                            <span className="text-xs text-muted-foreground">
+                              {c.sources.slice(0, 3).join(", ")}
+                              {c.sources.length > 3 && ` +${c.sources.length - 3}`}
+                            </span>
+                          ) },
+                      ]}
+                    />
+                  </section>
+                ))}
+              </>
             )}
           </div>
         </div>

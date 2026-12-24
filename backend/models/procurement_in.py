@@ -86,6 +86,12 @@ class PrecheckPrIn(_LooseIn):
 
 # ───────────────────────────── PO ─────────────────────────────
 
+class PrLineRefIn(BodyIn):
+    """Baris PR yang dipenuhi baris PO ini (M-135) — diisi form PO; tanpa ini dicocokkan lewat item/nama."""
+    pr_id: ReqId
+    line_index: Annotated[int, Field(strict=True, ge=0, le=10_000)]
+
+
 class PoLineIn(BodyIn):
     item_id: Optional[Id] = None
     item_name: Optional[Short] = None
@@ -95,6 +101,7 @@ class PoLineIn(BodyIn):
     discount: Optional[Money] = None
     tax_rate: Optional[Percent] = None           # 0.11 atau 11 (persen) — service: > 1 → /100, maks 50%
     notes: Optional[Text] = None
+    pr_refs: Optional[list[PrLineRefIn]] = Field(None, max_length=200)
 
 
 class PurchaseOrderIn(BodyIn):

@@ -15,7 +15,7 @@ from core.claims import claim_transition, claimed
 from core.db import get_db, serialize
 from core.clock import today_local
 from core.exceptions import ConflictError, ValidationError
-from services._procurement import rfq_lines
+from services._procurement import pr_progress, rfq_lines
 
 logger = logging.getLogger("aurora.rfq")
 
@@ -53,8 +53,10 @@ async def create_rfq(data: dict, user: dict) -> dict:
         raise ValidationError("PR sumber tidak ditemukan — muat ulang lalu pilih lagi", field="pr_ids")
     outlet_id = await _target_outlet(data, prs, user)
     rows = data.get("items") or [
-        {"item_id": ln.get("item_id"), "item_name": ln.get("item_name") or ln.get("name"), "qty": ln.get("qty"),
-         "uom": ln.get("unit")} for pr in prs for ln in pr.get("lines") or []]
+        {"item_id": ln.get("item_id"), "item_name": pr_progress.line_name(ln), "qty": ln["qty_remaining"], "uom": ln.get("unit")}
+        for pr in prs for ln in pr_progress.with_progress(pr)["lines"] if ln["qty_remaining"] > 0]
+    if not rows:
+        raise ValidationError("Semua barang PR ini sudah dipesan", field="pr_ids")
     db = get_db()
     now = datetime.now(timezone.utc).isoformat()
     rfq = {
