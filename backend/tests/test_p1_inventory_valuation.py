@@ -151,7 +151,7 @@ def test_e9_adjustment_netting_tier2_dan_jurnal_rugi(db):
         b, c = {**B, "role_ids": [role]}, {**C, "role_ids": [role]}
         await _receive("o1", "beras", 10, 200_000)
         await _receive("o1", "gula", 10, 200_000)
-        adj = await inv.create_adjustment({"outlet_id": "o1", "reason": "damage", "adjustment_date": TODAY, "lines": [
+        adj = await inv.create_adjustment({"outlet_id": "o1", "reason": "correction", "adjustment_date": TODAY, "lines": [
             {"item_id": "beras", "qty_delta": -5, "unit_cost": 200_000},
             {"item_id": "gula", "qty_delta": 5, "unit_cost": 200_000}]}, user=A)
         assert adj["total_value"] == 2_000_000 and adj["net_value"] == 0

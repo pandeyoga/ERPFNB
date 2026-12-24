@@ -66,6 +66,14 @@ def to_base(item: Optional[dict], qty: float, unit: Optional[str]) -> tuple[floa
     return round(float(qty) * f, 6), f, base
 
 
+def fmt_qty(qty: float, *, sign: bool = False) -> str:
+    """Jumlah stok untuk kalimat: maks. 3 desimal tanpa nol berlebih, format Indonesia (1.250,5). `sign` = +/− di depan
+    (sama dengan `fmtQty` di layar)."""
+    q = round(float(qty or 0), 3)
+    text = f"{abs(q):,.3f}".rstrip("0").rstrip(".").translate(str.maketrans(",.", ".,"))
+    return ("−" if q < 0 else "+" if sign and q > 0 else "") + text
+
+
 async def load_items(item_ids) -> dict[str, dict]:
     """Master item (satuan dasar, konversi, flag pelacakan batch/kedaluwarsa — ADR-0013) per id — termasuk item yang sudah
     dihapus (mutasi lama tetap bisa dinilai)."""

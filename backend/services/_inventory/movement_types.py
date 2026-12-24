@@ -48,6 +48,9 @@ USAGE_TYPES = (ISSUE, TRANSFER_OUT, OPNAME_DIFF, ADJUSTMENT)
 # `expired` = buang barang kedaluwarsa (ADR-0013 / L-48; baris penyesuaian boleh menunjuk `batch_id`).
 EXPIRED_REASON = "expired"
 WASTE_REASONS = ("waste", "damage", EXPIRED_REASON)
+# Alasan baku penyesuaian → kalimat untuk pengguna (antrean persetujuan, pesan galat). Alasan lain = teks bebas.
+REASON_LABELS: dict[str, str] = {"waste": "Terbuang", "damage": "Rusak", EXPIRED_REASON: "Kedaluwarsa",
+                                 "correction": "Koreksi", "other": "Lainnya", "production": "Produksi"}
 
 # Nilai lama → (jenis kanonis, alasan). Hanya untuk migrasi data lama/seed; kode baru wajib konstanta di atas.
 LEGACY_MAP: dict[str, tuple[str, Optional[str]]] = {
@@ -85,6 +88,16 @@ def label(movement_type: Optional[str]) -> str:
         return MOVEMENT_TYPES[normalize(movement_type)]
     except ValueError:
         return str(movement_type or "-")
+
+
+def normalize_reason(reason: Optional[str]) -> str:
+    """Alasan penyesuaian: kode baku ditulis huruf kecil ("Waste" → "waste", dibaca KPI waste), teks bebas tetap."""
+    text = (reason or "").strip()
+    return text.lower() if text.lower() in REASON_LABELS else text
+
+
+def reason_label(reason: Optional[str]) -> str:
+    return REASON_LABELS.get(normalize_reason(reason), reason or "-")
 
 
 def describe_for_ai() -> str:

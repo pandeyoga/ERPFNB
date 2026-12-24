@@ -197,7 +197,7 @@ const inventoryAdjustmentTour = {
     {
       target: "[data-testid='adj-new']",
       title: "Buat Adjustment Baru",
-      content: "Isi item, qty, tipe (plus/minus), alasan, dan upload foto bukti. Adjustment perlu **approval** sebelum stok berubah.",
+      content: "Pilih **jenis** dulu (Terbuang, Rusak, Kedaluwarsa, Koreksi kurang, atau Koreksi tambah), lalu isi item dan jumlahnya tanpa tanda minus. Layar menulis akibatnya, misalnya \"Stok 12 kg menjadi 9 kg\". Adjustment perlu **approval** sebelum stok berubah.",
       placement: "bottom",
     },
     {

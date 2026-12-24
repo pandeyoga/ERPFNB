@@ -101,8 +101,10 @@ async def _build(db) -> dict:
         {"item_id": "susu", "qty": 3}]}, user=A)
     await inv.send_transfer(t2["id"], user=A)
     await inv.cancel_transfer(t2["id"], user=A, reason="batal kirim")
-    adj = await inv.create_adjustment({"outlet_id": "o1", "reason": "waste", "lines": [
+    adj = await inv.create_adjustment({"outlet_id": "o1", "reason": "correction", "lines": [
         {"item_id": "beras", "qty_delta": -1.37}, {"item_id": "minyak", "qty_delta": 0.4}]}, user=A, auto_approve=True)
+    # data lama: alasan waste dulu boleh memuat baris tambah (kini ditolak, M-193) — pembaca tetap harus sama
+    await core_db.get_db().inventory_movements.update_many({"ref_id": adj["id"]}, {"$set": {"reason": "waste"}})
     opn = await inv.start_opname({"outlet_id": "o2"}, user=A)
     await inv.update_opname_lines(opn["id"], [{"item_id": "beras", "counted_qty": 9.15},
                                               {"item_id": "minyak", "counted_qty": 6.5}], user=A)

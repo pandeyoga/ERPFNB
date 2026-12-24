@@ -515,16 +515,38 @@ async def list_adjustments(
     return [serialize(d) for d in items], {"page": page, "per_page": per_page, "total": total}
 
 
+def _check_direction(reason: str, direction: Optional[str], lines: list[dict]) -> None:
+    """M-193: bahan terbuang/rusak/kedaluwarsa selalu mengurangi stok; `direction` ("in"/"out", opsional) harus searah
+    dengan tanda jumlah. Dulu tanda minus yang lupa diketik membuat bahan yang dibuang menambah stok."""
+    waste = reason in MT.WASTE_REASONS
+    if waste and direction == "in":
+        raise ValidationError(f"Alasan {MT.reason_label(reason)} selalu mengurangi stok. Pilih alasan Koreksi (correction) "
+                              "bila stok memang harus ditambah.", field="direction")
+    want = "out" if waste else direction
+    for idx, ln in enumerate(lines):
+        qty = float(ln["qty_delta"])
+        if want == "out" and qty > 0:
+            why = f"Alasan {MT.reason_label(reason)} selalu mengurangi stok" if waste else "Jenis yang dipilih mengurangi stok"
+            raise ValidationError(f"Baris {idx + 1}: {why}, jadi jumlah {ln.get('item_name') or 'barang'} harus minus "
+                                  f"(-{qty:g}). Pilih koreksi tambah bila stok memang harus ditambah.", field="qty_delta")
+        if want == "in" and qty < 0:
+            raise ValidationError(f"Baris {idx + 1}: jenis yang dipilih menambah stok, tetapi jumlah "
+                                  f"{ln.get('item_name') or 'barang'} minus ({qty:g}).", field="qty_delta")
+
+
 async def create_adjustment(payload: dict, *, user: dict, auto_approve: bool = False) -> dict:
     """L-15 / E-22 (A2-04): harga dari klien DIABAIKAN — tiap baris dinilai rata-rata tertimbang toko; `total_value`
-    = Σ |nilai baris| (dasar tier persetujuan; dulu nilai bersih sehingga baris −/+ saling menghapus → Tier 1)."""
+    = Σ |nilai baris| (dasar tier persetujuan; dulu nilai bersih sehingga baris −/+ saling menghapus → Tier 1).
+    Arah jumlah diperiksa terhadap alasan (`_check_direction`, M-193)."""
     db = get_db()
     require_fields(payload, "outlet_id")
     if not payload.get("lines"):
         raise ValidationError("Minimal 1 line")
-    if not payload.get("reason"):
-        raise ValidationError("Reason wajib", field="reason")
+    reason = MT.normalize_reason(payload.get("reason"))
+    if not reason:
+        raise ValidationError("Alasan wajib diisi", field="reason")
     lines = await _base_lines(payload["lines"], qty_field="qty_delta", allow_negative=True)
+    _check_direction(reason, payload.get("direction"), lines)
     await inv_batches.check_lines(payload["outlet_id"], lines)  # L-48: batch yang ditunjuk (mis. buang kedaluwarsa)
     for ln in lines:
         ln["unit_cost"] = await inv_val.unit_cost(payload["outlet_id"], ln["item_id"])  # estimasi; final saat posting
@@ -536,7 +558,7 @@ async def create_adjustment(payload: dict, *, user: dict, auto_approve: bool = F
         "outlet_id": payload["outlet_id"],
         "adjustment_date": payload.get("adjustment_date")
             or _biz_today(),
-        "reason": payload["reason"],
+        "reason": reason,
         "lines": lines,
         **dual("total_value", gain + loss),
         **dual("net_value", gain - loss),
@@ -574,6 +596,11 @@ async def approve_adjustment(id_: str, *, user: dict, note: str | None = None) -
         raise NotFoundError("Adjustment")
     if adj["status"] not in ("submitted", "awaiting_approval", "draft"):
         raise ValidationError(f"Status saat ini: {adj['status']}")
+    wrong = next((ln for ln in adj["lines"] if MT.normalize_reason(adj.get("reason")) in MT.WASTE_REASONS
+                  and float(ln.get("qty_delta") or 0) > 0), None)
+    if wrong:      # pengajuan sebelum M-193: bahan terbuang yang menambah stok
+        raise ValidationError(f"Pengajuan ini terbalik: {MT.reason_label(adj['reason'])} tetapi menambah stok "
+                              f"{wrong.get('item_name') or 'barang'}. Tolak, lalu buat ulang.", field="qty_delta")
     res = await approval_service.approve("stock_adjustment", id_, user=user, note=note)
     entity = res["entity"]
     # If engine just completed (status == approved), post side-effects (sekali — klaim atomik di _post_*)

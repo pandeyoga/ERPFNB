@@ -19,6 +19,8 @@ from services._approval.constants import ENTITY_FILTERS
 from services._approval.delegations import _check_delegation
 from services._approval.evaluator import compute_amount, evaluate
 from services._approval.permissions import FINANCE_SOD_TYPES, SOD_OVERRIDE_PERM, _user_matches_step, maker_of
+from services._inventory.movement_types import reason_label
+from services._inventory.units import fmt_qty
 from services._outlet_budget._common import pr_estimate_sen
 
 # Field nominal per jenis dokumen tanpa workflow (dibaca dalam sen — ADR-0012; `overtime` memakai jam, bukan uang)
@@ -41,7 +43,18 @@ def scope_fields(entity_type: str) -> tuple[str, ...]:
     """Field toko dokumen persetujuan untuk cek lingkup (S-09): transfer punya dua toko, sisanya `outlet_id`."""
     return ("from_outlet_id", "to_outlet_id") if entity_type == "stock_transfer" else ("outlet_id",)
 
-# entity_type → koleksi, status menunggu, label nominal, judul, tautan, id sekunder
+
+def _adjustment_summary(d: dict) -> str:
+    """"Terbuang: Susu UHT −2 liter, dan 1 barang lain" — nominal saja tidak menunjukkan arah tambah/kurang stok (M-193)."""
+    lines = d.get("lines") or []
+    parts = [f"{ln.get('item_name') or ln.get('item_id')} {fmt_qty(ln.get('qty_delta'), sign=True)} {ln.get('unit') or ''}".strip()
+             for ln in lines[:2]]
+    if len(lines) > 2:
+        parts.append(f"dan {len(lines) - 2} barang lain")
+    return f"{reason_label(d.get('reason'))}: {', '.join(parts)}"
+
+
+# entity_type → koleksi, status menunggu, label nominal, judul, [ringkasan isi], tautan, id sekunder
 ENTITY_QUERY_PROFILES = {
     "purchase_request": {
         "collection": "purchase_requests",
@@ -66,6 +79,7 @@ ENTITY_QUERY_PROFILES = {
         "statuses": ["submitted", "awaiting_approval"],
         "status_field": "status",
         "amount_label": "Total Value",
+        "summary": _adjustment_summary,
         "describe": lambda d: d.get("doc_no") or (d.get("id", "")[:8]),
         "link": lambda d: "/inventory/movements-hub?type=adjustments",
         "secondary": "outlet_id",
@@ -394,6 +408,7 @@ async def build_queue(
                 "entity_type": et,
                 "entity_id": entity.get("id"),
                 "title": profile["describe"](entity),
+                "summary": profile["summary"](entity) if profile.get("summary") else None,
                 "doc_no": entity.get("doc_no"),
                 "label": QUEUE_ENTITY_LABELS.get(et, et),
                 "link": profile["link"](entity),

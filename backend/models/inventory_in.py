@@ -6,7 +6,7 @@ L-15, tetapi field asing tetap tersimpan) dan hitungan opname "abc"/objek baru d
 agen AI. Nilai tetap dihitung server dari rata-rata tertimbang toko (`_inventory/valuation.py`, ADR-0004); baris boleh
 menunjuk batch (ADR-0013: `batch_id` / `batch_no` / `expiry_date`, dicek `_inventory/batches.check_lines`).
 """
-from typing import Annotated, Optional
+from typing import Annotated, Literal, Optional
 
 from pydantic import Field
 
@@ -32,7 +32,8 @@ class AdjustmentIn(BodyIn):
     """POST /api/inventory/adjustments — diajukan untuk persetujuan; nilai = rata-rata tertimbang toko."""
     outlet_id: ReqId
     adjustment_date: OptDate = None
-    reason: Optional[Text] = None                # wajib — dicek service ("Reason wajib")
+    reason: Optional[Text] = None                # wajib — dicek service; waste/damage/expired hanya qty_delta minus (M-193)
+    direction: Optional[Literal["in", "out"]] = None   # jenis yang dipilih di layar; tanda qty_delta harus searah
     notes: Optional[Text] = None
     lines: list[AdjustmentLineIn] = Field(min_length=1, max_length=500)
 
