@@ -1,7 +1,7 @@
 /** Daily Sales — list view with filter (mobile-card on sm). 7E polish.
  *  `embedded` = dirender di dalam langkah End of Day → tanpa PageHeader (satu <h1> per halaman). */
 import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Plus, Calendar, Receipt, Eye } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { fmtRp, fmtDate, todayJakartaISO, isoDateJakarta } from "@/lib/format";
@@ -29,15 +29,19 @@ export default function DailySalesList({ embedded = false }) {
   const { outletId, scopedOutlets } = useOutletScopeCtx();
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [status, setStatus] = useState("");
+  // Tautan Beranda "laporan ditolak" → ?status=rejected: tab itu, tanpa batas tanggal (laporan lama tetap harus terlihat)
+  const [searchParams] = useSearchParams();
+  const linkedStatus = embedded ? "" : (STATUS_TABS.find(t => t.key && t.key === searchParams.get("status"))?.key || "");
+  const [status, setStatus] = useState(linkedStatus);
   // Di langkah End of Day fokusnya sales hari ini; halaman penuh menampilkan 14 hari terakhir.
   const [dateFrom, setDateFrom] = useState(() => {
     if (embedded) return todayJakartaISO();
+    if (linkedStatus) return "";
     const d = new Date();
     d.setDate(d.getDate() - 14);
     return isoDateJakarta(d);
   });
-  const [dateTo, setDateTo] = useState(todayJakartaISO());
+  const [dateTo, setDateTo] = useState(() => (linkedStatus ? "" : todayJakartaISO()));
   const [page, setPage] = useState(1);
   const [meta, setMeta] = useState({ total: 0, per_page: 20 });
 
@@ -91,7 +95,16 @@ export default function DailySalesList({ embedded = false }) {
     },
     {
       key: "status", label: "Status",
-      render: (s) => <StatusPill status={s.status} />,
+      render: (s) => (
+        <div className="space-y-1">
+          <StatusPill status={s.status} />
+          {["draft", "rejected"].includes(s.status) && s.rejected_reason && (
+            <div className="text-xs text-muted-foreground max-w-[260px]" data-testid={`ds-reason-${s.id}`}>
+              {s.status === "draft" ? "Pernah ditolak: " : "Alasan: "}{s.rejected_reason}
+            </div>
+          )}
+        </div>
+      ),
     },
   ];
 

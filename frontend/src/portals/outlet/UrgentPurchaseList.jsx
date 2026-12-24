@@ -5,7 +5,6 @@ import { useEffect, useState, useCallback } from "react";
 import { Plus, ShoppingBag, Trash2, CheckCircle2, XCircle } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { newIdempotencyKey, idempotencyConfig } from "@/lib/idempotency";
-import AsyncButton from "@/components/shared/AsyncButton";
 import { Button } from "@/components/ui/button";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import { Input } from "@/components/ui/input";
@@ -29,8 +28,10 @@ import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 import { useOutletScopeCtx } from "./OutletScopeContext";
-import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
+import { promptDialog } from "@/components/shared/confirmDialog";
 import RowActions from "@/components/shared/RowActions";
+import ReceiptThumb from "@/components/shared/ReceiptThumb";
+import UrgentPurchaseReview from "@/components/shared/UrgentPurchaseReview";
 
 import { fetchAll } from "@/lib/api";
 const STATUS_TABS = [
@@ -49,6 +50,7 @@ export default function UrgentPurchaseList() {
   const [loading, setLoading] = useState(true);
   const [status, setStatus] = useState("");
   const [showForm, setShowForm] = useState(false);
+  const [reviewId, setReviewId] = useState(null);   // rincian + keputusan (struk & akun GL per barang)
   const [page, setPage] = useState(1);
   const [meta, setMeta] = useState({ total: 0, per_page: 20 });
 
@@ -75,17 +77,6 @@ export default function UrgentPurchaseList() {
   useEffect(() => { load(); }, [load]);
 
   const totalPages = Math.max(1, Math.ceil((meta.total || 0) / (meta.per_page || 20)));
-
-  async function approve(up) {
-    if (!(await confirmDialog(`Setujui urgent purchase ${up.doc_no || up.id}? Jurnal akan dibuat.`))) return;
-    try {
-      await api.post(`/outlet/urgent-purchases/${up.id}/approve`);
-      toast.success("Disetujui. Jurnal dibuat.");
-      load();
-    } catch (e) {
-      toast.error(e.response?.data?.errors?.[0]?.message || "Gagal approve");
-    }
-  }
 
   async function reject(up) {
     const reason = await promptDialog({
@@ -150,6 +141,10 @@ export default function UrgentPurchaseList() {
               render: up => up.vendor_text || up.vendor_id || "—",
             },
             {
+              key: "receipt", label: "Struk",
+              render: up => <ReceiptThumb url={up.receipt_url} label={up.doc_no || ""} testId={`up-receipt-${up.id}`} showEmpty />,
+            },
+            {
               key: "total", label: "Total", numeric: true,
               render: up => <span className="font-semibold">{fmtRp(up.total || 0)}</span>,
             },
@@ -167,6 +162,7 @@ export default function UrgentPurchaseList() {
           ]}
           rows={items}
           loading={loading}
+          onRowClick={(up) => setReviewId(up.id)}
           empty={<EmptyState icon={ShoppingBag} title="Belum ada urgent purchase" description="Buat ketika ada kebutuhan mendadak yang tidak bisa lewat PR normal."
             action={canCreate && <Button size="sm" variant="outline" onClick={() => setShowForm(true)}>Buat Urgent Purchase</Button>} />}
           rowAction={(up) => (
@@ -174,9 +170,9 @@ export default function UrgentPurchaseList() {
               <RowActions
                 testId={`up-actions-${up.id}`}
                 primary={(
-                  <AsyncButton onClick={() => approve(up)} size="sm" variant="outline" busyText="Menyetujui…" data-testid={`up-approve-${up.id}`}>
+                  <Button onClick={() => setReviewId(up.id)} size="sm" variant="outline" data-testid={`up-approve-${up.id}`}>
                     <CheckCircle2 className="h-3.5 w-3.5" /> Setujui
-                  </AsyncButton>
+                  </Button>
                 )}
                 items={[{ label: "Tolak", icon: XCircle, destructive: true, testId: `up-reject-${up.id}`, onSelect: () => reject(up) }]}
               />
@@ -196,6 +192,12 @@ export default function UrgentPurchaseList() {
         )}
       </div>
 
+      <UrgentPurchaseReview
+        id={reviewId}
+        onClose={() => setReviewId(null)}
+        onApproved={() => { setReviewId(null); load(); }}
+        onReject={(up) => { setReviewId(null); reject(up); }}
+      />
       <UrgentPurchaseForm
         open={showForm} userOutlets={userOutlets} paymentMethods={paymentMethods}
         defaultOutletId={outletId}
@@ -212,6 +214,7 @@ function UrgentPurchaseForm({ open, userOutlets, paymentMethods, defaultOutletId
   const [guardVerdict, setGuardVerdict] = useState(null);
   const [confirmReason, setConfirmReason] = useState("");
   const [idemKey, setIdemKey] = useState(null); // P0-15: satu kunci per buka form → klik ulang/retry = 1 dokumen
+  const [receiptBusy, setReceiptBusy] = useState(false);
 
   useEffect(() => {
     if (open) {
@@ -268,7 +271,7 @@ function UrgentPurchaseForm({ open, userOutlets, paymentMethods, defaultOutletId
         vendor_id: form.vendor_id || null,
         vendor_text: form.vendor_text || null,
         items: form.items.map(it => ({
-          name: it.name, qty: Number(it.qty), unit: it.unit, cost: Number(it.cost || 0),
+          item_id: it.item_id || null, name: it.name, qty: Number(it.qty), unit: it.unit, cost: Number(it.cost || 0),
           total: Number(it.total || 0),
         })),
         payment_method_id: form.payment_method_id || null,
@@ -326,8 +329,8 @@ function UrgentPurchaseForm({ open, userOutlets, paymentMethods, defaultOutletId
         <div className="mb-3">
           <ReceiptCapture
             onExtracted={handleOCRExtracted}
-            onImage={(dataUrl) => setForm(f => ({ ...f, receipt_url: dataUrl }))}
-            onUploaded={(att) => setForm(f => ({ ...f, attachment_id: att.id, receipt_url: `${process.env.REACT_APP_BACKEND_URL || ""}${att.url}` }))}
+            onUploaded={(att) => setForm(f => ({ ...f, receipt_url: att ? `${process.env.REACT_APP_BACKEND_URL || ""}${att.url}` : "" }))}
+            onBusyChange={setReceiptBusy}
             sourceType="urgent_purchase"
             compact
           />
@@ -401,7 +404,9 @@ function UrgentPurchaseForm({ open, userOutlets, paymentMethods, defaultOutletId
               <div className="col-span-5">
                 <ItemAutocomplete
                   value={ln.name}
-                  onChange={v => setLine(i, "name", v)}
+                  onChange={v => setForm(f => ({   // diketik ulang = bukan lagi barang master yang tadi dipilih
+                    ...f, items: f.items.map((l, idx) => (idx === i ? { ...l, name: v, item_id: null } : l)),
+                  }))}
                   onSelect={(it) => {
                     setForm(f => {
                       const lines = [...f.items];
@@ -522,10 +527,10 @@ function UrgentPurchaseForm({ open, userOutlets, paymentMethods, defaultOutletId
           <Button variant="outline" onClick={onClose}>Batal</Button>
           <Button
             onClick={submit}
-            disabled={saving || (needsReason && !confirmReason.trim())}
+            disabled={saving || receiptBusy || (needsReason && !confirmReason.trim())}
             data-testid="up-save"
           >
-            {saving ? "Mengirim…" : (needsReason ? "Submit dengan alasan" : "Submit")}
+            {saving ? "Mengirim…" : receiptBusy ? "Menunggu struk…" : (needsReason ? "Submit dengan alasan" : "Submit")}
           </Button>
         </DialogFooter>
       </DialogContent>

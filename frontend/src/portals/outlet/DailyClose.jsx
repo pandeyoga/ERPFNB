@@ -33,9 +33,13 @@ const CHECKLIST_ICONS = {
   deposit_slip: FileImage,
 };
 
-export default function DailyClose({ embedded = false }) {
+/** `date`/`onDateChange`: tanggal dari halaman End of Day (satu pemilih tanggal untuk semua langkah); `onClosed` dipanggil
+ *  setelah hari berhasil ditutup. */
+export default function DailyClose({ embedded = false, date: dateProp, onDateChange, onClosed }) {
   const { outletId, scopedOutlets: outlets, currentOutlet } = useOutletScopeCtx();
-  const [date, setDate] = useState(todayJakartaISO());
+  const [ownDate, setOwnDate] = useState(todayJakartaISO());
+  const date = dateProp || ownDate;
+  const setDate = onDateChange || setOwnDate;
   const [status, setStatus] = useState(null);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -43,6 +47,10 @@ export default function DailyClose({ embedded = false }) {
   const [historyLoading, setHistoryLoading] = useState(false);
   const [depositSlip, setDepositSlip] = useState(null); // attachment object
   const [notes, setNotes] = useState("");
+
+  // Slip terikat pada toko + tanggal saat diunggah → ganti toko/tanggal = unggah slip yang benar
+  const slipKey = `${outletId}_${date}`;
+  useEffect(() => { setDepositSlip(null); }, [slipKey]);
 
   const depositSlipId = depositSlip?.id;
   const loadStatus = useCallback(async () => {
@@ -54,7 +62,8 @@ export default function DailyClose({ embedded = false }) {
       const res = await api.get("/outlet/daily-close/status", { params });
       setStatus(unwrap(res) || null);
     } catch (e) {
-      toast.error("Gagal load status");
+      setStatus(null);
+      toast.error(e.response?.data?.errors?.[0]?.message || "Status penutupan gagal dimuat. Tekan Muat ulang.");
     } finally {
       setLoading(false);
     }
@@ -95,13 +104,14 @@ export default function DailyClose({ embedded = false }) {
         notes,
       });
       const data = unwrap(res);
-      toast.success("Daily close berhasil—finance team akan diberi notifikasi");
+      toast.success("Hari sudah ditutup. Finance diberi tahu.");
       setStatus(prev => ({ ...prev, closed: true, record: data, can_close: false }));
       setDepositSlip(null);
       setNotes("");
       loadHistory();
+      onClosed?.(data);
     } catch (e) {
-      toast.error(e.response?.data?.errors?.[0]?.message || "Gagal submit");
+      toast.error(e.response?.data?.errors?.[0]?.message || "Gagal menutup hari. Coba lagi.");
     } finally {
       setSubmitting(false);
     }
@@ -134,8 +144,8 @@ export default function DailyClose({ embedded = false }) {
         </>
       )}
 
-      {/* Toolbar: outlet (read-only, dari header) + tanggal */}
-      <div className="glass-card p-3 flex flex-col sm:flex-row sm:items-end gap-3">
+      {/* Toolbar: outlet (read-only, dari header) + tanggal. Di End of Day keduanya sudah ada di header halaman. */}
+      {!embedded && <div className="glass-card p-3 flex flex-col sm:flex-row sm:items-end gap-3">
         <div className="flex-1 min-w-0">
           <div className="text-xs md:text-sm font-medium">Outlet</div>
           <div className="h-9 mt-1 flex items-center gap-1.5 text-sm font-medium" data-testid="dc-outlet-display">
@@ -162,7 +172,7 @@ export default function DailyClose({ embedded = false }) {
         >
           <RefreshCw className="h-4 w-4" /> Muat ulang
         </Button>
-      </div>
+      </div>}
 
       {!outletId && (
         <div className="glass-card p-3 text-sm text-muted-foreground flex items-center gap-2" data-testid="dc-pick-outlet-hint">
@@ -230,9 +240,14 @@ export default function DailyClose({ embedded = false }) {
       {/* Checklist */}
       {!loading && status && (
         <div className="glass-card p-4">
-          <h3 className="text-sm md:text-base font-semibold mb-3">
-            Checklist
-          </h3>
+          <div className="flex items-center justify-between gap-3 mb-3">
+            <h3 className="text-sm md:text-base font-semibold">Checklist {fmtDate(date)}</h3>
+            {embedded && (
+              <Button variant="outline" size="sm" onClick={() => { loadStatus(); loadHistory(); }} data-testid="dc-refresh">
+                <RefreshCw className="h-3.5 w-3.5" /> Muat ulang
+              </Button>
+            )}
+          </div>
           <div className="space-y-2" data-testid="dc-checklist">
             {items.map((it) => {
               const Icon = CHECKLIST_ICONS[it.key] || ClipboardCheck;
@@ -279,7 +294,7 @@ export default function DailyClose({ embedded = false }) {
                         to={`/outlet/daily-sales/${it.sales_id}`}
                         className="text-xs mt-1 inline-flex items-center gap-1 text-foreground hover:underline"
                       >
-                        Lihat / Submit <ArrowRight className="h-3 w-3" />
+                        Lihat / ajukan <ArrowRight className="h-3 w-3" />
                       </Link>
                     )}
                     {it.key === "kdo_bdo" && !it.ok && (
@@ -315,10 +330,11 @@ export default function DailyClose({ embedded = false }) {
             Slip Setoran Bank *
           </h3>
           <FileDropZone
+            key={slipKey}
             category="deposit_slip"
             accept="image/jpeg,image/png,image/webp,application/pdf"
             sourceType="daily_close_pending"
-            sourceId={`${outletId}_${date}`}
+            sourceId={slipKey}
             label="Upload slip setoran bank"
             description="JPG / PNG / WEBP / PDF — maks 10 MB"
             value={depositSlip}

@@ -13,6 +13,7 @@ Design goals:
 import hashlib
 import logging
 import mimetypes
+import re
 import uuid
 from core.clock import period_now as _biz_period, today_str as _biz_today  # SSOT-11: WIB business date
 from pathlib import Path
@@ -208,6 +209,23 @@ async def save_upload(
 
 _PERSONAL_SOURCES = frozenset({"ai_session", "ai_inbox", "whatsapp"})
 
+# Struk belanja toko (M-242): terbuka bagi pembaca daftar dokumennya & penyetujunya (= izin route daftar/setujui di
+# `routers/daily_sales.py`), hanya untuk toko dalam lingkup mereka.
+_RECEIPT_READERS: dict[str, tuple[str, ...]] = {
+    "urgent_purchase": ("outlet.daily_sales.read", "finance.payment.approve"),
+    "petty_cash": ("outlet.petty_cash.read", "outlet.daily_sales.read", "finance.payment.approve"),
+}
+
+
+async def link_receipt(url: Optional[str], *, source_type: str, source_id: str, user: dict) -> None:
+    """Tautkan struk yang baru diunggah (`…/api/uploads/<id>`) ke dokumennya. Hanya unggahan pengguna itu sendiri yang belum
+    dipakai dokumen lain; selain itu tidak ada yang berubah."""
+    m = re.search(r"/api/uploads/([0-9a-fA-F-]{36})$", url or "")
+    if m:
+        await get_db().attachments.update_one(
+            {"id": m.group(1), "uploaded_by": user.get("id"), "source_id": {"$in": [None, ""]}, "deleted_at": None},
+            {"$set": {"source_type": source_type, "source_id": source_id, "updated_at": _now_iso()}})
+
 
 async def _assert_can_access_attachment(user: Optional[dict], attachment: dict) -> None:
     """Ownership/scope guard for reading or mutating an attachment.
@@ -244,6 +262,14 @@ async def _assert_can_access_attachment(user: Optional[dict], attachment: dict) 
         # P0-1 / S-01: unggahan chat Asisten AI, bot WA & kotak masuk AI milik pribadi pengunggah — dulu heuristik
         # domain ("ai" → izin ai.* apa pun) membuka lampiran percakapan orang lain.
         raise ForbiddenError("Tidak boleh mengakses attachment yang bukan milik Anda", code="UPLOAD_OWNERSHIP_REQUIRED")
+    if src in _RECEIPT_READERS:
+        from core.security import outlet_in_scope
+        from services.outlet_reads import receipt_outlet_id
+        if any(p in perms for p in _RECEIPT_READERS[src]):
+            outlet = await receipt_outlet_id(src, attachment)
+            if outlet and outlet_in_scope({**user, "permissions": sorted(perms)}, outlet):
+                return
+        raise ForbiddenError("Struk ini hanya bisa dilihat tim toko dan penyetujunya", code="UPLOAD_OWNERSHIP_REQUIRED")
     if src:
         domain = src.split("_")[0]  # 'purchase_order' -> 'purchase' etc; also 'ar' 'ap' 'pr' 'po' 'gr'
         # Cheap wildcard: any read/create/write perm in that domain OR common aliases.

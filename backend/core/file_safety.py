@@ -93,6 +93,28 @@ def assert_safe_public(ext: str, content_type: str) -> None:
         raise ValueError(f"Aset publik hanya gambar raster/PDF (ext={ext!r}, content_type={ct!r})")
 
 
+_THUMB_MAX_PIXELS = 40_000_000     # batas dekode: gambar kecil di disk bisa mengembang sangat besar di memori
+
+
+def thumbnail(data: bytes, *, max_px: int = 240) -> bytes:
+    """Gambar kecil (JPEG, sisi terpanjang `max_px`) untuk daftar. Bukan gambar atau gagal dibaca → isi asli."""
+    if sniff_mime(data) not in PUBLIC_IMAGE_MIME:
+        return data
+    try:
+        from PIL import Image, ImageOps
+        with Image.open(io.BytesIO(data)) as im:
+            im.draft("RGB", (max_px * 2, max_px * 2))          # JPEG besar didekode sudah diperkecil
+            if im.width * im.height > _THUMB_MAX_PIXELS:
+                return data
+            small = ImageOps.exif_transpose(im).convert("RGB")
+            small.thumbnail((max_px, max_px))
+            buf = io.BytesIO()
+            small.save(buf, "JPEG", quality=75)
+            return buf.getvalue()
+    except Exception:  # noqa: BLE001 — berkas rusak/terlalu besar: tampilkan aslinya
+        return data
+
+
 def safe_file_response(data: bytes, *, content_type: str | None = None, filename: str | None = None,
                        cache_control: str | None = None) -> Response:
     """Response berkas dengan tipe dari isi + header aman (nosniff, attachment untuk non-gambar/PDF, CSP sandbox)."""

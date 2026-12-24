@@ -4,14 +4,16 @@
  *  Each step validates locally; final Review step shows reconciliation diff.
  *  Autosaves draft every 5 seconds (debounced) to /api/outlet/daily-sales/draft.
  *
- *  Existing submit/validate flow preserved (same backend contracts).
+ *  Ajukan (M-460): SELALU menyimpan isi layar dulu (menunggu simpan otomatis yang sedang berjalan), lalu mengajukan
+ *  dokumen jawaban server beserta nominal yang tampil. Simpan gagal → tidak diajukan. Hanya di langkah Review dan hanya
+ *  bila semua pemeriksaan lolos; Rp 0 hanya lewat pernyataan "Toko tutup / tidak ada penjualan" (M-461).
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
   Save, Send, ArrowLeft, ArrowRight,
   AlertTriangle, CheckCircle2, Receipt,
-  Loader2, X,
+  Loader2, X, Store,
 } from "lucide-react";
 import api, { unwrap, fetchAll } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -19,10 +21,11 @@ import SimpleSelect from "@/components/shared/SimpleSelect";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import PeriodLockBanner from "@/components/shared/PeriodLockBanner";
-import { fmtRp, todayJakartaISO } from "@/lib/format";
+import { fmtDate, fmtRp, todayJakartaISO } from "@/lib/format";
 import StatusPill from "@/components/shared/StatusPill";
 import PageHeader from "@/components/shared/PageHeader";
-import { FormActionBar, useDirtyState, confirmDiscard } from "@/components/shared/UnsavedChanges";
+import { FormActionBar, confirmDiscard } from "@/components/shared/UnsavedChanges";
+import { promptDialog } from "@/components/shared/confirmDialog";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
@@ -30,6 +33,33 @@ import { useOutletScopeCtx } from "../OutletScopeContext";
 import { Stepper, AutosaveBadge, ChannelStep, RevenueStep, TaxStep, PaymentStep, ReviewStep, mergeChannels, mergeBuckets } from "../DailySalesFormSteps";
 
 import { DEFAULT_CHANNELS, DEFAULT_BUCKETS, STEPS } from "./constants";
+
+const REVIEW_IDX = STEPS.length - 1;
+const sen = (v) => Math.round(Number(v || 0) * 100);
+
+/** Isi layar → body simpan draf. */
+const draftPayload = (form) => ({
+  outlet_id: form.outlet_id,
+  brand_id: form.brand_id || null,
+  sales_date: form.sales_date,
+  channels: form.channels,
+  revenue_buckets: form.revenue_buckets,
+  payment_breakdown: form.payment_breakdown,
+  service_charge: Number(form.service_charge || 0),
+  tax_amount: Number(form.tax_amount || 0),
+  transaction_count: Number(form.transaction_count || 0),
+  notes: form.notes,
+  voucher_code: form.voucher_code || null,
+  voucher_discount_amount: Number(form.voucher_discount_amount || 0),
+  voucher_meta: form.voucher_meta || null,
+});
+/** Sidik isi draf untuk menandai "belum disimpan". Diskon voucher dihitung server, jadi tidak ikut dibandingkan. */
+const draftKey = (form) => JSON.stringify({ ...draftPayload(form), voucher_discount_amount: 0 });
+/** Formulir baru yang belum diisi apa pun tidak disimpan otomatis — dulu membuka halaman saja membuat laporan Rp 0. */
+const hasContent = (f) => f.channels.some(c => sen(c.gross) || sen(c.discount)) || f.revenue_buckets.some(b => sen(b.amount))
+  || f.payment_breakdown.length > 0 || !!sen(f.service_charge) || !!sen(f.tax_amount) || !!Number(f.transaction_count)
+  || !!f.notes || !!f.voucher_code;
+const errMsg = (e, fallback) => e?.response?.data?.errors?.[0]?.message || fallback;
 
 export default function DailySalesForm() {
   const { id } = useParams();
@@ -39,7 +69,6 @@ export default function DailySalesForm() {
   const isEdit = !!id;
   const [brands, setBrands] = useState([]);
   const [paymentMethods, setPaymentMethods] = useState([]);
-  const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [autosaveStatus, setAutosaveStatus] = useState("idle"); // idle|saving|saved|error
@@ -64,9 +93,11 @@ export default function DailySalesForm() {
     voucher_discount_amount: 0,
     voucher_meta: null,
   });
-
-  // Loyalty customer lookup state
-
+  const formRef = useRef(form);
+  formRef.current = form;                       // isi layar terbaru untuk simpan yang berjalan di belakang
+  const savingRef = useRef(null);               // simpan yang sedang berjalan (otomatis/manual)
+  const [savedKey, setSavedKey] = useState(null); // sidik isi terakhir yang ada di server (null = belum pernah disimpan)
+  const loading = !!id && form.id !== id;       // belum termuat (atau gagal): jangan izinkan menimpa dengan isian kosong
 
   // Sprint C — Voucher state
   const [voucherInput, setVoucherInput] = useState("");
@@ -95,13 +126,13 @@ export default function DailySalesForm() {
 
   // ----- Load existing -----
   useEffect(() => {
-    if (!id) return;
-    setLoading(true);
+    // Simpan pertama mengganti URL ke /:id/edit; isi layar lebih baru dari server, jadi jangan dimuat ulang (M-460).
+    if (!id || formRef.current.id === id) return;
     api.get(`/outlet/daily-sales/${id}`).then(res => {
       const ds = unwrap(res);
       if (ds) {
-        setForm(prev => ({
-          ...prev,
+        const loaded = {
+          ...formRef.current,
           id: ds.id,
           outlet_id: ds.outlet_id,
           brand_id: ds.brand_id || "",
@@ -118,7 +149,9 @@ export default function DailySalesForm() {
           voucher_code: ds.voucher_code || "",
           voucher_discount_amount: ds.voucher_discount_amount || 0,
           voucher_meta: ds.voucher_meta || null,
-        }));
+        };
+        setForm(loaded);
+        setSavedKey(draftKey(loaded));
 
         // Restore voucher if exists
         if (ds.voucher_code) {
@@ -132,10 +165,23 @@ export default function DailySalesForm() {
               ...ds.voucher_meta,
             });
           }
-        }
+        } else { setVoucherInput(""); setVoucherStatus(null); }
       }
-    }).catch(() => toast.error("Gagal load draft")).finally(() => setLoading(false));
+    }).catch((e) => toast.error(errMsg(e, "Draft gagal dimuat. Muat ulang halaman ini.")));
   }, [id]);
+
+  // Satu laporan per toko per tanggal: simpan pada tanggal yang sudah punya laporan lain akan MENIMPA isinya.
+  // Laporan lain ditemukan → isian dikunci dan pengguna diarahkan membuka laporan itu.
+  const [existing, setExisting] = useState(null);
+  useEffect(() => {
+    setExisting(null);
+    if (loading || !form.outlet_id || !form.sales_date) return undefined;
+    let alive = true;
+    api.get("/outlet/daily-sales", { params: { outlet_id: form.outlet_id, date_from: form.sales_date, date_to: form.sales_date, per_page: 1 } })
+      .then(r => { const row = (unwrap(r) || [])[0]; if (alive && row && row.id !== form.id) setExisting(row); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [loading, form.id, form.outlet_id, form.sales_date]);
 
   // ----- Computed totals -----
   const grossTotal = useMemo(() => form.channels.reduce((s, c) => s + Number(c.gross || 0), 0), [form.channels]);
@@ -150,7 +196,9 @@ export default function DailySalesForm() {
   // Server menolak submit bila Σ pembayaran ≠ grand total persis ke sen (ADR-0012 F3; dulu toleransi Rp 1).
   const balanced = Math.abs(grandTotal - paymentTotal) < 0.005;
   const channelNetVsRevenue = Math.abs(netTotal - revenueTotal);
-  const channelRevenueAligned = channelNetVsRevenue < 1 || revenueTotal === 0;
+  const channelRevenueAligned = channelNetVsRevenue < 1 && revenueTotal > 0;
+  const reviewOk = balanced && channelRevenueAligned && netTotal > 0 && form.payment_breakdown.length > 0
+    && form.payment_breakdown.every(p => p.payment_method_id);
 
   // ----- Mutators -----
   function setChannelVal(i, key, val) {
@@ -249,97 +297,105 @@ export default function DailySalesForm() {
     }));
   }
 
-  const { dirty, markSaved } = useDirtyState(form, !loading);
-
   // ----- Save / Submit -----
-  async function saveDraftCore({ silent = false } = {}) {
-    if (!form.outlet_id || !form.sales_date) {
-      if (!silent) toast.error("Outlet & tanggal wajib");
-      return null;
-    }
-    if (!silent) setSaving(true);
+  const status = form.status || "draft";
+  const canPickDay = (status === "draft" || status === "rejected") && !submitting && !loading;   // dikunci selama diajukan
+  const editable = canPickDay && !existing;
+  const dirty = savedKey === null ? hasContent(form) : draftKey(form) !== savedKey;
+  const autosaveTimer = useRef(null);
+
+  /** Kirim isi layar terbaru ke server → dokumen tersimpan. Melempar galat bila gagal. Satu simpan pada satu waktu:
+   *  simpan yang sedang berjalan ditunggu dulu, supaya jawaban lama tidak menimpa isian baru. */
+  async function persistDraft() {
+    if (autosaveTimer.current) clearTimeout(autosaveTimer.current);
+    while (savingRef.current) await savingRef.current.catch(() => {});
+    const sent = formRef.current;
+    const run = api.post("/outlet/daily-sales/draft", draftPayload(sent)).then(unwrap);
+    savingRef.current = run;
     setAutosaveStatus("saving");
     try {
-      const payload = {
-        outlet_id: form.outlet_id,
-        brand_id: form.brand_id || null,
-        sales_date: form.sales_date,
-        channels: form.channels,
-        revenue_buckets: form.revenue_buckets,
-        payment_breakdown: form.payment_breakdown,
-        service_charge: Number(form.service_charge || 0),
-        tax_amount: Number(form.tax_amount || 0),
-        transaction_count: Number(form.transaction_count || 0),
-        notes: form.notes,
-        voucher_code: form.voucher_code || null,
-        voucher_discount_amount: Number(form.voucher_discount_amount || 0),
-        voucher_meta: form.voucher_meta || null,
-      };
-      const res = await api.post("/outlet/daily-sales/draft", payload);
-      const saved = unwrap(res);
-      if (!form.id && saved?.id) {
-        navigate(`/outlet/daily-sales/${saved.id}/edit`, { replace: true });
-      } else if (saved) {
-        setForm(f => ({ ...f, id: saved.id, status: saved.status }));
-      }
+      const saved = await run;
+      if (!saved?.id) throw new Error("Jawaban server tidak lengkap");
+      setSavedKey(draftKey(sent));
+      setForm(f => ({
+        ...f, id: saved.id, status: saved.status,
+        // diskon voucher dihitung server dari pendapatan terbaru
+        ...(sent.voucher_code && f.voucher_code === sent.voucher_code
+          ? { voucher_discount_amount: saved.voucher_discount_amount || 0 } : {}),
+      }));
+      formRef.current = { ...formRef.current, id: saved.id };
+      if (saved.id !== id) navigate(`/outlet/daily-sales/${saved.id}/edit`, { replace: true });
       setAutosaveStatus("saved");
-      markSaved();
-      if (!silent) toast.success("Draft disimpan");
       return saved;
     } catch (e) {
       setAutosaveStatus("error");
-      if (!silent) toast.error(e.response?.data?.errors?.[0]?.message || "Gagal simpan");
-      return null;
+      throw e;
     } finally {
-      if (!silent) setSaving(false);
+      savingRef.current = null;
     }
   }
 
-  async function submitForValidation() {
-    if (!form.id) {
-      const saved = await saveDraftCore();
-      if (!saved) return;
-    }
-    if (!balanced) {
-      toast.error("Total pembayaran belum balance dengan grand total");
+  async function saveDraft() {
+    if (!form.outlet_id || !form.sales_date) { toast.error("Outlet & tanggal wajib"); return; }
+    setSaving(true);
+    try {
+      await persistDraft();
+      toast.success("Draft disimpan");
+    } catch (e) {
+      toast.error(errMsg(e, "Draft gagal disimpan. Periksa koneksi, lalu coba lagi."));
+    } finally { setSaving(false); }
+  }
+
+  /** Simpan dulu, lalu ajukan dokumen jawaban server. `extra` = pernyataan tidak ada penjualan. */
+  async function submitForValidation(extra = {}) {
+    if (submitting) return;
+    const shown = sen(grandTotal);
+    setSubmitting(true);
+    let saved;
+    try {
+      saved = await persistDraft();
+    } catch (e) {
+      toast.error(`Belum diajukan karena isian gagal disimpan: ${errMsg(e, "koneksi ke server terputus")}. Perbaiki, lalu ajukan lagi.`);
+      setSubmitting(false);
       return;
     }
-    setSubmitting(true);
+    if (sen(saved.grand_total) !== shown) {
+      toast.error(`Belum diajukan: grand total dihitung server ${fmtRp(saved.grand_total)}, di layar ${fmtRp(shown / 100)}. Periksa diskon voucher dan pembayaran, lalu ajukan lagi.`);
+      setSubmitting(false);
+      return;
+    }
     try {
-      await api.post(`/outlet/daily-sales/${form.id}/submit`);
-      toast.success("Daily sales di-submit untuk validasi");
-      navigate(`/outlet/daily-sales/${form.id}`);
+      await api.post(`/outlet/daily-sales/${saved.id}/submit`, { grand_total: shown / 100, ...extra });
+      toast.success(extra.no_sales ? "Laporan tanpa penjualan diajukan ke Finance" : `Daily sales ${fmtRp(shown / 100)} diajukan ke Finance`);
+      navigate(`/outlet/daily-sales/${saved.id}`);
     } catch (e) {
-      toast.error(e.response?.data?.errors?.[0]?.message || "Gagal submit");
+      toast.error(errMsg(e, "Gagal mengajukan. Isian sudah tersimpan sebagai draft; coba ajukan lagi."));
     } finally { setSubmitting(false); }
   }
 
-  // ----- Autosave (5s debounce) -----
-  const autosaveTimer = useRef(null);
-  const isFirstRun = useRef(true);
-  const editable = !form.status || form.status === "draft" || form.status === "rejected";
+  async function submitNoSales() {
+    const reason = await promptDialog({
+      title: "Tidak ada penjualan pada tanggal ini?",
+      description: `Laporan ${form.sales_date} diajukan ke Finance dengan penjualan Rp 0. Pakai ini hanya bila toko tutup atau memang tidak ada penjualan.`,
+      label: "Alasan", placeholder: "mis. toko tutup, listrik padam", confirmText: "Ajukan tanpa penjualan",
+      destructive: false, testId: "ds-no-sales-dialog",
+    });
+    if (reason) await submitForValidation({ no_sales: true, no_sales_reason: reason });
+  }
 
+  // ----- Autosave (5s debounce) -----
+  const autosaveKey = draftKey(form);
   useEffect(() => {
-    if (!editable) return;
-    if (!form.outlet_id || !form.sales_date) return;
-    // Skip the very first run after load
-    if (isFirstRun.current) { isFirstRun.current = false; return; }
-    if (autosaveTimer.current) clearTimeout(autosaveTimer.current);
-    autosaveTimer.current = setTimeout(() => {
-      saveDraftCore({ silent: true });
-    }, 5000);
-    return () => { if (autosaveTimer.current) clearTimeout(autosaveTimer.current); };
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- autosave dipicu field form yang terdaftar; saveDraftCore dibuat ulang tiap render
-  }, [
-    form.outlet_id, form.brand_id, form.sales_date, form.channels,
-    form.revenue_buckets, form.payment_breakdown, form.service_charge,
-    form.tax_amount, form.transaction_count, form.notes, form.voucher_code,
-    form.voucher_discount_amount, editable,
-  ]);
+    if (!editable || !dirty) return undefined;
+    if (!form.outlet_id || !form.sales_date) return undefined;
+    autosaveTimer.current = setTimeout(() => { persistDraft().catch(() => {}); }, 5000);
+    return () => clearTimeout(autosaveTimer.current);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- dipicu perubahan isi (autosaveKey); persistDraft membaca formRef
+  }, [autosaveKey, dirty, editable]);
 
   // ----- Step gating -----
-  function canGoNext() {
-    const step = STEPS[stepIdx];
+  function canGoNext(idx = stepIdx) {
+    const step = STEPS[idx];
     if (step.key === "channel") {
       if (!form.outlet_id) return { ok: false, msg: "Pilih outlet dulu" };
       if (!form.sales_date) return { ok: false, msg: "Tanggal wajib diisi" };
@@ -405,27 +461,38 @@ export default function DailySalesForm() {
         onLockState={({ locked, closed }) => setPeriodLocked(locked || closed)}
       />
 
-      {form.status === "rejected" && form.rejected_reason && (
+      {form.rejected_reason && (
         <div className="glass-card border-l-4 border-red-500 p-4">
           <div className="flex items-start gap-2">
             <AlertTriangle className="h-4 w-4 text-red-700 dark:text-red-400 mt-0.5" />
             <div>
-              <div className="text-sm font-semibold text-red-700 dark:text-red-400">Daily sales ini di-reject Finance</div>
+              <div className="text-sm font-semibold text-red-700 dark:text-red-400">Daily sales ini ditolak Finance</div>
               <div className="text-sm mt-0.5">{form.rejected_reason}</div>
-              <div className="text-xs text-muted-foreground mt-1">Edit lalu submit ulang.</div>
+              <div className="text-xs text-muted-foreground mt-1">Perbaiki, lalu ajukan ulang.</div>
             </div>
           </div>
         </div>
       )}
 
+      {existing && (
+        <div className="glass-card border-l-4 border-amber-500 p-4 flex items-center justify-between gap-3 flex-wrap" data-testid="ds-existing">
+          <div className="text-sm">
+            <div className="font-semibold">Laporan toko ini untuk {fmtDate(existing.sales_date)} sudah ada ({fmtRp(existing.grand_total)}).</div>
+            <div className="text-muted-foreground">Lanjutkan laporan itu agar isinya tidak tertimpa, atau pilih tanggal lain.</div>
+          </div>
+          <Button size="sm" onClick={() => navigate(`/outlet/daily-sales/${existing.id}${["draft", "rejected"].includes(existing.status) ? "/edit" : ""}`, { replace: true })}
+            data-testid="ds-existing-open">Buka laporan itu</Button>
+        </div>
+      )}
+
       {/* Stepper */}
       <Stepper steps={STEPS} currentIdx={stepIdx} onJump={(idx) => {
-        // Allow jumping to any visited step or the next valid one
-        if (idx <= stepIdx) setStepIdx(idx);
-        else {
-          const c = canGoNext();
-          if (c.ok && idx === stepIdx + 1) setStepIdx(idx);
+        // Mundur bebas; maju sejauh langkah-langkah sebelumnya sudah benar (draf impor bisa langsung ke Review)
+        for (let i = stepIdx; i < idx; i += 1) {
+          const c = canGoNext(i);
+          if (!c.ok) { toast.error(c.msg); setStepIdx(i); return; }
         }
+        setStepIdx(idx);
       }} />
 
       {/* Header (always visible) */}
@@ -434,7 +501,7 @@ export default function DailySalesForm() {
           <Label htmlFor="ds-date-input" className="text-xs md:text-sm font-medium">Tanggal *</Label>
           <Input id="ds-date-input" type="date" value={form.sales_date}
             onChange={e => setForm(f => ({ ...f, sales_date: e.target.value }))}
-            disabled={!editable}
+            disabled={!canPickDay}
             className="glass-input mt-1" data-testid="ds-date" />
         </div>
         <div>
@@ -442,7 +509,7 @@ export default function DailySalesForm() {
           <SimpleSelect
             value={form.outlet_id}
             onValueChange={v => setForm(f => ({ ...f, outlet_id: v }))}
-            disabled={!editable}
+            disabled={!canPickDay}
             options={[{ value: "", label: "-- Pilih outlet --" }, ...scopedOutlets.filter(o =>
                 !user.outlet_ids?.length
                 || user.outlet_ids.includes(o.id)
@@ -543,6 +610,15 @@ export default function DailySalesForm() {
           <ChannelStep form={form} setChannelVal={setChannelVal} editable={editable}
             grossTotal={grossTotal} netTotal={netTotal} />
         )}
+        {STEPS[stepIdx].key === "channel" && editable && !hasContent({ ...form, notes: "" }) && (
+          <div className="mt-3 flex items-center justify-between gap-3 flex-wrap text-sm text-muted-foreground">
+            <span>Toko tutup atau tidak ada transaksi pada tanggal ini?</span>
+            <Button variant="outline" size="sm" onClick={submitNoSales} disabled={periodLocked || !form.outlet_id || !form.sales_date}
+              data-testid="ds-no-sales">
+              <Store className="h-3.5 w-3.5" /> Toko tutup / tidak ada penjualan
+            </Button>
+          </div>
+        )}
         {STEPS[stepIdx].key === "revenue" && (
           <RevenueStep form={form} setBucketVal={setBucketVal} editable={editable}
             revenueTotal={revenueTotal} netTotal={netTotal}
@@ -565,7 +641,7 @@ export default function DailySalesForm() {
             revenueTotal={revenueTotal} grandTotal={grandTotal}
             paymentTotal={paymentTotal} balanced={balanced}
             channelRevenueAligned={channelRevenueAligned}
-            diff={channelNetVsRevenue} />
+            diff={channelNetVsRevenue} allOk={reviewOk} />
         )}
       </div>
 
@@ -574,7 +650,7 @@ export default function DailySalesForm() {
         <Button variant="ghost" disabled={stepIdx === 0} onClick={handlePrev} data-testid="ds-step-prev">
           <ArrowLeft className="h-3.5 w-3.5" /> Sebelumnya
         </Button>
-        <Button onClick={() => saveDraftCore()} disabled={!editable || saving} variant="outline" data-testid="ds-save-draft">
+        <Button onClick={saveDraft} disabled={!editable || saving} variant="outline" data-testid="ds-save-draft">
           <Save className="h-4 w-4" /> {saving ? "Menyimpan…" : "Simpan Draft"}
         </Button>
         {stepIdx < STEPS.length - 1 && (
@@ -582,12 +658,12 @@ export default function DailySalesForm() {
             Lanjut <ArrowRight className="h-3.5 w-3.5" />
           </Button>
         )}
-        <Button onClick={submitForValidation}
-          variant={stepIdx < STEPS.length - 1 ? "outline" : "default"}
-          disabled={!editable || submitting || !balanced || periodLocked}
-          data-testid="ds-submit">
-          <Send className="h-4 w-4" /> {submitting ? "Mengajukan…" : "Ajukan"}
-        </Button>
+        {stepIdx === REVIEW_IDX && (
+          <Button onClick={() => submitForValidation()} disabled={!editable || !reviewOk || periodLocked}
+            title={reviewOk ? "" : "Perbaiki pemeriksaan yang masih merah dulu"} data-testid="ds-submit">
+            <Send className="h-4 w-4" /> {submitting ? "Mengajukan…" : "Ajukan"}
+          </Button>
+        )}
       </FormActionBar>
     </div>
   );

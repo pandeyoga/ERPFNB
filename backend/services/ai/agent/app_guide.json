@@ -1549,15 +1549,15 @@
    "name": "End-of-Day Workflow (Tutup Hari)",
    "steps": [
     {
-     "content": "Penutupan harian dilakukan dalam 4 langkah berurutan. Semua langkah harus selesai sebelum laporan disubmit ke finance.",
+     "content": "Penutupan harian dilakukan dalam 4 langkah untuk satu toko dan satu tanggal. Pilih toko dulu di kanan atas bila Anda memegang beberapa toko.",
      "title": "End-of-Day Workflow"
     },
     {
-     "content": "Progress bar di atas menunjukkan posisi Anda. Langkah terkunci sampai langkah sebelumnya selesai — ini memastikan urutan yang benar.",
-     "title": "Stepper Visual"
+     "content": "Tanda Selesai muncul sendiri dari data toko pada tanggal itu, jadi sama di semua perangkat. Tidak ada tanda manual.",
+     "title": "Kemajuan Dihitung dari Data"
     },
     {
-     "content": "Pastikan semua transaksi penjualan hari ini sudah diinput. Daily sales harus dalam status Diajukan sebelum bisa lanjut.",
+     "content": "Pastikan semua transaksi penjualan hari ini sudah diinput. Langkah ini selesai setelah Daily Sales Diajukan ke Finance.",
      "title": "Langkah 1: Tutup Sales"
     },
     {
@@ -1565,8 +1565,8 @@
      "title": "Langkah 2: Rekonsiliasi Petty Cash"
     },
     {
-     "content": "Tombol Selesai hanya aktif jika semua langkah sudah done. Setelah submit, laporan dikirim ke Finance untuk validasi keesokan paginya.",
-     "title": "Submit Laporan"
+     "content": "Unggah slip setoran, lalu Submit Daily Close. Hari baru terkunci setelah Daily Sales tervalidasi Finance dan checklist hijau semua.",
+     "title": "Langkah 4: Tutup Hari"
     }
    ]
   },
