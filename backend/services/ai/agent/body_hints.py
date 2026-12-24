@@ -60,6 +60,7 @@ BODY_HINTS: dict[str, str] = {
         '{"payee_type": "vendor|employee|other", "payee_id": "<id vendor/karyawan>", "payee_text": "", "amount": 0,'
         ' "description": "", "gl_debit_id": "<id akun beban/utang postable>", "bank_account_id": "<id rekening>",'
         ' "request_date": "YYYY-MM-DD", "invoice_no": "", "gr_id": null, "ap_ledger_id": null,'
+        ' "outlet_id": "<toko penanggung biaya; kosong = Pusat — tanyakan bila tidak jelas; GR/hutang ikut dokumennya>",'
         ' "wh_type": "pph23|pph42|null",'
         ' "wh_subtype": "jasa", "wh_rate": 2, "wh_amount": 0, "wh_coa_id": ""} — wh_rate dalam PERSEN 0–100 (2 = 2%,'
         ' 0.5 = 0,5%); wh_amount 0 = dihitung otomatis; wh_coa_id kosong = akun Utang PPh dari Pemetaan Akun.'
@@ -106,7 +107,8 @@ BODY_HINTS: dict[str, str] = {
     "POST /api/finance/cash-bank/vouchers": (
         '{"direction": "in|out", "account_id": "<id rekening Kas & Bank>", "date": "YYYY-MM-DD", "counterparty": "",'
         ' "description": "", "lines": [{"coa_id": "<akun lawan>", "amount": 0, "memo": "", "outlet_id": null}],'
-        ' "attachment_ids": [], "source": {"type": "reimbursement", "id": "<opsional>"}} — kas/kas kecil → BKM/BKK,'
+        ' "attachment_ids": [], "source": {"type": "reimbursement", "id": "<opsional>"},'
+        ' "outlet_id": "<toko penanggung biaya; null = Pusat — tanyakan bila tidak jelas>"} — kas/kas kecil → BKM/BKK,'
         ' bank/e-wallet → BBM/BBK; nominal > ambang perlu Finance Manager.'),
     "POST /api/finance/cash-bank/transfers": (
         '{"from_account_id": "", "to_account_id": "", "amount": 0, "fee": 0, "date": "YYYY-MM-DD",'

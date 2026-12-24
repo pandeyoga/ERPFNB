@@ -2,6 +2,7 @@
 
 - M-001 ramalan kas memotong hutang yang sudah lewat jatuh tempo di hari pertama; beban harian = N hari, bukan N + 1.
 - M-264 DP reservasi "Lunas" wajib cara bayar. M-390 rekening bank/kas aktif wajib Akun GL.
+- M-018 toko pada Payment, payment run, template, dan voucher sampai ke jurnal.
 - M-486 sesi rekonsiliasi dengan sisa baris wajib alasan. M-489 settlement QRIS/kartu per toko, jenis, dan hari.
 """
 import pytest
@@ -433,3 +434,118 @@ def test_m489_message_is_honest(db, frozen):
     assert "Toko Satu" in rows["r1"]["explanation"] and "Rp 1.500.000" in rows["r1"]["explanation"]
     assert "Rp 250.000" in rows["r1"]["explanation"]                                  # selisihnya
     assert "Belum ada penjualan QRIS/kartu/e-wallet di Daily Sales" in rows["r2"]["explanation"]
+
+
+# ───────────────────────────── M-018 ─────────────────────────────
+
+async def _je_outlets(db, source_id: str) -> tuple:
+    """(toko jurnal, {kode akun: toko baris}) jurnal posted dari satu sumber."""
+    j = await db.journal_entries.find_one({"source_id": source_id, "status": "posted", "deleted_at": None})
+    return j.get("outlet_id"), {(ln["coa_code"], ln["dr"] or ln["cr"]): ln.get("dim_outlet") for ln in j["lines"]}
+
+
+def test_m018_payment_carries_store_into_journal(db, frozen):
+    """Biaya toko yang dibayar lewat Payment dulu masuk kolom "Pusat". Kini toko tersimpan di Payment & jurnalnya (juga
+    yang ber-PPh); hutang memakai toko dokumennya, walau pengguna memilih toko lain."""
+    from core.exceptions import ValidationError
+    from services import gl_mapping, payment_service as ps
+    from services._finance.reports import profit_loss_breakdown
+
+    async def go():
+        ctx = await _settle_world(db)
+        rent = await f2._approved_pay(ctx, 12_000_000, outlet_id=ctx["o2"])
+        await ps.mark_paid(rent["id"], {"payment_date": _d(0), "payment_ref": "TF-1"}, user=B)
+        service = await f2._approved_pay(ctx, 1_000_000, outlet_id="o-1", wh_type="pph23", wh_subtype="jasa", wh_rate=2)
+        await ps.mark_paid(service["id"], {"payment_date": _d(0), "payment_ref": "TF-2"}, user=B)
+        gr = await _gr("v-1", days_ago=5, terms=7, price=400_000, inv="INV-9")                 # barang Toko Satu
+        debt = await f2._approved_pay(ctx, 400_000, gr_id=gr["id"], outlet_id=ctx["o2"],
+                                      gl_debit_id=await gl_mapping.resolve("accounts_payable"))
+        # Payment lama (sebelum ada isian toko): toko tetap diambil dari penerimaan barangnya saat dibayar
+        await db.payment_requests.update_one({"id": debt["id"]}, {"$unset": {"outlet_id": ""}})
+        await ps.mark_paid(debt["id"], {"payment_date": _d(0), "payment_ref": "TF-3"}, user=B)
+        with pytest.raises(ValidationError, match="Toko"):
+            await f2._approved_pay(ctx, 1_000, outlet_id="tidak-ada")
+        cand = await _gr("v-1", days_ago=2, terms=7, price=90_000, inv="INV-10")
+        unpaid = next(g for g in await ps.list_unpaid_grs() if g["gr_id"] == cand["id"])
+        return (ctx["o2"], rent, debt, unpaid, [await _je_outlets(db, p["id"]) for p in (rent, service, debt)],
+                await profit_loss_breakdown(period=_d(0)[:7], by="outlet"))
+
+    o2, rent, debt, unpaid, (je_rent, je_service, je_debt), pnl = run(go())
+    assert rent["outlet_id"] == o2 and rent["outlet_name"] == "Toko Kemang"
+    assert je_rent[0] == o2 and set(je_rent[1].values()) == {o2}
+    assert je_service[0] == "o-1" and set(je_service[1].values()) == {"o-1"} and len(je_service[1]) == 3
+    assert debt["outlet_id"] == "o-1" and je_debt[0] == "o-1"                                   # ikut dokumen
+    assert unpaid["outlet_id"] == "o-1" and unpaid["outlet_name"] == "Toko Satu"
+    assert "12000000" in str(pnl).replace(".0", "")
+
+
+def test_m018_payment_run_and_template_keep_each_store(db, frozen):
+    """Jurnal gabungan payment run: tiap baris biaya ke tokonya; baris bank tanpa toko bila tokonya campuran."""
+    from services import approval_service, payment_service as ps
+    from services._finance import payment_run_templates as prt, payment_runs as pr
+
+    async def go():
+        ctx = await _settle_world(db)
+        tmpl = await prt.create_template({"name": "Sewa", "bank_account_id": ctx["bank"]["id"], "schedule_day": 5, "items": [
+            {"payee_type": "vendor", "payee_id": "v-1", "amount": 300_000, "description": "Sewa Kemang",
+             "gl_debit_id": ctx["coa"]["5304"], "outlet_id": ctx["o2"]}]}, user=A)
+        made = await prt.apply_template(tmpl["id"], {"payment_date": _d(0)}, user=A)
+        await approval_service.approve("payment_request", made["pr_ids"][0], user=B)
+        one = await f2._approved_pay(ctx, 200_000, outlet_id="o-1")
+        hq = await f2._approved_pay(ctx, 100_000)                                                # Pusat
+        r = await pr.create_payment_run({"payment_date": _d(0), "bank_account_id": ctx["bank"]["id"],
+                                         "pay_ids": [one["id"], hq["id"], made["pr_ids"][0]]}, user=A)
+        await pr.confirm_payment_run(r["id"], user=A)
+        await pr.post_payment_run(r["id"], {}, user=B)
+        return ctx["o2"], tmpl, hq, await _je_outlets(db, r["id"])
+
+    o2, tmpl, hq, (head, lines) = run(go())
+    assert tmpl["items"][0]["outlet_id"] == o2 and hq["outlet_id"] is None
+    by_amount = {amt: o for (_code, amt), o in lines.items()}
+    assert by_amount == {200_000: "o-1", 100_000: None, 300_000: o2, 600_000: None} and head is None
+
+
+def test_m018_voucher_store_is_a_conscious_choice(db, frozen):
+    """"Pusat" yang dipilih sadar tidak boleh berubah menjadi toko pemilik rekening; tanpa pilihan (klien lama) tetap
+    toko rekening, dan reimburse memakai toko karyawannya."""
+    from models.money_in import CashVoucherIn
+    from services import cash_bank_service as cb, self_service as ss
+
+    async def go():
+        ctx = await _settle_world(db)
+        kas = await cb.save_account({"code": "KAS-T1", "name": "Kas Toko Satu", "type": "cash", "outlet_id": "o-1",
+                                     "gl_account_id": ctx["coa"]["1101"]}, user=A)
+        await db.employees.insert_one({"id": "e-1", "code": "E1", "full_name": "Sari", "user_id": "u-emp", "outlet_id": ctx["o2"],
+                                       "email": "sari@contoh.com", "status": "active", "active": True, "deleted_at": None})
+        rb = await ss.request_reimbursement({"id": "u-emp", "email": "sari@contoh.com"}, date=_d(1), category="transport",
+                                            amount=75_000, description="Ojek")
+        await ss.decide_reimbursement(rb["id"], user=B, approve=True)
+
+        async def voucher(amount, **kw):
+            body = CashVoucherIn(direction="out", account_id=kas["id"], date=_d(0), description="Perbaikan AC",
+                                 lines=[{"coa_id": ctx["coa"]["5304"], "amount": amount}], **kw).to_payload()
+            v = await cb.create_voucher(body, user=A)
+            await cb.approve_voucher(v["id"], user=B)
+            return await _je_outlets(db, v["id"])
+        return (ctx["o2"], await voucher(1_000, outlet_id=ctx["o2"]), await voucher(2_000, outlet_id=None), await voucher(3_000),
+                await voucher(75_000, source={"type": "reimbursement", "id": rb["id"]}))
+
+    o2, chosen, hq, legacy, reimburse = run(go())
+    assert chosen[0] == o2 and set(chosen[1].values()) == {o2}
+    assert hq[0] is None and set(hq[1].values()) == {None}
+    assert legacy[0] == "o-1"
+    assert reimburse[0] == o2
+
+
+def test_m018_group_approver_is_still_notified(db, frozen):
+    """Payment kini membawa toko; penyetuju tingkat Group ("*") tidak boleh berhenti menerima pemberitahuan hanya karena
+    ada penyetuju khusus toko itu."""
+    from services._approval.notifications import _resolve_eligible_approvers
+
+    async def go():
+        await db.users.insert_many([{"id": f"u-{n}", "full_name": n, "outlet_ids": ids, "status": "active", "deleted_at": None}
+                                    for n, ids in (("grup", ["*"]), ("satu", ["o-1"]), ("dua", ["o-2"]))])
+        step = {"match_mode": "user", "any_of_user_ids": ["u-grup", "u-satu", "u-dua"]}
+        return {u["id"] for u in await _resolve_eligible_approvers(step, outlet_id="o-1")}
+
+    assert run(go()) == {"u-grup", "u-satu"}

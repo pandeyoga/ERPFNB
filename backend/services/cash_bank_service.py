@@ -236,7 +236,7 @@ async def _create_voucher(payload: dict, *, user: dict) -> dict:
     total = cents_to_float(total_c)
     from services._journal._common import normalize_entry_date
     date = normalize_entry_date(payload.get("date") or today_str())
-    source = payload.get("source") or {}
+    source, home = payload.get("source") or {}, None
     if source.get("type") == "reimbursement":
         rb = await db.reimbursements.find_one({"id": source.get("id"), "deleted_at": None})
         if not rb or rb.get("status") != "approved":
@@ -248,6 +248,11 @@ async def _create_voucher(payload: dict, *, user: dict) -> dict:
             raise ConflictError(f"Reimburse {rb.get('doc_no')} sudah punya voucher pembayaran")
         if total_c != read_cents(rb, "amount"):    # tepat ke sen (dulu toleransi Rp 0,5)
             raise ValidationError("Total voucher harus sama dengan nominal reimburse", field="lines")
+        home = rb.get("outlet_id")
+    # M-018: `outlet_id: null` = "Pusat" dipilih sadar; tidak dikirim (klien lama) = toko karyawan reimburse / toko rekening
+    from services.master_refs import require_ref
+    outlet_id = payload["outlet_id"] if "outlet_id" in payload else home or acc.get("outlet_id")
+    await require_ref("outlets", payload.get("outlet_id"), field="outlet_id")
     if payload.get("post_now"):
         await _assert_can_approve(user, total)   # sebelum insert: tanpa hak → tidak meninggalkan draft yatim
         await _sod("cash_voucher", {"created_by": user["id"]}, user, action="post_now")
@@ -258,7 +263,7 @@ async def _create_voucher(payload: dict, *, user: dict) -> dict:
         "gl_account_id": acc["gl_account_id"], "date": date,
         "counterparty": (payload.get("counterparty") or "").strip() or None,
         "description": (payload.get("description") or "").strip() or None,
-        "lines": lines, **dual("total", total_c), "outlet_id": payload.get("outlet_id") or acc.get("outlet_id"),
+        "lines": lines, **dual("total", total_c), "outlet_id": outlet_id,
         "attachment_ids": [a for a in (payload.get("attachment_ids") or []) if isinstance(a, str)][:10],
         "source": {"type": source.get("type"), "id": source.get("id")} if source.get("type") else None,
         "status": "draft", "required_perms": [await required_perm(total)],

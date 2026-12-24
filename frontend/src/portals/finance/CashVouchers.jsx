@@ -28,6 +28,8 @@ import ListToolbar, { StatusTabs } from "@/components/shared/ListToolbar";
 import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
 import { categoryLabel } from "@/pages/MyRequests";
 import { toast } from "sonner";
+import { COST_OUTLET_REQUIRED, useCostOutlet } from "./costOutlet";
+import useOutletScope from "@/hooks/useOutletScope";
 import {
   KIND_LABEL, accountOption, canApproveAmount, canDecideOwn, coaOption, errMsg, hasSodOverride, periodOptions,
   useCashAccounts, usePostableCoa,
@@ -60,10 +62,11 @@ function VoucherDialog({ open, onOpenChange, preset, accounts, threshold, onSave
       setIdemKey(newIdempotencyKey());
       setForm({
         direction: "out", account_id: accounts[0]?.id || "", date: todayJakartaISO(), counterparty: "",
-        description: "", lines: [blankLine()], source: null, ...(preset || {}),
+        description: "", outlet_id: "", lines: [blankLine()], source: null, ...(preset || {}),
       });
     }
   }
+  const store = useCostOutlet(form?.outlet_id, { fallback: accounts.find((a) => a.id === form?.account_id)?.outlet_id });
   if (!form) return null;
   const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v }));
   const setLine = (i, k, v) => setForm((f) => ({ ...f, lines: f.lines.map((l, j) => (j === i ? { ...l, [k]: v } : l)) }));
@@ -76,12 +79,13 @@ function VoucherDialog({ open, onOpenChange, preset, accounts, threshold, onSave
 
   const submit = async (postNow) => {
     if (!form.account_id) return toast.error("Pilih rekening");
+    if (!store.current) return toast.error(COST_OUTLET_REQUIRED);
     if (form.lines.some((l) => !l.coa_id || !(Number(l.amount) > 0))) return toast.error("Lengkapi akun & nominal tiap baris");
     setSaving(true);
     try {
       const res = unwrap(await api.post("/finance/cash-bank/vouchers", {
         direction: form.direction, account_id: form.account_id, date: form.date, counterparty: form.counterparty,
-        description: form.description, source: form.source, post_now: postNow,
+        description: form.description, source: form.source, post_now: postNow, outlet_id: store.apiValue,
         lines: form.lines.map((l) => ({ coa_id: l.coa_id, amount: Number(l.amount), memo: l.memo || null })),
       }, idempotencyConfig(idemKey)));
       toast.success(postNow ? `${res.doc_no} diposting` : `${res.doc_no} diajukan — menunggu persetujuan`);
@@ -101,7 +105,7 @@ function VoucherDialog({ open, onOpenChange, preset, accounts, threshold, onSave
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <Label htmlFor="cb-v-dir">Arah</Label>
               <SimpleSelect id="cb-v-dir" value={form.direction} onValueChange={set("direction")} disabled={lockedLines}
@@ -117,6 +121,11 @@ function VoucherDialog({ open, onOpenChange, preset, accounts, threshold, onSave
               <Label htmlFor="cb-v-date">Tanggal</Label>
               <Input id="cb-v-date" type="date" value={form.date} onChange={(e) => set("date")(e.target.value)}
                 data-testid="cb-voucher-date" />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="cb-v-outlet">Toko</Label>
+              <SimpleSelect id="cb-v-outlet" value={store.current} onValueChange={set("outlet_id")} options={store.options}
+                testId="cb-voucher-outlet" />
             </div>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -230,6 +239,7 @@ export default function CashVouchers() {
   const [loading, setLoading] = useState(true);
   const [dialog, setDialog] = useState({ open: false, preset: null });
   const [rbOpen, setRbOpen] = useState(false);
+  const { allOutlets } = useOutletScope();
 
   useEffect(() => {
     api.get("/finance/cash-bank/settings", { scope: false })
@@ -317,7 +327,7 @@ export default function CashVouchers() {
       direction: "out", account_id: pc?.id || "", counterparty: r.employee_name || "",
       description: `Reimburse ${r.doc_no} — ${r.description || categoryLabel(r.category)}`,
       lines: [{ coa_id: "", amount: String(r.amount), memo: `${r.doc_no} ${categoryLabel(r.category)}` }],
-      source: { type: "reimbursement", id: r.id },
+      source: { type: "reimbursement", id: r.id }, outlet_id: r.outlet_id || "",
     } });
   };
 
@@ -359,6 +369,9 @@ export default function CashVouchers() {
                   <span className="tabular-nums">{fmtRp(l.amount)}</span>
                 </div>
               ))}
+              <div className="text-xs text-muted-foreground pt-1">
+                Toko: {v.outlet_id ? allOutlets.find((o) => o.id === v.outlet_id)?.name || "—" : "Pusat"}
+              </div>
               {v.journal_doc_no && (
                 <div className="text-xs text-muted-foreground pt-1">
                   Jurnal <Link className="underline" to={`/finance/journals/${v.journal_entry_id}`}>{v.journal_doc_no}</Link>

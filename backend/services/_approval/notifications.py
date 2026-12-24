@@ -71,7 +71,8 @@ async def _resolve_eligible_approvers(
 
     # Outlet scoping
     if outlet_id:
-        scoped = [u for u in candidates if outlet_id in (u.get("outlet_ids") or [])]
+        # penyetuju tingkat Group ("*") tetap diberi tahu — Payment kini bertoko (M-018), dulu hanya penyetuju toko itu
+        scoped = [u for u in candidates if {outlet_id, "*"} & set(u.get("outlet_ids") or [])]
         if scoped:
             return scoped
     return candidates

@@ -4,7 +4,7 @@ from typing import Optional
 from fastapi import APIRouter, Body, Depends, Query
 
 from core.exceptions import ok_envelope
-from core.security import require_perm
+from core.security import enforce_outlet_scope, require_perm
 from models.money_in import (NoteIn, PaymentCreateIn, PaymentMarkPaidIn, PaymentUpdateIn,  # P1-10/P3 G9: body bermodel
                              ReasonIn)
 from services import approval_service, payment_service
@@ -49,12 +49,16 @@ async def get_payment(pay_id: str, user: dict = Depends(require_perm("finance.ap
 @router.post("")
 async def create_payment(body: PaymentCreateIn,
                         user: dict = Depends(require_perm("finance.payment.create"))):
+    if body.outlet_id:      # M-018: biaya hanya boleh dibebankan ke toko dalam lingkup pembuat
+        enforce_outlet_scope(user, body.outlet_id)
     return ok_envelope(await payment_service.create_payment(body.to_payload(), user=user))
 
 
 @router.patch("/{pay_id}")
 async def update_payment(pay_id: str, body: PaymentUpdateIn,
                          user: dict = Depends(require_perm("finance.payment.create"))):
+    if body.outlet_id:
+        enforce_outlet_scope(user, body.outlet_id)
     return ok_envelope(await payment_service.update_payment(pay_id, body.to_payload(), user=user))
 
 

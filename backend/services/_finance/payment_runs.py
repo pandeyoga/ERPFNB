@@ -30,6 +30,7 @@ from core import outbox
 from services import journal_service
 from services._money.spec import mark
 from services.master_refs import bank_gl_account
+from services.payment_service import payment_outlet
 from utils.number_series import next_doc_no
 from core.clock import now_iso as _now
 
@@ -329,6 +330,8 @@ async def post_payment_run(run_id: str, payload: dict, *, user: dict) -> dict:
             issues.append(f"{p.get('doc_no', pid)}: status sudah berubah menjadi '{p['status']}'")
     if issues:
         raise ConflictError("Eksekusi gagal — beberapa payment bermasalah: " + "; ".join(issues))
+    for p in pays:
+        p["outlet_id"] = await payment_outlet(p)   # M-018: biaya tetap ke tokonya di jurnal gabungan
     # P0-6 (E-08): PAY ber-PPh tanpa akun Utang PPh (data lama) → akun dari Pemetaan Akun SEBELUM klaim;
     # kosong → 409 dan run tetap 'confirmed'. Dulu PAY itu masuk JE batch BRUTO sementara net run sudah dipotong PPh.
     from services import tax_service
@@ -452,6 +455,7 @@ async def _post_run_jes(db, run_id: str, doc: dict, ba: dict, cr_coa_id: str, pa
             "memo": f"{p['doc_no']}: {desc_short}",
             "dim_vendor": p["payee_id"] if p.get("payee_type") == "vendor" else None,
             "dim_employee": p["payee_id"] if p.get("payee_type") == "employee" else None,
+            "dim_outlet": p.get("outlet_id"),
         })
 
     if issues:
@@ -507,6 +511,7 @@ async def _post_run_jes(db, run_id: str, doc: dict, ba: dict, cr_coa_id: str, pa
         if non_wht_lines:
             batch_sen = sum_cents(ln["dr_sen"] for ln in non_wht_lines)
             batch_total = cents_to_float(batch_sen)
+            stores = {ln["dim_outlet"] for ln in non_wht_lines}
             non_wht_lines.append({
                 "coa_id": cr_coa_id,
                 "coa_code": coa_cr.get("code"),
@@ -521,6 +526,7 @@ async def _post_run_jes(db, run_id: str, doc: dict, ba: dict, cr_coa_id: str, pa
                 source_id=run_id,
                 lines=non_wht_lines,
                 user_id=user["id"],
+                dim_outlet=stores.pop() if len(stores) == 1 else None,   # campuran: baris bank gabungan tanpa toko
             )
             batch_je_id = batch_je["id"]
             all_je_ids.append(batch_je_id)
@@ -580,6 +586,7 @@ async def _post_run_jes(db, run_id: str, doc: dict, ba: dict, cr_coa_id: str, pa
                 "payment_date": payment_date,
                 "payment_ref": doc["doc_no"],
                 "bank_account_id": bank_account_id,
+                "outlet_id": p.get("outlet_id"),
                 "journal_entry_id": pay_je_id or primary_je_id,
                 "updated_at": now,
             }})

@@ -22,7 +22,7 @@ from core.enums import PayStatus
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.money import HALF_UP, MoneyError, apply_rate, cents_to_float, dual, read_cents, sum_cents, to_cents
 from services._money.spec import mark
-from services.master_refs import bank_gl_account
+from services.master_refs import bank_gl_account, require_ref
 from services.payment_service import new_payment_doc
 from utils.number_series import next_doc_no
 from core.clock import now_iso as _now, today_str
@@ -254,6 +254,7 @@ async def apply_template(tmpl_id: str, payload: dict, *, user: dict) -> dict:
             amount=cents_to_float(read_cents(item, "amount")),
             gl_debit_id=item["gl_debit_id"],
             bank_account_id=bank_account_id,
+            outlet_id=item.get("outlet_id") or None,   # M-018
             # WHT fields
             wh_type=item.get("wh_type") or None,
             wh_subtype=item.get("wh_subtype") or None,
@@ -387,6 +388,9 @@ async def _validate_and_build_items(raw_items: list, db, *, stored: Optional[lis
         if not coa:
             raise ValidationError(f"Item {i+1}: gl_debit_id '{gl_debit_id}' tidak ditemukan")
 
+        # M-018: toko yang menanggung (kosong = Pusat)
+        outlet = await require_ref("outlets", it.get("outlet_id"), field="items") or {}
+
         # Denormalize payee_name
         payee_name = (it.get("payee_name") or "").strip()
         payee_id = it.get("payee_id") or None
@@ -419,6 +423,8 @@ async def _validate_and_build_items(raw_items: list, db, *, stored: Optional[lis
             "payee_name": payee_name,
             **dual("amount", amount),
             "description": description,
+            "outlet_id": it.get("outlet_id") or None,
+            "outlet_name": outlet.get("name"),
             "gl_debit_id": gl_debit_id,
             "gl_debit_code": coa.get("code"),
             "gl_debit_name": coa.get("name"),

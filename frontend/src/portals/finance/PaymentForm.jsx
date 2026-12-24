@@ -13,7 +13,9 @@ import PageHeader from "@/components/shared/PageHeader";
 import { FormActionBar, useDirtyState, confirmDiscard } from "@/components/shared/UnsavedChanges";
 import { fmtRp, fmtDate, todayJakartaISO } from "@/lib/format";
 import { toast } from "sonner";
+import SimpleSelect from "@/components/shared/SimpleSelect";
 import WithholdingNotice from "./WithholdingNotice";
+import { COST_OUTLET_REQUIRED, useCostOutlet } from "./costOutlet";
 import { useWithholdingTypes, withholdingProblem } from "./withholding";
 
 // Jenis PPh 23 / 4(2) + tarif TIDAK ditulis di sini: dari backend `GET /tax/types?date=<tanggal>` (satu sumber
@@ -42,6 +44,7 @@ export default function PaymentForm() {
     gr_id: "",
     ap_ledger_id: "",     // L-11: hutang tanpa GR (saldo awal hutang)
     request_date: todayJakartaISO(),
+    outlet_id: "",        // M-018: toko penanggung biaya (costOutlet)
     notes: "",
     // PPh withholding fields
     wh_type: "",         // pph23 | pph42 | ""
@@ -55,6 +58,7 @@ export default function PaymentForm() {
   const [banks, setBanks] = useState([]);
   const [unpaidGrs, setUnpaidGrs] = useState([]);
   const [selectedGr, setSelectedGr] = useState(null);
+  const store = useCostOutlet(form.outlet_id, { document: selectedGr });
 
   // Jenis objek PPh yang BERLAKU pada tanggal pembayaran (mis. tarif konstruksi PP 9/2022 sejak 21 Feb 2022).
   const { status: whStatus, types: whTypes, reload: reloadWhTypes } = useWithholdingTypes(form.request_date);
@@ -130,12 +134,14 @@ export default function PaymentForm() {
     if (form.payee_type === "vendor" && !form.payee_id && !form.payee_text) {
       toast.error("Pilih vendor atau isi nama payee"); return;
     }
+    if (!store.current) { toast.error(COST_OUTLET_REQUIRED); return; }
     if (whProblem) { toast.error(whProblem); return; }
     setSaving(true);
     try {
       const payload = {
         ...form,
         amount: Number(form.amount),
+        outlet_id: store.apiValue,
         wh_amount: whAmount,
         wh_rate: whRate,
       };
@@ -260,6 +266,15 @@ export default function PaymentForm() {
             </Select>
             <p className="text-xs text-muted-foreground mt-1">
               Untuk bayar vendor (link ke GR): gunakan COA Accounts Payable (2101). Untuk expense langsung: gunakan expense COA.
+            </p>
+          </Field>
+
+          <Field label="Toko" htmlFor="pay-outlet" required className="md:col-span-2">
+            <SimpleSelect id="pay-outlet" value={store.current} onValueChange={v => setField("outlet_id", v)} options={store.options}
+              disabled={store.locked} className="glass-input" testId="pay-outlet" />
+            <p className="text-xs text-muted-foreground mt-1">
+              {store.locked ? `Mengikuti toko di ${selectedGr.doc_no}.`
+                : "Biaya masuk laba rugi toko ini. Pilih Pusat bila bukan milik satu toko."}
             </p>
           </Field>
 

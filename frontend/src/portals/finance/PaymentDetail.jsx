@@ -122,6 +122,7 @@ export default function PaymentDetail() {
             <h3 className="text-base font-semibold">Rincian</h3>
             <Row label="Deskripsi" value={doc.description} />
             <Row label="GL Debit" value={doc.gl_debit_code ? `${doc.gl_debit_code} · ${doc.gl_debit_name}` : doc.gl_debit_id} />
+            <Row label="Toko" value={doc.outlet_name || "Pusat"} />
             <Row label="Rekening bank" value={doc.bank_account_name || "-"} />
             {doc.invoice_no && <Row label="Invoice" value={`${doc.invoice_no} (${fmtDate(doc.invoice_date)})`} />}
             {doc.gr_id && <Row label="GR terkait" value={<Link className="text-primary hover:underline" to={`/procurement/gr/${doc.gr_id}`} data-testid="pay-linked-gr">{doc.gr_id.slice(0, 8)} <ExternalLink className="h-3 w-3 inline" /></Link>} />}

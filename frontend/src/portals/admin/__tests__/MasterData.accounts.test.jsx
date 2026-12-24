@@ -19,11 +19,9 @@ jest.mock("@/components/shared/PageHeader", () => ({ __esModule: true, default: 
 jest.mock("@/components/shared/confirmDialog", () => ({ confirmDialog: jest.fn() }));
 jest.mock("@/components/shared/SimpleSelect", () => ({
   __esModule: true,
-  default: ({ value, onValueChange, options, testId, ariaLabel }) => (
-    <select value={value} onChange={(e) => onValueChange(e.target.value)} data-testid={testId} aria-label={ariaLabel}>
-      {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-    </select>
-  ),
+  default: ({ value, onValueChange, options, testId, ariaLabel }) => require("react").createElement("select",
+    { value, onChange: (e) => onValueChange(e.target.value), "data-testid": testId, "aria-label": ariaLabel },
+    options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)),
 }));
 const mockToastError = jest.fn();
 jest.mock("sonner", () => ({ toast: { error: (...a) => mockToastError(...a), success: jest.fn() } }));
