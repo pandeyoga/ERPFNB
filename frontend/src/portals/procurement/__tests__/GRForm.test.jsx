@@ -5,8 +5,9 @@ import GRForm from "../GRForm";
 const mockGet = jest.fn();
 const mockPost = jest.fn();
 const mockToastError = jest.fn();
+let mockSearch = "po=po1";
 jest.mock("@/lib/api", () => ({ __esModule: true, default: { get: (...a) => mockGet(...a), post: (...a) => mockPost(...a) }, unwrap: (r) => r?.data?.data ?? null }));
-jest.mock("react-router-dom", () => ({ useNavigate: () => jest.fn(), useSearchParams: () => [new URLSearchParams("po=po1")], useLocation: () => ({ pathname: "/", search: "" }), Link: ({ children }) => <a href="/">{children}</a> }), { virtual: true });
+jest.mock("react-router-dom", () => ({ useNavigate: () => jest.fn(), useSearchParams: () => [new URLSearchParams(mockSearch)], useLocation: () => ({ pathname: "/", search: "" }), Link: ({ children }) => <a href="/">{children}</a> }), { virtual: true });
 jest.mock("sonner", () => ({ toast: { error: (...a) => mockToastError(...a), success: jest.fn(), info: jest.fn(), warning: jest.fn() } }));
 const SCOPE = { scopedOutlets: [], outletId: "", setOutletId: () => {}, loaded: true };
 jest.mock("@/hooks/useOutletScope", () => ({ __esModule: true, default: () => SCOPE }));
@@ -34,4 +35,19 @@ test("qty 0 = belum datang: baris tidak dikirim; semua 0 ditolak dengan petunjuk
   await act(async () => { fireEvent.click(screen.getByTestId("gr-save")); });
   expect(mockPost).toHaveBeenCalledTimes(1);
   expect(mockToastError).toHaveBeenCalledWith(expect.stringContaining("minimal untuk satu barang"));
+});
+
+test("M-130: nama yang diketik ulang melepas item lama dan memberi tahu akibatnya ke stok", async () => {
+  global.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+  mockSearch = "";
+  mockGet.mockImplementation((url) => Promise.resolve({ data: { data: url === "/ai/items/suggest" ? [{ id: "susu", name: "Susu", code: "S", unit: "l" }] : null } }));
+  render(<GRForm />);
+  const input = screen.getAllByTestId("gr-line-item-0")[0];
+  act(() => input.focus());
+  fireEvent.change(input, { target: { value: "su" } });
+  expect(screen.getAllByTestId("gr-line-unlinked-0")[0]).toHaveTextContent("tidak menambah stok");
+  fireEvent.click(await screen.findByTestId("ia-result-susu"));
+  expect(screen.queryAllByTestId("gr-line-unlinked-0")).toHaveLength(0);
+  fireEvent.change(input, { target: { value: "Keju" } });
+  expect(screen.getAllByTestId("gr-line-unlinked-0").length).toBeGreaterThan(0);
 });

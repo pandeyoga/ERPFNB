@@ -34,6 +34,7 @@ import { fetchAll } from "@/lib/api";
 import { decodePrefill } from "@/lib/prefill";
 import { groupByVendor, leftOpen, openPrLines, prIdsOf, withPrRefs } from "../poDraft";
 import ItemUnitField, { rescale, useItemUnits } from "../ItemUnitField";
+import UnlinkedItemNote from "../UnlinkedItemNote";
 import { usePriceCheck, PriceCheckNote, priceCheckSummary } from "../priceCheck";
 const fmt = (n) => fmtNumber(n); // DUP-10: shared formatter
 
@@ -448,7 +449,7 @@ export default function POForm() {
           rowClassName={(ln) => (ln.item_id && vendorCatalog[ln.item_id]?.availability_status === "unavailable") ? "bg-red-50" : ""}
           empty={<EmptyState title="Belum ada item" description="Tambah line item untuk Purchase Order." />}
           columns={[
-            { key: "item", label: "Item", primary: true, className: "min-w-[220px]",
+            { key: "item", label: "Item", primary: true, nowrap: false, className: "min-w-[220px]",
               render: (ln) => {
                 const i = ln._idx;
                 const vendorItem = ln.item_id ? vendorCatalog[ln.item_id] : null;
@@ -457,7 +458,7 @@ export default function POForm() {
                   <div>
                     <ItemAutocomplete
                       value={ln.item_name}
-                      onChange={v => setLine(i, "item_name", v)}
+                      onChange={v => setForm(f => ({ ...f, lines: f.lines.map((l, i) => (i === ln._idx ? { ...l, item_name: v, item_id: null } : l)) }))}
                       onSelect={(it) => {
                         setForm(f => {
                           const lines = [...f.lines];
@@ -473,6 +474,7 @@ export default function POForm() {
                       }}
                       dataTestId={`po-line-item-${i}`}
                     />
+                    <UnlinkedItemNote line={ln} testId={`po-line-unlinked-${i}`} />
                     <PriceCheckNote check={checks[i]} alertPct={alertPct} unitCost={ln.unit_cost} testId={`po-line-price-check-${i}`} />
                     {isUnavailable && (
                       <div className="flex items-center gap-1 mt-1">

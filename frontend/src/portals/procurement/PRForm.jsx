@@ -19,6 +19,7 @@ import EmptyState from "@/components/shared/EmptyState";
 import { AIVendorRecommendationModal } from "@/components/shared/AIVendorRecommendation";
 import { fmtRp, todayJakartaISO } from "@/lib/format";
 import { decodePrefill } from "@/lib/prefill";
+import UnlinkedItemNote from "./UnlinkedItemNote";
 import ItemUnitField, { rescale, useItemUnits } from "./ItemUnitField";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
@@ -240,11 +241,11 @@ export default function PRForm() {
           rowTestIdPrefix="pr-line-row"
           empty={<EmptyState title="Belum ada item" description="Tambah line item untuk Purchase Request." />}
           columns={[
-            { key: "item", label: "Item", primary: true,
-              render: (ln) => (
+            { key: "item", label: "Item", primary: true, nowrap: false,
+              render: (ln) => (<>
                 <ItemAutocomplete
                   value={ln.item_name}
-                  onChange={v => setLine(ln._idx, "item_name", v)}
+                  onChange={v => setForm(f => ({ ...f, lines: f.lines.map((l, i) => (i === ln._idx ? { ...l, item_name: v, item_id: null } : l)) }))}
                   onSelect={(it) => {
                     setForm(f => {
                       const lines = [...f.lines];
@@ -260,7 +261,8 @@ export default function PRForm() {
                   placeholder="Cari item…"
                   dataTestId={`pr-line-item-${ln._idx}`}
                 />
-              ) },
+                <UnlinkedItemNote line={ln} testId={`pr-line-unlinked-${ln._idx}`} />
+              </>) },
             { key: "qty", label: "Qty", numeric: true,
               render: (ln) => (
                 <Input type="number" min="0" value={ln.qty}

@@ -22,6 +22,7 @@ import useOutletScopeGuard from "@/hooks/useOutletScopeGuard";
 import { fmtRp, todayJakartaISO } from "@/lib/format";
 import { toast } from "sonner";
 import GRConditionCell from "./GRCondition";
+import UnlinkedItemNote from "./UnlinkedItemNote";
 
 /** Baris dengan qty diterima/ditolak. Baris PO tanpa qty = barang belum datang: tidak dikirim, sisanya tetap terbuka. */
 const arrived = (l) => Number(l.qty_received) > 0 || Number(l.qty_rejected) > 0;
@@ -331,13 +332,13 @@ export default function GRForm() {
             ? <EmptyState title="Tidak ada barang yang ditunggu" description="Semua barang PO ini sudah diterima, atau PO tidak bisa dibuka." />
             : <EmptyState title="Belum ada item" description="Tambah line item untuk Goods Receipt." />}
           columns={[
-            { key: "item", label: "Item", primary: true,
+            { key: "item", label: "Item", primary: true, nowrap: false,
               render: (ln) => fromPO ? (
                 <div className="text-sm font-medium" data-testid={`gr-line-name-${ln._idx}`}>{ln.item_name}</div>
-              ) : (
+              ) : (<>
                 <ItemAutocomplete
                   value={ln.item_name}
-                  onChange={v => setLine(ln._idx, "item_name", v)}
+                  onChange={v => setForm(f => ({ ...f, lines: f.lines.map((l, i) => (i === ln._idx ? { ...l, item_name: v, item_id: null } : l)) }))}
                   onSelect={(it) => {
                     setForm(f => {
                       const lines = [...f.lines];
@@ -347,7 +348,8 @@ export default function GRForm() {
                   }}
                   dataTestId={`gr-line-item-${ln._idx}`}
                 />
-              ) },
+                <UnlinkedItemNote line={ln} testId={`gr-line-unlinked-${ln._idx}`} />
+              </>) },
             { key: "qty_ordered", label: "Qty Order", numeric: true,
               render: (ln) => <span className="text-muted-foreground" data-testid={`gr-line-ordered-${ln._idx}`}>{ln.qty_ordered || 0}</span> },
             { key: "qty_received", label: "Qty Diterima", numeric: true,
