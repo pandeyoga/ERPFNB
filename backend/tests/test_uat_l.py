@@ -415,7 +415,8 @@ def test_sec10_public_reservation_message_is_generic_staff_gets_detail(db):
             dup = await c.post("/api/public/reservations", json={**body, "customer_name": "Orang Lain"})
             full = await c.post("/api/public/reservations", json={**body, "customer_phone": PHONE2, "pax": 99})
             assert dup.status_code == 400 and full.status_code == 400, (dup.text, full.text)
-            assert dup.json() == full.json()                 # sama dengan jam penuh: tidak memastikan ada reservasi
+            # jam penuh dikatakan apa adanya (tanpa jumlah tamu); dobel dijawab umum: tidak memastikan ada reservasi
+            assert full.json()["errors"][0]["message"] == "Jam ini sudah penuh. Pilih jam lain."
             text = dup.text.lower()
             assert rid[:8] not in text and "sudah memiliki" not in text and "duplicate" not in text
             assert "jam lain" in text and "outlet" in text

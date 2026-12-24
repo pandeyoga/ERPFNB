@@ -14,9 +14,10 @@ from services._reservation._common import (
 )
 
 
-# SEC-10: jawaban form publik sama untuk "sudah ada reservasi" dan "jam penuh" — tidak memastikan nomor siapa yang sudah
-# memesan dan tidak menyebut jumlah tamu. Staf tetap mendapat sebab rincinya.
-PUBLIC_SLOT_UNAVAILABLE = "Reservasi untuk jam ini belum bisa diterima. Silakan pilih jam lain atau hubungi outlet kami."
+# SEC-10: form publik tidak memberi tahu bahwa sebuah nomor sudah punya reservasi (jawaban umum) dan tidak menyebut jumlah
+# tamu. Jam penuh dikatakan apa adanya supaya tamu tahu harus memilih jam lain. Staf tetap mendapat sebab rincinya.
+PUBLIC_DUPLICATE = "Reservasi untuk jam ini belum bisa diterima. Silakan pilih jam lain atau hubungi outlet kami."
+PUBLIC_SLOT_FULL = "Jam ini sudah penuh. Pilih jam lain."
 
 
 async def create_reservation(
@@ -78,7 +79,7 @@ async def create_reservation(
             if existing_reservation:
                 from core.exceptions import ValidationError
                 raise ValidationError(
-                    PUBLIC_SLOT_UNAVAILABLE if not trusted else
+                    PUBLIC_DUPLICATE if not trusted else
                     f"Duplicate reservation: Customer sudah memiliki reservasi pada {reservation_date} pukul {reservation_time} "
                     f"(ID: {existing_reservation['id'][:8]}). Silakan pilih waktu lain atau hubungi outlet untuk reschedule.",
                     field="reservation_time"
@@ -121,7 +122,7 @@ async def create_reservation(
             if total_pax + requested_pax > max_pax:
                 from core.exceptions import ValidationError
                 raise ValidationError(
-                    PUBLIC_SLOT_UNAVAILABLE if not trusted else
+                    PUBLIC_SLOT_FULL if not trusted else
                     f"Kapasitas penuh: Outlet hanya bisa menampung {max_pax} tamu pada waktu ini. "
                     f"Saat ini sudah ada {total_pax} tamu terdaftar. "
                     f"Silakan pilih waktu lain atau hubungi outlet untuk waitlist.",
