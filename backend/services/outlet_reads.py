@@ -63,6 +63,15 @@ async def count_sales(**crit) -> int:
     return await get_db().daily_sales.count_documents(_sales_q(**crit))
 
 
+async def find_sales_to_fix(*, outlet: Any = None, limit: int = 0) -> list[dict]:
+    """Laporan yang ditolak Finance dan belum diajukan ulang (termasuk yang sedang diperbaiki: status draft tetapi alasan
+    penolakannya masih ada). Terbaru dulu."""
+    q = _sales_q(outlet=outlet)
+    q["$or"] = [{"status": "rejected"}, {"status": "draft", "rejected_reason": {"$nin": [None, ""]}}]
+    return await get_db().daily_sales.find(q, {"_id": 0, "id": 1, "outlet_id": 1, "sales_date": 1, "status": 1,
+                                               "rejected_reason": 1}).sort([("sales_date", -1)]).to_list(limit or None)
+
+
 async def count_awaiting_validation(**crit) -> int:
     """Daily sales menunggu validasi Finance (status `submitted`) — angka antrean validasi untuk semua konsumen."""
     return await count_sales(status=SALES_AWAITING_VALIDATION, **crit)

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from core.db import get_db
 from services import outlet_reads
-from core.security import get_user_permissions
+from core.security import get_user_permissions, outlet_in_scope, scoped_outlet_ids
 
 FINDING_PERMS = ("anomaly.feed.read", "finance.sales.validate", "finance.report.profit_loss", "finance.report.cashflow",
                  "executive.dashboard.read", "procurement.pr.approve", "procurement.po.approve")
@@ -43,6 +43,53 @@ async def _setup_steps(perms: set[str]) -> list[dict]:
             for i, label, hint, path, done in steps]
 
 
+_MAX_REJECTED = 3      # laporan ditolak yang ditulis satu per satu beserta alasannya; sisanya satu baris ke daftar
+
+
+async def _rejected_sales_items(user: dict, perms: set[str]) -> list[dict]:
+    """Penjualan harian yang ditolak Finance dan belum diajukan ulang (M-236) — untuk toko dalam lingkup pengguna."""
+    if not any(_has(perms, p) for p in ("outlet.daily_sales.submit", "outlet.daily_sales.create")):
+        return []
+    rows = await outlet_reads.find_sales_to_fix(outlet=scoped_outlet_ids(user))
+    names = {o["id"]: o.get("name") async for o in get_db().outlets.find(
+        {"id": {"$in": [r["outlet_id"] for r in rows[:_MAX_REJECTED]]}}, {"_id": 0, "id": 1, "name": 1})}
+    items = []
+    for r in rows[:_MAX_REJECTED]:
+        reason = (r.get("rejected_reason") or "").strip()
+        reason = reason if len(reason) <= 120 else reason[:119] + "…"
+        items.append({"id": f"sales_rejected_{r['id']}", "count": 1, "tone": "danger",
+                      "path": f"/outlet/daily-sales/{r['id']}/edit",
+                      "label": f"Penjualan {r['sales_date']} {names.get(r['outlet_id']) or 'toko'} ditolak — perbaiki"
+                               + (f": {reason}" if reason else "")})
+    rest = len(rows) - _MAX_REJECTED
+    if rest > 0:
+        items.append({"id": "sales_rejected_more", "label": f"{rest} laporan penjualan lain ditolak — perbaiki",
+                      "count": rest, "path": "/outlet/daily-sales?status=rejected", "tone": "danger"})
+    return items
+
+
+async def _inventory_items(user: dict, perms: set[str]) -> list[dict]:
+    """Transfer yang belum diterima toko tujuan dan batch hampir/sudah kedaluwarsa (T2-84), lewat fungsi modul persediaan."""
+    items: list[dict] = []
+    scope = scoped_outlet_ids(user)
+    if _has(perms, "inventory.transfer.receive"):
+        from services import inventory_service
+        rows, _ = await inventory_service.list_transfers(outlet_ids=scope, status="in_transit", per_page=200)
+        rows = [t for t in rows if outlet_in_scope(user, t.get("to_outlet_id"))]
+        if rows:
+            path = f"/inventory/transfers/{rows[0]['id']}" if len(rows) == 1 else "/inventory/transfers"
+            items.append({"id": "transfers_in_transit", "label": f"{len(rows)} transfer dalam perjalanan, belum diterima",
+                          "count": len(rows), "path": path, "tone": "warning"})
+    if _has(perms, "inventory.balance.read"):
+        from services._inventory import batches
+        exp = await batches.expiring(outlet_ids=scope, limit=1)
+        if exp["total"]:
+            late = f" · {exp['expired']} sudah lewat tanggal" if exp["expired"] else ""
+            items.append({"id": "batches_expiring", "label": f"{exp['total']} batch stok perlu dicek kedaluwarsanya{late}",
+                          "count": exp["total"], "path": "/inventory/batches", "tone": "danger" if exp["expired"] else "warning"})
+    return items
+
+
 async def summary(user: dict) -> dict:
     perms = set(await get_user_permissions(user))
     items: list[dict] = []
@@ -72,6 +119,11 @@ async def summary(user: dict) -> dict:
         n = by_entity.get(et, 0)
         if n:
             items.append({"id": coll, "label": f"{n} {label}", "count": n, "path": "/my-approvals", "tone": "warning"})
+
+    # Pekerjaan toko & persediaan (M-236, T2-84)
+    scoped_user = {**user, "permissions": sorted(perms)}
+    for build in (_rejected_sales_items, _inventory_items):
+        items.extend(await build(scoped_user, perms))
 
     if any(_has(perms, p) for p in FINDING_PERMS):
         from services._anomaly.queries import open_summary

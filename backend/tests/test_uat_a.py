@@ -253,3 +253,68 @@ def test_m223_slip_terpakai_tetap_ditolak_kecuali_harinya_dibuka_lagi(db):
     lagi, ulang = run(go())
     assert lagi.status_code in (400, 409)
     assert ulang.status_code == 200, ulang.text
+
+
+# ───────────────────────────── M-236 ─────────────────────────────
+
+async def _beranda(c, h) -> dict:
+    r = await c.get("/api/home/summary", headers=h)
+    assert r.status_code == 200, r.text
+    return {i["id"]: i for i in r.json()["data"]["perlu_tindakan"]}
+
+
+def test_m236_penolakan_memberi_tahu_toko_dan_muncul_di_beranda(db):
+    async def go():
+        kasir = await make_user(db, TOKO, outlet_ids=["o-1"], uid="u-kasir")
+        manajer = await make_user(db, TOKO, outlet_ids=["o-1"], uid="u-manajer")
+        lain = await make_user(db, TOKO, outlet_ids=["o-2"], uid="u-lain")
+        fin = await make_user(db, ["finance.sales.validate"], uid="u-fin")
+        out = {}
+        async with client() as c:
+            ds = await _draf(c, kasir, db, 100_000)
+            url = f"/api/outlet/daily-sales/{ds['id']}"
+            await c.post(f"{url}/submit", headers=kasir)
+            out["awal"] = await _beranda(c, manajer)
+            r = await c.post(f"{url}/reject", headers=fin, json={"reason": "Setoran kurang Rp 50.000"})
+            assert r.status_code == 200, r.text
+            out["notif"] = [n async for n in db.notifications.find({"source_type": "daily_sales"}, {"_id": 0})]
+            out["manajer"], out["lain"], out["fin"] = await _beranda(c, manajer), await _beranda(c, lain), await _beranda(c, fin)
+            # mulai diperbaiki (kembali draft) → alasan & kartu Beranda tetap ada sampai diajukan ulang
+            draf = await _draf(c, kasir, db, 150_000)
+            out["draf"] = (draf["status"], draf["rejected_reason"])
+            out["diperbaiki"] = await _beranda(c, manajer)
+            r = await c.post(f"{url}/submit", headers=kasir, json={"grand_total": 150_000})
+            out["ulang"] = r.json()["data"]["rejected_reason"]
+            out["sesudah"] = await _beranda(c, manajer)
+            await c.post(f"{url}/reject", headers=fin, json={"reason": "Masih kurang"})
+            out["notif2"] = await db.notifications.count_documents({"source_type": "daily_sales", "user_id": "u-manajer"})
+        return ds, out
+    ds, o = run(go())
+    assert "sales_rejected" not in "".join(o["awal"])
+    assert sorted(n["user_id"] for n in o["notif"]) == ["u-kasir", "u-manajer"]          # toko itu saja, bukan Finance/toko lain
+    n = o["notif"][0]
+    assert n["type"] == "warn" and "Setoran kurang Rp 50.000" in n["body"] and n["link"] == f"/outlet/daily-sales/{ds['id']}/edit"
+    kartu = o["manajer"][f"sales_rejected_{ds['id']}"]
+    assert "Setoran kurang Rp 50.000" in kartu["label"] and "Toko o-1" in kartu["label"] and kartu["path"] == n["link"]
+    assert not [k for k in (*o["lain"], *o["fin"]) if k.startswith("sales_rejected")]
+    assert o["draf"] == ("draft", "Setoran kurang Rp 50.000") and f"sales_rejected_{ds['id']}" in o["diperbaiki"]
+    assert o["ulang"] is None and not [k for k in o["sesudah"] if k.startswith("sales_rejected")]
+    assert o["notif2"] == 2
+
+
+def test_m236_beranda_persediaan_memuat_transfer_belum_diterima(db):
+    async def go():
+        from services import inventory_service
+        gudang = await make_user(db, ["inventory.transfer.receive", "inventory.transfer.read"], outlet_ids=["o-2"])
+        asal = await make_user(db, ["inventory.transfer.receive"], outlet_ids=["o-1"])
+        await db.items.insert_one({"id": "i-1", "code": "I1", "name": "Beras", "unit_default": "kg", "active": True,
+                                   "deleted_at": None})
+        t = await inventory_service.create_transfer({"from_outlet_id": "o-1", "to_outlet_id": "o-2",
+                                                     "lines": [{"item_id": "i-1", "qty": 1, "unit": "kg"}]}, user={"id": "u"})
+        async with client() as c:
+            draf = await _beranda(c, gudang)
+            await db.transfers.update_one({"id": t["id"]}, {"$set": {"status": "in_transit"}})   # sesudah kirim
+            return t, draf, await _beranda(c, gudang), await _beranda(c, asal)
+    t, draf, jalan, asal = run(go())
+    assert "transfers_in_transit" not in draf and "transfers_in_transit" not in asal
+    assert jalan["transfers_in_transit"]["count"] == 1 and jalan["transfers_in_transit"]["path"] == f"/inventory/transfers/{t['id']}"

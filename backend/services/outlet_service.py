@@ -5,7 +5,7 @@ from core.clock import today_local
 from datetime import datetime, timezone
 from typing import Optional
 
-from core import idempotency
+from core import idempotency, outbox
 from core.audit import log as audit_log
 from core.claims import claim_transition, claimed
 from core.db import get_db, serialize
@@ -449,19 +449,44 @@ async def _claim_voucher(db, code: str, daily_sales_id: str) -> bool:
     raise ValidationError(f"Voucher {code} sudah dipakai/kadaluarsa — hapus voucher lalu submit ulang")
 
 
+async def _sales_notice_recipients(s: dict, *, exclude: str) -> list[str]:
+    """Penerima kabar untuk toko (M-236): pengisi & pengaju laporan + pengguna berizin mengajukan yang ditugaskan di toko
+    itu. Tidak ada yang ditugaskan khusus → siapa pun yang lingkupnya mencakup toko itu (kabar tidak boleh hilang)."""
+    from core.security import outlet_in_scope, users_with_any_perm
+    users = await users_with_any_perm(["outlet.daily_sales.submit", "outlet.daily_sales.create"],
+                                      projection={"_id": 0, "id": 1, "outlet_ids": 1, "permissions": 1})
+    senders = {s.get("submitted_by"), s.get("created_by")}
+    ids = {u["id"] for u in users if u["id"] in senders or s.get("outlet_id") in (u.get("outlet_ids") or [])}
+    ids = ids or {u["id"] for u in users if outlet_in_scope(u, s.get("outlet_id"))}
+    return sorted(ids - {exclude})
+
+
 async def reject_daily_sales(id_: str, *, user: dict, reason: str) -> dict:
     db = get_db()
-    await _load_scoped(id_, user)
-    if not (reason or "").strip():
+    s = await _load_scoped(id_, user)
+    reason = (reason or "").strip()
+    if not reason:
         raise ValidationError("Alasan penolakan wajib diisi", field="reason")
-    res = await db.daily_sales.update_one(
-        {"id": id_, "status": "submitted", "deleted_at": None},
-        {"$set": {"status": "rejected", "rejected_reason": reason.strip(), "updated_at": _now()}},
-    )
-    if not res.modified_count:
-        raise ValidationError("Hanya daily sales berstatus submitted yang bisa ditolak")
+    outlet = await db.outlets.find_one({"id": s.get("outlet_id")}, {"_id": 0, "name": 1}) or {}
+    notice = {"type": "warn", "title": f"Penjualan {s.get('sales_date')} ditolak Finance: {outlet.get('name') or 'toko'}",
+              "body": f"Alasan: {reason}. Nominal {_rp(read_cents(s, 'grand_total'))}. Perbaiki lalu ajukan ulang.",
+              "link": f"/outlet/daily-sales/{id_}/edit", "source_type": "daily_sales", "source_id": id_}
+    recipients = await _sales_notice_recipients(s, exclude=user["id"])
+
+    async def _write() -> list[str]:
+        res = await db.daily_sales.update_one(
+            {"id": id_, "status": "submitted", "deleted_at": None},
+            {"$set": {"status": "rejected", "rejected_reason": reason, "updated_at": _now()}},
+        )
+        if not res.modified_count:
+            raise ValidationError("Hanya daily sales berstatus submitted yang bisa ditolak")
+        return [await outbox.enqueue("notification.push", {"user_id": uid, **notice},
+                                     key=f"daily_sales:{id_}:rejected:{s.get('submitted_at')}:{uid}",
+                                     source_type="daily_sales", source_id=id_) for uid in recipients]
+    keys = await run_in_transaction(_write)
     await audit_log(user_id=user["id"], entity_type="daily_sales", entity_id=id_,
                     action="reject", reason=reason)
+    await outbox.flush(keys)
     return await get_daily_sales(id_)
 
 
