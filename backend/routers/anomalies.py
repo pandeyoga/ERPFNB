@@ -1,5 +1,5 @@
 """/api/anomalies router — Phase 7D Real-Time Anomaly Detection."""
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, Query
 
@@ -47,6 +47,9 @@ async def list_anomalies(
     vendor_id: Optional[str] = None,
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
+    days: Optional[int] = Query(None, ge=1, le=365, description="Terdeteksi dalam N hari terakhir"),
+    q: Optional[str] = Query(None, max_length=100, description="Cari judul / pesan"),
+    sort: Literal["severity", "newest", "oldest", "amount"] = "severity",
     page: int = Query(1, ge=1),
     per_page: int = Query(50, ge=1, le=200),
     user: dict = Depends(require_any_perm(*READ_PERMS)),
@@ -54,7 +57,7 @@ async def list_anomalies(
     items, meta = await anomaly_service.list_events(
         type=type, severity=severity, status=status,
         outlet_id=outlet_id, vendor_id=vendor_id,
-        date_from=date_from, date_to=date_to,
+        date_from=date_from, date_to=date_to, days=days, search=q, sort=sort,
         page=page, per_page=per_page, outlet_ids=scoped_outlet_ids(user),
     )
     return ok_envelope(items, meta)
@@ -226,6 +229,7 @@ async def export_anomalies_xlsx(
     vendor_id: Optional[str] = None,
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
+    q: Optional[str] = Query(None, max_length=100),
     user: dict = Depends(require_any_perm(*READ_PERMS)),
 ):
     """Export anomalies as Excel (.xlsx) file."""
@@ -234,7 +238,7 @@ async def export_anomalies_xlsx(
     file_bytes = await generate_anomaly_xlsx(
         type=type, severity=severity, status=status,
         outlet_id=outlet_id, vendor_id=vendor_id,
-        date_from=date_from, date_to=date_to, outlet_ids=scoped_outlet_ids(user),
+        date_from=date_from, date_to=date_to, search=q, outlet_ids=scoped_outlet_ids(user),
     )
     return Response(
         content=file_bytes,
@@ -253,6 +257,7 @@ async def export_anomalies_csv(
     vendor_id: Optional[str] = None,
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
+    q: Optional[str] = Query(None, max_length=100),
     user: dict = Depends(require_any_perm(*READ_PERMS)),
 ):
     """Export anomalies as CSV file."""
@@ -263,7 +268,7 @@ async def export_anomalies_csv(
     rows = await anomaly_service.export_to_csv(
         type=type, severity=severity, status=status,
         outlet_id=outlet_id, vendor_id=vendor_id,
-        date_from=date_from, date_to=date_to, outlet_ids=scoped_outlet_ids(user),
+        date_from=date_from, date_to=date_to, search=q, outlet_ids=scoped_outlet_ids(user),
     )
     
     if not rows:

@@ -8,26 +8,32 @@ from typing import Any, Optional
 from core.db import get_db, serialize
 from core.scope import and_outlet_scope, outlet_condition
 from services.cache_service import cache_or_compute, cache_invalidate
+from utils.mongo_regex import contains_ci
 
 from services._anomaly.helpers import _now_iso, ANOMALY_TYPE_LABELS, VALID_STATUSES
 
 logger = logging.getLogger("aurora.anomaly")
 
 
-async def list_events(
-    *,
-    type: Optional[str] = None,
-    severity: Optional[str] = None,
-    status: Optional[str] = None,
-    outlet_id: Optional[str] = None,
-    vendor_id: Optional[str] = None,
-    date_from: Optional[str] = None,
-    date_to: Optional[str] = None,
-    page: int = 1, per_page: int = 50,
-    outlet_ids: Optional[list] = None,
-) -> tuple[list[dict], dict]:
-    """`outlet_ids` = lingkup toko pemanggil (None = Group); anomali tanpa toko hanya untuk lingkup Group (S-09)."""
-    db = get_db()
+# Status "terbuka" = belum selesai ditangani (sama dengan counts["open"] di `summary`). resolved/false_positive = selesai.
+OPEN_STATUSES = ("open", "acknowledged", "investigating")
+UNRESOLVED = "unresolved"       # nilai saringan `status` untuk seluruh OPEN_STATUSES
+
+# "severe" > "none" > "mild" menurut abjad, jadi urut turun = yang berat lebih dulu.
+SORTS = {
+    "severity": [("severity", -1), ("created_at", -1), ("id", 1)],
+    "newest": [("created_at", -1), ("id", 1)],
+    "oldest": [("created_at", 1), ("id", 1)],
+    "amount": [("observed_value", -1), ("created_at", -1), ("id", 1)],
+}
+
+
+def _events_query(*, type: Optional[str] = None, severity: Optional[str] = None, status: Optional[str] = None,
+                  outlet_id: Optional[str] = None, vendor_id: Optional[str] = None, date_from: Optional[str] = None,
+                  date_to: Optional[str] = None, days: Optional[int] = None, search: Optional[str] = None,
+                  outlet_ids: Optional[list] = None) -> dict:
+    """Saringan temuan — SATU untuk daftar dan kedua ekspor. `outlet_ids` = lingkup toko pemanggil (None = Group);
+    temuan tanpa toko hanya untuk lingkup Group (S-09). `days` = terdeteksi dalam N hari terakhir (seperti `summary`)."""
     q: dict = {"deleted_at": None}
     and_outlet_scope(q, outlet_ids)
     if type:
@@ -35,7 +41,7 @@ async def list_events(
     if severity:
         q["severity"] = severity
     if status:
-        q["status"] = status
+        q["status"] = {"$in": list(OPEN_STATUSES)} if status == UNRESOLVED else status
     if outlet_condition(outlet_id) is not None:  # konteks brand/toko (core/scope.py)
         q["outlet_id"] = outlet_condition(outlet_id)
     if vendor_id:
@@ -44,16 +50,39 @@ async def list_events(
         q.setdefault("scan_date", {})["$gte"] = date_from
     if date_to:
         q.setdefault("scan_date", {})["$lte"] = date_to
+    if days:
+        q["created_at"] = {"$gte": (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()}
+    if search and search.strip():
+        has = contains_ci(search.strip())
+        q.setdefault("$and", []).append({"$or": [{f: has} for f in ("title", "message", "description")]})
+    return q
 
-    skip = max(0, (page - 1) * per_page)
-    cursor = db.anomaly_events.find(q).sort([("created_at", -1)]).skip(skip).limit(per_page)
+
+async def list_events(*, page: int = 1, per_page: int = 50, sort: str = "severity", **filters) -> tuple[list[dict], dict]:
+    """Daftar temuan, yang berat lebih dulu (`SORTS`); saringan = `_events_query`.
+
+    `meta`: `total`/`total_pages` untuk saringan ini; `severity_counts` (tanpa saringan tingkat) dan `unresolved` (tanpa
+    saringan tingkat & status) dihitung server, jadi kartu di layar tidak menghitung dari baris yang kebetulan dimuat."""
+    coll = get_db().anomaly_events
+    q = _events_query(**filters)
+    cursor = coll.find(q).sort(SORTS[sort]).skip(max(0, (page - 1) * per_page)).limit(per_page)
     items = [serialize(d) async for d in cursor]
-    total = await db.anomaly_events.count_documents(q)
-    return items, {"page": page, "per_page": per_page, "total": total}
+    total = await coll.count_documents(q)
+    by_severity = {"severe": 0, "mild": 0}
+    async for r in coll.aggregate([{"$match": _events_query(**{**filters, "severity": None})},
+                                   {"$group": {"_id": "$severity", "n": {"$sum": 1}}}]):
+        by_severity[r["_id"] or "none"] = r["n"]
+    unresolved = await coll.count_documents(_events_query(**{**filters, "severity": None, "status": UNRESOLVED}))
+    return items, {"page": page, "per_page": per_page, "total": total, "total_pages": -(-total // per_page),
+                   "severity_counts": by_severity, "unresolved": unresolved}
 
 
-# Status "terbuka" = belum selesai ditangani (sama dengan counts["open"] di `summary`). resolved/false_positive = selesai.
-OPEN_STATUSES = ("open", "acknowledged", "investigating")
+async def export_events(*, limit: int = 1000, **filters) -> tuple[list[dict], int]:
+    """Dokumen temuan untuk ekspor (berat lebih dulu) + jumlah sebenarnya bila melebihi `limit`."""
+    coll = get_db().anomaly_events
+    q = _events_query(**filters)
+    docs = [serialize(d) async for d in coll.find(q).sort(SORTS["severity"]).limit(limit)]
+    return docs, await coll.count_documents(q)
 
 
 def _brief(d: dict) -> dict:
@@ -292,35 +321,9 @@ async def summary(days: int = 7, outlet_ids: Optional[list[str]] = None) -> dict
 
 
 # Phase 5C.3: CSV Export
-async def export_to_csv(
-    *,
-    type: Optional[str] = None,
-    severity: Optional[str] = None,
-    status: Optional[str] = None,
-    outlet_id: Optional[str] = None,
-    vendor_id: Optional[str] = None,
-    date_from: Optional[str] = None,
-    date_to: Optional[str] = None,
-    outlet_ids: Optional[list] = None,
-) -> list[dict]:
-    """Export anomalies as CSV-ready list of dicts (dibatasi `outlet_ids` pemanggil, S-09)."""
+async def export_to_csv(**filters) -> list[dict]:
+    """Export anomalies as CSV-ready list of dicts (saringan = `_events_query`, dibatasi `outlet_ids` pemanggil, S-09)."""
     db = get_db()
-    q: dict = {"deleted_at": None}
-    and_outlet_scope(q, outlet_ids)
-    if type:
-        q["type"] = type
-    if severity:
-        q["severity"] = severity
-    if status:
-        q["status"] = status
-    if outlet_condition(outlet_id) is not None:  # konteks brand/toko (core/scope.py)
-        q["outlet_id"] = outlet_condition(outlet_id)
-    if vendor_id:
-        q["vendor_id"] = vendor_id
-    if date_from:
-        q.setdefault("scan_date", {})["$gte"] = date_from
-    if date_to:
-        q.setdefault("scan_date", {})["$lte"] = date_to
 
     # Fetch outlet & vendor names for readable export
     outlets_map = {}
@@ -331,9 +334,9 @@ async def export_to_csv(
     async for v in db.vendors.find({"deleted_at": None}):
         vendors_map[v["id"]] = v.get("name", v["id"])
 
-    cursor = db.anomaly_events.find(q).sort([("created_at", -1)]).limit(1000)  # Max 1000 rows
+    docs, _ = await export_events(**filters)      # maks. 1000 baris
     rows = []
-    async for d in cursor:
+    for d in docs:
         rows.append({
             "ID": d.get("id", ""),
             "Type": ANOMALY_TYPE_LABELS.get(d.get("type"), d.get("type", "")),

@@ -559,7 +559,7 @@ const financeAnomaliesTour = {
     {
       target: "body",
       title: "Filter Anomali",
-      content: "Filter berdasarkan:\n\n• **Tipe** — journal, sales, inventory, AP\n• **Severity** — Critical/High/Medium/Low\n• **Status** — Open/Resolved/Ignored",
+      content: "Filter berdasarkan:\n\n• **Tipe** — journal, sales, inventory, AP\n• **Severity** — Severe/Mild\n• **Status** — bawaan **Belum selesai**, atau pilih satu status",
       placement: "center",
     },
     {
