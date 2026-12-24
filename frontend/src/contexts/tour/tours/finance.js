@@ -715,7 +715,7 @@ const financeRecurringJournalsTour = {
     {
       target: "[data-testid='recurring-journals-page']",
       title: "Jurnal Berulang",
-      content: "Jurnal yang sama tiap bulan/kuartal/tahun — **sewa, amortisasi prabayar, langganan, akrual**. Diposting otomatis pukul 00:10 sesuai jadwal atas nama pembuatnya.",
+      content: "Jurnal yang sama tiap bulan/kuartal/tahun — **sewa, amortisasi prabayar, langganan, akrual**. Setelah **disetujui orang lain**, diposting otomatis pukul 00:10 sesuai jadwal atas nama pembuatnya.",
       placement: "center",
       disableBeacon: true,
       variant: "hero",
@@ -723,7 +723,7 @@ const financeRecurringJournalsTour = {
     {
       target: "[data-testid='rj-card']",
       title: "Jadwal & kontrol",
-      content: "Lihat **posting berikutnya**, **Posting sekarang** bila perlu lebih awal, **Jeda** sementara, atau atur batas tanggal/jumlah posting. Galat posting (mis. periode terkunci) tampil di baris.",
+      content: "Lihat **posting berikutnya**, **Posting sekarang** bila perlu lebih awal, **Jeda** sementara, atau atur batas tanggal/jumlah posting. Mengubah isinya perlu persetujuan lagi (kolom **Persetujuan**). Galat posting (mis. periode terkunci) tampil di baris.",
       placement: "top",
       variant: "tip",
     },
