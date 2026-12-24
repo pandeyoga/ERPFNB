@@ -5,6 +5,8 @@ import NotificationDrawer from "../NotificationDrawer";
 
 // react-router-dom v7 memakai subpath "exports" yang belum dibaca Jest 27
 jest.mock("react-router-dom", () => ({ useNavigate: () => jest.fn() }), { virtual: true });
+jest.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { permissions: ["*"] } }) }));
+jest.mock("@/lib/unifiedNav", () => ({ approvalDocPath: () => null }));
 const mockApi = { get: jest.fn(), post: jest.fn() };
 jest.mock("@/lib/api", () => ({
   __esModule: true,

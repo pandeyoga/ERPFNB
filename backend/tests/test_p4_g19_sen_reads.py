@@ -72,6 +72,8 @@ async def _finance_base(mdb) -> dict:
                                                 "current_value": 0, "reset": "never", "deleted_at": None})
     await core_db.ensure_indexes()
     await mdb.roles.insert_one({"id": "r-g19", "code": "UJI_G19", "permissions": ["*"], "deleted_at": None})
+    # pengguna fixture F2 (`f2._approved_pay`): izin menyetujui dinilai server dari peran (SEC-4)
+    await mdb.roles.insert_one({"id": "r-mf2", "code": "UJI_MF2", "permissions": ["*"], "deleted_at": None})
     for u in (A, B):
         await mdb.users.insert_one({**u, "status": "active", "is_active": True, "deleted_at": None})
     await mdb.outlets.insert_one({"id": "o-1", "code": "T1", "name": "Toko Satu", "brand_id": "b-1", "active": True,

@@ -24,7 +24,7 @@ from tests.fake_tx import TxDb
 from tests.race import race, yield_db_ops
 
 BUYER = {"id": "u-buyer", "email": "buyer@contoh.com", "outlet_ids": ["*"], "role_ids": [], "permissions": ["*"]}
-FIN = {"id": "u-fin", "email": "fin@contoh.com", "outlet_ids": ["*"], "role_ids": [], "permissions": ["*"]}
+FIN = {"id": "u-fin", "email": "fin@contoh.com", "outlet_ids": ["*"], "role_ids": ["r-fin"], "permissions": ["*"]}
 
 
 def run(c):
@@ -105,6 +105,8 @@ def test_r206_pr_conversion_atomic_and_released_on_po_cancel(db, monkeypatch):
 
     async def go():
         await _setup()
+        # izin menyetujui dinilai server dari peran (SEC-4)
+        await db.roles.insert_one({"id": "r-fin", "code": "UJI_FIN", "permissions": ["*"], "deleted_at": None})
         pr = await ps.create_pr({"outlet_id": "o-1", "status": "draft",
                                  "lines": [{"item_id": "i-1", "item_name": "Tepung", "qty": 5, "unit": "kg"}]},
                                 user=BUYER)

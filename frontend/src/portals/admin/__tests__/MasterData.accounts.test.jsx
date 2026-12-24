@@ -14,6 +14,7 @@ jest.mock("react-router-dom", () => ({
   Link: ({ children }) => <a href="/">{children}</a>, useParams: () => ({}), useNavigate: () => jest.fn(),
 }), { virtual: true });
 jest.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { permissions: ["*"] } }) }));
+jest.mock("@/contexts/ScopeContext", () => ({ useScope: () => ({ reloadMaster: jest.fn() }) }));
 jest.mock("@/lib/portalGate", () => ({ permitted: () => true }));
 jest.mock("@/components/shared/PageHeader", () => ({ __esModule: true, default: ({ actions }) => <div>{actions}</div> }));
 jest.mock("@/components/shared/confirmDialog", () => ({ confirmDialog: jest.fn() }));
