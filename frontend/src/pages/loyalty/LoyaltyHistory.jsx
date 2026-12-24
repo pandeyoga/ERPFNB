@@ -5,6 +5,7 @@ import { ArrowLeft, TrendingUp, TrendingDown, Zap } from "lucide-react";
 import { useLoyaltyAuth } from "@/contexts/LoyaltyAuthContext";
 import LoyaltyUserDropdown from "@/components/loyalty/LoyaltyUserDropdown";
 import axios from "axios";
+import { fmtDateTime } from "@/lib/format";
 
 const API_URL = process.env.REACT_APP_BACKEND_URL || "";
 
@@ -141,7 +142,7 @@ export default function LoyaltyHistory() {
                     <div>
                       <p className="text-sm font-medium" style={{ color: "#F0EAE0" }}>{tx.description}</p>
                       <p className="text-xs" style={{ color: "rgba(240,234,224,0.35)" }}>
-                        {new Date(tx.created_at).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}
+                        {fmtDateTime(tx.created_at)}
                       </p>
                     </div>
                   </div>

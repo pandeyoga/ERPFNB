@@ -38,7 +38,8 @@ import { cn } from "@/lib/utils";
 import { useOutletScopeCtx } from "./OutletScopeContext";
 
 import { fetchAll } from "@/lib/api";
-export default function PettyCashList({ embedded = false }) {
+/** `date` = tanggal yang sedang ditutup di End of Day: transaksi baru memakai tanggal itu. */
+export default function PettyCashList({ embedded = false, date }) {
   const { scopedOutlets, outletId, currentOutlet, setOutletId } = useOutletScopeCtx();
   const [showForm, setShowForm] = useState(false);
   const [pickOutlet, setPickOutlet] = useState(false);
@@ -288,7 +289,7 @@ export default function PettyCashList({ embedded = false }) {
       </div>
 
       <PettyCashForm
-        open={showForm} outletId={outletId} coas={coas}
+        open={showForm} outletId={outletId} date={date} coas={coas}
         onClose={() => setShowForm(false)}
         onSaved={() => { setShowForm(false); loadList(); }}
       />
@@ -351,7 +352,7 @@ function TypePill({ type }) {
   );
 }
 
-function PettyCashForm({ open, outletId, coas, onClose, onSaved }) {
+function PettyCashForm({ open, outletId, date, coas, onClose, onSaved }) {
   const [form, setForm] = useState(emptyForm());
   const [saving, setSaving] = useState(false);
   const [receiptBusy, setReceiptBusy] = useState(false);
@@ -359,10 +360,10 @@ function PettyCashForm({ open, outletId, coas, onClose, onSaved }) {
 
   useEffect(() => {
     if (open) {
-      setForm({ ...emptyForm(), txn_date: todayJakartaISO() });
+      setForm({ ...emptyForm(), txn_date: date || todayJakartaISO() });
       setIdemKey(newIdempotencyKey());
     }
-  }, [open]);
+  }, [open, date]);
 
   if (!open) return null;
 

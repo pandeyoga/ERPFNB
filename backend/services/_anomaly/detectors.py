@@ -44,6 +44,8 @@ async def detect_sales_deviation(
     hist: list[float] = []
     for d in await outlet_reads.find_sales(status=outlet_reads.SALES_VALIDATED, outlet=outlet_id, date_from=start,
                                            date_to=end):
+        if d.get("no_sales"):                   # hari tutup bukan patokan penjualan normal
+            continue
         hist.append(cents_to_float(read_cents(d, "grand_total")))   # ADR-0012: dibaca dari sen (statistik)
 
     stats = _rolling_stats(hist)

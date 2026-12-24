@@ -134,7 +134,7 @@ LABEL_OVERRIDES = {
     "finance.sod.override": "Setujui/posting dokumen keuangan buatan sendiri (pengecualian SoD, tercatat di audit log)",
     "admin.audit_log.read_raw": "Lihat isi audit log mentah (nilai sebelum/sesudah) — auditor",
     "admin.pii.read": "Lihat data pribadi tanpa samaran (telepon, email, NIK, NPWP, rekening)",
-    "admin.loyalty.edit_identity": "Ubah identitas member (nama, nomor HP, email) & nonaktifkan/aktifkan akunnya",
+    "admin.loyalty.edit_identity": "Ubah identitas member (nama, nomor HP) & nonaktifkan/aktifkan akunnya",
     "crm.consent.read": "Lihat ledger persetujuan pelanggan/pelamar (UU PDP)",
     "crm.consent.manage": "Catat persetujuan / penarikan persetujuan (UU PDP)",
     "crm.data_subject.erase": "Hapus data pribadi subjek atas permintaan (UU PDP) — tidak dapat dibatalkan",

@@ -8,7 +8,8 @@ Collections:
 """
 from typing import Optional, List
 from pydantic import BaseModel
-from datetime import datetime
+
+from models._time import UtcDatetime
 
 
 # ============================================================================
@@ -31,9 +32,9 @@ class PublicBrand(BaseModel):
     signature_dishes: List[dict]  # [{"name": "...", "desc": "...", "price": "..."}]
     established: str  # Year
     status: str = "published"  # published | draft
-    created_at: datetime
-    updated_at: datetime
-    deleted_at: Optional[datetime] = None
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
+    deleted_at: Optional[UtcDatetime] = None
 
 
 class CreateBrandRequest(BaseModel):
@@ -79,8 +80,8 @@ class UpdateBrandRequest(BaseModel):
     seo_og_image: Optional[str] = None
     seo_slug: Optional[str] = None
     # Scheduling fields
-    publish_at: Optional[datetime] = None
-    unpublish_at: Optional[datetime] = None
+    publish_at: Optional[UtcDatetime] = None
+    unpublish_at: Optional[UtcDatetime] = None
 
 
 # ============================================================================
@@ -105,9 +106,9 @@ class PublicOutlet(BaseModel):
     lat: float  # Latitude
     lng: float  # Longitude
     status: str = "published"
-    created_at: datetime
-    updated_at: datetime
-    deleted_at: Optional[datetime] = None
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
+    deleted_at: Optional[UtcDatetime] = None
 
 
 class CreateOutletRequest(BaseModel):
@@ -147,8 +148,8 @@ class UpdateOutletRequest(BaseModel):
     status: Optional[str] = None
     image: Optional[str] = None
     # Scheduling fields
-    publish_at: Optional[datetime] = None
-    unpublish_at: Optional[datetime] = None
+    publish_at: Optional[UtcDatetime] = None
+    unpublish_at: Optional[UtcDatetime] = None
 
 
 # ============================================================================
@@ -166,9 +167,9 @@ class PublicNews(BaseModel):
     brand_id: Optional[str] = None  # Optional brand association
     image: str  # URL
     status: str = "published"  # published | draft
-    created_at: datetime
-    updated_at: datetime
-    deleted_at: Optional[datetime] = None
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
+    deleted_at: Optional[UtcDatetime] = None
 
 
 class CreateNewsRequest(BaseModel):
@@ -197,8 +198,8 @@ class UpdateNewsRequest(BaseModel):
     seo_og_image: Optional[str] = None
     seo_slug: Optional[str] = None
     # Scheduling fields
-    publish_at: Optional[datetime] = None
-    unpublish_at: Optional[datetime] = None
+    publish_at: Optional[UtcDatetime] = None
+    unpublish_at: Optional[UtcDatetime] = None
 
 
 # ============================================================================
@@ -219,9 +220,9 @@ class PublicMenuItem(BaseModel):
     tags: List[str] = []  # e.g., ["Vegetarian", "Spicy", "Chef's Special"]
     available: bool = True  # Availability toggle
     status: str = "published"
-    created_at: datetime
-    updated_at: datetime
-    deleted_at: Optional[datetime] = None
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
+    deleted_at: Optional[UtcDatetime] = None
 
 
 class CreateMenuItemRequest(BaseModel):
@@ -247,5 +248,5 @@ class UpdateMenuItemRequest(BaseModel):
     available: Optional[bool] = None
     status: Optional[str] = None
     # Scheduling fields
-    publish_at: Optional[datetime] = None
-    unpublish_at: Optional[datetime] = None
+    publish_at: Optional[UtcDatetime] = None
+    unpublish_at: Optional[UtcDatetime] = None

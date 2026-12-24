@@ -24,6 +24,7 @@ import PageHeader from "@/components/shared/PageHeader";
 import CompactStatCard from "@/components/shared/CompactStatCard";
 import EmptyState from "@/components/shared/EmptyState";
 import StatusPill from "@/components/shared/StatusPill";
+import { fmtDate, fmtDateTime } from "@/lib/format";
 
 const TIER_BADGE = {
   bronze: "bg-amber-100 text-amber-900 dark:bg-amber-900/30 dark:text-amber-200",
@@ -35,21 +36,6 @@ const TIER_BADGE = {
 const MAX_ADJUST_POINTS = 10000;
 const MAX_ADJUST_LABEL = MAX_ADJUST_POINTS.toLocaleString("id-ID");
 const EMPTY_ADJUST = { points: 100, description: "", sign: "+" };
-
-function formatDate(iso) {
-  if (!iso) return "—";
-  try {
-    return new Date(iso).toLocaleDateString("id-ID", {
-      day: "numeric",
-      month: "short",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-  } catch {
-    return iso;
-  }
-}
 
 export default function LoyaltyAdminCustomerDetail() {
   const { customerId } = useParams();
@@ -135,7 +121,7 @@ export default function LoyaltyAdminCustomerDetail() {
         description,
       });
       toast.success(
-        `${points > 0 ? "Menambahkan" : "Mengurangi"} ${absPoints.toLocaleString()} poin`
+        `${points > 0 ? "Menambahkan" : "Mengurangi"} ${absPoints.toLocaleString("id-ID")} poin`
       );
       setAdjustOpen(false);
       setAdjustForm(EMPTY_ADJUST);
@@ -191,7 +177,7 @@ export default function LoyaltyAdminCustomerDetail() {
         title={c.full_name}
         subtitle={c.email}
         actions={canAdjustPoints && (
-          <Button onClick={() => setAdjustOpen(true)} data-testid="open-adjust-points">
+          <Button onClick={() => { setAdjustForm(EMPTY_ADJUST); setAdjustOpen(true); }} data-testid="open-adjust-points">
             <Plus className="h-4 w-4" />
             Sesuaikan Poin
           </Button>
@@ -220,14 +206,14 @@ export default function LoyaltyAdminCustomerDetail() {
           label="Total Poin"
           icon={Coins}
           color="aurora-5"
-          value={<span data-testid="customer-total-points">{c.total_points.toLocaleString()}</span>}
+          value={<span data-testid="customer-total-points">{c.total_points.toLocaleString("id-ID")}</span>}
         />
         <CompactStatCard
           testId="stat-lifetime-points"
           label="Lifetime Poin"
           icon={Award}
           color="aurora-2"
-          value={<span data-testid="customer-lifetime-points">{c.lifetime_points.toLocaleString()}</span>}
+          value={<span data-testid="customer-lifetime-points">{c.lifetime_points.toLocaleString("id-ID")}</span>}
         />
         <CompactStatCard
           testId="stat-transaction-count"
@@ -331,7 +317,7 @@ export default function LoyaltyAdminCustomerDetail() {
                       <p className="text-sm font-medium">{st.label}</p>
                       <p className="text-xs text-muted-foreground">
                         {st.recorded_at
-                          ? `${st.last_action === "withdraw" ? "Ditarik" : "Diberikan"} ${new Date(st.recorded_at).toLocaleDateString("id-ID")} · ${st.channel}`
+                          ? `${st.last_action === "withdraw" ? "Ditarik" : "Diberikan"} ${fmtDate(st.recorded_at)} · ${st.channel}`
                           : "Belum pernah diberikan"}
                       </p>
                     </div>
@@ -371,13 +357,13 @@ export default function LoyaltyAdminCustomerDetail() {
                           <div>
                             <div className="font-medium text-sm">{t.description}</div>
                             <div className="text-xs text-muted-foreground">
-                              {formatDate(t.created_at)} · {t.transaction_type}
+                              {fmtDateTime(t.created_at)} · {t.transaction_type}
                             </div>
                           </div>
                         </div>
                         <div className={`font-semibold tabular-nums ${pos ? "text-emerald-700 dark:text-emerald-400" : "text-red-700 dark:text-red-400"}`}>
                           {pos ? "+" : ""}
-                          {t.points.toLocaleString()}
+                          {t.points.toLocaleString("id-ID")}
                         </div>
                       </li>
                     );
@@ -404,7 +390,7 @@ export default function LoyaltyAdminCustomerDetail() {
                         <div className="min-w-0">
                           <div className="font-medium text-sm truncate">{r.reward_name}</div>
                           <div className="text-xs text-muted-foreground">
-                            {formatDate(r.created_at)}
+                            {fmtDateTime(r.created_at)}
                             {r.voucher_code && (
                               <>
                                 {" · "}
@@ -419,7 +405,7 @@ export default function LoyaltyAdminCustomerDetail() {
                           {r.status}
                         </Badge>
                         <div className="font-semibold text-red-700 dark:text-red-400 tabular-nums">
-                          -{r.points_used.toLocaleString()}
+                          -{r.points_used.toLocaleString("id-ID")}
                         </div>
                       </div>
                     </li>

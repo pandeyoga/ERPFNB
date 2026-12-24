@@ -202,7 +202,7 @@ async def login_customer(login_data: LoginRequest, response: Response):
     if not customer:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect email or password"
+            detail="Email atau password salah"
         )
     
     _start_session(response, customer)

@@ -288,9 +288,9 @@ export default function DailyClose({ embedded = false, date: dateProp, onDateCha
                       {it.label}
                     </div>
                     {/* Item-specific actions */}
-                    {it.key === "sales" && !it.ok && it.status === "missing" && (
+                    {it.key === "sales" && !it.ok && it.status === "missing" && can("outlet.daily_sales.create") && (
                       <Link
-                        to={`/outlet/daily-sales/new`}
+                        to={`/outlet/daily-sales/new?date=${date}`}
                         className="text-xs mt-1 inline-flex items-center gap-1 text-foreground hover:underline"
                       >
                         Buat Daily Sales <ArrowRight className="h-3 w-3" />

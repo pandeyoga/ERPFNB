@@ -16,7 +16,7 @@ from pymongo.errors import DuplicateKeyError
 from typing import Optional
 
 from core.audit import log as audit_log
-from core.clock import local_date_str
+from core.clock import date_label, local_date_str
 from core.db import get_db, serialize
 from core.money import cents_to_float, dual, read_cents, to_cents
 from core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
@@ -64,7 +64,7 @@ async def _petty_cash_check(outlet_id: str, date_str: str) -> dict:
     return {
         "ok": not pending and bal >= 0,
         "label": (
-            f"{len(txns)} transaksi hari ini, saldo Rp {bal:,.0f}".replace(",", ".") +
+            f"{len(txns)} transaksi tanggal ini, saldo Rp " + f"{bal:,.0f}".replace(",", ".") +
             ("" if not pending else f" — {len(pending)} menunggu persetujuan (setujui atau tolak dulu)") +
             ("" if bal >= 0 else " — saldo minus")
         ),
@@ -332,7 +332,7 @@ async def submit(
             await notification_service.push(
                 user_id=fu["id"],
                 type="daily_close",
-                title=f"Daily Close: {outlet_name} ({date_str})",
+                title=f"Daily Close: {outlet_name} ({date_label(date_str)})",
                 body=(
                     f"Sales Rp {doc['sales_total']:,.0f} — PC Rp {doc['petty_cash_balance']:,.0f}."
                     .replace(",", ".") +

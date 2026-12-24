@@ -6,7 +6,7 @@ from passlib.context import CryptContext
 from pymongo.errors import DuplicateKeyError
 
 from core.audit import log as audit_log
-from core.exceptions import ForbiddenError
+from core.exceptions import ForbiddenError, ValidationError
 from core.pii import mask_fields
 from core.security import dummy_password_hash, run_hash  # S-13: bcrypt di threadpool, bukan event loop
 from core.validators import validate_password_strength
@@ -82,6 +82,8 @@ async def create_customer(db: AsyncIOMotorDatabase, customer_data: CustomerCreat
     existing = await db.customers.find_one({"email": customer_data.email.lower()})
     if existing:
         raise IdentityTakenError("Email sudah terdaftar")
+    if customer_data.phone:
+        require_phone(customer_data.phone)
     if customer_data.phone and await get_customer_by_phone(db, customer_data.phone):
         raise IdentityTakenError("Nomor HP sudah terdaftar")
     
@@ -194,6 +196,16 @@ def phone_key(phone: str | None) -> str | None:
     return digits
 
 
+def require_phone(phone: str | None) -> str:
+    """Kunci nomor HP yang masuk akal (10–15 digit termasuk kode negara, batas E.164); selain itu ditolak.
+
+    Dulu "12" diterima saat mendaftar, padahal nomor HP adalah identitas akun dan tujuan WhatsApp."""
+    key = phone_key(phone)
+    if not key or not 10 <= len(key) <= 15:
+        raise ValidationError("Nomor HP tidak valid. Tulis lengkap, mis. 0812 3456 7890.", field="phone", code="PHONE_INVALID")
+    return key
+
+
 def phone_e164(phone: str | None) -> str | None:
     key = phone_key(phone)
     return f"+{key}" if key else None
@@ -236,9 +248,7 @@ async def create_customer_from_phone(
     - password awal acak (tidak diketahui siapa pun), bukan nomor HP
     - full_name = 'Member XXXX' (last 4 digits)
     """
-    normalized = phone_e164(phone)
-    if not normalized:
-        raise ValueError("Nomor HP tidak valid")
+    normalized = f"+{require_phone(phone)}"
 
     # Check if already exists (race-condition guard)
     existing = await get_customer_by_phone(db, normalized)
@@ -318,9 +328,7 @@ async def update_customer(db: AsyncIOMotorDatabase, customer_id: str, update_dat
         raise ValueError("Nama member wajib diisi")
     if "phone" in changes:
         # POS-05: phone is the member identity — keep it canonical and unique
-        key = phone_key(changes["phone"])
-        if not key:
-            raise ValueError("Nomor HP tidak valid")
+        key = require_phone(changes["phone"])
         other = await get_customer_by_phone(db, changes["phone"])
         if other and other.id != customer_id:
             raise IdentityTakenError("Nomor HP sudah dipakai member lain")

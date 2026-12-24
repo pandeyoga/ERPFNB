@@ -11,6 +11,7 @@ import PageHeader from "@/components/shared/PageHeader";
 import ListToolbar from "@/components/shared/ListToolbar";
 import { cn } from "@/lib/utils";
 import { AUDIT_ACTION_CODES, auditActionClass, auditActionLabel } from "@/lib/auditLabels";
+import AuditDetail from "./AuditDetail";
 
 export default function AuditLog({ embedded = false } = {}) {
   const [items, setItems] = useState([]);
@@ -44,7 +45,7 @@ export default function AuditLog({ embedded = false } = {}) {
       <PageHeader
           icon={ScrollText}
           title="Audit Log"
-          subtitle="Jejak aktivitas user: login, 2FA, perubahan data, persetujuan, posting, dsb."
+          subtitle="Jejak aktivitas user: login, 2FA, perubahan data, persetujuan, posting, dsb. Ketuk baris untuk melihat isi perubahannya."
         />
       <div className="glass-card overflow-hidden" data-testid="audit-table-card">
         {/* Filter di dalam kartu tabel (DESIGN_SYSTEM §10.3) */}
@@ -92,6 +93,7 @@ export default function AuditLog({ embedded = false } = {}) {
           defaultSort={{ key: "timestamp", dir: "desc" }}
           empty={<EmptyState title="Belum ada audit entry" />}
           rowTestIdPrefix="audit-row"
+          renderExpanded={(e) => <AuditDetail entry={e} />}
         />
         {totalPages > 1 && (
           <div className="px-4 py-2.5 border-t border-border/50 flex items-center justify-between text-xs text-muted-foreground">

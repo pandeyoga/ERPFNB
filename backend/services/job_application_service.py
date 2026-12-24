@@ -51,6 +51,7 @@ async def create_application(data: dict) -> dict:
         "id": str(uuid.uuid4()),
         "job_id": data.get("job_id"),
         "job_title": job_title or "General Application",
+        "job_dept": (job or {}).get("department"),
         "name": data["name"],
         "email": data["email"],
         "phone": data.get("phone"),
@@ -89,16 +90,17 @@ async def create_application(data: dict) -> dict:
 
 _SCOPE_FIELDS = ("outlet_id",)
 STATUSES = ("new", "reviewed", "shortlisted", "rejected", "hired")
-HR_ROLE_CODES = ("HR", "HR_MANAGER")
-RECRUITMENT_PERMS = frozenset({"hr.recruitment.read", "hr.recruitment.manage", "*"})
+RECRUITMENT_PERMS = ("hr.recruitment.read", "hr.recruitment.manage")
 _EMAIL_RE = re.compile(r"^[^@\s<>\"']+@[^@\s<>\"']+\.[^@\s<>\"']+$")
 
 
 async def _hr_recipients() -> list[dict]:
-    """Pengguna HR aktif (peran HR/HR_MANAGER) berizin rekrutmen (SEC-13) dan berlingkup Group — lamaran tidak punya toko
-    (dokumen tingkat Group), jadi PII pelamar tidak dikirim ke akun HR yang dibatasi per toko (sisa BOCOR P1-16)."""
+    """Pengguna aktif yang perannya diberi izin rekrutmen (SEC-13) dan berlingkup Group — lamaran tidak punya toko (dokumen
+    tingkat Group), jadi PII pelamar tidak dikirim ke akun yang dibatasi per toko (sisa BOCOR P1-16). Dulu hanya peran
+    berkode HR/HR_MANAGER, sehingga HR Officer yang memproses lamaran tidak pernah diberi tahu. Peran serba boleh (`*`)
+    tidak ikut dikabari."""
     db = get_db()
-    role_ids = [r["id"] async for r in db.roles.find({"code": {"$in": list(HR_ROLE_CODES)}, "deleted_at": None},
+    role_ids = [r["id"] async for r in db.roles.find({"permissions": {"$in": list(RECRUITMENT_PERMS)}, "deleted_at": None},
                                                        {"_id": 0, "id": 1})]
     if not role_ids:
         return []
@@ -107,7 +109,7 @@ async def _hr_recipients() -> list[dict]:
                                  {"_id": 0, "password_hash": 0}):
         u["permissions"] = sorted(await get_user_permissions(u))
         await attach_outlet_scope(u)
-        if has_group_scope(u) and not RECRUITMENT_PERMS.isdisjoint(u["permissions"]):
+        if has_group_scope(u):
             out.append(u)
     return out
 
@@ -143,8 +145,8 @@ async def _notify_hr_new_application(application: dict, listing: Optional[dict] 
             "id": str(uuid.uuid4()),
             "user_id": user["id"],
             "type": "job_application",
-            "title": "New Job Application",
-            "body": f"{application['name']} applied for {application['job_title']}",
+            "title": "Lamaran kerja baru",
+            "body": f"{application['name']} melamar sebagai {application['job_title']}",
             "link": f"/hr/job-applications?id={application['id']}",
             "read_at": None,
             "created_at": _now(),
@@ -174,14 +176,27 @@ async def _notify_hr_new_application(application: dict, listing: Optional[dict] 
 # Lamaran tidak punya toko → dokumen tingkat Group: pengguna yang dibatasi per toko tidak melihat apa pun (daftar kosong,
 # per-id 404). Bila kelak lamaran membawa `outlet_id`, lingkup toko berlaku otomatis.
 
-def _list_query(*, status=None, job_id=None, department=None, q=None) -> dict:
+async def _departments(job_ids) -> dict[str, str]:
+    """{id lowongan: departemen} — lamaran lama belum menyimpan `job_dept`."""
+    from services import job_listing_service
+    return await job_listing_service.departments_of(sorted({str(i) for i in job_ids if i}))
+
+
+async def _with_department(rows: list[dict]) -> list[dict]:
+    dept = await _departments(r.get("job_id") for r in rows if not r.get("job_dept"))
+    return [{**r, "job_dept": r.get("job_dept") or dept.get(str(r.get("job_id")))} for r in rows]
+
+
+async def _list_query(*, status=None, job_id=None, department=None, q=None) -> dict:
     query: dict = {}
     if status:
         query["status"] = str(status)
     if job_id:
         query["job_id"] = str(job_id)
     if department:
-        query["job_dept"] = str(department)
+        from services import job_listing_service
+        ids = await job_listing_service.ids_in_department(str(department))
+        query["$and"] = [{"$or": [{"job_dept": str(department)}, {"job_dept": None, "job_id": {"$in": ids}}]}]
     if q:
         rx = {"$regex": re.escape(str(q)), "$options": "i"}
         query["$or"] = [{"name": rx}, {"email": rx}, {"job_title": rx}]
@@ -193,21 +208,21 @@ async def list_applications(user: dict, *, status: Optional[str] = None, job_id:
                             limit: int = 50, offset: int = 0) -> dict:
     """Daftar lamaran (lingkup pembaca) + hitungan per status dengan filter yang sama kecuali status."""
     db = get_db()
-    base = _list_query(status=status, job_id=job_id, department=department, q=q)
+    base = await _list_query(status=status, job_id=job_id, department=department, q=q)
     query = scoped_query(user, base, _SCOPE_FIELDS)
     rows = await db.job_applications.find(query, {"_id": 0}).sort("applied_at", -1).skip(offset).limit(limit).to_list(limit)
     total = await db.job_applications.count_documents(query)
     no_status = scoped_query(user, {k: v for k, v in base.items() if k != "status"}, _SCOPE_FIELDS)
     status_counts = {r["_id"]: r["count"] async for r in db.job_applications.aggregate(
         [{"$match": no_status}, {"$group": {"_id": "$status", "count": {"$sum": 1}}}]) if r.get("_id")}
-    return {"items": [serialize(a) for a in rows], "status_counts": status_counts, "total": total,
+    return {"items": [serialize(a) for a in await _with_department(rows)], "status_counts": status_counts, "total": total,
             "limit": limit, "offset": offset}
 
 
 async def get_application(user: dict, application_id: str) -> dict:
     """Satu lamaran; di luar lingkup / tidak ada → 404 (tidak membocorkan keberadaannya)."""
-    return serialize(await load_scoped("job_applications", application_id, user, fields=_SCOPE_FIELDS,
-                                       label="Lamaran", include_deleted=True))
+    doc = await load_scoped("job_applications", application_id, user, fields=_SCOPE_FIELDS, label="Lamaran", include_deleted=True)
+    return serialize((await _with_department([doc]))[0])
 
 
 async def update_application(user: dict, application_id: str, *, status: Optional[str] = None,

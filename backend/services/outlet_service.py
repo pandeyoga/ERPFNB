@@ -1,7 +1,7 @@
 """Outlet portal services: daily_sales, petty_cash, urgent_purchase."""
 import uuid
 from core.clock import period_now as _biz_period, today_str as _biz_today  # SSOT-11: WIB business date
-from core.clock import today_local
+from core.clock import date_label, today_local
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -144,6 +144,16 @@ def _sales_tax_type(outlet: dict) -> str:
     return "ppn" if (outlet or {}).get("sales_tax_type") == "ppn" else "pb1"
 
 
+def _check_draft_version(row: dict, payload: dict) -> None:
+    """Laporan yang sama dibuka di dua perangkat (uji layar 2026-12): simpan kedua dulu menimpa isian pertama tanpa peringatan.
+    Kini ditolak bila penulis terakhir bukan formulir ini dan versinya bukan yang sedang diubah. Pemanggil tanpa `draft_ref`
+    (Asisten AI, impor) tidak diperiksa: isinya memang dimaksudkan menggantikan."""
+    ref = payload.get("draft_ref")
+    if ref and row.get("draft_ref") != ref and row.get("updated_at") != payload.get("base_version"):
+        raise ConflictError("Laporan toko ini untuk tanggal itu sudah diisi atau diubah di perangkat lain. "
+                            "Isian di layar Anda belum disimpan.", code="DRAFT_CHANGED")
+
+
 async def upsert_daily_sales_draft(payload: dict, *, user: dict) -> dict:
     """Create or update DRAFT daily_sales (one per outlet+date)."""
     db = get_db()
@@ -172,6 +182,8 @@ async def upsert_daily_sales_draft(payload: dict, *, user: dict) -> dict:
         "status": {"$in": ["draft", "rejected"]},
         "deleted_at": None,
     })
+    if existing:
+        _check_draft_version(existing, payload)
 
     # FIN-03: voucher discount is computed server-side (never trusted from client)
     payload["voucher_discount_amount"] = await _server_voucher_discount(payload, outlet_id, sales_date,
@@ -214,17 +226,20 @@ async def upsert_daily_sales_draft(payload: dict, *, user: dict) -> dict:
         "voucher_meta": payload.get("voucher_meta") or None,
         # M-461: pernyataan "tidak ada penjualan" hanya berlaku untuk pengajuan yang menyatakannya — isian berubah → ulang
         "no_sales": False, "no_sales_reason": None,
-        "updated_at": _now(), "updated_by": user["id"],
+        "updated_at": _now(), "updated_by": user["id"], "draft_ref": payload.get("draft_ref"),
     }
     async def _update_existing(row: dict) -> dict:
+        _check_draft_version(row, payload)
         # Kembali ke draft saat diubah. `rejected_reason` TETAP sampai diajukan ulang (M-236): simpan otomatis tidak boleh
         # menghapus alasan penolakan yang sedang diperbaiki pengguna.
         upd = {**common, "status": "draft"}
         result = await db.daily_sales.find_one_and_update(
-            {"id": row["id"], "status": {"$in": ["draft", "rejected"]}, "deleted_at": None},
+            {"id": row["id"], "status": {"$in": ["draft", "rejected"]}, "deleted_at": None,
+             **({"updated_at": row.get("updated_at")} if payload.get("draft_ref") else {})},
             {"$set": upd}, return_document=True)
         if not result:
-            raise ConflictError("Daily sales sudah disubmit/diubah oleh proses lain — muat ulang data")
+            raise ConflictError("Laporan ini baru saja diajukan atau diubah di tempat lain. Muat ulang halaman, lalu periksa "
+                                "isinya.", code="DRAFT_CHANGED")
         await audit_log(user_id=user["id"], entity_type="daily_sales",
                         entity_id=row["id"], action="update")
         return serialize(result)
@@ -468,7 +483,7 @@ async def reject_daily_sales(id_: str, *, user: dict, reason: str) -> dict:
     if not reason:
         raise ValidationError("Alasan penolakan wajib diisi", field="reason")
     outlet = await db.outlets.find_one({"id": s.get("outlet_id")}, {"_id": 0, "name": 1}) or {}
-    notice = {"type": "warn", "title": f"Penjualan {s.get('sales_date')} ditolak Finance: {outlet.get('name') or 'toko'}",
+    notice = {"type": "warn", "title": f"Penjualan {date_label(s.get('sales_date'))} ditolak Finance: {outlet.get('name') or 'toko'}",
               "body": f"Alasan: {reason}. Nominal {_rp(read_cents(s, 'grand_total'))}. Perbaiki lalu ajukan ulang.",
               "link": f"/outlet/daily-sales/{id_}/edit", "source_type": "daily_sales", "source_id": id_}
     recipients = await _sales_notice_recipients(s, exclude=user["id"])

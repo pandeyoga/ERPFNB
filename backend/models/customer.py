@@ -1,7 +1,8 @@
 """Customer model for CRM/Loyalty system."""
-from datetime import datetime
 from typing import Optional
 from pydantic import BaseModel, EmailStr
+
+from models._time import UtcDatetime
 
 
 class CustomerBase(BaseModel):
@@ -37,8 +38,8 @@ class CustomerInDB(CustomerBase):
     lifetime_points: int = 0  # For tier calculation
     referral_code: Optional[str] = None  # Unique referral code e.g. TORA-XK9M
     token_version: int = 0  # SEC-9: naik saat ganti sandi/dinonaktifkan → token sesi lama ditolak
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
 
     class Config:
         from_attributes = True
@@ -53,7 +54,7 @@ class CustomerResponse(CustomerBase):
     lifetime_points: int
     referral_code: Optional[str] = None
     date_of_birth: Optional[str] = None
-    created_at: datetime
+    created_at: UtcDatetime
 
     class Config:
         from_attributes = True

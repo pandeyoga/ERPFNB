@@ -395,7 +395,9 @@ GOLDEN_PROC: dict = {   # sidik angka kode SEBELUM konversi F7a (p3-f4 e4c5dfe, 
     # / 99333.294999… sehingga round() turun (.32/.29); estimasi sen (Σ eksak → HALF_UP sekali) naik (.33/.30).
     # Sebelum: approval_amount 6:896256.77, kdo 1:99333.29, queue 1:33333.32, workboard 12:387968.84 (+1 sen tiap
     # nilai setengah-sen: approval 2 nilai, kdo/queue/workboard 1 nilai). Kunci lain identik.
-    "approval_amount": "6:896256.79:08c6bdc088289f47",
+    # Uji layar 2026-12 (paket B): baris PR yang hanya berisi `unit_cost` kini ikut menyimpan `est_cost` (3 × 21.999,99 =
+    # 65.999,97 yang dulu terbaca 0 di layar PR). Dulu "6:896256.79:08c6bdc088289f47".
+    "approval_amount": "6:962256.76:6f19050722460601",
     "je": "54:2569701.48:b758966ba5e89825",
     "kdo": "1:99333.3:c41e2ccfd4a1d38d",
     "pr_xlsx": "2:3.0:96314fde454a591c",

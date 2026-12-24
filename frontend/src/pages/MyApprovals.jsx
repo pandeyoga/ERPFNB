@@ -117,6 +117,12 @@ export default function MyApprovals() {
     [counts],
   );
 
+  /** Dokumen sudah diputuskan: keluar dari daftar dan angkanya di tab & filter ikut turun. */
+  function removeDecided(item) {
+    setItems((arr) => arr.filter((x) => x.entity_id !== item.entity_id));
+    setCounts((c) => ({ ...c, [item.entity_type]: Math.max(0, (c[item.entity_type] || 0) - 1) }));
+  }
+
   async function quickAction(item, action, reason = null) {
     // M-100: tombol maupun geser hanya MEMBUKA ringkasan; dokumen disetujui sesudah tombol di dialog ditekan
     if (action === "approve" && !(await confirmQueueItem(item, itemTitle(item)))) return;
@@ -132,8 +138,7 @@ export default function MyApprovals() {
       await api.post("/approvals/quick-action", body);
       const next = action === "approve" && item.next_step_label;
       toast.success(`${action === "approve" ? "Disetujui" : "Ditolak"} — ${itemTitle(item)}${next ? `. Lanjut ke tahap ${next}` : ""}`);
-      // Optimistic remove
-      setItems((arr) => arr.filter((x) => x.entity_id !== item.entity_id));
+      removeDecided(item);
     } catch (e) {
       toast.error(e?.response?.data?.errors?.[0]?.message || (action === "approve" ? "Gagal menyetujui" : "Gagal menolak"));
     } finally { setActioning(null); }
@@ -237,7 +242,7 @@ export default function MyApprovals() {
         <UrgentPurchaseReview
           id={reviewUp?.entity_id}
           onClose={() => setReviewUp(null)}
-          onApproved={() => { setItems((arr) => arr.filter((x) => x.entity_id !== reviewUp.entity_id)); setReviewUp(null); }}
+          onApproved={() => { removeDecided(reviewUp); setReviewUp(null); }}
           onReject={() => { setRejectModal({ item: reviewUp }); setRejectReason(""); setReviewUp(null); }}
         />
 

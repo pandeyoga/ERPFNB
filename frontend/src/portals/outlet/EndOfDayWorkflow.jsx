@@ -60,11 +60,11 @@ const STEPS = [
   {
     id: "sales",
     name: "Daily Sales",
-    desc: "Submit penjualan hari ini untuk semua channel",
+    desc: "Ajukan penjualan tanggal itu untuk semua channel",
     icon: Receipt,
     accent: "from-violet-500/20 to-violet-500/5",
     helpId: "outlet-eod-sales",
-    render: () => <DailySalesList embedded />,
+    render: (ctx) => <DailySalesList key={ctx.date} embedded date={ctx.date} />,
   },
   {
     id: "orders",
@@ -82,7 +82,7 @@ const STEPS = [
     icon: Banknote,
     accent: "from-emerald-500/20 to-emerald-500/5",
     helpId: "outlet-eod-petty-cash",
-    render: () => <PettyCashList embedded />,
+    render: (ctx) => <PettyCashList embedded date={ctx.date} />,
   },
   {
     id: "close",

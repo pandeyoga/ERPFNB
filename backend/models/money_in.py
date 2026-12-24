@@ -869,6 +869,9 @@ class DailySalesDraftIn(BodyIn):
     voucher_discount_amount: Optional[FormMoney] = None
     voucher_meta: Optional[FreeDict] = None
     grand_total: Optional[FormMoney] = None       # diabaikan: dihitung server (`_calc_grand_total`)
+    # Dua perangkat pada hari yang sama: tanda pengenal formulir + versi (`updated_at`) laporan yang sedang diubah
+    draft_ref: Optional[Id] = None
+    base_version: Optional[Short] = None
 
 
 class DailySalesSubmitIn(BodyIn):

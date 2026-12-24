@@ -21,6 +21,18 @@ async def get_listing(listing_id: Optional[str]) -> Optional[dict]:
     return await get_db().job_listings.find_one({"id": str(listing_id), "deleted_at": None}, {"_id": 0})
 
 
+async def departments_of(listing_ids: list[str]) -> dict[str, str]:
+    """{id: departemen} lowongan (termasuk yang sudah ditutup/dihapus) — untuk lamaran yang menunjuknya."""
+    if not listing_ids:
+        return {}
+    return {j["id"]: j.get("department") async for j in get_db().job_listings.find(
+        {"id": {"$in": listing_ids}}, {"_id": 0, "id": 1, "department": 1})}
+
+
+async def ids_in_department(department: str) -> list[str]:
+    return [j["id"] async for j in get_db().job_listings.find({"department": department}, {"_id": 0, "id": 1})]
+
+
 async def list_all_listings(*, limit: int = 200) -> list[dict]:
     """Semua lowongan (termasuk yang nonaktif) terbaru dulu, tanpa `_id` — tampilan HR (`GET /api/hr/job-listings`).
     P3 / G8: dulu query langsung di `routers/hr.py`."""

@@ -3,10 +3,12 @@ import logging
 import asyncio
 import os
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Request
+from fastapi.encoders import ENCODERS_BY_TYPE
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -16,6 +18,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / ".env")
 
+from core.clock import as_utc  # noqa: E402
 from core.config import cors_origins  # noqa: E402
 from core.db import close_db, init_db  # noqa: E402
 from core.exceptions import AuroraException, error_envelope  # noqa: E402
@@ -258,6 +261,9 @@ async def lifespan(_: FastAPI):
         await close_db()
         logger.info("FnB ERP backend shut down")
 
+
+# BSON Date keluar dari Mongo tanpa zona. Tanpa offset di JSON, peramban membacanya sebagai waktu setempat: tampil 7 jam lebih awal.
+ENCODERS_BY_TYPE[datetime] = lambda v: as_utc(v).isoformat()
 
 app = FastAPI(
     title="FnB Group API",

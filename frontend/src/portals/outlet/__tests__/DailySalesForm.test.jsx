@@ -19,6 +19,7 @@ jest.mock("react-router-dom", () => ({
   useNavigate: () => mockGo,
   useParams: () => ({ id: mockUsePath().match(/daily-sales\/([^/]+)\/edit$/)?.[1] }),
   useLocation: () => ({ pathname: mockUsePath(), search: "" }),
+  useSearchParams: () => [new URLSearchParams(mockUsePath().split("?")[1] || ""), () => {}],
 }), { virtual: true });
 jest.mock("@/components/shared/PageHeader", () => ({ __esModule: true, default: ({ title, children }) => <div><h1>{title}</h1>{children}</div> }));
 jest.mock("@/lib/api", () => ({
@@ -185,4 +186,50 @@ test("isian nominal bertitik ribuan; kosong bukan 0 (UAT M-230)", async () => {
   await langkah("revenue"); isi("ds-bucket-food", "3500000");   // langkah 3 terbuka bila bucket = channel
   await langkah("tax"); isi("ds-trx-count", "1250");
   expect(screen.getByTestId("ds-trx-count")).toHaveValue("1.250");
+});
+
+describe("laporan yang sama di dua perangkat", () => {
+  const berubah = () => Promise.reject({ response: { status: 409, data: { errors: [{ code: "DRAFT_CHANGED", message: "Laporan ini diubah di perangkat lain." }] } } });
+  const bentrok = async () => {
+    mockDoc = { ...DOC, updated_at: "v1" };
+    mockPost.mockImplementation(berubah);
+    await buka();
+    mockDoc = { ...DOC, grand_total: 900000, updated_at: "v2", revenue_buckets: [{ bucket: "food", amount: 900000 }] };
+    mockList = [mockDoc];
+    await act(async () => { fireEvent.click(screen.getByTestId("ds-save-draft")); });
+    return screen.findByTestId("ds-conflict");
+  };
+
+  test("simpan menyebut formulir dan versinya; ditolak → pilihan tampil, tidak menimpa diam-diam", async () => {
+    expect(await bentrok()).toHaveTextContent("900.000");
+    const body = mockPost.mock.calls[0][1];
+    expect(body.base_version).toBe("v1");
+    expect(body.draft_ref).toBeTruthy();
+    expect(mockPost).toHaveBeenCalledTimes(1);
+  });
+
+  test("Pakai yang tersimpan → isi layar diganti isi server", async () => {
+    await bentrok();
+    await act(async () => { fireEvent.click(screen.getByTestId("ds-conflict-open")); });
+    expect(screen.queryByTestId("ds-conflict")).toBeNull();
+    mockPost.mockImplementation(jawab);
+    await act(async () => { fireEvent.click(screen.getByTestId("ds-save-draft")); });
+    const body = mockPost.mock.calls.at(-1)[1];
+    expect(body.base_version).toBe("v2");
+    expect(body.revenue_buckets.find((b) => b.bucket === "food").amount).toBe(900000);
+  });
+
+  test("Pakai isian layar ini → menyimpan di atas versi terbaru", async () => {
+    await bentrok();
+    mockPost.mockImplementation(jawab);
+    await act(async () => { fireEvent.click(screen.getByTestId("ds-conflict-overwrite")); });
+    const body = mockPost.mock.calls.at(-1)[1];
+    expect(body.base_version).toBe("v2");
+    expect(body.revenue_buckets.find((b) => b.bucket === "food").amount).toBe(100000);
+  });
+});
+
+test("tautan End of Day (?date=) mengisi tanggal laporan baru; tanggal yang belum terjadi diabaikan", async () => {
+  await buka("/outlet/daily-sales/new?date=2026-12-01");
+  expect(document.querySelector('input[type="date"]').value).toBe("2026-12-01");
 });

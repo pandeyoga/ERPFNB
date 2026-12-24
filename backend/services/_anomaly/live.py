@@ -34,6 +34,8 @@ async def check_sales_live(daily_sales_doc: dict, *, user_id: Optional[str] = No
         amount = cents_to_float(read_cents(daily_sales_doc, "grand_total"))   # ADR-0012: dari sen
         if not outlet_id or not sales_date:
             return None
+        if daily_sales_doc.get("no_sales"):     # toko menyatakan tutup (M-461): Rp 0 memang benar, bukan penjualan anjlok
+            return None
 
         thresholds = await resolve_thresholds(outlet_id=outlet_id, brand_id=brand_id, on_date=sales_date)
         d = await detect_sales_deviation(

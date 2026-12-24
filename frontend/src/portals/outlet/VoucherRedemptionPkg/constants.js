@@ -10,6 +10,7 @@ import {
   CheckCircle2, XCircle,
   AlertTriangle,
 } from "lucide-react";
+import { fmtDate } from "@/lib/format";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -33,16 +34,7 @@ const STATUS_CONFIG = {
 const STEP = { LOOKUP: 0, VERIFY: 1, CONFIRM: 2, SUCCESS: 3 };
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
-function fmtDate(dt) {
-  if (!dt) return "-";
-  try { return new Date(dt).toLocaleDateString("id-ID", { day: "2-digit", month: "short", year: "numeric" }); }
-  catch { return dt; }
-}
-function fmtTime(dt) {
-  if (!dt) return "-";
-  try { return new Date(dt).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }); }
-  catch { return dt; }
-}
+const fmtTime = (dt) => (dt ? fmtDate(dt, "HH:mm") : "-");
 function daysUntil(dt) {
   if (!dt) return null;
   const diff = Math.ceil((new Date(dt) - Date.now()) / 86400000);
@@ -50,4 +42,4 @@ function daysUntil(dt) {
 }
 
 // ── Sub-components ────────────────────────────────────────────────────────────
-export { TIER_CONFIG, STATUS_CONFIG, STEP, fmtDate, fmtTime, daysUntil };
+export { TIER_CONFIG, STATUS_CONFIG, STEP, fmtTime, daysUntil };

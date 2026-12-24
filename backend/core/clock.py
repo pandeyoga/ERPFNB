@@ -168,6 +168,15 @@ def same_day_in(period: str, day: str) -> str:
     return min(f"{period}-{str(day)[8:10]}", last)
 
 
+def date_label(day: str) -> str:
+    """`2026-12-04` → `4 Des 2026` (kalimat untuk pengguna); teks lain dikembalikan apa adanya."""
+    try:
+        d = date.fromisoformat(str(day)[:10])
+    except ValueError:
+        return str(day)
+    return f"{d.day} {MONTHS_ID[d.month - 1]} {d.year}"
+
+
 def period_label(period: str) -> str:
     """`2026-11` → `Nov 2026`."""
     y, m = _ym(period)

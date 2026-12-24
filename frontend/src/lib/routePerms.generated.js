@@ -292,10 +292,10 @@ export const ROUTE_PERMS = {
     "outlet.daily_sales.read"
   ],
   "/outlet/daily-sales/:id/edit": [
-    "outlet.daily_sales.read"
+    "outlet.daily_sales.create"
   ],
   "/outlet/daily-sales/new": [
-    "outlet.daily_sales.read"
+    "outlet.daily_sales.create"
   ],
   "/outlet/end-of-day": [
     "outlet.daily_close.execute"

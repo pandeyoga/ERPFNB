@@ -9,6 +9,7 @@ import { useLoyaltyAuth } from "@/contexts/LoyaltyAuthContext";
 import LoyaltyUserDropdown from "@/components/loyalty/LoyaltyUserDropdown";
 import { toast } from "sonner";
 import axios from "axios";
+import { fmtDate } from "@/lib/format";
 
 const API_URL = process.env.REACT_APP_BACKEND_URL || "";
 
@@ -283,7 +284,7 @@ export default function LoyaltyDashboard() {
                           <div>
                             <p className="text-sm font-medium" style={{ color: "#F0EAE0" }}>{tx.description}</p>
                             <p className="text-xs" style={{ color: "rgba(240,234,224,0.35)" }}>
-                              {new Date(tx.created_at).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" })}
+                              {fmtDate(tx.created_at)}
                             </p>
                           </div>
                         </div>
