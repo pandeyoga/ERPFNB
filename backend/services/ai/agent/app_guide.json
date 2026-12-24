@@ -652,8 +652,7 @@
    "label": "Job Listings",
    "path": "/hr/job-listings",
    "perms": [
-    "hr.read",
-    "hr.write"
+    "hr.recruitment"
    ],
    "portal": "SDM",
    "section": "Rekrutmen",
@@ -665,8 +664,7 @@
    "label": "Job Applications",
    "path": "/hr/job-applications",
    "perms": [
-    "hr.read",
-    "hr.write"
+    "hr.recruitment"
    ],
    "portal": "SDM",
    "section": "Rekrutmen",
@@ -1316,12 +1314,10 @@
    "hr.foc"
   ],
   "/hr/job-applications": [
-   "hr.read",
-   "hr.write"
+   "hr.recruitment"
   ],
   "/hr/job-listings": [
-   "hr.read",
-   "hr.write"
+   "hr.recruitment"
   ],
   "/hr/lb-fund": [
    "hr.lb_fund"

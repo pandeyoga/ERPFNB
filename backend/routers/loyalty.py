@@ -7,7 +7,7 @@ import jwt
 from datetime import datetime, timedelta, timezone
 import os
 
-from core.security import require_perm
+from core.security import require_perm, run_hash, token_revoked
 from core.exceptions import ok_envelope
 
 from core.config import settings
@@ -23,20 +23,27 @@ from models.customer import (
 )
 from models.loyalty_transaction import LoyaltyTransactionResponse
 from services.customer_service import (
+    IdentityTakenError,
     create_customer,
     authenticate_customer,
     change_customer_password,
     get_customer_by_id,
+    hash_password,
+    member_actor,
     update_customer,
 )
+from services.admin_loyalty_service import adjust_points
 from services.loyalty_service import (
     customer_transaction_docs,
     get_customer_transactions,
-    create_transaction,
 )
 
 router = APIRouter(prefix="/api/loyalty", tags=["loyalty"])
 security = HTTPBearer(auto_error=False)
+# SEC-10: jawaban publik tidak memastikan apakah sebuah nomor HP/email terdaftar (staf mendapat pesan rinci di admin)
+REGISTER_FAILED = ("Pendaftaran belum berhasil. Jika Anda pernah menjadi member, silakan masuk. Jika belum, periksa lagi "
+                   "nomor HP dan email Anda atau hubungi outlet kami.")
+PHONE_NOT_USABLE = "Nomor HP ini tidak bisa dipakai. Periksa lagi nomornya atau hubungi outlet kami."
 LOYALTY_COOKIE = "loyalty_at"  # FE-06: customer session in httpOnly cookie
 
 
@@ -57,23 +64,24 @@ class LoginRequest(BaseModel):
 
 
 class LoginResponse(BaseModel):
-    access_token: str
-    token_type: str = "bearer"
+    """Token sesi hanya di cookie httpOnly (SEC-11) — tidak ikut di isi jawaban, jadi tidak terbaca skrip halaman."""
+    token_type: str = "cookie"
     customer: CustomerResponse
 
 
 class ChangePasswordRequest(BaseModel):
     current_password: str
-    new_password: str = Field(..., min_length=8)
+    new_password: str
 
 
-def create_access_token(customer_id: str) -> str:
-    """Create JWT access token."""
+def create_access_token(customer_id: str, token_version: int = 0) -> str:
+    """Token sesi member. `tv` = versi token akun (SEC-9; pola sesi staf `core.security.session_claims`)."""
     expire = datetime.now(timezone.utc) + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
     to_encode = {
         "sub": customer_id,
         "exp": expire,
-        "type": "customer"
+        "type": "customer",
+        "tv": token_version,
     }
     return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
 
@@ -122,8 +130,16 @@ async def get_current_customer(request: Request, credentials: HTTPAuthorizationC
     if not customer.is_active:
         # akun dinonaktifkan / data dihapus (KP-23 UU PDP) → token lama tidak berlaku lagi
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Akun tidak aktif")
+    # SEC-9: ganti sandi / penonaktifan menaikkan versi. Token lama tanpa `tv` = versi 0 → tetap berlaku sampai itu terjadi
+    if token_revoked(payload, {"token_version": customer.token_version}):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sesi sudah berakhir, silakan masuk ulang")
 
     return customer
+
+
+def _start_session(response: Response, customer) -> None:
+    """Pasang cookie sesi member (httpOnly) untuk versi token akun saat ini."""
+    _set_customer_cookie(response, create_access_token(customer.id, customer.token_version))
 
 
 class CustomerRegister(CustomerCreate):
@@ -153,6 +169,10 @@ async def register_customer(customer_data: CustomerRegister, response: Response)
 
     try:
         customer = await create_customer(db, customer_data)
+    except IdentityTakenError:
+        # waktu jawab disamakan dengan pendaftaran yang berhasil melewati hashing (pola S-27 di login)
+        await run_hash(hash_password, customer_data.password)
+        raise ValidationError(REGISTER_FAILED)
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -169,14 +189,8 @@ async def register_customer(customer_data: CustomerRegister, response: Response)
                                          recorded_by=f"customer:{customer.id}")
     
     # Auto-login after registration
-    access_token = create_access_token(customer.id)
-    _set_customer_cookie(response, access_token)
-    customer_response = CustomerResponse(**customer.dict())
-    
-    return LoginResponse(
-        access_token=access_token,
-        customer=customer_response
-    )
+    _start_session(response, customer)
+    return LoginResponse(customer=CustomerResponse(**customer.dict()))
 
 
 @router.post("/login", response_model=LoginResponse)
@@ -191,14 +205,8 @@ async def login_customer(login_data: LoginRequest, response: Response):
             detail="Incorrect email or password"
         )
     
-    access_token = create_access_token(customer.id)
-    _set_customer_cookie(response, access_token)
-    customer_response = CustomerResponse(**customer.dict())
-    
-    return LoginResponse(
-        access_token=access_token,
-        customer=customer_response
-    )
+    _start_session(response, customer)
+    return LoginResponse(customer=CustomerResponse(**customer.dict()))
 
 
 @router.post("/logout")
@@ -214,11 +222,7 @@ class PhoneLoginRequest(BaseModel):
 
 @router.post("/login-phone", response_model=LoginResponse)
 async def login_customer_by_phone(payload: PhoneLoginRequest, response: Response):
-    """Customer login by phone number (for auto-created accounts).
-
-    Auto-created accounts by cashier use phone as both identifier and initial password.
-    Customer can change name/password later in their profile.
-    """
+    """Customer login by phone number."""
     from services.customer_service import authenticate_customer_by_phone
 
     db = get_db()
@@ -231,12 +235,8 @@ async def login_customer_by_phone(payload: PhoneLoginRequest, response: Response
             detail="Nomor HP atau password salah"
         )
 
-    access_token = create_access_token(customer.id)
-    _set_customer_cookie(response, access_token)
-    return LoginResponse(
-        access_token=access_token,
-        customer=CustomerResponse(**customer.dict())
-    )
+    _start_session(response, customer)
+    return LoginResponse(customer=CustomerResponse(**customer.dict()))
 
 
 @router.get("/me", response_model=CustomerResponse)
@@ -341,8 +341,12 @@ async def update_customer_profile(
 ):
     """Update customer profile."""
     db = get_db()
-    updated_customer = await update_customer(db, customer.id, update_data)
-    
+    try:
+        updated_customer = await update_customer(db, customer.id, update_data, actor=member_actor(customer.id))
+    except IdentityTakenError:
+        from core.exceptions import ValidationError
+        raise ValidationError(PHONE_NOT_USABLE, field="phone")
+
     if not updated_customer:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -381,9 +385,10 @@ async def change_my_consent(payload: ConsentChange, customer=Depends(get_current
 @router.post("/me/change-password")
 async def change_password(
     payload: ChangePasswordRequest,
+    response: Response,
     customer = Depends(get_current_customer)
 ):
-    """Change customer password (requires current password)."""
+    """Ganti sandi (butuh sandi saat ini). Sesi di perangkat lain berakhir; sesi ini mendapat cookie baru (SEC-9)."""
     db = get_db()
     try:
         await change_customer_password(
@@ -397,7 +402,8 @@ async def change_password(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(e),
         )
-    return ok_envelope({"message": "Password berhasil diubah"})
+    _start_session(response, await get_customer_by_id(db, customer.id))
+    return ok_envelope({"message": "Password berhasil diubah. Perangkat lain perlu masuk ulang."})
 
 
 @router.get("/card", response_model=LoyaltyCardResponse)
@@ -441,8 +447,7 @@ async def adjust_customer_points(
     description: str,
     admin_user: dict = Depends(require_perm("admin.loyalty.manage")),
 ):
-    """Manual points adjustment — admin ERP only (dilindungi RBAC).
-    """
+    """Manual points adjustment — admin ERP only (dilindungi RBAC). Aturan sama dengan route admin (SEC-7)."""
     db = get_db()
     
     customer = await get_customer_by_id(db, customer_id)
@@ -452,21 +457,9 @@ async def adjust_customer_points(
             detail="Customer not found"
         )
     
-    transaction_type = "adjustment"  # POS-22/CTL-13: manual adjustments never count as lifetime earnings (no tier jump)
-    
     try:
-        transaction = await create_transaction(
-            db=db,
-            customer_id=customer_id,
-            transaction_type=transaction_type,
-            points=points,
-            description=description,
-            reference_type="manual",
-        )
-        
-        # Get updated customer
-        updated_customer = await get_customer_by_id(db, customer_id)
-        
+        transaction, updated_customer = await adjust_points(db, customer_id, points, description,
+                                                            actor=admin_user["id"], reference_type="manual")
         return {
             "success": True,
             "transaction": LoyaltyTransactionResponse(**transaction.dict()),

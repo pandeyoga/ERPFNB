@@ -1,7 +1,9 @@
 import { useEffect, useState, useCallback } from "react";
 import { Link, useParams, useNavigate } from "react-router-dom";
 import { ArrowLeft, TrendingUp, TrendingDown, Gift, Save, Plus, Minus, UserRound, Coins, Award, Receipt, Ticket } from "lucide-react";
-import api from "@/lib/api";
+import api, { unwrapError } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { permitted } from "@/lib/portalGate";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -29,6 +31,11 @@ const TIER_BADGE = {
   gold: "bg-yellow-100 text-yellow-900 dark:bg-yellow-900/30 dark:text-yellow-200",
 };
 
+// Cermin backend `admin_loyalty_service.MAX_POINTS_PER_ADJUSTMENT`
+const MAX_ADJUST_POINTS = 10000;
+const MAX_ADJUST_LABEL = MAX_ADJUST_POINTS.toLocaleString("id-ID");
+const EMPTY_ADJUST = { points: 100, description: "", sign: "+" };
+
 function formatDate(iso) {
   if (!iso) return "—";
   try {
@@ -47,6 +54,10 @@ function formatDate(iso) {
 export default function LoyaltyAdminCustomerDetail() {
   const { customerId } = useParams();
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const canEditIdentity = permitted(user, "admin.loyalty.edit_identity");
+  const canEditProfile = canEditIdentity || permitted(user, "admin.loyalty.manage_customers");
+  const canAdjustPoints = permitted(user, "admin.loyalty.adjust_points");
   const [detail, setDetail] = useState(null);
   const [loading, setLoading] = useState(true);
   const [transactions, setTransactions] = useState([]);
@@ -59,12 +70,7 @@ export default function LoyaltyAdminCustomerDetail() {
     gender: "",
   });
   const [adjustOpen, setAdjustOpen] = useState(false);
-  const [adjustForm, setAdjustForm] = useState({
-    points: 100,
-    description: "",
-    is_lifetime: true,
-    sign: "+",
-  });
+  const [adjustForm, setAdjustForm] = useState(EMPTY_ADJUST);
   const [adjusting, setAdjusting] = useState(false);
 
   const loadAll = useCallback(async () => {
@@ -99,24 +105,26 @@ export default function LoyaltyAdminCustomerDetail() {
   async function saveProfile() {
     setSavingProfile(true);
     try {
-      await api.put(`/admin/loyalty/customers/${customerId}`, profileForm);
-      toast.success("Profile customer diupdate");
+      const { full_name, phone, ...rest } = profileForm;
+      await api.put(`/admin/loyalty/customers/${customerId}`, canEditIdentity ? profileForm : rest);
+      toast.success("Data member disimpan");
       loadAll();
-    } catch {
-      toast.error("Gagal update profile");
+    } catch (e) {
+      toast.error(unwrapError(e));
     } finally {
       setSavingProfile(false);
     }
   }
 
   async function submitAdjust() {
-    if (!adjustForm.description || adjustForm.description.length < 3) {
-      toast.error("Deskripsi minimal 3 karakter");
+    const description = adjustForm.description.trim();
+    if (description.length < 3) {
+      toast.error("Alasan wajib diisi, minimal 3 huruf");
       return;
     }
-    const absPoints = Number(adjustForm.points) || 0;
-    if (absPoints <= 0) {
-      toast.error("Jumlah poin harus > 0");
+    const absPoints = Number(adjustForm.points);
+    if (!Number.isInteger(absPoints) || absPoints < 1 || absPoints > MAX_ADJUST_POINTS) {
+      toast.error(`Isi jumlah poin 1 sampai ${MAX_ADJUST_LABEL} (bilangan bulat)`);
       return;
     }
     const points = adjustForm.sign === "+" ? absPoints : -absPoints;
@@ -124,17 +132,16 @@ export default function LoyaltyAdminCustomerDetail() {
     try {
       await api.post(`/admin/loyalty/customers/${customerId}/adjust-points`, {
         points,
-        description: adjustForm.description,
-        is_lifetime: adjustForm.is_lifetime,
+        description,
       });
       toast.success(
         `${points > 0 ? "Menambahkan" : "Mengurangi"} ${absPoints.toLocaleString()} poin`
       );
       setAdjustOpen(false);
-      setAdjustForm({ points: 100, description: "", is_lifetime: true, sign: "+" });
+      setAdjustForm(EMPTY_ADJUST);
       loadAll();
     } catch (e) {
-      toast.error((e?.response?.data?.errors?.[0]?.message || e?.response?.data?.detail) || "Gagal adjust poin");
+      toast.error(unwrapError(e));
     } finally {
       setAdjusting(false);
     }
@@ -183,12 +190,12 @@ export default function LoyaltyAdminCustomerDetail() {
         icon={UserRound}
         title={c.full_name}
         subtitle={c.email}
-        actions={
+        actions={canAdjustPoints && (
           <Button onClick={() => setAdjustOpen(true)} data-testid="open-adjust-points">
             <Plus className="h-4 w-4" />
             Sesuaikan Poin
           </Button>
-        }
+        )}
       >
         <div className="flex items-center gap-2">
           <Badge className={`capitalize ${TIER_BADGE[c.loyalty_tier] || ""}`} variant="secondary">
@@ -259,6 +266,7 @@ export default function LoyaltyAdminCustomerDetail() {
                   value={profileForm.full_name}
                   onChange={(e) => setProfileForm({ ...profileForm, full_name: e.target.value })}
                   className="mt-1.5"
+                  disabled={!canEditIdentity}
                   data-testid="profile-full-name"
                 />
               </div>
@@ -274,6 +282,7 @@ export default function LoyaltyAdminCustomerDetail() {
                   onChange={(e) => setProfileForm({ ...profileForm, phone: e.target.value })}
                   className="mt-1.5"
                   placeholder="+628..."
+                  disabled={!canEditIdentity}
                   data-testid="profile-phone"
                 />
               </div>
@@ -287,15 +296,23 @@ export default function LoyaltyAdminCustomerDetail() {
                     setProfileForm({ ...profileForm, date_of_birth: e.target.value })
                   }
                   className="mt-1.5"
+                  disabled={!canEditProfile}
                   data-testid="profile-dob"
                 />
               </div>
-              <div className="sm:col-span-2 flex justify-end">
-                <Button onClick={saveProfile} disabled={savingProfile} data-testid="save-customer-profile">
-                  <Save className="h-4 w-4" />
-                  {savingProfile ? "Menyimpan…" : "Simpan Perubahan"}
-                </Button>
-              </div>
+              {!canEditIdentity && (
+                <p className="sm:col-span-2 text-xs text-muted-foreground" data-testid="profile-identity-locked">
+                  Nama dan nomor HP menentukan pemilik akun. Mengubahnya butuh izin khusus — minta admin bila data ini salah.
+                </p>
+              )}
+              {canEditProfile && (
+                <div className="sm:col-span-2 flex justify-end">
+                  <Button onClick={saveProfile} disabled={savingProfile} data-testid="save-customer-profile">
+                    <Save className="h-4 w-4" />
+                    {savingProfile ? "Menyimpan…" : "Simpan Perubahan"}
+                  </Button>
+                </div>
+              )}
             </CardContent>
           </Card>
 
@@ -420,7 +437,7 @@ export default function LoyaltyAdminCustomerDetail() {
           <DialogHeader>
             <DialogTitle>Sesuaikan Poin Customer</DialogTitle>
             <DialogDescription>
-              Menambah atau mengurangi poin akan tercatat di audit trail transaksi.
+              Perubahan tercatat di riwayat poin member dan audit log, lengkap dengan alasannya. Tier member tidak berubah.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
@@ -450,11 +467,13 @@ export default function LoyaltyAdminCustomerDetail() {
                 id="adjust-points-amount"
                 type="number"
                 min={1}
+                max={MAX_ADJUST_POINTS}
                 value={adjustForm.points}
                 onChange={(e) => setAdjustForm({ ...adjustForm, points: e.target.value })}
                 className="mt-1.5"
                 data-testid="adjust-points-amount"
               />
+              <p className="mt-1 text-xs text-muted-foreground">Maksimal {MAX_ADJUST_LABEL} poin per transaksi.</p>
             </div>
             <div>
               <Label htmlFor="adjust-points-description">Deskripsi / Alasan *</Label>
@@ -467,16 +486,6 @@ export default function LoyaltyAdminCustomerDetail() {
                 data-testid="adjust-points-description"
               />
             </div>
-            <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={adjustForm.is_lifetime}
-                onChange={(e) => setAdjustForm({ ...adjustForm, is_lifetime: e.target.checked })}
-              />
-              <span>
-                Update <span className="font-medium">lifetime points</span> (mempengaruhi tier)
-              </span>
-            </label>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setAdjustOpen(false)} disabled={adjusting}>

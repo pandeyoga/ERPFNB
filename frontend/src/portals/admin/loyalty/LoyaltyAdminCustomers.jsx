@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Search, ChevronRight, UserX, UserCheck, Users } from "lucide-react";
-import api from "@/lib/api";
+import api, { unwrapError } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { permitted } from "@/lib/portalGate";
+import { confirmDialog } from "@/components/shared/confirmDialog";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -24,6 +27,8 @@ const TIER_BADGE = {
 };
 
 export default function LoyaltyAdminCustomers({ embedded = false }) {
+  const { user } = useAuth();
+  const canEditIdentity = permitted(user, "admin.loyalty.edit_identity");
   const [items, setItems] = useState([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -69,14 +74,19 @@ export default function LoyaltyAdminCustomers({ embedded = false }) {
 
   async function toggleActive(customer) {
     const action = customer.is_active ? "disable" : "enable";
+    if (customer.is_active && !(await confirmDialog({
+      title: "Nonaktifkan member?",
+      description: `${customer.full_name} langsung keluar dari semua perangkat dan tidak bisa masuk sampai diaktifkan lagi. Poinnya tetap tersimpan.`,
+      confirmText: "Nonaktifkan", destructive: true, testId: "disable-member",
+    }))) return;
     try {
       await api.post(`/admin/loyalty/customers/${customer.id}/${action}`);
       toast.success(
         customer.is_active ? "Customer dinonaktifkan" : "Customer diaktifkan"
       );
       load();
-    } catch {
-      toast.error("Gagal mengubah status customer");
+    } catch (e) {
+      toast.error(unwrapError(e));
     }
   }
 
@@ -142,9 +152,11 @@ export default function LoyaltyAdminCustomers({ embedded = false }) {
             empty={<div className="p-8 text-center text-sm text-muted-foreground" data-testid="customers-empty">Tidak ada customer ditemukan.</div>}
             rowAction={(c) => (
               <div className="flex items-center justify-end gap-1 whitespace-nowrap">
-                <Button size="icon-sm" variant="ghost" onClick={() => toggleActive(c)} title={c.is_active ? "Nonaktifkan" : "Aktifkan"} aria-label={c.is_active ? "Nonaktifkan customer" : "Aktifkan customer"} data-testid={`toggle-active-${c.id}`}>
-                  {c.is_active ? <UserX className="h-4 w-4" /> : <UserCheck className="h-4 w-4" />}
-                </Button>
+                {canEditIdentity && (
+                  <Button size="icon-sm" variant="ghost" onClick={() => toggleActive(c)} title={c.is_active ? "Nonaktifkan" : "Aktifkan"} aria-label={c.is_active ? "Nonaktifkan customer" : "Aktifkan customer"} data-testid={`toggle-active-${c.id}`}>
+                    {c.is_active ? <UserX className="h-4 w-4" /> : <UserCheck className="h-4 w-4" />}
+                  </Button>
+                )}
                 <Button asChild size="sm" variant="ghost">
                   <Link to={`/admin/loyalty/customers/${c.id}`} data-testid={`view-customer-${c.id}`}>Detail <ChevronRight className="h-4 w-4" /></Link>
                 </Button>

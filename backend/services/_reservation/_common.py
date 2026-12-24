@@ -90,9 +90,11 @@ async def _get_or_create_member(
     customer_phone: str,
     customer_email: Optional[str],
     source: str,
+    *,
+    actor: Optional[str] = None,
 ) -> tuple[str, bool]:
     """Return (member_id, created:bool). Creates CRM customer if not found."""
-    from services.customer_service import get_customer_by_phone, phone_e164, phone_key
+    from services.customer_service import audit_member_created, get_customer_by_phone, phone_e164, phone_key
     db = get_db()
     normalized = _normalize_phone(customer_phone)
 
@@ -148,6 +150,7 @@ async def _get_or_create_member(
         if found:
             return found.id, False
         raise
+    await audit_member_created(customer_doc, actor)
     logger.info("Auto-created member %s from reservation", member_id)
     return member_id, True
 

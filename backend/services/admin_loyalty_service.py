@@ -4,7 +4,17 @@ from datetime import datetime, timedelta, timezone
 from typing import List, Optional, Tuple
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
+from core.audit import log as audit_log
+from core.exceptions import ValidationError
 from models.customer import CustomerInDB
+from models.loyalty_transaction import LoyaltyTransactionInDB
+from services.customer_service import AUDIT_ENTITY, get_customer_by_id
+from services.loyalty_service import create_transaction
+
+# SEC-7: batas poin per penyesuaian manual (tambah atau kurang). 10.000 poin setara belanja Rp100 juta (1 poin per
+# Rp10.000) — koreksi wajar jauh di bawahnya; salah ketik angka nol tertahan di sini.
+MAX_POINTS_PER_ADJUSTMENT = 10_000
+MIN_REASON_LEN = 3
 
 
 async def list_customers(
@@ -66,19 +76,42 @@ async def set_customer_active(
     db: AsyncIOMotorDatabase,
     customer_id: str,
     is_active: bool,
+    *,
+    actor: str,
 ) -> Optional[CustomerInDB]:
-    """Enable/disable a customer (soft delete via is_active)."""
-    await db.customers.update_one(
-        {"id": customer_id},
-        {
-            "$set": {
-                "is_active": is_active,
-                "updated_at": datetime.now(timezone.utc),
-            }
-        },
-    )
-    doc = await db.customers.find_one({"id": customer_id})
-    return CustomerInDB(**doc) if doc else None
+    """Enable/disable a customer (soft delete via is_active). Tercatat di audit_log hanya bila status memang berubah;
+    menonaktifkan juga menaikkan `token_version` → sesi member berakhir dan tidak hidup lagi saat akun diaktifkan."""
+    change: dict = {"$set": {"is_active": is_active, "updated_at": datetime.now(timezone.utc)}}
+    if not is_active:
+        change["$inc"] = {"token_version": 1}
+    res = await db.customers.update_one({"id": customer_id, "is_active": {"$ne": is_active}}, change)
+    if res.modified_count:
+        await audit_log(user_id=actor, entity_type=AUDIT_ENTITY, entity_id=customer_id,
+                        action="enable" if is_active else "disable",
+                        before={"is_active": not is_active}, after={"is_active": is_active})
+    return await get_customer_by_id(db, customer_id)
+
+
+async def adjust_points(db: AsyncIOMotorDatabase, customer_id: str, points: int, reason: str, *, actor: str,
+                        reference_type: str = "admin_adjustment") -> Tuple[LoyaltyTransactionInDB, CustomerInDB]:
+    """Koreksi poin manual (SEC-7): alasan wajib, dibatasi per transaksi, tercatat di riwayat poin dan audit_log.
+    Pemanggil sudah memastikan member ada. CTL-13: koreksi tidak menambah poin seumur hidup (tier tidak melompat)."""
+    reason = (reason or "").strip()
+    if len(reason) < MIN_REASON_LEN:
+        raise ValidationError(f"Alasan penyesuaian wajib diisi (minimal {MIN_REASON_LEN} huruf)", field="description")
+    if points == 0:
+        raise ValidationError("Jumlah poin tidak boleh 0", field="points")
+    if abs(points) > MAX_POINTS_PER_ADJUSTMENT:
+        batas = f"{MAX_POINTS_PER_ADJUSTMENT:,}".replace(",", ".")
+        raise ValidationError(f"Penyesuaian maksimal {batas} poin per transaksi. Periksa lagi jumlahnya.", field="points")
+    txn = await create_transaction(db=db, customer_id=customer_id, transaction_type="adjustment", points=points,
+                                   description=reason, reference_type=reference_type, created_by=actor)
+    customer = await get_customer_by_id(db, customer_id)
+    await audit_log(user_id=actor, entity_type=AUDIT_ENTITY, entity_id=customer_id, action="adjust_points",
+                    before={"total_points": customer.total_points - points},
+                    after={"total_points": customer.total_points, "points": points, "transaction_id": txn.id},
+                    reason=reason)
+    return txn, customer
 
 
 async def get_overview_analytics(db: AsyncIOMotorDatabase) -> dict:

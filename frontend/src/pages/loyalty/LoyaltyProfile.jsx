@@ -6,6 +6,7 @@ import { useLoyaltyAuth } from "@/contexts/LoyaltyAuthContext";
 import LoyaltyUserDropdown from "@/components/loyalty/LoyaltyUserDropdown";
 import { toast } from "sonner";
 import axios from "axios";
+import { PASSWORD_HINT, passwordProblem } from "@/lib/passwordRules";
 
 const API_URL = process.env.REACT_APP_BACKEND_URL || "";
 
@@ -74,12 +75,13 @@ export default function LoyaltyProfile() {
     setPwError("");
     if (!passwordData.currentPassword) { setPwError("Password saat ini wajib"); return; }
     if (passwordData.newPassword !== passwordData.confirmPassword) { setPwError("Password baru tidak cocok"); return; }
-    if (passwordData.newPassword.length < 8) { setPwError("Password minimal 8 karakter"); return; }
+    const problem = passwordProblem(passwordData.newPassword);
+    if (problem) { setPwError(problem); return; }
     if (passwordData.newPassword === passwordData.currentPassword) { setPwError("Password baru tidak boleh sama"); return; }
     setPwLoading(true);
     try {
       await axios.post(`${API_URL}/api/loyalty/me/change-password`, { current_password: passwordData.currentPassword, new_password: passwordData.newPassword }, { withCredentials: true });
-      toast.success("Password berhasil diubah!");
+      toast.success("Password berhasil diubah. Perangkat lain perlu masuk ulang.");
       setPasswordData({ currentPassword: "", newPassword: "", confirmPassword: "" });
     } catch (err) {
       const msg = err.response?.data?.detail || err.response?.data?.errors?.[0]?.message || "Gagal mengubah password";
@@ -178,6 +180,7 @@ export default function LoyaltyProfile() {
                         {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                       </button>
                     </div>
+                    {name === "newPassword" && <p className="text-xs" style={{ color: "rgba(240,234,224,0.5)" }}>{PASSWORD_HINT}</p>}
                   </LabelInput>
                 ))}
                 <button

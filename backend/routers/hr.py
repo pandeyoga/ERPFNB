@@ -448,6 +448,9 @@ async def get_payslip_data(
 # ============================================================
 # JOB APPLICATIONS (Careers Portal)
 # ============================================================
+# SEC-13: data pelamar & lowongan punya izin sendiri (dulu menumpang izin kasbon / `hr.read`)
+RECRUITMENT_MANAGE = "hr.recruitment.manage"
+RECRUITMENT_READ = ("hr.recruitment.read", RECRUITMENT_MANAGE)
 
 @router.get("/job-applications")
 async def list_job_applications(
@@ -457,7 +460,7 @@ async def list_job_applications(
     q: Optional[str] = Query(None),
     page: int = Query(1, ge=1),
     per_page: int = Query(20, ge=1, le=100),
-    user: dict = Depends(require_any_perm("hr.advance.read", "hr.advance.approve", "*")),
+    user: dict = Depends(require_any_perm(*RECRUITMENT_READ)),
 ):
     """List all job applications for HR review (lingkup: tingkat Group — sisa BOCOR P1-16)."""
     from services import job_application_service
@@ -471,7 +474,7 @@ async def list_job_applications(
 @router.get("/job-applications/{app_id}")
 async def get_job_application(
     app_id: str,
-    user: dict = Depends(require_any_perm("hr.advance.read", "hr.advance.approve", "*")),
+    user: dict = Depends(require_any_perm(*RECRUITMENT_READ)),
 ):
     """Get single job application (di luar lingkup = 404)."""
     from services import job_application_service
@@ -482,7 +485,7 @@ async def get_job_application(
 async def update_job_application(
     app_id: str,
     body: JobApplicationUpdateIn,
-    user: dict = Depends(require_perm("hr.advance.approve")),
+    user: dict = Depends(require_perm(RECRUITMENT_MANAGE)),
 ):
     """Update job application status and notes (lingkup dicek sebelum validasi)."""
     from services import job_application_service
@@ -492,7 +495,7 @@ async def update_job_application(
 
 @router.get("/job-listings")
 async def list_job_listings_hr(
-    user: dict = Depends(require_any_perm("hr.advance.read", "hr.advance.approve", "*")),
+    user: dict = Depends(require_any_perm(*RECRUITMENT_READ)),
 ):
     """List all job listings (HR view — includes inactive)."""
     from core.db import serialize
@@ -503,7 +506,7 @@ async def list_job_listings_hr(
 @router.post("/job-listings")
 async def create_job_listing(
     body: JobListingIn,
-    user: dict = Depends(require_perm("hr.advance.approve")),
+    user: dict = Depends(require_perm(RECRUITMENT_MANAGE)),
 ):
     """Create a new job listing."""
     from core.exceptions import require_fields
@@ -527,7 +530,7 @@ async def create_job_listing(
 async def update_job_listing(
     job_id: str,
     body: JobListingIn,
-    user: dict = Depends(require_perm("hr.advance.approve")),
+    user: dict = Depends(require_perm(RECRUITMENT_MANAGE)),
 ):
     """Update a job listing (e.g., toggle is_active) — hanya field form lowongan (P3 / G9: dulu field apa pun)."""
     from core.db import serialize
@@ -549,7 +552,7 @@ async def list_applications(
     status: Optional[str] = Query(None),
     page: int = Query(1, ge=1),
     per_page: int = Query(50, ge=1, le=100),
-    user: dict = Depends(require_perm("hr.read")),
+    user: dict = Depends(require_any_perm(*RECRUITMENT_READ)),
 ):
     """List all job applications with optional status filter (lingkup: tingkat Group)."""
     from services import job_application_service
@@ -558,7 +561,7 @@ async def list_applications(
 
 
 @router.get("/applications/stats")
-async def get_application_stats(user: dict = Depends(require_perm("hr.read"))):
+async def get_application_stats(user: dict = Depends(require_any_perm(*RECRUITMENT_READ))):
     """Get application statistics by status."""
     from services import job_application_service
     return ok_envelope(await job_application_service.get_application_stats(user))
@@ -567,7 +570,7 @@ async def get_application_stats(user: dict = Depends(require_perm("hr.read"))):
 @router.get("/applications/{application_id}")
 async def get_application(
     application_id: str,
-    user: dict = Depends(require_perm("hr.read")),
+    user: dict = Depends(require_any_perm(*RECRUITMENT_READ)),
 ):
     """Get single application detail (di luar lingkup = 404)."""
     from services import job_application_service
@@ -578,7 +581,7 @@ async def get_application(
 async def update_application(
     application_id: str,
     body: ApplicationStatusIn,
-    user: dict = Depends(require_perm("hr.write")),
+    user: dict = Depends(require_perm(RECRUITMENT_MANAGE)),
 ):
     """Update application status and notes."""
     from services import job_application_service

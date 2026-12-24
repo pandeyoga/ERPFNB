@@ -125,13 +125,13 @@ def test_alat_agen_search_knowledge_memakai_lingkup_pengguna(db):
 # ── lamaran kerja + email HR ─────────────────────────────────────────────────────────────────────────────────────────
 async def _hr_users(db):
     await db.roles.insert_one({"id": "r-hrm", "code": "HR_MANAGER", "deleted_at": None,
-                               "permissions": ["hr.read", "hr.write", "hr.advance.read", "hr.advance.approve"]})
+                               "permissions": ["hr.read", "hr.write", "hr.recruitment.read", "hr.recruitment.manage"]})
     for uid, outlets in (("u-hr-g", ["*"]), ("u-hr-a", ["o-a"])):
         await db.users.insert_one({"id": uid, "email": f"{uid}@contoh.com", "role_ids": ["r-hrm"], "outlet_ids": outlets,
                                    "status": "active", "deleted_at": None})
-    hr_g = {"id": "u-hr-g", "permissions": ["hr.read", "hr.write", "hr.advance.read", "hr.advance.approve"],
+    hr_g = {"id": "u-hr-g", "permissions": ["hr.read", "hr.write", "hr.recruitment.read", "hr.recruitment.manage"],
             "outlet_ids": ["*"]}
-    hr_a = {"id": "u-hr-a", "permissions": ["hr.read", "hr.write", "hr.advance.read", "hr.advance.approve"],
+    hr_a = {"id": "u-hr-a", "permissions": ["hr.read", "hr.write", "hr.recruitment.read", "hr.recruitment.manage"],
             "outlet_ids": ["o-a"]}
     return hr_g, hr_a
 

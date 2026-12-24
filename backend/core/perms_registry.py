@@ -49,7 +49,7 @@ MODULES: dict[str, str] = {
     "tax.ebupot": "e-Bupot",
     "hr": "Akses HR (umum)", "hr.advance": "Kasbon (Advance)", "hr.service_charge": "Service Charge",
     "hr.incentive": "Insentif", "hr.voucher": "Voucher karyawan", "hr.foc": "FOC", "hr.travel_incentive": "Travel incentive",
-    "hr.lb_fund": "LB Fund", "hr.leave": "Cuti", "hr.employee": "Karyawan", "hr.payroll": "Payroll",
+    "hr.lb_fund": "LB Fund", "hr.recruitment": "Rekrutmen (lowongan & lamaran)", "hr.leave": "Cuti", "hr.employee": "Karyawan", "hr.payroll": "Payroll",
     "executive": "Akses portal Executive", "executive.dashboard": "Dashboard", "executive.drilldown": "Drilldown",
     "executive.dashboard_view": "Tampilan dashboard", "executive.budget": "Approval budget", "owner.cockpit": "Owner cockpit",
     "owner.digest": "Daily digest", "anomaly.feed": "Anomaly feed", "anomaly": "Triage anomali", "anomaly.scan": "Scan anomali",
@@ -72,7 +72,7 @@ _ACTION = {
     "create": "create", "submit": "create", "request_increase": "create", "replenish_request": "create", "issue": "create",
     "request_fix": "create", "use": "use",
     "update": "edit", "write": "edit", "set": "edit", "adjust_points": "edit", "manage_customers": "edit",
-    "manage_rewards": "edit", "save": "edit",
+    "manage_rewards": "edit", "save": "edit", "edit_identity": "edit",
     "delete": "delete", "disable": "delete", "cancel": "delete", "dispose": "delete",
     "approve": "approve", "reject": "approve", "validate": "approve", "approve_increase": "approve", "post": "approve",
     "lock": "approve", "unlock": "approve", "close_step": "approve", "write_to_locked": "approve", "mark_paid": "approve",
@@ -96,6 +96,7 @@ SENSITIVE = {
     "finance.journal_entry.reverse", "finance.payment.mark_paid", "finance.payment_request.mark_paid",
     "admin.master_data.bulk_import", "finance.asset.delete", "admin.approval.write", "admin.workflow.manage",
     "admin.audit_log.read_raw", "admin.pii.read", "finance.journal_entry.control_account", "finance.sod.override",
+    "admin.loyalty.edit_identity",
 }
 
 _VERBS = [  # label Inggris lama → kata kerja Indonesia (kata pertama)
@@ -133,6 +134,7 @@ LABEL_OVERRIDES = {
     "finance.sod.override": "Setujui/posting dokumen keuangan buatan sendiri (pengecualian SoD, tercatat di audit log)",
     "admin.audit_log.read_raw": "Lihat isi audit log mentah (nilai sebelum/sesudah) — auditor",
     "admin.pii.read": "Lihat data pribadi tanpa samaran (telepon, email, NIK, NPWP, rekening)",
+    "admin.loyalty.edit_identity": "Ubah identitas member (nama, nomor HP, email) & nonaktifkan/aktifkan akunnya",
     "crm.consent.read": "Lihat ledger persetujuan pelanggan/pelamar (UU PDP)",
     "crm.consent.manage": "Catat persetujuan / penarikan persetujuan (UU PDP)",
     "crm.data_subject.erase": "Hapus data pribadi subjek atas permintaan (UU PDP) — tidak dapat dibatalkan",
@@ -154,6 +156,8 @@ LABEL_OVERRIDES = {
     "executive.view": "Buka portal Executive",
     "hr.read": "Lihat data HR (umum)",
     "hr.write": "Ubah data HR (umum)",
+    "hr.recruitment.read": "Lihat lowongan & data pelamar kerja",
+    "hr.recruitment.manage": "Kelola lowongan & proses lamaran (ubah status, catatan)",
     "procurement.vendor.scorecard": "Lihat vendor scorecard",
     "outlet.daily_close.execute": "Jalankan Daily Close",
     "outlet.opname.execute": "Jalankan stock opname toko",
