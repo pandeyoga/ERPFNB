@@ -84,7 +84,7 @@ async def _daily_orders_check(outlet_id: str, date_str: str) -> dict:
     if drafts:
         label = f"{len(drafts)} dari {len(orders)} pesanan masih draft. Buka, lalu ajukan atau batalkan."
     else:
-        label = f"{len(orders)} pesanan hari ini, semua sudah diajukan" if orders else "Tidak ada pesanan hari ini"
+        label = f"{len(orders)} pesanan tanggal ini, semua sudah diajukan" if orders else "Tidak ada pesanan tanggal ini"
     return {
         "ok": not drafts,  # any non-draft (including "none") is OK
         "label": label,

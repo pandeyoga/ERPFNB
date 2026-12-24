@@ -19,7 +19,7 @@ jest.mock("@/components/shared/InlineHelp", () => ({ InlineHelp: () => null }));
 jest.mock("../DailySalesList", () => ({ __esModule: true, default: () => <div>daftar penjualan</div> }));
 jest.mock("../KdoBdoList", () => ({ __esModule: true, default: () => null }));
 jest.mock("@/lib/auth", () => ({ useAuth: () => ({ can: () => true }) }));
-jest.mock("../PettyCashList", () => ({ __esModule: true, default: () => null }));
+jest.mock("../PettyCashList", () => ({ __esModule: true, default: ({ onChanged }) => <button data-testid="kas-baru" onClick={() => onChanged()} /> }));
 jest.mock("../DailyClose", () => ({ __esModule: true, default: ({ date, onClosed }) => <button data-testid="tutup" onClick={() => onClosed({})}>{date}</button> }));
 jest.mock("../OutletScopeContext", () => ({
   useOutletScopeCtx: () => ({
@@ -65,6 +65,16 @@ test("sudah diajukan + hari ditutup → semua langkah selesai; setelah menutup, 
   await act(async () => { fireEvent.click(screen.getByTestId("tutup")); });
   await waitFor(() => expect(progres()).toContain("4 / 4"));
   expect(screen.getByText("Semua langkah selesai")).toBeInTheDocument();
+});
+
+test("transaksi kas kecil baru → saldo di langkah 3 langsung baru (GKM-21)", async () => {
+  mockQuery = "step=2";
+  await buka();
+  expect(screen.getByTestId("eod-state-cash")).toHaveTextContent("0 transaksi");
+  const items = status().items.map((i) => (i.key === "petty_cash" ? { ...i, label: "1 transaksi tanggal ini, saldo Rp 950.000" } : i));
+  mockGet.mockResolvedValue({ data: { data: status({ items }) } });
+  await act(async () => { fireEvent.click(screen.getByTestId("kas-baru")); });
+  expect(screen.getByTestId("eod-state-cash")).toHaveTextContent("saldo Rp 950.000");
 });
 
 test("belum memilih toko → diminta memilih, tanpa langkah terbuka & tanpa memanggil status", async () => {

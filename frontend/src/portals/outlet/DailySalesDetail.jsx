@@ -2,10 +2,11 @@
 import { useEffect, useState, useCallback } from "react";
 import { useNavigate, useParams, Link } from "react-router-dom";
 import { ArrowLeft, Edit2, CheckCircle2, XCircle, Receipt } from "lucide-react";
-import api, { unwrap } from "@/lib/api";
+import api, { unwrap, unwrapError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { fmtRp, fmtDate, fmtDateTime } from "@/lib/format";
 import StatusPill from "@/components/shared/StatusPill";
+import EmptyState from "@/components/shared/EmptyState";
 import LoadingState from "@/components/shared/LoadingState";
 import DailySalesBreakdown, { validateConfirm, validatedMessage } from "@/components/shared/DailySalesBreakdown";
 import PageHeader from "@/components/shared/PageHeader";
@@ -23,6 +24,7 @@ export default function DailySalesDetail() {
   const [outlets, setOutlets] = useState([]);
   const [paymentMethods, setPaymentMethods] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(null);     // { denied, message }
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -36,15 +38,37 @@ export default function DailySalesDetail() {
       setDs(unwrap(r));
       setOutlets(unwrap(o) || []);
       setPaymentMethods(pm ? (unwrap(pm) || []) : []);
+      setFailed(null);
     } catch (e) {
-      toast.error("Gagal load detail");
+      setFailed({ denied: [403, 404].includes(e?.response?.status), message: unwrapError(e) });
     } finally {
       setLoading(false);
     }
   }, [id]);
   useEffect(() => { load(); }, [load]);
 
-  if (loading || !ds) return <LoadingState rows={8} />;
+  const back = (
+    <Button variant="ghost" size="sm" onClick={() => navigate("/outlet/daily-sales")} className="-ml-2 mb-1" data-testid="ds-back">
+      <ArrowLeft className="h-4 w-4" /> Kembali ke Daily Sales
+    </Button>
+  );
+
+  if (loading) return <LoadingState rows={8} />;
+  if (failed || !ds) {
+    return (
+      <div className="space-y-3 max-w-5xl mx-auto">
+        {back}
+        <div className="glass-card">
+          <EmptyState icon={Receipt} testId="ds-detail-failed"
+            title={failed?.denied ? "Laporan tidak bisa dibuka" : "Laporan gagal dimuat"}
+            description={failed?.denied
+              ? "Laporan ini tidak ada atau milik toko lain. Akun Anda hanya bisa membuka laporan toko yang diberikan kepada Anda."
+              : failed?.message}
+            {...(failed?.denied ? {} : { actionLabel: "Coba lagi", onAction: load })} />
+        </div>
+      </div>
+    );
+  }
   const outletName = ds.outlet_name || outlets.find(o => o.id === ds.outlet_id)?.name || ds.outlet_id;
 
   async function validate() {
@@ -85,9 +109,7 @@ export default function DailySalesDetail() {
   return (
     <div className="space-y-3 lg:space-y-4 max-w-5xl mx-auto" data-testid="daily-sales-detail-page">
       <div data-testid="ds-detail-header">
-        <Button variant="ghost" size="sm" onClick={() => navigate("/outlet/daily-sales")} className="-ml-2 mb-1" data-testid="ds-back">
-          <ArrowLeft className="h-4 w-4" /> Kembali ke Daily Sales
-        </Button>
+        {back}
         <PageHeader
           icon={Receipt}
           title={`Daily Sales ${fmtDate(ds.sales_date)}`}

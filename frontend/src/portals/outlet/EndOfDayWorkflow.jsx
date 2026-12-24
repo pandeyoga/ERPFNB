@@ -82,7 +82,7 @@ const STEPS = [
     icon: Banknote,
     accent: "from-emerald-500/20 to-emerald-500/5",
     helpId: "outlet-eod-petty-cash",
-    render: (ctx) => <PettyCashList embedded date={ctx.date} />,
+    render: (ctx) => <PettyCashList embedded date={ctx.date} onChanged={ctx.refresh} />,
   },
   {
     id: "close",
