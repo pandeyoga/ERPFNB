@@ -392,7 +392,7 @@ const outletStockCheckTour = {
     {
       target: "[data-testid='stock-kpi-low']",
       title: "Item Menipis",
-      content: "KPI **Low Stock** menyorot item di bawah par — prioritas untuk re-order.",
+      content: "KPI **Perlu Restock** menghitung item yang habis atau di bawah batas minimumnya. Ketuk untuk menampilkan item itu saja.",
       placement: "bottom",
     },
     {

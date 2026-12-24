@@ -14,10 +14,11 @@
  *  Uang, tanggal, periode & nomor dokumen tidak pernah dilipat (`nowrap` otomatis dari `numeric`/nama key;
  *  set `nowrap: false` untuk menonaktifkan).
  */
-import { memo, useMemo, useState, useCallback } from "react";
+import { memo, useEffect, useMemo, useState, useCallback } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { ChevronRight, ArrowUp, ArrowDown, ChevronsUpDown } from "lucide-react";
 import { cn } from "@/lib/utils";
+import TablePager from "@/components/shared/TablePager";
 
 function alignClass(c) {
   if (c.align === "right" || c.numeric) return "text-right";
@@ -188,8 +189,10 @@ export default function DataTable({
   className = "",
   footer = null,
   rowClassName = undefined,
+  pageSize = 0,      // > 0: bagi `rows` per halaman SESUDAH diurutkan (semua baris sudah di tangan); paging server → TablePager
 }) {
   const [sort, setSort] = useState(defaultSort);
+  const [page, setPage] = useState(1);
   const [expanded, setExpanded] = useState(() => new Set());
   const expandable = !!renderExpanded;
   const colSpan = columns.length + (rowAction ? 1 : 0);
@@ -210,7 +213,11 @@ export default function DataTable({
     });
   }, []);
 
-  const sorted = useMemo(() => sortRows(rows || [], columns, sort), [rows, columns, sort]);
+  const all = useMemo(() => sortRows(rows || [], columns, sort), [rows, columns, sort]);
+  // saringan/urutan berubah → kembali ke halaman 1
+  useEffect(() => { setPage(1); }, [all.length, sort]);
+  const current = pageSize ? Math.min(page, Math.max(1, Math.ceil(all.length / pageSize))) : 1;
+  const sorted = pageSize ? all.slice((current - 1) * pageSize, current * pageSize) : all;
 
   if (loading) {
     return (
@@ -306,6 +313,9 @@ export default function DataTable({
           />
         ))}
       </div>
+      {pageSize > 0 && (
+        <TablePager page={current} pageSize={pageSize} total={all.length} onPage={setPage} testId={`${rowTestIdPrefix}-pager`} />
+      )}
     </div>
   );
 }

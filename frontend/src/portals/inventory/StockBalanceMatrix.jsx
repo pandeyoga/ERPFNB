@@ -189,7 +189,7 @@ export default function StockBalanceMatrix() {
   const belowParCount = useMemo(() => {
     let n = 0;
     matrix.rows.forEach(r => r.cells.forEach(c => {
-      if (c.below_par || c.negative) n++;
+      if (c.status === "critical" || c.status === "low") n++;   // hitungan yang sama dengan Low Stock Alert
     }));
     return n;
   }, [matrix.rows]);

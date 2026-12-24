@@ -9,21 +9,20 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from core.db import get_db
+from services._inventory import movement_types as MT
 from utils.query_parts import put, put_range
 
 
 # ───────────────────────────── mutasi stok ─────────────────────────────
 
 def _mv_q(*, outlet: Any = None, item: Any = None, movement_type: Any = None, date_from=None, date_to=None,
-          date_after=None, qty_lt: Optional[float] = None) -> dict:
-    """Filter mutasi non-hapus. Tanggal = `movement_date`; `date_after` = `$gt`; `qty_lt` = qty < nilai (keluar)."""
+          date_after=None) -> dict:
+    """Filter mutasi non-hapus. Tanggal = `movement_date`; `date_after` = `$gt`."""
     q: dict = {"deleted_at": None}
     put(q, "outlet_id", outlet)
     put(q, "item_id", item)
     put(q, "movement_type", movement_type)
     put_range(q, "movement_date", gte=date_from, lte=date_to, gt=date_after)
-    if qty_lt is not None:
-        q["qty"] = {"$lt": qty_lt}
     return q
 
 
@@ -37,22 +36,44 @@ async def find_movements(*, projection: Optional[dict] = None, sort: Optional[li
     return await cur.to_list(limit or None)
 
 
-async def stock_qty(item_id: str, outlet_id: str) -> float:
-    """Saldo qty (satuan dasar) satu item di satu toko = Σ qty mutasi."""
-    rows = await get_db().inventory_movements.aggregate([
-        {"$match": _mv_q(item=item_id, outlet=outlet_id)},
-        {"$group": {"_id": None, "balance": {"$sum": "$qty"}}},
-    ]).to_list(1)
-    return float(rows[0]["balance"]) if rows else 0  # money-ok: Σ qty stok (kuantitas), bukan nominal
+async def usage_since(since: str, *, item: Any = None, outlet: Any = None) -> dict[tuple[str, str], float]:
+    """{(item_id, outlet_id): qty terpakai} sejak tanggal `since` (satuan dasar, > 0) — dasar batas minimum hitungan.
 
-
-async def outflow_since(item_id: str, outlet_id: str, since: str) -> Optional[float]:
-    """Σ qty keluar (nilai negatif) sejak tanggal `since`; None bila tidak ada mutasi keluar."""
+    Pemakaian = `issue` + transfer keluar yang tidak dibatalkan + selisih BERSIH opname & penyesuaian. Koreksi salah
+    ketik (+400 lalu −400) saling meniadakan; dulu hanya sisi minusnya yang dijumlah sehingga batas minimum dan saran
+    beli melonjak (M-182). Retur ke vendor bukan pemakaian. Bila bersih opname/penyesuaian bertambah → 0."""
+    kinds = {t: MT.aliases(t) for t in (*MT.USAGE_TYPES, MT.TRANSFER_IN)}
+    transfers = [*kinds[MT.TRANSFER_OUT], *kinds[MT.TRANSFER_IN]]
     rows = await get_db().inventory_movements.aggregate([
-        {"$match": _mv_q(item=item_id, outlet=outlet_id, qty_lt=0, date_from=since)},
-        {"$group": {"_id": None, "total_outflow": {"$sum": "$qty"}, "count": {"$sum": 1}}},
-    ]).to_list(1)
-    return rows[0].get("total_outflow") if rows else None
+        {"$match": _mv_q(item=item, outlet=outlet, movement_type=sorted({a for v in kinds.values() for a in v}),
+                         date_from=since)},
+        # transfer dikelompokkan per dokumen: batal kirim mencatat `transfer_in` di toko asal dengan dokumen yang sama
+        {"$group": {"_id": {"i": "$item_id", "o": "$outlet_id", "t": "$movement_type",
+                            "r": {"$cond": [{"$in": ["$movement_type", transfers]}, "$ref_id", None]}},
+                    "qty": {"$sum": "$qty"}}},
+    ]).to_list(None)
+    issued: dict[tuple, float] = {}
+    corrected: dict[tuple, float] = {}
+    moved: dict[tuple, dict[Any, list]] = {}
+    for r in rows:
+        key, kind, qty = (r["_id"].get("i"), r["_id"].get("o")), MT.normalize(r["_id"].get("t")), float(r["qty"] or 0)
+        if kind == MT.ISSUE:
+            issued[key] = issued.get(key, 0.0) - qty
+        elif kind in (MT.TRANSFER_OUT, MT.TRANSFER_IN):
+            if kind == MT.TRANSFER_IN and not r["_id"].get("r"):
+                continue                                    # penerimaan tanpa dokumen: bukan pembatalan
+            doc = moved.setdefault(key, {}).setdefault(r["_id"].get("r"), [False, 0.0])
+            doc[0] = doc[0] or kind == MT.TRANSFER_OUT
+            doc[1] -= qty
+        else:
+            corrected[key] = corrected.get(key, 0.0) - qty
+    out: dict[tuple[str, str], float] = {}
+    for key in {*issued, *corrected, *moved}:
+        sent = sum(max(q, 0.0) for is_out, q in moved.get(key, {}).values() if is_out)
+        used = max(issued.get(key, 0.0), 0.0) + max(corrected.get(key, 0.0), 0.0) + sent
+        if used > 1e-6:
+            out[key] = round(used, 6)
+    return out
 
 
 async def negative_stock_pair_count() -> int:

@@ -1,5 +1,5 @@
 """/api/inventory router."""
-from typing import Optional
+from typing import Literal, Optional
 from fastapi import APIRouter, Body, Depends, Query
 
 from core.exceptions import ok_envelope, require_fields
@@ -57,6 +57,21 @@ async def stock_balance(
         outlet_ids=scope, item_id=item_id, search=search, page=page, per_page=per_page,
     )
     return ok_envelope(items, meta)
+
+
+@router.get("/stock-check")
+async def stock_check(
+    outlet_id: Optional[str] = None,
+    search: Optional[str] = Query(None, max_length=60),
+    status: Optional[Literal["below", "critical", "low", "ok"]] = Query(
+        None, description="below = habis + rendah; critical = habis; low = di bawah batas minimum; ok = cukup"),
+    page: int = Query(1, ge=1), per_page: int = Query(100, ge=1, le=500),
+    user: dict = Depends(require_perm("inventory.balance.read")),
+):
+    """Cek stok toko: semua barang (juga yang habis) dengan batas minimum & status yang sama dengan `/low-stock`."""
+    res = await inventory_matrix_service.stock_check(
+        outlet_ids=resolve_outlet_filter(user, outlet_id), search=search, status=status, page=page, per_page=per_page)
+    return ok_envelope(res["items"], {"page": page, "per_page": per_page, "total": res["total"], "summary": res["summary"]})
 
 
 @router.get("/movements")
@@ -294,10 +309,11 @@ async def low_stock(
     include_negative: bool = Query(True),
     days_for_par: int = Query(30, ge=7, le=180),
     par_buffer_days: int = Query(7, ge=1, le=30),
-    limit: int = Query(200, ge=1, le=500),
+    limit: Optional[int] = Query(None, ge=1, le=5000, description="Potong daftar `items` saja (kosong = semua baris)"),
     user: dict = Depends(require_perm("inventory.balance.read")),
 ):
-    """Items below par level — used for Inventory Home widget + Low Stock page."""
+    """Barang habis / di bawah batas minimum. `total_below`, `critical`, `low`, `by_outlet` dihitung dari semua baris,
+    juga bila `limit` memotong daftarnya (widget beranda)."""
     o_ids = narrow_to_brand(_scope_list(user, _csv(outlet_ids)))  # konteks brand (core/scope.py)
 
     return ok_envelope(await inventory_matrix_service.low_stock(

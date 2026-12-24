@@ -87,6 +87,11 @@ const STATUS = {
   few_quotes: ["Penawaran kurang", "info"],
   offer_expiring: ["Penawaran segera habis", "warning"],
   saving: ["Potensi hemat", "success"],
+  // Stok terhadap batas minimum (server: inventory_matrix_service.stock_status)
+  stock_critical: ["Habis", "danger"],
+  stock_low: ["Rendah", "warning"],
+  stock_ok: ["Cukup", "success"],
+  stock_inactive: ["Tidak dipakai", "neutral"],
   claimed: ["Diklaim", "success"],
   redeemed: ["Ditukar", "success"],
   used: ["Terpakai", "neutral"],
