@@ -4,6 +4,8 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import FixedAssetList from "../FixedAssetList";
 import FixedAssetDetail from "../FixedAssetDetail";
 
+jest.setTimeout(20000); // form panjang: 2-3 detik saat mesin senggang, lewat 5 detik saat mesin CI sibuk
+
 const mockGet = jest.fn();
 const mockPost = jest.fn();
 const mockPut = jest.fn();
