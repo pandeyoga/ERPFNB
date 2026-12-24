@@ -392,8 +392,18 @@ def test_r7_sel_kosong_tidak_menghapus_data_tersimpan(app, db):
 def test_r5_berkas_lebih_dari_batas_ditolak_bukan_dipotong_diam_diam():
     from core.exceptions import ValidationError
     from services import excel_import_service as x
-    with pytest.raises(ValidationError, match="1.001 baris"):
+    with pytest.raises(ValidationError, match=r"1\.001 baris, paling banyak 1\.000 per"):
         x.parse_excel("vendors", _isi_template("vendors", [{"code": f"V{i}", "name": "X"} for i in range(1001)], contoh=True))
+
+
+def test_r5_berkas_dengan_judul_kolom_asing_tidak_dianggap_baris_contoh():
+    import io
+    import pandas as pd
+    from services import excel_import_service as x
+    buf = io.BytesIO()
+    pd.DataFrame([{"Kolom A": "1", "Kolom B": "2"}]).to_excel(buf, index=False)
+    out = x.parse_excel("vendors", buf.getvalue())
+    assert not out["sample_skipped"] and out["summary"] == {"valid": 0, "invalid": 1}
 
 
 def test_r5_angka_dan_tanggal_dari_excel_terbaca_utuh():

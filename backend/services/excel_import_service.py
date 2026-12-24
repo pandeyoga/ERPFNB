@@ -189,8 +189,8 @@ def _cell(value) -> str | None:
 def _is_sample(config: dict, row_data: dict) -> bool:
     """Baris contoh bawaan template yang belum diubah — dikenali dari isinya. Dulu baris ke-2 selalu dibuang, sehingga
     pengguna yang mengganti contohnya (sesuai petunjuk di layar) kehilangan data pertamanya tanpa pesan."""
-    return all((row_data[k] or "").casefold() == example.casefold()
-               for k, _label, example in config["template_columns"] if k in row_data)
+    return bool(row_data) and all((row_data[k] or "").casefold() == example.casefold()
+                                  for k, _label, example in config["template_columns"] if k in row_data)
 
 
 def parse_excel(entity_type: str, file_bytes: bytes) -> dict:
@@ -233,8 +233,8 @@ def parse_excel(entity_type: str, file_bytes: bytes) -> dict:
             for idx, row in df.iterrows()]
     data_rows = [(n, d) for n, d in rows if not _is_sample(config, d)]
     if len(data_rows) > MAX_ROWS:   # dulu kelebihannya dipotong tanpa pesan
-        raise ValidationError(f"Berkas berisi {len(data_rows):,} baris, paling banyak {MAX_ROWS:,} per unggahan. "
-                              .replace(",", ".") + "Bagi datanya menjadi beberapa berkas.")
+        n, most = (f"{x:,}".replace(",", ".") for x in (len(data_rows), MAX_ROWS))
+        raise ValidationError(f"Berkas berisi {n} baris, paling banyak {most} per unggahan. Bagi datanya menjadi beberapa berkas.")
 
     valid_rows = []
     valid_row_nums = []
