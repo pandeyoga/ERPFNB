@@ -17,6 +17,7 @@ from core.security import (
 from models.money_in import GoodsReceiptIn  # P1-10: body bermodel (validasi di batas)
 from models.procurement_in import (GrReverseIn, NoteIn, PoEmailIn, PurchaseOrderIn,  # G9 (P3)
                                    PurchaseRequestIn, ReasonIn)
+from services._inventory.units import load_items, units_of
 from services import (
     approval_service,
     po_pdf_service,
@@ -47,6 +48,15 @@ async def _pr_in_scope(id_: str, user: dict) -> dict:
 
 async def _po_in_scope(id_: str, user: dict) -> dict:
     return await load_scoped("purchase_orders", id_, user, label="PO")
+
+
+@router.get("/item-units")
+async def item_units(item_ids: str = Query(..., max_length=8000, description="id item dipisah koma"),
+                     user: dict = Depends(require_any_perm("procurement.pr.create", "procurement.po.create",
+                                                           "procurement.rfq.create", "procurement.gr.create"))):
+    """M-162: satuan yang boleh dipakai per item (1 `unit` = `factor` satuan dasar) untuk pilihan satuan di form."""
+    items = await load_items(s.strip() for s in item_ids.split(","))
+    return ok_envelope({id_: units_of(it) for id_, it in items.items()})
 
 
 # Purchase Requests

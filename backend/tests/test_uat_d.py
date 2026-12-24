@@ -461,3 +461,81 @@ def test_m161_receipt_still_needs_something(db):
             await ps.post_gr({"po_id": po["id"], "vendor_id": "v-1", "outlet_id": "o-1",
                               "lines": [{"po_line_index": 0, "qty_received": 0}]}, user=BUYER)
     run(go())
+
+
+# ─────────────────────────────── M-162 satuan salah dicegat di awal ───────────────────────────────
+
+def test_m162_unknown_unit_is_refused_before_the_goods_arrive(db):
+    """Dulu 'dus' lolos PR, PO, persetujuan, dan kirim vendor; baru ditolak saat barang sudah di gudang."""
+    from services import procurement_service as ps
+    from services import rfq_service as rs
+
+    async def go():
+        lines = [_ln("susu", 5, "l"), _ln("gula", 2, "dus")]
+        body = {"outlet_id": "o-1", "status": "draft", "lines": lines}
+        with pytest.raises(ValidationError) as pr_err:
+            await ps.create_pr(body, user=BUYER)
+        for part in ("Baris 2", "Gula", "'dus'", "kg", "karung", "Master Data"):       # barang, sebab, dan cara membetulkan
+            assert part in _err(pr_err)
+        with pytest.raises(ValidationError, match="Baris 2"):
+            await _po([], *lines)
+        items = [{"item_id": "gula", "item_name": "Gula", "qty": 2, "uom": "dus"}]
+        with pytest.raises(ValidationError, match="Baris 1"):
+            await _rfq(items=items)
+        rfq = await _rfq(items=[{**items[0], "uom": "kg"}])
+        with pytest.raises(ValidationError, match="Baris 1"):
+            await rs.update_rfq(rfq["id"], {"items": items})
+        assert await db.purchase_requests.count_documents({}) == await db.purchase_orders.count_documents({}) == 0
+        # satuan terdaftar, satuan sedimensi, dan barang ketikan bebas tetap boleh
+        await _po([], _ln("gula", 2, "karung"), _ln("gula", 500, "gram"), {"item_name": "Sapu", "qty": 1, "unit": "dus"})
+    run(go())
+
+
+def test_m162_missing_unit_follows_the_item(db):
+    async def go():
+        po = await _po([], {"item_id": "gula", "item_name": "Gula", "qty": 2})
+        rfq = await _rfq(items=[{"item_id": "gula", "item_name": "Gula", "qty": 2}])
+        assert (po["lines"][0]["unit"], rfq["items"][0]["uom"]) == ("kg", "kg")        # dulu 'pcs'
+    run(go())
+
+
+def test_m162_item_units_for_the_picker(db):
+    from routers.procurement import item_units
+
+    async def go():
+        data = (await item_units(item_ids="gula,susu,tidak-ada", user=BUYER))["data"]
+        assert data["gula"][:2] == [{"unit": "kg", "factor": 1}, {"unit": "karung", "factor": 25}]
+        assert {"unit": "g", "factor": 0.001} in data["gula"]
+        assert [u["unit"] for u in data["susu"]] == ["l", "ml"]
+        assert "tidak-ada" not in data
+    run(go())
+
+
+def test_m162_stuck_po_is_received_after_unit_is_registered(db, monkeypatch):
+    """PO lama bersatuan salah: konversi didaftarkan di Master Data → GR lolos dan stok masuk dalam satuan dasar."""
+    from models.master_in import MasterRecordIn
+    from routers import master
+    from services import procurement_service as ps
+    from services.inventory_service import _on_hand_qty
+
+    async def simpan(units):
+        return await master.update_entity("items", "gula", MasterRecordIn(conversion_units=units), user=BUYER)
+
+    async def go():
+        with monkeypatch.context() as m:           # versi lama: satuan tidak dicek saat PO dibuat
+            async def lolos(lines, **_): return lines, {}
+            m.setattr(ps, "checked_lines", lolos)
+            po = await _po_terkirim(_ln("gula", 10, "dus"))
+        gr = _gr(po, {"po_line_index": 0, "qty_received": 10})
+        with pytest.raises(ValidationError, match="Gula"):
+            await ps.post_gr(gr, user=BUYER)
+        for salah in ([{"unit": "dus", "factor": 0}], [{"unit": "", "factor": 2}], [{"unit": "KG", "factor": 2}], "dus",
+                      [{"unit": "dus", "factor": 12}, {"unit": "Dus", "factor": 6}], [{"unit": "dus", "factor": "dua"}]):
+            with pytest.raises(ValidationError) as e:
+                await simpan(salah)
+            assert e.value.field == "conversion_units"
+        await simpan([{"unit": "karung", "factor": 25}, {"unit": " dus ", "factor": "12"}])
+        assert (await db.items.find_one({"id": "gula"}))["conversion_units"][1] == {"unit": "dus", "factor": 12}
+        await ps.post_gr(gr, user=BUYER)
+        assert await _on_hand_qty(db, "o-1", "gula") == 120
+    run(go())

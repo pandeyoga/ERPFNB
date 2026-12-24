@@ -15,6 +15,7 @@ from core.claims import claim_transition, claimed
 from core.db import get_db, serialize
 from core.clock import today_local
 from core.exceptions import ConflictError, ValidationError
+from services._inventory.units import checked_lines
 from services._procurement import pr_progress, rfq_lines
 
 logger = logging.getLogger("aurora.rfq")
@@ -66,7 +67,7 @@ async def create_rfq(data: dict, user: dict) -> dict:
         "outlet_id": outlet_id,
         "brand_id": data.get("brand_id"),
         "pr_ids": pr_ids,   # linked PR docs
-        "items": rfq_lines.new_items(rows),
+        "items": rfq_lines.new_items((await checked_lines(rows, unit_field="uom"))[0]),     # M-162: satuan
         "vendor_ids": data.get("vendor_ids", []),
         "deadline": data.get("deadline") or (today_local() + timedelta(days=7)).isoformat(),
         "notes": data.get("notes", ""),
@@ -152,7 +153,7 @@ async def update_rfq(rfq_id: str, data: dict) -> Optional[dict]:
     updates = {k: v for k, v in data.items() if k in allowed}
     updates["updated_at"] = datetime.now(timezone.utc).isoformat()
     if "items" in updates:
-        updates["items"] = rfq_lines.new_items(updates["items"] or [])
+        updates["items"] = rfq_lines.new_items((await checked_lines(updates["items"] or [], unit_field="uom"))[0])
     if "outlet_id" in updates:
         from services import master_refs
         if not updates["outlet_id"]:

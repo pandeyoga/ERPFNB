@@ -18,18 +18,11 @@ import DataTable from "@/components/shared/DataTable";
 import EmptyState from "@/components/shared/EmptyState";
 import { AIVendorRecommendationModal } from "@/components/shared/AIVendorRecommendation";
 import { fmtRp, todayJakartaISO } from "@/lib/format";
+import { decodePrefill } from "@/lib/prefill";
+import ItemUnitField, { rescale, useItemUnits } from "./ItemUnitField";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import useOutletScope from "@/hooks/useOutletScope";
-
-function decodePrefill(s) {
-  try {
-    const json = decodeURIComponent(escape(atob(s)));
-    return JSON.parse(json);
-  } catch (e) {
-    return null;
-  }
-}
 
 export default function PRForm() {
   const navigate = useNavigate();
@@ -96,6 +89,7 @@ export default function PRForm() {
     return outlets.filter(o => ids.has(o.id));
   }, [outlets, user]);
 
+  const itemUnits = useItemUnits(form.lines.map(l => l.item_id));
   const totalEst = form.lines.reduce(
     (s, ln) => s + Number(ln.qty || 0) * Number(ln.est_cost || 0), 0,
   );
@@ -274,10 +268,10 @@ export default function PRForm() {
               ) },
             { key: "unit", label: "Unit",
               render: (ln) => (
-                <Input value={ln.unit}
-                  aria-label={`Unit baris ${ln._idx + 1}`}
-                  onChange={e => setLine(ln._idx, "unit", e.target.value)}
-                  className="glass-input h-9 w-20" data-testid={`pr-line-unit-${ln._idx}`} />
+                <ItemUnitField units={itemUnits[ln.item_id]} value={ln.unit} ariaLabel={`Unit baris ${ln._idx + 1}`}
+                  onChange={(unit, ratio) => setForm(f => ({ ...f, lines: f.lines.map((l, i) => (i === ln._idx
+                    ? { ...l, unit, ...(ratio !== 1 ? { est_cost: rescale(l.est_cost, ratio) } : {}) } : l)) }))}
+                  testId={`pr-line-unit-${ln._idx}`} />
               ) },
             { key: "est_cost", label: "Est. harga", numeric: true,
               render: (ln) => (

@@ -24,6 +24,7 @@ import { permitted } from "@/lib/portalGate";
 
 import { fetchAll } from "@/lib/api";
 import { fmtRp } from "@/lib/format";
+import ConversionUnitsField from "./ConversionUnitsField";
 /** Schema: which fields each entity has, plus labels.
  *  Label field TANPA tanda "*": penanda wajib dirender otomatis dari `required`.
  *  `singular` dipakai untuk tombol/judul dialog ("Tambah Item", "Edit Vendor"). */
@@ -36,6 +37,7 @@ const SCHEMA = {
       { key: "name_local", label: "Nama (Bahasa)" },
       { key: "sku", label: "SKU" },
       { key: "unit_default", label: "Satuan", required: true, default: "pcs" },
+      { key: "conversion_units", label: "Konversi satuan", type: "units" },
       { key: "is_direct_purchase", label: "Pembelian Langsung", type: "bool" },
       // L-48 / ADR-0013: GR wajib No. Batch / Tanggal Kedaluwarsa; keluar stok otomatis FEFO.
       { key: "track_batch", label: "Lacak No. Batch", type: "bool" },
@@ -491,7 +493,7 @@ function EntityDialog({ entity, schema, editing, onClose, onSaved }) {
   };
 
   // Field pendek dua kolom; textarea, outlet & switch selebar penuh
-  const isWide = (f) => f.type === "textarea" || f.type === "outlet" || f.type === "bool";
+  const isWide = (f) => f.type === "textarea" || f.type === "outlet" || f.type === "bool" || f.type === "units";
 
   return (
     <Dialog open={!!editing} onOpenChange={(o) => !o && onClose()}>
@@ -506,7 +508,7 @@ function EntityDialog({ entity, schema, editing, onClose, onSaved }) {
           {schema.fields.map((f) => (
             <div key={f.key} className={isWide(f) ? "sm:col-span-2" : undefined}>
               <FieldRender field={f} value={form[f.key]}
-                            isNew={isNew} uniq={schema.uniq}
+                            isNew={isNew} uniq={schema.uniq} baseUnit={form.unit_default}
                             onChange={(v) => setForm({...form, [f.key]: v})} />
             </div>
           ))}
@@ -654,12 +656,13 @@ function RefField({ field, value, onChange }) {
   );
 }
 
-function FieldRender({ field, value, onChange, isNew, uniq }) {
+function FieldRender({ field, value, onChange, isNew, uniq, baseUnit }) {
   const disabled = !isNew && field.key === uniq;
   const id = `master-field-${field.key}`;
   if (field.type === "outlet") return <OutletField field={field} value={value} onChange={onChange} />;
   if (field.type === "region") return <RegionField field={field} value={value} onChange={onChange} />;
   if (field.type === "ref") return <RefField field={field} value={value} onChange={onChange} />;
+  if (field.type === "units") return <ConversionUnitsField value={value} onChange={onChange} baseUnit={baseUnit} />;
   if (field.type === "bool") {
     return (
       <div className="flex items-center justify-between glass-input rounded-lg px-3 h-9">

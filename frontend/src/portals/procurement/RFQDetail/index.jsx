@@ -31,6 +31,7 @@ import KeyFacts from "@/components/shared/KeyFacts";
 import { useAuth } from "@/lib/auth";
 import useOutletScope from "@/hooks/useOutletScope";
 import { fmtDate } from "@/lib/format";
+import ItemUnitField, { rescale, useItemUnits } from "../ItemUnitField";
 
 const BLANK_LINE = { item_id: null, item_name: "", qty: 1, uom: "pcs", est_unit_price: 0 };
 
@@ -60,6 +61,7 @@ export function RFQForm() {
   const shownVendors = vendors.filter(v =>
     form.vendor_ids.includes(v.id) || !vq || `${v.name} ${v.code || ""}`.toLowerCase().includes(vq));
 
+  const itemUnits = useItemUnits(lines.map(l => l.item_id));
   const addLine = () => setLines(l => [...l, BLANK_LINE]);
   const removeLine = (i) => setLines(l => l.filter((_, idx) => idx !== i));
   const patchLine = (i, patch) => setLines(l => l.map((ln, idx) => idx === i ? { ...ln, ...patch } : ln));
@@ -201,8 +203,10 @@ export function RFQForm() {
               <div className="w-20">
                 <Input type="number" min="1" placeholder="Qty" aria-label={`Qty baris ${i + 1}`} value={line.qty} onChange={e => updateLine(i, "qty", Number(e.target.value))} data-testid={`rfq-form-line-${i}-qty`} />
               </div>
-              <div className="w-20">
-                <Input placeholder="Unit" aria-label={`Unit baris ${i + 1}`} value={line.uom} onChange={e => updateLine(i, "uom", e.target.value)} data-testid={`rfq-form-line-${i}-uom`} />
+              <div className="min-w-20">
+                <ItemUnitField units={itemUnits[line.item_id]} value={line.uom} ariaLabel={`Unit baris ${i + 1}`}
+                  onChange={(uom, ratio) => patchLine(i, { uom, ...(ratio !== 1 ? { est_unit_price: rescale(line.est_unit_price, ratio) } : {}) })}
+                  testId={`rfq-form-line-${i}-uom`} />
               </div>
               <div className="w-28">
                 <Input type="number" placeholder="Est. harga" aria-label={`Estimasi harga baris ${i + 1}`} value={line.est_unit_price || ""} onChange={e => updateLine(i, "est_unit_price", Number(e.target.value))} data-testid={`rfq-form-line-${i}-price`} />

@@ -33,6 +33,7 @@ import {
 import { fetchAll } from "@/lib/api";
 import { decodePrefill } from "@/lib/prefill";
 import { groupByVendor, leftOpen, openPrLines, prIdsOf, withPrRefs } from "../poDraft";
+import ItemUnitField, { rescale, useItemUnits } from "../ItemUnitField";
 import { usePriceCheck, PriceCheckNote, priceCheckSummary } from "../priceCheck";
 const fmt = (n) => fmtNumber(n); // DUP-10: shared formatter
 
@@ -230,6 +231,7 @@ export default function POForm() {
     ...f, lines: f.lines.map((l, idx) => (idx === i ? { ...l, _alt_vendor_id: null, _alt_vendor_name: null, _needs_split: false } : l)),
   }));
 
+  const itemUnits = useItemUnits(form.lines.map(l => l.item_id));
   const vendorGroups = useMemo(() => groupByVendor(form), [form]);
   const notOrdered = useMemo(() => leftOpen(form.lines, prSeed), [form.lines, prSeed]);
 
@@ -506,7 +508,10 @@ export default function POForm() {
               ) },
             { key: "unit", label: "Unit",
               render: (ln) => (
-                <Input value={ln.unit} aria-label={`Unit baris ${ln._idx + 1}`} onChange={e => setLine(ln._idx, "unit", e.target.value)} className="glass-input h-9 w-20" data-testid={`po-line-unit-${ln._idx}`} />
+                <ItemUnitField units={itemUnits[ln.item_id]} value={ln.unit} ariaLabel={`Unit baris ${ln._idx + 1}`}
+                  onChange={(unit, ratio) => setForm(f => ({ ...f, lines: f.lines.map((l, i) => (i === ln._idx
+                    ? { ...l, unit, ...(ratio !== 1 ? { unit_cost: rescale(l.unit_cost, ratio) } : {}) } : l)) }))}
+                  testId={`po-line-unit-${ln._idx}`} />
               ) },
             { key: "unit_cost", label: "Harga satuan", numeric: true,
               render: (ln) => {

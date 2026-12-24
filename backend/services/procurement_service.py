@@ -18,7 +18,7 @@ from services import approval_service, journal_service, outlet_budget_service, t
 from services._inventory import batches as inv_batches
 from services._inventory import movement_types as MT
 from services._inventory import valuation as inv_valuation
-from services._inventory.units import load_items, validate_line_units
+from services._inventory.units import checked_lines, validate_line_units
 from services._money.spec import mark
 from services._procurement import pr_progress
 from utils.invoice_no import AP_ACTIVE_STATUSES, GR_ACTIVE_STATUSES, normalize_invoice_no
@@ -85,6 +85,7 @@ async def create_pr(payload: dict, *, user: dict) -> dict:
     await master_refs.require_ref("outlets", payload.get("outlet_id"), field="outlet_id")
     await master_refs.require_refs("items", [ln.get("item_id") for ln in payload["lines"] if isinstance(ln, dict)],
                                    field="lines.item_id")
+    pr_lines, _ = await checked_lines(payload["lines"])     # M-162: satuan
     if status == "submitted":
         verdict = await outlet_budget_service.check_pr_against_budget(payload)
         if verdict.get("block"):
@@ -106,7 +107,7 @@ async def create_pr(payload: dict, *, user: dict) -> dict:
             or _biz_today(),
         "needed_by": payload.get("needed_by"),
         "source": payload.get("source", "manual"),
-        "lines": payload["lines"],
+        "lines": pr_lines,
         "notes": payload.get("notes"),
         "status": status,
         "approval_chain": [],
@@ -232,9 +233,10 @@ async def create_po(payload: dict, *, user: dict) -> dict:
                                    field="lines.item_id")
     pr_ids = list(dict.fromkeys(payload.get("pr_ids") or []))
     await _check_prs_for_po(pr_ids, payload["outlet_id"])
+    po_lines, items = await checked_lines(payload["lines"])     # M-162: satuan
     doc_no = await next_doc_no("PO")
     rows = []          # sen (P3/F4, ADR-0012): nominal baris dibulatkan sekali, total = Σ baris
-    for i, ln in enumerate(payload["lines"]):
+    for i, ln in enumerate(po_lines):
         qty = float(ln.get("qty", 0) or 0)
         # money-ok: harga satuan (ADR-0004), bukan nominal
         unit_cost = float(ln.get("unit_cost", 0) or 0)   # tarif per satuan (desimal), bukan nominal
@@ -304,7 +306,7 @@ async def create_po(payload: dict, *, user: dict) -> dict:
                                         message="PR sudah dikonversi ke PO lain / tidak lagi approved — muat ulang halaman")
             claimed_prs.append({**pr, "po_allocations": pr.get("po_allocations") or []})
         if pr_ids:
-            links = pr_progress.allocate(claimed_prs, lines, await load_items(ln.get("item_id") for ln in lines))
+            links = pr_progress.allocate(claimed_prs, lines, items)
             if not links:
                 raise ConflictError("Tidak ada baris PO yang cocok dengan sisa PR — barangnya mungkin sudah dipesan di PO "
                                     "lain. Muat ulang, atau buat PO tanpa PR", code="PR_LINE_ALREADY_ORDERED")
@@ -1083,7 +1085,7 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
         return serialize(await db.goods_receipts.find_one({"id": gr_id}))
 
     # L-16/R4-28: satuan baris yang tidak bisa dikonversi ke satuan dasar item ditolak SEBELUM jurnal/transaksi.
-    await validate_line_units([ln for ln in lines if ln["qty_received"] > 0])
+    await validate_line_units([ln for ln in lines if ln["qty_received"] > 0], number_rows=False)
     # L-48 (ADR-0013): item terlacak wajib batch/kedaluwarsa; entitas non-PKP → PPN masukan = biaya perolehan
     await inv_batches.validate_receipt_lines([ln for ln in lines if ln["qty_received"] > 0], receive_date=receive_date)
     if tax_total and not await tax_profile_service.input_vat_creditable(receive_date):
