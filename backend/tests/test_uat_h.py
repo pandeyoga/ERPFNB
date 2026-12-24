@@ -17,7 +17,7 @@ from core import db as core_db
 from core.clock import days_ago_str
 from core.exceptions import AuroraException, ConflictError, ValidationError
 
-A = {"id": "u-a", "email": "a@contoh.com", "full_name": "A", "outlet_ids": ["*"], "role_ids": [], "permissions": ["*"],
+A = {"id": "u-a", "email": "a@contoh.com", "full_name": "A", "outlet_ids": ["*"], "role_ids": ["r-h"], "permissions": ["*"],
      "status": "active"}
 OUTLETS = ("o1", "o2")
 
@@ -44,6 +44,8 @@ def db(monkeypatch):
             if not await mdb.number_series.find_one({"code": c}):
                 await mdb.number_series.insert_one({"id": "ns-" + c, "code": c, "format": c + "-{0000}", "padding": 4,
                                                     "current_value": 0, "reset": "never", "deleted_at": None})
+        # izin menyetujui dinilai server dari peran (SEC-4), bukan dari dict pengguna
+        await mdb.roles.insert_one({"id": "r-h", "code": "UJI_H", "permissions": ["*"], "deleted_at": None})
         await mdb.outlets.delete_many({})
         await mdb.items.delete_many({})
         for o in OUTLETS:

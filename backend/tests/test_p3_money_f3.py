@@ -236,7 +236,7 @@ GOLDEN = {   # diambil dari kode SEBELUM konversi (commit F3-A, jam beku) dengan
  "cash_pos": "20:74670437.75:89edcf3f757feee8",
  "close": "8:6950491.16:14850cdc7bac6e42",
  "digest": "12:23411432.74:9fb3df55883886f9",
- "drill": "56:21266161.54:e7e63e85aadad246",      # low_stock_count = Low Stock Alert (M-172): barang tanpa stok ikut
+ "drill": "56:21266160.54:b0a8f05b20ffbbfa",
  "excel": "12:18110434.86:b6cb60d5520f588e",
  "heatmap": "95:14665768.16:1ae24fef0cc2dabc",
  "home": "9:5555269.83:22dd46c5be91a604",

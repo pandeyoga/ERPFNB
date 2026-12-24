@@ -322,7 +322,7 @@ def test_m024_ringkasan_anggaran_memisahkan_pendapatan_biaya_laba(db):
 async def _jurnal(desc: str, lines: list, *, outlet=None, day=DAY) -> dict:
     from services._finance.journals import post_manual_journal
     return await post_manual_journal({"entry_date": day, "description": desc, "lines": lines, "outlet_id": outlet},
-                                     user={**A, "permissions": ["*", "finance.sod.override"]}, sod=True)
+                                     user={**A, "permissions": ["*", "finance.sod.override"]})
 
 
 def _angka(cf: dict) -> dict:
