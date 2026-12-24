@@ -54,7 +54,7 @@ def _make_mock_db():
     mock_db.system_configs.find_one = AsyncMock(return_value=None)
 
     # L-57: kunci singkat (toko, tanggal) saat cek kapasitas + insert
-    mock_db.reservation_locks = MagicMock()
+    mock_db.reservation_locks = mock_db.__getitem__.return_value = MagicMock()
     mock_db.reservation_locks.insert_one = AsyncMock()
     mock_db.reservation_locks.delete_one = AsyncMock()
 
@@ -106,7 +106,7 @@ class TestReservationCRUD:
             "customer_name": "John Doe",
             "customer_phone": "081234567890",
             "customer_email": "john@example.com",
-            "reservation_date": "2024-06-01",
+            "reservation_date": "2099-06-01",
             "reservation_time": "19:00",
             "pax": 4,
             "notes": "Birthday celebration",

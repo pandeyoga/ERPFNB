@@ -48,6 +48,14 @@ test("daftar menandai outlet yang tertaut dan yang belum", async () => {
   expect(within(screen.getByTestId("outlet-row-s2")).getByText("Belum ditautkan ke outlet ERP")).toBeInTheDocument();
 });
 
+test("outlet ERP yang sudah dipakai toko situs lain diberi peringatan", async () => {
+  render(<CMSOutlets />);
+  const dlg = await edit("s2");
+  expect(within(dlg).queryByTestId("outlet-erp-shared")).toBeNull();
+  fireEvent.change(within(dlg).getByLabelText(/Outlet ERP/), { target: { value: "erp-1" } });
+  expect(within(dlg).getByTestId("outlet-erp-shared")).toHaveTextContent("The Bistro Braga");
+});
+
 test("menautkan & melepas tautan → erp_outlet_id terkirim; tanpa perubahan → tidak dikirim", async () => {
   render(<CMSOutlets />);
   let dlg = await edit("s2");

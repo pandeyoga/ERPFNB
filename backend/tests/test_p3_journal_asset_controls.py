@@ -350,7 +350,8 @@ def test_g12_concurrent_depreciation_all_posts_once_per_asset(db, monkeypatch):
             assert await db.depreciation_entries.count_documents({"asset_id": a["id"]}) == 1
         assert await db.journal_entries.count_documents({"source_type": "fixed_asset_dep"}) == 2
         again = await fixed_asset_service.post_all_depreciation(_period(0), user_id=MGR["id"])   # ulang = no-op
-        assert again["posted"] == 2 and await db.journal_entries.count_documents({"source_type": "fixed_asset_dep"}) == 2
+        assert (again["posted"], again["already_posted"]) == (0, 2)
+        assert await db.journal_entries.count_documents({"source_type": "fixed_asset_dep"}) == 2
     run(go())
 
 

@@ -10,7 +10,7 @@ import LoadingState from "@/components/shared/LoadingState";
 import DataTable from "@/components/shared/DataTable";
 import PageHeader from "@/components/shared/PageHeader";
 import CompactStatCard from "@/components/shared/CompactStatCard";
-import { fmtRp } from "@/lib/format";
+import { fmtDate, fmtRp } from "@/lib/format";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import useOutletScope from "@/hooks/useOutletScope";
@@ -22,6 +22,11 @@ const METHOD_COLORS = {
   ewma: "#f59e0b",     // amber
   hybrid: "#7c4cc4",   // aurora purple
 };
+
+/** "2026-12" → "Des 26"; bulan pertama & terakhir ramalan biasanya hanya sebagian → "Des 26 (7 hari)". */
+const monthLabel = (r) => fmtDate(`${r.period}-01`, "MMM YY");
+const daysInMonth = (period) => new Date(Date.UTC(+period.slice(0, 4), +period.slice(5, 7), 0)).getUTCDate();
+const partDays = (r) => (r.days && r.days < daysInMonth(r.period) ? `${r.days} hari` : null);
 
 const LABEL = "text-xs font-medium text-muted-foreground";
 
@@ -237,7 +242,7 @@ export default function Forecasting({ embedded = false }) {
                     </div>
                     <div className="text-lg font-semibold tabular-nums">{fmtRp(total)}</div>
                     <div className="text-xs text-muted-foreground mt-1">
-                      {fc.map(f => f.period.slice(5)).join(" / ")}: {fc.map(f => `${(f.value / 1e6).toFixed(0)}jt`).join(" / ")}
+                      {fc.map(f => `${monthLabel(f)}${partDays(f) ? ` (${partDays(f)})` : ""} ${(f.value / 1e6).toFixed(0)}jt`).join(" · ")}
                     </div>
                   </div>
                 );
@@ -258,8 +263,8 @@ export default function Forecasting({ embedded = false }) {
                 columns={[
                   { key: "outlet_name", label: "Outlet", primary: true, sortable: true,
                     render: (o) => <span className="font-medium">{o.outlet_name}</span> },
-                  { key: "history_total", label: `Histori ${historyDays} hr`, numeric: true, sortable: true,
-                    render: (o) => fmtRp(o.history_total) },
+                  { key: "history_total", label: "Histori", numeric: true, sortable: true,
+                    render: (o) => <History total={o.history_total} quality={o.data_quality} /> },
                   { key: "forecast_total", label: `Forecast ${months} bln`, numeric: true, sortable: true,
                     render: (o) => <span className="font-semibold">{fmtRp(o.forecast_total)}</span> },
                   { key: "growth_pct", label: "Pertumbuhan", numeric: true, sortable: true,
@@ -276,7 +281,8 @@ export default function Forecasting({ embedded = false }) {
                 footer={belowGroup ? null :
                   <tr className="bg-muted/40 font-semibold border-t-2 border-border">
                     <td className="px-4 py-2.5">Konsolidasi grup</td>
-                    <td className="px-4 py-2.5 text-right tabular-nums">{fmtRp(dashboard.consolidated.history_total)}</td>
+                    <td className="px-4 py-2.5 text-right tabular-nums">
+                      <History total={dashboard.consolidated.history_total} quality={dashboard.consolidated.data_quality} /></td>
                     <td className="px-4 py-2.5 text-right tabular-nums">{fmtRp(dashboard.consolidated.forecast_total)}</td>
                     <td className="px-4 py-2.5 text-right"><GrowthBadge pct={dashboard.consolidated.growth_pct} /></td>
                     <td className="px-4 py-2.5 text-right tabular-nums text-muted-foreground">±{fmtRp(dashboard.consolidated.confidence_band)}</td>
@@ -296,7 +302,8 @@ export default function Forecasting({ embedded = false }) {
             <Info className="h-3.5 w-3.5 mt-0.5 flex-shrink-0" />
             <div>
               Forecast adalah <span className="font-semibold">estimasi statistik</span> dari pola historis. Hari tanpa laporan
-              penjualan dan hari ini yang belum selesai tidak dihitung. MAPE ≤10% sangat akurat, ≤20% baik, &gt;20% data masih volatil.
+              penjualan dan hari ini yang belum selesai tidak dihitung. Ramalan beban memakai rata-rata 28 hari karena beban
+              tidak dibukukan setiap hari. MAPE ≤10% sangat akurat, ≤20% baik, &gt;20% data masih volatil.
               Gunakan rentang kepercayaan (±) sebagai kisaran realistis.
             </div>
           </div>
@@ -327,6 +334,16 @@ function Segmented({ value, onChange, options, testIdPrefix, labelledBy, capital
         </button>
       ))}
     </div>
+  );
+}
+
+/** Total histori + jumlah hari yang benar-benar berdata (bisa kurang dari jendela yang diminta). */
+function History({ total, quality }) {
+  return (
+    <span>
+      {fmtRp(total)}
+      {quality?.reported_days != null && <span className="block text-xs font-normal text-muted-foreground">{quality.reported_days} hari data</span>}
+    </span>
   );
 }
 
@@ -473,12 +490,12 @@ function MonthlyBars({ history, forecast, color }) {
   const max = Math.max(...all.map(r => r.value), 1);
 
   return (
-    <div className="flex items-end gap-3 h-44 overflow-x-auto pb-2">
+    <div className="flex items-end gap-3 overflow-x-auto pb-2" data-testid="forecast-month-bars">
       {all.map(r => {
         const h = (r.value / max) * 140;
         const key = `${r.type}-${r.period}`;
         return (
-          <div key={key} className="flex flex-col items-center gap-1.5 min-w-[60px]" data-testid={`month-bar-${key}`}>
+          <div key={key} className="flex flex-col items-center gap-1.5 min-w-[92px]" data-testid={`month-bar-${key}`}>
             <div className="text-xs tabular-nums text-foreground font-semibold">{(r.value / 1e6).toFixed(0)}jt</div>
             <div className="w-12 rounded-t-md transition-all"
               style={{
@@ -490,12 +507,12 @@ function MonthlyBars({ history, forecast, color }) {
               }}
             />
             <div className={cn("text-xs", r.type === "forecast" ? "font-bold" : "text-muted-foreground")}>
-              {r.period.slice(2)}
+              {monthLabel(r)}
             </div>
-            {r.type === "forecast" && (
-              <span className="text-[11px] uppercase font-semibold tracking-wider"
-                style={{ color }}>proyeksi</span>
-            )}
+            {/* baris kedua selalu ada supaya kaki semua batang sejajar */}
+            <div className="text-xs text-muted-foreground whitespace-nowrap">
+              {[r.type === "forecast" && "ramalan", partDays(r)].filter(Boolean).join(" · ") || "aktual"}
+            </div>
           </div>
         );
       })}

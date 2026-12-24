@@ -18,6 +18,7 @@ from core.exceptions import (
     ConflictError, ForbiddenError, NotFoundError, ValidationError,
 )
 from services import journal_service, upload_service, urgent_purchase_accounts
+from utils.rupiah import rp
 from core.clock import now_iso as _now
 
 
@@ -144,6 +145,12 @@ def _sales_tax_type(outlet: dict) -> str:
     return "ppn" if (outlet or {}).get("sales_tax_type") == "ppn" else "pb1"
 
 
+def _already_submitted(sales_date: str) -> ValidationError:
+    return ValidationError(f"Penjualan {date_label(sales_date)} toko ini sudah diajukan ke Finance, jadi tidak bisa diubah lagi. "
+                           "Isian terakhir di layar Anda tidak tersimpan. Buka laporannya untuk melihat isinya.",
+                           code="DAILY_SALES_SUBMITTED")
+
+
 def _check_draft_version(row: dict, payload: dict) -> None:
     """Laporan yang sama dibuka di dua perangkat (uji layar 2026-12): simpan kedua dulu menimpa isian pertama tanpa peringatan.
     Kini ditolak bila penulis terakhir bukan formulir ini dan versinya bukan yang sedang diubah. Pemanggil tanpa `draft_ref`
@@ -176,7 +183,7 @@ async def upsert_daily_sales_draft(payload: dict, *, user: dict) -> dict:
     if await db.daily_sales.find_one({"outlet_id": outlet_id, "sales_date": sales_date,
                                       "status": {"$in": ["submitted", "validating", "validated"]},
                                       "deleted_at": None}):
-        raise ValidationError(f"Daily sales {sales_date} untuk outlet ini sudah disubmit/divalidasi")
+        raise _already_submitted(sales_date)
     existing = await db.daily_sales.find_one({
         "outlet_id": outlet_id, "sales_date": sales_date,
         "status": {"$in": ["draft", "rejected"]},
@@ -264,7 +271,7 @@ async def upsert_daily_sales_draft(payload: dict, *, user: dict) -> dict:
         row = await db.daily_sales.find_one({"outlet_id": outlet_id, "sales_date": sales_date,
                                              "deleted_at": None})
         if not row or row.get("status") not in ("draft", "rejected"):
-            raise ValidationError(f"Daily sales {sales_date} untuk outlet ini sudah disubmit/divalidasi")
+            raise _already_submitted(sales_date)
         return await _update_existing(row)
     await audit_log(user_id=user["id"], entity_type="daily_sales", entity_id=doc["id"],
                     action="create")
@@ -628,8 +635,8 @@ async def _pc_take(outlet_id: str, cents: int) -> int:
         if cur is not None and cur.get("balance_sen") is None:
             raise ConflictError("Saldo kas kecil belum dimigrasi ke sen (money_sen.petty_cash_balances) — hubungi admin")
         raise ValidationError(
-            f"Saldo PC tidak cukup. Saldo sekarang Rp {cents_to_float(read_cents(cur or {}, 'balance')):,.0f}, "
-            f"butuh Rp {cents_to_float(cents):,.0f}".replace(",", "."), field="amount")
+            f"Saldo kas kecil tidak cukup. Saldo sekarang {rp(cents_to_float(read_cents(cur or {}, 'balance')))}, "
+            f"butuh {rp(cents_to_float(cents))}.", field="amount")
     return doc["balance_sen"]
 
 

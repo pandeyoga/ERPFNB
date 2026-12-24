@@ -37,6 +37,13 @@ async def is_period_locked(period: str) -> dict:
     }
 
 
+def refusal(period: str, state: str, reason: Optional[str]) -> str:
+    from core.clock import period_label
+    why = f" Alasan: {str(reason).strip().rstrip('.')}." if (reason or "").strip() else ""
+    return (f"Periode {period_label(period)} ({period}) sudah {state}, jadi transaksi bertanggal bulan itu ditolak.{why} "
+            "Pakai tanggal di periode yang masih terbuka, atau minta Finance Manager membuka kembali periodenya.")
+
+
 async def assert_period_unlocked(period: str, *, allow_closed: bool = False, action: str = "posting") -> None:
     """Raise ValidationError early if the target period is locked/closed."""
     if not _valid_period(period):
@@ -53,16 +60,12 @@ async def assert_period_unlocked(period: str, *, allow_closed: bool = False, act
     info = await is_period_locked(period)
     if info["locked"]:
         raise ValidationError(
-            f"Period {period} sudah LOCKED — {action} ditolak. "
-            + (f"Alasan: {info['lock_reason']}" if info.get("lock_reason") else "")
-            + " Hubungi Finance Manager untuk reopen.",
+            refusal(period, "dikunci", info.get("lock_reason")),
             code="PERIOD_LOCKED",
         )
     if info["closed"] and not allow_closed:
         raise ValidationError(
-            f"Period {period} sudah CLOSED — {action} ditolak. "
-            + (f"Alasan: {info['lock_reason']}" if info.get("lock_reason") else "")
-            + " Hubungi Finance Manager untuk reopen.",
+            refusal(period, "ditutup", info.get("lock_reason")),
             code="PERIOD_CLOSED",
         )
 

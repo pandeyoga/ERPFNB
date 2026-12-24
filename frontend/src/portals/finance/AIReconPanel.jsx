@@ -22,7 +22,19 @@ import { hasSodOverride } from "./cashBankShared";
 
 const STATUS = { cocok: ["confirmed", "Sudah cocok"], usulan: ["pending", "Usulan"], pilihan: ["pending", "Perlu dipilih"],
   belum: ["draft", "Belum"], diajukan: ["submitted", "Menunggu posting"] };
-const SMALL_POST_LIMIT = 100000;   // sama dengan _bank_recon/journal_link.SMALL_POST_LIMIT_SEN — hanya untuk teks konfirmasi
+const SMALL_POST_LIMIT = 100000;   // cadangan bila respons lama belum memuat `batas_langsung`; hanya untuk teks konfirmasi
+
+/** Berapa dari usulan ini yang harus diposting orang lain — urutan & jatah sama dengan server (journal_link.Allowance). */
+function countSecond(rows, limit) {
+  let room = limit?.sisa_hari_ini ?? Infinity;
+  const per = limit?.per_jurnal ?? SMALL_POST_LIMIT;
+  return rows.filter((r) => {
+    const total = totalDr(r);
+    if (total > Math.min(per, room)) return true;
+    room -= total;
+    return false;
+  }).length;
+}
 const totalDr = (r) => (r.lines || []).reduce((n, ln) => n + (Number(ln.dr) || 0), 0);
 
 /** Ringkasan dihitung ulang di layar sesudah memilih/membukukan (tanpa analisis ulang → tanpa biaya AI tambahan). */
@@ -111,14 +123,15 @@ export default function AIReconPanel({ sessionId, open, onOpenChange, onApplied 
 
   const apply = async () => {
     const chosen = res.rows.filter((r) => picked.has(r.row_id));
-    const large = chosen.filter((r) => totalDr(r) > SMALL_POST_LIMIT).length;
+    const limit = res.batas_langsung;
+    const large = countSecond(chosen, limit);
     const ok = await confirmDialog({
       title: `Bukukan ${chosen.length} jurnal penyesuaian?`, destructive: false, testId: "br-ai-apply-dialog",
       confirmText: large && !hasSodOverride(user) ? "Bukukan / ajukan" : "Bukukan",
       description: [
         `Total ${fmtRp(chosen.reduce((n, r) => n + totalDr(r), 0))}.`,
         ...(large && !hasSodOverride(user)
-          ? [`${large} jurnal di atas ${fmtRp(SMALL_POST_LIMIT)} diajukan dulu dan baru masuk buku besar setelah diposting orang lain di Finance › Jurnal.`]
+          ? [`${large} jurnal diajukan dulu dan baru masuk buku besar setelah diposting orang lain di Finance › Jurnal (di atas ${fmtRp(limit?.per_jurnal ?? SMALL_POST_LIMIT)}${limit ? `, atau melewati jatah langsung Anda hari ini: sisa ${fmtRp(limit.sisa_hari_ini)} dari ${fmtRp(limit.per_hari)}` : ""}).`]
           : []),
         "", ...chosen.slice(0, 5).map((r) => `• ${r.description} — ${fmtRp(totalDr(r))}`),
         ...(chosen.length > 5 ? [`• dan ${chosen.length - 5} lainnya`] : []),
@@ -138,7 +151,9 @@ export default function AIReconPanel({ sessionId, open, onOpenChange, onApplied 
       setRes((cur) => {
         const rowsNew = cur.rows.map((r) => (done[r.row_id] ? { ...r, status: "cocok", match: done[r.row_id] }
           : asked.has(r.row_id) ? { ...r, status: "diajukan" } : r));
-        return { ...cur, rows: rowsNew, ringkasan: summarize(rowsNew) };
+        const spent = cur.rows.filter((r) => done[r.row_id]).reduce((n, r) => n + totalDr(r), 0);
+        const left = cur.batas_langsung && { ...cur.batas_langsung, sisa_hari_ini: Math.max(cur.batas_langsung.sisa_hari_ini - spent, 0) };
+        return { ...cur, rows: rowsNew, ringkasan: summarize(rowsNew), batas_langsung: left };
       });
       setPicked(new Set());
     } catch (e) { toast.error(unwrapError(e)); } finally { setBusy(false); }

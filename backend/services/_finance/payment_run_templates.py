@@ -25,7 +25,7 @@ from services._money.spec import mark
 from services.master_refs import bank_gl_account, require_ref
 from services.payment_service import new_payment_doc
 from utils.number_series import next_doc_no
-from core.clock import now_iso as _now, today_str
+from core.clock import now_iso as _now, period_label, today_str
 
 logger = logging.getLogger("aurora.payment_run_template")
 
@@ -185,6 +185,27 @@ async def delete_template(tmpl_id: str, *, user: dict) -> None:
 
 
 async def apply_template(tmpl_id: str, payload: dict, *, user: dict) -> dict:
+    """Satu Apply pada satu waktu per template; Payment bulan yang sama dari template ini → 409 `TEMPLATE_ALREADY_APPLIED`
+    kecuali `again` (dulu Apply dua kali membuat dua Payment kembar tanpa peringatan)."""
+    from core.claims import short_lock
+    async with short_lock(f"payment_template:{tmpl_id}", message="Template ini sedang di-Apply pengguna lain. Coba lagi sebentar"):
+        if not payload.get("again"):
+            await _assert_first_apply(tmpl_id, str(payload.get("payment_date") or "")[:7])
+        return await _apply_template(tmpl_id, payload, user=user)
+
+
+async def _assert_first_apply(tmpl_id: str, month: str) -> None:
+    from utils.mongo_regex import prefix_match
+    made = [p["doc_no"] async for p in get_db().payment_requests.find(
+        {"template_id": tmpl_id, "deleted_at": None, "request_date": prefix_match(month),
+         "status": {"$nin": [PayStatus.REJECTED, PayStatus.CANCELLED]}}, {"_id": 0, "doc_no": 1}).sort("doc_no", 1)]
+    if made:
+        raise ConflictError(f"Template ini sudah di-Apply untuk {period_label(month)}: {', '.join(made[:5])}"
+                            f"{f' dan {len(made) - 5} lainnya' if len(made) > 5 else ''}. Buat lagi hanya bila memang ada "
+                            "pembayaran kedua di bulan ini.", code="TEMPLATE_ALREADY_APPLIED")
+
+
+async def _apply_template(tmpl_id: str, payload: dict, *, user: dict) -> dict:
     """Apply template: create Payment Requests + draft Payment Run.
 
     Payload: {

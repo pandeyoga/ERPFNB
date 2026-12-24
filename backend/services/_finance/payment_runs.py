@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import datetime, timezone
 from typing import Optional
 
 from pymongo.errors import PyMongoError
@@ -32,7 +31,7 @@ from services._money.spec import mark
 from services.master_refs import bank_gl_account
 from services.payment_service import payment_outlet
 from utils.number_series import next_doc_no
-from core.clock import now_iso as _now
+from core.clock import now_iso as _now, period_now, today_str
 
 _LEGACY_MSG = "Payment Request mingguan lama (hanya-baca) — bukan Payment; buat Payment baru di Keuangan › Payments"
 
@@ -81,8 +80,7 @@ async def get_payment_run(run_id: str) -> dict:
 
 async def kpi() -> dict:
     db = get_db()
-    now = datetime.now(timezone.utc)
-    period = now.strftime("%Y-%m")
+    period = period_now()   # bulan & tanggal WIB: 00:00–07:00 WIB dulu masih dihitung hari kemarin (UTC)
     base_q = {"deleted_at": None}
 
     draft_count = await db.payment_runs.count_documents({**base_q, "status": "draft"})
@@ -90,7 +88,7 @@ async def kpi() -> dict:
 
     # Posted this month
     start = f"{period}-01"
-    cap = now.strftime("%Y-%m-%d")
+    cap = today_str()
     posted_docs = await db.payment_runs.find({
         **base_q, "status": "posted",
         "payment_date": {"$gte": start, "$lte": cap},
@@ -698,6 +696,25 @@ async def _enrich_detail(doc: dict) -> dict:
             u = await db.users.find_one({"id": uid})
             doc[f"{field}_name"] = (u or {}).get("full_name") or (u or {}).get("email") or uid
     return doc
+
+
+# ── rekonsiliasi bank: run yang ditransfer bank sekaligus ──
+
+async def bank_transfers(*, bank_account_id: Optional[str], date_from: str, date_to: str) -> list[dict]:
+    """Run terposting berisi ≥ 2 PAY: di rekening koran bisa muncul sebagai SATU transfer senilai total bersihnya."""
+    q = {"deleted_at": None, "status": "posted", "payment_date": {"$gte": date_from, "$lte": date_to},
+         "pay_ids.1": {"$exists": True}, **({"bank_account_id": bank_account_id} if bank_account_id else {})}
+    return [d async for d in get_db().payment_runs.find(q, {"_id": 0}).sort("payment_date", 1)]
+
+
+async def posted_run(run_id: str) -> Optional[dict]:
+    return await get_db().payment_runs.find_one({"id": run_id, "status": "posted", "deleted_at": None}, {"_id": 0})
+
+
+async def pays_of_runs(run_ids: list[str]) -> dict[str, list[str]]:
+    """{id run: [id PAY]}."""
+    return {d["id"]: _unique_ids(d.get("pay_ids") or []) async for d in get_db().payment_runs.find(
+        {"id": {"$in": run_ids}}, {"_id": 0, "id": 1, "pay_ids": 1})} if run_ids else {}
 
 
 async def run_claimed_pays(run_id: str) -> list[dict]:

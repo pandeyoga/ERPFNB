@@ -437,6 +437,23 @@ def _classify(ds: Optional[dict], recap: dict, fresh: list[dict]) -> tuple[str, 
     return "konflik", f"Draf manual {_rp(ds.get('grand_total'))} vs file {_rp(recap['grand_total'])} — pilih ganti/gabung/lewati"
 
 
+async def _live_result(b: dict) -> Optional[dict]:
+    """Hasil impor dengan nasib jurnal saldo awal yang diajukan — dulu tetap "diajukan" walau sudah ditolak/diposting."""
+    result = b.get("result")
+    ids = ((result or {}).get("created") or {}).get("manual_journal_requests")
+    if not ids:
+        return result
+    if b["status"] == "rolled_back":
+        return {**result, "jurnal": "dibatalkan bersama impornya"}
+    from services._finance.journal_requests import POSTED, REJECTED, request_states
+    st = (await request_states(ids)).get(ids[0]) or {}
+    if st.get("status") == POSTED:
+        return {**result, "jurnal": f"{st.get('journal_doc_no') or 'jurnal'} — sudah diposting"}
+    if st.get("status") == REJECTED:
+        return {**result, "jurnal": "ditolak — belum masuk buku besar. Batalkan impor ini, perbaiki, lalu impor ulang"}
+    return result
+
+
 async def view(batch_id: str, user: dict) -> dict:
     b = await _get(batch_id, user)
     try:
@@ -452,7 +469,7 @@ async def view(batch_id: str, user: dict) -> dict:
         from . import records
         res.update(await records.preview(b, ex, user))
         if b["status"] != "draft":
-            res["result"] = b.get("result")
+            res["result"] = await _live_result(b)
         return res
     if b["target"] == "bank":
         dup = await _bank_dups(b, ex["rows"])

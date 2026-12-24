@@ -86,18 +86,20 @@ export function canOpenPath(user, path) {
   return !need || need.some((n) => hasPerm(perms, n));
 }
 
-/** Halaman dokumen yang juga dipasang di bawah Pusat Persetujuan (App.js): penyetuju tanpa akses modulnya (mis. Finance
- *  Manager untuk PR/PO) tetap bisa membukanya; server yang memutuskan siapa boleh membaca. */
+/** Halaman yang punya salinan untuk pembaca tanpa akses modulnya; server yang memutuskan siapa boleh membaca.
+ *  - Dokumen di bawah Pusat Persetujuan (App.js), mis. PR/PO untuk Finance Manager.
+ *  - Temuan anomali: Anomaly Feed Finance → Anomaly Detection eksekutif (mis. General Manager). */
 const APPROVAL_DOC = [[/^\/procurement\/(pr|po)\/([^/?#]+)$/, (m) => `/my-approvals/${m[1]}/${m[2]}`],
-  [/^\/finance\/payments\/([^/?#]+)$/, (m) => `/my-approvals/payment/${m[1]}`]];
+  [/^\/finance\/payments\/([^/?#]+)$/, (m) => `/my-approvals/payment/${m[1]}`],
+  [/^\/finance\/period-closing\?phase=1(?:&id=([^&#]+))?$/, (m) => `/executive/anomaly${m[1] ? `?id=${m[1]}` : ""}`]];
 
-/** Alamat yang bisa dibuka user untuk `path`: path itu sendiri, salinannya di Pusat Persetujuan, atau null. */
+/** Alamat yang bisa dibuka user untuk `path`: path itu sendiri, salinannya (lihat `APPROVAL_DOC`), atau null. */
 export function approvalDocPath(user, path) {
   if (!path) return null;
   if (canOpenPath(user, path)) return path;
   for (const [re, to] of APPROVAL_DOC) {
     const m = re.exec(path);
-    if (m && m[m.length - 1] !== "new") return to(m);
+    if (m && m[m.length - 1] !== "new") return canOpenPath(user, to(m)) ? to(m) : null;
   }
   return null;
 }

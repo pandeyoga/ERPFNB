@@ -9,6 +9,7 @@ import { useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
 import { promptDialog } from "@/components/shared/confirmDialog";
 import { DAILY_ORDER_KINDS } from "@/portals/outlet/dailyOrderKinds";
+import { confirmZeroPrice } from "./zeroPrice";
 
 export default function PrDraftActions({ pr, onDone }) {
   const { can } = useAuth();
@@ -28,6 +29,10 @@ export default function PrDraftActions({ pr, onDone }) {
       toast.error(e.response?.data?.errors?.[0]?.message || "Belum berhasil. Periksa koneksi lalu coba lagi.");
     } finally { setBusy(false); }
   };
+  // pesanan harian toko memang tidak berharga; yang diperingatkan hanya PR biasa (mis. dari Low Stock)
+  const submit = async () => {
+    if (daily || await confirmZeroPrice(pr.lines)) await run("submit", undefined, "PR diajukan");
+  };
   const cancel = async () => {
     const reason = await promptDialog({
       title: "Batalkan PR ini?", description: "PR tidak diproses lagi, tetapi tetap terlihat di daftar dengan status Dibatalkan.",
@@ -41,7 +46,7 @@ export default function PrDraftActions({ pr, onDone }) {
     <>
       <Button variant="outline" onClick={cancel} disabled={busy} className="text-destructive hover:text-destructive" data-testid="pr-cancel"><Ban /> Batalkan</Button>
       {draft && editPath && <Button asChild variant="outline"><Link to={editPath} data-testid="pr-edit"><Pencil /> Ubah</Link></Button>}
-      {draft && <Button onClick={() => run("submit", undefined, "PR diajukan")} disabled={busy} data-testid="pr-submit-draft"><Send /> Ajukan</Button>}
+      {draft && <Button onClick={submit} disabled={busy} data-testid="pr-submit-draft"><Send /> Ajukan</Button>}
     </>
   );
 }

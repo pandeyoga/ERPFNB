@@ -19,13 +19,18 @@ import PeriodLockBanner from "@/components/shared/PeriodLockBanner";
 import OutletScopePicker from "@/components/shared/OutletScopePicker";
 import useOutletScope from "@/hooks/useOutletScope";
 import useOutletScopeGuard from "@/hooks/useOutletScopeGuard";
-import { fmtRp, todayJakartaISO } from "@/lib/format";
+import { fmtNumber, fmtRp, todayJakartaISO } from "@/lib/format";
 import { toast } from "sonner";
 import GRConditionCell from "./GRCondition";
 import UnlinkedItemNote from "./UnlinkedItemNote";
+import ItemUnitField, { rescale, useItemUnits } from "./ItemUnitField";
+import { TaxPercentInput, docTotals, taxFraction, taxPercent } from "./docTax";
 
 /** Baris dengan qty diterima/ditolak. Baris PO tanpa qty = barang belum datang: tidak dikirim, sisanya tetap terbuka. */
 const arrived = (l) => Number(l.qty_received) > 0 || Number(l.qty_rejected) > 0;
+/** Nilai baris yang dibukukan: harga PO (GR tanpa PO: harga di form) dikurangi diskon PO sebanding qty diterima. */
+const lineDiscount = (l) => (l.po_qty ? (Number(l.po_discount) || 0) * (Number(l.qty_received) || 0) / l.po_qty : 0);
+const lineNet = (l) => (Number(l.qty_received) || 0) * Number(l.po_unit_cost ?? l.unit_cost ?? 0) - lineDiscount(l);
 const pctDiff = (a, b) => (b ? ((Number(a) - Number(b)) / Number(b)) * 100 : 0);
 
 export default function GRForm() {
@@ -102,13 +107,13 @@ export default function GRForm() {
           vendor_name: vendorName,
           outlet_id: po.outlet_id || "",
           payment_terms_days: po.payment_terms_days || 30,
-          tax_rate: (po.lines || [])[0]?.tax_rate || 0,
           lines: (po.lines || []).map((ln, idx) => ({
             po_line_index: idx,
             item_id: ln.item_id, item_name: ln.item_name,
             qty_ordered: ln.qty || 0,
             qty_received: Math.max(0, (ln.qty || 0) - (received[idx] || 0)),
             unit: ln.unit, unit_cost: ln.unit_cost || 0, po_unit_cost: ln.unit_cost || 0,
+            po_qty: ln.qty || 0, po_discount: ln.discount || 0, po_tax_rate: ln.tax_rate || 0,
             condition_note: "", qty_rejected: 0, reject_reason: "",
           })).filter(l => l.qty_received > 0),
         }));
@@ -156,11 +161,13 @@ export default function GRForm() {
     setForm(f => ({ ...f, lines: f.lines.filter((_, idx) => idx !== i) }));
   }
 
+  const itemUnits = useItemUnits(fromPO ? [] : form.lines.map(l => l.item_id));
   const totals = useMemo(() => {
-    // Dari PO: dibukukan dengan harga PO (sama dengan backend); harga invoice hanya dibandingkan.
-    const subtotal = form.lines.reduce((s, l) => s + Number(l.qty_received || 0) * Number(l.po_unit_cost ?? l.unit_cost ?? 0), 0);
-    const tax = subtotal * Number(form.tax_rate || 0);
-    return { subtotal, tax, grand: subtotal + tax };
+    // Dari PO: dibukukan dengan harga, diskon & pajak tiap baris PO (sama dengan server); harga invoice hanya dibandingkan.
+    const rows = form.lines.map(l => ({ net: lineNet(l), rate: taxFraction(l.po_tax_rate ?? form.tax_rate) }));
+    const rates = [...new Set(rows.filter(r => r.net && r.rate).map(r => r.rate))];
+    return { ...docTotals(rows), discount: form.lines.reduce((s, l) => s + lineDiscount(l), 0),
+      taxLabel: rates.length === 1 ? `Pajak (${fmtNumber(taxPercent(rates[0]), 2)}%)` : "Pajak" };
   }, [form.lines, form.tax_rate]);
 
   async function save() {
@@ -188,7 +195,7 @@ export default function GRForm() {
         receive_date: form.receive_date,
         invoice_no: form.invoice_no,
         invoice_date: form.invoice_date || null,
-        tax_rate: Number(form.tax_rate || 0),
+        tax_rate: form.po_id ? undefined : taxFraction(form.tax_rate),      // dari PO: tarif tiap baris PO
         payment_terms_days: Number(form.payment_terms_days || 30),
         lines: lines.map(l => ({
           po_line_index: l.po_line_index,
@@ -244,7 +251,7 @@ export default function GRForm() {
 
       <PeriodLockBanner
         date={form.receive_date}
-        action="post Goods Receipt"
+        action="memposting Goods Receipt"
         onLockState={({ locked, closed }) => setPeriodLocked(locked || closed)}
       />
 
@@ -298,12 +305,15 @@ export default function GRForm() {
             onChange={e => setForm(f => ({ ...f, invoice_date: e.target.value }))}
             className="glass-input" data-testid="gr-invoice-date" />
         </div>
-        <div className="space-y-1">
-          <Label htmlFor="gr-tax-rate" className="text-xs md:text-sm font-medium">Tarif pajak (desimal, mis. 0.11)</Label>
-          <Input id="gr-tax-rate" type="number" step="0.01" min="0" value={form.tax_rate}
-            onChange={e => setForm(f => ({ ...f, tax_rate: e.target.value }))}
-            className="glass-input" data-testid="gr-tax-rate" />
-        </div>
+        {!fromPO && (
+          <div className="space-y-1">
+            <Label htmlFor="gr-tax-rate" className="text-xs md:text-sm font-medium">Pajak (%)</Label>
+            <div>
+              <TaxPercentInput id="gr-tax-rate" value={form.tax_rate} className="w-28" testId="gr-tax-rate"
+                onChange={v => setForm(f => ({ ...f, tax_rate: v }))} />
+            </div>
+          </div>
+        )}
         <div className="space-y-1">
           <Label htmlFor="gr-terms-days" className="text-xs md:text-sm font-medium">Termin pembayaran (hari)</Label>
           <Input id="gr-terms-days" type="number" min="0" value={form.payment_terms_days}
@@ -368,7 +378,13 @@ export default function GRForm() {
                   </div>
                 );
               } },
-            { key: "unit", label: "Unit", render: (ln) => <span className="text-muted-foreground">{ln.unit}</span> },
+            { key: "unit", label: "Unit",
+              render: (ln) => (fromPO ? <span className="text-muted-foreground">{ln.unit}</span> : (
+                <ItemUnitField units={itemUnits[ln.item_id]} value={ln.unit} ariaLabel={`Unit baris ${ln._idx + 1}`}
+                  onChange={(unit, ratio) => setForm(f => ({ ...f, lines: f.lines.map((l, i) => (i === ln._idx
+                    ? { ...l, unit, ...(ratio !== 1 ? { unit_cost: rescale(l.unit_cost, ratio) } : {}) } : l)) }))}
+                  testId={`gr-line-unit-${ln._idx}`} />
+              )) },
             { key: "unit_cost", label: "Harga satuan", numeric: true,
               render: (ln) => {
                 // Harga invoice vs harga PO: GR tetap dibukukan dengan harga PO; selisih ditandai untuk dicek.
@@ -391,8 +407,14 @@ export default function GRForm() {
               } },
             { key: "total", label: "Total", numeric: true,
               render: (ln) => {
-                const total = Number(ln.qty_received || 0) * Number(ln.po_unit_cost ?? ln.unit_cost ?? 0);
-                return <span className="font-medium" data-testid={`gr-line-total-${ln._idx}`}>{fmtRp(total)}</span>;
+                const extra = [lineDiscount(ln) > 0 && `Diskon ${fmtRp(lineDiscount(ln))}`,
+                  ln.po_tax_rate > 0 && `Pajak ${fmtNumber(taxPercent(ln.po_tax_rate), 2)}%`].filter(Boolean).join(" · ");
+                return (
+                  <div data-testid={`gr-line-total-${ln._idx}`}>
+                    <div className="font-medium">{fmtRp(lineNet(ln))}</div>
+                    {extra && <div className="text-xs text-muted-foreground">{extra}</div>}
+                  </div>
+                );
               } },
             ...(anyTracked ? [{ key: "batch", label: "Batch / Kedaluwarsa",
               render: (ln) => {
@@ -433,8 +455,8 @@ export default function GRForm() {
           </p>
         )}
         <div className="mt-3 max-w-sm ml-auto space-y-1 text-sm" data-testid="gr-totals">
-          <div className="flex justify-between"><span className="text-muted-foreground">Subtotal</span><span className="tabular-nums" data-testid="gr-subtotal">{fmtRp(totals.subtotal)}</span></div>
-          <div className="flex justify-between"><span className="text-muted-foreground">Tax ({(Number(form.tax_rate) * 100).toFixed(1)}%)</span><span className="tabular-nums" data-testid="gr-tax-amount">{fmtRp(totals.tax)}</span></div>
+          <div className="flex justify-between"><span className="text-muted-foreground">Subtotal{totals.discount > 0 ? " (sesudah diskon)" : ""}</span><span className="tabular-nums" data-testid="gr-subtotal">{fmtRp(totals.subtotal)}</span></div>
+          <div className="flex justify-between"><span className="text-muted-foreground" data-testid="gr-tax-label">{totals.taxLabel}</span><span className="tabular-nums" data-testid="gr-tax-amount">{fmtRp(totals.tax)}</span></div>
           <div className="flex justify-between pt-2 border-t border-border/50 text-base font-semibold"><span>Grand Total</span><span className="tabular-nums" data-testid="gr-grand-total">{fmtRp(totals.grand)}</span></div>
         </div>
       </div>

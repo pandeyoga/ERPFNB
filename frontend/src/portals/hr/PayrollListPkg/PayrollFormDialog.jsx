@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/dialog";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { toast } from "sonner";
-import api, { unwrapError } from "@/lib/api";
+import api, { unwrap, unwrapError } from "@/lib/api";
 
 function currentPeriod() {
   const d = new Date();
@@ -31,12 +31,13 @@ function PayrollFormDialog({ open, onOpenChange, outlets, onCreated }) {
   const handleSubmit = async () => {
     setSubmitting(true);
     try {
-      await api.post("/hr/payroll", {
+      const p = unwrap(await api.post("/hr/payroll", {
         period: form.period,
         outlet_id: form.outlet_id || undefined,
-      });
-      toast.success("Payroll cycle dibuat (draft) — BPJS & PPh21 dihitung otomatis");
-      await onCreated();
+      }));
+      toast.success("Payroll dibuat (draft) — BPJS & PPh 21 dihitung otomatis");
+      if (p?.unposted_variable?.length) toast.warning("Ada service charge atau insentif yang belum diposting, jadi tidak ikut payroll ini");
+      await onCreated(p);
     } catch (e) {
       toast.error(unwrapError(e));
     } finally { setSubmitting(false); }

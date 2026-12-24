@@ -152,7 +152,7 @@ function RFMChart({ data }) {
             <div key={i} className="flex items-center gap-3">
               <span className="w-3 h-3 rounded-full flex-shrink-0" style={{ backgroundColor: s.color }} />
               <span className="text-sm flex-1">{s.segment}</span>
-              <span className="text-sm font-medium">{s.count.toLocaleString()}</span>
+              <span className="text-sm font-medium">{s.count.toLocaleString("id-ID")}</span>
               <span className="text-xs text-muted-foreground w-12 text-right tabular-nums">{s.pct}%</span>
               <div className="w-24 h-2 rounded-full bg-muted overflow-hidden">
                 <div className="h-full rounded-full" style={{ width: `${s.pct}%`, backgroundColor: s.color }} />
@@ -214,7 +214,7 @@ export default function CRMAnalytics({ embedded = false }) {
   );
 
   const kpi1 = overview ? [
-    { label: "Total Customers",     value: overview.total_customers?.toLocaleString(), icon: Users,       color: "aurora-1" },
+    { label: "Total Customers",     value: overview.total_customers?.toLocaleString("id-ID"), icon: Users,       color: "aurora-1" },
     { label: "Active Rate",         value: pct(overview.active_rate),                   icon: UserCheck,   color: "aurora-4" },
     { label: "Churn Rate",          value: pct(overview.churn_rate),                    icon: UserX,       color: "aurora-6" },
     { label: "Avg Retention",       value: pct(retention?.avg_retention || 0),          icon: TrendingUp,  color: "aurora-2" },
@@ -279,7 +279,7 @@ export default function CRMAnalytics({ embedded = false }) {
                 key={s.key}
                 size="sm"
                 label={s.label}
-                value={s.count.toLocaleString()}
+                value={s.count.toLocaleString("id-ID")}
                 icon={SEG_ICONS[s.key] || Activity}
                 color={SEG_COLOR_TOKEN[s.key] || "aurora-1"}
               />
@@ -422,7 +422,7 @@ export default function CRMAnalytics({ embedded = false }) {
                   <CompactStatCard
                     key={s.key}
                     label={s.label}
-                    value={s.count.toLocaleString()}
+                    value={s.count.toLocaleString("id-ID")}
                     sub={`${s.pct}% · ${s.desc}`}
                     icon={SEG_ICONS[s.key] || Activity}
                     color={SEG_COLOR_TOKEN[s.key] || "aurora-1"}

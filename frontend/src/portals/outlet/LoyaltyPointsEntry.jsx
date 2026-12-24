@@ -52,8 +52,8 @@ function SearchPhase({ onFound, onNotFound, loading, setLoading }) {
       } else {
         onNotFound(raw);
       }
-    } catch {
-      toast.error("Gagal melakukan pencarian. Coba lagi.");
+    } catch (err) {
+      toast.error(err?.response?.data?.errors?.[0]?.message || "Gagal melakukan pencarian. Coba lagi.");
     } finally {
       setLoading(false);
     }
@@ -98,7 +98,7 @@ function SearchPhase({ onFound, onNotFound, loading, setLoading }) {
 }
 
 // ─── Phase: confirm ──────────────────────────────────────────────
-function ConfirmPhase({ customer, rawPhone, wasNew, onConfirm, onReset, loading }) {
+function ConfirmPhase({ customer, rawPhone, wasNew, onConfirm, onReset, loading, needsOutlet }) {
   const [rawAmount, setRawAmount] = useState("");
   const [note, setNote] = useState("");
   const [orderRef, setOrderRef] = useState("");
@@ -278,6 +278,12 @@ function ConfirmPhase({ customer, rawPhone, wasNew, onConfirm, onReset, loading 
         />
       </div>
 
+      {needsOutlet && (
+        <p className="text-sm text-amber-800 dark:text-amber-400" role="status" data-testid="cashier-needs-outlet">
+          Pilih dulu toko tempat transaksi ini terjadi, lewat pemilih toko di kanan atas halaman.
+        </p>
+      )}
+
       {/* Submit */}
       <div className="flex flex-col-reverse sm:flex-row gap-2 pt-1">
         <Button type="button" variant="outline" onClick={onReset} disabled={loading} data-testid="cashier-cancel-button">
@@ -286,7 +292,7 @@ function ConfirmPhase({ customer, rawPhone, wasNew, onConfirm, onReset, loading 
         <Button
           type="submit"
           className="sm:flex-1"
-          disabled={loading || amount < 10000 || !orderRef.trim() || (wasNew && !consentMember)}
+          disabled={loading || needsOutlet || amount < 10000 || !orderRef.trim() || (wasNew && !consentMember)}
           data-testid="cashier-add-points-button"
         >
           {loading ? (
@@ -482,6 +488,7 @@ export default function LoyaltyPointsEntry() {
                   onConfirm={handleConfirm}
                   onReset={handleReset}
                   loading={loading}
+                  needsOutlet={!outletScope?.outletId}
                 />
               </motion.div>
             )}

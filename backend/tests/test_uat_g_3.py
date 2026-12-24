@@ -98,6 +98,7 @@ def test_m297_backfill_from_old_cashier_rows(db):
         assert r == {"transactions": 2, "customers": 1, "unparsed_amounts": 1}, r
         got = await db.customers.find_one({"id": a.id})
         last = await db.loyalty_transactions.find_one({"reference_id": "o-1:2"})
+        assert last["description"] == "Kasir – Rp 250.000"                       # GKM-19: titik ribuan
         assert (got["total_spend_sen"], got["visit_count"]) == (1_069_000_000, 3)
         assert got["last_transaction_at"] == last["created_at"] and got["total_points"] == 30
         assert "visit_count" not in await db.customers.find_one({"id": b.id})

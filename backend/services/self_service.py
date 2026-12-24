@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Optional
 
 from core.audit import log as audit_log
@@ -21,7 +21,9 @@ from core.money import HALF_UP, dual, to_cents
 from services._money.spec import mark as money_mark
 from core.security import ensure_doc_scope, users_with_any_perm
 from utils.number_series import next_doc_no
-from core.clock import now_iso as _now
+from core.clock import date_label, now_iso as _now
+from services._hr.request_notices import tell_employee
+from utils.rupiah import rp
 
 logger = logging.getLogger("aurora.self_service")
 
@@ -90,6 +92,13 @@ async def my_advances(user: dict) -> list[dict]:
     rows = await get_db().employee_advances.find({"employee_id": emp["id"], "deleted_at": None}, {"_id": 0}) \
         .sort([("advance_date", -1), ("created_at", -1)]).to_list(100)
     return [serialize(r) for r in rows]
+
+
+async def cancel_my_advance(adv_id: str, *, user: dict) -> dict:
+    """Tarik kasbon sendiri selama belum diputuskan (dulu hanya reimburse dan lembur yang bisa)."""
+    from services import hr_service
+    emp = await _require_employee(user)
+    return await hr_service.cancel_own_advance(adv_id, employee_id=emp["id"], user=user)
 
 
 async def request_advance(user: dict, *, principal: float, terms_months: int, reason: str) -> dict:
@@ -176,7 +185,10 @@ async def decide_reimbursement(rid: str, *, user: dict, approve: bool, note: str
                            set_fields={"decided_by": user["id"], "decided_at": _now(), "decision_note": note},
                            message="Pengajuan sudah diputuskan/dibatalkan pengguna lain — muat ulang", code="INVALID_STATE")
     await audit_log(user_id=user["id"], entity_type="reimbursement", entity_id=rid, action=status)
-    return serialize(await db.reimbursements.find_one({"id": rid}, {"_id": 0}))
+    doc = serialize(await db.reimbursements.find_one({"id": rid}, {"_id": 0}))
+    await tell_employee("reimbursement", doc, approved=approve, actor=user, reason=note,
+                        detail=f"{rp(doc.get('amount'))}, {doc.get('description') or ''}".rstrip(", "))
+    return doc
 
 
 # Pengajuan karyawan yang bisa dibatalkan pemiliknya (G6: nama koleksi dari peta konstanta, bukan string bebas).
@@ -205,12 +217,43 @@ def _hours(start: str, end: str) -> float:
         raise ValidationError("Jam harus HH:MM", field="start_time")
     s = int(start[:2]) * 60 + int(start[3:])
     e = int(end[:2]) * 60 + int(end[3:])
-    if e <= s:
+    if e == s:
+        raise ValidationError("Jam mulai dan jam selesai lembur sama. Isi jam selesainya", field="end_time")
+    if e < s:
         e += 24 * 60                                   # lewat tengah malam
     h = round((e - s) / 60, 2)
     if h > 12:
         raise ValidationError("Lembur maksimal 12 jam per pengajuan", field="end_time")
     return h
+
+
+_LIVE_OVERTIME = {"submitted": "menunggu persetujuan", "approved": "sudah disetujui"}
+
+
+def _span(d: dict) -> tuple[datetime, datetime]:
+    """Awal–akhir lembur sebagai waktu utuh (jam selesai ≤ jam mulai = lewat tengah malam)."""
+    start = datetime.strptime(f"{d['date']} {d['start_time']}", "%Y-%m-%d %H:%M")
+    return start, start + timedelta(hours=_hours(d["start_time"], d["end_time"]))
+
+
+async def _overlapping(doc: dict, *, statuses=tuple(_LIVE_OVERTIME)) -> list[dict]:
+    """Lembur karyawan yang sama yang masih hidup dan jamnya beririsan dengan `doc`, dari yang tertua (IJ-4)."""
+    start, end = _span(doc)
+    days = [(start + timedelta(days=n)).strftime("%Y-%m-%d") for n in (-1, 0, 1)]
+    rows = await get_db().overtime_requests.find(
+        {"employee_id": doc["employee_id"], "deleted_at": None, "status": {"$in": list(statuses)},
+         "date": {"$in": days}, "id": {"$ne": doc["id"]}}, {"_id": 0}).sort([("created_at", 1), ("id", 1)]).to_list(None)
+    return [r for r in rows if _span(r)[0] < end and start < _span(r)[1]]
+
+
+def _overtime_label(d: dict) -> str:
+    return f"{d['doc_no']} ({date_label(d['date'])}, {d['start_time']}–{d['end_time']})"
+
+
+def _refuse_overlap(other: dict) -> None:
+    exit_ = "batalkan pengajuan itu dulu" if other["status"] == "submitted" else "minta HR memeriksanya bila keliru"
+    raise ConflictError(f"Jam ini bertumpuk dengan lembur Anda yang {_LIVE_OVERTIME[other['status']]}: "
+                        f"{_overtime_label(other)}. Ubah jamnya, atau {exit_}.", code="OVERTIME_OVERLAP", field="start_time")
 
 
 async def request_overtime(user: dict, *, date: str, start_time: str, end_time: str, reason: str) -> dict:
@@ -226,7 +269,14 @@ async def request_overtime(user: dict, *, date: str, start_time: str, end_time: 
            "date": date, "start_time": start_time, "end_time": end_time, "hours": _hours(start_time, end_time),
            "reason": reason.strip(), "status": "submitted", "submitted_at": _now(), "decided_by": None,
            "decided_at": None, "decision_note": None, "created_at": _now(), "updated_at": _now(), "deleted_at": None}
+    if twins := await _overlapping(doc):
+        _refuse_overlap(twins[0])
+    doc["created_at"] = _now()
     await get_db().overtime_requests.insert_one(doc)
+    # Klik ganda: dua permintaan bisa sama-sama lolos cek di atas → yang belakangan menarik diri
+    if older := [t for t in await _overlapping(doc) if (t["created_at"], t["id"]) < (doc["created_at"], doc["id"])]:
+        await claim_transition("overtime_requests", doc["id"], "submitted", "cancelled", set_fields={"deleted_at": _now()})
+        _refuse_overlap(older[0])
     await audit_log(user_id=user["id"], entity_type="overtime", entity_id=doc["id"], action="submit")
     return serialize(doc)
 
@@ -249,9 +299,13 @@ async def list_overtime(*, user_id: str | None = None, status: str | None = None
 
 async def decide_overtime(oid: str, *, user: dict, approve: bool, note: str | None = None) -> dict:
     # S-08 (keputusan pemilik): lembur diputus manajer yang berwenang atas toko karyawan; toko lain = 404
-    await _load_for_decision("overtime_requests", oid, user, label="Lembur", self_msg="Tidak boleh menyetujui lembur sendiri")
+    req = await _load_for_decision("overtime_requests", oid, user, label="Lembur",
+                                   self_msg="Tidak boleh menyetujui lembur sendiri")
     if not approve and not (note or "").strip():
         raise ValidationError("Alasan penolakan wajib diisi", field="note")
+    if approve and (paid := await _overlapping(req, statuses=("approved",))):      # jam yang sama tidak dibayar dua kali
+        raise ConflictError(f"Jamnya bertumpuk dengan lembur karyawan ini yang sudah disetujui: {_overtime_label(paid[0])}. "
+                            "Tolak pengajuan ini.", code="OVERTIME_OVERLAP")
     status = "approved" if approve else "rejected"
     # S-08 / P1-2: lembur disetujui = komponen payroll → transisi atomik (dua manajer/klik ganda → satu keputusan)
     doc = await claim_transition("overtime_requests", oid, "submitted", status, set_fields={
@@ -259,6 +313,8 @@ async def decide_overtime(oid: str, *, user: dict, approve: bool, note: str | No
         message="Pengajuan lembur sudah diputuskan pengguna lain — muat ulang daftar")
     await audit_log(user_id=user["id"], entity_type="overtime", entity_id=oid, action=status)
     doc.pop("_id", None)
+    await tell_employee("overtime", doc, approved=approve, actor=user, reason=note,
+                        detail=f"{date_label(doc['date'])}, {doc['start_time']}–{doc['end_time']}")
     return serialize(doc)
 
 

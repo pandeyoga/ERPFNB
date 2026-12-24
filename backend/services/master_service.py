@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from contextlib import nullcontext
 from typing import Optional
 
 from pymongo.errors import DuplicateKeyError
@@ -17,6 +18,8 @@ from pymongo.errors import DuplicateKeyError
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, ValidationError
 from core.clock import now_iso as _now
+from services.master_refs import account_gl_slot, check_account_gl_free
+from services.tax_rules_id import normalize_npwp, valid_nik
 
 
 async def list_records(col: str, query: dict, *, sort_field: str, skip: int, limit: int) -> tuple[list[dict], int]:
@@ -39,6 +42,26 @@ async def check_employee_outlet(outlet_id, *, required: bool) -> None:
         return
     if not await get_db().outlets.find_one({"id": outlet_id, "deleted_at": None}, {"_id": 1}):
         raise ValidationError("Outlet tidak ditemukan", field="outlet_id")
+
+
+_ID_CHARS = re.compile(r"[\d.\-\s]+")
+_EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+EMPLOYEE_FORMATS = {
+    "nik": (lambda v: _ID_CHARS.fullmatch(v) and valid_nik(v), "NIK harus 16 angka, sama seperti di KTP."),
+    "npwp": (lambda v: _ID_CHARS.fullmatch(v) and normalize_npwp(v), "NPWP harus 15 atau 16 angka, sama seperti di kartu NPWP."),
+    "email": (_EMAIL_RE.fullmatch, "Email tidak valid. Tulis lengkap, mis. nama@contoh.com."),
+}
+
+
+def check_employee_formats(payload: dict, before: Optional[dict] = None) -> None:
+    """NIK/NPWP yang salah baru ketahuan saat PPh 21 dipotong 20% lebih tinggi atau bukti potongnya gagal dibuat. Hanya
+    isian yang berubah yang diperiksa, jadi karyawan lama tetap bisa diubah."""
+    for field, (valid, message) in EMPLOYEE_FORMATS.items():
+        value = payload.get(field)
+        if value in (None, "") or value == (before or {}).get(field):
+            continue
+        if not valid(str(value).strip()):
+            raise ValidationError(f"{message} Kosongkan bila belum ada.", field=field)
 
 
 async def check_employee_identity(payload: dict, *, exclude_id: str | None = None) -> None:
@@ -81,6 +104,51 @@ def check_outlet_brand(payload: dict, before: Optional[dict] = None) -> None:
 GL_REF_FIELDS = ("gl_account_id", "contra_account_id", "gl_account_payable_id", "gl_account_receivable_id")
 
 
+# Jenis akun yang wajar per tipe kategori: belanja barang/jasa → beban, HPP, atau persediaan/aset
+_CATEGORY_ACCOUNT_TYPES = {"item": ("expense", "cogs", "asset"), "expense": ("expense", "cogs", "asset"), "revenue": ("revenue",)}
+
+
+async def _money_account_label(coa_id: str) -> Optional[str]:
+    """Akun yang menampung uang atau tagihan (kas, kas kecil, bank, piutang) menurut rekening & pemetaan akun; None = bukan."""
+    from core.exceptions import AuroraException
+    from services import gl_mapping
+    if await get_db().bank_accounts.find_one({"gl_account_id": coa_id, "deleted_at": None}, {"_id": 1}):
+        return "kas/bank"
+    try:
+        mapping = await gl_mapping.get_mapping()
+    except AuroraException:     # pemetaan akun belum diatur
+        return None
+    for key, label in _MONEY_KEYS.items():
+        for k, v in mapping.items():
+            if str(k).split(".", 1)[0] == key and coa_id in (v.values() if isinstance(v, dict) else [v]):
+                return label
+    return None
+
+
+_MONEY_KEYS = {"cash_on_hand": "kas", "petty_cash": "kas kecil", "bank_default": "bank", "cards_receivable": "piutang kartu",
+               "ar_receivable": "piutang usaha"}
+
+
+async def _check_category_account(patch: dict, before: Optional[dict]) -> None:
+    """GKM-15: akun pendapatan/hutang di kategori belanja membuat jurnal Urgent Purchase mendebit akun yang salah."""
+    merged = {**(before or {}), **patch}
+    changed = before is None or any(k in patch and patch[k] != before.get(k) for k in ("type", "gl_account_id"))
+    allowed = _CATEGORY_ACCOUNT_TYPES.get(merged.get("type"))
+    if not (changed and allowed and merged.get("gl_account_id")):
+        return
+    from services.coa_classification import GROUP_LABEL, GROUP_OF
+    coa = await get_db().chart_of_accounts.find_one({"id": merged["gl_account_id"]}, {"_id": 0, "code": 1, "name": 1, "type": 1})
+    if coa and coa.get("type") not in allowed:
+        kind = GROUP_LABEL.get(GROUP_OF.get(coa.get("type")), "tidak dikenal")
+        need = "akun pendapatan" if allowed == ("revenue",) else "akun beban, HPP, atau aset (persediaan)"
+        raise ValidationError(f"Akun {coa.get('code')} {coa.get('name')} berjenis {kind}. Kategori ini butuh {need}.",
+                              field="gl_account_id", code="CATEGORY_ACCOUNT_TYPE")
+    if coa and coa.get("type") == "asset" and (used_as := await _money_account_label(merged["gl_account_id"])):
+        # belanja ke akun kas = jurnal debit dan kredit akun yang sama: bebannya tidak pernah tercatat
+        raise ValidationError(f"Akun {coa.get('code')} {coa.get('name')} dipakai sebagai akun {used_as}. Pilih akun beban, HPP, "
+                              "atau persediaan.", field="gl_account_id", code="CATEGORY_ACCOUNT_TYPE")
+
+
 async def check_gl_refs(col: str, patch: dict, before: Optional[dict] = None) -> None:
     db = get_db()
     for f in GL_REF_FIELDS:
@@ -93,6 +161,8 @@ async def check_gl_refs(col: str, patch: dict, before: Optional[dict] = None) ->
             raise ValidationError("Akun GL tidak ditemukan atau nonaktif", field=f)
         if col == "bank_accounts" and f == "gl_account_id" and coa.get("type") not in (None, "asset"):
             raise ValidationError(f"Akun GL rekening harus akun aset (kas/bank), bukan {coa.get('type')}", field=f)
+    if col == "categories":
+        await _check_category_account(patch, before)
     if col == "bank_accounts":
         # M-390: rekening aktif wajib berakun buku besar, sama dengan `cash_bank_service.save_account`; rekening lama
         # tanpa akun tetap bisa dinonaktifkan
@@ -101,6 +171,7 @@ async def check_gl_refs(col: str, patch: dict, before: Optional[dict] = None) ->
             raise ValidationError("Akun GL (akun buku besar kas/bank) wajib dipilih — tanpa akun, uang rekening ini "
                                   "tidak bisa dicatat di Payment, Voucher, maupun rekonsiliasi", field="gl_account_id",
                                   code="ACCOUNT_GL_MISSING")
+        await check_account_gl_free(merged, before)
 
 
 async def ensure_code_unique(col: str, field: str, code, *, exclude_id: Optional[str] = None) -> None:
@@ -109,6 +180,11 @@ async def ensure_code_unique(col: str, field: str, code, *, exclude_id: Optional
         q["id"] = {"$ne": exclude_id}
     if await get_db()[col].find_one(q):
         raise ConflictError(f"{field} '{code}' sudah ada", field=field)
+
+
+def _save_slot(col: str, doc: dict, before: Optional[dict] = None):
+    """Rekening: cek akun GL diulang di dalam kunci singkat bersama penulisannya; master lain langsung ditulis."""
+    return account_gl_slot(doc, before) if col == "bank_accounts" else nullcontext()
 
 
 async def insert_record(col: str, payload: dict, *, user_id: str, uniq: Optional[str]) -> dict:
@@ -121,7 +197,8 @@ async def insert_record(col: str, payload: dict, *, user_id: str, uniq: Optional
     doc["created_by"] = user_id
     doc.setdefault("active", True)
     try:
-        await get_db()[col].insert_one(doc)
+        async with _save_slot(col, doc):
+            await get_db()[col].insert_one(doc)
     except DuplicateKeyError as e:
         # Belt-and-suspenders: index might still be non-partial in older deployments
         raise ConflictError(
@@ -134,8 +211,10 @@ async def insert_record(col: str, payload: dict, *, user_id: str, uniq: Optional
 async def update_record(col: str, id_: str, patch: dict, *, user_id: str) -> dict:
     patch["updated_at"] = _now()
     patch["updated_by"] = user_id
+    before = await get_record(col, id_) if col == "bank_accounts" else None
     try:
-        return await get_db()[col].find_one_and_update({"id": id_}, {"$set": patch}, return_document=True)
+        async with _save_slot(col, {**(before or {}), **patch}, before):
+            return await get_db()[col].find_one_and_update({"id": id_}, {"$set": patch}, return_document=True)
     except DuplicateKeyError:   # dua orang menyimpan kode/email/akun yang sama bersamaan (index unik)
         raise ConflictError("Kode, email, atau akun ini baru saja dipakai data lain — muat ulang lalu periksa lagi")
 

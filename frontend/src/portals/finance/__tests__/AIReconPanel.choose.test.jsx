@@ -32,7 +32,7 @@ test("pilih satu kemungkinan → jadi usulan tercentang → dibukukan dari anali
     { analysis_id: "an", row_id: "r1", option_id: "b" }));
   await waitFor(() => expect(screen.getByTestId("br-ai-apply")).toBeEnabled());
   fireEvent.click(screen.getByTestId("br-ai-apply"));
-  expect(await screen.findByTestId("br-ai-apply-dialog")).toHaveTextContent("1 jurnal di atas");      // > Rp 100.000 → orang lain memposting
+  expect(await screen.findByTestId("br-ai-apply-dialog")).toHaveTextContent("1 jurnal diajukan dulu");      // > Rp 100.000 → orang lain memposting
   fireEvent.click(screen.getByTestId("br-ai-apply-dialog-confirm"));
   await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/ai/finance/recon/s1/apply", { row_ids: ["r1"], analysis_id: "an" }));
   expect(await screen.findByText("Menunggu posting (1)")).toBeInTheDocument();
@@ -48,4 +48,18 @@ test("rincian usulan beberapa hari menampilkan tanggal, bukan mematikan layar", 
   fireEvent.click(await screen.findByTestId("br-ai-row-r1"));
   const teks = (await screen.findAllByText(/Tanggal penjualan/))[0].textContent.replace(/\u00A0/g, " ");
   expect(teks).toBe("Tanggal penjualan: 12 Des 2026, 11 Des 2026, 10 Des 2026");
+});
+
+test("konfirmasi menghitung jatah harian: jurnal kecil sesudah jatah habis juga diajukan", async () => {
+  const usulan = (n) => ({ ...row, row_id: `k${n}`, status: "usulan", options: undefined, amount: -90000, confidence: 0.95, lines: [{ coa_id: "b", dr: 90000, cr: 0 }] });
+  mockPost.mockImplementation(() => ok({ analysis_id: "an", rows: [1, 2, 3].map(usulan),
+    batas_langsung: { per_jurnal: 100000, per_hari: 500000, sisa_hari_ini: 140000 },
+    ringkasan: { baris: 3, sudah_cocok: 0, usulan: 3, pilihan: 0, belum: 0, persen_tertangani: 100 } }));
+  render(<><AIReconPanel sessionId="s1" open onOpenChange={() => {}} /><ConfirmDialogHost /></>);
+  await screen.findByTestId("br-ai-row-k1");
+  await waitFor(() => expect(screen.getByTestId("br-ai-apply")).toBeEnabled());
+  fireEvent.click(screen.getByTestId("br-ai-apply"));
+  const teks = (await screen.findByTestId("br-ai-apply-dialog")).textContent.replace(/\u00A0/g, " ");
+  expect(teks).toContain("2 jurnal diajukan dulu");
+  expect(teks).toMatch(/sisa Rp ?140\.000 dari Rp ?500\.000/);
 });

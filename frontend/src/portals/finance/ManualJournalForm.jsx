@@ -240,7 +240,7 @@ export default function ManualJournalForm() {
 
       <PeriodLockBanner
         date={form.entry_date}
-        action="post Journal Entry"
+        action="mengajukan jurnal"
         onLockState={({ locked, closed }) => setPeriodLocked(locked || closed)}
       />
 

@@ -40,6 +40,8 @@ def _is_escaped(node) -> bool:
         return True
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "escape":
         return True
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "join":
+        return len(node.args) == 1 and isinstance(node.args[0], ast.GeneratorExp) and _is_escaped(node.args[0].elt)
     if isinstance(node, ast.JoinedStr):
         return all(isinstance(v, ast.Constant) or _is_escaped(getattr(v, "value", None)) for v in node.values)
     return False

@@ -18,7 +18,7 @@ from core.security import (current_user, enforce_outlet_scope, ensure_doc_scope,
 from models.master_in import MasterRecordIn
 from services._inventory.units import clean_conversion_units
 from services._journal._common import check_payment_method_master
-from services import hr_service, master_refs, master_service
+from services import hr_service, master_refs, master_service, user_admin_service
 
 router = APIRouter(prefix="/api/master", tags=["master"])
 
@@ -43,6 +43,7 @@ _ENTITIES: dict[str, dict] = {
 _NAME_FIELDS: dict[str, str] = {
     "employees": "full_name",
 }
+_SORT_FIELDS = {**_NAME_FIELDS, "chart_of_accounts": "code"}    # daftar akun selalu urut kode, di semua pemilih akun
 
 
 # CTL-09: sensitive masters need explicit read permission; employee pay/ID fields are masked otherwise
@@ -247,6 +248,12 @@ def _get_entity(slug: str) -> dict:
     return cfg
 
 
+async def _access_review(entity: str, doc: dict, user: dict) -> Optional[dict]:
+    """`meta.access_review` untuk toko baru/diaktifkan lagi: siapa yang perlu diberi akses (lihat fungsi servisnya)."""
+    review = await user_admin_service.outlet_access_review(doc["id"], actor=user) if entity == "outlets" else None
+    return {"access_review": review} if review else None
+
+
 @router.get("/{entity}")
 async def list_entity(
     entity: str,
@@ -273,7 +280,7 @@ async def list_entity(
     if entity in _OUTLET_SCOPED:
         query = scoped_query(user, query)  # P1-16 / S-09: karyawan toko lain tidak terlihat oleh akun berlingkup toko
     skip = (page - 1) * per_page
-    sort_field = _NAME_FIELDS.get(cfg["col"], "name")
+    sort_field = _SORT_FIELDS.get(cfg["col"], "name")
     items, total = await master_service.list_records(cfg["col"], query, sort_field=sort_field, skip=skip,
                                                      limit=per_page)
     docs = await _with_account(entity, await _with_salary(entity, [_mask(entity, d, user) for d in items], user), user)
@@ -305,6 +312,7 @@ async def create_entity(entity: str, payload: MasterRecordIn,
         _clean_employee_payload(payload)
         await _check_employee_outlet(payload.get("outlet_id"), required=True)
         enforce_outlet_scope(user, payload.get("outlet_id"))  # P1-16: HR berlingkup toko hanya untuk tokonya
+        master_service.check_employee_formats(payload)
         await _check_employee_identity(payload)
         payload.setdefault("status", "active")
     if entity == "outlets":
@@ -324,7 +332,7 @@ async def create_entity(entity: str, payload: MasterRecordIn,
     doc = await master_service.insert_record(cfg["col"], payload, user_id=user["id"], uniq=cfg["uniq"])
     await audit_log(user_id=user["id"], entity_type=cfg["col"], entity_id=doc["id"],
                     action="create", after=serialize(doc))
-    return ok_envelope(serialize(doc))
+    return ok_envelope(serialize(doc), await _access_review(entity, doc, user))
 
 
 @router.patch("/{entity}/{id_}")
@@ -348,6 +356,7 @@ async def update_entity(entity: str, id_: str, payload: MasterRecordIn,
         if "outlet_id" in payload:
             await _check_employee_outlet(payload.get("outlet_id"), required=True)
             enforce_outlet_scope(user, payload.get("outlet_id"))
+        master_service.check_employee_formats(payload, before)
         await _check_employee_identity(payload, exclude_id=id_)   # L-46: email ternormalisasi & tautan unik
     patch = _whitelisted(cfg, payload, before)  # S-21: id/jejak audit/field tak dikenal tidak pernah di-$set
     await _check_gl_refs(cfg, patch, before)
@@ -381,7 +390,8 @@ async def update_entity(entity: str, id_: str, payload: MasterRecordIn,
         await sync_item(id_)  # ADR-0013: stok yang sudah ada → batch tanpa nomor (Σ batch = stok buku)
     await audit_log(user_id=user["id"], entity_type=cfg["col"], entity_id=id_,
                     action="update", before=serialize(before), after=serialize(after), reason=reason)
-    return ok_envelope(serialize(after))
+    opened = before.get("active") is False and after.get("active") is not False   # toko dibuka lagi
+    return ok_envelope(serialize(after), await _access_review(entity, after, user) if opened else None)
 
 
 @router.delete("/{entity}/{id_}")

@@ -184,7 +184,7 @@ _ALL: tuple[Coll, ...] = (
     Coll("cash_accounts", "finance", "finance", owners=("services/cash_position_service.py",)),
     Coll("cash_balance_snapshots", "finance", "finance", owners=("services/cash_position_service.py",)),
     Coll("budgets", "finance", "finance", owners=("services/_budget/",)),
-    Coll("fixed_assets", "finance", "finance", owners=("services/fixed_asset_service.py",)),
+    Coll("fixed_assets", "finance", "finance", owners=("services/fixed_asset_service.py", "services/fixed_asset_requests.py")),
     Coll("depreciation_entries", "finance", "finance", owners=("services/fixed_asset_service.py",)),
     Coll("asset_events", "finance", "finance", owners=("services/fixed_asset_service.py",)),
     Coll("withholding_transactions", "finance", "finance", owners=("services/tax_service.py",)),
@@ -286,6 +286,8 @@ _ALL: tuple[Coll, ...] = (
     Coll("refresh_tokens", "system", "system", shared=True),
     Coll("scheduler_runs", "system", "system", shared=True, retention=Retention("ran_at", 60)),
     Coll("scheduler_locks", "system", "system", status="cache", shared=True),
+    Coll("short_locks", "system", "system", status="cache", owners=("core/claims.py",),
+         note="Kunci singkat cek + tulis (`core/claims.short_lock`): jatah jurnal rekonsiliasi, akun GL rekening; TTL 30 dtk."),
     Coll("ops_alert_state", "system", "system", status="cache", owners=("services/ops_alerts.py",),
          note="Throttle alarm ops (1 per key per 6 jam: job terjadwal gagal, backup host gagal) — `_id` = key; boleh "
               "hilang (paling buruk satu alarm tambahan)."),

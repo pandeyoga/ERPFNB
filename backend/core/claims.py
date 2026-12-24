@@ -11,13 +11,19 @@ Aturan pakai:
   lalu status akhir ditetapkan; bila efek gagal, status dikembalikan ke asal dan galat diteruskan (tidak ada dokumen
   "disetujui tapi jurnalnya tidak ada").
 - Untuk saldo, pakai `$inc` dengan syarat di filter (mis. `{"outstanding": {"$gte": amt}}`), bukan hitung di Python.
+- Bila syaratnya melintasi banyak dokumen (jatah harian, "belum dipakai data lain", kapasitas), tidak ada satu dokumen
+  yang bisa diklaim: pakai `short_lock(...)` di sekeliling cek + tulis.
 """
 from __future__ import annotations
 
+import asyncio
+import uuid
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from typing import Any, AsyncIterator, Iterable, Optional, Union
 
 from pymongo import ReturnDocument
+from pymongo.errors import DuplicateKeyError
 
 from core.db import get_db
 from core.exceptions import ConflictError
@@ -106,3 +112,27 @@ async def claimed(coll: str, doc_id: str, from_status: Statuses, via_status: str
     if not res.modified_count:
         raise ConflictError(message or "Status dokumen berubah saat diproses — muat ulang lalu periksa hasilnya", code=code)
 
+
+@asynccontextmanager
+async def short_lock(key: str, *, message: str, code: Optional[str] = None, field: Optional[str] = None,
+                     coll: Any = None, ttl: float = 30, wait: float = 10.0) -> AsyncIterator[None]:
+    """Satu pemegang per `key` untuk cek + tulis yang singkat (lintas worker/instance): dokumen ber-`_id` unik di
+    `short_locks` (atau koleksi kunci milik modul pemanggil, `coll`).
+    Kunci yatim (proses mati) diambil alih sesudah `ttl` detik; menunggu lebih dari `wait` detik → 409."""
+    locks = get_db()["short_locks"] if coll is None else coll
+    token, loop = uuid.uuid4().hex, asyncio.get_running_loop()
+    deadline = loop.time() + wait
+    while True:
+        now = datetime.now(timezone.utc)
+        try:
+            await locks.insert_one({"_id": key, "token": token, "expires_at": now + timedelta(seconds=ttl)})
+            break
+        except DuplicateKeyError:
+            await locks.delete_one({"_id": key, "expires_at": {"$lt": now}})
+            if loop.time() >= deadline:
+                raise ConflictError(message, code=code, field=field)
+            await asyncio.sleep(0.02)
+    try:
+        yield
+    finally:
+        await locks.delete_one({"_id": key, "token": token})

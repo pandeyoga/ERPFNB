@@ -1,7 +1,7 @@
 /** IA satu konsep satu tempat (audit IA 30 Nov: IA-5 Anggaran, IA-6 Laporan, IA-7 Reservasi, IA-11 Compensation):
  *  grup sidebar, nama tautan titipan, crumb hanya bertaut bila guard route + guard portal lolos. Izin peran diambil
  *  dari peran bawaan (backend/seed/seed_demo.py + services/rbac_sync.py GRANTS), dipersingkat ke yang relevan. */
-import { buildUnifiedNav, canOpenPath, resolveNavContext } from "@/lib/unifiedNav";
+import { approvalDocPath, buildUnifiedNav, canOpenPath, resolveNavContext } from "@/lib/unifiedNav";
 
 const SUPER = { permissions: ["*"] };
 const FINANCE_MANAGER = { permissions: [
@@ -97,6 +97,19 @@ describe("canOpenPath memeriksa guard portal", () => {
   });
 });
 
+describe("temuan anomali untuk pembaca tanpa akses Finance (GKM-8)", () => {
+  const FEED = "/finance/period-closing?phase=1&id=a-1";
+  test("Finance → Anomaly Feed; General Manager → Anomaly Detection; selain itu tidak ada tautan", () => {
+    expect(approvalDocPath({ permissions: ["finance.journal_entry.read"] }, FEED)).toBe(FEED);
+    expect(approvalDocPath({ permissions: ["executive.dashboard.read"] }, FEED)).toBe("/executive/anomaly?id=a-1");
+    expect(approvalDocPath({ permissions: ["executive.dashboard.read"] }, "/finance/period-closing?phase=1")).toBe("/executive/anomaly");
+    expect(approvalDocPath({ permissions: ["procurement.pr.approve"] }, FEED)).toBeNull();
+  });
+  test("dokumen Pusat Persetujuan tetap terbuka untuk penyetuju", () => {
+    expect(approvalDocPath({ permissions: ["executive.view"] }, "/procurement/pr/p1")).toBe("/my-approvals/pr/p1");
+  });
+});
+
 describe("Seksi berdiri sendiri mengikuti izin halamannya (keputusan 2026-12-23)", () => {
   const paths = (permissions) => [...JSON.stringify(buildUnifiedNav({ permissions })).matchAll(/"path":"([^"]+)"/g)].map((m) => m[1]);
   test("izin admin.cms.* → grup Website & halaman CMS, tanpa grup Admin", () => {
@@ -134,4 +147,13 @@ describe("Staf dapur/bar/floor (M-214): menu mengikuti izin route pesanannya", (
     expect(group(OUTLET_STAFF, "outlet")).toMatchObject({ type: "group", name: "Outlet" });
     expect(paths(group(OUTLET_STAFF, "outlet"))).toEqual(expect.arrayContaining(["/outlet", "/outlet/daily-sales", "/outlet/daily-orders", "/outlet/budget", "/outlet/inventory/stock-check"]));
   });
+});
+
+test("Voucher Redemption dan Input Poin terkunci untuk staf tanpa izin loyalty (GKM-25)", () => {
+  const staff = { permissions: ["outlet.daily_sales.read"] };
+  const kasir = { permissions: ["outlet.daily_sales.read", "loyalty.redemption.create", "loyalty.transaction.create"] };
+  for (const path of ["/outlet/voucher-redeem", "/outlet/loyalty/input-poin"]) {
+    expect(canOpenPath(staff, path)).toBe(false);
+    expect(canOpenPath(kasir, path)).toBe(true);
+  }
 });

@@ -10,7 +10,7 @@ import { InlineHelp } from "@/components/shared/InlineHelp";
 import PageHeader from "@/components/shared/PageHeader";
 import ListToolbar from "@/components/shared/ListToolbar";
 import { cn } from "@/lib/utils";
-import { AUDIT_ACTION_CODES, auditActionClass, auditActionLabel } from "@/lib/auditLabels";
+import { AUDIT_ACTION_CODES, auditActionClass, auditActionLabel, auditActorLabel } from "@/lib/auditLabels";
 import AuditDetail from "./AuditDetail";
 
 export default function AuditLog({ embedded = false } = {}) {
@@ -78,7 +78,7 @@ export default function AuditLog({ embedded = false } = {}) {
             { key: "timestamp", label: "Waktu", primary: true, sortable: true, render: (e) => (<div className="text-xs whitespace-nowrap"><div>{fmtDateTime(e.timestamp)}</div><div className="text-muted-foreground">{fmtRelative(e.timestamp)}</div></div>) },
             { key: "user_id", label: "User", render: (e) => e.user_name
                 ? <span className="text-sm font-medium" title={e.user_id}>{e.user_name}</span>
-                : <span className="text-xs font-medium tabular-nums text-muted-foreground" title={e.user_id || ""}>{e.user_id ? `${e.user_id.slice(0, 8)}…` : "Sistem"}</span> },
+                : <span className="text-xs font-medium tabular-nums text-muted-foreground" title={e.user_id || ""}>{auditActorLabel(e.user_id)}</span> },
             { key: "entity_type", label: "Entitas", sortable: true, render: (e) => <span className="text-xs">{e.entity_type}</span> },
             { key: "action", label: "Aksi", sortable: true, sortAccessor: (e) => auditActionLabel(e.action), render: (e) => (
                 <span className={cn("text-xs px-2 py-0.5 rounded-full font-medium whitespace-nowrap", auditActionClass(e.action))}

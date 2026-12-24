@@ -121,6 +121,7 @@ export default function Reservation() {
       const data = await res.json();
       if (data.success) {
         setSubmitted(data.data);
+        window.scrollTo(0, 0);      // form lebih panjang daripada layar bukti: tanpa ini tamu melihat bagian bawah halaman
       } else {
         setError(data.errors?.[0]?.message || "Terjadi kesalahan");
       }
@@ -150,7 +151,7 @@ export default function Reservation() {
           </div>
           <h2 className="text-2xl font-bold text-white mb-2">Reservasi Dikirim!</h2>
           <p className="text-stone-300 mb-6">
-            Terima kasih! Tim kami akan segera mengkonfirmasi reservasi Anda.
+            Terima kasih! Reservasi Anda sudah kami terima dan menunggu konfirmasi outlet.
           </p>
           <div className="bg-stone-800 rounded-xl p-4 text-left mb-6 space-y-2">
             <div className="flex justify-between">
@@ -170,7 +171,7 @@ export default function Reservation() {
             )}
           </div>
           <p className="text-stone-400 text-sm mb-6">
-            Tim outlet akan menghubungi nomor yang Anda daftarkan untuk konfirmasi.
+            Simpan ID reservasi ini. Untuk memastikan statusnya, hubungi outlet dan sebutkan ID-nya.
           </p>
           <div className="flex gap-3">
             <Link to="/" className="flex-1 py-2 px-4 bg-stone-700 text-white rounded-lg text-center text-sm hover:bg-stone-600 transition-colors">
@@ -378,7 +379,7 @@ export default function Reservation() {
                     className="w-full bg-stone-800 border border-stone-600 rounded-lg pl-9 pr-3 py-2.5 text-white text-sm placeholder-stone-500 focus:border-amber-500 focus:outline-none"
                   />
                 </div>
-                <p className="text-stone-500 text-xs mt-1">Konfirmasi reservasi akan dikirim ke nomor ini</p>
+                <p className="text-stone-500 text-xs mt-1">Dipakai outlet bila perlu menghubungi Anda</p>
               </div>
               <div>
                 <label className="text-stone-400 text-sm mb-1 block">Email (opsional)</label>

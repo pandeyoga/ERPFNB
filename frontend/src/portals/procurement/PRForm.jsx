@@ -26,6 +26,7 @@ import { useAuth } from "@/lib/auth";
 import useOutletScope from "@/hooks/useOutletScope";
 import { MoneyInput, QtyInput } from "@/components/shared/NumberInput";
 import { isBlankLine, lineProblem } from "@/portals/outlet/dailyOrderKinds";
+import { confirmZeroPrice } from "./zeroPrice";
 
 const emptyLine = () => ({ item_name: "", item_id: null, qty: "", unit: "pcs", est_cost: "", notes: "" });
 /** Masalah baris (jumlah kosong/0/minus, barang kosong) — aturan sama dengan pesanan harian (M-216). */
@@ -157,6 +158,7 @@ export default function PRForm() {
       const { item_name: nama } = form.lines[bad];
       toast.error(`Baris ${bad + 1}${nama ? ` (${nama})` : ""}: ${problemOf(form.lines[bad])}`); return;
     }
+    if (submit && !(await confirmZeroPrice(lines))) return;
     setSaving(true);
     try {
       const payload = {
@@ -175,7 +177,7 @@ export default function PRForm() {
       };
       const res = await (editId ? api.put(`/procurement/prs/${editId}`, payload) : api.post("/procurement/prs", payload));
       const pr = unwrap(res);
-      toast.success(submit ? "PR di-submit" : "Draft PR disimpan");
+      toast.success(submit ? "PR diajukan" : "Draft PR disimpan");
       markSaved();
       navigate(`/procurement/pr/${pr.id}`);
     } catch (e) {

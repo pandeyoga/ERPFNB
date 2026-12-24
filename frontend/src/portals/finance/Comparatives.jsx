@@ -103,9 +103,9 @@ export default function Comparatives() {
         <>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             {/* Bulan berjalan: kedua sisi memakai rentang hari yang sama, rentangnya disebut di label (M-023) */}
-            <CompactStatCard label={`Periode ${data.current_label || data.period}`} value={fmt(data.current)} icon={CalendarDays}
+            <CompactStatCard label={`Periode ini · ${data.current_label || data.period}`} value={fmt(data.current)} icon={CalendarDays}
               color="aurora-1" active testId="comp-current" />
-            <CompactStatCard label={`Pembanding ${data.previous_label || data.previous_period}`} value={fmt(data.previous)} icon={History}
+            <CompactStatCard label={`Pembanding · ${data.previous_label || data.previous_period}`} value={fmt(data.previous)} icon={History}
               color="aurora-3" testId="comp-previous" />
             <CompactStatCard
               label={`Δ ${data.compare_to.toUpperCase()}`}

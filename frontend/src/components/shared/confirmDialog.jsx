@@ -55,6 +55,13 @@ export function promptDialog(opts) {
   });
 }
 
+/** Klik kedua dari klik ganda (`detail` > 1) jatuh ke layar di bawah dialog yang baru tertutup, mis. tombol lain → diabaikan. */
+function swallowDoubleClick() {
+  const stop = (e) => { if (e.detail > 1) { e.preventDefault(); e.stopPropagation(); } };
+  document.addEventListener("click", stop, true);
+  setTimeout(() => document.removeEventListener("click", stop, true), 500);
+}
+
 /** Mount SEKALI di root aplikasi (App.js). Tanpa host ini confirmDialog/promptDialog
  * tidak pernah selesai (Promise menggantung) dan tombol yang memakainya tidak bereaksi. */
 export function ConfirmDialogHost() {
@@ -79,7 +86,7 @@ export function ConfirmDialogHost() {
   const phrase = !isPrompt && cfg.confirmPhrase ? String(cfg.confirmPhrase) : "";
   const invalid = (required && !value.trim()) || (!!phrase && value.trim() !== phrase);
 
-  const finish = (val) => { resolve(val); setState(null); };
+  const finish = (val) => { swallowDoubleClick(); resolve(val); setState(null); };
   const cancel = () => finish(isPrompt ? null : false);
   const ok = () => {
     if (invalid) return;

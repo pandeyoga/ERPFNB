@@ -263,7 +263,7 @@ def test_l55_loyalty_reward_voucher_expires_by_job(standalone):
 # ── L-57: reservasi bersamaan ────────────────────────────────────────────────────────────────────────────────────
 
 def _rsv(phone: str, pax: int = 8) -> dict:
-    return {"outlet_id": "o-1", "reservation_date": "2026-12-20", "reservation_time": "19:00", "pax": pax,
+    return {"outlet_id": "o-1", "reservation_date": "2099-12-20", "reservation_time": "19:00", "pax": pax,
             "customer_name": "Tamu", "customer_phone": phone, "source": "phone"}
 
 
@@ -303,7 +303,7 @@ def test_l57_stale_lock_is_taken_over(standalone):
         db = core_db.get_db()
         await db.outlets.insert_one({"id": "o-1", "code": "T1", "name": "Toko Satu", "active": True,
                                      "deleted_at": None})
-        await db.reservation_locks.insert_one({"_id": "o-1|2026-12-20", "token": "mati",
+        await db.reservation_locks.insert_one({"_id": "o-1|2099-12-20", "token": "mati",
                                                "expires_at": datetime.now(timezone.utc) - timedelta(seconds=1)})
         r = await create_reservation(_rsv("081277770000", pax=2), created_by=A["id"], auto_link_member=False)
         assert r["status"] == "pending" and await db.reservation_locks.count_documents({}) == 0

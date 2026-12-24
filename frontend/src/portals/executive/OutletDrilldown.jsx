@@ -8,6 +8,7 @@ import {
   ArrowLeft, TrendingUp, Wallet, Receipt, Package, Users, Building2, ClipboardCheck, Sparkles,
 } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
+import { usePeriodParam, withPeriod } from "./usePeriodParam";
 import CompactStatCard from "@/components/shared/CompactStatCard";
 import PageHeader from "@/components/shared/PageHeader";
 import LoadingState from "@/components/shared/LoadingState";
@@ -28,7 +29,7 @@ export default function OutletDrilldown() {
   const { outletId } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
-  const [period, setPeriod] = useState(null);
+  const [period, setPeriod] = usePeriodParam();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -38,7 +39,7 @@ export default function OutletDrilldown() {
     setError(null);
     try {
       const res = await api.get(`/executive/outlet/${outletId}/drilldown`, {
-        params: period ? { period } : {},
+        params: { period },
       });
       setData(unwrap(res));
     } catch (e) {
@@ -92,7 +93,7 @@ export default function OutletDrilldown() {
         subtitle={
           <>
             {h.brand_name && (
-              <Link to={`/executive/brand/${h.brand_id}`} className="hover:text-foreground underline-offset-2 hover:underline">
+              <Link to={withPeriod(`/executive/brand/${h.brand_id}`, period)} className="hover:text-foreground underline-offset-2 hover:underline">
                 {h.brand_name}
               </Link>
             )} · {h.address || "—"} · {h.open_time}–{h.close_time}
@@ -103,7 +104,7 @@ export default function OutletDrilldown() {
             <Button variant="ghost" onClick={goBack} data-testid="outlet-back">
               <ArrowLeft /> Kembali
             </Button>
-            <PeriodPicker value={period || data.period} onChange={(meta) => setPeriod(meta.period)} />
+            <PeriodPicker value={period} onChange={(meta) => setPeriod(meta.period)} />
           </>
         }
       />

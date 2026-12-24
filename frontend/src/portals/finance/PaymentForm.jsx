@@ -17,6 +17,7 @@ import SimpleSelect from "@/components/shared/SimpleSelect";
 import WithholdingNotice from "./WithholdingNotice";
 import { COST_OUTLET_REQUIRED, useCostOutlet } from "./costOutlet";
 import { useWithholdingTypes, withholdingProblem } from "./withholding";
+import { activeOnly } from "./cashBankShared";
 
 // Jenis PPh 23 / 4(2) + tarif TIDAK ditulis di sini: dari backend `GET /tax/types?date=<tanggal>` (satu sumber
 // berlaku-tanggal `services/tax_rules_id.WITHHOLDING_OBJECTS`; dulu salinan dengan tarif konstruksi PP 51/2008),
@@ -80,7 +81,7 @@ export default function PaymentForm() {
         setVendors(unwrap(vRes) || []);
         setEmployees(unwrap(eRes) || []);
         setCoas((unwrap(cRes) || []).filter(c => c.is_postable && c.active));
-        setBanks(unwrap(bRes) || []);
+        setBanks(activeOnly(unwrap(bRes)));
         setUnpaidGrs(unwrap(gRes) || []);
         if (taxRes?.data?.success) setTaxConfig(taxRes.data.data);
       } catch (e) {
@@ -137,7 +138,7 @@ export default function PaymentForm() {
     const found = unpaidGrs.find(g => candKey(g) === key);
     if (found?.match_status === "variance") toast.error("Tagihan ini punya selisih harga yang belum disetujui — setujui dulu di penerimaan barang (GR).");
     else if (found) onGrSelect(key);
-    else toast.error("Tagihan ini tidak bisa dipilih — mungkin sudah lunas. Pilih tagihan lain di daftar.");
+    else toast.error("Tagihan ini tidak bisa dipilih — mungkin sudah lunas atau sudah diajukan di Payment lain. Pilih tagihan lain di daftar.");
   // eslint-disable-next-line react-hooks/exhaustive-deps -- hanya sekali sesudah data master termuat
   }, [loading, search]);
 

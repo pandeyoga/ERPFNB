@@ -15,7 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
 import api from "@/lib/api";
-import { fmtDate } from "@/lib/format";
+import { fmtDate, todayJakartaISO } from "@/lib/format";
 import { toast } from "sonner";
 
 // ─── STATUS CONFIG ──────────────────────────────────────────────
@@ -64,7 +64,7 @@ function RescheduleDialog({ reservation, open, onClose, onSuccess }) {
         <div className="space-y-3">
           <div className="space-y-1">
             <Label htmlFor="reschedule-date" className="text-xs md:text-sm font-medium">Tanggal baru *</Label>
-            <Input id="reschedule-date" type="date" value={form.new_date}
+            <Input id="reschedule-date" type="date" value={form.new_date} min={todayJakartaISO()}
               onChange={e => setForm(f => ({ ...f, new_date: e.target.value }))}
               data-testid="reschedule-date-input" />
           </div>

@@ -5,6 +5,8 @@ import { Label } from "@/components/ui/label";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import useOutletScope from "@/hooks/useOutletScope";
 import api from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { hasSodOverride } from "./cashBankShared";
 
 /** Nilai pilihan "Pusat" di layar; ke server dikirim "" (aset tanpa toko). */
 export const PUSAT = "PUSAT";
@@ -102,6 +104,7 @@ function AccountSelect({ id, label, list, value, onChange, loading, failed, empt
 const NO_BANK = "Belum ada rekening yang terhubung ke akun GL. Tambahkan di Kas & Bank › Rekening.";
 
 export function AcquisitionFields({ value, onChange, accounts, failed }) {
+  const { user } = useAuth();
   const m = METHODS[value.method];
   return (
     <>
@@ -116,7 +119,11 @@ export function AcquisitionFields({ value, onChange, accounts, failed }) {
           onChange={(account) => onChange({ ...value, account })}
           emptyText={value.method === "paid" ? NO_BANK : "Belum ada akun yang cocok. Tambahkan di COA."} />
       ) : <div className="hidden sm:block" />}
-      {m && <p className="text-sm text-muted-foreground sm:col-span-2" data-testid="asset-acquisition-hint">{m.hint}</p>}
+      {m && (
+        <p className="text-sm text-muted-foreground sm:col-span-2" data-testid="asset-acquisition-hint">
+          {m.hint}{m.account && !hasSodOverride(user) ? " Jurnalnya diajukan dulu dan baru masuk buku besar setelah diposting orang lain." : ""}
+        </p>
+      )}
     </>
   );
 }

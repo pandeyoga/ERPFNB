@@ -20,8 +20,8 @@ Algorithm:
 """
 from __future__ import annotations
 
-from core.clock import period_now as _biz_period, today_str as _biz_today  # SSOT-11: WIB business date
-from datetime import datetime, timedelta, timezone
+from core.clock import days_ago_str, month_bounds, period_now as _biz_period, today_str as _biz_today  # SSOT-11: WIB business date
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional
 
 from core.db import get_db, serialize
@@ -120,10 +120,17 @@ async def _forecast_for_period(
     history_row = next(
         (r for r in (fc.get("monthly_history") or []) if r.get("period") == period), None,
     )
+    # Bulan terakhir horizon hanya terisi sebagian → bukan ramalan sebulan penuh (bulan berjalan digabung dengan aktualnya)
+    this_month = _biz_today()[:7]
     forecast_row = next(
-        (r for r in (fc.get("monthly_forecast") or []) if r.get("period") == period), None,
+        (r for r in (fc.get("monthly_forecast") or []) if r.get("period") == period
+         and (period == this_month or r["days"] == int(month_bounds(period)[1][8:10]))), None,
     )
     history_val = float(history_row.get("value", 0)) if history_row else 0.0
+    last = (fc.get("data_quality") or {}).get("last_date")
+    if history_row and period == this_month and last:      # hari yang laporannya belum lengkap → rata-rata, bukan hilang
+        pending = (date.fromisoformat(days_ago_str(1)) - date.fromisoformat(last)).days
+        history_val += min(pending, int(days_ago_str(0)[8:10]) - 1) * float(fc["totals"]["history_avg_daily"])
     forecast_val = float(forecast_row.get("value", 0)) if forecast_row else 0.0
 
     # For current month: combine partial-MTD-history + remaining-days-forecast

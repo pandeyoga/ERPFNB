@@ -16,6 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import PageHeader from "@/components/shared/PageHeader";
 import api from "@/lib/api";
+import { todayJakartaISO } from "@/lib/format";
 import { toast } from "sonner";
 import { useOutletScopeCtx } from "./OutletScopeContext";
 import { DEPOSIT_CONFIG, PAYMENT_METHODS, RECEIVABLE_METHODS, dpTargetText } from "./ReservationListPkg/constants";
@@ -71,6 +72,7 @@ export default function ReservationForm() {
   const [outlets, setOutlets] = useState([]); // outlets list for the selector
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+  const [savedDate, setSavedDate] = useState(""); // tanggal tersimpan: reservasi lama tetap bisa dilengkapi catatannya
 
   useEffect(() => {
     // Use scoped outlets from context (already filtered to user's scope)
@@ -92,6 +94,7 @@ export default function ReservationForm() {
     api.get(`/reservations/${id}`).then(res => {
       if (res.data.success) {
         const r = res.data.data;
+        setSavedDate(r.reservation_date || "");
         setForm({
           outlet_id: r.outlet_id || "",
           reservation_date: r.reservation_date || "",
@@ -209,6 +212,7 @@ export default function ReservationForm() {
                 <Input
                   id="res-date"
                   type="date"
+                  min={form.reservation_date === savedDate && savedDate ? undefined : todayJakartaISO()}
                   value={form.reservation_date}
                   onChange={e => setField("reservation_date", e.target.value)}
                   required

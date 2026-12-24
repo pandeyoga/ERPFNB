@@ -54,6 +54,14 @@ const draftPayload = (form) => ({
   voucher_discount_amount: Number(form.voucher_discount_amount || 0),
   voucher_meta: form.voucher_meta || null,
 });
+/** Isi laporan dalam satu baris. Grand total saja tidak cukup: masih Rp 0 selama Food/Beverage belum diisi, walau channel
+ *  sudah terisi, sehingga pengguna memilih tanpa tahu isian mana yang hilang. */
+const summary = (d) => {
+  const sum = (rows, key) => (rows || []).reduce((s, r) => s + Number(r[key] || 0), 0);
+  return `channel ${fmtRp(sum(d.channels, "net"))}, revenue ${fmtRp(sum(d.revenue_buckets, "amount"))}, pembayaran ${fmtRp(sum(d.payment_breakdown, "amount"))}`;
+};
+/** Simpan ditolak karena laporan yang sama sudah berubah atau diajukan di tempat lain. */
+const CONFLICT_CODES = ["DRAFT_CHANGED", "DAILY_SALES_SUBMITTED"];
 /** Sidik isi draf untuk menandai "belum disimpan". Diskon voucher dihitung server, jadi tidak ikut dibandingkan. */
 const draftKey = (form) => JSON.stringify({ ...draftPayload(form), voucher_discount_amount: 0 });
 /** Formulir baru yang belum diisi apa pun tidak disimpan otomatis — dulu membuka halaman saja membuat laporan Rp 0. */
@@ -76,6 +84,7 @@ export default function DailySalesForm() {
   const [saving, setSaving] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [autosaveStatus, setAutosaveStatus] = useState("idle"); // idle|saving|saved|error
+  const [autosaveError, setAutosaveError] = useState("");
   const [stepIdx, setStepIdx] = useState(0);
   const [periodLocked, setPeriodLocked] = useState(false);
 
@@ -100,6 +109,7 @@ export default function DailySalesForm() {
   const formRef = useRef(form);
   formRef.current = form;                       // isi layar terbaru untuk simpan yang berjalan di belakang
   const draftRef = useRef(newIdempotencyKey()); // tanda formulir ini; server membedakan simpanannya dari perangkat lain
+  const conflictRef = useRef(null);             // spanduk konflik, digulir ke layar saat muncul
   const versionRef = useRef(null);              // `updated_at` laporan yang isinya ada di layar
   const [conflict, setConflict] = useState(null); // laporan yang sama tersimpan dari perangkat lain (isi layar belum tersimpan)
   const savingRef = useRef(null);               // simpan yang sedang berjalan (otomatis/manual)
@@ -340,7 +350,8 @@ export default function DailySalesForm() {
       return saved;
     } catch (e) {
       setAutosaveStatus("error");
-      if (e?.response?.data?.errors?.[0]?.code === "DRAFT_CHANGED") await showConflict(sent);
+      setAutosaveError(errMsg(e, "koneksi ke server terputus."));
+      if (CONFLICT_CODES.includes(e?.response?.data?.errors?.[0]?.code)) await showConflict(sent);
       throw e;
     } finally {
       savingRef.current = null;
@@ -350,7 +361,10 @@ export default function DailySalesForm() {
   async function showConflict(sent) {
     const res = await api.get("/outlet/daily-sales", { params: { outlet_id: sent.outlet_id, date_from: sent.sales_date, date_to: sent.sales_date, per_page: 1 } }).then(unwrap).catch(() => null);
     const row = res?.[0];
-    if (row) setConflict(row);
+    if (!row) return;
+    setConflict(row);
+    toast.warning("Laporan ini berubah di perangkat lain. Pilih isian yang dipakai di bagian atas layar.");
+    requestAnimationFrame(() => conflictRef.current?.scrollIntoView({ block: "center" }));   // kolom terkunci: sebabnya harus terlihat
   }
 
   /** Buang isi layar, pakai laporan yang tersimpan. */
@@ -413,7 +427,7 @@ export default function DailySalesForm() {
   async function submitNoSales() {
     const reason = await promptDialog({
       title: "Tidak ada penjualan pada tanggal ini?",
-      description: `Laporan ${form.sales_date} diajukan ke Finance dengan penjualan Rp 0. Pakai ini hanya bila toko tutup atau memang tidak ada penjualan.`,
+      description: `Laporan ${fmtDate(form.sales_date)} diajukan ke Finance dengan penjualan Rp 0. Pakai ini hanya bila toko tutup atau memang tidak ada penjualan.`,
       label: "Alasan", placeholder: "mis. toko tutup, listrik padam", confirmText: "Ajukan tanpa penjualan",
       destructive: false, testId: "ds-no-sales-dialog",
     });
@@ -470,6 +484,8 @@ export default function DailySalesForm() {
     setStepIdx(i => Math.max(i - 1, 0));
   }
 
+  const conflictOpen = conflict && ["draft", "rejected"].includes(conflict.status);   // masih bisa diubah
+
   // ----- Render -----
   return (
     <div className="space-y-3 lg:space-y-4 max-w-5xl mx-auto">
@@ -486,7 +502,7 @@ export default function DailySalesForm() {
           {(form.status || autosaveStatus !== "idle") && (
             <div className="flex items-center gap-2 flex-wrap">
               {form.status && <StatusPill status={form.status} />}
-              <AutosaveBadge status={autosaveStatus} />
+              <AutosaveBadge status={autosaveStatus} reason={conflict ? "" : autosaveError} />
             </div>
           )}
         </PageHeader>
@@ -494,7 +510,7 @@ export default function DailySalesForm() {
 
       <PeriodLockBanner
         date={form.sales_date}
-        action="submit/validate Daily Sales"
+        action="mengajukan atau memvalidasi Daily Sales"
         onLockState={({ locked, closed }) => setPeriodLocked(locked || closed)}
       />
 
@@ -515,7 +531,10 @@ export default function DailySalesForm() {
         <div className="glass-card border-l-4 border-amber-500 p-4 flex items-center justify-between gap-3 flex-wrap" data-testid="ds-existing">
           <div className="text-sm">
             <div className="font-semibold">Laporan toko ini untuk {fmtDate(existing.sales_date)} sudah ada ({fmtRp(existing.grand_total)}).</div>
-            <div className="text-muted-foreground">Lanjutkan laporan itu agar isinya tidak tertimpa, atau pilih tanggal lain.</div>
+            <div className="text-muted-foreground">
+              {["draft", "rejected"].includes(existing.status) ? "Lanjutkan laporan itu agar isinya tidak tertimpa, atau pilih tanggal lain."
+                : "Laporannya sudah diajukan ke Finance. Pilih tanggal lain untuk membuat laporan baru."}
+            </div>
           </div>
           <Button size="sm" onClick={() => navigate(`/outlet/daily-sales/${existing.id}${["draft", "rejected"].includes(existing.status) ? "/edit" : ""}`, { replace: true })}
             data-testid="ds-existing-open">Buka laporan itu</Button>
@@ -523,15 +542,27 @@ export default function DailySalesForm() {
       )}
 
       {conflict && (
-        <div className="glass-card border-l-4 border-amber-500 p-4 flex items-center justify-between gap-3 flex-wrap" role="alert" data-testid="ds-conflict">
+        <div ref={conflictRef} className="glass-card border-l-4 border-amber-500 p-4 flex items-center justify-between gap-3 flex-wrap" role="alert" data-testid="ds-conflict">
           <div className="text-sm">
-            <div className="font-semibold">Laporan ini diubah di perangkat lain ({fmtDateTime(conflict.updated_at)}). Isian di layar ini belum tersimpan.</div>
-            <div className="text-muted-foreground">Total yang tersimpan {fmtRp(conflict.grand_total)}, di layar ini {fmtRp(grandTotal)}. Pilih salah satu; yang lain hilang.</div>
+            <div className="font-semibold">
+              {conflictOpen
+                ? `Laporan ini diubah di perangkat lain (${fmtDateTime(conflict.updated_at)}). Isian di layar ini belum tersimpan.`
+                : `Laporan ini sudah diajukan ke Finance dari perangkat lain (${fmtDateTime(conflict.submitted_at || conflict.updated_at)}). Isian di layar ini tidak tersimpan.`}
+            </div>
+            <div className="text-muted-foreground">Yang tersimpan: {summary(conflict)}.</div>
+            <div className="text-muted-foreground">Di layar ini: {summary(form)}.</div>
+            <div className="text-muted-foreground">
+              {conflictOpen ? "Pilih salah satu; yang lain hilang." : "Bila yang diajukan salah, minta Finance menolaknya supaya bisa diperbaiki."}
+            </div>
           </div>
           <div className="flex gap-2 flex-wrap">
-            <Button size="sm" onClick={openSaved} data-testid="ds-conflict-open">Pakai yang tersimpan</Button>
-            {["draft", "rejected"].includes(conflict.status) && (
-              <Button size="sm" variant="outline" onClick={overwriteSaved} data-testid="ds-conflict-overwrite">Pakai isian layar ini</Button>
+            {conflictOpen ? (
+              <>
+                <Button size="sm" onClick={openSaved} data-testid="ds-conflict-open">Pakai yang tersimpan</Button>
+                <Button size="sm" variant="outline" onClick={overwriteSaved} data-testid="ds-conflict-overwrite">Pakai isian layar ini</Button>
+              </>
+            ) : (
+              <Button size="sm" onClick={() => navigate(`/outlet/daily-sales/${conflict.id}`, { replace: true })} data-testid="ds-conflict-view">Buka laporan itu</Button>
             )}
           </div>
         </div>
@@ -613,7 +644,8 @@ export default function DailySalesForm() {
                 data-testid="daily-sales-voucher-discount-value">
                 <span className="text-xs font-medium text-emerald-700 dark:text-emerald-300">Diskon diterapkan</span>
                 <span className="text-sm font-semibold tabular-nums text-emerald-800 dark:text-emerald-200">
-                  {fmtRp(form.voucher_discount_amount)}
+                  {form.voucher_meta?.discount_type === "percentage" && !(revenueTotal > 0)
+                    ? `${form.voucher_meta.discount_value}%, dihitung setelah penjualan diisi` : fmtRp(form.voucher_discount_amount)}
                 </span>
               </div>
             </div>

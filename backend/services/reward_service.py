@@ -6,7 +6,7 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 import uuid
 
 from core.audit import log as audit_log
-from core.clock import parse_instant
+from core.clock import parse_instant, to_utc_iso
 from core.exceptions import ConflictError, ValidationError
 
 from models.reward import (
@@ -150,8 +150,8 @@ async def get_all_rewards_with_stats(
                                                  r.get("discount_value"))["benefit_label"]
         # Ensure datetime fields are serialized properly
         for field in ("created_at", "updated_at"):
-            if field in r_dict and hasattr(r_dict[field], "isoformat"):
-                r_dict[field] = r_dict[field].isoformat()
+            if field in r_dict:
+                r_dict[field] = to_utc_iso(r_dict[field])
         enriched.append(r_dict)
 
     return enriched
@@ -327,8 +327,6 @@ async def list_all_redemptions_filtered(
     for d in docs:
         cid = d.get("customer_id")
         ci = customer_map.get(cid, {})
-        created = d.get("created_at")
-        expires = d.get("expires_at")
         items.append({
             "id": d.get("id"),
             "customer_id": cid,
@@ -340,8 +338,8 @@ async def list_all_redemptions_filtered(
             "voucher_code": d.get("voucher_code"),
             "benefit_label": benefits[d.get("id")]["benefit_label"],
             "status": d.get("status"),
-            "created_at": created.isoformat() if hasattr(created, "isoformat") else str(created),
-            "expires_at": expires.isoformat() if expires and hasattr(expires, "isoformat") else (str(expires) if expires else None),
+            "created_at": to_utc_iso(d.get("created_at")),
+            "expires_at": to_utc_iso(d.get("expires_at")),
         })
 
     return {"items": items, "total": total, "limit": limit, "skip": skip}
@@ -394,6 +392,10 @@ async def redeem_reward(
 
     if reward.points_required < MIN_REWARD_POINTS:   # SEC-6: data lama — jangan pernah memberi poin atau reward gratis
         raise ValueError("Reward ini belum bisa ditukar karena jumlah poinnya belum diatur. Hubungi outlet kami.")
+
+    benefit = reward_benefit(reward.category, reward.discount_type, reward.discount_value)
+    if benefit["discount_type"] is None:   # voucher lama tanpa jenis/nilai: poin terpotong untuk kode yang belum ada isinya
+        raise ValueError("Reward ini belum bisa ditukar karena nilai potongannya belum diatur. Hubungi outlet kami.")
     
     if customer.total_points < reward.points_required:
         raise ValueError(f"Poin belum cukup. Reward ini butuh {reward.points_required} poin, saldo Anda "
@@ -405,7 +407,6 @@ async def redeem_reward(
     # M-285: semua kategori mendapat kode — kasir menyerahkan barang/layanan lewat Voucher Redemption yang sama
     voucher_code = generate_voucher_code()
     days = reward.validity_days or (VOUCHER_VALIDITY_DAYS if reward.category == "voucher" else None)
-    benefit = reward_benefit(reward.category, reward.discount_type, reward.discount_value)
     redemption_id = str(uuid.uuid4())
     now = datetime.now(timezone.utc)
     

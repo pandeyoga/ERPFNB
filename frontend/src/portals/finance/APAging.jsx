@@ -159,8 +159,8 @@ export function ApVendorItems({ v }) {
     <table className="w-full text-xs" data-testid={`ap-detail-${v.vendor_id}`}>
       <thead><tr className="text-left text-muted-foreground">
         <th className="px-2 py-1">No Invoice</th>
-        <th className="px-2 py-1">Tanggal Invoice</th>
-        <th className="px-2 py-1">Jatuh Tempo</th>
+        <th className="hidden px-2 py-1 sm:table-cell">Tanggal Invoice</th>
+        <th className="hidden px-2 py-1 sm:table-cell">Jatuh Tempo</th>
         <th className="px-2 py-1">Terlambat</th>
         <th className="px-2 py-1 text-right">Sisa Tagihan</th>
         {canPay && <th className="px-2 py-1"><span className="sr-only">Aksi</span></th>}
@@ -168,18 +168,30 @@ export function ApVendorItems({ v }) {
       <tbody>
         {items.map((it) => (
           <tr key={it.ap_id} className="border-t border-border/30" data-testid={`ap-item-${it.ap_id}`}>
-            <td className="px-2 py-1">{it.invoice_no || it.description || "—"}</td>
-            <td className="px-2 py-1">{fmtDate(it.invoice_date)}</td>
-            <td className="px-2 py-1">{fmtDate(it.due_date)}</td>
+            <td className="px-2 py-1 break-words">{it.invoice_no || it.description || "—"}
+              {/* HP: tanggal pindah ke bawah nomor supaya sisa tagihan & Bayar terlihat tanpa menggeser */}
+              <span className="block text-muted-foreground sm:hidden">Jatuh tempo {fmtDate(it.due_date)}</span></td>
+            <td className="hidden px-2 py-1 sm:table-cell">{fmtDate(it.invoice_date)}</td>
+            <td className="hidden px-2 py-1 sm:table-cell">{fmtDate(it.due_date)}</td>
             <td className={cn("px-2 py-1", it.days_overdue > 0 ? "text-red-700 dark:text-red-400 font-medium" : "")}>
               {it.days_overdue > 0 ? `+${it.days_overdue} hari` : "—"}
             </td>
-            <td className="px-2 py-1 text-right tabular-nums">{fmtRp(it.outstanding)}</td>
+            <td className="px-2 py-1 text-right tabular-nums">{fmtRp(it.outstanding)}
+              {it.in_payment && it.in_payment.amount < it.outstanding && (
+                <span className="block text-muted-foreground" data-testid={`ap-partly-paying-${it.ap_id}`}>
+                  {fmtRp(it.in_payment.amount)} sedang dibayar ({it.in_payment.docs.filter(Boolean).join(", ")})
+                </span>
+              )}
+            </td>
             {canPay && (
               <td className="px-2 py-1 text-right">
-                <Button asChild size="sm" variant="outline">
-                  <Link to={payLink(it)} data-testid={`ap-pay-${it.ap_id}`}>Bayar</Link>
-                </Button>
+                {(it.in_payment?.amount || 0) >= it.outstanding && it.in_payment
+                  ? <span className="text-muted-foreground" data-testid={`ap-paying-${it.ap_id}`}>Sedang dibayar {it.in_payment.docs.filter(Boolean).join(", ")}</span>
+                  : (
+                    <Button asChild size="sm" variant="outline">
+                      <Link to={payLink(it)} data-testid={`ap-pay-${it.ap_id}`}>Bayar</Link>
+                    </Button>
+                  )}
               </td>
             )}
           </tr>

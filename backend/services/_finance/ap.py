@@ -25,6 +25,7 @@ async def ap_aging(*, as_of: Optional[str] = None, outlet_ids: Optional[list[str
         today = today_local()  # L-37: WIB
 
     from core.money import cents_to_float, read_cents
+    from services._finance.reads import ap_balance_on_sen
     bucket_keys = ["current", "d_30", "d_60", "d_90", "d_90p"]
     buckets: dict[str, int] = {k: 0 for k in bucket_keys}   # P3/F2: dijumlahkan dalam integer sen
     rows: dict[str, dict] = {}
@@ -37,12 +38,13 @@ async def ap_aging(*, as_of: Optional[str] = None, outlet_ids: Optional[list[str
     q: dict = {"deleted_at": None}
     if outlet_ids is not None:   # P1-16: lingkup toko pembaca (None = Group); hutang tanpa toko = tingkat Group
         q["outlet_id"] = {"$in": list(outlet_ids)}
+    past = today < today_local()   # tanggal lampau: tanpa invoice sesudahnya, pembayaran sesudahnya belum mengurangi
     async for ap in db.ap_ledgers.find(q):
         # Hanya baris yang masih outstanding (balance > 0, status bukan paid)
-        balance = read_cents(ap, "balance")
+        balance = ap_balance_on_sen(ap, str(today)) if past else read_cents(ap, "balance")
         if balance <= 0:
             continue
-        if ap.get("status") == "paid":
+        if ap.get("status") == ("cancelled" if past else "paid"):
             continue
 
         vendor_id = ap.get("vendor_id", "unknown")
@@ -109,6 +111,12 @@ async def ap_aging(*, as_of: Optional[str] = None, outlet_ids: Optional[list[str
         rows[vendor_id][b_key] += balance
         rows[vendor_id]["items"].append(item_entry)
 
+    from services.payment_service import open_payments_by_debt
+    paying = {} if past else await open_payments_by_debt()
+    # Payment yang belum diposting: layar tidak menawarkan "Bayar" untuk tagihan yang sedang dibayar penuh
+    for it in (it for r in rows.values() for it in r["items"]):
+        if hit := paying.get(it["gr_id"] or it["ap_id"]):
+            it["in_payment"] = {"amount": cents_to_float(hit["sen"]), "docs": hit["docs"]}
     for r in rows.values():
         r.update({k: cents_to_float(r[k]) for k in ("total", *bucket_keys)})
     return {

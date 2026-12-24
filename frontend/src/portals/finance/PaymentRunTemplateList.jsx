@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 
 import api, { unwrap, unwrapWithMeta } from "@/lib/api";
-import { fmtRp, fmtRelative, todayJakartaISO } from "@/lib/format";
+import { fmtDateTime, fmtRp, fmtRelative, todayJakartaISO } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -21,6 +21,8 @@ import {
 import LoadingState from "@/components/shared/LoadingState";
 import EmptyState from "@/components/shared/EmptyState";
 import PageHeader from "@/components/shared/PageHeader";
+import { confirmDialog } from "@/components/shared/confirmDialog";
+import { activeOnly } from "./cashBankShared";
 
 export default function PaymentRunTemplateList({ embedded = false }) {
   const navigate = useNavigate();
@@ -54,7 +56,7 @@ export default function PaymentRunTemplateList({ embedded = false }) {
     }
   }
 
-  const subtitle = "Simpan konfigurasi vendor + jumlah untuk pembayaran tetap bulanan. Apply template → langsung jadi Payment Run.";
+  const subtitle = "Simpan penerima dan nominal pembayaran tetap bulanan. Apply membuat Payment yang menunggu persetujuan.";
   const actions = (
     <Button onClick={() => setShowCreate(true)} data-testid="prn-tmpl-create-btn">
       <Plus className="h-4 w-4" />Buat Template
@@ -160,12 +162,6 @@ function TemplateCard({ template: t, onApply, onEdit, onDelete }) {
         </p>
       )}
 
-      {t.auto_approve && (
-        <div className="inline-flex px-2 py-0.5 rounded-full text-xs bg-emerald-500/15 text-emerald-800 dark:text-emerald-400">
-          Auto-Approve: On
-        </div>
-      )}
-
       <div className="flex gap-2 pt-3 border-t border-border/40">
         <Button size="sm" onClick={onApply} className="flex-1" data-testid={`prn-tmpl-apply-${t.id}`}>
           <Play className="h-3.5 w-3.5" />Apply
@@ -200,23 +196,22 @@ function ApplyDialog({ template, onClose, onApplied }) {
   const [notes, setNotes] = useState("");
   const [applying, setApplying] = useState(false);
 
-  async function handleApply() {
-    if (!paymentDate) { toast.error("Payment date wajib"); return; }
+  /** `again`: sadar membuat Payment kedua untuk bulan yang sama (server menolak yang pertama kali dengan alasannya). */
+  async function handleApply(again = false) {
+    if (!paymentDate) { toast.error("Tanggal bayar wajib diisi"); return; }
     setApplying(true);
     try {
-      const res = await api.post(`/finance/payment-run-templates/${template.id}/apply`, {
-        payment_date: paymentDate,
-        notes,
-      });
-      const result = unwrap(res);
-      if (result.run_doc_no) {
-        toast.success(`Template applied — Payment Run ${result.run_doc_no} siap`);
-      } else {
-        toast.success(`${result.pr_doc_nos?.length || 0} Payment Request dibuat, menunggu approval`);
-      }
+      const result = unwrap(await api.post(`/finance/payment-run-templates/${template.id}/apply`, {
+        payment_date: paymentDate, notes, ...(again ? { again: true } : {}),
+      }));
+      toast.success(`${result.pr_doc_nos?.length || 0} Payment dibuat dan menunggu persetujuan`);
       onApplied(result);
     } catch (e) {
-      toast.error(e?.response?.data?.errors?.[0]?.message || "Gagal apply template");
+      const err = e?.response?.data?.errors?.[0];
+      if (err?.code !== "TEMPLATE_ALREADY_APPLIED" || again) { toast.error(err?.message || "Gagal apply template"); return; }
+      if (await confirmDialog({
+        title: "Buat pembayaran kedua di bulan ini?", description: err.message, confirmText: "Tetap buat", testId: "apply-again",
+      })) await handleApply(true);
     } finally { setApplying(false); }
   }
 
@@ -244,15 +239,15 @@ function ApplyDialog({ template, onClose, onApplied }) {
               <span className="text-right text-xs">{template.bank_account_name || template.bank_account_id}</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-muted-foreground">Auto-approve & create run:</span>
-              <span className={template.auto_approve ? "text-emerald-700 dark:text-emerald-400 font-medium" : "text-muted-foreground"}>
-                {template.auto_approve ? "Ya — langsung ke Payment Run" : "Tidak — PRs perlu approval"}
+              <span className="text-muted-foreground">Terakhir di-Apply:</span>
+              <span data-testid="apply-dialog-last">
+                {template.last_applied_at ? `${fmtDateTime(template.last_applied_at)}${template.last_applied_by_name ? ` oleh ${template.last_applied_by_name}` : ""}` : "Belum pernah"}
               </span>
             </div>
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="apply-dialog-date">Payment Date <span className="text-red-700 dark:text-red-400">*</span></Label>
+            <Label htmlFor="apply-dialog-date">Tanggal Payment <span className="text-red-700 dark:text-red-400">*</span></Label>
             <Input id="apply-dialog-date" type="date" value={paymentDate}
               onChange={e => setPaymentDate(e.target.value)}
               className="glass-input" data-testid="apply-dialog-date" />
@@ -264,20 +259,13 @@ function ApplyDialog({ template, onClose, onApplied }) {
               className="glass-input" data-testid="apply-dialog-notes" />
           </div>
 
-          {template.auto_approve && (
-            <div className="text-xs text-muted-foreground bg-sky-500/10 rounded-lg px-3 py-2">
-              Akan membuat {template.item_count} Payment Request (approved) + 1 draft Payment Run siap dikonfirmasi.
-            </div>
-          )}
-          {!template.auto_approve && (
-            <div className="text-xs text-muted-foreground bg-amber-500/10 rounded-lg px-3 py-2">
-              Akan membuat {template.item_count} Payment Request (submitted). Perlu approval sebelum bisa di-run.
-            </div>
-          )}
+          <div className="text-xs text-muted-foreground bg-amber-500/10 rounded-lg px-3 py-2">
+            {template.item_count} Payment dibuat dan harus disetujui dulu sebelum bisa dibayar lewat Payment Run.
+          </div>
         </div>
         <DialogFooter className="gap-2">
           <Button variant="outline" onClick={onClose} data-testid="apply-dialog-cancel">Batal</Button>
-          <Button onClick={handleApply} disabled={applying} data-testid="apply-dialog-submit">
+          <Button onClick={() => handleApply()} disabled={applying} data-testid="apply-dialog-submit">
             <Play className="h-4 w-4" />
             {applying ? "Memproses..." : "Apply sekarang"}
           </Button>
@@ -292,12 +280,12 @@ function CreateTemplateDialog({ onClose, onCreated }) {
   const [banks, setBanks] = useState([]);
   const [form, setForm] = useState({
     name: "", description: "", bank_account_id: "",
-    schedule_day: 15, auto_approve: true,
+    schedule_day: 15,
   });
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    api.get("/master/bank-accounts?page=1&per_page=50").then(r => setBanks(unwrap(r) || [])).catch(() => {});
+    api.get("/master/bank-accounts?page=1&per_page=50").then(r => setBanks(activeOnly(unwrap(r)))).catch(() => {});
   }, []);
 
   async function handleSubmit() {
@@ -357,14 +345,6 @@ function CreateTemplateDialog({ onClose, onCreated }) {
                 className="glass-input" data-testid="tmpl-form-day" />
               <p className="text-xs text-muted-foreground">Hari ke-1 s/d 28 tiap bulan</p>
             </div>
-          </div>
-          <div className="flex items-center gap-3">
-            <input type="checkbox" id="auto-approve" checked={form.auto_approve}
-              onChange={e => setForm(f => ({ ...f, auto_approve: e.target.checked }))}
-              className="h-4 w-4 accent-primary" data-testid="tmpl-form-auto-approve" />
-            <Label htmlFor="auto-approve" className="cursor-pointer">
-              Auto-approve — Payment Run langsung siap tanpa approval manual
-            </Label>
           </div>
         </div>
         <DialogFooter className="gap-2">

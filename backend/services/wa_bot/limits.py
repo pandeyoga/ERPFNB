@@ -197,6 +197,7 @@ DOC_AMOUNT: dict[tuple[str, str], tuple[str, str]] = {
     **_doc_routes("stock_adjustment", "/api/inventory/adjustments", "id_", "approve", "reject"),
     **_doc_routes("payment_request", "/api/finance/payments", "pay_id", "submit", "approve", "reject", "mark-paid", "cancel"),
     **_doc_routes("employee_advance", "/api/hr/advances", "adv_id", "submit", "approve", "reject"),
+    **_doc_routes("employee_advance", "/api/me/advances", "adv_id", "cancel"),
     **_doc_routes("reimbursement", "/api/hr/reimbursements", "rid", "approve", "reject"),
     **_doc_routes("cash_voucher", "/api/finance/cash-bank/vouchers", "vid", "submit", "approve", "reject", "void"),
     **_doc_routes("fund_transfer", "/api/finance/cash-bank/transfers", "tid", "approve", "reject", "void"),

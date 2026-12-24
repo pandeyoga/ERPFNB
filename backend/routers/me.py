@@ -58,6 +58,12 @@ async def me_request_advance(body: AdvanceIn, user: dict = Depends(current_user)
                                                 reason=body.reason))
 
 
+@router.post("/api/me/advances/{adv_id}/cancel")
+async def me_cancel_advance(adv_id: str, user: dict = Depends(current_user)):
+    """Batalkan kasbon saya yang belum diputuskan."""
+    return ok_envelope(await ss.cancel_my_advance(adv_id, user=user))
+
+
 @router.get("/api/me/reimbursements")
 async def me_reimbursements(user: dict = Depends(current_user)):
     """Reimburse saya."""

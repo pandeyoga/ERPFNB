@@ -1,18 +1,18 @@
 """Shared helpers for reservation_service subpackage."""
 from __future__ import annotations
 
-import asyncio
 import logging
 
 from pymongo.errors import DuplicateKeyError
 import re
 import uuid
 from contextlib import asynccontextmanager
-from datetime import date, datetime, timedelta, timezone
+from datetime import date
 from typing import AsyncIterator, Optional
 
+from core.claims import short_lock
 from core.db import get_db
-from core.clock import now_utc
+from core.clock import date_label, now_utc, today_str
 from services._money.spec import mark
 from core.clock import now_iso as _now
 
@@ -33,28 +33,10 @@ async def reservation_day_lock(outlet_id: str, reservation_date: str) -> AsyncIt
     data 2026-12-12). Kunci = dokumen `reservation_locks` ber-`_id` unik (lintas worker/instance, tanpa replica set);
     kapasitas memakai jendela duduk yang tumpang tindih sehingga satu penghitung `$inc` per jam tidak cukup. Kunci yatim
     > `LOCK_TTL_SECONDS` diambil alih; menunggu > `LOCK_WAIT_SECONDS` → 409 `RESERVATION_BUSY`."""
-    from core.exceptions import ConflictError
-    db = get_db()
-    key = f"{outlet_id}|{reservation_date}"
-    token = uuid.uuid4().hex
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + LOCK_WAIT_SECONDS
-    while True:
-        now = datetime.now(timezone.utc)
-        try:
-            await db.reservation_locks.insert_one({"_id": key, "token": token,
-                                                   "expires_at": now + timedelta(seconds=LOCK_TTL_SECONDS)})
-            break
-        except DuplicateKeyError:
-            await db.reservation_locks.delete_one({"_id": key, "expires_at": {"$lt": now}})  # kunci yatim
-            if loop.time() >= deadline:
-                raise ConflictError("Reservasi di toko & tanggal ini sedang diproses permintaan lain — coba lagi",
-                                    code="RESERVATION_BUSY", field="reservation_time")
-            await asyncio.sleep(0.02)
-    try:
+    async with short_lock(f"{outlet_id}|{reservation_date}", coll=get_db()["reservation_locks"], ttl=LOCK_TTL_SECONDS,
+                          wait=LOCK_WAIT_SECONDS, code="RESERVATION_BUSY", field="reservation_time",
+                          message="Reservasi di toko & tanggal ini sedang diproses permintaan lain — coba lagi"):
         yield
-    finally:
-        await db.reservation_locks.delete_one({"_id": key, "token": token})
 
 
 # ────────────────────────────────────────────────
@@ -63,6 +45,29 @@ async def reservation_day_lock(outlet_id: str, reservation_date: str) -> AsyncIt
 
 def _normalize_phone(phone: str) -> str:
     return re.sub(r"[\s\-\(\)]", "", phone or "").strip()
+
+
+def require_guest_phone(phone: str) -> str:
+    """Nomor HP tamu yang sah, dirapikan (IJ-11). Satu aturan untuk form tamu, form staf, dan Asisten AI: hanya angka dan
+    tanda baca nomor, 10–15 digit. Dulu "12ab" dari form staf dan "081234" dari form tamu tersimpan."""
+    from core.exceptions import ValidationError
+    from services.customer_service import require_phone
+    try:
+        if not re.fullmatch(r"[0-9+()\-.\s]+", phone or ""):
+            raise ValidationError("bukan nomor")
+        require_phone(phone)
+    except ValidationError:
+        raise ValidationError("Nomor HP tamu tidak valid. Tulis angkanya lengkap, mis. 0812 3456 7890.",
+                              field="customer_phone", code="PHONE_INVALID")
+    return _normalize_phone(phone)
+
+
+def require_upcoming(reservation_date: str, field: str = "reservation_date") -> None:
+    """Tanggal reservasi hari ini (WIB) atau sesudahnya — yang bertanggal lampau tidak pernah masuk daftar menunggu."""
+    from core.exceptions import ValidationError
+    if str(reservation_date or "")[:10] < today_str():
+        raise ValidationError(f"Tanggal reservasi {date_label(reservation_date)} sudah lewat. Pilih hari ini atau sesudahnya.",
+                              field=field)
 
 
 def _phone_variants(phone: str) -> list[str]:

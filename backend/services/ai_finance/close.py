@@ -105,6 +105,7 @@ async def close_items(period: str) -> list[dict]:
     dst = await depreciation_status(period)
     add("depreciation", "Penyusutan aset belum dijalankan", dst["pending"],
         (f"{dst['posted']}/{dst['due']} aset sudah disusutkan" if dst["due"] else "")
+        + (f" · {dst['waiting_acquisition']} aset menunggu jurnal perolehannya diposting" if dst["waiting_acquisition"] else "")
         + (f" · {dst['entries_without_je']} entri tanpa jurnal" if dst["entries_without_je"] else ""),
         severity="warning", path="/finance/assets")
     return items

@@ -26,6 +26,8 @@ import { fmtRp, fmtDate, fmtNumber, fmtRelative, fmtApprovalAmount } from "@/lib
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
+import { approvalDocPath } from "@/lib/unifiedNav";
+import { yesterdaySales } from "@/portals/executive/salesReport";
 import { promptDialog } from "@/components/shared/confirmDialog";
 import { confirmQueueItem } from "@/components/shared/approvalDecision";
 
@@ -115,7 +117,7 @@ function PendingApprovalsWidget() {
             <div className="text-right shrink-0">
               <div className="text-xs text-muted-foreground">{it.amount_label}</div>
               <div className="text-sm font-semibold tabular-nums">
-                {it.amount != null ? fmtApprovalAmount(it) : it.days_count != null ? `${it.days_count} hari` : "—"}
+                {it.amount != null || it.days_count != null ? fmtApprovalAmount(it) : "—"}
               </div>
             </div>
             <Button size="sm" disabled={busy === `${it.entity_id}-approve`}
@@ -196,6 +198,8 @@ export default function OwnerCockpit() {
   const cash = data.cash_position || {};
   const sections = PRESET_SECTIONS[activePreset] || PRESET_SECTIONS[DEFAULT_PRESET];
 
+  const kemarin = yesterdaySales(digest);
+  const anomalyPath = approvalDocPath(user, "/finance/period-closing?phase=1");
   const firstName = user?.full_name?.split(" ")[0] || user?.name?.split(" ")[0] || "Owner";
 
   return (
@@ -271,13 +275,13 @@ export default function OwnerCockpit() {
           />
           <CompactStatCard
             testId="owner-kpi-anomalies"
-            label="Anomali 24 Jam"
+            label="Anomali Baru 24 Jam"
             value={digest.anomaly_count || 0}
             icon={AlertTriangle}
             color="aurora-6"
             tone={digest.anomaly_severe ? "danger" : "default"}
             sub={`${digest.anomaly_severe || 0} severe`}
-            onClick={() => navigate("/finance/period-closing?phase=1")}
+            onClick={anomalyPath ? () => navigate(anomalyPath) : undefined}
           />
         </div>
       </CollapsibleSection>
@@ -326,12 +330,14 @@ export default function OwnerCockpit() {
                   ))}
                 </ul>
               ) : (
-                <div className="text-xs text-muted-foreground italic">Tidak ada data sales kemarin yang tervalidasi.</div>
+                <div className="text-xs text-muted-foreground">Belum ada penjualan kemarin yang tervalidasi.</div>
               )}
               <div className="flex items-center justify-between pt-2 border-t border-border/50 text-sm font-semibold">
                 <span>Total revenue kemarin</span>
-                <span className="tabular-nums text-emerald-700 dark:text-emerald-400">{fmtRp(digest.yesterday_total || 0)}</span>
+                <span className={cn("tabular-nums", kemarin.empty ? "text-muted-foreground" : "text-emerald-700 dark:text-emerald-400")}
+                  data-testid="owner-yesterday-total">{kemarin.value}</span>
               </div>
+              {kemarin.note && <p className="text-xs text-muted-foreground" data-testid="owner-yesterday-note">{kemarin.note}</p>}
             </div>
           </div>
           )}
@@ -353,7 +359,7 @@ export default function OwnerCockpit() {
         <div className="glass-card p-4">
           <div className="flex items-center justify-between mb-2">
             <h3 className="text-sm md:text-base font-semibold flex items-center gap-2">
-              <AlertTriangle className="h-4 w-4 text-muted-foreground" /> Anomali 24 jam
+              <AlertTriangle className="h-4 w-4 text-muted-foreground" /> Anomali baru 24 jam
             </h3>
             <Badge variant={digest.anomaly_severe ? "destructive" : "outline"}>
               {digest.anomaly_count || 0}
@@ -365,18 +371,20 @@ export default function OwnerCockpit() {
                 <li key={i} className="text-xs text-muted-foreground line-clamp-2">
                   <span className={cn("font-semibold mr-1",
                     a.severity === "severe" ? "text-rose-700 dark:text-rose-400" : "text-amber-800 dark:text-amber-400")}>
-                    {a.type}
+                    {a.type_label || a.type}
                   </span>
                   {a.description}
                 </li>
               ))}
             </ul>
           ) : (
-            <p className="text-xs text-muted-foreground">Tidak ada anomali aktif.</p>
+            <p className="text-xs text-muted-foreground">Tidak ada anomali baru dalam 24 jam terakhir.</p>
           )}
-          <Button variant="outline" size="sm" asChild className="mt-3" data-testid="cockpit-open-anomaly-feed">
-            <Link to="/finance/period-closing?phase=1">Buka Anomaly Feed <ArrowRight /></Link>
-          </Button>
+          {anomalyPath && (
+            <Button variant="outline" size="sm" asChild className="mt-3" data-testid="cockpit-open-anomaly-feed">
+              <Link to={anomalyPath}>Lihat semua temuan <ArrowRight /></Link>
+            </Button>
+          )}
         </div>
 
         <div className="glass-card p-4">

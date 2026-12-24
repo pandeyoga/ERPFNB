@@ -42,8 +42,9 @@ async def _ensure_period_open(period: str) -> None:
                                                upsert=True)
         p = await db.accounting_periods.find_one({"period": period}) or {"status": "open"}
     if p["status"] in ("locked", "closed"):
+        from services._period.guards import refusal
         raise AuroraException(
-            f"Period {period} sudah {p['status']}, tidak bisa post journal",
+            refusal(period, "dikunci" if p["status"] == "locked" else "ditutup", p.get("lock_reason") or p.get("close_reason")),
             code="PERIOD_LOCKED", status_code=409,
         )
 

@@ -65,4 +65,8 @@ function fmtDate(d) {
   return new Date(d).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
 }
 
+/** Isi dialog pembatalan: nasib DP ditulis apa adanya (uangnya tidak kembali sendiri). */
+export const cancelDescription = (r) => `Reservasi atas nama ${r.customer_name || "-"} akan dibatalkan.${r.deposit_status === "paid"
+  ? ` DP ${fmtRp(r.deposit_amount)} belum dikembalikan otomatis: statusnya menjadi "${DEPOSIT_CONFIG.refund_pending.label}" sampai uangnya dikembalikan atau dinyatakan hangus lewat panel DP.` : ""}`;
+
 export { STATUS_CONFIG, DEPOSIT_CONFIG, PAYMENT_METHODS, RECEIVABLE_METHODS, dpTargetText, SOURCE_LABELS, fmtRp, fmtDate };

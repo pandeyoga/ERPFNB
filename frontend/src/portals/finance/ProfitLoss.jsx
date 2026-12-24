@@ -10,7 +10,7 @@
  * so the component renders without crashing.
  */
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Download } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { Input } from "@/components/ui/input";
@@ -21,6 +21,7 @@ import EmptyState from "@/components/shared/EmptyState";
 import DataTable from "@/components/shared/DataTable";
 import KpiCard from "@/components/shared/KpiCard";
 import { fmtRp, todayJakartaISO } from "@/lib/format";
+import { downloadCsv } from "@/lib/csv";
 import { toast } from "sonner";
 import useOutletScope from "@/hooks/useOutletScope";
 import { ScopeNote, StoreFilter } from "@/components/shared/ScopeControls";
@@ -37,6 +38,10 @@ function deltaPct(value, compare) {
   return (((value || 0) - compare) / Math.abs(compare)) * 100;
 }
 
+/** Bulatkan ke sen: pengurangan float menyisakan ekor seperti 1657034314.1100001 (ikut ke CSV). */
+const toSen = (n) => Math.round((n || 0) * 100) / 100;
+
+const NEEDS_COGS = new Set(["cogs", "gross_profit", "net_income"]);
 const SECTION_LABELS = { revenue: "Revenue", cogs: "Cost of Goods Sold (COGS)", expense: "Operating Expenses" };
 
 /**
@@ -46,7 +51,7 @@ const SECTION_LABELS = { revenue: "Revenue", cogs: "Cost of Goods Sold (COGS)", 
  *     sections: { revenue: [...], cogs: [...], expense: [...] },
  *     compare:  { revenue, cogs, expense, gross_profit, net_income },   // sisi pembanding
  *     base:     { …sama… },   // periode ini dalam rentang hari yang sama dengan pembanding (dasar Δ%)
- *     compareInfo: { label, partial, comparable, note },
+ *     compareInfo: { label, partial, comparable, note, cogsNote },   // cogsNote = HPP salah satu sisi belum ada
  *   }
  */
 function normalizeData(raw) {
@@ -78,8 +83,8 @@ function normalizeData(raw) {
   const revenueTotal = raw.revenue?.total || 0;
   const cogsTotal = raw.cogs?.total || 0;
   const expenseTotal = raw.expense?.total || 0;
-  const grossProfit = revenueTotal - cogsTotal;
-  const netIncome = raw.net_income ?? (grossProfit - expenseTotal);
+  const grossProfit = toSen(revenueTotal - cogsTotal);
+  const netIncome = raw.net_income ?? toSen(grossProfit - expenseTotal);
   const cmp = raw.compare || {};
 
   return {
@@ -101,12 +106,13 @@ function normalizeData(raw) {
     // bukan total bulan yang bisa sudah memuat jurnal akhir bulan (mis. payroll).
     compare: cmp.previous || {},
     base: cmp.current || {},
-    compareInfo: { label: cmp.label, partial: !!cmp.partial, comparable: !!cmp.comparable, note: cmp.note },
+    compareInfo: { label: cmp.label, partial: !!cmp.partial, comparable: !!cmp.comparable, note: cmp.note, cogsNote: cmp.cogs_note || null },
   };
 }
 
 export default function ProfitLoss() {
-  const [period, setPeriod] = useState(() => todayJakartaISO().slice(0, 7));
+  const [query] = useSearchParams();      // dari Overview: bulan yang sedang dilihat ikut terbawa
+  const [period, setPeriod] = useState(() => (/^\d{4}-\d{2}$/.test(query.get("period") || "") ? query.get("period") : todayJakartaISO().slice(0, 7)));
   const { outletId, params: scopeParams, storeFilter, belowGroup } = useOutletScope();
   const fileTag = useScopeTag(outletId); // nama file ekspor membawa konteks
   // Kolom pembanding (DESIGN_SYSTEM §10.7): Per brand bila konteks memuat > 1 brand, Per toko bila > 1 toko.
@@ -137,20 +143,10 @@ export default function ProfitLoss() {
 
   function exportCsv() {
     if (!data) return;
-    const lines = ["Section,Code,Name,Amount"];
-    ["revenue", "cogs", "expense"].forEach(sec => {
-      (data.sections[sec] || []).forEach(r => {
-        lines.push(`${sec},${r.code || ""},"${r.name || ""}",${r.amount || 0}`);
-      });
-    });
-    lines.push(`,,Gross Profit,${data.totals.gross_profit}`);
-    lines.push(`,,Net Income,${data.totals.net_income}`);
-    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url; a.download = withScopeTag(`PL-${period}.csv`, fileTag);
-    a.click();
-    URL.revokeObjectURL(url);
+    const rows = ["revenue", "cogs", "expense"].flatMap(sec =>
+      (data.sections[sec] || []).map(r => [sec, r.code, r.name, toSen(r.amount)]));
+    downloadCsv(withScopeTag(`PL-${period}.csv`, fileTag), ["Section", "Code", "Name", "Amount"], [
+      ...rows, ["", "", "Gross Profit", data.totals.gross_profit], ["", "", "Net Income", data.totals.net_income]]);
   }
 
   const hasAnyData = data && (
@@ -199,6 +195,9 @@ export default function ProfitLoss() {
               {data.compareInfo.note
                 || `Bulan ini masih berjalan, jadi persentase naik/turun membandingkan rentang hari yang sama: ${data.compareInfo.label}.`}
             </p>
+          )}
+          {data.compareInfo.cogsNote && (
+            <p className="text-xs text-muted-foreground" data-testid="pl-cogs-note">{data.compareInfo.cogsNote}</p>
           )}
 
           {effectiveView !== "total" ? (
@@ -266,7 +265,8 @@ export default function ProfitLoss() {
 /** KPI P&L dengan delta vs periode lalu → shared KpiCard (bukan tile lokal). Label delta menyebut rentangnya. */
 function PlKpi({ label, field, data, hint, testId, invertDelta }) {
   const info = data.compareInfo;
-  const d = info.comparable ? deltaPct(data.base?.[field], data.compare?.[field]) : null;
+  const usable = info.comparable && !(info.cogsNote && NEEDS_COGS.has(field));
+  const d = usable ? deltaPct(data.base?.[field], data.compare?.[field]) : null;
   const range = info.label || "vs bulan lalu";
   const deltaLabel = d != null ? (hint ? `${range} · ${hint}` : range) : hint;
   return <KpiCard label={label} value={fmtRp(data.totals[field] || 0)} delta={d} deltaLabel={deltaLabel} invertDelta={invertDelta} testId={testId} />;

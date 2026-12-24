@@ -17,16 +17,19 @@ async def _aggregate_balance_sen(
     outlet_id: str | None = None,
     scope=None,
     until: str | None = None,
+    since: str | None = None,
 ) -> dict[str, dict]:
     """Aggregate journal line totals by COA dalam integer sen (P3/F1 `$sum` `lines.*_sen`; F7a: penjumlahan di Python
     juga dalam sen, ADR-0012). Returns {coa_id: {period_dr, period_cr, cumulative_dr, cumulative_cr}} (int sen).
-    `until` (YYYY-MM-DD, ikut dihitung) = hanya jurnal bertanggal s.d. hari itu (pembanding bulan berjalan, M-023)."""
+    `until` (YYYY-MM-DD, ikut dihitung) = hanya jurnal bertanggal s.d. hari itu (pembanding bulan berjalan, M-023);
+    `since` = mulai tanggal itu, sehingga `cumulative_*` = Σ rentang since..until (lihat `reports.profit_loss_between`)."""
     db = get_db()
     result: dict[str, dict] = {coa_id: dict.fromkeys(_BAL_KEYS, 0) for coa_id in coa_ids}
+    dates = {**({"$gte": since} if since else {}), **({"$lte": until} if until else {})}
 
     pipeline = [
         {"$match": {"deleted_at": None, "status": "posted", "period": {"$lte": period},
-                    **({"entry_date": {"$lte": until}} if until else {})}},
+                    **({"entry_date": dates} if dates else {})}},
         {"$unwind": "$lines"},
         {"$match": {"lines.coa_id": {"$in": coa_ids}}},
         {"$match": coerce_scope(scope, outlet_id).line_match()},

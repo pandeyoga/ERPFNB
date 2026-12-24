@@ -48,12 +48,15 @@ async def _assert_close_order(period: str, action: str) -> None:
                               code="CLOSING_ORDER")
 
 
+_STATUS_ID = {"open": "terbuka", "closed": "ditutup", "locked": "dikunci"}
+
+
 async def _transition(period: str, *, to_status: str, user: dict, reason: Optional[str] = None,
                       allowed_from: tuple[str, ...]) -> dict:
     p = await register_period(period)     # periode belum terdaftar dibuat dengan status implisit (L-31)
     cur = p.get("status", "open")
     if cur == to_status:
-        raise ConflictError(f"Period {period} sudah {to_status}")
+        raise ConflictError(f"Periode {period} sudah {_STATUS_ID.get(to_status, to_status)}")
     if cur not in allowed_from:
         raise ValidationError(
             f"Tidak dapat ke '{to_status}' dari status '{cur}' (dibolehkan: {','.join(allowed_from)})"
@@ -91,7 +94,7 @@ async def close_period(period: str, *, user: dict, reason: Optional[str] = None)
     assert_period(period)
     cur = (await get_period(period)).get("status", "open")
     if cur != "open":
-        raise ConflictError(f"Period {period} sudah {cur}")
+        raise ConflictError(f"Periode {period} sudah {_STATUS_ID.get(cur, cur)}")
     res = await closing_checks(period)
     if res["summary"]["blockers"]:
         failures = [c for c in res["checks"] if c["status"] == "fail" and c.get("blocker")]

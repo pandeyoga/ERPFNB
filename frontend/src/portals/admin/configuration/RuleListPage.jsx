@@ -21,7 +21,7 @@ import EmptyState from "@/components/shared/EmptyState";
 import LoadingState from "@/components/shared/LoadingState";
 import RuleHistoryPanel from "@/components/shared/RuleHistoryPanel";
 import { useScope } from "@/components/shared/ScopePicker";
-import { ruleStatus, effectiveText } from "./configHelpers";
+import { RULE_LABELS, ruleStatus, effectiveText } from "./configHelpers";
 import { confirmDialog } from "@/components/shared/confirmDialog";
 
 export default function RuleListPage({
@@ -224,7 +224,7 @@ export default function RuleListPage({
               columns={[
                 { key: "name", label: "Nama", primary: true, render: (r) => (
                   <div>
-                    <div className="font-medium text-sm">{r.name || r.rule_type}</div>
+                    <div className="font-medium text-sm">{r.name || RULE_LABELS[r.rule_type] || r.rule_type}</div>
                     {r.description && (
                       <div className="text-xs text-muted-foreground line-clamp-1">{r.description}</div>
                     )}

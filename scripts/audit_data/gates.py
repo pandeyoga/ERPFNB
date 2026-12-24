@@ -93,6 +93,7 @@ DAFTAR_PUTIH_G3: dict[str, str] = {
     "me.py::me_payslip": "slip gaji milik sendiri (self_service.my_payslip)",
     "me.py::me_cancel_reimbursement": "pengajuan milik sendiri (self_service.cancel_my)",
     "me.py::me_cancel_overtime": "pengajuan milik sendiri (self_service.cancel_my)",
+    "me.py::me_cancel_advance": "kasbon milik sendiri (advances.cancel_own_advance: 404 bila bukan karyawannya; uji test_uat_r.py r8)",
     "notifications.py::mark_read": "notifikasi milik sendiri (filter user_id)",
     "uploads.py::get_meta": "pengunggah / izin domain entitas sumber (_assert_can_access_attachment)",
     "uploads.py::link": "pengunggah / izin domain entitas sumber (upload_service.link_attachment)",

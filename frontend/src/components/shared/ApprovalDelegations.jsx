@@ -28,7 +28,7 @@ export const APPROVAL_ENTITY_LABELS = {
   purchase_order: "Purchase Order",
   stock_adjustment: "Stock Adjustment",
   payment_request: "Payment Request",
-  employee_advance: "Employee Advance",
+  employee_advance: "Kasbon",
   budget: "Budget",
   leave_request: "Leave Request",
   stock_transfer: "Stock Transfer",

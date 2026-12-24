@@ -99,10 +99,11 @@ async def create_asset(
     body: AssetCreateIn,
     user: dict = Depends(require_perm("finance.asset.create")),
 ):
-    """Create new fixed asset (+ JE perolehan bila `acquisition_credit_id` diisi)."""
+    """Aset baru (+ JE perolehan bila `acquisition_credit_id` diisi: langsung hanya dengan izin finance.sod.override, selain
+    itu diajukan dan diposting orang lain)."""
     if body.outlet_id:
         enforce_outlet_scope(user, body.outlet_id)
-    asset = await fixed_asset_service.create_asset(body.to_payload(), user_id=user["id"])
+    asset = await fixed_asset_service.create_asset(body.to_payload(), user_id=user["id"], user=user)
     return ok_envelope(asset)
 
 
@@ -152,7 +153,8 @@ async def record_asset_acquisition(
 ):
     """Catat jurnal perolehan aset yang tersimpan tanpa jurnal, atau tandai sudah dicatat di dokumen lain."""
     await _asset_in_scope(asset_id, user)
-    return ok_envelope(await fixed_asset_service.record_acquisition(asset_id, body.to_payload(), user_id=user["id"]))
+    return ok_envelope(await fixed_asset_service.record_acquisition(asset_id, body.to_payload(), user_id=user["id"],
+                                                                   user=user))
 
 
 @router.delete("/{asset_id}")
@@ -199,8 +201,9 @@ async def post_depreciation_single(
         user_id=user["id"],
     )
     if result is None:  # P0-4: jangan tampilkan "berhasil" bila tidak ada jurnal penyusutan
-        raise AuroraException(f"Tidak ada penyusutan untuk aset ini pada {period} (aset tidak aktif atau nilai buku "
-                              "sudah = nilai residu)", code="NO_DEPRECIATION", status_code=409, field="period")
+        raise AuroraException(f"Tidak ada penyusutan untuk aset ini pada {period} (aset tidak aktif, dibeli sesudah bulan "
+                              "itu, atau nilai buku sudah = nilai residu)", code="NO_DEPRECIATION", status_code=409,
+                              field="period")
     return ok_envelope(result)
 
 

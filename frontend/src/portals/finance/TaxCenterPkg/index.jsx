@@ -214,7 +214,7 @@ export default function TaxCenter({ embedded = false, section }) {
                   onChange={(k, v) => { setLocalRates(p => ({...p, [k]: v})); saveRate(k, v); }}
                   pctDisplay={`${(parseFloat(localRates.TAX_PPN_RATE||0.12)*100).toFixed(0)}%`}
                   disabled={!config.ppn.enabled || saving}
-                  hint="PPN keluaran (invoice, e-Faktur) tidak memakai angka ini — lihat Profil Pajak di atas"
+                  hint="Dipakai untuk PO dari RFQ vendor PKP. 12% dihitung atas DPP 11/12 (efektif 11%). PPN keluaran memakai Profil Pajak di atas."
                 />
               </div>
               <InfoNote color="blue" title="PPN 12% × DPP nilai lain 11/12 sejak 1 Jan 2025">

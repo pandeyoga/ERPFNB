@@ -27,7 +27,7 @@ import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
 import { ApprovalButtons, ApprovalNote, confirmApprove, viewerDecision } from "@/components/shared/approvalDecision";
-import { canOpenPath } from "@/lib/unifiedNav";
+import { approvalDocPath, canOpenPath } from "@/lib/unifiedNav";
 
 import { fetchAll } from "@/lib/api";
 import KeyFacts from "@/components/shared/KeyFacts";
@@ -223,11 +223,13 @@ export default function PODetail() {
   const canSendApproved = can("procurement.po.send") && (
     po.status === "approved" || (!hasWf && po.status === "draft")
   );
-  const canCancel = can("procurement.po.cancel") && ["draft", "awaiting_approval", "approved", "sent"].includes(po.status);
+  // tanpa izin Cancel PO, pembuatnya masih boleh membatalkan draft buatannya sendiri (server: routers/procurement cancel_po)
+  const canCancel = (can("procurement.po.cancel") && ["draft", "awaiting_approval", "approved", "sent"].includes(po.status))
+    || (po.status === "draft" && po.created_by === user?.id && can("procurement.po.create"));
   const canCloseRemainder = can("procurement.po.cancel") && po.status === "partial";
   const canReceive = can("procurement.gr.post") && ["sent", "partial"].includes(po.status);
 
-  const docNo = po.doc_no || `PO ${po.id.slice(0, 8)}`;
+  const docNo = po.doc_no || "PO tanpa nomor";
 
   return (
     <div className="space-y-3 lg:space-y-4 max-w-5xl mx-auto" data-testid="po-detail-page">
@@ -284,6 +286,11 @@ export default function PODetail() {
             { label: "Estimasi tiba", value: po.expected_delivery_date ? fmtDate(po.expected_delivery_date) : "—", testId: "po-info-expected" },
             { label: "Termin pembayaran", value: `${po.payment_terms_days} hari`, testId: "po-info-terms" },
             { label: "Dikirim", hidden: !po.sent_at, value: po.sent_at && fmtDate(po.sent_at), testId: "po-info-sent-at" },
+            { label: "Dari PR", hidden: !po.pr_ids?.length, testId: "po-info-prs",
+              value: (po.pr_ids || []).map((p, i) => {
+                const to = approvalDocPath(user, `/procurement/pr/${p}`), no = po.pr_docs?.[p] || "PR";
+                return <span key={p}>{i > 0 && ", "}{to ? <Link to={to} className="text-primary hover:underline">{no}</Link> : no}</span>;
+              }) },
             { label: "Cek harga", hidden: !(priceSummary.above || priceSummary.overOffer), testId: "po-info-price-check",
               value: <span className="text-amber-800 dark:text-amber-400">{[priceSummary.above > 0 && `${priceSummary.above} baris > acuan +${alertPct}%`,
                 priceSummary.overOffer > 0 && `${priceSummary.overOffer} di atas penawaran vendor`].filter(Boolean).join(" · ")}</span> },

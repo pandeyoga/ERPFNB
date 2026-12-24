@@ -41,7 +41,7 @@ export default function AnomalyAnalyticsDashboard({ days = 30 }) {
 
       const statusData = [
         { name: "Terbuka", value: summary.counts.open },
-        { name: "Resolved", value: summary.counts.resolved },
+        { name: "Selesai", value: summary.counts.resolved },
       ];
 
       const typeData = (summary.by_type || []).map((t, i) => ({
@@ -62,7 +62,7 @@ export default function AnomalyAnalyticsDashboard({ days = 30 }) {
         counts: summary.counts,
       });
     } catch (e) {
-      toast.error("Failed to load analytics");
+      toast.error("Gagal memuat grafik anomali");
       console.error(e);
     } finally {
       setLoading(false);
@@ -87,25 +87,25 @@ export default function AnomalyAnalyticsDashboard({ days = 30 }) {
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <StatCard
           icon={AlertTriangle}
-          label="Total Anomalies"
+          label={`Terdeteksi ${days} hari terakhir`}
           value={data.counts.total}
           color="text-foreground"
         />
         <StatCard
           icon={AlertTriangle}
-          label="Severe"
+          label="Severe, belum selesai"
           value={data.counts.severe}
           color="text-red-700 dark:text-red-400"
         />
         <StatCard
           icon={Clock}
-          label="Open"
+          label="Belum selesai"
           value={data.counts.open}
           color="text-amber-800 dark:text-amber-400"
         />
         <StatCard
           icon={CheckCircle2}
-          label="Resolved"
+          label="Selesai"
           value={data.counts.resolved}
           color="text-emerald-700 dark:text-emerald-400"
         />
@@ -115,7 +115,7 @@ export default function AnomalyAnalyticsDashboard({ days = 30 }) {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {/* Severity Pie Chart */}
         <div className="glass-card p-4">
-          <h3 className="font-semibold mb-3 text-sm">Severity Distribution</h3>
+          <h3 className="font-semibold mb-3 text-sm">Tingkat temuan yang belum selesai</h3>
           <ResponsiveContainer width="100%" height={200}>
             <PieChart>
               <Pie
@@ -155,7 +155,7 @@ export default function AnomalyAnalyticsDashboard({ days = 30 }) {
       {/* Charts Row 2: Anomaly Types Breakdown */}
       <div className="glass-card p-4">
         <div className="flex items-center justify-between mb-3">
-          <h3 className="font-semibold text-sm">Anomaly Types (Last {days} days)</h3>
+          <h3 className="font-semibold text-sm">Tipe temuan yang belum selesai ({days} hari terakhir)</h3>
           <div className="flex items-center gap-1 text-xs">
             <span className="h-2 w-2 rounded-full bg-red-500" />
             <span className="mr-2">Severe</span>
@@ -175,13 +175,13 @@ export default function AnomalyAnalyticsDashboard({ days = 30 }) {
               <Bar dataKey="mild" stackId="a" fill={SEVERITY_COLORS.mild} name="Mild" />
             </BarChart>
           </ResponsiveContainer>
-        ) : <ChartEmpty message={`Belum ada anomali dalam ${days} hari terakhir.`} />}
+        ) : <ChartEmpty message={`Tidak ada temuan yang belum selesai dalam ${days} hari terakhir.`} />}
       </div>
 
       {/* Charts Row 3: Top Outlets by Anomaly Count */}
       {data.outletData.length > 0 && (
         <div className="glass-card p-4">
-          <h3 className="font-semibold mb-3 text-sm">Top Outlets by Anomaly Count</h3>
+          <h3 className="font-semibold mb-3 text-sm">Toko dengan temuan belum selesai terbanyak</h3>
           <ResponsiveContainer width="100%" height={240}>
             <BarChart data={data.outletData}>
               <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" opacity={0.3} />

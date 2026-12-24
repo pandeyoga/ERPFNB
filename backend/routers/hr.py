@@ -15,7 +15,7 @@ from core.security import (
 from models.money_in import AdvanceCreateIn, VoucherIssueIn, VoucherRedeemIn  # P1-10: body bermodel (validasi di batas)
 from models.hr_in import (  # P3 / G9: body bermodel (daftar-putih bertipe)
     ApplicationStatusIn, FocIn, IncentiveCalcIn, IncentiveSchemeIn, JobApplicationUpdateIn, JobListingIn, NoteIn,
-    PayrollCreateIn, ReasonIn, SalaryMasterIn, ServiceChargeCalcIn, ServiceChargePostIn,
+    PayrollCreateIn, PayrollDecisionIn, ReasonIn, SalaryMasterIn, ServiceChargeCalcIn, ServiceChargePostIn,
 )
 from services import approval_service, hr_service
 
@@ -395,17 +395,19 @@ async def create_payroll(body: PayrollCreateIn,
 
 
 @router.post("/payroll/{p_id}/approve")
-async def approve_payroll(p_id: str,
+async def approve_payroll(p_id: str, body: PayrollDecisionIn = Body(default=PayrollDecisionIn()),
                            user: dict = Depends(require_any_perm("hr.payroll.approve", "hr.advance.approve"))):
     await _payroll(p_id, user)
-    return ok_envelope(await hr_service.approve_payroll(p_id, user=user))
+    return ok_envelope(await hr_service.approve_payroll(
+        p_id, user=user, confirm_unposted_variable=body.confirm_unposted_variable))
 
 
 @router.post("/payroll/{p_id}/post")
-async def post_payroll(p_id: str,
+async def post_payroll(p_id: str, body: PayrollDecisionIn = Body(default=PayrollDecisionIn()),
                         user: dict = Depends(require_any_perm("hr.payroll.approve", "hr.advance.approve"))):
     await _payroll(p_id, user)
-    return ok_envelope(await hr_service.post_payroll(p_id, user=user))
+    return ok_envelope(await hr_service.post_payroll(
+        p_id, user=user, confirm_unposted_variable=body.confirm_unposted_variable))
 
 
 @router.post("/payroll/{p_id}/cancel")

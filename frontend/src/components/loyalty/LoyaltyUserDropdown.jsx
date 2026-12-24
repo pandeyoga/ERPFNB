@@ -61,7 +61,7 @@ export default function LoyaltyUserDropdown() {
             </span>
             <span className="text-muted-foreground">
               <span className="font-bold text-foreground">
-                {customer.total_points.toLocaleString()}
+                {customer.total_points.toLocaleString("id-ID")}
               </span>{" "}
               poin
             </span>

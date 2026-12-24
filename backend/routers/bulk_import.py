@@ -87,7 +87,7 @@ async def preview_import(
     file_bytes = await file.read()
 
     # Parse and validate
-    result = excel_import_service.parse_excel(entity_type, file_bytes)
+    result = await excel_import_service.preview_file(entity_type, file_bytes)
 
     # Audit log
     await audit_log(
@@ -136,8 +136,8 @@ async def commit_import(
 
     if parse_result["summary"]["valid"] == 0:
         raise ValidationError(
-            f"Tidak ada data valid untuk di-import. "
-            f"Total {parse_result['summary']['invalid']} rows dengan error."
+            "Tidak ada baris yang bisa diimpor. "
+            f"{parse_result['summary']['invalid']} baris masih salah; perbaiki lalu unggah ulang."
         )
 
     # Commit valid rows
@@ -145,6 +145,7 @@ async def commit_import(
         entity_type,
         parse_result["valid_rows"],
         user["id"],
+        parse_result["valid_row_nums"],
     )
 
     # Audit log

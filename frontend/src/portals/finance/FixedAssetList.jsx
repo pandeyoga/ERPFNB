@@ -9,7 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import DataTable from "@/components/shared/DataTable";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import PageHeader from "@/components/shared/PageHeader";
 import CompactStatCard from "@/components/shared/CompactStatCard";
@@ -17,7 +17,9 @@ import EmptyState from "@/components/shared/EmptyState";
 import StatusPill, { statusLabel } from "@/components/shared/StatusPill";
 import api from "@/lib/api";
 import { toast } from "sonner";
-import { formatCurrency } from "@/lib/format";
+import { fmtDate, formatCurrency, periodJakarta } from "@/lib/format";
+import { useAuth } from "@/lib/auth";
+import { permitted } from "@/lib/portalGate";
 import ListToolbar from "@/components/shared/ListToolbar";
 import useOutletScope from "@/hooks/useOutletScope";
 import { AcquisitionFields, AssetStoreField, acquisitionPayload, storeToPayload, useAcquisitionAccounts } from "./assetFormFields";
@@ -46,6 +48,8 @@ export default function FixedAssetList() {
   const [form, setForm] = useState(EMPTY_FORM);
   const [acquisition, setAcquisition] = useState(EMPTY_ACQUISITION);
   const [submitting, setSubmitting] = useState(false);
+  const [depPeriod, setDepPeriod] = useState(null); // null = dialog penyusutan tertutup
+  const { user } = useAuth();
   const { data: accounts, failed: accountsFailed } = useAcquisitionAccounts(addOpen);
   const { allOutlets, outletId: contextStore } = useOutletScope("", { form: true });
   const storeName = (id) => (id ? allOutlets.find((o) => o.id === id)?.name || "Toko tidak dikenal" : "Pusat");
@@ -98,7 +102,9 @@ export default function FixedAssetList() {
         salvage_value: parseFloat(form.salvage_value || 0),
         useful_life_years: parseInt(form.useful_life_years || 5),
       });
-      toast.success(res.data?.data?.acquisition_je_id
+      toast.success(res.data?.data?.acquisition_request_id
+        ? "Aset ditambahkan. Jurnal perolehannya diajukan dan masuk buku besar setelah diposting orang lain di Finance › Jurnal"
+        : res.data?.data?.acquisition_je_id
         ? "Aset ditambahkan dan jurnal perolehannya sudah dibuat"
         : "Aset ditambahkan tanpa jurnal baru, karena perolehannya sudah dicatat di jurnal lain");
       setAddOpen(false);
@@ -109,6 +115,21 @@ export default function FixedAssetList() {
     } catch (e) {
       toast.error(errMsg(e, "Gagal menambah aset"));
     } finally { setSubmitting(false); }
+  }
+
+  async function handleDepreciateAll() {
+    if (!depPeriod) { toast.error("Pilih periode"); return; }
+    setSubmitting(true);
+    try {
+      const out = (await api.post("/assets/depreciation/post", { period: depPeriod })).data?.data || {};
+      const rest = [[out.already_posted, "sudah diposting sebelumnya"], [out.waiting_acquisition, "menunggu jurnal perolehannya diposting"],
+        [out.skipped, "tidak perlu disusutkan"]].filter(([n]) => n > 0).map(([n, why]) => `${n} ${why}`);
+      const text = `Penyusutan ${fmtDate(`${depPeriod}-01`, "MMMM YYYY")}: ${[`${out.posted || 0} aset diposting`, ...rest].join(", ")}`;
+      if (out.posted) toast.success(text); else toast.info(text);
+      setDepPeriod(null);
+    } catch (e) {
+      toast.error(errMsg(e, "Gagal menjalankan penyusutan"));
+    } finally { setSubmitting(false); loadAssets(); }
   }
 
   const totalCost = assets.reduce((s, a) => s + (a.purchase_cost || 0), 0);
@@ -122,9 +143,18 @@ export default function FixedAssetList() {
         title="Fixed Assets"
         subtitle="Register aset tetap, depresiasi, dan disposal"
         actions={(
-          <Button onClick={() => setAddOpen(true)} data-testid="add-asset-btn">
-            <Plus /> Tambah Aset
-          </Button>
+          <>
+            {permitted(user, "finance.asset.depreciate") && (
+              <Button variant="outline" onClick={() => setDepPeriod(periodJakarta())} data-testid="depreciate-all-btn">
+                <TrendingDown /> Jalankan Penyusutan
+              </Button>
+            )}
+            {permitted(user, "finance.asset.create") && (
+              <Button onClick={() => setAddOpen(true)} data-testid="add-asset-btn">
+                <Plus /> Tambah Aset
+              </Button>
+            )}
+          </>
         )}
       />
 
@@ -209,6 +239,29 @@ export default function FixedAssetList() {
         </CardContent>
       </Card>
       </div>
+
+      <Dialog open={depPeriod !== null} onOpenChange={(o) => { if (!o) setDepPeriod(null); }}>
+        <DialogContent className="max-w-md" data-testid="depreciate-all-dialog">
+          <DialogHeader>
+            <DialogTitle>Jalankan Penyusutan Semua Aset</DialogTitle>
+            <DialogDescription>
+              Satu jurnal penyusutan dibuat untuk tiap aset yang masih punya nilai untuk disusutkan. Aset yang sudah
+              diposting pada periode ini tidak dihitung dua kali.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1.5">
+            <Label htmlFor="depreciate-all-period">Periode</Label>
+            <Input id="depreciate-all-period" type="month" value={depPeriod || ""} onChange={e => setDepPeriod(e.target.value)}
+              data-testid="depreciate-all-period" />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDepPeriod(null)} data-testid="depreciate-all-cancel">Batal</Button>
+            <Button onClick={handleDepreciateAll} disabled={submitting || !depPeriod} data-testid="depreciate-all-confirm">
+              {submitting && <Loader2 className="animate-spin" />} Jalankan
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Add Asset Dialog */}
       <Dialog open={addOpen} onOpenChange={setAddOpen}>

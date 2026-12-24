@@ -35,7 +35,7 @@ from utils.mongo_regex import prefix_match
 from core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from core.money import HALF_UP, cents_to_float, dual, read_cents, to_cents
 from services._money.spec import mark as money_mark
-from services.master_refs import bank_gl_account
+from services.master_refs import account_gl_slot, bank_gl_account
 from utils.number_series import next_doc_no
 from core.clock import now_iso as _now
 
@@ -115,15 +115,20 @@ async def _coa(coa_id: str, *, field: str = "gl_account_id") -> dict:
 
 async def gl_balances(coa_ids: list[str]) -> dict[str, float]:
     """Saldo buku (Dr − Cr) per akun dari jurnal terposting."""
+    return {k: cents_to_float(v or 0) for k, v in (await _gl_totals(coa_ids)).items()}
+
+
+async def _gl_totals(coa_ids: list[str]) -> dict[str, Optional[int]]:
+    """{akun: saldo buku dalam sen}; None = akun itu belum punya jurnal."""
     if not coa_ids:
         return {}
-    out = {c: 0 for c in coa_ids}   # integer sen (ADR-0012)
+    out: dict[str, Optional[int]] = dict.fromkeys(coa_ids)   # integer sen (ADR-0012)
     async for je in get_db().journal_entries.find(
             {"status": "posted", "deleted_at": None, "lines.coa_id": {"$in": coa_ids}}, {"_id": 0, "lines": 1}):
         for ln in je.get("lines") or []:
             if ln.get("coa_id") in out:
-                out[ln["coa_id"]] += read_cents(ln, "dr") - read_cents(ln, "cr")
-    return {k: cents_to_float(v) for k, v in out.items()}
+                out[ln["coa_id"]] = (out[ln["coa_id"]] or 0) + read_cents(ln, "dr") - read_cents(ln, "cr")
+    return out
 
 
 async def list_accounts(*, include_inactive: bool = False, outlet_ids: Optional[list[str]] = None) -> list[dict]:
@@ -137,7 +142,7 @@ async def list_accounts(*, include_inactive: bool = False, outlet_ids: Optional[
         q["outlet_id"] = {"$in": list(outlet_ids)}
     rows = [serialize(r) for r in await db.bank_accounts.find(q, {"_id": 0}).sort("code", 1).to_list(500)]
     gl_ids = [r["gl_account_id"] for r in rows if r.get("gl_account_id")]
-    bal = await gl_balances(gl_ids)
+    bal = await _gl_totals(gl_ids)
     coas = {c["id"]: c async for c in db.chart_of_accounts.find({"id": {"$in": gl_ids}}, {"_id": 0, "id": 1, "code": 1, "name": 1})}
     outlets = {o["id"]: o.get("name") async for o in db.outlets.find({}, {"_id": 0, "id": 1, "name": 1})}
     for r in rows:
@@ -145,7 +150,8 @@ async def list_accounts(*, include_inactive: bool = False, outlet_ids: Optional[
         r["type_label"] = ACCOUNT_TYPES.get(r["type"], r["type"])
         c = coas.get(r.get("gl_account_id")) or {}
         r["gl_account_code"], r["gl_account_name"] = c.get("code"), c.get("name")
-        r["balance"] = bal.get(r.get("gl_account_id")) if r.get("gl_account_id") else None
+        r["balance"] = cents_to_float(bal.get(r["gl_account_id"]) or 0) if r.get("gl_account_id") else None
+        r["has_journal"] = bal.get(r.get("gl_account_id")) is not None
         r["outlet_name"] = outlets.get(r.get("outlet_id"))
     return rows
 
@@ -188,12 +194,13 @@ async def save_account(payload: dict, *, user: dict, account_id: Optional[str] =
         raise ValidationError("Toko tidak dikenal", field="outlet_id")
     data.update({"currency": data.get("currency") or "IDR", "active": data.get("active", True) is not False,
                  "updated_at": _now(), "updated_by": user["id"]})
-    if existing:
-        data.pop("_id", None)
-        await db.bank_accounts.update_one({"id": account_id}, {"$set": data})
-    else:
-        data.update({"id": str(uuid.uuid4()), "created_at": _now(), "created_by": user["id"], "deleted_at": None})
-        await db.bank_accounts.insert_one(data)
+    async with account_gl_slot(data, existing):
+        if existing:
+            data.pop("_id", None)
+            await db.bank_accounts.update_one({"id": account_id}, {"$set": data})
+        else:
+            data.update({"id": str(uuid.uuid4()), "created_at": _now(), "created_by": user["id"], "deleted_at": None})
+            await db.bank_accounts.insert_one(data)
     await audit_log(user_id=user["id"], entity_type="bank_account", entity_id=data["id"],
                     action="update" if existing else "create")
     return serialize(await db.bank_accounts.find_one({"id": data["id"]}, {"_id": 0}))

@@ -12,9 +12,11 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from core.claims import claim_transition
+from core.clock import date_label
 from core.db import get_db
 from core.exceptions import ConflictError
 from models.reward import reward_benefit
+from services import outlet_reads
 from services.reward_service import redemption_benefits
 from services.system_settings_service import get_value
 
@@ -45,6 +47,16 @@ def _parse_float(val: Optional[str]) -> Optional[float]:
         return float(val)
     except (ValueError, TypeError):
         return None
+
+
+async def _in_submitted_sales(code: str) -> Optional[str]:
+    """Kalimat penolakan bila voucher sudah menjadi potongan di laporan penjualan yang diajukan. Tanpa ini voucher bisa
+    diserahkan sekali lagi di kasir, lalu laporannya gagal divalidasi Finance."""
+    s = await outlet_reads.awaiting_sales_with_voucher(code)
+    if not s:
+        return None
+    return (f"Voucher {code} sudah dipakai sebagai potongan di laporan penjualan {s['outlet_name']} tanggal "
+            f"{date_label(s['sales_date'])} yang menunggu validasi Finance, jadi tidak bisa dipakai lagi.").replace("  ", " ")
 
 
 async def validate_voucher(
@@ -162,6 +174,19 @@ async def validate_voucher(
         except (ValueError, AttributeError):
             pass
     
+    used_in = await _in_submitted_sales(code_clean)
+    if used_in:
+        return {
+            "valid": False,
+            "status": "used",
+            "discount_type": None,
+            "discount_value": 0,
+            "reward_name": redemption.get("reward_name", ""),
+            "expiry": expires_at,
+            "customer_id": redemption.get("customer_id"),
+            "message": used_in,
+        }
+
     # Check customer binding (jika rules require_customer_phone)
     voucher_customer_id = redemption.get("customer_id")
     if voucher_customer_id and customer_phone:
@@ -281,6 +306,9 @@ async def claim_at_outlet(code: str, *, outlet_id: Optional[str], staff_id: Opti
         return {"success": False, "message": "Voucher sudah kadaluarsa", "status": "expired"}
     if current_status != "pending":
         return {"success": False, "message": f"Status voucher tidak valid: {current_status}"}
+    used_in = await _in_submitted_sales(code)
+    if used_in:
+        return {"success": False, "message": used_in, "status": "in_daily_sales"}
 
     reference_id = str(uuid.uuid4())
     try:    # SEC-02 / M-285: satu kode diserahkan satu kali, juga saat dua kasir menekan bersamaan

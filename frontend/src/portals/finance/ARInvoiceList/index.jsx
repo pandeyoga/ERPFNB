@@ -139,10 +139,13 @@ export default function ARInvoiceList({ embedded = false }) {
   }, [invoices]);
 
   const handleSendInvoice = async (inv) => {
-    if (!(await confirmDialog(`Tandai invoice ${inv.invoice_no} sebagai terkirim?`))) return;
+    if (!(await confirmDialog({
+      title: `Kirim invoice ${inv.invoice_no}?`, confirmText: "Kirim", destructive: false, testId: "ar-send-confirm",
+      description: `${inv.customer_name || "Pelanggan"} · ${formatCurrency(inv.total_amount || 0)}. Jurnal piutang dibuat dan piutang ini mulai dihitung. Sesudah dikirim, invoice tidak bisa diedit.`,
+    }))) return;
     try {
       await api.post(`/ar/invoices/${inv.id}/send`);
-      toast.success("Invoice ditandai terkirim");
+      toast.success("Invoice terkirim dan piutangnya tercatat");
       invoicesQuery.refetch();
     } catch (e) { toast.error(e.response?.data?.errors?.[0]?.message || "Gagal"); }
   };

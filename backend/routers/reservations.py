@@ -57,7 +57,7 @@ async def create_public_reservation(body: PublicReservationIn):
         "status": result["status"],
         "member_created": result.get("member_created", False),
         "member_id": result.get("member_id"),
-        "message": "Reservasi Anda berhasil dikirim! Tim kami akan segera mengkonfirmasi.",
+        "message": "Reservasi Anda sudah kami terima dan menunggu konfirmasi outlet.",
     })
 
 

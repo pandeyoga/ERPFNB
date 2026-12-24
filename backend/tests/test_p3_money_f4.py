@@ -384,11 +384,12 @@ def test_kontrol_persediaan_tanpa_toleransi(db):
 
 def test_c_po_dari_penawaran_vendor_non_pkp_tanpa_ppn(db):
     """F4-C: PO dari penawaran RFQ vendor non-PKP tanpa PPN (dulu selalu tarif PPN berlaku → PPN masukan fiktif);
-    vendor PKP / status belum diisi → PPN tetap."""
+    vendor PKP → PPN; status belum diisi → tanpa PPN + catatan (`test_uat_p`)."""
     from services import rfq_service as rs
 
     async def go():
         await db.vendors.update_one({"id": "v2"}, {"$set": {"pkp": "non_pkp"}})
+        await db.vendors.update_one({"id": "v1"}, {"$set": {"pkp": "pkp"}})
         out = {}
         for vid in ("v1", "v2"):
             rfq = await rs.create_rfq({"outlet_id": "o1", "vendor_ids": ["v1", "v2"],
@@ -400,7 +401,7 @@ def test_c_po_dari_penawaran_vendor_non_pkp_tanpa_ppn(db):
         assert [ln["tax_rate"] for ln in out["v2"]["lines"]] == [0]
         assert out["v1"]["tax_total"] > 0
     run(go())
-    # isian form (`pkp`) diutamakan atas `is_pkp` lama; kosong/tidak ada = belum diketahui → PPN tetap
+    # isian form (`pkp`) diutamakan atas `is_pkp` lama; kosong/tidak ada = belum diketahui
     assert [rs.vendor_non_pkp(v) for v in ({"is_pkp": False}, {"pkp": "Non-PKP"}, {"pkp": "pkp", "is_pkp": False},
                                            {"is_pkp": True}, {}, None, {"pkp": ""})] == \
         [True, True, False, False, False, False, False]

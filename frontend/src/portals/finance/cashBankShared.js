@@ -34,6 +34,27 @@ export function useCashAccounts({ includeInactive = false } = {}) {
   return { accounts, loading, reload };
 }
 
+/** Baris master yang masih aktif — rekening nonaktif ditolak server saat dipakai membayar, jadi tidak ditawarkan. */
+export const activeOnly = (rows) => (rows || []).filter((r) => r.active !== false);
+
+/** Total saldo buku: rekening yang berbagi satu akun GL menampilkan saldo yang sama, jadi akunnya dihitung sekali. */
+export function sumBookBalance(accounts) {
+  const byGl = new Map((accounts || []).filter((a) => a.gl_account_id).map((a) => [a.gl_account_id, Number(a.balance) || 0]));
+  return [...byGl.values()].reduce((s, n) => s + n, 0);
+}
+
+const isCashCode = (c) => /^11[01]/.test(String(c.code || ""));   // = backend `cashflow_service._cash_coa_ids`
+
+/** Akun aset yang layak menjadi akun rekening: kelompok Kas & Bank (kode 11xx, atau seinduk dengan akun kas/bank) tanpa akun
+ *  piutang, + akun yang sudah terpasang. COA dengan pengkodean lain (tidak ada 110x/111x) → semua akun aset. */
+export function cashLikeCoas(coas, currentId) {
+  const rows = (coas || []).filter((c) => c.type === "asset");
+  const groups = new Set(rows.filter(isCashCode).map((c) => c.parent_id).filter(Boolean));
+  if (!rows.some(isCashCode)) return rows;
+  return rows.filter((c) => c.id === currentId
+    || ((/^11/.test(String(c.code || "")) || groups.has(c.parent_id)) && !/piutang|receivable/i.test(c.name || "")));
+}
+
 /** Akun COA yang bisa diposting; `types` membatasi jenis akun (mis. ["asset"]). */
 export function usePostableCoa(types) {
   const [coas, setCoas] = useState([]);

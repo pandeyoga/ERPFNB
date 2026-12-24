@@ -84,6 +84,38 @@ async def load(outlets: Optional[list[str]], first: date, last: date, *, brand: 
     return SalesDays(rows, await active_outlet_ids(outlets))
 
 
+async def day_report(on: date, outlets: Optional[list[str]] = None) -> dict:
+    """Siapa yang sudah melapor untuk satu hari: {"reported", "expected", "missing": [nama toko], "awaiting_validation"}.
+    `missing` = toko yang ditunggu dan belum punya laporan tervalidasi; `awaiting_validation` = jumlah laporan yang sudah
+    diajukan tetapi belum divalidasi Finance. Dipakai /owner, digest pagi, dan briefing (GKM-6: "Rp 0" ≠ belum lapor)."""
+    days = await load(outlets, on, on)
+    reported = days.reported(on)
+    expected = (days.expected(on) | reported) or days.active
+    names = {o["id"]: o.get("name") or o["id"] async for o in get_db().outlets.find(
+        {"id": {"$in": list(expected - reported)}}, {"_id": 0, "id": 1, "name": 1})}
+    return {"reported": len(reported), "expected": len(expected),
+            "missing": sorted(names.get(i, i) for i in expected - reported),
+            "awaiting_validation": await outlet_reads.count_awaiting_validation(outlet=outlets, on=on.isoformat())}
+
+
+def report_note(rep: dict) -> str:
+    """`day_report` → "5 dari 7 toko sudah melapor; belum: A, B (1 menunggu validasi)"; kosong bila semua sudah."""
+    if not rep["missing"]:
+        return ""
+    names = ", ".join(rep["missing"][:5]) + (f", dan {len(rep['missing']) - 5} lainnya" if len(rep["missing"]) > 5 else "")
+    wait = f" ({rep['awaiting_validation']} menunggu validasi)" if rep["awaiting_validation"] else ""
+    return f"{rep['reported']} dari {rep['expected']} toko sudah melapor; belum: {names}{wait}"
+
+
+def day_total_text(total: str, rep: dict) -> str:
+    """Total satu hari untuk pesan: nominal, dengan catatan toko yang belum melapor; tanpa laporan → bukan "Rp 0"."""
+    note = report_note(rep)
+    if rep["reported"]:
+        return f"{total} ({note})" if note else total
+    wait = f", {rep['awaiting_validation']} menunggu validasi" if rep["awaiting_validation"] else ""
+    return f"belum ada laporan (0 dari {rep['expected']} toko{wait})"
+
+
 def delta_pct(cur: tuple[int, int], prev: tuple[int, int]) -> Optional[float]:
     """Perubahan (%) dua jendela sama panjang dari `window()`. Jumlah hari terlapor sama → dari total; berbeda sedikit →
     dari rata-rata per hari terlapor; berbeda jauh atau tanpa data → None (tidak dibandingkan)."""

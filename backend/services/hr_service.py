@@ -17,6 +17,7 @@ from services._hr import (  # noqa: F401
     create_advance,
     submit_advance_for_approval,
     approve_advance,
+    cancel_own_advance,
     reject_advance,
     get_advance_approval_state,
     mark_advance_installment_paid,

@@ -24,3 +24,23 @@ test("lencana Tingkat Group + kas dibaca tanpa konteks brand/toko", async () => 
   expect(await screen.findByTestId("group-level-badge")).toHaveTextContent("Tingkat Group");
   await waitFor(() => expect(mockGet).toHaveBeenCalledWith("/finance/cash/position", expect.objectContaining({ scope: false })));
 });
+
+const buka = async (digest) => {
+  mockGet.mockImplementation((url) => Promise.resolve({ data: { data: {
+    "/owner/cockpit": { digest: { date: "2026-12-25", ...digest }, cash_position: {} }, "/approvals/queue": [],
+  }[url] || {} } }));
+  render(<OwnerCockpit />);
+  return screen.findByTestId("owner-yesterday-total");
+};
+
+test("GKM-6: kemarin belum dilaporkan ≠ Rp 0", async () => {
+  expect(await buka({ yesterday_total: 0, yesterday_report: { reported: 0, expected: 7, missing: ["A", "B"], awaiting_validation: 1 } }))
+    .toHaveTextContent("Menunggu validasi");
+  expect(screen.getByTestId("owner-yesterday-note")).toHaveTextContent("1 dari 7 toko sudah melapor, belum divalidasi Finance.");
+});
+
+test("GKM-6: sebagian toko sudah melapor → nominal + toko yang belum", async () => {
+  expect(await buka({ yesterday_total: 8700000, yesterday_report: { reported: 5, expected: 7, missing: ["Toko BSD", "Toko Bali"], awaiting_validation: 0 } }))
+    .toHaveTextContent("Rp 8.700.000");
+  expect(screen.getByTestId("owner-yesterday-note")).toHaveTextContent("5 dari 7 toko sudah melapor. Belum: Toko BSD, Toko Bali.");
+});

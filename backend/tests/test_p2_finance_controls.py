@@ -448,7 +448,7 @@ def test_l43_void_reconciled_voucher_rejected(db):
     async def go():
         ctx = await _base(db)
         acc = await cb.save_account({"code": "BCA-2", "name": "BCA Belanja", "type": "bank", "bank": "BCA",
-                                     "account_number": "456", "gl_account_id": ctx["coa"]["1110"]}, user=B)
+                                     "account_number": "456", "gl_account_id": ctx["coa"]["1111"]}, user=B)
         v = await cb.create_voucher({**_voucher(ctx, "Belanja"), "account_id": acc["id"]}, user=A)
         v = await cb.approve_voucher(v["id"], user=B)
         s = await _stmt(ctx, [("DEBIT BELANJA", -150_000)])

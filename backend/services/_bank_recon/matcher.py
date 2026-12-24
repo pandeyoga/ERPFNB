@@ -45,15 +45,43 @@ def match_score(
     return max(0.0, min(1.0, date_score * 0.5 + amount_score * 0.5 + ref_score))
 
 
+def pay_outflow_sen(p: dict) -> int:
+    """Uang yang keluar dari bank untuk satu PAY, NETO dari PPh dipotong (negatif, sen)."""
+    return -(read_cents(p, "amount") - read_cents(p, "wh_amount"))
+
+
+def bank_net_sen(je: dict, gl_account_id: str) -> int:
+    """Perubahan saldo akun bank `gl_account_id` oleh satu jurnal (masuk positif, sen)."""
+    return sum(read_cents(ln, "dr") - read_cents(ln, "cr") for ln in je.get("lines") or [] if ln.get("coa_id") == gl_account_id)
+
+
+def is_taken(cand: dict, used: set[str]) -> bool:
+    """Kandidat sudah dipakai baris lain — untuk payment run juga bila salah satu PAY di dalamnya sudah dipakai."""
+    return cand["target_id"] in used or any(m in used for m in cand.get("members") or ())
+
+
+def take(cand: dict, used: set[str]) -> None:
+    used.update([cand["target_id"], *(cand.get("members") or ())])
+
+
+async def used_targets(rows: list[dict]) -> set[str]:
+    """Id semua transaksi yang ditutup baris-baris cocok ini; payment run menutup dirinya dan setiap PAY di dalamnya."""
+    from services._finance.payment_runs import pays_of_runs
+    hit = [r for r in rows if r.get("matched") and r.get("match_target_id")]
+    runs = await pays_of_runs([r["match_target_id"] for r in hit if r.get("match_target_type") == "payment_run"])
+    return {r["match_target_id"] for r in hit} | {p for pays in runs.values() for p in pays}
+
+
 async def _build_candidates(
     *, start_date: str, end_date: str,
     bank_account_id: Optional[str] = None,
     gl_account_id: Optional[str] = None,
 ) -> list[dict]:
-    """Build match candidates from two sources:
+    """Build match candidates from three sources:
 
     1. payment_requests  — status='paid', filtered by bank_account_id
-    2. journal_entries   — posted entries where a line hits the bank GL account
+    2. payment_runs      — run posted berisi ≥ 2 PAY sebagai satu transfer senilai total bersihnya (`members` = PAY-nya)
+    3. journal_entries   — posted entries where a line hits the bank GL account
                            (identified by gl_account_id from bank_accounts.gl_account_id)
     """
     db = get_db()
@@ -82,12 +110,28 @@ async def _build_candidates(
             "doc_no": p.get("doc_no"), "reference": p.get("payment_ref"),
             # outflow, NET of withholding (bank only moves amount − wh_amount)
             "date": p.get("payment_date"),
-            "amount": cents_to_float(-(read_cents(p, "amount") - read_cents(p, "wh_amount"))),
+            "amount": cents_to_float(pay_outflow_sen(p)),
             "payee_name": payee_name, "description": p.get("description"),
             "reconciled": bool(p.get("reconciled_at")),
         })
 
-    # ── 2. Journal Entries (bank GL lines) ─────────────────────────────────
+    # ── 2. Payment run yang dibayar bank dengan satu transfer ──────────────
+    from services._finance.payment_runs import bank_transfers
+    pays = {c["target_id"]: c for c in cands}
+    for run in await bank_transfers(bank_account_id=bank_account_id, date_from=d_from, date_to=d_to):
+        members = list(dict.fromkeys(run["pay_ids"]))
+        if len(members) < 2 or not all(m in pays for m in members):
+            continue
+        cands.append({
+            "target_type": "payment_run", "target_id": run["id"], "members": members,
+            "doc_no": run.get("doc_no"), "reference": run.get("doc_no"), "date": run.get("payment_date"),
+            "amount": cents_to_float(-read_cents(run, "net_amount")), "payee_name": None,
+            "description": f"{len(members)} pembayaran dalam satu transfer: "
+                           + ", ".join(str(pays[m]["doc_no"]) for m in members[:6]) + (", …" if len(members) > 6 else ""),
+            "reconciled": any(pays[m]["reconciled"] for m in members),
+        })
+
+    # ── 3. Journal Entries (bank GL lines) ─────────────────────────────────
     if gl_account_id:
         je_q: dict = {
             "deleted_at": None,
@@ -101,9 +145,7 @@ async def _build_candidates(
             if je_id in seen_je_ids or je_id in pay_je_ids:  # FIN-15: PAY and its JE are one event
                 continue
             seen_je_ids.add(je_id)
-            # Sum all lines that hit the bank GL account
-            bank_lines = [l for l in je.get("lines", []) if l.get("coa_id") == gl_account_id]
-            net_amount = sum(read_cents(l, "dr") - read_cents(l, "cr") for l in bank_lines)   # integer sen
+            net_amount = bank_net_sen(je, gl_account_id)
             if net_amount == 0:
                 continue  # zero-net lines don't affect the bank balance
             cands.append({

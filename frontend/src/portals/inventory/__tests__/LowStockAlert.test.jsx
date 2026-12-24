@@ -1,5 +1,5 @@
 /** M-134: barang menipis dari beberapa toko → satu PR per toko; barang toko lain tidak pernah masuk PR toko pertama. */
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import LowStockAlert from "../LowStockAlert";
 
 const mockGet = jest.fn();
@@ -8,7 +8,8 @@ const mockNavigate = jest.fn();
 jest.mock("@/lib/api", () => ({ __esModule: true, default: { get: (...a) => mockGet(...a), post: (...a) => mockPost(...a) }, unwrap: (r) => r?.data?.data ?? null }));
 jest.mock("react-router-dom", () => ({ useNavigate: () => mockNavigate, useLocation: () => ({ pathname: "/", search: "" }), Link: ({ children, to, ...p }) => <a href={to} {...p}>{children}</a> }), { virtual: true });
 jest.mock("sonner", () => ({ toast: { error: jest.fn(), success: jest.fn(), info: jest.fn(), warning: jest.fn() } }));
-jest.mock("@/lib/auth", () => ({ useAuth: () => ({ can: () => true, user: {} }) }));
+jest.mock("@/lib/auth", () => ({ useAuth: () => ({ can: () => mockCanPR, user: {} }) }));
+let mockCanPR = true;
 const SCOPE = { scopedOutlets: [], outletId: "", setOutletId: () => {}, allLabel: "Semua toko" };
 jest.mock("@/hooks/useOutletScope", () => ({ __esModule: true, default: () => SCOPE }));
 
@@ -63,4 +64,27 @@ test("satu toko: tetap lewat form PR, barang pilihan yang tersaring kata kunci t
   expect(screen.getByTestId("low-selection-bar")).toHaveTextContent("2 item dari 1 toko");
   fireEvent.click(screen.getByTestId("low-create-pr"));
   expect(prYangTerbentuk()).toEqual([["o1", ["gula:5", "keju:4"]]]);
+});
+
+test("HP: tiap kartu hanya punya satu kotak centang untuk barisnya; Pilih semua ada di atas daftar", async () => {
+  render(<LowStockAlert />);
+  const card = await screen.findByTestId("low-row-card-gula-o1");
+  const boxes = within(card).getAllByRole("checkbox");
+  expect(boxes.map((b) => b.getAttribute("aria-label"))).toEqual(["Pilih gula — Toko o1"]);
+  fireEvent.click(boxes[0]);
+  expect(screen.getByTestId("low-create-pr")).toHaveTextContent("Buat PR (1)");
+  expect(screen.getAllByTestId("low-select-all")).toHaveLength(1);           // hanya di kepala tabel desktop
+  const all = screen.getByTestId("low-select-all-mobile");
+  expect(all).toHaveTextContent("Pilih semua (3 barang)");
+  fireEvent.change(screen.getByTestId("low-search"), { target: { value: "keju" } });
+  fireEvent.click(screen.getByTestId("low-select-all-mobile"));
+  expect(screen.getByTestId("low-create-pr")).toHaveTextContent("Buat PR (2)");   // gula yang sudah dipilih tidak hilang
+});
+
+test("tanpa izin membuat PR: daftar tetap terbaca, tanpa kotak centang", async () => {
+  mockCanPR = false;
+  render(<LowStockAlert />);
+  expect(await screen.findByTestId("low-row-card-gula-o1")).toHaveTextContent("gula");
+  expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+  mockCanPR = true;
 });

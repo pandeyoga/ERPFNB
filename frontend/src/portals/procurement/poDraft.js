@@ -20,6 +20,7 @@ export function openPrLines(pr) {
 }
 
 const r6 = (n) => Math.round(n * 1e6) / 1e6;
+const r2 = (n) => Math.round(n * 100) / 100;
 
 /** Baris dalam satuan dasar barang; satuan tak dikenal → apa adanya. */
 function toBase(ln, units) {
@@ -50,7 +51,11 @@ export function consolidateByOutlet(prs, units = {}) {
     }
   }
   return [...groups.values()].map(({ byItem, ...g }) => {
-    const lines = [...byItem.values()].map((l) => ({ ...l, unit_cost: l.qty > 0 ? l.total_cost / l.qty : 0 }));
+    // rata-rata dibulatkan ke sen; totalnya dari harga yang dibulatkan itu supaya sama dengan total PO-nya
+    const lines = [...byItem.values()].map((l) => {
+      const unit_cost = l.qty > 0 ? r2(l.total_cost / l.qty) : 0;
+      return { ...l, unit_cost, total_cost: l.qty * unit_cost };
+    });
     return { ...g, lines, total: lines.reduce((s, l) => s + l.total_cost, 0) };
   });
 }

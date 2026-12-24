@@ -23,7 +23,7 @@ import StatusPill from "@/components/shared/StatusPill";
 import EmptyState from "@/components/shared/EmptyState";
 import ErrorState from "@/components/shared/ErrorState";
 import DataTable from "@/components/shared/DataTable";
-import { fmtRp, fmtDate } from "@/lib/format";
+import { fmtRp, fmtDate, fmtQty } from "@/lib/format";
 import ListToolbar, { StatusTabs } from "@/components/shared/ListToolbar";
 import RowActions from "@/components/shared/RowActions";
 import { promptDialog } from "@/components/shared/confirmDialog";
@@ -42,9 +42,14 @@ export default function GRList() {
 
   // P1-17: selisih three-way match (harga invoice vs PO) memblokir pembayaran sampai disetujui
   async function approveMatch(gr) {
+    const m = gr.match || {};
+    const unitOf = (l) => (gr.lines || []).find((x) => x.po_line_index === l.po_line_index)?.unit || "";
+    const diffs = (m.lines || []).map((l) => `${l.item_name || "Barang"} (${fmtQty(l.qty)} ${unitOf(l)}): harga PO ${fmtRp(l.po_unit_cost)}, `
+      + `harga invoice ${fmtRp(l.invoice_unit_cost)}, selisih ${fmtRp(l.diff)}.`);
+    if (m.total_variance) diffs.push(`Total invoice ${fmtRp(m.invoice_total)}, total GR ${fmtRp(m.gr_total)}, selisih ${fmtRp(m.diff_total)}.`);
     const note = await promptDialog({
-      title: "Setujui selisih harga?", label: "Catatan persetujuan", required: true, multiline: true,
-      description: "Hutang tetap sebesar harga PO. Selisih dengan invoice vendor diselesaikan lewat nota debit/kredit.",
+      title: `Setujui selisih harga ${gr.doc_no}?`, label: "Catatan persetujuan", required: true, multiline: true, destructive: false,
+      description: [...diffs, "Hutang tetap sebesar harga PO. Selisih dengan invoice vendor diselesaikan lewat nota debit/kredit."].join("\n"),
       confirmText: "Setujui", testId: "gr-approve-match-dialog",
     });
     if (!note) return;
@@ -241,7 +246,7 @@ export default function GRList() {
           renderExpanded={(gr) => (
             <div className="space-y-2 text-sm" data-testid={`gr-detail-${gr.id}`}>
               <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs text-muted-foreground">
-                {gr.po_id && canOpenPath(user, `/procurement/po/${gr.po_id}`) && <span>PO: <Link to={`/procurement/po/${gr.po_id}`} className="text-foreground hover:underline" data-testid={`gr-po-link-${gr.id}`}>Lihat PO</Link></span>}
+                {gr.po_id && canOpenPath(user, `/procurement/po/${gr.po_id}`) && <span>PO: <Link to={`/procurement/po/${gr.po_id}`} className="text-foreground hover:underline" data-testid={`gr-po-link-${gr.id}`}>{gr.po_doc_no || "Lihat PO"}</Link></span>}
                 {gr.invoice_date && <span>Tgl invoice: <span className="text-foreground">{fmtDate(gr.invoice_date)}</span></span>}
                 {gr.payment_terms_days != null && <span>Termin: <span className="text-foreground">{gr.payment_terms_days} hari</span></span>}
                 {gr.notes && <span>Catatan: <span className="text-foreground">{gr.notes}</span></span>}

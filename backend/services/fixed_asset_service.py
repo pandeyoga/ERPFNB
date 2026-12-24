@@ -28,10 +28,11 @@ from __future__ import annotations
 
 import logging
 import re
+import uuid
 from calendar import monthrange
 from fractions import Fraction
 from itertools import accumulate
-from core.clock import period_now as _biz_period, today_str as _biz_today  # SSOT-11: WIB business date
+from core.clock import period_label, period_now as _biz_period, today_str as _biz_today  # SSOT-11: WIB business date
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -191,7 +192,6 @@ def _require_je(je: Optional[dict], what: str) -> dict:
 async def next_asset_code(category: str) -> str:
     """`<KATEGORI>-0001` dari seri nomor `FA-<KATEGORI>` (atomik, `utils.number_series`). Seri dibuat sekali dengan nilai
     awal = jumlah aset kategori itu, jadi penomoran data lama berlanjut."""
-    import uuid
     from utils.number_series import next_doc_no
     db = get_db()
     prefix = category.upper()[:4]
@@ -211,7 +211,24 @@ async def next_asset_code(category: str) -> str:
 # 2. CRUD
 # ────────────────────────────────────────────────
 
-async def create_asset(payload: dict, *, user_id: str) -> dict:
+async def _second_person(user: Optional[dict]) -> bool:
+    """Jurnal perolehan harus diposting orang lain? `user` = pengguna yang menekan tombol (None = proses internal/seed).
+    Aturannya sama dengan JE manual: langsung hanya dengan izin eksplisit `finance.sod.override`, dan itu tercatat."""
+    if user is None:
+        return False
+    from services._approval.permissions import has_sod_override
+    return not await has_sod_override(user)
+
+
+async def _log_direct(asset: dict, user: Optional[dict]) -> None:
+    if user is not None:
+        from services._approval.permissions import log_sod_override
+        await log_sod_override("fixed_asset", {**asset, "created_by": user["id"]}, user, action="post_now")
+
+
+async def create_asset(payload: dict, *, user_id: str, user: Optional[dict] = None) -> dict:
+    """Aset baru. Dengan akun lawan: jurnal perolehannya dibuat sekaligus, atau diajukan untuk diposting orang lain bila
+    pelakunya (`user`) tidak berizin melewati dua orang (`fixed_asset_requests`)."""
     from core.exceptions import require_fields
     require_fields(payload, "name", "purchase_date", "purchase_cost")
     db = get_db()
@@ -264,7 +281,11 @@ async def create_asset(payload: dict, *, user_id: str) -> dict:
     if not credit_acc:
         await db.fixed_assets.insert_one(doc)
         return serialize(doc)
-    return await _insert_with_acquisition(doc, credit_acc, acq_date, user_id=user_id)
+    if await _second_person(user):
+        return await _insert_with_request(doc, credit_acc, acq_date, user=user)
+    out = await _insert_with_acquisition(doc, credit_acc, acq_date, user_id=user_id)
+    await _log_direct(out, user)
+    return out
 
 
 async def _post_acquisition(asset: dict, asset_acc: str, credit_acc: str, entry_date: str, *, user_id: str) -> dict:
@@ -278,11 +299,54 @@ async def _post_acquisition(asset: dict, asset_acc: str, credit_acc: str, entry_
     ), "perolehan aset")
 
 
-async def record_acquisition(asset_id: str, payload: dict, *, user_id: str) -> dict:
-    """Catat perolehan aset yang tersimpan tanpa jurnal (M-497): JE perolehan, atau tandai "sudah dicatat".
+async def post_requested_acquisition(asset_id: str, *, asset_acc: str, credit_acc: str, entry_date: str,
+                                     user_id: str) -> dict:
+    """Orang kedua memposting jurnal perolehan yang diajukan (`fixed_asset_requests.post`) → jurnalnya. Aset yang sudah
+    berjurnal (proses sebelumnya berhenti di tengah) → jurnal yang sama dikembalikan."""
+    doc, origin = await _claim(asset_id, (*DISPOSABLE, "disposed"), "acquiring")
+    try:
+        outlet = await known_id("outlets", doc.get("outlet_id"))
+        je = await _post_acquisition({**doc, "outlet_id": outlet}, asset_acc, credit_acc, entry_date, user_id=user_id)
+    except BaseException:
+        await _release(asset_id, "acquiring", origin)
+        raise
+    await _finish(asset_id, "acquiring", {"status": origin, "acquisition_je_id": je["id"], "acquisition_credit_id": credit_acc})
+    return je
+
+
+async def _submit_acquisition(asset_id: str, method: str, asset_acc: str, credit_acc: str, entry_date: str, *,
+                              user: dict) -> dict:
+    """Perolehan aset lama tanpa jurnal → diajukan. Tanda di aset ditulis dulu (compare-and-set): dua orang yang mencatat
+    bersamaan hanya menghasilkan satu pengajuan."""
+    from services import fixed_asset_requests as requests
+    db, rid = get_db(), str(uuid.uuid4())
+    asset = await db.fixed_assets.find_one({"id": asset_id, "deleted_at": None}) or {}
+    if asset.get("acquisition_je_id"):
+        raise ConflictError("Jurnal perolehan aset ini sudah ada", code="ASSET_ACQUISITION_EXISTS")
+    if await requests.is_open(asset):
+        raise ConflictError(requests.WAITING, code="ASSET_ACQUISITION_SUBMITTED")
+    got = await db.fixed_assets.update_one(
+        {"id": asset_id, "acquisition_je_id": None, "acquisition_request_id": asset.get("acquisition_request_id")},
+        {"$set": {"acquisition_request_id": rid, "acquisition_method": method, "acquisition_credit_id": credit_acc}})
+    if not got.modified_count:
+        raise ConflictError(_BUSY)
+    try:
+        outlet = await known_id("outlets", asset.get("outlet_id"))
+        await requests.submit({**asset, "outlet_id": outlet}, asset_acc, credit_acc, entry_date, user=user, request_id=rid)
+    except BaseException:
+        await requests.release({"asset_id": asset_id}, rid)
+        raise
+    await requests.notify(asset, user=user)
+    return await get_asset(asset_id)
+
+
+async def record_acquisition(asset_id: str, payload: dict, *, user_id: str, user: Optional[dict] = None) -> dict:
+    """Catat perolehan aset yang tersimpan tanpa jurnal (M-497): JE perolehan (langsung, atau diajukan untuk orang kedua
+    — lihat `create_asset`), atau tandai "sudah dicatat".
 
     Sekali per aset: aset diklaim (status antara `acquiring`), dan JE unik per sumber `fixed_asset_acquisition:<id>`."""
     from core.audit import log as audit_log
+    from services.fixed_asset_requests import WAITING, is_open
     asset = await get_db().fixed_assets.find_one({"id": asset_id, "deleted_at": None})
     if not asset:
         raise NotFoundError("Aset tidak ditemukan")
@@ -295,6 +359,10 @@ async def record_acquisition(asset_id: str, payload: dict, *, user_id: str) -> d
         if payload.get("entry_date") and payload["entry_date"] < bought:
             raise ValidationError(f"Tanggal jurnal tidak boleh sebelum tanggal perolehan aset ({bought})", field="entry_date")
         entry_date = await _acquisition_date(payload.get("entry_date") or bought)
+        if await _second_person(user):
+            return await _submit_acquisition(asset_id, method, asset_acc, credit_acc, entry_date, user=user)
+    if await is_open(asset):
+        raise ConflictError(WAITING, code="ASSET_ACQUISITION_SUBMITTED")
     doc, origin = await _claim(asset_id, (*DISPOSABLE, "disposed"), "acquiring")
     fields = {"status": origin, "acquisition_method": method}
     try:
@@ -309,9 +377,36 @@ async def record_acquisition(asset_id: str, payload: dict, *, user_id: str) -> d
         await _release(asset_id, "acquiring", origin)
         raise
     await _finish(asset_id, "acquiring", fields)
+    if credit_acc:
+        await _log_direct(doc, user)
     await audit_log(user_id=user_id, entity_type="fixed_asset", entity_id=asset_id, action="record_acquisition",
                     after={k: v for k, v in fields.items() if k != "status"})
     return await get_asset(asset_id)
+
+
+async def _insert_with_request(doc: dict, credit_acc: str, acq_date: str, *, user: dict) -> dict:
+    """Aset + pengajuan jurnal perolehannya dalam satu transaksi; pemosting dikabari sesudah tersimpan."""
+    from core.tx import run_in_transaction, tx_active
+    from services import fixed_asset_requests as requests
+    db, rid = get_db(), str(uuid.uuid4())
+    doc.update({"acquisition_request_id": rid, "acquisition_credit_id": credit_acc})
+    state = {"inserted": False}
+
+    async def _write() -> None:
+        doc.pop("_id", None)
+        state["inserted"] = False
+        await db.fixed_assets.insert_one(doc)
+        state["inserted"] = True
+        await requests.submit(doc, doc["coa_asset_id"], credit_acc, acq_date, user=user, request_id=rid)
+
+    try:
+        await run_in_transaction(_write)
+    except BaseException:
+        if state["inserted"] and not tx_active():
+            await db.fixed_assets.delete_one({"id": doc["id"]})
+        raise
+    await requests.notify(doc, user=user)
+    return serialize(doc)
 
 
 async def _insert_with_acquisition(doc: dict, credit_acc: str, acq_date: str, *, user_id: str) -> dict:
@@ -395,6 +490,10 @@ async def delete_asset(asset_id: str) -> bool:
             or await db.asset_events.find_one({"asset_id": asset_id, "je_id": {"$nin": [None, ""]}}, {"_id": 1})):
         raise ConflictError("Aset sudah berjurnal (perolehan/penyusutan/pelepasan/revaluasi) — tidak bisa dihapus; "
                             "gunakan Pelepasan Aset")
+    from services.fixed_asset_requests import is_open
+    if await is_open(asset):
+        raise ConflictError("Jurnal perolehan aset ini sedang menunggu diposting — tarik atau tolak pengajuannya dulu di "
+                            "Finance › Jurnal", code="ASSET_ACQUISITION_SUBMITTED")
     res = await db.fixed_assets.update_one(
         {"id": asset_id, "deleted_at": None, "status": {"$in": [*DISPOSABLE, "disposed", None]}},
         {"$set": {"deleted_at": datetime.now(timezone.utc).isoformat()}},
@@ -489,17 +588,32 @@ def build_depreciation_schedule(asset: dict, months: int = 60) -> list[dict]:
     return schedule
 
 
-async def post_depreciation(asset_id: str, period: str, *, user_id: str) -> Optional[dict]:
-    """Posting penyusutan bulanan satu aset (idempoten per periode).
+def _bought(asset: dict) -> str:
+    return str(asset.get("purchase_date") or "")[:10]
 
-    Kembali: entri penyusutan (baru atau yang sudah ada), atau None bila aset tidak perlu disusutkan (bukan aktif,
-    nilai buku sudah = residu). Galat (periode tidak valid/ditutup, akun belum dipetakan, JE gagal) → 4xx dan TIDAK
-    ada perubahan pada aset maupun entri (L-01/R4-17)."""
+
+async def _depreciation_period(period) -> str:
+    """Bulan penyusutan yang sah: YYYY-MM, belum ditutup, dan bukan bulan depan (dulu Januari bisa disusutkan di bulan
+    Desember, sebelum Desembernya sendiri)."""
     from services._period import assert_period_unlocked
     period = str(period or "").strip()
     if not _PERIOD_RE.match(period):
         raise ValidationError(f"Periode tidak valid: {period!r} (format YYYY-MM)", field="period")
+    if period > _biz_period():
+        raise ValidationError(f"Penyusutan {period_label(period)} belum bisa diposting karena bulannya belum mulai",
+                              field="period", code="PERIOD_IN_FUTURE")
     await assert_period_unlocked(period, action="posting penyusutan")
+    return period
+
+
+async def post_depreciation(asset_id: str, period: str, *, user_id: str) -> Optional[dict]:
+    """Posting penyusutan bulanan satu aset (idempoten per periode).
+
+    Kembali: entri penyusutan (baru atau yang sudah ada), atau None bila aset tidak perlu disusutkan (bukan aktif,
+    dibeli sesudah bulan itu, nilai buku sudah = residu). Galat (periode tidak valid/ditutup, akun belum dipetakan, JE gagal) → 4xx dan TIDAK
+    ada perubahan pada aset maupun entri (L-01/R4-17)."""
+    from services.fixed_asset_requests import assert_booked
+    period = await _depreciation_period(period)
     db = get_db()
     asset = await db.fixed_assets.find_one({"id": asset_id, "deleted_at": None})
     if not asset or asset.get("status") not in DEPRECIABLE:
@@ -509,8 +623,9 @@ async def post_depreciation(asset_id: str, period: str, *, user_id: str) -> Opti
     existing = await db.depreciation_entries.find_one({"asset_id": asset_id, "period": period})
     if existing:
         return serialize(existing)
-    if calc_monthly_dep_sen(asset) <= 0:
+    if calc_monthly_dep_sen(asset) <= 0 or _bought(asset)[:7] > period:
         return None
+    await assert_booked(asset, "disusutkan")
     accum_id = await _accum_account(asset)        # mapping kosong → 409 sebelum ada perubahan
     exp_id = await _dep_expense_account(asset)
 
@@ -536,7 +651,7 @@ async def post_depreciation(asset_id: str, period: str, *, user_id: str) -> Opti
         from services import journal_service
         outlet = await known_id("outlets", doc.get("outlet_id"))
         je = _require_je(await journal_service._post_journal(
-            entry_date=period + "-01",
+            entry_date=max(period + "-01", _bought(doc)),     # dibeli tanggal 10 → penyusutannya tidak bertanggal 1
             description=f"Penyusutan {doc['name']} [{period}]",
             source_type=SOURCE_DEP,
             source_id=f"{asset_id}:{period}",
@@ -569,20 +684,23 @@ async def post_all_depreciation(period: str, *, user_id: str) -> dict:
 
     Tiap aset atomik (lihat post_depreciation). Bila ada aset yang gagal → 409 berisi rincian (aset yang berhasil tetap
     terposting; menjalankan ulang aman karena idempoten per periode) — tidak ada "sukses" palsu."""
-    from services._period import assert_period_unlocked
-    period = str(period or "").strip()
-    if not _PERIOD_RE.match(period):
-        raise ValidationError(f"Periode tidak valid: {period!r} (format YYYY-MM)", field="period")
-    await assert_period_unlocked(period, action="posting penyusutan")
+    from services.fixed_asset_requests import open_ids
+    period = await _depreciation_period(period)
     db = get_db()
     assets = await db.fixed_assets.find({"status": {"$in": list(DEPRECIABLE)}, "deleted_at": None}).to_list(None)
     if any(not a.get("coa_accum_dep_id") or not a.get("coa_dep_exp_id") for a in assets):
         await gl_mapping.resolve("accumulated_depreciation")      # mapping kosong → 409 sebelum aset mana pun diproses
         await gl_mapping.resolve("depreciation_expense")
-    posted = 0
-    skipped = 0
+    done = {e["asset_id"] async for e in db.depreciation_entries.find({"period": period}, {"_id": 0, "asset_id": 1})}
+    waiting = await open_ids(assets)      # harga perolehannya belum masuk buku besar → dilewati, dilaporkan terpisah
+    posted = already = skipped = 0
     failed: list[dict] = []
     for a in assets:
+        if a["id"] in done:
+            already += 1
+            continue
+        if a["id"] in waiting:
+            continue
         if int(a.get("useful_life_years", 0) or 0) <= 0:
             skipped += 1
             continue
@@ -600,7 +718,8 @@ async def post_all_depreciation(period: str, *, user_id: str) -> dict:
         detail = "; ".join(f"{f['asset_code']}: {f['error']}" for f in failed[:5])
         raise ConflictError(f"Penyusutan {period}: {posted} aset diposting, {len(failed)} gagal — {detail}",
                             code="DEPRECIATION_PARTIAL")
-    return {"period": period, "posted": posted, "skipped": skipped}
+    return {"period": period, "posted": posted, "already_posted": already, "waiting_acquisition": len(waiting - done),
+            "skipped": skipped}
 
 
 async def depreciation_status(period: str) -> dict:
@@ -608,7 +727,9 @@ async def depreciation_status(period: str) -> dict:
 
     `due` = aset yang disusutkan (umur > 0, dibeli ≤ periode); `posted` = punya entri berjurnal untuk periode itu;
     `pending` = due yang belum berjurnal dan masih punya nilai untuk disusutkan; `entries_without_je` = entri lama tanpa
-    jurnal (sebelum P0-4)."""
+    jurnal (sebelum P0-4); `waiting_acquisition` = aset yang harga perolehannya sendiri belum diposting orang kedua — tidak
+    dihitung `due`, karena belum bisa disusutkan."""
+    from services.fixed_asset_requests import open_ids
     try:
         y, m = int(period[:4]), int(period[5:7])
         end = f"{period}-{monthrange(y, m)[1]:02d}"
@@ -619,8 +740,11 @@ async def depreciation_status(period: str) -> dict:
     with_je = {e["asset_id"] for e in entries if e.get("je_id")}
     without_je = sum(1 for e in entries if not e.get("je_id"))
     due = pending = done = 0
-    async for a in db.fixed_assets.find({"deleted_at": None, "status": {"$nin": ["disposed"]}}, {"_id": 0}):
-        if int(a.get("useful_life_years", 0) or 0) <= 0 or str(a.get("purchase_date") or "")[:10] > end:
+    assets = [a async for a in db.fixed_assets.find({"deleted_at": None, "status": {"$nin": ["disposed"]}}, {"_id": 0})
+              if int(a.get("useful_life_years", 0) or 0) > 0 and _bought(a) <= end]
+    waiting = await open_ids(assets) - with_je
+    for a in assets:
+        if a["id"] in waiting:
             continue
         if a["id"] in with_je:
             due += 1
@@ -628,7 +752,8 @@ async def depreciation_status(period: str) -> dict:
         elif a.get("status") in (*DEPRECIABLE, "depreciating") and calc_monthly_dep_sen(a) > 0:
             due += 1
             pending += 1
-    return {"period": period, "due": due, "posted": done, "pending": pending, "entries_without_je": without_je}
+    return {"period": period, "due": due, "posted": done, "pending": pending, "entries_without_je": without_je,
+            "waiting_acquisition": len(waiting)}
 
 
 # ────────────────────────────────────────────────
@@ -652,6 +777,7 @@ async def dispose_asset(asset_id: str, payload: dict, *, user_id: str) -> dict:
     penjualan, asset_disposal_gain/loss); gagal → galat, aset tetap aktif dengan nilai buku semula."""
     from services._journal._common import normalize_entry_date
     from services._period import assert_period_unlocked
+    from services.fixed_asset_requests import assert_booked
     db = get_db()
     asset = await db.fixed_assets.find_one({"id": asset_id, "deleted_at": None})
     if not asset:
@@ -661,6 +787,7 @@ async def dispose_asset(asset_id: str, payload: dict, *, user_id: str) -> dict:
     if asset.get("status") not in DISPOSABLE:
         raise ConflictError(_BUSY if asset.get("status") in _IN_PROGRESS
                             else f"Aset berstatus '{asset.get('status')}' tidak bisa dilepas")
+    await assert_booked(asset, "dilepas")
 
     disposal_date = normalize_entry_date(payload.get("disposal_date") or _biz_today())
     await assert_period_unlocked(disposal_date[:7], action="pelepasan aset")
@@ -737,6 +864,7 @@ async def revalue_asset(asset_id: str, payload: dict, *, user_id: str) -> dict:
     gl_mapping `revaluation_surplus` (dulu kode 3300/3200 yang tidak ada → galat ditelan, register tetap berubah)."""
     from services._journal._common import normalize_entry_date
     from services._period import assert_period_unlocked
+    from services.fixed_asset_requests import assert_booked
     db = get_db()
     asset = await db.fixed_assets.find_one({"id": asset_id, "deleted_at": None})
     if not asset:
@@ -744,6 +872,7 @@ async def revalue_asset(asset_id: str, payload: dict, *, user_id: str) -> dict:
     if asset.get("status") not in DISPOSABLE:
         raise ConflictError(_BUSY if asset.get("status") in _IN_PROGRESS
                             else f"Aset berstatus '{asset.get('status')}' tidak bisa direvaluasi")
+    await assert_booked(asset, "direvaluasi")
     try:
         fair = to_cents(payload.get("new_fair_value") or 0, rounding=HALF_UP)   # P3/F7a: sen sejak validasi
     except (TypeError, ValueError):                                           # MoneyError ⊂ ValueError

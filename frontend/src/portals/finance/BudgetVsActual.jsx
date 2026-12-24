@@ -132,6 +132,13 @@ export default function BudgetVsActual({ embedded = false, onSwitchTab }) {
         />
       )}
 
+      {!perStore && data?.budget_from === "outlets" && (
+        <p className="text-sm text-muted-foreground" data-testid="bva-budget-from">
+          {scope === "group" ? "Belum ada budget tingkat Group" : "Belum ada budget tingkat brand"} untuk periode ini, jadi
+          budget di bawah adalah jumlah budget {data.budget_count} toko yang sudah disetujui.
+        </p>
+      )}
+
       {!perStore && !needsPick && data && !hasBudgets && (
         <Card className="border-dashed">
           <CardContent className="p-0">

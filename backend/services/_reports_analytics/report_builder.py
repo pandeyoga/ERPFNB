@@ -16,6 +16,17 @@ from services._reports_analytics._common import (
 MONEY_METRICS = frozenset({"sales", "purchase_value", "ap_exposure", "cogs", "gross_profit"})
 
 
+def _by_line(amount: int, lines: list[dict]) -> list[tuple[Any, int]]:
+    """Pecah nominal dokumen (sen) ke barisnya menurut nilai baris → [(item_id, bagian)] (Σ bagian = total persis)."""
+    weights = [read_cents(ln, "total_cost" if ln.get("total_cost") is not None else "total") for ln in lines]
+    tot = sum(weights)
+    if tot > 0 and all(w >= 0 for w in weights):
+        parts = allocate(amount, weights)
+    else:   # bobot nol/negatif: perilaku lama (bagian sebanding; Σ bobot 0 → 0)
+        parts = [prorate(amount, w, tot) if tot else 0 for w in weights]
+    return [(ln.get("item_id"), p) for ln, p in zip(lines, parts)]
+
+
 async def report_builder(
     *,
     dimensions: list[str],
@@ -72,8 +83,8 @@ async def report_builder(
     # Build aggregation result per dim_tuple
     agg: dict[tuple, dict[str, float]] = {}
 
-    # ---- Sales / transaction_count / gross_profit (sales side) ----
-    if any(m in metrics for m in ("sales", "transaction_count", "gross_profit")):
+    # ---- Sales / transaction_count (laporan harian) ----
+    if any(m in metrics for m in ("sales", "transaction_count")):
         for d in await outlet_reads.find_sales(status=outlet_reads.SALES_VALIDATED, date_from=period_from or None,
                                                date_to=period_to or None, outlet=list(outlet_ids) if outlet_ids else None,
                                                brand=list(brand_ids) if brand_ids else None):
@@ -87,8 +98,33 @@ async def report_builder(
             row["sales"] = row.get("sales", 0) + read_cents(d, "grand_total")
             row["transaction_count"] = row.get("transaction_count", 0.0) + float(d.get("transaction_count", 0) or 0)
 
-    # ---- Purchase value / PO count / GR count / AP exposure ----
-    if any(m in metrics for m in ("purchase_value", "po_count", "gr_count", "ap_exposure")):
+    def _category(item_id: Any) -> Any:
+        return (items_map.get(item_id) or {}).get("category_id")
+
+    # ---- AP exposure = sisa hutang di buku pembantu AP (sumber AP Aging; dulu nilai GR), bertanggal invoice ----
+    if "ap_exposure" in metrics:
+        aps = await finance_reads.find_ap(open_balance=True, vendor=list(vendor_ids) if vendor_ids else None,
+                                          outlet=list(outlet_ids) if outlet_ids else None,
+                                          invoice_from=period_from or None, invoice_to=period_to or None)
+        by_category = "category" in dimensions or bool(category_ids)
+        gr_lines = {g["id"]: g.get("lines") or [] for g in await procurement_reads.find_grs(
+            ids=[a["gr_id"] for a in aps if a.get("gr_id")], projection={"_id": 0, "id": 1, "lines": 1})} if by_category else {}
+        for ap in aps:
+            brand_id = (outlets_map.get(ap.get("outlet_id")) or {}).get("brand_id")
+            if brand_ids and brand_id not in brand_ids:
+                continue
+            balance, month = read_cents(ap, "balance"), (ap.get("invoice_date") or "")[:7]
+            parts = [(_category(item), part) for item, part in _by_line(balance, gr_lines.get(ap.get("gr_id"), []))] \
+                if by_category else []
+            for cat_id, part in parts or [(None, balance)]:     # hutang tanpa GR (saldo awal) = tanpa kategori
+                if category_ids and cat_id not in category_ids:
+                    continue
+                r = agg.setdefault(tuple(_dim_value(dim, ap.get("outlet_id"), brand_id, ap.get("vendor_id"), cat_id, month)
+                                         for dim in dimensions), {})
+                r["ap_exposure"] = r.get("ap_exposure", 0) + part
+
+    # ---- Purchase value / PO count / GR count ----
+    if any(m in metrics for m in ("purchase_value", "po_count", "gr_count")):
         for gr in await procurement_reads.find_grs(date_from=period_from or None, date_to=period_to or None,
                                                    vendor=list(vendor_ids) if vendor_ids else None,
                                                    outlet=list(outlet_ids) if outlet_ids else None):
@@ -101,23 +137,12 @@ async def report_builder(
             month = (gr.get("receive_date") or "")[:7]
 
             grand = read_cents(gr, "grand_total")
-            unpaid = not (gr.get("paid_at") or gr.get("payment_status") == "paid")
-            outstanding = max(grand - read_cents(gr, "paid_amount"), 0)  # RPT-06: open balance only
 
             # If category dimension requested → split by line.item.category
             if "category" in dimensions:
                 lines = gr.get("lines", [])
-                # Split grand_total weighted by line total — sisa terbesar (Σ bagian = total persis, sen)
-                line_totals = [read_cents(ln, "total_cost" if ln.get("total_cost") is not None else "total")
-                               for ln in lines]
-                tot = sum(line_totals)
-                if tot > 0 and all(lt >= 0 for lt in line_totals):
-                    gv_parts, ap_parts = allocate(grand, line_totals), allocate(outstanding, line_totals)
-                else:   # bobot nol/negatif: perilaku lama (bagian sebanding; Σ bobot 0 → 0)
-                    gv_parts = [prorate(grand, lt, tot) if tot else 0 for lt in line_totals]
-                    ap_parts = [prorate(outstanding, lt, tot) if tot else 0 for lt in line_totals]
-                for ln, gv, ap in zip(lines, gv_parts, ap_parts):
-                    cat_id = (items_map.get(ln.get("item_id"), {}) or {}).get("category_id")
+                for item_id, gv in _by_line(grand, lines):
+                    cat_id = _category(item_id)
                     if category_ids and cat_id not in category_ids:
                         continue
                     dim_key = tuple(_dim_value(dim, outlet_id, brand_id, vendor_id, cat_id, month) for dim in dimensions)
@@ -125,8 +150,6 @@ async def report_builder(
                     r["purchase_value"] = r.get("purchase_value", 0) + gv
                     r["po_count"] = r.get("po_count", 0.0)  # po_count is per PO - skip line split
                     r["gr_count"] = r.get("gr_count", 0.0) + (1 / max(len(lines), 1))
-                    if unpaid:
-                        r["ap_exposure"] = r.get("ap_exposure", 0) + ap
             else:
                 if category_ids:
                     continue  # filter doesn't apply at GR level
@@ -134,8 +157,6 @@ async def report_builder(
                 r = agg.setdefault(dim_key, {})
                 r["purchase_value"] = r.get("purchase_value", 0) + grand
                 r["gr_count"] = r.get("gr_count", 0.0) + 1
-                if unpaid:
-                    r["ap_exposure"] = r.get("ap_exposure", 0) + outstanding
 
         # PO count
         if "po_count" in metrics:
@@ -155,20 +176,19 @@ async def report_builder(
                 r = agg.setdefault(dim_key, {})
                 r["po_count"] = r.get("po_count", 0.0) + 1
 
-    # ---- COGS / Gross Profit (JE side) ----
+    # ---- COGS / Gross Profit (JE side) ---- laba kotor = pendapatan bersih − HPP di buku besar, sama dengan Laba Rugi
+    # (dulu memakai total laporan harian yang masih memuat pajak & service charge)
     if any(m in metrics for m in ("cogs", "gross_profit")):
-        # Find COGS COA ids
-        cogs_coa_ids: list[str] = []
-        async for c in db.chart_of_accounts.find({"type": "cogs", "is_postable": True, "deleted_at": None}):
-            cogs_coa_ids.append(c["id"])
-        if cogs_coa_ids:
+        pl_type = {c["id"]: c["type"] async for c in db.chart_of_accounts.find(
+            {"type": {"$in": ["cogs", "revenue"] if "gross_profit" in metrics else ["cogs"]}, "is_postable": True,
+             "deleted_at": None}, {"_id": 0, "id": 1, "type": 1})}
+        if pl_type:
             for je in await finance_reads.find_posted_journals(date_from=period_from or None, date_to=period_to or None):
                 month = (je.get("entry_date") or je.get("period") or "")[:7]
                 for ln in je.get("lines", []):
-                    if ln.get("coa_id") not in cogs_coa_ids:
-                        continue
-                    cogs_amt = read_cents(ln, "dr") - read_cents(ln, "cr")
-                    if cogs_amt == 0:
+                    kind = pl_type.get(ln.get("coa_id"))
+                    amount = (read_cents(ln, "dr") - read_cents(ln, "cr")) * (-1 if kind == "revenue" else 1) if kind else 0
+                    if amount == 0:
                         continue
                     outlet_id = ln.get("dim_outlet")
                     if outlet_ids and outlet_id not in outlet_ids:
@@ -179,14 +199,14 @@ async def report_builder(
                         continue
                     dim_key = tuple(_dim_value(dim, outlet_id, brand_id, None, None, month) for dim in dimensions)
                     r = agg.setdefault(dim_key, {})
-                    r["cogs"] = r.get("cogs", 0) + cogs_amt
+                    r[kind] = r.get(kind, 0) + amount
 
     # Compute derived gross_profit & finalize
     rows_out: list[dict[str, Any]] = []
     grand_totals: dict[str, float] = {m: 0 if m in MONEY_METRICS else 0.0 for m in metrics}
     for dim_key, vals in agg.items():
         if "gross_profit" in metrics:
-            vals["gross_profit"] = vals.get("sales", 0) - vals.get("cogs", 0)
+            vals["gross_profit"] = vals.get("revenue", 0) - vals.get("cogs", 0)
         # Extract only requested metrics
         out_row: dict[str, Any] = {}
         for i, dim in enumerate(dimensions):

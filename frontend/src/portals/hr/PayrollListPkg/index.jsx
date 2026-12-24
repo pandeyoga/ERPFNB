@@ -29,6 +29,7 @@ import useOutletScope from "@/hooks/useOutletScope";
 
 import PayrollFormDialog from "./PayrollFormDialog";
 import PayrollDetailDialog from "./PayrollDetailDialog";
+import { payrollOutletName, runPayrollAction } from "./payrollActions";
 import { SalaryMasterDialog, SalaryImportDialog } from "./SalaryDialogs";
 import useExcelExport from "@/hooks/useExcelExport";
 
@@ -44,8 +45,11 @@ export default function PayrollList({ embedded = false }) {
   const [editSm, setEditSm] = useState(null); // employee data being edited
   const [importOpen, setImportOpen] = useState(false);
 
-  const canApprove = ["hr.advance.approve", "hr.payroll.approve", "hr.payroll.manage", "*"]
-    .some((p) => (user?.permissions || []).includes(p));
+  // Sama dengan izin route: membuat & membatalkan (manage) berbeda dari menyetujui & memposting (approve)
+  const can = (...codes) => ["*", "hr.advance.approve", ...codes].some((p) => (user?.permissions || []).includes(p));
+  const canManage = can("hr.payroll.manage");
+  const canApprove = can("hr.payroll.approve");
+  const outletName = (it) => payrollOutletName(it, outlets);
   const { downloading, exportXlsx } = useExcelExport();
 
   // Payroll cycles — always loaded
@@ -95,12 +99,12 @@ export default function PayrollList({ embedded = false }) {
           {downloading ? "Mengunduh…" : "Ekspor Excel"}
         </Button>
       )}
-      {tab === "cycles" && canApprove && (
+      {tab === "cycles" && canManage && (
         <Button onClick={() => setShowForm(true)} data-testid="hr-payroll-create">
           <Plus /> Buat Payroll
         </Button>
       )}
-      {tab === "salary" && canApprove && (
+      {tab === "salary" && canManage && (
         <Button variant="outline" onClick={() => setImportOpen(true)} data-testid="salary-import-btn">
           <Upload /> Impor Excel/CSV
         </Button>
@@ -136,7 +140,7 @@ export default function PayrollList({ embedded = false }) {
           ) : items.length === 0 ? (
             <EmptyState icon={CalendarClock} title="Belum ada payroll cycle"
               description="Generate payroll bulanan untuk membuat draft, lalu posting ke jurnal."
-              action={canApprove ? <Button size="sm" onClick={() => setShowForm(true)}><Plus /> Buat Payroll</Button> : null} />
+              action={canManage ? <Button size="sm" onClick={() => setShowForm(true)}><Plus /> Buat Payroll</Button> : null} />
           ) : (
             <div className="glass-card overflow-hidden" data-testid="payroll-cycles-table">
               <DataTable
@@ -147,7 +151,7 @@ export default function PayrollList({ embedded = false }) {
                 columns={[
                   { key: "doc_no", label: "Doc No", primary: true, render: (it) => <span className="font-mono text-xs whitespace-nowrap">{it.doc_no}</span> },
                   { key: "period", label: "Period", render: (it) => <span className="font-mono whitespace-nowrap">{it.period}</span> },
-                  { key: "outlet", label: "Outlet", render: (it) => <span className="text-sm whitespace-nowrap">{outlets.find(o => o.id === it.outlet_id)?.name || "Group-wide"}</span> },
+                  { key: "outlet", label: "Outlet", render: (it) => <span className="text-sm whitespace-nowrap">{outletName(it)}</span> },
                   { key: "total_gross", label: "Gross", numeric: true, sortable: true, render: (it) => <span className="text-sm whitespace-nowrap">{fmtRp(it.total_gross)}</span> },
                   { key: "total_bpjs_employee", label: "BPJS", numeric: true, render: (it) => <span className="text-xs text-amber-800 dark:text-amber-400 whitespace-nowrap">{it.total_bpjs_employee ? fmtRp(it.total_bpjs_employee) : "-"}</span> },
                   { key: "total_pph21", label: "PPh21", numeric: true, render: (it) => <span className="text-xs text-red-700 dark:text-red-400 whitespace-nowrap">{it.total_pph21 ? fmtRp(it.total_pph21) : "-"}</span> },
@@ -165,8 +169,8 @@ export default function PayrollList({ embedded = false }) {
                       onClick={async (e) => {
                         e.stopPropagation();
                         try {
-                          await api.post(`/hr/payroll/${it.id}/${action}`);
-                          toast.success(action === "post" ? "Payroll di-posting ke jurnal" : "Payroll disetujui");
+                          if (!(await runPayrollAction(it, action, outletName(it)))) return;
+                          toast.success(action === "post" ? "Payroll diposting ke jurnal" : "Payroll disetujui");
                           await refetchCycles();
                         } catch (err) { toast.error(unwrapError(err)); }
                       }}
@@ -218,7 +222,7 @@ export default function PayrollList({ embedded = false }) {
                     : <X className="h-4 w-4 text-muted-foreground mx-auto" aria-label="Tidak terdaftar BPJS" /> },
                 ]}
                 rowAction={(sm) => (
-                  canApprove ? (
+                  canManage ? (
                     <Button size="icon-sm" variant="ghost" onClick={() => setEditSm(sm)}
                             aria-label={`Ubah salary master ${sm.employee_name}`} title="Ubah salary master"
                             data-testid={`edit-sm-${sm.employee_id}`}>
@@ -234,10 +238,14 @@ export default function PayrollList({ embedded = false }) {
 
       {/* Dialogs */}
       <PayrollFormDialog open={showForm} onOpenChange={setShowForm}
-        outlets={outlets} onCreated={async () => { setShowForm(false); await refetchCycles(); }} />
+        outlets={outlets} onCreated={async (p) => {
+          setShowForm(false);
+          if (p?.unposted_variable?.length) setDetailId(p.id); // peringatannya dibaca sebelum disetujui
+          await refetchCycles();
+        }} />
       <PayrollDetailDialog pid={detailId} open={!!detailId}
         onOpenChange={(v) => !v && setDetailId(null)}
-        outlets={outlets} canApprove={canApprove}
+        outlets={outlets} canApprove={canApprove} canManage={canManage}
         onPosted={async () => { setDetailId(null); await refetchCycles(); }}
         onChanged={refetchCycles} />
       {editSm && (

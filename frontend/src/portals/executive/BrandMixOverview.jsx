@@ -22,6 +22,7 @@ import {
   Legend,
 } from "recharts";
 import api, { unwrap } from "@/lib/api";
+import { usePeriodParam, withPeriod } from "./usePeriodParam";
 import PageHeader from "@/components/shared/PageHeader";
 import CompactStatCard from "@/components/shared/CompactStatCard";
 import LoadingState from "@/components/shared/LoadingState";
@@ -55,7 +56,7 @@ const COLORS = ["#7C3AED", "#3B82F6", "#10B981", "#F59E0B", "#EC4899", "#06B6D4"
 export default function BrandMixOverview({ embedded = false }) {
   const navigate = useNavigate();
   const [data, setData] = useState(null);
-  const [period, setPeriod] = useState(() => periodJakarta());
+  const [period, setPeriod] = usePeriodParam();
   const [loading, setLoading] = useState(true);
   const [sortBy, setSortBy] = useState("revenue"); // revenue | gp_pct
 
@@ -226,7 +227,7 @@ export default function BrandMixOverview({ embedded = false }) {
               <button
                 type="button"
                 key={key}
-                onClick={() => navigate(`/executive/brand/${b.brand_id || b.id}`)}
+                onClick={() => navigate(withPeriod(`/executive/brand/${b.brand_id || b.id}`, period))}
                 className="glass-card p-4 text-left hover:shadow-md transition group"
                 data-testid={`brand-mix-card-${b.brand_id || i}`}
               >

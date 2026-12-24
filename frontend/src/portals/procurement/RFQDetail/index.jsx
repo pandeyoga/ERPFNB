@@ -33,6 +33,12 @@ import useOutletScope from "@/hooks/useOutletScope";
 import { fmtDate } from "@/lib/format";
 import ItemUnitField, { rescale, useItemUnits } from "../ItemUnitField";
 
+/** PPN di PO hasil RFQ mengikuti status PKP vendor (server: rfq_service._po_from_quote). */
+const PPN_NOTE = {
+  pkp: "Vendor ini PKP, jadi jumlah itu sudah termasuk PPN.",
+  non_pkp: "Vendor ini bukan PKP, jadi PO tanpa PPN.",
+  unknown: "Status PKP vendor ini belum diisi, jadi PO dibuat tanpa PPN. Bila vendor ini PKP, isi dulu statusnya di Master Data › Vendors.",
+};
 const BLANK_LINE = { item_id: null, item_name: "", qty: 1, uom: "pcs", est_unit_price: 0 };
 
 // ──── RFQ Create Form (when navigating to /rfq/new)
@@ -317,6 +323,8 @@ export default function RFQDetail() {
   };
 
   const handleSaveQuote = async () => {
+    const minus = quoteForm.lines.find(l => Number(l.unit_price) < 0);
+    if (minus) return toast.error(`Harga ${minus.item_name} tidak boleh kurang dari 0. Kosongkan bila vendor tidak menawar barang itu.`);
     setSaving(true);
     try {
       await api.post(`/rfq/${id}/quotes/${quoteVendorId}`, {
@@ -338,9 +346,10 @@ export default function RFQDetail() {
     if (!rfq.outlet_id) { setActiveTab("overview"); toast.error("Pilih toko tujuan RFQ dulu — PO dikirim ke toko itu"); return; }
     const quote = rfq.quotes?.find(q => q.vendor_id === vendorId);
     const missing = quote?.missing_items || [];
+    const poTotal = (quote?.total_est || 0) * (1 + (rfq.vendor_pkp?.[vendorId] === "pkp" ? rfq.ppn_rate || 0 : 0));
     if (!(await confirmDialog({
       title: `Terima penawaran ${quote?.vendor_name || "vendor ini"}?`,
-      description: `PO draft ${formatCurrency(quote?.total_est || 0)} (belum termasuk PPN) dibuat untuk ${outletName}.`
+      description: `PO draft ${formatCurrency(poTotal)} dibuat untuk ${outletName}. ${PPN_NOTE[rfq.vendor_pkp?.[vendorId]] || PPN_NOTE.unknown}`
         + (missing.length ? ` Vendor ini tidak menawar ${missing.join(", ")}, jadi barang itu tidak ikut ke PO dan harus dibeli terpisah.` : ""),
       confirmText: missing.length ? "Terima tanpa barang itu" : "Terima & buat PO",
       testId: "rfq-accept-confirm",

@@ -29,6 +29,7 @@ export default function JournalLines({ lines, testId }) {
             <span className="min-w-0">
               <span className="text-muted-foreground tabular-nums">{l.coa_code}</span>{" "}
               <span className="font-medium">{l.coa_name || l.coa_id}</span>
+              {l.dim_outlet_name ? <span className="text-muted-foreground"> · {l.dim_outlet_name}</span> : null}
               {l.memo ? <span className="text-muted-foreground"> · {l.memo}</span> : null}
             </span>
             <span className={AMT}>{num(l.dr) ? fmtRp(l.dr) : "—"}</span>

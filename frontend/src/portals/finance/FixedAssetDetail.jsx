@@ -103,13 +103,14 @@ export default function FixedAssetDetail() {
   const storeName = asset.outlet_id
     ? allOutlets.find((o) => o.id === asset.outlet_id)?.name || "Toko tidak dikenal (perbaiki lewat Ubah)" : "Pusat";
   const journalPath = asset.acquisition_je_id && `/finance/journals/${asset.acquisition_je_id}`;
-  const needsAcquisition = !asset.acquisition_je_id && asset.acquisition_method !== "recorded";
+  const waitingPost = !asset.acquisition_je_id && !!asset.acquisition_request_id;
+  const needsAcquisition = !asset.acquisition_je_id && !waitingPost && asset.acquisition_method !== "recorded";
 
   async function submit(request, success, fallback, close) {
     setSubmitting(true);
     try {
-      await request();
-      toast.success(success);
+      const res = await request();
+      toast.success(typeof success === "function" ? success(res?.data?.data || {}) : success);
       close();
       load();
     } catch (e) {
@@ -130,7 +131,8 @@ export default function FixedAssetDetail() {
     const recorded = acqForm.method === "recorded";
     if (!recorded && !acqForm.entry_date) { toast.error("Isi tanggal jurnal"); return; }
     submit(() => api.post(`/assets/${id}/acquisition`, { ...acq.payload, ...(recorded ? {} : { entry_date: acqForm.entry_date }) }),
-      recorded ? "Aset ditandai sudah dicatat di jurnal lain" : "Jurnal perolehan aset dibuat",
+      recorded ? "Aset ditandai sudah dicatat di jurnal lain" : (out) => (out.acquisition_request_id && !out.acquisition_je_id
+        ? "Jurnal perolehan diajukan. Masuk buku besar setelah diposting orang lain di Finance › Jurnal" : "Jurnal perolehan aset dibuat"),
       "Gagal mencatat perolehan aset", () => setAcqForm(null));
   }
 
@@ -184,7 +186,7 @@ export default function FixedAssetDetail() {
         testId="asset-detail-header"
         title={<span data-testid="asset-detail-name">{asset.name}</span>}
         subtitle={<span className="font-medium tabular-nums" data-testid="asset-detail-code">{asset.asset_code}</span>}
-        actions={asset.status === "active" && (
+        actions={["active", "revalued"].includes(asset.status) && !waitingPost && (
           <div className="flex flex-wrap gap-2" data-testid="asset-detail-actions">
             <Button variant="outline" onClick={() => setPostDepOpen(true)} data-testid="post-dep-btn">
               <TrendingDown /> Posting Depresiasi
@@ -246,7 +248,7 @@ export default function FixedAssetDetail() {
               <span className="font-medium" data-testid="asset-info-acquisition">
                 {journalPath ? (canOpenPath(user, journalPath)
                   ? <Link to={journalPath} className="text-primary underline-offset-4 hover:underline" data-testid="asset-acquisition-journal">Lihat jurnal</Link>
-                  : "Sudah dibuat") : needsAcquisition ? "Belum ada" : "Dicatat di jurnal lain"}
+                  : "Sudah dibuat") : waitingPost ? "Menunggu diposting orang lain" : needsAcquisition ? "Belum ada" : "Dicatat di jurnal lain"}
               </span>
             </div>
             <div><span className="text-muted-foreground">Kategori: </span><span className="font-medium" data-testid="asset-info-category">{asset.category}</span></div>
@@ -255,6 +257,16 @@ export default function FixedAssetDetail() {
             <div><span className="text-muted-foreground">No. Invoice: </span><span className="font-medium" data-testid="asset-info-invoice">{asset.invoice_no || "-"}</span></div>
             <div><span className="text-muted-foreground">Catatan: </span><span className="font-medium" data-testid="asset-info-notes">{asset.notes || "-"}</span></div>
           </div>
+          {waitingPost && (
+            <p className="mt-4 border-t border-border pt-3 text-sm text-amber-800 dark:text-amber-400" data-testid="asset-waiting-post">
+              <AlertTriangle className="mr-1 inline h-4 w-4" />
+              Jurnal perolehan aset ini sudah diajukan, tetapi belum masuk buku besar sampai orang lain mempostingnya
+              {canOpenPath(user, "/finance/journals")
+                ? <> di <Link to="/finance/journals" className="font-medium underline underline-offset-4">Finance › Jurnal</Link>.</>
+                : " di Finance › Jurnal."}
+              {" "}Penyusutan, revaluasi, dan pelepasan baru bisa dicatat sesudah itu.
+            </p>
+          )}
           {needsAcquisition && (
             <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3 text-sm" data-testid="asset-no-journal">
               <p className="max-w-2xl text-amber-800 dark:text-amber-400">

@@ -670,8 +670,13 @@ Langkah sama dengan §4h (backup BSON dulu). Tidak ada `.env` baru dan tidak ada
 
 - Isi *Akun GL* di semua rekening bank aktif (Kas & Bank › Rekening). Sesudah versi ini, Payment dan Daily Sales yang memakai
   rekening tanpa akun ditolak; dulu uangnya masuk ke akun kas umum.
-- Pastikan minimal dua orang bisa memposting jurnal. Jurnal di atas Rp 100.000 dari rekonsiliasi bank dan Asisten AI kini diajukan
-  dulu, lalu diposting orang lain.
+- Pastikan minimal dua orang bisa memposting jurnal. Jurnal rekonsiliasi bank di atas Rp 100.000, atau yang melewati jatah
+  Rp 500.000 per orang per hari, kini diajukan dulu lalu diposting orang lain. Begitu juga jurnal perolehan aset tetap dan jurnal
+  dari Asisten AI. Pemegang izin `finance.sod.override` tetap bisa langsung, dan tercatat di Audit Log.
+- Isi status PKP semua vendor di Master Data › Vendors. PO dari penawaran (RFQ) memakai PPN efektif 11% untuk vendor PKP; vendor yang
+  statusnya kosong dianggap tanpa PPN.
+- Cari rekening bertanda "Gabungan dengan …" di Kas & Bank › Rekening. Dua rekening bank/e-wallet tidak boleh lagi memakai satu akun
+  GL: buat akun terpisah, supaya saldonya tidak terhitung dua kali dan rekonsiliasinya bisa cocok.
 
 **Hari kerja toko**
 
@@ -695,7 +700,7 @@ Langkah sama dengan §4h (backup BSON dulu). Tidak ada `.env` baru dan tidak ada
    Beri `executive.document.approve` atau `executive.document.approve_owner` di Admin › Peran. Peran bawaan sudah diberi otomatis.
 7. Buka Admin › Approvals dan perbaiki tahap yang bertanda merah (tidak ada yang bisa menyetujuinya).
 8. **Jurnal berulang** — templat lama tetap jalan, tetapi ditandai "Belum diperiksa orang kedua". Minta orang kedua memeriksanya;
-   mengubah isi templat juga butuh persetujuan baru.
+   mengubah isi templat juga butuh persetujuan baru. Jadwal bulan depan tidak bisa diposting sekarang; ubah tanggalnya dulu.
 
 **Kas, bank & pembelian**
 
@@ -711,7 +716,9 @@ Langkah sama dengan §4h (backup BSON dulu). Tidak ada `.env` baru dan tidak ada
     jurnal lain"; membuat jurnal baru akan mencatatnya dua kali.
 14. **Bahan terbuang** — cari Stock Adjustment lama beralasan Terbuang/Rusak/Kedaluwarsa yang nilainya plus. Tiap dokumen itu salah
     menambah stok; buat Koreksi kurang sebesar dua kali jumlahnya.
-15. **Tutup buku** — peringatan yang tersisa tidak menghalangi penutupan, tetapi layar tidak lagi menulis "siap".
+    Aset yang jurnalnya menunggu orang kedua belum bisa disusutkan atau dilepas.
+15. **Tutup buku** — peringatan yang tersisa tidak menghalangi penutupan, tetapi layar tidak lagi menulis "siap". Jurnal yang
+    diajukan tetapi belum diposting ikut muncul di daftar cek.
 
 **HR, toko & pelanggan**
 
@@ -731,6 +738,41 @@ Langkah sama dengan §4h (backup BSON dulu). Tidak ada `.env` baru dan tidak ada
 22. **Peran buatan sendiri** yang hanya punya `inventory.view` tidak lagi melihat Stock Check dan Usage Log di portal Outlet. Datanya
     memang sudah ditolak server; beri izin outlet yang sesuai bila perlu.
 23. Pesanan yang sudah disetujui seseorang tidak bisa dibatalkan pembuatnya lagi, dan draf FDO ikut menahan tutup harian.
+
+**Penawaran, kasir & laporan**
+
+24. **PO draft lama dari RFQ** masih memuat PPN 12%. Batalkan lalu terima ulang penawarannya sebelum PO dikirim ke vendor.
+25. **Rekonsiliasi bank** — mutasi yang nominalnya beda lebih dari toleransi sesi (bawaan Rp 1.000) hanya bisa dicocokkan dengan alasan.
+26. **Input Poin & Voucher Redemption** kini dijaga izin halamannya. Peran bawaan yang memilikinya hanya Outlet Manager; bila kasir
+    memakai peran lain (mis. Outlet Staff), tambahkan empat izin di Admin › Peran: `loyalty.read`, `loyalty.transaction.create`,
+    `loyalty.redemption.create`, dan `crm.view` (supaya menunya muncul). Peran buatan sendiri yang tanpa izin Outlet lain juga butuh
+    `outlet.daily_sales.read` untuk membuka portal Outlet.
+27. **Kategori** — kategori belanja hanya menerima akun beban, HPP, atau aset selain kas, bank, dan piutang; kategori revenue hanya akun
+    pendapatan. Kategori lama yang akunnya tidak cocok tetap jalan sampai diubah: periksa di Master Data › Kategori.
+28. **Forecasting** — ramalan beban kini memakai rata-rata 28 hari. Peringatan Forecast Guard bisa muncul lebih awal dari biasanya.
+
+**Payroll, toko baru & impor**
+
+29. **Service charge yang tertinggal** — buka HR › Compensation dan cari service charge berstatus "Dihitung" atau "Disetujui" pada bulan yang
+    payroll-nya sudah diposting. Bagian karyawan itu belum pernah dibayar; bayar lewat Payment (layarnya menyebut akunnya).
+    Mulai versi ini payroll bertanya dulu bila ada service charge atau insentif yang belum diposting.
+30. **Akses toko** — bila pernah menambah toko, periksa di Admin › Pengguna bahwa pengguna Finance dan Owner sudah mencakup toko itu. Yang belum
+    mencakup semua toko tidak melihat angka Group. Mulai versi ini sistem bertanya setiap kali toko ditambah.
+31. **Impor Excel** — paling banyak 1.000 baris per berkas. Sel kosong tidak lagi menghapus data lama; kosongkan isian lewat layarnya.
+    Kode yang sama dua kali dalam satu berkas ditolak, dan satuan item yang sudah punya mutasi stok tidak bisa diganti lewat impor.
+    Vendor hasil impor lama tampak "nonaktif" di layarnya: impor ulang berkas yang sama untuk membetulkannya.
+32. **Kasir dengan akses lebih dari satu toko** wajib memilih toko saat klaim voucher dan input poin.
+
+**Aset, pembayaran rutin & reservasi**
+
+33. **Penyusutan** bulan yang belum mulai ditolak. Aset yang jurnal perolehannya masih menunggu diposting belum bisa disusutkan, dilepas,
+    atau direvaluasi; posting dulu jurnalnya di Finance › Jurnal.
+34. **Template Payment Run** yang sudah di-Apply untuk satu bulan meminta konfirmasi bila di-Apply lagi untuk bulan yang sama. Payment yang
+    dibuatnya selalu menunggu persetujuan orang lain.
+35. **Reservasi** baru bisa ditandai Selesai atau Tidak Hadir pada harinya.
+36. **AP Aging "Per tanggal"** untuk tanggal lampau kini menghitung hutang pada hari itu, jadi angkanya bisa berbeda dari cetakan lama.
+37. **Report Builder** — Gross Profit kini pendapatan dikurangi HPP dari buku besar, sama dengan Laba Rugi. Angkanya lebih kecil dari versi
+    lama yang masih memuat pajak dan service charge.
 
 ## 5. Backup
 

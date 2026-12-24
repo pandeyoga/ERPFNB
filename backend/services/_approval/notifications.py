@@ -3,7 +3,7 @@ import logging
 from typing import Optional
 
 from core.db import get_db
-from core.security import users_with_any_perm
+from core.security import mark_group_scope, outlet_in_scope, users_with_any_perm
 
 from services import notification_service
 from services._approval.constants import (
@@ -69,10 +69,11 @@ async def _resolve_eligible_approvers(
         candidates = await users_with_any_perm(
             any_of_perms, projection={"_id": 0, "id": 1, "full_name": 1, "outlet_ids": 1, "role_ids": 1})
 
+    await mark_group_scope(candidates)
     # Outlet scoping
     if outlet_id:
         # penyetuju tingkat Group ("*") tetap diberi tahu — Payment kini bertoko (M-018), dulu hanya penyetuju toko itu
-        scoped = [u for u in candidates if {outlet_id, "*"} & set(u.get("outlet_ids") or [])]
+        scoped = [u for u in candidates if outlet_in_scope(u, outlet_id)]
         if scoped:
             return scoped
     return candidates
@@ -103,7 +104,7 @@ async def notify_pending_approvers(entity_type: str, entity: dict, *, state: dic
     outlet_id = entity.get("outlet_id")
     from services._approval.authority import cannot_act
     approvers = await _resolve_eligible_approvers(step, outlet_id=outlet_id)
-    title = f"Approval needed: {_doc_descriptor(entity_type, entity)}"
+    title = f"Perlu persetujuan: {_doc_descriptor(entity_type, entity)}"
     body_parts = [step.get("label") or f"Step {step_idx + 1}"]
     if state.get("amount"):
         body_parts.append(f"Rp {state['amount']:,.0f}".replace(",", "."))  # rupiah cermin sen dari evaluate
@@ -134,13 +135,15 @@ async def notify_creator(entity_type: str, entity: dict, *, kind: str,
         return False
     if actor and actor.get("id") == creator_id:
         return False
-    title_pref = "Approved" if kind == "approved" else "Rejected"
+    title_pref = "Disetujui" if kind == "approved" else "Ditolak"
     title = f"{title_pref}: {_doc_descriptor(entity_type, entity)}"
     body = reason if kind == "rejected" else (
-        f"Disetujui oleh {actor.get('full_name')}" if actor and actor.get("full_name") else "Approval selesai"
+        f"Disetujui oleh {actor.get('full_name')}" if actor and actor.get("full_name") else "Persetujuan selesai"
     )
     type_ = "done" if kind == "approved" else "urgent"
-    link = _entity_link(entity_type, entity.get("id"))
+    from services._hr.request_notices import own_request_link
+    # kasbon/cuti yang diajukan karyawannya sendiri → Pengajuan Saya, bukan layar HR yang tidak bisa ia buka
+    link = await own_request_link(entity_type, entity, creator_id) or _entity_link(entity_type, entity.get("id"))
     if entity_type == "purchase_request" and entity.get("source") in ("kdo", "bdo", "fdo"):
         # Pembuat pesanan dapur/bar/floor tidak punya izin halaman PR → buka di Daily Orders (M-217)
         link = f"/outlet/daily-orders?type={entity['source']}&id={entity.get('id')}"

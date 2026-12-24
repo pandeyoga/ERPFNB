@@ -1,8 +1,11 @@
 /** Executive Anomaly Detection — daftar temuan (berat lebih dulu, bisa dibuka sampai habis), ringkasan, filter. */
 import { useEffect, useRef, useState, useCallback } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { AlertTriangle, RefreshCw, Filter, ChevronRight, Activity, AlertOctagon, Inbox, ListChecks } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { canOpenPath } from "@/lib/unifiedNav";
+import AnomalyDetailSheet from "@/components/shared/AnomalyDetailSheet";
 import PageHeader from "@/components/shared/PageHeader";
 import LoadingState from "@/components/shared/LoadingState";
 import EmptyState from "@/components/shared/EmptyState";
@@ -19,8 +22,18 @@ const SEVERITY_STYLES = {
   mild: "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/30",
 };
 const STATUSES = ["open", "acknowledged", "investigating", "resolved", "false_positive"];
+const FEED = "/finance/period-closing?phase=1";
+// Sama dengan izin POST /anomalies/scan
+const SCAN_PERMS = ["anomaly.scan.trigger", "admin.business_rules.manage", "finance.sales.validate", "finance.report.profit_loss"];
+const ROW = "flex w-full items-start gap-3 px-4 py-3 text-left hover:bg-foreground/5 group";
 
 export default function AnomalyDetection() {
+  const { user, can } = useAuth();
+  const canFeed = canOpenPath(user, FEED);     // tanpa akses Anomaly Feed → rincian dibuka di halaman ini (GKM-8)
+  const canScan = SCAN_PERMS.some((p) => can(p));
+  const [searchParams, setSearchParams] = useSearchParams();
+  const openId = searchParams.get("id");
+  const [selected, setSelected] = useState(null);
   const [items, setItems] = useState([]);
   const [meta, setMeta] = useState({});
   const [types, setTypes] = useState([]);
@@ -54,6 +67,20 @@ export default function AnomalyDetection() {
     api.get("/anomalies/types").then((r) => setTypes(unwrap(r) || [])).catch(() => {});
   }, []);
 
+  // ?id= = tautan notifikasi atau baris yang diklik
+  useEffect(() => {
+    if (!openId) { setSelected(null); return undefined; }
+    let live = true;
+    api.get(`/anomalies/${openId}`).then((r) => { if (live) setSelected(unwrap(r) || null); })
+      .catch(() => { if (live) toast.error("Temuan tidak ditemukan atau bukan milik toko Anda"); });
+    return () => { live = false; };
+  }, [openId]);
+  const open = (id) => setSearchParams((prev) => {
+    const next = new URLSearchParams(prev);
+    if (id) next.set("id", id); else next.delete("id");
+    return next;
+  });
+
   async function runScan() {
     setScanning(true);
     try {
@@ -75,7 +102,7 @@ export default function AnomalyDetection() {
         title="Anomaly Detection"
         subtitle="Deteksi otomatis pola tidak biasa pada operasi bisnis"
         className="mb-0 md:mb-0"
-        actions={
+        actions={canScan &&
           <Button onClick={runScan} disabled={scanning} data-testid="anomaly-scan-btn">
             <RefreshCw className={scanning ? "animate-spin" : undefined} /> {scanning ? "Memindai…" : "Jalankan Scan"}
           </Button>
@@ -129,17 +156,12 @@ export default function AnomalyDetection() {
           <EmptyState
             icon={Activity}
             title="Tidak ada anomali ditemukan"
-            description="Sistem tidak mendeteksi pola tidak biasa untuk filter saat ini. Klik Jalankan Scan untuk memindai ulang."
+            description={`Sistem tidak mendeteksi pola tidak biasa untuk filter saat ini.${canScan ? " Klik Jalankan Scan untuk memindai ulang." : ""}`}
           />
         ) : (
           <div className="divide-y divide-border/30">
             {items.map((a) => (
-              <Link
-                key={a.id}
-                to={`/finance/period-closing?phase=1&id=${a.id}`}
-                className="flex items-start gap-3 px-4 py-3 hover:bg-foreground/5 group"
-                data-testid={`anomaly-row-${a.id}`}
-              >
+              <FindingRow key={a.id} to={canFeed ? `${FEED}&id=${a.id}` : null} onOpen={() => open(a.id)} testId={`anomaly-row-${a.id}`}>
                 <div className={`shrink-0 px-2 py-0.5 text-[11px] uppercase font-semibold rounded-md border ${SEVERITY_STYLES[a.severity] || SEVERITY_STYLES.mild}`}>
                   {a.severity}
                 </div>
@@ -155,7 +177,7 @@ export default function AnomalyDetection() {
                   </div>
                 </div>
                 <ChevronRight className="h-4 w-4 text-muted-foreground group-hover:text-foreground shrink-0" />
-              </Link>
+              </FindingRow>
             ))}
           </div>
         )}
@@ -172,8 +194,16 @@ export default function AnomalyDetection() {
       </div>
 
       <div className="text-xs text-muted-foreground text-center">
-        Untuk menindaklanjuti temuan (ditinjau, diselidiki, selesai), buka <Link to="/finance/period-closing?phase=1" className="text-primary hover:underline">Finance → Anomaly Feed</Link>.
+        {canFeed
+          ? <>Untuk menindaklanjuti temuan (ditinjau, diselidiki, selesai), buka <Link to={FEED} className="text-primary hover:underline">Finance → Anomaly Feed</Link>.</>
+          : "Klik temuan untuk melihat rinciannya. Tindak lanjut (ditinjau, diselidiki, selesai) dicatat tim Finance."}
       </div>
+      <AnomalyDetailSheet event={selected} onClose={() => open(null)} />
     </div>
   );
+}
+
+function FindingRow({ to, onOpen, testId, children }) {
+  return to ? <Link to={to} className={ROW} data-testid={testId}>{children}</Link>
+    : <button type="button" onClick={onOpen} className={ROW} data-testid={testId}>{children}</button>;
 }

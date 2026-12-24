@@ -132,7 +132,7 @@ export default function TopNav({ onSearchOpen }) {
       </div>
 
       {/* Right cluster */}
-      <div className="flex items-center gap-1.5 shrink-0">
+      <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
         <button
           onClick={onSearchOpen}
           className="hidden sm:flex h-9 px-3 rounded-full glass-input items-center gap-2 text-[13px] text-muted-foreground hover:text-foreground transition-colors min-w-[200px]"

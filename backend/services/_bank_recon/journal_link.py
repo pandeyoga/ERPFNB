@@ -1,7 +1,7 @@
 """Baris mutasi bank yang jurnal penyesuaiannya DIAJUKAN dan menunggu diposting orang lain (SEC-2).
 
 Dipakai Analisis AI (`ai_finance/recon.apply`) dan aturan rekonsiliasi (`rules.apply_rules`): jurnal di atas batas kecil
-(`SMALL_POST_LIMIT_SEN`) tidak lagi dibukukan oleh orang yang menekan tombolnya, tetapi masuk pengajuan jurnal
+(`SMALL_POST_LIMIT_SEN` per jurnal, `SMALL_DAY_LIMIT_SEN` per orang per hari) tidak lagi dibukukan oleh orang yang menekan tombolnya, tetapi masuk pengajuan jurnal
 (`_finance/journal_requests.py`). Baris sesinya ditandai `journal_request_id`:
 - selama pengajuan itu hidup (`submitted`/`posting`) baris tidak bisa diajukan/dibukukan lagi;
 - begitu orang lain memposting, baris dipasangkan ke jurnalnya (`match_posted`);
@@ -12,16 +12,19 @@ from __future__ import annotations
 
 import logging
 import uuid
-from typing import Optional
+from contextlib import asynccontextmanager
+from typing import AsyncIterator, Optional
 
 from core.db import get_db
 from core.exceptions import AuroraException, ConflictError, NotFoundError
 from core.money import HALF_UP, cents_to_float, sum_cents, to_cents
 from services._bank_recon.row_keys import assign_row_keys, release_rows
+from utils.rupiah import rp
 
 logger = logging.getLogger("aurora.bank_recon")
 LINK_TYPE = "bank_recon_row"
 SMALL_POST_LIMIT_SEN = 100_000 * 100     # Rp 100.000 per usulan: biaya admin/materai boleh langsung dibukukan
+SMALL_DAY_LIMIT_SEN = 500_000 * 100      # Rp 500.000 per orang per hari: nominal besar yang dipecah kecil-kecil tetap diperiksa
 OPEN = ("submitted", "posting")
 
 
@@ -30,11 +33,44 @@ def total_sen(lines: list[dict]) -> int:
     return sum_cents(to_cents(ln.get("dr") or 0, rounding=HALF_UP) for ln in lines or [])
 
 
-async def needs_second_person(total: int, *, user: dict) -> bool:
-    """Jurnal senilai `total` sen harus diposting orang lain? Tidak bila nilainya kecil, atau pelaku memegang izin
-    eksplisit `finance.sod.override`."""
+class Allowance:
+    """Jatah satu orang untuk membukukan jurnal rekonsiliasi kecil tanpa orang kedua. Dipakai berurutan:
+    `take(total)` → "small" (langsung, jatah berkurang), "second" (harus diposting orang lain), atau "override" (seharusnya
+    orang lain, tetapi pelaku memegang izin eksplisit `finance.sod.override` — wajib dicatat)."""
+
+    def __init__(self, room: int, override: bool):
+        self.room, self.override = room, override
+
+    def take(self, total: int) -> str:
+        if total <= min(SMALL_POST_LIMIT_SEN, self.room):
+            self.room -= total
+            return "small"
+        return "override" if self.override else "second"
+
+
+async def small_allowance(user: dict) -> Allowance:
+    """Jatah hari ini (WIB): batas harian dikurangi jurnal rekonsiliasi yang sudah dibukukan langsung oleh orang ini."""
+    from core.clock import business_day_bounds, today_str
     from services._approval.permissions import has_sod_override
-    return total > SMALL_POST_LIMIT_SEN and not await has_sod_override(user)
+    from services._finance.reads import direct_recon_total_sen
+    spent = await direct_recon_total_sen(user["id"], since=business_day_bounds(today_str())[0])
+    return Allowance(max(SMALL_DAY_LIMIT_SEN - spent, 0), await has_sod_override(user))
+
+
+@asynccontextmanager
+async def direct_slot(user: dict, total: int) -> AsyncIterator[str]:
+    """Putusan `Allowance.take` untuk SATU jurnal; jurnalnya wajib dibukukan di dalam blok ini. Jatah dibaca ulang tiap
+    jurnal di dalam kunci per orang: dua layar rekonsiliasi yang dibukukan bersamaan tidak lagi memakai sisa jatah yang
+    sama (uji layar: Rp 999.880 langsung, padahal batasnya Rp 500.000). Jurnal di atas batas per jurnal tidak memakai
+    jatah, jadi tanpa kunci."""
+    from core.claims import short_lock
+    from services._approval.permissions import has_sod_override
+    if total > SMALL_POST_LIMIT_SEN:
+        yield "override" if await has_sod_override(user) else "second"
+        return
+    async with short_lock(f"recon_direct:{user['id']}",
+                          message="Jurnal rekonsiliasi Anda yang lain sedang dibukukan — coba lagi sebentar"):
+        yield (await small_allowance(user)).take(total)
 
 
 async def notify_submitted(session_id: str, submitted: list[dict], *, user: dict) -> None:
@@ -42,9 +78,9 @@ async def notify_submitted(session_id: str, submitted: list[dict], *, user: dict
     if not submitted:
         return
     from services._finance.journal_requests import notify_posters
-    total = f"{cents_to_float(sum_cents(to_cents(x['total']) for x in submitted)):,.0f}".replace(",", ".")
+    total = rp(cents_to_float(sum_cents(to_cents(x["total"]) for x in submitted)))
     await notify_posters(title="Jurnal rekonsiliasi bank menunggu posting", outlet_id=None, exclude={user["id"]},
-                         body=f"{len(submitted)} jurnal · total Rp {total}", source_type="bank_recon_session",
+                         body=f"{len(submitted)} jurnal · total {total}", source_type="bank_recon_session",
                          source_id=session_id)
 
 

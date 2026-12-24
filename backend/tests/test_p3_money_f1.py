@@ -217,7 +217,9 @@ GOLDEN = {   # diambil dari kode SEBELUM konversi (commit A, jam beku) dengan P3
     "tb_prev": "106:239921266.22:51282b347145c0c1",
     "unbalanced": "3:22.0:1c1c149e4c31ab3c",
     "vat": "4:195751.44:b16397b26628addc",
-    "walk": "77:18560092.11:ca80a808fcf271b5",
+    # Uji GKM-1 (sengaja): Profit Walk membaca fungsi Laba Rugi (tahap yang selalu 0 dibuang, pembanding rentang hari yang
+    # sama, `delta` dari server); kesamaannya dengan P&L diuji di test_uat_q.py. Dulu "77:18560092.11:ca80a808fcf271b5".
+    "walk": "66:24324900.54:061d348c9c13bca1",
 }
 # Perubahan SAH (M-023, dinyatakan, bukan drift): bulan berjalan dibandingkan dengan rentang hari yang sama, jadi kolom
 # `prev_*` = 1–13 Nov (dulu November penuh, termasuk penyusutan akhir bulan) dan ada blok `compare`. Total periode ini
@@ -346,7 +348,7 @@ def test_f1_gate_fixes_dual_writes_and_exact_messages(db):
         with pytest.raises(ValidationError) as e:
             await validate_manual_lines([{"coa_id": coa["5302"], "dr": 1_000.5}, {"coa_id": coa["1110"], "cr": 1_000.49}],
                                         user=OWNER)
-        assert e.value.message == "Jurnal tidak seimbang: Dr=1,000.50 Cr=1,000.49"
+        assert e.value.message == "Jurnal tidak seimbang: debit Rp 1.000,50, kredit Rp 1.000,49."
         kw = {"entry_date": _dates()["cur"], "description": "residu", "source_type": "opex", "user_id": "sys"}
         with pytest.raises(ValidationError) as e:
             await _post_journal(**kw, source_id="c-bad", lines=[{"coa_id": coa["5302"], "dr": 100},

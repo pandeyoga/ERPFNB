@@ -62,6 +62,34 @@ test("M-480: pengajuan jurnal memperlihatkan akun debit/kredit di baris dan di d
   expect(mockToast.warning).toHaveBeenCalled();
 });
 
+test("jurnal rekonsiliasi & aset yang ditolak diulang dari layar asalnya", async () => {
+  const tolak = { status: "rejected", entry_date: "2026-12-20", description: "x", total: 1, created_by: "u-staf", rejected_by: "u-manajer",
+    rejected_reason: "salah", rejected_at: new Date().toISOString(), lines: LINES };
+  mockGet.mockImplementation((_url, cfg) => ok(cfg?.params?.status === "rejected" ? [
+    { ...tolak, id: "r1", link: { type: "bank_recon_row", session_id: "s", row_id: "b" } },
+    { ...tolak, id: "r2", link: { type: "fixed_asset", asset_id: "fa-9" } }] : []));
+  render(<JournalList />);
+  const card = await screen.findByTestId("je-rejected-card");
+  expect(within(card).getAllByRole("link", { name: "Rekonsiliasi Bank" })[0]).toHaveAttribute("href", "/finance/cash-bank?tab=bank-recon");
+  expect(within(card).getAllByRole("link", { name: "Detail aset" })[0]).toHaveAttribute("href", "/finance/assets/fa-9");
+});
+
+test("pembuat melihat pengajuannya yang ditolak beserta alasannya; yang ditariknya sendiri tidak ikut", async () => {
+  const baru = new Date().toISOString();
+  const tolak = { id: "x1", status: "rejected", entry_date: "2026-12-20", description: "Biaya parkir", total: 900000, created_by: "u-staf",
+    rejected_by: "u-manajer", rejected_by_name: "Manajer", rejected_reason: "akunnya salah", rejected_at: baru, lines: LINES };
+  mockGet.mockImplementation((_url, cfg) => ok(cfg?.params?.status === "rejected"
+    ? [tolak, { ...tolak, id: "x2", rejected_by: "u-staf" }, { ...tolak, id: "x3", rejected_at: "2026-01-01T00:00:00Z" }] : []));
+  render(<JournalList />);
+  const card = await screen.findByTestId("je-rejected-card");
+  expect(card).toHaveTextContent("akunnya salah");
+  expect(within(card).getAllByRole("link", { name: "Buat Jurnal" }).length).toBeGreaterThan(0);
+  expect(screen.queryAllByTestId("je-rejected-x2")).toHaveLength(0);
+  expect(screen.queryAllByTestId("je-rejected-x3")).toHaveLength(0);
+  expect(screen.queryByTestId("je-requests-card")).toBeNull();
+  expect(mockGet).toHaveBeenCalledWith("/finance/journals/requests", { scope: false, params: { status: "rejected", mine: true } });
+});
+
 const TPL = { id: "t1", name: "Sewa", amount: 900000, status: "active", approval_status: "pending", content_rev: 3, held: true, frequency_label: "Bulanan",
   day: 1, next_run_date: "2026-12-01", start_date: "2026-12-01", created_by: "u-staf", created_by_name: "Staf Finance", edited_by: ["u-staf"], lines: LINES };
 
@@ -99,7 +127,7 @@ test("SEC-2: hasil Bukukan membedakan yang dibukukan dan yang diajukan", async (
   await waitFor(() => expect(screen.getByTestId("br-ai-apply")).toBeEnabled());
   await act(async () => { fireEvent.click(screen.getByTestId("br-ai-apply")); });
   const dlg = await screen.findByTestId("br-ai-apply-dialog");
-  expect(dlg).toHaveTextContent(/1 jurnal di atas Rp\s*100\.000 diajukan dulu/);
+  expect(dlg).toHaveTextContent(/1 jurnal diajukan dulu .*di atas Rp\s*100\.000/);
   await act(async () => { fireEvent.click(within(dlg).getByTestId("br-ai-apply-dialog-confirm")); });
   await waitFor(() => expect(mockToast.info).toHaveBeenCalled());
   expect(mockToast.info.mock.calls[0][0]).toContain("1 jurnal diajukan");

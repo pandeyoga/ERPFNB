@@ -38,6 +38,7 @@ from models.efaktur import make_export_job
 from services import tax_profile_service as tps
 from services import tax_rules_id as rules
 from core.clock import now_iso as _now
+from utils.rupiah import rp
 
 logger = logging.getLogger("aurora.efaktur")
 
@@ -288,7 +289,7 @@ async def build_digunggung(period: str) -> list[dict]:
         ppn_aturan_sen = to_cents(calc["ppn"])
         issues = []
         if abs(recorded_sen - ppn_aturan_sen) >= to_cents(1):   # selisih ≥ Rp 1
-            issues.append(f"PPN tercatat {recorded:,.0f} ≠ PPN aturan {cents_to_float(ppn_aturan_sen):,.0f} "
+            issues.append(f"PPN tercatat {rp(recorded)} ≠ PPN aturan {rp(cents_to_float(ppn_aturan_sen))} "
                           f"({calc['dpp_method']}, kode {calc['kode_transaksi']})")
         rows.append({"source_type": "daily_sales", "source_id": sale["id"], "tanggal": d,
                      "serial_no": sale.get("doc_no") or sale["id"],

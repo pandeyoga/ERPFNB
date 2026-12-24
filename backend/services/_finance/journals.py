@@ -13,6 +13,7 @@ from core.db import get_db, serialize
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.money import dual, from_cents, read_cents
 from services._money.spec import mark as money_mark
+from utils.rupiah import rp
 
 logger = logging.getLogger("aurora.finance")
 
@@ -142,7 +143,7 @@ async def validate_manual_lines(lines, *, user: dict,
         amounts.append((dr, cr))
     dr_sen, cr_sen = sum(a[0] for a in amounts), sum(a[1] for a in amounts)
     if dr_sen != cr_sen:  # sen integer, tanpa toleransi float (dulu ± 0,01)
-        raise ValidationError(f"Jurnal tidak seimbang: Dr={from_cents(dr_sen):,.2f} Cr={from_cents(cr_sen):,.2f}", field="lines",
+        raise ValidationError(f"Jurnal tidak seimbang: debit {rp(from_cents(dr_sen), 2)}, kredit {rp(from_cents(cr_sen), 2)}.", field="lines",
                               code="JE_UNBALANCED")
     coa_map = await master_refs.require_refs("chart_of_accounts", [ln["coa_id"] for ln in lines], field="lines",
                                              postable=True)

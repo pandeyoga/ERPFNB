@@ -62,6 +62,7 @@ const rowKeyFor = (it) => `${it.item_id}::${it.outlet_id}`;
 export default function LowStockAlert() {
   const navigate = useNavigate();
   const { can } = useAuth();
+  const canPR = can("procurement.pr.create");      // tanpa izin PR: daftar saja, tanpa kotak pilih
   const { outletId, setOutletId, scopedOutlets, allLabel } = useOutletScope();
   const [data, setData] = useState({ outlets: [], items: [], total_below: 0 });
   const [loading, setLoading] = useState(true);
@@ -113,12 +114,13 @@ export default function LowStockAlert() {
     });
   }, []);
 
-  const toggleSelectAll = useCallback(() => {
-    setSelected((prev) => {
-      if (prev.size === filtered.length && filtered.length > 0) return new Set();
-      return new Set(filtered.map(rowKeyFor));
-    });
-  }, [filtered]);
+  // "Semua" = semua baris yang tampil sesuai filter; pilihan di luar filter tidak ikut berubah
+  const allSelected = filtered.length > 0 && filtered.every(it => selected.has(rowKeyFor(it)));
+  const toggleSelectAll = () => setSelected((prev) => {
+    const n = new Set(prev);
+    filtered.forEach(it => (allSelected ? n.delete(rowKeyFor(it)) : n.add(rowKeyFor(it))));
+    return n;
+  });
 
   // Dari semua data, bukan hasil filter: barang yang sudah dipilih tidak hilang diam-diam saat kata kunci diganti
   const selectedItems = useMemo(
@@ -132,10 +134,6 @@ export default function LowStockAlert() {
       toast.error("Pilih minimal 1 item.");
       return;
     }
-    if (!can("procurement.pr.create")) {
-      toast.error("Anda tidak punya izin membuat PR.");
-      return;
-    }
     if (selectedOutlets > 1) { setPrGroups(groupByOutlet(selectedItems)); return; }
     navigate(`/procurement/pr/new?prefill=${prefillFor(selectedItems)}`);
   }
@@ -143,14 +141,12 @@ export default function LowStockAlert() {
   // Hitungan server atas semua baris (M-172), bukan dihitung ulang dari daftar
   const counts = { total: data.total_below || 0, critical: data.critical || 0, low: data.low || 0 };
 
-  const allSelected = selected.size === filtered.length && filtered.length > 0;
-
   return (
     <div className="space-y-3 lg:space-y-4" data-testid="low-stock-page">
       <PageHeader
         icon={AlertTriangle}
         title="Low Stock Alert"
-        subtitle="Item di bawah par level — pilih item lalu buat PR untuk replenish."
+        subtitle={canPR ? "Item di bawah par level — pilih item lalu buat PR untuk replenish." : "Item di bawah par level."}
         className="mb-0 md:mb-0"
         actions={
           <Button variant="outline" onClick={load} disabled={loading} data-testid="low-refresh">
@@ -159,11 +155,11 @@ export default function LowStockAlert() {
         }
       />
 
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+      <div className={`grid gap-3 ${canPR ? "grid-cols-2 md:grid-cols-4" : "grid-cols-3"}`}>
         <CompactStatCard size="sm" label="Total di bawah par" value={fmtNumber(counts.total)} tone="danger" icon={TrendingDown} color="aurora-6" loading={loading} testId="low-tile-total" />
         <CompactStatCard size="sm" label="Critical" sub="Qty 0 / negatif" value={fmtNumber(counts.critical)} tone="danger" icon={XOctagon} color="aurora-6" loading={loading} testId="low-tile-critical" />
         <CompactStatCard size="sm" label="Low" sub="Di bawah par" value={fmtNumber(counts.low)} tone="warning" icon={AlertTriangle} color="aurora-5" loading={loading} testId="low-tile-low" />
-        <CompactStatCard size="sm" label="Item dipilih" value={selected.size} icon={ListChecks} color="aurora-1" testId="low-tile-selected" />
+        {canPR && <CompactStatCard size="sm" label="Item dipilih" value={selected.size} icon={ListChecks} color="aurora-1" testId="low-tile-selected" />}
       </div>
 
       <div className="glass-card overflow-hidden" data-testid="low-table-card">
@@ -214,12 +210,20 @@ export default function LowStockAlert() {
                 data-testid="low-search" />
             </div>
           </div>
-          <Button onClick={createPRFromSelected}
-            disabled={selectedItems.length === 0}
-            data-testid="low-create-pr">
-            <ShoppingCart />
-            Buat PR ({selectedItems.length})
-          </Button>
+          {canPR && (
+            <Button onClick={createPRFromSelected}
+              disabled={selectedItems.length === 0}
+              data-testid="low-create-pr">
+              <ShoppingCart />
+              Buat PR ({selectedItems.length})
+            </Button>
+          )}
+          {canPR && filtered.length > 0 && (
+            <Button size="sm" variant="outline" className="sm:hidden" aria-pressed={allSelected} onClick={toggleSelectAll} data-testid="low-select-all-mobile">
+              {allSelected ? <CheckSquare /> : <Square />}
+              {allSelected ? `Batal pilih semua (${filtered.length})` : `Pilih semua (${filtered.length} barang)`}
+            </Button>
+          )}
         </ListToolbar>
         <DataTable
           rows={filtered}
@@ -233,23 +237,24 @@ export default function LowStockAlert() {
               : <EmptyState icon={ShieldCheck} title="Stok aman" description="Tidak ada item yang di bawah par level." />
           }
           columns={[
-            { key: "_select", label: (
+            ...(canPR ? [{ key: "_select", label: (
                 <button onClick={toggleSelectAll} type="button" data-testid="low-select-all" className="inline-flex rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   role="checkbox" aria-checked={allSelected} aria-label="Pilih semua item">
                   {allSelected ? <CheckSquare className="h-4 w-4" /> : <Square className="h-4 w-4 text-muted-foreground" />}
                 </button>
               ),
+              mobileLabel: "Pilih barang ini",       // HP: "Pilih semua" ada di atas daftar, bukan di setiap kartu
               render: (it) => {
                 const sel = selected.has(rowKeyFor(it));
                 return (
                   <button onClick={() => toggleSelect(it)} type="button"
-                    className="inline-flex rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="inline-flex p-2 -m-2 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     role="checkbox" aria-checked={sel} aria-label={`Pilih ${it.item_name} — ${it.outlet_name}`}
                     data-testid={`low-select-${it.item_id}-${it.outlet_id}`}>
                     {sel ? <CheckSquare className="h-4 w-4 text-foreground" /> : <Square className="h-4 w-4 text-muted-foreground" />}
                   </button>
                 );
-              } },
+              } }] : []),
             { key: "severity", label: "Severity", sortable: true,
               sortAccessor: (it) => (it.severity === "critical" ? 0 : 1),
               render: (it) => (

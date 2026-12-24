@@ -395,6 +395,12 @@ async def run_now(tid: str, *, user: dict) -> dict:
             _approval_of(t) == REJECTED else
             "Jurnal berulang ini belum disetujui orang kedua. Minta pengguna lain yang berwenang memposting jurnal "
             "menyetujuinya di Finance › Jurnal Berulang.", code="RECURRING_NOT_APPROVED")
+    from core.clock import date_label, period_now
+    if (t.get("next_run_date") or "")[:7] > period_now():
+        # jadwal bulan berjalan boleh diposting lebih awal; dulu jadwal bulan-bulan berikutnya juga ikut masuk buku besar
+        raise ValidationError(f"Jadwal berikutnya {date_label(t['next_run_date'])} belum tiba — akan diposting otomatis pada "
+                              "tanggal itu. Bila perlu dibukukan sekarang, ubah tanggal jadwalnya dulu.",
+                              code="RECURRING_NOT_DUE")
     res = await _run_one(t)
     if res.get("skipped"):
         raise ValidationError("Sedang/baru saja diposting — muat ulang")

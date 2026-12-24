@@ -9,7 +9,7 @@ import uuid
 from pymongo.errors import DuplicateKeyError
 
 from core.exceptions import ConflictError
-from core.money import MoneyError, dual, to_cents
+from core.money import MoneyError, cents_to_float, dual, to_cents
 from services._money.spec import mark
 
 from models.loyalty_transaction import (
@@ -17,6 +17,7 @@ from models.loyalty_transaction import (
     LoyaltyTransactionResponse,
 )
 from services.customer_service import record_purchase, set_purchase_stats, update_customer_points
+from utils.rupiah import rp
 
 log = logging.getLogger("aurora.loyalty")
 
@@ -99,11 +100,20 @@ async def customer_transaction_docs(db: AsyncIOMotorDatabase, customer_id: str, 
     return await cursor.to_list(length=limit)
 
 
-async def has_transaction_for_refs(db: AsyncIOMotorDatabase, reference_type: str, reference_ids: list[str]) -> bool:
-    """Sudah ada transaksi poin untuk salah satu referensi ini? (struk kasir: kunci `outlet:struk` + format lama
-    `struk`, SEC-01 / DUP-09). P3 / G8: dulu query langsung di `routers/outlet.py`."""
-    return bool(await db.loyalty_transactions.find_one(
-        {"reference_type": reference_type, "reference_id": {"$in": list(reference_ids)}}, {"_id": 1}))
+def receipt_key(order_ref: str) -> str:
+    """Nomor struk tanpa beda huruf dan spasi: "uji 001" dan "UJI001" struk yang sama. Dulu dibandingkan apa adanya, jadi
+    satu struk bisa mendapat poin dua kali."""
+    return re.sub(r"\s+", "", order_ref or "").upper()
+
+
+async def receipt_awarded(db: AsyncIOMotorDatabase, outlet_id: str, order_ref: str) -> bool:
+    """Struk ini sudah mendapat poin di toko itu? Baris baru berkunci `toko:STRUK` (`receipt_key`); baris lama tersimpan
+    persis seperti diketik (`toko:struk`, atau `struk` saja sebelum DUP-09) dan tetap dikenali."""
+    key = receipt_key(order_ref)
+    gap = r"\s*"        # awalan toko dibandingkan peka huruf, jadi pencariannya tetap memakai index
+    return bool(await db.loyalty_transactions.find_one({"reference_type": "cashier_entry", "$or": [
+        {"reference_id": {"$in": [f"{outlet_id}:{key}", key, order_ref.strip()]}},
+        {"reference_id": {"$regex": f"^{re.escape(outlet_id)}:(?i:{gap.join(re.escape(ch) for ch in key)})$"}}]}, {"_id": 1}))
 
 
 _CASHIER_NOTE = re.compile(r"^Kasir – Rp ([\d.,]+)$")     # keterangan otomatis kasir sebelum nominal disimpan sendiri
@@ -128,7 +138,8 @@ async def backfill_purchase_stats() -> dict:
         if amount is None:
             unparsed += 1
             continue
-        await db.loyalty_transactions.update_one({"id": t["id"]}, {"$set": dual("amount", amount)})
+        await db.loyalty_transactions.update_one({"id": t["id"]}, {
+            "$set": {**dual("amount", amount), "description": f"Kasir – {rp(cents_to_float(amount))}"}})   # dulu "Rp 10,000,000"
         filled += 1
     done = 0
     for cid in sorted(members):

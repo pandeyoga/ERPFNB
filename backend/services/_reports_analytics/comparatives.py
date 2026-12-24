@@ -1,12 +1,18 @@
 """Comparatives (MoM / YoY) + 12-month rolling trend.
 
 M-022: batas akhir periode = hari terakhir bulan (`core.clock.month_bounds`), karena `period_to` report builder ikut
-dihitung. M-023: bulan berjalan dibandingkan dengan rentang hari yang sama (`services/period_compare.py`)."""
+dihitung. M-023: bulan berjalan dibandingkan dengan rentang hari yang sama (`services/period_compare.py`). HPP dicatat saat
+stok opname: bila di rentang itu HPP-nya belum ada, yang tampil angka sebulan (sama dengan Laba Rugi) tanpa persentase.
+AP Exposure = posisi hutang pada akhir rentang (sama dengan AP Aging), bukan nilai penerimaan bulan itu."""
+from dataclasses import replace
 from typing import Any, Optional
 
-from core.clock import month_bounds, shift_period
+from core.clock import date_label, month_bounds, shift_period
+from core.db import get_db
 from core.exceptions import ValidationError
-from services.period_compare import compare_window
+from core.money import cents_to_float
+from services._finance import reads as finance_reads
+from services.period_compare import CompareWindow, cogs_gap_note, compare_window
 
 from services._reports_analytics._common import SUPPORTED_METRICS
 from services._reports_analytics.report_builder import report_builder
@@ -27,6 +33,34 @@ async def _metric_between(metric: str, date_from: str, date_to: str,
         limit=100,
     )
     return float(result["totals"].get(metric, 0) or 0)
+
+
+async def _without_cogs_gap(window: CompareWindow, outlet_ids: Optional[list[str]],
+                            brand_ids: Optional[list[str]]) -> CompareWindow:
+    """Jendela untuk HPP & laba kotor: bila HPP salah satu sisi tidak ada di rentangnya, pakai bulan utuh tanpa persentase."""
+    if not window.comparable:
+        return window
+    whole, before = month_bounds(window.period), month_bounds(window.previous)
+
+    async def hpp(first: str, last: str) -> float:
+        return await _metric_between("cogs", first, last, outlet_ids, brand_ids)
+
+    note = cogs_gap_note(window, current=await hpp(window.date_from, window.date_to), current_month=await hpp(*whole),
+                         previous=await hpp(window.prev_from, window.prev_to), previous_month=await hpp(*before))
+    if note is None:
+        return window
+    return replace(window, date_from=whole[0], date_to=whole[1], prev_from=before[0], prev_to=before[1], partial=False,
+                   comparable=False, note=note)
+
+
+async def _ap_positions(days: list[str], outlet_ids: Optional[list[str]], brand_ids: Optional[list[str]]) -> dict[str, float]:
+    """Sisa hutang (rupiah) pada akhir tiap tanggal, dalam cakupan toko/brand."""
+    outlets = list(outlet_ids) if outlet_ids else None
+    if brand_ids:
+        mine = [o["id"] async for o in get_db().outlets.find({"brand_id": {"$in": list(brand_ids)}, "deleted_at": None},
+                                                             {"_id": 0, "id": 1})]
+        outlets = mine if outlets is None else [o for o in outlets if o in mine]
+    return {d: cents_to_float(v) for d, v in (await finance_reads.ap_balances_as_of_sen(days, outlet=outlets)).items()}
 
 
 async def comparatives(
@@ -51,15 +85,23 @@ async def comparatives(
 
     window = await compare_window(period, prev_period, outlet=list(outlet_ids) if outlet_ids else None,
                                   brand=list(brand_ids) if brand_ids else None, follow_sales=metric in _SALES_METRICS)
-    cur = await _metric_between(metric, window.date_from, window.date_to, outlet_ids, brand_ids)
-    prev = await _metric_between(metric, window.prev_from, window.prev_to, outlet_ids, brand_ids)
-
+    if metric in ("cogs", "gross_profit"):
+        window = await _without_cogs_gap(window, outlet_ids, brand_ids)
+    shown = window.as_dict()
     # 12-month rolling (current and 11 before) — selalu bulan penuh (bulan berjalan: s.d. data yang ada)
-    rolling: list[dict[str, Any]] = []
-    for i in range(11, -1, -1):
-        per = shift_period(period, -i)
-        v = await _metric_between(metric, *month_bounds(per), outlet_ids, brand_ids)
-        rolling.append({"period": per, "value": round(v, 2)})
+    months = {shift_period(period, -i): month_bounds(shift_period(period, -i)) for i in range(11, -1, -1)}
+    if metric == "ap_exposure":
+        ends = {per: last for per, (_, last) in months.items()}
+        position = await _ap_positions([window.date_to, window.prev_to, *ends.values()], outlet_ids, brand_ids)
+        cur, prev = position[window.date_to], position[window.prev_to]
+        values = {per: position[last] for per, last in ends.items()}
+        now, before = f"per {date_label(window.date_to)}", f"per {date_label(window.prev_to)}"
+        shown.update(current_label=now, previous_label=before, label=f"{now} vs {before}")
+    else:
+        cur = await _metric_between(metric, window.date_from, window.date_to, outlet_ids, brand_ids)
+        prev = await _metric_between(metric, window.prev_from, window.prev_to, outlet_ids, brand_ids)
+        values = {per: await _metric_between(metric, *bounds, outlet_ids, brand_ids) for per, bounds in months.items()}
+    rolling = [{"period": per, "value": round(v, 2)} for per, v in values.items()]
 
     delta = cur - prev
     delta_pct = round((delta / prev) * 100, 2) if prev and window.comparable else None
@@ -73,7 +115,7 @@ async def comparatives(
         "previous": round(prev, 2),
         "delta": round(delta, 2) if window.comparable else None,
         "delta_pct": delta_pct,
-        **window.as_dict(),
+        **shown,
         "rolling_12m": rolling,
         "filters": {"outlet_ids": outlet_ids, "brand_ids": brand_ids},
     }
