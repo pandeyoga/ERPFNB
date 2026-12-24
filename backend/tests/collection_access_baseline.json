@@ -89,9 +89,6 @@
   "services/ai_finance/receipts.py",
   "services/ai_finance/reconcile.py"
  ],
- "public_outlets": [
-  "services/_reservation/outlet_config.py"
- ],
  "purchase_orders": [
   "services/ai_audit/auditor.py",
   "services/ai_finance/reconcile.py",

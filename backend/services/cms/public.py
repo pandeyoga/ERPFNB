@@ -14,7 +14,8 @@ from typing import Optional
 
 from core.db import get_db
 from services.cms._common import NOW, PUBLISHED
-from services.cms.public_fields import projection
+from services.cms.outlet_link import with_link_info
+from services.cms.public_fields import INTERNAL_FIELDS, projection
 
 
 def schedule_filter() -> dict:
@@ -48,14 +49,18 @@ async def get_brand(ref: str) -> Optional[dict]:
 
 async def list_outlets(status: str = PUBLISHED, brand_ref: Optional[str] = None) -> list[dict]:
     """Outlet CMS terbit (filter brand menurut id ATAU kode). Bila TIDAK ada outlet CMS terbit, outlet operasional
-    ERP (master `outlets`) dipetakan ke bentuk ringkas — perilaku lama halaman Lokasi/Reservasi."""
+    ERP (master `outlets`) dipetakan ke bentuk ringkas — perilaku lama halaman Lokasi/Reservasi.
+
+    `accepts_reservations` (M-257): toko tertaut ke toko ERP yang aktif. Id toko ERP-nya sendiri tidak ikut tampil."""
     db = get_db()
     outlets = []
     if status == PUBLISHED:
         conds = [_ref(brand_ref, "brand_id", "brand_code")] if brand_ref else []
-        outlets = await db.public_outlets.find(_visible(*conds), projection("public_outlets")).sort("name", 1).to_list(length=200)
+        outlets = await db.public_outlets.find(
+            _visible(*conds), {**projection("public_outlets"), "erp_outlet_id": 1}).sort("name", 1).to_list(length=200)
     if outlets:
-        return outlets
+        return [{k: v for k, v in o.items() if k not in INTERNAL_FIELDS and k != "erp_outlet_name"}
+                for o in await with_link_info(outlets)]
     op_query: dict = {"deleted_at": None}
     if brand_ref:
         op_query.update(_ref(brand_ref, "brand_id", "brand_code"))
@@ -68,6 +73,7 @@ async def list_outlets(status: str = PUBLISHED, brand_ref: Optional[str] = None)
             "brand_id": o.get("brand_id", ""),
             "phone": o.get("phone", ""),
             "status": "published",
+            "accepts_reservations": o.get("active") is not False,
         }
         for o in operational
     ]

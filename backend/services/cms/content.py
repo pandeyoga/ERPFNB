@@ -14,6 +14,7 @@ from core.db import get_db
 from core.exceptions import NotFoundError, ValidationError
 from core.sanitizer import sanitize_html
 from services.cms._common import CONTENT_COLLECTION_MAP, DRAFT, NOW, content_collection
+from services.cms.outlet_link import auto_link_outlets, require_erp_outlet, with_link_info
 from services.cms.versions import create_version_snapshot
 from core.clock import now_utc as _now
 
@@ -120,7 +121,7 @@ async def list_outlets(status: Optional[str] = None, brand_id: Optional[str] = N
         query["status"] = status
     if brand_id:
         query["brand_id"] = brand_id
-    return await get_db().public_outlets.find(query, {"_id": 0}).sort("name", 1).to_list(length=200)
+    return await with_link_info(await get_db().public_outlets.find(query, {"_id": 0}).sort("name", 1).to_list(length=200))
 
 
 async def get_outlet(outlet_id: str) -> Optional[dict]:
@@ -134,24 +135,28 @@ async def create_outlet(data: dict) -> str:
     brand = await get_brand(data.get("brand_id"))
     if not brand:
         raise ValidationError("Brand tidak ditemukan")
+    if data.get("erp_outlet_id"):
+        await require_erp_outlet(data["erp_outlet_id"])
     outlet_id = str(uuid.uuid4())
     now = _now()
     await db.public_outlets.insert_one({"id": outlet_id, "brand_name": brand["name"], **data, "created_at": now,
                                         "updated_at": now, "deleted_at": None})
+    if data.get("erp_outlet_id") is None:
+        await auto_link_outlets(outlet_id)      # M-257: hanya bila kode/nama persis sama dan tunggal
     return outlet_id
 
 
 async def update_outlet(outlet_id: str, data: dict) -> bool:
-    """Ubah outlet CMS; `erp_outlet_id` (POS-08) harus outlet ERP yang ada. False bila tidak ada perubahan."""
+    """Ubah outlet CMS; `erp_outlet_id` (POS-08) harus outlet ERP yang ada, "" = lepas tautan. False bila tidak ada
+    perubahan."""
     db = get_db()
     if not await get_outlet(outlet_id):
         raise NotFoundError("Outlet tidak ditemukan")
     update_data = _changes(data)
     if not update_data:
         return False
-    if update_data.get("erp_outlet_id") and not await db.outlets.find_one(
-            {"id": update_data["erp_outlet_id"], "deleted_at": None}, {"_id": 1}):
-        raise ValidationError("Outlet ERP tidak ditemukan")
+    if update_data.get("erp_outlet_id"):
+        await require_erp_outlet(update_data["erp_outlet_id"])
     update_data["updated_at"] = _now()
     await db.public_outlets.update_one({"id": outlet_id}, {"$set": update_data})
     return True
@@ -170,7 +175,8 @@ async def clone_outlet(outlet_id: str) -> dict:
         raise NotFoundError("Outlet tidak ditemukan")
     new_id, cloned = _clone_base(orig, _now())
     cloned.update({"name": f"{orig.get('name', 'Outlet')} (Copy)",
-                   "code": f"{orig.get('code', 'outlet')}-copy-{new_id[:8]}"})
+                   "code": f"{orig.get('code', 'outlet')}-copy-{new_id[:8]}",
+                   "erp_outlet_id": None})         # salinan = lokasi lain: tautannya diisi sendiri
     await get_db().public_outlets.insert_one(cloned)
     return cloned
 
