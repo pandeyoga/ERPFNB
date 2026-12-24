@@ -4,8 +4,7 @@ from datetime import timedelta
 from typing import Optional
 
 from core.exceptions import ValidationError
-from core.money import read_cents
-from services import outlet_reads
+from services import outlet_reads, sales_days
 
 
 def _today() -> str:
@@ -30,14 +29,16 @@ def _resolve_period(period: Optional[str]) -> str:
 async def daily_sales_window(outlet_ids: list[str], *, days: int = 30) -> tuple[list[str], dict[tuple[str, str], dict]]:
     """Tren penjualan tervalidasi per toko: (daftar tanggal, {(outlet_id, tanggal): {"total" (sen), "trx"}}).
 
-    Hari tanpa laporan tidak punya entri: layar mengosongkannya, bukan menggambar Rp 0 (K2-22). Hari ini baru ikut setelah
-    ada laporannya; sebelum itu jendela berakhir kemarin."""
+    Jendelanya sama dengan `executive_service.sales_trend`: berakhir di hari terakhir yang semua tokonya sudah melapor
+    (`sales_days`), jadi jumlah semua toko = angka brand di Overview (GKM-9). Tanpa hari lengkap → sampai laporan terakhir.
+    Hari tanpa laporan tidak punya entri: layar mengosongkannya, bukan menggambar Rp 0 (K2-22)."""
     today = today_local()  # L-37: hari bisnis WIB, bukan tanggal UTC
-    cells: dict[tuple[str, str], dict] = {}
-    for ds in await outlet_reads.find_sales(outlet=list(outlet_ids), status=outlet_reads.SALES_VALIDATED,
-                                            date_from=(today - timedelta(days=days)).isoformat(), date_to=today.isoformat()):
-        c = cells.setdefault((ds.get("outlet_id"), ds.get("sales_date")), {"total": 0, "trx": 0})
-        c["total"] += read_cents(ds, "grand_total")
-        c["trx"] += int(ds.get("transaction_count", 0) or 0)
-    end = today if any(d == today.isoformat() for _, d in cells) else today - timedelta(days=1)
+    ids = list(outlet_ids)
+    rows = await outlet_reads.sales_by_day_outlet(
+        outlet=ids, status=outlet_reads.SALES_VALIDATED, date_to=today.isoformat(),
+        date_from=(today - timedelta(days=sales_days.MAX_LAG + sales_days.LOOKBACK + days)).isoformat())
+    cells = {(r["outlet_id"], r["date"]): {"total": r["total"], "trx": r["trx"]} for r in rows}
+    end = sales_days.SalesDays(rows, await sales_days.active_outlet_ids(ids)).last_complete(today)
+    if end is None:
+        end = today if any(r["date"] == today.isoformat() for r in rows) else today - timedelta(days=1)
     return [(end - timedelta(days=days - 1 - i)).isoformat() for i in range(days)], cells
