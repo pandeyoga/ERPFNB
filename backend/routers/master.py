@@ -18,7 +18,7 @@ from core.security import (current_user, enforce_outlet_scope, ensure_doc_scope,
 from models.master_in import MasterRecordIn
 from services._inventory.units import clean_conversion_units
 from services._journal._common import check_payment_method_master
-from services import hr_service, master_refs, master_service
+from services import hr_service, master_refs, master_service, user_admin_service
 
 router = APIRouter(prefix="/api/master", tags=["master"])
 
@@ -247,6 +247,12 @@ def _get_entity(slug: str) -> dict:
     return cfg
 
 
+async def _access_review(entity: str, doc: dict, user: dict) -> Optional[dict]:
+    """`meta.access_review` untuk toko baru/diaktifkan lagi: siapa yang perlu diberi akses (lihat fungsi servisnya)."""
+    review = await user_admin_service.outlet_access_review(doc["id"], actor=user) if entity == "outlets" else None
+    return {"access_review": review} if review else None
+
+
 @router.get("/{entity}")
 async def list_entity(
     entity: str,
@@ -324,7 +330,7 @@ async def create_entity(entity: str, payload: MasterRecordIn,
     doc = await master_service.insert_record(cfg["col"], payload, user_id=user["id"], uniq=cfg["uniq"])
     await audit_log(user_id=user["id"], entity_type=cfg["col"], entity_id=doc["id"],
                     action="create", after=serialize(doc))
-    return ok_envelope(serialize(doc))
+    return ok_envelope(serialize(doc), await _access_review(entity, doc, user))
 
 
 @router.patch("/{entity}/{id_}")
@@ -381,7 +387,8 @@ async def update_entity(entity: str, id_: str, payload: MasterRecordIn,
         await sync_item(id_)  # ADR-0013: stok yang sudah ada → batch tanpa nomor (Σ batch = stok buku)
     await audit_log(user_id=user["id"], entity_type=cfg["col"], entity_id=id_,
                     action="update", before=serialize(before), after=serialize(after), reason=reason)
-    return ok_envelope(serialize(after))
+    opened = before.get("active") is False and after.get("active") is not False   # toko dibuka lagi
+    return ok_envelope(serialize(after), await _access_review(entity, after, user) if opened else None)
 
 
 @router.delete("/{entity}/{id_}")

@@ -27,6 +27,7 @@ import { permitted } from "@/lib/portalGate";
 import { fetchAll } from "@/lib/api";
 import { fmtRp } from "@/lib/format";
 import ConversionUnitsField from "./ConversionUnitsField";
+import OutletAccessDialog from "./OutletAccessDialog";
 /** Schema: which fields each entity has, plus labels.
  *  Label field TANPA tanda "*": penanda wajib dirender otomatis dari `required`.
  *  `singular` dipakai untuk tombol/judul dialog ("Tambah Item", "Edit Vendor"). */
@@ -269,6 +270,7 @@ export default function MasterData({ hideEntityTabs = false, tabs = null, entity
   const [page, setPage] = useState(1);
   const [meta, setMeta] = useState({ total: 0, per_page: 20 });
   const [editing, setEditing] = useState(null);
+  const [access, setAccess] = useState(null); // toko baru: { record, review } → siapa yang perlu diberi akses
 
   async function load() {
     if (!schema) return;
@@ -421,7 +423,8 @@ export default function MasterData({ hideEntityTabs = false, tabs = null, entity
 
       <EntityDialog entity={entity} schema={schema} editing={editing}
                      onClose={() => setEditing(null)}
-                     onSaved={() => { setEditing(null); load(); }} />
+                     onSaved={(saved) => { setEditing(null); if (saved?.review) setAccess(saved); load(); }} />
+      <OutletAccessDialog review={access?.review} outlet={access?.record} onClose={() => setAccess(null)} />
     </div>
   );
 }
@@ -511,6 +514,7 @@ function EntityDialog({ entity, schema, editing, onClose, onSaved }) {
       return;
     }
     setSaving(true);
+    let res;
     try {
       // Coerce types
       const { salary_summary: _ss, account_summary: _as, ...full } = form;
@@ -523,14 +527,14 @@ function EntityDialog({ entity, schema, editing, onClose, onSaved }) {
         }
       });
       if (isNew) {
-        await api.post(`/master/${entity}`, payload);
+        res = await api.post(`/master/${entity}`, payload);
         toast.success(`${schema.singular} ditambahkan`, entity === "outlets" ? {
-          description: "Beri akses toko ini ke penggunanya di Admin › Pengguna — termasuk yang Full Access.", duration: 10000,
+          description: "Beri akses toko ini ke stafnya di Admin › Pengguna.", duration: 10000,
         } : undefined);
       } else {
         const url = `/master/${entity}/${editing.id}`;
         try {
-          await api.patch(url, payload);
+          res = await api.patch(url, payload);
         } catch (e) {
           // M-341: karyawan keluar tetapi kasbonnya belum lunas → keputusan sadar, dicatat server
           const err = e.response?.data?.errors?.[0];
@@ -546,7 +550,7 @@ function EntityDialog({ entity, schema, editing, onClose, onSaved }) {
       // Pilihan & nama rujukan (brand, toko, wilayah, akun) ikut baru; pemilih Brand/Toko di TopNav juga.
       queryClient.invalidateQueries({ queryKey: ["master", entity] });
       if (entity === "outlets" || entity === "brands") reloadMaster();
-      onSaved();
+      onSaved({ record: res?.data?.data, review: res?.data?.meta?.access_review });
     } catch (e) {
       toast.error(e.response?.data?.errors?.[0]?.message || "Gagal simpan");
     } finally {
