@@ -54,6 +54,14 @@ def remaining(pr: dict) -> list[float]:
     return [r if r > _EPS else 0.0 for r in out]
 
 
+def committed_lines(pr: dict) -> list[dict]:
+    """Baris PR yang masih memakai anggaran toko: sisa yang ditutup (tidak jadi dibeli) tidak dihitung lagi."""
+    lines = pr.get("lines") or []
+    if not pr.get("remainder_closed_at"):
+        return lines
+    return [{**ln, "qty": o} for ln, o in zip(lines, ordered(pr))]
+
+
 def is_full(pr: dict) -> bool:
     return not any(remaining(pr))
 

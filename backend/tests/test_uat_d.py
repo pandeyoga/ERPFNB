@@ -352,6 +352,26 @@ def test_m135_close_pr_remainder_needs_reason_and_a_po(db):
     run(go())
 
 
+def test_m135_closed_remainder_no_longer_uses_the_store_budget(db):
+    from core.clock import today_local
+    from services import outlet_budget_service as obs
+    from services import procurement_service as ps
+    from services._outlet_budget.actuals import compute_actuals
+
+    async def go():
+        hari = today_local().isoformat()
+        await obs.set_budget({"outlet_id": "o-1", "period_type": "monthly", "period_key": hari[:7],
+                              "period_start": hari, "period_end": hari, "kdo_budget": 5_000_000}, user=FIN)
+        pr = await ps.create_pr({"outlet_id": "o-1", "status": "submitted", "source": "kdo", "lines": [
+            _ln("susu", 10, "l", est_cost=1_000), _ln("telur", 30, "butir", est_cost=100)]}, user=BUYER)
+        pr = await ps.approve_pr(pr["id"], user=FIN)
+        await _po([pr], _ln("susu", 10, "l"))
+        assert (await compute_actuals("o-1", hari, hari))["kdo"] == 13_000
+        await ps.close_pr_remainder(pr["id"], user=BUYER, reason="Stok masih cukup")
+        assert (await compute_actuals("o-1", hari, hari))["kdo"] == 10_000
+    run(go())
+
+
 def test_m135_old_converted_pr_keeps_old_rule(db):
     """PR yang dikonversi versi lama (tanpa catatan per baris) tetap terbaca habis dan terbuka lagi bila PO-nya batal."""
     from services import procurement_service as ps

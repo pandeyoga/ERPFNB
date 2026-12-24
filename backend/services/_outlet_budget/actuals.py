@@ -4,6 +4,7 @@ from fractions import Fraction
 
 from core.money import HALF_UP, cents_to_float, read_cents, round_sen, to_cents
 from services._outlet_budget._common import get_db, BUCKETS, _today, pr_estimate_sen
+from services._procurement.pr_progress import committed_lines
 
 
 def _sen(v) -> int:
@@ -40,7 +41,7 @@ async def compute_actuals(outlet_id: str, period_start: str, period_end: str) ->
     sen = {"kdo": 0, "fdo": 0, "bdo": 0, "total": 0}
     count = 0
     async for pr in db.purchase_requests.find(q):
-        total = pr_estimate_sen(pr.get("lines"))
+        total = pr_estimate_sen(committed_lines(pr))
         bucket = pr.get("source", "")
         if bucket in sen:
             sen[bucket] += total
