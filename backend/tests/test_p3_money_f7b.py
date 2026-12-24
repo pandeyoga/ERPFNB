@@ -253,7 +253,9 @@ async def _readers(db, ctx) -> dict:
     out["rec_noncash"] = await reconcile.non_cash(USER, rows=[
         {"tanggal": _d(1), "kotor": 655_246.5, "mdr": 4_586.73}, {"tanggal": _d(8), "kotor": 1_990_000.01,
                                                                   "mdr": 39_800.0, "bersih": 1_950_200.01}])
-    out["recon_ai"] = await recon.analyze(ctx["session"]["id"], USER, use_ai=False)
+    # `batas_langsung` = jatah posting tanpa orang kedua (tetapan, tests/test_uat_o.py), bukan angka bacaan yang dikonversi
+    out["recon_ai"] = {k: v for k, v in (await recon.analyze(ctx["session"]["id"], USER, use_ai=False)).items()
+                       if k != "batas_langsung"}
     out["sched_ap"] = await rs._build_finance_ap_aging_weekly()
     out["sched_daily"] = await rs._build_owner_daily_digest()
     out["x_po"] = _xlsx_numbers(await rxp.generate_po_summary_excel(date_from=_d(40), date_to=_d(0)))

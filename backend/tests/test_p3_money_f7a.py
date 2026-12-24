@@ -118,7 +118,7 @@ def _bva_lama(r: dict) -> dict:
         return {**r, "outlets": out}
     base = [c for c in r["category_rollup"] if not c.get("derived")]
     lama = {f"total_{k}": round(sum(c[k] for c in base), 2) for k in ("budget", "actual", "variance")}
-    return {**{k: v for k, v in r.items() if k != "summary"}, **lama}
+    return {**{k: v for k, v in r.items() if k not in ("summary", "budget_count")}, **lama}
 
 
 # ─────────────────────────── dunia GL (builder F1: jurnal, pembalik, berulang, aset) ───────────────────────────
@@ -171,6 +171,7 @@ GOLDEN_GL: dict = {   # sidik angka kode SEBELUM konversi F7a (p3-f4 e4c5dfe, ja
     "budget": "6:6985001.17:76656c22b7acb02b",
     # M-044 (sengaja): daftar cek digabung dengan kartu Kesiapan (16 cek, `count`/`amount` + ringkasan per status), jadi
     # banyaknya angka berubah; angka cek yang sudah ada dibandingkan di F7b `close`. Dulu "10:2.0:fd8e6ffa08bcf03b".
+    # Bertambah satu cek (pengajuan jurnal yang belum diposting, tests/test_uat_o.py): 0 temuan, ringkasan ok +1.
     "checks": "22:25.0:9ac3406ddf31eab4",
     "exec_home": "11:0.0:027f28a9324b75b0",
     "inv_fa": "6:1200004.0:445df7a75ab20855",
