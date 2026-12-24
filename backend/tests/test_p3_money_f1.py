@@ -199,15 +199,19 @@ async def _readers(ctx) -> dict:
 GOLDEN = {   # diambil dari kode SEBELUM konversi (commit A, jam beku) dengan P3_GOLDEN_PRINT=1
     "bs": "12:-18308868.63:64f7b59f6757d54b",
     "cash_pos": "17:4159166.67:d1d9445da8b50042",
-    "cf": "60:15586222.06:b43ffef80555e559",
+    # M-032 (sengaja): kelompok menurut akun lawan (jurnal manual & perolehan aset keluar dari "Lainnya"), pindah dana
+    # internal dikeluarkan; jumlah seluruh angka tetap. Dulu "60:15586222.06:b43ffef80555e559".
+    "cf": "59:15586222.06:ecb05c5da524ff6a",
     "dep_summary": "4:600004.0:3f2ca19ca08ea085",
     "dep_total": "2:600004.0:398dcebfdf105b7c",
+    # M-498 (sengaja): jurnal penyusutan/revaluasi/pelepasan membawa toko aset (dulu Pusat) → hanya pembagian per toko/
+    # brand yang berubah (gl_outlet, pl_brand, pl_outlet); jumlah & totalnya tetap, pl/bs/tb tidak berubah.
     "gl_net": "1:-15740150.44:b1e3a685934059fd",
-    "gl_outlet": "3:-15740150.44:3c81f2f71467d98b",
+    "gl_outlet": "3:-15740150.44:ff2f78af9dde1f6c",
     "gl_src": "9:-15740150.44:e6ec45acc80b8813",
     "pl": "68:55411406.75:4f36f3a802d85e19",
-    "pl_brand": "36:17218531.64:1d2e69f26fb2f93e",
-    "pl_outlet": "52:25234684.26:3d5b1dab6777ffd6",
+    "pl_brand": "36:17218531.64:18e93a0d12805591",
+    "pl_outlet": "52:25234684.26:3a77b12f26a4f1cc",
     "register": "8:31200002.4:9da67aa62fa913a5",
     "tb": "127:410090119.1:37f87e64cdd00721",
     "tb_prev": "106:239921266.22:51282b347145c0c1",
@@ -215,6 +219,10 @@ GOLDEN = {   # diambil dari kode SEBELUM konversi (commit A, jam beku) dengan P3
     "vat": "4:195751.44:b16397b26628addc",
     "walk": "77:18560092.11:ca80a808fcf271b5",
 }
+# Perubahan SAH (M-023, dinyatakan, bukan drift): bulan berjalan dibandingkan dengan rentang hari yang sama, jadi kolom
+# `prev_*` = 1–13 Nov (dulu November penuh, termasuk penyusutan akhir bulan) dan ada blok `compare`. Total periode ini
+# tidak berubah (sidik `tb` & `pl_outlet` periode yang sama tetap).
+_SESUDAH = {"pl": "78:64423734.35:9de59b3b13bd35b7"}
 
 
 async def _f1_consistent(db) -> None:
@@ -239,7 +247,7 @@ def test_f1_golden_readers_identical_after_conversion(db, frozen):
     got = run(go())
     if os.environ.get("P3_GOLDEN_PRINT"):
         print("GOLDEN = " + json.dumps(got, indent=1, sort_keys=True))
-    assert got == GOLDEN
+    assert got == {**GOLDEN, **_SESUDAH}
 
 
 async def _coa(db) -> dict:
@@ -419,7 +427,7 @@ def test_f1_migration_backfills_legacy_docs_exactly_and_idempotently(db, frozen)
         drift = await db.journal_entries.find_one({"id": "je-drift"})
         assert [ln["dr_sen"] for ln in drift["lines"]] == [30, 0] and drift["lines"][0]["dr"] == 0.1 + 0.2
         await _f1_consistent(db)
-        assert {k: _fingerprint(v) for k, v in (await _readers(ctx)).items()} == GOLDEN
+        assert {k: _fingerprint(v) for k, v in (await _readers(ctx)).items()} == {**GOLDEN, **_SESUDAH}
         assert all(v is None for v in (await migrate_all()).values())          # ONCE: sudah diterapkan
         assert (await backfill("journal_entries", MONEY_SPEC["journal_entries"]))["changed"] == 0
 

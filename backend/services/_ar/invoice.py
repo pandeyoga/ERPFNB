@@ -13,6 +13,7 @@ from core.money import HALF_UP, MoneyError, cents_to_float, dual, read_cents, su
 from models.ar import make_ar_invoice
 from models.money_in import MONEY_MAX, QTY_MAX
 from services._ar.journal import _post_ar_je
+from services.master_refs import require_ref
 
 logger = logging.getLogger("aurora.ar")
 
@@ -221,6 +222,7 @@ async def create_invoice(payload: dict, *, user_id: str, user: Optional[dict] = 
     invoice_date = _invoice_date(payload.get("invoice_date") or _biz_today())
     period = invoice_date[:7]
     auto_post = bool(payload.get("auto_post"))
+    await require_ref("outlets", payload.get("outlet_id"), field="outlet_id")   # M-475: toko dari Master Data
 
     lines, subtotal, tax_amount, ppn_terms = await _price_lines(payload.get("lines", []), invoice_date)
     if auto_post:   # prasyarat posting dicek sebelum nomor diambil (sama dengan GR: periode → 400 PERIOD_LOCKED)
@@ -422,6 +424,8 @@ async def update_invoice(invoice_id: str, payload: dict, *, user_id: str) -> Opt
     allowed = ["customer_name", "customer_npwp", "customer_address", "channel",
                "invoice_date", "due_date", "lines", "notes", "outlet_id", *_BUYER_EXTRA]
     upd = {k: v for k, v in payload.items() if k in allowed}
+    if upd.get("outlet_id") != invoice.get("outlet_id"):   # M-475; data lama bertoko tak dikenal tetap bisa diedit
+        await require_ref("outlets", upd.get("outlet_id"), field="outlet_id")
 
     # Recompute line-derived amounts + totals when lines are edited — or when the date moves (PPN terms are dated, L-13)
     if "lines" in upd or upd.get("invoice_date"):

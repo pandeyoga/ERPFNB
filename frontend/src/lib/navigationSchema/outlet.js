@@ -22,7 +22,8 @@ export const outletNav = {
       icon: Receipt,
       items: [
         { id: "daily-sales", name: "Daily Sales", path: "/outlet/daily-sales" },
-        { id: "daily-orders", name: "Daily Orders", path: "/outlet/daily-orders" },
+        { id: "daily-orders", name: "Daily Orders", path: "/outlet/daily-orders",
+          keywords: "pesan bahan pesanan barang belanja dapur kitchen bar floor kdo bdo fdo" },
         { id: "petty-cash", name: "Petty Cash", path: "/outlet/petty-cash" },
         { id: "urgent-purchase", name: "Urgent Purchase", path: "/outlet/urgent-purchase" },
       ],

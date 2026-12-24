@@ -4,6 +4,7 @@
  * and add internal notes. (DataTable migration: sortable list, row→detail.)
  */
 import { useEffect, useState, useCallback } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   Briefcase, User, Mail, Phone, Calendar, MessageSquare,
   Search, RefreshCw, FileText, CheckCircle,
@@ -100,6 +101,15 @@ export default function JobApplications() {
   }, [page, perPage, statusFilter, deptFilter, searchQ]);
 
   useEffect(() => { load(); }, [load]);
+
+  // Tautan notifikasi (?id=): langsung buka lamaran itu
+  const [searchParams] = useSearchParams();
+  const linkedId = searchParams.get("id");
+  useEffect(() => {
+    if (!linkedId) return;
+    api.get(`/hr/job-applications/${linkedId}`).then((r) => openDetail(unwrap(r)))
+      .catch((err) => toast.error("Lamaran tidak bisa dibuka: " + unwrapError(err)));
+  }, [linkedId]);
 
   const handleSearch = (e) => {
     e.preventDefault();
@@ -243,7 +253,7 @@ export default function JobApplications() {
             { key: "job_title", label: "Posisi", sortable: true, render: (app) => app.job_title },
             {
               key: "job_dept", label: "Dept.", sortable: true,
-              render: (app) => <span className="text-xs bg-muted px-2 py-0.5 rounded-full whitespace-nowrap">{app.job_dept}</span>,
+              render: (app) => (app.job_dept ? <span className="text-xs bg-muted px-2 py-0.5 rounded-full whitespace-nowrap">{app.job_dept}</span> : <span className="text-muted-foreground">-</span>),
             },
             {
               key: "applied_at", label: "Tanggal", sortable: true,
@@ -305,7 +315,7 @@ export default function JobApplications() {
                   {selected.name}
                 </DialogTitle>
                 <DialogDescription>
-                  Melamar untuk <strong>{selected.job_title}</strong> — {selected.job_brand} · {selected.job_dept}
+                  Melamar untuk <strong>{selected.job_title}</strong>{[selected.job_brand, selected.job_dept].filter(Boolean).map((v) => ` · ${v}`).join("")}
                 </DialogDescription>
               </DialogHeader>
 

@@ -1,16 +1,37 @@
-/** Isi Beranda di bawah kotak chat (audit 30 Nov, F1): "Perlu tindakan" (persetujuan, usulan AI, temuan) dan
+/** Isi Beranda di bawah kotak chat (audit 30 Nov, F1): tombol "Pesan bahan" untuk staf toko (M-214), "Perlu tindakan" (persetujuan, usulan AI, temuan) dan
  *  checklist "Siapkan perusahaan" untuk admin di instalasi baru. Data: GET /api/home/summary (tanpa biaya model). */
 import { Link } from "react-router-dom";
-import { CheckCircle2, ChevronRight, Circle, Sparkles } from "lucide-react";
+import { CheckCircle2, ChevronRight, Circle, ClipboardList, Plus, Sparkles } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { canOpenPath } from "@/lib/unifiedNav";
 import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import { DAILY_ORDER_KINDS } from "@/portals/outlet/dailyOrderKinds";
 
 const TONE = {
   danger: "bg-rose-600",
   warning: "bg-amber-500",
   info: "bg-blue-600",
 };
+
+/** Bagian yang pesanannya dibuat pengguna ini. Super admin (`*`) tidak dihitung: ia bisa membukanya, tetapi bukan pemesan. */
+const ownOrderKinds = (user) => DAILY_ORDER_KINDS.filter((k) => (user?.permissions || []).includes(k.perm));
+
+/** Pekerjaan utama staf dapur/bar/floor: satu ketukan dari Beranda ke formulir pesanannya.
+ *  ds-ok: tombol besar (`lg`) karena dipakai di HP di dapur (M-214). */
+function OrderShortcut({ kinds }) {
+  const list = `/outlet/daily-orders?type=${kinds[0].id}`;
+  return (
+    <div className="grid gap-2 sm:grid-cols-2" data-testid="home-order">
+      <Button asChild size="lg">
+        <Link to={kinds.length === 1 ? `${list}&new=1` : list} data-testid="home-order-new"><Plus aria-hidden /> Pesan bahan</Link>
+      </Button>
+      <Button asChild size="lg" variant="outline">
+        <Link to={list} data-testid="home-order-list"><ClipboardList aria-hidden /> Lihat pesanan</Link>
+      </Button>
+    </div>
+  );
+}
 
 function ActionList({ items }) {
   return (
@@ -78,11 +99,15 @@ function SetupChecklist({ steps }) {
 
 export default function HomeWelcome({ summary }) {
   const { user } = useAuth();
-  if (!summary) return null;
+  const orderKinds = ownOrderKinds(user);
+  const shortcut = orderKinds.length > 0 && <OrderShortcut kinds={orderKinds} />;
+  // Tombol pesan tidak menunggu ringkasan: koneksi di dapur bisa lambat
+  if (!summary) return shortcut ? <div className="w-full max-w-3xl mx-auto">{shortcut}</div> : null;
   const setup = summary.setup || [];
   const aiOff = summary.ai?.izin && !summary.ai?.aktif;
   return (
     <div className="w-full max-w-3xl mx-auto space-y-3" data-testid="home-welcome">
+      {shortcut}
       {aiOff && (
         <p className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-400" role="status">
           <Sparkles className="h-4 w-4 mt-0.5 shrink-0" aria-hidden />

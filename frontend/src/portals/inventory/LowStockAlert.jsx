@@ -23,7 +23,7 @@ import EmptyState from "@/components/shared/EmptyState";
 import DataTable from "@/components/shared/DataTable";
 import PageHeader from "@/components/shared/PageHeader";
 import CompactStatCard from "@/components/shared/CompactStatCard";
-import { fmtRp, fmtNumber } from "@/lib/format";
+import { fmtRp, fmtNumber, fmtQty } from "@/lib/format";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import useOutletScope from "@/hooks/useOutletScope";
@@ -31,6 +31,7 @@ import ListToolbar from "@/components/shared/ListToolbar";
 import { FormActionBar } from "@/components/shared/UnsavedChanges";
 import { encodePrefill } from "@/lib/prefill";
 import LowStockPRDialog, { groupByOutlet } from "./LowStockPRDialog";
+import { parSourceLabel } from "./movementLabels";
 
 function severityClasses(sev) {
   if (sev === "critical") return "bg-rose-500/15 text-rose-800 dark:text-rose-300 border-rose-500/30";
@@ -139,12 +140,8 @@ export default function LowStockAlert() {
     navigate(`/procurement/pr/new?prefill=${prefillFor(selectedItems)}`);
   }
 
-  const counts = useMemo(() => {
-    const total = data.total_below || 0;
-    const critical = (data.items || []).filter(x => x.severity === "critical").length;
-    const low = total - critical;
-    return { total, critical, low };
-  }, [data.items, data.total_below]);
+  // Hitungan server atas semua baris (M-172), bukan dihitung ulang dari daftar
+  const counts = { total: data.total_below || 0, critical: data.critical || 0, low: data.low || 0 };
 
   const allSelected = selected.size === filtered.length && filtered.length > 0;
 
@@ -163,9 +160,9 @@ export default function LowStockAlert() {
       />
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <CompactStatCard size="sm" label="Total di bawah par" value={counts.total} tone="danger" icon={TrendingDown} color="aurora-6" loading={loading} testId="low-tile-total" />
-        <CompactStatCard size="sm" label="Critical" sub="Qty 0 / negatif" value={counts.critical} tone="danger" icon={XOctagon} color="aurora-6" loading={loading} testId="low-tile-critical" />
-        <CompactStatCard size="sm" label="Low" sub="Di bawah par" value={counts.low} tone="warning" icon={AlertTriangle} color="aurora-5" loading={loading} testId="low-tile-low" />
+        <CompactStatCard size="sm" label="Total di bawah par" value={fmtNumber(counts.total)} tone="danger" icon={TrendingDown} color="aurora-6" loading={loading} testId="low-tile-total" />
+        <CompactStatCard size="sm" label="Critical" sub="Qty 0 / negatif" value={fmtNumber(counts.critical)} tone="danger" icon={XOctagon} color="aurora-6" loading={loading} testId="low-tile-critical" />
+        <CompactStatCard size="sm" label="Low" sub="Di bawah par" value={fmtNumber(counts.low)} tone="warning" icon={AlertTriangle} color="aurora-5" loading={loading} testId="low-tile-low" />
         <CompactStatCard size="sm" label="Item dipilih" value={selected.size} icon={ListChecks} color="aurora-1" testId="low-tile-selected" />
       </div>
 
@@ -228,6 +225,7 @@ export default function LowStockAlert() {
           rows={filtered}
           keyField="_rowkey"
           loading={loading}
+          pageSize={50}
           rowTestIdPrefix="low-row"
           empty={
             search || severity !== "all"
@@ -273,22 +271,22 @@ export default function LowStockAlert() {
             { key: "qty", label: "Qty", numeric: true, sortable: true,
               render: (it) => (
                 <span className={it.qty < 0 ? "text-rose-700 dark:text-rose-300 font-semibold" : "font-semibold"}>
-                  {fmtNumber(it.qty, 1)}
+                  {fmtQty(it.qty)}
                 </span>
               ) },
             { key: "par_level", label: "Par", numeric: true,
               render: (it) => (
                 <span className="text-muted-foreground">
-                  {fmtNumber(it.par_level, 1)}
-                  <span className="block text-[11px] uppercase tracking-wide">{it.par_source}</span>
+                  {fmtQty(it.par_level)}
+                  <span className="block text-xs">{parSourceLabel(it.par_source)}</span>
                 </span>
               ) },
             { key: "deficit", label: "Defisit", numeric: true, sortable: true,
-              render: (it) => <span className="text-rose-700 dark:text-rose-300 font-semibold">{fmtNumber(it.deficit, 1)}</span> },
+              render: (it) => <span className="text-rose-700 dark:text-rose-300 font-semibold">{fmtQty(it.deficit)}</span> },
             { key: "suggested_reorder", label: "Suggested Reorder", numeric: true,
               render: (it) => (
                 <span>
-                  <span className="font-medium">{it.suggested_reorder || 0}</span>
+                  <span className="font-medium">{fmtQty(it.suggested_reorder || 0)}</span>
                   <span className="text-xs text-muted-foreground"> {it.unit}</span>
                 </span>
               ) },

@@ -1,7 +1,8 @@
 """Loyalty transaction model."""
-from datetime import datetime
 from typing import Optional
 from pydantic import BaseModel
+
+from models._time import UtcDatetime
 
 
 class LoyaltyTransactionBase(BaseModel):
@@ -22,7 +23,7 @@ class LoyaltyTransactionCreate(LoyaltyTransactionBase):
 class LoyaltyTransactionInDB(LoyaltyTransactionBase):
     """Loyalty transaction in database."""
     id: str
-    created_at: datetime
+    created_at: UtcDatetime
     created_by: Optional[str] = None  # User ID who created (for manual adjustments)
 
     class Config:
@@ -35,7 +36,7 @@ class LoyaltyTransactionResponse(BaseModel):
     transaction_type: str
     points: int
     description: str
-    created_at: datetime
+    created_at: UtcDatetime
 
     class Config:
         from_attributes = True

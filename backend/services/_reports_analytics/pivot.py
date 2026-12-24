@@ -15,19 +15,24 @@ async def pivot_matrix(
     metric: str,
     period_from: Optional[str] = None,
     period_to: Optional[str] = None,
+    outlet_ids: Optional[list[str]] = None,
 ) -> dict[str, Any]:
     """Pivot 2-D matrix using report_builder under the hood.
     Output: { x_labels: [...], y_labels: [...], cells: [[...]] }.
+    `outlet_ids` = cakupan toko pemanggil: None = tidak dibatasi, daftar kosong = hasil kosong (fail-closed; report
+    builder sendiri menganggap daftar kosong sebagai "tanpa filter").
     """
     if dim_x == dim_y:
         raise ValidationError("dim_x dan dim_y harus berbeda")
-    result = await report_builder(
-        dimensions=[dim_y, dim_x],
-        metrics=[metric],
-        period_from=period_from, period_to=period_to,
-        limit=MAX_EXPORT_ROWS,
-    )
-    rows = result["rows"]
+    rows: list[dict[str, Any]] = []
+    if outlet_ids is None or outlet_ids:
+        rows = (await report_builder(
+            dimensions=[dim_y, dim_x],
+            metrics=[metric],
+            period_from=period_from, period_to=period_to,
+            outlet_ids=outlet_ids,
+            limit=MAX_EXPORT_ROWS,
+        ))["rows"]
     # P3/F7a (ADR-0012): metrik nominal (sales, cogs, …) dijumlah dalam integer sen; metrik hitungan tetap desimal.
     money = metric in MONEY_METRICS
     out = cents_to_float if money else (lambda v: round(v, 2))
@@ -67,5 +72,5 @@ async def pivot_matrix(
         "row_totals": row_totals,
         "col_totals": [out(col_totals[x]) if money else col_totals[x] for x in x_labels],
         "grand_total": out(grand),
-        "filters": {"period_from": period_from, "period_to": period_to},
+        "filters": {"period_from": period_from, "period_to": period_to, "outlet_ids": outlet_ids},
     }

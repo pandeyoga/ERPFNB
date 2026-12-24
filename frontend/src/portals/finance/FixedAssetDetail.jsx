@@ -1,9 +1,9 @@
 /** Fixed Asset Detail — Sprint B */
 import { useState, useEffect, useCallback } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { useParams, useNavigate, Link } from "react-router-dom";
 import {
   ArrowLeft, Building2, TrendingDown, Wallet, BookOpen, Settings2,
-  AlertTriangle, RefreshCw, Trash2,
+  AlertTriangle, RefreshCw, Trash2, Pencil,
   Loader2, FileText,
 } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
@@ -21,6 +21,15 @@ import LoadingState from "@/components/shared/LoadingState";
 import api from "@/lib/api";
 import { toast } from "sonner";
 import { formatCurrency, periodJakarta } from "@/lib/format";
+import { useAuth } from "@/lib/auth";
+import { permitted } from "@/lib/portalGate";
+import { canOpenPath } from "@/lib/unifiedNav";
+import useOutletScope from "@/hooks/useOutletScope";
+import {
+  AcquisitionFields, AssetStoreField, ProceedsAccountField, acquisitionPayload, proceedsAccountId, storeFromAsset,
+  storeToPayload, useAcquisitionAccounts,
+} from "./assetFormFields";
+import { errMsg } from "./cashBankShared";
 
 export default function FixedAssetDetail() {
   const { id } = useParams();
@@ -36,9 +45,15 @@ export default function FixedAssetDetail() {
   const [submitting, setSubmitting] = useState(false);
 
   // Forms
-  const [disposeForm, setDisposeForm] = useState({ disposal_date: "", disposal_proceeds: 0, notes: "" });
+  const [disposeForm, setDisposeForm] = useState({ disposal_date: "", disposal_proceeds: 0, notes: "", account: "" });
   const [revalueForm, setRevalueForm] = useState({ new_fair_value: 0, revaluation_date: "", notes: "" });
   const [postDepForm, setPostDepForm] = useState({ period: periodJakarta() });
+  const [editForm, setEditForm] = useState(null); // null = dialog Ubah tertutup
+  const [acqForm, setAcqForm] = useState(null); // null = dialog Catat perolehan tertutup
+
+  const { user } = useAuth();
+  const { allOutlets } = useOutletScope("", { form: true });
+  const { data: accounts, failed: accountsFailed } = useAcquisitionAccounts(!!acqForm || disposeOpen);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -85,10 +100,50 @@ export default function FixedAssetDetail() {
     ? Math.min(100, Math.round((asset.accumulated_dep / asset.purchase_cost) * 100))
     : 0;
 
-  async function handleDispose() {
+  const storeName = asset.outlet_id
+    ? allOutlets.find((o) => o.id === asset.outlet_id)?.name || "Toko tidak dikenal (perbaiki lewat Ubah)" : "Pusat";
+  const journalPath = asset.acquisition_je_id && `/finance/journals/${asset.acquisition_je_id}`;
+  const needsAcquisition = !asset.acquisition_je_id && asset.acquisition_method !== "recorded";
+
+  async function submit(request, success, fallback, close) {
     setSubmitting(true);
     try {
-      await api.post(`/assets/${id}/dispose`, disposeForm);
+      await request();
+      toast.success(success);
+      close();
+      load();
+    } catch (e) {
+      toast.error(errMsg(e, fallback));
+    } finally { setSubmitting(false); }
+  }
+
+  function handleEdit() {
+    if (!editForm.name.trim()) { toast.error("Nama aset wajib diisi"); return; }
+    const { store, ...fields } = editForm;
+    submit(() => api.put(`/assets/${id}`, { ...fields, outlet_id: storeToPayload(store) }),
+      "Informasi aset disimpan", "Gagal menyimpan informasi aset", () => setEditForm(null));
+  }
+
+  function handleAcquisition() {
+    const acq = acquisitionPayload(acqForm, accounts);
+    if (acq.error) { toast.error(acq.error); return; }
+    const recorded = acqForm.method === "recorded";
+    if (!recorded && !acqForm.entry_date) { toast.error("Isi tanggal jurnal"); return; }
+    submit(() => api.post(`/assets/${id}/acquisition`, { ...acq.payload, ...(recorded ? {} : { entry_date: acqForm.entry_date }) }),
+      recorded ? "Aset ditandai sudah dicatat di jurnal lain" : "Jurnal perolehan aset dibuat",
+      "Gagal mencatat perolehan aset", () => setAcqForm(null));
+  }
+
+  async function handleDispose() {
+    const { account, ...body } = disposeForm;
+    if (body.disposal_proceeds > 0) {
+      const bankId = proceedsAccountId(accounts, account);
+      if (!bankId && (accounts === null || accounts.paid?.length)) { toast.error("Pilih rekening yang menerima hasil penjualan"); return; }
+      if (bankId) body.bank_account_id = bankId;
+    }
+    setSubmitting(true);
+    try {
+      await api.post(`/assets/${id}/dispose`, body);
       toast.success("Pelepasan aset berhasil diposting");
       setDisposeOpen(false);
       load();
@@ -173,15 +228,48 @@ export default function FixedAssetDetail() {
 
       {/* Info */}
       <Card data-testid="asset-info-card">
-        <CardHeader><CardTitle>Informasi Aset</CardTitle></CardHeader>
+        <CardHeader className="flex-row items-center justify-between space-y-0">
+          <CardTitle>Informasi Aset</CardTitle>
+          {permitted(user, "finance.asset.update") && (
+            <Button variant="outline" size="sm" data-testid="asset-edit-btn"
+              onClick={() => setEditForm({ name: asset.name || "", store: storeFromAsset(asset), location: asset.location || "",
+                invoice_no: asset.invoice_no || "", notes: asset.notes || "" })}>
+              <Pencil /> Ubah
+            </Button>
+          )}
+        </CardHeader>
         <CardContent>
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-y-3 gap-x-6 text-sm">
+            <div><span className="text-muted-foreground">Toko: </span><span className="font-medium" data-testid="asset-info-store">{storeName}</span></div>
+            <div>
+              <span className="text-muted-foreground">Jurnal perolehan: </span>
+              <span className="font-medium" data-testid="asset-info-acquisition">
+                {journalPath ? (canOpenPath(user, journalPath)
+                  ? <Link to={journalPath} className="text-primary underline-offset-4 hover:underline" data-testid="asset-acquisition-journal">Lihat jurnal</Link>
+                  : "Sudah dibuat") : needsAcquisition ? "Belum ada" : "Dicatat di jurnal lain"}
+              </span>
+            </div>
             <div><span className="text-muted-foreground">Kategori: </span><span className="font-medium" data-testid="asset-info-category">{asset.category}</span></div>
             <div><span className="text-muted-foreground">Nilai Residu: </span><span className="font-medium" data-testid="asset-info-salvage">{formatCurrency(asset.salvage_value)}</span></div>
             <div><span className="text-muted-foreground">Lokasi: </span><span className="font-medium" data-testid="asset-info-location">{asset.location || "-"}</span></div>
             <div><span className="text-muted-foreground">No. Invoice: </span><span className="font-medium" data-testid="asset-info-invoice">{asset.invoice_no || "-"}</span></div>
             <div><span className="text-muted-foreground">Catatan: </span><span className="font-medium" data-testid="asset-info-notes">{asset.notes || "-"}</span></div>
           </div>
+          {needsAcquisition && (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3 text-sm" data-testid="asset-no-journal">
+              <p className="max-w-2xl text-amber-800 dark:text-amber-400">
+                <AlertTriangle className="mr-1 inline h-4 w-4" />
+                Aset ini disimpan tanpa jurnal perolehan. Bila harganya belum masuk akun Aset Tetap di buku besar, buat
+                jurnalnya sekarang. Bila sudah, tandai sudah dicatat.
+              </p>
+              {permitted(user, "finance.asset.create") && (
+                <Button variant="outline" size="sm" data-testid="asset-record-acquisition-btn"
+                  onClick={() => setAcqForm({ method: "", account: "", entry_date: (asset.purchase_date || "").slice(0, 10) })}>
+                  Catat Perolehan
+                </Button>
+              )}
+            </div>
+          )}
         </CardContent>
       </Card>
 
@@ -214,6 +302,82 @@ export default function FixedAssetDetail() {
         </CardContent>
       </Card>
       </div>
+
+      {/* Ubah informasi aset */}
+      <Dialog open={!!editForm} onOpenChange={(open) => { if (!open) setEditForm(null); }}>
+        <DialogContent data-testid="asset-edit-dialog">
+          <DialogHeader><DialogTitle>Ubah Informasi Aset</DialogTitle></DialogHeader>
+          {editForm && (
+            <div className="space-y-4 py-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="asset-edit-name">Nama Aset <span className="text-destructive">*</span></Label>
+                <Input id="asset-edit-name" value={editForm.name} data-testid="asset-edit-name"
+                  onChange={e => setEditForm(f => ({ ...f, name: e.target.value }))} />
+              </div>
+              <AssetStoreField value={editForm.store} onChange={v => setEditForm(f => ({ ...f, store: v }))} />
+              {editForm.store !== storeFromAsset(asset) && (
+                <p className="text-sm text-muted-foreground" data-testid="asset-edit-store-note">
+                  Toko baru dipakai mulai penyusutan berikutnya. Jurnal yang sudah diposting tidak berubah.
+                </p>
+              )}
+              <div className="space-y-1.5">
+                <Label htmlFor="asset-edit-location">Lokasi</Label>
+                <Input id="asset-edit-location" value={editForm.location} data-testid="asset-edit-location"
+                  onChange={e => setEditForm(f => ({ ...f, location: e.target.value }))} />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="asset-edit-invoice">No. Invoice</Label>
+                <Input id="asset-edit-invoice" value={editForm.invoice_no} data-testid="asset-edit-invoice"
+                  onChange={e => setEditForm(f => ({ ...f, invoice_no: e.target.value }))} />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="asset-edit-notes">Catatan</Label>
+                <Textarea id="asset-edit-notes" value={editForm.notes} data-testid="asset-edit-notes"
+                  onChange={e => setEditForm(f => ({ ...f, notes: e.target.value }))} />
+              </div>
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEditForm(null)} data-testid="cancel-asset-edit">Batal</Button>
+            <Button onClick={handleEdit} disabled={submitting} data-testid="confirm-asset-edit">
+              {submitting && <Loader2 className="animate-spin" />}
+              Simpan
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Catat perolehan aset yang tersimpan tanpa jurnal */}
+      <Dialog open={!!acqForm} onOpenChange={(open) => { if (!open) setAcqForm(null); }}>
+        <DialogContent data-testid="asset-acquisition-dialog">
+          <DialogHeader>
+            <DialogTitle>Catat Perolehan Aset</DialogTitle>
+          </DialogHeader>
+          {acqForm && (
+            <div className="grid grid-cols-1 gap-3 py-1 sm:grid-cols-2">
+              <p className="text-sm sm:col-span-2">
+                {asset.name}: <span className="font-medium tabular-nums">{formatCurrency(asset.purchase_cost)}</span>
+              </p>
+              <AcquisitionFields value={acqForm} onChange={(v) => setAcqForm(f => ({ ...f, ...v }))} accounts={accounts} failed={accountsFailed} />
+              {acqForm.method !== "recorded" && (
+                <div className="space-y-1.5 sm:col-span-2">
+                  <Label htmlFor="asset-acquisition-date">Tanggal Jurnal <span className="text-destructive">*</span></Label>
+                  <Input id="asset-acquisition-date" type="date" value={acqForm.entry_date} data-testid="asset-acquisition-date"
+                    onChange={e => setAcqForm(f => ({ ...f, entry_date: e.target.value }))} />
+                  <p className="text-xs text-muted-foreground">Bila bulan perolehannya sudah ditutup, pakai tanggal di bulan yang masih terbuka.</p>
+                </div>
+              )}
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setAcqForm(null)} data-testid="cancel-asset-acquisition">Batal</Button>
+            <Button onClick={handleAcquisition} disabled={submitting} data-testid="confirm-asset-acquisition">
+              {submitting && <Loader2 className="animate-spin" />}
+              {acqForm?.method === "recorded" ? "Tandai Sudah Dicatat" : "Buat Jurnal"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Post Depreciation Modal */}
       <Dialog open={postDepOpen} onOpenChange={setPostDepOpen}>
@@ -301,6 +465,10 @@ export default function FixedAssetDetail() {
                 onChange={e => setDisposeForm(f => ({ ...f, disposal_proceeds: parseFloat(e.target.value) || 0 }))}
                 data-testid="disposal-proceeds-input" />
             </div>
+            {disposeForm.disposal_proceeds > 0 && (
+              <ProceedsAccountField value={disposeForm.account} accounts={accounts} failed={accountsFailed}
+                onChange={v => setDisposeForm(f => ({ ...f, account: v }))} />
+            )}
             <div className="space-y-2">
               <Label htmlFor="dispose-notes">Catatan</Label>
               <Textarea id="dispose-notes" value={disposeForm.notes}

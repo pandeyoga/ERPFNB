@@ -119,7 +119,7 @@ async def generate_ap_aging_excel(
     ws.merge_cells(start_row=current_row, start_column=1, end_row=current_row, end_column=8)
     current_row += 1
     
-    detail_headers = ["Vendor", "Doc No", "Invoice No", "Receive Date", "Due Date", "Days Overdue", "Bucket", "Amount"]
+    detail_headers = ["Vendor", "Invoice No", "Description", "Invoice Date", "Due Date", "Days Overdue", "Bucket", "Amount"]
     current_row = write_table_headers(ws, detail_headers, current_row)
     detail_start_row = current_row
     
@@ -135,15 +135,17 @@ async def generate_ap_aging_excel(
                 "d_90p": "90+ Days",
             }.get(it.get("bucket"), it.get("bucket", ""))
             
+            # M-465 / N1-06: field = bentuk `ap_aging().rows[].items` (dulu doc_no/receive_date/amount yang tidak pernah
+            # dikirim → tanggal kosong, nominal 0, tanpa baris TOTAL)
             row_data = [
                 vendor_name,
-                it.get("doc_no", ""),
-                it.get("invoice_no", ""),
-                format_date(it.get("receive_date")),
+                it.get("invoice_no") or "",
+                it.get("description") or "",
+                format_date(it.get("invoice_date")),
                 format_date(it.get("due_date")),
                 int(it.get("days_overdue", 0) or 0),
                 bucket_label,
-                cents_to_float(_sen(it.get("amount"))),
+                cents_to_float(_sen(it["outstanding"])),
             ]
             write_data_row(ws, row_data, current_row, number_cols=[6, 8])
             
@@ -158,7 +160,7 @@ async def generate_ap_aging_excel(
                 ws.cell(row=current_row, column=7).fill = PatternFill(
                     start_color="FFF3CD", end_color="FFF3CD", fill_type="solid")
             
-            detail_total += _sen(it.get("amount"))
+            detail_total += _sen(it["outstanding"])
             current_row += 1
     
     # Detail total row

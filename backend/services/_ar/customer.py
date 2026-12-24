@@ -6,7 +6,9 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from core.db import get_db, serialize
+from core.money import cents_to_float
 from models.ar import make_ar_customer
+from services._ar.aging import outstanding_by_customer
 
 logger = logging.getLogger("aurora.ar")
 _TAX_ID_FIELDS = ("nik", "passport", "nitku")
@@ -38,7 +40,9 @@ async def create_customer(payload: dict, *, user_id: str) -> dict:
 async def list_customers() -> list[dict]:
     db = get_db()
     items = await db.ar_customers.find({"deleted_at": None, "is_active": True}).sort("name", 1).to_list(200)
-    return [serialize(i) for i in items]
+    # M-012: `total_outstanding` di dokumen pelanggan tidak pernah diperbarui (selalu 0) → dihitung dari invoice terbuka
+    owed = await outstanding_by_customer([i["id"] for i in items])
+    return [{**serialize(i), "total_outstanding": cents_to_float(owed.get(i["id"], 0))} for i in items]
 
 
 async def get_customer_detail(customer_id: str) -> Optional[dict]:

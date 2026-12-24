@@ -19,6 +19,7 @@ import CashPositionWidget from "@/components/shared/CashPositionWidget";
 import LoadingState from "@/components/shared/LoadingState";
 import DashboardPresetSelector from "@/components/shared/DashboardPresetSelector";
 import CollapsibleSection from "@/components/shared/CollapsibleSection";
+import { GroupLevelBadge } from "@/components/shared/ScopeControls";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { fmtRp, fmtDate, fmtNumber, fmtRelative, fmtApprovalAmount } from "@/lib/format";
@@ -213,6 +214,8 @@ export default function OwnerCockpit() {
           subtitle={`Selamat datang, ${firstName} — snapshot keuangan group hari ini, ${fmtDate(digest.date)}`}
           actions={
             <>
+              {/* Digest & kas = tingkat Group, tidak mengikuti pilihan brand/toko (M-063) */}
+              <GroupLevelBadge />
               <Button variant="outline" asChild data-testid="open-daily-briefing-btn">
                 <Link to="/owner/briefing">
                   <Sparkles /> AI Daily Briefing
@@ -286,7 +289,7 @@ export default function OwnerCockpit() {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 lg:gap-4" data-testid="owner-mid-row">
           {sections.cashWidget && (
           <div className={sections.digestPreview ? "lg:col-span-1" : "lg:col-span-3"}>
-            <CashPositionWidget to="/owner/cash" />
+            <CashPositionWidget groupLevel to="/owner/cash" />
           </div>
           )}
 

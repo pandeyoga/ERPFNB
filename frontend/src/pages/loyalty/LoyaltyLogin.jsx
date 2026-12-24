@@ -22,7 +22,7 @@ const TIERS = [
 
 export default function LoyaltyLogin() {
   const navigate = useNavigate();
-  const { login, loginByPhone } = useLoyaltyAuth();
+  const { login, loginByPhone, sessionEnded } = useLoyaltyAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [phone, setPhone] = useState("");
@@ -205,6 +205,12 @@ export default function LoyaltyLogin() {
 
           {/* Form card */}
           <div className="loyalty-glass rounded-2xl p-6 sm:p-8">
+            {sessionEnded && !error && (
+              <div className="mb-5 p-3 rounded-xl text-sm" role="status" data-testid="loyalty-session-ended"
+                style={{ background: "rgba(201,168,118,0.12)", border: "1px solid rgba(201,168,118,0.3)", color: "#E3C99A" }}>
+                {sessionEnded}
+              </div>
+            )}
             {error && (
               <div
                 className="mb-5 p-3 rounded-xl text-sm"

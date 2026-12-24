@@ -182,9 +182,41 @@ def _fingerprint(x) -> str:
     return f"{len(nums)}:{round(sum(nums), 2)}:" + hashlib.sha256(json.dumps(nums).encode()).hexdigest()[:16]
 
 
+# Uji pemakaian 2026-12-24 (M-059/M-061): "belum ada laporan" kini None + jumlah toko yang melapor, dan tren berhenti di
+# hari lengkap terakhir. Dikembalikan ke bentuk lama supaya sidik emas tetap membuktikan SEMUA angka penjualan tak berubah.
+_KPI_BARU = ("today_reported_outlets", "today_awaiting_validation", "sales_yesterday", "yesterday_reported_outlets",
+             "outlets_expected", "wtd_reported_days")
+
+
+def kpis_lama(k: dict) -> dict:
+    return {**{f: v for f, v in k.items() if f not in _KPI_BARU}, "sales_today": k["sales_today"] or 0.0}
+
+
+def trend_lama(t: dict, days: int) -> dict:
+    from core.money import cents_to_float, prorate, to_cents
+    series = [{"date": s["date"], "total": s["total"] or 0.0, "trx": s["trx"]} for s in t["series"][-days:]]
+    total = sum(to_cents(s["total"]) for s in series)
+    return {"days": days, "series": series, "total": cents_to_float(total),
+            "avg_daily": cents_to_float(prorate(total, 1, days))}
+
+
+def heatmap_lama(h: dict) -> dict:
+    return {**h, "matrix": [{**row, "values": [c and {**c, **{f: c[f] or 0 for f in ("value", "revenue", "trx")}}
+                                               for c in row["values"]]} for row in h["matrix"]]}
+
+
 def _xlsx_numbers(wb) -> list:
     return [c.value for ws in wb.worksheets for row in ws.iter_rows() for c in row
             if isinstance(c.value, (int, float)) and not isinstance(c.value, bool)]
+
+
+def _drill_lama(d: dict) -> dict:
+    """Uji pemilik 2026-12 (M-040, M-083, K2-22): baris beban per akun, jumlah stok menipis = Low Stock Alert, dan hari tanpa
+    laporan = None. Dikembalikan ke bentuk lama supaya golden tetap membuktikan SEMUA angka lain tidak berubah."""
+    pl = dict(d["pl"])
+    assert round(sum(x["amount"] for x in pl.pop("opex_lines")), 2) == pl["opex"]
+    return {**d, "pl": pl, "inventory": {**d["inventory"], "low_stock_count": 0},
+            "trend": [{"date": t["date"], "total": t["total"] or 0.0} for t in d["trend"]]}
 
 
 async def _readers(db, ctx) -> dict:
@@ -200,9 +232,9 @@ async def _readers(db, ctx) -> dict:
     ups, _ = await os_.list_urgent_purchases(outlet_ids=None, page=1, per_page=50)
     return {
         "home": await finance_home(),
-        "kpis": await executive_service.kpis(),
-        "trend": await executive_service.sales_trend(days=45),
-        "heatmap": await executive_service.sales_heatmap(),
+        "kpis": kpis_lama(await executive_service.kpis()),
+        "trend": trend_lama(await executive_service.sales_trend(days=45), 45),
+        "heatmap": heatmap_lama(await executive_service.sales_heatmap()),
         "briefing": await daily_briefing_service._aggregate_briefing_data(None),
         "digest": await owner_digest_service.build_digest_payload(None),
         "sched_daily": await rs._build_owner_daily_digest(),
@@ -214,7 +246,7 @@ async def _readers(db, ctx) -> dict:
         "pc_list": pc, "urgent": ups, "sales": sales,
         "cash_pos": await cps.compute_position(),
         "cash_acc": await cps.get_account(ctx["acc"]["id"]),
-        "drill": await outlet_drilldown(outlet_id="o-1", period=period),
+        "drill": _drill_lama(await outlet_drilldown(outlet_id="o-1", period=period)),
         "close": await dcs.get_record(ctx["close"]["id"]),
         "recon": await db.bank_recon_sessions.find_one({"id": ctx["session"]["id"]}, {"_id": 0, "rows": 0}),
         "vouchers": [await db.cash_vouchers.find_one({}, {"_id": 0}), await db.fund_transfers.find_one({}, {"_id": 0})],
@@ -222,7 +254,7 @@ async def _readers(db, ctx) -> dict:
 
 
 GOLDEN = {   # diambil dari kode SEBELUM konversi (commit F3-A, jam beku) dengan P3_GOLDEN_PRINT=1
- "briefing": "26:36222197.5:15bc3128b9b289d8",
+ "briefing": "27:36222197.5:4d54c1d02bdee1ab",   # + low_stock_critical_count (M-172), nominal tidak berubah
  "cash_acc": "2:21345679.66:e041c5dbf3cdbe2b",
  "cash_pos": "20:74670437.75:89edcf3f757feee8",
  "close": "8:6950491.16:14850cdc7bac6e42",

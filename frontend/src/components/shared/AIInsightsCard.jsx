@@ -1,20 +1,23 @@
 /** AI Insights card — trend bullets + anomaly detection. Non-blocking; renders empty if AI unavailable. */
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Sparkles, AlertTriangle, TrendingUp, RefreshCw } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { Button } from "@/components/ui/button";
-import { fmtRp } from "@/lib/format";
+import { fmtDate, fmtRp } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-export default function AIInsightsCard() {
+/** `params` = filter lokal halaman ({ brand_ids?, outlet_ids? }); kosong → konteks TopNav (lib/api.js). */
+export default function AIInsightsCard({ params }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  async function load() {
+  const brandIds = params?.brand_ids;
+  const outletIds = params?.outlet_ids;
+  const load = useCallback(async () => {
     setRefreshing(true);
     try {
-      const res = await api.get("/executive/insights");
+      const res = await api.get("/executive/insights", { params: { brand_ids: brandIds, outlet_ids: outletIds } });
       setData(unwrap(res));
     } catch (e) {
       // silent
@@ -22,8 +25,8 @@ export default function AIInsightsCard() {
       setLoading(false);
       setRefreshing(false);
     }
-  }
-  useEffect(() => { load(); }, []);
+  }, [brandIds, outletIds]);
+  useEffect(() => { load(); }, [load]);
 
   return (
     <div className="glass-card p-4 relative overflow-hidden" data-testid="ai-insights-card">
@@ -61,7 +64,7 @@ export default function AIInsightsCard() {
               ))}
               {data.trend && data.trend.delta_pct != null && (
                 <li className="flex justify-between text-xs text-muted-foreground pt-2 border-t border-border/50">
-                  <span>7 hari terakhir: {fmtRp(data.trend.last_7_total || 0)}</span>
+                  <span>7 hari{data.trend.end ? ` s.d. ${fmtDate(data.trend.end, "DD MMM")}` : " terakhir"}: {fmtRp(data.trend.last_7_total || 0)}</span>
                   <span className={cn(data.trend.delta_pct >= 0 ? "text-emerald-700 dark:text-emerald-400" : "text-red-700 dark:text-red-400")}>
                     {data.trend.delta_pct >= 0 ? "+" : ""}{data.trend.delta_pct.toFixed(1)}%
                   </span>
@@ -79,7 +82,7 @@ export default function AIInsightsCard() {
             {(data.anomalies?.anomalies || []).slice(0, 3).map((a, i) => (
               <div key={i} className="glass-input rounded-xl px-3 py-2 mt-2 flex items-center justify-between text-sm">
                 <div>
-                  <span className="font-medium">{a.date}</span>
+                  <span className="font-medium">{fmtDate(a.date, "DD MMM YYYY")}</span>
                   <span className="text-xs text-muted-foreground ml-2">
                     {a.direction === "high" ? "Tinggi" : "Rendah"} (z={a.z_score}σ)
                   </span>

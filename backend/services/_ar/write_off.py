@@ -25,6 +25,7 @@ from pymongo import ReturnDocument
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.money import cents_to_float, dual, inc_pipeline, read_cents, sen_ready
+from services._ar.journal import invoice_outlet
 
 logger = logging.getLogger("aurora.ar.write_off")
 
@@ -106,6 +107,7 @@ async def write_off_invoice(
                  "memo": f"Clear AR {invoice.get('invoice_no', '')} (write-off)"},
             ],
             user_id=user_id,
+            dim_outlet=await invoice_outlet(invoice),
         )
         if not je or not je.get("id"):
             raise ValidationError("Jurnal write-off tidak terbentuk — write-off dibatalkan")

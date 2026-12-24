@@ -10,6 +10,8 @@ export function LoyaltyAuthProvider({ children }) {
   const [loading, setLoading] = useState(true);
   // FE-06: session is an httpOnly cookie; `token` is only a "logged in" marker for pages
   const [token, setToken] = useState(null);
+  // Alasan sesi berakhir (sandi diganti di perangkat lain, akun dinonaktifkan) — ditampilkan di halaman masuk
+  const [sessionEnded, setSessionEnded] = useState("");
 
   useEffect(() => {
     localStorage.removeItem("loyalty_token");
@@ -22,6 +24,11 @@ export function LoyaltyAuthProvider({ children }) {
       setCustomer(response.data);
       setToken("cookie");
     } catch (error) {
+      const detail = error?.response?.data?.errors?.[0]?.message || error?.response?.data?.detail;
+      if (error?.response?.status === 401 && detail && detail !== "Not authenticated") {
+        setSessionEnded(detail === "Akun tidak aktif" ? "Akun ini sudah dinonaktifkan. Hubungi toko bila ini keliru."
+          : "Sesi Anda sudah berakhir, misalnya karena kata sandi diganti. Silakan masuk lagi.");
+      }
       setToken(null);
       setCustomer(null);
     } finally {
@@ -33,6 +40,7 @@ export function LoyaltyAuthProvider({ children }) {
     const response = await axios.post(`${API_URL}/api/loyalty/register`, data, { withCredentials: true });
     const { customer: customerData } = response.data;
     setToken("cookie");
+    setSessionEnded("");
     setCustomer(customerData);
     
     return customerData;
@@ -45,6 +53,7 @@ export function LoyaltyAuthProvider({ children }) {
     }, { withCredentials: true });
     const { customer: customerData } = response.data;
     setToken("cookie");
+    setSessionEnded("");
     setCustomer(customerData);
     
     return customerData;
@@ -57,6 +66,7 @@ export function LoyaltyAuthProvider({ children }) {
     }, { withCredentials: true });
     const { customer: customerData } = response.data;
     setToken("cookie");
+    setSessionEnded("");
     setCustomer(customerData);
 
     return customerData;
@@ -78,6 +88,7 @@ export function LoyaltyAuthProvider({ children }) {
     customer,
     loading,
     token,
+    sessionEnded,
     register,
     login,
     loginByPhone,

@@ -24,7 +24,10 @@ import FileDropZone from "@/components/shared/FileDropZone";
 import { fmtDate, fmtDateTime, fmtRp, todayJakartaISO } from "@/lib/format";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { useAuth } from "@/lib/auth";
 import { useOutletScopeCtx } from "./OutletScopeContext";
+import { dailyOrderKind } from "./dailyOrderKinds";
+import DailyOrderDialog from "./DailyOrderDialog";
 
 const CHECKLIST_ICONS = {
   sales: Receipt,
@@ -34,8 +37,8 @@ const CHECKLIST_ICONS = {
 };
 
 /** `date`/`onDateChange`: tanggal dari halaman End of Day (satu pemilih tanggal untuk semua langkah); `onClosed` dipanggil
- *  setelah hari berhasil ditutup. */
-export default function DailyClose({ embedded = false, date: dateProp, onDateChange, onClosed }) {
+ *  setelah hari berhasil ditutup, `onOrdersChanged` setelah draf pesanan diajukan/dibatalkan dari checklist. */
+export default function DailyClose({ embedded = false, date: dateProp, onDateChange, onClosed, onOrdersChanged }) {
   const { outletId, scopedOutlets: outlets, currentOutlet } = useOutletScopeCtx();
   const [ownDate, setOwnDate] = useState(todayJakartaISO());
   const date = dateProp || ownDate;
@@ -47,6 +50,8 @@ export default function DailyClose({ embedded = false, date: dateProp, onDateCha
   const [historyLoading, setHistoryLoading] = useState(false);
   const [depositSlip, setDepositSlip] = useState(null); // attachment object
   const [notes, setNotes] = useState("");
+  const [orderTarget, setOrderTarget] = useState(null); // draf pesanan yang dibuka dari checklist
+  const { can } = useAuth();
 
   // Slip terikat pada toko + tanggal saat diunggah → ganti toko/tanggal = unggah slip yang benar
   const slipKey = `${outletId}_${date}`;
@@ -91,8 +96,8 @@ export default function DailyClose({ embedded = false, date: dateProp, onDateCha
       toast.error("Checklist belum lengkap. Lengkapi item bertanda merah.");
       return;
     }
-    if (!depositSlip?.id) {
-      toast.error("Slip setoran wajib di-upload");
+    if (slipRequired && !depositSlip?.id) {
+      toast.error("Slip setoran belum diunggah. Unggah fotonya dulu, lalu coba lagi.");
       return;
     }
     setSubmitting(true);
@@ -100,7 +105,7 @@ export default function DailyClose({ embedded = false, date: dateProp, onDateCha
       const res = await api.post("/outlet/daily-close/submit", {
         outlet_id: outletId,
         date,
-        deposit_slip_attachment_id: depositSlip.id,
+        deposit_slip_attachment_id: depositSlip?.id || null,
         notes,
       });
       const data = unwrap(res);
@@ -120,6 +125,8 @@ export default function DailyClose({ embedded = false, date: dateProp, onDateCha
   const allOk = !!status?.can_close;
   const closed = !!status?.closed;
   const items = status?.items || [];
+  // Hari yang penjualannya tervalidasi "tidak ada penjualan" tidak punya setoran (server: required = false)
+  const slipRequired = items.find(i => i.key === "deposit_slip")?.required !== false;
   const okCount = items.filter(i => i.ok).length;
 
   return (
@@ -281,9 +288,9 @@ export default function DailyClose({ embedded = false, date: dateProp, onDateCha
                       {it.label}
                     </div>
                     {/* Item-specific actions */}
-                    {it.key === "sales" && !it.ok && it.status === "missing" && (
+                    {it.key === "sales" && !it.ok && it.status === "missing" && can("outlet.daily_sales.create") && (
                       <Link
-                        to={`/outlet/daily-sales/new`}
+                        to={`/outlet/daily-sales/new?date=${date}`}
                         className="text-xs mt-1 inline-flex items-center gap-1 text-foreground hover:underline"
                       >
                         Buat Daily Sales <ArrowRight className="h-3 w-3" />
@@ -297,15 +304,23 @@ export default function DailyClose({ embedded = false, date: dateProp, onDateCha
                         Lihat / ajukan <ArrowRight className="h-3 w-3" />
                       </Link>
                     )}
-                    {it.key === "kdo_bdo" && !it.ok && (
-                      <div className="flex flex-wrap gap-2 mt-1">
-                        <Link to="/outlet/daily-orders?type=kdo" className="text-xs inline-flex items-center gap-1 text-foreground hover:underline">
-                          KDO <ArrowRight className="h-3 w-3" />
-                        </Link>
-                        <Link to="/outlet/daily-orders?type=bdo" className="text-xs inline-flex items-center gap-1 text-foreground hover:underline">
-                          BDO <ArrowRight className="h-3 w-3" />
-                        </Link>
-                      </div>
+                    {it.key === "kdo_bdo" && (it.drafts || []).length > 0 && (
+                      <ul className="mt-2 divide-y divide-border/60" data-testid="dc-order-drafts">
+                        {it.drafts.map((d) => {
+                          const kind = dailyOrderKind(d.kind);
+                          return (
+                            <li key={d.id} className="flex items-center justify-between gap-3 py-1.5 text-sm">
+                              <span className="min-w-0">
+                                <span className="font-medium">{d.doc_no || kind.doc}</span>
+                                <span className="text-muted-foreground"> · {kind.name} · {d.items_count} barang</span>
+                              </span>
+                              {can(kind.perm)
+                                ? <Button size="sm" variant="outline" onClick={() => setOrderTarget({ id: d.id })} data-testid={`dc-open-draft-${d.id}`}>Buka</Button>
+                                : <span className="text-xs text-muted-foreground">Minta staf {kind.name} menyelesaikannya</span>}
+                            </li>
+                          );
+                        })}
+                      </ul>
                     )}
                     {it.key === "petty_cash" && !it.ok && (
                       <Link
@@ -327,8 +342,11 @@ export default function DailyClose({ embedded = false, date: dateProp, onDateCha
       {!loading && status && !closed && (
         <div className="glass-card p-4" data-testid="dc-submit-form">
           <h3 className="text-sm md:text-base font-semibold mb-3">
-            Slip Setoran Bank *
+            Slip Setoran Bank {slipRequired && "*"}
           </h3>
+          {!slipRequired && (
+            <p className="mb-3 text-sm text-muted-foreground" data-testid="dc-no-sales-slip">Tidak ada penjualan, slip setoran tidak diperlukan.</p>
+          )}
           <FileDropZone
             key={slipKey}
             category="deposit_slip"
@@ -359,7 +377,7 @@ export default function DailyClose({ embedded = false, date: dateProp, onDateCha
             </div>
             <Button
               onClick={handleSubmit}
-              disabled={submitting || !allOk || !depositSlip}
+              disabled={submitting || !allOk || (slipRequired && !depositSlip)}
               data-testid="dc-submit"
             >
               <Send className="h-4 w-4" />
@@ -368,6 +386,14 @@ export default function DailyClose({ embedded = false, date: dateProp, onDateCha
           </div>
         </div>
       )}
+
+      <DailyOrderDialog
+        target={orderTarget}
+        outlets={outlets}
+        defaultOutletId={outletId}
+        onClose={() => setOrderTarget(null)}
+        onChanged={() => { loadStatus(); onOrdersChanged?.(); }}
+      />
 
       {/* History */}
       <div className="glass-card">

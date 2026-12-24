@@ -1,12 +1,13 @@
 """/api/anomalies router — Phase 7D Real-Time Anomaly Detection."""
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, Query
 
 from core.exceptions import NotFoundError, ok_envelope
 from core.security import load_scoped, require_any_perm, scoped_outlet_ids
 from models.analytics_in import AnomalyScanIn, AnomalyTriageIn, ThresholdUpsertIn
-from services import anomaly_service
+from services import anomaly_service, executive_service
+from utils.query_parts import split_csv
 
 router = APIRouter(prefix="/api/anomalies", tags=["anomalies"])
 
@@ -47,6 +48,9 @@ async def list_anomalies(
     vendor_id: Optional[str] = None,
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
+    days: Optional[int] = Query(None, ge=1, le=365, description="Terdeteksi dalam N hari terakhir"),
+    q: Optional[str] = Query(None, max_length=100, description="Cari judul / pesan"),
+    sort: Literal["severity", "newest", "oldest", "amount"] = "severity",
     page: int = Query(1, ge=1),
     per_page: int = Query(50, ge=1, le=200),
     user: dict = Depends(require_any_perm(*READ_PERMS)),
@@ -54,7 +58,7 @@ async def list_anomalies(
     items, meta = await anomaly_service.list_events(
         type=type, severity=severity, status=status,
         outlet_id=outlet_id, vendor_id=vendor_id,
-        date_from=date_from, date_to=date_to,
+        date_from=date_from, date_to=date_to, days=days, search=q, sort=sort,
         page=page, per_page=per_page, outlet_ids=scoped_outlet_ids(user),
     )
     return ok_envelope(items, meta)
@@ -63,9 +67,14 @@ async def list_anomalies(
 @router.get("/summary")
 async def anomaly_summary(
     days: int = Query(7, ge=1, le=90),
+    outlet_id: Optional[str] = None,
+    brand_ids: Optional[str] = Query(None, description="Comma-separated brand ids"),
+    outlet_ids: Optional[str] = Query(None, description="Comma-separated outlet ids"),
     user: dict = Depends(require_any_perm(*READ_PERMS)),
 ):
-    data = await anomaly_service.summary(days=days, outlet_ids=scoped_outlet_ids(user))  # P1-16
+    # P1-16 lingkup pembaca; M-063: ikut konteks Brand/Toko
+    data = await anomaly_service.summary(days=days, outlet_ids=await executive_service.context_outlets(
+        user, brand_ids=split_csv(brand_ids), outlet_ids=split_csv(outlet_ids), outlet_id=outlet_id))
     return ok_envelope(data)
 
 
@@ -226,6 +235,7 @@ async def export_anomalies_xlsx(
     vendor_id: Optional[str] = None,
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
+    q: Optional[str] = Query(None, max_length=100),
     user: dict = Depends(require_any_perm(*READ_PERMS)),
 ):
     """Export anomalies as Excel (.xlsx) file."""
@@ -234,7 +244,7 @@ async def export_anomalies_xlsx(
     file_bytes = await generate_anomaly_xlsx(
         type=type, severity=severity, status=status,
         outlet_id=outlet_id, vendor_id=vendor_id,
-        date_from=date_from, date_to=date_to, outlet_ids=scoped_outlet_ids(user),
+        date_from=date_from, date_to=date_to, search=q, outlet_ids=scoped_outlet_ids(user),
     )
     return Response(
         content=file_bytes,
@@ -253,6 +263,7 @@ async def export_anomalies_csv(
     vendor_id: Optional[str] = None,
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
+    q: Optional[str] = Query(None, max_length=100),
     user: dict = Depends(require_any_perm(*READ_PERMS)),
 ):
     """Export anomalies as CSV file."""
@@ -263,7 +274,7 @@ async def export_anomalies_csv(
     rows = await anomaly_service.export_to_csv(
         type=type, severity=severity, status=status,
         outlet_id=outlet_id, vendor_id=vendor_id,
-        date_from=date_from, date_to=date_to, outlet_ids=scoped_outlet_ids(user),
+        date_from=date_from, date_to=date_to, search=q, outlet_ids=scoped_outlet_ids(user),
     )
     
     if not rows:

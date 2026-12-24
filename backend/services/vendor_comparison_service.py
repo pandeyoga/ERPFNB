@@ -1,7 +1,7 @@
 """Vendor comparison service (Phase 9B).
 
 Provides side-by-side vendor pricing + history for a set of items, sourced from
-posted Goods Receipts (actual paid prices). Used in:
+posted Goods Receipts (actual paid prices), semua harga per satuan dasar barang (`unit`). Used in:
 - /procurement/vendor-comparison (standalone tool)
 - POForm right panel (suggested vendors per line)
 """
@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from core.clock import days_ago_str
 from services import procurement_reads
 from core.db import get_db
+from services._inventory.units import convert_price, to_base
 from core.enums import GrStatus  # L-40 (E-64): `completed`/`received` tidak pernah ditulis ke GR
 
 
@@ -97,9 +98,13 @@ async def compare(
                 continue
             # money-ok: harga satuan (ADR-0004), bukan nominal
             unit_cost = float(ln.get("unit_cost", 0) or 0)
+            item, unit = items_by_id.get(iid) or {}, ln.get("unit")
+            # B-5: PO dalam gram dan PO dalam kg dibandingkan per satuan dasar; satuan yang tidak sebanding dilewati
+            unit_cost = (convert_price(item, unit_cost, unit) or 0) if unit_cost > 0 else 0
             if unit_cost <= 0:
                 continue
             qty = float(ln.get("qty_received") or ln.get("qty") or 0)
+            qty = to_base(item, qty, unit)[0]
             if qty <= 0:
                 continue  # baris ditolak seluruhnya saat GR: harganya tidak dibayar
             key = (iid, vendor_id)

@@ -14,10 +14,11 @@ import StatusPill from "@/components/shared/StatusPill";
 import { Button } from "@/components/ui/button";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import DataTable from "@/components/shared/DataTable";
-import { fmtRp, fmtDate, fmtNumber } from "@/lib/format";
+import { fmtRp, fmtDate, fmtQty } from "@/lib/format";
 import { toast } from "sonner";
 import useOutletScope from "@/hooks/useOutletScope";
 import { consolidateByOutlet, openPrLines } from "./poDraft";
+import { useItemUnits } from "./ItemUnitField";
 
 export default function PRConsolidation() {
   const navigate = useNavigate();
@@ -52,9 +53,10 @@ export default function PRConsolidation() {
     setSelectedIds(allSelected ? new Set() : new Set(selectable.map((p) => p.id)));
   }
 
+  const units = useItemUnits(selectable.filter((p) => selectedIds.has(p.id)).flatMap((p) => (p.lines || []).map((ln) => ln.item_id)));
   const groups = useMemo(
-    () => consolidateByOutlet(selectable.filter((p) => selectedIds.has(p.id))),
-    [selectable, selectedIds],
+    () => consolidateByOutlet(selectable.filter((p) => selectedIds.has(p.id)), units),
+    [selectable, selectedIds, units],
   );
   const itemCount = groups.reduce((n, g) => n + g.lines.length, 0);
   const outletName = (id) => (allOutlets || outlets).find((o) => o.id === id)?.name || "Tanpa toko (pusat)";
@@ -65,6 +67,7 @@ export default function PRConsolidation() {
       outlet_id: g.outlet_id,
       lines: g.lines.map(({ item_id, item_name, qty, unit, unit_cost, pr_refs }) => ({ item_id, item_name, qty, unit, unit_cost, pr_refs })),
       pr_ids: g.prs.map((p) => p.id),
+      pr_docs: Object.fromEntries(g.prs.map((p) => [p.id, p.doc_no])),
       note: `Konsolidasi dari ${g.prs.length} PR: ${g.prs.map((p) => p.doc_no).join(", ")}.`,
     })}`);
   }
@@ -206,7 +209,7 @@ export default function PRConsolidation() {
                       columns={[
                         { key: "item_name", label: "Item", primary: true, sortable: true },
                         { key: "qty", label: "Qty", numeric: true, sortable: true,
-                          render: (c) => <span>{fmtNumber(c.qty, 3)} {c.unit}</span> },
+                          render: (c) => <span>{fmtQty(c.qty)} {c.unit}</span> },
                         { key: "total_cost", label: "Subtotal", numeric: true, sortable: true,
                           render: (c) => <span className="font-semibold">{fmtRp(c.total_cost)}</span> },
                         { key: "sources", label: "Sumber",

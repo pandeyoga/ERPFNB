@@ -124,10 +124,15 @@ async def position(
 @router.get("/position/projection")
 async def position_projection(
     days: int = Query(30, ge=1, le=180),
+    outlet_id: Optional[str] = Query(None),
+    brand_id: Optional[str] = Query(None),
     user: dict = Depends(require_perm("finance.cash.read")),
 ):
-    require_group_scope(user, "Proyeksi kas seluruh rekening")  # S-09: tanpa filter toko
-    return ok_envelope(await cash_position_service.project_position(days=days))
+    """Saldo awal mengikuti konteks Brand/Toko, sama dengan `/position` (M-063)."""
+    require_group_scope(user, "Proyeksi kas seluruh rekening")  # S-09: jatuh tempo AP & burn = tingkat Group
+    return ok_envelope(await cash_position_service.project_position(
+        days=days, outlet_ids=outlet_id.split(",") if outlet_id else None,
+        brand_ids=brand_id.split(",") if brand_id else None))
 
 
 @router.post("/upload-csv")

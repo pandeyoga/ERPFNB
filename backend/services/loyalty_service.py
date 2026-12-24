@@ -3,18 +3,20 @@ from datetime import datetime, timezone
 from typing import List, Optional
 from motor.motor_asyncio import AsyncIOMotorDatabase
 import logging
+import re
 import uuid
 
 from pymongo.errors import DuplicateKeyError
 
 from core.exceptions import ConflictError
+from core.money import MoneyError, dual, to_cents
 from services._money.spec import mark
 
 from models.loyalty_transaction import (
     LoyaltyTransactionInDB,
     LoyaltyTransactionResponse,
 )
-from services.customer_service import update_customer_points
+from services.customer_service import record_purchase, set_purchase_stats, update_customer_points
 
 log = logging.getLogger("aurora.loyalty")
 
@@ -29,12 +31,15 @@ async def create_transaction(
     reference_id: Optional[str] = None,
     created_by: Optional[str] = None,
     outlet_id: Optional[str] = None,
+    amount_sen: Optional[int] = None,
 ) -> LoyaltyTransactionInDB:
     """Create loyalty transaction and update customer points.
     
     Args:
         transaction_type: earn, redeem, adjustment, expire
         points: Positive for earn, negative for redeem/expire
+        amount_sen: nominal belanja (sen) bila baris ini belanja member — ikut menambah total belanja, kunjungan, dan
+            kunjungan terakhir (M-297). Kosong = bukan belanja (penyesuaian, penukaran).
     """
     # Create transaction record
     transaction_id = str(uuid.uuid4())
@@ -51,6 +56,7 @@ async def create_transaction(
         "created_at": now,
         "created_by": created_by,
         "outlet_id": outlet_id,  # POS-04: which outlet/terminal granted or redeemed the points
+        **({} if amount_sen is None else dual("amount", amount_sen)),
         **mark("loyalty_transactions"),   # P3/F6 (ADR-0012): koleksi sen bertanda; poin BUKAN uang
     }
     
@@ -63,7 +69,10 @@ async def create_transaction(
     except DuplicateKeyError:
         raise ConflictError(f"Transaksi poin untuk referensi {reference_id} sudah tercatat")
     try:
-        await update_customer_points(db, customer_id, points, is_lifetime=is_lifetime)
+        if amount_sen is not None:
+            await record_purchase(db, customer_id, points=points, amount_sen=amount_sen, at=now)
+        else:
+            await update_customer_points(db, customer_id, points, is_lifetime=is_lifetime)
     except Exception:
         await db.loyalty_transactions.delete_one({"id": transaction_id})
         raise
@@ -95,6 +104,44 @@ async def has_transaction_for_refs(db: AsyncIOMotorDatabase, reference_type: str
     `struk`, SEC-01 / DUP-09). P3 / G8: dulu query langsung di `routers/outlet.py`."""
     return bool(await db.loyalty_transactions.find_one(
         {"reference_type": reference_type, "reference_id": {"$in": list(reference_ids)}}, {"_id": 1}))
+
+
+_CASHIER_NOTE = re.compile(r"^Kasir – Rp ([\d.,]+)$")     # keterangan otomatis kasir sebelum nominal disimpan sendiri
+
+
+async def backfill_purchase_stats() -> dict:
+    """M-297, sekali saat boot: baris poin kasir lama tidak menyimpan nominal, dan total belanja/kunjungan member tidak
+    pernah diperbarui. Nominal dibaca dari keterangan otomatisnya, lalu angka member dihitung ulang dari buku poin.
+    Kasir yang menulis catatan sendiri → nominal tidak diketahui (dilaporkan), kunjungannya tetap dihitung."""
+    from core.db import get_db
+    db = get_db()
+    filled, unparsed, members = 0, 0, set()
+    async for t in db.loyalty_transactions.find(
+            {"reference_type": "cashier_entry", "transaction_type": "earn", "amount_sen": None},
+            {"_id": 0, "id": 1, "customer_id": 1, "description": 1}):
+        members.add(t["customer_id"])
+        found = _CASHIER_NOTE.match(t.get("description") or "")
+        try:
+            amount = to_cents(re.sub(r"\D", "", found.group(1))) if found else None
+        except MoneyError:
+            amount = None
+        if amount is None:
+            unparsed += 1
+            continue
+        await db.loyalty_transactions.update_one({"id": t["id"]}, {"$set": dual("amount", amount)})
+        filled += 1
+    done = 0
+    for cid in sorted(members):
+        rows = await db.loyalty_transactions.find(
+            {"customer_id": cid, "transaction_type": "earn",
+             "$or": [{"reference_type": "cashier_entry"}, {"amount_sen": {"$gt": 0}}]},
+            {"_id": 0, "amount_sen": 1, "created_at": 1}).to_list(None)
+        await set_purchase_stats(db, cid, amount_sen=sum(r.get("amount_sen") or 0 for r in rows), visits=len(rows),
+                                 last_at=max(r["created_at"] for r in rows))
+        done += 1
+    if unparsed:
+        log.warning("backfill belanja member: %s baris kasir tanpa nominal yang bisa dibaca", unparsed)
+    return {"transactions": filled, "customers": done, "unparsed_amounts": unparsed}
 
 
 def calculate_points_from_amount(amount: float, tier_multiplier: float = 1.0) -> int:

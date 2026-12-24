@@ -23,6 +23,7 @@ from core.money import cents_to_float, legacy_to_cents, read_cents
 from services import outlet_reads
 from services._finance import reads as finance_reads
 from core.clock import today_local
+from utils.rupiah import rp
 
 logger = logging.getLogger("aurora.report_schedule")
 
@@ -106,11 +107,11 @@ async def _build_owner_daily_digest() -> dict:
     for s in sales_agg[:5]:
         outlet = await db["outlets"].find_one({"id": s["_id"]})
         name = (outlet or {}).get("name", s["_id"] or "Unknown")
-        outlet_lines.append(f"  {name}: Rp {s['total']:,.0f} ({s['covers']} covers)")
+        outlet_lines.append(f"  {name}: {rp(s['total'])} ({s['covers']} covers)")
 
     text = (
         f"📊 *FnB ERP Daily Digest — {yesterday}*\n\n"
-        f"💰 Total Penjualan: Rp {total_sales:,.0f}\n"
+        f"💰 Total Penjualan: {rp(total_sales)}\n"
         f"🏪 Outlet aktif kemarin: {len(sales_agg)}\n"
         + ("\n".join(outlet_lines) + "\n" if outlet_lines else "")
         + f"\n⚠️  Anomali terbuka: {open_anomalies} ({severe_anomalies} severe)\n"
@@ -119,7 +120,7 @@ async def _build_owner_daily_digest() -> dict:
     )
     html = f"""<div style='font-family:sans-serif;max-width:600px'>
 <h2 style='color:#1C1510'>Daily Digest — {yesterday}</h2>
-<p><strong>Total Penjualan:</strong> Rp {total_sales:,.0f}</p>
+<p><strong>Total Penjualan:</strong> {rp(total_sales)}</p>
 <p><strong>Outlet aktif:</strong> {len(sales_agg)}</p>
 <ul>{''.join(f'<li>{l.strip()}</li>' for l in outlet_lines)}</ul>
 <p><strong>Anomali terbuka:</strong> {open_anomalies} ({severe_anomalies} severe)</p>
@@ -181,26 +182,26 @@ async def _build_finance_ap_aging_weekly() -> dict:
 
     text = (
         f"📊 *AP Aging Summary — Minggu {today}*\n\n"
-        f"💳 Total Outstanding: Rp {total_outstanding:,.0f}\n"
+        f"💳 Total Outstanding: {rp(total_outstanding)}\n"
         f"⚠️  Invoice overdue: {overdue_count}\n\n"
         f"Aging Breakdown:\n"
-        f"  Current: Rp {buckets['current']:,.0f}\n"
-        f"  1–30 hari: Rp {buckets['30']:,.0f}\n"
-        f"  31–60 hari: Rp {buckets['60']:,.0f}\n"
-        f"  61–90 hari: Rp {buckets['90']:,.0f}\n"
-        f"  >90 hari: Rp {buckets['120plus']:,.0f}\n\n"
+        f"  Current: {rp(buckets['current'])}\n"
+        f"  1–30 hari: {rp(buckets['30'])}\n"
+        f"  31–60 hari: {rp(buckets['60'])}\n"
+        f"  61–90 hari: {rp(buckets['90'])}\n"
+        f"  >90 hari: {rp(buckets['120plus'])}\n\n"
         f"Lihat detail di FnB Group ERP → Finance → AP Aging"
     )
     html = f"""<div style='font-family:sans-serif;max-width:600px'>
 <h2 style='color:#1C1510'>AP Aging Summary — {today}</h2>
-<p><strong>Total Outstanding:</strong> Rp {total_outstanding:,.0f} ({overdue_count} overdue)</p>
+<p><strong>Total Outstanding:</strong> {rp(total_outstanding)} ({overdue_count} overdue)</p>
 <table border='1' cellpadding='6' style='border-collapse:collapse;width:100%'>
 <tr style='background:#f0f0f0'><th>Aging</th><th>Amount</th></tr>
-<tr><td>Current</td><td>Rp {buckets['current']:,.0f}</td></tr>
-<tr><td>1–30 hari</td><td>Rp {buckets['30']:,.0f}</td></tr>
-<tr><td>31–60 hari</td><td>Rp {buckets['60']:,.0f}</td></tr>
-<tr><td>61–90 hari</td><td>Rp {buckets['90']:,.0f}</td></tr>
-<tr><td>&gt;90 hari</td><td style='color:red'>Rp {buckets['120plus']:,.0f}</td></tr>
+<tr><td>Current</td><td>{rp(buckets['current'])}</td></tr>
+<tr><td>1–30 hari</td><td>{rp(buckets['30'])}</td></tr>
+<tr><td>31–60 hari</td><td>{rp(buckets['60'])}</td></tr>
+<tr><td>61–90 hari</td><td>{rp(buckets['90'])}</td></tr>
+<tr><td>&gt;90 hari</td><td style='color:red'>{rp(buckets['120plus'])}</td></tr>
 </table>
 <p><a href='/finance/ap?tab=ap-aging'>Buka FnB ERP Finance → AP Aging →</a></p>
 </div>"""
@@ -236,8 +237,8 @@ async def _build_exec_weekly_performance() -> dict:
 
     text = (
         f"📊 *Executive Weekly — Pekan {week_start.strftime('%d %b')} – {today_dt.strftime('%d %b %Y')}*\n\n"
-        f"💰 Sales minggu ini: Rp {this_week_sales:,.0f}\n"
-        f"📊 Sales minggu lalu: Rp {last_week_sales:,.0f}\n"
+        f"💰 Sales minggu ini: {rp(this_week_sales)}\n"
+        f"📊 Sales minggu lalu: {rp(last_week_sales)}\n"
         f"{direction} Perubahan: {change_pct:+.1f}%\n\n"
         f"🔴 Anomali severe terbuka: {open_anomalies}\n\n"
         f"Lihat detail di FnB Group ERP → Executive Dashboard"
@@ -245,8 +246,8 @@ async def _build_exec_weekly_performance() -> dict:
     html = f"""<div style='font-family:sans-serif;max-width:600px'>
 <h2>Weekly Performance Report</h2>
 <p><strong>Periode:</strong> {week_start.strftime('%d %b')} – {today_dt.strftime('%d %b %Y')}</p>
-<p><strong>Sales minggu ini:</strong> Rp {this_week_sales:,.0f}</p>
-<p><strong>Sales minggu lalu:</strong> Rp {last_week_sales:,.0f}</p>
+<p><strong>Sales minggu ini:</strong> {rp(this_week_sales)}</p>
+<p><strong>Sales minggu lalu:</strong> {rp(last_week_sales)}</p>
 <p><strong>Perubahan:</strong> <span style='color:{"green" if change_pct>=0 else "red"}'>{change_pct:+.1f}%</span></p>
 <p><strong>Anomali severe:</strong> {open_anomalies}</p>
 <p><a href='/executive'>Buka FnB ERP Executive Dashboard →</a></p>

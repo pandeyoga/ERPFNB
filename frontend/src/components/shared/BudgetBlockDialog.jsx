@@ -9,7 +9,7 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { MoneyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
@@ -85,14 +85,14 @@ export default function BudgetBlockDialog({ open, onClose, verdict, outletId, re
           </DialogTitle>
           <DialogDescription>
             {reason_kind === "NO_BUDGET"
-              ? "Periode ini belum diset budgetnya oleh Executive. Anda harus minta penetapan budget terlebih dahulu."
+              ? "Budget periode ini belum ditetapkan. Minta penetapan budget lebih dulu."
               : reason_kind === "BUCKET_ZERO"
                 ? (mode === "combined"
-                    ? "Budget gabungan periode ini = 0. Submit request agar Executive set budget."
-                    : "Bucket ini bernilai 0 di periode aktif. Submit request agar Executive tambah budget.")
+                    ? "Budget gabungan periode ini 0. Ajukan permintaan budget lebih dulu."
+                    : "Budget kelompok ini 0 di periode berjalan. Ajukan penambahan budget lebih dulu.")
                 : (mode === "combined"
-                    ? "PR melebihi sisa budget gabungan. Submit request agar Executive menambah budget, lalu coba submit PR lagi."
-                    : "PR melebihi sisa budget. Submit request agar Executive menambah budget, lalu coba submit PR lagi.")}
+                    ? "Nilainya melebihi sisa budget gabungan. Ajukan penambahan budget, lalu kirim lagi setelah disetujui."
+                    : "Nilainya melebihi sisa budget. Ajukan penambahan budget, lalu kirim lagi setelah disetujui.")}
           </DialogDescription>
         </DialogHeader>
 
@@ -137,11 +137,11 @@ export default function BudgetBlockDialog({ open, onClose, verdict, outletId, re
             <>
               <div>
                 <Label htmlFor="amt">Jumlah Penambahan (Rp)</Label>
-                <Input
-                  id="amt" type="number" min="0" step="100000"
+                <MoneyInput
+                  id="amt"
                   value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
-                  placeholder={String(shortfall)}
+                  onValueChange={setAmount}
+                  placeholder={Number(shortfall || 0).toLocaleString("id-ID")}
                   className="mt-1"
                   data-testid="block-input-amount"
                 />

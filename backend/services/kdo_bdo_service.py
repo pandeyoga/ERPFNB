@@ -21,10 +21,12 @@ from typing import AsyncIterator, Iterable, Optional
 
 from core.clock import days_ago_str
 from core.db import get_db, serialize
+from core.enums import PoStatus
 from core.money import cents_to_float
 from utils.mongo_regex import exact_ci
-from core.exceptions import ForbiddenError, ValidationError
-from services import procurement_service
+from core.exceptions import ForbiddenError, NotFoundError, ValidationError
+from services import procurement_reads, procurement_service
+from services._inventory.units import convert_price
 from services._outlet_budget._common import pr_estimate_sen
 
 KINDS: tuple[str, ...] = ("kdo", "bdo", "fdo")
@@ -108,7 +110,81 @@ async def list_kdo_bdo(
     skip = max(0, (page - 1) * per_page)
     items = await db[STORAGE].find(q).sort(_SORT).skip(skip).limit(per_page).to_list(per_page)
     total = await db[STORAGE].count_documents(q)
-    return [serialize(d) for d in items], {"page": page, "per_page": per_page, "total": total}
+    items = await _with_supply(await procurement_reads.with_item_names([serialize(d) for d in items]))
+    return items, {"page": page, "per_page": per_page, "total": total}
+
+
+def supply_stage(po_statuses: Iterable[Optional[str]]) -> Optional[str]:
+    """Sampai mana barangnya, dari status PO yang memuat pesanan ini: preparing (PO belum dikirim ke supplier) → ordered →
+    partly_received → received. None = belum ada PO. S-2: dulu "sudah dipesankan" tampil saat PO masih draf."""
+    st = {s for s in po_statuses if s and s not in (PoStatus.CANCELLED, PoStatus.REJECTED)}
+    if not st:
+        return None
+    came = st & {PoStatus.PARTIAL, PoStatus.RECEIVED, PoStatus.CLOSED}
+    if came:
+        return "received" if st <= {PoStatus.RECEIVED, PoStatus.CLOSED} else "partly_received"
+    return "ordered" if st == {PoStatus.SENT} else "preparing"
+
+
+async def _with_supply(orders: list[dict]) -> list[dict]:
+    pos = await procurement_reads.po_map({i for o in orders for i in o.get("converted_to_po_ids") or []},
+                                         {"_id": 0, "id": 1, "status": 1}, include_deleted=False)
+    return [{**o, "supply_stage": supply_stage((pos.get(i) or {}).get("status") for i in o.get("converted_to_po_ids") or [])}
+            for o in orders]
+
+
+# ───────────── satu pesanan: buka, ubah draf, ajukan, batalkan (M-127, M-217) ─────────────
+
+_KIND_LABEL = {"kdo": "dapur (Kitchen)", "bdo": "bar (Bar)", "fdo": "floor (Floor)"}
+
+
+async def _own_order(id_: str, user: dict) -> dict:
+    """Pesanan dalam lingkup toko pengguna (di luar lingkup / bukan pesanan harian = 404) yang jenisnya boleh ia buat."""
+    from core.security import load_scoped
+    perms = await _user_perms(user)
+    doc = await load_scoped(STORAGE, id_, {**user, "permissions": sorted(perms)}, label="Pesanan")
+    kind = doc.get("source")
+    if kind not in KINDS:
+        raise NotFoundError("Pesanan")
+    if not perms & {"*", f"outlet.{kind}.create"}:
+        raise ForbiddenError(f"Ini pesanan {_KIND_LABEL[kind]}. Akun Anda tidak punya izin untuk pesanan bagian itu.")
+    return doc
+
+
+async def get_order(id_: str, *, user: dict) -> dict:
+    """Isi satu pesanan untuk staf dapur/bar/floor (tidak punya izin halaman PR): barang, pemohon, persetujuan, alasan tolak."""
+    doc = await _own_order(id_, user)
+    db = get_db()
+    out = (await _with_supply(await procurement_reads.with_item_names([serialize(doc)])))[0]
+    names = {u["id"]: u.get("full_name") async for u in db.users.find(
+        {"id": {"$in": [doc.get("requester_user_id"), doc.get("cancelled_by")]}}, {"_id": 0, "id": 1, "full_name": 1})}
+    outlet = await db.outlets.find_one({"id": doc.get("outlet_id")}, {"_id": 0, "name": 1})
+    return {**out, "kind": doc["source"], "requester_name": names.get(doc.get("requester_user_id")),
+            "cancelled_by_name": names.get(doc.get("cancelled_by")),
+            "outlet_name": (outlet or {}).get("name"),
+            "est_total": cents_to_float(pr_estimate_sen(out.get("lines") or []))}
+
+
+async def update(id_: str, payload: dict, *, user: dict) -> dict:
+    """Simpan perubahan draf (atau simpan + ajukan bila `status: submitted`). Barang & harga diisi seperti pesanan baru."""
+    doc = await _own_order(id_, user)
+    outlet_id = payload.get("outlet_id") or doc.get("outlet_id")
+    from core.security import enforce_outlet_scope
+    enforce_outlet_scope({**user, "permissions": sorted(await _user_perms(user))}, outlet_id or "__missing__")
+    if doc.get("status") == "draft":  # selain draf ditolak `update_pr` — jangan sampai membuat barang baru dulu
+        payload = {**payload, "lines": await _enrich_lines_with_market_list(payload.get("lines") or [], user=user,
+                                                                            outlet_id=outlet_id)}
+    return await procurement_service.update_pr(id_, payload, user=user)
+
+
+async def submit(id_: str, *, user: dict) -> dict:
+    await _own_order(id_, user)
+    return await procurement_service.submit_pr(id_, user=user)
+
+
+async def cancel(id_: str, *, user: dict, reason: Optional[str] = None) -> dict:
+    await _own_order(id_, user)
+    return await procurement_service.cancel_pr(id_, user=user, reason=reason)
 
 
 async def create(payload: dict, *, kind: str, user: dict) -> dict:
@@ -139,22 +215,31 @@ async def _enrich_lines_with_market_list(lines: list[dict], *, user: dict, outle
     from datetime import datetime as _dt, timezone as _tz
     db = get_db()
 
-    from services import sourcing_service
+    from services import sourcing_service, vendor_item_service
     region_id = await sourcing_service.region_of_outlet(outlet_id)
 
     async def _latest_unit_cost(item_id: str, unit: str | None) -> float:
-        """Estimasi harga: acuan periode berjalan (wilayah toko, satuan sama) → penawaran berlaku termurah → 0.
-        Dulu: acuan terbaru menurut created_at lintas kuartal & tanpa wajib satuan sama."""
+        """Estimasi harga per satuan baris: acuan periode berjalan (wilayah toko) → penawaran berlaku termurah → harga
+        beli terakhir → 0 (belum pernah dibeli). Harga satuan lain dikonversi. B-3: dulu tanpa acuan & penawaran = Rp 0,
+        sehingga 5.000 kg daging lolos anggaran dan cukup satu penyetuju."""
         item = await db.items.find_one({"id": item_id, "deleted_at": None})
         if not item:
             return 0.0
-        unit = unit or item.get("unit_default")
-        bm = await sourcing_service.benchmark_for(item, unit, region_id)
-        if bm and bm.get("ref_price"):
-            return float(bm["ref_price"])  # money-ok: harga acuan per satuan (tarif ADR-0004), bukan nominal
-        offers = [o for o in await sourcing_service.active_offers([item_id], region_id)
-                  if o.get("unit_norm") == (unit or "").strip().lower()]
-        return float(min(o["price"] for o in offers)) if offers else 0.0  # money-ok: harga penawaran per satuan (tarif)
+        base = item.get("unit_default")
+        unit = unit or base
+        for u in dict.fromkeys((unit, base)):
+            bm = await sourcing_service.benchmark_for(item, u, region_id)
+            price = convert_price(item, bm["ref_price"], u, unit) if bm and bm.get("ref_price") else None
+            if price:
+                return price
+        offers = [p for o in await sourcing_service.active_offers([item_id], region_id)
+                  if (p := convert_price(item, o.get("price") or 0, o.get("unit") or o.get("unit_norm"), unit))]
+        if offers:
+            return min(offers)
+        last = (await procurement_reads.last_posted_gr_line_by_item([item_id])).get(item_id) or {}
+        known = (await vendor_item_service.latest_prices([item_id])).get(item_id) or {}
+        return (convert_price(item, last.get("unit_cost") or 0, last.get("unit"), unit)
+                or convert_price(item, known.get("price") or 0, known.get("unit"), unit) or 0.0)
 
     async def _resolve_unit_cost(ln: dict) -> float:
         # Caller-provided unit_cost wins
@@ -251,7 +336,8 @@ async def favorites(*, outlet_id: str, kind: str, limit: int = 12) -> list[dict]
     db = get_db()
     cutoff = days_ago_str(30)  # request_date = tanggal bisnis WIB (ADR-0014)
     cursor = db[STORAGE].find(
-        _order_query(kinds=[kind], outlet_ids=[outlet_id], date_from=cutoff),
+        {**_order_query(kinds=[kind], outlet_ids=[outlet_id], date_from=cutoff),
+         "status": {"$nin": ["draft", "cancelled", "rejected"]}},
     ).sort("request_date", -1).limit(200)
 
     counts: dict[str, dict] = {}

@@ -25,13 +25,14 @@ export function viewerDecision(viewer) {
  * Dialog konfirmasi sebelum menyetujui: jenis dokumen, nomor, pihak, pengaju, toko, nominal, tahap, akibat.
  * `amount` boleh rupiah (number) atau teks siap tampil (mis. "3 hari"). → Promise<boolean>
  */
-export function confirmApprove({ label, title, party, requester, outlet, amount, step, nextStep, effect, warning, testId = "approve-confirm-dialog" }) {
+export function confirmApprove({ label, title, party, requester, outlet, amount, summary, step, nextStep, effect, warning, testId = "approve-confirm-dialog" }) {
   const nominal = typeof amount === "number" ? fmtRp(amount) : amount;
   const lines = [
     title,
     party && !String(title || "").includes(party) && `Pihak: ${party}`,
     requester && requester !== party && `Diajukan oleh: ${requester}`,
     outlet && `Toko: ${outlet}`,
+    summary && `Isi: ${summary}`,
     `Nominal: ${nominal || "tidak tercatat di dokumen"}`,
     step && `Tahap: ${step}${nextStep ? ` (sesudah ini: ${nextStep})` : " (tahap terakhir)"}`,
   ].filter(Boolean).join("\n");
@@ -53,6 +54,7 @@ export function confirmQueueItem(it, title) {
     requester: it.requested_by_name || it.created_by_name,
     outlet: it.outlet_name,
     amount: it.amount != null ? fmtApprovalAmount(it) : it.days_count != null ? `${it.days_count} hari` : null,
+    summary: it.summary,
     step: it.is_legacy ? null : it.current_step_label,
     nextStep: it.next_step_label,
     warning: it.approve_warning,

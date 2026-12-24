@@ -15,6 +15,7 @@ import EmptyState from "@/components/shared/EmptyState";
 import DataTable from "@/components/shared/DataTable";
 import { toast } from "sonner";
 import { useOutletScopeCtx } from "./OutletScopeContext";
+import { useAuth } from "@/lib/auth";
 
 const STATUS_TABS = [
   { key: "",          label: "Semua" },
@@ -24,8 +25,12 @@ const STATUS_TABS = [
   { key: "rejected",  label: "Ditolak" },
 ];
 
-export default function DailySalesList({ embedded = false }) {
+/** `date` = tanggal yang sedang ditutup di End of Day: daftar dan tombol "Buat" mengikuti tanggal itu. */
+export default function DailySalesList({ embedded = false, date }) {
   const navigate = useNavigate();
+  const { can } = useAuth();
+  const canCreate = can("outlet.daily_sales.create");
+  const newPath = `/outlet/daily-sales/new${date ? `?date=${date}` : ""}`;
   const { outletId, scopedOutlets } = useOutletScopeCtx();
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -33,15 +38,15 @@ export default function DailySalesList({ embedded = false }) {
   const [searchParams] = useSearchParams();
   const linkedStatus = embedded ? "" : (STATUS_TABS.find(t => t.key && t.key === searchParams.get("status"))?.key || "");
   const [status, setStatus] = useState(linkedStatus);
-  // Di langkah End of Day fokusnya sales hari ini; halaman penuh menampilkan 14 hari terakhir.
+  // Di langkah End of Day fokusnya tanggal yang ditutup; halaman penuh menampilkan 14 hari terakhir.
   const [dateFrom, setDateFrom] = useState(() => {
-    if (embedded) return todayJakartaISO();
+    if (embedded) return date || todayJakartaISO();
     if (linkedStatus) return "";
     const d = new Date();
     d.setDate(d.getDate() - 14);
     return isoDateJakarta(d);
   });
-  const [dateTo, setDateTo] = useState(() => (linkedStatus ? "" : todayJakartaISO()));
+  const [dateTo, setDateTo] = useState(() => (linkedStatus ? "" : date || todayJakartaISO()));
   const [page, setPage] = useState(1);
   const [meta, setMeta] = useState({ total: 0, per_page: 20 });
 
@@ -108,9 +113,9 @@ export default function DailySalesList({ embedded = false }) {
     },
   ];
 
-  const newButton = (
+  const newButton = canCreate && (
     <Button asChild>
-      <Link to="/outlet/daily-sales/new" data-testid="ds-new">
+      <Link to={newPath} data-testid="ds-new">
         <Plus className="h-4 w-4" /> Buat Daily Sales
       </Link>
     </Button>
@@ -201,10 +206,10 @@ export default function DailySalesList({ embedded = false }) {
             <EmptyState
               icon={Receipt}
               title="Belum ada daily sales"
-              description={status ? "Tidak ada daily sales dengan status ini pada rentang tanggal terpilih." : "Buat draft daily sales untuk hari ini."}
-              action={
+              description={status ? "Tidak ada daily sales dengan status ini pada rentang tanggal terpilih." : canCreate ? `Buat draft daily sales untuk ${date ? fmtDate(date) : "hari ini"}.` : "Laporan penjualan dibuat oleh manajer toko."}
+              action={canCreate &&
                 <Button asChild variant="outline" size="sm">
-                  <Link to="/outlet/daily-sales/new">Buat Daily Sales</Link>
+                  <Link to={newPath}>Buat Daily Sales</Link>
                 </Button>
               }
             />

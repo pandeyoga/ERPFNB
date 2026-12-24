@@ -22,9 +22,9 @@ from core.db import get_db
 from core.money import cents_to_float, read_cents
 from services import outlet_reads
 from services._finance import reads as finance_reads
-from services._inventory import reads as inventory_reads
-from core.clock import today_local
+from core.clock import period_now, today_local
 from core.clock import now_iso as _now
+from services.period_compare import compare_window
 
 logger = logging.getLogger("aurora.daily_briefing")
 
@@ -71,9 +71,6 @@ async def _aggregate_briefing_data(user: Optional[dict] = None) -> dict:
     today = today_local()  # L-37: hari bisnis WIB, bukan tanggal UTC
     yesterday = today - timedelta(days=1)
     week_ago = yesterday - timedelta(days=7)
-    month_start = today.replace(day=1)
-    last_month_start = (month_start - timedelta(days=1)).replace(day=1)
-    last_month_same_day = last_month_start + timedelta(days=today.day - 1)
 
     # ---- Sales: Yesterday vs Same day last week ----
     validated = outlet_reads.SALES_VALIDATED
@@ -111,32 +108,27 @@ async def _aggregate_briefing_data(user: Optional[dict] = None) -> dict:
         attention = min(drops, key=lambda x: x["delta_pct"])
 
     # ---- MTD vs Last MTD ----
-    mtd_revenue = await outlet_reads.total_sales_sen(date_from=month_start.isoformat(), date_to=today.isoformat(),
-                                                     status=validated)
-    last_mtd_revenue = await outlet_reads.total_sales_sen(date_from=last_month_start.isoformat(),
-                                                          date_to=last_month_same_day.isoformat(), status=validated)
-    mtd_delta_pct = ((mtd_revenue - last_mtd_revenue) / last_mtd_revenue * 100) if last_mtd_revenue > 0 else None
+    # M-022/M-023: rentang hari yang sama (dulu tanggal 31 meluber ke awal bulan ini, dan hari ini yang belum
+    # dilaporkan ikut dihitung di sisi bulan lalu)
+    window = await compare_window(period_now())
+    mtd_revenue = await outlet_reads.total_sales_sen(date_from=window.date_from, date_to=window.date_to, status=validated)
+    last_mtd_revenue = await outlet_reads.total_sales_sen(date_from=window.prev_from, date_to=window.prev_to,
+                                                          status=validated)
+    mtd_delta_pct = (((mtd_revenue - last_mtd_revenue) / last_mtd_revenue * 100)
+                     if last_mtd_revenue > 0 and window.comparable else None)
 
     # ---- Urgent: Low stock CRITICAL items ----
-    low_stock = []
-    items_with_par = await db.items.find(
-        {"par_levels": {"$exists": True, "$ne": {}}, "active": True},
-        {"_id": 0, "id": 1, "name": 1, "par_levels": 1}
-    ).limit(50).to_list(50)
-    # For each, compute current stock (from inventory_movements aggregation)
-    for it in items_with_par[:30]:
-        for outlet_id, par in it.get("par_levels", {}).items():
-            balance = await inventory_reads.stock_qty(it["id"], outlet_id)
-            if balance < par * 0.3:  # critical: <30% of par
-                low_stock.append({
-                    "item_name": it["name"],
-                    "outlet_name": outlets.get(outlet_id, "-"),
-                    "balance": balance,
-                    "par": par,
-                    "deficit_pct": ((par - balance) / par * 100) if par > 0 else 100,
-                })
+    # Batas minimum & daftar yang sama dengan Low Stock Alert (dulu hanya 30 barang pertama, M-172); kritis = stok < 30%
+    # batas minimum.
+    from services import inventory_matrix_service
+    low_stock = [{
+        "item_name": r["item_name"],
+        "outlet_name": r["outlet_name"] or outlets.get(r["outlet_id"], "-"),
+        "balance": r["qty"],
+        "par": r["par_level"],
+        "deficit_pct": (r["par_level"] - r["qty"]) / r["par_level"] * 100,
+    } for r in (await inventory_matrix_service.low_stock())["items"] if r["par_level"] > 0 and r["qty"] < r["par_level"] * 0.3]
     low_stock.sort(key=lambda x: x["deficit_pct"], reverse=True)
-    low_stock = low_stock[:5]
 
     # ---- Anomalies: severe & open, terbaru dulu — fungsi resmi domain anomali ----
     from services._anomaly.queries import open_summary
@@ -176,11 +168,13 @@ async def _aggregate_briefing_data(user: Optional[dict] = None) -> dict:
         "mtd_revenue": cents_to_float(mtd_revenue),
         "last_mtd_revenue": cents_to_float(last_mtd_revenue),
         "mtd_delta_pct": mtd_delta_pct,
+        "mtd_compare_label": window.label,
         "cash_total": cents_to_float(cash_total),
         "ap_due_total": cents_to_float(ap_due_total),
         "ap_due_count": len(ap_due),
         "top_ap_due": top_ap,
-        "low_stock_critical": low_stock,
+        "low_stock_critical": low_stock[:5],         # 5 terparah (untuk ditampilkan)
+        "low_stock_critical_count": len(low_stock),  # jumlah sebenarnya
         "anomalies_severe": anomalies,               # 5 terbaru (untuk ditampilkan)
         "anomalies_severe_count": severe["count"],   # jumlah sebenarnya
         "pending_approvals": pending_approvals,
@@ -206,16 +200,16 @@ def _build_briefing_prompt(data: dict, owner_name: str, time_of_day: str, greeti
     mtd_delta_phrase = ""
     if mtd_delta is not None:
         if mtd_delta > 5:
-            mtd_delta_phrase = f", on track lebih baik {mtd_delta:.1f}% vs bulan lalu"
+            mtd_delta_phrase = f", on track lebih baik {mtd_delta:.1f}% vs bulan lalu ({data.get('mtd_compare_label')})"
         elif mtd_delta < -5:
-            mtd_delta_phrase = f", lebih lambat {abs(mtd_delta):.1f}% vs bulan lalu"
+            mtd_delta_phrase = f", lebih lambat {abs(mtd_delta):.1f}% vs bulan lalu ({data.get('mtd_compare_label')})"
 
     # Stock context
     ls = data.get("low_stock_critical", [])
     stock_phrase = ""
     if ls:
         outlets_with_low = list({item['outlet_name'] for item in ls})[:2]
-        stock_phrase = f"Ada {len(ls)} item kritis di stock terutama di {' & '.join(outlets_with_low)}."
+        stock_phrase = f"Ada {data.get('low_stock_critical_count', len(ls))} item kritis di stock terutama di {' & '.join(outlets_with_low)}."
 
     # Anomaly context
     n_anos = data.get("anomalies_severe_count", len(data.get("anomalies_severe", [])))
@@ -281,7 +275,7 @@ async def generate_daily_briefing(user: dict | None = None) -> dict:
             "type": "low_stock",
             "severity": "high" if ls["deficit_pct"] > 80 else "medium",
             "title": f"Stock kritis: {ls['item_name']} di {ls['outlet_name']}",
-            "description": f"Sisa {ls['balance']:.0f} dari par {ls['par']} (kurang {ls['deficit_pct']:.0f}%)",
+            "description": f"Sisa {ls['balance']:g} dari par {ls['par']:g} (kurang {ls['deficit_pct']:.0f}%)",
             "action_label": "Buat PR",
             "action_link": "/inventory/low-stock",
         })
@@ -344,7 +338,7 @@ async def generate_daily_briefing(user: dict | None = None) -> dict:
         if attn:
             sentences.append(f"Yang perlu perhatian: {attn['outlet_name']} turun {abs(attn.get('delta_pct', 0)):.1f}%.")
         if data.get("low_stock_critical"):
-            sentences.append(f"Ada {len(data['low_stock_critical'])} item stock kritis yang perlu segera di-restock.")
+            sentences.append(f"Ada {data['low_stock_critical_count']} item stock kritis yang perlu segera di-restock.")
         if data.get("ap_due_count", 0) > 0:
             sentences.append(f"{data['ap_due_count']} invoice senilai {_format_idr(data['ap_due_total'])} akan jatuh tempo minggu ini.")
         sentences.append("Semoga hari Anda produktif!")
@@ -379,7 +373,7 @@ async def generate_daily_briefing(user: dict | None = None) -> dict:
             "top_outlet": data.get("top_outlet"),
             "attention_outlet": data.get("attention_outlet"),
             "anomaly_count": data.get("anomalies_severe_count", len(data.get("anomalies_severe", []))),
-            "low_stock_count": len(data.get("low_stock_critical", [])),
+            "low_stock_count": data.get("low_stock_critical_count", 0),
             "pending_approvals": data.get("pending_approvals", 0),
         },
         "urgent_actions": urgent_actions,

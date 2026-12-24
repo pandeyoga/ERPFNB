@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import Optional
 
 from core.db import get_db, serialize
-from core.money import MoneyError, cents_to_float, read_cents
+from core.money import MoneyError, cents_to_float, read_cents, require_cents
 from core.enums import ArStatus
 from core.clock import today_local
 from utils.mongo_regex import prefix_match
@@ -22,6 +22,13 @@ SUBLEDGER_EXCLUDED_STATUSES = ArStatus.NOT_IN_SUBLEDGER  # L-40: ejaan `void` ti
 def _subledger(**extra) -> dict:
     """Filter invoice yang menjadi piutang (lihat SUBLEDGER_EXCLUDED_STATUSES)."""
     return {"deleted_at": None, "status": {"$nin": list(SUBLEDGER_EXCLUDED_STATUSES)}, **extra}
+
+
+async def outstanding_by_customer(customer_ids: list[str]) -> dict[str, int]:
+    """Sisa tagihan (sen) per pelanggan — aturan `_subledger` yang sama dengan `aging_report().by_customer` (M-012)."""
+    pipe = [{"$match": _subledger(customer_id={"$in": list(customer_ids)}, outstanding_sen={"$gt": 0})},
+            {"$group": {"_id": "$customer_id", "sen": {"$sum": "$outstanding_sen"}}}]
+    return {g["_id"]: require_cents(g["sen"]) async for g in get_db().ar_invoices.aggregate(pipe)}
 
 
 async def ar_aging() -> dict:

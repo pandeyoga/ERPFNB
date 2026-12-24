@@ -17,18 +17,24 @@ const HEALTH_PILL = {
   red:   { tone: "bg-rose-100 text-rose-800 dark:bg-rose-950/40 dark:text-rose-300", icon: AlertTriangle, label: "Critical" },
 };
 
-export default function CashPositionWidget({ to = "/finance/cash-bank?tab=cash-position", showLink = true }) {
+/**
+ * `groupLevel` = saldo seluruh Group, tidak mengikuti konteks Brand/Toko (Owner Cockpit: sama dengan KPI kas di atasnya).
+ * `params` = filter lokal halaman ({ brand_ids?, outlet_ids? }); kosong → konteks TopNav (lib/api.js).
+ */
+export default function CashPositionWidget({ to = "/finance/cash-bank?tab=cash-position", showLink = true, groupLevel = false, params }) {
   const [position, setPosition] = useState(null);
   const [loading, setLoading] = useState(true);
 
+  const outletId = params?.outlet_ids;
+  const brandId = outletId ? undefined : params?.brand_ids;
   useEffect(() => {
     let alive = true;
-    api.get("/finance/cash/position")
+    api.get("/finance/cash/position", groupLevel ? { scope: false } : { params: { outlet_id: outletId, brand_id: brandId } })
       .then((r) => { if (alive) setPosition(unwrap(r)); })
       .catch(() => {})
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, []);
+  }, [groupLevel, outletId, brandId]);
 
   if (loading) return <div className="glass-card p-4 animate-pulse h-40" />;
   if (!position) return null;

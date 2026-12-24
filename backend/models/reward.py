@@ -1,9 +1,10 @@
 """Reward model for loyalty program."""
-from datetime import datetime
 from typing import Literal, Optional
 from pydantic import BaseModel, Field, computed_field
 
 from models.money_in import PosMoney
+
+from models._time import UtcDatetime
 
 
 MIN_REWARD_POINTS = 1   # SEC-6: reward gratis/bernilai negatif tidak boleh dibuat atau ditukar
@@ -70,8 +71,8 @@ class RewardUpdate(BaseModel):
 class RewardInDB(RewardBase):
     """Reward in database."""
     id: str
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
 
     @computed_field
     @property
@@ -96,7 +97,7 @@ class RewardResponse(BaseModel):
     discount_value: Optional[float] = None
     validity_days: Optional[int] = None
     benefit_label: Optional[str] = None
-    created_at: datetime
+    created_at: UtcDatetime
     redemption_count: Optional[int] = 0
 
     class Config:
@@ -123,8 +124,8 @@ class RedemptionResponse(BaseModel):
     voucher_code: Optional[str] = None
     benefit_label: Optional[str] = None
     status: str  # pending, claimed, expired
-    created_at: datetime
-    expires_at: Optional[datetime] = None
+    created_at: UtcDatetime
+    expires_at: Optional[UtcDatetime] = None
 
     class Config:
         from_attributes = True

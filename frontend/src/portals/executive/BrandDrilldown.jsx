@@ -2,7 +2,7 @@
  * BrandDrilldown — brand-level breakdown.
  * Tabs: Overview / Outlets / Cost Structure / Trends.
  */
-import { useEffect, useMemo, useState, useCallback } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { useNavigate, useParams, Link } from "react-router-dom";
 import {
   ArrowLeft, TrendingUp, Wallet, Receipt, Layers, Building2,
@@ -12,6 +12,7 @@ import CompactStatCard from "@/components/shared/CompactStatCard";
 import PageHeader from "@/components/shared/PageHeader";
 import LoadingState from "@/components/shared/LoadingState";
 import EmptyState from "@/components/shared/EmptyState";
+import { useSalesTrend } from "@/hooks/useExecutiveDashboard";
 import PeriodPicker from "@/components/shared/PeriodPicker";
 import SalesTrendChart from "@/components/shared/SalesTrendChart";
 import { Button } from "@/components/ui/button";
@@ -86,7 +87,7 @@ export default function BrandDrilldown() {
             <Button variant="ghost" onClick={goBack} data-testid="brand-back">
               <ArrowLeft /> Kembali
             </Button>
-            <PeriodPicker value="month" onChange={(meta) => setPeriod(meta.period)} />
+            <PeriodPicker value={period || data.period} onChange={(meta) => setPeriod(meta.period)} />
           </>
         }
       />
@@ -152,7 +153,7 @@ export default function BrandDrilldown() {
 
         {/* TRENDS TAB */}
         <TabsContent value="trends" className="glass-card p-4">
-          <BrandTrendsView trends={data.trends} />
+          <BrandTrendsView brandId={brandId} trends={data.trends} />
         </TabsContent>
       </Tabs>
     </div>
@@ -211,18 +212,12 @@ function CostStructureTable({ cs }) {
   );
 }
 
-function BrandTrendsView({ trends }) {
-  // Convert per-outlet daily series → composite + per-outlet stacked
-  const dates = useMemo(() => trends?.dates || [], [trends?.dates]);
-  const series = useMemo(() => trends?.series || [], [trends?.series]);
-  const composite = useMemo(() => {
-    return dates.map((d, i) => {
-      const total = series.reduce((s, srs) => s + (srs.daily?.[i] || 0), 0);
-      return { date: d, total, trx: 0 };
-    });
-  }, [dates, series]);
+function BrandTrendsView({ brandId, trends }) {
+  const series = trends?.series || [];
+  // Deret & pembanding dari endpoint tren yang sama dengan Sales Analytics (30 hari s.d. hari lengkap terakhir; M-059/M-060)
+  const { data: trend, isLoading } = useSalesTrend({ brand_ids: brandId }, 30);
 
-  if (!dates.length) {
+  if (!trends?.dates?.length) {
     return <EmptyState title="Belum ada data trend" description="Belum ada penjualan untuk brand ini." />;
   }
 
@@ -230,7 +225,9 @@ function BrandTrendsView({ trends }) {
     <div className="space-y-4" data-testid="brand-trends">
       <div>
         <div className="text-xs uppercase tracking-wide text-muted-foreground mb-2">Total Brand (30 hari terakhir)</div>
-        <SalesTrendChart series={composite} height={180} />
+        {isLoading ? <div className="h-40 skeleton rounded-xl" /> : (
+          <SalesTrendChart series={trend?.series || []} comparison={trend?.comparison} days={trend?.days} height={180} />
+        )}
       </div>
       <div className="space-y-2 pt-3 border-t border-border/50">
         <div className="text-xs uppercase tracking-wide text-muted-foreground">Per Outlet</div>

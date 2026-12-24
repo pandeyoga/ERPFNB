@@ -5,7 +5,6 @@ import { Lock, Unlock, ListChecks, CalendarRange, RefreshCw, CheckCircle2 } from
 import PageHeader from "@/components/shared/PageHeader";
 import api, { unwrap } from "@/lib/api";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import StatusPill from "@/components/shared/StatusPill";
 import EmptyState from "@/components/shared/EmptyState";
@@ -15,6 +14,10 @@ import { useAuth } from "@/lib/auth";
 import { toast } from "sonner";
 import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
 import RowActions from "@/components/shared/RowActions";
+import SimpleSelect from "@/components/shared/SimpleSelect";
+
+// Tahun dipilih, bukan diketik: tahun depan s.d. 9 tahun ke belakang
+const YEARS = Array.from({ length: 11 }, (_, i) => String(new Date().getFullYear() + 1 - i)).map((y) => ({ value: y, label: y }));
 
 export default function PeriodList({ embedded = false }) {
   const { can } = useAuth();
@@ -96,8 +99,8 @@ export default function PeriodList({ embedded = false }) {
       <div className="glass-card p-3 flex flex-wrap items-end gap-3">
         <div className="w-32">
           <Label htmlFor="period-year" className="text-xs font-medium text-muted-foreground">Tahun</Label>
-          <Input id="period-year" type="number" value={year} onChange={e => setYear(Number(e.target.value))}
-            className="glass-input mt-1 h-9" data-testid="period-year" />
+          <SimpleSelect id="period-year" className="mt-1" value={String(year)} onValueChange={(v) => setYear(Number(v))}
+            options={YEARS} testId="period-year" />
         </div>
         <Button variant="outline" onClick={load} disabled={loading} data-testid="period-refresh">
           <RefreshCw className={loading ? "animate-spin" : undefined} /> Muat ulang

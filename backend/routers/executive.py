@@ -2,36 +2,52 @@
 from typing import Optional
 from fastapi import APIRouter, Depends, Query
 
-from core.exceptions import ok_envelope
+from core.exceptions import ForbiddenError, ok_envelope
 from core.security import require_perm
 from models.money_in import BodyIn, Text
 from services import executive_service, ai_insights_service, executive_drilldown_service, profit_walk_service
+from services._finance.scope import ledger_scope
+from utils.query_parts import split_csv
 
 
 class QaIn(BodyIn):
     """POST /api/executive/qa — pertanyaan bebas (P3 / G9: dulu dict mentah). Kosong/pendek dijawab service."""
     question: Optional[Text] = None
 
-async def _require_group_scope(user: dict, brand_id: str | None = None) -> None:
-    """CTL-02: group/brand-wide executive views only when the user's outlet scope covers every outlet shown."""
-    from core.exceptions import ForbiddenError
-    from core.security import scoped_outlet_ids
+async def _require_group_scope(user: dict, brand_id: str | None = None, outlet_id: str | None = None) -> None:
+    """CTL-02: tampilan agregat hanya bila lingkup pengguna mencakup semua toko yang tampil — konteks toko (`outlet_id`),
+    konteks brand (`brand_id`), atau seluruh Group."""
+    from core.security import enforce_outlet_scope, scoped_outlet_ids
+    if outlet_id:
+        enforce_outlet_scope(user, outlet_id)
+        return
     scope = scoped_outlet_ids(user)
     if scope is None:
         return
     needed = await executive_service.shown_outlet_ids(brand_id)
-    if needed - set(scope):
+    if not needed or needed - set(scope):
         raise ForbiddenError("Data ini mencakup outlet di luar akses Anda", code="OUTLET_OUT_OF_SCOPE")
+
+
+async def _outlets(user: dict, brand_ids: Optional[str] = None, outlet_ids: Optional[str] = None,
+                   outlet_id: Optional[str] = None) -> Optional[list[str]]:
+    """Konteks Brand/Toko dari TopNav (CSV) ∩ lingkup pengguna; None = Group (M-062/M-063)."""
+    return await executive_service.context_outlets(
+        user, brand_ids=split_csv(brand_ids), outlet_ids=split_csv(outlet_ids), outlet_id=outlet_id)
 
 
 router = APIRouter(prefix="/api/executive", tags=["executive"])
 
 
 @router.get("/home")
-async def executive_home(user: dict = Depends(require_perm("executive.dashboard.read"))):
-    await _require_group_scope(user)
-    """Executive dashboard home - aggregated KPIs and insights."""
-    return ok_envelope(await executive_service.executive_home())
+async def executive_home(
+    brand_id: Optional[str] = None,
+    outlet_id: Optional[str] = None,
+    user: dict = Depends(require_perm("executive.dashboard.read")),
+):
+    """Executive dashboard home - aggregated KPIs and insights, mengikuti konteks Brand/Toko (M-063)."""
+    await _require_group_scope(user, brand_id, outlet_id)
+    return ok_envelope(await executive_service.executive_home(outlet_ids=await _outlets(user, brand_id, outlet_id=outlet_id)))
 
 
 @router.get("/kpi-summary")
@@ -42,55 +58,8 @@ async def kpi_summary(
     user: dict = Depends(require_perm("executive.dashboard.read"))
 ):
     """Alias for /kpis - backward compatibility."""
-    brand_list = _split_csv(brand_ids)
-    outlet_list = _split_csv(outlet_ids)
-    resolved_brands = _resolve_brand_ids(user, brand_list)
-    resolved_outlets = _resolve_outlet_ids_exec(user, outlet_list)
     return ok_envelope(await executive_service.kpis(
-        period=period, brand_ids=resolved_brands, outlet_ids=resolved_outlets
-    ))
-
-
-def _split_csv(v: Optional[str]) -> Optional[list[str]]:
-    if not v:
-        return None
-    parts = [x.strip() for x in v.split(",") if x.strip()]
-    return parts or None
-
-
-def _resolve_brand_ids(user: dict, requested: Optional[list[str]]) -> Optional[list[str]]:
-    """Enforce brand-level scope for the requesting user.
-    - Super-admin ('*') → pass requested as-is (None = all brands)
-    - Scoped user       → intersect requested with user.brand_ids
-                          (if requested is None → use user.brand_ids)
-    """
-    perms = user.get("permissions", [])
-    is_super = "*" in perms
-    if is_super:
-        return requested  # full access, no restriction
-    user_brand_ids = user.get("brand_ids") or []
-    if not user_brand_ids:
-        return []  # no brand access at all
-    if requested:
-        # Only keep brands the user is allowed to see
-        allowed = [bid for bid in requested if bid in user_brand_ids]
-        return allowed if allowed else user_brand_ids
-    return user_brand_ids  # default to user's scope
-
-
-def _resolve_outlet_ids_exec(user: dict, requested: Optional[list[str]]) -> Optional[list[str]]:
-    """Enforce outlet-level scope for the requesting user."""
-    perms = user.get("permissions", [])
-    is_super = "*" in perms
-    if is_super:
-        return requested
-    user_outlet_ids = user.get("outlet_ids") or []
-    if not user_outlet_ids:
-        return []
-    if requested:
-        allowed = [oid for oid in requested if oid in user_outlet_ids]
-        return allowed if allowed else user_outlet_ids
-    return user_outlet_ids
+        period=period, outlet_ids=await _outlets(user, brand_ids, outlet_ids)))
 
 
 @router.get("/kpis")
@@ -102,8 +71,7 @@ async def kpis(
 ):
     return ok_envelope(await executive_service.kpis(
         period=period,
-        brand_ids=_resolve_brand_ids(user, _split_csv(brand_ids)),
-        outlet_ids=_resolve_outlet_ids_exec(user, _split_csv(outlet_ids)),
+        outlet_ids=await _outlets(user, brand_ids, outlet_ids),
     ))
 
 
@@ -117,17 +85,19 @@ async def sales_trend(
 ):
     return ok_envelope(await executive_service.sales_trend(
         days=days,
-        dim_outlet=outlet_id,
-        brand_ids=_resolve_brand_ids(user, _split_csv(brand_ids)),
-        outlet_ids=_resolve_outlet_ids_exec(user, _split_csv(outlet_ids)),
+        outlet_ids=await _outlets(user, brand_ids, outlet_ids, outlet_id),
     ))
 
 
 @router.get("/insights")
 async def insights(
+    outlet_id: Optional[str] = None,
+    brand_ids: Optional[str] = Query(None, description="Comma-separated brand ids"),
+    outlet_ids: Optional[str] = Query(None, description="Comma-separated outlet ids"),
     user: dict = Depends(require_perm("executive.dashboard.read")),
 ):
-    return ok_envelope(await ai_insights_service.insights_pack())
+    return ok_envelope(await ai_insights_service.insights_pack(
+        outlet_ids=await _outlets(user, brand_ids, outlet_ids, outlet_id), user_id=user["id"]))
 
 
 @router.post("/qa")
@@ -149,8 +119,7 @@ async def brand_mix(
 ):
     return ok_envelope(await executive_drilldown_service.brand_mix(
         period=period,
-        brand_ids=_resolve_brand_ids(user, _split_csv(brand_ids)),
-        outlet_ids=_resolve_outlet_ids_exec(user, _split_csv(outlet_ids)),
+        outlet_ids=await _outlets(user, brand_ids, outlet_ids),
     ))
 
 
@@ -194,11 +163,14 @@ async def outlet_drilldown(
 async def profit_walk(
     period_kind: str = Query("mtd"),
     compare_kind: Optional[str] = Query("lmtd"),
+    brand_id: Optional[str] = None,
+    outlet_id: Optional[str] = None,
     user: dict = Depends(require_perm("executive.dashboard.read")),
 ):
-    await _require_group_scope(user)
+    await _require_group_scope(user, brand_id, outlet_id)
     return ok_envelope(await profit_walk_service.compute_profit_walk(
         period_kind=period_kind, compare_kind=compare_kind,
+        scope=await ledger_scope(user, outlet_id=outlet_id, brand_id=brand_id),
     ))
 
 
@@ -206,13 +178,16 @@ async def profit_walk(
 async def period_compare(
     metrics: str = Query("revenue,gross_profit,net_profit"),
     period_kinds: str = Query("mtd,lmtd,yoy"),
+    brand_id: Optional[str] = None,
+    outlet_id: Optional[str] = None,
     user: dict = Depends(require_perm("executive.dashboard.read")),
 ):
-    await _require_group_scope(user)
+    await _require_group_scope(user, brand_id, outlet_id)
     metric_list = [m.strip() for m in metrics.split(",") if m.strip()]
     period_list = [p.strip() for p in period_kinds.split(",") if p.strip()]
     return ok_envelope(await profit_walk_service.compute_period_compare(
         metrics=metric_list, period_kinds=period_list,
+        scope=await ledger_scope(user, outlet_id=outlet_id, brand_id=brand_id),
     ))
 
 
@@ -227,7 +202,6 @@ async def sales_heatmap(
     """Phase 4B: Sales heatmap (day-of-week × week matrix)."""
     return ok_envelope(await executive_service.sales_heatmap(
         period=period,
-        brand_ids=_resolve_brand_ids(user, _split_csv(brand_ids)),
-        outlet_ids=_resolve_outlet_ids_exec(user, _split_csv(outlet_ids)),
+        outlet_ids=await _outlets(user, brand_ids, outlet_ids),
         metric=metric,
     ))

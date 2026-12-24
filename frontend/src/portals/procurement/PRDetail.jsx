@@ -16,7 +16,7 @@ import ApprovalProgress from "@/components/shared/ApprovalProgress";
 import LoadingState from "@/components/shared/LoadingState";
 import DataTable from "@/components/shared/DataTable";
 import EmptyState from "@/components/shared/EmptyState";
-import { fmtRp, fmtDate, fmtNumber } from "@/lib/format";
+import { fmtRp, fmtDate, fmtQty } from "@/lib/format";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { promptDialog } from "@/components/shared/confirmDialog";
@@ -25,6 +25,7 @@ import { approvalDocPath, canOpenPath } from "@/lib/unifiedNav";
 
 import { fetchAll } from "@/lib/api";
 import KeyFacts from "@/components/shared/KeyFacts";
+import PrDraftActions from "./PrDraftActions";
 
 export default function PRDetail() {
   const { id } = useParams();
@@ -132,6 +133,7 @@ export default function PRDetail() {
           className="mb-0 md:mb-0"
           actions={
             <div className="flex items-center gap-2 flex-wrap" data-testid="pr-detail-actions">
+              <PrDraftActions pr={pr} onDone={load} />
               {/* Convert to PO — visible only when approved and user has PO create permission */}
               {pr.status === "approved" && progress === "partial" && can("procurement.po.create") && (
                 <Button variant="outline" onClick={closeRemainder} disabled={acting} data-testid="pr-close-remainder">
@@ -182,13 +184,13 @@ export default function PRDetail() {
           columns={[
             { key: "item_name", label: "Item", primary: true, sortable: true,
               render: (ln) => <span className="font-medium">{ln.item_name}</span> },
-            { key: "qty", label: "Qty", numeric: true },
+            { key: "qty", label: "Qty", numeric: true, render: (ln) => fmtQty(ln.qty) },
             { key: "unit", label: "Unit", render: (ln) => <span className="text-muted-foreground">{ln.unit}</span> },
             ...(progress === "none" ? [] : [{ key: "qty_remaining", label: "Belum dipesan", numeric: true,
               render: (ln) => {
                 const left = progress === "closed" ? Number(ln.qty) - Number(ln.qty_ordered) : Number(ln.qty_remaining);
                 return left > 0
-                  ? <span className={progress === "closed" ? "text-muted-foreground" : "text-amber-800 dark:text-amber-400"}>{fmtNumber(left, 3)}{progress === "closed" ? " (ditutup)" : ""}</span>
+                  ? <span className={progress === "closed" ? "text-muted-foreground" : "text-amber-800 dark:text-amber-400"}>{fmtQty(left)}{progress === "closed" ? " (ditutup)" : ""}</span>
                   : <span className="text-muted-foreground">—</span>;
               } }]),
             { key: "est_cost", label: "Est. harga", numeric: true, render: (ln) => fmtRp(ln.est_cost || 0) },
@@ -214,6 +216,9 @@ export default function PRDetail() {
         <div className="glass-card p-4" data-testid="pr-notes-card">
           <h3 className="text-sm md:text-base font-semibold mb-2">Catatan</h3>
           <p className="text-sm text-muted-foreground whitespace-pre-line">{pr.notes || "—"}</p>
+          {pr.status === "cancelled" && (
+            <p className="mt-3 text-sm" data-testid="pr-cancelled-note"><strong>Dibatalkan:</strong> {pr.cancelled_reason || "tanpa alasan"}</p>
+          )}
           {pr.rejected_reason && (
             <div className="mt-3 text-sm border-l-4 border-red-500 pl-3" data-testid="pr-rejected-banner">
               <strong className="text-red-700 dark:text-red-400">Ditolak:</strong> {pr.rejected_reason}

@@ -56,6 +56,28 @@ async def record_receipt(
         payload=params, run=lambda: _record_receipt(**params, user_id=user_id), load=_load_receipt)
 
 
+async def receipt_accounts() -> list[dict]:
+    """Rekening yang bisa menerima pembayaran AR: aktif & bertaut akun GL (GET /api/ar/receipt-accounts, tanpa saldo)."""
+    from services import cash_bank_service as cb
+    return [{k: a.get(k) for k in ("id", "code", "name", "type", "type_label", "bank", "outlet_id")}
+            for a in await cb.list_accounts() if a.get("gl_account_id")]
+
+
+async def default_receipt_account(payment_method: str | None, payment_method_id: str | None,
+                                  bank_account_id: str | None) -> str | None:
+    """M-474: pembayaran transfer/giro/VA tanpa rekening dulu diam-diam masuk rekening bank utama. Satu rekening bank →
+    dipakai; lebih dari satu → wajib dipilih; belum ada rekening terdaftar → akun bank bawaan Pemetaan Akun."""
+    from core.enums import PaymentMethodType as PMT, normalize_payment_type
+    from core.exceptions import ValidationError
+    if bank_account_id or payment_method_id or normalize_payment_type(payment_method or PMT.TRANSFER) != PMT.TRANSFER:
+        return bank_account_id
+    banks = [a for a in await receipt_accounts() if a["type"] == "bank"]
+    if len(banks) > 1:
+        raise ValidationError("Pilih rekening bank yang menerima uang ini", field="bank_account_id",
+                              code="RECEIPT_ACCOUNT_REQUIRED")
+    return banks[0]["id"] if banks else None
+
+
 async def receipt_debit_account(*, payment_method: str | None, payment_method_id: str | None,
                                 bank_account_id: str | None, outlet_id: str | None) -> str:
     """Akun DEBIT receipt AR (temuan a): metode bayar master (`payment_method_id`) atau tipe `payment_method` (alias
@@ -128,7 +150,8 @@ async def _record_receipt(
                               code="INVOICE_STATUS")
 
     from services import journal_service
-    from services._ar.journal import resolve_ar_accounts
+    from services._ar.journal import invoice_outlet, resolve_ar_accounts
+    outlet = await invoice_outlet(invoice)
     ar_coa_id, _rev, _ppn = await resolve_ar_accounts()
     bank_coa_id = await receipt_debit_account(payment_method=payment_method, payment_method_id=payment_method_id,
                                               bank_account_id=bank_account_id, outlet_id=invoice.get("outlet_id"))
@@ -177,6 +200,7 @@ async def _record_receipt(
                     {"coa_id": ar_coa_id, "dr_sen": 0, "cr_sen": amount_sen, "memo": f"Clear AR {invoice['invoice_no']}"},
                 ],
                 user_id=user_id,
+                dim_outlet=outlet,
             )
         except Exception:
             if tx_active():

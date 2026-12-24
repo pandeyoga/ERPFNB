@@ -41,7 +41,8 @@ export default function UrgentPurchaseReview({ id, onClose, onApproved, onReject
   useEffect(() => {
     if (!canDecide || coas.length) return;
     fetchAll("/master/chart-of-accounts")
-      .then((r) => setCoas((unwrap(r) || []).filter((c) => c.is_postable && c.active)))
+      .then((r) => setCoas((unwrap(r) || []).filter((c) => c.is_postable && c.active)
+        .sort((a, b) => String(a.code).localeCompare(String(b.code), "id", { numeric: true }))))
       .catch((e) => toast.error(`Daftar akun GL gagal dimuat: ${unwrapError(e)}`));
   }, [canDecide, coas.length]);
 
@@ -82,7 +83,7 @@ export default function UrgentPurchaseReview({ id, onClose, onApproved, onReject
                 { label: "Tanggal", value: fmtDate(up.purchase_date) },
                 { label: "Toko", value: up.outlet_name },
                 { label: "Vendor", value: up.vendor_text || up.vendor_name },
-                { label: "Metode bayar", value: up.payment_method_name },
+                { label: "Metode bayar", value: up.payment_method_name || "Tidak diisi, dicatat ke Kas di Tangan" },
                 { label: "Dibayar oleh", value: up.paid_by, hidden: !up.paid_by },
                 { label: "Dibuat oleh", value: up.created_by_name, hidden: !up.created_by_name },
               ]} />

@@ -10,6 +10,7 @@ import { ArrowLeft, Save, Plus, Trash2, AlertTriangle, XCircle, ChevronRight, Fi
 import api, { unwrap } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MoneyInput, QtyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import PageHeader from "@/components/shared/PageHeader";
@@ -33,7 +34,7 @@ import {
 import { fetchAll } from "@/lib/api";
 import { decodePrefill } from "@/lib/prefill";
 import { groupByVendor, leftOpen, openPrLines, prIdsOf, withPrRefs } from "../poDraft";
-import ItemUnitField, { rescale, useItemUnits } from "../ItemUnitField";
+import ItemUnitField, { priceIn, rescale, useItemUnits } from "../ItemUnitField";
 import UnlinkedItemNote from "../UnlinkedItemNote";
 import { usePriceCheck, PriceCheckNote, priceCheckSummary } from "../priceCheck";
 const fmt = (n) => fmtNumber(n); // DUP-10: shared formatter
@@ -62,6 +63,7 @@ export default function POForm() {
   });
   // Baris PR saat form dibuka: pembanding untuk memberi tahu barang PR yang tidak ikut ke PO ini (M-135)
   const [prSeed, setPrSeed] = useState([]);
+  const [prDocs, setPrDocs] = useState({}); // {pr_id: nomor dokumen}
 
   const { dirty, markSaved } = useDirtyState(form);
   // Cek harga per baris: acuan wilayah toko (satuan sama), penawaran vendor ini & termurah; ambang dari Pengaturan Sourcing
@@ -132,6 +134,7 @@ export default function POForm() {
         if (same.length < prs.length) toast.warning("PR dari toko lain tidak ikut — buat PO terpisah untuk tiap toko");
         const lines = same.flatMap(openPrLines);
         if (lines.length === 0) { toast.info("Semua barang PR ini sudah dipesan"); return; }
+        setPrDocs(Object.fromEntries(same.map(p => [p.id, p.doc_no])));
         seedFromPr({ outlet_id, lines });
       }).catch(e => toast.error(e.response?.data?.errors?.[0]?.message || "Gagal memuat PR — muat ulang halaman"));
   // eslint-disable-next-line react-hooks/exhaustive-deps -- prefill dari PR sekali (jumlah PR dari URL)
@@ -142,6 +145,7 @@ export default function POForm() {
   useEffect(() => {
     const data = decodePrefill(search.get("prefill"));
     if (!data || !Array.isArray(data.lines) || data.lines.length === 0) return;
+    setPrDocs(data.pr_docs || {});
     seedFromPr({
       outlet_id: data.outlet_id, notes: data.note,
       lines: data.lines.map(l => ({
@@ -217,7 +221,7 @@ export default function POForm() {
       const lines = [...f.lines];
       lines[i] = {
         ...lines[i],
-        unit_cost: altVendor.current_price || lines[i].unit_cost,
+        unit_cost: priceIn(itemUnits[lines[i].item_id], altVendor.current_price, altVendor.unit, lines[i].unit) || lines[i].unit_cost,
         _alt_vendor_id: altVendor.vendor_id,
         _alt_vendor_name: altVendor.vendor_name,
         _needs_split: true,
@@ -253,12 +257,15 @@ export default function POForm() {
   );
 
   function applyVendorPriceToLine(vendorId, item, vendor) {
+    const mine = form.lines.filter(ln => ln.item_id === item.item_id);
+    if (!mine.some(ln => priceIn(itemUnits[ln.item_id], vendor.last_unit_cost, item.unit, ln.unit) != null)) {
+      toast.error(`Harga ${vendor.vendor_name} per ${item.unit}, sedangkan barisnya ${mine[0]?.unit || "tanpa satuan"}. Samakan satuannya dulu.`);
+      return;
+    }
     setForm(f => {
       const lines = f.lines.map(ln => {
-        if (ln.item_id === item.item_id) {
-          return { ...ln, unit_cost: vendor.last_unit_cost };
-        }
-        return ln;
+        const cost = ln.item_id === item.item_id ? priceIn(itemUnits[ln.item_id], vendor.last_unit_cost, item.unit, ln.unit) : null;
+        return cost == null ? ln : { ...ln, unit_cost: cost };
       });
       // also set vendor on form if not yet picked
       const v = vendors.find(x => x.id === vendorId);
@@ -269,7 +276,7 @@ export default function POForm() {
         vendor_name: f.vendor_name || (v?.name || ""),
       };
     });
-    toast.success(`${vendor.vendor_name}: harga ${fmtRp(vendor.last_unit_cost)} diterapkan`);
+    toast.success(`${vendor.vendor_name}: harga ${fmtRp(vendor.last_unit_cost)} per ${item.unit} diterapkan`);
   }
 
   async function save() {
@@ -420,7 +427,7 @@ export default function POForm() {
           {form.pr_ids.map(p => (
             <Link key={p} to={`/procurement/pr/${p}`} target="_blank" rel="noopener noreferrer"
               className="text-xs text-primary hover:underline" data-testid={`po-source-pr-${p}`}>
-              PR {p.slice(0, 8)}
+              {prDocs[p] || "Buka PR"}
             </Link>
           ))}
           {notOrdered.length > 0 && (
@@ -462,12 +469,12 @@ export default function POForm() {
                       onSelect={(it) => {
                         setForm(f => {
                           const lines = [...f.lines];
-                          const vi = vendorCatalog[it.id];
+                          const vi = vendorCatalog[it.id]?.current_price > 0 ? vendorCatalog[it.id] : null;   // harga vendor berlaku untuk satuannya sendiri
                           lines[i] = {
                             ...lines[i], item_name: it.name, item_id: it.id,
-                            unit: it.unit || lines[i].unit,
-                            unit_cost: vi?.current_price || (it.last_price ?? lines[i].unit_cost),
-                            availability_status: vi?.availability_status || null,
+                            unit: vi?.unit || it.unit || lines[i].unit,
+                            unit_cost: vi?.current_price ?? it.last_price ?? lines[i].unit_cost,
+                            availability_status: vendorCatalog[it.id]?.availability_status || null,
                           };
                           return { ...f, lines };
                         });
@@ -496,7 +503,7 @@ export default function POForm() {
                     )}
                     {vendorItem && !isUnavailable && vendorItem.current_price > 0 && !ln._needs_split && (
                       <div className="text-xs mt-0.5 text-green-700 dark:text-green-400">
-                        Harga vendor: Rp {fmt(vendorItem.current_price)}
+                        Harga vendor: Rp {fmt(vendorItem.current_price)}{vendorItem.unit ? `/${vendorItem.unit}` : ""}
                         {vendorItem.last_gr_date && <span className="text-muted-foreground ml-1">(GR {vendorItem.last_gr_date})</span>}
                       </div>
                     )}
@@ -505,8 +512,8 @@ export default function POForm() {
               } },
             { key: "qty", label: "Qty", numeric: true,
               render: (ln) => (
-                <Input type="number" min="0" value={ln.qty} aria-label={`Qty baris ${ln._idx + 1}`} onChange={e => setLine(ln._idx, "qty", e.target.value)}
-                  className="glass-input h-9 text-right tabular-nums w-20" data-testid={`po-line-qty-${ln._idx}`} />
+                <QtyInput value={ln.qty} aria-label={`Qty baris ${ln._idx + 1}`} onValueChange={v => setLine(ln._idx, "qty", v)}
+                  className="glass-input w-20" data-testid={`po-line-qty-${ln._idx}`} />
               ) },
             { key: "unit", label: "Unit",
               render: (ln) => (
@@ -516,42 +523,14 @@ export default function POForm() {
                   testId={`po-line-unit-${ln._idx}`} />
               ) },
             { key: "unit_cost", label: "Harga satuan", numeric: true,
-              render: (ln) => {
-                const i = ln._idx;
-                const vendorItem = ln.item_id ? vendorCatalog[ln.item_id] : null;
-                return (
-                  <div className="relative group">
-                    <Input type="number" min="0" value={ln.unit_cost} aria-label={`Harga satuan baris ${i + 1}`} onChange={e => setLine(i, "unit_cost", e.target.value)}
-                      className="glass-input h-9 text-right tabular-nums w-32" data-testid={`po-line-unit-cost-${i}`} />
-                    {vendorItem?.last_unit_cost && (
-                      <div className="absolute hidden group-hover:block z-50 bottom-full right-0 mb-1 w-56 bg-foreground text-background rounded-lg shadow-xl p-3 text-xs text-left">
-                        <div className="font-semibold mb-2">Vendor Price Info</div>
-                        <div className="space-y-1 text-background/80">
-                          <div className="flex justify-between"><span>Last PO:</span><span className="font-medium">Rp {fmt(vendorItem.last_unit_cost)}</span></div>
-                          {vendorItem.last_gr_date && (
-                            <div className="flex justify-between text-xs text-muted-foreground"><span>Date:</span><span>{vendorItem.last_gr_date}</span></div>
-                          )}
-                          {ln.unit_cost > 0 && (
-                            <div className="mt-2 pt-2 border-t border-background/20">
-                              <div className="flex justify-between">
-                                <span>Change:</span>
-                                <span className={`font-semibold ${ln.unit_cost > vendorItem.last_unit_cost ? 'text-red-700 dark:text-red-400' : ln.unit_cost < vendorItem.last_unit_cost ? 'text-green-700 dark:text-green-400' : 'text-muted-foreground'}`}>
-                                  {ln.unit_cost > vendorItem.last_unit_cost ? '+' : ln.unit_cost < vendorItem.last_unit_cost ? '' : ''}
-                                  {((ln.unit_cost - vendorItem.last_unit_cost) / vendorItem.last_unit_cost * 100).toFixed(1)}%
-                                </span>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              } },
+              render: (ln) => (
+                <MoneyInput value={ln.unit_cost} aria-label={`Harga satuan baris ${ln._idx + 1}`} onValueChange={v => setLine(ln._idx, "unit_cost", v)}
+                  className="glass-input w-32" data-testid={`po-line-unit-cost-${ln._idx}`} />
+              ) },
             { key: "discount", label: "Diskon", numeric: true,
               render: (ln) => (
-                <Input type="number" min="0" value={ln.discount} aria-label={`Diskon baris ${ln._idx + 1}`} onChange={e => setLine(ln._idx, "discount", e.target.value)}
-                  className="glass-input h-9 text-right tabular-nums w-24" data-testid={`po-line-discount-${ln._idx}`} />
+                <MoneyInput value={ln.discount} aria-label={`Diskon baris ${ln._idx + 1}`} onValueChange={v => setLine(ln._idx, "discount", v)}
+                  className="glass-input w-24" data-testid={`po-line-discount-${ln._idx}`} />
               ) },
             { key: "tax_rate", label: "Pajak", numeric: true,
               render: (ln) => (
@@ -684,7 +663,7 @@ export default function POForm() {
               </div>
               <div className="text-right">
                 <div className="font-semibold text-foreground">
-                  {v.current_price > 0 ? `Rp ${fmt(v.current_price)}` : "Harga belum ada"}
+                  {v.current_price > 0 ? `Rp ${fmt(v.current_price)}${v.unit ? `/${v.unit}` : ""}` : "Harga belum ada"}
                 </div>
                 {v.deviation_pct != null && (
                   <div className={`text-xs font-medium ${v.deviation_pct > 10 ? "text-red-700 dark:text-red-400" : v.deviation_pct < 0 ? "text-green-700 dark:text-green-400" : "text-orange-800 dark:text-orange-400"}`}>

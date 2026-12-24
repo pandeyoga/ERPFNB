@@ -206,6 +206,7 @@ async def vs_actual(
     if not ebitda_inserted:
         final_cat.insert(-1, derived[1])
 
+    summary = _summary(cat_rollup)
     return {
         "period": period,
         "scope": scope,
@@ -213,11 +214,26 @@ async def vs_actual(
         "brand_id": brand_id,
         "coa_level": _rp_rows(coa_level) if level in ("coa", "both") else [],
         "category_rollup": _rp_rows(final_cat) if level in ("category", "both") else [],
-        "total_budget": rp(sum(r["budget"] for r in coa_level)),
-        "total_actual": rp(sum(r["actual"] for r in coa_level)),
-        "total_variance": rp(sum(r["variance"] for r in coa_level)),
+        "summary": summary,
+        # laba (pendapatan − biaya); dulu pendapatan + biaya dijumlahkan (M-024)
+        "total_budget": summary["net"]["budget"],
+        "total_actual": summary["net"]["actual"],
+        "total_variance": summary["net"]["variance"],
         "has_budget": bool(budget_docs),
     }
+
+
+def _summary(cat_rollup: dict[str, dict]) -> dict:
+    """M-024: pendapatan, biaya (HPP + semua beban), dan laba bersih — dipisah karena artinya berlawanan."""
+    rev = {k: cat_rollup.get("REV", {}).get(k, 0) for k in ("budget", "actual")}
+    exp = {k: sum(r[k] for c, r in cat_rollup.items() if c != "REV") for k in ("budget", "actual")}
+    out = {}
+    for key, v in (("revenue", rev), ("expense", exp), ("net", {k: rev[k] - exp[k] for k in rev})):
+        var = v["actual"] - v["budget"]
+        out[key] = {"budget": rp(v["budget"]), "actual": rp(v["actual"]), "variance": rp(var),
+                    "achievement": round(v["actual"] / v["budget"] * 100, 1) if v["budget"] > 0 else None,
+                    "flag": "good" if (var <= 0 if key == "expense" else var >= 0) else "warn"}
+    return out
 
 
 async def vs_actual_multi_outlet(
@@ -240,7 +256,8 @@ async def vs_actual_multi_outlet(
             "total_budget": r["total_budget"],
             "total_actual": r["total_actual"],
             "total_variance": r["total_variance"],
-            "achievement_pct": round(r["total_actual"] / r["total_budget"] * 100, 1) if r["total_budget"] else None,
+            "achievement_pct": r["summary"]["net"]["achievement"],
+            "summary": r["summary"],
             "has_budget": r["has_budget"],
             "category_rollup": r["category_rollup"],
         })

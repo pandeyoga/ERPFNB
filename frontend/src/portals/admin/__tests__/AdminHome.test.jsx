@@ -12,7 +12,7 @@ jest.mock("@/lib/auth", () => ({ useAuth: () => ({ user: mockUser }) }));
 // react-router-dom v7 memakai subpath "exports" yang belum dibaca Jest 27 → Link cukup <a> untuk tes ini
 jest.mock("react-router-dom", () => ({
   Link: ({ to, children, ...rest }) => <a href={to} {...rest}>{children}</a>,
-}));
+}), { virtual: true });
 
 function renderHome(user) {
   mockUser = user;

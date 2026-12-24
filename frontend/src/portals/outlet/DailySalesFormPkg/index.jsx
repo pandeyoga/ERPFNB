@@ -9,7 +9,7 @@
  *  bila semua pemeriksaan lolos; Rp 0 hanya lewat pernyataan "Toko tutup / tidak ada penjualan" (M-461).
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   Save, Send, ArrowLeft, ArrowRight,
   AlertTriangle, CheckCircle2, Receipt,
@@ -21,7 +21,8 @@ import SimpleSelect from "@/components/shared/SimpleSelect";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import PeriodLockBanner from "@/components/shared/PeriodLockBanner";
-import { fmtDate, fmtRp, todayJakartaISO } from "@/lib/format";
+import { fmtDate, fmtDateTime, fmtRp, todayJakartaISO } from "@/lib/format";
+import { newIdempotencyKey } from "@/lib/idempotency";
 import StatusPill from "@/components/shared/StatusPill";
 import PageHeader from "@/components/shared/PageHeader";
 import { FormActionBar, confirmDiscard } from "@/components/shared/UnsavedChanges";
@@ -59,11 +60,14 @@ const draftKey = (form) => JSON.stringify({ ...draftPayload(form), voucher_disco
 const hasContent = (f) => f.channels.some(c => sen(c.gross) || sen(c.discount)) || f.revenue_buckets.some(b => sen(b.amount))
   || f.payment_breakdown.length > 0 || !!sen(f.service_charge) || !!sen(f.tax_amount) || !!Number(f.transaction_count)
   || !!f.notes || !!f.voucher_code;
+/** Tanggal dari tautan End of Day (`?date=`); tanpa itu, atau tanggal yang belum terjadi → hari ini. */
+const linkedDate = (d) => (/^\d{4}-\d{2}-\d{2}$/.test(d || "") && d <= todayJakartaISO() ? d : todayJakartaISO());
 const errMsg = (e, fallback) => e?.response?.data?.errors?.[0]?.message || fallback;
 
 export default function DailySalesForm() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { user } = useAuth();
   const { outletId: scopeOutletId, scopedOutlets } = useOutletScopeCtx();
   const isEdit = !!id;
@@ -79,7 +83,7 @@ export default function DailySalesForm() {
     id: null,
     outlet_id: "",
     brand_id: "",
-    sales_date: todayJakartaISO(),
+    sales_date: linkedDate(searchParams.get("date")),
     channels: DEFAULT_CHANNELS.map(c => ({ ...c, gross: 0, discount: 0, net: 0 })),
     revenue_buckets: DEFAULT_BUCKETS.map(b => ({ ...b, amount: 0 })),
     payment_breakdown: [],
@@ -95,6 +99,9 @@ export default function DailySalesForm() {
   });
   const formRef = useRef(form);
   formRef.current = form;                       // isi layar terbaru untuk simpan yang berjalan di belakang
+  const draftRef = useRef(newIdempotencyKey()); // tanda formulir ini; server membedakan simpanannya dari perangkat lain
+  const versionRef = useRef(null);              // `updated_at` laporan yang isinya ada di layar
+  const [conflict, setConflict] = useState(null); // laporan yang sama tersimpan dari perangkat lain (isi layar belum tersimpan)
   const savingRef = useRef(null);               // simpan yang sedang berjalan (otomatis/manual)
   const [savedKey, setSavedKey] = useState(null); // sidik isi terakhir yang ada di server (null = belum pernah disimpan)
   const loading = !!id && form.id !== id;       // belum termuat (atau gagal): jangan izinkan menimpa dengan isian kosong
@@ -125,56 +132,58 @@ export default function DailySalesForm() {
   }, [user, scopeOutletId, scopedOutlets.length]);
 
   // ----- Load existing -----
+  /** Isi laporan di server → layar (dan versinya, untuk mengenali perubahan dari perangkat lain). */
+  function applyServer(ds) {
+    versionRef.current = ds.updated_at || null;
+    const loaded = {
+      ...formRef.current,
+      id: ds.id,
+      outlet_id: ds.outlet_id,
+      brand_id: ds.brand_id || "",
+      sales_date: ds.sales_date,
+      channels: mergeChannels(ds.channels || [], DEFAULT_CHANNELS),
+      revenue_buckets: mergeBuckets(ds.revenue_buckets || [], DEFAULT_BUCKETS),
+      payment_breakdown: ds.payment_breakdown || [],
+      service_charge: ds.service_charge || 0,
+      tax_amount: ds.tax_amount || 0,
+      transaction_count: ds.transaction_count || 0,
+      notes: ds.notes || "",
+      status: ds.status,
+      rejected_reason: ds.rejected_reason,
+      voucher_code: ds.voucher_code || "",
+      voucher_discount_amount: ds.voucher_discount_amount || 0,
+      voucher_meta: ds.voucher_meta || null,
+    };
+    setForm(loaded);
+    setSavedKey(draftKey(loaded));
+
+    // Restore voucher if exists
+    if (ds.voucher_code) {
+      setVoucherInput(ds.voucher_code);
+      if (ds.voucher_meta) {
+        setVoucherStatus({
+          valid: true,
+          status: "valid",
+          discount_value: ds.voucher_discount_amount || 0,
+          message: `Voucher applied: ${ds.voucher_meta.reward_name || "Discount"}`,
+          ...ds.voucher_meta,
+        });
+      }
+    } else { setVoucherInput(""); setVoucherStatus(null); }
+  }
+
   useEffect(() => {
     // Simpan pertama mengganti URL ke /:id/edit; isi layar lebih baru dari server, jadi jangan dimuat ulang (M-460).
     if (!id || formRef.current.id === id) return;
-    api.get(`/outlet/daily-sales/${id}`).then(res => {
-      const ds = unwrap(res);
-      if (ds) {
-        const loaded = {
-          ...formRef.current,
-          id: ds.id,
-          outlet_id: ds.outlet_id,
-          brand_id: ds.brand_id || "",
-          sales_date: ds.sales_date,
-          channels: mergeChannels(ds.channels || [], DEFAULT_CHANNELS),
-          revenue_buckets: mergeBuckets(ds.revenue_buckets || [], DEFAULT_BUCKETS),
-          payment_breakdown: ds.payment_breakdown || [],
-          service_charge: ds.service_charge || 0,
-          tax_amount: ds.tax_amount || 0,
-          transaction_count: ds.transaction_count || 0,
-          notes: ds.notes || "",
-          status: ds.status,
-          rejected_reason: ds.rejected_reason,
-          voucher_code: ds.voucher_code || "",
-          voucher_discount_amount: ds.voucher_discount_amount || 0,
-          voucher_meta: ds.voucher_meta || null,
-        };
-        setForm(loaded);
-        setSavedKey(draftKey(loaded));
-
-        // Restore voucher if exists
-        if (ds.voucher_code) {
-          setVoucherInput(ds.voucher_code);
-          if (ds.voucher_meta) {
-            setVoucherStatus({
-              valid: true,
-              status: "valid",
-              discount_value: ds.voucher_discount_amount || 0,
-              message: `Voucher applied: ${ds.voucher_meta.reward_name || "Discount"}`,
-              ...ds.voucher_meta,
-            });
-          }
-        } else { setVoucherInput(""); setVoucherStatus(null); }
-      }
-    }).catch((e) => toast.error(errMsg(e, "Draft gagal dimuat. Muat ulang halaman ini.")));
+    api.get(`/outlet/daily-sales/${id}`).then(res => { const ds = unwrap(res); if (ds) applyServer(ds); })
+      .catch((e) => toast.error(errMsg(e, "Draft gagal dimuat. Muat ulang halaman ini.")));
   }, [id]);
 
   // Satu laporan per toko per tanggal: simpan pada tanggal yang sudah punya laporan lain akan MENIMPA isinya.
   // Laporan lain ditemukan → isian dikunci dan pengguna diarahkan membuka laporan itu.
   const [existing, setExisting] = useState(null);
   useEffect(() => {
-    setExisting(null);
+    setExisting(null); setConflict(null);
     if (loading || !form.outlet_id || !form.sales_date) return undefined;
     let alive = true;
     api.get("/outlet/daily-sales", { params: { outlet_id: form.outlet_id, date_from: form.sales_date, date_to: form.sales_date, per_page: 1 } })
@@ -301,7 +310,7 @@ export default function DailySalesForm() {
   // ----- Save / Submit -----
   const status = form.status || "draft";
   const canPickDay = (status === "draft" || status === "rejected") && !submitting && !loading;   // dikunci selama diajukan
-  const editable = canPickDay && !existing;
+  const editable = canPickDay && !existing && !conflict;
   const dirty = savedKey === null ? hasContent(form) : draftKey(form) !== savedKey;
   const autosaveTimer = useRef(null);
 
@@ -311,12 +320,13 @@ export default function DailySalesForm() {
     if (autosaveTimer.current) clearTimeout(autosaveTimer.current);
     while (savingRef.current) await savingRef.current.catch(() => {});
     const sent = formRef.current;
-    const run = api.post("/outlet/daily-sales/draft", draftPayload(sent)).then(unwrap);
+    const run = api.post("/outlet/daily-sales/draft", { ...draftPayload(sent), draft_ref: draftRef.current, base_version: versionRef.current }).then(unwrap);
     savingRef.current = run;
     setAutosaveStatus("saving");
     try {
       const saved = await run;
       if (!saved?.id) throw new Error("Jawaban server tidak lengkap");
+      versionRef.current = saved.updated_at || null;
       setSavedKey(draftKey(sent));
       setForm(f => ({
         ...f, id: saved.id, status: saved.status,
@@ -330,10 +340,36 @@ export default function DailySalesForm() {
       return saved;
     } catch (e) {
       setAutosaveStatus("error");
+      if (e?.response?.data?.errors?.[0]?.code === "DRAFT_CHANGED") await showConflict(sent);
       throw e;
     } finally {
       savingRef.current = null;
     }
+  }
+
+  async function showConflict(sent) {
+    const res = await api.get("/outlet/daily-sales", { params: { outlet_id: sent.outlet_id, date_from: sent.sales_date, date_to: sent.sales_date, per_page: 1 } }).then(unwrap).catch(() => null);
+    const row = res?.[0];
+    if (row) setConflict(row);
+  }
+
+  /** Buang isi layar, pakai laporan yang tersimpan. */
+  async function openSaved() {
+    const ds = await api.get(`/outlet/daily-sales/${conflict.id}`).then(unwrap).catch(() => null);
+    if (!ds) { toast.error("Laporan tersimpan gagal dimuat. Periksa koneksi, lalu coba lagi."); return; }
+    applyServer(ds);
+    formRef.current = { ...formRef.current, id: ds.id };
+    setConflict(null);
+    setAutosaveStatus("idle");
+    if (ds.id !== id) navigate(`/outlet/daily-sales/${ds.id}/edit`, { replace: true });
+  }
+
+  /** Simpan isi layar di atas laporan yang tersimpan (pilihan sadar pengguna). */
+  async function overwriteSaved() {
+    versionRef.current = conflict.updated_at || null;
+    setConflict(null);
+    try { await persistDraft(); toast.success("Isian di layar ini disimpan"); }
+    catch (e) { toast.error(errMsg(e, "Draft gagal disimpan. Periksa koneksi, lalu coba lagi.")); }
   }
 
   async function saveDraft() {
@@ -483,6 +519,21 @@ export default function DailySalesForm() {
           </div>
           <Button size="sm" onClick={() => navigate(`/outlet/daily-sales/${existing.id}${["draft", "rejected"].includes(existing.status) ? "/edit" : ""}`, { replace: true })}
             data-testid="ds-existing-open">Buka laporan itu</Button>
+        </div>
+      )}
+
+      {conflict && (
+        <div className="glass-card border-l-4 border-amber-500 p-4 flex items-center justify-between gap-3 flex-wrap" role="alert" data-testid="ds-conflict">
+          <div className="text-sm">
+            <div className="font-semibold">Laporan ini diubah di perangkat lain ({fmtDateTime(conflict.updated_at)}). Isian di layar ini belum tersimpan.</div>
+            <div className="text-muted-foreground">Total yang tersimpan {fmtRp(conflict.grand_total)}, di layar ini {fmtRp(grandTotal)}. Pilih salah satu; yang lain hilang.</div>
+          </div>
+          <div className="flex gap-2 flex-wrap">
+            <Button size="sm" onClick={openSaved} data-testid="ds-conflict-open">Pakai yang tersimpan</Button>
+            {["draft", "rejected"].includes(conflict.status) && (
+              <Button size="sm" variant="outline" onClick={overwriteSaved} data-testid="ds-conflict-overwrite">Pakai isian layar ini</Button>
+            )}
+          </div>
         </div>
       )}
 

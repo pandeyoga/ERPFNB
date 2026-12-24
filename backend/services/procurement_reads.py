@@ -13,6 +13,7 @@ from typing import Any, Optional
 
 from core.db import get_db
 from core.enums import GrStatus
+from services.master_refs import item_labels
 from utils.query_parts import put, put_not, put_range
 
 
@@ -41,9 +42,25 @@ def _pr_q(*, pr_id: Optional[str] = None, status: Any = None, outlet: Any = None
     return _date(q, "request_date", on=on, date_from=date_from, date_to=date_to, date_before=date_before)
 
 
+async def with_item_names(docs: list[dict]) -> list[dict]:
+    """M-125: setiap baris PR punya nama barang (`item_name` = `name`) dan satuan. Pesanan dapur/bar/floor lama hanya
+    menyimpan `name` (atau hanya `item_id`) → dilengkapi dari master barang saat dibaca; dokumen di DB tidak diubah."""
+    lines = [ln for d in docs for ln in (d.get("lines") or []) if isinstance(ln, dict)]
+    labels = await item_labels(ln.get("item_id") for ln in lines
+                               if not ((ln.get("item_name") or ln.get("name")) and ln.get("unit")))
+    for ln in lines:
+        master = labels.get(ln.get("item_id")) or {}
+        name = ln.get("item_name") or ln.get("name") or master.get("name")
+        if name:
+            ln["item_name"] = ln["name"] = name
+        if not ln.get("unit") and master.get("unit"):
+            ln["unit"] = master["unit"]
+    return docs
+
+
 async def find_prs(*, projection: Optional[dict] = None, sort: Optional[list] = None, limit: int = 0,
                    **crit) -> list[dict]:
-    return await _page(get_db().purchase_requests.find(_pr_q(**crit), projection), sort, limit)
+    return await with_item_names(await _page(get_db().purchase_requests.find(_pr_q(**crit), projection), sort, limit))
 
 
 async def prs_by_ids(ids: list[str]) -> list[dict]:
@@ -54,7 +71,8 @@ async def prs_by_ids(ids: list[str]) -> list[dict]:
 
 
 async def get_pr(**crit) -> Optional[dict]:
-    return await get_db().purchase_requests.find_one(_pr_q(**crit))
+    doc = await get_db().purchase_requests.find_one(_pr_q(**crit))
+    return (await with_item_names([doc]))[0] if doc else None
 
 
 async def count_prs(**crit) -> int:
@@ -141,7 +159,8 @@ async def posted_gr_lines(item_id: str) -> list[dict]:
 
 async def last_posted_gr_line_by_item(item_ids: list[str], *, outlet: Optional[str] = None) -> dict[str, dict]:
     """GR posted terakhir per item (urut `receive_date`, lalu `created_at`, menurun):
-    `{item_id: {vendor_id, unit_cost, qty, received_date, po_id}}`."""
+    `{item_id: {vendor_id, unit_cost, unit, qty, received_date, po_id}}`. `unit_cost` per `unit` baris GR (bukan satuan
+    dasar) → bandingkan/tampilkan lewat `_inventory.units.convert_price`."""
     match: dict = {"deleted_at": None, "status": GrStatus.POSTED, "lines.item_id": {"$in": item_ids}}
     if outlet:
         match["outlet_id"] = outlet
@@ -151,7 +170,7 @@ async def last_posted_gr_line_by_item(item_ids: list[str], *, outlet: Optional[s
         {"$match": {"lines.item_id": {"$in": item_ids}}},
         {"$sort": {"receive_date": -1, "created_at": -1}},
         {"$group": {"_id": "$lines.item_id", "vendor_id": {"$first": "$vendor_id"},
-                    "unit_cost": {"$first": "$lines.unit_cost"}, "qty": {"$first": "$lines.qty_received"},
+                    "unit_cost": {"$first": "$lines.unit_cost"}, "unit": {"$first": "$lines.unit"}, "qty": {"$first": "$lines.qty_received"},
                     "received_date": {"$first": "$receive_date"}, "po_id": {"$first": "$po_id"}}},
     ]).to_list(None)
     return {r["_id"]: r for r in rows}

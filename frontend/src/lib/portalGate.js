@@ -45,10 +45,11 @@ export function Gate({ user, need, children, redirect = "/no-access" }) {
 // Convenience factory so portal shells can write concise `g(need, element)`.
 // Named `makeGate` (not `useGate`) intentionally — this is a plain factory, NOT
 // a React hook, so it may be called after an early return.
+// `redirect` (opsional): tujuan bila izin kurang, mis. halaman portal lain yang memang boleh dibuka.
 export function makeGate(user) {
-  return function g(need, element) {
+  return function g(need, element, redirect) {
     return (
-      <Gate user={user} need={need}>
+      <Gate user={user} need={need} redirect={redirect}>
         {element}
       </Gate>
     );

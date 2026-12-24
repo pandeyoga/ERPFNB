@@ -30,7 +30,9 @@ async def report_builder(
     sort_dir: str = "desc",
     limit: int = 100,
 ) -> dict[str, Any]:
-    """Run an ad-hoc aggregation. Returns rows keyed by dimension tuple + metric values."""
+    """Run an ad-hoc aggregation. Returns rows keyed by dimension tuple + metric values.
+
+    `period_from`/`period_to` = tanggal, keduanya ikut dihitung (≤). Untuk satu bulan pakai `core.clock.month_bounds`."""
     if not dimensions:
         raise ValidationError("Pilih minimal 1 dimensi")
     if not metrics:
@@ -51,7 +53,7 @@ async def report_builder(
     categories_map: dict[str, dict] = {}
     items_map: dict[str, dict] = {}
 
-    if "outlet" in dimensions or outlet_ids:
+    if "outlet" in dimensions or "brand" in dimensions or outlet_ids or brand_ids:   # brand GR/PO diturunkan dari toko
         async for o in db.outlets.find({"deleted_at": None}):
             outlets_map[o["id"]] = {"id": o["id"], "name": o.get("name", o["id"]),
                                      "brand_id": o.get("brand_id"), "code": o.get("code", "")}
@@ -144,6 +146,8 @@ async def report_builder(
                 outlet_id = po.get("outlet_id")
                 outlet = outlets_map.get(outlet_id)
                 brand_id = (outlet or {}).get("brand_id")
+                if brand_ids and brand_id not in brand_ids:
+                    continue
                 month = (po.get("order_date") or "")[:7]
                 if "category" in dimensions:
                     continue  # category dim not meaningful at PO header

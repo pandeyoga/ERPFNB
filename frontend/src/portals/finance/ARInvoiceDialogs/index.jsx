@@ -17,6 +17,8 @@ import { newIdempotencyKey, idempotencyConfig } from "@/lib/idempotency";
 import { toast } from "sonner";
 import { formatCurrency, formatDateID, todayJakartaISO } from "@/lib/format";
 import { useScope } from "@/contexts/ScopeContext";
+import useOutletScope from "@/hooks/useOutletScope";
+import SimpleSelect from "@/components/shared/SimpleSelect";
 import { useAuth } from "@/lib/auth";
 import { canDecideOwn, hasSodOverride } from "../cashBankShared";
 
@@ -63,7 +65,7 @@ function useNonPkpGuard(terms, setForm) {
 
 export function InvoiceCreateDialog({ open, onOpenChange, onCreated }) {
   const [customers, setCustomers] = useState([]);
-  const [outlets, setOutlets] = useState([]);
+  const { scopedOutlets: outlets } = useOutletScope("", { form: true }); // toko Master Data, bukan toko situs publik (M-475)
   const { scope } = useScope(); // konteks satu toko = nilai awal field Outlet
   const { user } = useAuth();
   // SoD (P2-5 / L-42): terbit langsung = pembuat memposting invoicenya sendiri → hanya dengan izin pengecualian;
@@ -83,13 +85,10 @@ export function InvoiceCreateDialog({ open, onOpenChange, onCreated }) {
   useEffect(() => {
     if (!open) return;
     setLoadingRefs(true);
-    Promise.all([
-      api.get("/ar/customers").catch(() => ({ data: { data: { items: [] } } })),
-      api.get("/public/outlets").catch(() => ({ data: { data: [] } })),
-    ]).then(([cr, or]) => {
-      setCustomers(cr.data?.data?.items || []);
-      setOutlets(or.data?.data || []);
-    }).finally(() => setLoadingRefs(false));
+    api.get("/ar/customers")
+      .then((cr) => setCustomers(cr.data?.data?.items || []))
+      .catch(() => setCustomers([]))
+      .finally(() => setLoadingRefs(false));
   }, [open]);
 
   function addLine() {
@@ -202,9 +201,9 @@ export function InvoiceCreateDialog({ open, onOpenChange, onCreated }) {
                 placeholder="00.000.000.0-000.000" data-testid="invoice-customer-npwp" />
             </div>
             <div className="space-y-1">
-              <Label htmlFor="ar-invoice-outlet">Outlet</Label>
+              <Label htmlFor="ar-invoice-outlet">Toko</Label>
               <Select value={form.outlet_id || "no_outlet"} onValueChange={v => setForm(f => ({ ...f, outlet_id: v === "no_outlet" ? "" : v }))}>
-                <SelectTrigger id="ar-invoice-outlet" data-testid="invoice-outlet"><SelectValue placeholder="Pilih outlet..." /></SelectTrigger>
+                <SelectTrigger id="ar-invoice-outlet" data-testid="invoice-outlet"><SelectValue placeholder="Pilih toko..." /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="no_outlet">— Pusat (tanpa toko) —</SelectItem>
                   {outlets.map(o => <SelectItem key={o.id} value={o.id}>{o.name}</SelectItem>)}
@@ -411,23 +410,45 @@ export function CustomerCreateDialog({ open, onOpenChange, onCreated }) {
 
 // ── Receipt Dialog ────────────────────────────────────────────
 
+const CASH_TYPES = ["cash", "petty_cash"];
+
+/** Rekening yang cocok untuk metode bayar: tunai → kas, "Lainnya" → semua, selain itu → bank/e-wallet. */
+export function receiptAccountOptions(accounts, method) {
+  if (method === "other") return accounts;
+  return accounts.filter((a) => CASH_TYPES.includes(a.type) === (method === "cash"));
+}
+
 export function ReceiptDialog({ invoice, onClose, onRecorded }) {
   const [form, setForm] = useState({
     receipt_date: todayJakartaISO(),
     amount: invoice.outstanding || 0,
     payment_method: "bank_transfer",
+    bank_account_id: "",
     reference: "",
     notes: "",
   });
+  const [accounts, setAccounts] = useState(null); // null = belum termuat
+  useEffect(() => {
+    api.get("/ar/receipt-accounts", { scope: false })
+      .then((r) => setAccounts(r.data?.data || []))
+      .catch(() => { setAccounts([]); toast.error("Gagal memuat daftar rekening"); });
+  }, []);
+  const isCash = form.payment_method === "cash";
+  const accountOptions = receiptAccountOptions(accounts || [], form.payment_method);
+  // Satu-satunya rekening langsung terpilih; tunai boleh kosong (= akun Kas di Tangan bawaan).
+  const accountId = accountOptions.some((a) => a.id === form.bank_account_id) ? form.bank_account_id
+    : (!isCash && accountOptions.length === 1 ? accountOptions[0].id : "");
   const [submitting, setSubmitting] = useState(false);
   const [idemKey] = useState(newIdempotencyKey); // P0-15: klik ulang/retry dialog ini = 1 receipt
 
   async function handleSubmit() {
     if (!form.amount || form.amount <= 0) { toast.error("Jumlah harus > 0"); return; }
+    if (!accountId && !isCash && accountOptions.length > 0) { toast.error("Pilih rekening yang menerima uang ini"); return; }
     if (submitting) return;
     setSubmitting(true);
     try {
-      await api.post(`/ar/invoices/${invoice.id}/receipt`, form, idempotencyConfig(idemKey));
+      await api.post(`/ar/invoices/${invoice.id}/receipt`, { ...form, bank_account_id: accountId || undefined },
+        idempotencyConfig(idemKey));
       toast.success("Pembayaran berhasil dicatat");
       onRecorded();
     } catch (e) {
@@ -484,6 +505,24 @@ export function ReceiptDialog({ invoice, onClose, onRecorded }) {
                 <SelectItem value="other">Lainnya</SelectItem>
               </SelectContent>
             </Select>
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="ar-receipt-account">
+              Rekening penerima {!isCash && <span className="text-red-700 dark:text-red-400">*</span>}
+            </Label>
+            <SimpleSelect id="ar-receipt-account" testId="receipt-account" value={accountId} disabled={accounts === null}
+              onValueChange={v => setForm(f => ({ ...f, bank_account_id: v }))}
+              placeholder={accounts === null ? "Memuat rekening..." : "Pilih rekening..."}
+              options={[
+                { value: "", label: isCash ? "Kas di Tangan" : "Pilih rekening...", disabled: !isCash },
+                ...accountOptions.map(a => ({ value: a.id, label: `${a.name} (${a.type_label})` })),
+              ]} />
+            {accounts !== null && !isCash && accountOptions.length === 0 && (
+              <p className="text-xs text-muted-foreground" data-testid="receipt-account-empty">
+                Belum ada rekening bank yang terhubung ke akun GL. Tambahkan di Kas &amp; Bank › Rekening agar uang masuk
+                tercatat di rekening yang benar.
+              </p>
+            )}
           </div>
           <div className="space-y-1">
             <Label htmlFor="ar-receipt-reference">No Referensi / Bukti</Label>
@@ -732,7 +771,7 @@ export function CustomerEditDialog({ customer, onClose, onSaved }) {
 // Parity gap (PARITY_AUDIT Kategori A, P1): PUT /ar/invoices/{id}
 
 export function InvoiceEditDialog({ invoice, onClose, onSaved }) {
-  const [outlets, setOutlets] = useState([]);
+  const { scopedOutlets: outlets, loaded: outletsLoaded } = useOutletScope("", { form: true });
   const [form, setForm] = useState({
     customer_name: invoice.customer_name || "",
     customer_npwp: invoice.customer_npwp || "",
@@ -753,10 +792,8 @@ export function InvoiceEditDialog({ invoice, onClose, onSaved }) {
   });
   const [submitting, setSubmitting] = useState(false);
   const ppnTerms = usePpnTerms(form.invoice_date);
-
-  useEffect(() => {
-    api.get("/public/outlets").then(r => setOutlets(r.data?.data || [])).catch(() => {});
-  }, []);
+  // Draft lama bisa membawa id toko situs publik yang tidak ada di Master Data (M-475) → terbit ke Pusat bila dibiarkan.
+  const unknownOutlet = outletsLoaded && !!form.outlet_id && !outlets.some(o => o.id === form.outlet_id);
 
   function addLine() {
     setForm(f => ({ ...f, lines: [...f.lines, { description: "", qty: 1, unit_price: 0, discount: 0, include_ppn: true, ppn_rate: 0.12 }] }));
@@ -830,14 +867,19 @@ export function InvoiceEditDialog({ invoice, onClose, onSaved }) {
           </div>
 
           <div className="space-y-1">
-            <Label htmlFor="ar-invoice-edit-outlet">Outlet</Label>
+            <Label htmlFor="ar-invoice-edit-outlet">Toko</Label>
             <Select value={form.outlet_id || "no_outlet"} onValueChange={v => setForm(f => ({ ...f, outlet_id: v === "no_outlet" ? "" : v }))}>
-              <SelectTrigger id="ar-invoice-edit-outlet" data-testid="invoice-edit-outlet"><SelectValue placeholder="Pilih outlet..." /></SelectTrigger>
+              <SelectTrigger id="ar-invoice-edit-outlet" data-testid="invoice-edit-outlet"><SelectValue placeholder="Pilih toko..." /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="no_outlet">— Semua Outlet —</SelectItem>
+                <SelectItem value="no_outlet">— Pusat (tanpa toko) —</SelectItem>
                 {outlets.map(o => <SelectItem key={o.id} value={o.id}>{o.name}</SelectItem>)}
               </SelectContent>
             </Select>
+            {unknownOutlet && (
+              <p className="text-xs text-amber-800 dark:text-amber-400" data-testid="invoice-edit-outlet-unknown">
+                Toko di draft ini tidak ada di Master Data. Pilih toko yang benar; bila dibiarkan, invoice dicatat di Pusat.
+              </p>
+            )}
           </div>
 
           {/* Lines */}

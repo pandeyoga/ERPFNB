@@ -1,4 +1,4 @@
-/** PeriodClosingWizard — 8-step closing checklist with run-checks, close/lock action. */
+/** PeriodClosingWizard — daftar cek tutup buku (dihitung server, sama dengan kartu Kesiapan) + tutup/kunci periode. */
 import { useEffect, useMemo, useState, useCallback } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
@@ -16,17 +16,15 @@ import CompactStatCard from "@/components/shared/CompactStatCard";
 import { fmtRp } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
 import { toast } from "sonner";
+import { canOpenPath } from "@/lib/unifiedNav";
 import { cn } from "@/lib/utils";
 
-/** Backend mengirim fix_link "/procurement/prs" (route tidak ada → redirect ke beranda Procurement).
- * Cek "PR/PO menunggu approval" diarahkan ke Pusat Persetujuan. */
-const FIX_LINK_ALIASES = { "/procurement/prs": "/my-approvals" };
-const fixLink = (l) => FIX_LINK_ALIASES[l] || l;
+const isOpenItem = (c) => c.status === "warn" || c.status === "fail"; // "info" = perlu dilihat, bukan OK dan tidak menahan
 
 export default function PeriodClosingWizard() {
   const { period } = useParams();
   const navigate = useNavigate();
-  const { can } = useAuth();
+  const { user, can } = useAuth();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [activeIdx, setActiveIdx] = useState(0);
@@ -70,16 +68,17 @@ export default function PeriodClosingWizard() {
 
   async function doAction(kind) {
     const isLock = kind === "lock";
+    const pending = checks.filter(isOpenItem).map((c) => c.label);
     const note = await promptDialog({
       title: `${isLock ? "Kunci" : "Tutup"} periode ${period}?`,
-      description: isLock
+      description: (pending.length ? `Masih ada ${pending.length} hal belum beres: ${pending.join(", ")}. ` : "") + (isLock
         ? "Periode terkunci akan menolak semua posting jurnal (manual maupun otomatis). Buka kembali tetap dapat dilakukan dengan alasan tertulis."
-        : "Tutup periode adalah soft-close. Anda masih dapat membukanya kembali tanpa konsekuensi sistem.",
+        : "Periode tertutup menolak posting jurnal, tetapi masih dapat dibuka kembali dengan alasan tertulis."),
       label: "Catatan (opsional)",
       placeholder: "Mis: closing reguler April 2026",
       required: false,
       multiline: true,
-      confirmText: isLock ? "Kunci periode" : "Tutup periode",
+      confirmText: `${pending.length ? "Tetap " : ""}${isLock ? "kunci" : "tutup"} periode`.replace(/^./, (h) => h.toUpperCase()),
     });
     if (note === null) return; // dibatalkan
     try {
@@ -97,11 +96,7 @@ export default function PeriodClosingWizard() {
   const cur = data?.current_status || "open";
   const isLocked = cur === "locked";
 
-  const progressPct = useMemo(() => {
-    if (!checks.length) return 0;
-    const ok = checks.filter(c => c.status === "ok" || c.status === "info").length;
-    return Math.round((ok / checks.length) * 100);
-  }, [checks]);
+  const progressPct = checks.length ? Math.floor(((summary.ok || 0) / checks.length) * 100) : 0;
 
   const active = checks[activeIdx];
 
@@ -115,7 +110,7 @@ export default function PeriodClosingWizard() {
         icon={ListChecks}
         testId="wiz-header"
         title={`Closing Wizard · ${period}`}
-        subtitle="Checklist 8 langkah sebelum menutup (soft-close) atau mengunci periode"
+        subtitle="Cek kesiapan sebelum menutup (soft-close) atau mengunci periode"
         actions={(
           <>
             <Button variant="outline" onClick={load} disabled={loading} data-testid="wiz-refresh">
@@ -123,13 +118,13 @@ export default function PeriodClosingWizard() {
             </Button>
             {!isLocked && can("finance.period.close_step") && cur === "open" && (
               <Button variant="outline" onClick={() => doAction("close")}
-                disabled={!summary.ready_to_close || acting} data-testid="wiz-close">
+                disabled={!summary.can_close || acting} data-testid="wiz-close">
                 Tutup periode
               </Button>
             )}
             {!isLocked && can("finance.period.lock") && (
               <Button onClick={() => doAction("lock")}
-                disabled={!summary.ready_to_lock || acting} data-testid="wiz-lock">
+                disabled={!summary.can_lock || acting} data-testid="wiz-lock">
                 <Lock /> Kunci periode
               </Button>
             )}
@@ -144,16 +139,16 @@ export default function PeriodClosingWizard() {
       <div data-testid="wiz-progress-strip" className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <CompactStatCard size="sm" label="Cek OK" icon={CheckCircle2} color="aurora-4" tone="success"
           value={`${progressPct}%`}
-          sub={`${checks.filter(c => c.status === "ok" || c.status === "info").length}/${checks.length} langkah`}
+          sub={`${summary.ok || 0}/${checks.length} cek${summary.infos ? ` · ${summary.infos} perlu dilihat` : ""}`}
           testId="wiz-stat-ok" />
-        <CompactStatCard size="sm" label="Peringatan" icon={AlertTriangle} color="aurora-5"
+        <CompactStatCard size="sm" label="Belum beres" icon={AlertTriangle} color="aurora-5"
           tone={summary.warnings ? "warning" : "default"} value={summary.warnings ?? 0} sub="tidak memblokir" testId="wiz-stat-warnings" />
         <CompactStatCard size="sm" label="Blocker" icon={ShieldAlert} color="aurora-6"
           tone={summary.blockers ? "danger" : "success"} value={summary.blockers ?? 0} sub="wajib diselesaikan" testId="wiz-stat-blockers" />
         <CompactStatCard size="sm" label="Status periode" icon={CalendarCheck} color="aurora-1"
           tone={isLocked ? "danger" : (summary.ready_to_lock ? "success" : "warning")}
           value={<span className="capitalize">{cur}</span>}
-          sub={isLocked ? "sudah dikunci" : summary.ready_to_lock ? "siap dikunci" : "belum siap"} testId="wiz-stat-status" />
+          sub={isLocked ? "sudah dikunci" : summary.ready_to_lock ? "siap dikunci" : `belum siap: ${summary.open_items ?? "—"} hal`} testId="wiz-stat-status" />
       </div>
 
       {/* Tax Settlement Preview (before closing) */}
@@ -253,7 +248,7 @@ export default function PeriodClosingWizard() {
           {/* Sidebar */}
           <div data-testid="wiz-checklist-sidebar" className="glass-card p-3 lg:col-span-1">
             <h3 className="flex items-center gap-2 px-2 py-1.5 text-sm font-semibold">
-              <ListChecks className="h-3.5 w-3.5 text-muted-foreground" /> Checklist {checks.length} langkah
+              <ListChecks className="h-3.5 w-3.5 text-muted-foreground" /> Checklist {checks.length} cek
             </h3>
             <div className="space-y-1">
               {checks.map((c, i) => (
@@ -268,7 +263,7 @@ export default function PeriodClosingWizard() {
                   <CheckIcon status={c.status} />
                   <div className="flex-1 min-w-0">
                     <div className="text-xs font-semibold truncate">{i + 1}. {c.label}</div>
-                    <div className="text-xs text-muted-foreground truncate">{c.detail}</div>
+                    <div className="text-xs text-muted-foreground truncate">{detailOf(c)}</div>
                   </div>
                   {activeIdx === i && <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />}
                 </button>
@@ -290,18 +285,18 @@ export default function PeriodClosingWizard() {
                   <div className="flex items-start gap-3">
                     <CheckIcon status={active.status} large />
                     <div className="flex-1">
-                      <div className="text-[11px] uppercase tracking-wide text-muted-foreground font-semibold">Langkah {activeIdx + 1} dari {checks.length}</div>
+                      <div className="text-[11px] uppercase tracking-wide text-muted-foreground font-semibold">Cek {activeIdx + 1} dari {checks.length}</div>
                       <h3 className="text-sm md:text-base font-semibold mt-0.5">{active.label}</h3>
-                      <p className="text-sm text-muted-foreground mt-1">{active.detail}</p>
+                      <p className="text-sm text-muted-foreground mt-1">{detailOf(active)}</p>
                       {active.blocker && active.status === "fail" && (
                         <div className="mt-3 inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-red-500/15 text-red-800 dark:text-red-400 text-xs font-semibold">
                           <AlertTriangle className="h-3.5 w-3.5" /> Blocker — wajib diselesaikan sebelum close/lock
                         </div>
                       )}
                       <div className="mt-3 flex gap-2 flex-wrap">
-                        {active.fix_link && (
+                        {active.fix_link && canOpenPath(user, active.fix_link.split("?")[0]) && (
                           <Button variant="outline" size="sm" asChild>
-                            <Link to={fixLink(active.fix_link)} data-testid="wiz-step-fix">
+                            <Link to={active.fix_link} data-testid="wiz-step-fix">
                               <ExternalLink /> Buka halaman terkait
                             </Link>
                           </Button>
@@ -332,10 +327,17 @@ export default function PeriodClosingWizard() {
                 </p>
               ) : summary.ready_to_lock ? (
                 <p className="text-sm text-emerald-700 dark:text-emerald-400">
-                  Semua cek blocker OK. Periode siap untuk <b>dikunci</b>.
+                  Semua cek beres. Periode siap untuk <b>dikunci</b>.{summary.infos ? ` ${summary.infos} hal perlu dilihat, tetapi tidak menahan.` : ""}
                 </p>
               ) : (
-                <p className="text-sm text-muted-foreground">Klik Cek ulang untuk melihat status terbaru.</p>
+                <div className="text-sm" data-testid="wiz-open-items">
+                  <p className="text-amber-800 dark:text-amber-400">
+                    Periode <b>belum siap dikunci</b>. {summary.open_items} hal belum beres:
+                  </p>
+                  <ul className="mt-1 list-disc pl-5 text-muted-foreground">
+                    {checks.filter(isOpenItem).map((c) => <li key={c.id}>{c.label}: {detailOf(c)}</li>)}
+                  </ul>
+                </div>
               )}
             </div>
           </div>
@@ -346,6 +348,8 @@ export default function PeriodClosingWizard() {
     </div>
   );
 }
+
+const detailOf = (c) => [c.detail, c.amount ? fmtRp(c.amount) : null].filter(Boolean).join(" · ");
 
 function CheckIcon({ status, large = false }) {
   const size = large ? "h-9 w-9" : "h-7 w-7";

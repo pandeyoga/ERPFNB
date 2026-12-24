@@ -214,6 +214,10 @@ _PERSONAL_SOURCES = frozenset({"ai_session", "ai_inbox", "whatsapp"})
 _RECEIPT_READERS: dict[str, tuple[str, ...]] = {
     "urgent_purchase": ("outlet.daily_sales.read", "finance.payment.approve"),
     "petty_cash": ("outlet.petty_cash.read", "outlet.daily_sales.read", "finance.payment.approve"),
+    # Slip setoran tutup harian: pemeriksa penjualan (Finance) & yang menjalankan tutup harian di toko itu. `_pending` =
+    # sudah diunggah, harinya belum ditutup.
+    "daily_close": ("finance.sales.validate", "outlet.daily_close.execute"),
+    "daily_close_pending": ("finance.sales.validate", "outlet.daily_close.execute"),
 }
 
 
@@ -264,12 +268,15 @@ async def _assert_can_access_attachment(user: Optional[dict], attachment: dict) 
         raise ForbiddenError("Tidak boleh mengakses attachment yang bukan milik Anda", code="UPLOAD_OWNERSHIP_REQUIRED")
     if src in _RECEIPT_READERS:
         from core.security import outlet_in_scope
+        from services.daily_close_service import slip_outlet_id
         from services.outlet_reads import receipt_outlet_id
+        slip = src.startswith("daily_close")
         if any(p in perms for p in _RECEIPT_READERS[src]):
-            outlet = await receipt_outlet_id(src, attachment)
+            outlet = await (slip_outlet_id(attachment) if slip else receipt_outlet_id(src, attachment))
             if outlet and outlet_in_scope({**user, "permissions": sorted(perms)}, outlet):
                 return
-        raise ForbiddenError("Struk ini hanya bisa dilihat tim toko dan penyetujunya", code="UPLOAD_OWNERSHIP_REQUIRED")
+        raise ForbiddenError("Slip setoran ini hanya bisa dilihat tim toko dan Finance" if slip else
+                             "Struk ini hanya bisa dilihat tim toko dan penyetujunya", code="UPLOAD_OWNERSHIP_REQUIRED")
     if src:
         domain = src.split("_")[0]  # 'purchase_order' -> 'purchase' etc; also 'ar' 'ap' 'pr' 'po' 'gr'
         # Cheap wildcard: any read/create/write perm in that domain OR common aliases.

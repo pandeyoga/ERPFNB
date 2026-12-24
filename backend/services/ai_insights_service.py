@@ -3,10 +3,11 @@ Non-blocking: all calls return empty/safe defaults if AI unavailable.
 """
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from typing import Optional
 
-from core.money import HALF_UP, cents_to_float, sum_cents, to_cents
 from services import executive_service
+from utils.rupiah import rp
 
 logger = logging.getLogger("aurora.ai_insights")
 
@@ -24,12 +25,26 @@ async def _llm_chat(system: str, user_text: str, *, session_id: str = "insights"
         return ""
 
 
-async def detect_anomalies(*, days: int = 14) -> dict:
+_BULAN = ("Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des")
+
+
+def _tgl(iso: str) -> str:
+    d = date.fromisoformat(iso)
+    return f"{d.day} {_BULAN[d.month - 1]}"
+
+
+def _counted(trend: dict) -> list[dict]:
+    """Hari yang dihitung: di dalam jendela (s.d. hari lengkap terakhir) dan sudah ada laporannya (M-059)."""
+    return [s for s in trend["series"] if s["date"] <= trend["end"] and s["total"] is not None]
+
+
+async def detect_anomalies(*, days: int = 14, outlet_ids: Optional[list[str]] = None,
+                           user_id: Optional[str] = None) -> dict:
     """Compute statistical anomalies on daily sales (z-score). LLM optional summary.
-    Returns: {anomalies: [...], summary: str}.
+    Returns: {anomalies: [...], summary: str}. Hanya hari yang sudah dilaporkan; `outlet_ids` = lingkup pembaca.
     """
-    trend = await executive_service.sales_trend(days=days)
-    series = trend["series"]
+    trend = await executive_service.sales_trend(days=days, outlet_ids=outlet_ids)
+    series = _counted(trend)
     vals = [s["total"] for s in series]
     n = len(vals)
     if n < 7:
@@ -53,15 +68,16 @@ async def detect_anomalies(*, days: int = 14) -> dict:
             })
     # LLM friendly summary (optional)
     llm_sum = ""
-    if anomalies:
+    if anomalies and user_id:      # biaya AI selalu atas nama pengguna; tanpa pengguna → ringkasan biasa di bawah
         sys = "You are an Indonesian F&B finance analyst. Output 1-2 sentence summary in bahasa Indonesia (no JSON)."
         prompt = (
-            f"Tren {days} hari: rata-rata Rp {mean:,.0f}, std Rp {sd:,.0f}. "
+            f"Tren {days} hari: rata-rata {rp(mean)}, std {rp(sd)}. "
             f"Anomali: {anomalies[:3]}"
         )
-        llm_sum = await _llm_chat(sys, prompt, session_id="anomaly")
+        llm_sum = await _llm_chat(sys, prompt, session_id="anomaly", user_id=user_id)
     return {
         "days": days,
+        "end": trend["end"],
         "mean": round(mean, 2),
         "sd": round(sd, 2),
         "anomalies": anomalies,
@@ -72,44 +88,44 @@ async def detect_anomalies(*, days: int = 14) -> dict:
     }
 
 
-async def trend_summary() -> dict:
-    """Quick AI-friendly insight bullets: top movers, lowest day, momentum direction."""
-    trend = await executive_service.sales_trend(days=14)
-    series = trend["series"]
-    if len(series) < 2:
-        return {"bullets": ["Data belum cukup untuk insight."], "trend": trend}
-    last7 = series[-7:]
-    prev7 = series[-14:-7] if len(series) >= 14 else []
-    # Σ dalam sen (deret harian dari executive_service masih rupiah float)
-    last_total = cents_to_float(sum_cents(to_cents(s["total"], rounding=HALF_UP) for s in last7))
-    prev_total = cents_to_float(sum_cents(to_cents(s["total"], rounding=HALF_UP) for s in prev7)) if prev7 else 0
-    delta_pct = ((last_total - prev_total) / prev_total * 100) if prev_total else 0
-    best = max(series, key=lambda s: s["total"]) if series else None
-    worst = min((s for s in series if s["total"] > 0), key=lambda s: s["total"], default=None)
+async def trend_summary(*, outlet_ids: Optional[list[str]] = None) -> dict:
+    """Quick AI-friendly insight bullets: top movers, lowest day, momentum direction.
+
+    7 hari s.d. hari lengkap terakhir vs 7 hari sebelumnya (M-059: hari yang belum dilaporkan dulu dihitung Rp 0 dan
+    memunculkan "turun" setiap pagi). `delta_pct` None = belum ada pembanding yang setara."""
+    trend = await executive_service.sales_trend(days=7, outlet_ids=outlet_ids)
+    two_weeks = _counted(await executive_service.sales_trend(days=14, outlet_ids=outlet_ids))
+    if len(two_weeks) < 2:
+        return {"bullets": ["Laporan penjualan belum cukup untuk dibandingkan."], "last_7_total": trend["total"],
+                "prev_7_total": trend["comparison"]["total"], "delta_pct": None, "end": trend["end"]}
+    delta = trend["comparison"]["delta_pct"]
+    upto = f"s.d. {_tgl(trend['end'])}"
+    best = max(two_weeks, key=lambda s: s["total"])
+    worst = min((s for s in two_weeks if s["total"] > 0), key=lambda s: s["total"], default=None)
     bullets = []
-    if prev_total:
-        if delta_pct > 5:
-            bullets.append(f"Penjualan 7 hari naik {delta_pct:.1f}% vs 7 hari sebelumnya.")
-        elif delta_pct < -5:
-            bullets.append(f"Penjualan 7 hari turun {abs(delta_pct):.1f}% vs 7 hari sebelumnya.")
+    if delta is not None:
+        if delta > 5:
+            bullets.append(f"Penjualan 7 hari {upto} naik {delta:.1f}% vs 7 hari sebelumnya.")
+        elif delta < -5:
+            bullets.append(f"Penjualan 7 hari {upto} turun {abs(delta):.1f}% vs 7 hari sebelumnya.")
         else:
-            bullets.append(f"Penjualan 7 hari relatif stabil ({delta_pct:+.1f}%).")
-    if best:
-        bullets.append(f"Hari terbaik: {best['date']} — Rp {best['total']:,.0f}.")
-    if worst and best and worst["date"] != best["date"]:
-        bullets.append(f"Hari terlemah: {worst['date']} — Rp {worst['total']:,.0f}.")
+            bullets.append(f"Penjualan 7 hari {upto} relatif stabil ({delta:+.1f}%).")
+    bullets.append(f"Hari terbaik: {_tgl(best['date'])} — {rp(best['total'])}.")
+    if worst and worst["date"] != best["date"]:
+        bullets.append(f"Hari terlemah: {_tgl(worst['date'])} — {rp(worst['total'])}.")
     return {
         "bullets": bullets,
-        "last_7_total": last_total,
-        "prev_7_total": prev_total,
-        "delta_pct": round(delta_pct, 2),
+        "last_7_total": trend["total"],
+        "prev_7_total": trend["comparison"]["total"],
+        "delta_pct": delta,
+        "end": trend["end"],
     }
 
 
-async def insights_pack() -> dict:
-    """One call returning trend bullets + anomalies + KPI snapshot."""
-    trend = await trend_summary()
-    anomalies = await detect_anomalies(days=14)
+async def insights_pack(*, outlet_ids: Optional[list[str]] = None, user_id: Optional[str] = None) -> dict:
+    """One call returning trend bullets + anomalies + KPI snapshot. `outlet_ids` = konteks & lingkup pembaca."""
+    trend = await trend_summary(outlet_ids=outlet_ids)
+    anomalies = await detect_anomalies(days=14, outlet_ids=outlet_ids, user_id=user_id)
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "trend": trend,
@@ -128,8 +144,9 @@ async def conversational_qa(question: str, *, user: dict) -> dict:
     if not await ai_client.is_available():
         return {"answer": "Layanan AI tidak aktif. Hubungi admin.", "sources": []}
 
-    kpi = await executive_service.kpis()
-    pack = await insights_pack()
+    scope = await executive_service.context_outlets(user)      # hanya toko dalam lingkup penanya
+    kpi = await executive_service.kpis(outlet_ids=scope)
+    pack = await insights_pack(outlet_ids=scope, user_id=user["id"])
     context = json.dumps({
         "kpi": kpi,
         "trend": pack["trend"],

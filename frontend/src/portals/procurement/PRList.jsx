@@ -14,7 +14,7 @@ import { InlineHelp } from "@/components/shared/InlineHelp";
 import StatusPill from "@/components/shared/StatusPill";
 import EmptyState from "@/components/shared/EmptyState";
 import DataTable from "@/components/shared/DataTable";
-import { fmtDate, fmtRp } from "@/lib/format";
+import { fmtDate, fmtQty, fmtRp } from "@/lib/format";
 import useOutletScope from "@/hooks/useOutletScope";
 import useExcelExport from "@/hooks/useExcelExport";
 import ListToolbar, { StatusTabs } from "@/components/shared/ListToolbar";
@@ -28,7 +28,7 @@ const STATUS_TABS = [
   { key: "converted", label: "Dikonversi" },
 ];
 
-const SOURCE_LABEL = { manual: "Manual", KDO: "KDO", BDO: "BDO" };
+const SOURCE_LABEL = { manual: "Manual", kdo: "KDO", bdo: "BDO", fdo: "FDO" };
 
 export default function PRList() {
   const [searchParams] = useSearchParams();
@@ -121,6 +121,7 @@ export default function PRList() {
                   { value: "manual", label: "Manual" },
                   { value: "KDO", label: "KDO" },
                   { value: "BDO", label: "BDO" },
+                  { value: "FDO", label: "FDO" },
                 ]}
                 placeholder="Semua sumber"
                 ariaLabel="Filter sumber"
@@ -139,7 +140,7 @@ export default function PRList() {
             },
             { key: "request_date", label: "Tanggal", sortable: true, render: pr => fmtDate(pr.request_date) },
             { key: "outlet", label: "Outlet", render: pr => outletMap[pr.outlet_id]?.name || pr.outlet_name || <span className="text-muted-foreground">—</span> },
-            { key: "source", label: "Sumber", sortable: true, render: pr => SOURCE_LABEL[pr.source] || pr.source || "—" },
+            { key: "source", label: "Sumber", sortable: true, render: pr => SOURCE_LABEL[(pr.source || "").toLowerCase()] || pr.source || "—" },
             { key: "lines", label: "Item", numeric: true, sortable: true, sortAccessor: pr => pr.lines?.length || 0, render: pr => pr.lines?.length || 0 },
             {
               key: "status",
@@ -210,7 +211,7 @@ function PrLinesDrilldown({ pr }) {
             {lines.map((ln, i) => (
               <tr key={i} className="border-t border-border/30">
                 <td className="py-1.5 pr-3 font-medium">{ln.item_name}</td>
-                <td className="py-1.5 pr-3 text-right tabular-nums">{ln.qty}</td>
+                <td className="py-1.5 pr-3 text-right tabular-nums">{fmtQty(ln.qty)}</td>
                 <td className="py-1.5 pr-3 text-muted-foreground">{ln.unit}</td>
                 <td className="py-1.5 pr-3 text-right tabular-nums">{fmtRp(ln.est_cost || 0)}</td>
                 <td className="py-1.5 pr-3 text-right tabular-nums font-medium">{fmtRp(Number(ln.qty || 0) * Number(ln.est_cost || 0))}</td>

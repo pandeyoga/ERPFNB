@@ -19,6 +19,10 @@ P0-4 (audit data 2026-12-12; L-01 / E-02 / A1-04 / R4-17): register aset = buku 
 P3 (L-01 sisa / E-02): aset bisa dibuat BERSAMA jurnal perolehan (`acquisition_credit_id` = akun lawan: bank/hutang/saldo
 awal) dalam satu transaksi — seed demo dulu menyisipkan aset langsung ke koleksi sehingga register ≠ GL. Kode aset
 dari seri nomor atomik per kategori (G12: dulu `count + 1` → dua aset bersamaan berkode sama).
+
+UAT M-497/M-498: aset menyebut cara perolehannya (`acquisition_method`: paid/payable/opening → jurnal perolehan;
+recorded → jurnalnya sudah ada di dokumen lain); aset lama tanpa jurnal dicatat lewat `record_acquisition`. Semua jurnal
+aset (penyusutan, revaluasi, pelepasan) membawa toko aset — dulu tanpa toko, jadi bebannya masuk Pusat.
 """
 from __future__ import annotations
 
@@ -38,6 +42,7 @@ from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.money import HALF_UP, cents_to_float, dual, read_cents, round_sen, split_even, to_cents
 from models.fixed_asset import make_asset_doc, make_dep_entry, make_asset_event, ASSET_CATEGORIES
 from services import gl_mapping
+from services.master_refs import known_id, require_ref
 from services._money.spec import mark as money_mark
 from core.clock import now_iso as _now
 
@@ -49,9 +54,9 @@ SOURCE_REVALUATION = "fixed_asset_revaluation"
 SOURCE_ACQUISITION = "fixed_asset_acquisition"
 DEPRECIABLE = ("active", "revalued")               # status yang boleh disusutkan
 DISPOSABLE = ("active", "revalued", "fully_depreciated")
-_IN_PROGRESS = ("depreciating", "disposing", "revaluing")   # status antara selama klaim
+_IN_PROGRESS = ("depreciating", "disposing", "revaluing", "acquiring")   # status antara selama klaim
 _PERIOD_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
-_BUSY = "Aset sedang diproses (penyusutan/pelepasan/revaluasi) oleh proses lain — muat ulang lalu coba lagi"
+_BUSY = "Aset sedang diproses (perolehan/penyusutan/pelepasan/revaluasi) oleh proses lain — muat ulang lalu coba lagi"
 
 
 async def _category_account(category: Optional[str]) -> Optional[str]:
@@ -64,11 +69,70 @@ async def _category_account(category: Optional[str]) -> Optional[str]:
     return c["id"] if c else None
 
 
-async def _check_account(coa_id: str, label: str) -> str:
+async def _account_doc(coa_id: str, label: str) -> dict:
     c = await get_db().chart_of_accounts.find_one({"id": coa_id, "deleted_at": None})
     if not c or c.get("is_postable") is False or c.get("active") is False:
         raise ValidationError(f"Akun {label} tidak valid (harus akun COA aktif yang bisa diposting)", field=label)
-    return coa_id
+    return c
+
+
+async def _check_account(coa_id: str, label: str) -> str:
+    return (await _account_doc(coa_id, label))["id"]
+
+
+_CREDIT_TYPE = {"paid": "asset", "payable": "liability", "opening": "equity"}   # jenis akun lawan per cara perolehan
+
+
+async def acquisition_accounts(*, outlet_ids: Optional[list[str]] = None) -> dict:
+    """Pilihan akun lawan per cara perolehan (GET /api/assets/acquisition-accounts): paid = akun GL rekening kas/bank
+    dalam lingkup (`outlet_ids`; None = Group), payable/opening = akun kewajiban/ekuitas selain akun kontrol."""
+    from services import cash_bank_service as cb
+    from services.coa_classification import control_accounts
+    control = await control_accounts()
+    out: dict = {"paid": [{"id": a["gl_account_id"], "bank_account_id": a["id"], "label": f"{a['name']} ({a['type_label']})"}
+                          for a in await cb.list_accounts(outlet_ids=outlet_ids) if a.get("gl_account_id")],
+                 "payable": [], "opening": []}
+    async for c in get_db().chart_of_accounts.find(
+            {"type": {"$in": ["liability", "equity"]}, "deleted_at": None, "is_postable": {"$ne": False},
+             "active": {"$ne": False}}, {"_id": 0, "id": 1, "code": 1, "name": 1, "type": 1}).sort("code", 1):
+        if c["id"] not in control:
+            out["payable" if c["type"] == "liability" else "opening"].append(
+                {"id": c["id"], "label": f"{c['code']} — {c['name']}"})
+    return out
+
+
+async def _acquisition_credit(payload: dict, asset_acc: str) -> Optional[str]:
+    """Akun lawan perolehan yang sah untuk cara perolehan ini; None = tanpa jurnal (sudah dicatat / klien lama)."""
+    from services.coa_classification import control_accounts
+    method, credit = payload.get("acquisition_method"), payload.get("acquisition_credit_id")
+    if method == "recorded" and credit:
+        raise ValidationError("Perolehan yang sudah dicatat di dokumen lain tidak memakai akun lawan (jurnalnya akan dobel)",
+                              field="acquisition_credit_id")
+    if not credit:
+        if method and method != "recorded":
+            raise ValidationError("Pilih akun lawan perolehan (rekening pembayar, akun hutang, atau akun saldo awal)",
+                                  field="acquisition_credit_id")
+        return None
+    if credit == asset_acc:
+        raise ValidationError("Akun lawan perolehan tidak boleh sama dengan akun aset", field="acquisition_credit_id")
+    acc = await _account_doc(credit, "acquisition_credit_id")
+    if control := (await control_accounts()).get(credit):
+        raise ValidationError(f"Akun {control} tidak bisa dipakai di sini karena daftar rinciannya tidak ikut berubah. "
+                              "Untuk aset yang belum dibayar, pilih akun hutang lain (mis. Accrued Expenses), lalu lunasi "
+                              "lewat voucher Kas & Bank ke akun itu", field="acquisition_credit_id",
+                              code="COA_CONTROL_ACCOUNT")
+    if method and acc.get("type") != _CREDIT_TYPE[method]:
+        raise ValidationError("Akun lawan tidak cocok dengan cara perolehan: dibayar = rekening kas/bank, belum dibayar = "
+                              "akun hutang, saldo awal = akun modal", field="acquisition_credit_id")
+    return credit
+
+
+async def _acquisition_date(value: str) -> str:
+    from services._journal._common import normalize_entry_date
+    from services._period import assert_period_unlocked
+    day = normalize_entry_date(value)
+    await assert_period_unlocked(day[:7], action="perolehan aset")
+    return day
 
 
 async def _asset_account(asset: dict) -> str:
@@ -171,15 +235,10 @@ async def create_asset(payload: dict, *, user_id: str) -> dict:
         raise ValidationError("Harga perolehan tidak valid", field="purchase_cost")
     if cost <= 0:
         raise ValidationError("Harga perolehan harus > 0", field="purchase_cost")
-    credit_acc = None
-    if payload.get("acquisition_credit_id"):
-        credit_acc = await _check_account(payload["acquisition_credit_id"], "acquisition_credit_id")
-        if credit_acc == coa_asset:
-            raise ValidationError("Akun lawan perolehan tidak boleh sama dengan akun aset", field="acquisition_credit_id")
-        from services._journal._common import normalize_entry_date
-        from services._period import assert_period_unlocked
-        acq_date = normalize_entry_date(payload["purchase_date"])
-        await assert_period_unlocked(acq_date[:7], action="perolehan aset")
+    if payload.get("outlet_id"):
+        await require_ref("outlets", payload["outlet_id"], field="outlet_id")
+    credit_acc = await _acquisition_credit(payload, coa_asset)
+    acq_date = await _acquisition_date(payload["purchase_date"]) if credit_acc else None
     # P3/F1 (ADR-0012): nilai uang ditulis ganda di sini — `<field>_sen` integer + cermin rupiah (`money.dual`)
     doc = {**make_asset_doc(
         asset_code=code,
@@ -188,7 +247,7 @@ async def create_asset(payload: dict, *, user_id: str) -> dict:
         purchase_date=payload["purchase_date"],
         useful_life_years=int(payload.get("useful_life_years", 5) or 5),
         dep_method=payload.get("dep_method", "straight_line"),
-        outlet_id=payload.get("outlet_id"),
+        outlet_id=payload.get("outlet_id") or None,
         location=payload.get("location"),
         vendor_id=payload.get("vendor_id"),
         invoice_no=payload.get("invoice_no"),
@@ -200,18 +259,65 @@ async def create_asset(payload: dict, *, user_id: str) -> dict:
         created_by=user_id,
     ), **dual("purchase_cost", cost), **dual("current_cost", cost), **dual("book_value", cost),
         **dual("salvage_value", to_cents(payload.get("salvage_value") or 0, rounding=HALF_UP)),
-        **dual("accumulated_dep", 0), **money_mark("fixed_assets")}
+        **dual("accumulated_dep", 0), **money_mark("fixed_assets"),
+        "acquisition_method": payload.get("acquisition_method")}
     if not credit_acc:
         await db.fixed_assets.insert_one(doc)
         return serialize(doc)
     return await _insert_with_acquisition(doc, credit_acc, acq_date, user_id=user_id)
 
 
+async def _post_acquisition(asset: dict, asset_acc: str, credit_acc: str, entry_date: str, *, user_id: str) -> dict:
+    """JE perolehan: Dr akun aset / Cr akun lawan sebesar harga perolehan, di toko aset."""
+    from services import journal_service
+    cost, memo = read_cents(asset, "purchase_cost"), f"Perolehan {asset['asset_code']}"
+    return _require_je(await journal_service._post_journal(
+        entry_date=entry_date, description=f"Perolehan aset {asset['name']} [{asset['asset_code']}]",
+        source_type=SOURCE_ACQUISITION, source_id=asset["id"], user_id=user_id, dim_outlet=asset.get("outlet_id"),
+        lines=[{"coa_id": asset_acc, "dr_sen": cost, "memo": memo}, {"coa_id": credit_acc, "cr_sen": cost, "memo": memo}],
+    ), "perolehan aset")
+
+
+async def record_acquisition(asset_id: str, payload: dict, *, user_id: str) -> dict:
+    """Catat perolehan aset yang tersimpan tanpa jurnal (M-497): JE perolehan, atau tandai "sudah dicatat".
+
+    Sekali per aset: aset diklaim (status antara `acquiring`), dan JE unik per sumber `fixed_asset_acquisition:<id>`."""
+    from core.audit import log as audit_log
+    asset = await get_db().fixed_assets.find_one({"id": asset_id, "deleted_at": None})
+    if not asset:
+        raise NotFoundError("Aset tidak ditemukan")
+    method = payload["acquisition_method"]
+    asset_acc = await _asset_account(asset)
+    credit_acc = await _acquisition_credit(payload, asset_acc)
+    entry_date = None
+    if credit_acc:
+        bought = str(asset.get("purchase_date") or "")[:10]
+        if payload.get("entry_date") and payload["entry_date"] < bought:
+            raise ValidationError(f"Tanggal jurnal tidak boleh sebelum tanggal perolehan aset ({bought})", field="entry_date")
+        entry_date = await _acquisition_date(payload.get("entry_date") or bought)
+    doc, origin = await _claim(asset_id, (*DISPOSABLE, "disposed"), "acquiring")
+    fields = {"status": origin, "acquisition_method": method}
+    try:
+        if doc.get("acquisition_je_id"):
+            raise ConflictError("Jurnal perolehan aset ini sudah ada", code="ASSET_ACQUISITION_EXISTS")
+        if credit_acc:
+            # toko aset lama bisa sudah tidak dikenal: jurnalnya masuk Pusat, bukan ke toko yang tidak ada
+            outlet = await known_id("outlets", doc.get("outlet_id"))
+            je = await _post_acquisition({**doc, "outlet_id": outlet}, asset_acc, credit_acc, entry_date, user_id=user_id)
+            fields.update({"acquisition_je_id": je["id"], "acquisition_credit_id": credit_acc})
+    except BaseException:
+        await _release(asset_id, "acquiring", origin)
+        raise
+    await _finish(asset_id, "acquiring", fields)
+    await audit_log(user_id=user_id, entity_type="fixed_asset", entity_id=asset_id, action="record_acquisition",
+                    after={k: v for k, v in fields.items() if k != "status"})
+    return await get_asset(asset_id)
+
+
 async def _insert_with_acquisition(doc: dict, credit_acc: str, acq_date: str, *, user_id: str) -> dict:
     """Aset + JE perolehan (Dr akun aset / Cr akun lawan, sumber `fixed_asset_acquisition:<id aset>`) — satu transaksi;
     tanpa replica set: aset dihapus lagi bila jurnal gagal (kompensasi hanya di luar transaksi)."""
     from core.tx import run_in_transaction, tx_active
-    from services import journal_service
     db = get_db()
     out: dict = {}
 
@@ -220,13 +326,7 @@ async def _insert_with_acquisition(doc: dict, credit_acc: str, acq_date: str, *,
         out.clear()
         await db.fixed_assets.insert_one(doc)
         out["inserted"] = True
-        je = _require_je(await journal_service._post_journal(
-            entry_date=acq_date, description=f"Perolehan aset {doc['name']} [{doc['asset_code']}]",
-            source_type=SOURCE_ACQUISITION, source_id=doc["id"], user_id=user_id, dim_outlet=doc.get("outlet_id"),
-            lines=[{"coa_id": doc["coa_asset_id"], "dr_sen": doc["purchase_cost_sen"],
-                    "memo": f"Perolehan {doc['asset_code']}"},
-                   {"coa_id": credit_acc, "cr_sen": doc["purchase_cost_sen"], "memo": f"Perolehan {doc['asset_code']}"}],
-        ), "perolehan aset")
+        je = await _post_acquisition(doc, doc["coa_asset_id"], credit_acc, acq_date, user_id=user_id)
         await db.fixed_assets.update_one({"id": doc["id"]}, {"$set": {
             "acquisition_je_id": je["id"], "acquisition_credit_id": credit_acc}})
         out["je"] = je
@@ -274,6 +374,9 @@ async def get_asset(asset_id: str) -> Optional[dict]:
 
 async def update_asset(asset_id: str, payload: dict, *, user_id: str) -> Optional[dict]:
     db = get_db()
+    if payload.get("outlet_id") and not await db.fixed_assets.find_one(
+            {"id": asset_id, "outlet_id": payload["outlet_id"]}, {"_id": 1}):   # toko lama yang kini nonaktif tetap boleh
+        await require_ref("outlets", payload["outlet_id"], field="outlet_id")
     upd = {k: payload[k] for k in ("name", "location", "outlet_id", "notes", "vendor_id", "invoice_no") if k in payload}
     await db.fixed_assets.update_one({"id": asset_id},
                                      {"$set": {**upd, "updated_at": datetime.now(timezone.utc).isoformat()}})
@@ -281,15 +384,16 @@ async def update_asset(asset_id: str, payload: dict, *, user_id: str) -> Optiona
 
 
 async def delete_asset(asset_id: str) -> bool:
-    """Soft delete asset. L-01: aset yang sudah punya jurnal (penyusutan/pelepasan/revaluasi) tidak boleh dihapus —
-    register akan hilang sementara saldo GL-nya tetap; gunakan pelepasan (disposal)."""
+    """Soft delete asset. L-01: aset yang sudah punya jurnal (perolehan/penyusutan/pelepasan/revaluasi) tidak boleh
+    dihapus — register akan hilang sementara saldo GL-nya tetap; gunakan pelepasan (disposal)."""
     db = get_db()
     asset = await db.fixed_assets.find_one({"id": asset_id, "deleted_at": None})
     if not asset:
         raise NotFoundError("Aset tidak ditemukan")
-    if (await db.depreciation_entries.find_one({"asset_id": asset_id}, {"_id": 1})
+    if (asset.get("acquisition_je_id")
+            or await db.depreciation_entries.find_one({"asset_id": asset_id}, {"_id": 1})
             or await db.asset_events.find_one({"asset_id": asset_id, "je_id": {"$nin": [None, ""]}}, {"_id": 1})):
-        raise ConflictError("Aset sudah berjurnal (penyusutan/pelepasan/revaluasi) — tidak bisa dihapus; "
+        raise ConflictError("Aset sudah berjurnal (perolehan/penyusutan/pelepasan/revaluasi) — tidak bisa dihapus; "
                             "gunakan Pelepasan Aset")
     res = await db.fixed_assets.update_one(
         {"id": asset_id, "deleted_at": None, "status": {"$in": [*DISPOSABLE, "disposed", None]}},
@@ -430,6 +534,7 @@ async def post_depreciation(asset_id: str, period: str, *, user_id: str) -> Opti
             entry = None
             raise ConflictError(f"Penyusutan {period} untuk aset ini sudah tercatat")
         from services import journal_service
+        outlet = await known_id("outlets", doc.get("outlet_id"))
         je = _require_je(await journal_service._post_journal(
             entry_date=period + "-01",
             description=f"Penyusutan {doc['name']} [{period}]",
@@ -439,7 +544,7 @@ async def post_depreciation(asset_id: str, period: str, *, user_id: str) -> Opti
                 {"coa_id": exp_id, "dr_sen": dep, "memo": f"Dep {doc['asset_code']}"},
                 {"coa_id": accum_id, "cr_sen": dep, "memo": f"Accum dep {doc['asset_code']}"},
             ],
-            user_id=user_id,
+            user_id=user_id, dim_outlet=outlet,
         ), "penyusutan")
         # P1-7 (G1): entri yang baru disisipkan proses ini (`pending_je`) → `posted` dengan syarat status asal
         res = await db.depreciation_entries.update_one({"id": entry["id"], "status": "pending_je"},
@@ -588,13 +693,14 @@ async def dispose_asset(asset_id: str, payload: dict, *, user_id: str) -> dict:
             lines.append({"coa_id": await gl_mapping.resolve("asset_disposal_loss"), "dr_sen": -gl_sen,
                           "memo": "Loss on disposal"})
         from services import journal_service
+        outlet = await known_id("outlets", doc.get("outlet_id"))
         je = _require_je(await journal_service._post_journal(
             entry_date=disposal_date,
             description=f"Disposal aset {doc['name']} [{doc['asset_code']}]",
             source_type=SOURCE_DISPOSAL,
             source_id=f"{asset_id}:disposal",
             lines=lines,
-            user_id=user_id,
+            user_id=user_id, dim_outlet=outlet,
         ), "pelepasan aset")
         event = make_asset_event(
             asset_id=asset_id,
@@ -669,13 +775,14 @@ async def revalue_asset(asset_id: str, payload: dict, *, user_id: str) -> dict:
         else:
             lines.append({"coa_id": surplus_acc, "dr_sen": -adj_sen, "memo": "Revaluation decrease"})
         from services import journal_service
+        outlet = await known_id("outlets", doc.get("outlet_id"))
         je = _require_je(await journal_service._post_journal(
             entry_date=revaluation_date,
             description=f"Revaluasi {doc['name']} [{doc['asset_code']}]",
             source_type=SOURCE_REVALUATION,
             source_id=f"{asset_id}:reval:{revaluation_date}:{new_fair_value}",
             lines=lines,
-            user_id=user_id,
+            user_id=user_id, dim_outlet=outlet,
         ), "revaluasi")
         event = make_asset_event(
             asset_id=asset_id,

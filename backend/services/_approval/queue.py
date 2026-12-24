@@ -19,7 +19,9 @@ from services._approval.authority import decide, viewer_context
 from services._approval.constants import ENTITY_FILTERS
 from services._approval.evaluator import compute_amount, evaluate
 from services._approval.permissions import maker_of
-from services._outlet_budget._common import pr_estimate_sen
+from services._inventory.movement_types import reason_label
+from services._inventory.units import fmt_qty
+from services._outlet_budget._common import pr_estimate_sen, pr_line_price
 
 # Field nominal per jenis dokumen tanpa workflow (dibaca dalam sen — ADR-0012; `overtime` memakai jam, bukan uang)
 _LEGACY_AMOUNT_FIELD = {
@@ -41,13 +43,39 @@ def scope_fields(entity_type: str) -> tuple[str, ...]:
     """Field toko dokumen persetujuan untuk cek lingkup (S-09): transfer punya dua toko, sisanya `outlet_id`."""
     return ("from_outlet_id", "to_outlet_id") if entity_type == "stock_transfer" else ("outlet_id",)
 
-# entity_type → koleksi, status menunggu, label nominal, judul, tautan, id sekunder
+
+def _adjustment_summary(d: dict) -> str:
+    """"Terbuang: Susu UHT −2 liter, dan 1 barang lain" — nominal saja tidak menunjukkan arah tambah/kurang stok (M-193)."""
+    lines = d.get("lines") or []
+    parts = [f"{ln.get('item_name') or ln.get('item_id')} {fmt_qty(ln.get('qty_delta'), sign=True)} {ln.get('unit') or ''}".strip()
+             for ln in lines[:2]]
+    if len(lines) > 2:
+        parts.append(f"dan {len(lines) - 2} barang lain")
+    return f"{reason_label(d.get('reason'))}: {', '.join(parts)}"
+
+
+def _pr_summary(d: dict) -> str:
+    """"Daging Sapi 5.000 kg, Beras 500 g" + barang yang harganya belum diketahui (B-3: nominalnya belum lengkap)."""
+    lines = [ln for ln in d.get("lines") or [] if isinstance(ln, dict)]
+    text = ", ".join(f"{ln.get('item_name') or ln.get('name') or 'Barang'} {fmt_qty(ln.get('qty'))} {ln.get('unit') or ''}".strip()
+                     for ln in lines[:3])
+    if len(lines) > 3:
+        text += f", dan {len(lines) - 3} barang lain"
+    unpriced = [ln.get("item_name") or ln.get("name") or "barang" for ln in lines if pr_line_price(ln) == 0]
+    if unpriced:
+        text += f". Harga belum diketahui: {', '.join(unpriced[:3])}" + (
+            f" dan {len(unpriced) - 3} lainnya" if len(unpriced) > 3 else "")
+    return text
+
+
+# entity_type → koleksi, status menunggu, label nominal, judul, [ringkasan isi], tautan, id sekunder
 ENTITY_QUERY_PROFILES = {
     "purchase_request": {
         "collection": "purchase_requests",
         "statuses": ["submitted", "awaiting_approval"],
         "status_field": "status",
         "amount_label": "Total Estimasi",
+        "summary": _pr_summary,
         "describe": lambda d: d.get("doc_no") or (d.get("id", "")[:8]),
         "link": lambda d: f"/procurement/pr/{d.get('id')}",
         "secondary": "outlet_id",
@@ -66,6 +94,7 @@ ENTITY_QUERY_PROFILES = {
         "statuses": ["submitted", "awaiting_approval"],
         "status_field": "status",
         "amount_label": "Total Value",
+        "summary": _adjustment_summary,
         "describe": lambda d: d.get("doc_no") or (d.get("id", "")[:8]),
         "link": lambda d: "/inventory/movements-hub?type=adjustments",
         "secondary": "outlet_id",
@@ -401,6 +430,7 @@ async def build_queue(
                 "entity_type": et,
                 "entity_id": entity.get("id"),
                 "title": profile["describe"](entity),
+                "summary": profile["summary"](entity) if profile.get("summary") else None,
                 "doc_no": entity.get("doc_no"),
                 "label": QUEUE_ENTITY_LABELS.get(et, et),
                 "link": profile["link"](entity),

@@ -8,7 +8,7 @@ from core.audit import log as audit_log
 from core.exceptions import ValidationError
 from models.customer import CustomerInDB
 from models.loyalty_transaction import LoyaltyTransactionInDB
-from services.customer_service import AUDIT_ENTITY, get_customer_by_id
+from services.customer_service import AUDIT_ENTITY, get_customer_by_id, phone_key
 from services.loyalty_service import create_transaction
 
 # SEC-7: batas poin per penyesuaian manual (tambah atau kurang). 10.000 poin setara belanja Rp100 juta (1 poin per
@@ -35,6 +35,10 @@ async def list_customers(
             {"full_name": regex},
             {"phone": regex},
         ]
+        # nomor disimpan +62…; cari juga lewat kuncinya supaya "0812…", "62 812…", dan "812…" menemukan member yang sama
+        key = phone_key(search) if re.fullmatch(r"[\d\s()+.-]{3,}", search) else None
+        if key:
+            query["$or"].append({"phone_key": {"$regex": re.escape(key)}})
     if tier and tier != "all":
         query["loyalty_tier"] = tier
     if is_active is not None:

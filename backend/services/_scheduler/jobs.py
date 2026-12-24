@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from utils.rupiah import rp
 
 logger = logging.getLogger("aurora.scheduler")
 
@@ -102,14 +103,17 @@ async def job_data_retention() -> None:
 async def job_low_stock_digest() -> None:
     from services import inventory_matrix_service
     res = await inventory_matrix_service.low_stock()
-    low = res.get("items", []) if isinstance(res, dict) else list(res or [])
-    logger.info("low_stock_digest: %d items", len(low))
-    if not low:
+    low, total = res["items"], res["total_below"]
+    logger.info("low_stock_digest: %d items (%d critical)", total, res["critical"])
+    if not total:
         return
     try:
         lines = [f"⚠️ {item.get('item_name', item.get('item_id', ''))} @ {item.get('outlet_name', '')}: "
                  f"stok {item.get('qty', 0)}" for item in low[:20]]
-        msg = f"📦 *Low Stock Digest* ({len(low)} items)\n" + "\n".join(lines)
+        msg = (f"📦 *Low Stock Digest* ({total} item: {res['critical']} habis, {res['low']} di bawah batas minimum)\n"
+               + "\n".join(lines))
+        if total > len(lines):
+            msg += f"\n… dan {total - len(lines)} item lain, lihat Low Stock Alert."
         await _notify_ops(msg)
     except Exception as e:  # noqa: BLE001
         logger.warning("low_stock_digest telegram failed: %s", e)
@@ -122,7 +126,7 @@ async def job_ar_aging_alert() -> None:
     if overdue_90 <= 0:
         return
     try:
-        await _notify_ops(f"🚨 *AR Aging Alert*\nAR >90 hari: Rp {overdue_90:,.0f}")
+        await _notify_ops(f"🚨 *AR Aging Alert*\nAR >90 hari: {rp(overdue_90)}")
     except Exception as e:  # noqa: BLE001
         logger.warning("ar_aging_alert telegram failed: %s", e)
 

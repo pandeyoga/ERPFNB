@@ -15,6 +15,8 @@ import api, { unwrap } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import PageHeader from "@/components/shared/PageHeader";
+import { ScopeNote } from "@/components/shared/ScopeControls";
+import useOutletScope from "@/hooks/useOutletScope";
 import LoadingState from "@/components/shared/LoadingState";
 import DataTable from "@/components/shared/DataTable";
 import { ChartEmpty } from "@/components/shared/charts/chartKit";
@@ -42,6 +44,7 @@ const PERIODS = [
 
 /** PeriodCompare — `embedded` = dirender sebagai tab di Performance Analytics (tanpa <h1>). */
 export default function PeriodCompare({ embedded = false }) {
+  const { belowGroup } = useOutletScope();
   const [selectedMetrics, setSelectedMetrics] = useState([
     "revenue", "cogs", "gross_profit", "opex", "net_profit",
   ]);
@@ -119,6 +122,7 @@ export default function PeriodCompare({ embedded = false }) {
   return (
     <div className="space-y-3 lg:space-y-4" data-testid="period-compare-page">
       <PageHeader icon={GitCompareArrows} title="Period Compare" subtitle={subtitle} actions={refreshBtn} className="mb-0 md:mb-0" />
+      <ScopeNote show={belowGroup} />
       <div className="glass-card p-4" data-testid="period-compare-controls">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 lg:gap-4">
           <div>

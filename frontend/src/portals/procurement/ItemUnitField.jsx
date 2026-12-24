@@ -2,7 +2,7 @@
  *  → isian bebas. Dulu selalu isian bebas: "dus" lolos sampai barang datang, lalu seluruh penerimaan ditolak. */
 import { useEffect, useState } from "react";
 import api, { unwrap } from "@/lib/api";
-import { fmtNumber } from "@/lib/format";
+import { fmtQty } from "@/lib/format";
 import { Input } from "@/components/ui/input";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 
@@ -33,13 +33,21 @@ export default function ItemUnitField({ units, value, onChange, testId, ariaLabe
   }
   const base = units[0].unit;
   const current = units.find((u) => same(u.unit, value));
-  const options = units.map((u) => ({ value: u.unit, label: u.factor > 1 ? `${u.unit} (${fmtNumber(u.factor, 3)} ${base})` : u.unit }));
+  const options = units.map((u) => ({ value: u.unit, label: u.factor > 1 ? `${u.unit} (${fmtQty(u.factor)} ${base})` : u.unit }));
   if (value && !current) options.push({ value, label: value });
   return (
     <SimpleSelect value={current?.unit || value || base} options={options} ariaLabel={ariaLabel} testId={testId}
       className="glass-input min-w-[5rem]"
       onValueChange={(u) => onChange(u, current ? units.find((x) => x.unit === u).factor / current.factor : 1)} />
   );
+}
+
+/** Harga per satuan `from` → per satuan `to` barang ini (`units` dari useItemUnits). null = satuannya tidak sebanding:
+ *  harganya tidak boleh dipakai (dulu harga per kg masuk ke baris gram, PO menjadi 1.000 kali lipat). */
+export function priceIn(units, price, from, to) {
+  if (same(from, to)) return Number(price || 0);
+  const factor = (u) => units?.find((x) => same(x.unit, u))?.factor;
+  return factor(from) && factor(to) ? rescale(price, factor(to) / factor(from)) : null;
 }
 
 /** Harga per satuan setelah satuan diganti. */

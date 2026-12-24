@@ -116,7 +116,11 @@ async def profit_loss(
     dim_outlet: Optional[str] = None,
     scope=None,
 ) -> dict:
-    """P&L for the given period, with optional prior-period comparison."""
+    """P&L for the given period, with optional prior-period comparison.
+
+    M-023: bulan yang masih berjalan dibandingkan dengan rentang hari yang sama bulan lalu (`services/period_compare.py`):
+    `prev_*` = bulan lalu s.d. hari itu, dan `compare.current`/`compare.previous` = kedua sisi dalam rentang yang sama
+    (dasar persentase naik/turun). `total` tetap seluruh bulan. `compare.label` menyebut rentangnya."""
     if dim_outlet and not outlet_id:
         outlet_id = dim_outlet
     db = get_db()
@@ -125,10 +129,18 @@ async def profit_loss(
 
     current_balances = await _aggregate_balance_sen(coa_ids, period, outlet_id=outlet_id, scope=scope)
     prev_balances: dict = {}
+    to_date_balances: dict = current_balances      # periode ini dalam rentang pembanding
     prev_period = _prev_period(period)
+    window = None
     if compare_prev:
+        from services._finance.scope import coerce_scope
+        from services.period_compare import compare_window
+        window = await compare_window(period, prev_period, outlet=coerce_scope(scope, outlet_id).outlet_ids)
         prev_balances = await _aggregate_balance_sen(coa_ids, prev_period, period_only=True, outlet_id=outlet_id,
-                                                     scope=scope)
+                                                     scope=scope, until=window.prev_to if window.partial else None)
+        if window.partial:
+            to_date_balances = await _aggregate_balance_sen(coa_ids, period, period_only=True, outlet_id=outlet_id,
+                                                            scope=scope, until=window.date_to)
 
     def _get_period_net(b: dict, normal: str) -> int:
         if not is_debit_normal(normal):
@@ -138,7 +150,7 @@ async def profit_loss(
     # P3/F7a (ADR-0012): nilai & total dalam integer sen; respons rupiah (cents_to_float).
     rp = cents_to_float
     revenue_rows, cogs_rows, expense_rows = [], [], []
-    tot = {sec: [0, 0] for sec in ("revenue", "cogs", "expense")}     # [periode, periode lalu] sen
+    tot = {sec: [0, 0, 0] for sec in ("revenue", "cogs", "expense")}     # [periode, pembanding, periode s.d. hari pembanding] sen
 
     for coa in sorted(all_coa, key=lambda x: x.get("code", "")):
         section = pl_section(coa)
@@ -152,24 +164,30 @@ async def profit_loss(
         normal = "credit" if is_revenue else "debit"
         period_net = _get_period_net(b, normal)
         prev_net = _get_period_net(bp, normal) if compare_prev else None
+        key = section if section in ("revenue", "cogs") else "expense"
+        tot[key][2] += _get_period_net(to_date_balances.get(coa["id"], {}), normal)
         if period_net == 0 and (not compare_prev or prev_net == 0):
             continue
         row = {"coa_id": coa["id"], "code": coa.get("code"), "name": coa.get("name"),
                "amount": rp(period_net), "period": rp(period_net),
                "prev_period": rp(prev_net) if compare_prev else None}
         {"revenue": revenue_rows, "cogs": cogs_rows}.get(section, expense_rows).append(row)
-        key = section if section in ("revenue", "cogs") else "expense"
         tot[key][0] += period_net
         tot[key][1] += prev_net or 0
 
     (total_revenue, total_revenue_prev), (total_cogs, total_cogs_prev), (total_expense, total_expense_prev) = (
-        tot["revenue"], tot["cogs"], tot["expense"])
+        tot["revenue"][:2], tot["cogs"][:2], tot["expense"][:2])
     net_income = rp(total_revenue - total_cogs - total_expense)
     net_prev = rp(total_revenue_prev - total_cogs_prev - total_expense_prev) if compare_prev else None
 
     def _section(key: str, label: str, rows: list, total: int, prev: int) -> dict:
         return {"key": key, "label": label, "rows": rows, "total": rp(total),
                 "prev_total": rp(prev) if compare_prev else None}
+
+    def _side(i: int) -> dict:
+        rev, cogs, exp = (tot[k][i] for k in ("revenue", "cogs", "expense"))
+        return {"revenue": rp(rev), "cogs": rp(cogs), "gross_profit": rp(rev - cogs), "expense": rp(exp),
+                "net_income": rp(rev - cogs - exp)}
 
     def _legacy(rows: list, total: int, prev: int) -> dict:
         return {"rows": rows, "total": rp(total), "prev_total": rp(prev) if compare_prev else None}
@@ -188,10 +206,12 @@ async def profit_loss(
         "expense": _legacy(expense_rows, total_expense, total_expense_prev),
         "net_income": net_income,
         "net_income_prev": net_prev,
+        "compare": {**window.as_dict(), "current": _side(2), "previous": _side(1)} if window else None,
     }
 
 
 PUSAT = "__pusat__"
+UNKNOWN = "__tidak_dikenal__"   # kolom jurnal bertoko/ber-brand yang tidak ada di Master Data (M-475 / T3-60)
 _SECTION_LABELS = {"revenue": "Pendapatan", "cogs": "HPP", "expense": "Beban"}
 
 
@@ -199,7 +219,8 @@ async def profit_loss_breakdown(*, period: str, by: str = "brand", scope=None) -
     """P&L satu periode dengan kolom per brand atau per toko, dalam cakupan `scope` (DESIGN_SYSTEM §10.7).
 
     Kolom "Pusat" memuat baris tanpa toko (dan, untuk `by=outlet`, baris tingkat brand) bila cakupan memuatnya.
-    Jumlah semua kolom = P&L cakupan itu.
+    Jumlah semua kolom = P&L cakupan itu: jurnal bertoko tak dikenal (data lama, T3-60) tampil di kolom "Toko tidak
+    dikenal" + `warning`, tidak dibuang.
     """
     from services._finance.scope import coerce_scope
 
@@ -230,6 +251,8 @@ async def profit_loss_breakdown(*, period: str, by: str = "brand", scope=None) -
         outlet = g["_id"].get("o") or g["_id"].get("ho") or None
         if by == "outlet":
             key = outlet or PUSAT
+        elif outlet and outlet not in outlet_brand:
+            key = UNKNOWN
         else:
             key = (outlet_brand.get(outlet) if outlet else g["_id"].get("b")) or PUSAT
         dr, cr = require_cents(g["dr"]), require_cents(g["cr"])
@@ -249,6 +272,16 @@ async def profit_loss_breakdown(*, period: str, by: str = "brand", scope=None) -
     if any(k == PUSAT for _, k in cells):
         columns.append({"key": PUSAT, "label": "Pusat"})
         keys.append(PUSAT)
+    warning = None
+    for coa_id, k in [c for c in cells if c[1] not in keys]:
+        v = cells.pop((coa_id, k))
+        cells[(coa_id, UNKNOWN)] = cells.get((coa_id, UNKNOWN), 0) + v
+    if any(k == UNKNOWN for _, k in cells):
+        columns.append({"key": UNKNOWN, "label": "Toko tidak dikenal"})
+        keys.append(UNKNOWN)
+        warning = ("Ada jurnal dengan toko yang tidak dikenal (tidak ada di Master Data). Nilainya dikumpulkan di kolom "
+                   "\"Toko tidak dikenal\" agar jumlah semua kolom tetap sama dengan total. Perbaiki tokonya dengan "
+                   "membalik jurnal itu lalu mencatatnya ulang pada toko yang benar.")
 
     sections = []
     totals = {k: {"revenue": 0, "cogs": 0, "expense": 0} for k in keys + ["total"]}
@@ -276,4 +309,4 @@ async def profit_loss_breakdown(*, period: str, by: str = "brand", scope=None) -
         return out
 
     return {"period": period, "by": by, "columns": columns, "sections": sections,
-            "gross_profit": _summary("gross_profit"), "net_income": _summary("net_income")}
+            "gross_profit": _summary("gross_profit"), "net_income": _summary("net_income"), "warning": warning}

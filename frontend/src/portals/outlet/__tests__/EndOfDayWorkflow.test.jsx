@@ -18,7 +18,7 @@ jest.mock("@/components/shared/PageHeader", () => ({ __esModule: true, default: 
 jest.mock("@/components/shared/InlineHelp", () => ({ InlineHelp: () => null }));
 jest.mock("../DailySalesList", () => ({ __esModule: true, default: () => <div>daftar penjualan</div> }));
 jest.mock("../KdoBdoList", () => ({ __esModule: true, default: () => null }));
-jest.mock("../FdoPage", () => ({ __esModule: true, default: () => null }));
+jest.mock("@/lib/auth", () => ({ useAuth: () => ({ can: () => true }) }));
 jest.mock("../PettyCashList", () => ({ __esModule: true, default: () => null }));
 jest.mock("../DailyClose", () => ({ __esModule: true, default: ({ date, onClosed }) => <button data-testid="tutup" onClick={() => onClosed({})}>{date}</button> }));
 jest.mock("../OutletScopeContext", () => ({

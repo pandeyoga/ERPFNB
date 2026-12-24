@@ -9,6 +9,7 @@ from typing import Optional
 
 from core.db import get_db
 from core.money import HALF_UP, cents_to_float, to_cents
+from utils.rupiah import rp
 
 
 logger = logging.getLogger("aurora.reports")
@@ -134,7 +135,7 @@ async def generate_trial_balance_excel(
     
     # Balance check row
     balance_cell = ws.cell(row=current_row, column=1)
-    balance_cell.value = f"Status: Period Dr (Rp {totals.get('period_dr', 0):,.0f}) {'=' if is_balanced else '!='} Period Cr (Rp {totals.get('period_cr', 0):,.0f})"
+    balance_cell.value = f"Status: Period Dr ({rp(totals.get('period_dr', 0))}) {'=' if is_balanced else '!='} Period Cr ({rp(totals.get('period_cr', 0))})"
     balance_cell.font = Font(name="Manrope", size=10, bold=True, italic=True,
                               color="1A7F37" if is_balanced else "B91C1C")
     ws.merge_cells(start_row=current_row, start_column=1, end_row=current_row, end_column=8)

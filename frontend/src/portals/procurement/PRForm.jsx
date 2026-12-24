@@ -1,9 +1,9 @@
-/** PR Form — create new Purchase Request.
+/** PR Form — create new Purchase Request; `/procurement/pr/:id/edit` mengubah draf (UAT M-127).
  *  Phase 9C: supports `?prefill=<base64-json>` query param (from Low Stock Alert).
  *  Phase 9D: AI Vendor Recommendation per-line + consensus panel.
  */
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, Save, Send, Plus, Trash2, Sparkles, FileText } from "lucide-react";
 import api, { unwrap, fetchAll } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -24,9 +24,18 @@ import ItemUnitField, { rescale, useItemUnits } from "./ItemUnitField";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import useOutletScope from "@/hooks/useOutletScope";
+import { MoneyInput, QtyInput } from "@/components/shared/NumberInput";
+import { isBlankLine, lineProblem } from "@/portals/outlet/dailyOrderKinds";
+
+const emptyLine = () => ({ item_name: "", item_id: null, qty: "", unit: "pcs", est_cost: "", notes: "" });
+/** Masalah baris (jumlah kosong/0/minus, barang kosong) — aturan sama dengan pesanan harian (M-216). */
+const problemOf = (ln) => lineProblem({ ...ln, name: ln.item_name });
 
 export default function PRForm() {
   const navigate = useNavigate();
+  const { id: editId } = useParams();
+  const [ready, setReady] = useState(!editId);   // mode ubah: tunggu isi draf dimuat
+  const [showProblems, setShowProblems] = useState(false);
   const [searchParams] = useSearchParams();
   const { user, can } = useAuth();
   // form: daftar = semua toko dalam akses; nilai awal = toko konteks TopNav bila konteksnya satu toko
@@ -38,11 +47,35 @@ export default function PRForm() {
   const [form, setForm] = useState({
     outlet_id: "", brand_id: "", source: "manual",
     request_date: todayJakartaISO(), needed_by: "",
-    lines: [{ item_name: "", item_id: null, qty: 1, unit: "pcs", est_cost: 0, notes: "" }],
+    lines: [emptyLine()],
     notes: "",
   });
 
-  const { dirty, markSaved } = useDirtyState(form);
+  const { dirty, markSaved } = useDirtyState(form, ready);
+
+  useEffect(() => {
+    if (!editId) return;
+    api.get(`/procurement/prs/${editId}`).then((res) => {
+      const pr = unwrap(res);
+      if (pr.status !== "draft") {
+        toast.error("PR ini sudah diajukan atau dibatalkan, jadi isinya tidak bisa diubah lagi.");
+        navigate(`/procurement/pr/${editId}`, { replace: true });
+        return;
+      }
+      setForm({
+        outlet_id: pr.outlet_id || "", brand_id: pr.brand_id || "", source: pr.source || "manual",
+        request_date: pr.request_date || todayJakartaISO(), needed_by: pr.needed_by || "", notes: pr.notes || "",
+        lines: (pr.lines || []).map(l => ({
+          item_id: l.item_id || null, item_name: l.item_name || l.name || "", qty: l.qty ?? "", unit: l.unit || "pcs",
+          est_cost: l.est_cost ?? l.unit_cost ?? l.estimated_price ?? "", notes: l.notes || l.note || "",
+        })),
+      });
+      setReady(true);
+    }).catch((e) => {
+      toast.error(e.response?.data?.errors?.[0]?.message || "Draf PR gagal dimuat. Periksa koneksi lalu coba lagi.");
+      navigate("/procurement/pr", { replace: true });
+    });
+  }, [editId, navigate]);
 
   // ---- Apply prefill from URL once ----
   useEffect(() => {
@@ -107,7 +140,7 @@ export default function PRForm() {
   }
   function addLine() {
     setForm(f => ({
-      ...f, lines: [...f.lines, { item_name: "", item_id: null, qty: 1, unit: "pcs", est_cost: 0, notes: "" }],
+      ...f, lines: [...f.lines, emptyLine()],
     }));
   }
   function removeLine(i) {
@@ -116,8 +149,13 @@ export default function PRForm() {
 
   async function save(submit = false) {
     if (!form.outlet_id) { toast.error("Outlet wajib"); return; }
-    if (form.lines.some(l => !l.item_name || !l.qty)) {
-      toast.error("Lengkapi semua line item"); return;
+    const lines = form.lines.filter(l => !isBlankLine({ ...l, name: l.item_name }));
+    if (!lines.length) { toast.error("Isi minimal 1 barang dan jumlahnya."); return; }
+    const bad = form.lines.findIndex(problemOf);
+    setShowProblems(bad >= 0);
+    if (bad >= 0) {
+      const { item_name: nama } = form.lines[bad];
+      toast.error(`Baris ${bad + 1}${nama ? ` (${nama})` : ""}: ${problemOf(form.lines[bad])}`); return;
     }
     setSaving(true);
     try {
@@ -127,7 +165,7 @@ export default function PRForm() {
         source: form.source,
         request_date: form.request_date,
         needed_by: form.needed_by || null,
-        lines: form.lines.map(l => ({
+        lines: lines.map(l => ({
           item_id: l.item_id, item_name: l.item_name,
           qty: Number(l.qty), unit: l.unit,
           est_cost: Number(l.est_cost || 0), notes: l.notes,
@@ -135,7 +173,7 @@ export default function PRForm() {
         notes: form.notes,
         status: submit ? "submitted" : "draft",
       };
-      const res = await api.post("/procurement/prs", payload);
+      const res = await (editId ? api.put(`/procurement/prs/${editId}`, payload) : api.post("/procurement/prs", payload));
       const pr = unwrap(res);
       toast.success(submit ? "PR di-submit" : "Draft PR disimpan");
       markSaved();
@@ -153,7 +191,7 @@ export default function PRForm() {
         </Button>
         <PageHeader
           icon={FileText}
-          title="PR Baru"
+          title={editId ? "Ubah Draft PR" : "PR Baru"}
           subtitle="Ajukan permintaan pembelian. Simpan sebagai draft atau langsung ajukan untuk approval."
           className="mb-0 md:mb-0"
         />
@@ -203,10 +241,11 @@ export default function PRForm() {
             onValueChange={(v) => setForm(f => ({ ...f, source: v }))}
             options={[
               { value: "manual", label: "Manual" },
-              { value: "KDO", label: "KDO (Kebutuhan Direksi/Operasional)" },
-              { value: "BDO", label: "BDO (Bahan Direksi/Operasional)" },
+              { value: "KDO", label: "KDO (Kitchen Daily Order)" },
+              { value: "BDO", label: "BDO (Bar Daily Order)" },
             ]}
             ariaLabel="Sumber"
+            disabled={!!editId}
             className="glass-input w-full"
             testId="pr-source"
           />
@@ -235,7 +274,7 @@ export default function PRForm() {
         <DataTable
           rows={form.lines.map((ln, i) => ({ ...ln, _idx: i }))}
           keyField="_idx"
-          loading={!loaded}
+          loading={!loaded || !ready}
           loadingRows={2}
           stickyHeader={false}
           rowTestIdPrefix="pr-line-row"
@@ -265,11 +304,17 @@ export default function PRForm() {
               </>) },
             { key: "qty", label: "Qty", numeric: true,
               render: (ln) => (
-                <Input type="number" min="0" value={ln.qty}
-                  aria-label={`Qty baris ${ln._idx + 1}`}
-                  onChange={e => setLine(ln._idx, "qty", e.target.value)}
-                  className="glass-input h-9 text-right tabular-nums w-24"
-                  data-testid={`pr-line-qty-${ln._idx}`} />
+                <div>
+                  <QtyInput value={ln.qty}
+                    aria-label={`Qty baris ${ln._idx + 1}`}
+                    aria-invalid={showProblems && !!problemOf(ln)}
+                    onValueChange={v => setLine(ln._idx, "qty", v)}
+                    className="glass-input w-24 ml-auto"
+                    data-testid={`pr-line-qty-${ln._idx}`} />
+                  {showProblems && problemOf(ln) && (
+                    <p className="mt-1 text-xs text-destructive text-right whitespace-normal" data-testid={`pr-line-problem-${ln._idx}`}>{problemOf(ln)}</p>
+                  )}
+                </div>
               ) },
             { key: "unit", label: "Unit",
               render: (ln) => (
@@ -280,10 +325,10 @@ export default function PRForm() {
               ) },
             { key: "est_cost", label: "Est. harga", numeric: true,
               render: (ln) => (
-                <Input type="number" min="0" value={ln.est_cost}
+                <MoneyInput value={ln.est_cost}
                   aria-label={`Estimasi harga baris ${ln._idx + 1}`}
-                  onChange={e => setLine(ln._idx, "est_cost", e.target.value)}
-                  className="glass-input h-9 text-right tabular-nums w-32" data-testid={`pr-line-est-cost-${ln._idx}`} />
+                  onValueChange={v => setLine(ln._idx, "est_cost", v)}
+                  className="glass-input w-32 ml-auto" data-testid={`pr-line-est-cost-${ln._idx}`} />
               ) },
             { key: "subtotal", label: "Subtotal", numeric: true,
               render: (ln) => {

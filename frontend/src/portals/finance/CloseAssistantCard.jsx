@@ -1,5 +1,6 @@
-/** Asisten tutup buku: checklist kesiapan per periode (Daily Sales belum divalidasi, GRNI, AP jatuh tempo, rekonsiliasi
- * bank, kas kecil, payroll, penyusutan), fluktuasi akun vs bulan lalu, dan ringkasan AI opsional.
+/** Asisten tutup buku: checklist kesiapan per periode (daftar cek yang sama dengan Closing Wizard, dihitung server),
+ * fluktuasi akun vs bulan lalu (rentang hari yang sama selama bulannya masih berjalan; label dari server), dan ringkasan
+ * AI opsional.
  * Backend: GET /ai/finance/close/{period}?ai=. */
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -17,7 +18,8 @@ import { canOpenPath } from "@/lib/unifiedNav";
 import { fmtRp } from "@/lib/format";
 import { hasSodOverride } from "./cashBankShared";
 
-const PILL = { beres: ["confirmed", "Beres"], info: ["submitted", "Info"], warning: ["pending", "Perlu dicek"], kritis: ["rejected", "Wajib"] };
+const PILL = { beres: ["confirmed", "Beres"], info: ["submitted", "Perlu dilihat"], warning: ["pending", "Belum beres"], kritis: ["rejected", "Wajib"] };
+const PERIOD_STATUS = { open: "terbuka", closed: "ditutup", locked: "terkunci" };
 
 function lastMonths(n = 6) {
   const out = [];
@@ -67,7 +69,6 @@ export default function CloseAssistantCard() {
     catch (e) { toast.error(unwrapError(e)); } finally { setAiBusy(false); }
   };
   const open = (path) => path && canOpenPath(user, path.split("?")[0]);
-  const todo = (data?.checklist || []).filter((i) => i.status !== "beres").length;
 
   return (
     <Card className="p-4 space-y-3" data-testid="close-assistant">
@@ -82,9 +83,10 @@ export default function CloseAssistantCard() {
       {!data ? <p className="text-sm text-muted-foreground">Memuat…</p> : (
         <>
           <p className="text-sm">
-            Periode <b>{data.status_periode === "locked" ? "terkunci" : "terbuka"}</b> ·{" "}
-            {data.siap_tutup ? <span className="text-emerald-700 dark:text-emerald-400">siap ditutup</span>
-              : <span className="text-amber-800 dark:text-amber-400">{todo} hal perlu diselesaikan</span>}
+            Periode <b>{PERIOD_STATUS[data.status_periode] || "—"}</b> ·{" "}
+            {data.siap_tutup ? <span className="text-emerald-700 dark:text-emerald-400">semua cek beres</span>
+              : <span className="text-amber-800 dark:text-amber-400">{data.belum_beres ?? "—"} hal belum beres</span>}
+            {data.perlu_dilihat > 0 && <span className="text-muted-foreground"> · {data.perlu_dilihat} perlu dilihat</span>}
           </p>
           <ul className="divide-y divide-border" data-testid="close-checklist">
             {(data.checklist || []).map((i) => (
@@ -106,13 +108,15 @@ export default function CloseAssistantCard() {
           </ul>
           {(data.fluktuasi || []).length > 0 && (
             <div className="space-y-2">
-              <h4 className="text-sm font-medium">Fluktuasi akun vs bulan lalu (≥ 20% & ≥ Rp1 jt)</h4>
+              <h4 className="text-sm font-medium">
+                Fluktuasi akun {data.pembanding?.label || "vs bulan lalu"} (≥ 20% & ≥ Rp1 jt)
+              </h4>
               <DataTable keyField="akun" rows={data.fluktuasi} rowTestIdPrefix="close-flux" loading={!data}
                 empty={<p className="p-3 text-sm text-muted-foreground">Tidak ada fluktuasi besar.</p>}
                 columns={[
                   { key: "akun", label: "Akun", primary: true },
-                  { key: "periode_ini", label: "Periode ini", numeric: true, render: (r) => fmtRp(r.periode_ini) },
-                  { key: "periode_lalu", label: "Bulan lalu", numeric: true, hideOnMobile: true, render: (r) => fmtRp(r.periode_lalu) },
+                  { key: "periode_ini", label: data.pembanding?.current_label || "Periode ini", numeric: true, render: (r) => fmtRp(r.periode_ini) },
+                  { key: "periode_lalu", label: data.pembanding?.previous_label || "Bulan lalu", numeric: true, hideOnMobile: true, render: (r) => fmtRp(r.periode_lalu) },
                   { key: "persen", label: "Perubahan", numeric: true, render: (r) => (r.persen != null ? `${r.persen > 0 ? "+" : ""}${r.persen}%` : "baru") },
                 ]} />
             </div>

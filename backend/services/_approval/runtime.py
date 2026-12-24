@@ -67,9 +67,9 @@ async def approve(
     # Status must be approvable: submitted | awaiting_approval | draft (for some)
     cur_status = entity.get(ENTITY_STATUS_FIELD.get(entity_type, "status"))
     if cur_status not in ("submitted", "awaiting_approval"):
-        if cur_status in ("approved", "rejected", "cancelled", "paying", "paid"):
-            raise ConflictError(f"Status saat ini tidak dapat di-approve: {cur_status}")
-        raise ValidationError(f"Status saat ini tidak dapat di-approve: {cur_status}")
+        if cur_status != "draft":
+            raise ConflictError("Dokumen ini sudah diputuskan atau dibatalkan, jadi tidak bisa disetujui lagi. Muat ulang halaman.")
+        raise ValidationError("Dokumen ini belum diajukan, jadi belum bisa disetujui.")
     state = await evaluate(entity_type, entity)
     if state["is_rejected"]:
         raise ValidationError("Entity sudah ditolak")
@@ -161,9 +161,7 @@ async def reject(
 
     cur_status = entity.get(ENTITY_STATUS_FIELD.get(entity_type, "status"))
     if cur_status not in ("submitted", "awaiting_approval", "draft"):
-        if cur_status in ("approved", "rejected", "cancelled", "paying", "paid"):
-            raise ConflictError(f"Status saat ini tidak dapat di-reject: {cur_status}")
-        raise ValidationError(f"Status saat ini tidak dapat di-reject: {cur_status}")
+        raise ConflictError("Dokumen ini sudah diputuskan atau dibatalkan, jadi tidak bisa ditolak lagi. Muat ulang halaman.")
 
     state = await evaluate(entity_type, entity)
     # Draft belum masuk antrean, tetapi penyetuju tahap pertama boleh menolaknya: dinilai seperti dokumen yang diajukan.

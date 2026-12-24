@@ -108,6 +108,19 @@ async def total_sales_sen(**crit) -> int:
     return int(rows[0]["total"] or 0) if rows else 0
 
 
+async def sales_by_day_outlet(**crit) -> list[dict]:
+    """Σ per (tanggal, toko): `{"date", "outlet_id", "total" (sen), "trx"}` — dasar "toko mana sudah melapor hari itu"
+    (`services/sales_days.py`). Hari tanpa laporan tidak punya baris (bukan baris bernilai 0)."""
+    rows = await get_db().daily_sales.aggregate([
+        {"$match": _sales_q(**crit)},
+        {"$group": {"_id": {"date": "$sales_date", "outlet_id": "$outlet_id"},
+                    "total": {"$sum": {"$ifNull": ["$grand_total_sen", 0]}},   # ADR-0012: Σ integer sen
+                    "trx": {"$sum": {"$ifNull": ["$transaction_count", 0]}}}},
+    ]).to_list(None)
+    return [{"date": r["_id"].get("date"), "outlet_id": r["_id"].get("outlet_id"), "total": int(r["total"] or 0),
+             "trx": int(r["trx"] or 0)} for r in rows]
+
+
 async def sum_service_charge_sen(**crit) -> int:
     """Σ service charge (sen) — basis distribusi service charge karyawan."""
     rows = await get_db().daily_sales.aggregate([

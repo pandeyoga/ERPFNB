@@ -13,6 +13,7 @@ import AsyncButton from "@/components/shared/AsyncButton";
 import { Button } from "@/components/ui/button";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import { Input } from "@/components/ui/input";
+import { MoneyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -37,7 +38,8 @@ import { cn } from "@/lib/utils";
 import { useOutletScopeCtx } from "./OutletScopeContext";
 
 import { fetchAll } from "@/lib/api";
-export default function PettyCashList({ embedded = false }) {
+/** `date` = tanggal yang sedang ditutup di End of Day: transaksi baru memakai tanggal itu. */
+export default function PettyCashList({ embedded = false, date }) {
   const { scopedOutlets, outletId, currentOutlet, setOutletId } = useOutletScopeCtx();
   const [showForm, setShowForm] = useState(false);
   const [pickOutlet, setPickOutlet] = useState(false);
@@ -287,7 +289,7 @@ export default function PettyCashList({ embedded = false }) {
       </div>
 
       <PettyCashForm
-        open={showForm} outletId={outletId} coas={coas}
+        open={showForm} outletId={outletId} date={date} coas={coas}
         onClose={() => setShowForm(false)}
         onSaved={() => { setShowForm(false); loadList(); }}
       />
@@ -350,7 +352,7 @@ function TypePill({ type }) {
   );
 }
 
-function PettyCashForm({ open, outletId, coas, onClose, onSaved }) {
+function PettyCashForm({ open, outletId, date, coas, onClose, onSaved }) {
   const [form, setForm] = useState(emptyForm());
   const [saving, setSaving] = useState(false);
   const [receiptBusy, setReceiptBusy] = useState(false);
@@ -358,10 +360,10 @@ function PettyCashForm({ open, outletId, coas, onClose, onSaved }) {
 
   useEffect(() => {
     if (open) {
-      setForm({ ...emptyForm(), txn_date: todayJakartaISO() });
+      setForm({ ...emptyForm(), txn_date: date || todayJakartaISO() });
       setIdemKey(newIdempotencyKey());
     }
-  }, [open]);
+  }, [open, date]);
 
   if (!open) return null;
 
@@ -482,11 +484,11 @@ function PettyCashForm({ open, outletId, coas, onClose, onSaved }) {
             </div>
             <div>
               <Label htmlFor="pc-amount-input" className="text-xs md:text-sm font-medium">Nominal *</Label>
-              <Input
+              <MoneyInput
                 id="pc-amount-input"
-                type="number" min="0" value={form.amount}
-                onChange={e => setForm(f => ({ ...f, amount: e.target.value }))}
-                className="glass-input mt-1 tabular-nums" data-testid="pc-amount"
+                value={form.amount}
+                onValueChange={v => setForm(f => ({ ...f, amount: v }))}
+                className="glass-input mt-1" data-testid="pc-amount"
               />
             </div>
           </div>

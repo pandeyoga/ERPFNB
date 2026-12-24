@@ -100,6 +100,24 @@ async def require_ref(coll: str, ref_id: Optional[str], *, field: str, postable:
     return (await require_refs(coll, [ref_id], field=field, postable=postable))[ref_id]
 
 
+async def known_id(coll: str, ref_id: Optional[str]) -> Optional[str]:
+    """`ref_id` bila masternya ada (belum dihapus; nonaktif boleh), selain itu None. Untuk data LAMA yang rujukannya
+    rusak: jurnal bertoko tak dikenal hilang dari laporan per toko (M-475)."""
+    if ref_id in (None, ""):
+        return None
+    d = await get_db()[coll].find_one({"id": ref_id, "deleted_at": None}, {"_id": 1})
+    return ref_id if d else None
+
+
+async def item_labels(ids: Iterable) -> dict[str, dict]:
+    """{id barang: {name, unit}} untuk TAMPILAN dokumen (M-125) — barang nonaktif/terhapus ikut, dokumen lama tetap terbaca."""
+    wanted = list({i for i in ids or [] if isinstance(i, str) and i})
+    if not wanted:
+        return {}
+    cur = get_db().items.find({"id": {"$in": wanted}}, {"_id": 0, "id": 1, "name": 1, "unit_default": 1})
+    return {d["id"]: {"name": d.get("name"), "unit": d.get("unit_default")} async for d in cur}
+
+
 async def check_master_refs(coll: str, payload: dict, before: Optional[dict] = None) -> dict:
     """Validasi rujukan pada tulis Master Data (field yang berubah saja) + klasifikasi COA. Mengembalikan payload."""
     if coll == "chart_of_accounts":

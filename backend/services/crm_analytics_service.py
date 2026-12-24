@@ -11,6 +11,7 @@ from dateutil.relativedelta import relativedelta
 
 from core.db import get_db
 from core.money import cents_to_float
+from utils.rupiah import rp
 
 NOW = lambda: datetime.now(timezone.utc)  # noqa
 
@@ -432,7 +433,7 @@ async def clv() -> dict:
         for i, cnt in enumerate(buckets):
             lo = round(i * bucket_size / 1000) * 1000
             hi = round((i + 1) * bucket_size / 1000) * 1000
-            histogram.append({"range": f"Rp {lo:,.0f}–{hi:,.0f}", "count": cnt})
+            histogram.append({"range": f"{rp(lo)}–{rp(hi)}", "count": cnt})
 
     return {
         "by_tier": [

@@ -42,6 +42,17 @@ async def resolve_ar_accounts() -> tuple[str, str, str]:
     return ar, rev, ppn
 
 
+async def invoice_outlet(invoice: dict) -> Optional[str]:
+    """Toko untuk jurnal invoice ini dan jurnal lanjutannya (pembayaran, write-off, credit note).
+
+    M-475: sudah berjurnal → toko yang dipakai jurnal invoice itu (`je_outlet_id`; invoice lama tanpa field ini
+    dijurnal tanpa toko = Pusat) supaya piutang per toko impas; draft → toko invoice bila ada di Master Data."""
+    if invoice.get("je_id"):
+        return invoice.get("je_outlet_id")
+    from services.master_refs import known_id
+    return await known_id("outlets", invoice.get("outlet_id"))
+
+
 async def _post_ar_je(invoice: dict, *, user_id: str) -> Optional[dict]:
     """Post AR opening JE: Dr AR Receivable, Cr Revenue + Cr PPN Keluaran. Failure raises (A6).
     P3/F2 (ADR-0012): baris jurnal dalam integer sen dari `*_sen` invoice — piutang di buku pembantu = GL persis."""
@@ -54,6 +65,7 @@ async def _post_ar_je(invoice: dict, *, user_id: str) -> Optional[dict]:
     if tax > 0:
         lines.append({"coa_id": ppn_id, "dr_sen": 0, "cr_sen": tax, "memo": "PPN Keluaran"})
     from services import journal_service
+    outlet = await invoice_outlet(invoice)
     je = await journal_service._post_journal(
         entry_date=invoice["invoice_date"],
         description=f"AR Invoice {invoice['invoice_no']}",
@@ -61,6 +73,7 @@ async def _post_ar_je(invoice: dict, *, user_id: str) -> Optional[dict]:
         source_id=invoice["id"],
         lines=lines,
         user_id=user_id,
+        dim_outlet=outlet,
     )
-    await get_db().ar_invoices.update_one({"id": invoice["id"]}, {"$set": {"je_id": je["id"]}})
+    await get_db().ar_invoices.update_one({"id": invoice["id"]}, {"$set": {"je_id": je["id"], "je_outlet_id": outlet}})
     return je

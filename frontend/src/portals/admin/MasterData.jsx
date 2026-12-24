@@ -38,6 +38,8 @@ const SCHEMA = {
       { key: "name", label: "Nama", required: true },
       { key: "name_local", label: "Nama (Bahasa)" },
       { key: "sku", label: "SKU" },
+      { key: "category_id", label: "Kategori", type: "ref", ref: "categories", emptyLabel: "— tanpa kategori —",
+        help: "Kategori menentukan akun GL barang ini saat dibeli lewat Urgent Purchase." },
       { key: "unit_default", label: "Satuan", required: true, default: "pcs" },
       { key: "conversion_units", label: "Konversi satuan", type: "units" },
       { key: "is_direct_purchase", label: "Pembelian Langsung", type: "bool" },
@@ -170,6 +172,10 @@ const SCHEMA = {
       { key: "type", label: "Tipe", type: "select", required: true, options: [
         { v: "item", l: "Item" }, { v: "expense", l: "Expense" }, { v: "revenue", l: "Revenue" },
       ]},
+      // M-247: akun beban/persediaan untuk belanja barang kategori ini (Urgent Purchase); kosong → dipilih saat menyetujui
+      { key: "gl_account_id", label: "Akun GL", type: "ref", ref: "chart-of-accounts", postableOnly: true,
+        emptyLabel: "— pilih saat menyetujui —",
+        help: "Akun untuk Urgent Purchase barang di kategori ini. Bila kosong, akunnya harus dipilih setiap kali menyetujui." },
       { key: "active", label: "Aktif", type: "bool", default: true },
     ],
     columns: ["code", "name", "type", "active"],

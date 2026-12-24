@@ -783,7 +783,9 @@
   {
    "label": "Overview",
    "path": "/outlet",
-   "perms": [],
+   "perms": [
+    "outlet.daily_sales.read"
+   ],
    "portal": "Outlet",
    "section": "Overview",
    "tours": [
@@ -859,7 +861,9 @@
   {
    "label": "Budget Toko",
    "path": "/outlet/budget",
-   "perms": [],
+   "perms": [
+    "outlet_budget.read"
+   ],
    "portal": "Outlet",
    "section": "Budget Toko",
    "tours": [
@@ -895,8 +899,7 @@
    "label": "Stock Check",
    "path": "/outlet/inventory/stock-check",
    "perms": [
-    "inventory.balance.read",
-    "inventory.view"
+    "inventory.balance.read"
    ],
    "portal": "Outlet",
    "section": "Outlet Inventory",
@@ -920,8 +923,7 @@
    "label": "Usage Log",
    "path": "/outlet/inventory/usage",
    "perms": [
-    "inventory.movement.read",
-    "inventory.view"
+    "inventory.movement.read"
    ],
    "portal": "Outlet",
    "section": "Outlet Inventory",
@@ -1369,6 +1371,12 @@
   "/inventory/valuation": [
    "inventory.valuation.read"
   ],
+  "/outlet": [
+   "outlet.daily_sales.read"
+  ],
+  "/outlet/budget": [
+   "outlet_budget.read"
+  ],
   "/outlet/crm": [
    "crm.view",
    "reservations.read"
@@ -1385,24 +1393,22 @@
    "outlet.daily_sales.read"
   ],
   "/outlet/daily-sales/:id/edit": [
-   "outlet.daily_sales.read"
+   "outlet.daily_sales.create"
   ],
   "/outlet/daily-sales/new": [
-   "outlet.daily_sales.read"
+   "outlet.daily_sales.create"
   ],
   "/outlet/end-of-day": [
    "outlet.daily_close.execute"
   ],
   "/outlet/inventory/stock-check": [
-   "inventory.balance.read",
-   "inventory.view"
+   "inventory.balance.read"
   ],
   "/outlet/inventory/transfers": [
    "inventory.transfer"
   ],
   "/outlet/inventory/usage": [
-   "inventory.movement.read",
-   "inventory.view"
+   "inventory.movement.read"
   ],
   "/outlet/menu": [
    "menu.item.read"
@@ -1458,6 +1464,9 @@
   ],
   "/procurement/pr/:id": [
    "procurement.pr"
+  ],
+  "/procurement/pr/:id/edit": [
+   "procurement.pr.create"
   ],
   "/procurement/pr/new": [
    "procurement.pr.create"
@@ -1768,7 +1777,7 @@
      "title": "Stock Check"
     },
     {
-     "content": "KPI Low Stock menyorot item di bawah par — prioritas untuk re-order.",
+     "content": "KPI Perlu Restock menghitung item yang habis atau di bawah batas minimumnya. Ketuk untuk menampilkan item itu saja.",
      "title": "Item Menipis"
     },
     {
@@ -3130,7 +3139,7 @@
      "title": "Scan Manual"
     },
     {
-     "content": "Filter berdasarkan:\n\n• Tipe — journal, sales, inventory, AP\n• Severity — Critical/High/Medium/Low\n• Status — Open/Resolved/Ignored",
+     "content": "Filter berdasarkan:\n\n• Tipe — journal, sales, inventory, AP\n• Severity — Severe/Mild\n• Status — bawaan Belum selesai, atau pilih satu status",
      "title": "Filter Anomali"
     },
     {
@@ -3706,7 +3715,7 @@
      "title": "Pilih Outlet"
     },
     {
-     "content": "Isi item, qty, tipe (plus/minus), alasan, dan upload foto bukti. Adjustment perlu approval sebelum stok berubah.",
+     "content": "Pilih jenis dulu (Terbuang, Rusak, Kedaluwarsa, Koreksi kurang, atau Koreksi tambah), lalu isi item dan jumlahnya tanpa tanda minus. Layar menulis akibatnya, misalnya \"Stok 12 kg menjadi 9 kg\". Adjustment perlu approval sebelum stok berubah.",
      "title": "Buat Adjustment Baru"
     },
     {
@@ -3832,7 +3841,7 @@
      "title": "Sales Analytics"
     },
     {
-     "content": "Pilih periode (Today/Week/Month/Quarter/YTD/Custom), filter brand & outlet multi-select. URL akan auto-update untuk share/deep-link.",
+     "content": "Pilih bulan laporan, lalu saring brand & outlet (boleh lebih dari satu). Pilihan Brand/Toko di bagian atas layar juga ikut dipakai.",
      "title": "Filter Bar"
     },
     {
@@ -3844,7 +3853,7 @@
      "title": "Live Mode"
     },
     {
-     "content": "Export snapshot dashboard ke PDF untuk meeting. Includes filter context & timestamp.",
+     "content": "Unduh laporan PDF dari data yang sedang tampil: angka lengkap, cakupan brand/toko, periode, dan waktu cetak.",
      "title": "Ekspor PDF"
     },
     {
@@ -3940,7 +3949,7 @@
      "title": "Scan Manual"
     },
     {
-     "content": "Filter berdasarkan severity (Critical/High/Medium), status, tipe anomali, dan rentang hari.",
+     "content": "Filter berdasarkan severity (Severe/Mild), status, tipe anomali, dan rentang waktu. Yang berat tampil lebih dulu; klik Muat lagi untuk sisanya.",
      "title": "Filter Anomali"
     },
     {

@@ -17,11 +17,11 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
+import { MoneyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
-import api from "@/lib/api";
+import api, { unwrap } from "@/lib/api";
 import { fmtRp } from "@/lib/format";
 import DataTable from "@/components/shared/DataTable";
 import PageHeader from "@/components/shared/PageHeader";
@@ -64,7 +64,7 @@ export default function OutletBudgetTracker() {
         const prRes = await api.get("/procurement/prs", {
           params: { per_page: 10, outlet_id: oid },
         });
-        const items2 = (prRes.data.data?.items || []).filter(
+        const items2 = (unwrap(prRes) || []).filter(
           (p) => ["kdo", "fdo", "bdo"].includes((p.source || "").toLowerCase()),
         );
         setRecentPRs(items2.slice(0, 10));
@@ -303,10 +303,10 @@ export default function OutletBudgetTracker() {
           <div className="space-y-3">
             <div>
               <Label htmlFor="req-amount" className="text-xs md:text-sm font-medium">Jumlah yang dibutuhkan (Rp) *</Label>
-              <Input
-                id="req-amount" type="number" min="0" step="100000"
-                value={reqAmount} onChange={(e) => setReqAmount(e.target.value)}
-                placeholder="Misal: 5000000" className="mt-1"
+              <MoneyInput
+                id="req-amount"
+                value={reqAmount} onValueChange={setReqAmount}
+                placeholder="Misal: 5.000.000" className="mt-1"
                 data-testid="input-req-amount"
               />
             </div>

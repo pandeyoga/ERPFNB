@@ -135,7 +135,7 @@ def test_par_window_uses_wib_days_regression(frozen, monkeypatch):
             {"outlet_id": "o1", "item_id": "beras", "movement_type": MT.ISSUE, "movement_date": "2026-11-22", "qty": -6,
              "ref_type": "test", "ref_id": "t2"},   # tepat 30 hari lalu → di dalam jendela
         ])
-        par = await ims._compute_par_from_outflow("beras", "o1", days=30, buffer_days=7)
+        par = (await ims.stock_check(outlet_ids=["o1"]))["items"][0]["par_level"]
         assert par == round(6 / 30 * 7, 2), par   # kode lama: (30 + 6) / 30 × 7 = 8.4
 
     asyncio.run(go())

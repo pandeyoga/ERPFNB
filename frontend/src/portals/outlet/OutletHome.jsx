@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import {
   Receipt, Wallet, ShoppingBag, ClipboardCheck, ArrowRight,
   CheckCircle2, AlertTriangle, Clock, FileText, Plus,
-  CalendarClock, ChefHat, Wine, CheckSquare, LayoutDashboard,
+  CalendarClock, CheckSquare, LayoutDashboard,
 } from "lucide-react";
 import { useOutletHome } from "@/hooks/useOutletDashboard";
 import CompactStatCard from "@/components/shared/CompactStatCard";
@@ -14,6 +14,17 @@ import { fmtRp, fmtDate, todayJakartaISO } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
 import OutletBriefingCard from "@/components/ai/OutletBriefingCard";
 import { useOutletScopeCtx } from "./OutletScopeContext";
+import { DAILY_ORDER_KINDS } from "./dailyOrderKinds";
+import { canOpenPath } from "@/lib/unifiedNav";
+
+const QUICK_ACTIONS = [
+  { to: "/outlet/daily-sales/new", icon: Receipt, label: "Buat Daily Sales", testId: "qa-ds" },
+  { to: "/outlet/petty-cash", icon: Wallet, label: "Catat Petty Cash", testId: "qa-pc" },
+  ...DAILY_ORDER_KINDS.map((k) => ({ to: `/outlet/daily-orders?type=${k.id}&new=1`, perm: k.perm, icon: k.icon, label: `Buat ${k.doc}`, testId: `qa-${k.id}` })),
+  { to: "/outlet/urgent-purchase", icon: ShoppingBag, label: "Urgent Purchase", testId: "qa-up" },
+  { to: "/outlet/end-of-day", icon: CheckSquare, label: "End of Day", testId: "qa-dc" },
+  { to: "/inventory/opname", icon: ClipboardCheck, label: "Mulai Opname", testId: "qa-opname" },
+];
 
 export default function OutletHome() {
   const { user, can } = useAuth();
@@ -59,6 +70,7 @@ export default function OutletHome() {
         ? `Semua ${scopeOutletCount} outlet dalam scope Anda`
         : "Tidak ada outlet";
 
+  const quickActions = QUICK_ACTIONS.filter((a) => canOpenPath(user, a.to) && (!a.perm || can(a.perm)));
   const firstName = user?.full_name?.split(" ")[0] || "";
 
   return (
@@ -148,8 +160,8 @@ export default function OutletHome() {
           title="Daily Sales Hari Ini"
           status={salesToday?.status}
           accent="aurora-1"
-          actionLabel={salesToday?.id ? "Lanjutkan / Lihat" : "Buat Draft"}
-          actionTo={salesToday?.id ? `/outlet/daily-sales/${salesToday.id}` : `/outlet/daily-sales/new`}
+          actionLabel={salesToday?.id ? "Lanjutkan / Lihat" : can("outlet.daily_sales.create") ? "Buat Draft" : "Belum ada laporan"}
+          actionTo={salesToday?.id ? `/outlet/daily-sales/${salesToday.id}` : can("outlet.daily_sales.create") ? `/outlet/daily-sales/new` : null}
           testId="task-daily-sales"
         >
           {salesToday ? (
@@ -206,13 +218,7 @@ export default function OutletHome() {
       <section data-testid="outlet-quick-actions">
         <h2 className="text-base md:text-lg font-semibold mb-2">Aksi Cepat</h2>
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          <QuickActionTile to="/outlet/daily-sales/new" icon={Receipt} label="Buat Daily Sales" testId="qa-ds" />
-          <QuickActionTile to="/outlet/petty-cash" icon={Wallet} label="Catat Petty Cash" testId="qa-pc" />
-          <QuickActionTile to="/outlet/daily-orders?type=kdo" icon={ChefHat} label="Buat KDO" testId="qa-kdo" />
-          <QuickActionTile to="/outlet/daily-orders?type=bdo" icon={Wine} label="Buat BDO" testId="qa-bdo" />
-          <QuickActionTile to="/outlet/urgent-purchase" icon={ShoppingBag} label="Urgent Purchase" testId="qa-up" />
-          <QuickActionTile to="/outlet/end-of-day" icon={CheckSquare} label="End of Day" testId="qa-dc" />
-          <QuickActionTile to="/inventory/opname" icon={ClipboardCheck} label="Mulai Opname" testId="qa-opname" />
+          {quickActions.map((a) => <QuickActionTile key={a.testId} {...a} />)}
         </div>
       </section>
 

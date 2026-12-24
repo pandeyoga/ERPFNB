@@ -4,7 +4,7 @@ from typing import Literal, Optional
 from fastapi import APIRouter, Body, Depends, Query
 from fastapi.responses import Response
 
-from core.exceptions import ok_envelope
+from core.exceptions import ValidationError, ok_envelope
 from core.scope import narrow_to_brand
 from core.security import (
     enforce_outlet_scope,
@@ -16,10 +16,11 @@ from core.security import (
 )
 from models.money_in import GoodsReceiptIn  # P1-10: body bermodel (validasi di batas)
 from models.procurement_in import (GrReverseIn, NoteIn, PoEmailIn, PurchaseOrderIn,  # G9 (P3)
-                                   PurchaseRequestIn, ReasonIn)
+                                   PrUpdateIn, PurchaseRequestIn, ReasonIn)
 from services._inventory.units import load_items, units_of
 from services import (
     approval_service,
+    kdo_bdo_service,
     po_pdf_service,
     procurement_service,
     procurement_workboard_service,
@@ -56,7 +57,9 @@ async def _po_in_scope(id_: str, user: dict) -> dict:
 @router.get("/item-units")
 async def item_units(item_ids: str = Query(..., max_length=8000, description="id item dipisah koma"),
                      user: dict = Depends(require_any_perm("procurement.pr.create", "procurement.po.create",
-                                                           "procurement.rfq.create", "procurement.gr.create"))):
+                                                           "procurement.rfq.create", "procurement.gr.create",
+                                                           "outlet.kdo.create", "outlet.bdo.create",
+                                                           "outlet.fdo.create"))):
     """M-162: satuan yang boleh dipakai per item (1 `unit` = `factor` satuan dasar) untuk pilihan satuan di form."""
     items = await load_items(s.strip() for s in item_ids.split(","))
     return ok_envelope({id_: units_of(it) for id_, it in items.items()})
@@ -111,6 +114,25 @@ async def submit_pr(id_: str, user: dict = Depends(require_perm("procurement.pr.
     """R2-06: ajukan PR draft (draft → submitted, cek anggaran outlet)."""
     await _pr_in_scope(id_, user)
     return ok_envelope(await procurement_service.submit_pr(id_, user=user))
+
+
+@router.put("/prs/{id_}")
+async def update_pr(id_: str, body: PrUpdateIn, user: dict = Depends(require_perm("procurement.pr.create"))):
+    """M-127: ubah PR draft (`status: submitted` = simpan lalu ajukan)."""
+    pr, payload = await _pr_in_scope(id_, user), body.to_payload()
+    if payload.get("outlet_id"):
+        enforce_outlet_scope(user, payload["outlet_id"])
+    if pr.get("source") in kdo_bdo_service.KINDS:
+        raise ValidationError("Pesanan dapur/bar/floor diubah lewat menu Outlet > Daily Orders.")
+    return ok_envelope(await procurement_service.update_pr(id_, payload, user=user))
+
+
+@router.post("/prs/{id_}/cancel")
+async def cancel_pr(id_: str, body: Optional[ReasonIn] = Body(None),
+                    user: dict = Depends(require_perm("procurement.pr.create"))):
+    """M-127: batalkan PR yang belum disetujui siapa pun."""
+    await _pr_in_scope(id_, user)
+    return ok_envelope(await procurement_service.cancel_pr(id_, user=user, reason=body.reason if body else None))
 
 
 @router.post("/prs/{id_}/approve")

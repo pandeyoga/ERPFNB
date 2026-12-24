@@ -237,7 +237,11 @@ async def _readers(db, ctx) -> dict:
     out["anom_ap"] = await detectors.detect_ap_cash_spike(period=period)
     out["auditor"] = await auditor.run(days=60, user_id=A["id"])
     out["anomaly_events"] = await db.anomaly_events.find({}, {"_id": 0}).sort([("type", 1), ("title", 1)]).to_list(500)
-    out["close"] = await close.checklist(period, USER)
+    kartu = await close.checklist(period, USER)
+    # M-044 menambah cek lain ke daftar yang sama; sidik angka hanya untuk cek yang sudah ada sebelumnya + fluktuasi
+    lama = ("daily_sales", "grni", "ap_due", "bank_recon", "petty_cash", "urgent", "payroll", "depreciation",
+            "data_invariants")
+    out["close"] = {"checklist": [i for i in kartu["checklist"] if i["key"] in lama], "fluktuasi": kartu["fluktuasi"]}
     out["accrual"] = await close.accrual_proposals(period, USER)
     out["rec_vendor"] = await reconcile.vendor_statement(USER, vendor_id="v-1", closing_balance=150_000.0, rows=[
         {"tanggal": _d(5), "no_dokumen": "INV-7B-1", "nominal": 999_999.99},
@@ -269,6 +273,20 @@ async def _readers(db, ctx) -> dict:
     return out
 
 
+async def _tren_lama(svc) -> dict:
+    """M-059: ringkasan kini berhenti di hari lengkap terakhir. Dihitung ulang dengan jendela lama (7 hari s.d. hari ini,
+    hari kosong = 0) dari deret yang sama supaya golden tetap membuktikan angkanya."""
+    from services import executive_service
+    from tests.test_p3_money_f3 import trend_lama
+    new = await svc.trend_summary()
+    t14 = await executive_service.sales_trend(days=14)
+    t7 = await executive_service.sales_trend(days=7)
+    assert (new["last_7_total"], new["delta_pct"]) == (t7["total"], t7["comparison"]["delta_pct"])
+    totals = [s["total"] for s in trend_lama(t14, 14)["series"]]
+    last, prev = round(sum(totals[-7:]), 2), round(sum(totals[:-7]), 2)
+    return {"last_7_total": last, "prev_7_total": prev, "delta_pct": round((last - prev) / prev * 100, 2) if prev else 0}
+
+
 async def _readers_more(db) -> dict:
     """Pembaca tambahan F7b (matriks stok, saldo GL kas/bank, Excel performa toko, tren AI, PDF/email PO)."""
     import re
@@ -281,7 +299,7 @@ async def _readers_more(db) -> dict:
         "inv_matrix": await inventory_matrix_service.stock_balance_matrix(include_zero=True),
         "gl_bal": await cash_bank_service.gl_balances(coa_ids),
         "x_outlet": _xlsx_numbers(await rxs.generate_outlet_performance_excel(date_from=_d(40), date_to=_d(0))),
-        "trend": await ai_insights_service.trend_summary(),
+        "trend": await _tren_lama(ai_insights_service),
         "po_email": [int(x.replace(".", "")) for x in re.findall(r"Rp ([\d.]+)", html)],
     }
 
@@ -404,6 +422,13 @@ _SESUDAH = {
     "ds_sales": "14:11518605.44:02bb418f4458d9a4",
     "ds_csv": "12:11518601.44:a174829b3606023d",
     "ds_xlsx": "12:11518601.44:a174829b3606023d",
+    # M-027 (uji pemilik 2026-12): hari tanpa laporan & hari ini tidak lagi dihitung Rp 0, histori mulai dari hari pertama
+    # berdata, data < 30 hari tanpa tren & tanpa persentase; forecast guard & lognya memakai ramalan yang sama.
+    "forecast_sales": "140:936909165.08:e1e23a84800cdc46",
+    "forecast_exp": "137:56668414.61:d6d12dbc4d965653",
+    "fg_exp": "6:17841929.17:03b21164fbeeff7c",
+    "fg_rev": "6:55274897.53:b7a851eb62e8a914",
+    "fg_activity": "19:26667225.66:d5064d0deff6e7a7",
 }
 
 

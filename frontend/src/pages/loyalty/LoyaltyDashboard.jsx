@@ -9,6 +9,7 @@ import { useLoyaltyAuth } from "@/contexts/LoyaltyAuthContext";
 import LoyaltyUserDropdown from "@/components/loyalty/LoyaltyUserDropdown";
 import { toast } from "sonner";
 import axios from "axios";
+import { fmtDate } from "@/lib/format";
 
 const API_URL = process.env.REACT_APP_BACKEND_URL || "";
 
@@ -274,20 +275,20 @@ export default function LoyaltyDashboard() {
                         <div className="flex items-center gap-3">
                           <div
                             className="h-9 w-9 rounded-full flex items-center justify-center flex-shrink-0"
-                            style={{ background: tx.points > 0 ? "rgba(127,174,122,0.15)" : "rgba(224,107,90,0.15)" }}
+                            style={{ background: tx.points >= 0 ? "rgba(127,174,122,0.15)" : "rgba(224,107,90,0.15)" }}
                           >
-                            {tx.points > 0
+                            {tx.points >= 0
                               ? <TrendingUp className="h-4 w-4" style={{ color: "#7FAE7A" }} />
                               : <TrendingDown className="h-4 w-4" style={{ color: "#E06B5A" }} />}
                           </div>
                           <div>
                             <p className="text-sm font-medium" style={{ color: "#F0EAE0" }}>{tx.description}</p>
                             <p className="text-xs" style={{ color: "rgba(240,234,224,0.35)" }}>
-                              {new Date(tx.created_at).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" })}
+                              {fmtDate(tx.created_at)}
                             </p>
                           </div>
                         </div>
-                        <span className="font-bold text-sm tabular-nums" style={{ color: tx.points > 0 ? "#7FAE7A" : "#E06B5A" }}>
+                        <span className="font-bold text-sm tabular-nums" style={{ color: tx.points >= 0 ? "#7FAE7A" : "#E06B5A" }}>
                           {tx.points > 0 ? "+" : ""}{tx.points.toLocaleString("id-ID")}
                         </span>
                       </div>

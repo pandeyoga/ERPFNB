@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 
 from core.exceptions import ok_envelope
 from core.money import HALF_UP, cents_to_float, to_cents
-from core.security import current_user, require_any_perm, scoped_outlet_ids
+from core.security import current_user, require_any_perm, resolve_outlet_filter, scoped_outlet_ids
 from core.validators import (
     validate_date_range,
     validate_id_list,
@@ -45,31 +45,26 @@ _REPORT_READ_PERMS = (
 )
 
 
+# Cakupan laporan: None = tingkat Group (tanpa batas). Lingkup atau irisan yang KOSONG menjadi `_NOTHING` (id yang tidak
+# cocok apa pun), bukan `[]` — report builder, comparatives & ekspor membaca daftar kosong sebagai "tanpa filter".
+_NOTHING = ["__none__"]
+
+
 def _scope_brands(user: dict, requested: Optional[list[str]]) -> Optional[list[str]]:
-    """Intersect requested brand_ids with user's allowed brand_ids.
-    Super-admins ('*') get unrestricted access."""
-    if "*" in (user.get("permissions") or []):
-        return requested
-    user_brand_ids = user.get("brand_ids") or []
-    if not user_brand_ids:
-        return []
-    if requested:
-        allowed = [b for b in requested if b in user_brand_ids]
-        return allowed if allowed else user_brand_ids
-    return user_brand_ids
+    """Filter brand yang diminta ∩ brand pengguna. Pengguna tanpa daftar brand tidak dibatasi per brand — batas
+    tokonya tetap dari `_scope_outlets`; brand di luar daftar → kosong, bukan diganti brand sendiri."""
+    allowed = None if "*" in (user.get("permissions") or []) else (user.get("brand_ids") or None)
+    if not requested:
+        return allowed
+    return requested if allowed is None else [b for b in requested if b in allowed] or _NOTHING
 
 
 def _scope_outlets_user(user: dict, requested: Optional[list[str]]) -> Optional[list[str]]:
-    """Intersect requested outlet_ids with user's allowed outlet_ids."""
-    if "*" in (user.get("permissions") or []):
-        return requested
-    user_outlet_ids = user.get("outlet_ids") or []
-    if not user_outlet_ids:
-        return []
-    if requested:
-        allowed = [o for o in requested if o in user_outlet_ids]
-        return allowed if allowed else user_outlet_ids
-    return user_outlet_ids
+    """Toko yang diminta ∩ lingkup pengguna (`core.security.scoped_outlet_ids`); tanpa toko → kosong (fail-closed)."""
+    scope = scoped_outlet_ids(user)
+    if scope is None:
+        return requested or None
+    return [o for o in (requested or scope) if o in scope] or _NOTHING
 
 
 def _brand_narrow(outlets: Optional[list[str]]) -> Optional[list[str]]:
@@ -80,7 +75,7 @@ def _brand_narrow(outlets: Optional[list[str]]) -> Optional[list[str]]:
     if brand is None:
         return outlets
     narrowed = brand if outlets is None else [o for o in outlets if o in brand]
-    return narrowed or ["__none__"]
+    return narrowed or _NOTHING
 
 
 def _scope_outlets(user: dict, requested: Optional[list[str]]) -> Optional[list[str]]:
@@ -149,11 +144,14 @@ async def pivot(
     metric: str,
     period_from: Optional[str] = None,
     period_to: Optional[str] = None,
+    outlet_id: Optional[str] = None,
     user: dict = Depends(require_any_perm(*_REPORT_READ_PERMS)),
 ):
+    # M-063: konteks Brand/Toko ∩ lingkup pembaca (dulu semua toko untuk siapa pun); None = Group
     return ok_envelope(await reports_service.pivot_matrix(
         dim_x=dim_x, dim_y=dim_y, metric=metric,
         period_from=period_from, period_to=period_to,
+        outlet_ids=resolve_outlet_filter(user, outlet_id),
     ))
 
 
@@ -547,7 +545,7 @@ async def journal_ledger_excel(
     o_ids = validate_id_list(outlet_ids, field="outlet_ids")
     scope = await ledger_scope(user)
     if not scope.is_all:  # user terbatas: hanya toko miliknya, permintaan di luar akses tidak ikut
-        o_ids = [o for o in (o_ids or scope.outlet_ids) if o in scope.outlet_ids] or ["__none__"]
+        o_ids = [o for o in (o_ids or scope.outlet_ids) if o in scope.outlet_ids] or _NOTHING
     
     wb = await reports_service.generate_journal_ledger_excel(
         period_from=pf,
@@ -651,8 +649,8 @@ async def report_builder_excel(
         metrics=payload.metrics,
         period_from=payload.period_from,
         period_to=payload.period_to,
-        outlet_ids=payload.outlet_ids,
-        brand_ids=payload.brand_ids,
+        outlet_ids=_scope_outlets(user, payload.outlet_ids),     # dulu tanpa batas lingkup, beda dengan /builder/run
+        brand_ids=_scope_brands(user, payload.brand_ids),
         vendor_ids=payload.vendor_ids,
         category_ids=payload.category_ids,
         sort_by=payload.sort_by,
