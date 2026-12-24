@@ -45,6 +45,14 @@ export default [
   {
     files: ["src/**/__tests__/**/*.{js,jsx}", "src/**/*.test.{js,jsx}", "src/setupTests.js"],
     languageOptions: { globals: { ...globals.jest, ...globals.node } },
+    rules: {
+      // Jest menyimpan identitas modul lintas berkas tes dalam satu worker: tiruan tanpa `virtual` dan dengan `virtual` untuk
+      // komponen yang sama saling merusak, tergantung urutan jalan. Jadi semuanya virtual.
+      "no-restricted-syntax": ["error", {
+        selector: "CallExpression[callee.object.name='jest'][callee.property.name='mock'][arguments.0.value='react-router-dom'][arguments.length!=3]",
+        message: "Tiruan react-router-dom harus { virtual: true } (argumen ketiga jest.mock).",
+      }],
+    },
   },
   {
     files: ["src/setupProxy.js"],
