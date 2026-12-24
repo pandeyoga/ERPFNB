@@ -129,10 +129,11 @@ async def get_compare(
 async def accept_quote(
     rfq_id: str,
     vendor_id: str,
+    allow_incomplete: bool = Query(False, description="Terima walau ada barang yang tidak ditawar (barang itu tidak ikut ke PO)"),
     user: dict = Depends(require_perm("procurement.rfq.create")),
 ):
     await _rfq_in_scope(rfq_id, user)
-    result = await svc.accept_quote(rfq_id, vendor_id, user)
+    result = await svc.accept_quote(rfq_id, vendor_id, user, allow_incomplete=allow_incomplete)
     if not result:
         raise AuroraException('RFQ or quote not found', code='NOT_FOUND', field='vendor_id')
     return ok_envelope(result)

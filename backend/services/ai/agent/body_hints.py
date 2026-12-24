@@ -27,11 +27,17 @@ BODY_HINTS: dict[str, str] = {
         '{"reason": "<alasan wajib>", "reverse_date": "YYYY-MM-DD (opsional)"} — hanya GR yang hutangnya belum'
         ' dibayar/dipotong; stok, hutang & jurnal dibalik.'),
     "POST /api/procurement/grs/{id_}/approve-match": '{"note": "<catatan persetujuan selisih, wajib>"}',
+    "POST /api/procurement/prs/{id_}/close": (
+        '{"reason": "<alasan wajib>"} — tutup sisa PR yang sudah dipesan sebagian (barang sisanya tidak jadi dibeli).'),
     "POST /api/procurement/pos/{id_}/close": (
         '{"reason": "<alasan wajib>"} — tutup sisa PO berstatus partial (PO tanpa penerimaan: pakai cancel).'),
     "POST /api/rfq": (
         '{"title": "", "outlet_id": "", "brand_id": "", "deadline": "YYYY-MM-DD", "vendor_ids": ["<id vendor>"],'
-        ' "pr_ids": [], "notes": "", "items": [{"item_id": "", "item_name": "", "qty": 1, "uom": "kg"}]}'),
+        ' "pr_ids": [], "notes": "", "items": [{"item_id": "", "item_name": "", "qty": 1, "uom": "kg"}]}'
+        ' — outlet_id (toko tujuan PO) wajib.'),
+    "POST /api/rfq/{rfq_id}/quotes/{vendor_id}": (
+        '{"lines": [{"line_id": "<line_id barang dari GET RFQ>", "unit_price": 0, "moq": 1, "lead_time_days": 3}], "notes": ""}'
+        ' — barang yang tidak ditawar: kosongkan unit_price (bukan 0).'),
     # ---- Sourcing ----
     "POST /api/sourcing/offers": (
         '{"vendor_id": "", "item_id": "", "unit": "kg", "price": 0, "valid_from": "YYYY-MM-DD",'

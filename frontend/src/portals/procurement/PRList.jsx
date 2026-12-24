@@ -144,7 +144,14 @@ export default function PRList() {
             {
               key: "status",
               label: <span className="inline-flex items-center gap-1.5">Status <InlineHelp id="pr-status-workflow" size="xs" placement="top" /></span>,
-              render: pr => <StatusPill status={pr.status} />,
+              render: pr => (
+                <span className="inline-flex flex-wrap items-center gap-1.5">
+                  <StatusPill status={pr.status} />
+                  {pr.order_progress === "partial" && (
+                    <StatusPill status="partial" label={`Partial: sisa ${pr.lines.filter(ln => ln.qty_remaining > 0).length} item`} />
+                  )}
+                </span>
+              ),
             },
           ]}
           rows={items}

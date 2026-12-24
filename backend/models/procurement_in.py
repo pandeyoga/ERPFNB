@@ -86,6 +86,12 @@ class PrecheckPrIn(_LooseIn):
 
 # ───────────────────────────── PO ─────────────────────────────
 
+class PrLineRefIn(BodyIn):
+    """Baris PR yang dipenuhi baris PO ini (M-135) — diisi form PO; tanpa ini dicocokkan lewat item/nama."""
+    pr_id: ReqId
+    line_index: Annotated[int, Field(strict=True, ge=0, le=10_000)]
+
+
 class PoLineIn(BodyIn):
     item_id: Optional[Id] = None
     item_name: Optional[Short] = None
@@ -95,6 +101,7 @@ class PoLineIn(BodyIn):
     discount: Optional[Money] = None
     tax_rate: Optional[Percent] = None           # 0.11 atau 11 (persen) — service: > 1 → /100, maks 50%
     notes: Optional[Text] = None
+    pr_refs: Optional[list[PrLineRefIn]] = Field(None, max_length=200)
 
 
 class PurchaseOrderIn(BodyIn):
@@ -119,6 +126,7 @@ class PoEmailIn(BodyIn):
 # ───────────────────────────── RFQ ─────────────────────────────
 
 class RfqItemIn(BodyIn):
+    line_id: Optional[Id] = None                 # kunci baris; dibuat server bila kosong (M-147)
     line_no: Optional[Annotated[int, Field(strict=True, ge=1, le=10_000)]] = None
     item_id: Optional[Id] = None
     item_name: Optional[Short] = None
@@ -149,9 +157,10 @@ class RfqUpdateIn(_RfqFieldsIn):
 
 
 class RfqQuoteLineIn(BodyIn):
+    line_id: Optional[Id] = None                 # baris RFQ yang ditawar (M-147); tanpa ini dicocokkan item_id/urutan
     item_id: Optional[Id] = None
     item_name: Optional[Short] = None
-    unit_price: Optional[Money] = None
+    unit_price: Optional[Money] = None           # kosong/0 = supplier tidak menawar barang ini (M-148)
     moq: Optional[Annotated[float, Field(ge=0, le=QTY_MAX, strict=True, allow_inf_nan=False)]] = None
     lead_time_days: Optional[Annotated[int, Field(strict=True, ge=0, le=365)]] = None
     validity_date: OptDate = None

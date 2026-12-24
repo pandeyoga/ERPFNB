@@ -16,6 +16,7 @@ from core.exceptions import ForbiddenError, ConflictError, NotFoundError, ok_env
 from core.security import (current_user, enforce_outlet_scope, ensure_doc_scope, load_scoped, require_any_perm,
                            scoped_query)
 from models.master_in import MasterRecordIn
+from services._inventory.units import clean_conversion_units
 from services._journal._common import check_payment_method_master
 from services import master_refs, master_service
 
@@ -185,8 +186,12 @@ def _whitelisted(cfg: dict, payload: dict, before: Optional[dict] = None) -> dic
     return out
 
 
-def _check_item_flags(patch: dict) -> None:
-    """ADR-0013 / L-48: flag pelacakan batch/kedaluwarsa harus boolean (teks "false" dulu terbaca benar)."""
+def _check_item_flags(patch: dict, before: Optional[dict] = None) -> None:
+    """ADR-0013 / L-48: flag pelacakan batch/kedaluwarsa harus boolean (teks "false" dulu terbaca benar).
+    M-162: konversi satuan yang berubah dirapikan & diperiksa."""
+    units = patch.get("conversion_units")
+    if "conversion_units" in patch and units != (before or {}).get("conversion_units"):
+        patch["conversion_units"] = clean_conversion_units(units, {**(before or {}), **patch}.get("unit_default"))
     for k in ("track_batch", "track_expiry"):
         if k in patch and not isinstance(patch[k], bool):
             raise ValidationError(f"{k} harus true/false", field=k)
@@ -204,7 +209,7 @@ async def _check_gl_refs(cfg: dict, patch: dict, before: Optional[dict] = None) 
 async def _guard_item_change(item_id: str, before: dict, patch: dict) -> None:
     """L-34 / A2-15: satuan dasar item yang sudah bermutasi tidak boleh diganti — qty tersimpan dalam satuan dasar
     (L-16), mengganti `unit_default` membuat saldo lama terbaca dalam satuan lain."""
-    _check_item_flags(patch)
+    _check_item_flags(patch, before)
     from services._inventory.units import same_unit
     from services._inventory.valuation import has_stock_activity
     new = patch.get("unit_default")

@@ -77,7 +77,7 @@ export default function SupplierOffers() {
     <div className="space-y-3 lg:space-y-4" data-testid="sourcing-offers">
       <PageHeader
         title="Penawaran supplier"
-        subtitle="Harga yang ditawarkan supplier beserta masa berlakunya. Penawaran RFQ masuk otomatis."
+        subtitle="Harga yang ditawarkan supplier beserta masa berlakunya. Penawaran RFQ untuk barang dari daftar item masuk otomatis."
         actions={canOffers ? (
           <>
             {can("ai.agent.use") && <Button variant="outline" onClick={() => setAiOpen(true)} data-testid="offers-ai-pricelist"><Sparkles /> Analisis price list (AI)</Button>}
