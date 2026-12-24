@@ -339,7 +339,7 @@ function OvertimeTab() {
         <DialogContent className="max-w-md" data-testid="me-overtime-dialog">
           <DialogHeader>
             <DialogTitle>Ajukan Lembur</DialogTitle>
-            <DialogDescription>Ajukan sebelum atau paling lambat sehari setelah lembur.</DialogDescription>
+            <DialogDescription>Sebaiknya diajukan sebelum atau paling lambat sehari setelah lembur. Lembur yang lebih lama tetap bisa diajukan, atasan yang memutuskan.</DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
             <div className="space-y-1.5">

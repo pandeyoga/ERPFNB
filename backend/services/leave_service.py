@@ -165,10 +165,10 @@ async def _assert_within_quota(db, *, employee_id: str, leave_type: str,
     used = await _used_leave_days(db, employee_id, leave_type, year, exclude_id=exclude_id)
     remaining = quota - used
     if days_count > remaining:
+        label = next((t["name"] for t in LEAVE_TYPES if t["code"] == leave_type), leave_type)
         raise ValidationError(
-            f"Pengajuan cuti {days_count:g} hari melebihi sisa kuota '{leave_type}' "
-            f"({remaining:g} dari {quota} hari, terpakai {used:g}). "
-            f"Set allow_over_quota=true untuk cuti di luar kuota (mis. tanpa gaji).",
+            f"{days_count:g} hari melebihi sisa jatah {label} tahun {year}: sisa {max(remaining, 0):g} dari {quota} hari, "
+            f"terpakai {used:g}. Kurangi jumlah harinya, atau hubungi HR bila perlu cuti di luar jatah.",
             field="days_count",
         )
 
