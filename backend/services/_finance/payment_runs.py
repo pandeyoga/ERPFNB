@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import datetime, timezone
 from typing import Optional
 
 from pymongo.errors import PyMongoError
@@ -32,7 +31,7 @@ from services._money.spec import mark
 from services.master_refs import bank_gl_account
 from services.payment_service import payment_outlet
 from utils.number_series import next_doc_no
-from core.clock import now_iso as _now
+from core.clock import now_iso as _now, period_now, today_str
 
 _LEGACY_MSG = "Payment Request mingguan lama (hanya-baca) — bukan Payment; buat Payment baru di Keuangan › Payments"
 
@@ -81,8 +80,7 @@ async def get_payment_run(run_id: str) -> dict:
 
 async def kpi() -> dict:
     db = get_db()
-    now = datetime.now(timezone.utc)
-    period = now.strftime("%Y-%m")
+    period = period_now()   # bulan & tanggal WIB: 00:00–07:00 WIB dulu masih dihitung hari kemarin (UTC)
     base_q = {"deleted_at": None}
 
     draft_count = await db.payment_runs.count_documents({**base_q, "status": "draft"})
@@ -90,7 +88,7 @@ async def kpi() -> dict:
 
     # Posted this month
     start = f"{period}-01"
-    cap = now.strftime("%Y-%m-%d")
+    cap = today_str()
     posted_docs = await db.payment_runs.find({
         **base_q, "status": "posted",
         "payment_date": {"$gte": start, "$lte": cap},

@@ -11,7 +11,7 @@ from tests import test_p3_money_f2 as f2
 from tests.test_p3_money_f2 import A, B, run
 from tests.test_p2_finance_controls import _je
 from tests.test_p3_money_f3 import _d, _sales, db, frozen  # noqa: F401 — fixture dipakai bersama (dunia F2/F3)
-from tests.test_uat_e import _credit, _recon, _settle_world, _world
+from tests.test_uat_e import _credit, _gr, _recon, _settle_world, _world
 
 
 # ───────────────────────────── settlement salah toko ─────────────────────────────
@@ -226,3 +226,50 @@ def test_kas_kecil_per_toko_boleh_berbagi_akun(db, frozen):
         await _je(ctx, 250_000)
         return {r["code"]: r["has_journal"] for r in await cb.list_accounts()}
     assert run(go()) == {"BCA-1": True, "PC-1": False, "PC-2": False}
+
+
+# ───────────────────────────── Payment: sisa tagihan & bulan berjalan ─────────────────────────────
+
+def test_tagihan_yang_sudah_diajukan_tidak_ditawarkan_penuh_lagi(db, frozen):
+    """Dulu pilihan Payment tetap menampilkan sisa penuh, lalu simpan ditolak "melebihi sisa hutang (Rp 0)"."""
+    from core.exceptions import ValidationError
+    from services import gl_mapping, payment_service as ps
+
+    async def go():
+        ctx = await _world(db)
+        gr = await _gr("v-1", days_ago=5, terms=7, price=1_100_000, inv="INV-1")
+        ap = {"payee_type": "vendor", "payee_id": "v-1", "gr_id": gr["id"], "description": "Bayar beras",
+              "gl_debit_id": await gl_mapping.resolve("accounts_payable"), "bank_account_id": ctx["bank"]["id"]}
+
+        async def sisa():
+            return [g["outstanding"] for g in await ps.list_unpaid_grs() if g["gr_id"] == gr["id"]]
+        lihat = [await sisa()]
+        await ps.create_payment({**ap, "amount": 400_000}, user=A)
+        lihat.append(await sisa())
+        with pytest.raises(ValidationError) as e:
+            await ps.create_payment({**ap, "amount": 1_100_000}, user=A)
+        assert "Rp 700.000,00" in str(e.value)                       # format rupiah Indonesia, sama dengan sisa di layar
+        dua = await ps.create_payment({**ap, "amount": 700_000}, user=A)
+        lihat.append(await sisa())
+        await ps.cancel_payment(dua["id"], user=A, reason="salah vendor")
+        return lihat + [await sisa()]
+    assert run(go()) == [[1_100_000], [700_000], [], [700_000]]
+
+
+def test_kartu_payment_run_ikut_bulan_wib(db, monkeypatch):
+    """1 Des 00:30 WIB = 30 Nov 17:30 UTC: run hari itu harus masuk "bulan ini" (Desember)."""
+    from datetime import datetime
+    from core import clock
+    from services._finance import payment_runs as pr
+    monkeypatch.setattr(clock, "now_local", lambda: datetime(2026, 12, 1, 0, 30, tzinfo=clock.TZ))
+
+    async def go():
+        ctx = await f2._base(db)
+        pays = [await f2._approved_pay(ctx, 400_000), await f2._approved_pay(ctx, 600_000)]
+        r = await pr.create_payment_run({"payment_date": "2026-12-01", "bank_account_id": ctx["bank"]["id"],
+                                         "pay_ids": [p["id"] for p in pays]}, user=A)
+        await pr.confirm_payment_run(r["id"], user=A)
+        await pr.post_payment_run(r["id"], {}, user=B)
+        return await pr.kpi()
+    k = run(go())
+    assert k["period"] == "2026-12" and k["posted_this_month"] == {"count": 1, "amount": 1_000_000}

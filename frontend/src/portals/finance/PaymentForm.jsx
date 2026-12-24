@@ -138,7 +138,7 @@ export default function PaymentForm() {
     const found = unpaidGrs.find(g => candKey(g) === key);
     if (found?.match_status === "variance") toast.error("Tagihan ini punya selisih harga yang belum disetujui — setujui dulu di penerimaan barang (GR).");
     else if (found) onGrSelect(key);
-    else toast.error("Tagihan ini tidak bisa dipilih — mungkin sudah lunas. Pilih tagihan lain di daftar.");
+    else toast.error("Tagihan ini tidak bisa dipilih — mungkin sudah lunas atau sudah diajukan di Payment lain. Pilih tagihan lain di daftar.");
   // eslint-disable-next-line react-hooks/exhaustive-deps -- hanya sekali sesudah data master termuat
   }, [loading, search]);
 

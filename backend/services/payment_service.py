@@ -24,6 +24,7 @@ hutang" (GR/AP dikurangi Payment terbuka lain) dihitung dalam sen TANPA tolerans
 import re
 import logging
 import uuid
+from collections import defaultdict
 from core.clock import period_now as _biz_period, today_str as _biz_today  # SSOT-11: WIB business date
 from typing import Optional
 
@@ -749,9 +750,15 @@ def _paid_notice_key(pay_id: str, je_id: Optional[str]) -> str:
 # ====================== UNPAID GR LIST (payable candidates) ======================
 
 async def list_unpaid_grs() -> list[dict]:
-    """Return GR records that are unpaid/partial — to populate PAY form."""
+    """Tagihan yang masih bisa dibuatkan Payment. `outstanding` = sisa hutang DIKURANGI Payment lain yang masih berjalan
+    (sama dengan batas `_validate_gr_link`/`_validate_ap_link`); yang sudah diajukan penuh tidak ditawarkan lagi."""
     db = get_db()
     from services import procurement_reads
+    waiting: dict = defaultdict(int)     # gr_id / ap_ledger_id → sen yang sudah masuk Payment lain
+    async for p in db.payment_requests.find({"deleted_at": None, "status": {"$in": OPEN_PAY_STATUSES}},
+                                            {"_id": 0, "gr_id": 1, "ap_ledger_id": 1, "amount": 1, "amount_sen": 1}):
+        waiting[p.get("gr_id") or p.get("ap_ledger_id")] += read_cents(p, "amount")
+    waiting.pop(None, None)
     grs = await procurement_reads.find_grs(payment_status_not=GrPaymentStatus.PAID,
                                            status_not=list(GrStatus.VOIDED),  # P1-17: GR batal tidak punya hutang
                                            sort=[("receive_date", 1)])
@@ -766,7 +773,7 @@ async def list_unpaid_grs() -> list[dict]:
     for g in grs:
         total = read_cents(g, "grand_total")   # integer sen (ADR-0012)
         paid = read_cents(g, "paid_amount")
-        out_bal = total - paid - read_cents(g, "credited_amount")  # F3c: debit note potong hutang
+        out_bal = total - paid - read_cents(g, "credited_amount") - waiting.get(g["id"], 0)  # F3c: debit note potong hutang
         if out_bal <= 0:
             continue
         out.append({
@@ -786,6 +793,9 @@ async def list_unpaid_grs() -> list[dict]:
     # L-11: hutang tanpa GR (saldo awal hutang dari impor) juga bisa dipilih — dibayar lewat ap_ledger_id
     from services._finance.ap_settlement import open_ap_without_gr
     for ap in await open_ap_without_gr(db):
+        ap_left = read_cents(ap, "balance") - waiting.get(ap["id"], 0)
+        if ap_left <= 0:
+            continue
         out.append({
             "gr_id": None,
             "ap_ledger_id": ap["id"],
@@ -797,7 +807,7 @@ async def list_unpaid_grs() -> list[dict]:
             "receive_date": ap.get("invoice_date"),
             "grand_total": cents_to_float(read_cents(ap, "amount")),
             "paid_amount": cents_to_float(read_cents(ap, "amount") - read_cents(ap, "balance")),
-            "outstanding": cents_to_float(read_cents(ap, "balance")),
+            "outstanding": cents_to_float(ap_left),
             "payment_terms_days": 0,
             "opening": bool(ap.get("opening")),
             **store(ap),
