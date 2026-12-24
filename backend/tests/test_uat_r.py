@@ -4,6 +4,7 @@ Data lewat produsen asli (penjualan harian, service charge, payroll, `/me`, impo
 dengan aplikasi FastAPI asli; balapan memakai `tests/race.py`.
 """
 import datetime as dt
+import io
 
 import pytest
 
@@ -280,3 +281,105 @@ def test_r8_kasbon_bisa_dibatalkan_pemiliknya_selama_belum_diputuskan(app, db):
     (lain, ok, setuju, telat), st = run(go())
     assert lain.status_code in (400, 404) and ok.status_code == 200 and st == ["cancelled", "repaying"]
     assert setuju.status_code in (400, 409) and telat.status_code == 409 and "sudah" in _msg(telat)
+
+
+# ───────────────────────────── 5, 6, 7: impor Excel ─────────────────────────────
+
+def _isi_template(jenis: str, rows: list[dict], *, contoh: bool) -> bytes:
+    """Berkas dari template asli yang diunduh, contohnya dibiarkan atau dihapus/diganti seperti petunjuk di layar."""
+    from openpyxl import load_workbook
+    from services import excel_import_service as x
+    wb = load_workbook(io.BytesIO(x.generate_template(jenis)))
+    ws = wb.active
+    if not contoh:
+        ws.delete_rows(2)
+    for r in rows:
+        ws.append([r.get(k) for k, _l, _e in x.ENTITY_CONFIGS[jenis]["template_columns"]])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+async def _unggah(app, aksi: str, jenis: str, isi: bytes):
+    import httpx
+    from tests.test_p3_hr_races import _token
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://erp.test") as c:
+        return await c.post(f"/api/admin/bulk-import/{aksi}/{jenis}", headers={"Authorization": f"Bearer {_token(A)}"},
+                            files={"file": ("data.xlsx", isi)})
+
+
+def _staf(n: int, **kw) -> dict:
+    return {"code": f"S{n}", "full_name": f"Staf {n}", "outlet_code": "T1", "status": "active", **kw}
+
+
+@pytest.mark.parametrize("jenis", ["items", "vendors", "employees", "coa", "customers"])
+def test_r5_baris_contoh_dikenali_dari_isinya(jenis):
+    from services import excel_import_service as x
+    cols = x.ENTITY_CONFIGS[jenis]["template_columns"]
+    data = {**{k: ex for k, _l, ex in cols}, "code": "9911", "name": "Data Saya", "full_name": "Data Saya", "category": "Bar",
+            "unit": "pcs", "cost_method": "avg", "type": "asset", "normal_balance": "Dr", "outlet_code": "T1"}
+    for contoh in (True, False):
+        out = x.parse_excel(jenis, _isi_template(jenis, [data, {**data, "code": "9912"}], contoh=contoh))
+        assert [r["code"] for r in out["valid_rows"]] == ["9911", "9912"], (contoh, out)
+        assert out["total_rows"] == 2 and out["sample_skipped"] is contoh
+
+
+def test_r6_alasan_per_baris_dan_peringatan_email_tanpa_akun_ikut_dikirim(app, db):
+    async def go():
+        await _base(db)
+        rows = [_staf(1, email="belum-ada@contoh.com"), _staf(2, outlet_code="TIDAK-ADA"), _staf(3, email=STAFF["email"]),
+                _staf(4, full_name=None)]
+        r = await _unggah(app, "commit", "employees", _isi_template("employees", rows, contoh=False))
+        assert r.status_code == 200, r.text
+        return r.json()["data"]
+
+    d = run(go())
+    res = d["import_result"]
+    assert (res["created"], res["skipped"]) == (1, 2)
+    assert [(e["row_num"], e["data"]["code"]) for e in res["errors"]] == [(3, "S2"), (4, "S3")]     # nomor baris di Excel
+    assert "TIDAK-ADA" in res["errors"][0]["error"] and "karyawan lain" in res["errors"][1]["error"]
+    assert res["warnings"][0]["row_num"] == 2 and "belum-ada@contoh.com" in res["warnings"][0]["message"]
+    assert d["invalid_rows"][0]["row_num"] == 5 and "Full Name wajib diisi" in d["invalid_rows"][0]["errors"]
+
+
+def test_r7_sel_kosong_tidak_menghapus_data_tersimpan(app, db):
+    lama = {"vendors": ("vendors", {"code": "V1", "name": "PT Lama", "phone": "021-555", "bank_account": "1234567890",
+                                    "payment_terms_days": "45"}),
+            "customers": ("ar_customers", {"code": "C1", "name": "PT Lama", "email": "a@contoh.com", "credit_limit": "5000000",
+                                           "payment_terms_days": "21"}),
+            "items": ("items", {"code": "I1", "name": "Gula", "category": "Bar", "unit": "kg", "std_cost": "15000",
+                                "cost_method": "fifo", "min_stock": "7"}),
+            "employees": ("employees", {**_staf(1), "npwp": "012345678901000", "position": "Kasir", "status": "leave"}),
+            "coa": ("chart_of_accounts", {"code": "1199", "name": "Kas Uji", "type": "asset", "normal_balance": "Dr",
+                                          "parent_code": "1000", "is_header": "TRUE"})}
+    wajib = {"items": ("category", "unit"), "employees": ("full_name", "outlet_code"), "coa": ("type", "normal_balance")}
+
+    async def go():
+        await _base(db)
+        out = {}
+        for jenis, (coll, row) in lama.items():
+            await _unggah(app, "commit", jenis, _isi_template(jenis, [row], contoh=True))
+            before = await db[coll].find_one({"code": row["code"], "deleted_at": None}, {"_id": 0, "updated_at": 0})
+            sisa = {"code": row["code"], "name": row.get("name"), **{k: row[k] for k in wajib.get(jenis, ())}}
+            r = await _unggah(app, "commit", jenis, _isi_template(jenis, [sisa], contoh=True))
+            assert r.json()["data"]["import_result"]["updated"] == 1, r.text
+            out[jenis] = (before, await db[coll].find_one({"code": row["code"], "deleted_at": None}, {"_id": 0, "updated_at": 0}))
+        return out
+
+    for jenis, (before, after) in run(go()).items():
+        assert before == after, jenis
+
+
+def test_r5_berkas_lebih_dari_batas_ditolak_bukan_dipotong_diam_diam():
+    from core.exceptions import ValidationError
+    from services import excel_import_service as x
+    with pytest.raises(ValidationError, match="1.001 baris"):
+        x.parse_excel("vendors", _isi_template("vendors", [{"code": f"V{i}", "name": "X"} for i in range(1001)], contoh=True))
+
+
+def test_r5_angka_dan_tanggal_dari_excel_terbaca_utuh():
+    """Kolom angka yang sebagian kosong dulu terbaca desimal ("1234567890.0"); sel tanggal membawa jam."""
+    from services import excel_import_service as x
+    out = x.parse_excel("employees", _isi_template("employees", [
+        _staf(1, npwp=123456789012345, join_date=dt.datetime(2026, 1, 15)), _staf(2)], contoh=False))
+    assert out["valid_rows"][0]["npwp"] == "123456789012345" and out["valid_rows"][0]["join_date"] == "2026-01-15"

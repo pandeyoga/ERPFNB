@@ -18,20 +18,23 @@ import io
 import logging
 import re
 import uuid
+from datetime import datetime
 
 import pandas as pd
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
+from pymongo.errors import DuplicateKeyError
 
 from core.db import get_db
-from core.exceptions import ValidationError
-from core.money import HALF_UP, cents_to_float, to_cents
+from core.exceptions import AuroraException, ValidationError
+from core.money import HALF_UP, MoneyError, cents_to_float, to_cents
 from core.clock import now_iso as _now
 from services.master_refs import guard_employee_exit
 from services.master_service import check_employee_identity
 
 logger = logging.getLogger("aurora.excel_import")
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+MAX_ROWS = 1000  # Sprint D guardrail
 
 
 # ============================================================================
@@ -176,6 +179,22 @@ def generate_template(entity_type: str) -> bytes:
 # PARSING & VALIDATION
 # ============================================================================
 
+def _cell(value) -> str | None:
+    """Isi sel sebagai teks; kosong → None. Sel tanggal → YYYY-MM-DD (dulu ikut membawa jam)."""
+    if pd.isna(value):
+        return None
+    if isinstance(value, datetime):
+        return value.strftime("%Y-%m-%d")
+    return str(value).strip() or None
+
+
+def _is_sample(config: dict, row_data: dict) -> bool:
+    """Baris contoh bawaan template yang belum diubah — dikenali dari isinya. Dulu baris ke-2 selalu dibuang, sehingga
+    pengguna yang mengganti contohnya (sesuai petunjuk di layar) kehilangan data pertamanya tanpa pesan."""
+    return all((row_data[k] or "").casefold() == example.casefold()
+               for k, _label, example in config["template_columns"] if k in row_data)
+
+
 def parse_excel(entity_type: str, file_bytes: bytes) -> dict:
     """Parse Excel file and validate data.
     
@@ -184,7 +203,9 @@ def parse_excel(entity_type: str, file_bytes: bytes) -> dict:
         "entity_type": str,
         "total_rows": int,
         "valid_rows": list[dict],  # rows that passed validation
+        "valid_row_nums": list[int], # nomor baris Excel dari valid_rows (urutan sama)
         "invalid_rows": list[dict], # rows with errors: {row_num, data, errors}
+        "sample_skipped": bool,     # baris contoh template dilewati
         "summary": {"valid": int, "invalid": int}
     }
     """
@@ -193,20 +214,12 @@ def parse_excel(entity_type: str, file_bytes: bytes) -> dict:
 
     config = ENTITY_CONFIGS[entity_type]
 
-    MAX_ROWS = 1000  # Sprint D guardrail
-
     try:
-        # Read Excel (skip example row 2, start from row 3)
-        df = pd.read_excel(io.BytesIO(file_bytes), header=0)
-        df = df.iloc[1:]  # Skip example row
+        # dtype=object: angka dibaca apa adanya (kolom yang sebagian kosong dulu berubah jadi "1234567890.0")
+        df = pd.read_excel(io.BytesIO(file_bytes), header=0, dtype=object)
         df = df.dropna(how="all")  # Drop empty rows
     except Exception as e:
         raise ValidationError(f"Gagal membaca file Excel: {str(e)}")
-
-    # Guardrail: cap at MAX_ROWS
-    if len(df) > MAX_ROWS:
-        logger.warning(f"File has {len(df)} rows, capping at {MAX_ROWS}")
-        df = df.iloc[:MAX_ROWS]
 
     # Map header labels to field keys
     column_mapping = {}
@@ -218,27 +231,25 @@ def parse_excel(entity_type: str, file_bytes: bytes) -> dict:
                 column_mapping[col] = field_key
                 break
 
+    rows = [(idx + 2, {f: _cell(row[col]) for col, f in column_mapping.items()})      # nomor baris Excel (judul = 1)
+            for idx, row in df.iterrows()]
+    data_rows = [(n, d) for n, d in rows if not _is_sample(config, d)]
+    if len(data_rows) > MAX_ROWS:   # dulu kelebihannya dipotong tanpa pesan
+        raise ValidationError(f"Berkas berisi {len(data_rows):,} baris, paling banyak {MAX_ROWS:,} per unggahan. "
+                              .replace(",", ".") + "Bagi datanya menjadi beberapa berkas.")
+
     valid_rows = []
+    valid_row_nums = []
     invalid_rows = []
+    labels = {k: label.replace("*", "").strip() for k, label, _ in config["template_columns"]}
 
-    for idx, row in df.iterrows():
-        row_num = idx + 3  # Excel row number (header=1, example=2, data starts=3)
-        row_data = {}
+    for row_num, row_data in data_rows:
         errors = []
-
-        # Map columns to fields
-        for col, field_key in column_mapping.items():
-            value = row[col]
-            if pd.isna(value):
-                value = None
-            else:
-                value = str(value).strip()
-            row_data[field_key] = value
 
         # Validate required fields
         for required_field in config["required_fields"]:
             if not row_data.get(required_field):
-                errors.append(f"{required_field} is required")
+                errors.append(f"{labels[required_field]} wajib diisi")
 
         # Entity-specific validations
         validation_errors = _validate_entity_data(entity_type, row_data)
@@ -252,12 +263,15 @@ def parse_excel(entity_type: str, file_bytes: bytes) -> dict:
             })
         else:
             valid_rows.append(row_data)
+            valid_row_nums.append(row_num)
 
     return {
         "entity_type": entity_type,
-        "total_rows": len(df),
+        "total_rows": len(data_rows),
         "valid_rows": valid_rows,
+        "valid_row_nums": valid_row_nums,
         "invalid_rows": invalid_rows,
+        "sample_skipped": len(data_rows) < len(rows),
         "summary": {
             "valid": len(valid_rows),
             "invalid": len(invalid_rows),
@@ -271,21 +285,21 @@ def _validate_entity_data(entity_type: str, data: dict) -> list[str]:
 
     if entity_type == "items":
         if data.get("category") and data["category"] not in ["Kitchen", "Bar", "Beverage", "Cleaning", "Packaging"]:
-            errors.append("category must be one of: Kitchen, Bar, Beverage, Cleaning, Packaging")
+            errors.append("Category harus salah satu dari: Kitchen, Bar, Beverage, Cleaning, Packaging")
         if data.get("unit") and data["unit"] not in ["pcs", "kg", "liter", "box", "pack"]:
-            errors.append("unit must be one of: pcs, kg, liter, box, pack")
+            errors.append("Unit harus salah satu dari: pcs, kg, liter, box, pack")
         if data.get("cost_method") and data["cost_method"] not in ["avg", "fifo", "std"]:
-            errors.append("cost_method must be one of: avg, fifo, std")
+            errors.append("Cost Method harus salah satu dari: avg, fifo, std")
 
     elif entity_type == "coa":
         if data.get("type") and str(data["type"]).lower() not in ["asset", "liability", "equity", "revenue", "cogs", "expense"]:
-            errors.append("type must be one of: asset, liability, equity, revenue, cogs, expense")
+            errors.append("Account Type harus salah satu dari: asset, liability, equity, revenue, cogs, expense")
         if data.get("normal_balance") and str(data["normal_balance"]).lower() not in ["dr", "cr", "debit", "credit"]:
-            errors.append("normal_balance must be Dr or Cr")
+            errors.append("Normal Balance harus Dr atau Cr")
 
     elif entity_type == "employees":
         if data.get("status") and str(data["status"]).lower() not in ["active", "leave", "terminated"]:
-            errors.append("status must be one of: active, leave, terminated")
+            errors.append("Status harus salah satu dari: active, leave, terminated")
         if data.get("email") and not _EMAIL_RE.match(data["email"]):
             errors.append(f"Email Akun Login tidak valid: {data['email']}")
 
@@ -296,7 +310,31 @@ def _validate_entity_data(entity_type: str, data: dict) -> list[str]:
 # IMPORT (UPSERT)
 # ============================================================================
 
-async def commit_import(entity_type: str, valid_rows: list[dict], user_id: str) -> dict:
+# Kolom Excel → field dokumen, bila namanya berbeda (kolom lain: nama yang sama).
+_DOC_FIELDS = {"bank_account": ("bank_account", "bank_account_no"), "parent_code": ("parent_id",), "is_header": ("is_postable",)}
+
+
+def _keep_stored(config: dict, row_data: dict, doc: dict) -> None:
+    """Sel kosong (atau kolom yang tidak ada di berkas) = "tidak diubah" untuk data yang sudah tersimpan — dulu NPWP,
+    telepon, rekening, batas kredit, dan status ikut terhapus/kembali ke bawaan. Mengosongkan isian dilakukan di layarnya."""
+    for column, _label, _example in config["template_columns"]:
+        if row_data.get(column) in (None, ""):
+            for field in _DOC_FIELDS.get(column, (column,)):
+                doc.pop(field, None)
+
+
+def _row_error(e: Exception) -> str:
+    """Alasan baris gagal dalam kalimat untuk pengguna; galat sistem tidak dibocorkan (rinciannya di log)."""
+    if isinstance(e, AuroraException):
+        return e.message
+    if isinstance(e, DuplicateKeyError):
+        return "Kode atau identitasnya sudah dipakai data lain. Periksa kode, NIK, dan email di baris ini."
+    if isinstance(e, (ValueError, MoneyError)):
+        return "Ada kolom angka yang isinya bukan angka. Tulis angkanya saja, tanpa huruf atau tanda titik."
+    return "Gagal disimpan karena gangguan sistem. Impor ulang baris ini; bila berulang, hubungi Admin."
+
+
+async def commit_import(entity_type: str, valid_rows: list[dict], user_id: str, row_nums: list[int] | None = None) -> dict:
     """Import valid rows to database (upsert based on unique key).
     
     Returns:
@@ -304,7 +342,8 @@ async def commit_import(entity_type: str, valid_rows: list[dict], user_id: str) 
         "created": int,
         "updated": int,
         "skipped": int,
-        "errors": list[dict],  # {data, error}
+        "errors": list[dict],    # {row_num, data, error}
+        "warnings": list[dict],  # {row_num, data, message}: tersimpan, tetapi ada yang perlu ditindaklanjuti
     }
     """
     if entity_type not in ENTITY_CONFIGS:
@@ -321,12 +360,14 @@ async def commit_import(entity_type: str, valid_rows: list[dict], user_id: str) 
     updated = 0
     skipped = 0
     errors = []
+    warnings = []
 
-    for row_data in valid_rows:
+    for i, row_data in enumerate(valid_rows):
+        row_num = row_nums[i] if row_nums else None
         try:
             unique_value = row_data.get(unique_key)
             if not unique_value:
-                errors.append({"data": row_data, "error": f"{unique_key} is required for upsert"})
+                errors.append({"row_num": row_num, "data": row_data, "error": "Kode wajib diisi"})
                 skipped += 1
                 continue
 
@@ -338,7 +379,9 @@ async def commit_import(entity_type: str, valid_rows: list[dict], user_id: str) 
             if entity_type == "employees":
                 outlet = await db.outlets.find_one({"code": doc.pop("_outlet_code", None), "deleted_at": None})
                 if not outlet:
-                    errors.append({"data": row_data, "error": "outlet_code tidak ditemukan"})
+                    errors.append({"row_num": row_num, "data": row_data, "error":
+                                   f"Kode toko '{row_data.get('outlet_code')}' tidak ditemukan. Samakan dengan kode di "
+                                   "Master Data › Outlets."})
                     skipped += 1
                     continue
                 doc["outlet_id"], doc["brand_id"] = outlet["id"], outlet.get("brand_id")
@@ -349,6 +392,9 @@ async def commit_import(entity_type: str, valid_rows: list[dict], user_id: str) 
                 pc = doc.pop("_parent_code", None)
                 parent = await db.chart_of_accounts.find_one({"code": pc, "deleted_at": None}) if pc else None
                 doc["parent_id"] = parent["id"] if parent else None
+
+            if existing:
+                _keep_stored(config, row_data, doc)
 
             # L-10 (audit 2026-12-12): upsert atomik pada kunci alami yang AKTIF — dulu find_one lalu insert_one (impor
             # paralel/ulang bisa menyisipkan dua kali) dan update_one tanpa `deleted_at` bisa menimpa baris terhapus.
@@ -365,10 +411,15 @@ async def commit_import(entity_type: str, valid_rows: list[dict], user_id: str) 
             else:
                 updated += 1
                 logger.info(f"Updated {entity_type}: {unique_key}={unique_value}")
+            if doc.get("email") and entity_type == "employees" and not (doc.get("user_id") or (existing or {}).get("user_id")):
+                warnings.append({"row_num": row_num, "data": row_data, "message":
+                                 f"Email {doc['email']} belum punya akun login, jadi karyawan ini belum tertaut. Buat "
+                                 "akunnya di Admin › Pengguna dengan email yang sama."})
 
         except Exception as e:
-            logger.error(f"Error importing row {row_data}: {str(e)}")
-            errors.append({"data": row_data, "error": str(e)})
+            # tanpa isi baris: berkasnya memuat data pribadi (NPWP, email)
+            logger.exception("Impor %s: baris %s (%s) gagal", entity_type, row_num, row_data.get(unique_key))
+            errors.append({"row_num": row_num, "data": row_data, "error": _row_error(e)})
             skipped += 1
 
     return {
@@ -376,6 +427,7 @@ async def commit_import(entity_type: str, valid_rows: list[dict], user_id: str) 
         "updated": updated,
         "skipped": skipped,
         "errors": errors,
+        "warnings": warnings,
     }
 
 
