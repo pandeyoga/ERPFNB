@@ -16,6 +16,7 @@ Features:
 """
 import io
 import logging
+import re
 import uuid
 
 import pandas as pd
@@ -26,8 +27,11 @@ from core.db import get_db
 from core.exceptions import ValidationError
 from core.money import HALF_UP, cents_to_float, to_cents
 from core.clock import now_iso as _now
+from services.master_refs import guard_employee_exit
+from services.master_service import check_employee_identity
 
 logger = logging.getLogger("aurora.excel_import")
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 # ============================================================================
@@ -83,6 +87,7 @@ ENTITY_CONFIGS = {
             ("join_date", "Join Date", "2026-01-15"),
             ("npwp", "NPWP", ""),
             ("status", "Status (active/leave/terminated)", "active"),
+            ("email", "Email Akun Login", "nama@contoh.com"),   # M-339: opsional; kosong/tanpa kolom = tautan tetap
         ],
         "required_fields": ["code", "full_name", "outlet_code"],
     },
@@ -281,6 +286,8 @@ def _validate_entity_data(entity_type: str, data: dict) -> list[str]:
     elif entity_type == "employees":
         if data.get("status") and str(data["status"]).lower() not in ["active", "leave", "terminated"]:
             errors.append("status must be one of: active, leave, terminated")
+        if data.get("email") and not _EMAIL_RE.match(data["email"]):
+            errors.append(f"Email Akun Login tidak valid: {data['email']}")
 
     return errors
 
@@ -335,6 +342,9 @@ async def commit_import(entity_type: str, valid_rows: list[dict], user_id: str) 
                     skipped += 1
                     continue
                 doc["outlet_id"], doc["brand_id"] = outlet["id"], outlet.get("brand_id")
+                if existing:   # M-341: berkasbon → tidak bisa ditandai keluar lewat impor (tanpa konfirmasi sadar)
+                    await guard_employee_exit(existing, doc, confirmed=False)
+                doc.update(await _employee_account(row_data.get("email"), existing))
             if entity_type == "coa":
                 pc = doc.pop("_parent_code", None)
                 parent = await db.chart_of_accounts.find_one({"code": pc, "deleted_at": None}) if pc else None
@@ -367,6 +377,19 @@ async def commit_import(entity_type: str, valid_rows: list[dict], user_id: str) 
         "skipped": skipped,
         "errors": errors,
     }
+
+
+async def _employee_account(email: str | None, existing: dict | None) -> dict:
+    """M-339: kolom "Email Akun Login" → email karyawan + tautan ke akun ber-email itu (bila akunnya sudah ada). Satu akun
+    satu karyawan: email/akun milik karyawan lain → galat baris (`check_employee_identity`). Kosong = tidak diubah."""
+    if not email:
+        return {}
+    link: dict = {"email": email.strip().lower()}
+    account = await get_db().users.find_one({"email": link["email"], "deleted_at": None}, {"_id": 0, "id": 1})
+    if account:
+        link["user_id"] = account["id"]
+    await check_employee_identity(link, exclude_id=(existing or {}).get("id"))
+    return link
 
 
 def _prepare_document(entity_type: str, row_data: dict, user_id: str, is_update: bool) -> dict:

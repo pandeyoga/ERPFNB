@@ -72,6 +72,15 @@ export function ScopeProvider({ children }) {
     };
   }, [user?.id]);
 
+  // Setelah brand/toko ditambah/diubah di Master Data (M-387): pemilih langsung memuatnya tanpa masuk ulang.
+  const reloadMaster = useCallback(async () => {
+    const [b, o] = await Promise.all([
+      fetchAll("/master/brands").catch(() => null), fetchAll("/master/outlets").catch(() => null)]);
+    const act = (r) => (unwrap(r) || []).filter((x) => x.active !== false).sort(byName);
+    if (b) setBrands(act(b));
+    if (o) setOutlets(act(o));
+  }, []);
+
   const userOutletIds = useMemo(() => user?.outlet_ids || [], [user?.outlet_ids]);
   const perms = user?.permissions || [];
   // Sama dengan server (services/_finance/scope.py): memegang semua toko = tingkat Group.
@@ -91,6 +100,10 @@ export function ScopeProvider({ children }) {
       total: outlets.filter((o) => o.brand_id === b.id).length,
     }))
     .filter((b) => b.outlets.length > 0), [brands, outlets, scopedOutlets]);
+
+  // Toko yang belum punya brand (atau brand-nya nonaktif) tidak masuk `tree` → tetap ditawarkan di pemilih (M-387).
+  const noBrandOutlets = useMemo(
+    () => scopedOutlets.filter((o) => !brands.some((b) => b.id === o.brand_id)), [brands, scopedOutlets]);
 
   const brandName = useCallback((id) => brands.find((b) => b.id === id)?.name || "", [brands]);
 
@@ -155,6 +168,8 @@ export function ScopeProvider({ children }) {
       brand,
       outlet,
       tree,
+      noBrandOutlets,
+      reloadMaster,
       brands,
       allOutlets: outlets,
       scopedOutlets,
@@ -165,7 +180,7 @@ export function ScopeProvider({ children }) {
       canSwitch: scopedOutlets.length > 1,
       brandName,
     };
-  }, [loaded, scope, setScope, scopedOutlets, tree, brands, outlets, isFullAccess, brandName]);
+  }, [loaded, scope, setScope, scopedOutlets, tree, noBrandOutlets, reloadMaster, brands, outlets, isFullAccess, brandName]);
 
   return <ScopeContext.Provider value={value}>{children}</ScopeContext.Provider>;
 }

@@ -29,7 +29,8 @@ function Option({ selected, onSelect, value, testId, indent, children, hint }) {
 
 export default function ScopeSwitcher() {
   const {
-    loaded, scope, setScope, label, sublabel, tree, isFullAccess, scopedOutlets, canSwitch, groupLabel, brandName,
+    loaded, scope, setScope, label, sublabel, tree, noBrandOutlets, isFullAccess, scopedOutlets, canSwitch, groupLabel,
+    brandName,
   } = useScope();
   const [open, setOpen] = useState(false);
   const { user } = useAuth();
@@ -129,6 +130,13 @@ export default function ScopeSwitcher() {
                   ))}
                 </div>
               )))}
+              {noBrandOutlets.map((o) => (
+                <Option key={o.id} value={`${o.name} ${o.code || ""} tanpa brand`} hint="Belum ada brand"
+                  selected={scope.level === "outlet" && scope.outletId === o.id} testId={`scope-option-outlet-${o.id}`}
+                  onSelect={() => choose({ level: "outlet", outletId: o.id })}>
+                  {o.name}
+                </Option>
+              ))}
             </CommandGroup>
           </CommandList>
           <p className="border-t border-border px-3 py-2 text-xs text-muted-foreground">

@@ -99,6 +99,7 @@ MONEY_ROUTES: tuple[tuple[str, str, str], ...] = (
     ("POST", "/api/hr/service-charges/calculate", "payroll"),
     ("POST", "/api/hr/service-charges/{sc_id}/approve", "payroll"),
     ("POST", "/api/hr/service-charges/{sc_id}/post", "payroll"),
+    ("POST", "/api/hr/service-charges/{sc_id}/cancel", "payroll"),
     ("POST", "/api/hr/incentive-runs/calculate", "payroll"),
     ("POST", "/api/hr/incentive-runs/{run_id}/approve", "payroll"),
     ("POST", "/api/hr/incentive-runs/{run_id}/post", "payroll"),

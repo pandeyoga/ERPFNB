@@ -5,11 +5,13 @@
  * API: /api/me/* (backend/routers/me.py). Cuti memakai /api/hr/leaves (LeaveRequests mode "self").
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   ClipboardList, CalendarDays, Wallet, Receipt, Clock, FileText, Plus, Download, UserX, Ban,
 } from "lucide-react";
 import api, { unwrap, errMsg } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { canOpenPath } from "@/lib/unifiedNav";
 import { fmtRp, fmtDate, todayJakartaISO } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -61,13 +63,19 @@ function ListCard({ title, action, children, testId }) {
   );
 }
 
-function NotLinked() {
+/** M-339: sebut siapa yang bisa menautkan & di mana; HR sendiri mendapat tautan ke layarnya. */
+function NotLinked({ contacts = [] }) {
+  const { user } = useAuth();
+  const who = contacts.length ? `Hubungi HR (${contacts.join(", ")})` : "Hubungi HR atau Admin";
   return (
     <div className="glass-card">
       <EmptyState
         icon={UserX}
         title="Akun belum tertaut ke data karyawan"
-        description="Minta HR menautkan akun Anda (email karyawan sama dengan email login) agar bisa mengajukan kasbon, reimburse, lembur & melihat slip gaji."
+        description={`${who} dan minta akun ${user?.email || "Anda"} dipilih di SDM › Karyawan › Edit › Akun login. Setelah itu Anda bisa mengajukan cuti, kasbon, reimburse, lembur, dan melihat slip gaji.`}
+        action={canOpenPath(user, "/hr/employees") && (
+          <Button asChild variant="outline"><Link to="/hr/employees" data-testid="me-link-employees">Buka SDM › Karyawan</Link></Button>
+        )}
         testId="me-not-linked"
       />
     </div>
@@ -423,7 +431,8 @@ export default function MyRequests() {
   const [profile, setProfile] = useState(null);
 
   useEffect(() => {
-    api.get("/me/profile", { scope: false }).then((r) => setProfile(unwrap(r))).catch(() => setProfile({ tertaut: false }));
+    api.get("/me/profile", { scope: false }).then((r) => setProfile(unwrap(r)))
+      .catch((e) => { toast.error(errMsg(e, "Gagal memuat data karyawan Anda — muat ulang halaman")); });
   }, []);
 
   const emp = profile?.karyawan;
@@ -431,7 +440,7 @@ export default function MyRequests() {
   const subtitle = emp
     ? [emp.full_name, emp.position, emp.code].filter(Boolean).join(" · ")
     : "Cuti, kasbon, reimburse, lembur & slip gaji Anda — persetujuan lewat Pusat Persetujuan.";
-  const needLink = (node) => (profile === null ? null : linked ? node : <NotLinked />);
+  const needLink = (node) => (profile === null ? null : linked ? node : <NotLinked contacts={profile.hubungi} />);
 
   return (
     <div className="space-y-3 lg:space-y-4" data-testid="my-requests">
@@ -444,7 +453,7 @@ export default function MyRequests() {
             </TabsTrigger>
           ))}
         </TabsList>
-        <TabsContent value="cuti"><LeaveRequests mode="self" /></TabsContent>
+        <TabsContent value="cuti">{needLink(<LeaveRequests mode="self" />)}</TabsContent>
         <TabsContent value="kasbon">{needLink(<AdvanceTab />)}</TabsContent>
         <TabsContent value="reimburse">{needLink(<ReimburseTab />)}</TabsContent>
         <TabsContent value="lembur">{needLink(<OvertimeTab />)}</TabsContent>

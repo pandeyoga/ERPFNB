@@ -23,7 +23,7 @@ from core.exceptions import ConflictError, ValidationError
 LABEL: dict[str, str] = {
     "vendors": "Vendor", "items": "Item", "outlets": "Toko", "chart_of_accounts": "Akun COA",
     "payment_methods": "Metode bayar", "bank_accounts": "Rekening bank", "brands": "Brand", "categories": "Kategori",
-    "tax_codes": "Kode pajak", "regions": "Wilayah", "groups": "Group",
+    "tax_codes": "Kode pajak", "regions": "Wilayah", "groups": "Group", "employees": "Karyawan",
 }
 
 # koleksi master → {field: (koleksi rujukan, harus akun postable?)}
@@ -179,12 +179,45 @@ async def references_to(coll: str, doc_id: str) -> list[str]:
     elif coll == "tax_codes":
         add(await _count("vendors", {"tax_code_id": doc_id}), "vendor")
         add(await _count("chart_of_accounts", {"tax_code_id": doc_id}), "akun COA")
+    elif coll == "employees":   # M-341: kasbon, payroll & pengajuan karyawan tidak boleh kehilangan pemiliknya
+        from services import self_service
+        from services._hr.advances import describe_open_advances
+        from services._hr_payroll import reads as payroll
+        kasbon = await describe_open_advances(doc_id)
+        if kasbon:
+            out.append(kasbon)
+        add(await payroll.count_cycles(employee=doc_id, status_not="cancelled"), "payroll")
+        add(await self_service.count_open_reimbursements(doc_id), "reimburse belum dibayar")
     return out
+
+
+async def guard_employee_exit(before: dict, patch: dict, *, confirmed: bool) -> Optional[str]:
+    """M-341: karyawan berkasbon tidak bisa diam-diam dinonaktifkan / ditandai keluar — payroll berikutnya tidak lagi
+    memuatnya, jadi cicilannya tidak pernah terpotong. Tanpa konfirmasi → 409 berisi sisa kasbon; dengan konfirmasi →
+    kalimat alasan untuk jejak audit."""
+    leaving = (patch.get("status") == "terminated" and before.get("status") != "terminated") \
+        or (patch.get("active") is False and before.get("active") is not False)
+    if not leaving:
+        return None
+    from services._hr.advances import describe_open_advances
+    kasbon = await describe_open_advances(before["id"])
+    if not kasbon:
+        return None
+    if not confirmed:
+        raise ConflictError(
+            f"{before.get('full_name') or 'Karyawan'} masih punya {kasbon}. Karyawan yang keluar tidak ikut payroll lagi, "
+            "jadi sisanya tidak akan terpotong — potong di payroll terakhir atau catat pelunasannya di SDM › Kasbon dulu.",
+            code="EMPLOYEE_HAS_ADVANCE", field="status")
+    return f"Dinonaktifkan dengan sadar walau masih punya {kasbon}"
 
 
 async def ensure_deletable(coll: str, doc_id: str) -> None:
     """RESTRICT: tolak hapus master yang masih dirujuk dokumen/master aktif (409 MASTER_IN_USE)."""
     reasons = await references_to(coll, doc_id)
+    if reasons and coll == "employees":
+        raise ConflictError(f"Karyawan tidak bisa dihapus karena masih punya {'; '.join(reasons)}. Riwayatnya harus tetap "
+                            "ada — selesaikan kasbonnya, lalu ubah status menjadi Terminated (keluar).",
+                            code="MASTER_IN_USE")
     if reasons:
         raise ConflictError(f"{LABEL.get(coll, coll)} masih dipakai: {'; '.join(reasons)} — pindahkan/selesaikan dulu "
                             "atau nonaktifkan (active=false)", code="MASTER_IN_USE")
