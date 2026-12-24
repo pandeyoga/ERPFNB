@@ -61,7 +61,7 @@ function Lines({ row, busy, onChoose }) {
       {row.ai?.penjelasan && row.ai.penjelasan !== row.explanation && (
         <p className="text-muted-foreground"><Bot className="inline h-3.5 w-3.5 mr-1" aria-hidden />{row.ai.penjelasan}{row.ai.akun ? ` — akun ${row.ai.akun}` : ""}</p>
       )}
-      {row.window?.length > 0 && <p className="text-xs text-muted-foreground">Tanggal penjualan: {row.window.map(fmtDate).join(", ")}</p>}
+      {row.window?.length > 0 && <p className="text-xs text-muted-foreground">Tanggal penjualan: {row.window.map((d) => fmtDate(d)).join(", ")}</p>}
       {(row.lines || []).length > 0 && (
         <ul className="text-xs tabular-nums space-y-0.5">
           {row.lines.map((ln, i) => (
