@@ -506,6 +506,43 @@ def test_m018_payment_run_and_template_keep_each_store(db, frozen):
     assert by_amount == {200_000: "o-1", 100_000: None, 300_000: o2, 600_000: None} and head is None
 
 
+def test_m018_template_store_must_be_in_scope(db, frozen):
+    """Pengguna berlingkup satu toko tidak bisa membebankan biaya ke toko lain lewat template (sama dengan Payment)."""
+    from core.exceptions import ForbiddenError
+    from models.money_in import PaymentRunTemplateCreateIn, PaymentRunTemplateUpdateIn
+    from routers import payment_run_templates as rt
+
+    async def go():
+        ctx = await _settle_world(db)
+        limited = {**A, "permissions": ["finance.payment.create"], "outlet_ids": ["o-1"]}
+
+        def body(model, outlet):
+            return model(name="Sewa", bank_account_id=ctx["bank"]["id"], schedule_day=5, items=[
+                {"payee_type": "vendor", "payee_id": "v-1", "amount": 300_000, "description": "Sewa",
+                 "gl_debit_id": ctx["coa"]["5304"], "outlet_id": outlet}])
+        with pytest.raises(ForbiddenError):
+            await rt.create_template(body(PaymentRunTemplateCreateIn, ctx["o2"]), user=limited)
+        made = (await rt.create_template(body(PaymentRunTemplateCreateIn, "o-1"), user=limited))["data"]
+        with pytest.raises(ForbiddenError):
+            await rt.update_template(made["id"], body(PaymentRunTemplateUpdateIn, ctx["o2"]), user=limited)
+        return made
+
+    assert run(go())["items"][0]["outlet_id"] == "o-1"
+
+
+def test_m018_closed_store_debt_can_still_be_paid(db, frozen):
+    """Hutang toko yang sudah tutup tetap bisa dibayar: toko diambil dari dokumennya, bukan ditolak karena nonaktif."""
+    from services import gl_mapping
+
+    async def go():
+        ctx = await _settle_world(db)
+        gr = await _gr("v-1", days_ago=5, terms=7, price=100_000, inv="INV-T")
+        await db.outlets.update_one({"id": "o-1"}, {"$set": {"active": False}})
+        return await f2._approved_pay(ctx, 100_000, gr_id=gr["id"], gl_debit_id=await gl_mapping.resolve("accounts_payable"))
+
+    assert run(go())["outlet_id"] == "o-1"
+
+
 def test_m018_voucher_store_is_a_conscious_choice(db, frozen):
     """"Pusat" yang dipilih sadar tidak boleh berubah menjadi toko pemilik rekening; tanpa pilihan (klien lama) tetap
     toko rekening, dan reimburse memakai toko karyawannya."""

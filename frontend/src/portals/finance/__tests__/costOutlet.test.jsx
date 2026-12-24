@@ -82,6 +82,12 @@ test("Payment dari GR: toko mengikuti penerimaan barang dan terkunci", async () 
   expect(screen.getByTestId("pay-outlet")).toBeDisabled();
   expect(screen.getByTestId("pay-outlet")).toHaveValue("o2");
   expect(screen.getByText("Mengikuti toko di GR-1.")).toBeInTheDocument();
+  set("pay-bank", "b1"); set("pay-gldebit", "c1");
+  fireEvent.click(screen.getByTestId("pay-save-draft"));
+  await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
+  // toko diambil server dari dokumennya: hutang toko yang sudah tutup tetap bisa dibayar
+  expect(mockPost.mock.calls[0][1]).toMatchObject({ gr_id: "g1" });
+  expect(mockPost.mock.calls[0][1].outlet_id).toBeUndefined();
 });
 
 test("Voucher: toko rekening kas terisi dulu, bisa diganti ke Pusat", async () => {
