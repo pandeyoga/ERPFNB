@@ -93,6 +93,14 @@ async def request_states(ids: list[str]) -> dict[str, dict]:
         {"_id": 0, "id": 1, "status": 1, "journal_entry_id": 1, "journal_doc_no": 1})}
 
 
+async def open_linked(link_type: str) -> set[tuple[str, str]]:
+    """{(baris asal, keterangan jurnal)} pengajuan bertautan `link_type` yang masih menunggu diposting — bagi modul yang tidak
+    boleh menawarkan transaksi yang sama dua kali selama menunggu orang kedua."""
+    return {(r["link"]["row_id"], r.get("description") or "") async for r in get_db()[COLL].find(
+        {"status": {"$in": [SUBMITTED, POSTING]}, "deleted_at": None, "link.type": link_type},
+        {"_id": 0, "link": 1, "description": 1})}
+
+
 async def list_requests(*, user: dict, status: Optional[str] = SUBMITTED, limit: int = 100) -> list[dict]:
     """Pengajuan jurnal dalam lingkup toko pengguna (pengajuan tanpa toko = tingkat Group), terbaru dulu."""
     from core.security import scoped_query

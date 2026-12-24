@@ -331,6 +331,13 @@ async def _recon(ctx, *rows) -> dict:
     return await recon.analyze(s["id"], A, use_ai=False)
 
 
+async def _post_submitted(applied: dict) -> None:
+    """Orang kedua memposting jurnal rekonsiliasi yang diajukan (> Rp 100.000, SEC-2)."""
+    from services._finance import journal_requests
+    for x in applied["submitted"]:
+        await journal_requests.post_request(x["request_id"], user=B)
+
+
 def _credit(row: dict) -> dict:
     out: dict = {}
     for ln in row["lines"]:
@@ -359,6 +366,7 @@ def test_m489_settlement_per_store_and_per_type(db, frozen):
                           (0, "SETTLEMENT KARTU DEBIT", 1_442_750),          # debit dua toko 1.450.000 − 0,5%
                           (0, "SETTLEMENT KARTU KREDIT KMG", 2_058_000))     # kredit Kemang 2.100.000 − 2%
         applied = await recon.apply(an["session_id"], A, row_ids=["r1", "r3"], analysis_id=an["analysis_id"])
+        await _post_submitted(applied)
         jes = [j async for j in db.journal_entries.find({"reference.source": "bank_recon"})]
         return ctx["o2"], an, applied, jes, {c["id"]: c["code"] async for c in db.chart_of_accounts.find({})}
 
@@ -370,7 +378,7 @@ def test_m489_settlement_per_store_and_per_type(db, frozen):
     assert _credit(rows["r3"]) == {"o-1": 850_000, o2: 600_000} and rows["r3"]["outlet_id"] is None
     assert _credit(rows["r4"]) == {o2: 2_100_000}
     assert an["ringkasan"]["persen_tertangani"] == 100 and an["ringkasan"]["pilihan"] == 0
-    assert len(applied["posted"]) == 2 and not applied["failed"]
+    assert len(applied["submitted"]) == 2 and not applied["failed"] and len(jes) == 2     # > Rp 100.000 → orang kedua (SEC-2)
     mdr = {ln.get("dim_outlet"): ln["dr"] for j in jes for ln in j["lines"]
            if code[ln["coa_id"]] == "5430" and j["reference"]["receipt_no"] == "r3"}
     assert sum(mdr.values()) == 7_250 and set(mdr) == {"o-1", o2}             # beban MDR ikut toko masing-masing
@@ -407,18 +415,25 @@ def test_m489_more_than_one_possibility_is_asked_not_guessed(db, frozen):
         with pytest.raises(ConflictError) as clash:
             await settlement.choose(an["session_id"], row_id="r2", **pick)
         applied = await recon.apply(an["session_id"], A, row_ids=["r1"], analysis_id=an["analysis_id"])
+        with pytest.raises(ConflictError, match="menunggu diposting orang lain"):
+            await settlement.choose(an["session_id"], row_id="r1", **pick)
+        waiting = await recon.analyze(an["session_id"], A, use_ai=False)      # jurnalnya belum diposting: sudah terpakai
+        await _post_submitted(applied)
         with pytest.raises(ConflictError, match="sudah dicocokkan"):
             await settlement.choose(an["session_id"], row_id="r1", **pick)
         again = await recon.analyze(an["session_id"], A, use_ai=False)
-        return ctx["o2"], an, first, early, got, clash.value, applied, next(r for r in again["rows"] if r["row_id"] == "r2")
+        return ctx["o2"], an, first, early, got, clash.value, applied, waiting, next(r for r in again["rows"] if r["row_id"] == "r2")
 
-    o2, an, first, early, got, clash, applied, second = run(go())
+    o2, an, first, early, got, clash, applied, waiting, second = run(go())
     assert first["status"] == "pilihan" and not first.get("lines") and an["ringkasan"]["pilihan"] == 2
     assert {o["outlet_id"] for o in first["options"]} == {"o-1", o2} and "2 kemungkinan" in first["explanation"]
     assert not early["posted"] and early["failed"]                                   # belum dipilih = tidak bisa dibukukan
     assert got["status"] == "usulan" and _credit(got) == {o2: 1_000_000}
     assert clash.code == "SETTLEMENT_USED"
-    assert len(applied["posted"]) == 1
+    assert len(applied["submitted"]) == 1
+    pending = {r["row_id"]: r for r in waiting["rows"]}
+    assert pending["r1"]["status"] == "diajukan"
+    assert pending["r2"]["status"] == "usulan" and _credit(pending["r2"]) == {"o-1": 1_000_000}
     assert second["status"] == "usulan" and _credit(second) == {"o-1": 1_000_000}     # tinggal satu yang belum dilunasi
 
 

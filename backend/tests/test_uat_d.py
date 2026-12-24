@@ -19,7 +19,7 @@ from core.exceptions import AuroraException, ConflictError, ValidationError
 from tests.fake_tx import TxDb
 
 BUYER = {"id": "u-buyer", "email": "buyer@contoh.com", "outlet_ids": ["*"], "role_ids": [], "permissions": ["*"]}
-FIN = {"id": "u-fin", "email": "fin@contoh.com", "outlet_ids": ["*"], "role_ids": [], "permissions": ["*"]}
+FIN = {"id": "u-fin", "email": "fin@contoh.com", "outlet_ids": ["*"], "role_ids": ["r-setuju"], "status": "active", "deleted_at": None}
 SATU_TOKO = {**BUYER, "id": "u-satu", "outlet_ids": ["o-1"]}
 DUA_TOKO = {**BUYER, "id": "u-dua", "outlet_ids": ["o-1", "o-2"]}
 
@@ -48,6 +48,10 @@ def db(monkeypatch):
         await sp.init_production(email="owner@contoh.com", password="Aa1#" + secrets.token_urlsafe(12))
         await gl_mapping.ensure_default_accounts()
         gl_mapping.invalidate_cache()
+        # penyetuju memegang izin lewat peran — server menilai izinnya sendiri saat menyetujui (SEC-4), bukan hanya di route
+        await fake.roles.insert_one({"id": "r-setuju", "code": "UJI_SETUJU", "name": "Penyetuju", "deleted_at": None,
+                                     "permissions": ["procurement.pr.approve", "procurement.po.approve"]})
+        await fake.users.insert_one(dict(FIN))
         for o, name in (("o-1", "Toko Satu"), ("o-2", "Toko Dua")):
             await fake.outlets.insert_one({"id": o, "code": o.upper(), "name": name, "active": True, "deleted_at": None})
         for v in ("v-1", "v-2"):

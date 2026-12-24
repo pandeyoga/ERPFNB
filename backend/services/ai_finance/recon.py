@@ -242,7 +242,7 @@ async def analyze(session_id: str, user: dict, *, use_ai: bool = True) -> dict:
     s, waiting = await _session_with_requests(s, user)
     out, leftovers = [], []
     kinds = {row["id"]: await _classify(row["description"], cents_to_float(to_cents(row["amount"], rounding=HALF_UP)))
-             for row in s.get("rows") or [] if not row.get("matched")}
+             for row in s.get("rows") or [] if not row.get("matched") and row["id"] not in waiting}
     cards = await settlement.propose([r for r in s.get("rows") or [] if kinds.get(r["id"], (None,))[0] == "settlement"
                                       and to_cents(r["amount"], rounding=HALF_UP) > 0], ctx, bank_account_id=s["bank_account_id"])
     for row in s.get("rows") or []:

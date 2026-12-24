@@ -10,7 +10,8 @@ jenis, jadi hampir tidak pernah cocok. Kini satu baris dicoba terhadap setiap ko
 
 Keterangan mutasi (nama toko, "QRIS", "EDC", "kartu debit") dan rekening tujuan metode bayar dipakai untuk menyaring. Tepat
 satu kemungkinan → usulan; lebih dari satu → `pilihan` (pengguna memilih lewat `choose`), tidak ditebak. Penjualan yang
-sudah dilunasi jurnal rekonsiliasi terdahulu, atau sudah diusulkan untuk baris lain, tidak ditawarkan lagi.
+sudah dilunasi jurnal rekonsiliasi terdahulu (dibukukan atau masih menunggu diposting orang kedua), atau sudah diusulkan
+untuk baris lain, tidak ditawarkan lagi.
 Semua hitungan integer sen (ADR-0012); keluaran rupiah 2 desimal tepat.
 """
 from __future__ import annotations
@@ -26,8 +27,9 @@ from core.enums import PaymentMethodType as PMT, normalize_payment_type
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.money import HALF_UP, allocate, cents_to_float, read_cents, to_cents
 from services import outlet_reads
+from services._bank_recon.journal_link import LINK_TYPE, OPEN
 from services._bank_recon.session import get_session
-from services._finance import reads as finance_reads
+from services._finance import journal_requests, reads as finance_reads
 
 Cell = tuple[str, str, str]        # (tanggal penjualan, toko, metode bayar)
 
@@ -234,7 +236,7 @@ def _cells(settles) -> set[Cell]:
 
 
 async def _settled(days: list[str]) -> set[Cell]:
-    """Penjualan yang sudah dilunasi usulan terdahulu yang benar-benar dibukukan (jurnalnya masih hidup)."""
+    """Penjualan yang sudah dilunasi usulan terdahulu: jurnalnya hidup, atau diajukan dan menunggu orang kedua (SEC-2)."""
     rows = [r async for a in get_db().recon_analyses.find({"settles_days": {"$in": days}}, {"_id": 0, "rows": 1})
             for r in a.get("rows") or [] if r.get("settles")]
     if not rows:
@@ -242,6 +244,7 @@ async def _settled(days: list[str]) -> set[Cell]:
     live = {((j.get("reference") or {}).get("receipt_no"), j.get("description")) for j in await finance_reads.find_posted_journals(
         ref_source="bank_recon", date_from=min(days),
         projection={"_id": 0, "reference": 1, "description": 1, "reversed": 1}) if not j.get("reversed")}
+    live |= await journal_requests.open_linked(LINK_TYPE)
     return {c for r in rows if (r["row_id"], f"Rekonsiliasi bank: {r.get('explanation')}"[:200]) in live for c in _cells(r["settles"])}
 
 
@@ -326,8 +329,12 @@ async def choose(session_id: str, *, analysis_id: str, row_id: str, option_id: s
     opt = next((o for o in (row or {}).get("options") or [] if o["id"] == option_id), None)
     if not opt:
         raise ValidationError("Pilihan tidak ditemukan — jalankan analisis ulang", field="option_id")
-    if any(r["id"] == row_id and r.get("matched") for r in (await get_session(session_id)).get("rows") or []):
+    bank_row = next((r for r in (await get_session(session_id)).get("rows") or [] if r["id"] == row_id), {})
+    if bank_row.get("matched"):
         raise ConflictError("Mutasi ini sudah dicocokkan — muat ulang sesi", code="ROW_MATCHED")   # `_settled` membaca pilihan yang dibukukan
+    req = bank_row.get("journal_request_id")
+    if req and ((await journal_requests.request_states([req])).get(req) or {}).get("status") in OPEN:
+        raise ConflictError("Jurnal mutasi ini sudah diajukan dan menunggu diposting orang lain", code="ROW_SUBMITTED")
     taken = {c for r in an["rows"] if r["row_id"] != row_id and r.get("status") == "usulan" for c in _cells(r.get("settles"))}
     if taken & _cells(opt["settles"]):
         raise ConflictError(f"{opt['label']} {_tgl(opt['window'])} sudah diusulkan untuk mutasi lain di sesi ini — pilih yang lain",
