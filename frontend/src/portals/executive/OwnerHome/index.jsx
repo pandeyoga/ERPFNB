@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 
 import { useOwnerHome } from "@/hooks/useOwnerDashboard";
-import { fmtRp, fmtRelative } from "@/lib/format";
+import { fmtDate, fmtRelative, fmtRp, greetingWIB, todayJakartaISO } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
 import { permitted } from "@/lib/portalGate";
 import { Button } from "@/components/ui/button";
@@ -33,21 +33,7 @@ import { todaySales } from "../salesReport";
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-function greeting() {
-  const h = new Date().getHours();
-  if (h < 5) return "Selamat malam";
-  if (h < 12) return "Selamat pagi";
-  if (h < 15) return "Selamat siang";
-  if (h < 19) return "Selamat sore";
-  return "Selamat malam";
-}
-
-const todayStr = () => {
-  const d = new Date();
-  return d.toLocaleDateString("id-ID", {
-    weekday: "long", day: "numeric", month: "long", year: "numeric",
-  });
-};
+const todayStr = () => fmtDate(todayJakartaISO(), "dddd, D MMMM YYYY");
 
 // ---------------------------------------------------------------------------
 // Shortcut — compact tile (icon + label), satu target klik.
@@ -185,7 +171,7 @@ export default function OwnerHome() {
             <InlineHelp id="exec-overview" size="xs" placement="right" />
           </span>
         }
-        subtitle={`${greeting()}, ${firstName} · ${todayStr()}`}
+        subtitle={`${greetingWIB()}, ${firstName} · ${todayStr()}`}
         actions={
           <>
             <Button

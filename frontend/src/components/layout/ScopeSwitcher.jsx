@@ -58,7 +58,7 @@ export default function ScopeSwitcher() {
   const Icon = scope.level === "outlet" ? Store : scope.level === "brand" ? Building2 : Globe2;
   const face = (
     <>
-      <Icon className="text-muted-foreground" aria-hidden />
+      <Icon className="hidden sm:block shrink-0 text-muted-foreground" aria-hidden />
       <span className="truncate max-w-[180px]" data-testid="scope-label">{label}</span>
       {sublabel && <span className="hidden 2xl:inline text-muted-foreground font-normal truncate max-w-[140px]">· {sublabel}</span>}
     </>
@@ -66,7 +66,7 @@ export default function ScopeSwitcher() {
 
   if (!canSwitch) {
     return (
-      <span className="inline-flex h-8 items-center gap-1.5 px-1 text-sm font-medium shrink-0 [&_svg]:size-4"
+      <span className="inline-flex h-8 items-center gap-1.5 px-1 text-sm font-medium min-w-0 lg:shrink-0 [&_svg]:size-4"
         title="Toko Anda" data-testid="scope-switcher">
         {face}
       </span>
@@ -82,11 +82,11 @@ export default function ScopeSwitcher() {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="outline" size="sm" className="shrink-0 max-w-[300px]" title={sublabel ? `${label} · ${sublabel}` : label}
+        <Button variant="outline" size="sm" className="min-w-0 lg:shrink-0 max-w-[300px]" title={sublabel ? `${label} · ${sublabel}` : label}
           aria-label={`Konteks kerja: ${label}${sublabel ? ` (${sublabel})` : ""}. Ganti brand atau toko`}
           data-testid="scope-switcher">
           {face}
-          <ChevronsUpDown className="text-muted-foreground" aria-hidden />
+          <ChevronsUpDown className="shrink-0 text-muted-foreground" aria-hidden />
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-80 p-0">
