@@ -17,6 +17,7 @@ Endpoints:
   POST   /api/ar/invoices/{invoice_id}/remind   — send reminder (MOCK for Sprint 2)
   
   # Receipts
+  GET    /api/ar/receipt-accounts               — rekening yang bisa menerima pembayaran
   POST   /api/ar/invoices/{invoice_id}/receipt  — record receipt (payment)
   
   # Reports

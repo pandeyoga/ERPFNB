@@ -515,3 +515,128 @@ def test_m044_siap_dikunci_hanya_bila_semua_beres_dan_bulan_sudah_berakhir(db, m
         assert res["summary"]["ready_to_close"] and res["summary"]["ready_to_lock"] and res["summary"]["open_items"] == 0
         assert aset["status"] == "active"
     run(go())
+
+
+# ── M-497 / M-498 — aset: cara perolehan (jurnal) & toko ──────────────────────────────────────────────────
+
+def _aset(**kw) -> dict:
+    return {"name": "Mesin Espresso", "category": "MACH", "purchase_date": "2026-11-10", "purchase_cost": 24_000_000,
+            "useful_life_years": 5, **kw}
+
+
+def test_m498_penyusutan_dan_pelepasan_aset_masuk_toko_aset(db):
+    from services import fixed_asset_service as fa
+    from services._finance.reports import profit_loss_breakdown
+
+    async def go():
+        coa = (await _base(db))["coa"]
+        a = await fa.create_asset(_aset(outlet_id="o-1", acquisition_credit_id=coa["1110"]), user_id=A["id"])
+        await fa.post_all_depreciation("2026-12", user_id=A["id"])
+        assert _outlets_of(await _je(db, fa.SOURCE_DEP, f"{a['id']}:2026-12")) == {"o-1"}     # dulu tanpa toko (Pusat)
+        pl = await profit_loss_breakdown(period="2026-12", by="outlet")
+        assert {k: v for k, v in pl["net_income"].items() if v and k != "total"} == {"o-1": -400_000}
+        # toko salah diubah di layar detail → penyusutan berikutnya & pelepasan mengikuti toko baru
+        await fa.update_asset(a["id"], {"outlet_id": "o-2"}, user_id=A["id"])
+        await fa.revalue_asset(a["id"], {"revaluation_date": DAY, "new_fair_value": 20_000_000}, user_id=A["id"])
+        await fa.dispose_asset(a["id"], {"disposal_date": DAY, "disposal_proceeds": 15_000_000}, user_id=A["id"])
+        for src in (fa.SOURCE_REVALUATION, fa.SOURCE_DISPOSAL):
+            je = await db.journal_entries.find_one({"source_type": src})
+            assert _outlets_of(je) == {"o-2"}, src
+    run(go())
+
+
+def test_m497_aset_menyebut_cara_perolehan_dan_membuat_jurnalnya(db):
+    from core.exceptions import ConflictError, ValidationError
+    from services import fixed_asset_service as fa
+
+    async def go():
+        coa = (await _base(db))["coa"]
+        a = await fa.create_asset(_aset(outlet_id="o-1", acquisition_method="paid", acquisition_credit_id=coa["1111"]),
+                                  user_id=A["id"])
+        je = await _je(db, fa.SOURCE_ACQUISITION, a["id"])
+        assert a["acquisition_je_id"] == je["id"] and _outlets_of(je) == {"o-1"}
+        assert {ln["coa_id"]: (ln["dr"], ln["cr"]) for ln in je["lines"]} == \
+            {coa["1513"]: (24_000_000, 0), coa["1111"]: (0, 24_000_000)}
+        for bad, field in ((_aset(acquisition_method="paid"), "acquisition_credit_id"),          # akun lawan wajib
+                           (_aset(acquisition_method="recorded", acquisition_credit_id=coa["1110"]), "acquisition_credit_id"),
+                           (_aset(acquisition_method="payable", acquisition_credit_id=coa["2101"]), "acquisition_credit_id"),
+                           (_aset(acquisition_method="paid", acquisition_credit_id=coa["3001"]), "acquisition_credit_id"),
+                           (_aset(outlet_id=GHOST), "outlet_id")):
+            with pytest.raises(ValidationError) as ei:
+                await fa.create_asset(bad, user_id=A["id"])
+            assert ei.value.field == field, bad
+        # akun kontrol Hutang Usaha: jurnalnya akan membuat GL ≠ daftar hutang
+        with pytest.raises(ValidationError, match="akun hutang lain"):
+            await fa.create_asset(_aset(acquisition_credit_id=coa["2101"]), user_id=A["id"])
+        assert await db.fixed_assets.count_documents({}) == 1
+        with pytest.raises(ConflictError, match="Pelepasan"):       # dihapus = saldo perolehan tertinggal di GL
+            await fa.delete_asset(a["id"])
+        rec = await fa.create_asset(_aset(acquisition_method="recorded", invoice_no="GR-1"), user_id=A["id"])
+        assert rec["acquisition_method"] == "recorded" and not rec.get("acquisition_je_id")
+        assert await db.journal_entries.count_documents({"source_type": fa.SOURCE_ACQUISITION}) == 1
+    run(go())
+
+
+def test_m497_aset_lama_tanpa_jurnal_bisa_dicatat_sekali(db, monkeypatch):
+    """Aset yang dulu disimpan tanpa jurnal: POST /api/assets/{asset_id}/acquisition — bersamaan pun hanya satu jurnal."""
+    from core.exceptions import ConflictError
+    from services import fixed_asset_service as fa
+    from tests.race import race, yield_db_ops
+
+    async def go():
+        coa = (await _base(db))["coa"]
+        a = await fa.create_asset(_aset(outlet_id="o-1"), user_id=A["id"])                    # cara lama: tanpa jurnal
+        assert not a.get("acquisition_je_id") and a["acquisition_method"] is None
+        h = await make_user(db, ["finance.asset.create", "finance.asset.read"])
+        url = f"/api/assets/{a['id']}/acquisition"
+        async with client() as c:
+            assert (await c.post(url, json={}, headers=h)).status_code == 422
+            r = await c.post(url, json={"acquisition_method": "opening"}, headers=h)
+            assert r.status_code == 400 and r.json()["errors"][0]["field"] == "acquisition_credit_id"
+            r = await c.post(url, json={"acquisition_method": "opening", "acquisition_credit_id": coa["3001"],
+                                        "entry_date": "2026-11-01"}, headers=h)
+            assert r.status_code == 400 and r.json()["errors"][0]["field"] == "entry_date"      # sebelum tanggal beli
+        yield_db_ops(monkeypatch)
+        ok, errs = await race(*(fa.record_acquisition(
+            a["id"], {"acquisition_method": "paid", "acquisition_credit_id": coa[k], "entry_date": DAY}, user_id=A["id"])
+            for k in ("1110", "1111")))
+        assert len(ok) == 1 and len(errs) == 1 and isinstance(errs[0], ConflictError), (ok, errs)
+        jes = await db.journal_entries.find({"source_type": fa.SOURCE_ACQUISITION}).to_list(None)
+        saved = await db.fixed_assets.find_one({"id": a["id"]})
+        assert len(jes) == 1 and saved["acquisition_je_id"] == jes[0]["id"] and jes[0]["entry_date"] == DAY
+        assert saved["acquisition_credit_id"] in {ln["coa_id"] for ln in jes[0]["lines"] if ln["cr"]}
+        assert _outlets_of(jes[0]) == {"o-1"}
+        with pytest.raises(ConflictError):
+            await fa.record_acquisition(a["id"], {"acquisition_method": "recorded"}, user_id=A["id"])
+        # aset yang jurnalnya sudah ada di tempat lain cukup ditandai
+        b = await fa.create_asset(_aset(name="Kulkas"), user_id=A["id"])
+        b = await fa.record_acquisition(b["id"], {"acquisition_method": "recorded"}, user_id=A["id"])
+        assert b["acquisition_method"] == "recorded" and not b.get("acquisition_je_id")
+    run(go())
+
+
+def test_m498_layar_ubah_aset_dan_pilihan_akun_lawan(db):
+    from services import fixed_asset_service as fa
+
+    async def go():
+        ctx = await _base(db)
+        coa = ctx["coa"]
+        a = await fa.create_asset(_aset(outlet_id="o-1"), user_id=A["id"])
+        perms = ["finance.asset.read", "finance.asset.create", "finance.asset.update"]
+        grup = await make_user(db, perms, uid="u-grup")
+        toko = await make_user(db, perms, uid="u-toko", outlet_ids=["o-1"])
+        async with client() as c:
+            acc = (await c.get("/api/assets/acquisition-accounts", headers=grup)).json()["data"]
+            assert {x["id"] for x in acc["paid"]} >= {coa["1110"], coa["1111"]}
+            assert {x["bank_account_id"] for x in acc["paid"]} >= {ctx["bca"]["id"], ctx["mdr"]["id"]}
+            assert coa["2150"] in {x["id"] for x in acc["payable"]} and coa["2101"] not in {x["id"] for x in acc["payable"]}
+            assert coa["3001"] in {x["id"] for x in acc["opening"]}
+            url = f"/api/assets/{a['id']}"
+            assert (await c.put(url, json={"outlet_id": ""}, headers=toko)).status_code == 403     # Pusat = tingkat Group
+            assert (await c.put(url, json={"outlet_id": GHOST}, headers=grup)).status_code == 400
+            await db.outlets.update_one({"id": "o-1"}, {"$set": {"active": False}})     # toko tutup: info lain tetap bisa diubah
+            assert (await c.put(url, json={"outlet_id": "o-1", "notes": "x"}, headers=grup)).status_code == 200
+            r = await c.put(url, json={"outlet_id": "", "name": "Mesin Espresso 2", "location": ""}, headers=grup)
+            assert r.status_code == 200 and r.json()["data"]["outlet_id"] is None and r.json()["data"]["location"] == ""
+            assert r.json()["data"]["name"] == "Mesin Espresso 2"
+    run(go())

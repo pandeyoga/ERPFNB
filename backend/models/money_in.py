@@ -556,6 +556,10 @@ _ASSET_CATEGORIES = ("LAND", "BLDG", "VEH", "MACH", "FURN", "IT", "INTANG", "OTH
 _PERIOD_RX = r"^\d{4}-(0[1-9]|1[0-2])$"
 
 
+# dibayar kas/bank · belum dibayar (hutang) · saldo awal · jurnalnya sudah ada di dokumen lain
+_ACQUISITION_METHODS = ("paid", "payable", "opening", "recorded")
+
+
 class AssetCreateIn(BodyIn):
     """POST /api/assets (FixedAssetList). `acquisition_credit_id` = akun lawan jurnal perolehan (bank/hutang/saldo awal);
     diisi → aset dan JE perolehan (Dr akun aset / Cr akun lawan) dibuat dalam satu transaksi."""
@@ -575,6 +579,7 @@ class AssetCreateIn(BodyIn):
     coa_asset_id: Optional[Id] = None
     coa_accum_dep_id: Optional[Id] = None
     coa_dep_exp_id: Optional[Id] = None
+    acquisition_method: _choice(*_ACQUISITION_METHODS) = None
     acquisition_credit_id: Optional[Id] = None
     notes: Optional[Text] = None
 
@@ -583,6 +588,14 @@ class AssetCreateIn(BodyIn):
         if self.salvage_value and self.salvage_value >= self.purchase_cost:
             raise PydanticCustomError("salvage_ge_cost", "Nilai residu harus lebih kecil dari harga perolehan")
         return self
+
+
+class AssetAcquisitionIn(BodyIn):
+    """POST /api/assets/{id}/acquisition — catat perolehan aset yang tersimpan tanpa jurnal. `acquisition_credit_id` wajib
+    kecuali `recorded`; `entry_date` kosong = tanggal perolehan aset."""
+    acquisition_method: Literal["paid", "payable", "opening", "recorded"]
+    acquisition_credit_id: Optional[Id] = None
+    entry_date: Optional[IsoDate] = None
 
 
 class AssetUpdateIn(BodyIn):

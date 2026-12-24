@@ -95,6 +95,7 @@ export const MONEY_ROUTES = [
   ["POST", "/api/assets"],
   ["POST", "/api/assets/depreciation/post"],
   ["POST", "/api/assets/{asset_id}/depreciation/post"],
+  ["POST", "/api/assets/{asset_id}/acquisition"],
   ["POST", "/api/assets/{asset_id}/dispose"],
   ["POST", "/api/assets/{asset_id}/revalue"],
   ["POST", "/api/approvals/quick-action"],
