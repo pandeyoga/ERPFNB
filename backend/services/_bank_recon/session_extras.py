@@ -9,7 +9,7 @@ from core.db import get_db
 from core.exceptions import ConflictError, ValidationError
 from core.money import cents_to_float as rp, read_cents
 from services._bank_recon._common import DEFAULT_DATE_TOL_DAYS, DEFAULT_AMOUNT_TOL, _now
-from services._bank_recon.matcher import match_score, _build_candidates
+from services._bank_recon.matcher import _build_candidates, is_taken, match_score, take, used_targets
 from services._bank_recon.session import get_session
 
 
@@ -60,12 +60,7 @@ async def bulk_auto_accept(session_id: str, min_score: float, *, user: dict) -> 
     elsewhere = await claims_elsewhere(session)   # L-43: baris fisik yang sudah direkonsiliasi di sesi lain dilewati
 
     accepted = 0
-    used_target_ids: set[str] = set()
-
-    # Seed used_target_ids from already-matched rows (preserve existing matches)
-    for row in session["rows"]:
-        if row.get("matched") and row.get("match_target_id"):
-            used_target_ids.add(row["match_target_id"])
+    used_target_ids = await used_targets(session["rows"])   # pasangan yang sudah ada dipertahankan
 
     for row in session["rows"]:
         # Skip already-matched or exception rows
@@ -75,7 +70,7 @@ async def bulk_auto_accept(session_id: str, min_score: float, *, user: dict) -> 
         best: dict | None = None
         best_score = -1.0
         for c in cands:
-            if c["target_id"] in used_target_ids:
+            if is_taken(c, used_target_ids):
                 continue
             s = match_score(
                 row, c,
@@ -94,7 +89,7 @@ async def bulk_auto_accept(session_id: str, min_score: float, *, user: dict) -> 
             row["match_target_doc_no"] = best["doc_no"]
             row["match_confidence"] = round(float(best_score), 3)
             row["match_reason"] = "bulk-accept"
-            used_target_ids.add(best["target_id"])
+            take(best, used_target_ids)
             accepted += 1
 
     # Update entire rows array at once (same pattern as auto_match) — optimistic lock `rev` (P1-7 / L-43)

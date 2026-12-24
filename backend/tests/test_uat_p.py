@@ -7,6 +7,7 @@
 """
 import pytest
 
+from tests import test_p3_money_f2 as f2
 from tests.test_p3_money_f2 import A, B, run
 from tests.test_p3_money_f3 import _d, _sales, db, frozen  # noqa: F401 — fixture dipakai bersama (dunia F2/F3)
 from tests.test_uat_e import _credit, _recon, _settle_world, _world
@@ -54,3 +55,119 @@ def test_nama_toko_di_keterangan_mutasi(ket, toko):
     assert _named_outlets(ket, outlets) == toko
     # kata yang dipakai semua toko (nama grup) tidak menunjuk toko mana pun
     assert _named_outlets("QRIS AURORA", {"1": {"name": "Aurora Satu"}, "2": {"name": "Aurora Dua"}}) is None
+
+
+# ───────────────────────────── payment run satu transfer & selisih nominal ─────────────────────────────
+
+async def _posted_run(ctx) -> dict:
+    """Run dua PAY: 6.000.000 + 1.000.000 dipotong PPh 23 2% → bank mentransfer 6.980.000 sekaligus."""
+    from services._finance import payment_runs as pr
+    pays = [await f2._approved_pay(ctx, 6_000_000, outlet_id="o-1"),
+            await f2._approved_pay(ctx, 1_000_000, outlet_id="o-1", wh_type="pph23", wh_subtype="jasa", wh_rate=2)]
+    r = await pr.create_payment_run({"payment_date": _d(0), "bank_account_id": ctx["bank"]["id"],
+                                     "pay_ids": [p["id"] for p in pays]}, user=A)
+    await pr.confirm_payment_run(r["id"], user=A)
+    return await pr.post_payment_run(r["id"], {}, user=B)
+
+
+async def _mutasi(ctx, *amounts) -> dict:
+    from services._bank_recon.session import create_session_from_rows
+    return await create_session_from_rows(bank_account_id=ctx["bank"]["id"], filename="mutasi.csv", user=A, rows=[
+        {"id": f"r{i}", "date": _d(0), "description": f"TRF {i} {a}", "amount": a} for i, a in enumerate(amounts, 1)])
+
+
+def test_payment_run_satu_transfer_menutup_semua_pay(db, frozen):
+    from core.exceptions import ConflictError
+    from services._bank_recon.session import (auto_match, commit_session, get_match_candidates, reverse_commit, set_manual_match,
+                                              unmatch_row)
+
+    async def go():
+        ctx = await _world(db)
+        r = await _posted_run(ctx)
+        big, small = r["pay_ids"]
+
+        async def marked():
+            return [bool((await db.payment_requests.find_one({"id": p})).get("reconciled_at")) for p in (big, small)]
+        s = await _mutasi(ctx, -6_980_000, -6_000_000)
+        row = s["rows"][0]
+        assert (row["match_target_type"], row["match_target_doc_no"]) == ("payment_run", r["doc_no"])
+        assert not s["rows"][1]["matched"]                                  # PAY di dalam run tidak menutup baris kedua
+        with pytest.raises(ConflictError, match="sudah dipasangkan ke baris"):
+            await set_manual_match(s["id"], "r2", "payment_request", big, user=A)
+        await unmatch_row(s["id"], "r1", user=A)
+        cands = await get_match_candidates(s["id"], "r1")
+        assert len({c["target_id"] for c in cands}) == len(cands)
+        run_c = next(c for c in cands if c["target_type"] == "payment_run")
+        assert run_c["amount"] == -6_980_000 and run_c["score"] and "2 pembayaran" in run_c["description"]
+        await set_manual_match(s["id"], "r2", "payment_request", big, user=A)
+        with pytest.raises(ConflictError, match="PAY di dalamnya sudah dipasangkan"):
+            await set_manual_match(s["id"], "r1", "payment_run", r["id"], user=A)
+        assert not (await auto_match(s["id"], user=A))["rows"][0]["matched"]   # pasangan manual PAY dipertahankan
+        await unmatch_row(s["id"], "r2", user=A)
+        await set_manual_match(s["id"], "r1", "payment_run", r["id"], user=A)
+        await commit_session(s["id"], user=A, reason="Baris uji")
+        after = await marked()
+        # sesi lain: PAY satuan maupun run-nya sudah terpakai
+        s2 = await _mutasi(ctx, -6_000_000.5, -6_980_000.5)
+        assert not any(x["matched"] for x in s2["rows"])
+        for row_id, kind, tid in (("r1", "payment_request", big), ("r2", "payment_run", r["id"])):
+            with pytest.raises(ConflictError, match="sudah direkonsiliasi di sesi lain"):
+                await set_manual_match(s2["id"], row_id, kind, tid, user=A)
+        await reverse_commit(s["id"], user=A)
+        return after, await marked()
+
+    assert run(go()) == ([True, True], [False, False])
+
+
+def test_pay_sudah_direkonsiliasi_membuat_run_tidak_bisa_dipakai(db, frozen):
+    """Kebalikannya: satu PAY di dalam run sudah di-commit → run utuh ditolak & tidak ada PAY lain yang ikut tertanda."""
+    from core.exceptions import ConflictError
+    from services._bank_recon.session import commit_session, get_match_candidates, set_manual_match
+
+    async def go():
+        ctx = await _world(db)
+        r = await _posted_run(ctx)
+        s2 = await _mutasi(ctx, -6_980_000)                                   # sesi kedua sudah memasangkan run-nya
+        s1 = await _mutasi(ctx, -6_000_000)
+        await set_manual_match(s1["id"], "r1", "payment_request", r["pay_ids"][0], user=A)
+        await commit_session(s1["id"], user=A)
+        with pytest.raises(ConflictError) as e:
+            await commit_session(s2["id"], user=A)
+        assert e.value.code == "RECON_TARGET_USED"
+        assert next(c for c in await get_match_candidates(s2["id"], "r1") if c["target_type"] == "payment_run")["reconciled"]
+        return [(await db.payment_requests.find_one({"id": p})).get("reconciled_session_id") == s1["id"] for p in r["pay_ids"]], (
+            await db.bank_recon_sessions.find_one({"id": s2["id"]}))["status"]
+
+    assert run(go()) == ([True, False], "pending")
+
+
+def test_pencocokan_manual_beda_nominal_harus_dikonfirmasi(db, frozen):
+    from core.exceptions import ValidationError
+    from models.cash_in import ReconMatchIn
+    from routers import bank_recon as rt
+    from services._bank_recon.session_extras import get_session_history
+
+    async def go():
+        ctx = await _world(db)
+        r = await _posted_run(ctx)
+        s = await _mutasi(ctx, -6_200_000)
+
+        async def cocokkan(**kw):
+            return (await rt.manual_match(s["id"], "r1", ReconMatchIn(
+                **{"target_type": "payment_request", "target_id": r["pay_ids"][0], **kw}), user=A))["data"]["rows"][0]
+        for alasan in ({}, {"difference_reason": "   "}):
+            with pytest.raises(ValidationError) as e:
+                await cocokkan(**alasan)
+            assert e.value.code == "RECON_AMOUNT_DIFFERS"
+            assert "Rp 6.200.000" in str(e.value) and "Rp 6.000.000" in str(e.value) and "selisih Rp 200.000" in str(e.value)
+        row = await cocokkan(difference_reason="Bank memotong biaya")
+        assert row["matched"] and row["match_reason"] == "Selisih Rp 200.000: Bank memotong biaya"
+        last = [h for h in await get_session_history(s["id"]) if h["action"] == "manual_match"][-1]["after"]
+        assert last["difference"] == 200_000 and last["reason"] == "Bank memotong biaya" and last["doc_no"].startswith("PAY-")
+        # dalam toleransi yang dipilih saat unggah (bawaan Rp 1.000) tidak perlu alasan; uang masuk ≠ uang keluar
+        near = await _mutasi(ctx, -5_999_500.25, 6_000_000)
+        await rt.manual_match(near["id"], "r1", ReconMatchIn(target_type="payment_request", target_id=r["pay_ids"][0]), user=A)
+        await rt.unmatch(near["id"], "r1", user=A)
+        with pytest.raises(ValidationError, match="Rp 6.000.000 masuk.*Rp 6.000.000 keluar"):
+            await rt.manual_match(near["id"], "r2", ReconMatchIn(target_type="payment_request", target_id=r["pay_ids"][0]), user=A)
+    run(go())

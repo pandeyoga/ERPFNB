@@ -29,20 +29,31 @@ const ACTION_HISTORY_CONFIG = {
   auto_match:     { label: "Auto Match",              dot: "bg-cyan-500",    text: "text-cyan-700 dark:text-cyan-400" },
   bulk_accept:    { label: "Bulk Auto Accept",        dot: "bg-teal-500",    text: "text-teal-700 dark:text-teal-400" },
   apply_rules:    { label: "Jalankan Aturan",         dot: "bg-indigo-500",  text: "text-indigo-700 dark:text-indigo-400" },
-  match:          { label: "Manual Match",            dot: "bg-emerald-500", text: "text-emerald-700 dark:text-emerald-400" },
+  manual_match:   { label: "Dicocokkan manual",       dot: "bg-emerald-500", text: "text-emerald-700 dark:text-emerald-400" },
   unmatch:        { label: "Unmatch",                 dot: "bg-amber-500",   text: "text-amber-800 dark:text-amber-400" },
   exception:      { label: "Tandai Exception",        dot: "bg-orange-500",  text: "text-orange-800 dark:text-orange-400" },
   commit:         { label: "Commit Rekonsiliasi",     dot: "bg-green-600",   text: "text-green-700 dark:text-green-400" },
   reverse_commit: { label: "Batalkan Rekonsiliasi",   dot: "bg-red-500",     text: "text-red-700 dark:text-red-400" },
 };
 
+/** Jenis transaksi yang bisa dipasangkan ke satu mutasi (= backend `_bank_recon.session.TARGET_TYPES`). */
+const TARGETS = {
+  journal_entry: { tab: "Jurnal (JE)", pill: "JE", cls: "bg-violet-500/10 text-violet-800 dark:text-violet-400" },
+  payment_request: { tab: "Pembayaran", pill: "PAY", cls: "bg-blue-500/10 text-blue-800 dark:text-blue-400" },
+  payment_run: { tab: "Payment run", pill: "Payment run", cls: "bg-emerald-500/10 text-emerald-800 dark:text-emerald-400" },
+};
+
+/** `committed` di kamus status umum berarti "Diimpor" (Impor Cerdas); sesi rekonsiliasi yang di-commit sudah selesai. */
+const SessionStatus = ({ status }) => <StatusPill status={status} label={status === "committed" ? "Selesai" : undefined} />;
+
 function historyActionSummary(entry) {
   const a = entry.after;
   if (!a) return null;
   switch (entry.action) {
-    case "create":       return a.total_rows != null ? `${a.total_rows} baris diimport` : null;
+    case "create":       return a.rows != null ? `${a.rows} baris diimpor` : null;
     case "auto_match":   return a.matched != null    ? `${a.matched} baris di-match` : null;
     case "bulk_accept":  return a.accepted != null   ? `${a.accepted} baris diterima (min ${Math.round((a.min_score||0)*100)}%)` : null;
+    case "manual_match": return a.doc_no ? `${a.doc_no}${a.reason ? ` · selisih ${fmtRp(a.difference)}: ${a.reason}` : ""}` : null;
     case "commit":       return a.matched != null
       ? `${a.matched} baris di-commit${a.leftover_reason ? ` · ${a.leftover_count} sisa: ${a.leftover_reason}` : ""}` : null;
     case "reverse_commit": return a.reversed != null ? `${a.reversed} dari ${a.total_matched||"?"} transaksi di-unrecon` : null;
@@ -127,7 +138,7 @@ function BankReconList({ onOpen, embedded = false }) {
     { key: "range", label: "Periode", render: (s) => <span className="text-xs whitespace-nowrap">{fmtDate(s.start_date)} — {fmtDate(s.end_date)}</span> },
     { key: "total_rows", label: "Baris", numeric: true, sortable: true },
     { key: "matched_count", label: "Matched", numeric: true, render: (s) => `${s.matched_count || 0}/${s.total_rows}` },
-    { key: "status", label: "Status", render: (s) => <StatusPill status={s.status} /> },
+    { key: "status", label: "Status", render: (s) => <SessionStatus status={s.status} /> },
     { key: "created_at", label: "Dibuat", sortable: true, render: (s) => <span className="text-xs whitespace-nowrap">{fmtDateTime(s.created_at)}</span> },
   ];
 
@@ -346,15 +357,26 @@ function BankReconDetail({ sessionId, onBack }) {
     finally { setLoadingCands(false); }
   }
 
-  async function pickCandidate(c) {
+  async function pickCandidate(c, differenceReason) {
     try {
       await api.post(`/finance/bank-recon/sessions/${sessionId}/rows/${matchingRowId}/match`, {
-        target_type: c.target_type, target_id: c.target_id,
+        target_type: c.target_type, target_id: c.target_id, ...(differenceReason ? { difference_reason: differenceReason } : {}),
       });
       setMatchingRowId(null);
-      await load();
+      await Promise.all([load(), loadHistory()]);
       toast.success("Match berhasil");
-    } catch (e) { toast.error(errMsg(e, "Gagal match")); }
+    } catch (e) {
+      if (e?.response?.data?.errors?.[0]?.code !== "RECON_AMOUNT_DIFFERS" || differenceReason) {
+        toast.error(errMsg(e, "Gagal match"));
+        return;
+      }
+      // nominal berbeda: hanya boleh lewat konfirmasi sadar; alasannya tersimpan di baris & riwayat
+      const reason = await promptDialog({
+        title: "Nominalnya berbeda", description: errMsg(e), label: "Alasan selisih", required: true,
+        placeholder: "Mis: bank memotong biaya transfer Rp 2.500", confirmText: "Cocokkan dengan selisih", testId: "br-difference",
+      });
+      if (reason) await pickCandidate(c, reason);
+    }
   }
 
   async function unmatch(rowId) {
@@ -403,7 +425,7 @@ function BankReconDetail({ sessionId, onBack }) {
       r.exception
         ? <span className="inline-flex items-center gap-1 text-xs text-red-700 dark:text-red-400"><AlertCircle className="h-3.5 w-3.5" />Exception{r.exception_note ? `: ${r.exception_note}` : ""}</span>
         : r.matched
-          ? <span className="inline-flex items-center gap-1 text-xs text-emerald-700 dark:text-emerald-400"><CheckCircle2 className="h-3.5 w-3.5" />{r.match_target_doc_no || r.match_target_id?.slice(0, 8)} {r.match_type === "manual" ? "(manual)" : r.match_type === "rule" ? "(aturan)" : r.match_confidence ? `(${Math.round(r.match_confidence * 100)}%)` : ""}</span>
+          ? <span className="inline-flex items-center gap-1 text-xs text-emerald-700 dark:text-emerald-400"><CheckCircle2 className="h-3.5 w-3.5" />{r.match_target_doc_no || r.match_target_id?.slice(0, 8)} {r.match_type === "manual" ? `(manual${/^Selisih/.test(r.match_reason || "") ? `, ${r.match_reason}` : ""})` : r.match_type === "rule" ? "(aturan)" : r.match_confidence ? `(${Math.round(r.match_confidence * 100)}%)` : ""}</span>
           : <span className="text-xs text-amber-700 dark:text-amber-400">Belum match</span>
     ) },
   ];
@@ -435,7 +457,7 @@ function BankReconDetail({ sessionId, onBack }) {
           <div className="flex items-center gap-2 flex-wrap">
             <FileSpreadsheet className="h-5 w-5 text-primary shrink-0" />
             <h2 className="text-base md:text-lg font-semibold truncate">{data.filename}</h2>
-            <StatusPill status={data.status} />
+            <SessionStatus status={data.status} />
           </div>
           <div className="text-xs text-muted-foreground mt-0.5">
             {data.bank_account_name} · {fmtDate(data.start_date)}–{fmtDate(data.end_date)}
@@ -631,14 +653,10 @@ function BankReconDetail({ sessionId, onBack }) {
 
           {/* Type filter toggle */}
           {!loadingCands && candidates.length > 0 && (() => {
-            const hasJE  = candidates.some(c => c.target_type === "journal_entry");
-            const hasPAY = candidates.some(c => c.target_type === "payment_request");
-            if (!hasJE || !hasPAY) return null; // only show toggle when both types present
-            const types = [
-              { key: "all",              label: "Semua",        count: candidates.length },
-              { key: "journal_entry",    label: "Jurnal (JE)",  count: candidates.filter(c => c.target_type === "journal_entry").length },
-              { key: "payment_request",  label: "Pembayaran",   count: candidates.filter(c => c.target_type === "payment_request").length },
-            ];
+            const kinds = Object.keys(TARGETS).filter(k => candidates.some(c => c.target_type === k));
+            if (kinds.length < 2) return null; // tab hanya berguna bila jenisnya lebih dari satu
+            const types = [{ key: "all", label: "Semua", count: candidates.length },
+              ...kinds.map(k => ({ key: k, label: TARGETS[k].tab, count: candidates.filter(c => c.target_type === k).length }))];
             return (
               <Tabs value={candidateFilter} onValueChange={setCandidateFilter}>
                 <TabsList data-testid="candidate-type-filter" aria-label="Filter tipe kandidat">
@@ -721,13 +739,8 @@ function BankReconDetail({ sessionId, onBack }) {
                       <div className="flex-1">
                         <div className="flex items-center gap-2 text-sm">
                           <span className="font-mono">{c.doc_no}</span>
-                          <span className={cn(
-                            "text-xs px-1.5 py-0.5 rounded font-semibold",
-                            c.target_type === "journal_entry"
-                              ? "bg-violet-500/10 text-violet-800 dark:text-violet-400"
-                              : "bg-blue-500/10 text-blue-800 dark:text-blue-400",
-                          )}>
-                            {c.target_type === "journal_entry" ? "JE" : "PAY"}
+                          <span className={cn("text-xs px-1.5 py-0.5 rounded font-semibold", TARGETS[c.target_type]?.cls)}>
+                            {TARGETS[c.target_type]?.pill || c.target_type}
                           </span>
                           {c.loose && <span className="text-xs px-1.5 py-0.5 bg-amber-500/10 text-amber-800 dark:text-amber-400 rounded">loose</span>}
                         </div>

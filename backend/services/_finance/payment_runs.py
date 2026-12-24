@@ -700,6 +700,25 @@ async def _enrich_detail(doc: dict) -> dict:
     return doc
 
 
+# ── rekonsiliasi bank: run yang ditransfer bank sekaligus ──
+
+async def bank_transfers(*, bank_account_id: Optional[str], date_from: str, date_to: str) -> list[dict]:
+    """Run terposting berisi ≥ 2 PAY: di rekening koran bisa muncul sebagai SATU transfer senilai total bersihnya."""
+    q = {"deleted_at": None, "status": "posted", "payment_date": {"$gte": date_from, "$lte": date_to},
+         "pay_ids.1": {"$exists": True}, **({"bank_account_id": bank_account_id} if bank_account_id else {})}
+    return [d async for d in get_db().payment_runs.find(q, {"_id": 0}).sort("payment_date", 1)]
+
+
+async def posted_run(run_id: str) -> Optional[dict]:
+    return await get_db().payment_runs.find_one({"id": run_id, "status": "posted", "deleted_at": None}, {"_id": 0})
+
+
+async def pays_of_runs(run_ids: list[str]) -> dict[str, list[str]]:
+    """{id run: [id PAY]}."""
+    return {d["id"]: _unique_ids(d.get("pay_ids") or []) async for d in get_db().payment_runs.find(
+        {"id": {"$in": run_ids}}, {"_id": 0, "id": 1, "pay_ids": 1})} if run_ids else {}
+
+
 async def run_claimed_pays(run_id: str) -> list[dict]:
     """PAY yang diklaim run `run_id` (status & field PPh) — dibaca penyapu klaim (services/claim_sweeper.py) untuk
     memeriksa efek uang run yang macet `posting` sebelum klaimnya dilepas (audit data 2026-12-12 L-33 / R2-08).

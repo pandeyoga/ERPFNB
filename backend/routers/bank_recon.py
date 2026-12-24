@@ -71,6 +71,8 @@ async def manual_match(
         target_type=body.target_type,
         target_id=body.target_id,
         user=user,
+        check_amount=True,
+        difference_reason=body.difference_reason,
     ))
 
 
