@@ -148,3 +148,12 @@ describe("Staf dapur/bar/floor (M-214): menu mengikuti izin route pesanannya", (
     expect(paths(group(OUTLET_STAFF, "outlet"))).toEqual(expect.arrayContaining(["/outlet", "/outlet/daily-sales", "/outlet/daily-orders", "/outlet/budget", "/outlet/inventory/stock-check"]));
   });
 });
+
+test("Voucher Redemption dan Input Poin terkunci untuk staf tanpa izin loyalty (GKM-25)", () => {
+  const staff = { permissions: ["outlet.daily_sales.read"] };
+  const kasir = { permissions: ["outlet.daily_sales.read", "loyalty.redemption.create", "loyalty.transaction.create"] };
+  for (const path of ["/outlet/voucher-redeem", "/outlet/loyalty/input-poin"]) {
+    expect(canOpenPath(staff, path)).toBe(false);
+    expect(canOpenPath(kasir, path)).toBe(true);
+  }
+});
