@@ -73,11 +73,11 @@ export default function OutletPortal() {
         <Route path="inventory/stock-check" element={g("inventory.balance.read", <StockCheck />)} />
         <Route path="inventory/transfers" element={g("inventory.transfer", <StockTransfers />)} />
         <Route path="inventory/usage" element={g("inventory.movement.read", <UsageLog />)} />
-        <Route path="voucher-redeem" element={<VoucherRedemption />} />
-        <Route path="loyalty/input-poin" element={<LoyaltyPointsEntry />} />
-        <Route path="reservations" element={<ReservationList />} />
-        <Route path="reservations/new" element={<ReservationForm />} />
-        <Route path="reservations/:id/edit" element={<ReservationForm />} />
+        <Route path="voucher-redeem" element={g("loyalty.redemption.create", <VoucherRedemption />)} />
+        <Route path="loyalty/input-poin" element={g("loyalty.transaction.create", <LoyaltyPointsEntry />)} />
+        <Route path="reservations" element={g(["reservations.read", "outlet.manager", "reservations.manage"], <ReservationList />)} />
+        <Route path="reservations/new" element={g(["reservations.create", "outlet.manager", "reservations.manage"], <ReservationForm />)} />
+        <Route path="reservations/:id/edit" element={g(["reservations.manage", "outlet.manager"], <ReservationForm />)} />
         {/* Phase 14 — Outlet Operational Budget tracker */}
         <Route path="budget" element={g("outlet_budget.read", <OutletBudgetTracker />)} />
         <Route path="*" element={<Navigate to="/outlet" replace />} />

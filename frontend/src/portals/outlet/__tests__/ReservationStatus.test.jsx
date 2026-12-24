@@ -21,6 +21,8 @@ const mockLocation = { pathname: "/outlet/reservations", search: "?open=r-1", st
 jest.mock("@/lib/format", () => ({ ...jest.requireActual("@/lib/format"), todayJakartaISO: () => "2026-12-25" }));
 jest.mock("../OutletScopeContext", () => ({ useOutletScopeCtx: () => mockScope }));
 const mockScope = { outletId: "", scopedOutlets: [], allOutlets: [], loaded: true };
+const mockUser = { permissions: [] };
+jest.mock("@/lib/auth", () => ({ useAuth: () => ({ user: mockUser }) }));
 jest.mock("../ReservationListPkg/DepositPanel", () => ({ __esModule: true, default: () => null }));
 const mockConfirm = jest.fn();
 const mockPrompt = jest.fn();
@@ -59,4 +61,17 @@ test("pembatalan tidak menjanjikan DP kembali otomatis", async () => {
   await waitFor(() => expect(mockPrompt).toHaveBeenCalled());
   const text = mockPrompt.mock.calls[0][0].description;
   expect(text).toMatch(/Rp\s?300\.000 belum dikembalikan otomatis.*Menunggu Pengembalian/);
+});
+
+test("Buat dan Edit hanya tampil bagi yang berhak membukanya", async () => {
+  mockUser.permissions = ["outlet.daily_orders", "reservations.read"];
+  const { unmount } = render(<ReservationList />);
+  await screen.findByTestId("detail-no-show");
+  expect(screen.queryByTestId("btn-new-reservation")).toBeNull();
+  expect(screen.queryByTestId("btn-edit-reservation")).toBeNull();
+  unmount();
+  mockUser.permissions = ["outlet.daily_orders", "reservations.manage"];
+  render(<ReservationList />);
+  expect(await screen.findByTestId("btn-edit-reservation")).toBeInTheDocument();
+  expect(screen.getByTestId("btn-new-reservation", { hidden: true })).toBeInTheDocument();
 });

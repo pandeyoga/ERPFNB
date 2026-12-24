@@ -35,10 +35,15 @@ import RescheduleDialog from "./RescheduleDialog";
 import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
 import ListToolbar from "@/components/shared/ListToolbar";
 import { todayJakartaISO } from "@/lib/format";
+import { useAuth } from "@/lib/auth";
+import { canOpenPath } from "@/lib/unifiedNav";
 
 export default function ReservationList() {
   const navigate = useNavigate();
   const location = useLocation();
+  const { user } = useAuth();
+  const canCreate = canOpenPath(user, "/outlet/reservations/new");
+  const canEdit = canOpenPath(user, "/outlet/reservations/x/edit");
 
   // ── Outlet Scope ──
   const { outletId, scopedOutlets, isFullAccess, currentOutlet } = useOutletScopeCtx();
@@ -195,9 +200,11 @@ export default function ReservationList() {
             <Button variant="outline" onClick={load} data-testid="reservation-refresh">
               <RefreshCw className="h-4 w-4" /> Muat ulang
             </Button>
-            <Button onClick={() => navigate("/outlet/reservations/new")} data-testid="btn-new-reservation">
-              <Plus className="h-4 w-4" /> Buat Reservasi
-            </Button>
+            {canCreate && (
+              <Button onClick={() => navigate("/outlet/reservations/new")} data-testid="btn-new-reservation">
+                <Plus className="h-4 w-4" /> Buat Reservasi
+              </Button>
+            )}
           </>
         }
       />
@@ -260,7 +267,7 @@ export default function ReservationList() {
               icon={CalendarCheck}
               title="Belum ada reservasi"
               description="Reservasi dari telepon, walk-in, WhatsApp, atau website akan tampil di sini."
-              action={
+              action={canCreate &&
                 <Button size="sm" variant="outline" onClick={() => navigate("/outlet/reservations/new")}>
                   <Plus className="h-4 w-4" /> Buat Reservasi
                 </Button>
@@ -330,9 +337,11 @@ export default function ReservationList() {
                 <DropdownMenuItem onClick={() => { setSelected(r); setDetailOpen(true); }}>
                   <Eye className="h-4 w-4 mr-2" /> Lihat detail
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => navigate(`/outlet/reservations/${r.id}/edit`)}>
-                  <Edit2 className="h-4 w-4 mr-2" /> Edit
-                </DropdownMenuItem>
+                {canEdit && (
+                  <DropdownMenuItem onClick={() => navigate(`/outlet/reservations/${r.id}/edit`)}>
+                    <Edit2 className="h-4 w-4 mr-2" /> Edit
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuSeparator />
                 {r.status === "pending" && (
                   <DropdownMenuItem onClick={() => handleStatusChange(r.id, "confirmed")}>
@@ -515,9 +524,11 @@ export default function ReservationList() {
               </Button>
               <div className="flex gap-2">
                 <Button variant="outline" onClick={() => setDetailOpen(false)}>Tutup</Button>
-                <Button variant="outline" onClick={() => navigate(`/outlet/reservations/${selected.id}/edit`)} data-testid="btn-edit-reservation">
-                  <Edit2 className="h-4 w-4" /> Edit
-                </Button>
+                {canEdit && (
+                  <Button variant="outline" onClick={() => navigate(`/outlet/reservations/${selected.id}/edit`)} data-testid="btn-edit-reservation">
+                    <Edit2 className="h-4 w-4" /> Edit
+                  </Button>
+                )}
               </div>
             </DialogFooter>
           </DialogContent>

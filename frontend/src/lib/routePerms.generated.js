@@ -309,6 +309,9 @@ export const ROUTE_PERMS = {
   "/outlet/inventory/usage": [
     "inventory.movement.read"
   ],
+  "/outlet/loyalty/input-poin": [
+    "loyalty.transaction.create"
+  ],
   "/outlet/menu": [
     "menu.item.read"
   ],
@@ -318,9 +321,26 @@ export const ROUTE_PERMS = {
     "outlet.daily_close.execute",
     "outlet.petty_cash.read"
   ],
+  "/outlet/reservations": [
+    "outlet.manager",
+    "reservations.manage",
+    "reservations.read"
+  ],
+  "/outlet/reservations/:id/edit": [
+    "outlet.manager",
+    "reservations.manage"
+  ],
+  "/outlet/reservations/new": [
+    "outlet.manager",
+    "reservations.create",
+    "reservations.manage"
+  ],
   "/outlet/urgent-purchase": [
     "finance.payment.approve",
     "outlet.urgent_purchase.create"
+  ],
+  "/outlet/voucher-redeem": [
+    "loyalty.redemption.create"
   ],
   "/owner": [
     "owner.cockpit.access"
