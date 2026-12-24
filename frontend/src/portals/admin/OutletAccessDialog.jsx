@@ -13,6 +13,8 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
 
+const SHOWN = 5;     // baris yang muat tanpa menggulir
+
 export default function OutletAccessDialog({ review, outlet, onClose }) {
   const [picked, setPicked] = useState([]);
   const [done, setDone] = useState([]);
@@ -63,7 +65,10 @@ export default function OutletAccessDialog({ review, outlet, onClose }) {
             <p className="text-sm text-muted-foreground">
               Centang yang memang bertugas untuk semua toko, misalnya finance dan pemilik. Kasir dan staf toko lain tidak perlu.
             </p>
-            <ul className="max-h-72 space-y-1 overflow-y-auto">
+            {users.length > SHOWN && (
+              <p className="text-xs text-muted-foreground" data-testid="outlet-access-more">{users.length} pengguna. Gulir daftar ini untuk melihat semuanya.</p>
+            )}
+            <ul className="max-h-72 space-y-1 overflow-y-auto rounded-lg border border-border p-1">
               {users.map((u) => (
                 <li key={u.id}>
                   <label className="flex items-start gap-3 rounded-lg px-2 py-2 text-sm hover:bg-muted/50">
