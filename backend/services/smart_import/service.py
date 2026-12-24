@@ -441,8 +441,10 @@ async def _live_result(b: dict) -> Optional[dict]:
     """Hasil impor dengan nasib jurnal saldo awal yang diajukan — dulu tetap "diajukan" walau sudah ditolak/diposting."""
     result = b.get("result")
     ids = ((result or {}).get("created") or {}).get("manual_journal_requests")
-    if not ids or b["status"] == "rolled_back":
+    if not ids:
         return result
+    if b["status"] == "rolled_back":
+        return {**result, "jurnal": "dibatalkan bersama impornya"}
     from services._finance.journal_requests import POSTED, REJECTED, request_states
     st = (await request_states(ids)).get(ids[0]) or {}
     if st.get("status") == POSTED:

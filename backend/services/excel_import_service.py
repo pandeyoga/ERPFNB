@@ -30,6 +30,7 @@ from core.money import HALF_UP, MoneyError, cents_to_float, to_cents
 from core.clock import now_iso as _now
 from services.master_refs import guard_employee_exit
 from services.master_service import EMPLOYEE_FORMATS, check_employee_identity
+from utils.mongo_regex import exact_ci
 
 logger = logging.getLogger("aurora.excel_import")
 MAX_ROWS = 1000  # Sprint D guardrail
@@ -217,7 +218,9 @@ def parse_excel(entity_type: str, file_bytes: bytes) -> dict:
         df = pd.read_excel(io.BytesIO(file_bytes), header=0, dtype=object)
         df = df.dropna(how="all")  # Drop empty rows
     except Exception as e:
-        raise ValidationError(f"Gagal membaca file Excel: {str(e)}")
+        logger.info("Impor %s: berkas tidak terbaca (%s)", entity_type, type(e).__name__)
+        raise ValidationError("Berkas ini tidak bisa dibaca sebagai Excel. Buka di Excel atau Google Sheets, simpan sebagai "
+                              ".xlsx, lalu unggah lagi.")
 
     # Map header labels to field keys
     column_mapping = {}
@@ -240,9 +243,18 @@ def parse_excel(entity_type: str, file_bytes: bytes) -> dict:
     valid_row_nums = []
     invalid_rows = []
     labels = {k: label.replace("*", "").strip() for k, label, _ in config["template_columns"]}
+    unique_key = config["unique_key"]
+    seen: dict[str, list[int]] = {}
+    for n, d in data_rows:
+        seen.setdefault(d.get(unique_key) or "", []).append(n)
 
     for row_num, row_data in data_rows:
         errors = []
+        # Kode kembar di berkas yang sama: dulu baris terakhir menimpa baris sebelumnya tanpa pesan
+        twins = [n for n in seen[row_data.get(unique_key) or ""] if n != row_num] if row_data.get(unique_key) else []
+        if twins:
+            errors.append(f"{labels[unique_key]} {row_data[unique_key]} dipakai juga di baris {', '.join(map(str, twins))}. "
+                          "Satu kode hanya boleh untuk satu baris.")
 
         # Validate required fields
         for required_field in config["required_fields"]:
@@ -277,13 +289,33 @@ def parse_excel(entity_type: str, file_bytes: bytes) -> dict:
     }
 
 
+async def preview_file(entity_type: str, file_bytes: bytes) -> dict:
+    """`parse_excel` + pemeriksaan yang butuh data tersimpan, supaya pratinjau tidak menyatakan sah baris yang pasti gagal."""
+    out = parse_excel(entity_type, file_bytes)
+    if entity_type != "employees":
+        return out
+    codes = {o["code"] async for o in get_db().outlets.find({"deleted_at": None}, {"_id": 0, "code": 1})}
+    good = []
+    for n, d in zip(out["valid_row_nums"], out["valid_rows"]):
+        if d.get("outlet_code") in codes:
+            good.append((n, d))
+        else:
+            out["invalid_rows"].append({"row_num": n, "data": d, "errors": [_unknown_outlet(d)]})
+    out["invalid_rows"].sort(key=lambda r: r["row_num"])
+    out["valid_row_nums"], out["valid_rows"] = [n for n, _ in good], [d for _, d in good]
+    out["summary"] = {"valid": len(good), "invalid": len(out["invalid_rows"])}
+    return out
+
+
+def _unknown_outlet(row_data: dict) -> str:
+    return f"Kode toko '{row_data.get('outlet_code')}' tidak ditemukan. Samakan dengan kode di Master Data › Outlets."
+
+
 def _validate_entity_data(entity_type: str, data: dict) -> list[str]:
     """Entity-specific validation rules."""
     errors = []
 
     if entity_type == "items":
-        if data.get("category") and data["category"] not in ["Kitchen", "Bar", "Beverage", "Cleaning", "Packaging"]:
-            errors.append("Category harus salah satu dari: Kitchen, Bar, Beverage, Cleaning, Packaging")
         if data.get("unit") and data["unit"] not in ["pcs", "kg", "liter", "box", "pack"]:
             errors.append("Unit harus salah satu dari: pcs, kg, liter, box, pack")
         if data.get("cost_method") and data["cost_method"] not in ["avg", "fifo", "std"]:
@@ -311,7 +343,33 @@ def _validate_entity_data(entity_type: str, data: dict) -> list[str]:
 # ============================================================================
 
 # Kolom Excel → field dokumen, bila namanya berbeda (kolom lain: nama yang sama).
-_DOC_FIELDS = {"bank_account": ("bank_account", "bank_account_no"), "parent_code": ("parent_id",), "is_header": ("is_postable",)}
+_DOC_FIELDS = {"bank_account": ("bank_account", "bank_account_no"), "parent_code": ("parent_id",), "is_header": ("is_postable",),
+               "contact_person": ("contact_person", "contact_name"),
+               "payment_terms_days": ("payment_terms_days", "default_payment_terms_days", "credit_terms_days")}
+
+
+async def _item_fields(row_data: dict, existing: dict | None) -> tuple[dict, str | None]:
+    """Satuan, kategori, dan par level di nama field yang dibaca seluruh aplikasi (`unit_default`, `category_id`,
+    `par_level`) — dulu impor hanya menulis `unit`/`category`/`min_stock`, sehingga item hasil impor tampak tanpa satuan
+    dan kategori. Aturan satuan sama dengan Master Data (L-34). → (field, peringatan)."""
+    from services._inventory.units import same_unit
+    from services._inventory.valuation import has_stock_activity
+    unit, category = row_data.get("unit"), row_data.get("category")
+    if unit and existing and existing.get("unit_default") and not same_unit(unit, existing["unit_default"]) \
+            and await has_stock_activity(existing["id"]):
+        raise ValidationError(f"Item sudah punya mutasi stok dalam satuan '{existing['unit_default']}', jadi satuannya tidak "
+                              f"bisa diganti menjadi '{unit}'.")
+    out: dict = {"unit_default": unit} if unit else {}
+    par = row_data.get("reorder_point") or row_data.get("min_stock")
+    if par:
+        out["par_level"] = float(par)
+    if not category:
+        return out, None
+    cat = await get_db().categories.find_one({"deleted_at": None, "$or": [{"name": exact_ci(category)}, {"code": exact_ci(category)}]})
+    if cat:
+        return {**out, "category_id": cat["id"]}, None
+    return out, (f"Kategori '{category}' belum ada di Master Data › Categories, jadi kategori item ini "
+                 f"{'tidak diubah' if existing else 'masih kosong'}.")
 
 
 def _keep_stored(config: dict, row_data: dict, doc: dict) -> None:
@@ -379,15 +437,17 @@ async def commit_import(entity_type: str, valid_rows: list[dict], user_id: str, 
             if entity_type == "employees":
                 outlet = await db.outlets.find_one({"code": doc.pop("_outlet_code", None), "deleted_at": None})
                 if not outlet:
-                    errors.append({"row_num": row_num, "data": row_data, "error":
-                                   f"Kode toko '{row_data.get('outlet_code')}' tidak ditemukan. Samakan dengan kode di "
-                                   "Master Data › Outlets."})
+                    errors.append({"row_num": row_num, "data": row_data, "error": _unknown_outlet(row_data)})
                     skipped += 1
                     continue
                 doc["outlet_id"], doc["brand_id"] = outlet["id"], outlet.get("brand_id")
                 if existing:   # M-341: berkasbon → tidak bisa ditandai keluar lewat impor (tanpa konfirmasi sadar)
                     await guard_employee_exit(existing, doc, confirmed=False)
                 doc.update(await _employee_account(row_data.get("email"), existing))
+            note = None
+            if entity_type == "items":
+                extra, note = await _item_fields(row_data, existing)
+                doc.update(extra)
             if entity_type == "coa":
                 pc = doc.pop("_parent_code", None)
                 parent = await db.chart_of_accounts.find_one({"code": pc, "deleted_at": None}) if pc else None
@@ -398,8 +458,10 @@ async def commit_import(entity_type: str, valid_rows: list[dict], user_id: str, 
 
             # L-10 (audit 2026-12-12): upsert atomik pada kunci alami yang AKTIF — dulu find_one lalu insert_one (impor
             # paralel/ulang bisa menyisipkan dua kali) dan update_one tanpa `deleted_at` bisa menimpa baris terhapus.
-            on_insert = {k: doc.pop(k) for k in ("id", "created_at", "created_by", "active") if k in doc}
+            on_insert = {k: doc.pop(k) for k in ("id", "created_at", "created_by", "active", "is_active") if k in doc}
             doc.pop("deleted_at", None)
+            if existing and entity_type in ("vendors", "items") and existing.get("active") is None:
+                doc["active"] = True     # hasil impor versi lama: tanpa tanda ini, layarnya menulis "nonaktif"
             on_insert.setdefault("id", str(uuid.uuid4()))
             on_insert.setdefault("created_at", _now())
             res = await collection.update_one(
@@ -411,6 +473,8 @@ async def commit_import(entity_type: str, valid_rows: list[dict], user_id: str, 
             else:
                 updated += 1
                 logger.info(f"Updated {entity_type}: {unique_key}={unique_value}")
+            if note:
+                warnings.append({"row_num": row_num, "data": row_data, "message": note})
             if doc.get("email") and entity_type == "employees" and not (doc.get("user_id") or (existing or {}).get("user_id")):
                 warnings.append({"row_num": row_num, "data": row_data, "message":
                                  f"Email {doc['email']} belum punya akun login, jadi karyawan ini belum tertaut. Buat "
@@ -461,6 +525,7 @@ def _prepare_document(entity_type: str, row_data: dict, user_id: str, is_update:
         doc["cost_method"] = row_data.get("cost_method") or "avg"
         doc["std_cost"] = float(row_data.get("std_cost") or 0)
         if not is_update:
+            doc["active"] = True
             doc["created_at"] = _now()
             doc["created_by"] = user_id
         doc["updated_at"] = _now()
@@ -476,12 +541,16 @@ def _prepare_document(entity_type: str, row_data: dict, user_id: str, is_update:
         doc["email"] = row_data.get("email")
         doc["address"] = row_data.get("address")
         doc["city"] = row_data.get("city")
-        doc["payment_terms_days"] = int(row_data.get("payment_terms_days") or 30)
+        # nama yang dibaca Master Data, PO & Payment (dulu hanya `contact_person`/`payment_terms_days`, tanpa `active`:
+        # vendor hasil impor tampak nonaktif dan tanpa termin)
+        doc["contact_name"] = doc["contact_person"]
+        doc["payment_terms_days"] = doc["default_payment_terms_days"] = int(row_data.get("payment_terms_days") or 30)
         doc["bank_name"] = row_data.get("bank_name")
         doc["bank_account"] = row_data.get("bank_account")
         if doc["bank_account"]:
             doc["bank_account_no"] = str(doc["bank_account"])   # M-389: nama baku yang dibaca Master Data & Payment
         if not is_update:
+            doc["active"] = True
             doc["created_at"] = _now()
         doc["updated_at"] = _now()
 
@@ -528,8 +597,9 @@ def _prepare_document(entity_type: str, row_data: dict, user_id: str, is_update:
         doc["city"] = row_data.get("city")
         # Plafon kredit (master, bukan MONEY_SPEC) → dinormalisasi ke sen HALF_UP; teks tak terbaca = galat baris
         doc["credit_limit"] = cents_to_float(to_cents(row_data.get("credit_limit") or 0, rounding=HALF_UP))
-        doc["payment_terms_days"] = int(row_data.get("payment_terms_days") or 14)
-        if not is_update:
+        doc["payment_terms_days"] = doc["credit_terms_days"] = int(row_data.get("payment_terms_days") or 14)
+        if not is_update:   # daftar Pelanggan AR hanya memuat `is_active` (`_ar/customer.list_customers`)
+            doc.update({"is_active": True, "channel": "b2b", "created_by": user_id})
             doc["created_at"] = _now()
         doc["updated_at"] = _now()
 

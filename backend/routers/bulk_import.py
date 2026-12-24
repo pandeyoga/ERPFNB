@@ -87,7 +87,7 @@ async def preview_import(
     file_bytes = await file.read()
 
     # Parse and validate
-    result = excel_import_service.parse_excel(entity_type, file_bytes)
+    result = await excel_import_service.preview_file(entity_type, file_bytes)
 
     # Audit log
     await audit_log(
