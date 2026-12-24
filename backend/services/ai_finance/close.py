@@ -68,11 +68,19 @@ async def checklist(period: str, user: dict, *, use_ai: bool = False) -> dict:
                                      projection={"_id": 0, "balance": 1, "balance_sen": 1}, limit=5000)
     add("ap_due", "Hutang jatuh tempo belum dibayar", len(ap), "", cents_to_float(sum(read_cents(a, "balance") for a in ap)),
         severity="info", path="/finance/ap?tab=payments")
-    from services._bank_recon.session import sessions_overlapping
+    from services._bank_recon.session import is_settled, sessions_overlapping, unexplained_rows
     sess = await sessions_overlapping(start, end)
+    # M-486: sesi "committed" yang menyisakan mutasi tanpa alasan belum selesai
     unmatched = sum(1 for s in sess for r in s.get("rows") or [] if not r.get("matched"))
-    add("bank_recon", "Rekonsiliasi bank belum selesai", sum(1 for s in sess if s.get("status") != "committed"),
-        f"{unmatched} mutasi belum cocok · {len(sess)} sesi" if sess else "belum ada mutasi bank diunggah untuk periode ini",
+    silent = [len(unexplained_rows(s)) for s in sess if s.get("status") == "committed" and not is_settled(s)]
+    waiting = sum(len(unexplained_rows(s)) for s in sess if s.get("status") != "committed")
+    rincian = [f"{len(sess)} sesi", f"{unmatched} mutasi belum cocok" if waiting or silent or not unmatched
+               else f"{unmatched} mutasi tidak dicocokkan, sudah diberi alasan"]
+    if silent:
+        rincian.append(f"{len(silent)} sesi di-commit dengan {sum(silent)} sisa tanpa alasan — batalkan rekonsiliasinya lalu "
+                       "commit ulang dengan alasan")
+    add("bank_recon", "Rekonsiliasi bank belum selesai", sum(1 for s in sess if not is_settled(s)),
+        " · ".join(rincian) if sess else "belum ada mutasi bank diunggah untuk periode ini",
         severity="kritis" if not sess else "warning", path="/finance/cash-bank?tab=bank-recon")
     if not sess:
         items[-1]["jumlah"] = 1

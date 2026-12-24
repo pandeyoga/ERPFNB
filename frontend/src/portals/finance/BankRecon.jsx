@@ -1,7 +1,7 @@
 /** Bank Reconciliation wizard — list, upload, review-matches, commit. Sprint F v2: summary, bulk-accept, exception, CSV export. */
 import { useEffect, useRef, useState, useCallback } from "react";
 import { FileSpreadsheet, Upload, CheckCircle2, X, RefreshCw, Check, PlusCircle, ListChecks, ArrowLeft, AlertCircle, Zap, FileDown, RotateCcw, History, ChevronDown, Landmark, Rows3, Banknote, Sparkles } from "lucide-react";
-import api, { unwrap } from "@/lib/api";
+import api, { errMsg, unwrap } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -21,7 +21,7 @@ import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
 import AIReconPanel from "@/portals/finance/AIReconPanel";
 import BankReconRules from "@/portals/finance/BankReconRules";
-import { confirmDialog } from "@/components/shared/confirmDialog";
+import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
 
 // ── Audit history config ────────────────────────────────────────────────────
 const ACTION_HISTORY_CONFIG = {
@@ -43,11 +43,15 @@ function historyActionSummary(entry) {
     case "create":       return a.total_rows != null ? `${a.total_rows} baris diimport` : null;
     case "auto_match":   return a.matched != null    ? `${a.matched} baris di-match` : null;
     case "bulk_accept":  return a.accepted != null   ? `${a.accepted} baris diterima (min ${Math.round((a.min_score||0)*100)}%)` : null;
-    case "commit":       return a.matched != null    ? `${a.matched} baris di-commit` : null;
+    case "commit":       return a.matched != null
+      ? `${a.matched} baris di-commit${a.leftover_reason ? ` · ${a.leftover_count} sisa: ${a.leftover_reason}` : ""}` : null;
     case "reverse_commit": return a.reversed != null ? `${a.reversed} dari ${a.total_matched||"?"} transaksi di-unrecon` : null;
     default:             return null;
   }
 }
+
+/** Mutasi belum cocok tanpa alasan sendiri (= backend `_bank_recon.session.unexplained_rows`, M-486). */
+export const unexplainedRows = (rows) => (rows || []).filter((r) => !r.matched && !(r.exception && (r.exception_note || "").trim()));
 
 export default function BankRecon({ embedded = false }) {
   const [view, setView] = useState("list"); // 'list' | 'detail'
@@ -246,7 +250,7 @@ function BankReconDetail({ sessionId, onBack }) {
       await api.post(`/finance/bank-recon/sessions/${sessionId}/auto-match`);
       await Promise.all([load(), loadHistory()]);
       toast.success("Auto-match selesai");
-    } catch (e) { toast.error("Gagal rerun match"); } finally { setActing(false); }
+    } catch (e) { toast.error(errMsg(e, "Gagal menjalankan ulang match")); } finally { setActing(false); }
   }
 
   async function applyRules() {
@@ -268,13 +272,26 @@ function BankReconDetail({ sessionId, onBack }) {
   }
 
   async function commit() {
+    // M-486: sisa mutasi tidak boleh diam-diam dinyatakan selesai — alasannya diminta & tersimpan
+    const left = unexplainedRows(data.rows);
+    let reason = null;
+    if (left.length) {
+      reason = await promptDialog({
+        title: `${left.length} mutasi belum cocok`,
+        description: `${fmtRp(left.reduce((n, r) => n + Math.abs(r.amount || 0), 0))} dari ${data.rows.length} baris belum punya pasangan. `
+          + "Batalkan bila masih mau dicocokkan, atau tulis alasannya untuk menyelesaikan rekonsiliasi ini.",
+        label: "Alasan sisa mutasi", placeholder: "Mis: menunggu slip setoran dari toko", required: true,
+        confirmText: "Commit dengan alasan", testId: "br-commit-reason",
+      });
+      if (!reason) return;
+    }
     setActing(true);
     try {
-      await api.post(`/finance/bank-recon/sessions/${sessionId}/commit`);
+      await api.post(`/finance/bank-recon/sessions/${sessionId}/commit`, { reason });
       toast.success("Session committed — PAY ditandai reconciled");
       await Promise.all([load(), loadHistory()]);
     } catch (e) {
-      toast.error(e.response?.data?.errors?.[0]?.message || "Gagal commit");
+      toast.error(errMsg(e, "Gagal commit"));
     } finally { setActing(false); }
   }
 
@@ -287,7 +304,7 @@ function BankReconDetail({ sessionId, onBack }) {
       toast.success(`${accepted} baris diterima otomatis`);
       setShowBulkDialog(false);
       await load();
-    } catch (e) { toast.error("Gagal bulk accept"); } finally { setActing(false); }
+    } catch (e) { toast.error(errMsg(e, "Gagal bulk accept")); } finally { setActing(false); }
   }
 
   async function handleMarkException() {
@@ -297,7 +314,7 @@ function BankReconDetail({ sessionId, onBack }) {
       setExceptionRowId(null);
       setExceptionNote("");
       await load();
-    } catch (e) { toast.error("Gagal tandai exception"); }
+    } catch (e) { toast.error(errMsg(e, "Gagal tandai exception")); }
   }
 
   async function handleExportCSV() {
@@ -321,7 +338,7 @@ function BankReconDetail({ sessionId, onBack }) {
     try {
       const res = await api.get(`/finance/bank-recon/sessions/${sessionId}/rows/${rowId}/candidates`);
       setCandidates(unwrap(res) || []);
-    } catch (e) { toast.error("Gagal load candidates"); }
+    } catch (e) { toast.error(errMsg(e, "Gagal memuat kandidat")); }
     finally { setLoadingCands(false); }
   }
 
@@ -333,14 +350,14 @@ function BankReconDetail({ sessionId, onBack }) {
       setMatchingRowId(null);
       await load();
       toast.success("Match berhasil");
-    } catch (e) { toast.error("Gagal match"); }
+    } catch (e) { toast.error(errMsg(e, "Gagal match")); }
   }
 
   async function unmatch(rowId) {
     try {
       await api.post(`/finance/bank-recon/sessions/${sessionId}/rows/${rowId}/unmatch`);
       await load();
-    } catch (e) { toast.error("Gagal unmatch"); }
+    } catch (e) { toast.error(errMsg(e, "Gagal unmatch")); }
   }
 
   async function handleReverse() {
@@ -366,7 +383,8 @@ function BankReconDetail({ sessionId, onBack }) {
   );
 
   const matched = data.rows.filter(r => r.matched).length;
-  const exceptional = data.rows.filter(r => r.exception).length;
+  const exceptional = data.rows.filter(r => r.exception && !r.matched).length;
+  const silent = unexplainedRows(data.rows).length;
   const total = data.rows.length;
   const pct = total ? Math.round((matched / total) * 100) : 0;
   const isCommitted = data.status === "committed";
@@ -390,9 +408,9 @@ function BankReconDetail({ sessionId, onBack }) {
       {!isCommitted && !r.matched && !r.exception && (
         <Button size="sm" variant="outline" onClick={() => openMatch(r.id)} data-testid={`br-match-${r.id}`}>Match...</Button>
       )}
-      {!isCommitted && !r.exception && !r.matched && (
-        <Button size="icon-sm" variant="ghost" className="text-red-700 dark:text-red-400" onClick={() => { setExceptionRowId(r.id); setExceptionNote(""); }}
-          aria-label="Tandai exception" title="Tandai exception" data-testid={`br-exception-${r.id}`}>
+      {!isCommitted && !r.matched && (
+        <Button size="icon-sm" variant="ghost" className="text-red-700 dark:text-red-400" onClick={() => { setExceptionRowId(r.id); setExceptionNote(r.exception_note || ""); }}
+          aria-label={r.exception ? "Ubah alasan exception" : "Tandai exception"} title={r.exception ? "Ubah alasan exception" : "Tandai exception"} data-testid={`br-exception-${r.id}`}>
           <AlertCircle className="h-3.5 w-3.5" />
         </Button>
       )}
@@ -481,8 +499,16 @@ function BankReconDetail({ sessionId, onBack }) {
               <div>
                 <div className="font-semibold">Reconciled</div>
                 <div className="text-xs text-muted-foreground mt-0.5">
-                  Committed {fmtDateTime(data.committed_at)} — {matched} matched rows ditandai sebagai reconciled.
+                  Committed {fmtDateTime(data.committed_at)} — {matched} dari {total} baris ditandai reconciled.
                 </div>
+                {matched < total && (
+                  <div className="text-xs mt-0.5 text-amber-800 dark:text-amber-400" data-testid="br-leftover">
+                    {total - matched} mutasi tidak dicocokkan
+                    {data.leftover_reason ? ` — alasan: ${data.leftover_reason}`
+                      : silent ? " tanpa alasan. Batalkan rekonsiliasi ini lalu commit ulang dengan alasannya."
+                        : " — alasan tercatat di tiap baris."}
+                  </div>
+                )}
               </div>
             </div>
             <Button
@@ -722,15 +748,15 @@ function BankReconDetail({ sessionId, onBack }) {
         <DialogContent>
           <DialogHeader><DialogTitle>Tandai sebagai Exception</DialogTitle></DialogHeader>
           <div className="space-y-3 py-2">
-            <p className="text-sm text-muted-foreground">Baris ini tidak dapat di-match dengan transaksi yang ada. Tambahkan catatan untuk audit trail.</p>
+            <p className="text-sm text-muted-foreground">Baris ini tidak dapat di-match dengan transaksi yang ada. Tulis alasannya; baris ini tidak lagi dihitung sebagai sisa.</p>
             <div className="space-y-1">
-              <Label htmlFor="br-exception-note">Catatan exception</Label>
+              <Label htmlFor="br-exception-note">Alasan <span className="text-red-700 dark:text-red-400">*</span></Label>
               <Textarea id="br-exception-note" data-testid="br-exception-note" rows={3} value={exceptionNote} onChange={e => setExceptionNote(e.target.value)} placeholder="Mis: Biaya bank otomatis, belum direkam di sistem..." />
             </div>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setExceptionRowId(null)} data-testid="br-exception-cancel">Batal</Button>
-            <Button variant="destructive" onClick={handleMarkException} data-testid="br-exception-confirm">Tandai Exception</Button>
+            <Button variant="destructive" onClick={handleMarkException} disabled={!exceptionNote.trim()} data-testid="br-exception-confirm">Tandai Exception</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

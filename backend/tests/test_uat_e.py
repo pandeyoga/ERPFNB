@@ -6,6 +6,7 @@ import pytest
 
 from tests import test_p3_money_f2 as f2
 from tests.test_p3_money_f2 import A, B, run
+from tests.test_p2_finance_controls import _je, _stmt
 from tests.test_p3_money_f3 import FROZEN, _d, db, frozen  # noqa: F401 — fixture dipakai bersama (dunia F2/F3)
 
 
@@ -219,5 +220,84 @@ def test_m390_payment_method_with_unlinked_account_is_rejected(db, frozen):
             assert "Bank Kedua" in str(e.value)
         # tanpa rekening sama sekali → bank utama (sesuai Pemetaan Akun), tidak berubah
         assert await resolve_payment_target({"name": "TRF", "type": "transfer"}, "o-1") == ctx["coa"]["1110"]
+
+    run(go())
+
+
+# ───────────────────────────── M-486 ─────────────────────────────
+
+def test_m486_commit_needs_every_row_matched_or_explained(db, frozen):
+    """Dulu satu baris cocok cukup untuk "Reconciled". Kini sisa baris wajib beralasan (per baris atau umum), alasannya
+    tercatat, dan checklist tutup buku tidak menganggap sesi lama bersisa tanpa alasan sebagai beres."""
+    from core.exceptions import AuroraException
+    from services._bank_recon.session import commit_session, reverse_commit, set_manual_match
+    from services._bank_recon.session_extras import mark_exception
+    from services.ai_finance import close
+
+    async def go():
+        ctx = await _world(db)
+        je = await _je(ctx, 250_000)
+        s = await _stmt(ctx, [("TRF KELUAR SERVIS", -250_000), ("SETOR TUNAI", 15_000_000), ("TRF MASUK", 167_815)])
+        await set_manual_match(s["id"], "r1", "journal_entry", je["id"], user=A)
+        period = s["start_date"][:7]
+
+        async def item():
+            return next(i for i in (await close.checklist(period, A))["checklist"] if i["key"] == "bank_recon")
+
+        for reason in (None, "", "   "):
+            with pytest.raises(AuroraException) as e:
+                await commit_session(s["id"], user=A, reason=reason)
+            assert e.value.code == "RECON_ROWS_UNMATCHED" and "2 dari 3" in str(e.value) and "15.167.815" in str(e.value)
+        assert (await db.bank_recon_sessions.find_one({"id": s["id"]}))["status"] == "pending"
+
+        # alasan per baris wajib berisi
+        with pytest.raises(AuroraException) as e:
+            await mark_exception(s["id"], "r2", "  ", user=A)
+        assert e.value.field == "note"
+        await mark_exception(s["id"], "r2", "Setoran modal pemilik, dijurnal bulan depan", user=A)
+        with pytest.raises(AuroraException) as e:
+            await commit_session(s["id"], user=A)
+        assert "1 dari 3" in str(e.value)
+        done = await commit_session(s["id"], user=A, reason="Menunggu rincian transfer dari bank")
+        assert done["status"] == "committed" and done["leftover_reason"] == "Menunggu rincian transfer dari bank"
+        assert done["leftover_by"] == A["id"]
+        log = await db.audit_log.find_one({"entity_id": s["id"], "action": "commit"})
+        assert log["after"]["leftover_reason"] == done["leftover_reason"] and log["after"]["leftover_count"] == 1
+        ok = await item()
+        assert ok["status"] == "beres" and "2 mutasi" in ok["rincian"] and "alasan" in ok["rincian"]
+
+        # sesi lama (sebelum perbaikan): committed, sisa tanpa alasan → belum beres di checklist tutup buku
+        await db.bank_recon_sessions.update_one({"id": s["id"]}, {"$unset": {"leftover_reason": ""}})
+        old = await item()
+        assert old["jumlah"] == 1 and old["status"] != "beres" and "alasan" in old["rincian"]
+
+        # batal commit membersihkan alasan umum; commit ulang harus beralasan lagi
+        back = await reverse_commit(s["id"], user=A)
+        assert back["status"] == "pending" and not back.get("leftover_reason") and not back.get("leftover_by")
+        with pytest.raises(AuroraException):
+            await commit_session(s["id"], user=A)
+        await mark_exception(s["id"], "r3", "Refund pelanggan", user=A)
+        full = await commit_session(s["id"], user=A)                  # semua baris cocok / beralasan → tanpa alasan umum
+        assert full["status"] == "committed" and not full.get("leftover_reason")
+
+    run(go())
+
+
+def test_m486_commit_route_accepts_reason(db, frozen):
+    """Route commit menerima `{reason}` (opsional) dan menolak tanpa alasan dengan pesan yang bisa ditindaklanjuti."""
+    from routers import bank_recon as rt
+    from core.exceptions import AuroraException
+    from models.cash_in import ReconCommitIn
+    from services._bank_recon.session import set_manual_match
+
+    async def go():
+        ctx = await _world(db)
+        je = await _je(ctx, 250_000)
+        s = await _stmt(ctx, [("TRF KELUAR SERVIS", -250_000), ("SETOR TUNAI", 1_000)])
+        await set_manual_match(s["id"], "r1", "journal_entry", je["id"], user=A)
+        with pytest.raises(AuroraException):
+            await rt.commit_session(s["id"], None, user=A)
+        out = await rt.commit_session(s["id"], ReconCommitIn(reason=" Setoran menunggu slip "), user=A)
+        assert out["data"]["leftover_reason"] == "Setoran menunggu slip"
 
     run(go())

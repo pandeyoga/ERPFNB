@@ -143,6 +143,8 @@ BODY_HINTS: dict[str, str] = {
         ' "coa_id": "<akun lawan>", "bank_account_id": null, "min_amount": null, "max_amount": null, "memo": "",'
         ' "priority": 100}'),
     "PATCH /api/finance/bank-recon/rules/{rule_id}": '{"active": false} atau field aturan lain yang diubah',
+    "POST /api/finance/bank-recon/sessions/{session_id}/commit": (
+        '{"reason": null} — wajib alasan dari pengguna bila masih ada mutasi belum cocok tanpa alasan per baris'),
     "POST /api/finance/bank-recon/sessions/{session_id}/apply-rules": '{"dry_run": true} — false = buat jurnal & cocokkan',
     "POST /api/finance/gl-mapping/autofill": '{"apply": true} — false = pratinjau saja',
     "POST /api/finance/cash-bank/accounts": (
