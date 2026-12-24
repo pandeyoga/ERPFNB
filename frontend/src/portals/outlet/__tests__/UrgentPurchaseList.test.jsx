@@ -1,4 +1,5 @@
-/** Urgent Purchase — penyetuju bisa menolak (alasan wajib); tombol buat hanya untuk pemegang izin membuat. */
+/** Urgent Purchase — penyetuju bisa menolak (alasan wajib); tombol buat hanya untuk pemegang izin membuat.
+ *  M-247: barang dikirim dengan item_id, penyetuju mengisi akun GL yang kosong. M-242: struk terlihat & bisa diperbesar. */
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import UrgentPurchaseList from "../UrgentPurchaseList";
 import { ConfirmDialogHost } from "@/components/shared/confirmDialog";
@@ -6,15 +7,37 @@ import { ConfirmDialogHost } from "@/components/shared/confirmDialog";
 const mockPost = jest.fn();
 let mockPerms = [];
 const ROWS = [
-  { id: "u1", outlet_id: "o1", purchase_date: "2026-12-14", total: 120000, status: "submitted", vendor_text: "Warung" },
+  { id: "u1", outlet_id: "o1", purchase_date: "2026-12-14", total: 120000, status: "submitted", vendor_text: "Warung",
+    receipt_url: "https://erp.contoh.id/api/uploads/11111111-1111-1111-1111-111111111111" },
   { id: "u2", outlet_id: "o1", purchase_date: "2026-12-13", total: 45000, status: "rejected", rejected_reason: "Struk tidak sesuai" },
 ];
+const mockDetail = { ...ROWS[0], doc_no: "UP-1", items: [
+  { name: "Telur", qty: 2, unit: "kg", total: 62000, account: { id: "a1", code: "5101", name: "Beban Bahan", source: "category" } },
+  { name: "Tali Rafia", qty: 1, unit: "pcs", total: 58000, account: null },
+] };
+const mockCoa = [{ id: "a1", code: "5101", name: "Beban Bahan", is_postable: true, active: true }, { id: "a2", code: "6109", name: "Beban Lain", is_postable: true, active: true }];
+jest.mock("@/components/shared/SimpleSelect", () => ({ __esModule: true, default: ({ value, onValueChange, testId }) => (
+  <input data-testid={testId} value={value || ""} onChange={(e) => onValueChange(e.target.value)} />
+) }));
+jest.mock("@/components/shared/ItemAutocomplete", () => ({ __esModule: true, default: ({ onSelect, onChange, dataTestId }) => (
+  <>
+    <button type="button" data-testid={`${dataTestId}-pilih`} onClick={() => onSelect({ id: "i1", name: "Telur Ayam", unit: "kg", last_price: 31000 })}>pilih</button>
+    <button type="button" data-testid={`${dataTestId}-ketik`} onClick={() => onChange("Telur bebek")}>ketik</button>
+  </>
+) }));
+jest.mock("@/components/shared/VendorAutocomplete", () => ({ __esModule: true, default: () => null }));
+jest.mock("@/components/shared/ForecastGuardBanner", () => ({ __esModule: true, default: () => null }));
+jest.mock("@/components/shared/ReceiptCapture", () => ({ __esModule: true, default: () => null }));
 jest.mock("@/lib/api", () => ({
   __esModule: true,
-  default: { get: () => Promise.resolve({ data: { data: ROWS, meta: { total: 2, per_page: 20 } } }), post: (...a) => mockPost(...a) },
+  API_BASE: "/api",
+  default: {
+    get: (url) => Promise.resolve({ data: url.endsWith("/u1") ? { data: mockDetail } : { data: ROWS, meta: { total: 2, per_page: 20 } } }),
+    post: (...a) => mockPost(...a),
+  },
   unwrap: (r) => r.data.data,
   unwrapError: (e) => String(e),
-  fetchAll: () => Promise.resolve({ data: { data: [] } }),
+  fetchAll: (url) => Promise.resolve({ data: { data: url.endsWith("chart-of-accounts") ? mockCoa : [] } }),
 }));
 jest.mock("@/lib/auth", () => ({ useAuth: () => ({ can: (p) => mockPerms.includes(p) }) }));
 jest.mock("sonner", () => ({ toast: { error: jest.fn(), success: jest.fn() } }));
@@ -48,4 +71,42 @@ test("penyetuju: tanpa tombol buat; tolak → alasan wajib → POST reject", asy
   fireEvent.change(screen.getByTestId("up-reject-dialog-input"), { target: { value: "Struk salah" } });
   await act(async () => { fireEvent.click(screen.getByTestId("up-reject-dialog-confirm")); });
   await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/outlet/urgent-purchases/u1/reject", { reason: "Struk salah" }));
+});
+
+test("setujui: akun dari kategori terisi, yang kosong wajib dipilih → dikirim per barang", async () => {
+  mockPerms = ["finance.payment.approve"];
+  await buka();
+  fireEvent.click(screen.getAllByTestId("up-approve-u1")[0]);
+  expect(await screen.findByTestId("up-review-missing")).toHaveTextContent("1 barang");
+  expect(screen.getByTestId("up-review-approve")).toBeDisabled();
+  await waitFor(() => expect(screen.getByTestId("up-review-gl-0")).toHaveValue("a1"));
+  fireEvent.change(screen.getByTestId("up-review-gl-1"), { target: { value: "a2" } });
+  await act(async () => { fireEvent.click(screen.getByTestId("up-review-approve")); });
+  expect(mockPost).toHaveBeenCalledWith("/outlet/urgent-purchases/u1/approve", { item_accounts: [{ index: 1, gl_account_id: "a2" }] });
+});
+
+test("struk: gambar kecil di daftar, ketuk → diperbesar tanpa membuka rincian", async () => {
+  mockPerms = ["outlet.daily_sales.read"];
+  await buka();
+  const thumb = screen.getAllByTestId("up-receipt-u1")[0];
+  expect(thumb.querySelector("img")).toHaveAttribute("src", "/api/uploads/11111111-1111-1111-1111-111111111111?thumb=true");
+  fireEvent.click(thumb);
+  const dialog = await screen.findByTestId("up-receipt-u1-dialog");
+  expect(dialog.querySelector("img")).toHaveAttribute("src", "/api/uploads/11111111-1111-1111-1111-111111111111");
+  expect(screen.queryByTestId("up-review-dialog")).toBeNull();
+  expect(screen.getAllByTestId("up-receipt-u2-empty").length).toBeGreaterThan(0);
+});
+
+test("form: barang yang dipilih dari master dikirim dengan item_id; diketik ulang → tanpa item_id", async () => {
+  mockPerms = ["outlet.urgent_purchase.create", "outlet.daily_sales.read"];
+  await buka();
+  fireEvent.click(screen.getByTestId("up-new"));
+  fireEvent.click(await screen.findByTestId("up-line-name-0-pilih"));
+  await act(async () => { fireEvent.click(screen.getByTestId("up-save")); });
+  expect(mockPost.mock.calls[0][1].items[0]).toMatchObject({ item_id: "i1", name: "Telur Ayam", total: 31000 });
+  fireEvent.click(screen.getByTestId("up-new"));
+  fireEvent.click(await screen.findByTestId("up-line-name-0-pilih"));
+  fireEvent.click(screen.getByTestId("up-line-name-0-ketik"));
+  await act(async () => { fireEvent.click(screen.getByTestId("up-save")); });
+  expect(mockPost.mock.calls[1][1].items[0]).toMatchObject({ item_id: null, name: "Telur bebek" });
 });

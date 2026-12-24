@@ -29,6 +29,7 @@ import ItemAutocomplete from "@/components/shared/ItemAutocomplete";
 import VendorAutocomplete from "@/components/shared/VendorAutocomplete";
 import GLSuggestion from "@/components/shared/GLSuggestion";
 import ReceiptCapture from "@/components/shared/ReceiptCapture";
+import ReceiptThumb from "@/components/shared/ReceiptThumb";
 import { fmtRp, fmtDate, todayJakartaISO } from "@/lib/format";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -196,13 +197,16 @@ export default function PettyCashList({ embedded = false }) {
             {
               key: "description", label: "Deskripsi",
               render: t => (
-                <div>
-                  <div className="font-medium">{t.description}</div>
-                  {(t.item_text || t.vendor_text) && (
-                    <div className="text-xs text-muted-foreground">
-                      {t.item_text}{t.item_text && t.vendor_text ? " · " : ""}{t.vendor_text}
-                    </div>
-                  )}
+                <div className="flex items-center gap-2">
+                  <ReceiptThumb url={t.receipt_url} label={t.description || ""} testId={`pc-receipt-${t.id}`} className="shrink-0" />
+                  <div>
+                    <div className="font-medium">{t.description}</div>
+                    {(t.item_text || t.vendor_text) && (
+                      <div className="text-xs text-muted-foreground">
+                        {t.item_text}{t.item_text && t.vendor_text ? " · " : ""}{t.vendor_text}
+                      </div>
+                    )}
+                  </div>
                 </div>
               ),
             },
@@ -344,6 +348,7 @@ function TypePill({ type }) {
 function PettyCashForm({ open, outletId, coas, onClose, onSaved }) {
   const [form, setForm] = useState(emptyForm());
   const [saving, setSaving] = useState(false);
+  const [receiptBusy, setReceiptBusy] = useState(false);
   const [idemKey, setIdemKey] = useState(null); // P0-15: satu kunci per buka form → klik ulang/retry = 1 transaksi
 
   useEffect(() => {
@@ -496,8 +501,8 @@ function PettyCashForm({ open, outletId, coas, onClose, onSaved }) {
             <>
               <ReceiptCapture
                 onExtracted={handleOCRExtracted}
-                onImage={(dataUrl) => setForm(f => ({ ...f, receipt_url: dataUrl }))}
-                onUploaded={(att) => setForm(f => ({ ...f, attachment_id: att.id, receipt_url: `${process.env.REACT_APP_BACKEND_URL || ""}${att.url}` }))}
+                onUploaded={(att) => setForm(f => ({ ...f, receipt_url: att ? `${process.env.REACT_APP_BACKEND_URL || ""}${att.url}` : "" }))}
+                onBusyChange={setReceiptBusy}
                 sourceType="petty_cash"
                 compact
               />
@@ -564,8 +569,8 @@ function PettyCashForm({ open, outletId, coas, onClose, onSaved }) {
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Batal</Button>
-          <Button onClick={submit} disabled={saving} data-testid="pc-save">
-            {saving ? "Menyimpan…" : "Simpan"}
+          <Button onClick={submit} disabled={saving || receiptBusy} data-testid="pc-save">
+            {saving ? "Menyimpan…" : receiptBusy ? "Menunggu struk…" : "Simpan"}
           </Button>
         </DialogFooter>
       </DialogContent>

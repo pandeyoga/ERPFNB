@@ -12,6 +12,7 @@ submitted → approving → approved.
 """
 from __future__ import annotations
 
+import re
 from typing import Any, Optional
 
 from core.db import get_db
@@ -180,6 +181,25 @@ async def find_urgent_purchases(*, projection: Optional[dict] = None, limit: int
     if limit:
         cur = cur.limit(limit)
     return await cur.to_list(limit or None)
+
+
+# ───────────────────────────── struk (lampiran) ─────────────────────────────
+
+_RECEIPT_COLLS = {"urgent_purchase": "urgent_purchases", "petty_cash": "petty_cash_transactions"}
+
+
+async def receipt_outlet_id(source_type: str, attachment: dict) -> Optional[str]:
+    """Toko pemilik dokumen yang memakai struk ini (M-242); None bila tidak dipakai dokumen mana pun. Data lama belum
+    menautkan struknya → dicari lewat `receipt_url`, hanya pada dokumen buatan pengunggahnya sendiri (menempelkan berkas
+    orang lain ke dokumen sendiri tidak membuka berkas itu)."""
+    q: dict = {"deleted_at": None}
+    if attachment.get("source_id"):
+        q["id"] = attachment["source_id"]
+    else:
+        q["created_by"] = attachment.get("uploaded_by")
+        q["receipt_url"] = {"$regex": f"/api/uploads/{re.escape(attachment['id'])}$"}
+    doc = await get_db()[_RECEIPT_COLLS[source_type]].find_one(q, {"_id": 0, "outlet_id": 1})
+    return (doc or {}).get("outlet_id")
 
 
 async def count_pending_urgent_between(start: str, end: str) -> int:

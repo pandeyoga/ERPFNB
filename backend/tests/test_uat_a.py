@@ -318,3 +318,141 @@ def test_m236_beranda_persediaan_memuat_transfer_belum_diterima(db):
     t, draf, jalan, asal = run(go())
     assert "transfers_in_transit" not in draf and "transfers_in_transit" not in asal
     assert jalan["transfers_in_transit"]["count"] == 1 and jalan["transfers_in_transit"]["path"] == f"/inventory/transfers/{t['id']}"
+
+
+# ───────────────────────────── M-247 & M-242 ─────────────────────────────
+
+async def _master_belanja(db):
+    """Akun beban, kategori ber-akun GL, barang, dan metode bayar bank (kredit)."""
+    await db.chart_of_accounts.insert_many([
+        {"id": "a-bahan", "code": "5101", "name": "Beban Bahan", "type": "cogs", "normal_balance": "Dr", "is_postable": True,
+         "active": True, "deleted_at": None},
+        {"id": "a-lain", "code": "6109", "name": "Beban Lain", "type": "expense", "normal_balance": "Dr", "is_postable": True,
+         "active": True, "deleted_at": None},
+        {"id": "a-bank", "code": "1111", "name": "Bank", "type": "asset", "normal_balance": "Dr", "is_postable": True,
+         "active": True, "deleted_at": None}])
+    await db.categories.insert_one({"id": "k-telur", "name": "Telur", "gl_account_id": "a-bahan", "active": True, "deleted_at": None})
+    await db.items.insert_many([
+        {"id": "i-telur", "code": "TLR", "name": "Telur Ayam Negeri", "category_id": "k-telur", "active": True, "deleted_at": None},
+        {"id": "i-tali", "code": "TALI", "name": "Tali Rafia", "active": True, "deleted_at": None}])
+    await db.payment_methods.insert_one({"id": "pm-bank", "code": "TRF", "name": "Transfer", "type": "bank_transfer",
+                                         "gl_account_id": "a-bank", "active": True, "deleted_at": None})
+
+
+async def _belanja(c, h, items, **over) -> dict:
+    r = await c.post("/api/outlet/urgent-purchases", headers=h, json={
+        "outlet_id": "o-1", "purchase_date": DAY, "vendor_text": "Pasar", "payment_method_id": "pm-bank", "items": items, **over})
+    assert r.status_code == 200, r.text
+    return r.json()["data"]
+
+
+BELI = ["outlet.urgent_purchase.create", "outlet.daily_sales.read"]
+
+
+def test_m247_akun_dari_kategori_barang_atau_diisi_penyetuju(db):
+    async def go():
+        await _master_belanja(db)
+        toko = await make_user(db, BELI, outlet_ids=["o-1"])
+        fin = await make_user(db, ["finance.payment.approve"])
+        async with client() as c:
+            url = "/api/outlet/urgent-purchases"
+            # barang dari master → akun kategori; dokumen lama tanpa item_id → cocok nama persis
+            a = await _belanja(c, toko, [{"item_id": "i-telur", "name": "Telur Ayam Negeri", "qty": 2, "unit": "kg", "total": 62_000}])
+            lama = await _belanja(c, toko, [{"name": "telur ayam negeri", "qty": 1, "total": 31_000}])
+            ra, rl = [await c.post(f"{url}/{d['id']}/approve", headers=fin) for d in (a, lama)]
+            # tanpa kategori ber-akun → ditolak dengan petunjuk, lalu penyetuju mengisi akunnya
+            b = await _belanja(c, toko, [{"item_id": "i-telur", "name": "Telur Ayam Negeri", "qty": 1, "total": 30_000},
+                                         {"item_id": "i-tali", "name": "Tali Rafia", "qty": 1, "total": 5_000}])
+            detail = (await c.get(f"{url}/{b['id']}", headers=fin)).json()["data"]
+            tanpa = await c.post(f"{url}/{b['id']}/approve", headers=fin)
+            salah = await c.post(f"{url}/{b['id']}/approve", headers=fin, json={"item_accounts": [{"index": 1, "gl_account_id": "x"}]})
+            rb = await c.post(f"{url}/{b['id']}/approve", headers=fin, json={"item_accounts": [{"index": 1, "gl_account_id": "a-lain"}]})
+            # saran akun yang diterapkan pembuat dipakai server
+            s = await _belanja(c, toko, [{"name": "Kantong plastik", "qty": 1, "total": 7_000}], suggested_gl_id="a-lain")
+            rs = await c.post(f"{url}/{s['id']}/approve", headers=fin)
+        je = await db.journal_entries.find_one({"source_id": b["id"]})
+        return ra, rl, detail, tanpa, salah, rb, rs, je
+    ra, rl, detail, tanpa, salah, rb, rs, je = run(go())
+    assert ra.status_code == 200, ra.text
+    assert rl.status_code == 200, rl.text
+    assert [(i["account"] or {}).get("code") for i in detail["items"]] == ["5101", None]
+    assert tanpa.status_code == 400 and "Tali Rafia" in _pesan(tanpa) and "Telur" not in _pesan(tanpa)
+    assert salah.status_code == 400
+    assert rb.status_code == 200, rb.text
+    assert [i["gl_account_id"] for i in rb.json()["data"]["items"]] == ["a-bahan", "a-lain"]
+    assert sorted((ln["coa_id"], ln["dr"], ln["cr"]) for ln in je["lines"]) == [
+        ("a-bahan", 30_000, 0), ("a-bank", 0, 35_000), ("a-lain", 5_000, 0)]
+    assert rs.status_code == 200, rs.text
+
+
+def test_m247_setuju_dari_pusat_persetujuan_tetap_jalan(db):
+    async def go():
+        await _master_belanja(db)
+        toko = await make_user(db, BELI, outlet_ids=["o-1"])
+        fin = await make_user(db, ["finance.payment.approve"])
+        async with client() as c:
+            d = await _belanja(c, toko, [{"item_id": "i-telur", "name": "Telur Ayam Negeri", "qty": 1, "total": 31_000}])
+            return await c.post("/api/approvals/quick-action", headers=fin,
+                                json={"entity_type": "urgent_purchase", "entity_id": d["id"], "action": "approve"})
+    r = run(go())
+    assert r.status_code == 200, r.text
+
+
+def _png(px=600) -> bytes:
+    import io
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (px, px), (200, 30, 30)).save(buf, "PNG")
+    return buf.getvalue()
+
+
+def test_m242_struk_bisa_dilihat_penyetuju_dan_tim_toko_saja(db):
+    async def go():
+        await _master_belanja(db)
+        staf = await make_user(db, [*BELI, "outlet.petty_cash.create"], outlet_ids=["o-1"])
+        rekan = await make_user(db, ["outlet.daily_sales.read"], outlet_ids=["o-1"])
+        toko_lain = await make_user(db, ["outlet.daily_sales.read", "outlet.urgent_purchase.create"], outlet_ids=["o-2"])
+        fin = await make_user(db, ["finance.payment.approve"])
+        gudang = await make_user(db, ["inventory.balance.read"], outlet_ids=["o-1"])
+        out = {}
+        async with client() as c:
+            async def unggah(h, src):
+                r = await c.post("/api/uploads", headers=h, data={"category": "receipt", "source_type": src},
+                                 files={"file": ("struk.png", _png(), "image/png")})
+                return r.json()["data"]
+
+            async def lihat(att, **params):
+                return {n: (await c.get(att["url"], headers=h, params=params)).status_code
+                        for n, h in (("rekan", rekan), ("fin", fin), ("lain", toko_lain), ("gudang", gudang))}
+            struk = await unggah(staf, "urgent_purchase")
+            out["bebas"] = await lihat(struk)                                              # belum dipakai dokumen → pribadi
+            up = await _belanja(c, staf, [{"item_id": "i-telur", "name": "Telur Ayam Negeri", "qty": 1, "total": 31_000}],
+                                receipt_url=f"https://erp.contoh.id{struk['url']}")
+            out["up"] = await lihat(struk)
+            out["link"] = (await db.attachments.find_one({"id": struk["id"]}))["source_id"] == up["id"]
+            # data lama: lampiran belum tertaut ke dokumennya
+            await db.attachments.update_one({"id": struk["id"]}, {"$set": {"source_id": None}})
+            out["lama"] = await lihat(struk)
+            kecil = await c.get(struk["url"], headers=fin, params={"thumb": "true"})
+            out["thumb"] = (kecil.status_code, kecil.headers["content-type"], len(kecil.content))
+            # berkas milik orang lain tidak terbuka dengan menempelkannya ke dokumen sendiri
+            rahasia = await unggah(staf, "urgent_purchase")
+            r = await c.post("/api/outlet/urgent-purchases", headers=toko_lain, json={
+                "outlet_id": "o-2", "purchase_date": DAY, "items": [{"name": "x", "qty": 1, "total": 1000}],
+                "receipt_url": rahasia["url"]})
+            assert r.status_code == 200, r.text
+            out["curi"] = (await lihat(rahasia))["lain"]
+            # kas kecil: baris menyimpan struk → rekan toko bisa melihat
+            pc = await unggah(staf, "petty_cash")
+            r = await c.post("/api/outlet/petty-cash", headers=staf, json={
+                "outlet_id": "o-1", "txn_date": DAY, "type": "replenish", "amount": 50_000, "description": "Isi",
+                "receipt_url": pc["url"]})
+            assert r.status_code == 200, r.text
+            out["pc"] = await lihat(pc)
+        return out
+    o = run(go())
+    assert o["bebas"] == {"rekan": 403, "fin": 403, "lain": 403, "gudang": 403}
+    boleh = {"rekan": 200, "fin": 200, "lain": 403, "gudang": 403}
+    assert o["up"] == boleh and o["lama"] == boleh and o["pc"] == boleh and o["link"]
+    assert o["thumb"][0] == 200 and o["thumb"][1].startswith("image/jpeg") and o["thumb"][2] < 20_000
+    assert o["curi"] == 403

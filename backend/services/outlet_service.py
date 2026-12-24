@@ -17,7 +17,7 @@ from pymongo.errors import DuplicateKeyError
 from core.exceptions import (
     ConflictError, ForbiddenError, NotFoundError, ValidationError,
 )
-from services import journal_service
+from services import journal_service, upload_service, urgent_purchase_accounts
 from core.clock import now_iso as _now
 
 
@@ -700,6 +700,7 @@ async def _add_petty_cash(payload: dict, *, user: dict) -> dict:
         # replenish/penyesuaian menunggu persetujuan: belum mengubah saldo & belum berjurnal (FIN-05 — jurnal dan saldo
         # dibukukan saat approve_petty_cash). Dulu jurnal sudah diposting saat dibuat → GL ≠ saldo kas kecil.
         await db.petty_cash_transactions.insert_one(doc)
+        await upload_service.link_receipt(doc["receipt_url"], source_type="petty_cash", source_id=doc["id"], user=user)
         await audit_log(user_id=user["id"], entity_type="petty_cash", entity_id=doc["id"], action="create")
         return serialize(doc)
 
@@ -728,6 +729,7 @@ async def _add_petty_cash(payload: dict, *, user: dict) -> dict:
         return row
 
     out = await run_in_transaction(_write)
+    await upload_service.link_receipt(out["receipt_url"], source_type="petty_cash", source_id=out["id"], user=user)
     await audit_log(user_id=user["id"], entity_type="petty_cash", entity_id=out["id"], action="create")
     return serialize(out)
 
@@ -876,6 +878,7 @@ async def _create_urgent_purchase(payload: dict, *, user: dict) -> dict:
         "receipt_url": payload.get("receipt_url"),
         "notes": payload.get("notes"),
         "forecast_guard_reason": forecast_guard_reason,
+        "suggested_gl_id": payload.get("suggested_gl_id"),      # saran akun yang diterapkan pembuat (M-247)
         "status": "submitted",
         "approved_by": None, "approved_at": None,
         "journal_entry_id": None,
@@ -883,6 +886,7 @@ async def _create_urgent_purchase(payload: dict, *, user: dict) -> dict:
         "created_by": user["id"],
     }
     await db.urgent_purchases.insert_one(doc)
+    await upload_service.link_receipt(doc["receipt_url"], source_type="urgent_purchase", source_id=doc["id"], user=user)
     await audit_log(user_id=user["id"], entity_type="urgent_purchase",
                     entity_id=doc["id"], action="create")
 
@@ -905,6 +909,21 @@ async def _create_urgent_purchase(payload: dict, *, user: dict) -> dict:
     return serialize(doc)
 
 
+async def urgent_purchase_detail(up: dict) -> dict:
+    """Isi dokumen untuk penyetuju: barang + akun GL yang akan dipakai, toko, metode bayar, pembuat, struk (M-247, M-242).
+    `up` sudah lolos cek lingkup di router."""
+    db = get_db()
+    out = serialize(up)
+    accounts = await urgent_purchase_accounts.suggested_accounts(up)
+    out["items"] = [{**it, "account": acc} for it, acc in zip(up.get("items") or [], accounts)]
+    for key, coll, ref, field in (("outlet_name", "outlets", "outlet_id", "name"), ("vendor_name", "vendors", "vendor_id", "name"),
+                                  ("payment_method_name", "payment_methods", "payment_method_id", "name"),
+                                  ("created_by_name", "users", "created_by", "full_name")):
+        d = await db[coll].find_one({"id": up[ref]}, {"_id": 0, field: 1}) if up.get(ref) else None
+        out[key] = (d or {}).get(field)
+    return out
+
+
 async def reject_urgent_purchase(id_: str, *, reason: str, user: dict) -> dict:
     """Tolak urgent purchase yang menunggu: tanpa jurnal & tanpa potong kas kecil. Dulu tidak ada jalan keluar selain
     disetujui, padahal yang menunggu dihitung sebagai penghalang tutup buku (`ai_finance/close`)."""
@@ -919,8 +938,11 @@ async def reject_urgent_purchase(id_: str, *, reason: str, user: dict) -> dict:
     return serialize(doc)
 
 
-async def approve_urgent_purchase(id_: str, *, user: dict) -> dict:
+async def approve_urgent_purchase(id_: str, *, user: dict, item_accounts: Optional[list[dict]] = None) -> dict:
     """Setujui urgent purchase → jurnal + (bila dibayar kas kecil) satu baris kas kecil.
+
+    Akun GL per barang ditentukan `urgent_purchase_accounts` (kategori barang, atau pilihan penyetuju `item_accounts`) dan
+    disimpan di barisnya (M-247).
 
     Audit data 2026-12-12 L-06 / E-11 / R4-04: dulu status dicek di memori lalu jurnal & baris kas kecil ditulis
     tanpa klaim → 5 approve bersamaan = 5 baris kas kecil. Sekarang klaim atomik `submitted → approving → approved`
@@ -934,10 +956,7 @@ async def approve_urgent_purchase(id_: str, *, user: dict) -> dict:
     # FIN-06: SoD, full GL coverage, and petty-cash subledger kept in sync
     from services._approval.permissions import enforce_sod
     await enforce_sod("urgent_purchase", up, user)      # P2-5: pengecualian hanya izin eksplisit finance.sod.override
-    missing = [it.get("name", "?") for it in up.get("items", [])
-               if read_cents(it, "total") and not it.get("gl_account_id")]
-    if missing:
-        raise ValidationError(f"Item tanpa akun GL: {', '.join(missing[:5])}")
+    accounts = await urgent_purchase_accounts.resolve_accounts(up, item_accounts)
     pm = await db.payment_methods.find_one({"id": up.get("payment_method_id")}) if up.get("payment_method_id") else None
     is_petty = bool(pm and pm.get("code") == "PETTY")
     total = read_cents(up, "total")
@@ -945,9 +964,10 @@ async def approve_urgent_purchase(id_: str, *, user: dict) -> dict:
         raise ValidationError("Total urgent purchase harus > 0 — perbaiki/ batalkan dokumen ini", field="total")
     if is_petty:
         await _ensure_pc_balance(up["outlet_id"])
-    done: dict = {"approved_by": user["id"]}
+    done: dict = {"approved_by": user["id"], **{f"items.{i}.gl_account_id": a for i, a in enumerate(accounts) if a}}
 
     async def _effects(cur: dict):
+        cur = {**cur, "items": [{**it, "gl_account_id": a} for it, a in zip(cur.get("items") or [], accounts)]}
         # L-29: kas kecil dipotong lewat `$inc` bersyarat (saldo cukup) — bersama jurnal & baris kas kecil dalam satu
         # transaksi; fallback standalone: saldo dikembalikan bila langkah berikutnya gagal.
         taken = False

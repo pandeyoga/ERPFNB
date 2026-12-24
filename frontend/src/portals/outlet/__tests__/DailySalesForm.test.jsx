@@ -58,7 +58,7 @@ const buka = async (path = "/outlet/daily-sales/d1/edit") => {
   await act(async () => {});
 };
 const langkah = async (key) => { await act(async () => { fireEvent.click(screen.getByTestId(`ds-step-${key}-pill`)); }); };
-// DataTable merender tabel (komputer) + kartu (HP) → ambil yang pertama
+// Daftar dirender dua kali: tabel (komputer) + kartu (HP) → ambil yang pertama
 const isi = (testId, value) => fireEvent.change(screen.getAllByTestId(testId)[0], { target: { value } });
 const ajukan = async () => { await act(async () => { fireEvent.click(screen.getByTestId("ds-submit")); }); };
 

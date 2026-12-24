@@ -9,6 +9,7 @@
 import { AlertTriangle, Store } from "lucide-react";
 import DataTable from "@/components/shared/DataTable";
 import EmptyState from "@/components/shared/EmptyState";
+import LoadingState from "@/components/shared/LoadingState";
 import { fmtDate, fmtRp } from "@/lib/format";
 
 export const validateConfirm = (ds, outletName) => ({
@@ -30,7 +31,8 @@ const Line = ({ label, value, strong }) => (
   </div>
 );
 
-export default function DailySalesBreakdown({ ds, paymentName }) {
+export default function DailySalesBreakdown({ ds, paymentName, loading = false }) {
+  if (loading) return <LoadingState rows={6} />;
   const channelNet = (ds.channels || []).reduce((s, c) => s + Number(c.net || 0), 0);
   const revenue = (ds.revenue_buckets || []).reduce((s, b) => s + Number(b.amount || 0), 0);
   const paid = (ds.payment_breakdown || []).reduce((s, p) => s + Number(p.amount || 0), 0);

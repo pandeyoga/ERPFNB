@@ -12,7 +12,6 @@ import {
 import EmptyState from "@/components/shared/EmptyState";
 import DataTable from "@/components/shared/DataTable";
 import DailySalesBreakdown, { validateConfirm, validatedMessage } from "@/components/shared/DailySalesBreakdown";
-import LoadingState from "@/components/shared/LoadingState";
 import PageHeader from "@/components/shared/PageHeader";
 import SegmentedFilter from "@/components/shared/SegmentedFilter";
 import StatusPill from "@/components/shared/StatusPill";
@@ -201,9 +200,7 @@ export default function ValidationQueue() {
               {detail ? `Grand total ${fmtRp(detail.grand_total || 0)} · ${detail.transaction_count || 0} transaksi` : ""}
             </DialogDescription>
           </DialogHeader>
-          {detail && (detail.loading ? <LoadingState rows={6} /> : (
-            <div className="nested-cards"><DailySalesBreakdown ds={detail} /></div>
-          ))}
+          {detail && <div className="nested-cards"><DailySalesBreakdown ds={detail} loading={detail.loading} /></div>}
           <DialogFooter>
             <Button variant="outline" onClick={() => setDetail(null)} data-testid="vq-detail-close">Tutup</Button>
             {detail?.journal_entry_id && canOpenPath(user, `/finance/journals/${detail.journal_entry_id}`) && (

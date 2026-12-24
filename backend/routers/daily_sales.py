@@ -11,7 +11,7 @@ from core import idempotency
 from core.exceptions import ok_envelope
 from core.security import enforce_outlet_scope, load_scoped, require_any_perm, require_perm, resolve_outlet_filter
 from models.money_in import (  # P1-10 / P3 B-11: body bermodel (validasi di batas)
-    DailySalesDraftIn, DailySalesSubmitIn, PettyCashIn, ReasonIn, UrgentPurchaseIn)
+    DailySalesDraftIn, DailySalesSubmitIn, PettyCashIn, ReasonIn, UrgentPurchaseApproveIn, UrgentPurchaseIn)
 from services import outlet_service
 
 router = APIRouter(prefix="/api/outlet", tags=["outlet-ops"])
@@ -189,6 +189,16 @@ async def list_urgent_purchases(
     return ok_envelope(items, meta)
 
 
+@router.get("/urgent-purchases/{id_}")
+async def get_urgent_purchase(
+    id_: str,
+    user: dict = Depends(require_any_perm("outlet.daily_sales.read", "finance.payment.approve")),
+):
+    """Satu urgent purchase beserta akun GL yang akan dipakai per barang. Toko di luar lingkup → 404."""
+    return ok_envelope(await outlet_service.urgent_purchase_detail(
+        await load_scoped("urgent_purchases", id_, user, label="Urgent purchase")))
+
+
 @router.post("/urgent-purchases")
 async def create_urgent_purchase(
     request: Request,
@@ -203,12 +213,14 @@ async def create_urgent_purchase(
 @router.post("/urgent-purchases/{id_}/approve")
 async def approve_urgent_purchase(
     id_: str,
+    body: Optional[UrgentPurchaseApproveIn] = None,
     user: dict = Depends(require_perm("finance.payment.approve")),
 ):
     """Approve urgent purchase → creates journal entry (FIN-06: approval permission, SoD in service). Toko di luar
-    lingkup → 404."""
+    lingkup → 404. Akun GL barang diambil dari kategorinya; `item_accounts` mengisi/mengganti per baris."""
     await load_scoped("urgent_purchases", id_, user, label="Urgent purchase")
-    return ok_envelope(await outlet_service.approve_urgent_purchase(id_, user=user))
+    chosen = body.to_payload().get("item_accounts") if body else None
+    return ok_envelope(await outlet_service.approve_urgent_purchase(id_, user=user, item_accounts=chosen))
 
 
 @router.post("/urgent-purchases/{id_}/reject")

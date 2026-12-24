@@ -92,6 +92,9 @@ BODY_HINTS: dict[str, str] = {
         ' "payment_method_id": null, "paid_by": "", "receipt_url": null, "notes": "",'
         ' "items": [{"item_id": null, "name": "", "qty": 1, "unit": "", "unit_price": 0, "total": 0}]} —'
         ' total pembelian = jumlah items[].total.'),
+    "POST /api/outlet/urgent-purchases/{id_}/approve": (
+        '{"item_accounts": [{"index": 0, "gl_account_id": "<id akun>"}]} — opsional; hanya untuk barang yang `account`-nya kosong'
+        ' di GET /api/outlet/urgent-purchases/{id_} (akun lain diambil dari kategori barang).'),
     # ---- Inventory ----
     "POST /api/inventory/adjustments": (
         '{"outlet_id": "", "adjustment_date": "YYYY-MM-DD", "reason": "waste|damage|correction|other", "notes": "",'
