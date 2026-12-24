@@ -88,9 +88,10 @@ async def forecast_expense(
 async def forecast_dashboard(
     months: int = Query(3, ge=1, le=12),
     method: str = Query("hybrid"),
+    history_days: int = Query(90, ge=14, le=365),
     user: dict = Depends(require_any_perm(*_FORECAST_PERMS)),
 ):
-    res = await forecasting_service.forecast_dashboard(months=months, method=method)
+    res = await forecasting_service.forecast_dashboard(months=months, method=method, history_days=history_days)
     if not has_group_scope(user):   # P1-16: hasil tercache untuk semua toko → salinan yang dipotong ke lingkup
         res = {**res, "consolidated": None, "outlets": filter_in_scope(user, list(res.get("outlets") or []))}
     return ok_envelope(res)

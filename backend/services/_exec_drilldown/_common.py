@@ -1,6 +1,5 @@
 """Executive Drilldown shared helpers."""
 from core.clock import month_bounds, period_now as _biz_period, shift_period, today_str as _biz_today  # SSOT-11: WIB business date
-from datetime import datetime, timezone
 from typing import Optional
 
 from core.exceptions import ValidationError

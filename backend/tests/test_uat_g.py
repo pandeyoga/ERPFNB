@@ -13,7 +13,7 @@ import pytest
 
 from core import clock
 from core import db as core_db
-from tests.test_p2_finance_controls import A, B, _base
+from tests.test_p2_finance_controls import A, _base
 from tests.test_p3_money_f3 import _sales
 
 

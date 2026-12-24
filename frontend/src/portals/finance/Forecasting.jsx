@@ -58,7 +58,7 @@ export default function Forecasting({ embedded = false }) {
           params: { ...scopeParams, months, method, history_days: historyDays },
         }),
         target === "sales"
-          ? api.get("/forecasting/dashboard", { params: { months, method } })
+          ? api.get("/forecasting/dashboard", { params: { months, method, history_days: historyDays } })
           : Promise.resolve(null),
       ]);
       setData(unwrap(main));
@@ -89,6 +89,7 @@ export default function Forecasting({ embedded = false }) {
   const mape = data?.accuracy_mape;
   const grade = mape == null ? "n/a" : mape <= 10 ? "Sangat akurat" : mape <= 20 ? "Baik" : mape <= 35 ? "Cukup" : "Volatil";
   const growth = data?.totals?.growth_pct;
+  const quality = data?.data_quality;
 
   return (
     <div data-testid="forecasting-page">
@@ -133,12 +134,20 @@ export default function Forecasting({ embedded = false }) {
 
       {!loading && data && (
         <>
+          {/* M-027: hari tanpa laporan dilewati (bukan Rp 0); layar menyebut seberapa cukup datanya */}
+          {quality?.note && (
+            <div role="note" data-testid="forecast-data-note"
+              className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-400">
+              <Info className="h-3.5 w-3.5 mt-0.5 shrink-0" aria-hidden />
+              <span>{quality.note}</span>
+            </div>
+          )}
           {/* KPI row */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <CompactStatCard
               icon={Activity}
               color="aurora-3"
-              label={`Histori ${data.filters.history_days} hari`}
+              label={`Histori ${quality?.reported_days ?? data.filters.history_days} hari`}
               value={fmtRp(data.totals.history_total)}
               sub={`Rata-rata ${fmtRp(data.totals.history_avg_daily)}/hari`}
               testId="forecast-history-kpi"
@@ -158,7 +167,9 @@ export default function Forecasting({ embedded = false }) {
               tone={growth > 0 ? "success" : growth < 0 ? "danger" : "default"}
               label="Pertumbuhan"
               value={growth == null ? "—" : `${growth >= 0 ? "+" : ""}${growth}%`}
-              sub={`vs histori · ±${fmtRp(data.confidence_band)} (CI 95%)`}
+              sub={growth == null
+                ? (quality && !quality.sufficient ? "Data belum cukup untuk dihitung" : "Tidak ada pembanding")
+                : `rata-rata/hari vs histori · ±${fmtRp(data.confidence_band)} (CI 95%)`}
               testId="forecast-growth-kpi"
             />
             <CompactStatCard
@@ -284,7 +295,8 @@ export default function Forecasting({ embedded = false }) {
           <div className="flex items-start gap-2 text-xs text-muted-foreground p-3 rounded-lg bg-muted/20 border border-border/30">
             <Info className="h-3.5 w-3.5 mt-0.5 flex-shrink-0" />
             <div>
-              Forecast adalah <span className="font-semibold">estimasi statistik</span> dari pola historis. MAPE ≤10% sangat akurat, ≤20% baik, &gt;20% data masih volatil.
+              Forecast adalah <span className="font-semibold">estimasi statistik</span> dari pola historis. Hari tanpa laporan
+              penjualan dan hari ini yang belum selesai tidak dihitung. MAPE ≤10% sangat akurat, ≤20% baik, &gt;20% data masih volatil.
               Gunakan rentang kepercayaan (±) sebagai kisaran realistis.
             </div>
           </div>
@@ -349,6 +361,18 @@ function LegendDot({ color, label, dashed, swatch, opacity = 1 }) {
 
 // ============== Charts ==============
 
+/** Garis histori: hari tanpa laporan (value null) memutus garis, tidak ditarik ke nol. */
+export function historyLine(history, xy) {
+  let open = false;
+  return history.map((d, i) => {
+    if (d.value == null) { open = false; return ""; }
+    const at = xy(i, d.value).join(" ");
+    const seg = open ? `L ${at}` : `M ${at} L ${at}`;   // satu hari sendirian tetap terlihat sebagai titik
+    open = true;
+    return seg;
+  }).filter(Boolean).join(" ");
+}
+
 function ForecastChart({ history, forecast, band, color }) {
   const chartData = useMemo(() => {
     const all = [
@@ -356,7 +380,7 @@ function ForecastChart({ history, forecast, band, color }) {
       ...forecast.map(d => ({ ...d, type: "forecast" })),
     ];
     if (all.length === 0) return null;
-    const max = Math.max(...all.map(d => d.value + (d.type === "forecast" ? band : 0)), 1);
+    const max = Math.max(...all.map(d => (d.value || 0) + (d.type === "forecast" ? band : 0)), 1);
     const min = 0;
     return { all, max, min, historyLen: history.length };
   }, [history, forecast, band]);
@@ -370,7 +394,7 @@ function ForecastChart({ history, forecast, band, color }) {
 
   const xy = (i, v) => [PAD_L + i * xStep, PAD_T + innerH - (v / max) * innerH];
 
-  const historyPath = history.map((d, i) => `${i === 0 ? "M" : "L"} ${xy(i, d.value).join(" ")}`).join(" ");
+  const historyPath = historyLine(history, xy);
   const forecastPath = forecast.map((d, i) => {
     const idx = historyLen + i;
     return `${i === 0 ? "M" : "L"} ${xy(idx, d.value).join(" ")}`;
@@ -421,7 +445,7 @@ function ForecastChart({ history, forecast, band, color }) {
         <path d={bandPath} fill={color} opacity="0.15" />
 
         {/* History line */}
-        <path d={historyPath} fill="none" stroke="#94a3b8" strokeWidth="1.5" />
+        <path d={historyPath} fill="none" stroke="#94a3b8" strokeWidth="1.5" strokeLinecap="round" data-testid="forecast-history-line" />
 
         {/* Forecast line (dashed) */}
         <path d={forecastPath} fill="none" stroke={color} strokeWidth="2" strokeDasharray="5 4" />
