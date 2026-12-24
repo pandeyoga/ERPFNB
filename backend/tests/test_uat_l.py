@@ -163,7 +163,7 @@ def test_sec5_permission_registered_and_not_granted_to_store_manager():
 
 # ───────────────────────────── SEC-6 ─────────────────────────────
 
-REWARD = {"name": "Kopi gratis", "description": "Satu cangkir", "category": "voucher"}
+REWARD = {"name": "Kopi gratis", "description": "Satu cangkir", "category": "voucher", "discount_type": "item"}
 
 
 def test_sec6_reward_points_at_least_one_on_every_route_and_audited(db):

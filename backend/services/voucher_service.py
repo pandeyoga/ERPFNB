@@ -11,7 +11,11 @@ import uuid
 from datetime import datetime, timezone
 from typing import Optional
 
+from core.claims import claim_transition
 from core.db import get_db
+from core.exceptions import ConflictError
+from models.reward import reward_benefit
+from services.reward_service import redemption_benefits
 from services.system_settings_service import get_value
 
 logger = logging.getLogger("aurora.voucher")
@@ -49,21 +53,26 @@ async def validate_voucher(
     outlet_id: Optional[str] = None,
     sales_date: Optional[str] = None,
     customer_phone: Optional[str] = None,
+    for_discount: bool = False,
 ) -> dict:
-    """Validasi voucher untuk digunakan di Daily Sales.
+    """Validasi kode hadiah loyalty (Voucher Redemption & Daily Sales).
     
     Args:
         code: Kode voucher
         outlet_id: Optional outlet_id untuk validasi outlet-specific
         sales_date: Optional tanggal sales untuk validasi periode
         customer_phone: Optional customer phone untuk validasi customer-bound voucher
+        for_discount: True = dipakai sebagai potongan harga (Daily Sales): kode barang/menu dan voucher yang nilainya
+            belum diatur dijawab `not_allowed`
     
     Returns:
         {
             "valid": bool,
             "status": "valid" | "invalid" | "expired" | "used" | "customer_mismatch" | "not_allowed",
-            "discount_type": "percentage" | "fixed" | None,
-            "discount_value": float,
+            "discount_type": "percentage" | "fixed" | "item" | None (voucher lama yang isinya belum diatur admin),
+            "discount_value": float | None,
+            "benefit_label": str (isi hadiah untuk dibaca kasir),
+            "max_discount_amount": float | None (batas rupiah potongan, untuk hitungan persen di layar),
             "reward_name": str,
             "expiry": str (ISO date) | None,
             "customer_id": str | None,
@@ -172,35 +181,36 @@ async def validate_voucher(
                     "message": "Voucher ini milik customer lain",
                 }
     
-    # Ambil reward detail untuk discount info
-    reward_id = redemption.get("reward_id")
-    reward = await db.rewards.find_one({"id": reward_id}) if reward_id else None
-    
-    # Default discount: assume voucher is fixed discount of 10000 (configurable via reward schema)
-    discount_type = "fixed"  # or "percentage"
-    discount_value = 10000.0  # default; should come from reward.discount_value jika ada
-    
-    if reward:
-        # Jika reward memiliki field discount_type dan discount_value
-        discount_type = reward.get("discount_type") or "fixed"
-        # money-ok: konfigurasi diskon katalog reward (nominal tetap atau persen) untuk validasi, tidak dibukukan
-        discount_value = float(reward.get("discount_value") or 10000)
-    
-    # Apply max_discount_amount cap
-    if rules["max_discount_amount"] and discount_value > rules["max_discount_amount"]:
-        discount_value = rules["max_discount_amount"]
-    
-    return {
+    # M-284: isi voucher dari penukarannya/rewardnya; tanpa data = "belum diatur" (dulu ditebak Rp10.000)
+    benefit = (await redemption_benefits([redemption]))[redemption.get("id")]
+    name = redemption.get("reward_name", "")
+    cap = rules["max_discount_amount"] or None
+    if benefit["discount_type"] == "fixed" and cap and benefit["discount_value"] > cap:
+        benefit = reward_benefit("voucher", "fixed", cap)      # batas rupiah; potongan persen dibatasi saat dihitung
+
+    result = {
         "valid": True,
         "status": "valid",
-        "discount_type": discount_type,
-        "discount_value": discount_value,
-        "reward_name": redemption.get("reward_name", ""),
+        **benefit,
+        "max_discount_amount": cap,
+        "reward_name": name,
         "expiry": expires_at,
         "customer_id": voucher_customer_id,
-        "message": f"Voucher valid - diskon {discount_type}: {discount_value}",
         "redemption_id": redemption.get("id"),
     }
+    if benefit["discount_type"] is None:
+        result["message"] = ("Kode valid, tetapi nilai potongannya belum diatur. Minta admin mengisi jenis dan nilai "
+                             f"potongan reward \"{name}\" di Loyalty > Rewards.")
+    elif benefit["discount_type"] == "item":
+        result["message"] = f"Kode valid. Serahkan ke pelanggan: {name}."
+    else:
+        result["message"] = f"Voucher valid. {benefit['benefit_label']}."
+    if for_discount and benefit["discount_type"] not in ("percentage", "fixed"):
+        result.update(valid=False, status="not_allowed")
+        if benefit["discount_type"] == "item":
+            result["message"] = (f"Kode ini untuk barang atau menu ({name}), bukan potongan harga. Serahkan lewat menu "
+                                 "Voucher Redemption.")
+    return result
 
 
 # L-54 / E-75 (audit data 2026-12-12): `consume_voucher` dihapus — kode mati tanpa pemanggil (backend, frontend, agen AI).
@@ -273,10 +283,8 @@ async def claim_at_outlet(code: str, *, outlet_id: Optional[str], staff_id: Opti
         return {"success": False, "message": f"Status voucher tidak valid: {current_status}"}
 
     reference_id = str(uuid.uuid4())
-    res = await db.redemptions.update_one(
-        {"id": redemption["id"], "status": "pending"},  # SEC-02: atomic claim (no double claim)
-        {"$set": {
-            "status": "claimed",
+    try:    # SEC-02 / M-285: satu kode diserahkan satu kali, juga saat dua kasir menekan bersamaan
+        await claim_transition("redemptions", redemption["id"], "pending", "claimed", set_fields={
             "claimed_at": now,
             "claimed_by_user_id": staff_id,
             "claimed_outlet_id": outlet_id,
@@ -284,15 +292,15 @@ async def claim_at_outlet(code: str, *, outlet_id: Optional[str], staff_id: Opti
             "claimed_reference_id": reference_id,
             "staff_note": staff_note or "",
             "updated_at": now,
-        }},
-    )
-    if res.modified_count == 0:
+        })
+    except ConflictError:
         return {"success": False, "message": "Voucher sudah diklaim sebelumnya", "status": "already_claimed"}
     return {
         "success": True,
         "message": "Voucher berhasil diklaim!",
         "reference_id": reference_id,
         "reward_name": redemption.get("reward_name"),
+        "benefit_label": (await redemption_benefits([redemption]))[redemption["id"]]["benefit_label"],
         "voucher_code": code,
         "claimed_at": now.isoformat(),
     }

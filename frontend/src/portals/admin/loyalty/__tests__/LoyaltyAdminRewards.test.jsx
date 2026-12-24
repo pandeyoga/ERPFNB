@@ -17,6 +17,7 @@ jest.mock("react-router-dom", () => ({ Navigate: () => null, useNavigate: () => 
 
 const reward = (id, points_required) => ({
   id, name: `Reward ${id}`, description: "Uji", points_required, category: "voucher", stock: null, is_active: true,
+  discount_type: "item", discount_value: null, benefit_label: "Gratis barang atau menu",
 });
 
 beforeEach(() => {
@@ -42,6 +43,35 @@ test("reward lama berpoin di bawah 1 ditandai dan hanya bisa disimpan sesudah di
   fireEvent.click(screen.getByTestId("save-reward"));
   await waitFor(() => expect(mockApi.put).toHaveBeenCalledWith("/admin/loyalty/rewards/lama",
     expect.objectContaining({ points_required: 50 })));
+});
+
+test("voucher lama tanpa isi ditandai dan harus diisi saat disunting; stok & masa berlaku kosong dikirim null", async () => {
+  mockPerms = ["*"];
+  mockApi.get.mockResolvedValue({ data: [
+    { ...reward("kosong", 100), discount_type: null, benefit_label: "Nilai potongan belum diatur" },
+    { ...reward("persen", 100), discount_type: "percentage", discount_value: 20, benefit_label: "Potongan 20%", stock: 5 },
+  ] });
+  render(<LoyaltyAdminRewards />);
+  expect(await screen.findByTestId("reward-unset-benefit-kosong")).toBeInTheDocument();
+  expect(screen.queryByTestId("reward-unset-benefit-persen")).toBeNull();
+  expect(screen.getByText("Potongan 20%")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByTestId("edit-reward-kosong"));
+  fireEvent.click(await screen.findByTestId("save-reward"));
+  expect(toast.error).toHaveBeenLastCalledWith(expect.stringMatching(/Isi Voucher/));
+  expect(mockApi.put).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Batal" }));
+
+  fireEvent.click(screen.getByTestId("edit-reward-persen"));
+  const value = await screen.findByLabelText("Nilai Potongan (%) *");
+  fireEvent.change(value, { target: { value: "120" } });
+  fireEvent.click(screen.getByTestId("save-reward"));
+  expect(mockApi.put).not.toHaveBeenCalled();
+  fireEvent.change(value, { target: { value: "25" } });
+  fireEvent.change(screen.getByTestId("reward-form-stock"), { target: { value: "" } });
+  fireEvent.click(screen.getByTestId("save-reward"));
+  await waitFor(() => expect(mockApi.put).toHaveBeenCalledWith("/admin/loyalty/rewards/persen", expect.objectContaining({
+    discount_type: "percentage", discount_value: 25, stock: null, validity_days: null })));
 });
 
 test("tanpa izin kelola reward: hanya melihat", async () => {

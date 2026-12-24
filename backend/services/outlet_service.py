@@ -360,9 +360,9 @@ async def _server_voucher_discount(payload: dict, outlet_id: str, sales_date: st
         return 0.0
     from services.voucher_service import validate_voucher, get_voucher_rules
     v = await validate_voucher(code, outlet_id=outlet_id, sales_date=sales_date,
-                               customer_phone=payload.get("customer_phone"))
+                               customer_phone=payload.get("customer_phone"), for_discount=True)
     if not v.get("valid"):
-        raise ValidationError(f"Voucher tidak valid: {v.get('message')}", field="voucher_code")
+        raise ValidationError(f"Voucher tidak bisa dipakai: {v.get('message')}", field="voucher_code")
     db = get_db()
     other = await db.daily_sales.find_one({"voucher_code": code, "deleted_at": None,
                                            "status": {"$in": ["draft", "submitted", "validated"]},

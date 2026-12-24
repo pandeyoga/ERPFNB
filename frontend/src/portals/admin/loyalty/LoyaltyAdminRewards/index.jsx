@@ -64,6 +64,15 @@ const CATEGORY_COLORS = {
 const MIN_REWARD_POINTS = 1;
 const hasValidPoints = (points) => Number.isInteger(Number(points)) && Number(points) >= MIN_REWARD_POINTS;
 
+// Isi voucher (backend `models/reward.DiscountType`)
+const DISCOUNT_TYPES = [
+  { value: "percentage", label: "Potongan persen" },
+  { value: "fixed", label: "Potongan rupiah" },
+  { value: "item", label: "Gratis barang atau menu" },
+];
+const isPriceCut = (type) => type === "percentage" || type === "fixed";
+const needsBenefit = (r) => r.category === "voucher" && !(r.discount_type === "item" || (isPriceCut(r.discount_type) && r.discount_value > 0));
+
 const EMPTY_FORM = {
   name: "",
   description: "",
@@ -72,6 +81,9 @@ const EMPTY_FORM = {
   image_url: "",
   stock: "",
   is_active: true,
+  discount_type: "",
+  discount_value: "",
+  validity_days: "",
 };
 
 function ImageUploadField({ value, onChange }) {
@@ -209,6 +221,9 @@ export default function LoyaltyAdminRewards({ embedded = false }) {
       image_url: reward.image_url || "",
       stock: reward.stock === null || reward.stock === undefined ? "" : String(reward.stock),
       is_active: reward.is_active,
+      discount_type: reward.discount_type || "",
+      discount_value: reward.discount_value ?? "",
+      validity_days: reward.validity_days ?? "",
     });
     setEditing(reward);
   }
@@ -222,6 +237,16 @@ export default function LoyaltyAdminRewards({ embedded = false }) {
       toast.error(`Poin Dibutuhkan harus bilangan bulat minimal ${MIN_REWARD_POINTS}`);
       return;
     }
+    const isVoucher = form.category === "voucher";
+    const value = Number(form.discount_value);
+    if (isVoucher && !form.discount_type) {
+      toast.error("Pilih Isi Voucher supaya kasir tahu harus memberi apa");
+      return;
+    }
+    if (isVoucher && isPriceCut(form.discount_type) && !(value > 0 && (form.discount_type === "fixed" || value <= 100))) {
+      toast.error(form.discount_type === "fixed" ? "Isi Nilai Potongan lebih dari 0" : "Isi Nilai Potongan antara 1 dan 100 persen");
+      return;
+    }
     const payload = {
       name: form.name,
       description: form.description,
@@ -230,6 +255,9 @@ export default function LoyaltyAdminRewards({ embedded = false }) {
       image_url: form.image_url || null,
       stock: form.stock === "" ? null : Number(form.stock),
       is_active: !!form.is_active,
+      discount_type: isVoucher ? form.discount_type : "item",
+      discount_value: isVoucher && isPriceCut(form.discount_type) ? value : null,
+      validity_days: form.validity_days === "" ? null : Number(form.validity_days),
     };
     setSaving(true);
     try {
@@ -433,17 +461,68 @@ export default function LoyaltyAdminRewards({ embedded = false }) {
                 </Select>
               </div>
             </div>
-            <div>
-              <Label htmlFor="reward-form-stock">Stok (kosongkan = unlimited)</Label>
-              <Input
-                id="reward-form-stock"
-                type="number" min={0}
-                value={form.stock}
-                onChange={(e) => setForm({ ...form, stock: e.target.value })}
-                className="mt-1.5"
-                placeholder="unlimited"
-                data-testid="reward-form-stock"
-              />
+            {form.category === "voucher" ? (
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <Label htmlFor="reward-form-discount-type">Isi Voucher *</Label>
+                  <Select value={form.discount_type} onValueChange={(v) => setForm({ ...form, discount_type: v, discount_value: "" })}>
+                    <SelectTrigger id="reward-form-discount-type" className="mt-1.5" data-testid="reward-form-discount-type">
+                      <SelectValue placeholder="Pilih isi voucher" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {DISCOUNT_TYPES.map((d) => <SelectItem key={d.value} value={d.value}>{d.label}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </div>
+                {isPriceCut(form.discount_type) ? (
+                  <div>
+                    <Label htmlFor="reward-form-discount-value">
+                      {form.discount_type === "fixed" ? "Nilai Potongan (Rp) *" : "Nilai Potongan (%) *"}
+                    </Label>
+                    <Input
+                      id="reward-form-discount-value"
+                      type="number" min={1} max={form.discount_type === "percentage" ? 100 : undefined}
+                      value={form.discount_value}
+                      onChange={(e) => setForm({ ...form, discount_value: e.target.value })}
+                      className="mt-1.5"
+                      placeholder={form.discount_type === "fixed" ? "25000" : "20"}
+                      data-testid="reward-form-discount-value"
+                    />
+                  </div>
+                ) : (
+                  <p className="text-xs text-muted-foreground self-end pb-2">
+                    {form.discount_type === "item" ? "Kasir menyerahkan barang atau menu lewat Voucher Redemption, tanpa potongan harga." : "Kasir melihat isi ini saat voucher dipakai."}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground">Member mendapat kode. Kasir menyerahkannya lewat Voucher Redemption.</p>
+            )}
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <Label htmlFor="reward-form-stock">Stok (kosongkan = unlimited)</Label>
+                <Input
+                  id="reward-form-stock"
+                  type="number" min={0}
+                  value={form.stock}
+                  onChange={(e) => setForm({ ...form, stock: e.target.value })}
+                  className="mt-1.5"
+                  placeholder="unlimited"
+                  data-testid="reward-form-stock"
+                />
+              </div>
+              <div>
+                <Label htmlFor="reward-form-validity">Masa Berlaku Kode (hari)</Label>
+                <Input
+                  id="reward-form-validity"
+                  type="number" min={1}
+                  value={form.validity_days}
+                  onChange={(e) => setForm({ ...form, validity_days: e.target.value })}
+                  className="mt-1.5"
+                  placeholder={form.category === "voucher" ? "30" : "tanpa batas"}
+                  data-testid="reward-form-validity"
+                />
+              </div>
             </div>
             <div>
               <Label htmlFor="reward-form-image-url" className="flex items-center gap-2">
@@ -584,6 +663,7 @@ function RewardCard({ reward: r, canManage, onEdit, onToggle, onRestock }) {
           <div className="flex-1 min-w-0">
             <div className="font-semibold text-sm leading-tight line-clamp-2">{r.name}</div>
             <div className="text-xs text-muted-foreground line-clamp-2 mt-0.5">{r.description}</div>
+            {!needsBenefit(r) && r.benefit_label && <div className="text-xs font-medium mt-1">{r.benefit_label}</div>}
           </div>
           <div className="flex flex-col items-end gap-1 shrink-0">
             <Badge variant="outline" className={`capitalize text-xs ${CATEGORY_COLORS[r.category]}`}>
@@ -597,6 +677,13 @@ function RewardCard({ reward: r, canManage, onEdit, onToggle, onRestock }) {
                 title={`Member tidak bisa menukar reward ini. Klik Edit lalu isi poin minimal ${MIN_REWARD_POINTS}.`}
                 data-testid={`reward-invalid-points-${r.id}`}>
                 Perbaiki poin
+              </Badge>
+            )}
+            {needsBenefit(r) && (
+              <Badge variant="outline" className="border-red-300 dark:border-red-500/30 text-red-700 dark:text-red-400 text-xs"
+                title="Kasir tidak tahu harus memberi apa. Klik Edit lalu isi Isi Voucher."
+                data-testid={`reward-unset-benefit-${r.id}`}>
+                Atur potongan
               </Badge>
             )}
           </div>

@@ -111,8 +111,7 @@
   "services/admin_loyalty_service.py"
  ],
  "rewards": [
-  "services/admin_loyalty_service.py",
-  "services/voucher_service.py"
+  "services/admin_loyalty_service.py"
  ],
  "sales_lines": [
   "services/ai_domain/inventory.py",

@@ -14,15 +14,10 @@ jest.mock("sonner", () => ({ toast: { error: jest.fn(), success: jest.fn() } }))
 jest.mock("@/hooks/useOutletScope", () => ({
   __esModule: true, default: () => ({ scopedOutlets: [{ id: "erp-1", name: "Bistro Braga" }, { id: "erp-2", name: "Bistro Dago" }] }),
 }));
-// Select Radix tak bisa dibuka di jsdom → pemilih toko cukup <select> (perilaku pemilihnya diuji di komponennya)
+// Select Radix tak bisa dibuka di jsdom → pemilih toko cukup <input> berisi id toko
 jest.mock("@/components/shared/OutletScopePicker", () => ({
   __esModule: true,
-  default: ({ value, onChange, outlets, id }) => (
-    <select id={id} value={value} onChange={(e) => onChange(e.target.value)}>
-      <option value="">Belum ditautkan</option>
-      {outlets.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
-    </select>
-  ),
+  default: ({ value, onChange, id }) => <input id={id} value={value} onChange={(e) => onChange(e.target.value)} />,
 }));
 jest.mock("@/components/shared/ImageUpload", () => ({ __esModule: true, default: () => null }));
 jest.mock("@/components/shared/CMSScheduleFields", () => ({ __esModule: true, default: () => null }));
