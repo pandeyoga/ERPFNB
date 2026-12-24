@@ -173,7 +173,7 @@ async def _opname(rnd, outlets, user: dict) -> int:
         await inv.update_opname_lines(s["id"], [
             {"item_id": ln["item_id"], "counted_qty": round(float(ln["system_qty"]) * rnd.uniform(0.2, 0.4), 1)}
             for ln in s["lines"]], user=user)
-        await inv.submit_opname(s["id"], user=user)
+        await inv.submit_opname(s["id"], user=user, confirmed_item_ids=[ln["item_id"] for ln in s["lines"]])
         n += 1
     return n
 

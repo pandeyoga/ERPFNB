@@ -9,7 +9,7 @@ import re
 import uuid
 from core.clock import today_str as _biz_today  # SSOT-11: WIB business date
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Iterable, Optional
 
 from core.audit import log as audit_log
 from core.claims import claim_transition, claimed
@@ -20,8 +20,9 @@ from core.tx import run_in_transaction, tx_active
 from services import approval_service, journal_service
 from services._inventory import batches as inv_batches
 from services._inventory import movement_types as MT
+from services._inventory import opname_check
 from services._inventory import valuation as inv_val
-from services._inventory.units import load_items, to_base
+from services._inventory.units import fmt_qty, load_items, to_base
 from services._money.spec import mark
 from utils.number_series import next_doc_no
 from core.clock import now_iso as _now
@@ -713,7 +714,12 @@ async def get_opname(id_: str) -> dict:
     sess = await db.opname_sessions.find_one({"id": id_, "deleted_at": None})
     if not sess:
         raise NotFoundError("Opname session")
-    return serialize(sess)
+    return _opname_view(sess)
+
+
+def _opname_view(sess: dict) -> dict:
+    """Sesi opname untuk layar hitung + batas "selisih besar" yang juga dipakai server (`_inventory/opname_check.py`)."""
+    return {**serialize(sess), "large_variance_rule": dict(opname_check.RULE)}
 
 
 async def start_opname(payload: dict, *, user: dict) -> dict:
@@ -861,6 +867,8 @@ async def update_opname_lines(id_: str, lines: list[dict], *, user: dict) -> dic
             cur["counted_qty"] = counted
             cur["variance"] = cur["counted_qty"] - float(cur["system_qty"])
             cur["counted_at"] = _now()
+        elif "counted_qty" in upd and not cur.get("batches"):   # dikosongkan lagi = belum dihitung (salah isi baris)
+            cur.update({"counted_qty": None, "variance": 0, "counted_at": None})
         if "notes" in upd:
             cur["notes"] = upd["notes"]
     new_lines = [{**ln, **dual("variance_value", inv_val.amount_sen(ln.get("variance") or 0, ln.get("unit_cost")))}
@@ -874,7 +882,7 @@ async def update_opname_lines(id_: str, lines: list[dict], *, user: dict) -> dic
     )
     if not res.matched_count:
         raise ConflictError("Sesi opname sudah disubmit/berubah — muat ulang halaman")
-    return serialize(await db.opname_sessions.find_one({"id": id_}))
+    return _opname_view(await db.opname_sessions.find_one({"id": id_}))
 
 
 async def _batch_at_submit(outlet_id: str, item_id: str, row: dict) -> dict:
@@ -905,8 +913,62 @@ def _opname_specs(sess: dict, lines: list[dict], user: dict) -> list[tuple[str, 
     return out
 
 
-async def submit_opname(id_: str, *, user: dict) -> dict:
+async def _lines_at_submit(sess: dict) -> tuple[list[dict], dict[str, float]]:
+    """(baris sesi dengan selisih terhadap stok SAAT INI, harga rata-rata terkini per barang) — satu perhitungan untuk
+    pratinjau dan pengajuan. P0-10: mutasi selama hitung sudah ada di stok; barang terlacak (ADR-0013, F4-B): per batch vs
+    sisa batch itu."""
     db = get_db()
+    outlet_id = sess["outlet_id"]
+    counted = [ln["item_id"] for ln in sess["lines"] if ln.get("counted_qty") is not None]
+    costs = {r["item_id"]: r["avg_cost"] for r in await inv_val.stock_rows(outlet_id=outlet_id, item_ids=counted)
+             if r["avg_cost"]}
+    lines = []
+    for ln in sess["lines"]:
+        ln = dict(ln)
+        if ln.get("counted_qty") is not None:
+            ln["system_qty_at_submit"] = await _on_hand_qty(db, outlet_id, ln["item_id"])
+            if any(b.get("counted_qty") is not None for b in ln.get("batches") or []):
+                ln["batches"] = [await _batch_at_submit(outlet_id, ln["item_id"], b) for b in ln["batches"]]
+                ln["variance"] = round(sum(float(b.get("variance") or 0) for b in ln["batches"]), 4)
+            else:
+                ln["variance"] = round(float(ln["counted_qty"]) - ln["system_qty_at_submit"], 4)
+        lines.append(ln)
+    return lines, costs
+
+
+async def opname_submit_preview(id_: str) -> dict:
+    """Yang akan dibukukan bila opname diajukan sekarang: berapa barang sudah dihitung, nilai selisih, dan barang yang
+    selisihnya besar (wajib dikonfirmasi satu per satu). Baca saja."""
+    sess = await get_opname(id_)
+    if sess["status"] != "in_progress":
+        raise ConflictError(f"Status: {sess['status']}")
+    lines, costs = await _lines_at_submit(sess)
+    counted = [ln for ln in lines if ln.get("counted_qty") is not None]
+    gain, loss = _gain_loss(inv_val.amount_sen(ln["variance"], costs.get(ln["item_id"], ln.get("unit_cost")))
+                            for ln in counted)
+    return {"counted_items": len(counted), "total_items": len(lines),
+            "variance_items": sum(1 for ln in counted if abs(ln["variance"]) >= 0.001),
+            "gain_value": cents_to_float(gain), "loss_value": cents_to_float(loss),
+            "net_value": cents_to_float(gain - loss), "large": opname_check.large_lines(lines, costs)}
+
+
+def _require_confirmed(large: list[dict], confirmed: set[str]) -> None:
+    """M-189: selisih besar yang belum dikonfirmasi menahan pengajuan (status kembali `in_progress`)."""
+    left = [r for r in large if r["item_id"] not in confirmed]
+    if not left:
+        return
+    names = "; ".join(f"{r['item_name']} (stok sistem {fmt_qty(r['system_qty'])}, hitungan {fmt_qty(r['counted_qty'])} "
+                      f"{r['unit'] or ''})".replace(" )", ")") for r in left[:5])
+    more = f"; dan {len(left) - 5} barang lain" if len(left) > 5 else ""
+    raise ConflictError(f"Hitungan {len(left)} barang jauh dari stok sistem: {names}{more}. Periksa letak komanya, lalu "
+                        "betulkan atau konfirmasi bahwa hitungannya benar (confirmed_item_ids).",
+                        code="OPNAME_LARGE_VARIANCE", field="confirmed_item_ids")
+
+
+async def submit_opname(id_: str, *, user: dict, confirmed_item_ids: Iterable[str] = ()) -> dict:
+    """Bukukan selisih opname. `confirmed_item_ids` = barang berselisih besar yang sudah dipastikan benar (M-189)."""
+    db = get_db()
+    confirmed = set(confirmed_item_ids)
     sess = await db.opname_sessions.find_one({"id": id_, "deleted_at": None})
     if not sess:
         raise NotFoundError("Opname")
@@ -921,20 +983,11 @@ async def submit_opname(id_: str, *, user: dict) -> dict:
         done: dict = {}
         async with claimed("opname_sessions", id_, "in_progress", "submitting", "submitted", done_fields=done,
                            message="Opname sudah disubmit oleh proses lain") as cur:
-            # P0-10: variance vs CURRENT on-hand at submit (movements during counting are already in stock);
-            # item terlacak (ADR-0013, F4-B): per batch vs qty sisa batch itu saat submit
-            lines = []
-            for ln in cur["lines"]:
-                ln = dict(ln)
-                if ln.get("counted_qty") is not None:
-                    ln["system_qty_at_submit"] = await _on_hand_qty(db, cur["outlet_id"], ln["item_id"])
-                    if any(b.get("counted_qty") is not None for b in ln.get("batches") or []):
-                        ln["batches"] = [await _batch_at_submit(cur["outlet_id"], ln["item_id"], b)
-                                         for b in ln["batches"]]
-                        ln["variance"] = round(sum(float(b.get("variance") or 0) for b in ln["batches"]), 4)
-                    else:
-                        ln["variance"] = round(float(ln["counted_qty"]) - ln["system_qty_at_submit"], 4)
-                lines.append(ln)
+            lines, costs = await _lines_at_submit(cur)
+            large = opname_check.large_lines(lines, costs)
+            _require_confirmed(large, confirmed)
+            sure = {r["item_id"] for r in large}
+            lines = [{**ln, "variance_confirmed_by": user["id"]} if ln["item_id"] in sure else ln for ln in lines]
             specs = _opname_specs(cur, lines, user)
 
             async def _write():
@@ -968,5 +1021,6 @@ async def submit_opname(id_: str, *, user: dict) -> dict:
                          **dual("variance_gain_value", posted["variance_gain_value_sen"]),
                          **dual("variance_loss_value", posted["variance_loss_value_sen"]),
                          "journal_entry_id": (je or {}).get("id"), "movement_ids": [m["id"] for m in movs]})
-    await audit_log(user_id=user["id"], entity_type="opname", entity_id=id_, action="submit")
+    await audit_log(user_id=user["id"], entity_type="opname", entity_id=id_, action="submit",
+                    after={"large_variance_confirmed": large} if large else None)
     return serialize(await db.opname_sessions.find_one({"id": id_}))

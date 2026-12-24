@@ -56,6 +56,11 @@ class OpnameLineIn(BodyIn):
     expiry_date: OptDate = None
 
 
+class OpnameSubmitIn(BodyIn):
+    """POST /api/inventory/opname/{id}/submit — barang berselisih besar yang sudah dipastikan benar (M-189)."""
+    confirmed_item_ids: list[ReqId] = Field(default_factory=list, max_length=5000)
+
+
 class OpnameLinesIn(BodyIn):
     """PATCH /api/inventory/opname/{id}/lines — simpan progres hitung."""
     lines: list[OpnameLineIn] = Field(default_factory=list, max_length=5000)

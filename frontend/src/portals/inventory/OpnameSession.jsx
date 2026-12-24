@@ -6,6 +6,9 @@
  *   - Stabilized setCount / setNote callbacks via useCallback.
  *   - Memoized derived data (filtered + variance summary).
  *   - Added AI Variance Explainer panel (non-blocking).
+ *
+ * M-189: hitungan yang jauh dari stok sistem ditandai saat diketik dan dikonfirmasi per barang sebelum dibukukan
+ * (OpnameSubmitDialog); server menolak bila belum dikonfirmasi.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
@@ -20,12 +23,14 @@ import { FormActionBar, useDirtyState } from "@/components/shared/UnsavedChanges
 import EmptyState from "@/components/shared/EmptyState";
 import DataTable from "@/components/shared/DataTable";
 import useOutletScope from "@/hooks/useOutletScope";
-import { fmtRp, fmtNumber, fmtDate } from "@/lib/format";
+import { fmtRp, fmtDate, fmtQty, parseQty } from "@/lib/format";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 import AIVariancePanel from "./AIVariancePanel";
-import { confirmDialog } from "@/components/shared/confirmDialog";
+import QtyInput from "@/components/shared/QtyInput";
+import OpnameSubmitDialog from "./OpnameSubmitDialog";
+import { batchKey, collectUpdates, filled, isFar, lineVariance, unreadableItems } from "./opnameLines";
 
 /* ----------------------------------- Page ----------------------------------- */
 export default function OpnameSession() {
@@ -37,6 +42,7 @@ export default function OpnameSession() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [preview, setPreview] = useState(null);     // ringkasan sebelum diajukan (OpnameSubmitDialog)
   const [q, setQ] = useState("");
   // { item_id: { counted_qty, notes, batches?: { batch_key: counted_qty } } } — item ber-batch dihitung per batch (ADR-0013)
   const [counts, setCounts] = useState({});
@@ -85,43 +91,51 @@ export default function OpnameSession() {
     setCounts((c) => ({ ...c, [itemId]: { ...(c[itemId] || {}), batches: { ...(c[itemId]?.batches || {}), [key]: val } } }));
   }, []);
 
-  async function saveProgress() {
-    if (!sess) return;
-    const byItem = Object.fromEntries((sess.lines || []).map((ln) => [ln.item_id, ln]));
-    const updates = Object.entries(counts).flatMap(([item_id, v]) => {
-      const rows = byItem[item_id]?.batches || [];
-      if (rows.length) {
-        // item ber-batch: satu baris per batch terhitung → selisih dibukukan ke batch itu (bukan FEFO)
-        const out = rows
-          .filter((r) => filled(v.batches?.[batchKey(r)]))
-          .map((r) => ({ item_id, ...batchRef(r), counted_qty: Number(v.batches[batchKey(r)]) }));
-        return v.notes != null ? [...out, { item_id, notes: v.notes }] : out;
-      }
-      if (!filled(v.counted_qty)) return [];
-      return [{ item_id, counted_qty: Number(v.counted_qty), notes: v.notes }];
-    });
-    if (updates.length === 0) { toast.info("Belum ada perubahan"); return; }
+  /** Simpan hitungan yang berubah. true = tersimpan (atau tidak ada yang perlu disimpan); false = jangan lanjut mengajukan. */
+  async function saveProgress({ quiet = false } = {}) {
+    const bad = unreadableItems(sess.lines, counts);
+    if (bad.length) {
+      toast.error(`Jumlah ${bad.slice(0, 3).join(", ")}${bad.length > 3 ? ` dan ${bad.length - 3} barang lain` : ""} belum benar. Lihat keterangan di bawah kotak isiannya.`);
+      return false;
+    }
+    const updates = collectUpdates(sess.lines, counts);
+    if (updates.length === 0) { if (!quiet) toast.info("Belum ada perubahan"); return true; }
     setSaving(true);
     try {
       const res = await api.patch(`/inventory/opname/${id}/lines`, { lines: updates });
       setSess(unwrap(res));
       markSaved();
-      toast.success("Progres disimpan");
+      if (!quiet) toast.success("Progres disimpan");
+      return true;
     } catch (e) {
       toast.error(e.response?.data?.errors?.[0]?.message || "Gagal menyimpan progres");
+      return false;
     } finally { setSaving(false); }
   }
 
-  async function submitOpname() {
-    if (!(await confirmDialog("Ajukan opname? Selisih (variance) akan diposting ke stock movements & jurnal."))) return;
+  /** Simpan → ringkasan dari server (terhadap stok saat ini) → konfirmasi di OpnameSubmitDialog. */
+  async function reviewSubmit() {
     setSubmitting(true);
     try {
-      await saveProgress();
-      await api.post(`/inventory/opname/${id}/submit`);
+      if (!(await saveProgress({ quiet: true }))) return;
+      setPreview(unwrap(await api.get(`/inventory/opname/${id}/submit-preview`)));
+    } catch (e) {
+      toast.error(e.response?.data?.errors?.[0]?.message || "Gagal menyiapkan ringkasan opname");
+    } finally { setSubmitting(false); }
+  }
+
+  async function submitOpname(confirmedItemIds) {
+    setSubmitting(true);
+    try {
+      await api.post(`/inventory/opname/${id}/submit`, { confirmed_item_ids: confirmedItemIds });
       toast.success("Opname diajukan");
+      setPreview(null);
       load();
     } catch (e) {
-      toast.error(e.response?.data?.errors?.[0]?.message || "Gagal mengajukan opname");
+      const err = e.response?.data?.errors?.[0];
+      toast.error(err?.message || "Gagal mengajukan opname");
+      // stok berubah sejak ringkasan dibuka → tampilkan ringkasan baru untuk dikonfirmasi
+      if (err?.code === "OPNAME_LARGE_VARIANCE") await reviewSubmit();
     } finally { setSubmitting(false); }
   }
 
@@ -211,7 +225,7 @@ export default function OpnameSession() {
                 </div>
               ) },
               { key: "system_qty", label: "Sistem", numeric: true,
-                render: (ln) => fmtNumber(ln.system_qty || 0, 2) },
+                render: (ln) => fmtQty(ln.system_qty || 0) },
               { key: "counted", label: "Fisik", numeric: true, render: (ln) => {
                 if (ln.batches?.length) {
                   return (
@@ -221,36 +235,36 @@ export default function OpnameSession() {
                         const label = `${r.batch_no || "Tanpa nomor"}${r.expiry_date ? ` · exp ${fmtDate(r.expiry_date)}` : ""}`;
                         return (
                           <label key={k} className="flex items-center gap-2 text-xs text-muted-foreground">
-                            <span className="text-right">{label} · sistem {fmtNumber(r.system_qty || 0, 2)}</span>
-                            <Input
-                              type="number" step="0.01"
-                              value={counts[ln.item_id]?.batches?.[k] ?? ""}
-                              onChange={(e) => setBatchCount(ln.item_id, k, e.target.value)}
+                            <span className="text-right">{label} · sistem {fmtQty(r.system_qty || 0)}</span>
+                            <QtyInput
+                              value={counts[ln.item_id]?.batches?.[k]}
+                              onChange={(v) => setBatchCount(ln.item_id, k, v)}
                               disabled={!editable}
                               placeholder="—"
                               aria-label={`Qty fisik ${ln.item_name || ""} batch ${r.batch_no || "tanpa nomor"}`}
-                              className="glass-input w-28 text-right tabular-nums"
-                              data-testid={`opn-count-${ln.item_id}-${k}`}
+                              className="w-28 ml-auto"
+                              testId={`opn-count-${ln.item_id}-${k}`}
                             />
                           </label>
                         );
                       })}
+                      <FarNote ln={ln} counts={counts[ln.item_id]} rule={sess.large_variance_rule} />
                     </div>
                   );
                 }
                 const cur = counts[ln.item_id]?.counted_qty;
                 return (
-                  <div className="flex justify-end">
-                    <Input
-                      type="number" step="0.01"
-                      value={cur ?? ""}
-                      onChange={(e) => setCount(ln.item_id, e.target.value)}
+                  <div className="flex flex-col items-end gap-1">
+                    <QtyInput
+                      value={cur}
+                      onChange={(v) => setCount(ln.item_id, v)}
                       disabled={!editable}
                       placeholder="—"
                       aria-label={`Qty fisik ${ln.item_name || ""}`.trim()}
-                      className="glass-input w-28 text-right tabular-nums"
-                      data-testid={`opn-count-${ln.item_id}`}
+                      className="w-28 ml-auto"
+                      testId={`opn-count-${ln.item_id}`}
                     />
+                    <FarNote ln={ln} counts={counts[ln.item_id]} rule={sess.large_variance_rule} />
                   </div>
                 );
               } },
@@ -261,7 +275,7 @@ export default function OpnameSession() {
                     variance == null ? "text-muted-foreground" :
                       variance < 0 ? "text-red-700 dark:text-red-400" :
                       variance > 0 ? "text-emerald-700 dark:text-emerald-400" : "")}>
-                    {variance == null ? "—" : `${variance > 0 ? "+" : ""}${fmtNumber(variance, 2)}`}
+                    {variance == null ? "—" : `${variance > 0 ? "+" : ""}${fmtQty(variance)}`}
                   </span>
                 );
               } },
@@ -291,14 +305,16 @@ export default function OpnameSession() {
       {/* Simpan/Ajukan selalu terlihat di bawah tabel hitung (DESIGN_SYSTEM §10.4). */}
       {editable && (
         <FormActionBar dirty={dirty} hint={`${sess.counted_items || 0}/${sess.total_items || 0} item sudah dihitung`}>
-          <Button onClick={saveProgress} disabled={saving} variant="outline" data-testid="opn-save">
+          <Button onClick={() => saveProgress()} disabled={saving} variant="outline" data-testid="opn-save">
             <Save /> {saving ? "Menyimpan…" : "Simpan progres"}
           </Button>
-          <Button onClick={submitOpname} disabled={submitting} data-testid="opn-submit">
-            <Send /> {submitting ? "Mengajukan…" : "Ajukan opname"}
+          <Button onClick={reviewSubmit} disabled={submitting || saving} data-testid="opn-submit">
+            <Send /> {submitting ? "Menyiapkan…" : "Ajukan opname"}
           </Button>
         </FormActionBar>
       )}
+
+      <OpnameSubmitDialog preview={preview} busy={submitting} onClose={() => setPreview(null)} onConfirm={submitOpname} />
 
       {sess.status !== "in_progress" && (
         <div className="glass-card p-4 border-l-4 border-emerald-500 text-sm flex items-center gap-2">
@@ -310,21 +326,17 @@ export default function OpnameSession() {
   );
 }
 
-const filled = (v) => v !== "" && v != null;
-// kunci baris batch: id batch (snapshot sesi) atau nomor|kedaluwarsa (batch yang ditemukan saat hitung)
-const batchKey = (r) => r.batch_id || `${r.batch_no || ""}|${r.expiry_date || ""}`;
-const batchRef = (r) => (r.batch_id ? { batch_id: r.batch_id }
-  : { ...(r.batch_no ? { batch_no: r.batch_no } : {}), ...(r.expiry_date ? { expiry_date: r.expiry_date } : {}) });
-
-/** Selisih qty baris: item ber-batch = Σ (fisik − sistem) batch yang sudah diisi; null = belum dihitung. */
-function lineVariance(ln, c) {
-  if (ln.batches?.length) {
-    const rows = ln.batches.filter((r) => filled(c?.batches?.[batchKey(r)]));
-    if (!rows.length) return null;
-    return rows.reduce((s, r) => s + Number(c.batches[batchKey(r)]) - Number(r.system_qty || 0), 0);
-  }
-  const cur = c?.counted_qty;
-  return filled(cur) ? Number(cur) - Number(ln.system_qty || 0) : null;
+/** Tanda di bawah isian bila hitungan jauh dari stok sistem: hampir selalu salah letak koma. */
+function FarNote({ ln, counts, rule }) {
+  const far = ln.batches?.length
+    ? ln.batches.some((r) => { const v = counts?.batches?.[batchKey(r)]; return filled(v) && isFar(r.system_qty, parseQty(v), ln.unit_cost, rule); })
+    : filled(counts?.counted_qty) && isFar(ln.system_qty, parseQty(counts.counted_qty), ln.unit_cost, rule);
+  if (!far) return null;
+  return (
+    <p className="text-xs text-amber-800 dark:text-amber-400 flex items-center gap-1 whitespace-normal text-right" data-testid={`opn-far-${ln.item_id}`}>
+      <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden /> Jauh dari stok sistem, periksa komanya
+    </p>
+  );
 }
 
 function Field({ label, value }) {

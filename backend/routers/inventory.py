@@ -12,7 +12,7 @@ from core.security import (
     require_perm,
     resolve_outlet_filter,
 )
-from models.inventory_in import AdjustmentIn, OpnameLinesIn, OpnameStartIn  # G9 (P3)
+from models.inventory_in import AdjustmentIn, OpnameLinesIn, OpnameStartIn, OpnameSubmitIn  # G9 (P3)
 from models.money_in import StockTransferIn, StockTransferReceiveIn  # P1-10: body bermodel (validasi di batas)
 from models.procurement_in import NoteIn, ReasonIn
 from services import approval_service, inventory_service, inventory_matrix_service
@@ -224,11 +224,21 @@ async def update_o_lines(id_: str, body: OpnameLinesIn,
     return ok_envelope(await inventory_service.update_opname_lines(id_, lines, user=user))
 
 
-@router.post("/opname/{id_}/submit")
-async def submit_o(id_: str,
-                    user: dict = Depends(require_perm("inventory.opname.submit"))):
+@router.get("/opname/{id_}/submit-preview")
+async def preview_o(id_: str, user: dict = Depends(require_perm("inventory.opname.submit"))):
+    """Ringkasan sebelum diajukan: barang terhitung, nilai selisih, dan barang berselisih besar (`large`)."""
     await _opname(id_, user)
-    return ok_envelope(await inventory_service.submit_opname(id_, user=user))
+    return ok_envelope(await inventory_service.opname_submit_preview(id_))
+
+
+@router.post("/opname/{id_}/submit")
+async def submit_o(id_: str, body: Optional[OpnameSubmitIn] = Body(None),
+                    user: dict = Depends(require_perm("inventory.opname.submit"))):
+    """Bukukan selisih opname. Hitungan yang jauh dari stok sistem ditolak (409 OPNAME_LARGE_VARIANCE) sampai barangnya
+    dikonfirmasi benar lewat `confirmed_item_ids`."""
+    await _opname(id_, user)
+    return ok_envelope(await inventory_service.submit_opname(
+        id_, user=user, confirmed_item_ids=body.confirmed_item_ids if body else ()))
 
 
 # =================== PHASE 9C - MATRIX + LOW STOCK ===================

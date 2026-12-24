@@ -156,3 +156,79 @@ def test_m193_pengajuan_lama_yang_terbalik_tidak_bisa_disetujui(db):
         assert await db.inventory_movements.count_documents({"ref_type": "adjustment"}) == 0
         assert (await inv.reject_adjustment(old["id"], user=A, reason="arah terbalik"))["status"] == "rejected"
     run(go())
+
+
+# ───────────────────────────── M-189: hitungan opname yang menyimpang jauh ─────────────────────────────
+
+def test_m189_salah_letak_koma_harus_dikonfirmasi_per_barang(db):
+    from services import inventory_service as inv
+
+    async def go():
+        await _receive("o1", "beras", 20.9, 59_000)
+        await _receive("o1", "susu", 10, 20_000)
+        s = await inv.start_opname({"outlet_id": "o1"}, user=A)
+        await inv.update_opname_lines(s["id"], [{"item_id": "beras", "counted_qty": 209},
+                                                {"item_id": "susu", "counted_qty": 9}], user=A)
+        pv = await inv.opname_submit_preview(s["id"])
+        assert (pv["counted_items"], pv["total_items"]) == (2, 2)
+        assert [(x["item_id"], x["system_qty"], x["counted_qty"], x["variance"], x["variance_value"])
+                for x in pv["large"]] == [("beras", 20.9, 209, 188.1, 11_097_900)]
+        assert (pv["gain_value"], pv["loss_value"], pv["net_value"]) == (11_097_900, 20_000, 11_077_900)
+        for confirmed in ((), ("susu",)):
+            with pytest.raises(ConflictError) as e:
+                await inv.submit_opname(s["id"], user=A, confirmed_item_ids=confirmed)
+            assert e.value.code == "OPNAME_LARGE_VARIANCE" and "Beras" in e.value.message and "209" in e.value.message
+        assert (await inv.get_opname(s["id"]))["status"] == "in_progress"           # belum dibukukan, bisa dibetulkan
+        assert await db.inventory_movements.count_documents({"ref_type": "opname"}) == 0
+        done = await inv.submit_opname(s["id"], user=A, confirmed_item_ids=["beras"])   # memang benar → tidak dihalangi
+        assert done["status"] == "submitted" and done["total_variance_value"] == 11_077_900
+        ln = {x["item_id"]: x for x in done["lines"]}
+        assert ln["beras"]["variance_confirmed_by"] == "u-a" and "variance_confirmed_by" not in ln["susu"]
+    run(go())
+
+
+def test_m189_selisih_dibandingkan_dengan_stok_saat_diajukan(db):
+    """Barang masuk 100 kg selama hitung sudah ada di stok: hitungan 120 wajar walau stok sistem saat mulai 20."""
+    from services import inventory_service as inv
+
+    async def go():
+        await _receive("o1", "beras", 20, 15_000)
+        s = await inv.start_opname({"outlet_id": "o1"}, user=A)
+        await _receive("o1", "beras", 100, 15_000, ref="t2")
+        await inv.update_opname_lines(s["id"], [{"item_id": "beras", "counted_qty": 119}], user=A)
+        pv = await inv.opname_submit_preview(s["id"])
+        assert pv["large"] == [] and pv["net_value"] == -15_000
+        assert (await inv.submit_opname(s["id"], user=A))["total_variance_value"] == -15_000
+    run(go())
+
+
+@pytest.mark.parametrize("system,counted,cost,large", [
+    (44.5, 445, 24_456, True),      # koma hilang
+    (44.5, 4.45, 24_456, True),     # koma tergeser ke kiri
+    (10, 100, 500, False),          # 10 kali, tetapi nilainya hanya Rp 45.000
+    (10, 100, 0, True),             # harga belum diketahui → nilai tidak bisa dinilai kecil
+    (10, 9, 5_000_000, False),      # mahal tetapi selisihnya kecil
+    (10, 4, 200_000, True),         # berkurang 60% dan Rp 1,2 jt
+    (10, 4, 50_000, False),         # berkurang 60%, Rp 300.000 → pemakaian wajar
+    (10, 0, 30_000, False),         # habis, Rp 300.000 → wajar
+    (0, 5, 20_000, False),          # barang ditemukan, nilai kecil
+    (0, 100, 20_000, True),
+    (10, 10, 20_000, False),
+])
+def test_m189_aturan_selisih_besar(system, counted, cost, large):
+    from services._inventory import opname_check
+    assert opname_check.is_large(system, counted, cost) is large
+
+
+def test_m189_hitungan_bisa_dikosongkan_lagi(db):
+    from services import inventory_service as inv
+
+    async def go():
+        await _receive("o1", "beras", 20, 15_000)
+        s = await inv.start_opname({"outlet_id": "o1"}, user=A)
+        await inv.update_opname_lines(s["id"], [{"item_id": "beras", "counted_qty": 200}], user=A)
+        r = await inv.update_opname_lines(s["id"], [{"item_id": "beras", "notes": "cek lagi"}], user=A)
+        assert r["counted_items"] == 1                                              # hanya catatan → hitungan tetap
+        r = await inv.update_opname_lines(s["id"], [{"item_id": "beras", "counted_qty": None}], user=A)
+        assert r["counted_items"] == 0 and r["lines"][0]["variance"] == 0 and r["total_variance_value"] == 0
+    run(go())
