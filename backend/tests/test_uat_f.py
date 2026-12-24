@@ -1,0 +1,284 @@
+"""Uji terima pengguna, paket F: piutang, hutang, aset tetap, tutup buku, anggaran, arus kas.
+
+Tiap tes memakai fungsi produsen asli (installer produksi, invoice AR, jurnal, aset, periode) di atas mongomock, lalu
+memeriksa apa yang dilihat pembaca/layar. Tanpa jaringan.
+"""
+import secrets
+
+import pytest
+
+from tests.inprocess_api import client, fresh_db, make_user, run
+
+DAY = "2026-12-05"
+PERIOD = DAY[:7]
+A = {"id": "u-f-a", "email": "f-a@contoh.com", "full_name": "Pengguna A", "outlet_ids": ["*"], "role_ids": ["r-f"],
+     "permissions": ["*"]}
+B = {**A, "id": "u-f-b", "email": "f-b@contoh.com", "full_name": "Pengguna B"}
+GHOST = "o-situs-publik"   # id toko situs publik yang tidak ada di Master Data (T3-77)
+
+
+@pytest.fixture()
+def db(monkeypatch):
+    mdb = fresh_db(monkeypatch, "uat_f")
+    from services import gl_mapping
+    gl_mapping.invalidate_cache()
+    yield mdb
+    gl_mapping.invalidate_cache()
+
+
+async def _base(db) -> dict:
+    """COA + pemetaan akun dari installer produksi, dua toko, dua rekening bank."""
+    from core import db as core_db
+    from seed import seed_production as sp
+    from services import cash_bank_service as cb, gl_mapping
+    await sp.init_production(email="owner@contoh.com", password="Aa1#" + secrets.token_urlsafe(12))
+    await gl_mapping.ensure_default_accounts()
+    gl_mapping.invalidate_cache()
+    await core_db.ensure_indexes()
+    await db.roles.insert_one({"id": "r-f", "code": "UJI_F", "permissions": ["*"], "deleted_at": None})
+    for u in (A, B):
+        await db.users.insert_one({**u, "status": "active", "is_active": True, "deleted_at": None})
+    await db.brands.insert_one({"id": "b-1", "code": "BR1", "name": "Brand Satu", "active": True, "deleted_at": None})
+    await db.outlets.insert_many([{"id": f"o-{i}", "code": f"T{i}", "name": f"Toko {i}", "brand_id": "b-1",
+                                   "active": True, "deleted_at": None} for i in (1, 2)])
+    await db.vendors.insert_one({"id": "v-1", "code": "V1", "name": "PT Sayur Segar", "active": True,
+                                 "deleted_at": None})
+    coa = {c["code"]: c["id"] async for c in db.chart_of_accounts.find({"deleted_at": None}, {"code": 1, "id": 1})}
+    bca = await cb.save_account({"code": "BCA-1", "name": "BCA Operasional", "type": "bank", "bank": "BCA",
+                                 "account_number": "123", "gl_account_id": coa["1110"]}, user=A)
+    mdr = await cb.save_account({"code": "MDR-1", "name": "Mandiri Katering", "type": "bank", "bank": "Mandiri",
+                                 "account_number": "456", "gl_account_id": coa["1111"]}, user=A)
+    return {"coa": coa, "bca": bca, "mdr": mdr}
+
+
+async def _invoice(amount=1_000_000, *, outlet_id=None, customer_id=None, sent=True, **kw) -> dict:
+    from services._ar import invoice as inv
+    d = await inv.create_invoice({"customer_id": customer_id, "customer_name": "PT Pemesan", "invoice_date": DAY,
+                                  "due_date": "2027-01-04", "outlet_id": outlet_id,
+                                  "lines": [{"description": "Katering", "qty": 1, "unit_price": amount}], **kw},
+                                 user_id=A["id"])
+    return await inv.mark_sent(d["id"], user_id=B["id"], user=B) if sent else d
+
+
+async def _je(db, source_type: str, source_id: str) -> dict:
+    je = await db.journal_entries.find_one({"source_type": source_type, "source_id": source_id, "status": "posted"})
+    assert je, f"jurnal {source_type} tidak dibuat"
+    return je
+
+
+def _outlets_of(je: dict) -> set:
+    return {ln.get("dim_outlet") for ln in je["lines"]}
+
+
+# ── M-465 / N1-06 — rincian AP Aging ──────────────────────────────────────────────────────────────────────
+
+async def _gr(db) -> dict:
+    """PO terkirim → GR diposting (hutang vendor dibuat oleh GR, seperti di layar)."""
+    from services import procurement_service as ps
+    await db.items.insert_one({"id": "i-1", "code": "TPG", "name": "Tepung Terigu", "unit_default": "kg",
+                               "active": True, "deleted_at": None})
+    po = await ps.create_po({"vendor_id": "v-1", "outlet_id": "o-1", "lines": [
+        {"item_id": "i-1", "item_name": "Tepung Terigu", "unit": "kg", "qty": 10, "unit_cost": 12_000}]}, user=A)
+    await ps.send_po(po["id"], user=A)
+    return await ps.post_gr({"po_id": po["id"], "vendor_id": "v-1", "outlet_id": "o-1", "invoice_no": "INV-SS-77",
+                             "lines": [{"po_line_index": 0, "item_id": "i-1", "qty_received": 10}]}, user=A)
+
+
+def test_m465_rincian_ap_aging_punya_kunci_dan_gr_untuk_tombol_bayar(db):
+    from services._finance.ap import ap_aging
+
+    async def go():
+        await _base(db)
+        gr = await _gr(db)
+        it = (await ap_aging())["rows"][0]["items"][0]
+        # bentuk yang dibaca layar APAging.jsx: tanpa gr_id/doc_no/receive_date/amount yang dulu dibaca lalu crash
+        assert it["ap_id"] and it["invoice_no"] == "INV-SS-77" and it["outstanding"] == gr["grand_total"]
+        assert it["invoice_date"] and it["due_date"] > it["invoice_date"]
+        assert it["gr_id"] == gr["id"]          # tombol Bayar membuka form Payment dengan GR ini terpilih
+    run(go())
+
+
+def test_m465_excel_rincian_ap_aging_berisi_nominal(db):
+    """N1-06: bagian "DETAIL BY INVOICE" dulu bertanggal kosong & nominal 0 (membaca field yang tidak dikirim)."""
+    from services._reports_excel_finance.ap_aging import generate_ap_aging_excel
+
+    async def go():
+        await _base(db)
+        gr = await _gr(db)
+        rows = [list(r) for r in (await generate_ap_aging_excel()).active.iter_rows(values_only=True)]
+        head = next(i for i, r in enumerate(rows) if r[0] == "Vendor" and "Due Date" in r)
+        line = rows[head + 1]
+        assert line[0] == "PT Sayur Segar" and "INV-SS-77" in line
+        cell = dict(zip(rows[head], line))
+        assert cell["Amount"] == gr["grand_total"] == 120_000
+        assert cell["Invoice Date"] and cell["Due Date"]
+        assert rows[head + 2][-1] == 120_000         # total rincian = total ringkasan
+    run(go())
+
+
+# ── M-012 — Outstanding per customer ──────────────────────────────────────────────────────────────────────
+
+def test_m012_outstanding_customer_sama_dengan_aging(db):
+    from services._ar.aging import aging_report
+    from services._ar.customer import create_customer, list_customers
+    from services._ar.receipt import record_receipt
+
+    async def go():
+        await _base(db)
+        c1 = await create_customer({"name": "PT Pemesan"}, user_id=A["id"])
+        c2 = await create_customer({"name": "PT Lunas"}, user_id=A["id"])
+        i1 = await _invoice(1_000_000.5, customer_id=c1["id"])
+        await _invoice(250_000, customer_id=c1["id"])
+        await _invoice(9_000_000, customer_id=c1["id"], sent=False)     # draft belum jadi piutang
+        await record_receipt(i1["id"], DAY, 400_000, "cash", user_id=B["id"])
+        i3 = await _invoice(70_000, customer_id=c2["id"])
+        await record_receipt(i3["id"], DAY, i3["outstanding"], "cash", user_id=B["id"])
+        aging = {r["customer_id"]: r["total_outstanding"] for r in (await aging_report())["by_customer"]}
+        got = {c["id"]: c["total_outstanding"] for c in await list_customers()}
+        assert got[c1["id"]] == aging[c1["id"]] == 850_000.5
+        assert got[c2["id"]] == 0 and c2["id"] not in aging
+    run(go())
+
+
+# ── M-474 — rekening penerima pembayaran AR ───────────────────────────────────────────────────────────────
+
+def test_m474_daftar_rekening_penerima_dan_uang_masuk_rekening_yang_dipilih(db):
+    async def go():
+        ctx = await _base(db)
+        hdr = await make_user(db, ["finance.ar.read", "finance.ar.receive"])
+        inv = await _invoice(1_000_000)
+        async with client() as c:
+            accs = (await c.get("/api/ar/receipt-accounts", headers=hdr)).json()["data"]
+            assert {a["id"] for a in accs} == {ctx["bca"]["id"], ctx["mdr"]["id"]}
+            assert all("balance" not in a for a in accs)       # saldo rekening bukan urusan pencatat pembayaran
+            body = {"amount": 400_000, "payment_method": "bank_transfer", "receipt_date": DAY}
+            r = await c.post(f"/api/ar/invoices/{inv['id']}/receipt", json=body, headers=hdr)
+            assert r.status_code == 400                       # dua rekening: tidak ditebak
+            err = r.json()["errors"][0]
+            assert err["field"] == "bank_account_id" and "rekening" in err["message"].lower()
+            r = await c.post(f"/api/ar/invoices/{inv['id']}/receipt",
+                             json={**body, "bank_account_id": ctx["mdr"]["id"]}, headers=hdr)
+            assert r.status_code == 200, r.text
+            je = await _je(db, "ar_receipt", r.json()["data"]["id"])
+            assert next(ln for ln in je["lines"] if ln["dr_sen"])["coa_id"] == ctx["coa"]["1111"]
+            tunai = await c.post(f"/api/ar/invoices/{inv['id']}/receipt",
+                                 json={"amount": 100_000, "payment_method": "cash", "receipt_date": DAY}, headers=hdr)
+            assert tunai.status_code == 200, tunai.text        # tunai tetap ke Kas di Tangan tanpa memilih rekening
+    run(go())
+
+
+def test_m474_satu_rekening_bank_tidak_perlu_dipilih(db):
+    async def go():
+        ctx = await _base(db)
+        await db.bank_accounts.update_one({"id": ctx["bca"]["id"]}, {"$set": {"active": False}})
+        hdr = await make_user(db, ["finance.ar.read", "finance.ar.receive"])
+        inv = await _invoice(1_000_000)
+        async with client() as c:
+            r = await c.post(f"/api/ar/invoices/{inv['id']}/receipt", headers=hdr,
+                             json={"amount": 5, "payment_method": "bank_transfer", "receipt_date": DAY})
+        assert r.status_code == 200, r.text
+        je = await _je(db, "ar_receipt", r.json()["data"]["id"])
+        assert next(ln for ln in je["lines"] if ln["dr_sen"])["coa_id"] == ctx["coa"]["1111"]
+    run(go())
+
+
+# ── M-475 — toko di invoice, pembayaran, write-off, credit note, anggaran, P&L ────────────────────────────
+
+def test_m475_jurnal_invoice_membawa_toko_dan_jurnal_lanjutannya_ikut(db):
+    from services import credit_note_service as cn
+    from services._ar.receipt import record_receipt
+    from services._ar.write_off import write_off_invoice
+
+    async def go():
+        ctx = await _base(db)
+        inv = await _invoice(1_000_000, outlet_id="o-1")
+        assert _outlets_of(await _je(db, "ar_invoice", inv["id"])) == {"o-1"}
+        rc = await record_receipt(inv["id"], DAY, 300_000, "transfer", None, ctx["bca"]["id"], user_id=B["id"])
+        assert _outlets_of(await _je(db, "ar_receipt", rc["id"])) == {"o-1"}
+        n = await cn.create_note({"kind": "ar_credit_note", "invoice_id": inv["id"], "reason": "Kurang kirim",
+                                  "date": DAY, "amount": 100_000}, user=A)
+        assert n["outlet_id"] == "o-1"
+        await cn.approve_note(n["id"], user=B)
+        assert _outlets_of(await _je(db, "credit_note", n["id"])) == {"o-1"}
+        await write_off_invoice(inv["id"], reason="Tidak tertagih", user_id=B["id"], write_off_date=DAY)
+        assert _outlets_of(await _je(db, "ar_write_off", inv["id"])) == {"o-1"}
+    run(go())
+
+
+def test_m475_toko_tidak_dikenal_ditolak_saat_menulis_tapi_draft_lama_tetap_bisa_terbit(db):
+    from core.exceptions import ValidationError
+    from services import credit_note_service as cn
+    from services._ar import invoice as ar
+
+    async def go():
+        await _base(db)
+        with pytest.raises(ValidationError, match="Toko tidak ditemukan"):
+            await _invoice(outlet_id=GHOST, sent=False)
+        draft = await _invoice(outlet_id="o-1", sent=False)
+        with pytest.raises(ValidationError, match="Toko tidak ditemukan"):
+            await ar.update_invoice(draft["id"], {"outlet_id": GHOST}, user_id=A["id"])
+        await db.ar_invoices.update_one({"id": draft["id"]}, {"$set": {"outlet_id": GHOST}})    # data lama (T3-77)
+        await ar.update_invoice(draft["id"], {"outlet_id": GHOST, "notes": "ubah catatan"}, user_id=A["id"])
+        inv = await ar.mark_sent(draft["id"], user_id=B["id"], user=B)
+        assert _outlets_of(await _je(db, "ar_invoice", inv["id"])) == {None}                    # Pusat, bukan toko hantu
+        n = await cn.create_note({"kind": "ar_credit_note", "invoice_id": inv["id"], "reason": "Salah harga",
+                                  "date": DAY, "amount": 100_000}, user=A)
+        assert n["outlet_id"] is None
+        await cn.approve_note(n["id"], user=B)
+        assert _outlets_of(await _je(db, "credit_note", n["id"])) == {None}
+    run(go())
+
+
+def test_m475_nota_lama_bertoko_tidak_dikenal_diposting_ke_pusat(db):
+    from services import credit_note_service as cn
+
+    async def go():
+        await _base(db)
+        inv = await _invoice()
+        n = await cn.create_note({"kind": "ar_credit_note", "invoice_id": inv["id"], "reason": "Salah harga",
+                                  "date": DAY, "amount": 100_000}, user=A)
+        await db.credit_notes.update_one({"id": n["id"]}, {"$set": {"outlet_id": GHOST}})       # nota sebelum perbaikan
+        await cn.approve_note(n["id"], user=B)
+        assert _outlets_of(await _je(db, "credit_note", n["id"])) == {None}
+    run(go())
+
+
+@pytest.mark.parametrize("by", ["outlet", "brand"])
+def test_m475_laba_rugi_per_toko_tidak_membuang_jurnal_bertoko_tidak_dikenal(db, by):
+    """T3-60: jumlah kolom = total P&L; jurnal bertoko tak dikenal tampil di kolom sendiri + peringatan."""
+    from services._finance.reports import profit_loss, profit_loss_breakdown
+    from services._journal._common import _post_journal
+
+    async def go():
+        ctx = await _base(db)
+        for i, (outlet, rp) in enumerate((("o-1", 1_000_000), (GHOST, 100_000.5), (None, 50_000))):
+            await _post_journal(entry_date=DAY, description=f"Jual {i}", source_type="sales", source_id=f"s-{i}",
+                                user_id="sys", dim_outlet=outlet, lines=[
+                                    {"coa_id": ctx["coa"]["1101"], "dr": rp, "cr": 0},
+                                    {"coa_id": ctx["coa"]["4001"], "dr": 0, "cr": rp}])
+        d = await profit_loss_breakdown(period=PERIOD, by=by)
+        rev = next(s for s in d["sections"] if s["key"] == "revenue")["totals"]
+        assert rev["total"] == 1_150_000.5 == (await profit_loss(period=PERIOD))["revenue"]["total"]
+        labels = {c["label"]: rev[c["key"]] for c in d["columns"]}
+        assert labels["Toko tidak dikenal"] == 100_000.5 and labels["Pusat"] == 50_000
+        assert "tidak dikenal" in d["warning"]
+        await db.journal_entries.delete_one({"source_id": "s-1"})
+        bersih = await profit_loss_breakdown(period=PERIOD, by=by)
+        assert bersih["warning"] is None and "Toko tidak dikenal" not in {c["label"] for c in bersih["columns"]}
+    run(go())
+
+
+def test_m475_anggaran_menolak_toko_tidak_dikenal(db):
+    async def go():
+        ctx = await _base(db)
+        hdr = await make_user(db, ["finance.budget.read", "finance.budget.create"])
+        body = {"name": "Anggaran Jan", "period": "2027-01", "scope": "outlet",
+                "lines": [{"coa_id": ctx["coa"]["5304"], "amount": 1_000_000}]}
+        async with client() as c:
+            for outlet in (GHOST, None):      # tanpa toko dulu diam-diam menjadi anggaran Group
+                r = await c.post("/api/budget/budgets", headers=hdr, json={**body, "outlet_id": outlet})
+                assert r.status_code == 400 and r.json()["errors"][0]["field"] == "outlet_id", r.text
+            r = await c.post("/api/budget/budgets", headers=hdr, json={**body, "outlet_id": "o-1"})
+            assert r.status_code == 200 and r.json()["data"]["scope"] == "outlet", r.text
+    run(go())
+

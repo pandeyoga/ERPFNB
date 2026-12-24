@@ -211,7 +211,9 @@ def f2_user(code: str) -> dict:
 
 
 GOLDEN_ARAP: dict = {   # sidik angka kode SEBELUM konversi F7a (p3-f4 e4c5dfe, jam beku), P3_GOLDEN_PRINT=1
-    "ap_xlsx": "16:917621.96:b71819ec367feae9",
+    # M-465 / N1-06 (sengaja): rincian per invoice kini bernominal + baris TOTAL — selisih = 2 × Rp 229.400,24 (= `ap_sub`
+    # F2). Dulu semua Amount 0: "16:917621.96:b71819ec367feae9".
+    "ap_xlsx": "17:1376422.44:da982115cf6e7216",
     "approval_amount": "7:2682347.06:257f7359a8b38ea9",
     "ar_wo_xlsx": "3:300002.0:72f5ca4042d987db",
     "exec_ap": "19:917703.96:e3173eaffcc71815",

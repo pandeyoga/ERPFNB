@@ -1,5 +1,6 @@
 /** AP Aging report by vendor with bucket breakdown. */
 import { useEffect, useState, useCallback } from "react";
+import { Link } from "react-router-dom";
 import { Receipt, Download, Clock, AlertTriangle, AlertCircle, CheckCircle2 } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { Input } from "@/components/ui/input";
@@ -15,6 +16,12 @@ import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { InlineHelp } from "@/components/shared/InlineHelp";
 import useExcelExport from "@/hooks/useExcelExport";
+import { useAuth } from "@/lib/auth";
+import { canOpenPath } from "@/lib/unifiedNav";
+
+const PAY_PATH = "/finance/payments/new";
+/** Form Payment dengan tagihan ini terpilih: GR-nya, atau hutang saldo awal (tanpa GR). */
+export const payLink = (it) => `${PAY_PATH}?${it.gr_id ? `gr=${it.gr_id}` : `ap=${it.ap_id}`}`;
 
 export default function APAging({ embedded = false }) {
   const [asOf, setAsOf] = useState(todayJakartaISO());
@@ -143,30 +150,38 @@ function BucketCard({ label, value, tone, icon, color, testid }) {
   );
 }
 
-function ApVendorItems({ v }) {
+export function ApVendorItems({ v }) {
+  const { user } = useAuth();
+  const canPay = canOpenPath(user, PAY_PATH);
   const items = v.items || [];
   if (!items.length) return <p className="text-sm text-muted-foreground">Tidak ada invoice outstanding.</p>;
   return (
     <table className="w-full text-xs" data-testid={`ap-detail-${v.vendor_id}`}>
       <thead><tr className="text-left text-muted-foreground">
-        <th className="px-2 py-1">Doc No</th>
-        <th className="px-2 py-1">Invoice</th>
-        <th className="px-2 py-1">Receive</th>
-        <th className="px-2 py-1">Due</th>
+        <th className="px-2 py-1">No Invoice</th>
+        <th className="px-2 py-1">Tanggal Invoice</th>
+        <th className="px-2 py-1">Jatuh Tempo</th>
         <th className="px-2 py-1">Terlambat</th>
-        <th className="px-2 py-1 text-right">Amount</th>
+        <th className="px-2 py-1 text-right">Sisa Tagihan</th>
+        {canPay && <th className="px-2 py-1"><span className="sr-only">Aksi</span></th>}
       </tr></thead>
       <tbody>
         {items.map((it) => (
-          <tr key={it.gr_id} className="border-t border-border/30" data-testid={`ap-item-${it.gr_id}`}>
-            <td className="px-2 py-1 font-mono whitespace-nowrap">{it.doc_no || it.gr_id.slice(0, 8)}</td>
-            <td className="px-2 py-1">{it.invoice_no || "—"}</td>
-            <td className="px-2 py-1">{fmtDate(it.receive_date)}</td>
+          <tr key={it.ap_id} className="border-t border-border/30" data-testid={`ap-item-${it.ap_id}`}>
+            <td className="px-2 py-1">{it.invoice_no || it.description || "—"}</td>
+            <td className="px-2 py-1">{fmtDate(it.invoice_date)}</td>
             <td className="px-2 py-1">{fmtDate(it.due_date)}</td>
             <td className={cn("px-2 py-1", it.days_overdue > 0 ? "text-red-700 dark:text-red-400 font-medium" : "")}>
               {it.days_overdue > 0 ? `+${it.days_overdue} hari` : "—"}
             </td>
-            <td className="px-2 py-1 text-right tabular-nums">{fmtRp(it.amount)}</td>
+            <td className="px-2 py-1 text-right tabular-nums">{fmtRp(it.outstanding)}</td>
+            {canPay && (
+              <td className="px-2 py-1 text-right">
+                <Button asChild size="sm" variant="outline">
+                  <Link to={payLink(it)} data-testid={`ap-pay-${it.ap_id}`}>Bayar</Link>
+                </Button>
+              </td>
+            )}
           </tr>
         ))}
       </tbody>

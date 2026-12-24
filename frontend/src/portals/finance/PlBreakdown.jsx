@@ -64,8 +64,11 @@ export default function PlBreakdown({ period, by, params }) {
   return (
     <div className="space-y-3 lg:space-y-4" data-testid={`pl-breakdown-${by}`}>
       <p className="text-xs text-muted-foreground" data-testid="pl-breakdown-note">
-        Nominal dalam juta Rupiah.{columns.some((c) => c.key === "__pusat__") && " Kolom Pusat = transaksi tanpa toko (AR, payroll pusat, payment run)."}
+        Nominal dalam juta Rupiah.{columns.some((c) => c.key === "__pusat__") && " Kolom Pusat = transaksi tanpa toko (mis. payroll pusat, payment run)."}
       </p>
+      {data.warning && (
+        <p role="alert" className="text-sm text-amber-800 dark:text-amber-400" data-testid="pl-breakdown-warning">{data.warning}</p>
+      )}
       {data.sections.filter((s) => s.rows.length > 0).map((s) => (
         <div key={s.key} className="glass-card p-0 overflow-hidden" data-testid={`pl-breakdown-section-${s.key}`}>
           <h3 className="px-4 py-3 border-b border-border/30 text-sm md:text-base font-semibold">{s.label}</h3>
