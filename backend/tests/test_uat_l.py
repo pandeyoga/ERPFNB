@@ -403,3 +403,60 @@ def test_sec10_public_reservation_message_is_generic_staff_gets_detail(db):
             staff_full = await c.post("/api/reservations", headers=staff, json={**body, "customer_phone": PHONE2, "pax": 99})
             assert staff_full.status_code == 400 and "Kapasitas penuh" in staff_full.text
     run(go())
+
+
+# ───────────────────────────── SEC-13 ─────────────────────────────
+
+APPLY = {"name": "Pelamar Contoh", "email": "pelamar@contoh.com", "phone": PHONE2, "message": "Surat lamaran"}
+
+
+def test_sec13_recruitment_has_its_own_permission(db):
+    async def go():
+        await _roles(db)
+        async with client() as c:
+            r = await c.post("/api/public/jobs/apply", json=APPLY)
+            assert r.status_code == 200, r.text
+            aid = (await db.job_applications.find_one({}))["id"]
+            reads = ["/api/hr/job-applications", f"/api/hr/job-applications/{aid}", "/api/hr/applications",
+                     "/api/hr/applications/stats", f"/api/hr/applications/{aid}", "/api/hr/job-listings"]
+            writes = [("PATCH", f"/api/hr/job-applications/{aid}", {"status": "reviewed"}),
+                      ("PATCH", f"/api/hr/applications/{aid}", {"status": "shortlisted"}),
+                      ("POST", "/api/hr/job-listings", {"title": "Barista"})]
+            # izin kasbon (dan peran pimpinan yang memegangnya) tidak membuka data pelamar
+            for hdr in (await make_user(db, ["hr.advance.read", "hr.advance.create", "hr.advance.approve"]),
+                        await _as_role(db, "EXECUTIVE")):
+                for url in reads:
+                    r = await c.get(url, headers=hdr)
+                    assert r.status_code == 403 and "Pelamar" not in r.text, (url, r.text)
+                for method, url, body in writes:
+                    assert (await c.request(method, url, headers=hdr, json=body)).status_code == 403, url
+            assert (await db.job_applications.find_one({"id": aid}))["status"] == "new"
+            # lihat saja: baca boleh, ubah tidak
+            viewer = await make_user(db, ["hr.recruitment.read"])
+            for url in reads:
+                assert (await c.get(url, headers=viewer)).status_code == 200, url
+            for method, url, body in writes:
+                assert (await c.request(method, url, headers=viewer, json=body)).status_code == 403, url
+            # staf & manajer HR bawaan memproses lamaran (M-378)
+            for code in ("HR_OFFICER", "HR_MANAGER"):
+                hr = await _as_role(db, code)
+                for url in reads:
+                    assert (await c.get(url, headers=hr)).status_code == 200, (code, url)
+                for method, url, body in writes:
+                    r = await c.request(method, url, headers=hr, json=body)
+                    assert r.status_code == 200, (code, url, r.text)
+                jid = r.json()["data"]["id"]
+                assert (await c.patch(f"/api/hr/job-listings/{jid}", headers=hr, json={"is_active": False})).status_code == 200
+    run(go())
+
+
+def test_sec13_new_application_notifies_only_hr_users_with_recruitment_permission(db):
+    async def go():
+        from services import job_application_service as jas
+        for rid, code, perms in (("r-1", "HR_MANAGER", ["hr.recruitment.manage"]), ("r-2", "HR", ["hr.advance.read"])):
+            await db.roles.insert_one({"id": rid, "code": code, "permissions": perms, "deleted_at": None})
+            await db.users.insert_one({"id": f"u-{rid}", "email": f"{rid}@contoh.com", "role_ids": [rid],
+                                       "outlet_ids": ["*"], "status": "active", "deleted_at": None})
+        await jas.create_application(APPLY)
+        assert {n["user_id"] async for n in db.notifications.find({"type": "job_application"})} == {"u-r-1"}
+    run(go())

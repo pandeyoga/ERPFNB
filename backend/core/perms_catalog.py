@@ -147,6 +147,9 @@ PERMISSIONS_CATALOG: list[dict] = [
     {"code": "hr.travel_incentive.manage", "category": "HR", "label": "Manage travel incentive"},
     {"code": "hr.lb_fund.read", "category": "HR", "label": "Read LB fund"},
     {"code": "hr.lb_fund.use", "category": "HR", "label": "Use LB fund"},
+    # SEC-13: lowongan & data pelamar kerja
+    {"code": "hr.recruitment.read", "category": "HR", "label": "Read job applications"},
+    {"code": "hr.recruitment.manage", "category": "HR", "label": "Manage job applications"},
 
     # Admin
     {"code": "admin.user.read", "category": "Admin", "label": "Read users"},

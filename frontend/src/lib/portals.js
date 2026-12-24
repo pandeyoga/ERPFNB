@@ -84,7 +84,7 @@ export const PORTALS = [
     name: "SDM",
     path: "/hr",
     icon: UsersIcon,
-    perms: ["hr.advance.read"],
+    perms: ["hr.advance.read", "hr.recruitment.read", "hr.recruitment.manage"],
   },
   {
     id: "admin",
