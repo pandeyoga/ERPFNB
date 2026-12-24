@@ -23,8 +23,8 @@ from core.clock import days_ago_str
 from core.db import get_db, serialize
 from core.money import cents_to_float
 from utils.mongo_regex import exact_ci
-from core.exceptions import ForbiddenError, ValidationError
-from services import procurement_service
+from core.exceptions import ForbiddenError, NotFoundError, ValidationError
+from services import procurement_reads, procurement_service
 from services._outlet_budget._common import pr_estimate_sen
 
 KINDS: tuple[str, ...] = ("kdo", "bdo", "fdo")
@@ -108,7 +108,60 @@ async def list_kdo_bdo(
     skip = max(0, (page - 1) * per_page)
     items = await db[STORAGE].find(q).sort(_SORT).skip(skip).limit(per_page).to_list(per_page)
     total = await db[STORAGE].count_documents(q)
-    return [serialize(d) for d in items], {"page": page, "per_page": per_page, "total": total}
+    items = await procurement_reads.with_item_names([serialize(d) for d in items])
+    return items, {"page": page, "per_page": per_page, "total": total}
+
+
+# ───────────── satu pesanan: buka, ubah draf, ajukan, batalkan (M-127, M-217) ─────────────
+
+_KIND_LABEL = {"kdo": "dapur (Kitchen)", "bdo": "bar (Bar)", "fdo": "floor (Floor)"}
+
+
+async def _own_order(id_: str, user: dict) -> dict:
+    """Pesanan dalam lingkup toko pengguna (di luar lingkup / bukan pesanan harian = 404) yang jenisnya boleh ia buat."""
+    from core.security import load_scoped
+    perms = await _user_perms(user)
+    doc = await load_scoped(STORAGE, id_, {**user, "permissions": sorted(perms)}, label="Pesanan")
+    kind = doc.get("source")
+    if kind not in KINDS:
+        raise NotFoundError("Pesanan")
+    if not perms & {"*", f"outlet.{kind}.create"}:
+        raise ForbiddenError(f"Ini pesanan {_KIND_LABEL[kind]}. Akun Anda tidak punya izin untuk pesanan bagian itu.")
+    return doc
+
+
+async def get_order(id_: str, *, user: dict) -> dict:
+    """Isi satu pesanan untuk staf dapur/bar/floor (tidak punya izin halaman PR): barang, pemohon, persetujuan, alasan tolak."""
+    doc = await _own_order(id_, user)
+    db = get_db()
+    out = (await procurement_reads.with_item_names([serialize(doc)]))[0]
+    person = await db.users.find_one({"id": doc.get("requester_user_id")}, {"_id": 0, "full_name": 1})
+    outlet = await db.outlets.find_one({"id": doc.get("outlet_id")}, {"_id": 0, "name": 1})
+    return {**out, "kind": doc["source"], "requester_name": (person or {}).get("full_name"),
+            "outlet_name": (outlet or {}).get("name"),
+            "est_total": cents_to_float(pr_estimate_sen(out.get("lines") or []))}
+
+
+async def update(id_: str, payload: dict, *, user: dict) -> dict:
+    """Simpan perubahan draf (atau simpan + ajukan bila `status: submitted`). Barang & harga diisi seperti pesanan baru."""
+    doc = await _own_order(id_, user)
+    outlet_id = payload.get("outlet_id") or doc.get("outlet_id")
+    from core.security import enforce_outlet_scope
+    enforce_outlet_scope({**user, "permissions": sorted(await _user_perms(user))}, outlet_id or "__missing__")
+    if doc.get("status") == "draft":  # selain draf ditolak `update_pr` — jangan sampai membuat barang baru dulu
+        payload = {**payload, "lines": await _enrich_lines_with_market_list(payload.get("lines") or [], user=user,
+                                                                            outlet_id=outlet_id)}
+    return await procurement_service.update_pr(id_, payload, user=user)
+
+
+async def submit(id_: str, *, user: dict) -> dict:
+    await _own_order(id_, user)
+    return await procurement_service.submit_pr(id_, user=user)
+
+
+async def cancel(id_: str, *, user: dict, reason: Optional[str] = None) -> dict:
+    await _own_order(id_, user)
+    return await procurement_service.cancel_pr(id_, user=user, reason=reason)
 
 
 async def create(payload: dict, *, kind: str, user: dict) -> dict:

@@ -163,10 +163,10 @@ function navGroup(group, perms, visible) {
   if (!items.length) return null;
   const first = PORTALS.find((p) => p.id === portals[0].portal);
   const icon = group.icon || first?.icon;
-  // Grup dengan satu halaman (mis. Laporan) → link langsung, bukan grup berisi satu item bernama sama. Bila satu-satunya
-  // halaman itu titipan modul lain (mis. LB Fund di Keuangan untuk staf HR), pakai nama halamannya.
+  // Grup dengan satu halaman (mis. Laporan) → link langsung, bukan grup berisi satu item bernama sama. Bila halaman itu
+  // bukan halaman utama grupnya (titipan modul lain seperti LB Fund, atau Daily Orders untuk staf dapur), pakai nama halamannya.
   if (items.length === 1) {
-    const own = ownItems > 0;
+    const own = ownItems > 0 && items[0].path === groupPath(group);
     return { type: "link", id: group.id, portalId: group.id, name: own ? group.name : items[0].name,
       icon: own ? icon : sections[0].icon || icon, path: items[0].path };
   }

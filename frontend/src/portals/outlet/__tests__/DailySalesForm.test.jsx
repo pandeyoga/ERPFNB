@@ -174,3 +174,15 @@ test("channel dari Impor Cerdas tidak hilang saat dibuka di formulir", () => {
   expect(rows.find((c) => c.channel === "Delivery").label).toBe("Delivery");
   expect(rows).toHaveLength(DEFAULT_CHANNELS.length + 1);
 });
+
+test("isian nominal bertitik ribuan; kosong bukan 0 (UAT M-230)", async () => {
+  await buka();
+  const gross = screen.getAllByTestId("ds-ch-gross-dine_in")[0];
+  expect(gross).toHaveValue("100.000");
+  expect(screen.getAllByTestId("ds-ch-gross-gofood")[0]).toHaveValue("");
+  isi("ds-ch-gross-dine_in", "3500000");
+  expect(gross).toHaveValue("3.500.000");
+  await langkah("revenue"); isi("ds-bucket-food", "3500000");   // langkah 3 terbuka bila bucket = channel
+  await langkah("tax"); isi("ds-trx-count", "1250");
+  expect(screen.getByTestId("ds-trx-count")).toHaveValue("1.250");
+});

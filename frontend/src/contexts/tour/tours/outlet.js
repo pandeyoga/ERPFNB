@@ -55,7 +55,7 @@ const outletDailyOrdersHubTour = {
       placement: "bottom",
     },
     {
-      target: "[data-testid='daily-orders-content-kdo']",
+      target: "[data-testid^='daily-orders-content-']", // tab pertama berbeda per bagian (dapur/bar/floor)
       title: "Isi Form Order",
       content: "Di setiap tab:\n\n• Klik **+ Buat** untuk order baru\n• Isi item, qty, dan catatan\n• Submit → otomatis jadi **PR** di sistem procurement\n\nSemua order tercatat dan bisa di-track.",
       placement: "top",

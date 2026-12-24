@@ -19,7 +19,7 @@ import { Input } from "@/components/ui/input";
 import StatusPill from "@/components/shared/StatusPill";
 import LoadingState from "@/components/shared/LoadingState";
 import PageHeader from "@/components/shared/PageHeader";
-import { FormActionBar, useDirtyState } from "@/components/shared/UnsavedChanges";
+import { FormActionBar, confirmDiscard, useDirtyState } from "@/components/shared/UnsavedChanges";
 import EmptyState from "@/components/shared/EmptyState";
 import DataTable from "@/components/shared/DataTable";
 import useOutletScope from "@/hooks/useOutletScope";
@@ -150,7 +150,7 @@ export default function OpnameSession() {
   }, [sess]);
 
   const backButton = (
-    <Button variant="ghost" size="sm" className="-ml-2 mb-1" onClick={() => navigate("/inventory/opname")} data-testid="opn-sess-back">
+    <Button variant="ghost" size="sm" className="-ml-2 mb-1" onClick={async () => { if (await confirmDiscard()) navigate("/inventory/opname"); }} data-testid="opn-sess-back">
       <ArrowLeft /> Kembali ke Stock Opname
     </Button>
   );

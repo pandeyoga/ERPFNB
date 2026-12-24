@@ -16,6 +16,7 @@ import Users from "./Users";
 import Roles from "./Roles";
 import AuditLog from "./AuditLog";
 import { useVisibleTabs } from "@/lib/portalGate";
+import { confirmDiscard } from "@/components/shared/UnsavedChanges";
 
 // perm = izin route lama tab tersebut (route lama kini redirect ke tab ini)
 const TABS = [
@@ -34,7 +35,8 @@ export default function UserManagementHub() {
     if (p) setActiveTab((cur) => (p !== cur ? p : cur));
   }, [searchParams]);
 
-  function handleTabChange(id) {
+  async function handleTabChange(id) {
+    if (!(await confirmDiscard())) return;   // M-190: centang izin yang belum disimpan
     setActiveTab(id);
     setSearchParams({ tab: id }, { replace: true });
   }
@@ -50,7 +52,8 @@ export default function UserManagementHub() {
           subtitle="Kelola akun user, role & permission, serta jejak aktivitas sistem."
         />
 
-        <Tabs value={current} onValueChange={handleTabChange}>
+        {/* manual: fokus yang kembali ke tab setelah dialog ditutup tidak boleh memindah tab / bertanya ulang */}
+        <Tabs value={current} onValueChange={handleTabChange} activationMode="manual">
           <TabsList data-testid="user-mgmt-hub-tabs">
             {tabs.map((tab) => {
               const Icon = tab.icon;

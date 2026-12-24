@@ -9,7 +9,7 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { MoneyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
@@ -137,11 +137,11 @@ export default function BudgetBlockDialog({ open, onClose, verdict, outletId, re
             <>
               <div>
                 <Label htmlFor="amt">Jumlah Penambahan (Rp)</Label>
-                <Input
-                  id="amt" type="number" min="0" step="100000"
+                <MoneyInput
+                  id="amt"
                   value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
-                  placeholder={String(shortfall)}
+                  onValueChange={setAmount}
+                  placeholder={Number(shortfall || 0).toLocaleString("id-ID")}
                   className="mt-1"
                   data-testid="block-input-amount"
                 />

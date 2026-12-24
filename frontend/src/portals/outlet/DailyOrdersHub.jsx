@@ -1,69 +1,53 @@
-/** DailyOrdersHub — Phase D UX consolidation 2026-05-26.
+/** Daily Orders — pesanan harian per bagian: Kitchen (KDO), Bar (BDO), Floor (FDO).
  *
- * Single page for Kitchen Daily Order (KDO), Bar Daily Order (BDO), and
- * Floor Daily Order (FDO). Previously these were 3 separate menu items with
- * functionally identical layouts — a textbook "split flow" anti-pattern.
- *
- * Now: One page with tabs at the top. URL params control which tab is active:
- *   - /outlet/daily-orders         → defaults to Kitchen
- *   - /outlet/daily-orders?type=bdo → Bar
- *   - /outlet/daily-orders?type=fdo → Floor (uses separate FdoPage component)
- *
- * Old routes /outlet/kdo, /outlet/bdo, /outlet/fdo remain working but now
- * redirect to this hub (via OutletPortal.jsx route config).
- */
+ *  Tab hanya bagian yang boleh dibuat pengguna; tanpa `?type` (atau bagian yang bukan miliknya) = bagian pertamanya.
+ *    /outlet/daily-orders?type=bdo          → daftar Bar
+ *    /outlet/daily-orders?type=bdo&id=…     → langsung membuka pesanannya (tautan notifikasi)
+ *    /outlet/daily-orders?type=bdo&new=1    → langsung membuka formulir (tombol "Pesan bahan" di Beranda)
+ *  Rute lama /outlet/kdo, /bdo, /fdo dialihkan ke sini (OutletPortal.jsx). */
+import { useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
-import { ChefHat, Wine, Utensils, ClipboardList } from "lucide-react";
+import { ClipboardList } from "lucide-react";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import PageHeader from "@/components/shared/PageHeader";
+import { useAuth } from "@/lib/auth";
 import KdoBdoList from "./KdoBdoList";
-import FdoPage from "./FdoPage";
-
-const TABS = [
-  { id: "kdo", name: "Kitchen",  full: "KDO — Kitchen Daily Order", icon: ChefHat,  desc: "Permintaan bahan dapur harian" },
-  { id: "bdo", name: "Bar",      full: "BDO — Bar Daily Order",     icon: Wine,     desc: "Permintaan bahan bar harian" },
-  { id: "fdo", name: "Floor",    full: "FDO — Floor Daily Order",   icon: Utensils, desc: "Permintaan floor/service harian" },
-];
+import { allowedDailyOrderKinds } from "./dailyOrderKinds";
 
 export default function DailyOrdersHub() {
+  const { can } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
-  const type = (searchParams.get("type") || "kdo").toLowerCase();
-  const activeTab = TABS.find(t => t.id === type) || TABS[0];
+  const tabs = allowedDailyOrderKinds(can);
+  const type = (searchParams.get("type") || "").toLowerCase();
+  const active = (tabs.find((t) => t.id === type) || tabs[0])?.id;
+  const id = searchParams.get("id");
+  const isNew = searchParams.get("new") === "1";
+  const openTarget = useMemo(() => (id ? { id } : isNew && active ? { kind: active } : null), [id, isNew, active]);
 
-  const setTab = (id) => {
-    setSearchParams({ type: id }, { replace: true });
-  };
+  const setTab = (next) => setSearchParams({ type: next }, { replace: true });
+  if (!active) return null; // guard route sudah menolak pengguna tanpa satu pun izin pesanan
 
   return (
     <div className="space-y-3 lg:space-y-4" data-testid="daily-orders-hub">
       <PageHeader
         icon={ClipboardList}
         title="Daily Orders"
-        subtitle="Permintaan harian per station — Kitchen (KDO), Bar (BDO), Floor (FDO)."
+        subtitle="Pesan bahan harian per bagian. Ketuk pesanan untuk melihat isi dan statusnya."
         className="mb-0 md:mb-0"
       />
 
-      {/* Station tabs (URL ?type=kdo|bdo|fdo) */}
-      <Tabs value={activeTab.id} onValueChange={setTab}>
-        <TabsList aria-label="Station" data-testid="daily-orders-tabs">
-          {TABS.map((t) => {
-            const Icon = t.icon;
-            return (
-              <TabsTrigger key={t.id} value={t.id} data-testid={`tab-${t.id}`}>
-                <Icon /> {t.name}
-              </TabsTrigger>
-            );
-          })}
+      <Tabs value={active} onValueChange={setTab}>
+        <TabsList aria-label="Bagian" data-testid="daily-orders-tabs">
+          {tabs.map(({ id: kind, name, icon: Icon }) => (
+            <TabsTrigger key={kind} value={kind} data-testid={`tab-${kind}`}>
+              <Icon /> {name}
+            </TabsTrigger>
+          ))}
         </TabsList>
       </Tabs>
 
-      {/* Active tab content */}
-      <div data-testid={`daily-orders-content-${activeTab.id}`}>
-        {activeTab.id === "fdo" ? (
-          <FdoPage />
-        ) : (
-          <KdoBdoList key={activeTab.id} kind={activeTab.id} />
-        )}
+      <div data-testid={`daily-orders-content-${active}`}>
+        <KdoBdoList key={active} kind={active} openTarget={openTarget} onDialogClosed={openTarget ? () => setTab(active) : undefined} />
       </div>
     </div>
   );

@@ -109,6 +109,15 @@ async def known_id(coll: str, ref_id: Optional[str]) -> Optional[str]:
     return ref_id if d else None
 
 
+async def item_labels(ids: Iterable) -> dict[str, dict]:
+    """{id barang: {name, unit}} untuk TAMPILAN dokumen (M-125) — barang nonaktif/terhapus ikut, dokumen lama tetap terbaca."""
+    wanted = list({i for i in ids or [] if isinstance(i, str) and i})
+    if not wanted:
+        return {}
+    cur = get_db().items.find({"id": {"$in": wanted}}, {"_id": 0, "id": 1, "name": 1, "unit_default": 1})
+    return {d["id"]: {"name": d.get("name"), "unit": d.get("unit_default")} async for d in cur}
+
+
 async def check_master_refs(coll: str, payload: dict, before: Optional[dict] = None) -> dict:
     """Validasi rujukan pada tulis Master Data (field yang berubah saja) + klasifikasi COA. Mengembalikan payload."""
     if coll == "chart_of_accounts":

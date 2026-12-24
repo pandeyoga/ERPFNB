@@ -13,6 +13,7 @@ import AsyncButton from "@/components/shared/AsyncButton";
 import { Button } from "@/components/ui/button";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import { Input } from "@/components/ui/input";
+import { MoneyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -482,11 +483,11 @@ function PettyCashForm({ open, outletId, coas, onClose, onSaved }) {
             </div>
             <div>
               <Label htmlFor="pc-amount-input" className="text-xs md:text-sm font-medium">Nominal *</Label>
-              <Input
+              <MoneyInput
                 id="pc-amount-input"
-                type="number" min="0" value={form.amount}
-                onChange={e => setForm(f => ({ ...f, amount: e.target.value }))}
-                className="glass-input mt-1 tabular-nums" data-testid="pc-amount"
+                value={form.amount}
+                onValueChange={v => setForm(f => ({ ...f, amount: v }))}
+                className="glass-input mt-1" data-testid="pc-amount"
               />
             </div>
           </div>

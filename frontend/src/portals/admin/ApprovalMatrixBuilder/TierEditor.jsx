@@ -16,6 +16,7 @@ import { Card, CardHeader, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
+import { MoneyInput } from "@/components/shared/NumberInput";
 import { Label } from "@/components/ui/label";
 
 import StepEditor, { MultiSelectChips } from "./StepEditor";
@@ -58,22 +59,20 @@ function TierEditor({
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           <div>
             <Label htmlFor={`tier-${idx}-min`} className="text-xs md:text-sm font-medium">Nominal Min (Rp)</Label>
-            <Input
+            <MoneyInput
               id={`tier-${idx}-min`}
-              type="number" min="0" step="100000"
               value={tier.min_amount ?? 0}
-              onChange={(e) => onChange({ min_amount: Number(e.target.value) })}
+              onValueChange={(v) => onChange({ min_amount: Number(v) })}
               className="mt-1"
               data-testid={`tier-${idx}-min`}
             />
           </div>
           <div>
             <Label htmlFor={`tier-${idx}-max`} className="text-xs md:text-sm font-medium">Nominal Maks (kosong = tanpa batas)</Label>
-            <Input
+            <MoneyInput
               id={`tier-${idx}-max`}
-              type="number" min="0" step="100000"
               value={tier.max_amount ?? ""}
-              onChange={(e) => onChange({ max_amount: e.target.value === "" ? null : Number(e.target.value) })}
+              onValueChange={(v) => onChange({ max_amount: v === "" ? null : Number(v) })}
               className="mt-1"
               placeholder="∞"
               data-testid={`tier-${idx}-max`}

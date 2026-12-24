@@ -39,7 +39,8 @@ export const PORTALS = [
     name: "Outlet",
     path: "/outlet",
     icon: Store,
-    perms: ["outlet.daily_sales.read"],
+    // Staf dapur/bar/floor hanya punya izin pesanan harian: grup Outlet tetap tampil berisi Daily Orders (M-214)
+    perms: ["outlet.daily_sales.read", "outlet.kdo.create", "outlet.bdo.create", "outlet.fdo.create"],
   },
   {
     id: "procurement",

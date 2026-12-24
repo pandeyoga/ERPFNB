@@ -270,6 +270,12 @@ export const ROUTE_PERMS = {
   "/inventory/valuation": [
     "inventory.valuation.read"
   ],
+  "/outlet": [
+    "outlet.daily_sales.read"
+  ],
+  "/outlet/budget": [
+    "outlet_budget.read"
+  ],
   "/outlet/crm": [
     "crm.view",
     "reservations.read"
@@ -295,15 +301,13 @@ export const ROUTE_PERMS = {
     "outlet.daily_close.execute"
   ],
   "/outlet/inventory/stock-check": [
-    "inventory.balance.read",
-    "inventory.view"
+    "inventory.balance.read"
   ],
   "/outlet/inventory/transfers": [
     "inventory.transfer"
   ],
   "/outlet/inventory/usage": [
-    "inventory.movement.read",
-    "inventory.view"
+    "inventory.movement.read"
   ],
   "/outlet/menu": [
     "menu.item.read"
@@ -359,6 +363,9 @@ export const ROUTE_PERMS = {
   ],
   "/procurement/pr/:id": [
     "procurement.pr"
+  ],
+  "/procurement/pr/:id/edit": [
+    "procurement.pr.create"
   ],
   "/procurement/pr/new": [
     "procurement.pr.create"

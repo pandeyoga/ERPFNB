@@ -48,6 +48,7 @@ export default function ProcurementPortal() {
       <Route path="rfq/:id" element={g("procurement.rfq", <RFQDetail />)} />
       <Route path="pr" element={g("procurement.pr", <PRList />)} />
       <Route path="pr/new" element={g("procurement.pr.create", <PRForm />)} />
+      <Route path="pr/:id/edit" element={g("procurement.pr.create", <PRForm />)} />
       <Route path="pr/:id" element={g("procurement.pr", <PRDetail />)} />
       <Route path="po" element={g("procurement.po", <POList />)} />
       <Route path="po/new" element={g("procurement.po.create", <POForm />)} />

@@ -1,0 +1,110 @@
+/** Draf PR (UAT M-127, M-216): bisa dibuka, diubah, diajukan, dibatalkan; jumlah kosong/0 ditandai di barisnya. */
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { toast } from "sonner";
+import { ConfirmDialogHost } from "@/components/shared/confirmDialog";
+import PrDraftActions from "../PrDraftActions";
+import PRForm from "../PRForm";
+
+const mockGet = jest.fn();
+const mockPost = jest.fn();
+const mockPut = jest.fn();
+const mockNavigate = jest.fn();
+let mockPerms = [];
+let mockId;
+jest.mock("react-router-dom", () => {
+  const params = new URLSearchParams();
+  return {
+    useNavigate: () => mockNavigate, useParams: () => ({ id: mockId }), useSearchParams: () => [params], useLocation: () => ({}),
+    Link: ({ to, children, ...rest }) => <a href={to} {...rest}>{children}</a>,
+  };
+}, { virtual: true });
+jest.mock("@/lib/api", () => ({ __esModule: true,
+  default: { get: (...a) => mockGet(...a), post: (...a) => mockPost(...a), put: (...a) => mockPut(...a) },
+  unwrap: (r) => r?.data?.data, fetchAll: () => Promise.resolve({ data: { data: [] } }) }));
+jest.mock("@/lib/auth", () => { const user = { permissions: ["*"], outlet_ids: [] }; return { useAuth: () => ({ user, can: (p) => mockPerms.includes(p) }) }; });
+jest.mock("sonner", () => ({ toast: { error: jest.fn(), success: jest.fn(), info: jest.fn() } }));
+jest.mock("@/hooks/useOutletScope", () => { const v = { allOutlets: [{ id: "o1", name: "Toko A" }], loaded: true, outletId: "o1" }; return { __esModule: true, default: () => v }; });
+jest.mock("@/components/shared/PageHeader", () => ({ __esModule: true, default: ({ title }) => <h1>{title}</h1> }));
+jest.mock("@/components/shared/AIVendorRecommendation", () => ({ AIVendorRecommendationModal: () => null }));
+jest.mock("@/components/shared/ItemAutocomplete", () => ({ __esModule: true,
+  default: ({ value, onChange, dataTestId }) => <input aria-label="barang" value={value} onChange={(e) => onChange(e.target.value)} data-testid={dataTestId} /> }));
+
+const DRAF = { id: "pr1", status: "draft", source: "manual", outlet_id: "o1", request_date: "2026-12-20",
+  lines: [{ item_id: "i1", item_name: "Tisu", qty: 2, unit: "pak", est_cost: 12000 }] };
+const satu = (id) => screen.getAllByTestId(id)[0];
+const klik = (id) => act(async () => { fireEvent.click(screen.getByTestId(id)); });
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockPerms = ["procurement.pr.create"]; mockId = undefined;
+  mockPost.mockResolvedValue({ data: { data: { id: "pr1" } } });
+  mockPut.mockResolvedValue({ data: { data: { id: "pr1" } } });
+});
+
+const aksi = (pr, onDone = jest.fn()) => { render(<><PrDraftActions pr={{ ...DRAF, ...pr }} onDone={onDone} /><ConfirmDialogHost /></>); return onDone; };
+
+test("draf manual: Ubah, Ajukan, dan Batalkan (alasan boleh kosong)", async () => {
+  const onDone = aksi({});
+  expect(screen.getByTestId("pr-edit")).toHaveAttribute("href", "/procurement/pr/pr1/edit");
+  await klik("pr-submit-draft");
+  expect(mockPost).toHaveBeenLastCalledWith("/procurement/prs/pr1/submit", undefined);
+  await klik("pr-cancel");
+  await klik("pr-cancel-dialog-confirm");
+  expect(mockPost).toHaveBeenLastCalledWith("/procurement/prs/pr1/cancel", { reason: null });
+  expect(onDone).toHaveBeenCalledTimes(2);
+});
+
+test("pesanan dapur diubah di Daily Orders bila punya izinnya; sudah disetujui atau tanpa izin → tidak ada aksi", () => {
+  aksi({ source: "kdo" });
+  expect(screen.queryByTestId("pr-edit")).toBeNull();
+  expect(screen.getByTestId("pr-submit-draft")).toBeInTheDocument();
+});
+
+test("punya izin pesanan dapur → Ubah menuju Daily Orders", () => {
+  mockPerms = ["procurement.pr.create", "outlet.kdo.create"];
+  aksi({ source: "kdo" });
+  expect(screen.getByTestId("pr-edit")).toHaveAttribute("href", "/outlet/daily-orders?type=kdo&id=pr1");
+});
+
+test.each([["approved", ["procurement.pr.create"]], ["awaiting_approval", ["procurement.pr.create"]], ["draft", ["procurement.pr.read"]]])(
+  "%s dengan izin %j → tidak ada aksi", (status, perms) => {
+    mockPerms = perms;
+    aksi({ status });
+    expect(screen.queryByTestId("pr-cancel")).toBeNull();
+    expect(screen.queryByTestId("pr-submit-draft")).toBeNull();
+  });
+
+test("mode ubah: isi draf dimuat dan disimpan ke PR yang sama", async () => {
+  mockId = "pr1";
+  mockGet.mockResolvedValue({ data: { data: DRAF } });
+  render(<PRForm />);
+  await waitFor(() => expect(satu("pr-line-qty-0")).toHaveValue("2"));
+  expect(satu("pr-line-est-cost-0")).toHaveValue("12.000");
+  fireEvent.change(satu("pr-line-qty-0"), { target: { value: "5" } });
+  await klik("pr-submit");
+  expect(mockPost).not.toHaveBeenCalled();
+  expect(mockPut).toHaveBeenCalledWith("/procurement/prs/pr1", expect.objectContaining({ status: "submitted",
+    lines: [expect.objectContaining({ item_id: "i1", item_name: "Tisu", qty: 5, est_cost: 12000 })] }));
+  expect(mockNavigate).toHaveBeenCalledWith("/procurement/pr/pr1");
+});
+
+test("draf yang ternyata sudah diajukan → kembali ke rinciannya dengan penjelasan", async () => {
+  mockId = "pr1";
+  mockGet.mockResolvedValue({ data: { data: { ...DRAF, status: "submitted" } } });
+  render(<PRForm />);
+  await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/procurement/pr/pr1", { replace: true }));
+  expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("sudah diajukan"));
+});
+
+test("PR baru: jumlah mulai kosong dan baris bermasalah ditandai, tidak dikirim", async () => {
+  render(<PRForm />);
+  await screen.findAllByTestId("pr-line-qty-0");
+  expect(satu("pr-line-qty-0")).toHaveValue("");
+  fireEvent.change(satu("pr-line-item-0"), { target: { value: "Beras" } });
+  await klik("pr-submit");
+  expect(satu("pr-line-problem-0")).toHaveTextContent("Jumlahnya belum diisi");
+  expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("Baris 1 (Beras)"));
+  fireEvent.change(satu("pr-line-qty-0"), { target: { value: "0" } });
+  expect(satu("pr-line-problem-0")).toHaveTextContent("lebih dari 0");
+  await klik("pr-submit");
+  expect(mockPost).not.toHaveBeenCalled();
+});

@@ -4,8 +4,8 @@ Represents the end-of-day closing checklist for an outlet on a given date.
 Checklist:
   1. Daily Sales validated (status=validated)
   2. Petty Cash transactions for the day are decided (none awaiting approval); balance not negative
-  3. KDO and BDO PRs (if any) have been submitted (no drafts left for the day)
-  4. Deposit slip attachment present
+  3. KDO/BDO/FDO orders (if any) have been submitted or cancelled (no drafts left for the day)
+  4. Deposit slip attachment present — kecuali hari yang penjualannya tervalidasi "tidak ada penjualan"
 
 The service computes status idempotently from existing data + records the
 close event in `daily_close_records` with notification to finance.
@@ -24,6 +24,8 @@ from services import notification_service, outlet_reads, outlet_service, procure
 from services._money.spec import mark as money_mark
 from core.clock import now_iso as _now_iso
 
+
+NO_SALES_SLIP = "Tidak ada penjualan, slip setoran tidak diperlukan"
 
 # Kalimat status penjualan untuk checklist toko (langkah End of Day & Penutupan Harian)
 _SALES_LABELS = {"draft": "Masih draft, belum diajukan ke Finance", "submitted": "Sudah diajukan, menunggu validasi Finance",
@@ -47,6 +49,8 @@ async def _sales_check(outlet_id: str, date_str: str) -> dict:
         "sales_id": s.get("id"),
         "grand_total": cents_to_float(read_cents(s, "grand_total")),
         "sales_status": sub_status,
+        # Pernyataan toko "tidak ada penjualan" yang SUDAH diterima Finance → hari itu tidak punya setoran
+        "no_sales": sub_status == "validated" and bool(s.get("no_sales")),
     }
 
 
@@ -70,39 +74,43 @@ async def _petty_cash_check(outlet_id: str, date_str: str) -> dict:
     }
 
 
-async def _kdo_bdo_check(outlet_id: str, date_str: str) -> dict:
-    pr_today = await procurement_reads.find_prs(outlet=outlet_id, on=date_str, source=["kdo", "bdo"])
-    drafts = [p for p in pr_today if p.get("status") == "draft"]
-    ok = len(drafts) == 0  # any non-draft (including "none") is OK
+async def _daily_orders_check(outlet_id: str, date_str: str) -> dict:
+    """Draf pesanan dapur/bar/floor hari itu menahan tutup harian. Drafnya disebut satu per satu (`drafts`) supaya bisa dibuka,
+    diajukan, atau dibatalkan langsung dari checklist (M-127: dulu hanya jumlahnya, tanpa jalan keluar)."""
+    orders = [p for p in await procurement_reads.find_prs(outlet=outlet_id, on=date_str, source=["kdo", "bdo", "fdo"])
+              if p.get("status") != "cancelled"]
+    drafts = [p for p in orders if p.get("status") == "draft"]
+    if drafts:
+        label = f"{len(drafts)} dari {len(orders)} pesanan masih draft. Buka, lalu ajukan atau batalkan."
+    else:
+        label = f"{len(orders)} pesanan hari ini, semua sudah diajukan" if orders else "Tidak ada pesanan hari ini"
     return {
-        "ok": ok,
-        "label": (
-            f"{len(pr_today)} request hari ini" +
-            ("" if not drafts else f" — {len(drafts)} masih draft (submit dulu)") +
-            (" (tidak ada request: OK)" if not pr_today else "")
-        ),
-        "pr_count": len(pr_today),
+        "ok": not drafts,  # any non-draft (including "none") is OK
+        "label": label,
+        "pr_count": len(orders),
         "draft_count": len(drafts),
+        "drafts": [{"id": p["id"], "doc_no": p.get("doc_no"), "kind": p.get("source"), "items_count": len(p.get("lines") or [])}
+                   for p in drafts],
     }
 
 
-async def _deposit_slip_check(outlet_id: str, date_str: str,
-                              attachment_id: Optional[str] = None) -> dict:
+async def _deposit_slip_check(outlet_id: str, date_str: str, attachment_id: Optional[str] = None, *,
+                              no_sales: bool = False) -> dict:
     db = get_db()
+    out = {"required": not no_sales}
     if attachment_id:
         att = await db.attachments.find_one({"id": attachment_id, "deleted_at": None})
         if att:
-            return {"ok": True, "label": f"Slip terlampir: {att.get('filename')}",
-                    "attachment_id": attachment_id}
+            return {**out, "ok": True, "label": f"Slip terlampir: {att.get('filename')}", "attachment_id": attachment_id}
     # Look up any existing record for this date (perhaps already closed)
     rec = await db.daily_close_records.find_one({
         "outlet_id": outlet_id, "close_date": date_str, "deleted_at": None, "status": {"$ne": "reopened"},
     })
     if rec and rec.get("deposit_slip_attachment_id"):
-        return {"ok": True, "label": "Slip sudah pernah diunggah",
-                "attachment_id": rec["deposit_slip_attachment_id"]}
-    return {"ok": False, "label": "Belum upload slip setoran bank",
-            "attachment_id": None}
+        return {**out, "ok": True, "label": "Slip sudah pernah diunggah", "attachment_id": rec["deposit_slip_attachment_id"]}
+    if no_sales:
+        return {**out, "ok": True, "label": NO_SALES_SLIP, "attachment_id": None}
+    return {**out, "ok": False, "label": "Belum upload slip setoran bank", "attachment_id": None}
 
 
 async def get_status(outlet_id: str, date_str: str, *, user: dict,
@@ -119,14 +127,14 @@ async def get_status(outlet_id: str, date_str: str, *, user: dict,
 
     sales = await _sales_check(outlet_id, date_str)
     pc = await _petty_cash_check(outlet_id, date_str)
-    kdo_bdo = await _kdo_bdo_check(outlet_id, date_str)
-    deposit = await _deposit_slip_check(outlet_id, date_str, deposit_slip_attachment_id)
+    orders = await _daily_orders_check(outlet_id, date_str)
+    deposit = await _deposit_slip_check(outlet_id, date_str, deposit_slip_attachment_id, no_sales=bool(sales.get("no_sales")))
 
     items = [
         {"key": "sales", "title": "Daily Sales tervalidasi", **sales},
         {"key": "petty_cash", "title": "Petty Cash beres", **pc},
-        {"key": "kdo_bdo", "title": "KDO/BDO sudah disubmit", **kdo_bdo},
-        {"key": "deposit_slip", "title": "Slip setoran bank terlampir", **deposit},
+        {"key": "kdo_bdo", "title": "Pesanan dapur, bar, dan floor beres", **orders},
+        {"key": "deposit_slip", "title": "Slip setoran bank terlampir" if deposit["required"] else "Slip setoran bank", **deposit},
     ]
     overall_ok = all(it.get("ok") for it in items)
     rec = await db.daily_close_records.find_one({
@@ -147,6 +155,25 @@ async def last_close_date(outlet_id: str) -> Optional[str]:
     rec = await get_db().daily_close_records.find_one({"outlet_id": outlet_id, "deleted_at": None},
                                                       sort=[("close_date", -1)])
     return (rec or {}).get("close_date")
+
+
+async def slip_outlet_id(attachment: dict) -> Optional[str]:
+    """Toko pemilik slip setoran (`upload_service`: siapa yang boleh membukanya); None bila tidak dikenal. Slip yang belum
+    dipakai menyimpan `source_id` = "<toko>_<tanggal>"; sesudah hari ditutup = id catatan tutup harian."""
+    sid = attachment.get("source_id") or ""
+    if attachment.get("source_type") == "daily_close_pending":
+        return sid.rpartition("_")[0] or None
+    q = {"id": sid} if sid else {"deposit_slip_attachment_id": attachment["id"]}
+    rec = await get_db().daily_close_records.find_one({**q, "deleted_at": None}, {"_id": 0, "outlet_id": 1})
+    return (rec or {}).get("outlet_id")
+
+
+async def close_summary(outlet_id: str, date_str: str) -> Optional[dict]:
+    """Catatan tutup harian yang berlaku untuk rincian penjualan (pemeriksa Finance melihat slip setorannya di sana)."""
+    rec = await get_db().daily_close_records.find_one(
+        {"outlet_id": outlet_id, "close_date": date_str, "deleted_at": None, "status": {"$ne": "reopened"}},
+        {"_id": 0, "status": 1, "closed_at": 1, "closed_by_name": 1, "notes": 1, "deposit_slip_url": 1, "deposit_slip_filename": 1})
+    return serialize(rec) if rec else None
 
 
 async def list_records(
@@ -187,33 +214,41 @@ async def _assert_slip_available(att: dict, outlet_id: str, date_str: str) -> No
                           field="deposit_slip_attachment_id")
 
 
-async def submit(
-    *,
-    outlet_id: str,
-    date_str: str,
-    deposit_slip_attachment_id: str,
-    notes: Optional[str],
-    user: dict,
-) -> dict:
-    """Submit daily close. Validates checklist + persists record."""
+async def _usable_slip(attachment_id: str, outlet_id: str, date_str: str) -> dict:
+    """Lampiran slip yang ada, milik toko + tanggal ini, belum dipakai, dan tidak lebih tua dari tanggal penjualan (DUP-14)."""
     db = get_db()
-    from core.security import enforce_outlet_scope  # DUP-03
-    enforce_outlet_scope({**user, "permissions": sorted(await _user_perms(user))}, outlet_id or "__missing__")
-
-    # Validate attachment exists and is a deposit slip
-    if not deposit_slip_attachment_id:
-        raise ValidationError("Slip setoran wajib", field="deposit_slip_attachment_id")
-    att = await db.attachments.find_one({"id": deposit_slip_attachment_id, "deleted_at": None})
+    att = await db.attachments.find_one({"id": attachment_id, "deleted_at": None})
     if not att:
         raise NotFoundError("Attachment slip setoran tidak ditemukan")
-    # DUP-14: slip must be fresh for this outlet/date — not linked elsewhere, not reused, not older than the sales day
     await _assert_slip_available(att, outlet_id, date_str)
-    if await db.daily_close_records.find_one({"deposit_slip_attachment_id": deposit_slip_attachment_id,
+    if await db.daily_close_records.find_one({"deposit_slip_attachment_id": attachment_id,
                                               "status": {"$ne": "reopened"}, "deleted_at": None}):
         raise ValidationError("Slip setoran ini sudah dipakai daily close lain", field="deposit_slip_attachment_id")
     # L-37: tanggal unggah = tanggal bisnis WIB (slip yang diunggah 00:30 WIB dulu dianggap "kemarin" → ditolak)
     if (local_date_str(att.get("created_at")) or "") < date_str:
         raise ValidationError("Slip setoran harus diunggah pada atau sesudah tanggal penjualan", field="deposit_slip_attachment_id")
+    return att
+
+
+async def submit(
+    *,
+    outlet_id: str,
+    date_str: str,
+    deposit_slip_attachment_id: Optional[str],
+    notes: Optional[str],
+    user: dict,
+) -> dict:
+    """Submit daily close. Validates checklist + persists record. Slip wajib, kecuali hari yang penjualannya tervalidasi
+    "tidak ada penjualan" (tidak ada uang yang disetor)."""
+    db = get_db()
+    from core.security import enforce_outlet_scope  # DUP-03
+    enforce_outlet_scope({**user, "permissions": sorted(await _user_perms(user))}, outlet_id or "__missing__")
+
+    att: dict = {}
+    if deposit_slip_attachment_id:
+        att = await _usable_slip(deposit_slip_attachment_id, outlet_id, date_str)
+    elif not (await _sales_check(outlet_id, date_str)).get("no_sales"):
+        raise ValidationError("Slip setoran wajib diunggah sebelum hari ditutup", field="deposit_slip_attachment_id")
 
     # Check existing
     existing = await db.daily_close_records.find_one({
@@ -241,7 +276,8 @@ async def submit(
         # P3/F3: nominal butir checklist (penjualan, saldo kas kecil) ditulis-ganda sen + cermin rupiah
         "checklist": [
             {**{k: it.get(k) for k in ("key", "title", "ok", "label", "status", "sales_id", "txn_count",
-                                       "pr_count", "draft_count", "pending_count", "attachment_id") if k in it},
+                                       "pr_count", "draft_count", "pending_count", "attachment_id", "no_sales", "required")
+                if k in it},
              **(dual("grand_total", to_cents(it["grand_total"])) if "grand_total" in it else {}),
              **(dual("balance", to_cents(it["balance"])) if "balance" in it else {})}
             for it in status["items"]
@@ -250,7 +286,7 @@ async def submit(
         **dual("sales_total", to_cents(status["items"][0].get("grand_total", 0))),
         **dual("petty_cash_balance", to_cents(status["items"][1].get("balance", 0))),
         **money_mark("daily_close_records"),
-        "deposit_slip_attachment_id": deposit_slip_attachment_id,
+        "deposit_slip_attachment_id": deposit_slip_attachment_id or None,
         "deposit_slip_url": att.get("url"),
         "deposit_slip_filename": att.get("filename"),
         "notes": notes,
@@ -269,15 +305,16 @@ async def submit(
         raise ConflictError("Daily close sudah dilakukan untuk tanggal ini")
 
     # Link attachment to this close record
-    try:
-        await upload_service.link_attachment(
-            deposit_slip_attachment_id,
-            source_type="daily_close",
-            source_id=rec_id,
-            user=user,
-        )
-    except Exception:  # noqa: BLE001
-        pass
+    if deposit_slip_attachment_id:
+        try:
+            await upload_service.link_attachment(
+                deposit_slip_attachment_id,
+                source_type="daily_close",
+                source_id=rec_id,
+                user=user,
+            )
+        except Exception:  # noqa: BLE001
+            pass
 
     await audit_log(
         user_id=user.get("id"),
@@ -299,9 +336,10 @@ async def submit(
                 body=(
                     f"Sales Rp {doc['sales_total']:,.0f} — PC Rp {doc['petty_cash_balance']:,.0f}."
                     .replace(",", ".") +
-                    " Slip setoran terlampir."
+                    (" Slip setoran terlampir." if deposit_slip_attachment_id else f" {NO_SALES_SLIP}.")
                 ),
-                link=f"/outlet/end-of-day?step=3&outlet_id={outlet_id}&date={date_str}",
+                # Finance tidak punya menu Outlet: tautan ke rincian penjualan hari itu di Sales Validation (slip tampil di sana)
+                link=f"/finance/validation?status=validated&id={doc['sales_id']}",
                 source_type="daily_close",
                 source_id=rec_id,
             )
