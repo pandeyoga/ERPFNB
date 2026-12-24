@@ -243,7 +243,9 @@ def _brand_lama(d: dict) -> dict:
     k = dict(d["kpis"])
     assert k["revenue_mtd"] == d["cost_structure"]["revenue"]
     k["revenue_mtd"] = k.pop("gross_sales")
-    return {**d, "kpis": k}
+    # K2-22 (uji pemilik 2026-12): hari tanpa laporan kini None di tren, dulu 0
+    trends = {**d["trends"], "series": [{**s, "daily": [v or 0.0 for v in s["daily"]]} for s in d["trends"]["series"]]}
+    return {**d, "kpis": k, "trends": trends}
 
 
 async def _sales_readers(db, ctx) -> dict:

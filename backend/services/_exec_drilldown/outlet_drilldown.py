@@ -7,15 +7,13 @@ hr_service.list_service_charge. Query langsung ke koleksi domain lain yang tersi
 """
 from __future__ import annotations
 
-from core.clock import period_now as _biz_period, today_str as _biz_today  # SSOT-11: WIB business date
-from core.clock import today_local
-from datetime import timedelta
+from core.clock import today_str as _biz_today  # SSOT-11: WIB business date
 from typing import Optional
 
 from core.db import get_db
 from core.exceptions import NotFoundError
 from core.money import HALF_UP, cents_to_float, prorate, read_cents, to_cents
-from services._exec_drilldown._common import _resolve_period, _period_to_range
+from services._exec_drilldown._common import _resolve_period, _period_to_range, daily_sales_window
 from services import outlet_reads
 from services._inventory import reads as inventory_reads
 
@@ -74,19 +72,20 @@ async def outlet_drilldown(*, outlet_id: str, period: Optional[str] = None) -> d
     net = gross_profit - opex
     # money-ok: persentase (rasio dua nominal sen)
     gp_pct, net_pct = (round((x / revenue * 100) if revenue else 0, 2) for x in (gross_profit, net))
-    pl = {"revenue": rp(revenue), "cogs": rp(cogs), "gross_profit": rp(gross_profit), "gp_pct": gp_pct, "opex": rp(opex), "petty_cash_expense": rp(pc_expense), "urgent_purchase_expense": rp(up_expense), "service": rp(service_total), "tax": rp(tax_total), "net": rp(net), "net_margin_pct": net_pct, "transaction_count": int(trx), "days_active": int(days_count), "avg_daily_sales": rp(prorate(revenue, 1, days_count)) if days_count else 0.0}
+    # M-040: semua akun beban buku besar toko ini — Gross Profit − Σ baris = Net. Petty cash & urgent purchase di bawah
+    # hanya keterangan (sudah tercatat di akunnya), bukan pengurang tambahan.
+    opex_lines = [{"code": r["code"], "name": r["name"], "amount": r["amount"]} for r in gl["expense"]["rows"]]
+    pl = {"revenue": rp(revenue), "cogs": rp(cogs), "gross_profit": rp(gross_profit), "gp_pct": gp_pct, "opex": rp(opex), "opex_lines": opex_lines, "petty_cash_expense": rp(pc_expense), "urgent_purchase_expense": rp(up_expense), "service": rp(service_total), "tax": rp(tax_total), "net": rp(net), "net_margin_pct": net_pct, "transaction_count": int(trx), "days_active": int(days_count), "avg_daily_sales": rp(prorate(revenue, 1, days_count)) if days_count else 0.0}
 
     # Inventory
     from services import inventory_service
     val = await inventory_service.valuation(outlet_id=outlet_id)
     inv_value = to_cents(val.get("total_value", 0) or 0, rounding=HALF_UP)     # F7a: rupiah valuasi → sen
     inv_count = int(val.get("item_count", 0) or 0)
-    low_stock = 0
-    try:
-        balances, _ = await inventory_service.stock_balance(outlet_ids=[outlet_id], page=1, per_page=500)
-        low_stock = len([b for b in balances if float(b.get("qty", 0) or 0) <= 0])
-    except Exception:  # noqa: BLE001
-        pass
+    # M-083: hitungan yang sama dengan Low Stock Alert (di bawah par atau habis, termasuk item yang belum pernah bergerak).
+    # Dulu hanya item yang pernah bergerak dengan stok ≤ 0, tanpa melihat par → "0, sehat" padahal puluhan item habis.
+    from services import inventory_matrix_service
+    low_stock = (await inventory_matrix_service.low_stock(outlet_ids=[outlet_id]))["total_below"]
 
     # Staff
     employee_count = await db.employees.count_documents({"outlet_id": outlet_id, "deleted_at": None})
@@ -100,16 +99,11 @@ async def outlet_drilldown(*, outlet_id: str, period: Optional[str] = None) -> d
     service_period = sc_rows[0] if sc_rows else None
     staff = {"employee_count": employee_count, "incentive_period_total": rp(incentive_total), "service_charge_distributed": rp(read_cents(service_period or {}, "distributable")), "service_charge_status": (service_period or {}).get("status", "not_calculated")}
 
-    # Sales trend (30d)
-    today = today_local()  # L-37: hari bisnis WIB, bukan tanggal UTC
-    start_30 = today - timedelta(days=29)
-    dates = [(start_30 + timedelta(days=i)).isoformat() for i in range(30)]
-    series_map: dict[str, int] = {}      # sen per tanggal
-    for ds in await outlet_reads.find_sales(outlet=outlet_id, status=outlet_reads.SALES_VALIDATED,
-                                            date_from=start_30.isoformat(), date_to=today.isoformat()):
-        d = ds.get("sales_date")
-        if d:
-            series_map[d] = series_map.get(d, 0) + read_cents(ds, "grand_total")
-    trend_series = [{"date": d, "total": rp(series_map.get(d, 0))} for d in dates]
+    # Sales trend (30d) — hari tanpa laporan = None
+    dates, cells = await daily_sales_window([outlet_id])
+    trend_series = []
+    for d in dates:
+        c = cells.get((outlet_id, d))
+        trend_series.append({"date": d, "total": rp(c["total"]) if c else None, "trx": c["trx"] if c else None})
 
     return {"header": header, "period": period, "daily_ops": daily_ops, "pl": pl, "inventory": {"valuation": rp(inv_value), "item_count": inv_count, "low_stock_count": low_stock}, "staff": staff, "trend": trend_series}

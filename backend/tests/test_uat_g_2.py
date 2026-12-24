@@ -127,3 +127,65 @@ def test_m027_guard_current_month_is_actuals_plus_rest_of_month(db, at):  # noqa
         assert round(fc["forecast_value"]) == 31_000_000                      # Desember penuh, hari ini tidak hilang
 
     run(go())
+
+
+# ─────────────────────────── M-040 & M-083: rincian toko ───────────────────────────
+def test_m040_outlet_pl_lines_add_up_to_net(db, at):  # noqa: F811
+    from services._exec_drilldown.outlet_drilldown import outlet_drilldown
+    at("2026-12-23")
+
+    async def go():
+        ctx = await _base(db)
+        await _sale(db, "2026-12-10", 10_000_000)
+        await _journal(ctx, "2026-12-15", "5301", 1_500_000)
+        await _journal(ctx, "2026-12-20", "5302", 800_000)          # listrik: dulu tidak punya baris di layar
+        await _journal(ctx, "2026-11-20", "5302", 9_000_000)        # bulan lain tidak ikut
+        pl = (await outlet_drilldown(outlet_id="o-1", period="2026-12"))["pl"]
+        lines = {x["code"]: x["amount"] for x in pl["opex_lines"]}
+        assert lines == {"5301": 1_500_000, "5302": 800_000}
+        assert sum(lines.values()) == pl["opex"]
+        assert pl["revenue"] - pl["cogs"] - sum(lines.values()) == pl["net"] == 7_700_000
+        assert all(x["name"] for x in pl["opex_lines"])
+
+    run(go())
+
+
+def test_m083_low_stock_count_equals_low_stock_alert(db, at):  # noqa: F811
+    """Bukti temuan: item berpar yang belum pernah bergerak (stok 0) dulu tidak terhitung → "0, sehat"."""
+    from services import inventory_matrix_service
+    from services._exec_drilldown.outlet_drilldown import outlet_drilldown
+    at("2026-12-23")
+
+    async def go():
+        await _base(db)
+        await db.items.update_one({"id": "i-1"}, {"$set": {"par_levels": {"o-1": 20}}})
+        alert = await inventory_matrix_service.low_stock(outlet_ids=["o-1"])
+        assert alert["total_below"] == 1 and alert["items"][0]["qty"] == 0
+        inv = (await outlet_drilldown(outlet_id="o-1", period="2026-12"))["inventory"]
+        assert inv["low_stock_count"] == 1, inv                     # kode lama: 0
+
+    run(go())
+
+
+def test_drilldown_trend_leaves_unreported_days_empty(db, at):  # noqa: F811
+    """Hari tanpa laporan = kosong (None), bukan Rp 0; hari ini baru masuk grafik setelah laporannya divalidasi."""
+    from services._exec_drilldown.brand_drilldown import brand_drilldown
+    from services._exec_drilldown.outlet_drilldown import outlet_drilldown
+    at("2026-12-23")
+
+    async def go():
+        await _base(db)
+        await db.brands.insert_one({"id": "b-1", "code": "B1", "name": "Brand Satu", "deleted_at": None})
+        await _sale(db, "2026-12-20", 1_000_000)
+        await _sale(db, "2026-12-22", 2_000_000)
+        trend = (await outlet_drilldown(outlet_id="o-1", period="2026-12"))["trend"]
+        assert len(trend) == 30 and trend[-1] == {"date": "2026-12-22", "total": 2_000_000, "trx": 7}
+        assert [t["total"] for t in trend[-3:]] == [1_000_000, None, 2_000_000]
+        br = (await brand_drilldown(brand_id="b-1", period="2026-12"))["trends"]
+        assert br["dates"][-1] == "2026-12-22" and br["series"][0]["daily"][-3:] == [1_000_000, None, 2_000_000]
+        assert br["series"][0]["total"] == 3_000_000
+        await _sale(db, "2026-12-23", 500_000)
+        trend = (await outlet_drilldown(outlet_id="o-1", period="2026-12"))["trend"]
+        assert trend[-1]["date"] == "2026-12-23" and trend[0]["date"] == "2026-11-24"
+
+    run(go())

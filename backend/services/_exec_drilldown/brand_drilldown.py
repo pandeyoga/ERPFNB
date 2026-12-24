@@ -1,14 +1,12 @@
 """Brand-level drilldown."""
 from __future__ import annotations
 
-from datetime import timedelta
 from typing import Optional
 
 from core.db import get_db
-from core.clock import today_local
 from core.exceptions import NotFoundError
 from core.money import HALF_UP, cents_to_float, read_cents, to_cents
-from services._exec_drilldown._common import _resolve_period, _period_to_range
+from services._exec_drilldown._common import _resolve_period, _period_to_range, daily_sales_window
 from services import outlet_reads
 
 
@@ -69,19 +67,13 @@ async def brand_drilldown(*, brand_id: str, period: Optional[str] = None) -> dic
     net = gross_profit - opex_total
     gp_pct = (gross_profit / gl_revenue * 100) if gl_revenue else 0
 
-    today = today_local()  # L-37: hari bisnis WIB, bukan tanggal UTC
-    start_30 = today - timedelta(days=29)
-    dates = [(start_30 + timedelta(days=i)).isoformat() for i in range(30)]
-    series_by_outlet: dict[str, dict[str, int]] = {}      # sen per toko per tanggal
-    for ds in await outlet_reads.find_sales(status=outlet_reads.SALES_VALIDATED, outlet=list(outlet_ids),
-                                            date_from=start_30.isoformat(), date_to=today.isoformat()):
-        oid = ds.get("outlet_id")
-        d = ds.get("sales_date")
-        if oid and d:
-            bucket = series_by_outlet.setdefault(oid, {})
-            bucket[d] = bucket.get(d, 0) + read_cents(ds, "grand_total")
-
-    trend_series = [{"outlet_id": o["id"], "outlet_name": o.get("name", o["id"]), "daily": [rp(series_by_outlet.get(o["id"], {}).get(d, 0)) for d in dates], "total": rp(sum(series_by_outlet.get(o["id"], {}).values()))} for o in outlet_docs]
+    dates, cells = await daily_sales_window(outlet_ids)      # hari tanpa laporan = None, bukan Rp 0
+    trend_series = []
+    for o in outlet_docs:
+        daily = [cells.get((o["id"], d)) for d in dates]
+        trend_series.append({"outlet_id": o["id"], "outlet_name": o.get("name", o["id"]),
+                             "daily": [rp(c["total"]) if c else None for c in daily],
+                             "total": rp(sum(c["total"] for c in daily if c))})
 
     return {
         "brand": brand_info, "period": period,

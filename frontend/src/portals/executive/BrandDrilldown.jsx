@@ -217,8 +217,9 @@ function BrandTrendsView({ trends }) {
   const series = useMemo(() => trends?.series || [], [trends?.series]);
   const composite = useMemo(() => {
     return dates.map((d, i) => {
-      const total = series.reduce((s, srs) => s + (srs.daily?.[i] || 0), 0);
-      return { date: d, total, trx: 0 };
+      // null = belum ada toko yang melapor hari itu (dikosongkan, bukan Rp 0)
+      const reported = series.map((srs) => srs.daily?.[i]).filter((v) => v != null);
+      return { date: d, total: reported.length ? reported.reduce((s, v) => s + v, 0) : null };
     });
   }, [dates, series]);
 
