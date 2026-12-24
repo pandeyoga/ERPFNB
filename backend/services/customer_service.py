@@ -5,7 +5,11 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from passlib.context import CryptContext
 from pymongo.errors import DuplicateKeyError
 
+from core.audit import log as audit_log
+from core.exceptions import ForbiddenError
+from core.pii import mask_fields
 from core.security import dummy_password_hash, run_hash  # S-13: bcrypt di threadpool, bukan event loop
+from core.validators import validate_password_strength
 import re
 import uuid
 
@@ -40,14 +44,45 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
     return pwd_context.verify(plain_password, hashed_password)
 
 
-async def create_customer(db: AsyncIOMotorDatabase, customer_data: CustomerCreate) -> CustomerInDB:
-    """Create new customer."""
+# ── Jejak audit member (SEC-5) ────────────────────────────────────────────────────────────────────────────────────
+EDIT_IDENTITY_PERM = "admin.loyalty.edit_identity"
+IDENTITY_FIELDS = ("full_name", "phone", "email")      # menentukan siapa pemilik akun → izin terpisah
+AUDIT_ENTITY = "loyalty_customer"
+
+
+class IdentityTakenError(ValueError):
+    """Nomor HP/email sudah dipakai member lain. Pesannya untuk STAF; route publik/member menggantinya dengan pesan umum
+    supaya tidak memastikan siapa yang terdaftar (SEC-10)."""
+
+
+def member_actor(customer_id: str) -> str:
+    """Pelaku di audit_log bila member mengubah akunnya sendiri (bukan pengguna ERP)."""
+    return f"customer:{customer_id}"
+
+
+def _audit_diff(before: dict, after: dict) -> tuple[dict, dict]:
+    """Nilai sebelum/sesudah TERSAMAR (UU PDP: jejak audit tanpa data pribadi utuh). Samaran yang kebetulan sama diberi
+    tanda, supaya ringkasan audit tetap menyebut field yang berubah."""
+    b, a = mask_fields(before, before), mask_fields(after, after)
+    return b, {k: f"{v} (diubah)" if v is not None and v == b.get(k) else v for k, v in a.items()}
+
+
+async def audit_member_created(customer_doc: dict, actor: Optional[str]) -> None:
+    """Catat member baru (daftar sendiri, admin, kasir, reservasi) di audit_log dengan identitas tersamar."""
+    await audit_log(user_id=actor, entity_type=AUDIT_ENTITY, entity_id=customer_doc["id"], action="create",
+                    after=mask_fields({k: customer_doc.get(k) for k in IDENTITY_FIELDS}, IDENTITY_FIELDS))
+
+
+async def create_customer(db: AsyncIOMotorDatabase, customer_data: CustomerCreate, *,
+                          actor: Optional[str] = None) -> CustomerInDB:
+    """Create new customer. `actor` = staf yang membuat; kosong = member mendaftar sendiri."""
+    validate_password_strength(customer_data.password, field="password")   # SEC-8: aturan yang sama dengan staf
     # Check if email already exists
     existing = await db.customers.find_one({"email": customer_data.email.lower()})
     if existing:
-        raise ValueError("Email already registered")
+        raise IdentityTakenError("Email sudah terdaftar")
     if customer_data.phone and await get_customer_by_phone(db, customer_data.phone):
-        raise ValueError("Nomor HP sudah terdaftar")
+        raise IdentityTakenError("Nomor HP sudah terdaftar")
     
     # Create customer document
     customer_id = str(uuid.uuid4())
@@ -77,7 +112,8 @@ async def create_customer(db: AsyncIOMotorDatabase, customer_data: CustomerCreat
     try:
         await insert_with_unique_code(db.customers, customer_doc, "referral_code", generate_referral_code)
     except DuplicateKeyError:
-        raise ValueError("Nomor HP atau email sudah terdaftar")
+        raise IdentityTakenError("Nomor HP atau email sudah terdaftar")
+    await audit_member_created(customer_doc, actor or member_actor(customer_id))
     return CustomerInDB(**customer_doc)
 
 
@@ -189,16 +225,15 @@ async def authenticate_customer_by_phone(
 
 
 async def create_customer_from_phone(
-    db: AsyncIOMotorDatabase, phone: str
+    db: AsyncIOMotorDatabase, phone: str, *, actor: Optional[str] = None
 ) -> CustomerInDB:
     """Auto-create loyalty customer from phone number.
 
     Called by cashier when a customer's phone is not yet registered.
     - phone is the primary identifier
     - email is generated as an internal placeholder
-    - initial password = normalized phone number
+    - password awal acak (tidak diketahui siapa pun), bukan nomor HP
     - full_name = 'Member XXXX' (last 4 digits)
-    - customer can change name/password after first login
     """
     normalized = phone_e164(phone)
     if not normalized:
@@ -216,7 +251,7 @@ async def create_customer_from_phone(
     digits_only = re.sub(r"\D", "", normalized)
     email = f"{digits_only}@loyalty.fnbgroup.id"
 
-    # SEC-03: random initial password (never the phone number); customer resets via OTP/forgot-password
+    # SEC-03: password awal acak (bukan nomor HP) dan tidak ditampilkan ke siapa pun
     import secrets as _secrets
     initial_password = _secrets.token_urlsafe(12)
 
@@ -253,36 +288,55 @@ async def create_customer_from_phone(
         if existing:
             return existing
         raise
+    await audit_member_created(customer_doc, actor)
     return CustomerInDB(**customer_doc)
 
 
-async def update_customer(db: AsyncIOMotorDatabase, customer_id: str, update_data: CustomerUpdate) -> Optional[CustomerInDB]:
-    """Update customer profile."""
-    update_dict = {k: v for k, v in update_data.dict(exclude_unset=True).items() if v is not None}
-    if not update_dict:
-        return await get_customer_by_id(db, customer_id)
-    
-    if "phone" in update_dict:
+async def update_customer(db: AsyncIOMotorDatabase, customer_id: str, update_data: CustomerUpdate, *, actor: str,
+                          may_edit_identity: bool = True) -> Optional[CustomerInDB]:
+    """Ubah profil member; hanya field yang benar-benar berubah yang disimpan dan dicatat di audit_log.
+
+    SEC-5: nama, nomor HP, dan email menentukan siapa pemilik akun. `may_edit_identity=False` → perubahan pada field itu
+    ditolak (formulir yang mengirim ulang nilai yang sama tetap diterima). None bila member tidak ada."""
+    customer = await get_customer_by_id(db, customer_id)
+    if not customer:
+        return None
+    changes: dict = {}
+    for k, v in update_data.dict(exclude_unset=True).items():
+        old = getattr(customer, k)
+        v = v.strip() if isinstance(v, str) else v
+        same = phone_key(v) == phone_key(old) if k == "phone" else (v or None) == (old or None)
+        if v is not None and not same:
+            changes[k] = v
+    if not changes:
+        return customer
+    if not may_edit_identity and any(k in changes for k in IDENTITY_FIELDS):
+        raise ForbiddenError("Anda belum punya izin mengubah nama, nomor HP, atau email member. Minta admin memberi izin "
+                             f"\"Ubah identitas member\" ({EDIT_IDENTITY_PERM}).", code="INSUFFICIENT_PERMISSION")
+    if changes.get("full_name") == "":
+        raise ValueError("Nama member wajib diisi")
+    if "phone" in changes:
         # POS-05: phone is the member identity — keep it canonical and unique
-        key = phone_key(update_dict["phone"])
+        key = phone_key(changes["phone"])
         if not key:
             raise ValueError("Nomor HP tidak valid")
-        other = await get_customer_by_phone(db, update_dict["phone"])
+        other = await get_customer_by_phone(db, changes["phone"])
         if other and other.id != customer_id:
-            raise ValueError("Nomor HP sudah dipakai member lain")
-        update_dict["phone"] = "+" + key
-        update_dict["phone_key"] = key
-    update_dict["updated_at"] = datetime.now(timezone.utc)
+            raise IdentityTakenError("Nomor HP sudah dipakai member lain")
+        changes["phone"] = "+" + key
 
+    extra = {"phone_key": changes["phone"][1:]} if "phone" in changes else {}
     try:
         # money-ok: CustomerUpdate hanya nama/HP/tanggal lahir/gender — tanpa field uang
         await db.customers.update_one(
             {"id": customer_id},
-            {"$set": update_dict}
+            {"$set": {**changes, **extra, "updated_at": datetime.now(timezone.utc)}}
         )
     except DuplicateKeyError:
-        raise ValueError("Nomor HP sudah dipakai member lain")
-
+        raise IdentityTakenError("Nomor HP sudah dipakai member lain")
+    before, after = _audit_diff({k: getattr(customer, k) for k in changes}, changes)
+    await audit_log(user_id=actor, entity_type=AUDIT_ENTITY, entity_id=customer_id, action="update",
+                    before=before, after=after)
     return await get_customer_by_id(db, customer_id)
 
 
@@ -305,7 +359,7 @@ async def update_customer_points(db: AsyncIOMotorDatabase, customer_id: str, poi
     if res.matched_count == 0:
         if not await db.customers.find_one({"id": customer_id}):
             return None
-        raise ValueError("Insufficient points")
+        raise ValueError("Poin member tidak cukup")
     customer = await get_customer_by_id(db, customer_id)
     new_tier = calculate_tier(customer.lifetime_points)
     if new_tier != customer.loyalty_tier:
@@ -320,38 +374,32 @@ async def change_customer_password(
     current_password: str,
     new_password: str,
 ) -> bool:
-    """Change customer password.
-
-    Verifies current password before updating.
-    Raises ValueError on validation errors:
-      - "Customer not found"
-      - "Incorrect current password"
-      - "Password must be at least 8 characters"
-      - "New password must be different from current password"
-    Returns True on success.
-    """
+    """Ganti sandi member. Aturan sandi = aturan staf (SEC-8). `token_version` naik (SEC-9): semua token sesi lama
+    ditolak di permintaan berikutnya — pemanggil memberi token baru untuk sesi yang sedang dipakai."""
     customer = await get_customer_by_id(db, customer_id)
     if not customer:
-        raise ValueError("Customer not found")
-
-    if not await run_hash(verify_password, current_password, customer.hashed_password):
-        raise ValueError("Incorrect current password")
-
-    if len(new_password) < 8:
-        raise ValueError("Password must be at least 8 characters")
-
+        raise ValueError("Akun tidak ditemukan")
+    if not customer.hashed_password or not await run_hash(verify_password, current_password, customer.hashed_password):
+        raise ValueError("Password saat ini salah")
+    validate_password_strength(new_password, field="new_password")
     if await run_hash(verify_password, new_password, customer.hashed_password):
-        raise ValueError("New password must be different from current password")
+        raise ValueError("Password baru harus berbeda dari password saat ini")
 
-    await db.customers.update_one(
-        {"id": customer_id},
+    # compare-and-set pada hash yang baru diverifikasi: dua penggantian bersamaan → hanya satu yang berlaku
+    res = await db.customers.update_one(
+        {"id": customer_id, "hashed_password": customer.hashed_password},
         {
             "$set": {
                 "hashed_password": await run_hash(hash_password, new_password),
                 "updated_at": datetime.now(timezone.utc),
-            }
+            },
+            "$inc": {"token_version": 1},
         },
     )
+    if not res.matched_count:
+        raise ValueError("Password baru saja diganti di perangkat lain. Silakan masuk ulang.")
+    await audit_log(user_id=member_actor(customer_id), entity_type=AUDIT_ENTITY, entity_id=customer_id,
+                    action="change_password")
     return True
 
 

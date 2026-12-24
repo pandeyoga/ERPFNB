@@ -7,7 +7,9 @@ import {
   Plus, Briefcase, Edit2, ToggleLeft, ToggleRight, RefreshCw,
   Building, MapPin, Clock, CheckCircle, XCircle, Users,
 } from "lucide-react";
-import api, { unwrap } from "@/lib/api";
+import api, { unwrap, unwrapError } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { permitted } from "@/lib/portalGate";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -58,6 +60,8 @@ const EMPTY_FORM = {
 
 export default function JobListings() {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const canManage = permitted(user, "hr.recruitment.manage");
   const [jobs, setJobs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -72,7 +76,7 @@ export default function JobListings() {
       const data = unwrap(res);
       setJobs(data || []);
     } catch (err) {
-      toast.error("Gagal memuat lowongan: " + (err?.message || ""));
+      toast.error("Gagal memuat lowongan: " + unwrapError(err));
     } finally {
       setLoading(false);
     }
@@ -109,7 +113,7 @@ export default function JobListings() {
       setJobs((prev) => prev.map((j) => j.id === job.id ? { ...j, is_active: !j.is_active } : j));
       toast.success(job.is_active ? "Lowongan dinonaktifkan." : "Lowongan diaktifkan.");
     } catch (err) {
-      toast.error("Gagal update: " + (err?.message || ""));
+      toast.error("Gagal mengubah status lowongan: " + unwrapError(err));
     }
   };
 
@@ -133,7 +137,7 @@ export default function JobListings() {
       }
       setDialogOpen(false);
     } catch (err) {
-      toast.error("Gagal menyimpan: " + (err?.message || ""));
+      toast.error("Gagal menyimpan: " + unwrapError(err));
     } finally {
       setSaving(false);
     }
@@ -161,10 +165,12 @@ export default function JobListings() {
               <Users />
               Lihat Lamaran
             </Button>
-            <Button onClick={openCreate} data-testid="create-job-btn">
-              <Plus />
-              Tambah Lowongan
-            </Button>
+            {canManage && (
+              <Button onClick={openCreate} data-testid="create-job-btn">
+                <Plus />
+                Tambah Lowongan
+              </Button>
+            )}
           </>
         }
       />
@@ -178,7 +184,7 @@ export default function JobListings() {
             icon={Briefcase}
             title="Belum ada lowongan"
             description="Lowongan aktif akan tampil di halaman karir publik."
-            action={<Button size="sm" onClick={openCreate}><Plus /> Tambah Lowongan</Button>}
+            action={canManage && <Button size="sm" onClick={openCreate}><Plus /> Tambah Lowongan</Button>}
           />
         </div>
       ) : (
@@ -225,29 +231,31 @@ export default function JobListings() {
               </div>
 
               {/* Actions — dorong ke bawah supaya tombol sejajar antar kartu */}
-              <div className="flex gap-2 pt-1 mt-auto">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="flex-1"
-                  onClick={() => openEdit(job)}
-                  data-testid={`edit-job-${job.id}`}
-                >
-                  <Edit2 /> Edit
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="flex-1"
-                  onClick={() => toggleActive(job)}
-                  data-testid={`toggle-job-${job.id}`}
-                >
-                  {job.is_active
-                    ? <><ToggleRight className="text-emerald-700 dark:text-emerald-400" /> Nonaktifkan</>
-                    : <><ToggleLeft /> Aktifkan</>
-                  }
-                </Button>
-              </div>
+              {canManage && (
+                <div className="flex gap-2 pt-1 mt-auto">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="flex-1"
+                    onClick={() => openEdit(job)}
+                    data-testid={`edit-job-${job.id}`}
+                  >
+                    <Edit2 /> Edit
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="flex-1"
+                    onClick={() => toggleActive(job)}
+                    data-testid={`toggle-job-${job.id}`}
+                  >
+                    {job.is_active
+                      ? <><ToggleRight className="text-emerald-700 dark:text-emerald-400" /> Nonaktifkan</>
+                      : <><ToggleLeft /> Aktifkan</>
+                    }
+                  </Button>
+                </div>
+              )}
             </div>
           ))}
         </div>

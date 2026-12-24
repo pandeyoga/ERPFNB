@@ -44,8 +44,8 @@ export default function HRPortal() {
         <Route path="employees" element={g(["hr.employee.read", "hr.write", "hr.payroll.read", "admin.master_data"], <MasterData entity="employees" hideEntityTabs title="Karyawan" subtitle="Data karyawan, jabatan, toko & gaji pokok — dipakai payroll, cuti & Pengajuan Saya." />)} />
         <Route path="requests" element={g(["hr.reimburse.approve", "hr.overtime.approve", "hr.read"], <EmployeeRequests />)} />
         <Route path="approvals" element={<Navigate to="/my-approvals" replace />} />
-        <Route path="job-applications" element={g(["hr.read", "hr.write"], <JobApplications />)} />
-        <Route path="job-listings" element={g(["hr.read", "hr.write"], <JobListings />)} />
+        <Route path="job-applications" element={g("hr.recruitment", <JobApplications />)} />
+        <Route path="job-listings" element={g("hr.recruitment", <JobListings />)} />
         <Route path="*" element={<Navigate to="/hr" replace />} />
       </Routes>
     </div>

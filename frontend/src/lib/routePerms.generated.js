@@ -215,12 +215,10 @@ export const ROUTE_PERMS = {
     "hr.foc"
   ],
   "/hr/job-applications": [
-    "hr.read",
-    "hr.write"
+    "hr.recruitment"
   ],
   "/hr/job-listings": [
-    "hr.read",
-    "hr.write"
+    "hr.recruitment"
   ],
   "/hr/lb-fund": [
     "hr.lb_fund"

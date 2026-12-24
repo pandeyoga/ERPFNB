@@ -37,8 +37,10 @@ GRANTS: dict[str, list[str]] = {
     "HR_MANAGER": ["hr.read", "hr.write", "hr.payroll.read", "hr.payroll.manage", "hr.payroll.approve",
                    "hr.employee.read", "ai.agent.use", "ai.agent.automate", "ai.wa.use",
                    "hr.reimburse.approve", "hr.overtime.approve",
+                   "hr.recruitment.read", "hr.recruitment.manage",   # SEC-13: data pelamar kerja
                    "admin.pii.read"],   # P1-11 / KP-05: kontak & identitas karyawan tanpa samaran
-    "HR_OFFICER": ["hr.read", "hr.payroll.read", "hr.payroll.manage", "hr.employee.read", "ai.agent.use"],
+    "HR_OFFICER": ["hr.read", "hr.payroll.read", "hr.payroll.manage", "hr.employee.read", "ai.agent.use",
+                   "hr.recruitment.read", "hr.recruitment.manage"],
     "INVENTORY_MANAGER": ["inventory.item.read", "inventory.item.update", "procurement.sourcing.read",
                           "ai.agent.use", "ai.agent.automate", "menu.item.read", "ai.wa.use"],
     "INVENTORY_STAFF": ["inventory.item.read", "ai.agent.use"],

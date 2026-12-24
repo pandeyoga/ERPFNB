@@ -662,6 +662,26 @@ Langkah sama dengan §4h (backup BSON dulu). Tidak ada `.env` baru yang wajib.
 9. **DP reservasi** — DP yang macet saat diterima, dikembalikan, atau dihanguskan kini dibereskan otomatis bila jurnalnya
    cocok. Yang tidak bisa dipastikan (termasuk pemakaian DP di tagihan) hanya dilaporkan ke Finance dan perlu dicek manual.
 
+## 4t. Update — perbaikan hasil audit layar (Desember 2026)
+
+Langkah sama dengan §4h (backup BSON dulu). Tidak ada `.env` baru dan tidak ada migrasi data yang perlu dijalankan manual.
+
+**Hari kerja toko**
+
+1. **Daily Sales** — tombol Ajukan selalu menyimpan isi layar dulu. Laporan Rp 0 hanya bisa diajukan lewat "Toko tutup / tidak
+   ada penjualan" beserta alasannya. Laporan Rp 0 lama yang masih *Diajukan* tidak bisa disahkan: tolak agar toko mengisi ulang.
+2. **Urgent Purchase** — akun GL diambil dari kategori barang. Isi *Akun GL* di Master Data › Kategori supaya penyetuju tidak
+   memilihnya satu per satu.
+
+**Member & pelamar kerja**
+
+3. **Izin identitas member** — mengubah nama/nomor HP serta menonaktifkan member butuh izin baru
+   `admin.loyalty.edit_identity`. Tidak ada peran bawaan yang memilikinya selain Super Admin: beri di Admin › Peran.
+4. **Reward** — poin minimal 1. Buka daftar Reward (centang *Tampilkan nonaktif*) dan perbaiki yang bertanda "Perbaiki poin";
+   sebelum diperbaiki tidak bisa ditukar. Penyesuaian poin paling banyak 10.000 per transaksi dan tercatat di Audit Log.
+5. **Rekrutmen** — lowongan dan data pelamar memakai izin `hr.recruitment.read` / `hr.recruitment.manage` (bawaan untuk HR Officer
+   & HR Manager), bukan lagi izin kasbon. Beri izin ini ke peran buatan sendiri yang mengurus lamaran.
+
 ## 5. Backup
 
 `install.sh` memasang backup harian `fnb-erp-backup` (cron 02:30, log `/var/log/fnb-erp-backup.log`) ke

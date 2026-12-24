@@ -29,6 +29,7 @@ import ApprovalDelegations, { APPROVAL_ENTITY_LABELS } from "@/components/shared
 import EmptyState from "@/components/shared/EmptyState";
 import LoadingState from "@/components/shared/LoadingState";
 import StatusPill from "@/components/shared/StatusPill";
+import UrgentPurchaseReview from "@/components/shared/UrgentPurchaseReview";
 import { fmtRelative, fmtApprovalAmount } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -79,6 +80,7 @@ export default function MyApprovals() {
   const [actioning, setActioning] = useState(null);
   const [rejectModal, setRejectModal] = useState(null); // {item, action}
   const [rejectReason, setRejectReason] = useState("");
+  const [reviewUp, setReviewUp] = useState(null); // urgent purchase: struk & akun GL diperiksa sebelum disetujui (M-242, M-247)
 
   async function load() {
     setLoading(true);
@@ -206,7 +208,7 @@ export default function MyApprovals() {
                     guardLog={guardLogs[it.entity_id]}
                     busy={actioning?.startsWith(it.entity_id)}
                     canOpen={canOpenPath(user, it.link)}
-                    onApprove={() => quickAction(it, "approve")}
+                    onApprove={() => (it.entity_type === "urgent_purchase" ? setReviewUp(it) : quickAction(it, "approve"))}
                     onReject={() => { setRejectModal({ item: it }); setRejectReason(""); }}
                   />
                 ))}
@@ -227,6 +229,13 @@ export default function MyApprovals() {
             <ApprovalDelegations />
           </TabsContent>
         </Tabs>
+
+        <UrgentPurchaseReview
+          id={reviewUp?.entity_id}
+          onClose={() => setReviewUp(null)}
+          onApproved={() => { setItems((arr) => arr.filter((x) => x.entity_id !== reviewUp.entity_id)); setReviewUp(null); }}
+          onReject={() => { setRejectModal({ item: reviewUp }); setRejectReason(""); setReviewUp(null); }}
+        />
 
         {/* Reject confirm modal */}
         <Dialog open={!!rejectModal} onOpenChange={(v) => !v && setRejectModal(null)}>
@@ -362,7 +371,7 @@ function SwipeRow({ item, index, guardLog, busy, canOpen, onApprove, onReject })
             data-testid={`quick-approve-${item.entity_id}`}
           >
             <Check className="h-3 w-3" />
-            <span className="hidden sm:inline">Setujui</span>
+            <span className="hidden sm:inline">{item.entity_type === "urgent_purchase" ? "Periksa & setujui" : "Setujui"}</span>
           </Button>
           <Button
             size="sm"

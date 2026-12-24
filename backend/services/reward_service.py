@@ -5,9 +5,11 @@ from typing import List, Optional
 from motor.motor_asyncio import AsyncIOMotorDatabase
 import uuid
 
-from core.exceptions import ConflictError
+from core.audit import log as audit_log
+from core.exceptions import ConflictError, ValidationError
 
 from models.reward import (
+    MIN_REWARD_POINTS,
     RewardCreate,
     RewardInDB,
     RewardUpdate,
@@ -27,7 +29,13 @@ def generate_voucher_code() -> str:
     return secure_code(VOUCHER_CODE_LEN)
 
 
-async def create_reward(db: AsyncIOMotorDatabase, reward_data: RewardCreate) -> RewardInDB:
+async def _audit_reward(actor: Optional[str], reward_id: str, action: str, before: Optional[dict], after: dict) -> None:
+    await audit_log(user_id=actor, entity_type="loyalty_reward", entity_id=reward_id, action=action,
+                    before=before, after=after)
+
+
+async def create_reward(db: AsyncIOMotorDatabase, reward_data: RewardCreate, *,
+                        actor: Optional[str] = None) -> RewardInDB:
     """Create new reward."""
     reward_id = str(uuid.uuid4())
     now = datetime.now(timezone.utc)
@@ -46,6 +54,7 @@ async def create_reward(db: AsyncIOMotorDatabase, reward_data: RewardCreate) -> 
     }
     
     await db.rewards.insert_one(reward_doc)
+    await _audit_reward(actor, reward_id, "create", None, reward_data.model_dump())
     return RewardInDB(**reward_doc)
 
 
@@ -57,8 +66,9 @@ async def get_all_rewards(
     skip: int = 0,
     search: Optional[str] = None,
 ) -> List[RewardInDB]:
-    """Get all rewards with optional filters."""
-    query = {}
+    """Katalog reward untuk member. Reward lama yang poinnya di bawah minimum tidak ditampilkan (SEC-6: tidak bisa
+    ditukar sampai admin memperbaikinya; daftar admin `get_all_rewards_with_stats` tetap memuatnya)."""
+    query: dict = {"points_required": {"$gte": MIN_REWARD_POINTS}}
     if category:
         query["category"] = category
     if is_active is not None:
@@ -132,19 +142,26 @@ async def update_reward(
     db: AsyncIOMotorDatabase,
     reward_id: str,
     update_data: RewardUpdate,
+    *,
+    actor: Optional[str] = None,
 ) -> Optional[RewardInDB]:
-    """Update reward."""
-    update_dict = {k: v for k, v in update_data.dict(exclude_unset=True).items() if v is not None}
-    if not update_dict:
-        return await get_reward_by_id(db, reward_id)
-    
-    update_dict["updated_at"] = datetime.now(timezone.utc)
-    
+    """Update reward. Hanya field yang berubah yang disimpan & dicatat di audit_log."""
+    reward = await get_reward_by_id(db, reward_id)
+    if not reward:
+        return None
+    changes = {k: v for k, v in update_data.dict(exclude_unset=True).items()
+               if v is not None and v != getattr(reward, k, None)}
+    if not changes:
+        return reward
+    if changes.get("is_active") and changes.get("points_required", reward.points_required) < MIN_REWARD_POINTS:
+        raise ValidationError(f"Perbaiki dulu poin reward ini (minimal {MIN_REWARD_POINTS} poin), lalu aktifkan lagi.",
+                              field="points_required")
+
     await db.rewards.update_one(
         {"id": reward_id},
-        {"$set": update_dict}
+        {"$set": {**changes, "updated_at": datetime.now(timezone.utc)}}
     )
-    
+    await _audit_reward(actor, reward_id, "update", {k: getattr(reward, k, None) for k in changes}, changes)
     return await get_reward_by_id(db, reward_id)
 
 
@@ -152,6 +169,8 @@ async def restock_reward(
     db: AsyncIOMotorDatabase,
     reward_id: str,
     add_stock: int,
+    *,
+    actor: Optional[str] = None,
 ) -> Optional[RewardInDB]:
     """Increment reward stock. Only works for limited-stock rewards."""
     if add_stock <= 0:
@@ -168,7 +187,9 @@ async def restock_reward(
         {"id": reward_id},
         {"$inc": {"stock": add_stock}, "$set": {"updated_at": datetime.now(timezone.utc)}}
     )
-    return await get_reward_by_id(db, reward_id)
+    updated = await get_reward_by_id(db, reward_id)
+    await _audit_reward(actor, reward_id, "restock", {"stock": updated.stock - add_stock}, {"stock": updated.stock})
+    return updated
 
 
 async def update_redemption_status(
@@ -306,6 +327,9 @@ async def redeem_reward(
     
     if not reward.is_active:
         raise ValueError("Reward is not available")
+
+    if reward.points_required < MIN_REWARD_POINTS:   # SEC-6: data lama — jangan pernah memberi poin atau reward gratis
+        raise ValueError("Reward ini belum bisa ditukar karena jumlah poinnya belum diatur. Hubungi outlet kami.")
     
     if customer.total_points < reward.points_required:
         raise ValueError(f"Insufficient points. Need {reward.points_required}, have {customer.total_points}")

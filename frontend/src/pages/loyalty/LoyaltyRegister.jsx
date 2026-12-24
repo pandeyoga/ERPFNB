@@ -5,6 +5,7 @@ import { Eye, EyeOff, Loader2, CheckCircle } from "lucide-react";
 import { useLoyaltyAuth } from "@/contexts/LoyaltyAuthContext";
 import { toast } from "sonner";
 import { Checkbox } from "@/components/ui/checkbox";
+import { PASSWORD_HINT, PASSWORD_RULES, passwordProblem } from "@/lib/passwordRules";
 
 // Versi teks persetujuan (UU 27/2022 PDP) — teks di bawah = `consent_service.PURPOSES[*].text` versi POLICY_VERSION
 const CONSENT_TEXT_VERSION = "2026-12-12";
@@ -44,7 +45,8 @@ export default function LoyaltyRegister() {
     e.preventDefault();
     setError("");
     if (form.password !== form.confirmPassword) { setError("Password tidak cocok"); return; }
-    if (form.password.length < 8) { setError("Password minimal 8 karakter"); return; }
+    const problem = passwordProblem(form.password);
+    if (problem) { setError(problem); return; }
     if (!consent.membership) { setError("Centang persetujuan keanggotaan untuk mendaftar"); return; }
     setLoading(true);
     try {
@@ -76,7 +78,8 @@ export default function LoyaltyRegister() {
     { name: "phone", label: "No. Telepon", type: "tel", placeholder: "+628123456789", testid: "register-phone" },
   ];
 
-  const pwStrength = form.password.length >= 12 ? "Kuat" : form.password.length >= 8 ? "Cukup" : form.password.length > 0 ? "Lemah" : "";
+  const pwValid = PASSWORD_RULES.every((r) => r.test(form.password));
+  const pwStrength = !form.password ? "" : !pwValid ? "Lemah" : form.password.length >= 12 ? "Kuat" : "Cukup";
   const pwColor = pwStrength === "Kuat" ? "#7FAE7A" : pwStrength === "Cukup" ? "#C9A876" : "#E06B5A";
 
   return (
@@ -142,7 +145,7 @@ export default function LoyaltyRegister() {
 
           <div className="loyalty-glass rounded-2xl p-6 sm:p-8">
             {error && (
-              <div className="mb-5 p-3 rounded-xl text-sm" style={{ background: "rgba(224,107,90,0.12)", border: "1px solid rgba(224,107,90,0.25)", color: "#E88A7A" }}>
+              <div className="mb-5 p-3 rounded-xl text-sm" style={{ background: "rgba(224,107,90,0.12)", border: "1px solid rgba(224,107,90,0.25)", color: "#E88A7A" }} data-testid="register-error">
                 {error}
               </div>
             )}
@@ -189,9 +192,10 @@ export default function LoyaltyRegister() {
                         <div key={i} className="h-1 w-8 rounded-full" style={{ background: i <= (pwStrength === "Kuat" ? 3 : pwStrength === "Cukup" ? 2 : 1) ? pwColor : "rgba(255,255,255,0.1)" }} />
                       ))}
                     </div>
-                    <span className="text-xs" style={{ color: pwColor }}>{pwStrength}</span>
+                    <span className="text-xs" style={{ color: pwColor }} data-testid="register-password-strength">{pwStrength}</span>
                   </div>
                 )}
+                <p className="text-xs" style={{ color: "rgba(240,234,224,0.5)" }}>{PASSWORD_HINT}</p>
               </div>
 
               {/* Confirm Password */}

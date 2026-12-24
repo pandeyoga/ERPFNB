@@ -90,12 +90,13 @@ async def create_application(data: dict) -> dict:
 _SCOPE_FIELDS = ("outlet_id",)
 STATUSES = ("new", "reviewed", "shortlisted", "rejected", "hired")
 HR_ROLE_CODES = ("HR", "HR_MANAGER")
+RECRUITMENT_PERMS = frozenset({"hr.recruitment.read", "hr.recruitment.manage", "*"})
 _EMAIL_RE = re.compile(r"^[^@\s<>\"']+@[^@\s<>\"']+\.[^@\s<>\"']+$")
 
 
 async def _hr_recipients() -> list[dict]:
-    """Pengguna HR aktif (peran HR/HR_MANAGER) yang berlingkup Group — lamaran tidak punya toko (dokumen tingkat Group),
-    jadi PII pelamar tidak dikirim ke akun HR yang dibatasi per toko (sisa BOCOR P1-16)."""
+    """Pengguna HR aktif (peran HR/HR_MANAGER) berizin rekrutmen (SEC-13) dan berlingkup Group — lamaran tidak punya toko
+    (dokumen tingkat Group), jadi PII pelamar tidak dikirim ke akun HR yang dibatasi per toko (sisa BOCOR P1-16)."""
     db = get_db()
     role_ids = [r["id"] async for r in db.roles.find({"code": {"$in": list(HR_ROLE_CODES)}, "deleted_at": None},
                                                        {"_id": 0, "id": 1})]
@@ -106,7 +107,7 @@ async def _hr_recipients() -> list[dict]:
                                  {"_id": 0, "password_hash": 0}):
         u["permissions"] = sorted(await get_user_permissions(u))
         await attach_outlet_scope(u)
-        if has_group_scope(u):
+        if has_group_scope(u) and not RECRUITMENT_PERMS.isdisjoint(u["permissions"]):
             out.append(u)
     return out
 

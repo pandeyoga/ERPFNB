@@ -11,16 +11,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import api, { unwrapError } from "@/lib/api";
+import { PASSWORD_RULES } from "@/lib/passwordRules";
 import { toast } from "sonner";
-
-// Mirrors backend core/validators.validate_password_strength
-const RULES = [
-  { id: "len", label: "Minimal 8 karakter", test: (v) => v.length >= 8 },
-  { id: "upper", label: "1 huruf besar (A-Z)", test: (v) => /[A-Z]/.test(v) },
-  { id: "lower", label: "1 huruf kecil (a-z)", test: (v) => /[a-z]/.test(v) },
-  { id: "num", label: "1 angka (0-9)", test: (v) => /[0-9]/.test(v) },
-  { id: "special", label: "1 karakter spesial (!@#$…)", test: (v) => /[^A-Za-z0-9]/.test(v) },
-];
 
 // Module-scope component (NOT defined inside the dialog) so typing doesn't
 // remount the input and lose focus after each keystroke.
@@ -61,7 +53,7 @@ export default function ChangePasswordDialog({ open, onOpenChange }) {
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
   const reset = () => { setForm({ old_password: "", new_password: "", confirm: "" }); setShow({ old: false, neu: false, conf: false }); };
 
-  const rulesPass = RULES.map((r) => ({ ...r, ok: r.test(form.new_password) }));
+  const rulesPass = PASSWORD_RULES.map((r) => ({ ...r, ok: r.test(form.new_password) }));
   const allRulesOk = rulesPass.every((r) => r.ok);
   const matchOk = form.new_password.length > 0 && form.new_password === form.confirm;
   const canSubmit = form.old_password.length > 0 && allRulesOk && matchOk && !submitting;

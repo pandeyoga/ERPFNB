@@ -7,7 +7,9 @@ import {
   Plus, Edit2, PowerOff, Gift, Power, Search, Image as ImageIcon,
   Package, BarChart2, Sparkles, AlertTriangle, RefreshCw, Upload, X, Loader2,
 } from "lucide-react";
-import api from "@/lib/api";
+import api, { unwrapError } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { permitted } from "@/lib/portalGate";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -57,6 +59,10 @@ const CATEGORY_COLORS = {
   merchandise: "bg-purple-100 dark:bg-purple-500/15 text-purple-700 dark:text-purple-400 border-purple-200 dark:border-purple-500/30",
   experience: "bg-emerald-100 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-500/30",
 };
+
+// Cermin backend `models/reward.MIN_REWARD_POINTS`: reward lama di bawah ini tidak bisa ditukar member
+const MIN_REWARD_POINTS = 1;
+const hasValidPoints = (points) => Number.isInteger(Number(points)) && Number(points) >= MIN_REWARD_POINTS;
 
 const EMPTY_FORM = {
   name: "",
@@ -146,6 +152,8 @@ function ImageUploadField({ value, onChange }) {
 }
 
 export default function LoyaltyAdminRewards({ embedded = false }) {
+  const { user } = useAuth();
+  const canManage = permitted(user, "admin.loyalty.manage_rewards");
   const [rewards, setRewards] = useState([]);
   const [loading, setLoading] = useState(true);
   const [category, setCategory] = useState("all");
@@ -210,10 +218,14 @@ export default function LoyaltyAdminRewards({ embedded = false }) {
       toast.error("Nama & deskripsi wajib diisi");
       return;
     }
+    if (!hasValidPoints(form.points_required)) {
+      toast.error(`Poin Dibutuhkan harus bilangan bulat minimal ${MIN_REWARD_POINTS}`);
+      return;
+    }
     const payload = {
       name: form.name,
       description: form.description,
-      points_required: Number(form.points_required) || 0,
+      points_required: Number(form.points_required),
       category: form.category,
       image_url: form.image_url || null,
       stock: form.stock === "" ? null : Number(form.stock),
@@ -250,8 +262,8 @@ export default function LoyaltyAdminRewards({ embedded = false }) {
         toast.success("Reward diaktifkan");
       }
       load();
-    } catch {
-      toast.error("Gagal mengubah status reward");
+    } catch (e) {
+      toast.error(unwrapError(e));
     }
   }
 
@@ -275,7 +287,7 @@ export default function LoyaltyAdminRewards({ embedded = false }) {
   const totalRedeemed = rewards.reduce((s, r) => s + (r.redemption_count || 0), 0);
   const lowStockCount = rewards.filter((r) => r.stock !== null && r.stock !== undefined && r.stock <= 5).length;
 
-  const newRewardBtn = (
+  const newRewardBtn = canManage && (
     <Button onClick={openCreate} data-testid="rewards-new">
       <Plus className="h-4 w-4" /> Tambah Reward
     </Button>
@@ -355,6 +367,7 @@ export default function LoyaltyAdminRewards({ embedded = false }) {
             <RewardCard
               key={r.id}
               reward={r}
+              canManage={canManage}
               onEdit={() => openEdit(r)}
               onToggle={() => setConfirmToggle(r)}
               onRestock={() => { setRestocking(r); setRestockAmount(10); }}
@@ -537,7 +550,7 @@ export default function LoyaltyAdminRewards({ embedded = false }) {
   );
 }
 
-function RewardCard({ reward: r, onEdit, onToggle, onRestock }) {
+function RewardCard({ reward: r, canManage, onEdit, onToggle, onRestock }) {
   const backendUrl = process.env.REACT_APP_BACKEND_URL || "";
   const imgSrc = r.image_url
     ? (r.image_url.startsWith("/") ? `${backendUrl}${r.image_url}` : r.image_url)
@@ -579,6 +592,13 @@ function RewardCard({ reward: r, onEdit, onToggle, onRestock }) {
             {!r.is_active && (
               <Badge variant="outline" className="border-red-300 dark:border-red-500/30 text-red-700 dark:text-red-400 text-xs">Nonaktif</Badge>
             )}
+            {!hasValidPoints(r.points_required) && (
+              <Badge variant="outline" className="border-red-300 dark:border-red-500/30 text-red-700 dark:text-red-400 text-xs"
+                title={`Member tidak bisa menukar reward ini. Klik Edit lalu isi poin minimal ${MIN_REWARD_POINTS}.`}
+                data-testid={`reward-invalid-points-${r.id}`}>
+                Perbaiki poin
+              </Badge>
+            )}
           </div>
         </div>
 
@@ -606,43 +626,45 @@ function RewardCard({ reward: r, onEdit, onToggle, onRestock }) {
         </div>
 
         {/* Actions */}
-        <div className="flex gap-1.5 pt-1">
-          <Button
-            size="sm"
-            variant="outline"
-            className="flex-1"
-            onClick={onEdit}
-            data-testid={`edit-reward-${r.id}`}
-          >
-            <Edit2 className="h-3.5 w-3.5" /> Edit
-          </Button>
-          {r.stock !== null && r.stock !== undefined && (
+        {canManage && (
+          <div className="flex gap-1.5 pt-1">
+            <Button
+              size="sm"
+              variant="outline"
+              className="flex-1"
+              onClick={onEdit}
+              data-testid={`edit-reward-${r.id}`}
+            >
+              <Edit2 className="h-3.5 w-3.5" /> Edit
+            </Button>
+            {r.stock !== null && r.stock !== undefined && (
+              <Button
+                size="icon-sm"
+                variant="outline"
+                onClick={onRestock}
+                title="Tambah stok"
+                aria-label="Tambah stok"
+                data-testid={`restock-reward-${r.id}`}
+              >
+                <Package className="h-3.5 w-3.5" />
+              </Button>
+            )}
             <Button
               size="icon-sm"
               variant="outline"
-              onClick={onRestock}
-              title="Tambah stok"
-              aria-label="Tambah stok"
-              data-testid={`restock-reward-${r.id}`}
+              onClick={onToggle}
+              title={r.is_active ? "Nonaktifkan" : "Aktifkan"}
+              aria-label={r.is_active ? "Nonaktifkan reward" : "Aktifkan reward"}
+              data-testid={`toggle-reward-${r.id}`}
             >
-              <Package className="h-3.5 w-3.5" />
+              {r.is_active ? (
+                <PowerOff className="h-3.5 w-3.5 text-red-700 dark:text-red-400" />
+              ) : (
+                <Power className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400" />
+              )}
             </Button>
-          )}
-          <Button
-            size="icon-sm"
-            variant="outline"
-            onClick={onToggle}
-            title={r.is_active ? "Nonaktifkan" : "Aktifkan"}
-            aria-label={r.is_active ? "Nonaktifkan reward" : "Aktifkan reward"}
-            data-testid={`toggle-reward-${r.id}`}
-          >
-            {r.is_active ? (
-              <PowerOff className="h-3.5 w-3.5 text-red-700 dark:text-red-400" />
-            ) : (
-              <Power className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400" />
-            )}
-          </Button>
-        </div>
+          </div>
+        )}
       </CardContent>
     </Card>
   );

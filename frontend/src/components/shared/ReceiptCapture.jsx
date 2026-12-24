@@ -5,15 +5,15 @@
  *     This persists the file (audit trail + future re-OCR without re-upload),
  *     gives us a `file_id`, and lets the server-side cache short-circuit
  *     duplicate OCR calls (SHA-256 hash).
- *   - Falls back to base64 path if upload fails (offline / size).
+ *   - If the upload fails the user is told and can retry; OCR still works from base64, but the photo is NOT stored.
  *   - Returns the upload result via `onUploaded` so callers (e.g. Petty Cash,
  *     Urgent Purchase) can store `attachment_id` + `receipt_url`.
  *
  * Usage:
  *   <ReceiptCapture
  *     onExtracted={(data) => { ... }}
- *     onImage={(dataUrl) => { ... }}        // optional, for storing as receipt_url
- *     onUploaded={(att) => { ... }}          // optional, attachment metadata { id, url, ... }
+ *     onUploaded={(att) => { ... }}          // attachment metadata { id, url, ... }; null = foto dihapus / diganti
+ *     onBusyChange={(busy) => { ... }}       // sedang mengunggah → tahan tombol simpan agar struk ikut tersimpan
  *     compact={false}                        // tighter layout when used in dialog
  *     sourceType="petty_cash"                // optional, attached to upload
  *     sourceId={pcId}                        // optional, attached to upload
@@ -23,7 +23,7 @@
  * The component is non-blocking: OCR failure shows an error but never prevents
  * the user from manual entry.
  */
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Camera, Upload, Sparkles, X, AlertTriangle, CheckCircle2, Zap } from "lucide-react";
 import api, { unwrap, unwrapError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -37,8 +37,8 @@ const ACCEPTED = ["image/jpeg", "image/png", "image/webp", "image/jpg"];
 
 export default function ReceiptCapture({
   onExtracted,
-  onImage,
   onUploaded,
+  onBusyChange,
   compact = false,
   sourceType,
   sourceId,
@@ -48,14 +48,27 @@ export default function ReceiptCapture({
   const [mime, setMime] = useState(null);
   const [base64, setBase64] = useState(null);
   const [fileId, setFileId] = useState(null);
-  const [uploading, setUploading] = useState(false);
+  const [uploading, setUploadingState] = useState(false);
+  const [file, setFile] = useState(null);           // berkas terpilih, untuk "Unggah ulang"
+  const [uploadFailed, setUploadFailed] = useState(false);
+  const setUploading = (v) => { setUploadingState(v); onBusyChange?.(v); };
+  const attempt = useRef(0);                         // foto dihapus/diganti saat masih mengunggah → hasil lama diabaikan
   const [extracted, setExtracted] = useState(null);
   const [extracting, setExtracting] = useState(false);
   const [cacheHit, setCacheHit] = useState(false);
   const [error, setError] = useState(null);
   const fileRef = useRef(null);
 
+  // Form ditutup saat masih mengunggah: hasilnya tidak boleh masuk ke form berikutnya
+  const busyRef = useRef(onBusyChange);
+  busyRef.current = onBusyChange;
+  useEffect(() => () => { attempt.current += 1; busyRef.current?.(false); }, []);
+
   const reset = () => {
+    attempt.current += 1;
+    onUploaded?.(null);
+    setFile(null);
+    setUploadFailed(false);
     setImageData(null);
     setMime(null);
     setBase64(null);
@@ -68,17 +81,17 @@ export default function ReceiptCapture({
     if (fileRef.current) fileRef.current.value = "";
   };
 
-  const handleFile = async (file) => {
-    if (!file) return;
+  const handleFile = async (picked) => {
+    if (!picked) return;
     setError(null);
     setExtracted(null);
     setCacheHit(false);
-    if (!ACCEPTED.includes(file.type)) {
-      setError(`Format ${file.type || "?"} tidak didukung. Gunakan JPG / PNG / WEBP.`);
+    if (!ACCEPTED.includes(picked.type)) {
+      setError(`Format ${picked.type || "?"} tidak didukung. Gunakan JPG / PNG / WEBP.`);
       return;
     }
-    if (file.size > MAX_BYTES) {
-      setError(`Ukuran terlalu besar (${Math.round(file.size / 1024 / 1024)}MB). Maks 4MB.`);
+    if (picked.size > MAX_BYTES) {
+      setError(`Ukuran terlalu besar (${Math.round(picked.size / 1024 / 1024)}MB). Maks 4MB.`);
       return;
     }
     // 1. Read as data URL for preview + base64 fallback
@@ -86,39 +99,41 @@ export default function ReceiptCapture({
     reader.onload = async (e) => {
       const dataUrl = e.target.result;
       setImageData(dataUrl);
-      setMime(file.type);
+      setMime(picked.type);
       const comma = dataUrl.indexOf(",");
       const b64 = comma > 0 ? dataUrl.slice(comma + 1) : dataUrl;
       setBase64(b64);
-      if (onImage) onImage(dataUrl);
-
+      setFile(picked);
       // 2. Auto-upload to /api/uploads (preferred path for Phase 8C)
-      if (useUploadFlow) {
-        setUploading(true);
-        try {
-          const fd = new FormData();
-          fd.append("file", file);
-          fd.append("category", "receipt");
-          if (sourceType) fd.append("source_type", sourceType);
-          if (sourceId) fd.append("source_id", sourceId);
-          const res = await api.post("/uploads", fd, {
-            headers: { "Content-Type": "multipart/form-data" },
-          });
-          const att = unwrap(res);
-          if (att && att.id) {
-            setFileId(att.id);
-            if (onUploaded) onUploaded(att);
-          }
-        } catch (e) {
-          // Non-fatal: we still have the base64
-          logger.warn("Receipt upload failed; falling back to base64", { error: e.message });
-        } finally {
-          setUploading(false);
-        }
-      }
+      if (useUploadFlow) await upload(picked);
     };
     reader.onerror = () => setError("Gagal membaca file");
-    reader.readAsDataURL(file);
+    reader.readAsDataURL(picked);
+  };
+
+  /** Simpan fotonya di server. Gagal → pengguna diberi tahu (dulu diam-diam: dokumen tersimpan tanpa struk). */
+  const upload = async (f) => {
+    const mine = ++attempt.current;
+    setUploading(true);
+    setUploadFailed(false);
+    try {
+      const fd = new FormData();
+      fd.append("file", f);
+      fd.append("category", "receipt");
+      if (sourceType) fd.append("source_type", sourceType);
+      if (sourceId) fd.append("source_id", sourceId);
+      const att = unwrap(await api.post("/uploads", fd, { headers: { "Content-Type": "multipart/form-data" } }));
+      if (mine !== attempt.current) return;
+      setFileId(att.id);
+      onUploaded?.(att);
+    } catch (e) {
+      if (mine !== attempt.current) return;
+      logger.warn("Receipt upload failed", { error: e.message });
+      setUploadFailed(true);
+      toast.error(`Foto struk gagal disimpan: ${unwrapError(e)}`);
+    } finally {
+      if (mine === attempt.current) setUploading(false);
+    }
   };
 
   const runOCR = async () => {
@@ -161,7 +176,10 @@ export default function ReceiptCapture({
   return (
     <div className={cn("space-y-3", compact && "text-sm")} data-testid="receipt-capture">
       {!imageData ? (
-        <UploadDropzone fileRef={fileRef} onFile={handleFile} />
+        <>
+          <UploadDropzone fileRef={fileRef} onFile={handleFile} />
+          {error && <p className="text-xs text-red-700 dark:text-red-400" role="alert" data-testid="receipt-error">{error}</p>}
+        </>
       ) : (
         <div className="glass-card-hover p-3 flex gap-3 items-start">
           <img
@@ -173,7 +191,7 @@ export default function ReceiptCapture({
           <div className="flex-1 space-y-2">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <span className="text-xs font-medium text-muted-foreground inline-flex items-center gap-1.5">
-                Receipt attached
+                Foto struk
                 {uploading && (
                   <span className="text-xs text-muted-foreground italic">
                     (mengunggah…)
@@ -183,7 +201,7 @@ export default function ReceiptCapture({
                   <CheckCircle2 className="h-3 w-3 text-emerald-700 dark:text-emerald-400" />
                 )}
               </span>
-              <Button size="sm" variant="ghost" onClick={reset} className="px-2"
+              <Button size="sm" variant="ghost" onClick={reset} className="px-2" aria-label="Hapus foto struk"
                        data-testid="receipt-clear">
                 <X className="h-3.5 w-3.5" />
               </Button>
@@ -197,6 +215,12 @@ export default function ReceiptCapture({
                   <><Sparkles className="h-3.5 w-3.5 mr-2" /> Extract dengan AI</>
                 )}
               </Button>
+            )}
+            {uploadFailed && (
+              <div className="flex flex-wrap items-center gap-2 text-xs text-red-700 dark:text-red-400" role="alert" data-testid="receipt-upload-failed">
+                <span>Foto belum tersimpan. Periksa koneksi, lalu unggah ulang.</span>
+                <Button size="sm" variant="outline" onClick={() => upload(file)} data-testid="receipt-retry">Unggah ulang</Button>
+              </div>
             )}
             {error && (
               <div className="flex items-start gap-1.5 text-xs text-red-700 dark:text-red-400">

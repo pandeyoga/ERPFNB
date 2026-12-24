@@ -9,7 +9,9 @@ import {
   Search, RefreshCw, FileText, CheckCircle,
   XCircle, Star, Eye, Clock,
 } from "lucide-react";
-import api, { unwrap } from "@/lib/api";
+import api, { unwrap, unwrapError } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { permitted } from "@/lib/portalGate";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -57,6 +59,8 @@ const DEPT_OPTIONS = [
 ];
 
 export default function JobApplications() {
+  const { user } = useAuth();
+  const canManage = permitted(user, "hr.recruitment.manage");
   const [apps, setApps] = useState([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -89,7 +93,7 @@ export default function JobApplications() {
       setTotal(data?.total || 0);
       setStatusCounts(data?.status_counts || {});
     } catch (err) {
-      toast.error("Gagal memuat data lamaran: " + (err?.message || ""));
+      toast.error("Gagal memuat data lamaran: " + unwrapError(err));
     } finally {
       setLoading(false);
     }
@@ -121,7 +125,7 @@ export default function JobApplications() {
       setSelected(updated);
       toast.success("Status lamaran diperbarui.");
     } catch (err) {
-      toast.error("Gagal memperbarui: " + (err?.message || ""));
+      toast.error("Gagal memperbarui: " + unwrapError(err));
     } finally {
       setUpdating(false);
     }
@@ -139,7 +143,7 @@ export default function JobApplications() {
       setSelected(updated);
       toast.success("Catatan disimpan.");
     } catch (err) {
-      toast.error("Gagal menyimpan: " + (err?.message || ""));
+      toast.error("Gagal menyimpan: " + unwrapError(err));
     } finally {
       setUpdating(false);
     }
@@ -338,7 +342,7 @@ export default function JobApplications() {
                 {/* Status Actions */}
                 <div className="space-y-1.5">
                   <h3 id="app-status-label" className="text-xs md:text-sm font-medium text-muted-foreground flex items-center gap-1.5">
-                    Ubah Status
+                    {canManage ? "Ubah Status" : "Status"}
                     <InlineHelp id="hr-job-application-status" size="xs" />
                   </h3>
                   <div className="flex flex-wrap gap-2" role="group" aria-labelledby="app-status-label">
@@ -347,7 +351,7 @@ export default function JobApplications() {
                         key={k}
                         size="sm"
                         variant={selected.status === k ? "default" : "outline"}
-                        disabled={updating}
+                        disabled={updating || !canManage}
                         onClick={() => updateStatus(selected.id, k)}
                         aria-pressed={selected.status === k}
                         data-testid={`status-btn-${k}`}
@@ -371,16 +375,24 @@ export default function JobApplications() {
                     placeholder="Tambahkan catatan internal untuk tim HR..."
                     rows={3}
                     className="resize-none"
+                    disabled={!canManage}
                     data-testid="notes-textarea"
                   />
+                  {!canManage && (
+                    <p className="text-xs text-muted-foreground" data-testid="application-read-only">
+                      Anda hanya bisa melihat lamaran. Untuk memprosesnya, minta admin memberi izin kelola rekrutmen.
+                    </p>
+                  )}
                 </div>
               </div>
 
               <DialogFooter>
                 <Button variant="outline" onClick={() => setDetailOpen(false)}>Tutup</Button>
-                <Button onClick={saveNotes} disabled={updating} data-testid="save-notes-btn">
-                  Simpan Catatan
-                </Button>
+                {canManage && (
+                  <Button onClick={saveNotes} disabled={updating} data-testid="save-notes-btn">
+                    Simpan Catatan
+                  </Button>
+                )}
               </DialogFooter>
             </>
           )}

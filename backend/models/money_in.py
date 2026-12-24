@@ -731,6 +731,16 @@ class UrgentPurchaseIn(_IdemIn):
     suggested_cost_center_outlet_id: Optional[Id] = None
 
 
+class UrgentItemAccountIn(BodyIn):
+    index: Annotated[int, Field(strict=True, ge=0, lt=200)]      # urutan barang di dokumen (mulai 0)
+    gl_account_id: ReqId
+
+
+class UrgentPurchaseApproveIn(BodyIn):
+    """POST …/urgent-purchases/{id}/approve — opsional: akun GL yang dipilih penyetuju per barang (M-247)."""
+    item_accounts: Optional[list[UrgentItemAccountIn]] = Field(default=None, max_length=200)
+
+
 class NoteIn(BodyIn):
     """POST …/cash-bank/vouchers|transfers/{id}/approve — catatan persetujuan opsional (P3 / G9). `reason` diterima
     sebagai nama lain `note` (klien/tes memakai satu body untuk approve/reject/void)."""
@@ -825,6 +835,14 @@ class DailySalesDraftIn(BodyIn):
     voucher_discount_amount: Optional[FormMoney] = None
     voucher_meta: Optional[FreeDict] = None
     grand_total: Optional[FormMoney] = None       # diabaikan: dihitung server (`_calc_grand_total`)
+
+
+class DailySalesSubmitIn(BodyIn):
+    """POST /api/outlet/daily-sales/{id}/submit. `grand_total` = nominal yang tampil di layar pengaju (M-460; berbeda
+    dengan yang tersimpan → 409). `no_sales` = pernyataan sadar toko tutup / tidak ada penjualan (M-461)."""
+    grand_total: Optional[FormMoney] = None
+    no_sales: Optional[bool] = Field(None, strict=True)
+    no_sales_reason: Optional[Text] = None
 
 
 # ───────────────────────────── SDM: kasbon & voucher ─────────────────────────────

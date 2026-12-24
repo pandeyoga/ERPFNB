@@ -336,9 +336,6 @@ export default function LoyaltyLogin() {
                         {showPhone ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                       </button>
                     </div>
-                    <p className="text-xs text-muted-foreground mt-1.5">
-                      Akun baru? Password awal = nomor HP Anda
-                    </p>
                   </div>
 
                   <button

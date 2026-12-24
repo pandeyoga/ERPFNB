@@ -147,6 +147,9 @@ PERMISSIONS_CATALOG: list[dict] = [
     {"code": "hr.travel_incentive.manage", "category": "HR", "label": "Manage travel incentive"},
     {"code": "hr.lb_fund.read", "category": "HR", "label": "Read LB fund"},
     {"code": "hr.lb_fund.use", "category": "HR", "label": "Use LB fund"},
+    # SEC-13: lowongan & data pelamar kerja
+    {"code": "hr.recruitment.read", "category": "HR", "label": "Read job applications"},
+    {"code": "hr.recruitment.manage", "category": "HR", "label": "Manage job applications"},
 
     # Admin
     {"code": "admin.user.read", "category": "Admin", "label": "Read users"},
@@ -172,6 +175,8 @@ PERMISSIONS_CATALOG: list[dict] = [
     # Admin - Loyalty / CRM
     {"code": "admin.loyalty.read", "category": "Admin - Loyalty", "label": "Read loyalty data"},
     {"code": "admin.loyalty.manage_customers", "category": "Admin - Loyalty", "label": "Manage customers"},
+    # SEC-5: nama/HP/email member + nonaktif/aktif — terpisah dari kelola member; tidak diberikan ke peran bawaan
+    {"code": "admin.loyalty.edit_identity", "category": "Admin - Loyalty", "label": "Edit member identity and status"},
     {"code": "admin.loyalty.manage_rewards", "category": "Admin - Loyalty", "label": "Manage rewards"},
     {"code": "admin.loyalty.adjust_points", "category": "Admin - Loyalty", "label": "Adjust points"},
     {"code": "admin.loyalty.analytics.read", "category": "Admin - Loyalty", "label": "Read loyalty analytics"},

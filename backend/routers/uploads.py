@@ -1,4 +1,5 @@
 """/api/uploads router — Phase 8B file upload service."""
+import asyncio
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
@@ -68,14 +69,17 @@ async def delete_file(file_id: str, user: dict = Depends(current_user)):
 
 
 @router.get("/{file_id}")
-async def serve_file(file_id: str, user: dict = Depends(current_user)):
+async def serve_file(file_id: str, thumb: bool = Query(False), user: dict = Depends(current_user)):
     """Satu-satunya jalur unduh lampiran privat (P0-1 / S-01): login + `_assert_can_access_attachment`
     (pengunggah, super, atau pemegang izin domain entitas sumber); lampiran terhapus → 404.
 
     Header dari `core.file_safety.safe_file_response`: tipe dari isi berkas, nosniff, non-gambar/PDF sebagai unduhan.
+    `thumb=true` → gambar diperkecil (JPEG) untuk daftar; izinnya sama dengan berkas asli.
     """
     meta = await upload_service.get_attachment(file_id, user=user)
     data = await upload_service.get_attachment_bytes(file_id, user=user)
-    from core.file_safety import safe_file_response
+    from core.file_safety import safe_file_response, thumbnail
+    if thumb:
+        data = await asyncio.to_thread(thumbnail, data)
     return safe_file_response(data, content_type=meta.get("content_type"), filename=meta.get("filename") or file_id,
                               cache_control="private, no-store")

@@ -405,7 +405,7 @@ async def cashier_add_loyalty_points(
         if not payload.consent_membership:
             raise ConflictError("Pelanggan baru: minta persetujuan keanggotaan loyalty (UU PDP) lalu centang "
                                 "persetujuan sebelum menambah poin", code="CONSENT_REQUIRED", field="consent_membership")
-        customer = await create_customer_from_phone(db, phone)
+        customer = await create_customer_from_phone(db, phone, actor=user["id"])
         was_created = True
     evidence = {"method": "konfirmasi_pelanggan_di_kasir", "reference": ref_key}
     if was_created:

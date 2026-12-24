@@ -183,7 +183,7 @@ def test_web_registration_requires_membership_consent_and_member_can_withdraw(db
                              json=_register_body(consent_membership=True, consent_marketing_whatsapp=True,
                                                  consent_text_version="2026-12-12"))
             assert r.status_code == 201, r.text
-            token = r.json()["access_token"]
+            token = r.cookies.get("loyalty_at")          # SEC-11: token sesi hanya di cookie httpOnly
             cust_id = r.json()["customer"]["id"]
             rows = await _ledger(db)
             assert {(x["purpose"], x["action"], x["channel"]) for x in rows} == {
@@ -275,7 +275,7 @@ def test_erase_customer_removes_pii_but_money_and_tax_documents_stay(db, wa):
             reg = await c.post("/api/loyalty/register",
                                json=_register_body(consent_membership=True, consent_marketing_whatsapp=True))
             assert reg.status_code == 201, reg.text
-        cust_id, token = reg.json()["customer"]["id"], reg.json()["access_token"]
+        cust_id, token = reg.json()["customer"]["id"], reg.cookies.get("loyalty_at")
         paid = await _reservation("19:00", deposit_amount=250_000, deposit_status="paid", dp_payment_method="cash")
         plain = await _reservation("12:00")
         assert paid["member_id"] == cust_id and plain["member_id"] == cust_id

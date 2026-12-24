@@ -7,8 +7,7 @@ import { Button } from "@/components/ui/button";
 import { fmtRp, fmtDate, fmtDateTime } from "@/lib/format";
 import StatusPill from "@/components/shared/StatusPill";
 import LoadingState from "@/components/shared/LoadingState";
-import DataTable from "@/components/shared/DataTable";
-import EmptyState from "@/components/shared/EmptyState";
+import DailySalesBreakdown, { validateConfirm, validatedMessage } from "@/components/shared/DailySalesBreakdown";
 import PageHeader from "@/components/shared/PageHeader";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
@@ -46,16 +45,13 @@ export default function DailySalesDetail() {
   useEffect(() => { load(); }, [load]);
 
   if (loading || !ds) return <LoadingState rows={8} />;
-  const outletName = outlets.find(o => o.id === ds.outlet_id)?.name || ds.outlet_id;
-  const pmName = (p) => p.payment_method_name
-    || paymentMethods.find(m => m.id === p.payment_method_id)?.name
-    || p.payment_method_id;
+  const outletName = ds.outlet_name || outlets.find(o => o.id === ds.outlet_id)?.name || ds.outlet_id;
 
   async function validate() {
-    if (!(await confirmDialog("Validasi daily sales ini? Jurnal akan dibuat."))) return;
+    if (!(await confirmDialog(validateConfirm(ds, outletName)))) return;
     try {
-      await api.post(`/outlet/daily-sales/${id}/validate`);
-      toast.success("Tervalidasi. Jurnal dibuat.");
+      const saved = unwrap(await api.post(`/outlet/daily-sales/${id}/validate`));
+      toast.success(validatedMessage(saved));
       load();
     } catch (e) {
       toast.error(e.response?.data?.errors?.[0]?.message || "Gagal validasi");
@@ -64,8 +60,8 @@ export default function DailySalesDetail() {
 
   async function rejectSubmit() {
     const reason = await promptDialog({
-      title: "Tolak Daily Sales?",
-      description: "Sertakan alasan agar outlet manager bisa memperbaiki.",
+      title: `Tolak penjualan ${fmtRp(ds.grand_total || 0)}?`,
+      description: "Toko diberi tahu beserta alasannya agar bisa memperbaiki dan mengajukan ulang.",
       label: "Alasan penolakan",
       placeholder: "Mis: Total pembayaran tidak cocok dengan grand total…",
       multiline: true,
@@ -75,10 +71,10 @@ export default function DailySalesDetail() {
     if (!reason) return;
     try {
       await api.post(`/outlet/daily-sales/${id}/reject`, { reason });
-      toast.success("Daily sales ditolak");
+      toast.success("Daily sales ditolak. Toko diberi tahu beserta alasannya.");
       load();
     } catch (e) {
-      toast.error("Gagal menolak");
+      toast.error(e.response?.data?.errors?.[0]?.message || "Gagal menolak");
     }
   }
 
@@ -125,6 +121,7 @@ export default function DailySalesDetail() {
             { label: "Status", value: <StatusPill status={ds.status} /> },
             { label: "Toko", value: outletName },
             { label: "Tanggal", value: fmtDate(ds.sales_date) },
+            { label: "Grand Total", numeric: true, value: fmtRp(ds.grand_total || 0) },
             { label: "Jumlah transaksi", numeric: true, value: ds.transaction_count || 0 },
             { label: "Diajukan", value: ds.submitted_at ? fmtDateTime(ds.submitted_at) : "—" },
             { label: "Jurnal", hidden: !ds.journal_entry_id, value: ds.journal_entry_id && (
@@ -134,77 +131,7 @@ export default function DailySalesDetail() {
         </PageHeader>
       </div>
 
-      {ds.status === "rejected" && ds.rejected_reason && (
-        <div className="glass-card border-l-4 border-red-500 p-3 text-sm">
-          <strong className="text-red-700 dark:text-red-400">Ditolak:</strong> {ds.rejected_reason}
-        </div>
-      )}
-
-      <div className="glass-card p-4">
-        <h3 className="text-sm md:text-base font-semibold mb-2">Channels</h3>
-        <DataTable
-          rows={ds.channels || []}
-          keyField="channel"
-          stickyHeader={false}
-          rowTestIdPrefix="ds-channel-row"
-          empty={<EmptyState title="Tidak ada channel" description="Belum ada data penjualan per channel." />}
-          columns={[
-            { key: "channel", label: "Channel", primary: true,
-              render: (c) => <span className="capitalize">{c.channel}</span> },
-            { key: "gross", label: "Gross", numeric: true, sortable: true, render: (c) => fmtRp(c.gross || 0) },
-            { key: "discount", label: "Diskon", numeric: true, render: (c) => fmtRp(c.discount || 0) },
-            { key: "net", label: "Net", numeric: true, sortable: true,
-              render: (c) => <span className="font-medium">{fmtRp(c.net || 0)}</span> },
-          ]}
-        />
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 lg:gap-4">
-        <div className="glass-card p-4">
-          <h3 className="text-sm md:text-base font-semibold mb-3">Revenue Buckets</h3>
-          <div className="space-y-2 text-sm">
-            {(ds.revenue_buckets || []).map(b => (
-              <div key={b.bucket} className="flex justify-between">
-                <span className="capitalize text-muted-foreground">{b.bucket}</span>
-                <span className="tabular-nums font-medium">{fmtRp(b.amount || 0)}</span>
-              </div>
-            ))}
-            <div className="flex justify-between pt-2 border-t border-border/50">
-              <span className="text-muted-foreground">Service Charge</span>
-              <span className="tabular-nums">{fmtRp(ds.service_charge || 0)}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">Pajak</span>
-              <span className="tabular-nums">{fmtRp(ds.tax_amount || 0)}</span>
-            </div>
-            <div className="flex justify-between pt-2 border-t border-border/50 text-base font-semibold">
-              <span>Grand Total</span>
-              <span className="tabular-nums">{fmtRp(ds.grand_total || 0)}</span>
-            </div>
-          </div>
-        </div>
-        <div className="glass-card p-4">
-          <h3 className="text-sm md:text-base font-semibold mb-3">Payment Breakdown</h3>
-          {(ds.payment_breakdown || []).length === 0 && <div className="text-sm text-muted-foreground">—</div>}
-          <div className="space-y-2 text-sm">
-            {(ds.payment_breakdown || []).map((p, i) => (
-              <div key={i} className="flex justify-between">
-                <span className="text-muted-foreground">{pmName(p)}</span>
-                <span className="tabular-nums font-medium">{fmtRp(p.amount || 0)}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {ds.notes && (
-        <div className="glass-card p-4">
-          <h3 className="text-sm md:text-base font-semibold mb-1">Catatan</h3>
-          <p className="text-sm text-muted-foreground whitespace-pre-line">{ds.notes}</p>
-        </div>
-      )}
-
+      <DailySalesBreakdown ds={ds} paymentName={(p) => paymentMethods.find(m => m.id === p.payment_method_id)?.name} />
     </div>
   );
 }
-
