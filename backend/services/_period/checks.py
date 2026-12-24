@@ -1,158 +1,133 @@
-"""Period closing readiness checks (8-step checklist)."""
+"""Kesiapan tutup buku — SATU daftar cek (M-044) untuk Closing Wizard, kartu "Kesiapan tutup buku", dan penjaga
+tutup/kunci (`transitions`). Dulu wizard (9 cek) dan kartu (9 cek lain) menghitung sendiri-sendiri dan berlawanan.
+
+Status: `ok` beres · `info` perlu dilihat (tidak menahan) · `warn` belum beres (boleh ditutup dengan peringatan) ·
+`fail` wajib; hanya `fail` + `blocker` yang ditolak server. Siap ditutup/dikunci = tidak ada `warn`/`fail` sama sekali.
+"""
 from __future__ import annotations
 
+import logging
+from typing import Any, Optional
+
+from core.clock import today_local
 from core.db import get_db
-from core.exceptions import ValidationError
-from core.money import HALF_UP, cents_to_float, read_cents, to_cents
-from services._period._common import assert_period
+from core.money import HALF_UP, cents_to_float, to_cents
+from services._period._common import assert_period, first_unclosed_before, next_period
 from services._period.crud import get_period
 from services import outlet_reads, procurement_reads
 from services._inventory import reads as inventory_reads
 
+logger = logging.getLogger("aurora.period")
 
-async def closing_checks(period: str) -> dict:
-    """Run all readiness checks for closing the given period."""
-    assert_period(period)
-    db = get_db()
-    p = await get_period(period)
+# Pekerjaan per modul dari `ai_finance.close.close_items`: kunci → nama cek (netral, berlaku saat beres maupun belum)
+_MODULE_LABELS = {
+    "daily_sales": "Daily Sales sudah divalidasi",
+    "bank_recon": "Rekonsiliasi bank",
+    "payroll": "Payroll diposting",
+    "depreciation": "Penyusutan aset dijalankan",
+    "petty_cash": "Persetujuan kas kecil",
+    "urgent": "Persetujuan urgent purchase",
+    "grni": "GR belum ditagih vendor (GRNI)",
+    "ap_due": "Hutang jatuh tempo",
+}
+_ITEM_STATUS = {"beres": "ok", "info": "info", "warning": "warn", "kritis": "fail"}
 
-    checks: list[dict] = []
 
-    # 1) Pending sales validations
-    pending_sales = await outlet_reads.count_awaiting_validation(month=period)
-    checks.append({
-        "id": "pending_sales_validation",
-        "label": "Sales submission yang belum divalidasi",
-        "status": "ok" if pending_sales == 0 else "fail",
-        "value": pending_sales,
-        "detail": f"{pending_sales} daily sales status=submitted",
-        "fix_link": "/finance/validation",
-        "blocker": True,  # CTL-08: after close these sales could never be validated
-    })
+def _check(id_: str, label: str, status: str, *, count: Optional[int] = None, amount: Any = None, detail: str = "",
+           fix_link: Optional[str] = None, blocker: bool = False) -> dict:
+    return {"id": id_, "label": label, "status": status, "count": count, "amount": amount, "detail": detail,
+            "fix_link": fix_link, "blocker": blocker}
 
-    # 2) Trial Balance balanced
+
+async def _module_checks(period: str) -> list[dict]:
+    from services.ai_finance.close import close_items
+    submitted = await outlet_reads.count_awaiting_validation(month=period)
+    out = []
+    for i in await close_items(period):
+        status = _ITEM_STATUS[i["status"]]
+        detail = i["rincian"] if status == "ok" else " · ".join(x for x in (i["judul"], i["rincian"]) if x)
+        out.append(_check(i["key"], _MODULE_LABELS.get(i["key"], i["judul"]), status, count=i["jumlah"],
+                          amount=i["nominal"], detail=detail or "Tidak ada yang tertunda", fix_link=i["halaman"],
+                          # CTL-08: setelah tutup, penjualan yang menunggu validasi tidak bisa divalidasi lagi
+                          blocker=i["key"] == "daily_sales" and submitted > 0))
+    return out
+
+
+async def _trial_balance_check(period: str) -> dict:
+    label, link = "Trial Balance seimbang (Dr = Cr)", f"/finance/reports?tab=trial-balance&period={period}"
     try:
         from services import finance_service
-        tb = await finance_service.trial_balance(period=period)
-        balanced = bool(tb.get("totals", {}).get("is_balanced_period"))
-        diff = cents_to_float(abs(to_cents(tb["totals"]["period_dr"], rounding=HALF_UP)
-                                  - to_cents(tb["totals"]["period_cr"], rounding=HALF_UP)))   # selisih dalam sen
-        checks.append({
-            "id": "tb_balanced",
-            "label": "Trial Balance period seimbang (Dr = Cr)",
-            "status": "ok" if balanced else "fail",
-            "value": diff,
-            "detail": "Selisih Dr-Cr: Rp " + f"{diff:,.0f}".replace(",", ".") if not balanced else "Period balance Dr = Cr",
-            "fix_link": f"/finance/reports?tab=trial-balance&period={period}",
-            "blocker": True,
-        })
-    except Exception as e:  # noqa: BLE001
-        checks.append({
-            "id": "tb_balanced", "label": "Trial Balance period seimbang (Dr = Cr)",
-            "status": "warn", "value": 0,
-            "detail": f"Tidak dapat menghitung TB: {e}",
-            "fix_link": None, "blocker": False,
-        })
+        tb = (await finance_service.trial_balance(period=period)).get("totals", {})
+        diff = cents_to_float(abs(to_cents(tb["period_dr"], rounding=HALF_UP) - to_cents(tb["period_cr"], rounding=HALF_UP)))
+    except Exception:  # noqa: BLE001 — laporan gagal dihitung = belum bisa dipastikan, bukan beres
+        logger.warning("cek Trial Balance %s gagal", period, exc_info=True)
+        return _check("tb_balanced", label, "warn", detail="Trial Balance tidak bisa dihitung — buka laporannya untuk memeriksa",
+                      fix_link=link)
+    ok = bool(tb.get("is_balanced_period"))
+    return _check("tb_balanced", label, "ok" if ok else "fail", amount=diff, fix_link=link, blocker=True,
+                  detail="Total Dr = total Cr" if ok else "Total Dr tidak sama dengan total Cr")
 
-    # 3) Pending PR/PO approvals
+
+async def closing_checks(period: str) -> dict:
+    """Jalankan semua cek kesiapan untuk satu periode."""
+    assert_period(period)
+    cur_status = (await get_period(period)).get("status", "open")
+    today = today_local()
+
+    ended = f"{next_period(period)}-01" <= today.isoformat()
+    checks: list[dict] = [_check(
+        "period_ended", "Bulan sudah berakhir", "ok" if ended else "warn",
+        detail="Semua hari di bulan ini sudah lewat" if ended else
+        "Bulan belum berakhir: transaksi sisa bulan ini belum tercatat dan akan ditolak bila periode sudah ditutup")]
+    older = await first_unclosed_before(period) if cur_status == "open" else None
+    checks.append(_check(
+        "previous_periods", "Periode sebelumnya sudah ditutup", "fail" if older else "ok",
+        detail=f"Periode {older} belum ditutup — tutup periode itu dulu" if older else "Urutan tutup buku lengkap",
+        fix_link=f"/finance/period-closing/{older}" if older else None))
+    checks += await _module_checks(period)
+    checks.append(await _trial_balance_check(period))
+
     pending_pr = await procurement_reads.count_prs(status=["submitted", "awaiting_approval"])
     pending_po = await procurement_reads.count_pos(status=["awaiting_approval"])
-    pending_total = pending_pr + pending_po
-    checks.append({
-        "id": "pending_approvals", "label": "PR/PO menunggu approval",
-        "status": "ok" if pending_total == 0 else "info",
-        "value": pending_total,
-        "detail": f"{pending_pr} PR + {pending_po} PO menunggu",
-        "fix_link": "/my-approvals", "blocker": False,
-    })
+    checks.append(_check("pending_approvals", "Persetujuan PR/PO", "info" if pending_pr + pending_po else "ok",
+                         count=pending_pr + pending_po, detail=f"{pending_pr} PR + {pending_po} PO menunggu persetujuan",
+                         fix_link="/my-approvals"))
+    negative = await inventory_reads.negative_stock_pair_count()
+    checks.append(_check("negative_stock", "Stok tidak ada yang minus", "warn" if negative else "ok", count=negative,
+                         detail=f"{negative} pasangan item dan toko bersaldo minus", fix_link="/inventory/balance"))
+    opname = await inventory_reads.count_opname(status=["draft", "in_progress"])
+    checks.append(_check("open_opname", "Opname selesai", "warn" if opname else "ok", count=opname,
+                         detail=f"{opname} sesi opname belum disubmit", fix_link="/inventory/opname"))
+    manual = await get_db().journal_entries.count_documents(
+        {"deleted_at": None, "period": period, "source_type": "manual", "status": "posted"})
+    checks.append(_check("manual_je", "Jurnal manual bulan ini", "info" if manual else "ok", count=manual,
+                         detail=f"{manual} jurnal manual — tinjau sebelum menutup" if manual else "Tidak ada jurnal manual",
+                         fix_link=f"/finance/journals?period={period}&source_type=manual"))
 
-    # 4) AP open balance
-    grs = await procurement_reads.find_grs(limit=20000)
-    ap_open_count = sum(1 for g in grs if not g.get("paid_at") and g.get("payment_status") != "paid" and read_cents(g, "grand_total") > 0)
-    checks.append({
-        "id": "ap_open", "label": "AP terbuka (info)",
-        "status": "info", "value": ap_open_count,
-        "detail": f"{ap_open_count} GR open di AP ledger",
-        "fix_link": "/finance/ap?tab=ap-aging", "blocker": False,
-    })
+    # P1-9 / L-25: hasil terakhir job harian data_invariants (subledger AR/AP/persediaan/penyusutan = GL, jurnal seimbang)
+    from services.data_invariants import latest_summary
+    inv = await latest_summary()
+    never, failed = inv["status"] == "never", inv.get("failed") or []
+    checks.append(_check(
+        "data_invariants", "Kontrol data: buku pembantu = GL", "ok" if inv["status"] == "ok" else "info" if never else "warn",
+        count=1 if never else len(failed),
+        detail="Belum pernah dijalankan (berjalan otomatis tiap hari)" if never else
+        f"Dicek {str(inv.get('ran_at') or '')[:16]}: " + ("semua cocok" if inv["status"] == "ok" else
+                                                         "; ".join(inv.get("failed_labels") or []) or "gagal dihitung")))
 
-    # 5) Negative stock balance
-    neg_count = 0
-    try:
-        neg_count = await inventory_reads.negative_stock_pair_count()
-    except Exception:  # noqa: BLE001
-        pass
-    checks.append({
-        "id": "negative_stock", "label": "Stock balance negatif",
-        "status": "ok" if neg_count == 0 else "warn",
-        "value": neg_count,
-        "detail": f"{neg_count} pasangan (item × outlet) saldo negatif",
-        "fix_link": "/inventory/balance", "blocker": False,
-    })
-
-    # 6) Manual JE count
-    manual_je = await db.journal_entries.count_documents({"deleted_at": None, "period": period, "source_type": "manual", "status": "posted"})
-    checks.append({
-        "id": "manual_je", "label": "Jumlah Manual Journal di period ini",
-        "status": "info", "value": manual_je,
-        "detail": f"{manual_je} manual JE",
-        "fix_link": f"/finance/journals?period={period}&source_type=manual", "blocker": False,
-    })
-
-    # 7) Open opname sessions
-    open_opname = 0
-    try:
-        open_opname = await inventory_reads.count_opname(status=["draft", "in_progress"])
-    except Exception:  # noqa: BLE001
-        pass
-    checks.append({
-        "id": "open_opname", "label": "Opname session terbuka",
-        "status": "ok" if open_opname == 0 else "warn",
-        "value": open_opname,
-        "detail": f"{open_opname} opname session belum disubmit",
-        "fix_link": "/inventory/opname", "blocker": False,
-    })
-
-    # 7b) P1-9 / L-25 (audit data 2026-12-12): hasil kontrol invarian data terakhir (job harian data_invariants:
-    # subledger AR/AP/persediaan/penyusutan = GL, TB & jurnal seimbang). Informasi, bukan blocker.
-    try:
-        from services.data_invariants import latest_summary
-        inv = await latest_summary()
-    except Exception as e:  # noqa: BLE001
-        inv = {"status": "error", "failed": [], "failed_labels": [], "ran_at": None, "error": str(e)}
-    inv_st = inv.get("status")
-    checks.append({
-        "id": "data_invariants", "label": "Kontrol data: subledger = GL, TB & jurnal seimbang",
-        "status": "ok" if inv_st == "ok" else ("info" if inv_st == "never" else "warn"),
-        "value": len(inv.get("failed") or []),
-        "detail": ("Belum pernah dijalankan (job harian data_invariants)" if inv_st == "never" else
-                   f"Run {str(inv.get('ran_at') or '')[:16]}: " + ("semua cek lolos" if inv_st == "ok" else
-                                                                  "; ".join(inv.get("failed_labels") or []) or "gagal dihitung")),
-        "fix_link": None, "blocker": False,
-    })
-
-    # 8) Period status
-    cur_status = (p or {}).get("status", "open")
-    checks.append({
-        "id": "period_status", "label": "Status period saat ini",
-        "status": "info", "value": cur_status,
-        "detail": f"Period {period} sekarang berstatus '{cur_status}'",
-        "fix_link": None, "blocker": False,
-    })
-
-    blocker_failed = any(c["status"] == "fail" and c.get("blocker") for c in checks)
-    warns = [c for c in checks if c["status"] == "warn"]
-    ready_to_close = (cur_status == "open") and not blocker_failed
-    ready_to_lock = cur_status in ("open", "closed") and not blocker_failed
-
+    n = {st: sum(c["status"] == st for c in checks) for st in ("ok", "info", "warn", "fail")}
+    blockers = sum(c["status"] == "fail" and c["blocker"] for c in checks)
+    open_items = n["warn"] + n["fail"]
+    can_lock = cur_status in ("open", "closed") and not blockers and not older
     return {
         "period": period,
         "current_status": cur_status,
         "checks": checks,
         "summary": {
-            "blockers": int(blocker_failed),
-            "warnings": len(warns),
-            "ready_to_close": ready_to_close,
-            "ready_to_lock": ready_to_lock,
+            "ok": n["ok"], "infos": n["info"], "blockers": blockers, "warnings": open_items - blockers,
+            "open_items": open_items,
+            "ready_to_close": cur_status == "open" and not open_items,             # semua beres
+            "ready_to_lock": cur_status in ("open", "closed") and not open_items,
+            "can_close": cur_status == "open" and can_lock, "can_lock": can_lock,  # server menerima (dengan peringatan)
         },
     }

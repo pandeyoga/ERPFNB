@@ -1,5 +1,5 @@
-/** Asisten tutup buku: checklist kesiapan per periode (Daily Sales belum divalidasi, GRNI, AP jatuh tempo, rekonsiliasi
- * bank, kas kecil, payroll, penyusutan), fluktuasi akun vs bulan lalu, dan ringkasan AI opsional.
+/** Asisten tutup buku: checklist kesiapan per periode (daftar cek yang sama dengan Closing Wizard, dihitung server),
+ * fluktuasi akun vs bulan lalu, dan ringkasan AI opsional.
  * Backend: GET /ai/finance/close/{period}?ai=. */
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -17,7 +17,8 @@ import { canOpenPath } from "@/lib/unifiedNav";
 import { fmtRp } from "@/lib/format";
 import { hasSodOverride } from "./cashBankShared";
 
-const PILL = { beres: ["confirmed", "Beres"], info: ["submitted", "Info"], warning: ["pending", "Perlu dicek"], kritis: ["rejected", "Wajib"] };
+const PILL = { beres: ["confirmed", "Beres"], info: ["submitted", "Perlu dilihat"], warning: ["pending", "Belum beres"], kritis: ["rejected", "Wajib"] };
+const PERIOD_STATUS = { open: "terbuka", closed: "ditutup", locked: "terkunci" };
 
 function lastMonths(n = 6) {
   const out = [];
@@ -67,7 +68,6 @@ export default function CloseAssistantCard() {
     catch (e) { toast.error(unwrapError(e)); } finally { setAiBusy(false); }
   };
   const open = (path) => path && canOpenPath(user, path.split("?")[0]);
-  const todo = (data?.checklist || []).filter((i) => i.status !== "beres").length;
 
   return (
     <Card className="p-4 space-y-3" data-testid="close-assistant">
@@ -82,9 +82,10 @@ export default function CloseAssistantCard() {
       {!data ? <p className="text-sm text-muted-foreground">Memuat…</p> : (
         <>
           <p className="text-sm">
-            Periode <b>{data.status_periode === "locked" ? "terkunci" : "terbuka"}</b> ·{" "}
-            {data.siap_tutup ? <span className="text-emerald-700 dark:text-emerald-400">siap ditutup</span>
-              : <span className="text-amber-800 dark:text-amber-400">{todo} hal perlu diselesaikan</span>}
+            Periode <b>{PERIOD_STATUS[data.status_periode] || "—"}</b> ·{" "}
+            {data.siap_tutup ? <span className="text-emerald-700 dark:text-emerald-400">semua cek beres</span>
+              : <span className="text-amber-800 dark:text-amber-400">{data.belum_beres ?? "—"} hal belum beres</span>}
+            {data.perlu_dilihat > 0 && <span className="text-muted-foreground"> · {data.perlu_dilihat} perlu dilihat</span>}
           </p>
           <ul className="divide-y divide-border" data-testid="close-checklist">
             {(data.checklist || []).map((i) => (

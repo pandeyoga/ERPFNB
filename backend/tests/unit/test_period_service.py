@@ -222,7 +222,8 @@ class TestPeriodTransitions:
         user = {"id": "admin-001", "email": "admin@fnbgroup.id", "name": "Admin"}
 
         # close_period imports get_period from services._period.crud — patch at source
-        with patch("services._period.transitions.get_db", return_value=mock_db):
+        with patch("services._period.transitions.get_db", return_value=mock_db), \
+                patch("services._period._common.get_db", return_value=mock_db):
             with patch("services._period.crud.get_db", return_value=mock_db):
                 with patch("services._period.transitions.closing_checks",
                            new=AsyncMock(return_value={"summary": {"blockers": []}, "checks": []})):

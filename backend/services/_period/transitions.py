@@ -5,7 +5,7 @@ L-31 / P1-12 (audit data 2026-12-12) — kunci periode tanpa celah:
   dan tidak ada periode lebih lama yang masih `open`;
 - buka kembali hanya periode tertutup TERBARU (izin `finance.period.unlock` di router + jejak audit), sehingga periode
   tertutup selalu membentuk awalan tanpa lubang;
-- M-504: periode kosong sebelum pembukuan dimulai (`_books_start`; sisa versi lama yang menyimpan 12 periode tiap kali
+- M-504: periode kosong sebelum pembukuan dimulai (`_common._books_start`; sisa versi lama yang menyimpan 12 periode tiap kali
   sebuah tahun dilihat/diketik, termasuk 0002 & 0202) tidak ikut urutan; saat bulan sesudahnya ditutup ikut tertutup;
 - transisi status atomik (`core.claims.claim_transition`): dua permintaan bersamaan tidak sama-sama menang.
 
@@ -21,29 +21,12 @@ from core.audit import log as audit_log
 from core.claims import claim_transition
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, ValidationError
-from models.money_in import YEAR_MIN
 from services._period._common import (
-    CLOSED_STATUSES, _now, assert_period, gap_reason, latest_closed_period, logger, next_period,
+    _now, assert_period, first_unclosed_before, gap_reason, latest_closed_period, logger,
 )
 from services._period.crud import get_period, register_period
 from services._period.checks import closing_checks
 from services._period.tax_settlement import generate_tax_settlement_je
-
-
-_FIRST_YEAR = f"{YEAR_MIN:04d}-01"
-
-
-async def _books_start(db) -> Optional[str]:
-    """Bulan pertama pembukuan: jurnal tertua, atau periode tertua yang benar-benar pernah ditutup/dibuat orang.
-
-    Dokumen `auto_created` yang masih `open` tanpa jurnal dan `gap_closed` tidak dihitung: tidak pernah dipakai."""
-    je = await db.journal_entries.find_one({"deleted_at": None, "period": {"$gte": _FIRST_YEAR}}, {"_id": 0, "period": 1},
-                                           sort=[("period", 1)])
-    used = await db.accounting_periods.find_one(
-        {"period": {"$gte": _FIRST_YEAR}, "$or": [{"auto_created": {"$ne": True}},
-                                                  {"status": {"$in": list(CLOSED_STATUSES)}, "gap_closed": {"$ne": True}}]},
-        {"_id": 0, "period": 1}, sort=[("period", 1)])
-    return min((d["period"] for d in (je, used) if d), default=None)
 
 
 async def _close_empty_before(period: str) -> None:
@@ -59,17 +42,8 @@ async def _close_empty_before(period: str) -> None:
 
 async def _assert_close_order(period: str, action: str) -> None:
     """Tutup/kunci berurutan: semua bulan sejak pembukuan dimulai sampai sebelum `period` sudah tertutup."""
-    db = get_db()
-    start = await _books_start(db)
-    if not start or start >= period:
-        return  # periode pertama yang pernah dipakai
-    older_open = await db.accounting_periods.find_one({"period": {"$gte": start, "$lt": period}, "status": "open"},
-                                                       sort=[("period", 1)])
-    last = await latest_closed_period(db)
-    first = next_period(last) if last and last >= start else start     # bulan tertua yang belum pernah ditutup
-    if older_open:
-        first = min(first, older_open["period"])
-    if first < period:
+    first = await first_unclosed_before(period)
+    if first:
         raise ValidationError(f"Periode {first} belum ditutup — {action} periode itu dulu (berurutan, tanpa celah)",
                               code="CLOSING_ORDER")
 

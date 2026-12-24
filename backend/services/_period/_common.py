@@ -48,6 +48,37 @@ async def latest_closed_period(db=None) -> Optional[str]:
     return doc["period"] if doc else None
 
 
+_FIRST_YEAR = f"{YEAR_MIN:04d}-01"
+
+
+async def _books_start(db) -> Optional[str]:
+    """Bulan pertama pembukuan: jurnal tertua, atau periode tertua yang benar-benar pernah ditutup/dibuat orang.
+
+    Dokumen `auto_created` yang masih `open` tanpa jurnal dan `gap_closed` tidak dihitung: tidak pernah dipakai."""
+    je = await db.journal_entries.find_one({"deleted_at": None, "period": {"$gte": _FIRST_YEAR}}, {"_id": 0, "period": 1},
+                                           sort=[("period", 1)])
+    used = await db.accounting_periods.find_one(
+        {"period": {"$gte": _FIRST_YEAR}, "$or": [{"auto_created": {"$ne": True}},
+                                                  {"status": {"$in": list(CLOSED_STATUSES)}, "gap_closed": {"$ne": True}}]},
+        {"_id": 0, "period": 1}, sort=[("period", 1)])
+    return min((d["period"] for d in (je, used) if d), default=None)
+
+
+async def first_unclosed_before(period: str) -> Optional[str]:
+    """Bulan tertua yang harus ditutup lebih dulu sebelum `period` (None = urutan sudah beres)."""
+    db = get_db()
+    start = await _books_start(db)
+    if not start or start >= period:
+        return None                       # periode pertama yang pernah dipakai
+    older_open = await db.accounting_periods.find_one({"period": {"$gte": start, "$lt": period}, "status": "open"},
+                                                       {"_id": 0, "period": 1}, sort=[("period", 1)])
+    last = await latest_closed_period(db)
+    first = next_period(last) if last and last >= start else start     # bulan tertua yang belum pernah ditutup
+    if older_open:
+        first = min(first, older_open["period"])
+    return first if first < period else None
+
+
 async def implicit_status(period: str, db=None) -> tuple[str, Optional[str]]:
     """Status periode yang BELUM terdaftar → (status, periode tertutup terakhir).
 

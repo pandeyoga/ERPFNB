@@ -444,3 +444,74 @@ def test_m504_jurnal_bertahun_tidak_wajar_ditolak(db):
             await _jurnal("Salah ketik", GAJI(coa), day="0202-12-05")
         assert await db.accounting_periods.count_documents({}) == 0
     run(go())
+
+
+# ── M-044 — satu daftar kesiapan tutup buku untuk wizard & kartu Kesiapan ─────────────────────────────────
+
+_PILL = {"ok": "beres", "info": "info", "warn": "warning", "fail": "kritis"}
+
+
+def _by_id(res: dict) -> dict:
+    return {c["id"]: c for c in res["checks"]}
+
+
+def test_m044_dua_layar_memakai_daftar_cek_yang_sama(db):
+    from services._period import closing_checks
+    from services.ai_finance.close import checklist
+
+    async def go():
+        coa = (await _base(db))["coa"]
+        await _jurnal("Gaji", GAJI(coa))
+        res, kartu = await closing_checks(PERIOD), await checklist(PERIOD, A)
+        assert [(c["label"], _PILL[c["status"]], c["fix_link"]) for c in res["checks"]] == \
+            [(i["judul"], i["status"], i["halaman"]) for i in kartu["checklist"]]
+        cek, s = _by_id(res), res["summary"]
+        # dulu wizard: "9/9 OK, siap dikunci" padahal rekonsiliasi & payroll belum ada
+        assert cek["bank_recon"]["status"] == cek["payroll"]["status"] == "warn"
+        assert s["warnings"] >= 2 and s["ready_to_lock"] is s["ready_to_close"] is kartu["siap_tutup"] is False
+        assert s["open_items"] == s["blockers"] + s["warnings"] == kartu["belum_beres"]
+        assert s["infos"] == sum(c["status"] == "info" for c in res["checks"]) > 0     # info bukan OK, dihitung sendiri
+        assert s["ok"] == sum(c["status"] == "ok" for c in res["checks"])
+        # yang tidak memblokir tetap boleh ditutup (dengan peringatan), seperti sebelumnya
+        assert s["blockers"] == 0 and s["can_close"] is s["can_lock"] is True
+    run(go())
+
+
+def test_m044_siap_dikunci_hanya_bila_semua_beres_dan_bulan_sudah_berakhir(db, monkeypatch):
+    from core import clock
+    from datetime import datetime
+    from services._period import closing_checks, close_period
+    from services import fixed_asset_service as fa
+
+    def _hari(y, m, d):
+        monkeypatch.setattr(clock, "now_local", lambda: datetime(y, m, d, 9, tzinfo=clock.TZ))
+
+    async def go():
+        coa = (await _base(db))["coa"]
+        await _jurnal("Gaji", GAJI(coa), day="2026-11-20")
+        aset = await fa.create_asset({"name": "Oven", "category": "MACH", "purchase_date": "2026-10-01",
+                                      "purchase_cost": 12_000_000, "useful_life_years": 5, "outlet_id": "o-1",
+                                      "acquisition_credit_id": coa["1110"]}, user_id=A["id"])
+        assert _by_id(await closing_checks("2026-11"))["depreciation"]["status"] == "warn"
+        await fa.post_all_depreciation("2026-10", user_id=A["id"])
+        await fa.post_all_depreciation("2026-11", user_id=A["id"])
+        # rekonsiliasi & payroll selesai (hanya statusnya yang dipakai cek ini)
+        await db.bank_recon_sessions.insert_one({"id": "s1", "status": "committed", "start_date": "2026-11-01",
+                                                 "end_date": "2026-11-30", "rows": [], "deleted_at": None})
+        await db.payroll_cycles.insert_one({"id": "p1", "period": "2026-11", "status": "paid", "deleted_at": None})
+        _hari(2026, 11, 24)
+        res = await closing_checks("2026-11")
+        assert _by_id(res)["period_ended"]["status"] == "warn" and not res["summary"]["ready_to_lock"]
+        _hari(2026, 12, 2)
+        res = await closing_checks("2026-11")
+        cek = _by_id(res)
+        assert cek["payroll"]["status"] == "ok"                    # "paid" = sudah dibukukan
+        # Oktober (bulan pertama berjurnal) belum ditutup → server akan menolak, jadi jangan tulis siap
+        assert cek["previous_periods"]["status"] == "fail" and "2026-10" in cek["previous_periods"]["detail"]
+        assert not res["summary"]["ready_to_close"] and not res["summary"]["can_close"]
+        await close_period("2026-10", user=B, reason="uji")
+        res = await closing_checks("2026-11")
+        assert [c["id"] for c in res["checks"] if c["status"] in ("warn", "fail")] == [], res["checks"]
+        assert res["summary"]["ready_to_close"] and res["summary"]["ready_to_lock"] and res["summary"]["open_items"] == 0
+        assert aset["status"] == "active"
+    run(go())
