@@ -673,6 +673,10 @@ Langkah sama dengan §4h (backup BSON dulu). Tidak ada `.env` baru dan tidak ada
 - Pastikan minimal dua orang bisa memposting jurnal. Jurnal rekonsiliasi bank di atas Rp 100.000, atau yang melewati jatah
   Rp 500.000 per orang per hari, kini diajukan dulu lalu diposting orang lain. Begitu juga jurnal perolehan aset tetap dan jurnal
   dari Asisten AI. Pemegang izin `finance.sod.override` tetap bisa langsung, dan tercatat di Audit Log.
+- Isi status PKP semua vendor di Master Data › Vendors. PO dari penawaran (RFQ) memakai PPN efektif 11% untuk vendor PKP; vendor yang
+  statusnya kosong dianggap tanpa PPN.
+- Cari rekening bertanda "Gabungan dengan …" di Kas & Bank › Rekening. Dua rekening bank/e-wallet tidak boleh lagi memakai satu akun
+  GL: buat akun terpisah, supaya saldonya tidak terhitung dua kali dan rekonsiliasinya bisa cocok.
 
 **Hari kerja toko**
 
@@ -734,6 +738,16 @@ Langkah sama dengan §4h (backup BSON dulu). Tidak ada `.env` baru dan tidak ada
 22. **Peran buatan sendiri** yang hanya punya `inventory.view` tidak lagi melihat Stock Check dan Usage Log di portal Outlet. Datanya
     memang sudah ditolak server; beri izin outlet yang sesuai bila perlu.
 23. Pesanan yang sudah disetujui seseorang tidak bisa dibatalkan pembuatnya lagi, dan draf FDO ikut menahan tutup harian.
+
+**Penawaran, kasir & laporan**
+
+24. **PO draft lama dari RFQ** masih memuat PPN 12%. Batalkan lalu terima ulang penawarannya sebelum PO dikirim ke vendor.
+25. **Rekonsiliasi bank** — mutasi yang nominalnya beda lebih dari toleransi sesi (bawaan Rp 1.000) hanya bisa dicocokkan dengan alasan.
+26. **Input Poin & Voucher Redemption** kini dijaga izin halamannya. Peran bawaan yang memilikinya hanya Outlet Manager; bila kasir
+    memakai peran lain, beri `loyalty.transaction.create` dan `loyalty.redemption.create` di Admin › Peran.
+27. **Kategori** — kategori belanja hanya menerima akun beban, HPP, atau aset; kategori revenue hanya akun pendapatan. Kategori lama yang
+    akunnya tidak cocok tetap jalan sampai diubah: periksa di Master Data › Kategori.
+28. **Forecasting** — ramalan beban kini memakai rata-rata 28 hari. Peringatan Forecast Guard bisa muncul lebih awal dari biasanya.
 
 ## 5. Backup
 
