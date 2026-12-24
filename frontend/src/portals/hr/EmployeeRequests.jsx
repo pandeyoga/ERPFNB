@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Inbox, Receipt, Clock, Check, X } from "lucide-react";
-import api, { unwrap, unwrapError } from "@/lib/api";
+import api, { unwrap, errMsg } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { permitted } from "@/lib/portalGate";
 import { fmtRp, fmtDate, periodJakarta } from "@/lib/format";
@@ -32,7 +32,6 @@ const STATUS_OPTIONS = [
 ];
 
 const thisMonth = () => periodJakarta();
-const errMsg = (e, fallback) => unwrapError(e)?.message || fallback;
 
 function useDecide(kind, reload) {
   return useCallback(async (row, approve) => {

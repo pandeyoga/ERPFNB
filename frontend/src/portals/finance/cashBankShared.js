@@ -1,6 +1,6 @@
 /** Kas & Bank — data bersama halaman Rekening, Voucher, Pemindahan Dana (audit 30 Nov F3a). */
 import { useCallback, useEffect, useState } from "react";
-import api, { unwrap, unwrapError, fetchAll } from "@/lib/api";
+import api, { unwrap, errMsg, fetchAll } from "@/lib/api";
 import { permitted } from "@/lib/portalGate";
 
 export const ACCOUNT_TYPE_OPTIONS = [
@@ -14,7 +14,7 @@ export const KIND_LABEL = {
   BKM: "Bukti Kas Masuk", BKK: "Bukti Kas Keluar", BBM: "Bukti Bank Masuk", BBK: "Bukti Bank Keluar",
 };
 
-export const errMsg = (e, fallback) => unwrapError(e)?.message || fallback;
+export { errMsg };
 
 /** Rekening aktif (+ saldo buku). Rekening milik Group → tanpa konteks toko. */
 export function useCashAccounts({ includeInactive = false } = {}) {
