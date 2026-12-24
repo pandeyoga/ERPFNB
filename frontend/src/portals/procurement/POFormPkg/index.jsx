@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useState, useCallback } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowLeft, Save, Plus, Trash2, AlertTriangle, XCircle, ChevronRight, FileCheck } from "lucide-react";
-import api, { unwrap } from "@/lib/api";
+import api, { errMsg, unwrap } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MoneyInput, QtyInput } from "@/components/shared/NumberInput";
@@ -36,9 +36,11 @@ import { decodePrefill } from "@/lib/prefill";
 import { groupByVendor, leftOpen, openPrLines, prIdsOf, withPrRefs } from "../poDraft";
 import ItemUnitField, { priceIn, rescale, useItemUnits } from "../ItemUnitField";
 import UnlinkedItemNote from "../UnlinkedItemNote";
+import { TaxPercentInput, docTotals, taxFraction } from "../docTax";
 import { usePriceCheck, PriceCheckNote, priceCheckSummary } from "../priceCheck";
 const fmt = (n) => fmtNumber(n); // DUP-10: shared formatter
 
+const lineNet = (l) => Number(l.qty || 0) * Number(l.unit_cost || 0) - Number(l.discount || 0);
 const BLANK_LINE = { item_name: "", item_id: null, qty: 1, unit: "pcs", unit_cost: 0, discount: 0, tax_rate: 0, availability_status: null, ref_price: null, ref_quarter: null };
 
 export default function POForm() {
@@ -194,7 +196,7 @@ export default function POForm() {
       toast.warning("Item ditandai tidak tersedia dari vendor ini");
       // Refresh catalog
       fetchVendorCatalog(form.vendor_id);
-    } catch (_) {}
+    } catch (e) { toast.error(errMsg(e, "Gagal menandai barang tidak tersedia")); }
   };
 
   // Open alternative vendor modal for a line
@@ -240,15 +242,7 @@ export default function POForm() {
   const vendorGroups = useMemo(() => groupByVendor(form), [form]);
   const notOrdered = useMemo(() => leftOpen(form.lines, prSeed), [form.lines, prSeed]);
 
-  const totals = useMemo(() => {
-    let subtotal = 0, tax = 0;
-    form.lines.forEach(l => {
-      const lineSub = Number(l.qty || 0) * Number(l.unit_cost || 0) - Number(l.discount || 0);
-      const lineTax = lineSub * Number(l.tax_rate || 0);
-      subtotal += lineSub; tax += lineTax;
-    });
-    return { subtotal, tax, grand: subtotal + tax };
-  }, [form.lines]);
+  const totals = useMemo(() => docTotals(form.lines.map(l => ({ net: lineNet(l), rate: taxFraction(l.tax_rate) }))), [form.lines]);
 
   // Phase 9B: collect item_ids for vendor comparison panel
   const selectedItemIds = useMemo(
@@ -281,9 +275,14 @@ export default function POForm() {
 
   async function save() {
     if (!form.vendor_id) { toast.error("Vendor wajib"); return; }
-    if (form.lines.length === 0 || form.lines.some(l => !l.item_name || !l.qty)) {
-      toast.error("Lengkapi line items"); return;
+    if (form.lines.length === 0) { toast.error("Tambah minimal satu item"); return; }
+    const bad = form.lines.findIndex(l => !l.item_name || !(Number(l.qty) > 0));
+    if (bad >= 0) {
+      const name = form.lines[bad].item_name;
+      toast.error(name ? `Isi jumlah lebih dari 0 untuk ${name} (baris ${bad + 1}), atau hapus barisnya` : `Isi nama item di baris ${bad + 1}, atau hapus barisnya`); return;
     }
+    const taxed = form.lines.findIndex(l => taxFraction(l.tax_rate) > 0.5);
+    if (taxed >= 0) { toast.error(`Pajak baris ${taxed + 1} (${form.lines[taxed].item_name}) terlalu besar. Isi dalam persen, mis. 11 untuk 11%.`); return; }
     if (!form.outlet_id) { toast.error("Pilih outlet tujuan PO"); return; }
     setSaving(true);
     const saved = [];
@@ -302,7 +301,7 @@ export default function POForm() {
             qty: Number(l.qty), unit: l.unit,
             unit_cost: Number(l.unit_cost || 0),
             discount: Number(l.discount || 0),
-            tax_rate: Number(l.tax_rate || 0),
+            tax_rate: taxFraction(l.tax_rate),
             ...(l.pr_refs?.length ? { pr_refs: l.pr_refs } : {}),
           })),
           notes: form.notes,
@@ -532,15 +531,14 @@ export default function POForm() {
                 <MoneyInput value={ln.discount} aria-label={`Diskon baris ${ln._idx + 1}`} onValueChange={v => setLine(ln._idx, "discount", v)}
                   className="glass-input w-24" data-testid={`po-line-discount-${ln._idx}`} />
               ) },
-            { key: "tax_rate", label: "Pajak", numeric: true,
+            { key: "tax_rate", label: "Pajak (%)", numeric: true,
               render: (ln) => (
-                <Input type="number" step="0.01" min="0" value={ln.tax_rate} aria-label={`Tarif pajak baris ${ln._idx + 1}`} onChange={e => setLine(ln._idx, "tax_rate", e.target.value)}
-                  className="glass-input h-9 text-right tabular-nums w-20" data-testid={`po-line-tax-${ln._idx}`} />
+                <TaxPercentInput value={ln.tax_rate} aria-label={`Pajak (persen) baris ${ln._idx + 1}`}
+                  onChange={v => setLine(ln._idx, "tax_rate", v)} testId={`po-line-tax-${ln._idx}`} />
               ) },
             { key: "subtotal", label: "Subtotal", numeric: true,
               render: (ln) => {
-                const sub = Number(ln.qty || 0) * Number(ln.unit_cost || 0) - Number(ln.discount || 0);
-                const total = sub * (1 + Number(ln.tax_rate || 0));
+                const total = lineNet(ln) * (1 + taxFraction(ln.tax_rate));
                 return <span className="font-medium" data-testid={`po-line-subtotal-${ln._idx}`}>{fmtRp(total)}</span>;
               } },
           ]}

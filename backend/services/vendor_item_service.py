@@ -382,7 +382,8 @@ async def _set_availability(vendor_id: str, item_id: str, unit: Optional[str], u
     q = {"vendor_id": vendor_id, "item_id": item_id, **({"unit": unit} if unit else {})}
     res = await db.vendor_items.update_many(q, update)
     if not res.matched_count:
-        raise NotFoundError("Vendor item tidak ditemukan")
+        raise NotFoundError("Barang ini belum ada di katalog vendor tersebut. Tambahkan dulu di Katalog Vendor, "
+                            "atau pilih vendor lain untuk barang ini")
     return serialize(await db.vendor_items.find_one(q, sort=[("updated_at", -1)]))
 
 

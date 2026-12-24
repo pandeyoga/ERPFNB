@@ -139,3 +139,16 @@ test("harga vendor lain dikonversi ke satuan baris; satuan yang tidak sebanding 
   await pilih("v2");
   expect(screen.getAllByTestId("po-line-unit-cost-1")[0]).toHaveValue("2.000");   // Rp360.000/peti isi 180 = Rp2.000/butir
 });
+
+test("jumlah 0 ditolak dengan nama barang & nomor baris; pajak 11 = 11% di layar dan di kiriman", async () => {
+  await bukaForm();
+  fireEvent.change(screen.getAllByTestId("po-line-qty-1")[0], { target: { value: "0" } });
+  await act(async () => { fireEvent.click(screen.getByTestId("po-save")); });
+  expect(mockPost).not.toHaveBeenCalled();
+  expect(mockToastError).toHaveBeenCalledWith("Isi jumlah lebih dari 0 untuk telur (baris 2), atau hapus barisnya");
+  fireEvent.click(screen.getAllByTestId("po-line-remove-1")[0]);
+  fireEvent.change(screen.getAllByTestId("po-line-tax-0")[0], { target: { value: "11" } });
+  expect(screen.getByTestId("po-tax")).toHaveTextContent("Rp 1.100");   // 10 × 1.000 × 11%
+  await act(async () => { fireEvent.click(screen.getByTestId("po-save")); });
+  expect(mockPost.mock.calls[0][1].lines[0].tax_rate).toBe(0.11);
+});

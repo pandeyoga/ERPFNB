@@ -85,6 +85,31 @@ _PYD_MSG = {
 }
 
 
+# Nama kolom di layar untuk isian dokumen berbaris (PO, GR, PR, jurnal, invoice, …)
+_FIELD_LABEL = {
+    "qty": "jumlah", "qty_received": "qty diterima", "qty_rejected": "qty ditolak", "qty_ordered": "qty order",
+    "unit": "satuan", "unit_cost": "harga satuan", "unit_price": "harga satuan", "est_cost": "perkiraan harga",
+    "discount": "diskon", "tax_rate": "pajak (%)", "amount": "nominal", "dr": "debit", "cr": "kredit",
+    "item_name": "nama barang", "description": "keterangan", "payment_terms_days": "termin pembayaran (hari)",
+}
+_BOUNDS = {"greater_than", "greater_than_equal", "less_than", "less_than_equal"}
+
+
+def _num(v: float) -> str:
+    """100.0 → "100", 0.01 → "0,01", 1e13 → "10.000.000.000.000"."""
+    return f"{v:,.4f}".rstrip("0").rstrip(".").translate(str.maketrans(",.", ".,"))
+
+
+def _where(typ: str, loc: tuple) -> str:
+    """Letak galat untuk awal pesan: "Baris 2, harga satuan: ". Tanpa ini pengguna hanya membaca "Maksimal 100"."""
+    name = next((p for p in reversed(loc) if isinstance(p, str)), "")
+    row = next((p for p in loc if isinstance(p, int)), None)
+    label = _FIELD_LABEL.get(name, "" if row is None else name)
+    if row is not None and isinstance(loc[-1], str):
+        return f"Baris {row + 1}, {label}: "
+    return f"{label[0].upper()}{label[1:]}: " if label and row is None and typ in _BOUNDS else ""
+
+
 def pydantic_errors(errors: list) -> list[dict]:
     """`RequestValidationError.errors()` → daftar galat amplop standar `{code, field, message}` (pesan ID).
 
@@ -97,9 +122,11 @@ def pydantic_errors(errors: list) -> list[dict]:
         msg = e.get("msg") or "tidak valid"
         if tmpl:
             try:
-                msg = tmpl.format(**{k: str(v).replace(" or ", " atau ") for k, v in ctx.items()})
+                msg = tmpl.format(**{k: _num(v) if isinstance(v, float) else str(v).replace(" or ", " atau ")
+                                     for k, v in ctx.items()})
             except (KeyError, IndexError):
                 msg = tmpl.split(" {")[0]
+            msg = _where(typ, e.get("loc") or ()) + msg
         elif typ == "value_error":
             msg = msg.removeprefix("Value error, ")
         out.append({"code": "VALIDATION_ERROR",

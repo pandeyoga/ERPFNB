@@ -301,7 +301,7 @@ async def create_po(payload: dict, *, user: dict) -> dict:
         # money-ok: harga satuan (ADR-0004), bukan nominal
         unit_cost = float(ln.get("unit_cost", 0) or 0)   # tarif per satuan (desimal), bukan nominal
         discount = to_cents(ln.get("discount") or 0, rounding=HALF_UP)
-        tax_rate = float(ln.get("tax_rate", 0) or 0)
+        tax_rate = tax_fraction(ln.get("tax_rate"), f"Baris {i + 1}: ", field=f"lines[{i}].tax_rate")
         # FIN-14: PO lines must be economically valid (qty>0, no negative price/discount, sane tax)
         if qty <= 0:
             raise ValidationError(f"Baris {i + 1}: qty harus > 0", field=f"lines[{i}].qty")
@@ -310,10 +310,6 @@ async def create_po(payload: dict, *, user: dict) -> dict:
         gross = inv_valuation.amount_sen(qty, unit_cost)
         if discount > gross:
             raise ValidationError(f"Baris {i + 1}: diskon melebihi nilai baris", field=f"lines[{i}].discount")
-        if tax_rate > 1:
-            tax_rate = tax_rate / 100  # "11" (percent) → 0.11 fraction, like payments do
-        if not 0 <= tax_rate <= 0.5:
-            raise ValidationError(f"Baris {i + 1}: tarif pajak tidak wajar", field=f"lines[{i}].tax_rate")
         rows.append((ln, qty, unit_cost, discount, tax_rate, gross - discount))
     taxes = doc_tax([r[5] for r in rows], [r[4] for r in rows])
     lines = [{**ln, "qty": qty, "unit_cost": unit_cost, **dual("discount", discount), "tax_rate": tax_rate,
@@ -902,6 +898,17 @@ def _gr_receipt_movements(gr: dict, lines: list[dict]) -> list[dict]:
             for ln in lines if float(ln.get("qty_received") or 0) > 0]
 
 
+def tax_fraction(rate, where: str = "", *, field: str = "tax_rate") -> float:
+    """Tarif pajak dokumen pembelian → pecahan. Diterima sebagai persen (11) atau pecahan (0.11); satu aturan untuk PO dan
+    GR (dulu GR menolak 11 dengan "Maksimal 1.0"). Di atas 50% = salah satuan."""
+    r = float(rate or 0)
+    if r > 1:
+        r = round(r / 100, 6)
+    if not 0 <= r <= 0.5:
+        raise ValidationError(f"{where}Tarif pajak tidak wajar. Isi dalam persen, mis. 11 untuk 11%", field=field)
+    return r
+
+
 def doc_tax(nets: list[int], rates: list[float]) -> list[int]:
     """PPN dokumen pembelian per tarif (ADR-0012 §3 "PPN tingkat dokumen lalu dibagi"): Σ DPP baris bertarif sama ×
     tarif, dibulatkan SEKALI ke sen (HALF_UP, sama dengan header PO/GR sebelumnya), lalu dibagi ke baris sebanding DPP
@@ -1036,7 +1043,7 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
         raise ValidationError(f"Item {ln.get('item_name') or ln.get('item_id')} tidak ada di PO", field="lines")
 
     lines: list[dict] = []
-    header_tax_rate = float(payload.get("tax_rate", 0) or 0)
+    header_tax_rate = tax_fraction(payload.get("tax_rate"))
     for ln in payload["lines"]:
         qty = float(ln.get("qty_received", 0) or 0)
         rejected = float(ln.get("qty_rejected", 0) or 0)
@@ -1061,7 +1068,7 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
             received_before[idx] = received_before.get(idx, 0.0) + qty
             # money-ok: harga satuan (ADR-0004), bukan nominal
             unit_cost = float(pl.get("unit_cost", 0) or 0)
-            tax_rate = float(pl.get("tax_rate", 0) or 0)
+            tax_rate = tax_fraction(pl.get("tax_rate"))
             discount = prorate(read_cents(pl, "discount"), qty, ordered) if ordered else 0   # sen, sebanding qty
             item_id, item_name, unit = pl.get("item_id"), pl.get("item_name", ln.get("item_name", "")), pl.get("unit", ln.get("unit", "pcs"))
         else:

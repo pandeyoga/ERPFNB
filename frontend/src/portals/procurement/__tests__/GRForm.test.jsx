@@ -51,3 +51,41 @@ test("M-130: nama yang diketik ulang melepas item lama dan memberi tahu akibatny
   fireEvent.change(input, { target: { value: "Keju" } });
   expect(screen.getAllByTestId("gr-line-unlinked-0").length).toBeGreaterThan(0);
 });
+
+test("total GR = yang dibukukan server: diskon & pajak tiap baris PO, bukan pajak baris pertama untuk semua", async () => {
+  mockSearch = "po=po1";
+  const po = { ...PO, lines: [{ item_id: "susu", item_name: "Susu", qty: 3, unit: "l", unit_cost: 33333.33, discount: 10000, tax_rate: 0.11 },
+    { item_name: "Serbet", qty: 2, unit: "pcs", unit_cost: 100000 }] };
+  mockGet.mockImplementation((url) => Promise.resolve({ data: { data: url === "/procurement/pos" ? [po] : [] } }));
+  render(<GRForm />);
+  fireEvent.change((await screen.findAllByTestId("gr-line-qty-0"))[0], { target: { value: "2" } });
+  expect(screen.getByTestId("gr-subtotal")).toHaveTextContent("Rp 260.000");
+  expect(screen.getByTestId("gr-tax-label")).toHaveTextContent("Pajak (11%)");
+  expect(screen.getByTestId("gr-tax-amount")).toHaveTextContent("Rp 6.600");
+  expect(screen.getByTestId("gr-grand-total")).toHaveTextContent("Rp 266.600");
+  expect(screen.getAllByTestId("gr-line-total-0")[0]).toHaveTextContent("Diskon Rp 6.667 · Pajak 11%");
+  expect(screen.queryByTestId("gr-tax-rate")).toBeNull();            // tarif ikut PO, tidak bisa diisi
+  await act(async () => { fireEvent.click(screen.getByTestId("gr-save")); });
+  expect(mockPost.mock.calls[0][1].tax_rate).toBeUndefined();
+});
+
+window.HTMLElement.prototype.scrollIntoView = () => {};
+test("GR tanpa PO: pajak dalam persen dan satuan dipilih dari satuan barangnya (harga ikut satuan)", async () => {
+  mockSearch = "";
+  mockGet.mockImplementation((url) => Promise.resolve({ data: { data: {
+    "/ai/items/suggest": [{ id: "gula", name: "Gula", code: "G", unit: "kg", last_price: 15000 }],
+    "/procurement/item-units": { gula: [{ unit: "kg", factor: 1 }, { unit: "karung", factor: 25 }] },
+  }[url] ?? null } }));
+  render(<GRForm />);
+  const input = screen.getAllByTestId("gr-line-item-0")[0];
+  act(() => input.focus());
+  fireEvent.change(input, { target: { value: "gu" } });
+  fireEvent.click(await screen.findByTestId("ia-result-gula"));
+  const unit = (await screen.findAllByRole("combobox", { name: "Unit baris 1" }))[0];
+  fireEvent.click(unit);
+  fireEvent.click(await screen.findByRole("option", { name: "karung (25 kg)" }));
+  expect(screen.getAllByTestId("gr-line-cost-0")[0]).toHaveValue(375000);
+  fireEvent.change(screen.getByTestId("gr-tax-rate"), { target: { value: "11" } });
+  expect(screen.getByTestId("gr-tax-label")).toHaveTextContent("Pajak (11%)");
+  expect(screen.getByTestId("gr-grand-total")).toHaveTextContent("Rp 416.250");
+});

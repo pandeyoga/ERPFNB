@@ -273,3 +273,59 @@ def test_kartu_payment_run_ikut_bulan_wib(db, monkeypatch):
         return await pr.kpi()
     k = run(go())
     assert k["period"] == "2026-12" and k["posted_this_month"] == {"count": 1, "amount": 1_000_000}
+
+
+# ───────────────────────────── pembelian: pajak, satuan, pesan baris ─────────────────────────────
+
+def _err(model, body) -> str:
+    from pydantic import ValidationError as Pyd
+    from core.exceptions import pydantic_errors
+    with pytest.raises(Pyd) as e:
+        model.model_validate(body)
+    return pydantic_errors(e.value.errors())[0]["message"]
+
+
+def test_galat_isian_menyebut_baris_dan_nama_kolom():
+    """Dulu hanya "Harus lebih besar dari 0.0" / "Maksimal 1.0"."""
+    from models.money_in import GoodsReceiptIn
+    from models.procurement_in import PurchaseOrderIn
+    ln = {"item_name": "Gula", "qty": 1, "unit_cost": 1000}
+    assert _err(PurchaseOrderIn, {"lines": [ln, {**ln, "qty": 0}]}) == "Baris 2, jumlah: Harus lebih besar dari 0"
+    assert _err(PurchaseOrderIn, {"lines": [{**ln, "tax_rate": 1100}]}) == "Baris 1, pajak (%): Maksimal 100"
+    assert _err(GoodsReceiptIn, {"vendor_id": "v", "outlet_id": "o", "tax_rate": 1100,
+                                 "lines": [{"qty_received": 1}]}) == "Pajak (%): Maksimal 100"
+
+
+@pytest.mark.parametrize("rate", [11, 0.11])
+def test_pajak_gr_tanpa_po_menerima_persen_dan_pecahan(db, frozen, rate):
+    from core.exceptions import ValidationError
+    from models.money_in import GoodsReceiptIn
+    from services import procurement_service as ps
+
+    async def go():
+        await _world(db)
+        body = {"vendor_id": "v-1", "outlet_id": "o-1", "receive_date": _d(1), "invoice_no": "INV-T", "tax_rate": rate,
+                "lines": [{"item_id": "beras", "item_name": "Beras", "unit": "kg", "qty_received": 10, "unit_cost": 100_000}]}
+        gr = await ps.post_gr(GoodsReceiptIn.model_validate(body).model_dump(exclude_unset=True), user=A)
+        with pytest.raises(ValidationError, match="mis. 11 untuk 11%"):
+            await ps.post_gr({**body, "invoice_no": "INV-U", "tax_rate": 90}, user=A)
+        return gr
+    gr = run(go())
+    assert (gr["lines"][0]["tax_rate"], gr["tax_total"], gr["grand_total"]) == (0.11, 110_000, 1_110_000)
+
+
+def test_total_gr_mengikuti_diskon_dan_pajak_tiap_baris_po(db, frozen):
+    """Contoh penguji: dua baris, hanya baris pertama kena pajak & diskon. Angka ini juga dipakai tes layar
+    (`procurement/__tests__/docTax.test.jsx`) supaya total di form = yang dibukukan."""
+    from services import procurement_service as ps
+
+    async def go():
+        await _world(db)
+        po = await ps.create_po({"vendor_id": "v-1", "outlet_id": "o-1", "lines": [
+            {"item_id": "beras", "item_name": "Beras", "unit": "kg", "qty": 3, "unit_cost": 33_333.33, "discount": 10_000, "tax_rate": 11},
+            {"item_name": "Serbet", "unit": "pcs", "qty": 2, "unit_cost": 100_000}]}, user=A)
+        await db.purchase_orders.update_one({"id": po["id"]}, {"$set": {"status": "sent"}})
+        return await ps.post_gr({"po_id": po["id"], "vendor_id": "v-1", "outlet_id": "o-1", "receive_date": _d(0), "invoice_no": "INV-D",
+                                 "lines": [{"po_line_index": 0, "qty_received": 2}, {"po_line_index": 1, "qty_received": 2}]}, user=A)
+    gr = run(go())
+    assert (gr["subtotal"], gr["tax_total"], gr["grand_total"]) == (259_999.99, 6_600, 266_599.99)
