@@ -7,6 +7,8 @@ produsen asli.
 """
 import pytest
 
+from core import clock
+from tests.inprocess_api import client, make_user
 from tests.test_p2_finance_controls import A
 from tests.test_uat_g import _journal, _sale, _second_outlet, _two_months, at, db, run  # noqa: F401 — db, at = fixture
 
@@ -184,4 +186,114 @@ def test_ap_exposure_is_the_official_open_balance(db, at):  # noqa: F811
         month = {x["dim_month"]: x["ap_exposure"] for x in
                  (await report_builder(dimensions=["month"], metrics=["ap_exposure"]))["rows"]}
         assert month == {"2026-11": 180_000, "2026-12": 150_000}
+    run(go())
+
+
+# ───────────────────────────── 4: jam voucher ─────────────────────────────
+def test_voucher_times_are_sent_with_a_zone(db, at):  # noqa: F811
+    """MongoDB mengembalikan datetime tanpa zona; tanpa offset, browser membacanya sebagai jam setempat (7 jam lebih awal)."""
+    from models.reward import RewardCreate
+    from services import customer_service, loyalty_service, reward_service
+
+    async def go():
+        cust = await customer_service.create_customer_from_phone(db, "081234567890")
+        await loyalty_service.create_transaction(db, cust.id, "earn", 1_000, description="uji")
+        rw = await reward_service.create_reward(db, RewardCreate(
+            name="Kopi", description="Satu gelas", points_required=100, category="voucher", discount_type="fixed",
+            discount_value=20_000))
+        red = await reward_service.redeem_reward(db, cust.id, rw.id)
+        hdr = await make_user(db, ["*"])
+        async with client() as c:
+            async def get(path):
+                r = await c.get(path, headers=hdr)
+                assert r.status_code == 200, r.text
+                return r.json()
+            listed = (await get("/api/admin/loyalty/redemptions"))["items"][0]
+            r = await c.post("/api/outlet/vouchers/claim", headers=hdr, json={"code": red.voucher_code})
+            assert r.json()["data"]["success"], r.text
+            today = (await get("/api/outlet/vouchers/today"))["data"][0]
+            member = (await get("/api/admin/loyalty/customers"))["items"][0]
+        saved = await db.redemptions.find_one({"id": red.id})
+        assert clock.parse_instant(listed["expires_at"]) == clock.as_utc(saved["expires_at"])
+        return [listed["created_at"], listed["expires_at"], today["claimed_at"], member["created_at"]]
+
+    for stamp in run(go()):
+        assert stamp.endswith("+00:00"), stamp
+
+
+# ───────────────────────────── 5: jumlah temuan berat ─────────────────────────────
+def test_finished_findings_are_not_counted_as_severe(db, at):  # noqa: F811
+    """Overview menulis 20 berat, daftar temuan 19: ringkasan ikut menghitung yang sudah selesai."""
+    from services._anomaly.queries import list_events, open_summary, summary, triage_event
+    from services._anomaly.storage_notif import upsert_event
+
+    async def go():
+        await _second_outlet(db)
+        ids = [(await upsert_event({"type": "sales_deviation", "severity": sev, "source_type": "daily_sales",
+                                    "source_id": f"ds-{i}", "outlet_id": outlet, "title": f"Temuan {i}", "message": "uji"}))["id"]
+               for i, (sev, outlet) in enumerate([("severe", "o-1"), ("severe", "o-1"), ("severe", "o-2"), ("mild", "o-2")])]
+        await triage_event(ids[0], new_status="resolved", note="sudah dicek", user=A)
+        old = ids[2]            # terdeteksi lama, tetapi belum selesai
+        await db.anomaly_events.update_one({"id": old}, {"$set": {"created_at": "2026-11-01T00:00:00+00:00"}})
+        s = await summary.__wrapped__(days=7)
+        assert s["counts"] == {"severe": 1, "mild": 1, "open": 2, "total": 3, "resolved": 1}
+        assert (sum(t["severe"] for t in s["by_type"]), sum(o["total"] for o in s["by_outlet"])) == (1, 2)
+        assert ids[0] not in [e["id"] for e in s["recent"]]
+        meta = (await list_events(status="unresolved"))[1]
+        official = await open_summary(limit=0)
+        assert s["open_all"] == {"count": meta["total"], "severe": meta["severity_counts"]["severe"]} == {
+            "count": official["count"], "severe": official["severe"]} == {"count": 3, "severe": 2}
+        assert (await summary.__wrapped__(days=7, outlet_ids=["o-2"]))["open_all"] == {"count": 2, "severe": 1}
+    run(go())
+
+
+# ───────────────────────────── 6: kemarin belum dilaporkan ─────────────────────────────
+def test_yesterday_without_reports_is_not_zero(db, at):  # noqa: F811
+    from services import daily_briefing_service, owner_digest_service as od, report_schedule_service
+    at("2026-12-24")
+
+    async def texts() -> list:
+        p = await od.build_digest_payload.__wrapped__(None)
+        brief = await daily_briefing_service._aggregate_briefing_data(None)
+        return [p, brief, od.render_telegram_text(p), od.render_whatsapp_text(p), od.render_inapp(p)["body"],
+                od.render_email_html(p)[1], (await report_schedule_service._build_owner_daily_digest())["text"],
+                daily_briefing_service._build_briefing_prompt(brief, "Pemilik", "pagi", "Selamat pagi")]
+
+    async def go():
+        await _second_outlet(db)
+        for o in ("o-1", "o-2"):
+            await _sale(db, "2026-12-16", 1_000_000, o)
+        p, brief, *messages = await texts()
+        assert p["yesterday_report"] == {"reported": 0, "expected": 2, "missing": ["Toko Dua", "Toko Satu"],
+                                         "awaiting_validation": 0}
+        assert brief["yesterday_delta_pct"] is None                         # dulu "turun 100%"
+        for text in messages:
+            assert "belum ada laporan (0 dari 2 toko)" in text, text
+
+        await _sale(db, "2026-12-23", 1_500_000, "o-1")
+        p, brief, *messages = await texts()
+        assert (p["yesterday_total"], p["yesterday_report"]["missing"], brief["yesterday_delta_pct"]) == (1_500_000, ["Toko Dua"], None)
+        for text in messages:
+            assert "(1 dari 2 toko sudah melapor; belum: Toko Dua)" in text, text
+
+        await _sale(db, "2026-12-23", 1_500_000, "o-2")
+        p, brief, *messages = await texts()
+        assert p["yesterday_report"]["missing"] == [] and brief["yesterday_delta_pct"] == 50.0
+        assert all("belum" not in text for text in messages)
+    run(go())
+
+
+# ───────────────────────────── 23: laporan sudah diajukan dari perangkat lain ─────────────────────────────
+def test_saving_after_submit_says_why(db, at):  # noqa: F811
+    from core.exceptions import ValidationError
+    from services import outlet_service
+    at("2026-12-24")
+
+    async def go():
+        await _second_outlet(db)
+        await _sale(db, "2026-12-23", 1_000_000)
+        with pytest.raises(ValidationError) as e:
+            await outlet_service.upsert_daily_sales_draft({"outlet_id": "o-1", "sales_date": "2026-12-23"}, user=A)
+        assert e.value.code == "DAILY_SALES_SUBMITTED"
+        assert "Penjualan 23 Des 2026 toko ini sudah diajukan" in e.value.message
     run(go())

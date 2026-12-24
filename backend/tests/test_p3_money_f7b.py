@@ -223,7 +223,8 @@ async def _readers(db, ctx) -> dict:
     res = await datasets.run(USER, DATASET_SPECS["ds_sales"], for_export=True)
     out["ds_csv"] = _csv_numbers(datasets.to_file(res, "csv", "Penjualan")[0])
     out["ds_xlsx"] = _xlsx_numbers(datasets.to_file(res, "xlsx", "Penjualan")[0])
-    out["digest"] = await owner_digest_service.build_digest_payload(None)
+    from tests.test_p3_money_f3 import tanpa_status_lapor
+    out["digest"] = tanpa_status_lapor(await owner_digest_service.build_digest_payload(None))
     out["fg_exp"] = await fg.check_expense(amount=7_654_321.55, outlet_id="o-1")
     out["fg_rev"] = await fg.check_expense(amount=1_234_567.89, kind="revenue")
     await fg.log_verdict(verdict={**out["fg_exp"], "severity": "mild"}, source_type="petty_cash", source_id="pc-1",

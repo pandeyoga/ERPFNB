@@ -153,8 +153,9 @@ export default function OwnerHome() {
   // Derived
   const summary = home?.summary || {};
   const today = todaySales(summary);
-  const openAnomalies = anomalySummary?.counts?.open ?? 0;
-  const severeAnomalies = anomalySummary?.counts?.severe ?? 0;
+  // Semua yang belum selesai, sama dengan halaman Anomaly Detection yang dibuka kartunya (bukan hanya 7 hari terakhir)
+  const openAnomalies = anomalySummary?.open_all?.count ?? anomalySummary?.counts?.open ?? 0;
+  const severeAnomalies = anomalySummary?.open_all?.severe ?? anomalySummary?.counts?.severe ?? 0;
   const totalPending = approvalCounts?.total ?? 0;
 
   // Pintasan eksekutif saja (portal lain ada di sidebar), disaring sesuai izin route-nya.

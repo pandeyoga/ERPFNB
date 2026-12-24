@@ -16,13 +16,14 @@ from __future__ import annotations
 import logging
 import uuid
 from datetime import datetime, timezone, date, timedelta
+from html import escape
 from typing import Optional
 
 from core.db import get_db, serialize
 from core.money import cents_to_float, legacy_to_cents, read_cents
-from services import outlet_reads
+from services import outlet_reads, sales_days
 from services._finance import reads as finance_reads
-from core.clock import today_local
+from core.clock import date_label, today_local
 from utils.rupiah import rp
 
 logger = logging.getLogger("aurora.report_schedule")
@@ -84,14 +85,15 @@ async def _build_owner_daily_digest() -> dict:
     - Anomali terbuka = `services._anomaly.queries.open_summary` (status open/acknowledged/investigating).
     """
     db = get_db()
-    from core.clock import today_local
-    yesterday = (today_local() - timedelta(days=1)).isoformat()
+    day = today_local() - timedelta(days=1)
+    yesterday = day.isoformat()
 
     # Sales yesterday
     sales_agg = [{"_id": s["_id"], "total": cents_to_float(int(s["total"])), "covers": s["trx"]}   # Σ sen → rupiah
                  for s in await outlet_reads.sales_totals(group_by="outlet_id", order="total_desc", on=yesterday,
                                                           status=outlet_reads.SALES_VALIDATED)]
     total_sales = sum(s["total"] for s in sales_agg)
+    total_text = sales_days.day_total_text(rp(total_sales), await sales_days.day_report(day))   # belum lapor ≠ Rp 0
 
     # Anomali terbuka — fungsi resmi domain anomali
     from services._anomaly.queries import open_summary
@@ -110,25 +112,25 @@ async def _build_owner_daily_digest() -> dict:
         outlet_lines.append(f"  {name}: {rp(s['total'])} ({s['covers']} covers)")
 
     text = (
-        f"📊 *FnB ERP Daily Digest — {yesterday}*\n\n"
-        f"💰 Total Penjualan: {rp(total_sales)}\n"
-        f"🏪 Outlet aktif kemarin: {len(sales_agg)}\n"
+        f"📊 *FnB ERP Daily Digest — {date_label(yesterday)}*\n\n"
+        f"💰 Total Penjualan: {total_text}\n"
+        f"🏪 Toko yang sudah melapor: {len(sales_agg)}\n"
         + ("\n".join(outlet_lines) + "\n" if outlet_lines else "")
         + f"\n⚠️  Anomali terbuka: {open_anomalies} ({severe_anomalies} severe)\n"
         f"📋 Persetujuan tertunda: {pending}\n\n"
         f"Lihat detail di FnB Group ERP → Owner Cockpit"
     )
     html = f"""<div style='font-family:sans-serif;max-width:600px'>
-<h2 style='color:#1C1510'>Daily Digest — {yesterday}</h2>
-<p><strong>Total Penjualan:</strong> {rp(total_sales)}</p>
-<p><strong>Outlet aktif:</strong> {len(sales_agg)}</p>
+<h2 style='color:#1C1510'>Daily Digest — {date_label(yesterday)}</h2>
+<p><strong>Total Penjualan:</strong> {escape(total_text)}</p>
+<p><strong>Toko yang sudah melapor:</strong> {len(sales_agg)}</p>
 <ul>{''.join(f'<li>{l.strip()}</li>' for l in outlet_lines)}</ul>
 <p><strong>Anomali terbuka:</strong> {open_anomalies} ({severe_anomalies} severe)</p>
 <p><strong>Persetujuan tertunda:</strong> {pending}</p>
 <p><a href='/owner'>Buka FnB ERP Owner Cockpit →</a></p>
 </div>"""
     return {
-        "subject": f"FnB ERP Daily Digest — {yesterday}",
+        "subject": f"FnB ERP Daily Digest — {date_label(yesterday)}",
         "text": text,
         "html": html,
         "stats": {"total_sales": total_sales, "outlets": len(sales_agg), "anomalies": open_anomalies,
