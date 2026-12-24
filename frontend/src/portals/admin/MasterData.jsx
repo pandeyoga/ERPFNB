@@ -27,6 +27,7 @@ import { permitted } from "@/lib/portalGate";
 import { fetchAll } from "@/lib/api";
 import { fmtRp } from "@/lib/format";
 import ConversionUnitsField from "./ConversionUnitsField";
+import { cashLikeCoas } from "@/portals/finance/cashBankShared";
 /** Schema: which fields each entity has, plus labels.
  *  Label field TANPA tanda "*": penanda wajib dirender otomatis dari `required`.
  *  `singular` dipakai untuk tombol/judul dialog ("Tambah Item", "Edit Vendor"). */
@@ -209,8 +210,8 @@ const SCHEMA = {
       { key: "account_number", label: "No. Rekening", required: true },
       // M-390: rekening tanpa akun ditolak Payment, Voucher & rekonsiliasi (dulu diam-diam dicatat ke bank utama)
       { key: "gl_account_id", label: "Akun GL (akun buku besar)", type: "ref", ref: "chart-of-accounts",
-        requiredWhenActive: true, postableOnly: true, refTypes: ["asset"], emptyLabel: "— pilih akun kas/bank —",
-        help: "Uang masuk dan keluar rekening ini dicatat ke akun ini. Pakai satu akun untuk tiap rekening." },
+        requiredWhenActive: true, postableOnly: true, refPick: cashLikeCoas, emptyLabel: "— pilih akun kas/bank —",
+        help: "Uang masuk dan keluar rekening ini dicatat ke akun ini. Satu akun hanya untuk satu rekening bank." },
       { key: "currency", label: "Mata Uang", default: "IDR" },
       { key: "active", label: "Aktif", type: "bool", default: true },
     ],
@@ -710,8 +711,8 @@ function RefField({ field, value, onChange }) {
     queryFn: async () => unwrap(await fetchAll(`/master/${field.ref}`, { active: true })) || [],
     staleTime: 5 * 60 * 1000,
   });
-  const opts = rows.filter((r) => (!field.postableOnly || r.is_postable !== false)
-    && (!field.refTypes || field.refTypes.includes(r.type)));
+  const usable = rows.filter((r) => !field.postableOnly || r.is_postable !== false);
+  const opts = field.refPick ? field.refPick(usable, value) : usable;
   return (
     <div className="space-y-1.5" data-testid={`master-field-${field.key}`}>
       <FieldLabel field={field} />

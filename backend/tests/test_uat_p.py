@@ -9,6 +9,7 @@ import pytest
 
 from tests import test_p3_money_f2 as f2
 from tests.test_p3_money_f2 import A, B, run
+from tests.test_p2_finance_controls import _je
 from tests.test_p3_money_f3 import _d, _sales, db, frozen  # noqa: F401 — fixture dipakai bersama (dunia F2/F3)
 from tests.test_uat_e import _credit, _recon, _settle_world, _world
 
@@ -171,3 +172,57 @@ def test_pencocokan_manual_beda_nominal_harus_dikonfirmasi(db, frozen):
         with pytest.raises(ValidationError, match="Rp 6.000.000 masuk.*Rp 6.000.000 keluar"):
             await rt.manual_match(near["id"], "r2", ReconMatchIn(target_type="payment_request", target_id=r["pay_ids"][0]), user=A)
     run(go())
+
+
+# ───────────────────────────── satu akun GL untuk dua rekening ─────────────────────────────
+
+def test_dua_rekening_bank_tidak_boleh_satu_akun_gl(db, frozen):
+    """Dulu tersimpan tanpa peringatan dan total saldo buku menghitung akun itu dua kali."""
+    from core.exceptions import ValidationError
+    from routers import master
+    from services import cash_bank_service as cb
+    super_a = {**A, "permissions": ["*"]}
+
+    async def go():
+        ctx = await _world(db)
+        coa, bank = ctx["coa"], ctx["bank"]
+        baru = {"code": "BCA-2", "name": "BCA Kedua", "type": "bank", "bank": "BCA", "account_number": "456"}
+        for simpan in (cb.save_account({**baru, "gl_account_id": coa["1110"]}, user=A),
+                       cb.save_account({"code": "KAS-X", "name": "Kas Pusat", "type": "cash", "gl_account_id": coa["1110"]}, user=A),
+                       master.create_entity("bank-accounts", {k: v for k, v in {**baru, "gl_account_id": coa["1110"]}.items()
+                                                              if k != "type"}, user=super_a)):
+            with pytest.raises(ValidationError) as e:
+                await simpan
+            assert e.value.code == "ACCOUNT_GL_SHARED" and f"{bank['name']} ({bank['code']})" in str(e.value)
+        dua = await cb.save_account({**baru, "gl_account_id": coa["1111"]}, user=A)
+        with pytest.raises(ValidationError):
+            await cb.save_account({"gl_account_id": coa["1110"]}, user=A, account_id=dua["id"])
+        # data lama yang sudah kembar: field lain tetap bisa diubah, dinonaktifkan pun bisa; diaktifkan lagi = dicek
+        await db.bank_accounts.update_one({"id": dua["id"]}, {"$set": {"gl_account_id": coa["1110"]}})
+        assert (await cb.save_account({"name": "BCA Lama", "gl_account_id": coa["1110"]}, user=A, account_id=dua["id"]))["name"] == "BCA Lama"
+        await cb.save_account({"active": False}, user=A, account_id=dua["id"])
+        with pytest.raises(ValidationError):
+            await cb.save_account({"active": True}, user=A, account_id=dua["id"])
+        # rekening pengganti boleh memakai akun rekening yang sudah nonaktif
+        await cb.save_account({"active": False}, user=A, account_id=bank["id"])
+        assert (await cb.save_account({"active": True}, user=A, account_id=dua["id"]))["active"]
+        return {r["code"]: r["has_journal"] for r in await cb.list_accounts(include_inactive=True)}
+
+    assert run(go()) == {"BCA-1": False, "BCA-2": False}
+
+
+def test_kas_kecil_per_toko_boleh_berbagi_akun(db, frozen):
+    """Bagan akun bawaan hanya punya satu akun Petty Cash untuk semua toko (`seed_phase11_demo`): pola itu tetap sah."""
+    from core.exceptions import ValidationError
+    from services import cash_bank_service as cb
+
+    async def go():
+        ctx = await _settle_world(db)
+        kas = {"type": "petty_cash", "gl_account_id": ctx["coa"]["1102"]}
+        await cb.save_account({**kas, "code": "PC-1", "name": "Kas Kecil Satu", "outlet_id": "o-1"}, user=A)
+        await cb.save_account({**kas, "code": "PC-2", "name": "Kas Kecil Kemang", "outlet_id": ctx["o2"]}, user=A)
+        with pytest.raises(ValidationError, match="PC-1"):
+            await cb.save_account({**kas, "code": "PC-3", "name": "Kas Kecil Satu B", "outlet_id": "o-1"}, user=A)
+        await _je(ctx, 250_000)
+        return {r["code"]: r["has_journal"] for r in await cb.list_accounts()}
+    assert run(go()) == {"BCA-1": True, "PC-1": False, "PC-2": False}

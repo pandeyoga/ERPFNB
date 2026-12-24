@@ -17,6 +17,7 @@ import SimpleSelect from "@/components/shared/SimpleSelect";
 import WithholdingNotice from "./WithholdingNotice";
 import { COST_OUTLET_REQUIRED, useCostOutlet } from "./costOutlet";
 import { useWithholdingTypes, withholdingProblem } from "./withholding";
+import { activeOnly } from "./cashBankShared";
 
 // Jenis PPh 23 / 4(2) + tarif TIDAK ditulis di sini: dari backend `GET /tax/types?date=<tanggal>` (satu sumber
 // berlaku-tanggal `services/tax_rules_id.WITHHOLDING_OBJECTS`; dulu salinan dengan tarif konstruksi PP 51/2008),
@@ -80,7 +81,7 @@ export default function PaymentForm() {
         setVendors(unwrap(vRes) || []);
         setEmployees(unwrap(eRes) || []);
         setCoas((unwrap(cRes) || []).filter(c => c.is_postable && c.active));
-        setBanks(unwrap(bRes) || []);
+        setBanks(activeOnly(unwrap(bRes)));
         setUnpaidGrs(unwrap(gRes) || []);
         if (taxRes?.data?.success) setTaxConfig(taxRes.data.data);
       } catch (e) {

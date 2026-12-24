@@ -21,6 +21,7 @@ import {
 import LoadingState from "@/components/shared/LoadingState";
 import EmptyState from "@/components/shared/EmptyState";
 import PageHeader from "@/components/shared/PageHeader";
+import { activeOnly } from "./cashBankShared";
 
 export default function PaymentRunTemplateList({ embedded = false }) {
   const navigate = useNavigate();
@@ -297,7 +298,7 @@ function CreateTemplateDialog({ onClose, onCreated }) {
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    api.get("/master/bank-accounts?page=1&per_page=50").then(r => setBanks(unwrap(r) || [])).catch(() => {});
+    api.get("/master/bank-accounts?page=1&per_page=50").then(r => setBanks(activeOnly(unwrap(r)))).catch(() => {});
   }, []);
 
   async function handleSubmit() {

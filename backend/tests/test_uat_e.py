@@ -141,7 +141,7 @@ def test_m390_master_data_requires_gl_account_for_bank_accounts(db, frozen):
             with pytest.raises(ValidationError) as e:
                 await master.create_entity("bank-accounts", {**body, **gl}, user=MASTER_USER)
             assert e.value.field == "gl_account_id" and "Akun GL" in str(e.value)
-        ok = (await master.create_entity("bank-accounts", {**body, "gl_account_id": ctx["coa"]["1110"]},
+        ok = (await master.create_entity("bank-accounts", {**body, "gl_account_id": ctx["coa"]["1111"]},
                                          user=MASTER_USER))["data"]
         with pytest.raises(ValidationError):
             await master.update_entity("bank-accounts", ok["id"], {"gl_account_id": ""}, user=MASTER_USER)
@@ -152,9 +152,9 @@ def test_m390_master_data_requires_gl_account_for_bank_accounts(db, frozen):
         assert e.value.field == "gl_account_id"
         off = await master.update_entity("bank-accounts", "ba-lama", {"active": False}, user=MASTER_USER)
         assert off["data"]["active"] is False
-        on = await master.update_entity("bank-accounts", "ba-lama", {"active": True, "gl_account_id": ctx["coa"]["1110"]},
+        on = await master.update_entity("bank-accounts", "ba-lama", {"active": True, "gl_account_id": ctx["coa"]["1120"]},
                                         user=MASTER_USER)
-        assert on["data"]["gl_account_id"] == ctx["coa"]["1110"]
+        assert on["data"]["gl_account_id"] == ctx["coa"]["1120"]
 
     run(go())
 

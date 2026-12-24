@@ -24,6 +24,7 @@ import { ApprovalButtons, ApprovalNote, confirmApprove, viewerDecision } from "@
 import { useAuth } from "@/lib/auth";
 import { permitted } from "@/lib/portalGate";
 import { canOpenPath } from "@/lib/unifiedNav";
+import { activeOnly } from "./cashBankShared";
 
 const LIST_PATH = "/finance/ap?tab=payments";
 
@@ -58,7 +59,7 @@ export default function PaymentDetail() {
   const mayPay = permitted(user, "finance.payment.mark_paid");
   useEffect(() => { load(); }, [load]);
   useEffect(() => {      // hanya untuk dialog Tandai dibayar
-    if (mayPay) api.get("/master/bank-accounts?page=1&per_page=50").then((r) => setBanks(unwrap(r) || [])).catch(() => {});
+    if (mayPay) api.get("/master/bank-accounts?page=1&per_page=50").then((r) => setBanks(activeOnly(unwrap(r)))).catch(() => {});
   }, [mayPay]);
   // Isi bank dari dokumen hanya bila form belum punya (dibaca dari state terbaru; tanpa perubahan → React tidak render ulang)
   useEffect(() => { if (doc?.bank_account_id) setPayForm(f => (f.bank_account_id ? f : { ...f, bank_account_id: doc.bank_account_id })); }, [doc]);
