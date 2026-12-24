@@ -490,6 +490,8 @@ async def _commit_master(b: dict, rows: list[dict], user: dict) -> dict:
             for f in ("contact_person", "phone", "email", "address", "city", "npwp", "bank_name", "bank_account_number"):
                 if r.get(f):
                     doc[f] = str(r[f])
+            if doc.get("bank_account_number"):
+                doc["bank_account_no"] = doc["bank_account_number"]   # M-389: nama baku yang dibaca Master Data & Payment
             if r.get("payment_terms_days") is not None:
                 doc["credit_terms_days" if target == "customers" else "payment_terms_days"] = int(r["payment_terms_days"])
             if r.get("credit_limit") is not None:

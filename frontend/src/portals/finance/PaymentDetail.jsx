@@ -122,7 +122,9 @@ export default function PaymentDetail() {
             <h3 className="text-base font-semibold">Rincian</h3>
             <Row label="Deskripsi" value={doc.description} />
             <Row label="GL Debit" value={doc.gl_debit_code ? `${doc.gl_debit_code} · ${doc.gl_debit_name}` : doc.gl_debit_id} />
-            <Row label="Rekening bank" value={doc.bank_account_name || "-"} />
+            <Row label="Toko" value={doc.outlet_name || "Pusat"} />
+            <Row label="Rekening sumber" value={doc.bank_account_name || "-"} />
+            {doc.payee_type === "vendor" && <Row label="Rekening tujuan" value={doc.payee_bank || "Belum diisi di Master Data › Vendors"} />}
             {doc.invoice_no && <Row label="Invoice" value={`${doc.invoice_no} (${fmtDate(doc.invoice_date)})`} />}
             {doc.gr_id && <Row label="GR terkait" value={<Link className="text-primary hover:underline" to={`/procurement/gr/${doc.gr_id}`} data-testid="pay-linked-gr">{doc.gr_id.slice(0, 8)} <ExternalLink className="h-3 w-3 inline" /></Link>} />}
             {doc.journal_entry_id && <Row label="Journal entry" value={<Link className="text-primary hover:underline" to={`/finance/journals/${doc.journal_entry_id}`} data-testid="pay-linked-je">Lihat jurnal <ExternalLink className="h-3 w-3 inline" /></Link>} />}
@@ -178,6 +180,7 @@ export default function PaymentDetail() {
       <Dialog open={showPay} onOpenChange={setShowPay}>
         <DialogContent data-testid="pay-markpaid-dialog"><DialogHeader><DialogTitle>Tandai dibayar — {doc.doc_no}</DialogTitle></DialogHeader>
           <div className="space-y-3">
+            {doc.payee_bank && <p className="text-sm" data-testid="pay-payee-bank">Transfer ke <span className="font-semibold">{doc.payee_bank}</span></p>}
             <div><Label htmlFor="pay-paydate">Payment Date <span className="text-red-700 dark:text-red-400">*</span></Label>
               <Input id="pay-paydate" type="date" value={payForm.payment_date} onChange={e => setPayForm(f => ({ ...f, payment_date: e.target.value }))} className="mt-1" data-testid="pay-paydate" />
             </div>

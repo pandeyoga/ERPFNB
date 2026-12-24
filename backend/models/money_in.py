@@ -365,6 +365,7 @@ class _PaymentFieldsIn(BodyIn):
     ap_ledger_id: Optional[Id] = None
     notes: Optional[Text] = None
     attachments: Optional[list[ReqId]] = Field(None, max_length=20)
+    outlet_id: Optional[Id] = None                                    # M-018: toko penanggung biaya; "" = Pusat
 
 
 class PaymentCreateIn(_PaymentFieldsIn):
@@ -446,6 +447,8 @@ class PaymentRunTemplateItemIn(BodyIn):
     wh_subtype: Optional[Short] = None
     wh_rate: Optional[Percent] = None                                 # PERSEN 0–100 (P0-6)
     wh_coa_id: Annotated[Optional[Id], BeforeValidator(_blank_none)] = None
+    outlet_id: Annotated[Optional[Id], BeforeValidator(_blank_none)] = None   # M-018: toko; kosong = Pusat
+    outlet_name: Optional[Short] = None                               # turunan server — diabaikan
     gl_debit_code: Optional[Short] = None                             # turunan server — diabaikan
     gl_debit_name: Optional[Short] = None                             # turunan server — diabaikan
     wh_rate_unit: Optional[Literal["percent"]] = None                 # turunan server — diabaikan
@@ -662,6 +665,11 @@ class CashVoucherIn(_IdemIn):
     outlet_id: Optional[Id] = None
     post_now: Optional[bool] = Field(None, strict=True)
     submit: Optional[bool] = Field(None, strict=True)
+
+    def to_payload(self) -> dict:
+        """`outlet_id: null` yang dikirim = "Pusat" (M-018); tidak dikirim = bawaan service (toko rekening)."""
+        out = super().to_payload()
+        return {**out, "outlet_id": self.outlet_id or None} if "outlet_id" in self.model_fields_set else out
 
 
 class FundTransferIn(BodyIn):

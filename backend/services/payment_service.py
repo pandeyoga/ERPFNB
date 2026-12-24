@@ -37,7 +37,8 @@ from core.money import (HALF_UP, MoneyError, apply_rate, cents_to_float, dual, l
                         to_cents)
 from core import outbox
 from core.tx import run_in_transaction, tx_active
-from services import approval_service, gl_mapping, journal_service
+from services import approval_service, journal_service
+from services.master_refs import bank_gl_account, vendor_bank_no
 from utils.number_series import next_doc_no
 from core.clock import now_iso as _now
 
@@ -64,6 +65,7 @@ PAY_DEFAULTS: dict = {
     "status": PayStatus.DRAFT, "approval_chain": [], "submitted_at": None, "submitted_by": None,
     "approved_at": None, "approved_by": None, "paid_at": None, "paid_by": None,
     "payment_date": None, "payment_ref": None, "journal_entry_id": None,
+    "outlet_id": None,   # M-018: toko yang menanggung biaya (None = Pusat); hutang → toko dokumennya
     "created_by": None, "created_at": None, "updated_at": None, "deleted_at": None,
 }
 
@@ -136,6 +138,8 @@ async def get_payment(pay_id: str) -> dict:
     doc = await db.payment_requests.find_one(payment_only({"id": pay_id, "deleted_at": None}))
     if not doc:
         raise NotFoundError("Payment request tidak ditemukan")
+    if doc.get("status") != PayStatus.PAID:   # Payment lama tanpa toko: tampilkan toko yang akan dipakai jurnalnya (M-018)
+        doc["outlet_id"] = await payment_outlet(doc)
     out = await _enrich(serialize(doc))
     # Attach approval state for UI
     out["approval_state"] = await approval_service.evaluate("payment_request", out)
@@ -149,6 +153,9 @@ async def _enrich(d: dict) -> dict:
         v = await db.vendors.find_one({"id": d["payee_id"]})
         # ID mentah tidak pernah tampil di UI: vendor yang sudah dihapus diberi label yang bisa dibaca
         d["payee_name"] = (v or {}).get("name") or d.get("payee_text") or "(vendor tidak ditemukan)"
+        if v and vendor_bank_no(v):      # M-389: rekening tujuan (beda dari `bank_account_name` = rekening sumber)
+            holder = v.get("bank_account_name")
+            d["payee_bank"] = f"{v.get('bank_name') or ''} {vendor_bank_no(v)}".strip() + (f" a.n. {holder}" if holder else "")
     elif d.get("payee_type") == "employee" and d.get("payee_id"):
         e = await db.employees.find_one({"id": d["payee_id"]})
         d["payee_name"] = (e or {}).get("full_name") or d.get("payee_text") or "(karyawan tidak ditemukan)"
@@ -165,7 +172,22 @@ async def _enrich(d: dict) -> dict:
         if coa:
             d["gl_debit_code"] = coa.get("code")
             d["gl_debit_name"] = coa.get("name")
+    if d.get("outlet_id"):
+        d["outlet_name"] = (await db.outlets.find_one({"id": d["outlet_id"]}) or {}).get("name") or "(toko tidak ditemukan)"
     return d
+
+
+async def payment_outlet(doc: dict) -> Optional[str]:
+    """Toko yang menanggung Payment (M-018): toko dokumen hutangnya (GR/AP) bila ada — juga untuk Payment lama yang belum
+    menyimpan toko — selain itu pilihan pengguna. None = Pusat."""
+    from services import procurement_reads
+    from services._finance.ap_settlement import get_ap
+    src = None
+    if doc.get("gr_id"):
+        src = await procurement_reads.get_gr(gr_id=doc["gr_id"])
+    elif doc.get("ap_ledger_id"):
+        src = await get_ap(get_db(), doc["ap_ledger_id"])
+    return (src or {}).get("outlet_id") or doc.get("outlet_id") or None
 
 
 # ====================== CREATE / SUBMIT ======================
@@ -222,6 +244,7 @@ async def create_payment(payload: dict, *, user: dict) -> dict:
         payment_method_id=payment_method_id, bank_account_id=bank_account_id,
         invoice_no=payload.get("invoice_no") or None, invoice_date=payload.get("invoice_date") or None,
         gr_id=gr_id, ap_ledger_id=ap_ledger_id, tax_detail_id=payload.get("tax_detail_id"),
+        outlet_id=await payment_outlet(payload),
         **wh,  # Sprint 1 / P0-6: wh_type, wh_subtype, wh_rate (pecahan), wh_amount, wh_coa_id
         notes=payload.get("notes") or None, attachments=payload.get("attachments") or [],
     )
@@ -319,7 +342,10 @@ async def _check_refs(fields: dict, *, payee_type: Optional[str] = None) -> None
     from services import master_refs
     await master_refs.require_ref("chart_of_accounts", fields.get("gl_debit_id"), field="gl_debit_id", postable=True)
     await master_refs.require_ref("payment_methods", fields.get("payment_method_id"), field="payment_method_id")
-    await master_refs.require_ref("bank_accounts", fields.get("bank_account_id"), field="bank_account_id")
+    await master_refs.require_ref("outlets", fields.get("outlet_id"), field="outlet_id")
+    ba = await master_refs.require_ref("bank_accounts", fields.get("bank_account_id"), field="bank_account_id")
+    if ba:
+        bank_gl_account(ba)   # M-390: ditolak saat dibuat, bukan baru saat dibayar
     if (payee_type or fields.get("payee_type")) == "vendor":
         await master_refs.require_ref("vendors", fields.get("payee_id"), field="payee_id")
 
@@ -392,7 +418,7 @@ async def update_payment(pay_id: str, patch: dict, *, user: dict) -> dict:
         raise ConflictError("Hanya status 'draft' yang bisa diupdate")
     allowed = {"request_date", "description", "amount", "gl_debit_id",
                "payment_method_id", "bank_account_id", "invoice_no", "invoice_date",
-               "payee_id", "payee_text", "notes", "gr_id", "ap_ledger_id", "attachments"}
+               "payee_id", "payee_text", "notes", "gr_id", "ap_ledger_id", "attachments", "outlet_id"}
     update: dict = {k: v for k, v in patch.items() if k in allowed}
     if not update:
         return serialize(before)
@@ -425,6 +451,8 @@ async def update_payment(pay_id: str, patch: dict, *, user: dict) -> dict:
                                 exclude_pay_id=pay_id)
         if read_cents(merged, "wh_amount") >= read_cents(merged, "amount"):
             raise ValidationError("wh_amount harus < amount", field="wh_amount")
+    if update.keys() & {"gr_id", "ap_ledger_id", "outlet_id"}:
+        update["outlet_id"] = await payment_outlet(merged)
     update["updated_at"] = _now()
     # P3/G12: tulis hanya selama masih draft — ubah ∥ submit tidak mengganti nominal/akun Payment yang sudah masuk
     # persetujuan (dulu `{"id"}` saja: penyetuju menyetujui nominal lama, yang dibayar nominal baru)
@@ -533,13 +561,8 @@ async def mark_paid(pay_id: str, payload: dict, *, user: dict) -> dict:
     ba = await db.bank_accounts.find_one({"id": bank_account_id, "deleted_at": None})
     if not ba:
         raise ValidationError("bank_account_id tidak valid")
-    cr_coa_id = ba.get("gl_account_id")
-    if not cr_coa_id:
-        # Fallback to GL mapping (bank_default)
-        try:
-            cr_coa_id = await gl_mapping.resolve("bank_default")
-        except Exception as e:  # noqa: BLE001
-            raise ValidationError(f"Bank account tidak terhubung ke COA: {e}")
+    cr_coa_id = bank_gl_account(ba)   # M-390: tanpa akun → ditolak sebelum klaim, tidak jatuh ke bank utama
+    doc["outlet_id"] = await payment_outlet(doc)
 
     amount = cents_to_float(read_cents(doc, "amount"))   # rupiah persis dari sen (penyelesaian AP/GR & jurnal)
     description = doc.get("description") or f"Payment {doc['doc_no']}"
@@ -683,6 +706,7 @@ async def _post_payment_je_and_finish(db, doc, pay_id, payment_date, payment_ref
             source_id=pay_id,
             lines=lines,
             user_id=user["id"],
+            dim_outlet=doc.get("outlet_id"),
         )
 
     # Update payment doc
@@ -693,6 +717,7 @@ async def _post_payment_je_and_finish(db, doc, pay_id, payment_date, payment_ref
         "payment_date": payment_date,
         "payment_ref": payment_ref,
         "bank_account_id": bank_account_id,
+        "outlet_id": doc.get("outlet_id"),
         "journal_entry_id": je["id"],
         "updated_at": _now(),
     }
@@ -732,6 +757,10 @@ async def list_unpaid_grs() -> list[dict]:
     vendors_by_id: dict = {}
     async for v in db.vendors.find({}):
         vendors_by_id[v["id"]] = v
+    outlet_names = {o["id"]: o.get("name") async for o in db.outlets.find({}, {"_id": 0, "id": 1, "name": 1})}
+
+    def store(d: dict) -> dict:      # M-018: toko dokumen → toko Payment
+        return {"outlet_id": d.get("outlet_id"), "outlet_name": outlet_names.get(d.get("outlet_id"))}
     out = []
     for g in grs:
         total = read_cents(g, "grand_total")   # integer sen (ADR-0012)
@@ -751,6 +780,7 @@ async def list_unpaid_grs() -> list[dict]:
             "outstanding": cents_to_float(out_bal),
             "payment_terms_days": int(g.get("payment_terms_days", 30) or 30),
             "match_status": g.get("match_status"),  # "variance" = belum bisa dibayar (P1-17)
+            **store(g),
         })
     # L-11: hutang tanpa GR (saldo awal hutang dari impor) juga bisa dipilih — dibayar lewat ap_ledger_id
     from services._finance.ap_settlement import open_ap_without_gr
@@ -769,6 +799,7 @@ async def list_unpaid_grs() -> list[dict]:
             "outstanding": cents_to_float(read_cents(ap, "balance")),
             "payment_terms_days": 0,
             "opening": bool(ap.get("opening")),
+            **store(ap),
         })
     return out
 

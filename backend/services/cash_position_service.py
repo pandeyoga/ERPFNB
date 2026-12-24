@@ -391,8 +391,12 @@ async def compute_position(
 
 @cache_or_compute("cash_projection", ttl_sec=60)
 async def project_position(*, days: int = 30) -> dict:
-    """Project net liquid cash over next N days based on AP due + burn rate.
-    AR collection currently mocked-zero (no AR ledger yet beyond petty cash)."""
+    """Proyeksi kas N hari: saldo sekarang − hutang per jatuh tempo − beban harian rata-rata (penjualan & piutang yang
+    akan masuk TIDAK dihitung).
+
+    UAT M-001: hutang yang sudah lewat jatuh tempo (atau tanpa tanggal jatuh tempo) dianggap keluar hari ini — dulu ikut
+    `ap_total` tetapi tidak pernah memotong garis, sehingga kas tampak lebih aman. Beban harian dipotong N kali (mulai
+    besok), dulu N + 1."""
     pos = await compute_position()
     db = get_db()
     # AP outflow projection by due_date
@@ -400,14 +404,15 @@ async def project_position(*, days: int = 30) -> dict:
     horizon = today + timedelta(days=days)
     ap_rows = await db.ap_ledgers.find({
         "status": {"$in": list(ApStatus.OUTSTANDING)}, "deleted_at": None,
-        "due_date": {"$lte": horizon.isoformat()},
+        "$or": [{"due_date": {"$lte": horizon.isoformat()}}, {"due_date": None}],
     }, {"balance": 1, "balance_sen": 1, "due_date": 1}).to_list(5000)
-    ap_buckets: dict[str, int] = {}      # P3/F7a: Σ sen per tanggal jatuh tempo
+    ap_buckets: dict[str, int] = {}      # P3/F7a: Σ sen per tanggal kas keluar (jatuh tempo, paling cepat hari ini)
+    today_s, overdue_c, overdue_n = today.isoformat(), 0, 0
     for r in ap_rows:
-        due = r.get("due_date")
-        if not due:
-            continue
-        ap_buckets[due] = ap_buckets.get(due, 0) + read_cents(r, "balance")
+        due, bal = str(r.get("due_date") or "")[:10], read_cents(r, "balance")
+        if due < today_s:
+            overdue_c, overdue_n, due = overdue_c + bal, overdue_n + 1, today_s
+        ap_buckets[due] = ap_buckets.get(due, 0) + bal
 
     # Burn rate flat distribution
     daily_burn = float(pos.get("daily_burn", 0))
@@ -423,12 +428,12 @@ async def project_position(*, days: int = 30) -> dict:
         d = today + timedelta(days=i)
         ap_today = ap_buckets.get(d.isoformat(), 0)
         ap_cum += ap_today                                  # apply AP outflow
-        running = round_sen(Fraction(30 * (start_c - ap_cum) - burn30_c * (i + 1), 30))   # apply daily burn
+        running = round_sen(Fraction(30 * (start_c - ap_cum) - burn30_c * i, 30))   # apply daily burn (mulai besok)
         series.append({
             "date": d.isoformat(),
             "balance": cents_to_float(running),
             "ap_outflow": cents_to_float(ap_today),
-            "burn": cents_to_float(prorate(burn30_c, 1, 30)),
+            "burn": cents_to_float(prorate(burn30_c, 1, 30)) if i else 0.0,
         })
 
     end_balance = series[-1]["balance"] if series else pos["net_liquid_cash"]
@@ -440,6 +445,8 @@ async def project_position(*, days: int = 30) -> dict:
         "end_change": cents_to_float(end_c - start_c),
         "daily_burn": daily_burn,
         "ap_total": cents_to_float(sum(ap_buckets.values())),
+        "ap_overdue": cents_to_float(overdue_c),
+        "ap_overdue_count": overdue_n,
         "series": series,
         "health": pos["health"],
         "days_runway": pos["days_runway"],

@@ -9,7 +9,7 @@ import { useSearchParams } from "react-router-dom";
 import {
   ClipboardList, CalendarDays, Wallet, Receipt, Clock, FileText, Plus, Download, UserX, Ban,
 } from "lucide-react";
-import api, { unwrap, unwrapError } from "@/lib/api";
+import api, { unwrap, errMsg } from "@/lib/api";
 import { fmtRp, fmtDate, todayJakartaISO } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -47,7 +47,6 @@ export const REIMBURSE_CATEGORIES = [
 export const categoryLabel = (v) => REIMBURSE_CATEGORIES.find((c) => c.value === v)?.label || v || "-";
 
 const today = () => todayJakartaISO();
-const errMsg = (e, fallback) => unwrapError(e)?.message || fallback;
 
 /** Kartu satu daftar pengajuan: judul + aksi di kanan atas kartu, tabel di dalamnya. */
 function ListCard({ title, action, children, testId }) {

@@ -75,6 +75,11 @@ class ReconExceptionIn(BodyIn):
     note: Optional[Text] = None
 
 
+class ReconCommitIn(BodyIn):
+    """POST …/bank-recon/sessions/{id}/commit — `reason` wajib bila masih ada mutasi belum cocok tanpa alasan (M-486)."""
+    reason: Optional[Text] = None
+
+
 class ReconRuleIn(_PatchIn):
     """POST/PATCH /api/finance/bank-recon/rules (`_bank_recon.rules.save_rule`). `keywords` = teks "a|b" atau daftar."""
     name: Optional[Short] = None

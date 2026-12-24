@@ -200,6 +200,7 @@ NOT_MONEY: dict[tuple[str, str], str] = {
     ("DELETE", "/api/imports/recipes/{recipe_id}"): _CFG,
     ("POST", "/api/ai/finance/receipts/analyze"): _READ,
     ("POST", "/api/ai/finance/recon/{session_id}/analyze"): _READ,
+    ("POST", "/api/ai/finance/recon/{session_id}/choose"): "pilih kemungkinan settlement di hasil analisis (belum menjurnal)",
     ("POST", "/api/ai/finance/recon-rules"): _CFG,
     ("DELETE", "/api/ai/finance/recon-rules/{rule_id}"): _CFG,
     ("POST", "/api/ai/finance/reconcile/vendor-statement"): _READ,

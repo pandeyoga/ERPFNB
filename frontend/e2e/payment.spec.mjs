@@ -44,6 +44,8 @@ test("Payment baru: Simpan Draft mengirim Idempotency-Key, coba lagi setelah 503
   await page.getByTestId("pay-gldebit").click();
   await expect(page.getByRole("option", { name: /Aset \(header\)/ })).toHaveCount(0); // akun header tidak bisa dipilih
   await page.getByRole("option", { name: /5101 · Pembelian Bahan Baku/ }).click();
+  await page.getByTestId("pay-outlet").click();
+  await page.getByRole("option", { name: /Pusat/ }).click(); // toko penanggung biaya wajib dipilih (M-018)
   await page.getByTestId("pay-desc").fill("Tagihan sayur minggu 51");
 
   await page.getByTestId("pay-save-draft").click();
@@ -94,6 +96,8 @@ test("PPh: daftar jenis gagal dimuat → galat & tombol simpan terkunci; muat la
   await page.getByRole("option", { name: /BCA 1234567890/ }).click();
   await page.getByTestId("pay-gldebit").click();
   await page.getByRole("option", { name: /5304/ }).click();
+  await page.getByTestId("pay-outlet").click();
+  await page.getByRole("option", { name: /Pusat/ }).click(); // toko penanggung biaya wajib dipilih (M-018)
   await page.getByTestId("pay-desc").fill("Jasa kebersihan Desember");
 
   await expect(page.getByTestId("pay-wh-notice")).toContainText("gagal dimuat");

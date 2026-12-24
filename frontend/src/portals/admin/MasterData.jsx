@@ -59,6 +59,9 @@ const SCHEMA = {
       { key: "phone", label: "Telepon" },
       { key: "email", label: "Email", type: "email" },
       { key: "contact_name", label: "Nama Kontak" },
+      { key: "bank_name", label: "Bank" },
+      { key: "bank_account_no", label: "No. Rekening" },
+      { key: "bank_account_name", label: "Atas Nama Rekening" },
       { key: "default_payment_terms_days", label: "Termin Pembayaran (hari)", type: "number", default: 30 },
       { key: "active", label: "Aktif", type: "bool", default: true },
     ],
@@ -175,6 +178,10 @@ const SCHEMA = {
       { key: "name", label: "Nama", required: true },
       { key: "bank", label: "Bank", required: true },
       { key: "account_number", label: "No. Rekening", required: true },
+      // M-390: rekening tanpa akun ditolak Payment, Voucher & rekonsiliasi (dulu diam-diam dicatat ke bank utama)
+      { key: "gl_account_id", label: "Akun GL (akun buku besar)", type: "ref", ref: "chart-of-accounts",
+        requiredWhenActive: true, postableOnly: true, refTypes: ["asset"], emptyLabel: "— pilih akun kas/bank —",
+        help: "Uang masuk dan keluar rekening ini dicatat ke akun ini. Pakai satu akun untuk tiap rekening." },
       { key: "currency", label: "Mata Uang", default: "IDR" },
       { key: "active", label: "Aktif", type: "bool", default: true },
     ],
@@ -448,6 +455,8 @@ async function deleteRow(entity, row, refresh) {
   }
 }
 
+const isRequired = (f, form) => Boolean(f.required || (f.requiredWhenActive && form.active !== false));
+
 function EntityDialog({ entity, schema, editing, onClose, onSaved }) {
   const [form, setForm] = useState({});
   const [saving, setSaving] = useState(false);
@@ -461,7 +470,7 @@ function EntityDialog({ entity, schema, editing, onClose, onSaved }) {
 
   const submit = async () => {
     // basic validation
-    const missing = schema.fields.filter(f => f.required && !form[f.key] && form[f.key] !== false);
+    const missing = schema.fields.filter(f => isRequired(f, form) && !form[f.key] && form[f.key] !== false);
     if (missing.length) {
       toast.error(`Kolom wajib: ${missing.map(f => f.label).join(", ")}`);
       return;
@@ -505,7 +514,7 @@ function EntityDialog({ entity, schema, editing, onClose, onSaved }) {
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {schema.fields.map((f) => (
             <div key={f.key} className={isWide(f) ? "sm:col-span-2" : undefined}>
-              <FieldRender field={f} value={form[f.key]}
+              <FieldRender field={{ ...f, required: isRequired(f, form) }} value={form[f.key]}
                             isNew={isNew} uniq={schema.uniq}
                             onChange={(v) => setForm({...form, [f.key]: v})} />
             </div>
@@ -636,7 +645,8 @@ function RefField({ field, value, onChange }) {
     queryFn: async () => unwrap(await fetchAll(`/master/${field.ref}`, { active: true })) || [],
     staleTime: 5 * 60 * 1000,
   });
-  const opts = rows.filter((r) => !field.postableOnly || r.is_postable !== false);
+  const opts = rows.filter((r) => (!field.postableOnly || r.is_postable !== false)
+    && (!field.refTypes || field.refTypes.includes(r.type)));
   return (
     <div className="space-y-1.5" data-testid={`master-field-${field.key}`}>
       <FieldLabel field={field} />

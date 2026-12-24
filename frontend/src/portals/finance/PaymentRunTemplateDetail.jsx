@@ -23,6 +23,7 @@ import CompactStatCard from "@/components/shared/CompactStatCard";
 import EmptyState from "@/components/shared/EmptyState";
 import WithholdingNotice from "./WithholdingNotice";
 import { useWithholdingTypes, withholdingProblem } from "./withholding";
+import { COST_OUTLET_REQUIRED, HQ, useCostOutlet } from "./costOutlet";
 
 const BACK_PATH = "/finance/ap?tab=run-templates";
 
@@ -183,6 +184,7 @@ export default function PaymentRunTemplateDetail() {
                 render: (it) => <span className="max-w-[200px] truncate inline-block align-middle text-muted-foreground">{it.description}</span> },
               { key: "gl_debit_code", label: "COA Debit",
                 render: (it) => <span className="text-xs text-muted-foreground tabular-nums">{it.gl_debit_code} — {it.gl_debit_name}</span> },
+              { key: "outlet_name", label: "Toko", sortable: true, hideOnMobile: true, render: (it) => it.outlet_name || "Pusat" },
               { key: "amount", label: "Nominal", numeric: true, sortable: true,
                 render: (it) => <span className="font-semibold">{fmtRp(it.amount)}</span> },
               { key: "wht", label: "WHT", numeric: true,
@@ -255,6 +257,8 @@ function ItemFormDialog({ item, onClose, onSave, saving }) {
     amount: item?.amount || "",
     description: item?.description || "",
     gl_debit_id: item?.gl_debit_id || "",
+    // M-018: item lama tanpa isian toko → ditanyakan saat diedit; null tersimpan = Pusat
+    outlet_id: item && "outlet_id" in item ? item.outlet_id || HQ : "",
     wh_type: item?.wh_type || "",
     wh_subtype: item?.wh_subtype || "",
     wh_rate: item?.wh_rate || 0,
@@ -272,6 +276,8 @@ function ItemFormDialog({ item, onClose, onSave, saving }) {
       setCoas(d);
     }).catch(() => {});
   }, []);
+
+  const store = useCostOutlet(form.outlet_id);
 
   function handleVendorChange(vid) {
     const v = vendors.find(v => v.id === vid);
@@ -292,8 +298,9 @@ function ItemFormDialog({ item, onClose, onSave, saving }) {
     if (!form.description.trim()) { toast.error("Keterangan wajib"); return; }
     if (!parseFloat(form.amount) || parseFloat(form.amount) <= 0) { toast.error("Amount harus > 0"); return; }
     if (!form.gl_debit_id) { toast.error("COA Debit wajib"); return; }
+    if (!store.current) { toast.error(COST_OUTLET_REQUIRED); return; }
     if (whProblem) { toast.error(whProblem); return; }
-    onSave({ ...form, amount: parseFloat(form.amount) });
+    onSave({ ...form, outlet_id: store.apiValue, amount: parseFloat(form.amount) });
   }
 
   return (
@@ -370,6 +377,12 @@ function ItemFormDialog({ item, onClose, onSave, saving }) {
                 testId="item-form-coa"
               />
             </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="item-form-outlet">Toko <span className="text-red-700 dark:text-red-400">*</span></Label>
+            <SimpleSelect id="item-form-outlet" value={store.current} options={store.options}
+              onValueChange={v => setForm(f => ({ ...f, outlet_id: v }))} className="glass-input w-full" testId="item-form-outlet" />
           </div>
 
           {/* WHT */}
