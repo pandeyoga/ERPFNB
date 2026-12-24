@@ -22,9 +22,9 @@ import EmptyState from "@/components/shared/EmptyState";
 import { toast } from "sonner";
 import { promptDialog } from "@/components/shared/confirmDialog";
 import api from "@/lib/api";
+import { fmtDate, todayJakartaISO } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
 import { canOpenPath } from "@/lib/unifiedNav";
-import { fmtDate, todayJakartaISO } from "@/lib/format";
 import { cancelDescription } from "../ReservationListPkg/constants";
 
 // ===================== CONSTANTS =====================
@@ -56,6 +56,8 @@ function OpenLink({ to, children, ...props }) {
 
 // ===================== QUICK ACTION TILE =====================
 function QATile({ to, onClick, icon: Icon, label, sublabel, accent = "aurora-1", testId }) {
+  const { user } = useAuth();
+  if (to && !canOpenPath(user, to)) return null;      // tautan = izin halaman tujuannya (§10.7)
   const accentClasses = {
     "aurora-1": "grad-aurora-soft text-foreground",
     "green":    "bg-emerald-500/10 text-emerald-800 dark:text-emerald-400",
@@ -82,7 +84,7 @@ function QATile({ to, onClick, icon: Icon, label, sublabel, accent = "aurora-1",
   );
 
   if (onClick) return <button type="button" onClick={onClick} className="w-full text-left">{inner}</button>;
-  return <OpenLink to={to} className="block">{inner}</OpenLink>;
+  return <Link to={to} className="block">{inner}</Link>;
 }
 
 // ===================== RESERVATION ROW =====================
