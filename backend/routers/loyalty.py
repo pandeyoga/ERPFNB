@@ -7,7 +7,7 @@ import jwt
 from datetime import datetime, timedelta, timezone
 import os
 
-from core.security import require_perm, token_revoked
+from core.security import require_perm, run_hash, token_revoked
 from core.exceptions import ok_envelope
 
 from core.config import settings
@@ -23,10 +23,12 @@ from models.customer import (
 )
 from models.loyalty_transaction import LoyaltyTransactionResponse
 from services.customer_service import (
+    IdentityTakenError,
     create_customer,
     authenticate_customer,
     change_customer_password,
     get_customer_by_id,
+    hash_password,
     member_actor,
     update_customer,
 )
@@ -38,6 +40,10 @@ from services.loyalty_service import (
 
 router = APIRouter(prefix="/api/loyalty", tags=["loyalty"])
 security = HTTPBearer(auto_error=False)
+# SEC-10: jawaban publik tidak memastikan apakah sebuah nomor HP/email terdaftar (staf mendapat pesan rinci di admin)
+REGISTER_FAILED = ("Pendaftaran belum berhasil. Jika Anda pernah menjadi member, silakan masuk. Jika belum, periksa lagi "
+                   "nomor HP dan email Anda atau hubungi outlet kami.")
+PHONE_NOT_USABLE = "Nomor HP ini tidak bisa dipakai. Periksa lagi nomornya atau hubungi outlet kami."
 LOYALTY_COOKIE = "loyalty_at"  # FE-06: customer session in httpOnly cookie
 
 
@@ -163,6 +169,10 @@ async def register_customer(customer_data: CustomerRegister, response: Response)
 
     try:
         customer = await create_customer(db, customer_data)
+    except IdentityTakenError:
+        # waktu jawab disamakan dengan pendaftaran yang berhasil melewati hashing (pola S-27 di login)
+        await run_hash(hash_password, customer_data.password)
+        raise ValidationError(REGISTER_FAILED)
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -331,8 +341,12 @@ async def update_customer_profile(
 ):
     """Update customer profile."""
     db = get_db()
-    updated_customer = await update_customer(db, customer.id, update_data, actor=member_actor(customer.id))
-    
+    try:
+        updated_customer = await update_customer(db, customer.id, update_data, actor=member_actor(customer.id))
+    except IdentityTakenError:
+        from core.exceptions import ValidationError
+        raise ValidationError(PHONE_NOT_USABLE, field="phone")
+
     if not updated_customer:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

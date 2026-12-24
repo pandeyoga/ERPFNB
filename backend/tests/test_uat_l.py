@@ -335,6 +335,33 @@ def test_sec11_session_token_only_in_httponly_cookie(db):
     run(go())
 
 
+# ───────────────────────────── SEC-10 ─────────────────────────────
+
+def test_sec10_registration_failure_does_not_tell_which_identity_exists(db):
+    async def go():
+        adm = await make_user(db, ["*"])
+        async with client() as c:
+            await _register(c)
+            by_phone = await _register(c, email="lain@contoh.com")
+            by_email = await _register(c, phone=PHONE2)
+            assert by_phone.status_code == by_email.status_code == 400
+            assert by_phone.json() == by_email.json()
+            msg = _err(by_phone)["message"]
+            assert "sudah terdaftar" not in msg.lower() and "already" not in msg.lower() and "masuk" in msg.lower()
+            # profil sendiri: nomor milik orang lain ditolak tanpa menyebut pemiliknya
+            sari = _session(await _register(c, email="sari@contoh.com", phone=PHONE2))
+            r = await c.put("/api/loyalty/me", headers=sari, json={"phone": PHONE})
+            assert r.status_code == 400 and "member lain" not in _err(r)["message"]
+            # staf tetap mendapat sebab yang jelas
+            body = {"full_name": "Budi", "password": PW}
+            r = await c.post("/api/admin/loyalty/customers", headers=adm, json={**body, "email": "budi@contoh.com"})
+            assert r.status_code == 400 and "Email sudah terdaftar" in _err(r)["message"]
+            r = await c.post("/api/admin/loyalty/customers", headers=adm,
+                             json={**body, "email": "baru@contoh.com", "phone": PHONE})
+            assert r.status_code == 400 and "Nomor HP sudah terdaftar" in _err(r)["message"]
+    run(go())
+
+
 def test_sec5_member_own_change_is_audited(db):
     async def go():
         async with client() as c:
@@ -344,4 +371,35 @@ def test_sec5_member_own_change_is_audited(db):
             assert r.status_code == 200 and r.json()["phone"] == "+6281398765432", r.text
         log = await _audits(db, entity_type="loyalty_customer", action="update")
         assert [(a["user_id"], a["entity_id"], set(a["after"])) for a in log] == [(f"customer:{mid}", mid, {"phone"})]
+    run(go())
+
+
+async def _outlet(db) -> None:
+    await db.outlets.insert_one({"id": "o-1", "code": "T1", "name": "Toko Satu", "brand_id": "b-1", "active": True,
+                                 "status": "active", "deleted_at": None})
+    await db.public_outlets.insert_one({"id": "po-1", "name": "Toko Satu", "erp_outlet_id": "o-1", "outlet_id": "o-1",
+                                        "is_active": True, "deleted_at": None})
+
+
+def test_sec10_public_reservation_message_is_generic_staff_gets_detail(db):
+    async def go():
+        await _outlet(db)
+        staff = await make_user(db, ["*"])
+        body = {"outlet_id": "o-1", "reservation_date": FUTURE, "reservation_time": "19:00", "pax": 2,
+                "customer_name": "Tamu Satu", "customer_phone": PHONE}
+        async with client() as c:
+            made = await c.post("/api/reservations", headers=staff, json=body)
+            assert made.status_code == 200, made.text
+            rid = made.json()["data"]["id"]
+            dup = await c.post("/api/public/reservations", json={**body, "customer_name": "Orang Lain"})
+            full = await c.post("/api/public/reservations", json={**body, "customer_phone": PHONE2, "pax": 99})
+            assert dup.status_code == 400 and full.status_code == 400, (dup.text, full.text)
+            assert dup.json() == full.json()                 # sama dengan jam penuh: tidak memastikan ada reservasi
+            text = dup.text.lower()
+            assert rid[:8] not in text and "sudah memiliki" not in text and "duplicate" not in text
+            assert "jam lain" in text and "outlet" in text
+            staff_dup = await c.post("/api/reservations", headers=staff, json=body)
+            assert staff_dup.status_code == 400 and rid[:8] in staff_dup.text
+            staff_full = await c.post("/api/reservations", headers=staff, json={**body, "customer_phone": PHONE2, "pax": 99})
+            assert staff_full.status_code == 400 and "Kapasitas penuh" in staff_full.text
     run(go())

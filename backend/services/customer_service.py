@@ -50,6 +50,11 @@ IDENTITY_FIELDS = ("full_name", "phone", "email")      # menentukan siapa pemili
 AUDIT_ENTITY = "loyalty_customer"
 
 
+class IdentityTakenError(ValueError):
+    """Nomor HP/email sudah dipakai member lain. Pesannya untuk STAF; route publik/member menggantinya dengan pesan umum
+    supaya tidak memastikan siapa yang terdaftar (SEC-10)."""
+
+
 def member_actor(customer_id: str) -> str:
     """Pelaku di audit_log bila member mengubah akunnya sendiri (bukan pengguna ERP)."""
     return f"customer:{customer_id}"
@@ -69,9 +74,9 @@ async def create_customer(db: AsyncIOMotorDatabase, customer_data: CustomerCreat
     # Check if email already exists
     existing = await db.customers.find_one({"email": customer_data.email.lower()})
     if existing:
-        raise ValueError("Email sudah terdaftar")
+        raise IdentityTakenError("Email sudah terdaftar")
     if customer_data.phone and await get_customer_by_phone(db, customer_data.phone):
-        raise ValueError("Nomor HP sudah terdaftar")
+        raise IdentityTakenError("Nomor HP sudah terdaftar")
     
     # Create customer document
     customer_id = str(uuid.uuid4())
@@ -101,7 +106,7 @@ async def create_customer(db: AsyncIOMotorDatabase, customer_data: CustomerCreat
     try:
         await insert_with_unique_code(db.customers, customer_doc, "referral_code", generate_referral_code)
     except DuplicateKeyError:
-        raise ValueError("Nomor HP atau email sudah terdaftar")
+        raise IdentityTakenError("Nomor HP atau email sudah terdaftar")
     await audit_log(user_id=actor or member_actor(customer_id), entity_type=AUDIT_ENTITY, entity_id=customer_id,
                     action="create", after=mask_fields({k: customer_doc[k] for k in IDENTITY_FIELDS}, IDENTITY_FIELDS))
     return CustomerInDB(**customer_doc)
@@ -313,7 +318,7 @@ async def update_customer(db: AsyncIOMotorDatabase, customer_id: str, update_dat
             raise ValueError("Nomor HP tidak valid")
         other = await get_customer_by_phone(db, changes["phone"])
         if other and other.id != customer_id:
-            raise ValueError("Nomor HP sudah dipakai member lain")
+            raise IdentityTakenError("Nomor HP sudah dipakai member lain")
         changes["phone"] = "+" + key
 
     extra = {"phone_key": changes["phone"][1:]} if "phone" in changes else {}
@@ -324,7 +329,7 @@ async def update_customer(db: AsyncIOMotorDatabase, customer_id: str, update_dat
             {"$set": {**changes, **extra, "updated_at": datetime.now(timezone.utc)}}
         )
     except DuplicateKeyError:
-        raise ValueError("Nomor HP sudah dipakai member lain")
+        raise IdentityTakenError("Nomor HP sudah dipakai member lain")
     before, after = _audit_diff({k: getattr(customer, k) for k in changes}, changes)
     await audit_log(user_id=actor, entity_type=AUDIT_ENTITY, entity_id=customer_id, action="update",
                     before=before, after=after)
