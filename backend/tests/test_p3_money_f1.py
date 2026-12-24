@@ -348,7 +348,7 @@ def test_f1_gate_fixes_dual_writes_and_exact_messages(db):
         with pytest.raises(ValidationError) as e:
             await validate_manual_lines([{"coa_id": coa["5302"], "dr": 1_000.5}, {"coa_id": coa["1110"], "cr": 1_000.49}],
                                         user=OWNER)
-        assert e.value.message == "Jurnal tidak seimbang: Dr=1,000.50 Cr=1,000.49"
+        assert e.value.message == "Jurnal tidak seimbang: debit Rp 1.000,50, kredit Rp 1.000,49."
         kw = {"entry_date": _dates()["cur"], "description": "residu", "source_type": "opex", "user_id": "sys"}
         with pytest.raises(ValidationError) as e:
             await _post_journal(**kw, source_id="c-bad", lines=[{"coa_id": coa["5302"], "dr": 100},

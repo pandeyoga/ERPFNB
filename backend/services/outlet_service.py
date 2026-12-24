@@ -18,6 +18,7 @@ from core.exceptions import (
     ConflictError, ForbiddenError, NotFoundError, ValidationError,
 )
 from services import journal_service, upload_service, urgent_purchase_accounts
+from utils.rupiah import rp
 from core.clock import now_iso as _now
 
 
@@ -634,8 +635,8 @@ async def _pc_take(outlet_id: str, cents: int) -> int:
         if cur is not None and cur.get("balance_sen") is None:
             raise ConflictError("Saldo kas kecil belum dimigrasi ke sen (money_sen.petty_cash_balances) — hubungi admin")
         raise ValidationError(
-            f"Saldo PC tidak cukup. Saldo sekarang Rp {cents_to_float(read_cents(cur or {}, 'balance')):,.0f}, "
-            f"butuh Rp {cents_to_float(cents):,.0f}".replace(",", "."), field="amount")
+            f"Saldo kas kecil tidak cukup. Saldo sekarang {rp(cents_to_float(read_cents(cur or {}, 'balance')))}, "
+            f"butuh {rp(cents_to_float(cents))}.", field="amount")
     return doc["balance_sen"]
 
 
