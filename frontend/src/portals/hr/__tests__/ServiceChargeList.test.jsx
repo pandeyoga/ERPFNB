@@ -15,6 +15,7 @@ const ROWS = [
 const mockGet = (url) => Promise.resolve({ data: { data:
   url.endsWith("/policy") ? { lb_pct: 0.02, ld_pct: 0.01, source: "group" }
     : url === "/hr/service-charges" ? ROWS : ROWS.find((r) => url.endsWith(r.id)) } });
+const MockSelect = "select";   // tiruan Radix Select
 jest.mock("@/lib/api", () => ({
   __esModule: true, default: { get: (u) => mockGet(u), post: (...a) => mockPost(...a) },
   unwrap: (r) => r.data.data, unwrapError: (e) => e?.response?.data?.errors?.[0]?.message || "galat",
@@ -28,7 +29,7 @@ jest.mock("@/components/shared/confirmDialog", () => ({
   confirmDialog: (...a) => mockConfirm(...a), promptDialog: (...a) => mockPrompt(...a),
 }));
 jest.mock("@/components/ui/select", () => ({
-  Select: ({ value, onValueChange, children }) => <select data-testid="outlet" value={value} onChange={(e) => onValueChange(e.target.value)}><option value="" />{children}</select>,
+  Select: ({ value, onValueChange, children }) => <MockSelect data-testid="outlet" value={value} onChange={(e) => onValueChange(e.target.value)}><option value="" />{children}</MockSelect>,
   SelectTrigger: () => null, SelectValue: () => null, SelectContent: ({ children }) => children,
   SelectItem: ({ value, children }) => <option value={value}>{children}</option>,
 }));

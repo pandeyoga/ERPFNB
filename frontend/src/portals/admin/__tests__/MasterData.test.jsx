@@ -18,6 +18,7 @@ const mockRows = {
   "/hr/employee-accounts": [{ id: "u1", name: "Budi", email: "budi@contoh.com", employee: null },
     { id: "u2", name: "Sari", email: "sari@contoh.com", employee: { id: "e2", code: "E2", full_name: "Sari" } }],
 };
+const MockSelect = "select";   // tiruan Radix Select
 jest.mock("@/lib/api", () => {
   const res = (url) => Promise.resolve({ data: { data: mockRows[url] || [], meta: { total: 2, per_page: 20 } } });
   return {
@@ -36,9 +37,9 @@ jest.mock("@/components/shared/confirmDialog", () => ({ confirmDialog: (...a) =>
 jest.mock("@/components/shared/SimpleSelect", () => ({
   __esModule: true,
   default: ({ value, onValueChange, options, testId, "data-testid": t }) => (
-    <select value={value} onChange={(e) => onValueChange(e.target.value)} data-testid={testId || t}>
+    <MockSelect value={value} onChange={(e) => onValueChange(e.target.value)} data-testid={testId || t}>
       {options.map((o) => <option key={o.value} value={o.value} disabled={o.disabled}>{o.label}</option>)}
-    </select>
+    </MockSelect>
   ),
 }));
 jest.mock("sonner", () => ({ toast: { error: jest.fn(), success: jest.fn() } }));
