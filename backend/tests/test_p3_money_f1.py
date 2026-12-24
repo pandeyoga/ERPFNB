@@ -199,7 +199,9 @@ async def _readers(ctx) -> dict:
 GOLDEN = {   # diambil dari kode SEBELUM konversi (commit A, jam beku) dengan P3_GOLDEN_PRINT=1
     "bs": "12:-18308868.63:64f7b59f6757d54b",
     "cash_pos": "17:4159166.67:d1d9445da8b50042",
-    "cf": "60:15586222.06:b43ffef80555e559",
+    # M-032 (sengaja): kelompok menurut akun lawan (jurnal manual & perolehan aset keluar dari "Lainnya"), pindah dana
+    # internal dikeluarkan; jumlah seluruh angka tetap. Dulu "60:15586222.06:b43ffef80555e559".
+    "cf": "59:15586222.06:ecb05c5da524ff6a",
     "dep_summary": "4:600004.0:3f2ca19ca08ea085",
     "dep_total": "2:600004.0:398dcebfdf105b7c",
     "gl_net": "1:-15740150.44:b1e3a685934059fd",

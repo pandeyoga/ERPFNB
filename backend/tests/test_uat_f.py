@@ -315,3 +315,66 @@ def test_m024_ringkasan_anggaran_memisahkan_pendapatan_biaya_laba(db):
         assert toko["o-1"]["summary"] == s and toko["o-2"]["summary"]["net"]["budget"] == 0
         assert toko["o-1"]["total_actual"] == 213_499_999.75        # laba, bukan pendapatan + biaya (dulu 346,5 juta)
     run(go())
+
+
+# ── M-032 / T3-66 — arus kas menurut akun lawan; pindah dana antar rekening sendiri bukan arus kas ───────
+
+async def _jurnal(desc: str, lines: list, *, outlet=None, day=DAY) -> dict:
+    from services._finance.journals import post_manual_journal
+    return await post_manual_journal({"entry_date": day, "description": desc, "lines": lines, "outlet_id": outlet},
+                                     user={**A, "permissions": ["*", "finance.sod.override"]}, sod=True)
+
+
+def _angka(cf: dict) -> dict:
+    return {k: (v["inflow"], v["outflow"]) for k, v in cf["by_category"].items() if v["inflow"] or v["outflow"]}
+
+
+def test_m032_jurnal_manual_dikelompokkan_menurut_akun_lawan(db):
+    from services.cashflow_service import cashflow
+
+    async def go():
+        coa = (await _base(db))["coa"]
+        bank = coa["1110"]
+        await db.chart_of_accounts.insert_one({"id": "utang-bank", "code": "2201", "name": "Pinjaman Bank", "active": True,
+                                               "type": "liability", "normal_balance": "Cr", "is_postable": True,
+                                               "deleted_at": None})
+        for desc, akun, rp in (("Gaji November", "5410", 60_000_000), ("Listrik", "5302", 5_500_000.25),
+                               ("Sewa", "5301", 20_000_000)):
+            await _jurnal(desc, [{"coa_id": coa[akun], "dr": rp, "cr": 0}, {"coa_id": bank, "dr": 0, "cr": rp}])
+        assert _angka(await cashflow(period=PERIOD)) == {"operating": (0, 85_500_000.25)}     # dulu semua "other"
+        await _jurnal("Beli oven", [{"coa_id": coa["1513"], "dr": 12_000_000}, {"coa_id": bank, "cr": 12_000_000}])
+        await _jurnal("Setoran modal", [{"coa_id": bank, "dr": 100_000_000}, {"coa_id": coa["3001"], "cr": 100_000_000}])
+        # cicilan: pokok = pendanaan, bunga = operasi
+        await _jurnal("Cicilan", [{"coa_id": "utang-bank", "dr": 8_000_000}, {"coa_id": coa["5440"], "dr": 2_000_000.5},
+                                  {"coa_id": bank, "cr": 10_000_000.5}])
+        cf = await cashflow(period=PERIOD)
+        assert _angka(cf) == {"operating": (0, 87_500_000.75), "investing": (0, 12_000_000),
+                              "financing": (100_000_000, 8_000_000)}
+        assert cf["net_flow"] == cf["closing_balance"] == -7_500_000.75
+        ids = [t["row_id"] for t in cf["transactions"]]
+        assert len(ids) == len(set(ids)) == 7                       # cicilan = dua baris berkunci berbeda
+    run(go())
+
+
+def test_m032_pindah_dana_antar_rekening_bukan_masuk_keluar(db):
+    from services import cash_bank_service as cb
+    from services._finance.scope import LedgerScope
+    from services.cashflow_service import cashflow
+
+    async def go():
+        ctx = await _base(db)
+        coa = ctx["coa"]
+        t = await cb.create_transfer({"date": DAY, "from_account_id": ctx["bca"]["id"], "fee": 6_500,
+                                      "to_account_id": ctx["mdr"]["id"], "amount": 25_000_000}, user=A)
+        await cb.approve_transfer(t["id"], user=B)
+        cf = await cashflow(period=PERIOD)
+        assert _angka(cf) == {"operating": (0, 6_500)}              # hanya biaya transfer yang keluar dari perusahaan
+        assert cf["internal_transfers"] == {"count": 1, "total": 25_000_000}
+        assert [(d["inflow"], d["outflow"], d["balance"]) for d in cf["daily"]] == [(0, 6_500, -6_500)]
+        # Setoran kas toko ke rekening Pusat: konsolidasi = nol; dilihat dari toko saja uangnya memang keluar dari toko
+        await _jurnal("Setor kas", [{"coa_id": coa["1110"], "dr": 3_000_000, "cr": 0},
+                                    {"coa_id": coa["1101"], "dr": 0, "cr": 3_000_000, "dim_outlet": "o-1"}])
+        assert _angka(await cashflow(period=PERIOD)) == {"operating": (0, 6_500)}
+        toko = await cashflow(period=PERIOD, scope=LedgerScope(outlet_ids=["o-1"], unallocated=False, label="outlet"))
+        assert _angka(toko) == {"transfer": (0, 3_000_000)} and toko["net_flow"] == -3_000_000
+    run(go())

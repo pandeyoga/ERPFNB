@@ -1,65 +1,88 @@
-"""Cashflow Report (Direct Method) — aggregates cash/bank account movements and
-classifies by source_type into Operating / Investing / Financing categories.
+"""Arus kas metode langsung: pergerakan akun kas/bank dikelompokkan menurut AKUN LAWAN jurnalnya (M-032).
 
-Default mapping (can be overridden via business rule if needed later):
-  OPERATING   = sales, petty_cash, urgent_purchase, goods_receipt,
-                payment_request (non-payroll), adjustment, service_charge,
-                voucher_redeem, foc, opname
-  INVESTING   = capex / asset purchase (manual JE tagged)
-  FINANCING   = loan, capital injection (manual JE tagged)
-  OTHER       = any unclassified (mostly manual JE)
+  operating  = pendapatan, HPP, beban, piutang, persediaan, hutang usaha/gaji/pajak, uang muka
+  investing  = aset tetap (kode 15xx/16xx, induk/nama "Aset Tetap", akun pemetaan GL aset)
+  financing  = ekuitas & kewajiban pinjaman (nama akun/induknya memuat pinjaman, utang bank, leasing, …)
+  transfer   = pindah dana ke/dari rekening di luar lingkup yang dilihat (hanya saat dipotong per toko/brand)
+  other      = jenis akun lawan tidak dikenal
+
+Dulu dikelompokkan menurut `source_type`: semua jurnal manual (gaji, listrik, sewa) jatuh ke "Lainnya". Pindah dana antar
+rekening sendiri tidak dihitung sebagai uang masuk maupun keluar (T3-66) — nominalnya di `internal_transfers`.
 """
 import logging
+import re
 from datetime import datetime, timedelta
 from typing import Optional
 
 from core.db import get_db
-from core.money import cents_to_float, read_cents, require_cents
+from core.money import allocate, cents_to_float, read_cents, require_cents
 from core.exceptions import ValidationError
+from services.coa_classification import group_of
 
 logger = logging.getLogger("aurora.cashflow")
 
 
-# Source-type -> category
-CATEGORY_MAP: dict[str, str] = {
-    "sales": "operating",
-    "petty_cash": "operating",
-    "urgent_purchase": "operating",
-    "goods_receipt": "operating",
-    "payment_request": "operating",
-    "adjustment": "operating",
-    "opname": "operating",
-    "service_charge": "operating",
-    "payroll": "operating",
-    "incentive": "operating",
-    "employee_advance": "operating",
-    "voucher_issue": "operating",
-    "voucher_redeem": "operating",
-    "foc": "operating",
-    "payment_run": "operating",
-    "ar_receipt": "operating",
-    "ar_invoice": "operating",
-    "employee_advance_repayment": "operating",
-    "tax_settlement": "operating",
-    "customer_compensation": "operating",
-    "daily_close": "operating",
+# Dokumen yang aktivitasnya pasti walau akun lawannya campuran (pelepasan aset: aset + akumulasi + laba/rugi).
+SOURCE_CATEGORY: dict[str, str] = {
+    "fixed_asset_acquisition": "investing",
     "fixed_asset_disposal": "investing",
     "fixed_asset_purchase": "investing",
     "fixed_asset": "investing",
     "loan": "financing",
     "capital": "financing",
     "dividend": "financing",
-    "manual": "other",
-    "reversal": "other",
-}  # RPT-07
-
+}
 
 CATEGORY_LABELS = {
     "operating": "Aktivitas Operasi",
     "investing": "Aktivitas Investasi",
     "financing": "Aktivitas Pendanaan",
-    "other": "Lainnya / Manual",
+    "other": "Lainnya",
+    "transfer": "Pindah dana ke/dari rekening lain",
 }
+
+_FIXED_ASSET_RE = re.compile(r"\b(aset|aktiva) (tetap|tak berwujud)|fixed asset", re.I)
+_LOAN_RE = re.compile(r"pinjam|\b(h?utang|kredit) (bank|investasi|modal|leasing|pemegang saham|jangka panjang)"
+                      r"|\bloan|leasing|sewa pembiayaan|kewajiban jangka panjang|long[- ]term|dividen", re.I)
+
+
+def account_activity(coa: Optional[dict], parent: Optional[dict] = None) -> str:
+    """Kelompok arus kas dari satu akun lawan."""
+    coa = coa or {}
+    group = group_of(coa)
+    names = f"{coa.get('name') or ''} | {(parent or {}).get('name') or ''}"
+    if group == "asset":
+        fixed = str(coa.get("code") or "").startswith(("15", "16")) or _FIXED_ASSET_RE.search(names)
+        return "investing" if fixed else "operating"
+    if group == "equity" or (group == "liability" and _LOAN_RE.search(names)):
+        return "financing"
+    return "operating" if group else "other"
+
+
+async def _activity_map() -> dict[str, str]:
+    """coa_id → kelompok arus kas (termasuk akun yang sudah dihapus: jurnal lamanya tetap terbaca)."""
+    accounts = {c["id"]: c async for c in get_db().chart_of_accounts.find(
+        {}, {"_id": 0, "id": 1, "code": 1, "name": 1, "type": 1, "parent_id": 1})}
+    return {cid: account_activity(c, accounts.get(c.get("parent_id"))) for cid, c in accounts.items()}
+
+
+def _split_by_activity(je: dict, net: int, counter: list[dict], activity: dict[str, str]) -> list[tuple[str, int]]:
+    """Bagi arus kas bersih satu jurnal ke kelompok akun lawannya, mis. cicilan: pokok → pendanaan, bunga → operasi.
+
+    Akun lawan yang berlawanan arah (potongan, PPN masukan) tidak dipecah: seluruhnya ke kelompok yang terbesar."""
+    fixed = SOURCE_CATEGORY.get(je.get("source_type") or "")
+    if fixed:
+        return [(fixed, net)]
+    if not counter:
+        return [("transfer", net)]
+    sums: dict[str, int] = {}
+    for ln in counter:
+        cat = activity.get(ln.get("coa_id"), "other")
+        sums[cat] = sums.get(cat, 0) + read_cents(ln, "cr") - read_cents(ln, "dr")
+    parts = {c: v for c, v in sums.items() if v}
+    if len(parts) > 1 and all((v > 0) == (net > 0) for v in parts.values()):
+        return [(c, p) for c, p in zip(parts, allocate(net, [abs(v) for v in parts.values()])) if p]
+    return [(max(sums, key=lambda c: abs(sums[c])), net)]
 
 
 def _parse_period(period: str) -> tuple[str, str]:
@@ -109,7 +132,8 @@ async def cashflow(*, period: str, dim_outlet: Optional[str] = None, scope=None)
       {
         period, start_date, end_date, dim_outlet,
         opening_balance, closing_balance, net_flow,
-        by_category: {operating: {inflow, outflow, net, rows: [...]}, ...},
+        by_category: {operating: {inflow, outflow, net, rows: [...]}, ...},   # "other"/"transfer" hanya bila berisi
+        internal_transfers: {count, total},   # pindah dana antar rekening sendiri, di luar masuk/keluar
         daily: [{date, inflow, outflow, balance}],
         transactions: [...],   # top 200 for UI list
       }
@@ -127,7 +151,7 @@ async def cashflow(*, period: str, dim_outlet: Optional[str] = None, scope=None)
             "period": period, "start_date": start, "end_date": end,
             "dim_outlet": dim_outlet,
             "opening_balance": 0.0, "closing_balance": 0.0, "net_flow": 0.0,
-            "by_category": {}, "daily": [], "transactions": [],
+            "by_category": {}, "internal_transfers": {"count": 0, "total": 0.0}, "daily": [], "transactions": [],
         }
 
     # Opening balance: sum of (dr - cr) for cash COAs BEFORE start
@@ -156,44 +180,47 @@ async def cashflow(*, period: str, dim_outlet: Optional[str] = None, scope=None)
         k: {"label": v, "inflow": 0, "outflow": 0, "net": 0, "rows": []}
         for k, v in CATEGORY_LABELS.items()
     }
+    activity = await _activity_map()
+    cash_set = set(cash_coas)
     daily: dict[str, dict] = {}
     txns: list[dict] = []
+    internal_count = internal = 0
     for je in jes:
         src = je.get("source_type") or "manual"
-        cat = CATEGORY_MAP.get(src, "other")
-        je_in = je_out = 0
-        for ln in je.get("lines", []):
-            if ln.get("coa_id") not in cash_coas:
-                continue
-            if not scope.has_line(je, ln):
-                continue
-            je_in += read_cents(ln, "dr")
-            je_out += read_cents(ln, "cr")
+        lines = je.get("lines") or []
+        cash = [ln for ln in lines if ln.get("coa_id") in cash_set and scope.has_line(je, ln)]
+        je_in = sum(read_cents(ln, "dr") for ln in cash)
+        je_out = sum(read_cents(ln, "cr") for ln in cash)
         if je_in == 0 and je_out == 0:
             continue
-        by_cat[cat]["inflow"] += je_in
-        by_cat[cat]["outflow"] += je_out
-        by_cat[cat]["net"] += je_in - je_out
-        by_cat[cat]["rows"].append({
-            "je_id": je["id"], "doc_no": je.get("doc_no"),
-            "entry_date": je.get("entry_date"),
-            "description": je.get("description"),
-            "source_type": src,
-            "inflow": rp(je_in), "outflow": rp(je_out),
-            "net": rp(je_in - je_out),
-        })
-        # Daily buckets
+        if moved := min(je_in, je_out):       # uang yang hanya berpindah di antara rekening dalam lingkup ini
+            internal_count += 1
+            internal += moved
+        net = je_in - je_out
+        if net == 0:
+            continue
+        other = [ln for ln in lines if ln.get("coa_id") not in cash_set]
+        counter = [ln for ln in other if scope.has_line(je, ln)] or other
         d = je.get("entry_date", "")
+        for cat, part in _split_by_activity(je, net, counter, activity):
+            inflow, outflow = max(part, 0), max(-part, 0)
+            by_cat[cat]["inflow"] += inflow
+            by_cat[cat]["outflow"] += outflow
+            by_cat[cat]["net"] += part
+            row = {
+                "row_id": f"{je['id']}:{cat}", "je_id": je["id"], "doc_no": je.get("doc_no"),
+                "entry_date": d, "description": je.get("description"), "source_type": src,
+                "inflow": rp(inflow), "outflow": rp(outflow), "net": rp(part),
+            }
+            by_cat[cat]["rows"].append(row)
+            txns.append({**row, "category": cat})
+        # Daily buckets
         bucket = daily.setdefault(d, {"date": d, "inflow": 0, "outflow": 0, "balance": 0})
-        bucket["inflow"] += je_in
-        bucket["outflow"] += je_out
-        txns.append({
-            "je_id": je["id"], "doc_no": je.get("doc_no"),
-            "entry_date": d, "description": je.get("description"),
-            "source_type": src, "category": cat,
-            "inflow": rp(je_in), "outflow": rp(je_out),
-            "net": rp(je_in - je_out),
-        })
+        bucket["inflow"] += max(net, 0)
+        bucket["outflow"] += max(-net, 0)
+    for k in ("other", "transfer"):           # hanya tampil bila memang ada isinya
+        if not by_cat[k]["rows"]:
+            del by_cat[k]
 
     # Build daily list with running balance
     daily_list = sorted(daily.values(), key=lambda r: r["date"])
@@ -222,6 +249,7 @@ async def cashflow(*, period: str, dim_outlet: Optional[str] = None, scope=None)
         "closing_balance": rp(closing),
         "net_flow": rp(net_flow),
         "by_category": by_cat,
+        "internal_transfers": {"count": internal_count, "total": rp(internal)},
         "daily": daily_list,
         "transactions": sorted(txns, key=lambda r: (r["entry_date"], r.get("doc_no") or ""), reverse=True)[:500],
     }
