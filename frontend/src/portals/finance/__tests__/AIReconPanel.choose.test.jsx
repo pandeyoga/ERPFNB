@@ -1,11 +1,14 @@
 /** Settlement QRIS/kartu dengan lebih dari satu kemungkinan (UAT M-489): pengguna memilih, baru bisa dibukukan. */
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import AIReconPanel from "../AIReconPanel";
+import { ConfirmDialogHost } from "@/components/shared/confirmDialog";
 
 const mockPost = jest.fn();
 jest.mock("@/lib/api", () => ({ __esModule: true, default: { post: (...a) => mockPost(...a) }, unwrap: (r) => r?.data?.data ?? null,
   unwrapError: (e) => e?.response?.data?.errors?.[0]?.message || "gagal" }));
-jest.mock("sonner", () => ({ toast: { error: jest.fn(), success: jest.fn() } }));
+jest.mock("sonner", () => ({ toast: { error: jest.fn(), success: jest.fn(), info: jest.fn() } }));
+jest.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { id: "x", permissions: ["finance.bank_recon.manage"] } }) }));
+jest.mock("react-router-dom", () => ({ Navigate: () => null }), { virtual: true });   // dibawa portalGate
 
 const ok = (data) => Promise.resolve({ data: { data } });
 const options = [{ id: "a", label: "QRIS Toko Satu", explanation: "QRIS Toko Satu, penjualan 12 Des Rp 1.000.000" },
@@ -18,8 +21,8 @@ test("pilih satu kemungkinan → jadi usulan tercentang → dibukukan dari anali
     ? { analysis_id: "an", rows: [row], ringkasan: { baris: 1, sudah_cocok: 0, usulan: 0, pilihan: 1, belum: 0, persen_tertangani: 0 } }
     : url.endsWith("/choose") ? { ...row, status: "usulan", chosen: "b", explanation: options[1].explanation,
       lines: [{ coa_id: "bank", dr: 993000, cr: 0 }] }
-      : { posted: [{ row_id: "r1", journal: "JE-1" }], failed: [] }));
-  render(<AIReconPanel sessionId="s1" open onOpenChange={() => {}} />);
+      : { posted: [], submitted: [{ row_id: "r1", request_id: "q1" }], failed: [] }));
+  render(<><AIReconPanel sessionId="s1" open onOpenChange={() => {}} /><ConfirmDialogHost /></>);
 
   fireEvent.click(await screen.findByTestId("br-ai-row-r1"));
   expect(screen.getByTestId("br-ai-apply")).toBeDisabled();
@@ -29,5 +32,8 @@ test("pilih satu kemungkinan → jadi usulan tercentang → dibukukan dari anali
     { analysis_id: "an", row_id: "r1", option_id: "b" }));
   await waitFor(() => expect(screen.getByTestId("br-ai-apply")).toBeEnabled());
   fireEvent.click(screen.getByTestId("br-ai-apply"));
+  expect(await screen.findByTestId("br-ai-apply-dialog")).toHaveTextContent("1 jurnal di atas");      // > Rp 100.000 → orang lain memposting
+  fireEvent.click(screen.getByTestId("br-ai-apply-dialog-confirm"));
   await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/ai/finance/recon/s1/apply", { row_ids: ["r1"], analysis_id: "an" }));
+  expect(await screen.findByText("Menunggu posting (1)")).toBeInTheDocument();
 });

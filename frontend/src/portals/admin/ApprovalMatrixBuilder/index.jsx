@@ -16,6 +16,7 @@ import {
 import { Card, CardHeader, CardTitle, CardContent, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
@@ -36,6 +37,7 @@ export default function ApprovalMatrixBuilder() {
   const [selectedEntity, setSelectedEntity] = useState(null);
   const [tiers, setTiers] = useState([]);
   const [wfMeta, setWfMeta] = useState({ name: "", description: "" });
+  const [issues, setIssues] = useState([]); // SEC-4: tahap yang memakai izin membuat/mengirim (dari server)
   const [loadedFor, setLoadedFor] = useState(null); // entitas yang workflow-nya sudah dimuat (dasar penanda perubahan)
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -84,6 +86,7 @@ export default function ApprovalMatrixBuilder() {
       try {
         const res = await api.get(`/admin/approval-matrix/workflows/${selectedEntity}`);
         const wf = res.data.data.workflow;
+        setIssues(res.data.data.issues || []);
         if (wf) {
           const rd = wf.rule_data || {};
           setTiers(rd.tiers || []);
@@ -158,6 +161,7 @@ export default function ApprovalMatrixBuilder() {
         tiers,
       });
       toast.success("Workflow disimpan (versi baru aktif).");
+      setIssues([]);
       markSaved();
       // Refresh entity-types to update has_workflow indicator
       const etRes = await api.get("/admin/approval-matrix/entity-types");
@@ -262,6 +266,14 @@ export default function ApprovalMatrixBuilder() {
 
         {/* Builder + Preview */}
         <div className="space-y-4">
+          {issues.length > 0 && (
+            <Alert variant="destructive" data-testid="matrix-maker-perm-alert">
+              <AlertTitle>Tahap ini bisa disetujui pembuat dokumennya</AlertTitle>
+              <AlertDescription>
+                <ul className="list-disc pl-4 space-y-1">{issues.map((t) => <li key={t}>{t}</li>)}</ul>
+              </AlertDescription>
+            </Alert>
+          )}
           {/* Workflow meta */}
           <Card>
             <CardContent className="pt-4 grid grid-cols-1 md:grid-cols-2 gap-3">

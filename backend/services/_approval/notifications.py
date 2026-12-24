@@ -47,7 +47,7 @@ async def _resolve_eligible_approvers(
             return []
         async for u in db.users.find(
             {"id": {"$in": user_ids}, "deleted_at": None, "status": "active"},
-            {"id": 1, "full_name": 1, "outlet_ids": 1},
+            {"id": 1, "full_name": 1, "outlet_ids": 1, "role_ids": 1},
         ):
             candidates.append(u)
 
@@ -57,7 +57,7 @@ async def _resolve_eligible_approvers(
             return []
         async for u in db.users.find(
             {"role_ids": {"$in": role_ids}, "deleted_at": None, "status": "active"},
-            {"id": 1, "full_name": 1, "outlet_ids": 1},
+            {"id": 1, "full_name": 1, "outlet_ids": 1, "role_ids": 1},
         ):
             candidates.append(u)
 
@@ -67,7 +67,7 @@ async def _resolve_eligible_approvers(
         if not any_of_perms:
             return []
         candidates = await users_with_any_perm(
-            any_of_perms, projection={"_id": 0, "id": 1, "full_name": 1, "outlet_ids": 1})
+            any_of_perms, projection={"_id": 0, "id": 1, "full_name": 1, "outlet_ids": 1, "role_ids": 1})
 
     # Outlet scoping
     if outlet_id:
@@ -101,6 +101,7 @@ async def notify_pending_approvers(entity_type: str, entity: dict, *, state: dic
         return 0
     step = (state.get("steps") or [])[step_idx]
     outlet_id = entity.get("outlet_id")
+    from services._approval.authority import cannot_act
     approvers = await _resolve_eligible_approvers(step, outlet_id=outlet_id)
     title = f"Approval needed: {_doc_descriptor(entity_type, entity)}"
     body_parts = [step.get("label") or f"Step {step_idx + 1}"]
@@ -114,6 +115,8 @@ async def notify_pending_approvers(entity_type: str, entity: dict, *, state: dic
     for u in approvers:
         # Don't notify the user that just acted
         if triggered_by and u.get("id") == triggered_by.get("id"):
+            continue
+        if await cannot_act(entity_type, entity, u):      # pembuat / sudah menyetujui tahap lain (M-109)
             continue
         await _push_approval_notif(
             user_id=u["id"], type_="warn", title=title, body=body,

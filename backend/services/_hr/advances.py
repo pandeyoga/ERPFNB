@@ -222,18 +222,14 @@ async def approve_advance(adv_id: str, *, user: dict, note: str | None = None) -
     # Engine accepts draft / submitted / awaiting_approval
     if d["status"] not in ("submitted", "awaiting_approval"):
         raise ValidationError(f"Status saat ini: {d['status']} tidak bisa di-approve (submit dulu)")
-    # P0-12 / SEC-04: SoD + permission check at service level (also covers quick-action)
-    if d.get("created_by") == user["id"]:
-        raise ValidationError("Pembuat kasbon tidak boleh meng-approve sendiri (SoD)")
-    from core.security import get_user_permissions
+    # P0-12 / SEC-04: wewenang diperiksa di service (juga untuk quick-action & jalur tanpa matriks) — satu aturan dengan
+    # antrean dan mesin persetujuan (`_approval/authority.decide`): izin/langkah matriks/delegasi, pembuat ≠ penyetuju.
     from core.exceptions import ForbiddenError
-    _perms = await get_user_permissions(user)
-    if "*" not in _perms and "hr.advance.approve" not in _perms:
-        raise ForbiddenError("Missing permission: hr.advance.approve", code="INSUFFICIENT_PERMISSION")
-
-    # Detect workflow presence: when no workflow is configured, preserve LEGACY behavior
     state = await approval_service.evaluate("employee_advance", serialize(d))
-    has_wf = bool(state.get("has_workflow"))
+    verdict = await approval_service.decide("employee_advance", serialize(d), user, state=state, warn=False)
+    if not verdict["can_approve"]:
+        raise ForbiddenError(verdict["reason"], code=verdict["code"])
+    has_wf = bool(state.get("has_workflow"))      # tanpa matriks: satu langkah oleh pemegang hr.advance.approve
 
     if not has_wf:
         # No workflow configured: single-step approval by hr.advance.approve holder (checked above)
@@ -270,12 +266,12 @@ async def reject_advance(adv_id: str, *, user: dict, reason: str) -> dict:
     return res["entity"]
 
 
-async def get_advance_approval_state(adv_id: str) -> dict:
+async def get_advance_approval_state(adv_id: str, *, user: dict | None = None) -> dict:
     db = get_db()
     d = await db.employee_advances.find_one({"id": adv_id, "deleted_at": None})
     if not d:
         raise NotFoundError("Employee advance tidak ditemukan")
-    return await approval_service.evaluate("employee_advance", serialize(d))
+    return await approval_service.with_viewer("employee_advance", serialize(d), user)
 
 
 async def mark_advance_installment_paid(adv_id: str, period: str, *, user: dict) -> dict:

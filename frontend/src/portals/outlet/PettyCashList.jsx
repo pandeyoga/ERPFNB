@@ -25,6 +25,7 @@ import DataTable from "@/components/shared/DataTable";
 import RowActions from "@/components/shared/RowActions";
 import StatusPill from "@/components/shared/StatusPill";
 import { promptDialog } from "@/components/shared/confirmDialog";
+import { approveBlockedNote, confirmApprove, viewerDecision } from "@/components/shared/approvalDecision";
 import ItemAutocomplete from "@/components/shared/ItemAutocomplete";
 import VendorAutocomplete from "@/components/shared/VendorAutocomplete";
 import GLSuggestion from "@/components/shared/GLSuggestion";
@@ -238,13 +239,17 @@ export default function PettyCashList({ embedded = false }) {
             },
             ...(canDecide ? [{
               key: "actions", label: "Aksi",
-              render: t => t.status !== "pending_approval" ? null : (
+              render: t => !viewerDecision(t.viewer).canReject ? null : (
                 <RowActions
                   testId={`pc-actions-${t.id}`}
-                  primary={(
+                  primary={approveBlockedNote(t.viewer, `pc-approve-blocked-${t.id}`) || (
                     <AsyncButton size="sm" variant="outline" busyText="Menyetujui…"
                       data-testid={`pc-approve-${t.id}`}
                       onClick={async () => {
+                        if (!(await confirmApprove({
+                          label: "Kas Kecil", title: [fmtDate(t.txn_date), t.description].filter(Boolean).join(" · "),
+                          outlet: outletMap[t.outlet_id]?.name, amount: Number(t.amount || 0), effect: "Jurnal langsung dibuat.",
+                        }))) return;
                         try { await api.post(`/outlet/petty-cash/${t.id}/approve`); toast.success("Disetujui & dijurnal"); loadList(); }
                         catch (e) { toast.error(unwrapError(e)); }
                       }}>Setujui</AsyncButton>

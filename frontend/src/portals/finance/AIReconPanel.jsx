@@ -1,7 +1,8 @@
 /** Analisis AI untuk sesi Rekonsiliasi Bank: mengelompokkan mutasi yang belum cocok (payout marketplace banyak-ke-satu,
  * settlement QRIS/EDC − MDR, setoran tunai, biaya & bunga bank), menjelaskan sisanya dengan Claude, lalu membukukan
  * jurnal penyesuaian terpilih & menandai mutasi cocok. Settlement yang cocok dengan beberapa penjualan (toko/jenis/hari)
- * tidak ditebak: pengguna memilih dulu. Backend: POST /ai/finance/recon/{id}/analyze | /choose | /apply. */
+ * tidak ditebak: pengguna memilih dulu. Jurnal di atas batas kecil (server: Rp 100.000 per usulan) DIAJUKAN dan baru
+ * masuk buku besar setelah diposting orang lain (SEC-2). Backend: POST /ai/finance/recon/{id}/analyze | /choose | /apply. */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Sparkles, Bot } from "lucide-react";
 import { toast } from "sonner";
@@ -14,16 +15,21 @@ import CompactStatCard from "@/components/shared/CompactStatCard";
 import SegmentedFilter from "@/components/shared/SegmentedFilter";
 import EmptyState from "@/components/shared/EmptyState";
 import api, { unwrap, unwrapError } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { fmtRp, fmtDate } from "@/lib/format";
+import { confirmDialog } from "@/components/shared/confirmDialog";
+import { hasSodOverride } from "./cashBankShared";
 
 const STATUS = { cocok: ["confirmed", "Sudah cocok"], usulan: ["pending", "Usulan"], pilihan: ["pending", "Perlu dipilih"],
-  belum: ["draft", "Belum"] };
+  belum: ["draft", "Belum"], diajukan: ["submitted", "Menunggu posting"] };
+const SMALL_POST_LIMIT = 100000;   // sama dengan _bank_recon/journal_link.SMALL_POST_LIMIT_SEN — hanya untuk teks konfirmasi
+const totalDr = (r) => (r.lines || []).reduce((n, ln) => n + (Number(ln.dr) || 0), 0);
 
 /** Ringkasan dihitung ulang di layar sesudah memilih/membukukan (tanpa analisis ulang → tanpa biaya AI tambahan). */
 function summarize(rows) {
   const n = (st) => rows.filter((r) => r.status === st).length;
-  const ring = { baris: rows.length, sudah_cocok: n("cocok"), usulan: n("usulan"), pilihan: n("pilihan"), belum: n("belum") };
-  ring.persen_tertangani = rows.length ? Math.round(((ring.sudah_cocok + ring.usulan) / rows.length) * 1000) / 10 : 0;
+  const ring = { baris: rows.length, sudah_cocok: n("cocok"), usulan: n("usulan"), pilihan: n("pilihan"), diajukan: n("diajukan"), belum: n("belum") };
+  ring.persen_tertangani = rows.length ? Math.round(((ring.sudah_cocok + ring.usulan + ring.diajukan) / rows.length) * 1000) / 10 : 0;
   return ring;
 }
 
@@ -72,6 +78,7 @@ function Lines({ row, busy, onChoose }) {
 }
 
 export default function AIReconPanel({ sessionId, open, onOpenChange, onApplied }) {
+  const { user } = useAuth();
   const [res, setRes] = useState(null);
   const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState("usulan");
@@ -103,15 +110,34 @@ export default function AIReconPanel({ sessionId, open, onOpenChange, onApplied 
   };
 
   const apply = async () => {
+    const chosen = res.rows.filter((r) => picked.has(r.row_id));
+    const large = chosen.filter((r) => totalDr(r) > SMALL_POST_LIMIT).length;
+    const ok = await confirmDialog({
+      title: `Bukukan ${chosen.length} jurnal penyesuaian?`, destructive: false, testId: "br-ai-apply-dialog",
+      confirmText: large && !hasSodOverride(user) ? "Bukukan / ajukan" : "Bukukan",
+      description: [
+        `Total ${fmtRp(chosen.reduce((n, r) => n + totalDr(r), 0))}.`,
+        ...(large && !hasSodOverride(user)
+          ? [`${large} jurnal di atas ${fmtRp(SMALL_POST_LIMIT)} diajukan dulu dan baru masuk buku besar setelah diposting orang lain di Finance › Jurnal.`]
+          : []),
+        "", ...chosen.slice(0, 5).map((r) => `• ${r.description} — ${fmtRp(totalDr(r))}`),
+        ...(chosen.length > 5 ? [`• dan ${chosen.length - 5} lainnya`] : []),
+      ].join("\n"),
+    });
+    if (!ok) return;
     setBusy(true);
     try {
       const out = unwrap(await api.post(`/ai/finance/recon/${sessionId}/apply`, { row_ids: [...picked], analysis_id: res.analysis_id }));
       if (out.posted.length) toast.success(`${out.posted.length} jurnal penyesuaian dibukukan & mutasi ditandai cocok`);
+      const submitted = out.submitted || [];
+      if (submitted.length) toast.info(`${submitted.length} jurnal diajukan — menunggu diposting orang lain di Finance › Jurnal`);
       if (out.failed.length) toast.error(`${out.failed.length} gagal: ${out.failed[0].error}`);
       onApplied?.();
       const done = Object.fromEntries(out.posted.map((x) => [x.row_id, x.journal]));
+      const asked = new Set(submitted.map((x) => x.row_id));
       setRes((cur) => {
-        const rowsNew = cur.rows.map((r) => (done[r.row_id] ? { ...r, status: "cocok", match: done[r.row_id] } : r));
+        const rowsNew = cur.rows.map((r) => (done[r.row_id] ? { ...r, status: "cocok", match: done[r.row_id] }
+          : asked.has(r.row_id) ? { ...r, status: "diajukan" } : r));
         return { ...cur, rows: rowsNew, ringkasan: summarize(rowsNew) };
       });
       setPicked(new Set());
@@ -139,7 +165,8 @@ export default function AIReconPanel({ sessionId, open, onOpenChange, onApplied 
       <DialogContent className="sm:max-w-5xl max-h-[90vh] overflow-y-auto" data-testid="br-ai-dialog">
         <DialogHeader>
           <DialogTitle>Analisis AI rekonsiliasi</DialogTitle>
-          <DialogDescription>Usulan pencocokan & jurnal penyesuaian (komisi platform, MDR, biaya/bunga bank). Klik baris untuk melihat rincian atau memilih penjualannya. Tidak ada yang dibukukan sebelum Anda setujui.</DialogDescription>
+          <DialogDescription>Usulan pencocokan & jurnal penyesuaian (komisi platform, MDR, biaya/bunga bank). Klik baris untuk melihat rincian atau memilih
+            penjualannya. Tidak ada yang dibukukan sebelum Anda konfirmasi; jurnal di atas {fmtRp(SMALL_POST_LIMIT)} diajukan dan diposting orang lain.</DialogDescription>
         </DialogHeader>
         {!res ? (
           <p className="text-sm text-muted-foreground py-6 text-center">{busy ? "Menganalisis mutasi…" : "—"}</p>
@@ -149,12 +176,13 @@ export default function AIReconPanel({ sessionId, open, onOpenChange, onApplied 
               <CompactStatCard label="Baris" value={s.baris} />
               <CompactStatCard label="Sudah cocok" value={s.sudah_cocok} tone="success" />
               <CompactStatCard label="Usulan" value={s.usulan} tone="info" />
-              <CompactStatCard label="Tertangani" value={`${s.persen_tertangani}%`} sub={`${s.pilihan ? `${s.pilihan} perlu dipilih · ` : ""}${s.belum} belum`}
-                tone={s.belum || s.pilihan ? "warning" : "success"} />
+              <CompactStatCard label="Tertangani" value={`${s.persen_tertangani}%`} tone={s.belum || s.pilihan ? "warning" : "success"}
+                sub={[s.pilihan && `${s.pilihan} perlu dipilih`, `${s.belum} belum`, s.diajukan && `${s.diajukan} diajukan`].filter(Boolean).join(" · ")} />
             </div>
             <SegmentedFilter value={filter} onChange={setFilter} ariaLabel="Filter status"
               options={[{ value: "usulan", label: `Usulan (${s.usulan})` },
-                ...(s.pilihan || filter === "pilihan" ? [{ value: "pilihan", label: `Perlu dipilih (${s.pilihan})` }] : []), { value: "belum", label: `Belum (${s.belum})` },
+                ...(s.pilihan || filter === "pilihan" ? [{ value: "pilihan", label: `Perlu dipilih (${s.pilihan})` }] : []),
+                ...(s.diajukan ? [{ value: "diajukan", label: `Menunggu posting (${s.diajukan})` }] : []), { value: "belum", label: `Belum (${s.belum})` },
                 { value: "cocok", label: `Cocok (${s.sudah_cocok})` }, { value: "all", label: "Semua" }]} />
             <DataTable columns={cols} rows={rows} keyField="row_id" rowTestIdPrefix="br-ai-row" loading={busy && !res} renderExpanded={(r) => <Lines row={r} busy={busy} onChoose={choose} />}
               empty={<EmptyState icon={Sparkles} title="Tidak ada baris" description="Tidak ada mutasi pada filter ini." />} />

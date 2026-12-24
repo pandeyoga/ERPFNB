@@ -48,6 +48,9 @@ const Home = lazyWithRetry(() => import("@/pages/Home"), "Home");
 const NoAccess = lazyWithRetry(() => import("@/pages/NoAccess"), "NoAccess");
 const NotFound = lazyWithRetry(() => import("@/pages/NotFound"), "NotFound");
 const MyApprovals = lazyWithRetry(() => import("@/pages/MyApprovals"), "MyApprovals");
+const PRDetail = lazyWithRetry(() => import("@/portals/procurement/PRDetail"), "PRDetail");
+const PODetail = lazyWithRetry(() => import("@/portals/procurement/PODetail"), "PODetail");
+const PaymentDetail = lazyWithRetry(() => import("@/portals/finance/PaymentDetail"), "PaymentDetail");
 const MyRequests = lazyWithRetry(() => import("@/pages/MyRequests"), "MyRequests");
 const AccountSecurity = lazyWithRetry(() => import("@/pages/AccountSecurity"), "AccountSecurity");
 const MfaEnrollRequired = lazyWithRetry(() => import("@/pages/MfaEnrollRequired"), "MfaEnrollRequired");
@@ -280,6 +283,10 @@ export default function App() {
                         Path lama per portal di-redirect agar tidak ada 8 URL untuk halaman
                         yang sama (bookmark & link lama tetap jalan). */}
                     <Route path="/my-approvals" element={inShell(<MyApprovals />)} />
+                    {/* Dokumen untuk penyetujunya, tanpa guard modul (M-110): hak baca diputuskan server per dokumen. */}
+                    <Route path="/my-approvals/pr/:id" element={inShell(<PRDetail />)} />
+                    <Route path="/my-approvals/po/:id" element={inShell(<PODetail />)} />
+                    <Route path="/my-approvals/payment/:id" element={inShell(<PaymentDetail />)} />
                     {/* Pengajuan Saya: cuti, kasbon, reimburse, lembur, slip gaji (audit 30 Nov F2). */}
                     <Route path="/me" element={inShell(<MyRequests />)} />
                     {/* Keamanan Akun: 2FA TOTP & password (menu pengguna) — semua staf, tanpa izin khusus */}

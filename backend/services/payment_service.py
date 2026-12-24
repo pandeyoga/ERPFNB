@@ -133,7 +133,7 @@ async def list_payments(
     return enriched, {"page": page, "per_page": per_page, "total": total}
 
 
-async def get_payment(pay_id: str) -> dict:
+async def get_payment(pay_id: str, *, user: Optional[dict] = None) -> dict:
     db = get_db()
     doc = await db.payment_requests.find_one(payment_only({"id": pay_id, "deleted_at": None}))
     if not doc:
@@ -142,7 +142,7 @@ async def get_payment(pay_id: str) -> dict:
         doc["outlet_id"] = await payment_outlet(doc)
     out = await _enrich(serialize(doc))
     # Attach approval state for UI
-    out["approval_state"] = await approval_service.evaluate("payment_request", out)
+    out["approval_state"] = await approval_service.with_viewer("payment_request", out, user)
     return out
 
 

@@ -6,6 +6,8 @@ import { X, Bell, AlertTriangle, Info, CheckCircle, Mail } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { fmtRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { useAuth } from "@/lib/auth";
+import { approvalDocPath } from "@/lib/unifiedNav";
 import { Button } from "@/components/ui/button";
 
 const TYPE_ICONS = {
@@ -27,6 +29,7 @@ export default function NotificationDrawer({ open, onClose }) {
   const [failed, setFailed] = useState(false);
   const [filter, setFilter] = useState("all");
   const navigate = useNavigate();
+  const { user } = useAuth();
   const closeRef = useRef(null);
 
   // Drawer modal: Escape menutup, fokus awal di tombol tutup (setara Sheet/Dialog lain).
@@ -73,7 +76,7 @@ export default function NotificationDrawer({ open, onClose }) {
     }
     if (n.link) {
       onClose?.();
-      navigate(n.link);
+      navigate(approvalDocPath(user, n.link) || n.link);
     }
   }
 

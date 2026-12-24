@@ -6,6 +6,10 @@ import { ConfirmDialogHost } from "@/components/shared/confirmDialog";
 
 const mockPost = jest.fn();
 let mockPerms = [];
+let mockViewer = null;      // keputusan server untuk baris yang menunggu
+const BISA = { can_approve: true, can_reject: true };
+const BUKAN = { can_approve: false, can_reject: false, code: "APPROVAL_PERM_MISSING" };
+const SENDIRI = { can_approve: false, can_reject: true, code: "APPROVAL_SOD_VIOLATION", reason: "Pembuat tidak boleh menyetujui dokumennya sendiri" };
 const ROWS = [
   { id: "u1", outlet_id: "o1", purchase_date: "2026-12-14", total: 120000, status: "submitted", vendor_text: "Warung",
     receipt_url: "https://erp.contoh.id/api/uploads/11111111-1111-1111-1111-111111111111" },
@@ -32,7 +36,8 @@ jest.mock("@/lib/api", () => ({
   __esModule: true,
   API_BASE: "/api",
   default: {
-    get: (url) => Promise.resolve({ data: url.endsWith("/u1") ? { data: mockDetail } : { data: ROWS, meta: { total: 2, per_page: 20 } } }),
+    get: (url) => Promise.resolve({ data: url.endsWith("/u1") ? { data: { ...mockDetail, viewer: mockViewer } }
+      : { data: ROWS.map((r) => (r.id === "u1" ? { ...r, viewer: mockViewer } : r)), meta: { total: 2, per_page: 20 } } }),
     post: (...a) => mockPost(...a),
   },
   unwrap: (r) => r.data.data,
@@ -52,6 +57,7 @@ const buka = async () => {
 beforeEach(() => { mockPost.mockReset().mockResolvedValue({ data: { data: {} } }); });
 
 test("toko: bisa membuat, tanpa tombol keputusan", async () => {
+  mockViewer = BUKAN;
   mockPerms = ["outlet.urgent_purchase.create", "outlet.daily_sales.read"];
   await buka();
   expect(screen.getByTestId("up-new")).toBeInTheDocument();
@@ -59,6 +65,7 @@ test("toko: bisa membuat, tanpa tombol keputusan", async () => {
 });
 
 test("penyetuju: tanpa tombol buat; tolak → alasan wajib → POST reject", async () => {
+  mockViewer = BISA;
   mockPerms = ["finance.payment.approve"];
   await buka();
   expect(screen.queryByTestId("up-new")).toBeNull();
@@ -75,6 +82,7 @@ test("penyetuju: tanpa tombol buat; tolak → alasan wajib → POST reject", asy
 
 test("setujui: akun dari kategori terisi, yang kosong wajib dipilih → dikirim per barang", async () => {
   mockPerms = ["finance.payment.approve"];
+  mockViewer = BISA;
   await buka();
   fireEvent.click(screen.getAllByTestId("up-approve-u1")[0]);
   expect(await screen.findByTestId("up-review-missing")).toHaveTextContent("1 barang");
@@ -85,8 +93,21 @@ test("setujui: akun dari kategori terisi, yang kosong wajib dipilih → dikirim 
   expect(mockPost).toHaveBeenCalledWith("/outlet/urgent-purchases/u1/approve", { item_accounts: [{ index: 1, gl_account_id: "a2" }] });
 });
 
+test("pembuatnya sendiri tidak diberi tombol setujui: di baris dan di rincian ada alasannya", async () => {
+  mockPerms = ["finance.payment.approve"];
+  mockViewer = SENDIRI;
+  await buka();
+  expect(screen.queryByTestId("up-approve-u1")).toBeNull();
+  expect(screen.getAllByTestId("up-approve-blocked-u1")[0]).toHaveAttribute("title", SENDIRI.reason);
+  fireEvent.click(screen.getAllByText("Warung")[0]);
+  expect(await screen.findByTestId("up-review-blocked")).toHaveTextContent(SENDIRI.reason);
+  expect(screen.queryByTestId("up-review-approve")).toBeNull();
+  expect(screen.getByTestId("up-review-reject")).toBeInTheDocument();
+});
+
 test("struk: gambar kecil di daftar, ketuk → diperbesar tanpa membuka rincian", async () => {
   mockPerms = ["outlet.daily_sales.read"];
+  mockViewer = BUKAN;
   await buka();
   const thumb = screen.getAllByTestId("up-receipt-u1")[0];
   expect(thumb.querySelector("img")).toHaveAttribute("src", "/api/uploads/11111111-1111-1111-1111-111111111111?thumb=true");
@@ -99,6 +120,7 @@ test("struk: gambar kecil di daftar, ketuk → diperbesar tanpa membuka rincian"
 
 test("form: barang yang dipilih dari master dikirim dengan item_id; diketik ulang → tanpa item_id", async () => {
   mockPerms = ["outlet.urgent_purchase.create", "outlet.daily_sales.read"];
+  mockViewer = BUKAN;
   await buka();
   fireEvent.click(screen.getByTestId("up-new"));
   fireEvent.click(await screen.findByTestId("up-line-name-0-pilih"));

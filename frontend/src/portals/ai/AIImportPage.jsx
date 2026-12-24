@@ -3,7 +3,7 @@
  * DRAF (atau sesi rekonsiliasi bank) → bisa dibatalkan. Backend: /api/imports (services/smart_import).
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { FileUp, Upload, Undo2, Bot, ArrowLeft, AlertTriangle, Info, CircleX, Wand2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -23,6 +23,8 @@ import { confirmDialog } from "@/components/shared/confirmDialog";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { useScope } from "@/contexts/ScopeContext";
 import api, { unwrap, unwrapError } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { canOpenPath } from "@/lib/unifiedNav";
 import { fmtDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -369,6 +371,7 @@ function BatchView({ batchId, onBack }) {
 /** Batch target data lain (master, pembelian historis, opname, saldo awal, budget): pratinjau per baris, pemetaan
  * kolom, nilai belum dikenali (pilih padanan), opsi, impor & batalkan. */
 function RecordBatchView({ b, patch, saving, setSaving, onBack, load }) {
+  const { user } = useAuth();
   const scope = useScope();
   const [tab, setTab] = useState("pratinjau");
   const draft = b.status === "draft";
@@ -438,7 +441,13 @@ function RecordBatchView({ b, patch, saving, setSaving, onBack, load }) {
             : <CompactStatCard label="Diperbarui" value={s.ubah ?? 0} />}
       </div>
       {b.result && (
-        <Card className="p-3" data-testid="import-result"><p className="text-sm">Hasil: {Object.entries(b.result).filter(([, v]) => typeof v !== "object").map(([k, v]) => `${k.replace(/_/g, " ")}: ${v}`).join(" · ")}</p></Card>
+        <Card className="p-3" data-testid="import-result"><p className="text-sm">Hasil: {Object.entries(b.result).filter(([, v]) => typeof v !== "object").map(([k, v]) => `${k.replace(/_/g, " ")}: ${v}`).join(" · ")}</p>
+          {b.result.created?.manual_journal_requests && canOpenPath(user, "/finance/journals") && (
+            <Button variant="link" size="sm" className="px-0" asChild data-testid="import-open-journals">
+              <Link to="/finance/journals">Buka pengajuan jurnal</Link>
+            </Button>
+          )}
+        </Card>
       )}
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList aria-label="Bagian batch impor">

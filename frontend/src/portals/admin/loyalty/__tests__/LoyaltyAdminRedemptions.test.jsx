@@ -1,7 +1,11 @@
 /** Redemptions — paginasi server konsisten: satu GET per perubahan, tanpa reset halaman palsu, respons lama tidak
  * menimpa halaman baru, sort hanya bila semua hasil di satu halaman, ekspor = semua hasil filter. */
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import LoyaltyAdminRedemptions from "../LoyaltyAdminRedemptions";
+
+// Tiap tes menggambar 50–120 baris: batas bawaan (1 dtk menunggu elemen, 5 dtk per tes) terlampaui saat mesin sibuk.
+configure({ asyncUtilTimeout: 10000 });
+jest.setTimeout(30000);
 
 const mockGet = jest.fn();
 jest.mock("@/lib/api", () => ({ __esModule: true, default: { get: (...a) => mockGet(...a), patch: jest.fn() } }));
@@ -51,7 +55,7 @@ test("Berikutnya → satu GET skip 50; pencarian (debounce) → kembali ke halam
   await waitFor(() => expect(screen.getByTestId("redemptions-page")).toHaveTextContent("1/3"));
   await sleep(600);
   expect(calls()).toHaveLength(3);
-}, 15000);   // jeda nyata (debounce + 600 ms): batas 5 dtk bawaan terlalu ketat saat mesin CI/lokal sibuk
+});
 
 test("respons lama (halaman 2) yang datang belakangan tidak menimpa halaman 3", async () => {
   const pending = {};

@@ -144,13 +144,13 @@ async def reject_pr(id_: str, *, user: dict, reason: str) -> dict:
     return res["entity"]
 
 
-async def get_pr_approval_state(id_: str) -> dict:
-    """Return the approval state (current step, tier, completion) for a PR."""
+async def get_pr_approval_state(id_: str, *, user: dict | None = None) -> dict:
+    """Return the approval state (current step, tier, completion) for a PR; `user` → + `viewer` (bisa apa pengguna ini)."""
     db = get_db()
     pr = await db.purchase_requests.find_one({"id": id_, "deleted_at": None})
     if not pr:
         raise NotFoundError("PR")
-    return await approval_service.evaluate("purchase_request", serialize(pr))
+    return await approval_service.with_viewer("purchase_request", serialize(pr), user)
 
 
 # =================== PURCHASE ORDER ===================
@@ -399,12 +399,12 @@ async def submit_po_for_approval(id_: str, *, user: dict) -> dict:
     return fresh_s
 
 
-async def get_po_approval_state(id_: str) -> dict:
+async def get_po_approval_state(id_: str, *, user: dict | None = None) -> dict:
     db = get_db()
     po = await db.purchase_orders.find_one({"id": id_, "deleted_at": None})
     if not po:
         raise NotFoundError("PO")
-    return await approval_service.evaluate("purchase_order", serialize(po))
+    return await approval_service.with_viewer("purchase_order", serialize(po), user)
 
 
 _PO_CANCELLABLE = ("draft", "awaiting_approval", "approved", "sent")

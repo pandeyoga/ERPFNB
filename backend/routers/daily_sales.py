@@ -12,7 +12,7 @@ from core.exceptions import ok_envelope
 from core.security import enforce_outlet_scope, load_scoped, require_any_perm, require_perm, resolve_outlet_filter
 from models.money_in import (  # P1-10 / P3 B-11: body bermodel (validasi di batas)
     DailySalesDraftIn, DailySalesSubmitIn, PettyCashIn, ReasonIn, UrgentPurchaseApproveIn, UrgentPurchaseIn)
-from services import outlet_service
+from services import approval_service, outlet_service
 
 router = APIRouter(prefix="/api/outlet", tags=["outlet-ops"])
 
@@ -120,7 +120,7 @@ async def list_petty_cash(
         page=page,
         per_page=per_page,
     )
-    return ok_envelope(items, meta)
+    return ok_envelope(await approval_service.attach_viewer("petty_cash", items, user), meta)
 
 
 @router.get("/petty-cash/balance")
@@ -186,7 +186,7 @@ async def list_urgent_purchases(
         page=page,
         per_page=per_page,
     )
-    return ok_envelope(items, meta)
+    return ok_envelope(await approval_service.attach_viewer("urgent_purchase", items, user), meta)
 
 
 @router.get("/urgent-purchases/{id_}")
@@ -195,8 +195,8 @@ async def get_urgent_purchase(
     user: dict = Depends(require_any_perm("outlet.daily_sales.read", "finance.payment.approve")),
 ):
     """Satu urgent purchase beserta akun GL yang akan dipakai per barang. Toko di luar lingkup → 404."""
-    return ok_envelope(await outlet_service.urgent_purchase_detail(
-        await load_scoped("urgent_purchases", id_, user, label="Urgent purchase")))
+    up = await outlet_service.urgent_purchase_detail(await load_scoped("urgent_purchases", id_, user, label="Urgent purchase"))
+    return ok_envelope((await approval_service.attach_viewer("urgent_purchase", [up], user))[0])
 
 
 @router.post("/urgent-purchases")

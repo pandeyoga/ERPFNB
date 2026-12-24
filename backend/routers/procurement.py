@@ -28,9 +28,10 @@ from services import (
 
 router = APIRouter(prefix="/api/procurement", tags=["procurement"])
 
-# Izin baca dokumen untuk `approval-state` (R6-01/S-11): sama dengan GET dokumennya, plus penyetuju.
-_PR_READ = ("procurement.pr.read", "procurement.pr.approve")
-_PO_READ = ("procurement.po.create", "procurement.po.approve")
+# Izin baca satu dokumen + `approval-state`-nya (R6-01/S-11): pembaca, atau penyetuju salah satu tahapnya (M-110: Finance
+# Manager & pimpinan memutus PR/PO tanpa memegang izin baca modul Pembelian).
+_PR_READER = approval_service.require_reader_or_approver("purchase_request", "procurement.pr.read", "procurement.pr.approve")
+_PO_READER = approval_service.require_reader_or_approver("purchase_order", "procurement.po.create", "procurement.po.approve")
 # M-163: penyetuju selisih harga & pembatal GR harus bisa membaca daftar yang diputuskannya (dulu hanya pencatat GR).
 _GR_READ = ("procurement.gr.create", "procurement.gr.post", "procurement.gr.reverse", "procurement.gr.match_approve")
 
@@ -140,13 +141,13 @@ async def close_pr_remainder(id_: str, payload: ReasonIn,
 
 @router.get("/prs/{id_}/approval-state")
 async def pr_approval_state(id_: str,
-                             user: dict = Depends(require_any_perm(*_PR_READ))):
+                             user: dict = Depends(_PR_READER)):
     await _pr_in_scope(id_, user)  # R6-01: dulu cukup login
-    return ok_envelope(await procurement_service.get_pr_approval_state(id_))
+    return ok_envelope(await procurement_service.get_pr_approval_state(id_, user=user))
 
 
 @router.get("/prs/{id_}")
-async def get_pr(id_: str, user: dict = Depends(require_perm("procurement.pr.read"))):
+async def get_pr(id_: str, user: dict = Depends(_PR_READER)):
     """Get single PR by id."""
     from core.exceptions import AuroraException
     doc = await procurement_service.get_pr_by_id(id_)
@@ -239,13 +240,13 @@ async def reject_po(id_: str, body: ReasonIn,
 
 @router.get("/pos/{id_}/approval-state")
 async def po_approval_state(id_: str,
-                             user: dict = Depends(require_any_perm(*_PO_READ))):
+                             user: dict = Depends(_PO_READER)):
     await _po_in_scope(id_, user)  # R6-01: dulu cukup login
-    return ok_envelope(await procurement_service.get_po_approval_state(id_))
+    return ok_envelope(await procurement_service.get_po_approval_state(id_, user=user))
 
 
 @router.get("/pos/{id_}")
-async def get_po(id_: str, user: dict = Depends(require_any_perm("procurement.po.create", "procurement.po.approve"))):
+async def get_po(id_: str, user: dict = Depends(_PO_READER)):
     """Get single PO by id."""
     from core.exceptions import AuroraException
     doc = await procurement_service.get_po_by_id(id_)

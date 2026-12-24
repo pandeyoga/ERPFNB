@@ -566,11 +566,18 @@ async def _commit_opname(b: dict, rows: list[dict], user: dict) -> dict:
 async def _post(entry_date: str, desc: str, lines: list[dict], user: dict, outlet_id: Optional[str] = None,
                 *, with_subledger: bool = False) -> dict:
     """L-42: saldo awal hutang/piutang/stok menulis dokumen pembantunya dalam transaksi yang sama → boleh ke akun kontrol
-    (`with_subledger`); saldo awal GL saja tunduk pada aturan JE manual (akun kontrol butuh izin khusus)."""
+    (`with_subledger`); akunnya tetap (akun kontrol ↔ laba ditahan) dan nilainya = dokumen pembantu, jadi tidak lewat
+    pengajuan. Saldo awal GL saja = jurnal bebas akun → tunduk pada aturan JE manual: akun kontrol butuh izin khusus, dan
+    tanpa izin melewati dua orang jurnalnya DIAJUKAN (`_commit_opening_gl`, SEC-3)."""
     from services import finance_service
-    return await finance_service.post_manual_journal({"entry_date": entry_date, "description": desc[:200], "outlet_id": outlet_id,
-                                                      "lines": lines, "reference": {"source": "opening_import"}}, user=user,
-                                                     allow_control_accounts=with_subledger)
+    return await finance_service.post_manual_journal(
+        _opening_payload(entry_date, desc, lines, outlet_id), user=user, allow_control_accounts=with_subledger,
+        sod_exempt="saldo awal bersama buku pembantunya (hutang/piutang/stok), akun tetap" if with_subledger else None)
+
+
+def _opening_payload(entry_date: str, desc: str, lines: list[dict], outlet_id: Optional[str] = None) -> dict:
+    return {"entry_date": entry_date, "description": desc[:200], "outlet_id": outlet_id, "lines": lines,
+            "reference": {"source": "opening_import"}}
 
 
 async def _commit_opening_gl(b: dict, rows: list[dict], user: dict) -> dict:
@@ -589,8 +596,16 @@ async def _commit_opening_gl(b: dict, rows: list[dict], user: dict) -> dict:
         lines.append({"coa_id": re_coa, "dr": -diff if diff < 0 else 0, "cr": diff if diff > 0 else 0, "memo": "Selisih saldo awal → Laba Ditahan"})
     if not lines:
         raise ValidationError("Tidak ada saldo untuk dibukukan")
-    je = await _post(d, f"Saldo awal migrasi per {d}", lines, user)
-    return {"jurnal": je.get("doc_no"), "akun": len(by), "selisih_ke_laba_ditahan": diff, "created": {"journal_entries": [je["id"]]}}
+    desc = f"Saldo awal migrasi per {d}"
+    out = {"akun": len(by), "selisih_ke_laba_ditahan": diff}
+    from services._approval.permissions import has_sod_override
+    if not await has_sod_override(user):   # SEC-3: pengimpor tidak memposting jurnalnya sendiri
+        from services._finance.journal_requests import submit_request
+        req = await submit_request(_opening_payload(d, desc, lines), user=user)
+        return {**out, "jurnal": "diajukan — belum masuk buku besar sampai orang lain mempostingnya di Finance › Jurnal",
+                "created": {"manual_journal_requests": [req["id"]]}}
+    je = await _post(d, desc, lines, user)
+    return {**out, "jurnal": je.get("doc_no"), "created": {"journal_entries": [je["id"]]}}
 
 
 async def _commit_opening_party(b: dict, rows: list[dict], user: dict) -> dict:
@@ -834,7 +849,15 @@ async def rollback(b: dict, user: dict) -> dict:
                               " — batalkan dokumen turunannya dulu atau koreksi lewat jurnal/nota")
     now = _now()
     out: dict[str, int] = {}
-    for je_id in created.get("journal_entries") or []:
+    from services._finance.journal_requests import withdraw_for_source
+    je_ids = list(created.get("journal_entries") or [])
+    for rid in created.get("manual_journal_requests") or []:   # SEC-3: saldo awal GL yang diajukan
+        je_id = await withdraw_for_source(rid, user=user, reason=f"Impor dibatalkan ({b.get('filename') or b['id'][:8]})")
+        if je_id:
+            je_ids.append(je_id)
+        else:
+            out["pengajuan_jurnal_ditarik"] = out.get("pengajuan_jurnal_ditarik", 0) + 1
+    for je_id in je_ids:
         try:
             await reverse_journal(je_id, user=user, reason=f"Batalkan impor {b['id'][:8]}")
             out["jurnal_dibalik"] = out.get("jurnal_dibalik", 0) + 1

@@ -260,12 +260,16 @@ function BankReconDetail({ sessionId, onBack }) {
       const props = pv?.proposals || [];
       if (!props.length) { toast.info("Tidak ada baris yang cocok dengan aturan — atur di Bank Reconciliation › Aturan"); return; }
       const sample = props.slice(0, 4).map((p) => `${p.description} → ${p.rule_name}`).join("; ");
+      const wait = props.filter((p) => p.needs_second_person).length;
       const ok = await confirmDialog({ title: `Buat ${props.length} jurnal dari aturan?`,
-        description: `${sample}${props.length > 4 ? "; …" : ""}. Baris akan ditandai cocok dengan jurnal tersebut.`,
+        description: `${sample}${props.length > 4 ? "; …" : ""}. Baris akan ditandai cocok dengan jurnal tersebut.${wait
+          ? ` ${wait} jurnal di atas Rp 100.000 diajukan dulu dan baru dibukukan setelah diposting orang lain.` : ""}`,
         confirmText: "Buat jurnal" });
       if (!ok) return;
       const res = unwrap(await api.post(`/finance/bank-recon/sessions/${sessionId}/apply-rules`, {}));
-      toast.success(`${res.applied} baris dicocokkan lewat aturan`);
+      if (res.applied) toast.success(`${res.applied} baris dicocokkan lewat aturan`);
+      if (res.submitted) toast.info(`${res.submitted} jurnal diajukan, menunggu diposting orang lain di Finance › Jurnal`);
+      if (res.failed?.length) toast.error(`${res.failed.length} gagal: ${res.failed[0].error}`);
       await Promise.all([load(), loadHistory()]);
     } catch (e) { toast.error(e.response?.data?.errors?.[0]?.message || "Gagal menjalankan aturan"); }
     finally { setActing(false); }

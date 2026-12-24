@@ -14,6 +14,7 @@ from core.claims import claim_transition
 from core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from core.security import get_user_permissions
 
+from services._approval.authority import decide
 from services._approval.constants import (
     ENTITY_COLLECTIONS,
     ENTITY_FILTERS,
@@ -25,12 +26,7 @@ from services._approval.notifications import (
     notify_creator,
     notify_pending_approvers,
 )
-from services._approval.permissions import (
-    _user_has_any_perm,
-    _user_matches_step,
-    enforce_sod,
-    log_sod_override,
-)
+from services._approval.permissions import log_sod_override
 
 logger = logging.getLogger("aurora.approval")
 
@@ -74,39 +70,23 @@ async def approve(
         if cur_status in ("approved", "rejected", "cancelled", "paying", "paid"):
             raise ConflictError(f"Status saat ini tidak dapat di-approve: {cur_status}")
         raise ValidationError(f"Status saat ini tidak dapat di-approve: {cur_status}")
-    # SEC-04: segregation of duties — creator cannot approve; one user cannot approve two steps.
-    # P2-5 / L-42: satu aturan SoD bersama (`enforce_sod`); dokumen keuangan (Payment, invoice AR) boleh dikecualikan
-    # dengan izin eksplisit `finance.sod.override` (tercatat di audit log), jenis lain tetap ketat.
-    sod_override = await enforce_sod(entity_type, entity, user, action="approve", log=False)
-    if any(c.get("action") == "approved" and c.get("approver_id") == user["id"]
-           for c in (entity.get("approval_chain") or [])):
-        raise ForbiddenError("Anda sudah menyetujui step sebelumnya (SoD)", code="APPROVAL_SOD_VIOLATION")
-
     state = await evaluate(entity_type, entity)
     if state["is_rejected"]:
         raise ValidationError("Entity sudah ditolak")
     if state["is_complete"]:
         raise ValidationError("Approval sudah selesai")
-    step_idx = state["current_step_idx"]
-    if step_idx is None:
-        raise ValidationError("Tidak ada step approval yang dibutuhkan")
-    step = (state["steps"] or [])[step_idx]
+    # Satu aturan dengan antrean, Pusat Persetujuan & panel dokumen: berwenang di tahap ini, bukan pembuatnya, belum
+    # menyetujui tahap lain. P2-5 / L-42: pengecualian pembuat hanya dokumen keuangan + izin eksplisit (dicatat di bawah).
+    verdict = await decide(entity_type, entity, user, state=state, warn=False)
+    if not verdict["can_approve"]:
+        if verdict["code"] == "NOT_PENDING":
+            raise ValidationError("Tidak ada step approval yang dibutuhkan")
+        raise ForbiddenError(verdict["reason"], code=verdict["code"])
+    sod_override = verdict["sod_override"]
+    step_idx = verdict["step_idx"]
+    step = state["steps"][step_idx]
     required = step.get("any_of_perms") or []
     mode = step.get("match_mode") or "permission"
-
-    if not await _user_matches_step(user, step, entity_type=entity_type):
-        if mode == "user":
-            users_required = step.get("any_of_user_ids") or []
-            msg = (f"Step '{step.get('label')}' hanya bisa di-approve oleh user spesifik "
-                   f"({len(users_required)} user). Anda bukan salah satunya.")
-        elif mode == "role":
-            roles_required = step.get("any_of_role_ids") or []
-            msg = (f"Step '{step.get('label')}' memerlukan role spesifik "
-                   f"({len(roles_required)} role). Role Anda tidak match.")
-        else:
-            msg = (f"Anda tidak memiliki permission untuk step '{step.get('label')}'. "
-                   f"Diperlukan salah satu: {', '.join(required) or '(tidak terdefinisi)'}")
-        raise ForbiddenError(msg, code="APPROVAL_PERM_MISSING")
 
     chain = list(entity.get("approval_chain") or [])
     prior_len = len(chain)
@@ -186,21 +166,13 @@ async def reject(
         raise ValidationError(f"Status saat ini tidak dapat di-reject: {cur_status}")
 
     state = await evaluate(entity_type, entity)
-    step_idx = state["current_step_idx"] if state["current_step_idx"] is not None else 0
-    steps = state["steps"] or []
-    step = steps[step_idx] if 0 <= step_idx < len(steps) else {"label": "Reject", "any_of_perms": []}
-    required = step.get("any_of_perms") or []
-    mode = step.get("match_mode") or "permission"
-    if mode in ("role", "user"):
-        allowed = await _user_matches_step(user, step, entity_type=entity_type)
-    else:
-        allowed = await _user_has_any_perm(user, required, entity_type=entity_type)
-    if not allowed:
-        raise ForbiddenError(
-            f"Anda tidak memiliki permission untuk reject di step '{step.get('label')}'. "
-            f"Diperlukan salah satu: {', '.join(required) or '(tidak terdefinisi)'}",
-            code="APPROVAL_PERM_MISSING",
-        )
+    # Draft belum masuk antrean, tetapi penyetuju tahap pertama boleh menolaknya: dinilai seperti dokumen yang diajukan.
+    field = ENTITY_STATUS_FIELD.get(entity_type, "status")
+    verdict = await decide(entity_type, {**entity, field: "submitted"}, user, state=state, warn=False)
+    if not verdict["can_reject"]:
+        raise ForbiddenError(verdict["reason"], code=verdict["code"])
+    step_idx = verdict["step_idx"]
+    step = state["steps"][step_idx]
 
     chain = list(entity.get("approval_chain") or [])
     prior_len = len(chain)

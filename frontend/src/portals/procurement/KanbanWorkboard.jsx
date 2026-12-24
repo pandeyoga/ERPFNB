@@ -41,6 +41,7 @@ import StatusPill from "@/components/shared/StatusPill";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import useOutletScope from "@/hooks/useOutletScope";
+import { confirmApprove, viewerDecision } from "@/components/shared/approvalDecision";
 
 import { fetchAll } from "@/lib/api";
 const COL_TONE = {
@@ -117,6 +118,26 @@ export default function KanbanWorkboard() {
     );
   }, [transitions]);
 
+  // Menggeser kartu tidak langsung menyetujui: kewenangan dari server + dialog ringkasan (aturan Pusat Persetujuan)
+  const mayApprove = async (card) => {
+    const isPO = card.type === "po";
+    try {
+      const st = unwrap(await api.get(`/procurement/${isPO ? "pos" : "prs"}/${card.id}/approval-state`)) || {};
+      const d = viewerDecision(st.viewer);
+      if (!d.canApprove) {
+        toast.error(st.viewer?.reason || "Anda tidak berwenang menyetujui dokumen ini");
+        return false;
+      }
+      return await confirmApprove({
+        label: isPO ? "Purchase Order" : "Purchase Request", title: card.title, party: card.vendor_name, outlet: card.outlet_name,
+        amount: Number(card.total || 0), step: st.has_workflow ? d.stepLabel : null, nextStep: d.nextStepLabel, warning: d.warning,
+      });
+    } catch (e) {
+      toast.error(e.response?.data?.errors?.[0]?.message || "Gagal memeriksa wewenang persetujuan");
+      return false;
+    }
+  };
+
   const handleDragStart = (event) => {
     const card = findCardById(event.active.id);
     setActiveCard(card);
@@ -139,7 +160,9 @@ export default function KanbanWorkboard() {
       toast.error(`Tidak bisa pindahkan dari "${fromCol}" ke "${toCol}"`);
       return;
     }
-    if (t.perm && !can(t.perm) && !can("*")) {
+    if (t.action === "approve") {
+      if (!(await mayApprove(card))) return;
+    } else if (t.perm && !can(t.perm) && !can("*")) {
       toast.error(`Tidak ada izin: ${t.perm}`);
       return;
     }

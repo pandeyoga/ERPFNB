@@ -3294,11 +3294,11 @@
    "name": "Jurnal Berulang",
    "steps": [
     {
-     "content": "Jurnal yang sama tiap bulan/kuartal/tahun — sewa, amortisasi prabayar, langganan, akrual. Diposting otomatis pukul 00:10 sesuai jadwal atas nama pembuatnya.",
+     "content": "Jurnal yang sama tiap bulan/kuartal/tahun — sewa, amortisasi prabayar, langganan, akrual. Setelah disetujui orang lain, diposting otomatis pukul 00:10 sesuai jadwal atas nama pembuatnya.",
      "title": "Jurnal Berulang"
     },
     {
-     "content": "Lihat posting berikutnya, Posting sekarang bila perlu lebih awal, Jeda sementara, atau atur batas tanggal/jumlah posting. Galat posting (mis. periode terkunci) tampil di baris.",
+     "content": "Lihat posting berikutnya, Posting sekarang bila perlu lebih awal, Jeda sementara, atau atur batas tanggal/jumlah posting. Mengubah isinya perlu persetujuan lagi (kolom Persetujuan). Galat posting (mis. periode terkunci) tampil di baris.",
      "title": "Jadwal & kontrol"
     }
    ]
@@ -4745,7 +4745,7 @@
      "title": "Filter per Tipe"
     },
     {
-     "content": "Muat ulang antrean. Di mobile, swipe ← → pada kartu untuk approve/reject; reject wajib isi alasan (jejak audit).",
+     "content": "Muat ulang antrean. Di HP, geser baris ke kanan untuk menyetujui atau ke kiri untuk menolak. Menyetujui selalu menampilkan ringkasan (nominal, pihak, jenis dokumen) dulu; menolak wajib isi alasan.",
      "title": "Refresh"
     }
    ]

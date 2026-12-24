@@ -24,7 +24,7 @@ from fastapi import APIRouter, Depends, Query, UploadFile, File
 
 from core.exceptions import ForbiddenError, NotFoundError, ok_envelope, AuroraException
 from core.security import current_user, require_perm
-from services import budget_service
+from services import approval_service, budget_service
 from services._finance.scope import ledger_scope
 from models.budget import BUDGET_CATEGORIES
 from models.budget_in import BudgetCreateIn, BudgetRejectIn, BudgetUpdateIn  # G9 (P3)
@@ -60,7 +60,7 @@ async def list_budgets(
     outlet_id: Optional[str] = Query(None),
     brand_id: Optional[str] = Query(None),
     scope: Optional[str] = Query(None, description="outlet | brand | group"),
-    approval_status: Optional[str] = Query(None, description="draft | submitted | approved | locked | rejected"),
+    approval_status: Optional[str] = Query(None, description="CSV: draft | submitted | awaiting_approval | approved | locked | rejected"),
     period_type: Optional[str] = Query(None, description="monthly | quarterly | annual | annual_monthly"),
     year: Optional[str] = Query(None, description="YYYY for year filter"),
     user: dict = Depends(require_perm("finance.budget.read")),
@@ -76,7 +76,7 @@ async def list_budgets(
         year=year,
         access=await ledger_scope(user),
     )
-    return ok_envelope({"items": items})
+    return ok_envelope({"items": await approval_service.attach_viewer("budget", items, user)})
 
 
 @router.post("/budgets")
@@ -156,9 +156,10 @@ async def submit_budget(
 @router.post("/budgets/{budget_id}/approve")
 async def approve_budget(
     budget_id: str,
-    user: dict = Depends(require_perm("executive.budget.approve")),
+    user: dict = Depends(approval_service.require_approver("budget")),
 ):
-    """Approve budget (Submitted → Approved). Executive role required."""
+    """Setujui satu tahap budget; siapa yang berwenang ditentukan matriks persetujuan (dulu route ini hanya menerima
+    izin pimpinan, sehingga tahap Finance Manager tidak bisa disetujui Finance Manager)."""
     await _scoped_budget(user, budget_id)
     try:
         budget = await budget_service.approve_budget(budget_id, user_id=user["id"])
@@ -171,9 +172,9 @@ async def approve_budget(
 async def reject_budget(
     budget_id: str,
     body: BudgetRejectIn,
-    user: dict = Depends(require_perm("executive.budget.approve")),
+    user: dict = Depends(approval_service.require_approver("budget")),
 ):
-    """Reject budget (Submitted → Draft). Executive role required.
+    """Reject budget (Submitted → Draft) oleh penyetuju tahap yang sedang berjalan.
     
     Payload:
       reason: str (rejection reason)

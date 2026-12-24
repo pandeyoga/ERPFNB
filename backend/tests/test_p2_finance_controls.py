@@ -301,7 +301,7 @@ async def _je(ctx: dict, amount: float) -> dict:
     from services._finance.journals import post_manual_journal
     return await post_manual_journal({"entry_date": _today(), "description": "Bayar servis",
                                       "lines": [{"coa_id": ctx["coa"]["5304"], "dr": amount},
-                                                {"coa_id": ctx["coa"]["1110"], "cr": amount}]}, user=A)
+                                                {"coa_id": ctx["coa"]["1110"], "cr": amount}]}, user=A, sod_exempt="data uji")
 
 
 async def _stmt(ctx: dict, rows: list[tuple[str, float]]) -> dict:

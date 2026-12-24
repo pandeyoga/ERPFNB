@@ -256,7 +256,8 @@ async def unmatch_row(session_id: str, row_id: str, *, user: dict) -> dict:
     for row in session["rows"]:
         if row["id"] == row_id:
             before = dict(row)
-            row.update({"matched": False, "match_type": None, "match_target_type": None, "match_target_id": None, "match_target_doc_no": None, "match_confidence": None, "match_reason": None, "rule_id": None})
+            row.update({"matched": False, "match_type": None, "match_target_type": None, "match_target_id": None, "match_target_doc_no": None, "match_confidence": None, "match_reason": None, "rule_id": None,
+                        "journal_request_id": None})   # SEC-2: jurnal ajuannya sudah selesai; jangan dipasangkan lagi otomatis
             break
     if before is None:
         raise NotFoundError("Row ID tidak ditemukan")

@@ -86,6 +86,22 @@ export function canOpenPath(user, path) {
   return !need || need.some((n) => hasPerm(perms, n));
 }
 
+/** Halaman dokumen yang juga dipasang di bawah Pusat Persetujuan (App.js): penyetuju tanpa akses modulnya (mis. Finance
+ *  Manager untuk PR/PO) tetap bisa membukanya; server yang memutuskan siapa boleh membaca. */
+const APPROVAL_DOC = [[/^\/procurement\/(pr|po)\/([^/?#]+)$/, (m) => `/my-approvals/${m[1]}/${m[2]}`],
+  [/^\/finance\/payments\/([^/?#]+)$/, (m) => `/my-approvals/payment/${m[1]}`]];
+
+/** Alamat yang bisa dibuka user untuk `path`: path itu sendiri, salinannya di Pusat Persetujuan, atau null. */
+export function approvalDocPath(user, path) {
+  if (!path) return null;
+  if (canOpenPath(user, path)) return path;
+  for (const [re, to] of APPROVAL_DOC) {
+    const m = re.exec(path);
+    if (m && m[m.length - 1] !== "new") return to(m);
+  }
+  return null;
+}
+
 /** Item menu hanya tampil bila guard route-nya akan meloloskan user (tidak ada menu yang berujung /no-access). */
 export function itemVisible(perms, item) {
   const need = routeNeed(item.path);
@@ -189,6 +205,9 @@ export function resolveNavContext(pathname) {
   if (!portal) {
     if (pathname === "/my-approvals" || pathname === "/approvals") {
       return { portal: null, section: null, item: { name: "Pusat Persetujuan", path: pathname }, match: "exact" };
+    }
+    if (pathname.startsWith("/my-approvals/")) {
+      return { portal: null, section: null, item: { name: "Pusat Persetujuan", path: "/my-approvals" }, match: "prefix" };
     }
     if (pathname === "/me") {
       return { portal: null, section: null, item: { name: "Pengajuan Saya", path: "/me" }, match: "exact" };

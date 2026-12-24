@@ -1,22 +1,26 @@
-/** Pusat Persetujuan — baris selalu bisa diputuskan; tautan ke dokumen hanya bila halamannya memang bisa dibuka. */
+/** Pusat Persetujuan — baris selalu bisa diputuskan; tautan ke dokumen hanya bila halamannya memang bisa dibuka.
+ *  M-100: tombol & geser menampilkan ringkasan dulu; dokumen baru disetujui sesudah tombol di dialog ditekan. */
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { ConfirmDialogHost } from "@/components/shared/confirmDialog";
 import MyApprovals from "../MyApprovals";
 
 const mockPost = jest.fn();
 let mockPerms = [];
+let mockItem = null;
+let mockDrag = null;
 const ITEM = {
   entity_type: "urgent_purchase", entity_id: "u1", label: "Urgent Purchase", title: "Gas 3 kg · Warung Bu Sri", status: "submitted",
   amount: 120000, link: "/outlet/urgent-purchase", outlet_name: "Toko Kemang", created_at: "2026-12-14T03:00:00+00:00",
 };
 // isi yang dilihat penyetuju: struk + akun GL dari kategori barang (M-242, M-247)
 const DOKUMEN = {
-  id: "u1", doc_no: "UP-1", status: "submitted", total: 120000, receipt_url: "/api/uploads/11111111-1111-1111-1111-111111111111",
+  id: "u1", doc_no: "UP-1", status: "submitted", viewer: { can_approve: true, can_reject: true }, total: 120000, receipt_url: "/api/uploads/11111111-1111-1111-1111-111111111111",
   items: [{ name: "Gas 3 kg", qty: 1, total: 120000, account: { id: "a1", code: "6101", name: "Beban Gas" } }],
 };
 jest.mock("@/lib/api", () => ({
   __esModule: true,
   default: {
-    get: (url) => Promise.resolve({ data: { data: url.startsWith("/outlet/urgent-purchases/") ? DOKUMEN : url.endsWith("/queue") ? [ITEM] : url.endsWith("/counts") ? { by_entity: { urgent_purchase: 1 } } : [] } }),
+    get: (url) => Promise.resolve({ data: { data: url.startsWith("/outlet/urgent-purchases/") ? DOKUMEN : url.endsWith("/queue") ? [mockItem] : url.endsWith("/counts") ? { by_entity: { urgent_purchase: 1 } } : [] } }),
     post: (...a) => mockPost(...a),
   },
   API_BASE: "/api",
@@ -30,13 +34,19 @@ jest.mock("react-router-dom", () => ({
   Link: ({ to, children, ...p }) => <a href={to} {...p}>{children}</a>,
   useSearchParams: () => [new URLSearchParams(), () => {}],
 }), { virtual: true });
+// Geser: simpan onDragEnd baris agar tes bisa melepaskannya sejauh yang diinginkan
+jest.mock("framer-motion", () => {
+  const React = require("react");
+  const Row = React.forwardRef(({ onDragEnd, children, className }, ref) => { mockDrag = onDragEnd; return <div ref={ref} className={className}>{children}</div>; });
+  return { motion: { div: Row }, AnimatePresence: ({ children }) => <>{children}</> };
+});
 jest.mock("sonner", () => ({ toast: { error: jest.fn(), success: jest.fn() } }));
 
 const buka = async () => {
-  render(<MyApprovals />);
+  render(<><MyApprovals /><ConfirmDialogHost /></>);
   return screen.findByTestId("queue-row-u1");
 };
-beforeEach(() => { mockPost.mockReset().mockResolvedValue({ data: { data: {} } }); });
+beforeEach(() => { mockItem = ITEM; mockPost.mockReset().mockResolvedValue({ data: { data: {} } }); });
 
 test("tanpa akses portal Outlet → tanpa tautan, isi & toko tetap terlihat, bisa disetujui", async () => {
   mockPerms = ["finance.payment.approve"];
@@ -58,4 +68,34 @@ test("halaman bisa dibuka → tautan ke dokumennya", async () => {
   const row = await buka();
   expect(row).toHaveAttribute("href", "/outlet/urgent-purchase");
   expect(screen.getByTestId("detail-u1")).toBeInTheDocument();
+});
+
+const PO = {
+  entity_type: "purchase_order", entity_id: "po1", label: "Purchase Order", title: "PO-2612-0007", status: "awaiting_approval",
+  amount: 9000000, link: "/procurement/po/po1", outlet_name: "Toko Kemang", party: "Pemasok Uji", requested_by_name: "Staf Pembelian",
+  current_step_label: "Procurement Manager", next_step_label: "Finance Manager", created_at: "2026-12-14T03:00:00+00:00",
+  approve_warning: "Bila Anda menyetujui tahap Procurement Manager, tahap Finance Manager harus disetujui orang lain (satu orang satu tahap).",
+};
+
+test("geser kanan tidak menyetujui: hanya membuka ringkasan nominal, pihak, jenis dokumen & akibatnya", async () => {
+  mockItem = PO;
+  mockPerms = ["finance.payment.approve"];
+  render(<><MyApprovals /><ConfirmDialogHost /></>);
+  await screen.findByTestId("queue-row-po1");
+  await act(async () => { mockDrag(null, { offset: { x: 110 } }); });
+  const dialog = await screen.findByTestId("approve-confirm-dialog");
+  for (const teks of ["Setujui Purchase Order?", "PO-2612-0007", "Pemasok Uji", "Staf Pembelian", "Toko Kemang", "9.000.000",
+    "Procurement Manager (sesudah ini: Finance Manager)", "harus disetujui orang lain"]) expect(dialog).toHaveTextContent(teks);
+  await act(async () => { fireEvent.click(screen.getByTestId("approve-confirm-dialog-cancel")); });
+  expect(mockPost).not.toHaveBeenCalled();
+  expect(screen.getByTestId("queue-row-po1")).toBeInTheDocument();
+});
+
+test("penyetuju tanpa akses modul membuka dokumennya lewat Pusat Persetujuan; tombol HP punya nama", async () => {
+  mockItem = PO;
+  mockPerms = ["finance.payment.approve"];
+  render(<><MyApprovals /><ConfirmDialogHost /></>);
+  expect(await screen.findByTestId("queue-row-po1")).toHaveAttribute("href", "/my-approvals/po/po1");
+  expect(screen.getByTestId("quick-approve-po1")).toHaveAccessibleName("Setujui PO-2612-0007");
+  expect(screen.getByTestId("quick-reject-po1")).toHaveAccessibleName("Tolak PO-2612-0007");
 });

@@ -117,11 +117,11 @@ async def _build(db) -> dict:
     man = await post_manual_journal({"entry_date": d["prev"], "description": "Akrual listrik", "outlet_id": "o-2",
                                      "lines": [{"coa_id": coa["5302"], "dr": 1_750_000.55, "cr": 0, "dim_outlet": "o-2"},
                                                {"coa_id": coa["2150"], "dr": 0, "cr": 1_750_000.55}]},
-                                    user=OWNER, sod=True)
+                                    user=OWNER)
     await reverse_journal(man["id"], user=OWNER, reason="koreksi", entry_date=d["cur"])
     await post_manual_journal({"entry_date": d["cur"], "description": "Biaya perbaikan",
                                "lines": [{"coa_id": coa["5304"], "dr": 425_000.25, "cr": 0, "dim_outlet": "o-1"},
-                                         {"coa_id": coa["1110"], "dr": 0, "cr": 425_000.25}]}, user=OWNER, sod=True)
+                                         {"coa_id": coa["1110"], "dr": 0, "cr": 425_000.25}]}, user=OWNER)
     tmpl = await rj.save_template({"name": "Sewa", "frequency": "monthly", "day": 1, "start_date": d["prev"],
                                    "lines": [{"coa_id": coa["5301"], "dr": 3_000_000.5, "cr": 0, "memo": "sewa"},
                                              {"coa_id": coa["1110"], "dr": 0, "cr": 3_000_000.5, "memo": ""}]},

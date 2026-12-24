@@ -7,6 +7,8 @@ rekonsiliasi: baris yang belum cocok & cocok dengan aturan dibuatkan jurnal (Dr 
 Dr bank / Cr akun untuk uang masuk), lalu baris ditandai cocok dengan jurnal itu (match_type "rule"). Lepas
 pasangan baris aturan = jurnalnya dibalik. Jurnal idempoten per BARIS FISIK mutasi (P2-5 / L-43: rekening + `row_key`,
 bukan per sesi) — rekening koran tumpang tindih yang diunggah dua kali tidak membukukan biaya admin/bunga dua kali.
+Di atas batas kecil (Rp 100.000 per baris) jurnalnya DIAJUKAN dan diposting orang lain (SEC-2, `journal_link.py`) — aturan
+dan akunnya dibuat orang yang sama yang menekan "Jalankan aturan".
 """
 from __future__ import annotations
 
@@ -15,8 +17,8 @@ from typing import Optional
 
 from core.audit import log as audit_log
 from core.db import get_db, serialize
-from core.exceptions import ConflictError, NotFoundError, ValidationError
-from core.money import legacy_to_cents, read_cents
+from core.exceptions import AuroraException, ConflictError, NotFoundError, ValidationError
+from core.money import cents_to_float, legacy_to_cents, read_cents
 from core.clock import now_iso as _now
 
 DIRECTIONS = {"out": "Uang keluar (debit rekening)", "in": "Uang masuk (kredit rekening)", "any": "Keduanya"}
@@ -160,12 +162,15 @@ async def _rule_source_id(session: dict, row: dict) -> str:
 
 
 async def apply_rules(session_id: str, *, user: dict, dry_run: bool = False) -> dict:
+    from services._bank_recon import journal_link
     from services._bank_recon.session import get_session, save_rows
     from services._journal._common import _post_journal
     db = get_db()
     session = await get_session(session_id)
     if session.get("status") == "committed":
         raise ConflictError("Sesi sudah di-commit")
+    waiting = await journal_link.sync(session, user=user)      # baris yang jurnalnya sudah diajukan tidak diproses lagi
+    session = await get_session(session_id)
     bank_gl = session.get("gl_account_id")
     if not bank_gl:
         raise ValidationError("Rekening sesi ini belum ditautkan ke akun GL — atur di Kas & Bank › Rekening",
@@ -174,14 +179,20 @@ async def apply_rules(session_id: str, *, user: dict, dry_run: bool = False) -> 
                                                                {"_id": 0}).to_list(500)],
                    key=lambda r: (int(r.get("priority") or 100), r.get("name") or ""))
     from services._bank_recon.row_keys import claims_elsewhere
-    pairs = _row_match(session, rules, frozenset(await claims_elsewhere(session)))
+    pairs = [(row, rule) for row, rule in _row_match(session, rules, frozenset(await claims_elsewhere(session)))
+             if row["id"] not in waiting]
+    from services._approval.permissions import has_sod_override, log_sod_override
+    over = {row["id"] for row, _ in pairs if abs(read_cents(row, "amount")) > journal_link.SMALL_POST_LIMIT_SEN}
+    large = set() if over and await has_sod_override(user) else over
     preview = [{"row_id": row["id"], "date": row.get("date"), "description": row.get("description"),
                 "amount": row.get("amount"), "rule_id": rule["id"], "rule_name": rule["name"],
-                "coa_code": rule.get("coa_code")} for row, rule in pairs]
+                "coa_code": rule.get("coa_code"), "needs_second_person": row["id"] in large} for row, rule in pairs]
     if dry_run or not pairs:
-        return {"applied": 0, "proposals": preview}
+        return {"applied": 0, "submitted": 0, "failed": [], "proposals": preview}
     applied, hits = 0, {}
     for row, rule in pairs:
+        if row["id"] in large:
+            continue
         signed = read_cents(row, "amount")   # integer sen; baris jurnal ber-sen (Dr = Cr eksak)
         amt = abs(signed)
         memo = (rule.get("memo") or row.get("description") or rule["name"])[:200]
@@ -193,6 +204,8 @@ async def apply_rules(session_id: str, *, user: dict, dry_run: bool = False) -> 
         je = await _post_journal(entry_date=row["date"], description=f"Mutasi bank — {rule['name']}",
                                  source_type=SOURCE, source_id=await _rule_source_id(session, row),
                                  lines=lines, user_id=user["id"])
+        if row["id"] in over:       # pemegang izin melewati dua orang: langsung, tetapi tercatat
+            await log_sod_override("journal_entry", {**je, "created_by": user["id"]}, user, action="post_now")
         row.update({"matched": True, "match_type": "rule", "match_target_type": "journal_entry",
                     "match_target_id": je["id"], "match_target_doc_no": je.get("doc_no"), "match_confidence": 1.0,
                     "match_reason": f"aturan: {rule['name']}", "rule_id": rule["id"]})
@@ -200,12 +213,49 @@ async def apply_rules(session_id: str, *, user: dict, dry_run: bool = False) -> 
         applied += 1
     # P1-7 / L-43: optimistic lock — sesi yang berubah sejak dibaca → 409 (jurnal di atas idempoten per baris: terapkan
     # ulang memakai jurnal yang sama, tidak dobel)
-    await save_rows(session)
+    if applied:
+        await save_rows(session)
+    submitted, failed = await _submit_large(session_id, [(row["id"], rule) for row, rule in pairs if row["id"] in large],
+                                            bank_gl, user=user)
+    for x in submitted:
+        hits[x["rule_id"]] = hits.get(x["rule_id"], 0) + 1
     for rid, n in hits.items():
         await db.bank_recon_rules.update_one({"id": rid}, {"$inc": {"hit_count": n}, "$set": {"last_hit_at": _now()}})
     await audit_log(user_id=user["id"], entity_type="bank_recon_session", entity_id=session_id, action="apply_rules",
-                    after={"applied": applied})
-    return {"applied": applied, "proposals": preview}
+                    after={"applied": applied, "submitted": len(submitted)})
+    return {"applied": applied, "submitted": len(submitted), "failed": failed, "proposals": preview}
+
+
+async def _submit_large(session_id: str, picked: list[tuple[str, dict]], bank_gl: str, *, user: dict) -> tuple[list, list]:
+    """Baris di atas batas kecil → pengajuan jurnal (SEC-2). Baris fisiknya diklaim dulu (sama dengan rekon AI) sehingga
+    sesi tumpang tindih tidak mengajukan mutasi yang sama. Galat validasi satu baris tidak menggagalkan baris lain."""
+    if not picked:
+        return [], []
+    from services._bank_recon import journal_link
+    from services._bank_recon.row_keys import claim_for_apply, release_rows
+    from services._bank_recon.session import get_session
+    session = await get_session(session_id)
+    rows = {r["id"]: r for r in session["rows"]}
+    submitted, failed = [], []
+    for row_id, rule in picked:
+        row, claim = rows[row_id], None
+        signed = read_cents(row, "amount")
+        rp = cents_to_float(abs(signed))
+        memo = (rule.get("memo") or row.get("description") or rule["name"])[:200]
+        lines = [{"coa_id": rule["coa_id"] if signed < 0 else bank_gl, "dr": rp, "cr": 0, "memo": memo},
+                 {"coa_id": bank_gl if signed < 0 else rule["coa_id"], "dr": 0, "cr": rp, "memo": memo}]
+        try:
+            claim = await claim_for_apply(session, row, _now())
+            req = await journal_link.submit_row(session, row, {
+                "entry_date": row["date"], "description": f"Mutasi bank — {rule['name']}", "lines": lines,
+                "reference": {"source": "bank_recon", "receipt_no": row_id, "total": rp, "date": row["date"]}}, user=user)
+            submitted.append({"row_id": row_id, "rule_id": rule["id"], "request_id": req["id"], "total": req["total"]})
+        except AuroraException as e:
+            if claim:
+                await release_rows(session_id, [claim])
+            failed.append({"row_id": row_id, "error": str(e)[:300]})
+    await journal_link.notify_submitted(session_id, submitted, user=user)
+    return submitted, failed
 
 
 async def reverse_rule_journal(row: dict, *, user: dict, session_id: Optional[str] = None) -> None:

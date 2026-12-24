@@ -3,7 +3,7 @@
  */
 import { useEffect, useState, useCallback } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { Banknote, Check, X, CreditCard, ArrowLeft, ExternalLink } from "lucide-react";
+import { Banknote, CreditCard, ArrowLeft, ExternalLink } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import SimpleSelect from "@/components/shared/SimpleSelect";
@@ -20,12 +20,20 @@ import EmptyState from "@/components/shared/EmptyState";
 import { fmtRp, fmtDate, fmtDateTime, todayJakartaISO } from "@/lib/format";
 import { toast } from "sonner";
 import KeyFacts from "@/components/shared/KeyFacts";
+import { ApprovalButtons, ApprovalNote, confirmApprove, viewerDecision } from "@/components/shared/approvalDecision";
+import { useAuth } from "@/lib/auth";
+import { permitted } from "@/lib/portalGate";
+import { canOpenPath } from "@/lib/unifiedNav";
 
-const BACK_PATH = "/finance/ap?tab=payments";
+const LIST_PATH = "/finance/ap?tab=payments";
 
 export default function PaymentDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const { user } = useAuth();
+  // Penyetuju tanpa akses modul Keuangan membuka halaman ini dari Pusat Persetujuan (/my-approvals/payment/:id)
+  const [backPath, backLabel] = canOpenPath(user, LIST_PATH)
+    ? [LIST_PATH, "Kembali ke Payments"] : ["/my-approvals", "Kembali ke Pusat Persetujuan"];
   const [doc, setDoc] = useState(null);
   const [loading, setLoading] = useState(true);
   const [acting, setActing] = useState(false);
@@ -47,13 +55,11 @@ export default function PaymentDetail() {
       toast.error(e.response?.data?.errors?.[0]?.message || "Gagal memuat PAY");
     } finally { setLoading(false); }
   }, [id]);
-  async function loadBanks() {
-    try {
-      const res = await api.get("/master/bank-accounts?page=1&per_page=50");
-      setBanks(unwrap(res) || []);
-    } catch {}
-  }
-  useEffect(() => { load(); loadBanks(); }, [load]);
+  const mayPay = permitted(user, "finance.payment.mark_paid");
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => {      // hanya untuk dialog Tandai dibayar
+    if (mayPay) api.get("/master/bank-accounts?page=1&per_page=50").then((r) => setBanks(unwrap(r) || [])).catch(() => {});
+  }, [mayPay]);
   // Isi bank dari dokumen hanya bila form belum punya (dibaca dari state terbaru; tanpa perubahan → React tidak render ulang)
   useEffect(() => { if (doc?.bank_account_id) setPayForm(f => (f.bank_account_id ? f : { ...f, bank_account_id: doc.bank_account_id })); }, [doc]);
 
@@ -73,23 +79,32 @@ export default function PaymentDetail() {
     <div className="glass-card" data-testid="pay-not-found">
       <EmptyState icon={Banknote} title="Payment tidak ditemukan"
         description="Payment mungkin sudah dihapus atau tautannya salah."
-        action={<Button variant="outline" size="sm" onClick={() => navigate(BACK_PATH)} data-testid="pay-notfound-back">
-          <ArrowLeft className="h-4 w-4" />Kembali ke Payments</Button>} />
+        action={<Button variant="outline" size="sm" onClick={() => navigate(backPath)} data-testid="pay-notfound-back">
+          <ArrowLeft className="h-4 w-4" />{backLabel}</Button>} />
     </div>
   );
 
   const st = doc.approval_state || {};
-  const canSubmit = doc.status === "draft";
-  const canApprove = doc.status === "awaiting_approval" || doc.status === "submitted";
-  const canReject = canApprove;
-  const canMarkPaid = doc.status === "approved";
-  const canCancel = ["draft", "submitted", "awaiting_approval", "approved"].includes(doc.status);
-  const hasActions = canSubmit || canApprove || canMarkPaid || canCancel;
+  const decision = viewerDecision(st.viewer);
+  const pending = doc.status === "awaiting_approval" || doc.status === "submitted";
+  const mayManage = permitted(user, "finance.payment.create");      // = guard ajukan & batalkan
+  const canSubmit = doc.status === "draft" && mayManage;
+  const canMarkPaid = doc.status === "approved" && mayPay;
+  const canCancel = mayManage && ["draft", "submitted", "awaiting_approval", "approved"].includes(doc.status);
+  const hasActions = canSubmit || (pending && (decision.canReject || decision.canApprove)) || canMarkPaid || canCancel;
+
+  async function approve() {
+    const ok = await confirmApprove({
+      label: "Payment", title: doc.doc_no, party: doc.payee_name || doc.payee_text, amount: Number(doc.amount || 0),
+      step: st.has_workflow ? decision.stepLabel : null, nextStep: decision.nextStepLabel, warning: decision.warning,
+    });
+    if (ok) await doAction("approve", { note: "" });
+  }
 
   return (
     <div className="space-y-3 lg:space-y-4" data-testid="payment-detail-page">
-      <Button variant="ghost" size="sm" className="-ml-2" onClick={() => navigate(BACK_PATH)}
-        data-testid="pay-back"><ArrowLeft className="h-4 w-4" />Kembali ke Payments</Button>
+      <Button variant="ghost" size="sm" className="-ml-2" onClick={() => navigate(backPath)}
+        data-testid="pay-back"><ArrowLeft className="h-4 w-4" />{backLabel}</Button>
       <div data-testid="pay-detail-header">
         {/* Aksi dokumen di kanan judul + fakta kunci di header (DESIGN_SYSTEM §10.1 / §10.10) */}
         <PageHeader
@@ -99,9 +114,9 @@ export default function PaymentDetail() {
           actions={hasActions ? (
             <div className="flex items-center gap-2" data-testid="pay-actions-card">
               {canCancel && <Button disabled={acting} variant="ghost" onClick={() => setShowCancel(true)} data-testid="pay-cancel">Batalkan</Button>}
-              {canReject && <Button disabled={acting} variant="outline" onClick={() => setShowReject(true)} className="text-red-700 dark:text-red-400 hover:text-red-700" data-testid="pay-reject"><X /> Tolak</Button>}
               {canSubmit && <Button disabled={acting} onClick={() => doAction("submit")} data-testid="pay-submit">Ajukan approval</Button>}
-              {canApprove && <Button disabled={acting} onClick={() => doAction("approve", { note: "" })} data-testid="pay-approve"><Check /> Setujui</Button>}
+              {pending && <ApprovalButtons viewer={st.viewer} busy={acting} onApprove={approve} onReject={() => setShowReject(true)}
+                prefix="pay" noteId="pay-approval-note" />}
               {canMarkPaid && <Button disabled={acting} onClick={() => setShowPay(true)} data-testid="pay-markpaid"><CreditCard /> Tandai dibayar</Button>}
             </div>
           ) : null}
@@ -126,8 +141,9 @@ export default function PaymentDetail() {
             <Row label="Rekening sumber" value={doc.bank_account_name || "-"} />
             {doc.payee_type === "vendor" && <Row label="Rekening tujuan" value={doc.payee_bank || "Belum diisi di Master Data › Vendors"} />}
             {doc.invoice_no && <Row label="Invoice" value={`${doc.invoice_no} (${fmtDate(doc.invoice_date)})`} />}
-            {doc.gr_id && <Row label="GR terkait" value={<Link className="text-primary hover:underline" to={`/procurement/gr/${doc.gr_id}`} data-testid="pay-linked-gr">{doc.gr_id.slice(0, 8)} <ExternalLink className="h-3 w-3 inline" /></Link>} />}
-            {doc.journal_entry_id && <Row label="Journal entry" value={<Link className="text-primary hover:underline" to={`/finance/journals/${doc.journal_entry_id}`} data-testid="pay-linked-je">Lihat jurnal <ExternalLink className="h-3 w-3 inline" /></Link>} />}
+            {doc.gr_id && <Row label="GR terkait" value={!canOpenPath(user, "/procurement/gr") ? doc.gr_id.slice(0, 8)
+              : <Link className="text-primary hover:underline" to={`/procurement/gr/${doc.gr_id}`} data-testid="pay-linked-gr">{doc.gr_id.slice(0, 8)} <ExternalLink className="h-3 w-3 inline" /></Link>} />}
+            {doc.journal_entry_id && canOpenPath(user, `/finance/journals/${doc.journal_entry_id}`) && <Row label="Journal entry" value={<Link className="text-primary hover:underline" to={`/finance/journals/${doc.journal_entry_id}`} data-testid="pay-linked-je">Lihat jurnal <ExternalLink className="h-3 w-3 inline" /></Link>} />}
             {doc.reconciled_at && <Row label="Direkonsiliasi" value={`✓ ${fmtDateTime(doc.reconciled_at)}`} />}
             {doc.notes && <Row label="Catatan" value={doc.notes} />}
           </div>
@@ -150,10 +166,11 @@ export default function PaymentDetail() {
           <div className="glass-card p-4" data-testid="pay-approval-card">
             <h3 className="text-base font-semibold mb-2">Approval</h3>
             {st.has_workflow ? (
-              <ApprovalChain steps={st.steps || []} executedSteps={st.executed_steps || []} currentStepIdx={st.current_step_idx} isRejected={st.is_rejected} isComplete={st.is_complete} />
+              <ApprovalChain chain={st.executed_steps || []} />
             ) : (
               <div className="text-xs text-muted-foreground" data-testid="pay-no-workflow">Tidak ada workflow approval untuk tier ini — cukup satu langkah.</div>
             )}
+            {pending && <ApprovalNote viewer={st.viewer} id="pay-approval-note" testId="pay-approval-step-info" />}
             {st.tier && (
               <div className="mt-3 text-xs text-muted-foreground" data-testid="pay-tier-info">
                 Tier: <span className="font-semibold">{st.tier.label}</span>

@@ -81,7 +81,12 @@ def test_recon_ai_proposes_and_applies_adjustments(db):
         assert by["r4"]["kind"] == "bank_fee" and by["r5"]["kind"] == "interest" and by["r6"]["status"] == "belum"
         assert res["ringkasan"]["persen_tertangani"] > 80
         out = await recon.apply("s1", USER, row_ids=["r1", "r2", "r3", "r4", "r5", "r6"])
-        assert len(out["posted"]) == 5 and out["failed"][0]["row_id"] == "r6"
+        # SEC-2: di atas Rp 100.000 diajukan & diposting orang lain; biaya/bunga kecil langsung
+        assert {x["row_id"] for x in out["posted"]} == {"r4", "r5"} and out["failed"][0]["row_id"] == "r6"
+        assert {x["row_id"] for x in out["submitted"]} == {"r1", "r2", "r3"}
+        from services._finance.journal_requests import post_request
+        for x in out["submitted"]:
+            await post_request(x["request_id"], user={**USER, "id": "u-manajer"})
         s = await db.bank_recon_sessions.find_one({"id": "s1"})
         assert sum(1 for r in s["rows"] if r.get("matched")) == 5
         jes = await db.journal_entries.find({}).to_list(10)
@@ -110,7 +115,7 @@ def test_receipt_to_journal_learns_and_blocks_duplicates(db, monkeypatch):
         j = a["journal"]
         assert j["lines"][0]["coa_id"] == cid("5303") and j["lines"][-1]["coa_id"] == cid("1101") and j["entry_date"] == "2026-11-24"
         await db.attachments.insert_one({"id": "att-1", "uploaded_by": "u-fin", "deleted_at": None, "filename": "s.jpg"})
-        je = await finance_service.post_manual_journal(j, user=USER)
+        je = await finance_service.post_manual_journal(j, user=USER, sod_exempt="data uji")
         assert je["lines"][0]["dim_outlet"] == "o1" and je["lines"][0]["dim_brand"] == "b1"      # dimensi tidak hilang
         assert (await db.attachments.find_one({"id": "att-1"}))["source_id"] == je["id"]           # bukti terlampir
         rule = await db.categorization_rules.find_one({"gl_account_id": cid("5303")})
@@ -118,7 +123,7 @@ def test_receipt_to_journal_learns_and_blocks_duplicates(db, monkeypatch):
         again = await receipts.analyze(USER, ["att-9"], payment="cash", outlet_id="o1")
         assert again["items"][0]["status"] == "duplikat" and je["doc_no"] in again["items"][0]["duplikat"]
         with pytest.raises(Exception):
-            await finance_service.post_manual_journal(j, user=USER)                                 # bukti sama ditolak
+            await finance_service.post_manual_journal(j, user=USER, sod_exempt="data uji")          # bukti sama ditolak
     run(go())
 
 
