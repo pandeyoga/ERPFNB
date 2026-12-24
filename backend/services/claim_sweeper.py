@@ -296,6 +296,7 @@ SPECS: tuple[Spec, ...] = (
     Spec("fixed_assets", "disposing", "Aset tetap (pelepasan)", link="/finance/assets"),
     Spec("fixed_assets", "revaluing", "Aset tetap (revaluasi)", link="/finance/assets"),
     Spec("service_charge_periods", "posting", "Service charge", link="/hr/compensation"),
+    Spec("service_charge_periods", "reversing", "Service charge (pembatalan)", link="/hr/compensation"),
     Spec("incentive_runs", "posting", "Insentif", link="/hr/compensation"),
     Spec("petty_cash_transactions", "approving", "Kas kecil", link="/outlet/petty-cash"),
     Spec("urgent_purchases", "approving", "Urgent purchase", link="/outlet/urgent-purchase"),

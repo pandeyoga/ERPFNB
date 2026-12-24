@@ -15,7 +15,7 @@ from core.security import (
 from models.money_in import AdvanceCreateIn, VoucherIssueIn, VoucherRedeemIn  # P1-10: body bermodel (validasi di batas)
 from models.hr_in import (  # P3 / G9: body bermodel (daftar-putih bertipe)
     ApplicationStatusIn, FocIn, IncentiveCalcIn, IncentiveSchemeIn, JobApplicationUpdateIn, JobListingIn, NoteIn,
-    PayrollCreateIn, ReasonIn, SalaryMasterIn, ServiceChargeCalcIn,
+    PayrollCreateIn, ReasonIn, SalaryMasterIn, ServiceChargeCalcIn, ServiceChargePostIn,
 )
 from services import hr_service
 
@@ -175,6 +175,15 @@ async def list_service_charge(
     return ok_envelope(items, meta)
 
 
+@router.get("/service-charges/policy")
+async def service_charge_policy(outlet_id: str = Query(...), period: str = Query(..., pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
+                                user: dict = Depends(require_perm("hr.service_charge.calculate"))):
+    """Potongan L&B/L&D & hari kerja dari aturan admin untuk toko & periode ini, beserta asal aturannya (M-383)."""
+    enforce_outlet_scope(user, outlet_id)
+    d = await hr_service.service_charge_policy(outlet_id, period)
+    return ok_envelope({k: v for k, v in d.items() if k != "rule"})
+
+
 @router.get("/service-charges/{sc_id}")
 async def get_service_charge(sc_id: str,
                               user: dict = Depends(require_perm("hr.service_charge.calculate"))):
@@ -198,10 +207,18 @@ async def approve_service_charge(sc_id: str,
 
 
 @router.post("/service-charges/{sc_id}/post")
-async def post_service_charge(sc_id: str,
+async def post_service_charge(sc_id: str, body: ServiceChargePostIn = Body(default=ServiceChargePostIn()),
                                user: dict = Depends(require_perm("hr.service_charge.post"))):
     await _service_charge(sc_id, user)
-    return ok_envelope(await hr_service.post_service_charge(sc_id, user=user))
+    return ok_envelope(await hr_service.post_service_charge(sc_id, user=user, confirm_incomplete=body.confirm_incomplete))
+
+
+@router.post("/service-charges/{sc_id}/cancel")
+async def cancel_service_charge(sc_id: str, body: ReasonIn = Body(default=ReasonIn()),
+                                user: dict = Depends(require_perm("hr.service_charge.post"))):
+    """Batalkan yang sudah diposting: jurnal & dana L&B dibalik, lalu bisa dihitung ulang (M-363)."""
+    await _service_charge(sc_id, user)
+    return ok_envelope(await hr_service.cancel_service_charge(sc_id, user=user, reason=body.reason))
 
 
 # ============================================================

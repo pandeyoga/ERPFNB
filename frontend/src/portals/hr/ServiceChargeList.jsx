@@ -20,6 +20,7 @@ import StatusPill from "@/components/shared/StatusPill";
 import EmptyState from "@/components/shared/EmptyState";
 import LoadingState from "@/components/shared/LoadingState";
 import DataTable from "@/components/shared/DataTable";
+import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
 import { fmtRp } from "@/lib/format";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
@@ -28,6 +29,32 @@ import useOutletScope from "@/hooks/useOutletScope";
 function currentPeriod() {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+
+const errOf = (e) => e?.response?.data?.errors?.[0] || {};
+
+/** Posting selalu ditanya dulu (jurnal + ikut payroll). M-363: bulan belum selesai / penjualan berubah → server menolak
+ *  409 berisi alasannya; hanya diulang bila pengguna memilih "Tetap posting" (dicatat server). false = tidak jadi. */
+export async function postWithConfirm(base, id) {
+  const sc = base.endsWith("service-charges");
+  if (!(await confirmDialog({
+    title: "Posting ke jurnal?",
+    description: sc
+      ? "Jurnal dibuat dan porsi karyawan ikut payroll bulan ini. Masih bisa dibatalkan selama payroll-nya belum disetujui."
+      : "Jurnal dibuat dan insentif ikut payroll bulan ini. Setelah diposting tidak bisa dibatalkan — pastikan penjualan bulannya sudah lengkap.",
+    confirmText: "Posting", destructive: false, testId: "hr-post-confirm",
+  }))) return false;
+  try {
+    await api.post(`${base}/${id}/post`);
+  } catch (e) {
+    if (errOf(e).code !== "SERVICE_CHARGE_INCOMPLETE") throw e;
+    if (!(await confirmDialog({
+      title: "Service charge belum lengkap", description: errOf(e).message, destructive: true,
+      confirmText: "Tetap posting", cancelText: "Kembali", testId: "hr-sc-incomplete",
+    }))) return false;
+    await api.post(`${base}/${id}/post`, { confirm_incomplete: true });
+  }
+  return true;
 }
 
 /** @param {{ embedded?: boolean }} props — embedded=true saat dirender sebagai tab di CompensationHub (tanpa PageHeader). */
@@ -139,12 +166,34 @@ export default function ServiceChargeList({ embedded = false }) {
   );
 }
 
+const POLICY_SOURCE = { outlet: "aturan toko ini", brand: "aturan brand", group: "aturan Group" };
+const pctText = (v) => `${Number((Number(v || 0) * 100).toFixed(2))}%`;
+
 function CalculateDialog({ open, onOpenChange, outlets, onCalculated }) {
-  const [form, setForm] = useState({
-    period: currentPeriod(), outlet_id: "", lb_pct: 0.05, ld_pct: 0,
-    notes: "",
-  });
+  // lb_pct/ld_pct null = ikut aturan admin (M-383); hanya angka yang diubah tangan yang dikirim
+  const [form, setForm] = useState({ period: currentPeriod(), outlet_id: "", lb_pct: null, ld_pct: null, notes: "" });
+  const [policy, setPolicy] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+  const { period, outlet_id: outletId } = form;
+
+  useEffect(() => {
+    setPolicy(null);
+    setForm((f) => ({ ...f, lb_pct: null, ld_pct: null }));
+    if (!open || !outletId || !period) return undefined;
+    let off = false;
+    api.get("/hr/service-charges/policy", { params: { outlet_id: outletId, period }, scope: false })
+      .then((r) => { if (!off) setPolicy(unwrap(r)); })
+      .catch(() => { /* angka tetap mengikuti aturan di server */ });
+    return () => { off = true; };
+  }, [open, outletId, period]);
+
+  const shown = (k) => (form[k] ?? policy?.[k] ?? "");
+  const changed = (k) => (form[k] === null || form[k] === "" || Number(form[k]) === policy?.[k] ? undefined : Number(form[k]));
+  const manual = changed("lb_pct") !== undefined || changed("ld_pct") !== undefined;
+  const origin = !outletId ? "Pilih outlet untuk melihat potongan yang berlaku."
+    : !policy ? "Potongan mengikuti aturan yang diatur admin."
+    : `Berlaku: L&B ${pctText(policy.lb_pct)}, L&D ${pctText(policy.ld_pct)} — dari ${POLICY_SOURCE[policy.source]
+      || "bawaan sistem (belum ada aturan di Admin › Configuration › Service Charge)"}.${manual ? " Anda mengubahnya untuk hitungan ini saja." : ""}`;
 
   const handleSubmit = async () => {
     if (!form.outlet_id) return toast.error("Pilih outlet");
@@ -153,8 +202,8 @@ function CalculateDialog({ open, onOpenChange, outlets, onCalculated }) {
       await api.post("/hr/service-charges/calculate", {
         period: form.period,
         outlet_id: form.outlet_id,
-        lb_pct: Number(form.lb_pct) || 0,
-        ld_pct: Number(form.ld_pct) || 0,
+        lb_pct: changed("lb_pct"),
+        ld_pct: changed("ld_pct"),
         notes: form.notes || undefined,
       });
       toast.success("Service charge dihitung");
@@ -172,7 +221,7 @@ function CalculateDialog({ open, onOpenChange, outlets, onCalculated }) {
         <DialogHeader>
           <DialogTitle>Hitung Service Charge</DialogTitle>
           <DialogDescription>
-            Auto-pull dari validated daily sales pada period+outlet.
+            Diambil dari penjualan harian yang sudah divalidasi Finance untuk toko & bulan ini.
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
@@ -194,16 +243,17 @@ function CalculateDialog({ open, onOpenChange, outlets, onCalculated }) {
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
               <Label htmlFor="hr-sc-lb">L&amp;B % (0.05 = 5%)</Label>
-              <Input id="hr-sc-lb" type="number" min="0" max="0.5" step="0.01" value={form.lb_pct}
+              <Input id="hr-sc-lb" type="number" min="0" max="0.5" step="0.01" value={shown("lb_pct")}
                       onChange={(e) => setForm(f => ({ ...f, lb_pct: e.target.value }))}
                       data-testid="hr-sc-lb" />
             </div>
             <div className="space-y-1">
               <Label htmlFor="hr-sc-ld">L&amp;D %</Label>
-              <Input id="hr-sc-ld" type="number" min="0" max="0.5" step="0.01" value={form.ld_pct}
+              <Input id="hr-sc-ld" type="number" min="0" max="0.5" step="0.01" value={shown("ld_pct")}
                       onChange={(e) => setForm(f => ({ ...f, ld_pct: e.target.value }))}
                       data-testid="hr-sc-ld" />
             </div>
+            <p className="col-span-2 text-xs text-muted-foreground" data-testid="hr-sc-policy-origin">{origin}</p>
           </div>
           <div className="space-y-1">
             <Label htmlFor="hr-sc-notes">Catatan</Label>
@@ -235,13 +285,25 @@ function DetailDialog({ scId, open, onOpenChange, outlets, canPost, onPosted }) 
   const handleAction = async (action) => {
     setBusy(true);
     try {
-      const r = await api.post(`/hr/service-charges/${scId}/${action}`);
       if (action === "post") {
-        toast.success("Posted ke jurnal");
+        if (!(await postWithConfirm("/hr/service-charges", scId))) return;
+        toast.success("Diposting ke jurnal");
+        await onPosted();
+      } else if (action === "cancel") {
+        const reason = await promptDialog({
+          title: "Batalkan service charge?", label: "Alasan pembatalan", multiline: true, destructive: true,
+          description: "Jurnalnya dibalik dan potongan L&B dikembalikan. Sesudah itu bulan ini bisa dihitung ulang. Tidak bisa bila payroll-nya sudah disetujui.",
+          placeholder: "Mis. penjualan sisa bulan belum ikut", confirmText: "Batalkan service charge", cancelText: "Kembali",
+          testId: "hr-sc-cancel-dialog",
+        });
+        if (!reason) return;
+        await api.post(`/hr/service-charges/${scId}/cancel`, { reason });
+        toast.success("Service charge dibatalkan — bisa dihitung ulang");
         await onPosted();
       } else {
+        const r = await api.post(`/hr/service-charges/${scId}/${action}`);
         setData(unwrap(r));
-        toast.success("Service charge di-approve — siap di-post");
+        toast.success("Service charge disetujui — siap diposting");
       }
     } catch (e) {
       toast.error(unwrapError(e));
@@ -267,6 +329,17 @@ function DetailDialog({ scId, open, onOpenChange, outlets, canPost, onPosted }) 
           <LoadingState rows={5} />
         ) : (
           <div className="space-y-3">
+            {(data.post_warnings?.length > 0 || data.incomplete_confirm || data.cancel_reason || data.pct_manual) && (
+              <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-400 space-y-1"
+                data-testid="hr-sc-detail-notes">
+                {(data.post_warnings || []).map((w) => <p key={w}>{w}</p>)}
+                {data.incomplete_confirm && data.status !== "cancelled" && (
+                  <p>Diposting dengan sadar walau belum lengkap: {data.incomplete_confirm.reasons.join(" ")}</p>
+                )}
+                {data.cancel_reason && <p>Dibatalkan: {data.cancel_reason}</p>}
+                {data.pct_manual && <p>Persen potongan diubah tangan, tidak mengikuti aturan admin.</p>}
+              </div>
+            )}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
               <CompactStatCard size="sm" label="Gross" value={fmtRp(data.gross_service)} testId="hr-sc-detail-gross" />
               <CompactStatCard size="sm" label={`L&B (${(data.lb_pct*100).toFixed(1)}%)`} value={fmtRp(data.lb_amount)} testId="hr-sc-detail-lb" />
@@ -317,6 +390,12 @@ function DetailDialog({ scId, open, onOpenChange, outlets, canPost, onPosted }) 
               {busy ? "Memposting…" : "Posting ke Jurnal"}
             </Button>
           )}
+          {canPost && data?.status === "posted" && (
+            <Button variant="destructive" onClick={() => handleAction("cancel")} disabled={busy}
+                    data-testid="hr-sc-detail-cancel">
+              {busy ? "Membatalkan…" : "Batalkan"}
+            </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -330,8 +409,12 @@ export function WorkflowButton({ base, item, testPrefix, onDone }) {
   const run = async (e) => {
     e.stopPropagation();
     try {
-      await api.post(`${base}/${item.id}/${action}`);
-      toast.success(action === "post" ? "Di-post ke jurnal" : "Di-approve — siap di-post");
+      if (action === "post") {
+        if (!(await postWithConfirm(base, item.id))) return;
+      } else {
+        await api.post(`${base}/${item.id}/${action}`);
+      }
+      toast.success(action === "post" ? "Diposting ke jurnal" : "Disetujui — siap diposting");
       await onDone();
     } catch (err) { toast.error(unwrapError(err)); }
   };
