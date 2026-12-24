@@ -1,4 +1,4 @@
-/** Kasir tanpa izin membaca data member: bagian Loyalty tidak tampil (dulu tertulis "Total Member 0 / Belum ada member"). */
+/** Kasir tanpa izin membaca data member/reservasi: bagiannya tidak tampil (dulu tertulis "Total Member 0", "0 reservasi"). */
 import { render, screen, waitFor } from "@testing-library/react";
 import CRMHub from "../CRMHub";
 
@@ -17,7 +17,7 @@ beforeEach(() => {
 });
 
 test("tanpa izin: panel & permintaannya tidak ada", async () => {
-  mockPerms = ["crm.view", "loyalty.read"];
+  mockPerms = ["outlet.daily_sales.read", "crm.view", "loyalty.read", "reservations.read"];
   render(<CRMHub />);
   await waitFor(() => expect(screen.getByTestId("kpi-reservasi-total")).toHaveTextContent("0"));
   expect(screen.queryByTestId("crm-loyalty-panel")).toBeNull();
@@ -31,4 +31,13 @@ test("berizin tetapi gagal dimuat: strip, bukan 0", async () => {
   await waitFor(() => expect(screen.getByTestId("crm-loyalty-panel")).toHaveTextContent("Total Member—"));
   expect(document.body).not.toHaveTextContent("Belum ada member terdaftar");
   expect(document.body).toHaveTextContent("Data member belum bisa dimuat");
+});
+
+test("kasir poin & voucher saja: hanya aksinya, tanpa permintaan yang pasti ditolak", async () => {
+  mockPerms = ["outlet.daily_sales.read", "crm.view", "loyalty.read", "loyalty.transaction.create", "loyalty.redemption.create"];
+  render(<CRMHub />);
+  expect(await screen.findByTestId("qa-input-poin")).toBeInTheDocument();
+  expect(screen.getByTestId("qa-voucher-redeem")).toBeInTheDocument();
+  for (const id of ["crm-kpi-strip", "crm-reservation-panel", "crm-loyalty-panel", "qa-all-reservations"]) expect(screen.queryByTestId(id)).toBeNull();
+  expect(mockGet).not.toHaveBeenCalled();
 });

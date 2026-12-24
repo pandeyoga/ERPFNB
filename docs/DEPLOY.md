@@ -744,8 +744,9 @@ Langkah sama dengan §4h (backup BSON dulu). Tidak ada `.env` baru dan tidak ada
 24. **PO draft lama dari RFQ** masih memuat PPN 12%. Batalkan lalu terima ulang penawarannya sebelum PO dikirim ke vendor.
 25. **Rekonsiliasi bank** — mutasi yang nominalnya beda lebih dari toleransi sesi (bawaan Rp 1.000) hanya bisa dicocokkan dengan alasan.
 26. **Input Poin & Voucher Redemption** kini dijaga izin halamannya. Peran bawaan yang memilikinya hanya Outlet Manager; bila kasir
-    memakai peran lain, beri empat izin di Admin › Peran: `loyalty.read`, `loyalty.transaction.create`, `loyalty.redemption.create`, dan
-    `crm.view` (supaya menunya muncul).
+    memakai peran lain (mis. Outlet Staff), tambahkan empat izin di Admin › Peran: `loyalty.read`, `loyalty.transaction.create`,
+    `loyalty.redemption.create`, dan `crm.view` (supaya menunya muncul). Peran buatan sendiri yang tanpa izin Outlet lain juga butuh
+    `outlet.daily_sales.read` untuk membuka portal Outlet.
 27. **Kategori** — kategori belanja hanya menerima akun beban, HPP, atau aset selain kas, bank, dan piutang; kategori revenue hanya akun
     pendapatan. Kategori lama yang akunnya tidak cocok tetap jalan sampai diubah: periksa di Master Data › Kategori.
 28. **Forecasting** — ramalan beban kini memakai rata-rata 28 hari. Peringatan Forecast Guard bisa muncul lebih awal dari biasanya.

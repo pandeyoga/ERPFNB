@@ -187,8 +187,13 @@ export default function CRMHub() {
   const today = todayJakartaISO();
   const todayLabel = new Date().toLocaleDateString("id-ID", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 
+  // Bagian tanpa izin tidak ditampilkan (mis. kasir yang hanya boleh poin & voucher). Dulu tertulis 0.
+  const seesReservations = canOpenPath(user, "/outlet/reservations");
+  const seesLoyalty = ["admin.loyalty.analytics.read", "admin.loyalty.read"].every((p) => hasPerm(user?.permissions || [], p));
+
   // Load today's reservations + semua yang menunggu konfirmasi
   const loadReservations = useCallback(async () => {
+    if (!seesReservations) return;
     setResLoading(true);
     try {
       const [res, wait] = await Promise.all([
@@ -202,10 +207,7 @@ export default function CRMHub() {
     } finally {
       setResLoading(false);
     }
-  }, [today]);
-
-  // Tanpa izin membaca loyalty (mis. kasir): bagian ini tidak ditampilkan. Dulu tertulis "Total Member 0".
-  const seesLoyalty = ["admin.loyalty.analytics.read", "admin.loyalty.read"].every((p) => hasPerm(user?.permissions || [], p));
+  }, [today, seesReservations]);
 
   // Load loyalty stats
   const loadLoyalty = useCallback(async () => {
@@ -281,7 +283,7 @@ export default function CRMHub() {
       <PageHeader
         icon={Sparkles}
         title="CRM & Reservasi"
-        subtitle={`Reservasi hari ini${seesLoyalty ? " & ringkasan loyalty" : ""} · ${todayLabel}`}
+        subtitle={[seesReservations && "Reservasi hari ini", seesLoyalty && "Ringkasan loyalty", todayLabel].filter(Boolean).join(" · ")}
         className="mb-0 md:mb-0"
         actions={
           <>
@@ -300,21 +302,23 @@ export default function CRMHub() {
       />
 
       {/* ── KPI Strip ── */}
-      <div className={`grid grid-cols-2 gap-3 ${seesLoyalty ? "sm:grid-cols-3 lg:grid-cols-5" : "lg:grid-cols-4"}`} data-testid="crm-kpi-strip">
-        <CompactStatCard label="Reservasi Hari Ini" value={totalToday} sub="Semua status"
-          icon={CalendarCheck} color="aurora-4" loading={resLoading} testId="kpi-reservasi-total" />
-        <CompactStatCard label="Menunggu Konfirmasi" value={pendingCount} sub="Hari ini dan seterusnya"
-          icon={Clock} color="aurora-3" tone={pendingCount > 0 ? "warning" : "default"} loading={resLoading} testId="kpi-reservasi-pending" />
-        <CompactStatCard label="Dikonfirmasi" value={confirmedCount} sub="Siap datang"
-          icon={CheckCircle2} color="aurora-1" loading={resLoading} testId="kpi-reservasi-confirmed" />
-        <CompactStatCard label="Estimasi Tamu" value={totalPax} sub="Pending + dikonfirmasi"
-          icon={Users} color="aurora-2" loading={resLoading} testId="kpi-reservasi-pax" />
+      {(seesReservations || seesLoyalty) && <div className={`grid grid-cols-2 gap-3 ${seesLoyalty ? "sm:grid-cols-3 lg:grid-cols-5" : "lg:grid-cols-4"}`} data-testid="crm-kpi-strip">
+        {seesReservations && <>
+          <CompactStatCard label="Reservasi Hari Ini" value={totalToday} sub="Semua status"
+            icon={CalendarCheck} color="aurora-4" loading={resLoading} testId="kpi-reservasi-total" />
+          <CompactStatCard label="Menunggu Konfirmasi" value={pendingCount} sub="Hari ini dan seterusnya"
+            icon={Clock} color="aurora-3" tone={pendingCount > 0 ? "warning" : "default"} loading={resLoading} testId="kpi-reservasi-pending" />
+          <CompactStatCard label="Dikonfirmasi" value={confirmedCount} sub="Siap datang"
+            icon={CheckCircle2} color="aurora-1" loading={resLoading} testId="kpi-reservasi-confirmed" />
+          <CompactStatCard label="Estimasi Tamu" value={totalPax} sub="Pending + dikonfirmasi"
+            icon={Users} color="aurora-2" loading={resLoading} testId="kpi-reservasi-pax" />
+        </>}
         {seesLoyalty && (
           <CompactStatCard label="Total Member Loyalty" value={loyaltyStats?.total_customers ?? "—"}
             sub={loyaltyStats ? `${loyaltyStats.active_customers ?? 0} aktif` : undefined}
             icon={Crown} color="aurora-5" loading={loyaltyLoading} testId="kpi-loyalty-total" />
         )}
-      </div>
+      </div>}
 
       {/* ── Quick Actions ── */}
       <section data-testid="crm-quick-actions">
@@ -334,7 +338,7 @@ export default function CRMHub() {
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-3 lg:gap-4 lg:items-start">
 
         {/* LEFT: Today's Reservation Timeline */}
-        <div className={`${seesLoyalty ? "lg:col-span-3" : "lg:col-span-5"} glass-card overflow-hidden`} data-testid="crm-reservation-panel">
+        {seesReservations && <div className={`${seesLoyalty ? "lg:col-span-3" : "lg:col-span-5"} glass-card overflow-hidden`} data-testid="crm-reservation-panel">
           {/* Panel header */}
           <div className="px-4 py-3 flex items-center justify-between gap-3 flex-wrap border-b border-border/50">
             <div className="flex items-center gap-2.5">
@@ -434,10 +438,10 @@ export default function CRMHub() {
               </Link>
             </div>
           )}
-        </div>
+        </div>}
 
         {/* RIGHT: Loyalty Panel */}
-        {seesLoyalty && <div className="lg:col-span-2 space-y-3 lg:space-y-4">
+        {seesLoyalty && <div className={`${seesReservations ? "lg:col-span-2" : "lg:col-span-5"} space-y-3 lg:space-y-4`}>
 
           {/* Loyalty KPIs mini */}
           <div className="glass-card p-4" data-testid="crm-loyalty-panel">
