@@ -16,21 +16,24 @@ const RANGES = [
   { v: 30, l: "30d" },
 ];
 
-export default function ForecastGuardWidget() {
+/** `params` = filter lokal halaman ({ brand_ids?, outlet_ids? }); kosong → konteks TopNav (lib/api.js). */
+export default function ForecastGuardWidget({ params }) {
   const [days, setDays] = useState(7);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [showAll, setShowAll] = useState(false);
 
+  const brandIds = params?.brand_ids;
+  const outletIds = params?.outlet_ids;
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await api.get("/forecasting/guard/activity", { params: { days } });
+      const res = await api.get("/forecasting/guard/activity", { params: { days, brand_ids: brandIds, outlet_ids: outletIds } });
       setData(unwrap(res));
     } catch {
       setData(null);
     } finally { setLoading(false); }
-  }, [days]);
+  }, [days, brandIds, outletIds]);
   useEffect(() => { load(); }, [load]);
 
   const total = data?.total ?? 0;

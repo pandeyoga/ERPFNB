@@ -1,9 +1,11 @@
 /**
  * APAgingStackedBar — horizontal stacked bar of AP aging buckets.
- * Props: { buckets: {current, d_30, d_60, d_90, d_90p}, grand_total, top_vendors }
+ * Props: { buckets: {current, d_30, d_60, d_90, d_90p}, grand_total, top_vendors, groupLevel }
+ * `groupLevel` = halaman sedang disaring per brand/toko sedangkan hutang ini seluruh Group → beri lencana (M-063).
  */
 import { Link } from "react-router-dom";
 import { ArrowRight } from "lucide-react";
+import { GroupLevelBadge } from "@/components/shared/ScopeControls";
 import { fmtRp } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -16,14 +18,17 @@ const BUCKET_DEF = [
 ];
 
 export default function APAgingStackedBar({
-  buckets = {}, grand_total = 0, top_vendors = [],
+  buckets = {}, grand_total = 0, top_vendors = [], groupLevel = false,
 }) {
   const total = grand_total || Object.values(buckets).reduce((a, b) => a + (b || 0), 0);
 
   return (
     <div className="glass-card p-4" data-testid="ap-aging-widget">
-      <div className="flex items-center justify-between mb-3">
-        <h3 className="text-sm md:text-base font-semibold">AP Aging</h3>
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div className="flex items-center gap-2">
+          <h3 className="text-sm md:text-base font-semibold">AP Aging</h3>
+          {groupLevel && <GroupLevelBadge testId="ap-aging-group-badge" />}
+        </div>
         <Link
           to="/finance/ap?tab=ap-aging"
           className="text-xs text-muted-foreground hover:text-foreground inline-flex items-center gap-1"

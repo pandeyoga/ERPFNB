@@ -9,6 +9,8 @@ import LoadingState from "@/components/shared/LoadingState";
 import EmptyState from "@/components/shared/EmptyState";
 import KpiCard from "@/components/shared/KpiCard";
 import PageHeader from "@/components/shared/PageHeader";
+import { ScopeNote } from "@/components/shared/ScopeControls";
+import useOutletScope from "@/hooks/useOutletScope";
 import DataTable from "@/components/shared/DataTable";
 import WaterfallChart from "@/components/shared/charts/WaterfallChart";
 import {
@@ -87,6 +89,7 @@ function StageBreakdown({ stage }) {
 
 /** ProfitWalk — `embedded` = dirender sebagai tab di Performance Analytics (tanpa <h1>). */
 export default function ProfitWalk({ embedded = false }) {
+  const { belowGroup } = useOutletScope();
   const [period, setPeriod] = useState("mtd");
   const [compare, setCompare] = useState("lmtd");
   const [data, setData] = useState(null);
@@ -170,6 +173,7 @@ export default function ProfitWalk({ embedded = false }) {
         {filters}
         {periodLine}
       </div>
+      <ScopeNote show={belowGroup} />
     </>
   );
 

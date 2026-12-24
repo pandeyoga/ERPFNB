@@ -44,7 +44,7 @@ export default function ExecutiveAnalyticsHub() {
         <PageHeader hub
           icon={LineChart}
           title="Performance Analytics"
-          subtitle="Brand mix, profit walk & perbandingan periode untuk seluruh group"
+          subtitle="Brand mix, profit walk & perbandingan periode — mengikuti brand/toko di bagian atas"
           className="mb-0 md:mb-0"
         />
 
