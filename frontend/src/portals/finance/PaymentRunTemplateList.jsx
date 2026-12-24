@@ -56,7 +56,7 @@ export default function PaymentRunTemplateList({ embedded = false }) {
     }
   }
 
-  const subtitle = "Simpan konfigurasi vendor + jumlah untuk pembayaran tetap bulanan. Apply template → langsung jadi Payment Run.";
+  const subtitle = "Simpan penerima dan nominal pembayaran tetap bulanan. Apply membuat Payment yang menunggu persetujuan.";
   const actions = (
     <Button onClick={() => setShowCreate(true)} data-testid="prn-tmpl-create-btn">
       <Plus className="h-4 w-4" />Buat Template

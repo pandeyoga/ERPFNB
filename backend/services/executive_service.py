@@ -64,6 +64,15 @@ async def effective_outlets(*, brand_ids: Optional[list[str]] = None, outlet_ids
     return picked if picked is None else (picked or ["__none__"])
 
 
+async def brand_limit(user: dict) -> Optional[list[str]]:
+    """Brand yang membatasi pengguna ini, atau None bila brand pada akunnya sudah mencakup semua toko (= tingkat Group:
+    pendapatan & biaya Pusat yang tanpa brand ikut terhitung, sama dengan Laba Rugi)."""
+    own = [b for b in user.get("brand_ids") or [] if b]
+    if not own or "*" in own or "*" in (user.get("permissions") or []):
+        return None
+    return own if await shown_outlet_ids() - set(await outlets_of_brands(own)) else None
+
+
 async def context_outlets(user: dict, *, brand_ids: Optional[list[str]] = None, outlet_ids: Optional[list[str]] = None,
                           outlet_id: Optional[str] = None) -> Optional[list[str]]:
     """Toko untuk layar eksekutif: konteks Brand/Toko yang diminta ∩ lingkup pengguna, fail-closed (M-062/M-063).
@@ -74,11 +83,10 @@ async def context_outlets(user: dict, *, brand_ids: Optional[list[str]] = None, 
     allowed = resolve_outlet_filter(user, outlet_id)      # lingkup ∩ `outlet_id` ∩ konteks `brand_id` request
     if outlet_ids is not None:
         allowed = [o for o in outlet_ids if allowed is None or o in allowed]
-    own = [b for b in user.get("brand_ids") or [] if b]
-    if own and "*" not in own and "*" not in (user.get("permissions") or []):
+    own = await brand_limit(user)
+    if own:
         mine = set(await outlets_of_brands(own))
-        if await shown_outlet_ids() - mine:
-            allowed = sorted(mine if allowed is None else mine & set(allowed))
+        allowed = sorted(mine if allowed is None else mine & set(allowed))
     return await effective_outlets(brand_ids=brand_ids, outlet_ids=allowed)
 
 

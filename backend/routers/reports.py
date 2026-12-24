@@ -32,6 +32,7 @@ from core.validators import (
 from models.reports_in import ReportBuilderRunIn, SavedReportIn  # G9 (P3)
 from services import reports_service
 from services._finance.scope import ledger_scope
+from services.executive_service import brand_limit
 from services.excel_export_service import workbook_to_bytes
 
 router = APIRouter(prefix="/api/reports", tags=["reports"])
@@ -50,10 +51,11 @@ _REPORT_READ_PERMS = (
 _NOTHING = ["__none__"]
 
 
-def _scope_brands(user: dict, requested: Optional[list[str]]) -> Optional[list[str]]:
-    """Filter brand yang diminta ∩ brand pengguna. Pengguna tanpa daftar brand tidak dibatasi per brand — batas
-    tokonya tetap dari `_scope_outlets`; brand di luar daftar → kosong, bukan diganti brand sendiri."""
-    allowed = None if "*" in (user.get("permissions") or []) else (user.get("brand_ids") or None)
+async def _scope_brands(user: dict, requested: Optional[list[str]]) -> Optional[list[str]]:
+    """Filter brand yang diminta ∩ brand pengguna. Pengguna tanpa daftar brand, atau yang brand-nya mencakup semua toko,
+    tidak dibatasi per brand — batas tokonya tetap dari `_scope_outlets`; brand di luar daftar → kosong, bukan diganti
+    brand sendiri."""
+    allowed = await brand_limit(user)
     if not requested:
         return allowed
     return requested if allowed is None else [b for b in requested if b in allowed] or _NOTHING
@@ -127,7 +129,7 @@ async def builder_run(
         period_from=payload.get("period_from"),
         period_to=payload.get("period_to"),
         outlet_ids=_scope_outlets(user, payload.get("outlet_ids")),
-        brand_ids=_scope_brands(user, payload.get("brand_ids")),
+        brand_ids=await _scope_brands(user, payload.get("brand_ids")),
         vendor_ids=payload.get("vendor_ids"),
         category_ids=payload.get("category_ids"),
         sort_by=payload.get("sort_by"),
@@ -169,7 +171,7 @@ async def comparatives(
     b_ids = [s for s in brand_ids.split(",") if s] if brand_ids else None
     return ok_envelope(await reports_service.comparatives(
         metric=metric, period=period, compare_to=compare_to,
-        outlet_ids=_scope_outlets(user, o_ids), brand_ids=_scope_brands(user, b_ids),
+        outlet_ids=_scope_outlets(user, o_ids), brand_ids=await _scope_brands(user, b_ids),
     ))
 
 
@@ -239,7 +241,7 @@ async def daily_sales_preview(
         date_from=date_from,
         date_to=date_to,
         outlet_ids=_scope_outlets(user, o_ids),
-        brand_ids=_scope_brands(user, b_ids),
+        brand_ids=await _scope_brands(user, b_ids),
     )
     return ok_envelope(rows[:limit], {
         "total": len(rows),
@@ -265,7 +267,7 @@ async def daily_sales_excel(
         date_from=date_from,
         date_to=date_to,
         outlet_ids=_scope_outlets(user, o_ids),
-        brand_ids=_scope_brands(user, b_ids),
+        brand_ids=await _scope_brands(user, b_ids),
     )
     
     file_bytes = workbook_to_bytes(wb)
@@ -650,7 +652,7 @@ async def report_builder_excel(
         period_from=payload.period_from,
         period_to=payload.period_to,
         outlet_ids=_scope_outlets(user, payload.outlet_ids),     # dulu tanpa batas lingkup, beda dengan /builder/run
-        brand_ids=_scope_brands(user, payload.brand_ids),
+        brand_ids=await _scope_brands(user, payload.brand_ids),
         vendor_ids=payload.vendor_ids,
         category_ids=payload.category_ids,
         sort_by=payload.sort_by,

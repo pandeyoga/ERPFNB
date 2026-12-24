@@ -245,6 +245,31 @@ def test_laba_kotor_perbandingan_sama_dengan_laba_rugi(db):
     assert cmp["current"] == laba == 700_000
 
 
+def test_perbandingan_memuat_pendapatan_pusat_bila_pembacanya_melihat_semua_toko(app, db):
+    """Uji layar: Finance Manager dengan semua brand tercentang kehilangan pendapatan Pusat (tanpa brand) di Period Compare."""
+    from services._finance.journals import post_manual_journal
+    from tests.test_p3_journal_asset_controls import ALL, OWNER, _base, _period, _today
+
+    async def go():
+        coa = await _base(db)
+        await db.brands.insert_many([{"id": b, "code": b, "name": b, "active": True, "deleted_at": None} for b in ("b-1", "b-2")])
+        await db.outlets.insert_many([{"id": f"o-{i}", "code": f"T{i}", "name": f"Toko {i}", "brand_id": f"b-{i}", "active": True,
+                                       "status": "active", "deleted_at": None} for i in (1, 2)])
+        rev = (await db.chart_of_accounts.find_one({"type": "revenue", "is_postable": True}))["id"]
+        for toko, nominal in ((None, 500_000), ("o-1", 200_000), ("o-2", 300_000)):
+            await post_manual_journal({"entry_date": _today(), "description": "uji", "outlet_id": toko, "lines": [
+                {"coa_id": coa["1101"], "dr": nominal}, {"coa_id": rev, "cr": nominal}]}, user=ALL, sod_exempt="uji")
+        await db.roles.update_one({"id": OWNER["role_ids"][0]}, {"$set": {"permissions": ["finance.report.profit_loss"]}})
+        out = []
+        for brands in (["b-1", "b-2"], ["b-1"]):
+            await db.users.update_one({"id": OWNER["id"]}, {"$set": {"outlet_ids": ["o-1", "o-2"], "brand_ids": brands}})
+            r = await call(app, "GET", f"/api/reports/comparatives?metric=gross_profit&period={_period(0)}", user=OWNER)
+            assert r.status_code == 200, r.text
+            out.append(r.json()["data"]["current"])
+        return out
+    assert run(go()) == [1_000_000, 200_000]
+
+
 def test_ap_aging_tanggal_lampau_tanpa_invoice_sesudahnya_dan_dengan_yang_dibayar_kemudian(db):
     """Dulu "Per tanggal" hanya menggeser umur: invoice yang belum ada ikut, yang sudah dibayar sekarang tidak terhitung."""
     from core.clock import days_ago_str
