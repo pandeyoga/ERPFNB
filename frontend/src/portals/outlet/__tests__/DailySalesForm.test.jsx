@@ -104,6 +104,13 @@ test("simpan otomatis yang sedang berjalan ditunggu; isian sesudahnya ikut tersi
   expect(mockPost.mock.calls[1][1].notes).toBe("Hujan deras");
 });
 
+test("voucher persen sebelum penjualan diisi tidak tertulis Rp 0", async () => {
+  mockDoc = { ...DOC, revenue_buckets: [], voucher_code: "ABC123", voucher_discount_amount: 0,
+    voucher_meta: { reward_name: "Diskon", discount_type: "percentage", discount_value: 10 } };
+  await buka();
+  expect(screen.getByTestId("daily-sales-voucher-discount-value")).toHaveTextContent("10%, dihitung setelah penjualan diisi");
+});
+
 test("simpan gagal → tidak diajukan, sebabnya disebut", async () => {
   await buka();
   await langkah("review");

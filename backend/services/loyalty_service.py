@@ -109,10 +109,10 @@ async def receipt_awarded(db: AsyncIOMotorDatabase, outlet_id: str, order_ref: s
     """Struk ini sudah mendapat poin di toko itu? Baris baru berkunci `toko:STRUK` (`receipt_key`); baris lama tersimpan
     persis seperti diketik (`toko:struk`, atau `struk` saja sebelum DUP-09) dan tetap dikenali."""
     key = receipt_key(order_ref)
-    typed = r"\s*".join(re.escape(ch) for ch in key)       # awalan toko peka huruf → query tetap memakai index
+    gap = r"\s*"        # awalan toko dibandingkan peka huruf, jadi pencariannya tetap memakai index
     return bool(await db.loyalty_transactions.find_one({"reference_type": "cashier_entry", "$or": [
         {"reference_id": {"$in": [f"{outlet_id}:{key}", key, order_ref.strip()]}},
-        {"reference_id": {"$regex": f"^{re.escape(outlet_id)}:(?i:{typed})$"}}]}, {"_id": 1}))
+        {"reference_id": {"$regex": f"^{re.escape(outlet_id)}:(?i:{gap.join(re.escape(ch) for ch in key)})$"}}]}, {"_id": 1}))
 
 
 _CASHIER_NOTE = re.compile(r"^Kasir – Rp ([\d.,]+)$")     # keterangan otomatis kasir sebelum nominal disimpan sendiri

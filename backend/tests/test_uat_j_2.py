@@ -137,8 +137,9 @@ def test_m284_old_voucher_without_data_is_marked_not_rp10000(db):
         async with client() as c:
             oid, m = await _erp_outlet(c, adm, "T1", "Toko Satu"), await _member(c, adm)
             rw = await _reward(c, adm, discount_type="item")
-            await db.rewards.update_one({"id": rw["id"]}, {"$unset": {"discount_type": "", "discount_value": ""}})   # data lama
             code = (await _redeem(c, m, rw["id"]))["voucher_code"]
+            for coll in (db.rewards, db.redemptions):       # data lama: kode sudah di tangan member sebelum isinya diatur
+                await coll.update_many({}, {"$unset": {"discount_type": "", "discount_value": ""}})
             v = await _verify(c, adm, code)
             assert (v["valid"], v["discount_type"], v["discount_value"], v["benefit_label"]) == (True, None, None, UNSET_LABEL)
             assert "belum diatur" in v["message"]

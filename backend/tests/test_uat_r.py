@@ -575,3 +575,19 @@ def test_r_daftar_aturan_bisnis_memuat_nama_yang_diisi(app, db):
         return (await call(app, "GET", "/api/admin/business-rules?rule_type=service_charge_policy")).json()["data"]
 
     assert "SC Bandung 5%" in [r.get("name") for r in run(go())]
+
+
+def test_r_voucher_yang_isinya_belum_diatur_tidak_memotong_poin(app, db):
+    from services import reward_service
+
+    async def go():
+        await _base(db)
+        await _voucher(db, app)
+        c, rw = await db.customers.find_one({}), await db.rewards.find_one({})
+        await db.rewards.update_one({"id": rw["id"]}, {"$set": {"discount_type": None, "discount_value": None}})   # data lama
+        with pytest.raises(ValueError, match="nilai potongannya belum diatur"):
+            await reward_service.redeem_reward(db, c["id"], rw["id"])
+        return c["total_points"], (await db.customers.find_one({}))["total_points"], await db.redemptions.count_documents({})
+
+    awal, akhir, n = run(go())
+    assert awal == akhir and n == 1
