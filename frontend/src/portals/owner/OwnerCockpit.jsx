@@ -26,6 +26,7 @@ import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
 import { promptDialog } from "@/components/shared/confirmDialog";
+import { confirmQueueItem } from "@/components/shared/approvalDecision";
 
 // Preset → which sections to render. Inverse logic: full_view shows everything.
 const PRESET_SECTIONS = {
@@ -51,6 +52,7 @@ function PendingApprovalsWidget() {
   useEffect(() => { load(); }, []);
 
   async function quickAction(item, action) {
+    if (action === "approve" && !(await confirmQueueItem(item, itemTitle(item)))) return;      // M-100: ringkasan dulu
     const body = { entity_type: item.entity_type, entity_id: item.entity_id, action };
     if (action === "reject") {
       // Minta alasan nyata (dulu hard-coded "Owner reject from cockpit" tanpa konfirmasi).
@@ -106,7 +108,7 @@ function PendingApprovalsWidget() {
             <div className="flex-1 min-w-0">
               <div className="text-sm font-semibold truncate">{itemTitle(it)}</div>
               <div className="text-xs text-muted-foreground truncate">
-                {[it.label, it.tier_label || it.current_step_label || it.step_label, fmtRelative(it.submitted_at || it.created_at)].filter(Boolean).join(" • ")}
+                {[it.label, it.party && !itemTitle(it).includes(it.party) && it.party, it.tier_label || it.current_step_label || it.step_label, fmtRelative(it.submitted_at || it.created_at)].filter(Boolean).join(" • ")}
               </div>
             </div>
             <div className="text-right shrink-0">
@@ -118,6 +120,7 @@ function PendingApprovalsWidget() {
             <Button size="sm" disabled={busy === `${it.entity_id}-approve`}
                     onClick={() => quickAction(it, "approve")}
                     variant="success"
+                    aria-label={`Setujui ${itemTitle(it)}`}
                     data-testid={`cockpit-approve-${it.entity_id}`}>
               <Check /> Setujui
             </Button>

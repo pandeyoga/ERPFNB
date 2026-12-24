@@ -25,7 +25,8 @@ import SimpleSelect from "@/components/shared/SimpleSelect";
 import RowActions from "@/components/shared/RowActions";
 import AsyncButton from "@/components/shared/AsyncButton";
 import ListToolbar, { StatusTabs } from "@/components/shared/ListToolbar";
-import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
+import { promptDialog } from "@/components/shared/confirmDialog";
+import { confirmApprove } from "@/components/shared/approvalDecision";
 import { categoryLabel } from "@/pages/MyRequests";
 import { toast } from "sonner";
 import {
@@ -247,8 +248,8 @@ export default function CashVouchers() {
   const act = useCallback(async (row, action) => {
     let body = {};
     if (action === "approve") {
-      const ok = await confirmDialog({ title: "Setujui & posting voucher?", description: `${row.doc_no} — ${fmtRp(row.total)}`,
-        confirmText: "Setujui" });
+      const ok = await confirmApprove({ label: KIND_LABEL[row.kind] || "Voucher Kas/Bank", title: row.doc_no,
+        party: row.counterparty || row.description, amount: Number(row.total || 0), effect: "Jurnal langsung diposting." });
       if (!ok) return;
     } else {
       const reason = await promptDialog({

@@ -4746,7 +4746,7 @@
      "title": "Filter per Tipe"
     },
     {
-     "content": "Muat ulang antrean. Di mobile, swipe ← → pada kartu untuk approve/reject; reject wajib isi alasan (jejak audit).",
+     "content": "Muat ulang antrean. Di HP, geser baris ke kanan untuk menyetujui atau ke kiri untuk menolak. Menyetujui selalu menampilkan ringkasan (nominal, pihak, jenis dokumen) dulu; menolak wajib isi alasan.",
      "title": "Refresh"
     }
    ]

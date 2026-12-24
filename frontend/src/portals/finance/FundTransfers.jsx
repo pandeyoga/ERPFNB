@@ -22,7 +22,8 @@ import StatusPill from "@/components/shared/StatusPill";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import RowActions from "@/components/shared/RowActions";
 import ListToolbar, { StatusTabs } from "@/components/shared/ListToolbar";
-import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
+import { promptDialog } from "@/components/shared/confirmDialog";
+import { confirmApprove } from "@/components/shared/approvalDecision";
 import { toast } from "sonner";
 import {
   accountOption, canApproveAmount, canDecideOwn, errMsg, hasSodOverride, periodOptions, useCashAccounts,
@@ -173,8 +174,8 @@ export default function FundTransfers() {
   const act = useCallback(async (row, action) => {
     let body = {};
     if (action === "approve") {
-      const ok = await confirmDialog({ title: "Setujui & posting pemindahan dana?",
-        description: `${row.doc_no} — ${row.from_account_name} → ${row.to_account_name} ${fmtRp(row.amount)}`, confirmText: "Setujui" });
+      const ok = await confirmApprove({ label: "Pemindahan Dana", title: row.doc_no, amount: Number(row.amount || 0),
+        party: `${row.from_account_name} → ${row.to_account_name}`, effect: "Jurnal langsung diposting." });
       if (!ok) return;
     } else {
       const reason = await promptDialog({

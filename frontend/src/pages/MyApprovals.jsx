@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import AIActionsPage from "@/portals/ai/AIActionsPage";
-import { canOpenPath } from "@/lib/unifiedNav";
+import { approvalDocPath, canOpenPath } from "@/lib/unifiedNav";
 import {
   Inbox, RefreshCw, ShoppingCart, Package, Sliders, Wallet,
   ClipboardCheck, Sparkles, AlertTriangle, ShoppingBag,
@@ -25,6 +25,7 @@ import {
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import PageHeader, { HubHeaderProvider } from "@/components/shared/PageHeader";
 import ListToolbar, { StatusTabs } from "@/components/shared/ListToolbar";
+import { confirmQueueItem } from "@/components/shared/approvalDecision";
 import ApprovalDelegations, { APPROVAL_ENTITY_LABELS } from "@/components/shared/ApprovalDelegations";
 import EmptyState from "@/components/shared/EmptyState";
 import LoadingState from "@/components/shared/LoadingState";
@@ -115,6 +116,8 @@ export default function MyApprovals() {
   );
 
   async function quickAction(item, action, reason = null) {
+    // M-100: tombol maupun geser hanya MEMBUKA ringkasan; dokumen disetujui sesudah tombol di dialog ditekan
+    if (action === "approve" && !(await confirmQueueItem(item, itemTitle(item)))) return;
     setActioning(`${item.entity_id}-${action}`);
     try {
       const body = {
@@ -125,11 +128,12 @@ export default function MyApprovals() {
       if (action === "reject") body.reason = reason || "-";
       else body.note = reason || "";
       await api.post("/approvals/quick-action", body);
-      toast.success(action === "approve" ? `Disetujui — ${item.title || item.doc_no || item.entity_id?.slice(0,8)}` : `Ditolak — ${item.title || item.doc_no || item.entity_id?.slice(0,8)}`);
+      const next = action === "approve" && item.next_step_label;
+      toast.success(`${action === "approve" ? "Disetujui" : "Ditolak"} — ${itemTitle(item)}${next ? `. Lanjut ke tahap ${next}` : ""}`);
       // Optimistic remove
       setItems((arr) => arr.filter((x) => x.entity_id !== item.entity_id));
     } catch (e) {
-      toast.error(e?.response?.data?.errors?.[0]?.message || `Gagal ${action}`);
+      toast.error(e?.response?.data?.errors?.[0]?.message || (action === "approve" ? "Gagal menyetujui" : "Gagal menolak"));
     } finally { setActioning(null); }
   }
 
@@ -145,7 +149,7 @@ export default function MyApprovals() {
         <PageHeader hub
           icon={Inbox}
           title="Pusat Persetujuan"
-          subtitle="Setujui atau tolak dokumen dari semua modul tanpa membuka detail."
+          subtitle="Dokumen dari semua modul yang bisa Anda putuskan sekarang."
           actions={
             <Button variant="outline" onClick={load} data-testid="my-approvals-refresh">
               <RefreshCw className={cn(loading && "animate-spin")} /> Muat ulang
@@ -205,7 +209,7 @@ export default function MyApprovals() {
                     index={i}
                     guardLog={guardLogs[it.entity_id]}
                     busy={actioning?.startsWith(it.entity_id)}
-                    canOpen={canOpenPath(user, it.link)}
+                    docPath={approvalDocPath(user, it.link)}
                     onApprove={() => quickAction(it, "approve")}
                     onReject={() => { setRejectModal({ item: it }); setRejectReason(""); }}
                   />
@@ -236,7 +240,7 @@ export default function MyApprovals() {
             </DialogHeader>
             <div className="space-y-3">
               <p className="text-sm text-muted-foreground">
-                <span className="font-mono">{rejectModal?.item?.describe}</span> — {fmtApprovalAmount(rejectModal?.item)}
+                <span className="font-mono">{rejectModal && itemTitle(rejectModal.item)}</span> — {fmtApprovalAmount(rejectModal?.item)}
               </p>
               <div>
                 <label className="text-xs font-semibold">Alasan</label>
@@ -269,11 +273,14 @@ function Count({ n }) {
   return <span className="ml-1 rounded-full bg-foreground/10 px-1.5 text-[11px] leading-4 tabular-nums">{n}</span>;
 }
 
-function SwipeRow({ item, index, guardLog, busy, canOpen, onApprove, onReject }) {
+const itemTitle = (it) => it.title || it.doc_no || it.entity_id?.slice(0, 8);
+
+function SwipeRow({ item, index, guardLog, busy, docPath, onApprove, onReject }) {
   const Icon = ENTITY_ICONS[item.entity_type] || Inbox;
   const isSevere = guardLog?.severity === "severe";
   const isMild   = guardLog?.severity === "mild";
-  const title = item.title || item.describe || item.doc_no || item.entity_id?.slice(0, 8);
+  const title = itemTitle(item);
+  const party = item.party && !title.includes(item.party) ? item.party : null;
 
   return (
     <motion.div
@@ -284,6 +291,7 @@ function SwipeRow({ item, index, guardLog, busy, canOpen, onApprove, onReject })
       drag="x"
       dragConstraints={{ left: -120, right: 120 }}
       dragElastic={0.2}
+      dragSnapToOrigin
       onDragEnd={(_, info) => {
         if (info.offset.x > 90) onApprove();
         else if (info.offset.x < -90) onReject();
@@ -307,9 +315,9 @@ function SwipeRow({ item, index, guardLog, busy, canOpen, onApprove, onReject })
         {/* Info block */}
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-1.5 flex-wrap leading-tight">
-            {canOpen ? (
+            {docPath ? (
               <Link
-                to={item.link}
+                to={docPath}
                 className="font-mono text-xs font-semibold truncate hover:underline max-w-[160px] md:max-w-[280px]"
                 data-testid={`queue-row-${item.entity_id}`}
                 onClick={e => e.stopPropagation()}
@@ -336,10 +344,11 @@ function SwipeRow({ item, index, guardLog, busy, canOpen, onApprove, onReject })
           </div>
           <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5">
             <span>
-              {item.step_label ? <>menunggu <b className="text-foreground">{item.step_label}</b></> : "menunggu persetujuan"}
+              {item.current_step_label && !item.is_legacy ? <>menunggu <b className="text-foreground">{item.current_step_label}</b></> : "menunggu persetujuan"}
             </span>
             <span aria-hidden="true">·</span>
             <span>{fmtRelative(item.submitted_at || item.created_at)}</span>
+            {party && (<><span aria-hidden="true">·</span><span className="truncate">{party}</span></>)}
             {item.outlet_name && (<><span aria-hidden="true">·</span><span className="truncate">{item.outlet_name}</span></>)}
             {item.amount > 0 && (
               <>
@@ -359,6 +368,7 @@ function SwipeRow({ item, index, guardLog, busy, canOpen, onApprove, onReject })
             onClick={e => { e.stopPropagation(); onApprove(); }}
             variant="outline"
             className="gap-1 text-emerald-800 dark:text-emerald-400 border-emerald-600/40 hover:bg-emerald-500/10"
+            aria-label={`Setujui ${title}`}
             data-testid={`quick-approve-${item.entity_id}`}
           >
             <Check className="h-3 w-3" />
@@ -370,13 +380,14 @@ function SwipeRow({ item, index, guardLog, busy, canOpen, onApprove, onReject })
             disabled={busy}
             onClick={e => { e.stopPropagation(); onReject(); }}
             className="gap-1 text-rose-700 dark:text-rose-400 hover:bg-rose-500/10"
+            aria-label={`Tolak ${title}`}
             data-testid={`quick-reject-${item.entity_id}`}
           >
             <X className="h-3 w-3" />
             <span className="hidden sm:inline">Tolak</span>
           </Button>
-          {canOpen && (
-            <Link to={item.link} onClick={e => e.stopPropagation()}>
+          {docPath && (
+            <Link to={docPath} onClick={e => e.stopPropagation()}>
               <Button size="icon-sm" variant="ghost" aria-label="Buka detail" data-testid={`detail-${item.entity_id}`}>
                 <ChevronRight className="h-3.5 w-3.5" />
               </Button>
@@ -388,7 +399,7 @@ function SwipeRow({ item, index, guardLog, busy, canOpen, onApprove, onReject })
       {/* Mobile swipe hint — satu kali di baris pertama saja */}
       {index === 0 && (
         <p className="md:hidden text-xs text-muted-foreground mt-1.5 text-center italic">
-          Swipe kanan = setujui · kiri = tolak
+          Geser kanan = setujui (ditanya dulu) · kiri = tolak
         </p>
       )}
     </motion.div>

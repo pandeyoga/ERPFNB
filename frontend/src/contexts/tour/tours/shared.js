@@ -106,7 +106,7 @@ const myApprovalsTour = {
       target: "[data-testid='my-approvals-refresh']",
       title: "Refresh",
       content:
-        "Muat ulang antrean. Di mobile, **swipe ← →** pada kartu untuk approve/reject; reject wajib isi alasan (jejak audit).",
+        "Muat ulang antrean. Di HP, **geser** baris ke kanan untuk menyetujui atau ke kiri untuk menolak. Menyetujui selalu menampilkan ringkasan (nominal, pihak, jenis dokumen) dulu; menolak wajib isi alasan.",
       placement: "left",
       variant: "tip",
     },
