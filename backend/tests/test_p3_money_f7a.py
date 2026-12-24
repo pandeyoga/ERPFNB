@@ -282,7 +282,9 @@ GOLDEN_SALES: dict = {   # sidik angka kode SEBELUM konversi F7a (p3-f4 e4c5dfe,
     "home_summary": "8:4698712.36:e89dd7b62e26c420",
     "je": "68:29283499.3:e1975457fc954946",
     "pivot_sales": "9:28220987.52:870fbde6c9dc5345",
-    "projection": "40:159034006.15:b24bf379cc1abee9",
+    # Diubah sengaja (UAT M-001): beban harian dipotong 10 kali (dulu 11, hari ini ikut) + field hutang telat (0 di dunia
+    # uji ini). Selisih = 12 × beban harian saja. Lama: "40:159034006.15:b24bf379cc1abee9".
+    "projection": "42:159264607.01:d9d174f4b6d05441",
     "rb_sales": "10:28221059.52:d1db3c75ea58da5f",
     "recon_summary": "9:2500056.0:904c332b15c5661c",
 }
