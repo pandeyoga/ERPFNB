@@ -183,9 +183,10 @@ def test_recurring_failed_post_leaves_no_journal_and_retries_once(db):
     async def go():
         coa = await _seed(db)
         t = await _template(coa, start_date=_month(1), day=1, auto_reverse=True)
-        for _ in range(2):
-            with pytest.raises(ValidationError):
-                await rj.run_now(t["id"], user=ADMIN)
+        for _ in range(2):     # lewat job harian: tombol "Posting sekarang" menolak jadwal bulan depan (tests/test_uat_o.py)
+            assert (await rj.run_due(today=_month(1))) == {"posted": 0, "failed": 1}
+        with pytest.raises(ValidationError, match="belum tiba"):
+            await rj.run_now(t["id"], user=ADMIN)
         assert await db.journal_entries.count_documents({}) == 0
         tpl = await rj.get_template(t["id"])
         assert tpl["next_run_date"] == _month(1) and tpl["last_error"] and tpl["run_count"] == 0

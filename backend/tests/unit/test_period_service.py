@@ -123,7 +123,7 @@ class TestPeriodGuards:
         with patch("services._period.guards.get_db", return_value=mock_db):
             with pytest.raises(ValidationError) as exc_info:
                 await assert_period_unlocked("2024-05", action="test posting")
-            assert "locked" in str(exc_info.value).lower()
+            assert exc_info.value.code == "PERIOD_LOCKED" and "dikunci" in str(exc_info.value)
 
     @pytest.mark.asyncio
     async def test_assert_period_unlocked_passes_when_open(self):
