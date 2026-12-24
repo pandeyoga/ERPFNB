@@ -566,6 +566,7 @@ async def open_documents_for(*, item_id: str | None = None, outlet_id: str | Non
 async def list_grs(
     *, status: Optional[str] = None, outlet_id: Optional[str] = None,
     outlet_ids: Optional[list[str]] = None, vendor_id: Optional[str] = None, po_id: Optional[str] = None,
+    gr_id: Optional[str] = None, match_status: Optional[str] = None,
     date_from: Optional[str] = None, date_to: Optional[str] = None, search: Optional[str] = None,
     page: int = 1, per_page: int = 20,
 ):
@@ -581,6 +582,10 @@ async def list_grs(
         q["vendor_id"] = vendor_id
     if po_id:
         q["po_id"] = po_id
+    if gr_id:
+        q["id"] = gr_id
+    if match_status:
+        q |= {"match_status": match_status, "status": "posted"}
     if date_from or date_to:
         q["receive_date"] = {**({"$gte": date_from} if date_from else {}), **({"$lte": date_to} if date_to else {})}
     if search:
@@ -668,6 +673,13 @@ def _three_way_match(po: Optional[dict], lines: list[dict], invoice_total: Optio
                     "total_variance": _over(invoice_total - grand, grand, tol_pct)})
     out["status"] = "variance" if variances or out.get("total_variance") else "matched"
     return out
+
+
+async def _variance_approvers(outlet_id: str, poster_id: str) -> list[str]:
+    """M-163: siapa yang perlu dikabari saat GR berselisih harga — pemegang izin di toko itu, selain pencatatnya."""
+    from core.security import outlet_in_scope, users_with_any_perm
+    users = await users_with_any_perm(["procurement.gr.match_approve"], projection={"_id": 0, "id": 1, "outlet_ids": 1})
+    return [u["id"] for u in users if u["id"] != poster_id and outlet_in_scope(u, outlet_id)]
 
 
 async def approve_match_variance(gr_id: str, *, user: dict, note: str) -> dict:
@@ -1091,6 +1103,8 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
     if tax_total and not await tax_profile_service.input_vat_creditable(receive_date):
         gr_doc["input_vat_capitalized"] = True
 
+    approvers = await _variance_approvers(outlet_id, user["id"]) if match["status"] == "variance" else []
+
     # L-19/R4-13 (audit data 2026-12-12): JE → GR → mutasi stok → AP → status PO → audit = SATU transaksi (core/tx.py).
     # Replica set: galat atau proses mati di tengah → tidak ada yang tersimpan; WriteConflict → `_write` diulang utuh.
     # Fallback standalone (instalasi lama): perilaku lama — JE dulu, tulisan berikutnya dikompensasi bila galat.
@@ -1168,9 +1182,16 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
         snap = {"gr": serialize(gr_doc), "user_id": user["id"]}
         for kind, key in outbox_keys:
             await outbox.enqueue(kind, snap, key=key, source_type="goods_receipt", source_id=gr_id)
+        for uid, key in notify_keys.items():
+            await outbox.enqueue("notification.push", {
+                "user_id": uid, "type": "warn", "title": f"Selisih harga di {doc_no} menunggu persetujuan",
+                "body": "Harga invoice vendor berbeda dari PO. Hutangnya belum bisa dibayar sampai selisih disetujui.",
+                "link": f"/procurement/gr/{gr_id}", "source_type": "goods_receipt", "source_id": gr_id,
+            }, key=key, source_type="goods_receipt", source_id=gr_id)
 
     outbox_keys = [("anomaly.gr_live", f"goods_receipt:{gr_id}:anomaly"),
                    ("vendor_item.gr_price", f"goods_receipt:{gr_id}:vendor_item")]
+    notify_keys = {uid: f"goods_receipt:{gr_id}:variance:{uid}" for uid in approvers}
     try:
         await run_in_transaction(_write)
     except DuplicateKeyError as exc:
@@ -1181,6 +1202,6 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
         await assert_vendor_invoice_unique(vendor_id, inv_no, inv_norm)
         raise ConflictError(f"Invoice vendor {inv_no} sudah tercatat", field="invoice_no") from exc
     # Setelah commit: cek anomali vendor (Phase 7D) + harga aktual ke katalog vendor item — lewat outbox (L-33)
-    await outbox.flush([key for _, key in outbox_keys])
+    await outbox.flush([*(key for _, key in outbox_keys), *notify_keys.values()])
     fresh = await db.goods_receipts.find_one({"id": gr_id})
     return serialize(fresh)

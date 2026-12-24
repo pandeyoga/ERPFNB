@@ -539,3 +539,54 @@ def test_m162_stuck_po_is_received_after_unit_is_registered(db, monkeypatch):
         await ps.post_gr(gr, user=BUYER)
         assert await _on_hand_qty(db, "o-1", "gula") == 120
     run(go())
+
+
+# ─────────────────────────────── M-163 selisih harga penerimaan ───────────────────────────────
+
+async def _gr_selisih() -> dict:
+    from services import procurement_service as ps
+    po = await _po_terkirim(_ln("susu", 10, "l", unit_cost=20_000))
+    return await ps.post_gr(_gr(po, {"po_line_index": 0, "qty_received": 10, "unit_cost": 23_000}), user=BUYER)
+
+
+def test_m163_finance_manager_sees_is_told_and_approves(db):
+    """Peran bawaan Finance Manager memegang izin setujui selisih, tetapi daftar GR-nya dulu 403 dan tidak ada kabar."""
+    from tests.inprocess_api import client, make_user
+
+    async def go():
+        perms = (await db.roles.find_one({"code": "FINANCE_MANAGER"}))["permissions"]
+        assert "procurement.gr.match_approve" in perms and "procurement.gr.create" not in perms
+        fm = await make_user(db, perms, uid="u-fm")
+        await make_user(db, perms, uid="u-fm-lain", outlet_ids=["o-2"])         # toko lain: tidak dikabari
+        await make_user(db, ["procurement.gr.match_approve"], uid=BUYER["id"])   # pencatat GR sendiri: tidak dikabari
+        gr = await _gr_selisih()
+        assert gr["match_status"] == "variance"
+        told = {n["user_id"]: n async for n in db.notifications.find({"source_id": gr["id"], "source_type": "goods_receipt"})}
+        assert "u-fm" in told and not {"u-fm-lain", BUYER["id"]} & set(told)
+        assert gr["doc_no"] in told["u-fm"]["title"] and told["u-fm"]["link"] == f"/procurement/gr/{gr['id']}"
+        async with client() as c:
+            for q in ("", "?match_status=variance", f"?gr_id={gr['id']}"):
+                r = await c.get(f"/api/procurement/grs{q}", headers=fm)
+                assert (r.status_code, [g["id"] for g in r.json()["data"]]) == (200, [gr["id"]]), r.text
+            assert (await c.get("/api/procurement/grs?match_status=matched", headers=fm)).json()["data"] == []
+            r = await c.post("/api/procurement/grs", headers=fm, json={})
+            assert r.status_code == 403                                          # membaca ≠ boleh mencatat GR
+            r = await c.post(f"/api/procurement/grs/{gr['id']}/approve-match", headers=fm, json={"note": "Harga naik"})
+            assert r.status_code == 200, r.text
+            nobody = await make_user(db, ["finance.payment.create"], uid="u-lain")
+            assert (await c.get("/api/procurement/grs", headers=nobody)).status_code == 403
+        assert (await db.ap_ledgers.find_one({"gr_id": gr["id"]}))["match_status"] == "variance_approved"
+    run(go())
+
+
+def test_m163_matched_receipt_tells_nobody(db):
+    from services import procurement_service as ps
+    from tests.inprocess_api import make_user
+
+    async def go():
+        await make_user(db, ["procurement.gr.match_approve"], uid="u-fm")
+        po = await _po_terkirim(_ln("susu", 10, "l"))
+        gr = await ps.post_gr(_gr(po, {"po_line_index": 0, "qty_received": 10}), user=BUYER)
+        assert gr["match_status"] == "matched"
+        assert await db.notifications.count_documents({"source_type": "goods_receipt"}) == 0
+    run(go())

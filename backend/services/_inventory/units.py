@@ -106,8 +106,8 @@ def factor_to_base(item: Optional[dict], unit: Optional[str]) -> tuple[float, Op
     name = (item or {}).get("name") or (item or {}).get("id") or "item"
     raise ValidationError(
         f"Satuan '{unit}' untuk {name} tidak bisa dikonversi ke satuan dasar '{base}'. "
-        f"Pakai {', '.join(u['unit'] for u in units_of(item))}, atau minta admin mendaftarkannya di Master Data → Items → Konversi satuan "
-        f"(1 {unit} = berapa {base})", field="unit")
+        f"Pakai {', '.join(u['unit'] for u in units_of(item))}, atau minta admin mendaftarkannya di Master Data → Items → "
+        f"Konversi satuan (1 {unit} = berapa {base})", field="unit")
 
 
 def to_base(item: Optional[dict], qty: float, unit: Optional[str]) -> tuple[float, float, Optional[str]]:

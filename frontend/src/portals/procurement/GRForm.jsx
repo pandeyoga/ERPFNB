@@ -207,6 +207,7 @@ export default function GRForm() {
       const res = await api.post("/procurement/grs", payload);
       const gr = unwrap(res);
       if (gr.status === "rejected") toast.warning(`GR ${gr.doc_no}: seluruh kiriman ditolak — dicatat tanpa stok, jurnal, dan tagihan.`);
+      else if (gr.match_status === "variance") toast.warning(`GR ${gr.doc_no} di-posting, tetapi harga invoice berbeda dari PO. Hutangnya belum bisa dibayar sampai Finance menyetujui selisihnya.`);
       else toast.success(`GR ${gr.doc_no} di-posting. Stok & jurnal terbuat.`);
       navigate("/procurement/gr");
     } catch (e) {

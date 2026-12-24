@@ -336,6 +336,9 @@ export const ROUTE_PERMS = {
   "/procurement/gr": [
     "procurement.gr"
   ],
+  "/procurement/gr/:id": [
+    "procurement.gr"
+  ],
   "/procurement/gr/new": [
     "procurement.gr.create"
   ],

@@ -1,5 +1,5 @@
 """/api/procurement router."""
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Body, Depends, Query
 from fastapi.responses import Response
@@ -31,6 +31,8 @@ router = APIRouter(prefix="/api/procurement", tags=["procurement"])
 # Izin baca dokumen untuk `approval-state` (R6-01/S-11): sama dengan GET dokumennya, plus penyetuju.
 _PR_READ = ("procurement.pr.read", "procurement.pr.approve")
 _PO_READ = ("procurement.po.create", "procurement.po.approve")
+# M-163: penyetuju selisih harga & pembatal GR harus bisa membaca daftar yang diputuskannya (dulu hanya pencatat GR).
+_GR_READ = ("procurement.gr.create", "procurement.gr.post", "procurement.gr.reverse", "procurement.gr.match_approve")
 
 
 def _list_scope(user: dict, outlet_id: Optional[str]) -> Optional[list[str]]:
@@ -307,15 +309,18 @@ async def list_grs(
     outlet_id: Optional[str] = None,
     vendor_id: Optional[str] = None,
     po_id: Optional[str] = None,
+    gr_id: Optional[str] = None,
+    match_status: Optional[Literal["matched", "no_po", "variance", "variance_approved"]] = None,
     date_from: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     date_to: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     search: Optional[str] = Query(None, max_length=60),
     page: int = Query(1, ge=1), per_page: int = Query(20, ge=1, le=100),
-    user: dict = Depends(require_perm("procurement.gr.create")),
+    user: dict = Depends(require_any_perm(*_GR_READ)),
 ):
     outlet_ids = _list_scope(user, outlet_id)
     items, meta = await procurement_service.list_grs(
         status=status, outlet_id=outlet_id, outlet_ids=outlet_ids, vendor_id=vendor_id, po_id=po_id,
+        gr_id=gr_id, match_status=match_status,
         date_from=date_from, date_to=date_to, search=search, page=page, per_page=per_page,
     )
     return ok_envelope(items, meta)
