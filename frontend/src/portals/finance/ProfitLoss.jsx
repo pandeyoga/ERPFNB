@@ -2,7 +2,8 @@
  *
  * Bug fix 2026-05-26: Defensive against backend schema variations.
  * Backend returns: { period, revenue:{rows,total,prev_total}, expense:{...},
- *                   cogs?, net_income, net_income_prev }
+ *                   cogs?, net_income, net_income_prev,
+ *                   compare:{label, partial, comparable, note, current:{...}, previous:{...}} }
  * Older frontend expected: { totals:{revenue,gross_profit,...}, sections:{...},
  *                            compare:{...} }
  * We now normalize whichever shape we receive into the same internal model
@@ -43,7 +44,9 @@ const SECTION_LABELS = { revenue: "Revenue", cogs: "Cost of Goods Sold (COGS)", 
  *   {
  *     totals: { revenue, cogs, expense, gross_profit, net_income, gross_margin_pct, net_margin_pct },
  *     sections: { revenue: [...], cogs: [...], expense: [...] },
- *     compare:  { revenue, cogs, expense, gross_profit, net_income },
+ *     compare:  { revenue, cogs, expense, gross_profit, net_income },   // sisi pembanding
+ *     base:     { …sama… },   // periode ini dalam rentang hari yang sama dengan pembanding (dasar Δ%)
+ *     compareInfo: { label, partial, comparable, note },
  *   }
  */
 function normalizeData(raw) {
@@ -66,6 +69,8 @@ function normalizeData(raw) {
         expense: raw.sections.expense || [],
       },
       compare: raw.compare || {},
+      base: raw.totals,
+      compareInfo: { comparable: true },
     };
   }
 
@@ -75,6 +80,7 @@ function normalizeData(raw) {
   const expenseTotal = raw.expense?.total || 0;
   const grossProfit = revenueTotal - cogsTotal;
   const netIncome = raw.net_income ?? (grossProfit - expenseTotal);
+  const cmp = raw.compare || {};
 
   return {
     totals: {
@@ -91,13 +97,11 @@ function normalizeData(raw) {
       cogs: raw.cogs?.rows || [],
       expense: raw.expense?.rows || [],
     },
-    compare: {
-      revenue: raw.revenue?.prev_total ?? 0,
-      cogs: raw.cogs?.prev_total ?? 0,
-      expense: raw.expense?.prev_total ?? 0,
-      gross_profit: (raw.revenue?.prev_total ?? 0) - (raw.cogs?.prev_total ?? 0),
-      net_income: raw.net_income_prev ?? 0,
-    },
+    // M-023: bulan berjalan dibandingkan dengan rentang hari yang sama; persentase memakai kedua sisi rentang itu,
+    // bukan total bulan yang bisa sudah memuat jurnal akhir bulan (mis. payroll).
+    compare: cmp.previous || {},
+    base: cmp.current || {},
+    compareInfo: { label: cmp.label, partial: !!cmp.partial, comparable: !!cmp.comparable, note: cmp.note },
   };
 }
 
@@ -183,13 +187,19 @@ export default function ProfitLoss() {
       {!loading && data && (
         <>
           <div data-testid="pl-summary-cards" className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <PlKpi label="Revenue" value={data.totals.revenue} compare={data.compare?.revenue} testId="pl-kpi-revenue" />
-            <PlKpi label="Gross Profit" value={data.totals.gross_profit} compare={data.compare?.gross_profit}
+            <PlKpi label="Revenue" field="revenue" data={data} testId="pl-kpi-revenue" />
+            <PlKpi label="Gross Profit" field="gross_profit" data={data}
               hint={`Margin ${data.totals.gross_margin_pct}%`} testId="pl-kpi-gross-profit" />
-            <PlKpi label="Operating Expense" value={data.totals.expense} compare={data.compare?.expense} invertDelta testId="pl-kpi-expense" />
-            <PlKpi label="Net Income" value={data.totals.net_income} compare={data.compare?.net_income}
+            <PlKpi label="Operating Expense" field="expense" data={data} invertDelta testId="pl-kpi-expense" />
+            <PlKpi label="Net Income" field="net_income" data={data}
               hint={`Margin ${data.totals.net_margin_pct}%`} testId="pl-kpi-net-income" />
           </div>
+          {(data.compareInfo.partial || data.compareInfo.note) && (
+            <p className="text-xs text-muted-foreground" data-testid="pl-compare-note">
+              {data.compareInfo.note
+                || `Bulan ini masih berjalan, jadi persentase naik/turun membandingkan rentang hari yang sama: ${data.compareInfo.label}.`}
+            </p>
+          )}
 
           {effectiveView !== "total" ? (
             <PlBreakdown period={period} by={effectiveView} params={scopeParams} />
@@ -253,9 +263,11 @@ export default function ProfitLoss() {
   );
 }
 
-/** KPI P&L dengan delta vs periode lalu → shared KpiCard (bukan tile lokal). */
-function PlKpi({ label, value, compare, hint, testId, invertDelta }) {
-  const d = deltaPct(value, compare);
-  const deltaLabel = d != null ? (hint ? `vs bln lalu · ${hint}` : "vs bulan lalu") : hint;
-  return <KpiCard label={label} value={fmtRp(value || 0)} delta={d} deltaLabel={deltaLabel} invertDelta={invertDelta} testId={testId} />;
+/** KPI P&L dengan delta vs periode lalu → shared KpiCard (bukan tile lokal). Label delta menyebut rentangnya. */
+function PlKpi({ label, field, data, hint, testId, invertDelta }) {
+  const info = data.compareInfo;
+  const d = info.comparable ? deltaPct(data.base?.[field], data.compare?.[field]) : null;
+  const range = info.label || "vs bulan lalu";
+  const deltaLabel = d != null ? (hint ? `${range} · ${hint}` : range) : hint;
+  return <KpiCard label={label} value={fmtRp(data.totals[field] || 0)} delta={d} deltaLabel={deltaLabel} invertDelta={invertDelta} testId={testId} />;
 }

@@ -13,7 +13,7 @@ import {
 import { toast } from "sonner";
 
 import api, { unwrap } from "@/lib/api";
-import { fmtRp, fmtRelative, fmtDateTime, todayJakartaISO } from "@/lib/format";
+import { fmtRp, fmtRelative, fmtDateTime, monthDateRange, todayJakartaISO } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import { Input } from "@/components/ui/input";
@@ -67,13 +67,6 @@ function severityStyle(sev) {
   return "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 ring-1 ring-emerald-500/30";
 }
 
-function periodRange(fPeriod) {
-  if (!fPeriod) return {};
-  const [y, m] = fPeriod.split("-").map(Number);
-  const nextMonth = m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, "0")}-01`;
-  return { date_from: `${fPeriod}-01`, date_to: nextMonth };
-}
-
 export default function AnomalyFeed({ embedded = false }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const [types, setTypes] = useState([]);
@@ -118,16 +111,8 @@ export default function AnomalyFeed({ embedded = false }) {
         outlet_id: fOutlet || undefined,
         page,
         per_page: perPage,
+        ...monthDateRange(fPeriod),   // Phase 5C.1: Period filter (date_from/date_to)
       };
-      
-      // Phase 5C.1: Period filter (date_from/date_to)
-      if (fPeriod) {
-        params.date_from = `${fPeriod}-01`;
-        const [y, m] = fPeriod.split("-").map(Number);
-        const nextMonth = m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, "0")}-01`;
-        params.date_to = nextMonth;
-      }
-      
       const res = await api.get("/anomalies", { params });
       const data = unwrap(res) || [];
       setItems(data);
@@ -271,7 +256,7 @@ export default function AnomalyFeed({ embedded = false }) {
           severity: fSeverity || undefined,
           status: fStatus || undefined,
           outlet_id: fOutlet || undefined,
-          ...periodRange(fPeriod),
+          ...monthDateRange(fPeriod),
         })}
         disabled={downloading}
         data-testid="anomaly-export-xlsx-btn"

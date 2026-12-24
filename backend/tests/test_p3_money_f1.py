@@ -215,6 +215,10 @@ GOLDEN = {   # diambil dari kode SEBELUM konversi (commit A, jam beku) dengan P3
     "vat": "4:195751.44:b16397b26628addc",
     "walk": "77:18560092.11:ca80a808fcf271b5",
 }
+# Perubahan SAH (M-023, dinyatakan, bukan drift): bulan berjalan dibandingkan dengan rentang hari yang sama, jadi kolom
+# `prev_*` = 1–13 Nov (dulu November penuh, termasuk penyusutan akhir bulan) dan ada blok `compare`. Total periode ini
+# tidak berubah (sidik `tb` & `pl_outlet` periode yang sama tetap).
+_SESUDAH = {"pl": "78:64423734.35:9de59b3b13bd35b7"}
 
 
 async def _f1_consistent(db) -> None:
@@ -239,7 +243,7 @@ def test_f1_golden_readers_identical_after_conversion(db, frozen):
     got = run(go())
     if os.environ.get("P3_GOLDEN_PRINT"):
         print("GOLDEN = " + json.dumps(got, indent=1, sort_keys=True))
-    assert got == GOLDEN
+    assert got == {**GOLDEN, **_SESUDAH}
 
 
 async def _coa(db) -> dict:
@@ -419,7 +423,7 @@ def test_f1_migration_backfills_legacy_docs_exactly_and_idempotently(db, frozen)
         drift = await db.journal_entries.find_one({"id": "je-drift"})
         assert [ln["dr_sen"] for ln in drift["lines"]] == [30, 0] and drift["lines"][0]["dr"] == 0.1 + 0.2
         await _f1_consistent(db)
-        assert {k: _fingerprint(v) for k, v in (await _readers(ctx)).items()} == GOLDEN
+        assert {k: _fingerprint(v) for k, v in (await _readers(ctx)).items()} == {**GOLDEN, **_SESUDAH}
         assert all(v is None for v in (await migrate_all()).values())          # ONCE: sudah diterapkan
         assert (await backfill("journal_entries", MONEY_SPEC["journal_entries"]))["changed"] == 0
 

@@ -102,19 +102,25 @@ export default function Comparatives() {
       {!loading && data && (
         <>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <CompactStatCard label={`Periode ${data.period}`} value={fmt(data.current)} icon={CalendarDays}
+            {/* Bulan berjalan: kedua sisi memakai rentang hari yang sama, rentangnya disebut di label (M-023) */}
+            <CompactStatCard label={`Periode ${data.current_label || data.period}`} value={fmt(data.current)} icon={CalendarDays}
               color="aurora-1" active testId="comp-current" />
-            <CompactStatCard label={`Sebelumnya ${data.previous_period}`} value={fmt(data.previous)} icon={History}
+            <CompactStatCard label={`Pembanding ${data.previous_label || data.previous_period}`} value={fmt(data.previous)} icon={History}
               color="aurora-3" testId="comp-previous" />
             <CompactStatCard
               label={`Δ ${data.compare_to.toUpperCase()}`}
               value={data.delta_pct == null ? "—" : `${data.delta_pct >= 0 ? "+" : ""}${data.delta_pct}%`}
-              sub={`${data.delta >= 0 ? "+" : ""}${fmt(data.delta)}`}
+              sub={data.delta == null ? data.note : `${data.delta >= 0 ? "+" : ""}${fmt(data.delta)} · ${data.label}`}
               icon={data.delta > 0 ? TrendingUp : data.delta < 0 ? TrendingDown : Minus}
               tone={data.delta > 0 ? "success" : data.delta < 0 ? "danger" : "default"}
               color={data.delta > 0 ? "aurora-4" : data.delta < 0 ? "aurora-6" : "aurora-1"}
               testId="comp-delta" />
           </div>
+          {data.partial && data.comparable && (
+            <p className="text-xs text-muted-foreground" data-testid="comp-partial-note">
+              Bulan ini masih berjalan, jadi yang dibandingkan rentang hari yang sama: {data.label}.
+            </p>
+          )}
 
           <div className="glass-card p-4">
             <div className="flex items-center justify-between mb-3">

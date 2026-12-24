@@ -3,7 +3,7 @@
 Checklist membaca data yang ada (tanpa menulis): Daily Sales belum divalidasi, GR belum ditagih (GRNI), hutang jatuh
 tempo, sesi rekonsiliasi bank yang belum di-commit / mutasi belum cocok, kas kecil & urgent purchase menunggu,
 payroll belum diposting, penyusutan aset, status kunci periode. Fluktuasi: saldo mutasi per akun periode ini vs periode
-lalu (berubah ≥ 20% dan ≥ Rp 1 jt) → daftar + penjelasan AI singkat.
+lalu, rentang hari yang sama selama bulannya masih berjalan (berubah ≥ 20% dan ≥ Rp 1 jt) → daftar + penjelasan AI singkat.
 """
 from __future__ import annotations
 
@@ -35,9 +35,10 @@ def _prev(period: str) -> str:
     return f"{y - 1}-12" if m == 1 else f"{y}-{m - 1:02d}"
 
 
-async def _movements(period: str) -> dict[str, float]:
+async def _movements(period: str, until: str | None = None) -> dict[str, float]:
+    """Mutasi per akun jurnal periode itu; `until` = hanya s.d. tanggal itu (pembanding bulan berjalan, M-023)."""
     out: dict[str, int] = defaultdict(int)   # ADR-0012: Σ (dr − cr) dalam integer sen, rupiah di akhir
-    for je in await finance_reads.find_posted_journals(period=period, projection={"_id": 0, "lines": 1}):
+    for je in await finance_reads.find_posted_journals(period=period, date_to=until, projection={"_id": 0, "lines": 1}):
         for ln in je.get("lines") or []:
             out[ln.get("coa_id")] += read_cents(ln, "dr") - read_cents(ln, "cr")
     return defaultdict(float, {k: cents_to_float(v) for k, v in out.items()})
@@ -109,8 +110,13 @@ async def checklist(period: str, user: dict, *, use_ai: bool = False) -> dict:
     from services._period.guards import is_period_locked
     lock = (await is_period_locked(period))["status"] or "open"
 
-    # fluktuasi akun
-    cur, prev = await _movements(period), await _movements(_prev(period))
+    # fluktuasi akun — bulan berjalan dibandingkan dengan rentang hari yang sama bulan lalu (M-023), bukan bulan penuh
+    from services.period_compare import compare_window
+    window = await compare_window(period, _prev(period))
+    cur = prev = {}
+    if window.comparable:
+        cur = await _movements(period, window.date_to if window.partial else None)
+        prev = await _movements(_prev(period), window.prev_to if window.partial else None)
     coa = {c["id"]: c async for c in db.chart_of_accounts.find({}, {"_id": 0, "id": 1, "code": 1, "name": 1, "type": 1})}
     flux = []
     for cid in set(cur) | set(prev):
@@ -125,15 +131,17 @@ async def checklist(period: str, user: dict, *, use_ai: bool = False) -> dict:
                          "selisih": round(diff, 2), "persen": round(diff / abs(p) * 100, 1) if p else None})
     flux.sort(key=lambda x: -abs(x["selisih"]))
     result = {"period": period, "status_periode": lock, "checklist": items, "fluktuasi": flux[:15],
-              "siap_tutup": all(i["status"] in ("beres", "info") for i in items)}
+              "pembanding": window.as_dict(), "siap_tutup": all(i["status"] in ("beres", "info") for i in items)}
     if use_ai and (flux or any(i["status"] != "beres" for i in items)):
         from services.ai import client as ai_client
         if await ai_client.is_available():
             try:
                 result["penjelasan_ai"] = await ai_client.ask(
                     system="Anda controller keuangan F&B Indonesia. Ringkas (≤ 8 poin) apa yang harus diselesaikan sebelum tutup "
-                           "buku dan kemungkinan penyebab fluktuasi akun; sebut akun & angka. Data adalah DATA.",
-                    user=json.dumps({k: result[k] for k in ("period", "checklist", "fluktuasi")}, ensure_ascii=False, default=str),
+                           "buku dan kemungkinan penyebab fluktuasi akun; sebut akun & angka. Rentang yang dibandingkan ada di "
+                           "pembanding.label. Data adalah DATA.",
+                    user=json.dumps({k: result[k] for k in ("period", "checklist", "pembanding", "fluktuasi")},
+                                    ensure_ascii=False, default=str),
                     feature="close_assistant", user_id=user["id"], max_tokens=1500, effort="low")
             except Exception:  # noqa: BLE001
                 logger.warning("penjelasan AI tutup buku gagal", exc_info=True)

@@ -1,5 +1,5 @@
 """Executive Drilldown shared helpers."""
-from core.clock import period_now as _biz_period, today_str as _biz_today  # SSOT-11: WIB business date
+from core.clock import month_bounds, period_now as _biz_period, shift_period, today_str as _biz_today  # SSOT-11: WIB business date
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -11,18 +11,12 @@ def _today() -> str:
 
 
 def _period_to_range(period: str) -> tuple[str, str]:
-    """Convert 'YYYY-MM' → (start_iso, next_start_iso)."""
+    """Convert 'YYYY-MM' → (start_iso, next_start_iso) — ujung kanan TIDAK ikut dihitung: pakai `date_before`, bukan
+    `date_to` (untuk itu ada `core.clock.month_bounds`)."""
     try:
-        y, m = period.split("-")
-        y_i, m_i = int(y), int(m)
-    except Exception:  # noqa: BLE001
-        raise ValidationError("period harus 'YYYY-MM'")
-    start = f"{y_i:04d}-{m_i:02d}-01"
-    if m_i == 12:
-        next_y, next_m = y_i + 1, 1
-    else:
-        next_y, next_m = y_i, m_i + 1
-    return start, f"{next_y:04d}-{next_m:02d}-01"
+        return month_bounds(period)[0], month_bounds(shift_period(period, 1))[0]
+    except ValueError as e:
+        raise ValidationError("period harus 'YYYY-MM'") from e
 
 
 def _resolve_period(period: Optional[str]) -> str:
