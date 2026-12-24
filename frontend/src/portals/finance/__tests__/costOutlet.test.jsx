@@ -48,7 +48,9 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockPost.mockImplementation(() => ok({ id: "x1", doc_no: "X-1" }));
   mockGet.mockImplementation((url) => {
-    if (url.startsWith("/master/vendors")) return ok([{ id: "v1", name: "CV Bangun" }]);
+    if (url.startsWith("/master/vendors")) {
+      return ok([{ id: "v1", name: "CV Bangun", bank_name: "BCA", bank_account_no: "527001", bank_account_name: "Budi" }, { id: "v2", name: "UD Baru" }]);
+    }
     if (url.includes("chart-of-accounts") || url.includes("coa")) {
       return ok([{ id: "c1", code: "5304", name: "Perbaikan", type: "expense", is_postable: true, active: true }]);
     }
@@ -94,4 +96,13 @@ test("Voucher: toko rekening kas terisi dulu, bisa diganti ke Pusat", async () =
   fireEvent.click(screen.getByTestId("cb-voucher-submit"));
   await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
   expect(mockPost.mock.calls[0][1]).toMatchObject({ outlet_id: null, account_id: "k1" });
+});
+
+test("Payment menampilkan rekening tujuan vendor (M-389)", async () => {
+  render(<PaymentForm />);
+  await screen.findByTestId("payment-form-page");
+  set("pay-vendor", "v1");
+  expect(screen.getByTestId("pay-vendor-bank")).toHaveTextContent("Rekening tujuan: BCA 527001 a.n. Budi");
+  set("pay-vendor", "v2");
+  expect(screen.getByTestId("pay-vendor-bank")).toHaveTextContent("belum diisi");
 });

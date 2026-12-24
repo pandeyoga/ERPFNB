@@ -59,6 +59,7 @@ export default function PaymentForm() {
   const [unpaidGrs, setUnpaidGrs] = useState([]);
   const [selectedGr, setSelectedGr] = useState(null);
   const store = useCostOutlet(form.outlet_id, { document: selectedGr });
+  const vendor = vendors.find(v => v.id === form.payee_id);
 
   // Jenis objek PPh yang BERLAKU pada tanggal pembayaran (mis. tarif konstruksi PP 9/2022 sejak 21 Feb 2022).
   const { status: whStatus, types: whTypes, reload: reloadWhTypes } = useWithholdingTypes(form.request_date);
@@ -229,6 +230,14 @@ export default function PaymentForm() {
                 <SelectTrigger id="pay-vendor" className="glass-input" data-testid="pay-vendor"><SelectValue placeholder="Pilih vendor..." /></SelectTrigger>
                 <SelectContent>{vendors.map(v => (<SelectItem key={v.id} value={v.id}>{v.name}</SelectItem>))}</SelectContent>
               </Select>
+              {vendor && (
+                <p className="text-xs text-muted-foreground mt-1" data-testid="pay-vendor-bank">
+                  {vendor.bank_account_no
+                    ? <>Rekening tujuan: <span className="font-medium text-foreground">{vendor.bank_name} {vendor.bank_account_no}</span>
+                      {vendor.bank_account_name ? ` a.n. ${vendor.bank_account_name}` : ""}</>
+                    : "Rekening vendor belum diisi. Lengkapi di Master Data › Vendors."}
+                </p>
+              )}
             </Field>
           )}
           {form.payee_type === "employee" && (

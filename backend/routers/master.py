@@ -72,6 +72,8 @@ def _mask(entity: str, doc: dict, user: dict) -> dict:
         # P1-11 / KP-05: daftar karyawan terbuka untuk semua pengguna login → kontak/identitas disamarkan
         from core.pii import for_user
         doc = for_user(doc, user)
+    if entity == "vendors":
+        doc["bank_account_no"] = master_refs.vendor_bank_no(doc)      # M-389: rekening hasil impor lama ikut tampil
     return doc
 
 

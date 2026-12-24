@@ -38,7 +38,7 @@ from core.money import (HALF_UP, MoneyError, apply_rate, cents_to_float, dual, l
 from core import outbox
 from core.tx import run_in_transaction, tx_active
 from services import approval_service, journal_service
-from services.master_refs import bank_gl_account
+from services.master_refs import bank_gl_account, vendor_bank_no
 from utils.number_series import next_doc_no
 from core.clock import now_iso as _now
 
@@ -153,6 +153,9 @@ async def _enrich(d: dict) -> dict:
         v = await db.vendors.find_one({"id": d["payee_id"]})
         # ID mentah tidak pernah tampil di UI: vendor yang sudah dihapus diberi label yang bisa dibaca
         d["payee_name"] = (v or {}).get("name") or d.get("payee_text") or "(vendor tidak ditemukan)"
+        if v and vendor_bank_no(v):      # M-389: rekening tujuan (beda dari `bank_account_name` = rekening sumber)
+            holder = v.get("bank_account_name")
+            d["payee_bank"] = f"{v.get('bank_name') or ''} {vendor_bank_no(v)}".strip() + (f" a.n. {holder}" if holder else "")
     elif d.get("payee_type") == "employee" and d.get("payee_id"):
         e = await db.employees.find_one({"id": d["payee_id"]})
         d["payee_name"] = (e or {}).get("full_name") or d.get("payee_text") or "(karyawan tidak ditemukan)"

@@ -1,4 +1,4 @@
-/** Master Data — rekening bank wajib berakun buku besar (UAT M-390). */
+/** Master Data — rekening bank wajib berakun buku besar (UAT M-390); vendor punya isian rekening (M-389). */
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import MasterData from "../MasterData";
@@ -64,4 +64,15 @@ test("Bank accounts: rekening lama tanpa akun tetap bisa dinonaktifkan", async (
   fireEvent.click(screen.getByTestId("master-field-active"));
   fireEvent.click(screen.getByTestId("master-form-save"));
   await waitFor(() => expect(mockPatch).toHaveBeenCalledWith("/master/bank-accounts/x", expect.objectContaining({ active: false })));
+});
+
+test("Vendors: rekening bank bisa dilihat dan diubah", async () => {
+  show("vendors", [{ id: "v", code: "V1", name: "CV Tani", bank_name: "BCA", bank_account_no: "527001", active: true }]);
+  fireEvent.click((await screen.findAllByTestId("master-edit-v"))[0]);
+  expect(screen.getByTestId("master-field-bank_name")).toHaveValue("BCA");
+  expect(screen.getByTestId("master-field-bank_account_no")).toHaveValue("527001");
+  set("master-field-bank_account_name", "CV Tani Makmur");
+  fireEvent.click(screen.getByTestId("master-form-save"));
+  await waitFor(() => expect(mockPatch).toHaveBeenCalledWith("/master/vendors/v",
+    expect.objectContaining({ bank_account_no: "527001", bank_account_name: "CV Tani Makmur" })));
 });

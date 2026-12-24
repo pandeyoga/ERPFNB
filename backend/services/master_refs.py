@@ -57,6 +57,14 @@ def bank_gl_account(ba: dict, *, field: str = "bank_account_id") -> str:
     return ba["gl_account_id"]
 
 
+def vendor_bank_no(v: dict) -> Optional[str]:
+    """No. rekening vendor (UAT M-389). `bank_account_no` = nama baku (Master Data & impor); dua nama lain = hasil impor
+    lama yang tidak pernah terbaca di layar."""
+    if "bank_account_no" in v:
+        return v["bank_account_no"] or None
+    return v.get("bank_account_number") or v.get("bank_account") or None
+
+
 async def require_refs(coll: str, ids: Iterable, *, field: str, postable: bool = False) -> dict[str, dict]:
     """Semua id di `ids` (yang terisi) harus ada, belum dihapus & aktif di `coll`. Mengembalikan {id: dokumen}."""
     from services.coa_classification import TYPES_HELP, is_classified

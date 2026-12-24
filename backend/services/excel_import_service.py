@@ -404,6 +404,8 @@ def _prepare_document(entity_type: str, row_data: dict, user_id: str, is_update:
         doc["payment_terms_days"] = int(row_data.get("payment_terms_days") or 30)
         doc["bank_name"] = row_data.get("bank_name")
         doc["bank_account"] = row_data.get("bank_account")
+        if doc["bank_account"]:
+            doc["bank_account_no"] = str(doc["bank_account"])   # M-389: nama baku yang dibaca Master Data & Payment
         if not is_update:
             doc["created_at"] = _now()
         doc["updated_at"] = _now()

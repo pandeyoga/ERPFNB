@@ -17,6 +17,7 @@ from typing import Optional
 from core.audit import log as audit_log
 from core.db import get_db
 from core.exceptions import NotFoundError, ValidationError
+from services.master_refs import vendor_bank_no
 
 _ENTITY = {"items": "items", "vendors": "vendors"}
 _LEGAL = re.compile(r"^(pt|cv|ud|toko|tk|pd|koperasi|kop|fa|firma)\.?\s+|\s+(pt|cv|tbk)\.?$")
@@ -80,7 +81,7 @@ async def find_duplicates(entity: str, *, threshold: float = 0.88, limit: int = 
         raise ValidationError("entity harus items | vendors")
     db = get_db()
     proj = {"_id": 0, "id": 1, "name": 1, "code": 1, "unit_default": 1, "category": 1, "category_id": 1, "npwp": 1,
-            "bank_account_number": 1, "bank_account": 1, "phone": 1, "active": 1}
+            "bank_account_no": 1, "bank_account_number": 1, "bank_account": 1, "phone": 1, "active": 1}
     rows = await db[_ENTITY[entity]].find({"deleted_at": None, "active": {"$ne": False}}, proj).to_list(20000)
     for r in rows:
         r["_n"] = norm_name(r.get("name"), entity)
@@ -102,10 +103,10 @@ async def find_duplicates(entity: str, *, threshold: float = 0.88, limit: int = 
         reason[tuple(sorted((a, b)))] = why
 
     if entity == "vendors":
-        for key, label in (("npwp", "NPWP sama"), ("bank_account_number", "rekening sama"), ("phone", "telepon sama")):
+        for key, label in (("npwp", "NPWP sama"), ("bank_account_no", "rekening sama"), ("phone", "telepon sama")):
             seen: dict[str, str] = {}
             for r in rows:
-                v = _digits(r.get(key) or (r.get("bank_account") if key == "bank_account_number" else None))
+                v = _digits(vendor_bank_no(r) if key == "bank_account_no" else r.get(key))
                 if len(v) >= 8:
                     if v in seen:
                         union(seen[v], r["id"], label)
@@ -169,10 +170,11 @@ async def completeness(entity: str) -> dict:
     if entity not in _ENTITY:
         raise ValidationError("entity harus items | vendors")
     need = {"items": [("unit_default", "satuan"), ("category_id", "kategori")],
-            "vendors": [("npwp", "NPWP"), ("bank_account_number", "rekening"), ("phone", "telepon")]}[entity]
+            "vendors": [("npwp", "NPWP"), ("bank_account_no", "rekening"), ("phone", "telepon")]}[entity]
     rows = await get_db()[_ENTITY[entity]].find({"deleted_at": None, "active": {"$ne": False}}, {"_id": 0}).to_list(20000)
     out = []
     for r in rows:
+        r["bank_account_no"] = vendor_bank_no(r)
         miss = [label for f, label in need if not r.get(f) and not (f == "category_id" and r.get("category"))]
         if miss:
             out.append({"id": r["id"], "name": r.get("name"), "kurang": miss})

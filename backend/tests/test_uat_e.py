@@ -3,6 +3,7 @@
 - M-001 ramalan kas memotong hutang yang sudah lewat jatuh tempo di hari pertama; beban harian = N hari, bukan N + 1.
 - M-264 DP reservasi "Lunas" wajib cara bayar. M-390 rekening bank/kas aktif wajib Akun GL.
 - M-018 toko pada Payment, payment run, template, dan voucher sampai ke jurnal.
+- M-389 rekening vendor terbaca saat membayar.
 - M-486 sesi rekonsiliasi dengan sisa baris wajib alasan. M-489 settlement QRIS/kartu per toko, jenis, dan hari.
 """
 import pytest
@@ -549,3 +550,37 @@ def test_m018_group_approver_is_still_notified(db, frozen):
         return {u["id"] for u in await _resolve_eligible_approvers(step, outlet_id="o-1")}
 
     assert run(go()) == {"u-grup", "u-satu"}
+
+
+# ───────────────────────────── M-389 ─────────────────────────────
+
+def test_m389_vendor_bank_is_visible_when_paying(db, frozen):
+    """Rekening vendor (dari form Master Data maupun impor, yang memakai nama field berbeda) terbaca di Master Data dan di
+    Payment — dulu tersimpan tetapi tidak tampil di layar mana pun."""
+    from routers import master
+    from services import payment_service as ps
+    from services.ai_steward import duplicates
+
+    async def go():
+        ctx = await _world(db)
+        admin = {**A, "permissions": ["*"]}
+        await master.update_entity("vendors", "v-1", {"bank_name": "BCA", "bank_account_no": "5270012345",
+                                                      "bank_account_name": "CV Tani"}, user=admin)
+        form = (await master.get_entity("vendors", "v-1", user=admin))["data"]
+        pay = await f2._approved_pay(ctx, 50_000)
+        await db.vendors.insert_one({"id": "v-imp", "code": "V9", "name": "Impor Lama", "bank_name": "BRI",
+                                     "bank_account_number": "998877665544", "active": True, "deleted_at": None})   # bentuk impor cerdas lama
+        old = (await master.get_entity("vendors", "v-imp", user=admin))["data"]
+        await db.vendors.insert_one({"id": "v-kembar", "code": "V10", "name": "Beda Nama Sekali", "bank_account_no": "5270012345",
+                                     "active": True, "deleted_at": None})
+        dup = await duplicates.find_duplicates("vendors")
+        incomplete = {r["id"]: r["kurang"] for r in (await duplicates.completeness("vendors"))["rows"]}
+        return form, old, await ps.get_payment(pay["id"]), dup, incomplete
+
+    form, old, pay, dup, incomplete = run(go())
+    assert (form["bank_name"], form["bank_account_no"], form["bank_account_name"]) == ("BCA", "5270012345", "CV Tani")
+    assert old["bank_account_no"] == "998877665544"
+    assert pay["payee_bank"] == "BCA 5270012345 a.n. CV Tani"
+    assert pay["bank_account_name"].startswith("BCA")                     # rekening sumber tetap terpisah
+    assert "rekening sama" in str(dup)
+    assert "rekening" not in incomplete.get("v-1", []) and "rekening" not in incomplete.get("v-imp", [])
