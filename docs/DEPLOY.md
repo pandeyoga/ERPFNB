@@ -670,8 +670,9 @@ Langkah sama dengan §4h (backup BSON dulu). Tidak ada `.env` baru dan tidak ada
 
 - Isi *Akun GL* di semua rekening bank aktif (Kas & Bank › Rekening). Sesudah versi ini, Payment dan Daily Sales yang memakai
   rekening tanpa akun ditolak; dulu uangnya masuk ke akun kas umum.
-- Pastikan minimal dua orang bisa memposting jurnal. Jurnal di atas Rp 100.000 dari rekonsiliasi bank dan Asisten AI kini diajukan
-  dulu, lalu diposting orang lain.
+- Pastikan minimal dua orang bisa memposting jurnal. Jurnal rekonsiliasi bank di atas Rp 100.000, atau yang melewati jatah
+  Rp 500.000 per orang per hari, kini diajukan dulu lalu diposting orang lain. Begitu juga jurnal perolehan aset tetap dan jurnal
+  dari Asisten AI. Pemegang izin `finance.sod.override` tetap bisa langsung, dan tercatat di Audit Log.
 
 **Hari kerja toko**
 
@@ -695,7 +696,7 @@ Langkah sama dengan §4h (backup BSON dulu). Tidak ada `.env` baru dan tidak ada
    Beri `executive.document.approve` atau `executive.document.approve_owner` di Admin › Peran. Peran bawaan sudah diberi otomatis.
 7. Buka Admin › Approvals dan perbaiki tahap yang bertanda merah (tidak ada yang bisa menyetujuinya).
 8. **Jurnal berulang** — templat lama tetap jalan, tetapi ditandai "Belum diperiksa orang kedua". Minta orang kedua memeriksanya;
-   mengubah isi templat juga butuh persetujuan baru.
+   mengubah isi templat juga butuh persetujuan baru. Jadwal bulan depan tidak bisa diposting sekarang; ubah tanggalnya dulu.
 
 **Kas, bank & pembelian**
 
@@ -711,7 +712,9 @@ Langkah sama dengan §4h (backup BSON dulu). Tidak ada `.env` baru dan tidak ada
     jurnal lain"; membuat jurnal baru akan mencatatnya dua kali.
 14. **Bahan terbuang** — cari Stock Adjustment lama beralasan Terbuang/Rusak/Kedaluwarsa yang nilainya plus. Tiap dokumen itu salah
     menambah stok; buat Koreksi kurang sebesar dua kali jumlahnya.
-15. **Tutup buku** — peringatan yang tersisa tidak menghalangi penutupan, tetapi layar tidak lagi menulis "siap".
+    Aset yang jurnalnya menunggu orang kedua belum bisa disusutkan atau dilepas.
+15. **Tutup buku** — peringatan yang tersisa tidak menghalangi penutupan, tetapi layar tidak lagi menulis "siap". Jurnal yang
+    diajukan tetapi belum diposting ikut muncul di daftar cek.
 
 **HR, toko & pelanggan**
 
