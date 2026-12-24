@@ -1,6 +1,7 @@
 """RFQ (Request for Quotation) Service — Sprint E Phase 2.
 
 Workflow: Create RFQ → vendors submit quotes → compare side-by-side → accept best → PO draft.
+Pencocokan baris barang ↔ penawaran: `services/_procurement/rfq_lines.py` (kunci `line_id`).
 """
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ from core.claims import claim_transition, claimed
 from core.db import get_db, serialize
 from core.clock import today_local
 from core.exceptions import ConflictError, ValidationError
+from services._procurement import rfq_lines
 
 logger = logging.getLogger("aurora.rfq")
 
@@ -23,38 +25,51 @@ _OPEN = ["draft", "sent", "quotes_received"]
 _STATUS_FROM = {"sent": ["draft"], "cancelled": _OPEN}
 
 
+async def _target_outlet(data: dict, prs: list[dict], user: dict) -> str:
+    """M-149: toko tujuan RFQ — PO hasilnya dikirim & dibebankan ke toko ini. Tanpa isian hanya dipakai sumber yang
+    tidak ambigu (toko PR sumber, atau satu-satunya toko pengguna); dulu diam-diam toko pertama pengguna."""
+    from core.security import enforce_outlet_scope
+    from services import master_refs
+    pr_outlets = list(dict.fromkeys(p.get("outlet_id") for p in prs if p.get("outlet_id")))
+    mine = user.get("outlet_ids") or []
+    outlet_id = data.get("outlet_id") or (pr_outlets[0] if len(pr_outlets) == 1 else None) \
+        or (mine[0] if len(mine) == 1 and mine[0] != "*" and not pr_outlets else None)
+    if not outlet_id:
+        raise ValidationError("Pilih toko tujuan — PO hasil RFQ dikirim dan dibebankan ke toko itu", field="outlet_id")
+    await master_refs.require_ref("outlets", outlet_id, field="outlet_id")
+    enforce_outlet_scope(user, outlet_id)
+    if any(o != outlet_id for o in pr_outlets):
+        raise ValidationError("PR sumber milik toko lain — buat RFQ terpisah untuk tiap toko", field="pr_ids")
+    return outlet_id
+
+
 async def create_rfq(data: dict, user: dict) -> dict:
-    from core.exceptions import ValidationError
     if not data.get("items") and not data.get("pr_ids"):
         raise ValidationError("RFQ butuh minimal 1 item (items) atau PR sumber (pr_ids)", field="items")
+    from services import procurement_reads
+    pr_ids = list(dict.fromkeys(data.get("pr_ids") or []))
+    prs = await procurement_reads.prs_by_ids(pr_ids)
+    if len(prs) != len(pr_ids):
+        raise ValidationError("PR sumber tidak ditemukan — muat ulang lalu pilih lagi", field="pr_ids")
+    outlet_id = await _target_outlet(data, prs, user)
+    rows = data.get("items") or [
+        {"item_id": ln.get("item_id"), "item_name": ln.get("item_name") or ln.get("name"), "qty": ln.get("qty"),
+         "uom": ln.get("unit")} for pr in prs for ln in pr.get("lines") or []]
     db = get_db()
     now = datetime.now(timezone.utc).isoformat()
-    items = []
-    for it in data.get("items", []):
-        items.append({
-            "line_no": it.get("line_no", 1),
-            "item_id": it.get("item_id"),
-            "item_name": it.get("item_name", ""),
-            "qty": float(it.get("qty", 1)),
-            "uom": it.get("uom", "pcs"),
-            "description": it.get("description", ""),
-            # money-ok: harga satuan penawaran (ADR-0004), bukan nominal
-            "est_unit_price": float(it.get("est_unit_price") or 0),
-        })
-
     rfq = {
         "id": str(uuid.uuid4()),
         "rfq_no": await _next_rfq_no(),
         "title": data.get("title", f"RFQ {today_local().isoformat()}"),
-        "outlet_id": data.get("outlet_id") or ((user.get("outlet_ids") or [None])[0]),
+        "outlet_id": outlet_id,
         "brand_id": data.get("brand_id"),
-        "pr_ids": data.get("pr_ids", []),   # linked PR docs
-        "items": items,
+        "pr_ids": pr_ids,   # linked PR docs
+        "items": rfq_lines.new_items(rows),
         "vendor_ids": data.get("vendor_ids", []),
         "deadline": data.get("deadline") or (today_local() + timedelta(days=7)).isoformat(),
         "notes": data.get("notes", ""),
         "status": "draft",
-        "quotes": [],   # embedded: [{vendor_id, vendor_name, lines:[{item_id,unit_price,moq,lead_time}], total_est, notes, submitted_at}]
+        "quotes": [],   # embedded: [{vendor_id, vendor_name, lines:[{line_id,item_id,unit_price|null,moq,lead_time_days}], …}]
         "accepted_vendor_id": None,
         "po_id": None,
         "created_by": user["id"],
@@ -104,7 +119,7 @@ async def list_rfqs(
     skip = (page - 1) * per_page
     items = await db.rfqs.find(q).sort("created_at", -1).skip(skip).limit(per_page).to_list(per_page)
     total = await db.rfqs.count_documents(q)
-    return [serialize(i) for i in items], {"page": page, "per_page": per_page, "total": total}
+    return [rfq_lines.read_rfq(serialize(i)) for i in items], {"page": page, "per_page": per_page, "total": total}
 
 
 async def get_rfq(rfq_id: str) -> Optional[dict]:
@@ -124,7 +139,7 @@ async def get_rfq(rfq_id: str) -> Optional[dict]:
     for vid in vendor_ids:
         vendor_map.setdefault(vid, "(supplier tidak ditemukan)")
     rfq["vendor_map"] = vendor_map
-    return rfq
+    return rfq_lines.read_rfq(rfq)
 
 
 async def update_rfq(rfq_id: str, data: dict) -> Optional[dict]:
@@ -134,6 +149,13 @@ async def update_rfq(rfq_id: str, data: dict) -> Optional[dict]:
     allowed = {"title", "items", "vendor_ids", "deadline", "notes", "status", "pr_ids", "outlet_id", "brand_id"}
     updates = {k: v for k, v in data.items() if k in allowed}
     updates["updated_at"] = datetime.now(timezone.utc).isoformat()
+    if "items" in updates:
+        updates["items"] = rfq_lines.new_items(updates["items"] or [])
+    if "outlet_id" in updates:
+        from services import master_refs
+        if not updates["outlet_id"]:
+            raise ValidationError("Toko tujuan RFQ wajib diisi", field="outlet_id")
+        await master_refs.require_ref("outlets", updates["outlet_id"], field="outlet_id")
     cur = await db.rfqs.find_one({"id": rfq_id}, {"_id": 0, "status": 1})
     if not cur:
         return None
@@ -144,7 +166,7 @@ async def update_rfq(rfq_id: str, data: dict) -> Optional[dict]:
         res = await claim_transition("rfqs", rfq_id, _STATUS_FROM[target], target, set_fields=updates,
                                      message=f"RFQ berstatus {cur.get('status')} — tidak bisa diubah ke {target}",
                                      code="INVALID_STATE")
-        return serialize(res)
+        return rfq_lines.read_rfq(serialize(res))
     res = await db.rfqs.find_one_and_update(
         {"id": rfq_id, "status": {"$nin": ["accepted", "cancelled"]}},
         {"$set": updates},
@@ -152,7 +174,7 @@ async def update_rfq(rfq_id: str, data: dict) -> Optional[dict]:
     )
     if not res:
         raise ConflictError(f"RFQ berstatus {cur.get('status')} — tidak bisa diubah", code="INVALID_STATE")
-    return serialize(res)
+    return rfq_lines.read_rfq(serialize(res))
 
 
 async def upsert_quote(rfq_id: str, vendor_id: str, quote_data: dict) -> Optional[dict]:
@@ -165,29 +187,25 @@ async def upsert_quote(rfq_id: str, vendor_id: str, quote_data: dict) -> Optiona
     vendor = await db.vendors.find_one({"id": vendor_id})
     vendor_name = (vendor or {}).get("name") or "(supplier tidak ditemukan)"
 
-    lines = []
-    for ln in quote_data.get("lines", []):
-        lines.append({
-            "item_id": ln.get("item_id"),
-            "item_name": ln.get("item_name", ""),
-            # money-ok: harga satuan penawaran (ADR-0004), bukan nominal
-            "unit_price": float(ln.get("unit_price") or 0),
-            "moq": float(ln.get("moq") or 1),
-            "lead_time_days": int(ln.get("lead_time_days") or 3),
-            "validity_date": ln.get("validity_date"),
-            "notes": ln.get("notes", ""),
-        })
-
-    total_est = sum(ln["unit_price"] * rfq_item.get("qty", 1)
-                    for ln in lines
-                    for rfq_item in rfq.get("items", [])
-                    if rfq_item.get("item_id") == ln["item_id"])
-
+    # M-147: baris penawaran dicocokkan ke BARIS RFQ (line_id), bukan item_id yang bisa kosong/kembar
+    items = rfq_lines.items_with_ids(rfq.get("items") or [])
+    found, stray = rfq_lines.match_lines(items, quote_data.get("lines") or [])
+    if stray:
+        raise ValidationError(f"Baris penawaran '{stray[0].get('item_name') or stray[0].get('item_id') or '-'}' tidak cocok "
+                              "dengan satu barang di RFQ ini — muat ulang RFQ lalu isi harga pada barisnya", field="lines")
+    lines = [{
+        "line_id": it["line_id"], "item_id": it.get("item_id"), "item_name": it.get("item_name") or "",
+        "unit_price": rfq_lines.price_of(ln),       # M-148: kosong/0 = tidak menawar (None)
+        "moq": float(ln.get("moq") or 1), "lead_time_days": int(ln.get("lead_time_days") or 3),
+        "validity_date": ln.get("validity_date"), "notes": ln.get("notes", ""),
+    } for it in items for ln in [found.get(it["line_id"])] if ln]
+    # RFQ lama: kunci baris ikut tersimpan supaya tetap sama saat dibaca lagi
+    keyed = {} if all(it.get("line_id") for it in rfq.get("items") or []) else {"items": items}
     new_quote = {
         "vendor_id": vendor_id,
         "vendor_name": vendor_name,
         "lines": lines,
-        "total_est": total_est,
+        "total_est": rfq_lines.read_quote(items, {"lines": lines})["total_est"],
         "notes": quote_data.get("notes", ""),
         "submitted_at": datetime.now(timezone.utc).isoformat(),
     }
@@ -202,36 +220,55 @@ async def upsert_quote(rfq_id: str, vendor_id: str, quote_data: dict) -> Optiona
     if rfq.get("status") not in _OPEN:
         raise ConflictError(f"RFQ berstatus {rfq.get('status')} — penawaran tidak bisa diubah", code="INVALID_STATE")
     await claim_transition("rfqs", rfq_id, rfq.get("status"), "quotes_received",
-                           set_fields={"quotes": existing_quotes},
+                           set_fields={"quotes": existing_quotes, **keyed},
                            extra_filter={"quotes": rfq.get("quotes")},
                            message="Penawaran RFQ berubah bersamaan — muat ulang lalu simpan lagi")
-    return serialize(await db.rfqs.find_one({"id": rfq_id}))
+    return rfq_lines.read_rfq(serialize(await db.rfqs.find_one({"id": rfq_id})))
 
 
-async def accept_quote(rfq_id: str, vendor_id: str, user: dict) -> Optional[dict]:
+def _check_quote_acceptable(rfq: dict, quote: dict, allow_incomplete: bool) -> None:
+    """M-148/M-149: penawaran tanpa harga tidak bisa menang; yang belum lengkap hanya bila pemakai menyetujuinya."""
+    if not quote["quoted_items"]:
+        raise ValidationError(f"{quote.get('vendor_name')} belum mengisi harga satu barang pun — isi harganya dulu",
+                              field="vendor_id")
+    if not quote["complete"] and not allow_incomplete:
+        raise ConflictError(
+            f"{quote.get('vendor_name')} tidak menawar {len(quote['missing_items'])} barang: "
+            f"{', '.join(quote['missing_items'])}. Barang itu tidak ikut ke PO — lengkapi harganya, pilih supplier lain, "
+            "atau terima tanpa barang itu", code="QUOTE_INCOMPLETE")
+    if not rfq.get("outlet_id"):
+        raise ValidationError("Toko tujuan RFQ belum diisi — pilih toko tujuan di halaman RFQ, lalu terima lagi",
+                              field="outlet_id")
+
+
+async def accept_quote(rfq_id: str, vendor_id: str, user: dict, allow_incomplete: bool = False) -> Optional[dict]:
     """Accept a vendor quote → auto-generate PO draft."""
     db = get_db()
     rfq = await db.rfqs.find_one({"id": rfq_id})
     if not rfq:
         return None
+    rfq = rfq_lines.read_rfq(rfq)
 
     quote = next((q for q in rfq.get("quotes", []) if q.get("vendor_id") == vendor_id), None)
     if not quote:
         return None
     if rfq.get("status") not in _OPEN:
         raise ConflictError(f"RFQ sudah berstatus {rfq.get('status')}", code=f"ALREADY_{str(rfq.get('status')).upper()}")
+    _check_quote_acceptable(rfq, quote, allow_incomplete)
 
     # P1-7 (G1): klaim dua fase — dulu dua klik "Terima" sama-sama membuat PO (PO kembar dari satu RFQ)
     done: dict = {"accepted_vendor_id": vendor_id}
     async with claimed("rfqs", rfq_id, _OPEN, "accepting", "accepted", done_fields=done,
                        message="RFQ sedang/sudah diterima atau berubah — muat ulang halaman",
                        code="ALREADY_ACCEPTED") as rfq:
+        rfq = rfq_lines.read_rfq(rfq)
         quote = next((q for q in rfq.get("quotes", []) if q.get("vendor_id") == vendor_id), None)
         if not quote:
             raise ValidationError("Penawaran supplier ini sudah tidak ada", field="vendor_id")
+        _check_quote_acceptable(rfq, quote, allow_incomplete)
         po = await _po_from_quote(rfq, rfq_id, vendor_id, quote, user)
         done["po_id"] = po.get("id")
-    return {"rfq": serialize(await db.rfqs.find_one({"id": rfq_id})), "po": po}
+    return {"rfq": rfq_lines.read_rfq(serialize(await db.rfqs.find_one({"id": rfq_id}))), "po": po}
 
 
 _NON_PKP = {"non_pkp", "non-pkp", "nonpkp", "bukan_pkp", "tidak", "no", "false", "0"}
@@ -254,27 +291,17 @@ def vendor_non_pkp(vendor: Optional[dict]) -> bool:
 
 
 async def _po_from_quote(rfq: dict, rfq_id: str, vendor_id: str, quote: dict, user: dict) -> dict:
-    # Build PO doc
+    # Build PO doc (rfq & quote dari rfq_lines.read_rfq: baris penawaran sudah membawa qty & satuan barisnya sendiri)
     from services.procurement_service import create_po
-    po_lines = []
-    rfq_item_map = {it["item_id"]: it for it in rfq.get("items", [])}
     from services.tax_service import get_ppn_rate
     ppn_rate = await get_ppn_rate()  # DUP-15: PPN from the tax SSOT, not a hard-coded 0.12
     # F4-C: penawaran vendor non-PKP → PO tanpa PPN (dulu selalu `ppn_rate`, PPN masukan fiktif di PO/GR/AP)
     if vendor_non_pkp(await get_db().vendors.find_one({"id": vendor_id}, {"_id": 0, "is_pkp": 1, "pkp": 1})):
         ppn_rate = 0.0
-    for ln in quote.get("lines", []):
-        rfq_item = rfq_item_map.get(ln["item_id"], {})
-        if ln["unit_price"] > 0:
-            # FIN-20: field names match create_po (qty / unit_cost / unit), else the PO is zero-valued
-            po_lines.append({
-                "item_id": ln["item_id"],
-                "item_name": ln.get("item_name") or rfq_item.get("item_name", ""),
-                "qty": rfq_item.get("qty", 1),
-                "unit": rfq_item.get("uom", "pcs"),
-                "unit_cost": ln["unit_price"],
-                "tax_rate": ppn_rate,
-            })
+    quoted = [ln for ln in quote["lines"] if ln["unit_price"] is not None]
+    # FIN-20: field names match create_po (qty / unit_cost / unit), else the PO is zero-valued
+    po_lines = [{"item_id": ln["item_id"], "item_name": ln["item_name"], "qty": ln.get("qty") or 1,
+                 "unit": ln.get("uom") or "pcs", "unit_cost": ln["unit_price"], "tax_rate": ppn_rate} for ln in quoted]
 
     po_data = {
         "vendor_id": vendor_id,
@@ -284,76 +311,16 @@ async def _po_from_quote(rfq: dict, rfq_id: str, vendor_id: str, quote: dict, us
         "rfq_id": rfq_id,
         "lines": po_lines,
         "notes": f"Auto-created from RFQ {rfq.get('rfq_no')} — accepted vendor: {quote.get('vendor_name')}",
-        "expected_delivery_date": (today_local() + timedelta(days=max(ln.get("lead_time_days", 3) for ln in quote.get("lines", [{"lead_time_days": 3}])))).isoformat(),
+        "expected_delivery_date": (today_local() + timedelta(days=max(ln.get("lead_time_days") or 3 for ln in quoted))).isoformat(),
     }
     return await create_po(po_data, user=user)
 
 
 async def get_compare_matrix(rfq_id: str) -> Optional[dict]:
-    """Build comparison matrix: items × vendors → unit price, lead time."""
+    """Tabel banding penawaran (barang × supplier) — lihat `rfq_lines.compare`."""
     rfq = await get_rfq(rfq_id)
     if not rfq:
         return None
 
-    items = rfq.get("items", [])
-    quotes = rfq.get("quotes", [])
-    vendor_map = rfq.get("vendor_map", {})
-
-    # Find cheapest vendor per item
-    best: dict[str, dict] = {}
-    for item in items:
-        iid = item["item_id"]
-        prices = [
-            (q["vendor_id"], next((ln["unit_price"] for ln in q["lines"] if ln["item_id"] == iid), None))
-            for q in quotes
-        ]
-        valid_prices = [(vid, p) for vid, p in prices if p is not None and p > 0]
-        if valid_prices:
-            best[iid] = min(valid_prices, key=lambda x: x[1])[0]  # vendor_id of cheapest
-
-    matrix_items = []
-    for item in items:
-        iid = item["item_id"]
-        row: dict = {
-            "item_id": iid,
-            "item_name": item["item_name"],
-            "qty": item["qty"],
-            "uom": item["uom"],
-            "est_unit_price": item["est_unit_price"],
-            "quotes": {},
-        }
-        for q in quotes:
-            vid = q["vendor_id"]
-            vname = q.get("vendor_name") or vendor_map.get(vid, vid)
-            line = next((ln for ln in q["lines"] if ln["item_id"] == iid), None)
-            row["quotes"][vid] = {
-                "vendor_name": vname,
-                "unit_price": line["unit_price"] if line else None,
-                "moq": line["moq"] if line else None,
-                "lead_time_days": line["lead_time_days"] if line else None,
-                "is_cheapest": best.get(iid) == vid,
-            }
-        matrix_items.append(row)
-
-    # Per-vendor totals
-    vendor_totals = {}
-    for q in quotes:
-        vid = q["vendor_id"]
-        vendor_totals[vid] = {
-            "vendor_id": vid,
-            "vendor_name": q.get("vendor_name") or vendor_map.get(vid, vid),
-            "total_est": q.get("total_est", 0),
-            "quoted_items": len([ln for ln in q["lines"] if ln["unit_price"] > 0]),
-            "avg_lead_time": (
-                sum(ln["lead_time_days"] for ln in q["lines"]) / max(len(q["lines"]), 1)
-                if q["lines"] else 0
-            ),
-        }
-
-    return {
-        "rfq_id": rfq_id,
-        "rfq_no": rfq.get("rfq_no"),
-        "items": matrix_items,
-        "vendors": list(vendor_totals.values()),
-        "accepted_vendor_id": rfq.get("accepted_vendor_id"),
-    }
+    return {"rfq_id": rfq_id, "rfq_no": rfq.get("rfq_no"), "accepted_vendor_id": rfq.get("accepted_vendor_id"),
+            **rfq_lines.compare(rfq, rfq.get("vendor_map") or {})}

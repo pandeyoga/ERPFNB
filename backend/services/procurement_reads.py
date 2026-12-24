@@ -46,6 +46,13 @@ async def find_prs(*, projection: Optional[dict] = None, sort: Optional[list] = 
     return await _page(get_db().purchase_requests.find(_pr_q(**crit), projection), sort, limit)
 
 
+async def prs_by_ids(ids: list[str]) -> list[dict]:
+    """PR (belum dihapus) untuk id-id ini, urut sesuai `ids` — sumber RFQ/PO dari beberapa PR."""
+    docs = {d["id"]: d for d in await get_db().purchase_requests.find(
+        {"id": {"$in": list(ids)}, "deleted_at": None}, {"_id": 0}).to_list(None)} if ids else {}
+    return [docs[i] for i in dict.fromkeys(ids or []) if i in docs]
+
+
 async def get_pr(**crit) -> Optional[dict]:
     return await get_db().purchase_requests.find_one(_pr_q(**crit))
 

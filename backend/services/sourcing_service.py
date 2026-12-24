@@ -482,19 +482,21 @@ async def offers_from_rfq_quote(rfq: dict, quote: dict, *, user: dict) -> int:
     """Setiap penawaran RFQ yang masuk = penawaran supplier berlaku (sumber `rfq`). Satu baris per item; diganti
     bila supplier yang sama menawar ulang di RFQ yang sama."""
     db = get_db()
-    units = {it.get("item_id"): it.get("uom") or it.get("unit") for it in rfq.get("items", [])}
     region_id = await region_of_outlet(rfq.get("outlet_id"))
+    # M-147: `quote` dari rfq_service sudah satu baris per barang RFQ dengan satuannya sendiri (barang yang sama boleh dua
+    # baris beda satuan). Penawaran lama RFQ ini dicabut dulu, termasuk barang yang kini tidak ditawar lagi.
+    linked = [ln for ln in quote.get("lines", []) if ln.get("item_id")]
+    await db.supplier_prices.update_many(
+        {"source": "rfq", "source_ref": rfq.get("rfq_no"), "vendor_id": quote["vendor_id"],
+         "item_id": {"$in": [ln["item_id"] for ln in linked]}, "deleted_at": None}, {"$set": {"deleted_at": _now()}})
     n = 0
-    for ln in quote.get("lines", []):
+    for ln in linked:
         # money-ok: harga acuan/penawaran/GR PER SATUAN (ADR-0004, ADR-0012 §4 — tarif desimal, tidak dibukukan)
-        if not ln.get("item_id") or float(ln.get("unit_price") or 0) <= 0:
+        if float(ln.get("unit_price") or 0) <= 0:
             continue
-        await db.supplier_prices.update_many(
-            {"source": "rfq", "source_ref": rfq.get("rfq_no"), "vendor_id": quote["vendor_id"], "item_id": ln["item_id"],
-             "deleted_at": None}, {"$set": {"deleted_at": _now()}})
         try:
             await upsert_offer({
-                "vendor_id": quote["vendor_id"], "item_id": ln["item_id"], "unit": units.get(ln["item_id"]),
+                "vendor_id": quote["vendor_id"], "item_id": ln["item_id"], "unit": ln.get("uom"),
                 "price": ln["unit_price"], "min_order_qty": ln.get("moq") or 0, "lead_time_days": ln.get("lead_time_days") or 0,
                 "valid_from": today_local().isoformat(), "valid_to": ln.get("validity_date") or None,
                 "region_id": region_id, "source": "rfq", "source_ref": rfq.get("rfq_no"), "notes": ln.get("notes"),

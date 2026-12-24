@@ -119,6 +119,7 @@ class PoEmailIn(BodyIn):
 # ───────────────────────────── RFQ ─────────────────────────────
 
 class RfqItemIn(BodyIn):
+    line_id: Optional[Id] = None                 # kunci baris; dibuat server bila kosong (M-147)
     line_no: Optional[Annotated[int, Field(strict=True, ge=1, le=10_000)]] = None
     item_id: Optional[Id] = None
     item_name: Optional[Short] = None
@@ -149,9 +150,10 @@ class RfqUpdateIn(_RfqFieldsIn):
 
 
 class RfqQuoteLineIn(BodyIn):
+    line_id: Optional[Id] = None                 # baris RFQ yang ditawar (M-147); tanpa ini dicocokkan item_id/urutan
     item_id: Optional[Id] = None
     item_name: Optional[Short] = None
-    unit_price: Optional[Money] = None
+    unit_price: Optional[Money] = None           # kosong/0 = supplier tidak menawar barang ini (M-148)
     moq: Optional[Annotated[float, Field(ge=0, le=QTY_MAX, strict=True, allow_inf_nan=False)]] = None
     lead_time_days: Optional[Annotated[int, Field(strict=True, ge=0, le=365)]] = None
     validity_date: OptDate = None
