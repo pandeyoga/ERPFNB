@@ -211,7 +211,7 @@ def test_voucher_times_are_sent_with_a_zone(db, at):  # noqa: F811
                 assert r.status_code == 200, r.text
                 return r.json()
             listed = (await get("/api/admin/loyalty/redemptions"))["items"][0]
-            r = await c.post("/api/outlet/vouchers/claim", headers=hdr, json={"code": red.voucher_code})
+            r = await c.post("/api/outlet/vouchers/claim", headers=hdr, json={"code": red.voucher_code, "outlet_id": "o-1"})
             assert r.json()["data"]["success"], r.text
             today = (await get("/api/outlet/vouchers/today"))["data"][0]
             member = (await get("/api/admin/loyalty/customers"))["items"][0]
