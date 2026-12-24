@@ -35,8 +35,8 @@ const buka = async (digest) => {
 
 test("GKM-6: kemarin belum dilaporkan ≠ Rp 0", async () => {
   expect(await buka({ yesterday_total: 0, yesterday_report: { reported: 0, expected: 7, missing: ["A", "B"], awaiting_validation: 1 } }))
-    .toHaveTextContent("Belum ada laporan");
-  expect(screen.getByTestId("owner-yesterday-note")).toHaveTextContent("0 dari 7 toko sudah melapor. 1 laporan menunggu validasi Finance.");
+    .toHaveTextContent("Menunggu validasi");
+  expect(screen.getByTestId("owner-yesterday-note")).toHaveTextContent("1 dari 7 toko sudah melapor, belum divalidasi Finance.");
 });
 
 test("GKM-6: sebagian toko sudah melapor → nominal + toko yang belum", async () => {

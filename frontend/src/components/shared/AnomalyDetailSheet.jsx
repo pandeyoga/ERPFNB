@@ -206,7 +206,7 @@ export default function AnomalyDetailSheet({ event, onClose, onTriage, users = [
                       </div>
                       <div className={cn(
                         "text-xl font-bold tabular-nums",
-                        event.deviation_pct >= 0 ? "text-red-700 dark:text-red-400" : "text-emerald-700 dark:text-emerald-400"
+                        (event.deviation_pct >= 0) !== (event.type === "sales_deviation") ? "text-red-700 dark:text-red-400" : "text-emerald-700 dark:text-emerald-400"
                       )}>
                         {event.deviation_pct >= 0 ? "+" : ""}{event.deviation_pct.toFixed(1)}%
                       </div>

@@ -130,8 +130,15 @@ async def ap_balances_as_of_sen(days: list[str], *, outlet: Any = None) -> dict[
     if past:
         for ap in await find_ap(outlet=outlet, invoice_to=max(past), projection={
                 "_id": 0, "invoice_date": 1, "balance_sen": 1, "payments.amount_sen": 1, "payments.payment_date": 1}):
-            pays = [(p.get("payment_date") or "", read_cents(p, "amount")) for p in ap.get("payments") or []]
             for d in past:
-                if (ap.get("invoice_date") or "") <= d:
-                    out[d] += read_cents(ap, "balance") + sum(amt for on, amt in pays if on[:10] > d)
+                out[d] += ap_balance_on_sen(ap, d)
     return out
+
+
+def ap_balance_on_sen(ap: dict, day: str) -> int:
+    """Sisa satu hutang (sen) pada akhir tanggal lampau `day`: 0 bila invoice-nya belum ada, dan pembayaran sesudah tanggal
+    itu dikembalikan ke saldo. Dipakai posisi hutang di atas dan AP Aging "Per tanggal"."""
+    if (ap.get("invoice_date") or "")[:10] > day:
+        return 0
+    return read_cents(ap, "balance") + sum(read_cents(p, "amount") for p in ap.get("payments") or []
+                                           if (p.get("payment_date") or "")[:10] > day)

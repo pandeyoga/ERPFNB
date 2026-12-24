@@ -121,6 +121,18 @@ def _bva_lama(r: dict) -> dict:
     return {**{k: v for k, v in r.items() if k not in ("summary", "budget_count")}, **lama}
 
 
+async def _rb_lama(dims: list, metrics: list) -> dict:
+    """Pembuat laporan dengan laba kotor rumus lama (penjualan kotor laporan harian − HPP). Uji layar 2026-12 mengubahnya
+    menjadi pendapatan − HPP buku besar (tests/test_uat_s.py); sidik di bawah membuktikan semua angka LAIN tetap."""
+    from services._reports_analytics.report_builder import report_builder
+    r = await report_builder(dimensions=dims, metrics=[m for m in dict.fromkeys([*metrics, "cogs"]) if m != "gross_profit"])
+    for row in (*r["rows"], r["totals"]):
+        row["gross_profit"] = round(row["sales"] - row["cogs"], 2)
+        for extra in {"cogs"} - set(metrics):
+            row.pop(extra)
+    return r
+
+
 # ─────────────────────────── dunia GL (builder F1: jurnal, pembalik, berulang, aset) ───────────────────────────
 def _home_lama(h: dict) -> dict:
     """Bentuk lama (sebelum M-061: `sales_today` None + jumlah toko melapor) supaya golden membuktikan angka lain tetap."""
@@ -158,7 +170,7 @@ async def _gl_readers(db, ctx) -> dict:
         "vs_actual": _bva_lama(await vs_actual(d["P"], outlet_id="o-1")),
         "vs_actual_brand": _bva_lama(await vs_actual(d["P"], brand_id="b-1", scope="brand")),
         "vs_actual_multi": _bva_lama(await vs_actual_multi_outlet(d["P"])),
-        "rb_cogs": await report_builder(dimensions=["outlet", "month"], metrics=["cogs", "gross_profit", "sales"]),
+        "rb_cogs": await _rb_lama(["outlet", "month"], ["cogs", "gross_profit", "sales"]),
         "pivot_cogs": await pivot_matrix(dim_x="month", dim_y="outlet", metric="cogs"),
         "inv_tb": await di._check_tb(),
         "inv_fa": await di._check_fixed_asset(),
@@ -295,8 +307,7 @@ async def _sales_readers(db, ctx) -> dict:
         "brand_mix": await brand_mix(period=period),
         "exec_home": _home_lama(await executive_home()),
         "pivot_sales": await pivot_matrix(dim_x="outlet", dim_y="month", metric="sales"),
-        "rb_sales": await report_builder(dimensions=["outlet"], metrics=["sales", "transaction_count",
-                                                                         "gross_profit"]),
+        "rb_sales": await _rb_lama(["outlet"], ["sales", "transaction_count", "gross_profit"]),
         "recon_summary": await get_summary(ctx["session"]["id"]),
         "projection": await cps.project_position(days=10),
         "history": [h["balance"] for h in await cps.list_history(ctx["acc"]["id"], days=3)],

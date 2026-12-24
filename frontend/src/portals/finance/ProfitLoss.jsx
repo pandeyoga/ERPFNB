@@ -10,7 +10,7 @@
  * so the component renders without crashing.
  */
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Download } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { Input } from "@/components/ui/input";
@@ -111,7 +111,8 @@ function normalizeData(raw) {
 }
 
 export default function ProfitLoss() {
-  const [period, setPeriod] = useState(() => todayJakartaISO().slice(0, 7));
+  const [query] = useSearchParams();      // dari Overview: bulan yang sedang dilihat ikut terbawa
+  const [period, setPeriod] = useState(() => (/^\d{4}-\d{2}$/.test(query.get("period") || "") ? query.get("period") : todayJakartaISO().slice(0, 7)));
   const { outletId, params: scopeParams, storeFilter, belowGroup } = useOutletScope();
   const fileTag = useScopeTag(outletId); // nama file ekspor membawa konteks
   // Kolom pembanding (DESIGN_SYSTEM §10.7): Per brand bila konteks memuat > 1 brand, Per toko bila > 1 toko.

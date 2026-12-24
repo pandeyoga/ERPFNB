@@ -313,7 +313,7 @@ export default function ExecutiveHome() {
               onClick={() => navigate("/inventory/opname")} />
             <CompactStatCard testId="exec-pl-link" label="Buka P&L" value={`Periode ${kpis.period}`}
               sub="Laporan laba rugi" icon={ArrowRight} color="aurora-2"
-              onClick={() => navigate("/finance/profit-loss")} />
+              onClick={() => navigate(`/finance/profit-loss?period=${kpis.period}`)} />
           </div>
           </div>
 

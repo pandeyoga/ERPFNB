@@ -27,7 +27,7 @@ import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
 import { approvalDocPath } from "@/lib/unifiedNav";
-import { NOT_REPORTED, yesterdaySales } from "@/portals/executive/salesReport";
+import { yesterdaySales } from "@/portals/executive/salesReport";
 import { promptDialog } from "@/components/shared/confirmDialog";
 import { confirmQueueItem } from "@/components/shared/approvalDecision";
 
@@ -117,7 +117,7 @@ function PendingApprovalsWidget() {
             <div className="text-right shrink-0">
               <div className="text-xs text-muted-foreground">{it.amount_label}</div>
               <div className="text-sm font-semibold tabular-nums">
-                {it.amount != null ? fmtApprovalAmount(it) : it.days_count != null ? `${it.days_count} hari` : "—"}
+                {it.amount != null || it.days_count != null ? fmtApprovalAmount(it) : "—"}
               </div>
             </div>
             <Button size="sm" disabled={busy === `${it.entity_id}-approve`}
@@ -334,7 +334,7 @@ export default function OwnerCockpit() {
               )}
               <div className="flex items-center justify-between pt-2 border-t border-border/50 text-sm font-semibold">
                 <span>Total revenue kemarin</span>
-                <span className={cn("tabular-nums", kemarin.value === NOT_REPORTED ? "text-muted-foreground" : "text-emerald-700 dark:text-emerald-400")}
+                <span className={cn("tabular-nums", kemarin.empty ? "text-muted-foreground" : "text-emerald-700 dark:text-emerald-400")}
                   data-testid="owner-yesterday-total">{kemarin.value}</span>
               </div>
               {kemarin.note && <p className="text-xs text-muted-foreground" data-testid="owner-yesterday-note">{kemarin.note}</p>}

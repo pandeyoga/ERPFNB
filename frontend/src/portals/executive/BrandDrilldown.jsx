@@ -175,8 +175,8 @@ function CostStructureTable({ cs }) {
     { label: "COGS", value: cs.cogs, color: "text-amber-800 dark:text-amber-400" },
     { label: "Gross Profit", value: cs.revenue - cs.cogs, color: "text-emerald-700 dark:text-emerald-400", bold: true },
     { label: "OpEx", value: cs.opex, color: "text-red-700 dark:text-red-400" },
-    { label: "Service Charge (in revenue)", value: cs.service, color: "text-muted-foreground", muted: true },
-    { label: "Tax (in revenue)", value: cs.tax, color: "text-muted-foreground", muted: true },
+    { label: "Service Charge (di luar revenue)", value: cs.service, color: "text-muted-foreground", muted: true },
+    { label: "Tax (di luar revenue)", value: cs.tax, color: "text-muted-foreground", muted: true },
     { label: "Net", value: cs.net, color: cs.net >= 0 ? "text-emerald-700 dark:text-emerald-400" : "text-red-700 dark:text-red-400", bold: true },
   ];
   const max = Math.max(...rows.map(r => Math.abs(r.value || 0)), 1);

@@ -83,8 +83,8 @@ async def report_builder(
     # Build aggregation result per dim_tuple
     agg: dict[tuple, dict[str, float]] = {}
 
-    # ---- Sales / transaction_count / gross_profit (sales side) ----
-    if any(m in metrics for m in ("sales", "transaction_count", "gross_profit")):
+    # ---- Sales / transaction_count (laporan harian) ----
+    if any(m in metrics for m in ("sales", "transaction_count")):
         for d in await outlet_reads.find_sales(status=outlet_reads.SALES_VALIDATED, date_from=period_from or None,
                                                date_to=period_to or None, outlet=list(outlet_ids) if outlet_ids else None,
                                                brand=list(brand_ids) if brand_ids else None):
@@ -176,20 +176,19 @@ async def report_builder(
                 r = agg.setdefault(dim_key, {})
                 r["po_count"] = r.get("po_count", 0.0) + 1
 
-    # ---- COGS / Gross Profit (JE side) ----
+    # ---- COGS / Gross Profit (JE side) ---- laba kotor = pendapatan bersih − HPP di buku besar, sama dengan Laba Rugi
+    # (dulu memakai total laporan harian yang masih memuat pajak & service charge)
     if any(m in metrics for m in ("cogs", "gross_profit")):
-        # Find COGS COA ids
-        cogs_coa_ids: list[str] = []
-        async for c in db.chart_of_accounts.find({"type": "cogs", "is_postable": True, "deleted_at": None}):
-            cogs_coa_ids.append(c["id"])
-        if cogs_coa_ids:
+        pl_type = {c["id"]: c["type"] async for c in db.chart_of_accounts.find(
+            {"type": {"$in": ["cogs", "revenue"] if "gross_profit" in metrics else ["cogs"]}, "is_postable": True,
+             "deleted_at": None}, {"_id": 0, "id": 1, "type": 1})}
+        if pl_type:
             for je in await finance_reads.find_posted_journals(date_from=period_from or None, date_to=period_to or None):
                 month = (je.get("entry_date") or je.get("period") or "")[:7]
                 for ln in je.get("lines", []):
-                    if ln.get("coa_id") not in cogs_coa_ids:
-                        continue
-                    cogs_amt = read_cents(ln, "dr") - read_cents(ln, "cr")
-                    if cogs_amt == 0:
+                    kind = pl_type.get(ln.get("coa_id"))
+                    amount = (read_cents(ln, "dr") - read_cents(ln, "cr")) * (-1 if kind == "revenue" else 1) if kind else 0
+                    if amount == 0:
                         continue
                     outlet_id = ln.get("dim_outlet")
                     if outlet_ids and outlet_id not in outlet_ids:
@@ -200,14 +199,14 @@ async def report_builder(
                         continue
                     dim_key = tuple(_dim_value(dim, outlet_id, brand_id, None, None, month) for dim in dimensions)
                     r = agg.setdefault(dim_key, {})
-                    r["cogs"] = r.get("cogs", 0) + cogs_amt
+                    r[kind] = r.get(kind, 0) + amount
 
     # Compute derived gross_profit & finalize
     rows_out: list[dict[str, Any]] = []
     grand_totals: dict[str, float] = {m: 0 if m in MONEY_METRICS else 0.0 for m in metrics}
     for dim_key, vals in agg.items():
         if "gross_profit" in metrics:
-            vals["gross_profit"] = vals.get("sales", 0) - vals.get("cogs", 0)
+            vals["gross_profit"] = vals.get("revenue", 0) - vals.get("cogs", 0)
         # Extract only requested metrics
         out_row: dict[str, Any] = {}
         for i, dim in enumerate(dimensions):

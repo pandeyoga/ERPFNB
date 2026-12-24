@@ -27,8 +27,12 @@ export function yesterdaySales(digest) {
   const r = digest?.yesterday_report;
   const value = fmtRp(digest?.yesterday_total || 0);
   if (!r) return { value, note: null };
-  const waiting = r.awaiting_validation > 0 ? ` ${fmtNumber(r.awaiting_validation)} laporan menunggu validasi Finance.` : "";
-  if (!r.reported) return { value: NOT_REPORTED, note: `0 dari ${r.expected} toko sudah melapor.${waiting}` };
+  const n = r.awaiting_validation > 0 ? fmtNumber(r.awaiting_validation) : null;
+  const waiting = n ? ` ${n} laporan menunggu validasi Finance.` : "";
+  if (!r.reported) {
+    return n ? { value: "Menunggu validasi", empty: true, note: `${n} dari ${r.expected} toko sudah melapor, belum divalidasi Finance.` }
+      : { value: NOT_REPORTED, empty: true, note: `0 dari ${r.expected} toko sudah melapor.` };
+  }
   if (!r.missing?.length) return { value, note: `Semua toko (${r.expected}) sudah melapor.` };
   return { value, note: `${r.reported} dari ${r.expected} toko sudah melapor. Belum: ${r.missing.join(", ")}.${waiting}` };
 }

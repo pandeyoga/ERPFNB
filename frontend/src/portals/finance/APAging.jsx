@@ -176,7 +176,13 @@ export function ApVendorItems({ v }) {
             <td className={cn("px-2 py-1", it.days_overdue > 0 ? "text-red-700 dark:text-red-400 font-medium" : "")}>
               {it.days_overdue > 0 ? `+${it.days_overdue} hari` : "—"}
             </td>
-            <td className="px-2 py-1 text-right tabular-nums">{fmtRp(it.outstanding)}</td>
+            <td className="px-2 py-1 text-right tabular-nums">{fmtRp(it.outstanding)}
+              {it.in_payment && it.in_payment.amount < it.outstanding && (
+                <span className="block text-muted-foreground" data-testid={`ap-partly-paying-${it.ap_id}`}>
+                  {fmtRp(it.in_payment.amount)} sedang dibayar ({it.in_payment.docs.filter(Boolean).join(", ")})
+                </span>
+              )}
+            </td>
             {canPay && (
               <td className="px-2 py-1 text-right">
                 {(it.in_payment?.amount || 0) >= it.outstanding && it.in_payment

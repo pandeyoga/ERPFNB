@@ -37,8 +37,10 @@ const KIND_BADGE = {
   total: "bg-indigo-500/12 text-indigo-700 dark:text-indigo-400 border-indigo-500/20",
 };
 
-function Delta({ value, pct }) {
+/** `flat` = angkanya belum bisa dibandingkan (tanpa persen) → tanpa panah dan warna baik/buruk. */
+function Delta({ value, pct, flat = false }) {
   const positive = (value ?? 0) >= 0;
+  if (flat) return <span className="font-mono tabular-nums text-muted-foreground">{value != null ? `${positive ? "+" : ""}${fmtRp(value)}` : "—"}</span>;
   return (
     <span className={cn("inline-flex items-center justify-end gap-1 font-mono tabular-nums", positive ? "text-emerald-700 dark:text-emerald-400" : "text-rose-700 dark:text-rose-400")}>
       {positive ? <TrendingUp className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />}
@@ -138,7 +140,7 @@ export default function ProfitWalk({ embedded = false }) {
       key: "delta", label: "Δ", numeric: true, sortable: true,
       // Selisih dari server: rentang hari yang sama, seperti Laba Rugi (bukan kolom Period dikurangi Pembanding)
       sortAccessor: (s) => s.delta ?? 0,
-      render: (s) => <Delta value={s.delta} />,
+      render: (s) => <Delta value={s.delta} flat={s.delta_pct == null} />,
     },
     {
       key: "delta_pct", label: "Δ %", numeric: true, sortable: true,
@@ -250,7 +252,7 @@ export default function ProfitWalk({ embedded = false }) {
                   <span className="h-6 w-6 shrink-0 rounded-full grad-aurora-soft text-xs font-semibold flex items-center justify-center">{i + 1}</span>
                   <span className="truncate font-medium">{d.label}</span>
                 </span>
-                <Delta value={d.delta} pct={d.delta_pct} />
+                <Delta value={d.delta} pct={d.delta_pct} flat={d.delta_pct == null} />
               </li>
             ))}
           </ul>

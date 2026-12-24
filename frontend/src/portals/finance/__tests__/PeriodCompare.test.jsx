@@ -7,7 +7,10 @@ const mockGet = jest.fn();
 jest.mock("@/lib/api", () => ({
   __esModule: true, default: { get: (...a) => mockGet(...a) }, unwrap: (res) => res?.data?.data ?? null,
 }));
-jest.mock("react-router-dom", () => ({ Link: ({ children }) => <span>{children}</span> }), { virtual: true });
+jest.mock("react-router-dom", () => ({
+  Link: ({ children }) => <span>{children}</span>, useSearchParams: () => [new URLSearchParams(mockSearch)],
+}), { virtual: true });
+let mockSearch = "";
 jest.mock("@/hooks/useOutletScope", () => ({ __esModule: true, default: () => ({ outletId: "", params: {}, storeFilter: {}, belowGroup: false }) }));
 jest.mock("@/components/shared/ScopeControls", () => ({ StoreFilter: () => null, ScopeNote: () => null }));
 jest.mock("@/contexts/ScopeContext", () => ({
@@ -83,4 +86,14 @@ test("Profit & Loss: HPP di luar rentang → laba kotor/bersih tanpa persentase;
   fireEvent.click(screen.getByTestId("pl-export"));
   const [, , rows] = mockDownload.mock.calls[0];
   expect(rows).toContainEqual(["", "", "Gross Profit", 1657034314.11]);
+});
+
+test("Profit & Loss dibuka dari kartu Beranda → bulan di tautan, bukan bulan berjalan", async () => {
+  mockSearch = "period=2026-10";
+  mockApi({ "/finance/profit-loss": { period: "2026-10", revenue: { rows: [], total: 0 }, cogs: { rows: [], total: 0 },
+    expense: { rows: [], total: 0 }, net_income: 0 } });
+  render(<ProfitLoss />);
+  await screen.findByTestId("pl-kpi-revenue");
+  expect(mockGet).toHaveBeenCalledWith("/finance/profit-loss", expect.objectContaining({ params: expect.objectContaining({ period: "2026-10" }) }));
+  mockSearch = "";
 });
