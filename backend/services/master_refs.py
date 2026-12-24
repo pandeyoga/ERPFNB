@@ -57,6 +57,28 @@ def bank_gl_account(ba: dict, *, field: str = "bank_account_id") -> str:
     return ba["gl_account_id"]
 
 
+_CASH_TYPES = ("cash", "petty_cash")
+
+
+async def check_account_gl_free(acc: dict, before: Optional[dict] = None) -> None:
+    """Satu akun GL = satu rekening bank/e-wallet: saldo buku rekening = saldo akunnya, jadi dua bank yang berbagi akun
+    menampilkan saldo gabungan yang sama dan tidak bisa direkonsiliasi. Kas & kas kecil toko yang BERBEDA boleh berbagi
+    (bagan akun bawaan hanya punya satu akun Kas dan satu Petty Cash untuk semua toko; tokonya ada di baris jurnal).
+    Hanya dicek saat akunnya dipilih/diganti atau rekening diaktifkan lagi — data lama yang sudah kembar tetap bisa disunting."""
+    gl = acc.get("gl_account_id")
+    if not gl or acc.get("active") is False or (
+            before and before.get("gl_account_id") == gl and before.get("active") is not False):
+        return
+    cash = (acc.get("type") or "bank") in _CASH_TYPES
+    async for o in get_db().bank_accounts.find({"gl_account_id": gl, "deleted_at": None, "active": {"$ne": False},
+                                                "id": {"$ne": acc.get("id")}}, {"_id": 0}):
+        if cash and (o.get("type") or "bank") in _CASH_TYPES and (o.get("outlet_id") or None) != (acc.get("outlet_id") or None):
+            continue
+        raise ValidationError(f"Akun GL ini sudah dipakai rekening {o.get('name') or o.get('code')} ({o.get('code')}) — saldo dua "
+                              "rekening akan tercampur. Pilih akun lain, atau buat akun baru di Master Data › COA",
+                              field="gl_account_id", code="ACCOUNT_GL_SHARED")
+
+
 def vendor_bank_no(v: dict) -> Optional[str]:
     """No. rekening vendor (UAT M-389). `bank_account_no` = nama baku (Master Data & impor); dua nama lain = hasil impor
     lama yang tidak pernah terbaca di layar."""

@@ -108,3 +108,21 @@ test("PR baru: jumlah mulai kosong dan baris bermasalah ditandai, tidak dikirim"
   await klik("pr-submit");
   expect(mockPost).not.toHaveBeenCalled();
 });
+
+test("PR tanpa perkiraan harga: ditanya dulu sebelum diajukan; pesanan harian toko tidak", async () => {
+  const kosong = [{ ...DRAF.lines[0], est_cost: 0 }];
+  aksi({ lines: kosong });
+  await klik("pr-submit-draft");
+  expect(screen.getByTestId("pr-zero-price")).toHaveTextContent("Tisu belum punya perkiraan harga");
+  await klik("pr-zero-price-cancel");
+  expect(mockPost).not.toHaveBeenCalled();
+  await klik("pr-submit-draft");
+  await klik("pr-zero-price-confirm");
+  expect(mockPost).toHaveBeenLastCalledWith("/procurement/prs/pr1/submit", undefined);
+});
+
+test("pesanan harian toko diajukan tanpa pertanyaan harga", async () => {
+  aksi({ source: "kdo", lines: [{ ...DRAF.lines[0], est_cost: 0 }] });
+  await klik("pr-submit-draft");
+  expect(mockPost).toHaveBeenCalledTimes(1);
+});

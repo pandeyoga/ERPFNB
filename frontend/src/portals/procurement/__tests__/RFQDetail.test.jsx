@@ -63,6 +63,7 @@ test("penawaran belum lengkap diberi tanda; Terima menyebut barang yang tidak ik
   const dlg = await screen.findByTestId("rfq-accept-confirm");
   expect(dlg).toHaveTextContent("Toko Satu");
   expect(dlg).toHaveTextContent("tidak menawar Ayam");
+  expect(dlg).toHaveTextContent("Status PKP vendor ini belum diisi, jadi PO dibuat tanpa PPN");
   await act(async () => { fireEvent.click(screen.getByTestId("rfq-accept-confirm-confirm")); });
   await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/rfq/r1/accept/v1", null, { params: { allow_incomplete: true } }));
 });
@@ -76,4 +77,12 @@ test("RFQ baru tanpa toko tujuan tidak tersimpan", async () => {
   await act(async () => { fireEvent.click(screen.getByTestId("rfq-form-submit")); });
   expect(mockPost).not.toHaveBeenCalled();
   expect(mockToastError).toHaveBeenCalledWith(expect.stringContaining("toko tujuan"));
+});
+
+test("harga minus ditolak dengan nama barangnya, bukan disimpan sebagai tidak menawar", async () => {
+  fireEvent.click(await buka());
+  fireEvent.change(await screen.findByTestId("quote-line-0-price"), { target: { value: "-5" } });
+  await act(async () => { fireEvent.click(screen.getByTestId("quote-save")); });
+  expect(mockPost).not.toHaveBeenCalled();
+  expect(mockToastError).toHaveBeenCalledWith(expect.stringMatching(/^Harga .+ tidak boleh kurang dari 0/));
 });

@@ -113,12 +113,13 @@ export default function LowStockAlert() {
     });
   }, []);
 
-  const toggleSelectAll = useCallback(() => {
-    setSelected((prev) => {
-      if (prev.size === filtered.length && filtered.length > 0) return new Set();
-      return new Set(filtered.map(rowKeyFor));
-    });
-  }, [filtered]);
+  // "Semua" = semua baris yang tampil sesuai filter; pilihan di luar filter tidak ikut berubah
+  const allSelected = filtered.length > 0 && filtered.every(it => selected.has(rowKeyFor(it)));
+  const toggleSelectAll = () => setSelected((prev) => {
+    const n = new Set(prev);
+    filtered.forEach(it => (allSelected ? n.delete(rowKeyFor(it)) : n.add(rowKeyFor(it))));
+    return n;
+  });
 
   // Dari semua data, bukan hasil filter: barang yang sudah dipilih tidak hilang diam-diam saat kata kunci diganti
   const selectedItems = useMemo(
@@ -142,8 +143,6 @@ export default function LowStockAlert() {
 
   // Hitungan server atas semua baris (M-172), bukan dihitung ulang dari daftar
   const counts = { total: data.total_below || 0, critical: data.critical || 0, low: data.low || 0 };
-
-  const allSelected = selected.size === filtered.length && filtered.length > 0;
 
   return (
     <div className="space-y-3 lg:space-y-4" data-testid="low-stock-page">
@@ -220,6 +219,12 @@ export default function LowStockAlert() {
             <ShoppingCart />
             Buat PR ({selectedItems.length})
           </Button>
+          {filtered.length > 0 && (
+            <Button size="sm" variant="outline" className="sm:hidden" aria-pressed={allSelected} onClick={toggleSelectAll} data-testid="low-select-all-mobile">
+              {allSelected ? <CheckSquare /> : <Square />}
+              {allSelected ? `Batal pilih semua (${filtered.length})` : `Pilih semua (${filtered.length} barang)`}
+            </Button>
+          )}
         </ListToolbar>
         <DataTable
           rows={filtered}
@@ -239,11 +244,12 @@ export default function LowStockAlert() {
                   {allSelected ? <CheckSquare className="h-4 w-4" /> : <Square className="h-4 w-4 text-muted-foreground" />}
                 </button>
               ),
+              mobileLabel: "Pilih barang ini",       // HP: "Pilih semua" ada di atas daftar, bukan di setiap kartu
               render: (it) => {
                 const sel = selected.has(rowKeyFor(it));
                 return (
                   <button onClick={() => toggleSelect(it)} type="button"
-                    className="inline-flex rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="inline-flex p-2 -m-2 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     role="checkbox" aria-checked={sel} aria-label={`Pilih ${it.item_name} — ${it.outlet_name}`}
                     data-testid={`low-select-${it.item_id}-${it.outlet_id}`}>
                     {sel ? <CheckSquare className="h-4 w-4 text-foreground" /> : <Square className="h-4 w-4 text-muted-foreground" />}

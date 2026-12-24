@@ -172,9 +172,9 @@ def test_cash_bank_lists_and_transfers_are_scoped(db, app):
         owner = await _as(db, ids["owner"])
         coa = {c["code"]: c["id"] async for c in db.chart_of_accounts.find({"deleted_at": None}, {"code": 1, "id": 1})}
         acc = {}
-        for k, oid in (("A", ids["A"]), ("B", ids["B"]), ("HQ1", None), ("HQ2", None)):
+        for k, oid, gl in (("A", ids["A"], "1110"), ("B", ids["B"], "1111"), ("HQ1", None, "1120"), ("HQ2", None, "1201")):
             acc[k] = (await cb.save_account({"code": f"BK-{k}", "name": f"Bank {k}", "type": "bank", "account_number": k,
-                                             "gl_account_id": coa["1110"], "outlet_id": oid}, user=owner))["id"]
+                                             "gl_account_id": coa[gl], "outlet_id": oid}, user=owner))["id"]
         trf = await cb.create_transfer({"from_account_id": acc["HQ1"], "to_account_id": acc["HQ2"], "amount": 1000},
                                        user=owner)
         for uid in ("emp_a", "emp_b"):

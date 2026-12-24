@@ -17,6 +17,7 @@ from pymongo.errors import DuplicateKeyError
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, ValidationError
 from core.clock import now_iso as _now
+from services.master_refs import check_account_gl_free
 
 
 async def list_records(col: str, query: dict, *, sort_field: str, skip: int, limit: int) -> tuple[list[dict], int]:
@@ -101,6 +102,7 @@ async def check_gl_refs(col: str, patch: dict, before: Optional[dict] = None) ->
             raise ValidationError("Akun GL (akun buku besar kas/bank) wajib dipilih — tanpa akun, uang rekening ini "
                                   "tidak bisa dicatat di Payment, Voucher, maupun rekonsiliasi", field="gl_account_id",
                                   code="ACCOUNT_GL_MISSING")
+        await check_account_gl_free(merged, before)
 
 
 async def ensure_code_unique(col: str, field: str, code, *, exclude_id: Optional[str] = None) -> None:

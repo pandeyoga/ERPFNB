@@ -7,6 +7,7 @@ from fastapi.responses import Response
 from core.exceptions import ValidationError, ok_envelope
 from core.scope import narrow_to_brand
 from core.security import (
+    get_user_permissions,
     enforce_outlet_scope,
     ensure_doc_scope,
     load_scoped,
@@ -172,7 +173,7 @@ async def pr_approval_state(id_: str,
 async def get_pr(id_: str, user: dict = Depends(_PR_READER)):
     """Get single PR by id."""
     from core.exceptions import AuroraException
-    doc = await procurement_service.get_pr_by_id(id_)
+    doc = await procurement_service.pr_detail(id_)
     if not doc:
         raise AuroraException("PR tidak ditemukan", status_code=404)
     ensure_doc_scope(user, doc, label="PR")  # SEC-06/S-09: juga penyetuju yang dibatasi toko
@@ -271,7 +272,7 @@ async def po_approval_state(id_: str,
 async def get_po(id_: str, user: dict = Depends(_PO_READER)):
     """Get single PO by id."""
     from core.exceptions import AuroraException
-    doc = await procurement_service.get_po_by_id(id_)
+    doc = await procurement_service.po_detail(id_)
     if not doc:
         raise AuroraException("PO tidak ditemukan", status_code=404)
     ensure_doc_scope(user, doc, label="PO")  # SEC-06/S-09: juga penyetuju yang dibatasi toko
@@ -286,10 +287,13 @@ async def send_po(id_: str, user: dict = Depends(require_perm("procurement.po.se
 
 @router.post("/pos/{id_}/cancel")
 async def cancel_po(id_: str, body: ReasonIn,
-                     user: dict = Depends(require_perm("procurement.po.cancel"))):
+                     user: dict = Depends(require_any_perm("procurement.po.cancel", "procurement.po.create"))):
+    """Izin Cancel PO: PO mana pun yang belum ada penerimaan. Pembuat PO tanpa izin itu: hanya draft buatannya sendiri
+    (sama dengan PR draft) — salah ketik di draft tidak perlu menunggu atasan."""
     await _po_in_scope(id_, user)
+    own_draft_only = not {"*", "procurement.po.cancel"} & set(await get_user_permissions(user))
     return ok_envelope(await procurement_service.cancel_po(
-        id_, user=user, reason=body.reason or ""))
+        id_, user=user, reason=body.reason or "", own_draft_only=own_draft_only))
 
 
 @router.post("/pos/{id_}/close")

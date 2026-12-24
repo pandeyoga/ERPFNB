@@ -25,6 +25,7 @@ import DataTable from "@/components/shared/DataTable";
 import PageHeader from "@/components/shared/PageHeader";
 import CompactStatCard from "@/components/shared/CompactStatCard";
 import StatusPill from "@/components/shared/StatusPill";
+import { activeOnly } from "./cashBankShared";
 
 const STATUS_TABS = [
   { key: "all", label: "Semua" },
@@ -189,7 +190,7 @@ function CreateRunDialog({ onClose, onCreated }) {
 
   useEffect(() => {
     api.get("/master/bank-accounts?page=1&per_page=50")
-      .then(r => setBanks(unwrap(r) || []))
+      .then(r => setBanks(activeOnly(unwrap(r))))
       .catch(() => {});
   }, []);
 

@@ -142,6 +142,9 @@ async def get_payment(pay_id: str, *, user: Optional[dict] = None) -> dict:
     if doc.get("status") != PayStatus.PAID:   # Payment lama tanpa toko: tampilkan toko yang akan dipakai jurnalnya (M-018)
         doc["outlet_id"] = await payment_outlet(doc)
     out = await _enrich(serialize(doc))
+    if out.get("gr_id"):
+        from services import procurement_reads
+        out["gr_doc_no"] = (await procurement_reads.get_gr(gr_id=out["gr_id"]) or {}).get("doc_no")
     # Attach approval state for UI
     out["approval_state"] = await approval_service.with_viewer("payment_request", out, user)
     return out
@@ -380,12 +383,12 @@ async def open_payments_for(*, gr_id: Optional[str] = None, ap_ledger_id: Option
                                                     "status": 1}).to_list(None)
 
 
-async def open_payments_by_debt(*, gr_ids: list[str], ap_ids: list[str]) -> dict[str, dict]:
-    """{gr_id atau ap_ledger_id: {"sen", "docs"}} Payment terbuka (belum diposting/ditolak) untuk banyak hutang sekaligus."""
+async def open_payments_by_debt() -> dict[str, dict]:
+    """{gr_id atau ap_ledger_id: {"sen", "docs"}} semua Payment yang belum diposting/ditolak untuk suatu hutang."""
     out: dict[str, dict] = {}
     async for p in get_db().payment_requests.find(
             {"deleted_at": None, "status": {"$in": list(PayStatus.OPEN)},
-             "$or": [{"gr_id": {"$in": gr_ids}}, {"ap_ledger_id": {"$in": ap_ids}}]},
+             "$or": [{"gr_id": {"$nin": [None, ""]}}, {"ap_ledger_id": {"$nin": [None, ""]}}]},
             {"_id": 0, "amount": 1, "amount_sen": 1, "doc_no": 1, "gr_id": 1, "ap_ledger_id": 1}):
         row = out.setdefault(p.get("gr_id") or p.get("ap_ledger_id"), {"sen": 0, "docs": []})
         row["sen"] += read_cents(p, "amount")
@@ -772,9 +775,11 @@ def _paid_notice_key(pay_id: str, je_id: Optional[str]) -> str:
 # ====================== UNPAID GR LIST (payable candidates) ======================
 
 async def list_unpaid_grs() -> list[dict]:
-    """Return GR records that are unpaid/partial — to populate PAY form."""
+    """Tagihan yang masih bisa dibuatkan Payment. `outstanding` = sisa hutang DIKURANGI Payment lain yang masih berjalan
+    (sama dengan batas `_validate_gr_link`/`_validate_ap_link`); yang sudah diajukan penuh tidak ditawarkan lagi."""
     db = get_db()
     from services import procurement_reads
+    waiting = {k: v["sen"] for k, v in (await open_payments_by_debt()).items()}
     grs = await procurement_reads.find_grs(payment_status_not=GrPaymentStatus.PAID,
                                            status_not=list(GrStatus.VOIDED),  # P1-17: GR batal tidak punya hutang
                                            sort=[("receive_date", 1)])
@@ -789,7 +794,7 @@ async def list_unpaid_grs() -> list[dict]:
     for g in grs:
         total = read_cents(g, "grand_total")   # integer sen (ADR-0012)
         paid = read_cents(g, "paid_amount")
-        out_bal = total - paid - read_cents(g, "credited_amount")  # F3c: debit note potong hutang
+        out_bal = total - paid - read_cents(g, "credited_amount") - waiting.get(g["id"], 0)  # F3c: debit note potong hutang
         if out_bal <= 0:
             continue
         out.append({
@@ -809,18 +814,20 @@ async def list_unpaid_grs() -> list[dict]:
     # L-11: hutang tanpa GR (saldo awal hutang dari impor) juga bisa dipilih — dibayar lewat ap_ledger_id
     from services._finance.ap_settlement import open_ap_without_gr
     for ap in await open_ap_without_gr(db):
+        ap_left = read_cents(ap, "balance") - waiting.get(ap["id"], 0)
+        if ap_left <= 0:
+            continue
         out.append({
             "gr_id": None,
             "ap_ledger_id": ap["id"],
-            "doc_no": f"Saldo awal {ap.get('invoice_no') or ap['id'][:8]}" if ap.get("opening")
-                      else (ap.get("invoice_no") or ap["id"][:8]),
+            "doc_no": f"{'Saldo awal ' if ap.get('opening') else ''}{ap.get('invoice_no') or 'tanpa nomor invoice'}",
             "vendor_id": ap.get("vendor_id"),
             "vendor_name": vendors_by_id.get(ap.get("vendor_id"), {}).get("name") or ap.get("vendor_id"),
             "invoice_no": ap.get("invoice_no"),
             "receive_date": ap.get("invoice_date"),
             "grand_total": cents_to_float(read_cents(ap, "amount")),
             "paid_amount": cents_to_float(read_cents(ap, "amount") - read_cents(ap, "balance")),
-            "outstanding": cents_to_float(read_cents(ap, "balance")),
+            "outstanding": cents_to_float(ap_left),
             "payment_terms_days": 0,
             "opening": bool(ap.get("opening")),
             **store(ap),

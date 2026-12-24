@@ -65,9 +65,11 @@ class CashAccountIn(CashAccountUpdateIn):
 
 
 class ReconMatchIn(BodyIn):
-    """POST …/bank-recon/sessions/{id}/rows/{row}/match."""
-    target_type: Literal["payment_request", "journal_entry"]
+    """POST …/bank-recon/sessions/{id}/rows/{row}/match. `difference_reason` = pengguna menerima selisih nominal; tanpa itu
+    pasangan yang nominalnya beda dari mutasi ditolak (`RECON_AMOUNT_DIFFERS`)."""
+    target_type: Literal["payment_request", "payment_run", "journal_entry"]
     target_id: ReqId
+    difference_reason: Optional[Text] = None
 
 
 class ReconExceptionIn(BodyIn):

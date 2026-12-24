@@ -13,7 +13,7 @@ from typing import Optional
 
 from core.claims import claim_transition, claimed
 from core.db import get_db, serialize
-from core.clock import today_local
+from core.clock import today_local, today_str
 from core.exceptions import ConflictError, ValidationError
 from services._inventory.units import checked_lines
 from services._procurement import pr_progress, rfq_lines
@@ -135,13 +135,15 @@ async def get_rfq(rfq_id: str) -> Optional[dict]:
     vendor_ids = rfq.get("vendor_ids", [])
     vendors_raw = await db.vendors.find(
         {"id": {"$in": vendor_ids}},
-        {"id": 1, "name": 1, "_id": 0}
+        {"id": 1, "name": 1, "pkp": 1, "is_pkp": 1, "_id": 0}
     ).to_list(len(vendor_ids) + 1) if vendor_ids else []
     vendor_map: dict = {v["id"]: v["name"] for v in vendors_raw}
     # vendor yang sudah dihapus: label terbaca, bukan UUID mentah di UI
     for vid in vendor_ids:
         vendor_map.setdefault(vid, "(supplier tidak ditemukan)")
     rfq["vendor_map"] = vendor_map
+    # status PKP menentukan PPN di PO hasilnya; layar menyebutnya sebelum penawaran diterima
+    rfq["vendor_pkp"] = {v["id"]: "pkp" if vendor_is_pkp(v) else "non_pkp" if vendor_non_pkp(v) else None for v in vendors_raw}
     return rfq_lines.read_rfq(rfq)
 
 
@@ -277,11 +279,31 @@ async def accept_quote(rfq_id: str, vendor_id: str, user: dict, allow_incomplete
 _NON_PKP = {"non_pkp", "non-pkp", "nonpkp", "bukan_pkp", "tidak", "no", "false", "0"}
 
 
+def vendor_is_pkp(vendor: Optional[dict]) -> bool:
+    """True hanya bila master vendor menyatakan tegas PKP — baru saat itu PPN dihitung otomatis."""
+    v = vendor or {}
+    return any(v.get(k) not in (None, "") for k in ("pkp", "is_pkp")) and not vendor_non_pkp(v)
+
+
+async def purchase_ppn_rate(on_date: str) -> float:
+    """Tarif PPN efektif pembelian = tarif × DPP nilai lain pada tanggal itu, ketentuan yang sama dengan
+    `tax_rules_id.compute_ppn_document` (sejak 2025: 12% × 11/12 = 11%) dan dengan 11 yang diketik di PO biasa. Dulu 12% dari
+    harga penuh. Setelan "Tarif PPN pembelian" yang diisi selain tarif undang-undang = tarif efektif pilihan admin."""
+    from services import tax_rules_id as rules
+    from services.tax_service import get_ppn_rate
+    rate = await get_ppn_rate()
+    statutory = rules.statutory_ppn_rate(on_date)
+    if statutory is None or abs(rate - float(statutory)) > 1e-9:
+        return rate
+    terms = rules.ppn_terms(on_date)
+    return round(float(terms["rate"] * terms["factor"].numerator / terms["factor"].denominator), 6)
+
+
 def vendor_non_pkp(vendor: Optional[dict]) -> bool:
     """True bila master vendor menyatakan tegas BUKAN PKP (`pkp` "non_pkp" / `is_pkp` false).
 
     Pengusaha non-PKP tidak boleh memungut PPN (UU PPN ps. 14 — perlu verifikasi konsultan pajak), jadi PO dari
-    penawarannya tanpa PPN. Status tak diisi = tidak diketahui → perilaku lama (PPN tarif berlaku)."""
+    penawarannya tanpa PPN. Status tak diisi = tidak diketahui → False di sini; PO-nya juga tanpa PPN (`_po_from_quote`)."""
     v = vendor or {}
     for key in ("pkp", "is_pkp"):   # `pkp` = isian form Master Vendor, `is_pkp` = impor/API lama
         val = v.get(key)
@@ -296,11 +318,13 @@ def vendor_non_pkp(vendor: Optional[dict]) -> bool:
 async def _po_from_quote(rfq: dict, rfq_id: str, vendor_id: str, quote: dict, user: dict) -> dict:
     # Build PO doc (rfq & quote dari rfq_lines.read_rfq: baris penawaran sudah membawa qty & satuan barisnya sendiri)
     from services.procurement_service import create_po
-    from services.tax_service import get_ppn_rate
-    ppn_rate = await get_ppn_rate()  # DUP-15: PPN from the tax SSOT, not a hard-coded 0.12
-    # F4-C: penawaran vendor non-PKP → PO tanpa PPN (dulu selalu `ppn_rate`, PPN masukan fiktif di PO/GR/AP)
-    if vendor_non_pkp(await get_db().vendors.find_one({"id": vendor_id}, {"_id": 0, "is_pkp": 1, "pkp": 1})):
-        ppn_rate = 0.0
+    # F4-C: vendor non-PKP → PO tanpa PPN. Status PKP belum diisi: sama dengan PO biasa, PPN tidak dihitung sendiri — catatan
+    # di PO memberi tahu penyetuju supaya statusnya dilengkapi (dulu dianggap PKP, jadi PPN masukan bisa fiktif).
+    vendor = await get_db().vendors.find_one({"id": vendor_id}, {"_id": 0, "is_pkp": 1, "pkp": 1})
+    pkp = vendor_is_pkp(vendor)
+    ppn_rate = await purchase_ppn_rate(today_str()) if pkp else 0.0
+    ppn_note = "" if pkp or vendor_non_pkp(vendor) else (
+        "\nPPN belum dihitung: status PKP vendor ini belum diisi di Master Data › Vendors.")
     quoted = [ln for ln in quote["lines"] if ln["unit_price"] is not None]
     # FIN-20: field names match create_po (qty / unit_cost / unit), else the PO is zero-valued
     po_lines = [{"item_id": ln["item_id"], "item_name": ln["item_name"], "qty": ln.get("qty") or 1,
@@ -313,7 +337,7 @@ async def _po_from_quote(rfq: dict, rfq_id: str, vendor_id: str, quote: dict, us
         "pr_ids": rfq.get("pr_ids", []),
         "rfq_id": rfq_id,
         "lines": po_lines,
-        "notes": f"Auto-created from RFQ {rfq.get('rfq_no')} — accepted vendor: {quote.get('vendor_name')}",
+        "notes": f"Dari RFQ {rfq.get('rfq_no')}, penawaran {quote.get('vendor_name')}{ppn_note}",
         "expected_delivery_date": (today_local() + timedelta(days=max(ln.get("lead_time_days") or 3 for ln in quoted))).isoformat(),
     }
     return await create_po(po_data, user=user)

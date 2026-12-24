@@ -21,7 +21,8 @@ import StatusPill from "@/components/shared/StatusPill";
 import CompactStatCard from "@/components/shared/CompactStatCard";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import { toast } from "sonner";
-import { ACCOUNT_TYPE_OPTIONS, coaOption, errMsg, useCashAccounts, usePostableCoa } from "./cashBankShared";
+import { confirmDialog } from "@/components/shared/confirmDialog";
+import { ACCOUNT_TYPE_OPTIONS, activeOnly, cashLikeCoas, coaOption, errMsg, sumBookBalance, useCashAccounts, usePostableCoa } from "./cashBankShared";
 
 const EMPTY = { code: "", name: "", type: "bank", bank: "", account_number: "", account_holder: "", gl_account_id: "",
   outlet_id: "", active: true };
@@ -46,6 +47,12 @@ function AccountDialog({ open, onOpenChange, initial, onSaved }) {
     if (!form.code.trim() || !form.name.trim()) return toast.error("Isi kode dan nama rekening");
     if (!form.gl_account_id) return toast.error("Pilih akun COA");
     if (needsNumber && !String(form.account_number || "").trim()) return toast.error("Isi no. rekening");
+    // jurnal lama tidak ikut pindah: saldo buku rekening akan berubah menjadi saldo akun yang baru
+    if (isEdit && initial.gl_account_id && initial.gl_account_id !== form.gl_account_id && initial.has_journal
+      && !(await confirmDialog({ title: "Ganti akun COA rekening ini?", testId: "cb-account-gl-change",
+        description: `Akun ${initial.gl_account_code || "lama"} sudah berjurnal dengan saldo ${fmtRp(initial.balance)}. Jurnal itu tetap di akun lama `
+          + "dan tidak ikut pindah; saldo rekening ini akan mengikuti akun baru. Pindahkan sisa saldonya lewat jurnal bila perlu.",
+        confirmText: "Ganti akun" }))) return undefined;
     setSaving(true);
     const body = {
       code: form.code.trim(), name: form.name.trim(), type: form.type, bank: form.bank || null,
@@ -109,9 +116,12 @@ function AccountDialog({ open, onOpenChange, initial, onSaved }) {
             </div>
           )}
           <div className="space-y-1.5">
-            <Label htmlFor="cb-acc-gl">Akun COA (aset)</Label>
+            <Label htmlFor="cb-acc-gl">Akun COA (kas/bank)</Label>
             <SimpleSelect id="cb-acc-gl" value={form.gl_account_id} onValueChange={set("gl_account_id")}
-              options={[{ value: "", label: "— pilih akun —" }, ...assetCoas.map(coaOption)]} testId="cb-account-gl" />
+              options={[{ value: "", label: "— pilih akun —" }, ...cashLikeCoas(assetCoas, initial?.gl_account_id).map(coaOption)]} testId="cb-account-gl" />
+            <p className="text-xs text-muted-foreground">
+              Satu akun untuk satu rekening bank. Belum ada akunnya? Buat dulu di Master Data › COA, di kelompok Kas &amp; Setara Kas.
+            </p>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
@@ -146,10 +156,16 @@ export default function CashBankAccounts() {
   const [dialog, setDialog] = useState({ open: false, initial: null });
 
   const totals = useMemo(() => {
-    const act = accounts.filter((a) => a.active !== false);
-    const sum = (rows) => rows.reduce((s, a) => s + (Number(a.balance) || 0), 0);
-    const cash = act.filter((a) => a.type === "cash" || a.type === "petty_cash");
-    return { all: sum(act), cash: sum(cash), bank: sum(act) - sum(cash), count: act.length };
+    const act = activeOnly(accounts);
+    const cash = sumBookBalance(act.filter((a) => a.type === "cash" || a.type === "petty_cash"));
+    const all = sumBookBalance(act);
+    return { all, cash, bank: all - cash, count: act.length };
+  }, [accounts]);
+  // rekening aktif lain dengan akun GL yang sama: saldonya saldo gabungan, bukan milik rekening ini saja
+  const sharedWith = useMemo(() => {
+    const act = activeOnly(accounts);
+    return Object.fromEntries(act.filter((a) => a.gl_account_id).map((a) => [a.id,
+      act.filter((b) => b.id !== a.id && b.gl_account_id === a.gl_account_id).map((b) => b.code)]).filter(([, codes]) => codes.length));
   }, [accounts]);
 
   const columns = useMemo(() => [
@@ -170,9 +186,18 @@ export default function CashBankAccounts() {
         : <span className="text-amber-800 dark:text-amber-400">Belum ditautkan</span>) },
     { key: "outlet_name", label: "Toko", hideOnMobile: true, render: (a) => a.outlet_name || "Pusat" },
     { key: "balance", label: "Saldo Buku", numeric: true, sortable: true,
-      render: (a) => (a.balance == null ? "—" : fmtRp(a.balance)) },
+      render: (a) => (a.balance == null ? "—" : (
+        <div>
+          <div>{fmtRp(a.balance)}</div>
+          {sharedWith[a.id] && (
+            <div className="text-xs text-amber-800 dark:text-amber-400" data-testid={`cb-account-shared-${a.code}`}>
+              Gabungan dengan {sharedWith[a.id].join(", ")}
+            </div>
+          )}
+        </div>
+      )) },
     { key: "active", label: "Status", render: (a) => <StatusPill status={a.active === false ? "inactive" : "active"} /> },
-  ], []);
+  ], [sharedWith]);
 
   return (
     <div className="space-y-3 lg:space-y-4" data-testid="cb-accounts">

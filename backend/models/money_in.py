@@ -339,7 +339,7 @@ class GoodsReceiptIn(BodyIn):
     invoice_date: OptDate = None
     invoice_url: Optional[Url] = None
     invoice_total: Optional[Money] = None
-    tax_rate: Optional[Rate] = None
+    tax_rate: Optional[Percent] = None           # 11 atau 0.11 — `procurement_service.tax_fraction`; dari PO: tarif PO
     payment_terms_days: Optional[Days] = None
     notes: Optional[Text] = None
     lines: list[GoodsReceiptLineIn] = Field(min_length=1, max_length=500)

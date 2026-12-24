@@ -110,10 +110,9 @@ async def ap_aging(*, as_of: Optional[str] = None, outlet_ids: Optional[list[str
         rows[vendor_id]["items"].append(item_entry)
 
     from services.payment_service import open_payments_by_debt
-    items = [it for r in rows.values() for it in r["items"]]
-    paying = await open_payments_by_debt(gr_ids=[it["gr_id"] for it in items if it["gr_id"]],
-                                         ap_ids=[it["ap_id"] for it in items if not it["gr_id"]])
-    for it in items:      # Payment yang belum diposting: layar tidak menawarkan "Bayar" untuk tagihan yang sedang dibayar penuh
+    paying = await open_payments_by_debt()
+    # Payment yang belum diposting: layar tidak menawarkan "Bayar" untuk tagihan yang sedang dibayar penuh
+    for it in (it for r in rows.values() for it in r["items"]):
         if hit := paying.get(it["gr_id"] or it["ap_id"]):
             it["in_payment"] = {"amount": cents_to_float(hit["sen"]), "docs": hit["docs"]}
     for r in rows.values():
