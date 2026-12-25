@@ -25,3 +25,12 @@ test("bukan pemesan (Finance, super admin): tidak ada tombol pesan", () => {
   buka(["*"]);
   expect(screen.queryByTestId("home-order")).toBeNull();
 });
+
+test("staf dapur mencatat bahan terbuang dalam satu ketukan; tanpa izinnya tombolnya tidak ada (M-194)", () => {
+  buka(["outlet.kdo.create", "outlet.waste.create"], null);
+  expect(screen.getByTestId("home-waste-new")).toHaveTextContent("Catat bahan terbuang");
+  expect(screen.getByTestId("home-waste-new")).toHaveAttribute("href", "/outlet/inventory/waste?new=1");
+  document.body.innerHTML = "";
+  buka(["outlet.kdo.create"]);
+  expect(screen.queryByTestId("home-waste-new")).toBeNull();
+});
