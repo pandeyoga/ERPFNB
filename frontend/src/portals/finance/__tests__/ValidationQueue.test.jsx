@@ -152,12 +152,20 @@ describe("M-228 uang tunai di laci", () => {
     breakdown: [{ key: "sales", label: "Penjualan tunai", amount: 7900000 }], history: [] };
 
   test("selisihnya terlihat di daftar, di rincian, dan di dialog validasi", async () => {
-    await buka({ ...ROW, cash_difference: -10000, cash_difference_reason: "Salah kembalian", cash_count: laci });
+    await buka({ ...ROW, cash_count: laci });
     expect(screen.getAllByTestId("vq-cash-d1")[0]).toHaveTextContent("Uang laci kurang Rp 10.000: Salah kembalian");
     await klik("fin-vq-view-d1");
     expect(await screen.findByTestId("cash-count-summary")).toHaveTextContent("Alasan: Salah kembalian");
     await klik("vq-detail-validate");
     expect(await screen.findByTestId("ds-validate-dialog")).toHaveTextContent("Uang laci kurang Rp 10.000");
+  });
+
+  test("daftar dan dialog memakai selisih terbaru dari server, bukan angka saat menghitung", async () => {
+    await buka({ ...ROW, cash_difference: -10000, cash_difference_reason: "Salah kembalian", cash_count: { ...laci, difference: -150000, reason: null } });
+    expect(screen.getAllByTestId("vq-cash-d1")[0]).toHaveTextContent("Uang laci kurang Rp 150.000, belum ada alasannya");
+    await klik("fin-vq-validate-d1");
+    expect(await screen.findByTestId("ds-validate-dialog")).toHaveTextContent("Uang laci kurang Rp 150.000, belum ada alasannya");
+    expect(document.body).not.toHaveTextContent("Salah kembalian");
   });
 
   test("belum dihitung: dikatakan apa adanya, tanpa angka", async () => {
