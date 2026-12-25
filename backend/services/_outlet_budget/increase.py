@@ -3,6 +3,8 @@ import logging
 import uuid
 from typing import Optional
 
+from pymongo.errors import DuplicateKeyError
+
 from core.claims import claim_transition, claimed
 from core.money import HALF_UP, MoneyError, cents_to_float, dual, inc_pipeline, read_cents, sen_ready, to_cents
 from services._money.spec import mark
@@ -100,6 +102,32 @@ async def _notify_approvers(req: dict) -> int:
         return sent
     except Exception:  # noqa: BLE001
         logger.exception("budget_increase_notify_failed")
+        return 0
+
+
+async def tell_store_held(outlet_id: str, *, title: str, body: str, key: str, user: dict) -> int:
+    """Pembelian atas nama toko (PO bagian pembelian) ditahan anggaran, dan pengajunya tidak boleh meminta tambahan → beri tahu
+    pemegang `outlet_budget.request_increase` toko itu. `key` = satu kabar per dokumen per hari, bukan per klik."""
+    from core.security import outlet_in_scope, users_with_any_perm
+    from services import notification_service
+    try:
+        holders = await users_with_any_perm(["outlet_budget.request_increase"],
+                                            projection={"_id": 0, "id": 1, "outlet_ids": 1, "role_ids": 1})
+        if any(u["id"] == user["id"] for u in holders):
+            return 0
+        sent = 0
+        for u in holders:
+            if not outlet_in_scope(u, outlet_id):
+                continue
+            try:
+                await notification_service.push(user_id=u["id"], type="warn", title=title, body=body, link="/outlet/budget",
+                                                source_type="outlet_budget", source_id=outlet_id, notif_id=f"budget-held:{key}:{u['id']}")
+                sent += 1
+            except DuplicateKeyError:
+                continue
+        return sent
+    except Exception:  # noqa: BLE001 — kabar tidak boleh mengganti pesan penolakannya
+        logger.exception("budget_held_notify_failed")
         return 0
 
 

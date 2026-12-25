@@ -478,6 +478,30 @@ def test_m082_po_dari_pr_hanya_diperiksa_kelebihannya(app, db):
     run(go())
 
 
+def test_m082_po_yang_ditahan_bisa_dimintakan_tambahan_dan_tokonya_tahu(app, db):
+    async def go():
+        u = await siap(db, anggaran={"kdo_budget": 1 * JT, "other_budget": 0})
+        po, r = await buat_po(app, u, [baris(120, unit_cost=10_000)])
+        assert r.status_code == 422, r.text
+        await call(app, "POST", f"{PO}/{po['id']}/submit", user=u["staff"])
+        v = await ok(app, "GET", f"{PO}/{po['id']}/budget-check", user=u["staff"])
+        assert (v["block"], v["pr_total"], v["remaining"], v["shortfall"], v["effective_bucket"]) == (True, 1_200_000, 1 * JT, 200_000, "other")
+        assert (await call(app, "GET", f"{PO}/{po['id']}/budget-check", user=u["dapur"])).status_code == 403
+        kabar = [n async for n in db.notifications.find({"title": f"{po['doc_no']} ditahan budget toko"})]
+        assert u["mgr"]["id"] in {n["user_id"] for n in kabar} and u["mgr2"]["id"] not in {n["user_id"] for n in kabar}
+        assert len({n["id"] for n in kabar}) == len({n["user_id"] for n in kabar})          # satu kabar walau diajukan dua kali
+        assert all(n["link"] == "/outlet/budget" and "Rp 1.200.000" in n["body"] for n in kabar)
+        # manajer toko minta tambahan → disetujui → PO yang sama bisa diajukan
+        req = await ok(app, "POST", "/api/outlet-budget/increase-requests", {
+            "outlet_id": "o-1", "budget_id": v["budget_id"], "bucket": v["effective_bucket"], "requested_amount": v["shortfall"],
+            "reason": "beras untuk pesanan katering"}, user=u["mgr"])
+        await ok(app, "POST", f"/api/outlet-budget/increase-requests/{req['id']}/approve", {}, user=u["exec"])
+        assert (await ok(app, "GET", f"{PO}/{po['id']}/budget-check", user=u["staff"]))["block"] is False
+        await ok(app, "POST", f"{PO}/{po['id']}/submit", user=u["staff"])
+        assert (await ok(app, "GET", f"{PO}/{po['id']}/budget-check", user=u["staff"]))["applicable"] is False
+    run(go())
+
+
 def test_m082_dua_pengajuan_bersamaan_tidak_sama_sama_lolos(app, db, monkeypatch):
     async def go():
         from tests.race import race, yield_db_ops
