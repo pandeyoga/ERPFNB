@@ -47,6 +47,10 @@ async def daily_sales_rows(
             "outlet_name": outlet_map.get(doc.get("outlet_id"), doc.get("outlet_id") or ""),
             "brand_id": doc.get("brand_id"),
             "brand_name": brand_map.get(doc.get("brand_id"), doc.get("brand_id") or ""),
+            # M-042: penjualan tanpa service charge & pajak = revenue; grand_total = total diterima dari tamu
+            "net_sales": cents_to_float(outlet_reads.net_sales_sen(doc)),
+            "service_charge": cents_to_float(read_cents(doc, "service_charge")),
+            "tax_amount": cents_to_float(read_cents(doc, "tax_amount")),
             "grand_total": cents_to_float(read_cents(doc, "grand_total")),
             "transaction_count": int(doc.get("transaction_count", 0) or 0),
             "status": doc.get("status", ""),
@@ -63,7 +67,7 @@ async def generate_daily_sales_excel(
 ):
     """Generate Daily Sales Summary Excel report.
     
-    Columns: Date, Outlet, Brand, Grand Total, Transaction Count, Status
+    Columns: Date, Outlet, Brand, Revenue, Service Charge, Tax, Total diterima, Transaction Count, Status
     Features: Subtotals per outlet, Grand total row, Styling
     """
     from services.excel_export_service import (
@@ -95,38 +99,40 @@ async def generate_daily_sales_excel(
     )
     
     # Table headers
-    headers = ["Date", "Outlet", "Brand", "Grand Total", "Transaction Count", "Status"]
+    headers = ["Date", "Outlet", "Brand", "Revenue", "Service Charge", "Tax", "Total diterima", "Transaction Count", "Status"]
     current_row = write_table_headers(ws, headers, current_row)
     
     # Data rows
-    grand_total_sen = 0   # Σ dalam sen (baris sudah rupiah dari sen → to_cents eksak)
+    money_keys = ("net_sales", "service_charge", "tax_amount", "grand_total")
+    totals_sen = dict.fromkeys(money_keys, 0)   # Σ dalam sen (baris sudah rupiah dari sen → to_cents eksak)
     grand_trx_count = 0
     
     for r in sales_rows:
-        sales_total = r["grand_total"]
         trx_count = r["transaction_count"]
 
         row_data = [
             format_date(r["sales_date"]),
             r["outlet_name"],
             r["brand_name"],
-            sales_total,
+            *(r[k] for k in money_keys),
             trx_count,
             r["status"],
         ]
-        write_data_row(ws, row_data, current_row, number_cols=[4, 5])
-        
-        grand_total_sen += to_cents(sales_total)
+        write_data_row(ws, row_data, current_row, number_cols=[4, 5, 6, 7, 8])
+
+        for k in money_keys:
+            totals_sen[k] += to_cents(r[k])
         grand_trx_count += trx_count
         current_row += 1
     
     # Total row
     if sales_rows:
-        total_row = ["", "", "TOTAL", cents_to_float(grand_total_sen), grand_trx_count, ""]
-        write_total_row(ws, total_row, current_row, number_cols=[4, 5])
+        total_row = ["", "", "TOTAL", *(cents_to_float(totals_sen[k]) for k in money_keys), grand_trx_count, ""]
+        write_total_row(ws, total_row, current_row, number_cols=[4, 5, 6, 7, 8])
     
     # Styling
-    apply_currency_format(ws, 4, current_row - len(sales_rows), current_row, currency="Rp")
+    for col in range(4, 8):
+        apply_currency_format(ws, col, current_row - len(sales_rows), current_row, currency="Rp")
     autosize_columns(ws)
     freeze_header_row(ws, header_row=current_row - len(sales_rows) - 1)
     
@@ -141,7 +147,7 @@ async def generate_outlet_performance_excel(
 ):
     """Generate Outlet Performance Excel report.
     
-    Columns: Outlet, Total Sales, Avg Daily Sales, Transaction Count, Days Active
+    Columns: Outlet, Revenue (tanpa service charge & pajak), Days Active, Avg Daily Revenue, Transaction Count
     Features: Bar chart comparison, Conditional formatting
     """
     from services.excel_export_service import (
@@ -160,7 +166,7 @@ async def generate_outlet_performance_excel(
     from services import outlet_reads
     db = get_db()
 
-    # Aggregate per outlet (Σ grand_total integer sen, ADR-0012 F3)
+    # Aggregate per outlet (Σ penjualan tanpa service charge & pajak, integer sen)
     results = []
     for doc in await outlet_reads.sales_totals(group_by="outlet_id", order="total_desc", status=outlet_reads.SALES_VALIDATED,
                                                date_from=date_from or None, date_to=date_to or None,
@@ -187,7 +193,7 @@ async def generate_outlet_performance_excel(
     )
     
     # Table headers
-    headers = ["Outlet", "Total Sales", "Days Active", "Avg Daily Sales", "Transaction Count"]
+    headers = ["Outlet", "Revenue", "Days Active", "Avg Daily Revenue", "Transaction Count"]
     current_row = write_table_headers(ws, headers, current_row)
     data_start_row = current_row
     
@@ -232,7 +238,7 @@ async def generate_outlet_performance_excel(
     if results and len(results) > 1:
         data_range = f"B{data_start_row}:B{current_row - 1}"
         cats_range = f"A{data_start_row}:A{current_row - 1}"
-        add_bar_chart(ws, "Total Sales by Outlet", data_range, cats_range, position="G2")
+        add_bar_chart(ws, "Revenue by Outlet", data_range, cats_range, position="G2")
     
     return wb
 

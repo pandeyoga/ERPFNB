@@ -84,6 +84,7 @@ MONEY_ROUTES: tuple[tuple[str, str, str], ...] = (
     # ── penjualan → jurnal ──
     ("POST", "/api/outlet/daily-sales/{id_}/validate", "sales"),
     ("POST", "/api/outlet/daily-sales/{id_}/reopen", "sales"),
+    ("POST", "/api/outlet/daily-close/cash-count", "sales"),
     ("POST", "/api/imports/{batch_id}/commit", "sales"),
     ("POST", "/api/imports/{batch_id}/rollback", "sales"),
     # ── payroll, kasbon, reimbursement, service charge, insentif ──
@@ -106,10 +107,12 @@ MONEY_ROUTES: tuple[tuple[str, str, str], ...] = (
     ("POST", "/api/hr/reimbursements/{rid}/reject", "reimbursement"),
     ("POST", "/api/hr/service-charges/calculate", "payroll"),
     ("POST", "/api/hr/service-charges/{sc_id}/approve", "payroll"),
+    ("POST", "/api/hr/service-charges/{sc_id}/reject", "payroll"),
     ("POST", "/api/hr/service-charges/{sc_id}/post", "payroll"),
     ("POST", "/api/hr/service-charges/{sc_id}/cancel", "payroll"),
     ("POST", "/api/hr/incentive-runs/calculate", "payroll"),
     ("POST", "/api/hr/incentive-runs/{run_id}/approve", "payroll"),
+    ("POST", "/api/hr/incentive-runs/{run_id}/reject", "payroll"),
     ("POST", "/api/hr/incentive-runs/{run_id}/post", "payroll"),
     # ── voucher (terbit/redeem) & kompensasi pelanggan ──
     ("POST", "/api/hr/vouchers/issue", "voucher"),
@@ -170,6 +173,7 @@ NOT_MONEY: dict[tuple[str, str], str] = {
     ("POST", "/api/finance/cash-bank/accounts"): _CFG,
     ("PATCH", "/api/finance/cash-bank/accounts/{account_id}"): _CFG,
     ("PUT", "/api/finance/gl-mapping"): _CFG,
+    ("PUT", "/api/finance/gl-mapping/petty-cash-categories"): _CFG,
     ("POST", "/api/finance/gl-mapping/autofill"): _CFG,
     ("POST", "/api/finance/recurring-journals"): "templat jurnal berulang (jurnal dibuat oleh /run)",
     ("PATCH", "/api/finance/recurring-journals/{tid}"): _CFG,

@@ -5,9 +5,9 @@ from fastapi import APIRouter, Depends, Query
 
 from core.exceptions import ok_envelope
 from core.security import enforce_outlet_scope, load_scoped, require_perm, resolve_outlet_filter
-from models.cash_in import DailyCloseSubmitIn  # P3 / G9
+from models.cash_in import CashCountIn, DailyCloseSubmitIn  # P3 / G9
 from models.money_in import ReasonIn
-from services import daily_close_service
+from services import cash_count_service, daily_close_service
 
 router = APIRouter(prefix="/api/outlet/daily-close", tags=["daily-close"])
 
@@ -42,6 +42,14 @@ async def list_records(
         page=page, per_page=per_page,
     )
     return ok_envelope(items, meta)
+
+
+@router.post("/cash-count")
+async def cash_count(body: CashCountIn, user: dict = Depends(require_perm("outlet.daily_close.execute"))):
+    """M-228: simpan hitungan uang tunai di laci → butir checklist terbaru (pembanding & selisihnya baru terlihat di sini)."""
+    enforce_outlet_scope(user, body.outlet_id)
+    return ok_envelope(await cash_count_service.save(
+        body.outlet_id, body.date, [c.model_dump() for c in body.cash_counts], reason=body.reason, user=user))
 
 
 @router.post("/submit")

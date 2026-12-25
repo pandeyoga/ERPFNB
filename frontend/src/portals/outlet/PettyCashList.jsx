@@ -1,4 +1,5 @@
-/** Petty Cash list + balance widget + create dialog with AI GL Suggestion.
+/** Kas kecil toko: saldo, daftar transaksi, dan formulirnya. Staf memilih kategori, akunnya ditentukan server (M-240); belanja di
+ *  atas batas Aturan Bisnis menunggu persetujuan keuangan dan formulir memberi tahu sebabnya sebelum disimpan (M-382).
  *  `embedded` = dirender di dalam langkah End of Day → tanpa PageHeader. */
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -29,7 +30,6 @@ import { promptDialog } from "@/components/shared/confirmDialog";
 import { approveBlockedNote, confirmApprove, viewerDecision } from "@/components/shared/approvalDecision";
 import ItemAutocomplete from "@/components/shared/ItemAutocomplete";
 import VendorAutocomplete from "@/components/shared/VendorAutocomplete";
-import GLSuggestion from "@/components/shared/GLSuggestion";
 import ReceiptCapture from "@/components/shared/ReceiptCapture";
 import ReceiptThumb from "@/components/shared/ReceiptThumb";
 import { fmtRp, fmtDate, todayJakartaISO } from "@/lib/format";
@@ -37,7 +37,6 @@ import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { useOutletScopeCtx } from "./OutletScopeContext";
 
-import { fetchAll } from "@/lib/api";
 /** `date` = tanggal yang sedang ditutup di End of Day: transaksi baru memakai tanggal itu. `onChanged` dipanggil sesudah
  *  transaksi dibuat, disetujui, atau ditolak, supaya saldo di judul langkah ikut baru (GKM-21). */
 export default function PettyCashList({ embedded = false, date, onChanged }) {
@@ -54,16 +53,6 @@ export default function PettyCashList({ embedded = false, date, onChanged }) {
     () => Object.fromEntries(scopedOutlets.map(o => [o.id, o])),
     [scopedOutlets],
   );
-
-  // COA list (rarely changes)
-  const { data: coas = [] } = useQuery({
-    queryKey: ["master", "chart-of-accounts", { per_page: 100, postable: true }],
-    queryFn: async () => {
-      const c = await fetchAll("/master/chart-of-accounts");
-      return (unwrap(c) || []).filter(coa => coa.is_postable && coa.active);
-    },
-    staleTime: 5 * 60 * 1000,
-  });
 
   // Petty cash list
   const listQuery = useQuery({
@@ -205,9 +194,9 @@ export default function PettyCashList({ embedded = false, date, onChanged }) {
                   <ReceiptThumb url={t.receipt_url} label={t.description || ""} testId={`pc-receipt-${t.id}`} className="shrink-0" />
                   <div>
                     <div className="font-medium">{t.description}</div>
-                    {(t.item_text || t.vendor_text) && (
+                    {(t.category_name || t.item_text || t.vendor_text) && (
                       <div className="text-xs text-muted-foreground">
-                        {t.item_text}{t.item_text && t.vendor_text ? " · " : ""}{t.vendor_text}
+                        {[t.category_name, t.item_text, t.vendor_text].filter(Boolean).join(" · ")}
                       </div>
                     )}
                   </div>
@@ -227,13 +216,16 @@ export default function PettyCashList({ embedded = false, date, onChanged }) {
             },
             {
               key: "balance_after", label: "Saldo Setelah", numeric: true,
-              render: t => <span className="text-muted-foreground">{fmtRp(t.balance_after || 0)}</span>,
+              render: t => <span className="text-muted-foreground">{t.balance_after == null ? "—" : fmtRp(t.balance_after)}</span>,
             },
             {
               key: "status", label: "Status",
               render: t => (
                 <div className="space-y-0.5">
                   <StatusPill status={t.status} />
+                  {t.status === "pending_approval" && t.approval_reasons?.length > 0 && (
+                    <div className="text-xs text-muted-foreground max-w-[220px]">{t.approval_reasons.join(". ")}</div>
+                  )}
                   {t.status === "rejected" && t.rejected_reason && (
                     <div className="text-xs text-muted-foreground max-w-[220px]">{t.rejected_reason}</div>
                   )}
@@ -251,7 +243,8 @@ export default function PettyCashList({ embedded = false, date, onChanged }) {
                       onClick={async () => {
                         if (!(await confirmApprove({
                           label: "Kas Kecil", title: [fmtDate(t.txn_date), t.description].filter(Boolean).join(" · "),
-                          outlet: outletMap[t.outlet_id]?.name, amount: Number(t.amount || 0), effect: "Jurnal langsung dibuat.",
+                          outlet: outletMap[t.outlet_id]?.name, amount: Number(t.amount || 0),
+                          effect: [...(t.approval_reasons || []), "Jurnal langsung dibuat."].join(". "),
                         }))) return;
                         try { await api.post(`/outlet/petty-cash/${t.id}/approve`); toast.success("Disetujui & dijurnal"); loadList(); }
                         catch (e) { toast.error(unwrapError(e)); }
@@ -290,7 +283,7 @@ export default function PettyCashList({ embedded = false, date, onChanged }) {
       </div>
 
       <PettyCashForm
-        open={showForm} outletId={outletId} date={date} coas={coas}
+        open={showForm} outletId={outletId} date={date}
         onClose={() => setShowForm(false)}
         onSaved={() => { setShowForm(false); loadList(); }}
       />
@@ -353,7 +346,21 @@ function TypePill({ type }) {
   );
 }
 
-function PettyCashForm({ open, outletId, date, coas, onClose, onSaved }) {
+const over = (limit, v) => limit != null && v > limit;
+
+/** Sebab belanja ini akan menunggu persetujuan; aturannya sama dengan server (`petty_cash_rules.approval_reasons`). */
+function approvalReasons(policy, spent, amount) {
+  if (!policy || !(amount > 0)) return [];
+  const out = [];
+  if (over(policy.max_per_txn, amount)) out.push(`di atas maksimum per transaksi ${fmtRp(policy.max_per_txn)}`);
+  else if (over(policy.approval_threshold, amount)) out.push(`di atas batas tanpa persetujuan ${fmtRp(policy.approval_threshold)}`);
+  if (over(policy.monthly_limit, Number(spent || 0) + amount)) {
+    out.push(`belanja bulan ini menjadi ${fmtRp(Number(spent || 0) + amount)}, di atas batas sebulan ${fmtRp(policy.monthly_limit)}`);
+  }
+  return out;
+}
+
+function PettyCashForm({ open, outletId, date, onClose, onSaved }) {
   const [form, setForm] = useState(emptyForm());
   const [saving, setSaving] = useState(false);
   const [receiptBusy, setReceiptBusy] = useState(false);
@@ -366,11 +373,25 @@ function PettyCashForm({ open, outletId, date, coas, onClose, onSaved }) {
     }
   }, [open, date]);
 
+  const purchase = form.type === "purchase";
+  const { data: info, isError: infoFailed } = useQuery({
+    queryKey: ["outlet", "petty-cash", "form-info", { outletId, date: form.txn_date }],
+    queryFn: async () => unwrap(await api.get("/outlet/petty-cash/form-info", { params: { outlet_id: outletId, txn_date: form.txn_date } })),
+    enabled: open && purchase && !!outletId && !!form.txn_date,
+    staleTime: 0,
+  });
+
   if (!open) return null;
+
+  const reasons = purchase ? approvalReasons(info?.policy, info?.month_spent, Number(form.amount)) : [];
+  const willWait = !purchase || reasons.length > 0;
+  const receiptRequired = purchase && !!info?.policy?.require_receipt;
 
   const submit = async () => {
     if (!form.description) { toast.error("Deskripsi wajib"); return; }
     if (!form.amount || Number(form.amount) <= 0) { toast.error("Nominal harus > 0"); return; }
+    if (purchase && !form.category_id) { toast.error("Pilih kategori pengeluaran"); return; }
+    if (receiptRequired && !form.receipt_url) { toast.error("Foto struk wajib dilampirkan"); return; }
     setSaving(true);
     try {
       const payload = {
@@ -383,14 +404,13 @@ function PettyCashForm({ open, outletId, date, coas, onClose, onSaved }) {
         item_id: form.item_id || null,
         vendor_text: form.vendor_text || null,
         vendor_id: form.vendor_id || null,
-        gl_account_id: form.gl_account_id || null,
+        category_id: purchase ? form.category_id : null,
         receipt_url: form.receipt_url || null,
         notes: form.notes || null,
         direction: form.type === "adjustment" ? (form.direction || "in") : null,
       };
-      if (form.type === "purchase" && !payload.gl_account_id) { toast.error("Akun GL wajib untuk pengeluaran"); setSaving(false); return; }
-      await api.post("/outlet/petty-cash", payload, idempotencyConfig(idemKey));
-      toast.success(form.type === "purchase" ? "Petty cash dicatat" : "Diajukan — menunggu approval finance");
+      const saved = unwrap(await api.post("/outlet/petty-cash", payload, idempotencyConfig(idemKey)));
+      toast.success(saved?.status === "posted" ? "Petty cash dicatat" : "Diajukan. Menunggu persetujuan keuangan");
       onSaved();
     } catch (e) {
       toast.error(e.response?.data?.errors?.[0]?.message || "Gagal simpan");
@@ -434,7 +454,7 @@ function PettyCashForm({ open, outletId, date, coas, onClose, onSaved }) {
       <DialogContent className="glass-card max-w-xl">
         <DialogHeader>
           <DialogTitle>Transaksi Petty Cash Baru</DialogTitle>
-          <DialogDescription>Catat pengeluaran/replenish kas kecil. AI akan membantu kategorisasi GL.</DialogDescription>
+          <DialogDescription>Catat pengeluaran, isi ulang, atau penyesuaian kas kecil.</DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
           <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Tipe transaksi">
@@ -505,8 +525,37 @@ function PettyCashForm({ open, outletId, date, coas, onClose, onSaved }) {
             />
           </div>
 
-          {form.type === "purchase" && (
+          {purchase && (
             <>
+              <div>
+                <Label className="text-xs md:text-sm font-medium">Kategori *</Label>
+                <SimpleSelect
+                  value={form.category_id}
+                  onValueChange={v => setForm(f => ({ ...f, category_id: v }))}
+                  options={[{ value: "", label: "Pilih kategori" }, ...(info?.categories || []).map(c => ({ value: c.id, label: c.name }))]}
+                  placeholder="Pilih kategori"
+                  className="glass-input w-full mt-1"
+                  ariaLabel="Kategori pengeluaran"
+                  testId="pc-category"
+                />
+                {infoFailed && (
+                  <p className="text-xs text-red-700 dark:text-red-400 mt-1">Kategori gagal dimuat. Tutup formulir ini lalu buka lagi.</p>
+                )}
+                {info && info.categories.length === 0 && (
+                  <p className="text-xs text-amber-800 dark:text-amber-400 mt-1">
+                    Belum ada kategori yang bisa dipakai. Minta keuangan mengaturnya di Pemetaan Akun.
+                  </p>
+                )}
+              </div>
+              {reasons.length > 0 && (
+                <p className="text-sm text-amber-800 dark:text-amber-400 flex items-start gap-2" role="status" data-testid="pc-needs-approval">
+                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                  <span>Pengeluaran ini akan menunggu persetujuan keuangan: {reasons.join("; ")}.</span>
+                </p>
+              )}
+              {receiptRequired && !form.receipt_url && (
+                <p className="text-xs text-muted-foreground" data-testid="pc-receipt-required">Foto struk wajib dilampirkan.</p>
+              )}
               <ReceiptCapture
                 onExtracted={handleOCRExtracted}
                 onUploaded={(att) => setForm(f => ({ ...f, receipt_url: att ? `${process.env.REACT_APP_BACKEND_URL || ""}${att.url}` : "" }))}
@@ -534,34 +583,6 @@ function PettyCashForm({ open, outletId, date, coas, onClose, onSaved }) {
                   />
                 </div>
               </div>
-
-              {/* AI GL Suggestion */}
-              <GLSuggestion
-                description={form.description}
-                amount={form.amount}
-                outletId={outletId}
-                onAccept={(s) => setForm(f => ({ ...f, gl_account_id: s.gl_id }))}
-                onLearn={(s) => {
-                  if (form.description && s.gl_id) {
-                    api.post("/ai/categorize/learn", {
-                      description: form.description, gl_account_id: s.gl_id,
-                    }).catch(() => {});
-                  }
-                }}
-              />
-
-              <div>
-                <Label className="text-xs md:text-sm font-medium">Akun GL *</Label>
-                <SimpleSelect
-                  value={form.gl_account_id}
-                  onValueChange={v => setForm(f => ({ ...f, gl_account_id: v }))}
-                  options={[{ value: "", label: "-- pilih GL --" }, ...coas.map(c => ({ value: c.id, label: `${c.code} — ${c.name}` }))]}
-                  placeholder="-- pilih GL --"
-                  className="glass-input w-full mt-1"
-                  ariaLabel="Akun GL"
-                  testId="pc-gl"
-                />
-              </div>
             </>
           )}
 
@@ -578,7 +599,7 @@ function PettyCashForm({ open, outletId, date, coas, onClose, onSaved }) {
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Batal</Button>
           <Button onClick={submit} disabled={saving || receiptBusy} data-testid="pc-save">
-            {saving ? "Menyimpan…" : receiptBusy ? "Menunggu struk…" : "Simpan"}
+            {saving ? "Menyimpan…" : receiptBusy ? "Menunggu struk…" : willWait ? "Ajukan" : "Simpan"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -594,7 +615,7 @@ function emptyForm() {
     description: "",
     item_text: "", item_id: null,
     vendor_text: "", vendor_id: null,
-    gl_account_id: "",
+    category_id: "",
     receipt_url: "",
     notes: "",
   };

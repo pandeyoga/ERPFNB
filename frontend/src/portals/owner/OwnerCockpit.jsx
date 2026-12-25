@@ -15,6 +15,8 @@ import api, { unwrap } from "@/lib/api";
 import CompactStatCard from "@/components/shared/CompactStatCard";
 import PageHeader from "@/components/shared/PageHeader";
 import EmptyState from "@/components/shared/EmptyState";
+import HeldMoneyAlert from "@/components/shared/HeldMoneyAlert";
+import OpnameNote from "@/components/shared/OpnameNote";
 import CashPositionWidget from "@/components/shared/CashPositionWidget";
 import LoadingState from "@/components/shared/LoadingState";
 import DashboardPresetSelector from "@/components/shared/DashboardPresetSelector";
@@ -254,12 +256,12 @@ export default function OwnerCockpit() {
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3" data-testid="owner-kpi-row">
           <CompactStatCard
             testId="owner-kpi-cash"
-            label="Cash Position"
+            label="Saldo kas & bank"
             value={fmtRp(cash.net_liquid_cash || 0)}
             icon={Wallet}
             color={cash.health === "red" ? "aurora-6" : cash.health === "amber" ? "aurora-5" : "aurora-4"}
             tone={cash.health === "red" ? "danger" : cash.health === "amber" ? "warning" : "default"}
-            sub={cash.days_runway ? `${cash.days_runway} hari runway` : "Sehat"}
+            sub={cash.days_runway ? `Pembukuan · cukup ${cash.days_runway} hari tanpa penjualan` : "Menurut pembukuan"}
             onClick={() => navigate("/owner/cash")}
           />
           <CompactStatCard
@@ -268,7 +270,7 @@ export default function OwnerCockpit() {
             value={fmtRp(digest.mtd_revenue || 0)}
             icon={TrendingUp}
             color="aurora-2"
-            sub={`Periode ${digest.mtd_period || "-"}`}
+            sub={digest.opname?.final === false ? digest.opname.badge : `Periode ${digest.mtd_period || "-"}`}
           />
           <CompactStatCard
             testId="owner-kpi-ap"
@@ -289,6 +291,9 @@ export default function OwnerCockpit() {
             onClick={anomalyPath ? () => navigate(anomalyPath) : undefined}
           />
         </div>
+        {/* Uang tertahan sudah tampil di kartu Cash Position bila kartunya dibuka */}
+        {!sections.cashWidget && <HeldMoneyAlert rows={cash.held_money?.rows} className="mt-3" />}
+        <OpnameNote opname={digest.opname} className="mt-3" />
       </CollapsibleSection>
       )}
 

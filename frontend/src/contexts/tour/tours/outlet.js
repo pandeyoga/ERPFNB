@@ -104,7 +104,7 @@ const outletEndOfDayWorkflowTour = {
     {
       target: "[data-testid='eod-step-close']",
       title: "Langkah 4: Tutup Hari",
-      content: "Unggah slip setoran, lalu **Submit Daily Close**. Hari baru terkunci setelah Daily Sales **tervalidasi Finance** dan checklist hijau semua.",
+      content: "**Hitung uang tunai di laci**, unggah slip setoran, lalu **Submit Daily Close**. Bila hitungannya berbeda dari penjualan tunai, isi alasannya. Hari baru terkunci setelah Daily Sales **tervalidasi Finance** dan checklist hijau semua.",
       placement: "top",
       variant: "tip",
     },
@@ -270,7 +270,7 @@ const outletDailyCloseTour = {
     {
       target: "body",
       title: "Daily Close",
-      content: "Halaman **konfirmasi akhir hari**. Semua daily sales, petty cash, dan orders harus selesai sebelum bisa close.",
+      content: "Halaman **konfirmasi akhir hari**. Semua daily sales, petty cash, dan orders harus selesai, dan **uang tunai di laci** sudah dihitung sebelum bisa close.",
       placement: "center",
       disableBeacon: true,
       variant: "hero",
@@ -301,7 +301,7 @@ const outletPettyCashTour = {
     {
       target: "body",
       title: "Kategori & Bukti",
-      content: "Kategori yang tersedia:\n\n• **Operasional** — sabun, tisu, dll\n• **Darurat** — pembelian mendadak\n• **Transport** — ongkir\n• **Lain-lain** — wajib ada keterangan\n\nSelalu upload foto nota!",
+      content: "Pilih kategori yang paling cocok, misalnya **Bahan**, **Kebersihan**, atau **Parkir & Transport**. Akun pembukuannya terisi otomatis.\n\nBelanja di atas batas toko akan menunggu persetujuan keuangan. Selalu lampirkan foto struk.",
       placement: "center",
       variant: "tip",
     },

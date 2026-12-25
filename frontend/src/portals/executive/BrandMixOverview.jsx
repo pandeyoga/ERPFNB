@@ -43,7 +43,7 @@ function readableOn(hex) {
 import { toast } from "sonner";
 
 // /executive/brand-mix mengembalikan { period, grand_total, rows: [{ brand_id, brand_name,
-// total, trx, outlet_count, share_pct, color }] } — field lama (brands/items, revenue,
+// total, trx, outlet_count, share_pct, color }] } (total = revenue Laba Rugi; brand_id kosong = "Pusat", tanpa halaman detail) — field lama (brands/items, revenue,
 // net_sales, transaction_count) tetap didukung sebagai fallback.
 const revenueOf = (b) => Number(b.revenue ?? b.net_sales ?? b.total ?? 0);
 const trxOf = (b) => Number(b.transaction_count ?? b.trx ?? 0);
@@ -227,8 +227,9 @@ export default function BrandMixOverview({ embedded = false }) {
               <button
                 type="button"
                 key={key}
+                disabled={!b.brand_id && !b.id}
                 onClick={() => navigate(withPeriod(`/executive/brand/${b.brand_id || b.id}`, period))}
-                className="glass-card p-4 text-left hover:shadow-md transition group"
+                className="glass-card p-4 text-left enabled:hover:shadow-md transition group"
                 data-testid={`brand-mix-card-${b.brand_id || i}`}
               >
                 <div className="flex items-start justify-between gap-3 mb-3">
@@ -241,7 +242,7 @@ export default function BrandMixOverview({ embedded = false }) {
                       <p className="text-xs text-muted-foreground">{b.outlet_count || 0} outlet · {trxOf(b).toLocaleString("id-ID")} trx</p>
                     </div>
                   </div>
-                  <ArrowRight className="h-4 w-4 opacity-0 group-hover:opacity-100 transition" />
+                  {(b.brand_id || b.id) && <ArrowRight className="h-4 w-4 opacity-0 group-hover:opacity-100 transition" />}
                 </div>
 
                 <div className="space-y-2">

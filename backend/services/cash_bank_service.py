@@ -133,8 +133,34 @@ async def _gl_totals(coa_ids: list[str]) -> dict[str, Optional[int]]:
     return out
 
 
-async def list_accounts(*, include_inactive: bool = False, outlet_ids: Optional[list[str]] = None) -> list[dict]:
-    """`outlet_ids` = lingkup toko pemanggil (None = Group). P1-16: rekening pusat (tanpa toko) & rekening toko lain
+async def _compare_with_bank(rows: list[dict]) -> None:
+    """M-005: total layar Rekening = saldo resmi. Tambah saldo menurut bank per rekening (`bank`) dan baris akun kas/bank di
+    pembukuan yang belum didaftarkan sebagai rekening (`unregistered`)."""
+    from services import cash_position_service
+    from services._finance import cash_balances
+    book = await cash_balances.cash_rows()
+    banks = await cash_balances.bank_comparison(book, await cash_position_service.list_accounts())
+    own = {b["bank_account_id"]: banks.get(b["key"]) for b in book if b["bank_account_id"] and not b["split"]}
+    for r in rows:
+        r["bank"] = own.get(r["id"])
+    loose: dict[str, dict] = {}
+    for b in book:
+        if b["bank_account_id"]:
+            continue
+        row = loose.setdefault(b["coa_id"], {
+            "id": f"gl-{b['coa_id']}", "code": b["gl_code"], "name": b["gl_name"], "type": b["type"],
+            "type_label": ACCOUNT_TYPES.get(b["type"], b["type"]), "gl_account_id": b["coa_id"], "gl_account_code": b["gl_code"],
+            "gl_account_name": b["gl_name"], "balance_sen": 0, "has_journal": True, "active": True, "unregistered": True})
+        row["balance_sen"] += b["balance_sen"]
+    for row in loose.values():
+        row["balance"] = cents_to_float(row.pop("balance_sen"))
+        rows.append(row)
+
+
+async def list_accounts(*, include_inactive: bool = False, outlet_ids: Optional[list[str]] = None,
+                        compare_bank: bool = False) -> list[dict]:
+    """`compare_bank` = layar Rekening (tingkat Group): + saldo menurut bank & akun yang belum terdaftar.
+    `outlet_ids` = lingkup toko pemanggil (None = Group). P1-16: rekening pusat (tanpa toko) & rekening toko lain
     tidak terlihat oleh akun berlingkup toko (saldo GL rekening = data tingkat Group)."""
     db = get_db()
     q: dict = {"deleted_at": None}
@@ -158,6 +184,8 @@ async def list_accounts(*, include_inactive: bool = False, outlet_ids: Optional[
         # M-019: Payment disetujui yang belum dibayar dari rekening ini (formulir voucher & pemindahan memberi peringatan)
         r["committed"] = cents_to_float(sum(p["sen"] for p in promised.get(r.get("gl_account_id"), [])))
         r["outlet_name"] = outlets.get(r.get("outlet_id"))
+    if compare_bank and outlet_ids is None:
+        await _compare_with_bank(rows)
     return rows
 
 
@@ -602,9 +630,12 @@ async def create_transfer(payload: dict, *, user: dict) -> dict:
     if fee_c < 0:
         raise ValidationError("Biaya transfer tidak boleh negatif", field="fee")
     from services._journal._common import normalize_entry_date
+    from services.master_refs import require_ref
     date = normalize_entry_date(payload.get("date") or today_str())
+    await require_ref("outlets", payload.get("outlet_id"), field="outlet_id")
     doc = {
         "id": str(uuid.uuid4()), "doc_no": await next_doc_no("TRF"), "date": date,
+        "outlet_id": payload.get("outlet_id") or None,
         "from_account_id": src["id"], "from_account_name": src.get("name"), "from_gl_account_id": src["gl_account_id"],
         "to_account_id": dst["id"], "to_account_name": dst.get("name"), "to_gl_account_id": dst["gl_account_id"],
         **dual("amount", amount_c), **dual("fee", fee_c),
@@ -649,8 +680,9 @@ async def _post_transfer(tid: str, *, user: dict, low_funds_reason: Optional[str
 async def _post_transfer_journal(t: dict, *, user: dict) -> dict:
     from services import gl_mapping
     from services._journal._common import _post_journal
-    lines = [{"coa_id": t["to_gl_account_id"], "dr": t["amount"], "memo": f"Dari {t['from_account_name']}"},
-             {"coa_id": t["from_gl_account_id"], "cr": transfer_out(t),
+    store = {"dim_outlet": t["outlet_id"]} if t.get("outlet_id") else {}      # M-006: setoran milik toko ini
+    lines = [{"coa_id": t["to_gl_account_id"], "dr": t["amount"], "memo": f"Dari {t['from_account_name']}", **store},
+             {"coa_id": t["from_gl_account_id"], **store, "cr": transfer_out(t),
               "memo": f"Ke {t['to_account_name']}"}]
     if t["fee"]:
         lines.append({"coa_id": await gl_mapping.resolve("bank_charges"), "dr": t["fee"], "memo": "Biaya transfer"})

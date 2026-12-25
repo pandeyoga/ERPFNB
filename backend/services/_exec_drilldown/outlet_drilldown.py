@@ -45,7 +45,7 @@ async def outlet_drilldown(*, outlet_id: str, period: Optional[str] = None) -> d
     kdo_pending = await kdo_bdo_service.count_orders(kinds=["kdo"], outlet_ids=[outlet_id], status="draft")
     bdo_pending = await kdo_bdo_service.count_orders(kinds=["bdo"], outlet_ids=[outlet_id], status="draft")
     from services.daily_close_service import last_close_date
-    daily_ops = {"today_sales_status": (today_sales_doc or {}).get("status"), "today_grand_total": cents_to_float(read_cents(today_sales_doc or {}, "grand_total")), "petty_cash_balance": pc_balance, "petty_cash_pending": pc_pending, "opname_active": opname_active, "kdo_pending": kdo_pending, "bdo_pending": bdo_pending, "last_close_date": await last_close_date(outlet_id)}
+    daily_ops = {"today_sales_status": (today_sales_doc or {}).get("status"), "today_sales": cents_to_float(outlet_reads.net_sales_sen(today_sales_doc or {})), "today_received": cents_to_float(read_cents(today_sales_doc or {}, "grand_total")), "petty_cash_balance": pc_balance, "petty_cash_pending": pc_pending, "opname_active": opname_active, "kdo_pending": kdo_pending, "bdo_pending": bdo_pending, "last_close_date": await last_close_date(outlet_id)}
 
     # P&L — P3/F7a (ADR-0012): nominal dijumlah dalam integer sen, rupiah hanya di respons
     rp = cents_to_float
@@ -70,12 +70,13 @@ async def outlet_drilldown(*, outlet_id: str, period: Optional[str] = None) -> d
     revenue, cogs, opex = (to_cents(gl[k]["total"], rounding=HALF_UP) for k in ("revenue", "cogs", "expense"))
     gross_profit = revenue - cogs
     net = gross_profit - opex
+    final = gl["opname"]["final"]       # M-030: belum opname → margin tidak ditampilkan sebagai angka biasa
     # money-ok: persentase (rasio dua nominal sen)
-    gp_pct, net_pct = (round((x / revenue * 100) if revenue else 0, 2) for x in (gross_profit, net))
+    gp_pct, net_pct = (round((x / revenue * 100) if revenue else 0, 2) if final else None for x in (gross_profit, net))
     # M-040: semua akun beban buku besar toko ini — Gross Profit − Σ baris = Net. Petty cash & urgent purchase di bawah
     # hanya keterangan (sudah tercatat di akunnya), bukan pengurang tambahan.
     opex_lines = [{"code": r["code"], "name": r["name"], "amount": r["amount"]} for r in gl["expense"]["rows"]]
-    pl = {"revenue": rp(revenue), "cogs": rp(cogs), "gross_profit": rp(gross_profit), "gp_pct": gp_pct, "opex": rp(opex), "opex_lines": opex_lines, "petty_cash_expense": rp(pc_expense), "urgent_purchase_expense": rp(up_expense), "service": rp(service_total), "tax": rp(tax_total), "net": rp(net), "net_margin_pct": net_pct, "transaction_count": int(trx), "days_active": int(days_count), "avg_daily_sales": rp(prorate(revenue, 1, days_count)) if days_count else 0.0}
+    pl = {"revenue": rp(revenue), "cogs": rp(cogs), "gross_profit": rp(gross_profit), "gp_pct": gp_pct, "opex": rp(opex), "opex_lines": opex_lines, "petty_cash_expense": rp(pc_expense), "urgent_purchase_expense": rp(up_expense), "service": rp(service_total), "tax": rp(tax_total), "net": rp(net), "net_margin_pct": net_pct, "opname": gl["opname"], "transaction_count": int(trx), "days_active": int(days_count), "avg_daily_sales": rp(prorate(revenue, 1, days_count)) if days_count else 0.0}
 
     # Inventory
     from services import inventory_service

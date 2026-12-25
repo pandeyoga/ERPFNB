@@ -42,7 +42,7 @@ const executiveHomeTour = {
     {
       target: "[data-testid='exec-kpi-strip-primary']",
       title: "KPI Primary Strip",
-      content: "**Sales Hari Ini / WTD / MTD** + **Inventory Value**. Klik untuk drill ke source page.",
+      content: "**Revenue Hari Ini / Minggu Ini / Bulan Ini** (tanpa service charge & pajak) + **Nilai Inventory**. Klik untuk drill ke source page.",
       placement: "bottom",
     },
   ],
@@ -464,7 +464,7 @@ const executiveBrandDrilldownTour = {
     {
       target: "[data-testid='brand-drilldown-kpi']",
       title: "KPI Brand",
-      content: "**Revenue neto, GP%, Net, dan jumlah outlet aktif** untuk brand ini.",
+      content: "**Revenue, GP%, Net, dan jumlah outlet aktif** untuk brand ini.",
       placement: "bottom",
     },
     {

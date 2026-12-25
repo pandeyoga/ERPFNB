@@ -67,6 +67,8 @@ async def generate_report_builder_excel(
     subtitle_parts = [f"Period: {format_date(period_from) if period_from else 'All'} — {format_date(period_to) if period_to else 'All'}"]
     subtitle_parts.append(f"Dimensions: {', '.join(dimensions)}")
     subtitle_parts.append(f"Metrics: {', '.join(metrics)}")
+    if (result.get("opname") or {}).get("note"):      # M-030
+        subtitle_parts.append(f"{result['opname']['badge']}. {result['opname']['note']}")
     
     current_row = add_report_header(
         ws,
@@ -76,7 +78,7 @@ async def generate_report_builder_excel(
     
     # Build header row: dim_<dim> labels + metric labels
     dim_labels = [d.replace("_", " ").title() for d in dimensions]
-    metric_labels = [m.replace("_", " ").title() for m in metrics]
+    metric_labels = ["Revenue" if m == "sales" else m.replace("_", " ").title() for m in metrics]
     headers = dim_labels + metric_labels
     
     current_row = write_table_headers(ws, headers, current_row)

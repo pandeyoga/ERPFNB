@@ -429,11 +429,22 @@ _SESUDAH = {
     # berdata, data < 30 hari tanpa tren & tanpa persentase; forecast guard & lognya memakai ramalan yang sama.
     # GKM-11 (uji layar 2026-12-25): satu horizon untuk semua total (bulan terakhir ikut di `monthly_forecast`), dan beban
     # diramal dari rata-rata 28 hari. Penjaga pendapatan (`fg_rev`) tidak berubah.
-    "forecast_sales": "145:1013401413.99:41489ce12fd58526",
+    "forecast_sales": "145:986584806.26:1950a9d87a3bbb9c",
     "forecast_exp": "142:60185616.36:93467b8c50b49202",
     "fg_exp": "6:17433993.93:91339bf3e1407a3c",
-    "fg_rev": "6:55274897.53:b7a851eb62e8a914",
-    "fg_activity": "19:26667359.98:257303c6bcad7491",
+    "fg_rev": "6:53719539.82:462ab55a58596460",
+    "fg_activity": "19:26667359.98:1457a9cc2d5a113c",
+    # Keputusan pemilik 2026-12-25 (paket F): revenue tanpa service charge & pajak = Laba Rugi (M-042; juga
+    # `forecast_sales`, `fg_rev`, `fg_activity` di atas), saldo kas = pembukuan (M-005)
+    "anom_sales": "3:11460085.27:ce1d31a521eaafd8",
+    "briefing": "11:5386232.5:7d8e390a89f9f98e",
+    "digest": "12:14344251.69:901b2d0672f24f8f",
+    "labor": "12:10760524.0:2e57407d990a123a",
+    "sched_daily": "5:2580250.5:5654423665b86d88",
+    "trend": "3:5380238.98:eb37631cfebadf5f",
+    "x_outlet": "12:17606684.86:2af6f398c3049ec9",
+    "x_sales": "30:28221057.52:bb508df60b8305cb",
+    "x_sales_rows": "25:14110528.76:5c4f40493eb1cd58",
 }
 
 

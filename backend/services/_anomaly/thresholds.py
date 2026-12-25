@@ -14,7 +14,7 @@ RULE_TYPE = "anomaly_threshold_policy"
 
 async def upsert_threshold_rule(*, scope_type: Optional[str], scope_id: Optional[str], rule_data: dict,
                                 name: Optional[str], user: dict) -> dict:
-    """Ubah aturan aktif untuk lingkup ini bila ada (versi baru lewat `update_rule`), bila tidak buat baru."""
+    """Ubah aturan aktif untuk lingkup ini bila ada (tercatat di Riwayat Aturan lewat `update_rule`), bila tidak buat baru."""
     from services import business_rules_service
     existing = await get_db().business_rules.find_one({
         "rule_type": RULE_TYPE, "scope_type": scope_type, "scope_id": scope_id, "active": True, "deleted_at": None,

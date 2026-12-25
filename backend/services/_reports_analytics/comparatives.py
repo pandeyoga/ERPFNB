@@ -11,7 +11,7 @@ from core.clock import date_label, month_bounds, shift_period
 from core.db import get_db
 from core.exceptions import ValidationError
 from core.money import cents_to_float
-from services._finance import reads as finance_reads
+from services._finance import reads as finance_reads, store_results
 from services.period_compare import CompareWindow, cogs_gap_note, compare_window
 
 from services._reports_analytics._common import SUPPORTED_METRICS
@@ -53,13 +53,19 @@ async def _without_cogs_gap(window: CompareWindow, outlet_ids: Optional[list[str
                    comparable=False, note=note)
 
 
-async def _ap_positions(days: list[str], outlet_ids: Optional[list[str]], brand_ids: Optional[list[str]]) -> dict[str, float]:
-    """Sisa hutang (rupiah) pada akhir tiap tanggal, dalam cakupan toko/brand."""
+async def _outlets(outlet_ids: Optional[list[str]], brand_ids: Optional[list[str]]) -> Optional[list[str]]:
+    """Toko dalam cakupan toko/brand yang diminta; None = semua."""
     outlets = list(outlet_ids) if outlet_ids else None
     if brand_ids:
         mine = [o["id"] async for o in get_db().outlets.find({"brand_id": {"$in": list(brand_ids)}, "deleted_at": None},
                                                              {"_id": 0, "id": 1})]
         outlets = mine if outlets is None else [o for o in outlets if o in mine]
+    return outlets
+
+
+async def _ap_positions(days: list[str], outlet_ids: Optional[list[str]], brand_ids: Optional[list[str]]) -> dict[str, float]:
+    """Sisa hutang (rupiah) pada akhir tiap tanggal, dalam cakupan toko/brand."""
+    outlets = await _outlets(outlet_ids, brand_ids)
     return {d: cents_to_float(v) for d, v in (await finance_reads.ap_balances_as_of_sen(days, outlet=outlets)).items()}
 
 
@@ -102,6 +108,15 @@ async def comparatives(
         prev = await _metric_between(metric, window.prev_from, window.prev_to, outlet_ids, brand_ids)
         values = {per: await _metric_between(metric, *bounds, outlet_ids, brand_ids) for per, bounds in months.items()}
     rolling = [{"period": per, "value": round(v, 2)} for per, v in values.items()]
+    opname = None
+    if metric in ("cogs", "gross_profit"):       # M-030: bulan yang tokonya belum opname ditandai, bukan dianggap final
+        scope = store_results.outlets_scope(await _outlets(outlet_ids, brand_ids))
+        gaps = await store_results.opname_gaps(months[shift_period(period, -11)][0], months[period][1], scope=scope)
+        for r in rolling:
+            if gaps.get(r["period"]):
+                r["opname_pending"] = len(gaps[r["period"]])
+        opname = {"current": await store_results.opname_note(*month_bounds(period), scope=scope),
+                  "previous": await store_results.opname_note(*month_bounds(prev_period), scope=scope)}
 
     delta = cur - prev
     delta_pct = round((delta / prev) * 100, 2) if prev and window.comparable else None
@@ -117,5 +132,6 @@ async def comparatives(
         "delta_pct": delta_pct,
         **shown,
         "rolling_12m": rolling,
+        "opname": opname,
         "filters": {"outlet_ids": outlet_ids, "brand_ids": brand_ids},
     }

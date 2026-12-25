@@ -17,9 +17,9 @@ from typing import Optional
 from core.db import get_db, serialize
 from core.money import cents_to_float, read_cents, sum_cents
 from services import outlet_reads, sales_days, telegram_service, whatsapp_service, email_service
-from services._finance import reads as finance_reads
+from services._finance import cash_balances, reads as finance_reads, store_results
 from services.cache_service import cache_or_compute
-from core.clock import date_label, now_iso as _now
+from core.clock import date_label, month_bounds, now_iso as _now
 
 logger = logging.getLogger("aurora.owner_digest")
 
@@ -136,7 +136,6 @@ async def build_digest_payload(user: dict | None = None) -> dict:
     from core.clock import today_local
     today = today_local()  # CTL-04: WIB business date (06:00 WIB run → yesterday, not 2 days ago)
     yesterday = today - timedelta(days=1)
-    month_start = today.replace(day=1)
     week_end = today + timedelta(days=7)
 
     # 1) Yesterday revenue per outlet
@@ -159,10 +158,10 @@ async def build_digest_payload(user: dict | None = None) -> dict:
     yesterday_report = await sales_days.day_report(yesterday)
 
     # 2) MTD
-    # Dulu tanpa filter `deleted_at` → penjualan terhapus ikut MTD (berbeda dari briefing/eksekutif). Satu fungsi kini.
-    mtd_sen = await outlet_reads.total_sales_sen(date_from=month_start.isoformat(), date_to=today.isoformat(),
-                                                 status=outlet_reads.SALES_VALIDATED)
-    mtd_revenue = cents_to_float(mtd_sen) if mtd_sen else 0
+    # M-042: Revenue bulan berjalan = pendapatan di Laba Rugi (tanpa service charge & pajak), satu angka di semua layar
+    period_range = month_bounds(today.strftime("%Y-%m"))
+    mtd_revenue = cents_to_float(await store_results.revenue_sen(*period_range))
+    opname = await store_results.opname_note(*period_range)      # M-030: laba belum final bila HPP belum dibukukan
 
     # 3) AP due this week — canonical store is `ap_ledgers` (field: balance)
     ap_due_rows = await finance_reads.find_ap(outstanding=True, due_to=week_end.isoformat(),
@@ -179,8 +178,7 @@ async def build_digest_payload(user: dict | None = None) -> dict:
     pending_count = await approval_service.pending_count(user if user and user.get("id") else None)
 
     # 6) Cash position snapshot
-    from services.cash_position_service import active_cash_balance_sen
-    cash_total = cents_to_float(await active_cash_balance_sen())
+    cash_total = cents_to_float(await cash_balances.total_cash_sen())      # M-005: saldo menurut pembukuan
 
     return {
         "date": today.isoformat(),
@@ -190,6 +188,7 @@ async def build_digest_payload(user: dict | None = None) -> dict:
         "yesterday_report": yesterday_report,
         "mtd_revenue": mtd_revenue,
         "mtd_period": today.strftime("%Y-%m"),
+        "opname": opname,
         "ap_due_total": ap_due_total,
         "ap_due_count": len(ap_due_rows),
         "anomaly_count": anomalies_24h["count"],
@@ -213,7 +212,7 @@ def render_telegram_text(payload: dict) -> str:
     lines = []
     lines.append("*🌅 FnB Group — Daily Digest*")
     lines.append(f"_{date_label(payload['yesterday'])}_\n")
-    lines.append(f"💵 *Cash Position:* {fmt_rp(payload['cash_total'])}")
+    lines.append(f"💵 *Saldo kas & bank (pembukuan):* {fmt_rp(payload['cash_total'])}")
     lines.append(f"💰 *Revenue Kemarin:* {_yesterday_text(payload, fmt_rp)}")
     if payload["yesterday_by_outlet"]:
         lines.append("")
@@ -221,7 +220,9 @@ def render_telegram_text(payload: dict) -> str:
         for o in payload["yesterday_by_outlet"][:6]:
             lines.append(f"  • {o['outlet_name']}: {fmt_rp(o['revenue'])} ({o['transactions']} txn)")
     lines.append("")
-    lines.append(f"📊 *MTD:* {fmt_rp(payload['mtd_revenue'])}")
+    lines.append(f"📊 *Revenue bulan ini:* {fmt_rp(payload['mtd_revenue'])}")
+    if payload["opname"]["note"]:
+        lines.append(f"📦 *{payload['opname']['badge']}.* {payload['opname']['note']}")
     lines.append(f"📋 *AP jatuh tempo 7 hari:* {fmt_rp(payload['ap_due_total'])} ({payload['ap_due_count']} invoice)")
     lines.append(f"⏳ *Pending approvals:* {payload['pending_approvals']}")
     if payload["anomaly_count"]:
@@ -242,9 +243,9 @@ def render_inapp(payload: dict) -> dict:
     return {
         "title": f"\U0001f305 Daily Digest \u2014 {date_label(payload['yesterday'])}",
         "body": (
-            f"Cash {fmt_rp(payload['cash_total'])} | "
+            f"Kas & bank {fmt_rp(payload['cash_total'])} | "
             f"Revenue kemarin {_yesterday_text(payload, fmt_rp)} | "
-            f"MTD {fmt_rp(payload['mtd_revenue'])} | "
+            f"Revenue bulan ini {fmt_rp(payload['mtd_revenue'])} | "
             f"AP 7d {fmt_rp(payload['ap_due_total'])} | "
             f"Pending approval {payload['pending_approvals']} | "
             f"Anomalies {payload['anomaly_count']}"
@@ -260,13 +261,15 @@ def render_whatsapp_text(payload: dict) -> str:
     
     lines = []
     lines.append(f"*FnB Group \u2014 Daily Digest*\n_{date_label(payload['yesterday'])}_\n")
-    lines.append(f"\U0001f4b5 Cash Position: {fmt_rp(payload['cash_total'])}")
+    lines.append(f"\U0001f4b5 Saldo kas & bank (pembukuan): {fmt_rp(payload['cash_total'])}")
     lines.append(f"\U0001f4b0 Revenue Kemarin: {_yesterday_text(payload, fmt_rp)}")
     if payload["yesterday_by_outlet"]:
         lines.append("\n*Per Outlet:*")
         for o in payload["yesterday_by_outlet"][:6]:
             lines.append(f"  - {o['outlet_name']}: {fmt_rp(o['revenue'])} ({o['transactions']} txn)")
-    lines.append(f"\n\U0001f4c8 MTD: {fmt_rp(payload['mtd_revenue'])}")
+    lines.append(f"\n\U0001f4c8 Revenue bulan ini: {fmt_rp(payload['mtd_revenue'])}")
+    if payload["opname"]["note"]:
+        lines.append(f"\U0001f4e6 {payload['opname']['badge']}. {payload['opname']['note']}")
     lines.append(f"\U0001f4cb AP 7d: {fmt_rp(payload['ap_due_total'])} ({payload['ap_due_count']} inv)")
     lines.append(f"\u23f3 Pending: {payload['pending_approvals']}")
     if payload["anomaly_count"]:
@@ -280,14 +283,17 @@ def render_email_html(payload: dict) -> tuple[str, str]:
     """Return (subject, html) for the digest email."""
     fmt_rp = lambda v: f"Rp {int(v):,}".replace(",", ".")
     subject = f"FnB Group \u2014 Daily Digest {date_label(payload['yesterday'])}"
+    opname_row = (f'<tr><td colspan="2" style="padding:6px 0;color:#92400e">{escape(payload["opname"]["badge"])}. '
+                  f'{escape(payload["opname"]["note"])}</td></tr>') if payload["opname"]["note"] else ""
     html = f"""
     <div style="font-family:system-ui,Segoe UI,sans-serif;max-width:600px;margin:0 auto;padding:24px;color:#0f172a">
       <h2 style="margin:0 0 6px">\U0001f305 FnB Group \u2014 Daily Digest</h2>
       <div style="color:#64748b;margin-bottom:16px">{date_label(payload['yesterday'])}</div>
       <table style="width:100%;border-collapse:collapse">
-        <tr><td style="padding:6px 0">\U0001f4b5 Cash Position</td><td style="text-align:right"><b>{fmt_rp(payload['cash_total'])}</b></td></tr>
+        <tr><td style="padding:6px 0">\U0001f4b5 Saldo kas &amp; bank (pembukuan)</td><td style="text-align:right"><b>{fmt_rp(payload['cash_total'])}</b></td></tr>
         <tr><td style="padding:6px 0">\U0001f4b0 Revenue Kemarin</td><td style="text-align:right"><b>{escape(_yesterday_text(payload, fmt_rp))}</b></td></tr>
-        <tr><td style="padding:6px 0">\U0001f4c8 MTD Revenue</td><td style="text-align:right"><b>{fmt_rp(payload['mtd_revenue'])}</b></td></tr>
+        <tr><td style="padding:6px 0">\U0001f4c8 Revenue bulan ini</td><td style="text-align:right"><b>{fmt_rp(payload['mtd_revenue'])}</b></td></tr>
+        {opname_row}
         <tr><td style="padding:6px 0">\U0001f4cb AP 7d</td><td style="text-align:right">{fmt_rp(payload['ap_due_total'])} ({payload['ap_due_count']} inv)</td></tr>
         <tr><td style="padding:6px 0">\u23f3 Pending Approvals</td><td style="text-align:right">{payload['pending_approvals']}</td></tr>
         <tr><td style="padding:6px 0">\u26a0\ufe0f Anomalies (24h)</td><td style="text-align:right">{payload['anomaly_count']} ({payload['anomaly_severe']} severe)</td></tr>

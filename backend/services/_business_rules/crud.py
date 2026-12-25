@@ -8,6 +8,7 @@ from core.audit import log as audit_log
 from core.db import get_db, serialize
 from core.exceptions import NotFoundError
 
+from services._business_rules import changes
 from services._business_rules._common import RULE_TYPE_LABELS, _now
 from services._business_rules.overlaps import detect_overlaps
 from services._business_rules.query import get_rule
@@ -121,23 +122,20 @@ async def update_rule(rule_id: str, patch: dict, *, user: dict) -> dict:
         "active": bool(patch.get("active", before.get("active", True))),
         "effective_from": effective_from,
         "effective_to": effective_to,
-        "updated_at": _now(),
-        "updated_by": user["id"],
     }
     if "name" in patch:
         update["name"] = patch["name"]
     if "description" in patch:
         update["description"] = patch["description"]
 
-    await db.business_rules.update_one({"id": rule_id}, {"$set": update})
-    after = await db.business_rules.find_one({"id": rule_id})
+    after = await changes.save(before, update, user=user)
     await audit_log(
         user_id=user["id"],
         entity_type="business_rule",
         entity_id=rule_id,
         action="update",
-        before=serialize(before),
-        after=serialize(after),
+        before=serialize(changes.snapshot(before)),
+        after=serialize(changes.snapshot(after)),
     )
     out = serialize(after)
     if out.get("active"):
@@ -178,18 +176,14 @@ async def archive_rule(rule_id: str, *, user: dict) -> dict:
     before = await db.business_rules.find_one({"id": rule_id, "deleted_at": None})
     if not before:
         raise NotFoundError("Rule")
-    await db.business_rules.update_one(
-        {"id": rule_id},
-        {"$set": {"active": False, "updated_at": _now(), "updated_by": user["id"]}},
-    )
-    after = await db.business_rules.find_one({"id": rule_id})
+    after = await changes.save(before, {"active": False}, user=user)
     await audit_log(
         user_id=user["id"],
         entity_type="business_rule",
         entity_id=rule_id,
         action="archive",
-        before=serialize(before),
-        after=serialize(after),
+        before=serialize(changes.snapshot(before)),
+        after=serialize(changes.snapshot(after)),
     )
     return serialize(after)
 
@@ -199,18 +193,14 @@ async def activate_rule(rule_id: str, *, user: dict) -> dict:
     before = await db.business_rules.find_one({"id": rule_id, "deleted_at": None})
     if not before:
         raise NotFoundError("Rule")
-    await db.business_rules.update_one(
-        {"id": rule_id},
-        {"$set": {"active": True, "updated_at": _now(), "updated_by": user["id"]}},
-    )
-    after = await db.business_rules.find_one({"id": rule_id})
+    after = await changes.save(before, {"active": True}, user=user)
     await audit_log(
         user_id=user["id"],
         entity_type="business_rule",
         entity_id=rule_id,
         action="activate",
-        before=serialize(before),
-        after=serialize(after),
+        before=serialize(changes.snapshot(before)),
+        after=serialize(changes.snapshot(after)),
     )
     out = serialize(after)
     overlaps = await detect_overlaps(
@@ -239,5 +229,5 @@ async def delete_rule(rule_id: str, *, user: dict) -> None:
         entity_type="business_rule",
         entity_id=rule_id,
         action="delete",
-        before=serialize(before),
+        before=serialize(changes.snapshot(before)),
     )

@@ -103,6 +103,7 @@ async def _tool_get_pl_summary(params: dict, *, user: dict) -> Any:
             "period": kpi.get("period"),
             "revenue": kpi.get("sales_mtd", 0),
             "wtd": kpi.get("sales_wtd", 0),
+            "profit_status": (kpi.get("opname") or {}).get("note") or "HPP sudah dibukukan",      # M-030
             "ap_exposure": kpi.get("ap_exposure", 0),
             "inventory_value": kpi.get("inventory_value", 0),
         }

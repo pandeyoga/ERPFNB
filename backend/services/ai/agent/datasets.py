@@ -93,10 +93,16 @@ DATASETS: dict[str, Dataset] = {d.id: d for d in [
     Dataset("sales_daily", "Penjualan harian per toko", "daily_sales", SALES_PERMS, {
         "sales_date": F("sales_date", "date", "Tanggal"), "outlet_id": _o(), "brand_id": _b(),
         "status": F("status", label="Status (validated = resmi)"),
-        "grand_total": F("grand_total", "money", "Penjualan (grand total)"),
+        "grand_total": F("grand_total", "money", "Total diterima dari tamu (termasuk service charge & pajak)"),
         "transaction_count": F("transaction_count", "num", "Jumlah transaksi"),
         "service_charge": F("service_charge", "money", "Service charge"), "tax_amount": F("tax_amount", "money", "Pajak"),
-    }, "Satu baris per toko per hari. Angka resmi: status = validated.", "sales_date", "outlet_id", "brand_id"),
+        "cash_difference": F("cash_difference", "money", "Selisih uang laci (kosong = belum dihitung, minus = kurang)"),
+        "cash_difference_reason": F("cash_difference_reason", label="Alasan selisih uang laci"),
+    }, "Satu baris per toko per hari. Angka resmi: status = validated. Penjualan/revenue = net_sales, bukan grand_total.",
+        "sales_date", "outlet_id", "brand_id",
+        computed={"net_sales": (lambda r: (r.get("grand_total") or 0) - (r.get("service_charge") or 0) - (r.get("tax_amount") or 0),
+                                "Penjualan (revenue), tanpa service charge & pajak")},      # M-042 = outlet_reads.net_sales_sen
+        money_computed=("net_sales",), computed_needs={"net_sales": ("grand_total", "service_charge", "tax_amount")}),
     Dataset("sales_channels", "Penjualan per channel (dine-in, GoFood, …)", "daily_sales", SALES_PERMS, {
         "sales_date": F("sales_date", "date", "Tanggal"), "outlet_id": _o(), "brand_id": _b(), "status": F("status"),
         "channel": F("channels.channel", label="Channel"), "gross": F("channels.gross", "money", "Gross"),
@@ -197,7 +203,7 @@ DATASETS: dict[str, Dataset] = {d.id: d for d in [
         "txn_date": F("txn_date", "date", "Tanggal"), "doc_no": F("doc_no", label="No. dokumen"), "outlet_id": _o(),
         "type": F("type", label="Jenis (purchase/replenish/adjustment)"), "amount": F("amount", "money", "Nominal"),
         "description": F("description", label="Keterangan"), "status": F("status"),
-        "category_id": F("category_id", "str", "Kategori", "categories"),
+        "category_name": F("category_name", label="Kategori"),
     }, "", "txn_date", "outlet_id"),
     Dataset("inventory_movements", "Mutasi stok", "inventory_movements", INV_PERMS, {
         "movement_date": F("movement_date", "date", "Tanggal"), "outlet_id": _o(),
@@ -364,7 +370,9 @@ DATASETS: dict[str, Dataset] = {d.id: d for d in [
 # Kamus metrik: definisi resmi agar angka AI sama dengan laporan.
 METRICS = [
     {"id": "revenue", "label": "Penjualan (revenue)", "dataset": "sales_daily",
-     "rumus": "sum(grand_total) dengan status = validated", "sumber_resmi": "GET /api/executive/sales-trend, laporan Daily Sales"},
+     "rumus": "sum(net_sales) dengan status = validated (tanpa service charge & pajak, sama dengan pendapatan Laba Rugi)",
+     "sumber_resmi": "GET /api/executive/sales-trend, laporan Daily Sales"},
+    {"id": "received", "label": "Total diterima dari tamu", "dataset": "sales_daily", "rumus": "sum(grand_total), status = validated"},
     {"id": "transactions", "label": "Jumlah transaksi", "dataset": "sales_daily", "rumus": "sum(transaction_count), status = validated"},
     {"id": "avg_ticket", "label": "Rata-rata per transaksi", "dataset": "sales_daily", "rumus": "revenue ÷ transactions"},
     {"id": "channel_net", "label": "Net sales per channel", "dataset": "sales_channels", "rumus": "sum(net) per channel, status = validated"},

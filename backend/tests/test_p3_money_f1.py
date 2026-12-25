@@ -224,7 +224,9 @@ GOLDEN = {   # diambil dari kode SEBELUM konversi (commit A, jam beku) dengan P3
 # Perubahan SAH (M-023, dinyatakan, bukan drift): bulan berjalan dibandingkan dengan rentang hari yang sama, jadi kolom
 # `prev_*` = 1–13 Nov (dulu November penuh, termasuk penyusutan akhir bulan) dan ada blok `compare`. Total periode ini
 # tidak berubah (sidik `tb` & `pl_outlet` periode yang sama tetap).
-_SESUDAH = {"pl": "78:64423734.35:9de59b3b13bd35b7"}
+_SESUDAH = {"pl": "78:64423734.35:9de59b3b13bd35b7",
+            # Keputusan pemilik 2026-12-25 (paket F): saldo kas = pembukuan, bukan angka ketikan (M-005)
+            "cash_pos": "32:-59374906.82:c6f031009b681fbe"}
 
 
 async def _f1_consistent(db) -> None:

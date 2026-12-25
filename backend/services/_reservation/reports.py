@@ -5,7 +5,7 @@ from typing import Optional
 
 from core.db import get_db
 from core.clock import today_local
-from core.money import cents_to_float
+from core.money import cents_to_float, read_cents
 
 
 async def active_counts_on(day: str, outlet_ids: list[str]) -> dict[str, tuple[int, int]]:
@@ -18,6 +18,24 @@ async def active_counts_on(day: str, outlet_ids: list[str]) -> dict[str, tuple[i
         c[0] += 1
         c[1] += int(r.get("pax") or 0)
     return {k: (v[0], v[1]) for k, v in out.items()}
+
+
+async def deposits_moved_on(outlet_id: str, day: str) -> list[dict]:
+    """Fungsi baca resmi: uang muka yang diterima (`way` = "in") dan dikembalikan ("out") satu toko pada satu tanggal, dengan
+    metode bayarnya. Dipakai pembanding hitungan uang laci (M-228)."""
+    out: list[dict] = []
+    async for r in get_db().reservations.find(
+            {"outlet_id": outlet_id, "deleted_at": None, "$or": [{"dp_received_date": day}, {"dp_refund_date": day}]},
+            {"_id": 0, "dp_received_date": 1, "dp_refund_date": 1, "dp_payment_method": 1, "dp_payment_method_id": 1, "dp_refund_method": 1,
+             "deposit_amount": 1, "deposit_amount_sen": 1, "dp_refund_amount": 1, "dp_refund_amount_sen": 1}):
+        amount = read_cents(r, "deposit_amount")
+        if r.get("dp_received_date") == day:
+            out.append({"way": "in", "method": r.get("dp_payment_method"), "payment_method_id": r.get("dp_payment_method_id"),
+                        "amount_sen": amount})
+        if r.get("dp_refund_date") == day:      # tanpa metode tercatat = dikembalikan tunai (sama dengan jurnalnya)
+            out.append({"way": "out", "method": r.get("dp_refund_method") or r.get("dp_payment_method") or "cash", "payment_method_id": None,
+                        "amount_sen": amount if r.get("dp_refund_amount_sen") is None else read_cents(r, "dp_refund_amount")})
+    return out
 
 
 async def pending_count(outlet_ids: Optional[list[str]]) -> int:

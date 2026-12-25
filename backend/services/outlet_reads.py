@@ -15,14 +15,37 @@ from __future__ import annotations
 import re
 from typing import Any, Optional
 
-from core.clock import date_label, local_date_str
+from core.clock import date_label, local_date_str, month_bounds
 from core.db import get_db
+from core.money import read_cents
 from utils.query_parts import put, put_not, put_range
 
 SALES_VALIDATED = "validated"
 SALES_AWAITING_VALIDATION = "submitted"   # antrean validasi Finance (dulu sebagian konsumen memakai "pending_validation")
 URGENT_PENDING_STATUSES = ("submitted", "approving")
 URGENT_APPROVED = "approved"
+URGENT_NOT_REJECTED = (*URGENT_PENDING_STATUSES, URGENT_APPROVED)      # uangnya sudah keluar, disetujui atau belum
+
+
+# M-042 (keputusan pemilik 2026-12-25): Revenue/Penjualan di semua layar = TANPA service charge & pajak, sesudah diskon
+# voucher — sama dengan pendapatan Laba Rugi toko itu. Yang dibayar tamu (`grand_total`) = "Total diterima" (`received`).
+def net_sales_sen(doc: dict) -> int:
+    """Penjualan (sen) satu daily_sales: total diterima − service charge − pajak."""
+    return read_cents(doc, "grand_total") - read_cents(doc, "service_charge") - read_cents(doc, "tax_amount")
+
+
+NET_SALES_FIELDS = {f: 1 for n in ("grand_total", "service_charge", "tax_amount") for f in (n, f"{n}_sen")}   # proyeksi
+
+# Σ integer sen (ADR-0012) bahan `net_sales_sen` untuk agregasi; dijadikan satu angka di `_net_row`.
+_SALES_SUMS = {"received": {"$sum": {"$ifNull": ["$grand_total_sen", 0]}},
+               "service_charge": {"$sum": {"$ifNull": ["$service_charge_sen", 0]}},
+               "tax": {"$sum": {"$ifNull": ["$tax_amount_sen", 0]}},
+               "trx": {"$sum": {"$ifNull": ["$transaction_count", 0]}}}
+
+
+def _net_row(row: dict) -> dict:
+    received, sc, tax = (int(row[k] or 0) for k in ("received", "service_charge", "tax"))
+    return {**row, "received": received, "service_charge": sc, "tax": tax, "total": received - sc - tax}
 
 
 def _sales_q(*, sales_id: Optional[str] = None, status: Any = None, status_not: Any = None, outlet: Any = None,
@@ -119,39 +142,34 @@ async def has_any_sales() -> bool:
 
 async def sales_totals(*, group_by: Optional[str] = None, order: Optional[str] = None, limit: Optional[int] = None,
                        **crit) -> list[dict]:
-    """Σ per grup (`group_by` = "outlet_id" / "brand_id" / "sales_date" / None): `{"_id", "total" (Σ grand_total sen),
+    """Σ per grup (`group_by` = "outlet_id" / "brand_id" / "sales_date" / None), nominal dalam sen: `{"_id", "total"
+    (penjualan tanpa service charge & pajak, `net_sales_sen`), "received" (total diterima dari tamu), "service_charge", "tax",
     "trx" (Σ transaction_count), "days" (jumlah dokumen)}`. `order` = "total_desc" (terbesar dulu) / "key" (kunci
     grup menaik) / None (urutan agregasi); `limit` = maks. grup."""
-    pipeline: list[dict] = [
+    rows = [_net_row(r) for r in await get_db().daily_sales.aggregate([
         {"$match": _sales_q(**crit)},
-        {"$group": {"_id": f"${group_by}" if group_by else None,
-                    "total": {"$sum": {"$ifNull": ["$grand_total_sen", 0]}},   # ADR-0012: Σ integer sen
-                    "trx": {"$sum": {"$ifNull": ["$transaction_count", 0]}},
-                    "days": {"$sum": 1}}},
-    ]
+        {"$group": {"_id": f"${group_by}" if group_by else None, **_SALES_SUMS, "days": {"$sum": 1}}},
+        *([{"$sort": {"_id": 1}}] if order == "key" else []),
+    ]).to_list(None)]
     if order == "total_desc":
-        pipeline.append({"$sort": {"total": -1}})
-    elif order == "key":
-        pipeline.append({"$sort": {"_id": 1}})
-    return await get_db().daily_sales.aggregate(pipeline).to_list(limit)
+        rows.sort(key=lambda r: -r["total"])
+    return rows[:limit] if limit else rows
 
 
 async def total_sales_sen(**crit) -> int:
-    """Σ grand_total (sen) daily_sales yang cocok."""
+    """Σ penjualan (sen, tanpa service charge & pajak) daily_sales yang cocok."""
     rows = await sales_totals(**crit)
-    return int(rows[0]["total"] or 0) if rows else 0
+    return rows[0]["total"] if rows else 0
 
 
 async def sales_by_day_outlet(**crit) -> list[dict]:
-    """Σ per (tanggal, toko): `{"date", "outlet_id", "total" (sen), "trx"}` — dasar "toko mana sudah melapor hari itu"
-    (`services/sales_days.py`). Hari tanpa laporan tidak punya baris (bukan baris bernilai 0)."""
-    rows = await get_db().daily_sales.aggregate([
+    """Σ per (tanggal, toko): `{"date", "outlet_id", "total" (sen, tanpa service charge & pajak), "trx"}` — dasar "toko mana
+    sudah melapor hari itu" (`services/sales_days.py`). Hari tanpa laporan tidak punya baris (bukan baris bernilai 0)."""
+    rows = [_net_row(r) for r in await get_db().daily_sales.aggregate([
         {"$match": _sales_q(**crit)},
-        {"$group": {"_id": {"date": "$sales_date", "outlet_id": "$outlet_id"},
-                    "total": {"$sum": {"$ifNull": ["$grand_total_sen", 0]}},   # ADR-0012: Σ integer sen
-                    "trx": {"$sum": {"$ifNull": ["$transaction_count", 0]}}}},
-    ]).to_list(None)
-    return [{"date": r["_id"].get("date"), "outlet_id": r["_id"].get("outlet_id"), "total": int(r["total"] or 0),
+        {"$group": {"_id": {"date": "$sales_date", "outlet_id": "$outlet_id"}, **_SALES_SUMS}},
+    ]).to_list(None)]
+    return [{"date": r["_id"].get("date"), "outlet_id": r["_id"].get("outlet_id"), "total": r["total"],
              "trx": int(r["trx"] or 0)} for r in rows]
 
 
@@ -174,13 +192,8 @@ async def service_charge_by_outlet(**crit) -> dict[str, int]:
 
 
 async def sum_net_revenue_sen(**crit) -> int:
-    """Σ pendapatan bersih (sen) = Σ `revenue_buckets.amount_sen` (tanpa pajak & service charge; FIN-12)."""
-    rows = await get_db().daily_sales.aggregate([
-        {"$match": _sales_q(**crit)},
-        {"$unwind": {"path": "$revenue_buckets", "preserveNullAndEmptyArrays": False}},
-        {"$group": {"_id": None, "total": {"$sum": {"$ifNull": ["$revenue_buckets.amount_sen", 0]}}}},   # F3: sen
-    ]).to_list(1)
-    return int(rows[0]["total"] or 0) if rows else 0
+    """Dasar insentif penjualan (sen) = angka Penjualan yang sama dengan layar lain, jadi sesudah diskon voucher (M-042)."""
+    return await total_sales_sen(**crit)
 
 
 # ───────────────────────────── kas kecil ─────────────────────────────
@@ -221,14 +234,24 @@ async def count_petty_cash(**crit) -> int:
     return await get_db().petty_cash_transactions.count_documents(_pc_q(**crit))
 
 
+async def sum_petty_cash_purchases_sen(outlet_id: str, month: str) -> int:
+    """Σ belanja kas kecil toko sebulan (`YYYY-MM`), sen: yang sudah dibukukan + yang menunggu persetujuan (batas sebulan M-382)."""
+    first, last = month_bounds(month)
+    rows = await get_db().petty_cash_transactions.aggregate([
+        {"$match": _pc_q(outlet=outlet_id, type_="purchase", status=["posted", *_pc_pending()], date_from=first, date_to=last)},
+        {"$group": {"_id": None, "total": {"$sum": {"$ifNull": ["$amount_sen", 0]}}}},
+    ]).to_list(1)
+    return int(rows[0]["total"] or 0) if rows else 0
+
+
 # ───────────────────────────── urgent purchase ─────────────────────────────
 
-def _up_q(*, outlet: Any = None, status: Any = None, pending: bool = False, date_from: Optional[str] = None,
-          date_before: Optional[str] = None) -> dict:
+def _up_q(*, outlet: Any = None, status: Any = None, pending: bool = False, on: Optional[str] = None,
+          date_from: Optional[str] = None, date_before: Optional[str] = None) -> dict:
     q: dict = {"deleted_at": None}
     put(q, "outlet_id", outlet)
     put(q, "status", list(URGENT_PENDING_STATUSES) if pending else status)
-    put_range(q, "purchase_date", gte=date_from, lt=date_before)
+    put_range(q, "purchase_date", on=on, gte=date_from, lt=date_before)
     return q
 
 

@@ -12,6 +12,7 @@ import pytest
 
 from tests.kasbon import pay_advance
 from tests.race import race, yield_db_ops
+from tests.staff_days import fill_days
 from tests.test_p3_hr_races import A, B, STAFF, _base, _code, _one_winner, app, call, db, run  # noqa: F401 (fixture)
 
 N = 4
@@ -39,6 +40,7 @@ async def _sales(db, day: str, sc: int, rev: int = 1_000_000) -> None:
 
 
 async def _approved(app, period="2026-12", **body) -> dict:
+    await fill_days(period)
     s = (await call(app, "POST", f"{SC}/calculate", {"period": period, "outlet_id": "o-1", **body})).json()["data"]
     r = await call(app, "POST", f"{SC}/{s['id']}/approve", user=B)
     assert r.status_code == 200, r.text
@@ -136,6 +138,7 @@ def test_m363_cancel_refused_once_in_approved_payroll(app, db, today):
     async def go():
         from services import hr_service
         await _base(db)
+        await db.employees.update_one({"id": "e-1"}, {"$set": {"join_date": "2026-12-01"}})      # M-369: payroll pertama Desember
         await _sales(db, "2026-12-10", 100_000)
         s = await _approved(app)
         early = await call(app, "POST", f"{SC}/{s['id']}/cancel", {"reason": "Belum diposting"}, user=B)
@@ -213,6 +216,7 @@ def test_m383_deductions_follow_admin_rule_and_say_where_from(app, db, today):
         await _base(db)
         await _sales(db, "2026-12-10", 100_000)
         url = f"{SC}/policy?outlet_id=o-1&period=2026-12"
+        await fill_days("2026-12")
         default = (await call(app, "GET", url)).json()["data"]
         rule = await br.create_rule({"rule_type": "service_charge_policy", "scope_type": "group", "scope_id": "*",
                                      "rule_data": {"service_charge_pct": 0.05, "lb_pct": 0.02, "ld_pct": 0.01},
@@ -253,6 +257,7 @@ def test_m368_slip_lines_add_up_with_overtime_refund_and_npwp(app, db, today):
         master = {"basic_salary": 20_000_000, "bpjs_enrolled": True, "ptkp_status": "TK/0", "npwp": "001234567890000",
                   "components": [{"code": "TUNJ_MAKAN", "name": "Tunjangan Makan", "amount": 500_000}]}
         await hr_service.set_salary_master("e-1", master, user=A)
+        await db.employees.update_one({"id": "e-1"}, {"$set": {"join_date": "2026-11-01"}})      # M-369: tanpa payroll Jan–Okt
         nov = await hr_service.create_payroll({"period": "2026-11", "outlet_id": "o-1"}, user=A)
         await hr_service.approve_payroll(nov["id"], user=B)
         await hr_service.post_payroll(nov["id"], user=B)

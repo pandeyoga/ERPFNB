@@ -383,6 +383,7 @@ async def refund_deposit(reservation_id: str, *, user_id: str, method: Optional[
 
     return await _transition(doc, HELD, "refunding", "refunded", user_id=user_id, plan=plan,
                              set_fields={"dp_refunded_at": _now(), "dp_refunded_by": user_id, "dp_refund_date": date,
+                                         "dp_refund_method": "bank" if bank_account_id else method or doc.get("dp_payment_method") or "cash",
                                          **({"dp_refund_reference": reference} if reference else {}),
                                          **({"dp_refund_reason": reason} if reason else {})},
                              message="DP tidak berstatus lunas/menunggu pengembalian — muat ulang halaman")

@@ -25,6 +25,7 @@ from services._scheduler.jobs import (
     job_data_invariants,
     job_inventory_batch_expiry,
     job_ops_heartbeat,
+    job_held_money,
 )
 
 
@@ -87,3 +88,6 @@ def _ensure_registered() -> None:
                           "scheduler & sesi QA AI dipindah ke <koleksi>_archive (otomatis — dulu hanya manual); cache OCR "
                           "dihapus; percakapan/run/file AI, log WA & riwayat otomasi dihapus sesuai retention_days "
                           "kebijakan AI (UU PDP). Menggantikan job ai_retention.")
+    _register("held_money", "Uang Belum Masuk Bank", "20 8 * * *", job_held_money,
+              description="Harian 08:20 WIB: uang tunai toko yang belum disetor dan uang kartu/QRIS yang belum masuk bank "
+                          "melewati batas hari (Business Rules › Control limits) → manajer toko + ringkasan ke keuangan.")

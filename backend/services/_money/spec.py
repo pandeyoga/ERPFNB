@@ -61,9 +61,12 @@ MONEY_SPEC: dict[str, CollSpec] = {
                                                              "related_pr_amount")),
     # F3 — kas/bank, kas kecil & penjualan harian. Baris larik penjualan harian: kosong = 0 (form lama mengirim "").
     "daily_sales": CollSpec(version=1, scalars=("grand_total", "service_charge", "tax_amount", "voucher_discount_amount",
-                                                "service_charge_expected", "service_charge_variance"),
+                                                "service_charge_expected", "service_charge_variance",
+                                                "cash_counted", "cash_expected", "cash_difference"),    # M-228: uang laci
                             arrays={"channels": ("gross", "discount", "net"), "payment_breakdown": ("amount",),
-                                    "revenue_buckets": ("amount",), "reopen_history": ("grand_total",)},
+                                    "revenue_buckets": ("amount",), "reopen_history": ("grand_total",),
+                                    "cash_counts": ("counted_cash", "opening_float"), "cash_breakdown": ("amount",),
+                                    "cash_count_history": ("counted", "expected", "difference")},
                             zero_default=("service_charge", "tax_amount", "voucher_discount_amount", "channels.gross",
                                           "channels.discount", "channels.net", "payment_breakdown.amount",
                                           "revenue_buckets.amount")),
@@ -79,8 +82,10 @@ MONEY_SPEC: dict[str, CollSpec] = {
     "bank_recon_sessions": CollSpec(version=1, scalars=("total_inflow", "total_outflow", "amount_tol"),
                                     zero_default=("total_inflow", "total_outflow")),
     "bank_recon_row_claims": CollSpec(version=1, scalars=("amount",)),
-    "daily_close_records": CollSpec(version=1, scalars=("sales_total", "petty_cash_balance"),
-                                    arrays={"checklist": ("grand_total", "balance")}),
+    "daily_close_records": CollSpec(version=1, scalars=("sales_total", "petty_cash_balance", "cash_counted", "cash_expected",
+                                                        "cash_difference"),
+                                    arrays={"checklist": ("grand_total", "balance"), "cash_breakdown": ("amount",),
+                                            "cash_counts": ("counted_cash", "opening_float")}),
     "urgent_purchases": CollSpec(version=1, scalars=("total",)),
     # F5 — payroll, HR & pajak. Larik bersarang ditulis `<larik>.<larik anak>` (`employees.allowances`). Rincian hitung
     # pajak/BPJS (`pph21_detail`, `pph21_components`, `bpjs_detail`, `by_type`) tetap rupiah: keluaran mesin

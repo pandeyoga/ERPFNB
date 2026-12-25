@@ -60,6 +60,7 @@ function SlipBreakdown({ pid, emp }) {
     <div className="grid gap-4 sm:grid-cols-2 text-xs" data-testid={`payroll-emp-breakdown-${emp._idx}`}>
       {group("Pendapatan", slip.earnings, "Total Pendapatan", slip.total_earnings)}
       {group("Potongan", slip.deductions, "Total Potongan", slip.total_deductions)}
+      {slip.note && <p className="text-muted-foreground sm:col-span-2">{slip.note}</p>}
     </div>
   );
 }

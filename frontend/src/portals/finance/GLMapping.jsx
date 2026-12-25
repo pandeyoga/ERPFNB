@@ -3,7 +3,8 @@
  * Audit 30 Nov F3b: jurnal otomatis (penjualan, pembelian, payroll, kas & bank, pajak) memakai kunci logis yang
  * dipetakan ke akun COA. Layar ini menampilkan semua kunci per kelompok dengan status (terpetakan / belum diisi /
  * bermasalah), memilih akun (divalidasi: bisa diposting & jenisnya cocok), dan "Isi Otomatis" dari kode akun standar.
- * API: GET/PUT /api/finance/gl-mapping, POST /api/finance/gl-mapping/autofill.
+ * Kategori kas kecil toko → akun beban (M-240) diatur di kartu terakhir, disimpan lewat bar yang sama.
+ * API: GET/PUT /api/finance/gl-mapping, POST /api/finance/gl-mapping/autofill, PUT /api/finance/gl-mapping/petty-cash-categories.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link2, Wand2, CheckCircle2, AlertTriangle, CircleDashed } from "lucide-react";
@@ -23,6 +24,7 @@ import { FormActionBar } from "@/components/shared/UnsavedChanges";
 import { confirmDialog } from "@/components/shared/confirmDialog";
 import { toast } from "sonner";
 import { coaOption, errMsg, usePostableCoa } from "./cashBankShared";
+import PettyCashCategories, { categoryPayload } from "./PettyCashCategories";
 
 const TYPE_LABEL = { asset: "aset", liability: "kewajiban", equity: "ekuitas", revenue: "pendapatan", expense: "beban", cogs: "HPP" };
 const STATUS = {
@@ -37,6 +39,7 @@ export default function GLMapping() {
   const coas = usePostableCoa();
   const [data, setData] = useState(null);
   const [draft, setDraft] = useState({});
+  const [catDraft, setCatDraft] = useState({});
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
@@ -45,7 +48,8 @@ export default function GLMapping() {
   }, []);
   useEffect(() => { load(); }, [load]);
 
-  const dirty = Object.keys(draft).length > 0;
+  const changed = Object.keys(draft).length + Object.keys(catDraft).length;
+  const dirty = changed > 0;
   const byGroup = useMemo(() => {
     const out = {};
     (data?.rows || []).forEach((r) => { (out[r.group] = out[r.group] || []).push(r); });
@@ -53,10 +57,18 @@ export default function GLMapping() {
   }, [data]);
 
   const save = async () => {
+    const cats = categoryPayload(data.petty_cash_categories || [], catDraft);
+    if (cats.error) { toast.error(cats.error); return; }
     setSaving(true);
     try {
-      const res = unwrap(await api.put("/finance/gl-mapping", { mapping: draft }));
-      setData(res); setDraft({});
+      if (Object.keys(draft).length) {
+        const res = unwrap(await api.put("/finance/gl-mapping", { mapping: draft }));
+        setData(res); setDraft({});
+      }
+      if (cats.categories.length) {
+        const rows = unwrap(await api.put("/finance/gl-mapping/petty-cash-categories", cats));
+        setData((d) => ({ ...d, petty_cash_categories: rows })); setCatDraft({});
+      }
       toast.success("Pemetaan akun disimpan");
     } catch (e) { toast.error(errMsg(e, "Gagal menyimpan pemetaan")); }
     finally { setSaving(false); }
@@ -149,11 +161,12 @@ export default function GLMapping() {
           <DataTable columns={columns} rows={byGroup[g] || []} keyField="key" rowTestIdPrefix="glmap-row" stickyHeader={false} />
         </div>
       ))}
+      <PettyCashCategories saved={data.petty_cash_categories} draft={catDraft} setDraft={setCatDraft} coas={coas} canManage={canManage} />
       {canManage && (
         <FormActionBar dirty={dirty} hint="Pilih akun untuk tiap kegunaan, lalu simpan." testId="glmap-actions">
-          <Button variant="outline" onClick={() => setDraft({})} disabled={!dirty || saving}>Batal</Button>
+          <Button variant="outline" onClick={() => { setDraft({}); setCatDraft({}); }} disabled={!dirty || saving}>Batal</Button>
           <Button onClick={save} disabled={!dirty || saving} data-testid="glmap-save">
-            {saving ? "Menyimpan…" : `Simpan${dirty ? ` (${Object.keys(draft).length})` : ""}`}
+            {saving ? "Menyimpan…" : `Simpan${dirty ? ` (${changed})` : ""}`}
           </Button>
         </FormActionBar>
       )}

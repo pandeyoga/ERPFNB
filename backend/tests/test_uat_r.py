@@ -31,6 +31,7 @@ async def _payroll(app) -> dict:
 def test_r1_payroll_dengan_service_charge_belum_diposting_ditolak_sampai_dikonfirmasi(app, db, today):
     async def go():
         await _base(db)
+        await db.employees.update_one({"id": "e-1"}, {"$set": {"join_date": "2026-12-01"}})      # M-369: payroll pertama Desember
         await _sales(db, "2026-12-10", 100_000)
         s = await _approved(app)
         p = await _payroll(app)
@@ -67,6 +68,7 @@ def test_r1_service_charge_yang_belum_dihitung_dan_insentif_ikut_diperingatkan(a
     async def go():
         from services import hr_service
         await _base(db)
+        await db.employees.update_one({"id": "e-1"}, {"$set": {"join_date": "2026-12-01"}})      # M-369: payroll pertama Desember
         p0 = await _payroll(app)                                     # belum ada penjualan → tidak ada yang tertinggal
         await call(app, "POST", f"{PR}/{p0['id']}/cancel", {"reason": "Buat ulang"})
         await _sales(db, "2026-12-10", 100_000)
@@ -86,6 +88,7 @@ def test_r1_service_charge_yang_belum_dihitung_dan_insentif_ikut_diperingatkan(a
 def test_r1_service_charge_terposting_tidak_menahan_payroll(app, db, today):
     async def go():
         await _base(db)
+        await db.employees.update_one({"id": "e-1"}, {"$set": {"join_date": "2026-12-01"}})      # M-369: payroll pertama Desember
         await _sales(db, "2026-12-10", 100_000)
         s = await _approved(app)
         await call(app, "POST", f"{SC}/{s['id']}/post", {"confirm_incomplete": True}, user=B)
