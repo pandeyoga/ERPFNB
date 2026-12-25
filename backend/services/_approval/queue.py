@@ -13,7 +13,7 @@ from typing import Optional
 from core.clock import date_label
 from core.db import get_db, serialize
 from core.exceptions import NotFoundError
-from core.money import cents_to_float, read_cents, sum_cents
+from core.money import HALF_UP, cents_to_float, read_cents, sum_cents, to_cents
 from core.security import SCOPE_ALL_KEY, attach_outlet_scope, doc_in_scope, has_group_scope, load_scoped
 
 from models.leave_request import LEAVE_TYPES
@@ -79,6 +79,34 @@ def _shortage_summary(d: dict) -> str:
              for ln in d.get("lines") or [] if float(ln.get("qty_short") or 0) > 0]
     more = f" dan {len(short) - 3} barang lain" if len(short) > 3 else ""
     return f"Kurang: {', '.join(short[:3])}{more}. Alasan: {d.get('shortage_reason') or '-'}"
+
+
+def _variance_lines(d: dict) -> list[dict]:
+    return (d.get("match") or {}).get("lines") or []
+
+
+def _variance_sen(d: dict) -> int:
+    """Selisih invoice vendor dengan PO (sen): total invoice bila itu yang menyimpang, selain itu Σ selisih harga per barang."""
+    m = d.get("match") or {}
+    if m.get("total_variance"):
+        return abs(to_cents(m.get("diff_total") or 0, rounding=HALF_UP))
+    return sum(abs(to_cents(ln.get("diff") or 0, rounding=HALF_UP)) for ln in _variance_lines(d))
+
+
+def _variance_summary(d: dict) -> str:
+    """"Beras 10 kg: harga PO Rp 12.000, harga invoice Rp 15.000. Invoice INV-7"."""
+    units = {ln.get("po_line_index"): ln.get("unit") or "" for ln in d.get("lines") or []}
+    price = [f"{ln.get('item_name') or 'Barang'} {fmt_qty(ln.get('qty'))} {units.get(ln.get('po_line_index'), '')}".strip()
+             + f": harga PO {rp(to_cents(ln.get('po_unit_cost') or 0, rounding=HALF_UP))}, "
+               f"harga invoice {rp(to_cents(ln.get('invoice_unit_cost') or 0, rounding=HALF_UP))}" for ln in _variance_lines(d)]
+    m = d.get("match") or {}
+    parts = [*price[:3], *([f"dan {len(price) - 3} barang lain"] if len(price) > 3 else [])]
+    if m.get("total_variance"):
+        parts.append(f"Total invoice {rp(to_cents(m.get('invoice_total') or 0, rounding=HALF_UP))}, "
+                     f"total menurut PO {rp(to_cents(m.get('gr_total') or 0, rounding=HALF_UP))}")
+    if d.get("invoice_no"):
+        parts.append(f"Invoice {d['invoice_no']}")
+    return ". ".join(parts)
 
 
 def _pr_summary(d: dict) -> str:
@@ -276,6 +304,21 @@ ENTITY_QUERY_PROFILES = {
         "link": lambda d: f"/inventory/transfers/{d.get('id')}",
         "secondary": "to_outlet_id",
     },
+    # M-160/M-163: harga invoice vendor ≠ harga PO. Keputusannya satu (`procurement_service.approve_match_variance`); tidak ada
+    # "tolak": selama belum disetujui hutangnya tidak bisa dibayar, atau GR-nya dibatalkan di Procurement
+    "gr_price_variance": {
+        "collection": "goods_receipts",
+        "statuses": ["variance"],
+        "status_field": "match_status",
+        "amount_label": "Selisih",
+        "describe": lambda d: d.get("doc_no") or (d.get("id", "")[:8]),
+        "summary": _variance_summary,
+        "link": lambda d: f"/procurement/gr/{d.get('id')}",
+        "secondary": "vendor_id",
+        "approve_label": "Setujui selisih",
+        "can_reject": False,
+        "note_label": "Catatan persetujuan",
+    },
     "ar_invoice": {
         "collection": "ar_invoices",
         "statuses": ["submitted", "awaiting_approval"],
@@ -332,6 +375,7 @@ QUEUE_ENTITY_LABELS = {
     "stock_opname":      "Selisih Opname",
     "stock_waste":       "Bahan Terbuang",
     "transfer_shortage": "Kiriman Kurang",
+    "gr_price_variance": "Selisih Harga Barang Datang",
     "ar_invoice":        "AR Invoice",
     "ar_invoice_send":   "Kirim AR Invoice",
     "payment_cancellation": "Pembatalan Payment",
@@ -359,6 +403,7 @@ def default_required_perms(entity_type: str) -> list[str]:
         "stock_opname":     ["inventory.opname.approve"],
         "stock_waste":      ["outlet.waste.approve"],
         "transfer_shortage": ["inventory.transfer.approve_loss"],
+        "gr_price_variance": ["procurement.gr.match_approve"],
         "ar_invoice":       ["finance.payment.approve"],
         "ar_invoice_send":  ["finance.ar.send"],
         "payment_cancellation": [*FINANCE_MANAGER, *EXECUTIVE, *OWNER],    # penyetuju di matriks Payment bawaan
@@ -384,12 +429,16 @@ def legacy_amount(entity_type: str, entity: dict) -> float:
         return cents_to_float(abs(read_cents(entity, "total_value")))
     if entity_type == "overtime":
         return float(entity.get("hours", 0) or 0)
+    if entity_type == "gr_price_variance":
+        return cents_to_float(_variance_sen(entity))
     field = _LEGACY_AMOUNT_FIELD.get(entity_type)
     return cents_to_float(read_cents(entity, field)) if field else 0.0
 
 
 # Dokumen persetujuan yang memang tidak bernominal uang (cuti = hari, lembur = jam)
 NO_NOMINAL_TYPES = ("leave_request", "overtime")
+# Yang dilepas lebih besar daripada nominal antreannya (selisih harga → seluruh hutang GR bisa dibayar): hanya lewat aplikasi
+_APP_ONLY_TYPES = ("gr_price_variance",)
 
 
 async def document_amount(entity_type: str, entity_id: str, user: dict) -> Optional[float]:
@@ -397,7 +446,7 @@ async def document_amount(entity_type: str, entity_id: str, user: dict) -> Optio
     id dokumen (mis. "setujui PO" lewat WhatsApp). None = nominal tidak bisa dipastikan (jenis tanpa nominal, dokumen
     tidak ada/di luar lingkup, atau nominalnya kosong) — pemanggil wajib memperlakukannya sebagai tidak diketahui."""
     profile = ENTITY_QUERY_PROFILES.get(entity_type)
-    if not profile or not entity_id or entity_type in NO_NOMINAL_TYPES:
+    if not profile or not entity_id or entity_type in (*NO_NOMINAL_TYPES, *_APP_ONLY_TYPES):
         return None
     if SCOPE_ALL_KEY not in user:                # pengguna dari luar HTTP (bot WA) belum ditandai
         user = await attach_outlet_scope(dict(user))
@@ -589,6 +638,7 @@ async def build_queue(
                 "approve_warning": verdict.get("warning"),
                 "approve_label": profile.get("approve_label"),          # kata kerja lain dari "Setujui" (M-473)
                 "can_reject": profile.get("can_reject", True),
+                "note_label": profile.get("note_label"),                # catatan wajib saat menyetujui
                 "money_out": _MONEY_OUT[et](entity) if et in _MONEY_OUT else None,   # → `attach_funds`
             }, entity))
     await _parties(rows)

@@ -108,6 +108,7 @@ SOD_OVERRIDE_PERM = "finance.sod.override"
 FINANCE_SOD_TYPES: dict[str, str] = {
     "journal_entry": "jurnal manual",
     "ap_invoice": "invoice vendor (AP)",
+    "gr_price_variance": "selisih harga barang datang",
     "ar_invoice": "invoice AR",
     "ar_invoice_send": "invoice AR",
     "ar_write_off": "write-off piutang",

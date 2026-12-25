@@ -796,6 +796,7 @@ async def approve_match_variance(gr_id: str, *, user: dict, note: str) -> dict:
     ap_doc = {"id": gr_id, "doc_no": gr.get("doc_no"), "created_by": ap.get("created_by") or gr.get("created_by")}
     sod_override = await enforce_sod("ap_invoice", ap_doc, user, log=False)
     fields = {"match_approved_by": user["id"], "match_approved_at": _now(), "match_approval_note": note}
+    told = f"goods_receipt:{gr_id}:variance_approved"
     await claim_transition("ap_ledgers", ap["id"], "variance", "variance_approved", field="match_status",
                            set_fields=fields, message="Selisih sudah disetujui pengguna lain — muat ulang halaman")
 
@@ -803,6 +804,11 @@ async def approve_match_variance(gr_id: str, *, user: dict, note: str) -> dict:
         await db.goods_receipts.update_one({"id": gr_id, "match_status": "variance"},
                                            {"$set": {"match_status": "variance_approved", **fields,
                                                      "updated_at": _now()}})
+        if gr.get("created_by") not in (None, user["id"]):        # pencatat GR tahu hutangnya sudah bisa dibayar
+            await outbox.enqueue("notification.push", {
+                "user_id": gr["created_by"], "type": "success", "title": f"Selisih harga di {gr.get('doc_no')} disetujui",
+                "body": f"Hutangnya sudah bisa dibayar. Catatan: {note}", "link": f"/procurement/gr/{gr_id}",
+                "source_type": "goods_receipt", "source_id": gr_id}, key=told, source_type="goods_receipt", source_id=gr_id)
 
     try:
         await run_in_transaction(_write)
@@ -810,6 +816,7 @@ async def approve_match_variance(gr_id: str, *, user: dict, note: str) -> dict:
         await release_claim("ap_ledgers", ap["id"], "variance_approved", "variance", field="match_status",
                             unset=list(fields))
         raise
+    await outbox.flush([told])
     await audit_log(user_id=user["id"], entity_type="goods_receipt", entity_id=gr_id, action="approve_match_variance",
                     reason=note)
     if sod_override:

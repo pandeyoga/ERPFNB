@@ -48,6 +48,7 @@ export const QUEUE_ONLY_LABELS = {
   stock_opname: "Selisih Opname",
   stock_waste: "Bahan Terbuang",
   transfer_shortage: "Kiriman Kurang",
+  gr_price_variance: "Selisih Harga Barang Datang",
   payment_cancellation: "Pembatalan Payment",
 };
 
