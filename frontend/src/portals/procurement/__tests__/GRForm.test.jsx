@@ -55,6 +55,22 @@ function ketik(id, teks) {
   }
 }
 
+test("jumlah 1.500 yang belum dijawab tidak hilang dari penerimaan, dan panel kondisi tetap terbuka", async () => {
+  render(<GRForm />);
+  await screen.findAllByTestId("gr-line-qty-0");
+  ketik("gr-line-qty-0", "1.500");
+  await act(async () => { fireEvent.click(screen.getByTestId("gr-save")); });
+  expect(mockPost).not.toHaveBeenCalled();                 // dulu: baris susu dianggap belum datang, keju saja yang tercatat
+  expect(mockToastError).toHaveBeenLastCalledWith(expect.stringContaining("1.500"), expect.anything());
+  fireEvent.click(screen.getByTestId("qty-read-decimal"));
+  fireEvent.click(screen.getAllByTestId("gr-line-condition-0")[0]);
+  ketik("gr-line-rejected-0", "1.500");
+  fireEvent.keyDown(screen.getByTestId("gr-line-condition-panel-0"), { key: "Escape" });
+  expect(screen.getByTestId("gr-line-rejected-0")).toHaveValue("1.500");
+  fireEvent.click(screen.getByTestId("qty-read-decimal"));
+  expect(screen.getByTestId("gr-line-delivered-0")).toHaveTextContent("diterima 1,5 + ditolak 1,5");
+});
+
 test.each(["2,5", "2.5"])("jumlah %s terkirim 2,5 (bukan 25), harga 64.000 terkirim 64000", async (teks) => {
   render(<GRForm />);
   await screen.findAllByTestId("gr-line-qty-0");
