@@ -28,7 +28,8 @@ PAGE = "/finance/staff-pay?tab=advances"
 PAID_STATUSES = ("disbursing", "repaying", "settled")
 # Yang perlu dilihat orang keuangan; alasan kasbon (urusan pribadi karyawan) tidak ikut
 _FIELDS = ("id", "doc_no", "employee_id", "outlet_id", "advance_date", "principal", "terms_months", "status", "approved_at",
-           "approved_by", "payment_date", "payment_ref", "bank_account_id", "bank_account_name", "paid_by", "created_by")
+           "approved_by", "payment_date", "payment_ref", "bank_account_id", "bank_account_name", "paid_by", "created_by",
+           "low_funds_notes")
 
 
 def _approvers(adv: dict) -> set:

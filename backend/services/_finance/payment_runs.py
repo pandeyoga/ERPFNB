@@ -24,6 +24,7 @@ from core.db import get_db, serialize
 from core.enums import PayStatus, is_legacy_weekly
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.money import cents_to_float, dual, read_cents, sum_cents
+from core.status_labels import moved_on, status_label
 from core.tx import run_in_transaction, tx_active
 from core import outbox
 from services import journal_service
@@ -168,7 +169,7 @@ async def create_payment_run(payload: dict, *, user: dict) -> dict:
         elif is_legacy_weekly(p):  # L-40 (A1-24): PR mingguan lama dulu lolos lalu gagal di jurnal
             errors.append(f"{p.get('doc_no', pid)}: {_LEGACY_MSG}")
         elif p["status"] != PayStatus.APPROVED:
-            errors.append(f"{p.get('doc_no', pid)}: status '{p['status']}' — harus 'approved'")
+            errors.append(f"{p.get('doc_no', pid)}: berstatus {status_label(p['status'])}, harus Disetujui dulu")
     if errors:
         raise ValidationError("Validasi payment gagal: " + "; ".join(errors))
 
@@ -219,7 +220,7 @@ async def update_payment_run(run_id: str, payload: dict, *, user: dict) -> dict:
     if not doc:
         raise NotFoundError("Payment run tidak ditemukan")
     if doc["status"] != "draft":
-        raise ConflictError(f"Hanya payment run 'draft' yang bisa diubah (status: {doc['status']})")
+        raise ConflictError(moved_on("Payment run ini", doc["status"], "tidak bisa diubah"))
 
     upd: dict = {"updated_at": _now()}
     if "payment_date" in payload:
@@ -242,7 +243,7 @@ async def update_payment_run(run_id: str, payload: dict, *, user: dict) -> dict:
             elif is_legacy_weekly(p):
                 errors.append(f"{p.get('doc_no', pid)}: {_LEGACY_MSG}")
             elif p["status"] != PayStatus.APPROVED:
-                errors.append(f"{p.get('doc_no', pid)}: status '{p['status']}'")
+                errors.append(f"{p.get('doc_no', pid)}: berstatus {status_label(p['status'])}, harus Disetujui dulu")
         if errors:
             raise ValidationError("Validasi: " + "; ".join(errors))
         upd["pay_ids"] = list(pay_ids)
@@ -340,7 +341,7 @@ async def post_payment_run(run_id: str, payload: dict, *, user: dict) -> dict:
         elif is_legacy_weekly(p):
             issues.append(f"{p.get('doc_no', pid)}: {_LEGACY_MSG}")
         elif p["status"] != PayStatus.APPROVED:
-            issues.append(f"{p.get('doc_no', pid)}: status sudah berubah menjadi '{p['status']}'")
+            issues.append(f"{p.get('doc_no', pid)}: sekarang berstatus {status_label(p['status'])}")
     if issues:
         raise ConflictError("Eksekusi gagal — beberapa payment bermasalah: " + "; ".join(issues))
     for p in pays:
@@ -626,7 +627,7 @@ async def _post_run_jes(db, run_id: str, doc: dict, ba: dict, cr_coa_id: str, pa
         "updated_at": now,
     }})
     if not res.modified_count:
-        raise ConflictError("Payment run tidak lagi berstatus posting — eksekusi dibatalkan")
+        raise ConflictError("Payment run ini baru saja diproses di tempat lain, jadi tidak dieksekusi. Muat ulang halaman")
 
     await audit_log(user_id=user["id"], entity_type="payment_run", entity_id=run_id,
                     action="post", after={"je_ids": all_je_ids, "pay_count": len(pay_ids),

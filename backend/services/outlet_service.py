@@ -10,6 +10,7 @@ from core.audit import log as audit_log
 from core.claims import claim_transition, claimed
 from core.db import get_db, serialize
 from core.money import HALF_UP, cents_to_float, dual, inc_pipeline, pct, read_cents, sen_ready, to_cents
+from core.status_labels import moved_on
 from core.tx import run_in_transaction, tx_active
 from services._money.spec import mark as money_mark
 from pymongo.errors import DuplicateKeyError
@@ -333,7 +334,7 @@ async def submit_daily_sales(id_: str, *, user: dict, grand_total: Optional[floa
     db = get_db()
     s = await load_sales_in_scope(id_, user)
     if s["status"] not in ("draft", "rejected"):
-        raise ValidationError(f"Status saat ini: {s['status']}, tidak bisa submit")
+        raise ValidationError(moved_on("Penjualan ini", s["status"], "tidak bisa diajukan lagi"))
     from services.daily_close_service import assert_day_open
     await assert_day_open(s["outlet_id"], s["sales_date"])
     reason = (no_sales_reason or "").strip()
@@ -360,7 +361,7 @@ async def validate_daily_sales(id_: str, *, user: dict) -> dict:
     if s["status"] == "validated":
         raise ConflictError("Daily sales sudah divalidasi")
     if s["status"] not in ("submitted", "validating"):
-        raise ValidationError(f"Status saat ini: {s['status']}, tidak bisa validate")
+        raise ValidationError(moved_on("Penjualan ini", s["status"], "tidak bisa disahkan"))
     if user["id"] in (s.get("submitted_by"), s.get("created_by")) and "*" not in (user.get("permissions") or []):
         raise ForbiddenError("Pembuat/pengirim daily sales tidak boleh memvalidasi sendiri (SoD)",
                              code="APPROVAL_SOD_VIOLATION")
@@ -826,9 +827,9 @@ async def approve_petty_cash(id_: str, *, user: dict) -> dict:
     if not doc:
         raise NotFoundError("Petty cash")
     if doc.get("status") in ("approving", "posted"):
-        raise ConflictError(f"Transaksi sudah/sedang disetujui (status {doc.get('status')})")
+        raise ConflictError("Transaksi ini sudah atau sedang disetujui. Muat ulang halaman.")
     if doc.get("status") != "pending_approval":
-        raise ValidationError(f"Status saat ini: {doc.get('status')}")
+        raise ValidationError(moved_on("Transaksi ini", doc.get("status"), "tidak bisa disetujui"))
     from services._approval.permissions import enforce_sod
     await enforce_sod("petty_cash", doc, user)          # P2-5: pengecualian hanya izin eksplisit finance.sod.override
     cash_out = doc["type"] == "purchase" or (doc["type"] == "adjustment" and doc.get("direction") == "out")
@@ -1045,7 +1046,7 @@ async def approve_urgent_purchase(id_: str, *, user: dict, item_accounts: Option
     if not up:
         raise NotFoundError("Urgent purchase")
     if up["status"] != "submitted":
-        raise ConflictError(f"Urgent purchase sudah diproses (status saat ini: {up['status']})")
+        raise ConflictError(moved_on("Urgent purchase ini", up["status"], "tidak bisa disetujui"))
     # FIN-06: SoD, full GL coverage, and petty-cash subledger kept in sync
     from services._approval.permissions import enforce_sod
     await enforce_sod("urgent_purchase", up, user)      # P2-5: pengecualian hanya izin eksplisit finance.sod.override

@@ -313,6 +313,8 @@ def test_m473_return_fix_resubmit_and_cancel(app, db, monkeypatch):
         assert (await call(app, "POST", f"{url}/resubmit", user=u["staff"])).status_code == 200
         assert (await call(app, "POST", f"{url}/resubmit", user=u["staff"])).status_code == 409
         assert len(await notes_for(db, u["fm"], "menunggu Anda kirim")) == 2
+        # nominalnya bisa berubah sesudah pemberitahuan terkirim, jadi tidak ditulis di sana
+        assert not [n async for n in db.notifications.find({"title": {"$regex": "menunggu Anda kirim"}, "body": {"$regex": "Rp"}})]
         [row] = await _queue(app, u["fm"], "ar_invoice_send")
         assert row["amount"] == 3_000_000
 
@@ -673,4 +675,165 @@ def test_m019_store_scoped_approver_does_not_see_group_balance(app, db):
         await attach_outlet_scope(store)
         st = await funds_status(acc["id"], 1_000_000, user=store)
         assert st["short"] and "777" not in str(st) and "tidak cukup" in st["message"]
+    run(go())
+
+
+# ───────────────────────────── uji ulang 25 Des: kalimat dan catatan kecil ─────────────────────────────
+
+RAW_CODE = r"\b(draft|submitted|awaiting_approval|approved|rejected|confirmed|posting|posted|paying|paid|sent|void|validated|locked|open)\b"
+
+
+def test_wrong_status_messages_use_the_words_on_screen(app, db):
+    """Dokumen keburu diproses orang lain: pesannya memakai nama status di layar, bukan kodenya."""
+    async def go():
+        import re
+
+        from core.clock import today_str
+        from services import cash_bank_service as cb, credit_note_service as cns
+        from services import payment_service as ps
+        u = await setup(db)
+        acc, other = await bank(db, u, 50_000_000), await bank(db, u, 0, code="KAS-1", gl="1101")
+
+        async def no(path, want, body=None, *, by="fm", method="POST"):
+            r = await call(app, method, f"/api{path}", body or {}, user=u[by])
+            assert r.status_code in (400, 409), (path, r.text)
+            assert want in msg(r) and not re.search(RAW_CODE, msg(r)), (path, msg(r))
+
+        pay = await payment(db, u, acc, 100_000)
+        url = f"/finance/payments/{pay['id']}"
+        run_body = {"payment_date": today_str(), "bank_account_id": acc["id"], "pay_ids": [pay["id"]]}
+        await no("/finance/payment-runs", "Diajukan", run_body, by="staff")
+        await no(f"{url}/submit", "Diajukan", by="staff")
+        await no(url, "Draft", {"description": "Listrik Des"}, by="staff", method="PATCH")
+        await no(f"{url}/mark-paid", "Diajukan", by="staff")
+        assert (await call(app, "POST", f"/api{url}/approve", {}, user=u["fm"])).status_code == 200
+        doc = (await call(app, "POST", "/api/finance/payment-runs", run_body, user=u["staff"])).json()["data"]
+        assert (await call(app, "POST", f"/api/finance/payment-runs/{doc['id']}/confirm", {}, user=u["staff"])).status_code == 200
+        await no(f"/finance/payment-runs/{doc['id']}", "Dikonfirmasi", {"notes": "x"}, by="staff", method="PATCH")
+        await ps.mark_paid(pay["id"], {}, user=u["staff"])
+        await no(f"/finance/payment-runs/{doc['id']}/post", "Dibayar")
+        await no(f"{url}/mark-paid", "Dibayar", by="staff")
+
+        v = await _voucher(db, u, acc, 5_000)
+        t = await cb.create_transfer({"from_account_id": acc["id"], "to_account_id": other["id"], "amount": 5_000}, user=u["staff"])
+        n = await cns.create_note({"kind": "sales_refund", "reason": "Batal", "amount": 5_000, "outlet_id": "o-1",
+                                   "refund_account_id": acc["id"]}, user=u["staff"])
+        await no(f"/finance/cash-bank/vouchers/{v['id']}/submit", "Diajukan", by="staff")
+        await no(f"/finance/credit-notes/{n['id']}/submit", "Diajukan", by="staff")
+        for base in (f"/finance/cash-bank/vouchers/{v['id']}", f"/finance/cash-bank/transfers/{t['id']}", f"/finance/credit-notes/{n['id']}"):
+            assert (await call(app, "POST", f"/api{base}/approve", {}, user=u["fm"])).status_code == 200
+            await no(f"{base}/approve", "Posted")
+            await no(f"{base}/reject", "Posted", {"reason": "x"})
+            assert (await call(app, "POST", f"/api{base}/void", {"reason": "Salah"}, user=u["fm"])).status_code == 200
+            await no(f"{base}/void", "Void", {"reason": "x"})
+
+        inv = await _draft(app, u["staff"])
+        await no(f"/ar/invoices/{inv['id']}/receipt", "Draft", {"amount": 1_000, "payment_method": "transfer",
+                                                                 "bank_account_id": acc["id"]})
+        await no("/finance/credit-notes", "Draft", {"kind": "ar_credit_note", "invoice_id": inv["id"], "amount": 1_000,
+                                                    "reason": "x"}, by="staff")
+
+        u["admin"] = await db.users.find_one({"email": "admin@contoh.com"})
+        r = await call(app, "POST", "/api/budget/budgets", {
+            "name": "Belanja", "period": "2027-01", "period_type": "monthly", "scope": "outlet", "outlet_id": "o-1",
+            "lines": [{"coa_id": await coa(db, "5101"), "amount": 1_000_000}]}, user=u["admin"])
+        base = f"/budget/budgets/{r.json()['data']['id']}"
+        for action, want in (("approve", "Draft"), ("reject", "Draft"), ("lock", "Draft"), ("unlock", "Draft")):
+            await no(f"{base}/{action}", want, {"reason": "x"} if action == "reject" else {}, by="admin")
+        assert (await call(app, "POST", f"/api{base}/submit", {}, user=u["admin"])).status_code == 200
+        await no(f"{base}/submit", "Diajukan", by="admin")
+    run(go())
+
+
+def test_wrong_status_messages_never_print_the_code():
+    """Penjaga: berkas uang yang sudah dirapikan tidak menulis kode status lagi di pesannya."""
+    import re
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1] / "services"
+    raw = re.compile(r"""\{[^{}]*(\{\})?[^{}]*(\.get\(["'](\w+_)?status["']\)|\[["'](\w+_)?status["']\])\}|\{current_status\}|'(draft|submitted|approved)' """)
+    files = [*(root / "_finance").glob("*.py"), *(root / "_ar").glob("*.py"), *(root / "_budget").glob("*.py"),
+             *(root / name for name in ("payment_service.py", "outlet_service.py", "cash_bank_service.py", "credit_note_service.py"))]
+    assert [f"{f.name}: {ln.strip()}" for f in files for ln in f.read_text(encoding="utf-8").splitlines()
+            if raw.search(ln) and "status_label(" not in ln and ("Error(" in ln or 'f"' in ln)] == []
+
+
+def test_post_now_held_for_low_funds_does_not_use_up_a_number(app, db):
+    """R14: posting langsung yang ditahan karena saldo kurang tidak melompati nomor dokumen."""
+    async def go():
+        u = await setup(db)
+        await db.roles.update_one({"code": "FINANCE_MANAGER"}, {"$push": {"permissions": "finance.sod.override"}})
+        acc, other = await bank(db, u, 100_000), await bank(db, u, 0, code="KAS-1", gl="1101")
+        for path, body in (
+                ("cash-bank/transfers", {"from_account_id": acc["id"], "to_account_id": other["id"], "amount": 200_000}),
+                ("cash-bank/vouchers", {"direction": "out", "account_id": acc["id"],
+                                        "lines": [{"coa_id": await coa(db, "5101"), "amount": 200_000}]}),
+                ("credit-notes", {"kind": "sales_refund", "reason": "Batal", "amount": 200_000, "outlet_id": "o-1",
+                                  "refund_account_id": acc["id"]})):
+            _short(await call(app, "POST", f"/api/finance/{path}", {**body, "post_now": True}, user=u["fm"]))
+            r = await call(app, "POST", f"/api/finance/{path}", {**body, "post_now": True, "low_funds_reason": "Mendesak"}, user=u["fm"])
+            assert r.status_code == 200 and r.json()["data"]["doc_no"].endswith("-0001"), (path, r.text)
+    run(go())
+
+
+def test_low_funds_reason_of_an_advance_reaches_the_list(app, db):
+    """S6: kasbon dicairkan dari rekening yang kurang → alasannya ikut di daftar "Sudah dicairkan"."""
+    async def go():
+        from core.clock import today_str
+        from tests.test_keputusan_p import ask, base, ok
+        u = await base(db)
+        adv = await ask(app, u, 1_000_000)
+        await ok(app, "POST", f"/api/hr/advances/{adv['id']}/approve", user=u["hrm"])
+        url, body = f"/api/hr/advances/{adv['id']}/disburse", {"bank_account_id": u["bank"]["id"], "payment_date": today_str()}
+        _short(await call(app, "POST", url, body, user=u["fs"]))
+        await ok(app, "POST", url, {**body, "low_funds_reason": "Setoran masuk sore ini"}, user=u["fs"])
+        [row] = await ok(app, "GET", "/api/hr/advances/to-pay?paid=true", user=u["fs"])
+        assert [(n["by_name"], n["reason"]) for n in row["low_funds_notes"]] == [("Orang fs", "Setoran masuk sore ini")]
+    run(go())
+
+
+def test_refund_waits_while_the_sale_is_reopened(app, db):
+    """R12 paket D: penjualan yang dibuka kembali belum bisa direfund, dan refund yang terlanjur dibuat tidak bisa dibukukan,
+    sampai penjualannya disahkan lagi."""
+    async def go():
+        from core.clock import today_str
+        from services import daily_sales_reopen
+        u = await setup(db)
+        acc = await bank(db, u, 9_000_000)
+        admin = {**await db.users.find_one({"email": "admin@contoh.com"}), "permissions": ["*"]}
+        await db.users.insert_one({**{k: v for k, v in admin.items() if k not in ("_id", "permissions")}, "id": "u-admin2",
+                                   "email": "admin2@contoh.com"})
+        method = await db.payment_methods.find_one({"deleted_at": None, "type": "cash"})
+        r = await call(app, "POST", "/api/outlet/daily-sales/draft", {
+            "outlet_id": "o-1", "sales_date": today_str(), "service_charge": 0, "tax_amount": 0, "transaction_count": 1,
+            "channels": [{"channel": "dine_in", "gross": 100_000, "discount": 0, "net": 100_000}],
+            "revenue_buckets": [{"bucket": "food", "amount": 100_000}],
+            "payment_breakdown": [{"payment_method_id": method["id"], "amount": 100_000}]}, user=admin)
+        assert r.status_code == 200, r.text
+        sid = r.json()["data"]["id"]
+
+        async def approve_sale():
+            for name, who in (("submit", admin), ("validate", {**admin, "id": "u-admin2", "email": "admin2@contoh.com"})):
+                res = await call(app, "POST", f"/api/outlet/daily-sales/{sid}/{name}", user=who)
+                assert res.status_code == 200, res.text
+        body = {"kind": "sales_refund", "daily_sales_id": sid, "amount": 10_000, "reason": "Salah pesanan",
+                "refund_account_id": acc["id"]}
+        r = await call(app, "POST", "/api/finance/credit-notes", body, user=u["staff"])
+        assert r.status_code == 400 and "belum disahkan" in msg(r), r.text
+        await approve_sale()
+        note = (await call(app, "POST", "/api/finance/credit-notes", body, user=u["staff"])).json()["data"]
+        with pytest.raises(Exception, match="Refund penjualan"):                    # menu, bukan "Credit Notes"
+            await daily_sales_reopen.reopen(sid, user=admin, reason="Salah ketik")
+        await call(app, "POST", f"/api/finance/credit-notes/{note['id']}/void", {"reason": "Salah"}, user=u["fm"])
+        await daily_sales_reopen.reopen(sid, user=admin, reason="Salah ketik")
+        r = await call(app, "POST", "/api/finance/credit-notes", body, user=u["staff"])
+        assert r.status_code == 400 and "dibuka kembali" in msg(r), r.text
+        await approve_sale()
+        late = (await call(app, "POST", "/api/finance/credit-notes", body, user=u["staff"])).json()["data"]
+        # dibuat bersamaan dengan pembukaan kembali: lolos saat dibuat, tertahan saat dibukukan
+        await db.daily_sales.update_one({"id": sid}, {"$set": {"status": "rejected", "reopened_reason": "Salah ketik"}})
+        r = await call(app, "POST", f"/api/finance/credit-notes/{late['id']}/approve", {}, user=u["fm"])
+        assert r.status_code == 400 and "disahkan lagi" in msg(r), r.text
+        assert (await db.credit_notes.find_one({"id": late["id"]}))["status"] == "submitted"
+        await db.daily_sales.update_one({"id": sid}, {"$set": {"status": "validated", "reopened_reason": None}})
+        assert (await call(app, "POST", f"/api/finance/credit-notes/{late['id']}/approve", {}, user=u["fm"])).status_code == 200
     run(go())

@@ -25,6 +25,7 @@ from pymongo import ReturnDocument
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.money import cents_to_float, dual, inc_pipeline, read_cents, sen_ready
+from core.status_labels import status_label
 from services._ar.journal import invoice_outlet
 
 logger = logging.getLogger("aurora.ar.write_off")
@@ -61,8 +62,8 @@ async def write_off_invoice(
         raise NotFoundError("Invoice tidak ditemukan")
     current_status = invoice.get("status") or ""
     if current_status not in WRITABLE_STATUSES:
-        raise ConflictError(f"Invoice dengan status '{current_status}' tidak dapat di-write off "
-                            "(hanya invoice terkirim/overdue/terbayar sebagian)")
+        raise ConflictError(f"Invoice ini sekarang berstatus {status_label(current_status)}. Yang bisa di-write off hanya invoice "
+                            "yang sudah terkirim dan belum lunas")
     out_sen = read_cents(invoice, "outstanding")       # F2 (ADR-0012): saldo dalam sen, tanpa toleransi 0,01
     outstanding = cents_to_float(out_sen)
     if out_sen <= 0:

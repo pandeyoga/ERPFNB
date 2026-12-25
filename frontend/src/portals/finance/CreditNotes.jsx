@@ -30,7 +30,7 @@ import { promptDialog } from "@/components/shared/confirmDialog";
 import { confirmApprove } from "@/components/shared/approvalDecision";
 import { postMoneyOut } from "@/components/shared/lowFunds";
 import { toast } from "sonner";
-import { canApproveAmount, canDecideOwn, errMsg, hasSodOverride, periodOptions } from "./cashBankShared";
+import { SUBMIT_LABEL, SUBMIT_NOTE, canApproveAmount, canDecideOwn, canPostNow, errMsg, periodOptions } from "./cashBankShared";
 
 const KINDS = {
   ar_credit_note: {
@@ -53,6 +53,8 @@ const SETTLEMENT_OPTIONS = [
   { value: "offset", label: "Potong tagihan" },
   { value: "refund", label: "Refund (uang dikembalikan)" },
 ];
+/** Angka di pilihan dokumen = yang masih bisa dibuatkan nota, bukan sisa tagihannya (nota juga bisa atas yang sudah dibayar). */
+const ROOM = { ar_credit_note: "bisa di-credit", ap_debit_note: "bisa di-debit", sales_refund: "bisa di-refund" };
 const CHANNELS = ["Tunai", "QRIS", "Kartu debit/kredit", "Transfer", "Marketplace/aplikasi"]
   .map((c) => ({ value: c, label: c }));
 const STATUS_TABS = [
@@ -103,7 +105,7 @@ function NoteDialog({ open, onOpenChange, kind, meta, onSaved }) {
   const hasReturn = apLines.some((l) => num(form.qty[l.line_index]) > 0);
   const total = hasReturn ? Math.round(returnTotal) : num(form.amount);
   const threshold = meta?.approval_threshold ?? 5000000;
-  const canPost = canApproveAmount(user, total, threshold) && hasSodOverride(user);   // posting sendiri = SoD
+  const canPost = canPostNow(user, total, threshold, "finance.refund.create");
   const accounts = (meta?.refund_accounts || [])
     .filter((a) => kind !== "sales_refund" || !a.outlet_id || !form.outlet_id || a.outlet_id === form.outlet_id);
 
@@ -142,7 +144,7 @@ function NoteDialog({ open, onOpenChange, kind, meta, onSaved }) {
       <DialogContent className="max-w-2xl" data-testid={`${tid}-dialog`}>
         <DialogHeader>
           <DialogTitle>{cfg.create}</DialogTitle>
-          <DialogDescription>Nomor dibuat otomatis; di atas {fmtRp(threshold)} perlu persetujuan Finance Manager.</DialogDescription>
+          <DialogDescription>Nomor dibuat otomatis saat disimpan.</DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
           <div className="space-y-1.5">
@@ -150,10 +152,10 @@ function NoteDialog({ open, onOpenChange, kind, meta, onSaved }) {
             <SimpleSelect id={`${tid}-source`} value={form.source_id} onValueChange={pickSource} testId={`${tid}-source`}
               options={[{ value: "", label: kind === "sales_refund" ? "— tanpa referensi —" : "— pilih —" },
                 ...sources.map((s) => ({ value: s.id,
-                  label: `${s.doc_no || "—"} · ${s.party || ""} · sisa ${fmtRp(s.creditable)}` }))]} />
+                  label: `${s.doc_no || "—"} · ${s.party || ""} · ${ROOM[kind]} ${fmtRp(s.creditable)}` }))]} />
             {src && kind !== "sales_refund" && (
               <p className="text-xs text-muted-foreground" data-testid={`${tid}-source-info`}>
-                Total {fmtRp(src.total)} · sisa tagihan {fmtRp(src.outstanding)} · bisa di-{kind === "ar_credit_note" ? "credit" : "debit"} {fmtRp(src.creditable)}
+                Total {fmtRp(src.total)} · sisa tagihan {fmtRp(src.outstanding)} · {ROOM[kind]} {fmtRp(src.creditable)}
               </p>
             )}
           </div>
@@ -243,6 +245,7 @@ function NoteDialog({ open, onOpenChange, kind, meta, onSaved }) {
               Di atas {fmtRp(threshold)} — perlu persetujuan Finance Manager.
             </p>
           )}
+          {!canPost && <p className="text-xs text-muted-foreground" data-testid={`${tid}-submit-note`}>{SUBMIT_NOTE}</p>}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>Batal</Button>
@@ -251,7 +254,7 @@ function NoteDialog({ open, onOpenChange, kind, meta, onSaved }) {
               Simpan & Posting
             </Button>
           )}
-          <Button onClick={() => submit(false)} disabled={saving} data-testid={`${tid}-submit`}>Ajukan</Button>
+          <Button onClick={() => submit(false)} disabled={saving} data-testid={`${tid}-submit`}>{SUBMIT_LABEL}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

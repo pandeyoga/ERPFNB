@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.money import HALF_UP, SEN_PER_RUPIAH, MoneyError, cents_to_float, dual, inc_pipeline, read_cents, to_cents
+from core.status_labels import moved_on
 
 # P1-17 (three-way match): AP GR dengan selisih harga invoice vs PO di luar toleransi belum boleh dibayar
 MATCH_BLOCKED = ("variance",)
@@ -127,7 +128,7 @@ async def _settle_ap(db, ap: dict, *, amount_sen: int, payment_ref, payment_id, 
         if payment_id and any(p.get("payment_id") == payment_id for p in (fresh or {}).get("payments", [])):
             return False
         if (fresh or {}).get("status") not in ("open", "partial"):
-            raise ConflictError(f"Hutang berstatus {(fresh or {}).get('status')} — tidak bisa dibayar")
+            raise ConflictError(moved_on("Hutang ini", (fresh or {}).get("status"), "tidak bisa dibayar"))
         raise ValidationError(f"Pembayaran {cents_to_float(amount_sen):.2f} melebihi saldo AP "
                               f"{cents_to_float(read_cents(fresh or {}, 'balance')):.2f}")
     await refresh_ap_status(db, ap["id"], now=now)

@@ -143,10 +143,11 @@ export default function ARInvoiceList({ embedded = false }) {
   // KPI summary derived from invoices
   const summary = useMemo(() => {
     if (!invoices.length) return null;
-    const total = invoices.reduce((s, i) => s + (i.status === "cancelled" ? 0 : i.total_amount || 0), 0);
+    const live = invoices.filter((i) => i.status !== "cancelled");      // draf yang dibatalkan tidak dihitung di mana pun
+    const total = live.reduce((s, i) => s + (i.total_amount || 0), 0);
     const outstanding = arOutstanding(invoices);
     const overdue = invoices.filter(i => i.status === "overdue").length;
-    return { total, outstanding, overdue, count: invoices.length };
+    return { total, outstanding, overdue, count: live.length };
   }, [invoices]);
 
   const handleSendInvoice = async (inv) => {
