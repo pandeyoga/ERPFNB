@@ -405,6 +405,17 @@
    ]
   },
   {
+   "label": "Uang Karyawan",
+   "path": "/finance/staff-pay",
+   "perms": [
+    "finance.advance.disburse",
+    "finance.staff_pay.approve"
+   ],
+   "portal": "Keuangan",
+   "section": "Uang Karyawan",
+   "tours": []
+  },
+  {
    "label": "Sales Validation",
    "path": "/finance/validation",
    "perms": [
@@ -1319,6 +1330,10 @@
   "/finance/sales-refunds": [
    "finance.refund.create",
    "finance.refund.read"
+  ],
+  "/finance/staff-pay": [
+   "finance.advance.disburse",
+   "finance.staff_pay.approve"
   ],
   "/finance/tax": [
    "finance.journal_entry",
@@ -4345,15 +4360,15 @@
    "name": "HR Advances — Kasbon Karyawan",
    "steps": [
     {
-     "content": "Kelola kasbon karyawan: pengajuan, approval, dan pelunasan. Semua advance otomatis ter-journal di akun piutang karyawan.",
+     "content": "Kelola kasbon karyawan: HR membuat dan menyetujui, lalu keuangan mencairkan uangnya di menu Keuangan › Uang Karyawan. Jurnal dan jadwal potongan baru dibuat saat uangnya dibayar.",
      "title": "Employee Advances"
     },
     {
-     "content": "Isi form:\n\n• Karyawan — pilih dari daftar\n• Jumlah — nominal kasbon\n• Alasan — keperluan mendesak\n• Jadwal pelunasan — auto-deduct dari gaji",
+     "content": "Isi form:\n\n• Karyawan — pilih dari daftar\n• Jumlah — nominal kasbon\n• Alasan — keperluan mendesak\n• Tenor — berapa bulan dipotong dari gaji\n\nKasbon baru ditambah sisa kasbon yang belum lunas tidak boleh melebihi batas di Business Rules › Control limits (bawaan 1 kali gaji pokok).",
      "title": "Buat Advance Baru"
     },
     {
-     "content": "Track pelunasan otomatis setiap bulan. Karyawan dengan outstanding advance >3 bulan akan di-flag untuk review HR.",
+     "content": "Menunggu Dicairkan — sudah disetujui HR, uangnya belum keluar.\nCicilan Berjalan — sudah dibayar, dipotong otomatis di payroll tiap bulan. Buka baris untuk melihat jadwalnya.",
      "title": "Status & Tracking"
     }
    ]
