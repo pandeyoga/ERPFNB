@@ -338,3 +338,85 @@ def test_m240_struk_kas_kecil_diusulkan_sebagai_transaksi_bukan_jurnal(db, monke
     assert item["journal"] is None and item["kategori"] == "Kebersihan"
     assert r.status_code == 200, r.text
     assert (r.json()["data"]["status"], r.json()["data"]["amount"], r.json()["data"]["category_id"]) == ("posted", 45_000, "kebersihan")
+
+
+# ───────────────────────────── M-382: jejak perubahan batas ─────────────────────────────
+RULES = "/api/admin/business-rules"
+
+
+async def _batas(c, h, **data) -> dict:
+    r = await c.post(RULES, headers=h, json={"rule_type": "control_limits_policy", "scope_type": "group", "scope_id": "*",
+                                             "name": "Batas Group", "rule_data": data, "active": True})
+    assert r.status_code == 200, r.text
+    return r.json()["data"]
+
+
+def test_m382_perubahan_batas_meninggalkan_jejak_di_riwayat(db):
+    """PATCH/archive aturan: daftar yang dipakai layar memuat nilai lama → baru, siapa, dan kapan; simpan tanpa perubahan tidak
+    menambah jejak; nilai baru langsung dipakai."""
+    from services.control_limits import get_limits
+
+    async def go():
+        a = await make_user(db, ["admin.business_rules.manage"], uid="u-rina")
+        b = await make_user(db, ["admin.business_rules.manage"], uid="u-budi")
+        async with client() as c:
+            r = await _batas(c, a, opname_approval_idr=500_000, cash_deposit_days=2)
+            url = f"{RULES}/{r['id']}"
+            x = await c.patch(url, headers=b, json={"rule_data": {"opname_approval_idr": 1_000_000, "cash_deposit_days": 2,
+                                                                  "card_settlement_days": 4}, "description": ""})
+            assert x.status_code == 200, x.text
+            limits = await get_limits()
+            await c.patch(url, headers=b, json={"rule_data": x.json()["data"]["rule_data"], "name": "Batas Group"})
+            await c.post(f"{url}/archive", headers=a)
+            palsu = await c.patch(url, headers=a, json={"change_log": []})
+            rows = (await c.get(RULES, headers=a, params={"rule_type": "control_limits_policy"})).json()["data"]
+        audit = [d async for d in db.audit_log.find({"entity_id": r["id"], "action": "update"})]
+        return limits, palsu.status_code, rows, audit
+
+    limits, palsu, rows, audit = run(go())
+    assert (limits["opname_approval_idr"], limits["card_settlement_days"]) == (1_000_000, 4)
+    assert len(rows) == 1 and palsu == 422                       # jejak tidak bisa ditimpa lewat API
+    arsip, ubah = rows[0]["change_log"]                          # terbaru di atas; simpan tanpa perubahan tidak tercatat
+    assert (arsip["by_name"], arsip["changes"]) == ("u-rina", [{"field": "active", "before": True, "after": False}])
+    assert ubah["by_name"] == "u-budi" and ubah["at"][:4].isdigit()
+    assert ubah["changes"] == [{"field": "rule_data.opname_approval_idr", "before": 500_000, "after": 1_000_000},
+                               {"field": "rule_data.card_settlement_days", "after": 4}]
+    assert (audit[0]["user_id"], audit[0]["before"]["rule_data"]["opname_approval_idr"],
+            audit[0]["after"]["rule_data"]["opname_approval_idr"]) == ("u-budi", 500_000, 1_000_000)
+    assert all("change_log" not in (d["after"] or {}) for d in audit)
+
+
+def test_m382_mengubah_aturan_lama_tidak_mengalahkan_yang_dijadwalkan(db):
+    """Nomor versi menentukan aturan mana yang menang, jadi perubahan dicatat tanpa menaikkannya."""
+    from services.control_limits import get_limits
+
+    async def go():
+        a = await make_user(db, ["admin.business_rules.manage"], uid="u-rina")
+        async with client() as c:
+            lama = await _batas(c, a, opname_approval_idr=500_000)
+            nanti = await _batas(c, a, opname_approval_idr=2_000_000)
+            for rid, body in ((nanti["id"], {"effective_from": "2099-01-01"}),
+                              (lama["id"], {"rule_data": {"opname_approval_idr": 700_000}})):
+                assert (await c.patch(f"{RULES}/{rid}", headers=a, json=body)).status_code == 200
+        return [(await get_limits(on_date=d))["opname_approval_idr"] for d in (today_str(), "2099-02-01")]
+
+    assert run(go()) == [700_000, 2_000_000]
+
+
+def test_m382_dua_perubahan_bersamaan_jejaknya_tetap_benar(db, monkeypatch):
+    """PATCH bersamaan: tiap perubahan yang tersimpan punya jejak yang bersambung; yang kalah diminta memuat ulang (409)."""
+    async def go():
+        a = await make_user(db, ["admin.business_rules.manage"], uid="u-rina")
+        async with client() as c:
+            r = await _batas(c, a, opname_approval_idr=100)
+            yield_db_ops(monkeypatch)
+            hasil, galat = await race(*(c.patch(f"{RULES}/{r['id']}", headers=a, json={"rule_data": {"opname_approval_idr": n}})
+                                        for n in (200, 300)))
+        assert not galat, galat
+        return [x.status_code for x in hasil], await db.business_rules.find_one({"id": r["id"]})
+
+    codes, doc = run(go())
+    steps = [(ch["before"], ch["after"]) for e in doc["change_log"] for ch in e["changes"]]
+    assert set(codes) <= {200, 409} and codes.count(200) == len(steps) >= 1
+    assert steps[0][0] == 100 and steps[-1][1] == doc["rule_data"]["opname_approval_idr"]
+    assert all(steps[i][1] == steps[i + 1][0] for i in range(len(steps) - 1))

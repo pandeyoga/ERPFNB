@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from core.db import get_db
 
-from services._business_rules._common import _now
+from services._business_rules import changes
 from services._business_rules.crud import create_rule
 from services.control_limits import DEFAULT_LIMITS
 
@@ -89,10 +89,7 @@ async def seed_defaults(*, user: dict, overwrite: bool = False) -> int:
         if existing and not overwrite:
             continue
         if existing and overwrite:
-            await db.business_rules.update_one(
-                {"id": existing["id"]},
-                {"$set": {"active": False, "updated_at": _now()}},
-            )
+            await changes.save(existing, {"active": False}, user=user)
         await create_rule(
             {
                 "rule_type": rt,
