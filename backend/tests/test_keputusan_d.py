@@ -528,7 +528,62 @@ def test_m082_toko_tanpa_anggaran_dan_bulan_yang_belum_dianggarkan(app, db):
         await outlet_budget_service.set_budget({"outlet_id": "o-1", "period_type": "monthly", "period_key": "2020-01", "kdo_budget": JT,
                                                 "period_start": "2020-01-01", "period_end": "2020-01-31"}, user={"id": "u-exec"})
         r = await call(app, "POST", UP, belanja(10_000), user=u["mgr"])
-        assert r.status_code == 422 and "Belum ada" in pesan(r) and "budget toko" in pesan(r)
+        assert r.status_code == 422 and "belum ditetapkan" in pesan(r) and "Outlet › Budget Toko" in pesan(r)
+    run(go())
+
+
+def test_m082_toko_tanpa_budget_bulan_itu_bisa_memintanya(app, db):
+    """Penguji mandiri R5: dulu hanya "hubungi Executive", tanpa jalan apa pun di aplikasi."""
+    async def go():
+        from core.clock import period_label
+        from models.outlet_budget import month_key
+        u = await siap(db)
+        kunci, minta_url = month_key(today_local()), "/api/outlet-budget/increase-requests"
+        await minta(app, u, baris(10, est_cost=100_000))                       # sudah belanja 1 jt sebelum berbudget
+        kdo = {"outlet_id": "o-1", "lines": [baris(5, est_cost=100_000)], "request_date": hari()}
+        v = await ok(app, "POST", "/api/outlet-budget/precheck-pr", {**kdo, "source": "kdo"}, user=u["dapur"])
+        assert (v["reason"], v["budget_id"], v["period_key"], v["spent"], v["shortfall"]) == ("NO_BUDGET", None, kunci, 1 * JT, 1_500_000)
+        isi = {"outlet_id": "o-1", "period_key": kunci, "bucket": "combined", "requested_amount": 20 * JT, "reason": "belanja toko sebulan penuh"}
+        assert (await call(app, "POST", minta_url, isi, user=u["dapur"])).status_code == 403
+        assert (await call(app, "POST", minta_url, isi, user=u["mgr2"])).status_code in (403, 404)            # bukan tokonya
+        assert (await call(app, "POST", minta_url, {**isi, "period_key": "2020-01"}, user=u["mgr"])).status_code == 400
+        assert (await call(app, "POST", minta_url, {**isi, "period_key": None}, user=u["mgr"])).status_code == 400
+        req = await ok(app, "POST", minta_url, isi, user=u["mgr"])
+        assert (await db.notifications.find_one({"source_id": req["id"]}))["title"].startswith(f"Permintaan budget {period_label(kunci)}")
+        r = await call(app, "POST", minta_url, isi, user=u["mgr"])
+        assert r.status_code == 409 and "Rp 20.000.000" in pesan(r) and "menunggu keputusan" in pesan(r)
+        assert (await call(app, "POST", f"{minta_url}/{req['id']}/approve", {"approved_amount": 0}, user=u["exec"])).status_code == 400
+        # disetujui lebih kecil → jadi budget gabungan bulan itu, belanja sebelumnya ikut terhitung
+        hasil = await ok(app, "POST", f"{minta_url}/{req['id']}/approve", {"approved_amount": 1_500_000}, user=u["exec"])
+        [layar] = [x for x in (await ok(app, "GET", "/api/outlet-budget/my-current", user=u["mgr"]))["items"]]
+        b = layar["monthly"]
+        assert (hasil["status"], hasil["budget_id"], b["budget_mode"], b["combined_budget"], b["period_key"]) == ("approved", b["id"], "combined", 1_500_000, kunci)
+        assert b["pace"]["combined"]["remaining"] == 500_000
+        await ok(app, "POST", "/api/outlet/kdo", kdo, user=u["dapur"])
+        r = await call(app, "POST", minta_url, isi, user=u["mgr"])
+        assert r.status_code == 409 and "sudah ditetapkan" in pesan(r)
+    run(go())
+
+
+def test_m082_permintaan_budget_pertama_tidak_menimpa_yang_sudah_ditetapkan(app, db, monkeypatch):
+    async def go():
+        from models.outlet_budget import month_key
+        from tests.race import race, yield_db_ops
+        u = await siap(db)
+        url = "/api/outlet-budget/increase-requests"
+        isi = {"period_key": month_key(today_local()), "bucket": "combined", "requested_amount": 20 * JT, "reason": "belanja toko sebulan penuh"}
+        req = await ok(app, "POST", url, {**isi, "outlet_id": "o-1"}, user=u["mgr"])
+        await pasang_anggaran(kdo_budget=5 * JT)                                # Executive menetapkannya lewat Alokasi lebih dulu
+        r = await call(app, "POST", f"{url}/{req['id']}/approve", {}, user=u["exec"])
+        assert r.status_code == 409 and "sudah ditetapkan" in pesan(r)
+        assert [(b["total_budget"], b["budget_mode"]) async for b in db.outlet_budgets.find({})] == [(5 * JT, "per_bucket")]
+        await ok(app, "POST", f"{url}/{req['id']}/reject", {"note": "sudah dialokasikan"}, user=u["exec"])    # tetap bisa ditutup
+        # dua penyetuju bersamaan → satu budget
+        req = await ok(app, "POST", url, {**isi, "outlet_id": "o-2"}, user=u["mgr2"])
+        from services import outlet_budget_service as svc
+        yield_db_ops(monkeypatch)
+        berhasil, gagal = await race(*(svc.approve_increase_request(req["id"], user=x) for x in (u["exec"], u["fm"])))
+        assert (len(berhasil), len(gagal), await db.outlet_budgets.count_documents({"outlet_id": "o-2"})) == (1, 1, 1)
     run(go())
 
 

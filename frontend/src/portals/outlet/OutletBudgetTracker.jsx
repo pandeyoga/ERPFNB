@@ -22,7 +22,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import api, { unwrap } from "@/lib/api";
-import { fmtRp } from "@/lib/format";
+import { fmtRp, todayJakartaISO } from "@/lib/format";
 import DataTable from "@/components/shared/DataTable";
 import PageHeader from "@/components/shared/PageHeader";
 import StatusPill from "@/components/shared/StatusPill";
@@ -30,7 +30,7 @@ import LoadingState from "@/components/shared/LoadingState";
 import {
   BUCKETS, BUCKET_LABELS, BUCKET_COLORS, SPEND_PARTS, bucketLabel,
   paceColor, paceBg, fetchMyCurrent, submitIncreaseRequest,
-  fetchIncreaseRequests,
+  fetchIncreaseRequests, monthLabel, usableRemaining,
 } from "@/lib/outletBudgetApi";
 import dayjs from "dayjs";
 import { useOutletScopeCtx } from "./OutletScopeContext";
@@ -84,10 +84,12 @@ export default function OutletBudgetTracker() {
 
   const current = view === "weekly" ? data?.weekly : data?.monthly;
   const summary = current?.pace?.summary;
+  const thisMonth = todayJakartaISO().slice(0, 7);
+  const waiting = myRequests.find((r) => r.new_budget && r.status === "pending" && r.outlet_id === data?.outlet_id && r.period_key === thisMonth);
   const ask = (bucket) => { setOpenRequest({ bucket }); setReqAmount(""); setReqReason(""); };
 
   const submitReq = async () => {
-    if (!openRequest || !current) return;
+    if (!openRequest) return;
     const amt = parseFloat(reqAmount);
     if (!amt || amt <= 0) {
       toast.error("Jumlah harus > 0");
@@ -100,8 +102,8 @@ export default function OutletBudgetTracker() {
     setSubmitting(true);
     try {
       await submitIncreaseRequest({
-        outlet_id: current.outlet_id,
-        budget_id: current.id,
+        outlet_id: data.outlet_id,
+        ...(current ? { budget_id: current.id } : { budget_id: null, period_key: thisMonth }),
         bucket: openRequest.bucket,
         requested_amount: amt,
         reason: reqReason,
@@ -142,7 +144,8 @@ export default function OutletBudgetTracker() {
       {loading ? (
         <LoadingState rows={4} />
       ) : !current ? (
-        <NoBudgetCard view={view} />
+        <NoBudgetCard view={view} other={view === "weekly" ? data?.monthly : data?.weekly} month={thisMonth} waiting={waiting}
+          onRequest={mayRequest && data?.outlet_id ? () => ask("combined") : null} />
       ) : (
         <>
           {/* Hero summary */}
@@ -168,14 +171,22 @@ export default function OutletBudgetTracker() {
                   <div className="text-sm text-muted-foreground tabular-nums">
                     {dayjs(current.period_start).format("DD MMM YYYY")} – {dayjs(current.period_end).format("DD MMM YYYY")}
                   </div>
-                </div>
-                <div className="text-right">
-                  <div className="text-xs uppercase tracking-wide text-muted-foreground">Terpakai</div>
-                  <div className="text-xl font-semibold tabular-nums">
-                    {fmtRp(summary?.total_actual)}
-                  </div>
                   <div className="text-xs text-muted-foreground">
                     {summary?.days_elapsed}/{summary?.days_total} hari • sisa {summary?.days_remaining} hari
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-x-6 gap-y-2 sm:text-right">
+                  <div>
+                    <div className="text-xs uppercase tracking-wide text-muted-foreground">Terpakai</div>
+                    <div className="text-xl font-semibold tabular-nums">
+                      {fmtRp(summary?.total_actual)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-xs uppercase tracking-wide text-muted-foreground">Sisa total toko</div>
+                    <div className={`text-xl font-semibold tabular-nums ${paceColor(current.pace?.combined?.status)}`} data-testid="hero-total-remaining">
+                      {fmtRp(current.pace?.combined?.remaining || 0)}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -215,6 +226,7 @@ export default function OutletBudgetTracker() {
                   key={bk}
                   bucket={bk}
                   pace={current.pace?.[bk]}
+                  usable={usableRemaining(current.pace, bk)}
                   onRequestIncrease={mayRequest ? () => ask(bk) : null}
                 />
               ))}
@@ -300,10 +312,12 @@ export default function OutletBudgetTracker() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              Ajukan Penambahan Budget {bucketLabel(openRequest?.bucket)}
+              {current ? `Ajukan Penambahan Budget ${bucketLabel(openRequest?.bucket)}` : `Minta budget toko ${monthLabel(thisMonth)}`}
             </DialogTitle>
             <DialogDescription>
-              Executive akan meninjau pengajuan ini. Jika disetujui, budget langsung bertambah dan pembelian bisa diteruskan.
+              {current
+                ? "Executive akan meninjau pengajuan ini. Jika disetujui, budget langsung bertambah dan pembelian bisa diteruskan."
+                : "Isi budget untuk seluruh pembelian toko bulan ini, termasuk yang sudah dibelanjakan. Budget berlaku setelah disetujui Executive."}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
@@ -393,7 +407,7 @@ function BreakdownPill({ label, value, color, testId }) {
   );
 }
 
-function BucketCard({ bucket, pace, onRequestIncrease }) {
+function BucketCard({ bucket, pace, usable, onRequestIncrease }) {
   const color = BUCKET_COLORS[bucket];
   const label = BUCKET_LABELS[bucket];
   const pct = pace?.pct_used || 0;
@@ -411,10 +425,12 @@ function BucketCard({ bucket, pace, onRequestIncrease }) {
       </CardHeader>
       <CardContent className="space-y-2">
         <div>
-          <div className="text-xl font-semibold tabular-nums">
-            {fmtRp(pace?.remaining || 0)}
+          <div className="text-xl font-semibold tabular-nums" data-testid={`bucket-remaining-${bucket}`}>
+            {fmtRp(usable.value)}
           </div>
-          <div className="text-xs text-muted-foreground">sisa dari {fmtRp(pace?.budget || 0)}</div>
+          <div className="text-xs text-muted-foreground">
+            sisa dari {fmtRp(pace?.budget || 0)}{usable.limited && <span className="text-amber-800 dark:text-amber-400">, dibatasi sisa total toko</span>}
+          </div>
         </div>
         <Progress value={Math.min(100, pct)} className="h-2" />
         <div className="text-xs flex items-center justify-between text-muted-foreground">
@@ -435,18 +451,35 @@ function BucketCard({ bucket, pace, onRequestIncrease }) {
   );
 }
 
-function NoBudgetCard({ view }) {
+/** `other` = budget periode lainnya (bulanan bila tab mingguan, dan sebaliknya): bila ada, itulah yang dipakai. */
+function NoBudgetCard({ view, other, month, waiting, onRequest }) {
+  if (other) {
+    return (
+      <Card data-testid="no-budget-card">
+        <CardContent className="pt-4 text-center text-sm text-muted-foreground">
+          Toko ini memakai budget {view === "weekly" ? "bulanan" : "mingguan"}. Buka tab {view === "weekly" ? "Bulanan" : "Mingguan"} untuk melihat sisanya.
+        </CardContent>
+      </Card>
+    );
+  }
   return (
     <Card className="border-amber-500/30 bg-amber-500/5" data-testid="no-budget-card">
       <CardContent className="pt-4 text-center space-y-2">
         <AlertCircle className="h-8 w-8 text-amber-800 dark:text-amber-400 mx-auto" />
         <div className="text-base font-semibold">
-          Belum ada budget aktif untuk periode {view === "weekly" ? "minggu" : "bulan"} ini
+          Budget {monthLabel(month)} belum ditetapkan
         </div>
         <div className="text-sm text-muted-foreground max-w-md mx-auto">
-          Hubungi Executive untuk menetapkan budget operasional toko ini. Pesanan dapur, bar, dan floor
-          ditahan sampai budget ditetapkan, begitu juga pembelian lain bila toko ini sudah pernah dianggarkan.
+          Pesanan dapur, bar, dan floor ditahan sampai budget ditetapkan, begitu juga pembelian lain bila toko ini sudah
+          pernah dianggarkan.{!waiting && !onRequest && " Minta manajer toko mengajukan budgetnya di layar ini."}
         </div>
+        {waiting ? (
+          <div className="text-sm font-medium" data-testid="no-budget-waiting">
+            Permintaan budget {fmtRp(waiting.requested_amount)} sudah dikirim dan menunggu keputusan Executive.
+          </div>
+        ) : onRequest && (
+          <Button onClick={onRequest} data-testid="btn-request-first-budget"><Plus /> Minta budget bulan ini</Button>
+        )}
       </CardContent>
     </Card>
   );

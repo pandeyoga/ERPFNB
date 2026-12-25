@@ -215,8 +215,8 @@ def test_m127_isi_draf_berubah_saat_diajukan_tidak_lolos_tanpa_periksa(db, monke
             a = await _pesan_barang(c, dapur, status="draft")
             asli = outlet_budget_service.check_pr_against_budget
 
-            async def menyelip(payload):
-                out = await asli(payload)
+            async def menyelip(payload, **kw):
+                out = await asli(payload, **kw)
                 await db.purchase_requests.update_one({"id": a["id"]}, {"$set": {"updated_at": "2099-01-01T00:00:00+00:00"}})
                 return out
             monkeypatch.setattr(outlet_budget_service, "check_pr_against_budget", menyelip)

@@ -33,7 +33,7 @@ export default function useBudgetBlock() {
       outletId={block?.outletId}
       relatedPrId={block?.prId}
       storeTold={Boolean(block?.poId)}
-      onSubmitted={() => toast.info("Permintaan tambahan budget terkirim. Ajukan lagi pembelian ini setelah tambahannya disetujui.")}
+      onSubmitted={() => toast.info("Permintaan budget terkirim. Ajukan lagi pembelian ini setelah budgetnya disetujui.")}
     />
   );
   return { handle, dialog };

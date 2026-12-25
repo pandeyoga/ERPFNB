@@ -5,7 +5,7 @@
  * Executive-set cost control for ALL outlet purchases (M-082).
  */
 import api from "@/lib/api";
-import { isoDateJakarta } from "@/lib/format";
+import { dayjs, isoDateJakarta } from "@/lib/format";
 
 export const BUCKETS = ["kdo", "fdo", "bdo"];
 export const BUCKET_LABELS = {
@@ -152,6 +152,18 @@ export function rangeForKey(periodType, periodKey) {
   }
   return [null, null];
 }
+
+/** Sisa satu bagian budget yang benar-benar bisa dipakai: tidak pernah lebih besar dari sisa total toko (M-082).
+ *  → { value, limited }; limited = yang membatasi total toko, bukan bagiannya. */
+export function usableRemaining(pace, bucket) {
+  const own = Number(pace?.[bucket]?.remaining || 0);
+  const total = pace?.combined?.remaining;
+  const limited = total != null && Number(total) < own;
+  return { value: Math.max(0, limited ? Number(total) : own), limited };
+}
+
+/** "2026-12" → "Desember 2026". */
+export const monthLabel = (key) => (key ? dayjs(`${key}-01`).format("MMMM YYYY") : "");
 
 // ============================================================================
 // API wrappers

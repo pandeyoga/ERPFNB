@@ -13,7 +13,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { fmtRp } from "@/lib/format";
 import {
-  BUCKETS, BUCKET_COLORS, fetchMyCurrent, paceColor,
+  BUCKETS, BUCKET_COLORS, fetchMyCurrent, paceColor, usableRemaining,
 } from "@/lib/outletBudgetApi";
 import { useOutletScopeCtx } from "./OutletScopeContext";
 
@@ -102,7 +102,7 @@ export default function OutletBudgetMiniWidget({ scope = "monthly" }) {
                     className="h-1.5"
                   />
                   <div className="mt-1 text-xs text-muted-foreground tabular-nums">
-                    sisa {fmtRp(cell.remaining)}
+                    sisa {fmtRp(usableRemaining(current.pace, bk).value)}
                   </div>
                 </div>
               );
