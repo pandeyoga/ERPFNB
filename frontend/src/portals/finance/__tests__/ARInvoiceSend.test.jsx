@@ -1,6 +1,7 @@
 /** M-473: staf keuangan membuat & mengubah draf tagihan pelanggan, manajer keuangan (orang lain) yang mengirim. */
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ConfirmDialogHost } from "@/components/shared/confirmDialog";
+import { toast } from "sonner";
 import ARInvoiceList from "../ARInvoiceList";
 
 const STAFF = { id: "u-staf", permissions: ["finance.ar.read", "finance.ar.create", "finance.ar.update"] };
@@ -10,9 +11,11 @@ const DRAFT = { id: "i1", invoice_no: "INV-1", status: "draft", customer_name: "
 let mockUser;
 let mockInvoices;
 const mockPost = jest.fn();
-jest.mock("@/lib/api", () => ({ __esModule: true, default: { get: () => Promise.resolve({ data: { data: {} } }), post: (...a) => mockPost(...a) }, unwrap: (r) => r.data.data }));
+const mockSetParams = jest.fn();
+let mockQuery = "";
+jest.mock("@/lib/api", () => ({ __esModule: true, default: { get: (url) => Promise.resolve({ data: { data: url.startsWith("/ar/invoices/") ? mockInvoices[0] : {} } }), post: (...a) => mockPost(...a) }, unwrap: (r) => r.data.data }));
 jest.mock("@/lib/auth", () => ({ useAuth: () => ({ user: mockUser }) }));
-jest.mock("react-router-dom", () => ({ Navigate: () => null, Link: ({ to, children, ...p }) => <a href={to} {...p}>{children}</a> }), { virtual: true });
+jest.mock("react-router-dom", () => ({ Navigate: () => null, useSearchParams: () => [new URLSearchParams(mockQuery), mockSetParams], Link: ({ to, children, ...p }) => <a href={to} {...p}>{children}</a> }), { virtual: true });
 jest.mock("@tanstack/react-query", () => ({ useQuery: ({ queryKey }) => ({ data: queryKey[1] === "invoices" ? mockInvoices : null, isLoading: false, refetch: () => {} }) }), { virtual: true });
 jest.mock("@/hooks/useExcelExport", () => ({ __esModule: true, default: () => ({ downloading: false, exportXlsx: () => {} }) }));
 jest.mock("@/hooks/useOutletScope", () => ({ __esModule: true, default: () => ({ scopedOutlets: [] }) }));
@@ -26,6 +29,12 @@ const show = (user, invoice = DRAFT) => {
   mockUser = user; mockInvoices = [invoice];
   render(<><ARInvoiceList /><ConfirmDialogHost /></>);
 };
+const openMenu = async () => { await act(async () => { fireEvent.keyDown(await first("invoice-actions-INV-1-more"), { key: "Enter" }); }); };
+const giveReason = async (dialog, text) => {
+  fireEvent.change(await screen.findByTestId(`${dialog}-input`), { target: { value: text } });
+  await act(async () => { fireEvent.click(screen.getByTestId(`${dialog}-confirm`)); });
+};
+beforeEach(() => { mockQuery = ""; });
 beforeEach(() => mockPost.mockReset().mockResolvedValue({ data: { data: {} } }));
 
 test("staf pembuat: melihat draf menunggu manajer keuangan, tanpa tombol kirim", async () => {
@@ -58,6 +67,47 @@ test("manajer yang mengubah draf staf juga tidak mengirimnya", async () => {
   show(MANAGER, { ...DRAFT, sod_user_ids: [MANAGER.id] });
   expect(await first("draft-wait-INV-1")).toHaveTextContent("membuat atau mengubah draf ini");
   expect(screen.queryAllByTestId("send-invoice-INV-1")).toHaveLength(0);
+});
+
+test("notifikasi membuka invoice-nya; manajer mengembalikan draf ke pembuatnya dengan alasan", async () => {
+  mockQuery = "tab=ar-invoices&invoice=i1";
+  show(MANAGER);
+  const back = await screen.findByTestId("invoice-detail-return");       // rinciannya terbuka sendiri
+  await act(async () => { fireEvent.click(back); });
+  await giveReason("ar-return-dialog", "Harga salah");
+  await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/ar/invoices/i1/return", { reason: "Harga salah" }));
+});
+
+test("pembuat: melihat alasan pengembalian, mengajukan lagi, atau membatalkan drafnya", async () => {
+  show(STAFF, { ...DRAFT, returned_at: "2026-12-25T03:00:00+00:00", return_reason: "Harga salah" });
+  expect(await first("draft-returned-INV-1")).toHaveTextContent("Harga salah");
+  await act(async () => { fireEvent.click(await first("resubmit-invoice-INV-1")); });
+  expect(mockPost).toHaveBeenCalledWith("/ar/invoices/i1/resubmit", {});
+  await openMenu();
+  expect(screen.queryByTestId("return-invoice-INV-1")).toBeNull();
+  await act(async () => { fireEvent.click(await screen.findByTestId("cancel-invoice-INV-1")); });
+  await giveReason("ar-cancel-dialog", "Ganda");
+  await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/ar/invoices/i1/cancel", { reason: "Ganda" }));
+});
+
+test("buat invoice: Rp 0 atau tanpa deskripsi tidak terkirim; sesudah tersimpan formulirnya kosong lagi", async () => {
+  show(STAFF);
+  const open = async () => { await act(async () => { fireEvent.click(await first("create-invoice-btn")); }); };
+  const save = async () => { await act(async () => { fireEvent.click(screen.getByTestId("confirm-create-invoice")); }); };
+  const fill = (id, value) => fireEvent.change(screen.getAllByTestId(id)[0], { target: { value } });
+  await open();
+  fill("invoice-customer-name", "PT Uji");
+  await save();
+  fill("line-desc-0", "Katering");
+  await save();
+  expect(mockPost).not.toHaveBeenCalled();
+  expect(toast.error.mock.calls.flat()).toEqual(["Baris 1: deskripsi wajib diisi", expect.stringContaining("Rp 0")]);
+  fill("line-price-0", "100000");
+  await save();
+  expect(mockPost).toHaveBeenCalledTimes(1);
+  await open();
+  expect(screen.getByTestId("invoice-customer-name")).toHaveValue("");
+  expect(screen.getAllByTestId("line-desc-0")[0]).toHaveValue("");
 });
 
 test("yang hanya boleh melihat: tanpa tombol buat, kirim, atau catat piutang di draf", async () => {

@@ -13,6 +13,9 @@ Endpoints:
   GET    /api/ar/invoices/{invoice_id}          — get invoice detail
   PUT    /api/ar/invoices/{invoice_id}          — update invoice (draft only)
   POST   /api/ar/invoices/{invoice_id}/send     — mark invoice as sent
+  POST   /api/ar/invoices/{invoice_id}/cancel   — batalkan draf (alasan wajib)
+  POST   /api/ar/invoices/{invoice_id}/return   — manajer mengembalikan draf ke pembuatnya (alasan wajib)
+  POST   /api/ar/invoices/{invoice_id}/resubmit — ajukan lagi draf yang dikembalikan
   POST   /api/ar/invoices/{invoice_id}/pdf      — generate PDF
   POST   /api/ar/invoices/{invoice_id}/remind   — send reminder (MOCK for Sprint 2)
   
@@ -33,12 +36,12 @@ from fastapi.responses import StreamingResponse
 
 from core import idempotency
 from core.exceptions import ok_envelope, AuroraException
-from core.security import current_user, group_scope_dep, require_perm
+from core.security import current_user, group_scope_dep, require_any_perm, require_perm
 from services import _ar as ar_service
 from services._ar.receipt import default_receipt_account, receipt_accounts
 from models.ar import AR_CHANNELS
 from models.money_in import (ArCustomerCreateIn, ArCustomerUpdateIn, ArInvoiceCreateIn, ArInvoiceSendIn,  # P1-10/P3 G9
-                             ArInvoiceUpdateIn, ArReceiptIn, ArReminderIn, ArWriteOffIn)
+                             ArInvoiceUpdateIn, ArReceiptIn, ArReminderIn, ArWriteOffIn, ReasonIn)
 
 # P1-16: Piutang (pelanggan B2B, aging, rekonsiliasi, write-off) dikelola pusat lintas toko → hanya pengguna tingkat
 # Group (akun berlingkup toko → 403; dulu daftar/aging/detail invoice semua toko terbuka).
@@ -185,6 +188,23 @@ async def send_invoice(
     if not invoice:
         raise AuroraException('Invoice not found', code='INVOICE_NOT_FOUND', field='invoice_id')
     return ok_envelope(invoice)
+
+
+@router.post("/invoices/{invoice_id}/cancel")
+async def cancel_draft(invoice_id: str, body: ReasonIn,
+                       user: dict = Depends(require_any_perm("finance.ar.create", "finance.ar.update", "finance.ar.send"))):
+    return ok_envelope(await ar_service.cancel_draft(invoice_id, user=user, reason=body.reason))
+
+
+@router.post("/invoices/{invoice_id}/return")
+async def return_draft(invoice_id: str, body: ReasonIn, user: dict = Depends(require_perm("finance.ar.send"))):
+    return ok_envelope(await ar_service.return_draft(invoice_id, user=user, reason=body.reason))
+
+
+@router.post("/invoices/{invoice_id}/resubmit")
+async def resubmit_draft(invoice_id: str,
+                         user: dict = Depends(require_any_perm("finance.ar.create", "finance.ar.update"))):
+    return ok_envelope(await ar_service.resubmit_draft(invoice_id, user=user))
 
 
 @router.post("/invoices/{invoice_id}/pdf")

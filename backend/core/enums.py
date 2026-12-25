@@ -95,8 +95,8 @@ class ApStatus:
 
 class ArStatus:
     """`ar_invoices.status` (`services/_ar/`, `credit_note_service`). `overdue` disimpan oleh nota kredit & diturunkan saat
-    dibaca (status turunan — L-35). Batal = `cancelled` (ejaan `void` tidak pernah ditulis; jalur batal/void AR sendiri
-    masih L-35)."""
+    dibaca (status turunan — L-35). Batal = `cancelled` (ejaan `void` tidak pernah ditulis): hanya draf yang bisa
+    dibatalkan (`_ar/draft.cancel_draft`); yang sudah terkirim dikoreksi lewat nota kredit."""
     DRAFT = "draft"
     SENDING = "sending"                      # klaim terbit draft → sent (`_ar/invoice.mark_sent`, P3/F2 temuan b)
     SENT = "sent"

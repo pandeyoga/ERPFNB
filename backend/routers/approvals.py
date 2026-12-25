@@ -195,12 +195,10 @@ async def quick_action(body: QuickActionIn,
         res = await (outlet_service.approve_urgent_purchase(eid, user=user) if action == "approve"
                      else outlet_service.reject_urgent_purchase(eid, reason=reason, user=user))
     elif et == "ar_invoice_send":
-        if action != "approve":
-            raise ValidationError("Draf invoice tidak ditolak dari sini. Minta pembuatnya memperbaiki, atau ubah draf itu di "
-                                  "Finance › Piutang (AR)", field="action")
         from services import _ar as ar_service
-        res = await ar_service.send_invoice(eid, user_id=user["id"], user=user, version=body.version,
-                                            total_amount=body.total_amount)
+        res = await (ar_service.send_invoice(eid, user_id=user["id"], user=user, version=body.version,
+                                             total_amount=body.total_amount) if action == "approve"
+                     else ar_service.return_draft(eid, user=user, reason=body.reason))
     elif et == "stock_opname":
         from services._inventory import opname_approval
         res = await (opname_approval.approve_opname(eid, user=user, note=note) if action == "approve"

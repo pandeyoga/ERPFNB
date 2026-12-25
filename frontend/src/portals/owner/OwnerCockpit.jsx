@@ -62,13 +62,13 @@ function PendingApprovalsWidget() {
     if (action === "reject") {
       // Minta alasan nyata (dulu hard-coded "Owner reject from cockpit" tanpa konfirmasi).
       const reason = await promptDialog({
-        title: "Tolak pengajuan",
+        title: item.reject_label ? "Kembalikan ke pembuatnya" : "Tolak pengajuan",
         description: `${item.label || "Dokumen"} — ${itemTitle(item)}`,
-        label: "Alasan penolakan",
-        placeholder: "Jelaskan alasan penolakan…",
+        label: "Alasan",
+        placeholder: "Jelaskan alasannya…",
         multiline: true,
         destructive: true,
-        confirmText: "Tolak",
+        confirmText: item.reject_label || "Tolak",
       });
       if (!reason) return;
       body.reason = reason;
@@ -76,7 +76,7 @@ function PendingApprovalsWidget() {
     setBusy(`${item.entity_id}-${action}`);
     try {
       if (!(await postMoneyOut("/approvals/quick-action", withReason(ok, body)))) return;
-      const done = action === "reject" ? "Ditolak" : item.approve_label ? `Berhasil: ${item.approve_label}` : "Disetujui";
+      const done = action === "reject" ? (item.reject_label ? "Dikembalikan" : "Ditolak") : item.approve_label ? `Berhasil: ${item.approve_label}` : "Disetujui";
       toast.success(`${done} \u2014 ${itemTitle(item)}`);
       setItems((arr) => arr.filter(x => x.entity_id !== item.entity_id));
     } catch (e) {
@@ -131,16 +131,14 @@ function PendingApprovalsWidget() {
                     data-testid={`cockpit-approve-${it.entity_id}`}>
               <Check /> {it.approve_label || "Setujui"}
             </Button>
-            {it.can_reject !== false && (
-              <Button size="icon-sm" variant="outline" disabled={busy === `${it.entity_id}-reject`}
-                      onClick={() => quickAction(it, "reject")}
-                      className="text-rose-700 dark:text-rose-400 hover:text-rose-700"
-                      aria-label={`Tolak ${itemTitle(it)}`}
-                      title="Tolak"
-                      data-testid={`cockpit-reject-${it.entity_id}`}>
-                <X />
-              </Button>
-            )}
+            <Button size="icon-sm" variant="outline" disabled={busy === `${it.entity_id}-reject`}
+                    onClick={() => quickAction(it, "reject")}
+                    className="text-rose-700 dark:text-rose-400 hover:text-rose-700"
+                    aria-label={`${it.reject_label || "Tolak"} ${itemTitle(it)}`}
+                    title={it.reject_label || "Tolak"}
+                    data-testid={`cockpit-reject-${it.entity_id}`}>
+              <X />
+            </Button>
           </li>
         ))}
       </ul>

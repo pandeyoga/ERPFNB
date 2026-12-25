@@ -285,7 +285,7 @@ ENTITY_QUERY_PROFILES = {
         "link": lambda d: "/finance/ar?tab=ar-invoices",
         "secondary": "customer_name",
     },
-    # M-473: staf keuangan membuat draf, orang lain (`finance.ar.send`) mengirim. Tidak ada "tolak": draf diperbaiki pembuatnya
+    # M-473: staf keuangan membuat draf, orang lain (`finance.ar.send`) mengirim, atau mengembalikannya dengan alasan
     "ar_invoice_send": {
         "collection": "ar_invoices",
         "statuses": ["draft"],
@@ -293,12 +293,12 @@ ENTITY_QUERY_PROFILES = {
         "amount_label": "Total Invoice",
         "describe": lambda d: f"{d.get('invoice_no')} · {d.get('customer_name') or ''}".rstrip(" ·"),
         "summary": lambda d: f"Tanggal invoice {date_label(d.get('invoice_date'))}, jatuh tempo {date_label(d.get('due_date'))}",
-        "link": lambda d: "/finance/ar?tab=ar-invoices",
+        "link": lambda d: f"/finance/ar?tab=ar-invoices&invoice={d.get('id')}",
         "secondary": "customer_name",
         "group_only": True,              # modul Piutang tingkat Group (routers/ar.py)
         "approve_label": "Kirim invoice",
         "version": lambda d: int(d.get("draft_version") or 0),     # dikirim balik saat memutus: isi berubah → 409
-        "can_reject": False,
+        "reject_label": "Kembalikan",
     },
     # M-467: Payment yang sudah dibayar diajukan batal; orang kedua yang berhak menyetujui Payment mengesahkan
     "payment_cancellation": {
@@ -589,7 +589,7 @@ async def build_queue(
                 "next_step_label": verdict.get("next_step_label"),
                 "approve_warning": verdict.get("warning"),
                 "approve_label": profile.get("approve_label"),          # kata kerja lain dari "Setujui" (M-473)
-                "can_reject": profile.get("can_reject", True),
+                "reject_label": profile.get("reject_label"),           # selain "Tolak": mis. dikembalikan ke pembuatnya
                 "version": profile["version"](entity) if profile.get("version") else None,
                 "money_out": _MONEY_OUT[et](entity) if et in _MONEY_OUT else None,   # → `attach_funds`
             }, entity))

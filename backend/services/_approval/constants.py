@@ -26,6 +26,7 @@ ENTITY_FILTERS: dict[str, dict] = {
     "stock_adjustment": {"waste_report": {"$ne": True}},
     "stock_waste": {"waste_report": True},
     "payment_cancellation": payment_only({"status": PayStatus.PAID}),
+    "ar_invoice_send": {"returned_at": None},
 }
 
 
@@ -33,7 +34,8 @@ def entity_view(entity_type: str, doc: dict) -> dict:
     """Dokumen seperti dibaca aturan persetujuan (`authority.decide`, antrean). Satu dokumen bisa menunggu keputusan yang
     bukan persetujuan dokumennya sendiri, jadi "pembuat" dan status menunggunya berbeda. Aman diterapkan berulang."""
     if entity_type == "ar_invoice_send":            # M-473: draf invoice pelanggan menunggu dikirim orang lain
-        return {**doc, "status": "submitted"} if doc.get("status") == ArStatus.DRAFT else doc
+        waiting = doc.get("status") == ArStatus.DRAFT and not doc.get("returned_at")      # dikembalikan = giliran pembuatnya
+        return {**doc, "status": "submitted"} if waiting else doc
     if entity_type == "payment_cancellation":       # M-467: yang diputus = pengajuan batalnya; pengaju ≠ pembuat Payment
         status = doc.get("cancellation_status") if doc.get("status") == PayStatus.PAID else doc.get("status")
         return {**doc, "status": status, "approval_chain": [], "created_by": doc.get("cancellation_requested_by"),
