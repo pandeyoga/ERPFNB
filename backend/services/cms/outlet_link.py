@@ -52,6 +52,14 @@ async def linked_erp_outlet_id(site_outlet_id: str) -> Optional[str]:
     return target if await db.outlets.find_one({"id": target, **_ERP_ACTIVE}, {"_id": 1}) else None
 
 
+async def site_outlet_name(site_outlet_id: str) -> Optional[str]:
+    """Nama toko yang dipilih tamu di situs, juga bila belum tertaut; None = pilihan itu tidak dikenal (M-309)."""
+    db = get_db()
+    row = await db.public_outlets.find_one({"id": site_outlet_id, "deleted_at": None}, {"_id": 0, "name": 1}) \
+        or await db.outlets.find_one({"id": site_outlet_id, "deleted_at": None}, {"_id": 0, "name": 1})
+    return (row or {}).get("name")
+
+
 async def auto_link_outlets(site_outlet_id: Optional[str] = None) -> dict:
     """Tautkan toko situs yang belum pernah diatur ke toko ERP berkode/bernama persis sama (idempoten; dijalankan saat
     boot dan saat toko situs dibuat — `site_outlet_id` membatasi ke satu toko). → {"changed", "unlinked"}."""

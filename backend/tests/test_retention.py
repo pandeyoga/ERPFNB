@@ -36,6 +36,7 @@ ARCHIVE_COLLS = ["audit_log", "notifications", "log_entries", "scheduler_runs", 
 FINAL_ARCHIVES = [c + "_archive" for c in ARCHIVE_COLLS]
 # Data pribadi / publik dengan retensi (S-17 / S-18 / S-20, audit 12 Des 2026)
 PII_DELETE_COLLS = ["job_applications", "content_analytics_daily", "telegram_webhook_updates",
+                    "site_messages",   # M-309: pesan formulir kontak situs (nama & kontak tamu) 1 tahun
                     "consent_ledger"]  # KP-23: ledger persetujuan (bukti Pasal 24 UU PDP) dihapus setelah 5 thn
 
 
@@ -150,6 +151,9 @@ async def _produce(coll: str, tag: str) -> None:
     elif coll == "job_applications":
         from services.job_application_service import create_application
         await create_application({"name": f"Pelamar {tag}", "email": f"pelamar-{tag}@contoh.com"})
+    elif coll == "site_messages":
+        from services.site_message_service import submit
+        await submit({"name": f"Tamu {tag}", "email": "tamu@contoh.com", "subject": "Uji", "message": "Isi"})
     elif coll == "consent_ledger":  # ledger persetujuan UU PDP (KP-23): retensi 5 thn, umur dari `recorded_at`
         from services import consent_service
         await consent_service.record(subject_type="contact", purpose="marketing_whatsapp", action="grant",

@@ -204,6 +204,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     PUBLIC_FORM_PATHS = (
         "/api/public/reservations",
         "/api/public/jobs/apply",
+        "/api/public/contact",              # M-309: formulir kontak situs
         "/api/loyalty/register",
         "/api/loyalty/password/",           # M-289: lupa sandi & buat sandi dari tautan
         "/api/public/analytics/track",

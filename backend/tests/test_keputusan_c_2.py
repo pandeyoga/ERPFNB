@@ -1,9 +1,11 @@
 """Keputusan pemilik 2026-12-25, paket C bagian 2 (tanpa jaringan): M-277 kasir menerima voucher member dan voucher terbitan
-perusahaan, berlaku di semua toko dan sekali pakai lintas toko (jurnalnya memakai pemetaan akun instalasi produksi).
+perusahaan, berlaku di semua toko dan sekali pakai lintas toko (jurnalnya memakai pemetaan akun instalasi produksi); M-309 pesan
+dari formulir kontak situs.
 
 Data lewat produsen asli: penerbitan voucher HR, hadiah & penukaran member, laporan penjualan harian.
 """
 import asyncio
+import json
 from datetime import timedelta
 
 import pytest
@@ -258,4 +260,139 @@ def test_m277_laporan_dibuka_kembali_memegang_vouchernya_sampai_kodenya_dihapus(
             assert (doc["status"], doc["redeemed_amount_sen"], doc["redeemed_ref"]) == ("issued", 0, None)
             assert _ok(await c.post(KLAIM, headers=adm, json={"code": v["code"], "outlet_id": "o-2"}))["success"] is True
             assert await db.journal_entries.count_documents(pakai) == 2 and await _kewajiban(db) == 0
+    run(go())
+
+
+# ───────────────────────────── M-309 ─────────────────────────────
+
+KIRIM, PESAN = "/api/public/contact", "/api/outlet/site-messages"
+IZIN = ["crm.site_message.manage"]
+ISI = {"name": "Budi", "phone": "0812 3456 7890", "subject": "Kopi dingin", "message": "Kopinya dingin.\nMohon dicek."}
+
+
+async def _kirim(c, **over) -> None:
+    assert _ok(await c.post(KIRIM, json={**ISI, **over})) == {"saved": True}
+
+
+async def _daftar(c, h, **q) -> tuple[list[dict], dict]:
+    r = await c.get(PESAN, headers=h, params=q)
+    assert r.status_code == 200, r.text
+    return r.json()["data"], r.json()["meta"]
+
+
+def test_m309_pesan_sampai_ke_toko_yang_dipilih_dan_statusnya_tercatat(db):  # noqa: F811
+    async def go():
+        o1 = await make_user(db, IZIN, outlet_ids=["o-1"], uid="u-o1")
+        o2 = await make_user(db, IZIN, outlet_ids=["o-2"], uid="u-o2")
+        grup = await make_user(db, IZIN, outlet_ids=["*"], uid="u-grup")
+        lain = await make_user(db, ["crm.view"], outlet_ids=["o-1"], uid="u-lain")
+        async with client() as c:
+            await _kirim(c, outlet_id="o-1")
+            await _kirim(c, subject="Kerja sama", phone=None, email="Budi@Contoh.com")
+            notif = {n["user_id"]: n async for n in db.notifications.find({"source_type": "site_message"})}
+            assert set(notif) == {"u-o1", "u-grup"} and "Toko o-1" in notif["u-o1"]["title"]
+            assert "umum" in notif["u-grup"]["title"] and "Budi" not in json.dumps(notif, default=str)      # tanpa data tamu
+            assert (await c.get(PESAN, headers=lain)).status_code == 403
+            [a], meta = await _daftar(c, o1)
+            assert (a["subject"], a["phone"], a["status"], a["outlet_name"]) == ("Kopi dingin", "+6281234567890", "new", "Toko o-1")
+            assert meta["counts"] == {"new": 1, "replied": 0, "done": 0} and "phone_key" not in a
+            assert (await _daftar(c, o2))[0] == [] and len((await _daftar(c, grup))[0]) == 2
+            assert [m["subject"] for m in (await _daftar(c, grup, q="0812"))[0]] == ["Kopi dingin"]
+            url = f"{PESAN}/{a['id']}"
+            assert (await c.get(url, headers=o2)).status_code == 404
+            assert (await c.post(f"{url}/status", headers=o2, json={"status": "replied"})).status_code == 404
+            tanpa = await c.post(f"{url}/status", headers=o1, json={"status": "done"})
+            assert tanpa.status_code == 400 and "belum dibalas" in _pesan(tanpa)
+            d = _ok(await c.post(f"{url}/status", headers=o1, json={"status": "replied", "note": "Lewat WhatsApp"}))
+            assert d["status"] == "replied" and (d["history"][0]["by"], d["history"][0]["note"]) == ("u-o1", "Lewat WhatsApp")
+            assert d["history"][0]["at"]
+            assert _ok(await c.post(f"{url}/status", headers=o1, json={"status": "done"}))["status"] == "done"
+            assert (await _daftar(c, o1, status="new"))[0] == []
+            assert _ok(await c.post(f"{url}/status", headers=o1, json={"status": "new"}))["status"] == "new"
+    run(go())
+
+
+@pytest.mark.parametrize("ubah, kode", [
+    ({"phone": None}, 400), ({"phone": "12"}, 400), ({"phone": None, "email": "salah"}, 422), ({"message": "x" * 3001}, 422),
+    ({"message": "x" * 3000}, 200), ({"message": "  "}, 422), ({"message": "<b></b>"}, 422), ({"name": {"$ne": None}}, 422),
+    ({"fax": "robot"}, 400)])
+def test_m309_isian_diperiksa_dan_yang_ditolak_tidak_disebut_terkirim(db, ubah, kode):  # noqa: F811
+    async def go():
+        async with client() as c:
+            r = await c.post(KIRIM, json={**ISI, **ubah})
+            assert r.status_code == kode, r.text
+            assert await db.site_messages.count_documents({}) == (1 if kode == 200 else 0)
+            assert ("saved" in r.text) == (kode == 200)
+    run(go())
+
+
+def test_m309_tanpa_html_dan_toko_yang_belum_tertaut_menjadi_pesan_umum(db):  # noqa: F811
+    async def go():
+        grup = await make_user(db, ["*"])
+        async with client() as c:
+            await db.public_outlets.insert_one({"id": "s-9", "name": "Toko Situs", "status": "published", "deleted_at": None})
+            await _kirim(c, outlet_id="s-9", message='<script src="x">alert(1)</script>harga < 50rb & <a href="y">klik</a>\nya')
+            [m], _ = await _daftar(c, grup)
+            assert m["message"] == "alert(1)harga < 50rb & klik\nya"
+            assert (m["outlet_id"], m["outlet_name"]) == (None, "Toko Situs")
+            assert await db.notifications.count_documents({"source_type": "site_message"}) == 2     # pemilik & uji: izin '*'
+    run(go())
+
+
+def test_m309_gagal_menyimpan_tidak_dilaporkan_terkirim(db, monkeypatch):  # noqa: F811
+    from services import site_message_service
+
+    async def gagal(_fn):
+        raise RuntimeError("basis data mati")
+    monkeypatch.setattr(site_message_service, "run_in_transaction", gagal)
+
+    async def go():
+        async with client() as c:
+            r = await c.post(KIRIM, json=ISI)
+            assert r.status_code == 500 and "saved" not in r.text
+    run(go())
+
+
+def test_m309_dua_orang_menandai_bersamaan_satu_berlaku(db, monkeypatch):  # noqa: F811
+    async def go():
+        adm = await make_user(db, ["*"])
+        async with client() as c:
+            await _kirim(c)
+            [m], _ = await _daftar(c, adm)
+            yield_db_ops(monkeypatch)
+            rs = await asyncio.gather(*(c.post(f"{PESAN}/{m['id']}/status", headers=adm, json={"status": "replied"}) for _ in range(4)))
+            assert sorted(r.status_code for r in rs) == [200, 409, 409, 409]
+            assert len((await db.site_messages.find_one({}))["history"]) == 1
+    run(go())
+
+
+def test_m309_hapus_data_subjek_ikut_mengosongkan_pesannya(db):  # noqa: F811
+    from services import consent_service, customer_service
+    from services.site_message_service import ERASED
+
+    async def go():
+        async with client() as c:
+            await _kirim(c)
+            await _kirim(c, phone="081299999999")
+            adm = await make_user(db, ["*"])
+            [m], _ = await _daftar(c, adm, q="567890")
+            _ok(await c.post(f"{PESAN}/{m['id']}/status", headers=adm, json={"status": "replied", "note": "Budi sudah ditelepon"}))
+        cust = await customer_service.create_customer_from_phone(db, "081234567890", actor="uji")
+        out = await consent_service.erase_subject({"subject_type": "customer", "subject_id": cust.id, "reason": "permintaan"},
+                                                  user={"id": "u-1", "permissions": ["*"], "outlet_ids": ["*"]})
+        assert out["site_messages"] == 1
+        sisa = [m async for m in db.site_messages.find({}, {"_id": 0})]
+        assert sorted(m["name"] for m in sisa) == ["Budi", ERASED]
+        [kosong] = [m for m in sisa if m["name"] == ERASED]
+        assert kosong["status"] == "done" and kosong["history"][0]["note"] is None and kosong["history"][0]["by"]
+    run(go())
+
+
+def test_m309_izin_baru_sampai_ke_instalasi_lama_dan_seed_produksi(db):  # noqa: F811
+    from services.rbac_sync import ensure_rbac_grants
+
+    async def go():
+        await ensure_rbac_grants()
+        punya = {r["code"] async for r in db.roles.find({"permissions": IZIN[0]})}
+        assert {"OUTLET_MANAGER", "GM", "OWNER"} <= punya and "OUTLET_STAFF" not in punya
     run(go())

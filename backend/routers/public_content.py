@@ -20,7 +20,7 @@ menampilkan konten terbit & dalam jadwal tayang (`services/cms/public.py`): para
 from fastapi import APIRouter, Query
 from typing import Optional
 from core.exceptions import ok_envelope, NotFoundError
-from models.public_forms import PublicJobApplicationIn, PublicPageViewIn
+from models.public_forms import PublicContactIn, PublicJobApplicationIn, PublicPageViewIn
 from services import job_listing_service
 from services.cms import analytics as cms_analytics
 from services.cms import instagram as cms_instagram
@@ -157,6 +157,14 @@ async def contact_channels():
     """M-258/M-289: situs hanya menjanjikan pesan WhatsApp (konfirmasi reservasi, tautan sandi) bila layanannya aktif."""
     from services import whatsapp_service
     return ok_envelope({"whatsapp_active": await whatsapp_service.is_configured()})
+
+
+@router.post("/contact")
+async def send_contact_message(payload: PublicContactIn):
+    """Pesan dari formulir kontak (M-309). `saved: true` hanya bila pesannya benar-benar tersimpan."""
+    from services import site_message_service
+    await site_message_service.submit(payload.model_dump())
+    return ok_envelope({"saved": True})
 
 
 @router.get("/jobs")

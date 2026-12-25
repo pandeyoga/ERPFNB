@@ -25,6 +25,7 @@ import api from "@/lib/api";
 import { fmtDate, todayJakartaISO } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
 import { canOpenPath, hasPerm } from "@/lib/unifiedNav";
+import { SiteMessagesNotice } from "../SiteMessages";
 import { cancelDescription } from "../ReservationListPkg/constants";
 import { guestMessageToast } from "../ReservationListPkg/GuestMessage";
 
@@ -301,6 +302,8 @@ export default function CRMHub() {
           </>
         }
       />
+
+      <SiteMessagesNotice />
 
       {/* ── KPI Strip ── */}
       {(seesReservations || seesLoyalty) && <div className={`grid grid-cols-2 gap-3 ${seesLoyalty ? "sm:grid-cols-3 lg:grid-cols-5" : "lg:grid-cols-4"}`} data-testid="crm-kpi-strip">

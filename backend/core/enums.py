@@ -189,6 +189,14 @@ class ShortageStatus:
     IN_TRANSIT = (AWAITING_APPROVAL, POSTING, REJECTED)   # nilainya masih di akun persediaan dalam perjalanan
 
 
+class SiteMessageStatus:
+    """`site_messages.status` (`services/site_message_service.py`, M-309): belum dibalas → dibalas → selesai."""
+    NEW = "new"
+    REPLIED = "replied"
+    DONE = "done"
+    ALL = frozenset({NEW, REPLIED, DONE})
+
+
 # (koleksi, field) → kosakata sah. Dipakai tes registri (literal status di query/update kode) & migrasi.
 STATUS_VOCAB: dict[tuple[str, str], frozenset] = {
     ("payment_requests", "status"): PayStatus.ALL,
@@ -203,6 +211,7 @@ STATUS_VOCAB: dict[tuple[str, str], frozenset] = {
     ("accounting_periods", "status"): PeriodStatus.ALL,
     ("opname_sessions", "status"): OpnameStatus.ALL,
     ("transfers", "shortage_status"): ShortageStatus.ALL,
+    ("site_messages", "status"): SiteMessageStatus.ALL,
 }
 
 

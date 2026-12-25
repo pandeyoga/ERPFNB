@@ -916,6 +916,16 @@
    ]
   },
   {
+   "label": "Pesan dari Situs",
+   "path": "/outlet/site-messages",
+   "perms": [
+    "crm.site_message.manage"
+   ],
+   "portal": "Outlet",
+   "section": "CRM & Reservasi",
+   "tours": []
+  },
+  {
    "label": "Menu & Resep",
    "path": "/outlet/menu",
    "perms": [
@@ -1498,6 +1508,9 @@
    "outlet.manager",
    "reservations.create",
    "reservations.manage"
+  ],
+  "/outlet/site-messages": [
+   "crm.site_message.manage"
   ],
   "/outlet/urgent-purchase": [
    "finance.payment.approve",

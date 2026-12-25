@@ -114,6 +114,9 @@ for _role in ("OUTLET_MANAGER", "INVENTORY_MANAGER"):
     GRANTS.setdefault(_role, []).extend(["outlet.waste.approve"])
 # M-462 (keputusan pemilik 2026-12-25): membuka kembali penjualan yang sudah disahkan, selama bulannya belum ditutup
 GRANTS.setdefault("FINANCE_MANAGER", []).extend(["finance.sales.reopen"])
+# M-309 (keputusan pemilik 2026-12-25): pesan tamu dari situs → manajer toko yang dipilih tamu; pesan umum → pimpinan.
+for _role in ("OUTLET_MANAGER", "GM", "OWNER"):
+    GRANTS.setdefault(_role, []).extend(["crm.site_message.manage"])
 
 # Peran pemilik — dipakai seed produksi & demo. Dulu hanya dibuat seed demo, sehingga di produksi semua izin khusus OWNER
 # di atas (pengecualian SoD, hapus data subjek, admin AI, …) tidak pernah berlaku untuk siapa pun.

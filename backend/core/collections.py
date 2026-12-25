@@ -223,6 +223,9 @@ _ALL: tuple[Coll, ...] = (
     Coll("rewards", "crm", "crm", owners=("services/reward_service.py",)),
     Coll("redemptions", "crm", "crm", owners=("routers/outlet.py", "services/outlet_service.py", "services/reward_service.py", "services/voucher_service.py")),
     Coll("reservations", "crm", "crm", owners=("services/_reservation/",)),
+    # M-309: pesan formulir kontak situs (nama & kontak tamu) — 365 hari lalu dihapus (RETENTION_SITE_MESSAGES_DAYS)
+    Coll("site_messages", "crm", "crm", owners=("services/site_message_service.py",),
+         retention=Retention("created_at", 365, action="delete")),
     Coll("reservation_locks", "crm", "crm", status="cache", owners=("services/_reservation/",),
          note="Kunci singkat (toko, tanggal) saat cek kapasitas/duplikat + simpan reservasi (L-57 / R4-38); TTL 30 dtk."),
     # KP-23 / S-20 (UU 27/2022 PDP Pasal 20-24): ledger persetujuan & penarikan per subjek/tujuan, append-only (hanya
