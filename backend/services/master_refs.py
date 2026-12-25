@@ -267,6 +267,21 @@ async def guard_employee_exit(before: dict, patch: dict, *, confirmed: bool) -> 
     return f"Dinonaktifkan dengan sadar walau masih punya {kasbon}"
 
 
+async def guard_account_off(before: dict, patch: dict, *, confirmed: bool) -> Optional[str]:
+    """Akun COA yang masih dipakai tidak bisa diam-diam dimatikan / dijadikan akun header: transaksi yang memakainya langsung
+    ditolak. Tanpa konfirmasi → 409 `ACCOUNT_IN_USE` berisi pemakainya; dengan konfirmasi → kalimat untuk jejak audit."""
+    if not any(patch.get(f) is False and before.get(f) is not False for f in ("active", "is_postable")):
+        return None
+    used = await references_to("chart_of_accounts", before["id"])
+    if not used:
+        return None
+    if not confirmed:
+        raise ConflictError(
+            f"Akun {before.get('code')} {before.get('name') or ''} masih dipakai: {'; '.join(used)}. Bila dinonaktifkan, transaksi "
+            "yang memakainya ditolak sampai akunnya diganti.", code="ACCOUNT_IN_USE", field="active")
+    return f"Dinonaktifkan dengan sadar walau masih dipakai: {'; '.join(used)}"
+
+
 async def ensure_deletable(coll: str, doc_id: str) -> None:
     """RESTRICT: tolak hapus master yang masih dirujuk dokumen/master aktif (409 MASTER_IN_USE)."""
     reasons = await references_to(coll, doc_id)

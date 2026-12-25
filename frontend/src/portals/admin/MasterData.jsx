@@ -26,6 +26,7 @@ import { AccountCell, AccountField } from "./EmployeeAccount";
 import { permitted } from "@/lib/portalGate";
 
 import { fetchAll } from "@/lib/api";
+import patchMaster from "@/lib/patchMaster";
 import { fmtRp } from "@/lib/format";
 import ConversionUnitsField from "./ConversionUnitsField";
 import { cashLikeCoas } from "@/portals/finance/cashBankShared";
@@ -536,18 +537,8 @@ function EntityDialog({ entity, schema, editing, onClose, onSaved }) {
         } : undefined);
       } else {
         const url = `/master/${entity}/${editing.id}`;
-        try {
-          res = await api.patch(url, payload);
-        } catch (e) {
-          // M-341: karyawan keluar tetapi kasbonnya belum lunas → keputusan sadar, dicatat server
-          const err = e.response?.data?.errors?.[0];
-          if (err?.code !== "EMPLOYEE_HAS_ADVANCE") throw e;
-          if (!(await confirmDialog({
-            title: "Karyawan masih punya kasbon", description: err.message, destructive: true,
-            confirmText: "Tetap nonaktifkan", cancelText: "Kembali", testId: "employee-advance-confirm",
-          }))) return;
-          await api.patch(url, { ...payload, confirm_open_advance: true });
-        }
+        res = await patchMaster(url, payload);
+        if (!res) return;
         toast.success("Perubahan disimpan");
       }
       // Pilihan & nama rujukan (brand, toko, wilayah, akun) ikut baru; pemilih Brand/Toko di TopNav juga.
