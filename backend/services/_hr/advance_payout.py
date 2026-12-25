@@ -106,30 +106,27 @@ async def disburse_advance(adv_id: str, payload: dict, *, user: dict) -> dict:
         raise ValidationError("Tanggal bayar tidak boleh sesudah hari ini", field="payment_date")
     await assert_period_unlocked(derive_period_from_date(payment_date), action="mencairkan kasbon")
     account = await cash_bank_service._account(payload.get("bank_account_id"), field="bank_account_id")
-    await _check_funds(account, d, user=user, reason=payload.get("reason"))
     monthly, schedule = _build_schedule(read_cents(d, "principal"), int(d.get("terms_months") or 1), payment_date)
     now = _now()
     done: dict = {"schedule": schedule, "disbursed_at": now, "paid_at": now, "paid_by": user["id"], "payment_date": payment_date,
                   "payment_ref": payload.get("payment_ref"), "bank_account_id": account["id"],
                   "bank_account_name": account.get("name")}
-    async with claimed("employee_advances", adv_id, "approved", "disbursing", "repaying", done_fields=done,
-                       message="Kasbon sedang/sudah dicairkan pengguna lain. Muat ulang halaman.") as doc:
-        je = await journal_service.post_for_employee_advance(
-            doc, user_id=user["id"], credit_coa_id=account["gl_account_id"], entry_date=payment_date)
-        done["journal_entry_id"] = je["id"] if je else None
+    async with cash_bank_service.funds_guard(account["id"], cents_to_float(read_cents(d, "principal")), user=user,
+                                             entity=("employee_advance", adv_id),
+                                             reason=payload.get("low_funds_reason")) as low:          # M-019
+        async with claimed("employee_advances", adv_id, "approved", "disbursing", "repaying", done_fields=done,
+                           message="Kasbon sedang/sudah dicairkan pengguna lain. Muat ulang halaman.") as doc:
+            je = await journal_service.post_for_employee_advance(
+                doc, user_id=user["id"], credit_coa_id=account["gl_account_id"], entry_date=payment_date)
+            done.update({"journal_entry_id": je["id"] if je else None, **cash_bank_service.low_funds_fields(doc, low)})
     await audit_log(user_id=user["id"], entity_type="employee_advance", entity_id=adv_id, action="disburse",
-                    after={"bank_account_id": account["id"], "payment_date": payment_date}, reason=payload.get("reason"))
+                    after={"bank_account_id": account["id"], "payment_date": payment_date})
     adv = await get_advance(adv_id)
     first = (adv.get("schedule") or [{}])[0].get("due_date")
     amount = rp(cents_to_float(read_cents(d, "principal")))
     await _tell_requester(adv, title="Kasbon dibayar", key="paid", actor=user,
                           body=f"{amount} dibayar {date_label(payment_date)}. Potongan pertama {date_label(first)}.")
     return adv
-
-
-async def _check_funds(account: dict, adv: dict, *, user: dict, reason: Optional[str]) -> None:
-    """SATU titik pemeriksaan saldo rekening sebelum uang kasbon keluar (M-019). Pemeriksanya, `require_funds` milik modul
-    kas & bank, disambungkan di sini; `reason` = alasan yang diketik pencair bila saldo pembukuan kurang."""
 
 
 async def cancel_approved_advance(adv_id: str, *, user: dict, reason: Optional[str]) -> dict:

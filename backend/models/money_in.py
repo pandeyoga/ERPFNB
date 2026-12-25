@@ -909,11 +909,12 @@ class AdvanceCreateIn(BodyIn):
 
 
 class AdvanceDisburseIn(BodyIn):
-    """POST /api/hr/advances/{id}/disburse — keuangan menandai kasbon dibayar. `reason` = alasan bila saldo rekening kurang."""
+    """POST /api/hr/advances/{id}/disburse — keuangan menandai kasbon dibayar. `low_funds_reason` = alasan tetap membayar
+    walau saldo buku rekening kurang (M-019)."""
     bank_account_id: ReqId
     payment_date: OptDate = None
     payment_ref: Optional[Short] = None
-    reason: Optional[Text] = None
+    low_funds_reason: Optional[Text] = None
 
 
 class VoucherIssueIn(BodyIn):
