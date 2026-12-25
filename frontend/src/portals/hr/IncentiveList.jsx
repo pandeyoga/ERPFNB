@@ -30,7 +30,7 @@ import { fmtRp, periodJakarta, periodLabel } from "@/lib/format";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import useOutletScope from "@/hooks/useOutletScope";
-import { StaffPayActions, StaffPayStatus, WorkflowButton } from "./ServiceChargeList";
+import { StaffPayActions, StaffPayCancel, StaffPayStatus, WorkflowButton } from "./ServiceChargeList";
 
 import { fetchAll } from "@/lib/api";
 
@@ -407,6 +407,11 @@ function RunDetailDialog({ runId, open, onOpenChange, onChanged }) {
                 {data.approve_blocked}
               </p>
             )}
+            {data.cancel_reason && (
+              <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-400" data-testid="hr-inc-detail-cancelled">
+                Dibatalkan sesudah diposting: {data.cancel_reason}
+              </p>
+            )}
             {data.reject_reason && (
               <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-400" data-testid="hr-inc-detail-rejected">
                 Ditolak keuangan: {data.reject_reason}. Betulkan, lalu hitung ulang.
@@ -444,6 +449,8 @@ function RunDetailDialog({ runId, open, onOpenChange, onChanged }) {
           <StaffPayActions base="/hr/incentive-runs" item={data} name="insentif" outletName={data?.outlet_name} testPrefix="hr-inc-detail"
             blocked={data && !data.allocations?.length ? "Tidak ada nilai yang bisa dibayar" : data?.approve_blocked}
             onDone={async () => { await load(); await onChanged(); }} />
+          <StaffPayCancel base="/hr/incentive-runs" item={data} name="insentif" testPrefix="hr-inc" effect="Jurnalnya dibalik."
+            placeholder="Mis. penjualan bulan itu perlu dibetulkan" onDone={async () => { await load(); await onChanged(); }} />
         </DialogFooter>
       </DialogContent>
     </Dialog>

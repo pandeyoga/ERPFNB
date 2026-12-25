@@ -86,6 +86,7 @@ export const MONEY_ROUTES = [
   ["POST", "/api/hr/incentive-runs/{run_id}/approve"],
   ["POST", "/api/hr/incentive-runs/{run_id}/reject"],
   ["POST", "/api/hr/incentive-runs/{run_id}/post"],
+  ["POST", "/api/hr/incentive-runs/{run_id}/cancel"],
   ["POST", "/api/hr/vouchers/issue"],
   ["POST", "/api/hr/vouchers/{code}/redeem"],
   ["POST", "/api/hr/foc"],

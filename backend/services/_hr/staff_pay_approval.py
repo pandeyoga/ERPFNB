@@ -4,14 +4,15 @@ pengecualian `finance.sod.override`). Yang ditolak kembali ke HR beserta alasann
 """
 from __future__ import annotations
 
-from typing import Optional
+from typing import Awaitable, Callable, Optional
 
 from core.audit import log as audit_log
-from core.claims import claim_transition, short_lock
-from core.clock import date_label
+from core.claims import claim_transition, release_claim, short_lock
+from core.clock import date_label, period_label
 from core.db import get_db
-from core.exceptions import NotFoundError, ValidationError
+from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.money import cents_to_float
+from core.tx import run_in_transaction
 from services import outlet_reads
 from services._approval.permissions import enforce_sod
 from services._hr.staff_pay_notices import tell_holders
@@ -29,8 +30,8 @@ CLEAR = dict.fromkeys(_REJECTED, "")          # dihapus saat dihitung ulang
 
 
 def sales_basis_lock(period: str):
-    """Memeriksa dasar penjualan lalu memposting, dan membuka kembali penjualan (M-462), tidak boleh berselang-seling: salah
-    satu menang, supaya yang diposting selalu cocok dengan penjualan yang disahkan."""
+    """Memposting atau membatalkan uang karyawan, membuka kembali penjualannya (M-462), dan menyetujui payroll bulan itu tidak
+    boleh berselang-seling: salah satu menang, supaya yang diposting cocok dengan penjualannya dan yang dibayar tidak batal."""
     return short_lock(f"staff-pay-sales:{period}", message="Penjualan atau uang karyawan bulan ini sedang diproses orang lain. "
                                                            "Coba lagi sebentar.")
 
@@ -103,3 +104,64 @@ async def reject(kind: str, d: dict, *, user: dict, reason: Optional[str]) -> No
                   user=user, reason=reason)
     await _tell_calculator(kind, d, actor=user, title="Ditolak", body=f"Alasan: {reason}. Betulkan, lalu hitung ulang.",
                            type_="urgent")
+
+
+_PAYROLL_STATUS = {"approved": "disetujui", "posting": "sedang diposting", "posted": "diposting"}
+
+
+async def cancel(kind: str, d: dict, *, user: dict, reason: Optional[str], paid_by: Callable[[], Awaitable[Optional[dict]]],
+                 reverse: Callable[[str], Awaitable[Optional[str]]]) -> None:
+    """M-363, M-462: batalkan yang sudah diposting selama belum ikut payroll yang disetujui (`paid_by` = payroll itu).
+    Dokumennya tetap terlihat ("cancelled"); hitung lagi = dokumen baru. Klaim `posted → reversing` dulu, lalu `reverse`
+    (→ id jurnal pembalik; aman diulang) dan status akhirnya dalam satu transaksi."""
+    label = KINDS[kind][1]
+    reason = (reason or "").strip()
+    if len(reason) < 5:
+        raise ValidationError("Alasan pembatalan wajib diisi (minimal 5 huruf)", field="reason")
+    if d["status"] in ("calculated", "approved", "rejected"):
+        raise ConflictError(f"{label} ini belum diposting. Cukup hitung ulang, tidak perlu dibatalkan.")
+    claim = {"set_fields": {"claimed_at": _now(), "claim_from": "posted"},
+             "message": f"{label} sudah atau sedang dibatalkan pengguna lain. Muat ulang halaman."}
+    async with sales_basis_lock(d["period"]):
+        p = await paid_by()
+        if p:
+            raise ConflictError(
+                f"Tidak bisa dibatalkan: payroll {p.get('doc_no')} {period_label(d['period'])} sudah "
+                f"{_PAYROLL_STATUS.get(p.get('status'), p.get('status'))} dan memuat {label.lower()} ini. Batalkan payroll itu "
+                "dulu selama belum diposting.")
+        if kind == "service_charge":        # nama koleksi ditulis utuh supaya gerbang G6 bisa memeriksanya
+            await claim_transition("service_charge_periods", d["id"], "posted", "reversing", **claim)
+        else:
+            await claim_transition("incentive_runs", d["id"], "posted", "reversing", **claim)
+
+    async def _write() -> None:
+        done = {"set_fields": {"cancelled_at": _now(), "cancelled_by": user["id"], "cancel_reason": reason,
+                               "reversal_je_id": await reverse(reason)}, "unset": ["claimed_at", "claim_from"]}
+        if kind == "service_charge":
+            await claim_transition("service_charge_periods", d["id"], "reversing", "cancelled", **done)
+        else:
+            await claim_transition("incentive_runs", d["id"], "reversing", "cancelled", **done)
+
+    try:
+        await run_in_transaction(_write)
+    except BaseException:
+        if kind == "service_charge":
+            await release_claim("service_charge_periods", d["id"], "reversing", "posted", unset=["claimed_at", "claim_from"])
+        else:
+            await release_claim("incentive_runs", d["id"], "reversing", "posted", unset=["claimed_at", "claim_from"])
+        raise
+    await audit_log(user_id=user["id"], entity_type=kind, entity_id=d["id"], action="cancel", reason=reason)
+    await _tell_calculator(kind, d, actor=user, title="Dibatalkan", type_="urgent",
+                           body=f"Alasan: {reason}. Hitung ulang bila bulan ini masih harus dibayar.")
+
+
+async def reverse_entry(kind: str, d: dict, *, user: dict, reason: str) -> Optional[str]:
+    """Balik jurnal `d` di tanggal aslinya; yang sudah terbalik dilewati. → id jurnal pembalik (None = tidak pernah dijurnal)."""
+    from services._finance.journals import get_journal, reverse_journal
+    if not d.get("journal_entry_id"):
+        return None
+    source = {"service_charge": "service_charge", "incentive_run": "incentive"}[kind]
+    je = await get_journal(d["journal_entry_id"])
+    return je.get("reversal_je_id") or (await reverse_journal(
+        je["id"], user=user, reason=f"Pembatalan {KINDS[kind][1].lower()} {d.get('doc_no')}: {reason}", allow_sources=(source,),
+        entry_date=je.get("entry_date")))["id"]
