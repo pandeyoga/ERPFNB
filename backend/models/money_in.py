@@ -230,6 +230,12 @@ class ArInvoiceUpdateIn(_ArBuyerIn):
     lines: Optional[list[ArInvoiceLineIn]] = Field(None, min_length=1, max_length=500)
 
 
+class ArInvoiceSendIn(BodyIn):
+    """POST /api/ar/invoices/{id}/send — draf yang dilihat pengirimnya; isinya sudah lain → 409 (M-473)."""
+    version: Optional[int] = Field(None, ge=0, description="`draft_version` invoice yang dilihat pengirim (tidak ada = 0)")
+    total_amount: Optional[Money] = Field(None, description="`total_amount` invoice yang dilihat pengirim")
+
+
 class ArReceiptIn(_IdemIn):
     """POST /api/ar/invoices/{id}/receipt. Akun debit = metode bayar (`payment_method_id` master, atau tipe
     `payment_method`) lewat `_journal._common.resolve_receipt_target` (P3/F2 temuan a)."""

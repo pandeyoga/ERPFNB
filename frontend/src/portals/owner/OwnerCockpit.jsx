@@ -29,7 +29,7 @@ import { useAuth } from "@/lib/auth";
 import { approvalDocPath } from "@/lib/unifiedNav";
 import { yesterdaySales } from "@/portals/executive/salesReport";
 import { promptDialog } from "@/components/shared/confirmDialog";
-import { confirmQueueItem } from "@/components/shared/approvalDecision";
+import { confirmQueueItem, isStale, seenVersion } from "@/components/shared/approvalDecision";
 import { postMoneyOut, withReason } from "@/components/shared/lowFunds";
 
 // Preset → which sections to render. Inverse logic: full_view shows everything.
@@ -58,7 +58,7 @@ function PendingApprovalsWidget() {
   async function quickAction(item, action) {
     const ok = action !== "approve" || await confirmQueueItem(item, itemTitle(item));      // M-100: ringkasan dulu
     if (!ok) return;
-    const body = { entity_type: item.entity_type, entity_id: item.entity_id, action };
+    const body = { entity_type: item.entity_type, entity_id: item.entity_id, action, ...seenVersion(item) };
     if (action === "reject") {
       // Minta alasan nyata (dulu hard-coded "Owner reject from cockpit" tanpa konfirmasi).
       const reason = await promptDialog({
@@ -81,6 +81,7 @@ function PendingApprovalsWidget() {
       setItems((arr) => arr.filter(x => x.entity_id !== item.entity_id));
     } catch (e) {
       toast.error(e?.response?.data?.errors?.[0]?.message || (action === "approve" ? "Gagal menyetujui" : "Gagal menolak"));
+      if (isStale(e)) load();
     } finally { setBusy(null); }
   }
 

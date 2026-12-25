@@ -23,6 +23,7 @@ import pytest
 
 from core import db as core_db
 from core import idempotency
+from tests.ar_draft import seen
 from tests.race import race, yield_db_ops
 
 N = 4
@@ -168,8 +169,9 @@ def test_send_invoice_parallel_posts_once(app, db, monkeypatch):
     async def go():
         await _base(db)
         inv = await _draft_invoice()
+        body = await seen(db, inv["id"])
         yield_db_ops(monkeypatch)
-        rs = await asyncio.gather(*(call(app, "POST", f"/api/ar/invoices/{inv['id']}/send", user=B) for _ in range(N)))
+        rs = await asyncio.gather(*(call(app, "POST", f"/api/ar/invoices/{inv['id']}/send", body, user=B) for _ in range(N)))
         return inv, rs
 
     inv, rs = run(go())
@@ -195,8 +197,9 @@ def test_update_invoice_vs_send_journal_matches_invoice(app, db, monkeypatch):
         yield_db_ops(monkeypatch)
         rs = await asyncio.gather(*(call(app, "PUT", f"/api/ar/invoices/{inv['id']}", body) for _ in range(N)))
         inv2 = await _draft_invoice()
+        shown = await seen(db, inv2["id"])
         ok, errs = await race(call(app, "PUT", f"/api/ar/invoices/{inv2['id']}", body),
-                              call(app, "POST", f"/api/ar/invoices/{inv2['id']}/send", user=B))
+                              call(app, "POST", f"/api/ar/invoices/{inv2['id']}/send", shown, user=B))
         return inv, inv2, rs, ok, errs
 
     inv, inv2, rs, ok, errs = run(go())
@@ -210,6 +213,9 @@ def test_update_invoice_vs_send_journal_matches_invoice(app, db, monkeypatch):
         ar_id, _rev, _ppn = await resolve_ar_accounts()
         cur = await db.ar_invoices.find_one({"id": inv_id})
         jes = await _ar_journals(inv_id)
+        if cur["status"] == "draft":       # ubahan menang: yang dikirim bukan lagi yang dilihat pengirim (M-473 S1)
+            assert not jes and cur["total_amount"] == 1_500_000
+            return
         assert cur["status"] == "sent" and len(jes) == 1
         assert _side(jes[0], ar_id, "dr") == cur["total_amount"]
     run(check(inv2["id"]))

@@ -145,10 +145,10 @@ export default function ARInvoiceList({ embedded = false }) {
       description: `${inv.customer_name || "Pelanggan"} · ${formatCurrency(inv.total_amount || 0)}. Jurnal piutang dibuat dan piutang ini mulai dihitung. Sesudah dikirim, invoice tidak bisa diedit.`,
     }))) return;
     try {
-      await api.post(`/ar/invoices/${inv.id}/send`);
+      await api.post(`/ar/invoices/${inv.id}/send`, { version: inv.draft_version ?? 0, total_amount: inv.total_amount || 0 }); // persis yang dilihat
       toast.success("Invoice terkirim dan piutangnya tercatat");
-      invoicesQuery.refetch();
     } catch (e) { toast.error(e.response?.data?.errors?.[0]?.message || "Gagal"); }
+    invoicesQuery.refetch();
   };
 
   const handleDownloadPDF = async (inv) => {

@@ -160,7 +160,9 @@ class TestARInvoices:
 
     def test_send_invoice(self, http_client, admin_token, created_invoice_id):
         """POST /ar/invoices/{id}/send transitions status to 'sent'."""
-        r = api_post(http_client, f"/ar/invoices/{created_invoice_id}/send", admin_token)
+        inv = api_get(http_client, f"/ar/invoices/{created_invoice_id}", admin_token).json()["data"]
+        r = api_post(http_client, f"/ar/invoices/{created_invoice_id}/send", admin_token,
+                     json={"version": inv["draft_version"], "total_amount": inv["total_amount"]})
         assert r.status_code == 200, f"Send invoice failed: {r.text[:300]}"
         body = r.json()
         assert body["success"] is True
