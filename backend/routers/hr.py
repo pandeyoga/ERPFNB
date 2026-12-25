@@ -16,7 +16,7 @@ from models.money_in import AdvanceCreateIn, AdvanceDisburseIn, VoucherIssueIn, 
 from models.hr_in import (  # P3 / G9: body bermodel (daftar-putih bertipe)
     ApplicationStatusIn, FocIn, IncentiveCalcIn, IncentiveSchemeIn, IncentiveSchemePatchIn, JobApplicationUpdateIn,
     JobListingIn, NoteIn,
-    PayrollCreateIn, PayrollDecisionIn, ReasonIn, SalaryMasterIn, ServiceChargeCalcIn, ServiceChargePostIn, WorkdaysIn,
+    PayrollCreateIn, PayrollDecisionIn, ReasonIn, SalaryMasterIn, ServiceChargeCalcIn, StaffPayPostIn, WorkdaysIn,
     WorkdaysReturnIn,
 )
 from services import approval_service, hr_service
@@ -279,7 +279,7 @@ async def reject_service_charge(sc_id: str, body: ReasonIn = Body(default=Reason
 
 
 @router.post("/service-charges/{sc_id}/post")
-async def post_service_charge(sc_id: str, body: ServiceChargePostIn = Body(default=ServiceChargePostIn()),
+async def post_service_charge(sc_id: str, body: StaffPayPostIn = Body(default=StaffPayPostIn()),
                                user: dict = Depends(require_perm("finance.staff_pay.approve"))):
     await _service_charge(sc_id, user)
     return ok_envelope(await hr_service.post_service_charge(sc_id, user=user, confirm_incomplete=body.confirm_incomplete))
@@ -359,10 +359,10 @@ async def reject_incentive(run_id: str, body: ReasonIn = Body(default=ReasonIn()
 
 
 @router.post("/incentive-runs/{run_id}/post")
-async def post_incentive(run_id: str,
+async def post_incentive(run_id: str, body: StaffPayPostIn = Body(default=StaffPayPostIn()),
                           user: dict = Depends(require_perm("finance.staff_pay.approve"))):
     await _incentive_run(run_id, user)
-    return ok_envelope(await hr_service.post_incentive(run_id, user=user))
+    return ok_envelope(await hr_service.post_incentive(run_id, user=user, confirm_incomplete=body.confirm_incomplete))
 
 
 @router.post("/incentive-runs/{run_id}/cancel")

@@ -2,14 +2,13 @@
 
 Auto-extracted from former monolithic hr_service.py for maintainability.
 """
-import calendar
 import uuid
 from typing import Optional
 
 from pymongo.errors import DuplicateKeyError
 
 from core.audit import log as audit_log
-from core.clock import period_label, today_str
+from core.clock import period_label
 from core.scope import outlet_condition, and_outlet_scope
 from core.db import get_db, serialize
 from core.exceptions import (
@@ -87,35 +86,9 @@ async def get_service_charge(sc_id: str) -> dict:
     s["outlet_name"] = outlet.get("name") if outlet else None
     if s.get("status") in PENDING_STATUSES:
         s["approve_blocked"] = await _approval_block(d)
-        s["post_warnings"] = await _post_warnings(d)
+        s["post_warnings"] = await staff_pay_approval.incomplete_month(d["period"], d.get("outlet_id"))
         s["post_blocked"] = await payroll_block_reason(db, d["period"], [d.get("outlet_id")], "Service charge")
     return s
-
-
-_BULAN = ("Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des")
-
-
-def _tgl(iso: str) -> str:
-    return f"{int(iso[8:10])} {_BULAN[int(iso[5:7]) - 1]} {iso[:4]}"
-
-
-async def _post_warnings(d: dict) -> list[str]:
-    """M-363: alasan service charge ini kemungkinan belum lengkap bila diposting sekarang (kosong = aman). Penjualan
-    yang masuk sesudah posting tidak ikut dibagi ke karyawan."""
-    period, crit = d["period"], {"outlet": d.get("outlet_id"), "month": d["period"]}
-    last_day = calendar.monthrange(int(period[:4]), int(period[5:7]))[1]
-    out: list[str] = []
-    if today_str() <= f"{period}-{last_day:02d}":
-        days = await outlet_reads.find_sales(status=outlet_reads.SALES_VALIDATED, projection={"_id": 0, "sales_date": 1},
-                                             **crit)
-        dates = sorted({x["sales_date"] for x in days if x.get("sales_date")})
-        seen = f"penjualan tervalidasi baru {len(dates)} dari {last_day} hari"
-        out.append(f"Bulan {period} belum selesai: {seen}{f', terakhir {_tgl(dates[-1])}' if dates else ''}. "
-                   "Penjualan sesudahnya tidak ikut dibagi.")
-    waiting = await outlet_reads.count_awaiting_validation(**crit)
-    if waiting:
-        out.append(f"{waiting} laporan penjualan bulan ini masih menunggu validasi Finance dan belum ikut dihitung.")
-    return out
 
 
 async def _approval_block(d: dict) -> Optional[str]:
@@ -324,9 +297,8 @@ async def post_service_charge(sc_id: str, *, user: dict, confirm_incomplete: boo
     async with staff_pay_approval.sales_basis_lock(d["period"]), workdays.lock(d["period"], d["outlet_id"]):
         await assert_payroll_open(db, d["period"], [d.get("outlet_id")], "Service charge")
         await _assert_payable(d)            # sebelum pertanyaan "belum lengkap": yang ini tidak punya pilihan lanjut
-        warnings = await _post_warnings(d)
-        if warnings and not confirm_incomplete:
-            raise ConflictError(" ".join(warnings), code="SERVICE_CHARGE_INCOMPLETE")
+        warnings = await staff_pay_approval.incomplete_month(d["period"], d.get("outlet_id"))
+        sure = staff_pay_approval.confirm_incomplete("service_charge", warnings, confirm_incomplete, user=user)
         if not await db.service_charge_periods.find_one_and_update(
                 {"id": sc_id, "status": "approved", "calculated_at": d.get("calculated_at")},
                 {"$set": {"status": "posting", "updated_at": _now()}}):
@@ -359,8 +331,8 @@ async def post_service_charge(sc_id: str, *, user: dict, confirm_incomplete: boo
         ),
         "updated_at": _now(),
     }
-    if warnings:   # keputusan sadar: siapa, kapan, apa yang sudah diperingatkan
-        update["incomplete_confirm"] = {"by": user["id"], "at": _now(), "reasons": warnings}
+    if sure:
+        update["incomplete_confirm"] = sure
     await db.service_charge_periods.update_one({"id": sc_id}, {"$set": update})
     await audit_log(user_id=user["id"], entity_type="service_charge", entity_id=sc_id, action="post",
                     reason=f"Tetap diposting: {' '.join(warnings)}" if warnings else None)

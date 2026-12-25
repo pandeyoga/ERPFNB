@@ -183,7 +183,7 @@ def test_m462_ditolak_bila_efek_turunannya_sudah_final(db):
                     "rule_type": "pct_of_sales", "rule_data": {"pct": 0.02}, "employee_ids": [f"e-{toko}"]})
                 r = await kirim("/api/hr/incentive-runs/calculate", satu, {"scheme_id": skema["id"], "period": bulan})
                 await kirim(f"/api/hr/incentive-runs/{r['id']}/approve", dua)
-                return await kirim(f"/api/hr/incentive-runs/{r['id']}/post", tiga)
+                return await kirim(f"/api/hr/incentive-runs/{r['id']}/post", tiga, {"confirm_incomplete": True})
 
             # penjualan yang dibayar transfer, dengan service charge
             trf = await kirim("/api/master/payment-methods", satu, {"code": "TRF", "name": "Transfer", "type": "transfer"})

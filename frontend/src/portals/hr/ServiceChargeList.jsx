@@ -33,19 +33,35 @@ import WorkdaysDialog from "./WorkdaysDialog";
 
 const errOf = (e) => e?.response?.data?.errors?.[0] || {};
 
-/** Hitungan yang ditahan (mis. penjualannya berubah sesudah dihitung): sebutkan sebabnya, jangan tawarkan lanjut. → true = ditahan. */
-async function toldHeld(base, id, title) {
-  const held = unwrap(await api.get(`${base}/${id}`))?.approve_blocked;
-  if (held) await confirmDialog({ title, description: held, destructive: false, confirmText: "Mengerti", cancelText: null, testId: "staff-pay-held" });
-  return !!held;
+const tell = (title, description) => confirmDialog({ title, description, destructive: false, confirmText: "Mengerti", cancelText: null, testId: "staff-pay-held" });
+const capital = (s) => `${s[0].toUpperCase()}${s.slice(1)}`;
+
+/** Yang perlu diketahui sebelum diposting: payroll-nya sudah lewat, atau bulannya belum lengkap. */
+const aheadOf = (doc) => doc?.post_blocked || (doc?.post_warnings || []).join(" ") || null;
+
+/** Keadaan terbaru; yang ditahan (mis. penjualannya berubah sesudah dihitung) disebut sebabnya, tanpa pilihan lanjut. → null = ditahan. */
+async function freshUnlessHeld(base, id, title) {
+  const doc = unwrap(await api.get(`${base}/${id}`)) || {};
+  if (!doc.approve_blocked) return doc;
+  await tell(title, doc.approve_blocked);
+  return null;
+}
+
+/** Sesudah dihitung: payroll bulan itu sudah lewat → harus dibaca dulu; bulan belum lengkap → ikut di kabar berhasilnya. */
+export async function tellCalculated(doc, name) {
+  if (doc?.post_blocked) return tell(`${capital(name)} dihitung, tetapi payroll-nya sudah lewat`, doc.post_blocked);
+  const ahead = aheadOf(doc);
+  return toast.success(`${capital(name)} dihitung`, ahead ? { description: ahead, duration: 10000 } : undefined);
 }
 
 /** Posting selalu ditanya dulu (jurnal + ikut payroll). M-363: bulan belum selesai → server menolak 409 berisi alasannya;
  *  hanya diulang bila pengguna memilih "Tetap posting" (dicatat server). Penjualan yang berubah atau sedang dibuka kembali tidak
- *  punya pilihan itu: disebut `toldHeld`, menunggu dihitung ulang. false = tidak jadi. */
+ *  punya pilihan itu: disebut `freshUnlessHeld`, menunggu dihitung ulang. false = tidak jadi. */
 export async function postWithConfirm(base, id) {
   const sc = base.endsWith("service-charges");
-  if (await toldHeld(base, id, "Belum bisa diposting")) return false;
+  const doc = await freshUnlessHeld(base, id, "Belum bisa diposting");
+  if (!doc) return false;
+  if (doc.post_blocked) { await tell("Tidak bisa diposting", doc.post_blocked); return false; }
   if (!(await confirmDialog({
     title: "Posting ke jurnal?",
     description: sc
@@ -56,9 +72,9 @@ export async function postWithConfirm(base, id) {
   try {
     await api.post(`${base}/${id}/post`);
   } catch (e) {
-    if (errOf(e).code !== "SERVICE_CHARGE_INCOMPLETE") throw e;
+    if (!["SERVICE_CHARGE_INCOMPLETE", "INCENTIVE_INCOMPLETE"].includes(errOf(e).code)) throw e;
     if (!(await confirmDialog({
-      title: "Service charge belum lengkap", description: errOf(e).message, destructive: true,
+      title: sc ? "Service charge belum lengkap" : "Insentif belum lengkap", description: errOf(e).message, destructive: true,
       confirmText: "Tetap posting", cancelText: "Kembali", testId: "hr-sc-incomplete",
     }))) return false;
     await api.post(`${base}/${id}/post`, { confirm_incomplete: true });
@@ -77,12 +93,13 @@ export function StaffPayStatus({ item }) {
 
 /** Ringkasan lalu setujui. → true bila jadi. `name` = "service charge" | "insentif". */
 async function approveStaffPay(base, item, name, outletName) {
-  if (await toldHeld(base, item.id, "Belum bisa disetujui")) return false;
+  const doc = await freshUnlessHeld(base, item.id, "Belum bisa disetujui");
+  if (!doc) return false;
   if (!(await confirmApprove({
     label: name, title: [item.doc_no, item.scheme_name].filter(Boolean).join(" · "), outlet: outletName,
     amount: item.distributable ?? item.total_amount, amountLabel: "Untuk karyawan",
     summary: `${periodLabel(item.period)}, ${item.allocations?.length || 0} orang`,
-    effect: STAFF_PAY_EFFECT,
+    effect: doc.post_blocked ? null : STAFF_PAY_EFFECT, warning: aheadOf(doc),
   }))) return false;
   await api.post(`${base}/${item.id}/approve`);
   toast.success("Disetujui, siap diposting");
@@ -99,6 +116,27 @@ async function rejectStaffPay(base, item, name) {
   await api.post(`${base}/${item.id}/reject`, { reason });
   toast.success("Ditolak dan dikembalikan ke HR");
   return true;
+}
+
+/** Kotak catatan di dialog detail: mengapa ditahan atau ditolak, apa yang menunggu di depan, dan mengapa dibatalkan. */
+export function StaffPayNotes({ data, testPrefix }) {
+  const notes = [
+    ["held", data.approve_blocked],
+    ["rejected", data.reject_reason && `Ditolak keuangan: ${data.reject_reason}. Betulkan, lalu hitung ulang.`],
+    ["blocked", data.post_blocked],
+    ...(data.post_blocked ? [] : data.post_warnings || []).map((w, i) => [`warning-${i}`, w]),
+    ["confirmed", data.status !== "cancelled" && data.incomplete_confirm
+      && `Diposting dengan sadar walau belum lengkap: ${data.incomplete_confirm.reasons.join(" ")}`],
+    ["cancelled", data.cancel_reason && `Dibatalkan sesudah diposting: ${data.cancel_reason}`],
+    ["manual", data.pct_manual && "Persen potongan diubah tangan, tidak mengikuti aturan admin."],
+  ].filter(([, text]) => text);
+  if (!notes.length) return null;
+  return (
+    <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-400 space-y-1"
+      data-testid={`${testPrefix}-notes`}>
+      {notes.map(([id, text]) => <p key={id} data-testid={`${testPrefix}-${id}`}>{text}</p>)}
+    </div>
+  );
 }
 
 /** Tombol keputusan di dialog detail. Penghitungnya tidak memutus hitungannya sendiri (server menolak juga). */
@@ -142,7 +180,7 @@ export function StaffPayCancel({ base, item, name, effect, placeholder, onDone, 
       });
       if (!reason) return;
       await api.post(`${base}/${item.id}/cancel`, { reason });
-      toast.success(`${name[0].toUpperCase()}${name.slice(1)} dibatalkan dan bisa dihitung ulang`);
+      toast.success(`${capital(name)} dibatalkan dan bisa dihitung ulang`);
       await onDone();
     } catch (e) {
       toast.error(unwrapError(e));
@@ -336,15 +374,15 @@ function CalculateDialog({ open, onOpenChange, outlets, onCalculated, onWorkdays
     if (!form.outlet_id) return toast.error("Pilih outlet");
     setSubmitting(true);
     try {
-      await api.post("/hr/service-charges/calculate", {
+      const res = await api.post("/hr/service-charges/calculate", {
         period: form.period,
         outlet_id: form.outlet_id,
         lb_pct: changed("lb_pct"),
         ld_pct: changed("ld_pct"),
         notes: form.notes || undefined,
       });
-      toast.success("Service charge dihitung");
       await onCalculated();
+      await tellCalculated(unwrap(res), "service charge");
     } catch (e) {
       toast.error(unwrapError(e));
     } finally {
@@ -437,20 +475,7 @@ function DetailDialog({ scId, open, onOpenChange, outlets, onChanged, onPosted }
           <LoadingState rows={5} />
         ) : (
           <div className="space-y-3">
-            {(data.approve_blocked || data.reject_reason || data.post_blocked || data.post_warnings?.length > 0 || data.incomplete_confirm || data.cancel_reason || data.pct_manual) && (
-              <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-400 space-y-1"
-                data-testid="hr-sc-detail-notes">
-                {data.approve_blocked && <p data-testid="hr-sc-detail-held">{data.approve_blocked}</p>}
-                {data.reject_reason && <p>Ditolak keuangan: {data.reject_reason}. Betulkan, lalu hitung ulang.</p>}
-                {data.post_blocked && <p data-testid="hr-sc-detail-blocked">{data.post_blocked}</p>}
-                {!data.post_blocked && (data.post_warnings || []).map((w) => <p key={w}>{w}</p>)}
-                {data.incomplete_confirm && data.status !== "cancelled" && (
-                  <p>Diposting dengan sadar walau belum lengkap: {data.incomplete_confirm.reasons.join(" ")}</p>
-                )}
-                {data.cancel_reason && <p>Dibatalkan: {data.cancel_reason}</p>}
-                {data.pct_manual && <p>Persen potongan diubah tangan, tidak mengikuti aturan admin.</p>}
-              </div>
-            )}
+            <StaffPayNotes data={data} testPrefix="hr-sc-detail" />
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
               <CompactStatCard size="sm" label="Service charge" value={fmtRp(data.gross_service)} testId="hr-sc-detail-gross" />
               <CompactStatCard size="sm" label={`L&B (${fmtPct(data.lb_pct*100)})`} value={fmtRp(data.lb_amount)} testId="hr-sc-detail-lb" />

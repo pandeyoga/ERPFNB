@@ -1,5 +1,6 @@
 /** Insentif (M-365): HR membuat skema & menghitung; keuangan yang bukan penghitungnya menyetujui dan membukukan. */
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { toast } from "sonner";
 import IncentiveList from "../IncentiveList";
 
 const mockGet = jest.fn();
@@ -29,6 +30,7 @@ beforeEach(() => {
   mockGet.mockReset().mockImplementation((url) => Promise.resolve({ data: { data: url.endsWith("/r1") ? RUN : url === "/hr/incentive-runs" ? [RUN] : [] } }));
   mockPost.mockReset().mockResolvedValue({ data: { data: RUN } });
   mockConfirm.mockReset();
+  toast.error.mockClear();
 });
 
 test("keuangan: tidak memuat skema & karyawan, posting dari detail ditanya dulu", async () => {
@@ -44,6 +46,60 @@ test("keuangan: tidak memuat skema & karyawan, posting dari detail ditanya dulu"
   mockConfirm.mockResolvedValueOnce(true);
   await klik(screen.getByTestId("hr-inc-detail-post"));
   expect(mockPost).toHaveBeenCalledWith("/hr/incentive-runs/r1/post");
+});
+
+const seen = (over) => mockGet.mockImplementation((url) => Promise.resolve({ data: { data: url.endsWith("/r1") ? { ...RUN, ...over }
+  : url === "/hr/incentive-runs" ? [{ ...RUN, ...over }] : url === "/hr/incentive-schemes" ? SCHEMES : [] } }));
+
+test("bulan belum selesai: terlihat di detail, dan posting butuh konfirmasi kedua", async () => {
+  mockPerms = ["finance.staff_pay.approve"];
+  seen({ post_warnings: ["Des 2026 belum selesai: 24 dari 31 hari."] });
+  render(<IncentiveList />);
+  await klik((await screen.findAllByTestId("hr-inc-run-row-r1"))[0]);
+  expect(await screen.findByTestId("hr-inc-detail-notes")).toHaveTextContent("24 dari 31 hari");
+  const err = { response: { data: { errors: [{ code: "INCENTIVE_INCOMPLETE", message: "24 dari 31 hari" }] } } };
+  mockPost.mockRejectedValueOnce(err);
+  mockConfirm.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+  await klik(screen.getByTestId("hr-inc-detail-post"));
+  expect(mockConfirm).toHaveBeenLastCalledWith(expect.objectContaining({ title: "Insentif belum lengkap", description: "24 dari 31 hari", confirmText: "Tetap posting" }));
+  expect(mockPost).toHaveBeenCalledTimes(1);
+  mockPost.mockRejectedValueOnce(err);
+  mockConfirm.mockResolvedValue(true);
+  await klik(screen.getByTestId("hr-inc-detail-post"));
+  expect(mockPost).toHaveBeenLastCalledWith("/hr/incentive-runs/r1/post", { confirm_incomplete: true });
+});
+
+test("payroll bulan itu sudah lewat: disebut sesudah menghitung dan di dialog Setujui", async () => {
+  const lewat = "Insentif tidak bisa diposting: payroll P-1 sudah diposting tanpa nilai ini.";
+  mockPerms = ["hr.incentive.calculate"];
+  seen({ status: "calculated", post_blocked: lewat });
+  mockPost.mockResolvedValue({ data: { data: { ...RUN, post_blocked: lewat } } });
+  const { unmount } = render(<IncentiveList />);
+  await screen.findAllByTestId("hr-inc-run-row-r1");
+  await klik(screen.getByTestId("hr-inc-calc-btn"));
+  fireEvent.keyDown(screen.getByTestId("hr-inc-calc-scheme"), { key: "Enter" });
+  await klik(screen.getByRole("option"));
+  await klik(screen.getByTestId("hr-inc-calc-submit"));
+  expect(mockConfirm).toHaveBeenLastCalledWith(expect.objectContaining({ description: lewat, cancelText: null }));
+  unmount();
+  mockPerms = ["finance.staff_pay.approve"];
+  mockConfirm.mockResolvedValue(false);
+  render(<IncentiveList />);
+  await klik((await screen.findAllByTestId("hr-inc-approve-r1"))[0]);
+  const asked = mockConfirm.mock.calls.pop()[0];
+  expect(asked.title).toBe("Setujui insentif?");
+  expect(asked.description).toContain(`Perhatian: ${lewat}`);
+  expect(asked.description).not.toContain("ikut payroll bulan itu");
+});
+
+test("payroll sudah lewat: Posting langsung menyebut sebabnya, tanpa bertanya dulu", async () => {
+  mockPerms = ["finance.staff_pay.approve"];
+  seen({ post_blocked: "Payroll P-1 sudah diposting" });
+  render(<IncentiveList />);
+  await klik((await screen.findAllByTestId("hr-inc-post-r1"))[0]);
+  expect(mockConfirm).toHaveBeenCalledTimes(1);
+  expect(mockConfirm).toHaveBeenCalledWith(expect.objectContaining({ title: "Tidak bisa diposting", cancelText: null }));
+  expect(mockPost).not.toHaveBeenCalled();
 });
 
 test("penjualan dasarnya berubah: sebabnya terlihat dan tombol posting mati", async () => {
@@ -116,6 +172,18 @@ test("persen skema diisi sebagai persen: 2,5 berarti 2,5%", async () => {
   await klik(screen.getByRole("checkbox"));
   await klik(screen.getByTestId("hr-inc-scheme-submit"));
   expect(mockPost.mock.calls[0][1]).toMatchObject({ code: "A", rule_data: { pct: 0.025 }, employee_ids: ["e1"] });
+});
+
+test("persen 0, minus, atau kosong ditolak di layar dengan kalimat yang menyebut isiannya", async () => {
+  await openSchemes();
+  await klik((await screen.findAllByTestId("hr-inc-scheme-edit-s1"))[0]);
+  for (const value of ["0", "-1", ""]) {
+    fireEvent.change(screen.getByTestId("hr-inc-scheme-pct"), { target: { value } });
+    await klik(screen.getByTestId("hr-inc-scheme-submit"));
+    expect(toast.error).toHaveBeenLastCalledWith(expect.stringContaining("Persen dari penjualan harus lebih dari 0"));
+  }
+  expect(toast.error).toHaveBeenCalledTimes(3);
+  expect(mockPatch).not.toHaveBeenCalled();
 });
 
 test("skema bisa diubah dan dimatikan; yang mati tidak ditawarkan saat menghitung", async () => {

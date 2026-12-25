@@ -18,6 +18,9 @@ from utils.rupiah import rp
 _EMPLOYEE_FIELDS = ("bank_account", "bank_name", "bank_account_no", "bank_account_name", "npwp", "nik", "ptkp_status",
                     "bpjs_enrolled", "bpjs_number", "allowances", "join_date", "end_date", "termination_date", "status")
 _PAID = ("approved", "posting", "posted", "paid")
+# Izin route yang mengubahnya (routers/hr.py, routers/master.py): pesan penolakan menyebut pemegangnya
+SALARY_PERMS = ("hr.payroll.manage", "hr.advance.approve")
+_EMPLOYEE_PERMS = ("hr.write", "admin.master_data.manage")
 
 
 async def own_employee_id(user: dict) -> Optional[str]:
@@ -30,9 +33,17 @@ async def _is_own(emp: dict, user: dict) -> bool:
     return emp.get("user_id") == user["id"] or emp.get("id") == await own_employee_id(user)
 
 
-async def assert_not_own(emp: dict, user: dict, message: str = "Ini gaji Anda sendiri, jadi harus diubah orang HR lain.") -> None:
+async def own_denied(what: str, emp: dict, user: dict, perms: tuple = SALARY_PERMS) -> ForbiddenError:
+    """Penolakan beserta orang yang bisa diminta: yang berizin `perms` dan tokonya mencakup karyawan ini."""
+    from services._hr.staff_pay_notices import ask_holders     # impor lokal: hindari siklus
+    return ForbiddenError(f"{what} {await ask_holders(perms, outlet_id=emp.get('outlet_id'), skip=user['id'])}",
+                          code="OWN_PAY_CHANGE")
+
+
+async def assert_not_own(emp: dict, user: dict, what: str = "Ini gaji Anda sendiri, jadi harus diubah orang lain.",
+                         perms: tuple = SALARY_PERMS) -> None:
     if await _is_own(emp, user):
-        raise ForbiddenError(message, code="OWN_PAY_CHANGE")
+        raise await own_denied(what, emp, user, perms)
 
 
 def _value(field: str, v):
@@ -46,16 +57,16 @@ async def guard_employee(before: Optional[dict], patch: dict, user: dict) -> Non
     changed = {k for k, v in patch.items() if _value(k, v) != _value(k, before.get(k))}
     if before and changed & {*_EMPLOYEE_FIELDS, "user_id", "email"} and await _is_own(before, user):
         if changed & set(_EMPLOYEE_FIELDS):
-            raise ForbiddenError("Ini data gaji, pajak, atau rekening Anda sendiri, jadi harus diubah orang HR lain.",
-                                 code="OWN_PAY_CHANGE")
+            raise await own_denied("Ini data gaji, pajak, atau rekening Anda sendiri, jadi harus diubah orang lain.", before,
+                                   user, _EMPLOYEE_PERMS)
         relink = "user_id" in changed and patch["user_id"] != user["id"]
         if relink or ("email" in changed and not before.get("user_id")):
-            raise ForbiddenError("Ini tautan akun Anda sendiri, jadi harus diubah orang HR lain.", code="OWN_PAY_CHANGE")
+            raise await own_denied("Ini tautan akun Anda sendiri, jadi harus diubah orang lain.", before, user, _EMPLOYEE_PERMS)
     if "user_id" in changed and patch["user_id"] == user["id"]:
         mine = await own_employee_id(user)
         if mine and mine != before.get("id"):
-            raise ForbiddenError("Akun Anda sudah tertaut ke data karyawan lain. Minta orang HR lain memindahkannya.",
-                                 code="OWN_PAY_CHANGE")
+            raise await own_denied("Akun Anda sudah tertaut ke data karyawan lain, jadi harus dipindahkan orang lain.",
+                                   {**patch, **before}, user, _EMPLOYEE_PERMS)
 
 
 def monthly_sen(line: dict) -> int:

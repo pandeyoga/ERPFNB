@@ -365,7 +365,7 @@ async def mark_advance_installment_paid(adv_id: str, period: str, *, user: dict)
         raise ValidationError("Kasbon ini tidak sedang dicicil, jadi belum ada yang bisa dicatat lunas")
     from services._hr_payroll import own_pay     # impor lokal: hindari siklus
     await own_pay.assert_not_own(await db.employees.find_one({"id": d.get("employee_id")}) or {}, user,
-                                 "Ini kasbon Anda sendiri, jadi pelunasannya harus dicatat orang HR lain.")
+                                 "Ini kasbon Anda sendiri, jadi pelunasannya harus dicatat orang lain.", ("hr.advance.approve",))
     schedule = d.get("schedule", [])
     found = None
     for line in schedule:
