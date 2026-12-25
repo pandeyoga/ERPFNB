@@ -279,6 +279,9 @@ def test_erase_customer_removes_pii_but_money_and_tax_documents_stay(db, wa):
         paid = await _reservation("19:00", deposit_amount=250_000, deposit_status="paid", dp_payment_method="cash")
         plain = await _reservation("12:00")
         assert paid["member_id"] == cust_id and plain["member_id"] == cust_id
+        # baris antrean lama (sebelum M-258 pesan ke tamu masih dicatat di sini) tetap harus ikut dibersihkan
+        await db.notification_queue.insert_one({"id": "q-lama", "reservation_id": plain["id"], "recipient": PHONE,
+                                                "message": "Halo Budi Contoh, reservasi Anda diterima."})
         assert paid["dp_journal_entry_id"]
         je_before = await db.journal_entries.find_one({"id": paid["dp_journal_entry_id"]}, {"_id": 0})
         n_je = await db.journal_entries.count_documents({})
@@ -312,6 +315,8 @@ def test_erase_customer_removes_pii_but_money_and_tax_documents_stay(db, wa):
             queue = await db.notification_queue.find({"reservation_id": {"$in": [paid["id"], plain["id"]]}},
                                                      {"_id": 0}).to_list(None)
             assert queue and all(q["recipient"] is None and "Budi" not in q["message"] for q in queue)
+            outbox = json.dumps(await db.outbox.find({"source_type": "reservation"}, {"_id": 0}).to_list(None), default=str)
+            assert "Budi" not in outbox and PHONE_DIGITS not in outbox              # pesan tamu disusun saat dikirim
 
             audit = await db.audit_log.find_one({"entity_type": "data_subject", "action": "erase"}, {"_id": 0})
             assert audit and audit["entity_id"] == f"customer:{cust_id}"

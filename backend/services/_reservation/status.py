@@ -4,10 +4,13 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Optional
 
+from core import outbox
 from core.db import get_db
 from core.clock import date_label, now_local, today_str
 from core.money import read_cents
+from core.tx import run_in_transaction
 from models.reservation import DEPOSIT_STATUSES
+from services._reservation import guest_message as guest
 from services._reservation._common import _now, logger, require_upcoming
 from services._reservation.crud import get_reservation
 
@@ -111,11 +114,23 @@ async def update_status(
     elif new_status == "no_show":
         updates["no_show_at"] = now  # DP lunas: hangus/kembali diputuskan lewat aksi DP (berjurnal), bukan otomatis
     # Transisi atomik (core/claims): dua klik/pengguna bersamaan → satu menang, sisanya 409.
-    from core.claims import claim_transition
-    await claim_transition("reservations", reservation_id, current, new_status, set_fields=updates,
-                           extra_filter=extra or None,
-                           message="Status reservasi/DP sudah berubah (diproses pengguna lain) — muat ulang halaman")
+    # Pesan ke tamu (M-258) dicatat bersama perubahannya, dikirim sesudah tersimpan.
+    msg = await guest.new_message(new_status) if new_status in ("confirmed", "cancelled") else None
+    if msg:
+        updates["guest_message"] = msg
+    await _claim_and_tell(reservation_id, current, new_status, updates, msg, extra_filter=extra or None,
+                          message="Status reservasi/DP sudah berubah (diproses pengguna lain) — muat ulang halaman")
     return await get_reservation(reservation_id)
+
+
+async def _claim_and_tell(reservation_id: str, current: Optional[str], new_status: str, fields: dict, msg: Optional[dict],
+                          **claim) -> None:
+    from core.claims import claim_transition
+
+    async def _write() -> list[str]:
+        await claim_transition("reservations", reservation_id, current, new_status, set_fields=fields, **claim)
+        return await guest.enqueue_message(reservation_id, msg) if msg else []
+    await outbox.flush(await run_in_transaction(_write))
 
 
 async def reschedule_reservation(
@@ -151,8 +166,9 @@ async def reschedule_reservation(
     }
     # P1-7 (audit data 2026-12-12, G1): transisi atomik dari status yang dibaca + riwayat lewat `$push` (dulu daftar
     # riwayat ditulis ulang dari snapshot dan status tanpa syarat → jadwal ulang ∥ batal/selesai saling timpa).
-    from core.claims import claim_transition
-    await claim_transition("reservations", reservation_id, doc.get("status"), "rescheduled", set_fields={
+    msg = await guest.new_message("rescheduled")
+    await _claim_and_tell(reservation_id, doc.get("status"), "rescheduled", {
+        "guest_message": msg,
         "reservation_date": new_date,
         "reservation_time": new_time,
         "rescheduled_at": now,
@@ -160,7 +176,7 @@ async def reschedule_reservation(
         "reschedule_reason": reason,
         "updated_at": now,
         "updated_by": user_id,
-    }, push={"reschedule_history": history_entry},
+    }, msg, push={"reschedule_history": history_entry},
         message="Status reservasi sudah berubah (diproses pengguna lain) — muat ulang halaman")
     return await get_reservation(reservation_id)
 
@@ -238,28 +254,9 @@ async def update_deposit(
     return await get_reservation(reservation_id)
 
 
-async def send_confirmation(
-    reservation_id: str,
-    channel: str = "whatsapp",
-) -> dict:
-    """Catat pesan konfirmasi. Belum ada yang mengirim isi `notification_queue`, jadi jawabannya tidak menjanjikan itu."""
-    db = get_db()
-    res = await get_reservation(reservation_id)
-    if not res:
-        return {"success": False, "message": "Reservation not found"}
-    log_entry = {
-        "type": "reservation_confirmed",
-        "channel": channel,
-        "recipient": res.get("customer_phone"),
-        "reservation_id": reservation_id,
-        "sent_at": None,
-        "status": "pending",
-        "message": (
-            f"Halo {res.get('customer_name')}, reservasi Anda DIKONFIRMASI! "
-            f"Tanggal: {res.get('reservation_date')} pukul {res.get('reservation_time')} "
-            f"untuk {res.get('pax')} orang. Kami tunggu kedatangan Anda."
-        ),
-        "created_at": _now(),
-    }
-    await db.notification_queue.insert_one(log_entry)
-    return {"success": True, "message": "Pesan konfirmasi dicatat, tetapi belum ada pengirim otomatis. Hubungi tamunya langsung."}
+async def send_confirmation(reservation_id: str) -> dict:
+    """Kirim (ulang) pesan WhatsApp sesuai status reservasi; jawabannya hasil yang sebenarnya, bukan janji."""
+    doc = await get_db().reservations.find_one({"id": reservation_id, "deleted_at": None}, {"_id": 0})
+    if not doc:
+        return {"success": False, "message": "Reservasi tidak ditemukan"}
+    return await guest.resend(doc)

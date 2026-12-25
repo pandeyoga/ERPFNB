@@ -17,6 +17,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogD
 import api from "@/lib/api";
 import { fmtDate, todayJakartaISO } from "@/lib/format";
 import { toast } from "sonner";
+import { guestMessageInfo } from "./GuestMessage";
 
 // ─── STATUS CONFIG ──────────────────────────────────────────────
 
@@ -39,7 +40,7 @@ function RescheduleDialog({ reservation, open, onClose, onSuccess }) {
     setLoading(true);
     try {
       const res = await api.post(`/reservations/${reservation.id}/reschedule`, form);
-      toast.success("Reservasi dijadwalkan ulang");
+      toast.success("Reservasi dijadwalkan ulang", { description: guestMessageInfo(res.data?.data)?.text });
       onSuccess(res.data?.data);
       onClose();
     } catch (e) {

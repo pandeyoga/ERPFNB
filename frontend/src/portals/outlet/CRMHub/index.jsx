@@ -26,6 +26,7 @@ import { fmtDate, todayJakartaISO } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
 import { canOpenPath, hasPerm } from "@/lib/unifiedNav";
 import { cancelDescription } from "../ReservationListPkg/constants";
+import { guestMessageToast } from "../ReservationListPkg/GuestMessage";
 
 // ===================== CONSTANTS =====================
 const STATUS_CONFIG = {
@@ -247,8 +248,8 @@ export default function CRMHub() {
   const handleStatusChange = async (id, status, reason) => {
     setActionLoading(true);
     try {
-      await api.post(`/reservations/${id}/status`, { status, reason });
-      toast.success(`Reservasi → ${STATUS_CONFIG[status]?.label}`);
+      const { data } = await api.post(`/reservations/${id}/status`, { status, reason });
+      toast.success(`Reservasi → ${STATUS_CONFIG[status]?.label}`, guestMessageToast(data?.data));
       await loadReservations();
     } catch (e) {
       toast.error(e.response?.data?.errors?.[0]?.message || "Gagal mengubah status");
@@ -411,8 +412,7 @@ export default function CRMHub() {
                           title: "Batalkan Reservasi",
                           description: cancelDescription(r),
                           label: "Alasan pembatalan",
-                          placeholder: "Opsional",
-                          required: false,
+                          placeholder: "Mis. tamu membatalkan lewat telepon",
                           multiline: true,
                           destructive: true,
                           confirmText: "Batalkan Reservasi",

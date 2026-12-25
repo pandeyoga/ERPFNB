@@ -152,6 +152,13 @@ async def get_all_instagram(limit: int = Query(24, ge=1, le=100)):
     return ok_envelope([_ser(p) for p in await cms_instagram.list_public_posts(limit)])
 
 
+@router.get("/contact-channels")
+async def contact_channels():
+    """M-258/M-289: situs hanya menjanjikan pesan WhatsApp (konfirmasi reservasi, tautan sandi) bila layanannya aktif."""
+    from services import whatsapp_service
+    return ok_envelope({"whatsapp_active": await whatsapp_service.is_configured()})
+
+
 @router.get("/jobs")
 async def get_public_jobs(
     department: Optional[str] = Query(None),
