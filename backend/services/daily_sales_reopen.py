@@ -18,6 +18,7 @@ from services import credit_note_service, daily_close_service, outlet_service
 from services._finance.journals import reverse_journal
 
 _NOT_VALIDATED = "Hanya penjualan yang sudah disahkan yang bisa dibuka kembali. Muat ulang halaman."
+_JUST_REOPENED = "Penjualan ini baru saja dibuka pengguna lain. Muat ulang halaman."
 
 
 async def _final_effects(s: dict) -> Optional[str]:
@@ -44,8 +45,13 @@ async def _reverse_sales_journal(s: dict, *, user: dict, reason: str) -> Optiona
     Jurnal yang sudah dicocokkan ke mutasi bank ditolak di sini (`JE_RECONCILED`)."""
     if not s.get("journal_entry_id"):
         return None
-    rev = await reverse_journal(s["journal_entry_id"], user=user, reason=f"Penjualan dibuka kembali: {reason}",
-                                allow_sources=("sales",), entry_date=s["sales_date"])
+    try:
+        rev = await reverse_journal(s["journal_entry_id"], user=user, reason=f"Penjualan dibuka kembali: {reason}",
+                                    allow_sources=("sales",), entry_date=s["sales_date"])
+    except ConflictError as e:
+        if e.code == "ALREADY_REVERSED":        # kalah cepat: jurnal penjualan hanya dibalik lewat pembukaan ini
+            raise ConflictError(_JUST_REOPENED, code="DAILY_SALES_REOPENED") from e
+        raise
     return rev["id"]
 
 
@@ -81,7 +87,7 @@ async def reopen(id_: str, *, user: dict, reason: str) -> dict:
             "daily_sales", id_, "validated", "rejected", extra_filter={"validated_at": s.get("validated_at")},
             set_fields={"rejected_reason": reason, "reopened_reason": reason, "reopened_at": now, "reopened_by": user["id"],
                         "journal_entry_id": None, "validated_at": None, "validated_by": None},
-            push={"reopen_history": entry}, message="Penjualan ini baru saja dibuka kembali oleh orang lain. Muat ulang halaman.")
+            push={"reopen_history": entry}, message=_JUST_REOPENED)
         await daily_close_service.reopen_day(s["outlet_id"], s["sales_date"], reason=f"Penjualan dibuka kembali: {reason}", user=user)
         await audit_log(user_id=user["id"], entity_type="daily_sales", entity_id=id_, action="reopen", reason=reason,
                         before={"journal_entry_id": s.get("journal_entry_id")}, after={"reversal_je_id": rev_id})

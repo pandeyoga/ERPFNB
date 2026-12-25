@@ -89,17 +89,20 @@ async def _transition(period: str, *, to_status: str, user: dict, reason: Option
     return serialize(after)
 
 
+def _assert_no_blockers(res: dict, *, verb: str, code: str) -> None:
+    """Tolak dengan sebabnya (mis. toko & tanggal), bukan hanya nama ceknya."""
+    if res["summary"]["blockers"]:
+        why = "; ".join(c["detail"] for c in res["checks"] if c["status"] == "fail" and c.get("blocker"))
+        raise ValidationError(f"Periode {res['period']} belum bisa {verb}. Yang wajib dibereskan dulu: {why}", code=code)
+
+
 async def close_period(period: str, *, user: dict, reason: Optional[str] = None) -> dict:
     """Set status to 'closed'. Auto-generates tax settlement JE."""
     assert_period(period)
     cur = (await get_period(period)).get("status", "open")
     if cur != "open":
         raise ConflictError(f"Periode {period} sudah {_STATUS_ID.get(cur, cur)}")
-    res = await closing_checks(period)
-    if res["summary"]["blockers"]:
-        failures = [c for c in res["checks"] if c["status"] == "fail" and c.get("blocker")]
-        names = ", ".join(c["label"] for c in failures)
-        raise ValidationError(f"Tidak dapat close: blocker check gagal — {names}", code="CLOSING_BLOCKED")
+    _assert_no_blockers(await closing_checks(period), verb="ditutup", code="CLOSING_BLOCKED")
     # CTL-08 / L-31: periods must close in order (before any side effect); tax settlement failure aborts the close
     await _assert_close_order(period, "tutup")
     settlement_je = await generate_tax_settlement_je(period, user=user)
@@ -113,11 +116,7 @@ async def close_period(period: str, *, user: dict, reason: Optional[str] = None)
 async def lock_period(period: str, *, user: dict, reason: Optional[str] = None) -> dict:
     """Set status to 'locked'. Allowed from: open or closed (dari open: berurutan seperti tutup)."""
     assert_period(period)
-    res = await closing_checks(period)
-    if res["summary"]["blockers"]:
-        failures = [c for c in res["checks"] if c["status"] == "fail" and c.get("blocker")]
-        names = ", ".join(c["label"] for c in failures)
-        raise ValidationError(f"Tidak dapat lock: blocker check gagal — {names}", code="LOCKING_BLOCKED")
+    _assert_no_blockers(await closing_checks(period), verb="dikunci", code="LOCKING_BLOCKED")
     was_open = (await get_period(period)).get("status", "open") == "open"
     if was_open:
         await _assert_close_order(period, "kunci")
