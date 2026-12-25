@@ -34,7 +34,8 @@ def test_m194_staf_mencatat_stok_berkurang_setelah_disahkan(app, db):
         assert await stock("o1") == 100 and await movements(db, w["id"]) == 0
         note, = await told(db, "manager", "Bahan terbuang menunggu")
         assert "Beras" in note["title"] and "Toko Satu" in note["body"] and w["id"] in note["link"]
-        assert not await told(db, "gudang", "Bahan terbuang menunggu")            # toko sudah punya manajernya
+        for g in ("gudang", "gudang2"):
+            assert not await told(db, g, "Bahan terbuang menunggu"), g            # toko sudah punya manajernya
         r = await ok(app, "POST", f"{W}/{w['id']}/approve", {"note": "sudah dilihat"}, by="manager")
         assert (r["status"], r["approved_by_name"], r["value"]) == ("approved", "Orang manager", 50_000)
         assert await stock("o1") == 95 and await movements(db, w["id"]) == 1

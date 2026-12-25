@@ -12,7 +12,7 @@ from typing import Iterable, Optional
 from core import outbox
 from core.db import get_db
 from core.money import to_cents
-from core.security import outlet_in_scope, users_with_any_perm
+from core.security import has_group_scope, outlet_in_scope, users_with_any_perm
 
 logger = logging.getLogger("aurora.inventory.notices")
 
@@ -20,11 +20,12 @@ logger = logging.getLogger("aurora.inventory.notices")
 async def people(perms: Iterable[str], outlet_id: Optional[str], *, exclude: Iterable[Optional[str]] = (),
                  local: bool = False) -> list[str]:
     """Id pengguna aktif pemegang salah satu `perms` yang boleh membuka toko itu, selain `exclude`. `local` = cukup orang
-    yang ditugaskan di toko itu bila ada; tim tingkat Group hanya bila toko itu belum punya orangnya."""
+    yang ditugaskan di toko itu bila ada; tim tingkat Group (`*`, atau daftar tokonya berisi semua toko) hanya bila toko itu
+    belum punya orangnya."""
     out = set(exclude)
     users = [u for u in await users_with_any_perm(list(perms), projection={"_id": 0, "id": 1, "outlet_ids": 1, "role_ids": 1})
              if u["id"] not in out and outlet_in_scope(u, outlet_id)]
-    here = [u for u in users if outlet_id in (u.get("outlet_ids") or [])] if local else []
+    here = [u for u in users if not has_group_scope(u)] if local else []
     return sorted({u["id"] for u in here or users})
 
 

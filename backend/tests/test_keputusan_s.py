@@ -21,7 +21,8 @@ BOS = {"id": "u-bos", "email": "bos@contoh.com", "full_name": "Orang bos", "outl
 # kode → (peran bawaan, toko)
 PEOPLE = {"manager": ("OUTLET_MANAGER", ["o1"]), "manager2": ("OUTLET_MANAGER", ["o2"]), "staff": ("OUTLET_STAFF", ["o1"]),
           "staff2": ("OUTLET_STAFF", ["o2"]), "dapur": ("KITCHEN_STAFF", ["o1"]), "bar": ("BAR_STAFF", ["o1"]),
-          "floor": ("FLOOR_STAFF", ["o1"]), "gudang": ("INVENTORY_MANAGER", ["*"]), "gudang2": ("INVENTORY_MANAGER", ["*"])}
+          "floor": ("FLOOR_STAFF", ["o1"]), "gudang": ("INVENTORY_MANAGER", ["*"]),
+          "gudang2": ("INVENTORY_MANAGER", ["o1", "o2"])}                 # tingkat Group lewat daftar semua toko (data contoh)
 
 
 def run(c):
@@ -737,7 +738,8 @@ def test_m196_manajer_toko_kirim_manajer_tujuan_terima(app, db):
         assert await stock("o1") == 40 and await transit(db) == (600_000, 600_000)
         note, = await told(db, "manager2", "Barang dalam perjalanan")
         assert "Toko Satu" in note["body"] and note["link"] == f"/inventory/transfers/{t['id']}"
-        assert not await told(db, "gudang", "Barang dalam perjalanan")            # toko tujuan sudah punya orangnya
+        for g in ("gudang", "gudang2"):
+            assert not await told(db, g, "Barang dalam perjalanan"), g            # toko tujuan sudah punya orangnya
         assert (await ok(app, "GET", "/api/outlet/home", by="manager2"))["incoming_transfer_count"] == 1
         assert (await ok(app, "GET", "/api/outlet/home", by="manager"))["incoming_transfer_count"] == 0
         user = await person("manager2")
