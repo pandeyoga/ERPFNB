@@ -20,8 +20,28 @@ export function guestMessageInfo(r) {
   return { ok: false, text: `Kabar ${what} gagal terkirim. ${m.error || ""} ${CALL}` };
 }
 
-/** Keterangan toast sesudah status berubah. */
-export const guestMessageToast = (r) => ({ description: ["confirmed", "cancelled"].includes(r?.status) ? guestMessageInfo(r)?.text : undefined });
+/** Toast sesudah reservasi berubah. Tamu belum dikabari → peringatan yang tampil lebih lama, bukan tanda berhasil. */
+export function toastWithGuestMessage(title, r) {
+  const info = guestMessageInfo(r);
+  if (!info || info.ok) toast.success(title, { description: info?.text });
+  else toast.warning(title, { description: `${info.text}${r.customer_phone ? ` Nomornya ${r.customer_phone}.` : ""}`, duration: 12000 });
+}
+
+/** Toast sesudah status diganti; hanya konfirmasi dan pembatalan yang dikabarkan ke tamu. */
+export const toastStatusChanged = (title, status, r) =>
+  (["confirmed", "cancelled"].includes(status) ? toastWithGuestMessage(title, r) : toast.success(title));
+
+/** Tanda di daftar: tamu reservasi yang belum lewat belum menerima kabar terakhir. */
+export function GuestMessageFlag({ reservation: r, today }) {
+  const status = r.guest_message?.status;
+  if (!["failed", "queued"].includes(status) || r.reservation_date < today || ["completed", "no_show"].includes(r.status)) return null;
+  return (
+    <p className="mt-1 flex items-center gap-1 text-xs text-amber-800 dark:text-amber-400" title={guestMessageInfo(r).text}
+      data-testid={`guest-message-flag-${r.id}`}>
+      <MessageCircle className="h-3.5 w-3.5 shrink-0" /> {status === "failed" ? "Tamu belum dikabari" : "Kabar belum terkirim"}
+    </p>
+  );
+}
 
 export default function GuestMessage({ reservation, canResend, onSent }) {
   const [busy, setBusy] = useState(false);

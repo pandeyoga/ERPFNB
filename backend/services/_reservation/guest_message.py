@@ -15,12 +15,14 @@ from typing import Optional
 from pymongo import ReturnDocument
 
 from core import outbox
-from core.clock import date_label, now_utc
+from core.clock import date_label, now_utc, today_str
 from core.db import get_db
 from core.exceptions import ConflictError, ValidationError
 from core.tx import run_in_transaction
 from services import whatsapp_service
 from services._reservation._common import _now, _phone_variants
+from services.cms.outlet_link import guest_contact
+from services.customer_service import phone_key
 
 KIND = "whatsapp.reservation_guest"
 MAX_TRIES = 4                    # hanya untuk layanan yang tidak menjawab; penolakan layanan langsung `failed`
@@ -34,6 +36,25 @@ async def new_message(event: str) -> dict:
     on = await whatsapp_service.is_configured()
     return {"id": str(uuid.uuid4()), "event": event, "status": "queued" if on else "not_configured",
             "error": None, "at": _now()}
+
+
+async def message_for_update(cur: dict, updates: dict) -> Optional[dict]:
+    """Pesan untuk perubahan lewat Edit: tamu dikabari bila tanggal, jam, atau jumlahnya berubah; nomor yang diganti
+    menerima keadaan reservasinya sekarang (R2). None = tidak ada yang perlu dikabarkan."""
+    if cur.get("status") not in _BY_STATUS or cur["status"] == "cancelled":
+        return None
+    if any(k in updates and updates[k] != cur.get(k) for k in ("reservation_date", "reservation_time", "pax")):
+        return await new_message("changed")
+    if "customer_phone" in updates and phone_key(updates["customer_phone"]) != phone_key(cur.get("customer_phone")):
+        return await new_message(_BY_STATUS[cur["status"]])
+    return None
+
+
+async def message_for_delete(cur: dict) -> Optional[dict]:
+    """Pesan pembatalan untuk reservasi yang dihapus staf (R3); yang sudah lewat atau sudah dibatalkan tidak dikabari lagi."""
+    if cur.get("status") not in _BY_STATUS or cur["status"] == "cancelled" or str(cur.get("reservation_date") or "") < today_str():
+        return None
+    return await new_message("cancelled")
 
 
 async def site_message(phone: str) -> dict:
@@ -63,7 +84,7 @@ def _greeting(name: Optional[str]) -> str:
 
 def message_text(doc: dict, outlet: dict, event: str) -> str:
     at = f"{outlet.get('name') or 'toko kami'}"
-    when = f"{date_label(doc.get('reservation_date'))} pukul {doc.get('reservation_time')} untuk {doc.get('pax')} orang"
+    when = f"{date_label(doc.get('reservation_date'))} pukul {doc.get('reservation_time')} WIB untuk {doc.get('pax')} orang"
     body = {
         "received": f"permintaan reservasi Anda di {at} sudah kami terima: {when}. Reservasi berlaku setelah toko "
                     "mengonfirmasi; kabarnya kami kirim ke nomor ini.",
@@ -81,14 +102,15 @@ async def deliver(payload: dict, *, dispatch_key: str = "") -> None:
     """Handler outbox. Melempar galat hanya bila layanan tidak menjawab dan masih ada jatah coba ulang."""
     db = get_db()
     mine = {"id": payload["reservation_id"], "guest_message.id": payload["message_id"], "guest_message.status": "queued"}
-    doc = await db.reservations.find_one_and_update({**mine, "deleted_at": None}, {"$inc": {"guest_message.tries": 1}},
+    # reservasi yang dihapus hanya masih mengabarkan pembatalannya
+    alive = {"$or": [{"deleted_at": None}, {"guest_message.event": "cancelled"}]}
+    doc = await db.reservations.find_one_and_update({**mine, **alive}, {"$inc": {"guest_message.tries": 1}},
                                                     projection={"_id": 0}, return_document=ReturnDocument.AFTER)
     if not doc:
         return                                           # sudah terkirim, digantikan pesan berikutnya, atau dihapus
     msg = doc["guest_message"]
-    outlet = await db.outlets.find_one({"id": doc.get("outlet_id")}, {"_id": 0, "name": 1, "phone": 1}) or {}
-    res = await whatsapp_service.send_message(to=doc.get("customer_phone") or "",
-                                              text=message_text(doc, outlet, msg["event"]))
+    text = message_text(doc, await guest_contact(doc.get("outlet_id")), msg["event"])
+    res = await whatsapp_service.send_message(to=doc.get("customer_phone") or "", text=text)
     why = whatsapp_service.explain(res)
     again = res.get("status") == "error" and msg["tries"] < MAX_TRIES
     status = "sent" if res.get("sent") else "queued" if again else \

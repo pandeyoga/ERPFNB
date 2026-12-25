@@ -8,7 +8,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { PASSWORD_HINT, PASSWORD_RULES, passwordProblem } from "@/lib/passwordRules";
 
 // Versi teks persetujuan (UU 27/2022 PDP) — teks di bawah = `consent_service.PURPOSES[*].text` versi POLICY_VERSION
-const CONSENT_TEXT_VERSION = "2026-12-12";
+const CONSENT_TEXT_VERSION = "2026-12-25";
 
 const BG_IMAGE = "https://images.unsplash.com/photo-1579708776106-eeb62aa0af7b?w=800&q=85";
 
@@ -224,7 +224,7 @@ export default function LoyaltyRegister() {
                   { key: "membership", testid: "register-consent-membership",
                     text: "Saya setuju FnB Group memproses nama, nomor HP, email, dan riwayat transaksi saya untuk keanggotaan loyalty (poin, tier, hadiah) selama keanggotaan aktif. Saya dapat melihat, memperbaiki, menarik persetujuan, atau meminta penghapusan data kapan saja (UU 27/2022). *" },
                   { key: "wa", testid: "register-consent-marketing-wa",
-                    text: "Saya setuju menerima promosi & penawaran FnB Group lewat WhatsApp. Persetujuan dapat ditarik kapan saja; pesan transaksi (poin, reservasi) tetap dikirim. (opsional)" },
+                    text: "Saya setuju menerima promosi & penawaran FnB Group lewat WhatsApp. Persetujuan dapat ditarik kapan saja dan tidak mencakup pesan transaksi (poin, reservasi). (opsional)" },
                   { key: "email", testid: "register-consent-marketing-email",
                     text: "Saya setuju menerima promosi & penawaran FnB Group lewat email. Persetujuan dapat ditarik kapan saja. (opsional)" },
                 ].map((c) => (

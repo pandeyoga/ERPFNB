@@ -195,8 +195,8 @@ async def delete_reservation(
     user: dict = Depends(require_any_perm("reservations.manage", "outlet.manager")),
 ):
     await _scoped_reservation(reservation_id, user)
-    await reservation_service.delete_reservation(reservation_id, user_id=user["id"])
-    return ok_envelope({"message": "Reservasi berhasil dihapus"})
+    result = await reservation_service.delete_reservation(reservation_id, user_id=user["id"])
+    return ok_envelope({"message": "Reservasi berhasil dihapus", **result})
 
 
 @router.post("/api/reservations/{reservation_id}/status")
