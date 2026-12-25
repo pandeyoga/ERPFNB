@@ -91,7 +91,7 @@ export default function DailySalesList({ embedded = false, date }) {
       render: (s) => outletMap[s.outlet_id]?.name || s.outlet_id,
     },
     {
-      key: "grand_total", label: "Grand Total", numeric: true,
+      key: "grand_total", label: "Total diterima", numeric: true,
       render: (s) => <span className="font-semibold">{fmtRp(s.grand_total || 0)}</span>,
     },
     {

@@ -91,7 +91,7 @@ export default function DailySalesBreakdown({ ds, paymentName, loading = false }
             <Line label="Service Charge" value={ds.service_charge} />
             <Line label="Pajak" value={ds.tax_amount} />
             {ds.voucher_code && <Line label={`Diskon voucher ${ds.voucher_code}`} value={-Number(ds.voucher_discount_amount || 0)} />}
-            <Line label="Grand Total" value={ds.grand_total} strong />
+            <Line label="Total diterima" value={ds.grand_total} strong />
           </div>
         </div>
         <div className="glass-card p-4">

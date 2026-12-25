@@ -7,6 +7,7 @@ import { Label } from "@/components/ui/label";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import LoadingState from "@/components/shared/LoadingState";
 import CompactStatCard from "@/components/shared/CompactStatCard";
+import OpnameNote from "@/components/shared/OpnameNote";
 import { fmtRp, fmtNumber, periodJakarta } from "@/lib/format";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -16,7 +17,7 @@ import { StoreFilter } from "@/components/shared/ScopeControls";
 
 const LABEL = "text-xs font-medium text-muted-foreground";
 
-/** Label metrik ringkas: "Sales (validated daily_sales grand_total)" → "Sales". */
+/** Label metrik ringkas: "Revenue (tanpa service charge & pajak)" → "Revenue". */
 function shortMetricLabel(m) {
   if (!m) return "";
   return String(m.label || m.key || "").split(" (")[0];
@@ -122,11 +123,17 @@ export default function Comparatives() {
             </p>
           )}
 
+          <OpnameNote opname={data.opname?.current} />
+          <OpnameNote opname={data.opname?.previous} testId="opname-pending-previous" />
+
           <div className="glass-card p-4">
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-sm md:text-base font-semibold">Rolling 12 bulan — {metricName}</h3>
               <span className="text-xs text-muted-foreground">{data.compare_to.toUpperCase()}</span>
             </div>
+            {data.rolling_12m?.some((d) => d.opname_pending) && (
+              <p className="mb-2 text-xs text-muted-foreground">Tanda * = ada toko yang belum opname, angkanya belum final.</p>
+            )}
             <Sparkline data={data.rolling_12m || []} fmt={fmt} highlightPeriod={data.period} />
           </div>
         </>
@@ -159,7 +166,7 @@ function Sparkline({ data, fmt, highlightPeriod }) {
               data-testid={`spark-${d.period}`}
             />
             <div className={cn("text-xs", isHi ? "font-bold" : "text-muted-foreground")}>
-              {d.period.slice(2)}
+              {d.period.slice(2)}{d.opname_pending ? "*" : ""}
             </div>
           </div>
         );

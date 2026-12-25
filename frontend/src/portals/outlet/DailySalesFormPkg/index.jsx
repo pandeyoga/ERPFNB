@@ -411,7 +411,7 @@ export default function DailySalesForm() {
       return;
     }
     if (sen(saved.grand_total) !== shown) {
-      toast.error(`Belum diajukan: grand total dihitung server ${fmtRp(saved.grand_total)}, di layar ${fmtRp(shown / 100)}. Periksa diskon voucher dan pembayaran, lalu ajukan lagi.`);
+      toast.error(`Belum diajukan: total diterima menurut server ${fmtRp(saved.grand_total)}, di layar ${fmtRp(shown / 100)}. Periksa diskon voucher dan pembayaran, lalu ajukan lagi.`);
       setSubmitting(false);
       return;
     }

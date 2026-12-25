@@ -924,12 +924,12 @@ const financeAssetsTour = {
 // ─── Cash Position ────────────────────────────────────────────────────
 const financeCashPositionTour = {
   name: "Cash Position",
-  description: "Posisi kas real-time, proyeksi runway, dan rencana kas.",
+  description: "Saldo kas & bank menurut pembukuan, pembanding saldo bank, runway, dan ramalan kas.",
   steps: [
-    { target: "[data-testid='cash-position-page']", title: "Cash Position", content: "Posisi **kas** group: saldo, kewajiban jatuh tempo, dan **runway** (berapa lama kas bertahan).", placement: "center", disableBeacon: true, variant: "hero" },
+    { target: "[data-testid='cash-position-page']", title: "Cash Position", content: "**Saldo kas & bank menurut pembukuan**, kewajiban jatuh tempo, **runway** (berapa lama kas cukup tanpa penjualan), dan uang toko yang terlalu lama belum masuk bank.", placement: "center", disableBeacon: true, variant: "hero" },
     { target: "[data-testid='cash-kpi-strip']", title: "KPI Kas", content: "Net cash, AP jatuh tempo, kas setelah AP, dan estimasi runway dalam hari.", placement: "bottom" },
     { target: "[data-testid='cash-health-banner']", title: "Status Kesehatan Kas", content: "Indikator cepat: aman / waspada / kritis berdasarkan runway & kewajiban.", placement: "bottom" },
-    { target: "[data-testid='cash-create-btn']", title: "Catat Rencana Kas", content: "Tambah proyeksi penerimaan/pengeluaran agar forecast kas lebih akurat.", placement: "left", variant: "tip" },
+    { target: "[data-testid='cash-create-btn']", title: "Saldo Menurut Bank", content: "Untuk rekening yang mutasinya tidak diunggah di Rekonsiliasi Bank: catat saldo dari aplikasi bank sebagai pembanding. Saldo resmi tetap dari pembukuan.", placement: "left", variant: "tip" },
   ],
 };
 

@@ -156,7 +156,7 @@ export default function ValidationQueue() {
                   )}
                 </div>
               ) },
-            { key: "grand_total", label: "Grand Total", numeric: true, sortable: true,
+            { key: "grand_total", label: "Total diterima", numeric: true, sortable: true,
               render: (ds) => <span className="font-semibold">{fmtRp(ds.grand_total || 0)}</span> },
             { key: "transaction_count", label: "Trx", numeric: true,
               render: (ds) => <span className="text-muted-foreground">{ds.transaction_count || 0}</span> },
@@ -209,7 +209,7 @@ export default function ValidationQueue() {
           <DialogHeader>
             <DialogTitle>{detail?.sales_date ? `Penjualan ${detail.outlet_name || "toko"} · ${fmtDate(detail.sales_date)}` : "Memuat rincian penjualan…"}</DialogTitle>
             <DialogDescription>
-              {detail?.sales_date ? `Grand total ${fmtRp(detail.grand_total || 0)} · ${detail.transaction_count || 0} transaksi` : ""}
+              {detail?.sales_date ? `Total diterima ${fmtRp(detail.grand_total || 0)} · ${detail.transaction_count || 0} transaksi` : ""}
             </DialogDescription>
           </DialogHeader>
           {detail && <div className="nested-cards"><DailySalesBreakdown ds={detail} loading={detail.loading} /></div>}

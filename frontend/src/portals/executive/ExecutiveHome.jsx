@@ -45,6 +45,7 @@ import SegmentedFilter from "@/components/shared/SegmentedFilter";
 import { fmtRp, fmtNumber, fmtDate, periodJakarta } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
 import { useScope } from "@/contexts/ScopeContext";
+import OpnameNote from "@/components/shared/OpnameNote";
 import { todaySales, weekSales } from "./salesReport";
 
 const RANGES = [
@@ -290,13 +291,13 @@ export default function ExecutiveHome() {
       {!loadingK && kpis && (
         <>
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3" data-testid="exec-kpi-strip-primary">
-            <CompactStatCard testIdPrefix="kpi" label="Sales Hari Ini" value={today.value}
+            <CompactStatCard testIdPrefix="kpi" label="Revenue Hari Ini" value={today.value}
               sub={today.sub} icon={Receipt} color="aurora-1"
               onClick={() => navigate("/outlet/daily-sales")} />
-            <CompactStatCard testIdPrefix="kpi" label="Sales WTD" value={week.value}
+            <CompactStatCard testIdPrefix="kpi" label="Revenue Minggu Ini" value={week.value}
               sub={week.sub} icon={TrendingUp} color="aurora-2" />
-            <CompactStatCard testId="kpi-sales-mtd" label={currentMonth ? "Sales MTD" : `Sales ${fmtDate(`${period}-01`, "MMM YYYY")}`}
-              value={fmtRp(kpis.sales_mtd)} sub={currentMonth ? `Periode ${kpis.period}` : "Satu bulan penuh"} icon={TrendingUp} color="aurora-4" />
+            <CompactStatCard testId="kpi-sales-mtd" label={currentMonth ? "Revenue Bulan Ini" : `Revenue ${fmtDate(`${period}-01`, "MMM YYYY")}`}
+              value={fmtRp(kpis.sales_mtd)} sub={kpis.opname?.final === false ? kpis.opname.badge : currentMonth ? `Periode ${kpis.period}` : "Satu bulan penuh"} icon={TrendingUp} color="aurora-4" />
             <CompactStatCard testIdPrefix="kpi" label="Nilai Inventory" value={fmtRp(kpis.inventory_value)}
               sub={`${fmtNumber(kpis.inventory_item_count)} item`} icon={Layers} color="aurora-5"
               onClick={() => navigate("/inventory/valuation")} />
@@ -373,7 +374,7 @@ export default function ExecutiveHome() {
             {sections.trend && (
             <div className="glass-card p-4 lg:col-span-2">
               <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
-                <h3 className="text-sm md:text-base font-semibold">Sales Trend</h3>
+                <h3 className="text-sm md:text-base font-semibold">Tren Revenue</h3>
                 <SegmentedFilter
                   value={days}
                   onChange={(v) => setDays(Number(v))}
@@ -417,10 +418,12 @@ export default function ExecutiveHome() {
           </CollapsibleSection>
           )}
 
+          <OpnameNote opname={kpis.opname} />
+
           {/* Top Outlets (Phase 4E: Enhanced table view) */}
           <div className="glass-card p-4">
             <div className="flex items-center justify-between mb-3">
-              <h3 className="text-sm md:text-base font-semibold">Top Outlets — Sales {kpis.period}</h3>
+              <h3 className="text-sm md:text-base font-semibold">Top Outlets — Revenue {kpis.period}</h3>
               <Link to="/outlet/daily-sales" className="text-xs text-muted-foreground hover:text-foreground inline-flex items-center gap-1">
                 Lihat detail <ArrowRight className="h-3 w-3" />
               </Link>

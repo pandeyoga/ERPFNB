@@ -174,7 +174,7 @@ export function TaxStep({ form, setForm, editable, revenueTotal, grandTotal }) {
       <div className="mb-3">
         <h3 className="text-sm md:text-base font-semibold">3. Service Charge & Tax</h3>
         <p className="text-xs text-muted-foreground">
-          Service charge dan PB1/PPN ditambahkan ke grand total. Transaction count opsional (untuk metric).
+          Service charge dan PB1/PPN ditambahkan ke total diterima, tetapi tidak termasuk Revenue. Transaction count opsional (untuk metric).
         </p>
       </div>
       <div className="space-y-2 max-w-xl">
@@ -200,7 +200,7 @@ export function TaxStep({ form, setForm, editable, revenueTotal, grandTotal }) {
       <div className="mt-4 p-3 rounded-lg border border-border/40 text-xs grid grid-cols-1 sm:grid-cols-3 gap-2">
         <Stat label="Revenue" value={fmtRp(revenueTotal)} />
         <Stat label="+ SC + Tax" value={fmtRp(Number(form.service_charge || 0) + Number(form.tax_amount || 0))} />
-        <Stat label="Grand Total" value={fmtRp(grandTotal)} highlight />
+        <Stat label="Total diterima" value={fmtRp(grandTotal)} highlight />
       </div>
     </div>
   );
@@ -213,7 +213,7 @@ export function PaymentStep({ form, addPayment, setPaymentVal, removePayment, pa
         <div>
           <h3 className="text-sm md:text-base font-semibold">4. Payment Breakdown</h3>
           <p className="text-xs text-muted-foreground">
-            Tambah metode pembayaran. Total harus balance dengan grand total.
+            Tambah metode pembayaran. Jumlahnya harus sama dengan total diterima.
           </p>
         </div>
         <Button onClick={addPayment} disabled={!editable} variant="outline" size="sm" data-testid="ds-pay-add">
@@ -259,7 +259,7 @@ export function PaymentStep({ form, addPayment, setPaymentVal, removePayment, pa
       )} data-testid="ds-pay-balance">
         <span className="flex items-center gap-1.5 font-medium">
           {balanced ? <CheckCircle2 className="h-4 w-4" /> : <AlertTriangle className="h-4 w-4" />}
-          Total Pembayaran vs Grand Total
+          Total pembayaran vs total diterima
         </span>
         <span className="font-semibold tabular-nums">
           {fmtRp(paymentTotal)} {!balanced && `(Δ ${fmtRp(grandTotal - paymentTotal)})`}
@@ -280,7 +280,7 @@ export function ReviewStep({ form, setForm, editable, grossTotal, netTotal, reve
           <Stat label="Net Channel" value={fmtRp(netTotal)} />
           <Stat label="Revenue Bucket" value={fmtRp(revenueTotal)} />
           <Stat label="Service + Tax" value={fmtRp(Number(form.service_charge || 0) + Number(form.tax_amount || 0))} />
-          <Stat label="Grand Total" value={fmtRp(grandTotal)} highlight />
+          <Stat label="Total diterima" value={fmtRp(grandTotal)} highlight />
           <Stat label="Total Pembayaran" value={fmtRp(paymentTotal)} highlight={!balanced} negative={!balanced} />
         </div>
 
@@ -290,7 +290,7 @@ export function ReviewStep({ form, setForm, editable, grossTotal, netTotal, reve
             detail={channelRevenueAligned ? "sama" : revenueTotal <= 0 ? "bucket masih Rp 0 — isi langkah 2" : `selisih ${fmtRp(diff)} — periksa langkah 1 atau 2`} />
           <ReconRow ok={form.payment_breakdown.length > 0} label="Minimal 1 metode pembayaran"
             detail={`${form.payment_breakdown.length} metode`} />
-          <ReconRow ok={balanced} label="Total pembayaran = grand total"
+          <ReconRow ok={balanced} label="Total pembayaran = total diterima"
             detail={balanced ? "sama" : `selisih ${fmtRp(grandTotal - paymentTotal)} — periksa langkah 4`} />
         </div>
 
