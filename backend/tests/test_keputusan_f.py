@@ -82,8 +82,11 @@ def test_revenue_is_the_profit_and_loss_figure_on_every_screen(db, app):  # noqa
         text = od.render_telegram_text(payload)
         assert "Revenue bulan ini:* Rp 1.400.000" in text and "Revenue Kemarin:* Rp 1.400.000" in text
 
+        await db.employees.insert_one({"id": "e-1", "code": "E-1", "full_name": "Penerima", "outlet_id": O1, "status": "active",
+                                       "deleted_at": None})
         sch = await incentive.create_scheme({"code": "INS", "name": "Insentif", "scope_type": "outlet", "scope_id": O1,
-                                             "rule_type": "pct_of_sales", "rule_data": {"pct": 0.01}}, user=B)
+                                             "rule_type": "pct_of_sales", "rule_data": {"pct": 0.01}, "employee_ids": ["e-1"]},
+                                            user=B)
         assert (await incentive.calculate_incentive({"scheme_id": sch["id"], "period": DEC}, user=B))["base_sales"] == 900_000
     run(go())
 
