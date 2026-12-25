@@ -825,6 +825,8 @@ Langkah sama dengan §4h (backup BSON dulu). Tidak ada `.env` baru dan tidak ada
 
 7. **Angka batas** — periksa di Admin › Business Rules › Control limits: opname Rp 500.000, barang kurang Rp 500.000, insentif 5%,
    kasbon 1 kali gaji, dan lama uang tertahan (tunai 2 hari, kartu/QRIS 3 hari).
+   Pemilik (peran OWNER) bisa menggantinya sendiri, dan menyetujui kasbon manajer HR di Pusat Persetujuan. Izinnya sengaja sempit
+   (`admin.control_limits.manage`, `executive.advance.approve`): aturan bisnis lain, payroll, dan kasbon karyawan lain tidak ikut terbuka.
 8. **Kategori kas kecil** — minta keuangan memeriksa akun tiap kategori. ATK dan Lain-lain sementara masuk akun 5301.
 9. **Service charge** yang dihitung dengan 22 hari dan belum dibukukan harus dihitung ulang, sesudah manajer toko mengirim hari
    kerja dan HR memeriksanya. **Skema insentif** tanpa penerima harus dibuat baru.

@@ -10,6 +10,8 @@ import { Plus, RefreshCw, Sparkles, Pencil, Copy, Archive, Power, AlertCircle } 
 import { toast } from "sonner";
 
 import api, { unwrap, unwrapError } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { permitted } from "@/lib/portalGate";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import DataTable from "@/components/shared/DataTable";
@@ -37,6 +39,7 @@ export default function RuleListPage({
   testIdPrefix = "config",
 }) {
   const { scope_type, scope_id } = useScope();
+  const canSeed = permitted(useAuth().user, "admin.business_rules");     // "Buat Default" mengisi semua jenis aturan
   const [rules, setRules] = useState([]);
   const [now, setNow] = useState(null);       // nilai yang berlaku & asalnya (/effective)
   const [loading, setLoading] = useState(true);
@@ -146,7 +149,7 @@ export default function RuleListPage({
           title={title}
           subtitle={description}
           actions={<>
-            <Button
+            {canSeed && <Button
               variant="outline"
               onClick={seedDefaults}
               disabled={seeding}
@@ -155,7 +158,7 @@ export default function RuleListPage({
             >
               <Sparkles />
               {seeding ? "Memproses…" : "Buat Default"}
-            </Button>
+            </Button>}
             <Button
               onClick={openCreate}
               data-testid={`${testIdPrefix}-create-rule-button`}

@@ -943,3 +943,66 @@ def test_prorated_month_is_not_reported_as_a_salary_change(app, db):  # noqa: F8
         await payroll(app, u, "2026-10", post=True)
         assert (await payroll(app, u, "2026-11"))["pay_changes"] == []
     run(go())
+
+
+# ───────────────────────────── akses pemilik (keputusan 2026-12-25) ─────────────────────────────
+
+async def _owner(mdb) -> dict:
+    return await add_user(mdb, "own", [(await mdb.roles.find_one({"code": "OWNER", "deleted_at": None}))["id"]], outlets=["*"])
+
+
+def test_owner_decides_only_the_hr_managers_own_advance(app, db):  # noqa: F811
+    """Izinnya sempit: kasbon staf biasa, payroll, dan daftar kasbon tetap tertutup bagi pemilik."""
+    async def go():
+        u = await base(db)
+        own = await _owner(db)
+        await add_employee(db, "e-2")
+        await ok(app, "PUT", "/api/hr/salary-master/e-2", {"basic_salary": 6_000_000, "bpjs_enrolled": False}, user=u["hrm2"])
+        await db.employees.update_one({"id": "e-2"}, {"$set": {"user_id": u["hrm"]["id"]}})
+        staf = await ok(app, "POST", "/api/me/advances", {"principal": 1_000_000, "terms_months": 2, "reason": "sekolah"}, user=u["me"])
+        assert not await db.notifications.find_one({"user_id": own["id"]})                  # kasbon biasa: urusan HR
+        hr = await ok(app, "POST", "/api/me/advances", {"principal": 2_000_000, "terms_months": 2, "reason": "renovasi"}, user=u["hrm"])
+        kabar = [n async for n in db.notifications.find({"source_id": hr["id"]})]
+        siapa = {n["user_id"]: n["link"] for n in kabar}            # Super Admin ikut dikabari; peminjamnya tidak
+        assert siapa[own["id"]] == "/my-approvals" and u["hrm"]["id"] not in siapa
+        assert "Karyawan 2 mengajukan kasbon Rp 2.000.000" in kabar[0]["body"]
+
+        antre = await ok(app, "GET", "/api/approvals/queue", user=own)
+        rows = antre["items"] if isinstance(antre, dict) else antre
+        assert [r["entity_id"] for r in rows if r["entity_type"] == "employee_advance"] == [hr["id"]]
+        await _denied(app, u["hrm"], "POST", f"/api/hr/advances/{hr['id']}/approve", {}, code="SELF_APPROVAL")
+        for path, body in ((f"/api/hr/advances/{staf['id']}/approve", {}), (f"/api/hr/advances/{staf['id']}/reject", {"reason": "uji"})):
+            r = await call(app, "POST", path, body, user=own)
+            assert r.status_code == 403, (path, r.text)
+        for path in ("/api/hr/payroll", "/api/hr/advances", "/api/hr/salary-master"):
+            assert (await call(app, "GET", path, user=own)).status_code == 403, path
+        assert (await call(app, "POST", "/api/hr/payroll", {"period": "2026-11"}, user=own)).status_code == 403
+        done = await ok(app, "POST", f"/api/hr/advances/{hr['id']}/approve", {}, user=own)
+        assert done["status"] == "approved" and done["approved_by"] == own["id"]
+        # manajer HR lain tetap bisa memutusnya juga
+        lain = await ok(app, "POST", "/api/me/advances", {"principal": 500_000, "terms_months": 1, "reason": "obat"}, user=u["hrm"])
+        await ok(app, "POST", f"/api/hr/advances/{lain['id']}/approve", {}, user=u["hrm2"])
+    run(go())
+
+
+def test_owner_changes_control_limits_and_no_other_rule(app, db):  # noqa: F811
+    async def go():
+        await base(db)
+        own, url = await _owner(db), "/api/admin/business-rules"
+        batas = {"rule_type": "control_limits_policy", "scope_type": "group", "scope_id": "*", "name": "Batas", "active": True,
+                 "rule_data": {"advance_max_salary_multiple": 2}}
+        rule = await ok(app, "POST", url, batas, user=own)
+        await ok(app, "PATCH", f"{url}/{rule['id']}", {"rule_data": {"advance_max_salary_multiple": 3}}, user=own)
+        eff = await ok(app, "GET", f"{url}/effective?rule_type=control_limits_policy", user=own)
+        assert next(f["value"] for f in eff["fields"] if f["field"] == "advance_max_salary_multiple") == 3
+        lain = {"rule_type": "petty_cash_policy", "scope_type": "group", "scope_id": "*", "rule_data": {}}
+        tolak = [("POST", url, lain), ("GET", f"{url}?rule_type=petty_cash_policy", None), ("GET", f"{url}/timeline", None),
+                 ("POST", url, {**lain, "rule_type": "approval_workflow"}), ("POST", f"{url}/seed-defaults", {"rule_type": "config"}),
+                 # aturan Control limits tidak bisa dijadikan jalan ke jenis aturan lain
+                 ("PATCH", f"{url}/{rule['id']}", lain), ("POST", f"{url}/{rule['id']}/duplicate", lain),
+                 ("POST", f"{url}/{rule['id']}/duplicate", {"rule_type": "approval_workflow"})]
+        for method, path, body in tolak:
+            r = await call(app, method, path, body, user=own)
+            assert r.status_code == 403, (method, path, body, r.status_code, r.text[:200])
+        assert (await db.business_rules.find_one({"id": rule["id"]}))["rule_type"] == "control_limits_policy"
+    run(go())

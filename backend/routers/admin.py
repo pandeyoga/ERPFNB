@@ -203,25 +203,26 @@ async def list_audit_log(
 
 
 # ---------- BUSINESS RULES — APPROVAL WORKFLOWS + SELF-SERVICE CONFIG ----------
-def _rule_perm(rule_type: Optional[str]) -> str:
-    """approval_workflow continues using `admin.workflow.manage`.
-    All other rule types use `admin.business_rules.manage`.
-    """
-    return "admin.workflow.manage" if (rule_type == "approval_workflow") else "admin.business_rules.manage"
+def _rule_perms(rule_type: Optional[str]) -> tuple[str, ...]:
+    """Salah satu izin ini cukup untuk jenis aturan itu; pemilik hanya memegang Control limits (keputusan 2026-12-25)."""
+    if rule_type == "approval_workflow":
+        return ("admin.workflow.manage",)
+    return ("admin.business_rules.manage", *(["admin.control_limits.manage"] if rule_type == "control_limits_policy" else []))
 
 
 # G3 / S-33 (audit data 2026-12-12): gerbang izin di route (salah satu izin aturan); izin per rule_type tetap dicek di
 # handler. Dulu cukup login — pengguna tanpa peran mencapai handler & memuat dokumen sebelum 403.
-_RULES_DEP = require_any_perm("admin.workflow.manage", "admin.business_rules.manage")
+_RULES_DEP = require_any_perm("admin.workflow.manage", "admin.business_rules.manage", "admin.control_limits.manage")
 
 
-async def _require_rule_perm(user: dict, rule_type: Optional[str]) -> None:
-    """Dispatch izin per rule_type (satu endpoint, dua izin)."""
+async def _require_rule_perm(user: dict, *rule_types: Optional[str]) -> None:
+    """Dispatch izin per rule_type (satu endpoint, beberapa izin). Mengubah/menyalin: jenis asal DAN jenis tujuannya."""
     perms = await _user_perms(user)
-    needed = _rule_perm(rule_type)
-    if "*" not in perms and needed not in perms:
-        from core.exceptions import ForbiddenError
-        raise ForbiddenError(f"Missing permission: {needed}")
+    for rule_type in rule_types:
+        needed = _rule_perms(rule_type)
+        if "*" not in perms and not perms & set(needed):
+            from core.exceptions import ForbiddenError
+            raise ForbiddenError(f"Missing permission: {needed[0]}")
 
 
 async def _existing_rule_type(rule_id: str) -> Optional[str]:
@@ -299,7 +300,7 @@ async def create_business_rule(payload: BusinessRuleIn, replace: bool = _REPLACE
 async def update_business_rule(rule_id: str, payload: BusinessRuleIn, replace: bool = _REPLACE,
                                user: dict = Depends(_RULES_DEP)):
     rt = await _existing_rule_type(rule_id)
-    await _require_rule_perm(user, rt)
+    await _require_rule_perm(user, rt, payload.sent().get("rule_type", rt))
 
     if rt == "approval_workflow":
         return ok_envelope(await approval_service.update_workflow(rule_id, payload.sent(), user=user))
@@ -311,7 +312,7 @@ async def duplicate_business_rule(rule_id: str, payload: Optional[BusinessRuleIn
                                    user: dict = Depends(_RULES_DEP)):
     """Salin aturan sebagai draf; body opsional = override (scope, tanggal berlaku, rule_data, nama)."""
     rt = await _existing_rule_type(rule_id)
-    await _require_rule_perm(user, rt)
+    await _require_rule_perm(user, rt, payload.sent().get("rule_type", rt) if payload else rt)
     if rt == "approval_workflow":
         raise ValidationError("Duplicate workflow saat ini didukung lewat halaman Workflow")
     return ok_envelope(await business_rules_service.duplicate_rule(rule_id, payload.sent() if payload else {},
