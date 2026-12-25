@@ -21,7 +21,8 @@ jest.mock("@/components/shared/SimpleSelect", () => {
     options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)) };
 });
 
-const row = { id: "a1", doc_no: "EA-1", employee_name: "Budi", principal: 1500000, terms_months: 2, can_pay: true };
+const row = { id: "a1", doc_no: "EA-1", employee_name: "Budi", principal: 1500000, terms_months: 2, can_pay: true,
+  approved_at: "2026-12-20T17:30:00+00:00" };          // 21 Des pukul 00:30 WIB
 const refused = (error) => Promise.reject({ response: { data: { errors: [error] } } });
 
 beforeEach(() => {
@@ -43,6 +44,14 @@ test("rekening dipilih dulu, lalu kasbon ditandai dibayar", async () => {
   await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Pilih rekening yang dipakai membayar"));
   expect(mockPost).not.toHaveBeenCalled();
   fireEvent.change(pick, { target: { value: "b1" } });
+  // tanggal bayar tidak boleh sebelum tanggal persetujuan (WIB)
+  const date = screen.getByTestId("advance-pay-date");
+  expect(date).toHaveAttribute("min", "2026-12-21");
+  fireEvent.change(date, { target: { value: "2026-12-20" } });
+  fireEvent.click(screen.getByTestId("advance-pay-submit"));
+  await waitFor(() => expect(toast.error).toHaveBeenLastCalledWith(expect.stringContaining("baru disetujui")));
+  expect(mockPost).not.toHaveBeenCalled();
+  fireEvent.change(date, { target: { value: "2026-12-21" } });
   fireEvent.click(screen.getByTestId("advance-pay-submit"));
   await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/hr/advances/a1/disburse",
     expect.objectContaining({ bank_account_id: "b1" }), expect.objectContaining({ headers: expect.anything() })));
