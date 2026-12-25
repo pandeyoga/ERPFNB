@@ -1,95 +1,34 @@
-/** ServiceChargePolicyEditor — Dialog editor for service_charge_policy: % fields + live preview.
- * Cara membaginya tidak dipilih di sini: selalu menurut hari kerja yang diisi manajer toko (M-362, M-382).
- */
-import { Label } from "@/components/ui/label";
-import { QtyInput } from "@/components/shared/NumberInput";
+/** ServiceChargePolicyEditor — potongan L&B/L&D dari service charge yang terkumpul. Cara membaginya tidak dipilih di sini:
+ *  selalu menurut hari kerja yang diisi manajer toko (M-362). Persen service charge tidak ada di sini karena yang dibagi adalah
+ *  service charge yang benar-benar diterima toko, bukan hasil perkalian (M-382). */
 import RuleEditorShell from "./RuleEditorShell";
+import RuleFieldGrid from "./RuleFieldGrid";
 import { fmtRp } from "@/lib/format";
+
+const SAMPLE = 5_000_000;
 
 export default function ServiceChargePolicyEditor(props) {
   return (
     <RuleEditorShell
       {...props}
       variant="dialog"
-      size="max-w-3xl"
-      renderBody={({ ruleData, setRuleData }) => {
-        const sc = Number(ruleData.service_charge_pct ?? 0.05);
-        const lb = Number(ruleData.lb_pct ?? 0.01);
-        const ld = Number(ruleData.ld_pct ?? 0);
-
-        function setField(f, v) { setRuleData({ ...ruleData, [f]: v }); }
-
-        return (
-          <div className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
-                <Label htmlFor="sc-service-charge-pct" className="text-xs md:text-sm font-medium">Service Charge %</Label>
-                <QtyInput
-                  id="sc-service-charge-pct"
-                  decimals={4}
-                  placeholder="0"
-                  value={sc}
-                  onValueChange={(v) => setField("service_charge_pct", Number(v || 0))}
-                  data-testid="sc-service-charge-pct"
-                />
-                <p className="text-xs text-muted-foreground mt-1 tabular-nums">{(sc * 100).toFixed(2)}% dari penjualan</p>
-              </div>
-              <div>
-                <Label htmlFor="sc-lb-pct" className="text-xs md:text-sm font-medium">Potongan L&amp;B %</Label>
-                <QtyInput
-                  id="sc-lb-pct"
-                  decimals={4}
-                  placeholder="0"
-                  value={lb}
-                  onValueChange={(v) => setField("lb_pct", Number(v || 0))}
-                  data-testid="sc-lb-pct"
-                />
-                <p className="text-xs text-muted-foreground mt-1 tabular-nums">{(lb * 100).toFixed(2)}% potongan loss/breakage</p>
-              </div>
-              <div>
-                <Label htmlFor="sc-ld-pct" className="text-xs md:text-sm font-medium">Potongan L&amp;D %</Label>
-                <QtyInput
-                  id="sc-ld-pct"
-                  decimals={4}
-                  placeholder="0"
-                  value={ld}
-                  onValueChange={(v) => setField("ld_pct", Number(v || 0))}
-                  data-testid="sc-ld-pct"
-                />
-                <p className="text-xs text-muted-foreground mt-1 tabular-nums">{(ld * 100).toFixed(2)}% potongan loss/damage</p>
-              </div>
-            </div>
-
-            <p className="text-xs text-muted-foreground" data-testid="sc-allocation-note">
-              Sisanya dibagi ke karyawan toko menurut hari kerja yang diisi manajer toko tiap bulan di Outlet › Hari Kerja.
-            </p>
-
-            {(lb + ld) > sc && sc > 0 && (
-              <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300" data-testid="sc-warning">
-                Total potongan ({((lb + ld) * 100).toFixed(2)}%) melebihi service charge ({(sc * 100).toFixed(2)}%).
-              </div>
-            )}
-          </div>
-        );
-      }}
-      renderPreview={({ ruleData }) => {
-        const sample = 100_000_000;
-        const sc = Number(ruleData.service_charge_pct ?? 0.05);
-        const lb = Number(ruleData.lb_pct ?? 0.01);
-        const ld = Number(ruleData.ld_pct ?? 0);
-        const gross = sample * sc;
-        const lbAmt = gross * lb;
-        const ldAmt = gross * ld;
-        const net = gross - lbAmt - ldAmt;
+      size="max-w-2xl"
+      renderBody={(form) => (
+        <div className="space-y-4">
+          <RuleFieldGrid ruleType="service_charge_policy" form={form} />
+          <p className="text-xs text-muted-foreground" data-testid="sc-allocation-note">
+            Sisanya dibagi ke karyawan toko menurut hari kerja yang diisi manajer toko tiap bulan di Outlet › Hari Kerja.
+          </p>
+        </div>
+      )}
+      renderPreview={(form) => {
+        const [lb, ld] = ["lb_pct", "ld_pct"].map((k) => SAMPLE * (form.get(k).value || 0));
         return (
           <div className="text-xs space-y-1 tabular-nums" data-testid="sc-preview">
-            <div>Penjualan contoh: {fmtRp(sample)}</div>
-            <div>SC ({(sc * 100).toFixed(2)}%): {fmtRp(gross)}</div>
-            <div>L&amp;B ({(lb * 100).toFixed(2)}%): − {fmtRp(lbAmt)}</div>
-            <div>L&amp;D ({(ld * 100).toFixed(2)}%): − {fmtRp(ldAmt)}</div>
-            <div className="border-t border-border/40 pt-1 mt-1">
-              <strong>Net pool karyawan: {fmtRp(net)}</strong>
-            </div>
+            <div>Contoh service charge terkumpul: {fmtRp(SAMPLE)}</div>
+            <div>Potongan L&amp;B: − {fmtRp(lb)}</div>
+            <div>Potongan L&amp;D: − {fmtRp(ld)}</div>
+            <div className="border-t border-border/40 pt-1 mt-1"><strong>Dibagi ke karyawan: {fmtRp(SAMPLE - lb - ld)}</strong></div>
           </div>
         );
       }}

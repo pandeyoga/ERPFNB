@@ -344,9 +344,19 @@ def test_m240_struk_kas_kecil_diusulkan_sebagai_transaksi_bukan_jurnal(db, monke
 RULES = "/api/admin/business-rules"
 
 
+async def _buat(c, h, data, *, jenis="control_limits_policy", scope=("group", "*"), ganti=None, **isi):
+    return await c.post(RULES, headers=h, params={"replace": ganti} if ganti is not None else None, json={
+        "rule_type": jenis, "scope_type": scope[0], "scope_id": scope[1], "name": "Batas Group", "rule_data": data, "active": True, **isi})
+
+
 async def _batas(c, h, **data) -> dict:
-    r = await c.post(RULES, headers=h, json={"rule_type": "control_limits_policy", "scope_type": "group", "scope_id": "*",
-                                             "name": "Batas Group", "rule_data": data, "active": True})
+    r = await _buat(c, h, data)
+    assert r.status_code == 200, r.text
+    return r.json()["data"]
+
+
+async def _daftar(c, h, jenis="control_limits_policy") -> list[dict]:
+    r = await c.get(RULES, headers=h, params={"rule_type": jenis})
     assert r.status_code == 200, r.text
     return r.json()["data"]
 
@@ -376,7 +386,9 @@ def test_m382_perubahan_batas_meninggalkan_jejak_di_riwayat(db):
     limits, palsu, rows, audit = run(go())
     assert (limits["opname_approval_idr"], limits["card_settlement_days"]) == (1_000_000, 4)
     assert len(rows) == 1 and palsu == 422                       # jejak tidak bisa ditimpa lewat API
-    arsip, ubah = rows[0]["change_log"]                          # terbaru di atas; simpan tanpa perubahan tidak tercatat
+    arsip, ubah, buat = rows[0]["change_log"]                    # terbaru di atas; simpan tanpa perubahan tidak tercatat
+    assert (buat["action"], buat["by_name"]) == ("create", "u-rina")
+    assert {"field": "rule_data.opname_approval_idr", "after": 500_000} in buat["changes"]
     assert (arsip["by_name"], arsip["changes"]) == ("u-rina", [{"field": "active", "before": True, "after": False}])
     assert ubah["by_name"] == "u-budi" and ubah["at"][:4].isdigit()
     assert ubah["changes"] == [{"field": "rule_data.opname_approval_idr", "before": 500_000, "after": 1_000_000},
@@ -394,10 +406,10 @@ def test_m382_mengubah_aturan_lama_tidak_mengalahkan_yang_dijadwalkan(db):
         a = await make_user(db, ["admin.business_rules.manage"], uid="u-rina")
         async with client() as c:
             lama = await _batas(c, a, opname_approval_idr=500_000)
-            nanti = await _batas(c, a, opname_approval_idr=2_000_000)
-            for rid, body in ((nanti["id"], {"effective_from": "2099-01-01"}),
-                              (lama["id"], {"rule_data": {"opname_approval_idr": 700_000}})):
-                assert (await c.patch(f"{RULES}/{rid}", headers=a, json=body)).status_code == 200
+            r = await _buat(c, a, {"opname_approval_idr": 2_000_000}, effective_from="2099-01-01", ganti=True)
+            assert r.status_code == 200, r.text
+            r = await c.patch(f"{RULES}/{lama['id']}", headers=a, json={"rule_data": {"opname_approval_idr": 700_000}})
+            assert r.status_code == 200, r.text
         return [(await get_limits(on_date=d))["opname_approval_idr"] for d in (today_str(), "2099-02-01")]
 
     assert run(go()) == [700_000, 2_000_000]
@@ -416,7 +428,184 @@ def test_m382_dua_perubahan_bersamaan_jejaknya_tetap_benar(db, monkeypatch):
         return [x.status_code for x in hasil], await db.business_rules.find_one({"id": r["id"]})
 
     codes, doc = run(go())
-    steps = [(ch["before"], ch["after"]) for e in doc["change_log"] for ch in e["changes"]]
+    steps = [(ch["before"], ch["after"]) for e in doc["change_log"] if e.get("action") != "create" for ch in e["changes"]]
     assert set(codes) <= {200, 409} and codes.count(200) == len(steps) >= 1
     assert steps[0][0] == 100 and steps[-1][1] == doc["rule_data"]["opname_approval_idr"]
     assert all(steps[i][1] == steps[i + 1][0] for i in range(len(steps) - 1))
+
+
+# ───────────────────────────── M-382: aturan satu toko tidak melonggarkan batas lain ─────────────────────────────
+
+BATAS_GROUP = {"opname_approval_idr": 100_000, "transfer_loss_approval_idr": 50_000, "incentive_max_pct": 0.03,
+               "advance_max_salary_multiple": 0.5}
+
+
+def test_m382_aturan_toko_hanya_mengganti_yang_diisi(db):
+    """Isian yang tidak ada di aturan toko mengikuti brand lalu Group, untuk semua jenis aturan."""
+    from services.control_limits import DEFAULT_LIMITS, get_limits
+    TOKO1 = ("outlet", "o-1")
+
+    async def go():
+        o = await _orang(db)
+        a = await make_user(db, ["admin.business_rules.manage", "hr.service_charge.calculate"], uid="u-rina")
+        async with client() as c:
+            for data, isi in (
+                (BATAS_GROUP, {}), ({"cash_deposit_days": 4}, {"scope": TOKO1}),
+                ({"approval_threshold": 100_000, "max_per_txn": 150_000, "monthly_limit": 900_000}, {"jenis": "petty_cash_policy"}),
+                ({"require_receipt": False}, {"jenis": "petty_cash_policy", "scope": ("brand", "b-1")}),
+                ({"approval_threshold": 500_000}, {"jenis": "petty_cash_policy", "scope": TOKO1}),
+                ({"lb_pct": 0.02, "ld_pct": 0.01}, {"jenis": "service_charge_policy", "effective_from": "2026-01-01"}),
+                ({"ld_pct": 0.03}, {"jenis": "service_charge_policy", "scope": TOKO1, "effective_from": "2026-01-01"}),
+                ({"sales_deviation": {"sigma_mild": 2, "window_days": 7}}, {"jenis": "anomaly_threshold_policy"}),
+                ({"sales_deviation": {"sigma_severe": 4}}, {"jenis": "anomaly_threshold_policy", "scope": TOKO1})):
+                r = await _buat(c, a, data, **isi)
+                assert r.status_code == 200, r.text
+            await _saldo(c, o)
+            belanja = [(await _belanja(c, o["kasir"], n)).json()["data"] for n in (120_000, 160_000)]     # tanpa foto struk
+            sc = (await c.get("/api/hr/service-charges/policy", headers=a, params={"outlet_id": "o-1", "period": "2026-12"})).json()["data"]
+            anom = (await c.get("/api/anomalies/thresholds/resolve", headers=a, params={"outlet_id": "o-1"})).json()["data"]
+        return await get_limits(outlet_id="o-1"), await get_limits(outlet_id="o-2"), belanja, sc, anom
+
+    toko1, toko2, belanja, sc, anom = run(go())
+    assert toko1 == {**DEFAULT_LIMITS, **BATAS_GROUP, "cash_deposit_days": 4}
+    assert toko2 == {**DEFAULT_LIMITS, **BATAS_GROUP}
+    assert [(b["status"], b.get("approval_reasons")) for b in belanja] == [
+        ("posted", []), ("pending_approval", ["Di atas maksimum per transaksi Rp 150.000"])]
+    assert (sc["lb_pct"], sc["ld_pct"], sc["sources"]) == (0.02, 0.03, {"lb_pct": "group", "ld_pct": "outlet"})
+    assert {k: anom["sales_deviation"][k] for k in ("sigma_mild", "sigma_severe", "window_days", "min_points")} == {
+        "sigma_mild": 2, "sigma_severe": 4, "window_days": 7, "min_points": 7}
+
+
+def test_m382_layar_menunjukkan_asal_angka_dan_aturan_toko_yang_lebih_longgar(db):
+    """Aturan toko lama yang tersimpan penuh tidak diubah; layar menunjukkan isian mana yang lebih longgar dari Group."""
+    async def go():
+        a = await make_user(db, ["admin.business_rules.manage"], uid="u-rina")
+        fin = await make_user(db, ["finance.sales.validate"], uid="u-lain")
+        penuh = {"opname_approval_idr": 500_000, "transfer_loss_approval_idr": 50_000, "incentive_max_pct": 0.02,
+                 "advance_max_salary_multiple": None, "cash_deposit_days": 2, "card_settlement_days": 3}
+        async with client() as c:
+            await _batas(c, a, **BATAS_GROUP)
+            await _buat(c, a, penuh, scope=("outlet", "o-1"), name="Aturan lama")
+            await _buat(c, a, {"require_receipt": False}, jenis="petty_cash_policy", scope=("outlet", "o-1"))
+
+            async def lihat(scope, jenis="control_limits_policy", h=a):
+                r = await c.get(f"{RULES}/effective", headers=h, params={"rule_type": jenis, "scope_type": scope[0], "scope_id": scope[1]})
+                return r.json()["data"] if r.status_code == 200 else r.status_code
+            out = [await lihat(s) for s in (("outlet", "o-1"), ("outlet", "o-2"), ("group", "*"), ("brand", "b-1"))]
+            out += [await lihat(("group", "*"), "petty_cash_policy"), await lihat(("group", "*"), "sales_input_schema"),
+                    await lihat(("group", "*"), h=fin)]
+        return out, (await db.business_rules.find_one({"name": "Aturan lama"}))["rule_data"], penuh
+
+    (toko1, toko2, group, brand, kecil, asing, tolak), tersimpan, penuh = run(go())
+    per = {f["field"]: f for f in toko1["fields"]}
+    assert toko1["scope_name"] == "Toko o-1" and toko1["own_rule"]["name"] == "Aturan lama" and tersimpan == penuh
+    assert [k for k, f in per.items() if f["looser"]] == ["opname_approval_idr", "advance_max_salary_multiple"]
+    opname = per["opname_approval_idr"]
+    assert (opname["value"], opname["source"]["scope_type"], opname["above"], opname["above_source"]["scope_name"]) == (
+        500_000, "outlet", 100_000, "Group")
+    ikut = {f["field"]: f for f in toko2["fields"]}
+    assert toko2["own_rule"] is None and not any(f["looser"] for f in toko2["fields"])
+    assert ikut["opname_approval_idr"]["value"] == 100_000 and ikut["opname_approval_idr"]["source"]["rule_name"] == "Batas Group"
+    assert ikut["cash_deposit_days"]["value"] == 2 and ikut["cash_deposit_days"]["source"] is None              # bawaan
+    for d in (group, brand):
+        assert [(b["scope_name"], [f["field"] for f in b["fields"]]) for b in d["looser_below"]] == [
+            ("Toko o-1", ["opname_approval_idr", "advance_max_salary_multiple"])]
+    assert kecil["looser_below"] == []                      # tanpa aturan Group tidak ada yang dilonggarkan
+    assert asing == 400 and tolak == 403
+
+
+# ───────────────────────────── M-382: satu aturan aktif per lingkup & tanggal ─────────────────────────────
+
+def test_m382_aturan_baru_menggantikan_yang_aktif_sesudah_diberi_tahu(db):
+    from datetime import date, timedelta
+    from core.clock import date_label
+    from services.control_limits import get_limits
+    kemarin = (date.fromisoformat(today_str()) - timedelta(days=1)).isoformat()
+
+    async def go():
+        a = await make_user(db, ["admin.business_rules.manage"], uid="u-rina")
+        b = await make_user(db, ["admin.business_rules.manage"], uid="u-budi")
+        async with client() as c:
+            lama = await _batas(c, a, opname_approval_idr=100_000, advance_max_salary_multiple=0.5)
+            baru = {"advance_max_salary_multiple": 9}
+            tanya = await _buat(c, b, baru, name="Kasbon longgar", effective_from=today_str())
+            sebelum = await get_limits(), len(await _daftar(c, a))
+            r = await _buat(c, b, baru, name="Kasbon longgar", effective_from=today_str(), ganti=True)
+            assert r.status_code == 200, r.text
+            rows = await _daftar(c, a)
+            hidup = await c.patch(f"{RULES}/{lama['id']}", headers=a, json={"effective_to": None})      # menghidupkan lagi = bentrok
+            arsip = (await c.post(f"{RULES}/{r.json()['data']['id']}/archive", headers=a)).status_code
+            balik = await c.patch(f"{RULES}/{lama['id']}", headers=a, json={"effective_to": None})
+            bentrok = await c.post(f"{RULES}/{r.json()['data']['id']}/activate", headers=a)
+            ganti = await c.post(f"{RULES}/{r.json()['data']['id']}/activate", headers=a, params={"replace": True})
+        return tanya, sebelum, rows, hidup, arsip, balik, bentrok, ganti, [
+            (await get_limits(on_date=d))["advance_max_salary_multiple"] for d in (kemarin, today_str())]
+
+    tanya, sebelum, rows, hidup, arsip, balik, bentrok, ganti, batas = run(go())
+    assert tanya.status_code == 409 and tanya.json()["errors"][0]["code"] == "RULE_OVERLAP"
+    pesan = tanya.json()["errors"][0]["message"]
+    assert f'"Batas Group" berakhir {date_label(kemarin)}' in pesan and "1 isian aturan lama tidak diisi" in pesan
+    assert sebelum[0]["advance_max_salary_multiple"] == 0.5 and sebelum[1] == 1             # belum ada yang berubah
+    per = {r["name"]: r for r in rows}
+    assert (per["Batas Group"]["effective_to"], per["Kasbon longgar"]["effective_from"]) == (kemarin, today_str())
+    akhir, _buatan = per["Batas Group"]["change_log"]
+    assert (akhir["by_name"], akhir["note"]) == ("u-budi", 'Digantikan aturan "Kasbon longgar"')
+    assert akhir["changes"] == [{"field": "effective_to", "before": None, "after": kemarin}]
+    buat = per["Kasbon longgar"]["change_log"][0]
+    assert (buat["by_name"], buat["note"]) == ("u-budi", 'Menggantikan aturan "Batas Group"')
+    assert {"field": "rule_data.advance_max_salary_multiple", "after": 9} in buat["changes"]
+    assert hidup.status_code == 409 and arsip == 200 and balik.status_code == 200
+    assert bentrok.status_code == 409 and ganti.status_code == 200 and batas == [0.5, 9]
+
+
+def test_m382_aturan_sementara_lalu_aturan_lama_berlaku_lagi(db):
+    """Aturan baru di tengah masa berlaku aturan lama: sesudah berakhir, batas lama kembali, bukan bawaan yang lebih longgar."""
+    from services.control_limits import get_limits
+
+    async def go():
+        a = await make_user(db, ["admin.business_rules.manage"], uid="u-rina")
+        async with client() as c:
+            await _batas(c, a, opname_approval_idr=100_000)
+            isi = {"data": {"opname_approval_idr": 900_000}, "effective_from": "2027-02-01", "effective_to": "2027-02-28", "name": "Promo"}
+            pesan = (await _buat(c, a, **isi)).json()["errors"][0]["message"]
+            assert (await _buat(c, a, **isi, ganti=True)).status_code == 200
+            depan = (await _buat(c, a, {"opname_approval_idr": 1}, effective_to="2026-12-31", name="Awal")).json()["errors"][0]["message"]
+            salah = await _buat(c, a, {}, effective_from="besok")
+            rows = await _daftar(c, a)
+        return pesan, depan, salah, rows, [(await get_limits(on_date=d))["opname_approval_idr"]
+                                           for d in ("2027-01-31", "2027-02-01", "2027-02-28", "2027-03-01")]
+
+    pesan, depan, salah, rows, batas = run(go())
+    assert batas == [100_000, 900_000, 900_000, 100_000]
+    assert '"Batas Group" berhenti mulai 1 Feb 2027, lalu berlaku lagi mulai 1 Mar 2027' in pesan
+    assert '"Batas Group" baru berlaku mulai 1 Jan 2027' in depan and salah.status_code == 400
+    lanjut = next(r for r in rows if r["effective_from"] == "2027-03-01")
+    assert lanjut["change_log"][0]["note"] == 'Lanjutan aturan "Batas Group" sesudah "Promo" berakhir'
+
+
+def test_m382_dua_aturan_dibuat_bersamaan_hanya_satu_yang_aktif(db, monkeypatch):
+    async def go():
+        a = await make_user(db, ["admin.business_rules.manage"], uid="u-rina")
+        async with client() as c:
+            yield_db_ops(monkeypatch)
+            hasil, galat = await race(*(_buat(c, a, {"opname_approval_idr": n}, name=f"Batas {n}") for n in (200, 300)))
+        assert not galat, galat
+        return sorted(r.status_code for r in hasil), await db.business_rules.count_documents(
+            {"rule_type": "control_limits_policy", "active": True})
+    assert run(go()) == ([200, 409], 1)
+
+
+def test_m382_data_lama_yang_bentrok_ditandai_mana_yang_dipakai(db):
+    """Aturan dari versi lama aplikasi bisa bentrok: yang dipakai versi tertinggi, yang kalah tidak lagi tampil sebagai Aktif."""
+    async def go():
+        a = await make_user(db, ["admin.business_rules.manage"], uid="u-rina")
+        async with client() as c:
+            lama = await _batas(c, a, opname_approval_idr=1)
+            doc = await db.business_rules.find_one({"id": lama["id"]}, {"_id": 0})
+            doc.pop("change_log")
+            await db.business_rules.insert_one({**doc, "id": "r-2", "version": 2, "name": "Kedua"})
+            return {r["name"]: r for r in await _daftar(c, a)}
+    per = run(go())
+    assert per["Batas Group"]["overridden_by"]["name"] == "Kedua" and "overridden_by" not in per["Kedua"]
+    [buat] = per["Kedua"]["change_log"]                                     # pembuatan yang belum pernah dicatat tetap terlihat
+    assert (buat["action"], buat["by_name"], buat["changes"]) == ("create", "u-rina", [])

@@ -1,5 +1,5 @@
 /** Helpers shared by /admin/configuration/* pages. */
-import { fmtDate, todayJakartaISO } from "@/lib/format";
+import { confirmDialog } from "@/components/shared/confirmDialog";
 
 // Nama jenis aturan = nama tab di /admin/configuration (istilah ERP berbahasa Inggris).
 export const RULE_LABELS = {
@@ -11,17 +11,17 @@ export const RULE_LABELS = {
   control_limits_policy: "Control Limits",
 };
 
-export function ruleStatus(rule) {
-  if (!rule) return "disabled";
-  if (!rule.active) return "disabled";
-  const today = todayJakartaISO();
-  if (rule.effective_from && rule.effective_from > today) return "draft";
-  if (rule.effective_to && rule.effective_to < today) return "closed";
-  return "active";
-}
-
-export function effectiveText(rule) {
-  const a = rule?.effective_from ? fmtDate(rule.effective_from) : "sejak awal";
-  const b = rule?.effective_to ? fmtDate(rule.effective_to) : "tanpa batas";
-  return `${a} → ${b}`;
+/** Simpan/aktifkan aturan. Bila server menjawab ada aturan aktif yang bentrok (409 RULE_OVERLAP), akibatnya ditanyakan dulu; setuju →
+ *  dikirim lagi dengan `replace`. `request(params)` → respons; null = dibatalkan. */
+export async function sendRule(request) {
+  try {
+    return await request({});
+  } catch (e) {
+    const err = e?.response?.data?.errors?.[0];
+    if (err?.code !== "RULE_OVERLAP") throw e;
+    const yes = await confirmDialog({
+      title: "Ganti aturan yang sedang aktif?", description: err.message, confirmText: "Ganti aturan", destructive: false, testId: "rule-replace-dialog",
+    });
+    return yes ? request({ replace: true }) : null;
+  }
 }

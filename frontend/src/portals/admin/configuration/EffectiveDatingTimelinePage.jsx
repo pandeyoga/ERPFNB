@@ -11,7 +11,8 @@ import EmptyState from "@/components/shared/EmptyState";
 import LoadingState from "@/components/shared/LoadingState";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { RULE_LABELS, ruleStatus, effectiveText } from "./configHelpers";
+import { effectiveText, ruleStatus } from "@/components/shared/ruleFields";
+import { RULE_LABELS } from "./configHelpers";
 import { cn } from "@/lib/utils";
 import { isoDateJakarta } from "@/lib/format";
 
@@ -212,8 +213,8 @@ function TimelineRow({ ruleType, items, axis }) {
                       className={cn(
                         "absolute h-3 rounded-sm cursor-pointer",
                         status === "active" && "grad-aurora-soft border border-foreground/20",
-                        status === "draft" && "bg-muted border border-border/60",
-                        status === "closed" && "bg-zinc-300/60 dark:bg-zinc-700/40 border border-border/40",
+                        status === "scheduled" && "bg-muted border border-border/60",
+                        (status === "ended" || status === "superseded") && "bg-zinc-300/60 dark:bg-zinc-700/40 border border-border/40",
                         status === "disabled" && "bg-zinc-200/60 dark:bg-zinc-800/40 border border-border/40 opacity-60",
                         overlap && "ring-1 ring-amber-500/70",
                       )}
