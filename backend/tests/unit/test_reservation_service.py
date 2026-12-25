@@ -19,6 +19,7 @@ from services._reservation import (
     delete_reservation,
     update_status,
 )
+from services._reservation import deposit  # noqa: F401 — dimuat sebelum `patch(...get_db)`, supaya tiruannya tidak menetap di modul ini
 from services._reservation._common import _normalize_phone, _phone_variants
 from core.exceptions import NotFoundError
 
