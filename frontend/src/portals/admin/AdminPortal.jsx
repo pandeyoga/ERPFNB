@@ -23,7 +23,7 @@ import Integrations from "./Integrations";
 import SmartSEO from "./SmartSEO";
 import SystemSettings from "./SystemSettings";
 import ConfigurationLayout from "./configuration/ConfigurationLayout";
-import SalesSchemasPage from "./configuration/SalesSchemasPage";
+import ControlLimitsPage from "./configuration/ControlLimitsPage";
 import PettyCashPoliciesPage from "./configuration/PettyCashPoliciesPage";
 import ServiceChargePoliciesPage from "./configuration/ServiceChargePoliciesPage";
 import IncentiveSchemesPage from "./configuration/IncentiveSchemesPage";
@@ -60,8 +60,10 @@ export default function AdminPortal() {
         <Route path="master-data" element={<Navigate to="/admin/master/items" replace />} />
         <Route path="master/:entity" element={g("admin.master_data", <MasterDataHub />)} />
         <Route path="configuration" element={g("admin.business_rules", <ConfigurationLayout />)}>
-          <Route index element={<Navigate to="/admin/configuration/sales-schemas" replace />} />
-          <Route path="sales-schemas" element={<SalesSchemasPage />} />
+          <Route index element={<Navigate to="/admin/configuration/control-limits" replace />} />
+          {/* M-382: skema penjualan tidak pernah dibaca siapa pun (channel & metode bayar diatur di Master Data) — layarnya disembunyikan */}
+          <Route path="sales-schemas" element={<Navigate to="/admin/configuration/control-limits" replace />} />
+          <Route path="control-limits" element={<ControlLimitsPage />} />
           <Route path="petty-cash-policies" element={<PettyCashPoliciesPage />} />
           <Route path="service-charge-policies" element={<ServiceChargePoliciesPage />} />
           <Route path="incentive-schemes" element={<IncentiveSchemesPage />} />

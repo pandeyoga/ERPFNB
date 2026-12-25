@@ -1,44 +1,16 @@
-"""Default rule templates and seed function used by Admin 'Seed Defaults' button."""
+"""Default rule templates and seed function used by Admin 'Seed Defaults' button.
+
+`sales_input_schema` sengaja tidak dibuat: tidak ada yang membacanya (M-382), channel & metode bayar diatur di Master Data."""
 from __future__ import annotations
 
 from core.db import get_db
 
 from services._business_rules._common import _now
 from services._business_rules.crud import create_rule
+from services.control_limits import DEFAULT_LIMITS
 
 
 DEFAULT_RULES: dict[str, dict] = {
-    "sales_input_schema": {
-        "name": "Skema Penjualan Standar",
-        "description": "Channel, metode pembayaran, dan bucket pendapatan default untuk outlet F&B.",
-        "rule_data": {
-            "channels": [
-                {"code": "DINEIN", "name": "Dine-in", "active": True},
-                {"code": "TAKEAWAY", "name": "Takeaway", "active": True},
-                {"code": "GOFOOD", "name": "GoFood", "active": True},
-                {"code": "GRABFOOD", "name": "GrabFood", "active": True},
-                {"code": "SHOPEEFOOD", "name": "ShopeeFood", "active": False},
-            ],
-            "payment_methods": [
-                {"code": "CASH", "name": "Cash", "active": True},
-                {"code": "DEBIT", "name": "Debit Card", "active": True},
-                {"code": "CREDIT", "name": "Credit Card", "active": True},
-                {"code": "QRIS", "name": "QRIS", "active": True},
-                {"code": "GOPAY", "name": "GoPay", "active": True},
-                {"code": "OVO", "name": "OVO", "active": False},
-            ],
-            "revenue_buckets": [
-                {"code": "FOOD", "name": "Food", "required": True},
-                {"code": "BEVERAGE", "name": "Beverage", "required": True},
-                {"code": "BAR", "name": "Bar", "required": False},
-                {"code": "OTHER", "name": "Other", "required": False},
-            ],
-            "validation_rules": [
-                {"id": "payment_total_match", "label": "Total pembayaran harus sama dengan grand total", "severity": "error", "active": True},
-                {"id": "transaction_count_positive", "label": "Jumlah transaksi harus > 0", "severity": "warning", "active": True},
-            ],
-        },
-    },
     "petty_cash_policy": {
         "name": "Kebijakan Kas Kecil Standar",
         "description": "Limit, threshold approval, dan akun GL yang diizinkan.",
@@ -106,6 +78,12 @@ DEFAULT_RULES: dict[str, dict] = {
                 "pct_severe": 30,
             },
         },
+    },
+    "control_limits_policy": {
+        "name": "Batas Kontrol Standar",
+        "description": "Batas nominal yang butuh orang kedua (opname, kiriman antar toko), batas insentif & kasbon, "
+                       "dan hari peringatan uang yang belum masuk bank.",
+        "rule_data": dict(DEFAULT_LIMITS),
     },
 }
 

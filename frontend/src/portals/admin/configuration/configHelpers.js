@@ -8,6 +8,7 @@ export const RULE_LABELS = {
   service_charge_policy: "Service Charge Policy",
   incentive_policy: "Incentive Scheme",
   anomaly_threshold_policy: "Anomaly Threshold",
+  control_limits_policy: "Control Limits",
 };
 
 export function ruleStatus(rule) {

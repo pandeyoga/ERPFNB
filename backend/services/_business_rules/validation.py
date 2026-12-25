@@ -10,6 +10,7 @@ from services._business_rules._common import (
     VALID_SCOPE_TYPES,
     logger,
 )
+from services.control_limits import validate_limits
 
 
 def _validate_scope(scope_type: str, scope_id: str) -> None:
@@ -55,6 +56,8 @@ def _validate_rule_data(rule_type: str, rule_data: dict) -> None:
         _validate_incentive_policy(rule_data)
     elif rule_type == "anomaly_threshold_policy":
         _validate_anomaly_threshold_policy(rule_data)
+    elif rule_type == "control_limits_policy":
+        validate_limits(rule_data)
 
 
 def _validate_sales_input_schema(rule_data: dict) -> None:

@@ -81,7 +81,6 @@ const pathToTours = {
   "/admin/loyalty/customers/:customerId": ["admin-loyalty-customers"],
   "/admin/integrations/:tab": ["admin-integrations"],
   "/admin/operations/:section": ["admin-operations"],
-  "/admin/sales-schemas": ["admin-configuration"],
   "/admin/petty-cash-policies": ["admin-configuration"],
   "/admin/service-charge-policies": ["admin-configuration"],
   "/admin/incentive-schemes": ["admin-configuration"],
