@@ -3,6 +3,7 @@
  */
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { QtyInput } from "@/components/shared/NumberInput";
 import RuleEditorShell from "./RuleEditorShell";
 import { fmtRp } from "@/lib/format";
 
@@ -25,42 +26,36 @@ export default function ServiceChargePolicyEditor(props) {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <Label htmlFor="sc-service-charge-pct" className="text-xs md:text-sm font-medium">Service Charge %</Label>
-                <Input
+                <QtyInput
                   id="sc-service-charge-pct"
-                  type="number"
-                  step="0.005"
-                  min={0}
-                  max={1}
+                  decimals={4}
+                  placeholder="0"
                   value={sc}
-                  onChange={(e) => setField("service_charge_pct", Number(e.target.value || 0))}
+                  onValueChange={(v) => setField("service_charge_pct", Number(v || 0))}
                   data-testid="sc-service-charge-pct"
                 />
                 <p className="text-xs text-muted-foreground mt-1 tabular-nums">{(sc * 100).toFixed(2)}% dari penjualan</p>
               </div>
               <div>
                 <Label htmlFor="sc-lb-pct" className="text-xs md:text-sm font-medium">Potongan L&amp;B %</Label>
-                <Input
+                <QtyInput
                   id="sc-lb-pct"
-                  type="number"
-                  step="0.005"
-                  min={0}
-                  max={1}
+                  decimals={4}
+                  placeholder="0"
                   value={lb}
-                  onChange={(e) => setField("lb_pct", Number(e.target.value || 0))}
+                  onValueChange={(v) => setField("lb_pct", Number(v || 0))}
                   data-testid="sc-lb-pct"
                 />
                 <p className="text-xs text-muted-foreground mt-1 tabular-nums">{(lb * 100).toFixed(2)}% potongan loss/breakage</p>
               </div>
               <div>
                 <Label htmlFor="sc-ld-pct" className="text-xs md:text-sm font-medium">Potongan L&amp;D %</Label>
-                <Input
+                <QtyInput
                   id="sc-ld-pct"
-                  type="number"
-                  step="0.005"
-                  min={0}
-                  max={1}
+                  decimals={4}
+                  placeholder="0"
                   value={ld}
-                  onChange={(e) => setField("ld_pct", Number(e.target.value || 0))}
+                  onValueChange={(v) => setField("ld_pct", Number(v || 0))}
                   data-testid="sc-ld-pct"
                 />
                 <p className="text-xs text-muted-foreground mt-1 tabular-nums">{(ld * 100).toFixed(2)}% potongan loss/damage</p>
