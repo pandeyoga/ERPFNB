@@ -308,6 +308,7 @@ SPECS: tuple[Spec, ...] = (
     Spec("service_charge_periods", "posting", "Service charge", link="/finance/staff-pay?tab=service-charge"),
     Spec("service_charge_periods", "reversing", "Service charge (pembatalan)", link="/finance/staff-pay?tab=service-charge"),
     Spec("incentive_runs", "posting", "Insentif", link="/finance/staff-pay?tab=incentive"),
+    Spec("incentive_runs", "reversing", "Insentif (pembatalan)", link="/finance/staff-pay?tab=incentive"),
     Spec("petty_cash_transactions", "approving", "Kas kecil", link="/outlet/petty-cash"),
     Spec("urgent_purchases", "approving", "Urgent purchase", link="/outlet/urgent-purchase"),
     Spec("vouchers", "redeeming", "Voucher", audience="ops"),

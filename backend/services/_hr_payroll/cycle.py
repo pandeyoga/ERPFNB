@@ -441,13 +441,15 @@ async def approve_payroll(p_id: str, *, user: dict, confirm_unposted_variable: b
         raise ValidationError(f"Status saat ini: {d['status']}")
     if d.get("created_by") == user["id"]:
         raise ValidationError("Pembuat payroll tidak boleh meng-approve sendiri (SoD)")
-    await _assert_sources_unchanged(db, d)
-    await _assert_employees_exclusive(db, d)
-    sadar = await pending_variable.require_confirmed(db, d, user=user, confirmed=confirm_unposted_variable)
-    res = await db.payroll_cycles.update_one(
-        {"id": p_id, "status": "draft"},
-        {"$set": {"status": "approved", "approved_at": _now(), "approved_by": user["id"], "updated_at": _now(),
-                  "approve_unposted_confirm": sadar}})
+    from services._hr.staff_pay_approval import sales_basis_lock
+    async with sales_basis_lock(d["period"]):       # service charge/insentif yang diposting atau dibatalkan bersamaan
+        await _assert_sources_unchanged(db, d)
+        await _assert_employees_exclusive(db, d)
+        sadar = await pending_variable.require_confirmed(db, d, user=user, confirmed=confirm_unposted_variable)
+        res = await db.payroll_cycles.update_one(
+            {"id": p_id, "status": "draft"},
+            {"$set": {"status": "approved", "approved_at": _now(), "approved_by": user["id"], "updated_at": _now(),
+                      "approve_unposted_confirm": sadar}})
     if not res.modified_count:
         raise ConflictError("Payroll sudah diproses oleh user lain")
     await audit_log(user_id=user["id"], entity_type="payroll_cycle", entity_id=p_id, action="approve",
@@ -571,6 +573,12 @@ async def cancel_payroll(p_id: str, reason: str, *, user: dict) -> dict:
     await self_service.release_overtime_for_payroll(p_id)  # S-08: lembur kembali bebas untuk payroll berikutnya
     await audit_log(user_id=user["id"], entity_type="payroll_cycle", entity_id=p_id, action="cancel", reason=reason)
     return await get_payroll(p_id)
+
+
+async def locked_payroll_paying(db, period: str, employee_ids: list) -> Optional[dict]:
+    """Payroll `period` yang sudah disetujui/diposting dan memuat salah satu karyawan ini (None = belum ada)."""
+    return await db.payroll_cycles.find_one({"period": period, "status": {"$in": ["approved", "posting", "posted"]},
+                                             "deleted_at": None, "employees.employee_id": {"$in": list(employee_ids)}})
 
 
 async def open_payroll_covering(db, period: str, outlet_id: Optional[str], statuses: list) -> Optional[dict]:

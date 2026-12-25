@@ -32,15 +32,23 @@ import WorkdaysDialog from "./WorkdaysDialog";
 
 const errOf = (e) => e?.response?.data?.errors?.[0] || {};
 
+/** Hitungan yang ditahan (mis. penjualannya berubah sesudah dihitung): sebutkan sebabnya, jangan tawarkan lanjut. → true = ditahan. */
+async function toldHeld(base, id, title) {
+  const held = unwrap(await api.get(`${base}/${id}`))?.approve_blocked;
+  if (held) await confirmDialog({ title, description: held, destructive: false, confirmText: "Mengerti", cancelText: null, testId: "staff-pay-held" });
+  return !!held;
+}
+
 /** Posting selalu ditanya dulu (jurnal + ikut payroll). M-363: bulan belum selesai / penjualan berubah → server menolak
  *  409 berisi alasannya; hanya diulang bila pengguna memilih "Tetap posting" (dicatat server). false = tidak jadi. */
 export async function postWithConfirm(base, id) {
   const sc = base.endsWith("service-charges");
+  if (await toldHeld(base, id, "Belum bisa diposting")) return false;
   if (!(await confirmDialog({
     title: "Posting ke jurnal?",
     description: sc
       ? "Jurnal dibuat dan porsi karyawan ikut payroll bulan ini. Masih bisa dibatalkan selama payroll-nya belum disetujui."
-      : "Jurnal dibuat dan insentif ikut payroll bulan ini. Setelah diposting tidak bisa dibatalkan — pastikan penjualan bulannya sudah lengkap.",
+      : "Jurnal dibuat dan insentif ikut payroll bulan ini. Masih bisa dibatalkan selama payroll-nya belum disetujui.",
     confirmText: "Posting", destructive: false, testId: "hr-post-confirm",
   }))) return false;
   try {
@@ -67,6 +75,7 @@ export function StaffPayStatus({ item }) {
 
 /** Ringkasan lalu setujui. → true bila jadi. `name` = "service charge" | "insentif". */
 async function approveStaffPay(base, item, name, outletName) {
+  if (await toldHeld(base, item.id, "Belum bisa disetujui")) return false;
   if (!(await confirmApprove({
     label: name, title: [item.doc_no, item.scheme_name].filter(Boolean).join(" · "), outlet: outletName,
     amount: item.distributable ?? item.total_amount, amountLabel: "Untuk karyawan",
@@ -116,6 +125,36 @@ export function StaffPayActions({ base, item, name, outletName, blocked, onDone,
   );
 }
 
+/** Batalkan yang sudah diposting (M-363, M-462): alasan wajib. `effect` = kalimat pertama tentang akibatnya. */
+export function StaffPayCancel({ base, item, name, effect, placeholder, onDone, testPrefix }) {
+  const { can } = useAuth();
+  const [busy, setBusy] = useState(false);
+  if (item?.status !== "posted" || !(can("finance.staff_pay.approve") || can("hr.service_charge.post"))) return null;
+  const cancel = async () => {
+    setBusy(true);
+    try {
+      const reason = await promptDialog({
+        title: `Batalkan ${name}?`, label: "Alasan pembatalan", multiline: true, destructive: true,
+        description: `${effect} Sesudah itu bulan ini bisa dihitung ulang. Tidak bisa bila payroll-nya sudah disetujui.`,
+        placeholder, confirmText: `Batalkan ${name}`, cancelText: "Kembali", testId: `${testPrefix}-cancel-dialog`,
+      });
+      if (!reason) return;
+      await api.post(`${base}/${item.id}/cancel`, { reason });
+      toast.success(`${name[0].toUpperCase()}${name.slice(1)} dibatalkan dan bisa dihitung ulang`);
+      await onDone();
+    } catch (e) {
+      toast.error(unwrapError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Button variant="destructive" onClick={cancel} disabled={busy} data-testid={`${testPrefix}-detail-cancel`}>
+      {busy ? "Membatalkan…" : "Batalkan"}
+    </Button>
+  );
+}
+
 export default function ServiceChargeList() {
   const { can } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -137,7 +176,6 @@ export default function ServiceChargeList() {
 
   const canCalc = can("hr.service_charge.calculate");
   const canDecide = can("finance.staff_pay.approve");
-  const canCancel = canDecide || can("hr.service_charge.post");
 
   // ?new=1 = formulir hitung; ?workdays=<toko>&period= = lembar hari kerja (tautan notifikasi)
   useEffect(() => {
@@ -228,7 +266,6 @@ export default function ServiceChargeList() {
         open={!!detailId}
         outlets={outlets}
         onOpenChange={(v) => !v && setDetailId(null)}
-        canCancel={canCancel}
         onChanged={load}
         onPosted={async () => { setDetailId(null); await load(); }}
       />
@@ -365,35 +402,14 @@ function CalculateDialog({ open, onOpenChange, outlets, onCalculated, onWorkdays
   );
 }
 
-function DetailDialog({ scId, open, onOpenChange, outlets, canCancel, onChanged, onPosted }) {
+function DetailDialog({ scId, open, onOpenChange, outlets, onChanged, onPosted }) {
   const [data, setData] = useState(null);
-  const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     if (!scId) { setData(null); return; }
     try { setData(unwrap(await api.get(`/hr/service-charges/${scId}`))); } catch (e) { toast.error(unwrapError(e)); }
   }, [scId]);
   useEffect(() => { load(); }, [load]);
-
-  const cancel = async () => {
-    setBusy(true);
-    try {
-      const reason = await promptDialog({
-        title: "Batalkan service charge?", label: "Alasan pembatalan", multiline: true, destructive: true,
-        description: "Jurnalnya dibalik dan potongan L&B dikembalikan. Sesudah itu bulan ini bisa dihitung ulang. Tidak bisa bila payroll-nya sudah disetujui.",
-        placeholder: "Mis. penjualan sisa bulan belum ikut", confirmText: "Batalkan service charge", cancelText: "Kembali",
-        testId: "hr-sc-cancel-dialog",
-      });
-      if (!reason) return;
-      await api.post(`/hr/service-charges/${scId}/cancel`, { reason });
-      toast.success("Service charge dibatalkan — bisa dihitung ulang");
-      await onPosted();
-    } catch (e) {
-      toast.error(unwrapError(e));
-    } finally {
-      setBusy(false);
-    }
-  };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -466,12 +482,8 @@ function DetailDialog({ scId, open, onOpenChange, outlets, canCancel, onChanged,
           <Button variant="outline" onClick={() => onOpenChange(false)}>Tutup</Button>
           <StaffPayActions base="/hr/service-charges" item={data} name="service charge" outletName={data?.outlet_name}
             blocked={data?.approve_blocked} testPrefix="hr-sc-detail" onDone={async () => { await load(); await onChanged(); }} />
-          {canCancel && data?.status === "posted" && (
-            <Button variant="destructive" onClick={cancel} disabled={busy}
-                    data-testid="hr-sc-detail-cancel">
-              {busy ? "Membatalkan…" : "Batalkan"}
-            </Button>
-          )}
+          <StaffPayCancel base="/hr/service-charges" item={data} name="service charge" testPrefix="hr-sc" onDone={onPosted}
+            effect="Jurnalnya dibalik dan potongan L&B dikembalikan." placeholder="Mis. penjualan sisa bulan belum ikut" />
         </DialogFooter>
       </DialogContent>
     </Dialog>
