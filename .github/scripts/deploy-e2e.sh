@@ -199,6 +199,15 @@ sudo test -s "$PRE"
 [ "$(users)" = 1 ]
 [ "$(sudo docker compose exec -T mongo mongosh --quiet fnb_erp --eval 'db.goods_receipts.countDocuments({id: "gr-lama"})' | tr -dc '0-9')" = 1 ]
 [ "$(health_tx)" = True ]
+# Data lama yang ditolak migrasi: pemasang berhenti dalam hitungan menit dan menyebut sebabnya, bukan diam menunggu
+sudo docker compose stop backend >/dev/null
+sudo docker compose exec -T mongo mongosh --quiet fnb_erp --eval \
+  'db.schema_migrations.deleteOne({id: "money_sen.payroll_cycles"}); db.payroll_cycles.insertOne({id: "pc-rusak", employees: "rusak"})' >/dev/null
+SECONDS=0
+if inst > /tmp/gagal.log 2>&1; then echo "pemasang mengaku berhasil padahal backend mati"; exit 1; fi
+grep -q 'Backend berhenti karena galat saat menyala' /tmp/gagal.log && grep -q 'MoneyMigrationError' /tmp/gagal.log \
+  || { tail -40 /tmp/gagal.log; exit 1; }
+pass "backend yang mati saat menyala dilaporkan beserta sebabnya (${SECONDS} dtk)"
 fresh
 pass "upgrade: MongoDB standalone lama → backup $(basename "$PRE") → replica set rs0, data tetap, transaksi aktif"
 echo "::endgroup::"

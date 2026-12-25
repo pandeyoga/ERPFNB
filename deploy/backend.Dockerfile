@@ -33,7 +33,9 @@ RUN useradd --system --create-home --uid 10001 erp \
 USER erp
 
 EXPOSE 8001
-HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+# start-period panjang: boot pertama sesudah naik versi menyesuaikan data lama dulu (213 dtk di VPS 2 core); begitu menjawab,
+# container langsung "healthy" tanpa menunggu masa ini habis.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30m --retries=3 \
     CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8001/api/health', timeout=4).status == 200 else 1)"
 
 # Satu proses dianjurkan (scheduler & task AI berjalan di proses backend). Bila tetap memakai beberapa
