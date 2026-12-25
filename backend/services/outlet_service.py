@@ -9,7 +9,7 @@ from core import idempotency, outbox
 from core.audit import log as audit_log
 from core.claims import claim_transition, claimed
 from core.db import get_db, serialize
-from core.money import HALF_UP, apply_rate, cents_to_float, dual, inc_pipeline, pct, read_cents, sen_ready, to_cents
+from core.money import HALF_UP, cents_to_float, dual, inc_pipeline, pct, read_cents, sen_ready, to_cents
 from core.tx import run_in_transaction, tx_active
 from services._money.spec import mark as money_mark
 from pymongo.errors import DuplicateKeyError
@@ -195,23 +195,13 @@ async def upsert_daily_sales_draft(payload: dict, *, user: dict) -> dict:
     # FIN-03: voucher discount is computed server-side (never trusted from client)
     payload["voucher_discount_amount"] = await _server_voucher_discount(payload, outlet_id, sales_date,
                                                                         exclude_id=(existing or {}).get("id"))
-    # P3/F3 (ADR-0012): semua nominal → sen dulu; grand total & selisih SC dihitung dalam sen, cermin rupiah = turunan
+    # P3/F3 (ADR-0012): semua nominal → sen dulu; grand total dihitung dalam sen, cermin rupiah = turunan
     sc_c, tax_c, vd_c = _c(payload.get("service_charge")), _c(payload.get("tax_amount")), \
         _c(payload.get("voucher_discount_amount"))
     buckets = [{**b, **dual("amount", _c(b.get("amount")))} for b in payload.get("revenue_buckets") or []]
     net_rev_c = sum(b["amount_sen"] for b in buckets)
     grand_c = net_rev_c + sc_c + tax_c - vd_c
-    # SSOT-22: SC policy (business rule) is the reference; manual SC input is kept but its variance is recorded
-    from services import business_rules_service
-    pol = await business_rules_service.resolve_rule(rule_type="service_charge_policy", outlet_id=outlet_id,
-                                                    brand_id=outlet.get("brand_id"), on_date=sales_date)
-    sc_pct = ((pol or {}).get("rule_data") or {}).get("service_charge_pct") or 0
-    exp_c = apply_rate(net_rev_c, sc_pct) if sc_pct else None
     common = {
-        **(dual("service_charge_expected", exp_c) if exp_c is not None else
-           {"service_charge_expected": None, "service_charge_expected_sen": None}),
-        **(dual("service_charge_variance", sc_c - exp_c) if exp_c is not None else
-           {"service_charge_variance": None, "service_charge_variance_sen": None}),
         # POS-26: brand comes from the outlet master, never from the client
         "outlet_id": outlet_id, "brand_id": outlet.get("brand_id"),
         "tax_type": _sales_tax_type(outlet),
