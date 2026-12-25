@@ -356,6 +356,9 @@ export const ROUTE_PERMS = {
     "reservations.create",
     "reservations.manage"
   ],
+  "/outlet/site-messages": [
+    "crm.site_message.manage"
+  ],
   "/outlet/urgent-purchase": [
     "finance.payment.approve",
     "outlet.urgent_purchase.create"

@@ -916,6 +916,16 @@
    ]
   },
   {
+   "label": "Pesan dari Situs",
+   "path": "/outlet/site-messages",
+   "perms": [
+    "crm.site_message.manage"
+   ],
+   "portal": "Outlet",
+   "section": "CRM & Reservasi",
+   "tours": []
+  },
+  {
    "label": "Menu & Resep",
    "path": "/outlet/menu",
    "perms": [
@@ -1499,6 +1509,9 @@
    "reservations.create",
    "reservations.manage"
   ],
+  "/outlet/site-messages": [
+   "crm.site_message.manage"
+  ],
   "/outlet/urgent-purchase": [
    "finance.payment.approve",
    "outlet.urgent_purchase.create"
@@ -1679,7 +1692,7 @@
      "title": "KPI Reservasi & Loyalty"
     },
     {
-     "content": "Akses cepat ke:\n\n• Buat Reservasi — new reservation\n• Scan Poin — akumulasi poin member\n• Redeem — tukar poin/voucher\n• Daftar Reservasi — lihat semua",
+     "content": "Akses cepat ke:\n\n• Buat Reservasi — new reservation\n• Scan Poin — akumulasi poin member\n• Redeem — pakai voucher member atau voucher perusahaan\n• Daftar Reservasi — lihat semua",
      "title": "Quick Actions"
     },
     {
@@ -1917,7 +1930,7 @@
      "title": "Nilai Transaksi"
     },
     {
-     "content": "Klik untuk akumulasi poin ke akun member. Konfirmasi sukses akan ditampilkan.",
+     "content": "Klik untuk akumulasi poin ke akun member. Member baru juga dikirimi tautan untuk membuat sandi lewat WhatsApp; hasil kirimnya terlihat di layar ini.",
      "title": "Tambah Poin"
     }
    ]
@@ -4518,12 +4531,12 @@
    ]
   },
   {
-   "description": "Terbitkan & kelola voucher karyawan (mis. meal/benefit).",
+   "description": "Terbitkan & kelola voucher perusahaan; berlaku di semua toko, sekali pakai.",
    "id": "hr-voucher",
    "name": "HR Voucher",
    "steps": [
     {
-     "content": "Kelola voucher karyawan — penerbitan, penggunaan, dan posting jurnal terkait.",
+     "content": "Kelola voucher terbitan perusahaan: penerbitan, pemakaian, dan jurnalnya. Semua toko menerimanya di layar Voucher Redemption, sekali pakai.",
      "title": "HR Voucher"
     },
     {

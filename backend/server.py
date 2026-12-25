@@ -30,7 +30,7 @@ from core.rate_limiter import limiter as rate_limiter  # noqa: E402
 from core.scope import brand_scope  # noqa: E402
 
 # Routers
-from routers import crm_analytics
+from routers import crm_analytics, site_messages
 from routers import data_management
 from routers import admin, admin_loyalty, admin_ops, ai, ai_agent, anomalies, approval_matrix, approvals, ar, auth, bank_recon, budget, bulk_import, cash, daily_close, daily_sales, efaktur, executive, finance, fixed_asset, forecasting, hr, inventory, kdo_bdo, leave, loyalty, master, notifications, outlet, outlet_budget, owner, payments, payment_requests, payment_runs, payment_run_templates, procurement, reports, rewards, search, seo, system_settings, tax, telegram, uploads, public_content, admin_cms, cms_advanced, report_schedules, rfq, ebupot, user_preferences, market_list, sourcing, vendor_items, reservations, admin_menu, public_menu, tour_analytics, smart_import, menu_master, whatsapp_bot, ai_finance, ai_ops, ai_knowledge, ai_automations  # noqa: E402
 
@@ -415,6 +415,7 @@ app.include_router(admin_ops.router)
 app.include_router(master.router)
 app.include_router(notifications.router)
 app.include_router(crm_analytics.router)  # Sprint CRM Advanced Analytics
+app.include_router(site_messages.router)  # M-309: pesan formulir kontak situs
 app.include_router(search.router)
 app.include_router(seo.router)  # Smart SEO Optimization module
 app.include_router(outlet.router)

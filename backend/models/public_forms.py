@@ -21,6 +21,14 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, StrictStr, field_va
 _EMAIL_RX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
+def _optional_email(v: Optional[str]) -> Optional[str]:
+    if not v:
+        return None
+    if not _EMAIL_RX.match(v):
+        raise ValueError("Format email tidak valid")
+    return v.lower()
+
+
 class _PublicIn(BaseModel):
     model_config = ConfigDict(extra="ignore", str_strip_whitespace=True)
 
@@ -53,11 +61,7 @@ class PublicReservationIn(_PublicIn):
     @field_validator("customer_email")
     @classmethod
     def _email(cls, v: Optional[str]) -> Optional[str]:
-        if not v:
-            return None
-        if not _EMAIL_RX.match(v):
-            raise ValueError("Format email tidak valid")
-        return v.lower()
+        return _optional_email(v)
 
     def to_payload(self) -> dict:
         """Dict untuk `_reservation.create_reservation(..., trusted=False)`; `special_requests` teks → {type, notes}."""
@@ -78,6 +82,36 @@ class PublicJobApplicationIn(_PublicIn):
     email: EmailStr
     phone: Optional[StrictStr] = Field(None, max_length=32)
     message: Optional[StrictStr] = Field(None, max_length=5000)
+
+
+def _plain(text: str) -> str:
+    """Teks polos: tag HTML & karakter kendali dibuang (baris baru tetap). "harga < 50rb" bukan tag, jadi utuh."""
+    text = re.sub(r"</?[a-zA-Z!][^>]*>", "", text)
+    return "".join(c for c in text if c == "\n" or c.isprintable()).strip()
+
+
+class PublicContactIn(_PublicIn):
+    """Formulir kontak situs (`frontend/src/pages/public/Contact.jsx`, M-309)."""
+    name: StrictStr = Field(min_length=1, max_length=120)
+    email: Optional[StrictStr] = Field(None, max_length=200)
+    phone: Optional[StrictStr] = Field(None, max_length=40)              # isi: `customer_service.require_phone`
+    outlet_id: Optional[StrictStr] = Field(None, max_length=64)          # kosong = pesan umum
+    subject: StrictStr = Field(min_length=1, max_length=150)
+    message: StrictStr = Field(min_length=1, max_length=3000)
+    fax: Optional[StrictStr] = Field(None, max_length=200)               # isian jebakan robot, tersembunyi di layar
+
+    @field_validator("name", "subject", "message")
+    @classmethod
+    def _text(cls, v: str) -> str:
+        v = _plain(v)
+        if not v:
+            raise ValueError("Tulis dengan teks biasa, tanpa kode HTML")
+        return v
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, v: Optional[str]) -> Optional[str]:
+        return _optional_email(v)
 
 
 class PublicPageViewIn(_PublicIn):

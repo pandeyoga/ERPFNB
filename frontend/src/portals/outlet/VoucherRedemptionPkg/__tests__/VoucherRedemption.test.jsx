@@ -70,3 +70,32 @@ test("voucher lama tanpa jenis/nilai: ditandai belum diatur, bukan voucher valid
   expect(screen.queryByText("Voucher Valid")).toBeNull();
   expect(screen.getByText("Nilai potongan belum diatur")).toBeInTheDocument();
 });
+
+test("voucher perusahaan (M-277): nilainya jelas, tanpa poin/pelanggan, dan kasir diberi tahu cara mencatat penjualannya", async () => {
+  verify = { valid: true, status: "valid", voucher_type: "company", discount_type: "fixed", benefit_label: "Potongan Rp50.000", reward_name: "Voucher perusahaan", expiry: null, message: "Voucher valid." };
+  mockApi.post.mockResolvedValue({ data: { data: { success: true, voucher_type: "company", message: "Voucher dipakai. Potongan Rp50.000 dari tagihan pelanggan.", reward_name: "Voucher perusahaan" } } });
+  render(<VoucherRedemption />);
+  fireEvent.change(screen.getByTestId("voucher-code-input"), { target: { value: "promo-1" } });
+  fireEvent.click(screen.getByTestId("verify-btn"));
+  expect(await screen.findByTestId("voucher-benefit")).toHaveTextContent("Potongan Rp50.000");
+  expect(screen.queryByText("Poin Digunakan")).toBeNull();
+  fireEvent.click(screen.getByTestId("proceed-to-confirm"));
+  expect(screen.getByText(/tidak bisa dipakai lagi di toko mana pun/)).toBeInTheDocument();
+  fireEvent.click(screen.getByTestId("confirm-claim-btn"));
+  expect(await screen.findByTestId("company-voucher-note")).toHaveTextContent("sesudah potongan");
+  expect(mockApi.post).toHaveBeenCalledWith("/outlet/vouchers/claim", { code: "PROMO-1", outlet_id: "o-1", voucher_type: "company" });
+});
+
+test("kode ada di dua jenis (M-277): kasir memilih jenisnya dulu", async () => {
+  verify = { valid: false, status: "ambiguous", message: "Kode ini ada di dua jenis", reward_name: "Tumbler", choices: [
+    { voucher_type: "member", reward_name: "Tumbler" }, { voucher_type: "company", reward_name: "Voucher perusahaan" }] };
+  render(<VoucherRedemption />);
+  fireEvent.change(screen.getByTestId("voucher-code-input"), { target: { value: "promo-1" } });
+  fireEvent.click(screen.getByTestId("verify-btn"));
+  expect(await screen.findByText("Pilih Jenis Voucher")).toBeInTheDocument();
+  expect(screen.queryByTestId("proceed-to-confirm")).toBeNull();
+  verify = { valid: true, status: "valid", voucher_type: "company", discount_type: "fixed", benefit_label: "Potongan Rp50.000", reward_name: "Voucher perusahaan" };
+  fireEvent.click(screen.getByTestId("voucher-type-company"));
+  expect(await screen.findByTestId("proceed-to-confirm")).toBeInTheDocument();
+  expect(mockApi.get).toHaveBeenCalledWith("/outlet/vouchers/verify/PROMO-1", { params: { voucher_type: "company" } });
+});

@@ -36,6 +36,7 @@ KNOWN_SETTINGS: dict[str, dict] = {
     "WHATSAPP_BOT_NUMBER": {"label": "Nomor Bot WhatsApp", "description": "Nomor bot yang ditampilkan ke pengguna saat menghubungkan WA.", "is_secret": False, "category": "whatsapp", "placeholder": "628123456789"},
     "WHATSAPP_WEBHOOK_SECRET": {"label": "Rahasia Webhook WhatsApp", "description": "Token di URL webhook Evolution: https://<app>/api/wa/webhook?token=<rahasia>.", "is_secret": True, "category": "whatsapp", "placeholder": "acak-panjang-32-karakter"},
     "FONNTE_API_TOKEN": {"label": "Fonnte API Token", "description": "Token dari fonnte.com.", "is_secret": True, "category": "whatsapp", "placeholder": "abcd1234efgh5678"},
+    "PUBLIC_SITE_URL": {"label": "Alamat situs", "description": "Alamat situs untuk tautan yang dikirim ke pelanggan (mis. buat sandi member), diawali https:// dan tanpa garis miring di akhir. Kosong = alamat aplikasi ini.", "is_secret": False, "category": "whatsapp", "placeholder": "https://www.perusahaan.com"},
     "TWILIO_ACCOUNT_SID": {"label": "Twilio Account SID", "description": "Account SID dari Twilio.", "is_secret": True, "category": "whatsapp", "placeholder": "ACxxxxxxxx..."},
     "TWILIO_AUTH_TOKEN": {"label": "Twilio Auth Token", "description": "Auth Token dari Twilio.", "is_secret": True, "category": "whatsapp", "placeholder": "your_auth_token_here"},
     "TWILIO_WHATSAPP_FROM": {"label": "Twilio WhatsApp From Number", "description": "Nomor WhatsApp Twilio.", "is_secret": False, "category": "whatsapp", "placeholder": "whatsapp:+14155238886"},
