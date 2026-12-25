@@ -82,7 +82,7 @@ async def detect_anomalies(*, days: int = 14, outlet_ids: Optional[list[str]] = 
         "sd": round(sd, 2),
         "anomalies": anomalies,
         "summary": llm_sum or (
-            f"Ditemukan {len(anomalies)} hari dengan deviasi >1.6σ." if anomalies
+            f"Ditemukan {len(anomalies)} hari dengan deviasi >1,6σ." if anomalies
             else "Tidak ada hari yang signifikan menyimpang dari pola."
         ),
     }

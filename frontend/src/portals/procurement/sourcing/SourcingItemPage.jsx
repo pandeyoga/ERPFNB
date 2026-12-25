@@ -9,7 +9,7 @@ import {
 } from "recharts";
 import { toast } from "sonner";
 import api, { unwrap } from "@/lib/api";
-import { fmtDate, fmtRp, fmtNumber, fmtPct } from "@/lib/format";
+import { fmtDate, fmtRp, fmtNumber, fmtPct, fmtQty } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import PageHeader from "@/components/shared/PageHeader";
@@ -89,7 +89,7 @@ export default function SourcingItemPage() {
       render: (r) => (
         <div className="min-w-0">
           <div className="font-medium truncate" title={r.vendor_name}>{r.vendor_name}</div>
-          <div className="text-xs text-muted-foreground">{r.purchases} pembelian · {r.qty} {item.unit_default}</div>
+          <div className="text-xs text-muted-foreground">{r.purchases} pembelian · {fmtQty(r.qty)} {item.unit_default}</div>
         </div>
       ) },
     { key: "offer_price", label: "Penawaran berlaku", sortable: true,

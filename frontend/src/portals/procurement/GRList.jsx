@@ -268,8 +268,8 @@ export default function GRList() {
                         {ln.item_name || "—"}
                         <GRLineCondition line={ln} />
                       </td>
-                      <td className="text-right py-1.5">{ln.qty_ordered ?? "—"} {ln.unit}</td>
-                      <td className={`text-right py-1.5 ${ln.qty_variance ? "text-amber-700 dark:text-amber-400 font-medium" : ""}`}>{ln.qty_received} {ln.unit}</td>
+                      <td className="text-right py-1.5">{ln.qty_ordered == null ? "—" : fmtQty(ln.qty_ordered)} {ln.unit}</td>
+                      <td className={`text-right py-1.5 ${ln.qty_variance ? "text-amber-700 dark:text-amber-400 font-medium" : ""}`}>{fmtQty(ln.qty_received)} {ln.unit}</td>
                       <td className="text-right py-1.5">
                         {fmtRp(ln.invoice_unit_cost ?? ln.unit_cost ?? 0)}
                         {ln.invoice_unit_cost != null && ln.invoice_unit_cost !== ln.unit_cost && (

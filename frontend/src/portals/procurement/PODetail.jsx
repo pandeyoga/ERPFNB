@@ -338,11 +338,19 @@ export default function PODetail() {
                 </div>
               ) },
             { key: "total", label: "Total", numeric: true,
-              render: (ln) => <span className="font-medium" data-testid={`po-line-total-${ln._idx}`}>{fmtRp(ln.total || 0)}</span> },
+              render: (ln) => (
+                <div>
+                  <span className="font-medium" data-testid={`po-line-total-${ln._idx}`}>{fmtRp(ln.total || 0)}</span>
+                  {ln.discount > 0 && <div className="text-xs text-muted-foreground">sesudah diskon {fmtRp(ln.discount)}</div>}
+                </div>
+              ) },
           ]}
         />
         <div className="mt-3 max-w-sm ml-auto space-y-1 text-sm" data-testid="po-totals">
           <div className="flex justify-between"><span className="text-muted-foreground">Subtotal</span><span className="tabular-nums" data-testid="po-subtotal">{fmtRp(po.subtotal || 0)}</span></div>
+          {po.discount_total > 0 && (
+            <div className="flex justify-between"><span className="text-muted-foreground">Diskon (sudah dipotong)</span><span className="tabular-nums" data-testid="po-discount">{fmtRp(po.discount_total)}</span></div>
+          )}
           <div className="flex justify-between"><span className="text-muted-foreground">Pajak</span><span className="tabular-nums" data-testid="po-tax">{fmtRp(po.tax_total || 0)}</span></div>
           <div className="flex justify-between pt-2 border-t border-border/50 text-base font-semibold"><span>Grand Total</span><span className="tabular-nums" data-testid="po-grand-total">{fmtRp(po.grand_total || 0)}</span></div>
         </div>

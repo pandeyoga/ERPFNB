@@ -8,7 +8,7 @@ import { useAuth } from "@/lib/auth";
 import PriceListAIDialog from "./PriceListAIDialog";
 import { toast } from "sonner";
 import api, { unwrap, fetchAll } from "@/lib/api";
-import { fmtDate, fmtRp, todayJakartaISO } from "@/lib/format";
+import { fmtDate, fmtRp, todayJakartaISO, fmtQty } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -62,7 +62,7 @@ export default function SupplierOffers() {
     { key: "vendor_name", label: "Supplier", sortable: true },
     { key: "price", label: "Harga", numeric: true, sortable: true, render: (o) => <span>{fmtRp(o.price)}<span className="text-xs text-muted-foreground">/{o.unit}</span></span> },
     { key: "min_order_qty", label: "MOQ · Lead time", hideOnMobile: true,
-      render: (o) => <span className="whitespace-nowrap">{o.min_order_qty ? `MOQ ${o.min_order_qty}` : "Tanpa MOQ"} · {o.lead_time_days ? `${o.lead_time_days} hari` : "—"}</span> },
+      render: (o) => <span className="whitespace-nowrap">{o.min_order_qty ? `MOQ ${fmtQty(o.min_order_qty)}` : "Tanpa MOQ"} · {o.lead_time_days ? `${o.lead_time_days} hari` : "—"}</span> },
     { key: "valid_from", label: "Berlaku", sortable: true,
       render: (o) => (
         <div className="min-w-0">

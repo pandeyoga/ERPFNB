@@ -142,7 +142,7 @@ export default function VendorScorecard() {
           <div className="w-12 h-1.5 rounded-full bg-muted overflow-hidden">
             <div className={cn("h-full", scoreBg(r.composite_score))} style={{ width: `${r.composite_score ?? 0}%` }} />
           </div>
-          <span className={cn("font-bold tabular-nums", scoreColor(r.composite_score))}>{r.composite_score ?? "-"}</span>
+          <span className={cn("font-bold tabular-nums", scoreColor(r.composite_score))}>{fmtNumber(r.composite_score, 1)}</span>
         </div>
       ) },
     { key: "_chevron", label: "", render: () => <ChevronRight className="h-4 w-4 text-muted-foreground" /> },
@@ -224,14 +224,14 @@ export default function VendorScorecard() {
                     <div className="font-semibold">{detail.vendor_name}</div>
                   </div>
                   <div className="grid grid-cols-2 gap-2">
-                    <Metric label="Composite" value={detail.composite_score} suffix="/100" highlight={scoreColor(detail.composite_score)} />
+                    <Metric label="Composite" value={fmtNumber(detail.composite_score, 1)} suffix="/100" highlight={scoreColor(detail.composite_score)} />
                     <Metric label="Spend" value={fmtRp(detail.total_spend)} />
-                    <Metric label="On-Time %" value={detail.on_time_pct ?? "-"} suffix={detail.on_time_pct != null ? "%" : ""} />
-                    <Metric label="Lead Time" value={detail.avg_lead_time_days ?? "-"} suffix={detail.avg_lead_time_days != null ? " hari" : ""} />
-                    <Metric label="Price Stab." value={detail.price_stability_pct ?? "-"} suffix={detail.price_stability_pct != null ? "%" : ""} />
-                    <Metric label="Kurang kirim" value={detail.defect_rate_pct ?? "-"} suffix={detail.defect_rate_pct != null ? "%" : ""} />
-                    <Metric label="Ditolak saat GR" value={detail.reject_rate_pct ?? "-"} suffix={detail.reject_rate_pct != null ? "%" : ""} />
-                    <Metric label="Lengkap dikirim" value={detail.fill_rate_pct ?? "-"} suffix={detail.fill_rate_pct != null ? "%" : ""} />
+                    <Metric label="On-Time %" value={detail.on_time_pct != null ? fmtPct(detail.on_time_pct) : "-"} />
+                    <Metric label="Lead Time" value={fmtNumber(detail.avg_lead_time_days, 1)} suffix={detail.avg_lead_time_days != null ? " hari" : ""} />
+                    <Metric label="Price Stab." value={detail.price_stability_pct != null ? fmtPct(detail.price_stability_pct) : "-"} />
+                    <Metric label="Kurang kirim" value={detail.defect_rate_pct != null ? fmtPct(detail.defect_rate_pct, 2) : "-"} />
+                    <Metric label="Ditolak saat GR" value={detail.reject_rate_pct != null ? fmtPct(detail.reject_rate_pct, 2) : "-"} />
+                    <Metric label="Lengkap dikirim" value={detail.fill_rate_pct != null ? fmtPct(detail.fill_rate_pct) : "-"} />
                   </div>
                   {detail.po_breakdown?.length > 0 && (
                     <div data-testid="po-breakdown">

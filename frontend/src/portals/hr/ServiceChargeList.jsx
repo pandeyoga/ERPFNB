@@ -418,7 +418,7 @@ function CalculateDialog({ open, onOpenChange, outlets, onCalculated, onWorkdays
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
-              <Label htmlFor="hr-sc-lb">L&amp;B % (0.05 = 5%)</Label>
+              <Label htmlFor="hr-sc-lb">L&amp;B % (0,05 = 5%)</Label>
               <QtyInput decimals={4} placeholder="0" id="hr-sc-lb" value={shown("lb_pct")}
                       onValueChange={(v) => setForm(f => ({ ...f, lb_pct: v }))}
                       data-testid="hr-sc-lb" />

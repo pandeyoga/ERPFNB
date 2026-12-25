@@ -10,7 +10,7 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, XCircle } from "lucide-react";
 import api, { unwrap, unwrapError } from "@/lib/api";
-import { fmtDate, fmtRp } from "@/lib/format";
+import { fmtDate, fmtRp, fmtQty } from "@/lib/format";
 import { viewerDecision } from "@/components/shared/approvalDecision";
 import AsyncButton from "@/components/shared/AsyncButton";
 import KeyFacts from "@/components/shared/KeyFacts";
@@ -87,7 +87,7 @@ export default function UrgentPurchaseReview({ id, onClose, onApproved, onReject
                 <li key={i} className="py-2 grid gap-2 sm:grid-cols-2 sm:items-center" data-testid={`up-review-item-${i}`}>
                   <div className="min-w-0 text-sm">
                     <div className="font-medium">{it.name}</div>
-                    <div className="text-xs text-muted-foreground tabular-nums">{it.qty} {it.unit || ""} · {fmtRp(it.total || 0)}</div>
+                    <div className="text-xs text-muted-foreground tabular-nums">{fmtQty(it.qty)} {it.unit || ""} · {fmtRp(it.total || 0)}</div>
                   </div>
                   {canDecide ? (
                     <SimpleSelect

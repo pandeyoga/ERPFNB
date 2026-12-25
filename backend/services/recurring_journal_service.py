@@ -33,6 +33,7 @@ from core.claims import claim_transition
 from core.db import get_db, serialize
 from core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from core.money import dual, read_cents
+from core.status_labels import moved_on
 from services._money.spec import mark as money_mark
 from core.clock import now_iso as _now
 
@@ -388,7 +389,7 @@ async def run_now(tid: str, *, user: dict) -> dict:
     if not t:
         raise NotFoundError("Jurnal berulang")
     if t.get("status") != "active":
-        raise ValidationError(f"Jurnal berulang berstatus {t.get('status')}")
+        raise ValidationError(moved_on("Jurnal berulang ini", t.get("status"), "tidak bisa diposting"))
     if _approval_of(t) not in RUNNABLE:
         raise ValidationError(
             f"Jurnal berulang ini ditolak: {t.get('rejected_reason') or '-'}. Perbaiki lalu simpan lagi." if

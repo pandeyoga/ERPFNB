@@ -30,12 +30,14 @@ jest.mock("sonner", () => ({ toast: { error: jest.fn(), success: jest.fn() } }))
 const bank = { key: "c1:pusat", coa_id: "c1", gl_code: "1110", name: "BCA", type: "bank", outlet_id: null, balance: 700000,
   bank_compare: { balance: 650000, date: "2026-12-22", source: "statement", gl_balance: 700000, difference: 50000 }, manual_account_id: null };
 const mandiri = { ...bank, key: "c2:pusat", coa_id: "c2", gl_code: "1111", name: "Mandiri", balance: 0, bank_compare: null };
+const laci = { ...bank, key: "c4:o1", coa_id: "c4", gl_code: "1102", name: "Kas Kecil", type: "petty_cash", outlet_id: "o1", balance: 100000,
+  bank_compare: { balance: 90000, date: "2026-12-22", source: "manual", gl_balance: 100000, difference: 10000 } };
 const kas = { ...bank, key: "c3:o1", coa_id: "c3", gl_code: "1101", name: "Kas Toko", type: "cash", outlet_id: "o1", outlet_name: "Toko Satu",
   balance: 300000, bank_compare: null };
 const POSITION = {
   net_liquid_cash: 1000000, account_count: 3, ap_exposure: 0, net_after_ap: 1000000, daily_burn: 0, days_runway: null, health: "green",
   by_type: { bank: { total: 700000, count: 2, accounts: [bank, mandiri] }, cash: { total: 300000, count: 1, accounts: [kas] },
-    petty_cash: { total: 0, count: 0, accounts: [] }, ewallet: { total: 0, count: 0, accounts: [] } },
+    petty_cash: { total: 100000, count: 1, accounts: [laci] }, ewallet: { total: 0, count: 0, accounts: [] } },
   bank_summary: { balance: 650000, date: "2026-12-22", differs: 1, missing: 1, text: "Menurut bank Rp 650.000 per 22 Des 2026. Selisih dengan pembukuan: Rp 50.000 di BCA." },
   unlinked: [{ id: "u1", code: "LAMA", name: "Rekening Lama", current_balance: 9999999, last_updated_at: "2026-12-01T00:00:00Z" }],
   held_money: { late_count: 1, rows: [
@@ -60,6 +62,7 @@ test("saldo = pembukuan; saldo bank & selisih di sampingnya; akun yang belum dih
   render(<CashPosition />);
   await waitFor(() => expect(screen.getByTestId("cash-kpi-net")).toHaveTextContent("Rp 1.000.000"));
   expect(screen.getByTestId("cash-type-total-bank")).toHaveTextContent("Rp 700.000");
+  expect(screen.getByTestId("cash-bank-c4:o1")).toHaveTextContent(/^Menurut catatan rekening Rp\s90\.000 per 22 Des 2026 \(diketik\)/);   // kas kecil tidak punya bank
   expect(screen.getByTestId("cash-bank-c1:pusat")).toHaveTextContent(/Menurut bank Rp\s650\.000 per 22 Des 2026 \(mutasi bank\)Selisih Rp\s50\.000/);
   expect(screen.queryByTestId("cash-update-c1:pusat")).toBeNull();              // sudah ada mutasi bank → tidak diketik
   expect(screen.getByTestId("cash-unlinked-LAMA")).toHaveTextContent("Rp 9.999.999");

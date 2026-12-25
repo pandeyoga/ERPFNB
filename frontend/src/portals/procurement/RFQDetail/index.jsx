@@ -23,7 +23,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import api, { fetchAll, unwrap } from "@/lib/api";
-import { formatCurrency } from "@/lib/format";
+import { formatCurrency, fmtQty } from "@/lib/format";
 import { confirmDialog } from "@/components/shared/confirmDialog";
 import StatusPill from "@/components/shared/StatusPill";
 import SimpleSelect from "@/components/shared/SimpleSelect";
@@ -311,7 +311,7 @@ export default function RFQDetail() {
         return {
           line_id: item.line_id,
           item_name: item.item_name,
-          label: `${item.item_name} — ${item.qty} ${item.uom}`,
+          label: `${item.item_name} — ${fmtQty(item.qty)} ${item.uom}`,
           unit_price: existingLine?.unit_price ?? "",
           moq: existingLine?.moq || 1,
           lead_time_days: existingLine?.lead_time_days || 3,
@@ -445,7 +445,7 @@ export default function RFQDetail() {
                         {item.item_name}
                         {!item.item_id && <span className="block text-xs text-amber-800 dark:text-amber-400">Tidak terhubung ke daftar item: tidak menambah stok, harga tidak masuk Sourcing</span>}
                       </span>
-                      <span className="text-muted-foreground">{item.qty} {item.uom}</span>
+                      <span className="text-muted-foreground">{fmtQty(item.qty)} {item.uom}</span>
                     </div>
                   ))}
                 </div>
@@ -564,7 +564,7 @@ export default function RFQDetail() {
                       { key: "item_name", label: "Item", primary: true, headerClassName: "min-w-[140px]",
                         render: (item) => <span className="font-medium text-sm">{item.item_name}</span> },
                       { key: "qty", label: "Qty",
-                        render: (item) => <span className="text-sm text-muted-foreground">{item.qty} {item.uom}</span> },
+                        render: (item) => <span className="text-sm text-muted-foreground">{fmtQty(item.qty)} {item.uom}</span> },
                       ...matrix.vendors.map((v) => ({
                         key: `v_${v.vendor_id}`,
                         label: v.vendor_name,

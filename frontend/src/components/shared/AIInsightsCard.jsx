@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Sparkles, AlertTriangle, TrendingUp, RefreshCw } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { Button } from "@/components/ui/button";
-import { fmtDate, fmtRp, fmtPctChange } from "@/lib/format";
+import { fmtDate, fmtRp, fmtPctChange, fmtNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 /** `params` = filter lokal halaman ({ brand_ids?, outlet_ids? }); kosong → konteks TopNav (lib/api.js). */
@@ -84,7 +84,7 @@ export default function AIInsightsCard({ params }) {
                 <div>
                   <span className="font-medium">{fmtDate(a.date, "DD MMM YYYY")}</span>
                   <span className="text-xs text-muted-foreground ml-2">
-                    {a.direction === "high" ? "Tinggi" : "Rendah"} (z={a.z_score}σ)
+                    {a.direction === "high" ? "Tinggi" : "Rendah"} (z = {fmtNumber(a.z_score, 2)}σ)
                   </span>
                 </div>
                 <div className="text-right">

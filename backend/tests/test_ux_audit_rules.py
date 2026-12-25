@@ -84,6 +84,9 @@ def test_seluruh_frontend_bersih_dari_aturan_kontras(ux):
     "<div>Food cost {cost.food_cost_pct}%</div>",
     "render: (r) => `${r.avg_lead_days} hari`",
     "<p>cukup {position.days_runway} hari</p>",
+    "<td>{ln.qty_received} {ln.unit}</td>",
+    "<span>score {v.score}</span>",
+    '<b>{r.composite_score ?? "-"}</b>',
 ])
 def test_titik_desimal_terdeteksi(ux, src):
     assert "ds.decimal-point" in rules(ux, src)
@@ -97,6 +100,8 @@ def test_titik_desimal_terdeteksi(ux, src):
     "const x = Number((v * 100).toFixed(4));",                              # pembulatan, bukan tampilan
     "{/* ds-ok: koordinat SVG */}\nconst d = `M${x.toFixed(1)}`;",
     "<span>{count}% selesai, {days} hari</span>",
+    "<QtyInput value={l.qty} onValueChange={(qty) => set({ qty })} />",
+    "<td>{fmtQty(ln.qty)} {ln.unit}</td>",
 ])
 def test_koma_desimal_dan_angka_mesin_tidak_ditandai(ux, src):
     assert "ds.decimal-point" not in rules(ux, src), src

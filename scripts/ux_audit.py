@@ -172,6 +172,8 @@ def _inline_color_findings(text: str):
 _CSS_VALUE = re.compile(r"\b(?:width|height|left|right|top|bottom|inset|flex\w*|transform|translate\w*|background\w*|grid\w*)\b\s*[:(]\s*"
                         r"(?:`[^`\n]*|[^,;}\n]*)$", re.I)
 _RAW_PCT = re.compile(r"\{([^{}\n]*?(?:pct|percent|persen|margin|mape|_rate|growth|deviation)\w*)\}%", re.I)
+# {ln.qty} / {v.score} sebagai teks JSX (bukan atribut `=` dan bukan templat `$`): 2.5 kg
+_RAW_QTY = re.compile(r"(?<![=$\w])\{\s*([\w.?]+\.(?:qty\w*|\w+_qty|returnable|\w*score))\s*(?:\?\?\s*[\"'][^\"']*[\"']\s*)?\}")
 _RAW_DAYS = re.compile(r"\{([^{}\n]*?(?:runway|\bavg_\w+|_avg|\.hours|\.jam)\w*)\}(?: ?(?:hari|jam)\b|d\b)")
 
 
@@ -193,7 +195,7 @@ def decimal_findings(text: str):
         before = text[text.rfind("\n", 0, m.start()) + 1:m.start()]
         if not (_CSS_VALUE.search(before) or _rounds_only(before) or ok(m.start())):
             yield f"L{text.count(chr(10), 0, m.start()) + 1}: toFixed memakai titik desimal, pakai fmtPct/fmtPctChange/fmtNumber (lib/format)"
-    for rx in (_RAW_PCT, _RAW_DAYS):
+    for rx in (_RAW_PCT, _RAW_DAYS, _RAW_QTY):
         for m in rx.finditer(text):
             before = text[text.rfind("\n", 0, m.start()) + 1:m.start()]
             if not ("fmt" in m.group(1) or _CSS_VALUE.search(before) or ok(m.start())):

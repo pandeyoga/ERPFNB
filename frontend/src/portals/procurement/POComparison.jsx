@@ -12,7 +12,7 @@ import StatusPill from "@/components/shared/StatusPill";
 import { Button } from "@/components/ui/button";
 import SimpleSelect from "@/components/shared/SimpleSelect";
 import DataTable from "@/components/shared/DataTable";
-import { fmtRp, fmtDate } from "@/lib/format";
+import { fmtRp, fmtDate, fmtQty } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
@@ -88,7 +88,7 @@ export default function POComparison({ embedded = false }) {
         return (
           <div className={cn("rounded-md px-1.5 py-1 -mx-1", isBest && "bg-emerald-500/10")} data-testid={`po-cmp-cell-${row._idx}-${po.id}`}>
             <div className="flex items-baseline justify-between gap-2">
-              <span className="text-xs text-muted-foreground">{cell.qty} {row.unit}</span>
+              <span className="text-xs text-muted-foreground">{fmtQty(cell.qty)} {row.unit}</span>
               <span className={cn("tabular-nums font-semibold", isBest && "text-emerald-700 dark:text-emerald-400")}>
                 {fmtRp(cell.unit_cost)}
               </span>

@@ -426,8 +426,9 @@ def test_r6_06_pay_above_remaining_by_one_sen_is_rejected(db, app, frozen):
             with pytest.raises(AuroraException) as e:
                 await ps.create_payment({**base, **link, "amount": over}, user=A)
             assert e.value.status_code == 400, link
-        with pytest.raises(AuroraException):
+        with pytest.raises(AuroraException) as e:
             await apply_ap_payment(db, ap_ledger_id="ap-2", amount=120_000.56, payment_ref="X", payment_id="p-over")
+        assert e.value.message == "Pembayaran Rp 120.000,56 melebihi sisa hutangnya, Rp 120.000,55"
         await apply_ap_payment(db, ap_ledger_id="ap-2", amount=120_000.55, payment_ref="X", payment_id="p-ok")
         ap = await db.ap_ledgers.find_one({"id": "ap-2"})
         assert (ap["balance_sen"], ap["balance"], ap["status"]) == (0, 0, "paid")

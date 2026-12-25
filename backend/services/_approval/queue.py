@@ -68,6 +68,12 @@ def _adjustment_summary(d: dict, reason: Optional[str] = None) -> str:
     return f"{reason or reason_label(d.get('reason'))}: {', '.join(parts)}"
 
 
+def _po_summary(d: dict) -> Optional[str]:
+    """Diskon PO disebut ke penyetuju: PO bertotal Rp 0 karena diskon 100% naik ke jenjang tertinggi (R15)."""
+    off = read_cents(d, "discount_total")
+    return f"Sudah dipotong diskon {rp(off)}" if off > 0 else None
+
+
 def _waste_summary(d: dict) -> str:
     """"Salah masak: Susu UHT −2 liter": sebab yang dipilih pencatat, bukan alasan baku penyesuaiannya (M-194)."""
     from services._inventory.store_waste import CAUSES
@@ -148,6 +154,7 @@ ENTITY_QUERY_PROFILES = {
         "statuses": ["awaiting_approval"],
         "status_field": "status",
         "amount_label": "Grand Total",
+        "summary": _po_summary,
         "describe": lambda d: d.get("doc_no") or (d.get("id", "")[:8]),
         "link": lambda d: f"/procurement/po/{d.get('id')}",
         "secondary": "vendor_id",
@@ -653,7 +660,8 @@ async def build_queue(
                 "doc_no": entity.get("doc_no"),
                 "label": QUEUE_ENTITY_LABELS.get(et, et),
                 "link": profile["link"](entity),
-                "amount": entity_amount or None,
+                # Rp 0 yang memang tercatat (PO diskon 100%) tampil "Rp 0"; None = dokumennya tidak punya nominal
+                "amount": entity_amount or (0.0 if entity.get(_LEGACY_AMOUNT_FIELD.get(et, "")) is not None else None),
                 "amount_unknown": unknown,
                 "days_count": entity.get("days_count"),
                 "amount_label": profile["amount_label"],

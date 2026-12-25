@@ -8,7 +8,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Award, Sparkles, TrendingDown, TrendingUp, History, X, Crown } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { Button } from "@/components/ui/button";
-import { fmtRp, fmtDate, fmtPct, fmtPctChange } from "@/lib/format";
+import { fmtRp, fmtDate, fmtPct, fmtPctChange, fmtNumber } from "@/lib/format";
 import EmptyState from "@/components/shared/EmptyState";
 import LoadingState from "@/components/shared/LoadingState";
 import DataTable from "@/components/shared/DataTable";
@@ -186,7 +186,7 @@ function ItemBlock({ item, compact, onSelectVendor, onShowHistory, history, onCl
                   {!compact && v.score && (
                     <>
                       <span>·</span>
-                      <span className="text-foreground/70">score {v.score}</span>
+                      <span className="text-foreground/70">score {fmtNumber(v.score, 1)}</span>
                     </>
                   )}
                 </div>
