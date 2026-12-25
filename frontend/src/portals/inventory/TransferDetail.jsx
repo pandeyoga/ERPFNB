@@ -1,6 +1,6 @@
 /** Transfer Detail — full page with header, status timeline, line items, and action buttons. */
 import { useEffect, useState } from "react";
-import { useNavigate, useParams, Link } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams, Link } from "react-router-dom";
 import { ArrowLeft, ArrowLeftRight, Send, Inbox, Package, FileText, AlertCircle, XCircle } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -9,17 +9,11 @@ import LoadingState from "@/components/shared/LoadingState";
 import PageHeader from "@/components/shared/PageHeader";
 import CompactStatCard from "@/components/shared/CompactStatCard";
 import DataTable from "@/components/shared/DataTable";
-import { fmtRp, fmtDate, fmtDateTime, fmtQty, parseQty } from "@/lib/format";
+import { fmtRp, fmtDate, fmtDateTime, fmtQty } from "@/lib/format";
 import { toast } from "sonner";
-import { useAuth } from "@/lib/auth";
 import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
-import QtyInput from "@/components/shared/QtyInput";
-import {
-  Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription,
-} from "@/components/ui/dialog";
-
-import { fetchAll } from "@/lib/api";
 import KeyFacts from "@/components/shared/KeyFacts";
+import { ReceiveDialog, ShortageCard } from "./TransferReceive";
 
 /** Daftar transfer ada sebagai tab di Stock Movements hub (item sidebar "Stock Movements"). */
 const LIST_URL = "/inventory/movements-hub?type=transfers";
@@ -27,23 +21,16 @@ const LIST_URL = "/inventory/movements-hub?type=transfers";
 export default function TransferDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { can } = useAuth();
+  const [params] = useSearchParams();
   const [transfer, setTransfer] = useState(null);
-  const [outlets, setOutlets] = useState({});
   const [loading, setLoading] = useState(true);
   const [acting, setActing] = useState(false);
-  const [receiving, setReceiving] = useState(false);
+  const [receiving, setReceiving] = useState(params.get("terima") === "1");   // tautan "Terima" dari daftar
 
   async function load() {
     setLoading(true);
     try {
-      const [tRes, oRes] = await Promise.all([
-        api.get(`/inventory/transfers/${id}`),
-        fetchAll("/master/outlets"),
-      ]);
-      setTransfer(unwrap(tRes));
-      const oList = unwrap(oRes) || [];
-      setOutlets(Object.fromEntries(oList.map((o) => [o.id, o])));
+      setTransfer(unwrap(await api.get(`/inventory/transfers/${id}`)));
     } catch (e) {
       toast.error("Gagal memuat detail transfer");
       navigate(LIST_URL);
@@ -55,26 +42,13 @@ export default function TransferDetail() {
   useEffect(() => { load(); }, [id]);
 
   async function send() {
-    if (!(await confirmDialog("Kirim transfer? Stok akan dikurangi dari outlet asal."))) return;
+    if (!(await confirmDialog("Kirim transfer? Stok akan dikurangi dari toko asal, lalu orang di toko tujuan yang menerimanya."))) return;
     setActing(true);
     try {
       await api.post(`/inventory/transfers/${id}/send`);
       toast.success("Transfer dikirim");
       load();
     } catch (e) { toast.error(e.response?.data?.errors?.[0]?.message || "Gagal mengirim transfer"); }
-    finally { setActing(false); }
-  }
-  /** L-35: terima barang dalam perjalanan; qty diterima per baris (kurang = selisih/susut dicatat & dijurnal). */
-  async function receive(qtys) {
-    setActing(true);
-    try {
-      await api.post(`/inventory/transfers/${id}/receive`, {
-        lines: (transfer.lines || []).map((ln, i) => ({ line_index: i, qty_received: Number(qtys[i] ?? ln.qty) })),
-      });
-      toast.success("Transfer diterima");
-      setReceiving(false);
-      load();
-    } catch (e) { toast.error(e.response?.data?.errors?.[0]?.message || "Gagal menerima transfer"); }
     finally { setActing(false); }
   }
   async function cancel() {
@@ -97,8 +71,10 @@ export default function TransferDetail() {
   if (loading) return <LoadingState rows={6} />;
   if (!transfer) return null;
 
-  const fromName = outlets[transfer.from_outlet_id]?.name || transfer.from_outlet_id;
-  const toName = outlets[transfer.to_outlet_id]?.name || transfer.to_outlet_id;
+  const fromName = transfer.from_outlet_name || transfer.from_outlet_id;
+  const toName = transfer.to_outlet_name || transfer.to_outlet_id;
+  // siapa boleh mengirim/menerima dihitung server (lingkup toko, dan penerima bukan pengirimnya — M-196)
+  const viewer = transfer.viewer || {};
   const totalQty = (transfer.lines || []).reduce((s, l) => s + Number(l.qty || 0), 0);
   const totalValue = Number(transfer.total_value || 0);
 
@@ -114,7 +90,6 @@ export default function TransferDetail() {
       : { label: "Diterima", time: transfer.received_at, icon: Inbox, active: !!transfer.received_at || st === "received" },
   ];
   const hasReceipt = (transfer.lines || []).some((l) => l.qty_received != null);
-  const canCancel = (st === "draft" || inTransit) && (can("inventory.transfer.create") || can("inventory.transfer.send"));
 
   return (
     <div className="space-y-3 lg:space-y-4" data-testid="transfer-detail-page">
@@ -131,17 +106,17 @@ export default function TransferDetail() {
         className="mb-0 md:mb-0"
         actions={
           <div className="flex items-center gap-2" data-testid="trf-detail-actions">
-            {transfer.status === "draft" && can("inventory.transfer.send") && (
+            {viewer.can_send && (
               <Button onClick={send} disabled={acting} data-testid="trf-detail-send">
                 <Send /> Kirim
               </Button>
             )}
-            {canCancel && (
+            {viewer.can_cancel && (
               <Button variant="outline" onClick={cancel} disabled={acting} data-testid="trf-detail-cancel">
                 <XCircle /> Batalkan
               </Button>
             )}
-            {inTransit && can("inventory.transfer.receive") && (
+            {viewer.can_receive && (
               <Button onClick={() => setReceiving(true)} disabled={acting} data-testid="trf-detail-receive">
                 <Inbox /> Terima
               </Button>
@@ -155,8 +130,14 @@ export default function TransferDetail() {
           { label: "Tanggal transfer", value: <span data-testid="trf-summary-date">{fmtDate(transfer.transfer_date)}</span> },
           { label: "Dari", value: fromName },
           { label: "Ke", value: toName },
+          { label: "Dikirim oleh", value: transfer.people?.sent_by, hidden: !transfer.people?.sent_by },
+          { label: "Diterima oleh", value: transfer.people?.received_by, hidden: !transfer.people?.received_by },
         ]} />
       </PageHeader>
+
+      {viewer.receive_reason && <p className="text-sm text-muted-foreground" data-testid="trf-receive-blocked">{viewer.receive_reason}</p>}
+
+      <ShortageCard transfer={transfer} onChanged={load} />
 
       <div className="grid grid-cols-2 gap-3" data-testid="trf-summary">
         <CompactStatCard size="sm" icon={Package} color="aurora-2" label="Total item" value={`${transfer.lines?.length || 0} item`} sub={`${fmtQty(totalQty)} qty`} testId="trf-summary-items" />
@@ -228,8 +209,8 @@ export default function TransferDetail() {
         </div>
       )}
 
-      <ReceiveDialog open={receiving} lines={transfer.lines || []} busy={acting}
-        onClose={() => setReceiving(false)} onSubmit={receive} />
+      <ReceiveDialog transfer={transfer} open={receiving && !!viewer.can_receive}
+        onClose={() => setReceiving(false)} onDone={() => { setReceiving(false); load(); }} />
 
       {/* Movements links */}
       {(transfer.movement_out_ids?.length || transfer.movement_in_ids?.length) ? (
@@ -246,45 +227,3 @@ export default function TransferDetail() {
   );
 }
 
-
-/** Dialog terima transfer: qty diterima per baris (default = qty kirim). Kurang dari kirim = selisih di jalan. */
-function ReceiveDialog({ open, lines, busy, onClose, onSubmit }) {
-  const [qtys, setQtys] = useState([]);
-  useEffect(() => { if (open) setQtys(lines.map((l) => l.qty)); }, [open, lines]);
-  const numbers = qtys.map(parseQty);
-  const bad = numbers.findIndex((n, i) => n === null || Number.isNaN(n) || n < 0 || n > Number(lines[i]?.qty || 0));
-  const name = lines[bad]?.item_name || `Baris ${bad + 1}`;
-  const problem = bad < 0 ? "" : numbers[bad] > Number(lines[bad]?.qty || 0)
-    ? `${name}: jumlah diterima melebihi yang dikirim (${fmtQty(lines[bad].qty)} ${lines[bad].unit || ""}).`
-    : `${name}: isi jumlah yang diterima. Tulis 0 bila tidak ada yang sampai.`;
-  return (
-    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="glass-card max-w-xl" data-testid="trf-receive-dialog">
-        <DialogHeader>
-          <DialogTitle>Terima transfer</DialogTitle>
-          <DialogDescription>Isi qty yang benar-benar diterima. Kekurangan dicatat sebagai selisih transfer dan dibebankan ke akun kerugian.</DialogDescription>
-        </DialogHeader>
-        <div className="space-y-2">
-          {lines.map((ln, i) => (
-            <div key={i} className="grid grid-cols-12 gap-2 items-center">
-              <div className="col-span-7 text-sm">{ln.item_name || ln.item_id}
-                <span className="text-xs text-muted-foreground"> · kirim {fmtQty(ln.qty || 0)} {ln.unit || ""}</span>
-              </div>
-              <div className="col-span-5">
-                <QtyInput value={qtys[i] ?? ""} onChange={(v) => setQtys((q) => q.map((x, j) => (j === i ? v : x)))}
-                  onFocus={(e) => e.target.select()} aria-label={`Qty diterima baris ${i + 1}`} testId={`trf-receive-qty-${i}`} />
-              </div>
-            </div>
-          ))}
-        </div>
-        {problem && <p className="text-xs text-destructive" aria-live="polite" data-testid="trf-receive-problem">{problem}</p>}
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose}>Batal</Button>
-          <Button onClick={() => onSubmit(numbers)} disabled={busy || !!problem} data-testid="trf-receive-confirm">
-            <Inbox /> Terima
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
