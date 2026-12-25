@@ -3,8 +3,8 @@ from datetime import datetime
 from fractions import Fraction
 
 from core.money import HALF_UP, cents_to_float, read_cents, round_sen, to_cents
-from services._outlet_budget._common import get_db, BUCKETS, _today, pr_estimate_sen
-from services._procurement.pr_progress import committed_lines
+from services._outlet_budget._common import BUCKETS, _today, budget_total_sen, other_budget_sen
+from services._outlet_budget.purchases import purchases_sen
 
 
 def _sen(v) -> int:
@@ -13,45 +13,14 @@ def _sen(v) -> int:
 
 
 async def compute_actuals(outlet_id: str, period_start: str, period_end: str) -> dict:
-    """Sum approved PR amounts in (period_start, period_end] grouped by source bucket.
+    """Terpakai toko ini pada `period_start`..`period_end` (inklusif): SEMUA pembelian, tiap belanja sekali (M-082,
+    `purchases.purchases_sen`). Rupiah.
 
-    Statuses counted as "committed" spending:
-      - approved
-      - awaiting_approval (pending but already submitted — reserves budget)
-      - converted_to_po
-
-    Draft & rejected are excluded.
-
-    Returns:
-        {
-          "kdo": <float>, "fdo": <float>, "bdo": <float>,
-          "combined": <float>,   # alias for total of KDO+FDO+BDO (used in combined mode)
-          "total": <float>, "count": <int>,
-        }
+    → {kdo, fdo, bdo, other (permintaan lain & PO langsung), urgent (belanja mendadak), total, combined (= total), count}.
     """
-    db = get_db()
-    q = {
-        "outlet_id": outlet_id,
-        "deleted_at": None,
-        "source": {"$in": list(BUCKETS)},
-        "status": {"$in": ["submitted", "awaiting_approval", "approved", "converted", "converted_to_po"]},  # CTL-06/SSOT-19
-        "request_date": {"$gte": period_start, "$lte": period_end},
-    }
-    # ADR-0012: estimasi per PR dalam integer sen (SSOT-07 `pr_estimate_sen`), Σ per bucket eksak; keluaran rupiah
-    sen = {"kdo": 0, "fdo": 0, "bdo": 0, "total": 0}
-    count = 0
-    async for pr in db.purchase_requests.find(q):
-        total = pr_estimate_sen(committed_lines(pr))
-        bucket = pr.get("source", "")
-        if bucket in sen:
-            sen[bucket] += total
-            sen["total"] += total
-            count += 1
-    out = {k: cents_to_float(v) for k, v in sen.items()}
-    out["count"] = count
-    # Combined alias = total of all 3 buckets
-    out["combined"] = out["total"]
-    return out
+    spent, count = await purchases_sen(outlet_id, period_start, period_end)
+    total = cents_to_float(sum(spent.values()))
+    return {**{k: cents_to_float(v) for k, v in spent.items()}, "total": total, "combined": total, "count": count}
 
 
 def compute_pace(budget_doc: dict, actuals: dict) -> dict:
@@ -61,9 +30,10 @@ def compute_pace(budget_doc: dict, actuals: dict) -> dict:
     days_elapsed/total, time_elapsed_pct, and run-rate projections.
 
     Mode-aware:
-      - per_bucket: returns kdo/fdo/bdo cells + a synthesized "total_combined" cell.
+      - per_bucket: returns kdo/fdo/bdo cells + `other` (permintaan lain + belanja mendadak) + "combined".
       - combined:   returns a single "combined" cell (kdo/fdo/bdo cells still
                     present for visibility, but their `budget` will be 0 and pct=0).
+    M-082: sel "combined" di kedua mode = batas total toko terhadap SEMUA pembelian, dan ikut menahan pengajuan.
     """
     try:
         start = datetime.strptime(budget_doc["period_start"], "%Y-%m-%d").date()
@@ -117,15 +87,9 @@ def compute_pace(budget_doc: dict, actuals: dict) -> dict:
         }
 
     out = {b: _cell(read_cents(budget_doc, f"{b}_budget"), _sen(actuals.get(b, 0))) for b in BUCKETS}
-    # Always provide a "combined" cell for UI:
-    # - In combined mode, this is the authoritative cell (driven by combined_budget vs total actual)
-    # - In per_bucket mode, this is informational (sum of bucket budgets vs sum of actuals)
-    if mode == "combined":
-        combined_budget = read_cents(budget_doc, "combined_budget")
-    else:
-        combined_budget = sum(read_cents(budget_doc, f"{b}_budget") for b in BUCKETS)
-    combined_actual = _sen(actuals.get("combined", actuals.get("total", 0)))
-    out["combined"] = _cell(combined_budget, combined_actual)
+    out["other"] = _cell(other_budget_sen(budget_doc), _sen(actuals.get("other", 0)) + _sen(actuals.get("urgent", 0)))
+    out["combined"] = _cell(budget_total_sen(budget_doc), _sen(actuals.get("combined", actuals.get("total", 0))))
+    limiting = ["combined"] if mode == "combined" else [*BUCKETS, "combined"]
 
     out["summary"] = {
         "days_elapsed": days_elapsed,
@@ -136,22 +100,10 @@ def compute_pace(budget_doc: dict, actuals: dict) -> dict:
         "period_end": str(end),
         "alert_threshold_pct": threshold,
         "budget_mode": mode,
-        "total_budget": cents_to_float(
-            combined_budget if mode == "combined"
-            else sum(read_cents(budget_doc, f"{b}_budget") for b in BUCKETS)
-        ),
-        "total_actual": cents_to_float(
-            combined_actual if mode == "combined"
-            else sum(_sen(actuals.get(b, 0)) for b in BUCKETS)
-        ),
+        "total_budget": out["combined"]["budget"],
+        "total_actual": out["combined"]["actual"],
         # `any_red`/`any_amber` reflect the cells that ACTUALLY drive blocking:
-        "any_red": (
-            out["combined"]["status"] == "red" if mode == "combined"
-            else any(out[b]["status"] == "red" for b in BUCKETS)
-        ),
-        "any_amber": (
-            out["combined"]["status"] == "amber" if mode == "combined"
-            else any(out[b]["status"] == "amber" for b in BUCKETS)
-        ),
+        "any_red": any(out[b]["status"] == "red" for b in limiting),
+        "any_amber": any(out[b]["status"] == "amber" for b in limiting),
     }
     return out

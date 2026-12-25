@@ -91,6 +91,7 @@ class PrUpdateIn(PurchaseRequestIn):
 class _PrecheckLineIn(_LooseIn):
     item_id: Optional[Id] = None
     qty: Optional[Annotated[float, Field(ge=0, le=QTY_MAX, allow_inf_nan=False)]] = None
+    unit: Optional[Short] = None                 # M-126: harga terakhir dikonversi ke satuan ini
     unit_cost: Optional[Annotated[float, Field(ge=0, allow_inf_nan=False)]] = None
     est_cost: Optional[Annotated[float, Field(ge=0, allow_inf_nan=False)]] = None
 

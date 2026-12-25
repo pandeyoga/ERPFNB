@@ -20,7 +20,11 @@ from services._outlet_budget.lookup import (  # noqa: F401
     current_periods_for_outlets,
 )
 from services._outlet_budget.pr_check import (  # noqa: F401
+    check_po_against_budget,
     check_pr_against_budget,
+    check_purchase,
+    ensure_allowed,
+    spend_lock,
 )
 from services._outlet_budget.increase import (  # noqa: F401
     create_increase_request,
