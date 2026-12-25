@@ -249,5 +249,11 @@ def grouped() -> dict:
     return {"super": super_entry, "portals": out, "actions": [{"id": a, "label": ACTION_LABELS[a]} for a in ACTION_ORDER]}
 
 
+def names(codes) -> str:
+    """Nama izin untuk kalimat di layar ("Setujui opname atau Setujui payment"), bukan kode mentahnya."""
+    by_code = {e["code"]: e for e in PERMISSIONS_CATALOG}
+    return " atau ".join(dict.fromkeys(describe(by_code.get(c) or {"code": c})["label"].split(" (")[0] for c in codes))
+
+
 def known_codes() -> set[str]:
     return {e["code"] for e in PERMISSIONS_CATALOG}

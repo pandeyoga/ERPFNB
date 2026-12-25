@@ -584,7 +584,14 @@ def test_m197_ditolak_ketemu_di_tujuan_lalu_sisanya_diputus_lagi(app, db):
         r = await ok(app, "POST", F + "/fix", {**body, "reason": "Sisanya basah"}, by="manager2")
         assert (r["shortage_status"], r["shortage_value"]) == ("awaiting_approval", 200_000)       # di bawah batas pun diputus lagi
         assert await stock("o2") == 40 and await transit(db) == (200_000, 200_000)
-        assert len(await told(db, "gudang", "perlu keputusan")) == 2
+        asks = await told(db, "gudang", "perlu keputusan")
+        assert len(asks) == 2
+        assert {"di atas batas" in n["body"] for n in asks} == {True, False}                         # sisanya bukan karena batas
+        assert any(n["body"].startswith("Sebagian sudah ketemu. Sisanya masih kurang Rp 200.000") for n in asks)
+        assert (r["shortage_decided_by"], r["shortage_decided_at"], r["shortage_note"]) == (None, None, None)
+        row, = await queue("gudang", "transfer_shortage")
+        assert (row["outlet_name"], row["requested_by_name"]) == ("Toko Dua", "Orang manager2")      # toko & orang yang melaporkan
+        assert "inventory." not in (await ok(app, "GET", f"{T}/{t['id']}", by="manager2"))["viewer"]["shortage"]["reason"]
         await ok(app, "POST", F + "/approve", by="gudang")
         assert await transit(db) == (0, 0) and await stock("o2") == 40
     run(go())

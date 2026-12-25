@@ -51,6 +51,7 @@ class WasteIn(BodyIn):
     notes: Optional[Text] = None                 # wajib bila `lainnya` — dicek service
     photo_id: Optional[Id] = None                # unggahan milik pencatat (`POST /api/uploads`)
     lines: list[WasteLineIn] = Field(min_length=1, max_length=50)
+    confirmed_item_ids: list[ReqId] = Field(default_factory=list, max_length=50)   # jumlahnya melebihi stok, sudah dipastikan benar
 
 
 class OpnameStartIn(BodyIn):

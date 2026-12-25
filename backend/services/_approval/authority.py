@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from typing import Optional
 
+from core import perms_registry
 from core.db import get_db
 from core.exceptions import ForbiddenError
 from core.security import get_user_permissions, outlet_in_scope
@@ -67,7 +68,8 @@ async def _denied_by_type(entity_type: str, entity: dict, user: dict, ctx: dict)
     if (required and ctx["delegated"] and entity_type in ENTITY_COLLECTIONS
             and await _check_delegation(user["id"], required, entity_type=entity_type)):
         return None
-    return {"code": "APPROVAL_PERM_MISSING", "reason": f"Butuh izin: {', '.join(required) or '(tidak terdefinisi)'}"}
+    return {"code": "APPROVAL_PERM_MISSING", "reason": "Anda tidak berwenang memutus dokumen ini. "
+            f"Butuh izin {perms_registry.names(required) or '(belum diatur)'}."}
 
 
 async def _others_for(step: dict, entity: dict, user: dict, ctx: dict) -> int:
@@ -160,8 +162,8 @@ def _step_message(step: dict, label: str) -> str:
         return f"Tahap {label} hanya bisa disetujui pengguna yang ditunjuk di matriks persetujuan — Anda tidak termasuk"
     if mode == "role":
         return f"Tahap {label} hanya bisa disetujui peran yang ditunjuk di matriks persetujuan — peran Anda tidak termasuk"
-    return (f"Anda tidak berwenang di tahap {label}. Diperlukan salah satu izin: "
-            f"{', '.join(step.get('any_of_perms') or []) or '(tidak terdefinisi)'}")
+    return (f"Anda tidak berwenang di tahap {label}. Butuh izin "
+            f"{perms_registry.names(step.get('any_of_perms') or []) or '(belum diatur)'}.")
 
 
 async def with_viewer(entity_type: str, entity: dict, user: Optional[dict]) -> dict:

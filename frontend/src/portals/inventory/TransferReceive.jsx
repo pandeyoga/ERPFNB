@@ -14,6 +14,7 @@ import StatusPill from "@/components/shared/StatusPill";
 import { ApprovalButtons, confirmApprove, viewerDecision } from "@/components/shared/approvalDecision";
 import { promptDialog } from "@/components/shared/confirmDialog";
 import { fmtDateTime, fmtQty, fmtRp, parseQty } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
 const errorText = (e, fallback) => e?.response?.data?.errors?.[0]?.message || fallback;
@@ -56,12 +57,14 @@ export function ReceiveDialog({ transfer, open, onClose, onDone }) {
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const lines = transfer?.lines;
-  useEffect(() => { if (open) { setQtys((lines || []).map((l) => l.qty)); setReason(""); } }, [open, lines]);
+  // mulai kosong supaya barangnya benar-benar dihitung; jumlah kirimnya tertulis di sampingnya
+  useEffect(() => { if (open) { setQtys((lines || []).map(() => "")); setReason(""); } }, [open, lines]);
   if (!open || !transfer) return null;
   const rows = (lines || []).map((l, i) => ({ key: i, name: l.item_name || l.item_id, unit: l.unit || "", max: Number(l.qty || 0),
     cost: Number(l.qty || 0) ? Number(l.total_cost || 0) / Number(l.qty) : 0 }));
   const numbers = qtys.map(parseQty);
   const problem = qtyProblem(rows, numbers, "melebihi yang dikirim");
+  const typing = numbers.some((n, i) => n !== null && (Number.isNaN(n) || n > (rows[i]?.max || 0)));    // salah isi, bukan belum diisi
   const lost = problem ? 0 : rows.reduce((s, r, i) => s + (r.max - numbers[i]) * r.cost, 0);
   const short = !problem && rows.some((r, i) => r.max - numbers[i] > 1e-6);
   const limit = Number(transfer.shortage_limit_idr ?? 0);
@@ -82,7 +85,7 @@ export function ReceiveDialog({ transfer, open, onClose, onDone }) {
       <DialogContent className="glass-card max-w-xl max-h-[90vh] overflow-y-auto" data-testid="trf-receive-dialog">
         <DialogHeader>
           <DialogTitle>Hitung & terima barang</DialogTitle>
-          <DialogDescription>Isi jumlah yang benar-benar sampai. Hanya yang diterima yang masuk stok toko tujuan.</DialogDescription>
+          <DialogDescription>Hitung barangnya, lalu isi jumlah yang benar-benar sampai. Hanya yang diterima yang masuk stok toko tujuan.</DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
           <QtyRows rows={rows} qtys={qtys} setQtys={setQtys} testId="trf-receive-qty" label="Dikirim" />
@@ -92,7 +95,7 @@ export function ReceiveDialog({ transfer, open, onClose, onDone }) {
                 : `Nilai yang kurang ${fmtRp(lost)} dicatat sebagai kerugian.`} />
           )}
         </div>
-        {problem && <p className="text-xs text-destructive" aria-live="polite" data-testid="trf-receive-problem">{problem}</p>}
+        {problem && <p className={cn("text-xs", typing ? "text-destructive" : "text-muted-foreground")} aria-live="polite" data-testid="trf-receive-problem">{problem}</p>}
         <DialogFooter>
           <Button variant="outline" onClick={onClose} disabled={busy}>Batal</Button>
           <Button onClick={submit} disabled={busy || !!problem || (short && !reason.trim())} data-testid="trf-receive-confirm">

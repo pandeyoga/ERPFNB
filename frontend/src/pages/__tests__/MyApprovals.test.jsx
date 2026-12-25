@@ -130,3 +130,18 @@ test("selisih harga barang datang (M-160): catatan wajib, terkirim sebagai note,
   expect(mockPost).toHaveBeenCalledWith("/approvals/quick-action",
     { entity_type: "gr_price_variance", entity_id: "gr1", action: "approve", note: "Harga pasar naik" });
 });
+
+test("klik ganda Konfirmasi Tolak: ditolak sekali, tanpa galat; status memakai sebutan layar modulnya", async () => {
+  mockItem = { ...PO, entity_type: "stock_waste", entity_id: "w1", label: "Bahan Terbuang", title: "ADJ-1", status: "submitted", status_label: "Menunggu disahkan" };
+  mockPerms = ["outlet.waste.approve"];
+  render(<><MyApprovals /><ConfirmDialogHost /></>);
+  await screen.findByTestId("queue-row-w1");
+  expect(screen.getByText("Menunggu disahkan")).toBeInTheDocument();
+  await act(async () => { fireEvent.click(screen.getByTestId("quick-reject-w1")); });
+  fireEvent.change(screen.getByTestId("reject-reason-input"), { target: { value: "salah jumlah" } });
+  const tombol = screen.getByTestId("reject-confirm-btn");
+  await act(async () => { fireEvent.click(tombol); });
+  await act(async () => { fireEvent.click(tombol); });                       // dialognya sudah menutup
+  expect(mockPost).toHaveBeenCalledTimes(1);
+  expect(mockPost).toHaveBeenCalledWith("/approvals/quick-action", expect.objectContaining({ entity_id: "w1", action: "reject", reason: "salah jumlah" }));
+});

@@ -27,7 +27,7 @@ import SimpleSelect from "@/components/shared/SimpleSelect";
 import StatusPill from "@/components/shared/StatusPill";
 import TablePager from "@/components/shared/TablePager";
 import { ApprovalButtons, confirmApprove, viewerDecision } from "@/components/shared/approvalDecision";
-import { promptDialog } from "@/components/shared/confirmDialog";
+import { confirmDialog, promptDialog } from "@/components/shared/confirmDialog";
 import { fmtDateTime, fmtQty, fmtRp, parseQty } from "@/lib/format";
 import { useOutletScopeCtx } from "../OutletScopeContext";
 
@@ -65,11 +65,19 @@ function WasteForm({ open, onClose, onSaved }) {
 
   async function save() {
     setBusy(true);
+    const body = {
+      outlet_id: store, cause, notes: notes.trim() || null, photo_id: photo?.id || null,
+      lines: lines.map((l) => ({ item_id: l.item.id, qty: parseQty(l.qty), unit: l.unit })),
+    };
     try {
-      await api.post("/inventory/waste", {
-        outlet_id: store, cause, notes: notes.trim() || null, photo_id: photo?.id || null,
-        lines: lines.map((l) => ({ item_id: l.item.id, qty: parseQty(l.qty), unit: l.unit })),
-      });
+      try { await api.post("/inventory/waste", body); }
+      catch (e) {
+        // lebih banyak dari stok tercatat: diperingatkan, tetapi tetap bisa dicatat
+        if (e?.response?.data?.errors?.[0]?.code !== "WASTE_OVER_STOCK") throw e;
+        if (!(await confirmDialog({ title: "Jumlahnya sudah benar?", description: unwrapError(e), confirmText: "Ya, tetap catat", cancelText: "Periksa lagi",
+          destructive: false, testId: "waste-over-stock" }))) return;
+        await api.post("/inventory/waste", { ...body, confirmed_item_ids: body.lines.map((l) => l.item_id) });
+      }
       toast.success("Tercatat. Stok berkurang setelah manajer toko mengesahkan.");
       onSaved();
     } catch (e) { toast.error(unwrapError(e)); } finally { setBusy(false); }

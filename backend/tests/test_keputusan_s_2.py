@@ -152,12 +152,26 @@ def test_m194_satuan_lain_dan_foto(app, db, monkeypatch):
 def test_m194_stok_tidak_cukup_catatannya_tetap_menunggu(app, db):
     async def go():
         await buy("o1", "beras", 3)
-        w = await report(app, qty=5)
+        w = await report(app, qty=5, confirmed_item_ids=["beras"])
         await no(app, "POST", f"{W}/{w['id']}/approve", by="manager", status=400)
         assert (await ok(app, "GET", f"{W}/{w['id']}", by="manager"))["status"] == "submitted" and await stock("o1") == 3
         await buy("o1", "beras", 10)
         await ok(app, "POST", f"{W}/{w['id']}/approve", by="manager")
         assert await stock("o1") == 8
+    run(go())
+
+
+def test_m194_jumlah_melebihi_stok_diperingatkan_tetapi_tetap_bisa_dicatat(app, db):
+    async def go():
+        await buy("o1", "beras", 28)
+        body = {"outlet_id": "o1", "cause": "tumpah", "lines": [{"item_id": "beras", "qty": 9999}]}
+        msg = await no(app, "POST", W, body, by="dapur", status=409, code="WASTE_OVER_STOCK")
+        assert "Beras 9.999 kg" in msg and "28" not in msg                       # pencatat belum tentu boleh melihat angka stok
+        assert await db.adjustments.count_documents({"waste_report": True}) == 0
+        w = await ok(app, "POST", W, {**body, "confirmed_item_ids": ["beras"]}, by="dapur")
+        assert w["status"] == "submitted" and await stock("o1") == 28
+        await report(app, qty=28)                                                # tepat sebanyak stok: tanpa peringatan
+        await no(app, "POST", W, {**body, "outlet_id": "o2"}, by="dapur", status=403)
     run(go())
 
 

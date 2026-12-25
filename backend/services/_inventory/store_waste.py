@@ -15,7 +15,8 @@ from core.db import get_db
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.money import cents_to_float, read_cents
 from services._inventory import movement_types as MT
-from services._inventory import notices, opname_approval
+from services._inventory import notices, opname_approval, units
+from services._inventory.valuation import stock_rows
 
 ENTITY = "stock_waste"
 LINK = "/outlet/inventory/waste?id={}"
@@ -60,6 +61,19 @@ async def get_waste(id_: str, user: dict) -> dict:
     return (await _rows([doc], user))[0]
 
 
+async def _warn_over_stock(outlet_id: str, lines: list[dict], confirmed: list[str]) -> None:
+    """Lebih banyak dari stok tercatat → tanya dulu (salah ketik/satuan); sesudah dipastikan (`confirmed_item_ids`) tetap dicatat.
+    Angka stoknya tidak disebut: pencatat belum tentu boleh melihat stok."""
+    items = await units.load_items(ln["item_id"] for ln in lines)
+    stock = {r["item_id"]: float(r["qty"]) for r in await stock_rows(outlet_id=outlet_id, item_ids=list(items))}
+    over = [f"{items[ln['item_id']]['name']} {units.fmt_qty(ln['qty'])} {ln.get('unit') or items[ln['item_id']].get('unit_default') or ''}".strip()
+            for ln in lines if ln["item_id"] not in confirmed
+            and units.to_base(items[ln["item_id"]], ln["qty"], ln.get("unit"))[0] > stock.get(ln["item_id"], 0.0) + 1e-6]
+    if over:
+        raise ConflictError(f"{', '.join(over)}: lebih banyak daripada stok yang tercatat di toko ini. Periksa jumlah dan satuannya.",
+                            code="WASTE_OVER_STOCK", field="confirmed_item_ids")
+
+
 async def create_waste(payload: dict, *, user: dict) -> dict:
     """Catat bahan terbuang: barang, jumlah, satuan, sebab, foto opsional. Stok belum berubah."""
     from services import inventory_service, upload_service
@@ -73,6 +87,7 @@ async def create_waste(payload: dict, *, user: dict) -> dict:
     known = {i["id"] async for i in get_db().items.find({"id": {"$in": ids}, "deleted_at": None}, {"_id": 0, "id": 1})}
     if set(ids) - known:
         raise ValidationError("Pilih barang dari daftar yang muncul saat mengetik namanya", field="item_id")
+    await _warn_over_stock(payload["outlet_id"], payload["lines"], payload.get("confirmed_item_ids") or [])
     photo = await upload_service.own_photo(payload["photo_id"], user=user) if payload.get("photo_id") else None
     doc = await inventory_service.create_adjustment(
         {"outlet_id": payload["outlet_id"], "reason": reason, "notes": notes or None, "direction": "out",

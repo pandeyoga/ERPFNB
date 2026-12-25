@@ -113,11 +113,13 @@ async def assess(t: dict, lines: list[dict], user: dict, reason: Optional[str]) 
 async def ask_approvers(t: dict) -> None:
     from services._approval.queue import default_required_perms
     who = await notices.people(default_required_perms(ENTITY), t["to_outlet_id"], exclude=t.get("sod_user_ids") or [])
+    value = notices.rp(read_cents(t, "shortage_value"))
+    # sisa sesudah sebagian ketemu diputus berapa pun nilainya, jadi bukan karena batasnya
+    what = (f"Sebagian sudah ketemu. Sisanya masih kurang {value}" if t.get("shortage_fixes")
+            else f"Kurang {value}, {notices.why_waiting(t['shortage_limit_idr'])}")
     await notices.flush(await notices.enqueue(
         who, event=f"ask:{t['shortage_at']}", title=f"Kiriman {t['doc_no']} kurang, perlu keputusan", link=LINK.format(t["id"]),
-        source_type=ENTITY, source_id=t["id"],
-        body=f"Kurang {notices.rp(read_cents(t, 'shortage_value'))}, di atas batas {notices.rp(to_cents(t['shortage_limit_idr']))}. "
-             f"Alasan: {t['shortage_reason']}"))
+        source_type=ENTITY, source_id=t["id"], body=f"{what}. Alasan: {t['shortage_reason']}"))
 
 
 async def _load(id_: str, status: str, message: str) -> dict:
@@ -239,7 +241,9 @@ async def fix_shortage(id_: str, *, user: dict, side: str, lines: list[dict], re
             return movs, je
         movs, je = await run_in_transaction(_write) if moved else ([], None)
         done.update({"lines": out, **dual("shortage_value", sum(read_cents(ln, "short_value") for ln in out)), "shortage_at": now,
-                     **({"shortage_reason": reason} if left else {}),
+                     # keputusan lama (tolak) selesai; sisanya menunggu keputusan baru. Jejaknya di audit log
+                     **({"shortage_reason": reason, "shortage_decided_by": None, "shortage_decided_at": None,
+                         "shortage_note": None} if left else {}),
                      "sod_user_ids": sorted({*(t.get("sod_user_ids") or []), user["id"]}),
                      "shortage_fixes": [*(t.get("shortage_fixes") or []), {
                          "at": now, "by": user["id"], "side": side, "reason": reason or None, "movement_ids": [m["id"] for m in movs],

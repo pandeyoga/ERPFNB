@@ -58,14 +58,21 @@ def _leave_name(d: dict) -> str:
     return {t["code"]: t["name"] for t in LEAVE_TYPES}.get(d.get("leave_type"), "Cuti")
 
 
-def _adjustment_summary(d: dict) -> str:
+def _adjustment_summary(d: dict, reason: Optional[str] = None) -> str:
     """"Terbuang: Susu UHT −2 liter, dan 1 barang lain" — nominal saja tidak menunjukkan arah tambah/kurang stok (M-193)."""
     lines = d.get("lines") or []
     parts = [f"{ln.get('item_name') or ln.get('item_id')} {fmt_qty(ln.get('qty_delta'), sign=True)} {ln.get('unit') or ''}".strip()
              for ln in lines[:2]]
     if len(lines) > 2:
         parts.append(f"dan {len(lines) - 2} barang lain")
-    return f"{reason_label(d.get('reason'))}: {', '.join(parts)}"
+    return f"{reason or reason_label(d.get('reason'))}: {', '.join(parts)}"
+
+
+def _waste_summary(d: dict) -> str:
+    """"Salah masak: Susu UHT −2 liter": sebab yang dipilih pencatat, bukan alasan baku penyesuaiannya (M-194)."""
+    from services._inventory.store_waste import CAUSES
+    cause = CAUSES.get(d.get("waste_cause"))
+    return _adjustment_summary(d, cause[0] if cause else None)
 
 
 def _opname_summary(d: dict) -> str:
@@ -291,8 +298,9 @@ ENTITY_QUERY_PROFILES = {
         "collection": "adjustments",
         "statuses": ["submitted"],
         "status_field": "status",
+        "status_label": "Menunggu disahkan",
         "amount_label": "Nilai",
-        "summary": _adjustment_summary,
+        "summary": _waste_summary,
         "describe": lambda d: f"{d.get('doc_no')} · {date_label(d.get('adjustment_date') or '')}",
         "link": lambda d: f"/outlet/inventory/waste?id={d.get('id')}",
         "secondary": "outlet_id",
@@ -653,6 +661,7 @@ async def build_queue(
                 "current_step_idx": step_idx,
                 "current_step_label": step.get("label") or f"Step {step_idx + 1}",
                 "status": entity.get(sf),
+                "status_label": profile.get("status_label"),            # sebutan status di layar modulnya bila berbeda
                 "outlet_id": entity.get("outlet_id"),
                 "secondary_id": entity.get(profile["secondary"]),
                 "created_at": entity.get("created_at"),
