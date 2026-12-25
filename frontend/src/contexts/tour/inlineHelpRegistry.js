@@ -126,8 +126,8 @@ export const inlineHelpRegistry = {
     content: "Stok negatif terjadi jika:\n• Sales dicatat tanpa GR masuk dulu\n• Transfer keluar melebihi stok\n\nSistem **memperingatkan** tapi tidak memblokir. Segera lakukan adjustment jika muncul.",
   },
   "opname-status": {
-    title: "Opname Status Workflow",
-    content: "**1. Counting** → Hitung fisik sedang berlangsung\n**2. Submitted** → Selesai hitung, menunggu approval\n**3. Approved** → Approved, siap finalize\n**4. Finalized** → Variance sudah diposting ke stock movement",
+    title: "Status Opname",
+    content: "• **Dalam Proses** — tim toko atau gudang mengisi hasil hitung\n• **Menunggu Approval** — selisihnya di atas batas (Rp 500.000 bila belum diganti di Pengaturan), jadi manajer gudang harus mengesahkan. **Stok belum berubah**\n• **Posted** — stok dan jurnal sudah disesuaikan\n• **Dibatalkan** — hitungan tidak dipakai\n\nSelisih yang tidak melewati batas langsung Posted. Bila ditolak, sesi kembali dihitung.",
   },
   "movement-types": {
     title: "Movement Types",
@@ -139,11 +139,11 @@ export const inlineHelpRegistry = {
   },
   "opname-variance": {
     title: "Variance Stok Opname",
-    content: "**Variance** = Qty Fisik − Qty System\n\n• **Positif** — stok fisik lebih banyak (unexplained gain)\n• **Negatif** — stok fisik lebih sedikit (loss/shrinkage/error)\n\nVariance signifikan (>5%) perlu penjelasan sebelum finalize.",
+    content: "**Variance** = Qty Fisik − Qty System\n\n• **Positif** — stok fisik lebih banyak (unexplained gain)\n• **Negatif** — stok fisik lebih sedikit (loss/shrinkage/error)\n\n**Besar selisih** = nilai yang lebih ditambah nilai yang kurang. Angka inilah yang dibandingkan dengan batas pengesahan.",
   },
   "transfer-status": {
     title: "Status Transfer Stok",
-    content: "• **Draft** — belum dikirim\n• **Dalam Perjalanan** — sudah dikirim, belum diterima\n• **Diterima** — diterima outlet tujuan, stok ter-update\n• **Dibatalkan** — dibatalkan\n\nStok berkurang di outlet asal saat status = **Dalam Perjalanan**.",
+    content: "• **Draft** — belum dikirim\n• **Dalam Perjalanan** — sudah dikirim, belum diterima\n• **Diterima** — sudah dihitung dan diterima toko tujuan\n• **Dibatalkan** — dibatalkan\n\nStok berkurang di toko asal saat dikirim. Yang mengirim **tidak bisa** menerima kirimannya sendiri. Bila yang sampai kurang, alasannya wajib diisi; di atas batas, manajer gudang yang memutus.",
   },
 
   // ===================== OUTLET =====================

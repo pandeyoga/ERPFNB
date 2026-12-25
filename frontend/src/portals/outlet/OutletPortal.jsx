@@ -17,6 +17,7 @@ import DailyOrdersHub from "./DailyOrdersHub";
 import StockCheck from "./inventory/StockCheck";
 import StockTransfers from "./inventory/StockTransfers";
 import UsageLog from "./inventory/UsageLog";
+import WasteReports from "./inventory/WasteReports";
 import VoucherRedemption from "./VoucherRedemption";
 import LoyaltyPointsEntry from "./LoyaltyPointsEntry";
 import ReservationList from "./ReservationList";
@@ -77,6 +78,8 @@ export default function OutletPortal() {
         <Route path="opname" element={<Navigate to="/inventory/opname" replace />} />
         <Route path="inventory/stock-check" element={g("inventory.balance.read", <StockCheck />)} />
         <Route path="inventory/transfers" element={g("inventory.transfer", <StockTransfers />)} />
+        {/* M-194: semua staf toko mencatat; manajer toko/gudang mengesahkan */}
+        <Route path="inventory/waste" element={g("outlet.waste", <WasteReports />)} />
         <Route path="inventory/usage" element={g("inventory.movement.read", <UsageLog />)} />
         <Route path="voucher-redeem" element={g("loyalty.redemption.create", g("loyalty.read", <VoucherRedemption />))} />
         <Route path="loyalty/input-poin" element={g("loyalty.transaction.create", <LoyaltyPointsEntry />)} />

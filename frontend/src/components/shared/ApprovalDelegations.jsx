@@ -45,6 +45,9 @@ export const APPROVAL_ENTITY_LABELS = {
 /** Hanya nama kartu antrean: keputusan ini mengikuti izinnya sendiri, tidak bisa didelegasikan. */
 export const QUEUE_ONLY_LABELS = {
   ar_invoice_send: "Kirim AR Invoice",
+  stock_opname: "Selisih Opname",
+  stock_waste: "Bahan Terbuang",
+  transfer_shortage: "Kiriman Kurang",
 };
 
 const EMPTY_FORM = { delegate_id: "", entity_types: [], reason: "", from_date: "", to_date: "" };

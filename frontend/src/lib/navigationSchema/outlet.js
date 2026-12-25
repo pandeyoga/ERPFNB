@@ -72,6 +72,8 @@ export const outletNav = {
       items: [
         { id: "stock-check", name: "Stock Check", path: "/outlet/inventory/stock-check" },
         { id: "transfers", name: "Stock Transfers", path: "/outlet/inventory/transfers" },
+        { id: "waste", name: "Bahan Terbuang", path: "/outlet/inventory/waste",
+          keywords: "waste buang rusak tumpah kedaluwarsa expired salah masak" },
         { id: "usage", name: "Usage Log", path: "/outlet/inventory/usage" },
       ],
     },

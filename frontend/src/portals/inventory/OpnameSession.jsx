@@ -9,6 +9,8 @@
  *
  * M-189: hitungan yang jauh dari stok sistem ditandai saat diketik dan dikonfirmasi per barang sebelum dibukukan
  * (OpnameSubmitDialog); server menolak bila belum dikonfirmasi.
+ *
+ * M-187, M-188: tim toko atau gudang menghitung & mengajukan; selisih di atas batas menunggu disahkan orang lain (OpnameOutcome).
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
@@ -16,7 +18,7 @@ import { ArrowLeft, Save, Send, Search, AlertTriangle, ClipboardCheck, XCircle }
 import api, { unwrap } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import StatusPill, { statusLabel } from "@/components/shared/StatusPill";
+import StatusPill from "@/components/shared/StatusPill";
 import { promptDialog } from "@/components/shared/confirmDialog";
 import LoadingState from "@/components/shared/LoadingState";
 import PageHeader from "@/components/shared/PageHeader";
@@ -31,6 +33,8 @@ import { cn } from "@/lib/utils";
 import AIVariancePanel from "./AIVariancePanel";
 import QtyInput from "@/components/shared/QtyInput";
 import OpnameSubmitDialog from "./OpnameSubmitDialog";
+import OpnameOutcome, { canCount } from "./OpnameOutcome";
+import { ApprovalButtons, confirmApprove, viewerDecision } from "@/components/shared/approvalDecision";
 import { batchKey, collectUpdates, countsOf, filled, isFar, lineVariance, mergeSaved, unreadableItems } from "./opnameLines";
 
 /* ----------------------------------- Page ----------------------------------- */
@@ -119,8 +123,9 @@ export default function OpnameSession() {
   async function submitOpname(confirmedItemIds) {
     setSubmitting(true);
     try {
-      await api.post(`/inventory/opname/${id}/submit`, { confirmed_item_ids: confirmedItemIds });
-      toast.success("Opname diajukan");
+      const done = unwrap(await api.post(`/inventory/opname/${id}/submit`, { confirmed_item_ids: confirmedItemIds }));
+      toast.success(done?.status === "awaiting_approval" ? "Opname diajukan. Stok berubah setelah disahkan manajer gudang."
+        : "Opname dibukukan. Stok sudah disesuaikan.");
       setPreview(null);
       load();
     } catch (e) {
@@ -129,6 +134,34 @@ export default function OpnameSession() {
       // stok berubah sejak ringkasan dibuka → tampilkan ringkasan baru untuk dikonfirmasi
       if (err?.code === "OPNAME_LARGE_VARIANCE") await reviewSubmit();
     } finally { setSubmitting(false); }
+  }
+
+  /** Sahkan / tolak selisih yang menunggu (M-187). */
+  async function decide(action, body, done) {
+    setSubmitting(true);
+    try {
+      await api.post(`/inventory/opname/${id}/${action}`, body);
+      toast.success(done);
+    } catch (e) {
+      toast.error(e.response?.data?.errors?.[0]?.message || "Keputusan belum tersimpan");
+    } finally { setSubmitting(false); }
+    load();
+  }
+  async function approveOpname() {
+    if (!(await confirmApprove({
+      label: "selisih opname", title: sess.doc_no, outlet: allOutlets.find((o) => o.id === sess.outlet_id)?.name,
+      requester: sess.people?.submitted_by, amountLabel: "Besar selisih", amount: Number(sess.variance_abs_value || 0),
+      effect: "Stok dan jurnal langsung disesuaikan.", warning: viewerDecision(sess.viewer).warning,
+    }))) return;
+    await decide("approve", {}, "Opname disahkan. Stok sudah disesuaikan.");
+  }
+  async function rejectOpname() {
+    const reason = await promptDialog({
+      title: "Tolak selisih opname ini?", description: "Opname kembali ke tim toko untuk dihitung ulang. Stok tidak berubah.",
+      label: "Alasan", placeholder: "Mis. hitung ulang kopi di gudang belakang", required: true, multiline: true, destructive: true,
+      confirmText: "Tolak", testId: "opn-reject-dialog",
+    });
+    if (reason != null) await decide("reject", { reason: reason.trim() }, "Opname ditolak dan kembali ke tim toko");
   }
 
   async function cancelOpname() {
@@ -177,7 +210,10 @@ export default function OpnameSession() {
   }
 
   const outletName = allOutlets.find(o => o.id === sess.outlet_id)?.name || sess.outlet_id;
-  const editable = sess.status === "in_progress" && can("outlet.opname.execute");
+  const counting = sess.status === "in_progress";
+  const editable = counting && canCount(can);
+  // sesudah diajukan: selisih yang tercatat di server (terhadap stok saat diajukan), bukan hitungan ulang di layar
+  const varianceOf = (ln) => (counting ? lineVariance(ln, counts[ln.item_id]) : ln.counted_qty == null ? null : Number(ln.variance || 0));
 
   return (
     <div data-testid="opname-session-page" className="space-y-3 lg:space-y-4">
@@ -195,6 +231,7 @@ export default function OpnameSession() {
                 <XCircle /> Batalkan sesi
               </Button>
             )}
+            <ApprovalButtons viewer={sess.viewer} busy={submitting} onApprove={approveOpname} onReject={rejectOpname} prefix="opn" />
           </>}
         />
       </div>
@@ -210,6 +247,8 @@ export default function OpnameSession() {
           </span>
         } />
       </div>
+
+      <OpnameOutcome sess={sess} />
 
       {/* AI Variance Explainer — Phase 9C+ */}
       <AIVariancePanel
@@ -241,7 +280,7 @@ export default function OpnameSession() {
                 </div>
               ) },
               { key: "system_qty", label: "Sistem", numeric: true,
-                render: (ln) => fmtQty(ln.system_qty || 0) },
+                render: (ln) => fmtQty((counting ? null : ln.system_qty_at_submit) ?? ln.system_qty ?? 0) },
               { key: "counted", label: "Fisik", numeric: true, render: (ln) => {
                 if (ln.batches?.length) {
                   return (
@@ -285,7 +324,7 @@ export default function OpnameSession() {
                 );
               } },
               { key: "variance", label: "Variance", numeric: true, render: (ln) => {
-                const variance = lineVariance(ln, counts[ln.item_id]);
+                const variance = varianceOf(ln);
                 return (
                   <span className={cn("font-semibold",
                     variance == null ? "text-muted-foreground" :
@@ -296,7 +335,7 @@ export default function OpnameSession() {
                 );
               } },
               { key: "variance_value", label: "Nilai variance", numeric: true, render: (ln) => {
-                const variance = lineVariance(ln, counts[ln.item_id]);
+                const variance = varianceOf(ln);
                 const varValue = variance != null ? variance * Number(ln.unit_cost || 0) : 0;
                 return (
                   <span className={cn(variance != null && variance < 0 ? "text-red-700 dark:text-red-400" : "")}>
@@ -331,16 +370,6 @@ export default function OpnameSession() {
       )}
 
       <OpnameSubmitDialog preview={preview} busy={submitting} onClose={() => setPreview(null)} onConfirm={submitOpname} />
-
-      {sess.status !== "in_progress" && (
-        <div className={cn("glass-card p-4 border-l-4 text-sm flex items-center gap-2", sess.status === "cancelled" ? "border-muted-foreground" : "border-emerald-500")}
-          data-testid="opn-closed-note">
-          <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden />
-          {sess.status === "cancelled"
-            ? `Sesi ini dibatalkan${sess.cancelled_reason ? ` (${sess.cancelled_reason})` : ""}. Hitungannya tidak dibukukan.`
-            : `Sesi ini berstatus ${statusLabel(sess.status)} dan tidak bisa diubah lagi.`}
-        </div>
-      )}
     </div>
   );
 }

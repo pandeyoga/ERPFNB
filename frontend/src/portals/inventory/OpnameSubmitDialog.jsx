@@ -14,7 +14,8 @@ export default function OpnameSubmitDialog({ preview, busy, onClose, onConfirm }
   const [sure, setSure] = useState({});
   useEffect(() => { setSure({}); }, [preview]);
   if (!preview) return null;
-  const { counted_items: counted, total_items: total, gain_value: gain, loss_value: loss, net_value: net, large } = preview;
+  const { counted_items: counted, total_items: total, gain_value: gain, loss_value: loss, net_value: net, large,
+    needs_approval: waits, abs_value: size, approval_limit_idr: limit, unpriced = [], pending_waste: waste = [] } = preview;
   const left = total - counted;
   const pending = large.filter((r) => !sure[r.item_id]).length;
   return (
@@ -25,9 +26,28 @@ export default function OpnameSubmitDialog({ preview, busy, onClose, onConfirm }
           <DialogDescription>
             <b className="text-foreground">{counted} dari {total} barang dihitung, selisih {fmtRp(net)}</b>
             {gain > 0 && loss > 0 && <> (lebih {fmtRp(gain)}, kurang {fmtRp(loss)})</>}.
-            {" "}Selisih langsung dibukukan ke stok dan jurnal, dan hitungan tidak bisa diubah lagi.
+            {" "}{waits
+              ? "Hitungan tidak bisa diubah selama menunggu disahkan."
+              : "Selisih langsung dibukukan ke stok dan jurnal, dan hitungan tidak bisa diubah lagi."}
           </DialogDescription>
         </DialogHeader>
+        {waits && (
+          <p className="text-sm rounded-lg border border-amber-500/40 bg-amber-500/10 p-3" data-testid="opn-submit-waits">
+            Besar selisih (lebih + kurang) <b>{fmtRp(size)}</b>{limit > 0 ? <>, di atas batas {fmtRp(limit)}</> : null}. Manajer gudang harus
+            mengesahkannya dulu. <b>Stok belum berubah sampai disahkan.</b>
+          </p>
+        )}
+        {waste.length > 0 && (
+          <p className="text-sm text-amber-800 dark:text-amber-400" data-testid="opn-submit-waste">
+            {waste.slice(0, 5).join(", ")} punya catatan bahan terbuang yang belum disahkan. Minta manajer toko mengesahkannya dulu supaya
+            tidak ikut tampak sebagai selisih.
+          </p>
+        )}
+        {unpriced.length > 0 && (
+          <p className="text-sm text-muted-foreground" data-testid="opn-submit-unpriced">
+            {unpriced.slice(0, 5).join(", ")} belum punya harga, jadi selisihnya dihitung Rp 0.
+          </p>
+        )}
         {left > 0 && (
           <p className="text-sm text-muted-foreground" data-testid="opn-submit-uncounted">
             {left} barang belum dihitung: stoknya tidak berubah.
@@ -66,7 +86,7 @@ export default function OpnameSubmitDialog({ preview, busy, onClose, onConfirm }
           {pending > 0 && <span className="text-xs text-muted-foreground sm:mr-auto">{pending} hitungan belum dicentang</span>}
           <Button variant="outline" onClick={onClose} disabled={busy} data-testid="opn-submit-cancel">Periksa lagi</Button>
           <Button onClick={() => onConfirm(large.map((r) => r.item_id))} disabled={busy || pending > 0} data-testid="opn-submit-confirm">
-            {busy ? "Mengajukan…" : "Ajukan opname"}
+            {busy ? "Mengajukan…" : waits === false ? "Bukukan opname" : "Ajukan opname"}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -11,7 +11,7 @@ import { approvalDocPath, canOpenPath } from "@/lib/unifiedNav";
 import {
   Inbox, RefreshCw, ShoppingCart, Package, Sliders, Wallet,
   ClipboardCheck, Sparkles, AlertTriangle, ShoppingBag,
-  Check, X, ChevronRight, CalendarDays, CreditCard, ArrowLeftRight, PiggyBank, FileText, Receipt, Clock, Undo2, Send,
+  Check, X, ChevronRight, CalendarDays, CreditCard, ArrowLeftRight, PiggyBank, FileText, Receipt, Clock, Undo2, Send, Trash2, Truck,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import api, { unwrap } from "@/lib/api";
@@ -57,6 +57,9 @@ const ENTITY_ICONS = {
   ar_invoice:        FileText,
   ar_invoice_send:   Send,
   item_master:       Package,
+  stock_opname:      ClipboardCheck,
+  stock_waste:       Trash2,
+  transfer_shortage: Truck,
 };
 
 const FORECAST_GUARD_PERMS = ["executive.dashboard.read", "finance.report.profit_loss"];
