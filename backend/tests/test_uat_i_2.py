@@ -136,6 +136,7 @@ def test_m363_cancel_refused_once_in_approved_payroll(app, db, today):
     async def go():
         from services import hr_service
         await _base(db)
+        await db.employees.update_one({"id": "e-1"}, {"$set": {"join_date": "2026-12-01"}})      # M-369: payroll pertama Desember
         await _sales(db, "2026-12-10", 100_000)
         s = await _approved(app)
         early = await call(app, "POST", f"{SC}/{s['id']}/cancel", {"reason": "Belum diposting"}, user=B)
@@ -253,6 +254,7 @@ def test_m368_slip_lines_add_up_with_overtime_refund_and_npwp(app, db, today):
         master = {"basic_salary": 20_000_000, "bpjs_enrolled": True, "ptkp_status": "TK/0", "npwp": "001234567890000",
                   "components": [{"code": "TUNJ_MAKAN", "name": "Tunjangan Makan", "amount": 500_000}]}
         await hr_service.set_salary_master("e-1", master, user=A)
+        await db.employees.update_one({"id": "e-1"}, {"$set": {"join_date": "2026-11-01"}})      # M-369: tanpa payroll Jan–Okt
         nov = await hr_service.create_payroll({"period": "2026-11", "outlet_id": "o-1"}, user=A)
         await hr_service.approve_payroll(nov["id"], user=B)
         await hr_service.post_payroll(nov["id"], user=B)

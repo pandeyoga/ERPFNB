@@ -99,7 +99,7 @@ async def _payroll_world(db) -> dict:
     for eid, basic, ptkp, bpjs, comps in emps:
         await db.employees.insert_one({"id": eid, "code": eid.upper(), "full_name": f"Karyawan {eid}", "outlet_id": "o-1",
                                        "status": "active", "nik": NIKS[eid], "position": "Staf", "deleted_at": None,
-                                       "join_date": "2024-01-01", **({"user_id": STAFF["id"]} if eid == "e-1" else {})})
+                                       "join_date": "2026-11-01", **({"user_id": STAFF["id"]} if eid == "e-1" else {})})
         await set_salary_master(eid, {"basic_salary": basic, "bpjs_enrolled": bpjs, "ptkp_status": ptkp,
                                       "components": comps}, user=A)
     # lembur e-1: 3 jam disetujui manajer toko
@@ -221,10 +221,13 @@ async def _payroll_outputs(db, w: dict) -> dict:
         cyc = await get_payroll(c["id"])
         for k in ("approve_unposted_confirm", "post_unposted_confirm"):
             assert cyc.pop(k) is None   # IJ-1: jejak konfirmasi (sesudah golden diambil), diuji di tests/test_uat_r.py
+        for ln in cyc["employees"]:   # M-367: hari aktif (sesudah golden diambil), diuji di tests/test_keputusan_p.py
+            assert ln.pop("active_days") == ln.pop("month_days")
         out[f"cycle_{period}"] = cyc
         for eid in ("e-1", "e-2", "e-3"):
             slip = await get_payroll_payslip_data(c["id"], eid)
             slip.pop("slip")   # M-368: baris penyajian (sesudah golden diambil), diuji di tests/test_uat_i_2.py
+            assert slip["employee"].pop("active_days") == slip["employee"].pop("month_days")
             out[f"slip_{period}_{eid}"] = slip
         je = await db.journal_entries.find_one({"source_type": "payroll", "source_id": c["id"]})
         out[f"je_{period}"] = sorted([(ln.get("coa_code") or ln["coa_id"], ln["dr"], ln["cr"]) for ln in je["lines"]],

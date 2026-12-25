@@ -259,7 +259,7 @@ export const inlineHelpRegistry = {
   // Phase 5A: Additional HR InlineHelp entries
   "hr-payroll-cycles": {
     title: "Siklus Payroll Bulanan",
-    content: "Setiap siklus payroll mencakup:\n\n• **Gaji Pokok** + tunjangan dari salary master\n• **Service Share** (jika ada distribusi)\n• **Incentive** yang di-post bulan ini\n• **Deductions**: kasbon, BPJS, PPh21\n\nGenerate payroll di awal bulan untuk periode bulan sebelumnya.",
+    content: "Setiap siklus payroll mencakup:\n\n• **Gaji Pokok** + tunjangan dari Salary Master. Karyawan yang masuk atau keluar di tengah bulan dihitung per hari kalender, misalnya 22 dari 31 hari, menurut Tanggal Masuk dan Tanggal Keluar di data Karyawan\n• **Service charge** dan **insentif** yang sudah dibukukan bulan ini\n• **Potongan**: kasbon, BPJS, PPh 21\n\nPayroll Desember, dan payroll bulan seorang karyawan keluar, menghitung PPh 21 dari gaji setahun. Payroll bulan-bulan sebelumnya di tahun itu harus sudah ada dan diposting. Bila sebagian tahun digaji di luar aplikasi, hitung bulan itu dengan cara lama.\n\nBuat payroll di awal bulan untuk bulan sebelumnya.",
   },
   "hr-salary-master": {
     title: "Salary Master Configuration",
