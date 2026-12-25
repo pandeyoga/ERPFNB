@@ -616,7 +616,7 @@ async def approve_adjustment(id_: str, *, user: dict, note: str | None = None) -
     if wrong:      # pengajuan sebelum M-193: bahan terbuang yang menambah stok
         raise ValidationError(f"Pengajuan ini terbalik: {MT.reason_label(adj['reason'])} tetapi menambah stok "
                               f"{wrong.get('item_name') or 'barang'}. Tolak, lalu buat ulang.", field="qty_delta")
-    async with stock_lock(db, adj["outlet_id"], _reduced_items(adj)):    # opname tidak bisa membukukan barangnya di tengah-tengah
+    async with stock_lock(db, adj["outlet_id"], [ln["item_id"] for ln in adj["lines"]]):    # opname tidak bisa membukukan barangnya di tengah-tengah
         await opname_approval.assert_not_counted(adj)
         res = await approval_service.approve("stock_adjustment", id_, user=user, note=note)
         entity = res["entity"]
@@ -640,12 +640,9 @@ async def get_adjustment_approval_state(id_: str, *, user: dict | None = None) -
     return await approval_service.with_viewer("stock_adjustment", serialize(adj), user)
 
 
-def _reduced_items(adj: dict) -> list[str]:
-    return [ln["item_id"] for ln in adj["lines"] if float(ln.get("qty_delta", 0) or 0) < 0]
-
-
 async def _post_adjustment_movements(adj: dict, *, user: dict) -> dict:
-    async with stock_lock(get_db(), adj["outlet_id"], _reduced_items(adj)):
+    async with stock_lock(get_db(), adj["outlet_id"],
+                          [ln["item_id"] for ln in adj["lines"] if float(ln.get("qty_delta", 0) or 0) < 0]):
         return await _post_adjustment_movements_locked(adj, user=user)
 
 
