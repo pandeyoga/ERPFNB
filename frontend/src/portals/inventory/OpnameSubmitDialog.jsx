@@ -33,8 +33,8 @@ export default function OpnameSubmitDialog({ preview, busy, onClose, onConfirm }
         </DialogHeader>
         {waits && (
           <p className="text-sm rounded-lg border border-amber-500/40 bg-amber-500/10 p-3" data-testid="opn-submit-waits">
-            Besar selisih (lebih + kurang) <b>{fmtRp(size)}</b>{limit > 0 ? <>, di atas batas {fmtRp(limit)}</> : null}. Manajer gudang harus
-            mengesahkannya dulu. <b>Stok belum berubah sampai disahkan.</b>
+            Besar selisih (lebih + kurang) <b>{fmtRp(size)}</b>{limit > 0 ? <>, di atas batas {fmtRp(limit)}</> : null}. Menunggu disahkan
+            manajer gudang atau keuangan. <b>Stok belum berubah sampai disahkan.</b>
           </p>
         )}
         {waste.length > 0 && (
@@ -49,8 +49,9 @@ export default function OpnameSubmitDialog({ preview, busy, onClose, onConfirm }
           </p>
         )}
         {left > 0 && (
-          <p className="text-sm text-muted-foreground" data-testid="opn-submit-uncounted">
-            {left} barang belum dihitung: stoknya tidak berubah.
+          <p className="text-sm rounded-lg border border-amber-500/40 bg-amber-500/10 p-3" data-testid="opn-submit-uncounted">
+            <b>{left} barang belum dihitung.</b> Jumlahnya dianggap sama dengan catatan, jadi stoknya tidak berubah. Pilih
+            {" "}<b>Periksa lagi</b> bila masih ada yang harus dihitung.
           </p>
         )}
         {large.length > 0 && (

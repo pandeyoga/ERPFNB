@@ -114,7 +114,7 @@ BODY_HINTS: dict[str, str] = {
         ' "lines": [{"item_id": "", "qty": 0, "unit": "<opsional, default satuan dasar item>"}]} — bahan terbuang di toko;'
         ' qty positif, stok berkurang setelah manajer toko (bukan pencatatnya) mengesahkan.'),
     "POST /api/inventory/opname/{id_}/submit": (
-        '{"confirmed_item_ids": []} — selisih di atas batas menunggu manajer gudang (awaiting_approval, stok belum berubah). Bila ditolak OPNAME_LARGE_VARIANCE, tanyakan dulu ke pengguna apakah hitungan barang'
+        '{"confirmed_item_ids": []} — selisih di atas batas menunggu manajer gudang atau keuangan (awaiting_approval, stok belum berubah). Bila ditolak OPNAME_LARGE_VARIANCE, tanyakan dulu ke pengguna apakah hitungan barang'
         ' yang disebut memang benar; isi item_id-nya hanya setelah pengguna memastikan.'),
     "POST /api/inventory/transfers": (
         '{"from_outlet_id": "", "to_outlet_id": "", "transfer_date": "YYYY-MM-DD", "notes": "",'

@@ -11,6 +11,7 @@ from typing import Iterable, Optional
 
 from core import outbox
 from core.db import get_db
+from core.money import to_cents
 from core.security import outlet_in_scope, users_with_any_perm
 
 logger = logging.getLogger("aurora.inventory.notices")
@@ -57,6 +58,11 @@ async def user_names(ids: Iterable[Optional[str]]) -> dict[str, str]:
     want = sorted({i for i in ids if i})
     return {u["id"]: u.get("full_name") or u["id"] async for u in get_db().users.find(
         {"id": {"$in": want}}, {"_id": 0, "id": 1, "full_name": 1})} if want else {}
+
+
+def why_waiting(limit: float) -> str:
+    """Kenapa menunggu orang kedua: di atas batas, atau batasnya 0 (semua harus disahkan)."""
+    return f"di atas batas {rp(to_cents(limit))}" if limit > 0 else "batasnya Rp 0, jadi semuanya harus disahkan"
 
 
 def rp(sen: int) -> str:

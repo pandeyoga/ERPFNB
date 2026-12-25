@@ -127,7 +127,7 @@ export const inlineHelpRegistry = {
   },
   "opname-status": {
     title: "Status Opname",
-    content: "• **Dalam Proses** — tim toko atau gudang mengisi hasil hitung\n• **Menunggu Approval** — selisihnya di atas batas (Rp 500.000 bila belum diganti di Pengaturan), jadi manajer gudang harus mengesahkan. **Stok belum berubah**\n• **Posted** — stok dan jurnal sudah disesuaikan\n• **Dibatalkan** — hitungan tidak dipakai\n\nSelisih yang tidak melewati batas langsung Posted. Bila ditolak, sesi kembali dihitung.",
+    content: "• **Dalam Proses** — tim toko atau gudang mengisi hasil hitung\n• **Menunggu Approval** — selisihnya di atas batas (Rp 500.000 bila belum diganti di Pengaturan), jadi manajer gudang atau keuangan harus mengesahkan. **Stok belum berubah**\n• **Posted** — stok dan jurnal sudah disesuaikan\n• **Dibatalkan** — hitungan tidak dipakai\n\nSelisih yang tidak melewati batas langsung Posted. Bila ditolak, sesi kembali dihitung.",
   },
   "movement-types": {
     title: "Movement Types",
