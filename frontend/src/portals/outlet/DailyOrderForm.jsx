@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils";
 import { fmtQty, todayJakartaISO } from "@/lib/format";
 import { dailyOrderKind, isBlankLine, lineProblem } from "./dailyOrderKinds";
 import ItemUnitField, { useItemUnits } from "@/portals/procurement/ItemUnitField";
-import useDailyOrderBudgetBlock from "./useDailyOrderBudgetBlock";
+import useBudgetBlock from "@/hooks/useBudgetBlock";
 
 const emptyLine = () => ({ name: "", item_id: null, qty: "", unit: "pcs", note: "" });
 
@@ -51,7 +51,7 @@ export default function DailyOrderForm({ kind, order = null, copyFrom = null, ou
   const [favorites, setFavorites] = useState([]);
   const { dirty } = useDirtyState(form);
   useUnsavedChanges(dirty);
-  const budget = useDailyOrderBudgetBlock();
+  const budget = useBudgetBlock();
   const itemUnits = useItemUnits(form.lines.map((l) => l.item_id));
   /** Satuan baris; kosong pada barang terdaftar = satuan dasarnya (pilihan pertama). */
   const unitOf = (l) => l.unit || itemUnits[l.item_id]?.[0]?.unit || "pcs";

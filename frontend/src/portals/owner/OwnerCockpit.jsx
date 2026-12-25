@@ -120,7 +120,7 @@ function PendingApprovalsWidget() {
             <div className="text-right shrink-0">
               <div className="text-xs text-muted-foreground">{it.amount_label}</div>
               <div className="text-sm font-semibold tabular-nums">
-                {it.amount != null || it.days_count != null ? fmtApprovalAmount(it) : "—"}
+                {it.amount != null || it.days_count != null || it.amount_unknown ? fmtApprovalAmount(it) : "—"}
               </div>
             </div>
             <Button size="sm" disabled={busy === `${it.entity_id}-approve`}

@@ -29,7 +29,7 @@ import SimpleSelect from "@/components/shared/SimpleSelect";
 import EmptyState from "@/components/shared/EmptyState";
 import { GlassTooltip } from "@/components/shared/charts/chartKit";
 import {
-  BUCKETS, BUCKET_COLORS,
+  BUCKETS, BUCKET_COLORS, SPEND_PARTS,
   isoWeekKey, monthKey, prevPeriod, nextPeriod,
   fetchMonitorOverview, fetchHeatmap, paceColor, paceBg,
 } from "@/lib/outletBudgetApi";
@@ -91,9 +91,8 @@ export default function OutletBudgetMonitor() {
       "KDO Budget": it.kdo_budget,
       "FDO Budget": it.fdo_budget,
       "BDO Budget": it.bdo_budget,
-      "KDO Actual": it.actuals?.kdo || 0,
-      "FDO Actual": it.actuals?.fdo || 0,
-      "BDO Actual": it.actuals?.bdo || 0,
+      "Budget lain": (it.pace?.summary?.total_budget || 0) - (it.kdo_budget || 0) - (it.fdo_budget || 0) - (it.bdo_budget || 0),
+      ...Object.fromEntries(SPEND_PARTS.map((p) => [`${p.label} (aktual)`, it.actuals?.[p.key] || 0])),
     }));
   }, [overview, outletsById]);
 
@@ -102,7 +101,7 @@ export default function OutletBudgetMonitor() {
     if (!overview) return [];
     return overview.items.map((it) => {
       const summary = it.pace?.summary || {};
-      const total = (it.pace?.kdo?.actual || 0) + (it.pace?.fdo?.actual || 0) + (it.pace?.bdo?.actual || 0);
+      const total = summary.total_actual || 0;
       const tgt = summary.total_budget || 0;
       const tElapsed = (summary.time_elapsed_pct || 0) / 100;
       const ideal = tgt * tElapsed;
@@ -119,7 +118,7 @@ export default function OutletBudgetMonitor() {
       <PageHeader
         icon={BarChart3}
         title="Budget Monitor"
-        subtitle="Pantau realisasi PR (KDO/FDO/BDO) terhadap budget tiap outlet."
+        subtitle="Pantau semua pembelian tiap outlet terhadap budget-nya: pesanan harian, PR, PO, dan belanja mendadak."
         className="mb-0 md:mb-0"
         actions={
           <Button variant="outline" onClick={() => navigate("/executive/outlet-budgets")} data-testid="monitor-go-allocation">
@@ -209,7 +208,7 @@ export default function OutletBudgetMonitor() {
           <Card>
             <CardHeader>
               <CardTitle>Budget vs Actual per Outlet</CardTitle>
-              <CardDescription>Stacked bar tiap outlet, breakdown KDO/FDO/BDO.</CardDescription>
+              <CardDescription>Tiap outlet: budget (warna muda) dan semua pembeliannya per bagian.</CardDescription>
             </CardHeader>
             <CardContent>
               <div className="h-[340px]">
@@ -227,9 +226,8 @@ export default function OutletBudgetMonitor() {
                     <Bar dataKey="KDO Budget" stackId="budget" fill={BUCKET_COLORS.kdo} fillOpacity={0.4} />
                     <Bar dataKey="FDO Budget" stackId="budget" fill={BUCKET_COLORS.fdo} fillOpacity={0.4} />
                     <Bar dataKey="BDO Budget" stackId="budget" fill={BUCKET_COLORS.bdo} fillOpacity={0.4} />
-                    <Bar dataKey="KDO Actual" stackId="actual" fill={BUCKET_COLORS.kdo} />
-                    <Bar dataKey="FDO Actual" stackId="actual" fill={BUCKET_COLORS.fdo} />
-                    <Bar dataKey="BDO Actual" stackId="actual" fill={BUCKET_COLORS.bdo} />
+                    <Bar dataKey="Budget lain" stackId="budget" fill={BUCKET_COLORS.combined} fillOpacity={0.4} />
+                    {SPEND_PARTS.map((p) => <Bar key={p.key} dataKey={`${p.label} (aktual)`} stackId="actual" fill={BUCKET_COLORS[p.key]} />)}
                   </BarChart>
                 </ResponsiveContainer>
               </div>
@@ -299,6 +297,10 @@ export default function OutletBudgetMonitor() {
                         );
                       },
                     })),
+                    { key: "others", label: "Permintaan lain + mendadak", numeric: true,
+                      render: (it) => <span className="tabular-nums text-xs">{fmtRp((it.actuals?.other || 0) + (it.actuals?.urgent || 0))}</span> },
+                    { key: "total_amount", label: "Total Budget / Actual", numeric: true,
+                      render: (it) => <span className="tabular-nums text-xs">{fmtRp(it.pace?.summary?.total_budget)} / {fmtRp(it.pace?.summary?.total_actual)}</span> },
                     { key: "total_pace", label: "Total Pace", numeric: true, render: (it) => {
                       const summary = it.pace?.summary || {};
                       const totalPct = summary.total_budget > 0 ? (summary.total_actual / summary.total_budget * 100) : 0;
