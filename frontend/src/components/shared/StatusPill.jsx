@@ -102,6 +102,7 @@ const STATUS = {
   used: ["Terpakai", "neutral"],
   cancelled: ["Dibatalkan", "danger"],
   canceled: ["Dibatalkan", "danger"],
+  voiding: ["Proses Batal", "info"],
   void: ["Void", "danger"],
   written_off: ["Written Off", "danger"],
   disposed: ["Disposed", "neutral"],

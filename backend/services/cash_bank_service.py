@@ -35,6 +35,7 @@ from core.db import get_db, serialize
 from utils.mongo_regex import prefix_match
 from core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from core.money import HALF_UP, cents_to_float, dual, read_cents, to_cents
+from core.status_labels import moved_on
 from services._finance import cash_balances
 from services._money.spec import mark as money_mark
 from services.master_refs import account_gl_slot, bank_gl_account
@@ -471,7 +472,7 @@ async def _get(col: str, doc_id: str, label: str) -> dict:
 async def submit_voucher(vid: str, *, user: dict) -> dict:
     v = await _get("cash_vouchers", vid, "Voucher")
     if v["status"] != "draft":
-        raise ValidationError(f"Hanya draft yang bisa diajukan (sekarang {v['status']})")
+        raise ValidationError(moved_on("Voucher ini", v["status"], "tidak bisa diajukan lagi"))
     return serialize(await claim_transition("cash_vouchers", vid, "draft", "submitted",
                                             set_fields={"submitted_at": _now()}))
 
@@ -538,9 +539,9 @@ async def approve_voucher(vid: str, *, user: dict, note: Optional[str] = None,
                           low_funds_reason: Optional[str] = None) -> dict:
     v = await _get("cash_vouchers", vid, "Voucher")
     if v["status"] in ("posting", "posted", "voiding", "void", "rejected"):
-        raise ConflictError(f"Voucher berstatus {v['status']} tidak bisa disetujui")
+        raise ConflictError(moved_on("Voucher ini", v["status"], "tidak bisa disetujui"))
     if v["status"] not in ("submitted", "draft"):
-        raise ValidationError(f"Voucher berstatus {v['status']} tidak bisa disetujui")
+        raise ValidationError(moved_on("Voucher ini", v["status"], "tidak bisa disetujui"))
     await _assert_can_approve(user, v["total"])
     override = await _sod("cash_voucher", v, user)   # P2-5: pembuat ≠ penyetuju
     out = await _post_voucher(vid, user=user, note=note, low_funds_reason=low_funds_reason)
@@ -553,7 +554,7 @@ async def reject_voucher(vid: str, *, user: dict, reason: Optional[str]) -> dict
     db = get_db()
     v = await _get("cash_vouchers", vid, "Voucher")
     if v["status"] != "submitted":
-        raise ValidationError(f"Hanya voucher yang menunggu persetujuan bisa ditolak (sekarang {v['status']})")
+        raise ValidationError(moved_on("Voucher ini", v["status"], "tidak bisa ditolak"))
     if not (reason or "").strip():
         raise ValidationError("Alasan penolakan wajib diisi", field="reason")
     await _assert_can_approve(user, v["total"])
@@ -576,7 +577,7 @@ async def void_voucher(vid: str, *, user: dict, reason: Optional[str]) -> dict:
     db = get_db()
     v = await _get("cash_vouchers", vid, "Voucher")
     if v["status"] in ("void", "rejected"):
-        raise ValidationError(f"Voucher sudah {v['status']}")
+        raise ValidationError(moved_on("Voucher ini", v["status"], "tidak bisa dibatalkan"))
     if not (reason or "").strip():
         raise ValidationError("Alasan pembatalan wajib diisi", field="reason")
     fields = {"void_reason": reason.strip(), "voided_by": user["id"]}
@@ -645,7 +646,7 @@ async def create_transfer(payload: dict, *, user: dict) -> dict:
     date = normalize_entry_date(payload.get("date") or today_str())
     await require_ref("outlets", payload.get("outlet_id"), field="outlet_id")
     doc = {
-        "id": str(uuid.uuid4()), "doc_no": await next_doc_no("TRF"), "date": date,
+        "id": str(uuid.uuid4()), "doc_no": None, "date": date,
         "outlet_id": payload.get("outlet_id") or None,
         "from_account_id": src["id"], "from_account_name": src.get("name"), "from_gl_account_id": src["gl_account_id"],
         "to_account_id": dst["id"], "to_account_name": dst.get("name"), "to_gl_account_id": dst["gl_account_id"],
@@ -660,6 +661,7 @@ async def create_transfer(payload: dict, *, user: dict) -> dict:
         await _assert_can_approve(user, amount)
         await _sod("fund_transfer", doc, user, action="post_now")
         await require_funds(src["id"], transfer_out(doc), user=user, reason=payload.get("low_funds_reason"))
+    doc["doc_no"] = await next_doc_no("TRF")      # paling akhir: yang ditahan di atas tidak memakan nomor
     await db.fund_transfers.insert_one(doc)
     await audit_log(user_id=user["id"], entity_type="fund_transfer", entity_id=doc["id"], action="create",
                     after={"doc_no": doc["doc_no"], "amount": amount})
@@ -707,9 +709,9 @@ async def approve_transfer(tid: str, *, user: dict, note: Optional[str] = None,
                            low_funds_reason: Optional[str] = None) -> dict:
     t = await _get("fund_transfers", tid, "Pemindahan dana")
     if t["status"] in ("posting", "posted", "voiding", "void", "rejected"):
-        raise ConflictError(f"Pemindahan dana berstatus {t['status']} tidak bisa disetujui")
+        raise ConflictError(moved_on("Pemindahan dana ini", t["status"], "tidak bisa disetujui"))
     if t["status"] != "submitted":
-        raise ValidationError(f"Pemindahan dana berstatus {t['status']} tidak bisa disetujui")
+        raise ValidationError(moved_on("Pemindahan dana ini", t["status"], "tidak bisa disetujui"))
     await _assert_can_approve(user, t["amount"])
     override = await _sod("fund_transfer", t, user)   # P2-5: pembuat ≠ penyetuju
     out = await _post_transfer(tid, user=user, low_funds_reason=low_funds_reason)
@@ -722,7 +724,7 @@ async def reject_transfer(tid: str, *, user: dict, reason: Optional[str]) -> dic
     db = get_db()
     t = await _get("fund_transfers", tid, "Pemindahan dana")
     if t["status"] != "submitted":
-        raise ValidationError(f"Hanya yang menunggu persetujuan bisa ditolak (sekarang {t['status']})")
+        raise ValidationError(moved_on("Pemindahan dana ini", t["status"], "tidak bisa ditolak"))
     if not (reason or "").strip():
         raise ValidationError("Alasan penolakan wajib diisi", field="reason")
     await _assert_can_approve(user, t["amount"])
@@ -735,7 +737,7 @@ async def void_transfer(tid: str, *, user: dict, reason: Optional[str]) -> dict:
     db = get_db()
     t = await _get("fund_transfers", tid, "Pemindahan dana")
     if t["status"] in ("void", "rejected"):
-        raise ValidationError(f"Pemindahan dana sudah {t['status']}")
+        raise ValidationError(moved_on("Pemindahan dana ini", t["status"], "tidak bisa dibatalkan"))
     if not (reason or "").strip():
         raise ValidationError("Alasan pembatalan wajib diisi", field="reason")
     fields = {"void_reason": reason.strip(), "voided_by": user["id"]}

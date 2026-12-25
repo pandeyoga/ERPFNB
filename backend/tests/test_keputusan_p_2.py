@@ -591,3 +591,175 @@ def test_cancelling_an_incentive_at_the_same_time_as(app, db, monkeypatch, other
         else:
             assert gone and await db.journal_entries.count_documents({"source_type": "reversal"}) == 1
     run(go())
+
+
+# ───────────────────────────── uji layar paket P: batas per tanggal hitung, dasar penjualan, hari kerja kembali ke toko ─────
+
+def test_m365_limit_follows_the_day_the_incentive_is_calculated(app, db):  # noqa: F811
+    """Jalan penguji: batas diganti di tengah bulan. Hitungan sesudahnya memakai batas baru, hitungan sebelumnya tetap diperiksa
+    dengan batas di tanggal hitungnya; pesan penolakan menyebut angka batas dan sejak kapan berlaku."""
+    async def go():
+        from core.clock import date_label, days_ago_str, today_str
+        from services import business_rules_service as br
+        from services.control_limits import get_limit
+        u = await team(db)
+        await sales(db, u, 0, 10_000_000)
+        flat = (await scheme(app, u, code="F", rule_type="flat_per_target", target_sales=1, flat_amount=600_000)).json()["data"]
+        calc = lambda: call(app, "POST", f"{INC}/calculate", {"scheme_id": flat["id"], "period": P}, user=u["hr"])  # noqa: E731
+        r = await calc()
+        assert r.status_code == 400 and "5%" in msg(r) and "batas bawaan" in msg(r), msg(r)
+
+        async def rule(pct: float, since: str) -> None:
+            x = await br.create_rule({"rule_type": "control_limits_policy", "scope_type": "group", "scope_id": "*",
+                                      "rule_data": {"incentive_max_pct": pct}, "effective_from": since}, user=u["fm"], replace=True)
+            await br.activate_rule(x["id"], user=u["fm"], replace=True)
+        await rule(0.055, days_ago_str(3))                       # sesudah tanggal 1 bulan insentifnya
+        r = await calc()
+        assert r.status_code == 400 and "5,5%" in msg(r) and date_label(days_ago_str(3)) in msg(r), msg(r)
+        r = await scheme(app, u, 0.07, code="LEBIH")
+        assert r.status_code == 400 and "5,5%" in msg(r) and date_label(days_ago_str(3)) in msg(r), msg(r)
+        await rule(0.075, today_str())
+        got = await calc()
+        assert got.status_code == 200, got.text
+        cap, by = await get_limit("incentive_max_pct")
+        assert (cap, by["effective_from"]) == (0.075, today_str())
+        # hitungan 2 hari lalu diperiksa dengan batas di tanggal hitungnya, juga saat disetujui hari ini
+        rid = got.json()["data"]["id"]
+        await db.incentive_runs.update_one({"id": rid}, {"$set": {"calculated_at": f"{days_ago_str(2)}T03:00:00+00:00"}})
+        r = await call(app, "POST", f"{INC}/{rid}/approve", user=u["fm"])
+        assert r.status_code == 400 and "5,5%" in msg(r) and date_label(days_ago_str(2)) in msg(r), msg(r)
+    run(go())
+
+
+def test_m365_scheme_can_be_changed_and_switched_off(app, db):  # noqa: F811
+    async def go():
+        u = await team(db)
+        await sales(db, u, 0, 10_000_000)
+        s = (await scheme(app, u, 0.05)).json()["data"]
+        url = f"/api/hr/incentive-schemes/{s['id']}"
+        r = await call(app, "PATCH", url, {"rule_data": {"pct": 0.06}}, user=u["hr"])
+        assert r.status_code == 400 and "6%" in msg(r)
+        r = await call(app, "PATCH", url, {"employee_ids": []}, user=u["hr"])
+        assert r.status_code == 400 and "penerima" in msg(r)
+        got = await ok(app, "PATCH", url, {"rule_data": {"pct": 0.025}, "employee_ids": ["e-1"], "name": "Skema baru"}, user=u["hr"])
+        assert (got["rule_data"]["pct"], got["employee_ids"], got["name"], got["code"]) == (0.025, ["e-1"], "Skema baru", s["code"])
+        run_ = await ok(app, "POST", f"{INC}/calculate", {"scheme_id": s["id"], "period": P}, user=u["hr"])
+        assert run_["total_amount"] == 250_000 and [a["employee_id"] for a in run_["allocations"]] == ["e-1"]
+        log = await db.audit_log.find_one({"entity_type": "incentive_scheme", "entity_id": s["id"], "action": "update"})
+        assert log["before"]["rule_data"] == {"pct": 0.05} and log["after"]["rule_data"] == {"pct": 0.025}
+        await ok(app, "PATCH", url, {"active": False}, user=u["hr"])
+        r = await call(app, "POST", f"{INC}/calculate", {"scheme_id": s["id"], "period": P}, user=u["hr"])
+        assert r.status_code == 400 and "tidak aktif" in msg(r)
+        await limit({"incentive_max_pct": 0.02}, user=u["fm"])          # batas diturunkan selagi mati: tidak bisa dihidupkan lagi
+        r = await call(app, "PATCH", url, {"active": True}, user=u["hr"])
+        assert r.status_code == 400 and "2%" in msg(r)
+        assert (await call(app, "PATCH", url, {"active": False}, user=u["om"])).status_code == 403
+        assert (await call(app, "PATCH", "/api/hr/incentive-schemes/tidak-ada", {"active": False}, user=u["hr"])).status_code == 404
+    run(go())
+
+
+def test_m365_zero_incentive_is_not_waiting_to_be_posted(app, db):  # noqa: F811
+    """Target tidak tercapai → Rp 0: tidak ada yang dibayar, jadi tidak dihitung menunggu di beranda HR."""
+    async def go():
+        from services._hr.incentive import count_pending_runs, pending_runs
+        u = await team(db)
+        await sales(db, u, 0, 10_000_000)
+        flat = {"rule_type": "flat_per_target", "flat_amount": 100_000}
+        for code, target in (("NOL", 90_000_000), ("ADA", 1_000_000)):
+            s = (await scheme(app, u, code=code, target_sales=target, **flat)).json()["data"]
+            await ok(app, "POST", f"{INC}/calculate", {"scheme_id": s["id"], "period": P}, user=u["hr"])
+        assert await db.incentive_runs.count_documents({}) == 2
+        assert await count_pending_runs(P) == 1 and [r["total_amount"] for r in await pending_runs(P)] == [100_000]
+    run(go())
+
+
+SC_CALC = {"period": P, "outlet_id": "o-1", "lb_pct": 0, "ld_pct": 0}
+
+
+def test_sc_changed_sales_cannot_be_posted_anyway(app, db):  # noqa: F811
+    """"Tetap posting" hanya untuk bulan yang belum selesai. Penjualan yang sudah berubah harus dihitung ulang dulu."""
+    async def go():
+        u = await team(db)
+        await sales(db, u, 1_000_000)
+        s = await counted(app, u)
+        # jalan penguji paket D: HR menghitung → penjualan dibuka kembali → disetujui orang kedua, lewat kedua pintu
+        await reopened(app, db, u)
+        quick = {"entity_type": "service_charge", "entity_id": s["id"], "action": "approve"}
+        for path, body in ((f"{SC}/{s['id']}/approve", None), ("/api/approvals/quick-action", quick)):
+            r = await call(app, "POST", path, body, user=u["fm"])
+            assert r.status_code == 409 and "dibuka kembali" in msg(r), r.text
+        await sales(db, u, 1_000_000)                            # disahkan lagi dengan angka yang sama → tidak perlu hitung ulang
+        await ok(app, "POST", f"{SC}/{s['id']}/approve", user=u["fm"])
+        await reopened(app, db, u)
+        r = await call(app, "POST", f"{SC}/{s['id']}/post", {"confirm_incomplete": True}, user=u["fm"])
+        assert r.status_code == 409 and _code(r) == "SERVICE_CHARGE_HELD" and "dibuka kembali" in msg(r), r.text
+        await sales(db, u, 800_000)
+        for body in (None, {"confirm_incomplete": True}):
+            r = await call(app, "POST", f"{SC}/{s['id']}/post", body, user=u["fm"])
+            assert r.status_code == 409 and _code(r) == "SERVICE_CHARGE_HELD" and "menghitung ulang" in msg(r), r.text
+        seen = await ok(app, "GET", f"{SC}/{s['id']}", user=u["fm"])
+        assert seen["approve_blocked"] == msg(r) and not seen["post_warnings"]
+        assert await db.journal_entries.count_documents({"source_type": "service_charge"}) == 0
+        again = await ok(app, "POST", f"{SC}/calculate", SC_CALC, user=u["hr"])
+        assert again["id"] == s["id"] and again["gross_service"] == 800_000
+        for step in ("approve", "post"):
+            await ok(app, "POST", f"{SC}/{s['id']}/{step}", user=u["fm"])
+    run(go())
+
+
+def test_m362_hr_returns_the_sheet_to_the_store(app, db):  # noqa: F811
+    async def go():
+        u = await team(db)
+        await sales(db, u, 1_000_000)
+        back = lambda why, who="hr": call(app, "POST", f"{WD}/return", {"period": P, "outlet_id": "o-1", "reason": why}, user=u[who])  # noqa: E731
+        r = await back("Hari Karyawan 2 keliru")
+        assert r.status_code == 409 and "belum dikirim" in msg(r), r.text
+        s = await counted(app, u)
+        assert (await back("ya")).status_code == 400
+        assert (await back("Hari Karyawan 2 keliru", "om")).status_code == 403
+        assert (await back("Hari Karyawan 2 keliru")).status_code == 200
+        sheet = await ok(app, "GET", f"{WD}?period={P}&outlet_id=o-1", user=u["om"])
+        assert sheet["status"] == "draft" and sheet["return_reason"] == "Hari Karyawan 2 keliru" and sheet["returned_by_name"]
+        n = await db.notifications.find_one({"user_id": u["om"]["id"], "body": {"$regex": "Hari Karyawan 2 keliru"}})
+        assert n and n["link"].startswith("/outlet/workdays")
+        r = await call(app, "POST", f"{SC}/{s['id']}/approve", user=u["fm"])         # hitungan dari lembar itu ditahan
+        assert r.status_code == 409 and _code(r) == "SERVICE_CHARGE_HELD", r.text
+        await ok(app, "PUT", WD, days_body(submit=False, e_2=20), user=u["om"])      # simpan dulu: alasannya masih terlihat
+        assert (await ok(app, "GET", f"{WD}?period={P}&outlet_id=o-1", user=u["om"]))["return_reason"]
+        sent = await ok(app, "PUT", WD, days_body(e_2=20), user=u["om"])
+        assert sent["status"] == "submitted" and not sent["return_reason"]
+        await ok(app, "POST", f"{SC}/calculate", SC_CALC, user=u["hr"])
+        for step in ("approve", "post"):
+            await ok(app, "POST", f"{SC}/{s['id']}/{step}", user=u["fm"])
+        assert (await back("Terlambat membetulkan")).status_code == 409
+    run(go())
+
+
+def test_m362_return_and_posting_at_once_one_wins(app, db, monkeypatch):  # noqa: F811
+    """Dikembalikan ke toko tepat saat keuangan memposting: terkunci atau ditahan, tidak pernah dibukukan dari lembar yang
+    sudah dikembalikan."""
+    async def go():
+        u = await team(db)
+        await sales(db, u, 1_000_000)
+        s = await counted(app, u)
+        await ok(app, "POST", f"{SC}/{s['id']}/approve", user=u["fm"])
+        yield_db_ops(monkeypatch)
+        res = await race(call(app, "POST", "/api/hr/workdays/return", {"period": P, "outlet_id": "o-1", "reason": "Hari keliru"}, user=u["hr"]),
+                         call(app, "POST", f"{SC}/{s['id']}/post", user=u["fm"]))
+        assert sorted(r.status_code for r in res[0]) == [200, 409], _show(res[0])
+        sheet = await db.service_charge_workdays.find_one({"period": P, "outlet_id": "o-1"})
+        posted = await db.journal_entries.count_documents({"source_type": "service_charge", "source_id": s["id"]})
+        assert (sheet["status"], posted) in (("draft", 0), ("submitted", 1))
+    run(go())
+
+
+def test_wrong_status_messages_use_the_words_on_screen(app, db):  # noqa: F811
+    """Pesan penolakan memakai nama status seperti di layar, bukan kode ("calculated", "draft")."""
+    async def go():
+        u = await team(db)
+        await sales(db, u, 1_000_000)
+        s = await counted(app, u)
+        i = await ok(app, "POST", f"{INC}/calculate", {"scheme_id": (await scheme(app, u)).json()["data"]["id"], "period": P}, user=u["hr"])
+        for r in (await call(app, "POST", f"{SC}/{s['id']}/post", user=u["fm"]), await call(app, "POST", f"{INC}/{i['id']}/post", user=u["fm"])):
+            assert r.status_code == 400 and "berstatus Menunggu persetujuan" in msg(r), msg(r)
+    run(go())

@@ -92,6 +92,19 @@ test("pembuat: melihat alasan pengembalian, mengajukan lagi, atau membatalkan dr
   await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/ar/invoices/i1/cancel", { reason: "Ganda" }));
 });
 
+test("draf yang dikembalikan: manajer yang bukan penyusunnya tidak ditawari Ajukan lagi", async () => {
+  show(MANAGER, { ...DRAFT, returned_at: "2026-12-25T03:00:00+00:00", return_reason: "Harga salah" });
+  await first("draft-returned-INV-1");
+  expect(screen.queryAllByTestId("resubmit-invoice-INV-1")).toHaveLength(0);
+});
+
+test("draf yang dibatalkan: alasannya terbaca di rincian dan tidak ikut dihitung di kartu jumlah", async () => {
+  show(STAFF, { ...DRAFT, status: "cancelled", cancelled_reason: "Pelanggan batal", outstanding: 0 });
+  expect(screen.getByTestId("ar-kpi-count")).toHaveTextContent(/0$/);
+  await act(async () => { fireEvent.click(await first("view-invoice-INV-1")); });
+  expect(await screen.findByTestId("invoice-detail-cancelled")).toHaveTextContent("Dibatalkan: Pelanggan batal");
+});
+
 test("buat invoice: Rp 0 atau tanpa deskripsi tidak terkirim; sesudah tersimpan formulirnya kosong lagi", async () => {
   show(STAFF);
   const open = async () => { await act(async () => { fireEvent.click(await first("create-invoice-btn")); }); };

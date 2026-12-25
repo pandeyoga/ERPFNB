@@ -29,7 +29,7 @@ import { confirmApprove } from "@/components/shared/approvalDecision";
 import { postMoneyOut, withReason } from "@/components/shared/lowFunds";
 import { toast } from "sonner";
 import {
-  accountOption, canApproveAmount, canDecideOwn, errMsg, fundsShort, hasSodOverride, periodOptions, useCashAccounts,
+  SUBMIT_LABEL, SUBMIT_NOTE, accountOption, canApproveAmount, canDecideOwn, canPostNow, errMsg, fundsShort, periodOptions, useCashAccounts,
 } from "./cashBankShared";
 
 const PERIODS = periodOptions();
@@ -64,7 +64,7 @@ function TransferDialog({ open, onOpenChange, accounts, threshold, onSaved }) {
   // Setoran kas toko: tokonya dicatat supaya umur uang tunai per toko terhitung benar (M-006)
   const isDeposit = from?.type === "cash" && scopedOutlets.length > 1;
   const lowFunds = amount > 0 ? fundsShort(from, amount + (Number(form.fee) || 0)) : null;
-  const canPost = canApproveAmount(user, amount, threshold) && hasSodOverride(user);   // posting sendiri = SoD
+  const canPost = canPostNow(user, amount, threshold, "finance.voucher.create");
 
   const submit = async (postNow) => {
     if (!form.from_account_id || !form.to_account_id) return toast.error("Pilih rekening asal & tujuan");
@@ -153,6 +153,7 @@ function TransferDialog({ open, onOpenChange, accounts, threshold, onSaved }) {
           {amount > Number(threshold || 0) && (
             <p className="text-xs text-amber-800 dark:text-amber-400">Di atas {fmtRp(threshold)} — perlu persetujuan Finance Manager.</p>
           )}
+          {!canPost && <p className="text-xs text-muted-foreground" data-testid="cb-transfer-submit-note">{SUBMIT_NOTE}</p>}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>Batal</Button>
@@ -161,7 +162,7 @@ function TransferDialog({ open, onOpenChange, accounts, threshold, onSaved }) {
               Simpan & Posting
             </Button>
           )}
-          <Button onClick={() => submit(false)} disabled={saving} data-testid="cb-transfer-submit">Ajukan</Button>
+          <Button onClick={() => submit(false)} disabled={saving} data-testid="cb-transfer-submit">{SUBMIT_LABEL}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

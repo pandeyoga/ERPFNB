@@ -108,8 +108,8 @@ export default function HRHome() {
         <div className="space-y-1" data-testid="hr-tips-service">
           <h3 className="text-sm md:text-base font-semibold">Tips Service Charge</h3>
           <p className="text-muted-foreground">
-            Service charge auto-pull dari validated daily sales. Tetapkan persen LB/LD
-            kemudian alokasi otomatis berdasarkan hari kerja default 22 hari.
+            Diambil dari penjualan harian yang sudah divalidasi, dipotong L&amp;B dan L&amp;D, lalu dibagi menurut hari
+            kerja yang diisi dan dikirim manajer toko. Manajer keuangan menyetujui dan mempostingnya.
           </p>
         </div>
         <div className="space-y-1" data-testid="hr-tips-payroll">

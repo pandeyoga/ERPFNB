@@ -82,3 +82,11 @@ test("membatalkan kasbon yang belum dicairkan wajib beralasan", async () => {
   fireEvent.click(screen.getByTestId("advance-cancel-dialog-confirm"));
   await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/hr/advances/a1/cancel", { reason: "Karyawan batal" }));
 });
+
+test("sudah dicairkan: alasan saldo kurang terbaca di barisnya", async () => {
+  mockGet.mockResolvedValue({ data: { data: [{ ...row, payment_date: "2026-12-22", low_funds_notes: [
+    { at: "2026-12-22T03:00:00+00:00", by_name: "Manajer Uji", reason: "Setoran masuk sore ini" }] }] } });
+  render(<AdvancePayouts />);
+  fireEvent.click(await screen.findByTestId("advance-payouts-tab-paid"));
+  expect((await screen.findAllByText(/Saldo kurang, dilanjutkan Manajer Uji: Setoran masuk sore ini/)).length).toBeGreaterThan(0);
+});

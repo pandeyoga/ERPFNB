@@ -76,6 +76,13 @@ class WorkdaysIn(BodyIn):
     submit: bool = False
 
 
+class WorkdaysReturnIn(BodyIn):
+    """POST /api/hr/workdays/return — HR mengembalikan lembar ke toko; alasan (≥ 5 huruf) diperiksa service."""
+    period: Annotated[str, StringConstraints(strict=True, pattern=r"^\d{4}-(0[1-9]|1[0-2])$")]
+    outlet_id: Id
+    reason: Optional[Text] = None
+
+
 class ServiceChargeCalcIn(BodyIn):
     """POST /api/hr/service-charges/calculate — `lb_pct`/`ld_pct` pecahan 0–1 (batas 0,5 dicek service). Hari kerjanya dari
     lembar hari kerja toko (M-362), bukan dari body ini."""
@@ -117,6 +124,15 @@ class IncentiveSchemeIn(BodyIn):
     rule_data: Optional[IncentiveRuleDataIn] = None
     employee_ids: Optional[list[Id]] = Field(None, max_length=1000)
     notes: Optional[Text] = None
+
+
+class IncentiveSchemePatchIn(BodyIn):
+    """PATCH /api/hr/incentive-schemes/{id} — kode, cakupan, dan jenis skema tidak bisa diganti."""
+    name: Optional[Short] = None
+    rule_data: Optional[IncentiveRuleDataIn] = None
+    employee_ids: Optional[list[Id]] = Field(None, max_length=1000)
+    notes: Optional[Text] = None
+    active: Optional[bool] = None
 
 
 class IncentiveCalcIn(BodyIn):

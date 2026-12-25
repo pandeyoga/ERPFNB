@@ -111,6 +111,11 @@ export function canApproveAmount(user, amount, threshold) {
  *  EKSPLISIT `finance.sod.override` — `*` tidak termasuk (sama dengan server, `services/_approval/permissions.py`). */
 export const SOD_OVERRIDE = "finance.sod.override";
 export const hasSodOverride = (user) => ((user && user.permissions) || []).includes(SOD_OVERRIDE);
+/** "Simpan & Posting" = membuat, menyetujui, sekaligus dikecualikan dari aturan dua orang. Yang lain hanya mengajukan. */
+export const canPostNow = (user, amount, threshold, createPerm) => permitted(user, createPerm) && canApproveAmount(user, amount, threshold)
+  && hasSodOverride(user);
+export const SUBMIT_LABEL = "Ajukan untuk disetujui";
+export const SUBMIT_NOTE = "Sesudah diajukan, dokumen ini baru masuk pembukuan bila disetujui orang lain yang berwenang.";
 /** Pembuat, atau yang ikut menyusunnya (`sod_user_ids`: pengubah draf invoice, M-473). */
 export const isComposer = (user, doc) => [doc.created_by, ...(doc.sod_user_ids || [])].includes(user?.id);
 export const canDecideOwn = (user, doc) => !doc || !user || !isComposer(user, doc) || hasSodOverride(user);

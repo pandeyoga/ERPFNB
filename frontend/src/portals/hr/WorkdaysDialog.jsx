@@ -11,7 +11,7 @@ import DataTable from "@/components/shared/DataTable";
 import EmptyState from "@/components/shared/EmptyState";
 import StatusPill from "@/components/shared/StatusPill";
 import { confirmDiscard } from "@/components/shared/UnsavedChanges";
-import WorkdaysSheet, { WORKDAYS_STATUS } from "@/components/shared/WorkdaysSheet";
+import WorkdaysSheet, { workdaysPill } from "@/components/shared/WorkdaysSheet";
 import { fmtQty, periodJakarta, periodLabel } from "@/lib/format";
 
 /** `start` = { period, outletId } saat dibuka (dari tautan notifikasi atau formulir hitung); null = tertutup. */
@@ -70,7 +70,7 @@ export default function WorkdaysDialog({ start, onClose }) {
                 { key: "staff", label: "Orang", numeric: true, render: (r) => (r.missing && r.status !== "empty" ? `${r.staff} (${r.missing} kosong)` : r.staff) },
                 { key: "total_days", label: "Hari kerja", numeric: true, render: (r) => fmtQty(r.total_days) },
                 { key: "status", label: "Status", align: "center", sortable: true,
-                  render: (r) => <StatusPill status={WORKDAYS_STATUS[r.status][0]} label={WORKDAYS_STATUS[r.status][1]} /> },
+                  render: (r) => <StatusPill status={workdaysPill(r)[0]} label={workdaysPill(r)[1]} /> },
               ]}
               rows={rows.map((r) => ({ ...r, id: r.outlet_id }))}
               loading={loading}

@@ -179,4 +179,6 @@ async def list_ebupot_jobs(period: Optional[str] = None) -> list[dict]:
     if period:
         q["period"] = period
     items = await get_db().ebupot_export_jobs.find(q, {"csv": 0}).sort("created_at", -1).limit(20).to_list(20)
-    return [serialize(i) for i in items]
+    from services._inventory.notices import user_names
+    names = await user_names(i.get("created_by") for i in items)
+    return [{**serialize(i), "created_by_name": names.get(i.get("created_by"))} for i in items]

@@ -46,7 +46,7 @@ light + dark. Semua angka di bawah adalah ukuran terhitung (computed) pada lebar
   lain `fmtNumber(x, 1)` (88,6 hari). Kalimat server: `utils/rupiah` (`rp`, `angka`, `persen`). `.toFixed()` atau
   `{x_pct}%` mentah memakai titik desimal → ERROR `ds.decimal-point`. Isian jumlah: `QtyInput` + `parseQty` (koma atau
   titik), bukan `type="number"` yang membuang koma. "1.500" di kotak jumlah meragukan (1500 atau 1,5): ditanyakan, tidak
-  ditebak.
+  ditebak; tombol lain ditahan sampai dijawab (`hooks/useAnswerFirst`).
 - Daftar panjang menyebut jumlahnya ("Menampilkan 1–50 dari 268"): `DataTable pageSize` bila semua baris sudah dimuat,
   `TablePager` bila halaman diminta ke server.
 - Bobot: isi **400** (default, tanpa kelas), label/kontrol **500** (`font-medium`), judul & nilai KPI **600**
