@@ -237,7 +237,8 @@ class OpnameSession(BaseDoc):
     doc_no: Optional[str] = None
     outlet_id: str
     period: str  # YYYY-MM
-    opname_date: str
+    opname_date: str  # tanggal pembukuan (bulan lalu = hari terakhirnya)
+    counted_on: Optional[str] = None  # hari menghitung
     status: str = "in_progress"  # in_progress / submitted / approved
     counted_by_user_ids: list[str] = Field(default_factory=list)
     lines: list[dict] = Field(default_factory=list)

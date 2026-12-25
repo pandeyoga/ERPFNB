@@ -236,7 +236,8 @@ async def explain_for_session(session_id: str, user: dict, *, top_n: Optional[in
     for ln in sess.get("lines") or []:
         if ln.get("counted_qty") is None:
             continue
-        system_qty = float(ln.get("system_qty") or 0)
+        booked_against = ln.get("system_qty_at_submit")                  # sudah diajukan: pembanding yang dibukukan
+        system_qty = float((ln.get("system_qty") if booked_against is None else booked_against) or 0)
         counted_qty = float(ln.get("counted_qty") or 0)
         variance = counted_qty - system_qty
         # money-ok: harga satuan (ADR-0004), bukan nominal

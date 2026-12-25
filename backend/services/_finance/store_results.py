@@ -19,8 +19,10 @@ from services._finance.reports import _pl_net, pl_section, profit_loss_between
 from services._finance.scope import LedgerScope, coerce_scope
 
 BADGE = "Belum opname: laba belum final"
-# Mutasi barang rusak/pindah toko bisa menyentuh akun HPP tanpa opname; itu bukan HPP bulan berjalan.
-_NOT_OPNAME = frozenset({"adjustment", "transfer"})
+# Mutasi barang rusak/pindah toko bisa menyentuh akun HPP tanpa opname; itu bukan HPP bulan berjalan. Jurnal opname tidak
+# membuktikan bulannya sudah diopname: opname bulan lalu bisa mencatat sebagian kekurangannya di bulan ini (tanggal
+# dibukukan), jadi yang dipakai sesi opnamenya sendiri.
+_NOT_OPNAME = frozenset({"adjustment", "transfer", "opname"})
 
 
 async def pl_rows(date_from: Optional[str] = None, date_to: Optional[str] = None, *, scope: Optional[LedgerScope] = None,
@@ -63,8 +65,8 @@ def outlets_scope(outlet_ids: Optional[list[str]]) -> LedgerScope:
 
 async def opname_gaps(date_from: str, date_to: str, *, scope: Optional[LedgerScope] = None,
                       rows: Optional[list[dict]] = None) -> dict[str, list[str]]:
-    """{bulan: [toko]} yang di rentang itu punya penjualan tetapi HPP-nya belum dibukukan: tidak ada opname yang dibukukan dan
-    tidak ada jurnal HPP. `rows` = hasil `pl_rows` rentang yang sama bila pemanggil sudah membacanya."""
+    """{bulan: [toko]} yang di rentang itu punya penjualan tetapi HPP-nya belum dibukukan: tidak ada opname bulan itu yang dibukukan
+    dan tidak ada jurnal HPP lain. `rows` = hasil `pl_rows` rentang yang sama bila pemanggil sudah membacanya."""
     from services._inventory import reads as inventory_reads
     if rows is None:
         rows = await pl_rows(date_from, date_to, scope=scope)

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
+from core.clock import local_date_str
 from core.db import get_db
 from services._inventory import movement_types as MT
 from utils.query_parts import put, put_range
@@ -76,6 +77,71 @@ async def usage_since(since: str, *, item: Any = None, outlet: Any = None) -> di
     return out
 
 
+# Bukan barang yang benar-benar keluar-masuk: koreksi catatan, jadi tetap ikut stok pembanding hitungan opname.
+_BOOK_ONLY = frozenset({MT.OPNAME_DIFF, MT.OPENING})
+_BY_CLICK = frozenset({MT.TRANSFER_IN, MT.TRANSFER_OUT})     # `movement_date` = tanggal dokumen; barangnya bergerak saat diklik
+
+
+async def moved_after(outlet_id: str, since: dict[str, dict[Optional[str], str]]) -> dict[str, dict]:
+    """Barang yang keluar-masuk SESUDAH dihitung: `{item_id: {"qty": Σ, "batches": {batch_id: Σ}}}`. `since` = waktu hitung
+    per barang (`None`) dan per batch.
+
+    Yang tidak termasuk (barangnya sudah/belum ada waktu dihitung, hanya terlambat dicatat): dokumen bertanggal sebelum hari
+    menghitung, bahan terbuang yang dilaporkan sebelum dihitung lalu baru disahkan, dan koreksi catatan."""
+    db = get_db()
+    rows = await db.inventory_movements.find(
+        {"deleted_at": None, "outlet_id": outlet_id, "item_id": {"$in": list(since)},
+         "created_at": {"$gt": min(t for by in since.values() for t in by.values())}},
+        {"_id": 0, "item_id": 1, "qty": 1, "movement_type": 1, "movement_date": 1, "created_at": 1, "reason": 1, "ref_id": 1,
+         "batches": 1}).to_list(None)
+    kind = {id(m): MT.normalize(m.get("movement_type")) for m in rows}
+    adjust = {m.get("ref_id") for m in rows if kind[id(m)] == MT.ADJUSTMENT}
+    reported = {d["id"]: d["created_at"] async for d in db.adjustments.find(
+        {"id": {"$in": list(adjust)}}, {"_id": 0, "id": 1, "created_at": 1})} if adjust else {}
+
+    def after(m: dict, at: str) -> bool:
+        k = kind[id(m)]
+        if k in _BOOK_ONLY or (k == MT.ADJUSTMENT and m.get("reason") == "correction"):
+            return False
+        if k not in _BY_CLICK and str(m.get("movement_date") or "")[:10] < (local_date_str(at) or ""):
+            return False
+        return ((k == MT.ADJUSTMENT and reported.get(m.get("ref_id"))) or m["created_at"]) > at
+
+    out: dict[str, dict] = {}
+    for m in rows:
+        by = since[m["item_id"]]
+        hit = out.setdefault(m["item_id"], {"qty": 0.0, "batches": {}})
+        if after(m, by[None]):
+            hit["qty"] = round(hit["qty"] + float(m.get("qty") or 0), 6)
+        for a in m.get("batches") or []:
+            at = by.get(a.get("batch_id"))
+            if at and after(m, at):
+                hit["batches"][a["batch_id"]] = round(hit["batches"].get(a["batch_id"], 0.0) + float(a.get("qty") or 0), 6)
+    return out
+
+
+async def lowest_stock_since(outlet_id: str, item_ids: Any, day: str) -> dict[str, float]:
+    """{item_id: stok terendah} dari akhir `day` sampai sekarang, menurut tanggal mutasi. Pengurangan bertanggal `day` yang
+    tidak melebihi angka ini tidak membuat stok per tanggal mana pun minus."""
+    rows = await get_db().inventory_movements.aggregate([
+        {"$match": {"deleted_at": None, "outlet_id": outlet_id, "item_id": {"$in": list(item_ids)}}},
+        {"$group": {"_id": {"i": "$item_id", "d": "$movement_date"}, "qty": {"$sum": "$qty"}}},
+    ]).to_list(None)
+    days: dict[str, dict[str, float]] = {}
+    for r in rows:
+        d = max(str(r["_id"].get("d") or "")[:10], day)
+        by = days.setdefault(r["_id"]["i"], {day: 0.0})
+        by[d] = by.get(d, 0.0) + float(r["qty"] or 0)
+    out = {}
+    for item, by in days.items():
+        level, low = 0.0, None
+        for d in sorted(by):
+            level = round(level + by[d], 6)
+            low = level if low is None else min(low, level)
+        out[item] = low or 0.0
+    return out
+
+
 async def negative_stock_pair_count() -> int:
     """Jumlah pasangan (item × toko) bersaldo qty negatif."""
     rows = await get_db().inventory_movements.aggregate([
@@ -89,8 +155,10 @@ async def negative_stock_pair_count() -> int:
 
 # ───────────────────────────── opname ─────────────────────────────
 
-def _op_q(*, status: Any = None, outlet: Any = None, date_from=None, date_to=None) -> dict:
+def _op_q(*, status: Any = None, outlet: Any = None, date_from=None, date_to=None, period_to: Optional[str] = None) -> dict:
+    """Tanggal = `opname_date` (tanggal pembukuannya); `period_to` = opname untuk bulan itu atau sebelumnya."""
     q: dict = {"deleted_at": None}
+    put_range(q, "period", lte=period_to)
     put(q, "status", status)
     put(q, "outlet_id", outlet)
     return put_range(q, "opname_date", gte=date_from, lte=date_to)

@@ -1,5 +1,6 @@
-/** Ringkasan sebelum opname dibukukan (M-189): berapa barang dihitung, nilai selisih, dan barang yang hitungannya jauh dari
- * stok sistem. Tiap barang jauh dicentang satu per satu; angkanya dari server (`submit-preview`) terhadap stok saat ini. */
+/** Ringkasan sebelum opname dibukukan (M-189): berapa barang dihitung, nilai selisih, per tanggal berapa dicatat (M-030),
+ * barang yang keluar-masuk sesudah dihitung, dan barang yang hitungannya jauh dari stok sistem. Tiap barang jauh dicentang
+ * satu per satu; angkanya dari server (`submit-preview`) terhadap stok saat dihitung. */
 import { useEffect, useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -7,15 +8,16 @@ import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
-import { fmtQty, fmtRp } from "@/lib/format";
+import { fmtDate, fmtQty, fmtRp, periodLabel } from "@/lib/format";
 import { signedQty } from "./adjustmentTypes";
 
-export default function OpnameSubmitDialog({ preview, busy, onClose, onConfirm }) {
+export default function OpnameSubmitDialog({ preview, busy, onClose, onConfirm, onIncludeMoved }) {
   const [sure, setSure] = useState({});
   useEffect(() => { setSure({}); }, [preview]);
   if (!preview) return null;
   const { counted_items: counted, total_items: total, gain_value: gain, loss_value: loss, net_value: net, large,
-    needs_approval: waits, abs_value: size, approval_limit_idr: limit, unpriced = [], pending_waste: waste = [] } = preview;
+    needs_approval: waits, abs_value: size, approval_limit_idr: limit, unpriced = [], pending_waste: waste = [],
+    book_date: bookDate, counted_on: countedOn, period, today, late_items: lateItems = 0, late_value: lateValue = 0, moved = [] } = preview;
   const left = total - counted;
   const pending = large.filter((r) => !sure[r.item_id]).length;
   return (
@@ -31,6 +33,17 @@ export default function OpnameSubmitDialog({ preview, busy, onClose, onConfirm }
               : "Selisih langsung dibukukan ke stok dan jurnal, dan hitungan tidak bisa diubah lagi."}
           </DialogDescription>
         </DialogHeader>
+        {bookDate && (
+          <div className="text-sm space-y-1" data-testid="opn-submit-booking">
+            <p><b>Selisihnya dicatat per {fmtDate(bookDate)}</b> (periode {periodLabel(period)}{countedOn && countedOn !== bookDate ? `, dihitung ${fmtDate(countedOn)}` : ""}).</p>
+            {lateItems > 0 && (
+              <p className="text-muted-foreground" data-testid="opn-submit-late">
+                Kecuali kekurangan {fmtRp(lateValue)} dari {lateItems} barang, yang dicatat {waits ? "pada hari disahkan" : `per ${fmtDate(today)}`}: per
+                {" "}{fmtDate(bookDate)} stoknya belum sebanyak itu, jadi pasti habis sesudahnya.
+              </p>
+            )}
+          </div>
+        )}
         {waits && (
           <p className="text-sm rounded-lg border border-amber-500/40 bg-amber-500/10 p-3" data-testid="opn-submit-waits">
             Besar selisih (lebih + kurang) <b>{fmtRp(size)}</b>{limit > 0 ? <>, di atas batas {fmtRp(limit)}</> : null}. Menunggu disahkan
@@ -53,6 +66,23 @@ export default function OpnameSubmitDialog({ preview, busy, onClose, onConfirm }
             <b>{left} barang belum dihitung.</b> Jumlahnya dianggap sama dengan catatan, jadi stoknya tidak berubah. Pilih
             {" "}<b>Periksa lagi</b> bila masih ada yang harus dihitung.
           </p>
+        )}
+        {moved.length > 0 && (
+          <section aria-labelledby="opn-moved-title" data-testid="opn-submit-moved">
+            <h3 id="opn-moved-title" className="text-sm font-semibold">{moved.length} barang tercatat keluar atau masuk sesudah dihitung</h3>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              Tidak dianggap selisih. Pilih <b>Sudah ikut terhitung</b> bila waktu menghitung barangnya memang sudah datang atau sudah diambil.
+            </p>
+            <ul className="mt-2 max-h-48 overflow-y-auto divide-y divide-border/50 border-y border-border/50">
+              {moved.map((r) => (
+                <li key={r.item_id} className="flex items-center gap-3 py-1.5 text-sm">
+                  <span className="min-w-0 flex-1"><span className="font-medium">{r.item_name}</span> <span className="tabular-nums">{signedQty(r.qty)} {r.unit || ""}</span></span>
+                  <Button size="sm" variant="outline" disabled={busy} onClick={() => onIncludeMoved(r.item_id)}
+                    aria-label={`${r.item_name} sudah ikut terhitung`} data-testid={`opn-moved-${r.item_id}`}>Sudah ikut terhitung</Button>
+                </li>
+              ))}
+            </ul>
+          </section>
         )}
         {large.length > 0 && (
           <section aria-labelledby="opn-large-title">

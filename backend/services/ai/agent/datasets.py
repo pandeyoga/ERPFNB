@@ -333,7 +333,8 @@ DATASETS: dict[str, Dataset] = {d.id: d for d in [
         "total_budget": F("total_budget", "money", "Total budget"),
     }, "", "period_start", "outlet_id", "brand_id"),
     Dataset("opname_lines", "Hasil stock opname per item (selisih sistem vs hitung)", "opname_sessions", INV_PERMS, {
-        "opname_date": F("opname_date", "date", "Tanggal opname"), "doc_no": F("doc_no", label="No. opname"),
+        "opname_date": F("opname_date", "date", "Tanggal dibukukan"), "counted_on": F("counted_on", "date", "Tanggal dihitung"),
+        "period": F("period", label="Periode"), "doc_no": F("doc_no", label="No. opname"),
         "outlet_id": _o(), "status": F("status"), "item_id": F("lines.item_id", "str", "Item", "items"),
         "system_qty": F("lines.system_qty", "num", "Qty sistem"), "counted_qty": F("lines.counted_qty", "num", "Qty hitung"),
         "variance": F("lines.variance", "num", "Selisih qty"), "variance_value": F("lines.variance_value", "money", "Nilai selisih"),
