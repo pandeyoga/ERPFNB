@@ -32,6 +32,7 @@ import PeriodClosingHub from "./PeriodClosingHub";
 import FinanceReportsHub from "./FinanceReportsHub";
 import FinancePaymentsHub, { PaymentsHubRedirect } from "./FinancePaymentsHub";
 import FinanceTaxHub from "./FinanceTaxHub";
+import StaffPayHub from "./StaffPayHub";
 
 function LegacyPaymentRedirect() {
   const { id } = useParams();
@@ -53,6 +54,7 @@ export default function FinancePortal() {
       <Route path="ap" element={g(["finance.payment", "finance.ap.read"], <FinancePaymentsHub area="ap" />)} />
       <Route path="cash-bank" element={g(["finance.cash_bank.read", "finance.voucher", "finance.bank_reconciliation", "finance.cash.read"], <FinancePaymentsHub area="cash" />)} />
       <Route path="ar" element={g("finance.ar", <FinancePaymentsHub area="ar" />)} />
+      <Route path="staff-pay" element={g(["finance.advance.disburse", "finance.staff_pay.approve"], <StaffPayHub />)} />
       <Route path="payments-hub" element={<PaymentsHubRedirect />} />
       <Route path="payments" element={<LegacyRedirect to="/finance/ap?tab=payments" />} />
       <Route path="payments/new" element={g("finance.payment.create", <PaymentForm />)} />

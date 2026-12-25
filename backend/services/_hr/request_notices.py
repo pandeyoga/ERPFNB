@@ -18,7 +18,7 @@ _MINE = {"employee_advance": ("kasbon", "Kasbon"), "leave_request": ("cuti", "Cu
          "reimbursement": ("reimburse", "Reimburse"), "overtime": ("lembur", "Lembur")}
 
 
-async def _account_of(entity: dict) -> Optional[str]:
+async def account_of(entity: dict) -> Optional[str]:
     """Akun karyawan pemilik pengajuan: pengaju (`user_id`) atau akun yang tertaut ke `employee_id`; nonaktif → None."""
     if entity.get("user_id"):
         return entity["user_id"]
@@ -31,7 +31,7 @@ async def _account_of(entity: dict) -> Optional[str]:
 
 async def own_request_link(entity_type: str, entity: dict, user_id: str) -> Optional[str]:
     """Tautan Pengajuan Saya bila `user_id` adalah karyawan pemilik pengajuan ini; None = bukan pengajuannya sendiri."""
-    if entity_type not in _MINE or await _account_of(entity) != user_id:
+    if entity_type not in _MINE or await account_of(entity) != user_id:
         return None
     return f"/me?tab={_MINE[entity_type][0]}"
 
@@ -42,7 +42,7 @@ async def tell_employee(entity_type: str, entity: dict, *, approved: bool, actor
     yang gagal tidak membatalkan putusan (dikirim ulang oleh outbox)."""
     tab, label = _MINE[entity_type]
     try:
-        uid = await _account_of(entity)
+        uid = await account_of(entity)
         if not uid or uid in (actor.get("id"), already_told):
             return
         verdict = "disetujui" if approved else "ditolak"

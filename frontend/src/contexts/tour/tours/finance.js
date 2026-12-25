@@ -220,7 +220,7 @@ const financePaymentRequestsTour = {
     {
       target: "[data-testid='pay-new-btn']",
       title: "Buat Payment",
-      content: "Klik **Buat Payment** untuk pembayaran baru. Tautkan ke GR/AP untuk traceability penuh; PAY masuk approval sebelum dibayar.",
+      content: "Klik **Buat Payment** untuk pembayaran baru. Tautkan ke GR/AP untuk traceability penuh; PAY masuk approval sebelum dibayar. Bila saldo buku rekeningnya kurang, penyetuju diperingatkan dan wajib menulis alasan. Yang sudah dibayar bisa **diajukan batal** dari halamannya, lalu disahkan orang lain.",
       placement: "bottom",
       variant: "tip",
     },
@@ -338,7 +338,7 @@ const financeARInvoicesTour = {
     {
       target: "[data-testid='create-invoice-btn']",
       title: "Buat Invoice",
-      content: "Klik **+ Invoice** untuk buat invoice ke customer. Isi detail, nominal, dan jatuh tempo. Invoice otomatis ter-journal sebagai piutang.",
+      content: "Klik **Buat Invoice** untuk membuat **draf** tagihan: isi customer, baris, dan jatuh tempo. Draf itu dikirim oleh **manajer keuangan lain** (tombol Kirim invoice di daftar ini atau di Pusat Persetujuan). Jurnal piutang baru dibuat saat dikirim.",
       placement: "bottom",
       variant: "tip",
     },

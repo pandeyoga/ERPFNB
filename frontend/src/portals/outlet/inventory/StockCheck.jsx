@@ -18,12 +18,15 @@ import StatusPill from "@/components/shared/StatusPill";
 import TablePager from "@/components/shared/TablePager";
 import { fmtRp, fmtNumber, fmtQty } from "@/lib/format";
 import { useDebounce } from "@/hooks/useDebounce";
+import { useAuth } from "@/lib/auth";
+import { canOpenPath } from "@/lib/unifiedNav";
 import { useOutletScopeCtx } from "../OutletScopeContext";
 
 const PER_PAGE = 100;
 const EMPTY = { rows: [], total: 0, summary: {} };
 
 export default function StockCheck() {
+  const { user } = useAuth();
   const { scopedOutlets, outletId, currentOutlet } = useOutletScopeCtx();
   const [data, setData] = useState(EMPTY);
   const [loading, setLoading] = useState(true);
@@ -92,11 +95,13 @@ export default function StockCheck() {
             <Button variant="outline" onClick={load} data-testid="stock-check-refresh">
               <RefreshCw className="h-4 w-4" /> Muat ulang
             </Button>
-            <Button variant="outline" asChild>
-              <Link to="/inventory/opname" data-testid="stock-check-opname">
-                Mulai Opname <ArrowRight className="h-4 w-4" />
-              </Link>
-            </Button>
+            {canOpenPath(user, "/inventory/opname") && (
+              <Button variant="outline" asChild>
+                <Link to="/inventory/opname" data-testid="stock-check-opname">
+                  Mulai Opname <ArrowRight className="h-4 w-4" />
+                </Link>
+              </Button>
+            )}
           </>
         }
       />

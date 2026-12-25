@@ -2,10 +2,10 @@
 import uuid
 from typing import Optional
 
-from core.money import HALF_UP, MoneyError, dual, sum_cents, to_cents
+from core.money import HALF_UP, MoneyError, cents_to_float, dual, sum_cents, to_cents
 from services._money.spec import mark
 from services._outlet_budget._common import (
-    _now, audit_log, get_db, serialize, NotFoundError, ValidationError,
+    _now, audit_log, get_db, other_budget_sen, serialize, NotFoundError, ValidationError,
 )
 from services._outlet_budget.actuals import compute_actuals, compute_pace
 
@@ -18,12 +18,18 @@ def _budget_sen(payload: dict, field: str) -> int:
         raise ValidationError(f"{field} harus berupa angka", field=field) from None
 
 
+def _view(doc: dict) -> dict:
+    """Anggaran untuk layar + `other_budget` (bagian "lain", turunan dari total)."""
+    return {**serialize(doc), "other_budget": cents_to_float(other_budget_sen(doc))}
+
+
 async def set_budget(payload: dict, *, user: dict) -> dict:
     """Create or update a single outlet+period budget.
 
     Idempotent on (outlet_id, period_type, period_key) — if exists, update in place.
     Supports two modes:
-      - per_bucket: stores kdo_budget, fdo_budget, bdo_budget separately
+      - per_bucket: stores kdo_budget, fdo_budget, bdo_budget separately; total = ketiganya + `other_budget` (opsional,
+        M-082: untuk pembelian selain dapur/bar/floor; tidak dikirim = yang sudah ada dipertahankan)
       - combined:   stores a single combined_budget that covers all 3 sources
     """
     db = get_db()
@@ -43,6 +49,12 @@ async def set_budget(payload: dict, *, user: dict) -> dict:
 
     kdo, fdo, bdo, combined = (_budget_sen(payload, f"{b}_budget") for b in ("kdo", "fdo", "bdo", "combined"))
 
+    existing = await db.outlet_budgets.find_one({
+        "outlet_id": outlet_id,
+        "period_type": period_type,
+        "period_key": period_key,
+        "deleted_at": None,
+    })
     # Normalize totals based on mode:
     # - In combined mode, the per-bucket values are reset to 0 (single pool only).
     # - In per_bucket mode, combined_budget is reset to 0.
@@ -51,14 +63,9 @@ async def set_budget(payload: dict, *, user: dict) -> dict:
         total = combined
     else:
         combined = 0
-        total = sum_cents((kdo, fdo, bdo))      # Σ sen persis (dulu Σ float)
+        other = _budget_sen(payload, "other_budget") if payload.get("other_budget") is not None else other_budget_sen(existing or {})
+        total = sum_cents((kdo, fdo, bdo, other))      # Σ sen persis (dulu Σ float)
 
-    existing = await db.outlet_budgets.find_one({
-        "outlet_id": outlet_id,
-        "period_type": period_type,
-        "period_key": period_key,
-        "deleted_at": None,
-    })
     if existing:
         await db.outlet_budgets.update_one(
             {"id": existing["id"]},
@@ -82,7 +89,7 @@ async def set_budget(payload: dict, *, user: dict) -> dict:
         doc = await db.outlet_budgets.find_one({"id": existing["id"]})
         await audit_log(user_id=user["id"], entity_type="outlet_budget",
                         entity_id=existing["id"], action="update")
-        return serialize(doc)
+        return _view(doc)
 
     doc = {
         "id": str(uuid.uuid4()),
@@ -110,7 +117,7 @@ async def set_budget(payload: dict, *, user: dict) -> dict:
     await db.outlet_budgets.insert_one(doc)
     await audit_log(user_id=user["id"], entity_type="outlet_budget",
                     entity_id=doc["id"], action="create")
-    return serialize(doc)
+    return _view(doc)
 
 
 async def bulk_set(payload: dict, *, user: dict) -> dict:
@@ -142,7 +149,7 @@ async def get_budget(budget_id: str) -> dict:
     doc = await db.outlet_budgets.find_one({"id": budget_id, "deleted_at": None})
     if not doc:
         raise NotFoundError("OutletBudget")
-    return serialize(doc)
+    return _view(doc)
 
 
 async def list_budgets(
@@ -166,7 +173,7 @@ async def list_budgets(
     docs = await db.outlet_budgets.find(q).sort([("outlet_id", 1)]).to_list(None)
     out = []
     for d in docs:
-        sd = serialize(d)
+        sd = _view(d)
         if include_actuals:
             actuals = await compute_actuals(d["outlet_id"], d["period_start"], d["period_end"])
             sd["actuals"] = actuals

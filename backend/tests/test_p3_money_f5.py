@@ -21,6 +21,7 @@ import mongomock_motor
 import pytest
 
 from core import db as core_db
+from tests.kasbon import no_advance_cap, pay_advance
 
 
 def _user(code: str, **kw) -> dict:
@@ -109,6 +110,7 @@ async def _payroll_world(db) -> dict:
                                   "advance_date": "2026-10-05", "reason": "Keperluan keluarga"}, user=A)
     await adv.submit_advance_for_approval(a["id"], user=A)
     await adv.approve_advance(a["id"], user=B)
+    await pay_advance(db, a["id"])
     # penjualan harian tervalidasi → service charge & insentif November
     pm = await db.payment_methods.find_one({"code": "CASH"})
     for day, rev, scv in (("2026-11-10", 6_123_456.78, 306_172.84), ("2026-11-20", 4_111_111.11, 205_555.57)):
@@ -511,6 +513,7 @@ def test_f5_advance_schedule_cents_half_up(db, frozen):
         await _base(db)
         await db.employees.insert_one({"id": "e-9", "code": "E-9", "full_name": "Karyawan 9", "outlet_id": "o-1",
                                        "status": "active", "deleted_at": None})
+        await no_advance_cap()
         a = await adv.create_advance({"employee_id": "e-9", "principal": 100.05, "terms_months": 2,
                                       "advance_date": "2026-12-01", "reason": "Uji"}, user=A)
         return a, await db.employee_advances.find_one({"id": a["id"]})

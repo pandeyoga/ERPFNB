@@ -148,3 +148,48 @@ test("sesi yang salah dimulai bisa dibatalkan; sesudahnya tidak bisa diisi lagi"
   expect(await screen.findByTestId("opn-closed-note")).toHaveTextContent("dibatalkan (salah toko)");
   expect(screen.queryByTestId("opn-submit")).toBeNull();
 });
+
+// ---- M-187: selisih di atas batas menunggu disahkan orang lain ----
+const WAITING = { ...SESS, status: "awaiting_approval", approval_limit_idr: 500000, variance_abs_value: 1180000, variance_gain_value: 0, variance_loss_value: 1180000,
+  people: { started_by: "Rina", counted_by: ["Rina", "Budi"], submitted_by: "Budi" }, lines: [{ ...line("Beras", 20.9, 0.9), system_qty_at_submit: 20.9, variance: -20, variance_value: -1180000 }],
+  viewer: { can_approve: true, can_reject: true } };
+
+test("ringkasan sebelum diajukan menyebut batas dan bahwa stok belum berubah", async () => {
+  preview = { ...preview, large: [], abs_value: 1180000, approval_limit_idr: 500000, needs_approval: true, unpriced: ["Sedotan"], pending_waste: [] };
+  mockPost.mockResolvedValue(bungkus({ ...SESS, status: "awaiting_approval" }));
+  await buka();
+  await klik("opn-submit");
+  const note = await screen.findByTestId("opn-submit-waits");
+  expect(note).toHaveTextContent("500.000");
+  expect(note).toHaveTextContent("Stok belum berubah sampai disahkan");
+  expect(screen.getByTestId("opn-submit-unpriced")).toHaveTextContent("Sedotan");
+  await klik("opn-submit-confirm");
+  expect(toast.success).toHaveBeenCalledWith(expect.stringContaining("setelah disahkan"));
+});
+
+test("sesi yang menunggu: besar selisih, siapa menghitung, lalu disahkan", async () => {
+  mockGet.mockImplementation(() => Promise.resolve(bungkus(WAITING)));
+  render(<><OpnameSession /><ConfirmDialogHost /></>);
+  const panel = await screen.findByTestId("opn-outcome");
+  expect(panel).toHaveTextContent("Stok belum berubah");
+  expect(panel).toHaveTextContent("1.180.000");
+  expect(panel).toHaveTextContent("Rina, Budi");
+  expect(screen.queryByTestId("opn-submit")).toBeNull();
+  await klik("opn-approve");
+  await act(async () => { fireEvent.click(screen.getAllByRole("button", { name: "Setujui" }).pop()); });
+  expect(mockPost).toHaveBeenCalledWith("/inventory/opname/s1/approve", {});
+});
+
+test("yang ikut menghitung tidak bisa mengesahkan, alasannya terbaca", async () => {
+  mockGet.mockImplementation(() => Promise.resolve(bungkus({ ...WAITING, viewer: { can_approve: false, can_reject: false, reason: "Anda ikut menghitung opname ini." } })));
+  render(<OpnameSession />);
+  expect(await screen.findByTestId("opn-approve-blocked")).toHaveTextContent("ikut menghitung");
+  expect(screen.queryByTestId("opn-approve")).toBeNull();
+});
+
+test("ditolak: alasannya tampil dan hitungan bisa dibetulkan lagi", async () => {
+  mockGet.mockImplementation(() => Promise.resolve(bungkus({ ...SESS, rejected_reason: "Hitung ulang beras", people: { rejected_by: "Sari" } })));
+  render(<OpnameSession />);
+  expect(await screen.findByTestId("opn-rejected-note")).toHaveTextContent("Hitung ulang beras");
+  expect(screen.getByTestId("opn-submit")).toBeEnabled();
+});

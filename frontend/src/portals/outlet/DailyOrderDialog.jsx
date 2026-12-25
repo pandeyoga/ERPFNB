@@ -16,7 +16,7 @@ import { promptDialog } from "@/components/shared/confirmDialog";
 import { fmtDate, fmtDateTime, fmtRp } from "@/lib/format";
 import { canCancelDailyOrder, dailyOrderHint, dailyOrderKind, dailyOrderLabel, lineName } from "./dailyOrderKinds";
 import DailyOrderForm from "./DailyOrderForm";
-import useDailyOrderBudgetBlock from "./useDailyOrderBudgetBlock";
+import useBudgetBlock from "@/hooks/useBudgetBlock";
 
 const errorText = (e, fallback) => e.response?.data?.errors?.[0]?.message || fallback;
 
@@ -38,7 +38,7 @@ function OrderDetail({ id, onClose, onChanged, onEdit, onReorder }) {
   const [order, setOrder] = useState(null);
   const [error, setError] = useState("");
   const [acting, setActing] = useState(false);
-  const budget = useDailyOrderBudgetBlock();
+  const budget = useBudgetBlock();
 
   const load = useCallback(async () => {
     setError("");

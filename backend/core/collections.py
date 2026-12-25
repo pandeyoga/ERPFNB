@@ -87,6 +87,7 @@ STATUS_DELEGATES: dict[str, tuple[str, ...]] = {
         "ai_actions", "ar_invoices", "bank_recon_sessions", "budget_increase_requests", "cash_vouchers", "credit_notes",
         "employee_advances", "fixed_assets", "fund_transfers", "goods_receipts", "import_batches", "incentive_runs",
         "manual_journal_requests",   # P3/L-42: pengajuan JE `posting` macet → posted (bukti jurnal) / dilepas ke submitted
+        "opname_sessions",           # M-187: pengajuan/pengesahan opname macet → dibukukan (bukti jurnal) / dilepas
         "payment_requests", "payment_runs", "payroll_cycles", "petty_cash_transactions",
         "reservations",              # P4: DP `refunding` macet → refunded (bukti jurnal) / dilepas ke status asal
         "rfqs", "service_charge_periods", "transfers", "urgent_purchases", "vouchers"),
@@ -152,8 +153,10 @@ _ALL: tuple[Coll, ...] = (
          note="Batch & kedaluwarsa per (toko, item, batch): qty_remaining FEFO, tanpa biaya (ADR-0013); tulis HANYA "
               "lewat services/_inventory/batches.py (dipanggil record_movements/reverse_movements)."),
     Coll("transfers", "inventory", "inventory", owners=("services/_inventory/", "services/inventory_service.py")),
-    Coll("adjustments", "inventory", "inventory", owners=("services/inventory_service.py",)),
-    Coll("opname_sessions", "inventory", "inventory", owners=("services/_inventory/reads.py", "services/inventory_service.py", "services/smart_import/")),
+    Coll("adjustments", "inventory", "inventory", owners=("services/_inventory/opname_approval.py", "services/_inventory/store_waste.py",
+                                                          "services/inventory_service.py")),
+    Coll("opname_sessions", "inventory", "inventory", owners=("services/_inventory/opname_approval.py", "services/_inventory/reads.py",
+                                                              "services/inventory_service.py", "services/smart_import/")),
     Coll("stock_locks", "inventory", "inventory", owners=("services/inventory_service.py",)),
     Coll("menu_items", "inventory", "inventory", owners=("routers/menu_master.py", "services/menu_recipe_service.py", "services/smart_import/")),
     Coll("recipes", "inventory", "inventory", owners=("services/menu_recipe_service.py",)),

@@ -1,7 +1,6 @@
 /**
- * Re-usable dialog displayed when PR creation is blocked by the Outlet
- * Operational Budget guard. Lets Outlet Manager submit an increase request
- * with reason — then auto-retries the PR submission.
+ * Pembelian toko (pesanan harian, PR, belanja mendadak) ditahan anggaran: tampilkan sisanya, dan pemegang izin
+ * `outlet_budget.request_increase` bisa langsung meminta tambahan.
  */
 import { useState } from "react";
 import { AlertCircle, X, Send } from "lucide-react";
@@ -15,7 +14,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import { fmtRp } from "@/lib/format";
-import { BUCKET_COLORS, submitIncreaseRequest } from "@/lib/outletBudgetApi";
+import { useAuth } from "@/lib/auth";
+import { BUCKET_COLORS, bucketLabel, submitIncreaseRequest } from "@/lib/outletBudgetApi";
 
 /**
  * Props:
@@ -27,6 +27,8 @@ import { BUCKET_COLORS, submitIncreaseRequest } from "@/lib/outletBudgetApi";
  *   onSubmitted: fn(req)  — called after request submitted
  */
 export default function BudgetBlockDialog({ open, onClose, verdict, outletId, relatedPrId, onSubmitted }) {
+  const { can } = useAuth();
+  const mayRequest = can("outlet_budget.request_increase");
   const [amount, setAmount] = useState("");
   const [reason, setReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -81,7 +83,7 @@ export default function BudgetBlockDialog({ open, onClose, verdict, outletId, re
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <AlertCircle className="h-5 w-5 text-amber-800 dark:text-amber-400" />
-            PR Diblokir oleh Budget
+            Melebihi budget toko
           </DialogTitle>
           <DialogDescription>
             {reason_kind === "NO_BUDGET"
@@ -89,10 +91,8 @@ export default function BudgetBlockDialog({ open, onClose, verdict, outletId, re
               : reason_kind === "BUCKET_ZERO"
                 ? (mode === "combined"
                     ? "Budget gabungan periode ini 0. Ajukan permintaan budget lebih dulu."
-                    : "Budget kelompok ini 0 di periode berjalan. Ajukan penambahan budget lebih dulu.")
-                : (mode === "combined"
-                    ? "Nilainya melebihi sisa budget gabungan. Ajukan penambahan budget, lalu kirim lagi setelah disetujui."
-                    : "Nilainya melebihi sisa budget. Ajukan penambahan budget, lalu kirim lagi setelah disetujui.")}
+                    : "Budget bagian ini 0 di periode berjalan. Ajukan penambahan budget lebih dulu.")
+                : `Nilainya melebihi sisa budget ${bucketLabel(bucket)}. Ajukan penambahan budget, lalu kirim lagi setelah disetujui.`}
           </DialogDescription>
         </DialogHeader>
 
@@ -105,18 +105,13 @@ export default function BudgetBlockDialog({ open, onClose, verdict, outletId, re
               </Badge>
             </div>
             <div>
-              <span className="text-muted-foreground">Bucket PR:</span>{" "}
-              <Badge variant="outline" style={{ borderColor: BUCKET_COLORS[verdict?.bucket] || "#0ea5e9" }}>
-                {(verdict?.bucket || "").toUpperCase()}
+              <span className="text-muted-foreground">Budget yang terlampaui:</span>{" "}
+              <Badge variant="outline" style={{ borderColor: BUCKET_COLORS[requestBucket] }} data-testid="block-bucket">
+                {bucketLabel(requestBucket)}
               </Badge>
-              {mode === "combined" && (
-                <span className="text-xs text-muted-foreground ml-2">
-                  → consume dari pool <strong>GABUNGAN</strong>
-                </span>
-              )}
             </div>
             <div>
-              <span className="text-muted-foreground">PR Total:</span>{" "}
+              <span className="text-muted-foreground">Nilai pembelian ini:</span>{" "}
               <strong>{fmtRp(verdict?.pr_total)}</strong>
             </div>
             {verdict?.remaining != null && (
@@ -133,7 +128,7 @@ export default function BudgetBlockDialog({ open, onClose, verdict, outletId, re
             )}
           </div>
 
-          {budget_id ? (
+          {budget_id && mayRequest ? (
             <>
               <div>
                 <Label htmlFor="amt">Jumlah Penambahan (Rp)</Label>
@@ -160,6 +155,10 @@ export default function BudgetBlockDialog({ open, onClose, verdict, outletId, re
                 />
               </div>
             </>
+          ) : budget_id ? (
+            <div className="text-sm text-muted-foreground" data-testid="block-no-permission">
+              Hubungi manajer toko untuk mengajukan tambahan budget di menu Outlet › Budget Toko.
+            </div>
           ) : (
             <div className="text-sm text-muted-foreground">
               Executive belum menetapkan budget periode ini. Hubungi tim Executive langsung.
@@ -171,7 +170,7 @@ export default function BudgetBlockDialog({ open, onClose, verdict, outletId, re
           <Button variant="outline" onClick={onClose} disabled={submitting}>
             <X className="h-4 w-4 mr-1" /> Tutup
           </Button>
-          {budget_id && (
+          {budget_id && mayRequest && (
             <Button onClick={submit} disabled={submitting} className="gap-2" data-testid="block-btn-submit">
               <Send className="h-4 w-4" /> {submitting ? "Mengirim…" : "Kirim Request"}
             </Button>

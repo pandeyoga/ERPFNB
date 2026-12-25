@@ -17,9 +17,10 @@ import DataTable from "@/components/shared/DataTable";
 import EmptyState from "@/components/shared/EmptyState";
 import PeriodLockBanner from "@/components/shared/PeriodLockBanner";
 import OutletScopePicker from "@/components/shared/OutletScopePicker";
+import { FormActionBar, confirmDiscard, useDirtyState } from "@/components/shared/UnsavedChanges";
 import useOutletScope from "@/hooks/useOutletScope";
 import useOutletScopeGuard from "@/hooks/useOutletScopeGuard";
-import { fmtNumber, fmtRp, todayJakartaISO } from "@/lib/format";
+import { fmtNumber, fmtQty, fmtRp, todayJakartaISO } from "@/lib/format";
 import { toast } from "sonner";
 import GRConditionCell from "./GRCondition";
 import UnlinkedItemNote from "./UnlinkedItemNote";
@@ -33,7 +34,8 @@ const lineDiscount = (l) => (l.po_qty ? (Number(l.po_discount) || 0) * (Number(l
 const lineNet = (l) => (Number(l.qty_received) || 0) * Number(l.po_unit_cost ?? l.unit_cost ?? 0) - lineDiscount(l);
 const pctDiff = (a, b) => (b ? ((Number(a) - Number(b)) / Number(b)) * 100 : 0);
 
-export default function GRForm() {
+/** `receivingPath` (M-160): formulir dibuka dari Barang Datang di portal Persediaan/Outlet — sesudah simpan kembali ke sana. */
+export default function GRForm({ receivingPath }) {
   const navigate = useNavigate();
   const [search] = useSearchParams();
   const fromPO = search.get("po");
@@ -43,6 +45,8 @@ export default function GRForm() {
   const [loadingPO, setLoadingPO] = useState(Boolean(fromPO));
   const [periodLocked, setPeriodLocked] = useState(false);
   const [poInfo, setPoInfo] = useState(null);
+  const [loadError, setLoadError] = useState("");
+  const [trackFlags, setTrackFlags] = useState({});
   const [form, setForm] = useState({
     po_id: fromPO || "",
     vendor_id: "", vendor_name: "",
@@ -54,6 +58,7 @@ export default function GRForm() {
     lines: [{ item_name: "", item_id: null, qty_ordered: 0, qty_received: 1, unit: "pcs", unit_cost: 0, condition_note: "", qty_rejected: 0, reject_reason: "" }],
     notes: "",
   });
+  const { dirty, markSaved } = useDirtyState(form, !loadingPO && outletsLoaded && (!outletId || Boolean(form.outlet_id)));
 
   // Sync outletId → form.outlet_id (auto-select on load)
   useEffect(() => {
@@ -73,59 +78,42 @@ export default function GRForm() {
 
   // Remove manual outlet fetch — handled by useOutletScope above
 
-  // If PO id present, prefill
+  // Dari PO: baris yang masih ditunggu + sisanya (M-160: bacaan sempit, tanpa izin baca PO)
   useEffect(() => {
     if (!fromPO) return;
     setLoadingPO(true);
-    api.get("/procurement/pos", { params: { per_page: 100 } })
-      .then(async res => {
-        let po = (unwrap(res) || []).find(p => p.id === fromPO);
-        if (!po) {
-          // CTL-14: fetch directly instead of relying on the first 100 POs
-          try { po = unwrap(await api.get(`/procurement/pos/${fromPO}`)); } catch { po = null; }
-        }
-        if (!po) return;
-        // CTL-14: default qty = remaining after previous GRs
-        const received = {};
-        try {
-          const grs = unwrap(await api.get("/procurement/grs", { params: { po_id: po.id, per_page: 100 } })) || [];
-          grs.filter(g => g.po_id === po.id && g.status === "posted").forEach(g =>
-            (g.lines || []).forEach(l => {
-              if (l.po_line_index != null) received[l.po_line_index] = (received[l.po_line_index] || 0) + Number(l.qty_received || 0);
-            }));
-        } catch { /* ignore */ }
-        // Nama vendor untuk field vendor yang terkunci (dokumen PO hanya menyimpan vendor_id)
-        let vendorName = po.vendor_name || "";
-        if (!vendorName && po.vendor_id) {
-          try { vendorName = unwrap(await api.get(`/master/vendors/${po.vendor_id}`))?.name || ""; } catch { /* ignore */ }
-        }
+    setLoadError("");
+    api.get(`/procurement/receivable-pos/${encodeURIComponent(fromPO)}`)
+      .then(res => {
+        const po = unwrap(res);
         setPoInfo(po);
+        setTrackFlags(Object.fromEntries(po.lines.map(ln => [ln.item_id, { batch: ln.track_batch, expiry: ln.track_expiry }])));
         setForm(f => ({
           ...f,
           po_id: po.id,
           vendor_id: po.vendor_id,
-          vendor_name: vendorName,
+          vendor_name: po.vendor_name || "",
           outlet_id: po.outlet_id || "",
-          payment_terms_days: po.payment_terms_days || 30,
-          lines: (po.lines || []).map((ln, idx) => ({
-            po_line_index: idx,
+          payment_terms_days: po.payment_terms_days ?? 30,
+          lines: po.lines.map(ln => ({
+            po_line_index: ln.po_line_index,
             item_id: ln.item_id, item_name: ln.item_name,
-            qty_ordered: ln.qty || 0,
-            qty_received: Math.max(0, (ln.qty || 0) - (received[idx] || 0)),
-            unit: ln.unit, unit_cost: ln.unit_cost || 0, po_unit_cost: ln.unit_cost || 0,
-            po_qty: ln.qty || 0, po_discount: ln.discount || 0, po_tax_rate: ln.tax_rate || 0,
+            qty_ordered: ln.qty, qty_remaining: ln.qty_remaining, qty_received: ln.qty_remaining,
+            unit: ln.unit, unit_cost: ln.unit_cost, po_unit_cost: ln.unit_cost,
+            po_qty: ln.qty, po_discount: ln.discount, po_tax_rate: ln.tax_rate,
             condition_note: "", qty_rejected: 0, reject_reason: "",
-          })).filter(l => l.qty_received > 0),
+          })),
         }));
-        // Sync outlet picker with PO's outlet
         if (po.outlet_id) setOutletId(po.outlet_id);
       })
-      .catch(() => {})
+      .catch(e => {
+        setForm(f => ({ ...f, lines: [] }));
+        setLoadError(e.response?.data?.errors?.[0]?.message || "PO gagal dimuat. Periksa jaringan, lalu buka lagi.");
+      })
       .finally(() => setLoadingPO(false));
   }, [fromPO, setOutletId]);
 
   // L-48 / ADR-0013: item dengan pelacakan batch/kedaluwarsa (master item) wajib No. Batch / Tanggal Kedaluwarsa.
-  const [trackFlags, setTrackFlags] = useState({});
   const lineItemIds = form.lines.map(l => l.item_id).filter(Boolean).join(",");
   useEffect(() => {
     const missing = [...new Set(lineItemIds.split(",").filter(id => id && !(id in trackFlags)))];
@@ -196,7 +184,7 @@ export default function GRForm() {
         invoice_no: form.invoice_no,
         invoice_date: form.invoice_date || null,
         tax_rate: form.po_id ? undefined : taxFraction(form.tax_rate),      // dari PO: tarif tiap baris PO
-        payment_terms_days: Number(form.payment_terms_days || 30),
+        payment_terms_days: receivingPath ? undefined : Number(form.payment_terms_days === "" ? 30 : form.payment_terms_days),      // penerima barang: termin ikut PO
         lines: lines.map(l => ({
           po_line_index: l.po_line_index,
           item_id: l.item_id, item_name: l.item_name,
@@ -217,7 +205,8 @@ export default function GRForm() {
       if (gr.status === "rejected") toast.warning(`GR ${gr.doc_no}: seluruh kiriman ditolak — dicatat tanpa stok, jurnal, dan tagihan.`);
       else if (gr.match_status === "variance") toast.warning(`GR ${gr.doc_no} di-posting, tetapi harga invoice berbeda dari PO. Hutangnya belum bisa dibayar sampai Finance menyetujui selisihnya.`);
       else toast.success(`GR ${gr.doc_no} di-posting. Stok & jurnal terbuat.`);
-      navigate("/procurement/gr");
+      markSaved();
+      navigate(receivingPath || "/procurement/gr");
     } catch (e) {
       toast.error(e.response?.data?.errors?.[0]?.message || "Gagal posting");
     } finally { setSaving(false); }
@@ -226,20 +215,15 @@ export default function GRForm() {
   return (
     <div className="space-y-3 lg:space-y-4 max-w-5xl mx-auto" data-testid="gr-form-page">
       <div data-testid="gr-form-header">
-        <Button variant="ghost" size="sm" onClick={() => navigate(-1)} className="-ml-2 mb-1" data-testid="gr-form-back">
+        <Button variant="ghost" size="sm" onClick={async () => { if (await confirmDiscard()) navigate(receivingPath || -1); }} className="-ml-2 mb-1" data-testid="gr-form-back">
           <ArrowLeft /> Kembali
         </Button>
         <PageHeader
           icon={PackageOpen}
-          title="Posting Goods Receipt"
+          title={receivingPath ? "Terima Barang" : "Posting Goods Receipt"}
           subtitle={poInfo ? undefined : "Catat barang yang diterima dari vendor. Stok & jurnal AP terbentuk otomatis."}
           className="mb-0 md:mb-0"
           testId="gr-form-page-header"
-          actions={
-            <Button onClick={save} disabled={saving || periodLocked} data-testid="gr-save">
-              <Save /> {saving ? "Memposting…" : "Posting GR"}
-            </Button>
-          }
         >
           {poInfo && (
             <span className="inline-flex items-center text-xs px-2 py-1 rounded-full glass-input" data-testid="gr-form-po-badge">
@@ -272,7 +256,9 @@ export default function GRForm() {
         </div>
         <div className="space-y-1">
           <Label className="text-xs md:text-sm font-medium">Outlet tujuan *</Label>
-          <OutletScopePicker
+          {fromPO ? (
+            <Input disabled aria-label="Outlet tujuan" value={poInfo?.outlet_name || (loadingPO ? "Memuat…" : "—")} className="glass-input" data-testid="gr-outlet-locked" />
+          ) : <OutletScopePicker
             value={form.outlet_id}
             onChange={(id) => {
               setOutletId(id);
@@ -284,7 +270,7 @@ export default function GRForm() {
             placeholder="Pilih outlet"
             className="[&>button]:min-w-0 [&>button]:flex-1"
             data-testid="gr-outlet"
-          />
+          />}
         </div>
         <div className="space-y-1">
           <Label htmlFor="gr-receive-date" className="text-xs md:text-sm font-medium">Tanggal terima</Label>
@@ -314,12 +300,14 @@ export default function GRForm() {
             </div>
           </div>
         )}
-        <div className="space-y-1">
-          <Label htmlFor="gr-terms-days" className="text-xs md:text-sm font-medium">Termin pembayaran (hari)</Label>
-          <Input id="gr-terms-days" type="number" min="0" value={form.payment_terms_days}
-            onChange={e => setForm(f => ({ ...f, payment_terms_days: e.target.value }))}
-            className="glass-input" data-testid="gr-terms-days" />
-        </div>
+        {!receivingPath && (
+          <div className="space-y-1">
+            <Label htmlFor="gr-terms-days" className="text-xs md:text-sm font-medium">Termin pembayaran (hari)</Label>
+            <Input id="gr-terms-days" type="number" min="0" value={form.payment_terms_days}
+              onChange={e => setForm(f => ({ ...f, payment_terms_days: e.target.value }))}
+              className="glass-input" data-testid="gr-terms-days" />
+          </div>
+        )}
       </div>
 
       <div className="glass-card p-4" data-testid="gr-lines-card">
@@ -339,7 +327,7 @@ export default function GRForm() {
           stickyHeader={false}
           rowTestIdPrefix="gr-line-row"
           empty={fromPO
-            ? <EmptyState title="Tidak ada barang yang ditunggu" description="Semua barang PO ini sudah diterima, atau PO tidak bisa dibuka." />
+            ? <EmptyState title="PO ini tidak bisa diterima" description={loadError || "Semua barang PO ini sudah diterima."} />
             : <EmptyState title="Belum ada item" description="Tambah line item untuk Goods Receipt." />}
           columns={[
             { key: "item", label: "Item", primary: true, nowrap: false,
@@ -361,13 +349,15 @@ export default function GRForm() {
                 <UnlinkedItemNote line={ln} testId={`gr-line-unlinked-${ln._idx}`} />
               </>) },
             { key: "qty_ordered", label: "Qty Order", numeric: true,
-              render: (ln) => <span className="text-muted-foreground" data-testid={`gr-line-ordered-${ln._idx}`}>{ln.qty_ordered || 0}</span> },
+              render: (ln) => <span className="text-muted-foreground" data-testid={`gr-line-ordered-${ln._idx}`}>
+                {fmtQty(ln.qty_ordered || 0)}{fromPO && ln.qty_remaining < ln.qty_ordered && ` (sisa ${fmtQty(ln.qty_remaining)})`}
+              </span> },
             { key: "qty_received", label: "Qty Diterima", numeric: true,
               render: (ln) => {
-                const variance = Number(ln.qty_ordered || 0) - Number(ln.qty_received || 0);
+                const variance = Number(ln.qty_remaining ?? ln.qty_ordered ?? 0) - Number(ln.qty_received || 0);
                 return (
                   <div className="flex flex-col items-end gap-0.5">
-                    <Input type="number" min="0" value={ln.qty_received}
+                    <Input type="number" inputMode="decimal" min="0" value={ln.qty_received}
                       aria-label={`Qty diterima baris ${ln._idx + 1}`}
                       onChange={e => setLine(ln._idx, "qty_received", e.target.value)}
                       className={`glass-input h-9 text-right tabular-nums w-24 ${variance !== 0 ? "ring-1 ring-amber-500/50" : ""}`}
@@ -392,7 +382,7 @@ export default function GRForm() {
                 const off = Math.abs(diff) >= 0.5;
                 return (
                   <div className="flex flex-col items-end gap-0.5">
-                    <Input type="number" min="0" value={ln.unit_cost}
+                    <Input type="number" inputMode="decimal" min="0" value={ln.unit_cost}
                       aria-label={`Harga satuan baris ${ln._idx + 1}`}
                       onChange={e => setLine(ln._idx, "unit_cost", e.target.value)}
                       className={`glass-input h-9 text-right tabular-nums w-32 ${off ? "ring-1 ring-amber-500/60" : ""}`} data-testid={`gr-line-cost-${ln._idx}`} />
@@ -452,6 +442,7 @@ export default function GRForm() {
         {fromPO && form.lines.length > 0 && (
           <p className="mt-3 text-xs text-muted-foreground" data-testid="gr-not-arrived-hint">
             Barang yang belum datang: isi 0. Sisanya tetap terbuka di PO dan bisa diterima lewat GR berikutnya.
+            Samakan harga satuan dengan faktur; bila berbeda dari PO, selisihnya disetujui Finance.
           </p>
         )}
         <div className="mt-3 max-w-sm ml-auto space-y-1 text-sm" data-testid="gr-totals">
@@ -467,6 +458,12 @@ export default function GRForm() {
           onChange={e => setForm(f => ({ ...f, notes: e.target.value }))}
           className="glass-input min-h-[80px]" data-testid="gr-notes" />
       </div>
+
+      <FormActionBar dirty={dirty} testId="gr-actions">
+        <Button onClick={save} disabled={saving || periodLocked || loadingPO || Boolean(loadError)} data-testid="gr-save">
+          <Save /> {saving ? "Memposting…" : "Posting GR"}
+        </Button>
+      </FormActionBar>
     </div>
   );
 }

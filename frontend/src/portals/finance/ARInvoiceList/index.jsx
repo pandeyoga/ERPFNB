@@ -27,10 +27,11 @@ import StatusPill, { statusLabel } from "@/components/shared/StatusPill";
 import api from "@/lib/api";
 import { toast } from "sonner";
 import { formatCurrency, formatDateID, periodJakarta } from "@/lib/format";
-import { InvoiceCreateDialog, CustomerCreateDialog, ReceiptDialog, InvoiceDetailDialog, CustomerEditDialog, InvoiceEditDialog, ReminderDialog } from "../ARInvoiceDialogs";
+import { InvoiceCreateDialog, CustomerCreateDialog, ReceiptDialog, InvoiceDetailDialog, CustomerEditDialog, InvoiceEditDialog, ReminderDialog, DraftWaitNote, canSendInvoice } from "../ARInvoiceDialogs";
 import useExcelExport from "@/hooks/useExcelExport";
 import { confirmDialog } from "@/components/shared/confirmDialog";
 import { useAuth } from "@/lib/auth";
+import { permitted } from "@/lib/portalGate";
 import { canDecideOwn } from "../cashBankShared";
 import { arOutstanding } from "./outstanding";
 
@@ -180,11 +181,14 @@ export default function ARInvoiceList({ embedded = false }) {
   };
 
   const subtitle = "Kelola invoice piutang, customer, aging, dan rekonsiliasi AR.";
+  const mayCreate = permitted(user, "finance.ar.create");
   const headerActions = (
     <>
-      <Button variant="outline" onClick={() => setCustomerDialog(true)} data-testid="add-customer-btn">
-        <Plus className="h-4 w-4" /> Tambah Customer
-      </Button>
+      {mayCreate && (
+        <Button variant="outline" onClick={() => setCustomerDialog(true)} data-testid="add-customer-btn">
+          <Plus className="h-4 w-4" /> Tambah Customer
+        </Button>
+      )}
       <Button variant="outline"
         onClick={() => exportXlsx("/ar/invoices/write-off/export/xlsx", "ar_writeoff.xlsx")}
         disabled={downloading}
@@ -193,9 +197,11 @@ export default function ARInvoiceList({ embedded = false }) {
         <Download className="h-4 w-4" />
         {downloading ? "Mengunduh..." : "Ekspor write-off"}
       </Button>
-      <Button onClick={() => setInvoiceDialog(true)} data-testid="create-invoice-btn">
-        <Plus className="h-4 w-4" /> Buat Invoice
-      </Button>
+      {mayCreate && (
+        <Button onClick={() => setInvoiceDialog(true)} data-testid="create-invoice-btn">
+          <Plus className="h-4 w-4" /> Buat Invoice
+        </Button>
+      )}
     </>
   );
 
@@ -280,7 +286,7 @@ export default function ARInvoiceList({ embedded = false }) {
                       ? <span className="text-orange-800 dark:text-orange-400 font-medium whitespace-nowrap">{formatCurrency(inv.outstanding)}</span>
                       : <span className="text-emerald-700 dark:text-emerald-400 text-sm">Lunas</span> },
                   { key: "status", label: "Status",
-                    render: (inv) => <StatusPill status={inv.status} /> },
+                    render: (inv) => <><StatusPill status={inv.status} /><DraftWaitNote invoice={inv} user={user} /></> },
                 ]}
                 rowAction={(inv) => {
                   const canRemind = inv.outstanding > 0 && inv.status !== "draft";
@@ -290,7 +296,7 @@ export default function ARInvoiceList({ embedded = false }) {
                   // Maks. 1 aksi terlihat + "⋯" (DESIGN_SYSTEM §10.1): aksi utama mengikuti status invoice.
                   const view = { label: "Lihat detail invoice", icon: Eye, onClick: () => setDetailDialog(inv), testId: `view-invoice-${inv.invoice_no}` };
                   const main = inv.status === "draft"
-                    ? (mayDecide ? { label: "Kirim invoice", icon: Send, onClick: () => handleSendInvoice(inv), testId: `send-invoice-${inv.invoice_no}` } : view)
+                    ? (canSendInvoice(user, inv) ? { label: "Kirim invoice", icon: Send, onClick: () => handleSendInvoice(inv), testId: `send-invoice-${inv.invoice_no}` } : view)
                     : inv.outstanding > 0
                       ? { label: "Catat pembayaran", icon: DollarSign, onClick: () => setReceiptDialog(inv), testId: `record-payment-${inv.invoice_no}`, className: "text-emerald-700 dark:text-emerald-400" }
                       : view;
@@ -305,7 +311,7 @@ export default function ARInvoiceList({ embedded = false }) {
                       )}
                       items={[
                         { label: "Lihat detail", icon: Eye, onSelect: () => setDetailDialog(inv), testId: `view-invoice-${inv.invoice_no}`, hidden: main.icon === Eye },
-                        { label: "Edit invoice", icon: Edit2, onSelect: () => setInvoiceEdit(inv), testId: `edit-invoice-${inv.invoice_no}`, hidden: inv.status !== "draft" },
+                        { label: "Edit invoice", icon: Edit2, onSelect: () => setInvoiceEdit(inv), testId: `edit-invoice-${inv.invoice_no}`, hidden: inv.status !== "draft" || !permitted(user, "finance.ar.update") },
                         { label: "Kirim pengingat", icon: Bell, onSelect: () => setReminderDialog(inv), testId: `remind-invoice-${inv.invoice_no}`, hidden: !canRemind },
                         { label: "Unduh PDF", icon: Download, onSelect: () => handleDownloadPDF(inv), testId: `pdf-invoice-${inv.invoice_no}` },
                         { label: "Write-off piutang", icon: TrendingDown, destructive: true, hidden: !canWriteOff,

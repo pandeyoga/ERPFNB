@@ -26,7 +26,6 @@ from core.money import cents_to_float
 from utils.mongo_regex import exact_ci
 from core.exceptions import ForbiddenError, NotFoundError, ValidationError
 from services import procurement_reads, procurement_service
-from services._inventory.units import convert_price
 from services._outlet_budget._common import pr_estimate_sen
 
 KINDS: tuple[str, ...] = ("kdo", "bdo", "fdo")
@@ -207,49 +206,11 @@ async def _enrich_lines_with_market_list(lines: list[dict], *, user: dict, outle
     """For each line without item_id, try to resolve from items master.
     If not found, auto-create as pending_review in market list.
 
-    Additionally, ALWAYS resolve unit_cost from latest market_list_prices entry
-    (if missing in payload) so the Outlet Operational Budget guard can compute
-    pr_total correctly.
+    Harga tidak diurus di sini: `procurement_service` mengisi harga pembelian terakhir untuk semua jalur PR (M-126).
     """
     import uuid as _uuid
     from datetime import datetime as _dt, timezone as _tz
     db = get_db()
-
-    from services import sourcing_service, vendor_item_service
-    region_id = await sourcing_service.region_of_outlet(outlet_id)
-
-    async def _latest_unit_cost(item_id: str, unit: str | None) -> float:
-        """Estimasi harga per satuan baris: acuan periode berjalan (wilayah toko) → penawaran berlaku termurah → harga
-        beli terakhir → 0 (belum pernah dibeli). Harga satuan lain dikonversi. B-3: dulu tanpa acuan & penawaran = Rp 0,
-        sehingga 5.000 kg daging lolos anggaran dan cukup satu penyetuju."""
-        item = await db.items.find_one({"id": item_id, "deleted_at": None})
-        if not item:
-            return 0.0
-        base = item.get("unit_default")
-        unit = unit or base
-        for u in dict.fromkeys((unit, base)):
-            bm = await sourcing_service.benchmark_for(item, u, region_id)
-            price = convert_price(item, bm["ref_price"], u, unit) if bm and bm.get("ref_price") else None
-            if price:
-                return price
-        offers = [p for o in await sourcing_service.active_offers([item_id], region_id)
-                  if (p := convert_price(item, o.get("price") or 0, o.get("unit") or o.get("unit_norm"), unit))]
-        if offers:
-            return min(offers)
-        last = (await procurement_reads.last_posted_gr_line_by_item([item_id])).get(item_id) or {}
-        known = (await vendor_item_service.latest_prices([item_id])).get(item_id) or {}
-        return (convert_price(item, last.get("unit_cost") or 0, last.get("unit"), unit)
-                or convert_price(item, known.get("price") or 0, known.get("unit"), unit) or 0.0)
-
-    async def _resolve_unit_cost(ln: dict) -> float:
-        # Caller-provided unit_cost wins
-        provided = ln.get("unit_cost")
-        if provided is not None and float(provided or 0) > 0:
-            return float(provided)
-        iid = ln.get("item_id")
-        if iid:
-            return await _latest_unit_cost(iid, ln.get("unit"))
-        return 0.0
 
     enriched = []
     # B4 fix: batch-lookup items by ID (was N+1 find_one per line)
@@ -267,13 +228,10 @@ async def _enrich_lines_with_market_list(lines: list[dict], *, user: dict, outle
             # Already has item_id — use pre-loaded map
             item = items_by_id.get(item_id) or await db.items.find_one({"id": item_id, "deleted_at": None})
             if item:
-                _uc = await _resolve_unit_cost(ln)
-                ln_out = {**ln, "unit_cost": _uc, "est_cost": _uc}  # SSOT-07: approval tier sees the price
-                enriched.append(ln_out)
+                enriched.append(ln)
                 continue
         if not name:
-            _uc = await _resolve_unit_cost(ln)
-            enriched.append({**ln, "unit_cost": _uc, "est_cost": _uc})
+            enriched.append(ln)
             continue
         # Try to find by name (case insensitive)
         item = await db.items.find_one({
@@ -281,9 +239,7 @@ async def _enrich_lines_with_market_list(lines: list[dict], *, user: dict, outle
             "deleted_at": None,
         })
         if item:
-            ln2 = {**ln, "item_id": item["id"], "name": item["name"]}
-            ln2["unit_cost"] = await _resolve_unit_cost(ln2)
-            enriched.append(ln2)
+            enriched.append({**ln, "item_id": item["id"], "name": item["name"]})
         else:
             # Auto-create new item as pending_review
             new_item = {
@@ -325,9 +281,7 @@ async def _enrich_lines_with_market_list(lines: list[dict], *, user: dict, outle
                         )
             except Exception:  # noqa: BLE001
                 pass
-            new_line = {**ln, "item_id": new_item["id"], "name": name}
-            new_line["unit_cost"] = await _resolve_unit_cost(new_line)
-            enriched.append(new_line)
+            enriched.append({**ln, "item_id": new_item["id"], "name": name})
     return enriched
 
 

@@ -231,8 +231,10 @@ async def create_invoice(payload: dict, *, user_id: str, user: Optional[dict] = 
         await assert_period_unlocked(period, action="terbitkan AR Invoice")
         await resolve_ar_accounts()
     if not auto_post:
-        return await _insert_invoice(payload, invoice_date, period, lines, subtotal, tax_amount, ppn_terms,
-                                     user_id=user_id, user=user)
+        draft = await _insert_invoice(payload, invoice_date, period, lines, subtotal, tax_amount, ppn_terms,
+                                      user_id=user_id, user=user)
+        await _notify_senders(draft, maker_id=user_id)
+        return draft
 
     from core.tx import run_in_transaction
     return await run_in_transaction(_insert_invoice, payload, invoice_date, period, lines, subtotal, tax_amount,
@@ -302,6 +304,22 @@ async def _insert_invoice(payload: dict, invoice_date: str, period: str, lines: 
                 await db.ar_invoices.delete_one({"id": doc["id"], "status": "draft", "je_id": None})
             raise
     return serialize(doc)
+
+
+async def _notify_senders(draft: dict, *, maker_id: str) -> None:
+    """M-473: staf membuat, orang lain mengirim. Pengirim diberi tahu begitu drafnya tersimpan supaya tagihan tidak mengendap
+    (drafnya juga tampil di Pusat Persetujuan: jenis `ar_invoice_send`)."""
+    from core.security import has_group_scope, users_with_any_perm
+    from services._approval.notifications import _push_approval_notif
+    from utils.rupiah import rp
+    senders = await users_with_any_perm(["finance.ar.send"],
+                                        projection={"_id": 0, "id": 1, "outlet_ids": 1, "role_ids": 1})
+    for u in senders:
+        if u["id"] != maker_id and has_group_scope(u):       # Piutang = modul tingkat Group (routers/ar.py)
+            await _push_approval_notif(
+                user_id=u["id"], type_="warn", title=f"Invoice {draft['invoice_no']} menunggu Anda kirim",
+                body=f"{draft.get('customer_name') or 'Pelanggan'} · {rp(draft.get('total_amount'))}",
+                entity_type="ar_invoice", entity_id=draft["id"], link="/finance/ar?tab=ar-invoices")
 
 
 async def _sod_issue(doc: dict, *, user_id: str, user: Optional[dict]) -> Optional[dict]:

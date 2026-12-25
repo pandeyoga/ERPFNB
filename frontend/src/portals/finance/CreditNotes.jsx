@@ -27,6 +27,7 @@ import RowActions from "@/components/shared/RowActions";
 import ListToolbar, { StatusTabs } from "@/components/shared/ListToolbar";
 import { promptDialog } from "@/components/shared/confirmDialog";
 import { confirmApprove } from "@/components/shared/approvalDecision";
+import { postMoneyOut } from "@/components/shared/lowFunds";
 import { toast } from "sonner";
 import { canApproveAmount, canDecideOwn, errMsg, hasSodOverride, periodOptions } from "./cashBankShared";
 
@@ -124,7 +125,9 @@ function NoteDialog({ open, onOpenChange, kind, meta, onSaved }) {
       ...(form.source_id ? { daily_sales_id: form.source_id } : { outlet_id: form.outlet_id, tax_amount: num(form.tax_amount) }) });
     setSaving(true);
     try {
-      const res = unwrap(await api.post("/finance/credit-notes", body));
+      const saved = await postMoneyOut("/finance/credit-notes", body);
+      if (!saved) return;
+      const res = unwrap(saved);
       toast.success(postNow ? `${res.doc_no} diposting` : `${res.doc_no} diajukan — menunggu persetujuan`);
       onOpenChange(false);
       onSaved();
@@ -298,7 +301,7 @@ export default function CreditNotes({ kind = "ar_credit_note" }) {
       body = { reason };
     }
     try {
-      await api.post(`/finance/credit-notes/${row.id}/${action}`, body);
+      if (!(await postMoneyOut(`/finance/credit-notes/${row.id}/${action}`, body))) return;
       toast.success({ approve: "Diposting", reject: "Ditolak", void: "Dibatalkan" }[action]);
       load();
     } catch (e) { toast.error(errMsg(e, "Gagal memproses")); }

@@ -1,0 +1,416 @@
+"""Keputusan pemilik 2026-12-25, paket U: M-473 (staf membuat tagihan, manajer mengirim) dan M-019 (saldo kurang =
+peringatan + alasan wajib). Pembatalan payment yang sudah dibayar (M-467) → `test_keputusan_u_2.py`.
+
+Tanpa jaringan; peran = peran bawaan instalasi produksi (+ `ensure_rbac_grants`), dokumen lewat fungsi produsen asli.
+"""
+import asyncio
+
+import mongomock_motor
+import pytest
+
+from core import db as core_db
+from tests.race import race, yield_db_ops
+from tests.test_p3_journal_asset_controls import _code, call
+
+pytestmark = pytest.mark.real_funds
+SOD = "APPROVAL_SOD_VIOLATION"
+SHORT = "INSUFFICIENT_FUNDS"
+
+
+def run(c):
+    return asyncio.run(c)
+
+
+@pytest.fixture(scope="module")
+def app():
+    import server
+    return server.app
+
+
+@pytest.fixture()
+def db(monkeypatch):
+    mdb = mongomock_motor.AsyncMongoMockClient()["keputusan_u"]
+    monkeypatch.setattr(core_db, "_db", mdb)
+    monkeypatch.delenv("IDEMPOTENCY_REQUIRED", raising=False)
+    from core import runtime_config
+    from services import gl_mapping
+    runtime_config.invalidate()
+    gl_mapping.invalidate_cache()
+    return mdb
+
+
+PEOPLE = {"staff": "FINANCE_STAFF", "staff2": "FINANCE_STAFF", "fm": "FINANCE_MANAGER", "fm2": "FINANCE_MANAGER",
+          "owner": "OWNER"}
+
+
+async def setup(db) -> dict:
+    """Instalasi produksi + orang keuangan berperan bawaan → {kunci: user}. Tanpa matriks: satu tahap persetujuan."""
+    from seed import seed_production as sp
+    from services import gl_mapping
+    from services.rbac_sync import ensure_owner_role, ensure_rbac_grants
+    await sp.init_production(email="admin@contoh.com", password=sp.generate_password())
+    await gl_mapping.ensure_default_accounts()
+    gl_mapping.invalidate_cache()
+    await ensure_owner_role()
+    await ensure_rbac_grants()
+    await core_db.ensure_indexes()
+    await db.outlets.insert_one({"id": "o-1", "code": "TK1", "name": "Toko Uji", "status": "active", "active": True,
+                                 "deleted_at": None})
+    await db.vendors.insert_one({"id": "v-1", "code": "SUP1", "name": "Pemasok Uji", "active": True, "deleted_at": None})
+    out = {}
+    for key, code in PEOPLE.items():
+        role = await db.roles.find_one({"code": code, "deleted_at": None})
+        u = {"id": f"u-{key}", "email": f"{key}@contoh.com", "full_name": f"Orang {key}", "outlet_ids": ["*"],
+             "role_ids": [role["id"]], "status": "active", "deleted_at": None}
+        await db.users.insert_one(dict(u))
+        out[key] = {**u, "permissions": list(role["permissions"])}
+    return out
+
+
+async def coa(db, code: str) -> str:
+    return (await db.chart_of_accounts.find_one({"code": code, "deleted_at": None}))["id"]
+
+
+async def bank(db, u: dict, balance: int = 0, *, code: str = "BCA-1", gl: str = "1110") -> dict:
+    """Rekening bank dengan saldo buku `balance` (jurnal saldo awal sungguhan)."""
+    from services import cash_bank_service as cb
+    from services._journal._common import _post_journal
+    acc = await cb.save_account({"code": code, "name": f"Bank {code}", "type": "bank", "bank": "BCA",
+                                 "account_number": f"123-{code}", "gl_account_id": await coa(db, gl)}, user=u["fm"])
+    if balance:
+        from core.clock import today_str
+        await _post_journal(entry_date=today_str(), description="Saldo awal", source_type="opening_balance",
+                            source_id=f"ob-{code}", user_id=u["fm"]["id"],
+                            lines=[{"coa_id": acc["gl_account_id"], "dr": balance},
+                                   {"coa_id": await coa(db, "3001"), "cr": balance}])
+    return acc
+
+
+async def payment(db, u: dict, acc: dict, amount: int, *, by: str = "staff", **extra) -> dict:
+    """Payment biaya listrik yang sudah diajukan."""
+    from services import payment_service
+    pay = await payment_service.create_payment({"payee_type": "other", "payee_text": "PLN", "amount": amount,
+                                                "description": "Listrik", "gl_debit_id": await coa(db, "5101"),
+                                                "bank_account_id": acc["id"], **extra}, user=u[by])
+    return await payment_service.submit_payment(pay["id"], user=u[by])
+
+
+async def notes_for(db, user: dict, text: str = "") -> list:
+    return [n["title"] async for n in db.notifications.find({"user_id": user["id"]}) if text in n["title"]]
+
+
+def msg(r) -> str:
+    return r.json()["errors"][0]["message"]
+
+
+# ───────────────────────────── M-473: staf membuat, manajer keuangan mengirim ─────────────────────────────
+
+INVOICE = {"customer_name": "PT Katering Uji", "channel": "b2b",
+           "lines": [{"description": "Katering", "qty": 1, "unit_price": 2_500_000}]}
+
+
+async def _draft(app, user) -> dict:
+    r = await call(app, "POST", "/api/ar/invoices", INVOICE, user=user)
+    assert r.status_code == 200, r.text
+    return r.json()["data"]
+
+
+async def _queue(app, user, et: str) -> list:
+    r = await call(app, "GET", f"/api/approvals/queue?entity_type={et}", user=user)
+    assert r.status_code == 200, r.text
+    return r.json()["data"]
+
+
+def test_m473_staff_drafts_and_manager_sends(app, db):
+    """Jalan yang benar: staf membuat & mengubah draf, tidak bisa mengirim; manajer melihatnya di antrean lalu mengirim."""
+    async def go():
+        u = await setup(db)
+        inv = await _draft(app, u["staff"])
+        r = await call(app, "PUT", f"/api/ar/invoices/{inv['id']}", {"notes": "Revisi"}, user=u["staff"])
+        assert r.status_code == 200, r.text
+        assert (await call(app, "POST", f"/api/ar/invoices/{inv['id']}/send", user=u["staff"])).status_code == 403
+        assert await _queue(app, u["staff"], "ar_invoice_send") == []
+        assert await notes_for(db, u["fm"], inv["invoice_no"]), "manajer diberi tahu ada draf menunggu dikirim"
+        assert not await notes_for(db, u["staff"], inv["invoice_no"])
+
+        [row] = await _queue(app, u["fm"], "ar_invoice_send")
+        assert (row["entity_id"], row["amount"], row["can_reject"]) == (inv["id"], 2_500_000, False)
+        assert row["approve_label"] == "Kirim invoice" and row["requested_by_name"] == "Orang staff"
+        r = await call(app, "POST", "/api/approvals/quick-action",
+                       {"entity_type": "ar_invoice_send", "entity_id": inv["id"], "action": "approve"}, user=u["fm"])
+        assert r.status_code == 200, r.text
+        saved = await db.ar_invoices.find_one({"id": inv["id"]})
+        assert saved["status"] == "sent" and saved["je_id"]
+        assert await _queue(app, u["fm"], "ar_invoice_send") == []
+    run(go())
+
+
+def test_m473_manager_cannot_send_own_draft(app, db):
+    """Manajer yang membuat sendiri: tidak masuk antreannya, ditolak saat mengirim lewat pintu mana pun; manajer lain bisa."""
+    async def go():
+        u = await setup(db)
+        inv = await _draft(app, u["fm"])
+        assert await _queue(app, u["fm"], "ar_invoice_send") == []
+        assert not await notes_for(db, u["fm"], inv["invoice_no"])
+        quick = {"entity_type": "ar_invoice_send", "entity_id": inv["id"], "action": "approve"}
+        for r in (await call(app, "POST", f"/api/ar/invoices/{inv['id']}/send", user=u["fm"]),
+                  await call(app, "POST", "/api/approvals/quick-action", quick, user=u["fm"])):
+            assert r.status_code == 403 and _code(r) == SOD, r.text
+        assert [x["entity_id"] for x in await _queue(app, u["fm2"], "ar_invoice_send")] == [inv["id"]]
+        r = await call(app, "POST", "/api/approvals/quick-action", {**quick, "action": "reject", "reason": "x"}, user=u["fm2"])
+        assert r.status_code == 400 and "memperbaiki" in msg(r)
+        assert (await db.ar_invoices.find_one({"id": inv["id"]}))["status"] == "draft"
+        assert (await call(app, "POST", f"/api/ar/invoices/{inv['id']}/send", user=u["fm2"])).status_code == 200
+    run(go())
+
+
+def test_m473_two_managers_send_at_once(app, db, monkeypatch):
+    async def go():
+        from services import _ar
+        u = await setup(db)
+        inv = await _draft(app, u["staff"])
+        yield_db_ops(monkeypatch)
+        ok, bad = await race(_ar.send_invoice(inv["id"], user_id=u["fm"]["id"], user=u["fm"]),
+                             _ar.send_invoice(inv["id"], user_id=u["fm2"]["id"], user=u["fm2"]))
+        assert (len(ok), len(bad)) == (1, 1), bad
+        assert await db.journal_entries.count_documents({"source_type": "ar_invoice", "source_id": inv["id"]}) == 1
+    run(go())
+
+
+def test_m473_store_manager_scope_and_old_installs(app, db):
+    """Akun keuangan berlingkup toko tidak melihat/mengirim (Piutang = tingkat Group). Instalasi lama: izin staf ikut
+    ditambahkan saat boot, dan izin yang sudah dicabut admin tidak dikembalikan."""
+    async def go():
+        from services.rbac_sync import ensure_rbac_grants, ensure_role_defaults
+        u = await setup(db)
+        await _draft(app, u["staff"])
+        await db.outlets.insert_one({"id": "o-2", "code": "TK2", "name": "Toko Dua", "status": "active", "deleted_at": None})
+        await db.users.update_one({"id": "u-fm2"}, {"$set": {"outlet_ids": ["o-1"]}})
+        assert await _queue(app, u["fm2"], "ar_invoice_send") == []
+
+        new = ["finance.ar.create", "finance.ar.update"]
+        await db.roles.update_one({"code": "FINANCE_STAFF"}, {"$pull": {"permissions": {"$in": new},
+                                                                        "default_permissions": {"$in": new}}})
+        await ensure_role_defaults()
+        await ensure_rbac_grants()
+        role = await db.roles.find_one({"code": "FINANCE_STAFF"})
+        assert set(new) <= set(role["permissions"]) and "finance.ar.send" not in role["permissions"]
+        await db.roles.update_one({"code": "FINANCE_STAFF"}, {"$pull": {"permissions": "finance.ar.create"}})
+        await ensure_rbac_grants()
+        assert "finance.ar.create" not in (await db.roles.find_one({"code": "FINANCE_STAFF"}))["permissions"]
+    run(go())
+
+
+# ───────────────────────────── M-019: saldo kurang = peringatan, alasan wajib ─────────────────────────────
+
+async def _balance(db, acc: dict) -> float:
+    from services.cash_bank_service import gl_balances
+    return (await gl_balances([acc["gl_account_id"]]))[acc["gl_account_id"]]
+
+
+def _short(r) -> str:
+    assert r.status_code == 409 and _code(r) == SHORT, r.text
+    return msg(r)
+
+
+@pytest.mark.parametrize("amount, short", [(4_999_999, False), (5_000_000, False), (5_000_001, True)])
+def test_m019_payment_below_at_above_balance(app, db, amount, short):
+    """Di bawah & tepat sama dengan saldo buku: lolos tanpa alasan. Di atas: ditolak dengan saldo & kekurangannya."""
+    async def go():
+        u = await setup(db)
+        acc = await bank(db, u, 5_000_000)
+        pay = await payment(db, u, acc, amount)
+        r = await call(app, "POST", f"/api/finance/payments/{pay['id']}/approve", {}, user=u["fm"])
+        if not short:
+            assert r.status_code == 200, r.text
+            return
+        text = _short(r)
+        assert "Bank BCA-1 Rp 5.000.000" in text and "kurang Rp 1." in text and "alasan" in text
+        assert (await db.payment_requests.find_one({"id": pay["id"]}))["status"] == "submitted"
+    run(go())
+
+
+def test_m019_payment_reason_is_kept_on_document_and_audit(app, db):
+    """Dengan alasan: jalan, alasannya tersimpan di dokumen & audit; saat ditandai dibayar ditanya lagi."""
+    async def go():
+        u = await setup(db)
+        acc = await bank(db, u, 1_000_000)
+        pay = await payment(db, u, acc, 3_000_000)
+        r = await call(app, "GET", f"/api/finance/payments/{pay['id']}", user=u["fm"])
+        assert r.json()["data"]["funds"]["shortfall"] == 2_000_000          # terlihat sebelum menekan Setujui
+        [row] = await _queue(app, u["fm"], "payment_request")
+        assert "kurang Rp 2.000.000" in row["funds"]["message"]
+        quick = {"entity_type": "payment_request", "entity_id": pay["id"], "action": "approve"}
+        _short(await call(app, "POST", "/api/approvals/quick-action", quick, user=u["fm"]))
+        _short(await call(app, "POST", "/api/approvals/quick-action", {**quick, "low_funds_reason": "   "}, user=u["fm"]))
+        r = await call(app, "POST", "/api/approvals/quick-action", {**quick, "low_funds_reason": "Setoran masuk sore ini"},
+                       user=u["fm"])
+        assert r.status_code == 200, r.text
+
+        path = f"/api/finance/payments/{pay['id']}/mark-paid"
+        _short(await call(app, "POST", path, {}, user=u["staff"]))
+        r = await call(app, "POST", path, {"low_funds_reason": "Sudah disetujui"}, user=u["staff"])
+        assert r.status_code == 200, r.text
+        notes = (await db.payment_requests.find_one({"id": pay["id"]}))["low_funds_notes"]
+        assert [(n["reason"], n["action"], n["by"]) for n in notes] == [
+            ("Setoran masuk sore ini", "setujui", "u-fm"), ("Sudah disetujui", "bayar", "u-staff")]
+        logs = [a["reason"] async for a in db.audit_log.find({"entity_id": pay["id"], "action": "low_funds_override"})]
+        assert sorted(logs) == ["Setoran masuk sore ini", "Sudah disetujui"]
+        assert await _balance(db, acc) == -2_000_000
+    run(go())
+
+
+def test_m019_counts_other_approved_payments_net_of_wht(app, db):
+    """Payment lain yang sudah disetujui mengurangi saldo tersedia sebesar uang yang benar-benar keluar (sesudah PPh)."""
+    async def go():
+        from services.cash_bank_service import funds_status, list_accounts
+        u = await setup(db)
+        acc = await bank(db, u, 5_000_000)
+        first = await payment(db, u, acc, 2_000_000, payee_type="vendor", payee_id="v-1", wh_type="pph23", wh_rate=2)
+        r = await call(app, "POST", f"/api/finance/payments/{first['id']}/approve", {}, user=u["fm"])
+        assert r.status_code == 200, r.text
+        assert next(a for a in await list_accounts() if a["id"] == acc["id"])["committed"] == 1_960_000
+        assert (await funds_status(acc["id"], 3_040_000, user=u["fm"]))["short"] is False
+        second = await payment(db, u, acc, 3_040_001)
+        text = _short(await call(app, "POST", f"/api/finance/payments/{second['id']}/approve", {}, user=u["fm"]))
+        assert "sudah disetujui dan belum dibayar Rp 1.960.000" in text and "kurang Rp 1." in text
+    run(go())
+
+
+async def _voucher(db, u, acc, amount, direction="out", **extra):
+    from services import cash_bank_service as cb
+    return await cb.create_voucher({"direction": direction, "account_id": acc["id"], "description": "Uji",
+                                    "lines": [{"coa_id": await coa(db, "5101"), "amount": amount}], **extra}, user=u["staff"])
+
+
+def test_m019_voucher_transfer_refund(app, db):
+    """Voucher keluar, pemindahan dana (nominal + biaya) dan refund penjualan: aturan yang sama. Uang masuk tidak dicek."""
+    async def go():
+        from services import cash_bank_service as cb, credit_note_service as cns
+        u = await setup(db)
+        acc, other = await bank(db, u, 1_000_000), await bank(db, u, 0, code="KAS-1", gl="1101")
+        v = await _voucher(db, u, acc, 1_000_001)
+        t = await cb.create_transfer({"from_account_id": acc["id"], "to_account_id": other["id"], "amount": 1_000_000,
+                                      "fee": 1}, user=u["staff"])
+        n = await cns.create_note({"kind": "sales_refund", "reason": "Pesanan batal", "amount": 1_000_001, "outlet_id": "o-1",
+                                   "refund_account_id": acc["id"]}, user=u["staff"])
+        docs = [("cash_voucher", v["id"], f"/api/finance/cash-bank/vouchers/{v['id']}/approve", "cash_vouchers"),
+                ("fund_transfer", t["id"], f"/api/finance/cash-bank/transfers/{t['id']}/approve", "fund_transfers"),
+                ("credit_note", n["id"], f"/api/finance/credit-notes/{n['id']}/approve", "credit_notes")]
+        for et, id_, path, coll in docs:
+            [row] = await _queue(app, u["fm"], et)
+            assert row["funds"]["shortfall"] == 1, et
+            assert "kurang Rp 1." in _short(await call(app, "POST", path, {}, user=u["fm"]))
+            _short(await call(app, "POST", "/api/approvals/quick-action",
+                              {"entity_type": et, "entity_id": id_, "action": "approve"}, user=u["fm"]))
+            assert (await db[coll].find_one({"id": id_}))["status"] == "submitted"
+        assert await _balance(db, acc) == 1_000_000
+        r = await call(app, "POST", docs[0][2], {"low_funds_reason": "Darurat"}, user=u["fm"])
+        assert r.status_code == 200, r.text
+        saved = await db.cash_vouchers.find_one({"id": v["id"]})
+        assert saved["status"] == "posted" and saved["low_funds_notes"][0]["reason"] == "Darurat"
+        r = await call(app, "POST", "/api/approvals/quick-action", {"entity_type": "credit_note", "entity_id": n["id"],
+                                                                    "action": "approve", "low_funds_reason": "Janji ke tamu"},
+                       user=u["fm"])
+        assert r.status_code == 200, r.text
+        income = await _voucher(db, u, acc, 9_000_000, direction="in")
+        r = await call(app, "POST", f"/api/finance/cash-bank/vouchers/{income['id']}/approve", {}, user=u["fm"])
+        assert r.status_code == 200, r.text
+    run(go())
+
+
+def test_m019_post_now_leaves_nothing_behind(app, db):
+    """Simpan & posting langsung (pemegang pengecualian): saldo kurang → tidak ada dokumen yatim, tidak ada jurnal."""
+    async def go():
+        u = await setup(db)
+        await db.roles.update_one({"code": "FINANCE_MANAGER"}, {"$push": {"permissions": "finance.sod.override"}})
+        acc, other = await bank(db, u, 100_000), await bank(db, u, 0, code="KAS-1", gl="1101")
+        body = {"from_account_id": acc["id"], "to_account_id": other["id"], "amount": 100_001, "post_now": True}
+        _short(await call(app, "POST", "/api/finance/cash-bank/transfers", body, user=u["fm"]))
+        assert await db.fund_transfers.count_documents({}) == 0
+        r = await call(app, "POST", "/api/finance/cash-bank/transfers", {**body, "low_funds_reason": "Isi kas toko"}, user=u["fm"])
+        assert r.status_code == 200 and r.json()["data"]["status"] == "posted", r.text
+        voucher = {"direction": "out", "account_id": acc["id"], "post_now": True,
+                   "lines": [{"coa_id": await coa(db, "5101"), "amount": 5}]}
+        _short(await call(app, "POST", "/api/finance/cash-bank/vouchers", voucher, user=u["fm"]))
+        assert await db.cash_vouchers.count_documents({"deleted_at": None}) == 0
+    run(go())
+
+
+def test_m019_payment_run(app, db):
+    """Payment run: total bersih run dibanding saldo; anggota run sendiri tidak dihitung dua kali."""
+    async def go():
+        from services import payment_runs_service as runs
+        u = await setup(db)
+        acc = await bank(db, u, 5_000_000)
+        pays = [await payment(db, u, acc, 2_500_000), await payment(db, u, acc, 2_500_000)]
+        for p in pays:
+            r = await call(app, "POST", f"/api/finance/payments/{p['id']}/approve", {}, user=u["fm"])
+            assert r.status_code == 200, r.text                   # 2,5 jt + 2,5 jt = tepat saldo
+        await _voucher_posted(app, db, u, acc, 1)                 # sesudah disetujui, Rp 1 keluar lewat voucher
+        from core.clock import today_str
+        doc = await runs.create_payment_run({"payment_date": today_str(), "bank_account_id": acc["id"],
+                                             "pay_ids": [p["id"] for p in pays]}, user=u["staff"])
+        await runs.confirm_payment_run(doc["id"], user=u["staff"])
+        r = await call(app, "GET", f"/api/finance/payment-runs/{doc['id']}", user=u["fm"])
+        assert r.json()["data"]["funds"]["shortfall"] == 1
+        path = f"/api/finance/payment-runs/{doc['id']}/post"
+        _short(await call(app, "POST", path, {}, user=u["fm"]))
+        assert (await db.payment_runs.find_one({"id": doc["id"]}))["status"] == "confirmed"
+        r = await call(app, "POST", path, {"low_funds_reason": "Kurang seribu ditutup besok"}, user=u["fm"])
+        assert r.status_code == 200, r.text
+        assert (await db.payment_runs.find_one({"id": doc["id"]}))["low_funds_notes"][0]["action"] == "eksekusi"
+    run(go())
+
+
+async def _voucher_posted(app, db, u, acc, amount):
+    v = await _voucher(db, u, acc, amount)
+    r = await call(app, "POST", f"/api/finance/cash-bank/vouchers/{v['id']}/approve", {"low_funds_reason": "Uji"}, user=u["fm"])
+    assert r.status_code == 200, r.text
+
+
+def test_m019_whatsapp_and_ai_must_open_the_app(app, db):
+    """Lewat Asisten AI/WhatsApp (token `via`): alasan apa pun ditolak dengan petunjuk membuka aplikasi; cukup saldo → jalan."""
+    async def go():
+        from services.ai.agent import catalog, executor
+        executor.set_app(app)
+        u = await setup(db)
+        acc = await bank(db, u, 1_000_000)
+        op = next(o for o in catalog.build(app) if (o.method, o.path) == ("POST", "/api/approvals/quick-action"))
+        big, small = await payment(db, u, acc, 1_000_001), await payment(db, u, acc, 1_000_000)
+        body = {"entity_type": "payment_request", "action": "approve", "low_funds_reason": "karangan model"}
+        res = await executor.call(op, u["fm"], body={**body, "entity_id": big["id"]})
+        assert res["status"] == 409 and "di aplikasi" in res["error"], res
+        assert (await db.payment_requests.find_one({"id": big["id"]}))["status"] == "submitted"
+        await executor.call(op, u["fm"], body={**body, "entity_id": small["id"]})
+        assert (await db.payment_requests.find_one({"id": small["id"]}))["status"] == "approved"
+    run(go())
+
+
+def test_m019_two_vouchers_at_once(app, db, monkeypatch):
+    """Dua uang keluar bersamaan yang masing-masing cukup, tetapi bersama tidak: hanya satu yang lolos tanpa alasan."""
+    async def go():
+        from services import cash_bank_service as cb
+        u = await setup(db)
+        acc = await bank(db, u, 1_000_000)
+        a, b = await _voucher(db, u, acc, 600_000), await _voucher(db, u, acc, 600_000)
+        yield_db_ops(monkeypatch)
+        ok, bad = await race(cb.approve_voucher(a["id"], user=u["fm"]), cb.approve_voucher(b["id"], user=u["fm2"]))
+        assert (len(ok), len(bad)) == (1, 1) and bad[0].code == SHORT, bad
+        assert await _balance(db, acc) == 400_000
+    run(go())
+
+
+def test_m019_store_scoped_approver_does_not_see_group_balance(app, db):
+    """Akun berlingkup toko: diberi tahu saldo tidak cukup, tanpa angka saldo rekening pusat (P1-16)."""
+    async def go():
+        from core.security import attach_outlet_scope
+        from services.cash_bank_service import funds_status
+        u = await setup(db)
+        acc = await bank(db, u, 777_000)
+        await db.outlets.insert_one({"id": "o-2", "code": "TK2", "name": "Toko Dua", "status": "active", "deleted_at": None})
+        store = {**u["fm2"], "outlet_ids": ["o-1"]}
+        await attach_outlet_scope(store)
+        st = await funds_status(acc["id"], 1_000_000, user=store)
+        assert st["short"] and "777" not in str(st) and "tidak cukup" in st["message"]
+    run(go())

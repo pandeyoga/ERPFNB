@@ -29,6 +29,7 @@ MODULES: dict[str, str] = {
     "outlet": "Akses portal Outlet", "outlet.daily_sales": "Daily Sales", "outlet.petty_cash": "Petty Cash",
     "outlet.urgent_purchase": "Urgent Purchase", "outlet.kdo": "KDO (order dapur)", "outlet.bdo": "BDO (order bar)",
     "outlet.fdo": "FDO", "outlet.daily_close": "Daily Close", "outlet.opname": "Stock Opname toko",
+    "outlet.waste": "Bahan terbuang",
     "outlet_budget": "Budget outlet", "reservations": "Reservasi", "loyalty": "Loyalty (kasir)", "vouchers": "Voucher",
     "crm": "CRM", "crm.customer": "CRM — customer", "crm.consent": "CRM — persetujuan (UU PDP)",
     "crm.data_subject": "CRM — hak subjek data (UU PDP)", "loyalty.transaction": "Loyalty — transaksi poin",
@@ -45,6 +46,7 @@ MODULES: dict[str, str] = {
     "finance.journal_entry": "Journal", "finance.tax": "Pajak", "finance.period": "Period closing",
     "finance.report": "Laporan keuangan", "finance.bank_reconciliation": "Bank reconciliation",
     "finance.cash": "Kas & Bank", "finance.asset": "Fixed Asset", "finance.budget": "Budget",
+    "finance.advance": "Kasbon karyawan", "finance.staff_pay": "Service charge & insentif",
     "finance.ar": "Piutang (AR)", "finance.payment_request": "Payment Request", "tax.efaktur": "e-Faktur",
     "tax.ebupot": "e-Bupot",
     "hr": "Akses HR (umum)", "hr.advance": "Kasbon (Advance)", "hr.service_charge": "Service Charge",
@@ -129,6 +131,7 @@ def _action(last: str) -> str:
 
 # Label yang ditulis ulang (label Inggris lama terlalu singkat / ambigu)
 LABEL_OVERRIDES = {
+    "finance.staff_pay.approve": "Setujui & bukukan service charge dan insentif hitungan HR",
     "admin.user.mfa_reset": "Reset 2FA user lain (HP hilang) — semua sesinya berakhir, tercatat di audit log",
     "finance.sales.reopen": "Buka kembali penjualan yang sudah disahkan (jurnalnya dibalik, sebelum tutup buku)",
     "finance.journal_entry.control_account": "Jurnal manual ke akun kontrol (piutang, hutang, persediaan) — koreksi khusus",
@@ -164,6 +167,9 @@ LABEL_OVERRIDES = {
     "procurement.vendor.scorecard": "Lihat vendor scorecard",
     "outlet.daily_close.execute": "Jalankan Daily Close",
     "outlet.opname.execute": "Jalankan stock opname toko",
+    "outlet.waste.create": "Catat bahan terbuang di toko",
+    "outlet.waste.approve": "Sahkan bahan terbuang (stok berkurang setelah disahkan)",
+    "inventory.transfer.approve_loss": "Setujui barang kurang pada kiriman antar toko (di atas batas)",
     "owner.cockpit.access": "Buka Owner cockpit",
     "procurement.rfq.read": "Lihat RFQ",
     "procurement.rfq.create": "Buat & ubah RFQ, catat penawaran",
@@ -175,6 +181,7 @@ LABEL_OVERRIDES = {
     "procurement.sourcing.settings": "Atur periode harga acuan & ambang peringatan",
     "outlet_budget.monitor": "Pantau budget semua outlet",
     "finance.payment_request.submit": "Ajukan payment request untuk approval",
+    "procurement.gr.receive": "Terima barang datang dari PO di lokasinya sendiri",
     "procurement.gr.reverse": "Batalkan GR terposting (stok, hutang & jurnal dibalik)",
     "procurement.gr.match_approve": "Setujui selisih harga invoice vs PO (three-way match)",
 }

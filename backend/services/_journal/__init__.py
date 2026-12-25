@@ -25,6 +25,7 @@ from services._journal.inventory import (  # noqa: F401
     post_for_adjustment,
     post_for_opname,
     post_for_transfer,
+    post_for_transfer_shortage,
 )
 from services._journal.hr_payroll import (  # noqa: F401
     post_for_employee_advance,
@@ -53,6 +54,7 @@ __all__ = [
     "post_for_adjustment",
     "post_for_opname",
     "post_for_transfer",
+    "post_for_transfer_shortage",
     # HR Payroll
     "post_for_employee_advance",
     "post_for_service_charge",

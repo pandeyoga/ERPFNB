@@ -231,7 +231,7 @@ async def find_urgent_purchases(*, projection: Optional[dict] = None, limit: int
 
 # ───────────────────────────── struk (lampiran) ─────────────────────────────
 
-_RECEIPT_COLLS = {"urgent_purchase": "urgent_purchases", "petty_cash": "petty_cash_transactions"}
+_RECEIPT_COLLS = {"urgent_purchase": "urgent_purchases", "petty_cash": "petty_cash_transactions", "stock_waste": "adjustments"}
 
 
 async def receipt_outlet_id(source_type: str, attachment: dict) -> Optional[str]:

@@ -270,7 +270,7 @@ const tourMetadata = {
   "outlet-budget-tracker": { title: "Budget Toko", description: "Pantau sisa budget operasional toko & ajukan penambahan" },
   "outlet-stock-check": { title: "Stock Check", description: "Cek stok outlet real-time & mulai opname" },
   "outlet-stock-transfers": { title: "Stock Transfers", description: "Kirim & terima transfer stok antar outlet" },
-  "outlet-usage-log": { title: "Usage Log", description: "Catat pemakaian & waste bahan baku outlet" },
+  "outlet-usage-log": { title: "Usage Log", description: "Lihat pemakaian bahan & catat bahan terbuang" },
   "outlet-loyalty-points": { title: "Input Poin Loyalty", description: "Tambah poin member dari kasir berdasarkan transaksi" },
   "outlet-menu-recipe": { title: "Menu & Resep", description: "Master menu, resep (BOM), HPP per porsi & food cost" },
 

@@ -6,7 +6,7 @@ from fastapi import APIRouter, Body, Depends, Query
 
 from core.exceptions import ok_envelope
 from core.security import load_scoped, require_any_perm, scoped_outlet_ids
-from models.money_in import CreditNoteIn, NoteIn, ReasonIn  # P1-10/P3 G9: body bermodel (validasi di batas)
+from models.money_in import CreditNoteIn, MoneyOutApproveIn, ReasonIn  # P1-10/P3 G9: body bermodel (validasi di batas)
 from services import credit_note_service as cn
 
 router = APIRouter(prefix="/api/finance/credit-notes", tags=["credit-notes"])
@@ -72,10 +72,11 @@ async def submit(nid: str, user: dict = Depends(_CREATE)):
 
 
 @router.post("/{nid}/approve")
-async def approve(nid: str, body: Optional[NoteIn] = Body(None), user: dict = Depends(_DECIDE)):
+async def approve(nid: str, body: Optional[MoneyOutApproveIn] = Body(None), user: dict = Depends(_DECIDE)):
     """Setujui & posting (jurnal, potong saldo invoice/hutang, stok retur keluar)."""
     await _note_in_scope(nid, user)
-    return ok_envelope(await cn.approve_note(nid, user=user, note=body.note if body else None))
+    return ok_envelope(await cn.approve_note(nid, user=user, note=body.note if body else None,
+                                             low_funds_reason=body.low_funds_reason if body else None))
 
 
 @router.post("/{nid}/reject")

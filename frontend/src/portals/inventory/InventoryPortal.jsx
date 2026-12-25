@@ -15,6 +15,8 @@ import Valuation from "./Valuation";
 import LowStockAlert from "./LowStockAlert";
 import ExpiringBatches from "./ExpiringBatches";
 import UsageAnalysisPage from "./UsageAnalysisPage";
+import ReceivingList from "@/portals/procurement/ReceivingList";
+import GRForm from "@/portals/procurement/GRForm";
 
 export default function InventoryPortal() {
   const { user } = useAuth();
@@ -27,13 +29,17 @@ export default function InventoryPortal() {
       <Route path="balance" element={g(["inventory.balance.read", "inventory.view"], <StockBalance />)} />
       <Route path="low-stock" element={g(["inventory.balance.read", "inventory.view"], <LowStockAlert />)} />
       <Route path="batches" element={g("inventory.balance.read", <ExpiringBatches />)} />
+      {/* M-160: barang datang dicatat gudang, untuk PO lokasinya sendiri */}
+      <Route path="receiving" element={g("procurement.gr.receive", <ReceivingList basePath="/inventory/receiving" />)} />
+      <Route path="receiving/new" element={g("procurement.gr.receive", <GRForm receivingPath="/inventory/receiving" />)} />
       <Route path="movements-hub" element={g(["inventory.movement.read", "inventory.view", "inventory.transfer", "inventory.adjustment"], <StockMovementsHub />)} />
       <Route path="movements" element={<Navigate to="/inventory/movements-hub?type=history" replace />} />
       <Route path="transfers" element={<LegacyRedirect to="/inventory/movements-hub?type=transfers" />} />
       <Route path="transfers/:id" element={g("inventory.transfer", <TransferDetail />)} />
       <Route path="adjustments" element={<LegacyRedirect to="/inventory/movements-hub?type=adjustments" />} />
-      <Route path="opname" element={g("inventory.opname", <OpnameList />)} />
-      <Route path="opname/:id" element={g("inventory.opname", <OpnameSession />)} />
+      {/* M-188: tim toko (outlet.opname.execute) menghitung, tim gudang menghitung & mengesahkan — sama dengan server */}
+      <Route path="opname" element={g(["inventory.opname", "outlet.opname.execute"], <OpnameList />)} />
+      <Route path="opname/:id" element={g(["inventory.opname", "outlet.opname.execute"], <OpnameSession />)} />
       <Route path="valuation" element={g("inventory.valuation.read", <Valuation />)} />
       <Route path="usage" element={g(["inventory.view", "inventory.balance.read"], <UsageAnalysisPage />)} />
       {/* Market Price List pindah ke Procurement › Sourcing › Harga acuan (review item baru ada di sana) */}

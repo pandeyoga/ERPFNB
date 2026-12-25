@@ -53,6 +53,13 @@ async def _actors() -> dict:
     return out
 
 
+async def _store_person(outlet_id: str, fallback: dict) -> dict:
+    """Orang toko itu sendiri (penghitung opname, penerima kiriman)."""
+    from core.security import load_active_user
+    u = await get_db().users.find_one({"outlet_ids": outlet_id, "default_portal": "outlet", "deleted_at": None}, {"id": 1})
+    return await load_active_user(u["id"]) if u else fallback
+
+
 async def _purchases(rnd, outlets, vendors, items, days: int, user: dict, today: date) -> int:
     from services import procurement_service as ps
     n = 0
@@ -84,7 +91,7 @@ async def _purchases(rnd, outlets, vendors, items, days: int, user: dict, today:
     return n
 
 
-async def _transfers(rnd, outlets, user: dict) -> int:
+async def _transfers(rnd, outlets, user: dict, other: dict) -> int:
     from services import inventory_service as inv
     from services._inventory.valuation import stock_rows
     n = 0
@@ -97,7 +104,7 @@ async def _transfers(rnd, outlets, user: dict) -> int:
         t = await inv.create_transfer({"from_outlet_id": src["id"], "to_outlet_id": dst["id"], "lines": lines,
                                        "notes": "Demo transfer bahan"}, user=user)
         await inv.send_transfer(t["id"], user=user)
-        await inv.receive_transfer(t["id"], user=user)
+        await inv.receive_transfer(t["id"], user=await _store_person(dst["id"], other))   # M-196: diterima toko tujuan
         n += 1
     return n
 
@@ -165,18 +172,22 @@ async def _payroll(outlets, users: dict, today: date) -> int:
     return n
 
 
-async def _opname(rnd, outlets, user: dict) -> int:
-    """Pemakaian bahan = selisih opname (60–80 % stok terpakai) → Dr HPP / Cr Persediaan."""
+async def _opname(rnd, outlets, other: dict, approver: dict) -> int:
+    """Pemakaian bahan = selisih opname (60–80 % stok terpakai) → Dr HPP / Cr Persediaan; di atas batas disahkan `approver`."""
     from services import inventory_service as inv
+    from services._inventory.opname_approval import approve_opname
     n = 0
     for o in outlets:
+        user = await _store_person(o["id"], other)
         s = await inv.start_opname({"outlet_id": o["id"], "notes": "Opname demo"}, user=user)
         if not s["lines"]:
             continue
         await inv.update_opname_lines(s["id"], [
             {"item_id": ln["item_id"], "counted_qty": round(float(ln["system_qty"]) * rnd.uniform(0.2, 0.4), 1)}
             for ln in s["lines"]], user=user)
-        await inv.submit_opname(s["id"], user=user, confirmed_item_ids=[ln["item_id"] for ln in s["lines"]])
+        res = await inv.submit_opname(s["id"], user=user, confirmed_item_ids=[ln["item_id"] for ln in s["lines"]])
+        if res["status"] == "awaiting_approval":
+            await approve_opname(s["id"], user=approver)
         n += 1
     return n
 
@@ -199,11 +210,11 @@ async def run(*, days: int = 60, seed: int = 53) -> dict:
         raise SystemExit("Master data belum lengkap — jalankan seed.seed_demo dulu.")
     admin, finance = users["admin"], users["finance"]
     out = {"goods_receipts": await _purchases(rnd, outlets, vendors, items, days, admin, today)}
-    out["transfers"] = await _transfers(rnd, outlets, admin)
+    out["transfers"] = await _transfers(rnd, outlets, admin, finance)
     out["daily_sales"] = await _daily_sales(rnd, outlets, pms, days, admin, finance, today)
     out["petty_cash"] = await _petty_cash(rnd, outlets, days, admin, finance, today)
     out["payroll_cycles"] = await _payroll(outlets, users, today)
-    out["opname_sessions"] = await _opname(rnd, outlets, admin)
+    out["opname_sessions"] = await _opname(rnd, outlets, finance, admin)
     return out
 
 

@@ -28,8 +28,8 @@ import ListHeader from "./ListHeader";
 
 /** `embedded` = dirender sebagai tab di Stock Movements hub (tanpa <h1> sendiri). */
 export default function TransferList({ embedded = false }) {
-  const { can } = useAuth();
-  const { outletId, setOutletId, scopedOutlets, allOutlets, currentOutlet, allLabel } = useOutletScope();
+  const { can, user } = useAuth();
+  const { outletId, setOutletId, scopedOutlets, allOutlets, currentOutlet, allLabel, isFullAccess, userOutletIds } = useOutletScope();
   const [showForm, setShowForm] = useState(false);
   const [page, setPage] = useState(1);
 
@@ -58,13 +58,10 @@ export default function TransferList({ embedded = false }) {
       toast.success("Transfer dikirim"); refetch();
     } catch (e) { toast.error(e.response?.data?.errors?.[0]?.message || "Gagal mengirim transfer"); }
   }
-  async function receive(t) {
-    if (!(await confirmDialog("Konfirmasi penerimaan? Stock akan masuk ke outlet tujuan."))) return;
-    try {
-      await api.post(`/inventory/transfers/${t.id}/receive`);
-      toast.success("Transfer diterima"); refetch();
-    } catch (e) { toast.error(e.response?.data?.errors?.[0]?.message || "Gagal menerima transfer"); }
-  }
+  // M-196: kirim = orang toko asal; terima = orang toko tujuan yang bukan pembuat/pengirimnya (server memeriksa hal yang sama)
+  const mine = (oid) => isFullAccess || userOutletIds.includes(oid);
+  const mayReceive = (t) => ["in_transit", "sent"].includes(t.status) && can("inventory.transfer.receive") && mine(t.to_outlet_id)
+    && ![t.created_by, t.sent_by].includes(user?.id);
 
   const totalPages = Math.max(1, Math.ceil((meta.total || 0) / (meta.per_page || 20)));
 
@@ -120,15 +117,17 @@ export default function TransferList({ embedded = false }) {
           empty={<EmptyState icon={Truck} title="Belum ada transfer" description="Buat transfer untuk memindah stok antar outlet." />}
           rowAction={(t) => (
             <div className="inline-flex items-center gap-1.5">
-              {t.status === "draft" && can("inventory.transfer.send") && (
+              {t.status === "draft" && can("inventory.transfer.send") && mine(t.from_outlet_id) && (
                 <AsyncButton onClick={async (e) => { e.stopPropagation(); await send(t); }} size="sm" variant="outline" busyText="Mengirim…" data-testid={`trf-send-${t.id}`}>
                   <Send /> Kirim
                 </AsyncButton>
               )}
-              {["in_transit", "sent"].includes(t.status) && can("inventory.transfer.receive") && (
-                <AsyncButton onClick={async (e) => { e.stopPropagation(); await receive(t); }} size="sm" variant="outline" busyText="Menerima…" data-testid={`trf-receive-${t.id}`}>
-                  <Inbox /> Terima
-                </AsyncButton>
+              {mayReceive(t) && (
+                <Button asChild size="sm" variant="outline">
+                  <Link to={`/inventory/transfers/${t.id}?terima=1`} onClick={(e) => e.stopPropagation()} data-testid={`trf-receive-${t.id}`}>
+                    <Inbox /> Terima
+                  </Link>
+                </Button>
               )}
               {/* Satu-satunya jalan ke halaman detail transfer (sebelumnya tidak ada link sama sekali). */}
               <Button asChild variant="ghost" size="icon-sm" aria-label={`Lihat detail ${t.doc_no || "transfer"}`} title="Lihat detail">

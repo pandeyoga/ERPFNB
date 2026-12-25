@@ -1,4 +1,4 @@
-"""Outlet Operational Budget — Cost Control for KDO/FDO/BDO procurement.
+"""Outlet Operational Budget — batas belanja toko untuk SEMUA pembeliannya (M-082).
 
 Different from finance/budget.py which is accounting/P&L COA-based.
 This module is owned by Executive, consumed by Outlet Manager.
@@ -6,14 +6,15 @@ This module is owned by Executive, consumed by Outlet Manager.
 Two modes (Phase 16):
   - per_bucket (default): set KDO + FDO + BDO budgets separately;
                           each PR consumes its own bucket; over-spend per
-                          bucket is blocked even when total is OK.
-  - combined:             single budget pool covering KDO + FDO + BDO together;
-                          ANY KDO/FDO/BDO PR consumes the same pool.
+                          bucket is blocked even when total is OK. Pembelian lain
+                          (PR biasa, PO langsung, belanja mendadak) dibatasi total,
+                          yang boleh ditambah bagian "other" (opsional).
+  - combined:             single budget pool; semua pembelian toko memakainya.
 
 Flow:
   Executive sets KDO/FDO/BDO budget per outlet per period (week|month|custom).
-  Outlet PR (source ∈ kdo|bdo|fdo) consumes the budget bucket (or combined pool).
-  When PR would exceed remaining → BLOCKED. Outlet must submit a BudgetIncreaseRequest.
+  Every purchase of the outlet consumes the budget once (services/_outlet_budget/purchases.py).
+  When it would exceed remaining → BLOCKED. Outlet must submit a BudgetIncreaseRequest.
   Executive reviews increase request and approves/rejects (adds delta to budget).
   At period end: unused budget HANGUS (no carryover).
 """
@@ -38,6 +39,7 @@ class OutletBudgetCreate(BaseModel):
     kdo_budget: float = 0.0
     fdo_budget: float = 0.0
     bdo_budget: float = 0.0
+    other_budget: Optional[float] = None    # kosong = bagian "lain" yang sudah ada tidak berubah
     combined_budget: float = 0.0  # used only when budget_mode == "combined"
     alert_threshold_pct: float = 80.0
     notes: Optional[str] = None
@@ -50,9 +52,9 @@ class OutletBudgetCreate(BaseModel):
             raise ValueError("period_start/end harus format YYYY-MM-DD") from e
         return v
 
-    @validator("kdo_budget", "fdo_budget", "bdo_budget", "combined_budget")
+    @validator("kdo_budget", "fdo_budget", "bdo_budget", "other_budget", "combined_budget")
     def _nonneg(cls, v):
-        if v < 0:
+        if v is not None and v < 0:
             raise ValueError("budget tidak boleh negatif")
         return v
 
@@ -62,6 +64,7 @@ class OutletBudgetUpdate(BaseModel):
     kdo_budget: Optional[float] = None
     fdo_budget: Optional[float] = None
     bdo_budget: Optional[float] = None
+    other_budget: Optional[float] = None
     combined_budget: Optional[float] = None
     alert_threshold_pct: Optional[float] = None
     notes: Optional[str] = None
@@ -74,6 +77,7 @@ class BulkSetItem(BaseModel):
     kdo_budget: float = 0.0
     fdo_budget: float = 0.0
     bdo_budget: float = 0.0
+    other_budget: Optional[float] = Field(None, ge=0)
     combined_budget: float = 0.0
     notes: Optional[str] = None
 
@@ -97,8 +101,8 @@ class OutletBudgetBulkSet(BaseModel):
 class BudgetIncreaseRequestCreate(BaseModel):
     outlet_id: str
     budget_id: str
-    # "combined" allowed when parent budget is in combined mode
-    bucket: Literal["kdo", "fdo", "bdo", "combined"]
+    # "combined" allowed when parent budget is in combined mode; "other" = batas total toko (M-082)
+    bucket: Literal["kdo", "fdo", "bdo", "other", "combined"]
     requested_amount: float = Field(..., gt=0, description="Additional budget needed (delta)")
     reason: str = Field(..., min_length=10, description="Justification")
     related_pr_id: Optional[str] = None

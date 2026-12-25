@@ -6,6 +6,7 @@ import mongomock_motor
 import pytest
 
 from core import db as core_db
+from tests.kasbon import no_advance_cap
 
 
 def run(c):
@@ -64,6 +65,7 @@ def test_self_service_flow(db):
         ot2 = await ss.request_overtime(EMP_USER, date="2026-12-06", start_time="18:00", end_time="20:00", reason="Event")
         assert (await ss.cancel_my("overtime_requests", ot2["id"], user=EMP_USER))["status"] == "cancelled"
 
+        await no_advance_cap()
         adv = await ss.request_advance(EMP_USER, principal=1_500_000, terms_months=3, reason="Biaya sekolah")
         assert adv["status"] == "awaiting_approval" and adv["employee_id"] == "e1"
         assert [a["id"] for a in await ss.my_advances(EMP_USER)] == [adv["id"]]

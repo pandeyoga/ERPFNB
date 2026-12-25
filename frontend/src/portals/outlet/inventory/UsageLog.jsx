@@ -1,5 +1,6 @@
 /** Outlet Usage Log — ingredient consumption & waste from inventory movements. */
 import { useEffect, useMemo, useState, useCallback } from "react";
+import { Link } from "react-router-dom";
 import { ClipboardList, RefreshCw, Search, TrendingDown, Trash2, Wallet } from "lucide-react";
 import api, { unwrap } from "@/lib/api";
 import { Input } from "@/components/ui/input";
@@ -13,6 +14,7 @@ import { fmtRp, fmtNumber, fmtQty } from "@/lib/format";
 import { fmtDate } from "@/lib/format";
 import { toast } from "sonner";
 import { useDebounce } from "@/hooks/useDebounce";
+import { useAuth } from "@/lib/auth";
 import { useOutletScopeCtx } from "../OutletScopeContext";
 
 // Consumption / outflow movement types (negative qty = stock leaving) — urutan tab filter.
@@ -31,6 +33,7 @@ const TYPE_TONE = {
 };
 
 export default function UsageLog() {
+  const { can } = useAuth();
   const { scopedOutlets, outletId, currentOutlet } = useOutletScopeCtx();
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -110,9 +113,16 @@ export default function UsageLog() {
         subtitle={`Pemakaian bahan & waste dari pergerakan stok · ${currentOutlet ? currentOutlet.name : `Semua Outlet (${scopedOutlets.length})`}`}
         className="mb-0 md:mb-0"
         actions={
-          <Button variant="outline" onClick={load} data-testid="usage-refresh">
-            <RefreshCw className="h-4 w-4" /> Muat ulang
-          </Button>
+          <>
+            <Button variant="outline" onClick={load} data-testid="usage-refresh">
+              <RefreshCw className="h-4 w-4" /> Muat ulang
+            </Button>
+            {can("outlet.waste.create") && (
+              <Button asChild>
+                <Link to="/outlet/inventory/waste?new=1" data-testid="usage-waste-new"><Trash2 /> Catat bahan terbuang</Link>
+              </Button>
+            )}
+          </>
         }
       />
 

@@ -4,7 +4,7 @@
  *
  * Renders adaptively based on budget_mode:
  *  - combined  → 1 single big gauge (one combined budget)
- *  - per_bucket → 3 mini gauges (KDO/FDO/BDO)
+ *  - per_bucket → 3 mini gauges (KDO/FDO/BDO) + total semua pembelian
  */
 import { useEffect, useState } from "react";
 import { Wallet, ArrowRight, AlertCircle, Globe2 } from "lucide-react";
@@ -82,6 +82,7 @@ export default function OutletBudgetMiniWidget({ scope = "monthly" }) {
         ) : mode === "combined" ? (
           <CombinedGauge current={current} />
         ) : (
+          <>
           <div className="grid grid-cols-3 gap-3">
             {BUCKETS.map((bk) => {
               const cell = current.pace?.[bk] || {};
@@ -107,6 +108,12 @@ export default function OutletBudgetMiniWidget({ scope = "monthly" }) {
               );
             })}
           </div>
+          {/* M-082: semua pembelian toko (termasuk permintaan lain & belanja mendadak) dibatasi total ini */}
+          <div className="mt-3 flex items-center justify-between gap-2 border-t border-border/40 pt-2 text-xs tabular-nums" data-testid="outlet-budget-mini-total">
+            <span className="text-muted-foreground">Semua pembelian {fmtRp(current.pace?.combined?.actual || 0)} / {fmtRp(current.pace?.combined?.budget || 0)}</span>
+            <span className={`font-semibold ${paceColor(current.pace?.combined?.status)}`}>sisa {fmtRp(current.pace?.combined?.remaining || 0)}</span>
+          </div>
+          </>
         )}
       </CardContent>
     </Card>
@@ -120,7 +127,7 @@ function CombinedGauge({ current }) {
     <div>
       <div className="flex items-center justify-between mb-1">
         <span className="text-[11px] uppercase tracking-wide font-semibold text-muted-foreground">
-          Gabungan KDO + FDO + BDO
+          Semua pembelian toko
         </span>
         <span className={`text-sm font-semibold ${paceColor(cell.status)}`}>
           {(cell.pct_used || 0).toFixed(0)}%

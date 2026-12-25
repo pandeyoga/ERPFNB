@@ -109,11 +109,11 @@ test("PR baru: jumlah mulai kosong dan baris bermasalah ditandai, tidak dikirim"
   expect(mockPost).not.toHaveBeenCalled();
 });
 
-test("PR tanpa perkiraan harga: ditanya dulu sebelum diajukan; pesanan harian toko tidak", async () => {
-  const kosong = [{ ...DRAF.lines[0], est_cost: 0 }];
+test("PR dengan barang yang belum pernah dibeli: ditanya dulu, dengan akibatnya (naik ke penyetuju tertinggi)", async () => {
+  const kosong = [{ ...DRAF.lines[0], est_cost: 0, price_source: "unknown" }];
   aksi({ lines: kosong });
   await klik("pr-submit-draft");
-  expect(screen.getByTestId("pr-zero-price")).toHaveTextContent("Tisu belum punya perkiraan harga");
+  expect(screen.getByTestId("pr-zero-price")).toHaveTextContent(/Tisu belum punya riwayat harga.*penyetuju tertinggi/);
   await klik("pr-zero-price-cancel");
   expect(mockPost).not.toHaveBeenCalled();
   await klik("pr-submit-draft");
@@ -125,4 +125,47 @@ test("pesanan harian toko diajukan tanpa pertanyaan harga", async () => {
   aksi({ source: "kdo", lines: [{ ...DRAF.lines[0], est_cost: 0 }] });
   await klik("pr-submit-draft");
   expect(mockPost).toHaveBeenCalledTimes(1);
+});
+
+test("harga barang terdaftar boleh kosong: diisi server, tidak ditanyakan; harga perkiraan menyebut asalnya", async () => {
+  mockId = "pr1";
+  mockGet.mockResolvedValue({ data: { data: { ...DRAF, lines: [
+    { ...DRAF.lines[0], price_source: "last_purchase" }, { item_id: "i2", item_name: "Gula", qty: 1, unit: "kg", est_cost: 0 }] } } });
+  render(<><PRForm /><ConfirmDialogHost /></>);
+  await waitFor(() => expect(satu("pr-line-price-source-0")).toHaveTextContent("harga pembelian terakhir"));
+  expect(satu("pr-line-est-cost-1")).toHaveValue("");
+  await klik("pr-submit");
+  expect(screen.queryByTestId("pr-zero-price")).toBeNull();
+  expect(mockPut.mock.calls[0][1].lines).toEqual([expect.objectContaining({ est_cost: 12000, price_source: "last_purchase" }),
+    expect.objectContaining({ est_cost: 0, price_source: null })]);
+  // nama diketik ulang = barang lain: perkiraan harga Tisu tidak ikut, harga yang diketik sendiri ikut
+  fireEvent.change(satu("pr-line-item-0"), { target: { value: "Kopi langka" } });
+  expect(satu("pr-line-est-cost-0")).toHaveValue("");
+  fireEvent.change(satu("pr-line-est-cost-0"), { target: { value: "15000" } });
+  expect(screen.queryByTestId("pr-line-price-source-0")).toBeNull();
+  fireEvent.change(satu("pr-line-item-0"), { target: { value: "Kopi robusta" } });
+  expect(satu("pr-line-est-cost-0")).toHaveValue("15.000");
+});
+
+test.each([[["outlet_budget.request_increase"], true], [[], false]])("PR melebihi budget toko (izin %j) → sisa budget tampil, minta tambahan: %s", async (perms, boleh) => {
+  mockPerms = ["procurement.pr.create", ...perms];
+  mockPost.mockImplementation((url) => (url === "/outlet-budget/precheck-pr"
+    ? Promise.resolve({ data: { data: { block: true, bucket: "other", effective_bucket: "other", mode: "per_bucket", pr_total: 24000, remaining: 10000, shortfall: 14000,
+      budget_id: "b1", reason: "OVER_BUDGET" } } })
+    : Promise.reject({ response: { status: 422, data: { errors: [{ code: "OUTLET_BUDGET_BLOCK", message: "Melebihi sisa budget toko" }] } } })));
+  aksi({});
+  await klik("pr-submit-draft");
+  expect(screen.getByTestId("block-bucket")).toHaveTextContent("TOKO (UMUM)");
+  expect(toast.error).not.toHaveBeenCalled();
+  expect(screen.queryByTestId("block-btn-submit") !== null).toBe(boleh);
+  expect(screen.queryByTestId("block-no-permission") !== null).toBe(!boleh);
+});
+
+test("rincian sisa budget tidak terbaca → pesan server tetap tampil, bukan dialog tanpa angka", async () => {
+  mockPost.mockImplementation((url) => Promise.reject({ response: { status: url === "/outlet-budget/precheck-pr" ? 500 : 422,
+    data: { errors: [{ code: "OUTLET_BUDGET_BLOCK", message: "Pesanan ini melebihi sisa budget toko" }] } } }));
+  aksi({});
+  await klik("pr-submit-draft");
+  expect(toast.error).toHaveBeenCalledWith("Pesanan ini melebihi sisa budget toko");
+  expect(screen.queryByTestId("block-bucket")).toBeNull();
 });

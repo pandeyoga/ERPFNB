@@ -332,7 +332,7 @@ const outletUrgentPurchaseTour = {
     {
       target: "[data-testid='urgent-purchase-page']",
       title: "Urgent Purchase",
-      content: "Untuk kebutuhan **mendesak** yang tak bisa menunggu siklus PR biasa. Tetap tercatat & potong budget outlet.",
+      content: "Untuk kebutuhan **mendesak** yang tak bisa menunggu siklus PR biasa. Tetap tercatat & memakai **budget toko**, sama seperti pesanan lain.",
       placement: "center",
       disableBeacon: true,
       variant: "hero",
@@ -340,7 +340,7 @@ const outletUrgentPurchaseTour = {
     {
       target: "[data-testid='up-new']",
       title: "Buat Pembelian Mendesak",
-      content: "Klik untuk input item, jumlah, dan **alasan urgensi**. Sistem mengecek sisa budget sebelum menyimpan.",
+      content: "Klik untuk input item, jumlah, dan **alasan urgensi**. Bila nilainya melebihi sisa budget toko, sistem menahannya dan Anda bisa meminta tambahan budget.",
       placement: "left",
       variant: "tip",
     },
@@ -355,7 +355,7 @@ const outletBudgetTrackerTour = {
     {
       target: "[data-testid='outlet-budget-tracker']",
       title: "Budget Saya",
-      content: "Lihat **plafon vs realisasi** budget operasional outlet Anda (KDO/FDO/BDO) per periode.",
+      content: "Lihat **budget vs terpakai** toko Anda per periode. Yang dihitung **semua pembelian**: dapur, bar, floor, permintaan lain, dan belanja mendadak. Kas kecil tidak termasuk.",
       placement: "center",
       disableBeacon: true,
       variant: "hero",
@@ -363,7 +363,7 @@ const outletBudgetTrackerTour = {
     {
       target: "[data-testid='hero-total-budget']",
       title: "Total Budget Periode",
-      content: "Ringkasan total plafon & serapan periode aktif — cepat tahu sisa yang tersedia.",
+      content: "Total budget, yang terpakai, dan rincian per bagian. Jumlah rinciannya sama dengan Terpakai.",
       placement: "bottom",
     },
     {
@@ -398,7 +398,7 @@ const outletStockCheckTour = {
     {
       target: "[data-testid='stock-check-opname']",
       title: "Mulai Opname",
-      content: "Klik untuk memulai **stok opname** (hitung fisik) dengan analisis selisih otomatis.",
+      content: "Klik untuk memulai **stok opname**. Hitung barangnya, lalu ajukan. Selisih di atas batas disahkan manajer gudang dulu.",
       placement: "left",
       variant: "tip",
     },
@@ -413,7 +413,7 @@ const outletStockTransfersTour = {
     {
       target: "[data-testid='outlet-stock-transfers']",
       title: "Stock Transfers",
-      content: "Pindahkan stok **antar outlet**. Tiap transfer punya status kirim → in-transit → terima.",
+      content: "Pindahkan stok **antar toko**. Toko asal mengirim, toko tujuan menghitung dan menerima.",
       placement: "center",
       disableBeacon: true,
       variant: "hero",
@@ -427,7 +427,7 @@ const outletStockTransfersTour = {
     {
       target: "[data-testid='transfers-new']",
       title: "Buat Transfer",
-      content: "Klik untuk **transfer baru** — pilih outlet asal/tujuan & item. Guard mencegah stok minus.",
+      content: "Klik untuk **transfer baru** — pilih toko asal, toko tujuan, dan barangnya. Jumlah tidak bisa melebihi stok toko asal.",
       placement: "left",
       variant: "tip",
     },
@@ -437,7 +437,7 @@ const outletStockTransfersTour = {
 // ─── Outlet Usage Log ─────────────────────────────────────────────────
 const outletUsageLogTour = {
   name: "Usage Log",
-  description: "Catat pemakaian & waste bahan baku outlet.",
+  description: "Lihat pemakaian bahan dan catat bahan terbuang.",
   steps: [
     {
       target: "[data-testid='outlet-usage-log']",
@@ -450,7 +450,7 @@ const outletUsageLogTour = {
     {
       target: "[data-testid='usage-kpi-waste']",
       title: "Waste",
-      content: "KPI **Waste** menyoroti nilai bahan terbuang — target untuk ditekan tiap periode.",
+      content: "KPI **Waste** menyoroti nilai bahan terbuang yang sudah disahkan. Klik **Catat bahan terbuang** untuk mencatat yang baru; stok berkurang setelah manajer toko mengesahkan.",
       placement: "bottom",
       variant: "tip",
     },
