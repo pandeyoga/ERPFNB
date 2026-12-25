@@ -180,8 +180,8 @@ async def enforce_sod(entity_type: str, doc: dict, user: dict, *, action: str = 
     from core.exceptions import ForbiddenError
     if entity_type in _PARTY_TEXT:
         raise ForbiddenError(f"{_PARTY_TEXT[entity_type]}. Minta orang lain yang berwenang.", code="APPROVAL_SOD_VIOLATION")
-    raise ForbiddenError(f"Pembuat dokumen tidak boleh {_SOD_ACTIONS.get(action, action)} dokumennya sendiri (SoD) — "
-                         "minta pengguna lain yang berwenang", code="APPROVAL_SOD_VIOLATION")
+    raise ForbiddenError(f"Pembuat dokumen tidak boleh {_SOD_ACTIONS.get(action, action)} dokumennya sendiri. "
+                         "Minta orang lain yang berwenang", code="APPROVAL_SOD_VIOLATION")
 
 
 def require_approver(entity_type: str):

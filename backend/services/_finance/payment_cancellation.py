@@ -55,12 +55,13 @@ async def _assert_cancellable(doc: dict, je: dict) -> None:
     from services._bank_recon.session import open_session_with_payment
     from services import credit_note_service
     from services._finance import ap_settlement
-    held = "sudah dicocokkan dengan rekening koran" if doc.get("reconciled_at") or je.get("reconciled_at") else None
-    if not held and (session := await open_session_with_payment(doc)):
-        held = f"sudah dipasangkan dengan mutasi bank di sesi rekonsiliasi {session}"
-    if held:
-        raise ConflictError(f"{doc['doc_no']} {held}. Lepaskan dulu pasangannya di Rekonsiliasi Bank, lalu ulangi",
+    if doc.get("reconciled_at") or je.get("reconciled_at"):
+        raise ConflictError(f"{doc['doc_no']} sudah dicocokkan dengan rekening koran di sesi yang sudah selesai. Di Rekonsiliasi "
+                            "Bank, buka sesinya, pilih Batalkan Rekonsiliasi, lepaskan pasangannya, lalu ulangi",
                             code="PAYMENT_RECONCILED")
+    if session := await open_session_with_payment(doc):
+        raise ConflictError(f"{doc['doc_no']} sudah dipasangkan dengan mutasi bank di sesi rekonsiliasi {session}. Lepaskan dulu "
+                            "pasangannya di Rekonsiliasi Bank, lalu ulangi", code="PAYMENT_RECONCILED")
     ap = await ap_settlement.payment_ap(get_db(), gr_id=doc.get("gr_id"), ap_ledger_id=doc.get("ap_ledger_id"))
     if ap:
         await credit_note_service.assert_refunds_covered(ap, less_sen=read_cents(doc, "amount"))
@@ -143,6 +144,9 @@ async def _pending_for(pay_id: str, user: dict, *, allow: str) -> tuple[dict, di
 async def reject_cancellation(pay_id: str, *, user: dict, reason: Optional[str]) -> dict:
     text = _reason(reason, "penolakan")
     doc, _ = await _pending_for(pay_id, user, allow="can_reject")
+    if doc.get("cancellation_requested_by") == user["id"]:
+        raise ForbiddenError("Ini pengajuan Anda sendiri. Bila tidak jadi, buka Payment-nya lalu pilih Tarik pengajuan",
+                             code="OWN_REQUEST")
     await _close(doc, PayCancelStatus.REJECTED, user=user, note=text)
     await audit_log(user_id=user["id"], entity_type="payment_request", entity_id=pay_id, action="cancellation_reject",
                     reason=text)
@@ -234,7 +238,8 @@ async def _write_cancellation(doc: dict, je: dict, user: dict, note: Optional[st
     await audit_log(user_id=user["id"], entity_type="payment_request", entity_id=pay_id, action="cancellation_approve",
                     reason=doc["cancellation_reason"], before={"status": PayStatus.PAID, "journal_entry_id": je["id"]},
                     after={"status": PayStatus.CANCELLED, "reversal_je_id": rev["id"], "withholding": [s["id"] for s in slips]})
+    back = cents_to_float(read_cents(doc, "amount") - read_cents(doc, "wh_amount"))        # PPh yang dipotong tidak pernah keluar
     return await _tell({doc.get("cancellation_requested_by"), doc.get("created_by")} - {user["id"]}, doc,
                        title=f"Pembatalan {doc['doc_no']} disahkan",
-                       body=". ".join(x for x in (f"{rp(_amount(doc))} kembali ke pembukuan bank", tax_note) if x),
+                       body=". ".join(x for x in (f"{rp(back)} kembali ke pembukuan bank", tax_note) if x),
                        key=f"cancel_ok:{rev['id']}", type_="done")
