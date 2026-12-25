@@ -43,7 +43,7 @@ def test_new_checks(db):
         await db.goods_receipts.insert_one({"id": "gr1", "doc_no": "GR-1", "po_id": "po1", "vendor_id": "v1", "receive_date": d(4), "grand_total": 125_000,
                                             "deleted_at": None, "lines": [{"item_id": "i1", "item_name": "Ayam", "qty_received": 10, "unit_cost": 12_500}]})
         await db.opname_sessions.insert_many([
-            {"id": f"op{i}", "doc_no": f"OP-{i}", "outlet_id": "o1", "status": "approved", "opname_date": d(30 * i + 1), "deleted_at": None,
+            {"id": f"op{i}", "doc_no": f"OP-{i}", "outlet_id": "o1", "status": "posted", "opname_date": d(30 * i + 1), "deleted_at": None,
              "lines": [{"item_id": "i1", "item_name": "Ayam", "variance": -2, "variance_value": -120_000}]} for i in range(3)])
         await db.journal_entries.insert_many([
             {"id": "j1", "doc_no": "JE-1", "status": "posted", "deleted_at": None, "entry_date": d(3), "source_type": "manual",
