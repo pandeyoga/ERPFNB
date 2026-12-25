@@ -250,6 +250,9 @@ async def upsert_daily_sales_draft(payload: dict, *, user: dict) -> dict:
                                 "isinya.", code="DRAFT_CHANGED")
         await audit_log(user_id=user["id"], entity_type="daily_sales",
                         entity_id=row["id"], action="update")
+        if row.get("voucher_code") and row["voucher_code"] != common["voucher_code"]:
+            from services.voucher_service import expire_if_due
+            await expire_if_due(row["voucher_code"])
         return serialize(result)
 
     if existing:
@@ -404,7 +407,7 @@ async def validate_daily_sales(id_: str, *, user: dict) -> dict:
             je = await redeem_in_sales(s, post, user=user)
         else:
             if s.get("voucher_code"):
-                claimed = await _claim_voucher(db, s["voucher_code"], id_, s["outlet_id"])
+                claimed = await _claim_voucher(db, s)
             je = await post()
     except Exception:
         # Release only what this request took, and only when no JE exists for the record.
@@ -471,26 +474,37 @@ async def _server_voucher_discount(payload: dict, outlet_id: str, sales_date: st
     return cents_to_float(min(amount, revenue))
 
 
-async def _claim_voucher(db, code: str, daily_sales_id: str, outlet_id: str) -> bool:
-    res = await db.redemptions.update_one(
-        {"voucher_code": code, "status": "pending"},
-        {"$set": {"status": "claimed", "claimed_at": _now(), "claimed_reference_type": "daily_sales",
-                  "claimed_reference_id": daily_sales_id, "claimed_outlet_id": outlet_id, "updated_at": _now()}})
-    if res.modified_count:
-        return True
-    if await db.redemptions.find_one({"voucher_code": code, "claimed_reference_id": daily_sales_id}):
-        return False  # already claimed by this same daily sales (retry)
-    raise ValidationError(f"Voucher {code} sudah dipakai/kadaluarsa — hapus voucher lalu submit ulang")
+async def _claim_voucher(db, s: dict) -> bool:
+    """Voucher member terpakai oleh laporan `s`; False bila sudah dipakai laporan ini juga (validasi diulang). Berlaku atau
+    tidaknya dinilai pada tanggal penjualan, bukan tanggal validasi."""
+    from services.voucher_service import member_problem
+    code = s["voucher_code"]
+    r = await db.redemptions.find_one({"voucher_code": code}) or {}
+    if r.get("status") == "claimed" and r.get("claimed_reference_id") == s["id"]:
+        return False
+    problem = member_problem(r, on=s["sales_date"]) if r else f"Voucher {code} tidak ditemukan."
+    if not problem and r["status"] in ("pending", "expired"):
+        res = await db.redemptions.update_one(
+            {"id": r["id"], "status": r["status"]},
+            {"$set": {"status": "claimed", "claimed_at": _now(), "claimed_reference_type": "daily_sales",
+                      "claimed_reference_id": s["id"], "claimed_outlet_id": s["outlet_id"], "updated_at": _now()}})
+        if res.modified_count:
+            return True
+    raise ValidationError(f"{problem or f'Voucher {code} sudah dipakai.'} Tolak laporan ini agar toko menghapus vouchernya.")
 
 
 async def _release_dropped_vouchers(db, s: dict, *, user: dict) -> None:
     """M-462: laporan yang dibuka kembali tetap memegang vouchernya sampai disahkan lagi. Kode yang dihapus atau diganti saat
-    diperbaiki baru dilepas di sini, supaya pelanggan bisa memakainya lagi."""
+    diperbaiki baru dilepas di sini, supaya pelanggan bisa memakainya lagi bila masa berlakunya belum lewat."""
+    from services.voucher_service import expire_if_due
+    dropped = {"claimed_reference_type": "daily_sales", "claimed_reference_id": s["id"], "status": "claimed",
+               "voucher_code": {"$ne": s.get("voucher_code")}}
+    codes = await db.redemptions.distinct("voucher_code", dropped)
     await db.redemptions.update_many(
-        {"claimed_reference_type": "daily_sales", "claimed_reference_id": s["id"], "status": "claimed",
-         "voucher_code": {"$ne": s.get("voucher_code")}},
-        {"$set": {"status": "pending", "claimed_reference_id": None, "claimed_at": None, "claimed_outlet_id": None,
-                  "updated_at": _now()}})
+        dropped, {"$set": {"status": "pending", "claimed_reference_id": None, "claimed_at": None, "claimed_outlet_id": None,
+                           "updated_at": _now()}})
+    for code in codes:
+        await expire_if_due(code)
     from services._hr.voucher import release_from_sales
     await release_from_sales(s, user=user)
 

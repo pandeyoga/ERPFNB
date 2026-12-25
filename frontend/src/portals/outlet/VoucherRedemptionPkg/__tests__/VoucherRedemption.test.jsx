@@ -1,5 +1,6 @@
 /** Voucher Redemption: kasir melihat apa yang harus diberikan (persen, rupiah, barang); voucher lama tanpa isi ditandai;
  * hadiah barang bisa diserahkan; baris tanpa kode memberi pesan, bukan galat. */
+import { isoDateJakarta } from "@/lib/format";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { toast } from "sonner";
 import VoucherRedemption from "..";
@@ -18,6 +19,7 @@ const customer = { id: "c1", full_name: "Budi", phone: "0812", loyalty_tier: "br
 const vouchers = [
   { id: "r1", reward_name: "Tumbler", voucher_code: "TMB1234567", benefit_label: "Hadiah barang", points_used: 1000, expires_at: null },
   { id: "r2", reward_name: "Data lama", voucher_code: null, points_used: 10, expires_at: null },
+  { id: "r3", reward_name: "Kopi", voucher_code: "KOPI123456", points_used: 10, expires_at: `${isoDateJakarta()}T00:00:01+07:00` },
 ];
 let verify;
 
@@ -38,6 +40,7 @@ test("hadiah barang: pilih dari daftar pelanggan → lihat isinya → serahkan",
   fireEvent.change(screen.getByTestId("customer-search-input"), { target: { value: "budi" } });
   fireEvent.click(await screen.findByTestId("search-result-c1"));
 
+  expect(await screen.findByTestId("voucher-card-r3")).toHaveTextContent("Hari terakhir");      // berlaku sampai akhir hari ini
   fireEvent.click(await screen.findByTestId("voucher-card-r2"));                       // data lama tanpa kode
   expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/Kode voucher kosong/));
 
