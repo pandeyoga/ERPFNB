@@ -96,6 +96,17 @@ async def total_cash_sen() -> int:
     return sum(r["balance_sen"] for r in await cash_rows())
 
 
+async def refresh_screens() -> None:
+    """Panggil SESUDAH commit dokumen yang memindahkan uang toko (setoran, voucher, penjualan disahkan, jurnal manual, pembalik):
+    saldo dan peringatan uang tertahan di layar langsung ikut berubah, tidak menunggu simpanannya habis (M-006)."""
+    from core.tx import tx_active
+    from services.cache_service import cache_invalidate
+    if tx_active():      # belum commit: pemanggil di luar transaksi yang memanggilnya lagi
+        return
+    for prefix in ("held_money", "cash_position", "cash_projection", "owner_digest_payload"):
+        await cache_invalidate(prefix)
+
+
 async def _balance_at(row: dict, on: str) -> int:
     """Saldo pembukuan satu baris pada akhir tanggal `on` — selisih dengan bank dibandingkan pada tanggal yang sama."""
     rows = await _movements({"entry_date": {"$lte": on}}, {"lines.coa_id": row["coa_id"]}, {})

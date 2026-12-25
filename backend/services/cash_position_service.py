@@ -21,7 +21,7 @@ from core.clock import days_ago_str, today_local
 from core.exceptions import NotFoundError, ValidationError
 from services import sales_days
 from services._finance import cash_balances
-from services.cache_service import cache_or_compute, cache_invalidate
+from services.cache_service import cache_or_compute
 from services.held_money_service import held_money
 from core.clock import now_iso as _now
 
@@ -218,13 +218,7 @@ async def update_balance(
     await _audit(user, "cash_account.balance_update", account_id, {
         "prev": prev, "new": balance, "delta": delta, "source": source,
     })
-    # Invalidate cache so next read reflects new balance
-    try:
-        await cache_invalidate("cash_position")
-        await cache_invalidate("cash_projection")
-        await cache_invalidate("owner_cockpit")
-    except Exception:  # noqa: BLE001
-        pass
+    await cash_balances.refresh_screens()
     return {
         "account_id": account_id,
         "prev_balance": prev,

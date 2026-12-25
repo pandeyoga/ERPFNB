@@ -371,6 +371,40 @@ def test_held_money_warns_only_past_the_limit_and_settles_oldest_first(db):  # n
     run(go())
 
 
+def test_warning_disappears_as_soon_as_the_deposit_is_approved(db, app):  # noqa: F811
+    """Layar menyimpan hitungan 45–120 detik: dulu peringatan tetap tampil sampai 2 menit sesudah setoran disetujui."""
+    import asyncio
+
+    from services import cash_bank_service as cb
+
+    async def late():
+        pos = await _data(app, "/api/finance/cash/position")
+        await asyncio.sleep(0)                                          # simpanan ditulis di belakang jawaban
+        return pos["held_money"]["late_count"], pos["net_liquid_cash"]
+
+    async def go():
+        ctx = await _shops(db)
+        await _sell(db, O1, "2026-12-19", 500_000)
+        assert await late() == (1, 500_000)
+        t = await cb.create_transfer({"from_account_id": ctx["kas"]["id"], "to_account_id": ctx["bank"]["id"],
+                                      "amount": 500_000, "date": "2026-12-24", "outlet_id": O1}, user=A)
+        assert await late() == (1, 500_000)                             # baru diajukan: uangnya belum di bank
+        await cb.approve_transfer(t["id"], user=B)
+        assert await late() == (0, 500_000)
+        assert (await _data(app, f"/api/outlet/home?outlet_id={O1}"))["held_money"] == []
+        await cb.void_transfer(t["id"], user=B, reason="Uang belum sampai")
+        assert await late() == (1, 500_000)
+        v = await cb.create_voucher({"direction": "out", "account_id": ctx["kas"]["id"], "date": "2026-12-24", "amount": 500_000,
+                                     "party_name": "Setor", "description": "Setor", "lines": [
+                                         {"coa_id": ctx["coa"]["5304"], "amount": 500_000}]}, user=A)
+        if v["status"] != "posted":
+            await cb.approve_voucher(v["id"], user=B)
+        assert await late() == (0, 0)
+        await _sell(db, O1, "2026-12-20", 100_000)                      # penjualan disahkan → langsung terhitung
+        assert await late() == (1, 100_000)
+    run(go())
+
+
 def test_reopened_sales_do_not_settle_older_cash(db):  # noqa: F811
     """Penjualan yang dibuka kembali (jurnal + pembaliknya) dianggap tidak pernah ada, bukan setoran untuk uang tertua."""
     from services import daily_sales_reopen
