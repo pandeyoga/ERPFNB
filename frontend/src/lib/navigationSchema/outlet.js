@@ -24,6 +24,8 @@ export const outletNav = {
         { id: "daily-sales", name: "Daily Sales", path: "/outlet/daily-sales" },
         { id: "daily-orders", name: "Daily Orders", path: "/outlet/daily-orders",
           keywords: "pesan bahan pesanan barang belanja dapur kitchen bar floor kdo bdo fdo" },
+        { id: "outlet-receiving", name: "Barang Datang", path: "/outlet/receiving",
+          keywords: "terima barang datang penerimaan supplier kiriman surat jalan goods receipt gr po" },
         { id: "petty-cash", name: "Petty Cash", path: "/outlet/petty-cash" },
         { id: "urgent-purchase", name: "Urgent Purchase", path: "/outlet/urgent-purchase" },
       ],

@@ -93,7 +93,7 @@ export const inlineHelpRegistry = {
   },
   "po-status-workflow": {
     title: "Workflow PO ke GR",
-    content: "**Alur dari PO sampai GR:**\n\n1. **Draft** → Buat PO dari PR/manual\n2. **Terkirim** → Kirim ke vendor (email/print)\n3. **Sebagian** → Terima barang sebagian (GR partial)\n4. **Diterima** → Terima semua barang (GR complete)\n\nSetiap GR otomatis:\n• Update stok di inventory\n• Posting jurnal (Dr Expense/Inventory, Cr AP)",
+    content: "**Alur dari PO sampai GR:**\n\n1. **Draft** → Buat PO dari PR/manual\n2. **Terkirim** → Kirim ke vendor (email/print)\n3. **Sebagian** → Gudang/manajer toko menerima barang sebagian di menu Barang Datang (GR partial)\n4. **Diterima** → Terima semua barang (GR complete)\n\nSetiap GR otomatis:\n• Update stok di inventory\n• Posting jurnal (Dr Expense/Inventory, Cr AP)",
   },
   "gr-je-link": {
     title: "Auto Journal pada GR",

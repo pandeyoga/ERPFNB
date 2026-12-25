@@ -90,6 +90,12 @@ for _role, _perms in {"EXECUTIVE": ["executive.document.approve"], "GM": ["execu
                       "OWNER": ["executive.document.approve", "executive.document.approve_owner"]}.items():
     GRANTS.setdefault(_role, []).extend(_perms)
 
+# M-160 (keputusan pemilik 2026-12-25): barang datang dicatat penerimanya di lokasi — gudang & manajer toko, untuk PO
+# toko/gudang dalam lingkupnya sendiri. Selisih harga tetap disetujui keuangan (`procurement.gr.match_approve`).
+GRANTS.setdefault("INVENTORY_STAFF", []).extend(["procurement.gr.receive"])
+GRANTS.setdefault("INVENTORY_MANAGER", []).extend(["procurement.gr.receive"])
+GRANTS.setdefault("OUTLET_MANAGER", []).extend(["procurement.gr.receive"])
+
 # Peran pemilik — dipakai seed produksi & demo. Dulu hanya dibuat seed demo, sehingga di produksi semua izin khusus OWNER
 # di atas (pengecualian SoD, hapus data subjek, admin AI, …) tidak pernah berlaku untuk siapa pun.
 OWNER_ROLE: dict = {

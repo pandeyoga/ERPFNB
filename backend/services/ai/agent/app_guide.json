@@ -696,6 +696,16 @@
    ]
   },
   {
+   "label": "Barang Datang",
+   "path": "/inventory/receiving",
+   "perms": [
+    "procurement.gr.receive"
+   ],
+   "portal": "Persediaan",
+   "section": "Stock",
+   "tours": []
+  },
+  {
    "label": "Stock Movements",
    "path": "/inventory/movements-hub",
    "perms": [
@@ -817,6 +827,16 @@
    "tours": [
     "outlet-daily-orders"
    ]
+  },
+  {
+   "label": "Barang Datang",
+   "path": "/outlet/receiving",
+   "perms": [
+    "procurement.gr.receive"
+   ],
+   "portal": "Outlet",
+   "section": "Daily Operations",
+   "tours": []
   },
   {
    "label": "Petty Cash",
@@ -1361,6 +1381,12 @@
   "/inventory/opname/:id": [
    "inventory.opname"
   ],
+  "/inventory/receiving": [
+   "procurement.gr.receive"
+  ],
+  "/inventory/receiving/new": [
+   "procurement.gr.receive"
+  ],
   "/inventory/transfers/:id": [
    "inventory.transfer"
   ],
@@ -1421,6 +1447,12 @@
    "finance.cash.update",
    "outlet.daily_close.execute",
    "outlet.petty_cash.read"
+  ],
+  "/outlet/receiving": [
+   "procurement.gr.receive"
+  ],
+  "/outlet/receiving/new": [
+   "procurement.gr.receive"
   ],
   "/outlet/reservations": [
    "outlet.manager",
@@ -2573,7 +2605,7 @@
      "title": "Buat PO Baru"
     },
     {
-     "content": "Dari detail PO: klik Kirim ke Vendor untuk update status. Saat barang tiba, buat GR (Goods Receipt) untuk konfirmasi penerimaan.",
+     "content": "Dari detail PO: klik Kirim ke Vendor untuk update status. Saat barang tiba, gudang atau manajer toko mencatatnya di menu Barang Datang; bagian pembelian juga bisa membuat GR (Goods Receipt) dari sini.",
      "title": "Kirim & GR"
     }
    ]
@@ -2588,7 +2620,7 @@
      "title": "Goods Receipt (GR)"
     },
     {
-     "content": "Klik + GR lalu pilih PO yang diterima. Isi qty aktual yang diterima (boleh berbeda dengan PO jika barang partial).",
+     "content": "Gudang & manajer toko mencatat kiriman lokasinya lewat menu Barang Datang. Bagian pembelian membuka PO-nya lalu membuat GR; Posting GR di sini untuk barang tanpa PO. Isi qty yang benar-benar diterima.",
      "title": "Posting GR Baru"
     },
     {
