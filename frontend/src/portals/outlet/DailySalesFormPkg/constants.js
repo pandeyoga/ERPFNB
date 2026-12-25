@@ -34,4 +34,5 @@ export const VOUCHER_STATUS_LABEL = {
   used: "Sudah dipakai",
   customer_mismatch: "Milik pelanggan lain",
   not_allowed: "Tidak bisa dipakai",
+  ambiguous: "Pilih jenisnya dulu",
 };

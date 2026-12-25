@@ -5,16 +5,18 @@ Auto-extracted from former monolithic hr_service.py for maintainability.
 import re
 import uuid
 from datetime import datetime
-from typing import Optional
+from typing import Awaitable, Callable, Optional
 
 from core.audit import log as audit_log
 from core.claims import claim_transition, claimed
+from core.clock import date_label
 from core.db import get_db, serialize
 from core.exceptions import (
     ConflictError, NotFoundError, ValidationError,
 )
 from core.money import HALF_UP, MoneyError, cents_to_float, dual, read_cents, to_cents
-from services import journal_service
+from core.tx import run_in_transaction
+from services import journal_service, outlet_reads
 from services._money.spec import mark
 from services.hr_constants import _now, _today
 from utils.number_series import next_doc_no
@@ -120,20 +122,13 @@ async def redeem_voucher(code: str, payload: dict, *, user: dict) -> dict:
     Audit data 2026-12-12 L-28 / E-14 / B-02 / R4-06: dulu status dicek di memori lalu `update_one({"id"})` tanpa
     filter status → 10 redeem bersamaan = 10× diskon, 1 jurnal. Sekarang klaim atomik `issued → redeeming → redeemed`
     (`core/claims.claimed`): hanya satu redeem yang menang (sisanya 409); jurnal gagal → voucher kembali `issued`."""
-    db = get_db()
-    v = await db.vouchers.find_one({"code": code, "deleted_at": None})
+    v = await find_by_code(code)
     if not v:
         raise NotFoundError(f"Voucher {code} tidak ditemukan")
-    if v["status"] in ("redeeming", "redeemed"):
-        raise ConflictError(f"Voucher {code} sudah dipakai")
-    if v["status"] != "issued":
-        raise ValidationError(f"Voucher status: {v['status']}, tidak bisa redeem")
-    if _is_expired(v, _today()):
-        try:
-            await claim_transition("vouchers", v["id"], "issued", "expired")
-        except ConflictError:
-            pass
-        raise ValidationError("Voucher sudah expired")
+    await _assert_usable(v, on=_today())
+    in_sales = await outlet_reads.voucher_in_sales_message(v["code"])
+    if in_sales:
+        raise ConflictError(in_sales)
     # P3/F6 (ADR-0012): terpakai ≤ nilai dibandingkan dalam sen persis (dulu float); 0/kosong = senilai voucher
     value_sen = read_cents(v, "value")
     try:
@@ -144,21 +139,89 @@ async def redeem_voucher(code: str, payload: dict, *, user: dict) -> dict:
         raise ValidationError("Amount redeem harus > 0")
     if redeemed_sen > value_sen:
         raise ValidationError("Amount redeem melebihi value voucher")
-    fields = {"redeemed_at": _now(), **dual("redeemed_amount", redeemed_sen),
-              "redeemed_outlet_id": payload.get("outlet_id"), "redeemed_ref": payload.get("ref"),
-              "redeemed_by": user["id"]}
+    await _redeem(v, redeemed_sen, outlet_id=payload.get("outlet_id"), ref=payload.get("ref"), user=user)
+    return serialize(await get_db().vouchers.find_one({"id": v["id"]}))
+
+
+async def find_by_code(code: str) -> Optional[dict]:
+    """Voucher terbitan perusahaan untuk kode ini (huruf besar/kecil bebas); None bila tidak ada."""
+    return await get_db().vouchers.find_one({"code": (code or "").strip().upper(), "deleted_at": None})
+
+
+async def why_unusable(v: dict, *, on: str) -> Optional[tuple[str, str]]:
+    """(status, kalimat sebab) bila voucher tidak bisa dipakai pada tanggal `on`; None bila bisa (M-277). Toko penerbit
+    (`outlet_id`) tidak membatasi: voucher perusahaan berlaku di semua toko."""
+    code = v["code"]
+    if v["status"] == "redeeming":
+        return "used", f"Voucher {code} sedang dipakai di kasir lain."
+    if v["status"] == "redeemed":
+        return "used", await outlet_reads.voucher_used_message(code, v.get("redeemed_outlet_id"), v.get("redeemed_at"))
+    if _is_expired(v, on):
+        return "expired", f"Voucher {code} sudah kedaluwarsa. Masa berlakunya sampai {date_label(v['expire_date'])}."
+    # `expired` tetapi masih berlaku pada `on`: penjualan hari terakhir yang baru divalidasi sesudah job harian menandainya
+    if v["status"] not in ("issued", "expired"):
+        return "invalid", f"Voucher {code} tidak aktif (status: {v['status']})."
+    return None
+
+
+async def _assert_usable(v: dict, *, on: str) -> None:
+    problem = await why_unusable(v, on=on)
+    if not problem:
+        return
+    if problem[0] == "expired" and v["status"] == "issued" and _is_expired(v, _today()):
+        try:
+            await claim_transition("vouchers", v["id"], "issued", "expired")
+        except ConflictError:
+            pass
+    raise (ConflictError if problem[0] == "used" else ValidationError)(problem[1])
+
+
+async def _redeem(v: dict, redeemed_sen: int, *, outlet_id: Optional[str], ref: Optional[str], user: dict,
+                  sales_date: Optional[str] = None, post_sales: Optional[Callable[[], Awaitable[dict]]] = None):
+    """Klaim atomik + jurnal pemakaian. `post_sales` = jurnal laporan penjualan yang memakai voucher ini: keduanya terbit
+    bersama atau tidak sama sekali, dan bertanggal sama. Mengembalikan jurnal penjualannya."""
+    fields = {"redeemed_at": _now(), **dual("redeemed_amount", redeemed_sen), "redeemed_outlet_id": outlet_id,
+              "redeemed_ref": ref, "redeemed_by": user["id"]}
     done: dict = dict(fields)  # ditulis bersama status akhir — gagal jurnal tidak meninggalkan data redeem
     # syarat atomik dalam sen di klaim: nilai voucher tersimpan ≥ nominal redeem (tanpa toleransi float)
-    async with claimed("vouchers", v["id"], "issued", "redeeming", "redeemed", done_fields=done,
+    async with claimed("vouchers", v["id"], v["status"], "redeeming", "redeemed", done_fields=done,
                        extra_filter={"value_sen": {"$gte": redeemed_sen}},
-                       message=f"Voucher {code} sudah/sedang dipakai") as cur:
-        je = await journal_service.post_for_voucher_redeem({**cur, **fields}, user_id=user["id"])
+                       message=f"Voucher {v['code']} sudah/sedang dipakai") as cur:
+        async def _write():
+            sales_je = await post_sales() if post_sales else None
+            # tanpa jurnal terbit tidak ada kewajiban yang bisa dilepas (dulu akun kewajiban voucher menjadi minus)
+            je = await journal_service.post_for_voucher_redeem(
+                {**cur, **fields, "redeemed_at": sales_date or fields["redeemed_at"]}, user_id=user["id"]
+            ) if cur.get("journal_entry_issue_id") else None
+            return sales_je, je
+        sales_je, je = await (run_in_transaction(_write) if post_sales else _write())
         if je:
             done["journal_entry_redeem_id"] = je["id"]
     await audit_log(user_id=user["id"], entity_type="voucher",
                     entity_id=v["id"], action="redeem",
-                    after={"amount": cents_to_float(redeemed_sen)})
-    return serialize(await db.vouchers.find_one({"id": v["id"]}))
+                    after={"amount": cents_to_float(redeemed_sen), "outlet_id": outlet_id})
+    return sales_je
+
+
+async def redeem_in_sales(sales: dict, post_sales: Callable[[], Awaitable[dict]], *, user: dict) -> dict:
+    """Finance memvalidasi laporan penjualan yang memakai voucher perusahaan (M-277): voucher terpakai senilai penuh dan
+    jurnalnya terbit bersama jurnal penjualan. Percobaan ulang atas laporan yang sama tidak memakai voucher dua kali."""
+    v = await find_by_code(sales["voucher_code"])
+    if not v:
+        raise ValidationError(f"Voucher {sales['voucher_code']} tidak ditemukan. Tolak laporan ini agar toko menghapus vouchernya.")
+    if v["status"] == "redeemed" and v.get("redeemed_ref") == sales["id"]:
+        return await post_sales()
+    await _assert_usable(v, on=sales["sales_date"])
+    return await _redeem(v, read_cents(v, "value"), outlet_id=sales["outlet_id"], ref=sales["id"], user=user,
+                         sales_date=sales["sales_date"], post_sales=post_sales)
+
+
+async def redeemed_since(since: datetime, *, outlet_ids: Optional[list[str]], limit: int) -> list[dict]:
+    """Voucher perusahaan yang dipakai sejak `since`, terbaru dulu; `outlet_ids` None = semua toko."""
+    q: dict = {"status": "redeemed", "deleted_at": None, "redeemed_at": {"$gte": since.isoformat()}}
+    if outlet_ids is not None:
+        q["redeemed_outlet_id"] = {"$in": outlet_ids}
+    return await get_db().vouchers.find(q, {"_id": 0}).sort("redeemed_at", -1).limit(limit).to_list(limit)
 
 
 async def issued_voucher_summary(*, outlet_ids: Optional[list[str]] = None) -> dict:

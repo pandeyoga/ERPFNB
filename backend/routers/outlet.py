@@ -4,7 +4,7 @@ Sprint C: Voucher validation for Daily Sales.
 Sprint D fix: /outlet/home dashboard.
 """
 from datetime import datetime, timezone, timedelta
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, Query, HTTPException
 from pydantic import BaseModel, Field
@@ -53,6 +53,7 @@ class ClaimVoucherRequest(BaseModel):
     customer_phone: Optional[str] = None
     outlet_id: Optional[str] = None  # override (manager use-case)
     staff_note: Optional[str] = None
+    voucher_type: Optional[Literal["member", "company"]] = None  # M-277: hanya bila kodenya ada di dua jenis
 
 
 # ── Outlet Home ─────────────────────────────────────────────────
@@ -223,10 +224,11 @@ async def list_customer_vouchers(
 @router.get("/vouchers/verify/{code}")
 async def verify_voucher_endpoint(
     code: str,
+    voucher_type: Optional[Literal["member", "company"]] = None,
     user: dict = Depends(require_perm("loyalty.redemption.create", "loyalty.read")),  # SEC-02
     db=Depends(get_db),
 ):
-    """Verify a voucher code — enriched with customer info.
+    """Verify a voucher code (member atau terbitan perusahaan, M-277) — enriched with customer info.
 
     Used by Voucher Redemption Station to show full details before claiming.
     Does NOT change any state.
@@ -234,10 +236,11 @@ async def verify_voucher_endpoint(
     code_clean = code.strip().upper()
 
     # Base validation
-    result = await validate_voucher(code_clean)
+    result = await validate_voucher(code_clean, voucher_type=voucher_type)
 
     # Enrich with customer info if valid or found
-    redemption = await voucher_service.redemption_by_code(code_clean)
+    redemption = (await voucher_service.redemption_by_code(code_clean)
+                  if result.get("voucher_type") == voucher_service.MEMBER else None)
     customer_info = None
     if redemption:
         cid = redemption.get("customer_id")
@@ -267,7 +270,7 @@ async def claim_voucher_at_outlet(
     payload: ClaimVoucherRequest,
     user: dict = Depends(require_perm("loyalty.redemption.create", "loyalty.transaction.create")),
 ):
-    """Claim a loyalty voucher at the outlet — Sprint CRM-B.
+    """Pakai voucher member atau voucher perusahaan di toko mana pun, sekali untuk semua toko (M-277).
 
     Marks a pending redemption as 'claimed' without requiring a daily_sales_id.
     Audit fields: claimed_at, claimed_by_user_id, claimed_outlet_id, claimed_reference_type.
@@ -285,7 +288,7 @@ async def claim_voucher_at_outlet(
                             "message": "Pilih toko yang menyerahkan hadiah ini dulu, lalu klaim lagi."})
     enforce_outlet_scope(user, outlet_id)
     return ok_envelope(await voucher_service.claim_at_outlet(
-        code_clean, outlet_id=outlet_id, staff_id=user.get("id"), staff_note=payload.staff_note))
+        code_clean, outlet_id=outlet_id, user=user, staff_note=payload.staff_note, voucher_type=payload.voucher_type))
 
 
 @router.get("/vouchers/today")
@@ -328,8 +331,8 @@ async def today_claimed_vouchers(
             "claimed_at": _fmt_dt(d.get("claimed_at")),
             "reference_id": d.get("claimed_reference_id"),
         })
-
-    return ok_envelope(results)
+    results += await voucher_service.company_used_since(today_start, outlet_ids=scoped_outlet_ids(user), limit=limit)
+    return ok_envelope(sorted(results, key=lambda r: r["claimed_at"] or "", reverse=True)[:limit])
 
 
 # ─────────────────────────────────────────────────────────────

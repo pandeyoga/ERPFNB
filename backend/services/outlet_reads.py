@@ -15,6 +15,7 @@ from __future__ import annotations
 import re
 from typing import Any, Optional
 
+from core.clock import date_label, local_date_str
 from core.db import get_db
 from utils.query_parts import put, put_not, put_range
 
@@ -68,8 +69,29 @@ async def awaiting_sales_with_voucher(code: str) -> Optional[dict]:
     q["voucher_code"] = code
     s = await db.daily_sales.find_one(q, {"_id": 0, "id": 1, "sales_date": 1, "outlet_id": 1})
     if s:
-        s["outlet_name"] = ((await db.outlets.find_one({"id": s["outlet_id"]}, {"name": 1})) or {}).get("name") or ""
+        s["outlet_name"] = await _outlet_name(s["outlet_id"])
     return s
+
+
+async def _outlet_name(outlet_id: Optional[str]) -> str:
+    return ((await get_db().outlets.find_one({"id": outlet_id}, {"name": 1})) or {}).get("name") or "" if outlet_id else ""
+
+
+async def voucher_used_message(code: str, outlet_id: Optional[str], when: Any) -> str:
+    """Kalimat penolakan voucher yang sudah dipakai, beserta toko dan tanggalnya bila tercatat (M-277)."""
+    name, day = await _outlet_name(outlet_id), local_date_str(when)
+    return (f"Voucher {code} sudah dipakai{f' di {name}' if name else ''}{f' tanggal {date_label(day)}' if day else ''}, "
+            "jadi tidak bisa dipakai lagi.")
+
+
+async def voucher_in_sales_message(code: str) -> Optional[str]:
+    """Kalimat penolakan bila voucher sudah menjadi potongan di laporan penjualan yang diajukan. Tanpa ini voucher bisa
+    diserahkan sekali lagi di kasir, lalu laporannya gagal divalidasi Finance."""
+    s = await awaiting_sales_with_voucher(code)
+    if not s:
+        return None
+    return (f"Voucher {code} sudah dipakai sebagai potongan di laporan penjualan {s['outlet_name']} tanggal "
+            f"{date_label(s['sales_date'])} yang menunggu validasi Finance, jadi tidak bisa dipakai lagi.").replace("  ", " ")
 
 
 async def count_sales(**crit) -> int:

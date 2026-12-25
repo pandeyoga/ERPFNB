@@ -1616,7 +1616,7 @@
      "title": "KPI Reservasi & Loyalty"
     },
     {
-     "content": "Akses cepat ke:\n\n• Buat Reservasi — new reservation\n• Scan Poin — akumulasi poin member\n• Redeem — tukar poin/voucher\n• Daftar Reservasi — lihat semua",
+     "content": "Akses cepat ke:\n\n• Buat Reservasi — new reservation\n• Scan Poin — akumulasi poin member\n• Redeem — pakai voucher member atau voucher perusahaan\n• Daftar Reservasi — lihat semua",
      "title": "Quick Actions"
     },
     {
@@ -4455,12 +4455,12 @@
    ]
   },
   {
-   "description": "Terbitkan & kelola voucher karyawan (mis. meal/benefit).",
+   "description": "Terbitkan & kelola voucher perusahaan; berlaku di semua toko, sekali pakai.",
    "id": "hr-voucher",
    "name": "HR Voucher",
    "steps": [
     {
-     "content": "Kelola voucher karyawan — penerbitan, penggunaan, dan posting jurnal terkait.",
+     "content": "Kelola voucher terbitan perusahaan: penerbitan, pemakaian, dan jurnalnya. Semua toko menerimanya di layar Voucher Redemption, sekali pakai.",
      "title": "HR Voucher"
     },
     {

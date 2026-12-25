@@ -133,7 +133,7 @@ const outletCRMHubTour = {
     {
       target: "[data-testid='crm-quick-actions']",
       title: "Quick Actions",
-      content: "Akses cepat ke:\n\n• **Buat Reservasi** — new reservation\n• **Scan Poin** — akumulasi poin member\n• **Redeem** — tukar poin/voucher\n• **Daftar Reservasi** — lihat semua",
+      content: "Akses cepat ke:\n\n• **Buat Reservasi** — new reservation\n• **Scan Poin** — akumulasi poin member\n• **Redeem** — pakai voucher member atau voucher perusahaan\n• **Daftar Reservasi** — lihat semua",
       placement: "bottom",
     },
     {

@@ -229,6 +229,7 @@ async def upsert_daily_sales_draft(payload: dict, *, user: dict) -> dict:
         "customer_phone": (payload.get("customer_phone") or "").strip() or None,
         # Sprint C — Voucher fields
         "voucher_code": (payload.get("voucher_code") or "").strip().upper() or None,
+        "voucher_type": payload["voucher_type"],     # member | company (M-277), ditentukan server
         **dual("voucher_discount_amount", vd_c),
         "voucher_meta": payload.get("voucher_meta") or None,
         # M-461: pernyataan "tidak ada penjualan" hanya berlaku untuk pengajuan yang menyatakannya — isian berubah → ulang
@@ -393,9 +394,15 @@ async def validate_daily_sales(id_: str, *, user: dict) -> dict:
     # FIN-03: claim the voucher atomically BEFORE posting (one voucher = one daily sales)
     claimed = False
     try:
-        if s.get("voucher_code"):
-            claimed = await _claim_voucher(db, s["voucher_code"], id_)
-        je = await journal_service.post_for_daily_sales(s, user_id=user["id"])
+        async def post():
+            return await journal_service.post_for_daily_sales(s, user_id=user["id"])
+        if s.get("voucher_type") == "company":      # M-277: voucher perusahaan terpakai + jurnalnya terbit bersama penjualan
+            from services._hr.voucher import redeem_in_sales
+            je = await redeem_in_sales(s, post, user=user)
+        else:
+            if s.get("voucher_code"):
+                claimed = await _claim_voucher(db, s["voucher_code"], id_, s["outlet_id"])
+            je = await post()
     except Exception:
         # Release only what this request took, and only when no JE exists for the record.
         posted = await db.journal_entries.find_one(
@@ -403,7 +410,7 @@ async def validate_daily_sales(id_: str, *, user: dict) -> dict:
         if claimed and not posted:
             await db.redemptions.update_one(
                 {"voucher_code": s["voucher_code"], "claimed_reference_id": id_},
-                {"$set": {"status": "pending", "claimed_reference_id": None, "claimed_at": None}})
+                {"$set": {"status": "pending", "claimed_reference_id": None, "claimed_at": None, "claimed_outlet_id": None}})
         if not posted:
             await db.daily_sales.update_one({"id": id_, "status": "validating"},
                                             {"$set": {"status": "submitted", "validating_at": None}})
@@ -433,13 +440,15 @@ async def validate_daily_sales(id_: str, *, user: dict) -> dict:
 
 async def _server_voucher_discount(payload: dict, outlet_id: str, sales_date: str, *, exclude_id: Optional[str]) -> float:
     code = (payload.get("voucher_code") or "").strip().upper()
+    payload["voucher_type"] = None
     if not code:
         return 0.0
-    from services.voucher_service import validate_voucher, get_voucher_rules
+    from services.voucher_service import COMPANY, validate_voucher, get_voucher_rules
     v = await validate_voucher(code, outlet_id=outlet_id, sales_date=sales_date,
                                customer_phone=payload.get("customer_phone"), for_discount=True)
     if not v.get("valid"):
         raise ValidationError(f"Voucher tidak bisa dipakai: {v.get('message')}", field="voucher_code")
+    payload["voucher_type"] = v["voucher_type"]
     db = get_db()
     other = await db.daily_sales.find_one({"voucher_code": code, "deleted_at": None,
                                            "status": {"$in": ["draft", "submitted", "validated"]},
@@ -454,16 +463,16 @@ async def _server_voucher_discount(payload: dict, outlet_id: str, sales_date: st
     else:
         amount = to_cents(v.get("discount_value") or 0, rounding=HALF_UP)
     cap = (await get_voucher_rules()).get("max_discount_amount")
-    if cap:
+    if cap and v["voucher_type"] != COMPANY:
         amount = min(amount, to_cents(cap, rounding=HALF_UP))
     return cents_to_float(min(amount, revenue))
 
 
-async def _claim_voucher(db, code: str, daily_sales_id: str) -> bool:
+async def _claim_voucher(db, code: str, daily_sales_id: str, outlet_id: str) -> bool:
     res = await db.redemptions.update_one(
         {"voucher_code": code, "status": "pending"},
         {"$set": {"status": "claimed", "claimed_at": _now(), "claimed_reference_type": "daily_sales",
-                  "claimed_reference_id": daily_sales_id, "updated_at": _now()}})
+                  "claimed_reference_id": daily_sales_id, "claimed_outlet_id": outlet_id, "updated_at": _now()}})
     if res.modified_count:
         return True
     if await db.redemptions.find_one({"voucher_code": code, "claimed_reference_id": daily_sales_id}):
