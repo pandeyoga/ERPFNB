@@ -32,6 +32,7 @@ from services._outlet_budget.increase import (  # noqa: F401
     list_increase_requests,
     approve_increase_request,
     reject_increase_request,
+    tell_store_held,
 )
 from services._outlet_budget.monitoring import (  # noqa: F401
     monitor_overview,

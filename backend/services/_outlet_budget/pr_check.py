@@ -66,7 +66,7 @@ async def check_po_against_budget(po: dict, *, on_date: Optional[str] = None) ->
     bucket = buckets.pop() if len(buckets) == 1 else "other"
     if extra_c <= 0 or not any(a.get("po_id") == po["id"] for p in prs for a in p.get("po_allocations") or []):
         return {"ok": True, "block": False, "applicable": False, "bucket": bucket}
-    return await check_purchase(outlet_id=po["outlet_id"], bucket=bucket, amount_c=extra_c, **when,
+    return await check_purchase(outlet_id=po["outlet_id"], bucket=bucket, amount_c=extra_c, **when, excess=True,
                                 noun="Kelebihan harga PO ini dari perkiraan PR-nya")
 
 
@@ -77,14 +77,15 @@ async def _uses_budget(outlet_id: str, on_date: str) -> bool:
 
 
 async def check_purchase(*, outlet_id: str, bucket: str, amount_c: int, on_date: Optional[str] = None,
-                         doc_date: Optional[str] = None, noun: str = "Pesanan ini") -> dict:
+                         doc_date: Optional[str] = None, noun: str = "Pesanan ini", excess: bool = False) -> dict:
     """Satu pembelian baru senilai `amount_c` sen terhadap anggaran toko yang berlaku pada `on_date` (`budget_day`).
-    `doc_date` = tanggal di dokumennya, hanya untuk menjelaskan tanggal mundur di pesan.
+    `doc_date` = tanggal di dokumennya, hanya untuk menjelaskan tanggal mundur di pesan; `excess` = nilainya kelebihan PO di
+    atas perkiraan PR.
 
     → {ok, block, applicable, bucket, effective_bucket?, mode?, pr_total, budget, actuals, remaining, shortfall?, budget_id,
     period_type, reason?: NO_BUDGET|BUCKET_ZERO|OVER_BUDGET, message?}. Mode per bagian: dapur/bar/floor dibatasi budget
     bagiannya DAN budget total toko; pembelian lain dibatasi budget total. `effective_bucket` = yang perlu ditambah."""
-    out = {"ok": True, "block": False, "applicable": True, "bucket": bucket, "pr_total": cents_to_float(amount_c)}
+    out = {"ok": True, "block": False, "applicable": True, "bucket": bucket, "pr_total": cents_to_float(amount_c), **({"excess": True} if excess else {})}
     on_date = on_date or budget_day(doc_date)
     # Prefer monthly budget for spend (broader window); fall back to weekly
     budget, period_type = None, "monthly"
