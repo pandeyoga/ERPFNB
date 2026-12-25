@@ -80,7 +80,7 @@ async def get_payment_run(run_id: str, *, user: Optional[dict] = None) -> dict:
         from services.cash_bank_service import funds_status
         pays = await db.payment_requests.find({"id": {"$in": doc.get("pay_ids") or []}, "deleted_at": None}).to_list(None)
         out["funds"] = await funds_status(doc.get("bank_account_id"), cents_to_float(_run_totals(pays)[1]), user=user,
-                                          exclude_payments=doc.get("pay_ids") or [])
+                                          promises=False)
     return out
 
 
@@ -350,7 +350,7 @@ async def post_payment_run(run_id: str, payload: dict, *, user: dict) -> dict:
     from services import cash_bank_service as cb
     async with cb.funds_guard(bank_account_id, cents_to_float(_run_totals(pays)[1]), user=user,
                               entity=("payment_run", run_id), reason=(payload or {}).get("low_funds_reason"),
-                              action="eksekusi", exclude_payments=pay_ids) as low:          # M-019
+                              action="eksekusi", promises=False) as low:          # M-019
         # FIN-03: claim the run and every payment atomically before any JE — a double click on "post"
         # or two runs sharing one PAY used to post the bank JE twice.
         claim = await db.payment_runs.update_one({"id": run_id, "status": "confirmed", "deleted_at": None},
