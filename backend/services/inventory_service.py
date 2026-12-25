@@ -28,6 +28,7 @@ from services._inventory import valuation as inv_val
 from services._inventory.units import fmt_qty, load_items, to_base
 from services._money.spec import mark
 from utils.number_series import next_doc_no
+from utils.rupiah import angka
 from core.clock import now_iso as _now
 
 EPS = 1e-6
@@ -90,7 +91,7 @@ async def _assert_can_decrement(db, outlet_id: str, needs: list) -> None:
             if not label:
                 it = await db.items.find_one({"id": item_id}, {"name": 1})
                 label = (it or {}).get("name") or item_id
-            shortages.append(f"{label} (minta {qty_out:g}, tersedia {have:g})")
+            shortages.append(f"{label} (minta {angka(qty_out, 3)}, tersedia {angka(have, 3)})")
     if shortages:
         raise ValidationError(
             "Stok tidak mencukupi — transaksi akan membuat stok negatif: " + "; ".join(shortages)
@@ -402,7 +403,7 @@ def _received_qty(t: dict, payload_lines: Optional[list[dict]]) -> list[float]:
         except (TypeError, ValueError):
             raise ValidationError("qty_received harus angka", field="qty_received")
         if q < 0 or q > sent[idx] + EPS:
-            raise ValidationError(f"Qty diterima baris {idx + 1} harus 0–{sent[idx]:g}", field="qty_received")
+            raise ValidationError(f"Qty diterima baris {idx + 1} harus 0–{angka(sent[idx], 3)}", field="qty_received")
         got[idx] = q
         seen.add(idx)
     return got
@@ -541,10 +542,10 @@ def _check_direction(reason: str, direction: Optional[str], lines: list[dict]) -
         if want == "out" and qty > 0:
             why = f"Alasan {MT.reason_label(reason)} selalu mengurangi stok" if waste else "Jenis yang dipilih mengurangi stok"
             raise ValidationError(f"Baris {idx + 1}: {why}, jadi jumlah {ln.get('item_name') or 'barang'} harus minus "
-                                  f"(-{qty:g}). Pilih koreksi tambah bila stok memang harus ditambah.", field="qty_delta")
+                                  f"(-{angka(qty, 3)}). Pilih koreksi tambah bila stok memang harus ditambah.", field="qty_delta")
         if want == "in" and qty < 0:
             raise ValidationError(f"Baris {idx + 1}: jenis yang dipilih menambah stok, tetapi jumlah "
-                                  f"{ln.get('item_name') or 'barang'} minus ({qty:g}).", field="qty_delta")
+                                  f"{ln.get('item_name') or 'barang'} minus ({angka(qty, 3)}).", field="qty_delta")
 
 
 async def create_adjustment(payload: dict, *, user: dict, auto_approve: bool = False, waste: Optional[dict] = None) -> dict:
