@@ -36,7 +36,7 @@ export default function CashCountSummary({ count }) {
       {(count.history || []).length > 0 && (
         <ul className="text-xs text-muted-foreground space-y-1" data-testid="cash-count-history">
           {count.history.map((h, i) => (
-            <li key={h.at || i}>Hitungan sebelumnya: {rp(h.counted)}, {cashDiffText(h.difference)}{h.reason ? ` (${h.reason})` : ""}{h.at ? `, ${fmtDateTime(h.at)}` : ""}</li>
+            <li key={h.at || i}>Hitungan sebelumnya: {rp(h.counted)}, {cashDiffText(h.difference)}{h.reason ? ` (${h.reason})` : ""}{h.by_name ? `, oleh ${h.by_name}` : ""}{h.at ? `, ${fmtDateTime(h.at)}` : ""}</li>
           ))}
         </ul>
       )}
