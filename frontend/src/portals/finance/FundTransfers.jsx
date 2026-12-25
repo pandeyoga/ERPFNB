@@ -230,6 +230,9 @@ export default function FundTransfers() {
           {(t.description || t.reference) && (
             <div className="text-xs text-muted-foreground truncate">{[t.description, t.reference].filter(Boolean).join(" · ")}</div>
           )}
+          {(t.low_funds_notes || []).map((n) => (
+            <div key={n.at} className="text-xs text-muted-foreground whitespace-normal break-words">Saldo kurang, dilanjutkan {n.by_name}: {n.reason}</div>
+          ))}
         </div>
       ) },
     { key: "amount", label: "Nominal", numeric: true, sortable: true, render: (t) => fmtRp(t.amount) },
