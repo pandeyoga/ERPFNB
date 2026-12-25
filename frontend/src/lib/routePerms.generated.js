@@ -366,6 +366,9 @@ export const ROUTE_PERMS = {
   "/outlet/voucher-redeem": [
     "loyalty.redemption.create"
   ],
+  "/outlet/workdays": [
+    "outlet.manager"
+  ],
   "/owner": [
     "owner.cockpit.access"
   ],
