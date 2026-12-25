@@ -97,3 +97,16 @@ test("penyesuaian poin: alasan wajib dan jumlah dibatasi sebelum dikirim", async
   await waitFor(() => expect(mockApi.post).toHaveBeenCalledWith("/admin/loyalty/customers/m1/adjust-points",
     { points: 10000, description: "Salah input kasir" }));
 });
+
+test("nomor dibetulkan: hasil kirim tautan sandi ke nomor baru diberitahukan", async () => {
+  mockPerms = ["*"];
+  toast.success.mockReset();
+  mockApi.put.mockResolvedValue({ data: { ...member, password_link: { status: "failed", message: "Tautan sandi gagal dikirim." } } });
+  render(<LoyaltyAdminCustomerDetail />);
+  fireEvent.change(await screen.findByTestId("profile-phone"), { target: { value: "0813 9876 5432" } });
+  fireEvent.click(screen.getByTestId("save-customer-profile"));
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Tautan sandi gagal dikirim."));
+  mockApi.put.mockResolvedValue({ data: { ...member, password_link: { status: "sent", message: "Tautan dikirim." } } });
+  fireEvent.click(screen.getByTestId("save-customer-profile"));
+  await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Tautan dikirim."));
+});

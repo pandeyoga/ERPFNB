@@ -92,8 +92,11 @@ export default function LoyaltyAdminCustomerDetail() {
     setSavingProfile(true);
     try {
       const { full_name, phone, ...rest } = profileForm;
-      await api.put(`/admin/loyalty/customers/${customerId}`, canEditIdentity ? profileForm : rest);
+      const res = await api.put(`/admin/loyalty/customers/${customerId}`, canEditIdentity ? profileForm : rest);
       toast.success("Data member disimpan");
+      // Nomor dibetulkan → sandi dari nomor lama dihapus; staf perlu tahu apakah tautan baru sampai
+      const link = res.data?.password_link;
+      if (link) (link.status === "sent" ? toast.success : toast.error)(link.message);
       loadAll();
     } catch (e) {
       toast.error(unwrapError(e));
@@ -269,8 +272,15 @@ export default function LoyaltyAdminCustomerDetail() {
                   className="mt-1.5"
                   placeholder="+628..."
                   disabled={!canEditIdentity}
+                  aria-describedby={canEditIdentity ? "profile-phone-hint" : undefined}
                   data-testid="profile-phone"
                 />
+                {canEditIdentity && (
+                  <p id="profile-phone-hint" className="mt-1 text-xs text-muted-foreground">
+                    Bila nomor diganti, member keluar dari semua perangkat. Sandi yang dibuat lewat tautan WhatsApp dihapus
+                    dan tautan baru dikirim ke nomor ini.
+                  </p>
+                )}
               </div>
               <div>
                 <Label htmlFor="profile-dob">Tanggal Lahir</Label>

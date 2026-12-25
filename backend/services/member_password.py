@@ -26,7 +26,9 @@ from core.runtime_config import get_setting
 from core.security import run_hash
 from core.validators import validate_password_strength
 from services import whatsapp_service
-from services.customer_service import AUDIT_ENTITY, CustomerInDB, get_customer_by_phone, hash_password, member_actor
+from models.customer import CustomerUpdate
+from services.customer_service import (AUDIT_ENTITY, CustomerInDB, get_customer_by_id, get_customer_by_phone, hash_password,
+                                       member_actor, phone_key, update_customer)
 
 logger = logging.getLogger("aurora.loyalty")
 KIND = "whatsapp.member_password"
@@ -104,6 +106,18 @@ async def send_link(customer_id: str, *, actor: str, purpose: Optional[str] = No
     if now.get("status") == "failed":
         return _result("failed", f"Tautan sandi gagal dikirim. {now.get('error') or ''}".strip())
     return _result("queued", "Tautan sandi belum terkirim, dicoba lagi otomatis.")
+
+
+async def update_by_staff(customer_id: str, data: CustomerUpdate, *, actor: str,
+                          may_edit_identity: bool) -> tuple[Optional[CustomerInDB], Optional[dict]]:
+    """Staf mengubah data member. Nomor yang dibetulkan menghapus sandi yang lahir dari nomor lama
+    (`customer_service.number_replaced`), jadi tautan baru langsung dikirim ke nomor yang benar. → (member, hasil kirim)."""
+    db = get_db()
+    before = await get_customer_by_id(db, customer_id)
+    after = await update_customer(db, customer_id, data, actor=actor, may_edit_identity=may_edit_identity)
+    if not before or not after or phone_key(before.phone) == phone_key(after.phone) or after.hashed_password or not after.is_active:
+        return after, None
+    return after, await send_link(customer_id, actor=actor)
 
 
 async def deliver(payload: dict, *, dispatch_key: str = "") -> None:
