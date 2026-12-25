@@ -386,6 +386,9 @@ export default function CreditNotes({ kind = "ar_credit_note" }) {
               {(r.rejection_reason || r.void_reason) && (
                 <div className="text-xs text-muted-foreground">Alasan: {r.rejection_reason || r.void_reason}</div>
               )}
+              {(r.low_funds_notes || []).map((n) => (
+                <div key={n.at} className="text-xs text-muted-foreground">Saldo kurang, dilanjutkan {n.by_name}: {n.reason}</div>
+              ))}
             </div>
           )}
           empty={<EmptyState icon={cfg.icon} title={cfg.emptyHint}

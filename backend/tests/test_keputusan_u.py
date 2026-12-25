@@ -494,6 +494,13 @@ def test_m019_voucher_transfer_refund(app, db):
                                                                     "action": "approve", "low_funds_reason": "Janji ke tamu"},
                        user=u["fm"])
         assert r.status_code == 200, r.text
+        r = await call(app, "POST", docs[1][2], {"low_funds_reason": "Isi kas toko"}, user=u["fm"])
+        assert r.status_code == 200, r.text
+        for path, why in (("transfers", "Isi kas toko"), ("vouchers", "Darurat")):            # daftar di layar memuat alasannya
+            [shown] = (await call(app, "GET", f"/api/finance/cash-bank/{path}?status=posted", user=u["fm"])).json()["data"]
+            assert (shown["low_funds_notes"][0]["reason"], shown["low_funds_notes"][0]["by_name"]) == (why, "Orang fm")
+        [shown] = (await call(app, "GET", "/api/finance/credit-notes?kind=sales_refund", user=u["fm"])).json()["data"]
+        assert shown["low_funds_notes"][0]["reason"] == "Janji ke tamu"
         income = await _voucher(db, u, acc, 9_000_000, direction="in")
         r = await call(app, "POST", f"/api/finance/cash-bank/vouchers/{income['id']}/approve", {}, user=u["fm"])
         assert r.status_code == 200, r.text
