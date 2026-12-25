@@ -283,7 +283,7 @@ export const inlineHelpRegistry = {
   },
   "hr-incentive-runs": {
     title: "Hitungan insentif",
-    content: "Satu hitungan = satu skema untuk satu bulan:\n\n1. **HR** memilih skema dan bulan, lalu menghitung dari penjualan yang sudah divalidasi\n2. **Manajer keuangan** menyetujui dan memposting di Keuangan › Uang Karyawan. Penghitungnya tidak bisa menyetujui sendiri\n3. Yang sudah diposting ikut payroll bulan itu\n\nJumlah semua insentif satu toko dalam sebulan dibatasi persen dari penjualannya. Batas itu diatur di Admin › Business Rules › Control limits.",
+    content: "Satu hitungan = satu skema untuk satu bulan:\n\n1. **HR** memilih skema dan bulan, lalu menghitung dari penjualan yang sudah divalidasi\n2. **Manajer keuangan** menyetujui dan memposting di Keuangan › Uang Karyawan. Penghitungnya tidak bisa menyetujui sendiri\n3. Yang sudah diposting ikut payroll bulan itu\n\nJumlah semua insentif satu toko dalam sebulan dibatasi persen dari penjualannya. Batas itu diatur di Admin › Business Rules › Control limits.\n\nBila penjualan bulan itu dibuka kembali atau angkanya berubah sesudah dihitung, insentifnya ditahan sampai HR menghitung ulang.",
   },
 
   // ===================== EXECUTIVE =====================

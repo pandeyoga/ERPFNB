@@ -403,3 +403,93 @@ def test_m365_two_schemes_at_once_cannot_pass_the_limit(app, db, monkeypatch):  
         assert sorted(r.status_code for r in res[0]) == [200, 400], _show(res)
         assert await db.incentive_runs.count_documents({}) == 1
     run(go())
+
+
+# ───────────────────────────── M-365 × M-462: dasar penjualan berubah sesudah insentif dihitung ─────────────────────────────
+
+async def reopened(app, db, u, *, outlet: str = "o-1", by: str = "fm2") -> str:  # noqa: F811
+    s = await db.daily_sales.find_one({"outlet_id": outlet, "sales_date": f"{P}-10"})
+    await ok(app, "POST", f"/api/outlet/daily-sales/{s['id']}/reopen", {"reason": "Salah ketik omzet"}, user=u[by])
+    return s["id"]
+
+
+def test_m365_changed_sales_hold_the_incentive_until_recounted(app, db):  # noqa: F811
+    """Hitung → hari penjualannya dibuka kembali → disahkan dengan angka lain: tidak bisa diposting maupun disetujui (halaman
+    Uang Karyawan dan Pusat Persetujuan) sampai HR menghitung ulang."""
+    async def go():
+        u = await team(db)
+        await sales(db, u, 0, 10_000_000)
+        s = (await scheme(app, u, 0.05)).json()["data"]
+        count = lambda: ok(app, "POST", f"{INC}/calculate", {"scheme_id": s["id"], "period": P}, user=u["hr"])  # noqa: E731
+        r = await count()
+        quick = lambda: call(app, "POST", "/api/approvals/quick-action",  # noqa: E731
+                             {"entity_type": "incentive_run", "entity_id": r["id"], "action": "approve"}, user=u["fm"])
+        post = lambda: call(app, "POST", f"{INC}/{r['id']}/post", user=u["fm"])  # noqa: E731
+        assert (await quick()).status_code == 200
+        # sudah disetujui, lalu harinya dibuka kembali
+        await reopened(app, db, u)
+        x = await post()
+        assert x.status_code == 409 and _code(x) == "SALES_BASIS_CHANGED" and "10 Nov 2026 (Toko 1)" in msg(x) and "dibuka kembali" in msg(x), x.text
+        # disahkan lagi dengan angka lain
+        await sales(db, u, 0, 8_000_000)
+        x = await post()
+        assert x.status_code == 409 and "Rp 10.000.000" in msg(x) and "Rp 8.000.000" in msg(x) and "menghitung ulang" in msg(x), x.text
+        seen = await ok(app, "GET", f"{INC}/{r['id']}", user=u["fm"])
+        assert seen["status"] == "approved" and seen["approve_blocked"] == msg(x)            # layar menyebut sebab yang sama
+        assert await db.journal_entries.count_documents({"source_type": "incentive"}) == 0
+        # dihitung ulang selagi harinya terbuka lagi: persetujuan ditahan lewat kedua pintu
+        assert (await count())["total_amount"] == 400_000
+        await reopened(app, db, u)
+        for x in (await quick(), await call(app, "POST", f"{INC}/{r['id']}/approve", user=u["fm"])):
+            assert x.status_code == 409 and "dibuka kembali" in msg(x), x.text
+        await sales(db, u, 0, 9_000_000)
+        assert "Rp 9.000.000" in msg(await quick())
+        assert (await count())["total_amount"] == 450_000
+        assert (await quick()).status_code == 200
+        done = await post()
+        assert done.status_code == 200 and done.json()["data"]["status"] == "posted", done.text
+        assert done.json()["data"]["approve_blocked"] is None
+        je = await db.journal_entries.find_one({"source_type": "incentive", "source_id": r["id"]})
+        assert sum(ln["dr_sen"] for ln in je["lines"]) == 45_000_000
+    run(go())
+
+
+def test_m365_only_its_own_sales_hold_an_incentive(app, db):  # noqa: F811
+    """Hari toko lain yang dibuka kembali tidak menahan insentif toko ini, tetapi menahan insentif Group."""
+    async def go():
+        u = await team(db)
+        await sales(db, u, 0, 10_000_000)
+        await validated_sales(db, f"{P}-10", 10_000_000, outlet_id="o-2", maker=u["fm2"], validator=u["fm"])
+        own = (await scheme(app, u, 0.01)).json()["data"]["id"]
+        group = (await ok(app, "POST", "/api/hr/incentive-schemes", {
+            "code": "GRP", "name": "Group", "scope_type": "global", "rule_type": "pct_of_sales", "rule_data": {"pct": 0.01},
+            "employee_ids": ["e-1"]}, user=u["hrm"]))["id"]
+        runs = [await ok(app, "POST", f"{INC}/calculate", {"scheme_id": i, "period": P}, user=u["hrm"]) for i in (own, group)]
+        await reopened(app, db, u, outlet="o-2")
+        got = [await call(app, "POST", f"{INC}/{r['id']}/approve", user=u["fm"]) for r in runs]
+        assert [x.status_code for x in got] == [200, 409], [x.text for x in got]
+        assert "Toko 2" in msg(got[1])
+    run(go())
+
+
+@pytest.mark.parametrize("kind", ["incentive", "service_charge"])
+def test_reopening_sales_while_posting_never_leaves_a_stale_posting(app, db, monkeypatch, kind):  # noqa: F811
+    """Penjualan dibuka kembali tepat saat uang karyawan diposting: salah satu yang jadi, tidak pernah keduanya."""
+    async def go():
+        u = await team(db)
+        await sales(db, u, 1_000_000, 10_000_000)
+        if kind == "incentive":
+            sid = (await scheme(app, u, 0.05)).json()["data"]["id"]
+            d, url = await ok(app, "POST", f"{INC}/calculate", {"scheme_id": sid, "period": P}, user=u["hr"]), INC
+        else:
+            d, url = await counted(app, u), SC
+        await ok(app, "POST", f"{url}/{d['id']}/approve", user=u["fm"])
+        s = await db.daily_sales.find_one({"outlet_id": "o-1"})
+        yield_db_ops(monkeypatch)
+        res, errs = await race(
+            call(app, "POST", f"/api/outlet/daily-sales/{s['id']}/reopen", {"reason": "Salah ketik omzet"}, user=u["fm2"]),
+            call(app, "POST", f"{url}/{d['id']}/post", user=u["fm"]))
+        assert not errs and sorted(r.status_code for r in res) == [200, 409], (errs, [r.text[:300] for r in res])
+        posted = (await ok(app, "GET", f"{url}/{d['id']}", user=u["fm"]))["status"] == "posted"
+        assert posted == ((await db.daily_sales.find_one({"id": s["id"]}))["status"] == "validated")
+    run(go())

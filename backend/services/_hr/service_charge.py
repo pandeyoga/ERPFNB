@@ -116,11 +116,10 @@ async def _post_warnings(d: dict) -> list[str]:
     waiting = await outlet_reads.count_awaiting_validation(**crit)
     if waiting:
         out.append(f"{waiting} laporan penjualan bulan ini masih menunggu validasi Finance dan belum ikut dihitung.")
-    now_sen = await outlet_reads.sum_service_charge_sen(status=outlet_reads.SALES_VALIDATED, **crit)
-    if now_sen != read_cents(d, "gross_service"):
-        rp = [f"Rp{cents_to_float(c):,.0f}".replace(",", ".") for c in (read_cents(d, "gross_service"), now_sen)]
-        out.append(f"Penjualan berubah sejak dihitung (service charge {rp[0]} menjadi {rp[1]}) — hitung ulang dulu.")
-    return out
+    changed = await staff_pay_approval.sales_changed(
+        period, outlet_id=d.get("outlet_id"), label="service charge", then_sen=read_cents(d, "gross_service"),
+        now_sen=await outlet_reads.sum_service_charge_sen(status=outlet_reads.SALES_VALIDATED, **crit))
+    return out + ([changed] if changed else [])
 
 
 async def _approval_block(d: dict) -> Optional[str]:
@@ -318,12 +317,12 @@ async def post_service_charge(sc_id: str, *, user: dict, confirm_incomplete: boo
         raise ValidationError(f"Service charge harus di-approve dulu. Status saat ini: {d['status']}")
     await enforce_sod("service_charge", d, user, action="post")
     await assert_payroll_open(db, d["period"], [d.get("outlet_id")], "Service charge")
-    warnings = await _post_warnings(d)
-    if warnings and not confirm_incomplete:
-        raise ConflictError(" ".join(warnings), code="SERVICE_CHARGE_INCOMPLETE")
-    # atomic claim: a double click / concurrent post cannot write the LB ledger twice. Hari kerja diperiksa sambil dikunci:
-    # pembetulan HR yang bersamaan tidak bisa lolos di antara pemeriksaan dan klaim.
-    async with workdays.lock(d["period"], d["outlet_id"]):
+    # atomic claim: a double click / concurrent post cannot write the LB ledger twice. Penjualan dan hari kerja diperiksa sambil
+    # dikunci: penjualan yang dibuka kembali atau pembetulan HR yang bersamaan tidak lolos di antara pemeriksaan dan klaim.
+    async with staff_pay_approval.sales_basis_lock(d["period"]), workdays.lock(d["period"], d["outlet_id"]):
+        warnings = await _post_warnings(d)
+        if warnings and not confirm_incomplete:
+            raise ConflictError(" ".join(warnings), code="SERVICE_CHARGE_INCOMPLETE")
         await _assert_payable(d)
         if not await db.service_charge_periods.find_one_and_update(
                 {"id": sc_id, "status": "approved", "calculated_at": d.get("calculated_at")},
