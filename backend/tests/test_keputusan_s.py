@@ -775,6 +775,11 @@ def test_m196_pembuat_atau_pengirim_tidak_boleh_menerima(app, db, pembuat, pengi
         await buy("o1", "beras", 100)
         t = await ship(app, by=pembuat, send_by=pengirim)
         await no(app, "POST", f"{T}/{t['id']}/receive", by=penerima, status=403, code=SOD)
+        # yang kalah cepat membaca kata di layar, bukan kode status
+        assert await no(app, "POST", f"{T}/{t['id']}/receive", by="manager2", status=409) == (
+            "Kiriman ini sekarang berstatus Diterima, jadi tidak bisa diterima lagi. Muat ulang halaman.")
+        await db.transfers.update_one({"id": t["id"]}, {"$set": {"status": "receiving"}})
+        assert "berstatus Proses Terima" in await no(app, "POST", f"{T}/{t['id']}/receive", by="manager2", status=409)
         assert await stock("o2") == 0
         d = await ok(app, "GET", f"{T}/{t['id']}", by=penerima)
         assert not d["viewer"]["can_receive"] and "orang lain" in d["viewer"]["receive_reason"]

@@ -314,4 +314,23 @@ def test_m160_dua_penyetuju_bersamaan_hanya_satu_yang_tercatat(app, db, monkeypa
         assert sorted((a.status_code, b.status_code))[0] == 200 and max(a.status_code, b.status_code) >= 400, (a.text, b.text)
         assert await db.audit_log.count_documents({"entity_id": gr["id"], "action": "approve_match_variance"}) == 1
         assert len(await told(db, "gdg", "disetujui")) == 1
+        late = await no(app, "POST", f"{GR}/{gr['id']}/approve-match", {"note": "Setuju"}, by="fm2", status=400)
+        assert late == "Selisih harga GR ini sudah disetujui. Muat ulang halaman."
     run(go())
+
+
+def test_nama_status_di_pesan_sama_dengan_layar():
+    """Kode status ("receiving") tidak boleh sampai ke pengguna, dan katanya sama dengan pill di layar."""
+    import re
+    from pathlib import Path
+
+    from core.status_labels import STATUS_LABELS, status_label
+    root = Path(__file__).resolve().parents[2]
+    pill = (root / "frontend/src/components/shared/StatusPill.jsx").read_text(encoding="utf-8")
+    shown = dict(re.findall(r'^  (\w+): \["([^"]+)"', pill, re.M))
+    assert {k: shown.get(k) for k in STATUS_LABELS} == STATUS_LABELS
+    assert (status_label("variance_approved"), status_label("status_baru"), status_label(None)) == ("Selisih Disetujui", "Status baru", "—")
+    raw = re.compile(r"""\{\w+(\.get\(["'](\w+_)?status["']\)|\[["'](\w+_)?status["']\])[}!:]""")
+    files = [*(root / "backend/services/_inventory").glob("*.py"), root / "backend/services/inventory_service.py",
+             root / "backend/services/procurement_service.py"]
+    assert [f"{f.name}: {ln.strip()}" for f in files for ln in f.read_text(encoding="utf-8").splitlines() if raw.search(ln)] == []

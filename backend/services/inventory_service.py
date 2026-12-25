@@ -17,6 +17,7 @@ from core.db import get_db, serialize
 from core.enums import OpnameStatus
 from core.exceptions import ConflictError, NotFoundError, ValidationError, require_fields
 from core.money import cents_to_float, dual, prorate, read_cents
+from core.status_labels import moved_on
 from core.tx import run_in_transaction, tx_active
 from services import approval_service, journal_service
 from services._inventory import batches as inv_batches
@@ -342,7 +343,7 @@ async def _send_transfer_locked(id_: str, *, user: dict) -> dict:
     if not t:
         raise NotFoundError("Transfer")
     if t["status"] != "draft":
-        raise ConflictError(f"Status saat ini: {t['status']}")
+        raise ConflictError(moved_on("Kiriman ini", t["status"], "tidak bisa dikirim lagi"))
     # Negative-stock guard: cannot send more than on-hand at the source outlet.
     await _assert_can_decrement(
         db, t["from_outlet_id"],
@@ -417,7 +418,8 @@ async def receive_transfer(id_: str, *, user: dict, lines: Optional[list[dict]] 
     if not t:
         raise NotFoundError("Transfer")
     if t["status"] not in ("in_transit", "sent"):
-        raise ConflictError(f"Status saat ini: {t['status']}")
+        raise ConflictError("Kiriman ini belum dikirim toko asalnya, jadi belum bisa diterima." if t["status"] == "draft"
+                            else moved_on("Kiriman ini", t["status"], "tidak bisa diterima lagi"))
     transfer_shortage.assert_receiver(t, user)
     got = _received_qty(t, lines)
     done: dict = {}
@@ -607,7 +609,7 @@ async def approve_adjustment(id_: str, *, user: dict, note: str | None = None) -
     if not adj:
         raise NotFoundError("Adjustment")
     if adj["status"] not in ("submitted", "awaiting_approval", "draft"):
-        raise ValidationError(f"Status saat ini: {adj['status']}")
+        raise ValidationError(moved_on("Dokumen ini", adj["status"], "tidak bisa disetujui lagi"))
     wrong = next((ln for ln in adj["lines"] if MT.normalize_reason(adj.get("reason")) in MT.WASTE_REASONS
                   and float(ln.get("qty_delta") or 0) > 0), None)
     if wrong:      # pengajuan sebelum M-193: bahan terbuang yang menambah stok

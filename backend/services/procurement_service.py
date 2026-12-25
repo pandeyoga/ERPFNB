@@ -12,6 +12,7 @@ from core.db import get_db, serialize
 from core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from core import outbox
 from core.money import HALF_UP, allocate, apply_rate, cents_to_float, dual, legacy_to_cents, prorate, read_cents, to_cents
+from core.status_labels import moved_on, status_label
 from core.tx import run_in_transaction, tx_active
 from pymongo.errors import DuplicateKeyError
 from services import approval_service, journal_service, outlet_budget_service, procurement_reads, tax_profile_service
@@ -449,7 +450,7 @@ async def send_po(id_: str, *, user: dict) -> dict:
     if not po:
         raise NotFoundError("PO")
     if po["status"] not in ("draft", "awaiting_approval", "approved"):
-        raise ValidationError(f"Status saat ini: {po['status']}")
+        raise ValidationError(moved_on("PO ini", po["status"], "tidak bisa dikirim lagi"))
     if po["status"] == "draft":     # yang sudah disetujui penyetuju tetap bisa dikirim
         line_prices.require_po_prices(po.get("lines"), saved=True)
     # Gate by approval engine: PO must be approved before send (if a workflow is configured)
@@ -497,7 +498,7 @@ async def submit_po_for_approval(id_: str, *, user: dict) -> dict:
     if not po:
         raise NotFoundError("PO")
     if po["status"] != "draft":
-        raise ValidationError(f"Hanya PO draft yang dapat di-submit. Status saat ini: {po['status']}")
+        raise ValidationError(moved_on("PO ini", po["status"], "tidak bisa diajukan lagi"))
     line_prices.require_po_prices(po.get("lines"), saved=True)      # draf lama; yang baru ditahan saat disimpan
     async with outlet_budget_service.spend_lock(po["outlet_id"]):        # M-082
         day = await _check_po_budget(po, user=user)
@@ -570,7 +571,7 @@ async def cancel_po(id_: str, *, user: dict, reason: str, own_draft_only: bool =
             raise ConflictError("PO sudah ada penerimaan barang (GR) — gunakan Tutup sisa PO, atau batalkan GR dulu",
                                 code="PO_HAS_RECEIPTS")
         if po["status"] not in _PO_CANCELLABLE:
-            raise ValidationError(f"PO sudah {po['status']}, tidak bisa dibatalkan")
+            raise ValidationError(moved_on("PO ini", po["status"], "tidak bisa dibatalkan"))
         after = await claim_transition(
             "purchase_orders", id_, ["draft"] if own_draft_only else list(_PO_CANCELLABLE), "cancelled",
             set_fields={"cancelled_at": _now(), "cancelled_reason": reason, "updated_by": user["id"]},
@@ -600,7 +601,7 @@ async def close_po_remainder(id_: str, *, user: dict, reason: str) -> dict:
     from services.inventory_service import stock_lock
     async with stock_lock(db, "po", [id_]):
         if po.get("status") != "partial":
-            raise ValidationError(f"Hanya PO berstatus partial yang bisa ditutup sisanya (sekarang {po.get('status')})",
+            raise ValidationError(f"Hanya PO berstatus {status_label('partial')} yang bisa ditutup sisanya (sekarang {status_label(po.get('status'))})",
                                   field="status")
         await claim_transition("purchase_orders", id_, "partial", "closed",
                                set_fields={"closed_at": _now(), "closed_reason": reason, "updated_by": user["id"]},
@@ -618,7 +619,7 @@ async def submit_pr(id_: str, *, user: dict) -> dict:
     if not pr:
         raise NotFoundError("PR")
     if pr.get("status") != "draft":
-        raise ValidationError(f"Hanya PR draft yang bisa diajukan (sekarang {pr.get('status')})", field="status")
+        raise ValidationError(f"Hanya PR draft yang bisa diajukan (sekarang {status_label(pr.get('status'))})", field="status")
     lines = await _checked_pr_lines(pr)  # M-216: draf lama berjumlah 0/kosong ikut ditolak saat diajukan
     async with outlet_budget_service.spend_lock(pr.get("outlet_id")):
         day = await _check_pr_budget({**serialize(pr), "lines": lines})
@@ -814,8 +815,8 @@ async def approve_match_variance(gr_id: str, *, user: dict, note: str) -> dict:
     if not gr:
         raise NotFoundError("GR")
     if gr.get("match_status") != "variance":
-        raise ValidationError(f"GR tidak memiliki selisih yang menunggu persetujuan (status: {gr.get('match_status')})",
-                              field="match_status")
+        raise ValidationError("Selisih harga GR ini sudah disetujui. Muat ulang halaman." if gr.get("match_status") == "variance_approved"
+                              else "GR ini tidak punya selisih harga yang menunggu persetujuan.", field="match_status")
     ap = await db.ap_ledgers.find_one({"gr_id": gr_id, "deleted_at": None}, {"id": 1, "created_by": 1})
     if not ap:
         raise NotFoundError("AP GR")
@@ -871,7 +872,7 @@ async def reverse_gr(gr_id: str, *, user: dict, reason: str, reverse_date: Optio
     if not gr:
         raise NotFoundError("GR")
     if gr.get("status") != "posted":
-        raise ValidationError(f"Hanya GR berstatus posted yang bisa dibatalkan (sekarang {gr.get('status')})",
+        raise ValidationError(f"Hanya GR berstatus {status_label('posted')} yang bisa dibatalkan (sekarang {status_label(gr.get('status'))})",
                               field="status")
     date = (reverse_date or _biz_today())[:10]
     try:
@@ -1096,7 +1097,7 @@ async def _post_gr_unlocked(payload: dict, *, user: dict) -> dict:
         if not po:
             raise NotFoundError("PO")
         if po.get("status") not in ("approved", "sent", "partial"):
-            raise ValidationError(f"GR tidak bisa dibuat untuk PO berstatus {po.get('status')}", field="po_id")
+            raise ValidationError(f"GR tidak bisa dibuat untuk PO berstatus {status_label(po.get('status'))}", field="po_id")
         if po.get("vendor_id") != vendor_id or po.get("outlet_id") != outlet_id:
             raise ValidationError("Vendor/outlet GR harus sama dengan PO", field="po_id")
         async for g in db.goods_receipts.find(
