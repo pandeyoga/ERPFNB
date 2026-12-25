@@ -490,6 +490,46 @@ def test_m019_paying_an_approved_payment_compares_with_the_real_balance(app, db)
     run(go())
 
 
+def test_m019_reservation_deposit_refund(app, db):
+    """R1: DP reservasi yang dikembalikan melebihi saldo kas/bank asalnya: alasan wajib, tersimpan di reservasi & audit."""
+    async def go():
+        from datetime import date, timedelta
+        from core.clock import today_str
+        from services._reservation.crud import create_reservation
+        from services._reservation.deposit import receive_deposit
+        from services._reservation.status import update_status
+        u = await setup(db)
+        await db.roles.update_one({"code": "FINANCE_MANAGER"}, {"$push": {"permissions": "reservations.manage"}})
+        cash, bca = await bank(db, u, 0, code="KAS-1", gl="1101"), await bank(db, u, 99_999)
+        later = (date.fromisoformat(today_str()) + timedelta(days=3)).isoformat()
+
+        async def held(time: str) -> str:
+            r = await create_reservation({"outlet_id": "o-1", "reservation_date": later, "reservation_time": time, "pax": 2,
+                                          "customer_name": "Tamu Uji", "customer_phone": f"0813{time[:2]}000222",
+                                          "deposit_amount": 100_000, "deposit_status": "pending"},
+                                         created_by=u["staff"]["id"], auto_link_member=False)
+            await receive_deposit(r["id"], user_id=u["staff"]["id"], amount=100_000, method="cash")
+            await update_status(r["id"], "cancelled", user_id=u["staff"]["id"], reason="Tamu batal")
+            return r["id"]
+        one, two = await held("18:00"), await held("19:00")
+        assert await _balance(db, cash) == 200_000
+        body = {"deposit_status": "refunded", "dp_payment_method": "transfer_bank", "bank_account_id": bca["id"]}
+        text = _short(await call(app, "PATCH", f"/api/reservations/{one}/deposit", body, user=u["fm"]))
+        assert "Bank BCA-1 Rp 99.999" in text and "kurang Rp 1." in text
+        assert (await db.reservations.find_one({"id": one}))["deposit_status"] == "refund_pending"
+        r = await call(app, "PATCH", f"/api/reservations/{one}/deposit", {**body, "low_funds_reason": "Setoran menyusul"}, user=u["fm"])
+        assert r.status_code == 200 and r.json()["data"]["low_funds_notes"][0]["reason"] == "Setoran menyusul", r.text
+        assert await _balance(db, bca) == -1
+        assert await db.audit_log.count_documents({"entity_id": one, "action": "low_funds_override"}) == 1
+        cash_body = {"deposit_status": "refunded", "dp_payment_method": "cash"}            # tunai & cukup → tanpa pertanyaan
+        r = await call(app, "PATCH", f"/api/reservations/{two}/deposit", cash_body, user=u["fm"])
+        assert r.status_code == 200 and await _balance(db, cash) == 100_000, r.text
+        three = await held("20:00")
+        await _voucher_posted(app, db, u, cash, 150_000)                                   # laci tinggal 50.000
+        assert "Bank KAS-1" in _short(await call(app, "PATCH", f"/api/reservations/{three}/deposit", cash_body, user=u["fm"]))
+    run(go())
+
+
 async def _voucher(db, u, acc, amount, direction="out", **extra):
     from services import cash_bank_service as cb
     return await cb.create_voucher({"direction": direction, "account_id": acc["id"], "description": "Uji",

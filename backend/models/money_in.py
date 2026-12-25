@@ -1005,3 +1005,4 @@ class DepositUpdateIn(BodyIn):
         None, description="P4 — hanya untuk deposit_status 'refunded': nominal DP dikembalikan (rupiah). Kosong = DP "
                           "penuh. Kurang dari DP hanya untuk reservasi batal/no-show; sisanya dibukukan sebagai "
                           "pendapatan lain (biaya pembatalan) di jurnal yang sama.")
+    low_funds_reason: Optional[Text] = None          # M-019, bila DP dikembalikan dan saldo rekening kurang

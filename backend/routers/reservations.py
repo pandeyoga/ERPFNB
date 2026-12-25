@@ -282,6 +282,7 @@ async def update_deposit(
             reason=payload.get("reason"),
             sales_date=payload.get("sales_date"),
             refund_amount=payload.get("refund_amount"),
+            low_funds_reason=payload.get("low_funds_reason"), user=user,
         )
     except ValidationError as e:   # P4: kode status dipertahankan (refund_amount tidak valid → 422)
         raise AuroraException(str(e), code="VALIDATION_ERROR", status_code=e.status_code,

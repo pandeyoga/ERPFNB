@@ -46,7 +46,7 @@ from typing import Optional
 from core.claims import claim_transition, release_claim
 from core.db import get_db
 from core.exceptions import ConflictError, NotFoundError, ValidationError
-from core.money import HALF_UP, MoneyError, dual, from_cents, read_cents, to_cents
+from core.money import HALF_UP, MoneyError, cents_to_float, dual, from_cents, read_cents, to_cents
 from core.tx import run_in_transaction
 from models.reservation import DP_PAYMENT_METHODS
 from services._reservation._common import _now
@@ -343,19 +343,27 @@ def refund_split(doc: dict, amount=None) -> tuple[int, int]:
 
 async def refund_deposit(reservation_id: str, *, user_id: str, method: Optional[str] = None,
                          bank_account_id: Optional[str] = None, reference: Optional[str] = None,
-                         refund_date: Optional[str] = None, reason: Optional[str] = None, amount=None) -> dict:
+                         refund_date: Optional[str] = None, reason: Optional[str] = None, amount=None,
+                         low_funds_reason: Optional[str] = None, user: Optional[dict] = None) -> dict:
     """paid/refund_pending → refunded. Penuh: Dr Uang Muka Pelanggan, Cr kas/bank (uang benar-benar keluar).
 
     P4 — `amount` < DP (hanya reservasi batal/no-show, `refund_split`): SATU jurnal Dr Uang Muka Pelanggan = DP
     tersimpan, Cr kas/bank = nominal dikembalikan, Cr Pendapatan lain = sisa (biaya pembatalan); DP selesai. Pajak
-    (PBJT) atas porsi ditahan: perlu verifikasi konsultan pajak (sama dengan DP hangus, `forfeit_deposit`)."""
+    (PBJT) atas porsi ditahan: perlu verifikasi konsultan pajak (sama dengan DP hangus, `forfeit_deposit`).
+
+    M-019: melebihi saldo buku kas/bank asalnya → `low_funds_reason` wajib, tersimpan di `low_funds_notes`."""
     from core.clock import today_str
-    from services import gl_mapping
+    from services import cash_bank_service as cb, gl_mapping
     doc = await _load(reservation_id)
     if method is not None and method not in DP_PAYMENT_METHODS:
         raise ValidationError(f"Metode pengembalian tidak dikenal: {method}", field="dp_payment_method")
     date = (refund_date or today_str())[:10]
-    refund_split(doc, amount)        # masukan tidak sah → 422 sebelum klaim; angkanya dihitung ulang di `plan`
+    out_sen, _ = refund_split(doc, amount)      # masukan tidak sah → 422 sebelum klaim; angkanya dihitung ulang di `plan`
+    source = None                               # rekening yang saldonya dicek; DP lama tanpa jurnal tidak mengeluarkan uang di buku
+    if doc.get("dp_journal_entry_id"):
+        gl = await _cash_account(doc, method=method or doc.get("dp_payment_method"), payment_method_id=None,
+                                 bank_account_id=bank_account_id, outgoing=True)
+        source = bank_account_id or await cb.account_of_gl(gl, outlet_id=doc.get("outlet_id"))
 
     async def plan(cur: dict):
         legacy = not cur.get("dp_journal_entry_id")
@@ -381,11 +389,14 @@ async def refund_deposit(reservation_id: str, *, user_id: str, method: Optional[
             return "dp_refund_journal_entry_id", je["id"]
         return effect, amounts
 
-    return await _transition(doc, HELD, "refunding", "refunded", user_id=user_id, plan=plan,
-                             set_fields={"dp_refunded_at": _now(), "dp_refunded_by": user_id, "dp_refund_date": date,
-                                         **({"dp_refund_reference": reference} if reference else {}),
-                                         **({"dp_refund_reason": reason} if reason else {})},
-                             message="DP tidak berstatus lunas/menunggu pengembalian — muat ulang halaman")
+    async with cb.funds_guard(source, cents_to_float(out_sen), user=user or {"id": user_id}, reason=low_funds_reason,
+                              entity=("reservation", reservation_id), action="kembalikan DP") as low:
+        return await _transition(doc, HELD, "refunding", "refunded", user_id=user_id, plan=plan,
+                                 set_fields={"dp_refunded_at": _now(), "dp_refunded_by": user_id, "dp_refund_date": date,
+                                             **({"dp_refund_reference": reference} if reference else {}),
+                                             **({"dp_refund_reason": reason} if reason else {}),
+                                             **cb.low_funds_fields(doc, low)},
+                                 message="DP tidak berstatus lunas/menunggu pengembalian — muat ulang halaman")
 
 
 # ── klaim macet SETELAH jurnalnya terposting (claim_sweeper) ───────────────────────────────────────────────────────

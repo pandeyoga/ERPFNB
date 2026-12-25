@@ -179,6 +179,8 @@ async def update_deposit(
     reason: Optional[str] = None,
     sales_date: Optional[str] = None,
     refund_amount: Optional[float] = None,
+    low_funds_reason: Optional[str] = None,
+    user: Optional[dict] = None,
 ) -> Optional[dict]:
     """Ubah DP ke `deposit_status` tujuan lewat transisi berjurnal (services/_reservation/deposit.py; P1-5 / L-18).
 
@@ -230,7 +232,7 @@ async def update_deposit(
     elif deposit_status == "refunded":
         await dep.refund_deposit(reservation_id, user_id=user_id, method=dp_payment_method,
                                  bank_account_id=bank_account_id, reference=dp_reference, reason=reason,
-                                 amount=refund_amount)
+                                 amount=refund_amount, low_funds_reason=low_funds_reason, user=user)
     elif deposit_status == "forfeited":
         await dep.forfeit_deposit(reservation_id, user_id=user_id, reason=reason)
     else:  # refund_pending diatur oleh pembatalan reservasi
