@@ -308,7 +308,7 @@ function SwipeRow({ item, index, guardLog, busy, docPath, onApprove, onReject })
   const isSevere = guardLog?.severity === "severe";
   const isMild   = guardLog?.severity === "mild";
   const title = itemTitle(item);
-  const canReject = item.can_reject !== false;                        // selisih harga GR hanya disetujui, tidak ditolak (M-160)
+  const canReject = item.can_reject !== false;                        // selisih harga GR: diselesaikan lewat batal penerimaan (M-160)
   const refuse = item.reject_label || "Tolak";                        // draf invoice: "Kembalikan" ke pembuatnya (M-473)
   const verb = item.approve_label || (item.entity_type === "urgent_purchase" ? "Periksa & setujui" : "Setujui");
   const party = item.party && !title.includes(item.party) ? item.party : null;
