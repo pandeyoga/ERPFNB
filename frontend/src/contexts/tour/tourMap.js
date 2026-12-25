@@ -83,7 +83,6 @@ const pathToTours = {
   "/admin/operations/:section": ["admin-operations"],
   "/admin/petty-cash-policies": ["admin-configuration"],
   "/admin/service-charge-policies": ["admin-configuration"],
-  "/admin/incentive-schemes": ["admin-configuration"],
   "/admin/anomaly-thresholds": ["admin-configuration"],
 
   // ==== Procurement portal ====

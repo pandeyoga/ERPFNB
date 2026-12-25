@@ -6,16 +6,15 @@
  * pindah tab sehingga scope kembali ke Group).
  */
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
-import { Gauge, Wallet, Sparkles, Award, CalendarDays, Settings2, Shield } from "lucide-react";
+import { Gauge, Wallet, Sparkles, CalendarDays, Settings2, Shield } from "lucide-react";
 import PageHeader, { HubHeaderProvider } from "@/components/shared/PageHeader";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import ScopePicker from "@/components/shared/ScopePicker";
 
 const SUB = [
   { path: "control-limits",          label: "Control limits",     icon: Gauge,        hint: "Batas yang butuh orang kedua" },
-  { path: "petty-cash-policies",     label: "Petty cash",         icon: Wallet,       hint: "Limit & threshold approval" },
-  { path: "service-charge-policies", label: "Service charge",     icon: Sparkles,     hint: "Formula % + alokasi" },
-  { path: "incentive-schemes",       label: "Incentive schemes",  icon: Award,        hint: "Target & rumus tier" },
+  { path: "petty-cash-policies",     label: "Petty cash",         icon: Wallet,       hint: "Batas belanja & foto struk" },
+  { path: "service-charge-policies", label: "Service charge",     icon: Sparkles,     hint: "Persentase & potongan" },
   { path: "anomaly-thresholds",      label: "Anomaly thresholds", icon: Shield,       hint: "Threshold deteksi anomali" },
   { path: "effective-dating",        label: "Effective dating",   icon: CalendarDays, hint: "Timeline efektif & bentrok" },
 ];

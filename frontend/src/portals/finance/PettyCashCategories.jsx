@@ -30,7 +30,9 @@ export function categoryPayload(rows, draft) {
   return { categories: out };
 }
 
-export default function PettyCashCategories({ rows, draft, setDraft, coas, canManage }) {
+/** `saved` = kategori dari server; belum ada = masih dimuat. */
+export default function PettyCashCategories({ saved, draft, setDraft, coas, canManage }) {
+  const rows = useMemo(() => saved || [], [saved]);
   const expense = useMemo(() => coas.filter((c) => c.type === "expense").map(coaOption), [coas]);
   const shown = useMemo(() => [
     ...rows.map((r) => ({ ...r, ...draft[r.id] })),
@@ -39,8 +41,8 @@ export default function PettyCashCategories({ rows, draft, setDraft, coas, canMa
 
   const edit = (id, field, value) => setDraft((d) => {
     const next = { ...d[id], [field]: value };
-    const saved = rows.find((r) => r.id === id);
-    if (saved && Object.keys(next).every((k) => next[k] === (saved[k] ?? ""))) {      // kembali seperti semula
+    const before = rows.find((r) => r.id === id);
+    if (before && Object.keys(next).every((k) => next[k] === (before[k] ?? ""))) {      // kembali seperti semula
       const { [id]: _, ...rest } = d;
       return rest;
     }
@@ -107,7 +109,7 @@ export default function PettyCashCategories({ rows, draft, setDraft, coas, canMa
           <Button size="sm" variant="outline" onClick={add} data-testid="pccat-add"><Plus className="h-4 w-4" />Tambah Kategori</Button>
         )}
       </div>
-      <DataTable columns={columns} rows={shown} keyField="id" rowTestIdPrefix="pccat-row" stickyHeader={false} />
+      <DataTable columns={columns} rows={shown} loading={!saved} keyField="id" rowTestIdPrefix="pccat-row" stickyHeader={false} />
     </div>
   );
 }

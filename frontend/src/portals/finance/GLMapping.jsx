@@ -161,7 +161,7 @@ export default function GLMapping() {
           <DataTable columns={columns} rows={byGroup[g] || []} keyField="key" rowTestIdPrefix="glmap-row" stickyHeader={false} />
         </div>
       ))}
-      <PettyCashCategories rows={data.petty_cash_categories || []} draft={catDraft} setDraft={setCatDraft} coas={coas} canManage={canManage} />
+      <PettyCashCategories saved={data.petty_cash_categories} draft={catDraft} setDraft={setCatDraft} coas={coas} canManage={canManage} />
       {canManage && (
         <FormActionBar dirty={dirty} hint="Pilih akun untuk tiap kegunaan, lalu simpan." testId="glmap-actions">
           <Button variant="outline" onClick={() => { setDraft({}); setCatDraft({}); }} disabled={!dirty || saving}>Batal</Button>

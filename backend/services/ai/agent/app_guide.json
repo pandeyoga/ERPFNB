@@ -2258,16 +2258,16 @@
    ]
   },
   {
-   "description": "Atur parameter bisnis: sales schema, petty cash policy, dan lainnya.",
+   "description": "Atur parameter bisnis: batas kontrol, kas kecil, service charge, dan anomali.",
    "id": "admin-configuration",
    "name": "Business Rules Configuration",
    "steps": [
     {
-     "content": "Konfigurasi parameter bisnis yang bisa disesuaikan per outlet: sales input schema, petty cash policy, service charge, dan incentive scheme.",
+     "content": "Konfigurasi parameter bisnis yang bisa disesuaikan per outlet: batas kontrol, kas kecil, service charge, dan deteksi anomali. Semuanya langsung dipakai aplikasi.",
      "title": "Business Rules Configuration"
     },
     {
-     "content": "• Sales Schemas — field custom di daily sales per brand\n• Petty Cash Policies — limit, kategori, approval threshold\n• Service Charge Policies — rate SC per outlet\n• Incentive Schemes — formula bonus per jabatan\n• Anomaly Thresholds — batas deteksi anomali",
+     "content": "• Control limits — batas yang butuh persetujuan orang kedua\n• Petty cash — batas belanja tanpa persetujuan, maksimum per transaksi & per bulan, foto struk\n• Service charge — persentase dan potongannya\n• Anomaly thresholds — batas deteksi anomali",
      "title": "Modul Konfigurasi"
     },
     {
@@ -4430,7 +4430,7 @@
      "title": "Jenis Insentif"
     },
     {
-     "content": "Generate insentif → review oleh HR Manager → approve → masuk payroll. Konfigurasi formula insentif di Admin > Configuration > Incentive Schemes.",
+     "content": "Generate insentif → review oleh HR Manager → approve → masuk payroll. Rumusnya diatur di tab Schemes di halaman ini.",
      "title": "Workflow Insentif"
     }
    ]
